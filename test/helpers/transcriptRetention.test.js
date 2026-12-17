@@ -46,12 +46,10 @@ function createDb(t) {
   }
 }
 
-function insert(db, text, ageDays, cloudId = null) {
+function insert(db, text, ageDays) {
   const { lastInsertRowid } = db.db
-    .prepare(
-      "INSERT INTO transcriptions (text, created_at, cloud_id) VALUES (?, datetime('now', ?), ?)"
-    )
-    .run(text, `-${ageDays} days`, cloudId);
+    .prepare("INSERT INTO transcriptions (text, created_at) VALUES (?, datetime('now', ?))")
+    .run(text, `-${ageDays} days`);
   return lastInsertRowid;
 }
 
@@ -70,34 +68,6 @@ test("purges local transcriptions past the retention window and keeps the rest",
     .all()
     .map((r) => r.id);
   assert.deepEqual(remaining, [fresh]);
-});
-
-test("tombstones synced transcriptions instead of deleting them so the cloud copy is removed too", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  const synced = insert(db, "synced and stale", 10, "cloud-1");
-  db.deleteTranscriptionsExpiredBefore(7);
-
-  const row = db.db
-    .prepare("SELECT deleted_at, sync_status FROM transcriptions WHERE id = ?")
-    .get(synced);
-  assert.ok(row.deleted_at, "synced row should be tombstoned, not hard-deleted");
-  assert.equal(row.sync_status, "pending");
-});
-
-test("ignores rows that are already tombstoned", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  const synced = insert(db, "already gone", 10, "cloud-1");
-  db.deleteTranscriptionsExpiredBefore(7);
-
-  assert.deepEqual(db.deleteTranscriptionsExpiredBefore(7).ids, []);
-  assert.equal(
-    db.db.prepare("SELECT COUNT(*) c FROM transcriptions WHERE id = ?").get(synced).c,
-    1
-  );
 });
 
 function insertAnalytics(db, eventId, ageDays) {
@@ -122,27 +92,19 @@ test("retention purges analytics counters on the same schedule as transcripts", 
   const db = createDb(t);
   if (!db) return;
 
-  db.setActiveAccountId("account-a");
-  insertAnalytics(db, "stale-pending", 10);
-  insertAnalytics(db, "stale-synced", 10);
+  insertAnalytics(db, "stale-a", 10);
+  insertAnalytics(db, "stale-b", 10);
   insertAnalytics(db, "fresh", 0);
-  db.markAnalyticsEventsSynced(["stale-synced"]);
 
   const { analyticsPurged } = db.deleteTranscriptionsExpiredBefore(7);
 
   assert.equal(analyticsPurged, 2);
   assert.deepEqual(
-    (db.getPendingAnalyticsDeletes?.() ?? []).map((row) => row.event_id).sort(),
-    ["stale-synced"],
-    "only the counter the cloud received needs erasing there; stale-pending never left"
-  );
-  assert.deepEqual(
     db.db
       .prepare("SELECT event_id FROM analytics_events WHERE deleted_at IS NULL")
       .all()
       .map((row) => row.event_id),
-    ["fresh"],
-    "a counter never uploaded is still deleted: retention is an instruction to delete"
+    ["fresh"]
   );
   assert.equal(db.getAnalyticsSummary().totalDictations, 1);
 });

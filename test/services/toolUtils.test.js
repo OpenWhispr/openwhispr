@@ -7,37 +7,6 @@ test.afterEach(() => {
 
 const load = () => import("../../src/services/tools/utils.ts");
 
-test("cloud UUIDs resolve through the local client-id lookup without numeric parsing", async () => {
-  const { resolveLocalNoteId } = await load();
-  const seen = [];
-  const id = await resolveLocalNoteId("3a4f8b9c-uuid", async (clientNoteId) => {
-    seen.push(clientNoteId);
-    return { id: 42, deleted_at: null };
-  });
-
-  assert.equal(id, 42);
-  assert.deepEqual(seen, ["3a4f8b9c-uuid"]);
-});
-
-test("unavailable, deleted, invalid, and failed local rows produce no clickable id", async () => {
-  const { resolveLocalNoteId } = await load();
-
-  assert.equal(await resolveLocalNoteId(null, async () => ({ id: 1 })), null);
-  assert.equal(await resolveLocalNoteId("uuid", undefined), null);
-  assert.equal(await resolveLocalNoteId("uuid", async () => null), null);
-  assert.equal(
-    await resolveLocalNoteId("uuid", async () => ({ id: 7, deleted_at: "2026-07-28" })),
-    null
-  );
-  assert.equal(await resolveLocalNoteId("uuid", async () => ({ id: Number.NaN })), null);
-  assert.equal(
-    await resolveLocalNoteId("uuid", async () => {
-      throw new Error("database unavailable");
-    }),
-    null
-  );
-});
-
 test("resolveFolderId normalizes whitespace and matches existing folders case-insensitively", async () => {
   const { resolveFolderId } = await load();
   global.window = {
@@ -119,16 +88,7 @@ test("resolveFolderId creates a labelled subfolder under its existing parent", a
     folderId: 50,
     created: true,
   });
-  assert.deepEqual(created, [["Q2", 3, undefined, 1]]);
-});
-
-test("resolveFolderId pins a labelled subfolder's create to the turn's write guard", async () => {
-  const { resolveFolderId } = await load();
-  const created = stubFolders([CLIENT_A, Q1]);
-  const writeGuard = { accountId: "acct", authGeneration: 4 };
-
-  await resolveFolderId("Client A / Q2", { createIfMissing: true, writeGuard }, 3);
-  assert.deepEqual(created, [["Q2", 3, writeGuard, 1]]);
+  assert.deepEqual(created, [["Q2", 3, 1]]);
 });
 
 for (const [why, name] of [
@@ -177,14 +137,4 @@ test("resolveFolderId guards against nullish, empty, and whitespace-only inputs"
   assert.deepEqual(await resolveFolderId(undefined), { error: "Folder name cannot be empty" });
   assert.deepEqual(await resolveFolderId(""), { error: "Folder name cannot be empty" });
   assert.deepEqual(await resolveFolderId("   "), { error: "Folder name cannot be empty" });
-});
-
-test("resolveSpace normalizes whitespace and guards nullish or empty inputs", async () => {
-  const { resolveSpace } = await load();
-  const spaces = [{ id: 1, name: "Engineering" }];
-
-  assert.deepEqual(resolveSpace(spaces, "  engineering  "), { space: spaces[0] });
-  assert.deepEqual(resolveSpace(spaces, null), { error: "Space name cannot be empty" });
-  assert.deepEqual(resolveSpace(spaces, undefined), { error: "Space name cannot be empty" });
-  assert.deepEqual(resolveSpace(spaces, "   "), { error: "Space name cannot be empty" });
 });

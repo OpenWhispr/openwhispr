@@ -8,8 +8,7 @@ const { sendMeetingStreamingAudio } = require("../../src/helpers/meetingStreamin
 const { isOpenAiLiveTranscribeModel } = require("../../src/models/appTranscriptionProviders");
 
 // The meeting dispatch/start/teardown paths live inside the IPCHandlers
-// registration closure, so — like ipcPolicyHeaderCoverage.test.js — this pins
-// the wiring at the source level.
+// registration closure, so this pins the wiring at the source level.
 const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8");
 
 test("every meeting realtime connect labels the stream and gives system its own VAD threshold", () => {
@@ -218,77 +217,14 @@ test("meeting connects forward the credential mode", () => {
   }
 });
 
-test("a mid-meeting renewal refused for the session reports the sign-in sentinel", () => {
-  // The 55-minute renewal and reconnects mint new tokens; a stale session used to
-  // reach the toast as the API's bare "Invalid session" (#2427).
-  const reconnectCatch = source.slice(
-    source.indexOf('debugLogger.error("Meeting stream reconnect failed"'),
-    source.indexOf("return canRestoreOld;")
-  );
-  assert.match(
-    reconnectCatch,
-    /"meeting-transcription-error",\s*isSignInRefusal\(error\) \? "signInExpired" : error\.message/
-  );
-});
-
 const meetingDrainHelpers = source.slice(
   source.indexOf("const stopMeetingReconnect ="),
   source.indexOf("const resetMeetingStreamingState =")
 );
 
-test("enterprise renewal cannot restore sockets after policy or configuration refusal", async () => {
-  const start = source.indexOf("const reconnectMeetingStreams =");
-  const end = source.indexOf("const assertMeetingAllowed =", start);
-  assert.ok(start >= 0 && end > start);
-  for (const code of [
-    "PROVIDER_POLICY_CONFLICT",
-    "POLICY_UNRESOLVABLE",
-    "MANAGED_CONFIG_CHANGED",
-    "ECONNRESET",
-  ]) {
-    let disconnected = 0;
-    const streaming = {
-      isConnected: true,
-      disconnect: async () => disconnected++,
-    };
-    const system = { ...streaming };
-    const target = { _meetingMicStreaming: streaming, _meetingSystemStreaming: system };
-    const reconnect = vm.runInNewContext(
-      `(function () { ${meetingDrainHelpers} ${source.slice(start, end)} return reconnectMeetingStreams; }).call(target)`,
-      {
-        target,
-        meetingReconnectPromise: null,
-        cancelMeetingReconnect: null,
-        drainingMeetingStreams: new Map(),
-        meetingLocalMode: false,
-        meetingConnectionOptions: { provider: "enterprise-realtime" },
-        meetingConnectionWin: { isDestroyed: () => false, webContents: { send() {} } },
-        meetingReconnectCount: 0,
-        meetingReconnectedAt: 0,
-        MAX_MEETING_RECONNECTS: 3,
-        MEETING_RECONNECT_STABLE_MS: 10000,
-        resolveEnterpriseMeetingOptions: async () => {
-          throw Object.assign(new Error("replacement refused"), { code });
-        },
-        debugLogger: { error() {} },
-        requeueUnsentMeetingAudio() {},
-        resetMeetingReconnectAudio() {},
-        meetingReconnectAudioBytes: { mic: 0, system: 0 },
-        isSignInRefusal: () => false,
-        isAudioPolicyRefusal: () => false,
-      }
-    );
-    const recoverable = code === "ECONNRESET";
-    assert.equal(await reconnect({ restoreOldOnFailure: true }), recoverable, code);
-    assert.equal(disconnected, recoverable ? 0 : 2, code);
-    assert.equal(target._meetingMicStreaming, recoverable ? streaming : null, code);
-    assert.equal(target._meetingSystemStreaming, recoverable ? system : null, code);
-  }
-});
-
 function reconnectHarness(Streaming, options, overrides = {}) {
   const start = source.indexOf("const reconnectMeetingStreams =");
-  const end = source.indexOf("const assertMeetingAllowed =", start);
+  const end = source.indexOf("const assertMeetingCredential =", start);
   const disconnect = source.slice(
     source.indexOf("const disconnectMeetingStreaming ="),
     source.indexOf("const clearMeetingSystemAudioSilenceTimer =")
@@ -321,15 +257,11 @@ function reconnectHarness(Streaming, options, overrides = {}) {
     MAX_MEETING_RECONNECTS: 3,
     MEETING_RECONNECT_STABLE_MS: 10000,
     MEETING_STREAM_SAMPLE_RATE: 24000,
-    credentialGeneration: 0,
-    resolveEnterpriseMeetingOptions: async (_event, current) => current,
-    enterpriseMeetingConnectOptions: async () => ({}),
     getMeetingConnectionKey: () => "key",
     getMeetingStreamingClient: () => Streaming,
     attachMeetingStreamingHandlers() {},
     fetchRealtimeToken: async (_event, _options, streams) => (streams ? ["k", "k"] : "k"),
     withMeetingSourceConnectOpts: (connectOpts) => connectOpts,
-    assertMeetingAllowed() {},
     requeueUnsentMeetingAudio() {},
     replayMeetingReconnectAudio: () => true,
     // A replay empties the queue, as the handler's reset does.
@@ -337,8 +269,6 @@ function reconnectHarness(Streaming, options, overrides = {}) {
       context.meetingReconnectAudioBytes = { mic: 0, system: 0 };
     },
     debugLogger: { error() {}, info() {} },
-    isSignInRefusal: () => false,
-    isAudioPolicyRefusal: () => false,
     ...overrides,
   };
   const actions = vm.runInNewContext(
@@ -352,123 +282,6 @@ function reconnectHarness(Streaming, options, overrides = {}) {
   );
   return { ...actions, target, context };
 }
-
-// OpenWhispr Cloud takes the speaker limit only as the system track connects.
-function cloudLimitHarness({ connect = async () => {} } = {}) {
-  const errors = [];
-  const timers = new Map();
-  const connected = [];
-  let limit = 1;
-  class Streaming {
-    isConnected = true;
-    speakerDiarizationOptions = { enabled: true, maxSpeakers: 1 };
-    async connect({ speakerDiarizationOptions }) {
-      await connect();
-      connected.push(this);
-      this.speakerDiarizationOptions = speakerDiarizationOptions;
-    }
-    async disconnect() {
-      this.isConnected = false;
-    }
-  }
-  const { target, context, disconnect } = reconnectHarness(
-    Streaming,
-    { provider: "gemini-realtime", mode: "openwhispr" },
-    {
-      setTimeout: (run, ms) => {
-        const id = Symbol(ms);
-        timers.set(id, run);
-        return id;
-      },
-      clearTimeout: (id) => timers.delete(id),
-      meetingReconnectCount: 2,
-      meetingConnectionWin: {
-        isDestroyed: () => false,
-        webContents: { send: (channel) => errors.push(channel) },
-      },
-      resolveDiarizationEnabled: () => true,
-      resolveSessionSpeakerLimit: () => ({ maxSpeakers: limit }),
-      withMeetingSourceConnectOpts: (connectOpts, source) => ({
-        ...connectOpts,
-        ...(source === "system" && {
-          speakerDiarizationOptions: { enabled: true, maxSpeakers: limit },
-        }),
-      }),
-      debugLogger: { error() {}, info() {}, debug() {} },
-    }
-  );
-  target._gatewayOnlineDiarizationActive = true;
-  return {
-    target,
-    context,
-    disconnect,
-    errors,
-    timers,
-    connected,
-    setLimit(next) {
-      limit = next;
-      target._applyGatewaySpeakerLimit();
-    },
-    async settle() {
-      const due = [...timers.values()];
-      timers.clear();
-      await Promise.all(due.map((run) => run()));
-    },
-  };
-}
-
-test("a speaker count changed mid-call reaches Cloud through one new system connection", async () => {
-  const { target, context, connected, timers, setLimit, settle } = cloudLimitHarness();
-  const { _meetingMicStreaming: mic, _meetingSystemStreaming: system } = target;
-
-  for (const next of [2, 3, 4]) setLimit(next);
-  assert.equal(timers.size, 1, "a run of presses opens one connection");
-  await settle();
-
-  assert.equal(connected.length, 1);
-  assert.equal(target._meetingSystemStreaming, connected[0]);
-  assert.equal(connected[0].speakerDiarizationOptions.maxSpeakers, 4);
-  assert.equal(system.isConnected, false, "the old system socket is drained");
-  assert.equal(target._meetingMicStreaming, mic);
-  assert.equal(context.meetingReconnectCount, 2, "the allowance for drops is untouched");
-
-  setLimit(4);
-  await settle();
-  assert.equal(connected.length, 1, "an unchanged count opens nothing");
-
-  setLimit(2);
-  target._gatewayOnlineDiarizationActive = false;
-  await settle();
-  assert.equal(connected.length, 1, "nor does one when Cloud isn't telling speakers apart");
-});
-
-test("a speaker count Cloud can't be given keeps the live connection, without an error", async () => {
-  const { target, errors, setLimit, settle } = cloudLimitHarness({
-    connect: async () => {
-      throw new Error("connect failed");
-    },
-  });
-  const system = target._meetingSystemStreaming;
-  setLimit(3);
-  await settle();
-  assert.equal(target._meetingSystemStreaming, system);
-  assert.equal(system.isConnected, true);
-  assert.deepEqual(errors, []);
-
-  // The old socket dropped meanwhile, so the track really is gone.
-  setLimit(3);
-  system.isConnected = false;
-  await settle();
-  assert.deepEqual(errors, ["meeting-transcription-error"]);
-});
-
-test("a stopped recording opens no connection for a count changed just before", async () => {
-  const { connected, disconnect, timers, setLimit } = cloudLimitHarness();
-  setLimit(3);
-  await disconnect({ replayQueued: true });
-  assert.equal(timers.size, 0);
-  assert.equal(connected.length, 0);
-});
 
 test("reconnects that keep failing right after they succeed run out; ones that hold start over", async () => {
   let now = 100000;
@@ -810,7 +623,7 @@ for (const when of ["before token lookup", "during token lookup", "during handsh
     const start = source.indexOf("const connectRealtimeStreaming =");
     const guard = source.slice(
       source.indexOf("const assertMeetingCredential ="),
-      source.indexOf("const resolveEnterpriseMeetingOptions =")
+      source.indexOf("const resolveMeetingOptions =")
     );
     const code =
       guard + source.slice(start, source.indexOf("// System audio captured in main", start));
@@ -826,7 +639,6 @@ for (const when of ["before token lookup", "during token lookup", "during handsh
         meetingConnectionKey: null,
         BrowserWindow: { fromWebContents: () => ({}) },
         MEETING_STREAM_SAMPLE_RATE: 24000,
-        enterpriseMeetingConnectOptions: async () => ({}),
         getMeetingSystemAudioPlan: async () => {
           if (when === "before token lookup") await gate.promise;
           return { mode: "native" };
@@ -838,8 +650,6 @@ for (const when of ["before token lookup", "during token lookup", "during handsh
         },
         attachMeetingStreamingHandlers() {},
         withMeetingSourceConnectOpts: (options) => options,
-        assertMeetingAllowed() {},
-        assertMeetingProductAllowed() {},
         isTransientMeetingConnectionError,
       }
     );
@@ -864,7 +674,7 @@ for (const when of ["before reconnect", "during token lookup", "during handshake
     const gate = Promise.withResolvers();
     const clients = [];
     const replayed = [];
-    const policyStops = [];
+    const errorStops = [];
     let key = when === "before reconnect" ? "changed" : "original";
     let reads = 0;
     class Client {
@@ -897,15 +707,15 @@ for (const when of ["before reconnect", "during token lookup", "during handshake
         },
       }
     );
-    target._stopMeetingForPolicy = (reason, _expectedSessionId, auditReason) => {
-      policyStops.push([reason, auditReason]);
+    target._stopMeetingForError = (reason, _expectedSessionId, auditReason) => {
+      errorStops.push([reason, auditReason]);
     };
     const recovery = reconnect();
     await new Promise(setImmediate);
     key = "changed";
     gate.resolve();
     await recovery;
-    assert.deepEqual(policyStops, [["sarvamCredentialChanged", "error"]]);
+    assert.deepEqual(errorStops, [["sarvamCredentialChanged", "error"]]);
     assert.deepEqual(replayed, []);
     assert.equal(reads, when === "before reconnect" ? 0 : 1);
     assert.ok(clients.slice(2).every((client) => client.closed || !client.connected));
@@ -913,31 +723,31 @@ for (const when of ["before reconnect", "during token lookup", "during handshake
   });
 }
 
-test("a late token refusal from a stopped reconnect cannot end the next meeting", async () => {
+test("a late token failure from a stopped reconnect leaves the next meeting alone", async () => {
   const token = Promise.withResolvers();
+  const sent = [];
   class Client {
     async disconnect() {}
   }
   const { target, reconnect, disconnect } = reconnectHarness(
     Client,
-    { provider: "enterprise-realtime" },
+    { provider: "deepgram-realtime", mode: "byok" },
     {
       fetchRealtimeToken: () => token.promise,
-      isAudioPolicyRefusal: () => true,
+      meetingConnectionWin: {
+        isDestroyed: () => false,
+        webContents: { send: (channel) => sent.push(channel) },
+      },
     }
   );
-  const policyStops = [];
-  target._stopMeetingForPolicy = (reason) => policyStops.push(reason);
   const recovery = reconnect();
   await new Promise(setImmediate);
   await disconnect();
   const replacement = new Client();
   target._meetingMicStreaming = replacement;
-  token.reject(
-    Object.assign(new Error("old meeting no longer allowed"), { code: "POLICY_UNRESOLVABLE" })
-  );
+  token.reject(new Error("old meeting's token request failed"));
   await recovery;
-  assert.deepEqual(policyStops, []);
+  assert.deepEqual(sent, []);
   assert.equal(target._meetingMicStreaming, replacement);
 });
 
@@ -945,7 +755,7 @@ test("a late token refusal from a stopped reconnect cannot end the next meeting"
 // what they are sent, under the source the meeting attached them for.
 function reconnectReplayHarness({ mic, system }) {
   const start = source.indexOf("const resetMeetingReconnectAudio =");
-  const end = source.indexOf("const assertMeetingAllowed =", start);
+  const end = source.indexOf("const assertMeetingCredential =", start);
   const replayed = { mic: [], system: [] };
   class Streaming {
     isConnected = false;
@@ -988,19 +798,13 @@ function reconnectReplayHarness({ mic, system }) {
       MEETING_RECONNECT_BUFFER_MAX_BYTES: 24000 * 2 * 30,
       MEETING_STREAM_SAMPLE_RATE: 24000,
       MEETING_SYSTEM_VAD_THRESHOLD: 0.3,
-      credentialGeneration: 0,
-      resolveEnterpriseMeetingOptions: async (_event, current) => current,
-      enterpriseMeetingConnectOptions: async () => ({}),
       getMeetingConnectionKey: () => "key",
       getMeetingStreamingClient: () => Streaming,
       attachMeetingStreamingHandlers: (streaming, _win, label) => {
         streaming.label = label;
       },
       fetchRealtimeToken: async (_event, _options, streams) => (streams ? ["k", "k"] : "k"),
-      assertMeetingAllowed() {},
       debugLogger: { error() {}, info() {} },
-      isSignInRefusal: () => false,
-      isAudioPolicyRefusal: () => false,
     }
   );
   return { ...closures, replayed };
@@ -1062,22 +866,7 @@ test("a reconnect takes nothing from a dropped client that queues nothing", asyn
   assert.deepEqual(run.replayed.mic, [[3, 3000]]);
 });
 
-test("a reconnect refused under org policy ends the meeting instead of restoring old sockets", () => {
-  const reconnectCatch = source.slice(
-    source.indexOf('debugLogger.error("Meeting stream reconnect failed"'),
-    source.indexOf("return canRestoreOld;")
-  );
-  assert.match(
-    reconnectCatch,
-    /if \(isAudioPolicyRefusal\(error\)\) \{\s*this\._stopMeetingForPolicy\(error\.code\);\s*return true;/
-  );
-  assert.match(
-    source,
-    /this\._stopMeetingForPolicy = \(reason = "policyRestricted", expectedSessionId, auditReason\) => \{[\s\S]{0,900}?meetingConnectionOptions = null;[\s\S]{0,900}?broadcastToWindows\("meeting-transcription-error", reason\)/
-  );
-});
-
-test("meeting connect and reconnect unpack gateway credential objects and pass meetingMode + 24k inputSampleRate", async () => {
+test("meeting reconnect passes meetingMode, a 24k inputSampleRate and the keyterms to each track", async () => {
   const connectedArgs = [];
   class Client {
     async connect(opts) {
@@ -1087,43 +876,25 @@ test("meeting connect and reconnect unpack gateway credential objects and pass m
     async disconnect() {}
   }
 
-  const gatewayUrl = "wss://openwhispr-gemini-stt-us-123.us-east4.run.app/v1/gemini/live";
   const { reconnect } = reconnectHarness(
     Client,
     {
       provider: "gemini-realtime",
       model: "gemini-3.5-transcribe-live",
-      mode: "openwhispr",
+      mode: "byok",
       language: "en",
       keyterms: ["OpenWhispr", "Alice Chen"],
     },
     {
-      fetchRealtimeToken: async () => [
-        {
-          token: "gw_mic_token_1234567890",
-          gatewayUrl,
-          model: "gemini-3.5-transcribe-live",
-          targetLanguage: "en",
-          omitLanguage: false,
-        },
-        {
-          token: "gw_sys_token_1234567890",
-          gatewayUrl,
-          model: "gemini-3.5-transcribe-live",
-          targetLanguage: "en",
-          omitLanguage: false,
-        },
-      ],
+      fetchRealtimeToken: async () => ["mic_key_1234567890", "sys_key_1234567890"],
     }
   );
 
   assert.equal(await reconnect(), true);
   assert.equal(connectedArgs.length, 2);
-  assert.equal(connectedArgs[0].token, "gw_mic_token_1234567890");
-  assert.equal(connectedArgs[1].token, "gw_sys_token_1234567890");
+  assert.equal(connectedArgs[0].token, "mic_key_1234567890");
+  assert.equal(connectedArgs[1].token, "sys_key_1234567890");
   for (const opts of connectedArgs) {
-    assert.equal(opts.gatewayUrl, gatewayUrl);
-    assert.equal(opts.websocketUrl, gatewayUrl);
     assert.equal(opts.meetingMode, true);
     assert.equal(opts.inputSampleRate, 24000);
     assert.deepEqual(opts.keyterms, ["OpenWhispr", "Alice Chen"]);
@@ -1241,12 +1012,11 @@ test("prepareMeetingTranscription and meeting-transcription-cancel guard against
     meetingConnectionKey: null,
     clearMeetingPreparedIdleTimer() {},
     getMeetingConnectionKey: (opts) => opts.provider,
-    resolveEnterpriseMeetingOptions: async (_e, opts) => opts,
+    resolveMeetingOptions: async (_e, opts) => opts,
     getMeetingSystemAudioPlan: async () => {
       await planGate.promise;
       return { mode: "native", strategy: "native" };
     },
-    isCloudMeteredMeeting: () => false,
     isMeetingStreamingConnected: () => false,
     assertMeetingCredential() {},
     toPolicyFailure: (err) => ({ success: false, error: err?.message || String(err) }),
@@ -1342,9 +1112,8 @@ test("R1-H3: stale prepare finishing connect does not tear down a newer prepare'
     meetingConnectionKey: null,
     clearMeetingPreparedIdleTimer() {},
     getMeetingConnectionKey: (opts) => opts.provider,
-    resolveEnterpriseMeetingOptions: async (_e, opts) => opts,
+    resolveMeetingOptions: async (_e, opts) => opts,
     getMeetingSystemAudioPlan: async () => ({ mode: "native", strategy: "native" }),
-    isCloudMeteredMeeting: () => false,
     isMeetingStreamingConnected: () => false,
     assertMeetingCredential() {},
     toPolicyFailure: (err) => ({ success: false, error: err?.message || String(err) }),
@@ -1588,11 +1357,4 @@ test("R2-M4 & R2-L7: cleanupActiveDiarizationSpoolsSync latches shutdown, cleans
   assert.equal(openMeetingPcm("system"), null);
   assert.equal(openMeetingPcm("mic"), null);
   assert.equal(createdPaths.length, 1);
-});
-
-test("R1-H1: ipcHandlers restores pending meeting admission on MEETING_GEMINI_DISABLED / MEETING_GEMINI_UNAVAILABLE", () => {
-  assert.match(
-    source,
-    /const restorePending =\s*result\?\.code === "MEETING_GEMINI_DISABLED" \|\|\s*result\?\.code === "MEETING_GEMINI_UNAVAILABLE";\s*this\._meetingAdmission\.end\(sessionId, \{ restorePending \}\);/
-  );
 });

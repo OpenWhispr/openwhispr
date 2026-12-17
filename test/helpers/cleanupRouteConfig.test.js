@@ -4,7 +4,12 @@ const { loadAudioManager } = require("./harness/audioManager");
 
 // Pin both cleanup routes against bridge defaults (local: 0.7, Anthropic/enterprise: 0.3).
 // Only direct Gemini defers to model defaults; stale provider selections must not leak.
-async function loadRouteResolver(t, provider = "test", mode = "providers") {
+async function loadRouteResolver(
+  t,
+  provider = "test",
+  mode = "providers",
+  model = "cleanup-model"
+) {
   const { vite } = await loadAudioManager(t, {
     cachePrefix: "openwhispr-cleanup-route-config-test-",
     settingsKey: "__cleanupRouteConfigSettings",
@@ -12,7 +17,7 @@ async function loadRouteResolver(t, provider = "test", mode = "providers") {
       "/stores/settingsStore": `
         export const getSettings = () => globalThis.__cleanupRouteConfigSettings;
         export const getEffectiveCleanupModel = () => "cleanup-model";
-        export const selectResolvedLLMConfig = () => ({ model: "cleanup-model", provider: ${JSON.stringify(provider)}, mode: ${JSON.stringify(mode)} });
+        export const selectResolvedLLMConfig = () => ({ model: ${JSON.stringify(model)}, provider: ${JSON.stringify(provider)}, mode: ${JSON.stringify(mode)} });
         export const isCloudCleanupMode = () => false;
         export const isCloudDictationAgentMode = () => false;
         export const isCloudTranslationMode = () => false;
@@ -107,4 +112,13 @@ test("the agent route keeps its provider defaults", async (t) => {
   assert.equal(route.kind, "agent");
   assert.equal(route.config.temperature, undefined);
   assert.equal(route.config.requireCompleteOutput, undefined);
+});
+
+test("cleanup with no model chosen is skipped rather than sent to an empty model", async (t) => {
+  const resolveRoute = await loadRouteResolver(t, "openai", "providers", "  ");
+
+  const route = resolveRoute("so um clean this up");
+
+  assert.equal(route.kind, "skip");
+  assert.equal(route.cleanupReachable, false);
 });

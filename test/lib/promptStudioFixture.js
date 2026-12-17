@@ -4,7 +4,7 @@ const { mountAuditDom } = require("./settingsAuditHarness");
 const { createRendererServer } = require("./rendererTestHarness");
 
 // Shared PromptStudio mount: happy-dom audit DOM plus the module mocks the
-// studio needs (policy/settings stores, inference resolvers, ReasoningService
+// studio needs (settings store, inference resolvers, ReasoningService
 // call capture, textarea probe). Returns { dom, container, root, observed,
 // PromptStudio, resolvePrompt, click } — `observed.pending` settles the fake
 // ReasoningService request, `observed.edit` is the rows-16 textarea's props.
@@ -18,29 +18,21 @@ async function mountPromptStudio(t) {
     mockModules: {
       "react-i18next": `const t = key => key; export const useTranslation = () => ({t});`,
       "/i18n": `export const normalizeUiLanguage = value => value; export default { getFixedT: () => (key, options) => options.defaultValue };`,
-      "/hooks/usePolicy": `
-        import { create } from "zustand";
-        const policy = create(() => ({patch: {}}));
-        globalThis.__promptStudio.policy = policy;
-        export const usePolicySnapshot = () => policy();`,
-      "/stores/enterpriseIdentityStore": `export const useManagedScopeResolution = () => ({ kind: "manual" });`,
       "/utils/agentName": `export const useAgentName = () => ({agentName: "Whisper"});`,
       "/models/ModelRegistry": `export const getModelProvider = () => "openai";`,
       "/utils/logger": `export default {debug() {}, error() {}};`,
       "/utils/snippets": `export const getLlmDictionaryWords = settings => settings.customDictionary; export const splitSharedDictionaryWords = words => ({personal: [...words], shared: []});`,
-      "/helpers/dictationAgentInference": `export const resolveDictationAgentInference = settings => ({reachable: true, model: settings.dictationAgentModel || "auto", displayProvider: settings.dictationAgentProvider || "openwhispr", config: {provider: "openwhispr", customApiKey: settings.dictationAgentCustomApiKey, lanUrl: settings.dictationAgentRemoteUrl}});`,
-      "/helpers/dictationTranslationInference": `export const resolveDictationTranslationInference = settings => ({reachable: true, model: settings.translationModel || "auto", displayProvider: settings.translationProvider || "openwhispr", config: {provider: "openwhispr", inferenceScope: "dictationTranslation", customApiKey: settings.translationCustomApiKey, lanUrl: settings.translationRemoteUrl}});`,
+      "/helpers/dictationAgentInference": `export const resolveDictationAgentInference = settings => ({reachable: true, model: settings.dictationAgentModel || "auto", displayProvider: settings.dictationAgentProvider || "openai", config: {provider: "openai", customApiKey: settings.dictationAgentCustomApiKey, lanUrl: settings.dictationAgentRemoteUrl}});`,
+      "/helpers/dictationTranslationInference": `export const resolveDictationTranslationInference = settings => ({reachable: true, model: settings.translationModel || "auto", displayProvider: settings.translationProvider || "openai", config: {provider: "openai", inferenceScope: "dictationTranslation", customApiKey: settings.translationCustomApiKey, lanUrl: settings.translationRemoteUrl}});`,
       "/stores/settingsStore": `
         import { create } from "zustand";
         export const useSettingsStore = create(set => ({
-          uiLanguage: "en", preferredLanguage: "fr", chineseScriptPreference: "auto", isSignedIn: true,
-          enterpriseSetupMode: "manual",
+          uiLanguage: "en", preferredLanguage: "fr", chineseScriptPreference: "auto",
           customDictionary: ["OpenWhispr"],
-          cleanupMode: "openwhispr", cleanupCloudMode: "openwhispr",
-          dictationAgentCloudMode: "openwhispr", translationCloudMode: "openwhispr",
-          useCleanupModel: true, cleanupModel: "auto", cleanupDisableThinking: true,
-          useDictationAgent: true, dictationAgentMode: "openwhispr", dictationAgentModel: "auto",
-          useDictationTranslation: true, translationMode: "openwhispr", translationModel: "auto",
+          cleanupMode: "providers",
+          useCleanupModel: true, cleanupModel: "gpt-5-mini", cleanupDisableThinking: true,
+          useDictationAgent: true, dictationAgentMode: "providers", dictationAgentModel: "gpt-5-mini",
+          useDictationTranslation: true, translationMode: "providers", translationModel: "gpt-5-mini",
           translationTargetLanguage: "es", translationRemoteUrl: "",
           customPrompts: {cleanup: "Saved {{agentName}}", dictationAgent: "Saved {{agentName}}", translate: "Saved {{agentName}}"},
           setCustomPrompt: (kind, value) => {
@@ -49,10 +41,6 @@ async function mountPromptStudio(t) {
           },
         }));
         globalThis.__promptStudio.store = useSettingsStore;
-        export const selectPolicyEffectiveSettings = (s, policy) => ({...s, ...policy.patch});
-        export const selectIsCloudCleanupMode = s => s.isSignedIn && s.cleanupMode === "openwhispr" && s.cleanupCloudMode === "openwhispr";
-        export const selectIsCloudDictationAgentMode = s => s.isSignedIn && s.dictationAgentMode === "openwhispr" && s.dictationAgentCloudMode === "openwhispr";
-        export const selectIsCloudTranslationMode = s => s.isSignedIn && s.translationMode === "openwhispr" && s.translationCloudMode === "openwhispr";
       `,
       "/services/ReasoningService": `export default { processText(...args) {
         globalThis.__promptStudio.calls.push(args);

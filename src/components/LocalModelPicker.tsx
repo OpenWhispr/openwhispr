@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
+
 import { ProviderTabs } from "./ui/ProviderTabs";
 import { DownloadProgressBar } from "./ui/DownloadProgressBar";
 import { ConfirmDialog } from "./ui/dialog";
@@ -17,18 +17,7 @@ import { MODEL_PICKER_COLORS, type ColorScheme } from "../utils/modelPickerStyle
 import { getProviderIcon, isMonochromeProvider } from "../utils/providerIcons";
 import type { InferenceScope } from "../config/inferenceScopes";
 import { useSettingsStore, selectResolvedLLMConfig } from "../stores/settingsStore";
-import { usePolicySnapshot } from "../hooks/usePolicy";
-import { usePolicyStore } from "../stores/policyStore";
-import {
-  getManagedScopeResolution,
-  useEnterpriseIdentityStore,
-} from "../stores/enterpriseIdentityStore";
-import {
-  isAgentAllowed,
-  isLocalModelAllowedByPolicy,
-  isModeAllowedByPolicy,
-  localModelRowRefusal,
-} from "../stores/policyRules";
+
 import { isListedModel } from "../models/legacyModels";
 
 type SettingsSnapshot = ReturnType<typeof useSettingsStore.getState>;
@@ -45,36 +34,19 @@ function captureSelectionLease(scope: InferenceScope) {
   const snapshot = () => {
     const state = useSettingsStore.getState();
     const config = selectResolvedLLMConfig(state, scope);
-    return JSON.stringify([config.mode, config.provider, config.model, state.enterpriseSetupMode]);
+    return JSON.stringify([config.mode, config.provider, config.model, "manual"]);
   };
-  const allowed = () =>
-    getManagedScopeResolution(scope, useSettingsStore.getState().enterpriseSetupMode).kind ===
-      "manual" &&
-    isModeAllowedByPolicy(usePolicyStore.getState(), "llm", "local") &&
-    (!["dictationAgent", "dictationAgentVision", "chatIntelligence"].includes(scope) ||
-      isAgentAllowed(usePolicyStore.getState()));
   const initial = snapshot();
   const initialState = useSettingsStore.getState();
   const startedEnabled = isScopeEnabled(initialState, scope);
   const stillEnabled = (state: SettingsSnapshot) => !startedEnabled || isScopeEnabled(state, scope);
-  let current = selectResolvedLLMConfig(initialState, scope).mode === "local" && allowed();
+  let current = selectResolvedLLMConfig(initialState, scope).mode === "local";
   const unsubscribeSettings = useSettingsStore.subscribe((state) => {
     if (snapshot() !== initial || !stillEnabled(state)) current = false;
   });
-  const unsubscribePolicy = usePolicyStore.subscribe(() => {
-    if (!allowed()) current = false;
-  });
-  const unsubscribeIdentity = useEnterpriseIdentityStore.subscribe(() => {
-    if (!allowed()) current = false;
-  });
   return {
-    isCurrent: () =>
-      current && snapshot() === initial && stillEnabled(useSettingsStore.getState()) && allowed(),
-    release: () => {
-      unsubscribeSettings();
-      unsubscribePolicy();
-      unsubscribeIdentity();
-    },
+    isCurrent: () => current && snapshot() === initial && stillEnabled(useSettingsStore.getState()),
+    release: unsubscribeSettings,
   };
 }
 
@@ -124,11 +96,9 @@ export default function LocalModelPicker({
   selectionScope,
 }: LocalModelPickerProps) {
   const { t } = useTranslation();
-  const policy = usePolicySnapshot();
+
   const visible = usePanelVisible();
   const scope = modelType === "llm" ? "llm" : "transcription";
-  const modelAllowed = (modelId: string): boolean =>
-    isLocalModelAllowedByPolicy(policy, scope, modelId);
   const [downloadedInventory, setDownloadedInventory] = useState<{
     modelType: ModelType;
     ids: Set<string>;
@@ -268,7 +238,6 @@ export default function LocalModelPicker({
       !downloadedModels ||
       dirtyRef.current ||
       !selectedModel ||
-      !isLocalModelAllowedByPolicy(usePolicyStore.getState(), scope, selectedModel) ||
       !knownModelIds.has(selectedModel) ||
       downloadedModels.has(selectedModel)
     ) {
@@ -328,12 +297,7 @@ export default function LocalModelPicker({
         downloadedModels: downloaded,
         knownModelIds: known,
       } = selectionStateRef.current;
-      if (
-        current !== selectedWhenStarted ||
-        !isLocalModelAllowedByPolicy(usePolicyStore.getState(), scope, downloadedId) ||
-        (current && !isLocalModelAllowedByPolicy(usePolicyStore.getState(), scope, current))
-      )
-        return;
+      if (current !== selectedWhenStarted) return;
 
       const selectionGone = downloaded && known.has(current) && !downloaded.has(current);
       if (!current || selectionGone) {
@@ -363,10 +327,8 @@ export default function LocalModelPicker({
   const isModelDownloaded = (model: LocalModel) =>
     downloadedModels?.has(model.id) || model.isDownloaded || model.downloaded;
   const listedProviders = providers.filter((provider) =>
-    provider.models.some(
-      (model) =>
-        (modelAllowed(model.id) || isModelDownloaded(model)) &&
-        isListedModel(model, model.id === selectedModel, isModelDownloaded(model))
+    provider.models.some((model) =>
+      isListedModel(model, model.id === selectedModel, isModelDownloaded(model))
     )
   );
   // A provider left with nothing to list (its selected legacy model was deleted)
@@ -409,35 +371,26 @@ export default function LocalModelPicker({
         </div>
       )}
 
-      <LocalModelPolicyNotice
-        scope={scope}
-        hasSupportedModel={allModels.some((model) => modelAllowed(model.id))}
-      />
       <div className="mt-2">
         <h5 className={`${styles.header} mb-2`}>{t("common.availableModels")}</h5>
 
         <ModelCardList
-          models={models
-            .filter((model) => modelAllowed(model.id) || isModelDownloaded(model))
-            .map((model): ModelCardOption => ({
-              value: model.id,
-              label: model.name,
-              description: model.size,
-              specUrl: model.specUrl,
-              icon: getProviderIcon(displayedProviderId),
-              invertInDark: isMonochromeProvider(displayedProviderId),
-              recommended: model.recommended,
-              legacy: model.legacy,
-              policyBlocked: !modelAllowed(model.id),
-              policyRefusal: localModelRowRefusal(usePolicyStore.getState(), scope),
-              isDownloaded: isModelDownloaded(model),
-              isDownloading: isDownloadingModel(model.id),
-              isCancelling: isCancellingModel(model.id),
-            }))}
+          models={models.map((model): ModelCardOption => ({
+            value: model.id,
+            label: model.name,
+            description: model.size,
+            specUrl: model.specUrl,
+            icon: getProviderIcon(displayedProviderId),
+            invertInDark: isMonochromeProvider(displayedProviderId),
+            recommended: model.recommended,
+            legacy: model.legacy,
+            isDownloaded: isModelDownloaded(model),
+            isDownloading: isDownloadingModel(model.id),
+            isCancelling: isCancellingModel(model.id),
+          }))}
           selectedModel={selectedModel}
           onModelSelect={(modelId) => {
-            if (isLocalModelAllowedByPolicy(usePolicyStore.getState(), scope, modelId))
-              onModelSelect(modelId);
+            onModelSelect(modelId);
           }}
           onDownload={handleDownload}
           onDelete={handleDelete}

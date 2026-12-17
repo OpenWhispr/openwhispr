@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { CompactAuthenticationFlow } from "./CompactAuthenticationFlow";
 import UseCaseStep from "./onboarding/UseCaseStep";
 import { hasUseCaseIntent } from "./onboarding/useCases";
 import OnboardingShell, { OnboardingStepHeader } from "./onboarding/OnboardingShell";
@@ -16,10 +15,8 @@ import { ByokProviderStep } from "./onboarding/ProviderSetupStep";
 import { LocalSetupStep, LocalSetupStepPlaceholder } from "./onboarding/LocalSetupStep";
 import { planLocalSetup, proceedWithLocalSetup } from "./onboarding/localSetupFlow";
 import { useLocalSetupSpace } from "./onboarding/useLocalSetupSpace";
-import { RequiredModelDownloadStep } from "./onboarding/RequiredModelDownloadStep";
 import { AlertDialog } from "./ui/dialog";
 import { useToast } from "./ui/useToast";
-import { useAuth } from "../hooks/useAuth";
 import { usePermissions } from "../hooks/usePermissions";
 import { useClipboard } from "../hooks/useClipboard";
 import { useScreenRecordingPermission } from "../hooks/useScreenRecordingPermission";
@@ -27,13 +24,8 @@ import { useSystemAudioPermission } from "../hooks/useSystemAudioPermission";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useHotkeyRegistration } from "../hooks/useHotkeyRegistration";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
-import { useWorkspace } from "../hooks/useWorkspace";
-import { useRequiredLocalModels } from "../hooks/useRequiredLocalModels";
 import { useComputerProfile } from "../hooks/useComputerProfile";
 import { useRegistryVersion } from "../hooks/useRegistryVersion";
-import { usePolicySnapshot } from "../hooks/usePolicy";
-import { usePolicyStore } from "../stores/policyStore";
-import { isAgentAllowed, isScreenContextAllowed } from "../stores/policyRules";
 import { useSettingsStore } from "../stores/settingsStore";
 import { localSetupMinimumSpaceGb, type LocalSetupPlan } from "../config/localSetup";
 import type { LocalSetupHandOff } from "./onboarding/useLocalSetupDownloads";
@@ -58,8 +50,6 @@ import {
   areRequiredPermissionsMet,
   supportsOnboardingScreenContext,
 } from "../utils/permissions";
-import { cloudPost } from "../services/cloudApi";
-import { signOut } from "../lib/auth";
 import logger from "../utils/logger";
 import {
   COMPACT_STEPS,
@@ -67,17 +57,12 @@ import {
   getNextOnboardingStep,
   getNotesFooterAction,
   getOnboardingProgress,
-  canLeaveRequiredModels,
   getOnboardingRoute,
   getOnboardingWindowMode,
   getStepAfterSkippingAssistantHotkey,
-  isSetupDecisionStep,
   reconcileStepWithRoute,
   resetOnboardingProgress,
-  resolveEnterpriseWorkspaceForOnboarding,
   shouldInitializeMacAccessibilityFeatures,
-  shouldSkipOnboardingSetupChoice,
-  type OnboardingAuthDraft,
   type OnboardingByokDraft,
   type OnboardingResumeState,
   type OnboardingSetupMode,
@@ -98,13 +83,12 @@ import { ActivationModeSelector } from "./ui/ActivationModeSelector";
 import LinuxPttSetupInfo from "./ui/LinuxPttSetupInfo";
 import WaylandShortcutSetupInfo from "./ui/WaylandShortcutSetupInfo";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
-import { ACCOUNTS_ENABLED } from "../config/accounts";
 
 interface OnboardingFlowProps {
   onComplete: (options?: { openSettings?: boolean; setupMode?: OnboardingCompletionMode }) => void;
 }
 
-type OnboardingCompletionMode = Exclude<OnboardingSetupMode, null> | "managed";
+type OnboardingCompletionMode = Exclude<OnboardingSetupMode, null>;
 
 function DemoHotkeyDescription({ text, hotkey }: { text: string; hotkey: string }) {
   const hotkeyStart = text.indexOf(hotkey);
@@ -127,11 +111,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   // Read as onboarding opens, so it has long landed by the local setup step.
   const computerProfile = useComputerProfile();
   const registryVersion = useRegistryVersion();
-  const { isSignedIn } = useAuth();
-  const agentAllowed = usePolicyStore(isAgentAllowed);
-  const screenContextAllowed = usePolicyStore(isScreenContextAllowed);
-  const localOnly = usePolicyStore((state) => state.localOnly);
-  const requireSignIn = usePolicyStore((state) => state.requireSignIn);
   const settings = useSettingsStore(
     useShallow((state) => ({
       dictationKey: state.dictationKey,
@@ -154,7 +133,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       setEnglishVariantPreference: state.setEnglishVariantPreference,
       setVoiceAgentScreenContext: state.setVoiceAgentScreenContext,
       setCloudReasoningForAllScopes: state.setCloudReasoningForAllScopes,
-      setCloudTranscriptionForAllScopes: state.setCloudTranscriptionForAllScopes,
       updateCleanupSettings: state.updateCleanupSettings,
     }))
   );
@@ -163,28 +141,12 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     setSession,
     goTo,
     goBack,
-    setAuthPath,
     setSetupMode,
     setSelfHostedRequested,
     setScreenContextRequested,
     setPermissionGuide,
     clearSession,
   } = useOnboardingSession();
-
-  useEffect(() => {
-    if ((!localOnly && ACCOUNTS_ENABLED) || session.currentStepId !== "auth") return;
-    setAuthPath("guest");
-    goTo("permissions");
-  }, [localOnly, session.currentStepId, setAuthPath, goTo]);
-
-  const handleLogout = useCallback(async () => {
-    await signOut();
-    resetOnboardingProgress(localStorage);
-    window.location.reload();
-  }, []);
-  // Set by Back on the permissions step: a signed-in user who asked to return to
-  // the auth step gets the welcome screen (where Log out lives), not auto-advance.
-  const [returnedToAuth, setReturnedToAuth] = useState(false);
 
   const { dictationHotkeyConfirmed, assistantHotkeyConfirmed } = session.resume;
   const [dictationHotkey, setDictationHotkey] = useState(() =>
@@ -262,18 +224,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     (successful: boolean) => updateResumeFlag("assistantDemoCompleted", successful),
     [updateResumeFlag]
   );
-  const updateAuthResumeState = useCallback(
-    (patch: Partial<OnboardingAuthDraft>) => {
-      setSession((current) => ({
-        ...current,
-        resume: {
-          ...current.resume,
-          auth: { ...current.resume.auth, ...patch },
-        },
-      }));
-    },
-    [setSession]
-  );
 
   useClipboard((dialog) =>
     setPermissionAlert({ title: dialog.title, description: dialog.description })
@@ -297,53 +247,10 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     loaded: hotkeyModeLoaded,
   } = useHotkeyModeInfo("onboarding", dictationHotkey);
   const { activationMode, setActivationMode } = settings;
-  // This hook also starts the membership fetch for already-authenticated users;
-  // relying on the login transition alone would leave resumed onboarding stuck
-  // waiting for workspace resolution after an app restart.
-  const {
-    active: activeWorkspace,
-    workspaces,
-    loaded: workspacesLoaded,
-    setActive: setActiveWorkspace,
-  } = useWorkspace();
-  const enterpriseWorkspace = useMemo(
-    () => resolveEnterpriseWorkspaceForOnboarding(activeWorkspace, workspaces),
-    [activeWorkspace, workspaces]
-  );
-  const skipSetupChoiceForEnterprise = shouldSkipOnboardingSetupChoice({
-    isSignedIn,
-    authPath: session.authPath,
-    setupMode: session.setupMode,
-    activeWorkspace: enterpriseWorkspace,
-  });
-
-  useEffect(() => {
-    if (
-      workspacesLoaded &&
-      !activeWorkspace &&
-      skipSetupChoiceForEnterprise &&
-      enterpriseWorkspace
-    ) {
-      setActiveWorkspace(enterpriseWorkspace.id);
-    }
-  }, [
-    activeWorkspace,
-    enterpriseWorkspace,
-    setActiveWorkspace,
-    skipSetupChoiceForEnterprise,
-    workspacesLoaded,
-  ]);
-
-  const workspaceResolutionPending =
-    isSignedIn &&
-    session.authPath === "account" &&
-    (!workspacesLoaded ||
-      (!activeWorkspace && skipSetupChoiceForEnterprise && Boolean(enterpriseWorkspace)));
   const hasConnectedCalendar =
     settings.gcalAccounts.length > 0 ||
     settings.mcalAccounts.length > 0 ||
     (platform === "darwin" && settings.appleCalendarConnected);
-  const screenContextEligible = agentAllowed && screenContextAllowed;
 
   // The setting turns on only once the permission is actually granted, so an
   // Enable click whose System Settings grant is abandoned can't leave screen
@@ -371,47 +278,21 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   // complete the opt-in the Enable click started. A system grant alone must
   // not enable Screen Context without the user's explicit opt-in.
   useEffect(() => {
-    if (!screenRecordingGranted || !screenContextEligible) return;
+    if (!screenRecordingGranted) return;
     if (screenContextRequested) {
       applyScreenContext();
     }
-  }, [applyScreenContext, screenContextEligible, screenContextRequested, screenRecordingGranted]);
+  }, [applyScreenContext, screenContextRequested, screenRecordingGranted]);
 
-  const requiredModels = useRequiredLocalModels();
-  // Latched for the session once the step is entered (or resumed at), so a
-  // mid-download policy refresh or the disk check settling can't rebuild the
-  // route out from under the user. Seeded from the persisted session because
-  // relaunching mid-download must resume on the step, not bounce off it while
-  // the disk check is still pending.
-  const requiredModelsLatchRef = useRef(session.currentStepId === "required-models");
-  const requiredModelsPending = requiredModelsLatchRef.current || requiredModels.missing.length > 0;
-  const [refusedRequiredModels, setRefusedRequiredModels] = useState<string[]>([]);
-
-  // The local setup's picks; null until the computer read and the policy have
-  // resolved (see planLocalSetup), and the step shows its empty frame meanwhile.
-  const policy = usePolicySnapshot();
   const computedLocalSetupPlan = useMemo(
     () =>
       planLocalSetup({
         profile: computerProfile,
-        policy,
-        guest: session.authPath === "guest",
         spokenLanguages: settings.spokenLanguages,
-        requiredModelIds: requiredModels.required,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
-    [
-      computerProfile,
-      policy,
-      requiredModels.required,
-      session.authPath,
-      settings.spokenLanguages,
-      registryVersion,
-    ]
+    [computerProfile, settings.spokenLanguages, registryVersion]
   );
-  // A policy refresh that is loading or failed must not take a built plan away:
-  // the step would unmount and cancel its downloads. The last plan stands until a
-  // resolved policy builds the next one.
   const [latchedLocalSetupPlan, setLatchedLocalSetupPlan] = useState<LocalSetupPlan | null>(null);
   if (computedLocalSetupPlan && computedLocalSetupPlan !== latchedLocalSetupPlan) {
     setLatchedLocalSetupPlan(computedLocalSetupPlan);
@@ -421,19 +302,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const route = useMemo(
     () =>
       getOnboardingRoute({
-        authPath: session.authPath,
         setupMode: session.setupMode,
-        agentAllowed,
-        requiredModelsPending,
-        skipSetupChoice: skipSetupChoiceForEnterprise,
       }),
-    [
-      agentAllowed,
-      requiredModelsPending,
-      session.authPath,
-      session.setupMode,
-      skipSetupChoiceForEnterprise,
-    ]
+    [session.setupMode]
   );
   const currentStepId = reconcileStepWithRoute(session.currentStepId, route);
 
@@ -446,25 +317,18 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   );
   const compact = COMPACT_STEPS.has(currentStepId);
   const windowMode = getOnboardingWindowMode(currentStepId);
-  const commitsSetupDecision =
-    isSetupDecisionStep(currentStepId, route) ||
-    (currentStepId === "assistant-hotkey" &&
-      !assistantHotkeyConfirmed &&
-      route.includes("assistant-demo") &&
-      isSetupDecisionStep("assistant-demo", route));
-  const setupDecisionPending = workspaceResolutionPending && commitsSetupDecision;
-  const notesFooterAction = getNotesFooterAction({ setupDecisionPending, hasConnectedCalendar });
+  const notesFooterAction = getNotesFooterAction({
+    setupDecisionPending: false,
+    hasConnectedCalendar,
+  });
   const assistantHotkeyFooterAction = getAssistantHotkeyFooterAction({
-    setupDecisionPending,
+    setupDecisionPending: false,
     assistantHotkeyConfirmed,
   });
   // Screen context only reaches the model once macOS has been relaunched after
   // the grant; until then the demo must not promise the assistant can see the card.
   const screenContextActive =
-    screenContextEligible &&
-    settings.voiceAgentScreenContext &&
-    screenRecordingGranted &&
-    !screenRecordingNeedsRelaunch;
+    settings.voiceAgentScreenContext && screenRecordingGranted && !screenRecordingNeedsRelaunch;
   const permissions = usePermissions(
     (dialog) => setPermissionAlert({ title: dialog.title, description: dialog.description }),
     {
@@ -522,21 +386,20 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       },
       openSettings: openSettings(window.electronAPI.openSystemAudioSettings),
     });
-  if (screenContextEligible)
-    guideRows.push({
-      id: "screen-context",
-      request: async () => {
-        setScreenContextRequested(true);
-        return requestScreenRecordingAccess();
-      },
-      onGranted: applyScreenContext,
-      check: async () => {
-        const result = await window.electronAPI.checkScreenRecordingAccess();
-        await checkScreenRecording();
-        return result;
-      },
-      openSettings: openSettings(window.electronAPI.openScreenRecordingSettings),
-    });
+  guideRows.push({
+    id: "screen-context",
+    request: async () => {
+      setScreenContextRequested(true);
+      return requestScreenRecordingAccess();
+    },
+    onGranted: applyScreenContext,
+    check: async () => {
+      const result = await window.electronAPI.checkScreenRecordingAccess();
+      await checkScreenRecording();
+      return result;
+    },
+    openSettings: openSettings(window.electronAPI.openScreenRecordingSettings),
+  });
   const guideReady = platform === "darwin" && systemAudio.loaded && screenRecordingLoaded;
   const supportsPermissionGuide =
     currentStepId === "permissions" || currentStepId === "assistant-demo";
@@ -574,10 +437,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     [currentStepId, setSession]
   );
 
-  useEffect(() => {
-    if (currentStepId === "required-models") requiredModelsLatchRef.current = true;
-  }, [currentStepId]);
-
   // New users default to hold-to-talk, but only where no mode was ever chosen
   // (the store's "tap" is a fallback) and once main has confirmed this desktop
   // supports it — the hook's placeholder says yes on every platform.
@@ -587,22 +446,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       setActivationMode("push");
     }
   }, [currentStepId, hotkeyModeLoaded, setActivationMode, supportsPushToTalk]);
-
-  // The auth step lands on "permissions" before the policy and disk checks
-  // settle (AppRouter's policy gate remounts this component mid-transition),
-  // so a persisted session can sit one step past the gate when the pending
-  // flag arrives. Pull the user back — only from permissions, the immediate
-  // post-auth screen, and only before the step was entered this session.
-  useEffect(() => {
-    if (
-      requiredModelsPending &&
-      currentStepId === "permissions" &&
-      !requiredModelsLatchRef.current &&
-      route.includes("required-models")
-    ) {
-      goTo("required-models");
-    }
-  }, [currentStepId, goTo, requiredModelsPending, route]);
 
   useEffect(() => {
     if (session.currentStepId !== currentStepId) {
@@ -722,21 +565,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     [settings, t]
   );
 
-  const syncUseCases = useCallback(() => {
-    if (!isSignedIn || session.authPath === "guest") return;
-    cloudPost("/api/onboarding-intent", {
-      useCases: settings.onboardingUseCases,
-      note: settings.onboardingUseCaseNote || undefined,
-      spokenLanguages: settings.spokenLanguages,
-    }).catch((error) => logger.warn("Failed to sync onboarding intent", { error }, "onboarding"));
-  }, [
-    isSignedIn,
-    session.authPath,
-    settings.onboardingUseCaseNote,
-    settings.onboardingUseCases,
-    settings.spokenLanguages,
-  ]);
-
   const finalizeOnboarding = useCallback(
     // beforeComplete runs once nothing else can stop the finish, so its writes never
     // outlive a failed one.
@@ -751,14 +579,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
           return;
         }
 
-        if (mode === "cloud") {
-          const health = await window.electronAPI?.cloudHealthCheck?.();
-          if (health && !health.ok && health.status === undefined) {
-            showFatalError(t(health.messageKey || "streaming.errors.cloudUnreachable.generic"));
-            return;
-          }
-        }
-
         await window.electronAPI?.saveAllKeysToEnv?.();
         await window.electronAPI?.markBundleMigrated?.();
         await window.electronAPI?.setOnboardingWindowMode?.("restore");
@@ -768,9 +588,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         discardPendingLocalSetup();
         beforeComplete?.();
 
-        const skippedAuth = session.authPath === "guest";
-        localStorage.setItem("authenticationSkipped", String(skippedAuth));
-        localStorage.setItem("skipAuth", String(skippedAuth));
         clearSession();
         localStorage.setItem("onboardingCompleted", "true");
         onComplete({ setupMode: mode });
@@ -787,23 +604,11 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       isFinishing,
       onComplete,
       registerHotkey,
-      session.authPath,
       showFatalError,
       t,
       withExtraDictationHotkeys,
     ]
   );
-
-  // Sessions saved on the old setup-choice step reconcile back to the last
-  // guided step once an Enterprise workspace is confirmed. Finish them without
-  // writing provider or model settings, just as if that had been their final
-  // step originally.
-  useEffect(() => {
-    if (!skipSetupChoiceForEnterprise || session.currentStepId !== "setup-choice" || isFinishing) {
-      return;
-    }
-    void finalizeOnboarding("managed");
-  }, [finalizeOnboarding, isFinishing, session.currentStepId, skipSetupChoiceForEnterprise]);
 
   const applyReasoningSelectionToAllScopes = useCallback(
     (mode: "byok") => {
@@ -851,61 +656,18 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     async (mode: Exclude<OnboardingSetupMode, null>, options?: { selfHosted?: boolean }) => {
       setSetupMode(mode);
       setSelfHostedRequested(!!options?.selfHosted);
-      if (mode === "cloud") {
-        settings.setCloudTranscriptionForAllScopes({
-          useLocalWhisper: false,
-          cloudTranscriptionMode: "openwhispr",
-          cloudTranscriptionProvider: "openwhispr",
-        });
-        if (agentAllowed) {
-          settings.setCloudReasoningForAllScopes({
-            cleanupCloudMode: "openwhispr",
-            cleanupProvider: "openwhispr",
-          });
-        } else {
-          // The policy-shortened route has no assistant setup. Avoid persisting
-          // a reasoning provider the workspace disallows, and keep dictation
-          // from attempting cleanup through an unconfigured LLM.
-          settings.updateCleanupSettings({ useCleanupModel: false });
-        }
-        await finalizeOnboarding("cloud");
-        return;
-      }
       const nextRoute = getOnboardingRoute({
-        authPath: session.authPath,
         setupMode: mode,
-        agentAllowed,
-        requiredModelsPending,
       });
       const next = getNextOnboardingStep("setup-choice", nextRoute);
       if (next) goTo(next);
     },
-    [
-      agentAllowed,
-      finalizeOnboarding,
-      goTo,
-      requiredModelsPending,
-      session.authPath,
-      setSelfHostedRequested,
-      setSetupMode,
-      settings,
-    ]
+    [goTo, setSelfHostedRequested, setSetupMode]
   );
-
-  const requestCloudSetup = useCallback(() => {
-    if (isSignedIn) {
-      void handleSetupSelection("cloud");
-      return;
-    }
-    setSetupMode("cloud");
-    setAuthPath(null);
-    goTo("auth");
-  }, [goTo, handleSetupSelection, isSignedIn, setAuthPath, setSetupMode]);
 
   const continueFromCurrentStep = useCallback(async () => {
     // An error from an earlier failed attempt must not outlive the retry.
     showFatalError(null);
-    if (setupDecisionPending) return;
     if (currentStepId === "permissions") {
       if (platform === "darwin" && !permissions.accessibilityPermissionGranted) {
         setAccessibilitySkipped(true);
@@ -919,8 +681,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       const writesBritish =
         settings.spokenLanguages.includes("en-GB") && !settings.spokenLanguages.includes("en-US");
       settings.setEnglishVariantPreference(writesBritish ? "en-GB" : "as-transcribed");
-    } else if (currentStepId === "use-cases") {
-      syncUseCases();
     } else if (currentStepId === "dictation-hotkey") {
       const registered = await registerHotkey(withExtraDictationHotkeys(dictationHotkey));
       if (!registered) {
@@ -942,10 +702,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
           goTo(nextAfterSkip);
           return;
         }
-        if (skipSetupChoiceForEnterprise) {
-          await finalizeOnboarding("managed");
-          return;
-        }
         if (session.setupMode) await finalizeOnboarding(session.setupMode);
         return;
       }
@@ -961,13 +717,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
           return;
         }
       }
-    } else if (currentStepId === "byok-dictation") {
-      // When policy disallows the assistant, its step is off-route and no
-      // LLM gets configured. Turn cleanup off so dictations do not route to a
-      // default provider with no credential behind it.
-      if (!route.includes("byok-assistant")) {
-        settings.updateCleanupSettings({ useCleanupModel: false });
-      }
     } else if (currentStepId === "byok-assistant") {
       applyReasoningSelectionToAllScopes("byok");
     }
@@ -978,10 +727,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       return;
     }
 
-    if (skipSetupChoiceForEnterprise) {
-      await finalizeOnboarding("managed");
-      return;
-    }
     if (session.setupMode) await finalizeOnboarding(session.setupMode);
   }, [
     applyReasoningSelectionToAllScopes,
@@ -1000,21 +745,12 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     setDictationHotkeyConfirmed,
     settings,
     showFatalError,
-    syncUseCases,
     t,
     withExtraDictationHotkeys,
-    setupDecisionPending,
-    skipSetupChoiceForEnterprise,
   ]);
 
   const canContinue = (() => {
     switch (currentStepId) {
-      case "required-models":
-        return canLeaveRequiredModels({
-          loading: requiredModels.loading,
-          missing: requiredModels.missing,
-          refused: refusedRequiredModels,
-        });
       case "permissions":
         return areRequiredPermissionsMet(permissions.micPermissionGranted);
       case "languages":
@@ -1041,81 +777,18 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
 
   const renderStep = () => {
     switch (currentStepId) {
-      case "auth":
-        return (
-          <div className="min-h-full w-full">
-            <CompactAuthenticationFlow
-              resumeState={session.resume.auth}
-              onResumeStateChange={updateAuthResumeState}
-              autoContinue={!returnedToAuth}
-              onSignOut={() => void handleLogout()}
-              onContinueWithoutAccount={
-                requireSignIn
-                  ? undefined
-                  : () => {
-                      // Guests continue onto their route's permissions step — jumping
-                      // straight to setup-choice would skip the permission grants and
-                      // hotkey the guest route exists to guarantee (see flow.ts).
-                      setReturnedToAuth(false);
-                      setAuthPath("guest");
-                      goTo("permissions");
-                    }
-              }
-              onAuthComplete={() => {
-                setReturnedToAuth(false);
-                setAuthPath("account");
-                goTo(session.setupMode === "cloud" ? "setup-choice" : "permissions");
-              }}
-            />
-          </div>
-        );
-
-      case "required-models":
-        return (
-          <div className="h-full w-full pt-2">
-            <OnboardingStepHeader
-              title={t("onboarding.requiredModels.title")}
-              wideTitle
-              description={t("onboarding.requiredModels.description", {
-                organization:
-                  activeWorkspace?.name ?? t("onboarding.requiredModels.genericOrganization"),
-              })}
-            />
-            <RequiredModelDownloadStep
-              required={requiredModels.required}
-              missing={requiredModels.missing}
-              loading={requiredModels.loading}
-              refresh={requiredModels.refresh}
-              onProceed={() => void continueFromCurrentStep()}
-              onRefusedChange={setRefusedRequiredModels}
-            />
-          </div>
-        );
-
       case "permissions":
         return (
           <CompactPermissionsStep
             permissions={permissions}
             guide={{ ...permissionGuide, ready: guideReady }}
             systemAudio={systemAudio}
-            screenContext={
-              screenContextEligible
-                ? {
-                    enabled: settings.voiceAgentScreenContext,
-                    granted: screenRecordingGranted,
-                    needsRelaunch: screenRecordingNeedsRelaunch,
-                    request: enableScreenContext,
-                  }
-                : undefined
-            }
-            onBack={
-              session.history.length > 0
-                ? () => {
-                    setReturnedToAuth(true);
-                    goBack();
-                  }
-                : undefined
-            }
+            screenContext={{
+              enabled: settings.voiceAgentScreenContext,
+              granted: screenRecordingGranted,
+              needsRelaunch: screenRecordingNeedsRelaunch,
+              request: enableScreenContext,
+            }}
             onContinue={() => void continueFromCurrentStep()}
           />
         );
@@ -1285,7 +958,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
           screenRecordingNeedsRelaunch;
         const showScreenContextPrompt =
           assistant &&
-          screenContextEligible &&
           supportsOnboardingScreenContext(platform) &&
           screenRecordingLoaded &&
           (!screenContextActive || enabledScreenContextInDemo);
@@ -1406,12 +1078,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
               description={t("onboarding.rehaul.setupChoice.description")}
             />
             <SetupChoiceStep
-              isSignedIn={isSignedIn}
-              agentAllowed={agentAllowed}
               localSpaceGb={localSpaceGb}
-              spokenLanguages={session.authPath === "guest" ? [] : settings.spokenLanguages}
+              spokenLanguages={settings.spokenLanguages}
               onSelect={(mode, options) => void handleSetupSelection(mode, options)}
-              onRequestAuthentication={requestCloudSetup}
             />
           </div>
         );
@@ -1453,27 +1122,17 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
               wideDescription
               description={
                 <span className="mx-auto block max-w-md">
-                  {t(
-                    localSetupPlan?.organizationRunsText
-                      ? "onboarding.rehaul.localSetup.subtitleOrganizationText"
-                      : "onboarding.rehaul.localSetup.subtitle"
-                  )}
+                  {t("onboarding.rehaul.localSetup.subtitle")}
                 </span>
               }
             />
-            {/* The computer and policy reads finish long before anyone gets
-                here; until they do, the card's frame holds its place. A policy
-                that couldn't be read says so (it is read again on focus). */}
             {localSetupPlan ? (
               <LocalSetupStep
                 plan={localSetupPlan}
                 onProceed={(handOff) => void proceedLocalSetup(handOff)}
-                onUseCloud={requestCloudSetup}
               />
             ) : (
-              <LocalSetupStepPlaceholder
-                message={policy.status === "error" ? t("common.policyUnresolved") : undefined}
-              />
+              <LocalSetupStepPlaceholder />
             )}
           </div>
         );
@@ -1498,18 +1157,16 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     hasShellNavigation &&
     !choiceStep &&
     !inlineProviderStep &&
-    (!inlineGatedStep || canContinue || setupDecisionPending) &&
+    (!inlineGatedStep || canContinue) &&
     (!notesStep || notesFooterAction !== "skip") &&
     (!assistantHotkeyStep || assistantHotkeyFooterAction !== "skip");
   // Practice remains skippable if it cannot complete. Calendar connections and the
   // Assistant shortcut are optional, so both start with Skip and replace it with
-  // Continue once configured. While the setup decision is pending, a disabled
-  // Continue stands in for Skip.
+  // Continue once configured.
   const showsSkip =
-    !setupDecisionPending &&
-    ((demoStep && !canContinue) ||
-      (notesStep && notesFooterAction === "skip") ||
-      (assistantHotkeyStep && assistantHotkeyFooterAction === "skip"));
+    (demoStep && !canContinue) ||
+    (notesStep && notesFooterAction === "skip") ||
+    (assistantHotkeyStep && assistantHotkeyFooterAction === "skip");
 
   return (
     <>
@@ -1518,13 +1175,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         stepKey={currentStepId}
         // History is the only Back gate. This preserves the branch's provider
         // escape path and also lets users return from setup choice/languages.
-        // The required-models step is the exception: it is an org-mandated
-        // blocker, so backing out of it (to auth) is suppressed.
-        onBack={
-          hasShellNavigation && session.history.length > 0 && currentStepId !== "required-models"
-            ? goBack
-            : undefined
-        }
+        onBack={hasShellNavigation && session.history.length > 0 ? goBack : undefined}
         // Back while Proceed finishes would leave a step that has already been
         // committed (local setup's downloads cancel as it unmounts).
         backDisabled={isFinishing}
@@ -1539,7 +1190,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         }
         skipLabel={t("common.skip")}
         continueDisabled={!canContinue}
-        continueLoading={isFinishing || isRegistering || setupDecisionPending}
+        continueLoading={isFinishing || isRegistering}
         progress={getOnboardingProgress(currentStepId, route)}
         // Label Back only when it is the sole footer action. Unlike the source
         // commit, this branch also has demo Skip, so Back stays icon-only there.

@@ -15,7 +15,6 @@ export default class FakeAudioManager {
   constructor() {
     this.voiceAgentRequested = false;
     this.translationRequested = false;
-    this.sttConfig = { success: true };
     this.callbacks = {};
     this.state = {};
   }
@@ -40,9 +39,6 @@ export default class FakeAudioManager {
   }
   getActiveStreamingProviderName() {
     return this.getStreamingProviderName();
-  }
-  isSttConfigStale() {
-    return false;
   }
   prepareMicCapture() {}
   cancelPreparedMicCapture() {}
@@ -109,8 +105,6 @@ export const resumeContextIfNeeded = async () => null;
 const RECORDING = { isRecording: true, isProcessing: false, isStreaming: true };
 const IDLE = { isRecording: false, isProcessing: false, isStreaming: false };
 
-const MANAGED_HOSTED_STT = { streaming: true, provider: "hosted-stt", mode: "openwhispr" };
-const MANAGED_GEMINI = { streaming: true, provider: "gemini", mode: "openwhispr" };
 const BYOK_GEMINI = {
   streaming: true,
   provider: "gemini",
@@ -125,7 +119,7 @@ const BYOK_GPT_LIVE = {
   model: "gpt-live-transcribe",
 };
 
-async function mountHook(t, route = MANAGED_HOSTED_STT, options) {
+async function mountHook(t, route = BYOK_GEMINI, options) {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -219,8 +213,6 @@ async function settle() {
 const STARTED = ["pause", "register", "start"];
 
 for (const [name, route] of [
-  ["managed Hosted STT", MANAGED_HOSTED_STT],
-  ["managed Gemini Live", MANAGED_GEMINI],
   ["BYOK Gemini Live", BYOK_GEMINI],
   ["Sarvam", SARVAM],
   ["BYOK GPT-Live-Transcribe", BYOK_GPT_LIVE],
@@ -424,7 +416,6 @@ test("a stop during the connect resumes media and releases Escape", async (t) =>
 
 for (const [name, route] of [
   ["Sarvam", SARVAM],
-  ["managed Gemini Live", MANAGED_GEMINI],
   ["BYOK Gemini Live", BYOK_GEMINI],
 ]) {
   test(`${name} push-to-talk release reaches capture before the handshake completes`, async (t) => {
@@ -493,9 +484,9 @@ test("recording state outside a start, such as mic recovery, changes nothing", a
 });
 
 for (const [name, route] of [
-  ["another streaming provider", { streaming: true, provider: "deepgram", mode: "openwhispr" }],
+  ["another streaming provider", { streaming: true, provider: "deepgram", mode: "byok" }],
   ["Hosted STT with the user's own key", { streaming: true, provider: "hosted-stt", mode: "byok" }],
-  ["batch recording", { streaming: false, provider: "deepgram", mode: "openwhispr" }],
+  ["batch recording", { streaming: false, provider: "deepgram", mode: "byok" }],
 ]) {
   test(`${name} keeps acting when the start resolves`, async (t) => {
     const hook = await mountHook(t, route);
@@ -548,16 +539,12 @@ test("streaming commits update the live preview immediately when a turn finalize
   t.after(() => {
     delete globalThis.__previewUpdates;
   });
-  const hook = await mountHook(t, MANAGED_GEMINI);
-  hook.useSettingsStore.setState({
-    showTranscriptionPreview: true,
-    cloudTranscriptionMode: "openwhispr",
-  });
+  const hook = await mountHook(t, BYOK_GEMINI);
+  hook.useSettingsStore.setState({ showTranscriptionPreview: true });
 
   let activeManager;
   globalThis.__startOnStart = (manager) => {
     activeManager = manager;
-    manager.streamingSupportsLivePartials = true;
     manager.report(RECORDING);
     manager.finishStart(true);
   };

@@ -3,7 +3,7 @@ import {
   registryData as modelData,
   subscribeRegistry,
 } from "./registryData.js";
-import { isCloudCleanupMode, getSettings } from "../stores/settingsStore";
+import { getSettings } from "../stores/settingsStore";
 import { isSelectableTinfoilModel } from "../config/retiredCloudModelPolicy.js";
 import { getCloudModelProviders, setTinfoilModelOverlay } from "./cloudModelCatalog";
 import { transcriptionModelsForContext } from "./appTranscriptionProviders.js";
@@ -269,16 +269,12 @@ export interface ReasoningProvider {
 export type ReasoningProviders = Record<string, ReasoningProvider>;
 
 export type EnterpriseProvider = "bedrock" | "azure" | "vertex";
-export type EnterpriseTextProvider = EnterpriseProvider | "anthropic";
 export const ENTERPRISE_PROVIDERS: readonly EnterpriseProvider[] = ["bedrock", "azure", "vertex"];
 export function isEnterpriseProvider(value: unknown): value is EnterpriseProvider {
   return typeof value === "string" && (ENTERPRISE_PROVIDERS as readonly string[]).includes(value);
 }
 
-export function enterpriseProviderName(
-  provider: EnterpriseTextProvider | "openai-compatible"
-): string {
-  if (provider === "anthropic") return "Anthropic";
+export function enterpriseProviderName(provider: EnterpriseProvider | "openai-compatible"): string {
   if (provider === "openai-compatible") return "OpenAI-compatible";
   return modelRegistry.getEnterpriseProviders().find((p) => p.id === provider)?.name ?? provider;
 }
@@ -394,10 +390,6 @@ export function getProviderDisplayName(provider: string): string {
 }
 
 export function getModelProvider(modelId: string): string {
-  if (isCloudCleanupMode()) {
-    return "openwhispr";
-  }
-
   const storedProvider = getSettings().cleanupProvider;
 
   if (storedProvider === "custom") {

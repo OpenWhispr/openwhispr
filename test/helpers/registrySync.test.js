@@ -136,19 +136,12 @@ test("a remote selection survives a launch whose catalog has not loaded it yet",
       name: "Remote",
       description: "Fixture",
     });
-  data.transcriptionProviders
-    .find((provider) => provider.id === "openai")
-    .models.push({
-      id: "remote-transcription",
-      name: "Remote speech",
-      description: "Fixture",
-      streaming: true,
-    });
   data.localProviders[0].models.push({
     ...data.localProviders[0].models[0],
     id: "remote-local-saved",
   });
   store.replaceRegistryData({ data, manifestVersion: store.getRegistryVersion() + 1 });
+  storage.setItem("cleanupMode", "providers");
   storage.setItem("cleanupProvider", "openai");
   storage.setItem("cleanupModel", "remote-saved");
   storage.setItem("chatAgentMode", "local");
@@ -174,98 +167,4 @@ test("a remote selection survives a launch whose catalog has not loaded it yet",
   assert.equal(storage.getItem("cleanupModel"), "remote-saved");
   assert.equal(settings.useSettingsStore.getState().chatAgentModel, "remote-local-saved");
   assert.equal(storage.getItem("chatAgentModel"), "remote-local-saved");
-  const managed = {
-    status: "managed",
-    appVersion: "1.10.3",
-    policy: {
-      transcription: { allowedModes: ["providers"], allowedByokProviders: ["openai", "groq"] },
-      llm: { allowedModes: ["providers", "local"], allowedByokProviders: ["openai"] },
-      features: { agentEnabled: true, webSearchEnabled: true },
-    },
-  };
-  const saved = {
-    ...settings.useSettingsStore.getState(),
-    transcriptionMode: "providers",
-    cloudTranscriptionProvider: "openai",
-    cloudTranscriptionModel: "remote-transcription",
-  };
-  const effective = settings.selectPolicyEffectiveSettings(saved, managed);
-  assert.equal(
-    effective.cloudTranscriptionModel,
-    "remote-transcription",
-    "a model the catalog does not know yet is kept, not swapped for a default"
-  );
-  const denied = structuredClone(managed);
-  denied.policy.transcription.allowedByokProviders = ["groq"];
-  const restricted = settings.selectPolicyEffectiveSettings(saved, denied);
-  assert.equal(restricted.cloudTranscriptionProvider, "groq");
-  assert.notEqual(restricted.cloudTranscriptionModel, "remote-transcription");
-});
-
-test("a catalog addition immediately rechecks an already-required local model", async (t) => {
-  const { installHookDom } = require("../lib/rendererTestHarness");
-  installBrowserGlobals(t);
-  const container = installHookDom(t);
-  const React = require("react");
-  const { createRoot } = require("react-dom/client");
-  let checks = 0;
-  globalThis.window.electronAPI.listWhisperModels = async () => {
-    checks++;
-    return { success: true, models: [{ model: "required-future", downloaded: false }] };
-  };
-  globalThis.window.electronAPI.listParakeetModels = async () => ({ success: true, models: [] });
-  const vite = await createRendererServer(t, {
-    cachePrefix: "registry-required-live-",
-    mockModules: {
-      "./usePolicy": `const snapshot = { status: 'managed', policy: { requiredLocalModels: ['required-future'], transcription: { allowedModes: ['local'] } } }; export const usePolicySnapshot = () => snapshot;`,
-      "./useModelDownload": `export const LOCAL_MODELS_CHANGED_EVENT = 'local-models-changed';`,
-    },
-  });
-  const { useRequiredLocalModels } = await vite.ssrLoadModule("/hooks/useRequiredLocalModels.ts");
-  const store = await vite.ssrLoadModule("/models/registryData.js");
-  let state;
-  function Probe() {
-    state = useRequiredLocalModels();
-    return null;
-  }
-  const root = createRoot(container);
-  try {
-    await React.act(async () => root.render(React.createElement(Probe)));
-    assert.deepEqual(state.required, []);
-    assert.equal(checks, 0);
-    const data = structuredClone(seed);
-    data.whisperModels["required-future"] = { ...data.whisperModels.base };
-    await React.act(async () =>
-      store.replaceRegistryData({ data, manifestVersion: store.getRegistryVersion() + 1 })
-    );
-    assert.deepEqual(state.required, ["required-future"]);
-    assert.deepEqual(state.missing, ["required-future"]);
-    assert.equal(state.loading, false);
-    assert.equal(checks, 1);
-  } finally {
-    await React.act(async () => root.unmount());
-  }
-});
-
-test("org policy knows a local model the catalog added, and keeps one it retired", async (t) => {
-  installBrowserGlobals(t);
-  const vite = await createRendererServer(t, { cachePrefix: "registry-policy-known-" });
-  const { isKnownLocalModelId } = await vite.ssrLoadModule("/stores/policyRules.ts");
-  const store = await vite.ssrLoadModule("/models/registryData.js");
-  const gguf = seed.localProviders[0].models[0].id;
-  assert.equal(isKnownLocalModelId("transcription", "remote-whisper"), false);
-  assert.equal(isKnownLocalModelId("llm", "remote-gguf"), false);
-  assert.equal(isKnownLocalModelId("llm", gguf), true);
-
-  const data = structuredClone(seed);
-  data.whisperModels["remote-whisper"] = { ...data.whisperModels.base };
-  data.localProviders[0].models.push({ ...data.localProviders[0].models[1], id: "remote-gguf" });
-  Object.assign(data.localProviders[0].models[0], { retired: true });
-  store.replaceRegistryData({ data, manifestVersion: store.getRegistryVersion() + 1 });
-
-  assert.equal(isKnownLocalModelId("transcription", "remote-whisper"), true);
-  assert.equal(isKnownLocalModelId("llm", "remote-gguf"), true);
-  // Running work and a file already on disk keep going after a retirement.
-  assert.equal(isKnownLocalModelId("llm", gguf), true, "a retired model stays known");
-  assert.equal(isKnownLocalModelId("transcription", gguf), false, "per scope");
 });

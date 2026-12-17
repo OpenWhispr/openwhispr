@@ -6,7 +6,6 @@ import {
   ClipboardCheck,
   Clock,
   Eye,
-  Gift,
   Globe,
   Link,
   Mail,
@@ -17,7 +16,6 @@ import {
   Plus,
   Search,
   Sparkles,
-  User,
   X,
   type IconComponent,
 } from "./icons";
@@ -39,8 +37,6 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
 import { useSettingsStore } from "../stores/settingsStore";
-import { useAuth } from "../hooks/useAuth";
-import { useListsOwnerRevision } from "../hooks/useListsOwnerRevision";
 import {
   SNIPPET_PICKER_VARIABLES,
   findTemplateVariables,
@@ -62,17 +58,13 @@ const VARIABLE_ICONS: Record<SnippetVariableName, IconComponent> = {
   datetime: Clock,
   weekday: Calendar,
   timezone: Globe,
-  name: User,
-  first_name: User,
-  email: Mail,
   locale: Globe,
 };
 
-const CATEGORY_ORDER: readonly SnippetVariableCategory[] = ["context", "datetime", "profile"];
+const CATEGORY_ORDER: readonly SnippetVariableCategory[] = ["context", "datetime"];
 
 function useSnippetPreviewContext(active: boolean): SnippetVariableContext {
   const { i18n } = useTranslation();
-  const { user } = useAuth();
   const [clipboard, setClipboard] = useState<string | undefined>(undefined);
 
   useEffect(() => {
@@ -89,13 +81,8 @@ function useSnippetPreviewContext(active: boolean): SnippetVariableContext {
   }, [active]);
 
   return useMemo(
-    () => ({
-      locale: snippetLocale(i18n.language),
-      clipboard,
-      userName: typeof user?.name === "string" && user.name.trim() ? user.name : undefined,
-      userEmail: typeof user?.email === "string" && user.email.trim() ? user.email : undefined,
-    }),
-    [i18n.language, clipboard, user?.name, user?.email]
+    () => ({ locale: snippetLocale(i18n.language), clipboard }),
+    [i18n.language, clipboard]
   );
 }
 
@@ -111,10 +98,7 @@ function formatPreviewSample(
     if (!trimmed) return { text: t("dictionary.snippets.variables.emptyClipboard"), muted: true };
     return { text: trimmed.length > 30 ? `${trimmed.slice(0, 29)}…` : trimmed, muted: false };
   }
-  if (resolved === token) {
-    return { text: t("dictionary.snippets.variables.signInToFill"), muted: true };
-  }
-  return { text: resolved, muted: false };
+  return { text: resolved, muted: resolved === token };
 }
 
 function typedSlashTrigger(value: string, selectionStart: number | null): boolean {
@@ -631,27 +615,17 @@ export interface SnippetsViewProps {
   createRequest?: number;
 }
 
-// Remounted when the snippets start belonging to another account, which drops
-// any open draft; a save from the old instance carries its owner and is refused.
-export default function SnippetsView(props: SnippetsViewProps): React.ReactElement {
-  const listsOwner = useListsOwnerRevision();
-  return <SnippetsEditor key={listsOwner} listsOwner={listsOwner} {...props} />;
-}
-
-function SnippetsEditor({
-  listsOwner,
+export default function SnippetsView({
   search = "",
   createRequest = 0,
-}: SnippetsViewProps & { listsOwner: number }): React.ReactElement {
+}: SnippetsViewProps): React.ReactElement {
   const { t } = useTranslation();
   const snippets = useSettingsStore((settings) => settings.snippets);
   const setSnippets = useSettingsStore((settings) => settings.setSnippets);
-  const { isSignedIn } = useAuth();
   const [editorState, setEditorState] = useState<{ open: boolean; snippet: Snippet | null }>({
     open: false,
     snippet: null,
   });
-  const [referralLink, setReferralLink] = useState<string | null>(null);
   const lastCreateRequest = useRef(createRequest);
 
   useEffect(() => {
@@ -661,31 +635,13 @@ function SnippetsEditor({
     lastCreateRequest.current = createRequest;
   }, [createRequest]);
 
-  useEffect(() => {
-    if (!isSignedIn) {
-      setReferralLink(null);
-      return;
-    }
-    let cancelled = false;
-    void Promise.resolve(window.electronAPI?.getReferralStats?.())
-      .then((stats) => {
-        if (!cancelled && typeof stats?.referralLink === "string" && stats.referralLink.trim()) {
-          setReferralLink(stats.referralLink.trim());
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [isSignedIn]);
-
-  const presets = useMemo<SnippetPreset[]>(() => {
-    const items: SnippetPreset[] = [
+  const presets = useMemo<SnippetPreset[]>(
+    () => [
       {
         id: "signoff",
         label: t("dictionary.snippets.presets.signoffLabel"),
         trigger: t("dictionary.snippets.presets.signoffTrigger"),
-        replacement: `${t("dictionary.snippets.presets.signoffGreeting")}\n{{first_name}}`,
+        replacement: t("dictionary.snippets.presets.signoffGreeting"),
         icon: Mail,
       },
       {
@@ -695,18 +651,9 @@ function SnippetsEditor({
         replacement: `${t("dictionary.snippets.presets.quickLinkPrefix")} {{clipboard}}`,
         icon: Link,
       },
-    ];
-    if (referralLink) {
-      items.splice(1, 0, {
-        id: "referral",
-        label: t("dictionary.snippets.presets.referralLabel"),
-        trigger: t("dictionary.snippets.presets.referralTrigger"),
-        replacement: t("dictionary.snippets.presets.referralReplacement", { link: referralLink }),
-        icon: Gift,
-      });
-    }
-    return items;
-  }, [referralLink, t]);
+    ],
+    [t]
+  );
 
   const triggerExists = (value: string, except?: string) => {
     const lower = value.toLowerCase();
@@ -729,21 +676,15 @@ function SnippetsEditor({
 
   const handleSave = (saved: Snippet) => {
     if (editorState.snippet) {
-      setSnippets(
-        snippets.map((s) => (s.trigger === editorState.snippet?.trigger ? saved : s)),
-        listsOwner
-      );
+      setSnippets(snippets.map((s) => (s.trigger === editorState.snippet?.trigger ? saved : s)));
     } else {
-      setSnippets([...snippets, saved], listsOwner);
+      setSnippets([...snippets, saved]);
     }
     setEditorState({ open: false, snippet: null });
   };
 
   const handleRemove = (removed: string) => {
-    setSnippets(
-      snippets.filter((s) => s.trigger !== removed),
-      listsOwner
-    );
+    setSnippets(snippets.filter((s) => s.trigger !== removed));
   };
 
   return (

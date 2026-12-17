@@ -1,8 +1,6 @@
 import { cn } from "../lib/utils";
 import { localMutationErrorKey } from "../../lib/localMutationError";
 import type { FolderItem, FolderNameClash } from "../../types/electron";
-import type { MeetingRecordingRefusal, PolicyDecisionSnapshot } from "../../stores/policyRules";
-
 import {
   DEFAULT_FOLDER_NAME,
   MEETINGS_FOLDER_NAME,
@@ -40,8 +38,8 @@ export function folderMatchesQuery(
   );
 }
 
-// A subfolder whose parent isn't a loaded top-level folder of its space (a
-// transient sync state) shows as top level, so no folder is ever hidden.
+// A subfolder whose parent isn't a loaded top-level folder of its space shows
+// as top level, so no folder is ever hidden.
 function loadedParent(folder: FolderItem, folders: FolderItem[]): FolderItem | undefined {
   if (folder.parent_folder_id == null) return undefined;
   return folders.find(
@@ -124,19 +122,15 @@ export function folderMutationErrorDescription(
   return t(localMutationErrorKey(result.error));
 }
 
-// Folders arrive account-scoped, so an attributed default is the active
-// account's own; a device-owned (NULL account) one only stands in for it.
 export function findDefaultFolder(folders: FolderItem[]): FolderItem | undefined {
-  const defaults = folders.filter((f) => f.name === DEFAULT_FOLDER_NAME && f.is_default);
-  return defaults.find((f) => f.account_id) ?? defaults[0];
+  return folders.find((f) => f.name === DEFAULT_FOLDER_NAME && f.is_default);
 }
 
 // URL downloads route to "Videos" by name: a pre-existing user-created folder with
 // that name is used as-is (the migration never promotes or replaces it), but only
 // at the top level, so a "Videos" subfolder of Meetings never takes uploads.
 export function findVideosFolder(folders: FolderItem[]): FolderItem | undefined {
-  const videos = folders.filter((f) => f.name === VIDEOS_FOLDER_NAME && f.parent_folder_id == null);
-  return videos.find((f) => f.account_id) ?? videos[0];
+  return folders.find((f) => f.name === VIDEOS_FOLDER_NAME && f.parent_folder_id == null);
 }
 
 // URL-download error codes → notes.upload.* i18n keys.
@@ -158,45 +152,9 @@ const TRANSCRIPTION_ERROR_KEYS: Record<string, string> = {
   CHUNK_LOSS_EXCEEDED: "chunkLossExceeded",
   CUSTOM_ENDPOINT_INVALID: "customEndpointInvalid",
   STREAMING_ONLY_PROVIDER: "streamingOnlyProvider",
-  // Server refusals under org policy. Uploads always send their source, so a
-  // purpose refusal here can only be the upload control's.
-  POLICY_AUDIO_UPLOAD_DISABLED: "disabledByOrg",
-  AUDIO_PURPOSE_REQUIRED: "disabledByOrg",
 };
 
-// Why policy refuses a meeting recording, as an i18n key.
-export const MEETING_RECORDING_REFUSAL_KEYS: Record<MeetingRecordingRefusal, string> = {
-  unresolved: "common.policyUnresolved",
-  disabled: "notes.meeting.recordingDisabledByOrg",
-  restricted: "notes.meeting.restrictedByOrg",
-};
-
-// Why policy refuses an upload, as an i18n key.
-export function uploadRestrictionKey(policy: PolicyDecisionSnapshot): string {
-  if (policy.status !== "managed" || !policy.policy) return "common.policyUnresolved";
-  return policy.policy.features.audioUploadEnabled === false
-    ? "notes.upload.disabledByOrg"
-    : "common.policyTranscriptionRestricted";
-}
-
-// Org-policy refusals from main or the server. Every later upload would meet
-// the same refusal, so a batch stops at the first one.
-const UPLOAD_POLICY_REFUSAL_CODES = new Set([
-  "POLICY_AUDIO_UPLOAD_DISABLED",
-  "AUDIO_PURPOSE_REQUIRED",
-  "POLICY_UNRESOLVABLE",
-  "POLICY_MODEL_BLOCKED",
-  "POLICY_LOCAL_MODE_BLOCKED",
-  "POLICY_APP_VERSION_BLOCKED",
-]);
-
-export function isUploadPolicyRefusal(failure: unknown): boolean {
-  const code = (failure as { code?: string } | null | undefined)?.code;
-  return !!code && UPLOAD_POLICY_REFUSAL_CODES.has(code);
-}
-
-// A coded failure arrives either as a returned result (BYOK, local) or as a
-// thrown error — OpenWhispr Cloud rethrows it through withSessionRefresh — so
+// A coded failure arrives either as a returned result or as a thrown error, so
 // every call site resolves the key from whichever shape it is holding.
 export function transcriptionErrorKey(failure: unknown): string | undefined {
   const code = (failure as { code?: string } | null | undefined)?.code;
@@ -212,16 +170,14 @@ export function shouldOfferMeetingSummary({
   isRecording,
   hasTranscriptSegments,
   hasSummary,
-  canEdit,
   isProcessingAction,
 }: {
   isRecording: boolean;
   hasTranscriptSegments: boolean;
   hasSummary: boolean;
-  canEdit: boolean;
   isProcessingAction: boolean;
 }): boolean {
-  return !isRecording && hasTranscriptSegments && !hasSummary && canEdit && !isProcessingAction;
+  return !isRecording && hasTranscriptSegments && !hasSummary && !isProcessingAction;
 }
 
 // Folder scopes get the folder-specific empty title; space roots keep the generic one.

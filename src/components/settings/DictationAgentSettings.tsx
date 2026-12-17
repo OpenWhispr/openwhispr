@@ -2,13 +2,6 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Monitor } from "../icons";
 import { useSettingsStore } from "../../stores/settingsStore";
-import {
-  isAgentAllowed,
-  isModeAllowedByPolicy,
-  isScreenContextAllowed,
-} from "../../stores/policyRules";
-import { usePolicyStore } from "../../stores/policyStore";
-import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
 import { useScreenRecordingPermission } from "../../hooks/useScreenRecordingPermission";
 import { Toggle } from "../ui/toggle";
 import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../ui/SettingsSection";
@@ -33,16 +26,6 @@ export default function DictationAgentSettings() {
     needsRelaunch: screenNeedsRelaunch,
     request: requestScreenAccess,
   } = useScreenRecordingPermission();
-  const enterpriseSetupMode = useSettingsStore((s) => s.enterpriseSetupMode);
-  const managedAgent = useManagedScopeResolution("dictationAgent", enterpriseSetupMode);
-  const agentAllowed = usePolicyStore(isAgentAllowed);
-  const screenContextAllowed = usePolicyStore(isScreenContextAllowed);
-  const visionOverrideAllowed =
-    usePolicyStore((state) => isModeAllowedByPolicy(state, "llm", "providers")) &&
-    managedAgent.kind === "manual";
-  // Display the effective value: an org that forces the feature off shows the
-  // toggle off while the raw preference survives for when the policy lifts.
-  const screenContextActive = voiceAgentScreenContext && screenContextAllowed;
 
   const handleScreenContextToggle = useCallback(
     (enabled: boolean) => {
@@ -62,15 +45,12 @@ export default function DictationAgentSettings() {
         <SettingsPanelRow>
           <SettingsRow
             label={t("dictationAgent.enabled")}
-            description={
-              agentAllowed ? t("dictationAgent.enabledDescription") : t("common.managedByOrg")
-            }
+            description={t("dictationAgent.enabledDescription")}
           >
             <Toggle
               ariaLabel={t("dictationAgent.enabled")}
               checked={useDictationAgent}
               onChange={setUseDictationAgent}
-              disabled={!agentAllowed}
             />
           </SettingsRow>
         </SettingsPanelRow>
@@ -78,10 +58,7 @@ export default function DictationAgentSettings() {
 
       {useDictationAgent && <InferenceConfigEditor scope="dictationAgent" />}
 
-      {/* Screen context is a voice-agent sub-feature: hidden when an org
-          blocks the agent, since enabling it would grant screen-capture
-          permission for a route that can never run. */}
-      {useDictationAgent && agentAllowed && (
+      {useDictationAgent && (
         <div className="border-t border-default/70 pt-6 space-y-3">
           <SectionHeader
             title={t("dictationAgent.screenContext.title")}
@@ -92,22 +69,20 @@ export default function DictationAgentSettings() {
               <SettingsRow
                 label={t("dictationAgent.screenContext.enable")}
                 description={
-                  !screenContextAllowed
-                    ? t("common.managedByOrg")
-                    : screenSupported
-                      ? t("dictationAgent.screenContext.enableDescription")
-                      : t("dictationAgent.screenContext.unsupported")
+                  screenSupported
+                    ? t("dictationAgent.screenContext.enableDescription")
+                    : t("dictationAgent.screenContext.unsupported")
                 }
               >
                 <Toggle
                   ariaLabel={t("dictationAgent.screenContext.enable")}
-                  checked={screenContextActive}
+                  checked={voiceAgentScreenContext}
                   onChange={handleScreenContextToggle}
-                  disabled={!screenSupported || !screenContextAllowed}
+                  disabled={!screenSupported}
                 />
               </SettingsRow>
             </SettingsPanelRow>
-            {screenContextActive && visionOverrideAllowed && (
+            {voiceAgentScreenContext && (
               <SettingsPanelRow>
                 <SettingsRow
                   label={t("dictationAgent.screenContext.visionModel")}
@@ -122,7 +97,7 @@ export default function DictationAgentSettings() {
               </SettingsPanelRow>
             )}
           </SettingsPanel>
-          {screenContextActive && isMacOS && !screenGranted && (
+          {voiceAgentScreenContext && isMacOS && !screenGranted && (
             <PermissionCard
               icon={Monitor}
               title={t("dictationAgent.screenContext.permissionTitle")}
@@ -132,12 +107,12 @@ export default function DictationAgentSettings() {
               buttonText={t("onboarding.permissions.grantAccess")}
             />
           )}
-          {screenContextActive && isMacOS && screenNeedsRelaunch && (
+          {voiceAgentScreenContext && isMacOS && screenNeedsRelaunch && (
             <p className="text-[11px] text-amber/80 leading-snug">
               {t("dictationAgent.screenContext.relaunchHint")}
             </p>
           )}
-          {screenContextActive && visionOverrideAllowed && useDictationAgentVisionModel && (
+          {voiceAgentScreenContext && useDictationAgentVisionModel && (
             <InferenceConfigEditor scope="dictationAgentVision" allowedModes={["providers"]} />
           )}
         </div>

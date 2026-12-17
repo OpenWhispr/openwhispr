@@ -69,7 +69,6 @@ const MOCKS = {
   `,
   "/stores/actionStore": `export const getActionName = (action) => action.name;`,
   "/hooks/useTeamSpacesCapability": `export const useTeamSpacesCapability = () => false;`,
-  "/useAuth": `export const useAuth = () => ({ isLoaded: true, isSignedIn: false, user: null });`,
   // Just enough of the note store for setActiveNoteId to drive note switches.
   "/stores/deviceNotesStore": `
     export const useDeviceNotesStore = (select) => select({ viewNoteId: null });
@@ -149,6 +148,7 @@ async function setup(t) {
       mode: "native",
       strategy: "native",
     }),
+    checkModelStatus: async () => ({ success: true, downloaded: true }),
     meetingTranscriptionStart: async (options) => {
       calls.start += 1;
       calls.startSources.push(options.startSource);
@@ -219,12 +219,9 @@ async function setup(t) {
   store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
 
   const Home = () => React.createElement("div", null, "home");
-  const { useMeetingAutoTranscriptionCheck } = await vite.ssrLoadModule("/hooks/usePolicy.ts");
+  const canAutoStartMeeting = () => true;
   const AutoStartingNotes = (props) =>
-    React.createElement(PersonalNotesView, {
-      ...props,
-      canAutoStartMeeting: useMeetingAutoTranscriptionCheck({ isLoaded: true, isSignedIn: false }),
-    });
+    React.createElement(PersonalNotesView, { ...props, canAutoStartMeeting });
   const Shell = ({ view, notesProps }) =>
     React.createElement(
       React.Fragment,
@@ -243,29 +240,7 @@ async function setup(t) {
     );
   const micChunk = () => worklets[0].port.onmessage({ data: new ArrayBuffer(16) });
   const isRecording = () => store.useMeetingRecordingStore.getState().isRecording;
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  const setStartMode = (transcriptionStart) =>
-    React.act(async () =>
-      usePolicyStore.setState({
-        status: "managed",
-        appVersion: "1.11.1",
-        policy: {
-          version: 1,
-          transcription: { allowedModes: ["openwhispr", "local"], allowedByokProviders: [] },
-          llm: { allowedModes: ["openwhispr"], allowedByokProviders: [] },
-          features: {},
-          meetings: { transcriptionStart },
-          sharing: { externalLinkSharing: "allowed" },
-          dataRetention: {
-            audioRetentionMaxDays: null,
-            localHistoryMode: "user_choice",
-            cloudBackupAllowed: true,
-          },
-          minAppVersion: null,
-        },
-      })
-    );
-  return { store, show, openNote, say, micChunk, isRecording, calls, setStartMode };
+  return { store, show, openNote, say, micChunk, isRecording, calls };
 }
 
 test("#1685: switching views and notes mid-recording never stops the recording", async (t) => {
@@ -340,50 +315,10 @@ test("#1685 control: the note's Stop button does stop and is counted", async (t)
   assert.equal(calls.trackStops, 1);
 });
 
-test("a meeting request records under automatic policy, and under manual only from the hotkey", async (t) => {
-  const { show, openNote, isRecording, calls, setStartMode, store } = await setup(t);
-  const handled = [];
-  const request = (extra) => ({
-    meetingRecordingRequest: { noteId: 11, folderId: null, event: null, ...extra },
-    onMeetingRecordingRequestHandled: () => handled.push(extra.noteSessionId),
-  });
-
-  await setStartMode("manual");
-  const calendarJoin = request({ trigger: "calendar-join", noteSessionId: "join" });
-  await show("personal-notes", calendarJoin);
-  assert.equal(calls.start, 0, "manual opens the note without capturing");
-  assert.deepEqual(calls.noteOnly, ["join"]);
-  assert.deepEqual(handled, ["join"]);
-
-  await setStartMode("automatic");
-  await openNote(12);
-  await openNote(11);
-  assert.equal(calls.start, 0, "a suppressed request is not replayed");
-
-  await show(
-    "personal-notes",
-    request({ trigger: "calendar-join", startSource: "calendar-join", noteSessionId: "next" })
-  );
-  assert.equal(calls.start, 1, "automatic policy still records");
-  assert.equal(isRecording(), true);
-  await React.act(async () => store.stopRecording());
-
-  await setStartMode("manual");
-  await show(
-    "personal-notes",
-    request({ trigger: "hotkey", startSource: "hotkey", noteSessionId: "hotkey" })
-  );
-  assert.equal(calls.start, 2, "the hotkey is an explicit start");
-  assert.equal(isRecording(), true);
-  assert.deepEqual(calls.noteOnly, ["join"]);
-  assert.deepEqual(calls.startSources, ["calendar-join", "hotkey"]);
-});
-
 test("a resumed meeting waits for its saved transcript before starting capture", async (t) => {
-  const { show, openNote, calls, setStartMode, store, say } = await setup(t);
+  const { show, openNote, calls, store, say } = await setup(t);
   const savedNote = { ...globalThis.__notes[11], transcript: "Saved before resuming." };
   delete globalThis.__notes[11];
-  await setStartMode("automatic");
   const handled = [];
   await show("personal-notes", {
     meetingRecordingRequest: {
@@ -415,79 +350,4 @@ test("a resumed meeting waits for its saved transcript before starting capture",
   const finalWrite = calls.updateNote.filter(([, updates]) => updates.transcript).at(-1);
   assert.match(finalWrite[1].transcript, /Saved before resuming\./);
   assert.match(finalWrite[1].transcript, /Words after resuming\./);
-});
-
-test("a pending automatic start is consumed before a notes-view remount and cannot replay after suppression", async (t) => {
-  const access = Promise.withResolvers();
-  const nativeAccess = { granted: true, status: "granted", mode: "native", strategy: "native" };
-  t.after(() => access.resolve(nativeAccess));
-  const { show, calls, setStartMode, isRecording } = await setup(t);
-  globalThis.window.electronAPI.checkSystemAudioAccess = () => access.promise;
-  await setStartMode("automatic");
-  let pendingRequest = {
-    noteId: 11,
-    folderId: null,
-    event: null,
-    trigger: "calendar-join",
-    noteSessionId: "pending",
-  };
-  let handled = 0;
-  const notesProps = () => ({
-    meetingRecordingRequest: pendingRequest,
-    onMeetingRecordingRequestHandled: () => {
-      handled++;
-      pendingRequest = null;
-    },
-  });
-  await show("personal-notes", notesProps());
-  assert.equal(pendingRequest, null, "the parent must stop handing out an in-flight request");
-  assert.equal(handled, 1);
-  await show("home");
-  await show("personal-notes", notesProps());
-  await setStartMode("manual");
-  await React.act(async () => {
-    access.resolve(nativeAccess);
-    await new Promise(setImmediate);
-  });
-  assert.equal(isRecording(), false);
-  assert.deepEqual(calls.noteOnly, ["pending"]);
-  await setStartMode("automatic");
-  await show("home");
-  await show("personal-notes", notesProps());
-  assert.equal(handled, 1);
-  assert.equal(calls.start, 0);
-});
-
-test("Record starts from a note that manual policy opened without recording", async (t) => {
-  const { show, isRecording, calls, setStartMode } = await setup(t);
-  await setStartMode("manual");
-  await show("personal-notes", {
-    meetingRecordingRequest: {
-      noteId: 11,
-      folderId: null,
-      event: null,
-      trigger: "calendar-join",
-      noteSessionId: "join",
-    },
-    onMeetingRecordingRequestHandled: () => {},
-  });
-  assert.equal(calls.start, 0);
-  assert.equal(isRecording(), false);
-
-  await React.act(async () => globalThis.__editorProps.onStartRecording());
-  assert.equal(calls.start, 1, "pressing Record is the member's choice");
-  assert.equal(isRecording(), true);
-});
-
-test("New note in the notes view records under automatic policy but not manual", async (t) => {
-  const { show, calls, setStartMode, store } = await setup(t);
-  await setStartMode("manual");
-  await show("personal-notes");
-  await React.act(async () => globalThis.__spacesTreeProps.onNewNote(1, null));
-  assert.equal(calls.start, 0);
-
-  await setStartMode("automatic");
-  await React.act(async () => globalThis.__spacesTreeProps.onNewNote(1, null));
-  assert.equal(calls.start, 1);
-  await React.act(async () => store.stopRecording());
 });

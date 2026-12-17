@@ -17,6 +17,9 @@ export default class FakeAudioManager {
     return {};
   }
   setCallbacks() {}
+  shouldUseStreaming() {
+    return false;
+  }
   recoverInterruptedRecordings(message) {
     recoveries.push(message);
   }

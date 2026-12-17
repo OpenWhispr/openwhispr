@@ -1,11 +1,6 @@
 import { requestSignal, requestCancelledError } from "../requestCancellation";
 import type { InferenceProvider } from "./types";
-import {
-  getOpenAiApiConfig,
-  getCloudModel,
-  isEnterpriseProvider,
-  type EnterpriseTextProvider,
-} from "../../../models/ModelRegistry";
+import { getOpenAiApiConfig, isEnterpriseProvider } from "../../../models/ModelRegistry";
 import { getSettings } from "../../../stores/settingsStore";
 import {
   getEnterpriseCallSettings,
@@ -23,19 +18,16 @@ export const enterpriseProvider: InferenceProvider = {
     }
 
     const provider = config.provider || getSettings().cleanupProvider;
-    if (provider !== "anthropic" && !isEnterpriseProvider(provider)) {
+    if (!isEnterpriseProvider(provider)) {
       throw new Error(`Unsupported enterprise provider: ${provider}`);
     }
-    const enterpriseId = provider as EnterpriseTextProvider;
+    const enterpriseId = provider;
 
     logger.logReasoning("ENTERPRISE_START", { provider: enterpriseId, model, agentName });
 
     const systemPrompt = config.systemPrompt || ctx.getSystemPrompt(agentName, config);
     const userContent = config.systemPrompt ? text : wrapCleanupTranscript(text);
-    const supportsTemperature =
-      provider === "anthropic"
-        ? getCloudModel(model, "anthropic")?.supportsTemperature === true
-        : getOpenAiApiConfig(model).supportsTemperature;
+    const supportsTemperature = getOpenAiApiConfig(model).supportsTemperature;
 
     const callSettings = getEnterpriseCallSettings(
       enterpriseId,

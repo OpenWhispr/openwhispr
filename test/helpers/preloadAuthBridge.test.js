@@ -58,114 +58,12 @@ test("conversation release subscribes with a real listener and forwards only its
   assert.equal(listeners.has("agent-conversation-released"), false);
 });
 
-test("auth token-state listener strips the Electron event object", () => {
-  const { api, listeners } = loadPreloadApi();
-  const payload = { generation: 7, hasToken: true };
-  let received;
-  const unsubscribe = api.onAuthTokenStateChanged((state) => {
-    received = state;
-  });
-
-  listeners.get("auth-token-state-changed")?.({ sender: "ipc" }, payload);
-
-  assert.equal(received, payload);
-  unsubscribe();
-  assert.equal(listeners.has("auth-token-state-changed"), false);
-});
-
-test("browser sign-in IPC invoke and status listener forward cleanly", async () => {
-  const { api, invocations, listeners } = loadPreloadApi();
-
-  await api.beginDesktopOAuthSignIn();
-  assert.deepEqual(invocations, [["auth-begin-oauth-signin"]]);
-
-  const payload = { status: "exchanging" };
-  let received;
-  const unsubscribe = api.onBrowserSignInStatus((status) => {
-    received = status;
-  });
-
-  listeners.get("auth-browser-sign-in-status")?.({ sender: "ipc" }, payload);
-
-  assert.equal(received, payload);
-  unsubscribe();
-  assert.equal(listeners.has("auth-browser-sign-in-status"), false);
-});
-
-test("account ownership operations forward the account and credential generation", async () => {
-  const { api, invocations } = loadPreloadApi();
-
-  await api.setActiveAccountScope("account-a", 7);
-  await api.deleteAccountData("account-a", 7, { erasingDevice: true });
-
-  assert.deepEqual(invocations, [
-    ["set-active-account-scope", "account-a", 7],
-    // Erasing the device also revokes a Gmail grant shared with a calendar.
-    ["delete-account-data", "account-a", 7, { erasingDevice: true }],
-  ]);
-});
-
-test("checkout forwards the generation separately from the Stripe options", async () => {
-  const { api, invocations } = loadPreloadApi();
-  await api.cloudCheckout({ plan: "annual" }, 7);
-  assert.deepEqual(invocations, [["cloud-checkout", { plan: "annual" }, 7]]);
-});
-
-test("sync writes forward the sign-in that read them and the account a chat was sent as", async () => {
-  const { api, invocations } = loadPreloadApi();
-
-  await api.upsertTranscriptionFromCloud({ id: "t" }, 7);
-  await api.upsertDictionaryFromCloud({ id: "d" }, 7);
-  await api.getSnippetForCloudMerge({ id: "s" }, 7);
-  await api.upsertSnippetFromCloud({ id: "s" }, 7);
-  await api.hardDeleteSnippet(1, 7);
-  await api.hardDeleteConversation(1, 7);
-  await api.hardDeleteTranscription(1, 7);
-  await api.hardDeleteDictionary(1, 7);
-  await api.claimConversationFromCloud({ id: "c" }, 7);
-  await api.upsertConversationFromCloud({ id: "c" }, [], null, 7);
-  await api.markTranscriptionSynced(1, "t", 7);
-  await api.markDictionarySynced(1, "d", "now", "word", "manual", "manual", null, 7);
-  await api.markSnippetSynced(1, "s", "now", "addr", "home", 7);
-  await api.acknowledgeConversationCreate(1, { title: "Chat" }, "c", "account-a", 7);
-  await api.markConversationSynced(1, "c", { title: "Chat" }, "now", "account-a", 7);
-  await api.replaceConversationClientId(1, "client", "account-a", 7);
-
-  assert.deepEqual(invocations, [
-    ["db-upsert-transcription-from-cloud", { id: "t" }, 7],
-    ["db-upsert-dictionary-from-cloud", { id: "d" }, 7],
-    ["db-get-snippet-for-cloud-merge", { id: "s" }, 7],
-    ["db-upsert-snippet-from-cloud", { id: "s" }, 7],
-    ["db-hard-delete-snippet", 1, 7],
-    ["db-hard-delete-conversation", 1, 7],
-    ["db-hard-delete-transcription", 1, 7],
-    ["db-hard-delete-dictionary", 1, 7],
-    ["db-claim-conversation-from-cloud", { id: "c" }, 7],
-    ["db-upsert-conversation-from-cloud", { id: "c" }, [], null, 7],
-    ["db-mark-transcription-synced", 1, "t", 7],
-    ["db-mark-dictionary-synced", 1, "d", "now", "word", "manual", "manual", null, 7],
-    ["db-mark-snippet-synced", 1, "s", "now", "addr", "home", 7],
-    ["db-acknowledge-conversation-create", 1, { title: "Chat" }, "c", "account-a", 7],
-    ["db-mark-conversation-synced", 1, "c", { title: "Chat" }, "now", "account-a", 7],
-    ["db-replace-conversation-client-id", 1, "client", "account-a", 7],
-  ]);
-});
-
 test("meeting stop forwards the optional expected recording session ID and stop reason", async () => {
   const { api, invocations } = loadPreloadApi();
 
   await api.meetingTranscriptionStop("meeting-2", "auto-end");
 
   assert.deepEqual(invocations, [["meeting-transcription-stop", "meeting-2", "auto-end"]]);
-});
-
-test("a meeting start the renderer refuses is forwarded for the audit log", async () => {
-  const { api, invocations } = loadPreloadApi();
-  const details = { noteId: 4, startSource: "record-button", reason: "POLICY_UNRESOLVABLE" };
-
-  await api.meetingRecordingRefused(details);
-
-  assert.deepEqual(invocations, [["meeting-recording-refused", details]]);
 });
 
 test("meeting system-audio availability forwards the scoped session", async () => {
@@ -197,43 +95,6 @@ for (const [method, channel, payload] of [
     assert.equal(listeners.has(channel), false);
   });
 }
-
-test("note and folder sync receipts forward their originating sign-in", async () => {
-  const { api, invocations } = loadPreloadApi();
-  const snapshot = { id: 1 };
-  await api.markNoteCreatesAttempted(["client-note"], 9);
-  await api.acknowledgeNoteCreate(1, snapshot, "cloud-note", null, "owner", {
-    expectedAuthGeneration: 9,
-  });
-  await api.markNoteSyncedIfUnchanged(1, snapshot, "cloud-note", null, "owner", 2, null, 9);
-  await api.markFolderSyncedIfUnchanged(2, snapshot, "cloud-folder", 9);
-  const expected = { client_note_id: "client-note", sync_status: "synced" };
-  await api.hardDeleteNote(1, 9, { expected });
-  await api.hardDeleteFolder(2, 9, { preserveDirtyNotes: true });
-  const candidates = { notes: ["client-note"], folders: [] };
-  await api.getPrivatePlacementBackupCandidates(9);
-  await api.getPrivatePlacementBackupRows(9, candidates);
-  await api.queueUnlinkedPrivateFolders(9);
-  assert.deepEqual(invocations, [
-    ["db-mark-note-creates-attempted", ["client-note"], 9],
-    [
-      "db-acknowledge-note-create",
-      1,
-      snapshot,
-      "cloud-note",
-      null,
-      "owner",
-      { expectedAuthGeneration: 9 },
-    ],
-    ["db-mark-note-synced-if-unchanged", 1, snapshot, "cloud-note", null, "owner", 2, null, 9],
-    ["db-mark-folder-synced-if-unchanged", 2, snapshot, "cloud-folder", 9],
-    ["db-hard-delete-note", 1, 9, { expected }],
-    ["db-hard-delete-folder", 2, 9, { preserveDirtyNotes: true }],
-    ["db-get-private-placement-backup-candidates", 9],
-    ["db-get-private-placement-backup-rows", 9, candidates],
-    ["db-queue-unlinked-private-folders", 9],
-  ]);
-});
 
 test("dictation lifecycle reports reach main", async () => {
   const { api, invocations } = loadPreloadApi();
@@ -275,28 +136,6 @@ test("the agent window's bridges reach their channels and strip the Electron eve
   assert.equal(listeners.has("agent-window-hotkey"), false);
 });
 
-test("agent streaming forwards correlated start and cancel messages", () => {
-  const { api, sends } = loadPreloadApi();
-  const messages = [{ role: "user", content: "hello" }];
-  const options = { systemPrompt: "Answer clearly." };
-
-  api.startAgentStream("request-a", messages, options);
-  api.cancelAgentStream("request-a");
-
-  assert.deepEqual(sends, [
-    ["cloud-agent-stream-start", "request-a", messages, options],
-    ["cloud-agent-stream-cancel", "request-a"],
-  ]);
-});
-
-test("cloud reasoning cancellation is forwarded to the main process", () => {
-  const { api, sends } = loadPreloadApi();
-
-  api.cancelCloudReason();
-
-  assert.deepEqual(sends, [["cloud-reason-cancel"]]);
-});
-
 test("enterprise reasoning cancellation is forwarded to the main process", () => {
   const { api, sends } = loadPreloadApi();
 
@@ -318,38 +157,6 @@ test("cloud transcription cancellation is forwarded to the main process", () => 
   assert.deepEqual(sends, [["cloud-transcribe-cancel"]]);
 });
 
-test("agent streaming listeners strip Electron events and preserve correlation", () => {
-  const { api, listeners } = loadPreloadApi();
-  const received = {};
-  const cleanups = [
-    api.onAgentStreamChunk((payload) => {
-      received.chunk = payload;
-    }),
-    api.onAgentStreamError((payload) => {
-      received.error = payload;
-    }),
-    api.onAgentStreamEnd((payload) => {
-      received.end = payload;
-    }),
-  ];
-  const chunk = { requestId: "request-a", chunk: { type: "content", text: "hello" } };
-  const error = { requestId: "request-b", error: "failed", code: "SERVER_ERROR" };
-  const end = { requestId: "request-c" };
-
-  listeners.get("cloud-agent-stream-chunk")?.({ sender: "ipc" }, chunk);
-  listeners.get("cloud-agent-stream-error")?.({ sender: "ipc" }, error);
-  listeners.get("cloud-agent-stream-end")?.({ sender: "ipc" }, end);
-
-  assert.equal(received.chunk, chunk);
-  assert.equal(received.error, error);
-  assert.equal(received.end, end);
-
-  for (const cleanup of cleanups) cleanup();
-  assert.equal(listeners.has("cloud-agent-stream-chunk"), false);
-  assert.equal(listeners.has("cloud-agent-stream-error"), false);
-  assert.equal(listeners.has("cloud-agent-stream-end"), false);
-});
-
 test("prepare-dictation calls back without the Electron event", () => {
   const { api, listeners } = loadPreloadApi();
   const received = [];
@@ -362,51 +169,22 @@ test("prepare-dictation calls back without the Electron event", () => {
   assert.equal(listeners.has("prepare-dictation"), false);
 });
 
-test("dictionary deltas forward their account owner, including the signed-out scope", async () => {
+test("dictionary deltas reach their channel", async () => {
   const { api, invocations } = loadPreloadApi();
 
-  await api.applyDictionaryChanges({ add: ["Word"] }, "account-a");
-  await api.applyDictionaryChanges({ remove: ["Word"] }, null);
+  await api.applyDictionaryChanges({ add: ["Word"] });
+  await api.applyDictionaryChanges({ remove: ["Word"] });
 
   assert.deepEqual(invocations, [
-    ["db-apply-dictionary-changes", { add: ["Word"] }, "account-a"],
-    ["db-apply-dictionary-changes", { remove: ["Word"] }, null],
+    ["db-apply-dictionary-changes", { add: ["Word"] }],
+    ["db-apply-dictionary-changes", { remove: ["Word"] }],
   ]);
 });
 
-test("private-space workspace calls reach their channels", async () => {
+test("the private space lookup reaches its channel", async () => {
   const { api, invocations } = loadPreloadApi();
-  const scope = { activeWorkspaceId: "w2", defaultWorkspaceId: "w1", accountId: "account-a" };
 
-  await api.setActiveWorkspaceScope(scope);
-  await api.getPrivateSpaceId("w2");
   await api.getPrivateSpaceId();
-  await api.getPrivateSpaceId("w2", 9);
-  await api.getDefaultPrivateSpaceId(9);
-  await api.bindDefaultPrivateSpace("w1", "account-a");
-  await api.copyNoteToSpace(7, 3, 12);
-  await api.copyNoteToSpace(7, 3);
-  await api.relocatePrivateSpace("w2", null, "account-a");
 
-  assert.deepEqual(invocations, [
-    ["set-active-workspace-scope", scope],
-    ["get-private-space-id", "w2", undefined],
-    ["get-private-space-id", undefined, undefined],
-    ["get-private-space-id", "w2", 9],
-    ["get-default-private-space-id", 9],
-    ["bind-default-private-space", "w1", "account-a"],
-    ["copy-note-to-space", 7, 3, 12],
-    ["copy-note-to-space", 7, 3, undefined],
-    ["relocate-private-space", "w2", null, "account-a"],
-  ]);
-});
-
-test("personal Stripe portal forwards the captured credential generation", async () => {
-  const { api, invocations } = loadPreloadApi();
-  await api.cloudBillingPortal(7);
-  await api.cloudBillingPortal();
-  assert.deepEqual(invocations, [
-    ["cloud-billing-portal", 7],
-    ["cloud-billing-portal", undefined],
-  ]);
+  assert.deepEqual(invocations, [["get-private-space-id"]]);
 });

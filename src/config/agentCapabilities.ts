@@ -2,7 +2,10 @@ import { DOCS_ORIGIN } from "../helpers/productHelpFallback";
 import type { ConnectionTarget } from "../types/agentInteractions";
 import type { CalendarProvider } from "../utils/calendarConnect";
 import { getCachedPlatform } from "../utils/platform";
-import { ACCOUNTS_ENABLED } from "./accounts";
+import {
+  getCalendarOAuthAvailability,
+  type CalendarOAuthAvailability,
+} from "../utils/calendarOAuthAvailability";
 
 /**
  * What the assistant can't do in this conversation, and why. Named in the
@@ -11,13 +14,7 @@ import { ACCOUNTS_ENABLED } from "./accounts";
  */
 
 export type UnavailableReason =
-  | "signedOut"
-  | "notInThisBuild"
-  | "policyOff"
-  | "policyLoading"
-  | "notConnected"
-  | "needsReconnect"
-  | "modelTooSmall";
+  "policyOff" | "policyLoading" | "notConnected" | "needsReconnect" | "modelTooSmall";
 
 export interface UnavailableCapability {
   name: string;
@@ -32,7 +29,6 @@ export interface UnavailableCapability {
 
 /** Where each fix lives, as the UI labels it (localized by the caller). */
 export interface CapabilityLocations {
-  account: string;
   calendars: string;
   connectors: string;
   models: string;
@@ -47,8 +43,6 @@ export interface ConnectorAvailability {
 export interface UnavailableCapabilityInput {
   /** False when the selected model gets no tools at all (a small local model). */
   supportsTools: boolean;
-  isSignedIn: boolean;
-  webSearch: { allowed: boolean; blockedByOrg: boolean };
   calendarConnected: boolean;
   /** Omitted on surfaces that never offer connectors (container chat, onboarding demo). */
   connectors?: {
@@ -90,11 +84,18 @@ export const CONNECTION_TARGET_NAMES: Readonly<Record<ConnectionTarget, string>>
   calendar: "a calendar",
 };
 
-/** The calendar providers the chat can connect; Apple Calendar only on macOS. */
-export function calendarProviders(): CalendarProvider[] {
-  return getCachedPlatform() === "darwin"
-    ? ["google", "microsoft", "apple"]
-    : ["google", "microsoft"];
+/**
+ * The calendar providers that can be connected: Google and Outlook only when
+ * this build has their OAuth client, Apple Calendar only on macOS.
+ */
+export function calendarProviders(
+  availability: CalendarOAuthAvailability = getCalendarOAuthAvailability()
+): CalendarProvider[] {
+  const providers: CalendarProvider[] = [];
+  if (availability.google) providers.push("google");
+  if (availability.microsoft) providers.push("microsoft");
+  if (getCachedPlatform() === "darwin") providers.push("apple");
+  return providers;
 }
 
 const CONNECTORS_NAME = `Integrations (${Object.values(CONNECTOR_NAMES).join(", ")})`;
@@ -106,7 +107,7 @@ export function resolveUnavailableCapabilities(
 ): UnavailableCapability[] {
   const { locations } = input;
   if (!input.supportsTools) {
-    const tools = ["web search", "calendar", "searching or changing notes"];
+    const tools = ["calendar", "searching or changing notes"];
     if (input.connectors) tools.push("integrations");
     return [
       { name: `Tools (${tools.join(", ")})`, reason: "modelTooSmall", where: locations.models },
@@ -116,20 +117,6 @@ export function resolveUnavailableCapabilities(
   const unavailable: UnavailableCapability[] = [];
   const connectable = (target: ConnectionTarget) =>
     input.connectionTargets?.includes(target) ? { connectTarget: target } : {};
-
-  if (!input.isSignedIn) {
-    // Web search runs on OpenWhispr's servers; a build without accounts can't sign in to reach it.
-    unavailable.push(
-      ACCOUNTS_ENABLED
-        ? { name: "Web search", reason: "signedOut", where: locations.account }
-        : { name: "Web search", reason: "notInThisBuild" }
-    );
-  } else if (!input.webSearch.allowed) {
-    unavailable.push({
-      name: "Web search",
-      reason: input.webSearch.blockedByOrg ? "policyOff" : "policyLoading",
-    });
-  }
 
   if (!input.calendarConnected) {
     unavailable.push({
@@ -159,7 +146,6 @@ export function resolveUnavailableCapabilities(
     });
   };
 
-  // Connectors need no OpenWhispr account or plan: only a policy keeps them off.
   if (connectors.blockedByOrg) {
     unavailableConnector(CONNECTORS_NAME, "policyOff");
   } else if (!connectors.allowed) {
@@ -189,10 +175,6 @@ export function resolveUnavailableCapabilities(
 function describeOne({ name, reason, where }: UnavailableCapability): string {
   const at = where ? ` in ${where}` : "";
   switch (reason) {
-    case "signedOut":
-      return `${name}: needs the user to sign in to OpenWhispr${at}.`;
-    case "notInThisBuild":
-      return `${name}: not available in this version of the app.`;
     case "policyOff":
       return `${name}: turned off by the user's organization; only their admin can turn it back on.`;
     case "policyLoading":

@@ -1,11 +1,8 @@
 import i18n from "../../i18n";
-import { NoteSharingService } from "../NoteSharingService";
-import { syncService } from "../SyncService.js";
 import type { NoteItem } from "../../types/electron";
 import { withoutAttendeesFence } from "../../utils/noteAttendees";
 import { confirmDestructiveAction } from "./destructiveConfirmation";
-import { othersCanRead, resolveNoteAudience, type NoteAudience } from "./noteAudience";
-import { captureNoteWriteGuard, noteScopeCheck, type NoteScope } from "./noteScope";
+import { noteScopeCheck, type NoteScope } from "./noteScope";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolRegistry";
 
 const MAX_DELETE_NOTES_BATCH = 25;
@@ -84,9 +81,6 @@ export function createDeleteNoteTool(scope: NoteScope): ToolDefinition {
       }
 
       try {
-        const writeGuard = await captureNoteWriteGuard(scope);
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-
         const notes: NoteItem[] = [];
         for (const id of ids) {
           const note = await window.electronAPI.getNote(id);
@@ -101,24 +95,6 @@ export function createDeleteNoteTool(scope: NoteScope): ToolDefinition {
           notes.push(note);
         }
 
-        await scope.protectNotes?.(notes);
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-
-        const spaces = (await window.electronAPI.getSpaces?.()) ?? [];
-        const spaceById = new Map(spaces.map((s) => [s.id, s]));
-        const audiences: NoteAudience[] = await Promise.all(
-          notes.map((note) =>
-            resolveNoteAudience(
-              spaceById.get(note.space_id),
-              note,
-              NoteSharingService.getShareAudienceState,
-              context?.signal
-            )
-          )
-        );
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-
-        const sharedCount = audiences.filter(othersCanRead).length;
         const titles = notes.slice(0, 4).map((note) => `"${formatNoteTitle(note)}"`);
         const moreCount = notes.length - titles.length;
         const titlesList =
@@ -130,28 +106,13 @@ export function createDeleteNoteTool(scope: NoteScope): ToolDefinition {
             : titles.join(", ");
         const prompt =
           notes.length === 1
-            ? sharedCount > 0
-              ? i18n.t("agentMode.confirmation.deleteNoteSingleSharedPrompt", {
-                  title: formatNoteTitle(notes[0]),
-                })
-              : i18n.t("agentMode.confirmation.deleteNoteSinglePrompt", {
-                  title: formatNoteTitle(notes[0]),
-                })
-            : sharedCount === 0
-              ? i18n.t("agentMode.confirmation.deleteNotesBatchPrompt", {
-                  count: notes.length,
-                  titles: titlesList,
-                })
-              : sharedCount === notes.length
-                ? i18n.t("agentMode.confirmation.deleteNotesBatchAllSharedPrompt", {
-                    count: notes.length,
-                    titles: titlesList,
-                  })
-                : i18n.t("agentMode.confirmation.deleteNotesBatchSomeSharedPrompt", {
-                    count: notes.length,
-                    titles: titlesList,
-                    sharedCount,
-                  });
+            ? i18n.t("agentMode.confirmation.deleteNoteSinglePrompt", {
+                title: formatNoteTitle(notes[0]),
+              })
+            : i18n.t("agentMode.confirmation.deleteNotesBatchPrompt", {
+                count: notes.length,
+                titles: titlesList,
+              });
 
         const refused = await confirmDestructiveAction(context, {
           kind: "delete",
@@ -164,15 +125,6 @@ export function createDeleteNoteTool(scope: NoteScope): ToolDefinition {
                 }),
         });
         if (refused) return refused;
-
-        const latestGuard = await captureNoteWriteGuard(scope);
-        if ((writeGuard || latestGuard) && latestGuard?.accountId !== writeGuard?.accountId) {
-          return {
-            success: false,
-            data: null,
-            displayText: "Account changed before deletion; nothing was deleted",
-          };
-        }
 
         const deletedIds: number[] = [];
         const deletedTitles: string[] = [];
@@ -195,8 +147,6 @@ export function createDeleteNoteTool(scope: NoteScope): ToolDefinition {
             displayText: "Could not delete the requested note(s)",
           };
         }
-
-        syncService.requestSyncAll("manual");
 
         const displayText =
           deletedIds.length === 1

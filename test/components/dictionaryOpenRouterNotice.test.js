@@ -31,8 +31,8 @@ function textsOf(node, found = []) {
   return found;
 }
 
-// Mounts DictionaryView under React's client lifecycle, so the settings and
-// enterprise stores update it live; the returned element tree is the boundary.
+// Mounts DictionaryView under React's client lifecycle, so the settings store
+// updates it live; the returned element tree is the boundary.
 // Words and the dictation route both come from the real settings store, exactly
 // as the page reads them.
 async function mountDictionary(t) {
@@ -57,34 +57,9 @@ async function mountDictionary(t) {
       "/ui/useToast": "export function useToast() { return { toast() {} }; }",
       "/utils/agentName":
         "export function getAgentName() { return 'Nova'; } export function useAgentName() { return { agentName: 'Nova' }; }",
-      // Signed out with no shared dictionary, so the page shows Personal alone and
-      // starts no account or shared-list requests that outlive the test.
-      "/hooks/useAuth": "export function useAuth() { return { isSignedIn: false, user: null }; }",
-      "/hooks/useWorkspace": `
-        export function useWorkspace() { return { active: null, role: null, workspaces: [] }; }
-      `,
-      "/stores/sharedDictionaryStore": `
-        const state = {
-          status: "unavailable",
-          snapshot: null,
-          movedPersonal: [],
-          syncing: false,
-          lastSyncedAt: null,
-          requestedList: null,
-          setRequestedList() {},
-          reload: async () => {},
-          generation: 0,
-          markSynced() {},
-        };
-        export function useSharedDictionaryStore(selector) { return selector(state); }
-        useSharedDictionaryStore.getState = () => state;
-      `,
     },
   });
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
-    "/stores/enterpriseIdentityStore.ts"
-  );
   const { default: DictionaryView } = await vite.ssrLoadModule("/components/DictionaryView.tsx");
 
   let tree;
@@ -92,10 +67,7 @@ async function mountDictionary(t) {
   function Harness() {
     const [, setTick] = React.useState(0);
     rerender = () => setTick((tick) => tick + 1);
-    // DictionaryView wraps the page in a keyed element for the lists' owner;
-    // the page's own tree is the one with the notices.
-    const page = DictionaryView({ onUpgrade() {} });
-    tree = page.type(page.props);
+    tree = DictionaryView({});
     return null;
   }
   const root = createRoot(container);
@@ -125,9 +97,7 @@ async function mountDictionary(t) {
         text.startsWith(HOTWORDS_NOTICE)
     );
   };
-  const setEnterprise = (state) =>
-    React.act(async () => useEnterpriseIdentityStore.setState(state));
-  return { notices, setEnterprise };
+  return { notices };
 }
 
 const OPENROUTER_TAB = {
@@ -137,7 +107,7 @@ const OPENROUTER_TAB = {
 const OPENAI = { cloudTranscriptionProvider: "openai", cloudTranscriptionModel: "whisper-1" };
 
 test("the Dictionary says when OpenRouter won't pass its words on", async (t) => {
-  const { notices, setEnterprise } = await mountDictionary(t);
+  const { notices } = await mountDictionary(t);
 
   assert.deepEqual(await notices(OPENROUTER_TAB), [IGNORED_NOTICE], "OpenRouter tab");
   assert.deepEqual(
@@ -151,40 +121,12 @@ test("the Dictionary says when OpenRouter won't pass its words on", async (t) =>
   );
 
   assert.deepEqual(await notices(OPENAI), [], "OpenAI reads the dictionary");
-  assert.deepEqual(
-    await notices({ ...OPENROUTER_TAB, cloudTranscriptionMode: "openwhispr" }),
-    [],
-    "OpenWhispr Cloud"
-  );
   assert.deepEqual(await notices({ ...OPENROUTER_TAB, useLocalWhisper: true }), [], "local model");
 
   // The length warning still guides Whisper-style models, but its "other models
   // get the full list" claim is false while OpenRouter drops the list.
   assert.deepEqual(await notices(OPENAI, LONG_DICTIONARY), [LIMIT_NOTICE]);
   assert.deepEqual(await notices(OPENROUTER_TAB, LONG_DICTIONARY), [IGNORED_NOTICE]);
-
-  // A managed workspace transcribes with its own deployment, whatever the
-  // personal settings still say (fixture shape: dictationTranslationInference.test.js).
-  await setEnterprise({
-    status: "ready",
-    config: {
-      workspaceId: "workspace-a",
-      version: 1,
-      providers: [
-        {
-          provider: "azure",
-          mode: "managed_required",
-          allowManualSetup: false,
-          config: { transcription: { defaultDeployment: "stt" } },
-          version: 1,
-          updatedAt: "2026-09-25T00:00:00.000Z",
-        },
-      ],
-    },
-  });
-  t.after(() => setEnterprise({ status: "idle", config: null }));
-  assert.deepEqual(await notices(OPENROUTER_TAB), [], "managed workspace");
-  assert.deepEqual(await notices(ORUKEET), [], "managed workspace with Orukeet selected locally");
 });
 
 test("the Dictionary says when the local model can't use its words", async (t) => {

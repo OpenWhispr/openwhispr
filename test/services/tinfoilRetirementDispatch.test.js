@@ -116,8 +116,6 @@ test("retired Tinfoil streaming selections preserve replacement model temperatur
   });
   const { default: reasoningService } = await vite.ssrLoadModule("/services/ReasoningService.ts");
   t.after(() => reasoningService.destroy());
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", appVersion: "1.10.2", policy: null });
 
   for (const temperature of [0, undefined]) {
     await t.test(

@@ -2,7 +2,6 @@ import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
-import fs from "fs";
 import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,28 +27,7 @@ export default defineConfig(({ mode }) => {
   const devServerPort = parseDevServerPort(rawPort);
 
   return {
-    plugins: [
-      react(),
-      tailwindcss(),
-      {
-        name: "write-runtime-env",
-        writeBundle() {
-          const runtimeEnv = {
-            VITE_OPENWHISPR_API_URL: env.VITE_OPENWHISPR_API_URL || "",
-            VITE_AUTH_URL: env.VITE_AUTH_URL || "",
-            OPENWHISPR_ACCOUNTS: env.OPENWHISPR_ACCOUNTS === "on" ? "on" : "off",
-          };
-          fs.writeFileSync(
-            path.resolve(__dirname, "dist", "runtime-env.json"),
-            JSON.stringify(runtimeEnv)
-          );
-        },
-      },
-    ],
-    // OpenWhispr accounts are off unless OPENWHISPR_ACCOUNTS=on (src/config/accounts.ts).
-    define: {
-      __OPENWHISPR_ACCOUNTS__: JSON.stringify(env.OPENWHISPR_ACCOUNTS === "on" ? "on" : "off"),
-    },
+    plugins: [react(), tailwindcss()],
     base: "./", // Use relative paths for file:// protocol in Electron
     envDir, // Load .env from project root
     resolve: {

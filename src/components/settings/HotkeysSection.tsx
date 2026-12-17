@@ -4,8 +4,6 @@ import { useShallow } from "zustand/react/shallow";
 import { useHotkeyRegistration } from "../../hooks/useHotkeyRegistration";
 import { useHotkeyModeInfo } from "../../hooks/useHotkeyModeInfo";
 import { useSettingsStore, type HotkeyRegistrationResult } from "../../stores/settingsStore";
-import { usePolicyStore } from "../../stores/policyStore";
-import { isAgentAllowed } from "../../stores/policyRules";
 import { validateHotkeyForSlot } from "../../utils/hotkeyValidation";
 import { getCachedPlatform } from "../../utils/platform";
 import { formatHotkeyLabel } from "../../utils/hotkeys";
@@ -64,7 +62,6 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
       setMeetingHotkeyLayoutMode: settings.setMeetingHotkeyLayoutMode,
     }))
   );
-  const agentAllowedByPolicy = usePolicyStore(isAgentAllowed);
   const { registerHotkey, isRegistering: isHotkeyRegistering } = useHotkeyRegistration({
     onSuccess: (registeredHotkey) => {
       setDictationKey(registeredHotkey);
@@ -202,7 +199,6 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
           </AlertDescription>
         </Alert>
       )}
-      {/* Dictation Hotkey */}
       <div>
         <SectionHeader
           title={t("settingsPage.general.hotkey.title")}
@@ -269,7 +265,6 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
                   />
                 </p>
               )}
-              {/* Denied input access gets the setup box below instead. */}
               {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
                 <p className="mt-2 text-xs text-secondary">{pushToTalkUnavailableReason}</p>
               )}
@@ -289,30 +284,26 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         </SettingsPanel>
       </div>
 
-      {/* Voice Agent Hotkey */}
-      {agentAllowedByPolicy && (
-        <div>
-          <SectionHeader
-            title={t("settingsPage.general.voiceAgentHotkey.title")}
-            description={t("settingsPage.general.voiceAgentHotkey.description")}
-          />
-          <SettingsPanel>
-            <SettingsPanelRow>
-              <HotkeyListInput
-                ariaLabel={t("settingsPage.general.voiceAgentHotkey.title")}
-                value={voiceAgentKey}
-                onChange={(list) => commitAgentHotkey(setVoiceAgentKey, list)}
-                onClear={() => commitAgentHotkey(setVoiceAgentKey, "")}
-                validate={validateVoiceAgentHotkey}
-                disabled={isAgentHotkeyCommitting}
-                maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
-              />
-            </SettingsPanelRow>
-          </SettingsPanel>
-        </div>
-      )}
+      <div>
+        <SectionHeader
+          title={t("settingsPage.general.voiceAgentHotkey.title")}
+          description={t("settingsPage.general.voiceAgentHotkey.description")}
+        />
+        <SettingsPanel>
+          <SettingsPanelRow>
+            <HotkeyListInput
+              ariaLabel={t("settingsPage.general.voiceAgentHotkey.title")}
+              value={voiceAgentKey}
+              onChange={(list) => commitAgentHotkey(setVoiceAgentKey, list)}
+              onClear={() => commitAgentHotkey(setVoiceAgentKey, "")}
+              validate={validateVoiceAgentHotkey}
+              disabled={isAgentHotkeyCommitting}
+              maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
+            />
+          </SettingsPanelRow>
+        </SettingsPanel>
+      </div>
 
-      {/* Translation Hotkey */}
       <div>
         <SectionHeader
           title={t("settingsPage.general.translationHotkey.title")}
@@ -333,7 +324,6 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         </SettingsPanel>
       </div>
 
-      {/* Meeting Mode Hotkey */}
       <div>
         <SectionHeader
           title={t("settingsPage.general.meetingHotkey.title")}

@@ -4,33 +4,9 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 
 const enTranslations = require("../../src/locales/en/translation.json");
 
-// Exact localized messages: if an assert call site were removed, these calls
-// would surface "No reasoning model selected" or a dispatch error instead.
-const AGENT_RESTRICTED = enTranslations.common.policyAgentRestricted;
-const REASONING_RESTRICTED = enTranslations.common.policyAiProcessingRestricted;
 const HTTPS_REQUIRED = enTranslations.reasoning.custom.httpsRequired;
 
-function buildPolicy({ agentEnabled = true, llmModes = [], llmByokProviders = [] } = {}) {
-  return {
-    version: 1,
-    transcription: { allowedModes: [], allowedByokProviders: [] },
-    llm: {
-      allowedModes: llmModes,
-      allowedByokProviders: llmByokProviders,
-      allowedEnterpriseProviders: [],
-    },
-    features: { agentEnabled, webSearchEnabled: false },
-    sharing: { externalLinkSharing: "disabled" },
-    dataRetention: {
-      audioRetentionMaxDays: null,
-      localHistoryMode: "user_choice",
-      cloudBackupAllowed: false,
-    },
-    minAppVersion: null,
-  };
-}
-
-test("ReasoningService entry points enforce the org policy", async (t) => {
+test("ReasoningService entry points guard their endpoints before dispatch", async (t) => {
   installBrowserGlobals(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-reasoning-enforcement-test-",
@@ -38,69 +14,10 @@ test("ReasoningService entry points enforce the org policy", async (t) => {
 
   const reasoningService = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
   t.after(() => reasoningService.destroy());
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const { resolveConfiguredOpenAIBase } = await vite.ssrLoadModule("/services/ai/openaiBase.ts");
   const { default: i18n } = await vite.ssrLoadModule("/i18n.ts");
   await i18n.changeLanguage("en");
-
-  const setPolicy = (overrides) => {
-    usePolicyStore.setState({
-      status: "managed",
-      appVersion: "1.8.1",
-      policy: buildPolicy(overrides),
-    });
-  };
-
-  await t.test("blocked local models never reach inference or streaming dispatch", async () => {
-    setPolicy({ llmModes: ["local", "openwhispr"] });
-    usePolicyStore.setState({
-      policy: {
-        ...usePolicyStore.getState().policy,
-        llm: { ...usePolicyStore.getState().policy.llm, allowedLocalModels: [] },
-      },
-    });
-    const model = "qwen3.5-0.8b-q4_k_m";
-    const dispatch = t.mock.fn(() => {
-      throw new Error("unexpected local dispatch");
-    });
-    global.window.electronAPI.modelRunInference = dispatch;
-    global.window.electronAPI.llamaServerStart = dispatch;
-    await assert.rejects(reasoningService.processText("hi", model, null, { provider: "qwen" }), {
-      code: "POLICY_MODEL_BLOCKED",
-    });
-    await assert.rejects(
-      reasoningService
-        .processTextStreaming([{ role: "user", content: "hi" }], model, "qwen", {
-          systemPrompt: "s",
-        })
-        .next(),
-      { code: "POLICY_MODEL_BLOCKED" }
-    );
-    assert.equal(dispatch.mock.callCount(), 0);
-  });
-
-  await t.test("a finished answer ends only on a settled denial", async () => {
-    const finishUnder = (change) => {
-      setPolicy({ llmModes: ["local"] });
-      global.window.electronAPI.processLocalReasoning = async () => {
-        usePolicyStore.setState(change);
-        return { success: true, text: "answer" };
-      };
-      return reasoningService.processText("hi", "qwen3.5-0.8b-q4_k_m", null, {
-        provider: "qwen",
-        systemPrompt: "s",
-      });
-    };
-    assert.equal(await finishUnder({ status: "loading", policy: null }), "answer");
-    // An error is settled, as in main: a managed policy that can't be resolved.
-    await assert.rejects(finishUnder({ status: "error", policy: null }), {
-      code: "POLICY_UNRESOLVABLE",
-    });
-    const denied = buildPolicy({ llmModes: ["local"] });
-    denied.llm.allowedLocalModels = [];
-    await assert.rejects(finishUnder({ policy: denied }), { code: "POLICY_MODEL_BLOCKED" });
-  });
 
   // A custom endpoint's 400 body ("expected test stop") now classifies as a
   // provider bad-request error; its original text survives on
@@ -112,119 +29,13 @@ test("ReasoningService entry points enforce the org policy", async (t) => {
       return true;
     });
 
-  await t.test("processText rejects a BYOK provider outside the allowlist", async () => {
-    setPolicy({ llmModes: ["providers"], llmByokProviders: ["anthropic"] });
-    await assert.rejects(
-      reasoningService.processText("hi", "gpt-4.1", null, { provider: "openai" }),
-      {
-        message: REASONING_RESTRICTED,
-      }
-    );
-  });
-
-  await t.test("processText rejects agent commands when the agent is disabled", async () => {
-    setPolicy({ agentEnabled: false, llmModes: ["providers"], llmByokProviders: ["openai"] });
-    await assert.rejects(
-      reasoningService.processText("hi", "gpt-4.1", null, {
-        provider: "openai",
-        requiresAgent: true,
-      }),
-      { message: AGENT_RESTRICTED }
-    );
-  });
-
-  await t.test("dispatch-mode mapping: a LAN config is judged as self-hosted", async () => {
-    setPolicy({ llmModes: ["providers"], llmByokProviders: ["openai"] });
-    await assert.rejects(
-      reasoningService.processText("hi", "some-model", null, {
-        lanUrl: "http://192.0.2.1:8080",
-      }),
-      { message: REASONING_RESTRICTED }
-    );
-  });
-
-  await t.test("dispatch-mode mapping: openwhispr is not smuggled through providers", async () => {
-    setPolicy({ llmModes: ["providers"], llmByokProviders: ["openai"] });
-    await assert.rejects(reasoningService.processText("hi", "", null, { provider: "openwhispr" }), {
-      message: REASONING_RESTRICTED,
+  await t.test("an empty model fails with no model selected", async () => {
+    await assert.rejects(reasoningService.processText("hi", "", null, { provider: "openai" }), {
+      message: "No reasoning model selected",
     });
   });
 
-  await t.test(
-    "an allowed selection passes enforcement and fails later, not on policy",
-    async () => {
-      setPolicy({ llmModes: ["providers"], llmByokProviders: ["openai"] });
-      await assert.rejects(reasoningService.processText("hi", "", null, { provider: "openai" }), {
-        message: "No reasoning model selected",
-      });
-    }
-  );
-
-  await t.test(
-    "streaming chat rejects before any dispatch when the agent is disabled",
-    async () => {
-      setPolicy({ agentEnabled: false, llmModes: ["providers"], llmByokProviders: ["openai"] });
-      const stream = reasoningService.processTextStreaming(
-        [{ role: "user", content: "hi" }],
-        "gpt-4.1",
-        "openai",
-        { systemPrompt: "s" }
-      );
-      await assert.rejects(stream.next(), { message: AGENT_RESTRICTED });
-    }
-  );
-
-  await t.test("agent streaming rejects a policy-blocked provider mode", async () => {
-    setPolicy({ llmModes: ["self-hosted"], llmByokProviders: [] });
-    const stream = reasoningService.processTextStreamingAI(
-      [{ role: "user", content: "hi" }],
-      "gpt-4.1",
-      "openai",
-      { systemPrompt: "s" }
-    );
-    await assert.rejects(stream.next(), { message: REASONING_RESTRICTED });
-  });
-
-  await t.test("cloud agent streaming enforces the openwhispr mode", async () => {
-    setPolicy({ llmModes: ["providers"], llmByokProviders: ["openai"] });
-    const stream = reasoningService.processTextStreamingCloud([{ role: "user", content: "hi" }], {
-      systemPrompt: "s",
-    });
-    await assert.rejects(stream.next(), { message: REASONING_RESTRICTED });
-  });
-
-  await t.test("managed Custom endpoints fail closed before inference dispatch", async () => {
-    setPolicy({ llmModes: ["providers"], llmByokProviders: ["custom"] });
-    const originalFetch = globalThis.fetch;
-    let fetchCalls = 0;
-    globalThis.fetch = async () => {
-      fetchCalls += 1;
-      return new Response(JSON.stringify({ error: "must not dispatch" }), {
-        status: 400,
-        headers: { "content-type": "application/json" },
-      });
-    };
-
-    try {
-      for (const baseUrl of ["", "http://public.example.com/v1", "ftp://192.168.1.20/v1"]) {
-        await assert.rejects(
-          reasoningService.processText("hi", "gpt-4.1", null, {
-            provider: "custom",
-            baseUrl,
-            customApiKey: "must-not-leak",
-          }),
-          { message: REASONING_RESTRICTED }
-        );
-      }
-      assert.equal(fetchCalls, 0);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  await t.test("unmanaged Custom endpoints fail closed instead of falling back to OpenAI", () => {
-    usePolicyStore.setState({ status: "unmanaged", appVersion: "1.8.1", policy: null });
-
+  await t.test("Custom endpoints fail closed instead of falling back to OpenAI", () => {
     const CUSTOM_ENDPOINT_INVALID = enTranslations.reasoning.custom.endpointInvalid;
     for (const baseUrl of [
       "",
@@ -244,7 +55,6 @@ test("ReasoningService entry points enforce the org policy", async (t) => {
   });
 
   await t.test("a scope's custom endpoint never borrows the cleanup key", async () => {
-    setPolicy({ llmModes: ["providers"], llmByokProviders: ["custom"] });
     useSettingsStore.setState({
       cleanupMode: "providers",
       cleanupProvider: "custom",
@@ -295,7 +105,6 @@ test("ReasoningService entry points enforce the org policy", async (t) => {
   });
 
   await t.test("normal cleanup uses its saved valid Custom endpoint", async () => {
-    setPolicy({ llmModes: ["providers"], llmByokProviders: ["custom"] });
     useSettingsStore.setState({
       cleanupMode: "providers",
       cleanupProvider: "custom",
@@ -325,10 +134,6 @@ test("ReasoningService entry points enforce the org policy", async (t) => {
   await t.test(
     "implicit cleanup pins the selected provider instead of inferring from its model",
     async () => {
-      setPolicy({
-        llmModes: ["providers"],
-        llmByokProviders: ["openai", "groq"],
-      });
       useSettingsStore.setState({
         cleanupMode: "providers",
         cleanupProvider: "openai",
@@ -361,7 +166,6 @@ test("ReasoningService entry points enforce the org policy", async (t) => {
   await t.test(
     "implicit self-hosted cleanup without a URL never infers a cloud provider",
     async () => {
-      usePolicyStore.setState({ status: "unmanaged", appVersion: "1.8.1", policy: null });
       useSettingsStore.setState({
         cleanupMode: "self-hosted",
         cleanupRemoteUrl: "",
@@ -389,7 +193,6 @@ test("ReasoningService entry points enforce the org policy", async (t) => {
   await t.test(
     "self-hosted execution rejects unsafe endpoint schemes before dispatch",
     async () => {
-      setPolicy({ llmModes: ["self-hosted"], llmByokProviders: [] });
       const originalFetch = globalThis.fetch;
       let fetchCalls = 0;
       globalThis.fetch = async () => {

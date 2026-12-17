@@ -1,8 +1,3 @@
-const {
-  runLocalModelOperation,
-  assertLocalModelOperation,
-  localModelOperationSignal,
-} = require("./localModelPolicyGate");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -292,29 +287,6 @@ class LlamaServerManager {
     return findAvailablePort(PORT_RANGE_START, PORT_RANGE_END, { startAfter: this.takenPort });
   }
 
-  async start(modelPath, options = {}) {
-    return runLocalModelOperation(
-      this,
-      "llm",
-      this.localModelIdForPath?.(modelPath),
-      // A revoked model ends its own wait through the lease's signal. The start
-      // may be waiting behind another model's answer, so the server is stopped
-      // only when it is, or is becoming, the revoked model.
-      () =>
-        this._policyAllowedStart(modelPath, {
-          ...options,
-          signal: localModelOperationSignal(this, options.signal),
-        }),
-      { onAbort: () => this.stopIfServing(modelPath) }
-    );
-  }
-
-  stopIfServing(modelPath) {
-    if (this.modelPath === modelPath || this.startingRequest?.modelPath === modelPath) {
-      return this.stop();
-    }
-  }
-
   _handOff() {
     this.cancelPrewarmPrompt();
     this.handoffUntil = Date.now() + HANDOFF_GRACE_MS;
@@ -344,7 +316,7 @@ class LlamaServerManager {
     this.inferenceReservations.clear();
   }
 
-  async _policyAllowedStart(modelPath, options = {}) {
+  async start(modelPath, options = {}) {
     if (this.stopPromise) await this.stopPromise;
 
     const draftSpecType = resolveDraftSpecType(options);
@@ -817,7 +789,6 @@ class LlamaServerManager {
       debugLogger.debug("Spawning llama-server", { binary: binaryPath, port: this.port, args });
 
       startupSignal?.throwIfAborted();
-      assertLocalModelOperation(this);
       try {
         child = spawn(binaryPath, args, {
           stdio: ["ignore", "pipe", "pipe"],
@@ -1111,7 +1082,7 @@ class LlamaServerManager {
   }
 
   // The "Keep model loaded" setting. Every window resends it on load and when
-  // its local-model or policy inputs change, so only a change may touch the timer.
+  // its local-model inputs change, so only a change may touch the timer.
   setKeepResident(keepResident) {
     if (this.keepResident === keepResident) return;
     this.keepResident = keepResident;
@@ -1298,7 +1269,6 @@ class LlamaServerManager {
       payload.chat_template_kwargs = { enable_thinking: false };
     }
 
-    assertLocalModelOperation(this);
     const templated = await this._requestJson(
       "/apply-template",
       payload,
@@ -1308,7 +1278,6 @@ class LlamaServerManager {
     );
     if (typeof templated?.prompt !== "string") return null;
 
-    assertLocalModelOperation(this);
     options.signal?.throwIfAborted();
     const tokenized = await this._requestJson(
       "/tokenize",
@@ -1321,19 +1290,6 @@ class LlamaServerManager {
   }
 
   async inference(messages, options = {}) {
-    // Nothing to authorize once stopped, which clears the model: that's the
-    // ordinary not-running error, not a refusal of a model nobody named.
-    if (!this.ready || !this.process) return this._policyAllowedInference(messages, options);
-    return runLocalModelOperation(
-      this,
-      "llm",
-      this.localModelIdForPath?.(this.modelPath),
-      () => this._policyAllowedInference(messages, options),
-      { onAbort: () => this.cancelInference() }
-    );
-  }
-
-  async _policyAllowedInference(messages, options = {}) {
     if (!this.ready || !this.process) {
       throw new Error("llama-server is not running");
     }
@@ -1478,17 +1434,6 @@ class LlamaServerManager {
   // Evaluate the cleanup system prompt + opening <transcript> tag into llama-server's
   // KV cache while the user is still speaking, so post-STT cleanup skips prefix prefill.
   async prewarmPrompt(systemPrompt, signal) {
-    if (!this.ready || !this.process || !systemPrompt || signal?.aborted) return false;
-    return runLocalModelOperation(
-      this,
-      "llm",
-      this.localModelIdForPath?.(this.modelPath),
-      () => this._policyAllowedPrewarmPrompt(systemPrompt, localModelOperationSignal(this, signal)),
-      { memoryOnly: true, onAbort: () => this.cancelPrewarmPrompt() }
-    );
-  }
-
-  async _policyAllowedPrewarmPrompt(systemPrompt, signal) {
     if (
       !systemPrompt ||
       !this.ready ||

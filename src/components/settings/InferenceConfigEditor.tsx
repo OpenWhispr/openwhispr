@@ -7,12 +7,11 @@ import {
   LLM_ENTERPRISE_POLICY_PROVIDER_IDS,
   LLM_POLICY_PROVIDER_IDS,
   useSettingsStore,
-  selectPolicyEffectiveSettings,
   selectResolvedLLMConfig,
   setResolvedLLMConfig,
   type ResolvedLLMConfig,
 } from "../../stores/settingsStore";
-import { usePolicyModeOptions, usePolicySnapshot } from "../../hooks/usePolicy";
+
 import { InferenceModeSelector } from "../ui/SettingsSection";
 import type { InferenceModeOption } from "../ui/SettingsSection";
 import ReasoningModelSelector from "../ReasoningModelSelector";
@@ -26,18 +25,11 @@ import {
   type InferenceScope,
   type InferenceScopeDefinition,
 } from "../../config/inferenceScopes";
-import { enterpriseProviderName } from "../../models/ModelRegistry";
 import { AUTO_REASONING_EFFORT, isReasoningEffortSupported } from "../../models/reasoningEffort";
 import { selectableReasoningEffort } from "../../services/ai/chatRequestBody";
 import { offersThinkingToggle } from "../../services/ai/thinkingSuppression";
-import {
-  setManagedAnthropicModel,
-  useEnterpriseIdentityStore,
-  useManagedScopeResolution,
-} from "../../stores/enterpriseIdentityStore";
-import { requiresManagedAnthropic } from "../../stores/policyRules";
+
 import { modeSwitchPatch } from "../../utils/llmModeSwitch";
-import { requestSignIn } from "../../utils/requestSignIn";
 import TestConnectionButton from "../TestConnectionButton";
 import { getEnterpriseCallSettings } from "../../services/ai/enterpriseSettings";
 import { Button } from "../ui/button";
@@ -63,11 +55,11 @@ export default function InferenceConfigEditor({
 }: InferenceConfigEditorProps) {
   useRegistryVersion();
   const { t } = useTranslation();
-  const policyState = usePolicySnapshot();
+
   const definition: InferenceScopeDefinition = INFERENCE_SCOPES[scope];
   const config = useSettingsStore(
     useShallow((settings): ResolvedLLMConfig => {
-      const effective = selectPolicyEffectiveSettings(settings, policyState);
+      const effective = settings;
       const resolved = selectResolvedLLMConfig(effective, scope);
       // Inherited runtime defaults are not an explicit selection in an optional picker.
       return definition.optional
@@ -75,36 +67,12 @@ export default function InferenceConfigEditor({
         : resolved;
     })
   );
-  const isSignedIn = useSettingsStore((s) => s.isSignedIn);
   const keepLocalModelLoaded = useSettingsStore((s) => s.keepLocalModelLoaded);
   const setKeepLocalModelLoaded = useSettingsStore((s) => s.setKeepLocalModelLoaded);
-  const enterpriseSetupMode = useSettingsStore((s) => s.enterpriseSetupMode);
-  const setEnterpriseSetupMode = useSettingsStore((s) => s.setEnterpriseSetupMode);
-  const managed = useManagedScopeResolution(scope, enterpriseSetupMode);
-  const managedAvailable = useManagedScopeResolution(scope, "managed");
-  const managedIdentity = useEnterpriseIdentityStore(
-    useShallow((s) => ({
-      accountId: s.accountId,
-      workspaceId: s.workspaceId,
-      authGeneration: s.authGeneration,
-      generation: s.config?.generation,
-    }))
-  );
-  // Under an Anthropic-only policy personal setup has nothing to run on.
-  const personalSetupBlocked =
-    policyState.status === "managed" && requiresManagedAnthropic(policyState.policy?.llm);
 
-  const { modes, effectiveMode, isModeAllowed } = usePolicyModeOptions<InferenceModeOption>(
-    (
+  const { modes, effectiveMode } = {
+    modes: (
       [
-        {
-          id: "openwhispr",
-          label: t("settingsPage.aiModels.modes.openwhispr"),
-          description: t("settingsPage.aiModels.modes.openwhisprDesc"),
-          icon: <Cloud className="w-4 h-4" />,
-          disabled: !isSignedIn,
-          signInRequired: !isSignedIn,
-        },
         {
           id: "providers",
           label: t("settingsPage.aiModels.modes.providers"),
@@ -131,13 +99,8 @@ export default function InferenceConfigEditor({
         },
       ] as InferenceModeOption[]
     ).filter((mode) => !allowedModes || allowedModes.includes(mode.id)),
-    "llm",
-    config.mode,
-    {
-      byokProviders: LLM_POLICY_PROVIDER_IDS,
-      enterpriseProviders: LLM_ENTERPRISE_POLICY_PROVIDER_IDS,
-    }
-  );
+    effectiveMode: config.mode,
+  };
 
   const setField =
     <K extends keyof Omit<typeof config, "scope">>(field: K) =>
@@ -146,11 +109,6 @@ export default function InferenceConfigEditor({
     };
 
   const handleModeSelect = (mode: InferenceMode) => {
-    if (!isModeAllowed(mode)) return;
-    if (mode === "openwhispr" && !isSignedIn) {
-      requestSignIn();
-      return;
-    }
     if (mode === effectiveMode) return;
 
     setResolvedLLMConfig(
@@ -194,125 +152,8 @@ export default function InferenceConfigEditor({
       ? selectableReasoningEffort(config.provider, config.model, config, config.cloudBaseUrl)
       : null;
 
-  if (managed.kind === "error") {
-    return (
-      <div className="rounded-lg border border-red-solid/30 bg-red-solid/5 p-3" role="alert">
-        <div className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-solid" />
-          <div>
-            <p className="text-sm font-medium">
-              {t("settingsPage.aiModels.managedEnterprise.errorTitle")}
-            </p>
-            <p className="mt-0.5 text-xs text-secondary">
-              {managed.messageKey ? t(managed.messageKey) : managed.message}
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (managed.kind === "managed") {
-    return (
-      <div className="space-y-3 rounded-lg border border-brand-solid/20 bg-brand-solid/[0.03] p-3">
-        <div className="flex items-start gap-2.5">
-          <div className="rounded-md bg-brand-solid/10 p-1.5 text-brand-solid">
-            <ShieldCheck className="h-4 w-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium">
-              {t("settingsPage.aiModels.managedEnterprise.title")}
-            </p>
-            <p className="mt-0.5 text-xs text-secondary">
-              {enterpriseProviderName(managed.provider)} ·{" "}
-              <span className="font-mono">{managed.model}</span>
-            </p>
-            <p className="mt-1 text-xs text-secondary">
-              {t("settingsPage.aiModels.managedEnterprise.description")}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-default/70 pt-3">
-          {managed.provider === "anthropic" ? (
-            <Select
-              value={managed.model}
-              onValueChange={(model) => {
-                try {
-                  setManagedAnthropicModel(scope, model);
-                } catch {
-                  // A background refresh removed this model while the picker was open.
-                }
-              }}
-            >
-              <SelectTrigger aria-label={t("common.model")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {managed.record.config.allowedModels?.map((model) => (
-                  <SelectItem key={model} value={model}>
-                    {model}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <TestConnectionButton
-              provider={managed.provider}
-              configurationKey={JSON.stringify([
-                scope,
-                enterpriseSetupMode,
-                managedIdentity,
-                managed.model,
-                managed.record,
-              ])}
-              getConfig={() => ({
-                ...getEnterpriseCallSettings(managed.provider, scope),
-                model: managed.model,
-              })}
-            />
-          )}
-          {managed.mode !== "managed_required" &&
-            managed.allowManualSetup &&
-            !personalSetupBlocked && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setEnterpriseSetupMode("manual")}
-              >
-                {t("settingsPage.aiModels.managedEnterprise.usePersonalSetup")}
-              </Button>
-            )}
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-3">
-      {enterpriseSetupMode === "manual" && managedAvailable.kind === "managed" && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border bg-surface-secondary/30 p-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">
-              {t("settingsPage.aiModels.managedEnterprise.availableTitle")}
-            </p>
-            <p className="text-xs text-secondary">
-              {t("settingsPage.aiModels.managedEnterprise.availableDescription", {
-                provider: enterpriseProviderName(managedAvailable.provider),
-              })}
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="shrink-0"
-            onClick={() => setEnterpriseSetupMode("managed")}
-          >
-            {t("settingsPage.aiModels.managedEnterprise.useManaged")}
-          </Button>
-        </div>
-      )}
       {modes.length > 1 && (
         <InferenceModeSelector
           modes={modes}

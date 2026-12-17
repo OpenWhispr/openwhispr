@@ -3,10 +3,7 @@ const assert = require("node:assert/strict");
 
 const { createDb } = require("./harness/db.js");
 const DatabaseManager = require("../../src/helpers/database.js");
-const {
-  ANALYTICS_HISTORY_BACKFILL_VERSION,
-  localDateKey,
-} = require("../../src/helpers/analytics.js");
+const { ANALYTICS_HISTORY_BACKFILL_VERSION } = require("../../src/helpers/analytics.js");
 
 function reconcileThroughCheckpoint(db, limit = 250) {
   const state = db.getAnalyticsHistoryBackfillState(ANALYTICS_HISTORY_BACKFILL_VERSION);
@@ -157,7 +154,6 @@ test("historical transcriptions reconcile in restart-safe account-neutral batche
       "UPDATE analytics_events SET deleted_at = '2026-09-04T11:00:00.000Z' WHERE event_id = 'legacy-existing'"
     )
     .run();
-  db.setActiveAccountId("account-a");
 
   const batches = [];
   let afterId = 0;
@@ -173,7 +169,6 @@ test("historical transcriptions reconcile in restart-safe account-neutral batche
   );
   assert.equal(db.getAnalyticsSummary().totalWords, 5);
   assert.equal(db.getAnalyticsSummary().totalDictations, 2);
-  assert.equal(db.countUnclaimedAnalyticsEvents(), 2, "the active account does not adopt history");
   assert.deepEqual(
     db.db
       .prepare(
@@ -389,32 +384,6 @@ test("older eligibility changes rewind the durable analytics checkpoint", (t) =>
   assert.equal(db.getAnalyticsHistoryBackfillState().scannedThroughId, 0);
   assert.equal(reconcileThroughCheckpoint(db)[0].inserted, 1);
 
-  const unchanged = db.getTranscriptionById(Number(failed.lastInsertRowid));
-  db.upsertTranscriptionFromCloud({
-    id: "cloud-retry",
-    client_transcription_id: unchanged.client_transcription_id,
-    text: unchanged.text,
-    raw_text: unchanged.raw_text,
-    status: unchanged.status,
-    created_at: unchanged.created_at,
-  });
-  assert.equal(
-    db.getAnalyticsHistoryBackfillState().scannedThroughId,
-    3,
-    "an unchanged cloud replay must not rewind the cursor"
-  );
-
-  db.upsertTranscriptionFromCloud({
-    id: "cloud-retry",
-    client_transcription_id: unchanged.client_transcription_id,
-    text: "changed cloud text",
-    raw_text: unchanged.raw_text,
-    status: unchanged.status,
-    created_at: unchanged.created_at,
-  });
-  assert.equal(db.getAnalyticsHistoryBackfillState().scannedThroughId, 0);
-  reconcileThroughCheckpoint(db);
-
   db.updateTranscriptionText(Number(empty.lastInsertRowid), "now usable", null);
   assert.equal(db.getAnalyticsHistoryBackfillState().scannedThroughId, 2);
   assert.equal(reconcileThroughCheckpoint(db)[0].inserted, 1);
@@ -541,29 +510,6 @@ test("history the user cleared cannot come back through a mis-shaped timestamp",
   assert.equal(db.getAnalyticsSummary().totalDictations, 0);
 });
 
-// upsertTranscriptionFromCloud carries the cloud created_at but lets timestamp
-// default to the local pull, so trusting a naive timestamp would date every
-// pulled dictation to the day this device happened to sync.
-test("a cloud-pulled dictation is dated from its creation time, not the pull", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  db.upsertTranscriptionFromCloud({
-    client_transcription_id: "pulled-history",
-    id: "cloud-1",
-    text: "three pulled words",
-    status: "completed",
-    created_at: "2026-03-04 08:00:00",
-  });
-
-  assert.equal(db.backfillAnalyticsHistoryBatch().inserted, 1);
-  assert.equal(
-    db.db.prepare("SELECT local_date FROM analytics_events WHERE event_id = 'pulled-history'").get()
-      .local_date,
-    localDateKey(new Date("2026-03-04T08:00:00Z"))
-  );
-});
-
 test("backfill preserves the transcription creation time for retention", (t) => {
   const db = createDb(t);
   if (!db) return;
@@ -598,7 +544,7 @@ test("new transcription rows retain the original analytics occurrence time", (t)
   assert.equal(result.transcription.timestamp, occurredAt.replace("T", " "));
 });
 
-test("analytics stays content-free and idempotent, and only syncs the signed-in account", (t) => {
+test("analytics stays content-free and idempotent", (t) => {
   const db = createDb(t);
   if (!db) return;
 
@@ -613,20 +559,16 @@ test("analytics stays content-free and idempotent, and only syncs the signed-in 
   assert.equal(db.getAnalyticsSummary().totalWords, 5);
   assert.equal(db.getAnalyticsSummary().totalDictations, 1);
 
-  db.setActiveAccountId("account-a");
-  assert.equal(db.getAnalyticsSummary().totalWords, 5, "guest activity stays visible on-device");
-  assert.deepEqual(db.getPendingAnalyticsEvents(), [], "guest activity is never attributed");
-
   recordEvent(db, "event-2");
-  const pending = db.getPendingAnalyticsEvents();
-  assert.equal(pending.length, 1);
-  assert.equal(pending[0].event_id, "event-2");
-  assert.equal(pending[0].counter_version, 2, "new rows identify the Unicode-aware counting rule");
-  assert.equal(db.markAnalyticsEventsSynced(["event-2"]).updated, 1);
-  assert.deepEqual(db.getPendingAnalyticsEvents(), []);
+  assert.equal(
+    db.db.prepare("SELECT counter_version FROM analytics_events WHERE event_id = 'event-2'").get()
+      .counter_version,
+    2,
+    "new rows identify the Unicode-aware counting rule"
+  );
 });
 
-test("clearing history and deleting account data both erase analytics rows", (t) => {
+test("clearing history erases analytics rows and keeps late counters from before it out", (t) => {
   const db = createDb(t);
   if (!db) return;
 
@@ -638,398 +580,15 @@ test("clearing history and deleting account data both erase analytics rows", (t)
     .get();
   const afterClear = new Date(Date.parse(clearedThrough) + 1_000).toISOString();
 
-  db.setActiveAccountId("account-a");
+  recordEvent(db, "late-pre-clear", {
+    occurredAt: new Date(Date.parse(clearedThrough) - 1).toISOString(),
+  });
+  assert.equal(db.getAnalyticsSummary().totalDictations, 0);
   recordEvent(db, "event-2", { occurredAt: afterClear });
-  db.setActiveAccountId("account-b");
-  recordEvent(db, "event-3", { occurredAt: afterClear });
-  db.deleteAccountData("account-b");
 
   const remaining = db.db.prepare("SELECT event_id FROM analytics_events").all();
   assert.deepEqual(
     remaining.map((row) => row.event_id),
-    ["event-2"],
-    "only the deleted account's rows go"
+    ["event-2"]
   );
-});
-
-test("clearing history tombstones only the counters the cloud actually holds", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  recordEvent(db, "guest-1");
-  db.setActiveAccountId("account-a");
-  recordEvent(db, "synced-1");
-  recordEvent(db, "pending-1");
-  db.markAnalyticsEventsSynced(["synced-1"]);
-  db.setActiveAccountId("account-b");
-  recordEvent(db, "other-account");
-  recordEvent(db, "other-account-tombstone");
-  db.db
-    .prepare(
-      "UPDATE analytics_events SET deleted_at = datetime('now') WHERE event_id = 'other-account-tombstone'"
-    )
-    .run();
-  db.setActiveAccountId("account-a");
-
-  db.clearTranscriptions();
-
-  assert.equal(db.getAnalyticsSummary().totalDictations, 0, "account-a's counters are gone");
-  db.setActiveAccountId("account-b");
-  assert.equal(db.getAnalyticsSummary().totalDictations, 1, "account-b's counter is left");
-  db.setActiveAccountId("account-a");
-  assert.deepEqual(db.getPendingAnalyticsEvents(), []);
-  assert.equal(db.countUnclaimedAnalyticsEvents(), 0);
-  assert.deepEqual(
-    db.db
-      .prepare(
-        "SELECT event_id FROM analytics_events WHERE account_id = 'account-a' AND deleted_at IS NOT NULL"
-      )
-      .all()
-      .map((row) => row.event_id)
-      .sort(),
-    ["synced-1"],
-    "only an uploaded counter leaves a tombstone; pending-1 never reached the cloud"
-  );
-  assert.deepEqual(
-    db.db
-      .prepare("SELECT event_id FROM analytics_events WHERE account_id = 'account-b'")
-      .all()
-      .map((row) => row.event_id)
-      .sort(),
-    ["other-account", "other-account-tombstone"],
-    "another account's counters stay with its history, pending cloud deletion included"
-  );
-
-  // A batch already in flight when the clear landed still gets accepted; the
-  // late ack must not retire the delete tombstone.
-  assert.equal(db.markAnalyticsEventsSynced(["pending-1"]).updated, 0);
-  assert.deepEqual(
-    db
-      .getPendingAnalyticsDeletes()
-      .map((row) => row.event_id)
-      .sort(),
-    ["synced-1"],
-    "the erase queued for the cloud covers exactly what the cloud was given"
-  );
-
-  // A delayed producer for the same dictation must not revive a tombstone.
-  recordEvent(db, "pending-1", { wordCount: 99 });
-  assert.equal(db.getAnalyticsSummary().totalDictations, 0);
-  assert.deepEqual(
-    db
-      .getPendingAnalyticsDeletes()
-      .map((row) => row.event_id)
-      .sort(),
-    ["synced-1"]
-  );
-
-  const pendingClear = db.getPendingAnalyticsClear();
-  assert.match(pendingClear.cleared_through, /^\d{4}-\d{2}-\d{2}T/);
-  recordEvent(db, "late-pre-clear", {
-    occurredAt: new Date(Date.parse(pendingClear.cleared_through) - 1).toISOString(),
-  });
-  assert.equal(db.getAnalyticsSummary().totalDictations, 0);
-
-  db.setActiveAccountId("account-b");
-  assert.equal(db.getPendingAnalyticsClear(), null, "the clear belongs to the active account");
-  recordEvent(db, "late-other-account", {
-    occurredAt: new Date(Date.parse(pendingClear.cleared_through) - 1).toISOString(),
-  });
-  assert.equal(db.getAnalyticsSummary().totalDictations, 1);
-  db.setActiveAccountId("account-a");
-  recordEvent(db, "newer-retention", {
-    occurredAt: new Date(Date.parse(pendingClear.cleared_through) + 1_000).toISOString(),
-  });
-  db.db
-    .prepare(
-      "UPDATE analytics_events SET deleted_at = datetime('now') WHERE event_id = 'newer-retention'"
-    )
-    .run();
-
-  assert.equal(db.completeAnalyticsClear("2000-01-01T00:00:00.000Z").deleted, 0);
-  assert.deepEqual(db.getPendingAnalyticsClear(), pendingClear);
-  // One, not two: pending-1 was erased outright at clear time rather than
-  // tombstoned, because the cloud never received it.
-  assert.equal(db.completeAnalyticsClear(pendingClear.cleared_through).deleted, 1);
-  assert.equal(db.getPendingAnalyticsClear(), null);
-  recordEvent(db, "later-pre-clear", {
-    occurredAt: new Date(Date.parse(pendingClear.cleared_through) - 1).toISOString(),
-  });
-  assert.equal(db.getAnalyticsSummary().totalDictations, 0);
-  assert.deepEqual(db.getPendingAnalyticsDeletes(), [{ event_id: "newer-retention" }]);
-});
-
-test("pre-sign-in analytics are attributed only by an explicit claim", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  recordEvent(db, "guest-1");
-  recordEvent(db, "guest-2");
-  db.setActiveAccountId("account-a");
-  recordEvent(db, "account-1");
-
-  assert.equal(db.countUnclaimedAnalyticsEvents(), 2);
-  assert.deepEqual(
-    db.getPendingAnalyticsEvents().map((row) => row.event_id),
-    ["account-1"],
-    "signing in alone never adopts device-local rows"
-  );
-
-  assert.equal(db.claimAnonymousAnalyticsEvents("account-b").success, false);
-  assert.equal(db.countUnclaimedAnalyticsEvents(), 2, "another account cannot consume the claim");
-  assert.equal(db.claimAnonymousAnalyticsEvents("account-a").claimed, 2);
-  assert.equal(db.countUnclaimedAnalyticsEvents(), 0);
-  assert.deepEqual(
-    db
-      .getPendingAnalyticsEvents()
-      .map((row) => row.event_id)
-      .sort(),
-    ["account-1", "guest-1", "guest-2"]
-  );
-});
-
-test("signed-out clearing leaves account counters and their queued deletions alone", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  db.setActiveAccountId("account-a");
-  recordEvent(db, "live-account-event");
-  recordEvent(db, "pending-account-delete");
-  db.db
-    .prepare(
-      "UPDATE analytics_events SET deleted_at = datetime('now') WHERE event_id = 'pending-account-delete'"
-    )
-    .run();
-  recordEvent(db, "guest-event", { occurredAt: new Date().toISOString() });
-  db.db
-    .prepare("UPDATE analytics_events SET account_id = NULL WHERE event_id = 'guest-event'")
-    .run();
-  db.setActiveAccountId(null);
-
-  db.clearTranscriptions();
-
-  assert.equal(db.getAnalyticsSummary().totalDictations, 0, "the guest counter goes");
-  assert.equal(db.getPendingAnalyticsClear(), null);
-  const { cleared_through: clearedThrough } = db.db
-    .prepare("SELECT cleared_through FROM analytics_account_clear_state WHERE account_scope = ''")
-    .get();
-  recordEvent(db, "late-guest-event", {
-    occurredAt: new Date(Date.parse(clearedThrough) - 1).toISOString(),
-  });
-  assert.equal(db.getAnalyticsSummary().totalDictations, 0);
-  db.setActiveAccountId("account-a");
-  assert.equal(db.getAnalyticsSummary().totalDictations, 1, "the account's live counter stays");
-  assert.deepEqual(db.getPendingAnalyticsDeletes(), [{ event_id: "pending-account-delete" }]);
-});
-
-// The batch endpoint requires occurred_at as well as local_date, and rejects
-// an event that is missing either. Dropping it from the projection to keep the
-// timestamp on the device would 400 every batch, so the wire shape is pinned
-// here rather than left to the consent copy to imply.
-test("the pending batch carries both the precise timestamp and the local date", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  db.setActiveAccountId("account-a");
-  recordEvent(db, "later", { occurredAt: "2026-08-30T18:00:00.000Z" });
-  recordEvent(db, "earlier", { occurredAt: "2026-08-30T09:00:00.000Z" });
-
-  const pending = db.getPendingAnalyticsEvents();
-  assert.deepEqual(
-    pending.map((row) => row.event_id),
-    ["earlier", "later"],
-    "the device orders the batch by when each dictation happened"
-  );
-  assert.deepEqual(
-    pending.map((row) => row.occurred_at),
-    ["2026-08-30T09:00:00.000Z", "2026-08-30T18:00:00.000Z"],
-    "occurred_at is required by the batch schema, so it has to be on the wire"
-  );
-  for (const row of pending) {
-    assert.equal(row.local_date, "2026-08-30");
-  }
-});
-
-test("pending analytics prioritize live events over historical rollback retries", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  db.setActiveAccountId("account-a");
-  recordEvent(db, "old-history", { occurredAt: "2026-01-01T09:00:00.000Z" });
-  recordEvent(db, "new-live", { occurredAt: "2026-08-30T09:00:00.000Z" });
-  db.db
-    .prepare("UPDATE analytics_events SET counter_version = 0 WHERE event_id = 'old-history'")
-    .run();
-
-  assert.deepEqual(
-    db.getPendingAnalyticsEvents(1).map((row) => row.event_id),
-    ["new-live"],
-    "an old API rejecting version-zero history must not hold live analytics behind it"
-  );
-});
-
-test("a dictation pulled from the cloud is dated when it was spoken, not when it synced", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  // The history list sorts on timestamp. Leaving cloud rows to default it makes
-  // a whole pull land at "now" and sort above dictations spoken since, so an
-  // old archive arrives on top of this morning's work.
-  db.upsertTranscriptionFromCloud({
-    client_transcription_id: "from-cloud",
-    id: "cloud-1",
-    text: "spoken last spring",
-    created_at: "2026-04-01T09:00:00.000Z",
-  });
-
-  const [row] = db.getTranscriptions(10);
-  assert.equal(row.client_transcription_id, "from-cloud");
-  assert.equal(row.timestamp, "2026-04-01 09:00:00.000Z");
-});
-
-test("a cloud pull sorts by when it was spoken, in the shape the API actually sends", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  // The API serializes transcriptions.created_at, a timestamptz, straight to
-  // JSON, so it arrives ISO 8601 with a "T". The history list sorts timestamp
-  // as TEXT and "T" (0x54) outranks the space (0x20) every locally written row
-  // uses, so an unnormalized cloud value jumps above everything spoken on the
-  // device that day regardless of the hour.
-  db.saveTranscription("spoken here tonight", null, {
-    clientTranscriptionId: "local-late",
-    analyticsOccurredAt: "2026-04-01T23:00:00.000Z",
-  });
-  db.upsertTranscriptionFromCloud({
-    client_transcription_id: "cloud-early",
-    id: "cloud-2",
-    text: "spoken elsewhere this morning",
-    created_at: "2026-04-01T02:00:00.000Z",
-  });
-
-  assert.deepEqual(
-    db.getTranscriptions(10).map((row) => row.client_transcription_id),
-    ["local-late", "cloud-early"],
-    "newest first, whichever writer stored the row"
-  );
-});
-
-test("a cloud pull does not overwrite the local recording time it already has", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  // The device that made the dictation recorded when speech started; the cloud
-  // only knows when the row was created. The local value is the better one.
-  db.saveTranscription("spoken here", null, {
-    clientTranscriptionId: "local-first",
-    analyticsOccurredAt: "2026-04-01T09:00:00.000Z",
-  });
-  db.upsertTranscriptionFromCloud({
-    client_transcription_id: "local-first",
-    id: "cloud-2",
-    text: "spoken here, cleaned",
-    created_at: "2026-04-02 17:30:00",
-  });
-
-  const [row] = db.getTranscriptions(10);
-  assert.equal(row.timestamp, "2026-04-01 09:00:00.000Z");
-  assert.equal(row.text, "spoken here, cleaned", "the pull still updates the transcript");
-});
-
-test("the opt-in count covers everything turning sync on would upload", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  // The prompt used to be driven by the pre-sign-in count alone. Every
-  // dictation made while signed in is already attributed, so a long-signed-in
-  // user had nothing "unclaimed", saw no prompt, and uploaded their whole
-  // history on the next pass.
-  recordEvent(db, "before-sign-in");
-  db.setActiveAccountId("account-a");
-  recordEvent(db, "while-signed-in-1");
-  recordEvent(db, "while-signed-in-2");
-
-  assert.equal(db.countUnclaimedAnalyticsEvents(), 1, "only the pre-sign-in row is unclaimed");
-  assert.equal(
-    db.countAnalyticsEventsAwaitingUpload(),
-    3,
-    "but three rows would actually leave the device"
-  );
-
-  db.markAnalyticsEventsSynced(["while-signed-in-1"]);
-  assert.equal(db.countAnalyticsEventsAwaitingUpload(), 2, "an uploaded row is no longer pending");
-
-  db.setActiveAccountId("account-b");
-  assert.equal(
-    db.countAnalyticsEventsAwaitingUpload(),
-    1,
-    "another account sees only the unattributed row, never account-a's"
-  );
-});
-
-test("signed out, Insights counts only what a signed-out user can see", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-  db.setActiveAccountId("account-a");
-  recordEvent(db, "account-event");
-  db.setActiveAccountId(null);
-  recordEvent(db, "guest-event");
-
-  assert.equal(db.getAnalyticsSummary().totalDictations, 1, "another account's total stays hidden");
-
-  db.clearTranscriptions();
-  assert.equal(
-    db.getAnalyticsSummary().totalDictations,
-    0,
-    "the dialog promises the counters are removed"
-  );
-  db.setActiveAccountId("account-a");
-  assert.equal(db.getAnalyticsSummary().totalDictations, 1, "the account's own survive for it");
-});
-
-function seedLegacyCounter(db, eventId, { accountId = null, legacy = 1 } = {}) {
-  db.setActiveAccountId(accountId);
-  db.saveTranscription("three spoken words", null, { clientTranscriptionId: eventId });
-  db.db
-    .prepare(
-      "UPDATE transcriptions SET legacy_unattributed = ? WHERE client_transcription_id = ?"
-    )
-    .run(legacy, eventId);
-  db.setActiveAccountId(null);
-  recordEvent(db, eventId);
-}
-
-test("a legacy counter on a shared device waits for its dictation's owner to be proven", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-  seedLegacyCounter(db, "unproven");
-  seedLegacyCounter(db, "b-proven", { accountId: "account-b" });
-  seedLegacyCounter(db, "guest", { legacy: 0 });
-  recordEvent(db, "no-transcription");
-
-  db.setActiveAccountId("account-a");
-  assert.equal(db.countUnclaimedAnalyticsEvents(), 2, "A isn't offered unproven or B's counters");
-  assert.equal(db.countAnalyticsEventsAwaitingUpload("account-a"), 2);
-  assert.equal(db.claimAnonymousAnalyticsEvents("account-a").claimed, 2);
-  const owner = (eventId) =>
-    db.db.prepare("SELECT account_id FROM analytics_events WHERE event_id = ?").get(eventId)
-      .account_id;
-  assert.equal(owner("unproven"), null);
-  assert.equal(owner("b-proven"), null);
-  assert.equal(owner("guest"), "account-a");
-
-  db.setActiveAccountId("account-b");
-  assert.equal(db.claimAnonymousAnalyticsEvents("account-b").claimed, 1, "B claims its own");
-  assert.equal(owner("b-proven"), "account-b");
-  assert.equal(owner("unproven"), null);
-});
-
-test("the only account on a device can still claim its legacy counters", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-  seedLegacyCounter(db, "only-mine");
-
-  db.setActiveAccountId("account-a");
-  assert.equal(db.countUnclaimedAnalyticsEvents(), 1);
-  assert.equal(db.claimAnonymousAnalyticsEvents("account-a").claimed, 1);
 });

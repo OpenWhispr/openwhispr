@@ -8,10 +8,8 @@ test("request-local cleanup templates preserve provider contracts, tuned profile
   const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
   t.after(() => service.destroy());
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
   const { getCleanupSystemPrompt, resolvePrompt, wrapCleanupTranscript } =
     await vite.ssrLoadModule("/config/prompts.ts");
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
   useSettingsStore.setState({
     preferredLanguage: "fr",
     uiLanguage: "en",
@@ -65,7 +63,6 @@ test("request-local cleanup templates preserve provider contracts, tuned profile
     toneStyle,
     reasoningEffort: "minimal",
   });
-  // Provider selection awaits the enterprise identity first, so the call lands a tick later.
   for (let tick = 0; localCalls.length === 0 && tick < 100; tick++) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
@@ -133,40 +130,6 @@ test("request-local cleanup templates preserve provider contracts, tuned profile
   assert.equal(body.input[0].content, expected, "draft and tone both reach Responses");
   assert.equal(body.input[1].content, wrapCleanupTranscript(text));
   assert.equal(body.reasoning.effort, "high", "request-local prompts retain reasoning controls");
-
-  let cloud;
-  window.electronAPI.cloudReason = async (_text, options) => {
-    cloud = options;
-    return { success: true, text };
-  };
-  await service.processText(text, "auto", "Whisper", {
-    provider: "openwhispr",
-    cleanupPrompt: template,
-    toneStyle,
-  });
-  assert.equal(
-    cloud.customPrompt,
-    template,
-    "cloud receives its existing raw customPrompt contract"
-  );
-  assert.equal(cloud.systemPrompt, undefined);
-  assert.equal(cloud.promptMode, "cleanup");
-  assert.equal(cloud.purpose, "cleanup");
-  assert.equal(cloud.requestPurpose, undefined);
-  assert.deepEqual(cloud.customDictionary, ["OpenWhispr"]);
-  assert.equal(cloud.language, "fr");
-  assert.equal(cloud.locale, "en");
-  assert.equal(cloud.tone, "casual");
-  assert.equal(cloud.appCategory, "work");
-  await service.processText(text, "auto", "Whisper", {
-    provider: "openwhispr",
-    cleanupPrompt: "",
-  });
-  assert.equal(
-    cloud.customPrompt,
-    undefined,
-    "empty override uses the server default, not saved text"
-  );
 
   // Empty templates deliberately choose the shipped default; omitted templates use saved text.
   const options = {

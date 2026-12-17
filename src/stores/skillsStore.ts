@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import type { SkillCreateInput, SkillSummary } from "../types/skills";
-import { syncAfterLocalWrite } from "../services/syncAfterLocalWrite";
 
 /** What Create skill holds, kept here so it survives leaving the page. */
 export type SkillCreateDraft = SkillCreateInput;
@@ -91,7 +90,6 @@ export async function setSkillEnabled(name: string, enabled: boolean): Promise<b
     void refreshSkills();
     return false;
   }
-  syncAfterLocalWrite("syncSkillsNow");
   useSkillsStore.setState((state) => ({
     skills: state.skills.map((skill) => (skill.name === name ? { ...skill, enabled } : skill)),
   }));

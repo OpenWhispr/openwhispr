@@ -8,13 +8,7 @@ import type {
   LocalSetupDownloadKind,
   LocalSetupSpace,
 } from "../types/electron";
-import {
-  allowedLocalModelIds,
-  isAgentAllowed,
-  isLocalModelAllowedByPolicy,
-  isModeAllowedByPolicy,
-} from "../stores/policyRules";
-import type { PolicyDecisionSnapshot } from "../stores/policyRules";
+
 import { getASRModelOrganization } from "../helpers/localASROrganization";
 import { formatBytes, spaceSizeUnit } from "../utils/formatBytes";
 import modelRegistryData from "../models/modelRegistryData.json" with { type: "json" };
@@ -40,8 +34,6 @@ export interface LocalSetupDownload {
   bytes: number;
 }
 export type LocalSetupLine =
-  | { key: "requiredByOrganization" }
-  | { key: "organizationModelsUnrunnable" }
   | { key: "notEnoughMemory"; model: string; neededGb: number; haveGb: number }
   | { key: "memoryUnread"; model: string; neededGb: number }
   | { key: "languageNotLocal"; languages: string[] };
@@ -51,9 +43,8 @@ export interface LocalSetupRow {
   modelName: string; // registry name, e.g. "Ribbon 1"
   providerIcon: string; // ProviderIcon id: "openwhispr" | "openwhispr-local" | "nvidia" | "oruk" | "openai" | "qwen"
   download: LocalSetupDownload;
-  label: LocalSetupLabel | null; // null only for an organisation-required model
-  /** organization: dictation only, when no model the allow-list approves runs on this computer. */
-  reason?: "tooSlow" | "memory" | "memoryUnread" | "organization" | "catalog";
+  label: LocalSetupLabel | null;
+  reason?: "tooSlow" | "memory" | "memoryUnread" | "catalog";
   /** null: the row says what it does, or (too slow) that it exceeds this computer's memory. */
   line: LocalSetupLine | null;
 }
@@ -62,14 +53,10 @@ export interface LocalSetupPlan {
   profile: ComputerProfile;
   languages: string[]; // base codes the pick was made for
   languageTags: string[]; // the same languages to name on screen; Chinese keeps its script
-  rows: LocalSetupRow[]; // policy-hidden rows are absent; order dictation, cleanup, assistant
+  rows: LocalSetupRow[]; // order dictation, cleanup, assistant
   graphicsPack: LocalSetupDownload | null;
   /** How the switches start before the user or the space fit touches them. */
   startingSwitches: LocalSetupSwitches;
-  /** The organization keeps AI models off this device, so chat and notes run where it chose. */
-  organizationRunsText: boolean;
-  /** False under a policy that keeps AI on this device, where recommending Cloud would be a dead end. */
-  cloudAllowed: boolean;
 }
 export type LocalSetupSwitches = { cleanup: boolean; assistant: boolean };
 
@@ -291,18 +278,8 @@ function speechRowBase(modelId: string): Omit<LocalSetupRow, "label" | "line"> {
 function dictationRow(
   profile: ComputerProfile,
   machine: MachineEntry,
-  languages: string[],
-  requiredSpeechModelId?: string
+  languages: string[]
 ): LocalSetupRow {
-  // requiredLocalModelIds already drops ids this build can't download; the check keeps an
-  // unknown id from reaching the registry lookups below.
-  if (requiredSpeechModelId && speechInfo(requiredSpeechModelId)) {
-    return {
-      ...speechRowBase(requiredSpeechModelId),
-      label: null,
-      line: { key: "requiredByOrganization" },
-    };
-  }
   const { modelId, group } = pickDictationModel(languages, profile);
   const entry = group === "olderMac" ? table.olderMacDictation : machine.dictation[group];
   // Only cloud providers such as Sarvam transcribe these, so the row says so.
@@ -322,22 +299,6 @@ function isSpeechModelSupportedOnProfile(id: string, profile: ComputerProfile): 
     return false;
   }
   return true;
-}
-
-/** The first model an allow-list approves that this computer can run, for these languages if one fits. */
-function firstApprovedSpeechModel(
-  policy: PolicyDecisionSnapshot,
-  profile: ComputerProfile,
-  languages: string[]
-): string | undefined {
-  const runnable = (allowedLocalModelIds(policy, "transcription") ?? []).filter(
-    (id) => speechInfo(id) && isSpeechModelSupportedOnProfile(id, profile)
-  );
-  const fitsLanguages = (id: string): boolean => {
-    const supported = speechInfo(id)?.supportedLanguages;
-    return !supported || languages.every((language) => supported.includes(language));
-  };
-  return runnable.find(fitsLanguages) ?? runnable[0];
 }
 
 function textRow(
@@ -381,20 +342,11 @@ function textRow(
   };
 }
 
-const TEXT_MODES_OFF_DEVICE: InferenceMode[] = [
-  "openwhispr",
-  "providers",
-  "self-hosted",
-  "enterprise",
-];
-
 export function buildLocalSetupPlan(input: {
   profile: ComputerProfile;
-  spokenLanguages: string[]; // settings.spokenLanguages; [] for guests
-  policy: PolicyDecisionSnapshot;
-  requiredSpeechModelId?: string; // first org-required speech model, if any
+  spokenLanguages: string[];
 }): LocalSetupPlan {
-  const { profile, policy, requiredSpeechModelId } = input;
+  const { profile } = input;
   const machineType = classifyMachine(profile);
   const machine = table.machines[machineType];
   const spoken = normalizeLanguages(input.spokenLanguages ?? []);
@@ -403,46 +355,17 @@ export function buildLocalSetupPlan(input: {
     spoken.length ? input.spokenLanguages : profile.systemLanguages
   );
 
-  const rows: LocalSetupRow[] = [];
-  if (isModeAllowedByPolicy(policy, "transcription", "local")) {
-    const { modelId } = pickDictationModel(languages, profile);
-    const tablePickApproved = isLocalModelAllowedByPolicy(policy, "transcription", modelId);
-    // An allow-list that leaves out the table's pick decides dictation, as a required model does.
-    const organizationModelId =
-      requiredSpeechModelId ??
-      (tablePickApproved ? undefined : firstApprovedSpeechModel(policy, profile, languages));
-    rows.push(
-      organizationModelId || tablePickApproved
-        ? dictationRow(profile, machine, languages, organizationModelId)
-        : // Offering the table's pick would only end in the policy refusing its download.
-          {
-            ...speechRowBase(modelId),
-            label: "unavailable",
-            reason: "organization",
-            line: { key: "organizationModelsUnrunnable" },
-          }
-    );
-  }
-  const localTextAllowed = isModeAllowedByPolicy(policy, "llm", "local");
-  const textModelApproved = (id: "cleanup" | "assistant"): boolean =>
-    isLocalModelAllowedByPolicy(policy, "llm", table.models[id]);
-  if (localTextAllowed) {
-    if (textModelApproved("cleanup")) rows.push(textRow("cleanup", profile, machine));
-    if (isAgentAllowed(policy) && textModelApproved("assistant")) {
-      rows.push(textRow("assistant", profile, machine));
-    }
-  }
+  const rows: LocalSetupRow[] = [
+    dictationRow(profile, machine, languages),
+    textRow("cleanup", profile, machine),
+    textRow("assistant", profile, machine),
+  ];
 
   const packBytes = table.graphicsPackBytes[`${profile.platform}-${profile.arch}`];
   const graphicsPack: LocalSetupDownload | null =
     machineType === "pc-gpu" && packBytes
       ? { kind: "llamaVulkan", id: "llama-vulkan", bytes: packBytes }
       : null;
-
-  const cloudAllowed = TEXT_MODES_OFF_DEVICE.some((mode) =>
-    isModeAllowedByPolicy(policy, "llm", mode)
-  );
-  const organizationRunsText = !localTextAllowed && cloudAllowed;
 
   return {
     machineType,
@@ -457,8 +380,6 @@ export function buildLocalSetupPlan(input: {
     }),
     graphicsPack,
     startingSwitches: { cleanup: machine.cleanup.startsOn !== false, assistant: true },
-    organizationRunsText,
-    cloudAllowed,
   };
 }
 

@@ -2,7 +2,6 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const React = require("react");
 const { mountSettingsPanel } = require("../lib/settingsPanelHarness");
-const { managedPolicy } = require("../helpers/harness/policyFixtures");
 
 const copy = "settingsPage.aiModels.assemblyAiCleanup";
 const settings = {
@@ -11,8 +10,7 @@ const settings = {
   cloudTranscriptionMode: "byok",
   cloudTranscriptionProvider: "assemblyai",
   cloudTranscriptionModel: "dictation",
-  cleanupMode: "openwhispr",
-  isSignedIn: true,
+  cleanupMode: "providers",
 };
 const props = { enabled: true, onEnabledChange() {}, onModeChange() {} };
 const mount = (t, options) =>
@@ -20,7 +18,6 @@ const mount = (t, options) =>
     module: "/components/settings/DictationCleanupSettings.tsx",
     props,
     secrets: settings,
-    policy: { status: "unmanaged", policy: null },
     ...options,
   });
 const advanced = (panel) => panel.find((node) => node.props?.["aria-expanded"] !== undefined)[0];
@@ -41,7 +38,7 @@ test("batch dictation keeps the user's cleanup toggle and saved advanced provide
   assert.equal(editor(panel), undefined);
   await React.act(() => advanced(panel).props.onClick());
   assert.equal(editor(panel).props.selectedLabel, copy + ".saved");
-  assert.equal(panel.state().cleanupMode, "openwhispr");
+  assert.equal(panel.state().cleanupMode, "providers");
   await React.act(() =>
     panel
       .find((node) => node.props?.ariaLabel === "settingsPage.aiModels.enableTextCleanup")[0]
@@ -60,11 +57,10 @@ test("batch dictation keeps the user's cleanup toggle and saved advanced provide
   );
 });
 
-test("a saved AssemblyAI preference under local, cloud, realtime or managed policy uses the ordinary editor", async (t) => {
+test("a saved AssemblyAI preference under local, realtime or another provider uses the ordinary editor", async (t) => {
   const panel = await mount(t);
   for (const change of [
     { transcriptionMode: "local", useLocalWhisper: true },
-    { transcriptionMode: "openwhispr", cloudTranscriptionMode: "openwhispr" },
     { cloudTranscriptionModel: "universal-3-6-pro" },
     { cloudTranscriptionProvider: "openai", cloudTranscriptionModel: "whisper-1" },
   ]) {
@@ -73,13 +69,6 @@ test("a saved AssemblyAI preference under local, cloud, realtime or managed poli
     assert.equal(cleanupRow(panel).props.description, ordinaryCopy);
     assert.equal(editor(panel).props.selectedLabel, undefined);
   }
-  await panel.setStore(settings);
-  await panel.setPolicy({
-    status: "managed",
-    policy: managedPolicy({ llm: { allowedModes: ["local"] } }),
-  });
-  assert.equal(advanced(panel), undefined);
-  assert.equal(cleanupRow(panel).props.description, ordinaryCopy);
 });
 
 test("missing local cleanup models reveal the picker for styling without changing preferences", async (t) => {
@@ -130,18 +119,6 @@ test("a stale or failed disk lookup cannot mark the current local cleanup model 
   assert.equal(missingNotice(panel), undefined);
 });
 
-test("managed cleanup keeps the enterprise editor visible even with personal AssemblyAI dictation selected", async (t) => {
-  const {
-    assemblyAiPolicy,
-    setManagedBedrockCleanup,
-  } = require("../helpers/harness/policyFixtures");
-  const panel = await mount(t, { policy: assemblyAiPolicy(true, true) });
-  await React.act(() => setManagedBedrockCleanup(panel.vite));
-  assert.equal(advanced(panel), undefined);
-  assert.equal(cleanupRow(panel).props.description, ordinaryCopy);
-  assert.equal(editor(panel).props.selectedLabel, undefined);
-});
-
 test("a completed download or deletion updates the notice for the same selected model", async (t) => {
   let downloaded = false;
   const panel = await mount(t, {
@@ -165,7 +142,7 @@ test("a completed download or deletion updates the notice for the same selected 
   assert.equal(panel.state().cleanupModel, "model");
 });
 
-test("Gemini Smart collapses advanced cleanup, stays visible when cleanup is off, and respects policy", async (t) => {
+test("Gemini Smart collapses advanced cleanup and stays visible when cleanup is off", async (t) => {
   const geminiSettings = {
     transcriptionMode: "providers",
     useLocalWhisper: false,
@@ -173,8 +150,7 @@ test("Gemini Smart collapses advanced cleanup, stays visible when cleanup is off
     cloudTranscriptionProvider: "gemini",
     cloudTranscriptionModel: "gemini-transcribe-live-1",
     geminiTranscriptionMode: "smart",
-    cleanupMode: "openwhispr",
-    isSignedIn: true,
+    cleanupMode: "providers",
   };
   const panel = await mount(t, { secrets: geminiSettings });
 
@@ -204,17 +180,4 @@ test("Gemini Smart collapses advanced cleanup, stays visible when cleanup is off
   });
   assert.equal(advanced(panel).props["aria-expanded"], true);
   assert.ok(missingNotice(panel));
-
-  // Policy blocking Gemini LLM restores the ordinary editor and hides the Gemini Smart row.
-  await panel.setStore({ ...geminiSettings, toneStyleEnabled: false });
-  await panel.setPolicy({
-    status: "managed",
-    policy: managedPolicy({ llm: { allowedModes: ["local"] } }),
-  });
-  assert.equal(advanced(panel), undefined);
-  assert.equal(
-    panel.find((node) => node.props?.label === "transcription.gemini.cleanupTitle").length,
-    0
-  );
-  assert.equal(editor(panel).props.selectedLabel, undefined);
 });

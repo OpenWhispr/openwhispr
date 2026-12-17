@@ -12,7 +12,6 @@ function byokConfig() {
     localTranscriptionProvider: "whisper",
     whisperModel: "base",
     parakeetModel: "parakeet-tdt-0.6b-v3",
-    isOpenWhisprCloud: false,
     getApiKey: () => "sk-test",
     cloudTranscriptionProvider: "openai",
     cloudTranscriptionBaseUrl: "",
@@ -26,9 +25,6 @@ test("timestamps opt-in reaches the BYOK IPC call and segments flow back", async
   const { window } = installBrowserGlobals(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-file-timestamps-test-",
-    mockModules: {
-      "/lib/auth": "export const withSessionRefresh = (fn) => fn();",
-    },
   });
   const { transcribeFile, transcribeFileWithSpeakers } = await vite.ssrLoadModule(
     "/services/fileTranscription.ts"
@@ -67,9 +63,6 @@ test("Sarvam sends the saved output mode with file and chat microphone requests"
   const { window } = installBrowserGlobals(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-file-sarvam-mode-",
-    mockModules: {
-      "/lib/auth": "export const withSessionRefresh = (fn) => fn();",
-    },
   });
   const { transcribeFile } = await vite.ssrLoadModule("/services/fileTranscription.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
@@ -98,7 +91,6 @@ test("Sarvam keeps the starting output mode and credential generation throughout
   const { window } = installBrowserGlobals(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-queue-sarvam-mode-",
-    mockModules: { "/lib/auth": "export const withSessionRefresh = (fn) => fn();" },
   });
   const { addFiles, processBatchQueue, useBatchQueueStore } = await vite.ssrLoadModule(
     "/stores/batchQueueStore.ts"
@@ -176,9 +168,6 @@ test("local diarization labels the provider's timed segments by overlap", async 
   const { window } = installBrowserGlobals(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-file-timestamps-diarize-test-",
-    mockModules: {
-      "/lib/auth": "export const withSessionRefresh = (fn) => fn();",
-    },
   });
   const { transcribeFileWithSpeakers } = await vite.ssrLoadModule("/services/fileTranscription.ts");
 
@@ -235,7 +224,6 @@ test("a Sarvam upload keeps local speaker turns when one timed phrase covers bot
   const { window } = installBrowserGlobals(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-sarvam-speaker-turns-",
-    mockModules: { "/lib/auth": "export const withSessionRefresh = (fn) => fn();" },
   });
   const { transcribeFileWithSpeakers } = await vite.ssrLoadModule("/services/fileTranscription.ts");
   const {
@@ -317,53 +305,24 @@ test("a Sarvam upload keeps local speaker turns when one timed phrase covers bot
   });
 });
 
-test("M8: cloud file upload normalizes language hint, bounds dictionary prompt, and preserves missing-audio markers on failedChunks", async (t) => {
+test("a Sarvam upload that lost a piece keeps its missing-audio markers through speaker labels", async (t) => {
   const { window } = installBrowserGlobals(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-file-m8-test-",
-    mockModules: { "/lib/auth": "export const withSessionRefresh = (fn) => fn();" },
   });
-  const { transcribeFile, transcribeFileWithSpeakers } = await vite.ssrLoadModule(
-    "/services/fileTranscription.ts"
-  );
-  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  useSettingsStore.setState({
-    customDictionary: Array.from({ length: 140 }, (_, i) => `Term${i}`),
+  const { transcribeFileWithSpeakers } = await vite.ssrLoadModule("/services/fileTranscription.ts");
+
+  window.electronAPI.transcribeAudioFileByok = async () => ({
+    success: true,
+    provider: "sarvam",
+    text: "Hello world. [missing audio 4:00-8:00] Goodbye world.",
+    failedChunks: 1,
+    totalChunks: 3,
+    segments: [
+      { text: "Hello world.", start: 0, end: 10 },
+      { text: "Goodbye world.", start: 480, end: 490 },
+    ],
   });
-
-  const capturedCloudOpts = [];
-  window.electronAPI.transcribeAudioFileCloud = async (_path, opts) => {
-    capturedCloudOpts.push(opts);
-    return {
-      success: true,
-      text: "Hello world. [missing audio 4:00-8:00] Goodbye world.",
-      failedChunks: 1,
-      totalChunks: 3,
-      segments: [
-        { text: "Hello world.", start: 0, end: 10 },
-        { text: "Goodbye world.", start: 480, end: 490 },
-      ],
-    };
-  };
-
-  const cloudCfg = {
-    ...byokConfig(),
-    isOpenWhisprCloud: true,
-    language: "es-MX",
-  };
-
-  // Regional locale narrows to base ISO code; dictionary prompt is capped at 100 terms.
-  await transcribeFile("/tmp/cloud.mp3", cloudCfg, false);
-  assert.equal(capturedCloudOpts[0].language, "es");
-  assert.equal(capturedCloudOpts[0].prompt.split(", ").length, 100);
-
-  // Sarvam-only language code (brx) is omitted for OpenWhispr Cloud rather than sent raw.
-  await transcribeFile("/tmp/cloud.mp3", { ...cloudCfg, language: "brx" }, false, {
-    language: "brx",
-  });
-  assert.equal(capturedCloudOpts[1].language, undefined);
-
-  // Partial cloud upload with failedChunks > 0 must not overwrite result.text with segment-only output.
   let mergeCalledWithText = null;
   window.electronAPI.diarizeAudioFile = async () => ({
     success: true,
@@ -379,8 +338,8 @@ test("M8: cloud file upload normalizes language hint, bounds dictionary prompt, 
   };
 
   const diarizedPartial = await transcribeFileWithSpeakers(
-    "/tmp/cloud.mp3",
-    cloudCfg,
+    "/tmp/sarvam.mp3",
+    { ...byokConfig(), cloudTranscriptionProvider: "sarvam", cloudTranscriptionModel: "saaras:v4" },
     { enabled: true, localModelsReady: true, numSpeakers: null },
     500
   );

@@ -70,26 +70,6 @@ test("a panel command preserves the full spoken transcript verbatim", async (t) 
   assert.equal(manager.pendingAssistantConversation.transcript, "draft a reply to Sam");
 });
 
-test("a policy-restricted org never gets a panel command banked", async (t) => {
-  const { createManager } = await loadAudioManager(t, {
-    cachePrefix: "openwhispr-assistant-policy-",
-    settingsKey: "__assistantPolicySettings",
-  });
-  const { manager } = managerWithCapture(createManager, null);
-  manager.assertAgentAllowedByPolicy = () => {
-    const error = new Error("AI agent use is restricted by your organization.");
-    error.code = "POLICY_RESTRICTED";
-    throw error;
-  };
-  await assert.rejects(
-    manager.processAgentCommand("Hey Aria, summarize this", "gpt", "Aria", {
-      selectionEditReachable: true,
-    }),
-    /restricted/
-  );
-  assert.equal(manager.pendingAssistantConversation, null);
-});
-
 test("the directive carries the raw screenshot past the attach gate", async (t) => {
   const { createManager } = await loadAudioManager(t, {
     cachePrefix: "openwhispr-assistant-screenshot-",

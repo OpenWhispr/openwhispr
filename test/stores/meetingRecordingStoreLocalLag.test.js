@@ -28,6 +28,7 @@ function createElectronAPI() {
       systemAudioMode: "native",
       systemAudioStrategy: "native",
     }),
+    checkModelStatus: async () => ({ success: true, downloaded: true }),
     meetingTranscriptionSetSystemAudioAvailable: async () => ({ success: true }),
     meetingTranscriptionStop: async () => ({ success: true }),
     meetingTranscriptionSend: () => {},

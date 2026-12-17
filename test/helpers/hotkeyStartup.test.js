@@ -609,9 +609,11 @@ async function refuseLinuxListenerKey(f, key, { duringStartupProbe = false } = {
   );
   const listenerSetup = main.slice(start, main.indexOf("\n}\n", start));
   const linuxKeyManager = new EventEmitter();
+  const takeRefusals =
+    'ipcMain.handle("take-linux-hotkey-refusals", () => pendingLinuxHotkeyRefusals.splice(0));';
   const pendingNotices = main.slice(
     main.indexOf("const pendingLinuxHotkeyRefusals ="),
-    main.indexOf("function isNoteDeepLink")
+    main.indexOf(takeRefusals) + takeRefusals.length
   );
   const ipcHandlers = new Map();
   const panelEvents = [];

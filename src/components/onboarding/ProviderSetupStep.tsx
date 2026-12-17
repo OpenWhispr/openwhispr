@@ -23,13 +23,7 @@ import { isWindowSwitchBlur } from "../../hooks/useFocusHold";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { normalizeBaseUrl } from "../../config/constants";
 import { withHttpsScheme } from "../../utils/urlUtils";
-import { isByokTranscriptionModelAllowed } from "../../services/managedTranscription";
-import { useByokTranscriptionModelAllowed, usePolicySnapshot } from "../../hooks/usePolicy";
-import {
-  filterByokProviderOptionsByPolicy,
-  isModeAllowedByPolicy,
-  isProviderAllowedByPolicy,
-} from "../../stores/policyRules";
+
 import {
   getDictationTranscriptionProviders,
   modelRegistry,
@@ -247,27 +241,13 @@ export function ByokProviderStep({
   const registryVersion = useRegistryVersion();
   const { t } = useTranslation();
   const store = useSettingsStore();
-  const policy = usePolicySnapshot();
-  const modelAllowed = useByokTranscriptionModelAllowed(policy);
+
   const assistant = stepId === "byok-assistant";
-  const scope = assistant ? "llm" : "transcription";
-  const selfHostedAllowed =
-    isModeAllowedByPolicy(policy, scope, "self-hosted") &&
-    isProviderAllowedByPolicy(policy, scope, "custom");
+
   const providers = useMemo(
-    () =>
-      filterByokProviderOptionsByPolicy<HostedProvider>(
-        assistant
-          ? modelRegistry.getCloudProviders()
-          : getDictationTranscriptionProviders().map((provider) => ({
-              ...provider,
-              models: provider.models.filter((model) => modelAllowed(provider.id, model.id)),
-            })),
-        scope,
-        policy
-      ),
+    () => (assistant ? modelRegistry.getCloudProviders() : getDictationTranscriptionProviders()),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
-    [assistant, modelAllowed, policy, scope, registryVersion]
+    [assistant, registryVersion]
   );
   // The session's draft wins; without one (onboarding was restarted, or an older build
   // left it blank) the step reopens on what the user already saved. The draft never
@@ -284,7 +264,7 @@ export function ByokProviderStep({
     // card the session recorded for it.
     const selfHostedWanted =
       hasDraft || !saved ? selfHostedRequested : Boolean(saved.draft.baseUrl);
-    const selfHosted = selfHostedWanted && selfHostedAllowed;
+    const selfHosted = selfHostedWanted;
     const draftModel =
       providerData?.id === "cohere"
         ? migrateLegacyCohereModelId(draft?.selectedModel)
@@ -355,15 +335,6 @@ export function ByokProviderStep({
 
   useEffect(() => flushByokDraft, [flushByokDraft]);
 
-  // A live policy update can remove self-hosting while this card is open. The hosted
-  // half of the form is kept, so it only needs its provider's key.
-  useEffect(() => {
-    if (!selfHosted || selfHostedAllowed) return;
-    setSelfHosted(false);
-    onSelfHostedChange(false);
-    setDraftApiKey(providerCredential(selectedProvider, useSettingsStore.getState()).value);
-  }, [onSelfHostedChange, selectedProvider, selfHosted, selfHostedAllowed]);
-
   // Saved keys load asynchronously (initializeSettings), so an empty field takes its key
   // when it arrives; anything already in the field is kept.
   const savedKey = credentialFor(selfHosted, selectedProvider, draftBaseUrl);
@@ -389,11 +360,9 @@ export function ByokProviderStep({
 
   const currentProvider = providers.find((provider) => provider.id === selectedProvider);
   const models = currentProvider?.models ?? [];
-  const visibleModel =
-    assistant || modelAllowed(selectedProvider, selectedModel) ? selectedModel : "";
+  const visibleModel = selectedModel;
   const chooseModel = (model: string): void => {
-    if (assistant || isByokTranscriptionModelAllowed(selectedProvider, model))
-      setSelectedModel(model);
+    setSelectedModel(model);
   };
   const knownCredential = providerCredential(selectedProvider, store);
   // Both halves of the form survive a mode switch, so switching back shows the saved or
@@ -411,11 +380,7 @@ export function ByokProviderStep({
     // one can't be picked again from the list.
     const provider = providers.find((item) => item.id === providerId);
     const fallbackModel =
-      providerId === seed.provider &&
-      seed.model &&
-      (assistant || modelAllowed(providerId, seed.model))
-        ? seed.model
-        : pickDefaultModelId(provider);
+      providerId === seed.provider && seed.model ? seed.model : pickDefaultModelId(provider);
     setSelectedProvider(providerId);
     setSelectedModel(fallbackModel);
     setDraftApiKey(providerCredential(providerId, store).value);
@@ -470,12 +435,6 @@ export function ByokProviderStep({
   };
 
   const commitAndProceed = () => {
-    if (
-      !selfHosted &&
-      !assistant &&
-      !isByokTranscriptionModelAllowed(selectedProvider, selectedModel)
-    )
-      return;
     let transcriptionModel: string | undefined = selectedModel;
     if (selfHosted) {
       const committedBaseUrl = withHttpsScheme(draftBaseUrl);
@@ -526,7 +485,7 @@ export function ByokProviderStep({
       <SetupStageStepper stepId={stepId} />
 
       <div className="mt-3 space-y-3">
-        {selfHostedAllowed && (
+        {
           <button
             type="button"
             role="checkbox"
@@ -534,10 +493,6 @@ export function ByokProviderStep({
             onClick={toggleSelfHosted}
             className="flex items-center gap-2 text-xs text-[var(--onboarding-text-primary)]"
           >
-            {/* Matches the checkbox in LanguageSelectionStep, which was built from
-                the spec: the light stroke stays on in both states, the fill is the
-                accent token rather than blue-500, and the tick is hairline. Kept at
-                size-5 because this card is the denser text-xs layout. */}
             <span
               className={`flex size-5 shrink-0 items-center justify-center rounded-[5.5px] border border-[var(--onboarding-control-border)] ${
                 selfHosted
@@ -550,7 +505,7 @@ export function ByokProviderStep({
             </span>
             {t("onboarding.rehaul.provider.selfHosted")}
           </button>
-        )}
+        }
 
         {selfHosted ? (
           <>
@@ -668,11 +623,7 @@ export function ByokProviderStep({
               isZoomScribeSingleLanguageModel(selectedModel) && (
                 <div className="flex items-center justify-between gap-2">
                   <FieldLabel>{t("settings.language.transcriptionLabel")}</FieldLabel>
-                  <ZoomScribeLanguageSelect
-                    value={selectedModel}
-                    onValueChange={chooseModel}
-                    isModelAllowed={(id) => modelAllowed("zoom", id)}
-                  />
+                  <ZoomScribeLanguageSelect value={selectedModel} onValueChange={chooseModel} />
                 </div>
               )}
             {!assistant &&

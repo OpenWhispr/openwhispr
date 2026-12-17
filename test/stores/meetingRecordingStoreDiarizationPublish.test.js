@@ -38,6 +38,7 @@ function createElectronAPI({ stopDiarizationSessionId = null } = {}) {
       mode: "native",
       strategy: "native",
     }),
+    checkModelStatus: async () => ({ success: true, downloaded: true }),
     meetingTranscriptionStart: async () => ({
       success: true,
       systemAudioMode: "native",
@@ -270,8 +271,8 @@ test("a resumed note's diarization labels the resumed session's row, not an earl
   );
 });
 
-test("a policy stop's early diarization waits for the resumed session's stop result and persistence", async (t) => {
-  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "diar-policy" });
+test("a main stop's early diarization waits for the resumed session's stop result and persistence", async (t) => {
+  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "diar-main-stop" });
   const { store, parseTranscriptSegments } = await loadModules(t, api);
   const note = notes.get(NOTE_ID);
   note.transcript = JSON.stringify([diarized("Yeah.", 1.0, "Carol")]);
@@ -296,10 +297,10 @@ test("a policy stop's early diarization waits for the resumed session's stop res
     timestamp: 1760000100000,
   });
 
-  state.errorCallback("policyRestricted");
+  state.errorCallback("sarvamCredentialChanged");
   state.diarizationCallback({
     noteId: NOTE_ID,
-    sessionId: "diar-policy",
+    sessionId: "diar-main-stop",
     segments: [diarized("Yeah.", 2.0, "Dave")],
   });
   await settle();
@@ -317,21 +318,19 @@ test("a policy stop's early diarization waits for the resumed session's stop res
   ]);
 });
 
-for (const reason of ["accountChanged", "sarvamCredentialChanged"]) {
-  test(`main stopping a recording for ${reason} preserves accepted speech and reports why`, async (t) => {
-    const { api, state, notes } = createElectronAPI();
-    const store = await loadStore(t, api);
-    assert.equal(await store.startRecording(START_ARGS), true);
-    state.segmentCallback({ type: "final", source: "mic", text: "Saved speech.", timestamp: 100 });
+test("main stopping a recording for sarvamCredentialChanged preserves accepted speech and reports why", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback({ type: "final", source: "mic", text: "Saved speech.", timestamp: 100 });
 
-    state.errorCallback(reason);
-    await settle();
-    const { isRecording, error } = store.useMeetingRecordingStore.getState();
-    assert.equal(isRecording, false);
-    assert.equal(error, reason);
-    assert.equal(JSON.parse(notes.get(NOTE_ID).transcript)[0].text, "Saved speech.");
-  });
-}
+  state.errorCallback("sarvamCredentialChanged");
+  await settle();
+  const { isRecording, error } = store.useMeetingRecordingStore.getState();
+  assert.equal(isRecording, false);
+  assert.equal(error, "sarvamCredentialChanged");
+  assert.equal(JSON.parse(notes.get(NOTE_ID).transcript)[0].text, "Saved speech.");
+});
 
 const diarized = (text, timestamp, speakerName) => ({
   text,
@@ -433,7 +432,7 @@ test("a note-backed resume honors deletion and cancellation while explicit rows 
   await store.stopRecording();
 });
 
-test("a resume waits for a late final being saved during admission", async (t) => {
+test("a resume waits for a late final being saved during the model check", async (t) => {
   const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "first" });
   const store = await loadStore(t, api);
   const note = notes.get(NOTE_ID);
@@ -443,14 +442,14 @@ test("a resume waits for a late final being saved during admission", async (t) =
   live("Opening.", 1760000000000);
   await store.stopRecording();
 
-  const admission = deferred();
-  const admissionRequested = deferred();
-  api.checkMeetingRecordingStart = () => {
-    admissionRequested.resolve();
-    return admission.promise;
+  const modelCheck = deferred();
+  const modelCheckRequested = deferred();
+  api.checkModelStatus = () => {
+    modelCheckRequested.resolve();
+    return modelCheck.promise;
   };
   const starting = store.startRecording({ ...START_ARGS, noteTranscript: note.transcript });
-  await admissionRequested.promise;
+  await modelCheckRequested.promise;
   const saving = deferred();
   const saved = deferred();
   const update = api.updateNote;
@@ -466,7 +465,7 @@ test("a resume waits for a late final being saved during admission", async (t) =
     segments: [diarized("Opening.", 0, "Carol"), diarized("Late final.", 1, "Carol")],
   });
   await saving.promise;
-  admission.resolve({ success: true });
+  modelCheck.resolve({ success: true, downloaded: true });
   await settle();
   saved.resolve();
   await starting;

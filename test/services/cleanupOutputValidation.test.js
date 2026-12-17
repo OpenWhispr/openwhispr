@@ -16,8 +16,6 @@ test("cleanup validates completed provider output using the request's prompt set
   const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
   t.after(() => service.destroy());
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
   const setCustomPrompt = (cleanup) => useSettingsStore.setState({ customPrompts: { cleanup } });
   setCustomPrompt("");
   window.electronAPI.processLocalReasoning = async () => ({ success: true, text: DUPLICATE });
@@ -63,47 +61,42 @@ test("cleanup validates completed provider output using the request's prompt set
     }
   );
 
-  await t.test(
-    "Cloud, Anthropic, enterprise, Gemini and Custom providers share validation",
-    async () => {
-      setCustomPrompt("");
-      window.electronAPI.cloudReason = async () => ({ success: true, text: DUPLICATE });
-      window.electronAPI.processAnthropicReasoning = async () => ({
-        success: true,
-        text: DUPLICATE,
-      });
-      window.electronAPI.processEnterpriseReasoning = async () => ({
-        success: true,
-        text: DUPLICATE,
-      });
-      window.electronAPI.getGeminiKey = async () => "synthetic-key";
-      const originalFetch = globalThis.fetch;
-      t.after(() => {
-        globalThis.fetch = originalFetch;
-      });
-      globalThis.fetch = async () =>
-        new Response(
-          JSON.stringify({
-            choices: [{ message: { content: DUPLICATE }, finish_reason: "stop" }],
-            candidates: [{ content: { parts: [{ text: DUPLICATE }] }, finishReason: "STOP" }],
-          }),
-          { headers: { "Content-Type": "application/json" } }
-        );
-      for (const config of [
-        { provider: "openwhispr" },
-        { provider: "anthropic" },
-        { provider: "bedrock" },
-        { provider: "gemini" },
-        {
-          provider: "custom",
-          baseUrl: "https://cleanup.example.test/v1/chat/completions",
-          customApiKey: "synthetic-key",
-        },
-      ]) {
-        await assert.rejects(process(config), { code: "CLEANUP_OUTPUT_INVALID" }, config.provider);
-      }
+  await t.test("Anthropic, enterprise, Gemini and Custom providers share validation", async () => {
+    setCustomPrompt("");
+    window.electronAPI.processAnthropicReasoning = async () => ({
+      success: true,
+      text: DUPLICATE,
+    });
+    window.electronAPI.processEnterpriseReasoning = async () => ({
+      success: true,
+      text: DUPLICATE,
+    });
+    window.electronAPI.getGeminiKey = async () => "synthetic-key";
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: DUPLICATE }, finish_reason: "stop" }],
+          candidates: [{ content: { parts: [{ text: DUPLICATE }] }, finishReason: "STOP" }],
+        }),
+        { headers: { "Content-Type": "application/json" } }
+      );
+    for (const config of [
+      { provider: "anthropic" },
+      { provider: "bedrock" },
+      { provider: "gemini" },
+      {
+        provider: "custom",
+        baseUrl: "https://cleanup.example.test/v1/chat/completions",
+        customApiKey: "synthetic-key",
+      },
+    ]) {
+      await assert.rejects(process(config), { code: "CLEANUP_OUTPUT_INVALID" }, config.provider);
     }
-  );
+  });
 
   await t.test("history retry keeps the raw row on rejected cleanup, flags partials", async () => {
     setCustomPrompt("");
@@ -117,8 +110,7 @@ test("cleanup validates completed provider output using the request's prompt set
     useSettingsStore.setState({
       translationSourceLanguage: "es",
       preferredLanguage: "en",
-      customDictionary: ["Amaya", "a".repeat(60)],
-      sharedDictionaryHints: { space: ["Puebla"], workspace: ["Amaya"] },
+      customDictionary: ["Amaya", "a".repeat(60), "Puebla"],
     });
     let retrySettings;
     window.electronAPI.retryTranscription = async (_id, settings) => {
@@ -156,12 +148,9 @@ test("cleanup validates completed provider output using the request's prompt set
       await vite.ssrLoadModule("/utils/snippets.ts");
     // Supply the real imports the callback closes over in the renderer.
     const { providerCleanupStandsIn } = await vite.ssrLoadModule("/helpers/dictationRouting.js");
-    const { allowsPersonalDictationCleanup, canUseAssemblyAiRewrite, canUseGeminiSmartCleanup } =
-      await vite.ssrLoadModule("/services/managedTranscription.ts");
     const { resolveEffectiveGeminiMode } = await vite.ssrLoadModule("/utils/gemini.js");
     const { providerErrorToastProps } = await vite.ssrLoadModule("/utils/describeProviderError.ts");
     const audioManagerModule = await vite.ssrLoadModule("/helpers/audioManager.js");
-    const enterpriseIdentityModule = await vite.ssrLoadModule("/stores/enterpriseIdentityStore.ts");
     const { executeTranslationChain, shouldRunTranslateStep } = await vite.ssrLoadModule(
       "/helpers/translationChain.js"
     );
@@ -175,26 +164,17 @@ test("cleanup validates completed provider output using the request's prompt set
         throw new Error(`Unexpected history retry import: ${id}`);
       },
       window,
-      captureInferenceOwner: enterpriseIdentityModule.captureInferenceOwner,
-      DICTATION_INFERENCE_SCOPES: enterpriseIdentityModule.DICTATION_INFERENCE_SCOPES,
-      getManagedScopeResolution: enterpriseIdentityModule.getManagedScopeResolution,
       getEffectiveDictionaryWords,
       getDictionaryHintWords: (await vite.ssrLoadModule("/utils/snippets.ts"))
         .getDictionaryHintWords,
       getKeytermDictionaryWords,
-      user: { id: "account-a" },
-      ...(await vite.ssrLoadModule("/helpers/fourierPilotSelection.js")),
       ...(await vite.ssrLoadModule("/config/toneStyle.ts")),
       limitBatchKeyterms,
       sarvamTranscriptLanguage: (await vite.ssrLoadModule("/utils/sarvam.js"))
         .sarvamTranscriptLanguage,
       resolveEffectiveGeminiMode,
       getEffectiveCleanupModel: settingsModule.getEffectiveCleanupModel,
-      isCloudCleanupMode: settingsModule.isCloudCleanupMode,
       getSettings: settingsModule.getSettings,
-      getManagedTranscriptionResolution: () => null,
-      isTranscriptionContextAllowed: () => true,
-      usePolicyStore,
       useCleanupModel: true,
       getAgentName: () => "OpenWhispr",
       executeTranslationChain,
@@ -210,9 +190,6 @@ test("cleanup validates completed provider output using the request's prompt set
       t: (key) => key,
       providerErrorToastProps,
       providerCleanupStandsIn,
-      allowsPersonalDictationCleanup,
-      canUseAssemblyAiRewrite,
-      canUseGeminiSmartCleanup,
       assertValidCleanupOutput: (await vite.ssrLoadModule("/utils/cleanupOutput.ts"))
         .assertValidCleanupOutput,
     });
@@ -234,21 +211,14 @@ test("cleanup validates completed provider output using the request's prompt set
 
     // A clean retry confirms without a description.
     toasts.length = 0;
-    window.localStorage.setItem("openwhispr:fourier-english:account-a", "1");
-    useSettingsStore.setState({
-      cloudTranscriptionMode: "openwhispr",
-      useLocalWhisper: false,
-      customDictionary: [],
-      sharedDictionaryHints: { space: [], workspace: [] },
-    });
+    useSettingsStore.setState({ customDictionary: [] });
     window.electronAPI.processLocalReasoning = async () => ({ success: true, text: RAW });
     await retry(row.id);
-    assert.equal(retrySettings.fourierAccount, "account-a");
     // Toasts are built in the vm's realm; copy them so deepEqual compares values.
     const shown = () => toasts.map((toast) => ({ ...toast }));
     assert.deepEqual(shown(), [{ title: "controlPanel.history.retrySuccess" }]);
 
-    // A provider rewrite is saved with its verbatim source when workspace policy allows it.
+    // A provider rewrite is saved with its verbatim source.
     useSettingsStore.setState({ useCleanupModel: true, toneStyleEnabled: false });
     window.electronAPI.retryTranscription = async () => ({
       success: true,
@@ -278,18 +248,6 @@ test("cleanup validates completed provider output using the request's prompt set
       )
     );
     window.electronAPI.retryTranscription = validRetry;
-
-    // If policy changes after transcription, discard the returned rewrite.
-    const { managedPolicy } = require("../helpers/harness/policyFixtures");
-    usePolicyStore.setState({
-      status: "managed",
-      policy: managedPolicy({
-        llm: { allowedModes: ["local", "providers"], allowedByokProviders: ["openai"] },
-      }),
-    });
-    await retry(row.id);
-    assert.strictEqual(displayedRow, row);
-    usePolicyStore.setState({ status: "unmanaged", policy: null });
 
     // A partial result must say so, as dictation does, while still confirming the
     // retry or recovery the user asked for.
@@ -422,62 +380,6 @@ test("cleanup validates completed provider output using the request's prompt set
     assert.deepEqual(writes, [[chineseClean, chineseRaw]]);
     assert.equal(displayedRow.text, chineseClean);
 
-    // Switching workspaces mid-cleanup in a translation retry aborts before translate runs.
-    const { useEnterpriseIdentityStore, inferenceRoutingKey } = enterpriseIdentityModule;
-    useEnterpriseIdentityStore.setState({
-      accountId: "member",
-      workspaceId: "workspace-a",
-      authGeneration: 1,
-      status: "ready",
-      managedScopes: ["dictationCleanup", "dictationTranslation"],
-      enforcedScopes: ["dictationCleanup", "dictationTranslation"],
-      config: {
-        workspaceId: "workspace-a",
-        generation: 1,
-        providers: [
-          {
-            provider: "anthropic",
-            mode: "managed_required",
-            allowManualSetup: false,
-            config: {
-              allowedModels: ["claude-sonnet-4-6"],
-              scopeDefaults: {
-                dictationCleanup: "claude-sonnet-4-6",
-                dictationTranslation: "claude-sonnet-4-6",
-              },
-            },
-          },
-        ],
-      },
-    });
-    assert.equal(inferenceRoutingKey("dictationCleanup"), "managed:member:workspace-a");
-    assert.equal(inferenceRoutingKey("dictationTranslation"), "managed:member:workspace-a");
-    const processCalls = [];
-    const origProcessText = service.processText.bind(service);
-    service.processText = async (_text, _model, _agent, config) => {
-      processCalls.push(config?.requestPurpose || "cleanup");
-      useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
-      throw new Error("cleanup failed on workspace switch");
-    };
-    toasts.length = 0;
-    writes.length = 0;
-    await retry(row.id);
-    service.processText = origProcessText;
-    useEnterpriseIdentityStore.setState({
-      accountId: null,
-      workspaceId: null,
-      managedScopes: [],
-      enforcedScopes: [],
-      config: null,
-    });
-    assert.deepEqual(
-      processCalls,
-      ["cleanup"],
-      "translation must not run in workspace B after workspace switch during cleanup"
-    );
-    assert.deepEqual(writes, []);
-    assert.deepEqual(toasts, []);
-
     // British English retry converts leftover US spellings while preserving custom dictionary phrases and triggers.
     const usRaw = "My favorite color is at World Trade Center near the center.";
     useSettingsStore.setState({
@@ -486,7 +388,6 @@ test("cleanup validates completed provider output using the request's prompt set
       englishVariantPreference: "as-transcribed",
       customDictionary: ["World Trade Center"],
       snippets: [{ trigger: "my favorite color", replacement: "blue" }],
-      sharedDictionaryHints: { space: [], workspace: [] },
     });
     window.electronAPI.retryTranscription = async () => ({
       success: true,
@@ -501,7 +402,7 @@ test("cleanup validates completed provider output using the request's prompt set
     assert.equal(displayedRow.text, "My favorite color is at World Trade Center near the centre.");
 
     // Gemini Smart retry forwards geminiTranscriptionMode and skips redundant standard cleanup
-    // unless a custom cleanup prompt or workspace policy requires the app's own pass.
+    // unless a custom cleanup prompt requires the app's own pass.
     useSettingsStore.setState({
       cloudTranscriptionMode: "byok",
       cloudTranscriptionProvider: "gemini",
@@ -536,19 +437,5 @@ test("cleanup validates completed provider output using the request's prompt set
     assert.equal(retrySettings.geminiTranscriptionMode, "verbatim");
     assert.equal(geminiCleanupCalls, 1);
     assert.deepEqual(writes, [[CLEAN, RAW]]);
-
-    useSettingsStore.setState({ customPrompts: { cleanup: "" } });
-    usePolicyStore.setState({
-      status: "managed",
-      policy: managedPolicy({
-        llm: { allowedModes: ["local", "providers"], allowedByokProviders: ["openai"] },
-      }),
-    });
-    writes.length = 0;
-    await retry(row.id);
-    assert.equal(retrySettings.geminiTranscriptionMode, "verbatim");
-    assert.equal(geminiCleanupCalls, 2);
-    assert.deepEqual(writes, [[CLEAN, RAW]]);
-    usePolicyStore.setState({ status: "unmanaged", policy: null });
   });
 });

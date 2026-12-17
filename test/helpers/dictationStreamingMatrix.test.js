@@ -42,7 +42,7 @@ const SETTINGS_DEFAULTS = {
 
 const settingsWith = (overrides) => ({ ...SETTINGS_DEFAULTS, ...overrides });
 
-// [description, { settings, context, sttConfig }, expected provider name]
+// [description, { settings, context }, expected provider name]
 const RESOLUTION_MATRIX = [
   ...["saaras:v4", "saaras:v3"].map((model) => [
     `Sarvam BYOK dictation with ${model}`,
@@ -223,42 +223,23 @@ const RESOLUTION_MATRIX = [
     { settings: settingsWith({ cloudTranscriptionModel: "whisper-1" }) },
     "openai-realtime",
   ],
-  [
-    "server sttConfig picks the streaming provider for batch models",
-    {
-      settings: settingsWith({ cloudTranscriptionModel: "whisper-1" }),
-      sttConfig: { streamingProvider: "assemblyai" },
-    },
-    "assemblyai",
-  ],
-  [
-    "managed gemini rollout overrides stale OpenAI realtime model",
-    {
-      settings: settingsWith({ cloudTranscriptionModel: "gpt-4o-mini-transcribe" }),
-      sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "gemini" },
-    },
-    "gemini",
-  ],
 ];
 
 for (const [
   name,
-  { settings = settingsWith({}), context = "dictation", sttConfig = null },
+  { settings = settingsWith({}), context = "dictation" },
   expected,
 ] of RESOLUTION_MATRIX) {
   test(`resolution: ${name}`, async () => {
     const { resolveStreamingProviderName } = await loadRouting();
-    assert.equal(resolveStreamingProviderName({ settings, context, sttConfig }), expected);
+    assert.equal(resolveStreamingProviderName({ settings, context }), expected);
   });
 }
 
 test("resolution: every matrix outcome is a renderer channel binding", async () => {
   const { resolveStreamingProviderName } = await loadRouting();
-  for (const [
-    ,
-    { settings = settingsWith({}), context = "dictation", sttConfig = null },
-  ] of RESOLUTION_MATRIX) {
-    const name = resolveStreamingProviderName({ settings, context, sttConfig });
+  for (const [, { settings = settingsWith({}), context = "dictation" }] of RESOLUTION_MATRIX) {
+    const name = resolveStreamingProviderName({ settings, context });
     assert.ok(
       RENDERER_STREAMING_PROVIDERS.includes(name),
       `resolver emitted "${name}", which has no STREAMING_PROVIDERS entry`
@@ -266,108 +247,11 @@ test("resolution: every matrix outcome is a renderer channel binding", async () 
   }
 });
 
-const GEMINI_LIVE = {
-  cloudTranscriptionProvider: "gemini",
-  cloudTranscriptionModel: "gemini-3.5-transcribe-live",
-};
-
-// [description, { settings, sttConfig }, resolved provider, counts toward Cloud usage]
-const METERING_MATRIX = [
-  ["managed openai-realtime", {}, "openai-realtime", true],
-  [
-    "openai-realtime on the user's key",
-    { settings: settingsWith({ cloudTranscriptionMode: "byok" }) },
-    "openai-realtime",
-    false,
-  ],
-  ["managed gemini live", { settings: settingsWith(GEMINI_LIVE) }, "gemini", true],
-  [
-    "gemini live on the user's key (#2558)",
-    { settings: settingsWith({ ...GEMINI_LIVE, cloudTranscriptionMode: "byok" }) },
-    "gemini",
-    false,
-  ],
-  [
-    "tinfoil left selected in Cloud mode still streams on the user's key",
-    { settings: settingsWith({ cloudTranscriptionProvider: "tinfoil" }) },
-    "tinfoil-realtime",
-    false,
-  ],
-  [
-    "corti on the user's credentials",
-    {
-      settings: settingsWith({
-        cloudTranscriptionProvider: "corti",
-        cloudTranscriptionMode: "byok",
-      }),
-    },
-    "corti",
-    false,
-  ],
-  [
-    "deepgram on the user's key",
-    {
-      settings: settingsWith({
-        cloudTranscriptionProvider: "deepgram",
-        cloudTranscriptionModel: "nova-3",
-        cloudTranscriptionMode: "byok",
-      }),
-    },
-    "deepgram",
-    false,
-  ],
-  [
-    "managed hosted-stt",
-    { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "hosted-stt" } },
-    "hosted-stt",
-    true,
-  ],
-  [
-    "managed gemini rollout",
-    { sttConfig: { dictation: { mode: "streaming" }, streamingProvider: "gemini" } },
-    "gemini",
-    true,
-  ],
-  [
-    "self-hosted hosted-stt",
-    {
-      settings: settingsWith({
-        cloudTranscriptionMode: "byok",
-        cloudTranscriptionProvider: "custom",
-        cloudTranscriptionModel: "orukeet-v0.1.0",
-        cloudTranscriptionBaseUrl: "http://localhost:9000",
-      }),
-    },
-    "hosted-stt",
-    false,
-  ],
-];
-
-for (const [
-  name,
-  { settings = settingsWith({}), sttConfig = null },
-  provider,
-  metered,
-] of METERING_MATRIX) {
-  test(`metering: ${name}`, async () => {
-    const { resolveStreamingProviderName, buildStreamingSessionOptions, isCloudMeteredStream } =
-      await loadRouting();
-    const providerName = resolveStreamingProviderName({
-      settings,
-      context: "dictation",
-      sttConfig,
-    });
-    assert.equal(providerName, provider);
-    const options = buildStreamingSessionOptions({ providerName, settings, language: "auto" });
-    assert.equal(isCloudMeteredStream(options), metered);
-  });
-}
-
 test("options: openai-realtime sends provider explicitly and no preview (#1624)", async () => {
   const { buildStreamingSessionOptions } = await loadRouting();
   const options = buildStreamingSessionOptions({
     providerName: "openai-realtime",
-    settings: settingsWith({}),
+    settings: settingsWith({ cloudTranscriptionMode: "byok" }),
     language: "en",
     keyterms: ["OpenWhispr"],
   });
@@ -377,7 +261,7 @@ test("options: openai-realtime sends provider explicitly and no preview (#1624)"
     language: "en",
     keyterms: ["OpenWhispr"],
     model: "gpt-4o-mini-transcribe",
-    mode: "openwhispr",
+    mode: "byok",
     environment: undefined,
     tenant: undefined,
   });
@@ -547,27 +431,7 @@ test("options: sarvam resolves a model left by another provider before connectin
   assert.equal(v3.keyterms, undefined);
 });
 
-test("options: managed gemini forwards pipelineOptions while BYOK gemini omits them", async () => {
-  const { buildStreamingSessionOptions } = await loadRouting();
-  const pipelineOptions = { language: "en", customDictionary: ["OpenWhispr"] };
-  const managed = buildStreamingSessionOptions({
-    providerName: "gemini",
-    settings: settingsWith({ cloudTranscriptionMode: "openwhispr" }),
-    language: "en",
-    pipelineOptions,
-  });
-  assert.deepEqual(managed.pipelineOptions, pipelineOptions);
-
-  const byok = buildStreamingSessionOptions({
-    providerName: "gemini",
-    settings: settingsWith({ cloudTranscriptionMode: "byok" }),
-    language: "en",
-    pipelineOptions,
-  });
-  assert.equal(byok.pipelineOptions, undefined);
-});
-
-test("options: BYOK gemini forwards geminiMode for dictation and forces verbatim for assistant, translation, and managed", async () => {
+test("options: BYOK gemini forwards geminiMode for dictation and forces verbatim for assistant and translation", async () => {
   const { buildStreamingSessionOptions } = await loadRouting();
   const smartSettings = settingsWith({
     cloudTranscriptionMode: "byok",
@@ -598,24 +462,6 @@ test("options: BYOK gemini forwards geminiMode for dictation and forces verbatim
     translationRequested: true,
   });
   assert.equal(translation.geminiMode, "verbatim");
-
-  const managed = buildStreamingSessionOptions({
-    providerName: "gemini",
-    settings: settingsWith({
-      cloudTranscriptionMode: "openwhispr",
-      geminiTranscriptionMode: "smart",
-    }),
-    language: "zh",
-  });
-  assert.equal(managed.geminiMode, undefined);
-
-  const policyBlocked = buildStreamingSessionOptions({
-    providerName: "gemini",
-    settings: smartSettings,
-    language: "zh",
-    geminiSmartAllowed: false,
-  });
-  assert.equal(policyBlocked.geminiMode, "verbatim");
 
   const customCleanup = buildStreamingSessionOptions({
     providerName: "gemini",

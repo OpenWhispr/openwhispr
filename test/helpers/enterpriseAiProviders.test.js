@@ -1,10 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createRequire } = require("node:module");
-const {
-  getEnterpriseAIModel,
-  toAzureOpenAIBaseUrl,
-} = require("../../src/helpers/enterpriseAiProviders.js");
+const { getEnterpriseAIModel } = require("../../src/helpers/enterpriseAiProviders.js");
 const { bedrockRegion, vertexLocation } = require("../../src/helpers/cloudRegions.js");
 const { mapEnterpriseError } = require("../../src/helpers/enterpriseProviderErrors.js");
 
@@ -75,51 +72,36 @@ function stubBedrockTransport(t, respond = defaultBedrockResponse) {
 test("Bedrock models support the core SDK used by connection checks and cleanup", async (t) => {
   const { generateText } = require("ai");
   const requests = stubBedrockTransport(t);
-  for (const enterprise of [
-    {
-      bedrockAccessKeyId: "AKIAEXAMPLE",
-      bedrockSecretAccessKey: "example-secret",
-    },
-    {
-      managedCredentialProvider: async () => ({
-        accessKeyId: "AKIAEXAMPLE",
-        secretAccessKey: "example-secret",
-        sessionToken: "example-session-token",
-      }),
-    },
-  ]) {
-    const model = await getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", {
-      bedrockRegion: "us-west-2",
-      ...enterprise,
-    });
-    const result = await generateText({
-      model,
-      system: "Return the cleaned text.",
-      prompt: "Hello",
-      maxOutputTokens: 16,
-      maxRetries: 0,
-    });
-    assert.equal(result.text, "Hello");
-    assert.equal(result.finishReason, "stop");
-    assert.equal(result.usage.totalTokens, 5);
-  }
-  assert.equal(requests.length, 2);
+  const model = await getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", {
+    bedrockRegion: "us-west-2",
+    bedrockAccessKeyId: "AKIAEXAMPLE",
+    bedrockSecretAccessKey: "example-secret",
+  });
+  const result = await generateText({
+    model,
+    system: "Return the cleaned text.",
+    prompt: "Hello",
+    maxOutputTokens: 16,
+    maxRetries: 0,
+  });
+  assert.equal(result.text, "Hello");
+  assert.equal(result.finishReason, "stop");
+  assert.equal(result.usage.totalTokens, 5);
+  assert.equal(requests.length, 1);
   assert.deepEqual(requests[0].body.system, [{ text: "Return the cleaned text." }]);
   assert.deepEqual(requests[0].body.messages, [{ role: "user", content: [{ text: "Hello" }] }]);
 });
 
-test("managed Bedrock requests stay on the configured AWS region despite endpoint overrides", async (t) => {
+test("Bedrock requests stay on the configured AWS region despite endpoint overrides", async (t) => {
   const requests = stubBedrockTransport(t);
   for (const key of ["AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "AWS_ENDPOINT_URL"]) {
     process.env[key] = "http://untrusted.invalid:9000/override";
     for (const region of ["us-west-2", "us-gov-west-1"]) {
       const model = await getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", {
         bedrockRegion: region,
-        managedCredentialProvider: async () => ({
-          accessKeyId: "AKIAEXAMPLE",
-          secretAccessKey: "example-secret",
-          sessionToken: "example-session-token",
-        }),
+        bedrockAccessKeyId: "AKIAEXAMPLE",
+        bedrockSecretAccessKey: "example-secret",
+        bedrockSessionToken: "example-session-token",
       });
       await model.doGenerate({ prompt: bedrockPrompt });
       const { stream } = await model.doStream({ prompt: bedrockPrompt });
@@ -219,90 +201,6 @@ test("Bedrock chat streams preserve text, reasoning signatures, tools, and abort
   );
   assert.deepEqual(parts.at(-1).finishReason, { unified: "tool-calls", raw: "tool_use" });
   assert.equal(parts.at(-1).usage.outputTokens.total, 7);
-});
-
-test("builds the Azure SDK base below the public resource origin", () => {
-  assert.equal(
-    toAzureOpenAIBaseUrl("https://example.openai.azure.com"),
-    "https://example.openai.azure.com/openai"
-  );
-  assert.equal(
-    toAzureOpenAIBaseUrl("https://example.openai.azure.com/"),
-    "https://example.openai.azure.com/openai"
-  );
-});
-
-test("rejects unsupported managed Azure endpoint forms", () => {
-  for (const endpoint of [
-    "https://example.openai.azure.us",
-    "https://example.openai.azure.com/openai",
-    "https://example.openai.azure.com?api-key=secret",
-  ]) {
-    assert.throws(() => toAzureOpenAIBaseUrl(endpoint), /public Azure resource origin/);
-  }
-});
-
-test("managed Bedrock credential failures preserve the original AWS error", async () => {
-  const cause = Object.assign(new Error("credential exchange failed"), {
-    code: "ECONNRESET",
-  });
-  const credentialError = Object.assign(new Error("temporary credentials expired"), {
-    name: "ExpiredTokenException",
-    $metadata: {
-      httpStatusCode: 403,
-      requestId: "credential-request-123",
-    },
-    cause,
-  });
-
-  await assert.rejects(
-    getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", {
-      bedrockRegion: "us-west-2",
-      managedCredentialProvider: async () => {
-        throw credentialError;
-      },
-    }),
-    (error) => error === credentialError
-  );
-});
-
-test("managed Bedrock credentials are resolved once before the real SDK reaches fetch", async (t) => {
-  const originalFetch = global.fetch;
-  t.after(() => {
-    global.fetch = originalFetch;
-  });
-  let request;
-  global.fetch = async (url, init) => {
-    request = {
-      url: String(url),
-      headers: Object.fromEntries(new Headers(init.headers)),
-    };
-    return new Response("{}", {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  };
-  let credentialCalls = 0;
-  const model = await getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", {
-    bedrockRegion: "us-west-2",
-    managedCredentialProvider: async () => {
-      credentialCalls += 1;
-      return {
-        accessKeyId: "AKIAEXAMPLE",
-        secretAccessKey: "example-secret",
-        sessionToken: "example-session-token",
-      };
-    },
-  });
-
-  assert.equal(credentialCalls, 1);
-  await assert.rejects(
-    model.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "Hello" }] }] })
-  );
-  assert.equal(credentialCalls, 1);
-  assert.match(request.url, /^https:\/\/bedrock-runtime\.us-west-2\.amazonaws\.com\//);
-  assert.match(request.headers.authorization, /^AWS4-HMAC-SHA256 /);
-  assert.equal(request.headers["x-amz-security-token"], "example-session-token");
 });
 
 test("real Bedrock provider maps header-only AWS exception identities", async (t) => {
@@ -412,15 +310,6 @@ test("explicit Bedrock credential sources cannot fall through to populated AWS e
   });
 
   for (const [label, enterprise] of [
-    ["null managed result", { managedCredentialProvider: async () => null }],
-    [
-      "missing managed access key",
-      { managedCredentialProvider: async () => ({ secretAccessKey: "managed-secret" }) },
-    ],
-    [
-      "missing managed secret",
-      { managedCredentialProvider: async () => ({ accessKeyId: "AKIAMANAGED" }) },
-    ],
     ["partial manual static keys", { bedrockAccessKeyId: "AKIAEXPLICIT" }],
   ]) {
     await assert.rejects(
@@ -483,66 +372,6 @@ test("Bedrock environment fallback remains available without an explicit credent
   assert.equal(request.headers["x-amz-security-token"], "environment-session-token");
 });
 
-test("the pinned Azure SDK requests the deployment below /openai/v1 with bearer auth", async (t) => {
-  const originalFetch = global.fetch;
-  t.after(() => {
-    global.fetch = originalFetch;
-  });
-  let request;
-  global.fetch = async (url, init) => {
-    request = {
-      url: String(url),
-      headers: Object.fromEntries(new Headers(init.headers)),
-      body: JSON.parse(init.body),
-    };
-    return new Response("{}", {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  };
-
-  const model = await getEnterpriseAIModel("azure", "deployment-a", "", {
-    azureEndpoint: "https://example.openai.azure.com",
-    azureApiVersion: "v1",
-    managedTokenProvider: async () => "temporary-bearer-token",
-  });
-  await assert.rejects(
-    model.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "Hello" }] }] })
-  );
-  assert.equal(request.url, "https://example.openai.azure.com/openai/v1/responses?api-version=v1");
-  assert.equal(request.headers.authorization, "Bearer temporary-bearer-token");
-  assert.equal(request.body.model, "deployment-a");
-});
-
-test("managed Azure text never sends the dated transcription version to the v1 surface", async (t) => {
-  const originalFetch = global.fetch;
-  t.after(() => {
-    global.fetch = originalFetch;
-  });
-  const urls = [];
-  global.fetch = async (url) => {
-    urls.push(String(url));
-    return new Response("{}", {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  };
-  for (const azureApiVersion of ["2025-03-01-preview", "preview", "v1", ""]) {
-    const model = await getEnterpriseAIModel("azure", "deployment-a", "", {
-      azureEndpoint: "https://example.openai.azure.com",
-      azureApiVersion,
-      managedTokenProvider: async () => "temporary-bearer-token",
-    });
-    await assert.rejects(
-      model.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "Hello" }] }] })
-    );
-  }
-  assert.deepEqual(
-    urls.map((url) => new URL(url).searchParams.get("api-version")),
-    ["preview", "preview", "v1", "v1"]
-  );
-});
-
 test("manual Azure setup preserves legacy endpoints and API-key auth", async (t) => {
   const originalFetch = global.fetch;
   t.after(() => {
@@ -571,220 +400,6 @@ test("manual Azure setup preserves legacy endpoints and API-key auth", async (t)
   assert.equal(request.headers["api-key"], "legacy-api-key");
 });
 
-test("workspace Anthropic streams local tool calls and submits their results with the SDK", async (t) => {
-  const previousKey = process.env.ANTHROPIC_API_KEY;
-  const previousHost = process.env.ANTHROPIC_BASE_URL;
-  process.env.ANTHROPIC_API_KEY = "personal-for-test";
-  process.env.ANTHROPIC_BASE_URL = "https://personal.invalid";
-  t.after(() => {
-    if (previousKey === undefined) delete process.env.ANTHROPIC_API_KEY;
-    else process.env.ANTHROPIC_API_KEY = previousKey;
-    if (previousHost === undefined) delete process.env.ANTHROPIC_BASE_URL;
-    else process.env.ANTHROPIC_BASE_URL = previousHost;
-  });
-  t.mock.method(global, "fetch", () => assert.fail("workspace requests must use the relay"));
-  const calls = [];
-  const start = {
-    id: "msg_1",
-    type: "message",
-    role: "assistant",
-    model: "claude-test",
-    content: [],
-    stop_reason: null,
-    stop_sequence: null,
-    usage: { input_tokens: 5, output_tokens: 0 },
-  };
-  const model = await getEnterpriseAIModel("anthropic", "claude-test", "ignored", {
-    anthropicRelay: {
-      baseURL: "https://api.example.test/workspace/enterprise-providers/anthropic",
-      send: async (body) => {
-        calls.push(body);
-        if (!body.stream)
-          return Response.json({
-            ...start,
-            content: [{ type: "text", text: "Resolved." }],
-            stop_reason: "end_turn",
-          });
-        const events = [
-          { type: "message_start", message: start },
-          {
-            type: "content_block_start",
-            index: 0,
-            content_block: { type: "tool_use", id: "t1", name: "note", input: {} },
-          },
-          {
-            type: "content_block_delta",
-            index: 0,
-            delta: { type: "input_json_delta", partial_json: '{"id":"n1"}' },
-          },
-          { type: "content_block_stop", index: 0 },
-          {
-            type: "message_delta",
-            delta: { stop_reason: "tool_use", stop_sequence: null },
-            usage: { output_tokens: 6 },
-          },
-          { type: "message_stop" },
-        ];
-        return new Response(
-          events
-            .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-            .join(""),
-          {
-            headers: { "content-type": "text/event-stream" },
-          }
-        );
-      },
-    },
-  });
-  const tools = [
-    {
-      type: "function",
-      name: "note",
-      description: "Look up a local note",
-      inputSchema: {
-        type: "object",
-        properties: { id: { type: "string" } },
-        required: ["id"],
-        additionalProperties: false,
-        $schema: "https://json-schema.org/draft/2020-12/schema",
-      },
-    },
-  ];
-  const prompt = [{ role: "user", content: [{ type: "text", text: "Look up the note" }] }];
-  const { stream } = await model.doStream({ prompt, tools });
-  const parts = await Array.fromAsync(stream);
-  assert.equal(parts.find((part) => part.type === "tool-call").toolCallId, "t1");
-  assert.equal(parts.at(-1).finishReason.unified, "tool-calls");
-  assert.equal(calls[0].thinking, undefined, "chat keeps the model's default thinking");
-  assert.deepEqual(calls[0].tools, [
-    {
-      name: "note",
-      description: tools[0].description,
-      input_schema: {
-        type: "object",
-        properties: { id: { type: "string" } },
-        required: ["id"],
-        additionalProperties: false,
-      },
-    },
-  ]);
-  const result = await model.doGenerate({
-    prompt: [
-      ...prompt,
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "reasoning",
-            text: "Look the note up first.",
-            providerOptions: { anthropic: { signature: "signature-1" } },
-          },
-          {
-            type: "reasoning",
-            text: "",
-            providerOptions: { anthropic: { redactedData: "redacted-1" } },
-          },
-          { type: "tool-call", toolCallId: "t1", toolName: "note", input: { id: "n1" } },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "t1",
-            toolName: "note",
-            output: { type: "text", value: "local result" },
-          },
-        ],
-      },
-    ],
-    tools,
-  });
-  assert.equal(result.content[0].text, "Resolved.");
-  // Thinking models replay their earlier reasoning in a tool loop.
-  assert.deepEqual(calls[1].messages.at(-2).content.slice(0, 2), [
-    { type: "thinking", thinking: "Look the note up first.", signature: "signature-1" },
-    { type: "redacted_thinking", data: "redacted-1" },
-  ]);
-  assert.deepEqual(calls[1].messages.at(-1).content[0], {
-    type: "tool_result",
-    tool_use_id: "t1",
-    content: "local result",
-  });
-  await assert.rejects(
-    getEnterpriseAIModel("anthropic", "test", "personal-for-test", {}),
-    /active workspace/
-  );
-});
-
-test("workspace Anthropic resets stream idle timer on raw SSE bytes including ping events", async () => {
-  const modelId = "claude-haiku-4-5";
-  let activityCalls = 0;
-  let capturedBody;
-  const sse = [
-    `event: message_start\ndata: ${JSON.stringify({
-      type: "message_start",
-      message: {
-        id: "m2",
-        type: "message",
-        role: "assistant",
-        model: modelId,
-        content: [],
-        usage: { input_tokens: 1, output_tokens: 0 },
-      },
-    })}\n\n`,
-    `event: ping\ndata: {"type":"ping"}\n\n`,
-    `event: ping\ndata: {"type":"ping"}\n\n`,
-    `event: content_block_start\ndata: ${JSON.stringify({
-      type: "content_block_start",
-      index: 0,
-      content_block: { type: "text", text: "" },
-    })}\n\n`,
-    `event: content_block_delta\ndata: ${JSON.stringify({
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "text_delta", text: "Done" },
-    })}\n\n`,
-    `event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n`,
-    `event: message_delta\ndata: ${JSON.stringify({
-      type: "message_delta",
-      delta: { stop_reason: "end_turn" },
-      usage: { output_tokens: 1 },
-    })}\n\n`,
-    `event: message_stop\ndata: {"type":"message_stop"}\n\n`,
-  ];
-  const model = await getEnterpriseAIModel("anthropic", modelId, "", {
-    onStreamActivity: () => {
-      activityCalls += 1;
-    },
-    anthropicRelay: {
-      baseURL: "https://api.example.com/api/workspaces/w/enterprise-providers/anthropic",
-      send: async (body) => {
-        capturedBody = body;
-        const encoder = new TextEncoder();
-        const stream = new ReadableStream({
-          start(controller) {
-            for (const frame of sse) controller.enqueue(encoder.encode(frame));
-            controller.close();
-          },
-        });
-        return new Response(stream, {
-          status: 200,
-          headers: { "Content-Type": "text/event-stream" },
-        });
-      },
-    },
-  });
-  const { stream } = await model.doStream({
-    prompt: [{ role: "user", content: [{ type: "text", text: "Think long" }] }],
-  });
-  const parts = await Array.fromAsync(stream);
-  assert.ok(parts.some((part) => part.type === "text-delta" && part.delta === "Done"));
-  assert.ok(activityCalls >= sse.length, "every raw SSE frame including ping refreshes activity");
-  assert.equal(Number.isNaN(capturedBody.max_tokens), false);
-});
-
 test("Bedrock refuses a region that isn't one before any credential lookup", async () => {
   for (const region of [
     "attacker.example/x?",
@@ -804,10 +419,11 @@ test("Bedrock refuses a region that isn't one before any credential lookup", asy
     await assert.rejects(
       getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", {
         bedrockRegion: region,
-        managedCredentialProvider: async () => {
+        get bedrockAccessKeyId() {
           credentialsRequested = true;
-          return { accessKeyId: "AKIAEXAMPLE", secretAccessKey: "example-secret" };
+          return "AKIAEXAMPLE";
         },
+        bedrockSecretAccessKey: "example-secret",
       }),
       { code: "INVALID_CLOUD_REGION" },
       JSON.stringify(region)
@@ -872,23 +488,11 @@ test("explicit Bedrock credentials ignore AWS_BEARER_TOKEN_BEDROCK in the enviro
   const requests = stubBedrockTransport(t);
   process.env.AWS_BEARER_TOKEN_BEDROCK = "leaked-env-bearer-token";
 
-  for (const enterprise of [
-    staticBedrock,
-    {
-      bedrockRegion: "us-west-2",
-      managedCredentialProvider: async () => ({
-        accessKeyId: "AKIAEXAMPLE",
-        secretAccessKey: "example-secret",
-        sessionToken: "example-session-token",
-      }),
-    },
-  ]) {
-    const model = await getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", enterprise);
-    await model.doGenerate({ prompt: bedrockPrompt });
-    const authHeader = requests.at(-1).headers.authorization;
-    assert.match(authHeader, /^AWS4-HMAC-SHA256 /);
-    assert.ok(!authHeader.includes("leaked-env-bearer-token"));
-  }
+  const model = await getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", staticBedrock);
+  await model.doGenerate({ prompt: bedrockPrompt });
+  const authHeader = requests.at(-1).headers.authorization;
+  assert.match(authHeader, /^AWS4-HMAC-SHA256 /);
+  assert.ok(!authHeader.includes("leaked-env-bearer-token"));
 });
 
 test("Bedrock OpenAI GPT-5.x replies with encrypted reasoning parse in cleanup", async (t) => {

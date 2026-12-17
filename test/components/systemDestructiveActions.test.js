@@ -102,10 +102,7 @@ test("SettingsPage System protects recording models, reconciles partial wipes, a
 });
 
 test("named Settings requests dismiss the previous confirmation and preserve the open Settings window", async (t) => {
-  const { dom, render, vite, observed } = await mountSettingsPageOwner(t, {
-    extraMocks: { "/WorkspaceSwitcher": "export default () => null;" },
-  });
-  observed.authGeneration = 1;
+  const { dom, render, vite } = await mountSettingsPageOwner(t);
   let hostId;
   let showSettings;
   dom.electronAPI.getSettingsDocumentId = async () => 1;
@@ -161,17 +158,6 @@ test("named Settings requests dismiss the previous confirmation and preserve the
     assert.ok(settings.contains(dom.document.activeElement), "focus remains in Settings");
     if (section === "system") await confirmRemoval();
   }
-  await request("account");
-  const deleteAccount = buttonIn(settings, "settingsPage.account.deleteAccount.button");
-  await React.act(async () => {
-    deleteAccount.focus();
-    deleteAccount.click();
-  });
-  const deleteConfirmation = dialogs().at(-1);
-  assert.equal(
-    buttonIn(deleteConfirmation, "settingsPage.account.deleteAccount.confirmText").disabled,
-    false
-  );
   await request("system");
   assert.equal(dialogs().length, 1);
   assert.equal(settings.querySelector('[aria-current="page"]').dataset.sectionId, "system");

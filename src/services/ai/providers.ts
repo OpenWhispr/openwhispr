@@ -3,18 +3,9 @@ import { createGroq } from "@ai-sdk/groq";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import type { LanguageModel } from "ai";
-import type { LanguageModelV3 } from "@ai-sdk/provider";
-import type { InferenceMode } from "../../types/electron";
 import { getTinfoilLanguageModel } from "./tinfoilClient";
 import { API_ENDPOINTS } from "../../config/constants";
 import { openCodeSessionHeaders } from "./openCodeSession";
-import {
-  assertAgentAllowedByPolicy,
-  assertReasoningAllowedByPolicy,
-  onPolicyRestriction,
-  runningPolicyCheck,
-} from "../reasoningPolicy";
-import { guardLanguageModel } from "./policyModel";
 
 // Renderer-side AI SDK factory. Cloud + local only — enterprise providers
 // (bedrock/azure/vertex) run in the main process via the
@@ -37,7 +28,7 @@ const withReasoning =
     return fetch(input, init);
   };
 
-async function createAIModel(
+export async function getAIModel(
   provider: string,
   model: string,
   apiKey: string,
@@ -46,9 +37,6 @@ async function createAIModel(
     disableThinking?: boolean;
     reasoningEffort?: string;
     fetch?: typeof fetch;
-    mode?: InferenceMode;
-    requiresAgent?: boolean;
-    signal?: AbortSignal;
   }
 ): Promise<LanguageModel> {
   switch (provider) {
@@ -100,31 +88,5 @@ async function createAIModel(
       }).chat(model);
     default:
       throw new Error(`Unsupported AI SDK provider for renderer: ${provider}`);
-  }
-}
-
-export async function getAIModel(
-  ...args: Parameters<typeof createAIModel>
-): Promise<LanguageModel> {
-  const [provider, model, apiKey, baseURL, opts] = args;
-  const mode = opts?.mode ?? (provider === "local" ? "local" : "providers");
-  const assertAllowed = () => {
-    assertReasoningAllowedByPolicy(provider, mode, model);
-    if (opts?.requiresAgent) assertAgentAllowedByPolicy();
-  };
-  assertAllowed();
-  const assertStillAllowed = runningPolicyCheck(assertAllowed);
-  const controller = new AbortController();
-  const unsubscribe = onPolicyRestriction(assertStillAllowed, (error) => controller.abort(error));
-  const signal = opts?.signal
-    ? AbortSignal.any([opts.signal, controller.signal])
-    : controller.signal;
-  try {
-    const resolved = await createAIModel(provider, model, apiKey, baseURL, { ...opts, signal });
-    signal.throwIfAborted();
-    assertStillAllowed();
-    return guardLanguageModel(resolved as LanguageModelV3, assertStillAllowed);
-  } finally {
-    unsubscribe();
   }
 }

@@ -9,7 +9,7 @@ const debugLogger = require("./debugLogger");
 const execFileAsync = promisify(execFile);
 
 const SKILL_FILENAME = "SKILL.md";
-const SKILL_IDS = ["openwhispr-cli", "openwhispr-api"];
+const SKILL_IDS = ["openwhispr-cli"];
 const SKILL_ID_SET = new Set(SKILL_IDS);
 const AGENT_IDS = ["claude-code", "codex", "opencode", "pi"];
 const AGENT_ID_SET = new Set(AGENT_IDS);

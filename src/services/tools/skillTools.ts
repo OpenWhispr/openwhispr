@@ -1,6 +1,5 @@
 import { estimateNoteTokens, planNoteChunks } from "../../helpers/noteChunking";
 import i18n from "../../i18n";
-import { syncAfterLocalWrite } from "../syncAfterLocalWrite";
 import { buildSkillBlock, buildSkillFileBlock } from "../../utils/skillContext";
 import { dictionaryWordKey } from "../../utils/snippets";
 import { requestSkillApproval, type SkillApprovalOutcome } from "../../stores/skillApprovalStore";
@@ -465,7 +464,6 @@ export function createInspectSkillTool(deps: SkillToolDeps): ToolDefinition {
             valid: skill.valid,
             loadedInChat: active.has(skill.name),
             ...(skill.problem ? { problem: skill.problem } : {}),
-            ...(skill.tooLargeToSync ? { tooLargeToSync: true } : {}),
             lastUsedAt: skill.lastUsedAt,
             updatedAt: skill.updatedAt,
           })),
@@ -603,7 +601,6 @@ export function createDeleteSkillTool(deps: SkillToolDeps): ToolDefinition {
     (async (name: string) => {
       const result = await window.electronAPI?.skillsUninstall?.(name).catch(() => null);
       if (!result?.ok) return false;
-      syncAfterLocalWrite("syncSkillsNow");
       await refreshSkills();
       return true;
     });

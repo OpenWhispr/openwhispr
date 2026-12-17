@@ -19,41 +19,16 @@ const mac = (o) => ({
   systemLanguages: ["en"],
   ...o,
 });
-const policy = (status) => ({ status, policy: null, appVersion: null });
 const input = (o) => ({
   profile: mac(),
-  policy: policy("unmanaged"),
-  guest: false,
   spokenLanguages: ["de"],
-  requiredModelIds: [],
   ...o,
 });
 
-test("the plan waits for the computer read and a resolved policy", async () => {
+test("the plan waits for the computer read", async () => {
   const { planLocalSetup } = await load();
   assert.equal(planLocalSetup(input({ profile: null })), null);
-  // Loading or errored fails closed and would offer no rows at all.
-  assert.equal(planLocalSetup(input({ policy: policy("loading") })), null);
-  assert.equal(planLocalSetup(input({ policy: policy("error") })), null);
-  for (const status of ["idle", "unmanaged"]) {
-    assert.deepEqual(planLocalSetup(input({ policy: policy(status) })).languages, ["de"], status);
-  }
-});
-
-test("a guest's plan follows the system language, not stored languages", async () => {
-  const { planLocalSetup } = await load();
-  const plan = planLocalSetup(input({ guest: true, profile: mac({ systemLanguages: ["fr"] }) }));
-  assert.deepEqual(plan.languages, ["fr"]);
-});
-
-test("the first required speech model replaces the pick", async () => {
-  const { planLocalSetup } = await load();
-  const plan = planLocalSetup(
-    input({ requiredModelIds: ["qwen3.5-2b-q4_k_m", "parakeet-tdt-0.6b-v3", "base"] })
-  );
-  const dictation = plan.rows.find((row) => row.id === "dictation");
-  assert.equal(dictation.modelId, "parakeet-tdt-0.6b-v3", "the text model is skipped");
-  assert.equal(dictation.line.key, "requiredByOrganization");
+  assert.deepEqual(planLocalSetup(input()).languages, ["de"]);
 });
 
 test("Proceed writes the settings only once the finish can't fail, then hands off", async () => {

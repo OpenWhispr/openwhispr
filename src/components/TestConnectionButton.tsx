@@ -1,14 +1,9 @@
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 import { CheckCircle, XCircle, Loader2, Copy } from "./icons";
 import { TechnicalErrorDetails } from "./ui/TechnicalErrorDetails";
 import type { TechnicalErrorDetailsData } from "./ui/useToast";
-import {
-  getAuthRequestContextSnapshot,
-  getAuthRequestContextServerSnapshot,
-  subscribeAuthRequestContext,
-} from "../lib/authRequestContext";
 
 interface TestConnectionButtonProps {
   provider: string;
@@ -39,18 +34,7 @@ export default function TestConnectionButton({
   configurationKey,
 }: TestConnectionButtonProps) {
   const { t } = useTranslation();
-  const auth = useSyncExternalStore(
-    subscribeAuthRequestContext,
-    getAuthRequestContextSnapshot,
-    getAuthRequestContextServerSnapshot
-  );
-  const owner = JSON.stringify([
-    provider,
-    configurationKey,
-    auth.sessionUserId,
-    auth.observedGeneration,
-    auth.validatedGeneration,
-  ]);
+  const owner = JSON.stringify([provider, configurationKey]);
   const [feedback, setFeedback] = useState<FeedbackState>({
     owner,
     status: "idle",

@@ -3,30 +3,17 @@ import {
   sarvamKeyterms,
   sarvamTranscriptLanguage,
 } from "../utils/sarvam.js";
-import {
-  captureInferenceOwner,
-  DICTATION_INFERENCE_SCOPES,
-  getManagedScopeResolution,
-  refreshEnterpriseIdentityForUse,
-} from "../stores/enterpriseIdentityStore.ts";
 import { selfHostedSttRequest } from "./selfHostedSttHeaders.js";
-import i18n from "../i18n";
 import ReasoningService from "../services/ReasoningService";
 import {
   EMPTY_OUTPUT_MESSAGE_KEY,
   TRUNCATED_OUTPUT_MESSAGE_KEY,
 } from "../services/ai/chatRequestBody";
 import logger from "../utils/logger";
-import {
-  assertValidCleanupOutput,
-  isFillerOnly,
-  isPlausibleCombinedCleanup,
-} from "../utils/cleanupOutput";
+import { assertValidCleanupOutput, isFillerOnly } from "../utils/cleanupOutput";
 import { isAzureOpenAIEndpoint } from "../utils/urlUtils";
-import { withSessionRefresh } from "../lib/auth";
 import {
   getBaseLanguageCode,
-  getCloudTranscriptionLanguageHint,
   getLanguageLabel,
   getProviderLanguageHint,
   getWhisperLanguageHint,
@@ -76,37 +63,15 @@ import {
 import { isStaleDeviceError } from "./staleMicDevice";
 import { describeMicStartError } from "./micStartError";
 import { shouldSaveDiscardedRecording } from "./discardedRecording";
-import {
-  ANALYTICS_COUNTER_VERSION,
-  countSpokenWords,
-  localDateKey,
-  resolveAnalyticsMode,
-} from "./analytics";
+import { countSpokenWords, localDateKey, resolveAnalyticsMode } from "./analytics";
 import * as settingsStoreModule from "../stores/settingsStore";
 import {
   getSettings,
   useSettingsStore,
   getEffectiveCleanupModel,
-  isCloudCleanupMode,
-  isCloudDictationAgentMode,
-  isCloudTranslationMode,
   selectResolvedLLMConfig,
 } from "../stores/settingsStore";
 
-import {
-  effectiveAudioRetentionDays,
-  effectiveLocalHistoryEnabled,
-  isAgentAllowed,
-  isCloudBackupAllowed,
-  isLlmSelectionAllowed,
-  isLocalChoiceRefusal,
-  isLocalModelAllowedByPolicy,
-  isTranscriptionContextAllowed,
-  isTranscriptionSelectionAllowed,
-  localModelRefusal,
-} from "../stores/policyRules";
-import { usePolicyStore } from "../stores/policyStore";
-import { runningPolicyCheck } from "../services/reasoningPolicy";
 import {
   getBatchTranscriptionModel,
   getCloudModel,
@@ -124,13 +89,6 @@ import {
   resolveByokModel,
   resolveTranscriptionRoute,
 } from "./transcriptionRoute.ts";
-import {
-  allowsPersonalDictationCleanup,
-  canUseAssemblyAiRewrite,
-  canUseGeminiSmartCleanup,
-  getManagedTranscriptionResolution,
-  isManagedTranscriptionActive,
-} from "../services/managedTranscription.ts";
 import { resolveEffectiveGeminiMode } from "../utils/gemini.js";
 import { getTranscriptionApiKey } from "../services/fileTranscription";
 import { shouldSkipTranscriptionApiKey } from "./transcriptionAuth";
@@ -148,7 +106,6 @@ import {
   isByokAssemblyAiStream,
   isByokLiveCaptureStream,
   isTranscriptionPolicyRefusal,
-  resolveStreamingFallbackTarget,
   resolveStreamingStartFallback,
 } from "./transcriptionFallback";
 import { transcriptionFailureOutcome } from "./transcriptionFailureOutcome";
@@ -187,11 +144,7 @@ import {
   resolveDictationToneStyle,
   toMainProcessRuleMatchers,
 } from "../config/toneStyle";
-import {
-  resolveCloudCleanupTonePayload,
-  selectionEditToneSentence,
-} from "../config/prompts/toneStyle";
-import { syncService } from "../services/SyncService.js";
+import { selectionEditToneSentence } from "../config/prompts/toneStyle";
 import { evaluateFinishedRecording, withSalvageWarning } from "./recordingValidation";
 import { isEmptyRecording } from "./recordingGuard";
 import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
@@ -229,7 +182,6 @@ import {
   getPersonalDictionaryWords,
   getKeytermDictionaryWords,
   limitBatchKeyterms,
-  getCloudLlmDictionaryFields,
   getDictionaryHintWords,
   getKeywordDictionaryWords,
   getLlmDictionaryWords,
@@ -259,20 +211,10 @@ import {
   defaultStreamingProviderName,
   HOSTED_STT_MODEL,
   HOSTED_STT_PROVIDER,
-  isHostedSttProviderValue,
   hostedSttDetectedLanguageFields,
-  resolveHostedSttLanguageRoutingMode,
-  resolveHostedSttPipelineVariant,
-  resolveManagedHostedSttRoute,
-  resolveManagedGeminiRoute,
   resolveStreamingProviderName,
   buildStreamingSessionOptions,
-  isCloudMeteredStream,
-  evaluateHostedSttLanguageRouting,
-  hasHostedSttExperiment,
-  STT_EXPERIMENT_CONFIG_TTL_MS,
 } from "./dictationStreamingRouting";
-import { selectedFourierBatch } from "./fourierPilotSelection";
 
 const REASONING_CACHE_TTL = 30000; // 30 seconds
 
@@ -280,9 +222,6 @@ const REASONING_CACHE_TTL = 30000; // 30 seconds
 // how much of that its transcription may wait for a rule's language.
 const TARGET_WAIT_BUDGET_MS = 1500;
 const STT_LANGUAGE_WAIT_MS = 300;
-// A server-side rollout change (a provider switched on or rolled back) must
-// reach a long-running app without a restart.
-const STT_CONFIG_TTL_MS = 15 * 60 * 1000;
 const RECORDING_TIMESLICE_MS = 250; // flush chunks periodically so short recordings still carry audio frames. See #871.
 // Failure detector only: fires when the worklet or audio graph is dead and never flushes.
 const PREVIEW_FLUSH_WATCHDOG_MS = 1000;
@@ -387,24 +326,14 @@ const cleanupFailureFromError = (error) => ({
   ...(error?.technicalDetails ? { technicalDetails: error.technicalDetails } : {}),
 });
 
-const cloudSignInRequiredError = () => {
-  const err = new Error(
-    "OpenWhispr Cloud requires sign-in. Please sign in again or switch to BYOK mode."
-  );
-  err.code = "AUTH_REQUIRED";
-  err.messageKey = "hooks.audioRecording.errorDescriptions.sessionExpired";
-  return err;
-};
-
 const micDeviceKey = (settings) =>
   `${settings.microphoneSelectionMode}|${settings.selectedMicDeviceId}`;
 
 function getEffectiveRetentionPreferences() {
   const settings = getSettings();
-  const policyState = usePolicyStore.getState();
   return {
-    dataRetentionEnabled: effectiveLocalHistoryEnabled(policyState, settings.dataRetentionEnabled),
-    audioRetentionDays: effectiveAudioRetentionDays(policyState, settings.audioRetentionDays),
+    dataRetentionEnabled: settings.dataRetentionEnabled,
+    audioRetentionDays: settings.audioRetentionDays,
   };
 }
 
@@ -419,20 +348,6 @@ function limitRefusalReport(report, keepsRecording) {
   };
 }
 
-// Insights sync is opt-in, so nothing analytics-only may ride along on a cloud
-// request until the user has enabled it. History retention gates it too: the
-// local write below the same gate is skipped, and the cloud must not keep rows
-// the device never recorded. Managed workspaces that forbid cloud backup forbid
-// these counters with it — they are user data leaving the device like any other.
-function analyticsSyncEnabled(settings = getSettings()) {
-  return (
-    settings.isSignedIn &&
-    settings.insightsSyncEnabled &&
-    isCloudBackupAllowed(usePolicyStore.getState()) &&
-    getEffectiveRetentionPreferences().dataRetentionEnabled
-  );
-}
-
 // Shared by the agent route and its text-only retry, which needs the prompt
 // without the screen-context suffix.
 function dictationAgentPrompt(settings, agentName) {
@@ -445,14 +360,11 @@ function dictationAgentPrompt(settings, agentName) {
 }
 
 function dictationAgentReachable(settings) {
-  return resolveDictationAgentInference(settings, { isCloudAgent: isCloudDictationAgentMode() })
-    .reachable;
+  return resolveDictationAgentInference(settings).reachable;
 }
 
 function translationChainReachable(settings) {
-  return resolveDictationTranslationInference(settings, {
-    isCloudTranslation: isCloudTranslationMode(),
-  }).reachable;
+  return resolveDictationTranslationInference(settings).reachable;
 }
 
 function resolveReasoningRoute(
@@ -471,15 +383,9 @@ function resolveReasoningRoute(
   // Direct Gemini owns its defaults (3: 1.0, older: 0); check mode to ignore stale providers.
   const cleanupTemperature =
     cleanup.mode === "providers" && cleanup.provider === "gemini" ? undefined : 0;
-  const cleanupReachable =
-    !!settings.useCleanupModel && (!!cleanup.model?.trim() || isCloudCleanupMode());
-  const agent = resolveDictationAgentInference(settings, {
-    isCloudAgent: isCloudDictationAgentMode(),
-  });
-
-  const translation = resolveDictationTranslationInference(settings, {
-    isCloudTranslation: isCloudTranslationMode(),
-  });
+  const cleanupReachable = !!settings.useCleanupModel && !!cleanup.model?.trim();
+  const agent = resolveDictationAgentInference(settings);
+  const translation = resolveDictationTranslationInference(settings);
 
   const kind = resolveDictationRouteKind({
     cleanupReachable,
@@ -542,15 +448,12 @@ function resolveReasoningRoute(
     };
   }
   if (kind === "agent") {
-    const vision = resolveDictationAgentVisionInference(settings, {
-      isSignedIn: settings.isSignedIn,
-    });
+    const vision = resolveDictationAgentVisionInference(settings);
     const { attach, useVisionOverride } = resolveAgentImageTarget({
       hasScreenContext: !!screenContext,
       visionOverrideActive: vision.active,
       visionProviderImageWired: providerSupportsImages(vision.config.provider),
       baseProviderImageWired: providerSupportsImages(agent.config.provider),
-      isCloudAgent: isCloudDictationAgentMode(),
       baseModelSupportsVision: !!getCloudModel(agent.model, agent.config.provider)?.supportsVision,
     });
     const target = useVisionOverride ? vision : agent;
@@ -712,21 +615,6 @@ function audioExtensionForMime(mimeType) {
   if (mimeType.includes("wav")) return "wav";
   return "webm";
 }
-
-// Workspace-managed Azure STT: the Entra token lives in the main process, so
-// dictation dispatches over IPC exactly like the proxied providers below.
-const MANAGED_TRANSCRIPTION_SPEC = {
-  displayName: "Managed Azure",
-  ipc: () => window.electronAPI?.managedTranscribe,
-  buildPayload: ({ audioBuffer, language, dictionaryPrompt, managedResolution, mimeType }) => ({
-    audioBuffer,
-    fileName: `audio.${audioExtensionForMime(mimeType)}`,
-    mimeType,
-    language,
-    prompt: dictionaryPrompt || undefined,
-    managed: { provider: managedResolution.provider, context: managedResolution.context },
-  }),
-};
 
 // One spoken keyterm is valid dictation. Check a personal-only recital when the
 // request also included shared hints, using only terms the provider received.
@@ -903,12 +791,6 @@ const SELECTION_EDIT_FAILURE_COPY = {
 const isUnknownLocalModelError = (error) =>
   /Invalid (model name|Parakeet model):/.test(error?.message ?? "");
 
-function notifyUsageChanged() {
-  window.electronAPI?.emitSyncEvent?.("usage-changed")?.catch((error) => {
-    logger.error("Failed to notify usage changed", { error: error.message });
-  });
-}
-
 class AudioManager {
   constructor() {
     this.mediaRecorder = null;
@@ -1010,7 +892,6 @@ class AudioManager {
     this.streamingFinalText = "";
     this.streamingPartialText = "";
     this.streamingSupportsLivePartials = true;
-    this._geminiLivePartialsByLanguage = new Map();
     this.streamingTextBump = null;
     this.streamingTextDebounce = null;
     this.cachedMicDeviceId = null;
@@ -1029,10 +910,8 @@ class AudioManager {
     this._streamingCancellationGeneration = 0;
     this._activeTranscriptionAbortController = null;
     this._activeStreamingSessionId = null;
-    this._streamingMeteredByCloud = false;
     this._activeStreamingProviderName = null;
     this._activeStreamingConfig = null;
-    this._activePipelineOptions = undefined;
     this.streamingFallbackRecorder = null;
     this.streamingFallbackChunks = [];
     this._recordingSpool = null;
@@ -1050,11 +929,6 @@ class AudioManager {
     this.lastToneAppCategory = null;
     this.toneStyleStartDeadline = 0;
     this.selectionCapturePromise = null;
-    this.sttConfig = null;
-    this.sttConfigFetchedAt = null;
-    // Bumped by invalidateSttConfig, so a fetch issued before it (for the
-    // previous account, say) can't install its answer afterwards.
-    this.sttConfigGeneration = 0;
     this.streamingFallbackReason = null;
     this._streamingFailoverReason = null;
     this._streamingSpeechGateState = null;
@@ -1123,12 +997,10 @@ class AudioManager {
   // The dictionary words a prompt keeps, highest priority first: personal words
   // and snippet triggers, then space and workspace words. A caller with a
   // provider request limit passes it and its shared limits. Without one
-  // (OpenWhispr Cloud, local engines, the proxied providers) the personal list
+  // (local engines, the proxied providers) the personal list
   // is sent whole, as it always was, and shared words only fill the Whisper
   // decoder's window beside the script bias, at most PROMPT_HEAD_TERMS terms in
-  // all: past the window a decoder never reads them, and the Cloud API's Groq
-  // and Gemini routes keep the HEAD of an over-long prompt, which opens with
-  // shared words.
+  // all: past the window a decoder never reads them.
   getCustomDictionaryPromptTiers(maxChars, sharedLimits) {
     const settings = getSettings();
     const tiers = getDictionaryHintTiers(settings);
@@ -1513,26 +1385,21 @@ class AudioManager {
     return appRuleSttLanguages(appDictationRules, this.translationRequested, preferredLanguage);
   }
 
-  // A rule's language can move a Cloud dictation between streaming and batch
-  // (Hosted STT covers 25 languages), and a Cohere server runs one language, so a
-  // live preview in another would reload the model for the final transcript. Only
-  // then does the start have to know the app before the microphone opens; every
-  // other route settles the language with the audio already running.
+  // A Cohere server runs one language, so a live preview in another would reload
+  // the model for the final transcript. Only then does the start have to know the
+  // app before the microphone opens; every other route settles the language with
+  // the audio already running.
   appRuleMayChangeStart() {
     if (!this.toneStylePromise) return false;
-    const languages = this._ruleSttLanguages();
     const { showTranscriptionPreview, localTranscriptionProvider } = getSettings();
     if (
-      showTranscriptionPreview &&
-      localTranscriptionProvider === "cohere" &&
-      this._runsLocalPreview()
+      !showTranscriptionPreview ||
+      localTranscriptionProvider !== "cohere" ||
+      !this._runsLocalPreview()
     ) {
-      return languages.length > 0;
+      return false;
     }
-    const usesStreaming = this.shouldUseStreaming();
-    return languages.some(
-      (language) => this.shouldUseStreaming(undefined, language) !== usesStreaming
-    );
+    return this._ruleSttLanguages().length > 0;
   }
 
   // Runs right before a recording is transcribed, the last moment a rule's
@@ -1545,7 +1412,7 @@ class AudioManager {
 
   // Consumed by the cleanup route, and by an agent command's rewrite of the
   // selection. An app that can't be told in time reads as other. Filler alone
-  // has nothing to restyle, and Cloud fails a custom prompt that leaves nothing.
+  // has nothing to restyle.
   async consumeToneStyle(text) {
     if (!this.toneStylePromise && !this.resolvedDictationTarget) return null;
     const target = await this.resolveActiveDictationTarget();
@@ -1588,74 +1455,12 @@ class AudioManager {
     });
   }
 
-  isRecordingAllowedByPolicy() {
-    const policyState = usePolicyStore.getState();
-    return (
-      (isManagedTranscriptionActive() ||
-        isTranscriptionContextAllowed(
-          policyState,
-          getSettings(),
-          "dictation",
-          allowsPersonalDictationCleanup
-        )) &&
-      (!this.voiceAgentRequested || isAgentAllowed(policyState))
-    );
-  }
-
-  assertAgentAllowedByPolicy() {
-    if (isAgentAllowed(usePolicyStore.getState())) return;
-    const error = new Error("AI agent use is restricted by your organization.");
-    error.code = "POLICY_RESTRICTED";
-    error.messageKey = "common.policyAgentRestricted";
-    throw error;
-  }
-
-  setSttConfig(config) {
-    this.sttConfig = config;
-    this.sttConfigFetchedAt = Date.now();
-  }
-
-  isSttConfigStale(now = Date.now()) {
-    // Re-check opt-in language experiments frequently so a server rollback
-    // takes effect on the next recording after at most 30 s of cached config.
-    const ttl =
-      hasHostedSttExperiment(this.sttConfig) || this.sttConfig?.optionalBatchModels?.length
-        ? STT_EXPERIMENT_CONFIG_TTL_MS
-        : STT_CONFIG_TTL_MS;
-    return !this.sttConfig || !this.sttConfigFetchedAt || now - this.sttConfigFetchedAt > ttl;
-  }
-
-  invalidateSttConfig() {
-    this.sttConfig = null;
-    this.sttConfigFetchedAt = null;
-    this.sttConfigGeneration += 1;
-    this._geminiLivePartialsByLanguage?.clear();
-  }
-
-  _geminiLivePartialsLanguageKey(settings = getSettings()) {
-    const normalized = buildStreamingSessionOptions({
-      providerName: "gemini",
-      settings,
-      language: this.getEffectiveSttLanguage(settings),
-    }).language;
-    return normalized || "auto";
-  }
-
   _resolveInitialStreamingPreviewSupport(providerName, settings) {
     if (!shouldDisplayDictationPreview(settings.showTranscriptionPreview, this.voiceAgentRequested))
       return "disabled";
     if (providerName === "tinfoil-realtime") return "disabled";
     if (providerName === HOSTED_STT_PROVIDER) return "unsupported";
     if (settings.cloudTranscriptionMode === "byok") return "supported";
-    if (settings.cloudTranscriptionMode === "openwhispr") {
-      if (providerName !== "gemini") return "supported";
-      const cached = this._geminiLivePartialsByLanguage?.get(
-        this._geminiLivePartialsLanguageKey(settings)
-      );
-      if (cached === true) return "supported";
-      if (cached === false) return "unsupported";
-      return "pending";
-    }
     return "disabled";
   }
 
@@ -1682,9 +1487,9 @@ class AudioManager {
     return provider;
   }
 
-  // The provider the active streaming session started on. The sttConfig can be
-  // refreshed mid-recording and resolve a different provider, but the open
-  // socket, its final and its disconnect belong to the one that started.
+  // The provider the active streaming session started on. Settings can change
+  // mid-recording and resolve a different provider, but the open socket, its
+  // final and its disconnect belong to the one that started.
   getActiveStreamingProviderName() {
     return this._activeStreamingProviderName ?? this.getStreamingProviderName();
   }
@@ -1701,7 +1506,6 @@ class AudioManager {
     this._activeStreamingConfig = null;
     this._cancelPendingStreamingFinal = null;
     this._connectingCaptureStop = null;
-    this._activePipelineOptions = undefined;
     this._assemblyAiAudioQueue?.cancel();
     this._assemblyAiAudioQueue = null;
     this._earlyStreamingCaptureStop = null;
@@ -1710,17 +1514,13 @@ class AudioManager {
   getStreamingProviderName() {
     // Every AudioManager instance records dictation; notes and meetings have
     // their own routing, so the context is a literal here.
-    const settings = getSettings();
     const name = resolveStreamingProviderName({
-      settings,
+      settings: getSettings(),
       context: "dictation",
-      sttConfig: this.sttConfig,
-      language: this.getEffectiveSttLanguage(settings),
     });
-    // A server-driven sttConfig.streamingProvider we don't recognize must fall
-    // back to a provider we can run — and the reported name must match the
-    // channel bindings actually used, so the main process is never handed a
-    // provider id it would fail closed on.
+    // A provider we don't recognize must fall back to one we can run — and the
+    // reported name must match the channel bindings actually used, so the main
+    // process is never handed a provider id it would fail closed on.
     return STREAMING_PROVIDERS[name] ? name : defaultStreamingProviderName("dictation");
   }
 
@@ -1808,10 +1608,6 @@ class AudioManager {
   // warmupMicDriver (#845): a raced warm-up never resolved before the
   // recording's own open, so it only ever added a concurrent double open.
   async prepareMicCapture() {
-    // Preparing opens the device, so it answers to the same policy as the
-    // recording it anticipates — otherwise a blocked user's key-down would
-    // still light the mic and buffer pre-roll.
-    if (!this.isRecordingAllowedByPolicy()) return null;
     // A start already awaiting the mic open leaves isRecording false for as long
     // as that open takes, so without this guard a second prepare would open the
     // device again and buffer a pre-roll no recording ever answers.
@@ -1898,10 +1694,8 @@ class AudioManager {
     }
   }
 
-  // Managed enterprise STT outranks the local lane, so the local engine never
-  // sees this recording, and its refusal must not stop the enterprise route.
   _runsLocalPreview() {
-    return Boolean(getSettings().useLocalWhisper) && !getManagedTranscriptionResolution();
+    return Boolean(getSettings().useLocalWhisper);
   }
 
   // Offline local engines decode a renderer-captured 16 kHz WAV as-is, so the
@@ -1911,7 +1705,6 @@ class AudioManager {
     const { useLocalWhisper, localTranscriptionProvider, parakeetModel } = getSettings();
     const offlineLocal =
       useLocalWhisper &&
-      !getManagedTranscriptionResolution() &&
       !(localTranscriptionProvider === "nvidia" && isOnlineParakeetModel(parakeetModel));
     if (!offlineLocal) return null;
     try {
@@ -2037,19 +1830,12 @@ class AudioManager {
     return stream;
   }
 
-  async startRecording(
-    forceDefaultMic = false,
-    sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES)
-  ) {
+  async startRecording(forceDefaultMic = false, sameOwner = () => true) {
     let prepared = null;
     let preparedAdopted = false;
     let freshTap = null;
     this._startInProgress = true;
     try {
-      if (!this.isRecordingAllowedByPolicy()) {
-        logger.warn("Recording blocked by workspace policy", {}, "audio");
-        return false;
-      }
       if (
         this.isRecording ||
         this.isProcessing ||
@@ -2061,13 +1847,9 @@ class AudioManager {
       }
 
       this._recordingOwner = sameOwner;
-      const activationGeneration = this._activationCaptureGeneration ?? 0;
-      if (
-        !sameOwner() ||
-        !(await this._beginActivationCapture()) ||
-        activationGeneration !== (this._activationCaptureGeneration ?? 0)
-      )
-        return false;
+      // A cancel or stop while the microphone opens bumps this, so the start gives up.
+      const startGeneration = this._startGeneration ?? 0;
+      if (!sameOwner()) return false;
       const startRequestedAt = performance.now();
       prepared = forceDefaultMic ? null : await this.preparedMicCapture.take();
       const constraints =
@@ -2075,14 +1857,14 @@ class AudioManager {
       // Without a prepared capture the tap starts here, before the mic opens.
       freshTap = prepared ? null : this._startPcmTap();
       const micStream = prepared?.stream ?? (await this._acquireCaptureStream(constraints));
-      if (!sameOwner()) {
+      if (!sameOwner() || startGeneration !== (this._startGeneration ?? 0)) {
         if (prepared) this._disposePrepared(prepared);
         else {
           freshTap?.close();
           micStream.getTracks().forEach((track) => track.stop());
           this._markCaptureStreamReleased();
         }
-        this._cancelActivationCapture(this._takeActivationCapture());
+        this._invalidatePendingStart();
         return false;
       }
       const micReadyAt = performance.now();
@@ -2241,7 +2023,7 @@ class AudioManager {
 
       return true;
     } catch (error) {
-      this._cancelActivationCapture(this._takeActivationCapture());
+      this._invalidatePendingStart();
       // A prepared value the recording never adopted still owns a live stream
       // (and possibly a pre-roll recorder); release it before any retry.
       freshTap?.close();
@@ -2329,20 +2111,16 @@ class AudioManager {
     // Taken now, so a cancelled pipeline that settles late can't end the next
     // recording's spool.
     const spool = this._takeRecordingSpool();
-    const activationCapture = this._takeActivationCapture();
+    this._invalidatePendingStart();
     try {
-      if (activationCapture)
-        void window.electronAPI?.stopActivationCapture?.(activationCapture).catch(() => {});
-      await this._finalizeBatchRecording(finalSegment, activationCapture);
+      await this._finalizeBatchRecording(finalSegment);
     } finally {
-      this._cancelActivationCapture(activationCapture);
       spool?.finish();
     }
   }
 
-  async _finalizeBatchRecording(finalSegment, activationCapture = null) {
+  async _finalizeBatchRecording(finalSegment) {
     const processingPipeline = this._startProcessingPipeline();
-    processingPipeline.activationCapture = activationCapture;
     const wasCancelled = () => this._shouldAbandonProcessingPipeline(processingPipeline);
     this.micRecovery.stop();
     this.teardownSpeechGate();
@@ -2554,7 +2332,7 @@ class AudioManager {
   }
 
   cancelRecording() {
-    this._cancelActivationCapture(this._takeActivationCapture());
+    this._invalidatePendingStart();
     this.micRecovery.stop();
     if (this._rotatingBatchRecorder) {
       this._cancelRequestedDuringMicRecovery = true;
@@ -2649,7 +2427,7 @@ class AudioManager {
     // whether to retain the discarded audio from the snapshot rather than live
     // manager state (which may already belong to a new recording).
     const shouldSave =
-      shouldSaveDiscardedRecording(getSettings(), durationSeconds, usePolicyStore.getState()) &&
+      shouldSaveDiscardedRecording(getSettings(), durationSeconds) &&
       (chunks.length > 0 || segments.length > 0);
     if (shouldSave) {
       // Assemble and save in the background — the merge crosses IPC into FFmpeg
@@ -2695,7 +2473,7 @@ class AudioManager {
 
   _startProcessingPipeline() {
     const pipeline = {
-      sameOwner: this._recordingOwner ?? captureInferenceOwner(DICTATION_INFERENCE_SCOPES),
+      sameOwner: this._recordingOwner ?? (() => true),
       cancellationGeneration: this._processingCancellationGeneration ?? 0,
     };
     this._activeProcessingPipeline = pipeline;
@@ -2748,7 +2526,6 @@ class AudioManager {
   }
 
   cancelProcessing() {
-    this._cancelActivationCapture(this._activeProcessingPipeline?.activationCapture);
     if (this.isProcessing) {
       if (this._connectingCaptureStop && this.streamingStartInProgress) {
         void this.cancelStreamingRecording();
@@ -2798,7 +2575,7 @@ class AudioManager {
       return;
     }
     const pipelineStart = performance.now();
-    let settings = getSettings();
+    const settings = getSettings();
     let noAudioDetected = false;
     const speechGateDecision = getLocalSpeechGateDecision(this._localSpeechGateState);
     this._localSpeechGateState = null;
@@ -2828,76 +2605,24 @@ class AudioManager {
     }
 
     try {
-      const refresh = refreshEnterpriseIdentityForUse();
-      if (refresh) {
-        await refresh;
-        if (wasCancelled()) {
-          pipeline.resultHandled = this._keepRouteFencedDictation(
-            pipeline.sameOwner,
-            metadata,
-            "",
-            audioBlob
-          );
-          return;
-        }
-        settings = getSettings();
-      }
       await this._settleSttLanguage();
       const useLocalWhisper = settings.useLocalWhisper;
       const localProvider = settings.localTranscriptionProvider;
       const whisperModel = settings.whisperModel;
       const parakeetModel = settings.parakeetModel || "parakeet-tdt-0.6b-v3";
-
       const cloudTranscriptionMode = settings.cloudTranscriptionMode;
-      const isSignedIn = settings.isSignedIn;
 
-      const isOpenWhisprCloudMode = !useLocalWhisper && cloudTranscriptionMode === "openwhispr";
-      const useCloud = isOpenWhisprCloudMode && isSignedIn;
       logger.debug(
         "Transcription routing",
-        { useLocalWhisper, useCloud, isSignedIn, cloudTranscriptionMode },
+        { useLocalWhisper, cloudTranscriptionMode },
         "transcription"
       );
 
       let result;
       let activeModel;
-      // Managed enterprise STT outranks the local and OpenWhispr Cloud lanes,
-      // matching the LLM scopes; users opt out via "Use personal setup" when
-      // the administrator allows it. Error resolutions fail closed inside
-      // processWithOpenAIAPI with their own code.
-      const managedTranscription = getManagedTranscriptionResolution();
-      if (managedTranscription) {
-        activeModel =
-          managedTranscription.kind === "managed" ? managedTranscription.deployment : null;
-        result = await this.processWithOpenAIAPI(audioBlob, metadata, wasCancelled);
-      } else if (useLocalWhisper) {
+      if (useLocalWhisper) {
         if (isTranscriptionPolicyRefusal(metadata.localPolicyRefusal)) {
           throw errorFromIpcResult(metadata.localPolicyRefusal);
-        }
-        // Judges the saved model, not parakeetModel: its default is for guests and
-        // unmanaged users, so a settled managed policy refuses a blank here.
-        const savedLocalModel =
-          localProvider === "cohere"
-            ? settings.cohereModel
-            : isSherpaLocalProvider(localProvider)
-              ? settings.parakeetModel
-              : whisperModel;
-        const policyState = usePolicyStore.getState();
-        if (
-          settings.policyBlockedLocalScopes?.includes("dictation") ||
-          // A lookup in flight decides nothing here: main's gate holds its own verdict.
-          (policyState.status !== "loading" &&
-            !isLocalModelAllowedByPolicy(policyState, "transcription", savedLocalModel ?? ""))
-        ) {
-          const { code, messageKey, settingsTarget } = localModelRefusal(
-            policyState,
-            "transcription"
-          );
-          throw Object.assign(new Error(i18n.t(messageKey)), {
-            code,
-            messageKey,
-            ...(isLocalChoiceRefusal(code) ? { settingsTarget } : {}),
-          });
         }
         if (isSherpaLocalProvider(localProvider)) {
           activeModel = localProvider === "cohere" ? settings.cohereModel : parakeetModel;
@@ -2916,10 +2641,6 @@ class AudioManager {
             wasCancelled
           );
         }
-      } else if (isOpenWhisprCloudMode) {
-        if (!isSignedIn) throw cloudSignInRequiredError();
-        activeModel = "openwhispr-cloud";
-        result = await this.processWithOpenWhisprCloud(audioBlob, metadata, wasCancelled);
       } else {
         activeModel = this.getTranscriptionModel();
         result = await this.processWithOpenAIAPI(audioBlob, metadata, wasCancelled);
@@ -2950,8 +2671,8 @@ class AudioManager {
       await this.resolveActiveAppRule();
       result = {
         ...result,
-        // Every lane's recording names its capture, as OpenWhispr Cloud's
-        // already do, so its Insights row and its funnel fact share one id.
+        // Every recording names its capture, so its Insights row and its funnel
+        // fact share one id.
         clientTranscriptionId: result?.clientTranscriptionId || crypto.randomUUID(),
         ...(metadata.analyticsOccurredAt
           ? { analyticsOccurredAt: metadata.analyticsOccurredAt }
@@ -2961,7 +2682,6 @@ class AudioManager {
       // Settles once the result is delivered and saved; the recording's spool
       // waits for it, so a main process that hangs on the paste or the save
       // can't take the audio with it.
-      await this._completeActivationCapture(pipeline.activationCapture, result);
       if (wasCancelled()) {
         pipeline.resultHandled = this._keepRouteFencedDictation(
           pipeline.sameOwner,
@@ -2971,12 +2691,7 @@ class AudioManager {
         );
         return;
       }
-      this._recordDictationCompleted(result);
       pipeline.resultHandled = this.onTranscriptionComplete?.(result, pipeline.sameOwner);
-
-      if (result?.source === "openwhispr") {
-        notifyUsageChanged();
-      }
 
       const roundTripDurationMs = Math.round(performance.now() - pipelineStart);
 
@@ -3225,23 +2940,8 @@ class AudioManager {
         throw error;
       }
 
-      const {
-        allowOpenAIFallback,
-        useLocalWhisper: isLocalMode,
-        cloudTranscriptionProvider,
-      } = getSettings();
-      // A policy-blocked fallback surfaces the local failure, not a policy error.
-      const fallbackAllowedByPolicy = isTranscriptionSelectionAllowed(usePolicyStore.getState(), {
-        mode: "providers",
-        provider: cloudTranscriptionProvider || "openai",
-      });
-
-      if (
-        allowOpenAIFallback &&
-        isLocalMode &&
-        fallbackAllowedByPolicy &&
-        !isUnknownLocalModelError(error)
-      ) {
+      const { allowOpenAIFallback, useLocalWhisper: isLocalMode } = getSettings();
+      if (allowOpenAIFallback && isLocalMode && !isUnknownLocalModelError(error)) {
         try {
           const fallbackResult = await this.processWithOpenAIAPI(audioBlob, metadata, wasCancelled);
           return { ...fallbackResult, source: "openai-fallback" };
@@ -3348,23 +3048,8 @@ class AudioManager {
         throw error;
       }
 
-      const {
-        allowOpenAIFallback,
-        useLocalWhisper: isLocalMode,
-        cloudTranscriptionProvider,
-      } = getSettings();
-      // A policy-blocked fallback surfaces the local failure, not a policy error.
-      const fallbackAllowedByPolicy = isTranscriptionSelectionAllowed(usePolicyStore.getState(), {
-        mode: "providers",
-        provider: cloudTranscriptionProvider || "openai",
-      });
-
-      if (
-        allowOpenAIFallback &&
-        isLocalMode &&
-        fallbackAllowedByPolicy &&
-        !isUnknownLocalModelError(error)
-      ) {
+      const { allowOpenAIFallback, useLocalWhisper: isLocalMode } = getSettings();
+      if (allowOpenAIFallback && isLocalMode && !isUnknownLocalModelError(error)) {
         try {
           const fallbackResult = await this.processWithOpenAIAPI(audioBlob, metadata, wasCancelled);
           return { ...fallbackResult, source: "openai-fallback" };
@@ -3624,7 +3309,6 @@ class AudioManager {
     { wasCancelled = neverCancelled, onScriptHandled } = {}
   ) {
     throwIfRecordingCancelled(wasCancelled);
-    if (config?.requiresAgent) this.assertAgentAllowedByPolicy();
     logger.logReasoning("CALLING_REASONING_SERVICE", {
       model,
       agentName,
@@ -3769,9 +3453,8 @@ class AudioManager {
   }
 
   // Assistant-first commands make no LLM call here — the agent window resolves
-  // the Voice Assistant scope itself — so the org policy guard must run at bank time.
+  // the Voice Assistant scope itself.
   _bankPanelAgentCommand(text, _agentName, config, { selectedText } = {}) {
-    this.assertAgentAllowedByPolicy();
     // Text selected in another app goes with the command as its selected
     // context, the way the agent window carries one.
     this._bankAssistantDirective(
@@ -3859,41 +3542,23 @@ class AudioManager {
       requireCompleteOutput: true,
     };
     const isLocalSelection = config?.provider === "local";
-    const isCloudScreenSelection =
-      config?.provider === "openwhispr" && Boolean(selectionConfig.screenContext);
-    const usesJsonResponse = isLocalSelection || isCloudScreenSelection;
     const toneSentence = toneStyle ? selectionEditToneSentence(toneStyle) : "";
     const withToneSentence = (prompt) =>
       toneSentence ? `${String(prompt ?? "").trim()}\n\n${toneSentence}` : prompt;
     let userPrompt;
     let completionMarker;
-    if (usesJsonResponse) {
+    if (isLocalSelection) {
       const settings = getSettings();
       selectionConfig.systemPrompt = buildLocalSelectionEditSystemPrompt({
-        customPrompt: isLocalSelection
-          ? (settings.customPrompts.dictationAgent || "").replace(
-              /\{\{agentName\}\}/g,
-              agentName?.trim() || "Assistant"
-            )
-          : withToneSentence(config.systemPrompt),
-        dictionary: isLocalSelection
-          ? getLlmDictionaryWords(settings, { includeTriggers: true })
-          : [],
-        toneSentence: isLocalSelection ? toneSentence : "",
+        customPrompt: (settings.customPrompts.dictationAgent || "").replace(
+          /\{\{agentName\}\}/g,
+          agentName?.trim() || "Assistant"
+        ),
+        dictionary: getLlmDictionaryWords(settings, { includeTriggers: true }),
+        toneSentence,
       });
-      if (isLocalSelection) {
-        selectionConfig.responseFormat = SELECTION_EDIT_RESPONSE_FORMAT;
-        selectionConfig.disableThinking = true;
-      }
-      if (isCloudScreenSelection) {
-        // Retain the JSON contract when a rejected screenshot is retried;
-        // /reason can also return partial output for a non-length finish.
-        selectionConfig.textOnlySystemPrompt = buildLocalSelectionEditSystemPrompt({
-          customPrompt: withToneSentence(
-            config.textOnlySystemPrompt ?? dictationAgentPrompt(settings, agentName)
-          ),
-        });
-      }
+      selectionConfig.responseFormat = SELECTION_EDIT_RESPONSE_FORMAT;
+      selectionConfig.disableThinking = true;
       userPrompt = buildLocalSelectionEditUserPrompt(text, capture.text);
     } else {
       completionMarker = createSelectionCompletionMarker();
@@ -3922,7 +3587,7 @@ class AudioManager {
       );
       if (wasCancelled()) return text;
       if (!isSelectionQuestionResponse(result, completionMarker)) {
-        const replacement = usesJsonResponse
+        const replacement = isLocalSelection
           ? extractLocalSelectionEditReplacement(result)
           : extractSelectionEditReplacement(result, completionMarker);
         this.pendingSelectionEdit = { sessionId: capture.sessionId };
@@ -3957,18 +3622,11 @@ class AudioManager {
     const useReasoning =
       !!s.useCleanupModel || dictationAgentReachable(s) || translationChainReachable(s);
     const now = Date.now();
-    // A managed setup that loads, fails or changes provider on any dictation scope decides anew.
-    const managedKey = DICTATION_INFERENCE_SCOPES.map((scope) => {
-      const managed = getManagedScopeResolution(scope, s.enterpriseSetupMode);
-      return managed.kind === "managed" ? `managed:${managed.provider}` : managed.kind;
-    }).join("|");
     const cacheValid =
       !settingsOverride &&
       this.reasoningAvailabilityCache &&
       now < this.reasoningAvailabilityCache.expiresAt &&
-      this.cachedReasoningPreference === useReasoning &&
-      this.cachedReasoningManagedKey === managedKey;
-    if (!settingsOverride) this.cachedReasoningManagedKey = managedKey;
+      this.cachedReasoningPreference === useReasoning;
 
     if (cacheValid) {
       return this.reasoningAvailabilityCache.value;
@@ -3987,17 +3645,6 @@ class AudioManager {
         this.cachedReasoningPreference = useReasoning;
       }
       return false;
-    }
-
-    if (s.useCleanupModel && isCloudCleanupMode()) {
-      if (!settingsOverride) {
-        this.reasoningAvailabilityCache = {
-          value: true,
-          expiresAt: now + REASONING_CACHE_TTL,
-        };
-        this.cachedReasoningPreference = useReasoning;
-      }
-      return true;
     }
 
     try {
@@ -4051,43 +3698,6 @@ class AudioManager {
       scriptHandled = true;
     };
     const runCleanup = async (currentText) => {
-      if (cleanup.mode === "cloudReason") {
-        const context = this.getEffectiveCleanupLanguageContext(
-          settings,
-          route.cleanupConfig?.language
-        );
-        const { customPrompt, usesSavedPrompt, toneFields } = resolveCloudCleanupTonePayload(
-          toneStyle,
-          this.getCustomPrompt(),
-          settings.uiLanguage || "en",
-          context
-        );
-        const reasonResult = await withSessionRefresh(async () => {
-          throwIfRecordingCancelled(wasCancelled);
-          const res = await window.electronAPI.cloudReason(currentText, {
-            agentName,
-            promptMode: "cleanup",
-            purpose: "cleanup",
-            ...getCloudLlmDictionaryFields(settings),
-            customPrompt,
-            ...toneFields,
-            ...context,
-            locale: settings.uiLanguage || "en",
-            ...(cleanup.meta || {}),
-          });
-          if (!res.success) {
-            const err = new Error(res.error || "Cloud reasoning failed");
-            err.code = res.code;
-            throw err;
-          }
-          return res;
-        });
-        if (!usesSavedPrompt && hasTextContent(reasonResult.text)) {
-          assertValidCleanupOutput(currentText, reasonResult.text);
-        }
-        if (context.cleanupScript && reasonResult.cleanupApplied === true) markScriptHandled();
-        return reasonResult.success && reasonResult.text ? reasonResult.text : null;
-      }
       const cleanupModel = cleanup.model;
       if (cleanupModel) {
         return this.processWithReasoningModel(
@@ -4110,14 +3720,12 @@ class AudioManager {
       const chainResult = await executeTranslationChain({
         text,
         cleanupReachable: route.cleanupReachable,
-        cleanupIsCloud: cleanup.mode === "cloudReason",
         runCleanup,
         runTranslate,
         shouldTranslate: shouldRunTranslateStep(
           route.cleanupConfig?.language ?? settings.translationSourceLanguage,
           settings.translationTargetLanguage
         ),
-        translateIsCloud: route.config?.provider === "openwhispr",
         onCleanupError: (cleanupError) => {
           throwIfRecordingCancelled(wasCancelled);
           const { level = "error", channel, extra } = cleanup.log || {};
@@ -4157,23 +3765,8 @@ class AudioManager {
   // decision used. The notice reaches the user through the result extras.
   _noteCleanupRoute(settings, { kind, cleanupReachable }, { skipCleanup = false } = {}) {
     if (skipCleanup) return;
-    if (
-      settings.useCleanupModel &&
-      !cleanupReachable &&
-      (kind === "skip" || kind === "translation")
-    ) {
-      const managed = getManagedScopeResolution("dictationCleanup", settings.enterpriseSetupMode);
-      if (managed.kind === "error") {
-        this.pendingCleanupFailure ??= { ...cleanupFailureFromError(managed), surface: "llm" };
-        return;
-      }
-    }
     const { forget, notice } = cleanupUnconfiguredNotice(this._shownCleanupSetupKey, {
-      // A translation runs its cleanup step first, so a blocked one is skipped too.
-      skipped:
-        kind === "skip" ||
-        (kind === "translation" &&
-          !!settings.policyBlockedLocalScopes?.includes("dictationCleanup")),
+      skipped: kind === "skip",
       cleanupReachable,
       settings,
     });
@@ -4183,7 +3776,7 @@ class AudioManager {
 
   // A BYOK cleanup model is selected, but the availability check found no API key
   // for any provider, so this one has none either. Reports the failure the cleanup
-  // route raises when it runs, as the Cloud and streaming paths already do.
+  // route raises when it runs, as the streaming paths already do.
   _noteMissingCleanupKey(settings) {
     const cleanup = selectResolvedLLMConfig(settings, "dictationCleanup");
     if (cleanup.mode !== "providers" || cleanup.provider === "custom") return;
@@ -4263,7 +3856,6 @@ class AudioManager {
     });
 
     const cleanupModel = getEffectiveCleanupModel();
-    const isCloud = isCloudCleanupMode();
     const baseSettings = getSettings();
     const matchedRule = await this.resolveActiveAppRule();
     if (wasCancelled()) return normalizedText;
@@ -4279,7 +3871,7 @@ class AudioManager {
     );
     onEffectiveContext?.({ settings, translationRequested: effectiveTranslationRequested });
     const cleanupProvider = settings.cleanupProvider || "auto";
-    const cleanupReachable = !!settings.useCleanupModel && (!!cleanupModel || isCloud);
+    const cleanupReachable = !!settings.useCleanupModel && !!cleanupModel;
     const agentName =
       typeof window !== "undefined" && window.localStorage ? getAgentName() : "OpenWhispr";
 
@@ -4294,7 +3886,7 @@ class AudioManager {
       !effectiveTranslationRequested &&
       providerCleanupStandsIn(settings, {
         cleanupReachable,
-        providerLlmAllowed: canUseAssemblyAiRewrite(),
+        providerLlmAllowed: true,
         hasAppRuleStyle,
       })
     ) {
@@ -4316,7 +3908,7 @@ class AudioManager {
       !effectiveTranslationRequested &&
       providerCleanupStandsIn(settings, {
         cleanupReachable,
-        providerLlmAllowed: canUseGeminiSmartCleanup(),
+        providerLlmAllowed: true,
         hasAppRuleStyle,
       })
     ) {
@@ -4340,14 +3932,8 @@ class AudioManager {
       return normalizedText;
     }
 
-    const translatesOnCloud =
-      effectiveTranslationRequested &&
-      isCloudTranslationMode() &&
-      translationChainReachable(settings);
     const useReasoning =
-      this.voiceAgentRequested ||
-      translatesOnCloud ||
-      (await this.isReasoningAvailable(matchedRule ? settings : null));
+      this.voiceAgentRequested || (await this.isReasoningAvailable(matchedRule ? settings : null));
     if (wasCancelled()) return normalizedText;
 
     logger.logReasoning("REASONING_CHECK", {
@@ -4396,7 +3982,7 @@ class AudioManager {
             route,
             wasCancelled,
             cleanup: {
-              mode: isCloud ? "cloudReason" : "model",
+              mode: "model",
               model: cleanupModel,
               log: { level: "warn", channel: "notes", extra: { source } },
             },
@@ -4635,291 +4221,6 @@ class AudioManager {
     return result;
   }
 
-  async processWithOpenWhisprCloud(audioBlob, metadata = {}, wasCancelled = neverCancelled) {
-    if (!navigator.onLine) {
-      const err = new Error("You're offline. Cloud transcription requires an internet connection.");
-      err.code = "OFFLINE";
-      err.messageKey = "hooks.audioRecording.errorDescriptions.offline";
-      throw err;
-    }
-
-    const timings = {};
-    const settings = getSettings();
-    const isCloudCleanup = isCloudCleanupMode();
-    const language = getCloudTranscriptionLanguageHint(this.getEffectiveSttLanguage(settings));
-
-    const arrayBuffer = await audioBlob.arrayBuffer();
-    const audioSizeBytes = audioBlob.size;
-    const audioFormat = audioBlob.type;
-    const opts = {};
-    const analyticsOccurredAt = new Date(metadata.analyticsOccurredAt || Date.now());
-    if (language) opts.language = language;
-    const streamingFallbackReason =
-      metadata.streamingFallbackReason ?? this.consumeStreamingFallbackReason(settings);
-    if (streamingFallbackReason) opts.streamingFallbackReason = streamingFallbackReason;
-    if (metadata.hostedSttLanguageRouting)
-      opts.hostedSttLanguageRouting = metadata.hostedSttLanguageRouting;
-    if (metadata.hostedSttCleanup) opts.hostedSttCleanup = metadata.hostedSttCleanup;
-    // Hosted STT's audio estimate rides along for the backend's per-user gate
-    // only. It is never the declared `language`: /api/transcribe picks models
-    // by declared language, and the fallback must be the request the user
-    // would make without Hosted STT.
-    const detectedLanguageFields = metadata.detectedLanguageFields || {};
-    Object.assign(opts, detectedLanguageFields);
-    if (analyticsSyncEnabled(settings)) {
-      opts.analyticsOccurredAt = analyticsOccurredAt.toISOString();
-      opts.localDate = localDateKey(analyticsOccurredAt);
-    }
-    // Only cloud cleanup writes a combined STT log; translation alone and raw rules do not.
-    // A voice assistant recording never runs cleanup, so this upload is its log.
-    const isRawRule = this.resolvedDictationTarget?.matchedRule?.style?.mode === "raw";
-    if (settings.useCleanupModel && isCloudCleanup && !this.voiceAgentRequested && !isRawRule) {
-      opts.sendLogs = "false";
-    }
-
-    const dictionaryPrompt = this.getWhisperPrompt(settings);
-    if (dictionaryPrompt) opts.prompt = dictionaryPrompt;
-    else if (
-      this.sttConfig?.optionalBatchModels &&
-      selectedFourierBatch(this.sttConfig, settings, language)
-    )
-      opts.fourierAccount = this.sttConfig.optionalBatchModelAccount;
-
-    // Use withSessionRefresh to handle AUTH_EXPIRED automatically
-    const transcriptionStart = performance.now();
-    const result = await withSessionRefresh(async () => {
-      throwIfRecordingCancelled(wasCancelled);
-      const res = await window.electronAPI.cloudTranscribe(arrayBuffer, opts);
-      if (!res.success) {
-        const err = new Error(res.error || "Cloud transcription failed");
-        err.code = res.code;
-        // Main words a request that never reached the cloud (no connection).
-        for (const key of ["messageKey", "messageParams", "technicalDetails", "surface"]) {
-          if (res[key] !== undefined) err[key] = res[key];
-        }
-        // The recording is kept by saveFailedTranscription, so point the user
-        // at History rather than leaving them with a raw main-process string.
-        if (res.code === "CHUNK_LOSS_EXCEEDED") {
-          err.messageKey = "hooks.audioRecording.errorDescriptions.chunkLoss";
-        }
-        throw err;
-      }
-      return res;
-    });
-    timings.transcriptionProcessingDurationMs = Math.round(performance.now() - transcriptionStart);
-
-    throwIfRecordingCancelled(wasCancelled, result.text);
-    if (this.isDictionaryEcho(result.text)) {
-      throw dictionaryEchoError();
-    }
-    const rawText = this.stripTrailingDictionaryEcho(result.text, dictionaryPrompt);
-    let processedText = rawText;
-    let scriptHandled = false;
-    let finalizeSettings = settings;
-    let finalizeTranslationRequested = this.translationRequested;
-    if (processedText) {
-      const reasoningStart = performance.now();
-      const agentName = getAgentName();
-      const screenContext = this.voiceAgentRequested ? await this.consumeScreenContext() : null;
-      throwIfRecordingCancelled(wasCancelled, rawText);
-      const matchedRule = await this.resolveActiveAppRule();
-      throwIfRecordingCancelled(wasCancelled, rawText);
-      const {
-        settings: effectiveSettings,
-        translationRequested: effectiveTranslationRequested,
-        skipCleanup,
-      } = applyAppRuleOverrides(
-        settings,
-        matchedRule,
-        this.translationRequested,
-        this.voiceAgentRequested
-      );
-      finalizeSettings = effectiveSettings;
-      finalizeTranslationRequested = effectiveTranslationRequested;
-      const route = resolveReasoningRoute(
-        processedText,
-        effectiveSettings,
-        agentName,
-        this.voiceAgentRequested,
-        effectiveTranslationRequested,
-        screenContext,
-        result.sttLanguage
-      );
-      if (
-        effectiveTranslationRequested &&
-        !this.voiceAgentRequested &&
-        route.kind !== "translation"
-      ) {
-        this.notifyTranslationFallback("unreachable");
-      }
-      this._noteCleanupRoute(effectiveSettings, route, { skipCleanup });
-      // A cancelled upload can still resolve after the next dictation started;
-      // reading the tone then would take that dictation's app.
-      const toneStyle =
-        route.kind === "cleanup" && !wasCancelled()
-          ? await this.consumeToneStyle(processedText)
-          : null;
-
-      try {
-        if (route.kind === "agent") {
-          const reasoned = await this.processAgentCommand(
-            processedText,
-            route.model,
-            agentName,
-            {
-              ...route.config,
-              requiresAgent: true,
-            },
-            wasCancelled
-          );
-          if (hasTextContent(reasoned)) processedText = reasoned;
-        } else if (route.kind === "cleanup" && isCloudCleanup) {
-          const context = this.getEffectiveCleanupLanguageContext(
-            effectiveSettings,
-            route.config.language
-          );
-          const { customPrompt, usesSavedPrompt, toneFields } = resolveCloudCleanupTonePayload(
-            toneStyle,
-            this.getCustomPrompt(),
-            effectiveSettings.uiLanguage || "en",
-            context
-          );
-          const reasonResult = await withSessionRefresh(async () => {
-            throwIfRecordingCancelled(wasCancelled);
-            const res = await window.electronAPI.cloudReason(processedText, {
-              agentName,
-              promptMode: "cleanup",
-              purpose: "cleanup",
-              ...getCloudLlmDictionaryFields(effectiveSettings),
-              customPrompt,
-              ...toneFields,
-              ...context,
-              locale: effectiveSettings.uiLanguage || "en",
-              streamingFallbackReason,
-              hostedSttLanguageRouting: metadata.hostedSttLanguageRouting,
-              hostedSttCleanup: metadata.hostedSttCleanup,
-              ...detectedLanguageFields,
-              sttProvider: result.sttProvider,
-              sttModel: result.sttModel,
-              sttProcessingMs: result.sttProcessingMs,
-              sttWordCount: result.sttWordCount,
-              sttLanguage: result.sttLanguage,
-              audioDurationMs: result.audioDurationMs,
-              audioSizeBytes,
-              audioFormat,
-            });
-            if (!res.success) {
-              const err = new Error(res.error || "Cloud reasoning failed");
-              err.code = res.code;
-              throw err;
-            }
-            return res;
-          });
-
-          // Cloud cleanup can return success with empty text; keep the raw transcription instead of wiping it.
-          if (reasonResult.success && hasTextContent(reasonResult.text)) {
-            if (!usesSavedPrompt) assertValidCleanupOutput(processedText, reasonResult.text);
-            processedText = reasonResult.text;
-            scriptHandled = !!context.cleanupScript && reasonResult.cleanupApplied === true;
-          }
-        } else if (route.kind === "cleanup") {
-          const effectiveModel = getEffectiveCleanupModel();
-          if (effectiveModel) {
-            const reasoned = await this.processWithReasoningModel(
-              processedText,
-              effectiveModel,
-              agentName,
-              { ...route.config, toneStyle },
-              {
-                wasCancelled,
-                onScriptHandled: () => {
-                  scriptHandled = true;
-                },
-              }
-            );
-            if (hasTextContent(reasoned)) processedText = reasoned;
-          }
-        } else if (route.kind === "translation") {
-          const chainResult = await this.runTranslationChain({
-            text: processedText,
-            settings: effectiveSettings,
-            agentName,
-            route,
-            wasCancelled,
-            cleanup: isCloudCleanup
-              ? {
-                  mode: "cloudReason",
-                  meta: {
-                    streamingFallbackReason,
-                    hostedSttLanguageRouting: metadata.hostedSttLanguageRouting,
-                    hostedSttCleanup: metadata.hostedSttCleanup,
-                    ...detectedLanguageFields,
-                    sttProvider: result.sttProvider,
-                    sttModel: result.sttModel,
-                    sttProcessingMs: result.sttProcessingMs,
-                    sttWordCount: result.sttWordCount,
-                    sttLanguage: result.sttLanguage,
-                    audioDurationMs: result.audioDurationMs,
-                    audioSizeBytes,
-                    audioFormat,
-                  },
-                  log: { level: "error", channel: "transcription" },
-                }
-              : {
-                  mode: "model",
-                  model: getEffectiveCleanupModel(),
-                  log: { level: "error", channel: "transcription" },
-                },
-          });
-          processedText = resolveTranslatedText(processedText, chainResult);
-          scriptHandled = chainResult.scriptHandled;
-        }
-      } catch (reasonError) {
-        if (reasonError.selectionEditFatal) {
-          // Cloud already recorded this transcription under its client id; the
-          // failed entry reuses it so a later retry syncs onto the same row.
-          attachTranscript(reasonError, rawText, result.clientTranscriptionId);
-          throw reasonError;
-        }
-        if (!wasCancelled()) {
-          logger.error(
-            "Cloud reasoning failed, using raw transcription",
-            { error: reasonError.message },
-            "transcription"
-          );
-          if (route.kind === "cleanup") {
-            this.pendingCleanupFailure = cleanupFailureFromError(reasonError);
-          }
-          if (route.kind === "agent") this._notifyAgentReasoningFailed();
-        }
-      }
-      timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
-    }
-
-    const scriptedText = await this.finalizeChineseScript(processedText, finalizeSettings, {
-      afterCleanup: scriptHandled,
-      effectiveTranslationRequested: finalizeTranslationRequested,
-    });
-    return {
-      success: true,
-      text: this.finalizeEnglishSpelling(scriptedText, finalizeSettings, {
-        detectedLanguage: result.sttLanguage,
-        effectiveTranslationRequested: finalizeTranslationRequested,
-      }),
-      rawText,
-      source: "openwhispr",
-      timings,
-      limitReached: result.limitReached,
-      wordsUsed: result.wordsUsed,
-      wordsRemaining: result.wordsRemaining,
-      clientTranscriptionId: result.clientTranscriptionId,
-      analyticsOccurredAt: analyticsOccurredAt.toISOString(),
-      ...(result.warning ? { warning: result.warning } : {}),
-    };
-  }
-
-  // Personal words first, then the active workspace's shared words; no snippet
-  // triggers, which are phrases rather than terms.
   getCustomDictionaryArray() {
     return getEffectiveDictionaryWords(getSettings());
   }
@@ -4942,7 +4243,6 @@ class AudioManager {
     throwIfRecordingCancelled(wasCancelled);
     const timings = {};
     let requestController = null;
-    let unsubscribePolicy;
     const apiSettings = getSettings();
     const inputLanguage = metadata.sarvamInputLanguage ?? this.getEffectiveSttLanguage(apiSettings);
     const language = getBaseLanguageCode(inputLanguage);
@@ -4967,62 +4267,25 @@ class AudioManager {
         "transcription"
       );
 
-      // Managed enterprise STT outranks every personal setting.
-      const managedResolution = getManagedTranscriptionResolution();
-      if (managedResolution?.kind === "error") {
-        throw Object.assign(new Error(managedResolution.message), {
-          code: managedResolution.code,
-          messageKey: managedResolution.messageKey,
-        });
-      }
-
       // Route before reading a key: the resolver's fail-closed guards name the
       // real problem (a realtime-only provider, or its missing key), whereas the
       // key read blames the OpenAI key for a provider that never uses it.
-      const route = managedResolution
-        ? null
-        : this.resolveBatchRoute(apiSettings, model, language ?? "auto");
+      const route = this.resolveBatchRoute(apiSettings, model, language ?? "auto");
       requestController = new AbortController();
       this._activeTranscriptionAbortController = requestController;
-      const selection = {
-        mode: managedResolution
-          ? "enterprise"
-          : route.provider === "self-hosted" || apiSettings.transcriptionMode === "self-hosted"
-            ? "self-hosted"
-            : "providers",
-        provider: managedResolution?.provider ?? route.provider,
-        model: managedResolution ? managedResolution.deployment : route.model,
-      };
-      // The recording is already made: only a settled denial stops it, not a
-      // verdict that is still loading, as a rotated token's is.
-      const stopIfDisallowed = runningPolicyCheck(() => {
-        if (
-          !isTranscriptionSelectionAllowed(
-            usePolicyStore.getState(),
-            selection,
-            allowsPersonalDictationCleanup
-          )
-        )
-          requestController.abort();
-      });
-      unsubscribePolicy = usePolicyStore.subscribe(stopIfDisallowed);
-      stopIfDisallowed();
-      if (!managedResolution && route.provider === "sarvam") {
+      if (route.provider === "sarvam") {
         await settingsStoreModule.waitForSecretPublication?.("sarvamApiKey");
       }
-      const apiKey =
-        managedResolution || route.provider === "sarvam" ? null : await this.getAPIKey();
+      const apiKey = route.provider === "sarvam" ? null : await this.getAPIKey();
       throwIfRecordingCancelled(wasCancelled);
       requestController?.signal.throwIfAborted();
       const optimizedAudio = audioBlob;
 
       // Dispatch before endpoint resolution (which defaults to OpenAI and would leak
       // the key). Self-hosted wins, so a leftover proxied provider isn't diverted here.
-      const proxySpec = managedResolution
-        ? MANAGED_TRANSCRIPTION_SPEC
-        : PROXY_TRANSCRIPTION_PROVIDERS[provider];
-      if (proxySpec && (managedResolution || !isSelfHostedTranscription(apiSettings))) {
-        const providerName = managedResolution ? `${managedResolution.provider}-managed` : provider;
+      const proxySpec = PROXY_TRANSCRIPTION_PROVIDERS[provider];
+      if (proxySpec && !isSelfHostedTranscription(apiSettings)) {
+        const providerName = provider;
         const call = proxySpec.ipc();
         if (!call) {
           throw new Error(`${proxySpec.displayName} transcription is unavailable in this window`);
@@ -5032,12 +4295,10 @@ class AudioManager {
         const audioBuffer = await optimizedAudio.arrayBuffer();
         requestController.signal.throwIfAborted();
         const priorityDictionary = this.getCustomDictionaryPromptTiers().flat().join(", ") || null;
-        const geminiSmartAllowed = providerName === "gemini" ? canUseGeminiSmartCleanup() : false;
         let geminiMode = "verbatim";
         if (providerName === "gemini") {
           if (metadata.geminiMode !== undefined) {
-            geminiMode =
-              metadata.geminiMode === "smart" && geminiSmartAllowed ? "smart" : "verbatim";
+            geminiMode = metadata.geminiMode === "smart" ? "smart" : "verbatim";
           } else {
             const matchedRule = await this.resolveActiveAppRule();
             const ruleOverrides = applyAppRuleOverrides(
@@ -5049,8 +4310,7 @@ class AudioManager {
             geminiMode = resolveEffectiveGeminiMode(ruleOverrides.settings, {
               voiceAgentRequested: this.voiceAgentRequested,
               translationRequested: ruleOverrides.translationRequested,
-              providerLlmAllowed: geminiSmartAllowed,
-              cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
+              cleanupReachable: Boolean(getEffectiveCleanupModel()),
               hasAppRuleStyle: ["preset", "custom"].includes(matchedRule?.style.mode),
             });
           }
@@ -5059,9 +4319,8 @@ class AudioManager {
           audioBuffer,
           durationSeconds,
           model,
-          language: getProviderLanguageHint(managedResolution?.provider ?? provider, language),
+          language: getProviderLanguageHint(provider, language),
           apiSettings,
-          managedResolution,
           mimeType: optimizedAudio.type || "audio/webm",
           dictionaryPrompt: proxyDictionaryPrompt,
           sarvamMode: metadata.sarvamMode,
@@ -5071,11 +4330,8 @@ class AudioManager {
           keyterms: limitBatchKeyterms(this.getKeyterms()),
         };
         const proxyPayload = proxySpec.buildPayload(proxyArgs);
-        // Managed Azure is enterprise: its failures keep their own shape.
         const classifyProxyFailure = (err) =>
-          managedResolution
-            ? err
-            : asProviderError(err, { provider: proxySpec.displayName, surface: "transcription" });
+          asProviderError(err, { provider: proxySpec.displayName, surface: "transcription" });
         let result;
         try {
           requestController.signal.throwIfAborted();
@@ -5135,7 +4391,6 @@ class AudioManager {
         const source = (await this.isReasoningAvailable())
           ? `${providerName}-reasoned`
           : providerName;
-        stopIfDisallowed();
         requestController.signal.throwIfAborted();
         return {
           success: true,
@@ -5143,7 +4398,6 @@ class AudioManager {
           rawText: proxyText,
           source,
           timings,
-          // Managed audio over the upload limit is chunked; lost chunks leave a partial transcript.
           ...(result.warning ? { warning: result.warning } : {}),
         };
       }
@@ -5210,7 +4464,7 @@ class AudioManager {
 
       const endpoint = this.getTranscriptionEndpoint(route);
       const selfHostedRoute =
-        selection.mode === "self-hosted" ||
+        apiSettings.transcriptionMode === "self-hosted" ||
         route.provider === "self-hosted" ||
         route.provider === "custom";
       const promptRouteKey = `${endpoint}\0${model ?? ""}`;
@@ -5584,14 +4838,7 @@ class AudioManager {
       }
 
       const isOpenAIMode = !getSettings().useLocalWhisper;
-      // A policy-blocked fallback surfaces the cloud failure, not a policy error.
-      const fallbackAllowedByPolicy = isTranscriptionSelectionAllowed(usePolicyStore.getState(), {
-        mode: "local",
-        provider: "",
-        model: fallbackModel,
-      });
-
-      if (allowLocalFallback && isOpenAIMode && fallbackAllowedByPolicy) {
+      if (allowLocalFallback && isOpenAIMode) {
         try {
           const arrayBuffer = await audioBlob.arrayBuffer();
           const options = { model: fallbackModel };
@@ -5688,7 +4935,6 @@ class AudioManager {
       }
       throw error;
     } finally {
-      unsubscribePolicy?.();
       if (this._activeTranscriptionAbortController === requestController) {
         this._activeTranscriptionAbortController = null;
       }
@@ -5725,7 +4971,6 @@ class AudioManager {
         transcriptionMode:
           settings.transcriptionMode === "local" ? "providers" : settings.transcriptionMode,
       },
-      policy: usePolicyStore.getState(),
       providers: getTranscriptionProviders(),
       // Batch-capable selections check main-process credentials in getAPIKey
       // when the renderer's key has not hydrated yet.
@@ -5795,68 +5040,9 @@ class AudioManager {
     }
   }
 
-  async _beginActivationCapture() {
-    if (this._activationCapture || this.voiceAgentRequested) return true;
-    const generation = this._activationCaptureGeneration ?? 0;
-    try {
-      const id = await window.electronAPI?.beginActivationCapture?.();
-      if (generation !== (this._activationCaptureGeneration ?? 0)) {
-        this._cancelActivationCapture(id);
-        return false;
-      }
-      this._activationCapture = id;
-    } catch {
-      // Marketing capture must never interrupt dictation.
-    }
-    return generation === (this._activationCaptureGeneration ?? 0);
-  }
-
-  _takeActivationCapture() {
-    this._activationCaptureGeneration = (this._activationCaptureGeneration ?? 0) + 1;
-    const id = this._activationCapture;
-    this._activationCapture = null;
-    return id;
-  }
-
-  _cancelActivationCapture(id) {
-    if (id) void window.electronAPI?.cancelActivationCapture?.(id).catch(() => {});
-  }
-
-  async _completeActivationCapture(id, result) {
-    if (!id) return;
-    const words =
-      result?.success && !result.assistantConversation && !result.selectionEdit
-        ? countSpokenWords(result.rawText)
-        : 0;
-    try {
-      await window.electronAPI?.finishActivationCapture?.(id, words);
-    } catch {
-      // The main-process pending capture fences completeness after write failure.
-    }
-  }
-
-  // The dashboard's first-200-words fact, by the activation capture's rule:
-  // the original words before cleanup, never an assistant command or a
-  // selection edit. Neither awaited nor allowed to throw, so it can't hold up
-  // or break the paste.
-  _recordDictationCompleted(result) {
-    try {
-      const words =
-        result?.success && !result.assistantConversation && !result.selectionEdit
-          ? countSpokenWords(result.rawText)
-          : 0;
-      if (words === 0 || !result.clientTranscriptionId) return;
-      void window.electronAPI
-        ?.recordDictationCompleted?.({
-          captureId: result.clientTranscriptionId,
-          words,
-          mode: resolveAnalyticsMode(getSettings(), this.lastAudioMetadata?.provider),
-          ...(result.analyticsOccurredAt ? { startedAt: result.analyticsOccurredAt } : {}),
-        })
-        .catch(() => {});
-    } catch {
-      // Measurement must never interrupt dictation.
-    }
+  // Makes a start still opening the microphone give up, as the cancel or stop that calls it asks.
+  _invalidatePendingStart() {
+    this._startGeneration = (this._startGeneration ?? 0) + 1;
   }
 
   async saveTranscription(
@@ -5900,7 +5086,6 @@ class AudioManager {
         ...(historyRoute ?? this._historyRoute()),
         analyticsOccurredAt: occurredAt.toISOString(),
       });
-      if (result?.id) syncService.debouncedPush("transcription", result.id);
 
       // Save audio if we have a captured blob and the transcription was saved successfully
       if (result?.id && this.lastAudioBlob) {
@@ -6039,8 +5224,6 @@ class AudioManager {
           model: null,
         });
       }
-
-      syncService.debouncedPush("transcription", savedId);
     } catch (error) {
       logger.error(
         "Failed to save discarded transcription record",
@@ -6111,7 +5294,6 @@ class AudioManager {
         { durationMs, provider: null, model: null }
       );
       if (!audioResult?.success) throw new Error("Failed to save recovered audio");
-      syncService.debouncedPush("transcription", savedId);
       logger.info("Recovered interrupted recording", { id: savedId, durationMs }, "audio");
       return true;
     } catch (error) {
@@ -6136,46 +5318,20 @@ class AudioManager {
     };
   }
 
-  shouldUseStreaming(isSignedInOverride, sttLanguage) {
+  shouldUseStreaming() {
     const s = getSettings();
-    const language = sttLanguage ?? this.getEffectiveSttLanguage(s);
     if (s.useLocalWhisper) return false;
-
-    // Managed enterprise STT is batch-only and outranks personal streaming
-    // setups; an error resolution must fail closed on the batch path too.
-    if (getManagedTranscriptionResolution()) return false;
-
-    if (this.sttConfig?.optionalBatchModels && selectedFourierBatch(this.sttConfig, s, language))
-      return false;
 
     if (isHostedSttStreaming(s)) return Boolean(s.customTranscriptionApiKey);
 
     // Self-hosted transcription is batch HTTP to the user's server, never cloud realtime WS.
     if (isSelfHostedTranscription(s)) return false;
 
-    if (
-      s.cloudTranscriptionMode === "openwhispr" &&
-      isHostedSttProviderValue(this.sttConfig?.streamingProvider)
-    ) {
-      // A language the model does not cover takes the batch path, which
-      // carries the language, instead of a socket that would ignore it.
-      const route = resolveManagedHostedSttRoute({
-        settings: s,
-        sttConfig: this.sttConfig,
-        language,
-      });
-      return route === HOSTED_STT_PROVIDER && Boolean(isSignedInOverride ?? s.isSignedIn);
-    }
-
-    if (resolveManagedGeminiRoute({ settings: s, sttConfig: this.sttConfig }) === "gemini") {
-      return Boolean(isSignedInOverride ?? s.isSignedIn);
-    }
-
     if (s.cloudTranscriptionMode === "byok" && s.cloudTranscriptionProvider === "sarvam") {
       return Boolean(s.sarvamApiKey);
     }
 
-    // Corti (BYOK) streams over its own WSS — independent of OpenWhispr Cloud.
+    // Corti (BYOK) streams over its own WSS.
     if (s.cloudTranscriptionProvider === "corti" && s.cloudTranscriptionMode === "byok") {
       return !!(s.cortiClientId && s.cortiClientSecret);
     }
@@ -6185,19 +5341,16 @@ class AudioManager {
       return Boolean(getTranscriptionApiKey("zoom", s));
     }
 
-    // Tinfoil realtime streams without an OpenWhispr account.
     if (s.cloudTranscriptionProvider === "tinfoil") {
       const provider = getTranscriptionProvider("tinfoil");
       const model = provider?.models.find((m) => m.id === s.cloudTranscriptionModel);
       return !!model?.streaming && !!s.tinfoilApiKey;
     }
 
-    // Gemini Live streams over its own WSS on either credential; the batch
-    // Gemini model on the same provider stays on HTTP.
+    // Gemini Live streams over its own WSS; the batch Gemini model on the same
+    // provider stays on HTTP.
     if (s.cloudTranscriptionProvider === "gemini") {
-      if (!isGeminiLiveSelection(s)) return false;
-      if (s.cloudTranscriptionMode === "byok") return !!s.geminiApiKey;
-      return !!(isSignedInOverride ?? s.isSignedIn);
+      return isGeminiLiveSelection(s) && s.cloudTranscriptionMode === "byok" && !!s.geminiApiKey;
     }
 
     if (s.cloudTranscriptionMode === "byok" && s.cloudTranscriptionProvider === "elevenlabs") {
@@ -6217,85 +5370,17 @@ class AudioManager {
       return Boolean(getTranscriptionApiKey(s.cloudTranscriptionProvider, s));
     }
 
-    // The managed-cloud bootstrap only controls OpenWhispr Cloud. A user's
-    // BYOK realtime model must not be downgraded because managed dictation is
-    // configured for batch processing.
-    if (s.cloudTranscriptionMode === "openwhispr" && this.sttConfig?.dictation?.mode === "batch") {
-      return false;
-    }
-
     if (isOpenAiRealtimeSelection(s)) {
       // Realtime WS is OpenAI-only — other providers fall through to HTTP.
       if ((s.cloudTranscriptionProvider || "openai") !== "openai") return false;
-      if (s.cloudTranscriptionMode === "byok") return !!s.openaiApiKey;
-      if (s.cloudTranscriptionMode === "openwhispr") return !!(isSignedInOverride ?? s.isSignedIn);
-      return false;
+      return s.cloudTranscriptionMode === "byok" && !!s.openaiApiKey;
     }
 
-    if (s.cloudTranscriptionMode !== "openwhispr" || !(isSignedInOverride ?? s.isSignedIn)) {
-      return false;
-    }
-    if (!this.sttConfig) return false;
-    return this.sttConfig.dictation?.mode === "streaming";
+    return false;
   }
 
-  getPipelineCleanupOptions(
-    settings,
-    {
-      voiceAgentRequested = this.voiceAgentRequested,
-      translationRequested = this.translationRequested,
-      appCategory = null,
-      matchedRule = null,
-    } = {}
-  ) {
-    const hasPipeline =
-      resolveHostedSttPipelineVariant(this.sttConfig) === "gemma12" ||
-      this.sttConfig?.geminiPipeline === "gemma12" ||
-      this.sttConfig?.geminiPipeline === "gemma31";
-    if (
-      !hasPipeline ||
-      settings.useLocalWhisper ||
-      settings.cloudTranscriptionMode !== "openwhispr" ||
-      !settings.useCleanupModel ||
-      !isCloudCleanupMode() ||
-      !isLlmSelectionAllowed(usePolicyStore.getState(), { mode: "openwhispr" }) ||
-      voiceAgentRequested ||
-      translationRequested
-    )
-      return undefined;
-    const languageContext = this.getEffectiveCleanupLanguageContext(settings);
-    return {
-      agentName: getAgentName() || "",
-      ...getCloudLlmDictionaryFields(settings),
-      ...(() => {
-        const toneStyle =
-          matchedRule || this.cleanupTakesTone(settings)
-            ? resolveDictationToneStyle(
-                settings.toneStyles,
-                appCategory,
-                matchedRule,
-                settings.toneStyleEnabled
-              )
-            : null;
-        const { customPrompt, toneFields } = resolveCloudCleanupTonePayload(
-          toneStyle,
-          this.getCustomPrompt(),
-          settings.uiLanguage || "en",
-          languageContext
-        );
-        return { customPrompt, ...toneFields };
-      })(),
-      ...languageContext,
-      locale: settings.uiLanguage || "en",
-    };
-  }
-
-  async warmupStreamingConnection({ isSignedIn: isSignedInOverride, warmMic = true } = {}) {
-    if (!this.isRecordingAllowedByPolicy()) {
-      logger.debug("Streaming warmup skipped by workspace policy", {}, "streaming");
-      return false;
-    }
-    if (!this.shouldUseStreaming(isSignedInOverride)) {
+  async warmupStreamingConnection({ warmMic = true } = {}) {
+    if (!this.shouldUseStreaming()) {
       logger.debug("Streaming warmup skipped - not in streaming mode", {}, "streaming");
       return false;
     }
@@ -6306,7 +5391,7 @@ class AudioManager {
       let warmupSessionOptions = null;
       const [, wsResult] = await Promise.all([
         this.cacheMicrophoneDeviceId(),
-        withSessionRefresh(async () => {
+        (async () => {
           const settings = getSettings();
           warmupSessionOptions = buildStreamingSessionOptions({
             providerName,
@@ -6315,44 +5400,19 @@ class AudioManager {
             keyterms: this.getKeyterms(),
             voiceAgentRequested: false,
             translationRequested: false,
-            geminiSmartAllowed: providerName === "gemini" ? canUseGeminiSmartCleanup() : false,
-            cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
-            // Warmup runs while idle, so the socket is for an ordinary
-            // dictation into the app the last start learned in time (Tone &
-            // Style). With no app known, a start whose cleanup takes a tone
-            // mints no combined cleanup, so neither does warmup.
-            pipelineOptions:
-              (this.cleanupTakesTone(settings) || hasEnabledAppRules(settings.appDictationRules)) &&
-              !this.lastToneAppCategory
-                ? undefined
-                : this.getPipelineCleanupOptions(settings, {
-                    voiceAgentRequested: false,
-                    translationRequested: false,
-                    appCategory: this.lastToneAppCategory,
-                  }),
+            cleanupReachable: Boolean(getEffectiveCleanupModel()),
           });
           const res = await provider.warmup(warmupSessionOptions);
-          // Throw error to trigger retry if AUTH_EXPIRED
           if (!res.success && res.code) {
             const err = new Error(res.error || "Warmup failed");
             err.code = res.code;
             throw err;
           }
           return res;
-        }),
+        })(),
       ]);
 
       if (wsResult.success) {
-        if (
-          providerName === "gemini" &&
-          warmupSessionOptions?.mode === "openwhispr" &&
-          typeof wsResult.supportsLivePartials === "boolean"
-        ) {
-          (this._geminiLivePartialsByLanguage ??= new Map()).set(
-            warmupSessionOptions.language || "auto",
-            wsResult.supportsLivePartials
-          );
-        }
         // Pre-load AudioWorklet module so first recording is faster
         try {
           const audioContext = await this.getOrCreateAudioContext();
@@ -6557,9 +5617,6 @@ class AudioManager {
       result: res,
     });
     if (fallbackReason) {
-      // The cached config advertised a route the server no longer grants: drop
-      // it so the next recording refetches instead of retrying a denied route.
-      if (res.code === "FEATURE_NOT_ENABLED") this.invalidateSttConfig();
       if (activeProvider === HOSTED_STT_PROVIDER) {
         this.streamingFallbackReason = fallbackReason;
       }
@@ -6571,13 +5628,6 @@ class AudioManager {
       );
       return { needsFallback: true };
     }
-    if (res.code === "LIMIT_REACHED" && Number.isFinite(res.details?.wordsUsed)) {
-      // Same upgrade prompt a batch upload opens when it crosses the quota.
-      window.electronAPI?.notifyLimitReached?.({
-        wordsUsed: res.details.wordsUsed,
-        limit: Number.isFinite(res.details.limit) ? res.details.limit : 2000,
-      });
-    }
     const err = errorFromIpcResult({
       ...res,
       error: res.error || "Failed to start streaming session",
@@ -6586,24 +5636,7 @@ class AudioManager {
     throw err;
   }
 
-  // Why this cloud upload is batch instead of the managed Hosted STT stream, for
-  // the rollout's fallback-rate metric. Cleared on read: it describes one recording.
-  consumeStreamingFallbackReason(settings) {
-    const reason = this.streamingFallbackReason;
-    this.streamingFallbackReason = null;
-    if (reason) return reason;
-    const route = resolveManagedHostedSttRoute({
-      settings,
-      sttConfig: this.sttConfig,
-      language: this.getEffectiveSttLanguage(settings),
-    });
-    return route === "language_unsupported" ? route : undefined;
-  }
-
-  async startStreamingRecording(
-    forceDefaultMic = false,
-    sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES)
-  ) {
+  async startStreamingRecording(forceDefaultMic = false, sameOwner = () => true) {
     let acquiredStream = null;
     let usedPreparedCapture = false;
     let sessionId = null;
@@ -6612,10 +5645,6 @@ class AudioManager {
     let startWasCancelled = () => false;
     this._startInProgress = true;
     try {
-      if (!this.isRecordingAllowedByPolicy()) {
-        logger.warn("Streaming recording blocked by workspace policy", {}, "audio");
-        return false;
-      }
       if (this.streamingStartInProgress) {
         return false;
       }
@@ -6628,12 +5657,9 @@ class AudioManager {
 
       this.stopRequestedDuringStreamingStart = false;
       this._recordingOwner = sameOwner;
-      const activationGeneration = this._activationCaptureGeneration ?? 0;
-      if (
-        !sameOwner() ||
-        !(await this._beginActivationCapture()) ||
-        activationGeneration !== (this._activationCaptureGeneration ?? 0)
-      ) {
+      // A cancel while the microphone opens bumps this, so the start gives up.
+      const startGeneration = this._startGeneration ?? 0;
+      if (!sameOwner()) {
         this._settleStreamingStart();
         return false;
       }
@@ -6646,7 +5672,7 @@ class AudioManager {
       this._activeStreamingSessionId = sessionId;
       providerName = this.getStreamingProviderName();
       this._activeStreamingProviderName = providerName;
-      this._activeStreamingConfig = { ...this.sttConfig };
+      this._activeStreamingConfig = {};
       const ownsSession = () => this._activeStreamingSessionId === sessionId && sameOwner();
       const cancellationGeneration = this._streamingCancellationGeneration;
       startWasCancelled = () => cancellationGeneration !== this._streamingCancellationGeneration;
@@ -6716,7 +5742,8 @@ class AudioManager {
       const stream = prepared?.stream ?? (await this._acquireCaptureStream(constraints));
       acquiredStream = stream;
       const tMedia = performance.now();
-      if (!sameOwner()) throw new DOMException("Transcription cancelled", "AbortError");
+      if (!sameOwner() || startGeneration !== (this._startGeneration ?? 0))
+        throw new DOMException("Transcription cancelled", "AbortError");
 
       if (assemblyAiAudioQueue) {
         // Give an early stop ownership of the mic before worklet setup awaits.
@@ -6867,8 +5894,7 @@ class AudioManager {
         }
         logger.error("Streaming provider error", { error }, "streaming");
         assemblyAiAudioQueue?.cancel();
-        // Managed Hosted STT refuses a second concurrent recording on the account,
-        // and any of these sockets can drop mid-recording. The fallback recorder
+        // Any of these sockets can drop mid-recording. The fallback recorder
         // has the whole capture, so keep recording and let stop upload it rather
         // than cutting the user off behind an error.
         if (failsOver) {
@@ -6943,23 +5969,10 @@ class AudioManager {
       }
       await this.beginMicRecovery(stream);
 
-      // A combined cleanup's prompt is fixed when its session is minted, so when
-      // the cleanup takes a tone the start waits briefly for the app being
-      // dictated into before minting. Audio from the wait is held until the
-      // session has started: with no warm socket main has nowhere to buffer it,
-      // and a warm one minted for another app is replaced. An app not known by
-      // then (a Wayland AT-SPI target takes about a second) gets no combined
-      // cleanup: /api/reason cleans up in its tone at stop.
-      const pipelineSettings = getSettings();
-      const needsPipelineToneWait =
-        (providerName === HOSTED_STT_PROVIDER || providerName === "gemini") &&
-        (this.cleanupTakesTone(pipelineSettings) ||
-          hasEnabledAppRules(pipelineSettings.appDictationRules)) &&
-        this.getPipelineCleanupOptions(pipelineSettings);
       const needsLanguageWait =
         Boolean(this.toneStylePromise) && this._ruleSttLanguages().length > 0;
       let earlyTarget = null;
-      if (needsPipelineToneWait || needsLanguageWait) {
+      if (needsLanguageWait) {
         heldFrames ??= [];
         const waitMs = Math.max(0, this.toneStyleStartDeadline - performance.now());
         earlyTarget = await this.resolveActiveDictationTarget(waitMs);
@@ -6976,27 +5989,11 @@ class AudioManager {
         this._settleStreamingStart();
         return false;
       }
-      if (needsPipelineToneWait || needsLanguageWait) {
+      if (needsLanguageWait) {
         this.lastToneAppCategory = earlyTarget?.appCategory ?? null;
       }
-      const earlyTranslation = earlyTarget?.matchedRule?.overrides?.translationTarget;
-      const ruleDisablesCombinedCleanup =
-        earlyTarget?.matchedRule?.style?.mode === "raw" ||
-        earlyTarget?.matchedRule?.style?.mode === "custom" ||
-        Boolean(earlyTranslation && earlyTranslation !== "off");
-      this._activePipelineOptions =
-        ruleDisablesCombinedCleanup ||
-        ((this.cleanupTakesTone(pipelineSettings) ||
-          hasEnabledAppRules(pipelineSettings.appDictationRules)) &&
-          !this.lastToneAppCategory)
-          ? undefined
-          : this.getPipelineCleanupOptions(pipelineSettings, {
-              appCategory: this.lastToneAppCategory,
-              matchedRule: earlyTarget?.matchedRule ?? null,
-            });
-
       // 4. Connect WebSocket.
-      const result = await withSessionRefresh(async () => {
+      const result = await (async () => {
         if (!sameOwner() || startWasCancelled())
           throw new DOMException("Transcription cancelled", "AbortError");
         const streamingSettings =
@@ -7013,13 +6010,8 @@ class AudioManager {
           keyterms: this.getKeyterms(),
           voiceAgentRequested: this.voiceAgentRequested,
           translationRequested: this.translationRequested,
-          geminiSmartAllowed: providerName === "gemini" ? canUseGeminiSmartCleanup() : false,
-          cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
-          pipelineOptions: this._activePipelineOptions,
+          cleanupReachable: Boolean(getEffectiveCleanupModel()),
         });
-        // Decided from the credentials this session opens with, so a mode
-        // switch before stop cannot move its words in or out of Cloud usage.
-        this._streamingMeteredByCloud = isCloudMeteredStream(sessionOptions);
         if (isLiveCapture)
           sessionOptions.liveCaptureId = this._activeStreamingConfig.liveCapture.id;
         if (providerName === "sarvam") {
@@ -7035,29 +6027,21 @@ class AudioManager {
         } else {
           this.streamingSupportsLivePartials = res?.supportsLivePartials !== false;
         }
-        if (providerName === "gemini" && sessionOptions.mode === "openwhispr" && res?.success) {
-          (this._geminiLivePartialsByLanguage ??= new Map()).set(
-            sessionOptions.language || "auto",
-            this.streamingSupportsLivePartials
-          );
-        }
         if (!this.streamingSupportsLivePartials) {
           if (streamingPreviewOpened || captureSettings.showTranscriptionPreview) {
             window.electronAPI?.hideDictationPreview?.();
           }
         } else if (
-          (initialPreviewSupport === "pending" || initialPreviewSupport === "unsupported") &&
+          initialPreviewSupport === "unsupported" &&
           res?.success &&
           !startWasCancelled() &&
           !this.stopRequestedDuringStreamingStart
         ) {
           openStreamingPreview();
         }
-        // The user is gone: no upgrade prompt, session refresh or retry for this answer.
         if (startWasCancelled()) return res;
-
         return this.classifyStreamingStartResult(res, { useLocalWhisper });
-      });
+      })();
       const tWs = performance.now();
       this._settleStreamingStart();
       if (startWasCancelled()) return false;
@@ -7094,7 +6078,7 @@ class AudioManager {
       if (result.needsFallback) {
         if (this._earlyStreamingCaptureStop) {
           // Stop already closed the mic. Let the normal batch pipeline recheck
-          // the selected route and policy using the capture we retained.
+          // the selected route using the capture we retained.
           assemblyAiAudioQueue.cancel();
           return this.stopStreamingRecording({ batchFallback: true });
         }
@@ -7136,7 +6120,7 @@ class AudioManager {
       return true;
     } catch (error) {
       const stopRequested = this.stopRequestedDuringStreamingStart;
-      this._cancelActivationCapture(this._takeActivationCapture());
+      this._invalidatePendingStart();
       this._settleStreamingStart();
       this.stopRequestedDuringStreamingStart = false;
       if (streamingPreviewOpened) {
@@ -7187,11 +6171,7 @@ class AudioManager {
       let errorTitle = "Streaming Error";
       let errorDescription = `Failed to start streaming: ${error.message}`;
 
-      if (error.code === "AUTH_EXPIRED" || error.code === "AUTH_REQUIRED") {
-        errorTitle = "Sign-in Required";
-        errorDescription =
-          "Your OpenWhispr Cloud session is unavailable. Please sign in again from Settings.";
-      } else if (error.code === "NETWORK_ERROR") {
+      if (error.code === "NETWORK_ERROR") {
         errorTitle = "streaming.errors.cloudUnreachable.title";
         errorDescription = error.messageKey || "streaming.errors.cloudUnreachable.generic";
       }
@@ -7363,9 +6343,6 @@ class AudioManager {
     this.micRecovery.stop();
 
     const completion = this.finishAssemblyAiCapture();
-    if (this._activationCapture) {
-      void window.electronAPI?.stopActivationCapture?.(this._activationCapture).catch(() => {});
-    }
     this._earlyStreamingCaptureStop = {
       stoppedAt: Date.now(),
       completion,
@@ -7393,9 +6370,8 @@ class AudioManager {
 
     const sessionId = this._activeStreamingSessionId;
     const spool = this._takeRecordingSpool();
-    const delivery = { activationCapture: this._takeActivationCapture(), batchFallback };
-    if (delivery.activationCapture && !this._earlyStreamingCaptureStop)
-      void window.electronAPI?.stopActivationCapture?.(delivery.activationCapture).catch(() => {});
+    this._invalidatePendingStart();
+    const delivery = { batchFallback };
     const stopPromise = this._finalizeStreamingRecording(sessionId, delivery);
     this._streamingStopPromise = stopPromise;
     this._streamingStopMode = "finalize";
@@ -7403,7 +6379,6 @@ class AudioManager {
       return await stopPromise;
     } finally {
       // The stop settles at delivery; the spool waits until the result is saved.
-      this._cancelActivationCapture(delivery.activationCapture);
       if (spool) void Promise.resolve(delivery.resultHandled).finally(() => spool.finish());
       if (this._streamingStopPromise === stopPromise) {
         this._streamingStopPromise = null;
@@ -7440,7 +6415,7 @@ class AudioManager {
   }
 
   async cancelStreamingRecording() {
-    this._cancelActivationCapture(this._takeActivationCapture());
+    this._invalidatePendingStart();
     if (this._streamingStopPromise) {
       if (this._streamingStopMode === "finalize") {
         this._activeProcessingPipeline = null;
@@ -7550,7 +6525,7 @@ class AudioManager {
     const provider = this.getStreamingProvider(providerName);
     const liveCapture = this._activeStreamingConfig?.liveCapture;
     const cancellationGeneration = this._streamingCancellationGeneration;
-    const sameOwner = this._recordingOwner ?? captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
+    const sameOwner = this._recordingOwner ?? (() => true);
     const wasCancelled = () =>
       !sameOwner() || cancellationGeneration !== this._streamingCancellationGeneration;
     let cancelledSocketStop;
@@ -7717,7 +6692,6 @@ class AudioManager {
       if (wasCancelled()) return keepFencedTranscript();
       if (!fallbackBlob?.size) return true;
       const pipeline = this._startProcessingPipeline();
-      pipeline.activationCapture = delivery.activationCapture;
       this._localSpeechGateState = this._streamingSpeechGateState;
       await this.processAudio(
         fallbackBlob,
@@ -7844,12 +6818,6 @@ class AudioManager {
     );
 
     const stSettings = getSettings();
-    const meteredByCloud = this._streamingMeteredByCloud;
-    const streamingSttProcessingMs = Number.isFinite(pipelineFinal?.asrFinalMs)
-      ? Math.round(pipelineFinal.asrFinalMs)
-      : Math.round(tTerminate - t0);
-    const streamingAudioBytesSent =
-      stopResult?.audioBytesSent || pipelineFinal?.audioBytesSent || 0;
     const requestedLanguage =
       this._activeStreamingConfig?.sarvamInputLanguage ?? this.getEffectiveSttLanguage(stSettings);
     const streamingInputLanguage =
@@ -7860,7 +6828,6 @@ class AudioManager {
       this._activeStreamingConfig?.sarvamMode,
       streamingInputLanguage
     );
-    const streamingSttWordCount = countSpokenWords(finalText);
     // Reasoning below reassigns `finalText` to the cleaned-up/agent output, so
     // snapshot the pre-reasoning transcript now to report as `rawText` — matching
     // the batch path, which already keeps raw and processed text separate.
@@ -7870,129 +6837,12 @@ class AudioManager {
     let batchWarning = null;
     let batchFallbackResult = null;
     let failureReport = null;
-    const isHostedSttStream = providerName === HOSTED_STT_PROVIDER;
-    const detectedLanguageFields = isHostedSttStream
-      ? hostedSttDetectedLanguageFields(hostedSttFinal)
-      : {};
-    const languageRouting = evaluateHostedSttLanguageRouting({
-      language: streamingSttLanguage,
-      final: hostedSttFinal,
-      mode:
-        isHostedSttStream && stSettings.cloudTranscriptionMode === "openwhispr"
-          ? resolveHostedSttLanguageRoutingMode(this._activeStreamingConfig || this.sttConfig)
-          : undefined,
-    });
-    const hostedSttLanguageRouting = languageRouting.comparison
-      ? {
-          ...languageRouting.comparison,
-          fallbackAvailable:
-            fallbackBlob?.size > 0 && resolveStreamingFallbackTarget(stSettings) === "cloud",
-        }
-      : undefined;
-    const hostedSttCleanup = pipelineFinal?.cleanup;
-    const hostedSttTelemetry = { hostedSttLanguageRouting, hostedSttCleanup };
-    // A request whose text isn't the combined cleanup (a language fallback, a
-    // cleanup redone through /api/reason, an agent command) must not report a
-    // completed pipeline cleanup as its own.
-    const uncombinedTelemetry = {
-      hostedSttLanguageRouting,
-      hostedSttCleanup: hostedSttCleanup?.status === "complete" ? undefined : hostedSttCleanup,
-    };
-    if (isHostedSttStream && languageRouting.comparison) {
-      logger.info(
-        "Hosted STT language routing comparison",
-        {
-          ...languageRouting.comparison,
-          fallbackAvailable:
-            fallbackBlob?.size > 0 && resolveStreamingFallbackTarget(stSettings) === "cloud",
-        },
-        "streaming"
-      );
-    }
-
-    // Hosted STT renders speech outside its 25 languages as confident nonsense.
-    // With a confident final estimate, send the kept recording through Cloud
-    // as the same "auto" request the user makes without Hosted STT, before any
-    // cleanup spends a call on the discarded text.
-    if (
-      isHostedSttStream &&
-      fallbackBlob?.size > 0 &&
-      resolveStreamingFallbackTarget(stSettings) === "cloud" &&
-      languageRouting.fallback
-    ) {
-      logger.info(
-        "Hosted STT detected an unsupported language, re-transcribing through Cloud",
-        detectedLanguageFields,
-        "streaming"
-      );
-      // Hosted STT's text is the nonsense this path exists to catch, so it is
-      // never kept: a failed re-transcription ends as a batch recording's would.
-      const failLanguageFallback = (error) => {
-        logger.error(
-          "Language re-transcription failed, discarding the Hosted STT transcript",
-          { error: error.message, code: error.code },
-          "streaming"
-        );
-        finalText = "";
-        const outcome = transcriptionFailureOutcome(error);
-        failureReport = limitRefusalReport(
-          outcome.report,
-          outcome.keepAudio && Boolean(this.lastAudioBlob)
-        );
-        if (outcome.keepAudio) {
-          // error.transcript is Cloud's re-transcription, never Hosted STT's text.
-          delivery.resultHandled = this.saveFailedTranscription(
-            error.message,
-            error.code || null,
-            { durationSeconds, analyticsOccurredAt: analyticsOccurredAt.toISOString() },
-            { transcript: error.transcript, clientTranscriptionId: error.transcriptClientId }
-          );
-        }
-      };
-      try {
-        await this._settleSttLanguage();
-        const batchResult = await this.processWithOpenWhisprCloud(
-          fallbackBlob,
-          {
-            durationSeconds,
-            analyticsOccurredAt: analyticsOccurredAt.toISOString(),
-            streamingFallbackReason:
-              languageRouting.comparison && !languageRouting.comparison.legacyFallback
-                ? "language_supported_score_low"
-                : "language_detected_unsupported",
-            detectedLanguageFields,
-            ...uncombinedTelemetry,
-          },
-          wasCancelled
-        );
-        if (wasCancelled()) return keepFencedTranscript();
-        if (batchResult?.text) {
-          finalText = batchResult.text;
-          usedBatchFallback = true;
-          batchFallbackResult = batchResult;
-          batchWarning = batchResult.warning || null;
-        } else {
-          failLanguageFallback(
-            Object.assign(new Error("No speech detected in audio"), { code: "NO_SPEECH_DETECTED" })
-          );
-        }
-      } catch (languageFallbackErr) {
-        if (wasCancelled())
-          return keepFencedTranscript(
-            typeof languageFallbackErr?.transcript === "string"
-              ? languageFallbackErr.transcript
-              : ""
-          );
-        failLanguageFallback(languageFallbackErr);
-      }
-    }
-
-    let usedCloudReasoning = false;
-    let combinedCleanup = false;
+    const detectedLanguageFields =
+      providerName === HOSTED_STT_PROVIDER ? hostedSttDetectedLanguageFields(hostedSttFinal) : {};
     let scriptHandled = false;
     let finalizeStSettings = stSettings;
     let finalizeStTranslationRequested = this.translationRequested;
-    // The Cloud batch path already ran its own cleanup, agent or translation.
+    // The batch path already ran its own cleanup, agent or translation.
     if (finalText && !usedBatchFallback) {
       const reasoningStart = performance.now();
       const agentName = getAgentName();
@@ -8037,13 +6887,12 @@ class AudioManager {
         !effectiveTranslationRequested &&
         providerCleanupStandsIn(effectiveStSettings, {
           cleanupReachable: route.cleanupReachable,
-          providerLlmAllowed: canUseGeminiSmartCleanup(),
+          providerLlmAllowed: true,
           hasAppRuleStyle,
         });
       if (!geminiSmartStandsIn) {
         this._noteCleanupRoute(effectiveStSettings, route, { skipCleanup });
       }
-      const isCloudCleanup = isCloudCleanupMode();
       const toneStyle =
         !geminiSmartStandsIn && route.kind === "cleanup"
           ? await this.consumeToneStyle(finalText)
@@ -8067,84 +6916,6 @@ class AudioManager {
           logger.info(
             "Streaming dictation-agent complete",
             { reasoningDurationMs: Math.round(performance.now() - reasoningStart) },
-            "streaming"
-          );
-        } else if (route.kind === "cleanup" && isCloudCleanup) {
-          const context = this.getEffectiveCleanupLanguageContext(
-            effectiveStSettings,
-            route.config.language
-          );
-          const { customPrompt, usesSavedPrompt, toneFields } = resolveCloudCleanupTonePayload(
-            toneStyle,
-            this.getCustomPrompt(),
-            effectiveStSettings.uiLanguage || "en",
-            context
-          );
-          // ASR finished but the combined cleanup didn't: paste the raw text, as
-          // any other failed cleanup does. Graceful status:"fallback" still falls
-          // through to /api/reason below.
-          if (pipelineFinal?.cleanupError && pipelineFinal?.cleanupStatus !== "fallback") {
-            throw Object.assign(
-              new Error(`Combined cleanup did not finish: ${pipelineFinal.cleanupError}`),
-              { messageKey: "app.toasts.cleanupFailed.title" }
-            );
-          }
-          combinedCleanup =
-            matchedRule?.style.mode !== "custom" &&
-            pipelineFinal?.cleanupStatus === "complete" &&
-            pipelineFinal.cleanupOptions?.cleanupScript === context.cleanupScript &&
-            pipelineFinal.cleanupOptions?.cleanupEnglishVariant === context.cleanupEnglishVariant &&
-            JSON.stringify(pipelineFinal.cleanupOptions) ===
-              JSON.stringify(this._activePipelineOptions) &&
-            typeof pipelineFinal.cleanupText === "string" &&
-            hasTextContent(pipelineFinal.cleanupText) &&
-            (usesSavedPrompt || isPlausibleCombinedCleanup(finalText, pipelineFinal.cleanupText));
-          const reasonResult = combinedCleanup
-            ? { success: true, text: pipelineFinal.cleanupText, model: hostedSttCleanup?.model }
-            : await withSessionRefresh(async () => {
-                throwIfRecordingCancelled(wasCancelled);
-                const res = await window.electronAPI.cloudReason(finalText, {
-                  agentName,
-                  promptMode: "cleanup",
-                  purpose: "cleanup",
-                  ...getCloudLlmDictionaryFields(effectiveStSettings),
-                  customPrompt,
-                  ...toneFields,
-                  ...context,
-                  locale: effectiveStSettings.uiLanguage || "en",
-                  sttProvider: providerName,
-                  sttModel: streamingSttModel,
-                  sttProcessingMs: streamingSttProcessingMs,
-                  sttWordCount: streamingSttWordCount,
-                  sttLanguage: streamingSttLanguage,
-                  ...detectedLanguageFields,
-                  ...uncombinedTelemetry,
-                  audioDurationMs: durationSeconds ? Math.round(durationSeconds * 1000) : undefined,
-                  audioSizeBytes: streamingAudioBytesSent || undefined,
-                  audioFormat: "linear16",
-                });
-                if (!res.success) {
-                  const err = new Error(res.error || "Cloud reasoning failed");
-                  err.code = res.code;
-                  throw err;
-                }
-                return res;
-              });
-
-          usedCloudReasoning = !combinedCleanup;
-          if (reasonResult.success && hasTextContent(reasonResult.text)) {
-            if (!usesSavedPrompt) assertValidCleanupOutput(finalText, reasonResult.text);
-            finalText = reasonResult.text;
-            scriptHandled =
-              !!context.cleanupScript && (combinedCleanup || reasonResult.cleanupApplied === true);
-          }
-
-          logger.info(
-            "Streaming reasoning complete",
-            {
-              reasoningDurationMs: Math.round(performance.now() - reasoningStart),
-              model: reasonResult.model,
-            },
             "streaming"
           );
         } else if (route.kind === "cleanup") {
@@ -8176,34 +6947,14 @@ class AudioManager {
             agentName,
             route,
             wasCancelled,
-            cleanup: isCloudCleanup
-              ? {
-                  mode: "cloudReason",
-                  meta: {
-                    sttProvider: providerName,
-                    sttModel: streamingSttModel,
-                    sttProcessingMs: streamingSttProcessingMs,
-                    sttWordCount: streamingSttWordCount,
-                    sttLanguage: streamingSttLanguage,
-                    ...detectedLanguageFields,
-                    ...uncombinedTelemetry,
-                    audioDurationMs: durationSeconds
-                      ? Math.round(durationSeconds * 1000)
-                      : undefined,
-                    audioSizeBytes: streamingAudioBytesSent || undefined,
-                    audioFormat: "linear16",
-                  },
-                  log: { level: "error", channel: "streaming" },
-                }
-              : {
-                  mode: "model",
-                  model: getEffectiveCleanupModel(),
-                  log: { level: "error", channel: "streaming" },
-                },
+            cleanup: {
+              mode: "model",
+              model: getEffectiveCleanupModel(),
+              log: { level: "error", channel: "streaming" },
+            },
           });
           finalText = resolveTranslatedText(finalText, chainResult);
           scriptHandled = chainResult.scriptHandled;
-          usedCloudReasoning = chainResult.usedCloudReasoning || usedCloudReasoning;
         }
       } catch (reasonError) {
         if (wasCancelled()) return keepFencedTranscript();
@@ -8283,7 +7034,6 @@ class AudioManager {
       fallbackBlob?.size > 0
     ) {
       const current = getSettings();
-      const target = resolveStreamingFallbackTarget(current);
       const captureRoute = liveCapture
         ? { provider: liveCapture.provider, model: liveCapture.model }
         : providerName === "sarvam"
@@ -8291,60 +7041,35 @@ class AudioManager {
           : null;
       if (
         captureRoute &&
-        (target !== "byok" ||
-          (current.cloudTranscriptionProvider || "openai") !== captureRoute.provider ||
+        ((current.cloudTranscriptionProvider || "openai") !== captureRoute.provider ||
           current.cloudTranscriptionModel !== captureRoute.model ||
           current.useLocalWhisper ||
-          isSelfHostedTranscription(current) ||
-          getManagedTranscriptionResolution())
+          isSelfHostedTranscription(current))
       ) {
         failBatchFallback(new Error("Transcription settings changed during recording"));
-      } else if (target === "skip") {
-        logger.warn(
-          "Skipping batch fallback: OpenWhispr Cloud session signed out",
-          {},
-          "streaming"
-        );
-        failBatchFallback(cloudSignInRequiredError());
       } else {
         logger.info(
           "Streaming produced no text, falling back to batch transcription",
-          { durationSeconds, blobSize: fallbackBlob.size, target },
+          { durationSeconds, blobSize: fallbackBlob.size },
           "streaming"
         );
         try {
           await this._settleSttLanguage();
-          // Cloud records usage server-side via /api/transcribe; BYOK has no metering.
-          const batchResult =
-            target === "cloud"
-              ? await this.processWithOpenWhisprCloud(
-                  fallbackBlob,
-                  {
-                    durationSeconds,
-                    analyticsOccurredAt: analyticsOccurredAt.toISOString(),
-                    // The tag feeds the Hosted STT rollout's fallback rate; other
-                    // providers still fall back, just untagged.
-                    ...(isHostedSttStream
-                      ? { streamingFallbackReason: failoverReason || "stream_no_final" }
-                      : {}),
-                  },
-                  wasCancelled
-                )
-              : await this.processWithOpenAIAPI(
-                  fallbackBlob,
-                  {
-                    durationSeconds,
-                    ...(providerName === "sarvam" && {
-                      sarvamMode: this._activeStreamingConfig?.sarvamMode,
-                      sarvamInputLanguage: streamingInputLanguage,
-                      sarvamCaptureId: this._activeStreamingConfig?.sarvamCaptureId,
-                    }),
-                    ...(providerName === "gemini" && {
-                      geminiMode: this._activeStreamingConfig?.geminiMode,
-                    }),
-                  },
-                  wasCancelled
-                );
+          const batchResult = await this.processWithOpenAIAPI(
+            fallbackBlob,
+            {
+              durationSeconds,
+              ...(providerName === "sarvam" && {
+                sarvamMode: this._activeStreamingConfig?.sarvamMode,
+                sarvamInputLanguage: streamingInputLanguage,
+                sarvamCaptureId: this._activeStreamingConfig?.sarvamCaptureId,
+              }),
+              ...(providerName === "gemini" && {
+                geminiMode: this._activeStreamingConfig?.geminiMode,
+              }),
+            },
+            wasCancelled
+          );
           if (wasCancelled()) return keepFencedTranscript();
           if (batchResult?.text) {
             finalText = batchResult.text;
@@ -8378,7 +7103,6 @@ class AudioManager {
         if (wasCancelled()) return keepFencedTranscript();
       }
       const tBeforePaste = performance.now();
-      const clientTotalMs = Math.round(tBeforePaste - t0);
       const clientTranscriptionId =
         batchFallbackResult?.clientTranscriptionId || crypto.randomUUID();
       const resultAnalyticsOccurredAt =
@@ -8392,19 +7116,6 @@ class AudioManager {
       };
       await this.resolveActiveAppRule();
       if (wasCancelled()) return keepFencedTranscript();
-      const completion = {
-        success: true,
-        rawText: batchFallbackResult?.rawText ?? rawStreamingText,
-        assistantConversation: this.pendingAssistantConversation,
-        selectionEdit: this.pendingSelectionEdit,
-      };
-      await this._completeActivationCapture(delivery.activationCapture, completion);
-      if (wasCancelled()) return keepFencedTranscript();
-      this._recordDictationCompleted({
-        ...completion,
-        clientTranscriptionId,
-        analyticsOccurredAt: resultAnalyticsOccurredAt,
-      });
       delivery.resultHandled = this.onTranscriptionComplete?.(
         {
           success: true,
@@ -8413,72 +7124,11 @@ class AudioManager {
           source: batchFallbackResult?.source || `${providerName}-streaming`,
           clientTranscriptionId,
           analyticsOccurredAt: resultAnalyticsOccurredAt,
-          // The upgrade prompt opens on these, as after a batch recording.
-          ...(batchFallbackResult?.limitReached
-            ? {
-                limitReached: true,
-                wordsUsed: batchFallbackResult.wordsUsed,
-                wordsRemaining: batchFallbackResult.wordsRemaining,
-              }
-            : {}),
           ...this._takePendingResultExtras(),
           ...(batchWarning ? { warning: batchWarning } : {}),
         },
         sameOwner
       );
-
-      // Only a stream on OpenWhispr Cloud credentials draws on the account's
-      // word allowance; opted-in history and insights sync push the local row
-      // of every other stream themselves.
-      if (!usedBatchFallback && meteredByCloud) {
-        (async () => {
-          try {
-            await withSessionRefresh(async () => {
-              if (!sameOwner()) return;
-              const res = await window.electronAPI.cloudStreamingUsage(
-                combinedCleanup ? rawStreamingText : finalText,
-                durationSeconds ?? 0,
-                {
-                  sendLogs: !usedCloudReasoning,
-                  sttProvider: providerName,
-                  sttModel: streamingSttModel,
-                  sttProcessingMs: streamingSttProcessingMs,
-                  sttLanguage: streamingSttLanguage,
-                  ...detectedLanguageFields,
-                  ...(combinedCleanup ? hostedSttTelemetry : uncombinedTelemetry),
-                  audioSizeBytes: streamingAudioBytesSent || undefined,
-                  audioFormat: "linear16",
-                  clientTotalMs,
-                  // Always sent, like the batch cloud path: this id is what
-                  // makes the row the server writes and the local one the same
-                  // event. Held back until opt-in, a later sync would push the
-                  // local copy under a second id and double every total.
-                  clientTranscriptionId,
-                  ...(analyticsSyncEnabled()
-                    ? {
-                        localDate: localDateKey(analyticsOccurredAt),
-                        analyticsOccurredAt: analyticsOccurredAt.toISOString(),
-                        analyticsWordCount: streamingSttWordCount,
-                        analyticsCounterVersion: ANALYTICS_COUNTER_VERSION,
-                      }
-                    : {}),
-                }
-              );
-              if (!res.success) {
-                const err = new Error(res.error || "Streaming usage recording failed");
-                err.code = res.code;
-                throw err;
-              }
-            });
-          } catch (err) {
-            logger.error("Failed to report streaming usage", { error: err.message }, "streaming");
-          }
-          notifyUsageChanged();
-        })();
-      } else if (batchFallbackResult?.source === "openwhispr") {
-        // /api/transcribe recorded the Cloud upload's words.
-        notifyUsageChanged();
-      }
 
       logger.info(
         "Streaming total processing",

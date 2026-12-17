@@ -8,7 +8,6 @@ import { Loader2, Sparkles, X, Trash2, Archive } from "./icons";
 import TranscriptionItem from "./ui/TranscriptionItem";
 import ThemedEmptyIllustration from "./ui/ThemedEmptyIllustration";
 import DictationHotkeyHint from "./ui/DictationHotkeyHint";
-import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
 import historyEmptyLight from "../assets/empty-states/home-history-light.svg";
 import historyEmptyDark from "../assets/empty-states/home-history-dark.svg";
 import type { TranscriptionItem as TranscriptionItemType } from "../types/electron";
@@ -16,8 +15,6 @@ import { formatDateGroup } from "../utils/dateFormatting";
 import { useUpcomingEvents } from "../hooks/useUpcomingEvents";
 import UpcomingMeetings from "./UpcomingMeetings";
 import { useSettingsStore } from "../stores/settingsStore";
-import { effectiveLocalHistoryEnabled } from "../stores/policyRules";
-import { usePolicyStore } from "../stores/policyStore";
 import { useToneStylePrompt } from "../hooks/useToneStylePrompt";
 import ToneStyleBanner from "./toneStyle/ToneStyleBanner";
 import ToneStyleSetupDialog from "./toneStyle/ToneStyleSetupDialog";
@@ -43,7 +40,6 @@ interface HistoryViewProps {
   onRetryTranscription: (id: number, options?: { isRecover?: boolean }) => Promise<void>;
   showDiscarded: boolean;
   onToggleDiscarded: () => void;
-  userName?: string | null;
 }
 
 function HistoryView({
@@ -62,14 +58,10 @@ function HistoryView({
   onRetryTranscription,
   showDiscarded,
   onToggleDiscarded,
-  userName,
 }: HistoryViewProps) {
   const { t } = useTranslation();
   const locale = useUiLocale();
-  const personalDataRetentionEnabled = useSettingsStore((s) => s.dataRetentionEnabled);
-  const dataRetentionEnabled = usePolicyStore((policyState) =>
-    effectiveLocalHistoryEnabled(policyState, personalDataRetentionEnabled)
-  );
+  const dataRetentionEnabled = useSettingsStore((s) => s.dataRetentionEnabled);
   const { events, isLoading: eventsLoading, isConnected } = useUpcomingEvents();
   const toneStylePrompt = useToneStylePrompt();
   const [wrappedDismissed, setWrappedDismissed] = useState(
@@ -85,7 +77,6 @@ function HistoryView({
     localStorage.setItem(WRAPPED_BANNER_DISMISSED_KEY, "true");
     setWrappedDismissed(true);
   }, []);
-  const firstName = userName?.trim().split(/\s+/)[0];
   const hasHistory = history.length > 0;
   const showWrappedBanner =
     !wrappedDismissed &&
@@ -129,22 +120,8 @@ function HistoryView({
 
   return (
     <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 pt-4 pb-6")}>
-      {/* Hidden until the first load settles, so a returning user isn't greeted as new. */}
       <h2 className={cn("mb-4 text-xl text-primary", isLoading && !hasHistory && "invisible")}>
-        {firstName ? (
-          <BidiInterpolatedText
-            text={t(
-              hasHistory
-                ? "controlPanel.history.welcomeBackNamed"
-                : "controlPanel.history.welcomeNamed",
-              { name: BIDI_VALUE_TOKEN }
-            )}
-            value={firstName}
-            dir="auto"
-          />
-        ) : (
-          t(hasHistory ? "controlPanel.history.welcomeBack" : "controlPanel.history.welcome")
-        )}
+        {t(hasHistory ? "controlPanel.history.welcomeBack" : "controlPanel.history.welcome")}
       </h2>
       {showWrappedBanner && (
         <WrappedBanner onOpen={openWrappedDialog} onDismiss={dismissWrappedBanner} />
@@ -169,7 +146,6 @@ function HistoryView({
         onOpenChange={toneStylePrompt.setDialogOpen}
         onOpenSettings={onOpenSettings}
       />
-      {/* The Tone & Style banner offers to turn cleanup on itself. */}
       {!useCleanupModel && !aiCTADismissed && !toneStylePrompt.showBanner && (
         <div className="mb-3 relative rounded-lg border border-brand-solid/20 bg-brand-solid/5 dark:bg-brand-solid/10 p-3">
           <button
@@ -276,8 +252,6 @@ function HistoryView({
           )}
         </div>
 
-        {/* With history, drop the day cards by one date row (pt-2 + text-sm line + pb-2.5) so
-            the first one lines up with the first transcription. */}
         <div className={cn("hidden w-80 shrink-0 md:block", history.length > 0 && "pt-[2.375rem]")}>
           <UpcomingMeetings
             events={events}

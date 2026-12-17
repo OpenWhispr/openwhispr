@@ -835,34 +835,6 @@ test("after Disconnect, the row links to GitHub's authorizations page", async (t
   assert.deepEqual(opened, ["https://github.com/settings/apps/authorizations"]);
 });
 
-test("switching OpenWhispr accounts clears the previous account's Disconnect note", async (t) => {
-  const scopeListeners = new Set();
-  let broadcast = () => {};
-  const { container, broadcastStatus } = await renderGithubRow(t, {
-    status: GITHUB,
-    electronAPI: {
-      connectorDisconnect: async () => {
-        broadcast([DISCONNECTED]);
-        return { status: "disconnected" };
-      },
-      onActiveAccountScopeChanged: (callback) => {
-        scopeListeners.add(callback);
-        return () => scopeListeners.delete(callback);
-      },
-    },
-  });
-  broadcast = broadcastStatus;
-  await React.act(async () => click(button(container, "connectors.github.disconnect")));
-  assert.match(container.textContent, /connectors\.github\.disconnectedHint/);
-
-  await React.act(async () => {
-    for (const listener of [...scopeListeners]) listener({ accountId: "someone-else" });
-  });
-
-  assert.doesNotMatch(container.textContent, /connectors\.github\.disconnectedHint/);
-  assert.equal(hasButton(container, "connectors.github.reviewOnGithub"), false);
-});
-
 test("a failed Disconnect doesn't point at GitHub's authorizations page", async (t) => {
   const { container } = await renderGithubRow(t, {
     status: GITHUB,

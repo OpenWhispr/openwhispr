@@ -25,49 +25,6 @@ async function withMetadataServer(run) {
   }
 }
 
-test("a warm connection is reused only within the same credential mode", async () => {
-  await withMetadataServer(async (url, connections) => {
-    const streaming = new DeepgramStreaming();
-    streaming.buildWebSocketUrl = () => url;
-
-    try {
-      await streaming.warmup({ token: "managed-token", mode: "openwhispr" });
-      assert.equal(streaming.getCachedToken(), "managed-token");
-
-      // The main-process singleton serves BYOK and managed dictation alike: a
-      // BYOK session must neither ride the managed socket nor see its token.
-      await streaming.connect({ token: "byok-key", mode: "byok" });
-
-      assert.equal(connections.length, 2, "the managed warm socket was not reused");
-      assert.equal(streaming.hasWarmConnection(), false);
-      assert.equal(streaming.getCachedToken(), null, "the managed token was dropped");
-      assert.equal(streaming.mode, "byok");
-      assert.equal(
-        streaming.connectionOptions.mode,
-        "byok",
-        "a liveness reconnect must stay in the session's mode"
-      );
-    } finally {
-      streaming.cleanupAll();
-    }
-  });
-
-  await withMetadataServer(async (url, connections) => {
-    const streaming = new DeepgramStreaming();
-    streaming.buildWebSocketUrl = () => url;
-
-    try {
-      await streaming.warmup({ token: "managed-token", mode: "openwhispr" });
-      await streaming.connect({ token: "managed-token", mode: "openwhispr" });
-
-      assert.equal(connections.length, 1, "same-mode start rides the warm socket");
-      assert.equal(streaming.isConnected, true);
-    } finally {
-      streaming.cleanupAll();
-    }
-  });
-});
-
 test("a cold socket connects without server messages and survives slow capture setup", async () => {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(server, "listening");
@@ -320,25 +277,6 @@ test("a warm connection is reused when the two option sets build the same URL", 
   });
 });
 
-test("adopting a different mode before a warmup drops the other mode's token", async () => {
-  await withMetadataServer(async (url) => {
-    const streaming = new DeepgramStreaming();
-    streaming.buildWebSocketUrl = () => url;
-
-    try {
-      await streaming.warmup({ token: "byok-key", mode: "byok" });
-      // ipcHandlers adopts the incoming mode before consulting the token cache
-      // for a managed start, so the BYOK key can never be replayed as a token.
-      streaming.adoptMode({ mode: "openwhispr" });
-
-      assert.equal(streaming.getCachedToken(), null);
-      assert.equal(streaming.hasWarmConnection(), false);
-    } finally {
-      streaming.cleanupAll();
-    }
-  });
-});
-
 test("a BYOK key authenticates under Deepgram's Token scheme", async () => {
   await withMetadataServer(async (url, connections, authHeaders) => {
     const streaming = new DeepgramStreaming();
@@ -348,21 +286,6 @@ test("a BYOK key authenticates under Deepgram's Token scheme", async () => {
       await streaming.connect({ token: "byok-key", mode: "byok" });
 
       assert.deepEqual(authHeaders, ["Token byok-key"]);
-    } finally {
-      streaming.cleanupAll();
-    }
-  });
-});
-
-test("a managed grant token authenticates under the Bearer scheme", async () => {
-  await withMetadataServer(async (url, connections, authHeaders) => {
-    const streaming = new DeepgramStreaming();
-    streaming.buildWebSocketUrl = () => url;
-
-    try {
-      await streaming.connect({ token: "grant-token", mode: "openwhispr" });
-
-      assert.deepEqual(authHeaders, ["Bearer grant-token"]);
     } finally {
       streaming.cleanupAll();
     }

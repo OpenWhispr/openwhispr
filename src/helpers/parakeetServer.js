@@ -1,4 +1,3 @@
-const { runLocalModelOperation, localModelOperationSignal } = require("./localModelPolicyGate");
 const fs = require("fs");
 const path = require("path");
 const debugLogger = require("./debugLogger");
@@ -127,7 +126,7 @@ class ParakeetServerManager {
       this.wsServer
         .start(modelName, modelDir, modelRuntime, language, this._hotwordsFor(modelName))
         .then((reloaded) => {
-          // A dictation may have arrived while the reload waited for policy.
+          // A dictation may have arrived while the reload waited.
           if (reloaded === false && !stopSignal.aborted) this.refreshHotwordsSoon();
         })
         .catch((error) => {
@@ -228,25 +227,11 @@ class ParakeetServerManager {
   }
 
   async transcribe(audioBuffer, options = {}) {
-    const stopSignal = this.stopSignal;
-    const signal = options.signal ? AbortSignal.any([options.signal, stopSignal]) : stopSignal;
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      options.modelName ?? "",
-      () =>
-        this._policyAllowedTranscribe(audioBuffer, {
-          ...options,
-          signal: localModelOperationSignal(this, signal),
-        }),
-      { onAbort: () => !stopSignal.aborted && this.stopServer() }
-    );
-  }
-
-  async _policyAllowedTranscribe(audioBuffer, options = {}) {
     // Aborting stops scheduling further segments — the in-flight one finishes server-side.
-    const { modelName = "parakeet-tdt-0.6b-v3", language, signal, onProgress } = options;
-    let effectiveSignal = signal;
+    const { modelName = "parakeet-tdt-0.6b-v3", language, onProgress } = options;
+    let effectiveSignal = options.signal
+      ? AbortSignal.any([options.signal, this.stopSignal])
+      : this.stopSignal;
     const throwIfAborted = () => {
       if (effectiveSignal?.aborted) throw createAbortError("Parakeet transcription cancelled");
     };

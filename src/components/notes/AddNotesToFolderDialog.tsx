@@ -6,12 +6,7 @@ import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { cn } from "../lib/utils";
 import { formatDateGroup } from "../../utils/dateFormatting";
-import { useFolders, useShareCache, useSpaces } from "../../stores/noteStore";
-import { useSpacesInWorkspaceScope, useWorkspace } from "../../hooks/useWorkspace";
-import { useAuth } from "../../hooks/useAuth";
-import { canChangeSpaceNoteScope, spaceTransferAction } from "../../lib/spacePermissions";
-import { canOrganizeNote, resolveNotePermission } from "../../lib/notePermissions";
-import { privateSectionSpaces } from "../../lib/privateSection";
+import { useFolders, useSpaces } from "../../stores/noteStore";
 import { localMutationErrorKey } from "../../lib/localMutationError";
 import { useToast } from "../ui/useToast";
 import type { NoteItem, NoteMutationResult } from "../../types/electron";
@@ -50,17 +45,10 @@ export default function AddNotesToFolderDialog({
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [isAdding, setIsAdding] = useState(false);
-  // The tree's scope: adding a note moves it into this folder's space, so one the tree hides
-  // (another workspace's teamspace or Private) must never be offered. The query always names the
-  // spaces in scope, so a space the store hasn't read (a Private made since) can't let its notes
-  // through.
   const spaces = useSpaces();
-  const visibleSpaces = useSpacesInWorkspaceScope(spaces);
+  const visibleSpaces = spaces;
   const visibleSpaceIds = useMemo(() => visibleSpaces.map((s) => s.id), [visibleSpaces]);
   const folders = useFolders();
-  const shareByCloudId = useShareCache();
-  const { user } = useAuth();
-  const { workspaces, defaultWorkspaceId } = useWorkspace();
   const { toast } = useToast();
 
   useEffect(() => {
@@ -74,54 +62,15 @@ export default function AddNotesToFolderDialog({
     window.electronAPI.getNotes(null, 500, null, null, visibleSpaceIds).then(setAllNotes);
   }, [open, visibleSpaceIds]);
 
-  // Adding a note moves it into the folder's space, so it follows the tree's move rules: a note
-  // from that space, or one spaceTransferAction lets move there that the user may move. A team
-  // note never becomes private this way (Copy to Private makes a private copy); main refuses a
-  // synced one anyway.
   const availableNotes = useMemo(() => {
     const targetSpaceId = folders.find((f) => f.id === targetFolderId)?.space_id;
     const to = spaces.find((s) => s.id === targetSpaceId);
     if (!to) return [];
-    // As the tree's crossesUnknownWorkspace: until the default workspace is known, the Private
-    // section's pending Private may be another workspace's, so a move between its Privates could
-    // cross workspaces.
-    const sectionIds = new Set(privateSectionSpaces(visibleSpaces).map((space) => space.id));
-    const crossesUnknownWorkspace = (fromId: number): boolean =>
-      defaultWorkspaceId == null &&
-      fromId !== to.id &&
-      sectionIds.has(fromId) &&
-      sectionIds.has(to.id);
     return allNotes.filter((note) => {
       if (note.folder_id === targetFolderId) return false;
-      const from = spaces.find((s) => s.id === note.space_id);
-      if (!from) return false;
-      const isTeamNote = from.kind === "team";
-      const entry = note.cloud_id ? shareByCloudId.get(note.cloud_id) : null;
-      const permission = resolveNotePermission({
-        cachedPermission: entry?.access?.my_permission,
-        aclState: entry ? "loaded" : "unavailable",
-        isTeamNote,
-      });
-      if (!canOrganizeNote(permission, { isTeamNote, hasCloudCopy: !!note.cloud_id })) {
-        return false;
-      }
-      if (from.id === to.id) return true;
-      if (crossesUnknownWorkspace(from.id)) return false;
-      if (spaceTransferAction(from, to, { defaultWorkspaceId }) !== "move") return false;
-      const workspace = workspaces.find((w) => w.id === from.workspace_id) ?? null;
-      return canChangeSpaceNoteScope(note, from, user?.id ?? null, workspace);
+      return note.space_id === targetSpaceId;
     });
-  }, [
-    allNotes,
-    targetFolderId,
-    folders,
-    spaces,
-    visibleSpaces,
-    shareByCloudId,
-    defaultWorkspaceId,
-    workspaces,
-    user?.id,
-  ]);
+  }, [allNotes, targetFolderId, folders, spaces]);
 
   const filteredNotes = useMemo(() => {
     if (!search.trim()) return availableNotes;

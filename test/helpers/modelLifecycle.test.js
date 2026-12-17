@@ -167,29 +167,6 @@ test("a move made while the control panel is closed still reaches it, once", asy
   assert.deepEqual(toasts.takeQueuedRetiredModelSwitches(), [], "the first window told the user");
 });
 
-test("only a scope that sends its model hears about a move", async (t) => {
-  installBrowserGlobals(t, {
-    initialStorage: {
-      _llmScopeKeysMigrated: "1",
-      _providerSettingsMigrated: "1",
-      chatAgentMode: "openwhispr",
-      chatAgentProvider: "groq",
-      chatAgentModel: "openai/gpt-oss-120b",
-    },
-    window: { location: { search: "?panel=true" } },
-  });
-  const vite = await createRendererServer(t, { cachePrefix: "model-lifecycle-cloud-" });
-  const settings = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const store = await vite.ssrLoadModule("/models/registryData.js");
-  const toasts = await vite.ssrLoadModule("/stores/retiredModelSwitchStore.ts");
-  const data = structuredClone(seed);
-  retire(data, "cloudProviders", "groq", "openai/gpt-oss-120b", "qwen/qwen3.8-27b");
-  store.replaceRegistryData({ data, manifestVersion: store.getRegistryVersion() + 1 });
-  settings.reconcileRetiredCloudModelSelections();
-  assert.equal(settings.useSettingsStore.getState().chatAgentModel, "qwen/qwen3.8-27b");
-  assert.deepEqual(toasts.takeQueuedRetiredModelSwitches(), []);
-});
-
 test("an unknown model replaced without a retirement says so instead of saying nothing", async (t) => {
   installBrowserGlobals(t, {
     initialStorage: {

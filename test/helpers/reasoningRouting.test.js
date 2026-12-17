@@ -13,9 +13,9 @@ test("byok custom provider maps to the self-hosted mode", async () => {
   assert.equal(deriveReasoningMode("byok", "custom"), "self-hosted");
 });
 
-test("openwhispr cloud mode maps to the openwhispr mode", async () => {
+test("a saved openwhispr cloud mode maps to the local mode", async () => {
   const { deriveReasoningMode } = await load();
-  assert.equal(deriveReasoningMode("openwhispr", "corti"), "openwhispr");
+  assert.equal(deriveReasoningMode("openwhispr", "corti"), "local");
 });
 
 test("fan-out routes provider, model and mode to all five scopes", async () => {
@@ -96,7 +96,12 @@ test("fan-out with partial settings only mirrors the provided routing fields", a
   }
 });
 
-const OPENWHISPR_REASONING = { useCleanupModel: true, cleanupCloudMode: "openwhispr" };
+const LOCAL_REASONING_OFF = {
+  useCleanupModel: false,
+  cleanupProvider: "",
+  cleanupModel: "",
+  cleanupMode: "local",
+};
 
 test("onboarding routes transcription and reasoning to corti in the eu region with an api key", async () => {
   const { buildCortiOnboardingPayloads } = await load();
@@ -132,7 +137,7 @@ test("onboarding forces cleanup enabled on the corti path", async () => {
   assert.equal(reasoning.useCleanupModel, true);
 });
 
-test("us data region routes reasoning to openwhispr cloud, transcription stays corti", async () => {
+test("us data region leaves reasoning off on this device, transcription stays corti", async () => {
   const { buildCortiOnboardingPayloads } = await load();
   const { transcription, reasoning } = buildCortiOnboardingPayloads(
     { id: "corti", models: [{ id: "corti-transcribe" }] },
@@ -141,11 +146,11 @@ test("us data region routes reasoning to openwhispr cloud, transcription stays c
     true
   );
 
-  assert.deepEqual(reasoning, OPENWHISPR_REASONING);
+  assert.deepEqual(reasoning, LOCAL_REASONING_OFF);
   assert.equal(transcription.cloudTranscriptionProvider, "corti");
 });
 
-test("eu region without an api key routes reasoning to openwhispr cloud", async () => {
+test("eu region without an api key leaves reasoning off on this device", async () => {
   const { buildCortiOnboardingPayloads } = await load();
   const { reasoning } = buildCortiOnboardingPayloads(
     { id: "corti", models: [{ id: "corti-transcribe" }] },
@@ -153,10 +158,10 @@ test("eu region without an api key routes reasoning to openwhispr cloud", async 
     "eu",
     false
   );
-  assert.deepEqual(reasoning, OPENWHISPR_REASONING);
+  assert.deepEqual(reasoning, LOCAL_REASONING_OFF);
 });
 
-test("undefined data region routes reasoning to openwhispr cloud", async () => {
+test("undefined data region leaves reasoning off on this device", async () => {
   const { buildCortiOnboardingPayloads } = await load();
   const { reasoning } = buildCortiOnboardingPayloads(
     { id: "corti", models: [{ id: "corti-transcribe" }] },
@@ -164,10 +169,10 @@ test("undefined data region routes reasoning to openwhispr cloud", async () => {
     undefined,
     true
   );
-  assert.deepEqual(reasoning, OPENWHISPR_REASONING);
+  assert.deepEqual(reasoning, LOCAL_REASONING_OFF);
 });
 
-test("missing corti reasoning provider routes reasoning to openwhispr cloud", async () => {
+test("missing corti reasoning provider leaves reasoning off on this device", async () => {
   const { buildCortiOnboardingPayloads } = await load();
   const { transcription, reasoning } = buildCortiOnboardingPayloads(
     { id: "corti", models: [{ id: "corti-transcribe" }] },
@@ -176,11 +181,11 @@ test("missing corti reasoning provider routes reasoning to openwhispr cloud", as
     true
   );
 
-  assert.deepEqual(reasoning, OPENWHISPR_REASONING);
+  assert.deepEqual(reasoning, LOCAL_REASONING_OFF);
   assert.equal(transcription.cloudTranscriptionProvider, "corti");
 });
 
-test("corti reasoning provider with empty models routes reasoning to openwhispr cloud", async () => {
+test("corti reasoning provider with empty models leaves reasoning off on this device", async () => {
   const { buildCortiOnboardingPayloads } = await load();
   const { reasoning } = buildCortiOnboardingPayloads(
     { id: "corti", models: [{ id: "corti-transcribe" }] },
@@ -188,7 +193,7 @@ test("corti reasoning provider with empty models routes reasoning to openwhispr 
     "eu",
     true
   );
-  assert.deepEqual(reasoning, OPENWHISPR_REASONING);
+  assert.deepEqual(reasoning, LOCAL_REASONING_OFF);
 });
 
 test("a scope inherits the fallback key when it inherits the endpoint", async () => {

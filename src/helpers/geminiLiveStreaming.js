@@ -701,7 +701,7 @@ class GeminiLiveStreaming {
     debugLogger.debug(
       "Gemini Live connecting",
       this._logContext({
-        mode: options.mode === "byok" ? "byok" : "openwhispr",
+        mode: "byok",
         gateway: Boolean(resolveGatewayEndpoint(options) && options.mode !== "byok"),
         meetingMode: this.meetingMode,
         inputSampleRate: this.inputSampleRate,

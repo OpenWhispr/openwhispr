@@ -3,16 +3,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "../lib/utils";
 import { BrandMarkIcon } from "../dictation/BrandMarkIcon";
 import AssistantNoteUndoListener from "../notes/AssistantNoteUndoListener";
-import { mirrorActiveAccountScope } from "../../lib/accountScopeMirror";
-import { subscribeAuthBoundary } from "../../lib/authRequestContext";
-import { usePolicyStore } from "../../stores/policyStore";
-import {
-  isInferenceRouteCurrent,
-  subscribeInferenceRouteChange,
-} from "../../stores/enterpriseIdentityStore";
-import { isAgentAllowed, isScreenContextAllowed } from "../../stores/policyRules";
-import { getSettings, isCloudDictationAgentMode } from "../../stores/settingsStore";
-import { resolveAgentAccessRefusal } from "../../helpers/agentAccessPolicy";
+import { getSettings } from "../../stores/settingsStore";
 import { resolveDictationAgentInference } from "../../helpers/dictationAgentInference";
 import {
   CARDS_WITHOUT_DISMISS,
@@ -37,7 +28,6 @@ import {
   type ToneAppCategory,
 } from "../../config/toneStyle";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
-import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { INTERACTION_TOOL_NAMES } from "../../services/tools/interactionTools";
 import type { ChatImageAttachment, Message } from "../chat/types";
 import { unsentForkContext, type AgentSelectionContext } from "../../utils/agentSelectionContext";
@@ -183,14 +173,10 @@ function replyToCard(card: PendingCard, text: string, take: ReplyTake): boolean 
 }
 
 async function captureRequestScreen(): Promise<ChatImageAttachment | null> {
-  if (!getSettings().voiceAgentScreenContext || !isScreenContextAllowed(usePolicyStore.getState()))
-    return null;
+  if (!getSettings().voiceAgentScreenContext) return null;
   try {
-    const preuploadCloud = isCloudDictationAgentMode();
     const image = await Promise.race([
-      preuploadCloud
-        ? window.electronAPI?.captureScreenContext?.({ preuploadCloud: true })
-        : window.electronAPI?.captureScreenContext?.(),
+      window.electronAPI?.captureScreenContext?.(),
       delay(PRESS_CAPTURE_WAIT_MS).then(() => null),
     ]);
     return image
@@ -219,15 +205,6 @@ export default function AgentWindow() {
     stateRef.current = agentWindowReducer(stateRef.current, action);
     setState(stateRef.current);
   }, []);
-  const agentAllowed = usePolicyStore(isAgentAllowed);
-  const policyStatus = usePolicyStore((policy) => policy.status);
-  const policyResolved =
-    policyStatus === "idle" || policyStatus === "managed" || policyStatus === "unmanaged";
-  // An i18n key explaining why the assistant can't run, shown in the modal.
-  const [refusal, setRefusal] = useState<string | null>(null);
-
-  // The sandboxed window can't resolve a session; policy follows main's account.
-  useEffect(() => mirrorActiveAccountScope(), []);
 
   const onRegenerateFailed = useCallback(
     () => dispatch({ type: "notice", notice: "agentWindow.notices.regenerateFailed" }),
@@ -284,10 +261,9 @@ export default function AgentWindow() {
   const interactions = useAgentInteractionStore((store) => store.entries);
   const approvals = useConnectorApprovalStore((store) => store.entries);
   const skillApprovals = useSkillApprovalStore((store) => store.entries);
-  const noteApprovals = useNoteApprovalStore((store) => store.entries);
   const pendingCards = useMemo(
-    () => findPendingCards(shown, interactions, approvals, { skillApprovals, noteApprovals }),
-    [approvals, interactions, noteApprovals, shown, skillApprovals]
+    () => findPendingCards(shown, interactions, approvals, { skillApprovals }),
+    [approvals, interactions, shown, skillApprovals]
   );
   const pendingCard = pendingCards[0] ?? null;
   // What the composer answers: a restored question too, though nothing waits on it.
@@ -296,9 +272,8 @@ export default function AgentWindow() {
       findPendingCard(shown, interactions, approvals, {
         includeRestored: true,
         skillApprovals,
-        noteApprovals,
       }),
-    [approvals, interactions, noteApprovals, shown, skillApprovals]
+    [approvals, interactions, shown, skillApprovals]
   );
   // A card waiting on the user or sending carries the turn: the pill reads as
   // at rest. Stop stays only beside a card with no dismiss control of its own
@@ -470,17 +445,8 @@ export default function AgentWindow() {
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
-  const refuseIfRestricted = useCallback(() => {
-    const reason = resolveAgentAccessRefusal({ agentAllowed, policyResolved });
-    if (!reason) return false;
-    setRefusal(reason);
-    dispatch({ type: "show", layout: "modal", input: "keyboard" });
-    return true;
-  }, [agentAllowed, dispatch, policyResolved]);
-
   const submit = useCallback(
     (text: string, typed: boolean, extras?: RequestExtras) => {
-      if (refuseIfRestricted()) return;
       cancelCaretDelivery();
       pressRef.current += 1;
       pressCaptureRef.current = null;
@@ -569,7 +535,7 @@ export default function AgentWindow() {
         if (!sent) restoreUnsent();
       }, restoreUnsent);
     },
-    [cancelCaretDelivery, dispatch, refuseIfRestricted, stopReading]
+    [cancelCaretDelivery, dispatch, stopReading]
   );
 
   const handleTranscript = useCallback(
@@ -625,9 +591,7 @@ export default function AgentWindow() {
         !target ||
         (target.kind === "external" &&
           (extras.selectedContext?.text !== target.text ||
-            !resolveDictationAgentInference(getSettings(), {
-              isCloudAgent: isCloudDictationAgentMode(),
-            }).reachable))
+            !resolveDictationAgentInference(getSettings()).reachable))
       ) {
         submit(text, false, caret ? { ...extras, caretSessionId: caret.sessionId } : extras);
         return;
@@ -854,7 +818,6 @@ export default function AgentWindow() {
 
   const startListening = useCallback(
     async ({ external = false } = {}) => {
-      if (refuseIfRestricted()) return;
       const card = external ? null : selectedApprovalField();
       // While a turn runs, a take only edits a selected draft field or answers the waiting card.
       const replyTo = busy && !card ? replyCard : null;
@@ -905,7 +868,6 @@ export default function AgentWindow() {
       capturePressContext,
       dispatch,
       editingSelection,
-      refuseIfRestricted,
       replyCard,
       stopReading,
       voice,
@@ -935,20 +897,6 @@ export default function AgentWindow() {
     if (selectionEditRef.current) dropTake();
     else cancelTurn();
   }, [cancelCaretDelivery, cancelTurn, dropTake, replyId]);
-  useEffect(() => {
-    const reset = (): void => {
-      dropTake();
-      stopReading();
-      dispatch({ type: "setDraft", draft: "" });
-    };
-    // A take or draft begun on the agent's managed route never goes to another provider.
-    const offRoute = subscribeInferenceRouteChange(reset, "dictationAgent");
-    const offAuth = subscribeAuthBoundary(reset);
-    return () => {
-      offRoute();
-      offAuth();
-    };
-  }, [dispatch, dropTake, stopReading]);
   // Bumped when the user opens another chat, so the list starts again at the
   // newest message instead of wherever the previous chat was scrolled.
   const [openedChat, setOpenedChat] = useState(0);
@@ -972,15 +920,12 @@ export default function AgentWindow() {
     newChat();
     pressRef.current += 1;
     openedByTakeRef.current = false;
-    setRefusal(null);
     await hideSurface();
     dispatch({ type: "hide" });
   }, [dispatch, hideSurface, newChat]);
 
   const handleHotkey = useCallback(
     ({ external }: { external: boolean }) => {
-      if (refuseIfRestricted()) return;
-      setRefusal(null);
       // The second press sends what was said.
       if (listening) {
         voice.stop("submit");
@@ -1004,16 +949,7 @@ export default function AgentWindow() {
       }
       void startListening({ external });
     },
-    [
-      busy,
-      dispatch,
-      editingSelection,
-      listening,
-      refuseIfRestricted,
-      replyCard,
-      startListening,
-      voice,
-    ]
+    [busy, dispatch, editingSelection, listening, replyCard, startListening, voice]
   );
 
   const handleEscape = useCallback(() => {
@@ -1051,28 +987,12 @@ export default function AgentWindow() {
     hotkey: handleHotkey,
     escape: handleEscape,
     open: (layout) => {
-      if (refuseIfRestricted()) return;
-      setRefusal(null);
       // Typing shows no take: what was said so far starts the draft, as Keyboard does.
       if (listening) voice.stop("draft");
       openedByTakeRef.current = false;
       dispatch({ type: "show", layout, input: "keyboard" });
     },
     command: (command) => {
-      // Spoken on a managed route this window has since left: it says so rather than answer.
-      if (
-        command.inferenceRoute !== undefined &&
-        !isInferenceRouteCurrent(command.inferenceRoute, "dictationAgent", command.workspaceId)
-      ) {
-        if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
-        dispatch({
-          type: "notice",
-          notice: "hooks.audioRecording.commandWorkspaceChanged.description",
-        });
-        return;
-      }
-      if (refuseIfRestricted()) return;
-      setRefusal(null);
       if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
       submit(command.text, false, {
         selectedContext: command.selectedContext
@@ -1084,7 +1004,6 @@ export default function AgentWindow() {
     dismiss: () => {
       newChat();
       pressRef.current += 1;
-      setRefusal(null);
       surface.forgetBounds();
       dispatch({ type: "hide" });
     },
@@ -1172,11 +1091,10 @@ export default function AgentWindow() {
 
   const regenerate = useCallback(
     (message: Message) => {
-      if (refuseIfRestricted()) return;
       stopReading();
       regenerateReply(message);
     },
-    [refuseIfRestricted, regenerateReply, stopReading]
+    [regenerateReply, stopReading]
   );
 
   const followUp = useCallback(
@@ -1268,7 +1186,7 @@ export default function AgentWindow() {
   // faint while a draft is typed into it, or while listening or working in a
   // chat; none at rest or while a card waits on the user.
   const glow: AgentModalGlow =
-    messages.length === 0 && !refusal
+    messages.length === 0
       ? state.draft.trim()
         ? "soft"
         : "strong"
@@ -1382,19 +1300,15 @@ export default function AgentWindow() {
     );
   };
 
-  const emptyState = refusal ? (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center text-sm text-secondary">
-      <BrandMarkIcon size={22} className="text-brand-solid" />
-      <p dir="auto">{t(refusal)}</p>
-    </div>
-  ) : state.input === "keyboard" && !forkOrigin?.parentTitle ? (
-    // A fork with nothing of its own yet shows just its chip.
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
-      <BrandMarkIcon size={22} className="text-brand-solid" />
-      <p className="text-lg font-medium text-primary">{t("agentWindow.empty.title")}</p>
-      <p className="text-sm text-secondary">{t("agentWindow.empty.description")}</p>
-    </div>
-  ) : null;
+  const emptyState =
+    state.input === "keyboard" && !forkOrigin?.parentTitle ? (
+      // A fork with nothing of its own yet shows just its chip.
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
+        <BrandMarkIcon size={22} className="text-brand-solid" />
+        <p className="text-lg font-medium text-primary">{t("agentWindow.empty.title")}</p>
+        <p className="text-sm text-secondary">{t("agentWindow.empty.description")}</p>
+      </div>
+    ) : null;
 
   return (
     <div className="agent-window">
@@ -1413,7 +1327,7 @@ export default function AgentWindow() {
       >
         {state.layout === "modal" ? (
           <AgentModal
-            bare={messages.length === 0 && state.input === "voice" && !refusal}
+            bare={messages.length === 0 && state.input === "voice"}
             glow={glow}
             conversationId={conversationId}
             onNewChat={newChat}
@@ -1435,7 +1349,7 @@ export default function AgentWindow() {
           >
             <AgentMessageList
               key={openedChat}
-              messages={refusal ? [] : shown}
+              messages={shown}
               forkOrigin={forkOrigin}
               onOpenParent={switchChat}
               busy={busy}
@@ -1449,18 +1363,11 @@ export default function AgentWindow() {
           </AgentModal>
         ) : state.layout === "typing" ? (
           <>
-            {/* A command held while a card waits brings this back; typing here
-                stops the timed opening. */}
             <div onKeyDown={nudge.cancel}>{composer(false)}</div>
             {pill("typing")}
           </>
         ) : standalone && pendingCard ? (
           <>
-            {/* The same card as in the modal, so what the user picked carries
-                over. Moving the pointer over it stops the timed opening, as
-                starting on it does. Neither focus (the window can be given it)
-                nor a card laid out under a resting cursor counts: Chromium
-                replays that position as a pointerenter with no movement. */}
             <div
               ref={cardFrameRef}
               onPointerMove={(event) => {
@@ -1476,7 +1383,6 @@ export default function AgentWindow() {
           pill("compact")
         )}
       </div>
-      {/* The assistant edits notes from here; its Undo shows once this window has focus. */}
       <AssistantNoteUndoListener />
     </div>
   );

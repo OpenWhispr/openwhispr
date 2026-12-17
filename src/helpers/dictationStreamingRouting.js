@@ -55,24 +55,6 @@ export function shouldRetranscribeHostedSttLanguage({ language, final }) {
 // Opt-in, server-controlled rollout. Missing/unknown modes retain the existing
 // rule; shadow records the comparison without changing the user's result.
 const HOSTED_STT_LANGUAGE_ROUTING_MODES = new Set(["shadow", "supported-0.30", "supported-0.10"]);
-export const STT_EXPERIMENT_CONFIG_TTL_MS = 30000;
-export function resolveHostedSttLanguageRoutingMode(config) {
-  return config?.hostedSttLanguageRouting ?? config?.orukeetLanguageRouting;
-}
-export function resolveHostedSttPipelineVariant(config) {
-  return config?.hostedSttPipeline ?? config?.orukeetPipeline;
-}
-export function isHostedSttProviderValue(provider) {
-  return provider === HOSTED_STT_PROVIDER || provider === "orukeet";
-}
-export function hasHostedSttExperiment(config) {
-  return (
-    HOSTED_STT_LANGUAGE_ROUTING_MODES.has(resolveHostedSttLanguageRoutingMode(config)) ||
-    resolveHostedSttPipelineVariant(config) === "gemma12" ||
-    config?.geminiPipeline === "gemma12" ||
-    config?.geminiPipeline === "gemma31"
-  );
-}
 const validScore = (value) => Number.isFinite(value) && value >= 0 && value <= 1;
 
 export function evaluateHostedSttLanguageRouting({ language, final, mode }) {
@@ -153,8 +135,6 @@ export function isRegistryStreamingModel(providerId, modelId) {
 const MANAGED_REALTIME_MODELS = new Set(["gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
 export const REALTIME_MODELS = new Set();
 export function isOpenAiRealtimeSelection(settings) {
-  // Cloud onboarding keeps the previous model, but the server chooses its streaming provider.
-  if (settings.cloudTranscriptionProvider === "openwhispr") return false;
   return settings.cloudTranscriptionMode === "byok"
     ? (settings.cloudTranscriptionProvider || "openai") === "openai" &&
         REALTIME_MODELS.has(settings.cloudTranscriptionModel)
@@ -203,43 +183,7 @@ export function defaultStreamingProviderName(context) {
   return context === "notes" ? "deepgram" : "openai-realtime";
 }
 
-// The managed Hosted STT route carries no language on the wire and the model
-// covers a fixed list, so an explicitly selected language outside it stays on
-// the batch path, the one route that honors the user's language end to end.
-// "auto" (the default) uses the model's own detection, as every other
-// streaming provider does.
-export function resolveManagedHostedSttRoute({ settings, sttConfig, language }) {
-  if (
-    settings.cloudTranscriptionMode !== "openwhispr" ||
-    sttConfig?.dictation?.mode !== "streaming" ||
-    !isHostedSttProviderValue(sttConfig?.streamingProvider)
-  ) {
-    return null;
-  }
-  if (!language || language === "auto") return HOSTED_STT_PROVIDER;
-  return isHostedSttLanguage(language) ? HOSTED_STT_PROVIDER : "language_unsupported";
-}
-
-export function resolveManagedGeminiRoute({ settings, sttConfig }) {
-  if (
-    settings.cloudTranscriptionMode !== "openwhispr" ||
-    sttConfig?.dictation?.mode !== "streaming" ||
-    sttConfig?.streamingProvider !== "gemini"
-  ) {
-    return null;
-  }
-  return "gemini";
-}
-
-export function resolveStreamingProviderName({ settings, context, sttConfig, language }) {
-  // The managed rollout must outrank a stale personal model selection. Notes
-  // keep their separate provider contract; this endpoint is for dictation.
-  if (context === "dictation") {
-    const managedHostedStt = resolveManagedHostedSttRoute({ settings, sttConfig, language });
-    if (managedHostedStt === HOSTED_STT_PROVIDER) return HOSTED_STT_PROVIDER;
-    if (managedHostedStt === "language_unsupported") return defaultStreamingProviderName(context);
-    if (resolveManagedGeminiRoute({ settings, sttConfig }) === "gemini") return "gemini";
-  }
+export function resolveStreamingProviderName({ settings, context }) {
   if (isHostedSttStreaming(settings)) return HOSTED_STT_PROVIDER;
   if (settings.cloudTranscriptionProvider === "tinfoil") {
     return "tinfoil-realtime";
@@ -283,17 +227,7 @@ export function resolveStreamingProviderName({ settings, context, sttConfig, lan
   if (isOpenAiRealtimeSelection(settings)) {
     return "openai-realtime";
   }
-  if (isHostedSttProviderValue(sttConfig?.streamingProvider)) return HOSTED_STT_PROVIDER;
-  return sttConfig?.streamingProvider || defaultStreamingProviderName(context);
-}
-
-// Tinfoil and Corti stream on the user's own credentials in either mode (see
-// realtimeTokenProviders.js), so only the other providers' managed sessions
-// draw on the OpenWhispr Cloud word allowance.
-const OWN_CREDENTIAL_STREAMING_PROVIDERS = new Set(["tinfoil-realtime", "corti"]);
-
-export function isCloudMeteredStream({ provider, mode }) {
-  return mode === "openwhispr" && !OWN_CREDENTIAL_STREAMING_PROVIDERS.has(provider);
+  return defaultStreamingProviderName(context);
 }
 
 export function buildStreamingSessionOptions({
@@ -303,9 +237,7 @@ export function buildStreamingSessionOptions({
   keyterms,
   voiceAgentRequested = false,
   translationRequested = false,
-  geminiSmartAllowed = true,
   cleanupReachable = false,
-  pipelineOptions,
 }) {
   const options = {
     provider: providerName,
@@ -314,7 +246,7 @@ export function buildStreamingSessionOptions({
       language && language !== "auto" ? getProviderLanguageHint(providerName, language) : undefined,
     keyterms,
     model: settings.cloudTranscriptionModel,
-    mode: settings.cloudTranscriptionMode === "byok" ? "byok" : "openwhispr",
+    mode: "byok",
     environment: settings.cortiEnvironment,
     tenant: settings.cortiTenant,
   };
@@ -333,26 +265,17 @@ export function buildStreamingSessionOptions({
     options.preview = true;
   }
   if (providerName === "gemini") {
-    if (options.mode === "byok") {
-      options.geminiMode = resolveEffectiveGeminiMode(settings, {
-        voiceAgentRequested,
-        translationRequested,
-        providerLlmAllowed: geminiSmartAllowed,
-        cleanupReachable,
-      });
-    } else if (pipelineOptions) {
-      options.pipelineOptions = pipelineOptions;
-    }
+    options.geminiMode = resolveEffectiveGeminiMode(settings, {
+      voiceAgentRequested,
+      translationRequested,
+      cleanupReachable,
+    });
   }
   if (providerName === HOSTED_STT_PROVIDER) {
     options.model = HOSTED_STT_MODEL;
-    if (options.mode !== "byok" && pipelineOptions) options.pipelineOptions = pipelineOptions;
-    if (options.mode === "byok") {
-      const rawBaseUrl =
-        settings.remoteTranscriptionUrl || settings.cloudTranscriptionBaseUrl || "";
-      options.baseUrl = rawBaseUrl ? withHttpsScheme(rawBaseUrl) : rawBaseUrl;
-      options.transcriptionMode = isSelfHostedTranscription(settings) ? "self-hosted" : undefined;
-    }
+    const rawBaseUrl = settings.remoteTranscriptionUrl || settings.cloudTranscriptionBaseUrl || "";
+    options.baseUrl = rawBaseUrl ? withHttpsScheme(rawBaseUrl) : rawBaseUrl;
+    options.transcriptionMode = isSelfHostedTranscription(settings) ? "self-hosted" : undefined;
   }
   return options;
 }

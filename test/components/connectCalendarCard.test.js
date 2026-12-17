@@ -5,13 +5,14 @@ const { createRoot } = require("react-dom/client");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 const { installInteractiveDom, findElement } = require("../lib/interactiveDom");
 
-async function mountCard(t, { platform, state = {} }) {
+async function mountCard(t, { platform, state = {}, oauth = { google: true, microsoft: true } }) {
   let root;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
   });
   installBrowserGlobals(t);
   globalThis.window.electronAPI.getPlatform = () => platform;
+  globalThis.window.electronAPI.calendarGetOAuthAvailability = async () => oauth;
   const container = installInteractiveDom(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-connect-calendar-test-",
@@ -34,6 +35,7 @@ async function mountCard(t, { platform, state = {} }) {
   );
   root = createRoot(container);
   await React.act(async () => root.render(React.createElement(ConnectCalendarCard)));
+  await React.act(async () => {});
   const button = (label) =>
     findElement(container, (el) => el.tagName === "BUTTON" && el.textContent.trim() === label);
   const click = (el) =>
@@ -55,6 +57,24 @@ test("Windows and Linux offer Google and Outlook", async (t) => {
   assert.ok(button("Google"));
   assert.ok(button("Outlook"));
   assert.equal(button("Apple"), null);
+});
+
+test("Google and Outlook are left out when the build has no OAuth client for them", async (t) => {
+  const mac = await mountCard(t, {
+    platform: "darwin",
+    oauth: { google: false, microsoft: true },
+  });
+  assert.equal(mac.button("Google"), null);
+  assert.ok(mac.button("Outlook"));
+  assert.ok(mac.button("Apple"));
+});
+
+test("the card is not shown when no calendar can be connected", async (t) => {
+  const { container } = await mountCard(t, {
+    platform: "linux",
+    oauth: { google: false, microsoft: false },
+  });
+  assert.equal(container.textContent, "");
 });
 
 test("a connect waiting on the browser can be called off", async (t) => {

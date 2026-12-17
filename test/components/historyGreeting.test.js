@@ -96,14 +96,3 @@ test("the greeting waits for the first load before choosing", async (t) => {
   await render({ history: [ITEM], isLoading: false });
   assert.doesNotMatch(greeting().getAttribute("class"), /\binvisible\b/);
 });
-
-test("the user's name is isolated from the greeting's direction", async (t) => {
-  const { render, greeting } = await mountHistoryView(t);
-
-  await render({ history: [ITEM], userName: "J. Doe" });
-  const name = findElement(greeting(), (element) => element.tagName === "BDI");
-  assert.ok(name, "the name sits in its own <bdi>");
-  assert.equal(name.textContent, "J.");
-  assert.equal(name.getAttribute("dir"), "auto");
-  assert.match(greeting().textContent, /^controlPanel\.history\.welcomeBackNamed:/);
-});

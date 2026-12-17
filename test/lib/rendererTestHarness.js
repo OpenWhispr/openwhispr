@@ -606,10 +606,6 @@ async function installHappyDom(t) {
 
 // The real useAuth loads the auth client, whose session work outlives a test's
 // browser globals; hooks that only read the user get a signed-out stand-in.
-const SIGNED_OUT_AUTH_MOCK = {
-  "/hooks/useAuth": `export const useAuth = () => ({ isLoaded: true, isSignedIn: false, user: null });`,
-};
-
 // The chat adds the app's context (the time, matching library notes) to the
 // end of the user's message; this is what the user wrote.
 function userTextOf(content) {
@@ -617,7 +613,6 @@ function userTextOf(content) {
 }
 
 module.exports = {
-  SIGNED_OUT_AUTH_MOCK,
   addTeardown,
   createRendererServer,
   installBrowserGlobals,

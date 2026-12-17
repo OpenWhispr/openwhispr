@@ -403,51 +403,36 @@ test("the Local card quotes the space its setup needs and offers no warning", as
     "/components/onboarding/SetupChoiceStep.tsx"
   );
   const render = (props) =>
-    renderToStaticMarkup(
-      React.createElement(SetupChoiceStep, {
-        isSignedIn: true,
-        agentAllowed: true,
-        onSelect: noop,
-        onRequestAuthentication: noop,
-        ...props,
-      })
-    );
+    renderToStaticMarkup(React.createElement(SetupChoiceStep, { onSelect: noop, ...props }));
 
   const markup = render({ localSpaceGb: 7, spokenLanguages: ["ar"] });
   assert.match(markup, /setupChoice\.local\.tradeoffs\.space\{&quot;minimumSpace&quot;:7\}/);
   assert.match(
     markup,
-    /setupChoice\.cloud\.pros\.accuracyLanguage\{&quot;language&quot;:&quot;Arabic&quot;\}/
-  );
-  assert.match(
-    markup,
     /setupChoice\.local\.tradeoffs\.accuracyLanguage\{&quot;language&quot;:&quot;Arabic&quot;\}/
   );
-  assert.ok(
-    markup.indexOf("setupChoice.cloud.title") < markup.indexOf("setupChoice.local.title"),
-    "OpenWhispr Cloud renders first so users read the recommended option before Local"
-  );
-  assert.match(markup, /setupChoice\.cloud\.features\.assistant/);
   assert.match(markup, /setupChoice\.local\.tradeoffs\.assistant/);
-  assert.match(
-    render({ agentAllowed: false }),
-    /setupChoice\.cloud\.features\.screenAware[\s\S]*setupChoice\.local\.tradeoffs\.screenAware/
-  );
   assert.match(markup, /setupChoice\.local\.features\.flagshipModels/);
   assert.doesNotMatch(markup, /warnings\.|features\.models/);
   // Bilingual English + non-English still highlights the non-English accuracy delta.
   assert.match(
     render({ spokenLanguages: ["en-US", "ar"] }),
-    /setupChoice\.cloud\.pros\.accuracyLanguage\{&quot;language&quot;:&quot;Arabic&quot;\}/
+    /setupChoice\.local\.tradeoffs\.accuracyLanguage\{&quot;language&quot;:&quot;Arabic&quot;\}/
   );
   // Multiple non-English languages, English-only, and unset/auto each resolve cleanly.
   assert.match(
     render({ spokenLanguages: ["ar", "fr"] }),
-    /setupChoice\.cloud\.pros\.accuracyMultilingual/
+    /setupChoice\.local\.tradeoffs\.accuracyMultilingual/
   );
-  assert.match(render({ spokenLanguages: ["en-US"] }), /setupChoice\.cloud\.pros\.accuracyEnglish/);
-  assert.match(render({ spokenLanguages: [] }), /setupChoice\.cloud\.pros\.accuracyUnset/);
-  assert.match(render({ spokenLanguages: ["auto"] }), /setupChoice\.cloud\.pros\.accuracyUnset/);
+  assert.match(
+    render({ spokenLanguages: ["en-US"] }),
+    /setupChoice\.local\.tradeoffs\.accuracyEnglish/
+  );
+  assert.match(render({ spokenLanguages: [] }), /setupChoice\.local\.tradeoffs\.accuracyUnset/);
+  assert.match(
+    render({ spokenLanguages: ["auto"] }),
+    /setupChoice\.local\.tradeoffs\.accuracyUnset/
+  );
   // Until the plan and the space read land, the card keeps its 1 GB floor.
   assert.match(render({}), /\{&quot;minimumSpace&quot;:1\}/);
 });

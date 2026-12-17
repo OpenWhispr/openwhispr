@@ -5,7 +5,6 @@ const {
   createRendererServer,
   installBrowserGlobals,
   installHookDom,
-  SIGNED_OUT_AUTH_MOCK,
 } = require("../lib/rendererTestHarness");
 
 // useChatPersistence mounted for real against an in-memory stand-in for the
@@ -16,9 +15,6 @@ function fakeDb() {
   const conversations = new Map();
   const owners = new Map();
   const released = new Set();
-  const scopeListeners = new Set();
-  const writes = [];
-  let accountId = "account-a";
   const calls = { add: [], update: [], fork: [], title: [] };
   const get = (id) => {
     const conversation = conversations.get(id);
@@ -31,11 +27,6 @@ function fakeDb() {
     };
   };
   const api = {
-    getActiveAccountScope: async () => ({ accountId, authGeneration: 1 }),
-    onActiveAccountScopeChanged: (listener) => {
-      scopeListeners.add(listener);
-      return () => scopeListeners.delete(listener);
-    },
     claimAgentConversation: async (id, owner) => {
       const owned = !owners.has(id) || owners.get(id) === owner;
       if (owned) owners.set(id, owner);
@@ -61,7 +52,6 @@ function fakeDb() {
     },
     addAgentMessage: async (conversation_id, role, content, metadata) => {
       calls.add.push({ conversation_id, role, content, metadata });
-      writes.push({ operation: "add", accountId });
       const row = {
         id: nextId++,
         conversation_id,
@@ -74,7 +64,6 @@ function fakeDb() {
     },
     updateAgentMessage: async (id, content, metadata) => {
       calls.update.push({ id, content, metadata });
-      writes.push({ operation: "update", accountId });
       const row = rows.find((r) => r.id === id);
       if (!row) return null;
       Object.assign(row, { content, metadata: metadata ? JSON.stringify(metadata) : null });
@@ -108,11 +97,6 @@ function fakeDb() {
     rows,
     calls,
     conversations,
-    writes,
-    emitScope: (scope) => {
-      accountId = scope?.accountId ?? null;
-      scopeListeners.forEach((listener) => listener(scope));
-    },
   };
 }
 
@@ -131,14 +115,10 @@ async function mountPersistence(
   let root;
   // Node runs after hooks in registration order: unmount while the DOM exists.
   t.after(() => root && React.act(async () => root.unmount()));
-  installBrowserGlobals(t, {
-    initialStorage: { isSubscribed: "true" },
-    window: { electronAPI: db.api },
-  });
+  installBrowserGlobals(t, { window: { electronAPI: db.api } });
   const container = installHookDom(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-chat-persistence-test-",
-    mockModules: SIGNED_OUT_AUTH_MOCK,
   });
   if (mockStreaming) await (await vite.ssrLoadModule("/i18n.ts")).default.changeLanguage("en");
   const { useChatPersistence } = await vite.ssrLoadModule("/components/chat/useChatPersistence.ts");
@@ -165,15 +145,11 @@ async function mountPersistence(
     service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
     t.after(() => service.destroy());
     const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-    const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
     useSettingsStore.setState({
-      isSignedIn: true,
-      cloudBackupEnabled: false,
       chatAgentMode: "providers",
       chatAgentProvider: "openai",
       chatAgentModel: "gpt-5-mini",
     });
-    usePolicyStore.setState({ status: "unmanaged", appVersion: "1.10.0", policy: null });
   }
   if (agent) {
     ({ useAgentChat } = await vite.ssrLoadModule("/components/agent/useAgentChat.ts"));
@@ -458,7 +434,7 @@ for (const phase of ["preflight", "release", "claim"]) {
   }
 }
 
-for (const leave of ["new chat", "account", "unmount"]) {
+for (const leave of ["new chat", "unmount"]) {
   test(`a parent preflight that resolves after ${leave} cannot stop or replace it`, async (t) => {
     const h = await mountPersistence(t);
     let finish;
@@ -476,8 +452,7 @@ for (const leave of ["new chat", "account", "unmount"]) {
     if (leave === "unmount") await h.unmount();
     else
       await h.act(() => {
-        if (leave === "account") h.db.emitScope({ accountId: "account-b", authGeneration: 2 });
-        else h.current().handleNewChat();
+        h.current().handleNewChat();
         h.current().setMessages([message("new", "user", "Replacement")]);
       });
     let result;
@@ -568,109 +543,6 @@ for (const failure of ["owned elsewhere", "claim rejected"]) {
     assert.deepEqual(h.regenerationFailures, [0]);
   });
 }
-
-async function startApprovedSave(t) {
-  const h = await mountPersistence(t, { streaming: true, agent: true });
-  const note = { id: 1, space_id: 1, title: "Plan", content: "Before", is_shared: 1 };
-  let finish;
-  Object.assign(h.db.api, {
-    getPrivateSpaceId: async () => 1,
-    getSpaces: async () => [{ kind: "private", id: 1 }],
-    getDatabaseAccountScope: async () => ({ accountId: "account-a" }),
-    getNoteWriteGuard: async () => ({ accountId: "account-a" }),
-    protectConversation: async () => ({ success: true }),
-    getNote: async () => ({ ...note }),
-    updateNote: (_id, changes) =>
-      new Promise((resolve) => {
-        finish = () => {
-          Object.assign(note, changes);
-          resolve({ success: true });
-        };
-      }),
-  });
-  const approvals = await h.vite.ssrLoadModule("/stores/noteApprovalStore.ts");
-  const { syncService } = await h.vite.ssrLoadModule("/services/SyncService.ts");
-  t.mock.method(syncService, "debouncedPush", () => {});
-  let runs = 0;
-  h.service.processTextStreamingAI = async function* (_m, _n, _p, _c, tools) {
-    const first = ++runs === 1;
-    if (first) yield { type: "content", text: "Proposing an edit." };
-    const args = { id: note.id, content: first ? "After" : "Another proposal" };
-    yield {
-      type: "tool_calls",
-      calls: [{ id: "edit", name: "update_note", arguments: JSON.stringify(args) }],
-    };
-    const running = tools.update_note.execute(args, { toolCallId: "edit", messages: [] });
-    await new Promise(setImmediate);
-    const card = Object.values(approvals.useNoteApprovalStore.getState().entries).find(
-      (entry) => entry.state === "pending"
-    );
-    assert.ok(card);
-    if (first) void approvals.saveNoteApproval(card.key);
-    else approvals.declineNoteApproval(card.key);
-    await running;
-    yield { type: "content", text: "Regenerated reply." };
-  };
-  let sending;
-  await h.act(async () => {
-    sending = h.current().send("Update my plan");
-    for (let i = 0; i < 20 && !finish; i++) await new Promise(setImmediate);
-    assert.ok(finish);
-  });
-  return { h, note, sending, finish, runs: () => runs };
-}
-
-test("unmount during Save holds the conversation until its receipt is recorded", async (t) => {
-  const { h, sending, finish } = await startApprovedSave(t);
-  const id = h.current().conversationId;
-  await h.unmount();
-  await sending;
-  assert.equal((await h.db.api.claimAgentConversation(id, "peer")).owned, false);
-  finish();
-  await new Promise(setImmediate);
-  assert.equal(JSON.parse(h.db.rows.at(-1).metadata).toolCalls[0].metadata.status, "saved");
-  assert.equal((await h.db.api.claimAgentConversation(id, "peer")).owned, true);
-});
-
-test("Stop during an approved note save holds regeneration until its receipt is recorded", async (t) => {
-  const { h, note, sending, finish, runs } = await startApprovedSave(t);
-  await h.act(async () => {
-    h.current().cancel();
-    await sending;
-  });
-  const regenerate = () => h.act(() => h.current().regenerate(h.current().messages.at(-1)));
-  await regenerate();
-  assert.equal(runs(), 1);
-  const id = h.current().conversationId;
-  assert.equal((await h.db.api.claimAgentConversation(id, "peer")).owned, false);
-  // The note IPC can settle while its history update is still in flight.
-  const update = h.db.api.updateAgentMessage;
-  let release;
-  const delayed = new Promise((resolve) => (release = resolve));
-  h.db.api.updateAgentMessage = async (...args) => {
-    await delayed;
-    return update(...args);
-  };
-  await h.act(async () => finish());
-  await h.act(async () => {
-    const replacing = h.current().regenerate(h.current().messages.at(-1));
-    await new Promise(setImmediate);
-    release();
-    await replacing;
-  });
-  assert.equal(note.content, "After");
-  assert.equal(h.db.rows.length, 2);
-  const reply = h.db.rows.at(-1);
-  assert.equal(reply.content, "Regenerated reply.");
-  const { toolCalls, turn } = JSON.parse(reply.metadata);
-  assert.equal(turn.status, "complete");
-  assert.deepEqual(
-    toolCalls.map((call) => call.metadata.status),
-    ["saved", "declined"]
-  );
-  assert.notEqual(toolCalls[0].id, toolCalls[1].id);
-  assert.equal((await h.db.api.claimAgentConversation(id, "peer")).owned, true);
-});
 
 test("a stopped note save holds only its own conversation and releases even on failure", async (t) => {
   const h = await mountPersistence(t);
@@ -1184,7 +1056,7 @@ test("a fork opens a new chat through the chosen reply, with its origin", async 
 });
 
 test("a fork the user left before it finished reports that, not a failure", async (t) => {
-  for (const leave of ["new chat", "account", "conversation"])
+  for (const leave of ["new chat", "conversation"])
     await t.test(leave, async (t) => {
       const { db, act, current } = await mountPersistence(t);
       const conversation = await db.api.createAgentConversation("Launch plan");
@@ -1205,7 +1077,6 @@ test("a fork the user left before it finished reports that, not a failure", asyn
           () => stopped++
         );
         if (leave === "conversation") await current().loadConversation(replacement.id);
-        else if (leave === "account") db.emitScope({ accountId: "account-b", authGeneration: 1 });
         else current().handleNewChat();
         finishFork();
         result = await forking;
@@ -1353,333 +1224,6 @@ test("simultaneous recovery exposes one answer and peers reload its saved outcom
   );
 });
 
-test("leaving the chat's managed route stops a live question and keeps the conversation", async (t) => {
-  const h = await mountPersistence(t, { streaming: true, senderConversationId: 100 });
-  const auth = await h.vite.ssrLoadModule("/lib/authRequestContext.ts");
-  const { useEnterpriseIdentityStore } = await h.vite.ssrLoadModule(
-    "/stores/enterpriseIdentityStore.ts"
-  );
-  await h.act(() =>
-    useEnterpriseIdentityStore.setState({
-      accountId: "account-a",
-      workspaceId: "workspace-a",
-      managedScopes: ["chatIntelligence"],
-    })
-  );
-  await h.act(() => auth.observeAuthTokenStateEvent({ generation: 1, hasToken: true }));
-  let signal;
-  h.service.processTextStreamingAI = async function* (_m, _model, _p, _config, tools, stream) {
-    signal = stream;
-    yield { type: "content", text: "Partial plan" };
-    yield {
-      type: "tool_calls",
-      calls: [{ id: "question", name: "ask_user", arguments: "{}" }],
-    };
-    await tools.ask_user.execute(
-      { questions: [{ id: "city", kind: "text", prompt: "City?" }] },
-      { toolCallId: "question", messages: [] }
-    );
-    yield { type: "content", text: "Old task continued" };
-  };
-  let sending;
-  await h.act(async () => {
-    sending = h.send("Plan the trip");
-    await new Promise(setImmediate);
-  });
-  assert.equal(h.current().messages.at(-1).turn.status, "waiting");
-  const version = h.current().getSessionVersion();
-  await h.act(async () => {
-    useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b", managedScopes: [] });
-  });
-  assert.equal(signal.aborted, true, "the managed turn stops");
-  await h.act(() => sending);
-  assert.equal(h.current().getSessionVersion(), version, "the account did not change");
-  assert.equal(h.current().conversationId, 100, "the conversation stays open");
-  const reply = h.current().messages.at(-1);
-  assert.equal(reply.role, "assistant");
-  assert.ok(reply.content.includes("Partial plan"), "the partial reply is kept");
-  assert.ok(!reply.content.includes("Old task continued"), "the turn never continues");
-  const saved = h.db.rows.filter((row) => row.conversation_id === 100 && row.role === "assistant");
-  assert.ok(saved.length > 0, "the stopped reply is saved");
-  assert.ok(saved.every((row) => !String(row.content).includes("Old task continued")));
-  assert.ok(
-    Object.values(h.store.useAgentInteractionStore.getState().entries).every(
-      (entry) => entry.state === "settled"
-    )
-  );
-});
-
-test("account and credential boundaries stop a live question without writing its continuation", async (t) => {
-  for (const boundary of ["account", "generation", "scopeGeneration", "signout"]) {
-    await t.test(boundary, async (t) => {
-      const h = await mountPersistence(t, { streaming: true, senderConversationId: 100 });
-      const auth = await h.vite.ssrLoadModule("/lib/authRequestContext.ts");
-      await h.act(() => auth.observeAuthTokenStateEvent({ generation: 1, hasToken: true }));
-      let signal;
-      h.service.processTextStreamingAI = async function* (_m, _model, _p, _config, tools, stream) {
-        signal = stream;
-        yield {
-          type: "tool_calls",
-          calls: [{ id: "question", name: "ask_user", arguments: "{}" }],
-        };
-        await tools.ask_user.execute(
-          { questions: [{ id: "city", kind: "text", prompt: "City?" }] },
-          { toolCallId: "question", messages: [] }
-        );
-        yield { type: "content", text: "Old task continued" };
-      };
-      let sending;
-      await h.act(async () => {
-        sending = h.send("Plan the trip");
-        await new Promise(setImmediate);
-      });
-      assert.equal(h.current().messages.at(-1).turn.status, "waiting");
-      const version = h.current().getSessionVersion();
-      await h.act(() => {
-        auth.observeAuthTokenStateEvent({ generation: 1, hasToken: true });
-        h.db.emitScope({ accountId: "account-a", authGeneration: 1 });
-      });
-      assert.equal(signal.aborted, false, "unchanged credentials and account keep the turn");
-      assert.equal(h.current().getSessionVersion(), version);
-      const writes = h.db.writes.length;
-      await h.act(async () => {
-        if (boundary === "generation")
-          auth.observeAuthTokenStateEvent({ generation: 2, hasToken: true });
-        else if (boundary === "scopeGeneration")
-          h.db.emitScope({ accountId: "account-a", authGeneration: 2 });
-        else
-          h.db.emitScope(
-            boundary === "signout" ? null : { accountId: "account-b", authGeneration: 1 }
-          );
-      });
-      assert.equal(signal.aborted, true);
-      await h.act(() => sending);
-      assert.ok(h.current().getSessionVersion() > version);
-      assert.equal(h.current().conversationId, null);
-      assert.deepEqual(h.current().messages, []);
-      assert.equal(
-        h.db.writes.length,
-        writes,
-        "the old turn cannot checkpoint or complete under the new context"
-      );
-      assert.ok(
-        Object.values(h.store.useAgentInteractionStore.getState().entries).every(
-          (entry) => entry.state === "settled"
-        )
-      );
-      h.service.processTextStreamingAI = async function* () {
-        yield { type: "content", text: "New account reply" };
-        yield { type: "done", finishReason: "stop" };
-      };
-      await h.act(() => h.send("New account task"));
-      assert.equal(
-        h.current().conversationId,
-        101,
-        "a stale parent selection cannot reuse A's conversation"
-      );
-      assert.equal(h.db.rows.filter((row) => row.conversation_id === 100).length, 2);
-    });
-  }
-});
-
-test("a deferred reply save cannot run its queued update after an account boundary", async (t) => {
-  const h = await mountPersistence(t);
-  await h.act(() => h.current().createConversation("A task"));
-  await h.act(() => h.current().saveAssistantMessage("a1", "first"));
-  const update = h.db.api.updateAgentMessage;
-  let finish;
-  h.db.api.updateAgentMessage = async (...args) => {
-    const result = await update(...args);
-    return new Promise((resolve) => {
-      finish = () => resolve(result);
-    });
-  };
-  let first, queued;
-  await h.act(async () => {
-    first = h.current().saveAssistantMessage("a1", "started under A");
-    queued = h.current().saveAssistantMessage("a1", "queued under A");
-    await new Promise(setImmediate);
-  });
-  await h.act(async () => {
-    h.db.emitScope({ accountId: "account-b", authGeneration: 2 });
-    finish();
-    await new Promise(setImmediate);
-  });
-  assert.equal(h.db.calls.update.length, 1);
-  await h.act(() => Promise.all([first, queued]));
-  assert.ok(h.db.writes.every((write) => write.accountId === "account-a"));
-  assert.equal(h.db.rows[0].content, "started under A");
-});
-
-test("a send landing after an account switch cannot checkpoint into the replacement account", async (t) => {
-  for (const unmounted of [false, true])
-    await t.test(unmounted ? "after unmount" : "mounted", async (t) => {
-      let finishCommit, turnSignal;
-      t.after(() => finishCommit?.());
-      const h = await mountPersistence(t, { streaming: true });
-      const { useConnectorStatusStore } = await h.vite.ssrLoadModule(
-        "/stores/connectorStatusStore.ts"
-      );
-      useConnectorStatusStore.setState({
-        loaded: true,
-        statuses: {
-          slack: {
-            id: "slack",
-            connected: true,
-            configured: true,
-            needsReconnect: false,
-            accountLabel: "A",
-            workspaceLabel: "Fixture",
-          },
-        },
-      });
-      h.db.api.connectorPrepare = async () => ({
-        status: "ready",
-        actionId: "late-a",
-        preview: { verbKey: "post", destinationLabel: "#eng", accountLabel: "A", body: "hi" },
-      });
-      h.db.api.connectorCommit = () =>
-        new Promise((resolve) => {
-          finishCommit = () => resolve({ state: "sent", url: "https://fixture.invalid/sent" });
-        });
-      h.service.processTextStreamingAI = async function* (_m, _model, _p, _config, tools, stream) {
-        turnSignal = stream;
-        yield {
-          type: "tool_calls",
-          calls: [{ id: "send", name: "slack_send_message", arguments: "{}" }],
-        };
-        void tools.slack_send_message.execute(
-          { destination: "#eng", text: "hi" },
-          { toolCallId: "send", messages: [] }
-        );
-        await new Promise((resolve) => stream.addEventListener("abort", resolve, { once: true }));
-      };
-      let sending;
-      await h.act(async () => {
-        sending = h.send("Post hi");
-        await new Promise(setImmediate);
-      });
-      const approvals = await h.vite.ssrLoadModule("/stores/connectorApprovalStore.ts");
-      const [key] = Object.keys(approvals.useConnectorApprovalStore.getState().entries);
-      await h.act(async () => {
-        void approvals.approveAction(key);
-        await new Promise(setImmediate);
-      });
-      if (unmounted) await h.unmount();
-      if (unmounted) await sending;
-      const writes = h.db.writes.length;
-      const auth = await h.vite.ssrLoadModule("/lib/authRequestContext.ts");
-      await h.act(async () => {
-        if (unmounted) auth.observeAuthTokenStateEvent({ generation: 2, hasToken: true });
-        else h.db.emitScope({ accountId: "account-b", authGeneration: 2 });
-      });
-      assert.equal(turnSignal.aborted, true);
-      await h.act(async () => {
-        await sending;
-        finishCommit();
-        await new Promise(setImmediate);
-      });
-      assert.equal(h.db.writes.length, writes);
-      if (!unmounted) assert.equal(h.current().conversationId, null);
-    });
-});
-
-test("sync defers both the user-only preparation gap and a held real lookup until its reply is saved", async (t) => {
-  let resumePreparation, resumeLookup, preparationStarted, lookupStarted;
-  t.after(() => {
-    resumePreparation?.();
-    resumeLookup?.();
-  });
-  const h = await mountPersistence(t, { streaming: true });
-  const preparing = new Promise((resolve) => {
-    preparationStarted = resolve;
-  });
-  const looking = new Promise((resolve) => {
-    lookupStarted = resolve;
-  });
-  const preparationGate = new Promise((resolve) => {
-    resumePreparation = resolve;
-  });
-  const lookupGate = new Promise((resolve) => {
-    resumeLookup = resolve;
-  });
-  h.db.api.getSpaces = async () => [];
-  h.db.api.semanticSearchNotes = async (query) => {
-    if (query === "Look up the project") {
-      preparationStarted();
-      await preparationGate;
-    } else {
-      lookupStarted();
-      await lookupGate;
-    }
-    return [];
-  };
-  h.service.processTextStreamingAI = async function* (_m, _model, _p, _config, tools) {
-    yield {
-      type: "tool_calls",
-      calls: [{ id: "lookup", name: "search_notes", arguments: '{"query":"needle"}' }],
-    };
-    await tools.search_notes.execute({ query: "needle" }, { toolCallId: "lookup", messages: [] });
-    yield { type: "reasoning", text: "Private connector fact" };
-    yield { type: "content", text: "No matching notes" };
-    yield { type: "done", finishReason: "stop" };
-  };
-  const { SyncService } = await h.vite.ssrLoadModule("/services/SyncService.ts");
-  const { ConversationsService } = await h.vite.ssrLoadModule("/services/ConversationsService.ts");
-  const uploads = [];
-  ConversationsService.create = async (input) => {
-    uploads.push(input);
-    return { id: `cloud-${uploads.length}` };
-  };
-  h.db.api.markConversationCreateAttempted = async () => ({ success: true });
-  h.db.api.acknowledgeConversationCreate = async () => ({ success: true, outcome: "synced" });
-  // A chat is pushed as the validated sign-in; without one nothing is sent.
-  h.db.api.authGetTokenState = async () => ({ token: "token-a", generation: 1 });
-  const origin = "https://auth.openwhispr.test";
-  globalThis.window.location = { origin };
-  const auth = await h.vite.ssrLoadModule("/lib/authRequestContext.ts");
-  await h.act(async () => {
-    const request = await auth.prepareAuthRequest({
-      url: `${origin}/api/auth/get-session`,
-      headers: {},
-    });
-    await auth.handleAuthRequestSuccess({
-      data: { user: { id: "account-a" } },
-      response: new Response(null),
-      request,
-    });
-    assert.equal(auth.commitValidatedAuthContext(1, "account-a"), true);
-  });
-  const sync = new SyncService();
-  let sending;
-  await h.act(async () => {
-    sending = h.send("Look up the project");
-    await preparing;
-  });
-  const id = h.current().conversationId;
-  assert.equal(h.db.rows.length, 1, "only the user is saved before preparation finishes");
-  await sync.pushConversation(id);
-  assert.equal(uploads.length, 0, "main's live claim covers the gap before the checkpoint");
-  await h.act(async () => {
-    resumePreparation();
-    await looking;
-  });
-  assert.equal(JSON.parse(h.db.rows[1].metadata).turn.status, "running");
-  await sync.pushConversation(id);
-  assert.equal(uploads.length, 0, "the held real search tool still owns its conversation");
-  await h.act(async () => {
-    resumeLookup();
-    await sending;
-  });
-  await sync.pushConversation(id);
-  assert.deepEqual(
-    uploads[0].messages.map((message) => message.content),
-    ["Look up the project", "No matching notes"]
-  );
-  assert.equal(uploads[0].messages[1].metadata.turn.reasoning, undefined);
-  assert.equal(JSON.parse(h.db.rows[1].metadata).turn.reasoning, "Private connector fact");
-});
-
 test("Stop during the initial checkpoint settles the saved running row before releasing ownership", async (t) => {
   let finishSave;
   t.after(() => finishSave?.());
@@ -1718,40 +1262,30 @@ test("Stop during the initial checkpoint settles the saved running row before re
   assert.equal((await h.db.api.getAgentConversation(id)).has_active_turn, false);
 });
 
-test("voice agent creates and protects its conversation before private RAG reaches its first checkpoint", async (t) => {
+test("voice agent creates its conversation before private RAG reaches its first checkpoint", async (t) => {
   const h = await mountPersistence(t, { agent: true, streaming: true });
   const note = { id: 7, space_id: 1, title: "Private", content: "VOICE_CHAT_CANARY" };
-  let protectedId;
+  let searchedIn;
   Object.assign(h.db.api, {
-    getDatabaseAccountScope: async () => ({
-      accountId: "account-a",
-      visibleAccountId: "account-a",
-    }),
-    getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
     getPrivateSpaceId: async () => 1,
-    semanticSearchNotes: async () => [note],
-    getNote: async () => note,
-    protectConversation: async (id, notes, _deviceOnly, accountId) => {
-      assert.ok(h.db.conversations.has(id));
-      assert.deepEqual(notes, [{ id: 7, space_id: 1 }]);
-      assert.equal(accountId, "account-a");
+    semanticSearchNotes: async () => {
+      searchedIn = [...h.db.conversations.keys()];
       assert.equal(
         h.db.calls.add.some((row) => row.role === "assistant"),
         false
       );
-      protectedId = id;
-      return { success: true };
+      return [note];
     },
+    getNote: async () => note,
   });
   const requests = [];
   t.mock.method(h.service, "processTextStreamingAI", async function* (messages) {
-    requests.push({ messages, protectedId });
+    requests.push(messages);
     yield { type: "content", text: "Answer" };
   });
   await h.act(() => h.current().send("What is in my note?"));
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].protectedId, h.current().conversationId);
-  assert.match(JSON.stringify(requests[0].messages), /VOICE_CHAT_CANARY/);
-  assert.ok(protectedId);
+  assert.deepEqual(searchedIn, [h.current().conversationId]);
+  assert.match(JSON.stringify(requests[0]), /VOICE_CHAT_CANARY/);
   assert.equal(h.db.calls.add.filter((row) => row.role === "assistant").length, 1);
 });

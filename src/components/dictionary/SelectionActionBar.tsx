@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, X } from "../icons";
+import { X } from "../icons";
 import { cn } from "../lib/utils";
 
 // The bar is 40px on one line and taller when its buttons wrap on a narrow window.
@@ -14,44 +14,31 @@ interface SelectionActionBarProps {
   allShownSelected: boolean;
   onSelectAll: () => void;
   onClear: () => void;
-  // Personal words in the selection: Delete, and Share once there's a list to share to.
-  onDelete?: () => void;
-  onShare?: (anchor: HTMLElement) => void;
-  shareOpen?: boolean;
-  // Shared words in the selection.
-  onHide?: () => void;
-  // While a Hide for me is in flight, so a second click doesn't send it again.
-  hideBusy?: boolean;
-  onDeleteForEveryone?: () => void;
+  onDelete: () => void;
   // The bottom padding the list needs while the bar floats over it: the bar
   // plus 8px on each side, so it never covers the last row.
   onClearanceChange?: (clearance: number) => void;
 }
 
 const QUIET_BUTTON_CLASS =
-  "rounded-[5px] px-1 text-[11px] text-surface-primary/70 transition-colors enabled:hover:text-surface-primary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface-primary/40";
-const SOLID_BUTTON_CLASS =
-  "flex h-6 items-center gap-1 rounded-md bg-surface-primary px-2.5 text-[11px] font-medium transition-colors hover:bg-surface-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface-primary/40";
+  "rounded-[5px] px-1 text-[11px] text-surface-primary/70 transition-colors hover:text-surface-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface-primary/40";
 
 function QuietButton({
   onClick,
   children,
   ariaLabel,
   className,
-  disabled = false,
 }: {
   onClick: () => void;
   children: ReactNode;
   ariaLabel?: string;
   className?: string;
-  disabled?: boolean;
 }): ReactElement {
   return (
     <button
       type="button"
       aria-label={ariaLabel}
       onClick={onClick}
-      disabled={disabled}
       className={cn(QUIET_BUTTON_CLASS, className)}
     >
       {children}
@@ -66,11 +53,6 @@ export function SelectionActionBar({
   onSelectAll,
   onClear,
   onDelete,
-  onShare,
-  shareOpen = false,
-  onHide,
-  hideBusy = false,
-  onDeleteForEveryone,
   onClearanceChange,
 }: SelectionActionBarProps): ReactElement {
   const { t } = useTranslation();
@@ -115,35 +97,7 @@ export function SelectionActionBar({
         )}
       </span>
       <span className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1">
-        {onHide && (
-          <QuietButton onClick={onHide} disabled={hideBusy}>
-            {t("dictionary.shared.actions.hide")}
-          </QuietButton>
-        )}
-        {onDelete && (
-          <QuietButton onClick={onDelete}>{t("dictionary.shared.actions.delete")}</QuietButton>
-        )}
-        {onShare && (
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            aria-expanded={shareOpen}
-            onClick={(event) => onShare(event.currentTarget)}
-            className={cn(SOLID_BUTTON_CLASS, "text-primary")}
-          >
-            {t("dictionary.shared.selection.shareWith")}
-            <ChevronDown size={11} />
-          </button>
-        )}
-        {onDeleteForEveryone && (
-          <button
-            type="button"
-            onClick={onDeleteForEveryone}
-            className={cn(SOLID_BUTTON_CLASS, "text-red")}
-          >
-            {t("dictionary.shared.actions.deleteForEveryone")}
-          </button>
-        )}
+        <QuietButton onClick={onDelete}>{t("dictionary.shared.actions.delete")}</QuietButton>
         <QuietButton
           onClick={onClear}
           ariaLabel={t("dictionary.shared.selection.clear")}

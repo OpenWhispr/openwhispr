@@ -4,8 +4,6 @@ import { useChatStreaming } from "../components/chat/useChatStreaming";
 import { resolveAssistantDemoEmailKey } from "../components/onboarding/assistantDemoScenario";
 import { resolveChatStreamingInference } from "../helpers/dictationAgentInference.js";
 import { providerSupportsImages } from "../services/ai/inferenceProviders";
-import { isScreenContextAllowed } from "../stores/policyRules";
-import { usePolicyStore } from "../stores/policyStore";
 import { getSettings, selectCalendarConnected } from "../stores/settingsStore";
 import { buildAssistantDemoRequest } from "../utils/onboardingDemo";
 import type { ChatImageAttachment, Message } from "../components/chat/types";
@@ -58,7 +56,6 @@ export function useOnboardingAssistantDemo(publish: (event: DemoEventInput) => v
       const calendarConnected = selectCalendarConnected(settings);
       const hasScreenContext =
         Boolean(command.attachment) &&
-        isScreenContextAllowed(usePolicyStore.getState()) &&
         resolveChatStreamingInference(settings, {
           inferenceScope: "dictationAgent",
           hasScreenContext: true,

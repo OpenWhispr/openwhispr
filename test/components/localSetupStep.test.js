@@ -17,7 +17,6 @@ const CLEANUP = "openwhispr-text-edit-2b-v1-q4_k_m";
 const ASSISTANT = "qwen3.5-4b-q4_k_m";
 const FACTORS = { whisper: 1.2, parakeet: 2.5, llm: 1.2, llamaVulkan: 2.5 };
 const PLENTY = 200e9;
-const UNMANAGED = { status: "unmanaged", policy: null, appVersion: null };
 const BOTH_ON = { cleanup: true, assistant: true };
 
 const mac = (o) => ({
@@ -142,18 +141,12 @@ function makeApi({
 // The plan as the screen gets it, for sizing tests without mounting twice.
 async function planFor(profile = mac(), spokenLanguages = ["en-US"]) {
   const { buildLocalSetupPlan } = await import("../../src/config/localSetup.ts");
-  return buildLocalSetupPlan({ profile, spokenLanguages, policy: UNMANAGED });
+  return buildLocalSetupPlan({ profile, spokenLanguages });
 }
 
 async function mount(
   t,
-  {
-    profile = mac(),
-    spokenLanguages = ["en-US"],
-    requiredSpeechModelId,
-    mapPlan = (p) => p,
-    ...apiOptions
-  } = {}
+  { profile = mac(), spokenLanguages = ["en-US"], mapPlan = (p) => p, ...apiOptions } = {}
 ) {
   let root = null;
   t.after(async () => {
@@ -197,19 +190,10 @@ async function mount(
   const { LocalSetupStep } = step;
   const setup = await vite.ssrLoadModule("/config/localSetup.ts");
   const claims = await vite.ssrLoadModule("/components/onboarding/localSetupDownloadClaims.ts");
-  const plan = mapPlan(
-    setup.buildLocalSetupPlan({
-      profile,
-      spokenLanguages,
-      policy: UNMANAGED,
-      requiredSpeechModelId,
-    })
-  );
+  const plan = mapPlan(setup.buildLocalSetupPlan({ profile, spokenLanguages }));
   // What Proceed handed over, and its hand-offs to continue in the background.
   const proceeded = [];
   const handOffs = [];
-
-  const usedCloud = [];
 
   root = createRoot(container);
   await React.act(async () =>
@@ -221,7 +205,6 @@ async function mount(
           handOffs.push(taken);
           proceeded.push({ ready: taken.ready, pending: taken.pending });
         },
-        onUseCloud: () => usedCloud.push(true),
       })
     )
   );
@@ -236,7 +219,6 @@ async function mount(
             handOffs.push(taken);
             proceeded.push({ ready: taken.ready, pending: taken.pending });
           },
-          onUseCloud: () => usedCloud.push(true),
         })
       )
     );
@@ -257,16 +239,11 @@ async function mount(
   const button = () => {
     const [match] = elements(
       container,
-      (node) =>
-        node.localName === "button" &&
-        node.textContent.includes(`${K}button.`) &&
-        node.attributes["data-local-setup-use-cloud"] == null
+      (node) => node.localName === "button" && node.textContent.includes(`${K}button.`)
     );
     assert.ok(match, "the setup button is on screen");
     return match;
   };
-  const useCloudButton = () =>
-    elements(container, (node) => node.attributes["data-local-setup-use-cloud"] != null)[0];
   const click = async (node) => {
     await React.act(async () => reactProps(node).onClick({}));
     await flush();
@@ -309,12 +286,10 @@ async function mount(
     calls,
     pending,
     proceeded,
-    usedCloud,
     handOffs,
     row,
     switchOf,
     button,
-    useCloudButton,
     click,
     finish,
     unmount,
@@ -351,12 +326,6 @@ test("idle M5 English shows three rows, both switches on, Download models", asyn
     assert.ok(text.includes(piece), `card shows ${piece}`);
   }
   assert.ok(!text.includes("English"), "card does not repeat the full language list");
-  assert.ok(s.useCloudButton(), "Use OpenWhispr Cloud instead escape hatch renders");
-  await s.click(s.useCloudButton());
-  assert.equal(s.usedCloud.length, 1);
-  await s.rerender({ ...s.plan, cloudAllowed: false });
-  assert.equal(s.useCloudButton(), undefined, "hidden when policy disallows Cloud");
-  await s.rerender(s.plan);
   assert.ok(text.includes(`${K}computer.memoryValue {"gb":48}`));
   assert.ok(text.includes(`${K}computer.builtIn`));
   assert.equal(s.foot(), `${K}foot.default`);
@@ -416,9 +385,6 @@ test("Windows 16 GB: the assistant reads as not enough memory, with no figures, 
   const leaf = (text) => (n) =>
     n.textContent === text && n.childNodes.every((child) => child.nodeType === 3);
   const [heading] = elements(assistant, leaf(`${K}unavailable.notEnoughMemory`));
-  const [badge] = elements(assistant, leaf(`${K}badge.cloud`));
-  assert.ok(badge, "Cloud recommended");
-  assert.equal(badge.parentNode, heading.parentNode, "the badge sits beside the heading");
   assert.match(cls(heading.parentNode), /whitespace-nowrap/, "the heading keeps one line");
   assert.equal(s.switchOf("assistant"), undefined);
   assert.ok(elements(assistant, (n) => n.textContent === "–").length, "a dash tile");
@@ -558,50 +524,9 @@ test("a failed dictation says why Proceed is locked and what to do, out loud", a
 const assistantTooSlow = (row) =>
   row.id !== "assistant" ? row : { ...row, label: "unavailable", reason: "tooSlow", line: null };
 
-test("a too-slow row recommends Cloud where the organization allows it", async (t) => {
+test("a too-slow row reads as not enough memory", async (t) => {
   const s = await mount(t, { mapPlan: (p) => ({ ...p, rows: p.rows.map(assistantTooSlow) }) });
-  assert.ok(s.row("assistant").textContent.includes(`${K}badge.cloud`));
-});
-
-test("a too-slow row recommends nothing the organization forbids", async (t) => {
-  const s = await mount(t, {
-    mapPlan: (p) => ({ ...p, cloudAllowed: false, rows: p.rows.map(assistantTooSlow) }),
-  });
-  assert.ok(!s.row("assistant").textContent.includes(`${K}badge.cloud`));
   assert.ok(s.row("assistant").textContent.includes(`${K}unavailable.notEnoughMemory`));
-});
-
-test("dictation the organization's models can't run here locks the step and says why", async (t) => {
-  const s = await mount(t, {
-    mapPlan: (p) => ({
-      ...p,
-      rows: p.rows.map((row) =>
-        row.id !== "dictation"
-          ? row
-          : {
-              ...row,
-              label: "unavailable",
-              reason: "organization",
-              line: { key: "organizationModelsUnrunnable" },
-            }
-      ),
-    }),
-  });
-  const row = s.row("dictation");
-  assert.ok(row.textContent.includes(`${K}unavailable.organization`));
-  assert.ok(row.textContent.includes(`${K}line.organizationModelsUnrunnable`));
-  assert.ok(
-    !row.textContent.includes(`${K}badge.cloud`),
-    "the organization chose, not the computer"
-  );
-  assert.ok(isDisabled(s.button()));
-  assert.equal(s.foot(), `${K}foot.dictationUnavailable`);
-
-  await s.click(s.button());
-  assert.deepEqual(s.calls.parakeet, []);
-  assert.deepEqual(s.calls.whisper, []);
-  assert.deepEqual(s.calls.llm, []);
-  assert.equal(s.proceeded.length, 0);
 });
 
 test("a failed optional row says why, offers Retry, and stays off at Proceed", async (t) => {
@@ -817,13 +742,6 @@ test("Retry, the pie and the tick name what they show", async (t) => {
   assert.equal(retry.attributes["aria-label"], `${K}retryRow {"row":"${K}rows.cleanup"}`);
 });
 
-test("an organisation-required speech model shows its line and no badge", async (t) => {
-  const s = await mount(t, { requiredSpeechModelId: "parakeet-tdt-0.6b-v3" });
-  const row = s.row("dictation");
-  assert.ok(row.textContent.includes(`${K}line.requiredByOrganization`));
-  assert.ok(!row.textContent.includes(`${K}badge.`), row.textContent);
-});
-
 test("memory that couldn't be read says so, never that there is too little", async (t) => {
   const s = await mount(t, { profile: mac({ memoryGb: 0, appleChip: null }) });
   for (const id of ["cleanup", "assistant"]) {
@@ -953,7 +871,7 @@ test("ComputerCard falls back to profile.gpu.name when graphicsName is null", as
   assert.ok(s.container.textContent.includes("AMD GPU"));
 });
 
-test("the placeholder holds the card's frame and can say the policy didn't load", async (t) => {
+test("the placeholder holds the card's frame and can show a message", async (t) => {
   const s = await mount(t);
   const rowHeights = new Set(
     elements(s.container, (n) => n.attributes["data-local-setup-row"] != null).map(
@@ -980,9 +898,9 @@ test("the placeholder holds the card's frame and can say the policy didn't load"
   assert.ok(rowsPanel, "the rows' panel is as tall as three rows");
   assert.equal(loading.text.trim().replace(/\u00a0/g, ""), "");
 
-  const failed = await render({ message: "common.policyUnresolved" });
+  const failed = await render({ message: "common.error" });
   assert.equal(failed.busy, undefined);
-  assert.equal(failed.text.replace(/\u00a0/g, "").trim(), "common.policyUnresolved");
+  assert.equal(failed.text.replace(/\u00a0/g, "").trim(), "common.error");
 });
 
 test("header helpers name the computer and join the languages", async (t) => {
@@ -1021,7 +939,6 @@ for (const scenario of [
     reason: "catalog",
     canProceed: false,
   },
-  { name: "policy-blocked model", modelId: DICTATION, reason: "organization", canProceed: false },
 ]) {
   test(`a completed transfer handles a plan update to ${scenario.name}`, async (t) => {
     const s = await mount(t);

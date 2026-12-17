@@ -135,6 +135,30 @@ test("each channel reaches the manager, with policy only where something can lea
   assert.equal(policyCalls.length, 3);
 });
 
+test("registered as the app registers it, with no policy resolver, every action reaches the manager", async () => {
+  const { registerConnectorIpc } = await load();
+  const ipcMain = fakeIpcMain();
+  const manager = { ...fakeManager(), connect: (...args) => ({ connect: args }) };
+  registerConnectorIpc({
+    ipcMain,
+    manager,
+    getAccountScope: () => ({ accountId: "local-device", authGeneration: 0 }),
+  });
+  const event = { sender: "renderer-1" };
+  const h = (channel) => ipcMain.handlers.get(channel);
+  const local = { policyState: "allowed", accountId: "local-device" };
+
+  await h("connector-prepare")(event, "slack", "send_message", { text: "hi" });
+  await h("connector-commit")(event, "action-1", { body: "hi!" });
+  await h("connector-run-direct")(event, "email", "draft", { to: ["a@b.co"] });
+  const connected = await h("connector-connect")(event, "slack", {});
+
+  assert.deepEqual(manager.calls[0].args[3], { ...local, slackWindowTitle: null });
+  assert.deepEqual(manager.calls[1].args[2], local);
+  assert.deepEqual(manager.calls[2].args[3], local);
+  assert.deepEqual(connected, { connect: ["slack", "allowed", {}] });
+});
+
 test("the Slack window the hotkey was pressed over reaches only Slack's prepare", async () => {
   const { registerConnectorIpc } = await load();
   const ipcMain = fakeIpcMain();
@@ -313,31 +337,6 @@ test("a resolver that allows signed out reads the device's own policy instead of
     allowSignedOut: true,
   });
   assert.equal(await blocked({}), "blocked");
-});
-
-test("signed out, connectors act for the device's local account; a token that isn't bound acts for none", async () => {
-  const { connectorAccountScopeFrom, LOCAL_CONNECTOR_ACCOUNT_ID } = await load();
-  assert.equal(LOCAL_CONNECTOR_ACCOUNT_ID, "local-device");
-
-  const bound = connectorAccountScopeFrom({
-    getAccountScope: () => SCOPE,
-    getCredentialState: () => ({ token: "t", generation: 3 }),
-  });
-  assert.deepEqual(bound(), SCOPE);
-
-  const signedOut = connectorAccountScopeFrom({
-    getAccountScope: () => null,
-    getCredentialState: () => ({ token: null, generation: 7 }),
-  });
-  assert.deepEqual(signedOut(), { accountId: "local-device", authGeneration: 7 });
-
-  // A stored token whose account isn't confirmed yet never falls back to the
-  // local logins: they may be another person's.
-  const unbound = connectorAccountScopeFrom({
-    getAccountScope: () => null,
-    getCredentialState: () => ({ token: "t", generation: 3 }),
-  });
-  assert.equal(unbound(), null);
 });
 
 test("a pasted token reaches the manager as a connect option; a malformed one never does", async () => {

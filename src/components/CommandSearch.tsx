@@ -33,9 +33,8 @@ import type {
 import { formatRelativeTime } from "../utils/dateFormatting";
 import { parseTranscriptSegments } from "../utils/parseTranscriptSegments";
 import { folderMatchesQuery, folderPathLabel, orderFoldersAsTree } from "./notes/shared";
-import { useSpacesInWorkspaceScope } from "../hooks/useWorkspace";
 import { privateSectionFolders, privateSectionSpaces } from "../lib/privateSection";
-import { isConversationInScope, resolveAssistantScopeSpaceIds } from "../lib/assistantNoteScope";
+import { resolveAssistantScopeSpaceIds } from "../lib/assistantNoteScope";
 
 interface ConversationResult {
   id: number;
@@ -71,22 +70,19 @@ type FlatItem =
 
 const NO_SPACES: SpaceItem[] = [];
 
-// The chats a read returns that the conversations list shows: as in the Chat list, chats about
-// another workspace's notes stay out. null when there was nothing to read.
+// The chats a read returns, as the conversations list shows them. null when there was nothing to read.
 async function conversationsInScope(
   read: (scopeSpaceIds: number[]) => Promise<ConversationPreview[]> | undefined
 ): Promise<ConversationResult[] | null> {
   const scopeSpaceIds = await resolveAssistantScopeSpaceIds();
   const rows = await read(scopeSpaceIds);
   if (!rows) return null;
-  return rows
-    .filter((c) => isConversationInScope(c, scopeSpaceIds))
-    .map((c) => ({
-      id: c.id,
-      title: c.title || "Untitled",
-      last_message: c.last_message,
-      updated_at: c.updated_at,
-    }));
+  return rows.map((c) => ({
+    id: c.id,
+    title: c.title || "Untitled",
+    last_message: c.last_message,
+    updated_at: c.updated_at,
+  }));
 }
 
 function stripMarkdownPreview(text: string): string {
@@ -148,8 +144,7 @@ export default function CommandSearch({
   const [prevNotes, setPrevNotes] = useState(notes);
   const [prevQuery, setPrevQuery] = useState(query);
 
-  // Read on every open: a space created since would otherwise be missing from
-  // the workspace's list, and its notes filtered out with the hidden ones.
+  // Read on every open, so a space created since is in the list.
   useEffect(() => {
     if (!open || isConversationsMode) return;
     window.electronAPI
@@ -162,16 +157,11 @@ export default function CommandSearch({
       .catch(() => {});
   }, [open, isConversationsMode]);
 
-  // Other workspaces' spaces and notes (their teamspaces and their Private) stay out of search,
-  // as in the tree. The queries always name the spaces in scope, so a space the list read on open
-  // doesn't hold (a Private made since) can't let its notes through.
-  const visibleSpaces = useSpacesInWorkspaceScope(spaces ?? NO_SPACES);
+  const visibleSpaces = spaces ?? NO_SPACES;
   const visibleSpaceIds = useMemo(
     () => (spaces ? visibleSpaces.map((s) => s.id) : null),
     [spaces, visibleSpaces]
   );
-  // The Private is one choice, as in the tree: the workspace's own and, until main binds it, the
-  // pending one (see privateSectionSpaces).
   const privateSpaces = useMemo(() => privateSectionSpaces(visibleSpaces), [visibleSpaces]);
   const scopeChoices = useMemo(
     () => visibleSpaces.filter((s) => s.kind !== "private" || s === privateSpaces[0]),

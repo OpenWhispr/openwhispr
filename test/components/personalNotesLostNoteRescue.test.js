@@ -9,13 +9,12 @@ const {
 } = require("../lib/rendererTestHarness");
 
 // The editor saves a second after typing stops. When the open note is deleted
-// on another device (or with its folder, or with a teamspace the user lost)
+// on another device (or with its folder)
 // inside that second, the save is refused and what was typed would be gone: the
 // editor saves it as a new note in Private instead, unless the note was deleted
 // here. The copy holds only what the save carried, never the rest of the note.
 // PersonalNotesView is real; NoteEditor is a stub that exposes its props.
 
-const OWNER = "account-1";
 const NOTE = {
   id: 11,
   title: "Standup",
@@ -108,15 +107,14 @@ const RECORDING_STORE = `
 `;
 
 const PRIVATE = { id: 1, kind: "private", name: "Private" };
-const TEAM = { id: 2, kind: "team", name: "Engineering" };
 
 // `stored` is the row main holds for the note: null once it is gone.
-async function mountView(t, { stored = null, accountId = OWNER, recording = false } = {}) {
+async function mountView(t, { stored = null, recording = false } = {}) {
   const calls = [];
-  const state = { stored, accountId, nextId: 500, deleteSucceeds: true };
+  const state = { stored, nextId: 500, deleteSucceeds: true };
   let root;
   globalThis.__note = NOTE;
-  globalThis.__spaces = [PRIVATE, TEAM];
+  globalThis.__spaces = [PRIVATE];
   globalThis.__toasts = [];
   globalThis.__opened = [];
   globalThis.__deletedHere = new Set();
@@ -141,7 +139,6 @@ async function mountView(t, { stored = null, accountId = OWNER, recording = fals
   installBrowserGlobals(t, {
     window: {
       electronAPI: {
-        getNoteWriteGuard: async () => ({ accountId: state.accountId, authGeneration: 1 }),
         getNote: async (id) => (id === NOTE.id ? state.stored : null),
         updateNote: async (id, updates) => {
           calls.push(["update", id, updates]);
@@ -176,7 +173,6 @@ async function mountView(t, { stored = null, accountId = OWNER, recording = fals
   root = createRoot(container);
   const render = () => React.act(async () => root.render(React.createElement(PersonalNotesView)));
   await render();
-  // Lets the editor read whose note it opened.
   await React.act(() => settle(0));
   return { calls, state, render, vite };
 }
@@ -200,14 +196,13 @@ test("edits to a note deleted elsewhere before they saved go to a new note in Pr
 
   const saves = kind(view.calls, "save");
   assert.equal(saves.length, 1, "one copy");
-  const [, title, content, noteType, , , folderId, spaceId, transcript, guard] = saves[0];
+  const [, title, content, noteType, , , folderId, spaceId, transcript] = saves[0];
   assert.equal(title, "Standup notes");
   assert.equal(content, "Typed just now");
   assert.equal(noteType, "personal");
   assert.equal(folderId, null, "the Private's default folder, not the deleted one");
   assert.equal(spaceId, PRIVATE.id, "a Private note stays in its own Private");
   assert.equal(transcript, null, "only what the save carried");
-  assert.deepEqual(guard, { accountId: OWNER, authGeneration: 1 }, "main refuses another account");
   assert.deepEqual(
     kind(view.calls, "update").filter(([, id]) => id === 500),
     [],
@@ -219,28 +214,6 @@ test("edits to a note deleted elsewhere before they saved go to a new note in Pr
   assert.match(toast.description, /Standup notes/);
   toast.actions[0].onClick();
   assert.equal(globalThis.__opened[0].id, 500, "Open goes to the copy");
-});
-
-// A teamspace purged (access lost, or deleted) takes its notes: like main keeping unsent work,
-// only the typing in flight survives, never the team note's transcript or summary.
-test("a team note purged with typing in flight keeps only the typed text, in Private", async (t) => {
-  const view = await mountView(t);
-  globalThis.__note = { ...NOTE, space_id: TEAM.id };
-  await view.render();
-  await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Typed"));
-
-  await closeDeletedNote(view);
-
-  const saves = kind(view.calls, "save");
-  assert.equal(saves.length, 1);
-  const [, title, content, noteType, , , , spaceId, transcript] = saves[0];
-  assert.deepEqual([title, content, noteType, transcript], [NOTE.title, "Typed", "personal", null]);
-  assert.equal(spaceId, null, "main picks the Private");
-  assert.deepEqual(
-    kind(view.calls, "update").filter(([, id]) => id === 500),
-    [],
-    "no summary"
-  );
 });
 
 test("a summary edit in flight is copied alone", async (t) => {
@@ -315,18 +288,6 @@ test("a deleted note's tombstone still gets its edits copied", async (t) => {
   await closeDeletedNote(view);
 
   assert.equal(kind(view.calls, "save").length, 1);
-});
-
-// A save is also refused once another account is signed in; its edits never go to that account.
-test("no copy is made for an account other than the one that opened the note", async (t) => {
-  const view = await mountView(t);
-  await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Typed"));
-  view.state.accountId = "account-2";
-
-  await closeDeletedNote(view);
-
-  assert.equal(kind(view.calls, "save").length, 0);
-  assert.equal(globalThis.__toasts.length, 0);
 });
 
 // The recording goes on in a copy of its own (meetingRecordingStoreVanishedNote.test.js): the

@@ -4,24 +4,18 @@ import type { ModelDefinition } from "../models/ModelRegistry";
 import type { ReasoningConfig } from "../services/BaseReasoningService";
 import type { PermissionGuideState, PermissionGuideAction } from "./permissionGuide";
 import type { TinfoilCatalogModel } from "../models/tinfoilModels";
-import type { UsageResponse } from "../lib/usageStore";
 import type {
   AppRuleMatcherDescriptor,
   DictationTargetResolution,
   DictationTone,
   ToneAppCategory,
 } from "../config/toneStyle";
-import type { EffectivePolicySnapshot } from "./policy";
 import type { SplitLiveSpeakers } from "../utils/transcriptSpeakerState";
-import type { EnterpriseAudioSetupContext, EnterpriseAudioTestLink } from "./enterpriseAudio";
 import type { TechnicalErrorDetailsData } from "../components/ui/useToast";
 import type { ProviderSettingsTarget } from "../utils/describeProviderError";
 import type { RemovedTranscriptSegment } from "../utils/diarizationCompletion";
 import type { SettingsTarget } from "./agentInteractions";
-import type {
-  ManagedEnterpriseConfig,
-  ManagedEnterpriseRequestContext,
-} from "./enterpriseIdentity";
+
 import type {
   CalendarAvailabilityRequest,
   CalendarAvailabilityResult,
@@ -47,9 +41,6 @@ import type {
   NoteAttendeesRequest,
 } from "./connectors";
 import type {
-  CloudSkillEntry,
-  CloudSkillMeta,
-  SkillCloudExport,
   SkillCommitResult,
   SkillCreateInput,
   SkillDetail,
@@ -60,26 +51,15 @@ import type {
   SkillRef,
   SkillSaveResult,
   SkillSummary,
-  SkillSyncRow,
-  SkillSyncUnavailable,
   SkillUpdate,
   SkillUploadItem,
   SkillUploadPreview,
   SkillWriteError,
 } from "./skills";
-import type {
-  CloudSharedEntry,
-  SharedDictionaryHideRecord,
-  SharedDictionaryMeta,
-  SharedDictionarySnapshot,
-} from "./sharedDictionary";
-import type { ScopedSharedHintWords, SharedHintWords } from "../utils/sharedDictionaryHints";
 import type { ChineseScriptTarget } from "../utils/chineseScript";
 import type { EnglishVariantTarget } from "../utils/englishSpelling";
 
-export type { SharedDictionarySnapshot } from "./sharedDictionary";
-
-export type AgentSkillId = "openwhispr-cli" | "openwhispr-api";
+export type AgentSkillId = "openwhispr-cli";
 
 export type AgentSkillAgentId = "claude-code" | "codex" | "opencode" | "pi";
 
@@ -139,7 +119,7 @@ export interface MainWindowInputRegion {
 export type ChineseScriptPreference = "simplified" | "traditional" | "as-transcribed";
 export type EnglishVariantPreference = "as-transcribed" | "en-GB" | "en-US";
 
-export type InferenceMode = "openwhispr" | "providers" | "local" | "self-hosted" | "enterprise";
+export type InferenceMode = "providers" | "local" | "self-hosted" | "enterprise";
 
 /** Each LLM scope's resolved mode and model, from which the main process decides the shared llama-server. */
 export interface LocalServerPrefs {
@@ -170,20 +150,6 @@ export interface PolicyFailureMetadata {
   details?: unknown;
   messageKey?: string;
   messageParams?: Record<string, unknown>;
-}
-
-export interface NoteRecordingProviderModel {
-  id: string;
-  name: string;
-  default?: boolean;
-}
-
-export interface NoteRecordingProvider {
-  id: string;
-  name: string;
-  model?: string;
-  defaultModel?: string;
-  models: NoteRecordingProviderModel[];
 }
 
 // Session options every dictation streaming channel takes — the shared
@@ -230,11 +196,6 @@ export interface DictationLanguageMetadata {
   languageAudioSeconds?: number;
 }
 
-export type NoteRecordingConfigFailure = { success: false } & PolicyFailureMetadata;
-
-export type NoteRecordingConfigResult =
-  { success: true; providers: NoteRecordingProvider[] } | NoteRecordingConfigFailure;
-
 export type TranscriptionErrorCode =
   | "TIMEOUT"
   | "NETWORK"
@@ -265,46 +226,6 @@ export type TranscriptionErrorCode =
 
 export type MeetingPromptVariant = "detected" | "starting" | "underway";
 
-export type ParticipantNoticeMethod = "posted-by-openwhispr" | "told-by-member";
-
-export type ParticipantNoticeFallbackReason =
-  | "permission_denied"
-  | "unsupported_platform"
-  | "unsupported_client"
-  | "no_active_meeting"
-  | "lobby_waiting"
-  | "ambiguous_meeting"
-  | "chat_disabled"
-  | "private_chat_only"
-  | "draft_present"
-  | "delivery_uncertain"
-  | "chat_unavailable";
-
-export type ParticipantNoticePromptAction = "confirm" | "retry" | "cancel";
-
-export interface MeetingParticipantNoticePrompt {
-  sessionId: string;
-  reason: ParticipantNoticeFallbackReason;
-  client: string | null;
-  notice: string;
-}
-
-export interface MeetingParticipantNoticePosted {
-  sessionId: string;
-  client: string | null;
-}
-
-export interface MeetingParticipantNoticeStatus {
-  sessionId: string;
-  phase: "waiting-lobby" | "posting";
-  client: string | null;
-}
-
-export type MeetingRecordingAdmissionResult =
-  | { success: true; notificationMethod?: ParticipantNoticeMethod }
-  | { success: false; code: string };
-
-/** An app holding the microphone, as meeting detection names it. */
 export interface MeetingDetectionApp {
   id: string;
   name: string;
@@ -343,9 +264,7 @@ export interface MeetingExistingNote {
 }
 export interface MeetingDestinationContext {
   folders: FolderItem[];
-  // The active workspace's Private and its teamspaces.
   spaces: SpaceItem[];
-  // The active workspace's Private, where a new folder goes unless the user picks another space.
   privateSpaceId: number | null;
   defaultDestination: MeetingFolderRef | null;
   selectedDestination: MeetingFolderRef | null;
@@ -410,41 +329,6 @@ export type ProxyTranscriptionResult<SuccessFields = unknown> =
   | ({ text: string; model?: string; error?: undefined } & SuccessFields)
   | (IpcErrorFields & { text?: undefined });
 
-export interface AuthTokenState {
-  token: string | null;
-  generation: number;
-}
-
-export interface AuthTokenMutationResult extends AuthTokenState {
-  success: boolean;
-  code?: string;
-}
-
-/** The validated account scope the main process holds, as seen by any window. */
-export interface ActiveAccountScope {
-  accountId: string;
-  authGeneration: number;
-}
-
-export interface NoteWriteGuard {
-  accountId: string | null;
-  authGeneration: number;
-  /** Wording and placement the user approved, checked again at the write. */
-  destination?: {
-    teamName?: string;
-    folder?: { name: string; parentId: number | null; parentName?: string };
-  };
-  /** Allows same-account bearer token renewal while still rejecting sign-out or account change. */
-  allowTokenRotation?: boolean;
-}
-
-// What main's database is scoped to: the signed-in account (null signed out),
-// and whose rows are in view (signed out, the device's only account, if any).
-export interface DatabaseAccountScope {
-  accountId: string | null;
-  visibleAccountId: string | null;
-}
-
 export interface TranscriptionItem {
   id: number;
   text: string;
@@ -481,27 +365,6 @@ export interface AnalyticsEventInput {
   model?: string | null;
 }
 
-export interface PendingAnalyticsEvent {
-  event_id: string;
-  occurred_at: string;
-  local_date: string;
-  word_count: number;
-  spoken_duration_ms: number | null;
-  mode: AnalyticsMode;
-  provider: string | null;
-  model: string | null;
-  counter_version: number;
-}
-
-export interface PendingAnalyticsClear {
-  cleared_through: string;
-}
-
-export interface AnalyticsSyncContext {
-  accountId: string;
-  authGeneration: number;
-}
-
 export interface AnalyticsDailyBucket {
   date: string;
   words: number;
@@ -521,138 +384,12 @@ export interface AnalyticsSummary {
   historyBackfillRetryRequired?: boolean;
 }
 
-export type LeaderboardMetric =
-  "total_words" | "words_per_minute" | "current_daily_streak" | "desktop_words" | "mobile_words";
-
-export type LeaderboardRange =
-  | "today"
-  | "last_7_days"
-  | "last_4_weeks"
-  | "last_6_months"
-  | "month_to_date"
-  | "quarter_to_date"
-  | "all";
-
-export interface AnalyticsParticipation {
-  configured: boolean;
-  enabled: boolean;
-  updatedAt: string | null;
-}
-
-export interface LeaderboardMember {
-  userId: string;
-  name: string | null;
-  // Withheld (null) on a domain board, where a shared mail suffix is the only
-  // thing the listed people have in common.
-  email: string | null;
-  image: string | null;
-  totalWords: number;
-  desktopWords: number;
-  mobileWords: number;
-  averageWpm: number | null;
-  currentStreakDays: number;
-  rank: number;
-}
-
-export type LeaderboardAccessState =
-  "ready" | "invite" | "accept_invite" | "request_join" | "create";
-
-export interface LeaderboardAccessScope {
-  key: string;
-  kind: "workspace" | "domain";
-  id: string;
-  name: string;
-  memberCount: number;
-  state: "ready" | "invite";
-  role: WorkspaceRole | null;
-}
-
-export interface LeaderboardAccess {
-  state: LeaderboardAccessState;
-  scopes: LeaderboardAccessScope[];
-  domain: string | null;
-  colleagueCount: number;
-  invitation: {
-    workspaceId: string;
-    workspaceName: string;
-    inviterName: string | null;
-  } | null;
-  joinableWorkspace: {
-    id: string;
-    name: string;
-    memberCount: number;
-    requestState: "none" | "pending";
-  } | null;
-}
-
-export interface Leaderboard {
-  scope: {
-    key: string;
-    kind: "workspace" | "domain";
-    id: string;
-    name: string;
-  };
-  viewerUserId: string | null;
-  metric: LeaderboardMetric;
-  range: LeaderboardRange;
-  leaders: LeaderboardMember[];
-  members: LeaderboardMember[];
-  totalMembers: number;
-  viewerRank: number | null;
-  page: number;
-  pageSize: number;
-  generatedAt: string;
-  refreshAfterSeconds: number;
-}
-
 // Where a folder name is already used in the space: a parent's id, or null at the
 // top level. Or a default folder's name, which no subfolder in Private takes.
 export interface FolderNameClash {
   takenName?: string;
   takenInFolderId?: number | null;
   reservedName?: string;
-}
-
-export interface DeviceNoteFolder {
-  id: number;
-  name: string;
-  is_default: number;
-  noteCount: number;
-}
-
-export interface DeviceNoteSummary {
-  id: number;
-  title: string;
-  folder_id: number | null;
-  created_at: string;
-  updated_at: string;
-  note_type: NoteItem["note_type"];
-}
-
-export interface DeviceNotesList {
-  folders: DeviceNoteFolder[];
-  notes: DeviceNoteSummary[];
-}
-
-export type DeviceNote = Pick<
-  NoteItem,
-  | "id"
-  | "title"
-  | "content"
-  | "enhanced_content"
-  | "transcript"
-  | "participants"
-  | "note_type"
-  | "created_at"
-  | "updated_at"
-  | "audio_duration_seconds"
-  | "folder_id"
->;
-
-export interface DeviceNotesFailure {
-  success: false;
-  code: string;
-  error: string;
 }
 
 export interface NoteItem {
@@ -711,157 +448,6 @@ export interface NoteItem {
   left_team?: number;
 }
 
-// Immutable view of every local field that affects a note push. The main
-// process compares this atomically when the cloud response returns, so an
-// in-flight create/PATCH cannot settle a newer edit or a purged identity.
-export type NotePushSnapshot = Pick<
-  NoteItem,
-  | "client_note_id"
-  | "title"
-  | "content"
-  | "enhanced_content"
-  | "enhancement_prompt"
-  | "enhancement_template_id"
-  | "enhanced_at_content_hash"
-  | "note_type"
-  | "source_file"
-  | "audio_duration_seconds"
-  | "folder_id"
-  | "space_id"
-  | "transcript"
-  | "calendar_event_id"
-  | "participants"
-  | "diarization_enabled"
-  | "expected_speaker_count"
-  | "created_at"
-  | "updated_at"
-  | "sync_status"
-  | "deleted_at"
-  | "cloud_updated_at"
-  | "cloud_revision"
-  | "content_sync_operation"
-  | "enhanced_content_sync_operation"
-  | "content_edit_generation"
-  | "enhanced_content_edit_generation"
-  | "left_team"
->;
-
-export type NoteCreateSnapshot = NotePushSnapshot;
-export type NoteUpdateSnapshot = NotePushSnapshot;
-
-// The copy a pulled delete decided from. Must mirror NOTE_PULLED_DELETE_FIELDS
-// in src/helpers/database.js.
-export type NoteDeleteExpectation = Pick<
-  NoteItem,
-  "client_note_id" | "cloud_id" | "sync_status" | "deleted_at" | "updated_at"
->;
-
-export interface NoteCreateAckResult {
-  success: boolean;
-  outcome:
-    | "synced"
-    | "pending"
-    | "already-linked"
-    | "orphaned"
-    | "unresolved"
-    | "awaiting-cloud"
-    | "conflict";
-  note?: NoteItem;
-}
-
-export interface NoteCreateAckWriteOptions {
-  expectedAuthGeneration?: number;
-  settleIfUnchanged?: boolean;
-  cloudRevision?: number | null;
-  // The server refused the create without writing it (write_applied: false).
-  writeRejected?: boolean;
-  cloudNote?: NoteCloudText;
-  requiresReconciliation?: boolean;
-  reconcilePending?: boolean;
-  localFolderId?: number | null;
-  localSpaceId?: number;
-}
-
-// A cloud note row's text fields, as a pull or a write response carries them.
-export interface NoteCloudText {
-  content?: string | null;
-  enhanced_content?: string | null;
-  enhancement_prompt?: string | null;
-  enhanced_at_content_hash?: string | null;
-  enhancement_template_id?: string | null;
-  content_state?: "set" | "clear" | null;
-  enhanced_content_state?: "set" | "clear" | null;
-}
-
-export interface NoteCloudBaseOptions {
-  // The user chose Keep on the conflict banner.
-  keepLocal?: boolean;
-  // The conflicting cloud copy Keep merges against: fields this device never
-  // edited take its values.
-  cloudNote?: NoteCloudText;
-}
-
-export interface NoteUpdateAckResult {
-  success: boolean;
-  outcome: "synced" | "pending" | "identity-changed";
-  changes: number;
-  // Present when the ack took the server's copy of a text field.
-  note?: NoteItem;
-}
-
-export type ShareVisibility = "private" | "link" | "domain" | "invited";
-
-export type NotePermission = "owner" | "editor" | "viewer";
-
-// "space" only appears as the implicit grant of a teamspace note's members.
-export type NoteAccessPrincipalType = "user" | "email" | "team" | "space" | "folder" | "workspace";
-
-export interface NoteAccessPrincipal {
-  type: NoteAccessPrincipalType;
-  id: string | null;
-  email: string | null;
-  name: string | null;
-  image: string | null;
-  member_count: number | null;
-}
-
-export interface NoteAccessGrant {
-  id: string;
-  principal: NoteAccessPrincipal;
-  permission: Exclude<NotePermission, "owner">;
-  source: "direct" | "team" | "space" | "folder" | "workspace";
-  inherited: boolean;
-  pending: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface NoteAccessState {
-  owner: NoteAccessPrincipal;
-  grants: NoteAccessGrant[];
-  my_permission: NotePermission;
-  can_manage_access: boolean;
-  can_manage_inherited_access: boolean;
-}
-
-export interface ShareSettings {
-  visibility: ShareVisibility;
-  token_prefix: string | null;
-  domain_allowlist: string[];
-  updated_by_user_id: string | null;
-  updated_at: string | null;
-}
-
-export interface NoteShareInvitation {
-  id: string;
-  email: string;
-  invited_by_user_id: string;
-  accepted_at: string | null;
-  revoked_at: string | null;
-  last_emailed_at: string | null;
-  created_at: string;
-}
-
 export interface FolderItem {
   id: number;
   name: string;
@@ -881,27 +467,6 @@ export interface FolderItem {
   // 1 while a cloud-backed row that left a team space still owes its scope
   // retraction push (D6); cleared when the row settles.
   left_team?: number;
-}
-
-export type FolderPushSnapshot = Pick<
-  FolderItem,
-  | "client_folder_id"
-  | "name"
-  | "is_default"
-  | "sort_order"
-  | "space_id"
-  | "parent_folder_id"
-  | "created_at"
-  | "updated_at"
-  | "sync_status"
-  | "deleted_at"
-  | "left_team"
->;
-
-export interface FolderAckResult {
-  success: boolean;
-  outcome: "synced" | "pending" | "already-linked" | "identity-changed" | "unresolved";
-  changes: number;
 }
 
 /** A team assigned to a space, as mirrored from GET /api/me/spaces. */
@@ -961,44 +526,6 @@ export interface NoteMutationResult {
   code?: MoveRefusalCode;
 }
 
-export interface WorkspaceScope {
-  activeWorkspaceId: string | null;
-  defaultWorkspaceId: string | null;
-  accountId?: string | null;
-}
-
-export interface DictionaryEntryItem {
-  id: number;
-  account_id?: string | null;
-  word: string;
-  source: "manual" | "learned";
-  created_at: string;
-  updated_at: string;
-  client_dict_id: string;
-  cloud_id: string | null;
-  sync_status: "synced" | "pending" | "error";
-  deleted_at: string | null;
-  // Set once the word was shared into a team list; the row stays live.
-  shared_at: string | null;
-  // 1 while a local set or clear of shared_at awaits its push.
-  shared_at_dirty?: number;
-  // 1 on a local tombstone of a moved word whose shared copy went.
-  fallback_retired?: number;
-}
-
-export interface SnippetEntryItem {
-  id: number;
-  account_id?: string | null;
-  trigger: string;
-  replacement: string;
-  created_at: string;
-  updated_at: string;
-  client_snippet_id: string;
-  cloud_id: string | null;
-  sync_status: "synced" | "pending" | "error";
-  deleted_at: string | null;
-}
-
 export type WorkspaceRole = "owner" | "admin" | "member";
 
 // Server-computed permissions, snake_case as sent by the API.
@@ -1024,45 +551,6 @@ export interface SpaceCapabilities {
   manage_members: boolean;
   manage_settings: boolean;
   leave: boolean;
-}
-
-// Who to ask for access to a space: its admins, as GET /api/workspaces/:id/spaces lists them.
-export interface SpaceAdminContact {
-  user_id: string;
-  name: string | null;
-  email: string;
-  image: string | null;
-}
-
-// A row of the workspace's space directory, which lists spaces the caller may not be in (yet).
-export interface WorkspaceSpace {
-  id: string;
-  workspace_id: string;
-  name: string;
-  description: string | null;
-  emoji: string | null;
-  member_count: number;
-  teams: { id: string; name: string; access?: TeamRole }[];
-  // Everything below is absent from an older API.
-  is_default?: boolean;
-  is_open?: boolean;
-  admins?: SpaceAdminContact[];
-  my_role?: TeamRole | null;
-  my_direct_role?: TeamRole | null;
-  capabilities?: SpaceCapabilities | null;
-  can_join?: boolean;
-  // The caller is the only admin, so leaving or demoting themselves is refused.
-  sole_admin?: boolean;
-}
-
-export interface SpaceInvitation {
-  id: string;
-  email: string;
-  role: TeamRole;
-  /** The role accepting gives across the workspace. An older API leaves it out. */
-  workspace_role?: TeamRole;
-  expires_at: string;
-  created_at: string;
 }
 
 export interface Workspace {
@@ -1110,53 +598,6 @@ export interface Workspace {
   require_sso?: boolean;
 }
 
-export interface OwnedMemberContent {
-  user_id: string;
-  owned_notes: number;
-  owned_spaces: number;
-}
-
-export interface MemberRemovalPreview {
-  members: OwnedMemberContent[];
-  already_removed: string[];
-  transfer_required: boolean;
-}
-
-export interface MemberRemovalResult {
-  removed: string[];
-  already_removed: string[];
-  transferred: { to: string; notes: number; spaces: number } | null;
-}
-
-export type InvitationBatchStatus =
-  "invited" | "invalid_email" | "already_member" | "already_invited" | "directory_required";
-
-export interface InvitationBatchResult {
-  results: Array<{
-    email: string;
-    status: InvitationBatchStatus;
-    email_sent?: boolean;
-    /** With already_invited: that invitation now carries what the request named. Older APIs leave it out. */
-    grants_added?: boolean;
-  }>;
-}
-
-export interface MemberTeamRef {
-  id: string;
-  name: string;
-}
-
-export interface WorkspaceMember {
-  user_id: string;
-  role: WorkspaceRole;
-  is_billable?: boolean;
-  joined_at: string;
-  email: string;
-  name: string | null;
-  image: string | null;
-  teams?: MemberTeamRef[]; // absent from APIs before release 3
-}
-
 export type TeamRole = "admin" | "member";
 
 export interface TeamCapabilities {
@@ -1183,125 +624,6 @@ export interface Team {
   // The caller is the only admin, so leaving or stepping down is refused.
   sole_admin?: boolean;
   spaces?: { id: string; name: string; emoji: string | null; access: TeamRole }[];
-}
-
-export interface TeamInvitation {
-  id: string;
-  email: string;
-  workspace_role: "admin" | "member";
-  expires_at: string;
-  created_at: string;
-}
-
-export interface WorkspaceGuestNote {
-  id: string;
-  title: string | null;
-  permission: "viewer" | "editor";
-  visibility: "link" | "domain" | "invited";
-}
-
-export interface WorkspaceGuest {
-  email: string;
-  name: string | null;
-  image: string | null;
-  notes: WorkspaceGuestNote[];
-}
-
-export interface GuestRemoval {
-  removed: string[];
-  not_found: string[];
-  skipped_members: string[];
-  link_shared_note_ids: string[];
-}
-
-export interface TeamMember {
-  user_id: string;
-  role: TeamRole;
-  joined_at: string;
-  email: string;
-  name: string | null;
-  image: string | null;
-}
-
-export interface WorkspaceInvitation {
-  id: string;
-  email: string;
-  workspace_role: WorkspaceRole;
-  team_ids: string[];
-  invited_by_user_id: string;
-  expires_at: string;
-  created_at: string;
-  accepted_at: string | null;
-  revoked_at: string | null;
-}
-
-export interface JoinableMember {
-  name: string | null;
-  email: string;
-  image: string | null;
-}
-
-/**
- * A workspace the signed-in user can act on, from GET /api/me/joinable.
- * `source` is why they can see it, `mode` is what the button does: a direct
- * invitation joins, while a company-domain match only earns the right to ask
- * an admin. Enterprise SSO and SCIM provision through the SSO callback.
- */
-export interface JoinableWorkspace {
-  source: "invitation" | "domain";
-  mode: "join" | "request";
-  request_state: "none" | "pending";
-  invitation_id: string | null;
-  workspace_id: string;
-  workspace_name: string;
-  workspace_slug: string;
-  icon_url?: string | null;
-  matched_domain?: string | null;
-  role: WorkspaceRole;
-  member_count: number;
-  members: JoinableMember[];
-  inviter_name: string | null;
-  inviter_email: string | null;
-}
-
-export interface WorkspaceJoinRequest {
-  id: string;
-  user_id: string;
-  name: string | null;
-  email: string;
-  image: string | null;
-  created_at: string;
-}
-
-export interface InvitationPreview {
-  id: string;
-  email: string;
-  workspace_role: WorkspaceRole;
-  team_ids: string[];
-  /** Live spaces the invite grants directly; absent from APIs that predate space grants. */
-  space_names?: string[];
-  expires_at: string;
-  workspace_id: string;
-  workspace_name: string;
-  workspace_slug: string;
-  inviter_name: string | null;
-  inviter_email: string | null;
-}
-
-export interface WorkspaceApiKey {
-  id: string;
-  name: string;
-  key_prefix: string;
-  scopes: string[];
-  last_used_at: string | null;
-  expires_at: string | null;
-  created_at: string;
-  created_by_user_id: string | null;
-  description: string | null;
-}
-
-export interface NewWorkspaceApiKey extends WorkspaceApiKey {
-  key: string;
 }
 
 export interface TemplateSection {
@@ -1497,46 +819,6 @@ export interface ScreenRecordingAccessResult {
   needsRelaunch?: boolean;
 }
 
-export type CloudReasonPurpose = "cleanup" | "assistant" | "translation" | "noteFormatting";
-
-// Hosted STT's audio language estimate, reported for the backend's per-user gate.
-export interface HostedSttLanguageRoutingTelemetry {
-  version: 1;
-  mode: "shadow" | "supported-0.30" | "supported-0.10";
-  auto: boolean;
-  eligible: boolean;
-  analyzedSeconds: number | null;
-  topLanguage: string | null;
-  topScore: number | null;
-  supportedScore: number | null;
-  legacyFallback: boolean;
-  top05Fallback: boolean;
-  candidate030: boolean | null;
-  candidate010: boolean | null;
-  selectedFallback: boolean;
-  fallbackAvailable: boolean;
-}
-export interface HostedSttCleanupTelemetry {
-  status: "complete" | "fallback" | "skipped";
-  model?: string;
-  processingMs?: number;
-  queueMs?: number;
-  firstTextMs?: number;
-  inputTokens?: number;
-  outputTokens?: number;
-}
-export interface HostedSttTelemetry {
-  hostedSttLanguageRouting?: HostedSttLanguageRoutingTelemetry;
-  hostedSttCleanup?: HostedSttCleanupTelemetry;
-}
-
-export interface SttDetectedLanguageFields {
-  sttDetectedLanguage?: string;
-  sttDetectedLanguageConfidence?: number;
-  sttDetectedLanguageAudioSeconds?: number;
-  sttDetectedLanguageStatus?: "detected" | "unknown";
-}
-
 export interface ScreenContextActiveWindow {
   appName?: string;
   windowTitle?: string;
@@ -1563,11 +845,6 @@ export interface UpdateCheckResult {
 }
 
 export interface UpdateStatusResult {
-  /** null while no verdict allows updates. */
-  updateMode?: import("./policy").UpdateMode | null;
-  policyReady?: boolean;
-  /** The policy lookup failed with no verdict held; a check retries it. */
-  policyUnavailable?: boolean;
   effectiveAutoUpdatesEnabled?: boolean;
   stagedUpdate?: boolean;
   updateAvailable: boolean;
@@ -1870,43 +1147,6 @@ export interface AgentConversationWithMessages {
   messages: AgentMessageRow[];
 }
 
-export interface ConversationCreateSnapshot {
-  client_conversation_id?: string | null;
-  title: string;
-  updated_at: string;
-  message_count: number;
-}
-
-export interface ConversationCreateAckResult {
-  success: boolean;
-  outcome: "synced" | "changed" | "already-linked" | "delete-pending" | "orphaned" | "unresolved";
-  cloud_id?: string | null;
-}
-
-export interface CloudRowWriteOptions {
-  newKeyIfTaken?: boolean;
-}
-
-// Main refused a sync write because the sign-in that read or fetched it was
-// replaced.
-export interface StaleSyncWrite {
-  success: false;
-  changes: 0;
-  stale: true;
-}
-
-export interface PrivatePlacementBackupCandidates {
-  notes: string[];
-  folders: string[];
-}
-
-export interface PrivatePlacementBackupRow {
-  id: number;
-  cloud_id: string;
-  client_id: string;
-  workspace_id: string;
-}
-
 export type OnboardingDemoKind = "dictation" | "assistant";
 /**
  * "partial" streams the transcript, "processing" carries the final transcript,
@@ -1939,30 +1179,14 @@ export type AgentVoiceState = "idle" | "recording" | "transcribing";
 /** A conversational wake-word command, sent from the dictation window to the agent window. */
 export interface AgentWindowCommand {
   text: string;
-  /** Where the command's text inference was routed when it was spoken (`inferenceRoutingKey`). */
-  inferenceRoute?: string;
-  /** The originating workspace when the command was spoken, checked again before dispatch. */
-  workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
   attachment: { image: string; mediaType: string } | null;
   /** Text selected in another app when the command was spoken. */
   selectedContext: { text: string; source: "external" } | null;
-  /** When the command was spoken (ISO), so main can refuse it after an account change. */
-  spokenAt?: string;
-}
-
-export interface ReferralItem {
-  id: string;
-  email: string;
-  name: string | null;
-  status: "pending" | "completed" | "rewarded";
-  created_at: string;
-  first_payment_at: string | null;
 }
 
 declare global {
   interface Window {
-    commitHeldSpaceDeletes?: () => Promise<void>;
     electronAPI: {
       // Basic window operations
       setOnboardingWindowMode?: (
@@ -2120,7 +1344,6 @@ declare global {
       onToggleDictation: (callback: () => void) => () => void;
       onToggleVoiceAgent?: (callback: () => void) => () => void;
       onToggleTranslation?: (callback: () => void) => () => void;
-      onMeetingStartRefused?: (callback: (code: string) => void) => () => void;
       onMeetingRecordingSwitched?: (callback: (stoppedTitle: string) => void) => () => void;
       onStartDictation?: (callback: () => void) => () => void;
       onStopDictation?: (callback: () => void) => () => void;
@@ -2137,28 +1360,6 @@ declare global {
       ) => Promise<boolean>;
 
       // STT config
-      getSttConfig?: () => Promise<
-        | ({
-            success: boolean;
-            optionalBatchModelAccount?: string;
-            optionalBatchModels?: Array<{ id: string; languages: string[] }>;
-            dictation?: { mode: string };
-            notes?: { mode: string };
-            streamingProvider?: string;
-            hostedSttPipeline?: string;
-            geminiPipeline?: "gemma12" | "gemma31";
-            hostedSttLanguageRouting?: "off" | "shadow" | "supported-0.30" | "supported-0.10";
-          } & PolicyFailureMetadata)
-        | null
-      >;
-
-      // Org policy (see src/types/policy.ts)
-      getEffectivePolicy?: (options?: { refresh?: boolean }) => Promise<EffectivePolicySnapshot>;
-      onEffectivePolicyChanged?: (
-        callback: (snapshot: EffectivePolicySnapshot) => void
-      ) => () => void;
-
-      getNoteRecordingConfig?: () => Promise<NoteRecordingConfigResult | null>;
 
       // Database operations
       saveTranscription: (
@@ -2182,35 +1383,6 @@ declare global {
         input: AnalyticsEventInput
       ) => Promise<{ success: boolean; eventId?: string; ignored?: boolean }>;
       getAnalyticsSummary: () => Promise<AnalyticsSummary>;
-      getPendingAnalyticsEvents: (
-        limit?: number,
-        context?: AnalyticsSyncContext
-      ) => Promise<PendingAnalyticsEvent[]>;
-      markAnalyticsEventsSynced: (
-        eventIds: string[],
-        context?: AnalyticsSyncContext
-      ) => Promise<{ success: boolean; updated: number }>;
-      getPendingAnalyticsDeletes: (
-        limit?: number,
-        context?: AnalyticsSyncContext
-      ) => Promise<Array<{ event_id: string }>>;
-      hardDeleteAnalyticsEvents: (
-        eventIds: string[],
-        context?: AnalyticsSyncContext
-      ) => Promise<{ success: boolean; deleted: number }>;
-      getPendingAnalyticsClear: (
-        context?: AnalyticsSyncContext
-      ) => Promise<PendingAnalyticsClear | null>;
-      completeAnalyticsClear: (
-        clearedThrough: string,
-        context?: AnalyticsSyncContext
-      ) => Promise<{ success: boolean; deleted: number }>;
-      countUnclaimedAnalyticsEvents: (context?: AnalyticsSyncContext) => Promise<number>;
-      countAnalyticsEventsAwaitingUpload: (context?: AnalyticsSyncContext) => Promise<number>;
-      claimAnonymousAnalyticsEvents: (
-        accountId: string,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; claimed: number; code?: string }>;
       clearTranscriptions: () => Promise<{ cleared: number; success: boolean }>;
       deleteTranscription: (id: number) => Promise<{ success: boolean }>;
       getTranscriptionById: (id: number) => Promise<TranscriptionItem | null>;
@@ -2237,7 +1409,6 @@ declare global {
         audioRetentionDays: number;
         transcriptRetentionDays: number;
         dataRetentionEnabled: boolean;
-        localHistoryPolicyResolved: boolean;
       }) => void;
       retryTranscription: (
         id: number,
@@ -2263,12 +1434,6 @@ declare global {
           remoteTranscriptionType?: SelfHostedType;
           remoteTranscriptionUrl?: string;
           remoteTranscriptionModel?: string;
-          managed?: {
-            kind: "managed";
-            provider: "azure" | "openai-compatible";
-            deployment: string;
-            context: ManagedEnterpriseRequestContext;
-          };
         }
       ) => Promise<{
         success: boolean;
@@ -2292,21 +1457,17 @@ declare global {
       // Dictionary operations
       getDictionary: () => Promise<string[]>;
       /** Replaces the whole dictionary — omitted words are deleted. Prefer applyDictionaryChanges. */
-      setDictionary: (
-        words: string[],
-        listsAccountId?: string | null
-      ) => Promise<{ success: boolean; stale?: boolean }>;
+      setDictionary: (words: string[]) => Promise<{ success: boolean; stale?: boolean }>;
       /** Writes the cached list only into a database that has never held one. */
       seedDictionary?: (words: string[]) => Promise<{ success: boolean; seeded: boolean }>;
-      applyDictionaryChanges?: (
-        changes: { add?: string[]; remove?: string[] },
-        listsAccountId?: string | null
-      ) => Promise<{ success: boolean; added: number; removed: number; stale?: boolean }>;
+      applyDictionaryChanges?: (changes: {
+        add?: string[];
+        remove?: string[];
+      }) => Promise<{ success: boolean; added: number; removed: number; stale?: boolean }>;
       onDictionaryUpdated?: (callback: (words: string[]) => void) => () => void;
       getSnippets?: () => Promise<Array<{ trigger: string; replacement: string }>>;
       setSnippets?: (
-        snippets: Array<{ trigger: string; replacement: string }>,
-        listsAccountId?: string | null
+        snippets: Array<{ trigger: string; replacement: string }>
       ) => Promise<{ success: boolean; stale?: boolean }>;
       seedSnippets?: (
         snippets: Array<{ trigger: string; replacement: string }>
@@ -2382,8 +1543,7 @@ declare global {
         audioDuration?: number | null,
         folderId?: number | null,
         spaceId?: number | null,
-        transcript?: string | null,
-        writeGuard?: NoteWriteGuard
+        transcript?: string | null
       ) => Promise<{ success: boolean; note?: NoteItem; error?: string }>;
       getNote: (id: number) => Promise<NoteItem | null>;
       getNotes: (
@@ -2418,15 +1578,11 @@ declare global {
           updated_by_user_id?: string | null;
           left_team?: number;
         },
-        options?:
-          | {
-              undoable: true;
-              expected: NoteItem;
-              turn?: string;
-              writeGuard?: NoteWriteGuard;
-              sharedCloudId?: string;
-            }
-          | { undoable?: false; writeGuard: NoteWriteGuard }
+        options?: {
+          undoable: true;
+          expected: NoteItem;
+          turn?: string;
+        }
       ) => Promise<NoteMutationResult>;
       getNoteUndos: () => Promise<Array<{ token: string; noteId: number; title: string }>>;
       claimNoteUndo: (token: string) => Promise<boolean>;
@@ -2461,36 +1617,12 @@ declare global {
         folderId?: number | null,
         spaceIds?: readonly number[] | null
       ) => Promise<NoteItem[]>;
-      updateNoteCloudId: (id: number, cloudId: string) => Promise<NoteItem>;
-      updateNoteShareState: (
-        id: number,
-        state: { is_shared: number; share_token?: string | null }
-      ) => Promise<NoteItem>;
 
       // Folder operations
       getFolders: (spaceId?: number | null) => Promise<FolderItem[]>;
-      getDeviceNotes?: () => Promise<DeviceNotesList>;
-      getDeviceNote?: (id: number) => Promise<DeviceNote | null>;
-      moveDeviceNotes?: (request: {
-        noteIds?: number[];
-        folderId?: number;
-        workspaceId?: string | null;
-        /** One of the account's Private folders to file every note in. */
-        targetFolderId?: number;
-        accountId?: string | null;
-      }) => Promise<{ success: true; moved: NoteItem[]; skipped: number } | DeviceNotesFailure>;
-      getStandInOwnershipCandidates?: () => Promise<Array<{ id: number; cloud_id: string }>>;
-      resolveStandInOwnership?: (request: {
-        noteId: number;
-        cloudId: string;
-        owned: boolean;
-        accountId?: string | null;
-      }) => Promise<{ claimed: boolean } | DeviceNotesFailure>;
-      onDeviceNotesChanged?: (callback: () => void) => () => void;
       createFolder: (
         name: string,
         spaceId?: number | null,
-        writeGuard?: NoteWriteGuard,
         parentFolderId?: number | null
       ) => Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash>;
       deleteFolder: (
@@ -2500,22 +1632,9 @@ declare global {
         id: number,
         name: string
       ) => Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash>;
-      moveFolderToSpace: (
-        id: number,
-        spaceId: number
-      ) => Promise<
-        {
-          success: boolean;
-          folder?: FolderItem;
-          notes?: NoteItem[];
-          error?: string;
-          code?: MoveRefusalCode;
-        } & FolderNameClash
-      >;
       setFolderParent: (
         id: number,
-        parentFolderId: number | null,
-        writeGuard?: NoteWriteGuard
+        parentFolderId: number | null
       ) => Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash>;
       getFolderNoteCounts: () => Promise<
         Array<{ space_id: number; folder_id: number | null; count: number }>
@@ -2523,123 +1642,7 @@ declare global {
 
       // Space operations
       getSpaces?: () => Promise<SpaceItem[]>;
-      hasOtherAccountRows?: () => Promise<boolean>;
-      accountChangedSince?: (occurredAt?: string) => Promise<boolean>;
-      hasUnclaimedLegacyRows?: () => Promise<boolean>;
-      // Main resolves where new private notes go from this. A call naming an
-      // account is refused (ACCOUNT_CHANGED) once another one has signed in.
-      setActiveWorkspaceScope?: (
-        scope: WorkspaceScope
-      ) => Promise<{ success: boolean; code?: string; error?: string }>;
-      // The active workspace's private space, or the named workspace's. Null
-      // for an invalid id.
-      getPrivateSpaceId?: (
-        workspaceId?: string | null,
-        expectedAuthGeneration?: number
-      ) => Promise<number | null>;
-      // The account's default workspace's private space (its pending row
-      // while that workspace isn't known yet); the stand-in signed out.
-      getDefaultPrivateSpaceId?: {
-        (): Promise<number>;
-        (expectedAuthGeneration: number | undefined): Promise<number | null>;
-      };
-      bindDefaultPrivateSpace?: (
-        defaultWorkspaceId: string,
-        accountId?: string | null
-      ) => Promise<{ success: boolean; code?: string; error?: string }>;
-      // Copy to Private: a new local note in one of the account's private
-      // spaces (in the folder given, else where a new note of its type goes).
-      // The source keeps its cloud identity and sharing; the copy has neither.
-      // Null when the note, space or folder isn't the account's to use.
-      copyNoteToSpace?: (
-        noteId: number,
-        targetSpaceId: number,
-        folderId?: number | null
-      ) => Promise<NoteItem | null>;
-      // Moves a lost workspace's Private into the default's (null) or the named
-      // workspace's, locally. The default's own Private never moves.
-      relocatePrivateSpace?: (
-        fromWorkspaceId: string,
-        toWorkspaceId: string | null,
-        accountId?: string | null
-      ) => Promise<{
-        success: boolean;
-        notes?: number;
-        folders?: number;
-        code?: string;
-        error?: string;
-      }>;
-      setActiveAccountScope?: (
-        accountId: string | null,
-        expectedAuthGeneration?: number
-      ) => Promise<{ success: boolean; code?: string; error?: string }>;
-      closeActivationStream?: () => Promise<void>;
-      beginActivationCapture?: () => Promise<string | null>;
-      stopActivationCapture?: (id: string) => Promise<void>;
-      finishActivationCapture?: (id: string, words: number) => Promise<void>;
-      cancelActivationCapture?: (id: string) => Promise<void>;
-      getActiveAccountScope?: () => Promise<ActiveAccountScope | null>;
-      /** Dashboard funnel: binds a session the renderer just validated (app sign-in). */
-      recordProductEventAppSession?: (context: AnalyticsSyncContext) => Promise<void>;
-      /** Dashboard funnel: the final onboarding completion was persisted. */
-      recordOnboardingCompleted?: (completion: {
-        setupMode: string | null;
-        flowVersion: string;
-      }) => Promise<void>;
-      /** Dashboard funnel: an original dictation finished, as its word count only. */
-      recordDictationCompleted?: (dictation: {
-        captureId: string;
-        words: number;
-        mode: string;
-        startedAt?: string;
-      }) => Promise<void>;
-      getNoteWriteGuard?: () => Promise<NoteWriteGuard>;
-      getDatabaseAccountScope?: () => Promise<DatabaseAccountScope>;
-      onDatabaseAccountScopeChanged?: (
-        callback: (scope: DatabaseAccountScope) => void
-      ) => () => void;
-      onActiveAccountScopeChanged?: (
-        callback: (scope: ActiveAccountScope | null) => void
-      ) => () => void;
-      deleteAccountData?: (
-        accountId: string,
-        expectedAuthGeneration: number,
-        options?: { erasingDevice?: boolean }
-      ) => Promise<{
-        success: boolean;
-        code?: string;
-        error?: string;
-        deletedNoteIds?: number[];
-        deletedFolderIds?: number[];
-      }>;
-      updateSpace?: (
-        id: number,
-        updates: { name?: string; emoji?: string | null }
-      ) => Promise<{ success: boolean; space?: SpaceItem; error?: string }>;
-      purgeSpace?: (
-        id: number,
-        options?: {
-          mode?: "preserve-dirty" | "destructive";
-          expectedAuthGeneration?: number;
-        }
-      ) => Promise<{
-        success: boolean;
-        code?: string;
-        error?: string;
-        noteIds?: number[];
-        spaceId?: number;
-        relocatedNotes?: NoteItem[];
-        relocatedCount?: number;
-        relocatedTitles?: string[];
-        preservedForOtherAccounts?: boolean;
-      }>;
-      upsertSpaceFromCloud?: (space: Record<string, unknown>) => Promise<SpaceItem>;
-      setSpaceSyncStatus?: (
-        id: number,
-        status: SpaceItem["sync_status"]
-      ) => Promise<{ success: boolean; space?: SpaceItem | null }>;
-      onSpacePurged?: (callback: (payload: { spaceId: number }) => void) => () => void;
-      onSpaceSynced?: (callback: (space: SpaceItem) => void) => () => void;
+      getPrivateSpaceId?: () => Promise<number | null>;
 
       // Note files (markdown mirror)
       noteFilesSetEnabled?: (
@@ -2649,9 +1652,6 @@ declare global {
       ) => Promise<{ success: boolean; error?: string }>;
       noteFilesSetPath?: (path: string) => Promise<{ success: boolean; error?: string }>;
       noteFilesRebuild?: () => Promise<{ success: boolean; error?: string }>;
-      noteFilesSetWorkspaceNames?: (
-        workspaces: Array<{ id: string; name: string }>
-      ) => Promise<{ success: boolean }>;
       noteFilesGetDefaultPath?: () => Promise<string>;
       noteFilesPickFolder?: () => Promise<{ canceled: boolean; path?: string }>;
       granolaImportPickAndPreview?: () => Promise<{
@@ -2760,18 +1760,12 @@ declare global {
       onNoteAdded?: (callback: (note: NoteItem) => void) => () => void;
       onNoteUpdated?: (callback: (note: NoteItem) => void) => () => void;
       onNoteDeleted?: (callback: (payload: { id: number }) => void) => () => void;
-      onNoteSynced?: (callback: (note: NoteItem) => void) => () => void;
       onFolderCreated?: (callback: (folder: FolderItem) => void) => () => void;
       onFolderRenamed?: (callback: (folder: FolderItem) => void) => () => void;
-      onFolderSynced?: (callback: (folder: FolderItem) => void) => () => void;
       // noteIds: the notes the delete took with the folder (main's own delete and pulled ones).
       onFolderDeleted?: (
         callback: (payload: { id: number; noteIds?: number[] }) => void
       ) => () => void;
-
-      // Cross-window sync events
-      emitSyncEvent?: (name: string, payload?: unknown) => Promise<{ success: boolean }>;
-      onSyncEvent?: (callback: (event: { name: string; payload?: unknown }) => void) => () => void;
 
       // Database event listeners
       onTranscriptionAdded?: (callback: (item: TranscriptionItem) => void) => () => void;
@@ -2801,7 +1795,6 @@ declare global {
           localCleanupPrompt?: string;
           keepLocalModelLoaded: boolean;
           unloadTranscriptionModelWhenIdle: boolean;
-          policySettled: boolean;
         }
       ) => Promise<void>;
 
@@ -3031,6 +2024,7 @@ declare global {
         };
       }>;
       cancelEnterpriseReasoning?: (requestId?: string) => void;
+      cancelCloudTranscription?: () => void;
       enterpriseStreamStart?: (payload: {
         streamId: string;
         provider: string;
@@ -3163,11 +2157,6 @@ declare global {
       getPostMigrationState: () => Promise<{ justMigrated: boolean }>;
       getOAuthProtocolRegistered: () => Promise<boolean>;
       getOAuthProtocol: () => Promise<string>;
-      beginDesktopOAuthSignIn?: () => Promise<{
-        state: string;
-        codeChallenge: string;
-        expiresAt: number;
-      }>;
       markBundleMigrated: () => Promise<void>;
       markBundleMigrationDismissed: () => Promise<void>;
       getUpdateStatus: () => Promise<UpdateStatusResult>;
@@ -3260,7 +2249,7 @@ declare global {
       acknowledgeSettingsOpen?: (hostId: string, requestId: number) => void;
 
       // Accessibility permission events (macOS)
-      markMacAccessibilityFeaturesReady?: (expectedAccountScope?: ActiveAccountScope) => void;
+      markMacAccessibilityFeaturesReady?: () => void;
       onAccessibilityMissing?: (callback: () => void) => () => void;
       checkAccessibilityTrusted?: () => Promise<boolean>;
 
@@ -3430,88 +2419,6 @@ declare global {
           underlyingError?: string;
         };
       }>;
-      getManagedEnterpriseConfig?: (
-        accountId: string,
-        workspaceId: string,
-        expectedAuthGeneration: number,
-        forceRefresh?: boolean
-      ) => Promise<{
-        success: boolean;
-        status?: "network" | "current" | "cached" | "error";
-        accountId?: string | null;
-        workspaceId?: string | null;
-        authGeneration?: number | null;
-        config?: ManagedEnterpriseConfig;
-        code?: string;
-        error?: string;
-        enforcementRequired?: boolean;
-        enforcedScopes?: string[];
-        enforcedAudioOperations?: string[];
-      }>;
-      onManagedEnterpriseConfigChanged?: (
-        callback: (snapshot: {
-          accountId: string;
-          workspaceId: string;
-          authGeneration: number;
-          config: ManagedEnterpriseConfig | null;
-          code: string | null;
-          enforcementRequired?: boolean;
-          enforcedScopes?: string[];
-          enforcedAudioOperations?: string[];
-        }) => void
-      ) => () => void;
-      clearManagedEnterpriseIdentity?: (options?: {
-        next?: { accountId: string; workspaceId: string | null };
-      }) => Promise<void>;
-      getPendingEnterpriseAudioTest?: (
-        consume?: boolean
-      ) => Promise<EnterpriseAudioTestLink | null>;
-      claimEnterpriseAudioTest?: () => Promise<EnterpriseAudioTestLink | null>;
-      onEnterpriseAudioTestRequested?: (callback: () => void) => () => void;
-      enterpriseAudioImportBootstrap?: (data: {
-        provider: "azure" | "openai-compatible";
-        context: EnterpriseAudioSetupContext;
-      }) => Promise<{ success: boolean; imported?: boolean; messageKey?: string }>;
-      enterpriseAudioStatus?: (data: {
-        provider: "azure" | "openai-compatible";
-        context: EnterpriseAudioSetupContext;
-      }) => Promise<{
-        success: boolean;
-        slots?: { slot: string; present: boolean }[];
-        operations?: ("batch" | "realtime")[];
-        configFingerprint?: string;
-        messageKey?: string;
-      }>;
-      enterpriseAudioSaveCredential?: (data: {
-        provider: "azure" | "openai-compatible";
-        context: EnterpriseAudioSetupContext;
-        slot: string;
-        secret?: string;
-        remove?: boolean;
-      }) => Promise<{ success: boolean; messageKey?: string }>;
-      enterpriseAudioTest?: (data: {
-        provider: "azure" | "openai-compatible";
-        context: EnterpriseAudioSetupContext;
-        operation: "batch" | "realtime";
-        allowInferenceValidation: boolean;
-      }) => Promise<{ success: boolean; passed?: boolean; code?: string; messageKey?: string }>;
-      managedTranscribe?: (data: {
-        audioBuffer: ArrayBuffer;
-        fileName: string;
-        mimeType: string;
-        language?: string;
-        prompt?: string;
-        managed: {
-          provider: "azure" | "openai-compatible";
-          context: ManagedEnterpriseRequestContext;
-        };
-      }) => Promise<{
-        text?: string;
-        warning?: string;
-        error?: string;
-        code?: string;
-        messageKey?: string;
-      }>;
 
       // Dictation key persistence (file-based for reliable startup)
       getDictationKey?: () => Promise<string | null>;
@@ -3607,229 +2514,6 @@ declare global {
       getAutoStartEnabled?: () => Promise<{ enabled: boolean; requiresApproval: boolean }>;
       setAutoStartEnabled?: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
 
-      // Auth
-      authClearSession?: (expectedGeneration?: number) => Promise<{
-        success: boolean;
-        tokenState?: AuthTokenState;
-        code?: "AUTH_CONTEXT_CHANGED";
-        error?: string;
-      }>;
-      authGetToken?: () => Promise<string | null>;
-      authGetTokenState?: () => Promise<AuthTokenState>;
-      authSetToken?: (
-        token: string,
-        expectedGeneration: number
-      ) => Promise<AuthTokenMutationResult>;
-      onAuthTokenStateChanged?: (
-        callback: (state: { generation: number; hasToken: boolean }) => void
-      ) => () => void;
-      onBrowserSignInStatus?: (
-        callback: (status: {
-          status: "exchanging" | "failed" | "cancelled";
-          reason?: string;
-        }) => void
-      ) => () => void;
-
-      // OpenWhispr Cloud API
-      cloudTranscribe?: (
-        audioBuffer: ArrayBuffer,
-        opts: {
-          fourierAccount?: string;
-          language?: string;
-          prompt?: string;
-          useCase?: string;
-          diarization?: boolean;
-          localDate?: string;
-          analyticsOccurredAt?: string;
-          // Why a managed-streaming user's dictation went batch (rollout metric).
-          streamingFallbackReason?: string;
-        } & SttDetectedLanguageFields &
-          HostedSttTelemetry
-      ) => Promise<
-        {
-          success: boolean;
-          text?: string;
-          warning?: string;
-          clientTranscriptionId?: string;
-          wordsUsed?: number;
-          wordsRemaining?: number;
-          limitReached?: boolean;
-        } & PolicyFailureMetadata
-      >;
-      cancelCloudTranscription?: () => void;
-      cloudReason?: (
-        text: string,
-        opts: {
-          model?: string;
-          agentName?: string;
-          customDictionary?: string[];
-          sharedDictionary?: string[];
-          customPrompt?: string;
-          systemPrompt?: string;
-          requestPurpose?: "agent";
-          promptMode?: "cleanup" | "agent";
-          purpose?: CloudReasonPurpose;
-          screenContext?: ScreenContextImage;
-          tone?: DictationTone;
-          appCategory?: ToneAppCategory;
-          language?: string;
-          locale?: string;
-          cleanupScript?: ChineseScriptTarget;
-          cleanupEnglishVariant?: EnglishVariantTarget;
-          streamingFallbackReason?: string;
-        } & SttDetectedLanguageFields &
-          HostedSttTelemetry
-      ) => Promise<{
-        success: boolean;
-        text?: string;
-        model?: string;
-        provider?: string;
-        promptMode?: string;
-        matchType?: string;
-        screenContextApplied?: boolean;
-        /** Managed cleanup can return the raw transcript after an empty model reply. */
-        cleanupApplied?: boolean;
-        error?: string;
-        code?: string;
-        status?: number;
-      }>;
-      cancelCloudReason?: () => void;
-      cloudStreamingUsage?: (
-        text: string,
-        audioDurationSeconds: number,
-        opts?: {
-          sendLogs?: boolean;
-          sttProvider?: string;
-          sttModel?: string;
-          sttProcessingMs?: number;
-          sttLanguage?: string;
-          audioSizeBytes?: number;
-          audioFormat?: string;
-          clientTotalMs?: number;
-          clientTranscriptionId?: string;
-          localDate?: string;
-          analyticsOccurredAt?: string;
-          analyticsWordCount?: number;
-          analyticsCounterVersion?: number;
-        } & SttDetectedLanguageFields &
-          HostedSttTelemetry
-      ) => Promise<{
-        success: boolean;
-        wordsUsed?: number;
-        wordsRemaining?: number;
-        limitReached?: boolean;
-        error?: string;
-        code?: string;
-      }>;
-      cloudHealthCheck?: () => Promise<{
-        ok: boolean;
-        status?: number;
-        code?: string;
-        messageKey?: string;
-      }>;
-      cloudUsage?: () => Promise<
-        UsageResponse & {
-          success: boolean;
-          error?: string;
-          code?: string;
-        }
-      >;
-      cloudCheckout?: (
-        opts?: {
-          plan?: "monthly" | "annual";
-          tier?: "pro" | "business";
-        },
-        expectedAuthGeneration?: number
-      ) => Promise<{
-        success: boolean;
-        url?: string;
-        error?: string;
-        code?: string;
-      }>;
-      cloudBillingPortal?: (expectedAuthGeneration?: number) => Promise<{
-        success: boolean;
-        url?: string;
-        error?: string;
-        code?: string;
-      }>;
-      cloudSwitchPlan?: (opts: {
-        plan: "monthly" | "annual";
-        tier: "pro" | "business";
-      }) => Promise<{
-        success: boolean;
-        alreadyOnPlan?: boolean;
-        error?: string;
-      }>;
-      cloudPreviewSwitch?: (opts: {
-        plan: "monthly" | "annual";
-        tier: "pro" | "business";
-      }) => Promise<{
-        success: boolean;
-        immediateAmount?: number;
-        currency?: string;
-        currentPriceAmount?: number;
-        currentInterval?: string;
-        newPriceAmount?: number;
-        newInterval?: string;
-        nextBillingDate?: string;
-        alreadyOnPlan?: boolean;
-        error?: string;
-      }>;
-
-      // Authenticated cloud API proxy (`public: true` skips the auth requirement)
-      getAffiliateCandidate?: () => Promise<{
-        config: { domain: string } | null;
-        candidate: { link: string; clickId: string | null; saved: boolean } | null;
-        generation: number;
-      }>;
-      saveAffiliateCandidate?: (input: {
-        link: string;
-        clickId?: string | null;
-        saved?: boolean;
-        generation: number;
-        expectedCandidate?: { link: string; clickId: string | null; saved: boolean };
-      }) => Promise<void>;
-      resolveAffiliateLink?: (
-        link: string,
-        generation: number
-      ) => Promise<{ link: string; clickId: string }>;
-      onAffiliateLink?: (callback: () => void) => () => void;
-      cloudApiRequest?: (opts: {
-        method?: string;
-        path: string;
-        body?: unknown;
-        public?: boolean;
-        expectedAuthGeneration?: number;
-        cache?: "no-store";
-      }) => Promise<
-        {
-          success: boolean;
-          data?: unknown;
-          serverDate?: string;
-        } & PolicyFailureMetadata
-      >;
-
-      // Cloud audio file transcription
-      transcribeAudioFileCloud?: (
-        filePath: string,
-        options?: {
-          requestId?: string;
-          purpose?: "dictation" | "upload";
-          fourierAccount?: string;
-          language?: string;
-          prompt?: string;
-        }
-      ) => Promise<
-        {
-          success: boolean;
-          text?: string;
-          segments?: Array<{ text: string; start: number; end: number }>;
-          warning?: string;
-          failedChunks?: number;
-          totalChunks?: number;
-        } & PolicyFailureMetadata
-      >;
-
       cancelUploadTranscription?: (requestId: string) => Promise<{ success: boolean }>;
 
       onUploadTranscriptionProgress?: (
@@ -3858,12 +2542,6 @@ declare global {
         transcriptionMode?: string;
         remoteTranscriptionUrl?: string;
         remoteTranscriptionModel?: string;
-        managed?: {
-          kind: "managed";
-          provider: "azure" | "openai-compatible";
-          deployment: string;
-          context: ManagedEnterpriseRequestContext;
-        };
       }) => Promise<{
         success: boolean;
         provider?: string;
@@ -3877,16 +2555,6 @@ declare global {
         failedChunks?: number;
         totalChunks?: number;
       }>;
-
-      // Usage limit events
-      notifyLimitReached?: (data: { wordsUsed: number; limit: number }) => void;
-      onLimitReached?: (
-        callback: (data: { wordsUsed: number; limit: number }) => void
-      ) => () => void;
-
-      // Workspace invitation deep link
-      onWorkspaceInvitationToken?: (callback: (token: string) => void) => () => void;
-      getPendingInvitationToken?: () => Promise<string | null>;
 
       // AssemblyAI Streaming
       assemblyAiStreamingWarmup?: (options?: { sampleRate?: number; language?: string }) => Promise<
@@ -3918,46 +2586,6 @@ declare global {
       onAssemblyAiSessionEnd?: (
         callback: (data: { audioDuration?: number; text?: string }) => void
       ) => () => void;
-
-      // Referral stats
-      getReferralStats?: () => Promise<{
-        referralCode: string;
-        referralLink: string;
-        totalReferrals: number;
-        completedReferrals: number;
-        pendingReferrals: number;
-        totalMonthsEarned: number;
-        referrals: Array<{
-          id: string;
-          email: string;
-          name: string;
-          status: "pending" | "completed" | "rewarded";
-          created_at: string;
-          first_payment_at: string | null;
-          words_used: number;
-        }>;
-      }>;
-
-      sendReferralInvite?: (email: string) => Promise<{
-        success: boolean;
-        invite: {
-          id: string;
-          recipientEmail: string;
-          status: "sent" | "failed" | "opened" | "converted";
-          sentAt: string;
-        };
-      }>;
-
-      getReferralInvites?: () => Promise<{
-        invites: Array<{
-          id: string;
-          recipientEmail: string;
-          status: "sent" | "failed" | "opened" | "converted";
-          sentAt: string;
-          openedAt?: string;
-          convertedAt?: string;
-        }>;
-      }>;
 
       // Agent Mode
       updateVoiceAgentHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
@@ -4025,12 +2653,6 @@ declare global {
       onAgentConversationReleased?: (
         callback: (event: { conversationId: number }) => void
       ) => () => void;
-      protectConversation?: (
-        id: number,
-        notes: ReadonlyArray<Pick<NoteItem, "id" | "space_id">>,
-        deviceOnly: boolean,
-        expectedAccountId: string | null
-      ) => Promise<{ success: boolean }>;
       getAgentConversation?: (id: number) => Promise<AgentConversationWithMessages | null>;
       deleteAgentConversation?: (id: number) => Promise<{ success: boolean }>;
       updateAgentConversationTitle?: (id: number, title: string) => Promise<{ success: boolean }>;
@@ -4065,10 +2687,6 @@ declare global {
       ) => Promise<ConversationPreview[]>;
       archiveAgentConversation?: (id: number) => Promise<{ success: boolean }>;
       unarchiveAgentConversation?: (id: number) => Promise<{ success: boolean }>;
-      updateAgentConversationCloudId?: (
-        id: number,
-        cloudId: string
-      ) => Promise<{ success: boolean }>;
       semanticSearchConversations?: (
         query: string,
         limit?: number,
@@ -4185,64 +2803,18 @@ declare global {
       onCortiSessionEnd?: (callback: (data: { text?: string }) => void) => () => void;
 
       // Agent cloud streaming (event-based)
-      startAgentStream?: (
-        requestId: string,
-        messages: Array<{ role: string; content: string | Array<unknown> }>,
-        opts?: {
-          systemPrompt?: string;
-          tools?: Array<{ name: string; description: string; parameters: Record<string, unknown> }>;
-          screenContext?: { data: string; mediaType: string };
-        }
-      ) => void;
-      cancelAgentStream?: (requestId: string) => void;
-      onAgentStreamChunk?: (
-        callback: (payload: {
-          requestId: string;
-          chunk: {
-            type: "content" | "tool_call" | "done" | "error";
-            text?: string;
-            id?: string;
-            name?: string;
-            arguments?: string;
-            finishReason?: string;
-            message?: string;
-          };
-        }) => void
-      ) => () => void;
-      onAgentStreamError?: (
-        callback: (payload: PolicyFailureMetadata & { requestId: string; error: string }) => void
-      ) => () => void;
-      onAgentStreamEnd?: (callback: (payload: { requestId: string }) => void) => () => void;
 
-      productHelp: (
-        id: string,
-        input: { topic: string; page?: string }
-      ) => Promise<import("../services/help/productHelp").HelpResult>;
-      cancelProductHelp: (id: string) => void;
       productHelpBasics: () => Promise<import("../services/help/productHelp").HelpBasics>;
 
       // Agent cloud tools
       agentOpenNote?: (noteId: number) => Promise<{ success: boolean; error?: string }>;
-      agentWebSearch?: (
-        query: string,
-        numResults?: number
-      ) => Promise<
-        {
-          success: boolean;
-          results?: Array<{
-            title: string;
-            url: string;
-            text: string;
-            publishedDate?: string;
-          }>;
-        } & PolicyFailureMetadata
-      >;
 
       // Google Calendar
       gcalStartOAuth?: (
         requestId?: string
       ) => Promise<{ success: boolean; email?: string; error?: string }>;
       calendarCancelConnect?: (requestId: string) => Promise<boolean>;
+      calendarGetOAuthAvailability?: () => Promise<{ google: boolean; microsoft: boolean }>;
       gcalDisconnect?: (email?: string) => Promise<{ success: boolean; error?: string }>;
       gcalGetConnectionStatus?: () => Promise<{
         connected: boolean;
@@ -4338,14 +2910,6 @@ declare global {
         success: boolean;
         contacts: Array<{ email: string; display_name: string | null }>;
       }>;
-      /** People to invite: the same calendars and contacts the assistant's find_contact reads. */
-      searchInviteContacts: (
-        query: string,
-        exclude: string[]
-      ) => Promise<{
-        success: boolean;
-        contacts: Array<{ email: string; name: string | null }>;
-      }>;
       upsertContact: (contact: {
         email: string;
         displayName?: string | null;
@@ -4355,11 +2919,7 @@ declare global {
       // Meeting transcription (streaming, dual-channel)
       meetingTranscriptionPrepare?: (options: {
         sessionId?: string;
-        enterpriseSetupMode?: ManagedEnterpriseRequestContext["setupMode"];
-        enterpriseIdentity?: Pick<
-          ManagedEnterpriseRequestContext,
-          "accountId" | "workspaceId" | "authGeneration"
-        >;
+
         provider?: string;
         mode?: string;
         baseUrl?: string;
@@ -4369,11 +2929,6 @@ declare global {
         keyterms?: string[];
       }) => Promise<{ success: boolean; alreadyPrepared?: boolean } & PolicyFailureMetadata>;
       meetingTranscriptionStart?: (options: {
-        enterpriseSetupMode?: ManagedEnterpriseRequestContext["setupMode"];
-        enterpriseIdentity?: Pick<
-          ManagedEnterpriseRequestContext,
-          "accountId" | "workspaceId" | "authGeneration"
-        >;
         provider?: string;
         mode?: string;
         baseUrl?: string;
@@ -4403,46 +2958,6 @@ declare global {
       onMeetingTranscriptionStartProgress?: (
         callback: (sessionId: string, phase: "accepted" | "retrying") => void
       ) => () => void;
-      checkMeetingRecordingStart?: (options: {
-        noteId: number | null;
-        sessionId: string;
-        reuseRecentNotice?: boolean;
-      }) => Promise<MeetingRecordingAdmissionResult>;
-      releaseMeetingRecordingStart?: (sessionId: string) => void;
-      onMeetingRecordingAdmissionRevoked?: (
-        callback: (data: {
-          sessionId: string;
-          code:
-            | "POLICY_EXTERNAL_ATTENDEES"
-            | "POLICY_ATTENDEES_UNVERIFIABLE"
-            | "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
-            | "AUDIO_OPERATION_CANCELLED";
-        }) => void
-      ) => () => void;
-      onMeetingParticipantNoticePrompt?: (
-        callback: (prompt: MeetingParticipantNoticePrompt) => void
-      ) => () => void;
-      onMeetingParticipantNoticeDismiss?: (
-        callback: (data: { sessionId: string }) => void
-      ) => () => void;
-      onMeetingParticipantNoticePosted?: (
-        callback: (data: MeetingParticipantNoticePosted) => void
-      ) => () => void;
-      onMeetingParticipantNoticeStatus?: (
-        callback: (data: MeetingParticipantNoticeStatus) => void
-      ) => () => void;
-      answerMeetingParticipantNotice?: (
-        sessionId: string,
-        action: ParticipantNoticePromptAction
-      ) => void;
-      /** An OpenWhispr Cloud meeting that just stopped used up the month's meeting hours. */
-      onMeetingLimitReached?: (callback: () => void) => () => void;
-      isMeetingRecordingDisabled?: () => Promise<boolean>;
-      meetingRecordingRefused?: (details: {
-        noteId: number | null;
-        startSource?: MeetingStartSource;
-        reason: string;
-      }) => Promise<void>;
       meetingTranscriptionSend?: (
         buffer: ArrayBuffer,
         source: "mic" | "system",
@@ -4892,409 +3407,10 @@ declare global {
       hideDictationPreview?: () => Promise<{ success: boolean }>;
       sendDictationPreviewAudio?: (data: ArrayBuffer) => void;
 
-      // Sync operations
-      // A sync pass's upload queue: team rows (and rows that left a team), plus
-      // shared private notes for "syncable". An omitted scope includes personal Backup.
-      getPendingNotes?: (scope?: "private" | "team" | "syncable" | null) => Promise<NoteItem[]>;
-      getPendingNoteDeletes?: () => Promise<NoteItem[]>;
-      getNoteByClientId?: (clientNoteId: string) => Promise<NoteItem | null>;
-      getNoteForCloudRow?: (
-        clientNoteId: string | null | undefined,
-        cloudId: string
-      ) => Promise<NoteItem | null>;
-      upsertNoteFromCloud?: {
-        (
-          cloudNote: Record<string, unknown>,
-          localFolderId: number | null,
-          localSpaceId?: number | null
-        ): Promise<NoteItem | null>;
-        // A pull pinned to a sign-in: refused once that sign-in is replaced.
-        // newKeyIfTaken stores a cloud row whose key is taken under a key of
-        // its own without taking over another account's local row.
-        (
-          cloudNote: Record<string, unknown>,
-          localFolderId: number | null,
-          localSpaceId: number | null | undefined,
-          expectedAuthGeneration: number | undefined,
-          options?: CloudRowWriteOptions
-        ): Promise<NoteItem | StaleSyncWrite | null>;
-      };
-      markNoteCreatesAttempted?: (
-        clientNoteIds: string[],
-        expectedAuthGeneration?: number
-      ) => Promise<string[]>;
-      renewNoteCloudIdentity?: (
-        id: number,
-        expectedClientNoteId: string,
-        expectedCloudId: string | null,
-        expectedSpaceId: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; note?: NoteItem }>;
-      getPrivatePlacementBackupCandidates?: (
-        expectedAuthGeneration: number
-      ) => Promise<PrivatePlacementBackupCandidates | StaleSyncWrite>;
-      getPrivatePlacementBackupRows?: (
-        expectedAuthGeneration: number,
-        candidates: PrivatePlacementBackupCandidates
-      ) => Promise<{
-        success: boolean;
-        notes?: PrivatePlacementBackupRow[];
-        folders?: PrivatePlacementBackupRow[];
-      }>;
-      queueUnlinkedPrivateFolders?: (
-        expectedAuthGeneration: number
-      ) => Promise<number | StaleSyncWrite>;
-      acknowledgeNoteCreate?: (
-        id: number,
-        snapshot: NoteCreateSnapshot,
-        cloudId: string,
-        cloudUpdatedAt?: string | null,
-        ownerUserId?: string | null,
-        options?: NoteCreateAckWriteOptions
-      ) => Promise<NoteCreateAckResult | StaleSyncWrite>;
-      markNoteSyncedIfUnchanged?: (
-        id: number,
-        snapshot: NoteUpdateSnapshot,
-        expectedCloudId: string,
-        cloudUpdatedAt?: string | null,
-        ownerUserId?: string | null,
-        cloudRevision?: number | null,
-        cloudNote?: NoteCloudText | null,
-        expectedAuthGeneration?: number
-      ) => Promise<NoteUpdateAckResult | StaleSyncWrite>;
-      setNoteCloudBase?: (
-        id: number,
-        cloudUpdatedAt: string | null,
-        cloudRevision?: number | null,
-        options?: NoteCloudBaseOptions
-      ) => Promise<{ success: boolean; note?: NoteItem }>;
-      setNoteOwnerFromCloud?: (id: number, ownerUserId: string) => Promise<void>;
-      countTeamNotesMissingOwner?: () => Promise<number>;
-      countNotesMissingRevision?: (scope?: "private" | "team" | null) => Promise<number>;
-      markNoteSyncError?: (id: number) => Promise<void>;
-      keepDeletedNoteTranscript?: (
-        id: number,
-        transcript: string,
-        writeGuard: NoteWriteGuard
-      ) => Promise<{ success: boolean; id?: number; code?: "note_live"; error?: string }>;
-      restoreNoteAfterDeniedDelete?: (
-        id: number
-      ) => Promise<{ success: boolean; id: number; pending?: boolean }>;
-      // A pulled delete passes the copy it decided from: a row written since
-      // stays (code "note_changed") for the pull to decide again.
-      hardDeleteNote?: (
-        id: number,
-        expectedAuthGeneration?: number,
-        options?: { expected?: NoteDeleteExpectation }
-      ) => Promise<
-        { success: boolean; id: number; code?: "note_changed"; error?: string } | StaleSyncWrite
-      >;
-
-      // An omitted scope includes personal folders for consented Backup.
-      getPendingFolders?: (scope?: "private" | "team" | null) => Promise<FolderItem[]>;
-      getFolderByClientId?: (clientFolderId: string) => Promise<FolderItem | null>;
-      // The active account's folder bound to that cloud folder, under any key.
-      getFolderByCloudId?: (cloudId: string) => Promise<FolderItem | null>;
-      // Given an auth generation (a pull pinned to a sign-in), refused once
-      // that sign-in is replaced. Options as for upsertNoteFromCloud.
-      upsertFolderFromCloud?: (
-        cloudFolder: Record<string, unknown>,
-        localSpaceId?: number | null,
-        expectedAuthGeneration?: number,
-        options?: CloudRowWriteOptions
-      ) => Promise<FolderItem | StaleSyncWrite>;
-      acknowledgeFolderCreate?: (
-        id: number,
-        snapshot: FolderPushSnapshot,
-        expectedCloudId: string | null,
-        responseClientFolderId: string,
-        cloudId: string,
-        cloudUpdatedAt?: string | null,
-        expectedAuthGeneration?: number
-      ) => Promise<FolderAckResult | StaleSyncWrite>;
-      markFolderSyncedIfUnchanged?: (
-        id: number,
-        snapshot: FolderPushSnapshot,
-        expectedCloudId: string,
-        expectedAuthGeneration?: number
-      ) => Promise<FolderAckResult | StaleSyncWrite>;
-      ensureAccountDefaultFolders?: (
-        foreignCloudIds: string[],
-        expectedScope: ActiveAccountScope
-      ) => Promise<void>;
-      getFolderIdMap?: () => Promise<FolderItem[]>;
-      applyCloudFolderParents?: (
-        links: Array<{
-          cloudId: string;
-          parentCloudId: string | null;
-          snapshot: FolderPushSnapshot;
-          adoptIfPending?: boolean;
-        }>,
-        expectedAuthGeneration?: number
-      ) => Promise<void | StaleSyncWrite>;
-      getPendingFolderDeletes?: () => Promise<FolderItem[]>;
-      restoreFolderAfterDeniedDelete?: (id: number) => Promise<{
-        success: boolean;
-        id: number;
-        folder?: FolderItem;
-        notes?: NoteItem[];
-        subfolders?: FolderItem[];
-        conversationIds?: number[];
-        reason?: "name-taken";
-        error?: string;
-      }>;
-      hardDeleteFolder?: (
-        id: number,
-        expectedAuthGeneration?: number,
-        options?: { preserveDirtyNotes?: boolean }
-      ) => Promise<
-        | {
-            success: boolean;
-            id: number;
-            noteIds?: number[];
-            preservedNotes?: NoteItem[];
-            unfiledNotes?: NoteItem[];
-            error?: string;
-          }
-        | StaleSyncWrite
-      >;
-      // A new client identity and no cloud link: the folder's cloud row is
-      // left to whoever still has it.
-      forkFolderIdentity?: (id: number) => Promise<{ success: boolean }>;
-      relocateRevokedFolder?: (
-        id: number,
-        privateSpaceId: number,
-        preserveFolder?: boolean
-      ) => Promise<{
-        success: boolean;
-        folder?: FolderItem | null;
-        relocatedNotes?: NoteItem[];
-        deletedNoteIds?: number[];
-        error?: string;
-      }>;
-
-      getPendingConversations?: () => Promise<ConversationPreview[]>;
-      getPendingConversationDeletes?: () => Promise<ConversationPreview[]>;
-      getConversationByClientId?: (clientId: string) => Promise<ConversationPreview | null>;
-      /** Hands an unattributed chat to the account whose cloud returned it; its messages stay. */
-      claimConversationFromCloud?: (
-        cloudConv: Record<string, unknown>,
-        expectedAuthGeneration: number
-      ) => Promise<ConversationPreview | StaleSyncWrite | null>;
-      upsertConversationFromCloud?: (
-        cloudConv: Record<string, unknown>,
-        messages: Array<Record<string, unknown>>,
-        snapshot: ConversationPreview | null,
-        expectedAuthGeneration: number
-      ) => Promise<ConversationPreview | StaleSyncWrite | null>;
-      markConversationCreateAttempted?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; stale?: boolean }>;
-      /** Queues a linked chat whose cloud copy is missing messages for the next push. */
-      markConversationPending?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; stale?: boolean }>;
-      getSyncedLinkedConversations?: (
-        expectedAuthGeneration: number
-      ) => Promise<Array<{ id: number; cloud_id: string }> | StaleSyncWrite>;
-      clearConversationCreateAttempted?: (id: number) => Promise<void>;
-      acknowledgeConversationCreate?: (
-        id: number,
-        snapshot: ConversationCreateSnapshot,
-        cloudId: string,
-        accountId: string,
-        authGeneration: number
-      ) => Promise<ConversationCreateAckResult | undefined>;
-      markConversationSynced?: (
-        id: number,
-        cloudId: string,
-        snapshot: ConversationCreateSnapshot | null,
-        cloudUpdatedAt: string | null,
-        accountId: string,
-        authGeneration: number
-      ) => Promise<{ success: boolean } | undefined>;
-      replaceConversationClientId?: (
-        id: number,
-        expectedClientId: string | null,
-        accountId: string,
-        authGeneration: number
-      ) => Promise<{ success: boolean }>;
-      hardDeleteConversation?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean } | StaleSyncWrite>;
-
-      getPendingTranscriptions?: () => Promise<TranscriptionItem[]>;
-      getTranscriptionByClientId?: (clientId: string) => Promise<TranscriptionItem | null>;
-      getTranscriptionByCloudId?: (cloudId: string) => Promise<TranscriptionItem | null>;
-      upsertTranscriptionFromCloud?: (
-        cloudTranscription: Record<string, unknown>,
-        expectedAuthGeneration: number
-      ) => Promise<TranscriptionItem | StaleSyncWrite | null>;
-      markTranscriptionSynced?: (
-        id: number,
-        cloudId: string,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; stale?: boolean }>;
-      getPendingTranscriptionDeletes?: () => Promise<TranscriptionItem[]>;
-      hardDeleteTranscription?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; id: number } | StaleSyncWrite>;
-
-      getPendingDictionary?: () => Promise<DictionaryEntryItem[]>;
-      getPendingDictionaryDeletes?: () => Promise<DictionaryEntryItem[]>;
-      getDictionaryByClientId?: (clientDictId: string) => Promise<DictionaryEntryItem | null>;
-      upsertDictionaryFromCloud?: (
-        cloudEntry: Record<string, unknown>,
-        expectedAuthGeneration: number
-      ) => Promise<DictionaryEntryItem | StaleSyncWrite | null>;
-      /** `pushed` (the row as pushed) keeps a row edited since then pending. */
-      markDictionarySynced?: (
-        id: number,
-        cloudId: string,
-        serverUpdatedAt: string | undefined,
-        expectedWord: string | undefined,
-        expectedSource: DictionaryEntryItem["source"] | undefined,
-        serverSource: DictionaryEntryItem["source"] | undefined,
-        pushed: Pick<DictionaryEntryItem, "word" | "shared_at" | "updated_at"> | undefined,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; changes: number; stale?: boolean }>;
-      hardDeleteDictionary?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; id: number } | StaleSyncWrite>;
-      clearDictionaryCloudId?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; stale?: boolean }>;
-      /** Claims a pending word whose edit outlives its cloud tombstone, for re-creation. */
-      keepNewerDictionaryEdit?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean } | StaleSyncWrite>;
       broadcastDictionaryUpdated?: () => Promise<{ success: boolean }>;
-      /**
-       * Live personal words matching `words` case-insensitively, in their stored
-       * spelling. `accountId` is null on an unattributed row, whose cloud id may
-       * be another account's.
-       */
-      getDictionaryEntriesByWords?: (
-        words: string[]
-      ) => Promise<Array<{ word: string; cloudId: string | null; accountId: string | null }>>;
-      /**
-       * Records a share the server accepted; sync state is left unchanged, except
-       * for `pendingWords`, which went as plain words and still need shared_at pushed.
-       */
-      markDictionaryWordsShared?: (
-        words: string[],
-        sharedAt: string,
-        options: { pendingWords?: string[]; expectedAuthGeneration: number | null }
-      ) => Promise<{ marked: string[]; stale?: boolean }>;
-      /** Live personal words that were shared into a team list. */
-      getMovedDictionaryWords?: () => Promise<string[]>;
-      /** Removes moved personal words whose shared copy is gone for the sharer. */
-      /** `includeSynced: false` leaves rows the cloud has to the personal pull. */
-      retireMovedDictionaryWords?: (
-        words: string[],
-        options: { includeSynced?: boolean; expectedAuthGeneration: number | null }
-      ) => Promise<{ retired: string[]; stale?: boolean }>;
-      /** Brings back fallbacks retired for these words, once their shared copy returns. */
-      reviveRetiredDictionaryWords?: (
-        words: string[],
-        options: { expectedAuthGeneration: number | null }
-      ) => Promise<{ revived: string[]; stale?: boolean }>;
 
-      getSharedDictionary?: (workspaceId: string) => Promise<SharedDictionarySnapshot>;
-      applySharedDictionaryPull?: (
-        workspaceId: string,
-        change: { upserts: CloudSharedEntry[]; deletedIds: string[]; meta?: SharedDictionaryMeta }
-      ) => Promise<{ changed: number }>;
-      /** Snapshot write: the workspace's entries become exactly `full.entries`. */
-      replaceSharedDictionary?: (
-        workspaceId: string,
-        full: { entries: CloudSharedEntry[]; meta: SharedDictionaryMeta }
-      ) => Promise<{ changed: number }>;
-      applySharedDictionaryHides?: (
-        workspaceId: string,
-        change: { hidden: SharedDictionaryHideRecord[]; unhidden: string[] }
-      ) => Promise<{ changed: number }>;
-      replaceSharedDictionaryHides?: (
-        workspaceId: string,
-        hidden: SharedDictionaryHideRecord[]
-      ) => Promise<{ changed: number }>;
-      /** With no workspace, clears every workspace's shared words. `changed` counts rows removed. */
-      clearSharedDictionary?: (
-        workspaceId?: string,
-        expectedGeneration?: number
-      ) => Promise<{ changed: number; code?: "AUTH_CONTEXT_CHANGED" }>;
-      /** Clears every workspace's shared words except these workspaces'. */
-      pruneSharedDictionary?: (keepWorkspaceIds: string[]) => Promise<{ changed: number }>;
-      /** Sends capped prompt hints for auto-learn and eligible shared hints for local hotwords. */
-      setSharedDictionaryHints?: (
-        promptHints: SharedHintWords,
-        hotwordHints: ScopedSharedHintWords
-      ) => Promise<void>;
-
-      getPendingSnippets?: () => Promise<SnippetEntryItem[]>;
-      getPendingSnippetDeletes?: () => Promise<SnippetEntryItem[]>;
-      getSnippetForCloudMerge?: (
-        cloudEntry: Record<string, unknown>,
-        expectedAuthGeneration: number
-      ) => Promise<SnippetEntryItem | StaleSyncWrite | null>;
-      upsertSnippetFromCloud?: (
-        cloudEntry: Record<string, unknown>,
-        expectedAuthGeneration: number
-      ) => Promise<SnippetEntryItem | StaleSyncWrite | null>;
-      markSnippetSynced?: (
-        id: number,
-        cloudId: string,
-        serverUpdatedAt: string | undefined,
-        expectedTrigger: string | undefined,
-        expectedReplacement: string | undefined,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; changes: number; stale?: boolean }>;
-      hardDeleteSnippet?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; id: number } | StaleSyncWrite>;
-      clearSnippetCloudId?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; stale?: boolean }>;
-      /** As keepNewerDictionaryEdit, for a snippet. */
-      keepNewerSnippetEdit?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean } | StaleSyncWrite>;
       broadcastSnippetsUpdated?: () => Promise<{ success: boolean }>;
 
-      getPendingSkills?: () => Promise<SkillSyncRow[]>;
-      getPendingSkillDeletes?: () => Promise<SkillSyncRow[]>;
-      exportSkillForCloud?: (name: string) => Promise<SkillCloudExport>;
-      getSkillForCloudMerge?: (
-        cloudEntry: CloudSkillMeta
-      ) => Promise<SkillSyncRow | null | SkillSyncUnavailable>;
-      /** False when the entry was skipped for good; a failed write answers why. */
-      applySkillFromCloud?: (
-        cloudEntry: CloudSkillEntry,
-        expectedLocal: SkillSyncRow | null
-      ) => Promise<boolean | { ok: false; error: SkillWriteError }>;
-      markSkillSynced?: (
-        name: string,
-        cloudId: string,
-        serverUpdatedAt: string | undefined,
-        expectedHash: string,
-        expectedEnabled: boolean
-      ) => Promise<{ success: boolean; changes: number } | null>;
-      hardDeleteSkill?: (name: string) => Promise<{ success: boolean } | null>;
-      queueSkillCloudDelete?: (
-        name: string,
-        cloudId: string
-      ) => Promise<{ success: boolean } | null>;
-      clearSkillCloudId?: (name: string) => Promise<{ success: boolean } | null>;
       broadcastSkillsUpdated?: () => Promise<void>;
     };
 

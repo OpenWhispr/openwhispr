@@ -1,6 +1,4 @@
 import { isYouSpeakerName } from "./transcriptSpeakerState";
-import { ownsNote } from "../lib/spacePermissions";
-import type { NoteItem } from "../types/electron";
 import type { CalendarAttendee } from "../types/calendar";
 import type { MeetingIdentity } from "./llmTranscript";
 
@@ -17,22 +15,6 @@ interface NoteRecorderSource {
   /** The original recorder's entry in the team space roster, when it has loaded. */
   recorder: PersonRef | null | undefined;
   participants: CalendarAttendee[];
-}
-
-type RecorderNote = Pick<NoteItem, "cloud_id" | "owner_user_id" | "created_by_user_id">;
-
-export function noteRecorderUserId(note: RecorderNote): string | null | undefined {
-  // An explicit null clears attribution; only legacy metadata falls back to the owner.
-  return note.created_by_user_id !== undefined ? note.created_by_user_id : note.owner_user_id;
-}
-
-export function isNoteRecorder(
-  note: RecorderNote,
-  currentUserId: string | null | undefined
-): boolean {
-  if (!note.cloud_id) return ownsNote(note, currentUserId);
-  const recorderId = noteRecorderUserId(note);
-  return recorderId != null && recorderId === currentUserId;
 }
 
 const toIdentity = (
@@ -85,23 +67,8 @@ export function recorderLlmLabel(
 
 // A relative self label cannot cross devices: a teammate's correction must
 // store the person who made it, rather than becoming the owner's voice.
-export function resolveSpeakerAssignmentName(
-  name: string,
-  user: PersonRef | null | undefined,
-  ownNote: boolean,
-  t: Translate
-): string {
+export function resolveSpeakerAssignmentName(name: string, ownNote: boolean, t: Translate): string {
   return !ownNote && isYouSpeakerName(name, t("notes.speaker.you"))
-    ? user?.name?.trim() || user?.email?.trim() || t("notes.speaker.noteTaker")
+    ? t("notes.speaker.noteTaker")
     : name;
-}
-
-export function recordingRecorderName(
-  note: RecorderNote | null,
-  user: (PersonRef & { id: string }) | null | undefined,
-  t: Translate
-): string | undefined {
-  return note && !isNoteRecorder(note, user?.id)
-    ? resolveSpeakerAssignmentName(t("notes.speaker.you"), user, false, t)
-    : undefined;
 }

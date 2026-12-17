@@ -24,11 +24,6 @@ export function filterMeetingStreamingProviders(providers) {
   return providers.filter((provider) => MEETING_STREAMING_PROVIDER_IDS.includes(provider.id));
 }
 
-const DEFAULT_MANAGED_PROVIDER = {
-  id: "openai",
-  models: [{ id: "gpt-4o-mini-transcribe", default: true }],
-};
-
 export function mergeMeetingKeyterms(
   keyterms,
   attendeeNames,
@@ -150,7 +145,6 @@ export function resolveMeetingTranscriptionOptions({
   remoteTranscriptionUrl,
   remoteTranscriptionModel,
   byokProviders,
-  managedProviders,
   sarvamMode,
   cortiEnvironment,
   cortiTenant,
@@ -172,24 +166,6 @@ export function resolveMeetingTranscriptionOptions({
         cohereModel,
       }),
       language,
-    };
-  }
-
-  if (transcriptionMode === "openwhispr") {
-    const provider = managedProviders?.[0] ?? DEFAULT_MANAGED_PROVIDER;
-    const model = resolveModel(provider, selectedModel);
-    const managedKeyterms =
-      provider.id === "sarvam"
-        ? model === "saaras:v4"
-          ? sarvamKeyterms(mergedKeyterms)
-          : undefined
-        : mergedKeyterms;
-    return {
-      provider: `${provider.id}-realtime`,
-      model,
-      mode: "openwhispr",
-      language: getProviderLanguageHint(provider.id, language),
-      ...(managedKeyterms?.length ? { keyterms: managedKeyterms } : {}),
     };
   }
 

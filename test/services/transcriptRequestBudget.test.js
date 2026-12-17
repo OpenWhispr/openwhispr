@@ -32,11 +32,9 @@ function sse(call) {
   });
 }
 
-for (const provider of ["local SDK", "cloud", "local SDK with standard tools"]) {
+for (const provider of ["local SDK", "local SDK with standard tools"]) {
   test(`${provider}: actual repeated requests keep two bounded passages and reach tail evidence`, async (t) => {
     const requests = [];
-    let onChunk;
-    let onEnd;
     installBrowserGlobals(t, {
       window: {
         electronAPI: {
@@ -49,40 +47,12 @@ for (const provider of ["local SDK", "cloud", "local SDK with standard tools"]) 
             transcript: TRANSCRIPT,
           }),
           llamaServerStart: async () => ({ success: true, port: 12345 }),
-          onAgentStreamChunk: (listener) => {
-            onChunk = listener;
-            return () => {};
-          },
-          onAgentStreamEnd: (listener) => {
-            onEnd = listener;
-            return () => {};
-          },
-          onAgentStreamError: () => () => {},
-          startAgentStream: (requestId, messages, config) => {
-            const call = calls[requests.length];
-            requests.push(structuredClone({ messages, tools: config.tools }));
-            queueMicrotask(() => {
-              onChunk({
-                requestId,
-                chunk: call
-                  ? { type: "tool_call", ...call }
-                  : { type: "content", text: "violet heron" },
-              });
-              onChunk({
-                requestId,
-                chunk: { type: "done", finishReason: call ? "tool-calls" : "stop" },
-              });
-              onEnd({ requestId });
-            });
-          },
         },
       },
     });
     const vite = await createRendererServer(t);
     const reasoning = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
     t.after(() => reasoning.destroy());
-    const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-    usePolicyStore.setState({ status: "unmanaged", policy: null });
     const { ToolRegistry } = await vite.ssrLoadModule("/services/tools/ToolRegistry.ts");
     const getNoteTool = (
       await vite.ssrLoadModule("/services/tools/getNoteTool.ts")
@@ -94,10 +64,7 @@ for (const provider of ["local SDK", "cloud", "local SDK with standard tools"]) 
     const registry = standardTools
       ? createToolRegistry({
           scopeSpaceIds: [1],
-          isSignedIn: false,
           calendarConnected: false,
-          cloudBackupEnabled: false,
-          webSearchEnabled: false,
           vocabulary: {
             getDictionary: () => [],
             updateDictionary() {},
@@ -121,25 +88,13 @@ for (const provider of ["local SDK", "cloud", "local SDK with standard tools"]) 
       requests.push(JSON.parse(init.body));
       return sse(call);
     };
-    const stream =
-      provider === "cloud"
-        ? reasoning.processTextStreamingCloud(messages, {
-            systemPrompt,
-            tools: registry
-              .getAll()
-              .map(({ name, description, parameters }) => ({ name, description, parameters })),
-            executeToolCall: async (_name, args) => {
-              const result = await getNoteTool.execute(JSON.parse(args));
-              return { data: JSON.stringify(result.data), displayText: result.displayText };
-            },
-          })
-        : reasoning.processTextStreamingAI(
-            messages,
-            "qwen3-4b-q4_k_m",
-            "local",
-            { systemPrompt, ...(standardTools ? {} : { maxTokens: 512 }) },
-            registry.toAISDKFormat()
-          );
+    const stream = reasoning.processTextStreamingAI(
+      messages,
+      "qwen3-4b-q4_k_m",
+      "local",
+      { systemPrompt, ...(standardTools ? {} : { maxTokens: 512 }) },
+      registry.toAISDKFormat()
+    );
     let answer = "";
     for await (const chunk of stream) if (chunk.type === "content") answer += chunk.text;
     assert.equal(answer, "violet heron");
@@ -216,7 +171,7 @@ test("compaction leaves edit reads, unrelated action outcomes and the latest ste
   // Parallel calls in the latest step all reach the model, however many there are.
   const parallel = [...step(page(0)), ...step(page(1), page(2), page(3), page(4))];
   assert.deepEqual(passages(compactTranscriptHistory(parallel)), [1, 2, 3, 4]);
-  // The Cloud loop gives each call its own pair, so it names where the step starts.
+  // A loop that gives each call its own pair names where the step starts.
   const pairs = [...step(page(0)), ...step(page(1)), ...step(page(2)), ...step(page(3))];
   assert.deepEqual(passages(compactTranscriptHistory(pairs, 4)), [2, 3]);
   assert.deepEqual(passages(compactTranscriptHistory(pairs, 2)), [1, 2, 3]);
@@ -232,7 +187,7 @@ test("compaction leaves edit reads, unrelated action outcomes and the latest ste
   assert.deepEqual(passages(afterMiss), [2, 3]);
 });
 
-for (const provider of ["local SDK", "cloud"]) {
+for (const provider of ["local SDK"]) {
   test(`${provider}: parallel passages from one step all reach the next request`, async (t) => {
     const parallel = [500, 1000, 1500].map((offset) => ({
       id: `page-${offset}`,
@@ -240,45 +195,17 @@ for (const provider of ["local SDK", "cloud"]) {
       arguments: JSON.stringify({ id: 7, transcript_offset: offset }),
     }));
     const requests = [];
-    let onChunk;
-    let onEnd;
     installBrowserGlobals(t, {
       window: {
         electronAPI: {
           getNote: async () => ({ id: 7, space_id: 1, title: "Launch", transcript: TRANSCRIPT }),
           llamaServerStart: async () => ({ success: true, port: 12345 }),
-          onAgentStreamChunk: (listener) => {
-            onChunk = listener;
-            return () => {};
-          },
-          onAgentStreamEnd: (listener) => {
-            onEnd = listener;
-            return () => {};
-          },
-          onAgentStreamError: () => () => {},
-          startAgentStream: (requestId, messages) => {
-            const first = requests.length === 0;
-            requests.push(structuredClone(messages));
-            queueMicrotask(() => {
-              for (const chunk of first
-                ? parallel.map((call) => ({ type: "tool_call", ...call }))
-                : [{ type: "content", text: "done" }])
-                onChunk({ requestId, chunk });
-              onChunk({
-                requestId,
-                chunk: { type: "done", finishReason: first ? "tool-calls" : "stop" },
-              });
-              onEnd({ requestId });
-            });
-          },
         },
       },
     });
     const vite = await createRendererServer(t);
     const reasoning = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
     t.after(() => reasoning.destroy());
-    const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-    usePolicyStore.setState({ status: "unmanaged", policy: null });
     const { ToolRegistry } = await vite.ssrLoadModule("/services/tools/ToolRegistry.ts");
     const getNoteTool = (
       await vite.ssrLoadModule("/services/tools/getNoteTool.ts")
@@ -310,25 +237,13 @@ for (const provider of ["local SDK", "cloud"]) {
       );
     };
     const messages = [{ role: "user", content: "Read the start of the meeting." }];
-    const stream =
-      provider === "cloud"
-        ? reasoning.processTextStreamingCloud(messages, {
-            systemPrompt: "",
-            tools: registry
-              .getAll()
-              .map(({ name, description, parameters }) => ({ name, description, parameters })),
-            executeToolCall: async (_name, args) => {
-              const result = await getNoteTool.execute(JSON.parse(args));
-              return { data: JSON.stringify(result.data), displayText: result.displayText };
-            },
-          })
-        : reasoning.processTextStreamingAI(
-            messages,
-            "qwen3-4b-q4_k_m",
-            "local",
-            { systemPrompt: "" },
-            registry.toAISDKFormat()
-          );
+    const stream = reasoning.processTextStreamingAI(
+      messages,
+      "qwen3-4b-q4_k_m",
+      "local",
+      { systemPrompt: "" },
+      registry.toAISDKFormat()
+    );
     for await (const _chunk of stream);
     assert.equal(requests.length, 2);
     const followUp = JSON.stringify(requests[1]);

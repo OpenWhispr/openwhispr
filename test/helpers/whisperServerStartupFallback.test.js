@@ -132,7 +132,7 @@ test("the Vulkan step after an unproven CUDA failure is judged on its own", asyn
 test("a later start does not inherit a fallback's proof", async (t) => {
   const { manager, model } = startupManager(t, [true]);
 
-  await manager._policyAllowedStart(model("tiny"), { useVulkan: true, cascadeProven: true });
+  await manager.start(model("tiny"), { useVulkan: true, cascadeProven: true });
 
   assert.equal(manager.useVulkan, true);
   assert.equal("cascadeProven" in manager.lastStartOptions, false);

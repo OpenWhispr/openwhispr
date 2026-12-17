@@ -3,7 +3,6 @@ const path = require("node:path");
 const debugLogger = require("./debugLogger");
 const { createAbortError } = require("./abortError");
 const { computeTranscriptionTimeoutMs } = require("./transcriptionTimeout");
-const { runLocalModelOperation, localModelOperationSignal } = require("./localModelPolicyGate");
 const { lowerWindowsInferencePriority } = require("./windowsInferencePriority");
 
 const WORKER_SCRIPT = path.join(__dirname, "..", "workers", "cohereOnnxWorker.js");
@@ -304,17 +303,6 @@ class CohereOnnxServer {
 
   async start(modelName, modelDir) {
     const stopSignal = this.stopSignal;
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      modelName,
-      () =>
-        this._policyAllowedStart(modelName, modelDir, localModelOperationSignal(this, stopSignal)),
-      { onAbort: () => !stopSignal.aborted && this.stop() }
-    );
-  }
-
-  async _policyAllowedStart(modelName, modelDir, stopSignal) {
     while (this.startupPromise || this.stoppingPromise) {
       if (this.stoppingPromise) await this.stoppingPromise;
       if (stopSignal.aborted) throw createAbortError("Cohere ONNX server stopped");

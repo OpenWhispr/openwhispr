@@ -11,9 +11,8 @@ import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
 import { resolveGeminiTranscriptionMode, type GeminiTranscriptionMode } from "../utils/gemini.js";
 import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
 import { API_ENDPOINTS } from "../config/constants";
-import { ACCOUNTS_ENABLED } from "../config/accounts";
+
 import { selectUiLanguage } from "../locales/uiLanguageRuntime";
-import { readStoredAccountScopeUserId } from "../lib/authAccountScope";
 import { ensureAgentNameInDictionary } from "../utils/agentName";
 import { chooseDictionaryStartupAction } from "../helpers/dictionaryStartup";
 import logger from "../utils/logger";
@@ -92,16 +91,8 @@ import {
 } from "../models/appTranscriptionProviders.js";
 import {
   acceptsUnlistedTranscriptionModel,
-  getLocalTranscriptionModel,
-  getTranscriptionSelection,
-  isLocalModelAllowedByPolicy,
-  isPolicyActionAllowed,
-  isScreenContextAllowed,
-  resolveEffectivePolicySelection,
-  type PolicyDecisionSnapshot,
   type TranscriptionPolicyContext,
-} from "./policyRules";
-import { usePolicyStore } from "./policyStore";
+} from "./modelSelection";
 import type {
   TranscriptionSettings,
   CleanupSettings,
@@ -120,20 +111,11 @@ import {
   type Snippet,
 } from "../utils/snippets";
 import {
-  EMPTY_SHARED_HINTS,
-  isTermLikeSharedWord,
-  type ScopedSharedHintWords,
-  type SharedHintWords,
-} from "../utils/sharedDictionaryHints";
-import {
   PROMPT_HEAD_TERMS,
   selectDictionaryPromptTiers,
   utf8ByteLength,
   WHISPER_DECODER_PROMPT_CHARS,
 } from "../utils/dictionaryPromptCap";
-import type { EnterpriseSetupMode } from "../types/enterpriseIdentity";
-import { bindInferenceRouteSetupMode, getManagedScopeResolution } from "./enterpriseIdentityStore";
-import { syncAfterLocalWrite } from "../services/syncAfterLocalWrite";
 
 let _ReasoningService: typeof import("../services/ReasoningService").default | null = null;
 
@@ -155,22 +137,11 @@ export const LLM_POLICY_PROVIDER_IDS = [
   "custom",
 ] as const;
 
-// Azure, Vertex, and Managed Anthropic are not offered in the manual desktop
-// enterprise picker (Managed Anthropic routes exclusively via enterpriseIdentityStore).
 export const LLM_ENTERPRISE_POLICY_PROVIDER_IDS = ["bedrock"] as const;
 
-// Managed transcription is Azure-only in this phase.
 export const TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS = ["azure", "openai-compatible"] as const;
 
-const TRANSCRIPTION_POLICY_CATALOG = {
-  modes: ["openwhispr", "providers", "local", "self-hosted", "enterprise"] as const,
-  byokProviders: TRANSCRIPTION_POLICY_PROVIDER_IDS,
-  enterpriseProviders: TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS,
-};
-
 const MEETING_TRANSCRIPTION_POLICY_CATALOG = {
-  modes: TRANSCRIPTION_POLICY_CATALOG.modes,
-  enterpriseProviders: TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS,
   byokProviders: modelRegistryData.transcriptionProviders
     .filter(
       (provider) =>
@@ -178,12 +149,6 @@ const MEETING_TRANSCRIPTION_POLICY_CATALOG = {
         provider.models.some((model) => model.streaming)
     )
     .map((provider) => provider.id),
-};
-
-const LLM_POLICY_CATALOG = {
-  modes: ["openwhispr", "providers", "local", "self-hosted", "enterprise"] as const,
-  byokProviders: LLM_POLICY_PROVIDER_IDS,
-  enterpriseProviders: LLM_ENTERPRISE_POLICY_PROVIDER_IDS,
 };
 
 const localLlmProviderIds = new Set(
@@ -352,175 +317,11 @@ function snapMeetingMicChannel(value: number): MeetingMicChannel {
   return value === 1 ? 1 : 0;
 }
 
-const SHARED_HINTS_KEY = "sharedDictionaryHints";
-// workspaceStore's ACTIVE_WORKSPACE_KEY. Not imported, so this store stays off
-// the workspace service's import graph.
-const ACTIVE_WORKSPACE_STORAGE_KEY = "activeWorkspaceId";
-
-function readStoredActiveWorkspaceId(): string | null {
-  return isBrowser ? localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY) : null;
-}
-
-// Hints are persisted with the workspace they were built for. The key is shared
-// between windows and survives restarts, so hints written under another
-// workspace (or account) never apply, and a stale or hand-edited value never
-// breaks the dictionary prompt. Words are checked again, since a build with
-// looser rules may have written them.
-function parseSharedHints(
-  raw: string | null,
-  activeWorkspaceId: string | null
-): ScopedSharedHintWords {
-  const currentAccountId = readStoredAccountScopeUserId();
-  const empty = currentAccountId
-    ? { ...EMPTY_SHARED_HINTS, accountId: currentAccountId }
-    : EMPTY_SHARED_HINTS;
-  if (raw === null) return empty;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return empty;
-    const { accountId, workspaceId, space, workspace, suppressedPersonal } = parsed as Record<
-      string,
-      unknown
-    >;
-    if (workspaceId !== activeWorkspaceId) return empty;
-    if (!Array.isArray(space) || !Array.isArray(workspace)) return empty;
-    const words = (value: unknown[]): string[] =>
-      value.filter((w): w is string => typeof w === "string");
-    const sharedWords = (value: unknown[]): string[] => words(value).filter(isTermLikeSharedWord);
-    // Moved personal words, not teammates': they only ever remove words.
-    const suppressed = Array.isArray(suppressedPersonal) ? words(suppressedPersonal) : [];
-    // Older caches predate the owner field and share the reconciled account's
-    // lifetime. Explicit null records that no owner was known when we wrote it.
-    const owner = accountId === undefined ? currentAccountId : accountId;
-    return {
-      space: sharedWords(space),
-      workspace: sharedWords(workspace),
-      ...(suppressed.length > 0 ? { suppressedPersonal: suppressed } : {}),
-      ...(typeof owner === "string" && owner ? { accountId: owner } : {}),
-    };
-  } catch {
-    return empty;
-  }
-}
-
-function readPersistedSharedHints(): ScopedSharedHintWords {
-  if (!isBrowser) return EMPTY_SHARED_HINTS;
-  return parseSharedHints(localStorage.getItem(SHARED_HINTS_KEY), readStoredActiveWorkspaceId());
-}
-
-interface PromptDictionarySettings {
-  customDictionary: string[];
-  snippets: Snippet[];
-  sharedDictionaryHints: ScopedSharedHintWords;
-  preferredLanguage: string;
-  chineseScriptPreference: string;
-}
-
-// The shared words that reach the transcription prompt beside the personal
-// words and snippet triggers. Auto-learn treats these as already applying, so
-// they follow the tightest STT paths: the Whisper decoder's window that local
-// engines and OpenWhispr Cloud get, less the script bias (see audioManager's
-// getCustomDictionaryPromptTiers), and the keyterm list, which drops words
-// too long for a keyterm. The window is counted in UTF-8 bytes, as Groq counts
-// its prompt: never less than the .length other paths count, so a non-Latin
-// word kept here reaches every prompt. A team word cut from either is learned
-// into Personal, where it is always sent.
-function sharedWordsReachingPrompt(settings: PromptDictionarySettings): SharedHintWords {
-  const scriptBias = getChineseScriptPromptBias(
-    resolveChineseScriptTarget(settings.preferredLanguage, settings.chineseScriptPreference)
-  );
-  const [, space = [], workspace = []] = selectDictionaryPromptTiers(
-    getDictionaryHintTiers(settings),
-    Infinity,
-    {
-      sharedChars: WHISPER_DECODER_PROMPT_CHARS - (scriptBias ? utf8ByteLength(scriptBias) + 1 : 0),
-      sharedWords: MAX_SHARED_KEYTERMS,
-      totalTerms: PROMPT_HEAD_TERMS,
-      measure: utf8ByteLength,
-    }
-  );
-  const keyterms = new Set(getKeytermDictionaryWords(settings));
-  const reaches = (word: string): boolean => keyterms.has(word);
-  return { space: space.filter(reaches), workspace: workspace.filter(reaches) };
-}
-
-// The last list this window sent; every dictionary edit re-derives it, and
-// most change nothing in it.
-let lastSentSharedHints: string | null = null;
-// The signed-in account this window's dictionary and snippets were loaded
-// under, as main's database has it; undefined until first read. Main refuses a
-// personal-list edit from any other.
-let listsAccountId: string | null | undefined;
-// Whose lists this window shows (main's visible account, which a signed-out
-// sole account keeps), and a count of the times that changed once known. An
-// editor captures the count when it opens, so its save can't land in the list
-// of an account that took over meanwhile; a token rotation changes nothing.
-let listsVisibleAccountId: string | null | undefined;
-let listsOwnerRevision = 0;
-const listsOwnerListeners = new Set<() => void>();
-
-function noteListsVisibleAccount(next: string | null): void {
-  const previous = listsVisibleAccountId;
-  listsVisibleAccountId = next;
-  if (previous === undefined || previous === next) return;
-  listsOwnerRevision += 1;
-  for (const listener of listsOwnerListeners) listener();
-}
-
-export function getListsOwnerRevision(): number {
-  return listsOwnerRevision;
-}
-
-export function subscribeListsOwner(listener: () => void): () => void {
-  listsOwnerListeners.add(listener);
-  return () => {
-    listsOwnerListeners.delete(listener);
-  };
-}
-
-function listsOwnerChanged(listsOwner: number | undefined, list: string): boolean {
-  if (listsOwner === undefined || listsOwner === listsOwnerRevision) return false;
-  logger.info("Dropped a personal-list edit opened under another account", { list }, "settings");
-  return true;
-}
-
-// SQLite owns the list after a write or refusal. A read that outlives an
-// account change is dropped: that change's broadcast already brought the
-// lists, and adopting this one would put them under the wrong owner.
 async function adoptStoredDictionary(): Promise<void> {
-  const owner = listsAccountId;
   const stored = await window.electronAPI?.getDictionary?.();
-  if (!stored || listsAccountId !== owner) return;
+  if (!stored) return;
   if (isBrowser) localStorage.setItem("customDictionary", JSON.stringify(stored));
   useSettingsStore.setState({ customDictionary: stored });
-}
-
-async function adoptStoredSnippets(): Promise<void> {
-  const owner = listsAccountId;
-  const stored = await window.electronAPI?.getSnippets?.();
-  if (!stored || listsAccountId !== owner) return;
-  if (isBrowser) localStorage.setItem("snippets", JSON.stringify(stored));
-  useSettingsStore.setState({ snippets: stored });
-}
-
-// Auto-learn uses the prompt budget. Sherpa applies its own cap to the eligible
-// shared words and needs the hidden fallback keys to filter its SQLite words.
-function sendSharedHintsToMain(settings: PromptDictionarySettings): void {
-  const promptHints = sharedWordsReachingPrompt(settings);
-  const hotwordHints = settings.sharedDictionaryHints;
-  const serialized = JSON.stringify([promptHints, hotwordHints]);
-  if (serialized === lastSentSharedHints) return;
-  lastSentSharedHints = serialized;
-  window.electronAPI
-    ?.setSharedDictionaryHints?.(promptHints, hotwordHints)
-    ?.catch((err: unknown) => {
-      lastSentSharedHints = null;
-      logger.warn(
-        "Failed to send shared dictionary hints to main",
-        { error: (err as Error)?.message },
-        "settings"
-      );
-    });
 }
 
 function readStringArray(key: string, fallback: string[]): string[] {
@@ -616,8 +417,6 @@ const BOOLEAN_SETTINGS = new Set([
   "useDictationTranslation",
   "translationDisableThinking",
   "preferBuiltInMic",
-  "cloudBackupEnabled",
-  "insightsSyncEnabled",
   "telemetryEnabled",
   "audioCuesEnabled",
   "pauseMediaOnDictation",
@@ -630,7 +429,6 @@ const BOOLEAN_SETTINGS = new Set([
   "meetingSileroEnabled",
   "meetingAecEnabled",
   "meetingMicChannelHintDismissed",
-  "isSignedIn",
   "autoPasteEnabled",
   "keepTranscriptionInClipboard",
   "dataRetentionEnabled",
@@ -710,7 +508,7 @@ function deriveTranscriptionMode(
   if (cloudTranscriptionMode === "byok") {
     return cloudTranscriptionProvider === "custom" ? "self-hosted" : "providers";
   }
-  return "openwhispr";
+  return "local";
 }
 
 // Map the legacy `cloudReasoningMode` + provider pair to the InferenceMode the
@@ -722,7 +520,7 @@ function deriveLegacyReasoningMode(
   cloudMode: string | null,
   provider: string | null
 ): InferenceMode {
-  if (cloudMode !== "byok") return "openwhispr";
+  if (cloudMode !== "byok") return "local";
   if (provider === "custom") return "self-hosted";
   if (provider === "bedrock" || provider === "azure" || provider === "vertex") {
     return "enterprise";
@@ -1309,8 +1107,6 @@ export interface SettingsState
     ChatAgentSettings {
   agentName: string;
   /** Derived only: preserve a denied blank instead of inheriting a different saved model. */
-  policyBlockedLocalScopes?: readonly (TranscriptionPolicyContext | InferenceScope)[];
-  isSignedIn: boolean;
   audioCuesEnabled: boolean;
   pauseMediaOnDictation: boolean;
   floatingIconAutoHide: boolean;
@@ -1565,15 +1361,9 @@ export interface SettingsState
   setCleanupCloudMode: (value: string) => void;
   setCleanupCloudBaseUrl: (value: string) => void;
   setCustomDictionary: (words: string[]) => void;
-  setSharedDictionaryHints: (hints: SharedHintWords, workspaceId: string | null) => void;
-  // `listsOwner`: the getListsOwnerRevision() an editor opened under; the edit
-  // is dropped if the lists have belonged to another account since.
-  updateCustomDictionary: (
-    changes: { add?: string[]; remove?: string[] },
-    listsOwner?: number
-  ) => void;
+  updateCustomDictionary: (changes: { add?: string[]; remove?: string[] }) => void;
   applyCustomDictionaryFromExternal: (words: string[]) => void;
-  setSnippets: (snippets: Snippet[], listsOwner?: number) => void;
+  setSnippets: (snippets: Snippet[]) => void;
   applySnippetsFromExternal: (snippets: Snippet[]) => void;
   setAssemblyAiStreaming: (value: boolean) => void;
   setAutoGenerateNoteTitle: (value: boolean) => void;
@@ -1617,8 +1407,6 @@ export interface SettingsState
   setCortiTenant: (value: string) => void;
 
   // Enterprise providers
-  enterpriseSetupMode: EnterpriseSetupMode;
-  enterpriseTranscriptionSetupMode: EnterpriseSetupMode;
   bedrockAuthMode: string;
   bedrockRegion: string;
   bedrockProfile: string;
@@ -1634,8 +1422,6 @@ export interface SettingsState
   vertexLocation: string;
   vertexApiKey: string;
   setBedrockAuthMode: (value: string) => void;
-  setEnterpriseSetupMode: (value: EnterpriseSetupMode) => void;
-  setEnterpriseTranscriptionSetupMode: (value: EnterpriseSetupMode) => void;
   setBedrockRegion: (value: string) => void;
   setBedrockProfile: (value: string) => void;
   setBedrockAccessKeyId: (key: string) => void;
@@ -1667,8 +1453,6 @@ export interface SettingsState
   setMicWarmHoldSeconds: (seconds: number) => void;
 
   setTheme: (value: "light" | "dark" | "auto") => void;
-  setCloudBackupEnabled: (value: boolean) => void;
-  setInsightsSyncEnabled: (value: boolean) => void;
   setTelemetryEnabled: (value: boolean) => void;
   setAudioRetentionDays: (days: number) => void;
   setTranscriptRetentionDays: (days: number) => void;
@@ -1708,7 +1492,6 @@ export interface SettingsState
   setKeepTranscriptionInClipboard: (value: boolean) => void;
   setNoteFilesEnabled: (value: boolean) => void;
   setNoteFilesPath: (value: string) => void;
-  setIsSignedIn: (value: boolean) => void;
 
   setChatAgentModel: (value: string) => void;
   setChatAgentProvider: (value: string) => void;
@@ -2019,7 +1802,7 @@ export const MAX_TRANSLATION_TARGETS = 5;
 export const useSettingsStore = create<SettingsState>()((set, get) => ({
   agentName: readString("agentName", "OpenWhispr").trim() || "OpenWhispr",
   uiLanguage: "en",
-  useLocalWhisper: readBoolean("useLocalWhisper", false),
+  useLocalWhisper: readBoolean("useLocalWhisper", true),
   whisperModel: readString("whisperModel", "base"),
   localTranscriptionProvider: readLocalProvider("localTranscriptionProvider"),
   parakeetModel: readString("parakeetModel", ""),
@@ -2047,8 +1830,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   reasoningModelByProvider: readModelMemory("reasoningModelByProvider"),
   // Secrets aren't hydrated yet at construction; the BYOK default is set
   // post-hydration in initializeSettings.
-  cloudTranscriptionMode: readString("cloudTranscriptionMode", "openwhispr"),
-  cleanupCloudMode: readString("cleanupCloudMode", "openwhispr"),
+  cloudTranscriptionMode: "byok",
+  cleanupCloudMode: "byok",
   cleanupCloudBaseUrl: readString("cleanupCloudBaseUrl", API_ENDPOINTS.OPENAI_BASE),
   sarvamMode: resolveSarvamMode(readString("sarvamMode", "")),
   meetingSarvamMode: resolveSarvamMode(readString("meetingSarvamMode", "")),
@@ -2059,7 +1842,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   cortiEnvironment: readString("cortiEnvironment", "us"),
   cortiTenant: readString("cortiTenant", "base"),
   customDictionary: readStringArray("customDictionary", []),
-  sharedDictionaryHints: readPersistedSharedHints(),
   snippets: (() => {
     try {
       const parsed = JSON.parse(readString("snippets", "[]"));
@@ -2074,7 +1856,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   useCleanupModel: readBoolean("useCleanupModel", true),
   useDictationAgent: readBoolean("useDictationAgent", true),
   cleanupModel: readString("cleanupModel", ""),
-  cleanupProvider: readString("cleanupProvider", "openai"),
+  cleanupProvider: readString("cleanupProvider", ""),
 
   // Secrets hydrate from main process in initializeSettings, never from localStorage.
   openaiApiKey: "",
@@ -2098,16 +1880,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   cleanupCustomApiKey: "",
 
   // Enterprise providers
-  enterpriseSetupMode: (() => {
-    const v = readString("enterpriseSetupMode", "auto");
-    if (v === "auto" || v === "managed" || v === "manual") return v;
-    return "auto" as EnterpriseSetupMode;
-  })(),
-  enterpriseTranscriptionSetupMode: (() => {
-    const v = readString("enterpriseTranscriptionSetupMode", "auto");
-    if (v === "auto" || v === "managed" || v === "manual") return v;
-    return "auto" as EnterpriseSetupMode;
-  })(),
   bedrockAuthMode: readString("bedrockAuthMode", "sso"),
   bedrockRegion: readString("bedrockRegion", "us-east-1"),
   bedrockProfile: readString("bedrockProfile", ""),
@@ -2153,8 +1925,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (v === "light" || v === "dark" || v === "auto") return v;
     return "auto" as const;
   })(),
-  cloudBackupEnabled: readBoolean("cloudBackupEnabled", false),
-  insightsSyncEnabled: readBoolean("insightsSyncEnabled", false),
   telemetryEnabled: readBoolean("telemetryEnabled", false),
   audioRetentionDays: readNumber("audioRetentionDays", 30),
   transcriptRetentionDays: readNumber("transcriptRetentionDays", 0),
@@ -2220,12 +1990,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   keepTranscriptionInClipboard: readBoolean("keepTranscriptionInClipboard", false),
   noteFilesEnabled: readBoolean("noteFilesEnabled", false),
   noteFilesPath: readString("noteFilesPath", ""),
-  isSignedIn: readBoolean("isSignedIn", false),
 
   transcriptionMode: (() => {
-    const v = readString("transcriptionMode", "openwhispr");
-    if (v === "openwhispr" || v === "providers" || v === "local" || v === "self-hosted") return v;
-    return "openwhispr" as InferenceMode;
+    const v = readString("transcriptionMode", "local");
+    if (v === "providers" || v === "local" || v === "self-hosted") return v;
+    return "local" as InferenceMode;
   })(),
   remoteTranscriptionType: (() => {
     const v = readString("remoteTranscriptionType", "lan");
@@ -2235,27 +2004,20 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   remoteTranscriptionModel: readString("remoteTranscriptionModel", ""),
   selfHostedSttHeaders: { dictation: [], upload: [], meeting: [] },
   cleanupMode: (() => {
-    const v = readString("cleanupMode", "openwhispr");
-    if (
-      v === "openwhispr" ||
-      v === "providers" ||
-      v === "local" ||
-      v === "self-hosted" ||
-      v === "enterprise"
-    )
-      return v;
-    return "openwhispr" as InferenceMode;
+    const v = readString("cleanupMode", "local");
+    if (v === "providers" || v === "local" || v === "self-hosted" || v === "enterprise") return v;
+    return "local" as InferenceMode;
   })(),
   cleanupRemoteUrl: readString("cleanupRemoteUrl", ""),
   keepLocalModelLoaded: readBoolean("keepLocalModelLoaded", false),
   unloadTranscriptionModelWhenIdle: readBoolean("unloadTranscriptionModelWhenIdle", false),
 
   meetingTranscriptionMode: (() => {
-    const v = readString("meetingTranscriptionMode", "openwhispr");
-    if (v === "openwhispr" || v === "providers" || v === "local" || v === "self-hosted") return v;
-    return "openwhispr" as InferenceMode;
+    const v = readString("meetingTranscriptionMode", "local");
+    if (v === "providers" || v === "local" || v === "self-hosted") return v;
+    return "local" as InferenceMode;
   })(),
-  meetingUseLocalWhisper: readBoolean("meetingUseLocalWhisper", false),
+  meetingUseLocalWhisper: readBoolean("meetingUseLocalWhisper", true),
   meetingWhisperModel: readString("meetingWhisperModel", ""),
   meetingLocalTranscriptionProvider: readScopedLocalProvider("meetingLocalTranscriptionProvider"),
   meetingParakeetModel: readString("meetingParakeetModel", ""),
@@ -2264,7 +2026,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   meetingCloudTranscriptionProvider: readString("meetingCloudTranscriptionProvider", ""),
   meetingCloudTranscriptionModel: readString("meetingCloudTranscriptionModel", ""),
   meetingCloudTranscriptionBaseUrl: readString("meetingCloudTranscriptionBaseUrl", ""),
-  meetingCloudTranscriptionMode: readString("meetingCloudTranscriptionMode", ""),
+  meetingCloudTranscriptionMode: "byok",
   meetingRemoteTranscriptionType: (() => {
     const v = readString("meetingRemoteTranscriptionType", "lan");
     return v === "openai-compatible" ? "openai-compatible" : ("lan" as SelfHostedType);
@@ -2273,11 +2035,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   meetingRemoteTranscriptionModel: readString("meetingRemoteTranscriptionModel", ""),
 
   uploadTranscriptionMode: (() => {
-    const v = readString("uploadTranscriptionMode", "openwhispr");
-    if (v === "openwhispr" || v === "providers" || v === "local" || v === "self-hosted") return v;
-    return "openwhispr" as InferenceMode;
+    const v = readString("uploadTranscriptionMode", "local");
+    if (v === "providers" || v === "local" || v === "self-hosted") return v;
+    return "local" as InferenceMode;
   })(),
-  uploadUseLocalWhisper: readBoolean("uploadUseLocalWhisper", false),
+  uploadUseLocalWhisper: readBoolean("uploadUseLocalWhisper", true),
   uploadWhisperModel: readString("uploadWhisperModel", ""),
   uploadLocalTranscriptionProvider: readScopedLocalProvider("uploadLocalTranscriptionProvider"),
   uploadParakeetModel: readString("uploadParakeetModel", ""),
@@ -2285,44 +2047,30 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   uploadCloudTranscriptionProvider: readString("uploadCloudTranscriptionProvider", ""),
   uploadCloudTranscriptionModel: readString("uploadCloudTranscriptionModel", ""),
   uploadCloudTranscriptionBaseUrl: readString("uploadCloudTranscriptionBaseUrl", ""),
-  uploadCloudTranscriptionMode: readString("uploadCloudTranscriptionMode", ""),
+  uploadCloudTranscriptionMode: "byok",
   uploadRemoteTranscriptionUrl: readString("uploadRemoteTranscriptionUrl", ""),
   uploadRemoteTranscriptionModel: readString("uploadRemoteTranscriptionModel", ""),
 
   noteFormattingMode: (() => {
-    const v = readString("noteFormattingMode", "openwhispr");
-    if (
-      v === "openwhispr" ||
-      v === "providers" ||
-      v === "local" ||
-      v === "self-hosted" ||
-      v === "enterprise"
-    )
-      return v;
-    return "openwhispr" as InferenceMode;
+    const v = readString("noteFormattingMode", "local");
+    if (v === "providers" || v === "local" || v === "self-hosted" || v === "enterprise") return v;
+    return "local" as InferenceMode;
   })(),
   noteFormattingProvider: readString("noteFormattingProvider", ""),
   noteFormattingModel: readString("noteFormattingModel", ""),
-  noteFormattingCloudMode: readString("noteFormattingCloudMode", ""),
+  noteFormattingCloudMode: "byok",
   noteFormattingCloudBaseUrl: readString("noteFormattingCloudBaseUrl", ""),
   noteFormattingRemoteUrl: readString("noteFormattingRemoteUrl", ""),
   noteFormattingCustomApiKey: readString("noteFormattingCustomApiKey", ""),
 
   translationMode: (() => {
-    const v = readString("translationMode", "openwhispr");
-    if (
-      v === "openwhispr" ||
-      v === "providers" ||
-      v === "local" ||
-      v === "self-hosted" ||
-      v === "enterprise"
-    )
-      return v;
-    return "openwhispr" as InferenceMode;
+    const v = readString("translationMode", "local");
+    if (v === "providers" || v === "local" || v === "self-hosted" || v === "enterprise") return v;
+    return "local" as InferenceMode;
   })(),
   translationProvider: readString("translationProvider", ""),
   translationModel: readString("translationModel", ""),
-  translationCloudMode: readString("translationCloudMode", "openwhispr"),
+  translationCloudMode: "byok",
   translationCloudBaseUrl: readString("translationCloudBaseUrl", ""),
   translationRemoteUrl: readString("translationRemoteUrl", ""),
   translationCustomApiKey: readString("translationCustomApiKey", ""),
@@ -2428,40 +2176,26 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ translationTargets: normalized });
   },
 
-  chatAgentModel: readString("chatAgentModel", "openai/gpt-oss-120b"),
-  chatAgentProvider: readString("chatAgentProvider", "groq"),
-  chatAgentCloudMode: readString("chatAgentCloudMode", "openwhispr"),
+  chatAgentModel: readString("chatAgentModel", ""),
+  chatAgentProvider: readString("chatAgentProvider", ""),
+  chatAgentCloudMode: "byok",
   chatAgentMode: (() => {
-    const v = readString("chatAgentMode", "openwhispr");
-    if (
-      v === "openwhispr" ||
-      v === "providers" ||
-      v === "local" ||
-      v === "self-hosted" ||
-      v === "enterprise"
-    )
-      return v;
-    return "openwhispr" as InferenceMode;
+    const v = readString("chatAgentMode", "local");
+    if (v === "providers" || v === "local" || v === "self-hosted" || v === "enterprise") return v;
+    return "local" as InferenceMode;
   })(),
   chatAgentRemoteUrl: readString("chatAgentRemoteUrl", ""),
   chatAgentCloudBaseUrl: readString("chatAgentCloudBaseUrl", ""),
   chatAgentCustomApiKey: readString("chatAgentCustomApiKey", ""),
 
   dictationAgentMode: (() => {
-    const v = readString("dictationAgentMode", "openwhispr");
-    if (
-      v === "openwhispr" ||
-      v === "providers" ||
-      v === "local" ||
-      v === "self-hosted" ||
-      v === "enterprise"
-    )
-      return v;
-    return "openwhispr" as InferenceMode;
+    const v = readString("dictationAgentMode", "local");
+    if (v === "providers" || v === "local" || v === "self-hosted" || v === "enterprise") return v;
+    return "local" as InferenceMode;
   })(),
   dictationAgentProvider: readString("dictationAgentProvider", ""),
   dictationAgentModel: readString("dictationAgentModel", ""),
-  dictationAgentCloudMode: readString("dictationAgentCloudMode", "openwhispr"),
+  dictationAgentCloudMode: "byok",
   dictationAgentCloudBaseUrl: readString("dictationAgentCloudBaseUrl", ""),
   dictationAgentRemoteUrl: readString("dictationAgentRemoteUrl", ""),
   dictationAgentCustomApiKey: readString("dictationAgentCustomApiKey", ""),
@@ -2477,7 +2211,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   dictationAgentVisionMode: "providers" as InferenceMode,
   dictationAgentVisionProvider: readString("dictationAgentVisionProvider", ""),
   dictationAgentVisionModel: readString("dictationAgentVisionModel", ""),
-  dictationAgentVisionCloudMode: readString("dictationAgentVisionCloudMode", "openwhispr"),
+  dictationAgentVisionCloudMode: "byok",
   dictationAgentVisionCloudBaseUrl: readString("dictationAgentVisionCloudBaseUrl", ""),
   dictationAgentVisionCustomApiKey: readString("dictationAgentVisionCustomApiKey", ""),
 
@@ -2569,7 +2303,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       providerId !== s.cloudTranscriptionProvider &&
       providerId !== "openwhispr" &&
       !canInheritDictationProviderForMeeting(providerId) &&
-      (s.meetingTranscriptionMode === "openwhispr" || meetingProviders.includes(meetingProvider))
+      meetingProviders.includes(meetingProvider)
     ) {
       preserveInheritedMeetingSelection(s);
     }
@@ -2653,67 +2387,21 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setCleanupProvider: createStringSetter("cleanupProvider"),
   setCleanupModel: createStringSetter("cleanupModel"),
 
-  // Derived from the active workspace's shared dictionary. The subscription
-  // sends main separate copies for auto-learn and local hotwords.
-  // Cleared hints are EMPTY with no workspace.
-  setSharedDictionaryHints: (hints: SharedHintWords, workspaceId: string | null) => {
-    if (!isBrowser) {
-      set({ sharedDictionaryHints: hints });
-      return;
-    }
-    // A window that hasn't heard of a workspace switch yet (storage events
-    // arrive a task later) must not overwrite the hints every window reads,
-    // and main's copy, with the old workspace's words or with none. It takes
-    // what the current workspace has instead.
-    if (workspaceId !== readStoredActiveWorkspaceId()) {
-      set({ sharedDictionaryHints: readPersistedSharedHints() });
-      return;
-    }
-    // Attach the source account once so a later prompt-only update cannot
-    // relabel these words after another account has reconciled.
-    const accountId = readStoredAccountScopeUserId();
-    const scopedHints = accountId ? { ...hints, accountId } : hints;
-    set({ sharedDictionaryHints: scopedHints });
-    try {
-      localStorage.setItem(SHARED_HINTS_KEY, JSON.stringify({ workspaceId, ...hints, accountId }));
-    } catch (err) {
-      // Quota: this window and main have the hints. Drop the stored copy so
-      // other windows and the next launch don't apply outdated words.
-      logger.warn(
-        "Failed to persist shared dictionary hints",
-        { error: (err as Error)?.message },
-        "settings"
-      );
-      try {
-        localStorage.removeItem(SHARED_HINTS_KEY);
-      } catch {
-        // Nothing more to do.
-      }
-    }
-  },
-
   // Replaces the whole dictionary: anything absent from `words` is deleted.
   // Editing specific words wants updateCustomDictionary instead (#1295).
   setCustomDictionary: (words: string[]) => {
     if (isBrowser) localStorage.setItem("customDictionary", JSON.stringify(words));
     set({ customDictionary: words });
-    window.electronAPI
-      ?.setDictionary(words, listsAccountId)
-      .then((result) =>
-        result?.stale ? adoptStoredDictionary() : syncAfterLocalWrite("syncDictionaryNow")
-      )
-      .catch((err) => {
-        logger.warn(
-          "Failed to sync dictionary to SQLite",
-          { error: (err as Error).message },
-          "settings"
-        );
-      });
+    window.electronAPI?.setDictionary(words).catch((err) => {
+      logger.warn(
+        "Failed to sync dictionary to SQLite",
+        { error: (err as Error).message },
+        "settings"
+      );
+    });
   },
 
-  updateCustomDictionary: ({ add = [], remove = [] }, listsOwner) => {
-    if (listsOwnerChanged(listsOwner, "dictionary")) return;
-    const owner = listsAccountId;
+  updateCustomDictionary: ({ add = [], remove = [] }) => {
     const removeLower = new Set(remove.map((w) => w.toLowerCase()));
     const addLower = new Set(add.map((w) => w.toLowerCase()));
     // Optimistic so the UI updates immediately; the stored list replaces it below.
@@ -2731,19 +2419,13 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (!api) return;
     // Older preloads have no delta channel; fall back rather than drop the edit.
     const written = api.applyDictionaryChanges
-      ? api.applyDictionaryChanges({ add, remove }, owner)
-      : api.setDictionary(optimistic, owner);
+      ? api.applyDictionaryChanges({ add, remove })
+      : api.setDictionary(optimistic);
 
     written
-      .then(async (result) => {
-        if (result?.stale) {
-          await adoptStoredDictionary();
-          return;
-        }
-        if (listsAccountId !== owner) return;
+      .then(async () => {
         // SQLite owns ordering, casing and dedupe — adopt what it stored.
         await adoptStoredDictionary();
-        if (listsAccountId === owner) syncAfterLocalWrite("syncDictionaryNow");
       })
       .catch((err) => {
         logger.warn(
@@ -2760,22 +2442,16 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ customDictionary: words });
   },
 
-  setSnippets: (snippets: Snippet[], listsOwner?: number) => {
-    if (listsOwnerChanged(listsOwner, "snippets")) return;
+  setSnippets: (snippets: Snippet[]) => {
     if (isBrowser) localStorage.setItem("snippets", JSON.stringify(snippets));
     set({ snippets });
-    window.electronAPI
-      ?.setSnippets?.(snippets, listsAccountId)
-      .then((result) =>
-        result?.stale ? adoptStoredSnippets() : syncAfterLocalWrite("syncSnippetsNow")
-      )
-      .catch((err) => {
-        logger.warn(
-          "Failed to sync snippets to SQLite",
-          { error: (err as Error).message },
-          "settings"
-        );
-      });
+    window.electronAPI?.setSnippets?.(snippets).catch((err) => {
+      logger.warn(
+        "Failed to sync snippets to SQLite",
+        { error: (err as Error).message },
+        "settings"
+      );
+    });
   },
 
   // For broadcasts from main process — DB is already authoritative, only update UI.
@@ -2816,12 +2492,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setCleanupCustomApiKey: createSecretSetter("cleanupCustomApiKey", "cleanupCustom"),
 
   // Enterprise provider setters
-  setEnterpriseSetupMode: createStringSetter("enterpriseSetupMode") as (
-    value: EnterpriseSetupMode
-  ) => void,
-  setEnterpriseTranscriptionSetupMode: createStringSetter("enterpriseTranscriptionSetupMode") as (
-    value: EnterpriseSetupMode
-  ) => void,
   setBedrockAuthMode: (value: string) => {
     if (isBrowser) localStorage.setItem("bedrockAuthMode", value);
     set({ bedrockAuthMode: value });
@@ -2957,8 +2627,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ theme: value });
   },
 
-  setCloudBackupEnabled: createBooleanSetter("cloudBackupEnabled"),
-  setInsightsSyncEnabled: createBooleanSetter("insightsSyncEnabled"),
   setTelemetryEnabled: createBooleanSetter("telemetryEnabled"),
   setMicWarmHoldSeconds: (value: number) => {
     const snapped = snapMicWarmHold(value);
@@ -3137,11 +2805,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setKeepTranscriptionInClipboard: createBooleanSetter("keepTranscriptionInClipboard"),
   setNoteFilesEnabled: createBooleanSetter("noteFilesEnabled"),
   setNoteFilesPath: createStringSetter("noteFilesPath"),
-
-  setIsSignedIn: (value: boolean) => {
-    if (isBrowser) localStorage.setItem("isSignedIn", String(value));
-    set({ isSignedIn: value });
-  },
 
   setChatAgentModel: createStringSetter("chatAgentModel"),
   setChatAgentProvider: createStringSetter("chatAgentProvider"),
@@ -3355,72 +3018,14 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   },
 }));
 
-// Choosing personal setup moves optional managed scopes to the member's own route.
-bindInferenceRouteSetupMode(
-  () => useSettingsStore.getState().enterpriseSetupMode,
-  (onChange) =>
-    useSettingsStore.subscribe((state, previous) => {
-      if (state.enterpriseSetupMode !== previous.enterpriseSetupMode) onChange();
-    })
-);
-
-// Which shared words reach the prompt also depends on the personal words and
-// snippet triggers ahead of them and on the script bias beside them, so main's
-// copy is re-derived on any of these.
-if (isBrowser) {
-  useSettingsStore.subscribe((state, previous) => {
-    if (
-      state.sharedDictionaryHints !== previous.sharedDictionaryHints ||
-      state.customDictionary !== previous.customDictionary ||
-      state.snippets !== previous.snippets ||
-      state.preferredLanguage !== previous.preferredLanguage ||
-      state.chineseScriptPreference !== previous.chineseScriptPreference
-    ) {
-      sendSharedHintsToMain(state);
-    }
-  });
-}
-
 // --- Selectors (derived state, not stored) ---
-
-// Route cleanup to Cloud on this, never on cleanupCloudMode alone: picking a local
-// model sets cleanupMode and leaves that field stale.
-export const selectIsCloudCleanupMode = (state: SettingsState) =>
-  state.isSignedIn &&
-  state.cleanupMode === "openwhispr" &&
-  state.cleanupCloudMode === "openwhispr" &&
-  getManagedScopeResolution("dictationCleanup", state.enterpriseSetupMode).kind === "manual";
 
 // The calendar tools read the shared provider-deduped events table, so any
 // connected provider enables them.
 export const selectCalendarConnected = (state: SettingsState) =>
   state.gcalConnected || state.mcalConnected || state.appleCalendarConnected;
 
-export const selectEffectiveCleanupProvider = (state: SettingsState) =>
-  selectIsCloudCleanupMode(state) ? "openwhispr" : state.cleanupProvider;
-
-export const selectIsCloudChatAgentMode = (state: SettingsState) =>
-  state.isSignedIn &&
-  state.chatAgentMode === "openwhispr" &&
-  state.chatAgentCloudMode === "openwhispr" &&
-  getManagedScopeResolution("chatIntelligence", state.enterpriseSetupMode).kind === "manual";
-
-export const selectIsCloudDictationAgentMode = (state: SettingsState) =>
-  state.isSignedIn &&
-  state.dictationAgentMode === "openwhispr" &&
-  state.dictationAgentCloudMode === "openwhispr" &&
-  getManagedScopeResolution("dictationAgent", state.enterpriseSetupMode).kind === "manual";
-
-export const selectIsCloudTranslationMode = (state: SettingsState) =>
-  state.isSignedIn &&
-  state.translationMode === "openwhispr" &&
-  state.translationCloudMode === "openwhispr" &&
-  getManagedScopeResolution("dictationTranslation", state.enterpriseSetupMode).kind === "manual";
-
-export const selectIsCloudNoteFormattingMode = (state: SettingsState) => {
-  const cfg = selectResolvedNoteFormatting(state);
-  return state.isSignedIn && cfg.mode === "openwhispr" && cfg.cloudMode === "openwhispr";
-};
+export const selectEffectiveCleanupProvider = (state: SettingsState) => state.cleanupProvider;
 
 export interface ResolvedMeetingTranscription {
   useLocalWhisper: boolean;
@@ -3442,16 +3047,10 @@ export const selectResolvedMeetingTranscription = (
   state: SettingsState
 ): ResolvedMeetingTranscription => ({
   useLocalWhisper: state.meetingUseLocalWhisper,
-  whisperModel: state.policyBlockedLocalScopes?.includes("meeting")
-    ? ""
-    : state.meetingWhisperModel || state.whisperModel,
+  whisperModel: state.meetingWhisperModel || state.whisperModel,
   localTranscriptionProvider: state.meetingLocalTranscriptionProvider,
-  parakeetModel: state.policyBlockedLocalScopes?.includes("meeting")
-    ? ""
-    : state.meetingParakeetModel || state.parakeetModel,
-  cohereModel: state.policyBlockedLocalScopes?.includes("meeting")
-    ? ""
-    : state.meetingCohereModel || state.cohereModel,
+  parakeetModel: state.meetingParakeetModel || state.parakeetModel,
+  cohereModel: state.meetingCohereModel || state.cohereModel,
   cloudTranscriptionProvider:
     state.meetingCloudTranscriptionProvider || state.cloudTranscriptionProvider,
   cloudTranscriptionModel: state.meetingCloudTranscriptionModel || state.cloudTranscriptionModel,
@@ -3493,16 +3092,10 @@ export const selectResolvedUploadTranscription = (
   const inheritsDictationProvider = !STREAMING_ONLY_PROVIDERS.has(state.cloudTranscriptionProvider);
   return {
     useLocalWhisper: state.uploadUseLocalWhisper,
-    whisperModel: state.policyBlockedLocalScopes?.includes("upload")
-      ? ""
-      : state.uploadWhisperModel || state.whisperModel,
+    whisperModel: state.uploadWhisperModel || state.whisperModel,
     localTranscriptionProvider: state.uploadLocalTranscriptionProvider,
-    parakeetModel: state.policyBlockedLocalScopes?.includes("upload")
-      ? ""
-      : state.uploadParakeetModel || state.parakeetModel,
-    cohereModel: state.policyBlockedLocalScopes?.includes("upload")
-      ? ""
-      : state.uploadCohereModel || state.cohereModel,
+    parakeetModel: state.uploadParakeetModel || state.parakeetModel,
+    cohereModel: state.uploadCohereModel || state.cohereModel,
     cloudTranscriptionProvider:
       state.uploadCloudTranscriptionProvider ||
       (inheritsDictationProvider
@@ -3586,17 +3179,6 @@ export const selectResolvedLLMConfig = (
   const disableThinkingKey = def.storeKeys.disableThinking;
   const disableThinking = disableThinkingKey ? (state[disableThinkingKey] as boolean) : true;
   const reasoningEffort = read("reasoningEffort");
-  const managed = getManagedScopeResolution(scope, state.enterpriseSetupMode);
-  if (managed.kind !== "manual") {
-    return {
-      scope,
-      mode: "enterprise",
-      provider: managed.kind === "managed" ? managed.provider : "",
-      model: managed.kind === "managed" ? managed.model : "",
-      disableThinking,
-      reasoningEffort,
-    };
-  }
   const mode = state[def.storeKeys.mode] as InferenceMode;
   const parent = def.fallbackScope
     ? selectResolvedLLMConfig(state, def.fallbackScope as InferenceScope)
@@ -3616,9 +3198,7 @@ export const selectResolvedLLMConfig = (
     scope,
     mode,
     provider: read("provider") || fallback?.provider || "",
-    model: state.policyBlockedLocalScopes?.includes(scope)
-      ? ""
-      : read("model") || fallback?.model || "",
+    model: read("model") || fallback?.model || "",
     cloudMode: read("cloudMode") || fallback?.cloudMode,
     cloudBaseUrl: read("cloudBaseUrl") || fallback?.cloudBaseUrl,
     remoteUrl: read("remoteUrl") || fallback?.remoteUrl,
@@ -3670,18 +3250,10 @@ export function setResolvedLLMConfig(
   if (Object.keys(updates).length > 0) useSettingsStore.setState(updates);
 }
 
-export function isCloudChatAgentMode() {
-  return selectIsCloudChatAgentMode(getSettings());
-}
-
 // What resolveLocalServerNeeds (main process) decides the shared llama-server
 // from. The policy-effective resolved configs carry fallback inheritance,
 // enterprise overrides and policy clamps, so they match what requests run on.
-export function selectLocalServerPrefs(
-  rawState: SettingsState,
-  policyState: PolicyDecisionSnapshot
-): LocalServerPrefs {
-  const state = selectPolicyEffectiveSettings(rawState, policyState);
+export function selectLocalServerPrefs(state: SettingsState): LocalServerPrefs {
   const cleanup = selectResolvedLLMConfig(state, "dictationCleanup");
   const dictationAgent = selectResolvedLLMConfig(state, "dictationAgent");
   const noteFormatting = selectResolvedLLMConfig(state, "noteFormatting");
@@ -3704,24 +3276,12 @@ export function selectLocalServerPrefs(
   };
 }
 
-export function selectDictationSpeechPrefs(
-  rawState: SettingsState,
-  policyState: PolicyDecisionSnapshot
-): {
+export function selectDictationSpeechPrefs(state: SettingsState): {
   useLocalWhisper: boolean;
   localTranscriptionProvider: LocalTranscriptionProvider;
   model: string | undefined;
 } {
-  const state = selectPolicyEffectiveSettings(rawState, policyState);
-  const managed = getManagedScopeResolution(
-    "transcription",
-    state.enterpriseTranscriptionSetupMode,
-    "batch"
-  );
-  const useLocalWhisper =
-    state.useLocalWhisper &&
-    managed.kind === "manual" &&
-    !state.policyBlockedLocalScopes?.includes("dictation");
+  const { useLocalWhisper } = state;
   const model = useLocalWhisper
     ? state.localTranscriptionProvider === "nvidia"
       ? state.parakeetModel
@@ -3789,223 +3349,8 @@ function transcriptionModelKey(
   ) as keyof SettingsState;
 }
 
-type PolicyBlockedLocalScope = TranscriptionPolicyContext | InferenceScope;
-
-const NO_BLOCKED_LOCAL_SCOPES: readonly PolicyBlockedLocalScope[] = Object.freeze([]);
-const internedBlockedLocalScopes = new Map<string, readonly PolicyBlockedLocalScope[]>();
-
-// Selectors compare the overlay field by field (useShallow), so equal contents
-// must be the same array or a mounted component re-renders without end. Scopes
-// are pushed in a fixed order, which bounds this map to the subsets of them.
-function internBlockedLocalScopes(
-  scopes: PolicyBlockedLocalScope[]
-): readonly PolicyBlockedLocalScope[] {
-  if (scopes.length === 0) return NO_BLOCKED_LOCAL_SCOPES;
-  const key = scopes.join("\0");
-  let interned = internedBlockedLocalScopes.get(key);
-  if (!interned) {
-    interned = Object.freeze([...scopes]);
-    internedBlockedLocalScopes.set(key, interned);
-  }
-  return interned;
-}
-
-/**
- * Overlay managed policy choices for rendering and future requests while
- * leaving Zustand/localStorage preferences untouched for policy removal.
- */
-export function selectPolicyEffectiveSettings(
-  state: SettingsState,
-  policyState: PolicyDecisionSnapshot
-): SettingsState {
-  if (policyState.status === "idle" || policyState.status === "unmanaged") return state;
-  if (policyState.status !== "managed" || !policyState.policy) return state;
-
-  const effective = { ...state };
-  const writable = effective as unknown as Record<string, unknown>;
-  const blockedLocalScopes: PolicyBlockedLocalScope[] = [];
-
-  if (!isScreenContextAllowed(policyState)) writable.voiceAgentScreenContext = false;
-
-  for (const keys of TRANSCRIPTION_CONTEXT_KEYS) {
-    const rawSelection = getTranscriptionSelection(state, keys.context);
-    const selection = resolveEffectivePolicySelection(
-      policyState,
-      "transcription",
-      rawSelection,
-      keys.context === "meeting"
-        ? MEETING_TRANSCRIPTION_POLICY_CATALOG
-        : TRANSCRIPTION_POLICY_CATALOG
-    );
-    if (!selection) continue;
-
-    writable[keys.mode] = selection.mode;
-    writable[keys.useLocal] = selection.mode === "local";
-    writable[keys.cloudMode] = selection.mode === "openwhispr" ? "openwhispr" : "byok";
-    if (selection.mode === "providers") {
-      const providerChanged = selection.provider !== rawSelection.provider;
-      writable[keys.provider] = selection.provider;
-      const model = state[keys.model] as string;
-      if (
-        providerChanged ||
-        (!transcriptionModelBelongsToProvider(selection.provider, model, keys.context) &&
-          !isAwaitingCatalog("transcriptionProviders", model))
-      ) {
-        const replacement =
-          !providerChanged &&
-          retiredReplacement("transcriptionProviders", selection.provider, model);
-        writable[keys.model] =
-          replacement &&
-          transcriptionModelBelongsToProvider(selection.provider, replacement, keys.context)
-            ? replacement
-            : defaultTranscriptionModel(selection.provider, keys.context);
-      }
-
-      const canonicalBaseUrl = canonicalTranscriptionBaseUrl(selection.provider);
-      if (canonicalBaseUrl) {
-        writable[keys.baseUrl] = canonicalBaseUrl;
-      } else if (providerChanged) {
-        // A fallback to Custom must not reinterpret another provider's endpoint
-        // as user authorization to send content there.
-        writable[keys.baseUrl] = "";
-      }
-    } else if (selection.mode === "enterprise") {
-      // The managed deployment/endpoint is resolved separately by
-      // enterpriseIdentityStore; the provider id here only needs to satisfy
-      // the policy gate (isTranscriptionContextAllowed).
-      writable[keys.provider] = selection.provider;
-    }
-
-    // Judged after the clamp: only a member left on Local goes inert. One whose
-    // workspace turned Local off has already moved to an allowed mode.
-    if (
-      selection.mode === "local" &&
-      !isLocalModelAllowedByPolicy(
-        policyState,
-        "transcription",
-        getLocalTranscriptionModel(state, keys.context)
-      )
-    ) {
-      blockedLocalScopes.push(keys.context);
-      for (const field of LOCAL_TRANSCRIPTION_MODEL_FIELDS) {
-        writable[transcriptionModelKey(keys.context, field)] = "";
-      }
-    } else if (keys.context !== "dictation" && blockedLocalScopes.includes("dictation")) {
-      // Dictation's blanked models are the ones this context inherits, and its
-      // own raw selection already passed.
-      for (const field of LOCAL_TRANSCRIPTION_MODEL_FIELDS) {
-        const key = transcriptionModelKey(keys.context, field);
-        writable[key] = state[key] || state[field];
-      }
-    }
-  }
-
-  const resolvedConfigs = Object.fromEntries(
-    (Object.keys(INFERENCE_SCOPES) as InferenceScope[]).map((scope) => [
-      scope,
-      selectResolvedLLMConfig(state, scope),
-    ])
-  ) as Record<InferenceScope, ResolvedLLMConfig>;
-
-  for (const scope of Object.keys(INFERENCE_SCOPES) as InferenceScope[]) {
-    const definition: InferenceScopeDefinition = INFERENCE_SCOPES[scope];
-    const managed = getManagedScopeResolution(scope, state.enterpriseSetupMode);
-    if (managed.kind !== "manual") {
-      writable[definition.storeKeys.mode] = "enterprise";
-      if (definition.storeKeys.cloudMode) writable[definition.storeKeys.cloudMode] = "byok";
-      writable[definition.storeKeys.provider] = managed.kind === "managed" ? managed.provider : "";
-      writable[definition.storeKeys.model] = managed.kind === "managed" ? managed.model : "";
-      continue;
-    }
-    // An optional override with no model of its own is not a choice to clamp.
-    const rawModel = state[definition.storeKeys.model] as string | undefined;
-    if (definition.optional && !rawModel?.trim()) continue;
-    const config = resolvedConfigs[scope];
-    const selection = resolveEffectivePolicySelection(
-      policyState,
-      "llm",
-      { mode: config.mode, provider: config.provider },
-      LLM_POLICY_CATALOG
-    );
-    if (!selection) continue;
-
-    if (definition.optional && selection.mode !== config.mode) {
-      // A forbidden override goes inert; Cloud would count as chosen even without a model.
-      writable[definition.storeKeys.model] = "";
-      continue;
-    }
-
-    writable[definition.storeKeys.mode] = selection.mode;
-    if (definition.storeKeys.cloudMode) {
-      writable[definition.storeKeys.cloudMode] =
-        selection.mode === "openwhispr" ? "openwhispr" : "byok";
-    }
-
-    // A local scope with no model is switched off on this device (onboarding's
-    // local setup, a deleted model); a default would name a model nobody downloaded.
-    if (selection.mode === "local" && config.mode === "local" && !config.model) {
-      writable[definition.storeKeys.provider] = config.provider;
-      writable[definition.storeKeys.model] = "";
-      // Under an allow-list a blank is a choice still to make, which the refusal explains.
-      if (!isLocalModelAllowedByPolicy(policyState, "llm", "")) blockedLocalScopes.push(scope);
-      continue;
-    }
-
-    let provider = selection.provider;
-    if (selection.mode === "openwhispr") provider = "openwhispr";
-    if (selection.mode === "self-hosted") provider = "lan";
-    if (selection.mode === "local" && !localLlmProviderIds.has(provider)) {
-      provider = modelRegistryData.localProviders[0]?.id ?? "";
-    }
-    writable[definition.storeKeys.provider] = provider;
-
-    if (
-      definition.storeKeys.cloudBaseUrl &&
-      selection.mode === "providers" &&
-      provider === "custom" &&
-      config.provider !== "custom"
-    ) {
-      writable[definition.storeKeys.cloudBaseUrl] = "";
-    }
-
-    if (
-      selection.mode === "providers" ||
-      selection.mode === "enterprise" ||
-      selection.mode === "local"
-    ) {
-      const providerChanged = selection.mode !== config.mode || provider !== config.provider;
-      if (providerChanged && definition.optional) {
-        // A repointed override is no longer the user's choice: inert until they pick again.
-        writable[definition.storeKeys.model] = "";
-      } else {
-        // A blank model stays blank under a managed policy: the default may not
-        // be installed, and only the member chooses what runs.
-        writable[definition.storeKeys.model] =
-          !providerChanged && config.model
-            ? config.model
-            : !providerChanged && selection.mode === "local"
-              ? ""
-              : defaultLlmModel(selection.mode, provider, state.bedrockRegion);
-      }
-    }
-
-    const model = writable[definition.storeKeys.model] as string;
-    if (
-      selection.mode === "local" &&
-      (model || !definition.optional) &&
-      !isLocalModelAllowedByPolicy(policyState, "llm", model)
-    ) {
-      blockedLocalScopes.push(scope);
-      writable[definition.storeKeys.model] = "";
-    }
-  }
-
-  effective.policyBlockedLocalScopes = internBlockedLocalScopes(blockedLocalScopes);
-  return effective;
-}
-
 export function getSettings(): SettingsState {
-  return selectPolicyEffectiveSettings(useSettingsStore.getState(), usePolicyStore.getState());
+  return useSettingsStore.getState();
 }
 
 const MEETING_MODEL_KEYS = {
@@ -4022,14 +3367,7 @@ export function selectSavedMeetingLocalModel(state: SettingsState): string {
 
 export function meetingUsesLocalModel(modelType: "whisper" | "parakeet", modelId: string): boolean {
   const state = getSettings();
-  if (
-    state.meetingTranscriptionMode !== "local" ||
-    state.meetingRemovedLocalModel ||
-    state.policyBlockedLocalScopes?.includes("meeting") ||
-    getManagedScopeResolution("transcription", state.enterpriseTranscriptionSetupMode, "realtime")
-      .kind !== "manual"
-  )
-    return false;
+  if (state.meetingTranscriptionMode !== "local" || state.meetingRemovedLocalModel) return false;
   const resolved = selectResolvedMeetingTranscription(state);
   const localProvider = resolved.localTranscriptionProvider;
   const manager = localProvider === "whisper" ? "whisper" : "parakeet";
@@ -4201,15 +3539,6 @@ async function downloadedSpeechModels(
   }
 }
 
-// A policy that hasn't resolved yet judges nothing, so it can't steer a permanent move.
-function isSpeechModelAllowed(modelId: string): boolean {
-  const policyState = usePolicyStore.getState();
-  return (
-    !isPolicyActionAllowed(policyState) ||
-    isLocalModelAllowedByPolicy(policyState, "transcription", modelId)
-  );
-}
-
 /**
  * Moves saved Whisper and sherpa-onnx selections off a retired model (see
  * retiredLocalSpeechReplacement for the order); a retired file still on disk keeps running
@@ -4259,12 +3588,7 @@ export async function reconcileRetiredLocalSpeechSelections(): Promise<void> {
       continue;
     const onDisk = section === "whisperModels" ? whisperOnDisk : parakeetOnDisk;
     if (!onDisk) continue;
-    const to = retiredLocalSpeechReplacement(
-      section,
-      from,
-      (id) => onDisk.has(id),
-      isSpeechModelAllowed
-    );
+    const to = retiredLocalSpeechReplacement(section, from, (id) => onDisk.has(id));
     if (!to) {
       const keptKey = `${section}:${from}`;
       if (!inUse || !onDisk.has(from) || kept.includes(keptKey)) continue;
@@ -4391,22 +3715,8 @@ export function reconcileRetiredCloudModelSelections(): void {
 
 export function getEffectiveCleanupModel() {
   const state = getSettings();
-  if (selectIsCloudCleanupMode(state)) {
-    return "";
-  }
+
   return selectResolvedLLMConfig(state, "dictationCleanup").model;
-}
-
-export function isCloudCleanupMode() {
-  return selectIsCloudCleanupMode(getSettings());
-}
-
-export function isCloudDictationAgentMode() {
-  return selectIsCloudDictationAgentMode(getSettings());
-}
-
-export function isCloudTranslationMode() {
-  return selectIsCloudTranslationMode(getSettings());
 }
 
 // --- Initialization ---
@@ -4605,7 +3915,6 @@ export async function initializeSettings(): Promise<void> {
     }
 
     // Main starts every launch with no hints; prime it with the persisted ones.
-    sendSharedHintsToMain(useSettingsStore.getState());
 
     try {
       const [
@@ -4755,25 +4064,6 @@ export async function initializeSettings(): Promise<void> {
             localStorage.setItem("_dictationAgentSeeded", "1");
           }
         }
-      }
-
-      if (!localStorage.getItem("enterpriseSetupMode")) {
-        // One-time migration. "Managed by default" is meant to equip employees who never chose a
-        // provider — not to move someone who deliberately set up local, self-hosted, BYOK, or
-        // enterprise inference. Anyone with an existing choice starts on "manual" and opts in.
-        const hasChosenProvider =
-          Object.values(INFERENCE_SCOPES).some((scope) => {
-            const stored = localStorage.getItem(scope.storeKeys.mode as string);
-            return Boolean(stored) && stored !== "openwhispr";
-          }) ||
-          Boolean(
-            useSettingsStore.getState().bedrockProfile.trim() ||
-            (bedrockAccessKeyId && bedrockSecretAccessKey) ||
-            azureApiKey
-          );
-        const enterpriseSetupMode: EnterpriseSetupMode = hasChosenProvider ? "manual" : "auto";
-        localStorage.setItem("enterpriseSetupMode", enterpriseSetupMode);
-        useSettingsStore.setState({ enterpriseSetupMode });
       }
 
       for (const key of STALE_SECRET_LOCALSTORAGE_KEYS) {
@@ -5039,17 +4329,6 @@ export async function initializeSettings(): Promise<void> {
   // Agent-name storage/removal and native notifications have one app-lifetime subscriber.
   // Sync remaining Zustand preferences when another window writes to localStorage.
   window.addEventListener("storage", (event) => {
-    // Another window switched or cleared the workspace: the persisted hints
-    // belong to the old one now. A removed hints key (another window's quota
-    // fallback) empties them too, before removals are skipped below.
-    if (
-      event.storageArea === localStorage &&
-      (event.key === ACTIVE_WORKSPACE_STORAGE_KEY ||
-        (event.key === SHARED_HINTS_KEY && event.newValue === null))
-    ) {
-      useSettingsStore.setState({ sharedDictionaryHints: readPersistedSharedHints() });
-      return;
-    }
     if (
       event.storageArea === localStorage &&
       event.key === "appDictationRules" &&
@@ -5094,8 +4373,6 @@ export async function initializeSettings(): Promise<void> {
       } catch {
         value = [];
       }
-    } else if (key === SHARED_HINTS_KEY) {
-      value = parseSharedHints(newValue, localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY));
     } else if (NUMERIC_SETTINGS.has(key)) {
       const parsed = Number(newValue);
       if (Number.isNaN(parsed)) {
@@ -5129,24 +4406,6 @@ export async function initializeSettings(): Promise<void> {
     }
 
     useSettingsStore.setState({ [key]: value });
-  });
-
-  void window.electronAPI
-    ?.getDatabaseAccountScope?.()
-    .then((scope) => {
-      if (listsAccountId === undefined) listsAccountId = scope.accountId;
-      if (listsVisibleAccountId === undefined) listsVisibleAccountId = scope.visibleAccountId;
-    })
-    .catch((error) => {
-      logger.warn(
-        "Failed to read the lists' account scope",
-        { error: (error as Error).message },
-        "settings"
-      );
-    });
-  window.electronAPI?.onDatabaseAccountScopeChanged?.((scope) => {
-    listsAccountId = scope.accountId;
-    noteListsVisibleAccount(scope.visibleAccountId);
   });
 
   // Active hotkey updates from backend — display state, never persisted.
@@ -5213,27 +4472,28 @@ const CLOUD_FREE_LLM_SCOPES: InferenceScope[] = [
 ];
 
 export function moveCloudSelectionsToDevice(): void {
-  if (ACCOUNTS_ENABLED) return;
+  if (!isBrowser) return;
+  localStorage.removeItem("isSignedIn");
   const state = useSettingsStore.getState();
   const moved: string[] = [];
-  if (state.transcriptionMode === "openwhispr") {
+  if (localStorage.getItem("transcriptionMode") === "openwhispr") {
     state.setTranscriptionMode("local");
     state.setUseLocalWhisper(true);
     moved.push("transcriptionMode");
   }
-  if (state.uploadTranscriptionMode === "openwhispr") {
+  if (localStorage.getItem("uploadTranscriptionMode") === "openwhispr") {
     state.setUploadTranscriptionMode("local");
     state.setUploadUseLocalWhisper(true);
     moved.push("uploadTranscriptionMode");
   }
-  if (state.meetingTranscriptionMode === "openwhispr") {
+  if (localStorage.getItem("meetingTranscriptionMode") === "openwhispr") {
     state.setMeetingTranscriptionMode("local");
     state.setMeetingUseLocalWhisper(true);
     moved.push("meetingTranscriptionMode");
   }
   for (const scope of CLOUD_FREE_LLM_SCOPES) {
     const modeKey = INFERENCE_SCOPES[scope].storeKeys.mode as keyof SettingsState;
-    if (useSettingsStore.getState()[modeKey] !== "openwhispr") continue;
+    if (localStorage.getItem(modeKey) !== "openwhispr") continue;
     setResolvedLLMConfig(scope, { mode: "local", provider: "", model: "" });
     moved.push(modeKey as string);
   }

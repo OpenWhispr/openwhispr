@@ -22,7 +22,7 @@ const TONES = {
   other: ["formal", "casual", "excited"],
 };
 
-const NO_DICTIONARY = { customDictionary: [], snippets: [], space: [], workspace: [] };
+const NO_DICTIONARY = { customDictionary: [], snippets: [] };
 
 // What each case sets. Everything not named is the default: English UI,
 // language auto-detect, no dictionary, Tone & Style off.
@@ -33,13 +33,6 @@ const CASES = [
     customDictionary: ["Piha", "OpenWhispr"],
     snippets: [{ trigger: "my sig", replacement: "Josh" }],
   },
-  {
-    name: "personal words and team words",
-    customDictionary: ["Piha"],
-    space: ["Acme"],
-    workspace: ["Kubernetes"],
-  },
-  { name: "team words only", workspace: ["Acme", "Kubernetes"] },
   { name: "language set to Spanish", preferredLanguage: "es" },
   {
     name: "German UI translates the Custom Dictionary line",
@@ -50,23 +43,21 @@ const CASES = [
     tones.map((tone) => ({ name: `tone ${appCategory} ${tone}`, toneStyle: { appCategory, tone } }))
   ),
   {
-    name: "everything at once: Spanish, personal and team words, email formal",
+    name: "everything at once: Spanish, personal words, email formal",
     preferredLanguage: "es",
     customDictionary: ["Piha"],
     snippets: [{ trigger: "my sig", replacement: "Josh" }],
-    space: ["Acme"],
     toneStyle: { appCategory: "email", tone: "formal" },
   },
 ];
 
 function dictationSettings(testCase) {
-  const { customDictionary, snippets, space, workspace } = { ...NO_DICTIONARY, ...testCase };
+  const { customDictionary, snippets } = { ...NO_DICTIONARY, ...testCase };
   return {
     uiLanguage: testCase.uiLanguage ?? "en",
     preferredLanguage: testCase.preferredLanguage ?? "auto",
     customDictionary,
     snippets,
-    sharedDictionaryHints: { space, workspace },
   };
 }
 
@@ -81,8 +72,6 @@ test("tuned cleanup models get the one-line instruction, the app's suffix lines 
   const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
   t.after(() => service.destroy());
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
 
   let calls = [];
   window.electronAPI.processLocalReasoning = async (userContent, model, _agent, config) => {

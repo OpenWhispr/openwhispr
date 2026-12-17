@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { isLocalModelPolicyRefusal } = require("../../src/helpers/localModelPolicyGate");
 const {
   fragmentFilterLanguages,
   isWrongScriptFragment,
@@ -20,7 +19,6 @@ const {
   takeReadyLocalChunk,
   deduplicateChunkSeam,
 } = require("../../src/helpers/meetingLocalChunk");
-const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
 const {
   computeChunkStats: realComputeChunkStats,
   resolveMicChunkAction: realResolveMicChunkAction,
@@ -63,7 +61,6 @@ function harness({
   const chunkGates = [];
   const lateStreamingFinals = [];
   const systemAudioWarningWindows = [];
-  const limitChecks = [];
   const win = {
     isDestroyed: () => false,
     webContents: {
@@ -80,18 +77,12 @@ function harness({
   };
   const context = {
     events,
-    createMeetingUsageMeter,
     require: require("node:module").createRequire(
       path.join(__dirname, "../../src/helpers/ipcHandlers.js")
     ),
-    app: { getVersion: () => "1.11.1" },
-    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
-    ...require("../../src/helpers/productPolicy"),
     ...require("../../src/helpers/parakeetModelInfo"),
     ...require("../../src/helpers/policyResponseError"),
     ...require("../../src/helpers/meetingTranscriptionRouting"),
-    _audioFeaturePolicy: { failure: () => null, activeFailure: () => null },
-    _activeLocalMeetingLease: null,
     whisperManager: { isModelDownloaded: () => true },
     chunkGates,
     lateStreamingFinals,
@@ -106,14 +97,13 @@ function harness({
     _startOrSkipDiarization: (...args) => diarizations.push(args),
     _resolveMeetingSpeakerIndexBase: () => 0,
     _resolveInitialMeetingSpeakerConfig: () => null,
-    _applyGatewaySpeakerLimit: () => limitChecks.push(true),
+    _applyGatewaySpeakerLimit: () => {},
     clearTimeout,
     BrowserWindow: { fromWebContents: () => win },
     ALLOWED_MEETING_PROVIDERS: new Set(["local"]),
     LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
     LOCAL_MEETING_STOP_DRAIN_ERROR_LIMIT: 2,
     credentialGeneration: 0,
-    getEnterpriseAudioRequest: async () => null,
     setInterval: () => {
       events.push("chunk-timer");
       return "local-timer";
@@ -141,7 +131,6 @@ function harness({
     let meetingConnectionWin = null;
     let meetingConnectionKey = null;
     let meetingPreparedSessionId = null;
-    const isCloudMeteredMeeting = () => false;
     let meetingReconnectCount = 0;
     let meetingFatalErrorSent = false;
     let meetingTranscriptionPreparePromise = null;
@@ -240,7 +229,7 @@ function harness({
 
     ${sliceBetween("const oldestPendingLocalSystemAudio =", "const dropMeetingMicDiarizationCapture =")}
     ${sliceBetween("const rollbackMeetingTranscriptionStart =", "const setupDictationCallbacks =")}
-    ${sliceBetween("const assertMeetingAllowed =", "const fetchRealtimeToken =")}
+    ${sliceBetween("const assertMeetingCredential =", "const fetchRealtimeToken =")}
     ${sliceBetween("const prepareMeetingTranscription =", 'handleAudioFeature("meeting-transcription-prepare"')}
     ${sliceBetween("const startMeetingTranscription =", "const sendMeetingAudio =")}
     ${sliceBetween("const stopMeetingTranscription =", "const meetingTranscriptionLifecycle =")}
@@ -279,32 +268,15 @@ function harness({
   return {
     api: context.api,
     context,
-    policy: context._audioFeaturePolicy,
     events,
     sent,
     diarizations,
     holdChunk,
     lateStreamingFinals,
     systemAudioWarningWindows,
-    limitChecks,
     win,
   };
 }
-
-test("policy revocation during system decode prevents the microphone decode from starting", async () => {
-  const { api, policy, events, holdChunk } = harness();
-  api.beginLocalSession();
-  const system = holdChunk("system audio");
-  const mic = holdChunk("microphone audio", "mic");
-  mic.resolve();
-
-  const pending = api.timerTick();
-  policy.activeFailure = () => ({ code: "POLICY_MEETING_RECORDING_DISABLED" });
-  system.resolve();
-  await pending;
-
-  assert.deepEqual(events, ["chunk-done:system"]);
-});
 
 test("stop waits for a timer pass still transcribing before it captures the session", async () => {
   const { api, events, sent, diarizations, holdChunk } = harness();
@@ -375,13 +347,6 @@ test("a new session starts with no segments from an earlier one", async () => {
   assert.deepEqual(plain(api.segments), []);
 });
 
-// Cloud may have connected before the note's count was known, or while it changed.
-test("a start checks that Cloud was given the current speaker count", async () => {
-  const { api, limitChecks } = harness();
-  assert.equal((await api.start({ provider: "local", sessionId: "session-1" })).success, true);
-  assert.equal(limitChecks.length, 1);
-});
-
 test("start sets the mic alignment strategy from the plan, then from the start result", async () => {
   const { api, events } = harness({
     plannedSystemAudio: { mode: "loopback", strategy: "wasapi-loopback" },
@@ -405,7 +370,6 @@ function chunkHarness({ entries = [localBufferEntry(Buffer.alloc(4), { capturedA
   const finalSegments = [];
   const suppressionWindows = [];
   const context = {
-    _audioFeaturePolicy: { activeFailure: () => null },
     parakeetManager: { transcribeLocalParakeet: () => decode.promise },
     finals,
     finalSegments,
@@ -417,7 +381,6 @@ function chunkHarness({ entries = [localBufferEntry(Buffer.alloc(4), { capturedA
     describeLocalChunk,
     debugLogger: { debug() {}, error() {} },
     Buffer,
-    isLocalModelPolicyRefusal: (error) => error?.code?.startsWith("POLICY_"),
     fragmentFilterLanguages,
     isWrongScriptFragment,
   };
@@ -436,9 +399,6 @@ function chunkHarness({ entries = [localBufferEntry(Buffer.alloc(4), { capturedA
     const computeChunkStats = () => ({ rms: 1, peak: 1, sampleCount: 2 });
     const resolveMicChunkAction = () => ({ action: "send" });
     const pcm16ToWav = (pcm) => pcm;
-    const assertMeetingAllowed = () => {
-      if (this._activeLocalMeetingLease) this._localModelPolicy.assertCurrent(this._activeLocalMeetingLease);
-    };
     const isSherpaLocalProvider = () => true;
     const removePendingMicFinalsFor = () => [];
     const removeRacingMicEntriesFor = () => [];
@@ -514,66 +474,6 @@ test("a local start warns about silent system audio in the meeting window", asyn
   assert.deepEqual(systemAudioWarningWindows, [win, win]);
 });
 
-test("local meeting admission authorizes its selected model before capturing or loading", async () => {
-  const { api, context, events } = harness();
-  context._localModelPolicy = {
-    authorize: async () => {
-      throw Object.assign(new Error("blocked"), { code: "POLICY_MODEL_BLOCKED" });
-    },
-  };
-  const result = await api.start({ provider: "local", localModel: "base", sessionId: "blocked" });
-  assert.equal(result.success, false);
-  assert.equal(
-    events.some((event) => event.startsWith("strategy:")),
-    false
-  );
-});
-
-test("a typed local chunk refusal stops the meeting and sends its code", async () => {
-  const { context, decode, finals } = chunkHarness();
-  const stopped = [];
-  context.isLocalModelPolicyRefusal = (error) => error?.code === "POLICY_MODEL_BLOCKED";
-  context._stopMeetingForPolicy = (code) => stopped.push(code);
-  const pending = context.transcribe();
-  decode.reject(Object.assign(new Error("blocked"), { code: "POLICY_MODEL_BLOCKED" }));
-  await pending;
-  assert.deepEqual(stopped, ["POLICY_MODEL_BLOCKED"]);
-  assert.deepEqual(plain(finals), [
-    { channel: "meeting-transcription-error", payload: "POLICY_MODEL_BLOCKED" },
-  ]);
-});
-
-test("a chunk cut off by the meeting's revocation adds nothing raw after the stop's own reason", async () => {
-  const { context, decode, finals } = chunkHarness();
-  context._activeLocalMeetingLease = { signal: { aborted: false } };
-  context._localModelPolicy = { assertCurrent() {}, runWithLease: (_lease, run) => run() };
-  const pending = context.transcribe();
-  context._activeLocalMeetingLease.signal.aborted = true;
-  decode.reject(new Error("whisper-server request cancelled"));
-  await pending;
-  assert.deepEqual(plain(finals), []);
-});
-
-test("a local meeting lease invalidated during admission is released before returning", async () => {
-  const { api, context } = harness();
-  let released = 0;
-  context._localModelPolicy = {
-    authorize: async () => ({ modelId: "base" }),
-    assertCurrent: () => {
-      throw Object.assign(new Error("account changed"), { code: "POLICY_UNRESOLVABLE" });
-    },
-    release: () => {
-      released++;
-    },
-  };
-  assert.equal(
-    (await api.start({ provider: "local", localModel: "base", sessionId: "invalid" })).success,
-    false
-  );
-  assert.equal(released, 1);
-  assert.equal(context._activeLocalMeetingLease, null);
-});
-
 for (const [localProvider, localModel, expectedModel, manager] of [
   ["whisper", undefined, "base", "whisperManager"],
   ["nvidia", "orukeet-v0.1.0", "orukeet-v0.1.0", "parakeetManager"],
@@ -583,27 +483,12 @@ for (const [localProvider, localModel, expectedModel, manager] of [
     const { api, context, events } = harness();
     const options = { provider: "local", localProvider, localModel, sessionId: "missing" };
     let installed = false;
-    const leases = new Set();
-    context._localModelPolicy = {
-      authorize: async (_scope, modelId) => {
-        const lease = { modelId };
-        leases.add(lease);
-        return lease;
-      },
-      assertCurrent(lease) {
-        assert.equal(lease.modelId, expectedModel);
-      },
-      release: (lease) => leases.delete(lease),
-    };
     context[manager] = { isModelDownloaded: (model) => installed && model === expectedModel };
     assert.equal((await api.prepare(options)).code, "MEETING_LOCAL_MODEL_MISSING");
     installed = true;
     assert.equal((await api.prepare(options)).success, true);
-    assert.equal(leases.size, 0, "preparing must not keep a lease");
     installed = false;
     assert.equal((await api.start(options)).code, "MEETING_LOCAL_MODEL_MISSING");
-    assert.equal(leases.size, 0, "a late removal must release the start's lease");
-    assert.equal(context._activeLocalMeetingLease, null);
     assert.equal(api.startedAt, null);
     assert.deepEqual(events, [], "the failed start must never reach capture setup");
     installed = true;
@@ -623,88 +508,6 @@ test("an unreadable local model returns a distinct retryable failure before capt
     assert.equal(result.code, "MEETING_LOCAL_MODEL_CHECK_FAILED");
   }
   assert.deepEqual(events, []);
-});
-
-test("a policy-blocked blank model is refused before checking any fallback on disk", async () => {
-  const { api, context, events } = harness();
-  context._localModelPolicy = {
-    authorize: async (_scope, modelId) => {
-      if (modelId === "")
-        throw Object.assign(new Error("Model blocked"), { code: "POLICY_MODEL_BLOCKED" });
-    },
-  };
-  context.whisperManager.isModelDownloaded = () => assert.fail("unexpected storage check");
-  const options = { provider: "local", localModel: "", sessionId: "denied" };
-  for (const run of [api.prepare, api.start]) {
-    assert.equal((await run(options)).code, "POLICY_MODEL_BLOCKED");
-  }
-  assert.deepEqual(events, []);
-});
-
-test("model policy refresh stops only the active local meeting selection before its first native load", () => {
-  const callback = sliceBetween("onChange: () => {", "    for (const manager of [");
-  for (const activeModel of [null, "base"]) {
-    const stopped = [];
-    const context = {
-      localServers: activeModel
-        ? []
-        : [["transcription", { stop: async () => {}, isRemote: false }, () => "small"]],
-      _activeLocalMeetingLease: activeModel ? { modelId: activeModel } : null,
-      _localModelPolicy: {
-        activeFailure: () => ({ code: "POLICY_MODEL_BLOCKED" }),
-        assertCurrent: () => {
-          throw Object.assign(new Error("blocked"), { code: "POLICY_MODEL_BLOCKED" });
-        },
-      },
-      _stopMeetingForPolicy: (code) => stopped.push(code),
-      debugLogger: { warn() {} },
-      isLocalModelPolicyRefusal,
-    };
-    vm.createContext(context);
-    vm.runInContext(
-      `const config = capture({ ${callback}`,
-      Object.assign(context, { capture: (value) => value })
-    );
-    vm.runInContext("config.onChange()", context);
-    assert.deepEqual(stopped, activeModel ? ["POLICY_MODEL_BLOCKED"] : []);
-  }
-});
-
-test("a local decode that finishes after revocation delivers no text", async () => {
-  for (const revoked of [false, true]) {
-    const { context, decode, finals } = chunkHarness();
-    const pending = context.transcribe();
-    if (revoked) {
-      context._audioFeaturePolicy.activeFailure = () => ({
-        code: "POLICY_MEETING_RECORDING_DISABLED",
-      });
-    }
-    decode.resolve({ success: true, text: "said as the policy changed" });
-    await pending;
-    assert.deepEqual(plain(finals), revoked ? [] : ["said as the policy changed"]);
-  }
-});
-
-test("an outside guest stops new local decodes and suppresses an in-flight result or error", async () => {
-  for (const outcome of ["already-stopped", "result", "error"]) {
-    const { context, decode, finals } = chunkHarness();
-    let refused = outcome === "already-stopped";
-    let decodes = 0;
-    context._meetingAdmission = {
-      activeRefusal: () => (refused ? "POLICY_EXTERNAL_ATTENDEES" : null),
-    };
-    context.parakeetManager.transcribeLocalParakeet = () => {
-      decodes++;
-      return decode.promise;
-    };
-    const pending = context.transcribe();
-    refused = true;
-    if (outcome === "error") decode.reject(new Error("Disconnected"));
-    else decode.resolve({ success: true, text: "late" });
-    await pending;
-    assert.equal(decodes, outcome === "already-stopped" ? 0 : 1);
-    assert.deepEqual(plain(finals), []);
-  }
 });
 
 test("model removal respects the running meeting and waits for its final chunk", async () => {
@@ -866,8 +669,6 @@ function backlogDrainHarness({
     webContents: { send: (channel, payload) => sent.push({ channel, payload }) },
   };
   const context = {
-    _audioFeaturePolicy: { activeFailure: () => null },
-    _meetingAdmission: { activeRefusal: () => null },
     _resolveWhisperVadOptions: () => ({}),
     whisperManager: {
       transcribeLocalWhisper: async (wav) => {
@@ -894,7 +695,6 @@ function backlogDrainHarness({
     takeReadyLocalChunk,
     deduplicateChunkSeam,
     debugLogger: { debug() {}, warn() {}, error() {} },
-    isLocalModelPolicyRefusal: (error) => error?.code?.startsWith("POLICY_"),
     fragmentFilterLanguages,
     isWrongScriptFragment,
     LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
@@ -1019,7 +819,7 @@ test("periodic drain splits a 60s backlog into bounded interleaved chunks", asyn
   assert.equal(sources[3], "mic");
 });
 
-test("stop flush drains a 60s backlog in bounded chunks and stops immediately on policy revocation", async () => {
+test("stop flush drains a 60s backlog in bounded chunks", async () => {
   const maxBytes = ((MAX_BACKLOG_CHUNK_MS + OVERLAP_PREFIX_MS) / 1000) * 24000 * 2;
   const { api, decodedCalls } = backlogDrainHarness();
   api.push("system", toInt16Buffer(tone(60_000)), T);
@@ -1033,23 +833,6 @@ test("stop flush drains a 60s backlog in bounded chunks and stops immediately on
   for (const call of decodedCalls) {
     assert.ok(call.pcmBytes <= maxBytes);
   }
-
-  // Revocation mid-drain must halt remaining chunks immediately.
-  const revoked = backlogDrainHarness({
-    onDecode: async (_wav, n) => {
-      if (n === 1) {
-        revoked.context._audioFeaturePolicy.activeFailure = () => ({
-          code: "POLICY_MEETING_RECORDING_DISABLED",
-        });
-      }
-      return { success: true, text: `chunk ${n}` };
-    },
-  });
-  revoked.api.push("system", toInt16Buffer(tone(60_000)), T);
-  revoked.api.push("mic", toInt16Buffer(tone(60_000)), T);
-  await revoked.api.stopFlush();
-  assert.equal(revoked.decodedCalls.length, 1);
-  assert.equal(revoked.finals.length, 0);
 });
 
 test("suppressed echo on an earlier mic chunk does not abort draining remaining mic chunks on stop", async () => {
@@ -1230,34 +1013,11 @@ test("setting drainAborted halts an active multi-chunk backlog drain after the i
   assert.ok(h.api.pendingCount("mic") > 0);
 });
 
-test("lease abort and admission refusal halt local backlog draining immediately", async () => {
-  for (const mode of ["lease", "admission"]) {
-    const h = backlogDrainHarness({
-      onDecode: async (_wav, n) => {
-        if (n === 1) {
-          if (mode === "lease") {
-            h.context._activeLocalMeetingLease = { signal: { aborted: true } };
-          } else {
-            h.context._meetingAdmission.activeRefusal = () => "POLICY_EXTERNAL_ATTENDEES";
-          }
-        }
-        return { success: true, text: `chunk ${n}` };
-      },
-    });
-    h.api.push("system", toInt16Buffer(tone(60_000)), T);
-    h.api.push("mic", toInt16Buffer(tone(60_000)), T);
-    await h.api.stopFlush();
-    assert.equal(h.decodedCalls.length, 1, mode);
-  }
-});
-
 for (const [reason, closeWindow, kept] of [
   ["user", false, true],
   ["auto-end", false, true],
-  ["account-change", false, true],
   ["window-lost", false, true],
   ["window-lost", true, false],
-  ["policy", false, false],
   ["error", false, false],
 ]) {
   test(`a ${reason} stop ${kept ? "keeps" : "drops"} queued local audio${closeWindow ? " once its window is closed" : ""}`, async () => {

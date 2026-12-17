@@ -1,4 +1,3 @@
-import { SIGN_IN_PROMPTED_AT_KEY } from "../../utils/requestSignIn";
 import { PENDING_GRAPHICS_PACK_KEY, PENDING_LOCAL_MODELS_KEY } from "./pendingLocalModels";
 import type { PermissionGuideId } from "../../types/permissionGuide";
 
@@ -15,8 +14,6 @@ export const RESUME_DRAFT_PERSIST_DELAY_MS = 400;
 type OnboardingStorage = Pick<Storage, "setItem" | "removeItem">;
 
 export type OnboardingStepId =
-  | "auth"
-  | "required-models"
   | "permissions"
   | "languages"
   | "use-cases"
@@ -37,24 +34,8 @@ export type OnboardingStepId =
   | "local-assistant"
   | "local-setup";
 
-export type OnboardingAuthPath = "account" | "guest" | null;
-export type OnboardingSetupMode = "cloud" | "byok" | "local" | null;
-export type OnboardingAuthMode = "sign-in" | "sign-up" | null;
+export type OnboardingSetupMode = "byok" | "local" | null;
 export type OnboardingByokStepId = "byok-dictation" | "byok-assistant";
-
-export interface OnboardingSsoDiscoveryDraft {
-  required: boolean;
-  domain: string;
-  exists: boolean;
-}
-
-export interface OnboardingAuthDraft {
-  authMode: OnboardingAuthMode;
-  email: string;
-  fullName: string;
-  ssoDiscovery: OnboardingSsoDiscoveryDraft | null;
-  pendingVerificationEmail: string | null;
-}
 
 export interface OnboardingByokDraft {
   selectedProvider: string;
@@ -68,7 +49,6 @@ export interface OnboardingResumeState {
   assistantHotkeyConfirmed: boolean;
   dictationDemoCompleted: boolean;
   assistantDemoCompleted: boolean;
-  auth: OnboardingAuthDraft;
   byok: Partial<Record<OnboardingByokStepId, OnboardingByokDraft>>;
 }
 
@@ -76,7 +56,6 @@ export interface OnboardingSession {
   version: typeof ONBOARDING_FLOW_VERSION;
   currentStepId: OnboardingStepId;
   history: OnboardingStepId[];
-  authPath: OnboardingAuthPath;
   setupMode: OnboardingSetupMode;
   selfHostedRequested: boolean;
   /**
@@ -91,25 +70,13 @@ export interface OnboardingSession {
 }
 
 export interface OnboardingRouteContext {
-  authPath: OnboardingAuthPath;
   setupMode: OnboardingSetupMode;
-  agentAllowed: boolean;
-  /**
-   * Org-required local models are missing on disk. Inserts the blocking
-   * "required-models" step right after auth — account path only, since guests
-   * never fetch a policy. Callers latch this once the step is entered so a
-   * mid-download policy refresh can't yank the step from under the user.
-   */
-  requiredModelsPending?: boolean;
-  /** A confirmed Enterprise workspace is already provisioned outside onboarding. */
-  skipSetupChoice?: boolean;
 }
 
 // Dictation first, then Notes (the meeting recorder and its calendar
 // connections), then the assistant: the assistant demo suggests meeting times
 // from whatever calendar the Notes step connected.
-const ACCOUNT_ROUTE: OnboardingStepId[] = [
-  "auth",
+const BASE_ROUTE: OnboardingStepId[] = [
   "permissions",
   "languages",
   "use-cases",
@@ -118,7 +85,7 @@ const ACCOUNT_ROUTE: OnboardingStepId[] = [
   "notes",
 ];
 
-const SETUP_ROUTES: Record<Exclude<OnboardingSetupMode, null | "cloud">, OnboardingStepId[]> = {
+const SETUP_ROUTES: Record<Exclude<OnboardingSetupMode, null>, OnboardingStepId[]> = {
   byok: ["byok-dictation", "byok-assistant"],
   local: ["local-setup"],
 };
@@ -126,8 +93,6 @@ const SETUP_ROUTES: Record<Exclude<OnboardingSetupMode, null | "cloud">, Onboard
 // Canonical flow order, independent of any one route. reconcileStepWithRoute uses
 // it to clamp backwards instead of jumping to the end of the route.
 const STEP_ORDER: OnboardingStepId[] = [
-  "auth",
-  "required-models",
   "permissions",
   "languages",
   "use-cases",
@@ -159,7 +124,6 @@ export function shouldInitializeMacAccessibilityFeatures(stepId: OnboardingStepI
  * counter on.
  */
 export const COMPACT_STEPS: ReadonlySet<OnboardingStepId> = new Set<OnboardingStepId>([
-  "auth",
   "permissions",
 ]);
 
@@ -177,7 +141,7 @@ export function getOnboardingWindowMode(stepId: OnboardingStepId): OnboardingWin
 }
 
 const LEGACY_STEP_MAP: OnboardingStepId[] = [
-  "auth",
+  "permissions",
   // The old flow put permissions after these two indexes, so a save at 1-2
   // means the grants were never shown; the new route puts permissions first,
   // and resuming past it would skip the mic/accessibility prompts entirely.
@@ -196,13 +160,6 @@ export function createOnboardingResumeState(): OnboardingResumeState {
     assistantHotkeyConfirmed: false,
     dictationDemoCompleted: false,
     assistantDemoCompleted: false,
-    auth: {
-      authMode: null,
-      email: "",
-      fullName: "",
-      ssoDiscovery: null,
-      pendingVerificationEmail: null,
-    },
     byok: {},
   };
 }
@@ -210,9 +167,8 @@ export function createOnboardingResumeState(): OnboardingResumeState {
 export function createOnboardingSession(): OnboardingSession {
   return {
     version: ONBOARDING_FLOW_VERSION,
-    currentStepId: "auth",
+    currentStepId: "permissions",
     history: [],
-    authPath: null,
     setupMode: null,
     selfHostedRequested: false,
     screenContextRequested: false,
@@ -224,67 +180,22 @@ export function createOnboardingSession(): OnboardingSession {
 export function resetOnboardingProgress(storage: OnboardingStorage): void {
   storage.removeItem(ONBOARDING_SESSION_KEY);
   storage.removeItem("onboardingCompleted");
-  storage.removeItem("authenticationSkipped");
-  storage.removeItem("skipAuth");
   storage.removeItem("localSetupPending");
   storage.removeItem(PENDING_LOCAL_MODELS_KEY);
   storage.removeItem(PENDING_GRAPHICS_PACK_KEY);
-  // A restart is not the sign-in that marker announces.
-  storage.removeItem(SIGN_IN_PROMPTED_AT_KEY);
-  // AppRouter uses this marker to distinguish an explicit restart from a
-  // returning signed-in user, while useOnboardingSession migrates it to auth.
   storage.setItem(LEGACY_ONBOARDING_STEP_KEY, "0");
 }
 
 export function getOnboardingRoute(context: OnboardingRouteContext): OnboardingStepId[] {
-  if (context.authPath === null) return ["auth"];
-
-  const setupChoice = context.skipSetupChoice ? [] : (["setup-choice"] as OnboardingStepId[]);
-
-  const route =
-    context.authPath === "guest"
-      ? // Guests still need the permission grants and a hotkey they have seen:
-        // finalizeOnboarding registers dictationHotkey either way, and skipping
-        // these steps shipped users who neither granted the mic nor knew their
-        // trigger key.
-        (["auth", "permissions", "dictation-hotkey", "setup-choice"] as OnboardingStepId[])
-      : [
-          ...ACCOUNT_ROUTE,
-          ...(context.agentAllowed
-            ? (["assistant-hotkey", "assistant-demo"] as OnboardingStepId[])
-            : []),
-          ...setupChoice,
-        ];
-
-  if (context.requiredModelsPending && context.authPath === "account") {
-    route.splice(route.indexOf("auth") + 1, 0, "required-models");
-  }
-
-  if (context.setupMode && context.setupMode !== "cloud") {
-    route.push(
-      ...SETUP_ROUTES[context.setupMode].filter(
-        (stepId) => context.agentAllowed || !stepId.endsWith("assistant")
-      )
-    );
-  }
+  const route: OnboardingStepId[] = [
+    ...BASE_ROUTE,
+    "assistant-hotkey",
+    "assistant-demo",
+    "setup-choice",
+  ];
+  if (context.setupMode) route.push(...SETUP_ROUTES[context.setupMode]);
 
   return route;
-}
-
-/**
- * The required-models step holds the member only while a model can still arrive.
- * One the organization refused never will, so it no longer counts as missing.
- */
-export function canLeaveRequiredModels({
-  loading,
-  missing,
-  refused,
-}: {
-  loading: boolean;
-  missing: string[];
-  refused: string[];
-}): boolean {
-  return !loading && missing.every((modelId) => refused.includes(modelId));
 }
 
 /**
@@ -364,18 +275,6 @@ function readDraftString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function parseSsoDiscoveryDraft(value: unknown): OnboardingSsoDiscoveryDraft | null {
-  if (
-    !isRecord(value) ||
-    typeof value.required !== "boolean" ||
-    typeof value.domain !== "string" ||
-    typeof value.exists !== "boolean"
-  ) {
-    return null;
-  }
-  return { required: value.required, domain: value.domain, exists: value.exists };
-}
-
 function parseByokDraft(value: unknown): OnboardingByokDraft | undefined {
   if (!isRecord(value)) return undefined;
   return {
@@ -416,8 +315,6 @@ function parseOnboardingResumeState(
   const defaults = createOnboardingResumeState();
   if (!isRecord(value)) return defaults;
 
-  const authValue = isRecord(value.auth) ? value.auth : {};
-  const authMode = authValue.authMode;
   const byokValue = isRecord(value.byok) ? value.byok : {};
   const byokDictation = parseByokDraft(byokValue["byok-dictation"]);
   const byokAssistant = parseByokDraft(byokValue["byok-assistant"]);
@@ -427,16 +324,6 @@ function parseOnboardingResumeState(
     assistantHotkeyConfirmed: value.assistantHotkeyConfirmed === true,
     dictationDemoCompleted: value.dictationDemoCompleted === true,
     assistantDemoCompleted: value.assistantDemoCompleted === true,
-    auth: {
-      authMode: authMode === "sign-in" || authMode === "sign-up" ? authMode : null,
-      email: readDraftString(authValue.email),
-      fullName: readDraftString(authValue.fullName),
-      ssoDiscovery: parseSsoDiscoveryDraft(authValue.ssoDiscovery),
-      pendingVerificationEmail:
-        typeof authValue.pendingVerificationEmail === "string"
-          ? authValue.pendingVerificationEmail
-          : null,
-    },
     byok: {
       ...(byokDictation ? { "byok-dictation": byokDictation } : {}),
       ...(byokAssistant ? { "byok-assistant": byokAssistant } : {}),
@@ -459,15 +346,8 @@ export function parseOnboardingSession(value: string | null): OnboardingSession 
       return null;
     }
 
-    const authPath = parsed.authPath;
     const setupMode = parsed.setupMode;
-    if (authPath !== null && authPath !== "account" && authPath !== "guest") return null;
-    if (
-      setupMode !== null &&
-      setupMode !== "cloud" &&
-      setupMode !== "byok" &&
-      setupMode !== "local"
-    ) {
+    if (setupMode !== null && setupMode !== "byok" && setupMode !== "local") {
       return null;
     }
     if (
@@ -487,7 +367,6 @@ export function parseOnboardingSession(value: string | null): OnboardingSession 
       version: ONBOARDING_FLOW_VERSION,
       currentStepId: parsed.currentStepId,
       history: parsed.history.filter(isOnboardingStepId),
-      authPath,
       setupMode,
       selfHostedRequested: parsed.selfHostedRequested ?? false,
       screenContextRequested: parsed.screenContextRequested ?? false,
@@ -501,48 +380,24 @@ export function parseOnboardingSession(value: string | null): OnboardingSession 
 
 // Steps that show their own per-row download progress.
 const DOWNLOAD_OWNING_STEPS: ReadonlySet<OnboardingStepId> = new Set<OnboardingStepId>([
-  "required-models",
   "local-setup",
 ]);
 
 /**
  * True while a persisted onboarding session sits on a step that owns its
- * downloads. The background download tray uses this to keep its hands off
- * them: a tray row would duplicate the step's own progress, the tray's cancel
- * cannot stick on required-models (the step auto-restarts org-mandated
- * downloads), and local-setup cancels and resumes its queue itself.
  */
 export function isDownloadOwningOnboardingStepActive(sessionValue: string | null): boolean {
   const stepId = parseOnboardingSession(sessionValue)?.currentStepId;
   return stepId !== undefined && DOWNLOAD_OWNING_STEPS.has(stepId);
 }
 
-/**
- * A policy refetch normally shows the loading screen, which unmounts onboarding.
- * A rotated token refetches the same account's policy, and unmounting a step that
- * owns downloads would cancel them, so that step stays up through it.
- */
-export function keepsOnboardingStepThroughPolicyRefetch(input: {
-  showOnboarding: boolean;
-  sessionValue: string | null;
-  policyAccountId: string | null;
-  lastResolvedAccountId: string | null;
-}): boolean {
-  return (
-    input.showOnboarding &&
-    input.policyAccountId !== null &&
-    input.policyAccountId === input.lastResolvedAccountId &&
-    isDownloadOwningOnboardingStepActive(input.sessionValue)
-  );
-}
-
 export function migrateLegacyOnboardingStep(value: string | null): OnboardingStepId {
-  if (!value) return "auth";
+  if (!value) return "permissions";
   if (isOnboardingStepId(value)) return value;
 
   const index = Number.parseInt(value, 10);
-  if (!Number.isFinite(index) || index < 0) return "auth";
-  return LEGACY_STEP_MAP[Math.min(index, LEGACY_STEP_MAP.length - 1)] ?? "auth";
+  if (!Number.isFinite(index) || index < 0) return "permissions";
+  return LEGACY_STEP_MAP[Math.min(index, LEGACY_STEP_MAP.length - 1)] ?? "permissions";
 }
 
 /**
@@ -561,7 +416,7 @@ export function reconcileStepWithRoute(
 ): OnboardingStepId {
   if (route.includes(stepId)) return stepId;
   const target = STEP_ORDER.indexOf(stepId);
-  if (target === -1 || route.length === 0) return route[0] ?? "auth";
+  if (target === -1 || route.length === 0) return route[0] ?? "permissions";
   return route.reduce((best, candidate) => {
     const bestDistance = Math.abs(STEP_ORDER.indexOf(best) - target);
     const candidateDistance = Math.abs(STEP_ORDER.indexOf(candidate) - target);
@@ -609,49 +464,4 @@ export function getOnboardingProgress(
   if (index === -1 || counted.length < 2) return null;
 
   return { index, total: counted.length };
-}
-
-/** Enterprise customers keep provider/model selection in Settings, outside onboarding. */
-export interface OnboardingWorkspaceEntitlement {
-  id: string;
-  plan?: string | null;
-  status?: string | null;
-}
-
-export function isEnterpriseWorkspaceEntitled(
-  workspace: Pick<OnboardingWorkspaceEntitlement, "plan" | "status"> | null | undefined
-): boolean {
-  return (
-    workspace?.plan === "enterprise" &&
-    (workspace.status === "active" || workspace.status === "trialing")
-  );
-}
-
-export function resolveEnterpriseWorkspaceForOnboarding<T extends OnboardingWorkspaceEntitlement>(
-  activeWorkspace: T | null | undefined,
-  workspaces: T[]
-): T | null {
-  if (activeWorkspace) {
-    return isEnterpriseWorkspaceEntitled(activeWorkspace) ? activeWorkspace : null;
-  }
-  return workspaces.find(isEnterpriseWorkspaceEntitled) ?? null;
-}
-
-export function shouldSkipOnboardingSetupChoice({
-  isSignedIn,
-  authPath,
-  setupMode,
-  activeWorkspace,
-}: {
-  isSignedIn: boolean;
-  authPath: OnboardingAuthPath;
-  setupMode: OnboardingSetupMode;
-  activeWorkspace: Pick<OnboardingWorkspaceEntitlement, "plan" | "status"> | null | undefined;
-}): boolean {
-  return (
-    isSignedIn &&
-    authPath === "account" &&
-    (setupMode === null || setupMode === "cloud") &&
-    isEnterpriseWorkspaceEntitled(activeWorkspace)
-  );
 }

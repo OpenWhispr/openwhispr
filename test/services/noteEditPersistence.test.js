@@ -36,7 +36,6 @@ test("note edits preserve separate stored fields, reopen correctly, and report f
   });
   const note = database.saveNote("Workshop", CONTENT, "meeting").note;
   database.updateNote(note.id, { enhanced_content: SUMMARY, transcript: TRANSCRIPT });
-  const pushes = [];
   installBrowserGlobals(t, {
     window: {
       electronAPI: {
@@ -47,9 +46,6 @@ test("note edits preserve separate stored fields, reopen correctly, and report f
     },
   });
   const vite = await createRendererServer(t);
-  const { syncService } = await vite.ssrLoadModule("/services/SyncService.ts");
-  t.mock.method(syncService, "debouncedPush", (...args) => pushes.push(args));
-  // The note is in the signed-out Private, the assistant's whole scope here.
   const scope = { spaceIds: [note.space_id] };
   const updateNoteTool = (
     await vite.ssrLoadModule("/services/tools/updateNoteTool.ts")
@@ -119,8 +115,7 @@ test("note edits preserve separate stored fields, reopen correctly, and report f
     assert.equal(database.getNote(note.id).content, "");
     database.updateNote(note.id, { content: CONTENT, enhanced_content: SUMMARY });
   });
-  await t.test("a rejected save does not claim an update or schedule sync", async () => {
-    const before = pushes.length;
+  await t.test("a rejected save does not claim an update", async () => {
     const stub = t.mock.method(globalThis.window.electronAPI, "updateNote", async () => ({
       success: false,
     }));
@@ -128,7 +123,6 @@ test("note edits preserve separate stored fields, reopen correctly, and report f
     stub.mock.restore();
     assert.equal(result.success, false);
     assert.match(result.displayText, /Failed to update note/);
-    assert.equal(pushes.length, before);
     assert.equal(database.getNote(note.id).enhanced_content, SUMMARY);
   });
   await t.test("cancellation while reading the note prevents the pending write", async () => {

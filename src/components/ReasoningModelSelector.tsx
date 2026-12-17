@@ -34,14 +34,8 @@ import { useTypingPause } from "../hooks/useTypingPause";
 import { getCachedPlatform } from "../utils/platform";
 import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
 import { useSettingsStore } from "../stores/settingsStore";
-import {
-  filterByokProviderOptionsByPolicy,
-  isModeAllowedByPolicy,
-  isProviderAllowedByPolicy,
-  isLocalModelAllowedByPolicy,
-  reconcileProviderSelection,
-} from "../stores/policyRules";
-import { usePolicySnapshot } from "../hooks/usePolicy";
+import { reconcileProviderSelection } from "../stores/modelSelection";
+
 import type { InferenceScope, ModelCapability } from "../config/inferenceScopes";
 import { OPENWHISPR_TUNED_LOCAL_PROVIDER_ID } from "../config/cleanupPromptProfiles";
 
@@ -594,37 +588,26 @@ export default function ReasoningModelSelector({
   const [selectedMode, setSelectedMode] = useState<"cloud" | "local">(mode || "cloud");
   const [selectedCloudProvider, setSelectedCloudProvider] = useState("openai");
   const [selectedLocalProvider, setSelectedLocalProvider] = useState(defaultLocalProvider);
-  const policyState = usePolicySnapshot();
-  const providerAllowed = (providerId: string) =>
-    isProviderAllowedByPolicy(policyState, "llm", providerId);
 
   const cloudProviderTabs = useMemo(
     () =>
-      filterByokProviderOptionsByPolicy(
-        CLOUD_PROVIDER_IDS.map((id): ProviderTabItem => ({
-          id,
-          name:
-            id === "custom"
-              ? t("reasoning.custom.providerName")
-              : id === OPENROUTER_TAB
-                ? "OpenRouter"
-                : REASONING_PROVIDERS[id as keyof typeof REASONING_PROVIDERS]?.name || id,
-        })),
-        "llm",
-        policyState
-      ),
-    [policyState, t]
+      CLOUD_PROVIDER_IDS.map((id): ProviderTabItem => ({
+        id,
+        name:
+          id === "custom"
+            ? t("reasoning.custom.providerName")
+            : id === OPENROUTER_TAB
+              ? "OpenRouter"
+              : REASONING_PROVIDERS[id as keyof typeof REASONING_PROVIDERS]?.name || id,
+      })),
+    [t]
   );
   const cloudProviders = cloudProviderTabs;
   const cloudProviderFallback = reconcileProviderSelection(selectedCloudProvider, cloudProviders);
   const displayedCloudProvider = cloudProviderFallback ?? selectedCloudProvider;
   const modeTabs = [
-    ...(isModeAllowedByPolicy(policyState, "llm", "providers") && cloudProviders.length > 0
-      ? [{ id: "cloud", name: t("reasoning.mode.cloud") }]
-      : []),
-    ...(isModeAllowedByPolicy(policyState, "llm", "local")
-      ? [{ id: "local", name: t("reasoning.mode.local") }]
-      : []),
+    ...(cloudProviders.length > 0 ? [{ id: "cloud", name: t("reasoning.mode.cloud") }] : []),
+    ...[{ id: "local", name: t("reasoning.mode.local") }],
   ];
   const effectiveMode =
     mode ??
@@ -693,11 +676,7 @@ export default function ReasoningModelSelector({
     },
     // A hidden panel is not ready to ask; a shown one asks again, and the main process answers
     // a check it remembers at once.
-    ready:
-      effectiveMode === "cloud" &&
-      providerAllowed(displayedCloudProvider) &&
-      Boolean(typedKey.trim()) &&
-      visible,
+    ready: effectiveMode === "cloud" && Boolean(typedKey.trim()) && visible,
     delayMs,
   });
   const followKeyDraft = keyDraft.follow;
@@ -806,12 +785,6 @@ export default function ReasoningModelSelector({
   // (e.g. a download finishing while another tab is browsed) can never commit
   // a mismatched (provider, model) pair.
   const handleModelSelect = (modelId: string) => {
-    if (
-      effectiveMode === "local" &&
-      modelId &&
-      !isLocalModelAllowedByPolicy(policyState, "llm", modelId)
-    )
-      return;
     if (!modelId) {
       setReasoningModel("");
       return;
@@ -825,8 +798,6 @@ export default function ReasoningModelSelector({
   };
 
   const handleModeChange = (newMode: "cloud" | "local") => {
-    const policyMode = newMode === "local" ? "local" : "providers";
-    if (!isModeAllowedByPolicy(policyState, "llm", policyMode)) return;
     if (newMode === "cloud" && cloudProviders.length === 0) return;
     setSelectedMode(newMode);
     const inferenceMode: InferenceMode = newMode === "local" ? "local" : "providers";
@@ -838,7 +809,6 @@ export default function ReasoningModelSelector({
   };
 
   const handleCloudProviderChange = (provider: string) => {
-    if (!providerAllowed(provider)) return;
     setSelectedCloudProvider(provider);
   };
 
@@ -889,104 +859,98 @@ export default function ReasoningModelSelector({
             />
           )}
 
-          {providerAllowed(displayedCloudProvider) && (
-            <div>
-              {/* A model renders as selected only under its committed provider —
-                free-form custom/OpenRouter ids can collide with registry ids. */}
-              {displayedCloudProvider === OPENROUTER_TAB ? (
-                <OpenAICompatiblePanel
-                  key={OPENROUTER_TAB}
-                  baseUrl={API_ENDPOINTS.OPENROUTER_BASE}
-                  setBaseUrl={() => {}}
-                  apiKey={openrouterApiKey}
-                  setApiKey={setOpenrouterApiKey}
-                  model={localReasoningProvider === OPENROUTER_TAB ? reasoningModel : ""}
-                  setModel={(m) => {
-                    setLocalReasoningProvider(OPENROUTER_TAB);
-                    setReasoningModel(m);
-                  }}
-                  provider="openrouter"
-                  lockedBaseUrl
-                  apiKeyRequired
-                  getKeyUrl={OPENROUTER_KEYS_URL}
-                  modelNeeds={modelNeeds}
-                />
-              ) : displayedCloudProvider === "custom" ? (
-                <OpenAICompatiblePanel
-                  key="custom"
-                  baseUrl={cloudReasoningBaseUrl}
-                  setBaseUrl={setCloudReasoningBaseUrl}
-                  apiKey={customReasoningApiKey}
-                  setApiKey={setCustomReasoningApiKey || (() => {})}
-                  model={localReasoningProvider === "custom" ? reasoningModel : ""}
-                  setModel={(m) => {
-                    setLocalReasoningProvider("custom");
-                    setReasoningModel(m);
-                  }}
-                  defaultBaseUrl={API_ENDPOINTS.OPENAI_BASE}
-                />
-              ) : (
-                <>
-                  {hostedKey && (
-                    <div className="space-y-2" onFocus={editing.onFocus} onBlur={editing.onBlur}>
-                      {displayedCloudProvider === "corti" && (
-                        <p className="text-xs text-secondary">{t("reasoning.corti.euOnly")}</p>
-                      )}
-                      <div className="flex items-baseline justify-between">
-                        <h4 className="font-medium text-primary">{t("common.apiKey")}</h4>
-                        <GetApiKeyLink url={hostedKey.url} />
-                      </div>
-                      <ProviderCheckField
-                        aria-label={t("common.apiKey")}
-                        check={check}
-                        invalidOn="credentialsRejected"
-                        type="password"
-                        value={typedKey}
-                        onChange={(event) =>
-                          keyDraft.change(
-                            displayedCloudProvider,
-                            event.target.value.trim(),
-                            hostedKey.set
-                          )
-                        }
-                        onBlur={keyDraft.save}
-                        placeholder={t("apiKeyInput.placeholder")}
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                    </div>
-                  )}
-
-                  <div className="pt-3 space-y-2">
-                    <h4 className="text-sm font-medium text-primary">
-                      {t("reasoning.selectModel")}
-                    </h4>
-                    <ModelCardList
-                      models={selectedCloudModels}
-                      selectedModel={
-                        localReasoningProvider === displayedCloudProvider ? reasoningModel : ""
-                      }
-                      onModelSelect={handleModelSelect}
-                    />
-                    {displayedCloudProvider === "tinfoil" && (
-                      <>
-                        {tinfoilModelsLoading && (
-                          <p className="text-xs text-secondary">
-                            {t("reasoning.tinfoil.refreshingModels")}
-                          </p>
-                        )}
-                        {!tinfoilModelsLoading && tinfoilModelsError && (
-                          <p className="text-xs text-red">
-                            {t("reasoning.custom.unableToLoadModels")}
-                          </p>
-                        )}
-                      </>
+          <div>
+            {displayedCloudProvider === OPENROUTER_TAB ? (
+              <OpenAICompatiblePanel
+                key={OPENROUTER_TAB}
+                baseUrl={API_ENDPOINTS.OPENROUTER_BASE}
+                setBaseUrl={() => {}}
+                apiKey={openrouterApiKey}
+                setApiKey={setOpenrouterApiKey}
+                model={localReasoningProvider === OPENROUTER_TAB ? reasoningModel : ""}
+                setModel={(m) => {
+                  setLocalReasoningProvider(OPENROUTER_TAB);
+                  setReasoningModel(m);
+                }}
+                provider="openrouter"
+                lockedBaseUrl
+                apiKeyRequired
+                getKeyUrl={OPENROUTER_KEYS_URL}
+                modelNeeds={modelNeeds}
+              />
+            ) : displayedCloudProvider === "custom" ? (
+              <OpenAICompatiblePanel
+                key="custom"
+                baseUrl={cloudReasoningBaseUrl}
+                setBaseUrl={setCloudReasoningBaseUrl}
+                apiKey={customReasoningApiKey}
+                setApiKey={setCustomReasoningApiKey || (() => {})}
+                model={localReasoningProvider === "custom" ? reasoningModel : ""}
+                setModel={(m) => {
+                  setLocalReasoningProvider("custom");
+                  setReasoningModel(m);
+                }}
+                defaultBaseUrl={API_ENDPOINTS.OPENAI_BASE}
+              />
+            ) : (
+              <>
+                {hostedKey && (
+                  <div className="space-y-2" onFocus={editing.onFocus} onBlur={editing.onBlur}>
+                    {displayedCloudProvider === "corti" && (
+                      <p className="text-xs text-secondary">{t("reasoning.corti.euOnly")}</p>
                     )}
+                    <div className="flex items-baseline justify-between">
+                      <h4 className="font-medium text-primary">{t("common.apiKey")}</h4>
+                      <GetApiKeyLink url={hostedKey.url} />
+                    </div>
+                    <ProviderCheckField
+                      aria-label={t("common.apiKey")}
+                      check={check}
+                      invalidOn="credentialsRejected"
+                      type="password"
+                      value={typedKey}
+                      onChange={(event) =>
+                        keyDraft.change(
+                          displayedCloudProvider,
+                          event.target.value.trim(),
+                          hostedKey.set
+                        )
+                      }
+                      onBlur={keyDraft.save}
+                      placeholder={t("apiKeyInput.placeholder")}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
                   </div>
-                </>
-              )}
-            </div>
-          )}
+                )}
+
+                <div className="pt-3 space-y-2">
+                  <h4 className="text-sm font-medium text-primary">{t("reasoning.selectModel")}</h4>
+                  <ModelCardList
+                    models={selectedCloudModels}
+                    selectedModel={
+                      localReasoningProvider === displayedCloudProvider ? reasoningModel : ""
+                    }
+                    onModelSelect={handleModelSelect}
+                  />
+                  {displayedCloudProvider === "tinfoil" && (
+                    <>
+                      {tinfoilModelsLoading && (
+                        <p className="text-xs text-secondary">
+                          {t("reasoning.tinfoil.refreshingModels")}
+                        </p>
+                      )}
+                      {!tinfoilModelsLoading && tinfoilModelsError && (
+                        <p className="text-xs text-red">
+                          {t("reasoning.custom.unableToLoadModels")}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
 

@@ -1,4 +1,4 @@
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -94,7 +94,7 @@ test.before(() => {
     databaseManager: fakeDatabase,
   };
   Ctor.prototype.setupHandlers.call(
-    withDevicePolicy(
+    withHandlerState(
       new Proxy(target, {
         get: (value, property) => (property in value ? value[property] : anything()),
       })
@@ -207,50 +207,6 @@ test("an empty or malformed scope reads nothing", async () => {
   assert.deepEqual(databaseCalls.searchNotes, []);
 });
 
-test("a note moved out of scope after indexing is still filtered out", async (t) => {
-  const db = createDb(t);
-  if (!db) return;
-  db.setActiveAccountId("account-a");
-  db.setActiveWorkspaceScope({ activeWorkspaceId: "ws-a", defaultWorkspaceId: "ws-a" });
-  const privateA = db.getPrivateSpaceId();
-  const privateB = db.getPrivateSpaceId("ws-b");
-  const save = (title) =>
-    db.saveNote(title, "The pricing tiers", "personal", null, null, null, privateA).note;
-  const moved = save("Moved pricing plan");
-  const stays = save("Kept pricing plan");
-  // Both indexed while in workspace A's Private.
-  for (const change of db.getPendingVectorChanges(100)) {
-    db.clearPendingVectorChange(change.note_id, change.revision);
-  }
-
-  assert.equal(db.updateNote(moved.id, { space_id: privateB }).success, true);
-  // The move is journaled, so the index catches up on its next drain…
-  assert.ok(db.getPendingVectorChanges(100).some((change) => change.note_id === moved.id));
-  // …but until then its payload still names A's Private, and Qdrant returns it.
-  lifecycle = {
-    search: async () => [
-      { noteId: moved.id, score: 0.95 },
-      { noteId: stays.id, score: 0.9 },
-    ],
-  };
-  target.databaseManager = db;
-  t.after(() => {
-    target.databaseManager = fakeDatabase;
-  });
-  const search = (spaceIds) =>
-    handlers.get("db-semantic-search-notes")(null, "pricing", 5, null, null, spaceIds);
-
-  assert.deepEqual(
-    (await search([privateA])).map((note) => note.id),
-    [stays.id]
-  );
-  // In workspace B the moved note is found, by its keywords, though its vector says A.
-  assert.deepEqual(
-    (await search([privateB])).map((note) => note.id),
-    [moved.id]
-  );
-});
-
 test("keyword search reads nothing for a malformed scope, never everything", async () => {
   databaseCalls = { searchNotes: [], getNoteIdsInScope: [] };
   const search = (spaceIds) =>
@@ -268,15 +224,12 @@ test("keyword search reads nothing for a malformed scope, never everything", asy
 test("semantic conversations enforce authoritative scope before ranking", async (t) => {
   const db = createDb(t);
   if (!db) return;
-  db.setActiveAccountId("account-a");
-  const privateA = db.getPrivateSpaceId("a");
-  const privateB = db.getPrivateSpaceId("b");
+  const privateA = db.getPrivateSpaceId();
   const make = (title, space) => {
     const note = db.saveNote(title, "", "personal", null, null, null, space).note;
     return db.createAgentConversation(title, note.id);
   };
   const own = make("Own", privateA);
-  const other = make("Other", privateB);
   const archived = db.createAgentConversation("Archived");
   db.archiveAgentConversation(archived.id);
   const container = db.createAgentConversation("Container", null, privateA);
@@ -284,7 +237,7 @@ test("semantic conversations enforce authoritative scope before ranking", async 
   target.vectorIndex = {
     isReady: () => true,
     searchConversations: async (_query, limit, allowedIds) =>
-      [other, archived, container, own]
+      [archived, container, own]
         .filter((chat) => !allowedIds || allowedIds.includes(chat.id))
         .slice(0, limit)
         .map((chat) => ({ conversationId: chat.id, score: 0.9 })),
@@ -304,16 +257,14 @@ test("semantic conversations enforce authoritative scope before ranking", async 
 test("semantic conversations recheck source scope after awaiting vector lookup", async (t) => {
   const db = createDb(t);
   if (!db) return;
-  db.setActiveAccountId("account-a");
-  const privateA = db.getPrivateSpaceId("a");
-  const privateB = db.getPrivateSpaceId("b");
+  const privateA = db.getPrivateSpaceId();
   const note = db.saveNote("Moved", "", "personal", null, null, null, privateA).note;
   const chat = db.createAgentConversation("Moved", note.id);
   target.databaseManager = db;
   target.vectorIndex = {
     isReady: () => true,
     searchConversations: async () => {
-      db.updateNote(note.id, { space_id: privateB });
+      db.archiveAgentConversation(chat.id);
       return [{ conversationId: chat.id, score: 0.9 }];
     },
   };

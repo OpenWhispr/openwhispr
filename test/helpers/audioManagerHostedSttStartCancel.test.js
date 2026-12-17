@@ -5,8 +5,7 @@ const { deferred } = require("./harness/deferred");
 
 const settings = {
   useLocalWhisper: false,
-  cloudTranscriptionMode: "openwhispr",
-  isSignedIn: true,
+  cloudTranscriptionMode: "byok",
   useCleanupModel: false,
   toneStyleEnabled: false,
 };
@@ -14,7 +13,7 @@ const settings = {
 // The real start and cancel paths with the devices stubbed, and a provider whose
 // start stays pending until the test settles it.
 async function load(t, { providerName = "hosted-stt", stopAbortsStart = true } = {}) {
-  const { window } = installBrowserGlobals(t, { window: { dispatchEvent() {} } });
+  installBrowserGlobals(t, { window: { dispatchEvent() {} } });
   const vite = await createRendererServer(t, {
     cachePrefix: `hosted-stt-start-cancel-${providerName}-${stopAbortsStart}-`,
     mockModules: {
@@ -46,10 +45,8 @@ async function load(t, { providerName = "hosted-stt", stopAbortsStart = true } =
 
   const audioNode = { connect() {}, disconnect() {} };
   const connect = deferred();
-  const calls = { starts: 0, stops: 0, limitPrompts: 0, errors: 0, states: [], sent: [] };
-  window.electronAPI.notifyLimitReached = () => calls.limitPrompts++;
+  const calls = { starts: 0, stops: 0, errors: 0, states: [], sent: [] };
   const manager = Object.assign(Object.create(AudioManager.prototype), {
-    sttConfig: {},
     _streamingCancellationGeneration: 0,
     _streamingStartSettlementWaiters: [],
     _streamingStopPromise: null,
@@ -57,8 +54,6 @@ async function load(t, { providerName = "hosted-stt", stopAbortsStart = true } =
     workletModuleLoaded: true,
     preparedMicCapture: { take: async () => null },
     micRecovery: { stop() {} },
-    isRecordingAllowedByPolicy: () => true,
-    _beginActivationCapture: async () => true,
     getAudioConstraints: async () => ({}),
     _acquireCaptureStream: async () => ({ getAudioTracks: () => [] }),
     _startRecordingSpool: () => null,
@@ -117,25 +112,23 @@ test("a streaming start reports recording before its provider connect finishes",
   assert.equal(await starting, true);
 });
 
-for (const providerName of ["hosted-stt", "sarvam"]) {
-  test(`cancelling ${providerName}'s pending connect aborts it instead of waiting it out`, async (t) => {
-    const { manager, calls } = await load(t, { providerName });
-    const starting = manager.startStreamingRecording();
-    await tick();
+test("cancelling sarvam's pending connect aborts it instead of waiting it out", async (t) => {
+  const { manager, calls } = await load(t, { providerName: "sarvam" });
+  const starting = manager.startStreamingRecording();
+  await tick();
 
-    // Nothing but the stop settles the connect, so a cancel that waits for it hangs.
-    const cancelling = manager.cancelStreamingRecording();
-    assert.deepEqual(await Promise.all([starting, cancelling]), [false, true]);
-    assert.ok(calls.stops >= 1);
-    assert.equal(calls.errors, 0);
-    assert.equal(manager.streamingStartInProgress, false);
-    assert.deepEqual(calls.states.at(-1), {
-      isRecording: false,
-      isProcessing: false,
-      isStreaming: false,
-    });
+  // Nothing but the stop settles the connect, so a cancel that waits for it hangs.
+  const cancelling = manager.cancelStreamingRecording();
+  assert.deepEqual(await Promise.all([starting, cancelling]), [false, true]);
+  assert.ok(calls.stops >= 1);
+  assert.equal(calls.errors, 0);
+  assert.equal(manager.streamingStartInProgress, false);
+  assert.deepEqual(calls.states.at(-1), {
+    isRecording: false,
+    isProcessing: false,
+    isStreaming: false,
   });
-}
+});
 
 test("cancelling another provider's pending connect still waits for it to settle", async (t) => {
   const { manager, connect, calls } = await load(t, {
@@ -168,46 +161,13 @@ test("a cancel before the connect begins opens no session", async (t) => {
   assert.equal(calls.starts, 0);
 });
 
-const LIMIT_REACHED = {
-  success: false,
-  code: "LIMIT_REACHED",
-  error: "Weekly word limit reached",
-  details: { wordsUsed: 2000, limit: 2000 },
-};
-
-test("a limit answer that lands after the cancel opens no upgrade prompt", async (t) => {
-  const { manager, connect, calls } = await load(t, {
-    providerName: "openai-realtime",
-    stopAbortsStart: false,
-  });
-  const starting = manager.startStreamingRecording();
-  await tick();
-
-  const cancelling = manager.cancelStreamingRecording();
-  connect.resolve(LIMIT_REACHED);
-  assert.deepEqual(await Promise.all([starting, cancelling]), [false, true]);
-  assert.equal(calls.limitPrompts, 0);
-  assert.equal(calls.errors, 0);
-});
-
-test("a limit answer with no cancel still opens the upgrade prompt", async (t) => {
-  const { manager, connect, calls } = await load(t);
-  const starting = manager.startStreamingRecording();
-  await tick();
-
-  connect.resolve(LIMIT_REACHED);
-  assert.equal(await starting, false);
-  assert.equal(calls.limitPrompts, 1);
-  assert.equal(calls.errors, 1);
-});
-
 const speak = (manager, ...frames) => {
   for (const frame of frames) manager.streamingProcessor.port.onmessage({ data: frame });
 };
 const pcmFrame = () => new Int16Array(160).buffer;
 
-test("managed Hosted STT holds audio until its session has started, in order", async (t) => {
-  const { manager, connect, calls } = await load(t);
+test("Sarvam holds audio until its session has started, in order", async (t) => {
+  const { manager, connect, calls } = await load(t, { providerName: "sarvam" });
   const starting = manager.startStreamingRecording();
   await tick();
 
@@ -224,8 +184,8 @@ test("managed Hosted STT holds audio until its session has started, in order", a
   assert.equal(calls.sent[2], third);
 });
 
-test("managed Hosted STT holds audio from before recording is reported", async (t) => {
-  const { manager, connect, calls } = await load(t);
+test("Sarvam holds audio from before recording is reported", async (t) => {
+  const { manager, connect, calls } = await load(t, { providerName: "sarvam" });
   const early = pcmFrame();
   const reportRecording = manager.onStateChange;
   manager.onStateChange = (state) => {
@@ -241,54 +201,8 @@ test("managed Hosted STT holds audio from before recording is reported", async (
   assert.equal(calls.sent[0], early);
 });
 
-test("managed Hosted STT keeps the audio it held through a session retry", async (t) => {
-  const { manager, calls, vite } = await load(t);
-  (await vite.ssrLoadModule("/lib/auth.ts")).updateLastSignInTime();
-  const frames = [pcmFrame(), pcmFrame()];
-  const answers = [
-    { success: false, code: "AUTH_EXPIRED", error: "Session expired" },
-    { success: true },
-  ];
-  const provider = manager.getStreamingProvider();
-  manager.getStreamingProvider = () => ({
-    ...provider,
-    start: async () => {
-      speak(manager, frames[calls.starts++]);
-      return answers.shift();
-    },
-  });
-
-  assert.equal(await manager.startStreamingRecording(), true);
-  assert.equal(calls.starts, 2);
-  assert.equal(calls.sent.length, 2);
-  assert.equal(calls.sent[0], frames[0]);
-  assert.equal(calls.sent[1], frames[1]);
-});
-
-test("Tone & Style's wait keeps the audio managed Hosted STT already held", async (t) => {
-  const { manager, connect, calls, vite } = await load(t);
-  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  useSettingsStore.setState({ toneStyleEnabled: true });
-  Object.assign(manager, {
-    getPipelineCleanupOptions: () => ({}),
-    toneStylePromise: Promise.resolve({ appCategory: "email", matchedRuleId: null }),
-    toneStyleStartDeadline: 0,
-  });
-  const early = pcmFrame();
-  const reportRecording = manager.onStateChange;
-  manager.onStateChange = (state) => {
-    speak(manager, early);
-    reportRecording(state);
-  };
-
-  connect.resolve({ success: true });
-  assert.equal(await manager.startStreamingRecording(), true);
-  assert.equal(manager.lastToneAppCategory, "email");
-  assert.equal(calls.sent[0], early);
-});
-
-test("a managed Hosted STT start that fails over sends none of the audio it held", async (t) => {
-  const { manager, connect, calls } = await load(t);
+test("a Sarvam start that fails over sends none of the audio it held", async (t) => {
+  const { manager, connect, calls } = await load(t, { providerName: "sarvam" });
   manager.startStreamingFallbackRecorder = () => {
     manager.streamingFallbackRecorder = {};
   };

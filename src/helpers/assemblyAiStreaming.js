@@ -116,7 +116,7 @@ class AssemblyAiStreaming {
   // socket minted under one credential kind must never serve the other. Callers
   // that read the cache before connecting must adopt the mode first.
   adoptMode(options) {
-    const mode = options.mode === "byok" ? "byok" : "openwhispr";
+    const mode = "byok";
     if (this.mode !== null && this.mode !== mode) {
       debugLogger.debug("AssemblyAI credential mode changed, dropping cached session state", {
         from: this.mode,

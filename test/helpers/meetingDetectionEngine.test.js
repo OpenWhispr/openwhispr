@@ -696,21 +696,6 @@ test("sign-out cancels a reminder awaiting policy and re-arms it on return", asy
   );
 });
 
-test("an older policy response cannot displace either invitee's reminder", async (t) => {
-  const { db, event, shown, switchTo, waitForPolicy } = scheduledReminder(t, "microsoft");
-  db.getUpcomingEvents = () => [{ ...event, summary: db.activeAccountId }];
-  const settle = waitForPolicy();
-  switchTo("b");
-  switchTo("a");
-  await settle();
-  switchTo("b");
-  switchTo("a");
-  assert.deepEqual(
-    shown.map((prompt) => prompt.event.summary),
-    ["b", "a"]
-  );
-});
-
 test("a pending Apple reminder is re-armed once for the device", async (t) => {
   const { shown, switchTo, waitForPolicy } = scheduledReminder(t, "apple");
   const settle = waitForPolicy();

@@ -10,8 +10,6 @@ async function loadModules(t) {
     prompts: await vite.ssrLoadModule("/config/prompts.ts"),
     toneStyle: await vite.ssrLoadModule("/config/toneStyle.ts"),
     settings: await vite.ssrLoadModule("/stores/settingsStore.ts"),
-    openwhispr: (await vite.ssrLoadModule("/services/ai/inferenceProviders/openwhispr.ts"))
-      .openwhisprProvider,
   };
 }
 
@@ -77,34 +75,6 @@ test("local cleanup sends the server's exact tone sentences", async (t) => {
   }
 });
 
-test("Cloud cleanup sends the tone and category only for a toned dictation", async (t) => {
-  const { window, openwhispr } = await loadModules(t);
-  const requests = [];
-  window.electronAPI.cloudReason = async (_text, options) => {
-    requests.push(options);
-    return { success: true, text: "ok" };
-  };
-  const ctx = {
-    getCustomDictionary: () => [],
-    getPreferredLanguage: () => "en",
-    getUiLanguage: () => "en",
-  };
-  const call = (config) =>
-    openwhispr.call({ text: "hey", model: "", agentName: null, config, ctx });
-
-  await call({
-    inferenceScope: "dictationCleanup",
-    toneStyle: { appCategory: "personal", tone: "very_casual" },
-  });
-  await call({ inferenceScope: "dictationCleanup" });
-
-  assert.equal(requests[0].tone, "very_casual");
-  assert.equal(requests[0].appCategory, "personal");
-  assert.equal(requests[0].promptMode, "cleanup");
-  assert.equal("tone" in requests[1], false);
-  assert.equal("appCategory" in requests[1], false);
-});
-
 test("stored tones keep only the options each category offers", async (t) => {
   const { toneStyle } = await loadModules(t);
   const { normalizeToneStyles, DEFAULT_TONE_STYLES } = toneStyle;
@@ -144,64 +114,6 @@ test("app rule custom style appends onto full default cleanup prompt and overrid
   });
   assert.ok(presetRulePrompt.startsWith(base));
   assert.match(presetRulePrompt, /Apply this tone: upbeat and enthusiastic\./);
-});
-
-test("Cloud cleanup composes default cleanup + custom style for app rules", async (t) => {
-  const { window, openwhispr, settings } = await loadModules(t);
-  const requests = [];
-  window.electronAPI.cloudReason = async (_text, options) => {
-    requests.push(options);
-    return { success: true, text: "ok" };
-  };
-  const ctx = {
-    getCustomDictionary: () => [],
-    getPreferredLanguage: () => "en",
-    getUiLanguage: () => "en",
-  };
-  settings.useSettingsStore.getState().setCustomPrompt("cleanup", "Global custom prompt.");
-
-  await openwhispr.call({
-    text: "hey",
-    model: "",
-    agentName: null,
-    config: {
-      inferenceScope: "dictationCleanup",
-      toneStyle: {
-        appCategory: "other",
-        customStyle: "Write concise technical prose.",
-        fromAppRule: true,
-      },
-    },
-    ctx,
-  });
-
-  assert.equal("tone" in requests[0], false);
-  assert.equal("appCategory" in requests[0], false);
-  assert.ok(requests[0].customPrompt.includes("Write concise technical prose."));
-  assert.ok(
-    requests[0].customPrompt.length > 200,
-    "sends full default cleanup prompt + style suffix, not bare 1-sentence instruction"
-  );
-  assert.doesNotMatch(requests[0].customPrompt, /Global custom prompt\./);
-
-  await openwhispr.call({
-    text: "hey",
-    model: "",
-    agentName: null,
-    config: {
-      inferenceScope: "dictationCleanup",
-      toneStyle: {
-        appCategory: "work",
-        tone: "casual",
-        fromAppRule: true,
-      },
-    },
-    ctx,
-  });
-
-  assert.equal(requests[1].customPrompt, undefined);
-  assert.equal(requests[1].tone, "casual");
-  assert.equal(requests[1].appCategory, "work");
 });
 
 test("normalizeSiteHost and normalizeAppRules sanitize persisted rules", async (t) => {

@@ -68,7 +68,7 @@ test("update hook shares listeners, but each mounted owner reads initial status"
   assert.equal(calls.dispose, 1);
 });
 
-test("a late status snapshot fills in policy while preserving a newer download", async (t) => {
+test("a late status snapshot fills in the automatic-update setting while preserving a newer download", async (t) => {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -114,16 +114,12 @@ test("a late status snapshot fills in policy while preserving a newer download",
         updateDownloaded: false,
         isDevelopment: false,
         isSupported: true,
-        policyReady: true,
-        updateMode: "always_on",
         effectiveAutoUpdatesEnabled: true,
       });
     }
   });
   assert.equal(current.status.updateDownloaded, true, "late status must not roll back the event");
   assert.equal(current.status.updateAvailable, true, "downloaded events only set updateDownloaded");
-  assert.equal(current.status.policyReady, true);
-  assert.equal(current.status.updateMode, "always_on");
   assert.equal(current.status.effectiveAutoUpdatesEnabled, true);
   assert.equal(infoReplies.length, 1, "an unmounted setup must not chain another request");
   await React.act(async () => infoReplies[0]({ version: "old" }));
@@ -133,16 +129,14 @@ test("a late status snapshot fills in policy while preserving a newer download",
   assert.equal(disposals, 2);
 });
 
-test("stale getUpdateInfo replies cannot repopulate info after not-available or policy block, and block clears installStalled", async (t) => {
+test("a stale getUpdateInfo reply cannot repopulate info after not-available", async (t) => {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
     root = null;
   });
   const infoReplies = [];
-  let onStatusChanged;
   let onNotAvailable;
-  let onDownloaded;
   installBrowserGlobals(t, {
     window: {
       electronAPI: {
@@ -151,21 +145,10 @@ test("stale getUpdateInfo replies cannot repopulate info after not-available or 
           updateDownloaded: false,
           isDevelopment: false,
           isSupported: true,
-          policyReady: true,
-          updateMode: "user_choice",
         }),
         getUpdateInfo: () => new Promise((resolve) => infoReplies.push(resolve)),
-        installUpdate: async () => ({ success: true }),
-        onUpdateStatusChanged: (listener) => {
-          onStatusChanged = listener;
-          return () => {};
-        },
         onUpdateNotAvailable: (listener) => {
           onNotAvailable = listener;
-          return () => {};
-        },
-        onUpdateDownloaded: (listener) => {
-          onDownloaded = listener;
           return () => {};
         },
       },
@@ -190,78 +173,6 @@ test("stale getUpdateInfo replies cannot repopulate info after not-available or 
   await React.act(async () => infoReplies[0]({ version: "1.9.0", releaseNotes: "<p>Stale</p>" }));
   assert.equal(current.info, null, "stale init info must not show after onUpdateNotAvailable");
 
-  // Policy block -> unblock -> re-block while unblock's getUpdateInfo is in flight.
-  await React.act(async () =>
-    onStatusChanged({
-      updateAvailable: false,
-      updateDownloaded: false,
-      isDevelopment: false,
-      isSupported: true,
-      policyReady: true,
-      updateMode: "it_managed",
-    })
-  );
-  await React.act(async () =>
-    onStatusChanged({
-      updateAvailable: true,
-      updateDownloaded: false,
-      isDevelopment: false,
-      isSupported: true,
-      policyReady: true,
-      updateMode: "user_choice",
-    })
-  );
-  assert.equal(infoReplies.length, 2);
-  await React.act(async () =>
-    onStatusChanged({
-      updateAvailable: false,
-      updateDownloaded: false,
-      isDevelopment: false,
-      isSupported: true,
-      policyReady: true,
-      updateMode: "it_managed",
-    })
-  );
-  await React.act(async () => infoReplies[1]({ version: "2.0.0", releaseNotes: "<p>Blocked</p>" }));
-  assert.equal(current.info, null, "stale unblock info must not show after policy re-blocks");
-
-  // Policy block clears a pending installStalled flag.
-  await React.act(async () =>
-    onStatusChanged({
-      updateAvailable: true,
-      updateDownloaded: true,
-      isDevelopment: false,
-      isSupported: true,
-      policyReady: true,
-      updateMode: "user_choice",
-    })
-  );
-  await React.act(async () => onDownloaded(null, { version: "2.0.0" }));
-  let stallCallback;
-  const realSetTimeout = globalThis.setTimeout;
-  globalThis.setTimeout = (callback, delay, ...args) => {
-    if (delay !== 10000) return realSetTimeout(callback, delay, ...args);
-    stallCallback = callback;
-    return 1;
-  };
-  try {
-    await React.act(async () => current.installUpdate());
-  } finally {
-    globalThis.setTimeout = realSetTimeout;
-  }
-  await React.act(async () => stallCallback());
-  assert.equal(current.installStalled, true);
-  await React.act(async () =>
-    onStatusChanged({
-      updateAvailable: false,
-      updateDownloaded: false,
-      isDevelopment: false,
-      isSupported: true,
-      policyReady: true,
-      updateMode: "it_managed",
-    })
-  );
-  assert.equal(current.installStalled, false, "policy block must reset installStalled");
   await React.act(async () => root.unmount());
   root = null;
 });
@@ -277,8 +188,6 @@ test("an unrelated status change while getUpdateInfo is in flight keeps the repl
     updateDownloaded: false,
     isDevelopment: false,
     isSupported: true,
-    policyReady: true,
-    updateMode: "user_choice",
   };
   let resolveInfo;
   let onStatusChanged;
@@ -308,69 +217,6 @@ test("an unrelated status change while getUpdateInfo is in flight keeps the repl
   await React.act(async () => onStatusChanged({ ...status, autoUpdatesEnabled: false }));
   await React.act(async () => resolveInfo({ version: "2.0.0", releaseNotes: "<p>New</p>" }));
   assert.equal(current.info?.version, "2.0.0");
-  await React.act(async () => root.unmount());
-  root = null;
-});
-
-test("a block then unblock bounce while initial getUpdateInfo is in flight drops the stale pre-block reply", async (t) => {
-  let root = null;
-  t.after(async () => {
-    if (root) await React.act(async () => root.unmount());
-    root = null;
-  });
-  const allowedStatus = {
-    updateAvailable: true,
-    updateDownloaded: false,
-    isDevelopment: false,
-    isSupported: true,
-    policyReady: true,
-    updateMode: "user_choice",
-  };
-  const infoReplies = [];
-  let onStatusChanged;
-  installBrowserGlobals(t, {
-    window: {
-      electronAPI: {
-        getUpdateStatus: async () => allowedStatus,
-        getUpdateInfo: () => new Promise((resolve) => infoReplies.push(resolve)),
-        onUpdateStatusChanged: (listener) => {
-          onStatusChanged = listener;
-          return () => {};
-        },
-      },
-    },
-  });
-  const container = installHookDom(t);
-  const vite = await createRendererServer(t, { cachePrefix: "openwhispr-updater-bounce-" });
-  const { useUpdater } = await vite.ssrLoadModule("/hooks/useUpdater.ts");
-  let current;
-  function Owner() {
-    current = useUpdater();
-    return null;
-  }
-  root = createRoot(container);
-  await React.act(async () => root.render(React.createElement(Owner)));
-  assert.equal(infoReplies.length, 1);
-
-  await React.act(async () =>
-    onStatusChanged({ ...allowedStatus, updateAvailable: false, updateMode: "it_managed" })
-  );
-  await React.act(async () => onStatusChanged(allowedStatus));
-  assert.equal(infoReplies.length, 2, "unblocking initiates a fresh getUpdateInfo read");
-
-  await React.act(async () =>
-    infoReplies[0]({ version: "1.9.0", releaseNotes: "<p>Stale pre-block</p>" })
-  );
-  assert.equal(
-    current.info,
-    null,
-    "pre-block getUpdateInfo reply must be dropped even after policy unblocks"
-  );
-
-  await React.act(async () =>
-    infoReplies[1]({ version: "2.1.0", releaseNotes: "<p>Fresh post-unblock</p>" })
-  );
-  assert.equal(current.info?.version, "2.1.0");
   await React.act(async () => root.unmount());
   root = null;
 });

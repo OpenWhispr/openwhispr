@@ -28,16 +28,6 @@ interface DragState {
 interface UseNoteDragAndDropOptions {
   untitledLabel: string;
   onMoveToTarget: (noteId: number, target: NoteMoveTarget) => void | Promise<void>;
-  /** Cross-space drops change the note's audience — the caller confirms, then calls commit(). */
-  onCrossSpaceDrop: (note: DraggedNoteInfo, target: NoteMoveTarget, commit: () => void) => void;
-  /** Vetoes cross-space targets: when it returns false the row never accepts the drag. */
-  canCrossSpaceDrop?: (note: DraggedNoteInfo, target: NoteMoveTarget) => boolean;
-  /**
-   * Fired at most once per drag when the dragged note first hovers a target
-   * the cross-space veto rejected — the drop would otherwise die silently
-   * (no highlight, no dialog), which reads as a broken drag.
-   */
-  onCrossSpaceVeto?: (note: DraggedNoteInfo, target: NoteMoveTarget) => void;
   /** Fired after hovering a target for 500ms mid-drag (auto-expand collapsed containers). */
   onHoverTarget?: (key: string) => void;
   /**
@@ -58,9 +48,6 @@ function targetKey(target: NoteMoveTarget): string {
 export function useNoteDragAndDrop({
   untitledLabel,
   onMoveToTarget,
-  onCrossSpaceDrop,
-  canCrossSpaceDrop,
-  onCrossSpaceVeto,
   onHoverTarget,
   resolveDropTarget,
 }: UseNoteDragAndDropOptions) {
@@ -75,7 +62,6 @@ export function useNoteDragAndDrop({
   const hoverKeyRef = useRef<string | null>(null);
   const enterCounterRef = useRef<Map<string, number>>(new Map());
   const draggedNoteRef = useRef<DraggedNoteInfo | null>(null);
-  const vetoNotifiedRef = useRef(false);
 
   const clearHoverTimeout = useCallback(() => {
     if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
@@ -117,13 +103,11 @@ export function useNoteDragAndDrop({
         requestAnimationFrame(() => ghost.remove());
 
         draggedNoteRef.current = note;
-        vetoNotifiedRef.current = false;
         setDragState((prev) => ({ ...prev, draggingNoteId: note.id }));
         enterCounterRef.current.clear();
       },
       onDragEnd: () => {
         draggedNoteRef.current = null;
-        vetoNotifiedRef.current = false;
         clearHoverTimeout();
         setDragState((prev) => ({
           ...prev,
@@ -156,8 +140,6 @@ export function useNoteDragAndDrop({
       const key = targetKey(target);
       const landing = (note: DraggedNoteInfo): NoteMoveTarget | null =>
         resolveDropTarget ? resolveDropTarget(note, target) : target;
-      const crossSpaceVetoed = (note: DraggedNoteInfo, to: NoteMoveTarget): boolean =>
-        note.spaceId !== to.spaceId && !!canCrossSpaceDrop && !canCrossSpaceDrop(note, to);
       const canDrop = () => {
         const note = draggedNoteRef.current;
         if (!note) return false;
@@ -168,7 +150,6 @@ export function useNoteDragAndDrop({
             ? note.folderId === to.folderId
             : note.folderId == null && note.spaceId === to.spaceId;
         if (isSameContainer) return false;
-        if (crossSpaceVetoed(note, to)) return false;
         // The default Meetings folder of the note's own space stays a non-target.
         const isOwnMeetings =
           !!targetInfo.isDefaultFolder &&
@@ -185,15 +166,7 @@ export function useNoteDragAndDrop({
         },
         onDragEnter: (e: React.DragEvent) => {
           e.preventDefault();
-          if (!canDrop()) {
-            const note = draggedNoteRef.current;
-            const to = note ? landing(note) : null;
-            if (note && to && crossSpaceVetoed(note, to) && !vetoNotifiedRef.current) {
-              vetoNotifiedRef.current = true;
-              onCrossSpaceVeto?.(note, to);
-            }
-            return;
-          }
+          if (!canDrop()) return;
           const count = (enterCounterRef.current.get(key) ?? 0) + 1;
           enterCounterRef.current.set(key, count);
           if (count === 1) {
@@ -236,23 +209,11 @@ export function useNoteDragAndDrop({
             dragOverKey: null,
           }));
 
-          if (note.spaceId !== to.spaceId) {
-            onCrossSpaceDrop(note, to, () => commitDrop(noteId, to, key));
-          } else {
-            commitDrop(noteId, to, key);
-          }
+          commitDrop(noteId, to, key);
         },
       };
     },
-    [
-      onCrossSpaceDrop,
-      canCrossSpaceDrop,
-      onCrossSpaceVeto,
-      onHoverTarget,
-      resolveDropTarget,
-      commitDrop,
-      clearHoverTimeout,
-    ]
+    [onHoverTarget, resolveDropTarget, commitDrop, clearHoverTimeout]
   );
 
   return { dragState, noteDragHandlers, dropTargetHandlers };

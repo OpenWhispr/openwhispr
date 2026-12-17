@@ -20,8 +20,6 @@ import { appendScreenContextSuffix, resolvePrompt } from "../config/prompts";
 import { formatActiveWindowSuffix } from "../utils/activeWindowContext";
 import { getDictionaryHintWords } from "../utils/snippets";
 import { getAgentName } from "../utils/agentName";
-import { usePolicyStore } from "../stores/policyStore";
-import { isScreenContextAllowed } from "../stores/policyRules";
 import {
   findAppRuleById,
   resolveDictationToneStyle,
@@ -54,20 +52,13 @@ export async function editSelectedText(
     hasScreenContext: Boolean(attachment),
     isProviderImageWired: providerSupportsImages,
   });
-  const provider = resolveModeProvider({
-    isCloud: settings.isSignedIn && target.mode === "openwhispr",
-    mode: target.mode,
-    provider: target.provider,
-  });
+  const provider = resolveModeProvider({ mode: target.mode, provider: target.provider });
   const local = provider === "local";
   const screenContext =
-    attachment && attachScreenContext && isScreenContextAllowed(usePolicyStore.getState())
+    attachment && attachScreenContext
       ? { data: attachment.image, mediaType: attachment.mediaType }
       : undefined;
-  // Cloud's vision chain can omit a nonce, and /reason does not expose its
-  // finish reason. JSON rejects interrupted strings without server finish metadata.
-  const usesJsonResponse = local || (provider === "openwhispr" && Boolean(screenContext));
-  const marker = usesJsonResponse ? "" : createSelectionCompletionMarker();
+  const marker = local ? "" : createSelectionCompletionMarker();
   const dictionary = getDictionaryHintWords(settings);
   const matchedRule = findAppRuleById(settings.appDictationRules, matchedRuleId);
   const resolvedToneStyle = resolveDictationToneStyle(
@@ -88,13 +79,11 @@ export async function editSelectedText(
   ]
     .filter(Boolean)
     .join("\n\n");
-  const systemPrompt = usesJsonResponse
+  const systemPrompt = local
     ? buildLocalSelectionEditSystemPrompt({
-        customPrompt: local
-          ? settings.customPrompts.dictationAgent.replaceAll("{{agentName}}", agentName)
-          : cloudBasePrompt,
-        dictionary: local ? dictionary : [],
-        toneSentence: local ? toneSentence : "",
+        customPrompt: settings.customPrompts.dictationAgent.replaceAll("{{agentName}}", agentName),
+        dictionary,
+        toneSentence,
       })
     : buildSelectionEditSystemPrompt(cloudBasePrompt, marker);
   const config: ReasoningConfig = {
@@ -119,13 +108,12 @@ export async function editSelectedText(
   if (screenContext) {
     config.screenContext = screenContext;
     const windowSuffix = formatActiveWindowSuffix(attachment?.activeWindow);
-    const screenPrompt =
-      appendScreenContextSuffix(cloudBasePrompt, settings.uiLanguage) + windowSuffix;
     config.systemPrompt = local
       ? appendScreenContextSuffix(systemPrompt, settings.uiLanguage) + windowSuffix
-      : usesJsonResponse
-        ? buildLocalSelectionEditSystemPrompt({ customPrompt: screenPrompt })
-        : buildSelectionEditSystemPrompt(screenPrompt, marker);
+      : buildSelectionEditSystemPrompt(
+          appendScreenContextSuffix(cloudBasePrompt, settings.uiLanguage) + windowSuffix,
+          marker
+        );
   }
   const requestId = config.requestId!;
   const releaseRequest = trackRequest(requestId);
@@ -138,7 +126,7 @@ export async function editSelectedText(
     signal.addEventListener("abort", cancel, { once: true });
     const run = (runConfig: ReasoningConfig): Promise<string> =>
       ReasoningService.processText(
-        usesJsonResponse
+        local
           ? buildLocalSelectionEditUserPrompt(instruction, selectedText)
           : buildSelectionEditUserPrompt(instruction, selectedText),
         target.model,
@@ -158,7 +146,7 @@ export async function editSelectedText(
     }
     signal.throwIfAborted();
     if (isSelectionQuestionResponse(result, marker)) return null;
-    return usesJsonResponse
+    return local
       ? extractLocalSelectionEditReplacement(result)
       : extractSelectionEditReplacement(result, marker);
   } finally {

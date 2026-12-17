@@ -35,24 +35,19 @@ async function setupPicker(t) {
     cachePrefix: "whisper-idle-unload-toggle-test-",
     resolveAlias: { "@": path.resolve(__dirname, "../../src") },
   });
-  const [
-    { default: Picker },
-    { ToastProvider },
-    { usePolicyStore },
-    { useSettingsStore, initializeSettings },
-  ] = await Promise.all([
-    vite.ssrLoadModule("/components/TranscriptionModelPicker.tsx"),
-    vite.ssrLoadModule("/components/ui/Toast.tsx"),
-    vite.ssrLoadModule("/stores/policyStore.ts"),
-    vite.ssrLoadModule("/stores/settingsStore.ts"),
-  ]);
+  const [{ default: Picker }, { ToastProvider }, { useSettingsStore, initializeSettings }] =
+    await Promise.all([
+      vite.ssrLoadModule("/components/TranscriptionModelPicker.tsx"),
+      vite.ssrLoadModule("/components/ui/Toast.tsx"),
+      vite.ssrLoadModule("/stores/settingsStore.ts"),
+    ]);
   const renderPicker = (props) =>
     render(React.createElement(ToastProvider, null, React.createElement(Picker, props)));
-  return { dom, container, renderPicker, usePolicyStore, useSettingsStore, initializeSettings };
+  return { dom, container, renderPicker, useSettingsStore, initializeSettings };
 }
 
-test("Unload model when idle toggle renders only for local Whisper with an accessible label, toggles settings, and hides under policy denial", async (t) => {
-  const { dom, container, renderPicker, usePolicyStore, useSettingsStore } = await setupPicker(t);
+test("Unload model when idle toggle renders only for local Whisper with an accessible label and toggles settings", async (t) => {
+  const { dom, container, renderPicker, useSettingsStore } = await setupPicker(t);
   const label = en.transcription.unloadWhenIdle.label;
   const help = en.transcription.unloadWhenIdle.help;
 
@@ -104,44 +99,6 @@ test("Unload model when idle toggle renders only for local Whisper with an acces
       provider
     );
   }
-
-  // Managed workspace policy allowing only Parakeet (blocking all Whisper models) hides the toggle.
-  await React.act(async () => {
-    usePolicyStore.setState({
-      status: "managed",
-      policy: {
-        transcription: {
-          allowedModes: ["local"],
-          allowedByokProviders: [],
-          allowedLocalModels: ["parakeet-tdt-0.6b-v3"],
-        },
-        llm: {
-          allowedModes: ["local"],
-          allowedByokProviders: [],
-        },
-        features: {
-          screenContextEnabled: true,
-        },
-      },
-    });
-  });
-  await renderPicker({
-    transcriptionContext: "dictation",
-    selectedLocalProvider: "whisper",
-    selectedLocalModel: "turbo",
-    useLocalWhisper: true,
-    onLocalModelSelect: noop,
-    onModeChange: noop,
-  });
-  const activeWhisperTab = container.querySelector(
-    'button[data-tab-id="whisper"][aria-pressed="true"]'
-  );
-  assert.ok(activeWhisperTab, "Whisper tab stays active because an installed model is present");
-  assert.equal(
-    container.querySelector(`button[role="switch"][aria-label="${label}"]`),
-    null,
-    "hidden when all Whisper models are blocked by policy"
-  );
 });
 
 test("unloadTranscriptionModelWhenIdle parses as a boolean across cross-window storage events", async (t) => {

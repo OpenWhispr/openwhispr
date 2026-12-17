@@ -42,10 +42,8 @@ async function requestBody(t, provider, model) {
   });
   const vite = await createRendererServer(t, { cachePrefix: "openwhispr-tool-history-requests-" });
   const reasoningService = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
   const { ToolRegistry } = await vite.ssrLoadModule("/services/tools/ToolRegistry.ts");
   const { toHistoryMessages } = await vite.ssrLoadModule("/components/chat/historyMessages.ts");
-  usePolicyStore.setState({ status: "unmanaged", appVersion: "1.10.0", policy: null });
   t.after(() => reasoningService.destroy());
 
   const registry = new ToolRegistry();

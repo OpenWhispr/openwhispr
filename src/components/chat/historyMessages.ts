@@ -3,7 +3,7 @@ import type { InteractionRecord } from "../../types/agentInteractions";
 import { buildAgentRequestText } from "../../utils/agentSelectionContext";
 import { answerText } from "../../utils/interactionAnswers";
 import { estimateNoteTokens } from "../../helpers/noteChunking";
-import { createdNoteFolder } from "./noteCardRecord";
+import { createdNoteFolder } from "./noteWrites";
 
 export interface HistoryMessage {
   role: string;

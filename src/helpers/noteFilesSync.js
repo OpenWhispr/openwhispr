@@ -561,15 +561,6 @@ function createNoteFilesSync({ getDatabase, getSpeakerMappings, mirror = default
       });
     },
 
-    // Take the repairs only once their files can be updated.
-    queueAccountRepairNotes() {
-      whenEnabled(() => {
-        for (const note of database().takeAccountRepairNotes()) {
-          guarded("Note file update failed", () => writeOne(note, preparePlacements()));
-        }
-      });
-    },
-
     // A note that arrived or changed through sync.
     queueNote(noteId) {
       if (!enabled) return;
@@ -596,7 +587,9 @@ function createNoteFilesSync({ getDatabase, getSpeakerMappings, mirror = default
     ensureFolder(folderId) {
       whenEnabled(() => {
         const location = preparePlacements().folderLocation(folderId);
-        if (location) mirror.ensureFolder(location, folderId);
+        if (!location) return;
+        mirror.ensureFolder(location, folderId);
+        reconciledContainers = null;
       });
     },
 
@@ -604,7 +597,10 @@ function createNoteFilesSync({ getDatabase, getSpeakerMappings, mirror = default
     folderPath(folderId) {
       const location = preparePlacements().folderLocation(folderId);
       if (!location) return null;
-      if (enabled) mirror.ensureFolder(location, folderId);
+      if (enabled) {
+        mirror.ensureFolder(location, folderId);
+        reconciledContainers = null;
+      }
       return mirror.getFolderPath(location);
     },
 

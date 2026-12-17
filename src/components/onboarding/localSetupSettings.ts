@@ -14,7 +14,7 @@ import type {
   LocalSetupSwitches,
 } from "../../config/localSetup";
 import { modelRegistry } from "../../models/ModelRegistry";
-import { usePolicyStore } from "../../stores/policyStore";
+
 import {
   selectResolvedLLMConfig,
   setResolvedLLMConfig,
@@ -129,13 +129,7 @@ export function rememberPendingLocalSetupRows(
     const row = plan.rows.find((r) => r.id === id);
     const provider = row && modelRegistry.getModel(row.modelId)?.provider.id;
     if (row && provider) {
-      const { accountId } = usePolicyStore.getState();
-      rememberPendingLocalModel(id, {
-        provider,
-        modelId: row.modelId,
-        resumable: true,
-        ...(accountId != null ? { accountId } : {}),
-      });
+      rememberPendingLocalModel(id, { provider, modelId: row.modelId, resumable: true });
     }
   }
 }
@@ -172,7 +166,7 @@ export function pendingLocalSetupRowWanted(id: OptionalRowId): boolean {
  */
 export function activatePendingLocalSetupModel(modelId: string): void {
   for (const id of ["cleanup", "assistant"] as const) {
-    if (!consumePendingLocalModel(id, modelId, usePolicyStore.getState())) continue;
+    if (!consumePendingLocalModel(id, modelId)) continue;
     const scopes = pendingScopesForRow(id, modelId);
     const state = useSettingsStore.getState();
     const untouched = scopes.filter((scope) => {

@@ -46,7 +46,7 @@ test("real model cards expose native named selections, button-scoped aria-disabl
     { value: "installed", label: "Installed", isDownloaded: true },
     { value: "missing", label: "Missing" },
     { value: "pending", label: "Pending", isDownloading: true, isCancelling: true },
-    { value: "blocked", label: "Blocked", isDownloaded: true, policyBlocked: true },
+    { value: "legacy", label: "Legacy", isDownloaded: true, legacy: true },
   ];
   const accessoryControl = React.createElement(
     "button",
@@ -81,9 +81,9 @@ test("real model cards expose native named selections, button-scoped aria-disabl
   assert.equal(selection("Pending").disabled, true);
 
   // M8: aria-disabled sits on the interactive stretched button, not the outer <div>.
-  const blockedButton = selection("Blocked");
-  assert.equal(blockedButton.getAttribute("aria-disabled"), "true");
-  assert.equal(blockedButton.parentElement.getAttribute("aria-disabled"), null);
+  const legacyButton = selection("Legacy");
+  assert.equal(legacyButton.getAttribute("aria-disabled"), "true");
+  assert.equal(legacyButton.parentElement.getAttribute("aria-disabled"), null);
   assert.equal(selection("Installed").getAttribute("aria-disabled"), null);
 
   // #3510: accessory sits inside a pointer-events-auto wrapper above the stretched card button.
@@ -147,7 +147,6 @@ test("real ASR picker cards keep downloaded-only selection, button aria-disabled
       "react-i18next": `export const useTranslation = () => ({t: (key) => key});`,
       "/i18n": `export const normalizeUiLanguage = value => value || "en"; export default {language: "en", changeLanguage: async () => {}};`,
       "/stores/settingsStore": `export * from "/stores/settingsStore.ts";`,
-      "/hooks/usePolicy": `export const usePolicySnapshot = () => ({status:"unmanaged"}); export const useAssemblyAiDictationCleanup = () => false; export const useGeminiSmartModeAllowed = () => true; export const useByokTranscriptionModelAllowed = () => () => true;`,
       "/hooks/useModelDownload": `export const LOCAL_MODELS_CHANGED_EVENT = "openwhispr-local-models-changed"; export const useModelDownload = () => ({ downloads: {}, downloadModel() {}, confirmDeleteModel: (_id, show) => show({}), deleteModel() {}, cancelDownload() {}, isDownloadingModel: id => id === "small", isCancellingModel: id => id === "small" });`,
       "/hooks/useDialogs": `export const useDialogs = () => ({confirmDialog: {}, showConfirmDialog: () => globalThis.__asrCalls.push("confirm"), hideConfirmDialog() {}});`,
       "/ui/dialog": `export const ConfirmDialog = () => null;`,

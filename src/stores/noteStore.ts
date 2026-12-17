@@ -1,60 +1,8 @@
-import { forgetHeldSpaces, isSpaceHeld } from "../lib/heldSpaceDeletes";
-import { forgetHeldTeams } from "../lib/heldTeamDeletes";
 import { create } from "zustand";
 import logger from "../utils/logger";
-import { syncService } from "../services/SyncService.js";
-import {
-  recordNoteCreateAttempts,
-  resolveRendererCloudNoteCreateBatch,
-} from "../services/noteCreateAck";
-import {
-  createClearedAccountNoteState,
-  invalidateKeyedLoadGenerations,
-  removeNoteFromLists,
-  teardownNoteContainers,
-} from "./noteListOps";
-import {
-  addNoteConflict,
-  clearNoteConflicts,
-  readNoteConflicts,
-  removeNoteConflictId,
-} from "../lib/noteConflictRegistry";
+import { removeNoteFromLists, teardownNoteContainers } from "./noteListOps";
 import { findDefaultFolder } from "../components/notes/shared";
-import {
-  activePrivateSpace,
-  decideNoteWorkspaceScope,
-  isSpaceInWorkspaceScope,
-  spacesInWorkspaceScope,
-  type NoteWorkspaceScopeReason,
-} from "../lib/workspaceSelection";
-import {
-  adoptActiveWorkspaceChoice,
-  onWorkspaceScopePublished,
-  setActiveWorkspaceYieldGuard,
-  useWorkspaceStore,
-} from "./workspaceStore";
-import { readTeamSpacesCapability } from "../lib/teamSpacesCapability";
-import { assertAuthGenerationCurrent, getValidatedAuthGeneration } from "../lib/authRequestContext";
-import type { CloudNote } from "../services/NotesService.js";
-import type {
-  FolderItem,
-  MoveRefusalCode,
-  NoteAccessState,
-  NoteItem,
-  NoteShareInvitation,
-  ShareSettings,
-  SpaceItem,
-  FolderNameClash,
-} from "../types/electron";
-
-export interface NoteShareCacheEntry {
-  share: ShareSettings;
-  invitations: NoteShareInvitation[];
-  access?: NoteAccessState;
-  // Raw token is returned by the API exactly once (on generate or rotate)
-  // and is only kept in memory for the active dialog session.
-  rawToken: string | null;
-}
+import type { FolderItem, NoteItem, SpaceItem, FolderNameClash } from "../types/electron";
 
 export interface ActiveContext {
   spaceId: number;
@@ -74,11 +22,6 @@ interface NoteState {
   activeContext: ActiveContext | null;
   activeNoteId: number | null;
   isTreeLoading: boolean;
-  migration: { total: number; done: number } | null;
-  shareByCloudId: Map<string, NoteShareCacheEntry>;
-  // Cloud versions that arrived while the local row had unpushed edits,
-  // keyed by client_note_id. Consumed by the editor's conflict banner.
-  noteConflicts: Record<string, CloudNote>;
 }
 
 const EXPANDED_STORAGE_KEY = "notesTree.expanded";
@@ -111,40 +54,8 @@ const useNoteStore = create<NoteState>()(() => ({
   activeContext: null,
   activeNoteId: null,
   isTreeLoading: true,
-  migration: null,
-  shareByCloudId: new Map<string, NoteShareCacheEntry>(),
-  noteConflicts: readNoteConflicts(),
 }));
 
-// Drive SyncService's faster pull off the open note. Keyed on activeNoteId (not
-// just open/closed) so switching notes also refreshes, and so account-reset
-// teardown that clears it via setState stops the fast pull too.
-let syncedActiveNoteId: number | null = null;
-useNoteStore.subscribe((state) => {
-  if (state.activeNoteId === syncedActiveNoteId) return;
-  syncedActiveNoteId = state.activeNoteId;
-  syncService.setNoteOpen(state.activeNoteId != null);
-});
-
-// Keeps the open note and container inside the active workspace (rules in
-// decideNoteWorkspaceScope). Leaving a hidden note takes two writes, and the
-// first would read as navigating back into the workspace just left, so
-// reconciling pauses while they apply.
-let applyingWorkspaceScope = false;
-// A note or container the user opened before it loaded (a teamspace created a
-// moment ago, a note whose folder isn't read yet): its first load still counts
-// as the user's navigation, so it may switch workspace then. A workspace
-// switch cancels that.
-let awaitingOpenedNoteId: number | null = null;
-let awaitingOpenedContext: ActiveContext | null = null;
-// Set while the view has no container and waits for the active workspace's
-// Private: one not in the store yet (a workspace this device hasn't opened:
-// main makes it once it hears the workspace), or a switch made while nothing
-// was open. Whichever read brings it lands the view there, unless the user
-// opened a container first.
-let landOnActivePrivate = false;
-// What the tree opened itself rather than the user: the note it selected first
-// and the container it landed on. Neither ever takes the user to another
 // workspace: a list answer that hides one closes it, like a switch.
 let pickedNoteId: number | null = null;
 let pickedContext: ActiveContext | null = null;
@@ -159,206 +70,6 @@ export function markNoteEdited(id: number): void {
   if (id === pickedNoteId) pickedNoteId = null;
 }
 
-// D46: the workspace store asks before a provisional pick yields to the default. The open note
-// or container the user opened (or edited, for the tree's own pick) keeps them where they are
-// when the default's scope would hide it.
-setActiveWorkspaceYieldGuard(({ activeWorkspaceId, workspaces, defaultWorkspaceId }) => {
-  const state = useNoteStore.getState();
-  const spaceById = (id: number): SpaceItem | null =>
-    state.spaces.find((space) => space.id === id) ?? null;
-  const hides = (space: SpaceItem | null): boolean =>
-    space != null &&
-    !isSpaceInWorkspaceScope(space, activeWorkspaceId, workspaces, defaultWorkspaceId);
-  const activeNote = state.activeNoteId != null ? findNoteInState(state, state.activeNoteId) : null;
-  const ownNote = state.activeNoteId != null && state.activeNoteId !== pickedNoteId;
-  const ownContext = state.activeContext != null && state.activeContext !== pickedContext;
-  return (
-    (ownNote &&
-      (activeNote == null ||
-        spaceById(activeNote.space_id) == null ||
-        hides(spaceById(activeNote.space_id)))) ||
-    (ownContext &&
-      state.activeContext != null &&
-      (spaceById(state.activeContext.spaceId) == null ||
-        hides(spaceById(state.activeContext.spaceId))))
-  );
-});
-
-function reconcileWorkspaceScope(
-  trigger: NoteWorkspaceScopeReason,
-  { defaultArrived = false }: { defaultArrived?: boolean } = {}
-): void {
-  if (applyingWorkspaceScope) return;
-  const state = useNoteStore.getState();
-  const { activeWorkspaceId, workspaces, defaultWorkspaceId } = useWorkspaceStore.getState();
-  const spaceById = (id: number): SpaceItem | null =>
-    state.spaces.find((space) => space.id === id) ?? null;
-  const activeNote = state.activeNoteId != null ? findNoteInState(state, state.activeNoteId) : null;
-  const noteSpace = activeNote ? spaceById(activeNote.space_id) : null;
-  const contextSpace = state.activeContext ? spaceById(state.activeContext.spaceId) : null;
-  let reason = trigger;
-  if (noteSpace && awaitingOpenedNoteId === state.activeNoteId) {
-    awaitingOpenedNoteId = null;
-    reason = "navigated";
-  }
-  if (contextSpace && awaitingOpenedContext === state.activeContext) {
-    awaitingOpenedContext = null;
-    reason = "navigated";
-  }
-  if (reason === "navigated") {
-    // Opening something of the active workspace makes it the user's choice, so
-    // the account's default showing up later never moves them out of it (D45).
-    if (activeWorkspaceId != null) {
-      const opensActive = (space: SpaceItem | null, picked: boolean): boolean =>
-        space?.workspace_id === activeWorkspaceId && !picked;
-      if (
-        opensActive(noteSpace, state.activeNoteId === pickedNoteId) ||
-        opensActive(contextSpace, state.activeContext === pickedContext)
-      ) {
-        adoptActiveWorkspaceChoice(activeWorkspaceId);
-      }
-    }
-    // Whichever would take the user away (the note when it's hidden) must be
-    // one they opened.
-    const noteHidden =
-      noteSpace != null &&
-      !isSpaceInWorkspaceScope(noteSpace, activeWorkspaceId, workspaces, defaultWorkspaceId);
-    const picked = noteHidden
-      ? state.activeNoteId === pickedNoteId
-      : state.activeContext != null && state.activeContext === pickedContext;
-    // The default first becoming known claims the pending Private: whatever of it the user has
-    // open closes rather than taking them out of the workspace they're in (D46).
-    const target = noteHidden ? noteSpace : contextSpace;
-    const claimedPending =
-      defaultArrived && target?.kind === "private" && target.workspace_id == null;
-    if (picked || claimedPending) reason = "dataChanged";
-  }
-  const decision = decideNoteWorkspaceScope({
-    reason,
-    activeWorkspaceId,
-    workspaces,
-    defaultWorkspaceId,
-    contextSpace,
-    noteSpace,
-  });
-  if (decision.kind === "none") return;
-  if (decision.kind === "enterWorkspace") {
-    // The switch reconciles again, closing whatever the old workspace left open.
-    useWorkspaceStore.getState().setActiveWorkspaceId(decision.workspaceId);
-    return;
-  }
-  applyingWorkspaceScope = true;
-  try {
-    if (decision.clearNote) setActiveNoteId(null);
-    if (decision.context === "note" && activeNote) {
-      const folderId = activeNote.folder_id ?? null;
-      setActiveContext(activeNote.space_id, folderId);
-      revealContainer(activeNote.space_id, folderId);
-    } else if (decision.context === "default") {
-      const context = defaultContext(state.spaces, state.folders);
-      if (context) {
-        setActiveContext(context.spaceId, context.folderId);
-        revealContainer(context.spaceId, context.folderId);
-      } else {
-        // Never left on a container the workspace hides while its Private is on its way.
-        clearActiveContext();
-      }
-    }
-    if (decision.context !== "keep") pickedContext = useNoteStore.getState().activeContext;
-  } finally {
-    applyingWorkspaceScope = false;
-  }
-}
-
-/** Lands the view on the active workspace's Private once it's in the store, if it's still waiting. */
-function landOnArrivedPrivate(): void {
-  if (!landOnActivePrivate || applyingWorkspaceScope) return;
-  const state = useNoteStore.getState();
-  // Until the tree has loaded, initializeNotesTree picks the context itself.
-  if (state.isTreeLoading) return;
-  if (state.activeContext != null) {
-    landOnActivePrivate = false;
-    return;
-  }
-  const context = defaultContext(state.spaces, state.folders);
-  if (!context) return;
-  applyingWorkspaceScope = true;
-  try {
-    setActiveContext(context.spaceId, context.folderId);
-    revealContainer(context.spaceId, context.folderId);
-    pickedContext = useNoteStore.getState().activeContext;
-  } finally {
-    applyingWorkspaceScope = false;
-  }
-}
-
-useNoteStore.subscribe((state, previous) => {
-  // What reconciling itself opens is never the user's navigation.
-  if (state.activeNoteId !== previous.activeNoteId) {
-    awaitingOpenedNoteId = applyingWorkspaceScope ? null : state.activeNoteId;
-    // Another note opened: the picked one, opened again later, is the user's.
-    if (state.activeNoteId !== pickedNoteId) pickedNoteId = null;
-  }
-  if (state.activeContext !== previous.activeContext) {
-    awaitingOpenedContext = applyingWorkspaceScope ? null : state.activeContext;
-  }
-  if (
-    state.activeContext !== previous.activeContext ||
-    state.activeNoteId !== previous.activeNoteId
-  ) {
-    reconcileWorkspaceScope("navigated");
-  } else if (
-    state.spaces !== previous.spaces ||
-    state.notesByContainer !== previous.notesByContainer
-  ) {
-    reconcileWorkspaceScope("dataChanged");
-  }
-  if (state.spaces !== previous.spaces || state.folders !== previous.folders) {
-    landOnArrivedPrivate();
-  }
-});
-useWorkspaceStore.subscribe((state, previous) => {
-  if (state.activeWorkspaceId !== previous.activeWorkspaceId) {
-    awaitingOpenedNoteId = null;
-    awaitingOpenedContext = null;
-    reconcileWorkspaceScope("workspaceSwitched");
-    // With nothing open (the first list after signing in, a switch away from a
-    // workspace whose Private hadn't arrived), the view lands on this
-    // workspace's Private, or waits for it.
-    landOnActivePrivate = true;
-  } else if (state.workspaces !== previous.workspaces) {
-    // A workspace that just arrived (an accepted invitation) can claim the
-    // space the user already opened.
-    reconcileWorkspaceScope("navigated", {
-      defaultArrived: previous.defaultWorkspaceId == null && state.defaultWorkspaceId != null,
-    });
-  } else if (state.defaultWorkspaceId !== previous.defaultWorkspaceId) {
-    // The pending Private shows in the default workspace alone once that's known.
-    reconcileWorkspaceScope("dataChanged");
-  }
-  landOnArrivedPrivate();
-});
-
-// Main makes the active workspace's Private when it next reads the spaces after
-// hearing the workspace, so a workspace this device hasn't opened yet has none
-// in the store until they're read again. Once per scope; a tree that hasn't
-// loaded yet reads them itself.
-let publishedScopeKey: string | null = null;
-onWorkspaceScopePublished(({ accountId, activeWorkspaceId, defaultWorkspaceId }) => {
-  const key = JSON.stringify([accountId, activeWorkspaceId, defaultWorkspaceId]);
-  if (key === publishedScopeKey) return;
-  publishedScopeKey = key;
-  if (!hasBoundIpcListeners) return;
-  // Folders first, so the Private lands on its default folder when the spaces
-  // bring it (see landOnActivePrivate).
-  void loadFolders()
-    .catch(() => [])
-    .then(() => loadSpaces())
-    .catch(() => {
-      // The next read (any sync event, the next scope) brings the Private in.
-    });
-});
-
 let hasBoundIpcListeners = false;
 const DEFAULT_LIMIT = 50;
 let currentLimit = DEFAULT_LIMIT;
@@ -366,8 +77,6 @@ let loadGeneration = 0;
 let treeLoadGeneration = 0;
 let spacesLoadGeneration = 0;
 let foldersLoadGeneration = 0;
-let migrationGeneration = 0;
-let accountGeneration = 0;
 // Folder navigation requested before folders load; consumed once by initializeNotesTree.
 let pendingFolderPreset: number | null = null;
 
@@ -432,10 +141,6 @@ function ensureIpcListeners() {
       if (note) {
         addNote(note);
         loadFolders();
-        const spaceKind = useNoteStore.getState().spaces.find((s) => s.id === note.space_id)?.kind;
-        if (syncService.canSync() || spaceKind === "team") {
-          syncService.debouncedPush("note", note.id);
-        }
       }
     });
     if (typeof dispose === "function") {
@@ -451,10 +156,6 @@ function ensureIpcListeners() {
     const dispose = subscribe((folder) => {
       if (!folder) return;
       void loadFolders();
-      const spaceKind = useNoteStore.getState().spaces.find((s) => s.id === folder.space_id)?.kind;
-      if (syncService.canSync() || spaceKind === "team") {
-        syncService.debouncedPush("folder", folder.id);
-      }
     });
     if (typeof dispose === "function") disposers.push(dispose);
   }
@@ -467,15 +168,6 @@ function ensureIpcListeners() {
         if (previous && noteContainerKey(previous) !== noteContainerKey(note)) {
           loadFolders();
         }
-        // Sharing is per-note consent, and so is team-space membership: edits
-        // to a shared or team note must reach the cloud promptly even when
-        // the global backup toggle is off (teammates poll for them). A note
-        // that just LEFT a team also pushes promptly — the server row stays
-        // visible to teammates until its scope retraction lands (D6).
-        const spaceKind = useNoteStore.getState().spaces.find((s) => s.id === note.space_id)?.kind;
-        if (note.is_shared || spaceKind === "team" || (note.left_team && note.cloud_id)) {
-          syncService.debouncedPush("note", note.id);
-        }
       }
     });
     if (typeof dispose === "function") {
@@ -487,58 +179,12 @@ function ensureIpcListeners() {
     const dispose = window.electronAPI.onNoteDeleted(({ id }) => {
       removeNote(id);
       loadFolders();
-      // Push the tombstone right away so a shared link stops serving now,
-      // not at the next ambient pass ("manual" bypasses the throttle).
-      syncService.requestSyncAll("manual");
     });
     if (typeof dispose === "function") {
       disposers.push(dispose);
     }
   }
 
-  // Cloud-origin rows applied by a sync pull. Unlike onNoteUpdated, these
-  // must NEVER trigger debouncedPush — they were just pulled from the cloud.
-  // Routing through updateNoteInStore also refreshes an open clean editor
-  // (PersonalNotesView's external-update resync); a dirty editor keeps its
-  // buffer and the conflict-banner path covers it.
-  if (window.electronAPI.onNoteSynced) {
-    const dispose = window.electronAPI.onNoteSynced((note) => {
-      if (!note) return;
-      const state = useNoteStore.getState();
-      // Backfilled team content can reference a space the store hasn't seen.
-      if (!state.spaces.some((s) => s.id === note.space_id)) void loadSpaces();
-      const previous = findNoteInState(state, note.id);
-      if (previous) {
-        updateNoteInStore(note);
-        if (noteContainerKey(previous) !== noteContainerKey(note)) void loadFolders();
-      } else {
-        addNote(note);
-        void loadFolders();
-      }
-    });
-    if (typeof dispose === "function") {
-      disposers.push(dispose);
-    }
-  }
-
-  if (window.electronAPI.onFolderSynced) {
-    const dispose = window.electronAPI.onFolderSynced((folder) => {
-      if (!folder) return;
-      void loadFolders();
-      void loadSpaces();
-      // A pulled folder change (rename, space move, revocation relocation)
-      // can invalidate its cached container — re-read it if loaded.
-      const key = folderContainerKey(folder.id);
-      if (useNoteStore.getState().notesByContainer[key]) void loadContainerNotes(key);
-    });
-    if (typeof dispose === "function") {
-      disposers.push(dispose);
-    }
-  }
-
-  // Folder hard-deletes (pulled tombstones, revocation cascades, and the
-  // echo of local deletes) — drop the container and refresh counts. The
-  // UI-originated deleteFolder already cleaned up by the time the echo
   // arrives, so every step here is idempotent.
   if (window.electronAPI.onFolderDeleted) {
     const dispose = window.electronAPI.onFolderDeleted(({ id }) => {
@@ -574,98 +220,6 @@ function ensureIpcListeners() {
     }
   }
 
-  // Conflict signals rebroadcast through the main process because the sync
-  // pull usually runs in the overlay window, not the one showing the editor.
-  // Broadcasts echo to the emitting window; both setters are idempotent.
-  if (window.electronAPI.onSyncEvent) {
-    const dispose = window.electronAPI.onSyncEvent(({ name, payload }) => {
-      if (name === "note-conflict") {
-        const data = payload as { clientNoteId?: string; cloudNote?: CloudNote } | undefined;
-        if (data?.clientNoteId && data.cloudNote) {
-          setNoteConflict(data.clientNoteId, data.cloudNote);
-        }
-      } else if (name === "note-conflict-clear") {
-        const data = payload as { clientNoteId?: string } | undefined;
-        if (data?.clientNoteId) clearNoteConflict(data.clientNoteId);
-      }
-    });
-    if (typeof dispose === "function") {
-      disposers.push(dispose);
-    }
-  }
-
-  if (window.electronAPI.onSpacePurged) {
-    const dispose = window.electronAPI.onSpacePurged(({ spaceId }) => {
-      handleSpacePurged(spaceId);
-    });
-    if (typeof dispose === "function") {
-      disposers.push(dispose);
-    }
-  }
-
-  // Space rows written by a sync pull or membership mutation.
-  if (window.electronAPI.onSpaceSynced) {
-    const dispose = window.electronAPI.onSpaceSynced((space) => {
-      if (!space) return;
-      if (space.kind !== "private") {
-        void loadSpaces();
-        return;
-      }
-      // Binding and relocation change local containers without note sync events.
-      const generation = accountGeneration;
-      const selectedId = useNoteStore.getState().activeNoteId;
-      void (async (): Promise<void> => {
-        if (selectedId != null) {
-          const note = await window.electronAPI.getNote(selectedId);
-          if (generation !== accountGeneration) return;
-          if (note && useNoteStore.getState().activeNoteId === selectedId) {
-            await ensureContainerLoaded(noteContainerKey(note));
-            if (generation !== accountGeneration) return;
-            if (useNoteStore.getState().activeNoteId === selectedId) updateNoteInStore(note);
-          }
-        }
-        await loadFolders();
-        if (generation !== accountGeneration) return;
-        await loadSpaces();
-        if (generation !== accountGeneration) return;
-        const state = useNoteStore.getState();
-        const validKeys = new Set([
-          ...state.spaces.map((item) => spaceContainerKey(item.id)),
-          ...state.folders.map((item) => folderContainerKey(item.id)),
-        ]);
-        const notesByContainer = Object.fromEntries(
-          Object.entries(state.notesByContainer).filter(([key]) => validKeys.has(key))
-        );
-        applyContainers(notesByContainer);
-        const current = useNoteStore.getState();
-        const context = current.activeContext;
-        if (
-          context &&
-          (!current.spaces.some((item) => item.id === context.spaceId) ||
-            (context.folderId != null &&
-              !current.folders.some((item) => item.id === context.folderId)))
-        ) {
-          const note =
-            current.activeNoteId != null ? findNoteInState(current, current.activeNoteId) : null;
-          const target = note
-            ? { spaceId: note.space_id, folderId: note.folder_id }
-            : defaultContext(current.spaces, current.folders);
-          if (target) setActiveContext(target.spaceId, target.folderId);
-        }
-        await Promise.all(Object.keys(notesByContainer).map((key) => loadContainerNotes(key)));
-      })().catch((error: unknown) =>
-        logger.warn(
-          "Failed to refresh relocated private notes",
-          { error: (error as Error).message },
-          "notes"
-        )
-      );
-    });
-    if (typeof dispose === "function") {
-      disposers.push(dispose);
-    }
-  }
-
   hasBoundIpcListeners = true;
 
   window.addEventListener("beforeunload", () => {
@@ -678,7 +232,7 @@ export async function loadSpaces(): Promise<SpaceItem[]> {
   const items = (await window.electronAPI.getSpaces?.()) ?? [];
   // A newer load may have resolved first.
   if (gen !== spacesLoadGeneration) return items;
-  const visible = items.filter((space) => !isSpaceHeld(space.id));
+  const visible = items;
   useNoteStore.setState({ spaces: visible });
   return visible;
 }
@@ -697,22 +251,17 @@ export async function loadFolders(): Promise<FolderItem[]> {
     else if (c.space_id != null) spaceRootCounts[c.space_id] = c.count;
   });
   useNoteStore.setState({
-    folders: items.filter((folder) => !isSpaceHeld(folder.space_id)),
+    folders: items,
     folderCounts,
     spaceRootCounts,
   });
   return items;
 }
 
-// The notification does not boot SyncService. A mounted panel refreshes local
-// rows first, then lets the existing sync policy decide whether to push them.
 export function subscribeMeetingNotificationFolders(): (() => void) | undefined {
-  return window.electronAPI.onMeetingNotificationFolderCreated?.(async ({ folderId }) => {
+  return window.electronAPI.onMeetingNotificationFolderCreated?.(async () => {
     try {
-      const folders = await loadFolders();
-      if (folders.some((folder) => folder.id === folderId)) {
-        syncService.debouncedPush("folder", folderId);
-      }
+      await loadFolders();
     } catch {
       /* Startup loading and pending SQLite rows recover a lost hint. */
     }
@@ -721,46 +270,6 @@ export function subscribeMeetingNotificationFolders(): (() => void) | undefined 
 
 const containerLoadGenerations = new Map<string, number>();
 const containerLoadsInFlight = new Map<string, Promise<NoteItem[]>>();
-
-/**
- * Synchronously remove account-scoped renderer state and invalidate every
- * async load that could otherwise repopulate it after the database purge.
- * IPC listeners stay bound; the next mounted notes view reloads clean state.
- */
-export function resetForAccountChange(): void {
-  currentLimit = DEFAULT_LIMIT;
-  loadGeneration += 1;
-  treeLoadGeneration += 1;
-  spacesLoadGeneration += 1;
-  foldersLoadGeneration += 1;
-  migrationGeneration += 1;
-  accountGeneration += 1;
-  pendingFolderPreset = null;
-  purgeDisplacedNote = null;
-  landOnActivePrivate = false;
-  pickedNoteId = null;
-  pickedContext = null;
-  notesDeletedHere.clear();
-  // The next account's first scope reads the spaces again, even one that names
-  // the same workspaces (the same account signing back in).
-  publishedScopeKey = null;
-  hiddenSpaces.clear();
-  forgetHeldSpaces();
-  forgetHeldTeams();
-
-  invalidateKeyedLoadGenerations(containerLoadGenerations);
-  containerLoadsInFlight.clear();
-
-  try {
-    localStorage.removeItem(EXPANDED_STORAGE_KEY);
-  } catch {
-    // In-memory state is still cleared below.
-  }
-  clearNoteConflicts();
-  useNoteStore.setState(
-    createClearedAccountNoteState<SpaceItem, FolderItem, NoteShareCacheEntry, CloudNote>()
-  );
-}
 
 export async function loadContainerNotes(
   key: string,
@@ -819,20 +328,12 @@ async function withOpenNote(key: string, items: NoteItem[]): Promise<NoteItem[]>
  */
 export async function ensureNoteLoaded(id: number): Promise<void> {
   if (getNoteFromStore(id)) return;
-  const accountGen = accountGeneration;
   const note = await window.electronAPI.getNote(id);
-  if (accountGen !== accountGeneration || !note || note.deleted_at) return;
+  if (!note || note.deleted_at) return;
   const key = noteContainerKey(note);
   await ensureContainerLoaded(key);
-  if (accountGen !== accountGeneration) return;
   const refreshed = await window.electronAPI.getNote(id);
-  if (
-    accountGen !== accountGeneration ||
-    !refreshed ||
-    refreshed.deleted_at ||
-    noteContainerKey(refreshed) !== key
-  )
-    return;
+  if (!refreshed || refreshed.deleted_at || noteContainerKey(refreshed) !== key) return;
   const state = useNoteStore.getState();
   if (findNoteInState(state, id)) return;
   applyContainers({
@@ -889,10 +390,7 @@ export function clearActiveContext(): void {
 
 // The active workspace's Private, on its default folder.
 function activePrivateContext(spaces: SpaceItem[], folders: FolderItem[]): ActiveContext | null {
-  const { activeWorkspaceId, workspaces, defaultWorkspaceId } = useWorkspaceStore.getState();
-  const privateSpace = activePrivateSpace(
-    spacesInWorkspaceScope(spaces, activeWorkspaceId, workspaces, defaultWorkspaceId)
-  );
+  const privateSpace = spaces[0];
   if (!privateSpace) return null;
   const privateFolders = folders.filter((f) => f.space_id === privateSpace.id);
   const initialFolder = findDefaultFolder(privateFolders) ?? privateFolders[0];
@@ -903,7 +401,6 @@ function activePrivateContext(spaces: SpaceItem[], folders: FolderItem[]): Activ
 // Private. Not in the store yet, the view waits for it (see landOnActivePrivate).
 function defaultContext(spaces: SpaceItem[], folders: FolderItem[]): ActiveContext | null {
   const context = activePrivateContext(spaces, folders);
-  landOnActivePrivate = context == null;
   return context;
 }
 
@@ -965,8 +462,6 @@ export async function initializeNotesTree(): Promise<void> {
   } finally {
     if (gen === treeLoadGeneration) {
       useNoteStore.setState({ isTreeLoading: false });
-      // A read during the load may have brought the Private this load lacked.
-      landOnArrivedPrivate();
     }
   }
 }
@@ -1048,167 +543,6 @@ export function removeNote(id: number): void {
 // The note the user was reading when its space's purge cleared activeNoteId.
 // The space-revoked toast (raised afterwards, from whichever window ran the
 // sync pass) names it; consume-once and short-lived so a stale memo can't
-// attach to a later, unrelated revocation.
-let purgeDisplacedNote: { spaceId: number; title: string | null; at: number } | null = null;
-const PURGE_DISPLACED_NOTE_TTL_MS = 30_000;
-
-// What a held delete took out of state, for the real purge that follows: by then the store no
-// longer lists the space, and its cleanup still has to find everything that belonged to it.
-const hiddenSpaces = new Map<number, { cloudSpaceId: string | null; folderIds: number[] }>();
-
-export function getAccountGeneration(): number {
-  return accountGeneration;
-}
-
-export function readPurgeDisplacedNote(spaceId: number): { title: string | null } | null {
-  const memo = purgeDisplacedNote;
-  if (!memo || memo.spaceId !== spaceId || Date.now() - memo.at > PURGE_DISPLACED_NOTE_TTL_MS) {
-    return null;
-  }
-  purgeDisplacedNote = null;
-  return { title: memo.title };
-}
-
-// `holding`: a held delete, which may yet be undone. Only the view goes, so what isn't the view's
-// (unresolved conflicts, which gate the next push) stays until the purge is real.
-function handleSpacePurged(spaceId: number, { holding = false } = {}): void {
-  const state = useNoteStore.getState();
-  const hidden = hiddenSpaces.get(spaceId);
-  if (!holding) hiddenSpaces.delete(spaceId);
-  const purgedCloudSpaceId =
-    state.spaces.find((s) => s.id === spaceId)?.cloud_space_id ?? hidden?.cloudSpaceId ?? null;
-  const removedKeys = new Set<string>([spaceContainerKey(spaceId)]);
-  state.folders.forEach((f) => {
-    if (f.space_id === spaceId) removedKeys.add(folderContainerKey(f.id));
-  });
-  hidden?.folderIds.forEach((id) => removedKeys.add(folderContainerKey(id)));
-
-  const teardown = teardownNoteContainers(state, removedKeys);
-  const folderCounts = { ...state.folderCounts };
-  state.folders.forEach((f) => {
-    if (f.space_id === spaceId) delete folderCounts[f.id];
-  });
-  const spaceRootCounts = { ...state.spaceRootCounts };
-  delete spaceRootCounts[spaceId];
-  persistExpandedContainers(teardown.expandedContainers);
-
-  // Purge completeness (plan §5.4): purged notes' share-cache entries (which
-  // can hold raw link tokens) and conflict banners (which hold full cloud
-  // copies) must not outlive the space in renderer memory. Conflicts are
-  // matched by the team's cloud id too, since their notes' containers may
-  // never have been loaded.
-  const purgedCloudIds = new Set<string>();
-  const purgedClientIds = new Set<string>();
-  teardown.removedNotes.forEach((note) => {
-    if (note.cloud_id) purgedCloudIds.add(note.cloud_id);
-    purgedClientIds.add(note.client_note_id);
-  });
-  const shareByCloudId = new Map(state.shareByCloudId);
-  purgedCloudIds.forEach((id) => shareByCloudId.delete(id));
-  const noteConflicts = holding
-    ? state.noteConflicts
-    : Object.fromEntries(
-        Object.entries(state.noteConflicts).filter(
-          ([clientId, cloudNote]) =>
-            !purgedClientIds.has(clientId) &&
-            (purgedCloudSpaceId == null || cloudNote.space_id !== purgedCloudSpaceId)
-        )
-      );
-  Object.keys(state.noteConflicts).forEach((clientId) => {
-    if (!(clientId in noteConflicts)) removeNoteConflictId(clientId);
-  });
-
-  const extra: Partial<NoteState> = {
-    spaces: state.spaces.filter((s) => s.id !== spaceId),
-    folders: state.folders.filter((f) => f.space_id !== spaceId),
-    folderCounts,
-    spaceRootCounts,
-    expandedContainers: teardown.expandedContainers,
-    activeNoteId: teardown.activeNoteId,
-    shareByCloudId,
-    noteConflicts,
-  };
-  const activeNote = state.activeNoteId != null ? findNoteInState(state, state.activeNoteId) : null;
-  if (activeNote?.space_id === spaceId) {
-    extra.activeNoteId = null;
-    // Only synced rows are deleted by the purge; dirty rows relocate to
-    // Personal and already announce themselves with a titled toast.
-    if (!holding && activeNote.sync_status === "synced" && activeNote.cloud_id) {
-      purgeDisplacedNote = { spaceId, title: activeNote.title, at: Date.now() };
-    }
-  }
-
-  let fallbackContext: ActiveContext | null = null;
-  if (state.activeContext?.spaceId === spaceId) {
-    fallbackContext = defaultContext(extra.spaces ?? [], state.folders);
-    extra.activeContext = fallbackContext;
-    pickedContext = fallbackContext;
-    extra.notes = fallbackContext
-      ? (teardown.notesByContainer[contextContainerKey(fallbackContext)] ?? [])
-      : [];
-  }
-  useNoteStore.setState({ notesByContainer: teardown.notesByContainer, ...extra });
-  if (fallbackContext) void ensureContainerLoaded(contextContainerKey(fallbackContext));
-  // The purge relocates never-synced notes to a Private's root (the space's
-  // workspace's or the default's) — refresh counts, and those roots already cached.
-  void loadFolders();
-  for (const space of state.spaces) {
-    if (space.kind !== "private" || space.id === spaceId) continue;
-    const privateRootKey = spaceContainerKey(space.id);
-    if (useNoteStore.getState().notesByContainer[privateRootKey]) {
-      void loadContainerNotes(privateRootKey);
-    }
-  }
-}
-
-/**
- * Takes a space whose delete is being held out of the view, as its purge would, while its rows stay
- * on this device. The result brings it back; `reopen` also returns to where the person was, unless
- * they have since gone elsewhere.
- */
-export function hideSpaceInView(spaceId: number): (reopen: boolean) => Promise<void> {
-  const before = useNoteStore.getState();
-  const { activeContext, expandedContainers } = before;
-  const openNote =
-    before.activeNoteId != null ? findNoteInState(before, before.activeNoteId) : null;
-  const noteToReopen = openNote?.space_id === spaceId ? openNote : null;
-  const contextToReopen = activeContext?.spaceId === spaceId ? activeContext : null;
-  const workspaceAtHide = useWorkspaceStore.getState().activeWorkspaceId;
-  hiddenSpaces.set(spaceId, {
-    cloudSpaceId: before.spaces.find((s) => s.id === spaceId)?.cloud_space_id ?? null,
-    folderIds: before.folders.filter((f) => f.space_id === spaceId).map((f) => f.id),
-  });
-  handleSpacePurged(spaceId, { holding: true });
-  const hiddenState = useNoteStore.getState();
-  const fallback = hiddenState.activeContext;
-  const expandedHere = [...expandedContainers].filter(
-    (key) => !hiddenState.expandedContainers.has(key)
-  );
-
-  return async (reopen) => {
-    hiddenSpaces.delete(spaceId);
-    await Promise.all([loadSpaces(), loadFolders()]);
-    if (!reopen) return;
-    const now = useNoteStore.getState();
-    const expanded = new Set([...now.expandedContainers, ...expandedHere]);
-    persistExpandedContainers(expanded);
-    useNoteStore.setState({ expandedContainers: expanded });
-    const stayed =
-      now.activeContext === fallback &&
-      useWorkspaceStore.getState().activeWorkspaceId === workspaceAtHide;
-    if (!stayed) return;
-    if (contextToReopen) setActiveContext(contextToReopen.spaceId, contextToReopen.folderId);
-    if (noteToReopen && now.activeNoteId == null) {
-      await ensureContainerLoaded(
-        noteToReopen.folder_id != null
-          ? folderContainerKey(noteToReopen.folder_id)
-          : spaceContainerKey(spaceId)
-      );
-      setActiveNoteId(noteToReopen.id);
-    }
-  };
-}
-
 export async function createFolder(
   name: string,
   spaceId: number,
@@ -1216,10 +550,9 @@ export async function createFolder(
 ): Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash> {
   // Main reads its third argument as a write guard; the UI's folder writes
   // carry none, as on main, and an explicit null would read as a stale write.
-  const result = await window.electronAPI.createFolder(name, spaceId, undefined, parentFolderId);
+  const result = await window.electronAPI.createFolder(name, spaceId, parentFolderId);
   if (result.success && result.folder) {
     await loadFolders();
-    syncService.debouncedPush("folder", result.folder.id);
   }
   return result;
 }
@@ -1231,7 +564,6 @@ export async function renameFolder(
   const result = await window.electronAPI.renameFolder(id, name);
   if (result.success) {
     await loadFolders();
-    syncService.debouncedPush("folder", id);
   }
   return result;
 }
@@ -1244,7 +576,6 @@ export async function setFolderParent(
   const result = await window.electronAPI.setFolderParent(id, parentFolderId);
   if (result.success) {
     await loadFolders();
-    syncService.debouncedPush("folder", id);
   }
   return result;
 }
@@ -1309,61 +640,7 @@ export async function deleteFolder(id: number): Promise<{ success: boolean; erro
     }
   }
   await loadFolders();
-  syncService.requestSyncAll("manual");
   return result;
-}
-
-export async function moveFolderToSpace(
-  folderId: number,
-  spaceId: number
-): Promise<
-  {
-    success: boolean;
-    folder?: FolderItem;
-    error?: string;
-    code?: MoveRefusalCode;
-  } & FolderNameClash
-> {
-  const result = await window.electronAPI.moveFolderToSpace(folderId, spaceId);
-  if (!result.success) return result;
-
-  await loadFolders();
-  const { folders, notesByContainer } = useNoteStore.getState();
-  const keys = folderAndSubfolderKeys(folders, folderId);
-  // Refresh the loaded containers so their notes carry the new space_id.
-  await Promise.all(
-    keys.filter((key) => notesByContainer[key]).map((key) => loadContainerNotes(key))
-  );
-  const { activeContext } = useNoteStore.getState();
-  if (
-    activeContext &&
-    activeContext.spaceId !== spaceId &&
-    keys.includes(contextContainerKey(activeContext))
-  ) {
-    useNoteStore.setState({ activeContext: { spaceId, folderId: activeContext.folderId } });
-  }
-  syncService.requestSyncAll("manual");
-  return result;
-}
-
-export async function updateSpaceMeta(
-  id: number,
-  updates: { name?: string; emoji?: string | null }
-): Promise<{ success: boolean; space?: SpaceItem; error?: string }> {
-  const result = (await window.electronAPI.updateSpace?.(id, updates)) ?? { success: false };
-  if (result.success && result.space) {
-    const updated = result.space;
-    const { spaces } = useNoteStore.getState();
-    useNoteStore.setState({ spaces: spaces.map((s) => (s.id === id ? updated : s)) });
-  }
-  return result;
-}
-
-/** Local purge (dev override); store cleanup happens via the space-purged broadcast. */
-export async function purgeSpace(
-  id: number
-): Promise<{ success: boolean; error?: string; relocatedCount?: number }> {
-  return (await window.electronAPI.purgeSpace?.(id)) ?? { success: false };
 }
 
 export function setActiveNoteId(id: number | null): void {
@@ -1495,174 +772,4 @@ export function useActiveNote(): NoteItem | null {
   return useNoteStore((state) =>
     state.activeNoteId != null ? findNoteInState(state, state.activeNoteId) : null
   );
-}
-
-export function useMigration(): { total: number; done: number } | null {
-  return useNoteStore((state) => state.migration);
-}
-
-export async function startMigration(): Promise<void> {
-  if (!syncService.canSync()) return;
-  const authGeneration = getValidatedAuthGeneration();
-  if (authGeneration == null) return;
-  const gen = ++migrationGeneration;
-  const accountGen = accountGeneration;
-  const requestStillCurrent = (): boolean =>
-    accountGen === accountGeneration && getValidatedAuthGeneration() === authGeneration;
-  const allNotes = (await window.electronAPI.getNotes(null, 9999, null)) ?? [];
-  await assertAuthGenerationCurrent(authGeneration);
-  const spaces = (await window.electronAPI.getSpaces?.()) ?? [];
-  await assertAuthGenerationCurrent(authGeneration);
-  if (gen !== migrationGeneration || !requestStillCurrent() || !syncService.canSync()) return;
-  // Private notes follow Backup consent. Team notes must carry their cloud
-  // scope so this upload sweep cannot file them as personal notes.
-  const teamScopes = new Map(
-    readTeamSpacesCapability()
-      ? spaces
-          .filter((s) => s.kind === "team" && s.cloud_space_id)
-          .map((s) => [s.id, { workspace_id: s.workspace_id, space_id: s.cloud_space_id }])
-      : []
-  );
-  const privateScopes = new Map(
-    spaces
-      .filter((space) => space.kind === "private")
-      .map((space) => [space.id, { private_workspace_id: space.workspace_id ?? null }])
-  );
-  const unsynced = allNotes.filter(
-    (note) => !note.cloud_id && (privateScopes.has(note.space_id) || teamScopes.has(note.space_id))
-  );
-  if (unsynced.length === 0) return;
-
-  useNoteStore.setState({ migration: { total: unsynced.length, done: 0 } });
-
-  const { NotesService } = await import("../services/NotesService.js");
-  const CHUNK_SIZE = 50;
-
-  for (let i = 0; i < unsynced.length; i += CHUNK_SIZE) {
-    if (gen !== migrationGeneration || !requestStillCurrent() || !syncService.canSync()) break;
-    const chunk = unsynced.slice(i, i + CHUNK_SIZE);
-    try {
-      const recorded = await recordNoteCreateAttempts(
-        chunk.map((n) => n.client_note_id),
-        authGeneration
-      );
-      await assertAuthGenerationCurrent(authGeneration);
-      const sendable = chunk.filter((n) => recorded.has(n.client_note_id));
-      if (sendable.length === 0) continue;
-      if (gen !== migrationGeneration || !requestStillCurrent() || !syncService.canSync()) break;
-      const { created } = await NotesService.batchCreate(
-        sendable.map((n) => ({
-          client_note_id: n.client_note_id,
-          title: n.title,
-          content: n.content,
-          enhanced_content: n.enhanced_content,
-          enhancement_prompt: n.enhancement_prompt,
-          enhancement_template_id: n.enhancement_template_id,
-          enhanced_at_content_hash: n.enhanced_at_content_hash,
-          note_type: n.note_type,
-          source_file: n.source_file,
-          audio_duration_seconds: n.audio_duration_seconds,
-          created_at: n.created_at,
-          updated_at: n.updated_at,
-          ...(teamScopes.get(n.space_id) ?? privateScopes.get(n.space_id)),
-        })),
-        authGeneration
-      );
-      // A reset may invalidate the UI migration while the POST is in flight.
-      // Still run every response through the atomic identity/snapshot guard so
-      // a purged fork is untouched and its proven cloud orphan is cleaned up.
-      await resolveRendererCloudNoteCreateBatch(
-        sendable,
-        created,
-        (cloudId) => NotesService.delete(cloudId, authGeneration),
-        // Migration POSTs intentionally omit transcript/diarization fields
-        // and folder mapping. Adopt the id/base but leave the row pending so
-        // SyncService follows with the complete PATCH.
-        {
-          settleIfUnchanged: false,
-          expectedAuthGeneration: authGeneration,
-          // Starting a newer migration supersedes only this run's progress.
-          // Both runs target the same account and idempotent cloud identity;
-          // only an account reset makes the response an orphan to delete.
-          requestStillCurrent,
-        }
-      );
-      if (gen !== migrationGeneration) return;
-      useNoteStore.setState((s) => ({
-        migration: s.migration
-          ? {
-              total: s.migration.total,
-              done: Math.min(s.migration.done + chunk.length, s.migration.total),
-            }
-          : null,
-      }));
-    } catch (err) {
-      console.error("Migration chunk failed:", err);
-    }
-  }
-
-  if (gen === migrationGeneration) useNoteStore.setState({ migration: null });
-}
-
-export function setNoteConflict(clientNoteId: string, cloudNote: CloudNote): void {
-  addNoteConflict(clientNoteId, cloudNote);
-  const { noteConflicts } = useNoteStore.getState();
-  useNoteStore.setState({ noteConflicts: { ...noteConflicts, [clientNoteId]: cloudNote } });
-}
-
-export function clearNoteConflict(clientNoteId: string): void {
-  // Unblock the push gate even when the in-memory banner state is gone
-  // (e.g. cleared in another window or dropped by a restart).
-  removeNoteConflictId(clientNoteId);
-  const { noteConflicts } = useNoteStore.getState();
-  if (!(clientNoteId in noteConflicts)) return;
-  const next = { ...noteConflicts };
-  delete next[clientNoteId];
-  useNoteStore.setState({ noteConflicts: next });
-}
-
-export function useNoteConflict(clientNoteId: string | null): CloudNote | null {
-  return useNoteStore((state) =>
-    clientNoteId ? (state.noteConflicts[clientNoteId] ?? null) : null
-  );
-}
-
-export async function persistNoteShareState(
-  noteId: number,
-  updates: { is_shared: number; share_token?: string | null }
-): Promise<void> {
-  await window.electronAPI.updateNoteShareState(noteId, updates);
-}
-
-export function getShareCacheEntry(cloudId: string): NoteShareCacheEntry | null {
-  return useNoteStore.getState().shareByCloudId.get(cloudId) ?? null;
-}
-
-export function updateShareCache(
-  cloudId: string,
-  updater: (current: NoteShareCacheEntry | undefined) => Partial<NoteShareCacheEntry>
-): void {
-  const { shareByCloudId } = useNoteStore.getState();
-  const next = new Map(shareByCloudId);
-  const current = next.get(cloudId);
-  const updated = { ...current, ...updater(current) };
-  if (
-    updated.share === undefined ||
-    updated.invitations === undefined ||
-    updated.rawToken === undefined
-  ) {
-    throw new Error("A new share cache entry requires share, invitations, and rawToken");
-  }
-  next.set(cloudId, updated);
-  useNoteStore.setState({ shareByCloudId: next });
-}
-
-export function useShareCacheEntry(cloudId: string | null): NoteShareCacheEntry | null {
-  return useNoteStore((state) => (cloudId ? (state.shareByCloudId.get(cloudId) ?? null) : null));
-}
-
-// Whole-map subscription for list surfaces (the tree gates per-note actions
-// on loaded ACLs); per-note consumers should prefer useShareCacheEntry.
-export function useShareCache(): Map<string, NoteShareCacheEntry> {
-  return useNoteStore((state) => state.shareByCloudId);
 }

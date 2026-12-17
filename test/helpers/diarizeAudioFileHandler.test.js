@@ -1,4 +1,4 @@
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -94,6 +94,7 @@ test.before(() => {
   const Ctor = IPCHandlers.default || IPCHandlers;
   const target = {
     _uploadCancelRegistry: { register: () => ({ signal: undefined, release: () => {} }) },
+    runAudioOperation: Ctor.prototype.runAudioOperation,
     diarizationManager: {
       isModelDownloaded: () => true,
       diarize: async (_wavPath, options) => {
@@ -103,7 +104,7 @@ test.before(() => {
     },
   };
   Ctor.prototype.setupHandlers.call(
-    withDevicePolicy(new Proxy(target, { get: (t, prop) => (prop in t ? t[prop] : anything()) }))
+    withHandlerState(new Proxy(target, { get: (t, prop) => (prop in t ? t[prop] : anything()) }))
   );
   handler = handlers.get("diarize-audio-file");
   assert.ok(handler, "diarize-audio-file must be registered");

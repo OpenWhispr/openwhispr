@@ -2,11 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const React = require("react");
 const { createRoot } = require("react-dom/client");
-const {
-  createRendererServer,
-  installBrowserGlobals,
-  SIGNED_OUT_AUTH_MOCK,
-} = require("../lib/rendererTestHarness");
+const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 const { installInteractiveDom } = require("../lib/interactiveDom");
 
 for (const boundary of [
@@ -49,21 +45,10 @@ for (const boundary of [
     const writes = [];
     let requests = 0;
     const replies = [];
-    const protectedNotes = [];
     installBrowserGlobals(t, {
       window: {
         electronAPI: {
           getPrivateSpaceId: async () => 1,
-          getDatabaseAccountScope: async () => ({ accountId: null, visibleAccountId: null }),
-          getNoteWriteGuard: async () => ({ accountId: null, authGeneration: 0 }),
-          protectConversation: async (id, references, deviceOnly, accountId) => {
-            assert.equal(id, 1);
-            assert.deepEqual(references, [{ id: 7, space_id: 1 }]);
-            assert.equal(deviceOnly, false);
-            assert.equal(accountId, null);
-            protectedNotes.push(references);
-            return { success: true };
-          },
           getConversationsForNote: async () => [],
           createAgentConversation: async () => {
             if (boundary === "conversation creation") await pause();
@@ -90,25 +75,27 @@ for (const boundary of [
       },
     });
     const container = installInteractiveDom(t);
-    const vite = await createRendererServer(t, { mockModules: SIGNED_OUT_AUTH_MOCK });
+    const vite = await createRendererServer(t, {});
     const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-    const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-    usePolicyStore.setState({ status: "unmanaged", policy: null });
-    useSettingsStore.setState({ isSignedIn: true, chatAgentMode: "openwhispr" });
+    useSettingsStore.setState({
+      chatAgentMode: "providers",
+      chatAgentProvider: "openai",
+      chatAgentModel: "gpt-5-mini",
+    });
     reasoning = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
-    const { syncService } = await vite.ssrLoadModule("/services/SyncService.ts");
-    t.mock.method(syncService, "debouncedPush", () => {});
-    t.mock.method(reasoning, "processTextStreamingCloud", (_messages, config) =>
-      (async function* () {
-        requests += 1;
-        await config.executeToolCall(
-          "update_note",
-          JSON.stringify({ id: 7, clear_fields: ["summary"] }),
-          "edit"
-        );
-        yield { type: "content", text: "Removed it." };
-        yield { type: "done", finishReason: "stop" };
-      })()
+    t.mock.method(
+      reasoning,
+      "processTextStreamingAI",
+      (_messages, _model, _provider, _config, tools) =>
+        (async function* () {
+          requests += 1;
+          await tools.update_note.execute(
+            { id: 7, clear_fields: ["summary"] },
+            { toolCallId: "edit", messages: [] }
+          );
+          yield { type: "content", text: "Removed it." };
+          yield { type: "done", finishReason: "stop" };
+        })()
     );
     const { useEmbeddedChat } = await vite.ssrLoadModule("/hooks/useEmbeddedChat.ts");
     let chat;
@@ -141,7 +128,6 @@ for (const boundary of [
       await sending;
     });
     assert.equal(requests, boundary === "note read" ? 1 : 0);
-    assert.equal(protectedNotes.length, boundary === "note read" ? 1 : 0);
     assert.deepEqual(writes, []);
     assert.deepEqual(replies, []);
     assert.deepEqual(chat.messages, []);

@@ -14,7 +14,6 @@ import {
   useMeetingRecordingStore,
   type StartRecordingResult,
 } from "../stores/meetingRecordingStore";
-import { useTranscriptionContextAllowed } from "./usePolicy";
 import { getMeetingNoteRecordingArgs } from "../helpers/meetingRecordingNote";
 
 /** Start a meeting recording seeded with the note's transcript and speaker setup. */
@@ -35,19 +34,18 @@ export function startRecordingForNote(
 }
 
 /**
- * Creates a note, opens it, and starts recording into it unless policy keeps that
- * manual. A null space resolves to the private space in the database, so this works
+ * Creates a note, opens it, and starts recording into it when `canAutoStart` allows.
+ * A null space resolves to the private space in the database, so this works
  * before the Notes tree loads.
  */
 export function useCreateNote(canAutoStart: () => boolean) {
   const { t } = useTranslation();
   const activeContext = useActiveContext();
   const isRecording = useMeetingRecordingStore((s) => s.isRecording);
-  const recordingAllowed = useTranscriptionContextAllowed("meeting");
 
   const createNoteIn = useCallback(
     async (spaceId: number | null, folderId: number | null) => {
-      const willAutoRecord = recordingAllowed && !isRecording && canAutoStart();
+      const willAutoRecord = !isRecording && canAutoStart();
       if (willAutoRecord) {
         void prepareTranscription();
       }
@@ -67,13 +65,13 @@ export function useCreateNote(canAutoStart: () => boolean) {
       setActiveContext(result.note.space_id, result.note.folder_id);
       revealContainer(result.note.space_id, result.note.folder_id);
       setActiveNoteId(result.note.id);
-      if (recordingAllowed && !isRecording && canAutoStart()) {
+      if (!isRecording && canAutoStart()) {
         void startRecordingForNote(result.note, undefined, "new-note", canAutoStart);
       } else if (willAutoRecord) {
         cancelPreparedTranscription();
       }
     },
-    [t, recordingAllowed, isRecording, canAutoStart]
+    [t, isRecording, canAutoStart]
   );
 
   const createNote = useCallback(

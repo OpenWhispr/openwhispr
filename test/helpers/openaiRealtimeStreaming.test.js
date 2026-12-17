@@ -363,23 +363,6 @@ test("managed socket setup redacts raw failures and retains keyed application re
   }
 });
 
-test("managed handshake authentication failures retain the safe setup classification", async () => {
-  const OpenAIRealtimeStreaming = (await load()).default;
-  const { safeCheckCode } = require("../../src/helpers/enterpriseAudioSetup");
-  for (const status of [401, 403]) {
-    const streaming = new OpenAIRealtimeStreaming();
-    const socket = makeFakeSocket(WS.CONNECTING);
-    const pending = streaming.connect({ mode: "enterprise", createSocket: async () => socket });
-    await new Promise(setImmediate);
-    socket.emit("error", new Error(`Unexpected server response: ${status}`));
-    await assert.rejects(pending, (error) => {
-      assert.equal(error.code, "MANAGED_AUTH_REJECTED");
-      assert.equal(safeCheckCode(error), "AUTH_REJECTED");
-      return true;
-    });
-  }
-});
-
 test("sendAudio buffers frames arriving before the socket exists (token-fetch window)", async () => {
   const OpenAIRealtimeStreaming = (await load()).default;
   const streaming = new OpenAIRealtimeStreaming();

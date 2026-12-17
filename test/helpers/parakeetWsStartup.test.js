@@ -437,32 +437,6 @@ test("an explicit stop during biased startup prevents the fallback from respawni
   assert.equal(server.getStatus().running, true);
 });
 
-test("a refresh waiting on policy cannot restart a stopped server", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const fixture = hotwordsServer({ platform: "linux", testContext: t });
-  const { server, spawns, start } = fixture;
-  const manager = managerFor(fixture);
-  await start(null);
-  manager.setDictionaryProvider(() => ORUKEET_HOTWORDS.words);
-
-  let allowRefresh;
-  server.localModelPolicy = {
-    authorize: () => new Promise((resolve) => (allowRefresh = resolve)),
-    assertCurrent() {},
-    release() {},
-  };
-  manager.refreshHotwordsSoon();
-  t.mock.timers.tick(5000);
-  await nextTurn();
-
-  await manager.stopServer();
-  allowRefresh({ signal: new AbortController().signal });
-  await nextTurn();
-
-  assert.equal(spawns.length, 1);
-  assert.equal(server.getStatus().running, false);
-});
-
 test("a partial hotwords write is deleted before the unbiased fallback", async (t) => {
   let wroteHotwords = false;
   const { spawns, start, tempDir } = hotwordsServer({

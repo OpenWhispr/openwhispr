@@ -40,12 +40,7 @@ for (const source of ["file", "url"]) {
       });
       const vite = await createRendererServer(t, {
         mockModules: {
-          "/lib/auth": "export const withSessionRefresh = (fn) => fn();",
           "./settingsStore": "export const getSettings = () => ({});",
-          "./policyStore":
-            "export const usePolicyStore = { getState: () => ({}), subscribe: () => () => {} };",
-          "./policyRules":
-            "export const isTranscriptionContextAllowed = () => true; export const isAudioFeatureAllowed = () => true;",
         },
       });
       const queue = await vite.ssrLoadModule("/stores/batchQueueStore.ts");
@@ -126,19 +121,14 @@ test("upload transcript crosses the actual preload and save IPC handler before b
     true
   );
   let callback;
-  let writeGuard;
   function visit(node) {
     if (ts.isCallExpression(node) && node.arguments[0]?.text === "db-save-note") {
       callback = node.arguments[1].getText(source);
-    }
-    if (ts.isVariableDeclaration(node) && node.name.getText(source) === "isStaleNoteWrite") {
-      writeGuard = node.initializer.getText(source);
     }
     ts.forEachChild(node, visit);
   }
   visit(source);
   assert.ok(callback);
-  assert.ok(writeGuard);
   const broadcasts = [];
   const mirrored = [];
   const owner = {
@@ -148,12 +138,10 @@ test("upload transcript crosses the actual preload and save IPC handler before b
   };
   const handler = vm.runInNewContext(
     `(function () {
-    const isStaleNoteWrite = ${writeGuard};
     return (${callback});
   }).call(owner)`,
     {
       owner,
-      tokenStore: { getState: () => ({ generation: 3 }) },
       setImmediate: (fn) => fn(),
       broadcastToWindows: (...args) => broadcasts.push(args),
     }
@@ -197,96 +185,8 @@ test("upload transcript crosses the actual preload and save IPC handler before b
   assert.equal(broadcasts[0][0], "note-added");
   assert.equal(broadcasts[0][1].transcript, stored.transcript);
   assert.equal(mirrored[0].transcript, stored.transcript);
-  // Uploads remain valid without a guard; guarded assistant writes cannot reuse a stale one.
-  const rowsBefore = db.db.prepare("SELECT COUNT(*) AS count FROM notes").get().count;
-  for (const guard of [
-    { accountId: "another-account", authGeneration: 3 },
-    { accountId: db.activeAccountId, authGeneration: 2 },
-    null,
-  ]) {
-    const rejected = await window.electronAPI.saveNote(
-      "Stale assistant write",
-      "Private words",
-      "personal",
-      null,
-      null,
-      null,
-      null,
-      null,
-      guard
-    );
-    assert.equal(rejected.success, false);
-  }
-  assert.equal(db.db.prepare("SELECT COUNT(*) AS count FROM notes").get().count, rowsBefore);
   assert.equal(broadcasts.length, 1);
   assert.equal(mirrored.length, 1);
-});
-
-test("note write guard with allowTokenRotation survives same-account token refresh but rejects sign-out and account switch", () => {
-  const vm = require("node:vm");
-  const ts = require("typescript");
-  const source = ts.createSourceFile(
-    "ipcHandlers.js",
-    fs.readFileSync("src/helpers/ipcHandlers.js", "utf8"),
-    ts.ScriptTarget.Latest,
-    true
-  );
-  let writeGuard;
-  function visit(node) {
-    if (ts.isVariableDeclaration(node) && node.name.getText(source) === "isStaleNoteWrite") {
-      writeGuard = node.initializer.getText(source);
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(source);
-  assert.ok(writeGuard);
-
-  const authState = { token: "tok-1", generation: 1 };
-  const owner = { databaseManager: { activeAccountId: "acct-a" } };
-  const isStaleNoteWrite = vm.runInNewContext(
-    `(function () { return (${writeGuard}); }).call(owner)`,
-    {
-      owner,
-      tokenStore: { getState: () => authState },
-    }
-  );
-
-  const guard = { accountId: "acct-a", authGeneration: 1, allowTokenRotation: true };
-  assert.equal(isStaleNoteWrite(guard), false);
-
-  // Routine token rotation for the same signed-in account keeps the write valid.
-  authState.token = "tok-2";
-  authState.generation = 2;
-  assert.equal(isStaleNoteWrite(guard), false);
-  // Callers without allowTokenRotation still reject generation changes.
-  assert.equal(isStaleNoteWrite({ accountId: "acct-a", authGeneration: 1 }), true);
-
-  // Sign-out (token cleared) rejects even if activeAccountId has not flipped yet.
-  authState.token = null;
-  assert.equal(isStaleNoteWrite(guard), true);
-
-  // Signing back in as the same account after sign-out starts a new session generation and rejects pre-sign-out guards.
-  owner._activeAccountSessionStartGeneration = 4;
-  authState.token = "tok-4";
-  authState.generation = 4;
-  assert.equal(isStaleNoteWrite(guard), true);
-  assert.equal(
-    isStaleNoteWrite({ accountId: "acct-a", authGeneration: 4, allowTokenRotation: true }),
-    false
-  );
-
-  // Switching to another account rejects even with a fresh token.
-  authState.token = "tok-3";
-  authState.generation = 3;
-  owner.databaseManager.activeAccountId = "acct-b";
-  assert.equal(isStaleNoteWrite(guard), true);
-
-  // Guest/signed-out capture (accountId: null) still rejects any auth generation change.
-  owner.databaseManager.activeAccountId = null;
-  assert.equal(
-    isStaleNoteWrite({ accountId: null, authGeneration: 1, allowTokenRotation: true }),
-    true
-  );
 });
 
 test("a segment without a start keeps the complete uploaded text without invented times", async (t) => {
@@ -363,89 +263,3 @@ for (const { name, text, segments, speakers } of [
     );
   });
 }
-
-test("upload creation keeps its selected workspace and sends transcript in the real cloud payload", async (t) => {
-  const db = createDb(t);
-  assert.ok(db);
-  db.setActiveAccountId("synthetic-account");
-  const space = db.db
-    .prepare(
-      "INSERT INTO spaces (client_space_id, kind, name, sort_order) VALUES (?, 'team', ?, 1)"
-    )
-    .run("synthetic-space", "Target workspace");
-  const spaceId = Number(space.lastInsertRowid);
-  db.db
-    .prepare("INSERT INTO space_accounts (space_id, account_id) VALUES (?, ?)")
-    .run(spaceId, "synthetic-account");
-  const folder = db.createFolder("Target folder", spaceId).folder;
-  assert.ok(folder);
-  const calls = [];
-  const { window } = installBrowserGlobals(t);
-  Object.assign(window.electronAPI, {
-    saveNote: async (...args) => db.saveNote(...args),
-    authGetTokenState: async () => ({ token: "synthetic-token", generation: 1 }),
-    cloudApiRequest: async (request) => {
-      assert.equal(request.path, "/api/notes/create");
-      calls.push(JSON.parse(JSON.stringify(request)));
-      return {
-        success: true,
-        data: {
-          ...request.body,
-          id: "synthetic-cloud-note",
-          updated_at: "2026-10-22T00:00:00Z",
-          user_id: "synthetic-account",
-          row_created: true,
-          write_applied: true,
-        },
-      };
-    },
-    markNoteCreatesAttempted: async (clientNoteIds) => db.markNoteCreatesAttempted(clientNoteIds),
-    acknowledgeNoteCreate: async (...args) => db.acknowledgeNoteCreate(...args),
-    getNote: async (id) => db.getNote(id),
-  });
-  const vite = await createRendererServer(t);
-  const { saveUploadNote } = await vite.ssrLoadModule("/services/uploadNotes.ts");
-  const text = "Full uploaded words for cloud backup.";
-  const saved = await saveUploadNote({
-    title: "Scoped upload",
-    text,
-    sourceName: "fixture.wav",
-    folderId: folder.id,
-    diarization: { enabled: false, localModelsReady: false, numSpeakers: null },
-  });
-  const note = db.getNote(saved.note.id);
-  assert.equal(note.folder_id, folder.id);
-  assert.equal(note.space_id, spaceId);
-  const auth = await vite.ssrLoadModule("/lib/authRequestContext.ts");
-  window.location = { origin: "https://desktop.openwhispr.test" };
-  await auth.handleAuthRequestSuccess({
-    data: { user: { id: "synthetic-account" } },
-    response: new Response("{}"),
-    request: {
-      url: "https://auth.test/get-session",
-      headers: { Authorization: "Bearer synthetic-token" },
-      openWhisprAuthGeneration: 1,
-    },
-  });
-  assert.equal(auth.commitValidatedAuthContext(1, "synthetic-account"), true);
-  const { SyncService } = await vite.ssrLoadModule("/services/SyncService.ts");
-  const service = new SyncService();
-  await service.createCloudNote(
-    note,
-    "synthetic-cloud-folder",
-    { space_id: "synthetic-cloud-space" },
-    1
-  );
-  assert.equal(calls.length, 1);
-  const { body } = calls[0];
-  assert.equal(body.content, "");
-  assert.equal(body.transcript, note.transcript);
-  assert.deepEqual(JSON.parse(body.transcript), [{ text }]);
-  assert.equal(body.folder_id, "synthetic-cloud-folder");
-  assert.equal(body.space_id, "synthetic-cloud-space");
-  const { buildNoteUpdatePayload } = await vite.ssrLoadModule("/helpers/cloudSyncGuards.js");
-  const update = JSON.parse(
-    JSON.stringify(buildNoteUpdatePayload({ ...note, cloud_revision: 3 }, "synthetic-cloud-folder"))
-  );
-  assert.equal(update.transcript, note.transcript);
-});

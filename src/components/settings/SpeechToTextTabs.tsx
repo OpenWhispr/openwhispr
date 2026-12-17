@@ -6,7 +6,6 @@ import { ProviderTabs } from "../ui/ProviderTabs";
 import { SectionHeader } from "../ui/SettingsSection";
 import type { SettingsNavigationStore, SpeechTab } from "../../stores/settingsNavigationStore";
 import { TabPanel } from "../ui/TabPanel";
-import { LocalOffInstalledModels } from "./LocalOffInstalledModels";
 
 export default function SpeechToTextTabs({
   navigation,
@@ -64,7 +63,6 @@ export default function SpeechToTextTabs({
       {(tab === "upload" || visitedTabs.has("upload")) && (
         <TabPanel active={tab === "upload"}>{upload}</TabPanel>
       )}
-      <LocalOffInstalledModels scope="transcription" />
     </div>
   );
 }

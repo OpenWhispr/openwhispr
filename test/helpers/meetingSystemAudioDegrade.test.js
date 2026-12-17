@@ -23,6 +23,7 @@ function harness({ systemAudioHeard = false } = {}) {
   let now = 1_000_000;
   const events = [];
   const handlers = {};
+  const owner = {};
   const context = {
     Buffer,
     meetingSystemAudioHeard: systemAudioHeard,
@@ -38,6 +39,7 @@ function harness({ systemAudioHeard = false } = {}) {
       }),
     },
     ipcMain: { on: (channel, handler) => (handlers[channel] = handler) },
+    meetingTranscriptionLifecycle: { owns: (sender) => sender === owner },
     sendMeetingAudio: (_buffer, source) => events.push(`send:${source}`),
   };
   vm.createContext(context);
@@ -53,7 +55,8 @@ function harness({ systemAudioHeard = false } = {}) {
   return {
     events,
     degrade: context.degrade,
-    sendRenderer: (buffer) => handlers["meeting-transcription-send"]({}, buffer, "system"),
+    sendRenderer: (buffer) =>
+      handlers["meeting-transcription-send"]({ sender: owner }, buffer, "system"),
     advance: (ms) => {
       now += ms;
     },

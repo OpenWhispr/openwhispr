@@ -1,14 +1,7 @@
 import { getRunnableSpeechModel } from "../models/registryData";
 import { resolveMeetingLocalModel } from "./meetingTranscriptionRouting";
 import { getSherpaSupportedLanguages } from "./sherpaModelLanguage.js";
-import { getManagedTranscriptionResolution } from "../services/managedTranscription";
-import {
-  isAudioFeatureAllowed,
-  isLocalModelAllowedByPolicy,
-  getLocalTranscriptionModel,
-  type PolicyDecisionSnapshot,
-} from "../stores/policyRules";
-import { usePolicyStore } from "../stores/policyStore";
+import { getLocalTranscriptionModel } from "../stores/modelSelection";
 import { getSettings, type SettingsState } from "../stores/settingsStore";
 import type {
   LocalTranscriptionProvider,
@@ -29,12 +22,7 @@ export interface MeetingRecoveryCandidate {
 }
 
 function activeDictationModel(settings: SettingsState): string | undefined {
-  if (
-    !settings.useLocalWhisper ||
-    settings.policyBlockedLocalScopes?.includes("dictation") ||
-    getManagedTranscriptionResolution("batch")
-  )
-    return;
+  if (!settings.useLocalWhisper) return;
   const saved = getLocalTranscriptionModel(settings, "dictation");
   if (saved || settings.localTranscriptionProvider === "cohere") return saved;
   return resolveMeetingLocalModel({
@@ -53,7 +41,6 @@ function describeCandidate(
     "working" | "supported" | "runtimes" | "cohereOnnxSupported"
   >,
   settings: SettingsState,
-  policy: PolicyDecisionSnapshot,
   dictationModelId?: string
 ): MeetingRecoveryCandidate | null {
   const sherpa = engine === "parakeet" ? getRunnableSpeechModel("parakeetModels", modelId) : null;
@@ -65,7 +52,6 @@ function describeCandidate(
     if (!capability.working) return null;
     if (sherpa && capability.runtimes?.[sherpa.runtime ?? "offline"] === false) return null;
   }
-  if (!isLocalModelAllowedByPolicy(policy, "transcription", modelId)) return null;
 
   const languages: readonly string[] = sherpa
     ? (getSherpaSupportedLanguages(sherpa, settings.preferredLanguage) ?? [])
@@ -123,9 +109,6 @@ export async function loadMeetingRecoveryCandidates(
     Promise.all([api.listParakeetModels(), api.checkParakeetInstallation()]),
   ]);
   const settings = getSettings();
-  const policy = usePolicyStore.getState();
-  if (!isAudioFeatureAllowed(policy, "meeting") || getManagedTranscriptionResolution("realtime"))
-    return [];
   const candidates: MeetingRecoveryCandidate[] = [];
   const dictationModelId = activeDictationModel(settings);
   const savedIds = new Set([dictationModelId, originalModelId]);
@@ -143,14 +126,7 @@ export async function loadMeetingRecoveryCandidates(
     for (const modelId of new Set([...listed.keys(), ...savedIds])) {
       if (!modelId) continue;
       const row = listed.get(modelId);
-      const candidate = describeCandidate(
-        engine,
-        modelId,
-        capability,
-        settings,
-        policy,
-        dictationModelId
-      );
+      const candidate = describeCandidate(engine, modelId, capability, settings, dictationModelId);
       if (!candidate) continue;
       // Retired selections disappear from the offered inventory even while their files can run.
       if (!row && modelId !== originalModelId && !candidate.usedForDictation) continue;
@@ -204,16 +180,12 @@ export function isMeetingRecoveryCandidateEligible(
   capability: MeetingEngineCapability | null
 ): boolean {
   if (!capability) return false;
-  const policy = usePolicyStore.getState();
-  if (!isAudioFeatureAllowed(policy, "meeting") || getManagedTranscriptionResolution("realtime"))
-    return false;
   return (
     describeCandidate(
       provider === "whisper" ? "whisper" : "parakeet",
       modelId,
       capability,
-      getSettings(),
-      policy
+      getSettings()
     )?.provider === provider
   );
 }

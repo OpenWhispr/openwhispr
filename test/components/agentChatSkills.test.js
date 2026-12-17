@@ -128,24 +128,6 @@ test("new chat and switching conversations reset the assistant's skill choice", 
   assert.equal(view.chat().pickedSkill, null);
 });
 
-test("an account change resets the assistant's skill choice", async (t) => {
-  let scopeChanged;
-  const view = await mountChat(t, {
-    getActiveAccountScope: async () => ({ accountId: "account-a", authGeneration: 1 }),
-    onActiveAccountScopeChanged: (listener) => {
-      scopeChanged = listener;
-      return () => {};
-    },
-  });
-  await view.pick();
-  await React.act(async () => scopeChanged({ accountId: "account-b", authGeneration: 2 }));
-  assert.equal(view.chat().pickedSkill, null);
-  await view.pick();
-  await React.act(async () => view.chat().removePickedSkill());
-  await React.act(async () => scopeChanged(null));
-  assert.equal((await view.send("The next account's task")).allowSkillPick, true);
-});
-
 test("regenerating an assistant answer keeps the skill it was using", async (t) => {
   const view = await mountChat(t);
   await view.pick();

@@ -37,20 +37,6 @@ test("PATCH /v1/notes/:id is not_found when the note does not exist", (t) => {
   });
 });
 
-test("PATCH /v1/notes/:id is not_found for a deleted note and leaves it unchanged", (t) => {
-  const ctx = createBridge(t);
-  if (!ctx) return;
-
-  const { id } = ctx.db.saveNote("Original", "content").note;
-  ctx.db.markNoteSynced(id, "cloud-note-deleted");
-  ctx.db.deleteNote(id);
-
-  assert.throws(() => call(ctx.bridge, "PATCH", `/v1/notes/${id}`, { title: "Edited" }), {
-    code: "NOT_FOUND",
-  });
-  assert.equal(ctx.db.getNote(id).title, "Original");
-});
-
 test("PATCH /v1/notes/:id is a validation error when the folder does not exist", (t) => {
   const ctx = createBridge(t);
   if (!ctx) return;
@@ -63,10 +49,6 @@ test("PATCH /v1/notes/:id is a validation error when the folder does not exist",
   });
 });
 
-// Sync owns a note's space, identity and state: a move between spaces re-keys it or refuses it
-// (D31, D39), which a raw cloud_id or client_note_id from a local caller would get around. As
-// the cloud v1 PATCH does with keys it doesn't take, those fields are dropped (D44), so a CLI
-// that sends back the whole row it read still saves its edit.
 test("PATCH /v1/notes/:id takes back a whole row from GET and changes only its content fields", (t) => {
   const ctx = createBridge(t);
   if (!ctx) return;
@@ -224,30 +206,4 @@ test("POST /v1/folders/create nests under parent_folder_id and refuses a missing
       }),
     { code: "VALIDATION", message: /default folder/ }
   );
-});
-
-test("PATCH refuses a folder in another workspace", (t) => {
-  const ctx = createBridge(t);
-  if (!ctx) return;
-  const { db, bridge } = ctx;
-  db.setActiveAccountId("test-account");
-  db.setActiveWorkspaceScope({ activeWorkspaceId: "one", defaultWorkspaceId: "one" });
-  db.bindDefaultPrivateSpace("one");
-  const note = db.saveNote("Private", "body").note;
-  const team = Number(
-    db.db
-      .prepare(
-        "INSERT INTO spaces (client_space_id, kind, name, workspace_id) VALUES (?, 'team', ?, ?)"
-      )
-      .run("cli-team", "Other team", "two").lastInsertRowid
-  );
-  db.db
-    .prepare("INSERT INTO space_accounts (space_id, account_id) VALUES (?, ?)")
-    .run(team, "test-account");
-  const folder = db.createFolder("Other folder", team).folder;
-  assert.throws(() => call(bridge, "PATCH", `/v1/notes/${note.id}`, { folder_id: folder.id }), {
-    code: "VALIDATION",
-    message: "Cannot move between workspaces",
-  });
-  assert.equal(db.getNote(note.id).space_id, note.space_id);
 });

@@ -115,19 +115,6 @@ function connectorAccountIdFrom(getAccountScope) {
   return () => getAccountScope()?.accountId ?? null;
 }
 
-// The account connectors act for: the signed-in account bound to the
-// credential in use; with no credential at all, the device's own owner, under
-// the credential generation, so a sign-in during a call ends it. A credential
-// not yet bound to an account is no one.
-function connectorAccountScopeFrom({ getAccountScope, getCredentialState }) {
-  return () => {
-    const scope = getAccountScope();
-    if (scope) return scope;
-    const { token, generation } = getCredentialState() ?? {};
-    return token ? null : { accountId: LOCAL_CONNECTOR_ACCOUNT_ID, authGeneration: generation };
-  };
-}
-
 function sameAccountScope(left, right) {
   return Boolean(
     left &&
@@ -138,12 +125,12 @@ function sameAccountScope(left, right) {
 }
 
 // getAccountScope() is the account connectors act for and its credential
-// generation (connectorAccountScopeFrom), or null. getSlackWindowTitle(event) is the Slack window
+// generation, or null. getSlackWindowTitle(event) is the Slack window
 // the agent hotkey was pressed over, for that window's requests only.
 function registerConnectorIpc({
   ipcMain,
   manager,
-  getPolicyState,
+  getPolicyState = async () => "allowed",
   getAccountScope,
   getSlackWindowTitle = () => null,
   findContacts,
@@ -337,5 +324,4 @@ module.exports = {
   createConnectorPolicyResolver,
   createConnectorAuthLookup,
   connectorAccountIdFrom,
-  connectorAccountScopeFrom,
 };

@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
 const UNCONFIGURED = "hooks.audioRecording.cleanupUnconfigured";
-const SIGNED_OUT = "hooks.audioRecording.cleanupSignedOut";
 
 async function loadRealAudioManager(t) {
   const { window } = installBrowserGlobals(t, { window: { dispatchEvent() {} } });
@@ -20,10 +19,7 @@ async function loadRealAudioManager(t) {
   const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
   t.after(() => service.destroy());
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
   useSettingsStore.setState({
-    isSignedIn: false,
     useCleanupModel: true,
     cleanupMode: "providers",
     cleanupProvider: "openai",
@@ -47,7 +43,6 @@ async function loadRealAudioManager(t) {
   return {
     window,
     manager,
-    usePolicyStore,
     setSettings: (next) => useSettingsStore.setState(next),
   };
 }
@@ -80,19 +75,15 @@ test("cleanup on with no model warns once it is shown, and again after a fix bre
 
   setSettings({ useCleanupModel: false });
   assert.equal(await dictate(manager, "cleanup off"), undefined);
-
-  setSettings({ useCleanupModel: true, cleanupMode: "openwhispr", cleanupCloudMode: "openwhispr" });
-  assert.equal((await dictate(manager, "signed out")).messageKey, SIGNED_OUT);
 });
 
 test("cleanup with nothing to run on warns even when the assistant is reachable", async (t) => {
   const { manager, setSettings } = await loadRealAudioManager(t);
-  // The Cloud assistant skips the early "no model" return; cleanup still can't run.
   setSettings({
-    isSignedIn: true,
     useDictationAgent: true,
-    dictationAgentMode: "openwhispr",
-    dictationAgentCloudMode: "openwhispr",
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "agent-model",
   });
   manager.isReasoningAvailable = async () => false;
   assert.equal((await dictate(manager, "local words")).messageKey, UNCONFIGURED);
@@ -115,68 +106,18 @@ test("a BYOK cleanup model with no API key reports the missing key", async (t) =
   assert.equal(await dictate(manager, "local model words"), undefined);
 });
 
-test("the Cloud batch and streaming paths warn when they skip an unreachable cleanup", async (t) => {
-  const { window, manager, setSettings } = await loadRealAudioManager(t);
-  // Signed in for Cloud transcription, with cleanup set to providers and no model.
-  setSettings({ isSignedIn: true, cleanupCloudMode: "openwhispr" });
-  window.electronAPI.cloudTranscribe = async () => ({ success: true, text: "cloud words" });
-  window.electronAPI.cloudStreamingUsage = async () => ({ success: true });
+const CLEANUP_MODEL = "qwen3.5-2b-q4_k_m";
 
-  const batch = await manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
-  assert.equal(batch.text, "cloud words");
-  assert.equal(manager._takePendingResultExtras().cleanupFailure?.messageKey, UNCONFIGURED);
-
-  let streamed;
-  Object.assign(manager, {
-    streamingFinalText: "streamed words",
-    streamingCleanupFns: [],
-    micRecovery: { stop() {} },
-    finishStreamingFallbackSegment: async () => {},
-    mergeRecordedSegments: async () => null,
-    awaitStreamingTextSettled: async () => {},
-    getStreamingProvider: () => ({
-      awaitsFinalTranscript: true,
-      stop: async () => ({ success: true }),
-    }),
-    getStreamingProviderName: () => "openwhispr",
-    shouldUseStreaming: () => false,
-    onTranscriptionComplete: (value) => {
-      streamed = value;
-    },
-  });
-  await manager._finalizeStreamingRecording(null);
-  assert.equal(streamed.text, "streamed words");
-  assert.equal(streamed.cleanupFailure?.messageKey, UNCONFIGURED);
-});
-
-const APPROVED = "qwen3.5-2b-q4_k_m";
-const BLOCKED = "qwen3.5-9b-q4_k_m";
-
-async function loadManagedLlmManager(t, settings) {
-  const { managedPolicy } = require("./harness/policyFixtures");
+async function loadLocalLlmManager(t) {
   const context = await loadRealAudioManager(t);
-  const { usePolicyStore } = context;
-  const policy = managedPolicy({
-    llm: { allowedModes: ["local"], allowedLocalModels: [APPROVED] },
-  });
-  policy.features = { ...policy.features, agentEnabled: true };
-  usePolicyStore.setState({
-    status: "managed",
-    managed: true,
-    appVersion: "1.11.1",
-    policy,
-    accountId: "account",
-    authGeneration: 1,
-  });
   context.setSettings({
     cleanupMode: "local",
     cleanupProvider: "qwen",
-    cleanupModel: APPROVED,
+    cleanupModel: CLEANUP_MODEL,
     useDictationAgent: true,
     dictationAgentMode: "local",
     dictationAgentProvider: "qwen",
-    dictationAgentModel: BLOCKED,
-    ...settings,
+    dictationAgentModel: "qwen3.5-9b-q4_k_m",
   });
   const reasoningCalls = [];
   context.window.electronAPI = {
@@ -200,38 +141,25 @@ async function loadManagedLlmManager(t, settings) {
 }
 
 test("dictation mentioning an assistant name is treated as ordinary dictation, never routed to the panel", async (t) => {
-  const { manager, reasoningCalls } = await loadManagedLlmManager(t, {});
+  const { manager, reasoningCalls } = await loadLocalLlmManager(t);
 
   manager.isProcessing = true;
   const text = await manager.processTranscription("Hey Sam, draft an email to Bob", "test");
 
-  assert.deepEqual(reasoningCalls, [APPROVED]);
+  assert.deepEqual(reasoningCalls, [CLEANUP_MODEL]);
   assert.match(text, /CLEANED:/);
   assert.equal(manager.pendingAssistantConversation, undefined);
 });
 
-test("ordinary dictation still gets cleaned up while the assistant is blocked", async (t) => {
-  const { manager, reasoningCalls } = await loadManagedLlmManager(t, {});
+test("a voice-assistant command goes to the assistant even when no cleanup can run", async (t) => {
+  const { manager, reasoningCalls } = await loadLocalLlmManager(t);
+  manager.isProcessing = true;
+  manager.voiceAgentRequested = true;
+  manager.isReasoningAvailable = async () => false;
 
-  const text = await manager.processTranscription("buy milk and eggs", "test");
+  const text = await manager.processTranscription("draft a reply to Bob", "test");
 
-  assert.deepEqual(reasoningCalls, [APPROVED]);
-  assert.match(text, /CLEANED:/);
-});
-
-test("a translation that skips a blocked cleanup says so", async (t) => {
-  const { manager } = await loadManagedLlmManager(t, {
-    cleanupModel: BLOCKED,
-    useDictationAgent: false,
-    useDictationTranslation: true,
-    translationMode: "local",
-    translationProvider: "qwen",
-    translationModel: APPROVED,
-    translationTargetLanguage: "fr",
-  });
-  manager.translationRequested = true;
-
-  await manager.processTranscription("hello there", "test");
-
-  assert.equal(manager.pendingCleanupFailure?.messageKey, "models.policy.modelBlocked");
+  assert.equal(text, "draft a reply to Bob");
+  assert.deepEqual(reasoningCalls, []);
+  assert.equal(manager.pendingAssistantConversation?.transcript, "draft a reply to Bob");
 });

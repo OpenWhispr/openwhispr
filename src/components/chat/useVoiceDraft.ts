@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { getSettings, useSettingsStore } from "../../stores/settingsStore";
-import { usePolicyStore } from "../../stores/policyStore";
 import {
   resolvePreferredMicrophone,
   TRANSCRIPTION_AUDIO_CONSTRAINTS,
@@ -13,18 +12,9 @@ import {
   resolveFileTranscriptionRoute,
   type FileTranscriptionConfig,
 } from "../../services/fileTranscription";
-import {
-  isByokTranscriptionModelAllowed,
-  isManagedTranscriptionActive,
-} from "../../services/managedTranscription";
-import i18n from "../../i18n";
 import { analyserRms } from "../../utils/audioLevel";
-import { subscribeAuthBoundary } from "../../lib/authRequestContext";
-import { refreshFourierOffer, savedAudioFourierAccount } from "../../helpers/fourierPilotSelection";
 import {
   canUseStreamingForByokOnlyProvider,
-  ensureVoiceDraftSttConfig,
-  resetVoiceDraftSttConfigCache,
   startVoiceDraftStream,
   type ActiveVoiceDraftStream,
 } from "../../helpers/voiceDraftStreaming";
@@ -77,9 +67,6 @@ export function useVoiceDraft({
   onCaptureEnd,
   allowStreaming = false,
 }: UseVoiceDraftOptions) {
-  // The settings copy, not useAuth(): a sandboxed window (the agent window)
-  // can't resolve a session, and would send Cloud users down the BYOK route.
-  const isSignedIn = useSettingsStore((s) => s.isSignedIn);
   const settings = useSettingsStore(
     useShallow((state) => ({
       useLocalWhisper: state.useLocalWhisper,
@@ -121,7 +108,6 @@ export function useVoiceDraft({
     localTranscriptionProvider,
     parakeetModel,
     cohereModel,
-    cloudTranscriptionMode,
     cloudTranscriptionProvider,
     cloudTranscriptionBaseUrl,
     cloudTranscriptionModel,
@@ -156,7 +142,6 @@ export function useVoiceDraft({
     whisperModel,
     parakeetModel,
     cohereModel,
-    isOpenWhisprCloud: isSignedIn && cloudTranscriptionMode === "openwhispr" && !useLocalWhisper,
     getApiKey: () => getTranscriptionApiKey(cloudTranscriptionProvider as string, settings),
     cloudTranscriptionProvider: cloudTranscriptionProvider as string,
     cloudTranscriptionBaseUrl: cloudTranscriptionBaseUrl || "",
@@ -174,12 +159,7 @@ export function useVoiceDraft({
   // provider cannot serve; the caller disables the mic rather than letting a
   // take record straight into that failure.
   const config = buildConfig();
-  const route =
-    config.isOpenWhisprCloud || config.useLocalWhisper
-      ? null
-      : resolveFileTranscriptionRoute(config);
-  const assemblyAiDictationModel =
-    route?.transport === "proxied" && route.provider === "assemblyai" ? route.model : null;
+  const route = config.useLocalWhisper ? null : resolveFileTranscriptionRoute(config);
   const batchStreamingOnlyProvider =
     route?.transport === "error" && route.code === "STREAMING_ONLY_PROVIDER";
   const canStreamRealtimeOnly =
@@ -202,18 +182,6 @@ export function useVoiceDraft({
   onMicErrorRef.current = onMicError;
   const onCaptureEndRef = useRef(onCaptureEnd);
   onCaptureEndRef.current = onCaptureEnd;
-
-  useEffect(() => {
-    if (
-      !allowStreaming ||
-      !isSignedIn ||
-      useLocalWhisper ||
-      cloudTranscriptionMode !== "openwhispr"
-    ) {
-      return;
-    }
-    void ensureVoiceDraftSttConfig();
-  }, [allowStreaming, isSignedIn, useLocalWhisper, cloudTranscriptionMode]);
 
   useEffect(() => {
     if (status !== "recording") return;
@@ -296,13 +264,8 @@ export function useVoiceDraft({
       const requestId = crypto.randomUUID();
       signal.onabort = () => void window.electronAPI.cancelUploadTranscription?.(requestId);
       const config = buildConfigRef.current();
-      const fourierAccount =
-        config.isOpenWhisprCloud && config.language === "en"
-          ? savedAudioFourierAccount(getSettings(), usePolicyStore.getState().accountId)
-          : undefined;
       const result = await transcribeFile(tempPath, config, false, {
         purpose: "dictation",
-        ...(fourierAccount ? { fourierAccount, language: config.language } : {}),
         durationSeconds,
         requestId,
         signal,
@@ -337,14 +300,6 @@ export function useVoiceDraft({
       openingRef.current ||
       transcriptionRef.current
     ) {
-      return false;
-    }
-    if (
-      assemblyAiDictationModel &&
-      !isManagedTranscriptionActive() &&
-      !isByokTranscriptionModelAllowed("assemblyai", assemblyAiDictationModel)
-    ) {
-      onErrorRef.current(i18n.t("common.policyTranscriptionRestricted"));
       return false;
     }
     const opening = { abandoned: false };
@@ -390,8 +345,6 @@ export function useVoiceDraft({
       contextRef.current = context;
       analyserRef.current = analyser;
       setStatus("recording");
-      // Ready main's view of the hosted pilot before this take uploads.
-      void refreshFourierOffer(getSettings(), usePolicyStore.getState().accountId);
       return true;
     } catch (error) {
       activeStreamRef.current?.abort();
@@ -404,13 +357,7 @@ export function useVoiceDraft({
     } finally {
       openingRef.current = null;
     }
-  }, [
-    allowStreaming,
-    assemblyAiDictationModel,
-    canStreamRealtimeOnly,
-    finishRecording,
-    teardownCapture,
-  ]);
+  }, [allowStreaming, canStreamRealtimeOnly, finishRecording, teardownCapture]);
 
   const stop = useCallback(() => {
     if (openingRef.current) openingRef.current.abandoned = true;
@@ -435,14 +382,6 @@ export function useVoiceDraft({
 
   // Discard silently if the surface unmounts mid-take.
   useEffect(() => cancel, [cancel]);
-  useEffect(
-    () =>
-      subscribeAuthBoundary(() => {
-        resetVoiceDraftSttConfigCache();
-        cancel();
-      }),
-    [cancel]
-  );
 
   return { status, elapsed, readLevel, start, stop, cancel, streamingOnlyProvider };
 }

@@ -1,10 +1,3 @@
-import {
-  captureInferenceOwner,
-  getManagedScopeResolution,
-  refreshEnterpriseIdentityForUse,
-  subscribeInferenceRouteChange,
-} from "../../stores/enterpriseIdentityStore";
-import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 import i18n from "../../i18n";
 import ReasoningService, { type AgentStreamChunk } from "../../services/ReasoningService";
 import {
@@ -25,26 +18,9 @@ import {
 } from "../../helpers/providerHttpErrors.js";
 import { productHelpMetadata } from "../../services/help/productHelp";
 import logger from "../../utils/logger";
-import {
-  isAgentAllowed,
-  isConnectorsAllowed,
-  isConnectorsBlockedByOrg,
-  isHostedProcessingAllowed,
-  isLlmSelectionAllowed,
-  isScreenContextAllowed,
-  isWebSearchAllowed,
-  isWebSearchBlockedByOrg,
-  localChoiceRefusal,
-} from "../../stores/policyRules";
-import { usePolicyStore } from "../../stores/policyStore";
+
 import { readSkillCardRecord, SKILL_CARD_TOOLS } from "./skillCardRecord";
-import {
-  createdNoteFolder,
-  isSavingNote,
-  noteCardRecordFrom,
-  wroteNoteOrFolder,
-} from "./noteCardRecord";
-import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
+import { createdNoteFolder, wroteNoteOrFolder } from "./noteWrites";
 import { gmailSendStatus, resolveEmailDraftTarget } from "../../utils/emailDraftTarget";
 import {
   ensureConnectorStatus,
@@ -83,16 +59,12 @@ import { getLlmDictionaryWords } from "../../utils/snippets";
 import { noteAttendeesContext, withoutAttendeesFence } from "../../utils/noteAttendees";
 import { FULL_TRANSCRIPT_MAX_TOKENS } from "../../utils/transcriptEvidence";
 import { createToolRegistry } from "../../services/tools";
-import type { SharedDictionaryWord } from "../../services/tools/dictionaryTool";
-import { setSharedWordsHidden } from "../../services/sharedDictionaryActions";
-import { readActiveWorkspaceId } from "../../stores/workspaceStore";
-import { resolveAssistantNoteScope } from "../../lib/assistantNoteScope";
-import { selectAppliedSharedWords } from "../../utils/sharedDictionaryHints";
+import { resolveAssistantScopeSpaceIds } from "../../lib/assistantNoteScope";
 import { executeTool, type ToolRegistry, type ToolResult } from "../../services/tools/ToolRegistry";
 import { createToolExecutionScope, type ToolExecutionScope } from "./toolExecutionScope";
 import { isQueryResultData } from "../../services/tools/connectors/runQueryAction";
 import type { InteractionToolOptions } from "../../services/tools/interactionTools";
-import { isApiKeySetupAllowed } from "../../helpers/agentApiKeyPolicy";
+
 import { API_KEY_PROVIDERS } from "../../stores/agentInteractionStore";
 import { getAgentToolActivityRemainingMs } from "../../helpers/agentToolPresentation";
 import type { ChatInferenceScope, ConnectionTarget } from "../../types/agentInteractions";
@@ -123,40 +95,12 @@ import {
   type AgentSelectionContext,
 } from "../../utils/agentSelectionContext";
 
-class ConversationPrivacyError extends Error {}
-
 const RAG_NOTE_LIMIT = 5;
 const RAG_NOTE_SNIPPET_LENGTH = 500;
 const STREAM_FLUSH_INTERVAL_MS = 32;
 const MAX_SAVED_REASONING_CHARS = 20_000;
 
 const LOCAL_TOOL_MIN_PARAMS_B = 4;
-
-// The tool reads the DB mirror over IPC (not the control panel's store), so it
-// also works from the dictation window, for the workspace every window uses now.
-async function readAppliedSharedWords(): Promise<SharedDictionaryWord[]> {
-  const workspaceId = readActiveWorkspaceId();
-  if (!workspaceId) return [];
-  try {
-    const snapshot = await window.electronAPI?.getSharedDictionary?.(workspaceId);
-    if (!snapshot) return [];
-    return selectAppliedSharedWords(snapshot, getSettings());
-  } catch (error) {
-    // The assistant then treats shared words as absent rather than failing the call.
-    logger.warn(
-      "Failed to read the shared dictionary for the assistant",
-      { error: (error as Error)?.message },
-      "dictionary"
-    );
-    return [];
-  }
-}
-
-async function hideAppliedSharedWords(ids: string[]): Promise<void> {
-  const workspaceId = readActiveWorkspaceId();
-  if (!workspaceId) throw new Error("No active workspace");
-  await setSharedWordsHidden(workspaceId, ids, true);
-}
 
 function estimateModelSizeB(modelId: string): number {
   const match = modelId.match(/-([\d.]+)[bB]/);
@@ -182,8 +126,9 @@ function connectionTargets(
         );
       })
     : [];
-  if (!calendarConnected) {
-    targets.push("calendar", ...calendarProviders());
+  const providers = calendarProviders();
+  if (!calendarConnected && providers.length > 0) {
+    targets.push("calendar", ...providers);
   }
   return targets;
 }
@@ -217,8 +162,7 @@ async function buildNoteAttendeesContext(
 async function buildRAGContext(
   userText: string,
   scopeSpaceIds: number[],
-  scope: ContainerScope | undefined,
-  protectNotes: (notes: ReadonlyArray<Pick<NoteItem, "id" | "space_id">>) => Promise<void>
+  scope: ContainerScope | undefined
 ): Promise<string> {
   if (!window.electronAPI?.semanticSearchNotes) return "";
   try {
@@ -235,7 +179,6 @@ async function buildRAGContext(
       results.map(async (r: { id: number; title: string; score?: number }) => {
         const note = await window.electronAPI.getNote(r.id);
         if (!note || !scopeSpaceIds.includes(note.space_id)) return null;
-        await protectNotes([note]);
         const content = [
           note.enhanced_content?.slice(0, RAG_NOTE_SNIPPET_LENGTH),
           note.content?.slice(0, RAG_NOTE_SNIPPET_LENGTH),
@@ -247,8 +190,7 @@ async function buildRAGContext(
     );
 
     return snippets.filter(Boolean).join("\n\n");
-  } catch (error) {
-    if (error instanceof ConversationPrivacyError) throw error;
+  } catch {
     return "";
   }
 }
@@ -260,7 +202,6 @@ export interface OpenNoteContext {
 }
 
 export interface ChatTurnOptions {
-  userName: string | null;
   isOwnerCurrent?: () => boolean;
   /**
    * Settings scope the conversation resolves its provider and model from. Typed
@@ -283,12 +224,6 @@ export interface ChatTurnOptions {
    * workspace's scope: its text is the chat's subject already. Every other note stays in scope.
    */
   openNoteId?: number | null;
-  /**
-   * The space of `openNote` when it isn't the note on screen but a Chat-section conversation's
-   * source note: the conversation list spans every workspace, so the note is sent only while its
-   * space is in the turn's scope (null, unknown: never). Unset, the note is always sent.
-   */
-  openNoteSpaceId?: number | null;
   /** A saved conversation’s source, checked before any of its history reaches the model. */
   sourceNoteId?: number;
   /**
@@ -303,12 +238,6 @@ export interface ChatTurnOptions {
    * policy allow them. Off unless a surface opts in: they act outside the app.
    */
   allowConnectors?: boolean;
-  /**
-   * The surface shows note cards: a note other people read (one created in a teamspace, an
-   * edit of a teamspace or shared note) is written once the user approves it there. Off, the
-   * note tools never write such a note.
-   */
-  allowNoteApprovals?: boolean;
   /**
    * Name capabilities that exist but aren't usable here, and how to turn them
    * on. Off only where the request already says what to do without them (the
@@ -467,21 +396,11 @@ export function createChatTurnEngine(
     allMessages: Message[],
     options?: SendToAIOptions
   ): Promise<void> => {
-    // Stop releases the stream immediately. A write already approved still owns its
-    // reply row until it reports, so a replacement must not start in that interval.
-    if (
-      options?.replaceMessage &&
-      isSavingNote(options.replaceMessage, useNoteApprovalStore.getState().entries)
-    ) {
-      return;
-    }
     cancel({ explicit: true });
     const turnOptions = getOptions();
     const routeScope = turnOptions.inferenceScope ?? "chatIntelligence";
-    const sameRoute = captureInferenceOwner(routeScope);
     const sendNumber = ++latestSend;
     const stopsAtStart = stops;
-    const pendingWriteGuard = window.electronAPI.getNoteWriteGuard?.().catch(() => null);
     const { claimConversation } = turnOptions;
     const claim =
       options?.conversationId != null && claimConversation
@@ -492,7 +411,7 @@ export function createChatTurnEngine(
       return;
     }
     const holdForNoteReceipt = claim?.holdForNoteReceipt ?? turnOptions.holdForNoteReceipt;
-    if (!sameRoute() || !ownerCurrent() || sendNumber !== latestSend || stops !== stopsAtStart) {
+    if (!ownerCurrent() || sendNumber !== latestSend || stops !== stopsAtStart) {
       // A newer send holds the same claim now, and gives it back when it ends.
       if (sendNumber === latestSend) await claim?.release();
       return;
@@ -548,11 +467,6 @@ export function createChatTurnEngine(
       clearTimers,
     };
     current = control;
-    // Leaving the managed route stops the turn like an unmount, so its partial
-    // reply is kept: the conversation belongs to the account, which is unchanged.
-    const offRouteChange = subscribeInferenceRouteChange(() => {
-      if (current === control && !sameRoute()) cancel({ explicit: false });
-    }, routeScope);
     const isCurrent = (): boolean => current === control && ownerCurrent();
     const cancelled = (): boolean => control.controller.signal.aborted || !ownerCurrent();
     const setMessages: ChatTurnSink["setMessages"] = (update) => {
@@ -590,51 +504,17 @@ export function createChatTurnEngine(
       inferenceScope = "chatIntelligence",
       allowInteractions = false,
       allowConnectors = false,
-      allowNoteApprovals = false,
       nameUnavailableCapabilities = true,
       productHelpEnabled = true,
       skillsEnabled = false,
       onStreamComplete,
       onTurnCheckpoint,
     } = turnOptions;
-    // Capture the account before any note reads. Every exposure rechecks main's
-    // ownership; a cancelled or switched conversation never receives the result.
-    const accountScope =
-      options?.conversationId != null
-        ? window.electronAPI.getDatabaseAccountScope?.().catch(() => undefined)
-        : undefined;
-    const getWriteGuard = async (): Promise<NoteWriteGuard | undefined> => {
-      const guard = await pendingWriteGuard;
-      if (cancelled() || (!guard && (pendingWriteGuard || options?.conversationId != null))) {
-        throw new Error("Note write account could not be verified");
-      }
-      return guard ?? undefined;
-    };
-    const protectNotes = async (
-      notes: ReadonlyArray<Pick<NoteItem, "id" | "space_id">>,
-      deviceOnly = false
-    ): Promise<void> => {
-      if (options?.conversationId == null || (!notes.length && !deviceOnly)) return;
-      const expected = await accountScope;
-      if (cancelled() || !expected)
-        throw new ConversationPrivacyError("Conversation privacy could not be verified");
-      const result = await window.electronAPI
-        .protectConversation?.(
-          options.conversationId,
-          notes.map(({ id, space_id }) => ({ id, space_id })),
-          deviceOnly,
-          expected.accountId
-        )
-        .catch(() => undefined);
-      if (!result?.success || cancelled())
-        throw new ConversationPrivacyError("Conversation privacy could not be saved");
-    };
     const t = i18n.t.bind(i18n);
     let carriedSkillNames: ReadonlySet<string> = new Set();
     try {
       if (!cancelled()) await runSend();
     } finally {
-      offRouteChange();
       toolScope.abort();
       flushPendingContent();
       setAgentState("idle");
@@ -655,16 +535,6 @@ export function createChatTurnEngine(
           },
         ]);
       };
-      const refresh = refreshEnterpriseIdentityForUse();
-      if (refresh) {
-        try {
-          await refresh;
-        } catch (err) {
-          if (err instanceof Error && err.name === "AbortError") return;
-          throw err;
-        }
-        if (cancelled()) return;
-      }
       const currentOpenNote = turnOptions.openNote;
       const settings = getSettings();
       const { config: llmConfig, attachScreenContext } = resolveChatStreamingInference(settings, {
@@ -672,41 +542,8 @@ export function createChatTurnEngine(
         hasScreenContext: !!options?.attachment,
         isProviderImageWired: providerSupportsImages,
       });
-      const requestedAttachment =
-        attachScreenContext && isScreenContextAllowed(usePolicyStore.getState())
-          ? (options?.attachment ?? null)
-          : null;
-      const llmMode = llmConfig.mode || "openwhispr";
-      const policyState = usePolicyStore.getState();
-      if (!isAgentAllowed(policyState)) {
-        answerWithLine(t("common.policyAgentRestricted"));
-        return;
-      }
-      const managedScope = getManagedScopeResolution(inferenceScope, settings.enterpriseSetupMode);
-      if (managedScope.kind === "error") {
-        answerWithLine(managedScope.messageKey ? t(managedScope.messageKey) : managedScope.message);
-        return;
-      }
-      const policyProvider =
-        llmMode === "openwhispr"
-          ? "openwhispr"
-          : llmMode === "local"
-            ? "local"
-            : llmConfig.provider;
-      if (
-        !isLlmSelectionAllowed(policyState, {
-          mode: llmMode,
-          provider: policyProvider,
-          model: llmConfig.model,
-        })
-      ) {
-        const refusal = llmMode === "local" ? localChoiceRefusal(policyState, "llm") : null;
-        answerWithLine(
-          t(refusal?.messageKey ?? "common.policyAiProcessingRestricted"),
-          refusal ? { settingsTarget: refusal.settingsTarget } : undefined
-        );
-        return;
-      }
+      const requestedAttachment = attachScreenContext ? (options?.attachment ?? null) : null;
+      const llmMode = llmConfig.mode || "local";
 
       // Local mode with no model picked (e.g. the assistant was switched off
       // at setup): nothing on this device can answer, and Cloud is not the
@@ -719,7 +556,7 @@ export function createChatTurnEngine(
       }
 
       setAgentState("thinking");
-      const isCloudAgent = llmMode === "openwhispr" && settings.isSignedIn;
+
       const isLanAgent = llmMode === "self-hosted" && !!llmConfig.remoteUrl;
       const isCustomAgent = llmMode === "providers" && llmConfig.provider === "custom";
       const isLocalProvider =
@@ -739,10 +576,9 @@ export function createChatTurnEngine(
         isLocalProvider &&
         (getLocalModel(llmConfig.model)?.supportsTools ??
           estimateModelSizeB(llmConfig.model) >= LOCAL_TOOL_MIN_PARAMS_B);
-      const supportsTools = isCloudAgent || !isLocalProvider || localModelCanUseTool;
+      const supportsTools = !isLocalProvider || localModelCanUseTool;
       // A local or LAN model may have a 16k context; hosted models have room to spare.
-      const contextTier =
-        !isCloudAgent && (isLocalProvider || isLanAgent) ? "selfHosted" : "hosted";
+      const contextTier = isLocalProvider || isLanAgent ? "selfHosted" : "hosted";
 
       let usableSkills: SkillSummary[] = [];
       // The skills this chat may use: the user's, less those taken off it. The creator still
@@ -756,9 +592,9 @@ export function createChatTurnEngine(
         : [];
       const scope = turnOptions.searchScope;
       // Refresh active skills and resolve note scope in parallel to save an IPC hop.
-      const [, noteScope] = await Promise.all([
+      const [, scopeSpaceIds] = await Promise.all([
         skillsEnabled ? refreshSkills() : Promise.resolve(),
-        resolveAssistantNoteScope(),
+        resolveAssistantScopeSpaceIds(),
       ]);
       if (skillsEnabled) {
         usableSkills = useSkillsStore
@@ -766,29 +602,11 @@ export function createChatTurnEngine(
           .skills.filter((skill) => skill.enabled && skill.valid);
         offeredSkills = usableSkills.filter((skill) => !removedSkills.has(skill.name));
       }
-      const scopeSpaceIds = noteScope.spaceIds;
       if (cancelled()) return;
-      const { openNoteSpaceId, sourceNoteId } = turnOptions;
-      if (sourceNoteId != null) {
-        const note = await window.electronAPI.getNote?.(sourceNoteId);
-        if (cancelled()) return;
-        if (note && !scopeSpaceIds.includes(note.space_id)) {
-          throw new Error("This conversation’s source note is outside the active workspace");
-        }
-      }
-      const groundingNote =
-        openNoteSpaceId === undefined ||
-        (openNoteSpaceId !== null && scopeSpaceIds.includes(openNoteSpaceId))
-          ? currentOpenNote
-          : undefined;
-      const policy = usePolicyStore.getState();
+      const groundingNote = currentOpenNote;
+
       const calendarConnected = selectCalendarConnected(settings);
-      const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
-      // Policy rules already gate hosted web search (including Anthropic-only
-      // workspaces via keepsTextOffHostedProcessing) and connectors.
-      const webSearchEnabled = isWebSearchAllowed(policy);
-      // Connectors need no OpenWhispr plan or account, only the policy's leave.
-      const connectorsAvailable = allowConnectors && isConnectorsAllowed(policy);
+      const connectorsAvailable = allowConnectors;
       let registry: ToolRegistry | null = null;
       let connectorsOffered = false;
       let draftsSendFromGmail = false;
@@ -807,18 +625,12 @@ export function createChatTurnEngine(
                 connectorsAvailable,
                 calendarConnected,
               }),
-              missingKeyProviders: managedAnthropic
-                ? []
-                : API_KEY_PROVIDERS.filter(
-                    (provider) =>
-                      isApiKeySetupAllowed(provider, inferenceScope) &&
-                      !settings[`${provider}ApiKey`]
-                  ),
+              missingKeyProviders: API_KEY_PROVIDERS.filter(
+                (provider) => !settings[`${provider}ApiKey`]
+              ),
               // A screenshot reaches a BYOK model that can see; Cloud's chat
               // path doesn't route images yet.
               screenAccess:
-                !isCloudAgent &&
-                isScreenContextAllowed(policy) &&
                 providerSupportsImages(llmConfig.provider) &&
                 !!getCloudModel(llmConfig.model, llmConfig.provider)?.supportsVision,
               inferenceScope,
@@ -844,31 +656,20 @@ export function createChatTurnEngine(
         const creatorAttached = Boolean(options?.attachedSkill?.builtin);
         const keepNotesUnchanged = !!options?.keepNotesUnchanged;
         registry = createToolRegistry({
-          isSignedIn: settings.isSignedIn,
-          cloudBackupEnabled:
-            (!managedAnthropic || isHostedProcessingAllowed(policy)) && settings.cloudBackupEnabled,
           calendarConnected,
           searchScope: scope,
           scopeSpaceIds,
-          protectNotes,
-          getWriteGuard,
-          privateWorkspaceId: noteScope.privateWorkspaceId,
-          privateCreationAllowed: noteScope.privateCreationAllowed,
           openNoteId: turnOptions.openNoteId,
-          webSearchEnabled,
           productHelpEnabled,
           vocabulary: {
             getDictionary: () => getSettings().customDictionary,
             updateDictionary: (changes) =>
               useSettingsStore.getState().updateCustomDictionary(changes),
-            getSharedWords: readAppliedSharedWords,
-            hideSharedWords: hideAppliedSharedWords,
             getSnippets: () => getSettings().snippets,
             setSnippets: (snippets) => useSettingsStore.getState().setSnippets(snippets),
           },
           connectors,
           keepNotesUnchanged,
-          noteApprovals: allowNoteApprovals,
           interactions,
           skills: skillsEnabled
             ? {
@@ -890,18 +691,15 @@ export function createChatTurnEngine(
       // instead of claiming it can't; built for this send.
       const unavailable = resolveUnavailableCapabilities({
         supportsTools,
-        isSignedIn: settings.isSignedIn,
-        webSearch: { allowed: webSearchEnabled, blockedByOrg: isWebSearchBlockedByOrg(policy) },
         calendarConnected,
         connectors: allowConnectors
           ? {
-              allowed: isConnectorsAllowed(policy),
-              blockedByOrg: isConnectorsBlockedByOrg(policy),
+              allowed: true,
+              blockedByOrg: false,
               statuses: useConnectorStatusStore.getState().statuses,
             }
           : undefined,
         locations: {
-          account: `${t("sidebar.settings")} → ${t("settingsModal.sections.account.label")}`,
           calendars: `${t("sidebar.integrations")} → ${t("integrations.nav.sections.calendars")}`,
           connectors: `${t("sidebar.integrations")} → ${t("integrations.nav.sections.connectors")}`,
           models: `${t("sidebar.settings")} → ${t("settingsModal.sections.llms.label")}`,
@@ -985,17 +783,10 @@ export function createChatTurnEngine(
 
       if (groundingNote) {
         const noteId = turnOptions.openNoteId ?? turnOptions.sourceNoteId;
-        if (noteId != null) {
-          const note = await window.electronAPI.getNote(noteId);
-          if (!note) throw new Error("Conversation source note is unavailable");
-          await protectNotes([note]);
-        } else {
-          // A caller providing raw local context without its source cannot prove
-          // it is team content. Demos without a persisted conversation are exempt.
-          await protectNotes([], true);
+        if (noteId != null && !(await window.electronAPI.getNote(noteId))) {
+          throw new Error("Conversation source note is unavailable");
         }
       }
-      if (turnOptions.noteContext) await protectNotes([], true);
       if (cancelled()) return;
 
       // A note's chat is about its note, and a screenshot-grounded voice-assistant
@@ -1007,7 +798,7 @@ export function createChatTurnEngine(
           Boolean(requestedAttachment) &&
           Boolean(registry?.get("search_notes")));
       const [ragContext, attendeesContext] = await Promise.all([
-        skipAutomaticRag ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
+        skipAutomaticRag ? "" : buildRAGContext(userText, scopeSpaceIds, scope),
         connectorsOffered
           ? buildNoteAttendeesContext(turnOptions.noteMeeting, draftsSendFromGmail)
           : "",
@@ -1039,7 +830,7 @@ export function createChatTurnEngine(
       const toolHistory: ToolHistory =
         registry === null
           ? "none"
-          : !isCloudAgent && (isLocalProvider || isLanAgent || isCustomAgent)
+          : isLocalProvider || isLanAgent || isCustomAgent
             ? "text"
             : "parts";
       const offeredTools = registry?.getAll();
@@ -1056,7 +847,6 @@ export function createChatTurnEngine(
           ...(toolHistory !== "none" ? { toolHistory } : {}),
           openNote: openNoteContext || undefined,
           openNoteTranscriptPreview: currentNote.transcriptPreview,
-          userName: turnOptions.userName,
           writingStyle: settings.toneStyleEnabled ? { tones: settings.toneStyles } : undefined,
           skillCatalog: registry?.get("load_skill")
             ? buildSkillCatalog(offeredSkills, SKILL_CATALOG_MAX_TOKENS[contextTier])
@@ -1115,16 +905,10 @@ export function createChatTurnEngine(
       );
 
       // A screenshot the resolver kept rides on the first request of the
-      // command it came with, so the answer needs no extra model calls: BYOK
-      // models get it as an image part, the cloud agent as a dedicated field
-      // the server vision-routes. A dropped one costs nothing but the image —
-      // the command still runs.
-      const attachment = requestedAttachment && !isCloudAgent ? requestedAttachment : null;
-      const cloudScreenContext =
-        requestedAttachment && isCloudAgent
-          ? { data: requestedAttachment.image, mediaType: requestedAttachment.mediaType }
-          : null;
-      let textOnlySystemPrompt = systemPrompt;
+      // command it came with as an image part, so the answer needs no extra
+      // model calls. A dropped one costs nothing but the image — the command
+      // still runs.
+      const attachment = requestedAttachment;
       if (requestedAttachment) {
         // Either way it needs its grounding instruction, as the dictation path
         // pairs the suffix with an attached image.
@@ -1134,10 +918,6 @@ export function createChatTurnEngine(
       }
       if (options?.plainTextResponse) {
         systemPrompt = appendPlainTextResponseSuffix(systemPrompt, requireCaretDisposition);
-        textOnlySystemPrompt = appendPlainTextResponseSuffix(
-          textOnlySystemPrompt,
-          requireCaretDisposition
-        );
       }
       if (attachment) {
         transformLastUserMessage(history, (message) => ({
@@ -1309,7 +1089,6 @@ export function createChatTurnEngine(
         // Stop withdraws a pending card, but a save in progress can still succeed or fail.
         const current = toolCalls.find((call) => call.id === id);
         const name = current?.name;
-        const noteCard = name && result.success ? noteCardRecordFrom(name, result.data) : null;
         const metadata =
           (result.success || (name && createdNoteFolder(name, result.data))) &&
           result.data &&
@@ -1322,7 +1101,7 @@ export function createChatTurnEngine(
           ...(metadata && !isQueryResultData(metadata) ? { metadata } : {}),
           ...(result.success ? {} : { failed: true }),
         };
-        const noteReceipt = noteCard || (current && wroteNoteOrFolder({ ...current, ...patch }));
+        const noteReceipt = current && wroteNoteOrFolder({ ...current, ...patch });
         if (noteReceipt && !result.success) patch.status = "error";
         if (cancelled() && name && !SKILL_CARD_TOOLS.has(name) && !noteReceipt) return;
         turnHooks.annotate?.(id, patch);
@@ -1455,65 +1234,7 @@ export function createChatTurnEngine(
         // carry only the model-facing output (the cloud path yields it).
         const toolDisplayTexts = new Map<string, string>();
 
-        if (isCloudAgent) {
-          const executeToolCall = registry
-            ? async (name: string, argsJson: string, toolCallId: string) => {
-                const tool = registry.get(name);
-                if (!tool)
-                  return {
-                    data: `Unknown tool: ${name}`,
-                    displayText: t("agentMode.tools.unknownTool", { name }),
-                    isError: true,
-                  };
-                let args: Record<string, unknown>;
-                try {
-                  args = JSON.parse(argsJson);
-                } catch {
-                  return {
-                    data: `Invalid tool arguments for ${name}`,
-                    displayText: t("agentMode.tools.invalidArgs", { name }),
-                    isError: true,
-                  };
-                }
-                const result = await executeTool(tool, args, toolContext(toolCallId), (result) =>
-                  recordExecutedResult(currentToolCallId(toolCallId), result)
-                );
-                const data = result.success
-                  ? typeof result.data === "string"
-                    ? result.data
-                    : JSON.stringify(result.data)
-                  : result.displayText;
-                const metadata =
-                  result.success && result.data && typeof result.data === "object"
-                    ? (result.data as Record<string, unknown> | Array<Record<string, unknown>>)
-                    : undefined;
-                return {
-                  data,
-                  displayText: result.displayText,
-                  metadata,
-                  isError: !result.success,
-                };
-              }
-            : undefined;
-
-          stream = ReasoningService.processTextStreamingCloud(
-            llmMessages,
-            {
-              systemPrompt,
-              tools: offeredTools?.map((t) => ({
-                name: t.name,
-                description: t.description,
-                parameters: t.parameters,
-              })),
-              executeToolCall,
-              ...(cloudScreenContext
-                ? { screenContext: cloudScreenContext, textOnlySystemPrompt }
-                : {}),
-              isUnbackedClaim: isUnbacked,
-            },
-            control.controller.signal
-          );
-        } else {
+        {
           const aiTools = registry?.toAISDKFormat(toolContext, (id, text, result) => {
             toolDisplayTexts.set(currentToolCallId(id), text);
             recordExecutedResult(currentToolCallId(id), result);

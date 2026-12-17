@@ -12,15 +12,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
     if (root && root !== initialRoot) await React.act(async () => root.unmount());
     root = null;
   });
-  const mounted = await mountSettingsPageOwner(t, {
-    section: "workspace",
-    speech: true,
-    extraMocks: {
-      "/settings/ProfileSection": "export default function Stub() { return null; }",
-      "/stores/noteStore.js": `export const useMigration = () => ({}); export const startMigration = () => {}; export const loadFolders = () => {}; export const initializeNotesTree = () => {};`,
-      "/lib/usageStore": `export const highestPlan = () => "free";`,
-    },
-  });
+  const mounted = await mountSettingsPageOwner(t, { section: "help", speech: true });
   const { dom, container, observed, SettingsPage, vite } = mounted;
   root = initialRoot = mounted.root;
   dom.electronAPI.updateHotkey = async (key) => {
@@ -51,7 +43,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
     });
   const update = (values) => React.act(async () => observed.store.setState(values));
 
-  await render("workspace");
+  await render("help");
   assert.equal(observed.mounted, 0, "Speech does not mount before first visit");
   await render("speechToText");
   assert.equal(observed.mounted, 1, "Speech lazily mounts only the active tab on first visit");
@@ -67,7 +59,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
   await render("speechToText", "upload");
   assert.equal(observed.mounted, 3, "visiting Upload mounts its picker lazily");
   assert.deepEqual(observed.activity, { dictation: false, meeting: false, upload: true });
-  await render("workspace");
+  await render("help");
   assert.deepEqual(
     observed.activity,
     { dictation: false, meeting: false, upload: false },
@@ -111,8 +103,6 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
   await React.act(async () => threshold.onChange({ target: { value: "0.7" } }));
   assert.equal(observed.store.getState().whisperVadThreshold, 0.7);
 
-  await React.act(async () => observed.auth.setState({ isSignedIn: false }));
-  assert.equal(observed.modes.at(-1).modes.find((mode) => mode.id === "openwhispr").disabled, true);
   await React.act(async () => observed.locale.setState({ t: (key) => "translated:" + key }));
   assert.match(container.textContent, /translated:settingsPage.transcription.vad.title/);
   await render("speechToText", "upload");
@@ -126,13 +116,6 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
     disposalsAfterUploadModeChange,
     "section and subtab changes retain picker lifetimes"
   );
-  await React.act(async () => observed.policy.setState({ forcedMode: "openwhispr" }));
-  assert.equal(
-    observed.disposed,
-    disposalsAfterUploadModeChange + 3,
-    "a policy mode change still reaches retained children"
-  );
-  await React.act(async () => observed.policy.setState({ forcedMode: undefined }));
   await React.act(async () => root.unmount());
   root = null;
   assert.equal(observed.disposed, observed.mounted, "Settings close releases every mounted picker");
@@ -169,7 +152,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
       root = createRoot(container);
       await render("speechToText");
       await React.act(async () => observed.pickers.dictation.setDraft("hotkey-safe"));
-      await render("workspace");
+      await render("help");
       const speechLifetimes = { mounted: observed.mounted, disposed: observed.disposed };
       await update({ customDictionary: ["new word"], dictationKey: "F8", activationMode: "push" });
       assert.equal(modes.length, 0, "no Hotkeys diagnostic before the first visit");
@@ -203,31 +186,14 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
         assert.equal(hotkey(slot).validate(conflict), "hotkey.errors.slotConflict");
         assert.equal(hotkey(slot).validate("F10"), null);
       }
-      await React.act(async () =>
-        observed.auth.setState({ isSignedIn: false, user: { id: "other" } })
-      );
-      assert.equal(
-        hotkey("voiceAgentHotkey").value,
-        "F9",
-        "auth refresh does not remount key controls"
-      );
       await React.act(async () => observed.locale.setState({ t: (key) => "translated:" + key }));
       prefix = "translated:";
       assert.ok(
         container.querySelector('[data-hotkey="translated:settingsPage.general.hotkey.title"]')
       );
-      await React.act(async () => observed.policy.setState({ status: "loading" }));
-      assert.equal(
-        container.querySelector(
-          '[data-hotkey="translated:settingsPage.general.voiceAgentHotkey.title"]'
-        ),
-        null
-      );
-      await React.act(async () => observed.policy.setState({ status: "unmanaged" }));
-      assert.equal(hotkey("voiceAgentHotkey").value, "F9");
       await React.act(async () => observed.locale.setState({ t: (key) => key }));
       prefix = "";
-      await render("workspace");
+      await render("help");
       await update({
         meetingKey: "F4",
         translationKey: "F3",
@@ -256,7 +222,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
         saving = hotkey("hotkey").onChange("F13");
       });
       assert.equal(hotkey("hotkey").disabled, true);
-      await render("workspace");
+      await render("help");
       await render("hotkeys");
       assert.equal(
         hotkey("hotkey").disabled,
@@ -269,7 +235,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
       });
       assert.equal(duplicate, false);
       assert.equal(calls, 1);
-      await render("workspace");
+      await render("help");
       await React.act(async () => {
         finishRegistration({ success: true });
         await saving;
@@ -395,10 +361,6 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
       assert.equal(hotkey("hotkey").footerEnd.props.children.props.value, "F10");
       await React.act(async () => root.unmount());
       root = null;
-      await React.act(async () => {
-        observed.auth.setState({ isSignedIn: true });
-        observed.policy.setState({ status: "unmanaged" });
-      });
     }
   );
 
@@ -465,7 +427,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
       const toggle = () =>
         container.querySelector('[aria-label="settingsPage.general.startup.launchAtLogin"]');
       root = createRoot(container);
-      await render("workspace");
+      await render("help");
       assert.deepEqual(
         [startup.length, paths.length, diagnostics.length, defaults.length],
         [0, 0, 0, 0]
@@ -474,14 +436,14 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
       assert.equal(defaults.length, 0, "General does not read the Hotkeys default");
       await React.act(async () => startup[0].resolve({ enabled: false, requiresApproval: false }));
       assert.equal(toggle().disabled, false);
-      await render("workspace");
+      await render("help");
       await render("general");
       assert.equal(
         toggle().disabled,
         true,
         "a fresh entry is pending, not a usable stale OS value"
       );
-      await render("workspace");
+      await render("help");
       await render("general");
       await React.act(async () => {
         startup[2].resolve({ enabled: false, requiresApproval: false });
@@ -518,7 +480,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
         container.querySelector('[aria-label="settingsPage.general.waylandPaste.recheck"]')
       );
       await render("hotkeys");
-      await render("workspace");
+      await render("help");
       await render("hotkeys");
       await React.act(async () => defaults[1].resolve("F10"));
       await React.act(async () => defaults[0].resolve("F9"));
@@ -546,7 +508,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
           finishWrite = resolve;
         });
       await React.act(async () => toggle().click());
-      await render("workspace");
+      await render("help");
       const readsBeforeHiddenWrite = startup.length;
       await React.act(async () => finishWrite({ success: true }));
       assert.equal(
@@ -583,58 +545,6 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
     }
   );
 
-  await t.test("Settings sign-out awaits the meeting before clearing scope", async (scope) => {
-    scope.after(async () => {
-      if (root) await React.act(async () => root.unmount());
-      root = null;
-    });
-    observed.locale.setState({ t: (key) => key });
-    const calls = [];
-    let finishStop;
-    observed.stopRecording = () =>
-      new Promise((resolve) => {
-        calls.push("stop requested");
-        finishStop = () => {
-          calls.push("meeting stopped");
-          resolve();
-        };
-      });
-    observed.purgeTeamSpaces = async () => {
-      calls.push("team spaces purged");
-    };
-    observed.signOut = async () => {
-      calls.push("signed out");
-    };
-    t.mock.method(dom.location, "reload", () => {
-      calls.push("reloaded");
-    });
-    await React.act(async () =>
-      observed.auth.setState({ isSignedIn: true, user: { id: "account-a" } })
-    );
-    root = createRoot(container);
-    await render("account");
-    const button = [...container.querySelectorAll("button")].find(
-      (entry) => entry.textContent.trim() === "settingsPage.account.signOut.signOut"
-    );
-    assert.ok(button, container.textContent);
-    await React.act(async () => button.click());
-    assert.deepEqual(
-      calls,
-      ["stop requested"],
-      "account scope must remain until the meeting stop settles"
-    );
-    await React.act(async () => finishStop());
-    assert.deepEqual(calls, [
-      "stop requested",
-      "meeting stopped",
-      "team spaces purged",
-      "signed out",
-      "reloaded",
-    ]);
-    await React.act(async () => root.unmount());
-    root = null;
-  });
-
   await t.test(
     "Privacy refreshes audio usage, reports partial deletion, and isolates usage-refresh errors",
     async (scope) => {
@@ -649,7 +559,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
       api.getAudioStorageUsage = async () => ({ fileCount: 5, totalBytes: 500 });
       root = createRoot(container);
       await render("privacyData");
-      await render("workspace");
+      await render("help");
       let resolveOldUsage;
       api.getAudioStorageUsage = () =>
         new Promise((resolve) => {
@@ -700,14 +610,14 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
 
       // Leaving and re-entering the section while a delete runs must not bring the old count back.
       api.getAudioStorageUsage = async () => ({ fileCount: 4, totalBytes: 400 });
-      await render("workspace");
+      await render("help");
       await render("privacyData");
       let finishDelete;
       api.deleteAllAudio = () => new Promise((resolve) => (finishDelete = resolve));
       await React.act(async () => void clearButton().onClick());
       let resolveReentryUsage;
       api.getAudioStorageUsage = () => new Promise((resolve) => (resolveReentryUsage = resolve));
-      await render("workspace");
+      await render("help");
       await render("privacyData");
       await React.act(async () => finishDelete({ deleted: 4, failed: false }));
       await React.act(async () => resolveReentryUsage({ fileCount: 4, totalBytes: 400 }));
@@ -753,7 +663,7 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
       assert.equal(toggle().getAttribute("aria-checked"), "false");
 
       // Revisit Privacy while a slow read is in flight, click the toggle, then resolve the stale read.
-      await render("workspace");
+      await render("help");
       await render("privacyData");
       assert.equal(reads.length, 2);
       assert.equal(toggle().disabled, false);
@@ -793,9 +703,6 @@ test("Live Transcription Preview shows once, inside the picker only for local mo
       section: "speechToText",
       speech: true,
       extraMocks: {
-        "/settings/ProfileSection": "export default function Stub() { return null; }",
-        "/lib/usageStore": `export const highestPlan = () => "free";`,
-        "/settings/FourierPilotOption": "export function FourierPilotOption() { return null; }",
         "/TranscriptionModelPicker": `
         import React from "react";
         export default function Picker({ afterLocalModels }) {
@@ -811,7 +718,6 @@ test("Live Transcription Preview shows once, inside the picker only for local mo
 
   for (const [mode, total, inside] of [
     ["local", 1, 1],
-    ["openwhispr", 1, 0],
     // No live preview for a model that doesn't stream
     ["providers", 0, 0],
     ["self-hosted", 0, 0],

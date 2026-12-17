@@ -33,8 +33,6 @@ const {
   fragmentFilterLanguages,
   isWrongScriptFragment,
 } = require("../../src/helpers/meetingFragmentFilter");
-const { defaultDevicePolicy } = require("../../src/helpers/managedDevicePolicy");
-const { productOperationAllowed, realtimeSelection } = require("../../src/helpers/productPolicy");
 const { makeSine, toInt16Buffer } = require("./harness/pcmFixtures");
 
 const loadRouteResolver = () => import("../../src/helpers/transcriptionRoute.ts");
@@ -453,71 +451,13 @@ test("requeueSelfHostedEntries retries each entry at most once within a bounded 
   assert.equal(capped[0], recent);
 });
 
-test("product policy classifies self-hosted meetings under self-hosted mode", () => {
-  assert.deepEqual(realtimeSelection({ provider: "self-hosted" }), {
-    mode: "self-hosted",
-    provider: "self-hosted",
-  });
-
-  const allowSelfHosted = {
-    ...defaultDevicePolicy(),
-    success: true,
-    managed: true,
-    policy: {
-      transcription: {
-        allowedModes: ["self-hosted", "local"],
-        allowedProviders: [],
-        allowLocal: true,
-      },
-    },
-  };
-  const disallowSelfHosted = {
-    ...allowSelfHosted,
-    policy: {
-      transcription: {
-        allowedModes: ["local"],
-        allowedProviders: [],
-        allowLocal: true,
-      },
-    },
-  };
-
-  assert.equal(
-    productOperationAllowed(allowSelfHosted, "1.12.2", "meeting-transcription", [
-      { provider: "self-hosted" },
-    ]),
-    true
-  );
-  assert.equal(
-    productOperationAllowed(disallowSelfHosted, "1.12.2", "meeting-transcription", [
-      { provider: "self-hosted" },
-    ]),
-    false
-  );
-});
-
 // Exercises the real self-hosted meeting path sliced from ipcHandlers.js:
-// dual-channel speaker attribution, silence gating, toast dedup, transient retry
-// vs 4xx drop, localOnly stop with zero post-stop POSTs, and abort on stop.
-function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHeaders = "" } = {}) {
+// dual-channel speaker attribution, silence gating, toast dedup, and transient
+// retry vs 4xx drop.
+function createSelfHostedMeetingHarness({ fetchImpl, storedHeaders = "" } = {}) {
   const sent = [];
   const finalSegments = [];
   const broadcasts = [];
-  const policyStops = [];
-  let effectivePolicy = {
-    ...defaultDevicePolicy(),
-    success: true,
-    managed: true,
-    localOnly,
-    policy: {
-      transcription: {
-        allowedModes: ["self-hosted", "local"],
-        allowedProviders: [],
-        allowLocal: true,
-      },
-    },
-  };
-
   const win = {
     isDestroyed: () => false,
     webContents: { send: (channel, payload) => sent.push({ channel, payload }) },
@@ -535,23 +475,9 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     clearTimeout,
     setInterval: () => "timer",
     clearInterval: () => {},
-    app: { getVersion: () => "1.12.2" },
-    effectivePolicyManager: { getCurrent: () => effectivePolicy },
-    productOperationAllowed,
-    policyBlockedMessage: () => "Blocked by device policy",
-    _audioFeaturePolicy: { activeFailure: () => null },
-    _meetingAdmission: { activeRefusal: () => null },
     _activeLocalMeetingLease: null,
     _meetingMicStreaming: null,
     _meetingSystemStreaming: null,
-    _remoteProductRetirement: new AbortController(),
-    enterpriseStreamAborts: new Map(),
-    activeUrlDownloads: new Map(),
-    _enterpriseReasoningRequests: new Map(),
-    abortDisallowedRequests: () => {},
-    cancelWindowRequests: () => {},
-    retireProductStream: () => {},
-    retireStreaming: () => {},
     debugLogger: { debug() {}, warn() {}, error() {} },
     meetingDetectionEngine: {
       endRecordingSession: () => undefined,
@@ -577,7 +503,6 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     joinTranscriptSegments,
     computeChunkStats,
     resolveMicChunkAction,
-    isLocalModelPolicyRefusal: () => false,
     fragmentFilterLanguages,
     isWrongScriptFragment,
     isTransientSelfHostedMeetingError,
@@ -589,11 +514,9 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
       selfHostedSttRequest(parseSelfHostedSttHeaders(storedHeaders)[surface]),
     proxyFetch: fetchImpl,
     broadcastToWindows: (channel, payload) => broadcasts.push({ channel, payload }),
-    policyMeetingStop: null,
     drainingMeetingStreams: new Map(),
     sent,
     finalSegments,
-    policyStops,
   };
 
   vm.createContext(context);
@@ -672,8 +595,6 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
       systemAudioStrategy: strategy,
     });
     const assertMeetingCredential = noop;
-    const assertMeetingAllowed = noop;
-    const resolveEnterpriseMeetingOptions = async (_e, options) => options;
     const downsample24kTo16k = (pcm) => pcm;
     const removePendingMicFinalsFor = () => [];
     const removeRacingMicEntriesFor = () => [];
@@ -694,38 +615,12 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
       diarizedSource: "system",
     });
     const buildOrderedTranscriptText = () => "";
-    const toPolicyFailure = (error) => ({
-      success: false,
-      error: error.message,
-      code: error.code,
-      messageKey: error.messageKey,
-    });
-
-    const assertMeetingProductAllowed = ${sliceBetween(
-      "const assertMeetingProductAllowed = (options) => {",
-      "const getMeetingSystemAudioCapabilityMode"
-    ).replace(/^const assertMeetingProductAllowed = /, "")}
-
     ${sliceBetween("const transcribeLocalMeetingChunk =", "let dictationPreviewMode =")}
 
-    const meetingTranscriptionLifecycle = {
-      stopSession: (_id, reason) => {
-        policyStops.push(reason);
-        return stopMeetingTranscription(undefined, reason);
-      },
-    };
-
-    ${sliceBetween("this._stopMeetingForPolicy =", "const meetingUsageMeter =")}
-
-    this._isRemoteMeetingStartInProgress = () => meetingRemoteConnectInProgress;
-    this._isSelfHostedMeetingActive = () =>
-      meetingLocalMode && meetingLocalProvider === "self-hosted";
-
-    const stopRemoteProductWork = function () {
-      ${sliceBetween("_stopRemoteProductWork() {", "_retireDisallowedProductWork(snapshot)")
-        .replace(/^_stopRemoteProductWork\(\)\s*\{/, "")
-        .replace(/\}\s*$/, "")}
-    };
+    ${sliceBetween(
+      "const stopMeetingTranscription = async",
+      "const meetingTranscriptionLifecycle = createMeetingTranscriptionLifecycle("
+    )}
 
     globalThis.api = {
       startSelfHosted(route, options) {
@@ -751,7 +646,6 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
       },
       flush: () => transcribeAllLocalBuffers(),
       stop: (reason = "user") => stopMeetingTranscription(undefined, reason),
-      stopRemote: () => stopRemoteProductWork.call(globalThis),
       state: () => ({
         meetingLocalMode,
         meetingLocalModel,
@@ -769,14 +663,10 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     sent,
     finalSegments,
     broadcasts,
-    policyStops,
-    setLocalOnly(value) {
-      effectivePolicy = { ...effectivePolicy, localOnly: value };
-    },
   };
 }
 
-test("live self-hosted meeting loop attributes dual channels, skips silence, deduplicates errors, retries transient failures, and stops cleanly on localOnly", async () => {
+test("live self-hosted meeting loop attributes dual channels, skips silence, deduplicates errors, and retries transient failures", async () => {
   const audible = toInt16Buffer(makeSine({ durationMs: 500, sampleRate: 16000, amplitude: 0.4 }));
   const silent = Buffer.alloc(audible.length);
   const route = {
@@ -825,8 +715,7 @@ test("live self-hosted meeting loop attributes dual channels, skips silence, ded
     ]
   );
 
-  // User stop flushes buffered audio and clears connection options so later policy
-  // updates never mistake the finished session for an active recording.
+  // User stop flushes buffered audio and clears connection options.
   h.api.pushAudio("system", audible);
   const stopResult = await h.api.stop("user");
   assert.equal(stopResult.success, true);
@@ -862,36 +751,4 @@ test("live self-hosted meeting loop attributes dual channels, skips silence, ded
   assert.equal(h.api.state().pendingSystem, 0, "401 never requeues");
   assert.equal(h.sent.length, 2, "new error reported after recovery");
   await h.api.stop("user");
-
-  // Turning localOnly on aborts an in-flight POST immediately and makes zero further POSTs on stop.
-  let inFlightAborted = false;
-  let postCount = 0;
-  const policyHarness = createSelfHostedMeetingHarness({
-    fetchImpl: (_url, init) => {
-      postCount += 1;
-      return new Promise((_resolve, reject) => {
-        init.signal.addEventListener("abort", () => {
-          inFlightAborted = true;
-          reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
-        });
-      });
-    },
-  });
-  policyHarness.api.startSelfHosted(route, options);
-  policyHarness.api.pushAudio("system", audible);
-  const inFlight = policyHarness.api.flush();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(postCount, 1);
-
-  // Queue another chunk so we prove the policy stop does NOT flush it.
-  policyHarness.api.pushAudio("mic", audible);
-  policyHarness.setLocalOnly(true);
-  policyHarness.api.stopRemote();
-  await inFlight;
-  await new Promise((resolve) => setImmediate(resolve));
-
-  assert.equal(inFlightAborted, true, "in-flight self-hosted POST aborted on localOnly flip");
-  assert.equal(postCount, 1, "zero further POSTs after localOnly flip (no final flush)");
-  assert.deepEqual(policyHarness.policyStops, ["policy"]);
-  assert.equal(policyHarness.api.state().meetingLocalMode, false);
 });

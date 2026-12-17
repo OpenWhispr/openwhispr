@@ -32,6 +32,7 @@ function createElectronAPI() {
       mode: "native",
       strategy: "native",
     }),
+    checkModelStatus: async () => ({ success: true, downloaded: true }),
     meetingTranscriptionStart: async () => ({
       success: true,
       systemAudioMode: "native",
@@ -47,7 +48,6 @@ function createElectronAPI() {
     },
     onMeetingTranscriptionSegment: capture("segment"),
     onNoteDeleted: noopListener,
-    onNoteSynced: noopListener,
     onMeetingSpeakerIdentified: noopListener,
     onMeetingSpeakersMerged: noopListener,
     onMeetingSessionSpeakerConfigUpdated: noopListener,

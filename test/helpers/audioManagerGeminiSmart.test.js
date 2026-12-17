@@ -18,10 +18,7 @@ async function loadCleanupHarness(t) {
   const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
   t.after(() => service.destroy());
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
   useSettingsStore.setState({
-    isSignedIn: false,
     useCleanupModel: true,
     cleanupMode: "local",
     cleanupProvider: "local",
@@ -68,9 +65,6 @@ test("Gemini Smart batch dictation forwards geminiMode and forces verbatim for a
         export const useSettingsStore = { subscribe: () => () => {} };
         export const getEffectiveCleanupModel = () => globalThis.__geminiSmartProxySettings?.cleanupModel || null;
         export const selectResolvedLLMConfig = () => ({ model: null, provider: null });
-        export const isCloudCleanupMode = () => false;
-        export const isCloudDictationAgentMode = () => false;
-        export const isCloudTranslationMode = () => false;
       `,
     },
   });
@@ -91,7 +85,6 @@ test("Gemini Smart batch dictation forwards geminiMode and forces verbatim for a
     toneStyleEnabled: false,
     customDictionary: ["OpenWhispr"],
     snippets: [],
-    sharedDictionaryHints: { space: [], workspace: [] },
   };
   loaded.setSettings(baseSettings);
   const payloads = [];
@@ -142,28 +135,6 @@ test("Gemini Smart batch dictation forwards geminiMode and forces verbatim for a
   assert.equal(payloads.length, 4);
   assert.equal(payloads[3].geminiMode, undefined);
   assert.equal(capturedOptions.geminiSmart, undefined);
-
-  // Failover with pinned metadata.geminiMode="smart" still re-checks policy on batch fallback.
-  const { usePolicyStore } = await loaded.vite.ssrLoadModule("/stores/policyStore.ts");
-  const { managedPolicy } = require("./harness/policyFixtures");
-  loaded.setSettings(baseSettings);
-  usePolicyStore.setState({
-    status: "managed",
-    policy: managedPolicy({
-      transcription: { allowedModes: ["providers"], allowedByokProviders: ["gemini"] },
-      llm: { allowedModes: ["local"] },
-    }),
-  });
-  try {
-    await manager.processWithOpenAIAPI(new Blob([new ArrayBuffer(8)], { type: "audio/webm" }), {
-      geminiMode: "smart",
-    });
-    assert.equal(payloads.length, 5);
-    assert.equal(payloads[4].geminiMode, undefined);
-    assert.equal(capturedOptions.geminiSmart, undefined);
-  } finally {
-    usePolicyStore.setState({ status: "unmanaged", policy: null });
-  }
 });
 
 test("Gemini Smart stands in for standard cleanup unless custom prompt or Tone & Style is active", async (t) => {

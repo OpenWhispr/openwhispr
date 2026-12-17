@@ -9,8 +9,7 @@ import ConversationItem, { type ConversationPreview } from "./ConversationItem";
 import ConversationDateGroup from "./ConversationDateGroup";
 import EmptyConversationList from "./EmptyConversationList";
 import type { ConversationPreview as ConversationRow } from "../../types/electron";
-import { isConversationInScope, resolveAssistantScopeSpaceIds } from "../../lib/assistantNoteScope";
-import { useWorkspaceStore } from "../../stores/workspaceStore";
+import { resolveAssistantScopeSpaceIds } from "../../lib/assistantNoteScope";
 
 type FlatItem =
   { type: "header"; label: string } | { type: "conversation"; data: ConversationPreview };
@@ -74,9 +73,7 @@ export default function ConversationList({
 }: ConversationListProps) {
   const { t } = useTranslation();
   const listRevision = useChatTurnStore((state) => state.listRevision);
-  const accountGeneration = useChatTurnStore((state) => state.accountGeneration);
-  const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId);
-  const defaultWorkspaceId = useWorkspaceStore((state) => state.defaultWorkspaceId);
+  const resetGeneration = useChatTurnStore((state) => state.resetGeneration);
   const requestVersion = useRef(0);
   const [conversations, setConversations] = useState<ConversationPreview[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -90,10 +87,10 @@ export default function ConversationList({
   const shownGeneration = useRef<number | null>(null);
   const loadConversations = useCallback(async () => {
     const version = ++requestVersion.current;
-    const generation = useChatTurnStore.getState().accountGeneration;
+    const generation = useChatTurnStore.getState().resetGeneration;
     const current = (): boolean =>
       version === requestVersion.current &&
-      generation === useChatTurnStore.getState().accountGeneration;
+      generation === useChatTurnStore.getState().resetGeneration;
     setLoadError(false);
     try {
       const scopeSpaceIds = await resolveAssistantScopeSpaceIds();
@@ -102,7 +99,6 @@ export default function ConversationList({
         window.electronAPI?.getAgentConversationsWithPreview?.(200, 0, true, scopeSpaceIds),
       ]);
       if (!current()) return;
-      const inScope = (c: ConversationRow) => isConversationInScope(c, scopeSpaceIds);
       const toPreview = (c: ConversationRow) => ({
         id: c.id,
         title: c.title || "Untitled",
@@ -117,11 +113,8 @@ export default function ConversationList({
             ? { title: c.note_title, deleted: c.note_deleted_at != null }
             : undefined,
       });
-      const shownArchived = (archived ?? []).filter(inScope);
-      setConversations([
-        ...(active ?? []).filter(inScope).map(toPreview),
-        ...shownArchived.map(toPreview),
-      ]);
+      const shownArchived = archived ?? [];
+      setConversations([...(active ?? []), ...shownArchived].map(toPreview));
       // The Archived toggle hides once nothing is archived; leave that view with it.
       if (!shownArchived.length) setShowArchived(false);
     } catch {
@@ -140,7 +133,7 @@ export default function ConversationList({
   }, []);
 
   useEffect(() => {
-    if (shownGeneration.current !== accountGeneration) {
+    if (shownGeneration.current !== resetGeneration) {
       setIsLoading(true);
       showSkeletonTimer.current = setTimeout(() => setShowSkeleton(true), 150);
     }
@@ -149,31 +142,19 @@ export default function ConversationList({
       requestVersion.current += 1;
       if (showSkeletonTimer.current) clearTimeout(showSkeletonTimer.current);
     };
-  }, [
-    loadConversations,
-    refreshKey,
-    listRevision,
-    accountGeneration,
-    activeWorkspaceId,
-    defaultWorkspaceId,
-  ]);
+  }, [loadConversations, refreshKey, listRevision, resetGeneration]);
 
   useEffect(() => {
     setConversations([]);
     setShowArchived(false);
-  }, [accountGeneration]);
+  }, [resetGeneration]);
 
   useEffect(() => {
     const refresh = () => void loadConversations();
     const disposers = [
       window.electronAPI?.onNoteUpdated?.(refresh),
-      window.electronAPI?.onNoteSynced?.(refresh),
       window.electronAPI?.onNoteDeleted?.(refresh),
-      window.electronAPI?.onSpacePurged?.(refresh),
       window.electronAPI?.onFolderDeleted?.(refresh),
-      // The rows main returns follow its account scope, which can be set with no
-      // account generation change: the first scope of a launch that restored none.
-      window.electronAPI?.onActiveAccountScopeChanged?.(refresh),
     ];
     return () => disposers.forEach((dispose) => dispose?.());
   }, [loadConversations]);

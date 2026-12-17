@@ -33,9 +33,6 @@ test.before(async (t) => {
       "/hooks/useAuth": `
         export const useAuth = () => ({ isSignedIn: false, user: null });
       `,
-      "/hooks/useListsOwnerRevision": `
-        export const useListsOwnerRevision = () => 1;
-      `,
       "/components/DictionaryEmptyIllustration": `
         export default function DictionaryEmptyIllustration() { return null; }
       `,

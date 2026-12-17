@@ -39,45 +39,11 @@ const rtx = { name: "NVIDIA GeForce RTX 4060", vramMb: 8188 };
 const rx9070 = { name: "AMD Radeon RX 9070", vramMb: 16384 };
 const arc = { name: "Intel Arc B580 Graphics", vramMb: 12288 };
 
-const UNMANAGED = { status: "unmanaged", policy: null, appVersion: null };
-const managed = ({
-  llmModes = ["openwhispr", "local"],
-  agentEnabled = true,
-  speechModels,
-  textModels,
-} = {}) => ({
-  status: "managed",
-  appVersion: "1.0.0",
-  policy: {
-    version: 1,
-    transcription: {
-      allowedModes: ["openwhispr", "local"],
-      allowedByokProviders: [],
-      ...(speechModels ? { allowedLocalModels: speechModels } : {}),
-    },
-    llm: {
-      allowedModes: llmModes,
-      allowedByokProviders: [],
-      allowedEnterpriseProviders: [],
-      ...(textModels ? { allowedLocalModels: textModels } : {}),
-    },
-    features: { agentEnabled, webSearchEnabled: true },
-    sharing: { externalLinkSharing: "allowed" },
-    dataRetention: {
-      audioRetentionMaxDays: null,
-      localHistoryMode: "user_choice",
-      cloudBackupAllowed: true,
-    },
-    minAppVersion: null,
-  },
-});
-
 async function plan(profile, extra = {}) {
   const { buildLocalSetupPlan } = await load();
   return buildLocalSetupPlan({
     profile,
     spokenLanguages: ["en-US"],
-    policy: UNMANAGED,
     ...extra,
   });
 }
@@ -404,89 +370,6 @@ test("the plan names Chinese by its script and every other language by its base"
   assert.deepEqual((await plan(mac({}), { spokenLanguages: ["zh-TW"] })).languages, ["zh"]);
 });
 
-test("policy hides rows", async () => {
-  const noLocalLlm = await plan(mac({}), { policy: managed({ llmModes: ["openwhispr"] }) });
-  assert.deepEqual(
-    noLocalLlm.rows.map((r) => r.id),
-    ["dictation"]
-  );
-  const noAgent = await plan(mac({}), { policy: managed({ agentEnabled: false }) });
-  assert.deepEqual(
-    noAgent.rows.map((r) => r.id),
-    ["dictation", "cleanup"]
-  );
-  const allowed = await plan(mac({}), { policy: managed() });
-  assert.deepEqual(
-    allowed.rows.map((r) => r.id),
-    ["dictation", "cleanup", "assistant"]
-  );
-});
-
-test("an allow-list leaves out the text rows it doesn't approve", async () => {
-  const p = await plan(mac({}), { policy: managed({ textModels: [table.models.cleanup] }) });
-  assert.deepEqual(
-    p.rows.map((r) => r.id),
-    ["dictation", "cleanup"]
-  );
-});
-
-test("an allow-list that leaves out the table's dictation pick decides dictation", async () => {
-  const approved = await plan(mac({}), {
-    policy: managed({ speechModels: ["parakeet-tdt-0.6b-v3", "small"] }),
-  });
-  assert.equal(row(approved, "dictation").modelId, "parakeet-tdt-0.6b-v3");
-  assert.deepEqual(row(approved, "dictation").line, { key: "requiredByOrganization" });
-
-  // Prefers a model that covers the languages, and one this computer can run.
-  const japanese = await plan(mac({}), {
-    spokenLanguages: ["ja"],
-    policy: managed({ speechModels: ["parakeet-unified-en-0.6b", "small"] }),
-  });
-  assert.equal(row(japanese, "dictation").modelId, "small");
-  const olderMac = await plan(mac({ parakeetSupported: false }), {
-    policy: managed({ speechModels: ["parakeet-tdt-0.6b-v3", "base"] }),
-  });
-  assert.equal(row(olderMac, "dictation").modelId, "base");
-
-  const kept = await plan(mac({}), {
-    policy: managed({ speechModels: [table.models.dictation.english] }),
-  });
-  assert.equal(row(kept, "dictation").modelId, table.models.dictation.english);
-  assert.equal(row(kept, "dictation").line, null);
-});
-
-test("an allow-list with nothing this computer can run leaves dictation unavailable", async () => {
-  const { enabledDownloads } = await load();
-  const { isLocalModelAllowedByPolicy } = await import("../../src/stores/policyRules.ts");
-  for (const [label, profile, speechModels] of [
-    [
-      "Parakeet only, on a Mac that can't run it",
-      mac({ parakeetSupported: false }),
-      ["parakeet-tdt-0.6b-v3"],
-    ],
-    [
-      "Cohere 2 Nano only, on an Intel Mac without onnxruntime-node",
-      mac({ arch: "x64", appleChip: null }),
-      ["cohere-transcribe-2.0-nano"],
-    ],
-    ["an empty list", mac({}), []],
-    ["ids this build doesn't know", mac({}), ["not-a-model"]],
-  ]) {
-    const policy = managed({ speechModels });
-    const p = await plan(profile, { policy });
-    const dictation = row(p, "dictation");
-    assert.equal(dictation.label, "unavailable", label);
-    assert.equal(dictation.reason, "organization", label);
-    assert.deepEqual(dictation.line, { key: "organizationModelsUnrunnable" }, label);
-    // Never offered for download, since the policy would refuse it.
-    assert.equal(isLocalModelAllowedByPolicy(policy, "transcription", dictation.modelId), false);
-    assert.ok(
-      enabledDownloads(p, { cleanup: true, assistant: true }).every((r) => r.rowId !== "dictation"),
-      label
-    );
-  }
-});
-
 test("the Local card's minimum is dictation alone, since the rest trims to fit", async () => {
   const { localSetupMinimumSpaceGb, enabledDownloads } = await load();
   const p = await plan(mac({}));
@@ -497,48 +380,6 @@ test("the Local card's minimum is dictation alone, since the rest trims to fit",
   assert.equal(gb, 1, "about 0.5–0.6 GB on disk for English dictation, rounded up to 1 GB");
   // A PC's pack rides on a text row, so it doesn't count either.
   assert.equal(localSetupMinimumSpaceGb(await plan(pc({ gpu: rtx }))), 1);
-  // No dictation to download (the organization's models can't run here): no figure, not 0 GB.
-  const blocked = await plan(mac({}), { policy: managed({ speechModels: [] }) });
-  assert.equal(localSetupMinimumSpaceGb(blocked), undefined);
-});
-
-test("Cloud is only recommendable where the policy allows an off-device service", async () => {
-  assert.equal((await plan(mac({}))).cloudAllowed, true);
-  assert.equal((await plan(mac({}), { policy: managed() })).cloudAllowed, true);
-  assert.equal(
-    (await plan(mac({}), { policy: managed({ llmModes: ["local"] }) })).cloudAllowed,
-    false
-  );
-});
-
-test("a policy that keeps AI models off the device says chat and notes run where it chose", async () => {
-  // Policy clamps a local chat or notes scope to its allowed mode, Cloud here.
-  assert.equal(
-    (await plan(mac({}), { policy: managed({ llmModes: ["openwhispr"] }) })).organizationRunsText,
-    true
-  );
-  assert.equal((await plan(mac({}), { policy: managed() })).organizationRunsText, false);
-  assert.equal((await plan(mac({}))).organizationRunsText, false);
-  // Nothing allowed at all: no AI runs anywhere, so there is nothing to point at.
-  assert.equal(
-    (await plan(mac({}), { policy: managed({ llmModes: [] }) })).organizationRunsText,
-    false
-  );
-});
-
-test("an organisation-required speech model replaces the pick", async () => {
-  const p = await plan(mac({}), { requiredSpeechModelId: "parakeet-tdt-0.6b-v3" });
-  const dictation = row(p, "dictation");
-  assert.equal(dictation.modelId, "parakeet-tdt-0.6b-v3");
-  assert.equal(dictation.modelName, "Parakeet TDT 0.6B");
-  assert.equal(dictation.label, null);
-  assert.deepEqual(dictation.line, { key: "requiredByOrganization" });
-  assert.equal(dictation.download.kind, "parakeet");
-  const unknown = row(await plan(mac({}), { requiredSpeechModelId: "not-a-model" }), "dictation");
-  assert.equal(unknown.modelId, "openwhispr-ribbon-1");
-  const whisper = row(await plan(pc({}), { requiredSpeechModelId: "base" }), "dictation");
-  assert.equal(whisper.download.kind, "whisper");
-  assert.equal(whisper.providerIcon, "openai");
 });
 
 test("unknown and partial profiles take the cautious row", async () => {
@@ -585,13 +426,20 @@ test("sizes match what Settings shows", async () => {
 });
 
 test("speech download reservations use the expected archive bytes", async () => {
+  const rows = new Map();
+  for (const profile of [mac({}), mac({ parakeetSupported: false })]) {
+    for (const { code } of languageRegistry.languages) {
+      const dictation = row(await plan(profile, { spokenLanguages: [code] }), "dictation");
+      rows.set(dictation.modelId, dictation);
+    }
+  }
   const picks = new Set(Object.values(table.models.dictation));
   for (const id of picks) {
     const model = registry.parakeetModels[id] || registry.whisperModels[id];
     assert.ok(model, id);
+    assert.ok(rows.has(id), id);
     if (!model.expectedSizeBytes) continue;
-    const selected = row(await plan(mac({}), { requiredSpeechModelId: id }), "dictation");
-    assert.equal(selected.download.bytes, model.expectedSizeBytes, id);
+    assert.equal(rows.get(id).download.bytes, model.expectedSizeBytes, id);
   }
 });
 
@@ -648,9 +496,7 @@ test("the table is complete and reachable", async () => {
 
   for (const [key, machine] of Object.entries(table.machines)) {
     assert.ok(
-      /^(pc-under-16|pc-16-plus|pc-gpu|mac-under-16|mac-16-plus|mac-m\d+(-(pro|max))?)$/.test(
-        key
-      ),
+      /^(pc-under-16|pc-16-plus|pc-gpu|mac-under-16|mac-16-plus|mac-m\d+(-(pro|max))?)$/.test(key),
       `${key} is reachable`
     );
     assert.ok(typeof machine.source === "string" && /^[MP]/.test(machine.source), `${key} source`);
@@ -705,18 +551,6 @@ const llmBytes = (id) =>
 const DICTATION_NEED = registry.parakeetModels["openwhispr-ribbon-1"].expectedSizeBytes * 2.5;
 const CLEANUP_NEED = llmBytes("openwhispr-text-edit-2b-v1-q4_k_m") * 1.2;
 const ASSISTANT_NEED = llmBytes("qwen3.5-4b-q4_k_m") * 1.2;
-
-test("managed Fourier setup can install the bundle with three GB free", async () => {
-  const { fitLocalSetupToSpace } = await load();
-  const id = "oruk-fourier-2b";
-  const selected = await plan(mac({}), {
-    policy: managed({ speechModels: [id] }),
-    requiredSpeechModelId: id,
-  });
-  const fit = fitLocalSetupToSpace(selected, { cleanup: false, assistant: false }, space(3));
-  assert.equal(fit.state, "fits");
-  assert.equal(fit.requiredBytes, registry.parakeetModels[id].expectedSizeBytes * 1.01);
-});
 
 test("required bytes apply each download's reserve factor", async () => {
   const { localSetupRequiredBytes, enabledDownloads } = await load();
@@ -886,22 +720,6 @@ test("local setup uses catalog updates for model metadata and download sizes", a
   assert.equal(row(updated, "assistant").download.bytes, 987654321);
 });
 
-test("local setup accepts an organization-required model published after launch", async (t) => {
-  await plan(mac({}));
-  await updateCatalog(t, (data) => {
-    data.parakeetModels["published-required-model"] = {
-      ...data.parakeetModels[table.models.dictation.english],
-      name: "Published required model",
-    };
-  });
-  const updated = await plan(mac({}), {
-    policy: managed({ speechModels: ["published-required-model"] }),
-    requiredSpeechModelId: "published-required-model",
-  });
-  assert.equal(row(updated, "dictation").modelId, "published-required-model");
-  assert.deepEqual(row(updated, "dictation").line, { key: "requiredByOrganization" });
-});
-
 test("local setup never queues retired benchmark picks for a new download", async (t) => {
   await plan(mac({}));
   await updateCatalog(t, (data) => {
@@ -919,13 +737,4 @@ test("local setup never queues retired benchmark picks for a new download", asyn
   assert.equal(row(updated, "assistant").label, "unavailable");
   assert.equal(downloads.includes(table.models.dictation.english), false);
   assert.equal(downloads.includes(table.models.assistant), false);
-});
-
-test("catalog retirement never overrides an organization block", async (t) => {
-  await updateCatalog(t, (data) => {
-    data.parakeetModels[table.models.dictation.english].retired = true;
-  });
-  const blocked = await plan(mac({}), { policy: managed({ speechModels: [] }) });
-  assert.equal(row(blocked, "dictation").label, "unavailable");
-  assert.equal(row(blocked, "dictation").reason, "organization");
 });

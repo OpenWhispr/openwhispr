@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Calendar, ExternalLink, Loader2, Mic, Monitor, Video } from "./icons";
 import { Button } from "./ui/button";
@@ -12,20 +12,10 @@ import calendarEmptyDark from "../assets/empty-states/home-calendar-dark.svg";
 import { cn } from "./lib/utils";
 import { CARD_SURFACE_CLASS } from "./ui/surfaces";
 import type { CalendarAttendee, CalendarEvent } from "../types/calendar";
-import {
-  meetingAttendeeVerdict,
-  meetingAttendeeRefusalCode,
-  meetingAttendeeRefusalKey,
-} from "../helpers/meetingAttendeePolicy.js";
 import { parseAttendees } from "../utils/calendarAttendees";
 import { useSystemAudioPermission } from "../hooks/useSystemAudioPermission";
 import { canManageSystemAudioInApp } from "../utils/systemAudioAccess";
 import { getMeetingJoinUrl } from "../helpers/meetingJoinUrl";
-import { meetingStartRefusalKey } from "../helpers/trayActionPolicy";
-import { usePolicyStore } from "../stores/policyStore";
-import { isAudioFeatureAllowed, meetingRecordingRefusal } from "../stores/policyRules";
-import { MEETING_RECORDING_REFUSAL_KEYS } from "./notes/shared";
-import { useToast } from "./ui/useToast";
 import TouchGrass from "./TouchGrass";
 import { createGrassRustle, type GrassRustle } from "../utils/grassRustle";
 import { formatTimeRange, parseEventDate } from "../utils/dateFormatting";
@@ -177,65 +167,25 @@ function AttendeePopover({
 
 function EventRow({ event, isNow }: { event: CalendarEvent; isNow: boolean }) {
   const { t, i18n } = useTranslation();
-  const { toast } = useToast();
-  const recordingAllowed = usePolicyStore((state) => isAudioFeatureAllowed(state, "meeting"));
-  const recordingRefusal = usePolicyStore(meetingRecordingRefusal);
-  const meetingPolicy = usePolicyStore((state) => state.policy?.meetings);
-  const attendeeRefusal = meetingAttendeeRefusalCode(meetingAttendeeVerdict(event, meetingPolicy));
-  const canTranscribe = recordingAllowed && !attendeeRefusal;
-  const refusalId = useId();
   const joinUrl = getMeetingJoinUrl(event);
   const attendees = useMemo(() => parseAttendees(event), [event]);
   const timeRange = formatTimeRange(i18n.language, event.start_time, event.end_time);
 
-  const startNotes = async () => {
+  const startNotes = () => {
     if (joinUrl) openJoinUrl(joinUrl);
-    const result = await window.electronAPI?.joinCalendarMeeting?.(
-      event.id,
-      Boolean(attendeeRefusal)
-    );
-    // Only an org-policy refusal carries a code; the meeting link still opened.
-    if (result?.success === false && result.code) {
-      toast({ title: t(meetingStartRefusalKey(result.code)), variant: "default" });
-    }
+    void window.electronAPI?.joinCalendarMeeting?.(event.id);
   };
 
-  // With recording off, a linked meeting can still be joined; a link-less one
-  // keeps its button, disabled, to say why.
-  const refusal =
-    recordingAllowed || joinUrl ? null : t(MEETING_RECORDING_REFUSAL_KEYS[recordingRefusal]);
-  const attendeeReason =
-    recordingAllowed && attendeeRefusal ? t(meetingAttendeeRefusalKey(attendeeRefusal)) : null;
-  const reason = refusal ?? attendeeReason;
-  const joinLabel = canTranscribe
-    ? t("upcoming.joinAndTranscribe")
-    : t("meetingNotification.joinOnly");
-  const button = (
+  const joinButton = (
     <Button
       size="sm"
       variant="ghost"
-      onClick={
-        canTranscribe || (!joinUrl && recordingAllowed)
-          ? startNotes
-          : () => joinUrl && openJoinUrl(joinUrl)
-      }
-      disabled={refusal !== null}
-      aria-describedby={reason ? refusalId : undefined}
+      onClick={startNotes}
       className={cn("pointer-events-auto", DAY_CARD_BUTTON_CLASS)}
     >
       {joinUrl ? <Video size={12} /> : <Mic size={12} />}
-      {joinUrl ? joinLabel : t("upcoming.takeNotes")}
+      {joinUrl ? t("upcoming.joinAndTranscribe") : t("upcoming.takeNotes")}
     </Button>
-  );
-  const joinButton = reason ? (
-    <span title={reason} className="pointer-events-auto">
-      {button}
-      <span id={refusalId} hidden>
-        {reason}
-      </span>
-    </span>
-  ) : (
-    button
   );
 
   return (
@@ -266,7 +216,7 @@ function EventRow({ event, isNow }: { event: CalendarEvent; isNow: boolean }) {
           <p className="mt-0.5 truncate text-xs tabular-nums text-secondary">{timeRange}</p>
         )}
       </div>
-      {/* Always shown once the meeting is live; otherwise revealed on hover so you can join early. */}
+
       {isNow ? (
         joinButton
       ) : (
@@ -347,8 +297,7 @@ function DayCard({ group, isNowFn }: { group: DayGroup; isNowFn: (e: CalendarEve
           </button>
         )}
       </div>
-      {/* The list sits on the header colour with its own rounded top, so that colour shows
-          around its corners. The opaque layer keeps the dark tint from mixing with it. */}
+
       <div className="rounded-t-xl bg-surface-primary">
         <div className="rounded-t-xl px-2">
           {group.items.length === 0 && rustle ? (
@@ -360,8 +309,6 @@ function DayCard({ group, isNowFn }: { group: DayGroup; isNowFn: (e: CalendarEve
             />
           ) : group.items.length === 0 ? (
             <div ref={emptyStateRef} className="flex flex-col items-center px-1 py-4 text-center">
-              {/* The artwork is drawn in the middle third of its height; the negative margin
-                  trims most of the empty space above and below it, so the card stays short. */}
               <ThemedEmptyIllustration
                 light={calendarEmptyLight}
                 dark={calendarEmptyDark}
@@ -420,17 +367,14 @@ export default function UpcomingMeetings({
 
   return (
     <div>
-      {/* Loading state */}
       {isLoading && (
         <div className="flex items-center justify-center gap-2 py-6">
           <Loader2 size={14} className="animate-spin text-brand-solid" />
         </div>
       )}
 
-      {/* Calendar not connected */}
       {!isLoading && !isConnected && <ConnectCalendarCard />}
 
-      {/* Connected, nothing scheduled */}
       {!isLoading &&
         isConnected &&
         events.length === 0 &&
@@ -474,7 +418,6 @@ export default function UpcomingMeetings({
           </div>
         ))}
 
-      {/* Day cards */}
       {!isLoading && isConnected && groupedEvents.length > 0 && (
         <div className="space-y-2.5">
           {groupedEvents.map((group) => (

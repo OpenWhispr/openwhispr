@@ -171,7 +171,6 @@
     "continue": "Continuar",
     "retry": "Tentar novamente",
     "back": "Voltar",
-    "logout": "Sair",
     "next": "Avançar",
     "complete": "Concluir",
     "reset": "Redefinir",
@@ -182,7 +181,6 @@
     "active": "Ativo",
     "managedByOrg": "Gerenciado pela sua organização",
     "signInRequired": "Login necessário",
-    "signIn": "Entrar",
     "comingSoon": "Em breve",
     "cloud": "Nuvem",
     "local": "Local",
@@ -198,7 +196,6 @@
     "close": "Fechar",
     "dismiss": "Dispensar",
     "save": "Guardar",
-    "saving": "Guardando…",
     "create": "Crear",
     "delete": "Eliminar",
     "actions": "Acciones",
@@ -206,25 +203,8 @@
     "unknownError": "Ocurrió un error desconocido",
     "copy": "Copiar",
     "copied": "Copiado",
-    "done": "Concluído",
     "skip": "Pular",
-    "policyAiProcessingRestricted": "O processamento de IA está restrito pela sua organização.",
-    "policyAgentRestricted": "O uso do assistente de IA está restrito pela sua organização.",
-    "policyAccountChanged": "Sua conta mudou, então esta resposta foi interrompida.",
-    "policyTranscriptionRestricted": "A transcrição está restrita pela sua organização.",
-    "policyUnresolved": "As configurações da sua organização ainda não foram carregadas. Tente novamente em instantes.",
-    "policyBlocked": "Sua organização não permite isso neste dispositivo.",
-    "managedConfigLoading": "Verificando a configuração gerenciada da sua organização. Tente novamente em instantes.",
-    "managedConfigUnavailable": "O acesso empresarial gerenciado está indisponível. Entre novamente ou entre em contato com o administrador.",
-    "managedConfigAmbiguous": "A configuração gerenciada da sua organização está inconsistente. Entre em contato com o administrador.",
-    "managedPolicyConflict": "O acesso gerenciado está bloqueado pela política do seu espaço de trabalho. Entre em contato com o administrador.",
-    "resizePanel": "Redimensionar painel",
-    "managedDevice": "Dispositivo gerenciado",
-    "managedDeviceAndWorkspace": "Dispositivo e espaço de trabalho gerenciados",
-    "deviceLocalOnly": "Este dispositivo usa apenas processamento local. Os recursos na nuvem estão indisponíveis, inclusive para contas que já estavam conectadas.",
-    "deviceSignInRequired": "Sua organização exige login neste dispositivo.",
-    "devicePolicyInvalid": "Não foi possível ler a política do dispositivo ou ela é inválida. Contate seu administrador. O OpenWhispr não pode ser usado até a correção da política.",
-    "deviceWorkspaceUnavailable": "Este dispositivo exige processamento local, mas a política do espaço de trabalho da conta salva está indisponível. Saia para continuar sem essa conta ou contate seu administrador."
+    "resizePanel": "Redimensionar painel"
   },
   "onboarding": {
     "rehaul": {
@@ -369,31 +349,6 @@
           "title": "Nenhuma opção de configuração disponível",
           "description": "A política do seu espaço de trabalho não permite uma configuração completa de transcrição e IA. Entre em contato com o administrador."
         },
-        "cloud": {
-          "title": "OpenWhispr Cloud",
-          "description": "A nossa transcrição mais rápida e precisa.",
-          "continue": "Continuar de graça",
-          "signIn": "Entrar gratuitamente",
-          "features": {
-            "fast": "Configuração instantânea, sem ocupar espaço",
-            "privacy": "Privado · SOC 2, HIPAA e ISO 27001",
-            "sync": "Sincronize notas e transcrições entre dispositivos",
-            "assistant": "Assistente de voz avançado e ditado com tela",
-            "screenAware": "Ditado com contexto da tela e nomes"
-          },
-          "pros": {
-            "accuracyLanguage": "Até 50% mais preciso em {{language}}",
-            "accuracyMultilingual": "Até 50% mais preciso nos seus idiomas",
-            "accuracyEnglish": "Até 2x menos erros em nomes e sotaques",
-            "accuracyUnset": "Até 50% mais preciso em mais de 100 idiomas"
-          },
-          "freePlan": {
-            "heading": "O plano gratuito inclui",
-            "dictation": "2.000 palavras por semana de ditado na nuvem",
-            "meetings": "5 horas de reuniões por mês"
-          },
-          "noCardRequired": "Sem cartão de crédito"
-        },
         "byok": {
           "title": "Traga sua própria chave",
           "description": "Use sua própria chave de API."
@@ -416,8 +371,7 @@
             "accuracyEnglish": "Mais erros em nomes, sotaques e termos",
             "accuracyUnset": "Até 50% menos preciso fora do inglês",
             "battery": "Pequeno consumo de bateria ao ditar",
-            "assistant": "Assistente básico, sem contexto da tela",
-            "screenAware": "Sem contexto da tela durante o ditado"
+            "assistant": "Assistente básico, sem contexto da tela"
           }
         },
         "showMore": "Mostrar mais opções",
@@ -478,7 +432,6 @@
         }
       },
       "local": {
-        "downloadingShort": "Baixando",
         "downloadInProgress": "Download em andamento",
         "cancelDownload": "Cancelar o download de {{model}}",
         "downloads": "Downloads de modelos",
@@ -489,7 +442,6 @@
       "localSetup": {
         "title": "Recomendamos estas configurações",
         "subtitle": "Com base no seu dispositivo e idiomas, escolhemos estes modelos para oferecer a melhor velocidade e precisão.",
-        "subtitleOrganizationText": "Com base no seu dispositivo e idiomas. O ditado roda localmente, enquanto o chat e as notas usam o serviço da sua organização.",
         "computer": {
           "chip": "Chip",
           "processor": "Processador",
@@ -514,12 +466,9 @@
           "assistant": "Responde perguntas e executa seus pedidos"
         },
         "badge": {
-          "optional": "Opcional",
-          "cloud": "Nuvem recomendada"
+          "optional": "Opcional"
         },
         "line": {
-          "requiredByOrganization": "Exigido pela sua organização",
-          "organizationModelsUnrunnable": "Nenhum dos modelos aprovados pela sua organização funciona neste computador",
           "languageNotLocal": "O Whisper não transcreve {{languages}}, então detecta o idioma sozinho. Provedores em nuvem como a Sarvam AI oferecem suporte a mais idiomas.",
           "offToFit": "Desativado para caber no espaço livre deste computador",
           "failed": "Não foi possível baixar. Verifique sua conexão e tente novamente"
@@ -528,7 +477,6 @@
           "notEnoughMemory": "Memória insuficiente",
           "exceedsMemory": "Excede os limites de memória deste computador",
           "memoryUnread": "Não foi possível verificar a memória",
-          "organization": "Indisponível neste computador",
           "memoryMac": "{{model}} precisa de {{needed}} GB de memória, este Mac tem {{have}} GB",
           "memoryComputer": "{{model}} precisa de {{needed}} GB de memória, este computador tem {{have}} GB",
           "memoryUnreadLine": "{{model}} precisa de {{needed}} GB de memória. Se este computador tiver isso, você pode ativar depois em Configurações"
@@ -537,8 +485,7 @@
           "download": "Baixar modelos",
           "downloading": "Baixando",
           "proceed": "Prosseguir",
-          "noSpace": "Espaço livre insuficiente",
-          "useCloud": "Usar o OpenWhispr Cloud em vez disso"
+          "noSpace": "Espaço livre insuficiente"
         },
         "retry": "Tentar novamente",
         "retryRow": "Tentar novamente: {{row}}",
@@ -679,18 +626,6 @@
         "step3": "Cole seu Client ID e Secret abaixo"
       }
     },
-    "requiredModels": {
-      "title": "Instale os modelos exigidos",
-      "description": "{{organization}} exige estes modelos neste dispositivo antes que você possa começar a ditar.",
-      "genericOrganization": "Sua organização",
-      "installed": "Instalado",
-      "queued": "Na fila",
-      "failed": {
-        "title": "Um download não foi concluído",
-        "description": "Verifique sua conexão e o espaço livre em disco e tente novamente. Se continuar falhando, entre em contato com seu administrador.",
-        "notApproved": "Sua organização não aprova este modelo. Você pode continuar sem ele."
-      }
-    },
     "permissionGuide": {
       "label": "Guia de permissões",
       "return": "Voltar à configuração",
@@ -721,11 +656,6 @@
     }
   },
   "controlPanel": {
-    "updateRequiredByOrg": {
-      "title": "Atualização obrigatória",
-      "description": "Sua organização exige o OpenWhispr {{version}} ou mais recente. Atualize o aplicativo.",
-      "contactIT": "A sua organização requer OpenWhispr {{version}} ou posterior. Contacte a equipa de TI para instalar uma versão aprovada."
-    },
     "update": {
       "readyTitle": "Atualização pronta para instalar",
       "readyDescription": "Clique em 'Instalar atualização' para reiniciar com a versão mais recente.",
@@ -740,18 +670,11 @@
       "availableButton": "Atualização disponível"
     },
     "limit": {
-      "weeklyTitle": "Limite semanal da nuvem atingido",
       "weeklyDescription": "Seu limite é redefinido continuamente. Faça upgrade para Pro para uso ilimitado."
     },
     "accessibilityMissing": {
       "title": "Permissões de acessibilidade necessárias",
       "description": "Detectamos que o OpenWhispr precisa de permissões de acessibilidade para funcionar corretamente. Ative-as abaixo."
-    },
-    "billing": {
-      "pastDueTitle": "Não foi possível processar seu pagamento",
-      "pastDueDescription": "Sem problemas — você está no plano gratuito por enquanto. Atualize o pagamento em Configurações para voltar ao Pro.",
-      "bannerDescription": "Você está no plano gratuito por enquanto — ainda tem {{limit}} palavras por semana. Atualize seu pagamento para voltar ao Pro.",
-      "updatePayment": "Atualizar pagamento"
     },
     "history": {
       "couldNotLoadTitle": "Não foi possível carregar seu histórico",
@@ -770,9 +693,7 @@
       "shortcutHint": "Pressione {{shortcut}} e comece a falar.",
       "dataRetentionDisabled": "A retenção de dados está desativada. Transcrições e áudio não são salvos no histórico.",
       "welcomeBack": "Que bom ter você de volta",
-      "welcomeBackNamed": "Que bom ter você de volta, {{name}}",
       "welcome": "Boas-vindas",
-      "welcomeNamed": "Boas-vindas, {{name}}",
       "dateGroups": {
         "today": "Hoje",
         "yesterday": "Ontem"
@@ -787,8 +708,7 @@
       "failedOffline": "Sem conexão",
       "clearAll": "Limpar tudo",
       "clearAllTitle": "Limpar todas as transcrições",
-      "clearAllDescription": "Todas as transcrições do seu histórico, os respectivos arquivos de áudio e as contagens do Insights serão removidos permanentemente deste dispositivo e da sua conta.",
-      "clearAllDescriptionDevice": "Todas as transcrições deste histórico, os respectivos arquivos de áudio e as contagens do Insights serão removidos permanentemente deste dispositivo. As que já foram sincronizadas com uma conta também serão excluídas dessa conta na próxima vez que ela entrar neste dispositivo.",
+      "clearAllDescriptionDevice": "Todas as transcrições deste histórico, os respectivos arquivos de áudio e as contagens do Insights serão removidos permanentemente deste dispositivo.",
       "clearAllSuccess": "Histórico limpo",
       "clearAllErrorTitle": "Não foi possível limpar o histórico",
       "clearAllErrorDescription": "Algo deu errado. Tente novamente.",
@@ -833,17 +753,7 @@
       "enableButton": "Ativar GPU",
       "dismissButton": "Agora não"
     },
-    "backToNotes": "Voltar para notas",
-    "requiredModelsByOrg": {
-      "title": "Modelos exigidos ausentes",
-      "description": "Sua organização exige estes modelos neste dispositivo: {{models}}.",
-      "download": "Baixar"
-    },
-    "cloudNudge": {
-      "title": "Você entrou",
-      "description": "O ditado continua usando sua própria configuração. Você pode mudar para o OpenWhispr Cloud a qualquer momento.",
-      "action": "Abrir Configurações"
-    }
+    "backToNotes": "Voltar para notas"
   },
   "reasoning": {
     "mode": {
@@ -946,7 +856,6 @@
       },
       "errors": {
         "bedrock": {
-          "temporaryAccessExpired": "O acesso temporário à AWS expirou.",
           "ssoExpired": "A sessão SSO da AWS expirou.",
           "credentialsRejected": "As credenciais da AWS foram rejeitadas. Verifique o ID da chave de acesso, o segredo e o token de sessão.",
           "accessDenied": "O AWS Bedrock negou esta solicitação. Peça ao administrador da AWS permissão para invocar o modelo selecionado na região {{region}}.",
@@ -959,7 +868,6 @@
           "network": "Não foi possível acessar o AWS Bedrock. Verifique sua conexão com a internet e tente novamente.",
           "unknown": "Erro do AWS Bedrock: {{error}}",
           "actions": {
-            "refreshManagedAccess": "Saia e entre novamente para renovar o acesso da empresa e tente outra vez.",
             "reauthenticate": "Execute o comando abaixo no terminal para se autenticar novamente:"
           }
         }
@@ -1074,7 +982,6 @@
   },
   "hooks": {
     "audioRecording": {
-      "cleanupSignedOut": "A limpeza por IA usa o OpenWhispr Cloud, mas você não está conectado.",
       "cleanupUnconfigured": "A limpeza por IA está ativada, mas nenhum modelo de limpeza foi configurado.",
       "errorTitles": {
         "sessionExpired": "Sessão expirada",
@@ -1095,28 +1002,13 @@
       "errorActions": {
         "viewTranscript": "Ver transcrição",
         "openSoundSettings": "Configurações de som",
-        "soundSettingsFailed": "Falha ao abrir",
-        "upgrade": "Fazer upgrade"
+        "soundSettingsFailed": "Falha ao abrir"
       },
       "noAudio": {
         "title": "Não conseguimos entender",
         "description": "Verifique o microfone e tente novamente."
       },
-      "commandAccountChanged": {
-        "title": "Comando não respondido",
-        "description": "A conta mudou antes que ele terminasse. A transcrição está no histórico da conta em que você o falou.",
-        "descriptionNotSaved": "A conta mudou antes que ele terminasse. Fale de novo para perguntar agora."
-      },
-      "commandWorkspaceChanged": {
-        "title": "Comando não respondido",
-        "description": "Sua conta ou espaço de trabalho mudou antes que o assistente pudesse responder. Fale de novo para perguntar agora."
-      },
-      "workspaceChanged": {
-        "title": "Ditado interrompido",
-        "description": "Sua conta ou espaço de trabalho mudou enquanto você ditava.",
-        "descriptionSaved": "Sua conta ou espaço de trabalho mudou enquanto você ditava. A transcrição está no seu histórico.",
-        "descriptionAudioSaved": "Sua conta ou espaço de trabalho mudou enquanto você ditava. Sua gravação foi salva no histórico para tentar novamente."
-      },
+      "commandNotAnswered": "Comando não respondido",
       "micDisconnected": {
         "title": "Microfone desconectado",
         "description": "A gravação continua ativa e será retomada quando um microfone estiver disponível.",
@@ -1131,22 +1023,13 @@
         "description": "Não foi possível transcrever parte da gravação."
       },
       "errorDescriptions": {
-        "sessionExpired": "Sua sessão do OpenWhispr Cloud está indisponível. Entre novamente nas Configurações.",
-        "offline": "Você está offline. A transcrição na nuvem exige conexão com a internet.",
         "dailyLimitReached": "Você atingiu o limite de transcrições de hoje. Tente novamente amanhã ou faça upgrade do seu plano.",
         "cloudLimitReachedSaved": "Sua gravação foi salva no histórico. Faça upgrade para transcrevê-la.",
         "providerRateLimited": "Seu provedor de transcrição limitou a solicitação. Aguarde um momento e tente novamente.",
         "openRouterOutOfCredits": "Sua conta do OpenRouter está sem créditos. Recarregue em openrouter.ai e tente novamente.",
-        "chunkLoss": "Um problema de rede fez perder grande parte da gravação. Retranscreva-a a partir do histórico.",
         "agentReasoningFailed": "Seu assistente de voz não conseguiu processar o comando; a transcrição bruta foi inserida no lugar.",
         "screenContextSkipped": "Não foi possível enviar a captura, então seu comando foi executado sem contexto de tela.",
         "customEndpointInvalid": "Seu endpoint de transcrição personalizado não está configurado ou a URL é inválida. Atualize-o em Configurações → Voz para texto.",
-        "managedTranscriptionUnavailable": "A transcrição gerenciada não está disponível no momento. Tente novamente em instantes.",
-        "managedRouteInvalid": "A transcrição gerenciada não pôde ser iniciada devido a uma incompatibilidade de configuração. Tente novamente ou entre em contato com o administrador.",
-        "managedAuthRejected": "As credenciais de transcrição gerenciada da sua organização foram rejeitadas. Entre em contato com o administrador.",
-        "managedRequestRejected": "O serviço de transcrição da sua organização recusou este áudio (HTTP {{status}}). Tente novamente ou entre em contato com o administrador.",
-        "managedResponseMalformed": "O serviço de transcrição da sua organização enviou uma resposta que o OpenWhispr não conseguiu ler. Tente novamente ou entre em contato com o administrador.",
-        "managedChunkTooLarge": "Não foi possível dividir este áudio em partes pequenas o suficiente para o serviço de transcrição da sua organização. Entre em contato com o administrador.",
         "streamingOnlyProvider": "Este provedor só suporta transcrição ao vivo. Escolha outro provedor para uploads de arquivos e novas tentativas.",
         "providerKeyMissing": "Nenhuma chave de API definida para seu provedor de transcrição. Adicione-a em Configurações → Voz para texto.",
         "cleanupTruncated": "O modelo de IA ficou sem espaço antes de terminar a limpeza do seu ditado.",
@@ -1339,87 +1222,13 @@
     }
   },
   "auth": {
-    "sessionExpired": "Sessão expirada",
-    "unconfirmedSession": "Não foi possível confirmar seu login, então nada foi alterado. Tente novamente quando o OpenWhispr conseguir acessar seus servidores.",
-    "cloudNotConfigured": "Nuvem não configurada",
-    "common": {
-      "back": "Voltar",
-      "continue": "Continuar",
-      "or": "ou"
-    },
-    "emailStep": {
-      "checkingEmail": "Verificando seu e-mail...",
-      "continueWithEmail": "Continuar com e-mail",
-      "continueWithoutAccount": "Continuar sem conta",
-      "emailLabel": "E-mail",
-      "emailPlaceholder": "voce@exemplo.com",
-      "useDifferentEmail": "Usar outro e-mail"
-    },
-    "errors": {
-      "accountExistsSignIn": "Já existe uma conta com este e-mail. Faça login.",
-      "accountNotFoundCreate": "Nenhuma conta encontrada com este e-mail. Crie uma conta.",
-      "authNotConfigured": "A autenticação não está configurada",
-      "createAccountFailed": "Falha ao criar conta",
-      "failedProviderSignIn": "Falha ao fazer login com {{provider}}",
-      "failedUserCheck": "Falha ao verificar conta do usuário",
-      "generic": "Algo deu errado. Tente novamente.",
-      "invalidCredentials": "E-mail ou senha inválidos",
-      "invalidEmail": "Digite um endereço de e-mail válido",
-      "signInDisabledByDevice": "Sua organização desativou o login neste dispositivo.",
-      "accountsDisabled": "As contas do OpenWhispr estão desativadas nesta versão."
-    },
-    "getStarted": "Começar",
     "legal": {
       "and": "e",
       "prefix": "Ao continuar, você concorda com nossos",
       "privacy": "Política de Privacidade",
       "suffix": "",
       "terms": "Termos de Serviço"
-    },
-    "passwordForm": {
-      "createAccount": "Criar uma conta",
-      "createAccountButton": "Continuar com e-mail",
-      "createAccountLink": "Criar conta",
-      "createPasswordPlaceholder": "Crie uma senha",
-      "creatingAccount": "Criando conta...",
-      "enterPasswordPlaceholder": "Digite sua senha",
-      "forgotPassword": "Esqueceu a senha?",
-      "fullNamePlaceholder": "Adicione seu nome",
-      "nameLabel": "Nome",
-      "passwordLabel": "Senha",
-      "haveAccount": "Já tem uma conta?",
-      "newHere": "Novo por aqui?",
-      "passwordMinLength": "A senha deve ter pelo menos 8 caracteres",
-      "signIn": "Continuar com e-mail",
-      "signInLink": "Entrar",
-      "signingIn": "Entrando...",
-      "welcomeBack": "Que bom ter você de volta"
-    },
-    "signedIn": {
-      "welcomeBack": "Que bom ter você de volta",
-      "welcomeBackNamed": "Que bom ter você de volta, {{name}}",
-      "notYou": "Não é você? Sair"
-    },
-    "sso": {
-      "continueWithSSO": "Entrar com SSO",
-      "workEmailLabel": "E-mail profissional",
-      "emailPlaceholder": "Adicione seu e-mail",
-      "emailRequired": "Insira seu e-mail corporativo para usar o SSO.",
-      "failed": "Falha no logon único. Tente novamente.",
-      "companySignInTitle": "Usar o login da sua empresa",
-      "requiredDescription": "{{domain}} exige SSO para o OpenWhispr.",
-      "availableDescription": "A sua conta {{domain}} está pronta para o SSO da empresa.",
-      "useEmailInstead": "Usar e-mail e senha em vez disso"
-    },
-    "social": {
-      "completeInBrowser": "Conclua o login no navegador",
-      "continueWithApple": "Continuar com a Apple",
-      "continueWithGoogle": "Continuar com o Google",
-      "continueWithMicrosoft": "Continuar com a Microsoft",
-      "protocolUnavailable": "Login pelo navegador indisponível — registre novamente o protocolo openwhispr:// nas configurações de Aplicativos Padrão do sistema."
-    },
-    "welcomeSubtitle": "O poder da sua voz. Nos seus termos.",
-    "welcomeTitle": "Boas-vindas ao OpenWhispr"
+    }
   },
   "cleanupPrompt": "Limpeza",
   "developerSection": {
@@ -1488,41 +1297,13 @@
     }
   },
   "dictionarySuffix": "Sufixo do dicionário",
-  "emailVerification": {
-    "checkEmailDescription": "Enviamos um link de verificação para o seu e-mail:",
-    "checkEmailTitle": "E-mail de verificação enviado",
-    "errors": {
-      "resendFailed": "Não foi possível reenviar o e-mail. Tente novamente.",
-      "serverUnreachable": "Não foi possível acessar o servidor. Verifique sua conexão e tente novamente."
-    },
-    "resendButton": "Reenviar e-mail de verificação",
-    "resendIn": "Reenviar em {{seconds}}s",
-    "verifiedDescription": "Sua conta está pronta.",
-    "verifiedTitle": "Verificado",
-    "waiting": "Aguardando verificação",
-    "backToSignIn": "Voltar para o login"
-  },
   "errorBoundary": {
     "description": "Ocorreu um erro inesperado. Recarregue para tentar novamente.",
     "reload": "Recarregar",
     "title": "Algo deu errado"
   },
   "forgotPassword": {
-    "back": "Voltar",
-    "backToSignIn": "Voltar para login",
-    "emailPlaceholder": "Digite seu e-mail",
-    "goBack": "Voltar",
-    "notConfigured": "A autenticação ainda não está configurada.",
-    "sendResetLink": "Enviar link de redefinição",
-    "sending": "Enviando...",
-    "subtitle": "Digite seu e-mail e enviaremos um link de redefinição",
-    "success": {
-      "description": "Enviamos um link de redefinição de senha para",
-      "help": "Não recebeu o e-mail? Verifique a pasta de spam ou tente novamente.",
-      "title": "Verifique seu e-mail",
-      "tryAnother": "Tentar outro e-mail"
-    },
-    "title": "Redefinir sua senha"
+    "back": "Voltar"
   },
   "actionPrompt": "Prompt de ação",
   "hotkeyGuidance": {
@@ -1694,7 +1475,6 @@
       "none": "Nenhum",
       "outputLabel": "Saída",
       "processing": "Processando...",
-      "openwhisprCloud": "OpenWhispr Cloud",
       "providerLabel": "Provedor",
       "run": "Executar teste",
       "customEndpoint": "Endpoint personalizado",
@@ -1713,8 +1493,6 @@
     "defaultTestInputTranslate": "O tempo está lindo hoje, quer dar um passeio?"
   },
   "settingsModal": {
-    "managedByOrg": "Algumas configurações são gerenciadas pela sua organização.",
-    "managedAccount": "Conta gerenciada",
     "groups": {
       "account": "Conta",
       "workspace": "Espaço de trabalho",
@@ -1784,161 +1562,6 @@
   "settingsPage": {
     "unifiedBilling": {
       "seatUpdateFailed": "Não foi possível atualizar os assentos do workspace"
-    },
-    "account": {
-      "billing": {
-        "couldNotOpenDescription": "Tivemos dificuldade em abrir a página de cobrança. Tente novamente.",
-        "couldNotOpenTitle": "Não foi possível abrir cobrança",
-        "contactOwnerTitle": "Fale com o proprietário do workspace",
-        "contactOwnerDescription": "Apenas o proprietário do workspace pode atualizar a cobrança dele.",
-        "manageInAppStore": "Gerenciar na App Store",
-        "manageInGooglePlay": "Gerenciar no Google Play"
-      },
-      "checkout": {
-        "couldNotOpenDescription": "Tivemos dificuldade em abrir a página de checkout. Tente novamente.",
-        "couldNotOpenTitle": "Não foi possível abrir checkout",
-        "opening": "Abrindo...",
-        "upgradeToPro": "Fazer upgrade para Pro"
-      },
-      "disabled": "Desabilitado",
-      "featuresDisabled": "Recursos de conta desabilitados",
-      "featuresDisabledDescription": "Defina VITE_AUTH_URL no seu arquivo .env para habilitar os recursos de conta.",
-      "notConfigured": "A autenticação não está configurada",
-      "notSignedIn": "Não conectado",
-      "notSignedInDescription": "Crie uma conta para desbloquear recursos premium.",
-      "offline": "Offline",
-      "offlineAccount": {
-        "title": "Mostrando seu último login",
-        "description": "A sincronização e as alterações da conta ficam pausadas até que o OpenWhispr consiga acessar seus servidores."
-      },
-      "planLabels": {
-        "free": "Gratuito",
-        "pro": "Pro",
-        "business": "Business",
-        "trial": "Teste"
-      },
-      "signOut": {
-        "endMeetingDescription": "Sair da conta encerra a gravação da reunião em andamento. O que foi capturado até agora permanece na nota.",
-        "endMeetingTitle": "Encerrar a gravação da reunião?",
-        "failedDescription": "Algo deu errado ao sair. Tente novamente.",
-        "failedTitle": "Não foi possível sair",
-        "signOut": "Sair",
-        "signingOut": "Saindo..."
-      },
-      "title": "Conta",
-      "toasts": {
-        "approachingLimit": {
-          "description": "Você usou {{used}} de {{limit}} palavras do OpenWhispr Cloud esta semana. Faça upgrade para Pro para uso ilimitado.",
-          "title": "Aproximando-se do limite de palavras da nuvem"
-        }
-      },
-      "trialCta": {
-        "button": "Criar conta gratuita",
-        "description": "Transcrições ilimitadas, processamento prioritário e muito mais.",
-        "title": "Experimente o Pro grátis por 7 dias"
-      },
-      "pricing": {
-        "title": "Planos",
-        "billedYearly": "Cobrança anual",
-        "pro": {
-          "name": "Pro",
-          "monthlyPrice": "$8",
-          "annualEquivalent": "$6.67"
-        },
-        "business": {
-          "name": "Business",
-          "monthlyPrice": "$16",
-          "annualEquivalent": "$13.33",
-          "cta": "Começar"
-        },
-        "enterprise": {
-          "name": "Enterprise",
-          "monthlyPrice": "$24",
-          "annualEquivalent": "$20",
-          "cta": "Falar com Vendas",
-          "upgradeCta": "Fazer upgrade para Enterprise",
-          "askOwner": "Peça a {{name}} para fazer o upgrade do seu workspace.",
-          "startingPrice": "A partir de $24"
-        },
-        "yourWorkspacePlan": "O plano do seu espaço de trabalho",
-        "manage": "Gerenciar",
-        "coveredByWorkspace": "Incluído no plano do seu workspace",
-        "upgrade": "Fazer upgrade",
-        "downgrade": "Fazer downgrade",
-        "planSwitched": "Plano atualizado com sucesso",
-        "confirmSwitch": {
-          "title": "Confirmar alteração de plano",
-          "description": "Mudar para {{plan}} ({{interval}})",
-          "monthly": "mensal",
-          "yearly": "anual",
-          "chargeToday": "Cobrança hoje",
-          "accountCredit": "Crédito na conta",
-          "newPrice": "Novo preço",
-          "nextBilling": "Próxima cobrança",
-          "mo": "mo",
-          "yr": "yr",
-          "cancel": "Cancelar",
-          "confirm": "Confirmar"
-        },
-        "planAnnualToggle": "Cobrança anual do {{plan}}",
-        "free": {
-          "price": "$0"
-        }
-      },
-      "user": "Usuário",
-      "deleteAccount": {
-        "label": "Excluir conta",
-        "labelDescription": "Excluir permanentemente sua conta e dados pessoais na nuvem. Outros usuários locais e conteúdos dos espaços de trabalho são preservados.",
-        "button": "Excluir minha conta",
-        "deleting": "Excluindo...",
-        "title": "Excluir sua conta?",
-        "description": "Isso exclui permanentemente sua conta OpenWhispr e seus dados pessoais. Conteúdos dos espaços de trabalho e dados de outros usuários locais permanecem neste dispositivo.",
-        "confirmText": "Excluir conta",
-        "eraseDeviceLabel": "Também apagar todos os dados deste dispositivo",
-        "eraseDeviceDescription": "Exclui notas e caches de espaços de todos os usuários locais, modelos baixados, configurações, calendários, credenciais e gravações.",
-        "eraseDeviceWarning": "Esta exclusão de todo o dispositivo não pode ser desfeita e afeta todos os usuários locais.",
-        "successTitle": "Conta excluída",
-        "successDescription": "Sua conta e dados pessoais foram excluídos. Outros usuários locais, espaços de trabalho, modelos e configurações foram preservados.",
-        "partialCleanupDescription": "Sua conta foi excluída, mas parte da limpeza local não pôde ser concluída. Outros usuários e conteúdos dos espaços de trabalho foram preservados.",
-        "failedTitle": "Falha na exclusão",
-        "failedDescription": "Não foi possível concluir a exclusão da conta. Nenhuma exclusão de todo o dispositivo foi iniciada. Tente novamente."
-      },
-      "profile": {
-        "name": {
-          "label": "Nome de exibição",
-          "placeholder": "Seu nome",
-          "save": "Salvar",
-          "saving": "Salvando...",
-          "saved": "Nome de exibição atualizado",
-          "error": "Não foi possível atualizar seu nome"
-        },
-        "password": {
-          "label": "Senha",
-          "description": "Altere a senha que você usa para entrar.",
-          "change": "Alterar senha",
-          "dialogTitle": "Alterar senha",
-          "dialogDescription": "Digite sua senha atual e escolha uma nova.",
-          "currentLabel": "Senha atual",
-          "newLabel": "Nova senha",
-          "confirmLabel": "Confirmar nova senha",
-          "minLength": "A senha deve ter pelo menos 8 caracteres",
-          "mismatch": "As senhas não coincidem",
-          "revokeOthers": "Sair dos outros dispositivos",
-          "submit": "Atualizar senha",
-          "saving": "Atualizando...",
-          "cancel": "Cancelar",
-          "saved": "Senha atualizada"
-        },
-        "errors": {
-          "invalidPassword": "Sua senha atual está incorreta.",
-          "passwordTooShort": "A senha deve ter pelo menos 8 caracteres.",
-          "passwordTooLong": "A senha é muito longa.",
-          "noPassword": "Nenhuma senha está definida para esta conta.",
-          "generic": "Algo deu errado. Tente novamente."
-        }
-      },
-      "accountsOff": "As contas do OpenWhispr estão desativadas",
-      "accountsOffDescription": "Esta versão funciona sem login. Para reativar as contas, o OpenWhispr Cloud e a sincronização, defina OPENWHISPR_ACCOUNTS=on no seu arquivo .env e compile novamente."
     },
     "aiModels": {
       "customSetup": "Configuração personalizada",
@@ -2412,9 +2035,7 @@
         "openwhisprDesc": "Resultados confiáveis. Sem configuração.",
         "providersDesc": "Use sua própria chave API.",
         "localDesc": "Modelos no dispositivo. Privado.",
-        "selfHostedDesc": "Seu servidor na sua rede.",
-        "enterprise": "Nuvem corporativa",
-        "enterpriseDesc": "O áudio vai para a nuvem da sua organização."
+        "selfHostedDesc": "Seu servidor na sua rede."
       },
       "openwhisprCloud": "OpenWhispr Cloud",
       "openwhisprCloudDescription": "Resultados confiáveis. Sem configuração.",
@@ -2508,7 +2129,6 @@
           }
         }
       },
-      "meetingEnterpriseOnly": "A sua organização só permite transcrição em nuvem corporativa, que ainda não abrange a gravação de reuniões.",
       "meetingCloudSignedOut": "As gravações de notas não podem começar no OpenWhispr Cloud enquanto você estiver desconectado. Escolha outro motor acima."
     },
     "intelligence": {
@@ -2533,690 +2153,6 @@
         "invalidName": "Nomes de cabeçalho não podem conter espaços, dois-pontos nem outros separadores.",
         "reserved": "O OpenWhispr define este cabeçalho por conta própria.",
         "invalidValue": "Este valor tem um caractere que um cabeçalho não aceita, como uma aspa curva."
-      }
-    },
-    "workspace": {
-      "title": "Espaço de trabalho",
-      "description": "Colabore com colegas, compartilhe notas e gerencie o acesso ao workspace em um só lugar.",
-      "empty": {
-        "create": "Criar espaço de trabalho"
-      },
-      "loadError": {
-        "title": "Não foi possível carregar os espaços de trabalho",
-        "description": "Verifique sua conexão e tente novamente.",
-        "retry": "Tentar novamente"
-      },
-      "staleList": "Não foi possível acessar o OpenWhispr. Mostrando seus espaços de trabalho da última vez que você se conectou.",
-      "tab": {
-        "general": "Geral",
-        "members": "Membros",
-        "invitations": "Convites",
-        "guests": "Convidados",
-        "teams": "Equipes"
-      },
-      "people": {
-        "title": "Pessoas",
-        "description": "Gerencie as pessoas do seu espaço de trabalho e as funções delas.",
-        "subtitleView": "As pessoas do seu espaço de trabalho e as funções delas.",
-        "add": "Adicionar",
-        "addLabel": "Convidar pessoas",
-        "columns": {
-          "name": "Nome",
-          "team": "Equipe",
-          "role": "Função",
-          "email": "E-mail",
-          "status": "Status",
-          "actions": "Ações"
-        },
-        "you": "Você",
-        "teamsNone": "Nenhum",
-        "loading": {
-          "title": "Carregando membros…",
-          "body": "Os membros do seu espaço de trabalho aparecerão aqui."
-        },
-        "failed": {
-          "title": "Não foi possível carregar os membros",
-          "body": "Verifique sua conexão e tente novamente."
-        },
-        "search": {
-          "placeholder": "Pesquisar membros",
-          "clear": "Limpar pesquisa",
-          "noResultsTitle": "Nenhum membro corresponde a “{{query}}”",
-          "noResultsBody": "Verifique a ortografia ou pesquise por e-mail."
-        },
-        "roleMenuLabel": "Alterar a função de {{name}}",
-        "roleDescription": {
-          "member": "Usa o espaço de trabalho.",
-          "admin": "Gerencia membros, convites, equipes e configurações."
-        },
-        "roleFailed": "Não foi possível alterar a função de {{name}}. Verifique sua conexão e tente novamente.",
-        "roleNotAllowed": "Você não tem mais permissão para alterar funções em {{workspace}}.",
-        "invitations": {
-          "loading": "Carregando convites…",
-          "failedTitle": "Não foi possível carregar os convites",
-          "emptyTitle": "Nenhum convite",
-          "emptyBody": "Os novos convites aparecem aqui até serem aceitos.",
-          "pending_one": "Pendente · Expira em {{count}} dia",
-          "pending_other": "Pendente · Expira em {{count}} dias",
-          "expired": "Expirado",
-          "resend": "Reenviar convite",
-          "cancel": "Cancelar convite",
-          "resendFailed": "Não foi possível reenviar o convite para {{email}}. Cancele-o e convide a pessoa novamente.",
-          "resendNotAllowed": "Você não tem mais permissão para reenviar convites em {{workspace}}.",
-          "noLongerPending": "O convite para {{email}} não está mais pendente",
-          "noLongerPendingMany_one": "{{count}} convite não está mais pendente.",
-          "noLongerPendingMany_other": "{{count}} convites não estão mais pendentes.",
-          "refreshFailed": "Não foi possível atualizar os convites. Esta lista pode estar desatualizada.",
-          "cancelSelected": "Cancelar convites",
-          "resendSelected": "Reenviar convites",
-          "resendingSelected": "Reenviando…",
-          "resentMany_one": "Foi reenviado {{count}} convite.",
-          "resentMany_other": "Foram reenviados {{count}} convites.",
-          "resentPartial_one": "{{count}} convite reenviado.",
-          "resentPartial_other": "{{count}} convites reenviados.",
-          "resendFailedOne": "O convite para {{email}} falhou. Tente novamente em Ações.",
-          "resendFailedSome_one": "{{count}} convite falhou. Tente novamente em Ações.",
-          "resendFailedSome_other": "{{count}} convites falharam. Tente novamente em Ações.",
-          "resendFailedAll_one": "Não foi possível reenviar {{count}} convite. Verifique sua conexão e tente novamente.",
-          "resendFailedAll_other": "Não foi possível reenviar {{count}} convites. Verifique sua conexão e tente novamente.",
-          "resentNoEmailOne": "O convite de {{email}} foi atualizado, mas não foi possível entregar o e-mail e o link antigo não funciona mais. Reenvie-o para tentar novamente.",
-          "resentNoEmailMany_one": "{{count}} convite foi atualizado, mas não foi possível entregar o e-mail e o link antigo não funciona mais. Ele continua selecionado para que você possa reenviá-lo.",
-          "resentNoEmailMany_other": "{{count}} convites foram atualizados, mas não foi possível entregar os e-mails e os links antigos não funcionam mais. Eles continuam selecionados para que você possa reenviá-los.",
-          "resendUnrenewable_one": "Não foi possível renovar {{count}} convite expirado. Cancele-o e convide essa pessoa novamente.",
-          "resendUnrenewable_other": "Não foi possível renovar {{count}} convites expirados. Cancele-os e convide essas pessoas novamente.",
-          "statusPending": "Pendente"
-        },
-        "selection": {
-          "count_one": "{{count}} selecionado",
-          "count_other": "{{count}} selecionados",
-          "clear": "Limpar",
-          "label": "Pessoas selecionadas",
-          "selectAllMembers": "Selecionar todos os membros",
-          "selectAllInvitations": "Selecionar todos os convites",
-          "selectRow": "Selecionar {{name}}",
-          "remove": "Remover",
-          "addToTeamspace": "Adicionar ao teamspace",
-          "addToTeam": "Adicionar a uma equipe",
-          "createTeam": "Criar equipe com a seleção"
-        },
-        "teamsCount_one": "{{count}} equipe",
-        "teamsCount_other": "{{count}} equipes",
-        "addMenu": {
-          "invite": "Convidar pessoas",
-          "createTeam": "Criar equipe",
-          "label": "Mais formas de adicionar"
-        },
-        "roleMenu": {
-          "member": "Membro do espaço de trabalho",
-          "admin": "Admin do espaço de trabalho"
-        }
-      },
-      "teamspaces": {
-        "title": "Teamspaces",
-        "subtitleManage": "Gerencie os teamspaces deste espaço de trabalho.",
-        "subtitleView": "Teamspaces deste espaço de trabalho.",
-        "create": "Criar teamspace",
-        "columns": {
-          "name": "Nome",
-          "admins": "Administradores",
-          "actions": "Ações",
-          "members": "Membros"
-        },
-        "loadingTitle": "Carregando teamspaces…",
-        "loadingBody": "Os teamspaces do seu espaço de trabalho aparecerão aqui.",
-        "failedTitle": "Não foi possível carregar os teamspaces",
-        "failedBody": "Verifique sua conexão e tente novamente.",
-        "retry": "Tentar novamente",
-        "emptyTitle": "Nenhum teamspace ainda",
-        "emptyBody": "Um teamspace é uma área compartilhada para as notas de uma equipe. Adicione pessoas ou equipes, e todos nele poderão ler e editar.",
-        "emptyBodyMember": "Os administradores do seu espaço de trabalho ainda não criaram nenhum.",
-        "adminCount_one": "{{count}} administrador",
-        "adminCount_other": "{{count}} administradores",
-        "noAdmins": "Administradores do espaço de trabalho",
-        "you": "Você",
-        "join": "Entrar",
-        "joining": "Entrando…",
-        "joined": "Você entrou em {{space}}",
-        "joinFailed": "Não foi possível entrar em {{space}}. Tente novamente.",
-        "joinClosed": "{{space}} não aceita mais novos membros. Peça a um administrador que adicione você.",
-        "openTeamspace": "Abrir teamspace",
-        "rowMenu": {
-          "label": "Ações de {{name}}",
-          "settings": "Configurações",
-          "delete": "Excluir teamspace"
-        },
-        "form": {
-          "title": "Criar teamspace",
-          "description": "Uma área compartilhada para as notas de uma equipe. Todos que você adicionar poderão ler e editar.",
-          "nameAndIcon": "Nome e ícone",
-          "descriptionLabel": "Descrição",
-          "people": "Pessoas",
-          "descriptionPlaceholder": "Gravações e resumos de ligações de vendas e suporte, uma nota por ligação.",
-          "peoplePlaceholder": "Nomes, e-mails ou equipes",
-          "defaultTitle": "Teamspace padrão",
-          "defaultBody": "Adicionar automaticamente os novos membros do espaço de trabalho.",
-          "openTitle": "Teamspace aberto",
-          "openBody": "Permitir que os membros do espaço de trabalho entrem.",
-          "invalidEmail": "E-mail inválido",
-          "nameTaken": "Já existe um teamspace chamado {{name}}",
-          "failed": "Não foi possível criar o teamspace. Seus dados foram mantidos. Tente novamente.",
-          "creating": "Criando",
-          "created": "{{space}} criado",
-          "createdInviteFailed_one": "{{space}} foi criado. Não foi possível convidar {{count}} pessoa. Convide-a em Membros.",
-          "createdInviteFailed_other": "{{space}} foi criado. Não foi possível convidar {{count}} pessoas. Convide-as em Membros.",
-          "inviteFailedWho": "Não convidados: {{names}}.",
-          "copyAddresses": "Copiar endereços",
-          "teamsGone": "{{names}} não está mais disponível, por isso não foi adicionada."
-        },
-        "picker": {
-          "teamPeople_one": "{{count}} pessoa",
-          "teamPeople_other": "{{count}} pessoas",
-          "teamChip_one": "{{name}} · {{count}} pessoa",
-          "teamChip_other": "{{name}} · {{count}} pessoas",
-          "emailChip": "{{email}} · {{role}}",
-          "noMember": "Nenhum membro encontrado",
-          "inviteToWorkspace": "Convidar para o espaço de trabalho",
-          "newToWorkspace": "Novo no espaço de trabalho",
-          "select": "Selecionar",
-          "noResultsTitle": "Nenhuma pessoa ou equipe encontrada",
-          "noResultsBody": "Tente outro nome ou digite um endereço de e-mail completo.",
-          "noResultsBodyNoInvite": "Tente outro nome.",
-          "hasAccess": "Já tem acesso",
-          "teamHasAccess_one": "Já tem acesso · {{count}} pessoa",
-          "teamHasAccess_other": "Já tem acesso · {{count}} pessoas"
-        },
-        "members": {
-          "columnRole": "Função no teamspace",
-          "add": "Adicionar membros",
-          "adding": "Adicionando…",
-          "retry": "Tentar novamente",
-          "invitationPending": "Convite pendente",
-          "via": "Membro · via {{team}}",
-          "viaAdmin": "Administrador · via {{team}}",
-          "roleMember": "Membro do teamspace",
-          "roleMemberBody": "Pode ver e editar notas",
-          "roleAdmin": "Administrador do teamspace",
-          "roleAdminBody": "Gerencia este teamspace e suas equipes atribuídas.",
-          "teamAccessMember": "Todos são membros",
-          "teamAccessMemberBody": "Todos na equipe podem ver e editar notas.",
-          "teamAccessAdmin": "Admins da equipe são admins",
-          "teamAccessAdminBody": "Os admins da equipe também gerenciam este teamspace. O restante da equipe são membros.",
-          "teamAccessMemberShort": "Membros",
-          "teamAccessAdminShort": "Admins da equipe",
-          "removeItem": "Remover do teamspace",
-          "removeTitle": "Remover {{name}} de {{space}}?",
-          "removeBody": "Isso remove a participação direta de {{name}}. O acesso por meio de uma equipe continuará. A pessoa permanecerá no espaço de trabalho.",
-          "removeConfirm": "Remover membro",
-          "removeFailedTitle": "Não foi possível remover {{name}}",
-          "removeFailedBody": "A participação de {{name}} em {{space}} não foi alterada. Verifique sua conexão e tente novamente.",
-          "removed": "A participação direta de {{name}} em {{space}} foi removida.",
-          "removeTeamTitle": "Remover {{team}} de {{space}}?",
-          "removeTeamBody_one": "{{count}} pessoa perde o acesso por meio desta equipe. A equipe permanece no espaço de trabalho.",
-          "removeTeamBody_other": "{{count}} pessoas perdem o acesso por meio desta equipe. A equipe permanece no espaço de trabalho.",
-          "removeTeamBodyNoCount": "As pessoas desta equipe perdem o acesso por meio dela. A equipe permanece no espaço de trabalho.",
-          "stagedNew": "Pessoas novas são convidadas quando você as adiciona. O acesso ao teamspace começa depois que elas aceitarem.",
-          "stagedTeam": "Todas as pessoas em {{team}} herdarão acesso de membro a {{space}}.",
-          "stagedTeams": "Todas as pessoas destas equipes herdarão acesso de membro a {{space}}.",
-          "invalid": "Digite um endereço de e-mail válido. As pessoas selecionadas foram mantidas.",
-          "progressPeople": "Adicionando {{names}}…",
-          "progressBoth_one": "Adicionando {{names}} e enviando {{count}} convite…",
-          "progressBoth_other": "Adicionando {{names}} e enviando {{count}} convites…",
-          "progressInvites_one": "Enviando {{count}} convite…",
-          "progressInvites_other": "Enviando {{count}} convites…",
-          "resultAdded": "Adicionado: {{names}}.",
-          "resultInvited": "Convite para o espaço de trabalho enviado para {{names}}.",
-          "resultTeam": "{{team}} foi adicionada. Os integrantes agora têm acesso de membro.",
-          "resultTeams": "{{names}} foram adicionadas. Os integrantes agora têm acesso de membro.",
-          "failed": "Não foi possível adicionar os membros. Suas seleções foram mantidas. Tente novamente.",
-          "partialAdded": "{{names}} foi adicionado.",
-          "partialAddedMany": "{{names}} foram adicionados.",
-          "partialInviteFailed": "O convite para {{names}} não foi enviado. Tente novamente.",
-          "partialInviteFailedMany": "Os convites para {{names}} não foram enviados. Tente novamente.",
-          "partialAddFailed": "Não foi possível adicionar {{names}}. Tente novamente.",
-          "partialLeft": "Saíram do espaço de trabalho e não foram adicionados: {{names}}.",
-          "notAllowed": "Você não tem mais permissão para gerenciar os membros de {{space}}.",
-          "notInvited": "{{names}} não recebeu convite.",
-          "notInvitedMany": "{{names}} não receberam convite.",
-          "skippedInvited": "{{names}} já tem um convite para o espaço de trabalho, então não foi adicionado a este teamspace.",
-          "skippedInvitedMany": "{{names}} já têm convites para o espaço de trabalho, então não foram adicionados a este teamspace.",
-          "removeBodyPlain": "{{name}} perderá o acesso a este Teamspace e às notas dele. A pessoa continuará no workspace.",
-          "invitationPendingAdmin": "Convite pendente · Administrador do workspace",
-          "resultInvitedNoEmail": "Convites criados para {{names}}, mas não foi possível entregar o e-mail. Reenvie em Convites.",
-          "resultInvitedPending": "{{names}} já tinha um convite para o espaço de trabalho, então este teamspace foi adicionado a ele. Nenhum novo e-mail foi enviado e a função no espaço de trabalho desse convite não muda.",
-          "stepDownTitle": "Deixar de ser administrador de {{space}}?",
-          "stepDownBody": "Você não poderá mais gerenciar este Teamspace nem os membros dele. Só outro administrador poderá torná-lo administrador novamente.",
-          "stepDownConfirm": "Deixar o cargo"
-        },
-        "settings": {
-          "leaveTitle": "Sair do teamspace",
-          "leaveBody": "Saia deste teamspace.",
-          "leaveAction": "Sair do teamspace",
-          "deleteTitle": "Excluir teamspace",
-          "deleteBody": "Remova este teamspace para todos.",
-          "deleteAction": "Excluir teamspace",
-          "flagsFailed": "Não foi possível carregar estas configurações.",
-          "flagSaveFailed": "Não foi possível salvar. Tente novamente.",
-          "deleteDefaultAdminOnly": "Somente administradores do espaço de trabalho podem excluir um teamspace padrão.",
-          "defaultAdminOnly": "Somente administradores do espaço de trabalho podem alterar isso."
-        },
-        "exit": {
-          "blockedTitle": "Adicione outro administrador primeiro",
-          "blockedBody": "Você é o único administrador de {{space}}. Torne outro membro administrador antes de sair.",
-          "blockedAction": "Gerenciar membros",
-          "leaveTitle": "Sair de {{space}}?",
-          "leaveFailedTitle": "Não foi possível sair de {{space}}",
-          "leaveFailedBody": "Sua participação não foi alterada. Verifique sua conexão e tente novamente.",
-          "left": "Você saiu de {{space}}.",
-          "deleteTitle": "Excluir {{space}}?",
-          "deleteBody": "Isso remove {{space}} do espaço de trabalho para todos.",
-          "deleteFailedTitle": "Não foi possível excluir {{space}}",
-          "deleteFailedBody": "O teamspace continua disponível. Verifique sua conexão e tente novamente.",
-          "deleted": "{{space}} foi excluído.",
-          "restored": "{{space}} foi restaurado",
-          "leaveBodyKeeps": "Sua associação direta terminará. Você manterá o acesso por meio de {{teams}}.",
-          "leaveBodyLoses": "Você perderá o acesso a {{space}} e às notas dele.",
-          "leaveBodyAdmins": "Outro administrador continuará gerenciando este Teamspace.",
-          "deleteNotAllowed": "Você não tem permissão para excluir {{space}}.",
-          "movedToPersonal_one": "{{count}} nota não sincronizada foi movida para Privado.",
-          "movedToPersonal_other": "{{count}} notas não sincronizadas foram movidas para Privado."
-        },
-        "addPeople": {
-          "loading": "Carregando teamspaces…",
-          "failed": "Não foi possível carregar os teamspaces",
-          "none": "Nenhum teamspace ainda",
-          "addingTitle_one": "Adicionando {{count}} pessoa…",
-          "addingTitle_other": "Adicionando {{count}} pessoas…",
-          "addingBody": "Mantenha esta janela aberta enquanto elas são adicionadas a {{space}}.",
-          "addingAction": "Adicionando…",
-          "failedTitle_one": "Não foi possível adicionar {{count}} pessoa",
-          "failedTitle_other": "Não foi possível adicionar {{count}} pessoas",
-          "failedBody": "Elas não foram adicionadas a {{space}}. Sua seleção foi mantida. Verifique sua conexão e tente novamente.",
-          "done_one": "{{count}} pessoa adicionada a {{space}}",
-          "done_other": "{{count}} pessoas adicionadas a {{space}}"
-        }
-      },
-      "role": {
-        "owner": "Proprietário",
-        "admin": "Administrador",
-        "member": "Membro"
-      },
-      "general": {
-        "title": "Geral",
-        "subtitleManage": "Gerencie o nome, os ícones e mais do seu espaço de trabalho",
-        "subtitleView": "O nome e o ícone do seu espaço de trabalho.",
-        "nameLabel": "Nome do espaço de trabalho",
-        "nameHint": "O nome do espaço de trabalho pode ter até 65 caracteres",
-        "iconLabel": "Ícone do espaço de trabalho",
-        "iconHint": "Este ícone aparece na sua barra lateral e nas notificações.",
-        "iconUpload": "Enviar imagem",
-        "iconChange": "Alterar imagem",
-        "iconRemove": "Remover imagem",
-        "iconUploading": "Enviando…",
-        "iconUploaded": "Ícone do espaço de trabalho atualizado",
-        "iconRemoved": "Ícone do espaço de trabalho removido",
-        "iconUnsupported": "Escolha uma imagem PNG, JPEG, WebP ou GIF.",
-        "iconTooLarge": "Escolha uma imagem com menos de 10 MB.",
-        "iconUnreadable": "Não foi possível ler essa imagem. Escolha outro arquivo.",
-        "iconFailed": "Não foi possível atualizar o ícone do espaço de trabalho. Verifique sua conexão e tente novamente.",
-        "iconUnavailable": "Os ícones de espaço de trabalho não estão disponíveis no momento. Tente novamente mais tarde.",
-        "iconRateLimited": "Muitos envios de ícone na última hora. Tente novamente mais tarde.",
-        "iconSignInChanged": "Não foi possível atualizar o ícone do espaço de trabalho: seu login expirou ou mudou. Entre novamente e tente outra vez.",
-        "iconNotAllowed": "Você não pode mais alterar o ícone de {{workspace}}.",
-        "iconSsoRequired": "Entre com o login único (SSO) da sua empresa para alterar o ícone de {{workspace}}.",
-        "roleLabel": "Sua função",
-        "saved": "Espaço de trabalho atualizado",
-        "ownerTitle": "Proprietário do espaço de trabalho",
-        "ownerDescription": "Transfira a propriedade para outro membro do espaço de trabalho.",
-        "dangerTitle": "Excluir espaço de trabalho",
-        "dangerDescription": "Exclua permanentemente este espaço de trabalho, incluindo todas as notas e arquivos.",
-        "delete": "Excluir espaço de trabalho",
-        "deleting": "Excluindo…",
-        "leaveTitle": "Sair do espaço de trabalho",
-        "leaveDescription": "Saia deste espaço de trabalho. Você perderá o acesso aos teamspaces dele.",
-        "leave": "Sair do espaço de trabalho",
-        "leaving": "Saindo…",
-        "discoveryTitle": "Descoberta por domínio",
-        "discoverySubtitle": "Controle se colegas com o mesmo domínio de e-mail podem encontrar este espaço de trabalho e pedir para entrar.",
-        "discoveryDomainLabel": "Visível para {{domain}}",
-        "discoveryDescription": "Qualquer pessoa que se cadastrar com um e-mail {{domain}} pode encontrar este espaço de trabalho e pedir para entrar. Os administradores analisam os pedidos em Pessoas → Membros.",
-        "discoveryOtherDomain": "Visível para {{domain}}",
-        "discoveryOtherDescription": "Colegas com um e-mail {{domain}} podem encontrar este espaço de trabalho e pedir para entrar.",
-        "discoveryDisable": "Desativar",
-        "discoveryEnabled": "Descoberta por domínio ativada",
-        "discoveryDisabled": "Descoberta por domínio desativada",
-        "discoveryDomainRemoved": "Descoberta desativada para {{domain}}",
-        "discoveryNotAllowed": "A descoberta só pode ser ativada para o domínio do seu próprio e-mail de trabalho verificado.",
-        "discoverySsoEnforced": "Este espaço de trabalho exige SSO, então as pessoas entram pelo seu provedor de identidade. A descoberta por domínio não pode ser ativada.",
-        "discoveryConflict": "As configurações de descoberta mudaram. Tente novamente.",
-        "discoveryTooMany": "Um espaço de trabalho pode ficar visível para no máximo 5 domínios de e-mail.",
-        "discoveryDefaultWorkspace": "Seu espaço de trabalho pessoal não pode ficar visível.",
-        "discoverySsoRequired": "Entre com o login único da sua empresa para alterar a descoberta por domínio.",
-        "discoveryDisableDomain": "Desativar descoberta para {{domain}}"
-      },
-      "members": {
-        "description": "{{count}} de {{seats}} assentos usados.",
-        "loadError": "Não foi possível carregar os membros.",
-        "roleUpdated": "Função atualizada",
-        "removed": "{{name}} removido",
-        "transferOwnership": "Transferir propriedade",
-        "remove": "Remover do espaço de trabalho"
-      },
-      "joinRequests": {
-        "title": "Pedidos de acesso",
-        "approve": "Aprovar",
-        "deny": "Recusar",
-        "approved": "{{name}} entrou no workspace",
-        "denied": "Pedido recusado",
-        "errorTitle": "Não foi possível atualizar o pedido"
-      },
-      "teams": {
-        "members": {
-          "title": "Membros de {{team}}",
-          "gone": "{{team}} não existe mais.",
-          "columnName": "Nome",
-          "columnRole": "Função na equipe",
-          "placeholder": "Nomes ou e-mails",
-          "add": "Adicionar membros",
-          "adding": "Adicionando…",
-          "inviteNote": "Pessoas novas recebem um convite para o espaço de trabalho quando você as adiciona.",
-          "roleMember": "Membro da equipe",
-          "roleMemberBody": "Recebe acesso onde quer que a equipe seja adicionada.",
-          "roleAdmin": "Administrador da equipe",
-          "roleAdminBody": "Gerencia a lista de membros desta equipe.",
-          "remove": "Remover da equipe",
-          "addingStatus_one": "Adicionando {{names}} e enviando {{count}} convite…",
-          "addingStatus_other": "Adicionando {{names}} e enviando {{count}} convites…",
-          "addingOnly": "Adicionando {{names}}…",
-          "invitingOnly_one": "Enviando {{count}} convite…",
-          "invitingOnly_other": "Enviando {{count}} convites…",
-          "addFailed": "Não foi possível concluir a adição dos membros. Tente novamente.",
-          "added": "{{names}} adicionado.",
-          "addedAndInvited": "{{names}} adicionado e {{invited}} convidado.",
-          "invited": "{{invited}} convidado.",
-          "pending": "Convite pendente",
-          "pendingBody": "Entra na equipe após aceitar · {{role}}",
-          "invitedPill": "Convidado",
-          "resend": "Reenviar",
-          "resent": "Convite reenviado para {{email}}.",
-          "resendFailed": "Não foi possível reenviar o convite para {{email}}.",
-          "removeTitle": "Remover {{name}} de {{team}}?",
-          "removeBody": "{{name}} perderá o acesso concedido por esta equipe. A pessoa continuará no espaço de trabalho e manterá qualquer acesso concedido diretamente ou por outras equipes.",
-          "removeAction": "Remover membro",
-          "removeFailedTitle": "Não foi possível remover {{name}}",
-          "removeFailedBody": "{{name}} ainda é membro de {{team}}. Verifique sua conexão e tente novamente.",
-          "removed": "{{name}} foi removido de {{team}}.",
-          "roleFailed": "Não foi possível alterar a função de {{name}}. Tente novamente.",
-          "memberGone": "{{name}} não faz mais parte de {{team}}.",
-          "notAllowed": "Você não pode mais gerenciar {{team}}.",
-          "invitedNoEmail": "{{invited}} convidado, mas o e-mail não foi enviado. Use Reenviar abaixo.",
-          "skippedInvited": "Não foi adicionado a {{team}}: {{names}}. Já existe um convite para o espaço de trabalho."
-        },
-        "columns": {
-          "name": "Nome",
-          "members": "Membros",
-          "teamspaces": "Teamspaces"
-        },
-        "loadingTitle": "Carregando equipes…",
-        "loadingBody": "As equipes do seu espaço de trabalho aparecerão aqui.",
-        "failedTitle": "Não foi possível carregar as equipes",
-        "failedBody": "Verifique sua conexão e tente novamente.",
-        "retry": "Tentar novamente",
-        "emptyTitle": "Nenhuma equipe ainda",
-        "emptyBody": "Uma equipe é um atalho para adicionar várias pessoas de uma vez. Adicione uma equipe a um teamspace e todos nela ganham acesso.",
-        "emptyBodyMember": "Os administradores do seu espaço de trabalho ainda não criaram nenhuma.",
-        "create": "Criar equipe",
-        "spacesNone": "Nenhum",
-        "people_one": "{{count}} pessoa",
-        "people_other": "{{count}} pessoas",
-        "spaces_one": "{{count}} teamspace",
-        "spaces_other": "{{count}} teamspaces",
-        "refreshFailed": "Não foi possível atualizar as equipes. Esta lista pode estar desatualizada.",
-        "cellMenuLabel": "{{team}}: {{value}}",
-        "paywall": {
-          "title": "As equipes estão no plano Business",
-          "body": "Os teamspaces são gratuitos. Faça upgrade para agrupar pessoas em equipes.",
-          "bodyAskOwner": "Os teamspaces são gratuitos. Peça a {{owner}} para fazer upgrade e agrupar pessoas em equipes.",
-          "bodyAskOwnerUnknown": "Os teamspaces são gratuitos. Peça ao proprietário do espaço de trabalho para fazer upgrade e agrupar pessoas em equipes.",
-          "upgrade": "Fazer upgrade para Business",
-          "notNow": "Agora não",
-          "lapsedTitle": "O plano deste espaço de trabalho não está ativo",
-          "lapsedBody": "Atualize o faturamento para criar equipes. Suas equipes atuais continuam funcionando.",
-          "lapsedBodyAskOwner": "Peça a {{owner}} para atualizar o faturamento e criar equipes. Suas equipes atuais continuam funcionando.",
-          "lapsedBodyAskOwnerUnknown": "Peça ao proprietário do espaço de trabalho para atualizar o faturamento e criar equipes. Suas equipes atuais continuam funcionando.",
-          "updateBilling": "Atualizar faturamento"
-        },
-        "form": {
-          "title": "Criar equipe",
-          "subtitle": "Um atalho para adicionar várias pessoas de uma vez.",
-          "name": "Nome",
-          "namePlaceholder": "Nome da equipe",
-          "nameRequired": "Informe um nome para a equipe.",
-          "nameTaken": "Já existe uma equipe chamada {{name}}.",
-          "people": "Pessoas",
-          "peoplePlaceholder": "Nomes ou e-mails",
-          "adminNote": "Você é adicionado como administrador da equipe. Os convites são enviados quando você cria a equipe.",
-          "adminNoteShort": "Você é adicionado como administrador da equipe.",
-          "invalidEmail": "Informe um endereço de e-mail válido.",
-          "cancel": "Cancelar",
-          "submit": "Criar equipe",
-          "creating": "Criando…",
-          "retry": "Tentar novamente",
-          "creatingStatus_one": "Criando {{team}} e enviando {{count}} convite…",
-          "creatingStatus_other": "Criando {{team}} e enviando {{count}} convites…",
-          "failed": "Não foi possível criar a equipe. Suas entradas foram mantidas.",
-          "created": "{{team}} criada",
-          "createdAdded": "{{team}} criada. Adicionados: {{names}}.",
-          "createdInvited": "{{team}} criada. Convidados: {{invited}}.",
-          "createdAddedInvited": "{{team}} criada. Adicionados: {{names}}. Convidados: {{invited}}.",
-          "createdWithMembers_one": "{{team}} criada com {{count}} membro",
-          "createdWithMembers_other": "{{team}} criada com {{count}} membros",
-          "createdInvitedMany_one": "{{team}} criada e {{count}} pessoa convidada",
-          "createdInvitedMany_other": "{{team}} criada e {{count}} pessoas convidadas",
-          "createdCounts_one": "{{team}} criada. Adicionados: {{added}}. Convidados: {{count}}.",
-          "createdCounts_other": "{{team}} criada. Adicionados: {{added}}. Convidados: {{count}}.",
-          "notAllowed": "Você não tem permissão para criar equipes em {{workspace}}.",
-          "ssoRequired": "Entre com o login único (SSO) da sua empresa para criar equipes em {{workspace}}.",
-          "createdSomeNotInvited_one": "{{team}} criada. Não foi possível convidar {{count}} pessoa.",
-          "createdSomeNotInvited_other": "{{team}} criada. Não foi possível convidar {{count}} pessoas."
-        },
-        "dialog": {
-          "tabGeneral": "Geral",
-          "tabMembers": "Membros",
-          "tabSpaces": "Teamspaces",
-          "nameLabel": "Nome da equipe",
-          "renameFailed": "Não foi possível renomear {{team}}. Tente novamente."
-        },
-        "spacesTab": {
-          "emptyTitle": "Ainda não está em nenhum teamspace",
-          "emptyBody": "Adicione esta equipe a um teamspace para dar acesso a todos nela.",
-          "emptyAction": "Adicionar a um teamspace",
-          "noSpacesTitle": "Ainda não há teamspaces",
-          "noSpacesBody": "Um teamspace é uma área compartilhada para as notas de uma equipe. Adicione pessoas ou equipes e todos poderão ler e editar.",
-          "placeholder": "Encontrar teamspaces para adicionar",
-          "searchPlaceholder": "Encontrar teamspaces",
-          "add": "Adicionar a um teamspace",
-          "adding": "Adicionando…",
-          "selectedTitle_one": "{{count}} teamspace selecionado",
-          "selectedTitle_other": "{{count}} teamspaces selecionados",
-          "selectedBody": "Adicionar {{team}} a {{names}}.",
-          "noMatches": "Nenhum teamspace correspondente",
-          "createNew": "Criar novo teamspace",
-          "failed": "Não foi possível adicionar {{team}}. Suas seleções foram mantidas. Tente novamente.",
-          "added_one": "{{team}} foi adicionada a {{count}} teamspace.",
-          "added_other": "{{team}} foi adicionada a {{count}} teamspaces.",
-          "addedPartly": "{{team}} foi adicionada a {{added}}. Não foi possível adicioná-la a {{failed}}. Tente novamente.",
-          "gone": "Não foi possível adicionar {{team}}. {{names}} não foi mais encontrado.",
-          "notAllowed": "Você não pode mais gerenciar {{names}}."
-        },
-        "exit": {
-          "leaveTitle": "Sair da equipe",
-          "leaveBody": "Sair desta equipe.",
-          "leaveAction": "Sair da equipe",
-          "deleteTitle": "Excluir equipe",
-          "deleteBody": "Remover esta equipe para todos.",
-          "deleteAction": "Excluir equipe",
-          "blockedTitle": "Adicione outro administrador primeiro",
-          "blockedBody": "Você é o único administrador de {{team}}. Torne outro membro administrador antes de sair.",
-          "manageMembers": "Gerenciar membros",
-          "leaveConfirmTitle": "Sair de {{team}}?",
-          "leaveConfirmBody": "Você será removido desta equipe e perderá o acesso concedido por ela. Outro administrador continuará gerenciando a equipe.",
-          "leaveConfirmBodyNoOtherAdmin": "Você será removido desta equipe e perderá o acesso concedido por ela.",
-          "leaveFailedTitle": "Não foi possível sair de {{team}}",
-          "leaveFailedBody": "Você ainda é membro desta equipe. Verifique sua conexão e tente novamente.",
-          "left": "Você saiu de {{team}}.",
-          "deleteConfirmTitle": "Excluir {{team}}?",
-          "deleteConfirmBody": "A equipe será removida para todos. O acesso concedido por {{team}} será encerrado. Pessoas, teamspaces e notas não serão excluídos.",
-          "deleted": "{{team}} foi excluída. Suas pessoas e teamspaces continuam disponíveis.",
-          "deleteFailedTitle": "Não foi possível excluir {{team}}",
-          "deleteFailedBody": "A equipe e suas configurações de acesso não foram alteradas. Verifique sua conexão e tente novamente.",
-          "deleteNotAllowed": "Você não tem permissão para excluir {{team}}."
-        },
-        "managedByDirectory": "Gerenciada pelo seu diretório",
-        "addPeople": {
-          "someAdded": "{{team}} · {{covered}} de {{total}} já adicionados",
-          "none": "Ainda não há equipes",
-          "noneAddable": "Nenhuma equipe à qual você possa adicionar",
-          "addingTitle_one": "Adicionando {{count}} pessoa…",
-          "addingTitle_other": "Adicionando {{count}} pessoas…",
-          "addingBody": "Mantenha esta janela aberta enquanto elas são adicionadas a {{team}}.",
-          "addingAction": "Adicionando…",
-          "failedTitle_one": "Não foi possível adicionar {{count}} pessoa",
-          "failedTitle_other": "Não foi possível adicionar {{count}} pessoas",
-          "failedBody": "Elas não foram adicionadas a {{team}}. Sua seleção foi mantida.",
-          "done_one": "{{count}} membro adicionado a {{team}}",
-          "done_other": "{{count}} membros adicionados a {{team}}",
-          "someDone": "{{added}} adicionado a {{team}}. {{already}} já era membro.",
-          "someDonePlural": "{{added}} adicionado a {{team}}. {{already}} já eram membros.",
-          "left": "{{names}} saiu do workspace, então ninguém foi adicionado.",
-          "allAlready": "Elas já estão em {{team}}."
-        }
-      },
-      "invites": {
-        "resending": "Reenviando…",
-        "resent": "Convite reenviado",
-        "resentNoEmail": "Convite atualizado, mas não foi possível entregar o e-mail."
-      },
-      "billing": {
-        "nextInvoice": "Próxima fatura",
-        "planLabel": {
-          "business": "Business",
-          "pro": "Pro",
-          "free": "Gratuito",
-          "enterprise": "Enterprise"
-        }
-      },
-      "developer": {
-        "title": "Chaves de API",
-        "description": "Acesso programático limitado a este espaço de trabalho.",
-        "empty": "Ainda não há chaves de API. Crie uma para integrar com este espaço de trabalho.",
-        "loadError": "Não foi possível carregar as chaves de API.",
-        "new": "Nova chave",
-        "create": "Criar chave",
-        "createTitle": "Criar chave de API",
-        "createDescription": "Escolha as permissões que esta chave precisa. Você pode revogá-la a qualquer momento.",
-        "nameLabel": "Nome da chave",
-        "namePlaceholder": "Integração de produção",
-        "revoke": "Revogar chave",
-        "revoked": "Chave {{name}} revogada",
-        "lastUsed": "Último uso {{date}}",
-        "neverUsed": "Nunca usada",
-        "keyCreatedTitle": "Chave de API criada",
-        "keyCreatedDescription": "Copie esta chave agora — você não poderá vê-la novamente.",
-        "revokeConfirm": {
-          "title": "Revogar esta chave?",
-          "description": "{{name}} deixará de funcionar imediatamente. Qualquer integração que a utilize começará a falhar."
-        },
-        "scopes": {
-          "notes": {
-            "title": "Notas",
-            "read": "Ler notas",
-            "write": "Escrever notas"
-          },
-          "folders": {
-            "title": "Pastas",
-            "read": "Ler pastas",
-            "write": "Escrever pastas"
-          },
-          "transcriptions": {
-            "title": "Transcrições",
-            "read": "Ler transcrições"
-          },
-          "members": {
-            "title": "Membros",
-            "read": "Ler membros",
-            "write": "Gerenciar membros"
-          },
-          "billing": {
-            "title": "Cobrança",
-            "read": "Ler cobrança"
-          },
-          "full": {
-            "title": "Acesso total",
-            "admin": "Administrador do espaço de trabalho"
-          }
-        }
-      },
-      "enterpriseConsole": {
-        "title": "Console Enterprise",
-        "description": "Gerencie SSO, políticas e membros pela web",
-        "open": "Abrir console"
-      },
-      "guests": {
-        "columns": {
-          "name": "Nome",
-          "access": "Acesso",
-          "actions": "Ações"
-        },
-        "emptyTitle": "Ainda não há convidados",
-        "emptyBody": "As pessoas de fora deste espaço de trabalho que podem ver suas notas compartilhadas aparecerão aqui.",
-        "loadingTitle": "Carregando convidados…",
-        "loadingBody": "Os convidados do seu espaço de trabalho aparecerão aqui.",
-        "failedTitle": "Não foi possível carregar os convidados",
-        "failedBody": "Verifique sua conexão e tente novamente.",
-        "noteCount_one": "{{count}} nota",
-        "noteCount_many": "{{count}} notas",
-        "noteCount_other": "{{count}} notas",
-        "notesTriggerLabel_one": "{{count}} nota compartilhada com {{name}}",
-        "notesTriggerLabel_many": "{{count}} de notas compartilhadas com {{name}}",
-        "notesTriggerLabel_other": "{{count}} notas compartilhadas com {{name}}",
-        "removeFromNote": "Remover de {{note}}",
-        "removedFromNote": "{{name}} foi removido de {{note}}",
-        "removeFromNoteFailed": "Não foi possível remover {{name}} de {{note}}. Verifique sua conexão e tente novamente.",
-        "menu": {
-          "label": "Ações para {{name}}",
-          "invite": "Convidar para o espaço de trabalho",
-          "copyEmail": "Copiar e-mail",
-          "remove": "Remover como convidado"
-        },
-        "invite": {
-          "title_one": "Convidar {{count}} convidado para {{workspace}}",
-          "title_many": "Convidar {{count}} de convidados para {{workspace}}",
-          "title_other": "Convidar {{count}} convidados para {{workspace}}",
-          "description": "Eles receberão um link por e-mail para entrar em {{workspace}}."
-        },
-        "remove": {
-          "titleOne": "Remover {{name}} de {{workspace}}?",
-          "confirmOne": "Remover convidado",
-          "title_one": "Remover {{count}} convidado de {{workspace}}?",
-          "title_many": "Remover {{count}} de convidados de {{workspace}}?",
-          "title_other": "Remover {{count}} convidados de {{workspace}}?",
-          "body": "Eles perderão o acesso a todas as notas compartilhadas com eles. Você pode compartilhar notas com eles novamente quando quiser.",
-          "linkShared": "Os convidados ainda podem ter acesso por compartilhamento de link ou domínio.",
-          "confirm_one": "Remover {{count}} convidado",
-          "confirm_many": "Remover {{count}} de convidados",
-          "confirm_other": "Remover {{count}} convidados",
-          "removing": "Removendo…",
-          "limit": "Selecione até {{count}} convidados para remover de uma só vez.",
-          "failed": "Não foi possível remover os convidados. Ninguém foi removido. Verifique sua conexão e tente novamente.",
-          "done_one": "{{count}} convidado removido",
-          "done_many": "{{count}} de convidados removidos",
-          "done_other": "{{count}} convidados removidos"
-        },
-        "selection": {
-          "selectAll": "Selecionar todos os convidados",
-          "invite": "Convidar para o espaço de trabalho",
-          "remove": "Remover como convidado"
-        }
       }
     },
     "enterpriseCheckout": {
@@ -3246,418 +2182,6 @@
       "upgradeCta": "Fazer upgrade agora",
       "upgradedTitle": "Upgrade concluído",
       "upgradedDescription": "{{workspace}} agora está no Enterprise."
-    },
-    "billing": {
-      "addSeats": {
-        "title": "Adicionar lugares",
-        "invoiceDate": "Próxima fatura · {{date}}",
-        "quantity": "Lugares a adicionar",
-        "decrease": "Diminuir lugares",
-        "increase": "Aumentar lugares",
-        "now": "Agora",
-        "after": "Depois",
-        "inUse": "Em uso",
-        "pending": "Lugares pendentes",
-        "available": "Disponíveis",
-        "total": "Total de lugares",
-        "price": "Preço",
-        "perMonth": "{{price}} / lugar / mês",
-        "proration": "Adicionado à próxima fatura",
-        "confirm_one": "Adicionar {{count}} lugar",
-        "confirm_other": "Adicionar {{count}} lugares",
-        "confirm_many": "Adicionar {{count}} lugares",
-        "adding": "A adicionar…",
-        "failure": "Não foi possível confirmar a alteração. A verificar o total de lugares.",
-        "success": "{{workspace}} tem agora {{count}} lugares.",
-        "limitReached": "O espaço de trabalho atingiu o limite de assentos.",
-        "occupancyMinimum": "O total deve ser de pelo menos {{minimum}} para cobrir os assentos ocupados.",
-        "previewFailed": "Não foi possível carregar os preços."
-      },
-      "free": {
-        "inviteTeammates": "Convidar colegas",
-        "upgradeToBusiness": "Fazer upgrade para Business",
-        "proHint": "Só você? O Pro custa {{price}} / mês.",
-        "viewPersonal": "Ver plano pessoal",
-        "countFailed": "Não foi possível verificar quem está neste espaço de trabalho."
-      },
-      "errors": {
-        "noTeammates": "Convide um colega antes de iniciar o Business."
-      },
-      "picker": {
-        "label": "Plano exibido",
-        "personal": "Pessoal",
-        "workspaces": "Workspaces",
-        "loadFailed": "Não foi possível carregar os workspaces"
-      },
-      "workspaceUnavailable": {
-        "title": "Plano do workspace indisponível",
-        "description": "Seu acesso não mudou."
-      },
-      "tiles": {
-        "upgradeWorkspace": "Fazer upgrade de um workspace",
-        "createWorkspace": "Criar workspace"
-      },
-      "plans": {
-        "pricePerMonth": "{{price}} / mês",
-        "pricePerMonthYearly": "{{price}} / mês, cobrança anual",
-        "pricePerSeat": "{{price}} / usuário / mês",
-        "pricePerSeatYearly": "{{price}} / usuário / mês, cobrança anual",
-        "yourPlan": "Seu plano",
-        "pro": {
-          "includes": "Tudo do Free, mais",
-          "features": {
-            "unlimitedCloud": "Ditado na nuvem ilimitado",
-            "meetingHours": "20 horas de transcrição de reuniões na nuvem por mês",
-            "connectors": "Conectores para Gmail, Slack, Linear e GitHub",
-            "apiMcp": "API pessoal, MCP e a CLI remota",
-            "emailSupport": "Suporte por e-mail"
-          },
-          "callout": "∞ Ditado na nuvem ilimitado"
-        },
-        "business": {
-          "includes": "Tudo do Pro, mais",
-          "features": {
-            "unlimitedMeetings": "Transcrição de reuniões na nuvem ilimitada",
-            "salesforce": "Integração com o Salesforce",
-            "workspaceApi": "Acesso à API do espaço de trabalho",
-            "sharedDictionary": "Dicionário e snippets compartilhados",
-            "groupsPolicies": "Grupos e políticas do espaço de trabalho",
-            "hipaaBaa": "Conformidade HIPAA com BAA assinado",
-            "prioritySupport": "Suporte prioritário"
-          },
-          "callout": "∞ Reuniões na nuvem ilimitadas"
-        },
-        "enterprise": {
-          "includes": "Tudo do Business, mais",
-          "features": {
-            "ssoScim": "SSO e provisionamento SCIM",
-            "auditMdm": "Logs de auditoria e implantação gerenciada (MDM)",
-            "orgHipaa": "SOC 2 Type II, HIPAA e ISO 27001",
-            "adminControls": "Controles de administração para compartilhamento e acesso à API",
-            "modelControls": "Controle de modelos, incluindo somente locais",
-            "hostedModels": "Modelos hospedados no Azure, Bedrock ou Vertex",
-            "retention": "Retenção e exclusão automática em toda a organização",
-            "analyticsSupport": "Análises de uso e suporte dedicado",
-            "freeAdminSeats": "Licenças gratuitas para administradores de TI"
-          },
-          "subline": "Anual · Descontos por volume",
-          "callout": "Segurança e controle"
-        },
-        "pricePerMember": "{{price}} / membro / mês",
-        "pricePerMemberYearly": "{{price}} / membro / mês, cobrança anual",
-        "forWorkspace": "Para {{workspace}}: {{amount}} por mês",
-        "currentPlanBadge": "Plano atual",
-        "perMonthUnit": "/ mês",
-        "perSeatUnit": "/ assento / mês",
-        "perMemberUnit": "/ membro / mês",
-        "savingWithAnnual": "Economize 17% no anual",
-        "billedMonthly": "Cobrado por mês",
-        "free": {
-          "subline": "Grátis · Sem cartão",
-          "includes": "Incluído gratuitamente",
-          "features": {
-            "localDictation": "Ditado local ilimitado no seu computador",
-            "cloudWords": "2.000 palavras de ditado na nuvem por semana",
-            "meetingHours": "5 horas de transcrição de reuniões na nuvem por mês",
-            "syncAndAi": "Sincronização entre dispositivos, chat IA e assistente",
-            "byokDictionary": "Dicionário personalizado e suas próprias chaves de API"
-          },
-          "callout": "Ditado local, sempre grátis"
-        }
-      },
-      "personal": {
-        "blocks": {
-          "currentPlan": "Plano atual",
-          "usage": "Uso",
-          "billingDetails": "Detalhes de cobrança"
-        },
-        "signedOut": {
-          "title": "Sem sessão iniciada",
-          "body": "Entre para ver seu plano."
-        },
-        "failed": {
-          "title": "Plano indisponível",
-          "body": "Seu acesso não muda."
-        },
-        "actions": {
-          "cancelTrial": "Cancelar teste",
-          "cancelBusiness": "Cancelar Business",
-          "keepPlan": "Manter {{plan}}",
-          "subscribePro": "Assinar o Pro",
-          "manageBilling": "Gerenciar cobrança",
-          "updatePayment": "Atualizar pagamento",
-          "cancelPro": "Cancelar Pro"
-        },
-        "usage": {
-          "cloudTranscription": "Transcrição na nuvem",
-          "unlimited": "Ilimitada",
-          "wordsValue": "{{used}} / {{limit}} palavras",
-          "wordsLeft": "Restam {{remaining}} palavras nos últimos 7 dias",
-          "rolling": "Conta os últimos 7 dias.",
-          "limitReached": "Limite atingido.",
-          "cloudDictation": "Transcrição de ditado na nuvem",
-          "cloudMeetings": "Transcrição de reuniões na nuvem",
-          "meetingHoursValue": "{{used}} / {{limit}} h",
-          "meetingHoursMonthly": "Reinicia em {{date}}.",
-          "meetingHoursAlmost": "Quase no limite deste mês.",
-          "meetingHoursReached": "Limite atingido até {{date}}."
-        },
-        "stores": {
-          "appStore": "App Store",
-          "playStore": "Google Play",
-          "unknown": "A loja de apps do seu celular"
-        },
-        "badges": {
-          "stripeTrial": "Período de teste",
-          "trial_one": "Teste · falta {{count}} dia",
-          "trial_other": "Teste · faltam {{count}} dias",
-          "pastDue": "Pagamento atrasado",
-          "cancelled": "Cancelado",
-          "yearly": "Anual",
-          "monthly": "Mensal"
-        },
-        "price": {
-          "trialStarts": "Cobrança a partir de {{date}}",
-          "trialYearlyStarts": "Cobrança anual a partir de {{date}}",
-          "billedYearly": "Cobrança anual"
-        },
-        "banners": {
-          "endingDated": {
-            "title": "{{plan}} termina em {{date}}",
-            "body": "Você pode manter seu plano no portal de cobrança."
-          },
-          "ending": {
-            "title": "{{plan}} tem encerramento programado",
-            "body": "Você pode manter seu plano no portal de cobrança."
-          },
-          "paymentFailedRetry": {
-            "title": "Falha no pagamento",
-            "body": "Os limites do plano gratuito se aplicam até que o pagamento seja concluído. Próxima tentativa em {{date}}."
-          },
-          "coveredPastDue": {
-            "title": "{{workspace}} já cobre você",
-            "body": "Confira o pagamento que falhou no portal de cobrança."
-          },
-          "coveredPastDueUnnamed": {
-            "title": "Um espaço de trabalho já cobre você",
-            "body": "Confira o pagamento que falhou no portal de cobrança."
-          },
-          "coveredStripeTrial": {
-            "title": "{{workspace}} já cobre você",
-            "body": "Ao terminar, seu teste do Pro será convertido em uma assinatura paga."
-          },
-          "coveredStripeTrialUnnamed": {
-            "title": "Um espaço de trabalho já cobre você",
-            "body": "Ao terminar, seu teste do Pro será convertido em uma assinatura paga."
-          },
-          "coveredPaying": {
-            "title": "{{workspace}} já cobre você",
-            "body": "Você ainda paga pelo {{plan}}."
-          },
-          "coveredPayingUnnamed": {
-            "title": "Um espaço de trabalho já cobre você",
-            "body": "Você ainda paga pelo {{plan}}."
-          },
-          "coveredStore": {
-            "title": "{{workspace}} já cobre você",
-            "body": "Você pode consultar sua compra de {{plan}} na loja de aplicativos do celular."
-          },
-          "coveredStoreUnnamed": {
-            "title": "Um espaço de trabalho já cobre você",
-            "body": "Você pode consultar sua compra de {{plan}} na loja de aplicativos do celular."
-          },
-          "covered": {
-            "title": "{{workspace}} cobre você",
-            "body": "Sua vaga no espaço de trabalho também dá uso ilimitado aqui."
-          },
-          "coveredUnnamed": {
-            "title": "Um espaço de trabalho cobre você",
-            "body": "Sua vaga no espaço de trabalho também dá uso ilimitado aqui."
-          },
-          "paymentFailed": {
-            "title": "Falha no pagamento",
-            "body": "Os limites do Free valem até o pagamento ser concluído."
-          },
-          "storeRenewalFailed": {
-            "title": "Falha na renovação",
-            "body": "A loja de apps do seu celular está tentando de novo. Atualize seu pagamento lá."
-          },
-          "weeklyLimit": {
-            "title": "Limite semanal atingido",
-            "body": "A transcrição na nuvem volta conforme as palavras de mais de 7 dias atrás saem da contagem."
-          }
-        },
-        "details": {
-          "nextInvoice": "Próxima fatura",
-          "finalInvoice": "Fatura final",
-          "firstInvoice": "Primeira fatura",
-          "nextRetry": "Próxima tentativa de cobrança",
-          "amountDue": "Valor em aberto",
-          "ends": "Termina em",
-          "ended": "Terminou em",
-          "billingContact": "Contato de cobrança",
-          "periodEnds": "O período atual termina",
-          "billedThrough": "Cobrado por",
-          "accessUntil": "Acesso até"
-        }
-      },
-      "workspace": {
-        "managedAccount": "Conta gerenciada",
-        "billingDetails": "Detalhes de cobrança",
-        "workspaceDetails": "Detalhes do workspace",
-        "badges": {
-          "trial_one": "Teste · {{count}} dia restante",
-          "trial_other": "Teste · {{count}} dias restantes",
-          "trialUndated": "Teste",
-          "pastDue": "Em atraso",
-          "unpaid": "Não pago",
-          "incomplete": "Incompleto",
-          "cancelled": "Cancelado",
-          "paused": "Pausado"
-        },
-        "interval": {
-          "monthly": "Mensal",
-          "annual": "Anual"
-        },
-        "planLine": {
-          "seatPrice": "{{price}} por assento por mês",
-          "customPricing": "Preços personalizados",
-          "invoicedByOpenWhispr": "Faturado pela OpenWhispr",
-          "paidBy": "Pago por {{workspace}}",
-          "personalApplies": "Seu plano pessoal se aplica"
-        },
-        "actions": {
-          "manageBilling": "Gerenciar cobrança",
-          "updatePayment": "Atualizar pagamento",
-          "finishCheckout": "Concluir pagamento",
-          "keepPlan": "Manter {{plan}}",
-          "resubscribe": "Assinar novamente",
-          "openConsole": "Abrir console",
-          "upgradeEnterprise": "Fazer upgrade para Enterprise",
-          "viewPersonal": "Ver plano pessoal",
-          "copyEmail": "Copiar e-mail"
-        },
-        "banners": {
-          "ends": {
-            "title": "{{plan}} termina em {{date}}",
-            "body": "Seus membros mantêm o {{plan}} até lá."
-          },
-          "endsUndated": {
-            "title": "{{plan}} vai terminar",
-            "body": "Seus membros mantêm o {{plan}} até o fim do período atual."
-          },
-          "paymentFailed": {
-            "title": "Falha no pagamento",
-            "body": "Atualize a forma de pagamento para que seus membros voltem a usar o {{plan}}."
-          },
-          "paused": {
-            "title": "{{plan}} está pausado",
-            "body": "Seus membros usam os planos pessoais até o pagamento ser aprovado."
-          },
-          "checkoutIncomplete": {
-            "title": "Pagamento não concluído",
-            "body": "Conclua o pagamento para ativar o {{plan}} para seus membros."
-          },
-          "ended": {
-            "title": "{{plan}} terminou em {{date}}",
-            "body": "Seus membros voltaram aos planos pessoais."
-          },
-          "endedUndated": {
-            "title": "{{plan}} terminou",
-            "body": "Seus membros voltaram aos planos pessoais."
-          },
-          "memberPaymentProblem": {
-            "title": "{{workspace}} tem um problema de pagamento",
-            "body": "Seu plano pessoal se aplica até que o pagamento do espaço de trabalho seja aprovado."
-          },
-          "memberPaused": {
-            "title": "O plano de {{workspace}} está pausado",
-            "body": "Seu plano pessoal se aplica até ele voltar."
-          }
-        },
-        "usage": {
-          "seats": "Vagas",
-          "members": "Membros",
-          "noSeatsLeft": "Nenhuma vaga disponível",
-          "noSeatsLeftWithInvites_one": "Nenhuma vaga disponível · {{count}} convite pendente",
-          "noSeatsLeftWithInvites_other": "Nenhuma vaga disponível · {{count}} convites pendentes",
-          "pendingInvites_one": "{{count}} convite pendente",
-          "pendingInvites_other": "{{count}} convites pendentes"
-        },
-        "details": {
-          "nextInvoice": "Próxima fatura",
-          "nextRetry": "Próxima tentativa de pagamento",
-          "amountDue": "Valor em aberto",
-          "billingContact": "Contato de cobrança",
-          "finalInvoice": "Fatura final",
-          "firstInvoice": "Primeira fatura",
-          "ends": "Termina",
-          "ended": "Terminou",
-          "billing": "Cobrança",
-          "periodEnds": "O período atual termina",
-          "workspace": "Workspace",
-          "yourRole": "Sua função",
-          "yourSeat": "Sua vaga",
-          "managedBy": "Gerenciado por",
-          "invoicedByOpenWhispr": "Faturado pela OpenWhispr",
-          "paidSeat": "Vaga paga",
-          "noPaidSeat": "Sem vaga paga"
-        }
-      },
-      "workspacePlan": {
-        "everyone": "Todos em {{workspace}} têm o {{plan}}.",
-        "everyoneJustYou": "Todos em {{workspace}} têm o {{plan}}. Por enquanto, só você.",
-        "yourPlan": {
-          "own": "Você tem o {{plan}} pelo seu próprio plano.",
-          "workspace": "Você tem o {{plan}} por meio de {{workspace}}."
-        },
-        "billedToYou": "Cobrado de você",
-        "billedByAppStore": "Cobrado de você pela App Store",
-        "billedByPlayStore": "Cobrado de você pelo Google Play",
-        "billedByStore": "Cobrado de você pela loja de apps do seu celular",
-        "perMonth": "{{amount}} por mês",
-        "perYear": "{{amount}} por ano",
-        "memberCount_one": "{{count}} membro",
-        "memberCount_many": "{{count}} de membros",
-        "memberCount_other": "{{count}} membros",
-        "membersTimesPrice": "{{members}} × {{price}}",
-        "renews": "renova em {{date}}",
-        "managedBy": "{{owner}} gerencia a cobrança de {{workspace}}.",
-        "actions": {
-          "upgrade": "Fazer upgrade",
-          "askOwner": "Pedir a {{owner}}",
-          "changePlan": "Mudar de plano"
-        },
-        "banners": {
-          "weeklyLimitBody": "As palavras de cada dia só contam por 7 dias. Faça upgrade para ter ditado na nuvem ilimitado agora.",
-          "weeklyLimitAskBody": "{{workspace}} está no {{plan}}. Com um upgrade, todos teriam ditado na nuvem ilimitado.",
-          "paymentFailedBody": "Atualize o pagamento para manter o {{plan}} para todos em {{workspace}}.",
-          "memberPaymentFailedTitle": "O pagamento de {{workspace}} não foi concluído",
-          "memberPaymentFailedBody": "Todos continuam com o {{plan}} enquanto o pagamento é tentado novamente.",
-          "endingBody": "Depois disso, todos em {{workspace}} passam para o Gratuito."
-        },
-        "ask": {
-          "subject": "Upgrade de {{workspace}}?",
-          "body": "Olá, {{owner}},\n\nvocê poderia fazer upgrade de {{workspace}} no OpenWhispr? Todos teriam ditado na nuvem ilimitado. Isso fica em Configurações, em Plano e cobrança.",
-          "failed": "Não foi possível abrir seu app de e-mail. Escreva para {{email}} para pedir."
-        },
-        "errors": {
-          "subscriptionActive": "Este espaço de trabalho já tem um plano. Altere-o em Plano e cobrança."
-        }
-      },
-      "changePlan": {
-        "title": "Mudar o plano de {{workspace}}",
-        "description": "Todos no espaço de trabalho mudam juntos.",
-        "current": "Seu plano atual",
-        "newBill": "{{plan}}, {{members}}",
-        "prorated": "Proporcional pelo resto deste período",
-        "credit": "Crédito pelo resto deste período",
-        "note": "Entra na próxima fatura, em {{date}}.",
-        "noteUndated": "Entra na próxima fatura.",
-        "confirm": "Mudar para {{plan}}",
-        "done": "{{workspace}} agora está no {{plan}}.",
-        "previewFailed": "Não foi possível carregar o novo preço."
-      }
     }
   },
   "models": {
@@ -3886,49 +2410,7 @@
       "localModelBusy": "O modelo local ainda está processando outro pedido. Aguarde até terminar e tente novamente."
     },
     "policy": {
-      "guidance": "Sua organização aprovou estes modelos. Escolha o que for mais adequado ao seu computador.",
-      "notApproved": "Não aprovado pela sua organização",
-      "noneSupported": "Sua organização não aprovou nenhum modelo local compatível com esta versão do aplicativo. Atualize o OpenWhispr ou entre em contato com o administrador.",
-      "emptyIntersection": "Seus espaços de trabalho não têm nenhum modelo local aprovado em comum. Entre em contato com o administrador.",
-      "modelBlocked": "Escolha um modelo local aprovado pela sua organização.",
-      "modeBlocked": "Sua organização desativou o processamento local.",
-      "unresolved": "Não foi possível obter a política do espaço de trabalho. Conecte-se e tente novamente.",
-      "versionBlocked": "Atualize o OpenWhispr para usar os modelos aprovados pela sua organização.",
-      "updateRequired": "Atualização necessária",
-      "unavailable": "Indisponível no momento",
-      "installedTitle": "Modelos locais instalados",
-      "installedHint": "Sua organização desativou o processamento local, então estes modelos não podem ser executados. Eles permanecem no seu computador até você excluí-los.",
       "chooseModel": "Escolha um modelo local"
-    }
-  },
-  "upgradePrompt": {
-    "paymentFailed": "Não foi possível processar seu pagamento",
-    "weeklyLimit": "Você usou as palavras gratuitas desta semana",
-    "pastDueDescription": "Você está no plano gratuito por enquanto — sem problemas, você ainda tem {{limit}} palavras por semana.\nAtualize sua forma de pagamento para voltar ao Pro ilimitado.",
-    "limitDescription": "Seu último ditado foi salvo e colado. Faça upgrade para continuar ditando na nuvem.",
-    "updatePayment": "Atualizar forma de pagamento",
-    "upgradeToPro": "Fazer upgrade para Pro",
-    "rollingWeeklyLimit": "Limite semanal contínuo",
-    "notNow": "Agora não",
-    "twoMonthsFree": "2 meses grátis",
-    "plans": {
-      "pro": "Ditado na nuvem ilimitado, 20 horas de reuniões na nuvem por mês",
-      "business": "Transcrição de reuniões ilimitada, funções do espaço de trabalho e suporte prioritário"
-    },
-    "summary": {
-      "fullYear": "{{plan}}, 12 meses a {{price}}",
-      "dueToday": "Total hoje",
-      "fullYearMembers": "{{plan}}, {{members}}, 12 meses a {{price}}",
-      "monthMembers": "{{plan}}, {{members}} a {{price}} por mês"
-    },
-    "renewsYearly": "Renova anualmente. Cancele quando quiser. O pagamento abre no seu navegador.",
-    "renewsMonthly": "Renova mensalmente. Cancele quando quiser. O pagamento abre no seu navegador.",
-    "businessNote": "O Business é cobrado por usuário no seu espaço de trabalho. Você vai configurá-lo em {{section}}.",
-    "workspace": {
-      "title": "Fazer upgrade de {{workspace}}",
-      "justYou": "Todos em {{workspace}} recebem o plano. Por enquanto, só você.",
-      "everyone": "Todos em {{workspace}} recebem o plano: {{members}}.",
-      "askDescription": "Só proprietários e administradores podem fazer upgrade de {{workspace}}. O upgrade dá ditado na nuvem ilimitado a todos."
     }
   },
   "windowControls": {
@@ -3936,78 +2418,6 @@
     "maximize": "Maximizar",
     "restore": "Restaurar",
     "close": "Fechar"
-  },
-  "referral": {
-    "modalTitle": "Indicar um amigo",
-    "title": "Indique e ganhe recompensas",
-    "subtitle": "Dê um mês. Ganhe um mês.",
-    "tabs": {
-      "refer": "Indicar",
-      "pastInvites": "Convites anteriores"
-    },
-    "howItWorks": {
-      "shareLink": "Compartilhe seu link de convite",
-      "theySignUp": "A pessoa se cadastra e ganha um ",
-      "freeMonthOfPro": "mês grátis de Pro",
-      "youGet": "Você ganha um ",
-      "freeMonth": "mês grátis",
-      "whenTheyDictate": " quando ela ditar 2.000 palavras"
-    },
-    "inviteLink": {
-      "title": "Seu link de convite",
-      "copy": "Copiar",
-      "copied": "Copiado"
-    },
-    "sendInvites": {
-      "title": "Enviar convites",
-      "placeholder": "friend@example.com",
-      "send": "Enviar",
-      "sending": "Enviando"
-    },
-    "stats": {
-      "referred": "Indicados",
-      "converted": "Convertidos",
-      "monthsEarned": "Meses ganhos"
-    },
-    "status": {
-      "converted": "Convertido",
-      "opened": "Aberto",
-      "failed": "Falhou",
-      "sent": "Enviado"
-    },
-    "empty": {
-      "title": "Nenhum convite enviado ainda",
-      "description": "Compartilhe seu link ou envie um convite para começar"
-    },
-    "toasts": {
-      "copiedTitle": "Copiado!",
-      "copiedDescription": "Link de indicação copiado para a área de transferência",
-      "copyFailedTitle": "Falha ao copiar",
-      "copyFailedDescription": "Não foi possível copiar o link para a área de transferência",
-      "invalidEmailTitle": "E-mail inválido",
-      "invalidEmailDescription": "Por favor, insira um endereço de e-mail válido",
-      "inviteSentTitle": "Convite enviado!",
-      "inviteSentDescription": "Convite enviado para {{email}}",
-      "sendFailedTitle": "Falha ao enviar",
-      "sendFailedDescription": "Não foi possível enviar o convite. Por favor, tente novamente."
-    },
-    "errors": {
-      "unableToLoad": "Não foi possível carregar os dados de indicação",
-      "unableToLoadStats": "Não foi possível carregar as estatísticas de indicação. Por favor, tente novamente mais tarde."
-    },
-    "tryAgain": "Tentar novamente",
-    "card": {
-      "brand": "OpenWhispr",
-      "signalId": "Signal ID",
-      "audioSignature": "Sua assinatura de áudio",
-      "stop": "Parar",
-      "playSignal": "Reproduzir sinal"
-    },
-    "friends": {
-      "title": "Amigos",
-      "completed": "Concluído",
-      "sentInvites": "Convites enviados"
-    }
   },
   "notes": {
     "mutationErrors": {
@@ -4030,126 +2440,16 @@
     },
     "spaces": {
       "privateSpaces": "Privado",
-      "teamSpaces": "Teamspaces",
       "personal": "Privado",
-      "privateTooltip": "Somente você pode ver as pastas e notas deste espaço.",
-      "newSpace": "Novo teamspace",
-      "nameAndIconLabel": "Nome e ícone",
-      "changeEmoji": "Alterar emoji",
-      "settings": "Configurações",
-      "couldNotRename": "Não foi possível renomear o espaço",
-      "couldNotChangeEmoji": "Não foi possível alterar o emoji",
-      "deleteSpace": "Excluir espaço",
-      "deleteHintLocal": "Exclui permanentemente este espaço com suas pastas e notas neste dispositivo.",
-      "leaveConfirmDescription": "Você será removido de {{teams}} e perderá o acesso a outros espaços que essas equipes podem abrir.",
-      "stillViaTeams": "Você ainda tem acesso a {{space}} por meio de {{teams}}.",
-      "deleteConfirmTitle": "Excluir espaço?",
-      "deleteConfirmDescription": "Isso exclui permanentemente {{space}} com todas as suas pastas e notas neste dispositivo.",
-      "deleteTypeName": "Digite {{space}} para confirmar",
-      "couldNotDelete": "Não foi possível excluir o espaço",
-      "deleted": "{{space}} excluído",
       "moveTo": "Mover para",
-      "moveToSpace": "Mover para espaço…",
-      "searchSpaces": "Pesquisar espaços...",
-      "noSpacesFound": "Nenhum espaço encontrado",
       "spaceRoot": "Raiz do espaço",
-      "moveConfirm": "Mover",
-      "copyToPrivate": "Copiar para Privado",
-      "moveToWorkspacePrivate": "Mover para {{workspace}} › Privado",
-      "workspacePrivate": "{{workspace}} › Privado",
-      "confirmCopyTitle": "Copiar para Privado?",
-      "confirmCopy": "A nota permanece em {{space}}.",
-      "copiedToPrivate": "Copiada para Privado",
-      "couldNotCopyNote": "Não foi possível copiar a nota",
-      "openCopy": "Abrir",
       "noteAlreadyInTeam": "“{{title}}” já está em {{space}}. Use “Copiar para Privado” para manter uma cópia privada.",
-      "folderAlreadyInTeam": "“{{name}}” já está em {{space}}. Use “Copiar para Privado” nas notas dela para manter cópias privadas.",
-      "workspacesLoading": "Seus workspaces ainda estão carregando. Tente novamente em instantes.",
-      "cantMoveIntoLegacy": "Não é possível mover notas para {{space}} porque ele não faz parte de um workspace.",
-      "confirmMoveInTitle": "Mover para {{space}}?",
-      "confirmMoveIn": "Todos em {{space}} poderão ver e editar esta nota. As notas não podem ser retiradas de um teamspace depois.",
-      "confirmMoveInFolder": "Todos em {{space}} poderão ver e editar esta pasta e suas notas. As pastas e notas não podem ser retiradas de um teamspace depois.",
-      "confirmMoveInFolderSubfolders": "Todos em {{space}} poderão ver e editar esta pasta, incluindo {{subfolders}} e {{notes}}. As pastas e notas não podem ser retiradas de um teamspace depois.",
-      "confirmMoveInSubfolder": "Todos em {{space}} poderão ver e editar esta subpasta e suas notas. Ela se tornará uma pasta de nível superior em {{space}}, e esta movimentação não pode ser desfeita.",
-      "cantMoveOut": "As notas não podem ser retiradas de um teamspace.",
-      "cantMoveTeammate": "Apenas o proprietário da nota ou um administrador do workspace pode movê-la para outro espaço.",
       "moved": "“{{title}}” movida para {{target}}",
       "couldNotMove": "Não foi possível mover a pasta",
       "couldNotMoveNote": "Não foi possível mover a nota",
-      "folderNameTaken": "Não foi possível mover “{{name}}”: já existe uma pasta com esse nome nesse local",
       "undo": "Desfazer",
-      "emptySpace": "Nenhuma nota ainda. As notas aqui são visíveis para todos em {{space}}.",
-      "emptyTeamHint": "Os espaços compartilhados com você aparecerão aqui.",
-      "emptyTeamTitle": "Nenhum espaço compartilhado",
       "noteCount_one": "{{count}} nota",
-      "noteCount_other": "{{count}} notas",
-      "accessRevoked": "Você não tem mais acesso a {{space}}",
-      "accessRevokedActiveNote": "Você não tem mais acesso a {{space}} — \"{{title}}\" não está mais disponível neste dispositivo",
-      "movedToPersonal": "Você não tem mais acesso a {{space}} — “{{title}}” foi movida para Privado",
-      "updateDeniedNote": "Você não tem permissão para alterar “{{title}}” — suas edições não sincronizadas foram salvas como cópia em Privado",
-      "deleteDeniedNote": "“{{title}}” não foi excluída — apenas o proprietário da nota ou um administrador pode excluí-la",
-      "updateDeniedFolder": "Você não tem permissão para alterar “{{name}}” — seu trabalho não sincronizado foi salvo em Privado",
-      "deleteDeniedFolder": "“{{name}}” não foi excluída — apenas um administrador pode excluir uma pasta do espaço",
-      "conflictBanner": "Existe uma versão mais recente desta nota.",
-      "conflictRefresh": "Atualizar",
-      "conflictKeep": "Continuar editando",
-      "editedBy": "Editado por {{name}} · {{time}}",
-      "members": {
-        "stillViaTeams": "{{name}} ainda tem acesso por meio de {{teams}}",
-        "roleUpdated": "Função atualizada",
-        "roleAdmin": "Administrador",
-        "roleMember": "Membro",
-        "empty": "Ninguém foi adicionado ainda",
-        "roleFromTeam": "Administrador por meio de {{team}}. Altere isso lá."
-      },
-      "invitedTo_one": "Você entrará em {{count}} teamspace",
-      "invitedTo_other": "Você entrará em {{count}} teamspaces",
-      "invitedToSpaces": "Você entrará em {{spaces}}",
-      "teamsMembers": {
-        "title": "Membros de {{space}}",
-        "teamRemoved": "{{team}} removida de {{space}}",
-        "accessChanged": "Acesso de {{team}} atualizado"
-      },
-      "teams": {
-        "loadError": "Não foi possível carregar as equipes."
-      }
-    },
-    "deviceNotes": {
-      "title": "Neste dispositivo",
-      "info": "Estas notas não estão atribuídas a nenhuma conta. Mova uma nota para mantê-la e editá-la.",
-      "infoLabel": "Sobre as notas neste dispositivo",
-      "moveNote": "Mover para meu Privado",
-      "moveFolder": "Mover pasta para meu Privado",
-      "moveAll": "Mover tudo para meu Privado",
-      "moveAllTo": "Mover tudo para pasta",
-      "moved": "Movida para seu Privado",
-      "movedCount_one": "{{count}} nota movida para seu Privado",
-      "movedCount_other": "{{count}} notas movidas para seu Privado",
-      "moveFailed": "Não foi possível mover esta nota",
-      "moveFolderFailed": "Não foi possível mover estas notas",
-      "banner": "Esta nota ainda não está atribuída a uma conta.",
-      "notesHeading": "Notas",
-      "summaryHeading": "Resumo com IA",
-      "transcriptHeading": "Transcrição"
-    },
-    "structureIntro": {
-      "title": "Onde ficam suas notas",
-      "description": "O OpenWhispr separa pensamentos privados do trabalho compartilhado para que as pessoas certas vejam as notas certas.",
-      "personal": {
-        "title": "Privado",
-        "description": "Somente você pode ver as pastas e notas deste espaço."
-      },
-      "workspace": {
-        "title": "Espaço de trabalho",
-        "description": "O lugar dos membros, funções e teamspaces do seu workspace."
-      },
-      "teamSpace": {
-        "title": "Teamspace",
-        "description": "Uma área compartilhada dentro de um workspace. Adicione pessoas ou equipes para dar acesso a elas."
-      },
-      "contents": "Cada espaço pode conter pastas e notas, e cada pasta pode ter subpastas.",
-      "done": "Entendi",
-      "reopen": "Entenda como os espaços são organizados"
+      "noteCount_other": "{{count}} notas"
     },
     "folders": {
       "defaults": {
@@ -4493,19 +2793,14 @@
         "recordWith": "Gravar com {{model}}",
         "dictation": "Já está instalado e em uso no ditado. Este será o modelo usado na gravação de notas.",
         "local": "Já está instalado. Este será o modelo usado na gravação de notas.",
-        "cloud": "Usar a nuvem nesta gravação",
-        "cloudDisclosure": "O áudio desta gravação será enviado ao OpenWhispr para transcrição.",
         "download": "Baixar um modelo local",
         "choose": "Escolher transcrição"
       },
       "title": "Notas de reunião",
       "description": "Transcrições e resumos estruturados",
       "back": "Voltar",
-      "restrictedByOrg": "A transcrição de reuniões está restrita pela sua organização.",
       "unsupportedProvider": "A gravação de notas não pode usar {{provider}} para transcrição ao vivo. Abra as Configurações e escolha Local ou um provedor de streaming.",
       "noProviderSelected": "Nenhum provedor está selecionado para a gravação de notas. Abra as Configurações e escolha Local ou um provedor de streaming.",
-      "signInRequired": "A gravação de notas exige que você entre na sua conta. Entre para continuar.",
-      "signInExpired": "Sua sessão expirou, então a gravação de notas não consegue renovar a conexão e pode parar. Entre novamente quando esta gravação terminar.",
       "systemAudioSilent": {
         "title": "Nenhum áudio da reunião detectado até agora",
         "description": "Até agora, apenas o seu microfone captou som. Está em uma videochamada? Verifique se o áudio da reunião está sendo reproduzido neste computador e não está silenciado. Está gravando presencialmente? Você pode ignorar este aviso: seu microfone capta o ambiente."
@@ -4534,50 +2829,11 @@
       },
       "externalAttendeesBlocked": "Esta reunião inclui pessoas de fora da sua organização. Sua organização não permite transcrever esta reunião.",
       "externalAttendeesUnverifiable": "O OpenWhispr não conseguiu verificar todas as pessoas convidadas. Sua organização só permite transcrever reuniões internas.",
-      "externalAttendeesStopped": "A gravação foi interrompida porque a lista de convidados inclui alguém de fora da sua organização. Você pode continuar fazendo anotações.",
-      "participantNoticeRequired": "Avise a todos antes de gravar",
-      "participantNoticeRefused": "Sua organização exige avisar a todos antes de gravar. Inicie a gravação novamente para confirmar.",
-      "participantNotice": "Estou usando o OpenWhispr para transcrever esta reunião.",
-      "participantNoticeInstructions": "Leia o aviso em voz alta ou envie-o no chat da reunião. A gravação começa assim que você avisar a todos.",
-      "copyParticipantNotice": "Copiar aviso",
-      "confirmParticipantNotice": "Já avisei a todos",
-      "participantNoticeCopied": "Aviso copiado. Cole e envie o aviso no chat da reunião ou leia-o em voz alta. A gravação começa assim que você avisar a todos.",
-      "participantNoticeCopiedLimited": "Aviso copiado, mas alguns apps talvez não consigam colá-lo. Se não funcionar, leia-o em voz alta. A gravação começa assim que você avisar a todos.",
-      "participantNoticeCopyFailed": "Não foi possível copiar o aviso. Leia-o em voz alta. A gravação começa assim que você avisar a todos.",
-      "participantNoticeCopiedLabel": "Copiado",
-      "retryParticipantNotice": "Tentar publicar novamente",
-      "participantNoticePosted": "Aviso aos participantes publicado no chat da reunião",
-      "participantNoticePostedInClient": "Aviso aos participantes publicado no chat do {{client}}",
-      "participantNoticeReasons": {
-        "permissionDenied": "O OpenWhispr não conseguiu publicar automaticamente porque o acesso de Acessibilidade não foi concedido. Conceda acesso nas Configurações do Sistema ou avise a todos manualmente.",
-        "unsupportedPlatform": "Os avisos automáticos no chat ainda não estão disponíveis neste dispositivo. Avise a todos antes de gravar.",
-        "unsupportedClient": "Os avisos automáticos no chat ainda não estão disponíveis para este app de reunião. Avise a todos antes de gravar.",
-        "noActiveMeeting": "Nenhuma reunião ativa do Zoom ou Microsoft Teams foi encontrada. Se estiver reunido presencialmente ou em outro app, avise a todos antes de gravar.",
-        "lobbyWaiting": "Você ainda parece estar na sala de espera. Entre na reunião primeiro ou avise a todos quando entrar.",
-        "ambiguousMeeting": "Há mais de uma janela de reunião ativa aberta, então o OpenWhispr não publicou automaticamente.",
-        "chatDisabled": "O chat da reunião parece estar desativado, então o OpenWhispr não pôde publicar o aviso.",
-        "privateChatOnly": "O chat da reunião não está definido para Todos, então o OpenWhispr não pôde publicar o aviso.",
-        "draftPresent": "Você tem uma mensagem não enviada no chat da reunião, então o OpenWhispr não a sobrescreveu.",
-        "deliveryUncertain": "O OpenWhispr não pôde confirmar se o aviso foi enviado no chat. Verifique o chat antes de enviar novamente.",
-        "chatUnavailable": "O OpenWhispr não conseguiu publicar o aviso automaticamente no chat da reunião."
-      },
-      "internalAttendeesQuestion": "Todas as pessoas nesta reunião fazem parte da sua organização?",
-      "internalAttendeesConfirm": "Sim, iniciar",
-      "internalAttendeesContinue": "Sim, continuar",
-      "recordingDisabledByOrg": "A gravação de reuniões foi desativada pela sua organização.",
       "stoppedSarvamKeyChanged": "A gravação foi interrompida porque a chave da API da Sarvam mudou.",
       "recordingInAnotherNote": "Há uma gravação em andamento em outra nota. Pare essa gravação antes de iniciar uma aqui.",
       "recordingSwitched": "A gravação de “{{title}}” foi parada para transcrever esta reunião.",
       "recordingSwitchedUntitled": "A gravação anterior foi parada para transcrever esta reunião.",
       "noteUnavailable": "Esta nota não está mais disponível, então a gravação não foi iniciada.",
-      "meetingLimitReached": "Você usou as horas de transcrição de reuniões na nuvem deste mês. Faça upgrade para continuar transcrevendo reuniões na nuvem.",
-      "meetingHoursUsedUp": {
-        "title": "Você usou as horas de reuniões na nuvem deste mês",
-        "description": "Esta reunião foi transcrita por completo. Faça upgrade para continuar transcrevendo reuniões na nuvem."
-      },
-      "stoppedAccountChanged": "A gravação parou porque você saiu da conta ou trocou de conta.",
-      "stoppedPolicyUnresolved": "A gravação parou porque não foi possível verificar as configurações da sua organização.",
-      "stoppedWorkspaceChanged": "A gravação parou porque você trocou de espaço de trabalho.",
       "recordingCopy": {
         "title": "Gravação movida para uma nova nota",
         "description": "“{{title}}” foi excluída durante a gravação. A transcrição está sendo salva em uma nova nota em Privado.",
@@ -4855,10 +3111,6 @@
           "openActionItems": "Liste as tarefas pendentes"
         }
       },
-      "invite": "Convidar",
-      "author": {
-        "you": "Você"
-      },
       "emptyShowcase": {
         "heading": "O que você pode fazer com cada nota",
         "customize": "Personalizar",
@@ -4943,11 +3195,9 @@
         "searchPlaceholder": "Buscar variáveis…",
         "noResults": "Nenhuma variável encontrada",
         "emptyClipboard": "A área de transferência está vazia",
-        "signInToFill": "Entre para preencher",
         "categories": {
           "context": "Contexto",
-          "datetime": "Data e hora",
-          "profile": "Seu perfil"
+          "datetime": "Data e hora"
         },
         "items": {
           "clipboard": "Área de transferência",
@@ -4957,10 +3207,7 @@
           "time": "Hora atual",
           "datetime": "Data e hora",
           "weekday": "Dia da semana",
-          "timezone": "Fuso horário",
-          "name": "Seu nome",
-          "first_name": "Primeiro nome",
-          "email": "Seu e-mail"
+          "timezone": "Fuso horário"
         }
       },
       "presets": {
@@ -4968,9 +3215,6 @@
         "signoffLabel": "Assinatura de e-mail",
         "signoffTrigger": "Assinatura",
         "signoffGreeting": "Abraços,",
-        "referralLabel": "Link de indicação",
-        "referralTrigger": "Compartilhar OpenWhispr",
-        "referralReplacement": "Experimente o OpenWhispr — você ganha um mês grátis com meu link: {{link}}",
         "quickLinkLabel": "Link rápido",
         "quickLinkTrigger": "Compartilhar link",
         "quickLinkPrefix": "Dá uma olhada nisso:"
@@ -5016,49 +3260,22 @@
     },
     "agentDefault": "Adicionado por padrão",
     "shared": {
-      "allWords": "Todas as palavras",
       "personal": "Pessoais",
-      "group": "Compartilhadas",
-      "allShared": "Todas",
-      "everyoneAt": "Todos em {{workspace}}",
-      "hidden": "Ocultas",
       "add": {
-        "placeholder": "Adicione palavras separadas por vírgulas",
-        "to": "em {{list}}",
-        "chooseList": "Escolher a lista onde adicionar",
-        "hiddenForYou": "Oculta para você em {{list}}",
-        "notAdded_one": "{{count}} palavra não foi adicionada: {{words}}",
-        "notAdded_many": "{{count}} de palavras não foram adicionadas: {{words}}",
-        "notAdded_other": "{{count}} palavras não foram adicionadas: {{words}}"
+        "placeholder": "Adicione palavras separadas por vírgulas"
       },
       "alreadyIn": "Já está em {{list}}",
       "importTo": "Importar para {{list}}",
       "actions": {
-        "share": "Compartilhar",
         "edit": "Editar",
         "delete": "Excluir",
-        "hide": "Ocultar para mim",
-        "deleteForEveryone": "Excluir para todos",
-        "unhide": "Mostrar",
-        "shareWord": "Compartilhar {{word}}",
-        "deleteWord": "Excluir {{word}}",
-        "hideWord": "Ocultar {{word}} para mim",
-        "deleteForEveryoneWord": "Excluir {{word}} para todos",
-        "unhideWord": "Mostrar {{word}}"
-      },
-      "attribution": {
-        "you": "Você",
-        "former": "Ex-membro"
+        "deleteWord": "Excluir {{word}}"
       },
       "toolbar": {
         "search": "Pesquisar",
         "searchPlaceholder": "Pesquisar nesta lista",
         "closeSearch": "Fechar pesquisa",
-        "sort": "Ordenar",
-        "sync": "Sincronizar agora",
-        "syncedAgo": "Sincronizado há {{time}}",
-        "syncedJustNow": "Sincronizado agora",
-        "notSynced": "Ainda não sincronizado"
+        "sort": "Ordenar"
       },
       "sort": {
         "az": "A–Z",
@@ -5066,31 +3283,8 @@
         "newest": "Mais recentes primeiro",
         "oldest": "Mais antigas primeiro"
       },
-      "memberCount_one": "{{count}} membro",
-      "memberCount_many": "{{count}} de membros",
-      "memberCount_other": "{{count}} membros",
-      "emptyList": "Ainda não há palavras em {{list}}",
-      "allHiddenList": "Todas as palavras de {{list}} estão ocultas para você",
       "noMatches": "Nenhuma palavra corresponde a “{{query}}”",
-      "deletedForEveryone": "“{{word}}” excluída para todos",
       "undo": "Desfazer",
-      "errors": {
-        "generic": "Não foi possível atualizar {{list}}. Tente novamente.",
-        "listFull": "{{list}} está cheia",
-        "planRequired": "Os dicionários compartilhados exigem o Business, então {{list}} não foi alterada",
-        "ssoRequired": "Entre com o SSO da sua empresa para alterar {{list}}",
-        "notMember": "Você não tem mais acesso a {{list}}",
-        "invalid": "{{list}} só aceita termos curtos: até 64 caracteres e 6 palavras, sem vírgulas, pontuação de frase ou símbolos como < > { } [ ] ` |",
-        "recentlyDeleted": "Essa palavra acabou de ser excluída de {{list}}. Adicione-a novamente."
-      },
-      "deleteOneTitle": "Excluir “{{word}}”?",
-      "deleteDescription": "Isso vale para todos em {{list}}.",
-      "deleteManyTitle_one": "Excluir {{count}} palavra?",
-      "deleteManyTitle_many": "Excluir {{count}} de palavras?",
-      "deleteManyTitle_other": "Excluir {{count}} palavras?",
-      "deletedManyForEveryone_one": "{{count}} palavra excluída para todos",
-      "deletedManyForEveryone_many": "{{count}} de palavras excluídas para todos",
-      "deletedManyForEveryone_other": "{{count}} palavras excluídas para todos",
       "deletedPersonalMany_one": "{{count}} palavra excluída",
       "deletedPersonalMany_many": "{{count}} de palavras excluídas",
       "deletedPersonalMany_other": "{{count}} palavras excluídas",
@@ -5099,91 +3293,14 @@
         "count_many": "{{count}} selecionadas",
         "count_other": "{{count}} selecionadas",
         "selectAll": "Selecionar todas ({{total}})",
-        "shareWith": "Compartilhar com…",
         "clear": "Limpar seleção",
         "selectWord": "Selecionar {{word}}",
         "label": "Palavras selecionadas"
-      },
-      "share": {
-        "titleOne": "Compartilhar \"{{word}}\" com",
-        "titleMany_one": "Compartilhar {{count}} palavra com",
-        "titleMany_many": "Compartilhar {{count}} de palavras com",
-        "titleMany_other": "Compartilhar {{count}} palavras com",
-        "alreadyShared": "Já compartilhada",
-        "movesOutOne": "Remove-a de Pessoais",
-        "movesOutMany": "Remove-as de Pessoais",
-        "partial_one": "{{moved}} de {{total}} palavras compartilhadas. {{count}} não foi compartilhada.",
-        "partial_many": "{{moved}} de {{total}} palavras compartilhadas. {{count}} não foram compartilhadas.",
-        "partial_other": "{{moved}} de {{total}} palavras compartilhadas. {{count}} não foram compartilhadas.",
-        "reasons": {
-          "personalChanged": "Uma palavra mudou em outro dispositivo. Tente novamente.",
-          "network": "Verifique sua conexão e tente novamente.",
-          "aListFull": "Uma lista está cheia"
-        }
-      },
-      "locked": {
-        "noWorkspace": "Os dicionários compartilhados estão incluídos no Business. Compartilhe com todos o jargão, os nomes de produtos e as siglas da sua equipe.",
-        "upgradeAdmin": "Os dicionários compartilhados estão incluídos no Business. Faça o upgrade de {{workspace}} para que todos tenham as mesmas palavras.",
-        "upgradeMember": "Os dicionários compartilhados estão incluídos no Business. Peça a um administrador para fazer o upgrade de {{workspace}}.",
-        "paused_one": "A {{count}} palavra compartilhada de {{workspace}} está pausada. Faça o upgrade para o Business para usá-la novamente no ditado.",
-        "paused_many": "As {{count}} de palavras compartilhadas de {{workspace}} estão pausadas. Faça o upgrade para o Business para usá-las novamente no ditado.",
-        "paused_other": "As {{count}} palavras compartilhadas de {{workspace}} estão pausadas. Faça o upgrade para o Business para usá-las novamente no ditado.",
-        "workspaceTitle": "Todos no seu espaço de trabalho",
-        "workspaceDescription": "Palavras para a empresa toda",
-        "spaceTitle": "Uma lista por espaço",
-        "spaceDescription": "Palavras de que só uma equipe precisa",
-        "wordCount_one": "{{count}} palavra",
-        "wordCount_many": "{{count}} de palavras",
-        "wordCount_other": "{{count}} palavras",
-        "lockLabel": "Incluído no Business",
-        "ssoRequired": "{{workspace}} exige o SSO da empresa. Saia e entre novamente com SSO para usar as palavras compartilhadas.",
-        "noAccess": "Você não tem mais acesso às palavras compartilhadas de {{workspace}}. Fale com um administrador se achar que é um erro.",
-        "pausedMember_one": "A {{count}} palavra compartilhada de {{workspace}} está pausada. Peça a um administrador ou ao proprietário para fazer o upgrade para o Business para usá-la novamente no ditado.",
-        "pausedMember_many": "As {{count}} de palavras compartilhadas de {{workspace}} estão pausadas. Peça a um administrador ou ao proprietário para fazer o upgrade para o Business para usá-las novamente no ditado.",
-        "pausedMember_other": "As {{count}} palavras compartilhadas de {{workspace}} estão pausadas. Peça a um administrador ou ao proprietário para fazer o upgrade para o Business para usá-las novamente no ditado."
-      },
-      "empty": {
-        "body": "Adicione os termos que esta equipe usa ou compartilhe alguns da sua lista pessoal. Todos em {{list}} ({{count}}) vão recebê-los.",
-        "import": "Importar uma lista",
-        "shareFromPersonal": "Compartilhar de Pessoais"
-      },
-      "arrival": {
-        "title_one": "{{count}} palavra da equipe adicionada",
-        "title_many": "{{count}} de palavras da equipe adicionadas",
-        "title_other": "{{count}} palavras da equipe adicionadas",
-        "description": "As palavras compartilhadas de {{workspace}} agora valem para o seu ditado e para as notas das suas reuniões.",
-        "descriptionNoWorkspace": "As palavras compartilhadas da sua equipe agora valem para o seu ditado e para as notas das suas reuniões.",
-        "viewWords": "Ver palavras"
-      },
-      "lockedEntry": "Bloqueada",
-      "notTermLike": "Listas compartilhadas só aceitam termos curtos: até 64 caracteres e 6 palavras, sem vírgulas, pontuação de frase, símbolos como < > { } [ ] ` | ou caracteres ocultos",
-      "notUsed": "Não usada no ditado",
-      "notUsedTooltip": "O ditado ignora palavras compartilhadas com mais de 64 caracteres ou 6 palavras, ou com vírgulas, pontuação de frase, símbolos como < > { } [ ] ` | ou caracteres ocultos",
-      "badgeMore": "{{list}} +{{extra}}",
-      "skipped_one": "{{count}} palavra ficou de fora: {{words}}",
-      "skipped_many": "{{count}} de palavras ficaram de fora: {{words}}",
-      "skipped_other": "{{count}} palavras ficaram de fora: {{words}}",
-      "partial": {
-        "add_one": "{{applied}} de {{total}} palavras adicionadas a {{list}}. {{count}} não foi adicionada.",
-        "add_many": "{{applied}} de {{total}} palavras adicionadas a {{list}}. {{count}} não foram adicionadas.",
-        "add_other": "{{applied}} de {{total}} palavras adicionadas a {{list}}. {{count}} não foram adicionadas.",
-        "hide_one": "{{applied}} de {{total}} palavras ocultadas para você. {{count}} não foi ocultada.",
-        "hide_many": "{{applied}} de {{total}} palavras ocultadas para você. {{count}} não foram ocultadas.",
-        "hide_other": "{{applied}} de {{total}} palavras ocultadas para você. {{count}} não foram ocultadas.",
-        "unhide_one": "{{applied}} de {{total}} palavras reexibidas. {{count}} continua oculta.",
-        "unhide_many": "{{applied}} de {{total}} palavras reexibidas. {{count}} continuam ocultas.",
-        "unhide_other": "{{applied}} de {{total}} palavras reexibidas. {{count}} continuam ocultas.",
-        "delete_one": "{{applied}} de {{total}} palavras excluídas para todos. {{count}} não foi excluída.",
-        "delete_many": "{{applied}} de {{total}} palavras excluídas para todos. {{count}} não foram excluídas.",
-        "delete_other": "{{applied}} de {{total}} palavras excluídas para todos. {{count}} não foram excluídas."
-      },
-      "hiddenWord": "“{{word}}” oculta para você",
-      "stillIn": "“{{word}}” ainda está em {{list}}"
+      }
     }
   },
   "insights": {
     "title": "Estatísticas",
-    "yourUsage": "Seu uso",
     "description": "Uma visão privada dos seus hábitos de ditado e da sua constância.",
     "wordsSpoken": "Palavras ditadas",
     "currentStreak": "Sequência atual",
@@ -5205,117 +3322,10 @@
     "dayTooltip_one": "{{date}}: {{count}} palavra",
     "dayTooltip_other": "{{date}}: {{count}} palavras",
     "dataRetentionDisabled": "A retenção de dados está desativada, então novos ditados não são contados nas Estatísticas: nem neste dispositivo nem na sua conta. As contagens já sincronizadas permanecem na sua conta.",
-    "onDevice": "Neste dispositivo",
     "onDevicePrivacy": "Estas informações são calculadas neste dispositivo para proteger sua privacidade.",
-    "synced": "Sincronizado entre dispositivos",
-    "syncFallback": "Mostrando dados do dispositivo — sincronização indisponível",
-    "syncPrompt": "Sincronize contadores sem conteúdo para combinar a atividade local e a da nuvem entre dispositivos.",
-    "enableSync": "Ativar sincronização",
-    "syncEnableError": "Não foi possível ativar a sincronização do Insights. Tente novamente.",
-    "claimTitle": "Incluir ditados anteriores?",
-    "claimDescription_one": "Sincronize o uso de {{count}} ditado anterior. As transcrições permanecem privadas.",
-    "claimDescription_other": "Sincronize o uso de {{count}} ditados anteriores. As transcrições permanecem privadas.",
-    "claimInclude": "Incluir",
-    "claimSkip": "Agora não",
-    "enableTitle": "Ativar a sincronização do Insights?",
-    "enableConfirm": "Ativar sincronização",
-    "enableDescription_one": "Sincronize o uso de {{count}} ditado existente. As transcrições permanecem privadas.",
-    "enableDescription_other": "Sincronize o uso de {{count}} ditados existentes. As transcrições permanecem privadas.",
     "emptyTitle": "Ainda sem ditados",
     "emptyBody": "Comece a ditar e as suas palavras, sequências e atividade diária aparecerão aqui.",
-    "loadError": "Não foi possível ler os Insights deste dispositivo.",
-    "leaderboard": {
-      "title": "Classificação",
-      "inviteCta": "Convidar colegas",
-      "soloTitle": "Convide o seu primeiro colega",
-      "soloDescription": "A sua classificação está pronta. Convide alguém para {{scope}} para começar a comparar a atividade e avançar em conjunto.",
-      "soloHint": "Essa pessoa aparecerá aqui depois de participar da classificação.",
-      "topPerformers": "Melhores classificados",
-      "refreshCadence": "Atualizado a cada hora",
-      "moreActions": "Mais ações da classificação",
-      "setupTitle": "Crie a classificação da sua equipa",
-      "setupDescription": "Crie um espaço de trabalho e convide colegas para comparar a atividade e avançar em conjunto.",
-      "setupDomainDescription_one": "{{count}} pessoa de {{domain}} participa nas classificações. Crie um espaço de trabalho e convide-a.",
-      "setupDomainDescription_other": "{{count}} pessoas de {{domain}} participam nas classificações. Crie um espaço de trabalho e convide-as.",
-      "setupCta": "Criar espaço de trabalho",
-      "accessError": "Não foi possível verificar o seu acesso à classificação.",
-      "signInTitle": "Entre para ver sua classificação",
-      "signInDescription": "As classificações comparam você com os colegas da sua conta. Entre para verificar se a sua está disponível.",
-      "requestJoinTitle": "A sua equipa já está aqui",
-      "requestJoinDescription_one": "{{workspace}} tem {{count}} membro. Peça a um administrador para o adicionar.",
-      "requestJoinDescription_other": "{{workspace}} tem {{count}} membros. Peça a um administrador para o adicionar.",
-      "requestJoinCta": "Pedir para participar",
-      "requestSent": "Pedido enviado",
-      "requesting": "A enviar pedido…",
-      "acceptInviteTitle": "Recebeu um convite para {{workspace}}",
-      "acceptInviteDescription": "{{inviter}} convidou-o. Entre para ver a classificação da equipa.",
-      "acceptInviteDescriptionNoInviter": "Entre em {{workspace}} para ver a classificação da equipa.",
-      "acceptInviteCta": "Entrar na equipe",
-      "joining": "A entrar…",
-      "inviteAcceptedTitle": "Entrou no espaço de trabalho",
-      "inviteAcceptedDescription": "Já pode ver a classificação de {{workspace}}.",
-      "inviteAcceptError": "Não foi possível entrar no espaço de trabalho",
-      "invitedList": "Convidados: {{emails}}",
-      "chooseBoard": "Escolher uma classificação",
-      "emptyStrip_one": "{{count}} colega ainda não participa da classificação. A classificação começa quando entrar.",
-      "emptyStrip_other": "{{count}} colegas ainda não participam da classificação. A classificação começa quando entrarem.",
-      "copyNudge": "Copiar lembrete",
-      "nudgeText": "Participe da classificação em OpenWhispr → Insights para podermos ver a classificação da equipa.",
-      "nudgeCopied": "Lembrete copiado",
-      "nudgeCopyError": "Não foi possível copiar o lembrete",
-      "joinTitle": "Veja sua posição em {{scope}}",
-      "joinDescription": "Seu nome, e-mail e atividade aparecem em todos os rankings elegíveis de espaços de trabalho e domínios profissionais. As transcrições permanecem privadas e você pode sair a qualquer momento.",
-      "joinCta": "Participar das classificações",
-      "joiningLeaderboard": "Entrando…",
-      "joinPolicyBlocked": "A política do seu espaço de trabalho não permite participar das classificações.",
-      "activationError": "Não foi possível verificar sua participação na classificação. Confira sua conexão e tente novamente.",
-      "disabled": "A classificação está desativada",
-      "leave": "Sair das classificações",
-      "leavePending": "Concluiremos sua saída das classificações quando você voltar a ficar online.",
-      "choosePeriod": "Escolher um período",
-      "ranges": {
-        "today": "Hoje",
-        "last_7_days": "Últimos 7 dias",
-        "last_4_weeks": "Últimas 4 semanas",
-        "last_6_months": "Últimos 6 meses",
-        "month_to_date": "Mês até hoje",
-        "quarter_to_date": "Trimestre até hoje",
-        "all": "Todo o período"
-      },
-      "wpmValue": "{{count}} PPM",
-      "dayValue_one": "{{count}} dia",
-      "dayValue_other": "{{count}} dias",
-      "share": "Compartilhar",
-      "refresh": "Atualizar classificação",
-      "error": "Não foi possível carregar a classificação.",
-      "retry": "Tentar novamente",
-      "rank": "Posição",
-      "member": "Membro",
-      "you": "(você)",
-      "jumpToMe": "Ir para minha posição",
-      "jumpUnavailable": "Não foi possível identificar sua conta nesta classificação.",
-      "previous": "Página anterior",
-      "jumpToRank": "Ir para a posição",
-      "next": "Próxima página",
-      "metrics": {
-        "total_words": "Total de palavras",
-        "words_per_minute": "Palavras por minuto",
-        "current_daily_streak": "Sequência diária atual",
-        "desktop_words": "Palavras no computador",
-        "mobile_words": "Palavras no celular"
-      },
-      "shareText": "Veja minha posição no OpenWhispr.",
-      "shareTitle": "Compartilhar classificação",
-      "shareDescription": "Copie ou baixe este cartão, ou copie-o antes de abrir o editor de uma rede social.",
-      "copyImage": "Copiar imagem",
-      "download": "Baixar",
-      "shareX": "Compartilhar no X",
-      "shareLinkedIn": "Compartilhar no LinkedIn",
-      "copied": "Imagem copiada — cole-a na sua publicação.",
-      "saved": "Imagem baixada.",
-      "failed": "Não foi possível criar o cartão de compartilhamento.",
-      "unnamedMember": "Colega de equipe"
-    }
+    "loadError": "Não foi possível ler os Insights deste dispositivo."
   },
   "sidebar": {
     "insights": "Estatísticas",
@@ -5323,18 +3333,8 @@
     "notes": "Notas",
     "upload": "Enviar",
     "dictionary": "Dicionário",
-    "referral": "Ganhe um mês grátis",
     "settings": "Configurações",
     "getHelp": "Ajuda",
-    "limitReached": "Limite semanal da nuvem atingido",
-    "limitReachedDescription": "Faça upgrade para Pro para uso ilimitado.",
-    "viewPlans": "Ver planos",
-    "upgradeTitle": "Fazer upgrade para Pro",
-    "upgradeDescription": "Transcrição ilimitada, mais precisa e mais rápida.",
-    "upgradeInstantSetup": "Configuração instantânea",
-    "upgradeZeroRetention": "Zero retenção de dados",
-    "upgradeEnterpriseSecurity": "Segurança empresarial SOC 2 Type II, HIPAA, ISO27001",
-    "learnMore": "Saiba mais",
     "githubStar": {
       "title": "O OpenWhispr é de código aberto",
       "body": "Se ele economiza seu tempo, uma estrela no GitHub ajuda mais gente a encontrá-lo.",
@@ -5343,8 +3343,6 @@
       "action": "Dar estrela no GitHub"
     },
     "integrations": "Integrações",
-    "defaultUser": "Usuário",
-    "accountMenu": "Conta: {{name}}",
     "chat": "Chat",
     "collapse": "Recolher barra lateral",
     "expand": "Expandir barra lateral"
@@ -5448,11 +3446,8 @@
       "email": {
         "title": "Envie seu feedback por e-mail",
         "description": "Entre para enviar daqui ou escreva para support@openwhispr.com. A versão do app e o sistema operacional já vão no rascunho para você.",
-        "localOnlyDescription": "Escreva para support@openwhispr.com. A versão do app e o sistema operacional já vão no rascunho para você.",
-        "unverifiedDescription": "Confirme seu e-mail para enviar daqui ou escreva para support@openwhispr.com. A versão do app e o sistema operacional já vão no rascunho para você.",
         "send": "Enviar e-mail ao suporte",
-        "copyAddress": "Copiar endereço",
-        "signIn": "Entrar"
+        "copyAddress": "Copiar endereço"
       }
     },
     "community": {
@@ -5789,40 +3784,6 @@
         "done": "Terminei nas configurações."
       }
     },
-    "noteApproval": {
-      "createHeader": "Criar “{{title}}” em {{space}}?",
-      "updateHeader": "Salvar as alterações em “{{title}}”?",
-      "audienceTeam": "Todos em {{space}} podem ler esta nota.",
-      "audienceShared": "Esta nota está compartilhada com outras pessoas.",
-      "audienceUnknown": "Outras pessoas talvez possam ler esta nota.",
-      "folder": "Pasta: {{folder}}",
-      "newFolder": "Nova pasta: {{folder}}",
-      "createsFolder": "Salvar também cria esta pasta.",
-      "fields": {
-        "title": "Título",
-        "content": "Notas",
-        "summary": "Resumo de IA",
-        "folder": "Pasta"
-      },
-      "empty": "(vazio)",
-      "cleared": "Este campo será esvaziado.",
-      "noChanges": "Nada visível muda.",
-      "added": "Adicionado:",
-      "removed": "Removido:",
-      "unchangedLines_one": "⋯ {{count}} linha sem alterações",
-      "unchangedLines_other": "⋯ {{count}} linhas sem alterações",
-      "create": "Criar",
-      "save": "Salvar",
-      "saving": "Salvando…",
-      "created": "Criada em {{space}}.",
-      "saved": "Salvo.",
-      "declinedCreate": "Cancelado. A nota não foi criada.",
-      "declinedUpdate": "Cancelado. A nota não foi alterada.",
-      "outdated": "Não foi possível salvar. A nota ou o destino mudou.",
-      "folderCreated": "A pasta “{{folder}}” foi criada.",
-      "failed": "Não foi possível salvar a nota.",
-      "notSaved": "Nada foi salvo."
-    },
     "confirmation": {
       "deleteRequiresChat": "A exclusão requer confirmação do usuário em um chat ativo",
       "actionRequiresChat": "A confirmação requer um chat ativo",
@@ -5831,32 +3792,16 @@
       "untitledNote": "Nota sem título #{{id}}",
       "titlesAndMore": "{{titles}} e mais {{more}}",
       "deleteNoteSinglePrompt": "Excluir permanentemente \"{{title}}\"?",
-      "deleteNoteSingleSharedPrompt": "Excluir permanentemente \"{{title}}\" (compartilhada/Teamspace — também remove o acesso de outras pessoas)?",
       "deleteNoteSingleConfirm": "Excluir nota",
       "deleteNotesBatchPrompt_one": "Excluir permanentemente {{count}} nota ({{titles}})?",
       "deleteNotesBatchPrompt_other": "Excluir permanentemente {{count}} notas ({{titles}})?",
-      "deleteNotesBatchAllSharedPrompt_one": "Excluir permanentemente {{count}} nota ({{titles}}) (compartilhada/Teamspace — também remove o acesso de outras pessoas)?",
-      "deleteNotesBatchAllSharedPrompt_other": "Excluir permanentemente {{count}} notas ({{titles}}) (compartilhadas/Teamspace — também remove o acesso de outras pessoas)?",
-      "deleteNotesBatchSomeSharedPrompt_one": "Excluir permanentemente {{count}} nota ({{titles}}) ({{sharedCount}} compartilhada/Teamspace)?",
-      "deleteNotesBatchSomeSharedPrompt_other": "Excluir permanentemente {{count}} notas ({{titles}}) ({{sharedCount}} compartilhadas/Teamspace)?",
       "deleteNotesBatchConfirm_one": "Excluir {{count}} nota",
       "deleteNotesBatchConfirm_other": "Excluir {{count}} notas",
       "deleteSkillPrompt": "Excluir permanentemente a habilidade \"{{displayName}}\" ({{name}}) e todos os seus arquivos?",
       "deleteSkillConfirm": "Excluir \"{{displayName}}\"",
-      "createFolderTeamspacePrompt": "Criar a pasta \"{{folder}}\" no Teamspace \"{{space}}\" (visível para os membros da equipe)?",
-      "createFolderConfirm": "Criar pasta",
-      "folderChangeRename": "renomear para \"{{name}}\"",
-      "folderChangeNest": "aninhar em \"{{parent}}\"",
-      "folderChangeUnparent": "mover para o nível superior",
-      "folderChangeMoveSpace": "mover para \"{{space}}\"",
-      "updateFolderTeamspacePrompt": "Atualizar a pasta \"{{folder}}\" ({{changes}})? Os membros do Teamspace verão essa alteração.",
-      "updateFolderConfirm": "Atualizar pasta",
       "folderTargetSimple": "a pasta \"{{folder}}\"",
-      "folderTargetTeam": "a pasta \"{{folder}}\" no Teamspace \"{{space}}\"",
       "folderTargetSubfolders_one": "a pasta \"{{folder}}\" e {{count}} subpasta",
       "folderTargetSubfolders_other": "a pasta \"{{folder}}\" e {{count}} subpastas",
-      "folderTargetSubfoldersTeam_one": "a pasta \"{{folder}}\" e {{count}} subpasta no Teamspace \"{{space}}\"",
-      "folderTargetSubfoldersTeam_other": "a pasta \"{{folder}}\" e {{count}} subpastas no Teamspace \"{{space}}\"",
       "deleteFolderEmptyPrompt": "Excluir {{target}} (vazia)?",
       "deleteFolderAndNotesPrompt_one": "Excluir {{target}} e EXCLUIR PERMANENTEMENTE {{count}} nota dentro dela?",
       "deleteFolderAndNotesPrompt_other": "Excluir {{target}} e EXCLUIR PERMANENTEMENTE {{count}} notas dentro dela?",
@@ -6812,7 +4757,6 @@
       "neverRun": "O OpenWhispr nunca executa scripts",
       "uninstall": "Desinstalar",
       "uninstallConfirm": "Desinstalar {{name}}? Ela será removida deste computador.",
-      "uninstallConfirmSynced": "Desinstalar {{name}}? Ela será removida deste computador e dos seus outros dispositivos.",
       "problem": "Esta habilidade não pode ser usada até ser corrigida: {{reason}}",
       "tryNow": "Experimentar agora"
     },
@@ -6838,7 +4782,6 @@
     "manage": {
       "title": "Gerenciar habilidades",
       "description": "Ative ou desative habilidades, ou remova as que você não usa. Cada uma fica salva neste computador.",
-      "descriptionBackedUp": "Ative ou desative habilidades, ou remova as que você não usa. Cada uma fica salva neste computador e no Backup na nuvem.",
       "noMatches": "Nenhuma habilidade corresponde a \"{{query}}\".",
       "none": "Nenhuma habilidade ainda."
     },
@@ -6989,9 +4932,6 @@
       "pasteNote": "Cola sem pressionar Enter, para você escolher quando executar.",
       "pasted": "Colado",
       "pasteFailed": "Não foi possível colar. O texto está na sua área de transferência."
-    },
-    "sync": {
-      "tooLarge": "Grande demais para o backup"
     }
   },
   "calendar": {
@@ -7058,60 +4998,7 @@
     "deleteNote": "Excluir nota",
     "deleteConfirmTitle": "Excluir nota?",
     "deleteConfirmDescription": "Esta nota será excluída permanentemente e não poderá ser recuperada.",
-    "deleteConfirm": "Excluir",
-    "share": {
-      "button": "Compartilhar",
-      "dialog": {
-        "title": "Compartilhar nota",
-        "description": "Convide pessoas por e-mail ou compartilhe um link para esta nota.",
-        "searchPlaceholder": "Buscar pessoas, pastas ou emails",
-        "noResults": "Nenhum resultado encontrado",
-        "emailLabel": "Pessoas, pastas ou email",
-        "shareButton": "Compartilhar",
-        "createLink": "Criar link",
-        "copyLink": "Copiar link",
-        "copied": "Copiado",
-        "replaceLink": {
-          "title": "Substituir o link de compartilhamento?",
-          "description": "Este dispositivo não tem o link atual, então copiá-lo significa criar um novo. O link antigo deixará de funcionar, inclusive nos e-mails de convite. Reenvie cada convite para que as pessoas convidadas continuem podendo abrir a nota.",
-          "confirm": "Substituir link"
-        },
-        "export": "Exportar",
-        "owner": "Proprietário",
-        "editor": "Pode editar",
-        "viewer": "Pode visualizar",
-        "teamAudience": "Todos neste teamspace",
-        "pending": "Pendente",
-        "accepted": "Com acesso",
-        "resend": "Reenviar convite",
-        "revoke": "Remover",
-        "invitationActions": "Ações do convite",
-        "resendSent": "Convite enviado",
-        "resendThrottled": "Convite enviado há pouco. Tente novamente em um minuto.",
-        "syncPrompt": "O compartilhamento mantém uma cópia desta nota na sua nuvem OpenWhispr. Só você pode vê-la até escolher com quem compartilhá-la.",
-        "syncAndShare": "Sincronizar nota",
-        "visibility": {
-          "label": "Visibilidade",
-          "private": "Privada",
-          "privateOption": "Privada — apenas você",
-          "link": "Qualquer pessoa com o link",
-          "domain": "Todos em {{domain}} com o link",
-          "invited": "Apenas pessoas convidadas"
-        },
-        "error": {
-          "invalidEmail": "Digite um endereço de e-mail válido",
-          "alreadyInvited": "{{email}} já foi convidado",
-          "inviteFailed": "Não foi possível enviar o convite. Tente novamente.",
-          "visibilityFailed": "Não foi possível atualizar o compartilhamento. Tente novamente.",
-          "copyFailed": "Não foi possível copiar o link. Tente novamente.",
-          "revokeFailed": "Não foi possível remover o convite. Tente novamente.",
-          "resendFailed": "Não foi possível reenviar o convite. Tente novamente.",
-          "syncFailed": "Não foi possível sincronizar esta nota. Tente novamente.",
-          "loadFailed": "Não foi possível carregar as configurações de compartilhamento",
-          "retry": "Tentar novamente"
-        }
-      }
-    }
+    "deleteConfirm": "Excluir"
   },
   "commandSearch": {
     "allSpaces": "Todos os espaços",
@@ -7132,10 +5019,6 @@
     }
   },
   "emojiPicker": {
-    "search": "Pesquisar emoji…",
-    "recent": "Recentes",
-    "noResults": "Nenhum emoji encontrado",
-    "remove": "Remover",
     "groups": {
       "smileys": "Smileys e emoções",
       "people": "Pessoas e corpo",
@@ -7155,31 +5038,14 @@
   },
   "apiKeysSection": {
     "title": "Chaves API",
-    "description": "Crie chaves para acessar a API do OpenWhispr programaticamente.",
-    "empty": "Nenhuma chave API ainda",
-    "createButton": "Criar chave API",
     "create": {
-      "title": "Criar chave API",
-      "nameLabel": "Nome da chave",
-      "namePlaceholder": "ex. Minha Integração",
-      "scopesLabel": "Permissões",
-      "expiryLabel": "Expiração",
       "expiryOptions": {
         "never": "Nunca expira",
         "30days": "30 dias",
         "60days": "60 dias",
         "90days": "90 dias",
         "1year": "1 ano"
-      },
-      "submit": "Criar",
-      "cancel": "Cancelar"
-    },
-    "created": {
-      "title": "Chave API criada",
-      "warning": "Copie esta chave agora. Ela não será exibida novamente.",
-      "copied": "Copiado!",
-      "copyButton": "Copiar para a área de transferência",
-      "done": "Concluído"
+      }
     },
     "scopes": {
       "notesRead": "Ler notas",
@@ -7191,18 +5057,8 @@
       "snippetsWrite": "Editar snippets",
       "transcriptionsWrite": "Transcrever áudio"
     },
-    "revoke": {
-      "button": "Revogar",
-      "confirm": "Revogar esta chave? As integrações que a utilizam deixarão de funcionar.",
-      "success": "Chave API revogada"
-    },
-    "neverUsed": "Nunca usada",
-    "lastUsed": "Último uso {{time}}",
-    "maxKeysReached": "Máximo de {{max}} chaves permitidas",
     "errors": {
-      "loadFailed": "Falha ao carregar as chaves API",
-      "createFailed": "Falha ao criar a chave API",
-      "revokeFailed": "Falha ao revogar a chave API"
+      "loadFailed": "Falha ao carregar as chaves API"
     }
   },
   "embeddedChat": {
@@ -7228,280 +5084,6 @@
       "others": "Outros"
     },
     "missingAudio": "[áudio ausente {{from}}-{{to}}]"
-  },
-  "workspaces": {
-    "defaultName": "Espaço de trabalho de {{name}}",
-    "defaultNameFallback": "Meu espaço de trabalho",
-    "switcher": {
-      "workspaces": "Espaços de trabalho",
-      "add": "Adicionar espaço de trabalho",
-      "invitePeople": "Convidar pessoas",
-      "unavailable": "Os espaços de trabalho não estão disponíveis no momento.",
-      "join": "Entrar em um espaço de trabalho"
-    },
-    "create": {
-      "title": "Criar espaço de trabalho",
-      "description": "Um espaço de trabalho reúne os membros e a cobrança da sua organização. Crie teamspaces dentro dele para notas compartilhadas.",
-      "nameLabel": "Nome do espaço de trabalho",
-      "namePlaceholder": "Acme Corp",
-      "submit": "Criar espaço de trabalho",
-      "submitting": "Criando…",
-      "errorTitle": "Não foi possível criar o espaço de trabalho",
-      "discoverableLabel": "Permitir que qualquer pessoa com e-mail {{domain}} encontre este espaço de trabalho",
-      "discoverableHint": "Colegas podem pedir para entrar. Um administrador precisa aprovar cada pedido.",
-      "discoverableRefused": "Espaço de trabalho criado como privado. A descoberta por domínio está disponível apenas para domínios de e-mail corporativos verificados."
-    },
-    "created": {
-      "title": "Espaço de trabalho criado",
-      "description": "Agora você é o proprietário de {{name}}."
-    },
-    "invite": {
-      "title": "Convidar pessoas",
-      "description": "Elas receberão um link por e-mail para entrar em {{workspace}}.",
-      "emailLabel": "Endereços de e-mail",
-      "emailHint": "Separe os e-mails com vírgulas. Todos recebem a mesma função.",
-      "emailPlaceholder": "Pesquisar e-mail",
-      "addMore": "Adicionar mais…",
-      "removeRecipient": "Remover {{email}}",
-      "suggestions": "Sugestões",
-      "roleLabel": "Função no espaço de trabalho",
-      "seatUsage": "Usando {{used}} de {{seats}} assentos",
-      "seatCost": "Se a pessoa aceitar, será adicionado um assento ao plano · cobrança proporcional estimada de {{amount}}.",
-      "seatCostMany_one": "Se todos aceitarem, será adicionado {{count}} assento ao plano · cobrança proporcional estimada de {{amount}}.",
-      "seatCostMany_other": "Se todos aceitarem, serão adicionados {{count}} assentos ao plano · cobrança proporcional estimada de {{amount}}.",
-      "seatCostManyUnpriced_one": "Se todos aceitarem, será adicionado {{count}} assento ao plano.",
-      "seatCostManyUnpriced_other": "Se todos aceitarem, serão adicionados {{count}} assentos ao plano.",
-      "submitOne": "Enviar convite",
-      "submit_one": "Enviar {{count}} convite",
-      "submit_other": "Enviar {{count}} convites",
-      "sentTitle_one": "{{count}} convite enviado",
-      "sentTitle_other": "{{count}} convites enviados",
-      "attachedTitle_one": "{{count}} convite atualizado",
-      "attachedTitle_other": "{{count}} convites atualizados",
-      "attachedBody_one": "{{count}} endereço já tinha um convite para o espaço de trabalho, então isto foi adicionado a ele. Nenhum novo e-mail foi enviado.",
-      "attachedBody_other": "{{count}} endereços já tinham convites para o espaço de trabalho, então isto foi adicionado a eles. Nenhum novo e-mail foi enviado.",
-      "createdTitle_one": "{{count}} convite criado",
-      "createdTitle_other": "{{count}} convites criados",
-      "sentOne": "Você convidou {{email}} para {{workspace}}",
-      "sentMany_one": "Você convidou {{count}} pessoa para {{workspace}}",
-      "sentMany_other": "Você convidou {{count}} pessoas para {{workspace}}",
-      "noEmail_one": "{{count}} convite foi criado, mas o e-mail não pôde ser entregue. Reenvie-o em Convites.",
-      "noEmail_other": "{{count}} convites foram criados, mas os e-mails não puderam ser entregues. Reenvie-os em Convites.",
-      "someFailed_one": "{{count}} convite não foi enviado",
-      "someFailed_other": "{{count}} convites não foram enviados",
-      "tryResending": "Tentar reenviar",
-      "tooMany": "Você pode convidar até {{count}} pessoas de cada vez.",
-      "removeLast_one": "Remover o último {{count}}",
-      "removeLast_other": "Remover os últimos {{count}}",
-      "seatsLeft_one": "Resta apenas {{count}} assento. Remova {{excess}} ou faça upgrade.",
-      "seatsLeft_other": "Restam apenas {{count}} assentos. Remova {{excess}} ou faça upgrade.",
-      "seatsLeftAskOwner_one": "Resta apenas {{count}} assento. Remova {{excess}} ou peça a {{owner}} para adicionar assentos.",
-      "seatsLeftAskOwner_other": "Restam apenas {{count}} assentos. Remova {{excess}} ou peça a {{owner}} para adicionar assentos.",
-      "seatsNone": "Não restam assentos. Faça upgrade para adicionar mais.",
-      "seatsNoneAskOwner": "Não restam assentos. Peça a {{owner}} para adicionar assentos.",
-      "upgrade": "Fazer upgrade",
-      "ceilingLeft_one": "Você pode convidar mais {{count}} pessoa. Remova {{excess}} para continuar.",
-      "ceilingLeft_other": "Você pode convidar mais {{count}} pessoas. Remova {{excess}} para continuar.",
-      "rateLimitedLeft_one": "No momento, só é possível enviar mais {{count}} convite. Remova {{excess}} para enviá-lo ou tente novamente mais tarde.",
-      "rateLimitedLeft_other": "No momento, só é possível enviar mais {{count}} convites. Remova {{excess}} para enviá-los ou tente novamente mais tarde.",
-      "rateLimitedDaily": "Este espaço de trabalho pode enviar até {{limit}} convites por dia. Remova {{excess}} para enviar o restante agora.",
-      "skippedMany_one": "{{count}} endereço foi ignorado: já é membro ou já foi convidado.",
-      "skippedMany_other": "{{count}} endereços foram ignorados: já são membros ou já foram convidados.",
-      "skippedNotAdded_one": "{{count}} endereço foi ignorado e não foi adicionado aqui: já é membro ou já foi convidado. Adicione membros existentes pela lista de membros.",
-      "skippedNotAdded_other": "{{count}} endereços foram ignorados e não foram adicionados aqui: já são membros ou já foram convidados. Adicione membros existentes pela lista de membros.",
-      "done": "Concluído",
-      "role": {
-        "admin": "Administrador do espaço de trabalho",
-        "member": "Membro do espaço de trabalho"
-      },
-      "roleDescription": {
-        "admin": "Gerencia membros, convites, equipes e configurações.",
-        "member": "Usa o espaço de trabalho."
-      },
-      "errors": {
-        "invalid": "{{email}} não é um e-mail válido",
-        "alreadyMember": "{{email}} já é membro e foi ignorado",
-        "alreadyInvited": "{{email}} já foi convidado e foi ignorado. Reenvie o convite em Convites.",
-        "seatLimit": "Este espaço de trabalho atingiu o limite de assentos.",
-        "directoryRequired": "Primeiro atribua {{email}} no seu provedor de identidade.",
-        "notAllowed": "Você não pode mais convidar pessoas para {{workspace}}.",
-        "ssoRequired": "Entre com o login único (SSO) da sua empresa para convidar pessoas para {{workspace}}.",
-        "sessionExpired": "Não foi possível convidar {{email}}: seu login expirou ou mudou. Entre novamente e tente outra vez.",
-        "rateLimited": "Muitos convites no momento. Tente novamente mais tarde.",
-        "requestFailed": "Não foi possível convidar {{email}}. Verifique sua conexão e tente novamente.",
-        "refused": "Não foi possível convidar {{email}}: {{reason}}"
-      },
-      "sending": "Convidando…",
-      "memberCost": "Se aceitarem: +{{members}} na cobrança · cobrança proporcional estimada de {{amount}}.",
-      "memberCostUnpriced": "Se aceitarem: +{{members}} na cobrança."
-    },
-    "join": {
-      "title": "Entre na sua equipe",
-      "domainTitle": "Espaços de trabalho para {{domain}}",
-      "description": "Os administradores tornaram estes espaços de trabalho visíveis para {{domain}}. Peça para entrar e um administrador analisará seu pedido.",
-      "invitedDescription": "Você foi convidado para um workspace.",
-      "mixedDescription": "Você foi convidado para um espaço de trabalho. Os administradores também tornaram outros visíveis para {{domain}}: peça para entrar e um administrador analisará seu pedido.",
-      "invitedBy": "Convidado por {{inviter}} como {{role}}",
-      "memberCount_one": "{{count}} membro",
-      "memberCount_other": "{{count}} membros",
-      "join": "Entrar",
-      "requestErrorTitle": "Não foi possível enviar o pedido",
-      "requestedDescription": "Um administrador de {{workspace}} vai analisar.",
-      "requestedTitle": "Pedido enviado",
-      "requested": "Solicitado",
-      "request": "Pedir acesso",
-      "notNow": "Agora não",
-      "successTitle": "Você entrou",
-      "successDescription": "Agora você é membro de {{workspace}}.",
-      "errorTitle": "Não foi possível entrar",
-      "descriptionFallback": "Os administradores tornaram estes espaços de trabalho visíveis para o seu domínio de e-mail. Peça para entrar e um administrador analisará seu pedido."
-    },
-    "accept": {
-      "title": "Entrar no espaço de trabalho",
-      "description": "{{inviter}} convidou você para entrar em {{workspace}} como {{role}}.",
-      "loading": "Carregando convite…",
-      "accept": "Aceitar convite",
-      "accepting": "Aceitando…",
-      "signInToAccept": "Faça login para aceitar",
-      "switchAccount": "Trocar de conta",
-      "successTitle": "Você entrou",
-      "successDescription": "Você é membro de {{name}}. Gerencie em Configurações → Espaço de trabalho.",
-      "errorTitle": "Não foi possível aceitar o convite",
-      "sentTo": "Convite enviado para {{email}}",
-      "wrongAccount": "Este convite foi enviado para {{email}}. Você está conectado como {{current}}."
-    },
-    "exit": {
-      "leave": {
-        "title": "Sair de {{name}}?",
-        "body": "Você perderá o acesso a este espaço de trabalho, às equipes e aos teamspaces dele. O proprietário ou um administrador do espaço de trabalho pode convidar você de volta.",
-        "privateNotes": "Suas notas privadas neste espaço de trabalho serão movidas para {{workspace}}.",
-        "failed": "Não foi possível sair de {{name}}. Verifique sua conexão e tente novamente."
-      },
-      "left": {
-        "title": "Você saiu de {{name}}"
-      },
-      "nowIn": "Agora você está em {{workspace}}.",
-      "delete": {
-        "title": "Excluir {{name}}?",
-        "body": "Isso exclui permanentemente o espaço de trabalho, as notas, os arquivos, as equipes e os teamspaces dele para todos. Não é possível desfazer.",
-        "privateNotes": "Suas notas privadas neste espaço de trabalho serão movidas para {{workspace}}."
-      },
-      "deleting": {
-        "title": "Excluindo {{name}}…",
-        "body": "Mantenha esta janela aberta enquanto o espaço de trabalho é excluído."
-      },
-      "deleteFailed": {
-        "title": "Não foi possível excluir o espaço de trabalho",
-        "body": "{{name}} continua disponível. Verifique sua conexão e tente novamente."
-      },
-      "deleted": {
-        "title": "{{name}} foi excluído"
-      },
-      "tryAgain": "Tentar novamente"
-    },
-    "removeMember": {
-      "title": "Remover {{name}} de {{workspace}}?",
-      "body": "Essa pessoa perderá o acesso a todos os teamspaces e equipes deste espaço de trabalho. Você pode convidá-la novamente a qualquer momento.",
-      "confirm": "Remover",
-      "removing": "Removendo…",
-      "notAllowed": "Você não tem mais permissão para remover pessoas de {{workspace}}.",
-      "alreadyRemoved": "{{name}} já foi removido",
-      "failedTitle": "Não foi possível remover {{name}}"
-    },
-    "removeMembers": {
-      "title_one": "Remover {{count}} membro de {{workspace}}?",
-      "title_other": "Remover {{count}} membros de {{workspace}}?",
-      "confirm_one": "Remover {{count}} membro",
-      "confirm_other": "Remover {{count}} membros",
-      "checking": "Verificando…",
-      "body": "Essas pessoas perderão o acesso a todos os teamspaces e equipes deste espaço de trabalho. Você pode convidá-las novamente a qualquer momento.",
-      "ownerOne": "{{name}} é proprietário de notas ou teamspaces neste espaço de trabalho.",
-      "owners_one": "{{count}} deles é proprietário de notas ou teamspaces.",
-      "owners_other": "{{count}} deles são proprietários de notas ou teamspaces.",
-      "directoryManagedOne": "{{name}} é atribuído pelo seu provedor de identidade. Remova essa pessoa por lá.",
-      "directoryManaged_one": "{{count}} deles é atribuído pelo seu provedor de identidade. Remova essa pessoa por lá.",
-      "directoryManaged_other": "{{count}} deles são atribuídos pelo seu provedor de identidade. Remova essas pessoas por lá.",
-      "directoryManagedOneOthers": "{{name}} é atribuído pelo seu provedor de identidade. Remova essa pessoa por lá ou desmarque-a para remover os outros.",
-      "directoryManagedOthers_one": "{{count}} deles é atribuído pelo seu provedor de identidade. Remova essa pessoa por lá ou desmarque-a para remover os outros.",
-      "directoryManagedOthers_other": "{{count}} deles são atribuídos pelo seu provedor de identidade. Remova essas pessoas por lá ou desmarque-as para remover os outros.",
-      "transferLabel": "Reatribuir a",
-      "transferBodyLimited": "As notas e os teamspaces deles passarão para {{name}}, exceto as notas em teamspaces que {{name}} não pode acessar, que ficarão neles. Eles perderão o acesso a este espaço de trabalho.",
-      "you": "{{name}} (você)",
-      "transferConfirm": "Reatribuir e remover",
-      "transferring": "Transferindo…",
-      "transferFailed": "Não foi possível reatribuir o conteúdo. Nenhum membro foi removido. Tente novamente.",
-      "transferUnconfirmed": "Não foi possível confirmar a reatribuição e a remoção. Verifique sua conexão e tente novamente.",
-      "invalidTarget": "{{name}} não pode mais receber a propriedade. Escolha outra pessoa.",
-      "cannotRemoveOwner": "O proprietário do espaço de trabalho não pode ser removido.",
-      "cannotRemoveSelf": "Você não pode remover a si mesmo. Saia do espaço de trabalho em Geral.",
-      "done_one": "{{count}} membro removido",
-      "done_other": "{{count}} membros removidos",
-      "transferPartial_one": "{{count}} nota ficou em um teamspace que {{name}} não pode acessar. Todo o resto foi movido.",
-      "transferPartial_other": "{{count}} notas ficaram em teamspaces que {{name}} não pode acessar. Todo o resto foi movido.",
-      "alreadyRemoved_one": "{{count}} membro já tinha sido removido",
-      "alreadyRemoved_other": "{{count}} membros já tinham sido removidos",
-      "failedBody": "O acesso deles ao espaço de trabalho não foi alterado. Verifique sua conexão e tente novamente.",
-      "unconfirmedTitle": "Não foi possível confirmar a remoção",
-      "unconfirmedBody": "Eles podem já ter sido removidos. Verifique sua conexão e tente novamente.",
-      "reassignBody": "Transfira as notas deles e atribua um admin de teamspace antes de removê-los.",
-      "ownersAll": "Eles são donos de notas ou gerenciam teamspaces.",
-      "failedTitle_one": "Não foi possível remover {{count}} membro",
-      "failedTitle_other": "Não foi possível remover {{count}} membros",
-      "transferDone_one": "Conteúdo e acesso de admin de teamspace reatribuídos a {{name}}. {{count}} membro removido.",
-      "transferDone_other": "Conteúdo e acesso de admin de teamspace reatribuídos a {{name}}. {{count}} membros removidos."
-    },
-    "cancelInvitation": {
-      "title": "Cancelar o convite para {{email}}?",
-      "body": "A pessoa não poderá entrar com este convite. Os membros atuais mantêm o acesso.",
-      "keep": "Manter convite",
-      "canceling": "Cancelando…",
-      "done": "Convite cancelado",
-      "failed": "Não foi possível cancelar o convite. Verifique sua conexão e tente novamente.",
-      "notAllowed": "Você não tem mais permissão para cancelar convites em {{workspace}}."
-    },
-    "cancelInvitations": {
-      "title_one": "Cancelar {{count}} convite?",
-      "title_other": "Cancelar {{count}} convites?",
-      "body": "Essas pessoas não poderão entrar com estes convites. Os membros atuais mantêm o acesso.",
-      "keep": "Manter convites",
-      "confirm": "Cancelar convites",
-      "done_one": "{{count}} convite cancelado.",
-      "done_other": "{{count}} convites cancelados.",
-      "partial_one": "Não foi possível cancelar {{count}} convite. Verifique sua conexão e tente novamente.",
-      "partial_other": "Não foi possível cancelar {{count}} convites. Verifique sua conexão e tente novamente."
-    },
-    "ssoRequired": "Entre com o login único (SSO) da sua empresa para gerenciar as pessoas de {{workspace}}.",
-    "transfer": {
-      "title": "Escolha um novo proprietário",
-      "body": "Escolha um membro existente do espaço de trabalho. Você se tornará administrador após a transferência.",
-      "newOwner": "Novo proprietário",
-      "placeholder": "Escolha um membro do espaço de trabalho",
-      "confirmTitle": "Transferir a propriedade para {{name}}?",
-      "confirmBody": "{{name}} se tornará o proprietário de {{workspace}}. Você se tornará administrador.",
-      "submit": "Transferir propriedade",
-      "transferringTitle": "Transferindo a propriedade…",
-      "transferringBody": "Mantenha esta janela aberta. A propriedade mudará quando a transferência for concluída.",
-      "transferring": "Transferindo…",
-      "failed": "Não foi possível transferir a propriedade. Você continua sendo o proprietário. Tente novamente.",
-      "noCandidates": "Convide alguém para {{workspace}} antes de transferir a propriedade.",
-      "done": "Propriedade do espaço de trabalho transferida para {{name}}. Agora você é administrador."
-    },
-    "intro": {
-      "workspace": {
-        "title": "Seu espaço de trabalho é a sua base",
-        "body": "Todos na sua empresa trabalham aqui. Suas notas privadas continuam privadas até você compartilhá-las."
-      },
-      "teamspaces": {
-        "title": "Compartilhe notas em teamspaces",
-        "body": "Dentro de um espaço de trabalho, crie um teamspace para um projeto ou tema, como Chamadas com clientes. Todos que você adicionar podem ler e editar as notas dele."
-      },
-      "teams": {
-        "title": "Adicione uma equipe inteira de uma vez",
-        "body": "Agrupe pessoas em uma equipe, como Vendas, e depois adicione a equipe a qualquer teamspace em uma única etapa."
-      },
-      "getStarted": "Começar",
-      "progress": "Etapa {{current}} de {{total}}"
-    }
   },
   "dictationTranslation": {
     "title": "Tradução de Ditado",
@@ -7900,15 +5482,8 @@
     }
   },
   "affiliate": {
-    "remove": "Remover link do criador",
-    "haveLink": "Tem um link de criador?",
-    "label": "Link do criador (opcional)",
-    "placeholder": "Cole o link do seu criador",
-    "saved": "Link do criador salvo.",
-    "checking": "Verificando seu link…",
     "unavailable": "Não foi possível verificar seu link. Tente novamente ou limpe o campo para continuar.",
-    "privacy": "Os links de criadores não estão disponíveis com suas configurações de rastreamento atuais. Limpe o campo para continuar.",
-    "review": "Seu link foi salvo para análise."
+    "privacy": "Os links de criadores não estão disponíveis com suas configurações de rastreamento atuais. Limpe o campo para continuar."
   },
   "wrapped": {
     "dialogTitle": "2026 OpenWhispr Wrapped",

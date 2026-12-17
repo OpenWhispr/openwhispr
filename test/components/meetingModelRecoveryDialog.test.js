@@ -4,7 +4,6 @@ const test = require("node:test");
 const React = require("react");
 const { createRendererServer } = require("../lib/rendererTestHarness");
 const { ENGLISH_I18N_MOCK, installHappyDom, interactions } = require("../lib/happyDomDialog");
-const { managedPolicy } = require("../helpers/harness/policyFixtures");
 
 const NEMOTRON = "nemotron-speech-streaming-en-0.6b";
 const COHERE = "cohere-transcribe-03-2026";
@@ -12,7 +11,6 @@ let browser;
 let createRoot;
 let vite;
 let settings;
-let policy;
 let prompt;
 let choiceLog;
 
@@ -37,13 +35,9 @@ test.before(async (t) => {
     resolveAlias: { "@": path.resolve(__dirname, "../../src") },
     mockModules: {
       "react-i18next": ENGLISH_I18N_MOCK,
-      "/lib/authRequestContext": `
-        export * from "/lib/authRequestContext.ts";
-        export const hasValidatedAuthContext = () => true;
-      `,
       "/stores/meetingModelRecovery": `
         import { answerMeetingModelRecovery as answerRequest } from "/stores/meetingModelRecovery.ts";
-        export { useMeetingModelRecovery, canUseMeetingRecoveryCloud } from "/stores/meetingModelRecovery.ts";
+        export { useMeetingModelRecovery } from "/stores/meetingModelRecovery.ts";
         export const answers = [];
         export const answerMeetingModelRecovery = (id, answer) => {
           answers.push([id, answer]);
@@ -53,7 +47,6 @@ test.before(async (t) => {
     },
   });
   ({ useSettingsStore: settings } = await vite.ssrLoadModule("/stores/settingsStore.ts"));
-  ({ usePolicyStore: policy } = await vite.ssrLoadModule("/stores/policyStore.ts"));
   ({ useMeetingModelRecovery: prompt, answers: choiceLog } = await vite.ssrLoadModule(
     "/stores/meetingModelRecovery"
   ));
@@ -64,7 +57,6 @@ test.beforeEach(() => {
   choiceLog.length = 0;
   prompt.setState({ request: null });
   settings.setState({
-    isSignedIn: false,
     useLocalWhisper: true,
     transcriptionMode: "local",
     preferredLanguage: "en",
@@ -72,8 +64,6 @@ test.beforeEach(() => {
     localTranscriptionProvider: "nvidia",
     parakeetModel: NEMOTRON,
   });
-  policy.setState({ status: "unmanaged", policy: null, managed: false, appVersion: "1.12.2" });
-  Object.defineProperty(browser.navigator, "onLine", { configurable: true, value: true });
   const inventory = (ids) => ({
     success: true,
     models: ids.map((model) => ({ model, success: true, downloaded: true })),
@@ -88,7 +78,7 @@ test.beforeEach(() => {
   };
 });
 
-test("ranks Dictation before registry recommendations and excludes incompatible or blocked models", async () => {
+test("ranks Dictation before registry recommendations and excludes incompatible models", async () => {
   const { loadMeetingRecoveryCandidates } = await vite.ssrLoadModule(
     "/helpers/meetingRecoveryCandidates.ts"
   );
@@ -97,14 +87,6 @@ test("ranks Dictation before registry recommendations and excludes incompatible 
   assert.deepEqual((await ids()).slice(0, 2), [NEMOTRON, "base"]);
   settings.setState({ preferredLanguage: "zh-TW" });
   assert.deepEqual(await ids(), ["base", "small", COHERE]);
-  policy.setState({
-    status: "managed",
-    policy: managedPolicy({
-      transcription: { allowedModes: ["local"], allowedLocalModels: ["small"] },
-    }),
-  });
-  assert.deepEqual(await ids(), ["small"]);
-  policy.setState({ status: "unmanaged", policy: null });
   browser.electronAPI.checkParakeetInstallation = async () => ({
     working: false,
     supported: false,
@@ -275,8 +257,7 @@ test("keeps background focus until interaction and allows Escape to cancel", asy
   assert.deepEqual(choiceLog, [["original", { kind: "cancel" }]]);
 });
 
-test("offers a one-recording cloud action only while eligible, and download opens Note Recording", async (t) => {
-  settings.setState({ isSignedIn: true });
+test("download opens Note Recording and cancels the pending start", async (t) => {
   browser.electronAPI.listWhisperModels = browser.electronAPI.listParakeetModels = async () => ({
     success: true,
     models: [],
@@ -284,18 +265,7 @@ test("offers a one-recording cloud action only while eligible, and download open
   const opened = [];
   browser.electronAPI.openSettingsSection = (target) => opened.push(target);
   const ui = await mountChooser(t);
-  assert.match(ui.dialog().textContent, /sent to OpenWhispr/);
-  const goOnline = (online) =>
-    ui.act(() => {
-      Object.defineProperty(browser.navigator, "onLine", { configurable: true, value: online });
-      browser.dispatchEvent(new browser.Event(online ? "online" : "offline"));
-    });
-  await goOnline(false);
-  assert.equal(ui.button("Use Cloud"), undefined);
-  await goOnline(true);
   assert.deepEqual(choiceLog, []);
-  await ui.click(ui.button("Use Cloud for this recording"));
-  assert.deepEqual(choiceLog, [["original", { kind: "cloud" }]]);
   await ui.act(() =>
     prompt.setState({
       request: { sessionId: "next", modelId: "base", background: false, inventoryError: false },
@@ -332,41 +302,11 @@ test("an unreadable model or provider still allows a verified replacement from t
   ]);
 });
 
-test("a workspace with no approved downloads explains the restriction and can still offer Cloud", async (t) => {
-  settings.setState({ isSignedIn: true });
-  const applyPolicy = (allowedModes, allowedLocalModels) =>
-    policy.setState({
-      status: "managed",
-      policy: managedPolicy({ transcription: { allowedModes, allowedLocalModels } }),
-    });
-  applyPolicy(["local"], []);
-  const ui = await mountChooser(t);
-  assert.ok(!ui.button("Download a local model"), "the workspace has no approved download");
-  assert.equal(ui.button("Use Cloud"), undefined);
-  assert.match(ui.dialog().textContent, /no approved local model in common/i);
-
-  await ui.act(() => applyPolicy(["local", "openwhispr"], ["unknown-local-model"]));
-  assert.ok(!ui.button("Download a local model"), "the workspace has no approved download");
-  assert.ok(ui.button("Use Cloud for this recording"));
-  assert.match(
-    ui.dialog().textContent,
-    /hasn't approved any on-device models this app version supports/i
-  );
-
-  await ui.act(() => applyPolicy(["local", "openwhispr"], ["tiny"]));
-  assert.ok(ui.button("Download a local model"), "an approved uninstalled model can be downloaded");
-  assert.ok(ui.button("Use Cloud for this recording"));
-  assert.equal(ui.button("Record with"), undefined);
-  assert.deepEqual(choiceLog, []);
-});
-
-test("when policy permits one installed model, the chooser offers it directly and waits for confirmation", async (t) => {
-  settings.setState({ isSignedIn: true });
-  policy.setState({
-    status: "managed",
-    policy: managedPolicy({
-      transcription: { allowedModes: ["local"], allowedLocalModels: [NEMOTRON] },
-    }),
+test("a single installed model is offered directly and waits for confirmation", async (t) => {
+  browser.electronAPI.listWhisperModels = async () => ({ success: true, models: [] });
+  browser.electronAPI.listParakeetModels = async () => ({
+    success: true,
+    models: [{ model: NEMOTRON, success: true, downloaded: true }],
   });
   const ui = await mountChooser(t);
   assert.ok(ui.button("Record with Nemotron"));
@@ -389,16 +329,6 @@ test("a recovered model is offered first and recording waits for explicit confir
   assert.deepEqual(choiceLog, [
     ["original", { kind: "local", modelId: "small", provider: "whisper" }],
   ]);
-});
-
-test("a failed inventory check offers Retry alongside explicit eligible Cloud use", async (t) => {
-  settings.setState({ isSignedIn: true });
-  const ui = await mountChooser(t, { inventoryError: true });
-  assert.ok(ui.button("Retry"));
-  assert.match(ui.dialog().textContent, /sent to OpenWhispr/);
-  assert.deepEqual(choiceLog, []);
-  await ui.click(ui.button("Use Cloud for this recording"));
-  assert.deepEqual(choiceLog, [["original", { kind: "cloud" }]]);
 });
 
 test("installing the original model while the chooser is open updates the suggestion without starting", async (t) => {

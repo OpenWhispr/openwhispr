@@ -34,6 +34,7 @@ async function setup(t) {
       mode: "unsupported",
       strategy: "unsupported",
     }),
+    checkModelStatus: async () => ({ success: true, downloaded: true }),
     meetingTranscriptionStart: async () => ({
       success: true,
       systemAudioMode: "unsupported",
@@ -172,6 +173,7 @@ test("real ToastProvider under StrictMode renders, handles language change, swit
       mode: "unsupported",
       strategy: "unsupported",
     }),
+    checkModelStatus: async () => ({ success: true, downloaded: true }),
     meetingTranscriptionStart: async () => ({
       success: true,
       systemAudioMode: "unsupported",

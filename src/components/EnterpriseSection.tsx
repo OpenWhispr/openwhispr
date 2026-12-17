@@ -5,11 +5,6 @@ import { REASONING_PROVIDERS } from "../models/ModelRegistry";
 import { registryData } from "../models/registryData.js";
 import { LLM_ENTERPRISE_POLICY_PROVIDER_IDS, useSettingsStore } from "../stores/settingsStore";
 import { adjustBedrockModelForRegion } from "../utils/bedrockRegions";
-import {
-  filterEnterpriseProviderOptionsByPolicy,
-  isEnterpriseProviderAllowed,
-} from "../stores/policyRules";
-import { usePolicySnapshot } from "../hooks/usePolicy";
 
 const ENTERPRISE_PROVIDER_TABS = [
   { id: "bedrock", name: "AWS Bedrock" },
@@ -33,25 +28,14 @@ export default function EnterpriseSection({
   useRegistryVersion();
   const azureDeploymentName = useSettingsStore((s) => s.azureDeploymentName);
   const bedrockRegion = useSettingsStore((s) => s.bedrockRegion);
-  const policyState = usePolicySnapshot();
-  const providerAllowed = (providerId: string) =>
-    isEnterpriseProviderAllowed(policyState, providerId);
 
-  const providerTabs = filterEnterpriseProviderOptionsByPolicy(
-    policyState.status === "managed"
-      ? ENTERPRISE_PROVIDER_TABS.filter(({ id }) =>
-          LLM_ENTERPRISE_POLICY_PROVIDER_IDS.some((supportedId) => supportedId === id)
-        )
-      : ENTERPRISE_PROVIDER_TABS,
-    policyState
-  );
+  const providerTabs = ENTERPRISE_PROVIDER_TABS;
   const selectedEnterprise = providerTabs.some((provider) => provider.id === currentProvider)
     ? currentProvider
     : "";
 
   const handleEnterpriseSelect = (providerId: string) => {
     if (selectedEnterprise === providerId) return;
-    if (!providerAllowed(providerId)) return;
     setLocalReasoningProvider(providerId);
 
     const providerData = REASONING_PROVIDERS[providerId];

@@ -1,52 +1,21 @@
 import { useState, useRef, useEffect, useMemo, useCallback, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { useUiLocale } from "../../hooks/useUiLocale";
-import { usePolicySnapshot, useTranscriptionChoiceRefusal } from "../../hooks/usePolicy";
-import { openProviderSettings } from "../../utils/describeProviderError";
-import { meetingRecordingRefusal } from "../../stores/policyRules";
 import {
   Loader2,
-  FileText,
   Sparkles,
   AlignLeft,
   MessageSquareText,
-  Link2,
-  Lock,
   FolderOpen,
   Search,
   Plus,
   Check,
   ChevronDown,
   ShieldCheck,
-  Users,
   AlertTriangle,
   X,
 } from "../icons";
-import ShareNoteDialog, { type NoteExportOption } from "./ShareNoteDialog";
-import { reconcileLocalShareState } from "./shareNoteRules";
-import {
-  canOrganizeNote,
-  noteCapabilities,
-  resolveNotePermission,
-  type NoteAclState,
-} from "../../lib/notePermissions";
-import { ownsNote } from "../../lib/spacePermissions";
-import SpaceSettingsDialog from "./SpaceSettingsDialog";
-import {
-  getNoteFromStore,
-  markNoteEdited,
-  useShareCacheEntry,
-  useNoteConflict,
-  useSpaces,
-  clearNoteConflict,
-  navigateToContainer,
-  persistNoteShareState,
-  updateNoteInStore,
-  updateShareCache,
-} from "../../stores/noteStore";
-import { NoteSharingService } from "../../services/NoteSharingService";
-import { fetchSpaceRoster, useSpaceRoster } from "../../hooks/useSpaceRoster";
-import { useAuth } from "../../hooks/useAuth";
+import { getNoteFromStore, markNoteEdited, updateNoteInStore } from "../../stores/noteStore";
 import { RichTextEditor } from "../ui/RichTextEditor";
 import { NoteBacklinks } from "../ui/editorBlocks/NoteBacklinks";
 import type { Editor } from "@tiptap/react";
@@ -68,11 +37,6 @@ import {
 } from "../ui/dropdown-menu";
 import { cn } from "../lib/utils";
 import { PAGE_CONTENT_WIDTH_CLASS } from "../ui/pageWidth";
-import {
-  SPLIT_BUTTON_DIVIDER_CLASS,
-  SPLIT_BUTTON_GROUP_CLASS,
-  SPLIT_BUTTON_SEGMENT_CLASS,
-} from "../ui/splitButton";
 import type { CalendarEvent } from "../../types/calendar";
 import type { NoteItem, FolderItem, ActionItem, ActionKind } from "../../types/electron";
 import type { ActionProcessingState } from "../../hooks/useActionProcessing";
@@ -105,15 +69,9 @@ import {
 } from "../../stores/actionStore";
 import { compileChatActionPrompt } from "../../helpers/templatePrompts";
 import type { SlashCommand } from "../chat/slashCommands";
-import { formatNoteDate, formatRelativeTime, formatShortDate } from "../../utils/dateFormatting";
+import { formatNoteDate, formatShortDate } from "../../utils/dateFormatting";
 import { collectKnownPeople, type MeetingIdentity } from "../../utils/llmTranscript";
-import {
-  isNoteRecorder,
-  noteRecorderUserId,
-  recorderTranscriptLabel,
-  resolveNoteRecorder,
-  resolveSpeakerAssignmentName,
-} from "../../utils/noteRecorder";
+import { resolveSpeakerAssignmentName } from "../../utils/noteRecorder";
 import { noteChatTranscript } from "../../utils/transcriptEvidence";
 import { parseTranscriptSegments } from "../../utils/parseTranscriptSegments";
 import {
@@ -140,7 +98,6 @@ import NoteParticipants from "./NoteParticipants";
 import { parseNoteParticipants } from "../../utils/noteAttendees";
 import { observeFloatingChatLayout } from "./floatingChatLayout";
 import {
-  MEETING_RECORDING_REFUSAL_KEYS,
   NOTE_META_CHIP_CLASS,
   folderMatchesQuery,
   folderPathLabel,
@@ -247,12 +204,10 @@ interface NoteEditorProps {
   isSaving: boolean;
   isRecording: boolean;
   isProcessing: boolean;
-  recordingAllowed?: boolean;
   onStartRecording: () => void;
   onStopRecording: () => void;
   onExportNote?: (format: "md" | "txt") => void;
-  /** recorderLabel names the original recorder when someone else exports the note. */
-  onExportTranscript?: (format: "txt" | "srt" | "json" | "md", recorderLabel?: string) => void;
+  onExportTranscript?: (format: "txt" | "srt" | "json" | "md") => void;
   enhancement?: Enhancement;
   /** Runs a template, or an action that edits the summary, on this note. */
   onRunNoteAction?: (action: ActionItem) => void;
@@ -280,10 +235,6 @@ interface NoteEditorProps {
   folders?: FolderItem[];
   onMoveToFolder?: (noteId: number, folderId: number) => void;
   onCreateFolderAndMove?: (noteId: number, folderName: string) => void;
-  /** Cancels the owner's debounced autosaves before an external copy is applied. */
-  onCancelPendingSaves?: (noteId: number) => void;
-  /** Saves the owner's debounced autosaves now; rejects when a save fails. */
-  onFlushPendingSaves?: (noteId: number) => Promise<void>;
   pendingSummaryAction?: ActionItem | null;
   onQueuePendingSummary?: (noteId: number, action: ActionItem) => void;
   onClearPendingSummary?: (noteId: number) => void;
@@ -296,7 +247,6 @@ export default function NoteEditor({
   isSaving,
   isRecording,
   isProcessing,
-  recordingAllowed = true,
   onStartRecording,
   onStopRecording,
   onExportNote,
@@ -322,8 +272,6 @@ export default function NoteEditor({
   folders,
   onMoveToFolder,
   onCreateFolderAndMove,
-  onCancelPendingSaves,
-  onFlushPendingSaves,
   pendingSummaryAction,
   onQueuePendingSummary,
   onClearPendingSummary,
@@ -333,8 +281,6 @@ export default function NoteEditor({
   const connectionStartStatus = useMeetingRecordingStore((state) =>
     state.recordingNoteId === note.id ? state.connectionStartStatus : null
   );
-  const recordingRefusal = meetingRecordingRefusal(usePolicySnapshot());
-  const recordingChoiceRefusal = useTranscriptionChoiceRefusal("meeting");
   // An upload's transcription lives in its transcript, so until the user writes
   // notes it opens there rather than on an empty "Your notes".
   const opensOnTranscript =
@@ -414,137 +360,8 @@ export default function NoteEditor({
     noteId: number;
     previousContent: string;
   } | null>(null);
-  const [shareDialogOpen, setShareDialogOpen] = useState(false);
-  const [shareIntent, setShareIntent] = useState<"open" | "copy-link">("open");
-  const [membersDialogOpen, setMembersDialogOpen] = useState(false);
-  const [aclRetryVersion, setAclRetryVersion] = useState(0);
-  const [aclRequest, setAclRequest] = useState<{
-    cloudId: string;
-    state: Extract<NoteAclState, "loading" | "unavailable">;
-  } | null>(null);
-  const { isSignedIn, user } = useAuth();
-  const shareCache = useShareCacheEntry(note.cloud_id);
-  const spaces = useSpaces();
-  const space = useMemo(
-    () => spaces.find((s) => s.id === note.space_id) ?? null,
-    [spaces, note.space_id]
-  );
-  const isTeamNote = space?.kind === "team";
-  // Persisted flag is the restart-safe truth; the live cache overlays it for
-  // the current session (it reflects server state before the flag persists).
-  const isShared = shareCache ? shareCache.share.visibility !== "private" : Boolean(note.is_shared);
-  const aclState: NoteAclState = shareCache
-    ? "loaded"
-    : !note.cloud_id || !isSignedIn
-      ? "unavailable"
-      : aclRequest?.cloudId === note.cloud_id
-        ? aclRequest.state
-        : "loading";
-  const ownedByUser = ownsNote(note, user?.id);
-  const notePermission = resolveNotePermission({
-    cachedPermission: shareCache?.access?.my_permission,
-    aclState,
-    isTeamNote,
-    locallyOwned: ownedByUser,
-  });
-  const shareCapabilities = noteCapabilities(notePermission);
-  const canEditNote = shareCapabilities.canEdit;
   // While this note shows its connection banner, a failed start is told there, not in a toast.
-  const showsConnectionFailure = canEditNote && recordingAllowed;
-  useEffect(
-    () => (showsConnectionFailure ? watchConnectionStartStatus(note.id) : undefined),
-    [note.id, showsConnectionFailure]
-  );
-  // Re-filing is owner-only on shared personal notes (a denied folder_id
-  // PATCH would fork an unexpected Personal copy); team members keep
-  // same-space folder moves.
-  const canMoveToFolders = canOrganizeNote(notePermission, {
-    isTeamNote,
-    hasCloudCopy: Boolean(note.cloud_id),
-  });
-  useEffect(() => {
-    if (!isSignedIn || !note.cloud_id || shareCache) return;
-    const cloudId = note.cloud_id;
-    let cancelled = false;
-    setAclRequest({ cloudId, state: "loading" });
-    NoteSharingService.getShareSettings(cloudId)
-      .then((res) => {
-        if (cancelled) return;
-        updateShareCache(cloudId, (entry) => ({
-          share: res.share,
-          invitations: res.invitations,
-          access: res.access ?? entry?.access,
-          rawToken: entry?.rawToken ?? null,
-        }));
-        const update = reconcileLocalShareState(
-          { isShared: Boolean(note.is_shared), shareToken: note.share_token ?? null },
-          res.share
-        );
-        if (update) {
-          void persistNoteShareState(note.id, update).catch((err) =>
-            console.error("Share flag persist failed:", err)
-          );
-        }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setAclRequest({ cloudId, state: "unavailable" });
-        console.error("Failed to load note permissions:", err);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    aclRetryVersion,
-    isSignedIn,
-    isTeamNote,
-    note.cloud_id,
-    note.id,
-    note.is_shared,
-    note.share_token,
-    shareCache,
-  ]);
-  useEffect(() => {
-    if (
-      !isSignedIn ||
-      !note.cloud_id ||
-      shareCache ||
-      aclRequest?.cloudId !== note.cloud_id ||
-      aclRequest.state !== "unavailable"
-    ) {
-      return;
-    }
-    const retryWhenOnline = () => setAclRetryVersion((version) => version + 1);
-    window.addEventListener("online", retryWhenOnline);
-    return () => window.removeEventListener("online", retryWhenOnline);
-  }, [aclRequest, isSignedIn, note.cloud_id, shareCache]);
-  // A newer cloud copy arrived while this note had unpushed edits (plan §7.3).
-  const conflict = useNoteConflict(note.client_note_id);
-  const [conflictEditorName, setConflictEditorName] = useState<string | null>(null);
-  const conflictEditorId =
-    conflict?.updated_by_user_id && user?.id && conflict.updated_by_user_id !== user.id
-      ? conflict.updated_by_user_id
-      : null;
-  const conflictSpaceId = space?.cloud_space_id ?? null;
-  useEffect(() => {
-    if (!conflictEditorId || !conflictSpaceId) {
-      setConflictEditorName(null);
-      return;
-    }
-    let cancelled = false;
-    fetchSpaceRoster(conflictSpaceId)
-      .then((roster) => {
-        if (cancelled) return;
-        const member = roster.find((m) => m.user_id === conflictEditorId);
-        setConflictEditorName(member ? (member.name ?? member.email) : null);
-      })
-      .catch(() => {
-        if (!cancelled) setConflictEditorName(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [conflictEditorId, conflictSpaceId]);
+  useEffect(() => watchConnectionStartStatus(note.id), [note.id]);
   const [diarizedSegments, setDiarizedSegments] = useState<TranscriptSegment[] | null>(null);
   const isLiveTranscript = isRecording || isProcessing;
   if (isLiveTranscript && diarizedSegments !== null) {
@@ -607,7 +424,7 @@ export default function NoteEditor({
   const isWaitingForSummaryDiarization = Boolean(activePendingSummary && isDiarizing);
   const hasNoteMaterial = !!note.content.trim() || hasMeetingTranscript;
   const canRunTemplate =
-    !!onRunNoteAction && !!noteTemplate && canEditNote && !isLiveTranscript && hasNoteMaterial;
+    !!onRunNoteAction && !!noteTemplate && !isLiveTranscript && hasNoteMaterial;
   // The AI Summary tab names the template that wrote the summary, when it still exists.
   const summaryLabel =
     noteTemplate && noteTemplate.client_id === note.enhancement_template_id
@@ -626,7 +443,6 @@ export default function NoteEditor({
       isRecording,
       hasTranscriptSegments: hasNoteMaterial,
       hasSummary: !!enhancement,
-      canEdit: canEditNote,
       isProcessingAction:
         isProcessing || actionProcessingState === "processing" || isWaitingForSummaryDiarization,
     });
@@ -636,29 +452,11 @@ export default function NoteEditor({
     [displaySegments, speakerMappings, speakerProfiles]
   );
 
-  const recordedByUser = isNoteRecorder(note, user?.id);
-  const recorderId = noteRecorderUserId(note);
-  const recorderRoster = useSpaceRoster(
-    !recordedByUser && recorderId && isTeamNote ? (space?.cloud_space_id ?? null) : null
-  );
-  const noteRecorder = recorderId ? recorderRoster?.get(recorderId) : undefined;
   const meetingIdentity = useMemo<MeetingIdentity>(
-    () =>
-      resolveNoteRecorder({
-        recordedByUser,
-        user: { name: user?.name, email: user?.email },
-        recorder: noteRecorder,
-        participants: parsedParticipants,
-      }),
-    [recordedByUser, user?.name, user?.email, noteRecorder, parsedParticipants]
+    () => ({ selfName: null, selfEmail: null, participants: parsedParticipants }),
+    [parsedParticipants]
   );
-  const recorderLabel = recorderTranscriptLabel(meetingIdentity, recordedByUser, t);
-  // Exports name the recorder only on a note known to be someone else's.
-  const knownRecorderId = recorderId ?? note.owner_user_id;
-  const exportRecorderLabel =
-    !recordedByUser && user?.id && knownRecorderId && knownRecorderId !== user.id
-      ? recorderLabel
-      : undefined;
+  const recorderLabel = t("notes.speaker.you");
 
   const mentionPeople = useMemo(
     () => collectKnownPeople(meetingIdentity, speakerMappings, displaySegments),
@@ -669,14 +467,10 @@ export default function NoteEditor({
   // for, and says whether the note taker is the user.
   const chatTranscript = useMemo(
     () =>
-      noteChatTranscript(
-        displaySegments,
-        speakerMappings,
-        recordedByUser ? meetingIdentity : null
-      ) ??
+      noteChatTranscript(displaySegments, speakerMappings, meetingIdentity) ??
       note.transcript ??
       undefined,
-    [displaySegments, meetingIdentity, note.transcript, recordedByUser, speakerMappings]
+    [displaySegments, meetingIdentity, note.transcript, speakerMappings]
   );
 
   const embeddedChat = useEmbeddedChat({
@@ -687,8 +481,7 @@ export default function NoteEditor({
     noteTranscript: chatTranscript,
     noteSummary: enhancement?.content,
     noteParticipants: parsedParticipants,
-    noteOwnedByUser: recordedByUser,
-    selfEmail: user?.email ?? null,
+    noteOwnedByUser: true,
     noteCalendarEventId: note.calendar_event_id,
     onNewChatUnsent: setChatDraft,
   });
@@ -807,7 +600,7 @@ export default function NoteEditor({
   }, [refreshSpeakerMappings, refreshSpeakerProfiles]);
 
   // Sync open editor state when note.transcript changes externally (e.g., speaker profile
-  // rename/merge in Settings or cloud sync) without clobbering in-editor saves.
+  // rename/merge in Settings) without clobbering in-editor saves.
   useEffect(() => {
     const prev = prevExternalTranscriptRef.current;
     const currentTranscript = note.transcript ?? null;
@@ -872,8 +665,7 @@ export default function NoteEditor({
       completedDiarization?.noteId === note.id ||
       isRecording ||
       isProcessing ||
-      isActionRunning ||
-      !canEditNote
+      isActionRunning
     ) {
       return;
     }
@@ -881,7 +673,6 @@ export default function NoteEditor({
     onRunNoteAction?.(activePendingSummary);
   }, [
     activePendingSummary,
-    canEditNote,
     clearPendingSummaryForNote,
     completedDiarization?.noteId,
     isActionRunning,
@@ -904,18 +695,9 @@ export default function NoteEditor({
     [isDiarizing, note.id, onRunNoteAction, queuePendingSummaryForNote]
   );
 
-  const youLabel = t("notes.speaker.you");
   const resolveSummaryTargetIdentity = useCallback(
-    (nextLabel: string, email?: string | null) => {
-      if (isYouSpeakerName(nextLabel, youLabel)) {
-        return {
-          label: meetingIdentity.selfName || nextLabel,
-          email: email ?? meetingIdentity.selfEmail ?? null,
-        };
-      }
-      return { label: nextLabel, email: email ?? null };
-    },
-    [meetingIdentity.selfEmail, meetingIdentity.selfName, youLabel]
+    (nextLabel: string, email?: string | null) => ({ label: nextLabel, email: email ?? null }),
+    []
   );
 
   const recordSummarySpeakerRename = useCallback(
@@ -925,7 +707,7 @@ export default function NoteEditor({
       email?: string | null,
       speakerKey?: string
     ) => {
-      if (!canEditNote || !enhancement?.content || !previousLabel) return;
+      if (!enhancement?.content || !previousLabel) return;
       const trimmedPrev = previousLabel.trim();
       const trimmedRawNext = nextLabel.trim();
       if (
@@ -959,7 +741,7 @@ export default function NoteEditor({
         };
       });
     },
-    [canEditNote, enhancement?.content, note.id, resolveSummaryTargetIdentity]
+    [enhancement?.content, note.id, resolveSummaryTargetIdentity]
   );
 
   const recordSummarySpeakerMerge = useCallback(
@@ -970,7 +752,7 @@ export default function NoteEditor({
       target: Pick<SpeakerMergeTarget, "displayName" | "isMapped" | "isSuggested">,
       email?: string | null
     ) => {
-      if (!canEditNote || !enhancement?.content) return;
+      if (!enhancement?.content) return;
       const trimmedPrev = previousLabel?.trim() ?? "";
       // Never queue an unconfirmed suggestion name (or unmapped cluster) into Summary Sync.
       const canQueueTargetRename = target.isMapped && !target.isSuggested;
@@ -1000,18 +782,17 @@ export default function NoteEditor({
         return { noteId: note.id, renames: nextRenames };
       });
     },
-    [canEditNote, enhancement?.content, note.id, resolveSummaryTargetIdentity]
+    [enhancement?.content, note.id, resolveSummaryTargetIdentity]
   );
 
   const activeSummaryRenames = useMemo(() => {
-    if (!canEditNote) return [];
     const renames = summaryRenameState.noteId === note.id ? summaryRenameState.renames : [];
     if (!enhancement?.content || renames.length === 0) return [];
     return renames.filter((entry) => summaryMentionsSpeaker(enhancement.content, entry.from));
-  }, [canEditNote, enhancement?.content, note.id, summaryRenameState]);
+  }, [enhancement?.content, note.id, summaryRenameState]);
 
   const handleApplySummarySpeakerSync = useCallback(() => {
-    if (!canEditNote || !enhancement || activeSummaryRenames.length === 0) return;
+    if (!enhancement || activeSummaryRenames.length === 0) return;
     const previousContent = enhancement.content;
     const { content, replacedCount } = replaceSpeakerNameInSummary(
       previousContent,
@@ -1022,15 +803,15 @@ export default function NoteEditor({
       enhancement.onChange(note.id, content);
     }
     setSummaryRenameState({ noteId: note.id, renames: [] });
-  }, [activeSummaryRenames, canEditNote, enhancement, note.id]);
+  }, [activeSummaryRenames, enhancement, note.id]);
 
   const handleUndoSummarySpeakerSync = useCallback(() => {
-    if (!canEditNote || !enhancement || !summarySyncUndo || summarySyncUndo.noteId !== note.id) {
+    if (!enhancement || !summarySyncUndo || summarySyncUndo.noteId !== note.id) {
       return;
     }
     enhancement.onChange(note.id, summarySyncUndo.previousContent);
     setSummarySyncUndo(null);
-  }, [canEditNote, enhancement, note.id, summarySyncUndo]);
+  }, [enhancement, note.id, summarySyncUndo]);
 
   const resolveCurrentClusterLabel = useCallback(
     (speakerId: string, segments: TranscriptSegment[]) => {
@@ -1094,12 +875,7 @@ export default function NoteEditor({
       const previousLabel = resolveCurrentClusterLabel(speakerId, segments);
       const hasOtherRecorders = segments.some((segment) => segment.recorderName);
       const scopeSelfSpeaker = speakerId === "you" && hasOtherRecorders;
-      displayName = resolveSpeakerAssignmentName(
-        displayName,
-        user,
-        recordedByUser && !hasOtherRecorders,
-        t
-      );
+      displayName = resolveSpeakerAssignmentName(displayName, !hasOtherRecorders, t);
       if (isLiveTranscript) {
         // Apply the lock before awaiting setSpeakerMapping so an in-flight stop
         // persists it instead of racing past the speaker-mapping IPC.
@@ -1189,8 +965,6 @@ export default function NoteEditor({
     },
     [
       displaySegments,
-      user,
-      recordedByUser,
       t,
       isLiveTranscript,
       note.id,
@@ -1292,13 +1066,10 @@ export default function NoteEditor({
         const isYou = isYouSpeakerName(rawDisplayName, t("notes.speaker.you"));
         const resolvedDisplayName = resolveSpeakerAssignmentName(
           rawDisplayName,
-          user,
-          recordedByUser && !hasOtherLiveRecorders,
+          !hasOtherLiveRecorders,
           t
         );
-        const recorderName = isYou
-          ? targetSeg.recorderName || user?.name?.trim() || recorderLabel
-          : undefined;
+        const recorderName = isYou ? targetSeg.recorderName || recorderLabel : undefined;
         const previousSpeakerId = targetSeg.speaker;
         const previousLabel = previousSpeakerId
           ? resolveCurrentClusterLabel(previousSpeakerId, liveSegments)
@@ -1334,12 +1105,7 @@ export default function NoteEditor({
       }
       markNoteEdited(note.id);
       const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
-      const displayName = resolveSpeakerAssignmentName(
-        rawDisplayName,
-        user,
-        recordedByUser && !hasOtherRecorders,
-        t
-      );
+      const displayName = resolveSpeakerAssignmentName(rawDisplayName, !hasOtherRecorders, t);
 
       // If every turn of an affected speaker cluster is being reassigned, update
       // its speaker_mappings entry as well so cluster-level identity stays consistent.
@@ -1427,13 +1193,11 @@ export default function NoteEditor({
       onLiveSegmentLock,
       persistDisplaySegments,
       recordSummarySpeakerRename,
-      recordedByUser,
       recorderLabel,
       refreshSpeakerProfiles,
       resolveCurrentClusterLabel,
       speakerMappings,
       t,
-      user,
     ]
   );
 
@@ -1454,12 +1218,7 @@ export default function NoteEditor({
       if (entry.segmentIds.length === 0) return;
       const targetIds = new Set(entry.segmentIds);
       const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
-      const resolvedDisplayName = resolveSpeakerAssignmentName(
-        displayName,
-        user,
-        recordedByUser && !hasOtherRecorders,
-        t
-      );
+      const resolvedDisplayName = resolveSpeakerAssignmentName(displayName, !hasOtherRecorders, t);
       await assignSegmentsSpeaker(targetIds, displayName, email, profileId, {
         recordSummaryRename: false,
       });
@@ -1485,9 +1244,7 @@ export default function NoteEditor({
       handleMapSpeaker,
       isLiveTranscript,
       recordSummarySpeakerMerge,
-      recordedByUser,
       t,
-      user,
     ]
   );
 
@@ -1752,8 +1509,7 @@ export default function NoteEditor({
       if (!secondSpeaker.speakerId) {
         const resolvedName = resolveSpeakerAssignmentName(
           secondSpeaker.speakerName,
-          user,
-          recordedByUser && !hasOtherRecorders,
+          !hasOtherRecorders,
           t
         );
         const isAssigningSelf = isYouSpeakerName(resolvedName, t("notes.speaker.you"));
@@ -1787,16 +1543,7 @@ export default function NoteEditor({
       if (nextSegments === displaySegments) return;
       await persistDisplaySegments(nextSegments);
     },
-    [
-      displaySegments,
-      isLiveTranscript,
-      note.id,
-      persistDisplaySegments,
-      recordedByUser,
-      speakerMappings,
-      t,
-      user,
-    ]
+    [displaySegments, isLiveTranscript, note.id, persistDisplaySegments, speakerMappings, t]
   );
 
   const handleTitleInput = useCallback(() => {
@@ -1909,9 +1656,7 @@ export default function NoteEditor({
     [chatMode, closeChat, handleChatAction, requestNoteAction]
   );
   const offersActions =
-    !isLiveTranscript &&
-    canEditNote &&
-    !(viewMode === "transcript" && !hasMeetingTranscript && !hasChatSegments);
+    !isLiveTranscript && !(viewMode === "transcript" && !hasMeetingTranscript && !hasChatSegments);
   // A summary action waits for a run already writing the summary; a chat action
   // for the reply the chat is still writing.
   const canRunAction = (action: ActionItem) =>
@@ -1945,70 +1690,15 @@ export default function NoteEditor({
     }
   }, [chatMode]);
 
-  // Apply the newer cloud copy over the local edits, keeping the note's
-  // current local placement.
-  const handleConflictRefresh = useCallback(async () => {
-    if (!conflict) return;
-    // Cancel any queued autosave FIRST: a pending debounced save holds the
-    // pre-refresh buffer and would both block the editor resync and clobber
-    // the cloud copy in SQLite a second later.
-    onCancelPendingSaves?.(note.id);
-    const fresh = await window.electronAPI.upsertNoteFromCloud?.(
-      conflict as unknown as Record<string, unknown>,
-      note.folder_id,
-      note.space_id
-    );
-    clearNoteConflict(note.client_note_id);
-    // With no save pending, the owner's external-update resync applies the
-    // fresh copy to the visible editor buffer.
-    if (fresh) {
-      // The row may have adopted the cloud copy's key; nothing may wait under it.
-      clearNoteConflict(fresh.client_note_id);
-      updateNoteInStore(fresh);
-    }
-  }, [conflict, note.client_note_id, note.folder_id, note.id, note.space_id, onCancelPendingSaves]);
-
-  // Keep the local edits, overwriting the cloud revision the user just saw.
-  // Advancing the base first is what lets the next push succeed instead of
-  // 409ing against the same conflict and re-raising the banner. A field this
-  // device never edited takes the cloud copy's value, a clear included, rather
-  // than resurrecting the old text.
-  const handleConflictKeep = useCallback(async () => {
-    try {
-      if (conflict) {
-        // Unsaved edits are part of what the user keeps. Saving them first also
-        // means no debounced save lands after Keep, writing the draft back over
-        // a clear Keep took; with none pending, the store copy resyncs the editor.
-        await onFlushPendingSaves?.(note.id);
-        const result = await window.electronAPI.setNoteCloudBase?.(
-          note.id,
-          conflict.updated_at,
-          conflict.revision,
-          { keepLocal: true, cloudNote: conflict }
-        );
-        if (result?.note) updateNoteInStore(result.note);
-      }
-      clearNoteConflict(note.client_note_id);
-    } catch (err) {
-      // The banner stays, so Keep can be retried.
-      console.error("Failed to keep local note edits:", err);
-    }
-  }, [conflict, note.id, note.client_note_id, onFlushPendingSaves]);
-
   const noteDate = formatNoteDate(note.created_at, locale);
   const shortDate = formatShortDate(note.created_at, locale);
 
-  const openShare = useCallback((intent: "open" | "copy-link") => {
-    setShareIntent(intent);
-    setShareDialogOpen(true);
-  }, []);
-
-  const exportOptions = useMemo<NoteExportOption[]>(() => {
+  const exportOptions = useMemo(() => {
     if (viewMode === "transcript" && onExportTranscript) {
       return (["txt", "srt", "md", "json"] as const).map((format) => ({
         id: format,
         label: t(TRANSCRIPT_EXPORT_LABEL_KEYS[format]),
-        onSelect: () => onExportTranscript(format, exportRecorderLabel),
+        onSelect: () => onExportTranscript(format),
       }));
     }
     if (!onExportNote) return [];
@@ -2017,7 +1707,7 @@ export default function NoteEditor({
       label: t(NOTE_EXPORT_LABEL_KEYS[format]),
       onSelect: () => onExportNote(format),
     }));
-  }, [viewMode, onExportTranscript, onExportNote, exportRecorderLabel, t]);
+  }, [viewMode, onExportTranscript, onExportNote, t]);
 
   return (
     <div className="flex h-full min-h-0">
@@ -2026,7 +1716,7 @@ export default function NoteEditor({
           <div
             dir="auto"
             ref={titleRef}
-            contentEditable={canEditNote}
+            contentEditable
             suppressContentEditableWarning
             onInput={handleTitleInput}
             onKeyDown={handleTitleKeyDown}
@@ -2045,43 +1735,10 @@ export default function NoteEditor({
               noteCreatedAt={note.created_at}
               linkedEventId={note.calendar_event_id || null}
               linkedEvent={linkedEvent}
-              canEdit={canEditNote}
-              ownedByUser={ownedByUser}
+              canEdit
+              ownedByUser
             />
-            {isTeamNote && space && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => navigateToContainer(space.id, null)}
-                  className={NOTE_META_CHIP_CLASS}
-                >
-                  {space.emoji ? (
-                    <span className="text-[11px] leading-none shrink-0" aria-hidden="true">
-                      {space.emoji}
-                    </span>
-                  ) : (
-                    <Users size={14} className="shrink-0 text-primary/60" />
-                  )}
-                  <span dir="auto" className="truncate max-w-32">
-                    {space.name}
-                  </span>
-                </button>
-                {folders && onMoveToFolder && (canMoveToFolders || folderName) && (
-                  <span aria-hidden="true" className="text-xs text-primary/45">
-                    /
-                  </span>
-                )}
-              </>
-            )}
-            {folders && onMoveToFolder && !canMoveToFolders && folderName && (
-              <span className={cn(NOTE_META_CHIP_CLASS, "cursor-default")}>
-                <FolderOpen size={14} className="shrink-0 text-primary/60" />
-                <span dir="auto" className="truncate">
-                  {folderName}
-                </span>
-              </span>
-            )}
-            {folders && onMoveToFolder && canMoveToFolders && (
+            {folders && onMoveToFolder && (
               <DropdownMenu
                 onOpenChange={(open) => {
                   if (!open) {
@@ -2190,18 +1847,6 @@ export default function NoteEditor({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-            {isTeamNote && space?.cloud_space_id && (
-              <button
-                type="button"
-                onClick={() => setMembersDialogOpen(true)}
-                aria-label={t("notes.spaces.teamsMembers.title", { space: space.name })}
-                className={NOTE_META_CHIP_CLASS}
-              >
-                <Users size={14} className="shrink-0 text-primary/60" />
-                {/* member_count tracks explicit rosters only — the audience always includes the viewer */}
-                {Math.max(1, space.member_count ?? 1)}
-              </button>
-            )}
             {isSaving && (
               <span className="inline-flex items-center gap-1 text-xs text-primary/45 tabular-nums">
                 <Loader2 size={10} className="animate-spin" />
@@ -2306,81 +1951,32 @@ export default function NoteEditor({
               </div>
             </div>
             <div className="flex w-full shrink-0 flex-wrap items-center gap-2 @[650px]/note-editor:w-auto">
-              {canEditNote && (
-                <NoteRecordControl
-                  isRecording={isRecording}
-                  isProcessing={isProcessing}
-                  disabled={!recordingAllowed}
-                  disabledReason={t(
-                    recordingChoiceRefusal?.messageKey ??
-                      MEETING_RECORDING_REFUSAL_KEYS[recordingRefusal]
-                  )}
-                  onStart={handleStartRecording}
-                  onStop={onStopRecording}
-                />
+              <NoteRecordControl
+                isRecording={isRecording}
+                isProcessing={isProcessing}
+                onStart={handleStartRecording}
+                onStop={onStopRecording}
+              />
+              {isRecording && <MicMuteButton />}
+              {exportOptions.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" className={NOTE_META_CHIP_CLASS}>
+                      {t("notes.editor.export")}
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {exportOptions.map((option) => (
+                      <DropdownMenuItem key={option.id} onSelect={option.onSelect}>
+                        {option.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               )}
-              {canEditNote && isRecording && <MicMuteButton />}
-              <div className={cn(SPLIT_BUTTON_GROUP_CLASS, "h-[30px] shrink-0")}>
-                <button
-                  type="button"
-                  onClick={() => openShare("open")}
-                  className={cn(SPLIT_BUTTON_SEGMENT_CLASS, "gap-1.5 ps-2.5 pe-3")}
-                >
-                  <Lock size={13} className={isShared ? "text-brand-solid" : "text-primary/60"} />
-                  {t("noteEditor.share.button")}
-                </button>
-                <span aria-hidden="true" className={SPLIT_BUTTON_DIVIDER_CLASS} />
-                <button
-                  type="button"
-                  onClick={() => openShare("copy-link")}
-                  aria-label={t("noteEditor.share.dialog.copyLink")}
-                  className={cn(SPLIT_BUTTON_SEGMENT_CLASS, "w-[30px] justify-center")}
-                >
-                  <Link2 size={13} className="text-primary/60" />
-                </button>
-              </div>
             </div>
           </div>
         </div>
-
-        {conflict && (
-          <div
-            className={cn(
-              "h-8 mt-2 shrink-0",
-              "bg-amber-surface",
-              "border-y border-amber",
-              "animate-in slide-in-from-top-2 duration-300"
-            )}
-          >
-            <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
-              <span className="w-1 h-1 rounded-full bg-amber-solid/60 shrink-0" />
-              <p className="text-[11px] text-primary/50 flex-1 truncate">
-                {t("notes.spaces.conflictBanner")}
-                {conflictEditorName && (
-                  <span className="text-primary/45">
-                    {" "}
-                    {t("notes.spaces.editedBy", {
-                      name: conflictEditorName,
-                      time: formatRelativeTime(conflict.updated_at, t, locale),
-                    })}
-                  </span>
-                )}
-              </p>
-              <button
-                onClick={handleConflictRefresh}
-                className="text-[11px] font-medium text-primary/50 hover:text-primary/70 transition-colors shrink-0 px-1 -mx-1 rounded outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
-              >
-                {t("notes.spaces.conflictRefresh")}
-              </button>
-              <button
-                onClick={handleConflictKeep}
-                className="text-[11px] font-medium text-primary/45 hover:text-primary/55 transition-colors shrink-0 px-1 -mx-1 rounded outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
-              >
-                {t("notes.spaces.conflictKeep")}
-              </button>
-            </div>
-          </div>
-        )}
 
         {connectionStartStatus === "retrying" && (
           <div className="h-8 mt-2 shrink-0 border-y border-default/50 bg-surface-secondary/40">
@@ -2400,8 +1996,7 @@ export default function NoteEditor({
           </div>
         )}
 
-        {/* Without permission to record, the policy banner below explains instead. */}
-        {connectionStartStatus === "failed" && showsConnectionFailure && (
+        {connectionStartStatus === "failed" && (
           <div className="h-8 mt-2 shrink-0 border-y border-amber-solid/20 bg-amber-solid/8 dark:bg-amber-solid/10">
             <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
               <AlertTriangle aria-hidden="true" className="w-3 h-3 shrink-0 text-amber-solid" />
@@ -2432,31 +2027,7 @@ export default function NoteEditor({
           </div>
         )}
 
-        {/* The org's meeting switch and a refused local model earn a banner; other restrictions just disable recording. */}
-        {canEditNote &&
-          !recordingAllowed &&
-          (recordingRefusal === "disabled" || recordingChoiceRefusal) && (
-            <div className="h-8 mt-2 shrink-0 border-y border-amber-solid/20 bg-amber-solid/8 dark:bg-amber-solid/10">
-              <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
-                <AlertTriangle aria-hidden="true" className="w-3 h-3 shrink-0 text-amber-solid" />
-                <p role="status" className="text-[11px] text-amber flex-1 truncate">
-                  {t(recordingChoiceRefusal?.messageKey ?? MEETING_RECORDING_REFUSAL_KEYS.disabled)}
-                </p>
-                {recordingChoiceRefusal && (
-                  <button
-                    type="button"
-                    onClick={() => openProviderSettings("noteRecording")}
-                    className="shrink-0 rounded-sm text-[11px] font-medium text-amber hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
-                  >
-                    {t("providerErrors.openSettings")}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-        {canEditNote &&
-          enhancement &&
+        {enhancement &&
           !isActionRunning &&
           (activeSummaryRenames.length > 0 || summarySyncUndo?.noteId === note.id) && (
             <div className="h-8 mt-2 shrink-0 border-y border-default/60 bg-surface-secondary/50">
@@ -2521,7 +2092,6 @@ export default function NoteEditor({
             </div>
           )}
 
-        {/* notes that link here with [[title]]. */}
         <NoteBacklinks
           noteId={note.id}
           title={note.title || ""}
@@ -2605,7 +2175,7 @@ export default function NoteEditor({
                 <p className="mt-2 max-w-xs text-base leading-6 text-secondary">
                   {t("notes.editor.transcriptEmptyDescription")}
                 </p>
-                {canEditNote && recordingAllowed && connectionStartStatus !== "failed" && (
+                {connectionStartStatus !== "failed" && (
                   <Button
                     className="mt-6 rounded-full px-5 font-medium"
                     onClick={handleStartRecording}
@@ -2620,7 +2190,6 @@ export default function NoteEditor({
                 key="enhanced"
                 value={enhancement.content}
                 onChange={handleEnhancedChange}
-                disabled={!canEditNote}
                 mentionPeople={mentionPeople}
               />
             ) : (
@@ -2630,11 +2199,7 @@ export default function NoteEditor({
                 onChange={handleContentChange}
                 editorRef={editorRef}
                 placeholder={t("notes.editor.startWriting")}
-                disabled={
-                  !canEditNote ||
-                  actionProcessingState === "processing" ||
-                  isWaitingForSummaryDiarization
-                }
+                disabled={actionProcessingState === "processing" || isWaitingForSummaryDiarization}
                 mentionPeople={mentionPeople}
               />
             )}
@@ -2655,7 +2220,7 @@ export default function NoteEditor({
             }
             progress={actionProgress ?? null}
             onRunNow={
-              isWaitingForSummaryDiarization && activePendingSummary && canEditNote
+              isWaitingForSummaryDiarization && activePendingSummary
                 ? () => {
                     clearPendingSummaryForNote(note.id);
                     onRunNoteAction?.(activePendingSummary);
@@ -2769,21 +2334,6 @@ export default function NoteEditor({
           onNewChat={embeddedChat.startNewChat}
           actionChips={offersActions && <ActionChips {...chipProps} docked />}
           slashCommands={actionCommands}
-        />
-      )}
-      <ShareNoteDialog
-        open={shareDialogOpen}
-        onOpenChange={setShareDialogOpen}
-        note={note}
-        exportOptions={exportOptions}
-        copyLinkOnOpen={shareIntent === "copy-link"}
-      />
-      {isTeamNote && space?.cloud_space_id && (
-        <SpaceSettingsDialog
-          space={space}
-          open={membersDialogOpen}
-          onOpenChange={setMembersDialogOpen}
-          initialTab="members"
         />
       )}
     </div>

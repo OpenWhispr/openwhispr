@@ -1,9 +1,3 @@
-const {
-  runLocalModelOperation,
-  assertLocalModelOperation,
-  localModelOperationSignal,
-  isLocalModelPolicyRefusal,
-} = require("./localModelPolicyGate");
 const { execFile, spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -201,27 +195,6 @@ class ParakeetWsServer {
     { transcription } = {}
   ) {
     const stopSignal = this.stopSignal;
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      this.localModelIdForPath ? this.localModelIdForPath(modelDir, modelName) : modelName,
-      () =>
-        this._policyAllowedStart(modelName, modelDir, runtime, language, hotwords, {
-          stopSignal,
-          transcription,
-        }),
-      { onAbort: () => !stopSignal.aborted && this.stop() }
-    );
-  }
-
-  async _policyAllowedStart(
-    modelName,
-    modelDir,
-    runtime,
-    language,
-    hotwords,
-    { stopSignal, transcription }
-  ) {
     stopSignal.throwIfAborted();
     const hotwordsKey = hotwords ? JSON.stringify(hotwords) : null;
     // Serialize with any in-flight startup; join it only when it's for the same server.
@@ -263,7 +236,7 @@ class ParakeetWsServer {
           await this._doStart(modelName, modelDir, runtime, language, hotwords, stopSignal);
         } catch (error) {
           stopSignal.throwIfAborted();
-          if (!hotwords || isLocalModelPolicyRefusal(error)) throw error;
+          if (!hotwords) throw error;
           // The dictionary has nothing to do with who listens on the port
           if (error.portShared || error.portUnowned) throw error;
           // A dictionary sherpa cannot read must not cost local transcription.
@@ -349,7 +322,6 @@ class ParakeetWsServer {
 
     let hotwordsDir = null;
     try {
-      assertLocalModelOperation(this);
       if (useHotwords) {
         hotwordsDir = fs.mkdtempSync(path.join(getSafeTempDir(), "openwhispr-hotwords-"));
         const hotwordsFile = path.join(hotwordsDir, "hotwords.txt");
@@ -357,7 +329,6 @@ class ParakeetWsServer {
         if (process.platform === "win32") {
           await writeWindowsHotwordsFile(hotwordsFile, content);
           stopSignal.throwIfAborted();
-          assertLocalModelOperation(this);
         } else {
           fs.writeFileSync(hotwordsFile, content, { flag: "wx", mode: 0o600 });
         }
@@ -599,23 +570,6 @@ class ParakeetWsServer {
 
   // The optional signal cancels pending transcription when its caller stops.
   async transcribe(samplesBuffer, sampleRate, { signal } = {}) {
-    // Nothing to authorize once stopped, which clears the model: that's the
-    // ordinary not-running error, not a refusal of a model nobody named.
-    if (!this.ready || !this.process)
-      return this._policyAllowedTranscribe(samplesBuffer, sampleRate, { signal });
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      this.modelName,
-      () =>
-        this._policyAllowedTranscribe(samplesBuffer, sampleRate, {
-          signal: localModelOperationSignal(this, signal),
-        }),
-      { onAbort: () => this.stop() }
-    );
-  }
-
-  _policyAllowedTranscribe(samplesBuffer, sampleRate, { signal } = {}) {
     if (!this.ready || !this.process) {
       throw new Error("parakeet-ws server is not running");
     }
@@ -781,11 +735,6 @@ class ParakeetWsServer {
       throw new Error("createOnlineStream requires an online-runtime model");
     }
 
-    const policyLease = this.localModelPolicy?.authorizeCached("transcription", this.modelName);
-    const checkPolicy = () => {
-      if (policyLease) this.localModelPolicy.assertCurrent(policyLease);
-    };
-
     const results = createOnlineAccumulator();
     const pendingChunks = [];
     let finishResolve = null;
@@ -810,10 +759,6 @@ class ParakeetWsServer {
     const settle = () => {
       if (closed) return;
       closed = true;
-      if (policyLease) {
-        policyLease.signal.removeEventListener("abort", onPolicyAbort);
-        this.localModelPolicy.release(policyLease);
-      }
       clearIdleTimer();
       if (finishResolve) finishResolve({ text: results.text(), truncated });
     };
@@ -834,16 +779,7 @@ class ParakeetWsServer {
       idleTimer.unref?.();
     };
 
-    const onPolicyAbort = () => {
-      aborted = true;
-      onError?.(policyLease.signal.reason);
-      ws.close();
-      settle();
-    };
-    policyLease?.signal.addEventListener("abort", onPolicyAbort, { once: true });
-
     const sendFloat32 = (float32Samples) => {
-      checkPolicy();
       if (closed) return;
       // A chunk after finish() means the renderer flushed late (contract broke) so the
       // tail is lost; when only closed is set, settle already happened and a plain drop is fine.
@@ -864,7 +800,6 @@ class ParakeetWsServer {
     };
 
     ws.on("open", () => {
-      if (policyLease?.signal.aborted) return onPolicyAbort();
       for (const chunk of pendingChunks) {
         ws.send(chunk, (err) => {
           if (err) {
@@ -886,7 +821,7 @@ class ParakeetWsServer {
         return;
       }
       const text = results.push(message);
-      if (!closed && !policyLease?.signal.aborted && text && text !== lastEmitted) {
+      if (!closed && text && text !== lastEmitted) {
         lastEmitted = text;
         onUpdate?.(text);
       }
@@ -911,7 +846,6 @@ class ParakeetWsServer {
       sendFloat32,
       sendPcm16: (pcmBuffer) => sendFloat32(pcm16ToFloat32(pcmBuffer)),
       finish: (options = {}) => {
-        checkPolicy();
         if (finishPromise) return finishPromise;
         if (options.idleTimeoutMs) idleTimeoutMs = options.idleTimeoutMs;
         finishPromise = new Promise((resolve) => {
@@ -922,9 +856,6 @@ class ParakeetWsServer {
           finishResolve = resolve;
           if (ws.readyState === WebSocket.OPEN) ws.send("Done");
           armIdleTimer();
-        }).then((result) => {
-          checkPolicy();
-          return result;
         });
         return finishPromise;
       },

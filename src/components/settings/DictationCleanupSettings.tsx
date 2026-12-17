@@ -5,9 +5,8 @@ import { LOCAL_MODELS_CHANGED_EVENT } from "../../hooks/useModelDownload";
 import {
   useAssemblyAiDictationCleanup,
   useGeminiSmartDictationCleanup,
-  usePolicySnapshot,
-} from "../../hooks/usePolicy";
-import { selectPolicyEffectiveSettings, useSettingsStore } from "../../stores/settingsStore";
+} from "../../hooks/useDictationCleanup";
+import { useSettingsStore } from "../../stores/settingsStore";
 import type { InferenceMode } from "../../types/electron";
 import { ChevronDown } from "../icons";
 import { Button } from "../ui/button";
@@ -64,19 +63,15 @@ export default function DictationCleanupSettings({
   children,
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
-  const policy = usePolicySnapshot();
   const included = useAssemblyAiDictationCleanup();
   const geminiSmartIncluded = useGeminiSmartDictationCleanup();
   const providerIncluded = included || geminiSmartIncluded;
   const { mode, model, customized } = useSettingsStore(
-    useShallow((state) => {
-      const settings = selectPolicyEffectiveSettings(state, policy);
-      return {
-        mode: settings.cleanupMode,
-        model: settings.cleanupModel,
-        customized: settings.toneStyleEnabled || Boolean(settings.customPrompts?.cleanup),
-      };
-    })
+    useShallow((settings) => ({
+      mode: settings.cleanupMode,
+      model: settings.cleanupModel,
+      customized: settings.toneStyleEnabled || Boolean(settings.customPrompts?.cleanup),
+    }))
   );
   const visible = usePanelVisible();
   const missing = useMissingLocalModel(

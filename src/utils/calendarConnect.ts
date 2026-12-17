@@ -1,5 +1,4 @@
 import { useSettingsStore } from "../stores/settingsStore";
-import { subscribeAuthBoundary } from "../lib/authRequestContext";
 
 export type CalendarProvider = "google" | "microsoft" | "apple";
 
@@ -18,15 +17,10 @@ export async function connectCalendar(
   provider: CalendarProvider,
   signal?: AbortSignal
 ): Promise<CalendarConnectResult> {
-  const controller = new AbortController();
-  const currentSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-  const unsubscribe = subscribeAuthBoundary(() => controller.abort());
+  const currentSignal = signal ?? new AbortController().signal;
   const requestId = crypto.randomUUID();
   const cancel = () => void window.electronAPI?.calendarCancelConnect?.(requestId);
-  if (currentSignal.aborted) {
-    unsubscribe();
-    return "cancelled";
-  }
+  if (currentSignal.aborted) return "cancelled";
   currentSignal.addEventListener("abort", cancel, { once: true });
   // A connect that finished is recorded even if it was cancelled meanwhile:
   // main saved the account by then.
@@ -61,7 +55,6 @@ export async function connectCalendar(
     // Only a real permission denial is one; a missing helper or a failed snapshot is not.
     return result?.reason === "denied" ? "denied" : "failed";
   } finally {
-    unsubscribe();
     currentSignal.removeEventListener("abort", cancel);
   }
 }

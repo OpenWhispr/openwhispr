@@ -1,8 +1,8 @@
 const { mountAuditDom } = require("./settingsAuditHarness");
 const { createRendererServer } = require("./rendererTestHarness");
 
-// Keep SettingsPage, its dialogs, ProfileSection and settings-store actions real.
-// Unvisited feature surfaces and external account/policy services are boundaries.
+// Keep SettingsPage, its dialogs and settings-store actions real.
+// Unvisited feature surfaces are boundaries.
 const STUBBED_SURFACES = [
   "/ui/MicPermissionWarning",
   "/ui/MicrophoneSettings",
@@ -11,18 +11,11 @@ const STUBBED_SURFACES = [
   "/ui/NixOsPasteInfo",
   "/ui/LanguageSelector",
   "/DeveloperSection",
-  "/settings/FourierPilotOption",
   "/settings/GpuDeviceSelector",
   "/settings/HelpSection",
   "/settings/LlmsSection",
   "/settings/SystemUpdates",
   "/settings/HotkeysSection",
-  "/settings/WorkspaceGeneralSection",
-  "/settings/WorkspacePeopleSection",
-  "/settings/WorkspaceTeamspacesSection",
-  "/settings/WorkspaceDeveloperSection",
-  "/settings/EnterpriseCheckoutDialog",
-  "/CreateWorkspaceDialog",
   "/SelfHostedPanel",
   "/TranscriptionModelPicker",
 ];
@@ -38,7 +31,7 @@ const SPEECH_MOCKS = {
   "/stores/settingsStore": `
     import { create } from "zustand";
     export const useSettingsStore = create(set => ({
-      isSignedIn: true, customDictionary: [], meetingDetectionIgnoredApps: [], activationMode: "tap",
+      customDictionary: [], meetingDetectionIgnoredApps: [], activationMode: "tap",
       dictationKey: "F8", meetingKey: "F7", voiceAgentKey: "F6", translationKey: "F5",
       meetingHotkeyLayoutMode: "side-panel",
       meetingMicChannel: 0,
@@ -84,31 +77,8 @@ const SPEECH_MOCKS = {
       else useSettingsStore.setState({ meetingWhisperModel: modelId });
     };
     export const selectedLocalSpeechModelIds = () => [];
-    export const TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS = [];
-    export const TRANSCRIPTION_POLICY_PROVIDER_IDS = [];
     export const clearMissingLocalModelSelections = () => {};
     export const reconcileLocalModelSelections = async () => {};
-  `,
-  "/hooks/usePolicy": `
-    import { create } from "zustand";
-    const usePolicy = create(() => ({ status: "unmanaged", policy: null, appVersion: null }));
-    globalThis.__settingsPageOwner.policy = usePolicy;
-    export const usePolicySnapshot = () => usePolicy();
-    export function usePolicyModeOptions(modes, scope, current) {
-      const policy = usePolicy();
-      return { modes, effectiveMode: policy.forcedMode ?? current, isModeAllowed: () => true };
-    }
-  `,
-  "/stores/policyStore": `export const usePolicyStore = select => globalThis.__settingsPageOwner.policy(select); usePolicyStore.getState = () => globalThis.__settingsPageOwner.policy.getState();`,
-  "/stores/meetingRecordingStore": `export const stopRecording = () => globalThis.__settingsPageOwner.stopRecording?.(); export const useMeetingRecordingStore = {getState: () => ({isRecording: false})};`,
-  "/services/SyncService.js": `export const syncService = { purgeTeamSpacesForSignOut: () => globalThis.__settingsPageOwner.purgeTeamSpaces?.(), scheduleSettingsPush() {} };`,
-  "/lib/auth": `
-    export const AUTH_URL = "https://auth.example.test";
-    export const signOut = () => globalThis.__settingsPageOwner.signOut?.();
-    export const signOutDeletedAccount = async () => ({ signedOutGeneration: 0 });
-    export const hasCredentialAccount = () => globalThis.__settingsPageOwner.hasCredentialAccount?.() ?? Promise.resolve(false);
-    export const updateDisplayName = name => globalThis.__settingsPageOwner.updateDisplayName(name);
-    export const changePassword = values => globalThis.__settingsPageOwner.changePassword(values);
   `,
   "/hooks/useDialogs": `const noop = () => {}; const showAlertDialog = value => globalThis.__settingsPageOwner.alerts.push(value); export const useDialogs = () => ({ confirmDialog: {}, alertDialog: {}, showConfirmDialog: noop, showAlertDialog, hideConfirmDialog: noop, hideAlertDialog: noop });`,
   "/ui/HotkeyListInput": `
@@ -125,7 +95,7 @@ const SPEECH_MOCKS = {
   "/ui/LinuxPttSetupInfo": `export default function Info(props) { globalThis.__settingsPageOwner.ptt = props; return null; }`,
   "/ui/WaylandShortcutSetupInfo": `export default function WaylandInfo(props) { globalThis.__settingsPageOwner.waylandShortcut = props; return null; }`,
   "/ui/button": `import React from "react"; export function Button(props) { globalThis.__settingsPageOwner.buttons.push(props); return React.createElement("button", {onClick: props.onClick, disabled: props.disabled}, props.children); }`,
-  "/ui/dialog": `export const ConfirmDialog = props => { if (props.title === "settingsPage.account.deleteAccount.title") {globalThis.__settingsPageOwner.deleteDialog = props; return props.open ? props.children : null;} return null; }; export const AlertDialog = ConfirmDialog; export const Dialog = ConfirmDialog; export const DialogContent = ConfirmDialog; export const DialogHeader = ConfirmDialog; export const DialogTitle = ConfirmDialog; export const DialogDescription = ConfirmDialog; export const DialogFooter = ConfirmDialog;`,
+  "/ui/dialog": `export const ConfirmDialog = () => null; export const AlertDialog = ConfirmDialog; export const Dialog = ConfirmDialog; export const DialogContent = ConfirmDialog; export const DialogHeader = ConfirmDialog; export const DialogTitle = ConfirmDialog; export const DialogDescription = ConfirmDialog; export const DialogFooter = ConfirmDialog;`,
   "/ui/popover": `export const Popover = ({children}) => children; export const PopoverTrigger = Popover; export const PopoverContent = () => null;`,
   "/ui/select": `import React from "react"; export const Select = ({children}) => children; export const SelectTrigger = ({children, ...props}) => React.createElement("button", props, children); export const SelectValue = () => null; export const SelectContent = () => null; export const SelectItem = ({children}) => children;`,
   "/ui/SettingsSection": `
@@ -201,37 +171,10 @@ async function mountSettingsPageOwner(
     ...Object.fromEntries(STUBBED_SURFACES.map((suffix) => [suffix, empty])),
     "react-i18next": `const t = (key, options) => options?.returnObjects ? [] : key; export const useTranslation = () => ({t, i18n: {language: "en"}});`,
     "/i18n": `export const normalizeUiLanguage = value => value || "en"; export default {language: "en", changeLanguage: async () => {}};`,
-    "/hooks/useAuth": `
-      import { create } from "zustand";
-      const useAuthState = create(() => ({isSignedIn: true, isLoaded: true, user: {id: "account-a", name: "Same name"}, refetch: () => globalThis.__settingsPageOwner.refetch?.()}));
-      globalThis.__settingsPageOwner.auth = useAuthState;
-      export const useAuth = () => useAuthState();
-    `,
-    "/EnterpriseAudioSettings": "export function EnterpriseAudioSettings() { return null; }",
-    "/LocalOffInstalledModels": "export function LocalOffInstalledModels() { return null; }",
-    "/hooks/usePolicy": `export const usePolicySnapshot = () => ({status: "unmanaged", policy: null}); export const usePolicyModeOptions = modes => ({modes});`,
-    "/stores/policyStore": `import { create } from "zustand"; export const usePolicyStore = create(() => ({status: "unmanaged", policy: null}));`,
-    "/stores/enterpriseIdentityStore": `export const useManagedScopeResolution = () => ({kind: "manual"}); export const getManagedScopeResolution = () => ({kind: "manual"});`,
-    "/stores/workspaceStore": `const state = {workspaces: [], loaded: false, refresh: async () => {}}; export const useWorkspaceStore = select => select(state);`,
-    "/stores/noteStore.js": `export const useMigration = () => null; export const startMigration = async () => {}; export const loadFolders = () => {}; export const initializeNotesTree = () => {};`,
-    "/stores/meetingRecordingStore": `export const stopRecording = async () => {}; export const useMeetingRecordingStore = {getState: () => ({isRecording: false})};`,
-    "/services/SyncService.js": `export const syncService = {purgeTeamSpacesForSignOut: async () => {}, scheduleSettingsPush() {}};`,
-    "/lib/auth": `
-      export const AUTH_URL = "https://auth.example.test";
-      export const signOut = async () => {};
-      export const signOutDeletedAccount = async () => ({ signedOutGeneration: 0 });
-      export const hasCredentialAccount = () => globalThis.__settingsPageOwner.hasCredentialAccount?.() ?? Promise.resolve(false);
-      export const updateDisplayName = name => globalThis.__settingsPageOwner.updateDisplayName(name);
-      export const changePassword = values => globalThis.__settingsPageOwner.changePassword(values);
-    `,
-    "/lib/authRequestContext": `export const subscribeAuthBoundary = () => () => {}; export const subscribeAuthRequestContext = listener => globalThis.__settingsPageOwner.auth.subscribe(listener); export const getValidatedAuthGeneration = () => globalThis.__settingsPageOwner.authGeneration ?? null; export const getBoundSessionGeneration = id => id === globalThis.__settingsPageOwner.auth.getState().user?.id ? getValidatedAuthGeneration() : null;`,
+    "/stores/noteStore.js": `export const loadFolders = () => {}; export const initializeNotesTree = () => {};`,
     "/hooks/useSettings": `export const useAutoLearnCorrections = () => ({});`,
     "/hooks/usePermissions": `export const usePermissions = () => ({});`,
     "/hooks/useSystemAudioPermission": `export const useSystemAudioPermission = () => ({});`,
-    "/hooks/useInsightsSyncOptIn": `export const useInsightsSyncOptIn = () => ({});`,
-    "/hooks/useLeaderboardParticipation": `export const useLeaderboardParticipation = () => ({});`,
-    "/hooks/useBillingPortal": `export const useBillingPortal = () => ({});`,
-    "/hooks/useUsage": `export const useUsage = () => globalThis.__settingsPageOwner.usage ?? {};`,
     "/hooks/useTheme": `export const useTheme = () => ({});`,
     "/ui/useToast": `const toast = value => globalThis.__settingsPageOwner.toasts.push(value); export const useToast = () => ({toast});`,
     "/models/ModelRegistry": `export const getTranscriptionProvider = () => null; export const enterpriseProviderName = id => id; export const getMeetingStreamingTranscriptionProviders = () => [];`,

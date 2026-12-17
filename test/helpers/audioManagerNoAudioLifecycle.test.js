@@ -7,7 +7,6 @@ const LOCAL_WHISPER_SETTINGS = {
   localTranscriptionProvider: "whisper",
   whisperModel: "base",
   cloudTranscriptionMode: "byok",
-  isSignedIn: false,
 };
 
 async function loadManagerClass(t, settings = LOCAL_WHISPER_SETTINGS) {
@@ -31,7 +30,7 @@ function createManager(AudioManager, failure) {
     processWithLocalWhisper: async () => {
       throw failure;
     },
-    processWithOpenWhisprCloud: async () => {
+    processWithOpenAIAPI: async () => {
       throw failure;
     },
     onStateChange: (state) => order.push(state.isProcessing ? "processing" : "idle"),
@@ -66,13 +65,12 @@ test("dictionary-echo silence keeps the recording but shares the settled outcome
   assert.deepEqual(saved, [{ message: "No audio detected", code: DICTIONARY_ECHO_CODE }]);
 });
 
-test("Cloud finding no speech is the no-audio outcome and keeps the recording", async (t) => {
+test("a provider finding no speech is the no-audio outcome and keeps the recording", async (t) => {
   const AudioManager = await loadManagerClass(t, {
     useLocalWhisper: false,
-    cloudTranscriptionMode: "openwhispr",
-    isSignedIn: true,
+    cloudTranscriptionMode: "byok",
+    cloudTranscriptionProvider: "elevenlabs",
   });
-  // cloud-transcribe's shape for the API's 422 (ipcHandlers.js).
   const failure = Object.assign(new Error("No speech detected in audio"), {
     code: "NO_SPEECH_DETECTED",
   });

@@ -8,9 +8,9 @@ const {
   installHookDom,
 } = require("../lib/rendererTestHarness");
 
-// Counts cacheMicrophoneDeviceId() calls. The electronAPI stub below omits
-// getSttConfig, so the streaming warm-up (which also calls it) never runs and
-// the single call must come from the mount effect.
+// Counts cacheMicrophoneDeviceId() calls. The fake reports streaming off, so the
+// streaming warm-up (which also calls it) never runs and the single call must
+// come from the mount effect.
 const FAKE_AUDIO_MANAGER_SOURCE = `
 export const micPrecache = { calls: 0 };
 export default class FakeAudioManager {
@@ -18,6 +18,9 @@ export default class FakeAudioManager {
     return {};
   }
   setCallbacks() {}
+  shouldUseStreaming() {
+    return false;
+  }
   cacheMicrophoneDeviceId() {
     micPrecache.calls += 1;
   }

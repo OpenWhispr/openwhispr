@@ -196,7 +196,6 @@ test("only the dictation window opens the agent window or hands it a wake-word c
   const stranger = frameOf(makeContents());
   const subframe = { sender: mainContents, senderFrame: {} };
   const command = { text: "what's next", attachment: null, selectedContext: null };
-  target.databaseManager = { accountChangedSince: () => false };
 
   assert.equal(await handlers.get("open-agent-window")(stranger), false);
   assert.equal(await handlers.get("open-agent-window")(subframe), false);
@@ -209,50 +208,6 @@ test("only the dictation window opens the agent window or hands it a wake-word c
     true
   );
   assert.deepEqual(calls, [["open"], ["command", command]]);
-});
-
-test("a wake-word command spoken under a replaced account never reaches the agent window", async () => {
-  const { stub, calls: allCalls, mainContents } = makeWindowManagerStub();
-  installWindowManager(stub);
-  const checked = [];
-  target.databaseManager = {
-    accountChangedSince: (spokenAt) => {
-      checked.push(spokenAt);
-      return true;
-    },
-  };
-  const command = { text: "what's next", spokenAt: "2026-11-10T10:00:00.000Z" };
-
-  assert.equal(
-    await handlers.get("agent-window-submit-command")(frameOf(mainContents), command),
-    false
-  );
-  assert.deepEqual(checked, [command.spokenAt]);
-  assert.deepEqual(allCalls.agent, []);
-});
-
-test("a command transcribed in another workspace never reaches the agent window", async () => {
-  const { stub, calls, mainContents } = makeWindowManagerStub();
-  installWindowManager(stub);
-  target.databaseManager = { accountChangedSince: () => false, activeWorkspaceId: "workspace-b" };
-  const command = { text: "workspace A's question", workspaceId: "workspace-a" };
-  assert.equal(
-    await handlers.get("agent-window-submit-command")(frameOf(mainContents), command),
-    false
-  );
-  assert.deepEqual(calls.agent, []);
-});
-
-test("a personal-route command still reaches the agent window after a workspace switch", async () => {
-  const { stub, calls, mainContents } = makeWindowManagerStub();
-  installWindowManager(stub);
-  target.databaseManager = { accountChangedSince: () => false, activeWorkspaceId: "workspace-b" };
-  const command = { text: "a personal question", inferenceRoute: "personal" };
-  assert.equal(
-    await handlers.get("agent-window-submit-command")(frameOf(mainContents), command),
-    true
-  );
-  assert.deepEqual(calls.agent, [["command", command]]);
 });
 
 test("Esc reaches the window that registered it, and only that window takes it back", async () => {
@@ -323,7 +278,6 @@ for (const [navigation, id] of [
 ]) {
   test(`a ${navigation} main-frame navigation retains conversation ownership`, async () => {
     target.databaseManager = {
-      activeAccountId: null,
       getAgentConversation: (id) => ({ id, messages: [] }),
     };
     const first = makeContents();
@@ -349,7 +303,6 @@ for (const [navigation, id] of [
 
 test("conversation recovery has one owner and releases on renderer loss or committed navigation", async () => {
   target.databaseManager = {
-    activeAccountId: null,
     getAgentConversation: (id) => ({ id, messages: [] }),
   };
   const first = makeContents();

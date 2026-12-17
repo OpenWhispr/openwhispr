@@ -276,7 +276,6 @@ test("Chat navigation exposes the localized waiting marker", async (t) => {
     renderToStaticMarkup(
       React.createElement(Sidebar, {
         activeView: "home",
-        upsell: "hide",
         chatNeedsAttention,
         settingsNavigation,
       })

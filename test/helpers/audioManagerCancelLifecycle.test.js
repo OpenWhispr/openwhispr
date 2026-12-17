@@ -12,7 +12,6 @@ async function loadManagerClass(t) {
       localTranscriptionProvider: "whisper",
       whisperModel: "base",
       cloudTranscriptionMode: "byok",
-      isSignedIn: false,
     },
   });
   return { AudioManager, window };
@@ -367,10 +366,9 @@ async function loadCancelGuardManagerClass(t) {
     settingsKey: "__streamingLeakSettings",
     settings: {
       useLocalWhisper: false,
-      cloudTranscriptionMode: "openwhispr",
-      isSignedIn: true,
+      cloudTranscriptionMode: "byok",
+      cloudTranscriptionProvider: "openai",
       preferredLanguage: "auto",
-      cleanupCloudMode: "openwhispr",
       useCleanupModel: true,
       customPrompts: {},
     },
@@ -379,27 +377,6 @@ async function loadCancelGuardManagerClass(t) {
         export const getSettings = () => globalThis.__streamingLeakSettings;
         export const getEffectiveCleanupModel = () => null;
         export const selectResolvedLLMConfig = () => ({ model: null, provider: null });
-        export const isCloudCleanupMode = () => true;
-        export const isCloudDictationAgentMode = () => false;
-        export const isCloudTranslationMode = () => false;
-      `,
-      // The real store: capturing recordCleanupFailure is the whole point of
-      // the streaming-fallback-leak test below, so the mock just makes its
-      // calls observable.
-      "/stores/cleanupFailureStore": `
-        export const recordCleanupFailure = (message) => {
-          globalThis.__streamingLeakCleanupFailureCalls.push(message);
-        };
-      `,
-      // processWithOpenWhisprCloud's "agent" route walks through
-      // resolveReasoningRoute -> dictationAgentPrompt -> resolvePrompt, which
-      // reads the real useSettingsStore zustand store for custom prompts.
-      // Mocking /config/prompts (as the real ReasoningService flow does in
-      // production) sidesteps that store entirely, matching the established
-      // pattern in audioManagerWakeWordLanguage.test.js.
-      "/config/prompts": `
-        export const resolvePrompt = () => "agent prompt";
-        export const appendScreenContextSuffix = (prompt) => prompt;
       `,
       "/dictationAgentInference": `
         export const resolveDictationAgentInference = () => ({
@@ -426,7 +403,6 @@ async function loadCancelGuardManagerClass(t) {
   });
   const originalNavigator = globalThis.navigator;
   t.after(() => {
-    delete globalThis.__streamingLeakCleanupFailureCalls;
     Object.defineProperty(globalThis, "navigator", {
       value: originalNavigator,
       configurable: true,
@@ -442,7 +418,6 @@ async function loadCancelGuardManagerClass(t) {
     configurable: true,
   });
   window.dispatchEvent = () => {};
-  window.electronAPI.emitSyncEvent = async () => ({ success: true });
   return { AudioManager, window };
 }
 
@@ -498,9 +473,6 @@ function createStreamingLeakManager(AudioManager) {
     }),
     getStreamingProviderName: () => "openai",
     shouldUseStreaming: () => false,
-    isRecordingAllowedByPolicy: () => true,
-    // Real processWithOpenWhisprCloud runs; these three would otherwise need
-    // more settings/state than this scenario cares about.
     isDictionaryEcho: () => false,
     getWhisperPrompt: () => null,
     finalizeChineseScript: async (text) => text,
@@ -518,7 +490,7 @@ test("a cancelled batch pipeline cannot clear newer streaming finalization", asy
   manager.isProcessing = true;
   manager.isStreaming = false;
   manager._localSpeechGateState = null;
-  manager.processWithOpenWhisprCloud = () => oldTranscription.promise;
+  manager.processWithOpenAIAPI = () => oldTranscription.promise;
 
   const oldRun = manager.processAudio(new Blob(["old"], { type: "audio/webm" }));
   assert.equal(manager.cancelProcessing(), true);
@@ -527,11 +499,10 @@ test("a cancelled batch pipeline cannot clear newer streaming finalization", asy
   manager.isStreaming = true;
   manager.streamingFinalText = "new streaming result";
   manager.recordingStartTime = Date.now() - 1000;
-  globalThis.__streamingLeakCleanupFailureCalls = [];
   const streamingStop = manager.stopStreamingRecording();
   assert.equal(manager.isProcessing, true);
 
-  oldTranscription.resolve({ success: true, text: "old", source: "openwhispr", timings: {} });
+  oldTranscription.resolve({ success: true, text: "old", source: "openai", timings: {} });
   await oldRun;
   const remainedBusy = manager.isProcessing;
   await streamingStop;
@@ -540,87 +511,6 @@ test("a cancelled batch pipeline cannot clear newer streaming finalization", asy
     remainedBusy,
     true,
     "the old batch owner must not clear a newer streaming finalization"
-  );
-});
-
-test("a cancelled batch pipeline does not swallow a real cleanup failure in a later streaming fallback", async (t) => {
-  const { AudioManager, window } = await loadCancelGuardManagerClass(t);
-  const { manager, completions } = createStreamingLeakManager(AudioManager);
-  globalThis.__streamingLeakCleanupFailureCalls = [];
-  window.electronAPI.cloudTranscribe = async () => ({
-    success: true,
-    text: "the raw transcript",
-  });
-  window.electronAPI.cloudReason = async () => ({
-    success: false,
-    error: "genuine cloud reasoning failure",
-    code: "SERVER_ERROR",
-  });
-
-  // Simulate an earlier batch cancellation. The new streaming session does
-  // not capture that batch pipeline's old generation.
-  manager._processingCancellationGeneration = 1;
-
-  assert.equal(await manager.stopStreamingRecording(), true);
-
-  assert.equal(completions.length, 1);
-  assert.equal(completions[0].text, "the raw transcript");
-  assert.equal(
-    completions[0].cleanupFailure?.message,
-    "genuine cloud reasoning failure",
-    "a genuine cloud-reasoning failure in the streaming fallback must survive until paste"
-  );
-  assert.deepEqual(
-    globalThis.__streamingLeakCleanupFailureCalls,
-    [],
-    "cleanup failure must not be surfaced before the raw dictation is pasted"
-  );
-});
-
-// Finding 2 (round-1 review override): processWithOpenWhisprCloud's catch
-// gates _notifyAgentReasoningFailed() too, not just the logger/cleanup-store
-// calls the brief named. Without that, a cancelled voice-agent command whose
-// cloud reasoning also happens to fail would still pop an "Agent Unavailable"
-// toast via onError({ code: "AGENT_REASONING_FAILED" }) — the useAudioRecording
-// cancel guard only filters TRANSCRIPTION_CANCELLED/REASON_CANCELLED, so that
-// toast would reach the user, directly contradicting this task's goal.
-test("a cancelled voice-agent command's cloud reasoning failure notifies nothing", async (t) => {
-  const { AudioManager, window } = await loadCancelGuardManagerClass(t);
-  const errors = [];
-  let cancelled = false;
-  const manager = Object.assign(Object.create(AudioManager.prototype), {
-    voiceAgentRequested: true,
-    translationRequested: false,
-    isDictionaryEcho: () => false,
-    getWhisperPrompt: () => null,
-    finalizeChineseScript: async (text) => text,
-    processAgentCommand: async () => {
-      cancelled = true;
-      throw new Error("agent boom");
-    },
-    onError: (error) => errors.push(error),
-  });
-  window.electronAPI.cloudTranscribe = async () => ({
-    success: true,
-    text: "the raw transcript",
-  });
-
-  const result = await manager.processWithOpenWhisprCloud(
-    {
-      size: 1024,
-      type: "audio/webm",
-      arrayBuffer: async () => new ArrayBuffer(8),
-    },
-    {},
-    () => cancelled
-  );
-
-  assert.equal(cancelled, true);
-  assert.equal(result.text, "the raw transcript", "the raw transcript is still returned");
-  assert.deepEqual(
-    errors,
-    [],
-    "a cancelled agent command must notify nothing, not even Agent Unavailable"
   );
 });
 

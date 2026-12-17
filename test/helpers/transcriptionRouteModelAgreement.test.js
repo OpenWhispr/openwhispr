@@ -111,7 +111,6 @@ test("Scribe v3 Live is selectable for BYOK dictation and Note Recording and use
   const { resolveByokModel } = await load();
   const {
     buildStreamingSessionOptions,
-    isCloudMeteredStream,
     isElevenLabsRealtimeDictationSelection,
     resolveStreamingProviderName,
   } = await import("../../src/helpers/dictationStreamingRouting.js");
@@ -133,7 +132,6 @@ test("Scribe v3 Live is selectable for BYOK dictation and Note Recording and use
   assert.equal(providerName, "elevenlabs-realtime");
   const sessionOptions = buildStreamingSessionOptions({ providerName, settings });
   assert.equal(sessionOptions.model, model);
-  assert.equal(isCloudMeteredStream(sessionOptions), false);
   assert.equal(
     isElevenLabsRealtimeDictationSelection({ ...settings, cloudTranscriptionMode: "openwhispr" }),
     false

@@ -20,69 +20,64 @@ const CONNECTED = {
 };
 const LOOPBACK = { mode: "loopback", strategy: "loopback", status: "granted", granted: true };
 
-for (const unresolvedPolicy of [false, true]) {
-  test(`automatic start revoked during access checks never opens capture (unresolved: ${unresolvedPolicy})`, async (t) => {
-    const checking = Promise.withResolvers();
-    const access = Promise.withResolvers();
-    let allowed = true;
-    let captures = 0;
-    installMicCaptureGlobals(t);
-    navigator.mediaDevices.getUserMedia = async () => {
-      captures++;
-      throw new Error("unexpected capture");
-    };
-    installBrowserGlobals(t, {
-      window: {
-        electronAPI: {
-          checkSystemAudioAccess: () => {
-            checking.resolve();
-            return access.promise;
-          },
-          meetingTranscriptionStart: async () => {
-            captures++;
-            throw new Error("unexpected start");
-          },
+test("automatic start revoked during access checks never opens capture", async (t) => {
+  const checking = Promise.withResolvers();
+  const access = Promise.withResolvers();
+  let allowed = true;
+  let captures = 0;
+  installMicCaptureGlobals(t);
+  navigator.mediaDevices.getUserMedia = async () => {
+    captures++;
+    throw new Error("unexpected capture");
+  };
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        checkSystemAudioAccess: () => {
+          checking.resolve();
+          return access.promise;
+        },
+        checkModelStatus: async () => ({ success: true, downloaded: true }),
+        meetingTranscriptionStart: async () => {
+          captures++;
+          throw new Error("unexpected start");
         },
       },
-    });
-    const vite = await createRendererServer(t, { cachePrefix: "meeting-auto-start-revoked-" });
-    const { startRecording, useMeetingRecordingStore } = await vite.ssrLoadModule(
-      "/stores/meetingRecordingStore.ts"
-    );
-    const starting = startRecording({
-      ...START_ARGS,
-      noteId: 7,
-      noteTitle: "Standup",
-      folderId: 3,
-      seedSegments: [{ id: "earlier", text: "Earlier", source: "mic", timestamp: 1 }],
-      canAutoStart: () => allowed,
-    });
-    await checking.promise;
-    allowed = false;
-    if (unresolvedPolicy) {
-      const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-      usePolicyStore.setState({ status: "loading", policy: null });
-    }
-    access.resolve({
-      mode: "unsupported",
-      strategy: "unsupported",
-      status: "unsupported",
-      granted: false,
-    });
-    assert.equal(await starting, false);
-    assert.equal(await startRecording({ ...START_ARGS, canAutoStart: () => false }), false);
-    assert.equal(captures, 0);
-    const state = useMeetingRecordingStore.getState();
-    assert.equal(state.isRecording, false);
-    assert.equal(state.error, null);
-    assert.equal(state.recordingNoteId, null, "a start that never captured owns no note");
-    assert.equal(state.recordingNoteTitle, null);
-    assert.equal(state.recordingFolderId, null);
-    assert.equal(state.recordingStartedAt, null);
-    assert.deepEqual(state.segments, []);
-    assert.equal(state.transcript, "");
+    },
   });
-}
+  const vite = await createRendererServer(t, { cachePrefix: "meeting-auto-start-revoked-" });
+  const { startRecording, useMeetingRecordingStore } = await vite.ssrLoadModule(
+    "/stores/meetingRecordingStore.ts"
+  );
+  const starting = startRecording({
+    ...START_ARGS,
+    noteId: 7,
+    noteTitle: "Standup",
+    folderId: 3,
+    seedSegments: [{ id: "earlier", text: "Earlier", source: "mic", timestamp: 1 }],
+    canAutoStart: () => allowed,
+  });
+  await checking.promise;
+  allowed = false;
+  access.resolve({
+    mode: "unsupported",
+    strategy: "unsupported",
+    status: "unsupported",
+    granted: false,
+  });
+  assert.equal(await starting, false);
+  assert.equal(await startRecording({ ...START_ARGS, canAutoStart: () => false }), false);
+  assert.equal(captures, 0);
+  const state = useMeetingRecordingStore.getState();
+  assert.equal(state.isRecording, false);
+  assert.equal(state.error, null);
+  assert.equal(state.recordingNoteId, null, "a start that never captured owns no note");
+  assert.equal(state.recordingNoteTitle, null);
+  assert.equal(state.recordingFolderId, null);
+  assert.equal(state.recordingStartedAt, null);
+  assert.deepEqual(state.segments, []);
+  assert.equal(state.transcript, "");
+});
 
 async function pendingStartup(
   t,
@@ -92,7 +87,6 @@ async function pendingStartup(
     canAutoStart,
     onDisplayRequest,
     noteId = null,
-    admission = false,
     settings = {},
     onAddModule,
     noteArgs,
@@ -125,6 +119,7 @@ async function pendingStartup(
       requested.resolve();
       return ready.promise;
     },
+    checkModelStatus: async () => ({ success: true, downloaded: true }),
     meetingTranscriptionStart: (options) => {
       mainStarts += 1;
       sessionId = options.sessionId;
@@ -162,10 +157,6 @@ async function pendingStartup(
     onMeetingSystemAudioSilent: noop,
     onMeetingSystemAudioInterrupted: noop,
     onMeetingSystemAudioResumed: noop,
-    ...(admission && {
-      checkMeetingRecordingStart: async () => ({ success: true }),
-      releaseMeetingRecordingStart: () => {},
-    }),
   };
   installMicCaptureGlobals(t);
   const acquire = navigator.mediaDevices.getUserMedia;
@@ -318,7 +309,7 @@ test("only the owning note can reuse a starting or live recording", async (t) =>
 });
 
 test("a queued start another note replaced reports its cancellation, not the live recording", async (t) => {
-  const session = await pendingStartup(t, { noteId: 10, admission: true });
+  const session = await pendingStartup(t, { noteId: 10 });
   const start = (noteId) =>
     session.store.startRecording({ ...START_ARGS, noteId, canAutoStart: () => true });
   const replaced = start(11);
@@ -331,28 +322,6 @@ test("a queued start another note replaced reports its cancellation, not the liv
   assert.equal(state.error, "recordingInAnotherNote");
   assert.equal(state.errorNonce, 1, "only the request that still stood was refused");
   assert.equal(session.resources().mainStarts, 1);
-});
-
-test("a replaced queued start skips policy checks when the active start fails", async (t) => {
-  const session = await pendingStartup(t, { noteId: 10, admission: true });
-  let disabledChecks = 0;
-  let refusedReports = 0;
-  globalThis.window.electronAPI.isMeetingRecordingDisabled = async () => {
-    disabledChecks += 1;
-    return true;
-  };
-  globalThis.window.electronAPI.meetingRecordingRefused = () => {
-    refusedReports += 1;
-  };
-  const start = (noteId) =>
-    session.store.startRecording({ ...START_ARGS, noteId, canAutoStart: () => true });
-  const replaced = start(11);
-  const latest = start(12);
-  await session.finish({ success: false, error: "connect failed" });
-  assert.equal(await replaced, "cancelled");
-  assert.equal(await latest, false);
-  assert.equal(disabledChecks, 1, "only the surviving queued request ran the disabled check");
-  assert.equal(refusedReports, 1, "the replaced request never reported a policy refusal");
 });
 
 test("a queued automatic start that loses consent suppresses silently instead of reporting busy", async (t) => {
@@ -371,8 +340,8 @@ test("a queued automatic start that loses consent suppresses silently instead of
   assert.equal(state.error, null);
 });
 
-test("stopRecording clears awaitingMeetingAdmission so an explicit Record on that note starts", async (t) => {
-  const session = await pendingStartup(t, { noteId: 10, admission: true });
+test("stopRecording clears awaitingMeetingStart so an explicit Record on that note starts", async (t) => {
+  const session = await pendingStartup(t, { noteId: 10 });
   const queued = session.store.startRecording({
     ...START_ARGS,
     noteId: 11,
@@ -544,24 +513,12 @@ for (const [name, failure, expectedError] of [
     },
     "ElevenLabs rejected your API key.",
   ],
-  ["expired sign-in", { success: false, code: "AUTH_REQUIRED" }, "signInRequired"],
-  ["policy refusal", { success: false, code: "POLICY_MODEL_BLOCKED" }, "POLICY_MODEL_BLOCKED"],
-  [
-    "external guest discovered by the backend",
-    { success: false, code: "POLICY_EXTERNAL_ATTENDEES" },
-    "POLICY_EXTERNAL_ATTENDEES",
-  ],
-  [
-    "thrown policy refusal",
-    Object.assign(new Error("Blocked"), { code: "POLICY_MODEL_BLOCKED" }),
-    "POLICY_MODEL_BLOCKED",
-  ],
   [
     "IPC rejection",
-    Object.assign(new Error("Configuration changed"), {
-      messageKey: "common.managedConfigUnavailable",
+    Object.assign(new Error("Connection timed out"), {
+      messageKey: "streaming.errors.cloudUnreachable.timeout",
     }),
-    "managedConfig:common.managedConfigUnavailable",
+    "managedConfig:streaming.errors.cloudUnreachable.timeout",
   ],
 ]) {
   test(`${name} ends startup before pending device prompts resolve`, async (t) => {
@@ -592,6 +549,7 @@ for (const [name, failure, expectedError] of [
     const stopMain = t.mock.fn(async () => ({ success: true }));
     const api = {
       checkSystemAudioAccess: async () => LOOPBACK,
+      checkModelStatus: async () => ({ success: true, downloaded: true }),
       meetingTranscriptionStart: (args) => {
         sessionId = args.sessionId;
         startedMain.resolve();
@@ -612,7 +570,7 @@ for (const [name, failure, expectedError] of [
       assert.equal(state.error, expectedError);
       assert.equal(state.isRecording, false);
       assert.equal(state.isTranscribing, false);
-      assert.equal(await starting, expectedError !== "POLICY_EXTERNAL_ATTENDEES");
+      assert.equal(await starting, true);
       if (failure instanceof Error) {
         assert.deepEqual(
           stopMain.mock.calls.map(({ arguments: args }) => args),
@@ -987,6 +945,7 @@ test("automatic consent stays live while both prewarm and microphone selection a
     window: {
       electronAPI: {
         meetingTranscriptionPrepare: () => ready.promise,
+        checkModelStatus: async () => ({ success: true, downloaded: true }),
         meetingTranscriptionStart: async () => {
           captures.push("main");
           return CONNECTED;
@@ -1062,6 +1021,7 @@ for (const nativeCapture of [false, true]) {
             status: nativeCapture ? "granted" : "unsupported",
             granted: nativeCapture,
           }),
+          checkModelStatus: async () => ({ success: true, downloaded: true }),
           meetingTranscriptionStart: async () => {
             mainStarts++;
             return { success: true, systemAudioMode: strategy, systemAudioStrategy: strategy };
@@ -1125,6 +1085,7 @@ for (const automatic of [false, true]) {
               status: "granted",
               granted: true,
             }),
+            checkModelStatus: async () => ({ success: true, downloaded: true }),
             meetingTranscriptionStart: () => {
               calls.push("main");
               connecting.resolve();
@@ -1151,14 +1112,14 @@ for (const automatic of [false, true]) {
       assert.equal(
         await starting,
         true,
-        "a policy flip after the first capture request keeps the recording"
+        "consent lost after the first capture request keeps the recording"
       );
       assert.equal(store.useMeetingRecordingStore.getState().isRecording, true);
     });
   }
 }
 
-test("policy changes after capture begins do not interrupt pending connection or live audio", async (t) => {
+test("consent lost after capture begins does not interrupt pending connection or live audio", async (t) => {
   let allowed = true;
   const session = await pendingStartup(t, { prewarm: true, canAutoStart: () => allowed });
   allowed = false;
@@ -1209,268 +1170,6 @@ test("consent lost before capture preparation never shows a recording state", as
   assert.equal(states.includes(true), false);
 });
 
-test("every meeting start source waits for admission before requesting microphone, system audio or transcription", async (t) => {
-  const sources = [
-    "record-button",
-    "prompt",
-    "calendar-join",
-    "hotkey",
-    "tray",
-    "pill",
-    "new-note",
-  ];
-  let decision;
-  let requested;
-  let captureRequests = 0;
-  installMicCaptureGlobals(t);
-  navigator.mediaDevices.getUserMedia = async () => {
-    captureRequests++;
-  };
-  installBrowserGlobals(t, {
-    window: {
-      electronAPI: {
-        checkMeetingRecordingStart: ({ noteId, sessionId }) => {
-          assert.equal(noteId, 11);
-          assert.equal(typeof sessionId, "string");
-          requested.resolve();
-          return decision.promise;
-        },
-        checkSystemAudioAccess: () => {
-          captureRequests++;
-        },
-        meetingTranscriptionStart: () => {
-          captureRequests++;
-        },
-      },
-    },
-  });
-  const vite = await createRendererServer(t, { cachePrefix: "meeting-admission-sources-" });
-  const store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
-  for (const startSource of sources) {
-    decision = Promise.withResolvers();
-    requested = Promise.withResolvers();
-    const start = store.startRecording({ ...START_ARGS, startSource, noteId: 11 });
-    await requested.promise;
-    assert.equal(store.useMeetingRecordingStore.getState().isRecording, false);
-    assert.equal(captureRequests, 0);
-    decision.resolve({ success: false, code: "POLICY_EXTERNAL_ATTENDEES" });
-    assert.equal(await start, false);
-    assert.equal(store.useMeetingRecordingStore.getState().error, "POLICY_EXTERNAL_ATTENDEES");
-    assert.equal(captureRequests, 0);
-  }
-  decision = Promise.withResolvers();
-  requested = Promise.withResolvers();
-  const start = store.startRecording({ ...START_ARGS, noteId: 11 });
-  await requested.promise;
-  decision.resolve({ success: false, code: "AUDIO_OPERATION_CANCELLED" });
-  assert.equal(await start, "cancelled");
-  assert.equal(captureRequests, 0);
-});
-
-test("a duplicate shares the pending confirmation and a different note supersedes it", async (t) => {
-  const prompts = [];
-  const firstPrompt = Promise.withResolvers();
-  const secondPrompt = Promise.withResolvers();
-  const answers = new Map();
-  let starts = 0;
-  installMicCaptureGlobals(t);
-  installBrowserGlobals(t, {
-    window: {
-      electronAPI: {
-        checkMeetingRecordingStart: ({ noteId, sessionId }) => {
-          const answer = Promise.withResolvers();
-          answers.set(sessionId, answer);
-          prompts.push(noteId);
-          (noteId === 1 ? firstPrompt : secondPrompt).resolve(answer);
-          return answer.promise;
-        },
-        releaseMeetingRecordingStart: (sessionId) =>
-          answers.get(sessionId)?.resolve({ success: false, code: "AUDIO_OPERATION_CANCELLED" }),
-        meetingTranscriptionStart: () => {
-          starts++;
-        },
-      },
-    },
-  });
-  const vite = await createRendererServer(t, { cachePrefix: "meeting-superseded-admission-" });
-  const { startRecording } = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
-  const first = startRecording({ ...START_ARGS, noteId: 1 });
-  await firstPrompt.promise;
-  const duplicate = startRecording({ ...START_ARGS, noteId: 1 });
-  const replacement = startRecording({ ...START_ARGS, noteId: 2 });
-  const answer = await secondPrompt.promise;
-  answer.resolve({ success: false, code: "POLICY_EXTERNAL_ATTENDEES" });
-  assert.deepEqual(await Promise.all([first, duplicate, replacement]), [
-    "cancelled",
-    "cancelled",
-    false,
-  ]);
-  assert.deepEqual(prompts, [1, 2]);
-  assert.equal(starts, 0);
-});
-
-async function noticeStartup(t) {
-  const captures = [];
-  installMicCaptureGlobals(t);
-  navigator.mediaDevices.getUserMedia = async () => {
-    captures.push("mic");
-  };
-  navigator.mediaDevices.getDisplayMedia = async () => {
-    captures.push("display");
-  };
-  const api = {
-    checkSystemAudioAccess: async () => {
-      captures.push("access");
-      return LOOPBACK;
-    },
-    meetingTranscriptionStart: async () => {
-      captures.push("main");
-      return { success: false };
-    },
-  };
-  installBrowserGlobals(t, { window: { electronAPI: api } });
-  const vite = await createRendererServer(t, { cachePrefix: "meeting-notice-bridge-" });
-  const { startRecording, useMeetingRecordingStore } = await vite.ssrLoadModule(
-    "/stores/meetingRecordingStore.ts"
-  );
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  const { defaultDevicePolicy } = require("../../src/helpers/managedDevicePolicy");
-  const policy = defaultDevicePolicy();
-  const setMode = (participantNotification) =>
-    usePolicyStore.setState({
-      status: "managed",
-      policy: { ...policy, meetings: { participantNotification } },
-    });
-  setMode("required");
-  return { api, captures, setMode, startRecording, useMeetingRecordingStore };
-}
-
-test("required notice keeps capture off with an absent, failing or outdated admission bridge", async (t) => {
-  const { api, captures, setMode, startRecording, useMeetingRecordingStore } =
-    await noticeStartup(t);
-  const refused = async (bridge, code) => {
-    api.checkMeetingRecordingStart = bridge;
-    useMeetingRecordingStore.setState({ error: null });
-    assert.equal(await startRecording(START_ARGS), false);
-    assert.equal(useMeetingRecordingStore.getState().error, code);
-    assert.equal(useMeetingRecordingStore.getState().isRecording, false);
-    assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
-    assert.deepEqual(captures, []);
-  };
-  for (const bridge of [
-    undefined,
-    async () => {
-      throw new Error("unavailable");
-    },
-    async () => ({ success: true }),
-    async () => ({ success: false }),
-    async () => ({}),
-  ])
-    await refused(bridge, "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED");
-  // A refusal without a code or a malformed payload fails closed even when no notice is required.
-  setMode("off");
-  await refused(async () => ({ success: false }), "POLICY_ATTENDEES_UNVERIFIABLE");
-  await refused(async () => ({}), "POLICY_ATTENDEES_UNVERIFIABLE");
-});
-
-test("cancelling a required participant notice returns cancelled with no error or refusal audit", async (t) => {
-  const { api, captures, startRecording, useMeetingRecordingStore } = await noticeStartup(t);
-  const refusals = [];
-  api.meetingRecordingRefused = (payload) => refusals.push(payload);
-  api.checkMeetingRecordingStart = async () => ({
-    success: false,
-    code: "AUDIO_OPERATION_CANCELLED",
-  });
-  useMeetingRecordingStore.setState({ error: null });
-  assert.equal(await startRecording(START_ARGS), "cancelled");
-  assert.equal(useMeetingRecordingStore.getState().error, null);
-  assert.equal(useMeetingRecordingStore.getState().isRecording, false);
-  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
-  assert.deepEqual(refusals, []);
-  assert.deepEqual(captures, []);
-});
-
-test("a notice newly required before capture releases the note whether renderer or main observes it first", async (t) => {
-  const { api, captures, setMode, startRecording, useMeetingRecordingStore } =
-    await noticeStartup(t);
-  setMode("off");
-  api.checkMeetingRecordingStart = async () => ({ success: true });
-  api.checkSystemAudioAccess = async () => {
-    setMode("required");
-    return LOOPBACK;
-  };
-  useMeetingRecordingStore.setState({ error: null });
-  assert.equal(await startRecording(START_ARGS), false);
-  assert.equal(
-    useMeetingRecordingStore.getState().error,
-    "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
-  );
-  assert.equal(useMeetingRecordingStore.getState().isRecording, false);
-  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
-  assert.deepEqual(captures, []);
-
-  const checking = Promise.withResolvers();
-  const access = Promise.withResolvers();
-  let revoke;
-  let sessionId;
-  api.onMeetingRecordingAdmissionRevoked = (callback) => {
-    revoke = callback;
-    return () => {};
-  };
-  api.checkMeetingRecordingStart = (options) => {
-    sessionId = options.sessionId;
-    return Promise.resolve({ success: true });
-  };
-  setMode("off");
-  api.checkSystemAudioAccess = () => {
-    checking.resolve();
-    return access.promise;
-  };
-  useMeetingRecordingStore.setState({ error: null });
-  const revoked = startRecording(START_ARGS);
-  await checking.promise;
-  revoke({ sessionId, code: "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED" });
-  access.resolve(LOOPBACK);
-  assert.equal(await revoked, false, "a revoked start must release its note");
-  assert.equal(
-    useMeetingRecordingStore.getState().error,
-    "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
-  );
-  assert.equal(useMeetingRecordingStore.getState().isRecording, false);
-  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
-  assert.deepEqual(captures, []);
-});
-
-test("a required notice keeps the timer and capture off until the member confirms and requires fresh confirmation on restart", async (t) => {
-  const { api, captures, startRecording, useMeetingRecordingStore } = await noticeStartup(t);
-  const requested = Promise.withResolvers();
-  const answer = Promise.withResolvers();
-  const sessions = [];
-  api.checkMeetingRecordingStart = (options) => {
-    sessions.push(options.sessionId);
-    if (sessions.length === 1) {
-      requested.resolve();
-      return answer.promise;
-    }
-    return Promise.resolve({ success: false, code: "AUDIO_OPERATION_CANCELLED" });
-  };
-  const starting = startRecording(START_ARGS);
-  await requested.promise;
-  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
-  assert.deepEqual(captures, []);
-  answer.resolve({ success: true, notificationMethod: "told-by-member" });
-  await starting;
-  assert.ok(captures.includes("main"));
-  assert.ok(captures.includes("display"));
-
-  // A restart on the same note must request a fresh confirmation with a new sessionId.
-  captures.length = 0;
-  assert.equal(await startRecording(START_ARGS), "cancelled");
-  assert.equal(sessions.length, 2);
-  assert.notEqual(sessions[0], sessions[1]);
-  assert.deepEqual(captures, []);
-});
-
 test("superseded prepareTranscription awaits meetingTranscriptionCancel before the next prepare starts", async (t) => {
   const events = [];
   const firstPrepare = Promise.withResolvers();
@@ -1480,6 +1179,11 @@ test("superseded prepareTranscription awaits meetingTranscriptionCancel before t
 
   installMicCaptureGlobals(t);
   installBrowserGlobals(t, {
+    initialStorage: {
+      meetingFollowsTranscription: "false",
+      meetingTranscriptionMode: "providers",
+      meetingCloudTranscriptionProvider: "corti",
+    },
     window: {
       electronAPI: {
         meetingTranscriptionPrepare: () => {
@@ -1516,4 +1220,18 @@ test("superseded prepareTranscription awaits meetingTranscriptionCancel before t
   firstCancel.resolve();
   await Promise.all([p1, p2, secondPrepareStarted.promise]);
   assert.deepEqual(events, ["prepare-start-1", "cancel-start", "cancel-done", "prepare-start-2"]);
+});
+
+test("main starts with the options resolved before capture, not a second resolve after it", () => {
+  const source = require("node:fs").readFileSync(
+    require("node:path").join(__dirname, "../../src/stores/meetingRecordingStore.ts"),
+    "utf8"
+  );
+  const start = source.slice(source.indexOf("meetingTranscriptionStart?.({"));
+  const call = start.slice(0, start.indexOf("});"));
+  assert.match(call, /\.\.\.meetingTranscriptionOptions,/);
+  assert.ok(
+    source.indexOf("const meetingTranscriptionOptions =") <
+      source.indexOf("prepareMeetingSystemAudioCapture(initialSystemAudioAccess,")
+  );
 });

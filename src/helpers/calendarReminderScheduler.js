@@ -25,11 +25,8 @@ class CalendarReminderScheduler {
     this.notifiedMeetings = new Map();
   }
 
-  // A shared invitation has the same public ID for both accounts. Deliver
-  // it once to each, even if they switch back and forth before it starts.
   _deliveryPrefix(provider) {
-    const owner = provider === "apple" ? null : (this.databaseManager.activeAccountId ?? null);
-    return `${provider}:${JSON.stringify(owner)}:`;
+    return `${provider}:`;
   }
 
   _deliveryKey(event) {

@@ -1,4 +1,4 @@
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -92,7 +92,7 @@ test.before(() => {
     { sessionId: "test-session" },
     { get: (value, property) => (property in value ? value[property] : anything()) }
   );
-  Ctor.prototype.setupHandlers.call(withDevicePolicy(fakeThis));
+  Ctor.prototype.setupHandlers.call(withHandlerState(fakeThis));
 });
 
 test.after(() => {

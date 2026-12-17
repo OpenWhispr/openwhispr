@@ -11,8 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import type { ConversationPreview } from "../../types/electron";
-import { subscribeAuthBoundary } from "../../lib/authRequestContext";
-import { isConversationInScope, resolveAssistantScopeSpaceIds } from "../../lib/assistantNoteScope";
+import { resolveAssistantScopeSpaceIds } from "../../lib/assistantNoteScope";
 import { useAgentWindowDrag } from "./useAgentWindowDrag";
 
 const CHAT_LIST_LIMIT = 50;
@@ -37,18 +36,6 @@ function ChatSwitcher({
   const [chats, setChats] = useState<ConversationPreview[] | null>(null);
   const requestRef = useRef(0);
 
-  // The window outlives a sign-out, and the list the menu: the next account
-  // sees neither the last list nor one still being read for the account before.
-  useEffect(
-    () =>
-      subscribeAuthBoundary(() => {
-        requestRef.current += 1;
-        setChats(null);
-        setOpen(false);
-      }),
-    []
-  );
-
   return (
     <DropdownMenu
       open={open}
@@ -59,7 +46,6 @@ function ChatSwitcher({
         const show = (list: ConversationPreview[]): void => {
           if (request === requestRef.current) setChats(list);
         };
-        // As in the Chat list: chats about another workspace's notes stay out.
         void resolveAssistantScopeSpaceIds()
           .then(async (scopeSpaceIds) => {
             const list = await window.electronAPI?.getAgentConversationsWithPreview?.(
@@ -68,7 +54,7 @@ function ChatSwitcher({
               false,
               scopeSpaceIds
             );
-            show((list ?? []).filter((chat) => isConversationInScope(chat, scopeSpaceIds)));
+            show(list ?? []);
           })
           .catch(() => show([]));
       }}

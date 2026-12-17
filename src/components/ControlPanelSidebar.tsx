@@ -1,16 +1,12 @@
-import React, { useState } from "react";
+import React from "react";
 import { useStore } from "zustand";
-import { Gift, Lock, Settings, ShieldCheck, HelpCircle, Star, X, Zap } from "./icons";
-import logoIcon from "../assets/icon.png";
+import { Settings, HelpCircle, Star, X } from "./icons";
 import githubMark from "../assets/icons/github.svg";
 import { useTranslation } from "react-i18next";
 import { cn } from "./lib/utils";
 import { Button } from "./ui/button";
-import WorkspaceSwitcher from "./WorkspaceSwitcher";
 import { useGitHubStarNudge } from "../hooks/useGitHubStarNudge";
-import { sidebarCards } from "../lib/githubStarNudge";
 import { GITHUB_REPO_URL } from "../lib/support";
-import type { UpsellDecision } from "../lib/upsell";
 import type { SettingsNavigationStore } from "../stores/settingsNavigationStore";
 import { openExternalLink } from "../utils/externalLinks";
 import { useControlPanelNavItems, type ControlPanelView } from "./controlPanelNav";
@@ -30,18 +26,9 @@ interface ControlPanelSidebarProps {
   onViewChange: (view: ControlPanelView) => void;
   onOpenSettings: () => void;
   onOpenHelp: () => void;
-  onOpenReferrals?: () => void;
-  onUpgrade?: () => void;
-  isOverLimit?: boolean;
-  isSignedIn?: boolean;
-  upsell: UpsellDecision;
   updateAction?: React.ReactNode;
   settingsNavigation: SettingsNavigationStore;
   /** False when the layout has no room for it; the intro also waits while Settings is open. */
-  workspaceIntroAllowed?: boolean;
-  joinableCount?: number;
-  actionableJoinableCount?: number;
-  onOpenJoinWorkspaces?: () => void;
 }
 
 export default function ControlPanelSidebar({
@@ -50,35 +37,14 @@ export default function ControlPanelSidebar({
   onViewChange,
   onOpenSettings,
   onOpenHelp,
-  onOpenReferrals,
-  onUpgrade,
-  isOverLimit,
-  isSignedIn,
-  upsell,
   updateAction,
   settingsNavigation,
-  workspaceIntroAllowed = false,
-  joinableCount = 0,
-  actionableJoinableCount = 0,
-  onOpenJoinWorkspaces,
 }: ControlPanelSidebarProps) {
   const { t } = useTranslation();
   // Subscribed here, not in ControlPanel, so opening Settings re-renders only the sidebar.
-  const settingsOpen = useStore(settingsNavigation, (state) => state.section !== null);
-  const [upgradeDismissed, setUpgradeDismissed] = useState(
-    () => localStorage.getItem("upgradeProDismissed") === "true"
-  );
 
-  const starNudge = useGitHubStarNudge(Boolean(isSignedIn));
+  const starNudge = useGitHubStarNudge();
   const localStar = starNudge.nudge === "local";
-
-  const showLimitBanner = upsell === "show" && Boolean(isSignedIn) && Boolean(isOverLimit);
-  const cards = sidebarCards({
-    nudge: starNudge.nudge,
-    upsell,
-    upgradeDismissed,
-    limitReached: showLimitBanner,
-  });
 
   const navItems = useControlPanelNavItems();
 
@@ -140,24 +106,7 @@ export default function ControlPanelSidebar({
 
       <div className="flex-1" />
 
-      {showLimitBanner && (
-        <div className="px-2 pb-2">
-          <div className="rounded-lg border border-red-solid/25 bg-red-solid/5 dark:bg-red-solid/10 p-3">
-            <div className="flex flex-col items-center text-center">
-              <img src={logoIcon} alt="" className="w-7 h-7 rounded-md mb-2" />
-              <p className="text-xs font-medium text-primary mb-0.5">{t("sidebar.limitReached")}</p>
-              <p className="text-[11px] leading-snug text-secondary mb-2.5">
-                {t("sidebar.limitReachedDescription")}
-              </p>
-              <Button size="sm" onClick={onUpgrade} className="h-7 w-full text-xs">
-                {t("sidebar.viewPlans")}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {cards.star && (
+      {starNudge.nudge !== null && (
         <div className="px-2 pb-2">
           <div className="relative rounded-xl bg-surface-primary p-3">
             <button
@@ -198,63 +147,11 @@ export default function ControlPanelSidebar({
         </div>
       )}
 
-      {cards.upgrade && (
-        <div className="px-2 pb-2">
-          <div className="relative rounded-xl border border-accent-solid/25 dark:border-accent-solid/40 bg-surface-primary bg-gradient-to-b from-accent-solid/15 via-accent-solid/5 to-transparent dark:from-accent-solid/30 dark:via-accent-solid/10 p-3">
-            <button
-              onClick={() => {
-                setUpgradeDismissed(true);
-                localStorage.setItem("upgradeProDismissed", "true");
-              }}
-              aria-label={t("common.dismiss")}
-              className="absolute top-2 end-2 p-0.5 rounded-sm text-secondary hover:text-primary hover:bg-state-hover transition-colors"
-            >
-              <X size={12} />
-            </button>
-            <img src={logoIcon} alt="" className="w-7 h-7 rounded-md mb-2.5" />
-            <p className="text-[13px] font-semibold text-primary mb-0.5">
-              {t("sidebar.upgradeTitle")}
-            </p>
-            <p className="text-xs leading-snug text-secondary mb-2.5">
-              {t("sidebar.upgradeDescription")}
-            </p>
-            <div className="space-y-1.5 mb-3">
-              {(
-                [
-                  [Zap, t("sidebar.upgradeInstantSetup")],
-                  [Lock, t("sidebar.upgradeZeroRetention")],
-                  [ShieldCheck, t("sidebar.upgradeEnterpriseSecurity")],
-                ] as const
-              ).map(([Icon, label]) => (
-                <div key={label} className="flex items-start gap-1.5">
-                  <Icon size={12} className="shrink-0 mt-px text-primary/60" />
-                  <span className="text-[11px] leading-snug text-primary/80">{label}</span>
-                </div>
-              ))}
-            </div>
-            <Button size="sm" onClick={onUpgrade} className="h-7 w-full text-xs">
-              {t("sidebar.learnMore")}
-            </Button>
-          </div>
-        </div>
-      )}
-
       <div className="px-2 pb-2 space-y-0.5">
         {updateAction && (
           <div className="px-1 pb-1" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
             {updateAction}
           </div>
-        )}
-
-        {isSignedIn && onOpenReferrals && (
-          <button
-            onClick={onOpenReferrals}
-            aria-label={t("sidebar.referral")}
-            className={rowButtonClass}
-          >
-            <Gift size={16} className={rowIconClass} />
-            <span className={rowLabelClass}>{t("sidebar.referral")}</span>
-          </button>
         )}
 
         <button
@@ -270,15 +167,6 @@ export default function ControlPanelSidebar({
           <HelpCircle size={16} className={rowIconClass} />
           <span className={rowLabelClass}>{t("sidebar.getHelp")}</span>
         </button>
-
-        <div className="pt-1">
-          <WorkspaceSwitcher
-            introAllowed={workspaceIntroAllowed && !settingsOpen}
-            joinableCount={joinableCount}
-            actionableJoinableCount={actionableJoinableCount}
-            onOpenJoinWorkspaces={onOpenJoinWorkspaces}
-          />
-        </div>
       </div>
     </div>
   );

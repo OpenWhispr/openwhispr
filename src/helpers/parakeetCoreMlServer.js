@@ -1,12 +1,6 @@
 const { spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
-const {
-  runLocalModelOperation,
-  assertLocalModelOperation,
-  localModelOperationSignal,
-  isLocalModelPolicyRefusal,
-} = require("./localModelPolicyGate");
 const debugLogger = require("./debugLogger");
 const {
   findAvailablePort,
@@ -97,17 +91,6 @@ class ParakeetCoreMlServer {
 
   async start(modelName, coreMlDir) {
     const stopSignal = this.stopSignal;
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      modelName,
-      () =>
-        this._policyAllowedStart(modelName, coreMlDir, localModelOperationSignal(this, stopSignal)),
-      { onAbort: () => !stopSignal.aborted && this.stop() }
-    );
-  }
-
-  async _policyAllowedStart(modelName, coreMlDir, stopSignal) {
     while (this.startupPromise || this.stoppingPromise) {
       if (this.stoppingPromise) {
         await this.stoppingPromise;
@@ -170,7 +153,6 @@ class ParakeetCoreMlServer {
       startAfter: this.takenPort,
     });
     stopSignal.throwIfAborted();
-    assertLocalModelOperation(this);
 
     this.port = port;
     this.modelName = modelName;
@@ -325,12 +307,10 @@ class ParakeetCoreMlServer {
       } else if (exitCode === null && !stopSignal.aborted) {
         await this._killProcess(child);
       }
-      if (!isLocalModelPolicyRefusal(error)) {
-        debugLogger.warn("parakeet CoreML server failed to start", {
-          modelName,
-          error: error.message,
-        });
-      }
+      debugLogger.warn("parakeet CoreML server failed to start", {
+        modelName,
+        error: error.message,
+      });
       throw error;
     } finally {
       clearTimeout(startupTimer);
@@ -482,21 +462,6 @@ class ParakeetCoreMlServer {
 
   async reload(modelName, coreMlDir) {
     const stopSignal = this.stopSignal;
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      modelName,
-      () =>
-        this._policyAllowedReload(
-          modelName,
-          coreMlDir,
-          localModelOperationSignal(this, stopSignal)
-        ),
-      { onAbort: () => !stopSignal.aborted && this.stop() }
-    );
-  }
-
-  async _policyAllowedReload(modelName, coreMlDir, stopSignal) {
     if (stopSignal.aborted) {
       throw createAbortError("Parakeet CoreML server stopped");
     }

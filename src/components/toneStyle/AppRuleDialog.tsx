@@ -24,7 +24,7 @@ import { cn } from "../lib/utils";
 import registry from "../../config/languageRegistry.json";
 import { resolveDictationTranslationInference } from "../../helpers/dictationTranslationInference";
 import { getProviderDisplayName } from "../../models/ModelRegistry";
-import { getSettings, isCloudTranslationMode } from "../../stores/settingsStore";
+import { getSettings } from "../../stores/settingsStore";
 import {
   ALL_DICTATION_TONES,
   MAX_CUSTOM_STYLE_LENGTH,
@@ -66,7 +66,6 @@ type ComboboxOption =
 const STYLE_EXAMPLE_KEYS = ["technical", "bullets", "concise"] as const;
 
 const MODE_LABEL_KEYS: Record<string, string> = {
-  openwhispr: "openwhispr",
   local: "local",
   "self-hosted": "selfHosted",
   enterprise: "enterprise",
@@ -74,10 +73,11 @@ const MODE_LABEL_KEYS: Record<string, string> = {
 
 /** Where a rule's translation would run with today's translation settings. */
 function ruleTranslationRoute(translationTargetLanguage: string) {
-  return resolveDictationTranslationInference(
-    { ...getSettings(), useDictationTranslation: true, translationTargetLanguage },
-    { isCloudTranslation: isCloudTranslationMode() }
-  );
+  return resolveDictationTranslationInference({
+    ...getSettings(),
+    useDictationTranslation: true,
+    translationTargetLanguage,
+  });
 }
 
 interface TargetOptionProps {

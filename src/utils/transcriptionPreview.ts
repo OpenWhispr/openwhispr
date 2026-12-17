@@ -5,9 +5,7 @@ export function supportsLiveTranscriptionPreview(
   mode: InferenceMode,
   selectedCloudModelStreams = false
 ): boolean {
-  return (
-    mode === "local" || mode === "openwhispr" || (mode === "providers" && selectedCloudModelStreams)
-  );
+  return mode === "local" || (mode === "providers" && selectedCloudModelStreams);
 }
 
 export function buildLiveTranscriptionPreview(committedText = "", partialText = ""): string {
@@ -33,14 +31,11 @@ export function shouldDisplayDictationPreview(
 export function shouldShowStreamingPreview(
   enabled: boolean,
   cloudTranscriptionMode: string,
-  voiceAgentRequested = false,
-  supportsLivePartials = true
+  voiceAgentRequested = false
 ): boolean {
-  if (!shouldDisplayDictationPreview(enabled, voiceAgentRequested)) {
-    return false;
-  }
-  if (cloudTranscriptionMode === "byok") return true;
-  return cloudTranscriptionMode === "openwhispr" && supportsLivePartials;
+  return (
+    shouldDisplayDictationPreview(enabled, voiceAgentRequested) && cloudTranscriptionMode === "byok"
+  );
 }
 
 export function shouldShowByokStreamingPreview(

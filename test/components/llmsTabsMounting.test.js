@@ -33,7 +33,6 @@ test("LLM keep-alive isolates retained editors from Settings section visibility"
     if (root) await React.act(async () => root.unmount());
     for (const key of [
       "__llmCounts",
-      "__llmPolicyStore",
       "__llmSettingsStore",
       "__selectLlmTab",
       "__selectedLlmTab",
@@ -71,13 +70,6 @@ test("LLM keep-alive isolates retained editors from Settings section visibility"
         export const Sparkles = () => null;
         export const Wand2 = () => null;
       `,
-      "/stores/policyStore": `
-        import { create } from "zustand";
-        const store = create(() => ({ agentAllowed: true }));
-        globalThis.__llmPolicyStore = store;
-        export const usePolicyStore = (selector) => store(selector);
-      `,
-      "/stores/policyRules": `export const isAgentAllowed = (state) => state.agentAllowed;`,
       "/stores/settingsStore": `
         import { create } from "zustand";
         export const useSettingsStore = create((set) => ({
@@ -88,7 +80,6 @@ test("LLM keep-alive isolates retained editors from Settings section visibility"
           modelVersion: 0,
         }));
         globalThis.__llmSettingsStore = useSettingsStore;
-        export const selectPolicyEffectiveSettings = (state) => state;
       `,
       "/ui/ProviderTabs": `
         export function ProviderTabs({ selectedId, onSelect }) {
@@ -154,14 +145,7 @@ test("LLM keep-alive isolates retained editors from Settings section visibility"
   const { createSettingsNavigationStore } = await vite.ssrLoadModule(
     "/stores/settingsNavigationStore.ts"
   );
-  const navigation = createSettingsNavigationStore(
-    undefined,
-    () => globalThis.__llmPolicyStore.getState().agentAllowed
-  );
-  const unsubscribe = globalThis.__llmPolicyStore.subscribe(() =>
-    navigation.getState().reconcilePolicy()
-  );
-  t.after(unsubscribe);
+  const navigation = createSettingsNavigationStore();
   root = createRoot(container);
   const render = async (active, initialTab) =>
     React.act(async () => {
@@ -187,14 +171,9 @@ test("LLM keep-alive isolates retained editors from Settings section visibility"
   await render(true);
   assert.equal(globalThis.__agentDraft, "retained", "a visited allowed editor retains local state");
 
-  await React.act(async () => globalThis.__llmPolicyStore.setState({ agentAllowed: false }));
-  assert.equal(globalThis.__selectedLlmTab, "dictationCleanup");
-  assert.equal(globalThis.__llmCounts.agentUnmounts, 1, "a prohibited editor has no live effects");
   assert.equal(globalThis.__llmCounts.translationMounts, 0);
   assert.equal(globalThis.__llmCounts.chatMounts, 0);
 
-  await React.act(async () => globalThis.__llmPolicyStore.setState({ agentAllowed: true }));
-  assert.equal(globalThis.__llmCounts.agentMounts, 2, "reallowing remounts a visited editor");
   await render(true, "dictationTranslation");
   assert.equal(globalThis.__selectedLlmTab, "dictationTranslation");
   assert.equal(globalThis.__llmCounts.translationMounts, 1, "a new route mounts only its editor");

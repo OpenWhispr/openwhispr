@@ -12,8 +12,16 @@ const mocks = {
   "/NewChatEmptyState": `export function NewChatEmptyState() { return null; }`,
   "/ui/dialog": `export function ConfirmDialog() { return null; } export function AlertDialog() { return null; }`,
 };
-async function renderView(t) {
-  const fixture = await setupChatTurns(t, {}, mocks);
+function refusableClaims() {
+  const claims = { refuse: false };
+  claims.claimAgentConversation = async (id) => ({
+    owned: !claims.refuse,
+    conversation: { id, title: `Chat ${id}`, messages: [] },
+  });
+  return claims;
+}
+async function renderView(t, electronAPI = {}) {
+  const fixture = await setupChatTurns(t, electronAPI, mocks);
   const container = installInteractiveDom(t);
   const { default: ChatView } = await fixture.vite.ssrLoadModule("/components/chat/ChatView.tsx");
   const root = createRoot(container);
@@ -63,7 +71,8 @@ test("main Chat keeps A alive through New chat, B, and unmount with writes bound
   );
 });
 test("main Chat keeps per-conversation drafts and restores rejected text", async (t) => {
-  const fixture = await renderView(t);
+  const claims = refusableClaims();
+  const fixture = await renderView(t, { claimAgentConversation: claims.claimAgentConversation });
   await React.act(async () => fixture.list().onSelectConversation(2));
   await React.act(async () => fixture.input().onDraftChange("draft A"));
   await React.act(async () => fixture.list().onSelectConversation(3));
@@ -71,10 +80,10 @@ test("main Chat keeps per-conversation drafts and restores rejected text", async
   await React.act(async () => fixture.list().onSelectConversation(2));
   assert.equal(fixture.input().draftText, "draft A");
   await React.act(async () => {
-    fixture.policy.setState({ status: "loading" });
+    claims.refuse = true;
     fixture.input().onDraftChange("");
     fixture.input().onTextSubmit("rejected question");
-    await flush();
+    await until(() => fixture.input().draftText !== "");
   });
   assert.equal(fixture.input().draftText, "rejected question");
 });
@@ -112,12 +121,14 @@ test("a starter card leaves the text typed in New chat alone", async (t) => {
   assert.equal(fixture.input().draftText, "half a thought");
 });
 test("a refused starter card adds to the typed text instead of replacing it", async (t) => {
-  const fixture = await renderView(t);
+  const claims = refusableClaims();
+  const fixture = await renderView(t, { claimAgentConversation: claims.claimAgentConversation });
+  await React.act(async () => fixture.list().onSelectConversation(2));
   await React.act(async () => fixture.input().onDraftChange("half a thought"));
   await React.act(async () => {
-    fixture.policy.setState({ status: "loading" });
+    claims.refuse = true;
     globalThis.__backgroundMessages.emptyState.props.onPrompt("Starter prompt");
-    await flush();
+    await until(() => fixture.input().draftText !== "half a thought");
   });
   assert.equal(fixture.input().draftText, "half a thought\n\nStarter prompt");
 });

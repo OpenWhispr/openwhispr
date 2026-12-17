@@ -50,10 +50,6 @@ test("download selection leases reject reconfiguration, track H2/H6 scope toggle
   const { useSettingsStore: store, setResolvedLLMConfig } = await vite.ssrLoadModule(
     "/stores/settingsStore.ts"
   );
-  const { usePolicyStore: policy } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  const { useEnterpriseIdentityStore: identity } = await vite.ssrLoadModule(
-    "/stores/enterpriseIdentityStore.ts"
-  );
   const providers = [
     {
       id: "qwen",
@@ -94,16 +90,6 @@ test("download selection leases reject reconfiguration, track H2/H6 scope toggle
       translationMode: "local",
       translationProvider: "qwen",
       translationModel: "",
-      enterpriseSetupMode: "manual",
-    });
-    policy.setState({ status: "unmanaged", policy: null });
-    identity.setState({
-      status: "idle",
-      config: null,
-      enforcedScopes: [],
-      managedScopes: [],
-      accountId: null,
-      workspaceId: null,
     });
     await render();
   };
@@ -115,11 +101,8 @@ test("download selection leases reject reconfiguration, track H2/H6 scope toggle
 
   for (const change of [
     () => store.setState({ cleanupMode: "providers", cleanupProvider: "openai" }),
-    () => store.setState({ cleanupMode: "openwhispr" }),
     () => store.setState({ cleanupModel: "newer-model" }),
     () => store.setState({ useCleanupModel: false }),
-    () => policy.setState({ status: "error" }),
-    () => identity.setState({ status: "error", enforcedScopes: ["dictationCleanup"] }),
   ]) {
     await reset();
     const request = await begin();

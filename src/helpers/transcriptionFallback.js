@@ -1,20 +1,5 @@
 import { isOpenAiLiveTranscribeModel } from "../models/appTranscriptionProviders.js";
 
-// Where a streaming session's batch fallback goes. "skip" keeps a signed-out
-// cloud user's audio from being diverted to a leftover BYOK provider.
-export function resolveStreamingFallbackTarget({
-  useLocalWhisper,
-  cloudTranscriptionMode,
-  isSignedIn,
-}) {
-  const isCloudMode = !useLocalWhisper && cloudTranscriptionMode === "openwhispr";
-  if (isCloudMode) return isSignedIn ? "cloud" : "skip";
-  return "byok";
-}
-
-// Denials the user has to act on, which batch could not absorb either. An
-// account switch mid-start is one too: the recording must not continue under
-// a different account.
 const USER_ACTIONABLE_START_FAILURES = new Set([
   "AUTH_EXPIRED",
   "AUTH_REQUIRED",
@@ -40,16 +25,6 @@ export function isSarvamAccountFailure(error) {
 // A device policy's refusal is as final as a workspace's.
 export function isTranscriptionPolicyRefusal(error) {
   return typeof error?.code === "string" && /^(DEVICE_)?POLICY_/.test(error.code);
-}
-
-// Hosted STT over OpenWhispr Cloud sessions, as opposed to a self-hosted server.
-export function isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) {
-  return providerName === "hosted-stt" && cloudTranscriptionMode === "openwhispr";
-}
-
-// Gemini Live over OpenWhispr Cloud gateway sessions, as opposed to a personal API key.
-export function isManagedGeminiStream({ providerName, cloudTranscriptionMode }) {
-  return providerName === "gemini" && cloudTranscriptionMode === "openwhispr";
 }
 
 // AssemblyAI with the user's own key, whose opening audio waits in the renderer.
@@ -81,7 +56,6 @@ export function holdsAudioUntilConnected({
   return (
     providerName === "sarvam" ||
     providerName === "gemini" ||
-    isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) ||
     isByokLiveCaptureStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
   );
 }
@@ -96,7 +70,6 @@ export function failsOverStreamingSession({
   return (
     providerName === "sarvam" ||
     providerName === "gemini" ||
-    isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) ||
     isByokLiveCaptureStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
   );
 }
@@ -111,13 +84,5 @@ export function resolveStreamingStartFallback({ providerName, cloudTranscription
     // A missing or refused key, or a spent budget, would fail the batch upload too.
     return isSarvamAccountFailure(result) ? null : "session_unavailable";
   }
-  if (
-    !isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) &&
-    !isManagedGeminiStream({ providerName, cloudTranscriptionMode })
-  ) {
-    return null;
-  }
-  if (result.code === "FEATURE_NOT_ENABLED") return "feature_disabled";
-  if (result.code === "RATE_LIMITED") return "rate_limited";
-  return "session_unavailable";
+  return null;
 }

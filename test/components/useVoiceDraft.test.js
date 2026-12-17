@@ -4,7 +4,6 @@ const React = require("react");
 const path = require("node:path");
 const sourceRoot = process.env.OPENWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
 const {
-  SIGNED_OUT_AUTH_MOCK,
   createRendererServer,
   installBrowserGlobals,
   installHookDom,
@@ -21,7 +20,6 @@ async function mountVoiceDraft(
   { settings, getUserMedia, gate = null, agent = false, admission }
 ) {
   const bridge = [];
-  const scopes = new Set();
   let root = null;
   // After hooks run in registration order: unmount while the globals exist.
   t.after(() => root && React.act(async () => root.unmount()));
@@ -37,11 +35,6 @@ async function mountVoiceDraft(
   installBrowserGlobals(t, {
     window: {
       electronAPI: {
-        getActiveAccountScope: async () => ({ accountId: "a", authGeneration: 1 }),
-        onActiveAccountScopeChanged: (listener) => {
-          scopes.add(listener);
-          return () => scopes.delete(listener);
-        },
         saveTempAudio: async () => ({ path: "/tmp/take.webm" }),
         deleteTempAudio: async (path) => deleted.push(path),
         cancelUploadTranscription: async (id) => cancelled.push(id),
@@ -85,7 +78,6 @@ async function mountVoiceDraft(
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-voice-draft-test-",
     mockModules: {
-      ...SIGNED_OUT_AUTH_MOCK,
       "/services/fileTranscription": `
         export const transcribeFile = async (_path, config, _diarize, options) => {
           globalThis.__voiceDraftTranscribed.push({ ...config, requestId: options.requestId });
@@ -125,7 +117,6 @@ async function mountVoiceDraft(
   await React.act(async () => root.render(React.createElement(Harness)));
   return {
     vite,
-    emitScope: (scope) => scopes.forEach((listener) => listener(scope)),
     voice: () => voice,
     opened,
     transcribed,
@@ -137,73 +128,10 @@ async function mountVoiceDraft(
   };
 }
 
-test("voice drafts discard pending acquisition and local or BYOK transcription across auth boundaries", async (t) => {
-  for (const phase of ["opening", "preparing", "transcribing"])
-    for (const route of ["local", "byok"])
-      for (const boundary of ["account", "generation", "signout"]) {
-        await t.test(`${route}/${phase}/${boundary}`, async (t) => {
-          const pending = deferred();
-          const h = await mountVoiceDraft(t, {
-            settings: {
-              ...SIGNED_IN_CLOUD,
-              useLocalWhisper: route === "local",
-              cloudTranscriptionMode: "byok",
-              cloudTranscriptionProvider: "openai",
-            },
-            getUserMedia: async (_constraints, stream) =>
-              phase === "opening" ? (await pending.promise, stream) : stream,
-            gate: phase === "transcribing" ? pending.promise : null,
-            agent: true,
-          });
-          if (phase === "preparing")
-            globalThis.window.electronAPI.saveTempAudio = async () => {
-              await pending.promise;
-              return { path: "/tmp/take.webm" };
-            };
-          const auth = await h.vite.ssrLoadModule("/lib/authRequestContext.ts");
-          await React.act(async () =>
-            auth.observeAuthTokenStateEvent({ generation: 1, hasToken: true })
-          );
-          let opening;
-          if (phase === "opening")
-            await React.act(async () => {
-              opening = h.voice().start();
-            });
-          else await recordTake(h);
-          await React.act(async () => {
-            if (boundary === "generation")
-              auth.observeAuthTokenStateEvent({ generation: 2, hasToken: true });
-            else h.emitScope(boundary === "signout" ? null : { accountId: "b", authGeneration: 1 });
-            pending.resolve("previous account request");
-            await settle();
-          });
-          if (opening) assert.equal(await opening, "failed");
-          if (phase === "transcribing") {
-            const id = h.transcribed[0].requestId;
-            assert.ok(id, "the take received a cancellation id");
-            assert.deepEqual(h.cancelled, [id]);
-          }
-          if (phase === "preparing") {
-            assert.deepEqual(
-              h.transcribed,
-              [],
-              "cancelled audio must not start a new transcription"
-            );
-            assert.deepEqual(
-              h.deleted,
-              ["/tmp/take.webm"],
-              "abandoned temp audio is still removed"
-            );
-          }
-          assert.deepEqual(h.transcripts, [], "old speech must never reach the current callback");
-        });
-      }
-});
-
-const SIGNED_IN_CLOUD = {
-  isSignedIn: true,
+const BYOK_TAKE = {
   useLocalWhisper: false,
-  cloudTranscriptionMode: "openwhispr",
+  cloudTranscriptionMode: "byok",
+  cloudTranscriptionProvider: "openai",
   microphoneSelectionMode: "specific",
   selectedMicDeviceId: "usb-mic",
   selectedMicDeviceLabel: "USB Mic",
@@ -221,21 +149,9 @@ async function recordTake(harness) {
   return started;
 }
 
-test("a signed-in Cloud user's take goes to OpenWhispr Cloud even where no session resolves", async (t) => {
-  const harness = await mountVoiceDraft(t, {
-    settings: SIGNED_IN_CLOUD,
-    getUserMedia: (_constraints, stream) => stream,
-  });
-
-  assert.equal(await recordTake(harness), true);
-  assert.equal(harness.transcribed.length, 1);
-  assert.equal(harness.transcribed[0].isOpenWhisprCloud, true);
-  assert.deepEqual(harness.transcripts, ["hello there"]);
-});
-
 test("the take records from the chosen microphone with dictation's constraints", async (t) => {
   const harness = await mountVoiceDraft(t, {
-    settings: SIGNED_IN_CLOUD,
+    settings: BYOK_TAKE,
     getUserMedia: (_constraints, stream) => stream,
   });
 
@@ -255,7 +171,7 @@ test("the take records from the chosen microphone with dictation's constraints",
 
 test("a chosen microphone that won't open falls back to the default one", async (t) => {
   const harness = await mountVoiceDraft(t, {
-    settings: SIGNED_IN_CLOUD,
+    settings: BYOK_TAKE,
     getUserMedia: (constraints, stream) => {
       if (constraints.audio.deviceId) throw new Error("OverconstrainedError");
       return stream;
@@ -279,7 +195,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 test("a take can't start while the last one is still transcribing", async (t) => {
   const transcription = deferred();
   const harness = await mountVoiceDraft(t, {
-    settings: SIGNED_IN_CLOUD,
+    settings: BYOK_TAKE,
     getUserMedia: (_constraints, stream) => stream,
     gate: transcription.promise,
   });
@@ -304,7 +220,7 @@ test("a take can't start while the last one is still transcribing", async (t) =>
 test("cancel abandons a transcription: its text never arrives and the next take can start", async (t) => {
   const transcription = deferred();
   const harness = await mountVoiceDraft(t, {
-    settings: SIGNED_IN_CLOUD,
+    settings: BYOK_TAKE,
     getUserMedia: (_constraints, stream) => stream,
     gate: transcription.promise,
   });
@@ -333,7 +249,7 @@ test("cancel abandons a transcription: its text never arrives and the next take 
 test("unmount cancels the dispatched transcription and still removes the recorded file", async (t) => {
   const transcription = deferred();
   const harness = await mountVoiceDraft(t, {
-    settings: SIGNED_IN_CLOUD,
+    settings: BYOK_TAKE,
     getUserMedia: (_constraints, stream) => stream,
     gate: transcription.promise,
   });
@@ -351,7 +267,7 @@ test("unmount cancels the dispatched transcription and still removes the recorde
 
 test("a microphone that won't open is reported apart from a failed transcription", async (t) => {
   const harness = await mountVoiceDraft(t, {
-    settings: SIGNED_IN_CLOUD,
+    settings: BYOK_TAKE,
     getUserMedia: () => {
       throw new Error("NotAllowedError");
     },
@@ -368,7 +284,7 @@ test("a microphone that won't open is reported apart from a failed transcription
 test("the agent's spoken requests expand snippets, like dictation", async (t) => {
   const harness = await mountVoiceDraft(t, {
     settings: {
-      ...SIGNED_IN_CLOUD,
+      ...BYOK_TAKE,
       snippets: [{ trigger: "my sig", replacement: "Best, Saket" }],
     },
     getUserMedia: (_constraints, stream) => stream,
@@ -391,7 +307,7 @@ test("the agent's spoken requests expand snippets, like dictation", async (t) =>
 test("the agent's Esc belongs to a recording take, and an unmount mid-take frees the mic", async (t) => {
   const transcription = deferred();
   const harness = await mountVoiceDraft(t, {
-    settings: SIGNED_IN_CLOUD,
+    settings: BYOK_TAKE,
     getUserMedia: (_constraints, stream) => stream,
     gate: transcription.promise,
     agent: true,
@@ -427,7 +343,7 @@ test("the agent's Esc belongs to a recording take, and an unmount mid-take frees
 test("a refused start leaves the transcribing take's intent alone", async (t) => {
   const transcription = deferred();
   const harness = await mountVoiceDraft(t, {
-    settings: SIGNED_IN_CLOUD,
+    settings: BYOK_TAKE,
     getUserMedia: (_constraints, stream) => stream,
     gate: transcription.promise,
     agent: true,
@@ -459,7 +375,7 @@ for (const phase of ["admission", "microphone", "unmount", "stop"]) {
     const pending = deferred();
     let stopped = 0;
     const h = await mountVoiceDraft(t, {
-      settings: SIGNED_IN_CLOUD,
+      settings: BYOK_TAKE,
       agent: true,
       admission: ["admission", "stop"].includes(phase)
         ? async (state) => {
@@ -507,7 +423,7 @@ for (const admission of [
 ]) {
   test("missing, refused or rejected Agent admission never opens capture", async (t) => {
     const h = await mountVoiceDraft(t, {
-      settings: SIGNED_IN_CLOUD,
+      settings: BYOK_TAKE,
       agent: true,
       getUserMedia: (_constraints, stream) => stream,
     });
@@ -518,143 +434,6 @@ for (const admission of [
     assert.equal(h.opened.length, 0);
   });
 }
-
-test("the Agent streams 16 kHz PCM without inline cleanup, skips temp disk upload, and reports Cloud streaming usage", async (t) => {
-  const h = await mountVoiceDraft(t, {
-    settings: { ...SIGNED_IN_CLOUD, snippets: [] },
-    agent: true,
-    getUserMedia: (_constraints, stream) => stream,
-  });
-
-  const sentFrames = [];
-  const startedOpts = [];
-  const usageCalls = [];
-  let stopCalls = 0;
-
-  globalThis.AudioWorkletNode = class StreamingWorkletNode {
-    constructor() {
-      this.port = {
-        onmessage: null,
-        postMessage: (msg) => {
-          if (msg === "stop") {
-            const pcm = new Int16Array([4000, -4000, 5000, -5000]);
-            this.port.onmessage?.({ data: pcm.buffer });
-            this.port.onmessage?.({ data: "flushed" });
-          }
-        },
-      };
-    }
-    connect() {}
-    disconnect() {}
-  };
-
-  Object.assign(globalThis.window.electronAPI, {
-    getSttConfig: async () => ({
-      success: true,
-      dictation: { mode: "streaming" },
-      streamingProvider: "gemini",
-      geminiPipeline: "gemma31",
-    }),
-    geminiStreamingStart: async (opts) => {
-      startedOpts.push(opts);
-      return { success: true, usedWarmConnection: true };
-    },
-    geminiStreamingSend: (buf) => sentFrames.push(buf.byteLength),
-    geminiStreamingFinalize: async () => ({
-      success: true,
-      text: "summarize this screen",
-      model: "gemini-3.5-transcribe-live",
-      asrFinalMs: 185,
-      audioBytesSent: 8,
-    }),
-    geminiStreamingStop: async () => {
-      stopCalls += 1;
-      return {
-        success: true,
-        text: "summarize this screen",
-        model: "gemini-3.5-transcribe-live",
-        audioBytesSent: 8,
-      };
-    },
-    onGeminiPartialTranscript: () => () => {},
-    onGeminiFinalTranscript: () => () => {},
-    onGeminiError: () => () => {},
-    onGeminiSessionEnd: () => () => {},
-    cloudStreamingUsage: async (text, durationSeconds, opts) => {
-      usageCalls.push({ text, durationSeconds, opts });
-      return { success: true };
-    },
-  });
-
-  await React.act(async () => {
-    assert.equal(await h.voice().start(), "started");
-    await settle();
-  });
-  await React.act(async () => {
-    h.voice().stop("submit");
-    await settle();
-  });
-
-  assert.equal(startedOpts.length, 1);
-  assert.equal(startedOpts[0].provider, "gemini");
-  assert.equal(startedOpts[0].pipelineOptions, undefined, "agent voice skips inline Gemma cleanup");
-  assert.deepEqual(sentFrames, [8]);
-  assert.equal(stopCalls, 1);
-  assert.deepEqual(h.transcribed, [], "streaming take skips batch file upload");
-  assert.deepEqual(h.deleted, [], "streaming take writes no temp disk file");
-  assert.deepEqual(h.transcripts, ["submit:summarize this screen"]);
-  assert.equal(usageCalls.length, 1);
-  assert.equal(usageCalls[0].text, "summarize this screen");
-  assert.equal(usageCalls[0].opts.sttProvider, "gemini");
-});
-
-test("the Agent falls back to the parallel MediaRecorder take when streaming start or socket fails", async (t) => {
-  const h = await mountVoiceDraft(t, {
-    settings: SIGNED_IN_CLOUD,
-    agent: true,
-    getUserMedia: (_constraints, stream) => stream,
-  });
-
-  globalThis.AudioWorkletNode = class StreamingWorkletNode {
-    constructor() {
-      this.port = {
-        onmessage: null,
-        postMessage: (msg) => {
-          if (msg === "stop") this.port.onmessage?.({ data: "flushed" });
-        },
-      };
-    }
-    connect() {}
-    disconnect() {}
-  };
-
-  Object.assign(globalThis.window.electronAPI, {
-    getSttConfig: async () => ({
-      success: true,
-      dictation: { mode: "streaming" },
-      streamingProvider: "gemini",
-    }),
-    geminiStreamingStart: async () => ({
-      success: false,
-      error: "Gateway unreachable",
-    }),
-    geminiStreamingSend: () => {},
-    geminiStreamingFinalize: async () => ({ success: false }),
-    geminiStreamingStop: async () => ({ success: true, text: "" }),
-  });
-
-  await React.act(async () => {
-    assert.equal(await h.voice().start(), "started");
-    await settle();
-  });
-  await React.act(async () => {
-    h.voice().stop("submit");
-    await settle();
-  });
-
-  assert.equal(h.transcribed.length, 1, "batch MediaRecorder fallback ran seamlessly");
-  assert.deepEqual(h.transcripts, ["submit:hello there"]);
-});
 
 for (const { label, provider, adapter, model, keyField, keyValue } of [
   {
@@ -679,8 +458,7 @@ for (const { label, provider, adapter, model, keyField, keyValue } of [
       await t.test(finalStatus, async (t) => {
         const h = await mountVoiceDraft(t, {
           settings: {
-            ...SIGNED_IN_CLOUD,
-            isSignedIn: false,
+            ...BYOK_TAKE,
             cloudTranscriptionMode: "byok",
             cloudTranscriptionProvider: provider,
             cloudTranscriptionModel: model,

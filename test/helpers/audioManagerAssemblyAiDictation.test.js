@@ -21,7 +21,6 @@ test("AssemblyAI Dictation sends the recording and keyterms, and hands back both
     openaiApiKey: "",
     customDictionary: ["Piha"],
     snippets: [],
-    sharedDictionaryHints: { space: [], workspace: [] },
   });
   const payloads = [];
   loaded.window.electronAPI.proxyAssemblyAiTranscription = async (payload) => {
@@ -73,10 +72,7 @@ async function loadCleanupManager(t) {
   const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
   t.after(() => service.destroy());
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
   useSettingsStore.setState({
-    isSignedIn: false,
     useCleanupModel: true,
     cleanupMode: "local",
     cleanupProvider: "local",
@@ -108,44 +104,11 @@ async function loadCleanupManager(t) {
   return {
     window,
     manager,
-    vite,
     dictate,
     cleanupRequests,
-    usePolicyStore,
     setSettings: (next) => useSettingsStore.setState(next),
   };
 }
-
-test("personal STT with optional managed cleanup sends the verbatim text to Bedrock", async (t) => {
-  const { manager, window, vite, setSettings, usePolicyStore } = await loadCleanupManager(t);
-  const {
-    assemblyAiPolicy,
-    loadAssemblyAiDictationCatalog,
-    setManagedBedrockCleanup,
-  } = require("./harness/policyFixtures");
-  await loadAssemblyAiDictationCatalog(vite);
-  usePolicyStore.setState(assemblyAiPolicy(true, true));
-  await setManagedBedrockCleanup(vite, "managed_default");
-  setSettings({
-    transcriptionMode: "providers",
-    useLocalWhisper: false,
-    cloudTranscriptionMode: "byok",
-    cloudTranscriptionProvider: "assemblyai",
-    cloudTranscriptionModel: "dictation",
-    assemblyaiApiKey: "fixture",
-    enterpriseSetupMode: "auto",
-  });
-  window.electronAPI.proxyAssemblyAiTranscription = async () => ({
-    text: VERBATIM,
-    cleanedText: CLEANED,
-  });
-  const cleanup = t.mock.fn(async () => "Cleaned by Bedrock.");
-  manager.processWithReasoningModel = cleanup;
-  assert.equal(manager.isRecordingAllowedByPolicy(), true);
-  const result = await manager.processWithOpenAIAPI(new Blob(["audio"], { type: "audio/webm" }));
-  assert.equal(result.text, "Cleaned by Bedrock.");
-  assert.deepEqual(cleanup.mock.calls[0].arguments.slice(0, 2), [VERBATIM, "managed-model"]);
-});
 
 test("a spoken snippet survives a provider rewrite for expansion after dictation", async (t) => {
   const { dictate, cleanupRequests, setSettings } = await loadCleanupManager(t);
@@ -278,22 +241,6 @@ test("the assistant's name, with no assistant to hear it, is still cleaned", asy
   );
 });
 
-test("a workspace that keeps AI processing on the device gets no cloud rewrite", async (t) => {
-  const { managedPolicy } = require("./harness/policyFixtures");
-  const { dictate, usePolicyStore, cleanupRequests } = await loadCleanupManager(t);
-  usePolicyStore.setState({
-    status: "managed",
-    managed: true,
-    appVersion: "1.12.0",
-    policy: managedPolicy({ llm: { allowedModes: ["local"], allowedLocalModels: ["test-model"] } }),
-    accountId: "account",
-    authGeneration: 1,
-  });
-
-  assert.notEqual(await dictate(VERBATIM, CLEANED), CLEANED);
-  assert.equal(cleanupRequests.includes(CLEANED), false);
-});
-
 test("a rewrite of a transcript that recited the dictionary is not used", async (t) => {
   const loaded = await loadAudioManager(t, {
     cachePrefix: "openwhispr-assemblyai-dictation-echo-",
@@ -308,7 +255,6 @@ test("a rewrite of a transcript that recited the dictionary is not used", async 
     assemblyaiApiKey: "aai-key",
     customDictionary: ["Piha", "OpenWhispr", "Orukeet"],
     snippets: [],
-    sharedDictionaryHints: { space: [], workspace: [] },
   });
   loaded.window.electronAPI.proxyAssemblyAiTranscription = async () => ({
     text: "Move the meeting to Thursday. Piha, OpenWhispr, Orukeet",

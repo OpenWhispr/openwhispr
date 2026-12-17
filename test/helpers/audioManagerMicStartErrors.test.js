@@ -19,7 +19,6 @@ async function managerWhoseMicFails(t, error) {
     isProcessing: false,
     isStreaming: false,
     _streamingStopPromise: null,
-    isRecordingAllowedByPolicy: () => true,
     preparedMicCapture: { take: async () => null },
     getAudioConstraints: async () => ({ audio: {} }),
     _startPcmTap: () => null,
@@ -82,12 +81,12 @@ test("a batch start that fails for another reason keeps the generic report", asy
 });
 
 test("a streaming start that fails for another reason keeps its own report", async (t) => {
-  const failure = Object.assign(new Error("expired"), { code: "AUTH_EXPIRED" });
+  const failure = Object.assign(new Error("offline"), { code: "NETWORK_ERROR" });
   const { manager, errors } = await managerWhoseMicFails(t, failure);
 
   await manager.startStreamingRecording();
 
   assert.equal(errors.length, 1);
-  assert.equal(errors[0].code, "AUTH_EXPIRED");
-  assert.equal(errors[0].title, "Sign-in Required");
+  assert.equal(errors[0].code, "NETWORK_ERROR");
+  assert.equal(errors[0].title, "streaming.errors.cloudUnreachable.title");
 });

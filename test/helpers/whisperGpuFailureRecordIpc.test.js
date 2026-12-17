@@ -1,4 +1,4 @@
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -193,7 +193,7 @@ function createHandlers({
   const context = new Proxy(target, {
     get: (value, property) => (property in value ? value[property] : anything()),
   });
-  IPCHandlers.prototype.setupHandlers.call(withDevicePolicy(context));
+  IPCHandlers.prototype.setupHandlers.call(withHandlerState(context));
   context._attachWhisperServerListeners(serverManager);
   const invoke = (channel) => handlers.get(channel)({ sender: { isDestroyed: () => true } });
   return { serverManager, invoke, envWrites, getStopServerCalls: () => stopServerCalls };

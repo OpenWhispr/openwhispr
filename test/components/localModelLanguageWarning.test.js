@@ -15,19 +15,14 @@ function translate(dict, key, params = {}) {
   );
 }
 
-async function mountPicker(
-  t,
-  { dict = en, language = "en", electronAPI, policyAllowed = () => true, settings, pickerProps }
-) {
+async function mountPicker(t, { dict = en, language = "en", electronAPI, settings, pickerProps }) {
   const { dom, container, render } = await mountAuditDom(t);
   globalThis.__langWarnI18n = {
     t: (key, params) => translate(dict, key, params),
     i18n: { language },
   };
-  globalThis.__langWarnPolicyAllowed = policyAllowed;
   t.after(() => {
     delete globalThis.__langWarnI18n;
-    delete globalThis.__langWarnPolicyAllowed;
   });
 
   dom.electronAPI = {
@@ -48,8 +43,6 @@ async function mountPicker(
       "react-i18next": `export const useTranslation = () => globalThis.__langWarnI18n;`,
       "/i18n": `export const normalizeUiLanguage = value => value || "en"; export default { language: "en", changeLanguage: async () => {} };`,
       "/stores/settingsStore": `export * from "/stores/settingsStore.ts";`,
-      "/hooks/usePolicy": `export const usePolicySnapshot = () => ({ status: "unmanaged" }); export const useAssemblyAiDictationCleanup = () => false; export const useGeminiSmartModeAllowed = () => true; export const useByokTranscriptionModelAllowed = () => () => true;`,
-      "/stores/policyRules": `export * from "/stores/policyRules.ts"; export const isLocalModelAllowedByPolicy = (_policy, _scope, modelId) => globalThis.__langWarnPolicyAllowed(modelId);`,
       "/hooks/useModelDownload": `export const LOCAL_MODELS_CHANGED_EVENT = "openwhispr-local-models-changed"; export const useModelDownload = () => ({ downloads: {}, downloadModel() {}, confirmDeleteModel() {}, deleteModel() {}, cancelDownload() {}, isDownloadingModel: () => false, isCancellingModel: () => false });`,
       "/hooks/useDialogs": `export const useDialogs = () => ({ confirmDialog: {}, showConfirmDialog() {}, hideConfirmDialog() {} });`,
       "/ui/dialog": `export const ConfirmDialog = () => null;`,
@@ -275,10 +268,9 @@ test("all-incompatible tab with differing unsupported subsets falls back to accu
   );
 });
 
-test("mixed tabs omit the banner, keep compatible cards clean, link aria-describedby on incompatible cards, and suppress on unavailable/policyBlocked cards", async (t) => {
+test("mixed tabs omit the banner, keep compatible cards clean, link aria-describedby on incompatible cards, and suppress on unavailable cards", async (t) => {
   const { container, dom } = await mountPicker(t, {
     settings: { preferredLanguage: "fr", spokenLanguages: [] },
-    policyAllowed: (modelId) => modelId !== "nemotron-speech-streaming-en-0.6b",
     pickerProps: {
       selectedLocalProvider: "nvidia",
       selectedLocalModel: "parakeet-tdt-0.6b-v3",
@@ -290,7 +282,6 @@ test("mixed tabs omit the banner, keep compatible cards clean, link aria-describ
           { model: "parakeet-tdt-0.6b-v3", downloaded: true },
           { model: "parakeet-unified-en-0.6b", downloaded: true },
           { model: "parakeet-tdt-110m-en", downloaded: true, success: false },
-          { model: "nemotron-speech-streaming-en-0.6b", downloaded: true },
         ],
       }),
     },
@@ -309,9 +300,6 @@ test("mixed tabs omit the banner, keep compatible cards clean, link aria-describ
 
   const unavailable = findCard(container, "Parakeet TDT 110M EN");
   assert.equal(unavailable.button.getAttribute("aria-describedby"), null);
-
-  const blocked = findCard(container, "Nemotron Speech Streaming EN 0.6B");
-  assert.equal(blocked.button.getAttribute("aria-describedby"), null);
 });
 
 test("Cohere v1 warns per card on non-English spoken languages under auto while Cohere v2 stays clean with Recommended", async (t) => {

@@ -88,7 +88,6 @@ const MOCKS = {
         stop() { globalThis.__voice.events.push("stopReading"); } };
     }
   `,
-  "/lib/accountScopeMirror": `export function mirrorActiveAccountScope() { return () => {}; }`,
   "/notes/AssistantNoteUndoListener": `export default function Listener() { return null; }`,
 };
 
@@ -2049,7 +2048,7 @@ test("a caret answer an answer card then waits on opens the modal while its turn
   assert.deepEqual(released, ["caret-1"], "a card means it won't be typed");
 });
 
-for (const action of ["dismiss", "Stop", "account change", "unmount", "newer request"]) {
+for (const action of ["dismiss", "Stop", "unmount", "newer request"]) {
   test(`${action} cancels a voice answer while native caret validation is pending`, async (t) => {
     const view = await mountWindow(t);
     const Module = require("node:module");
@@ -2107,11 +2106,6 @@ for (const action of ["dismiss", "Stop", "account change", "unmount", "newer req
       await view.settle();
       await React.act(async () => view.button("Stop").click());
       assert.equal(globalThis.__chat.cancels, 1);
-    } else if (action === "account change") {
-      const auth = await view.vite.ssrLoadModule("/lib/authRequestContext.ts");
-      await React.act(async () =>
-        auth.observeAuthTokenStateEvent({ generation: 1, hasToken: true })
-      );
     } else if (action === "unmount") await view.unmount();
     else await React.act(async () => view.main.handlers.command({ text: "Newer request" }));
     await React.act(async () => {
@@ -2376,23 +2370,6 @@ test("New chat drops the previous press capture", async (t) => {
   await write(view, "new chat request");
   assert.equal(globalThis.__chat.newChats, 1);
   assert.equal(globalThis.__chat.sentOptions[0].selectedContext, undefined);
-});
-
-test("an account boundary drops a transcript already waiting on press capture", async (t) => {
-  const view = await mountWindow(t);
-  const selection = defer();
-  view.happyWindow.electronAPI.captureSelectedText = () => selection.promise;
-  const auth = await view.vite.ssrLoadModule("/lib/authRequestContext.ts");
-  await React.act(async () => auth.observeAuthTokenStateEvent({ generation: 1, hasToken: true }));
-  await React.act(async () => view.main.handlers.hotkey({ external: true }));
-  await React.act(async () =>
-    globalThis.__voice.callbacks.onTranscript("previous account task", "submit")
-  );
-  await React.act(async () => {
-    auth.observeAuthTokenStateEvent({ generation: 2, hasToken: true });
-    selection.resolve({ status: "selected", text: "previous account selection" });
-  });
-  assert.deepEqual(globalThis.__chat.sent, []);
 });
 
 test("an unsuccessful agent fork leaves the current take intact", async (t) => {

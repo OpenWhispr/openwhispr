@@ -5,6 +5,7 @@ import { cn } from "./lib/utils";
 import { calendarProviders } from "../config/agentCapabilities";
 import { useCalendarConnect } from "../hooks/useCalendarConnect";
 import type { CalendarProvider } from "../utils/calendarConnect";
+import { useCalendarOAuthAvailability } from "../utils/calendarOAuthAvailability";
 import googleCalendarLogo from "../assets/icons/google-calendar.svg";
 import microsoftCalendarLogo from "../assets/icons/microsoft-calendar.webp";
 import appleCalendarLogo from "../assets/icons/apple-calendar.webp";
@@ -20,7 +21,10 @@ const PROVIDERS: Record<CalendarProvider, { name: string; logo: string }> = {
 export default function ConnectCalendarCard() {
   const { t } = useTranslation();
   const { connecting, error, appleDenied, connect, cancel } = useCalendarConnect();
+  const providers = calendarProviders(useCalendarOAuthAvailability());
   const title = t("upcoming.connectCalendar");
+
+  if (providers.length === 0) return null;
 
   return (
     <EmptyStateCard
@@ -29,7 +33,7 @@ export default function ConnectCalendarCard() {
       description={t("upcoming.connectCalendarDescription")}
     >
       <div role="group" aria-label={title} className="flex gap-3 self-stretch">
-        {calendarProviders().map((id) => {
+        {providers.map((id) => {
           const { name, logo } = PROVIDERS[id];
           const isConnecting = connecting === id;
           return (

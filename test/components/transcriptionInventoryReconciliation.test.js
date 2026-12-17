@@ -62,7 +62,6 @@ test("retained transcription pickers reconcile confirmed inventories, skip reloa
         const dialogs = {confirmDialog: {open: false}, showConfirmDialog: noop, hideConfirmDialog: noop, showAlertDialog: noop};
         export const useDialogs = () => dialogs;`,
       "/components/ui/useToast": `const context = {toast() {}}; export const useToast = () => context;`,
-      "/hooks/usePolicy": `const policy = {status: "unmanaged", policy: null}; export const usePolicySnapshot = () => policy; export const useAssemblyAiDictationCleanup = () => false; export const useGeminiSmartModeAllowed = () => true; export const useByokTranscriptionModelAllowed = () => () => true;`,
       "/i18n": `export const normalizeUiLanguage = value => value || "en"; export default {language: "en", changeLanguage: async () => {}};`,
       "/stores/settingsStore": `export * from "/stores/settingsStore.ts";`,
     },
@@ -70,8 +69,6 @@ test("retained transcription pickers reconcile confirmed inventories, skip reloa
   const { default: Picker } = await vite.ssrLoadModule("/components/TranscriptionModelPicker.tsx");
   const { PanelVisibleProvider } = await vite.ssrLoadModule("/components/ui/usePanelVisible.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
   let choices = {
     dictation: { model: parakeet, provider: "nvidia" },
     meeting: { model: survivor, provider: "nvidia" },
@@ -209,7 +206,6 @@ test("retained transcription pickers reconcile confirmed inventories, skip reloa
     useLocalWhisper: true,
     localTranscriptionProvider: "whisper",
     whisperModel: "",
-    enterpriseTranscriptionSetupMode: "manual",
   });
   const downloadSelections = [];
   const renderDownloadPicker = () =>
@@ -260,7 +256,6 @@ test("retained transcription pickers reconcile confirmed inventories, skip reloa
     useLocalWhisper: true,
     localTranscriptionProvider: "whisper",
     whisperModel: "",
-    enterpriseTranscriptionSetupMode: "manual",
   });
   await clickDownload();
   await React.act(async () => root.unmount());

@@ -8,8 +8,7 @@ const { installInteractiveDom } = require("../lib/interactiveDom");
 async function setup(t, focused = true) {
   const toasts = [],
     dismissed = [],
-    calls = [],
-    pushes = [];
+    calls = [];
   const listeners = new Map();
   // Main's claim: each recovery is offered by one window, once.
   const claimed = new Set();
@@ -38,17 +37,12 @@ async function setup(t, focused = true) {
           listeners.set("note", cb);
           return () => listeners.delete("note");
         },
-        onActiveAccountScopeChanged: (cb) => {
-          listeners.set("scope", cb);
-          return () => listeners.delete("scope");
-        },
       },
     },
   });
   const container = installInteractiveDom(t);
   globalThis.document.hasFocus = () => focused;
   globalThis.__assistantUndoToast = {
-    pushes,
     toast: (props) => {
       toasts.push(props);
       return `toast-${toasts.length}`;
@@ -57,7 +51,6 @@ async function setup(t, focused = true) {
   };
   const vite = await createRendererServer(t, {
     mockModules: {
-      "/services/SyncService": `export const syncService = { debouncedPush: (...args) => globalThis.__assistantUndoToast.pushes.push(args) };`,
       "/ui/useToast": "export const useToast = () => globalThis.__assistantUndoToast;",
     },
   });
@@ -74,7 +67,6 @@ async function setup(t, focused = true) {
     toasts,
     dismissed,
     calls,
-    pushes,
     claimed,
     emit,
     setResult: (value) => {
@@ -113,7 +105,6 @@ test("a background window offers Undo once focused; it targets the edited note",
   assert.equal(state.toasts[0].actions[0].dismissOnClick, false);
   await React.act(async () => state.toasts[0].actions[0].onClick());
   assert.deepEqual(state.calls, ["first"]);
-  assert.deepEqual(state.pushes, [["note", 7]]);
   assert.ok(state.dismissed.includes("toast-1"));
 });
 
@@ -153,7 +144,6 @@ test("a later edit replaces the old toast and unavailable Undo explains the refu
   assert.deepEqual(state.calls, ["second"]);
   assert.match(state.toasts[2].description, /changed.*Undo/);
   assert.ok(state.dismissed.includes("toast-2"), "a refused Undo cannot be clicked again");
-  assert.deepEqual(state.pushes, []);
 });
 
 test("a failed restore keeps the toast; closing it retires only its recovery", async (t) => {
@@ -179,7 +169,6 @@ test("Undo errors stay visible and double clicks cannot issue parallel restores"
   );
   assert.deepEqual(state.calls, ["first"]);
   assert.match(state.toasts[1].description, /Could not undo/);
-  assert.deepEqual(state.pushes, []);
 });
 
 test("a click on a toast that is animating out after its Undo does nothing", async (t) => {
@@ -191,25 +180,4 @@ test("a click on a toast that is animating out after its Undo does nothing", asy
   await React.act(async () => state.toasts[0].actions[0].onClick());
   assert.deepEqual(state.calls, ["first"]);
   assert.equal(state.toasts.length, 1, "no error toast after a successful Undo");
-});
-
-test("scope changes dismiss old note names and ignore an outstanding list response", async (t) => {
-  const state = await setup(t);
-  state.setEdits([one]);
-  await state.emit("note");
-  let release;
-  const original = globalThis.window.electronAPI.getNoteUndos;
-  globalThis.window.electronAPI.getNoteUndos = () =>
-    new Promise((resolve) => {
-      release = resolve;
-    });
-  const old = state.emit("note");
-  await new Promise((resolve) => setImmediate(resolve));
-  globalThis.window.electronAPI.getNoteUndos = original;
-  state.setEdits([]);
-  await state.emit("scope");
-  release([{ ...one, token: "stale" }]);
-  await old;
-  assert.equal(state.toasts.length, 1);
-  assert.ok(state.dismissed.includes("toast-1"));
 });

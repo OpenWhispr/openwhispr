@@ -12,6 +12,7 @@ import {
 } from "../../../stores/agentInteractionStore";
 import { CONNECTION_TARGET_NAMES, calendarProviders } from "../../../config/agentCapabilities";
 import type { CalendarProvider } from "../../../utils/calendarConnect";
+import { useCalendarOAuthAvailability } from "../../../utils/calendarOAuthAvailability";
 import type { ConnectionTarget, InteractionPayload } from "../../../types/agentInteractions";
 import gmailMark from "../../../assets/icons/gmail.svg";
 import slackMark from "../../../assets/icons/slack.svg";
@@ -214,6 +215,7 @@ export function ConnectionCard({
   const { t } = useTranslation();
   // The calendar picked on a "connect a calendar" card.
   const [provider, setProvider] = useState<CalendarProvider>();
+  const calendarAvailability = useCalendarOAuthAvailability();
   const { target, reason } = payload;
   const working = entry.state === "working";
   const connect = (picked?: CalendarProvider, token?: string) => {
@@ -236,7 +238,7 @@ export function ConnectionCard({
     >
       {target === "calendar" && !working && (
         <div className="mt-2 flex flex-wrap gap-2">
-          {calendarProviders().map((option) => (
+          {calendarProviders(calendarAvailability).map((option) => (
             <button
               key={option}
               type="button"

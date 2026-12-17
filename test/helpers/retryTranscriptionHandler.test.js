@@ -1,4 +1,4 @@
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -18,12 +18,7 @@ let selfHostedHeaders = JSON.stringify({
   dictation: [{ name: "X-API-Key", value: "dictation-key" }],
   upload: [{ name: "X-API-Key", value: "upload-key" }],
 });
-let policySnapshot = { success: true, managed: false };
-// A lookup that doesn't answer until the test lets it.
-let policyLookupGate = null;
-let accountWorkspaces = [];
 const broadcasts = [];
-let tokenState = { token: "test-token", generation: 1 };
 let fetchResponse = () => ({
   ok: true,
   status: 200,
@@ -47,9 +42,6 @@ const electronStub = {
   },
   net: {
     fetch: async (url, init) => {
-      if (String(url).endsWith("/api/workspaces")) {
-        return { ok: true, json: async () => ({ data: accountWorkspaces }) };
-      }
       fetches.push({ url: String(url), init });
       return fetchResponse(String(url), init);
     },
@@ -58,7 +50,6 @@ const electronStub = {
     static getAllWindows() {
       return [];
     }
-    // Cloud retries need a window to read auth from; a sender opts in with one.
     static fromWebContents(sender) {
       return sender?.window ?? null;
     }
@@ -89,15 +80,11 @@ const WAV_BUFFER = Buffer.concat([
   Buffer.alloc(32),
 ]);
 const CONVERTED_WAV = Buffer.concat([WAV_BUFFER, Buffer.from("converted")]);
-// Just over the inline upload limit, so an OpenWhispr Cloud retry is chunked.
-const CHUNKED_BUFFER = Buffer.alloc(4 * 1024 * 1024 + 1);
-const CLOUD_CHUNKS = ["chunk-000.mp3", "chunk-001.mp3", "chunk-002.mp3", "chunk-003.mp3"];
 
 // Conversion is mocked rather than run: spawning ffmpeg from a unit test would
 // make it slow and dependent on the runner having a usable binary.
 const wavConversions = [];
 let convertBehavior = async () => CONVERTED_WAV;
-let prepareUploadBehavior;
 let localReasoningBehavior = async () => "local output";
 let localReasoningCancel = () => {};
 
@@ -118,12 +105,6 @@ const piecesOf = (count) => async (_inputPath, outputDir) => {
   return { chunkPaths, durationSeconds: count * 240 };
 };
 let splitBehavior = piecesOf(1);
-// The OpenWhispr Cloud retry's chunker, faked: four tiny pieces.
-const cloudChunks = async (_inputPath, chunkDir) => {
-  const chunkPaths = CLOUD_CHUNKS.map((name) => path.join(chunkDir, name));
-  for (const chunkPath of chunkPaths) fs.writeFileSync(chunkPath, "audio");
-  return { chunkPaths, durationSeconds: 120 };
-};
 
 const cortiCalls = [];
 const tinfoilCalls = [];
@@ -145,16 +126,6 @@ Module._load = function loadWithMocks(request, parent, isMain) {
           cancel: (id) => localReasoningCancel(id),
         },
       };
-    if (request === "./providerUploadAudio") {
-      const real = originalLoad.call(this, request, parent, isMain);
-      return {
-        ...real,
-        prepareProviderUpload: (...args) =>
-          prepareUploadBehavior
-            ? prepareUploadBehavior(...args)
-            : real.prepareProviderUpload(...args),
-      };
-    }
     if (request === "./cortiTranscription") {
       return {
         transcribeAudio: async (opts) => {
@@ -172,39 +143,6 @@ Module._load = function loadWithMocks(request, parent, isMain) {
         getTinfoilChatModels: () => [],
       };
     }
-    if (request === "./workspacePolicyManager")
-      return {
-        ...originalLoad.call(this, request, parent, isMain),
-        createWorkspacePolicyManager: () => ({
-          getPolicy: async ({ expectedAuthGeneration = tokenState.generation }) => {
-            await policyLookupGate;
-            return {
-              ...policySnapshot,
-              accountId: "account-a",
-              authGeneration: expectedAuthGeneration,
-            };
-          },
-          heldPolicy: () => null,
-        }),
-      };
-    if (request === "./tokenStore") {
-      return {
-        ...originalLoad.call(this, request, parent, isMain),
-        get: () => tokenState.token,
-        getState: () => ({ ...tokenState }),
-      };
-    }
-    // Chunk retries back off for seconds; the tests only need them to happen.
-    if (request === "./cloudChunkPolicy")
-      return { ...originalLoad.call(this, request, parent, isMain), chunkRetryDelayMs: () => 0 };
-    if (request === "./accountScopeBinding")
-      return {
-        ...originalLoad.call(this, request, parent, isMain),
-        resolveActiveAccountScope: ({ generation }) => ({
-          accountId: "account-a",
-          authGeneration: generation,
-        }),
-      };
     if (request === "./windowBroadcast") {
       return { broadcastToWindows: (...args) => broadcasts.push(args) };
     }
@@ -249,26 +187,14 @@ function buildFakeThis() {
   ]);
   const target = {
     sessionId: "test-session",
-    _enterpriseAudioBinding: null,
-    _enterpriseAudioOwner: null,
-    _enterpriseAudioScope: null,
-    _enterpriseAudioScopeRevision: 0,
     _uploadCancelRegistry:
       require("../../src/helpers/uploadCancelRegistry").createUploadCancelRegistry(),
     audioStorageManager: {
-      // 7 is a stored WebM recording, 8 one already in WAV, 9 one too large to
-      // upload inline.
+      // 7 is a stored WebM recording, 8 one already in WAV.
       getAudioBuffer: (id) =>
-        id === 7 || id === 10
-          ? Buffer.from([1, 2, 3])
-          : id === 8
-            ? WAV_BUFFER
-            : id === 9
-              ? CHUNKED_BUFFER
-              : null,
+        id === 7 || id === 10 ? Buffer.from([1, 2, 3]) : id === 8 ? WAV_BUFFER : null,
     },
     databaseManager: {
-      activeAccountId: null,
       updateTranscriptionText: (id, text) => textUpdates.push({ id, text }),
       updateTranscriptionStatus: (id, status) => statusUpdates.push({ id, status }),
       updateTranscriptionAudio: () => {},
@@ -309,29 +235,17 @@ function buildFakeThis() {
 
 let retryHandler;
 let fakeThis;
-test.before(async (t) => {
-  const originalApiUrl = process.env.OPENWHISPR_API_URL;
-  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
-  t.after(() => {
-    if (originalApiUrl === undefined) delete process.env.OPENWHISPR_API_URL;
-    else process.env.OPENWHISPR_API_URL = originalApiUrl;
-  });
+test.before(async () => {
   delete require.cache[handlersModulePath];
   const IPCHandlers = require(handlersModulePath);
   const Ctor = IPCHandlers.default || IPCHandlers;
   fakeThis = buildFakeThis();
   fakeThis.transcribeLocalFile = Ctor.prototype.transcribeLocalFile.bind(fakeThis);
-  fakeThis._retireDisallowedProductWork =
-    Ctor.prototype._retireDisallowedProductWork.bind(fakeThis);
-  Ctor.prototype.setupHandlers.call(withDevicePolicy(fakeThis));
-  await fakeThis.refreshEffectivePolicy();
+  fakeThis.runAudioOperation = Ctor.prototype.runAudioOperation.bind(fakeThis);
+  Ctor.prototype.setupHandlers.call(withHandlerState(fakeThis));
   retryHandler = handlers.get("retry-transcription");
   assert.ok(retryHandler, "retry-transcription must be registered");
 });
-
-// Tests that switch the token restore an older generation afterwards, which a
-// real token never does; the effective policy re-reads the restored identity.
-test.beforeEach(() => fakeThis.refreshEffectivePolicy());
 
 test.after(() => {
   Module._load = originalLoad;
@@ -369,22 +283,6 @@ test("retry: custom misconfiguration fails closed with a coded error", async () 
     assert.equal(result.success, false, cloudTranscriptionBaseUrl);
     assert.equal(result.code, "CUSTOM_ENDPOINT_INVALID", cloudTranscriptionBaseUrl);
   }
-  assert.equal(fetches.length, 0);
-});
-
-test("retry: openwhispr cloud masks a leftover BYOK misconfiguration", async () => {
-  fetches.length = 0;
-  const result = await invoke({
-    cloudTranscriptionProvider: "custom",
-    cloudTranscriptionMode: "openwhispr",
-    transcriptionMode: "providers",
-    cloudTranscriptionBaseUrl: "",
-  });
-  // BrowserWindow.fromWebContents is stubbed to null, so the cloud branch
-  // produces no result — but the route error must NOT surface.
-  assert.equal(result.success, false);
-  assert.notEqual(result.code, "CUSTOM_ENDPOINT_INVALID");
-  assert.match(result.error, /No transcription engine available/);
   assert.equal(fetches.length, 0);
 });
 
@@ -635,243 +533,6 @@ test("retry: an unclassified local failure keeps the engine's own message", asyn
   );
 });
 
-const CLOUD_SETTINGS = {
-  transcriptionMode: "providers",
-  cloudTranscriptionMode: "openwhispr",
-  cloudTranscriptionProvider: "openai",
-};
-
-async function withCloudResponse(t, respond, id, settings = CLOUD_SETTINGS) {
-  const originalFetchResponse = fetchResponse;
-  const originalSplitBehavior = splitBehavior;
-  const originalApiUrl = process.env.OPENWHISPR_API_URL;
-  t.after(() => {
-    fetchResponse = originalFetchResponse;
-    splitBehavior = originalSplitBehavior;
-    if (originalApiUrl === undefined) delete process.env.OPENWHISPR_API_URL;
-    else process.env.OPENWHISPR_API_URL = originalApiUrl;
-  });
-  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
-  splitBehavior = cloudChunks;
-  fetchResponse = (url, init) => {
-    const { status, body } = respond(init);
-    return { ok: status === 200, status, text: async () => JSON.stringify(body) };
-  };
-  textUpdates.length = 0;
-  return retryHandler({ sender: { window: {} } }, id, settings);
-}
-
-const FOURIER_OFFER = {
-  optionalBatchModelAccount: "account-a",
-  optionalBatchModels: [{ id: "oruk-fourier-2b", languages: ["en"] }],
-};
-
-// Main asks for hosted Fourier only while its latest stt-config offers it.
-async function answerSttConfig(config, sender = { window: {} }) {
-  const originalFetchResponse = fetchResponse;
-  const originalApiUrl = process.env.OPENWHISPR_API_URL;
-  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
-  fetchResponse = () => ({ ok: true, status: 200, json: async () => config });
-  try {
-    return await handlers.get("get-stt-config")({ sender });
-  } finally {
-    fetchResponse = originalFetchResponse;
-    if (originalApiUrl === undefined) delete process.env.OPENWHISPR_API_URL;
-    else process.env.OPENWHISPR_API_URL = originalApiUrl;
-    fetches.length = 0;
-  }
-}
-
-test("English history retries request the selected account's pilot for inline and chunked audio", async (t) => {
-  await answerSttConfig(FOURIER_OFFER);
-  for (const [id, account, language, expected] of [
-    [7, "account-a", "en-US", true],
-    [9, "account-a", "en", true],
-    [7, "account-b", "en", false],
-    [7, "account-a", "auto", false],
-    [7, "account-a", "fr", false],
-  ]) {
-    await t.test(`${account} / ${language} / recording ${id}`, async (sample) => {
-      const requests = [];
-      const result = await withCloudResponse(
-        sample,
-        (init) => {
-          requests.push(init.body.toString());
-          return { status: 200, body: { text: "part" } };
-        },
-        id,
-        { ...CLOUD_SETTINGS, fourierAccount: account, preferredLanguage: language }
-      );
-      assert.equal(result.success, true);
-      assert.equal(requests.length, id === 9 ? 4 : 1);
-      for (const request of requests) {
-        assert.equal(request.includes('name="model"\r\n\r\noruk-fourier-2b\r\n'), expected);
-      }
-    });
-  }
-});
-
-test("a retry asks for no hosted Fourier once stt-config stops offering it", async (t) => {
-  for (const [name, config] of [
-    ["withdrawn", {}],
-    ["managed", { ...FOURIER_OFFER, managed: true }],
-    ["another account", { ...FOURIER_OFFER, optionalBatchModelAccount: "account-b" }],
-  ]) {
-    await t.test(name, async (sample) => {
-      await answerSttConfig(config);
-      const requests = [];
-      const result = await withCloudResponse(
-        sample,
-        (init) => {
-          requests.push(init.body.toString());
-          return { status: 200, body: { text: "part" } };
-        },
-        7,
-        { ...CLOUD_SETTINGS, fourierAccount: "account-a", preferredLanguage: "en" }
-      );
-      assert.equal(result.success, true);
-      assert.equal(requests.length, 1);
-      assert.equal(requests[0].includes('name="model"'), false);
-    });
-  }
-  // A restored pilot resumes the user's saved opt-in.
-  await answerSttConfig(FOURIER_OFFER);
-  const requests = [];
-  await withCloudResponse(
-    t,
-    (init) => {
-      requests.push(init.body.toString());
-      return { status: 200, body: { text: "part" } };
-    },
-    7,
-    { ...CLOUD_SETTINGS, fourierAccount: "account-a", preferredLanguage: "en" }
-  );
-  assert.equal(requests[0].includes('name="model"\r\n\r\noruk-fourier-2b\r\n'), true);
-});
-
-test("retry: switching accounts while routing never uploads the original account's recording", async (t) => {
-  const originalAudioRead = fakeThis.audioStorageManager.getAudioBuffer;
-  const originalTokenState = tokenState;
-  const originalAccountId = fakeThis.databaseManager.activeAccountId;
-  t.after(() => {
-    fakeThis.audioStorageManager.getAudioBuffer = originalAudioRead;
-    tokenState = originalTokenState;
-    fakeThis.databaseManager.activeAccountId = originalAccountId;
-  });
-  fakeThis.databaseManager.activeAccountId = "account-a";
-  fakeThis.audioStorageManager.getAudioBuffer = (id) => {
-    const audio = originalAudioRead(id);
-    queueMicrotask(() => {
-      tokenState = { token: "token-b", generation: tokenState.generation + 1 };
-      fakeThis.databaseManager.activeAccountId = "account-b";
-    });
-    return audio;
-  };
-  fetches.length = 0;
-  statusUpdates.length = 0;
-
-  const result = await withCloudResponse(t, () => ({ status: 200, body: { text: "A's text" } }), 8);
-
-  assert.equal(result.success, false);
-  assert.equal(result.code, "AUTH_CONTEXT_CHANGED");
-  assert.deepEqual(fetches, [], "B's credential must never upload A's saved audio");
-  assert.deepEqual(textUpdates, []);
-  assert.deepEqual(statusUpdates, []);
-});
-
-test("retry: a decode completed after an account change leaves the original row alone", async (t) => {
-  const originalAccountId = fakeThis.databaseManager.activeAccountId;
-  t.after(() => {
-    fakeThis.databaseManager.activeAccountId = originalAccountId;
-  });
-  fakeThis.databaseManager.activeAccountId = "account-a";
-  await withLocalResult(
-    async () => {
-      fakeThis.databaseManager.activeAccountId = "account-b";
-      return { success: true, text: "A's decoded text" };
-    },
-    PARAKEET_SETTINGS,
-    (result) => {
-      assert.equal(result.success, false);
-      assert.equal(result.code, "AUTH_CONTEXT_CHANGED");
-      assert.deepEqual(textUpdates, []);
-      assert.deepEqual(statusUpdates, []);
-    }
-  );
-});
-
-test("retry: a token rotated for the same account mid-decode still saves the result", async (t) => {
-  const originalTokenState = tokenState;
-  const originalAccountId = fakeThis.databaseManager.activeAccountId;
-  t.after(() => {
-    tokenState = originalTokenState;
-    fakeThis.databaseManager.activeAccountId = originalAccountId;
-  });
-  fakeThis.databaseManager.activeAccountId = "account-a";
-  await withLocalResult(
-    async () => {
-      tokenState = { token: "token-a-rotated", generation: tokenState.generation + 1 };
-      return { success: true, text: "decoded across the rotation" };
-    },
-    PARAKEET_SETTINGS,
-    (result) => {
-      assert.equal(result.success, true);
-      assert.deepEqual(textUpdates, [{ id: 7, text: "decoded across the rotation" }]);
-    }
-  );
-});
-
-test("retry: a queued completion does not broadcast to the next account", async (t) => {
-  await new Promise(setImmediate);
-  const originalAccountId = fakeThis.databaseManager.activeAccountId;
-  t.after(() => {
-    fakeThis.databaseManager.activeAccountId = originalAccountId;
-  });
-  fakeThis.databaseManager.activeAccountId = "account-a";
-  broadcasts.length = 0;
-
-  const result = await invoke(PARAKEET_SETTINGS);
-  assert.equal(result.success, true);
-  fakeThis.databaseManager.activeAccountId = "account-b";
-  await new Promise(setImmediate);
-
-  assert.deepEqual(
-    broadcasts.filter(([channel]) => channel === "transcription-updated"),
-    [],
-    "the queued A result cannot reach B's renderer"
-  );
-});
-
-test("retry: no speech from OpenWhispr Cloud is translated like a local engine's", async (t) => {
-  const result = await withCloudResponse(
-    t,
-    () => ({
-      status: 422,
-      body: { code: "NO_SPEECH_DETECTED", error: "No speech detected in audio" },
-    }),
-    7
-  );
-  assert.equal(result.success, false);
-  assert.equal(result.code, "NO_SPEECH_DETECTED");
-  assert.equal(result.messageKey, "notes.upload.noSpeechDetected");
-  assert.equal(textUpdates.length, 0);
-});
-
-test("retry: OpenWhispr Cloud out of reach is worded, not shown as net::ERR_*", async (t) => {
-  const result = await withCloudResponse(
-    t,
-    () => {
-      throw new Error("net::ERR_NAME_NOT_RESOLVED");
-    },
-    7
-  );
-  assert.equal(result.success, false);
-  assert.equal(result.code, "PROVIDER_UNREACHABLE");
-  assert.equal(result.messageKey, "providerErrors.unreachable");
-  assert.deepEqual(result.messageParams, { provider: "OpenWhispr" });
-  assert.equal(textUpdates.length, 0);
-});
-
 test("retry: an empty answer from a BYOK engine is no speech, not a missing engine", async (t) => {
   const originalFetchResponse = fetchResponse;
   const originalCortiBehavior = cortiBehavior;
@@ -974,33 +635,6 @@ test("ElevenLabs dictation cancellation stops only the sender's request before a
   assert.equal(fetches.length, 1);
 });
 
-test("a dictation cancelled while policy is loading never reaches ElevenLabs", async (t) => {
-  const { deferred } = require("./harness/deferred");
-  const lookup = deferred();
-  const previousToken = tokenState;
-  t.after(async () => {
-    lookup.resolve();
-    policyLookupGate = null;
-    tokenState = previousToken;
-    await fakeThis.refreshEffectivePolicy();
-  });
-  policyLookupGate = lookup.promise;
-  tokenState = { ...tokenState, generation: tokenState.generation + 1 };
-  const refreshing = fakeThis.refreshEffectivePolicy();
-  assert.equal(fakeThis.effectivePolicyManager.getCurrent().status, "loading");
-  const sender = { id: 17 };
-  fetches.length = 0;
-  const pending = handlers.get("proxy-elevenlabs-transcription")(
-    { sender },
-    { audioBuffer: new ArrayBuffer(4) }
-  );
-  eventHandlers.get("cloud-transcribe-cancel")({ sender });
-  lookup.resolve();
-  await refreshing;
-  assert.equal((await pending).code, "TRANSCRIPTION_CANCELLED");
-  assert.equal(fetches.length, 0);
-});
-
 test("retry: a recording over the upload cap still goes to ElevenLabs", async (t) => {
   const originalAudioRead = fakeThis.audioStorageManager.getAudioBuffer;
   t.after(() => {
@@ -1012,57 +646,6 @@ test("retry: a recording over the upload cap still goes to ElevenLabs", async (t
   const result = await invoke(ELEVENLABS_SETTINGS);
   assert.equal(result.success, true);
   assert.equal(fetches.length, 1);
-});
-
-test("retry: a chunked cloud retry that lost a chunk saves the rest and returns the warning", async (t) => {
-  const result = await withCloudResponse(
-    t,
-    (init) =>
-      init.body.includes("chunk-001.mp3")
-        ? { status: 400, body: { error: "Bad chunk" } }
-        : { status: 200, body: { text: "part" } },
-    9
-  );
-  assert.equal(result.success, true, JSON.stringify(result));
-  assert.equal(result.warning, "1 of 4 chunks failed");
-  assert.equal(textUpdates.length, 1);
-  assert.match(textUpdates[0].text, /part/);
-});
-
-test("retry: a long recording whose pieces never reach OpenWhispr Cloud is worded", async (t) => {
-  const result = await withCloudResponse(
-    t,
-    () => {
-      throw new Error("net::ERR_INTERNET_DISCONNECTED");
-    },
-    9
-  );
-  assert.equal(result.success, false);
-  assert.equal(result.code, "PROVIDER_UNREACHABLE");
-  assert.equal(result.messageKey, "providerErrors.unreachable");
-  assert.deepEqual(result.messageParams, { provider: "OpenWhispr" });
-  assert.equal(textUpdates.length, 0);
-});
-
-test("retry: a long recording the cloud answered with errors is not called out of reach", async (t) => {
-  const result = await withCloudResponse(
-    t,
-    (init) => {
-      if (init.body.includes("chunk-001.mp3")) throw new Error("net::ERR_INTERNET_DISCONNECTED");
-      return { status: 400, body: { error: "Bad chunk" } };
-    },
-    9
-  );
-  assert.equal(result.success, false);
-  assert.notEqual(result.code, "PROVIDER_UNREACHABLE");
-  assert.equal(result.messageKey, undefined);
-  assert.match(result.error, /All chunks failed/);
-});
-
-test("retry: a clean chunked cloud retry reports no warning", async (t) => {
-  const result = await withCloudResponse(t, () => ({ status: 200, body: { text: "part" } }), 9);
-  assert.equal(result.success, true, JSON.stringify(result));
-  assert.equal("warning" in result, false);
 });
 
 test("retry: mistral goes to Mistral with x-api-key", async () => {
@@ -1619,112 +1202,6 @@ const assemblyAiSurfaces = {
     }),
 };
 
-test("AssemblyAI Dictation requires permission for transcription and its built-in LLM on every surface", async (t) => {
-  t.after(async () => {
-    policySnapshot = { success: true, managed: false };
-    fetchResponse = defaultFetchResponse;
-    await fakeThis.refreshEffectivePolicy();
-  });
-  fetchResponse = dictationResponse({ text: "verbatim", llm_response: "Rewritten." });
-  for (const [name, run] of Object.entries(assemblyAiSurfaces)) {
-    await t.test(name, async () => {
-      const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-      policySnapshot = { success: true, managed: true, policy };
-      for (const [sttProviders, llmModes, llmProviders, allowed] of [
-        [["assemblyai"], ["local"], ["assemblyai"], false],
-        [["assemblyai"], ["providers"], ["openai"], false],
-        [["openai"], ["providers"], ["assemblyai"], false],
-        [["assemblyai"], ["providers"], ["assemblyai"], true],
-      ]) {
-        policy.transcription.allowedByokProviders = sttProviders;
-        policy.llm.allowedModes = llmModes;
-        policy.llm.allowedByokProviders = llmProviders;
-        await fakeThis.refreshEffectivePolicy();
-        fetches.length = 0;
-        const result = await run();
-        assert.equal(fetches.length, allowed ? 1 : 0);
-        if (allowed) assert.ok(result.success || result.text);
-        else assert.equal(result.success, false);
-      }
-    });
-  }
-});
-
-test("an enforced enterprise cleanup scope prevents AssemblyAI uploads, including verbatim voice takes", async (t) => {
-  const workspaceId = "workspace-cleanup";
-  fakeThis.databaseManager.activeWorkspaceId = workspaceId;
-  t.after(() => {
-    delete fakeThis.databaseManager.activeWorkspaceId;
-  });
-  const resolve = t.mock.method(
-    fakeThis.enterpriseIdentityManager,
-    "resolveProvider",
-    async (request) => {
-      assert.equal(request.workspaceId, workspaceId);
-      assert.equal(request.inferenceScope, "dictationCleanup");
-      assert.equal(request.setupMode, "manual");
-      return { managed: true };
-    }
-  );
-  for (const run of Object.values(assemblyAiSurfaces)) {
-    fetches.length = 0;
-    const result = await run();
-    assert.equal(result.code, "PROVIDER_POLICY_CONFLICT");
-    assert.equal(fetches.length, 0);
-  }
-  assert.equal(resolve.mock.callCount(), 3);
-});
-
-test("a verified non-enterprise workspace can still upload after its enterprise binding retires", async (t) => {
-  fakeThis.databaseManager.activeWorkspaceId = "workspace-personal";
-  t.after(() => {
-    delete fakeThis.databaseManager.activeWorkspaceId;
-    fetchResponse = defaultFetchResponse;
-  });
-  const resolve = t.mock.method(fakeThis.enterpriseIdentityManager, "resolveProvider", async () => {
-    fakeThis._retireEnterpriseAudio();
-    throw Object.assign(new Error("Enterprise subscription required"), {
-      code: "ENTERPRISE_REQUIRED",
-    });
-  });
-  fetchResponse = dictationResponse({ text: "verbatim", llm_response: "Rewritten." });
-  fetches.length = 0;
-  const result = await assemblyAiSurfaces.dictation();
-  assert.equal(result.text, "verbatim");
-  assert.equal(fetches.length, 1);
-  assert.equal(fetches[0].init.signal.aborted, false);
-  assert.equal((await assemblyAiSurfaces.retry()).success, true);
-  assert.equal(resolve.mock.callCount(), 1);
-});
-
-test("canceling a live AssemblyAI request during authorization prevents its upload", async (t) => {
-  const { deferred } = require("./harness/deferred");
-  const started = deferred();
-  const finish = deferred();
-  const sender = { id: 42 };
-  fakeThis.databaseManager.activeWorkspaceId = "cancel-during-lookup";
-  t.after(() => {
-    delete fakeThis.databaseManager.activeWorkspaceId;
-  });
-  t.mock.method(fakeThis.enterpriseIdentityManager, "resolveProvider", async () => {
-    started.resolve();
-    await finish.promise;
-    return { managed: false };
-  });
-  fetches.length = 0;
-  const pending = handlers.get("proxy-assemblyai-transcription")(
-    { sender },
-    {
-      audioBuffer: new Uint8Array([1]),
-    }
-  );
-  await started.promise;
-  eventHandlers.get("cloud-transcribe-cancel")({ sender });
-  finish.resolve();
-  assert.equal((await pending).code, "TRANSCRIPTION_CANCELLED");
-  assert.equal(fetches.length, 0);
-});
-
 for (const [provider, name] of [
   ["assemblyai", "AssemblyAI"],
   ["sarvam", "Sarvam"],
@@ -1764,46 +1241,6 @@ for (const [provider, name] of [
     assert.equal((await pending).code, "TRANSCRIPTION_CANCELLED");
   });
 }
-
-test("switching personal workspaces aborts an AssemblyAI upload and discards a late body", async (t) => {
-  const { deferred } = require("./harness/deferred");
-  const started = deferred();
-  const finish = deferred();
-  const db = fakeThis.databaseManager;
-  db.activeWorkspaceId = "personal-during-upload";
-  db.setActiveWorkspaceScope = ({ activeWorkspaceId }) => {
-    db.activeWorkspaceId = activeWorkspaceId;
-  };
-  t.after(() => {
-    delete db.activeWorkspaceId;
-    delete db.setActiveWorkspaceScope;
-    fetchResponse = defaultFetchResponse;
-  });
-  t.mock.method(fakeThis.enterpriseIdentityManager, "resolveProvider", async () => {
-    throw Object.assign(new Error("Enterprise subscription required"), {
-      code: "ENTERPRISE_REQUIRED",
-    });
-  });
-  fetchResponse = (_url, init) => ({
-    ok: true,
-    json: async () => {
-      started.resolve(init.signal);
-      await finish.promise;
-      return { text: "stale text", llm_response: "Stale rewrite." };
-    },
-  });
-  textUpdates.length = 0;
-  const pending = assemblyAiSurfaces.retry();
-  const signal = await started.promise;
-  const setWorkspace = handlers.get("set-active-workspace-scope");
-  assert.equal(setWorkspace({}, { activeWorkspaceId: db.activeWorkspaceId }).success, true);
-  assert.equal(signal.aborted, false);
-  assert.equal(setWorkspace({}, { activeWorkspaceId: "enterprise-after-switch" }).success, true);
-  finish.resolve();
-  assert.equal((await pending).code, "MANAGED_CONFIG_CHANGED");
-  assert.equal(signal.aborted, true);
-  assert.deepEqual(textUpdates, []);
-});
 
 for (const surface of ["dictation", "retry"]) {
   for (const measured of [true, false]) {
@@ -1858,113 +1295,6 @@ for (const surface of ["dictation", "retry"]) {
     });
   }
 }
-
-function setupDictationWorkspaceSwitch(t) {
-  const database = fakeThis.databaseManager;
-  const originalToken = tokenState;
-  const { deferred } = require("./harness/deferred");
-  const lookup = deferred();
-  database.activeWorkspaceId = "original-workspace";
-  database.setActiveWorkspaceScope = ({ activeWorkspaceId }) => {
-    database.activeWorkspaceId = activeWorkspaceId;
-  };
-  t.after(async () => {
-    delete database.activeWorkspaceId;
-    delete database.setActiveWorkspaceScope;
-    tokenState = originalToken;
-    policyLookupGate = null;
-    lookup.resolve();
-    fetchResponse = defaultFetchResponse;
-    await fakeThis.refreshEffectivePolicy();
-  });
-  t.mock.method(fakeThis.enterpriseIdentityManager, "resolveProvider", async () => {
-    throw Object.assign(new Error("Personal workspace"), { code: "ENTERPRISE_REQUIRED" });
-  });
-  return {
-    holdPolicy() {
-      policyLookupGate = lookup.promise;
-      tokenState = { ...tokenState, generation: tokenState.generation + 1 };
-      void fakeThis.refreshEffectivePolicy();
-      assert.equal(fakeThis.effectivePolicyManager.getCurrent().status, "loading");
-    },
-    switchWorkspace(activeWorkspaceId) {
-      const result = handlers.get("set-active-workspace-scope")({}, { activeWorkspaceId });
-      assert.equal(result.success, true);
-    },
-    releasePolicy: lookup.resolve,
-  };
-}
-
-test("AssemblyAI work keeps its original workspace while dispatch and routing wait", async (t) => {
-  const workspace = setupDictationWorkspaceSwitch(t);
-  fetchResponse = dictationResponse({ text: "text from the previous workspace" });
-  fetches.length = 0;
-  workspace.holdPolicy();
-  const requests = Object.values(assemblyAiSurfaces).map((run) => run());
-  workspace.switchWorkspace("next-workspace");
-  workspace.switchWorkspace("original-workspace");
-  workspace.releasePolicy();
-  for (const result of await Promise.all(requests)) {
-    assert.equal(result.code, "MANAGED_CONFIG_CHANGED");
-  }
-  assert.equal(fetches.length, 0);
-});
-
-test("AssemblyAI checks the dispatch workspace against the database before upload", async (t) => {
-  const workspace = setupDictationWorkspaceSwitch(t);
-  fetches.length = 0;
-  workspace.holdPolicy();
-  const pending = assemblyAiSurfaces.dictation();
-  fakeThis.databaseManager.activeWorkspaceId = "restored-workspace";
-  workspace.releasePolicy();
-  assert.equal((await pending).code, "MANAGED_CONFIG_CHANGED");
-  assert.equal(fetches.length, 0);
-});
-
-test("a repeated workspace notification preserves AssemblyAI and a switch preserves local retries", async (t) => {
-  const workspace = setupDictationWorkspaceSwitch(t);
-  fetchResponse = dictationResponse({ text: "same workspace text" });
-  workspace.holdPolicy();
-  const pending = assemblyAiSurfaces.dictation();
-  workspace.switchWorkspace("original-workspace");
-  workspace.releasePolicy();
-  assert.equal((await pending).text, "same workspace text");
-
-  const local = invoke({
-    ...ASSEMBLYAI_DICTATION,
-    useLocalWhisper: true,
-    transcriptionMode: "local",
-  });
-  workspace.switchWorkspace("next-workspace");
-  assert.equal((await local).success, true);
-});
-
-test("a workspace switch during final policy validation discards the AssemblyAI result", async (t) => {
-  for (const [surface, run] of Object.entries(assemblyAiSurfaces)) {
-    await t.test(surface, async (t) => {
-      const workspace = setupDictationWorkspaceSwitch(t);
-      textUpdates.length = 0;
-      statusUpdates.length = 0;
-      fetchResponse = () => ({
-        ok: true,
-        json: async () => {
-          workspace.holdPolicy();
-          setImmediate(() => {
-            workspace.switchWorkspace("next-workspace");
-            workspace.releasePolicy();
-          });
-          return { text: "previous workspace text", llm_response: "Previous rewrite." };
-        },
-      });
-      const result = await run();
-      assert.equal(result.code, "MANAGED_CONFIG_CHANGED");
-      assert.equal(result.text, undefined);
-      assert.equal(result.cleanedText, undefined);
-      assert.deepEqual(textUpdates, []);
-      assert.deepEqual(statusUpdates, []);
-    });
-  }
-});
 
 test("when a later AssemblyAI chunk fails, History keeps the recording and does not save a partial transcript", async (t) => {
   const previous = { fetchResponse, splitBehavior };
@@ -2100,40 +1430,6 @@ test("an encoder sliver is folded back into a full-length voice take before uplo
   assert.equal(fetches.length, 3);
   assert.equal(splitCalls.length, 2);
   assert.equal(fs.existsSync(splitCalls[0].outputDir), false);
-});
-
-test("AssemblyAI waits for a signed-in workspace to resolve and for both workspace IDs to agree", async (t) => {
-  accountWorkspaces = [{ id: "new-workspace" }];
-  fakeThis._enterpriseAudioScopeRevision++;
-  t.after(() => {
-    accountWorkspaces = [];
-    fakeThis._enterpriseAudioScope = null;
-    delete fakeThis.databaseManager.activeWorkspaceId;
-    fakeThis._enterpriseAudioScopeRevision++;
-  });
-  fetches.length = 0;
-  const pending = await assemblyAiSurfaces.dictation();
-  assert.equal(pending.code, "AUTH_CONTEXT_CHANGED");
-  fakeThis.databaseManager.activeWorkspaceId = "old-workspace";
-  fakeThis._enterpriseAudioScope = { workspaceId: "new-workspace" };
-  const switched = await assemblyAiSurfaces.dictation();
-  assert.equal(switched.code, "MANAGED_CONFIG_CHANGED");
-  assert.equal(fetches.length, 0);
-});
-
-test("a workspace switch during the AssemblyAI cleanup lookup prevents upload", async (t) => {
-  fakeThis.databaseManager.activeWorkspaceId = "first-workspace";
-  t.after(() => {
-    delete fakeThis.databaseManager.activeWorkspaceId;
-  });
-  t.mock.method(fakeThis.enterpriseIdentityManager, "resolveProvider", async () => {
-    fakeThis.databaseManager.activeWorkspaceId = "next-workspace";
-    return { managed: false };
-  });
-  fetches.length = 0;
-  const result = await assemblyAiSurfaces.retry();
-  assert.equal(result.code, "MANAGED_CONFIG_CHANGED");
-  assert.equal(fetches.length, 0);
 });
 
 test("upload: ElevenLabs gets the file at its own endpoint, with no language hint", async () => {
@@ -2832,98 +2128,6 @@ test("upload: an HTTP failure logs its status and a redacted body", async (t) =>
   assert.equal(failure.meta.body.includes("sk-proj-leakedKey12345"), false);
 });
 
-test("file IPCs preserve dictation when uploads are disabled, including cloud source metadata", async (t) => {
-  const { createAudioFeaturePolicy } = require("../../src/helpers/audioFeaturePolicy");
-  const originalPolicy = fakeThis._audioFeaturePolicy;
-  const originalLocal = fakeThis.transcribeLocalFile;
-  const originalApiUrl = process.env.OPENWHISPR_API_URL;
-  t.after(() => {
-    fakeThis._audioFeaturePolicy = originalPolicy;
-    fakeThis.transcribeLocalFile = originalLocal;
-    if (originalApiUrl === undefined) delete process.env.OPENWHISPR_API_URL;
-    else process.env.OPENWHISPR_API_URL = originalApiUrl;
-  });
-  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
-  fakeThis._audioFeaturePolicy = createAudioFeaturePolicy({
-    getPolicy: async () => ({
-      success: true,
-      managed: true,
-      policy: { features: { meetingRecordingEnabled: false, audioUploadEnabled: false } },
-    }),
-  });
-  let localCalls = 0;
-  fakeThis.transcribeLocalFile = async () => {
-    localCalls++;
-    return { success: true, text: "dictation" };
-  };
-  fsNode.writeFileSync(uploadTempFile, WAV_BUFFER);
-  // Only a recording main saved as a voice draft may claim to be dictation.
-  const { path: draftFile } = await handlers.get("save-temp-audio")({}, WAV_BUFFER);
-  t.after(() => handlers.get("delete-temp-audio")({}, draftFile));
-
-  for (const channel of [
-    "transcribe-audio-file",
-    "transcribe-audio-file-cloud",
-    "transcribe-audio-file-byok",
-  ]) {
-    const invokeFile = (filePath, purpose) => {
-      const options = {
-        purpose,
-        apiKey: "sk-test",
-        provider: "openai",
-        model: "whisper-1",
-        transcriptionMode: "providers",
-      };
-      return channel.endsWith("-byok")
-        ? handlers.get(channel)({ sender: {} }, { filePath, ...options })
-        : handlers.get(channel)({ sender: {} }, filePath, options);
-    };
-    fetches.length = 0;
-    assert.equal((await invokeFile(draftFile, "dictation")).success, true, channel);
-    if (channel.endsWith("-cloud")) {
-      assert.match(fetches[0].init.body.toString(), /name="source"\r\n\r\ndictation\r\n/);
-    }
-    const networkCalls = fetches.length;
-    for (const [filePath, purpose] of [
-      [uploadTempFile, undefined],
-      [uploadTempFile, "dictation"],
-    ]) {
-      const refused = await invokeFile(filePath, purpose);
-      assert.equal(refused.code, "POLICY_AUDIO_UPLOAD_DISABLED", channel);
-    }
-    assert.equal(fetches.length, networkCalls, channel);
-  }
-  assert.equal(localCalls, 1);
-
-  // Revoke the exemption even if a lock prevents immediate cleanup.
-  const unlink = fs.unlinkSync;
-  let attempts = 0;
-  t.mock.method(fs, "unlinkSync", (file) => {
-    if (file === path.resolve(draftFile) && ++attempts <= 5) {
-      throw Object.assign(new Error("File busy"), { code: "EBUSY" });
-    }
-    unlink(file);
-  });
-  const remove = () => handlers.get("delete-temp-audio")({}, draftFile);
-  const pending = remove();
-  const refused = await handlers.get("transcribe-audio-file")({ sender: {} }, draftFile, {
-    purpose: "dictation",
-  });
-  assert.equal(refused.code, "POLICY_AUDIO_UPLOAD_DISABLED");
-  assert.deepEqual(await pending, { success: false, error: "File busy" });
-  assert.equal(attempts, 4);
-  assert.ok(fs.existsSync(draftFile));
-
-  // The next request survives a transient lock and finishes removal.
-  assert.deepEqual(await remove(), { success: true });
-  assert.equal(attempts, 6);
-  assert.equal(fs.existsSync(draftFile), false);
-  const deleted = await handlers.get("transcribe-audio-file")({ sender: {} }, draftFile, {
-    purpose: "dictation",
-  });
-  assert.equal(deleted.code, "POLICY_AUDIO_UPLOAD_DISABLED");
-});
-
 test("a failed draft write closes and removes the partial recording", async (t) => {
   const open = fs.openSync;
   const write = fs.writeSync;
@@ -2955,462 +2159,7 @@ test("a missing voice draft counts as removed", async () => {
   assert.deepEqual(await handlers.get("delete-temp-audio")({}, draft), { success: true });
 });
 
-test("only a voice draft owned by an opted-in account can request hosted Fourier", async (t) => {
-  const { path: draft } = await handlers.get("save-temp-audio")({}, WAV_BUFFER);
-  t.after(() => handlers.get("delete-temp-audio")({}, draft));
-  fsNode.writeFileSync(uploadTempFile, WAV_BUFFER);
-  const transcribe = handlers.get("transcribe-audio-file-cloud");
-  await answerSttConfig(FOURIER_OFFER, {});
-  for (const [file, account, language, expected] of [
-    [draft, "account-a", "en", true],
-    [draft, "account-b", "en", false],
-    [draft, "account-a", "fr", false],
-    [uploadTempFile, "account-a", "en", false],
-  ]) {
-    fetches.length = 0;
-    const response = await transcribe({ sender: {} }, file, {
-      purpose: "dictation",
-      fourierAccount: account,
-      language,
-    });
-    assert.equal(response.success, true);
-    const body = fetches[0].init.body.toString();
-    assert.equal(body.includes('name="model"\r\n\r\noruk-fourier-2b\r\n'), expected);
-    assert.equal(body.includes('name="language"\r\n\r\nen\r\n'), expected);
-  }
-});
-
-test("transcribe-audio-file keeps a local model refusal's code", async (t) => {
-  const { createAudioFeaturePolicy } = require("../../src/helpers/audioFeaturePolicy");
-  const originalPolicy = fakeThis._audioFeaturePolicy;
-  const originalLocal = fakeThis.transcribeLocalFile;
-  t.after(() => {
-    fakeThis._audioFeaturePolicy = originalPolicy;
-    fakeThis.transcribeLocalFile = originalLocal;
-  });
-  fakeThis._audioFeaturePolicy = createAudioFeaturePolicy({
-    getPolicy: async () => ({ success: true, managed: false, policy: null }),
-  });
-  fakeThis.transcribeLocalFile = async () => {
-    throw Object.assign(new Error("Choose a local model"), { code: "POLICY_MODEL_BLOCKED" });
-  };
-  fsNode.writeFileSync(uploadTempFile, WAV_BUFFER);
-
-  const refused = await handlers.get("transcribe-audio-file")({ sender: {} }, uploadTempFile, {});
-
-  assert.equal(refused.success, false);
-  assert.equal(refused.code, "POLICY_MODEL_BLOCKED");
-});
-
-test("cancelling during policy lookup prevents every upload handler's later side effects", async (t) => {
-  const { createAudioFeaturePolicy } = require("../../src/helpers/audioFeaturePolicy");
-  const { deferred } = require("./harness/deferred");
-  const originalPolicy = fakeThis._audioFeaturePolicy;
-  const originalDiarization = fakeThis.diarizationManager;
-  fakeThis.diarizationManager = { isModelDownloaded: () => true };
-  const local = t.mock.method(fakeThis, "transcribeLocalFile", async () => ({ success: true }));
-  const downloader = require("../../src/helpers/urlAudioDownloader");
-  const download = t.mock.method(downloader, "download", async () => ({ tempPath: "/tmp/audio" }));
-  const diarization = t.mock.method(fakeThis.diarizationManager, "isModelDownloaded", () => true);
-  t.after(() => {
-    fakeThis._audioFeaturePolicy = originalPolicy;
-    fakeThis.diarizationManager = originalDiarization;
-  });
-
-  for (const channel of [
-    "transcribe-audio-file",
-    "transcribe-audio-file-cloud",
-    "transcribe-audio-file-byok",
-    "diarize-audio-file",
-    "download-url-audio",
-  ]) {
-    const policy = deferred();
-    fakeThis._audioFeaturePolicy = createAudioFeaturePolicy({ getPolicy: () => policy.promise });
-    const requestId = `cancel-${channel}`;
-    const options = { requestId };
-    const args = channel.endsWith("-byok")
-      ? [{ filePath: uploadTempFile, ...options }]
-      : channel === "download-url-audio"
-        ? ["https://example.com/audio.mp3", requestId]
-        : [uploadTempFile, options];
-    fetches.length = 0;
-    const pending = handlers.get(channel)({ sender: {} }, ...args);
-    const cancellationChannel =
-      channel === "download-url-audio" ? "cancel-url-download" : "cancel-upload-transcription";
-    assert.equal((await handlers.get(cancellationChannel)({}, requestId)).success, true, channel);
-    policy.resolve({ success: true, managed: false });
-    const result = await pending;
-    assert.equal(result.success, false, channel);
-    assert.equal(
-      result.code,
-      channel === "download-url-audio" ? "DOWNLOAD_CANCELLED" : "UPLOAD_CANCELLED",
-      channel
-    );
-    assert.equal(fetches.length, 0, channel);
-    assert.equal((await handlers.get(cancellationChannel)({}, requestId)).success, false, channel);
-  }
-  assert.equal(local.mock.callCount(), 0);
-  assert.equal(download.mock.callCount(), 0);
-  assert.equal(diarization.mock.callCount(), 0);
-});
-
-test("enterprise credential retirement preserves an actionable string code through IPC serialization", async (t) => {
-  const { deferred } = require("./harness/deferred");
-  const { ipcErrorFields } = require("../../src/helpers/ipcErrorFields");
-  const credential = deferred();
-  const activeMeeting = fakeThis._activeEnterpriseAudioMeeting;
-  fakeThis._activeEnterpriseAudioMeeting = false;
-  t.after(() => {
-    fakeThis._activeEnterpriseAudioMeeting = activeMeeting;
-    credential.resolve("rotated-key");
-  });
-  t.mock.method(fakeThis.enterpriseIdentityManager, "resolveProvider", async () => ({
-    managed: true,
-    provider: "openai-compatible",
-    generation: 1,
-    version: 1,
-    identity: { accountId: "account-a", workspaceId: "workspace-a" },
-    config: {
-      batch: {
-        endpoint: "https://gateway.test/transcribe",
-        defaultDeployment: "speech",
-        authentication: { type: "bearer", credentialSlot: "http" },
-      },
-    },
-  }));
-  const read = t.mock.method(fakeThis.enterpriseAudioCredentials, "read", () => credential.promise);
-  const request = t.mock.method(fakeThis.enterpriseAudioTransport, "request", async () => {
-    throw new Error("Retired audio must not be sent");
-  });
-  const profile = await fakeThis.enterpriseAudioRuntime.resolve({});
-  const pending = profile.request({});
-  await new Promise(setImmediate);
-  assert.equal(read.mock.callCount(), 1);
-  fakeThis._retireEnterpriseAudio();
-  await assert.rejects(pending, (error) => {
-    const result = ipcErrorFields(error);
-    assert.equal(result.code, "MANAGED_CONFIG_CHANGED");
-    assert.equal(result.messageKey, "common.managedConfigUnavailable");
-    assert.equal(result.error, "Enterprise audio configuration changed");
-    return true;
-  });
-  assert.equal(request.mock.callCount(), 0);
-});
-
-test("main enterprise audio resolution honors provider and mode policy before HTTP or socket creation", async (t) => {
-  t.after(() => {
-    policySnapshot = { success: true, managed: false };
-  });
-  const resolved = {
-    managed: true,
-    provider: "openai-compatible",
-    mode: "managed_default",
-    allowManualSetup: true,
-    generation: 1,
-    version: 1,
-    identity: { accountId: "account-a", workspaceId: "workspace-a" },
-    config: {
-      batch: {
-        endpoint: "https://gateway.test/transcribe",
-        defaultDeployment: "speech",
-        authentication: { type: "bearer", credentialSlot: "http" },
-      },
-      realtime: {
-        endpoint: "wss://gateway.test/realtime",
-        defaultDeployment: "speech",
-        protocol: "openai-transcription-ga",
-        authentication: { type: "bearer", credentialSlot: "socket" },
-      },
-    },
-  };
-  t.mock.method(fakeThis.enterpriseIdentityManager, "resolveProvider", async () => resolved);
-  t.mock.method(fakeThis.enterpriseAudioCredentials, "read", async () => "device-key");
-  const request = t.mock.method(
-    fakeThis.enterpriseAudioTransport,
-    "request",
-    async () => new Response('{"text":"allowed"}')
-  );
-  const socket = t.mock.method(fakeThis.enterpriseAudioTransport, "createSocket", async () => ({}));
-  for (const transcription of [
-    { allowedModes: ["local"], allowedEnterpriseProviders: [] },
-    { allowedModes: ["local", "enterprise"], allowedEnterpriseProviders: ["azure"] },
-  ]) {
-    policySnapshot = {
-      success: true,
-      managed: true,
-      policy: {
-        ...require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy(),
-        transcription: {
-          ...require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy().transcription,
-          ...transcription,
-        },
-      },
-    };
-    for (const operation of ["batch", "realtime"]) {
-      resolved.mode = "managed_default";
-      resolved.allowManualSetup = true;
-      assert.equal(await fakeThis.enterpriseAudioRuntime.resolve({}, operation), null);
-      for (const [mode, allowManualSetup] of [
-        ["managed_required", true],
-        ["managed_default", false],
-      ]) {
-        Object.assign(resolved, { mode, allowManualSetup });
-        await assert.rejects(fakeThis.enterpriseAudioRuntime.resolve({}, operation), {
-          code: "PROVIDER_POLICY_CONFLICT",
-          messageKey: "common.managedPolicyConflict",
-        });
-      }
-    }
-  }
-  assert.equal(request.mock.callCount(), 0);
-  assert.equal(socket.mock.callCount(), 0);
-
-  Object.assign(resolved, { mode: "managed_default", allowManualSetup: true });
-  policySnapshot = { success: true, managed: false };
-  const batch = await fakeThis.enterpriseAudioRuntime.resolve({}, "batch");
-  const realtime = await fakeThis.enterpriseAudioRuntime.resolve({}, "realtime");
-  await batch.request({});
-  await realtime.createSocket();
-  assert.equal(request.mock.callCount(), 1);
-  assert.equal(socket.mock.callCount(), 1);
-  policySnapshot = {
-    success: true,
-    managed: true,
-    policy: {
-      ...require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy(),
-      transcription: {
-        ...require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy().transcription,
-        allowedModes: ["local"],
-        allowedEnterpriseProviders: [],
-      },
-    },
-  };
-  await assert.rejects(batch.request({}), { code: "MANAGED_CONFIG_CHANGED" });
-  await assert.rejects(realtime.createSocket(), { code: "MANAGED_CONFIG_CHANGED" });
-  assert.equal(request.mock.callCount(), 1);
-  assert.equal(socket.mock.callCount(), 1);
-  policySnapshot = { success: false, code: "POLICY_UNRESOLVABLE" };
-  await assert.rejects(fakeThis.enterpriseAudioRuntime.resolve({}, "realtime"), {
-    code: "POLICY_UNRESOLVABLE",
-  });
-});
-
-test("a valid provider restriction aborts an attested batch request and discards its late result", async (t) => {
-  const { deferred } = require("./harness/deferred");
-  const started = deferred();
-  const finish = deferred();
-  const previous = tinfoilBehavior;
-  let signal;
-  t.after(() => {
-    tinfoilBehavior = previous;
-    policySnapshot = { success: true, managed: false };
-    finish.resolve();
-  });
-  policySnapshot = { success: true, managed: false };
-  await fakeThis.refreshEffectivePolicy();
-  tinfoilBehavior = async (options) => {
-    signal = options.signal;
-    started.resolve();
-    await finish.promise;
-    return { text: "late" };
-  };
-  const pending = handlers.get("proxy-tinfoil-transcription")(
-    { sender: {} },
-    { audioBuffer: new Uint8Array([1]) }
-  );
-  await started.promise;
-  const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-  policy.transcription.allowedByokProviders = ["openai"];
-  policySnapshot = { success: true, managed: true, policy };
-  await fakeThis.refreshEffectivePolicy();
-  assert.equal(signal.aborted, true);
-  finish.resolve();
-  assert.equal((await pending).code, "DEVICE_POLICY_BLOCKED");
-});
-
-test("policy revocation during retry conversion or upload preparation prevents transmission", async (t) => {
-  const previousConvert = convertBehavior;
-  t.after(async () => {
-    convertBehavior = previousConvert;
-    prepareUploadBehavior = undefined;
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-  });
-  for (const surface of ["retry", "upload"]) {
-    for (const restriction of ["mode", "provider"]) {
-      await t.test(`${surface}: ${restriction}`, async () => {
-        policySnapshot = { success: true, managed: false };
-        await fakeThis.refreshEffectivePolicy();
-        fetches.length = 0;
-        textUpdates.length = 0;
-        const revoke = async () => {
-          const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-          if (restriction === "mode") policy.transcription.allowedModes = ["local"];
-          else policy.transcription.allowedByokProviders = ["openai"];
-          policySnapshot = { success: true, managed: true, policy };
-          await fakeThis.refreshEffectivePolicy();
-        };
-        convertBehavior = async () => {
-          await revoke();
-          return CONVERTED_WAV;
-        };
-        prepareUploadBehavior = async (sourcePath) => {
-          await revoke();
-          return { path: sourcePath, cleanup() {} };
-        };
-        const result =
-          surface === "retry"
-            ? await invoke({
-                transcriptionMode: "providers",
-                cloudTranscriptionMode: "byok",
-                cloudTranscriptionProvider: "custom",
-                cloudTranscriptionBaseUrl: "https://speech.example.test/v1",
-                cloudTranscriptionModel: "speech",
-              })
-            : await invokeUpload({
-                transcriptionMode: "providers",
-                provider: "custom",
-                baseUrl: "https://speech.example.test/v1",
-                model: "speech",
-              });
-        assert.equal(result.code, "DEVICE_POLICY_BLOCKED");
-        assert.equal(fetches.length, 0);
-        assert.equal(textUpdates.length, 0);
-      });
-    }
-  }
-});
-
-test("revoking only the AssemblyAI LLM grant during voice preparation stops the upload", async (t) => {
-  t.after(async () => {
-    prepareUploadBehavior = undefined;
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-  });
-  fetches.length = 0;
-  prepareUploadBehavior = async (sourcePath) => {
-    const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-    policy.llm.allowedByokProviders = ["openai"];
-    policySnapshot = { success: true, managed: true, policy };
-    await fakeThis.refreshEffectivePolicy();
-    return { path: sourcePath, cleanup() {} };
-  };
-  const result = await assemblyAiSurfaces.voice();
-  assert.equal(result.code, "DEVICE_POLICY_BLOCKED");
-  assert.equal(fetches.length, 0);
-});
-
-test("a revoked retry aborts the provider and cannot save an ignored late result", async (t) => {
-  const previous = tinfoilBehavior;
-  t.after(async () => {
-    tinfoilBehavior = previous;
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-  });
-  policySnapshot = { success: true, managed: false };
-  await fakeThis.refreshEffectivePolicy();
-  textUpdates.length = 0;
-  let signal;
-  tinfoilBehavior = async (options) => {
-    signal = options.signal;
-    const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-    policy.transcription.allowedByokProviders = ["openai"];
-    policySnapshot = { success: true, managed: true, policy };
-    await fakeThis.refreshEffectivePolicy();
-    return { text: "revoked output" };
-  };
-  const result = await invoke({
-    transcriptionMode: "providers",
-    cloudTranscriptionMode: "byok",
-    cloudTranscriptionProvider: "tinfoil",
-  });
-  assert.equal(signal.aborted, true);
-  assert.equal(result.code, "DEVICE_POLICY_BLOCKED");
-  assert.equal(textUpdates.length, 0);
-});
-
-test("a retry that turns remote doesn't upload on a verdict still on its way", async (t) => {
-  const { POLICY_TIMEOUT_MS } = require("../../src/helpers/connectors/connectorIpc");
-  const { deferred } = require("./harness/deferred");
-  const lookup = deferred();
-  const previousTokenState = tokenState;
-  t.after(async () => {
-    policyLookupGate = null;
-    lookup.resolve();
-    tokenState = previousTokenState;
-    await fakeThis.refreshEffectivePolicy();
-  });
-  // A rotated token whose lookup hasn't answered, with nothing held.
-  policyLookupGate = lookup.promise;
-  tokenState = { ...tokenState, generation: tokenState.generation + 1 };
-  fetches.length = 0;
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-
-  let result;
-  const retry = invoke({
-    transcriptionMode: "providers",
-    cloudTranscriptionMode: "byok",
-    cloudTranscriptionProvider: "mistral",
-  }).then((value) => {
-    result = value;
-  });
-  for (let turn = 0; turn < 20 && !result; turn++) {
-    await new Promise(setImmediate);
-    t.mock.timers.tick(POLICY_TIMEOUT_MS);
-  }
-  assert.equal(fetches.length, 0);
-  await retry;
-  assert.equal(result.code, "DEVICE_POLICY_BLOCKED");
-});
-
-test("voice files cancelled before the product policy verdict send no audio", async (t) => {
-  const { deferred } = require("./harness/deferred");
-  const lookup = deferred();
-  const previousTokenState = tokenState;
-  t.after(async () => {
-    policyLookupGate = null;
-    lookup.resolve();
-    tokenState = previousTokenState;
-    await fakeThis.refreshEffectivePolicy();
-  });
-  policyLookupGate = lookup.promise;
-  tokenState = { ...tokenState, generation: tokenState.generation + 1 };
-  const { path: filePath } = await handlers.get("save-temp-audio")({}, WAV_BUFFER);
-  t.after(() => handlers.get("delete-temp-audio")({}, filePath));
-  fetches.length = 0;
-  const event = { sender: {} };
-  const cloud = handlers.get("transcribe-audio-file-cloud")(event, filePath, {
-    purpose: "dictation",
-    requestId: "voice-cloud",
-  });
-  const byok = handlers.get("transcribe-audio-file-byok")(event, {
-    filePath,
-    purpose: "dictation",
-    provider: "assemblyai",
-    model: "dictation",
-    apiKey: "fixture",
-    requestId: "voice-byok",
-  });
-  assert.equal(fakeThis.effectivePolicyManager.getCurrent().status, "loading");
-  for (const id of ["voice-cloud", "voice-byok"]) {
-    assert.equal((await handlers.get("cancel-upload-transcription")(event, id)).success, true);
-  }
-  lookup.resolve();
-  for (const result of await Promise.all([cloud, byok])) {
-    assert.equal(result.code, "UPLOAD_CANCELLED");
-  }
-  assert.equal(fetches.length, 0);
-});
-
-test("a local retry ignores a retained cloud preference when cloud inference is forbidden", async (t) => {
-  t.after(async () => {
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-  });
-  const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-  policy.transcription.allowedModes = ["local"];
-  policySnapshot = { success: true, managed: true, policy };
-  await fakeThis.refreshEffectivePolicy();
+test("a local retry ignores a retained cloud preference", async () => {
   fetches.length = 0;
   const result = await invoke({
     transcriptionMode: "local",
@@ -3420,232 +2169,6 @@ test("a local retry ignores a retained cloud preference when cloud inference is 
   });
   assert.equal(result.success, true);
   assert.equal(fetches.length, 0);
-});
-
-test("agent-only revocation retires IPC requests and enterprise chat while retaining cleanup", () => {
-  const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-  policy.features.agentEnabled = false;
-  const snapshot = { success: true, managed: true, policy };
-  const agentRequests = [
-    { channel: "cloud-reason", args: ["private", { requestPurpose: "agent" }] },
-    {
-      channel: "process-anthropic-reasoning",
-      args: ["private", "model", null, { requiresAgent: true }],
-    },
-    {
-      channel: "process-enterprise-reasoning",
-      args: ["private", "model", null, { provider: "bedrock", requiresAgent: true }],
-    },
-  ].map((operation) => [new AbortController(), operation]);
-  const cleanup = new AbortController();
-  const stream = new AbortController();
-  try {
-    for (const [controller, operation] of agentRequests)
-      fakeThis._productRequests.set(controller, operation);
-    fakeThis._productRequests.set(cleanup, { channel: "cloud-reason", args: ["private", {}] });
-    fakeThis._enterpriseStreamProviders.set("agent-stream", "bedrock");
-    fakeThis.enterpriseStreamAborts.set("agent-stream", stream);
-    fakeThis._retireDisallowedProductWork(snapshot);
-    for (const [controller] of agentRequests) assert.equal(controller.signal.aborted, true);
-    assert.equal(stream.signal.aborted, true);
-    assert.equal(cleanup.signal.aborted, false);
-  } finally {
-    for (const [controller] of agentRequests) fakeThis._productRequests.delete(controller);
-    fakeThis._productRequests.delete(cleanup);
-    fakeThis._enterpriseStreamProviders.delete("agent-stream");
-    fakeThis.enterpriseStreamAborts.delete("agent-stream");
-  }
-});
-
-test("self-hosted Custom retries and uploads do not require BYOK permission", async (t) => {
-  t.after(async () => {
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-  });
-  const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-  policy.transcription.allowedModes = ["self-hosted"];
-  policy.transcription.allowedByokProviders = [];
-  policySnapshot = { success: true, managed: true, policy };
-  await fakeThis.refreshEffectivePolicy();
-  fetches.length = 0;
-  const retry = await invoke(
-    {
-      transcriptionMode: "self-hosted",
-      cloudTranscriptionMode: "byok",
-      cloudTranscriptionProvider: "custom",
-      cloudTranscriptionBaseUrl: "https://speech.example.test/v1",
-      cloudTranscriptionModel: "speech",
-    },
-    8
-  );
-  assert.equal(retry.success, true);
-  const upload = await invokeUpload({
-    transcriptionMode: "self-hosted",
-    provider: "custom",
-    baseUrl: "https://speech.example.test/v1",
-    model: "speech",
-  });
-  assert.equal(upload.success, true);
-  assert.equal(fetches.length, 2);
-});
-
-test("revoked local agent inference is cancelled by id and leaves ordinary cleanup available", async (t) => {
-  const { deferred } = require("./harness/deferred");
-  const started = deferred(),
-    finish = deferred();
-  const cancelled = [];
-  t.after(async () => {
-    finish.resolve("late");
-    localReasoningBehavior = async () => "local output";
-    localReasoningCancel = () => {};
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-  });
-  policySnapshot = { success: true, managed: false };
-  await fakeThis.refreshEffectivePolicy();
-  localReasoningBehavior = async (_text, _model, config) => {
-    assert.equal(config.requestId, "agent-job");
-    started.resolve();
-    return finish.promise;
-  };
-  localReasoningCancel = (id) => {
-    cancelled.push(id);
-    finish.resolve("late agent output");
-  };
-  const handler = handlers.get("process-local-reasoning");
-  const pending = handler({ sender: {} }, "private", "local-model", null, {
-    requiresAgent: true,
-    requestId: "agent-job",
-  });
-  await started.promise;
-  const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-  policy.features.agentEnabled = false;
-  policySnapshot = { success: true, managed: true, policy };
-  await fakeThis.refreshEffectivePolicy();
-  assert.deepEqual(cancelled, ["agent-job"]);
-  assert.equal((await pending).code, "DEVICE_POLICY_BLOCKED");
-  localReasoningBehavior = async () => "permitted cleanup";
-  const cleanup = await handler({ sender: {} }, "private", "local-model", null, {
-    requestId: "cleanup-job",
-  });
-  assert.equal(cleanup.success, true);
-  assert.equal(cleanup.text, "permitted cleanup");
-});
-
-test("local transcription retry propagates policy retirement to both native decoders", async (t) => {
-  const previousParakeet = parakeetBehavior,
-    previousWhisper = whisperBehavior;
-  t.after(async () => {
-    parakeetBehavior = previousParakeet;
-    whisperBehavior = previousWhisper;
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-  });
-  for (const provider of ["whisper", "parakeet"]) {
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-    const transcribe = async (_buffer, options) => {
-      const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-      policy.transcription.allowedModes = ["providers"];
-      policySnapshot = { success: true, managed: true, policy };
-      await fakeThis.refreshEffectivePolicy();
-      assert.equal(options.signal.aborted, true);
-      return { success: true, text: "late" };
-    };
-    parakeetBehavior = transcribe;
-    whisperBehavior = transcribe;
-    const result = await invoke({
-      useLocalWhisper: true,
-      transcriptionMode: "local",
-      localTranscriptionProvider: provider,
-    });
-    assert.equal(result.code, "DEVICE_POLICY_BLOCKED");
-  }
-});
-
-test("fresh local dictation forwards the trusted policy signal to both decoders", async (t) => {
-  const previousWhisper = whisperBehavior,
-    previousParakeet = parakeetBehavior;
-  t.after(async () => {
-    whisperBehavior = previousWhisper;
-    parakeetBehavior = previousParakeet;
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-  });
-  for (const provider of ["whisper", "parakeet"]) {
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-    let decoderSignal;
-    const decode = async (_buffer, options) => {
-      decoderSignal = options.signal;
-      const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-      policy.transcription.allowedModes = ["providers"];
-      policySnapshot = { success: true, managed: true, policy };
-      await fakeThis.refreshEffectivePolicy();
-      return { success: true, text: "late output" };
-    };
-    whisperBehavior = decode;
-    parakeetBehavior = decode;
-    const result = await handlers.get(`transcribe-local-${provider}`)({ sender: {} }, WAV_BUFFER, {
-      model: "tiny",
-      signal: "untrusted",
-    });
-    assert.ok(decoderSignal instanceof AbortSignal);
-    assert.equal(decoderSignal.aborted, true);
-    assert.equal(result.code, "DEVICE_POLICY_BLOCKED");
-  }
-});
-
-test("shared local file decoding refuses forbidden inference modes and minimum versions", async (t) => {
-  const previousWhisper = whisperBehavior;
-  let decoded = false;
-  whisperBehavior = async () => {
-    decoded = true;
-    return { success: true, text: "forbidden" };
-  };
-  t.after(async () => {
-    whisperBehavior = previousWhisper;
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-  });
-  for (const restriction of ["mode", "version"]) {
-    const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-    if (restriction === "mode") policy.transcription.allowedModes = ["openwhispr"];
-    else policy.minAppVersion = "99.0.0";
-    policySnapshot = { success: true, managed: true, policy };
-    await fakeThis.refreshEffectivePolicy();
-    const result = await fakeThis.transcribeLocalFile(__filename, { provider: "whisper" });
-    assert.equal(result.code, "DEVICE_POLICY_BLOCKED", restriction);
-  }
-  assert.equal(decoded, false);
-});
-
-test("shared local file decoding aborts both native decoders when local inference is revoked", async (t) => {
-  const previousWhisper = whisperBehavior;
-  const previousParakeet = parakeetBehavior;
-  t.after(async () => {
-    whisperBehavior = previousWhisper;
-    parakeetBehavior = previousParakeet;
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-  });
-  for (const provider of ["whisper", "nvidia"]) {
-    policySnapshot = { success: true, managed: false };
-    await fakeThis.refreshEffectivePolicy();
-    const decode = async (_buffer, { signal }) => {
-      const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-      policy.transcription.allowedModes = ["openwhispr"];
-      policySnapshot = { success: true, managed: true, policy };
-      await fakeThis.refreshEffectivePolicy();
-      assert.equal(signal.aborted, true, provider);
-      return { success: true, text: "late transcript" };
-    };
-    whisperBehavior = decode;
-    parakeetBehavior = decode;
-    const result = await fakeThis.transcribeLocalFile(__filename, { provider });
-    assert.equal(result.code, "DEVICE_POLICY_BLOCKED", provider);
-    assert.equal(fakeThis._productRequests.size, 0);
-  }
 });
 
 const selfHostedRetry = {
@@ -3772,16 +2295,13 @@ test("a redirect refused for custom headers is named on retry and upload", async
   }
 });
 
-test("local Whisper file upload and history retry use account-scoped tiered dictionary and VAD-free echo recovery", async (t) => {
+test("local Whisper file upload and history retry use the personal dictionary and VAD-free echo recovery", async (t) => {
   const IPCHandlers = require(handlersModulePath);
   const previousWhisper = whisperBehavior;
   const previousVad = fakeThis._resolveWhisperVadOptions;
-  const previousAccountId = fakeThis.databaseManager.activeAccountId;
   const previousGetDictionary = fakeThis.databaseManager.getDictionary;
   const previousPersonalSafe = fakeThis._getPersonalDictionarySafe;
   const previousTiers = fakeThis._getDictionaryTiers;
-  const previousHotwordHints = fakeThis._dictionaryHotwordHints;
-  const { dictionaryWordKey } = require("../../src/utils/dictionaryWordKey");
 
   fakeThis._getPersonalDictionarySafe =
     IPCHandlers.prototype._getPersonalDictionarySafe.bind(fakeThis);
@@ -3791,50 +2311,33 @@ test("local Whisper file upload and history retry use account-scoped tiered dict
   t.after(() => {
     whisperBehavior = previousWhisper;
     fakeThis._resolveWhisperVadOptions = previousVad;
-    fakeThis.databaseManager.activeAccountId = previousAccountId;
     fakeThis.databaseManager.getDictionary = previousGetDictionary;
     fakeThis._getPersonalDictionarySafe = previousPersonalSafe;
     fakeThis._getDictionaryTiers = previousTiers;
-    fakeThis._dictionaryHotwordHints = previousHotwordHints;
   });
 
-  // Bound account: personal sits at the tail, suppressedPersonal is stripped,
-  // and trailing prompt echo is trimmed.
-  fakeThis.databaseManager.activeAccountId = "acct-a";
-  fakeThis.databaseManager.getDictionary = () => ["HiddenMoved", "Schellhas", "Kisfeld"];
-  fakeThis._dictionaryHotwordHints = {
-    accountId: "acct-a",
-    space: ["SpaceTerm"],
-    workspace: ["WorkspaceTerm"],
-    suppressedPersonal: new Set([dictionaryWordKey("HiddenMoved")]),
-  };
-
+  fakeThis.databaseManager.getDictionary = () => ["Schellhas", "Kisfeld"];
   const uploadCalls = [];
   whisperBehavior = async (_buffer, options) => {
     uploadCalls.push(options);
-    return {
-      success: true,
-      text: "Hello from Schellhas. WorkspaceTerm, SpaceTerm.",
-    };
+    return { success: true, text: "Hello from Mara. Schellhas, Kisfeld." };
   };
   const uploadResult = await fakeThis.transcribeLocalFile(__filename, {
     provider: "whisper",
     model: "turbo",
   });
   assert.equal(uploadResult.success, true);
-  assert.equal(uploadResult.text, "Hello from Schellhas.");
+  assert.equal(uploadResult.text, "Hello from Mara.");
   assert.equal(uploadCalls.length, 1);
-  assert.equal(uploadCalls[0].initialPrompt, "WorkspaceTerm, SpaceTerm, Schellhas, Kisfeld");
+  assert.equal(uploadCalls[0].initialPrompt, "Schellhas, Kisfeld");
   assert.equal(uploadCalls[0].vadEnabled, true);
 
-  // Account switch without fresh hints: old account's shared hints must NOT leak.
-  fakeThis.databaseManager.activeAccountId = "acct-b";
-  fakeThis.databaseManager.getDictionary = () => ["AccountBWord", "SecondWord"];
+  fakeThis.databaseManager.getDictionary = () => ["Vesterbro", "Hjalmar"];
   const retryCalls = [];
   whisperBehavior = async (_buffer, options) => {
     retryCalls.push(options);
     if (retryCalls.length === 1) {
-      return { success: true, text: "AccountBWord, SecondWord" };
+      return { success: true, text: "Vesterbro, Hjalmar" };
     }
     return { success: true, text: "Recovered quiet dictation" };
   };
@@ -3846,7 +2349,7 @@ test("local Whisper file upload and history retry use account-scoped tiered dict
   });
   assert.equal(retryResult.success, true);
   assert.equal(retryCalls.length, 2);
-  assert.equal(retryCalls[0].initialPrompt, "AccountBWord, SecondWord");
+  assert.equal(retryCalls[0].initialPrompt, "Vesterbro, Hjalmar");
   assert.equal("initialPrompt" in retryCalls[1], false);
   assert.equal(retryCalls[1].vadEnabled, false);
   assert.equal(textUpdates.at(-1)?.text, "Recovered quiet dictation");
@@ -3893,29 +2396,6 @@ test("retry: gemini forwards smart mode for dictation and forces verbatim for tr
     assert.equal(translation.success, true);
     assert.equal(translation.geminiSmart, undefined);
     assert.equal("generation_config" in JSON.parse(fetches[0].init.body), false);
-
-    // Policy blocking Gemini LLM forces verbatim even if the caller passes smart.
-    const prevPolicy = policySnapshot;
-    const { managedPolicy } = require("./harness/policyFixtures");
-    policySnapshot = {
-      success: true,
-      managed: true,
-      policy: managedPolicy({
-        transcription: { allowedModes: ["providers"], allowedByokProviders: ["gemini"] },
-        llm: { allowedModes: ["local"] },
-      }),
-    };
-    await fakeThis.refreshEffectivePolicy();
-    try {
-      fetches.length = 0;
-      const blocked = await invoke({ ...baseSettings, geminiTranscriptionMode: "smart" }, 7);
-      assert.equal(blocked.success, true);
-      assert.equal(blocked.geminiSmart, undefined);
-      assert.equal("generation_config" in JSON.parse(fetches[0].init.body), false);
-    } finally {
-      policySnapshot = prevPolicy;
-      await fakeThis.refreshEffectivePolicy();
-    }
   } finally {
     fetchResponse = prevResponse;
   }

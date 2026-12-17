@@ -2,11 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { OpenNoteContext } from "./useChatStreaming";
 import type { NoteItem } from "../../types/electron";
 import { buildOpenNoteContext } from "./openNoteContext";
-import { useAuth } from "../../hooks/useAuth";
 import { noteChatTranscript } from "../../utils/transcriptEvidence";
 import { parseTranscriptSegments } from "../../utils/parseTranscriptSegments";
 import { parseNoteParticipants } from "../../utils/noteAttendees";
-import { isNoteRecorder, resolveNoteRecorder } from "../../utils/noteRecorder";
 
 export interface SourceNote {
   id: number;
@@ -18,7 +16,6 @@ export interface SourceNote {
 
 interface LoadedNote {
   noteId: number;
-  userId: string | null;
   revision: number;
   note: NoteItem | null;
   speakerMappings: Record<string, string>;
@@ -36,12 +33,8 @@ interface UseSourceNoteResult {
  * `noteId` is undefined while the conversation loads.
  */
 export function useSourceNote(noteId: number | null | undefined): UseSourceNoteResult {
-  const { user, isLoaded: authLoaded } = useAuth();
-  const userId = user?.id ?? null;
-  const targetRef = useRef({ userId, authLoaded });
-  targetRef.current = { userId, authLoaded };
   const [loaded, setLoaded] = useState<LoadedNote | null>(null);
-  // Bumped when the note changes elsewhere (an assistant edit, a sync pull, a delete).
+  // Bumped when the note changes elsewhere (an assistant edit, a delete).
   const [revision, setRevision] = useState(0);
   const revisionRef = useRef(0);
   const noteRevisionsRef = useRef(new Map<number, number>());
@@ -69,17 +62,15 @@ export function useSourceNote(noteId: number | null | undefined): UseSourceNoteR
     };
     const disposers = [
       window.electronAPI?.onNoteUpdated?.(refresh),
-      window.electronAPI?.onNoteSynced?.(refresh),
       window.electronAPI?.onNoteDeleted?.(refresh),
       // A pending fetch has no container metadata yet, so recheck on any removal.
-      window.electronAPI?.onSpacePurged?.(() => invalidate()),
       window.electronAPI?.onFolderDeleted?.(() => invalidate()),
     ];
     return () => disposers.forEach((dispose) => dispose?.());
   }, [noteId]);
 
   useEffect(() => {
-    if (noteId == null || !authLoaded) return;
+    if (noteId == null) return;
     if (!noteRevisionsRef.current.has(noteId)) noteRevisionsRef.current.set(noteId, 0);
     let cancelled = false;
     void (async () => {
@@ -91,7 +82,6 @@ export function useSourceNote(noteId: number | null | undefined): UseSourceNoteR
       if (cancelled || revision !== revisionRef.current) return;
       setLoaded({
         noteId,
-        userId,
         revision,
         note: note ?? null,
         speakerMappings: Object.fromEntries(
@@ -102,28 +92,15 @@ export function useSourceNote(noteId: number | null | undefined): UseSourceNoteR
     return () => {
       cancelled = true;
     };
-  }, [noteId, revision, userId, authLoaded]);
-  const userName = user?.name;
-  const userEmail = user?.email;
+  }, [noteId, revision]);
 
   return useMemo(() => {
     // While the next conversation loads, its bar keeps the last note's rather
     // than flashing; only a note loaded for this conversation grounds a send.
     const isLoading =
       noteId === undefined ||
-      (noteId !== null &&
-        (!authLoaded ||
-          !loaded ||
-          loaded.noteId !== noteId ||
-          loaded.userId !== userId ||
-          loaded.revision !== revision));
-    if (
-      !loaded?.note ||
-      noteId === null ||
-      !authLoaded ||
-      loaded.userId !== userId ||
-      loaded.revision !== revision
-    ) {
+      (noteId !== null && (!loaded || loaded.noteId !== noteId || loaded.revision !== revision));
+    if (!loaded?.note || noteId === null || loaded.revision !== revision) {
       return { sourceNote: null, isLoading };
     }
     const { note, speakerMappings } = loaded;
@@ -139,15 +116,11 @@ export function useSourceNote(noteId: number | null | undefined): UseSourceNoteR
     if (deleted || loaded.noteId !== noteId) return { sourceNote, isLoading };
 
     // As the note's own chat (NoteEditor): the transcript says who took the notes.
-    const recordedByUser = isNoteRecorder(note, userId);
-    const owner = recordedByUser
-      ? resolveNoteRecorder({
-          recordedByUser,
-          user: { name: userName, email: userEmail },
-          recorder: undefined,
-          participants: parseNoteParticipants(note.participants),
-        })
-      : null;
+    const owner = {
+      selfName: null,
+      selfEmail: null,
+      participants: parseNoteParticipants(note.participants),
+    };
     const transcript =
       noteChatTranscript(parseTranscriptSegments(note.transcript || ""), speakerMappings, owner) ??
       note.transcript ??
@@ -156,12 +129,7 @@ export function useSourceNote(noteId: number | null | undefined): UseSourceNoteR
       sourceNote,
       isLoading,
       openNote: (maxTranscriptTokens: number): OpenNoteContext => {
-        const target = targetRef.current;
-        if (
-          noteRevisionsRef.current.get(note.id) !== noteRevision ||
-          target.userId !== loaded.userId ||
-          !target.authLoaded
-        ) {
+        if (noteRevisionsRef.current.get(note.id) !== noteRevision) {
           return { text: "", transcriptPreview: false };
         }
         return buildOpenNoteContext(
@@ -177,5 +145,5 @@ export function useSourceNote(noteId: number | null | undefined): UseSourceNoteR
         );
       },
     };
-  }, [loaded, noteId, revision, authLoaded, userId, userName, userEmail]);
+  }, [loaded, noteId, revision]);
 }

@@ -164,6 +164,12 @@ function createMeetingTranscriptionLifecycle({
     );
 
   return {
+    owns: (sender) =>
+      [...sessions.values()].some(
+        (session) =>
+          (!sender || session.ownerWebContents === sender) &&
+          (session.state === "active" || session.state === "starting")
+      ),
     startSession,
     stopSession,
     stopStartingSessions,

@@ -50,11 +50,10 @@ const WITHOUT_SUBFOLDERS = {
 
 // Each folder holds one loaded note, and each space one root note.
 const NOTE_STORE = `
-  const { folders, counts, extraSpaces = [] } = globalThis.__tree;
+  const { folders, counts } = globalThis.__tree;
   const spaces = [
     { id: 1, kind: "private", workspace_id: "a", name: "Personal", sync_status: "synced" },
     { id: 2, kind: "team", workspace_id: "a", name: "Engineering", sync_status: "synced" },
-    ...extraSpaces,
   ];
   const note = (id, space_id, folder_id, title) =>
     ({ id, space_id, folder_id, title, updated_at: "2026-10-28 09:00:00" });
@@ -97,7 +96,6 @@ const NOTE_STORE = `
   export const createFolder = record("createFolder");
   export const renameFolder = async () => ({ success: true });
   export const deleteFolder = record("deleteFolder");
-  export const moveFolderToSpace = record("moveFolderToSpace");
   export const setFolderParent = record("setFolderParent");
 `;
 
@@ -117,25 +115,6 @@ const MOCKS = {
       dropTargetHandlers: () => ({}),
     });
   `,
-  "/hooks/useTeamSpacesCapability": "export const useTeamSpacesCapability = () => true;",
-  "/hooks/useAuth": "export const useAuth = () => ({ isSignedIn: false, user: null });",
-  "/hooks/useWorkspace": `
-    export const useWorkspace = () => ({ workspaces: [], loaded: true, defaultWorkspaceId: "a" });
-    export const useSpacesInWorkspaceScope = (spaces) => spaces;
-  `,
-  "/stores/deviceNotesStore": `
-    const state = {
-      folders: [],
-      notes: [],
-      viewNoteId: null,
-      load: async () => {},
-      startListening: () => () => {},
-    };
-    export const useDeviceNotesStore = Object.assign((selector) => selector(state), {
-      getState: () => state,
-    });
-  `,
-  "/hooks/useCanCreateTeamSpace": "export const useCanCreateTeamSpace = () => false;",
   "/hooks/useDialogs": `
     export const useDialogs = () => ({
       confirmDialog: { open: false },
@@ -155,21 +134,8 @@ const MOCKS = {
   "/stores/settingsStore":
     "export const useSettingsStore = (selector) => selector({ noteFilesEnabled: false });",
   "/utils/platform": 'export const getCachedPlatform = () => "darwin";',
-  "/lib/spacePermissions": `
-    export const canChangeSpaceNoteScope = () => true;
-    export const canDeleteSpaceNote = () => true;
-    export const canMoveOrDeleteSpaceFolder = () => true;
-    // A team note copies into Private; everything else here moves.
-    export const spaceTransferAction = (from, to) =>
-      from.id === to.id ? null : from.kind === "team" && to.kind === "private" ? "copy" : "move";
-  `,
   "/lib/capabilities":
     "export const spaceCan = () => true; export const workspaceCan = () => true;",
-  "/lib/notePermissions": `
-    export const canOrganizeNote = () => true;
-    export const resolveNotePermission = () => "owner";
-    export const sharedNoteBlocksDelete = () => false;
-  `,
   // Every menu renders open inside its row. Picking an item closes the menu,
   // which then runs its onCloseAutoFocus, as Radix does.
   "/ui/dropdown-menu": `
@@ -195,9 +161,6 @@ const MOCKS = {
     export const DropdownMenuSeparator = () => null;
   `,
   "/ui/dialog": "export const ConfirmDialog = () => null;",
-  "/CreateSpaceDialog": "export default function Mock() { return null; }",
-  "/DeleteSpaceDialog": "export default function Mock() { return null; }",
-  "/SpaceSettingsDialog": "export default function Mock() { return null; }",
 };
 
 async function mountTree(t, tree) {
@@ -306,11 +269,6 @@ test("rows without subfolders keep the indents they had before subfolders", asyn
     ["Work note", "2", "ps-8"],
     ["7 more", "2", "ps-8"],
     ["Loose note", "1", "ps-[30px]"],
-    ["Engineering", "1", null],
-    ["Planning", "2", "ps-[14px]"],
-    ["Planning note", "3", "ps-10"],
-    ["7 more", "3", "ps-[42px]"],
-    ["Team loose note", "2", "ps-[14px]"],
   ]);
 });
 
@@ -324,13 +282,6 @@ test("a subfolder sits with its parent's notes, and its own rows one step furthe
     ["7 more", "3", "ps-14"],
     ["Work note", "2", "ps-8"],
     ["Loose note", "1", "ps-[30px]"],
-    ["Engineering", "1", null],
-    ["Planning", "2", "ps-[14px]"],
-    ["Roadmap", "3", "ps-10"],
-    ["Roadmap note", "4", "ps-16"],
-    ["7 more", "4", "ps-16"],
-    ["Planning note", "3", "ps-10"],
-    ["Team loose note", "2", "ps-[14px]"],
   ]);
 });
 
@@ -387,58 +338,6 @@ test("deleting a parent folder doesn't count a child in another space", async (t
   assert.equal(
     globalThis.__confirmDialogs.at(-1).description,
     'This will permanently delete "Work", including 1 subfolder and 9 notes. This cannot be undone.'
-  );
-});
-
-const MOVE_RESTRICTION = "Folders and notes can't be moved back out of a teamspace later.";
-
-const moveDescription = async (rows, title) => {
-  await click(menuItem(rowTitled(rows, title), "Engineering"));
-  return globalThis.__confirmDialogs.at(-1).description;
-};
-
-test("moving a parent into a team counts its subfolders and all their notes", async (t) => {
-  const rows = await mountTree(t, WITH_SUBFOLDERS);
-
-  assert.equal(
-    await moveDescription(rows, "Work"),
-    `Everyone in Engineering will be able to view and edit this folder, including 1 subfolder and 9 notes. ${MOVE_RESTRICTION}`
-  );
-});
-
-test("moving a parent into a team counts subfolders with no notes", async (t) => {
-  const empty = await mountTree(t, { ...WITH_SUBFOLDERS, counts: {} });
-
-  assert.equal(
-    await moveDescription(empty, "Work"),
-    `Everyone in Engineering will be able to view and edit this folder, including 1 subfolder and 0 notes. ${MOVE_RESTRICTION}`
-  );
-});
-
-test("moving a parent into a team leaves out a child in another space", async (t) => {
-  const rows = await mountTree(t, WITH_CROSS_SPACE_CHILD);
-
-  assert.equal(
-    await moveDescription(rows, "Work"),
-    `Everyone in Engineering will be able to view and edit this folder, including 1 subfolder and 9 notes. ${MOVE_RESTRICTION}`
-  );
-});
-
-test("moving a subfolder into a team says it becomes top-level there, for good", async (t) => {
-  const rows = await mountTree(t, WITH_SUBFOLDERS);
-
-  assert.equal(
-    await moveDescription(rows, "Q1"),
-    "Everyone in Engineering will be able to view and edit this subfolder and its notes. It will become a top-level folder in Engineering, and this move can't be undone."
-  );
-});
-
-test("moving a folder without subfolders into a team keeps its wording", async (t) => {
-  const rows = await mountTree(t, WITHOUT_SUBFOLDERS);
-
-  assert.equal(
-    await moveDescription(rows, "Work"),
-    `Everyone in Engineering will be able to view and edit this folder and its notes. ${MOVE_RESTRICTION}`
   );
 });
 
@@ -538,59 +437,6 @@ test("moving a subfolder to the top level can be undone", async (t) => {
   assert.deepEqual(globalThis.__calls, [
     ["setFolderParent", 12, null],
     ["setFolderParent", 12, 11],
-  ]);
-});
-
-test("a parent moved to another space can be undone, a subfolder moved on its own can't", async (t) => {
-  const rows = await mountTree(t, WITH_SUBFOLDERS);
-  const moveToEngineering = async (title) => {
-    await click(menuItem(rowTitled(rows, title), "Engineering"));
-    await React.act(async () => globalThis.__confirmDialogs.at(-1).onConfirm());
-  };
-
-  await moveToEngineering("Work");
-  const moved = globalThis.__toasts.at(-1);
-  await React.act(async () => moved.actions[0].onClick());
-  await moveToEngineering("Q1");
-
-  assert.equal(moved.title, "Moved \u201cWork\u201d to Engineering");
-  assert.equal(globalThis.__toasts.length, 1);
-  assert.deepEqual(globalThis.__calls, [
-    ["moveFolderToSpace", 11, 2],
-    ["moveFolderToSpace", 11, 1],
-    ["moveFolderToSpace", 12, 2],
-  ]);
-});
-
-// The Private section also stands for the pending Private (9) until main binds it: its "Work" is
-// one row with the workspace's own, and so is its "Work / Q1", but never the top-level "Q1".
-test("the Private section nests a pending Private's subfolders under the shared parent row", async (t) => {
-  const rows = await mountTree(t, {
-    extraSpaces: [{ id: 9, kind: "private", workspace_id: null, name: "Personal" }],
-    folders: [
-      folder(11, 1, "Work"),
-      folder(12, 1, "Q1", 11),
-      folder(14, 1, "Q1"),
-      folder(90, 9, "Work"),
-      folder(91, 9, "Q1", 90),
-      folder(92, 9, "Q2", 90),
-    ],
-    counts: {},
-  });
-
-  assert.deepEqual(rowSummary(rows).slice(0, 12), [
-    ["Work", "1", "ps-2"],
-    ["Q1", "2", "ps-8"],
-    ["Q1 note", "3", "ps-14"],
-    ["Q1 note", "3", "ps-14"],
-    ["Q2", "2", "ps-8"],
-    ["Q2 note", "3", "ps-14"],
-    ["Work note", "2", "ps-8"],
-    ["Work note", "2", "ps-8"],
-    ["Q1", "1", "ps-2"],
-    ["Q1 note", "2", "ps-8"],
-    ["Loose note", "1", "ps-[30px]"],
-    ["Engineering", "1", null],
   ]);
 });
 

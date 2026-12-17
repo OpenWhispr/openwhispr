@@ -1,7 +1,5 @@
 const { app, screen, BrowserWindow, dialog, ipcMain } = require("electron");
 const debugLogger = require("./debugLogger");
-const tokenStore = require("./tokenStore");
-const accountScopeBinding = require("./accountScopeBinding");
 const {
   describeMeetingNote,
   meetingDestinationContext,
@@ -97,9 +95,7 @@ class WindowManager {
     this.onOnboardingDemoTeardown = null;
     // Main observes accepted transitions for cleanup residency and the tray.
     this.onDictationStateChanged = null;
-    // Set by IPCHandlers: the org-policy refusal of meeting recording, or null.
     this.getMeetingRecordingRefusal = () => null;
-    // Set by IPCHandlers: the same refusal, fetching the policy if it hasn't loaded.
     this.resolveMeetingRecordingRefusal = async () => null;
     // Set by main.js: an app started to the tray creates no control panel.
     this.startedMinimized = false;
@@ -311,22 +307,6 @@ class WindowManager {
     }
   }
 
-  // Every token or account change retires the prompt first, so only the
-  // current binding has to agree with the database's account.
-  hasMeetingNotificationScope() {
-    const database = this.meetingDetectionEngine?.databaseManager;
-    if (!database) return false;
-    const state = tokenStore.getState();
-    // A token without a valid binding scopes like no token (signed out).
-    const boundAccountId = state.token
-      ? (accountScopeBinding.resolveActiveAccountScope({
-          ...state,
-          binding: accountScopeBinding.read(),
-        })?.accountId ?? null)
-      : null;
-    return boundAccountId === database.activeAccountId;
-  }
-
   captureMeetingNotificationOwner(sender) {
     const owner = this._meetingNotificationOwner;
     return owner && owner.window.webContents === sender && this.isMeetingNotificationOwner(owner)
@@ -342,18 +322,8 @@ class WindowManager {
       !this._onboardingActive &&
       owner.detection &&
       this.meetingDetectionEngine?.activeDetections?.get(owner.prompt.detectionId) ===
-        owner.detection &&
-      this.hasMeetingNotificationScope()
+        owner.detection
     );
-  }
-
-  retireMeetingNotificationScope() {
-    this.meetingRecentDestinations = [];
-    this._pendingMeetingNoteNavigation = null;
-    this._cancelMeetingNavigation("STALE_NOTIFICATION");
-    const owner = this._meetingNotificationOwner;
-    this.meetingDetectionEngine?.retireNotificationScope(owner?.shown ? null : owner?.detection);
-    this.dismissMeetingNotification({ notifyEngine: false });
   }
 
   updateMeetingNotificationPause(owner) {
@@ -1192,7 +1162,7 @@ class WindowManager {
   }
 
   // The tray's and the pill menu's Ask assistant: the agent window opens to the
-  // composer, and its renderer explains a policy refusal itself.
+  // composer.
   openAgentWindow() {
     this.agentWindow?.open({ layout: "typing" });
   }
@@ -1621,8 +1591,8 @@ class WindowManager {
     // Nothing else shows this window: ready-to-show deliberately doesn't, so the
     // renderer can pick the onboarding size first and avoid a visible
     // expanded → compact flash on fresh installs. That makes this the only
-    // backstop if the renderer never gets that far — it loads but throws, a lazy
-    // chunk fails, or auth/policy resolution never settles — so it must outlive
+    // backstop if the renderer never gets that far — it loads but throws or a lazy
+    // chunk fails — so it must outlive
     // did-finish-load. Only a real show cancels it.
     this._controlPanelVisibilityTimer = setTimeout(() => {
       this._showControlPanel();
@@ -1671,7 +1641,7 @@ class WindowManager {
     this.controlPanelWindow.webContents.on("did-finish-load", () => {
       controlPanelDocumentLoaded = true;
       // Every fresh document starts unresolved. AppRouter releases the gate
-      // only after it commits the normal app, so OAuth/onboarding reloads cannot
+      // only after it commits the normal app, so onboarding reloads cannot
       // expose the dictation pill, hotkeys, or popup surfaces in between.
       this.setOnboardingActive(true);
       this.endOnboardingDemo();
@@ -2918,7 +2888,7 @@ class WindowManager {
     }
   }
 
-  // Onboarding and sign-in have no Settings host, so an open request made there
+  // Onboarding has no Settings host, so an open request made there
   // is dropped instead of replayed once the normal app mounts one.
   setSettingsBlocked(event, blocked) {
     if (!this._isSettingsSender(event)) return;
@@ -2960,7 +2930,7 @@ class WindowManager {
   }
 
   async openSettings(section) {
-    // A document load is not React/auth/policy readiness. Keep the open intent
+    // A document load is not React readiness. Keep the open intent
     // and any named section until the eligible host acknowledges them.
     if (this._settingsBlocked) {
       await this.createControlPanelWindow();

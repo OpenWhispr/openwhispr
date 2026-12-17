@@ -5,7 +5,6 @@ const path = require("node:path");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const {
-  SIGNED_OUT_AUTH_MOCK,
   addTeardown,
   createRendererServer,
   installBrowserGlobals,
@@ -13,21 +12,20 @@ const {
 } = require("../lib/rendererTestHarness");
 
 // Drives the real useChatStreaming hook (one synchronous render, then its
-// sendToAI closure; see useChatStreamingCancellation.test.js) on the
-// OpenWhispr Cloud path, with the stream itself stubbed so the test can see
-// which tools (and messages) a send offers the model.
+// sendToAI closure; see useChatStreamingCancellation.test.js) on a BYOK
+// provider, with the stream itself stubbed so the test can see which tools
+// (and messages) a send offers the model.
 async function renderChatStreaming(
   t,
   hookOptions = {},
-  { settings = {}, electronAPI = {}, subscribed = true, mockModules = {} } = {}
+  { settings = {}, electronAPI = {}, mockModules = {} } = {}
 ) {
   installBrowserGlobals(t, {
-    initialStorage: { isSubscribed: String(subscribed) },
     window: { electronAPI },
   });
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-chat-streaming-tools-test-",
-    mockModules: { ...SIGNED_OUT_AUTH_MOCK, ...mockModules },
+    mockModules,
   });
   const [{ default: viteI18next }, { initReactI18next }] = await Promise.all([
     vite.ssrLoadModule("i18next"),
@@ -45,9 +43,7 @@ async function renderChatStreaming(
   }
 
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", appVersion: "1.10.0", policy: null });
-  useSettingsStore.setState({ chatAgentMode: "openwhispr", isSignedIn: true, ...settings });
+  useSettingsStore.setState({ ...BYOK_SETTINGS, ...settings });
 
   const { useChatStreaming } = await vite.ssrLoadModule("/components/chat/useChatStreaming.ts");
   // The app's i18n module (loaded with the tools) follows the machine's locale.
@@ -60,11 +56,6 @@ async function renderChatStreaming(
   const endStream = async function* () {
     yield { type: "done", finishReason: "stop" };
   };
-  t.mock.method(reasoningService, "processTextStreamingCloud", (messages, config) => {
-    sentMessages.push(messages);
-    offeredTools.push((config.tools ?? []).map((tool) => tool.name));
-    return endStream();
-  });
   t.mock.method(
     reasoningService,
     "processTextStreamingAI",
@@ -90,7 +81,6 @@ async function renderChatStreaming(
     offeredTools,
     sentMessages,
     reasoningService,
-    usePolicyStore,
     getMessages: () => messages,
     vite,
   };
@@ -99,181 +89,155 @@ async function renderChatStreaming(
 // Typed chat, the voice panel and a note's chat opt in; container chat leaves it off.
 const CONNECTOR_SURFACE = { allowConnectors: true };
 
-for (const provider of ["Cloud", "BYOK"]) {
-  for (const presentFindings of [false, true]) {
-    test(`${provider} keeps the model's reply and saves the rendered Salesforce briefing after it when the model ${presentFindings ? "rewrites it" : "skips analysis"}`, async (t) => {
-      const saved = [];
-      const { captured, reasoningService, getMessages } = await renderChatStreaming(
-        t,
-        {
-          ...CONNECTOR_SURFACE,
-          openNoteId: 7,
-          onStreamComplete: (_id, content) => saved.push(content),
-        },
-        {
-          settings: provider === "BYOK" ? BYOK_SETTINGS : {},
-          electronAPI: {
-            connectorStatus: async () => [
-              { id: "salesforce", connected: true, needsReconnect: false },
+for (const presentFindings of [false, true]) {
+  test(`BYOK keeps the model's reply and saves the rendered Salesforce briefing after it when the model ${presentFindings ? "rewrites it" : "skips analysis"}`, async (t) => {
+    const saved = [];
+    const { captured, reasoningService, getMessages } = await renderChatStreaming(
+      t,
+      {
+        ...CONNECTOR_SURFACE,
+        openNoteId: 7,
+        onStreamComplete: (_id, content) => saved.push(content),
+      },
+      {
+        electronAPI: {
+          connectorStatus: async () => [
+            { id: "salesforce", connected: true, needsReconnect: false },
+          ],
+          getNote: async () => ({
+            id: 7,
+            space_id: 1,
+            title: "Pilot discussion",
+            content:
+              "Proposed pilot:\n8 reps for two weeks.\n\nUnselected detail:\nRAW_NOTE_SENTINEL",
+            transcript: "",
+            created_at: "2026-11-17 11:07:00",
+          }),
+          connectorQuery: async () => ({
+            status: "ok",
+            truncated: false,
+            items: [
+              {
+                kind: "record",
+                Name: "Test 2",
+                objectType: "Opportunity",
+                recordId: "006000000000001AAA",
+                retrievedAt: "2026-11-17T12:09:35.016Z",
+                Amount: null,
+                unavailableFields: [],
+              },
+              { kind: "note", noteId: 7 },
             ],
-            getNote: async () => ({
-              id: 7,
-              space_id: 1,
-              title: "Pilot discussion",
-              content:
-                "Proposed pilot:\n8 reps for two weeks.\n\nUnselected detail:\nRAW_NOTE_SENTINEL",
-              transcript: "",
-              created_at: "2026-11-17 11:07:00",
-            }),
-            connectorQuery: async () => ({
-              status: "ok",
-              truncated: false,
-              items: [
-                {
-                  kind: "record",
-                  Name: "Test 2",
-                  objectType: "Opportunity",
-                  recordId: "006000000000001AAA",
-                  retrievedAt: "2026-11-17T12:09:35.016Z",
-                  Amount: null,
-                  unavailableFields: [],
-                },
-                { kind: "note", noteId: 7 },
-              ],
-            }),
-          },
-        }
-      );
-      async function* stream(execute) {
-        const args = { objectType: "Opportunity", recordId: "006000000000001AAA" };
-        yield { type: "content", text: "Pulling up the record." };
+          }),
+        },
+      }
+    );
+    async function* stream(execute) {
+      const args = { objectType: "Opportunity", recordId: "006000000000001AAA" };
+      yield { type: "content", text: "Pulling up the record." };
+      yield {
+        type: "tool_calls",
+        calls: [
+          { id: "sf-read", name: "salesforce_get_briefing", arguments: JSON.stringify(args) },
+        ],
+      };
+      const read = await execute("salesforce_get_briefing", args, "sf-read");
+      yield {
+        type: "tool_result",
+        callId: "sf-read",
+        toolName: "salesforce_get_briefing",
+        ...read,
+      };
+      if (presentFindings) {
+        const data = typeof read.data === "string" ? JSON.parse(read.data) : read.data;
+        const presentation = {
+          briefingId: data.briefingId,
+          findings: [
+            {
+              passageId: data.sources[0].passages[0].id,
+              status: "proposed",
+              category: "proposal",
+            },
+          ],
+          conflicts: [],
+        };
         yield {
           type: "tool_calls",
           calls: [
-            { id: "sf-read", name: "salesforce_get_briefing", arguments: JSON.stringify(args) },
+            {
+              id: "sf-present",
+              name: "salesforce_present_briefing",
+              arguments: JSON.stringify(presentation),
+            },
           ],
         };
-        const read = await execute("salesforce_get_briefing", args, "sf-read");
+        const presented = await execute("salesforce_present_briefing", presentation, "sf-present");
         yield {
           type: "tool_result",
-          callId: "sf-read",
-          toolName: "salesforce_get_briefing",
-          ...read,
+          callId: "sf-present",
+          toolName: "salesforce_present_briefing",
+          ...presented,
         };
-        if (presentFindings) {
-          const data = typeof read.data === "string" ? JSON.parse(read.data) : read.data;
-          const presentation = {
-            briefingId: data.briefingId,
-            findings: [
-              {
-                passageId: data.sources[0].passages[0].id,
-                status: "proposed",
-                category: "proposal",
-              },
-            ],
-            conflicts: [],
-          };
-          yield {
-            type: "tool_calls",
-            calls: [
-              {
-                id: "sf-present",
-                name: "salesforce_present_briefing",
-                arguments: JSON.stringify(presentation),
-              },
-            ],
-          };
-          const presented = await execute(
-            "salesforce_present_briefing",
-            presentation,
-            "sf-present"
-          );
-          yield {
-            type: "tool_result",
-            callId: "sf-present",
-            toolName: "salesforce_present_briefing",
-            ...presented,
-          };
-        }
-        yield { type: "content", text: "UNSUPPORTED: 40 reps approved for the pilot." };
-        yield { type: "done", finishReason: "stop" };
       }
-      if (provider === "Cloud") {
-        reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) =>
-          stream((name, args, id) => config.executeToolCall(name, JSON.stringify(args), id))
-        );
-      } else {
-        reasoningService.processTextStreamingAI.mock.mockImplementation(
-          (_messages, _model, _provider, _config, tools) =>
-            stream(async (name, args, id) => {
-              const data = await tools[name].execute(args, { toolCallId: id, messages: [] });
-              return { data, metadata: data, displayText: "Retrieved" };
-            })
-        );
-      }
-      const completed = [];
-      await captured.sendToAI("Brief me on the selected Opportunity", [], {
-        onComplete: (result) => completed.push(result),
-      });
-      // Only read tools ran, but a briefing is never typed into another app.
-      assert.equal(completed[0].onlyRead, false);
-      const reply = getMessages().at(-1);
-      assert.match(reply.content, /Amount: not recorded/);
-      // The day the record was read, in this machine's zone.
-      const retrievedDay = new Date("2026-11-17T12:09:35.016Z").toLocaleDateString("en", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
-      assert.ok(reply.content.includes(`Retrieved: ${retrievedDay}`));
-      // The model's own words come first, whole; a rule sets the code-rendered
-      // briefing apart, so a card placed in those words never lands inside it.
-      const briefingStart = reply.content.indexOf("**Test 2**");
-      assert.ok(briefingStart > 0);
-      assert.match(
-        reply.content.slice(0, briefingStart),
-        /^Pulling up the record\.[\s\S]*UNSUPPORTED: 40 reps approved for the pilot\.\n\n---\n\n$/
-      );
-      assert.doesNotMatch(reply.content.slice(briefingStart), /UNSUPPORTED|40 reps/);
-      assert.doesNotMatch(reply.content, /RAW_NOTE_SENTINEL/);
-      assert.ok(reply.toolCalls.every((call) => call.textOffset <= briefingStart));
-      assert.equal(reply.toolCalls[0].textOffset, "Pulling up the record.".length);
-      assert.match(
-        reply.content,
-        presentFindings ? /Proposed.*8 reps for two weeks/s : /Meeting findings were not prepared/
-      );
-      assert.doesNotMatch(
-        JSON.stringify(reply.toolCalls),
-        /RAW_NOTE_SENTINEL|renderedAnswer|sources/
-      );
-      assert.equal(saved.at(-1), reply.content);
+      yield { type: "content", text: "UNSUPPORTED: 40 reps approved for the pilot." };
+      yield { type: "done", finishReason: "stop" };
+    }
+    reasoningService.processTextStreamingAI.mock.mockImplementation(
+      (_messages, _model, _provider, _config, tools) =>
+        stream(async (name, args, id) => {
+          const data = await tools[name].execute(args, { toolCallId: id, messages: [] });
+          return { data, metadata: data, displayText: "Retrieved" };
+        })
+    );
+    const completed = [];
+    await captured.sendToAI("Brief me on the selected Opportunity", [], {
+      onComplete: (result) => completed.push(result),
     });
-  }
+    // Only read tools ran, but a briefing is never typed into another app.
+    assert.equal(completed[0].onlyRead, false);
+    const reply = getMessages().at(-1);
+    assert.match(reply.content, /Amount: not recorded/);
+    // The day the record was read, in this machine's zone.
+    const retrievedDay = new Date("2026-11-17T12:09:35.016Z").toLocaleDateString("en", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+    assert.ok(reply.content.includes(`Retrieved: ${retrievedDay}`));
+    // The model's own words come first, whole; a rule sets the code-rendered
+    // briefing apart, so a card placed in those words never lands inside it.
+    const briefingStart = reply.content.indexOf("**Test 2**");
+    assert.ok(briefingStart > 0);
+    assert.match(
+      reply.content.slice(0, briefingStart),
+      /^Pulling up the record\.[\s\S]*UNSUPPORTED: 40 reps approved for the pilot\.\n\n---\n\n$/
+    );
+    assert.doesNotMatch(reply.content.slice(briefingStart), /UNSUPPORTED|40 reps/);
+    assert.doesNotMatch(reply.content, /RAW_NOTE_SENTINEL/);
+    assert.ok(reply.toolCalls.every((call) => call.textOffset <= briefingStart));
+    assert.equal(reply.toolCalls[0].textOffset, "Pulling up the record.".length);
+    assert.match(
+      reply.content,
+      presentFindings ? /Proposed.*8 reps for two weeks/s : /Meeting findings were not prepared/
+    );
+    assert.doesNotMatch(
+      JSON.stringify(reply.toolCalls),
+      /RAW_NOTE_SENTINEL|renderedAnswer|sources/
+    );
+    assert.equal(saved.at(-1), reply.content);
+  });
 }
 const BYOK_SETTINGS = {
   chatAgentMode: "providers",
   chatAgentProvider: "openai",
   chatAgentModel: "gpt-5-mini",
 };
-const MANAGED_POLICY = {
-  version: 1,
-  transcription: { allowedModes: ["openwhispr"], allowedByokProviders: [] },
-  llm: { allowedModes: ["openwhispr"], allowedByokProviders: [], allowedEnterpriseProviders: [] },
-  features: { agentEnabled: true, webSearchEnabled: true, connectorsEnabled: true },
-  sharing: { externalLinkSharing: "disabled" },
-  dataRetention: {
-    audioRetentionMaxDays: null,
-    localHistoryMode: "user_choice",
-    cloudBackupAllowed: true,
-  },
-  minAppVersion: null,
-};
 
 function offersConnectors(tools) {
   return tools.includes("email_draft") || tools.includes("find_contact");
 }
 
-test("a paid, signed-in chat offers the connector tools", async (t) => {
+test("a surface that opts in offers the connector tools", async (t) => {
   const { captured, offeredTools } = await renderChatStreaming(t, CONNECTOR_SURFACE);
   await captured.sendToAI("Email Josh", []);
   assert.ok(offeredTools[0].includes("email_draft"));
@@ -286,44 +250,6 @@ test("a surface that doesn't opt in (container chat) never offers them", async (
   assert.ok(offeredTools[0].length > 0);
   assert.equal(offersConnectors(offeredTools[0]), false);
   assert.ok(offeredTools[0].includes("search_openwhispr_help"));
-});
-
-// Connectors need no OpenWhispr account or plan: they run under the device's
-// local account, and only the org policy turns them off.
-test("a signed-out chat offers them too", async (t) => {
-  const { captured, offeredTools } = await renderChatStreaming(t, CONNECTOR_SURFACE, {
-    settings: { ...BYOK_SETTINGS, isSignedIn: false },
-  });
-  await captured.sendToAI("Email Josh", []);
-  assert.ok(offersConnectors(offeredTools[0]));
-});
-
-test("a free plan offers them too", async (t) => {
-  const { captured, offeredTools } = await renderChatStreaming(t, CONNECTOR_SURFACE, {
-    subscribed: false,
-  });
-  await captured.sendToAI("Email Josh", []);
-  assert.ok(offersConnectors(offeredTools[0]));
-});
-
-test("an org that turns connectors off mid-session removes them from the next send", async (t) => {
-  const { captured, offeredTools, usePolicyStore } = await renderChatStreaming(
-    t,
-    CONNECTOR_SURFACE
-  );
-  usePolicyStore.setState({ status: "managed", appVersion: "1.10.0", policy: MANAGED_POLICY });
-  await captured.sendToAI("Email Josh", []);
-  usePolicyStore.setState({
-    policy: {
-      ...MANAGED_POLICY,
-      features: { ...MANAGED_POLICY.features, connectorsEnabled: false },
-    },
-  });
-  await captured.sendToAI("Email Josh again", []);
-
-  assert.equal(offersConnectors(offeredTools[0]), true);
-  assert.ok(offeredTools[1].length > 0);
-  assert.equal(offersConnectors(offeredTools[1]), false);
 });
 
 // Review Focus #5 (registration drift): a connector becoming ready after the
@@ -494,15 +420,19 @@ test("Esc settles a send whose tool never finishes, and a late result is dropped
     },
   });
   let toolResult;
-  reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) =>
-    (async function* () {
-      yield {
-        type: "tool_calls",
-        calls: [{ id: "srv-2", name: "find_contact", arguments: '{"name":"Zed"}' }],
-      };
-      toolResult = await config.executeToolCall("find_contact", '{"name":"Zed"}', "srv-2");
-      yield { type: "done", finishReason: "stop" };
-    })()
+  reasoningService.processTextStreamingAI.mock.mockImplementation(
+    (_messages, _model, _provider, _config, tools) =>
+      (async function* () {
+        yield {
+          type: "tool_calls",
+          calls: [{ id: "srv-2", name: "find_contact", arguments: '{"name":"Zed"}' }],
+        };
+        toolResult = await tools.find_contact.execute(
+          { name: "Zed" },
+          { toolCallId: "srv-2", messages: [] }
+        );
+        yield { type: "done", finishReason: "stop" };
+      })()
   );
 
   const sending = captured.sendToAI("Who is Zed?", []);
@@ -515,7 +445,7 @@ test("Esc settles a send whose tool never finishes, and a late result is dropped
   finishLookup({ contacts: [{ name: "Zed", email: "zed@example.com", lastMet: null }] });
 
   assert.equal(outcome, "settled");
-  assert.equal(toolResult.displayText, "");
+  assert.deepEqual(toolResult, { error: "" });
 });
 
 test("an error before the stream starts still rejects the send and adds no messages", async (t) => {
@@ -548,15 +478,15 @@ for (const [ending, finishStream] of Object.entries(STREAM_ENDINGS)) {
         connectorCancel: async (runId, reason) => cancels.push(reason),
       },
     });
-    reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) =>
-      (async function* () {
-        void config.executeToolCall(
-          "email_draft",
-          JSON.stringify({ to: ["zed@example.com"], subject: "Hi", body: "Hello" }),
-          "srv-3"
-        );
-        yield* finishStream();
-      })()
+    reasoningService.processTextStreamingAI.mock.mockImplementation(
+      (_messages, _model, _provider, _config, tools) =>
+        (async function* () {
+          void tools.email_draft.execute(
+            { to: ["zed@example.com"], subject: "Hi", body: "Hello" },
+            { toolCallId: "srv-3", messages: [] }
+          );
+          yield* finishStream();
+        })()
     );
 
     await captured.sendToAI("Email Zed", []);
@@ -583,8 +513,8 @@ async function renderDraftTurns(t, streamForSend) {
     },
   });
   let sends = 0;
-  reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) =>
-    streamForSend(sends++, config)
+  reasoningService.processTextStreamingAI.mock.mockImplementation(
+    (_messages, _model, _provider, _config, tools) => streamForSend(sends++, tools)
   );
   const nextDraftOpened = () =>
     new Promise((resolve) => {
@@ -593,12 +523,11 @@ async function renderDraftTurns(t, streamForSend) {
   return { captured, opened, cancelled, nextDraftOpened };
 }
 
-function awaitDraft(config, callId) {
+function awaitDraft(tools, callId) {
   return (async function* () {
-    await config.executeToolCall(
-      "email_draft",
-      JSON.stringify({ to: ["zed@example.com"], subject: "Hi", body: "Hello" }),
-      callId
+    await tools.email_draft.execute(
+      { to: ["zed@example.com"], subject: "Hi", body: "Hello" },
+      { toolCallId: callId, messages: [] }
     );
     yield { type: "done", finishReason: "stop" };
   })();
@@ -613,9 +542,9 @@ const settlesWithin = (promise, ms = 1000) =>
 test("a newer send releases the tools of the send it replaces", async (t) => {
   const { captured, opened, cancelled, nextDraftOpened } = await renderDraftTurns(
     t,
-    (send, config) =>
+    (send, tools) =>
       send === 0
-        ? awaitDraft(config, "srv-old")
+        ? awaitDraft(tools, "srv-old")
         : (async function* () {
             yield { type: "done", finishReason: "stop" };
           })()
@@ -633,7 +562,7 @@ test("a newer send releases the tools of the send it replaces", async (t) => {
 test("a replaced send that ends leaves the newer send cancellable", async (t) => {
   const { captured, opened, cancelled, nextDraftOpened } = await renderDraftTurns(
     t,
-    (send, config) => awaitDraft(config, `srv-${send}`)
+    (send, tools) => awaitDraft(tools, `srv-${send}`)
   );
 
   let draftOpened = nextDraftOpened();
@@ -672,11 +601,11 @@ async function renderWithStatuses(t, statuses, { electronAPI = {}, duringStream 
     },
   });
   const sends = [];
-  rendered.reasoningService.processTextStreamingCloud.mock.mockImplementation(
-    (_messages, config) => {
-      sends.push(config);
+  rendered.reasoningService.processTextStreamingAI.mock.mockImplementation(
+    (_messages, _model, _provider, _config, tools) => {
+      sends.push(tools);
       return (async function* () {
-        await duringStream?.(config);
+        await duringStream?.(tools);
         yield { type: "done", finishReason: "stop" };
       })();
     }
@@ -684,8 +613,7 @@ async function renderWithStatuses(t, statuses, { electronAPI = {}, duringStream 
   return { ...rendered, sends };
 }
 
-const emailDraftDescription = (config) =>
-  config.tools.find((tool) => tool.name === "email_draft").description;
+const emailDraftDescription = (tools) => tools.email_draft.description;
 
 test("a connected Gmail turns email_draft into a card the user sends from the chat", async (t) => {
   const { captured, sends } = await renderWithStatuses(t, [GMAIL]);
@@ -711,18 +639,17 @@ test("a Gmail login that needs reconnecting asks for a reconnect instead of open
         calls.runDirect += 1;
       },
     },
-    duringStream: async (config) => {
-      result = await config.executeToolCall(
-        "email_draft",
-        JSON.stringify({ to: ["josh@acme.test"], subject: "Q3", body: "Numbers." }),
-        "srv-gmail"
+    duringStream: async (tools) => {
+      result = await tools.email_draft.execute(
+        { to: ["josh@acme.test"], subject: "Q3", body: "Numbers." },
+        { toolCallId: "srv-gmail", messages: [] }
       );
     },
   });
   await captured.sendToAI("Email Josh the Q3 numbers", []);
 
   assert.match(emailDraftDescription(sends[0]), /card in the chat/);
-  assert.equal(JSON.parse(result.data).reason, "reconnect_needed");
+  assert.equal(result.reason, "reconnect_needed");
   assert.deepEqual(calls, { prepare: 0, runDirect: 0 });
 });
 
@@ -739,17 +666,12 @@ const NOTE_MEETING = {
 
 // A note chat whose system prompt is captured per send; main's attendee
 // filter answers with `answer` and records what it was asked.
-async function renderNoteChat(
-  t,
-  hookOptions,
-  { answer, subscribed = true, electronAPI = {} } = {}
-) {
+async function renderNoteChat(t, hookOptions, { answer, electronAPI = {} } = {}) {
   const lookups = [];
   const rendered = await renderChatStreaming(
     t,
     { openNote: "Note ID: 7\nTitle: Kickoff", noteMeeting: NOTE_MEETING, ...hookOptions },
     {
-      subscribed,
       electronAPI: {
         ...electronAPI,
         connectorNoteAttendees: async (request) => {
@@ -763,8 +685,8 @@ async function renderNoteChat(
   const prompts = [];
   const configs = [];
   const requests = [];
-  rendered.reasoningService.processTextStreamingCloud.mock.mockImplementation(
-    (messages, config) => {
+  rendered.reasoningService.processTextStreamingAI.mock.mockImplementation(
+    (messages, _model, _provider, config) => {
       prompts.push(config.systemPrompt);
       configs.push(config);
       requests.push(messages);
@@ -817,15 +739,6 @@ test("a chat that offers no connector tools never looks up or lists attendees", 
   assert.match(prompts[0], /Title: Kickoff/, "the note itself is still there");
 });
 
-test("a free plan's note chat looks up attendees like any other", async (t) => {
-  const { captured, lookups } = await renderNoteChat(t, CONNECTOR_SURFACE, {
-    subscribed: false,
-  });
-  await captured.sendToAI("Draft a follow-up to everyone", []);
-
-  assert.equal(lookups.length, 1);
-});
-
 test("a chat that isn't about a note never looks up attendees", async (t) => {
   const { captured, lookups, prompts } = await renderNoteChat(t, {
     ...CONNECTOR_SURFACE,
@@ -856,8 +769,7 @@ test("a failed attendee lookup still answers, without the block", async (t) => {
   assert.doesNotMatch(prompts[0], /Meeting attendees/);
 });
 
-// A library search that finds another note, recording what it was asked. The note is in main's
-// Private, all a chat reads with no workspace active.
+// A library search that finds another note, recording what it was asked.
 function libraryWithOneHit(searches) {
   return {
     getPrivateSpaceId: async () => 1,
@@ -929,7 +841,6 @@ test("a note action sends its prompt in place of the visible message", async (t)
 });
 
 for (const [mode, settings] of Object.entries({
-  cloud: {},
   byok: BYOK_SETTINGS,
   local: {
     chatAgentMode: "local",
@@ -983,11 +894,11 @@ for (const [mode, settings] of Object.entries({
         assert.equal(offeredTools.at(-1).includes("update_note"), false);
       }
     }
-    const stream =
-      mode === "cloud"
-        ? reasoningService.processTextStreamingCloud
-        : reasoningService.processTextStreamingAI;
-    assert.equal(stream.mock.callCount(), 4, "all actions use the selected inference route");
+    assert.equal(
+      reasoningService.processTextStreamingAI.mock.callCount(),
+      4,
+      "all actions use the selected inference route"
+    );
     if (mode === "local") assert.deepEqual(offeredTools, [[], [], [], []]);
   });
 }
@@ -1017,8 +928,16 @@ const EARLIER_TOOL_TURN = [
 
 test("an earlier turn's tool use reaches the model as its own call and outcome", async (t) => {
   const { captured, sentMessages } = await renderChatStreaming(t);
+  const earlier = EARLIER_TOOL_TURN.map((message) =>
+    message.toolCalls
+      ? {
+          ...message,
+          toolCalls: message.toolCalls.map((call) => ({ ...call, name: "search_notes" })),
+        }
+      : message
+  );
 
-  await captured.sendToAI("And tomorrow?", EARLIER_TOOL_TURN);
+  await captured.sendToAI("And tomorrow?", earlier);
 
   const [system, ...sent] = sentMessages[0];
   const history = sent.map((message, i) =>
@@ -1040,7 +959,7 @@ test("an earlier turn's tool use reaches the model as its own call and outcome",
         {
           type: "tool-call",
           toolCallId: "c1",
-          toolName: "web_search",
+          toolName: "search_notes",
           input: { query: "Lisbon weather today" },
         },
       ],
@@ -1051,7 +970,7 @@ test("an earlier turn's tool use reaches the model as its own call and outcome",
         {
           type: "tool-result",
           toolCallId: "c1",
-          toolName: "web_search",
+          toolName: "search_notes",
           output: { type: "text", value: '{"status":"done"}' },
         },
       ],
@@ -1062,15 +981,7 @@ test("an earlier turn's tool use reaches the model as its own call and outcome",
 });
 
 test("an earlier call to a tool this turn doesn't offer is a note, not a tool message", async (t) => {
-  const { captured, sentMessages, usePolicyStore } = await renderChatStreaming(t);
-  usePolicyStore.setState({
-    status: "managed",
-    appVersion: "1.10.0",
-    policy: {
-      ...MANAGED_POLICY,
-      features: { ...MANAGED_POLICY.features, webSearchEnabled: false },
-    },
-  });
+  const { captured, sentMessages } = await renderChatStreaming(t);
 
   await captured.sendToAI("And tomorrow?", EARLIER_TOOL_TURN);
 
@@ -1114,63 +1025,6 @@ test("a self-hosted server gets earlier tool use as a note on that answer", asyn
   ]);
 });
 
-test("signed out, the model is told to point the user at signing in", async (t) => {
-  const { captured, sentMessages } = await renderChatStreaming(t, CONNECTOR_SURFACE, {
-    settings: { ...BYOK_SETTINGS, isSignedIn: false },
-  });
-  await captured.sendToAI("What's new in AI today?", []);
-  const prompt = systemPromptOf(sentMessages[0]);
-  assert.match(
-    prompt,
-    /- Web search: needs the user to sign in to OpenWhispr in Settings → Profile\./
-  );
-  // Connectors need no sign-in, so only web search points at it.
-  assert.doesNotMatch(
-    prompt,
-    /- Integrations \(Email, Slack, Linear, GitHub, Salesforce\): needs the user to sign in/
-  );
-});
-
-test("with connectors turned off by the org, the model still writes the email and says who can turn sending on, not to connect", async (t) => {
-  const { captured, sentMessages, usePolicyStore } = await renderChatStreaming(
-    t,
-    CONNECTOR_SURFACE,
-    { subscribed: false }
-  );
-  usePolicyStore.setState({
-    status: "managed",
-    appVersion: "1.10.0",
-    policy: {
-      ...MANAGED_POLICY,
-      features: { ...MANAGED_POLICY.features, connectorsEnabled: false },
-    },
-  });
-  await captured.sendToAI("Email Josh", []);
-  const prompt = systemPromptOf(sentMessages[0]);
-  assert.match(
-    prompt,
-    /still write it in full in your reply, then end with one short sentence on what sending it needs, as its line below says, never on connecting it[^\n]*\n- Integrations \(Email, Slack, Linear, GitHub, Salesforce\): turned off by the user's organization/
-  );
-  assert.doesNotMatch(prompt, /Connect Slack and I can post this/);
-});
-
-test("an org that turns web search off is named as the reason", async (t) => {
-  const { captured, sentMessages, usePolicyStore } = await renderChatStreaming(t);
-  usePolicyStore.setState({
-    status: "managed",
-    appVersion: "1.10.0",
-    policy: {
-      ...MANAGED_POLICY,
-      features: { ...MANAGED_POLICY.features, webSearchEnabled: false },
-    },
-  });
-  await captured.sendToAI("Who won last night?", []);
-  assert.match(
-    systemPromptOf(sentMessages[0]),
-    /- Web search: turned off by the user's organization/
-  );
-});
-
 test("a connector that isn't connected is named with where to connect it", async (t) => {
   const { captured, sentMessages } = await renderChatStreaming(t, CONNECTOR_SURFACE, {
     electronAPI: {
@@ -1196,7 +1050,7 @@ test("a connector that isn't connected is named with where to connect it", async
 });
 
 test("a surface without connectors (container chat) never names them", async (t) => {
-  const { captured, sentMessages } = await renderChatStreaming(t, {}, { subscribed: false });
+  const { captured, sentMessages } = await renderChatStreaming(t);
   await captured.sendToAI("Summarize this folder", []);
   const prompt = systemPromptOf(sentMessages[0]);
   assert.doesNotMatch(prompt, /Integrations \(Email|Slack:|paid OpenWhispr plan/);
@@ -1238,7 +1092,7 @@ test("a local model too small for tools is told so, with no tool notes in its hi
   const [system, ...history] = sentMessages[0];
   assert.match(
     system.content,
-    /- Tools \(web search, calendar, searching or changing notes, integrations\): the selected model runs without tools .* in Settings → Language Model\..* You can still use anything already in this prompt, such as note text/
+    /- Tools \(calendar, searching or changing notes, integrations\): the selected model runs without tools .* in Settings → Language Model\..* You can still use anything already in this prompt, such as note text/
   );
   assert.doesNotMatch(system.content, /Tools used/);
   assert.equal(history[1].content, "Sunny.");
@@ -1249,7 +1103,7 @@ test("a reply that imitates the tool notes is shown, saved and delivered without
   const { captured, reasoningService, getMessages } = await renderChatStreaming(t, {
     onStreamComplete: (_id, content) => completed.push(content),
   });
-  reasoningService.processTextStreamingCloud.mock.mockImplementation(() =>
+  reasoningService.processTextStreamingAI.mock.mockImplementation(() =>
     (async function* () {
       yield { type: "content", text: "[Tools used: slack_send" };
       yield { type: "content", text: "_message]" };
@@ -1268,7 +1122,7 @@ test("a reply that imitates the tool notes is shown, saved and delivered without
 
 test("a reply that is only a tool note settles as an empty response", async (t) => {
   const { captured, reasoningService, getMessages } = await renderChatStreaming(t);
-  reasoningService.processTextStreamingCloud.mock.mockImplementation(() =>
+  reasoningService.processTextStreamingAI.mock.mockImplementation(() =>
     (async function* () {
       yield { type: "content", text: "[Tools used: web_" };
       yield { type: "content", text: "search]" };
@@ -1285,23 +1139,18 @@ test("a reply that is only a tool note settles as an empty response", async (t) 
 });
 
 test("the onboarding demo isn't told to send the user off to enable anything", async (t) => {
-  const { captured, sentMessages } = await renderChatStreaming(
-    t,
-    {
-      inferenceScope: "dictationAgent",
-      nameUnavailableCapabilities: false,
-      productHelpEnabled: false,
-    },
-    { settings: { isSignedIn: false } }
-  );
+  const { captured, sentMessages } = await renderChatStreaming(t, {
+    inferenceScope: "dictationAgent",
+    nameUnavailableCapabilities: false,
+    productHelpEnabled: false,
+  });
   await captured.sendToAI("Reply with times I'm free", []);
   assert.doesNotMatch(systemPromptOf(sentMessages[0]), /Not available in this conversation/);
 });
 
-test("official help is offered to the model on Cloud Free without automatic lookup", async (t) => {
+test("official help is offered to the model without automatic lookup", async (t) => {
   const calls = [];
   const { captured, offeredTools } = await renderChatStreaming(t, CONNECTOR_SURFACE, {
-    subscribed: false,
     electronAPI: { productHelp: async (...args) => calls.push(args) },
   });
   await captured.sendToAI("How do I change an OpenWhispr shortcut?", []);
@@ -1335,7 +1184,7 @@ for (const [surface, hookOptions] of [
         },
       }
     );
-    t.mock.method(reasoningService, "processTextStreamingCloud", (messages) => {
+    reasoningService.processTextStreamingAI.mock.mockImplementation((messages) => {
       sentMessages.push(messages);
       return (async function* () {
         yield { type: "content", text: "Antwort in der Sprache der Frage." };
@@ -1399,7 +1248,6 @@ test("product questions retain note, scoped search, selected text and screenshot
     {
       settings: BYOK_SETTINGS,
       electronAPI: {
-        // The container is main's Private, all a chat reads with no workspace active.
         getPrivateSpaceId: async () => 12,
         semanticSearchNotes: async (...args) => {
           searchCalls.push(args);
@@ -1442,93 +1290,65 @@ test("onboarding excludes product-help tools", async (t) => {
   assert.ok(!offeredTools[0].includes("get_openwhispr_context"));
 });
 
-for (const provider of ["Cloud", "BYOK"]) {
-  test(`${provider} help tools expose evidence to the model but persist no articles or settings snapshot`, async (t) => {
-    const modelOutputs = [];
-    const { captured, reasoningService, getMessages } = await renderChatStreaming(
-      t,
-      {},
-      {
-        settings: {
-          ...(provider === "BYOK" ? BYOK_SETTINGS : {}),
-          dictationKey: "Control+Alt+Q",
-          activeDictationKey: "Control+Alt+Q",
-        },
-        electronAPI: {
-          productHelpBasics: async () => ({ platform: "darwin", version: "1.10.2" }),
-          productHelp: async () => ({
-            source: "live",
-            reason: null,
-            retrievedAt: "2026-10-07T12:00:00Z",
-            articles: [
-              {
-                title: "Hotkeys",
-                path: "/help/dictation/hotkeys",
-                url: "https://docs.openwhispr.com/help/dictation/hotkeys",
-                text: "ARTICLE_BODY_SENTINEL: use Settings to change hotkeys.",
-              },
-            ],
-          }),
-          cancelProductHelp() {},
-        },
-      }
-    );
-    async function* stream(execute) {
-      for (const name of ["search_openwhispr_help", "get_openwhispr_context"]) {
-        const id = `call-${name}`;
-        yield { type: "tool_calls", calls: [{ id, name, arguments: '{"topic":"hotkeys"}' }] };
-        const result = await execute(name, id);
-        modelOutputs.push(result.data);
-        yield {
-          type: "tool_result",
-          callId: id,
-          toolName: name,
-          displayText: result.displayText,
-          metadata: result.metadata,
-        };
-      }
-      yield { type: "content", text: "Your shortcut can be changed in Settings." };
-      yield { type: "done", finishReason: "stop" };
+test("BYOK help tools expose evidence to the model but persist no articles or settings snapshot", async (t) => {
+  const modelOutputs = [];
+  const { captured, reasoningService, getMessages } = await renderChatStreaming(
+    t,
+    {},
+    {
+      settings: {
+        ...BYOK_SETTINGS,
+        dictationKey: "Control+Alt+Q",
+        activeDictationKey: "Control+Alt+Q",
+      },
+      electronAPI: {
+        productHelpBasics: async () => ({ platform: "darwin", version: "1.10.2" }),
+      },
     }
-    if (provider === "Cloud") {
-      reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) =>
-        stream((name, id) => config.executeToolCall(name, '{"topic":"hotkeys"}', id))
-      );
-    } else {
-      reasoningService.processTextStreamingAI.mock.mockImplementation(
-        (_messages, _model, _provider, _config, tools) =>
-          stream(async (name, id) => {
-            const output = await tools[name].execute(
-              { topic: "hotkeys" },
-              { toolCallId: id, messages: [] }
-            );
-            return { data: output, metadata: output, displayText: "Done" };
-          })
-      );
+  );
+  async function* stream(execute) {
+    for (const name of ["search_openwhispr_help", "get_openwhispr_context"]) {
+      const id = `call-${name}`;
+      yield { type: "tool_calls", calls: [{ id, name, arguments: '{"topic":"hotkeys"}' }] };
+      const result = await execute(name, id);
+      modelOutputs.push(result.data);
+      yield {
+        type: "tool_result",
+        callId: id,
+        toolName: name,
+        displayText: result.displayText,
+        metadata: result.metadata,
+      };
     }
-    await captured.sendToAI("What is my OpenWhispr shortcut?", []);
-    assert.match(JSON.stringify(modelOutputs), /ARTICLE_BODY_SENTINEL/);
-    assert.match(JSON.stringify(modelOutputs), /Control\+Alt\+Q/);
-    const saved = getMessages().find((message) => message.role === "assistant").toolCalls;
-    assert.match(
-      JSON.stringify(saved),
-      /https:\/\/docs\.openwhispr\.com\/help\/dictation\/hotkeys/
-    );
-    assert.doesNotMatch(
-      JSON.stringify(saved),
-      /ARTICLE_BODY_SENTINEL|Control\+Alt\+Q|activationMode/
-    );
-    assert.equal(saved[1].metadata.settingsRead, true);
-    assert.ok(saved[1].metadata.readAt);
-  });
-}
+    yield { type: "content", text: "Your shortcut can be changed in Settings." };
+    yield { type: "done", finishReason: "stop" };
+  }
+  reasoningService.processTextStreamingAI.mock.mockImplementation(
+    (_messages, _model, _provider, _config, tools) =>
+      stream(async (name, id) => {
+        const output = await tools[name].execute(
+          { topic: "hotkeys" },
+          { toolCallId: id, messages: [] }
+        );
+        return { data: output, metadata: output, displayText: "Done" };
+      })
+  );
+  await captured.sendToAI("What is my OpenWhispr shortcut?", []);
+  assert.match(JSON.stringify(modelOutputs), /Set your shortcut and choose when dictation records/);
+  assert.match(JSON.stringify(modelOutputs), /Control\+Alt\+Q/);
+  const saved = getMessages().find((message) => message.role === "assistant").toolCalls;
+  assert.match(JSON.stringify(saved), /https:\/\/docs\.openwhispr\.com\/help\/dictation\/hotkeys/);
+  assert.doesNotMatch(JSON.stringify(saved), /Set your shortcut|Control\+Alt\+Q|activationMode/);
+  assert.equal(saved[1].metadata.settingsRead, true);
+  assert.ok(saved[1].metadata.readAt);
+});
 
-// Sends capture the prompt the cloud agent receives.
+// Sends capture the prompt the agent receives.
 async function promptsFor(t, mockModules) {
   const rendered = await renderChatStreaming(t, CONNECTOR_SURFACE, { mockModules });
   const prompts = [];
-  rendered.reasoningService.processTextStreamingCloud.mock.mockImplementation(
-    (_messages, config) => {
+  rendered.reasoningService.processTextStreamingAI.mock.mockImplementation(
+    (_messages, _model, _provider, config) => {
       prompts.push(config.systemPrompt);
       return (async function* () {
         yield { type: "done", finishReason: "stop" };
@@ -1539,19 +1359,7 @@ async function promptsFor(t, mockModules) {
   return prompts;
 }
 
-test("the signed-in user's name reaches the prompt, so emails are signed with it", async (t) => {
-  const prompts = await promptsFor(t, {
-    "/hooks/useAuth": `
-      export function useAuth() {
-        return { isLoaded: true, isSignedIn: true, user: { name: "Chad Piha", email: "chad@example.com" } };
-      }
-    `,
-  });
-  assert.match(prompts[0], /The user's name is Chad Piha\./);
-  assert.doesNotMatch(prompts[0], /You don't know the user's name/);
-});
-
-test("with no account name the prompt asks for no signature rather than a placeholder", async (t) => {
+test("the prompt asks for no signature rather than a placeholder name", async (t) => {
   const prompts = await promptsFor(t);
   assert.doesNotMatch(prompts[0], /The user's name is/);
   assert.match(prompts[0], /You don't know the user's name/);
@@ -1624,140 +1432,6 @@ test("open_settings carries the model scope of the chat that asked", async (t) =
   }
 });
 
-test("the first Cloud request carries its screenshot without a look_at_screen step", async (t) => {
-  const { captured, reasoningService, offeredTools } = await renderChatStreaming(t, {
-    inferenceScope: "dictationAgent",
-    allowInteractions: true,
-  });
-  const configs = [];
-  reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) => {
-    configs.push(config);
-    offeredTools.push((config.tools ?? []).map((tool) => tool.name));
-    return (async function* () {
-      yield { type: "content", text: "Translated email." };
-      yield { type: "done", finishReason: "stop" };
-    })();
-  });
-  for (const [i, question] of ["Translate this email", "Hello"].entries()) {
-    await captured.sendToAI(question, [{ id: `u${i}`, role: "user", content: question }], {
-      attachment: { image: `image-${i}`, mediaType: "image/jpeg" },
-      plainTextResponse: true,
-    });
-    assert.deepEqual(configs[i].screenContext, { data: `image-${i}`, mediaType: "image/jpeg" });
-    assert.equal(offeredTools[i].includes("look_at_screen"), false);
-    assert.match(configs[i].systemPrompt, /SCREEN CONTEXT:/);
-    assert.doesNotMatch(configs[i].textOnlySystemPrompt, /SCREEN CONTEXT:/);
-    assert.match(configs[i].textOnlySystemPrompt, /OUTPUT FORMAT:[^]*own line with no marker\.$/);
-  }
-  assert.equal(configs.length, 2, "one provider call per request");
-});
-
-test("cloud caret delivery follows the real IPC completion and recovers a rejected first screenshot", async (t) => {
-  const listeners = {};
-  const requests = [];
-  let scenario = "stop";
-  const electronAPI = {
-    onAgentStreamChunk: (callback) => ((listeners.chunk = callback), () => {}),
-    onAgentStreamError: (callback) => ((listeners.error = callback), () => {}),
-    onAgentStreamEnd: (callback) => ((listeners.end = callback), () => {}),
-    cancelAgentStream() {},
-    startAgentStream(requestId, messages, options) {
-      requests.push({ messages, options });
-      queueMicrotask(() => {
-        if (scenario === "image failure" && options.screenContext) {
-          listeners.error({ requestId, error: "Image input is not supported", status: 400 });
-          return;
-        }
-        if (scenario === "server error") {
-          listeners.error({ requestId, error: "API error: 500", status: 500 });
-          return;
-        }
-        listeners.chunk({
-          requestId,
-          chunk:
-            scenario === "incomplete tool"
-              ? {
-                  type: "tool_call",
-                  id: "c1",
-                  name: "create_note",
-                  arguments: '{"title":"Reply","content":"Monday"}',
-                }
-              : { type: "content", text: "Monday works." },
-        });
-        if (scenario === "stream error") {
-          listeners.chunk({ requestId, chunk: { type: "error", message: "Stream interrupted" } });
-        } else if (scenario !== "EOF") {
-          listeners.chunk({
-            requestId,
-            chunk: {
-              type: "done",
-              finishReason:
-                scenario === "length" || scenario === "incomplete tool" ? "length" : "stop",
-            },
-          });
-        }
-        listeners.end({ requestId });
-      });
-    },
-  };
-  const { captured, reasoningService, getMessages } = await renderChatStreaming(
-    t,
-    { inferenceScope: "dictationAgent", allowInteractions: true },
-    { electronAPI }
-  );
-  reasoningService.processTextStreamingCloud.mock.restore();
-  for (scenario of [
-    "stop",
-    "length",
-    "EOF",
-    "stream error",
-    "incomplete tool",
-    "image failure",
-    "server error",
-  ]) {
-    const before = requests.length;
-    const completed = [];
-    const question = "Reply that Monday works";
-    await captured.sendToAI(question, [{ id: `u-${scenario}`, role: "user", content: question }], {
-      attachment: { image: "captured-image", mediaType: "image/jpeg" },
-      plainTextResponse: true,
-      onComplete: (result) => completed.push(result),
-    });
-    assert.equal(requests.length - before, scenario === "image failure" ? 2 : 1, scenario);
-    assert.deepEqual(requests[before].options.screenContext, {
-      data: "captured-image",
-      mediaType: "image/jpeg",
-    });
-    if (
-      scenario === "stream error" ||
-      scenario === "incomplete tool" ||
-      scenario === "server error"
-    ) {
-      assert.deepEqual(completed, []);
-      assert.equal(getMessages().at(-1).turn.status, "error");
-      if (scenario === "incomplete tool") {
-        assert.equal(getMessages().at(-1).toolCalls[0].status, "stopped");
-      }
-    } else {
-      assert.equal(completed.length, 1, scenario);
-      assert.equal(
-        completed[0].onlyRead,
-        scenario === "stop" || scenario === "image failure",
-        scenario
-      );
-      assert.equal(completed[0].content, "Monday works.");
-    }
-    if (scenario === "image failure") {
-      const { options } = requests.at(-1);
-      assert.equal(options.screenContext, undefined);
-      assert.doesNotMatch(options.systemPrompt, /SCREEN CONTEXT:/);
-      assert.match(options.systemPrompt, /OUTPUT FORMAT:/);
-      assert.ok(options.tools.some(({ name }) => name === "ask_user"));
-      assert.equal(getMessages().at(-1).turn.status, "complete");
-    }
-  }
-});
-
 test("automatic library context includes saved summaries and prioritizes private information", async (t) => {
   const { captured, sentMessages } = await renderChatStreaming(
     t,
@@ -1817,30 +1491,27 @@ test("a chat that can ask the user offers the Slack picker when a name matches s
   );
   const interactions = await vite.ssrLoadModule("/stores/agentInteractionStore.ts");
   let question = null;
-  reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) =>
-    (async function* () {
-      let settled = false;
-      const running = config
-        .executeToolCall(
-          "slack_send_message",
-          JSON.stringify({ destination: "gab", text: "hi" }),
-          "srv-slack"
-        )
-        .finally(() => {
-          settled = true;
-        });
-      let entry;
-      while (
-        !settled &&
-        !(entry = Object.values(interactions.useAgentInteractionStore.getState().entries)[0])
-      ) {
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      question = entry?.payload?.questions?.[0] ?? null;
-      if (entry) interactions.cancelInteraction(entry.key);
-      await running;
-      yield { type: "done", finishReason: "stop" };
-    })()
+  reasoningService.processTextStreamingAI.mock.mockImplementation(
+    (_messages, _model, _provider, _config, tools) =>
+      (async function* () {
+        let settled = false;
+        const running = tools.slack_send_message
+          .execute({ destination: "gab", text: "hi" }, { toolCallId: "srv-slack", messages: [] })
+          .finally(() => {
+            settled = true;
+          });
+        let entry;
+        while (
+          !settled &&
+          !(entry = Object.values(interactions.useAgentInteractionStore.getState().entries)[0])
+        ) {
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        question = entry?.payload?.questions?.[0] ?? null;
+        if (entry) interactions.cancelInteraction(entry.key);
+        await running;
+        yield { type: "done", finishReason: "stop" };
+      })()
   );
   await captured.sendToAI("Message gab on Slack", []);
   assert.equal(question?.id, "destination");
@@ -1883,7 +1554,6 @@ for (const [surface, hookOptions] of [
     assert.equal(reply.content, "Choose a model for Chat in Settings to chat on this device.");
     assert.equal(llamaServerStart.mock.callCount(), 0);
     assert.equal(reasoningService.processTextStreamingAI.mock.callCount(), 0);
-    assert.equal(reasoningService.processTextStreamingCloud.mock.callCount(), 0);
   });
 
   test(`${surface} says so while the assistant model is still downloading`, async (t) => {
@@ -1930,83 +1600,6 @@ test("cancelling while the local model download is checked leaves no late reply"
 
   assert.deepEqual(getMessages(), []);
   assert.equal(reasoningService.processTextStreamingAI.mock.callCount(), 0);
-  assert.equal(reasoningService.processTextStreamingCloud.mock.callCount(), 0);
-});
-
-for (const [label, policy, content] of [
-  [
-    "a blocked model",
-    { allowedModes: ["local", "providers"], allowedLocalModels: ["qwen3-1.7b-q8_0"] },
-    "Choose a local model your organization has approved.",
-  ],
-  [
-    "Local turned off with nowhere to move",
-    { allowedModes: [], allowedLocalModels: null },
-    "Your organization has disabled local processing.",
-  ],
-]) {
-  test(`a chat refused for ${label} says so and links to Settings, without streaming`, async (t) => {
-    const { captured, sentMessages, usePolicyStore, getMessages } = await renderChatStreaming(
-      t,
-      {},
-      {
-        settings: {
-          chatAgentMode: "local",
-          chatAgentProvider: "qwen",
-          chatAgentModel: "qwen3.5-0.8b-q4_k_m",
-        },
-      }
-    );
-    usePolicyStore.setState({
-      status: "managed",
-      appVersion: "1.10.0",
-      policy: {
-        ...MANAGED_POLICY,
-        llm: { ...MANAGED_POLICY.llm, allowedByokProviders: ["openai"], ...policy },
-        features: { ...MANAGED_POLICY.features, agentEnabled: true },
-      },
-    });
-    await captured.sendToAI("Summarize this", []);
-    assert.equal(sentMessages.length, 0);
-    const reply = getMessages().at(-1);
-    assert.equal(reply.content, content);
-    assert.deepEqual(reply.error, { settingsTarget: "llms" });
-  });
-}
-
-test("a blocked Voice Assistant answers with the refusal, not on the remote Chat scope", async (t) => {
-  const { captured, sentMessages, usePolicyStore, getMessages } = await renderChatStreaming(
-    t,
-    { inferenceScope: "dictationAgent" },
-    {
-      settings: {
-        ...BYOK_SETTINGS,
-        useDictationAgent: true,
-        dictationAgentMode: "local",
-        dictationAgentProvider: "qwen",
-        dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
-      },
-    }
-  );
-  usePolicyStore.setState({
-    status: "managed",
-    appVersion: "1.10.0",
-    policy: {
-      ...MANAGED_POLICY,
-      llm: {
-        ...MANAGED_POLICY.llm,
-        allowedModes: ["local", "providers"],
-        allowedByokProviders: ["openai"],
-        allowedLocalModels: ["qwen3-1.7b-q8_0"],
-      },
-      features: { ...MANAGED_POLICY.features, agentEnabled: true },
-    },
-  });
-  await captured.sendToAI("What's on my calendar?", []);
-  assert.equal(sentMessages.length, 0, "nothing reached any model");
-  const reply = getMessages().at(-1);
-  assert.equal(reply.content, "Choose a local model your organization has approved.");
-  assert.deepEqual(reply.error, { settingsTarget: "llms" });
 });
 
 for (const supportsTools of [true, false]) {
@@ -2044,13 +1637,15 @@ test("an answer typed at another app's caret asks for plain text as the last ins
     allowInteractions: true,
   });
   const configs = [];
-  reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) => {
-    configs.push(config);
-    return (async function* () {
-      yield { type: "content", text: "Thanks, team!" };
-      yield { type: "done", finishReason: "stop" };
-    })();
-  });
+  reasoningService.processTextStreamingAI.mock.mockImplementation(
+    (_messages, _model, _provider, config) => {
+      configs.push(config);
+      return (async function* () {
+        yield { type: "content", text: "Thanks, team!" };
+        yield { type: "done", finishReason: "stop" };
+      })();
+    }
+  );
   await captured.sendToAI("Write a thank-you note", [], { plainTextResponse: true });
   await captured.sendToAI("Write a thank-you note", []);
 
@@ -2077,7 +1672,7 @@ for (const [tool, onlyRead, finishReason = "stop"] of [
       inferenceScope: "dictationAgent",
       allowInteractions: true,
     });
-    reasoningService.processTextStreamingCloud.mock.mockImplementation(() =>
+    reasoningService.processTextStreamingAI.mock.mockImplementation(() =>
       (async function* () {
         if (tool) {
           yield { type: "tool_calls", calls: [{ id: "c1", name: tool, arguments: "{}" }] };
@@ -2141,22 +1736,26 @@ test("a finished voice answer after asking the user reports onlyRead false", asy
   const args = JSON.stringify({
     questions: [{ id: "tone", kind: "text", prompt: "Which tone?" }],
   });
-  reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) =>
-    (async function* () {
-      yield { type: "tool_calls", calls: [{ id: "c1", name: "ask_user", arguments: args }] };
-      const running = config.executeToolCall("ask_user", args, "c1");
-      let entry;
-      while (
-        !(entry = Object.values(interactions.useAgentInteractionStore.getState().entries)[0])
-      ) {
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      interactions.cancelInteraction(entry.key);
-      await running;
-      yield { type: "tool_result", callId: "c1", toolName: "ask_user", displayText: "Cancelled" };
-      yield { type: "content", text: "Here it is." };
-      yield { type: "done", finishReason: "stop" };
-    })()
+  reasoningService.processTextStreamingAI.mock.mockImplementation(
+    (_messages, _model, _provider, _config, tools) =>
+      (async function* () {
+        yield { type: "tool_calls", calls: [{ id: "c1", name: "ask_user", arguments: args }] };
+        const running = tools.ask_user.execute(JSON.parse(args), {
+          toolCallId: "c1",
+          messages: [],
+        });
+        let entry;
+        while (
+          !(entry = Object.values(interactions.useAgentInteractionStore.getState().entries)[0])
+        ) {
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        interactions.cancelInteraction(entry.key);
+        await running;
+        yield { type: "tool_result", callId: "c1", toolName: "ask_user", displayText: "Cancelled" };
+        yield { type: "content", text: "Here it is." };
+        yield { type: "done", finishReason: "stop" };
+      })()
   );
   const completed = [];
   await captured.sendToAI("Do it", [], { onComplete: (result) => completed.push(result) });
@@ -2166,34 +1765,35 @@ test("a finished voice answer after asking the user reports onlyRead false", asy
 });
 
 test("an answer typed at another app's caret names nothing to connect", async (t) => {
-  const { captured, reasoningService, usePolicyStore } = await renderChatStreaming(
+  const { captured, reasoningService } = await renderChatStreaming(
     t,
     { inferenceScope: "dictationAgent", allowInteractions: true, allowConnectors: true },
-    { subscribed: false }
+    {
+      electronAPI: {
+        connectorStatus: async () => [
+          { id: "slack", connected: false, configured: true, needsReconnect: false },
+        ],
+        onConnectorStatusChanged: () => () => {},
+      },
+    }
   );
-  // Sending is unavailable (the org turned connectors off), so an ordinary reply
-  // says so; the caret answer never does.
-  usePolicyStore.setState({
-    status: "managed",
-    appVersion: "1.10.0",
-    policy: {
-      ...MANAGED_POLICY,
-      features: { ...MANAGED_POLICY.features, connectorsEnabled: false },
-    },
-  });
+  // Slack isn't connected, so an ordinary reply offers to connect it; the caret
+  // answer never does.
   const configs = [];
-  reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) => {
-    configs.push(config);
-    return (async function* () {
-      yield { type: "content", text: "Monday works." };
-      yield { type: "done", finishReason: "stop" };
-    })();
-  });
+  reasoningService.processTextStreamingAI.mock.mockImplementation(
+    (_messages, _model, _provider, config) => {
+      configs.push(config);
+      return (async function* () {
+        yield { type: "content", text: "Monday works." };
+        yield { type: "done", finishReason: "stop" };
+      })();
+    }
+  );
   await captured.sendToAI("Reply to this email", [], { plainTextResponse: true });
   await captured.sendToAI("Reply to this email", []);
 
-  assert.doesNotMatch(configs[0].systemPrompt, /still write it in full in your reply/);
-  assert.match(configs[1].systemPrompt, /still write it in full in your reply/);
+  assert.doesNotMatch(configs[0].systemPrompt, /- Slack \(target: slack\)/);
+  assert.match(configs[1].systemPrompt, /- Slack \(target: slack\)/);
 });
 
 const SMALL_VOICE_MODEL = {

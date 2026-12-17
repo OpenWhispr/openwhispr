@@ -1,5 +1,5 @@
 import { API_ENDPOINTS, ensureV1Suffix, isGeminiOpenAIBase } from "../../config/constants";
-import { usePolicyStore } from "../../stores/policyStore";
+
 import { getSettings } from "../../stores/settingsStore";
 import { isSecureHttpEndpoint, matchesHost, withHttpsScheme } from "../../utils/urlUtils";
 import logger from "../../utils/logger";
@@ -9,13 +9,6 @@ import i18n from "../../i18n";
 // would send the prompt and the custom API key to a host the user never chose.
 function invalidCustomEndpoint(reason: string, attempted?: string): never {
   logger.logReasoning("OPENAI_BASE_REJECTED", { reason, attempted });
-
-  const policyStatus = usePolicyStore.getState().status;
-  if (policyStatus !== "idle" && policyStatus !== "unmanaged") {
-    throw Object.assign(new Error(i18n.t("common.policyAiProcessingRestricted")), {
-      code: "POLICY_RESTRICTED",
-    });
-  }
   throw Object.assign(new Error(i18n.t("reasoning.custom.endpointInvalid")), {
     code: "CUSTOM_ENDPOINT_INVALID",
   });

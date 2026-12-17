@@ -1,10 +1,8 @@
-import { getValidatedAuthGeneration } from "../../lib/authRequestContext";
 import type { ContainerScope } from "../../types/chat";
-import type { NoteItem, SpaceItem } from "../../types/electron";
+import type { NoteItem } from "../../types/electron";
 import { withoutAttendeesFence } from "../../utils/noteAttendees";
-import type { NoteScope } from "./noteScope";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolRegistry";
-import { availableFolders, findFolder, folderLabels, resolveScopedSpace } from "./utils";
+import { availableFolders, findFolder, folderLabels } from "./utils";
 
 const DEFAULT_LIST_LIMIT = 25;
 const MAX_LIST_LIMIT = 100;
@@ -15,7 +13,6 @@ const NOTE_TYPES = new Set(["personal", "meeting", "upload"]);
 interface ListNotesToolOptions {
   fixedScope?: ContainerScope;
   scopeSpaceIds: readonly number[];
-  protectNotes?: NoteScope["protectNotes"];
 }
 
 function isNoteEmpty(note: NoteItem): boolean {
@@ -38,16 +35,12 @@ export function createListNotesTool(options: ListNotesToolOptions): ToolDefiniti
           type: "boolean",
           description: "True to list only unfiled root notes (notes not inside any folder).",
         },
-        space: {
-          type: "string",
-          description: "Optional space name (e.g. Private or a teamspace name).",
-        },
       };
 
   return {
     name: "list_notes",
     description: fixedScope
-      ? "List notes in the folder or space the user is currently viewing, newest first, including each note's ID, title, type, timestamps, preview, and whether it is empty."
+      ? "List notes in the folder the user is currently viewing, newest first, including each note's ID, title, type, timestamps, preview, and whether it is empty."
       : "List notes in the user's library, a specific folder, or unfiled root notes, newest first. Use this to browse a folder, audit unfiled notes, or find empty/duplicate notes before organizing or deleting them.",
     parameters: {
       type: "object",
@@ -73,9 +66,7 @@ export function createListNotesTool(options: ListNotesToolOptions): ToolDefiniti
       args: Record<string, unknown>,
       context?: ToolExecutionContext
     ): Promise<ToolResult> {
-      const authGeneration = getValidatedAuthGeneration();
-      const isCurrent = (): boolean =>
-        !context?.signal.aborted && getValidatedAuthGeneration() === authGeneration;
+      const isCurrent = (): boolean => !context?.signal.aborted;
       if (!isCurrent()) return CANCELLED_LIST;
 
       const limit =
@@ -91,10 +82,6 @@ export function createListNotesTool(options: ListNotesToolOptions): ToolDefiniti
         !fixedScope && typeof args.folder === "string" && args.folder.trim()
           ? args.folder.trim()
           : undefined;
-      const spaceName =
-        !fixedScope && typeof args.space === "string" && args.space.trim()
-          ? args.space.trim()
-          : undefined;
 
       if (unfiled && folderName) {
         return {
@@ -105,32 +92,14 @@ export function createListNotesTool(options: ListNotesToolOptions): ToolDefiniti
       }
 
       try {
-        const [allSpaces, allFolders] = await Promise.all([
-          window.electronAPI.getSpaces?.() ?? Promise.resolve([]),
-          window.electronAPI.getFolders?.() ?? Promise.resolve([]),
-        ]);
+        const allFolders = (await window.electronAPI.getFolders?.()) ?? [];
         if (!isCurrent()) return CANCELLED_LIST;
 
-        const spaces = allSpaces.filter((s) => scopeSpaceIds.has(s.id));
-        let selectedSpace: SpaceItem | undefined;
-        let targetSpaceIds: number[];
-
-        if (fixedScope) {
-          selectedSpace = spaces.find((s) => s.id === fixedScope.spaceId);
-          targetSpaceIds = selectedSpace ? [selectedSpace.id] : [];
-        } else if (spaceName) {
-          const resolved = resolveScopedSpace(spaces, spaceName);
-          if (resolved.error) {
-            return { success: false, data: null, displayText: resolved.error };
-          }
-          selectedSpace = resolved.space;
-          targetSpaceIds =
-            selectedSpace.kind === "private"
-              ? spaces.filter((s) => s.kind === "private").map((s) => s.id)
-              : [selectedSpace.id];
-        } else {
-          targetSpaceIds = [...scopeSpaceIds];
-        }
+        let targetSpaceIds = fixedScope
+          ? scopeSpaceIds.has(fixedScope.spaceId)
+            ? [fixedScope.spaceId]
+            : []
+          : [...scopeSpaceIds];
 
         if (targetSpaceIds.length === 0) {
           return {
@@ -155,7 +124,6 @@ export function createListNotesTool(options: ListNotesToolOptions): ToolDefiniti
           }
           folderId = matched.id;
           targetSpaceIds = [matched.space_id];
-          selectedSpace = spaces.find((s) => s.id === matched.space_id) ?? selectedSpace;
         }
 
         const labelByFolderId = new Map(
@@ -196,16 +164,12 @@ export function createListNotesTool(options: ListNotesToolOptions): ToolDefiniti
         const inScope = rawNotes.filter(
           (note) => !note.deleted_at && targetSpaceIds.includes(note.space_id)
         );
-        await options.protectNotes?.(inScope);
-        if (!isCurrent()) return CANCELLED_LIST;
 
-        const spaceNameById = new Map(spaces.map((s) => [s.id, s.name]));
         const notes = inScope.map((note) => ({
           id: note.id,
           title: withoutAttendeesFence(note.title),
           folder_id: note.folder_id,
           folder: note.folder_id == null ? null : (labelByFolderId.get(note.folder_id) ?? null),
-          space: spaceNameById.get(note.space_id) ?? null,
           type: note.note_type,
           empty: isNoteEmpty(note),
           created_at: note.created_at,
@@ -219,9 +183,7 @@ export function createListNotesTool(options: ListNotesToolOptions): ToolDefiniti
           ? ` in "${resolvedFolderLabel}"`
           : unfiled
             ? " (unfiled)"
-            : selectedSpace
-              ? ` in ${selectedSpace.name}`
-              : "";
+            : "";
         const displayText =
           notes.length === 0
             ? `No notes${where}`

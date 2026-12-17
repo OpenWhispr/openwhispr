@@ -59,35 +59,18 @@ test("analytics counts the word fixture the API and the mobile app share", () =>
   }
 });
 
-test("analytics resolves local, cloud, and BYOK modes", () => {
+test("analytics resolves local and BYOK modes", () => {
   assert.equal(resolveAnalyticsMode({ useLocalWhisper: true }, "local-whisper"), "local");
-  assert.equal(
-    resolveAnalyticsMode(
-      { transcriptionMode: "openwhispr", cloudTranscriptionMode: "openwhispr" },
-      "openwhispr"
-    ),
-    "openwhispr_cloud"
-  );
   assert.equal(resolveAnalyticsMode({ transcriptionMode: "providers" }, "openai"), "byok");
 });
 
 test("analytics credits a fallback to the provider that actually ran", () => {
   // Local whisper failed and the user's OpenAI key transcribed instead.
   assert.equal(resolveAnalyticsMode({ useLocalWhisper: true }, "openai-fallback"), "byok");
-  // A streaming provider name cannot tell BYOK from OpenWhispr Cloud, so the
-  // selected settings still decide.
-  assert.equal(
-    resolveAnalyticsMode(
-      { transcriptionMode: "openwhispr", cloudTranscriptionMode: "openwhispr" },
-      "deepgram-streaming"
-    ),
-    "openwhispr_cloud"
-  );
 });
 
 test("historical analytics do not guess an ambiguous provider mode", () => {
   assert.equal(inferHistoricalAnalyticsMode("local-whisper"), "local");
-  assert.equal(inferHistoricalAnalyticsMode("openwhispr"), "openwhispr_cloud");
   assert.equal(inferHistoricalAnalyticsMode("deepgram-streaming"), "unknown");
 });
 

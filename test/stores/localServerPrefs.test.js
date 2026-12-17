@@ -5,17 +5,19 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 
 const MODEL = "qwen3.5-4b-q4_k_m";
 
-const UNMANAGED = { status: "unmanaged", policy: null, appVersion: null };
-
-const ALL_CLOUD = {
+const ALL_PROVIDERS = {
   _llmScopeKeysMigrated: "1",
   _dictationAgentSeeded: "1",
-  cleanupMode: "openwhispr",
-  dictationAgentMode: "openwhispr",
-  noteFormattingMode: "openwhispr",
-  chatAgentMode: "openwhispr",
-  translationMode: "openwhispr",
+  cleanupMode: "providers",
+  cleanupProvider: "openai",
+  cleanupModel: "gpt-5-mini",
+  dictationAgentMode: "providers",
+  noteFormattingMode: "providers",
+  chatAgentMode: "providers",
+  translationMode: "providers",
 };
+
+const ON_PROVIDER = { mode: "providers", provider: "openai", model: "gpt-5-mini" };
 
 async function loadStore(t, initialStorage, cachePrefix) {
   installBrowserGlobals(t, { initialStorage });
@@ -29,11 +31,11 @@ async function loadStore(t, initialStorage, cachePrefix) {
   return { ...store, ...policy };
 }
 
-test("typed chat on a local model keeps the server once cleanup moves to the cloud", async (t) => {
+test("typed chat on a local model keeps the server once cleanup moves to a provider", async (t) => {
   const s = await loadStore(
     t,
     {
-      ...ALL_CLOUD,
+      ...ALL_PROVIDERS,
       cleanupMode: "local",
       cleanupProvider: "qwen",
       cleanupModel: MODEL,
@@ -44,10 +46,8 @@ test("typed chat on a local model keeps the server once cleanup moves to the clo
     "openwhispr-local-server-prefs-chat-test-"
   );
 
-  s.setResolvedLLMConfig("dictationCleanup", { mode: "openwhispr", cloudMode: "openwhispr" });
-  const needs = s.resolveLocalServerNeeds(
-    s.selectLocalServerPrefs(s.useSettingsStore.getState(), UNMANAGED)
-  );
+  s.setResolvedLLMConfig("dictationCleanup", ON_PROVIDER);
+  const needs = s.resolveLocalServerNeeds(s.selectLocalServerPrefs(s.useSettingsStore.getState()));
 
   assert.deepEqual(needs.models, [MODEL]);
   assert.equal(s.shouldStopLocalServer(needs, MODEL), false);
@@ -57,7 +57,7 @@ test("note formatting counts the local model it inherits from cleanup", async (t
   const s = await loadStore(
     t,
     {
-      ...ALL_CLOUD,
+      ...ALL_PROVIDERS,
       cleanupMode: "local",
       cleanupProvider: "qwen",
       cleanupModel: MODEL,
@@ -66,7 +66,7 @@ test("note formatting counts the local model it inherits from cleanup", async (t
     "openwhispr-local-server-prefs-notes-test-"
   );
 
-  const prefs = s.selectLocalServerPrefs(s.useSettingsStore.getState(), UNMANAGED);
+  const prefs = s.selectLocalServerPrefs(s.useSettingsStore.getState());
 
   assert.equal(prefs.noteFormattingMode, "local");
   assert.equal(prefs.noteFormattingModel, MODEL);
@@ -75,48 +75,13 @@ test("note formatting counts the local model it inherits from cleanup", async (t
 test("the server stops once the last local scope leaves", async (t) => {
   const s = await loadStore(
     t,
-    { ...ALL_CLOUD, dictationAgentMode: "local", dictationAgentModel: MODEL },
+    { ...ALL_PROVIDERS, dictationAgentMode: "local", dictationAgentModel: MODEL },
     "openwhispr-local-server-prefs-last-test-"
   );
 
-  s.setResolvedLLMConfig("dictationAgent", { mode: "openwhispr", cloudMode: "openwhispr" });
-  const needs = s.resolveLocalServerNeeds(
-    s.selectLocalServerPrefs(s.useSettingsStore.getState(), UNMANAGED)
-  );
+  s.setResolvedLLMConfig("dictationAgent", ON_PROVIDER);
+  const needs = s.resolveLocalServerNeeds(s.selectLocalServerPrefs(s.useSettingsStore.getState()));
 
   assert.deepEqual(needs.models, []);
   assert.equal(s.shouldStopLocalServer(needs, MODEL), true);
-});
-
-test("a policy that forbids local inference reports the clamped mode", async (t) => {
-  const s = await loadStore(
-    t,
-    { ...ALL_CLOUD, cleanupMode: "local", cleanupProvider: "qwen", cleanupModel: MODEL },
-    "openwhispr-local-server-prefs-policy-test-"
-  );
-  const cloudOnly = {
-    status: "managed",
-    policy: {
-      version: 1,
-      transcription: { allowedModes: ["openwhispr"], allowedByokProviders: [] },
-      llm: {
-        allowedModes: ["openwhispr"],
-        allowedByokProviders: [],
-        allowedEnterpriseProviders: [],
-      },
-      features: { agentEnabled: true, webSearchEnabled: true, screenContextEnabled: true },
-      sharing: { externalLinkSharing: "allowed" },
-      dataRetention: {
-        audioRetentionMaxDays: null,
-        localHistoryMode: "user_choice",
-        cloudBackupAllowed: true,
-      },
-      minAppVersion: null,
-    },
-  };
-
-  const prefs = s.selectLocalServerPrefs(s.useSettingsStore.getState(), cloudOnly);
-
-  assert.notEqual(prefs.cleanupMode, "local");
-  assert.deepEqual(s.resolveLocalServerNeeds(prefs).models, []);
 });

@@ -1,8 +1,6 @@
-// Drives the real IPC handlers and the real mirror against a temp directory.
-// Most cases use an in-memory stand-in; deletion-result coverage also runs the
-// real SQLite database so tombstones and relocated rows follow production rules.
-const { createSessionOwners } = require("./harness/sessionOwners");
-const { withDevicePolicy } = require("./harness/devicePolicy");
+// Drives the real IPC handlers and the real mirror against a temp directory,
+// over an in-memory stand-in for the database.
+const { withHandlerState } = require("./harness/handlerState");
 const { readSource } = require("./harness/sourceText");
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -14,9 +12,7 @@ const Module = require("node:module");
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
 const handlers = new Map();
-const sessionOwners = createSessionOwners();
 const openedPaths = [];
-const tokenState = { token: "test-token", generation: 1 };
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-note-files-scope-"));
 
 const electronStub = {
@@ -29,17 +25,12 @@ const electronStub = {
     requestSingleInstanceLock: () => true,
   },
   ipcMain: {
-    handle: (channel, handler) =>
-      handlers.set(
-        channel,
-        sessionOwners.trusting(channel, handler, () => tokenState.token)
-      ),
+    handle: (channel, handler) => handlers.set(channel, handler),
     on: () => {},
     removeHandler: () => {},
   },
   net: {
-    fetch: async (url, init) =>
-      sessionOwners.answer(url, init) ?? { ok: true, status: 200, json: async () => ({}) },
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
   },
   BrowserWindow: class BrowserWindow {
     static getAllWindows() {
@@ -70,13 +61,6 @@ const electronStub = {
 
 Module._load = function loadWithElectronStub(request, parent, isMain) {
   if (request === "electron") return electronStub;
-  if (parent?.filename === handlersModulePath && request === "./tokenStore") {
-    return {
-      get: () => tokenState.token,
-      getState: () => ({ ...tokenState }),
-      subscribe: () => () => {},
-    };
-  }
   if (request === "./debugLogger" || request === "../helpers/debugLogger") {
     return new Proxy({}, { get: () => () => {} });
   }
@@ -115,13 +99,11 @@ function makeDatabase() {
     workspaceNames: { "w-acme-1111": "Acme", "w-beta-2222": "Beta" },
     outOfScopeNoteIds: new Set(),
     speakerMappings: new Map(),
-    pendingAccountRepairNoteIds: new Set(),
     mirrorFiles: new Map(),
   };
 
   const inScope = (note) => !state.outOfScopeNoteIds.has(note.id);
   const folder = (id) => state.folders.find((row) => row.id === id);
-  const space = (id) => state.spaces.find((row) => row.id === id);
 
   return {
     state,
@@ -136,27 +118,11 @@ function makeDatabase() {
       close: () => {},
     },
     mergedNotes: [],
-    ensureAccountDefaultFolders: () => {},
-    takeAccountRepairNotes: () => {
-      const notes = state.notes.filter(
-        (note) => state.pendingAccountRepairNoteIds.has(note.id) && !note.deleted_at
-      );
-      state.pendingAccountRepairNoteIds.clear();
-      return notes;
-    },
     getMirrorContainers: () => ({
       spaces: state.spaces.filter((row) => !row.deleted_at),
       folders: state.folders.filter((row) => !row.deleted_at),
       workspaceNames: { ...state.workspaceNames },
     }),
-    setWorkspaceNames: (rows) => {
-      let changed = 0;
-      for (const { id, name } of rows) {
-        if (state.workspaceNames[id] !== name) changed++;
-        state.workspaceNames[id] = name;
-      }
-      return changed;
-    },
     getMirrorFiles: (basePath) =>
       [...state.mirrorFiles.values()].filter((entry) => entry.basePath === basePath),
     recordMirrorFile: (basePath, entry) =>
@@ -207,29 +173,6 @@ function makeDatabase() {
       for (const note of deleted) note.deleted_at = "now";
       return { success: true, id, noteIds: deleted.map((note) => note.id), relocatedNotes: [] };
     },
-    moveFolderToSpace: (id, spaceId) => {
-      folder(id).space_id = spaceId;
-      for (const note of state.notes) if (note.folder_id === id) note.space_id = spaceId;
-      return { success: true, folder: folder(id) };
-    },
-    updateSpace: (id, { name }) => {
-      space(id).name = name;
-      return { success: true, space: space(id) };
-    },
-    upsertFolderFromCloud: (cloudFolder) => {
-      Object.assign(folder(cloudFolder.id), cloudFolder);
-      return folder(cloudFolder.id);
-    },
-    upsertSpaceFromCloud: (cloudSpace) => {
-      Object.assign(space(cloudSpace.id), cloudSpace);
-      return space(cloudSpace.id);
-    },
-    upsertNoteFromCloud: (cloudNote) => {
-      const existing = state.notes.find((note) => note.id === cloudNote.id);
-      if (existing) Object.assign(existing, cloudNote);
-      else state.notes.push({ deleted_at: null, account_id: null, ...cloudNote });
-      return state.notes.find((note) => note.id === cloudNote.id);
-    },
   };
 }
 
@@ -242,9 +185,7 @@ test.before(() => {
   const handlersModule = require(handlersModulePath);
   IPCHandlers = handlersModule.default || handlersModule;
   target = Object.create(IPCHandlers.prototype);
-  // Device policy and outside any product request, as set-active-account-scope
-  // runs in the app, so it can ask the auth server whose bearer this is.
-  withDevicePolicy(target);
+  withHandlerState(target);
   target._productRequestContext = new (require("node:async_hooks").AsyncLocalStorage)();
   target._buildSpeakerMappings = () => ({});
   registerHandlers();
@@ -268,17 +209,10 @@ function registerHandlers() {
 }
 
 test.beforeEach(() => {
-  require("../../src/helpers/accountScopeBinding").clear();
   basePath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-note-files-ipc-"));
   target.databaseManager = makeDatabase();
   target._noteFilesSync = undefined;
-  tokenState.token = "test-token";
   target.windowManager = anything();
-  target._broadcastDatabaseAccountScope = () => {};
-  target._broadcastAccountScopedSettings = () => {};
-  target._cancelCalendarAuthorizations = () => {};
-  target._retireEnterpriseAudio = () => {};
-  target.enterpriseIdentityManager = anything();
   target.audioStorageManager = anything();
   target.parakeetManager = anything();
   target._buildSpeakerMappings = () => ({});
@@ -334,29 +268,6 @@ function legacyFile(folderName, name, content) {
   const filePath = path.join(dir, name);
   fs.writeFileSync(filePath, content);
   return filePath;
-}
-
-function useRealDatabase(t) {
-  const originalGetPath = electronStub.app.getPath;
-  electronStub.app.getPath = () => basePath;
-  try {
-    const DatabaseManager = require("../../src/helpers/database");
-    const db = new DatabaseManager();
-    target.databaseManager = db;
-    return db;
-  } catch (error) {
-    if (
-      !process.env.REQUIRE_DB_TESTS &&
-      (error?.code === "ERR_DLOPEN_FAILED" ||
-        error.message.includes("Could not locate the bindings file"))
-    ) {
-      t.skip("better-sqlite3 native binding is not available for this Node runtime");
-      return null;
-    }
-    throw error;
-  } finally {
-    electronStub.app.getPath = originalGetPath;
-  }
 }
 
 const legacyNote = (id, title, folder, body) =>
@@ -583,64 +494,6 @@ test("same-named folders in different workspaces get separate directories", asyn
   assert.equal(relativeDir(fileOf(102)), "Private notes/General");
 });
 
-test("repaired inactive-account transcripts retain their speaker names", async (t) => {
-  const db = useRealDatabase(t);
-  if (!db) return;
-  db.setActiveAccountId("account-a");
-  const saved = db.saveNote("Repaired meeting", "Meeting notes", "meeting");
-  assert.equal(saved.success, true);
-  const noteId = saved.note.id;
-  db.updateNote(noteId, {
-    transcript: JSON.stringify([
-      { speaker: "SPEAKER_00", timestamp: 0, text: "The decision is recorded." },
-    ]),
-  });
-  db.setSpeakerMapping(noteId, "SPEAKER_00", null, "Dana");
-  db.pendingAccountRepairNoteIds.add(noteId);
-  db.setActiveAccountId("account-b");
-  assert.deepEqual(db.getSpeakerMappings(noteId), [], "the renderer cannot read another account");
-
-  await enableMirror();
-
-  const transcriptPath = allFiles().find(
-    (file) => path.basename(file).startsWith(`${noteId}-`) && file.endsWith("-transcript.md")
-  );
-  assert.ok(transcriptPath);
-  assert.match(fs.readFileSync(transcriptPath, "utf8"), /Dana/);
-  assert.match(fs.readFileSync(transcriptPath, "utf8"), /The decision is recorded/);
-  assert.equal(db.pendingAccountRepairNoteIds.size, 0);
-});
-
-test("account repairs wait for the saved destination and export after window recovery", async () => {
-  const dictation = dictationStartupSender();
-  const controlPanel = controlPanelStartupSender();
-  const destination = unavailableMirrorPath("repairs");
-  const { state } = target.databaseManager;
-  const note = state.notes[0];
-  note.transcript = JSON.stringify([
-    { speaker: "SPEAKER_00", timestamp: 0, text: "An inactive account's meeting." },
-  ]);
-  state.outOfScopeNoteIds.add(note.id);
-  state.speakerMappings.set(note.id, [{ speaker_id: "SPEAKER_00", display_name: "Dana" }]);
-  state.pendingAccountRepairNoteIds.add(note.id);
-
-  assert.equal((await restoreMirror(dictation, true, destination.notesPath)).success, false);
-  target._flushAccountRepairMirrors();
-  await settle();
-  assert.equal(state.pendingAccountRepairNoteIds.has(note.id), true);
-
-  destination.mount();
-  assert.equal((await restoreMirror(controlPanel, true, destination.notesPath)).success, true);
-  await settle();
-
-  const transcript = allFiles(destination.notesPath).find(
-    (file) => path.basename(file).startsWith(`${note.id}-`) && file.endsWith("-transcript.md")
-  );
-  assert.ok(transcript);
-  assert.match(fs.readFileSync(transcript, "utf8"), /Dana/);
-  assert.equal(state.pendingAccountRepairNoteIds.size, 0);
-});
-
 test("renaming a folder leaves another workspace's same-named folder where it is", async () => {
   await enableMirror();
   const betaFile = fileOf(101);
@@ -764,48 +617,6 @@ test("workspaces with the same name don't share a directory", async () => {
   assert.equal(frontmatterOf(fileOf(101)).workspace, "Acme");
 });
 
-test("files move when a workspace's name arrives or changes", async () => {
-  delete target.databaseManager.state.workspaceNames["w-acme-1111"];
-  await enableMirror();
-  assert.equal(
-    relativeDir(fileOf(100)),
-    "Workspaces/Workspace w-acme-1/Teamspaces/Engineering/General"
-  );
-
-  await invoke("note-files-set-workspace-names", [{ id: "w-acme-1111", name: "Acme" }]);
-  await settle();
-  assert.equal(relativeDir(fileOf(100)), "Workspaces/Acme/Teamspaces/Engineering/General");
-  assert.equal(relativeDir(fileOf(103)), "Workspaces/Acme/Teamspaces/Engineering");
-  assert.equal(frontmatterOf(fileOf(100)).workspace, "Acme");
-  assert.equal(fs.existsSync(path.join(basePath, "Workspaces/Workspace w-acme-1")), false);
-
-  await invoke("note-files-set-workspace-names", [{ id: "w-acme-1111", name: "Acme Inc" }]);
-  await settle();
-  assert.equal(relativeDir(fileOf(100)), "Workspaces/Acme Inc/Teamspaces/Engineering/General");
-  assert.equal(fs.existsSync(path.join(basePath, "Workspaces/Acme")), false);
-});
-
-test("renaming a space moves its notes, root notes included", async () => {
-  await enableMirror();
-
-  await invoke("db-update-space", 2, { name: "Platform" });
-  await settle();
-
-  assert.equal(relativeDir(fileOf(100)), "Workspaces/Acme/Teamspaces/Platform/General");
-  assert.equal(relativeDir(fileOf(103)), "Workspaces/Acme/Teamspaces/Platform");
-  assert.equal(frontmatterOf(fileOf(100)).space, "Platform");
-});
-
-test("moving a folder to another space moves its notes", async () => {
-  await enableMirror();
-
-  await invoke("db-move-folder-to-space", 10, 1);
-  await settle();
-
-  assert.equal(relativeDir(fileOf(100)), "Private notes/General");
-  assert.equal("workspace" in frontmatterOf(fileOf(100)), false);
-});
-
 test("a window reloading while a rename waits doesn't lose the move", async () => {
   await enableMirror();
 
@@ -814,55 +625,6 @@ test("a window reloading while a rename waits doesn't lose the move", async () =
   await settle();
 
   assert.equal(relativeDir(fileOf(100)), "Workspaces/Acme/Teamspaces/Engineering/Archive");
-});
-
-test("a folder renamed on another device moves its notes when the pull arrives", async () => {
-  await enableMirror();
-
-  await invoke("db-upsert-folder-from-cloud", { id: 10, name: "Pulled" }, 2);
-  await settle();
-
-  assert.equal(relativeDir(fileOf(100)), "Workspaces/Acme/Teamspaces/Engineering/Pulled");
-});
-
-test("a space renamed on another device moves its notes when the pull arrives", async () => {
-  await enableMirror();
-
-  await invoke("db-upsert-space-from-cloud", { id: 2, name: "Pulled space" });
-  await settle();
-
-  assert.equal(relativeDir(fileOf(100)), "Workspaces/Acme/Teamspaces/Pulled space/General");
-});
-
-test("a note pulled from the cloud reaches its file", async () => {
-  await enableMirror();
-
-  await invoke(
-    "db-upsert-note-from-cloud",
-    { id: 100, title: "Acme retro", content: "edited by a teammate", folder_id: 10, space_id: 2 },
-    10,
-    2
-  );
-  await invoke(
-    "db-upsert-note-from-cloud",
-    { id: 105, title: "New from a teammate", content: "new body", folder_id: 10, space_id: 2 },
-    10,
-    2
-  );
-  await settle();
-
-  assert.match(fs.readFileSync(fileOf(100), "utf8"), /edited by a teammate/);
-  assert.equal(relativeDir(fileOf(105)), "Workspaces/Acme/Teamspaces/Engineering/General");
-});
-
-test("a pulled delete removes the file", async () => {
-  await enableMirror();
-  const acmeFile = fileOf(100);
-
-  await invoke("db-upsert-note-from-cloud", { id: 100, deleted_at: "now" }, 10, 2);
-  await settle();
-
-  assert.equal(fs.existsSync(acmeFile), false);
 });
 
 test("folders open from their id, not a name another workspace can share", async () => {
@@ -898,7 +660,6 @@ test("a new folder gets its directory in its own space", async () => {
 
 test("mirror writes stop while the feature is off", async () => {
   await invoke("db-rename-folder", 10, "Archive");
-  await invoke("db-upsert-note-from-cloud", { id: 100, content: "x" }, 10, 2);
   await settle();
 
   assert.deepEqual(allFiles(), []);
@@ -1058,80 +819,6 @@ test("a Private section bound to its workspace moves there, and back when reloca
   assert.equal(fs.existsSync(path.join(basePath, "Workspaces/Acme/Private")), false);
 });
 
-for (const existingPrivate of [false, true]) {
-  test(`binding Private through IPC moves real files (${existingPrivate ? "existing workspace section" : "pending section"})`, async (t) => {
-    const db = useRealDatabase(t);
-    if (!db) return;
-    db.setActiveAccountId("account-a");
-    db.setWorkspaceNames([{ id: "w-acme-1111", name: "Acme" }]);
-    const pendingId = db.getDefaultPrivateSpaceId();
-    const folder = db.createFolder("General", pendingId).folder;
-    const note = db.saveNote("Pending", "pending body", "personal", null, null, folder.id).note;
-    const root = db.saveNote("Root", "root body", "personal", null, null, null, pendingId).note;
-    db.updateNote(root.id, { folder_id: null });
-    if (existingPrivate) {
-      const destinationId = db.getPrivateSpaceId("w-acme-1111");
-      db.createFolder("General", destinationId);
-    }
-    await enableMirror();
-    assert.equal(relativeDir(fileOf(note.id)), "Private notes/General");
-    assert.equal(relativeDir(fileOf(root.id)), "Private notes");
-
-    const result = await invoke("bind-default-private-space", "w-acme-1111", "account-a");
-    await settle();
-
-    assert.equal(result.success, true);
-    assert.equal(relativeDir(fileOf(note.id)), "Workspaces/Acme/Private/General");
-    assert.equal(relativeDir(fileOf(root.id)), "Workspaces/Acme/Private");
-    assert.equal(frontmatterOf(fileOf(note.id)).workspace, "Acme");
-    assert.match(fs.readFileSync(fileOf(note.id), "utf8"), /pending body$/);
-    assert.equal(db.getNote(note.id).client_note_id, note.client_note_id);
-    assert.equal(fs.existsSync(path.join(basePath, "Private notes")), false);
-  });
-}
-
-test("relocating a lost workspace through IPC moves real Private files and attachments", async (t) => {
-  const db = useRealDatabase(t);
-  if (!db) return;
-  db.setActiveAccountId("account-a");
-  db.setWorkspaceNames([
-    { id: "w-acme-1111", name: "Acme" },
-    { id: "w-beta-2222", name: "Beta" },
-  ]);
-  db.bindDefaultPrivateSpace("w-acme-1111");
-  const homeId = db.getDefaultPrivateSpaceId();
-  const lostId = db.getPrivateSpaceId("w-beta-2222");
-  const homeFolder = db.createFolder("General", homeId).folder;
-  const lostFolder = db.createFolder("General", lostId).folder;
-  const homeNote = db.saveNote("Home", "home body", "personal", null, null, homeFolder.id).note;
-  const lostNote = db.saveNote("Lost", "lost body", "personal", null, null, lostFolder.id).note;
-  const root = db.saveNote("Root", "root body", "personal", null, null, null, lostId).note;
-  db.updateNote(root.id, { folder_id: null });
-  await enableMirror();
-  const homeFile = fileOf(homeNote.id);
-  const sourceDirectory = path.dirname(fileOf(lostNote.id));
-  fs.writeFileSync(path.join(sourceDirectory, "diagram.txt"), "user attachment");
-  assert.equal(relativeDir(fileOf(lostNote.id)), "Workspaces/Beta/Private/General");
-
-  const result = await invoke("relocate-private-space", "w-beta-2222", null, "account-a");
-  await settle();
-
-  assert.equal(result.success, true);
-  assert.equal(result.notes, 2);
-  assert.equal(relativeDir(fileOf(lostNote.id)), "Workspaces/Acme/Private/General (2)");
-  assert.equal(relativeDir(fileOf(root.id)), "Workspaces/Acme/Private");
-  assert.equal(fileOf(homeNote.id), homeFile);
-  assert.match(fs.readFileSync(homeFile, "utf8"), /home body$/);
-  assert.match(fs.readFileSync(fileOf(lostNote.id), "utf8"), /lost body$/);
-  assert.equal(
-    fs.readFileSync(path.join(path.dirname(fileOf(lostNote.id)), "diagram.txt"), "utf8"),
-    "user attachment"
-  );
-  assert.equal(db.getNote(lostNote.id).client_note_id, lostNote.client_note_id);
-  assert.equal(db.getNote(lostNote.id).space_id, homeId);
-  assert.equal(fs.existsSync(sourceDirectory), false);
-});
-
 test("a rename made while the mirror was off is picked up when it starts", async () => {
   await enableMirror();
   await invoke("note-files-set-enabled", false);
@@ -1186,19 +873,6 @@ test("after a database reset nothing already on disk is deleted", async () => {
 
   const contents = new Set(allFiles().map((file) => fs.readFileSync(file, "utf8")));
   for (const [, content] of before) assert.ok(contents.has(content), "every old file survives");
-});
-
-test("a sync pass that changes no space or folder doesn't reread every note", async () => {
-  await enableMirror();
-  const db = target.databaseManager;
-  const reads = db.state.summaryReads;
-  assert.ok(reads > 0, "starting the mirror reconciles once");
-
-  await invoke("db-upsert-space-from-cloud", { id: 2, name: "Engineering" });
-  await invoke("db-upsert-folder-from-cloud", { id: 10, name: "General" }, 2);
-  await settle();
-
-  assert.equal(db.state.summaryReads, reads);
 });
 
 test("notes moved in bulk without any container changing are still moved", async () => {
@@ -1298,15 +972,7 @@ function caseInsensitive() {
 
 // Skip-rebuild migration yields after its first 50 rows; deletes can run before
 // the final note has ever acquired a ledger entry.
-for (const channel of [
-  "db-delete-note",
-  "db-hard-delete-note",
-  "db-delete-folder",
-  "db-hard-delete-folder",
-  "db-purge-space",
-  "db-relocate-revoked-folder",
-  "delete-account-data",
-]) {
+for (const channel of ["db-delete-note", "db-delete-folder"]) {
   test(`${channel} removes unchanged legacy files during background migration`, async () => {
     const db = target.databaseManager;
     db.state.notes = Array.from({ length: 51 }, (_, index) => ({
@@ -1318,11 +984,6 @@ for (const channel of [
       account_id: null,
       deleted_at: null,
     }));
-    db.activeAccountId = "account-a";
-    if (channel === "delete-account-data") {
-      require("../../src/helpers/accountScopeBinding").persist("account-a", tokenState.token);
-      for (const note of db.state.notes) note.account_id = "account-a";
-    }
     const lastNote = db.state.notes.at(-1);
     lastNote.transcript = JSON.stringify([
       { speaker: "SPEAKER_00", text: "spoken words", start: 0, end: 1 },
@@ -1349,7 +1010,6 @@ for (const channel of [
       "51-copy.md",
       legacyNote(51, "Note 51", "General", "user edit")
     );
-    db.hardDeleteNote = db.deleteNote;
     const removeFolder = () => {
       db.state.notes = db.state.notes.filter((note) => note.folder_id !== 10);
       db.state.folders = db.state.folders.filter((folder) => folder.id !== 10);
@@ -1360,25 +1020,9 @@ for (const channel of [
         relocatedNotes: [],
       };
     };
-    db.deleteAccountData = () => ({
-      deletedNoteIds: removeFolder().noteIds,
-      deletedTranscriptionIds: [],
-      relocatedNotes: [],
-    });
     db.deleteFolder = removeFolder;
-    db.hardDeleteFolder = removeFolder;
-    db.addPendingVectorPurge = () => {};
-    db.purgeSpace = () => ({ ...removeFolder(), spaceId: 2 });
-    db.relocateRevokedFolder = () => {
-      const result = removeFolder();
-      return { ...result, deletedNoteIds: result.noteIds };
-    };
     await invoke("note-files-set-enabled", true, basePath, { skipRebuild: true });
-    if (channel === "delete-account-data") {
-      const result = await invoke(channel, "account-a", tokenState.generation);
-      assert.equal(result.success, true, result.error);
-    } else
-      await invoke(channel, channel.includes("note") ? 51 : channel === "db-purge-space" ? 2 : 10);
+    await invoke(channel, channel === "db-delete-note" ? 51 : 10);
     await settle();
     assert.equal(fs.existsSync(oldFile), false);
     assert.equal(fs.existsSync(transcriptFile), false);
@@ -1391,33 +1035,6 @@ for (const channel of [
   });
 }
 
-for (const transition of ["account switch", "scope sign-out", "token sign-out"]) {
-  test(`${transition} drains queued body updates before the scoped reader changes`, async () => {
-    await enableMirror();
-    const db = target.databaseManager;
-    db.activeAccountId = "account-a";
-    db.setActiveAccountId = (accountId) => {
-      db.activeAccountId = accountId;
-      db.state.outOfScopeNoteIds.add(100);
-    };
-    db.claimSignedOutLocalRows = () => {};
-    db.claimLegacyRowsOfOnlyAccount = () => {};
-    await invoke("db-upsert-note-from-cloud", { id: 100, content: "latest cloud body" });
-    if (transition === "token sign-out") {
-      target._handleAuthTokenChange({ token: null, generation: 2 });
-    } else {
-      const result = await invoke(
-        "set-active-account-scope",
-        transition === "account switch" ? "account-b" : null,
-        tokenState.generation
-      );
-      assert.equal(result.success, true);
-    }
-    await settle();
-    assert.match(fs.readFileSync(fileOf(100), "utf8"), /latest cloud body$/);
-  });
-}
-
 function mockQuitRequire(closeMediaPlayer) {
   return (name) => {
     assert.equal(name, "./src/helpers/mediaPlayer", "unexpected shutdown dependency");
@@ -1425,14 +1042,13 @@ function mockQuitRequire(closeMediaPlayer) {
   };
 }
 
-for (const mode of ["normal", "update", "held delete"]) {
+for (const mode of ["normal", "update"]) {
   const updating = mode === "update";
-  // Every quit, an update's included, also ends a live meeting as app-quit in
-  // the audit log while its windows are still open.
-  test(`${mode} quit synchronously drains queued and deferred note writes once and closes the audit session`, async (t) => {
+  test(`${mode} quit synchronously drains queued and deferred note writes once`, async (t) => {
     await enableMirror();
-    await invoke("db-upsert-note-from-cloud", { id: 100, content: "body at quit" });
     const db = target.databaseManager;
+    db.getNote(100).content = "body at quit";
+    target.noteFiles.queueNote(100);
     let records = 0;
     const record = db.recordMirrorFile;
     db.recordMirrorFile = (...args) => {
@@ -1449,8 +1065,6 @@ for (const mode of ["normal", "update", "held delete"]) {
     const callbacks = new Map();
     let prevented = false;
     let exited = false;
-    let bodyAtExit;
-    let auditCloses = 0;
     const closeMediaPlayer = t.mock.fn();
     const context = {
       require: mockQuitRequire(closeMediaPlayer),
@@ -1458,33 +1072,12 @@ for (const mode of ["normal", "update", "held delete"]) {
         on: (event, callback) => callbacks.set(event, callback),
         exit: () => {
           exited = true;
-          bodyAtExit = fs.readFileSync(fileOf(103), "utf8");
         },
       },
       ipcHandlers: target,
       sidecarRegistry: { shutdownAll: async () => {} },
-      meetingAuditLog: {
-        closeOpenSession: async () => {
-          auditCloses++;
-        },
-      },
       updateManager: { isQuittingForUpdate: updating, cleanup: () => {} },
-      windowManager:
-        mode === "held delete"
-          ? {
-              controlPanelWindow: {
-                webContents: {
-                  executeJavaScript: async () => {
-                    await Promise.resolve();
-                    target.noteFiles.writeNote({
-                      ...db.getNote(103),
-                      content: "body from held delete",
-                    });
-                  },
-                },
-              },
-            }
-          : null,
+      windowManager: null,
       isLiveWindow: (window) => Boolean(window),
       setTimeout: (callback) => {
         callback();
@@ -1498,7 +1091,6 @@ for (const mode of ["normal", "update", "held delete"]) {
       "disposeRegistryIpc",
       "wakeRewarmTimer",
       "whisperManager",
-      "authBridgeServer",
       "cliBridge",
       "hotkeyManager",
       "globeKeyManager",
@@ -1514,7 +1106,6 @@ for (const mode of ["normal", "update", "held delete"]) {
       "windowsLoopbackAudioManager",
       "meetingAecManager",
       "textEditMonitor",
-      "managedDevicePolicy",
     ])
       context[name] = null;
     target._cleanupTextEditMonitor = () => {};
@@ -1526,169 +1117,20 @@ for (const mode of ["normal", "update", "held delete"]) {
     });
     assert.match(fs.readFileSync(fileOf(100), "utf8"), /body at quit$/);
     assert.match(fs.readFileSync(fileOf(101), "utf8"), /local body at quit$/);
-    if (updating) assert.equal(auditCloses, 1);
     const recordsAtQuit = records;
     await settle();
-    assert.equal(auditCloses, 1);
     assert.equal(closeMediaPlayer.mock.callCount(), 1);
-    assert.equal(
-      records,
-      recordsAtQuit + (mode === "held delete" ? 1 : 0),
-      "scheduled immediates do not write twice after the drain"
-    );
+    assert.equal(records, recordsAtQuit, "scheduled immediates do not write twice after the drain");
     assert.equal(prevented, !updating);
     assert.equal(exited, !updating);
-    if (mode === "held delete") assert.match(bodyAtExit, /body from held delete$/);
   });
 }
 
-test("before-quit stops in-flight meeting starts before closing the meeting audit log", async (t) => {
-  const source = readSource("main.js");
-  const listener = source.slice(
-    source.indexOf("  let isShuttingDown = false;"),
-    source.indexOf("\n}\n\nfunction performSyncTeardown")
-  );
-  const teardown = source.slice(source.indexOf("function performSyncTeardown()"));
-  const callbacks = new Map();
-  const order = [];
-  let releaseStop;
-  const stopPending = new Promise((resolve) => {
-    releaseStop = resolve;
-  });
-  let exited = false;
-  const closeMediaPlayer = t.mock.fn();
-  const context = {
-    require: mockQuitRequire(closeMediaPlayer),
-    app: {
-      on: (event, callback) => callbacks.set(event, callback),
-      exit: () => {
-        exited = true;
-      },
-    },
-    ipcHandlers: {
-      _noteFilesSync: { flushSync: () => {} },
-      _cleanupTextEditMonitor: () => {},
-      stopMeetingStartsForQuit: async () => {
-        order.push("stopStarts:begin");
-        await stopPending;
-        order.push("stopStarts:end");
-      },
-    },
-    sidecarRegistry: { shutdownAll: async () => {} },
-    meetingAuditLog: {
-      closeOpenSession: async () => {
-        order.push("audit:close");
-      },
-    },
-    updateManager: { isQuittingForUpdate: false, cleanup: () => {} },
-    windowManager: null,
-    isLiveWindow: () => false,
-    setTimeout: () => 0,
-    clearTimeout: () => {},
-    globalShortcut: { unregisterAll: () => {} },
-    clearPendingNoteDeepLink: () => {},
-  };
-  for (const name of [
-    "registryLoader",
-    "disposeRegistryIpc",
-    "wakeRewarmTimer",
-    "whisperManager",
-    "authBridgeServer",
-    "cliBridge",
-    "hotkeyManager",
-    "globeKeyManager",
-    "windowsKeyManager",
-    "linuxKeyManager",
-    "meetingDetectionEngine",
-    "googleCalendarManager",
-    "microsoftCalendarManager",
-    "appleCalendarManager",
-    "calendarReminderScheduler",
-    "audioTapManager",
-    "linuxPortalAudioManager",
-    "windowsLoopbackAudioManager",
-    "meetingAecManager",
-    "textEditMonitor",
-    "managedDevicePolicy",
-  ])
-    context[name] = null;
-  require("node:vm").runInNewContext(`${listener}\n${teardown}`, context);
-  callbacks.get("before-quit")({ preventDefault: () => {} });
-  await Promise.resolve();
-  assert.deepEqual(order, ["stopStarts:begin"]);
-  releaseStop();
-  await settle();
-  assert.deepEqual(order, ["stopStarts:begin", "stopStarts:end", "audit:close"]);
-  assert.equal(closeMediaPlayer.mock.callCount(), 1);
-  assert.equal(exited, true);
-});
-
-test("real local folder deletion cleans unmigrated tombstones omitted from live result IDs", async (t) => {
-  const db = useRealDatabase(t);
-  if (!db) return;
-  db.setActiveAccountId("account-a");
-  const folder = db.createFolder("Archive").folder;
-  for (let index = 0; index < 50; index++) db.saveNote(`Live ${index}`, "body", "personal");
-  const gone = db.saveNote("Gone", "old body", "personal", null, null, folder.id).note;
-  db.db.prepare("UPDATE notes SET deleted_at = 'now' WHERE id = ?").run(gone.id);
-  db.setActiveAccountId("account-b");
-  const theirs = db.saveNote("Theirs", "other account body", "personal").note;
-  db.db.prepare("UPDATE notes SET folder_id = ? WHERE id = ?").run(folder.id, theirs.id);
-  db.setActiveAccountId("account-a");
-  legacyFile(
-    "Archive",
-    `${theirs.id}-theirs.md`,
-    legacyNote(theirs.id, "Theirs", "Archive", "other account body")
-  );
-  const oldPath = legacyFile(
-    "Archive",
-    `${gone.id}-gone.md`,
-    legacyNote(gone.id, "Gone", "Archive", "old body")
-  );
-  const editedPath = legacyFile(
-    "Archive",
-    `${gone.id}-copy.md`,
-    legacyNote(gone.id, "Gone", "Archive", "user edit")
-  );
-  await invoke("note-files-set-enabled", true, basePath, { skipRebuild: true });
-
-  const result = await invoke("db-delete-folder", folder.id);
-  await settle();
-
-  assert.equal(result.success, true);
-  assert.deepEqual(result.noteIds, [], "public result still reports only live notes");
-  assert.deepEqual(db.getExistingNoteIds([gone.id]), []);
-  const relocated = db.db.prepare("SELECT * FROM notes WHERE id = ?").get(theirs.id);
-  assert.equal(relocated.folder_id, null);
-  assert.equal(relocated.account_id, "account-b");
-  assert.match(fs.readFileSync(fileOf(theirs.id), "utf8"), /other account body$/);
-  assert.equal(fs.existsSync(oldPath), false);
-  assert.equal(fs.existsSync(editedPath), false);
-  assert.equal(fs.existsSync(path.join(basePath, "Archive", `edited-${gone.id}-copy.md`)), true);
-});
-
-for (const action of [
-  "rename",
-  "move",
-  "workspace",
-  "space",
-  "case-parent",
-  "rebuild",
-  "show",
-  "save",
-  "pull",
-]) {
+for (const action of ["rename", "rebuild", "show", "save", "pull"]) {
   test(`exclusive folder relocation preserves attachments before ${action}`, async () => {
     const db = target.databaseManager;
     const note = db.state.notes.find((row) => row.id === 100);
     note.content = "![Figure](figure.png) [Details](assets/details.txt)";
-    db.state.spaces.push({
-      id: 4,
-      kind: "team",
-      name: "Operations",
-      workspace_id: "w-beta-2222",
-      deleted_at: null,
-    });
     await enableMirror();
     const oldFile = fileOf(100);
     const oldDir = path.dirname(oldFile);
@@ -1700,13 +1142,7 @@ for (const action of [
     fs.writeFileSync(path.join(oldDir, "edited-personal.md"), "outside edit");
     const assetInode = fs.statSync(path.join(oldDir, "figure.png")).ino;
 
-    if (action === "move") await invoke("db-move-folder-to-space", 10, 4);
-    else if (action === "workspace")
-      await invoke("note-files-set-workspace-names", [{ id: "w-acme-1111", name: "Acme Renamed" }]);
-    else if (action === "space") await invoke("db-update-space", 2, { name: "Platform" });
-    else await invoke("db-rename-folder", 10, "Archive");
-    if (action === "case-parent")
-      await invoke("note-files-set-workspace-names", [{ id: "w-acme-1111", name: "acme" }]);
+    await invoke("db-rename-folder", 10, "Archive");
     if (action === "rebuild") await invoke("note-files-rebuild");
     if (action === "show") await invoke("show-folder-in-explorer", 10);
     if (action === "save") target.noteFiles.writeNote(note);
@@ -1724,24 +1160,9 @@ for (const action of [
     assert.equal(fs.readFileSync(path.join(newDir, "edited-personal.md"), "utf8"), "outside edit");
     assert.ok(fs.readFileSync(newFile, "utf8").endsWith(note.content));
     const metadata = frontmatterOf(newFile);
-    assert.equal(
-      metadata.folder,
-      ["move", "workspace", "space"].includes(action) ? "General" : "Archive"
-    );
-    assert.equal(
-      metadata.space,
-      action === "move" ? "Operations" : action === "space" ? "Platform" : "Engineering"
-    );
-    assert.equal(
-      metadata.workspace,
-      action === "move"
-        ? "Beta"
-        : action === "workspace"
-          ? "Acme Renamed"
-          : action === "case-parent"
-            ? "acme"
-            : "Acme"
-    );
+    assert.equal(metadata.folder, "Archive");
+    assert.equal(metadata.space, "Engineering");
+    assert.equal(metadata.workspace, "Acme");
     assert.equal(fileOf(101), otherFile);
     assert.equal(
       [...db.state.mirrorFiles.values()].filter(
@@ -1968,47 +1389,5 @@ for (const [firstName, secondName] of [
       "second image"
     );
     assert.equal(fs.existsSync(secondDir), false);
-  });
-}
-
-for (const timing of ["before", "after"]) {
-  test(`guest refresh ${timing} deletion confirmation removes the note from SQLite and the mirror`, async (t) => {
-    const db = useRealDatabase(t);
-    if (!db) return;
-    const previous = process.env.OPENWHISPR_API_URL;
-    t.after(() => {
-      if (previous === undefined) delete process.env.OPENWHISPR_API_URL;
-      else process.env.OPENWHISPR_API_URL = previous;
-    });
-    process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
-    const generation = tokenState.generation;
-    assert.equal((await invoke("set-active-account-scope", "departing", generation)).success, true);
-    const note = db.saveNote("My note", "local body", "personal").note;
-    await enableMirror();
-    const file = fileOf(note.id);
-    const refreshAsGuest = async () => {
-      assert.equal((await invoke("set-active-account-scope", null, generation)).success, true);
-    };
-    t.mock.method(electronStub.net, "fetch", async (url, init) => {
-      if (url.endsWith("/api/auth/delete-account") && timing === "before") {
-        await refreshAsGuest();
-        await target.refreshEffectivePolicy();
-        init.signal.throwIfAborted();
-      }
-      return Response.json({ success: true });
-    });
-    const remote = await invoke("cloud-api-request", {
-      path: "/api/auth/delete-account",
-      method: "DELETE",
-      expectedAuthGeneration: generation,
-    });
-    assert.equal(remote.success, true, remote.error);
-    if (timing === "after") await refreshAsGuest();
-    const result = await invoke("delete-account-data", "departing", generation);
-    assert.equal(result.success, true, result.error);
-    await settle();
-    assert.equal(db.activeAccountId, null);
-    assert.deepEqual(db.getExistingNoteIds([note.id]), []);
-    assert.equal(fs.existsSync(file), false);
   });
 }
