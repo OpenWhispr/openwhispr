@@ -904,15 +904,10 @@ export function createChatTurnEngine(
       );
 
       // A screenshot the resolver kept rides on the first request of the
-      // command it came with, so the answer needs no extra model calls: BYOK
-      // models get it as an image part, the cloud agent as a dedicated field
-      // the server vision-routes. A dropped one costs nothing but the image —
-      // the command still runs.
+      // command it came with as an image part, so the answer needs no extra
+      // model calls. A dropped one costs nothing but the image — the command
+      // still runs.
       const attachment = requestedAttachment;
-      const cloudScreenContext = requestedAttachment
-        ? { data: requestedAttachment.image, mediaType: requestedAttachment.mediaType }
-        : null;
-      let textOnlySystemPrompt = systemPrompt;
       if (requestedAttachment) {
         // Either way it needs its grounding instruction, as the dictation path
         // pairs the suffix with an attached image.
@@ -922,10 +917,6 @@ export function createChatTurnEngine(
       }
       if (options?.plainTextResponse) {
         systemPrompt = appendPlainTextResponseSuffix(systemPrompt, requireCaretDisposition);
-        textOnlySystemPrompt = appendPlainTextResponseSuffix(
-          textOnlySystemPrompt,
-          requireCaretDisposition
-        );
       }
       if (attachment) {
         transformLastUserMessage(history, (message) => ({

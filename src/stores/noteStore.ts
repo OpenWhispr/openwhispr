@@ -259,9 +259,9 @@ export async function loadFolders(): Promise<FolderItem[]> {
 }
 
 export function subscribeMeetingNotificationFolders(): (() => void) | undefined {
-  return window.electronAPI.onMeetingNotificationFolderCreated?.(async ({ folderId }) => {
+  return window.electronAPI.onMeetingNotificationFolderCreated?.(async () => {
     try {
-      const folders = await loadFolders();
+      await loadFolders();
     } catch {
       /* Startup loading and pending SQLite rows recover a lost hint. */
     }

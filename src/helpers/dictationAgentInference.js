@@ -17,7 +17,7 @@ import { inheritsFallbackEndpoint } from "./reasoningRouting.js";
 // Callers must add `systemPrompt` to the config: ReasoningService treats a
 // missing one as its cleanup path, which echoes the input back instead of
 // running the instruction.
-export function resolveDictationAgentInference(settings, { isCloudAgent = false } = {}) {
+export function resolveDictationAgentInference(settings) {
   const model = settings.dictationAgentModel?.trim() || "";
   const isSelfHosted =
     settings.dictationAgentMode === "self-hosted" && !!settings.dictationAgentRemoteUrl?.trim();
