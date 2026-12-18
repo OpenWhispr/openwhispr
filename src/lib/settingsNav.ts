@@ -1,5 +1,5 @@
 export type SettingsSectionType =
-  "general" | "toneStyle" | "hotkeys" | "speechToText" | "llms" | "privacyData" | "system" | "help";
+  "general" | "toneStyle" | "hotkeys" | "speechToText" | "llms" | "privacyData" | "system";
 
 export type SettingsNavGroup = "general" | "aiModels" | "system";
 
@@ -28,8 +28,6 @@ export const SECTION_ALIASES: Record<string, SettingsSectionType> = {
   privacy: "privacyData",
   permissions: "privacyData",
   developer: "system",
-  support: "help",
-  feedback: "help",
 };
 
 export const LEGACY_SUB_TAB: Record<string, string> = {
@@ -55,7 +53,6 @@ export function buildSettingsNav(): SettingsNavEntry[] {
     { id: "llms", group: "aiModels" },
     { id: "privacyData", group: "system" },
     { id: "system", group: "system" },
-    { id: "help", group: "system" },
   ];
 }
 

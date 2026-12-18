@@ -117,3 +117,29 @@ test("main and control panel menus use the Ukrainian dictionary on every platfor
     });
   }
 });
+
+test("no menu offers help or feedback that reaches a third party", () => {
+  for (const platform of ["darwin", "win32", "linux"]) {
+    runWithPlatform(platform, () => {
+      const { MenuManager, getAppMenu } = loadMenuManager();
+      let windowMenu = null;
+      MenuManager.setupMainMenu(() => {});
+      MenuManager.setupControlPanelMenu(
+        {
+          setMenu(menu) {
+            windowMenu = menu;
+          },
+        },
+        () => {}
+      );
+      const menus = [getAppMenu(), windowMenu].filter(Boolean);
+      const items = menus.flatMap((menu) =>
+        menu.template.flatMap((item) => [item, ...(item.submenu ?? [])])
+      );
+      const labels = items.map((item) => item.label).filter(Boolean);
+      for (const key of ["menu.help", "menu.sendFeedback", "menu.learnMore"]) {
+        assert.ok(!labels.includes(key), `${platform}: ${key}`);
+      }
+    });
+  }
+});

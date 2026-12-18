@@ -12,8 +12,6 @@ export type GatedModal =
   | "notesHandOff"
   | "joinYourTeam"
   | "joinYourTeamPending"
-  | "postMigration"
-  | "postMigrationPending"
   | "toneStyleSetup";
 
 interface ModalGateState {

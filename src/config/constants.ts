@@ -184,3 +184,5 @@ export const RETRY_CONFIG = {
   MAX_DELAY: 10000, // 10 seconds
   BACKOFF_MULTIPLIER: 2,
 } as const;
+
+export const DEFAULT_AGENT_NAME = "LocalWhispr";

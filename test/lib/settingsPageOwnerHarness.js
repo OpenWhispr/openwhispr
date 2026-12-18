@@ -12,7 +12,6 @@ const STUBBED_SURFACES = [
   "/ui/LanguageSelector",
   "/DeveloperSection",
   "/settings/GpuDeviceSelector",
-  "/settings/HelpSection",
   "/settings/LlmsSection",
   "/settings/AppVersion",
   "/settings/HotkeysSection",

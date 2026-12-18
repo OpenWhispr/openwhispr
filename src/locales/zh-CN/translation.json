@@ -83,9 +83,6 @@
     "quit": "退出 OpenWhispr",
     "speech": "语音",
     "settings": "设置...",
-    "help": "帮助",
-    "learnMore": "了解更多",
-    "sendFeedback": "发送反馈...",
     "file": "文件",
     "closeWindow": "关闭窗口",
     "edit": "编辑",
@@ -273,7 +270,6 @@
         "titleLineOne": "试试你的",
         "titleLineTwo": "第一次听写",
         "description": "按 {{hotkey}} 开始说话，OpenWhispr 会把你的语音转成文字。",
-        "founder": "你好，我是创始人 Gabe。感谢你试用 OpenWhispr！",
         "prompt": "点击下面的输入框，按下快捷键，然后告诉我：你希望 OpenWhispr 为你做些什么？",
         "placeholder": "点击这里，然后按下快捷键。OpenWhispr 可以在任何文本框中输入。"
       },
@@ -1214,15 +1210,6 @@
       }
     }
   },
-  "auth": {
-    "legal": {
-      "and": "和",
-      "prefix": "继续即表示你同意我们的",
-      "privacy": "隐私政策",
-      "suffix": "",
-      "terms": "服务条款"
-    }
-  },
   "cleanupPrompt": "文本整理",
   "developerSection": {
     "currentLogFile": "当前日志文件",
@@ -1544,10 +1531,6 @@
       "system": {
         "description": "更新、存储与开发者工具",
         "label": "系统"
-      },
-      "help": {
-        "label": "获取帮助",
-        "description": "报告问题、提出想法,或查找答案。"
       }
     },
     "title": "设置"
@@ -3276,14 +3259,6 @@
     "upload": "上传",
     "dictionary": "词典",
     "settings": "设置",
-    "getHelp": "帮助",
-    "githubStar": {
-      "title": "OpenWhispr 是开源的",
-      "body": "如果它帮你节省了时间,在 GitHub 上点个 Star 能让更多人发现它。",
-      "localTitle": "你的声音只留在这台设备上",
-      "localBody": "OpenWhispr 是开源的。在 GitHub 上点个 Star 能让更多人发现它。",
-      "action": "在 GitHub 上加星标"
-    },
     "integrations": "集成",
     "chat": "聊天",
     "collapse": "折叠侧边栏",
@@ -3337,81 +3312,6 @@
     "openFailed": "此对话已不可用。",
     "localModelDownloading": "助手模型仍在下载中。准备就绪后即可聊天。",
     "localModelMissing": "在设置中为“聊天”选择一个模型，即可在此设备上聊天。"
-  },
-  "help": {
-    "open": "打开",
-    "helpCenter": {
-      "title": "帮助中心",
-      "description": "最常被问到的问题的指南和解答。"
-    },
-    "feedback": {
-      "title": "发送反馈",
-      "problem": {
-        "tab": "问题",
-        "title": "报告问题",
-        "description": "告诉我们发生了什么。每份报告都有人阅读,并通过电子邮件回复。",
-        "placeholder": "发生了什么、你期望的结果,以及你尝试过的方法",
-        "send": "发送报告",
-        "sentTitle": "谢谢,我们已收到你的报告。"
-      },
-      "idea": {
-        "tab": "想法",
-        "title": "提出想法",
-        "description": "怎样能让 OpenWhispr 更有用?告诉我们你会用它做什么。",
-        "placeholder": "你希望 OpenWhispr 做什么,以及它能如何帮到你",
-        "send": "发送想法",
-        "sentTitle": "谢谢,我们已收到你的想法。"
-      },
-      "addScreenshot": "添加截图",
-      "pasteHint": "或直接粘贴到文本框中",
-      "removeScreenshot": "移除 {{name}}",
-      "includeDiagnostics": "包含应用版本、操作系统和设置摘要",
-      "diagnosticsHint": "帮助我们复现问题。绝不包含你的笔记、转录、音频或 API 密钥。",
-      "showDetails": "显示详情",
-      "hideDetails": "隐藏详情",
-      "details": {
-        "appVersion": "应用版本",
-        "os": "系统",
-        "locale": "语言",
-        "transcription": "语音转文字",
-        "cleanup": "AI 清理",
-        "plan": "方案"
-      },
-      "replyTo": "我们会回复到 {{email}}",
-      "sentDescription": "会有专人回复到 {{email}},通常在一个工作日内。如需补充,直接回复那封邮件即可。",
-      "sendAnother": "再发一条",
-      "errors": {
-        "failed": "我们无法发送。请检查网络连接后重试。",
-        "rateLimited": "你今天发送了很多反馈。请稍后再试,或发邮件到 support@openwhispr.com。",
-        "screenshotUnreadable": "无法读取该图片。请尝试 PNG 或 JPEG。",
-        "screenshotTooLarge": "该截图太大,无法发送。请尝试较小的截图。"
-      },
-      "email": {
-        "title": "通过邮件发送反馈",
-        "description": "登录后可直接在这里发送,也可以写信到 support@openwhispr.com。应用版本和操作系统会自动填入草稿。",
-        "send": "给支持团队发邮件",
-        "copyAddress": "复制地址"
-      }
-    },
-    "community": {
-      "title": "社区",
-      "github": {
-        "title": "在 GitHub 上提交 issue",
-        "description": "适用于带日志或复现步骤的技术问题。你的版本和操作系统已自动填写。",
-        "action": "新建 issue"
-      },
-      "discord": {
-        "title": "Discord 社区",
-        "description": "提问,看看其他人是怎么使用 OpenWhispr 的。",
-        "action": "加入 Discord"
-      }
-    }
-  },
-  "postMigration": {
-    "title": "欢迎回到 OpenWhispr",
-    "description": "您的笔记和设置已从此前的版本中保留下来。不过 macOS 会将其视为一款全新的应用，因此需要您重新授予一些权限。",
-    "done": "完成",
-    "remindLater": "稍后提醒我"
   },
   "apiKeyInput": {
     "placeholder": "输入你的 API Key",
@@ -3924,8 +3824,7 @@
         "calendars": "日历",
         "api": "API 密钥",
         "mcp": "MCP 服务器"
-      },
-      "docs": "集成文档"
+      }
     },
     "connectors": {
       "description": "让助手使用您的工具。每封邮件、每条消息和每个议题发出前都需要您批准。"

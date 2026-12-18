@@ -49,10 +49,11 @@ test("aliases, help section, repeated requests, plain opens and close reset have
     actions.openSettings();
     assert.equal(navigation.getState().section, "general");
   }
-  const helpNav = createSettingsNavigationStore();
-  helpNav.getState().openSettings("help");
-  assert.equal(helpNav.getState().section, "help", "Get Help section resolves directly");
-  assert.equal(createSettingsNavigationStore("help").getState().section, "help");
+  const systemNav = createSettingsNavigationStore();
+  systemNav.getState().openSettings("system");
+  assert.equal(systemNav.getState().section, "system", "a section resolves directly");
+  assert.equal(createSettingsNavigationStore("system").getState().section, "system");
+  assert.equal(createSettingsNavigationStore("help").getState().section, "general");
   assert.equal(createSettingsNavigationStore("unrecognized").getState().section, "general");
 });
 
@@ -72,7 +73,7 @@ test("onNamedNavigation fires for named opens and not for plain opens", (t) => {
   assert.equal(namedNavigations, 1);
   navigation.getState().openSettings();
   assert.equal(namedNavigations, 1);
-  navigation.getState().openSettings("help");
+  navigation.getState().openSettings("system");
   assert.equal(namedNavigations, 2);
 });
 

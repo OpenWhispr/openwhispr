@@ -30,7 +30,6 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
   const mocks = Object.fromEntries(
     [
       "/CommandSearch",
-      "/PostMigrationOnboarding",
       "/MeetingRecordingMount",
       "/notes/MeetingRecordingPill",
       "/notes/NewNoteMenu",

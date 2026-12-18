@@ -2071,11 +2071,8 @@ declare global {
         callback: (snapshot: import("../models/registryData").RegistrySnapshot) => void
       ) => () => void;
       getAppVersion: () => Promise<AppVersionResult>;
-      getPostMigrationState: () => Promise<{ justMigrated: boolean }>;
       getOAuthProtocolRegistered: () => Promise<boolean>;
       getOAuthProtocol: () => Promise<string>;
-      markBundleMigrated: () => Promise<void>;
-      markBundleMigrationDismissed: () => Promise<void>;
       openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
 
       // Hotkey management

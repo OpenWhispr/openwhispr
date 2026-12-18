@@ -291,7 +291,6 @@ const {
   resolveSpeakerIndexBase,
 } = require("./speakerIndexBase");
 const { downsample24kTo16k, pcm16ToWav } = require("../utils/audioUtils");
-const postMigrationDetector = require("./postMigrationDetector");
 const screenContextCapture = require("./screenContextCapture");
 const { resolveDictationTarget } = require("./toneAppCategories");
 const { listDictationTargetApps } = require("./installedApps");
@@ -13960,21 +13959,9 @@ class IPCHandlers {
 
     ipcMain.handle("get-app-version", () => ({ version: app.getVersion() }));
 
-    ipcMain.handle("get-post-migration-state", () => ({
-      justMigrated: postMigrationDetector.isReturningFromOldBundle(),
-    }));
-
     ipcMain.handle("get-oauth-protocol-registered", () => this.oauthProtocolRegistered);
 
     ipcMain.handle("get-oauth-protocol", () => this.oauthProtocol);
-
-    ipcMain.handle("mark-bundle-migrated", () => {
-      postMigrationDetector.markBundleMigrated();
-    });
-
-    ipcMain.handle("mark-bundle-migration-dismissed", () => {
-      postMigrationDetector.markBundleMigrationDismissed();
-    });
 
     // AssemblyAI's BYOK grant lives 60 seconds against a 5-minute cache window,
     // so the client's token cache is bypassed.

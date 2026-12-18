@@ -101,7 +101,6 @@ import {
   useSettingsStore,
 } from "../stores/settingsStore";
 import { canManageSystemAudioInApp } from "../utils/systemAudioAccess";
-import HelpSection from "./settings/HelpSection";
 import type { SettingsSectionType } from "../lib/settingsNav";
 import ToneStyleSection from "./settings/ToneStyleSection";
 import { getTranscriptionProvider } from "../models/ModelRegistry";
@@ -1071,9 +1070,6 @@ export default function SettingsPage({
 
   const renderSectionContent = () => {
     switch (activeSection) {
-      case "help":
-        return <HelpSection />;
-
       case "toneStyle":
         return (
           <ToneStyleSection

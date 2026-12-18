@@ -10,7 +10,7 @@ import { create } from "zustand";
 import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
 import { resolveGeminiTranscriptionMode, type GeminiTranscriptionMode } from "../utils/gemini.js";
 import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
-import { API_ENDPOINTS } from "../config/constants";
+import { API_ENDPOINTS, DEFAULT_AGENT_NAME } from "../config/constants";
 
 import { selectUiLanguage } from "../locales/uiLanguageRuntime";
 import { ensureAgentNameInDictionary } from "../utils/agentName";
@@ -1788,7 +1788,7 @@ registerSecretGetter("selfHostedSttHeaders", "selfHostedSttHeaders");
 export const MAX_TRANSLATION_TARGETS = 5;
 
 export const useSettingsStore = create<SettingsState>()((set, get) => ({
-  agentName: readString("agentName", "OpenWhispr").trim() || "OpenWhispr",
+  agentName: readString("agentName", DEFAULT_AGENT_NAME).trim() || DEFAULT_AGENT_NAME,
   uiLanguage: "en",
   useLocalWhisper: readBoolean("useLocalWhisper", true),
   whisperModel: readString("whisperModel", "base"),

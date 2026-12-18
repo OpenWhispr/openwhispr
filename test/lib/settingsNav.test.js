@@ -18,11 +18,10 @@ test("the nav lists every section in order, grouped", async () => {
     "llms",
     "privacyData",
     "system",
-    "help",
   ]);
   assert.deepEqual(
     nav.map((entry) => entry.group),
-    ["general", "general", "general", "aiModels", "aiModels", "system", "system", "system"]
+    ["general", "general", "general", "aiModels", "aiModels", "system", "system"]
   );
 });
 
@@ -57,12 +56,12 @@ test("a meeting's refusal opens Speech-to-Text on its Note Recording tab", async
   assert.equal(nav.LEGACY_SUB_TAB.noteRecording, "noteRecording");
 });
 
-test("Get help is the last system page, and old support links land on it", async () => {
+test("there is no help page, and old help and support links open Preferences", async () => {
   const { buildSettingsNav, resolveSettingsSection } = await load();
 
   const nav = buildSettingsNav();
-  assert.equal(nav.at(-1).id, "help");
+  assert.equal(nav.at(-1).id, "system");
   for (const requested of ["help", "support", "feedback"]) {
-    assert.equal(resolveSettingsSection(requested, nav), "help");
+    assert.equal(resolveSettingsSection(requested, nav), "general");
   }
 });

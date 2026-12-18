@@ -580,7 +580,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         }
 
         await window.electronAPI?.saveAllKeysToEnv?.();
-        await window.electronAPI?.markBundleMigrated?.();
         await window.electronAPI?.setOnboardingWindowMode?.("restore");
 
         // An older build's pending pick never reaches the tray; the local route
@@ -999,11 +998,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
               kind={assistant ? "assistant" : "dictation"}
               emailKey={emailKey}
               initialSuccessful={assistant ? assistantDemoSuccess : dictationDemoSuccess}
-              firstMessage={t(
-                assistant
-                  ? `onboarding.rehaul.assistantDemo.${emailKey}.body`
-                  : "onboarding.rehaul.dictationDemo.founder"
-              )}
+              firstMessage={
+                assistant ? t(`onboarding.rehaul.assistantDemo.${emailKey}.body`) : undefined
+              }
               secondMessage={t(
                 assistant
                   ? `onboarding.rehaul.assistantDemo.scenarios.${scenario}.prompt`

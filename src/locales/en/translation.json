@@ -83,9 +83,6 @@
     "quit": "Quit OpenWhispr",
     "speech": "Speech",
     "settings": "Settings...",
-    "help": "Help",
-    "learnMore": "Learn More",
-    "sendFeedback": "Send Feedback...",
     "file": "File",
     "closeWindow": "Close Window",
     "edit": "Edit",
@@ -273,7 +270,6 @@
         "titleLineOne": "Try your",
         "titleLineTwo": "first dictation",
         "description": "Press {{hotkey}} and start speaking. OpenWhispr will turn your voice into text.",
-        "founder": "Hey, I’m Gabe, the founder. Thanks for trying OpenWhispr!",
         "prompt": "Click the box below, press your shortcut, and tell me: what would you love OpenWhispr to do for you?",
         "placeholder": "Click here, then press your shortcut. OpenWhispr types into any text box."
       },
@@ -1214,15 +1210,6 @@
       }
     }
   },
-  "auth": {
-    "legal": {
-      "and": "and",
-      "prefix": "By continuing, you agree to our",
-      "privacy": "Privacy Policy",
-      "suffix": "",
-      "terms": "Terms of Service"
-    }
-  },
   "calendar": {
     "title": "Google Calendar",
     "status": "Status",
@@ -1611,10 +1598,6 @@
       "system": {
         "description": "Updates, storage & developer tools",
         "label": "System"
-      },
-      "help": {
-        "label": "Get help",
-        "description": "Report a problem, suggest an idea, or find an answer."
       }
     },
     "title": "Settings"
@@ -2424,14 +2407,6 @@
     "upload": "Upload",
     "dictionary": "Dictionary",
     "settings": "Settings",
-    "getHelp": "Get help",
-    "githubStar": {
-      "title": "OpenWhispr is open source",
-      "body": "If it saves you time, a star on GitHub helps more people find it.",
-      "localTitle": "Your voice stays on this device",
-      "localBody": "OpenWhispr is open source. A star on GitHub helps more people find it.",
-      "action": "Star on GitHub"
-    },
     "integrations": "Integrations",
     "chat": "Chat",
     "collapse": "Collapse sidebar",
@@ -3405,81 +3380,6 @@
       }
     }
   },
-  "help": {
-    "open": "Open",
-    "helpCenter": {
-      "title": "Help Center",
-      "description": "Guides and answers to the questions we hear most."
-    },
-    "feedback": {
-      "title": "Send feedback",
-      "problem": {
-        "tab": "Problem",
-        "title": "Report a problem",
-        "description": "Tell us what happened. A person reads every report and replies by email.",
-        "placeholder": "What happened, what you expected, and what you tried",
-        "send": "Send report",
-        "sentTitle": "Thanks, your report is with us."
-      },
-      "idea": {
-        "tab": "Idea",
-        "title": "Suggest an idea",
-        "description": "What would make OpenWhispr more useful? Tell us what you'd use it for.",
-        "placeholder": "What you'd like OpenWhispr to do, and what it would help you with",
-        "send": "Send idea",
-        "sentTitle": "Thanks, your idea is with us."
-      },
-      "addScreenshot": "Add screenshot",
-      "pasteHint": "or paste one into the text box",
-      "removeScreenshot": "Remove {{name}}",
-      "includeDiagnostics": "Include app version, OS and setup summary",
-      "diagnosticsHint": "Helps us reproduce it. Never your notes, transcripts, audio or API keys.",
-      "showDetails": "Show details",
-      "hideDetails": "Hide details",
-      "details": {
-        "appVersion": "App version",
-        "os": "System",
-        "locale": "Language",
-        "transcription": "Speech to Text",
-        "cleanup": "AI cleanup",
-        "plan": "Plan"
-      },
-      "replyTo": "We'll reply to {{email}}",
-      "sentDescription": "A person will reply to {{email}}, usually within one business day. To add anything, just reply to that email.",
-      "sendAnother": "Send another",
-      "errors": {
-        "failed": "We couldn't send that. Check your connection and try again.",
-        "rateLimited": "You've sent a lot of feedback today. Try again later, or email support@openwhispr.com.",
-        "screenshotUnreadable": "That image couldn't be read. Try a PNG or JPEG.",
-        "screenshotTooLarge": "That screenshot is too large to send. Try a smaller one."
-      },
-      "email": {
-        "title": "Email us your feedback",
-        "description": "Sign in to send it from here, or write to support@openwhispr.com. Your app version and OS go into the draft for you.",
-        "send": "Email support",
-        "copyAddress": "Copy address"
-      }
-    },
-    "community": {
-      "title": "Community",
-      "github": {
-        "title": "Open an issue on GitHub",
-        "description": "For technical bugs with logs or steps. Your version and OS are filled in.",
-        "action": "New issue"
-      },
-      "discord": {
-        "title": "Discord community",
-        "description": "Ask questions and see how other people use OpenWhispr.",
-        "action": "Join Discord"
-      }
-    }
-  },
-  "postMigration": {
-    "title": "Welcome back to OpenWhispr",
-    "description": "Your notes and settings carried over from the previous version. macOS treats this as a new app though, so a few permissions need to be granted again.",
-    "done": "Done",
-    "remindLater": "Remind Me Later"
-  },
   "apiKeyInput": {
     "placeholder": "Paste your API key",
     "label": "API Key",
@@ -3991,8 +3891,7 @@
         "calendars": "Calendars",
         "api": "API keys",
         "mcp": "MCP server"
-      },
-      "docs": "Integration docs"
+      }
     },
     "connectors": {
       "description": "Let the assistant use your tools. You approve every email, message and issue before it goes out."

@@ -105,22 +105,6 @@ class MenuManager {
             { role: "window" },
           ],
         },
-        {
-          label: i18nMain.t("menu.help"),
-          submenu: [
-            {
-              label: i18nMain.t("menu.sendFeedback"),
-              click: () => onOpenSettings?.("help"),
-            },
-            {
-              label: i18nMain.t("menu.learnMore"),
-              click: async () => {
-                const { openExternalUrl } = require("./externalUrlOpener");
-                await openExternalUrl("https://github.com/OpenWhispr/openwhispr");
-              },
-            },
-          ],
-        },
       ];
 
       const menu = Menu.buildFromTemplate(template);

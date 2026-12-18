@@ -168,7 +168,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   // Duplicate requestId delivery for the same host must be ignored.
   const acksBeforeDup = acknowledgements.length;
   await React.act(async () => {
-    showSettingsFromMain({ hostId: readyHost, requestId: 5, section: "help" });
+    showSettingsFromMain({ hostId: readyHost, requestId: 5, section: "system" });
     await flush();
   });
   assert.equal(modal.navigation.getState().section, "llms", "duplicate requestId is ignored");
@@ -184,8 +184,8 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   assert.deepEqual(openedIntegrations, ["calendars"]);
   assert.equal(modal.navigation.getState().section, null, "integrations route closes Settings");
 
-  await React.act(async () => openSettings("help"));
-  assert.equal(modal.navigation.getState().section, "help");
+  await React.act(async () => openSettings("system"));
+  assert.equal(modal.navigation.getState().section, "system");
   await React.act(async () => openSettings("toneStyle"));
   assert.equal(modal.navigation.getState().section, "toneStyle");
   await React.act(async () => openSettings("noteFormatting"));
@@ -331,9 +331,9 @@ test("named navigation dismisses open child dialogs for both IPC and in-app trig
   await React.act(async () => setChildDialogOpen(true));
   assert.ok(dom.document.querySelector('[role="dialog"]'));
   await React.act(async () =>
-    showSettingsFromMain({ hostId: readyHost, requestId: 1, section: "help" })
+    showSettingsFromMain({ hostId: readyHost, requestId: 1, section: "system" })
   );
-  assert.equal(navigation.getState().section, "help");
+  assert.equal(navigation.getState().section, "system");
   assert.equal(
     dom.document.querySelector('[role="dialog"]'),
     null,

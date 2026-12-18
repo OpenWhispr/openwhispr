@@ -7,7 +7,6 @@ import { Button } from "./ui/button";
 import { PAGE_CONTENT_WIDTH_CLASS } from "./ui/pageWidth";
 import { cn } from "./lib/utils";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
-import PostMigrationOnboarding from "./PostMigrationOnboarding";
 import { ConfirmDialog, AlertDialog } from "./ui/dialog";
 import { useDialogs } from "../hooks/useDialogs";
 import { useHotkey } from "../hooks/useHotkey";
@@ -131,9 +130,6 @@ export default function ControlPanel({
   const history = useTranscriptions();
   const [isLoading, setIsLoading] = useState(true);
   const openSettings = useStore(settingsNavigation, (state) => state.openSettings);
-  const [showPostMigration, setShowPostMigration] = useState(false);
-  const [postMigrationChecked, setPostMigrationChecked] = useState(platform !== "darwin");
-  useModalGate("postMigrationPending", !postMigrationChecked);
   const [aiCTADismissed, setAiCTADismissed] = useState(
     () => localStorage.getItem("aiCTADismissed") === "true"
   );
@@ -225,25 +221,6 @@ export default function ControlPanel({
   useEffect(() => {
     loadTranscriptions();
   }, [loadTranscriptions]);
-
-  useEffect(() => {
-    if (platform !== "darwin") return;
-    const check = window.electronAPI?.getPostMigrationState?.();
-    if (!check) {
-      setPostMigrationChecked(true);
-      return;
-    }
-    check
-      .then((state) => {
-        if (state?.justMigrated) setShowPostMigration(true);
-      })
-      .finally(() => setPostMigrationChecked(true));
-  }, []);
-
-  const dismissPostMigrationPermanently = useCallback(async () => {
-    await window.electronAPI?.markBundleMigrated?.();
-    setShowPostMigration(false);
-  }, []);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -404,8 +381,6 @@ export default function ControlPanel({
   useEffect(() => {
     const cleanup = window.electronAPI?.onAccessibilityMissing?.(async () => {
       if (isAccessibilitySkipped()) return;
-      const migration = await window.electronAPI?.getPostMigrationState?.();
-      if (migration?.justMigrated) return;
       openSettings("privacyData");
       toast({
         title: t("controlPanel.accessibilityMissing.title"),
@@ -938,12 +913,6 @@ export default function ControlPanel({
         onOk={() => {}}
       />
 
-      <PostMigrationOnboarding
-        open={showPostMigration}
-        onOpenChange={setShowPostMigration}
-        onDone={dismissPostMigrationPermanently}
-      />
-
       {/* Always mounted so the palette chunk is warm and Radix can play its exit animation. */}
       <Suspense fallback={null}>
         <CommandSearch
@@ -984,7 +953,6 @@ export default function ControlPanel({
             chatNeedsAttention={activeView !== "chat" && chatNeedsAttention}
             onViewChange={setActiveView}
             onOpenSettings={() => openSettings()}
-            onOpenHelp={() => openSettings("help")}
             settingsNavigation={settingsNavigation}
           />
         </div>

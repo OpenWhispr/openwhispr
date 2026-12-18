@@ -191,6 +191,7 @@ import { sanitizeElevenLabsKeyterms } from "../utils/elevenLabsKeyterms.js";
 import { SCRIBE_SILENCE_MARKER } from "../utils/scribeSilence.js";
 import { normalizeAgentSelectionContext } from "../utils/agentSelectionContext";
 import { getAgentName } from "../utils/agentName";
+import { DEFAULT_AGENT_NAME } from "../config/constants";
 import { shouldDisplayDictationPreview } from "../utils/transcriptionPreview";
 import {
   buildSelectionEditSystemPrompt,
@@ -3873,7 +3874,7 @@ class AudioManager {
     const cleanupProvider = settings.cleanupProvider || "auto";
     const cleanupReachable = !!settings.useCleanupModel && !!cleanupModel;
     const agentName =
-      typeof window !== "undefined" && window.localStorage ? getAgentName() : "OpenWhispr";
+      typeof window !== "undefined" && window.localStorage ? getAgentName() : DEFAULT_AGENT_NAME;
 
     // A provider that cleaned the transcript itself (AssemblyAI Dictation) can
     // stand in for the cleanup step. Voice-assistant commands and translation

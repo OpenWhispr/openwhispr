@@ -83,9 +83,6 @@
     "quit": "OpenWhispr beenden",
     "speech": "Sprache",
     "settings": "Einstellungen …",
-    "help": "Hilfe",
-    "learnMore": "Mehr erfahren",
-    "sendFeedback": "Feedback senden …",
     "file": "Datei",
     "closeWindow": "Fenster schließen",
     "edit": "Bearbeiten",
@@ -273,7 +270,6 @@
         "titleLineOne": "Probieren Sie Ihr",
         "titleLineTwo": "erstes Diktat aus",
         "description": "Drücken Sie {{hotkey}} und sprechen Sie los. OpenWhispr wandelt Ihre Stimme in Text um.",
-        "founder": "Hallo, ich bin Gabe, der Gründer. Danke, dass Sie OpenWhispr ausprobieren!",
         "prompt": "Klicken Sie in das Feld unten, drücken Sie Ihr Tastenkürzel und sagen Sie mir: Was soll OpenWhispr für Sie tun?",
         "placeholder": "Klicken Sie hier und drücken Sie dann Ihr Tastenkürzel. OpenWhispr schreibt in jedes Textfeld."
       },
@@ -1214,15 +1210,6 @@
       }
     }
   },
-  "auth": {
-    "legal": {
-      "and": "und",
-      "prefix": "Durch Fortfahren stimmen Sie unseren",
-      "privacy": "Datenschutzrichtlinie",
-      "suffix": "zu",
-      "terms": "Nutzungsbedingungen"
-    }
-  },
   "calendar": {
     "title": "Google Kalender",
     "status": "Status",
@@ -1611,10 +1598,6 @@
       "system": {
         "description": "Updates, Speicher & Entwicklertools",
         "label": "System"
-      },
-      "help": {
-        "label": "Hilfe holen",
-        "description": "Ein Problem melden, eine Idee vorschlagen oder eine Antwort finden."
       }
     },
     "title": "Einstellungen"
@@ -2452,14 +2435,6 @@
     "upload": "Hochladen",
     "dictionary": "Wörterbuch",
     "settings": "Einstellungen",
-    "getHelp": "Hilfe",
-    "githubStar": {
-      "title": "OpenWhispr ist Open Source",
-      "body": "Wenn es Ihnen Zeit spart, hilft ein Stern auf GitHub, dass mehr Menschen es finden.",
-      "localTitle": "Ihre Stimme bleibt auf diesem Gerät",
-      "localBody": "OpenWhispr ist Open Source. Ein Stern auf GitHub hilft, dass mehr Menschen es finden.",
-      "action": "Auf GitHub markieren"
-    },
     "integrations": "Integrationen",
     "chat": "Chat",
     "collapse": "Seitenleiste einklappen",
@@ -3405,81 +3380,6 @@
       }
     }
   },
-  "help": {
-    "open": "Öffnen",
-    "helpCenter": {
-      "title": "Hilfe-Center",
-      "description": "Anleitungen und Antworten auf die Fragen, die wir am häufigsten hören."
-    },
-    "feedback": {
-      "title": "Feedback senden",
-      "problem": {
-        "tab": "Problem",
-        "title": "Problem melden",
-        "description": "Erzählen Sie uns, was passiert ist. Jede Meldung wird von einem Menschen gelesen und per E-Mail beantwortet.",
-        "placeholder": "Was passiert ist, was Sie erwartet haben und was Sie versucht haben",
-        "send": "Meldung senden",
-        "sentTitle": "Danke, Ihre Meldung ist bei uns angekommen."
-      },
-      "idea": {
-        "tab": "Idee",
-        "title": "Idee vorschlagen",
-        "description": "Was würde OpenWhispr nützlicher machen? Erzählen Sie uns, wofür Sie es einsetzen würden.",
-        "placeholder": "Was OpenWhispr können soll und wobei es Ihnen helfen würde",
-        "send": "Idee senden",
-        "sentTitle": "Danke, Ihre Idee ist bei uns angekommen."
-      },
-      "addScreenshot": "Screenshot hinzufügen",
-      "pasteHint": "oder fügen Sie einen ins Textfeld ein",
-      "removeScreenshot": "{{name}} entfernen",
-      "includeDiagnostics": "App-Version, Betriebssystem und Einrichtungsübersicht mitsenden",
-      "diagnosticsHint": "Hilft uns, das Problem nachzustellen. Nie Ihre Notizen, Transkripte, Audioaufnahmen oder API-Schlüssel.",
-      "showDetails": "Details anzeigen",
-      "hideDetails": "Details ausblenden",
-      "details": {
-        "appVersion": "App-Version",
-        "os": "System",
-        "locale": "Sprache",
-        "transcription": "Spracherkennung",
-        "cleanup": "KI-Bereinigung",
-        "plan": "Tarif"
-      },
-      "replyTo": "Wir antworten an {{email}}",
-      "sentDescription": "Ein Mensch antwortet an {{email}}, in der Regel innerhalb eines Werktags. Wenn Sie etwas ergänzen möchten, antworten Sie einfach auf diese E-Mail.",
-      "sendAnother": "Weitere senden",
-      "errors": {
-        "failed": "Das konnten wir nicht senden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
-        "rateLimited": "Sie haben heute viel Feedback gesendet. Versuchen Sie es später erneut oder schreiben Sie an support@openwhispr.com.",
-        "screenshotUnreadable": "Dieses Bild konnte nicht gelesen werden. Versuchen Sie es mit PNG oder JPEG.",
-        "screenshotTooLarge": "Dieser Screenshot ist zu groß zum Senden. Versuchen Sie es mit einem kleineren."
-      },
-      "email": {
-        "title": "Feedback per E-Mail senden",
-        "description": "Melden Sie sich an, um es von hier aus zu senden, oder schreiben Sie an support@openwhispr.com. App-Version und Betriebssystem tragen wir für Sie in den Entwurf ein.",
-        "send": "E-Mail an den Support",
-        "copyAddress": "Adresse kopieren"
-      }
-    },
-    "community": {
-      "title": "Community",
-      "github": {
-        "title": "Issue auf GitHub eröffnen",
-        "description": "Für technische Fehler mit Logs oder Schritten. Ihre Version und Ihr Betriebssystem sind bereits eingetragen.",
-        "action": "Neues Issue"
-      },
-      "discord": {
-        "title": "Discord-Community",
-        "description": "Stellen Sie Fragen und sehen Sie, wie andere OpenWhispr nutzen.",
-        "action": "Discord beitreten"
-      }
-    }
-  },
-  "postMigration": {
-    "title": "Willkommen zurück bei OpenWhispr",
-    "description": "Deine Notizen und Einstellungen wurden aus der vorherigen Version übernommen. macOS behandelt das hier allerdings als neue App, daher müssen ein paar Berechtigungen erneut erteilt werden.",
-    "done": "Fertig",
-    "remindLater": "Später erinnern"
-  },
   "apiKeyInput": {
     "placeholder": "API-Schlüssel eingeben",
     "label": "API-Schlüssel",
@@ -3991,8 +3891,7 @@
         "calendars": "Kalender",
         "api": "API-Schlüssel",
         "mcp": "MCP-Server"
-      },
-      "docs": "Integrations-Doku"
+      }
     },
     "connectors": {
       "description": "Lass den Assistenten deine Tools nutzen. Du bestätigst jede E-Mail, jede Nachricht und jedes Issue, bevor es rausgeht."

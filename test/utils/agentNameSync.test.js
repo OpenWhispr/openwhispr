@@ -67,10 +67,10 @@ test("saved agent name synchronizes independent renderer owners, dictionary delt
 
   storage.removeItem("agentName");
   fireStorage("agentName");
-  assert.equal(names.getAgentName(), "OpenWhispr");
+  assert.equal(names.getAgentName(), "LocalWhispr");
 
   names.setAgentName(" ");
-  assert.equal(names.getAgentName(), "OpenWhispr");
+  assert.equal(names.getAgentName(), "LocalWhispr");
 
   names.setAgentName("BeforeClear");
   fireStorage("agentName");

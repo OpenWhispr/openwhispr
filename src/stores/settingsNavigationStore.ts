@@ -23,7 +23,6 @@ const SECTION_SET: Record<SettingsSectionType, true> = {
   llms: true,
   privacyData: true,
   system: true,
-  help: true,
 };
 const SECTIONS = new Set<string>(Object.keys(SECTION_SET));
 // Legacy aliases remain requests, not saved section preferences.
