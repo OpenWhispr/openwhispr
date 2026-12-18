@@ -243,7 +243,6 @@ Windows may ask whether to allow `sherpa-onnx-ws-win32-x64` on public and privat
 rd /s /q "%APPDATA%\open-whispr"
 rd /s /q "%LOCALAPPDATA%\open-whispr-updater"
 rd /s /q "%USERPROFILE%\.cache\openwhispr"
-del "%USERPROFILE%\.openwhispr\cli-bridge.json"
 ```
 
 The third line removes downloaded models and the local search index. If your user folder path has spaces or non-ASCII characters, models are in `C:\ProgramData\OpenWhispr\cache` (or `C:\OpenWhispr\cache`) instead.

@@ -804,66 +804,6 @@
       "apiKeyTitle": "استخدام مفتاح API",
       "apiKeyDescription": "للعملاء الذين يقبلون ترويسات الطلبات، أنشئ مفتاح API شخصيًا بالأذونات التي تحتاجها واستخدم الترويسة أدناه."
     },
-    "cli": {
-      "description": "امنح مساعدك حق الوصول إلى ملاحظاتك من الجهاز الطرفي (terminal).",
-      "installLabel": "تثبيت",
-      "viewPlans": "عرض الخطط",
-      "local": {
-        "label": "محلي (Local)",
-        "freeBadge": "مجاني",
-        "description": "قراءة ملاحظاتك المحلية مباشرة. لا يلزم تسجيل دخول أو مفتاح API — يعمل أثناء تشغيل OpenWhispr."
-      },
-      "cloud": {
-        "label": "سحابي (Cloud)",
-        "description": "المزامنة عبر الأجهزة باستخدام مفتاح API الخاص بك.",
-        "proRequired": "قم بالترقية إلى خطة مدفوعة لاستخدام CLI في الوضع السحابي."
-      },
-      "pathStatus": {
-        "found": "ضمن PATH",
-        "notFound": "غير موجود في PATH",
-        "refresh": "تحديث حالة CLI والمهارة"
-      },
-      "nodeRequirement": "يتطلب Node.js 20 أو أحدث. إذا لم يتم العثور على openwhispr بعد التثبيت، فأضف مجلد bin العام لـ npm إلى PATH.",
-      "agentSkill": {
-        "label": "مهارة الوكيل",
-        "skillToggleLabel": "اختر المهارة للتثبيت",
-        "skills": {
-          "cli": "مهارة CLI",
-          "api": "مهارة API"
-        },
-        "cliDescription": "ثبّت مهارة OpenWhispr CLI حتى يعرف وكيل البرمجة كيفية قراءة ملاحظاتك وإدارتها محليًا أو في السحابة.",
-        "apiDescription": "ثبّت مهارة OpenWhispr API للوكلاء الذين يستدعون واجهة HTTP REST API أو خادم MCP البعيد مباشرةً.",
-        "status": {
-          "installed": "مثبّتة",
-          "updateAvailable": "يتوفر تحديث",
-          "notInstalled": "غير مثبّتة",
-          "symlink": "مُدارة عبر رابط رمزي",
-          "invalid": "مسار غير مدعوم"
-        },
-        "install": "تثبيت",
-        "update": "تحديث",
-        "remove": "إزالة",
-        "installAria": "تثبيت المهارة لـ {{agent}}",
-        "updateAria": "تحديث المهارة لـ {{agent}}",
-        "removeAria": "إزالة المهارة من {{agent}}",
-        "loadError": "تعذّر التحقق من حالة مهارات الوكيل.",
-        "retry": "إعادة المحاولة",
-        "installedToast": "تم تثبيت المهارة لـ {{agent}}",
-        "updatedToast": "تم تحديث المهارة لـ {{agent}}",
-        "removedToast": "تمت إزالة المهارة من {{agent}}",
-        "overwriteTitle": "استبدال المهارة الحالية لـ {{agent}}؟",
-        "overwriteDescription": "تم العثور على ملف SKILL.md حالي في {{path}} يختلف عن النسخة المضمّنة. هل تريد استبداله؟",
-        "overwriteConfirm": "استبدال",
-        "errors": {
-          "permission": "تعذّرت الكتابة إلى مجلد مهارات الوكيل (تم رفض الإذن).",
-          "noSpace": "تعذّر تثبيت المهارة لأن القرص ممتلئ.",
-          "symlink": "تم رفض تعديل ملف أو مجلد مهارة عبارة عن رابط رمزي.",
-          "invalidTarget": "تعذّر تعديل المهارة لأن المسار يحتوي على عنصر ليس ملفًا.",
-          "unavailable": "ملف المهارة المضمّن غير متوفر في هذا الإصدار.",
-          "unknown": "تعذّر إكمال التغيير على مهارة الوكيل. حاول مرة أخرى."
-        }
-      }
-    },
     "plan": {
       "title": "خطتك",
       "current": "الحالية",
@@ -882,16 +822,14 @@
       "label": "أقسام التكاملات",
       "groups": {
         "assistant": "المساعد",
-        "meetings": "الاجتماعات",
-        "developer": "المطوّرون"
+        "meetings": "الاجتماعات"
       },
       "sections": {
         "connectors": "الموصلات",
         "skills": "المهارات",
         "calendars": "التقويمات",
         "api": "مفاتيح API",
-        "mcp": "خادم MCP",
-        "cli": "سطر الأوامر"
+        "mcp": "خادم MCP"
       },
       "docs": "وثائق التكاملات"
     },

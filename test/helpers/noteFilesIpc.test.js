@@ -1091,7 +1091,6 @@ for (const mode of ["normal", "update"]) {
       "disposeRegistryIpc",
       "wakeRewarmTimer",
       "whisperManager",
-      "cliBridge",
       "hotkeyManager",
       "globeKeyManager",
       "windowsKeyManager",

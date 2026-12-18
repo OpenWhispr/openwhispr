@@ -11,7 +11,6 @@ const {
   resolveLinuxCompositorBindCommand,
 } = require("../../src/helpers/linuxCliControl");
 const { buildLinuxWrapperScript } = require("../../scripts/lib/linux-launcher");
-const CliBridge = require("../../src/helpers/cliBridge");
 
 test("parseLinuxControlArgv and dispatchLinuxControlAction cover all control flags without touching window focus", () => {
   assert.deepEqual(parseLinuxControlArgv(["--toggle-dictation"]), {
@@ -166,95 +165,4 @@ test("linux-launcher.js bash wrapper intercepts control flags via dbus-send with
   assert.equal(notRunning.status, 1);
   assert.match(notRunning.stderr, /OpenWhispr is not running/);
   assert.equal(fs.existsSync(electronLog), false);
-});
-
-test("CliBridge exposes local /v1/dictation/* and mode toggle routes", async (t) => {
-  const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "ow-clibridge-dictation-"));
-  const prevHome = process.env.HOME;
-  process.env.HOME = tempHome;
-
-  let state = "idle";
-  const calls = [];
-  const fakeWindowManager = {
-    getDictationLifecycleState: () => state,
-    sendToggleDictation: () => {
-      state = state === "recording" ? "idle" : "recording";
-      calls.push("toggle");
-    },
-    startDictationExternal: () => {
-      state = "recording";
-      calls.push("start");
-    },
-    stopDictationExternal: () => {
-      state = "idle";
-      calls.push("stop");
-    },
-    cancelDictationExternal: () => {
-      state = "idle";
-      calls.push("cancel");
-    },
-    sendToggleVoiceAgent: () => calls.push("voice-agent"),
-    sendToggleTranslation: () => calls.push("translation"),
-    startManualMeeting: async () => {
-      calls.push("meeting");
-    },
-  };
-
-  const bridge = new CliBridge({
-    databaseManager: {},
-    windowManager: fakeWindowManager,
-  });
-  bridge.bridgeFilePath = path.join(tempHome, "cli-bridge.json");
-  await bridge.start();
-  t.after(async () => {
-    await bridge.stop();
-    process.env.HOME = prevHome;
-    fs.rmSync(tempHome, { recursive: true, force: true });
-  });
-
-  const request = async (method, routePath) => {
-    const res = await fetch(`http://127.0.0.1:${bridge.port}${routePath}`, {
-      method,
-      headers: { Authorization: `Bearer ${bridge.token}` },
-    });
-    assert.equal(res.status, 200);
-    return res.json();
-  };
-
-  assert.deepEqual(await request("GET", "/v1/dictation/status"), {
-    data: { state: "idle", recording: false },
-  });
-  assert.deepEqual(await request("POST", "/v1/dictation/toggle"), {
-    data: { action: "toggle", state: "recording" },
-  });
-  assert.deepEqual(await request("GET", "/v1/dictation/status"), {
-    data: { state: "recording", recording: true },
-  });
-  assert.deepEqual(await request("POST", "/v1/dictation/stop"), {
-    data: { action: "stop", state: "idle" },
-  });
-  assert.deepEqual(await request("POST", "/v1/dictation/start"), {
-    data: { action: "start", state: "recording" },
-  });
-  assert.deepEqual(await request("POST", "/v1/dictation/cancel"), {
-    data: { action: "cancel", state: "idle" },
-  });
-  assert.deepEqual(await request("POST", "/v1/voice-agent/toggle"), {
-    data: { action: "toggle", target: "voice-agent" },
-  });
-  assert.deepEqual(await request("POST", "/v1/translation/toggle"), {
-    data: { action: "toggle", target: "translation" },
-  });
-  assert.deepEqual(await request("POST", "/v1/meeting/toggle"), {
-    data: { action: "toggle", target: "meeting" },
-  });
-  assert.deepEqual(calls, [
-    "toggle",
-    "stop",
-    "start",
-    "cancel",
-    "voice-agent",
-    "translation",
-    "meeting",
-  ]);
 });

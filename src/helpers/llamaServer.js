@@ -30,7 +30,6 @@ const {
   warnPortOwnerUnchecked,
 } = require("../utils/portListenerOwner");
 
-// Range kept clear of cliBridge (8200-8219) to avoid port-bind collisions.
 const PORT_RANGE_START = 8221;
 const PORT_RANGE_END = 8240;
 const STARTUP_TIMEOUT_MS = 120000;

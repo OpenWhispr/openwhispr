@@ -34,7 +34,6 @@ remove_target "$HOME/Library/Application Support/OpenWhispr-development"
 remove_target "$HOME/Library/Application Support/OpenWhispr-staging"
 remove_target "$HOME/Library/Application Support/com.openwhispr"
 remove_target "$HOME/Library/Application Support/com.openwhispr.OpenWhispr"
-remove_target "$HOME/.openwhispr/cli-bridge.json"
 
 echo "Removing caches, logs, and saved state..."
 remove_target "$HOME/Library/Caches/open-whispr"
