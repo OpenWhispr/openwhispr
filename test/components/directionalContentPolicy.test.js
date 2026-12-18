@@ -114,10 +114,6 @@ test("localized sentences isolate technical interpolations without changing word
       /<BidiInterpolatedText[\s\S]*?gnomeHoldReleaseHint[\s\S]*?value=\{formatHotkeyLabel\(gnomeHoldReleaseKey\)\}/,
     ],
     [
-      "src/components/settings/SystemUpdates.tsx",
-      /<BidiInterpolatedText[\s\S]*?updates\.whatsNew[\s\S]*?value=\{updateInfo\?\.version\}/,
-    ],
-    [
       "src/components/integrations/CalendarsPane.tsx",
       /<BidiInterpolatedText[\s\S]*?googleCalendar\.disconnectConfirm[\s\S]*?value=\{confirmDisconnectEmail\}/,
     ],

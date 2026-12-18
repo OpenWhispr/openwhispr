@@ -662,19 +662,6 @@
     }
   },
   "controlPanel": {
-    "update": {
-      "readyTitle": "Update ready to install",
-      "readyDescription": "Click 'Install Update' to restart with the latest version.",
-      "installTitle": "Install Update",
-      "installDescription": "OpenWhispr will restart to apply the update. Any in-progress work will be saved.",
-      "couldNotInstallTitle": "Couldn't install update",
-      "couldNotInstallDescription": "Something went wrong. Please try again.",
-      "couldNotDownloadTitle": "Couldn't download update",
-      "couldNotDownloadDescription": "Check your internet connection and try again.",
-      "installing": "Installing...",
-      "installButton": "Install Update",
-      "availableButton": "Update Available"
-    },
     "limit": {
       "weeklyDescription": "Your limit resets on a rolling basis. Upgrade to Pro for unlimited use."
     },
@@ -1937,68 +1924,12 @@
         },
         "wlCopyDesc": "Clipboard tool that Wayland apps read pasted text from on this desktop"
       },
-      "updates": {
-        "automaticUpdates": "Automatic updates",
-        "automaticUpdatesDescription": "Download and install updates in the background",
-        "badges": {
-          "dev": "Dev",
-          "latest": "Latest",
-          "update": "Update"
-        },
-        "checkForUpdates": "Check for Updates",
-        "checking": "Checking...",
-        "checksOff": "This build doesn't check for updates",
+      "version": {
+        "title": "Version",
         "currentVersion": "Current version",
         "devMode": "Running in development mode",
-        "dialogs": {
-          "almostThere": {
-            "description": "The update is almost ready. Please wait a moment.",
-            "title": "Almost there"
-          },
-          "checkFailed": {
-            "description": "We had trouble checking for updates. Please try again later.",
-            "title": "Couldn't check for updates"
-          },
-          "downloadFailed": {
-            "description": "We had trouble downloading the update. Please try again.",
-            "title": "Couldn't download update"
-          },
-          "installFailed": {
-            "description": "We had trouble installing the update. Please try again.",
-            "title": "Couldn't install update"
-          },
-          "installUpdate": {
-            "confirmText": "Install & Restart",
-            "description": "OpenWhispr will restart to apply the update.",
-            "title": "Install Update"
-          },
-          "noUpdates": {
-            "description": "You're on the latest version.",
-            "title": "No Updates"
-          },
-          "updateAvailable": {
-            "description": "Update available: v{{version}}",
-            "title": "Update Available"
-          }
-        },
-        "downloadUpdate": "Download Update {{version}}",
-        "downloading": "Downloading... {{progress}}%",
-        "installAndRestart": "Install & Restart",
-        "latestVersion": "You're on the latest version",
-        "managedByPackageManager": "Updates are installed through your package manager",
-        "newVersion": "A newer version is available",
-        "newVersionAvailable": "New version available",
-        "restarting": "Restarting...",
-        "title": "Updates",
-        "versionPlaceholder": "—",
-        "whatsNew": "What's new in v{{version}}",
-        "managedByOrganization": "Managed by your organization.",
-        "itManaged": "Your organization manages updates.",
-        "policyLoading": "Loading update settings…",
-        "policyUnavailable": "Update settings couldn’t be loaded. Check for updates to try again.",
-        "policyChanged": "Update policy changed. Check for updates again.",
-        "managedBadge": "Managed",
-        "stagedBeforePolicy": "An update was staged before this policy applied and may install when the app quits. Contact IT before quitting or restarting."
+        "devBadge": "Dev",
+        "versionPlaceholder": "—"
       },
       "translationHotkey": {
         "title": "Translation Hotkey",
@@ -2032,12 +1963,8 @@
       "cloudBackupDescription": "Back up your transcriptions and notes to the cloud for seamless access across devices.",
       "cloudBackupTeamCaveat": "Notes in teamspaces and notes you've shared always sync, regardless of this setting. Chats that use Private content stay on this device. Chats from earlier versions and chats restored from Backup are also excluded.",
       "cloudNotesMigration": "Backing up notes… {{done}} / {{total}}",
-      "description": "Control what data leaves your device. Everything is off by default.",
-      "title": "Privacy",
       "usageAnalytics": "Usage analytics",
       "usageAnalyticsDescription": "Help us improve OpenWhispr by sharing anonymous performance metrics. We never send transcription content — only timing and error data.",
-      "modelListUpdates": "Model list updates",
-      "modelListUpdatesDescription": "Check OpenWhispr's public model list on GitHub every 15 minutes for new and retired models. Changes take full effect after restart.",
       "insightsSync": "Sync personal Insights",
       "insightsSyncDescription": "Sync word counts, the date and exact time of each dictation, durations, and model types across your devices. Transcript content is never included. When you're signed in, clearing history also removes these counters from this device and your account.",
       "insightsSyncRequiresAccount": "Sign in to sync content-free Insights data across your devices.",

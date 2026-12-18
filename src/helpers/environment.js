@@ -55,7 +55,6 @@ const PERSISTED_KEYS = [
   // Written by the Settings debug toggle (set-debug-logging)
   "OPENWHISPR_LOG_LEVEL",
   // "bundled" turns off model catalog updates (Settings privacy toggle, or managed installs)
-  "OPENWHISPR_MODEL_REGISTRY_MODE",
 ];
 
 // .env holds one KEY=value line per setting. dotenv starts a new line at CR,
@@ -605,16 +604,6 @@ class EnvironmentManager {
         process.env.OPENWHISPR_LOG_LEVEL = logLevel;
       });
     return envWriteQueue;
-  }
-
-  // Off keeps the app on its bundled model catalog: no cached update, no network check.
-  saveModelRegistryUpdates(enabled) {
-    if (enabled) {
-      delete process.env.OPENWHISPR_MODEL_REGISTRY_MODE;
-      return this.removeKeyFromEnvFile("OPENWHISPR_MODEL_REGISTRY_MODE");
-    }
-    process.env.OPENWHISPR_MODEL_REGISTRY_MODE = "bundled";
-    return this._writeEnvFileAtomic(path.join(app.getPath("userData"), ".env"));
   }
 
   async clearAllPersistedData() {

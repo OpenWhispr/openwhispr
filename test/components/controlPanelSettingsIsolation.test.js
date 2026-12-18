@@ -46,7 +46,6 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
       ...mocks,
       "react-i18next": `const t = key => key; export const useTranslation = () => ({t, i18n: {language: "en"}}); export const initReactI18next = {type: "3rdParty", init() {}};`,
       "/hooks/useHotkey": `export const useHotkey = () => ({hotkey: "F8"});`,
-      "/hooks/useUpdater": `export const useUpdater = () => ({status: {isDevelopment: true}});`,
       "/hooks/useUpcomingEvents": `export const useUpcomingEvents = () => ({events: [], isConnected: false});`,
       "/hooks/useToneStylePrompt": `export const useToneStylePrompt = () => ({});`,
       "/hooks/useUiLocale": `export const useUiLocale = () => "en";`,

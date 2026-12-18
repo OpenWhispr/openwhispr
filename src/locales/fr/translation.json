@@ -662,19 +662,6 @@
     }
   },
   "controlPanel": {
-    "update": {
-      "readyTitle": "Mise à jour prête à installer",
-      "readyDescription": "Cliquez sur « Installer la mise à jour » pour redémarrer avec la dernière version.",
-      "installTitle": "Installer la mise à jour",
-      "installDescription": "OpenWhispr va redémarrer pour appliquer la mise à jour. Le travail en cours sera sauvegardé.",
-      "couldNotInstallTitle": "Impossible d'installer la mise à jour",
-      "couldNotInstallDescription": "Une erreur est survenue. Veuillez réessayer.",
-      "couldNotDownloadTitle": "Impossible de télécharger la mise à jour",
-      "couldNotDownloadDescription": "Vérifiez votre connexion internet puis réessayez.",
-      "installing": "Installation...",
-      "installButton": "Installer la mise à jour",
-      "availableButton": "Mise à jour disponible"
-    },
     "limit": {
       "weeklyDescription": "Votre limite se renouvelle de manière glissante. Passez à Pro pour un usage illimité."
     },
@@ -1937,68 +1924,12 @@
         },
         "wlCopyDesc": "Outil de presse-papiers dans lequel les applications Wayland lisent le texte collé sur ce bureau"
       },
-      "updates": {
-        "automaticUpdates": "Mises à jour automatiques",
-        "automaticUpdatesDescription": "Télécharger et installer les mises à jour en arrière-plan",
-        "badges": {
-          "dev": "Dev",
-          "latest": "À jour",
-          "update": "Mise à jour"
-        },
-        "checkForUpdates": "Rechercher les mises à jour",
-        "checking": "Vérification...",
-        "checksOff": "Cette version ne recherche pas de mises à jour",
+      "version": {
+        "title": "Version",
         "currentVersion": "Version actuelle",
         "devMode": "Exécution en mode développement",
-        "dialogs": {
-          "almostThere": {
-            "description": "La mise à jour est presque prête. Veuillez patienter un instant.",
-            "title": "Presque terminé"
-          },
-          "checkFailed": {
-            "description": "Nous avons eu un problème pour vérifier les mises à jour. Réessayez plus tard.",
-            "title": "Impossible de vérifier les mises à jour"
-          },
-          "downloadFailed": {
-            "description": "Nous avons eu un problème pour télécharger la mise à jour. Veuillez réessayer.",
-            "title": "Impossible de télécharger la mise à jour"
-          },
-          "installFailed": {
-            "description": "Nous avons eu un problème pour installer la mise à jour. Veuillez réessayer.",
-            "title": "Impossible d'installer la mise à jour"
-          },
-          "installUpdate": {
-            "confirmText": "Installer et redémarrer",
-            "description": "OpenWhispr va redémarrer pour appliquer la mise à jour.",
-            "title": "Installer la mise à jour"
-          },
-          "noUpdates": {
-            "description": "Vous avez la dernière version.",
-            "title": "Pas de mise à jour"
-          },
-          "updateAvailable": {
-            "description": "Mise à jour disponible : v{{version}}",
-            "title": "Mise à jour disponible"
-          }
-        },
-        "downloadUpdate": "Télécharger la mise à jour {{version}}",
-        "downloading": "Téléchargement... {{progress}}%",
-        "installAndRestart": "Installer et redémarrer",
-        "latestVersion": "Vous avez la dernière version",
-        "managedByPackageManager": "Les mises à jour sont installées via votre gestionnaire de paquets",
-        "newVersion": "Une version plus récente est disponible",
-        "newVersionAvailable": "Nouvelle version disponible",
-        "restarting": "Redémarrage...",
-        "title": "Mises à jour",
-        "versionPlaceholder": "—",
-        "whatsNew": "Nouveautés de la v{{version}}",
-        "managedByOrganization": "Géré par votre organisation.",
-        "itManaged": "Votre organisation gère les mises à jour.",
-        "policyLoading": "Chargement des paramètres de mise à jour…",
-        "policyUnavailable": "Impossible de charger les paramètres de mise à jour. Recherchez les mises à jour pour réessayer.",
-        "policyChanged": "La politique de mise à jour a changé. Recherchez à nouveau les mises à jour.",
-        "managedBadge": "Géré",
-        "stagedBeforePolicy": "Une mise à jour a été préparée avant l’application de cette politique et peut s’installer à la fermeture de l’application. Contactez le service informatique avant de quitter ou de redémarrer."
+        "devBadge": "Dev",
+        "versionPlaceholder": "—"
       },
       "translationHotkey": {
         "title": "Raccourci de Traduction",
@@ -2032,8 +1963,6 @@
       "cloudBackupDescription": "Sauvegardez vos transcriptions et notes dans le cloud pour un accès fluide sur tous vos appareils.",
       "cloudBackupTeamCaveat": "Les notes des teamspaces et celles que vous avez partagées sont toujours synchronisées, quel que soit ce réglage. Les conversations qui utilisent du contenu privé restent sur cet appareil. Les conversations des versions précédentes et celles restaurées depuis une sauvegarde sont aussi exclues.",
       "cloudNotesMigration": "Sauvegarde des notes… {{done}} / {{total}}",
-      "description": "Contrôlez quelles données quittent votre appareil. Tout est désactivé par défaut.",
-      "title": "Confidentialité",
       "insightsSync": "Synchroniser les Statistiques personnelles",
       "insightsSyncDescription": "Synchronisez le nombre de mots, la date et l'heure exacte de chaque dictée, les durées et les types de modèle entre vos appareils. Le contenu des transcriptions n'est jamais inclus. Lorsque vous êtes connecté, effacer l'historique supprime également ces compteurs de cet appareil et de votre compte.",
       "insightsSyncRequiresAccount": "Connectez-vous pour synchroniser des données de Statistiques sans contenu entre vos appareils.",
@@ -2043,8 +1972,6 @@
       "leaderboardRequiresHistory": "Activez la conservation des données avant de rejoindre les classements.",
       "usageAnalytics": "Analyse d'utilisation",
       "usageAnalyticsDescription": "Aidez-nous à améliorer OpenWhispr en partageant des métriques de performance anonymes. Nous n'envoyons jamais le contenu de vos transcriptions — uniquement des données de performance et d'erreurs.",
-      "modelListUpdates": "Mises à jour de la liste des modèles",
-      "modelListUpdatesDescription": "Consulte toutes les 15 minutes la liste publique des modèles d'OpenWhispr sur GitHub pour repérer les modèles nouveaux et retirés. Les changements prennent pleinement effet après un redémarrage.",
       "audioRetention": "Conservation de l'audio",
       "audioRetentionDescription": "Stocke l'audio de dictée localement pour la retranscription et le téléchargement. Les fichiers audio de cet appareil sont automatiquement supprimés après la période de conservation, quel que soit le compte qui les a enregistrés. Les enregistrements de réunions ont leur propre réglage ci-dessous.",
       "audioRetentionDisabled": "Désactivé",

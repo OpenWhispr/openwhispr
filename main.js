@@ -312,15 +312,12 @@ const TrayManager = require("./src/helpers/tray");
 const dockManager = require("./src/helpers/dockManager");
 const autoStart = require("./src/helpers/autoStart");
 const IPCHandlers = require("./src/helpers/ipcHandlers");
-const { createRegistryLoader } = require("./src/helpers/registryLoader");
 const { registerRegistryIpc } = require("./src/helpers/registryIpc");
 const { replaceRegistryData, bundledRegistryData } = require("./src/models/registryData.js");
+const { acceptCatalog } = require("./src/models/registrySchema.cjs");
 const { configureInstalledModels, withInstalledModels } = require("./src/helpers/installedModels");
 const { withTrustedDownloads } = require("./src/helpers/registryDownloadTrust");
-const registryTrustedKeys = require("./src/models/registryTrustedKeys.json");
-let registryLoader = null;
 let disposeRegistryIpc = null;
-const UpdateManager = require("./src/updater");
 const GlobeKeyManager = require("./src/helpers/globeKeyManager");
 const WindowsKeyManager = require("./src/helpers/windowsKeyManager");
 const LinuxKeyManager = require("./src/helpers/linuxKeyManager");
@@ -370,7 +367,6 @@ let whisperManager = null;
 let parakeetManager = null;
 let diarizationManager = null;
 let trayManager = null;
-let updateManager = null;
 let globeKeyManager = null;
 let windowsKeyManager = null;
 let linuxKeyManager = null;
@@ -673,8 +669,6 @@ function initializeCoreManagers() {
   );
   windowManager.meetingDetectionEngine = meetingDetectionEngine;
   calendarReminderScheduler.meetingDetectionEngine = meetingDetectionEngine;
-  updateManager = new UpdateManager();
-  updateManager.setWindowManager(windowManager);
   windowsKeyManager = new WindowsKeyManager();
   linuxKeyManager = new LinuxKeyManager();
   textEditMonitor = new TextEditMonitor();
@@ -722,7 +716,6 @@ function initializeCoreManagers() {
     parakeetManager,
     diarizationManager,
     windowManager,
-    updateManager,
     windowsKeyManager,
     linuxKeyManager,
     textEditMonitor,
@@ -895,33 +888,19 @@ async function startApp() {
   debugLogger = require("./src/helpers/debugLogger");
   debugLogger.ensureFileLogging();
 
-  // Only local signature/cache verification is awaited. Remote refresh starts
-  // later, so offline startup and settings migrations see a usable catalog.
   const registryMetadata = require("./src/models/registryMetadata.json");
   configureInstalledModels(path.join(app.getPath("userData"), "installed-models.json"));
-  registryLoader = createRegistryLoader({
-    cachePath: path.join(app.getPath("userData"), "model-registry.json"),
-    bundledSnapshot: {
-      data: bundledRegistryData,
-      manifestVersion: registryMetadata.manifestVersion,
-    },
-    clientContract: registryMetadata.clientContract,
-    trustedKeys: registryTrustedKeys,
-    appVersion: app.getVersion(),
-    applySnapshot: (snapshot) =>
-      replaceRegistryData({
-        ...snapshot,
-        // Installed records pass the same download checks as the catalog.
-        data: withTrustedDownloads(
-          withInstalledModels(snapshot.data, app.getVersion()),
-          bundledRegistryData,
-          (id) => debugLogger.warn("Refused a catalog download from an untrusted source", { id })
-        ),
-      }),
-    onError: (error) =>
-      debugLogger.warn("Model registry update unavailable", { error: error.message }),
+  replaceRegistryData({
+    data: withTrustedDownloads(
+      withInstalledModels(
+        acceptCatalog(bundledRegistryData, bundledRegistryData, app.getVersion()),
+        app.getVersion()
+      ),
+      bundledRegistryData,
+      (id) => debugLogger.warn("Refused a catalog download from an untrusted source", { id })
+    ),
+    manifestVersion: registryMetadata.manifestVersion,
   });
-  await registryLoader.start();
   disposeRegistryIpc = registerRegistryIpc(ipcMain, (channel, snapshot) => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) window.webContents.send(channel, snapshot);
@@ -1237,8 +1216,6 @@ async function startApp() {
   trayManager.setWindowManager(windowManager);
   trayManager.setCreateControlPanelCallback(() => windowManager.createControlPanelWindow());
   await trayManager.createTray();
-
-  updateManager.checkForUpdatesOnStartup();
 
   if (process.platform === "darwin") {
     const { isGlobeLikeHotkey, isMouseButtonHotkey } = require("./src/helpers/hotkeyManager");
@@ -1881,16 +1858,6 @@ if (gotSingleInstanceLock) {
   app.on("before-quit", (event) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
-    if (updateManager && updateManager.isQuittingForUpdate) {
-      // Quit must proceed for the installer to run, so no preventDefault;
-      // sidecar shutdown is best-effort (the reaper cleans up orphans on relaunch).
-      // The windows haven't closed yet, so a live meeting still ends as app-quit;
-      // a stop the exit cuts short is written from its marker at the next launch.
-      ipcHandlers?.stopMeetingStartsForQuit?.();
-      performSyncTeardown();
-      sidecarRegistry.shutdownAll().catch(() => {});
-      return;
-    }
     event.preventDefault();
     performSyncTeardown();
     Promise.allSettled([
@@ -1910,7 +1877,6 @@ if (gotSingleInstanceLock) {
 function performSyncTeardown() {
   ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
   ipcHandlers?._noteFilesSync?.flushSync();
-  registryLoader?.stop();
   disposeRegistryIpc?.();
   disposeRegistryIpc = null;
   if (wakeRewarmTimer) {
@@ -1938,5 +1904,4 @@ function performSyncTeardown() {
   require("./src/helpers/mediaPlayer").close();
   if (ipcHandlers) ipcHandlers._cleanupTextEditMonitor();
   if (textEditMonitor) textEditMonitor.stopMonitoring();
-  if (updateManager) updateManager.cleanup();
 }

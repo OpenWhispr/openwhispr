@@ -662,19 +662,6 @@
     }
   },
   "controlPanel": {
-    "update": {
-      "readyTitle": "Actualización lista para instalar",
-      "readyDescription": "Haz clic en 'Instalar actualización' para reiniciar con la última versión.",
-      "installTitle": "Instalar actualización",
-      "installDescription": "OpenWhispr se reiniciará para aplicar la actualización. Se guardará el trabajo en curso.",
-      "couldNotInstallTitle": "No se pudo instalar la actualización",
-      "couldNotInstallDescription": "Algo salió mal. Inténtalo de nuevo.",
-      "couldNotDownloadTitle": "No se pudo descargar la actualización",
-      "couldNotDownloadDescription": "Revisa tu conexión e inténtalo de nuevo.",
-      "installing": "Instalando...",
-      "installButton": "Instalar actualización",
-      "availableButton": "Actualización disponible"
-    },
     "limit": {
       "weeklyDescription": "Tu límite se restablece de forma continua. Mejora a Pro para uso ilimitado."
     },
@@ -1895,68 +1882,12 @@
         },
         "wlCopyDesc": "Herramienta de portapapeles de la que las apps de Wayland leen el texto pegado en este escritorio"
       },
-      "updates": {
-        "automaticUpdates": "Actualizaciones automáticas",
-        "automaticUpdatesDescription": "Descargar e instalar actualizaciones en segundo plano",
-        "badges": {
-          "dev": "Dev",
-          "latest": "Última",
-          "update": "Actualizar"
-        },
-        "checkForUpdates": "Buscar actualizaciones",
-        "checking": "Verificando...",
-        "checksOff": "Esta versión no busca actualizaciones",
+      "version": {
+        "title": "Versión",
         "currentVersion": "Versión actual",
         "devMode": "Ejecutando en modo desarrollo",
-        "dialogs": {
-          "almostThere": {
-            "description": "La actualización está casi lista. Espera un momento.",
-            "title": "Ya casi"
-          },
-          "checkFailed": {
-            "description": "Tuvimos problemas al buscar actualizaciones. Inténtalo más tarde.",
-            "title": "No se pudieron buscar actualizaciones"
-          },
-          "downloadFailed": {
-            "description": "Tuvimos problemas al descargar la actualización. Inténtalo de nuevo.",
-            "title": "No se pudo descargar la actualización"
-          },
-          "installFailed": {
-            "description": "Tuvimos problemas al instalar la actualización. Inténtalo de nuevo.",
-            "title": "No se pudo instalar la actualización"
-          },
-          "installUpdate": {
-            "confirmText": "Instalar y reiniciar",
-            "description": "OpenWhispr se reiniciará para aplicar la actualización.",
-            "title": "Instalar actualización"
-          },
-          "noUpdates": {
-            "description": "Tienes la última versión.",
-            "title": "Sin actualizaciones"
-          },
-          "updateAvailable": {
-            "description": "Actualización disponible: v{{version}}",
-            "title": "Actualización disponible"
-          }
-        },
-        "downloadUpdate": "Descargar actualización {{version}}",
-        "downloading": "Descargando... {{progress}}%",
-        "installAndRestart": "Instalar y reiniciar",
-        "latestVersion": "Tienes la última versión",
-        "managedByPackageManager": "Las actualizaciones se instalan a través de tu gestor de paquetes",
-        "newVersion": "Hay una versión más reciente disponible",
-        "newVersionAvailable": "Nueva versión disponible",
-        "restarting": "Reiniciando...",
-        "title": "Actualizaciones",
-        "versionPlaceholder": "—",
-        "whatsNew": "Novedades en v{{version}}",
-        "managedByOrganization": "Administrado por tu organización.",
-        "itManaged": "Tu organización administra las actualizaciones.",
-        "policyLoading": "Cargando los ajustes de actualización…",
-        "policyUnavailable": "No se pudieron cargar los ajustes de actualización. Busca actualizaciones para volver a intentarlo.",
-        "policyChanged": "La política de actualizaciones cambió. Vuelve a buscar actualizaciones.",
-        "managedBadge": "Administrado",
-        "stagedBeforePolicy": "Se preparó una actualización antes de que se aplicara esta política y puede instalarse al cerrar la aplicación. Contacta con TI antes de cerrar o reiniciar."
+        "devBadge": "Dev",
+        "versionPlaceholder": "—"
       },
       "translationHotkey": {
         "title": "Atajo de Traducción",
@@ -1990,8 +1921,6 @@
       "cloudBackupDescription": "Respalda tus transcripciones y notas en la nube para acceder desde cualquier dispositivo.",
       "cloudBackupTeamCaveat": "Las notas en teamspaces y las notas que has compartido siempre se sincronizan, independientemente de este ajuste. Los chats que usan contenido privado se quedan en este dispositivo. También se excluyen los chats de versiones anteriores y los restaurados desde un respaldo.",
       "cloudNotesMigration": "Respaldando notas… {{done}} / {{total}}",
-      "description": "Controla qué datos salen de tu dispositivo. Todo está desactivado por defecto.",
-      "title": "Privacidad",
       "insightsSync": "Sincronizar Estadísticas personales",
       "insightsSyncDescription": "Sincroniza recuentos de palabras, la fecha y la hora exacta de cada dictado, duraciones y tipos de modelo entre tus dispositivos. El contenido de las transcripciones nunca se incluye. Cuando hayas iniciado sesión, borrar el historial también elimina estos recuentos de este dispositivo y de tu cuenta.",
       "insightsSyncRequiresAccount": "Inicia sesión para sincronizar datos de Estadísticas sin contenido entre tus dispositivos.",
@@ -2001,8 +1930,6 @@
       "leaderboardRequiresHistory": "Activa la retención de datos antes de unirte a las clasificaciones.",
       "usageAnalytics": "Analíticas de uso",
       "usageAnalyticsDescription": "Ayúdanos a mejorar OpenWhispr compartiendo métricas de rendimiento anónimas. Nunca enviamos contenido de transcripciones, solo datos de tiempo y errores.",
-      "modelListUpdates": "Actualizaciones de la lista de modelos",
-      "modelListUpdatesDescription": "Consulta cada 15 minutos la lista pública de modelos de OpenWhispr en GitHub para ver modelos nuevos y retirados. Los cambios se aplican por completo tras reiniciar.",
       "dataRetention": "Retención de datos",
       "dataRetentionDescription": "Almacenar transcripciones y audio localmente en tu historial. Cuando está desactivado, las transcripciones se pegan pero no se guardan.",
       "transcriptRetention": "Retención de transcripciones",

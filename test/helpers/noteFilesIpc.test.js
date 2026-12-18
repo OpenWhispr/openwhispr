@@ -1042,88 +1042,83 @@ function mockQuitRequire(closeMediaPlayer) {
   };
 }
 
-for (const mode of ["normal", "update"]) {
-  const updating = mode === "update";
-  test(`${mode} quit synchronously drains queued and deferred note writes once`, async (t) => {
-    await enableMirror();
-    const db = target.databaseManager;
-    db.getNote(100).content = "body at quit";
-    target.noteFiles.queueNote(100);
-    let records = 0;
-    const record = db.recordMirrorFile;
-    db.recordMirrorFile = (...args) => {
-      records++;
-      return record(...args);
-    };
-    target.noteFiles.writeNote({ ...db.getNote(101), content: "local body at quit" });
-    const source = readSource("main.js");
-    const listener = source.slice(
-      source.indexOf("  let isShuttingDown = false;"),
-      source.indexOf("\n}\n\nfunction performSyncTeardown")
-    );
-    const teardown = source.slice(source.indexOf("function performSyncTeardown()"));
-    const callbacks = new Map();
-    let prevented = false;
-    let exited = false;
-    const closeMediaPlayer = t.mock.fn();
-    const context = {
-      require: mockQuitRequire(closeMediaPlayer),
-      app: {
-        on: (event, callback) => callbacks.set(event, callback),
-        exit: () => {
-          exited = true;
-        },
+test("quit synchronously drains queued and deferred note writes once", async (t) => {
+  await enableMirror();
+  const db = target.databaseManager;
+  db.getNote(100).content = "body at quit";
+  target.noteFiles.queueNote(100);
+  let records = 0;
+  const record = db.recordMirrorFile;
+  db.recordMirrorFile = (...args) => {
+    records++;
+    return record(...args);
+  };
+  target.noteFiles.writeNote({ ...db.getNote(101), content: "local body at quit" });
+  const source = readSource("main.js");
+  const listener = source.slice(
+    source.indexOf("  let isShuttingDown = false;"),
+    source.indexOf("\n}\n\nfunction performSyncTeardown")
+  );
+  const teardown = source.slice(source.indexOf("function performSyncTeardown()"));
+  const callbacks = new Map();
+  let prevented = false;
+  let exited = false;
+  const closeMediaPlayer = t.mock.fn();
+  const context = {
+    require: mockQuitRequire(closeMediaPlayer),
+    app: {
+      on: (event, callback) => callbacks.set(event, callback),
+      exit: () => {
+        exited = true;
       },
-      ipcHandlers: target,
-      sidecarRegistry: { shutdownAll: async () => {} },
-      updateManager: { isQuittingForUpdate: updating, cleanup: () => {} },
-      windowManager: null,
-      isLiveWindow: (window) => Boolean(window),
-      setTimeout: (callback) => {
-        callback();
-      },
-      clearTimeout: () => {},
-      globalShortcut: { unregisterAll: () => {} },
-      clearPendingNoteDeepLink: () => {},
-    };
-    for (const name of [
-      "registryLoader",
-      "disposeRegistryIpc",
-      "wakeRewarmTimer",
-      "whisperManager",
-      "hotkeyManager",
-      "globeKeyManager",
-      "windowsKeyManager",
-      "linuxKeyManager",
-      "meetingDetectionEngine",
-      "googleCalendarManager",
-      "microsoftCalendarManager",
-      "appleCalendarManager",
-      "calendarReminderScheduler",
-      "audioTapManager",
-      "linuxPortalAudioManager",
-      "windowsLoopbackAudioManager",
-      "meetingAecManager",
-      "textEditMonitor",
-    ])
-      context[name] = null;
-    target._cleanupTextEditMonitor = () => {};
-    require("node:vm").runInNewContext(`${listener}\n${teardown}`, context);
-    callbacks.get("before-quit")({
-      preventDefault: () => {
-        prevented = true;
-      },
-    });
-    assert.match(fs.readFileSync(fileOf(100), "utf8"), /body at quit$/);
-    assert.match(fs.readFileSync(fileOf(101), "utf8"), /local body at quit$/);
-    const recordsAtQuit = records;
-    await settle();
-    assert.equal(closeMediaPlayer.mock.callCount(), 1);
-    assert.equal(records, recordsAtQuit, "scheduled immediates do not write twice after the drain");
-    assert.equal(prevented, !updating);
-    assert.equal(exited, !updating);
+    },
+    ipcHandlers: target,
+    sidecarRegistry: { shutdownAll: async () => {} },
+    windowManager: null,
+    isLiveWindow: (window) => Boolean(window),
+    setTimeout: (callback) => {
+      callback();
+    },
+    clearTimeout: () => {},
+    globalShortcut: { unregisterAll: () => {} },
+    clearPendingNoteDeepLink: () => {},
+  };
+  for (const name of [
+    "disposeRegistryIpc",
+    "wakeRewarmTimer",
+    "whisperManager",
+    "hotkeyManager",
+    "globeKeyManager",
+    "windowsKeyManager",
+    "linuxKeyManager",
+    "meetingDetectionEngine",
+    "googleCalendarManager",
+    "microsoftCalendarManager",
+    "appleCalendarManager",
+    "calendarReminderScheduler",
+    "audioTapManager",
+    "linuxPortalAudioManager",
+    "windowsLoopbackAudioManager",
+    "meetingAecManager",
+    "textEditMonitor",
+  ])
+    context[name] = null;
+  target._cleanupTextEditMonitor = () => {};
+  require("node:vm").runInNewContext(`${listener}\n${teardown}`, context);
+  callbacks.get("before-quit")({
+    preventDefault: () => {
+      prevented = true;
+    },
   });
-}
+  assert.match(fs.readFileSync(fileOf(100), "utf8"), /body at quit$/);
+  assert.match(fs.readFileSync(fileOf(101), "utf8"), /local body at quit$/);
+  const recordsAtQuit = records;
+  await settle();
+  assert.equal(closeMediaPlayer.mock.callCount(), 1);
+  assert.equal(records, recordsAtQuit, "scheduled immediates do not write twice after the drain");
+  assert.equal(prevented, true);
+  assert.equal(exited, true);
+});
 
 for (const action of ["rename", "rebuild", "show", "save", "pull"]) {
   test(`exclusive folder relocation preserves attachments before ${action}`, async () => {

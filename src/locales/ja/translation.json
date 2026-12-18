@@ -662,19 +662,6 @@
     }
   },
   "controlPanel": {
-    "update": {
-      "readyTitle": "アップデートの準備完了",
-      "readyDescription": "「アップデートをインストール」をクリックして最新バージョンで再起動します。",
-      "installTitle": "アップデートをインストール",
-      "installDescription": "OpenWhispr はアップデートを適用するために再起動します。作業中のデータは保存されます。",
-      "couldNotInstallTitle": "アップデートをインストールできませんでした",
-      "couldNotInstallDescription": "問題が発生しました。もう一度お試しください。",
-      "couldNotDownloadTitle": "アップデートをダウンロードできませんでした",
-      "couldNotDownloadDescription": "インターネット接続を確認してもう一度お試しください。",
-      "installing": "インストール中...",
-      "installButton": "アップデートをインストール",
-      "availableButton": "アップデートあり"
-    },
     "limit": {
       "weeklyDescription": "利用上限はローリング方式でリセットされます。Pro にアップグレードして無制限にご利用ください。"
     },
@@ -1870,68 +1857,12 @@
         },
         "wlCopyDesc": "このデスクトップで Wayland アプリが貼り付けるテキストを読み取るクリップボードツール"
       },
-      "updates": {
-        "automaticUpdates": "自動アップデート",
-        "automaticUpdatesDescription": "アップデートをバックグラウンドでダウンロードしてインストールします",
-        "badges": {
-          "dev": "開発版",
-          "latest": "最新",
-          "update": "アップデート"
-        },
-        "checkForUpdates": "アップデートを確認",
-        "checking": "確認中...",
-        "checksOff": "このビルドはアップデートを確認しません",
+      "version": {
+        "title": "バージョン",
         "currentVersion": "現在のバージョン",
         "devMode": "開発モードで実行中",
-        "dialogs": {
-          "almostThere": {
-            "description": "アップデートの準備がほぼ完了しました。少々お待ちください。",
-            "title": "もうすぐです"
-          },
-          "checkFailed": {
-            "description": "アップデートの確認中に問題が発生しました。後でもう一度お試しください。",
-            "title": "アップデートを確認できませんでした"
-          },
-          "downloadFailed": {
-            "description": "アップデートのダウンロード中に問題が発生しました。もう一度お試しください。",
-            "title": "アップデートをダウンロードできませんでした"
-          },
-          "installFailed": {
-            "description": "アップデートのインストール中に問題が発生しました。もう一度お試しください。",
-            "title": "アップデートをインストールできませんでした"
-          },
-          "installUpdate": {
-            "confirmText": "インストールして再起動",
-            "description": "OpenWhispr はアップデートを適用するために再起動します。",
-            "title": "アップデートをインストール"
-          },
-          "noUpdates": {
-            "description": "最新バージョンをお使いです。",
-            "title": "アップデートはありません"
-          },
-          "updateAvailable": {
-            "description": "アップデートあり: v{{version}}",
-            "title": "アップデートあり"
-          }
-        },
-        "downloadUpdate": "アップデート v{{version}} をダウンロード",
-        "downloading": "ダウンロード中... {{progress}}%",
-        "installAndRestart": "インストールして再起動",
-        "latestVersion": "最新バージョンをお使いです",
-        "managedByPackageManager": "アップデートはパッケージマネージャーから行われます",
-        "newVersion": "新しいバージョンがあります",
-        "newVersionAvailable": "新しいバージョンが利用可能",
-        "restarting": "再起動中...",
-        "title": "アップデート",
-        "versionPlaceholder": "—",
-        "whatsNew": "v{{version}} の新機能",
-        "managedByOrganization": "組織によって管理されています。",
-        "itManaged": "更新は組織によって管理されています。",
-        "policyLoading": "更新設定を読み込み中…",
-        "policyUnavailable": "更新設定を読み込めませんでした。アップデートを確認して再試行してください。",
-        "policyChanged": "更新ポリシーが変更されました。もう一度アップデートを確認してください。",
-        "managedBadge": "管理対象",
-        "stagedBeforePolicy": "このポリシーの適用前に更新の準備が完了しており、アプリの終了時にインストールされる可能性があります。終了または再起動する前に IT 部門にお問い合わせください。"
+        "devBadge": "開発版",
+        "versionPlaceholder": "—"
       },
       "translationHotkey": {
         "title": "翻訳ホットキー",
@@ -1965,8 +1896,6 @@
       "cloudBackupDescription": "文字起こしとノートをクラウドにバックアップして、すべてのデバイスからシームレスにアクセスできます。",
       "cloudBackupTeamCaveat": "Teamspace 内のノートと共有したノートは、この設定に関係なく常に同期されます。 プライベートな内容を使用するチャットは、このデバイスにのみ保存されます。 以前のバージョンのチャットとバックアップから復元したチャットも対象外です。",
       "cloudNotesMigration": "ノートをバックアップ中… {{done}} / {{total}}",
-      "description": "デバイスからのデータ送信を管理します。初期設定ではすべてオフです。",
-      "title": "プライバシー",
       "insightsSync": "個人の統計を同期",
       "insightsSyncDescription": "単語数、日付と各ディクテーションの正確な時刻、長さ、モデルの種類をデバイス間で同期します。文字起こしの内容は送信されません。サインイン中に履歴を消去すると、これらのカウントもこのデバイスとアカウントから削除されます。",
       "insightsSyncRequiresAccount": "サインインすると、内容を含まない統計データをデバイス間で同期できます。",
@@ -1976,8 +1905,6 @@
       "leaderboardRequiresHistory": "リーダーボードに参加する前にデータ保持を有効にしてください。",
       "usageAnalytics": "使用状況の分析",
       "usageAnalyticsDescription": "匿名のパフォーマンスデータを共有して OpenWhispr の改善にご協力ください。文字起こしの内容は送信されません。タイミングとエラーデータのみです。",
-      "modelListUpdates": "モデル一覧の更新",
-      "modelListUpdatesDescription": "15分ごとにGitHub上のOpenWhispr公開モデル一覧を確認し、新しいモデルと提供終了したモデルを反映します。変更は再起動後に完全に反映されます。",
       "dataRetention": "データ保持",
       "dataRetentionDescription": "文字起こしと音声を履歴にローカル保存します。無効にすると、文字起こしは貼り付けられますが保存されません。",
       "transcriptRetention": "文字起こしの保持",

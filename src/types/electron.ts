@@ -798,41 +798,6 @@ export interface ScreenContextImage {
   activeWindow?: ScreenContextActiveWindow;
 }
 
-export type ReleaseNotes = string | Array<{ version: string; note: string | null }> | null;
-
-export interface UpdateCheckResult {
-  code?: string;
-  updateAvailable: boolean;
-  version?: string;
-  releaseDate?: string;
-  files?: any[];
-  releaseNotes?: ReleaseNotes;
-  message?: string;
-}
-
-export interface UpdateStatusResult {
-  effectiveAutoUpdatesEnabled?: boolean;
-  stagedUpdate?: boolean;
-  updateAvailable: boolean;
-  updateDownloaded: boolean;
-  isDevelopment: boolean;
-  isSupported: boolean;
-  checksDisabled?: boolean;
-}
-
-export interface UpdateInfoResult {
-  version?: string;
-  releaseDate?: string;
-  releaseNotes?: ReleaseNotes;
-  files?: any[];
-}
-
-export interface UpdateResult {
-  code?: string;
-  success: boolean;
-  message: string;
-}
-
 export interface AppVersionResult {
   version: string;
 }
@@ -2100,10 +2065,6 @@ declare global {
       }>;
       relaunchApp: (expectedGeneration?: number) => Promise<void>;
 
-      // Update operations
-      checkForUpdates: () => Promise<UpdateCheckResult>;
-      downloadUpdate: () => Promise<UpdateResult>;
-      installUpdate: () => Promise<UpdateResult>;
       initialModelRegistrySnapshot: import("../models/registryData").RegistrySnapshot;
       getModelRegistry: () => Promise<import("../models/registryData").RegistrySnapshot>;
       onModelRegistryUpdated: (
@@ -2115,20 +2076,6 @@ declare global {
       getOAuthProtocol: () => Promise<string>;
       markBundleMigrated: () => Promise<void>;
       markBundleMigrationDismissed: () => Promise<void>;
-      getUpdateStatus: () => Promise<UpdateStatusResult>;
-      getUpdateInfo: () => Promise<UpdateInfoResult | null>;
-      setAutoUpdatesEnabled: (enabled: boolean) => Promise<{ success: boolean }>;
-
-      // Update event listeners
-      onUpdateStatusChanged?: (callback: (status: UpdateStatusResult) => void) => () => void;
-      onUpdateAvailable: (callback: (event: undefined, info: any) => void) => () => void;
-      onUpdateNotAvailable: (callback: (event: undefined, info: any) => void) => () => void;
-      onUpdateDownloaded: (callback: (event: undefined, info: any) => void) => () => void;
-      onUpdateDownloadProgress: (
-        callback: (event: undefined, progressObj: any) => void
-      ) => () => void;
-      onUpdateError: (callback: (event: undefined, error: any) => void) => () => void;
-
       openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
 
       // Hotkey management
@@ -2408,8 +2355,6 @@ declare global {
         error?: string;
       }>;
       openLogsFolder: () => Promise<{ success: boolean; error?: string }>;
-      getModelRegistryUpdates: () => Promise<boolean>;
-      setModelRegistryUpdates: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
 
       // FFmpeg availability
       checkFFmpegAvailability: () => Promise<FFmpegAvailabilityResult>;

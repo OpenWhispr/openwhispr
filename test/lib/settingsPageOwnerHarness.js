@@ -14,7 +14,7 @@ const STUBBED_SURFACES = [
   "/settings/GpuDeviceSelector",
   "/settings/HelpSection",
   "/settings/LlmsSection",
-  "/settings/SystemUpdates",
+  "/settings/AppVersion",
   "/settings/HotkeysSection",
   "/SelfHostedPanel",
   "/TranscriptionModelPicker",

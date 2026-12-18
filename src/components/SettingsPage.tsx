@@ -53,7 +53,7 @@ import { useAutoLearnCorrections } from "../hooks/useSettings";
 import { useDialogs } from "../hooks/useDialogs";
 import { usePermissions } from "../hooks/usePermissions";
 import { useSystemAudioPermission } from "../hooks/useSystemAudioPermission";
-import SystemUpdates from "./settings/SystemUpdates";
+import AppVersion from "./settings/AppVersion";
 import HotkeysSection from "./settings/HotkeysSection";
 import { getCachedPlatform } from "../utils/platform";
 import {
@@ -844,43 +844,6 @@ export default function SettingsPage({
   const [linuxPttAvailable, setLinuxPttAvailable] = useState(true);
 
   const platform = getCachedPlatform();
-
-  const [modelListUpdates, setModelListUpdates] = useState(true);
-  // The toggle shows the default until the saved value is read, so it stays off limits until then.
-  const [modelListUpdatesLoaded, setModelListUpdatesLoaded] = useState(false);
-  const modelListUpdatesRequest = useRef(0);
-  useEffect(() => {
-    if (activeSection !== "privacyData") return;
-    const request = ++modelListUpdatesRequest.current;
-    (window.electronAPI?.getModelRegistryUpdates?.() ?? Promise.resolve(true))
-      .then((enabled) => {
-        if (request === modelListUpdatesRequest.current) setModelListUpdates(enabled);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (request === modelListUpdatesRequest.current) setModelListUpdatesLoaded(true);
-      });
-    const requests = modelListUpdatesRequest;
-    return () => {
-      ++requests.current;
-    };
-  }, [activeSection]);
-  const updateModelListUpdates = async (enabled: boolean) => {
-    const request = ++modelListUpdatesRequest.current;
-    setModelListUpdates(enabled);
-    try {
-      const result = await window.electronAPI?.setModelRegistryUpdates?.(enabled);
-      if (request !== modelListUpdatesRequest.current) return;
-      if (!result?.success) {
-        setModelListUpdates(!enabled);
-        logger.error("Failed to save model list updates", { error: result?.error }, "settings");
-      }
-    } catch (error) {
-      if (request !== modelListUpdatesRequest.current) return;
-      setModelListUpdates(!enabled);
-      logger.error("Failed to save model list updates", { error }, "settings");
-    }
-  };
 
   const [autoStartEnabled, setAutoStartEnabled] = useState(false);
   const [autoStartNeedsApproval, setAutoStartNeedsApproval] = useState(false);
@@ -2152,32 +2115,8 @@ EOF`,
       case "privacyData":
         return (
           <div className="space-y-6">
-            {/* Privacy */}
-            <div>
-              <SectionHeader
-                title={t("settingsPage.privacy.title")}
-                description={t("settingsPage.privacy.description")}
-              />
-
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.privacy.modelListUpdates")}
-                    description={t("settingsPage.privacy.modelListUpdatesDescription")}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.privacy.modelListUpdates")}
-                      checked={modelListUpdates}
-                      disabled={!modelListUpdatesLoaded}
-                      onChange={(enabled) => void updateModelListUpdates(enabled)}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-              </SettingsPanel>
-            </div>
-
             {/* Audio Retention */}
-            <div className="border-t border-default/70 pt-6">
+            <div>
               <SectionHeader
                 title={t("settingsPage.privacy.audioRetention")}
                 description={t("settingsPage.privacy.audioRetentionDescription")}
@@ -2588,11 +2527,7 @@ EOF`,
         showAlertDialog={showAlertDialog}
       />
       <LlmsKeepAlive navigation={navigation} />
-      <SystemUpdates
-        active={activeSection === "system"}
-        showAlertDialog={showAlertDialog}
-        showConfirmDialog={showConfirmDialog}
-      />
+      <AppVersion active={activeSection === "system"} />
       {renderSectionContent()}
     </>
   );

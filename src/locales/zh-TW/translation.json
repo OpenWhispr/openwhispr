@@ -662,19 +662,6 @@
     }
   },
   "controlPanel": {
-    "update": {
-      "readyTitle": "更新已準備就緒",
-      "readyDescription": "點擊「安裝更新」以重新啟動並套用最新版本。",
-      "installTitle": "安裝更新",
-      "installDescription": "OpenWhispr 將重新啟動以套用更新。進行中的工作會自動儲存。",
-      "couldNotInstallTitle": "無法安裝更新",
-      "couldNotInstallDescription": "發生錯誤，請再試一次。",
-      "couldNotDownloadTitle": "無法下載更新",
-      "couldNotDownloadDescription": "請檢查你的網路連線後再試一次。",
-      "installing": "安裝中...",
-      "installButton": "安裝更新",
-      "availableButton": "有可用更新"
-    },
     "limit": {
       "weeklyDescription": "你的額度為滾動式重置。升級至 Pro 即可無限使用。"
     },
@@ -1870,68 +1857,12 @@
         },
         "wlCopyDesc": "此桌面上 Wayland 應用程式讀取貼上文字所用的剪貼簿工具"
       },
-      "updates": {
-        "automaticUpdates": "自動更新",
-        "automaticUpdatesDescription": "在背景下載並安裝更新",
-        "badges": {
-          "dev": "開發版",
-          "latest": "最新",
-          "update": "更新"
-        },
-        "checkForUpdates": "檢查更新",
-        "checking": "檢查中...",
-        "checksOff": "此版本不會檢查更新",
+      "version": {
+        "title": "版本",
         "currentVersion": "目前版本",
         "devMode": "正在開發模式中執行",
-        "dialogs": {
-          "almostThere": {
-            "description": "更新即將完成。請稍候。",
-            "title": "即將完成"
-          },
-          "checkFailed": {
-            "description": "檢查更新時發生問題。請稍後再試。",
-            "title": "無法檢查更新"
-          },
-          "downloadFailed": {
-            "description": "下載更新時發生問題。請再試一次。",
-            "title": "無法下載更新"
-          },
-          "installFailed": {
-            "description": "安裝更新時發生問題。請再試一次。",
-            "title": "無法安裝更新"
-          },
-          "installUpdate": {
-            "confirmText": "安裝並重新啟動",
-            "description": "OpenWhispr 將重新啟動以套用更新。",
-            "title": "安裝更新"
-          },
-          "noUpdates": {
-            "description": "你使用的是最新版本。",
-            "title": "沒有更新"
-          },
-          "updateAvailable": {
-            "description": "有可用更新：v{{version}}",
-            "title": "有可用更新"
-          }
-        },
-        "downloadUpdate": "下載更新 {{version}}",
-        "downloading": "下載中... {{progress}}%",
-        "installAndRestart": "安裝並重新啟動",
-        "latestVersion": "你使用的是最新版本",
-        "managedByPackageManager": "更新透過您的套件管理器安裝",
-        "newVersion": "有更新的版本可用",
-        "newVersionAvailable": "有新版本可用",
-        "restarting": "重新啟動中...",
-        "title": "更新",
-        "versionPlaceholder": "—",
-        "whatsNew": "v{{version}} 的新功能",
-        "managedByOrganization": "由你的組織管理。",
-        "itManaged": "更新由你的組織管理。",
-        "policyLoading": "正在載入更新設定…",
-        "policyUnavailable": "無法載入更新設定。請檢查更新以重試。",
-        "policyChanged": "更新原則已變更。請再次檢查更新。",
-        "managedBadge": "受管理",
-        "stagedBeforePolicy": "在此原則生效前已有更新準備就緒，可能會在結束應用程式時安裝。結束或重新啟動前請聯絡 IT 部門。"
+        "devBadge": "開發版",
+        "versionPlaceholder": "—"
       },
       "translationHotkey": {
         "title": "翻譯快捷鍵",
@@ -1965,8 +1896,6 @@
       "cloudBackupDescription": "將轉錄記錄和筆記備份至雲端，實現跨裝置無縫存取。",
       "cloudBackupTeamCaveat": "Teamspace 中的筆記和您已分享的筆記會始終同步，不受此設定影響。 使用私人內容的對話僅保留在這部裝置上。 舊版中的對話和從備份還原的對話也不納入備份。",
       "cloudNotesMigration": "正在備份筆記… {{done}} / {{total}}",
-      "description": "控制哪些資料會離開你的裝置。預設全部關閉。",
-      "title": "隱私權",
       "insightsSync": "同步個人統計",
       "insightsSyncDescription": "在你的裝置之間同步字數、每次聽寫的日期與精確時間、時長與模型類型。轉錄內容永遠不會包含在內。登入後清除記錄，也會從此裝置和你的帳戶中刪除這些統計資料。",
       "insightsSyncRequiresAccount": "登入後即可在裝置之間同步不含內容的統計資料。",
@@ -1976,8 +1905,6 @@
       "leaderboardRequiresHistory": "加入排行榜前，請先開啟資料保留。",
       "usageAnalytics": "使用分析",
       "usageAnalyticsDescription": "分享匿名的效能指標，協助我們改善 OpenWhispr。我們絕不會傳送轉錄內容——只有計時和錯誤資料。",
-      "modelListUpdates": "模型清單更新",
-      "modelListUpdatesDescription": "每 15 分鐘檢查 GitHub 上 OpenWhispr 的公開模型清單，取得新增和已停用的模型。變更會在重新啟動後完全生效。",
       "dataRetention": "資料保留",
       "dataRetentionDescription": "將轉錄和音訊本地儲存至歷史記錄。停用後，轉錄內容會被貼上但不會被儲存。",
       "transcriptRetention": "轉錄保留",
