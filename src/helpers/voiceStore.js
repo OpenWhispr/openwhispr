@@ -203,6 +203,18 @@ class VoiceStore {
     return states;
   }
 
+  clipsCovering(noteId, recordingId, source, startMs, endMs) {
+    return this.db
+      .prepare(
+        "SELECT id, profile_id, start_ms, end_ms FROM voice_clips WHERE note_id IS ? AND recording_id IS ? AND source IS ? AND start_ms < ? AND end_ms > ?"
+      )
+      .all(noteId, recordingId, source, endMs, startMs)
+      .filter((row) => {
+        const covered = Math.min(row.end_ms, endMs) - Math.max(row.start_ms, startMs);
+        return covered * 2 >= row.end_ms - row.start_ms;
+      });
+  }
+
   updateClipEmbedding(id, embedding, version) {
     this.db
       .prepare("UPDATE voice_clips SET embedding = ?, embedding_version = ? WHERE id = ?")

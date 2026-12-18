@@ -9,7 +9,7 @@ const {
   manifestForLine,
   trackRange,
 } = require("./meetingRecordingTimeline");
-const { normalizeVoice } = require("./voiceMatcher");
+const { cosine, normalizeVoice, scorePersonVoice } = require("./voiceMatcher");
 
 const MIN_CLIP_MS = 1500;
 const MAX_CLEAN_LINE_MS = 20000;
@@ -17,6 +17,8 @@ const MAX_CLIP_MS = 10000;
 const MAX_SPEAKER_CLIPS = 3;
 const SPREAD_MS = 30000;
 const MIN_CLIP_RMS = 0.004;
+const MAX_SPEAKER_CANDIDATES = 6;
+const SAME_VOICE_FLOOR = 0.3;
 
 const float32ToBuffer = (vector) =>
   Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
@@ -25,11 +27,16 @@ function overlaps(a, b) {
   return a.start < b.end && b.start < a.end;
 }
 
+function talkedOver(line, other) {
+  if (!overlaps(line, other)) return false;
+  return other.source === line.source || line.source === "mic";
+}
+
 function selectCleanLines(candidates, others = [], { max = MAX_SPEAKER_CLIPS } = {}) {
   const clean = candidates.filter((line) => {
     const duration = line.end - line.start;
     if (!(duration >= MIN_CLIP_MS) || duration > MAX_CLEAN_LINE_MS) return false;
-    return !others.some((other) => overlaps(line, other));
+    return !others.some((other) => talkedOver(line, other));
   });
   const ranked = clean
     .map((line) => ({ line, quality: Math.min(line.end - line.start, 8000) }))
@@ -68,6 +75,7 @@ class VoiceClipService {
     this.embedder = embedder;
     this.clipsDir = clipsDir;
     this.version = version;
+    this._queues = new Map();
   }
 
   get voice() {
@@ -199,7 +207,106 @@ class VoiceClipService {
     });
   }
 
-  async confirm({
+  confirm(request) {
+    const key = String(request?.noteId);
+    const previous = this._queues.get(key) ?? Promise.resolve();
+    const run = previous.then(() => this._confirm(request));
+    const settled = run.catch(() => {});
+    this._queues.set(key, settled);
+    void settled.then(() => {
+      if (this._queues.get(key) === settled) this._queues.delete(key);
+    });
+    return run;
+  }
+
+  _dropOtherPeoplesClips(noteId, lines, profileId) {
+    const removed = [];
+    for (const line of lines) {
+      for (const clip of this.voice.clipsCovering(
+        noteId,
+        line.manifest.id,
+        line.source,
+        line.start,
+        line.end
+      )) {
+        if (clip.profile_id === profileId || removed.includes(clip.id)) continue;
+        if (this.removeClip(clip.id)) removed.push(clip.id);
+      }
+    }
+    return removed;
+  }
+
+  _sameVoice(cuts, profile) {
+    const clipEmbeddings = profile ? this.voice.clipEmbeddings(profile.id, this.version) : [];
+    if (clipEmbeddings.length > 0) {
+      return cuts.filter(
+        (entry) => scorePersonVoice(entry.cut.embedding, { clipEmbeddings }) >= SAME_VOICE_FLOOR
+      );
+    }
+    if (cuts.length <= 1) return cuts;
+    return cuts.filter((entry) => {
+      const agreeing = cuts.filter(
+        (other) =>
+          other !== entry && cosine(entry.cut.embedding, other.cut.embedding) >= SAME_VOICE_FLOOR
+      ).length;
+      return agreeing * 2 >= cuts.length - 1;
+    });
+  }
+
+  async _speakerCuts(noteId, ranged, others, profile) {
+    const preferred = selectCleanLines(ranged, others);
+    const pool = [
+      ...preferred,
+      ...selectCleanLines(ranged, others, { max: MAX_SPEAKER_CANDIDATES }).filter(
+        (line) => !preferred.includes(line)
+      ),
+    ];
+    const cuts = [];
+    for (const line of pool) {
+      if (
+        profile &&
+        this.voice.hasClipFor(
+          profile.id,
+          noteId,
+          line.manifest.id,
+          line.source,
+          line.start,
+          line.end
+        )
+      ) {
+        continue;
+      }
+      try {
+        const cut = await this._cutClip(noteId, line);
+        if (cut) cuts.push({ line, cut });
+      } catch (error) {
+        debugLogger.warn("Voice clip failed", { error: error.message }, "speaker");
+      }
+    }
+    return this._sameVoice(cuts, profile)
+      .slice(0, MAX_SPEAKER_CLIPS)
+      .sort((a, b) => a.line.start - b.line.start);
+  }
+
+  async _lineCuts(noteId, ranged, others, profile) {
+    const line = ranged[0];
+    if (!line || others.some((other) => talkedOver(line, other))) return [];
+    if (
+      profile &&
+      this.voice.hasClipFor(profile.id, noteId, line.manifest.id, line.source, line.start, line.end)
+    ) {
+      return [];
+    }
+    try {
+      const cut = await this._cutClip(noteId, line);
+      return cut ? [{ line, cut }] : [];
+    } catch (error) {
+      debugLogger.warn("Voice clip failed", { error: error.message }, "speaker");
+      return [];
+    }
+  }
+
+  async _confirm({
     noteId,
     person,
     scope = "line",
@@ -207,7 +314,12 @@ class VoiceClipService {
     otherLines = [],
     queueIfMissing = false,
   }) {
-    const result = { profileId: person?.profileId ?? null, clipIds: [], queued: false };
+    const result = {
+      profileId: person?.profileId ?? null,
+      clipIds: [],
+      removedClipIds: [],
+      queued: false,
+    };
     if (noteId == null || !person || (!person.displayName && !person.isSelf && !person.profileId)) {
       return result;
     }
@@ -232,29 +344,19 @@ class VoiceClipService {
     const all = this._withRanges(noteId, [...usable, ...context]);
     const ranged = all.slice(0, usable.length).filter(Boolean);
     const others = all.slice(usable.length).filter(Boolean);
-    const chosen =
-      scope === "speaker"
-        ? selectCleanLines(ranged, others)
-        : ranged.slice(0, 1).filter((line) => !others.some((other) => overlaps(line, other)));
 
     let profile = this._resolveProfile(person);
-    for (const line of chosen) {
+    result.removedClipIds = this._dropOtherPeoplesClips(
+      noteId,
+      scope === "speaker" ? ranged : ranged.slice(0, 1),
+      profile?.id ?? null
+    );
+    const cuts =
+      scope === "speaker"
+        ? await this._speakerCuts(noteId, ranged, others, profile)
+        : await this._lineCuts(noteId, ranged, others, profile);
+    for (const { line, cut } of cuts) {
       try {
-        if (
-          profile &&
-          this.voice.hasClipFor(
-            profile.id,
-            noteId,
-            line.manifest.id,
-            line.source,
-            line.start,
-            line.end
-          )
-        ) {
-          continue;
-        }
-        const cut = await this._cutClip(noteId, line);
-        if (!cut) continue;
         if (!profile) profile = this._createProfile(person, cut.embedding);
         if (!profile) break;
         const clip = await this._saveClip(noteId, profile, line, cut, scope);

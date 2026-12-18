@@ -84,11 +84,13 @@ function manifestForLine(manifests, line) {
   );
 }
 
+const DEFAULT_RETENTION_DAYS = 30;
+
 function recordingExpiresAt(createdAt, retentionDays) {
-  if (!Number.isFinite(createdAt) || !Number.isFinite(retentionDays) || retentionDays <= 0) {
-    return null;
-  }
-  return createdAt + retentionDays * DAY_MS;
+  if (!Number.isFinite(createdAt)) return null;
+  const days =
+    Number.isFinite(retentionDays) && retentionDays > 0 ? retentionDays : DEFAULT_RETENTION_DAYS;
+  return createdAt + days * DAY_MS;
 }
 
 function daysLeft(expiresAt, now = Date.now()) {

@@ -171,9 +171,31 @@ test("a short, silent or talked-over line makes no clip", { skip }, async (t) =>
     noteId: 1,
     person,
     lines: [line(recordingId, 0.5, 3.5)],
-    otherLines: [line(recordingId, 2, 2.8, "mm", "mic")],
+    otherLines: [line(recordingId, 2, 2.8, "mm")],
   });
   assert.equal(overlapped.clipIds.length, 0);
+});
+
+test("only talk on the same track, or remote speech under the mic, spoils a line", () => {
+  const system = { source: "system", start: 0, end: 5000 };
+  const mic = { source: "mic", start: 0, end: 5000 };
+  assert.deepEqual(selectCleanLines([system], [{ source: "mic", start: 1000, end: 2000 }]), [
+    system,
+  ]);
+  assert.deepEqual(selectCleanLines([system], [{ source: "system", start: 1000, end: 2000 }]), []);
+  assert.deepEqual(selectCleanLines([mic], [{ source: "system", start: 1000, end: 2000 }]), []);
+  assert.deepEqual(selectCleanLines([mic], [{ source: "mic", start: 1000, end: 2000 }]), []);
+});
+
+test("a remote line with the user's 'mm' on the mic still makes a clip", { skip }, async (t) => {
+  const { recordingId, service } = await setup(t);
+  const result = await service.confirm({
+    noteId: 1,
+    person: { displayName: "Tomas" },
+    lines: [line(recordingId, 0.5, 3.5)],
+    otherLines: [line(recordingId, 2, 2.8, "mm", "mic")],
+  });
+  assert.equal(result.clipIds.length, 1);
 });
 
 test(
@@ -312,4 +334,112 @@ test("files outside the clip folder are never removed", { skip }, async (t) => {
   fs.writeFileSync(outside, "x");
   service.removeFiles([outside, path.join(service.clipsDir, "..", "keep.txt")]);
   assert.ok(fs.existsSync(outside));
+});
+
+const toneEmbedder = {
+  async extractEmbeddingFromSamples(samples) {
+    let crossings = 0;
+    for (let i = 1; i < samples.length; i++) {
+      if (samples[i - 1] < 0 !== samples[i] < 0) crossings += 1;
+    }
+    const vector = new Float32Array(EMBEDDING_DIM);
+    vector[crossings / samples.length < 0.05 ? 0 : 1] = 1;
+    return vector;
+  },
+};
+
+test("naming a whole speaker leaves out lines in another voice", { skip }, async (t) => {
+  const { recordingId, service } = await setup(t);
+  service.embedder = toneEmbedder;
+  const result = await service.confirm({
+    noteId: 1,
+    person: { displayName: "Kim" },
+    scope: "speaker",
+    lines: [
+      line(recordingId, 0.2, 3.8),
+      line(recordingId, 4.2, 7.8),
+      line(recordingId, 10.2, 13.8),
+    ],
+  });
+  assert.deepEqual(
+    service.voice
+      .listClips(result.profileId)
+      .map((clip) => clip.start_ms - T0)
+      .sort((a, b) => a - b),
+    [200, 10200]
+  );
+
+  const split = await service.confirm({
+    noteId: 1,
+    person: { displayName: "Olle" },
+    scope: "speaker",
+    lines: [line(recordingId, 0.2, 3.8), line(recordingId, 4.2, 7.8)],
+  });
+  assert.deepEqual(split.clipIds, []);
+});
+
+test(
+  "a person's known voice decides which of a speaker's lines become clips",
+  { skip },
+  async (t) => {
+    const { recordingId, service } = await setup(t);
+    service.embedder = toneEmbedder;
+    const first = await service.confirm({
+      noteId: 1,
+      person: { displayName: "Kim" },
+      lines: [line(recordingId, 4.2, 7.8)],
+    });
+    assert.equal(first.clipIds.length, 1);
+    const named = await service.confirm({
+      noteId: 1,
+      person: { profileId: first.profileId, displayName: "Kim" },
+      scope: "speaker",
+      lines: [line(recordingId, 0.2, 3.8), line(recordingId, 10.2, 13.8)],
+    });
+    assert.deepEqual(named.clipIds, []);
+    assert.equal(service.voice.listClips(first.profileId).length, 1);
+  }
+);
+
+test(
+  "giving a line to someone else takes its clip away from the first person",
+  { skip },
+  async (t) => {
+    const { recordingId, service } = await setup(t);
+    const bob = await service.confirm({
+      noteId: 1,
+      person: { displayName: "Bob" },
+      lines: [line(recordingId, 0.5, 3.5)],
+    });
+    const [bobClip] = service.voice.listClips(bob.profileId);
+    const alice = await service.confirm({
+      noteId: 1,
+      person: { displayName: "Alice" },
+      lines: [line(recordingId, 0.5, 3.5)],
+    });
+    assert.equal(alice.clipIds.length, 1);
+    assert.deepEqual(alice.removedClipIds, [bobClip.id]);
+    assert.equal(service.voice.listClips(bob.profileId).length, 0);
+    assert.ok(!fs.existsSync(bobClip.file_path));
+    assert.equal(service.voice.listClips(alice.profileId).length, 1);
+
+    const again = await service.confirm({
+      noteId: 1,
+      person: { profileId: alice.profileId, displayName: "Alice" },
+      lines: [line(recordingId, 0.5, 3.5)],
+    });
+    assert.deepEqual(again.removedClipIds, []);
+    assert.equal(service.voice.listClips(alice.profileId).length, 1);
+  }
+);
+
+test("two confirmations of the same line at once make one clip", { skip }, async (t) => {
+  const { recordingId, service } = await setup(t);
+  const person = { displayName: "Kim" };
+  const results = await Promise.all([
+    service.confirm({ noteId: 1, person, lines: [line(recordingId, 4.2, 7.8)] }),
+    service.confirm({ noteId: 1, person, lines: [line(recordingId, 4.2, 7.8)] }),
+  ]);
+  assert.equal(results[0].profileId, results[1].profileId);
+  assert.equal(service.voice.listClips(results[0].profileId).length, 1);
 });

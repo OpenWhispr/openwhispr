@@ -1420,7 +1420,9 @@ class IPCHandlers {
 
   _sweepMeetingRecordings() {
     try {
-      const deleted = this.meetingRecordings.sweep(this._meetingAudioRetentionDays());
+      const deleted = this._retentionSettingsSynced
+        ? this.meetingRecordings.sweep(this._meetingAudioRetentionDays())
+        : 0;
       const liveNoteIds = this.databaseManager.getAllNoteIds?.() ?? null;
       const orphans = liveNoteIds ? this.meetingRecordings.deleteOrphans(liveNoteIds) : 0;
       if (deleted > 0 || orphans > 0) broadcastToWindows("people-changed");
@@ -1469,7 +1471,7 @@ class IPCHandlers {
         otherLines,
         queueIfMissing: lines.some((line) => isEpoch(line?.timestamp)),
       });
-      if (result.clipIds.length > 0 || result.queued) {
+      if (result.clipIds.length > 0 || result.removedClipIds.length > 0 || result.queued) {
         this.broadcastUpdatedProfileNotes?.();
         broadcastToWindows("people-changed");
       }
@@ -4627,7 +4629,15 @@ class IPCHandlers {
       // "connectors" holds encrypted connector logins (Slack, Gmail), all
       // revoked above. "skills" holds the user's assistant skills, and
       // "skill-versions" the copies Undo restores.
-      for (const directoryName of ["bin", "llama-cpp", "connectors", "skills", "skill-versions"]) {
+      for (const directoryName of [
+        "bin",
+        "llama-cpp",
+        "connectors",
+        "skills",
+        "skill-versions",
+        "meeting-recordings",
+        "voice-clips",
+      ]) {
         try {
           fs.rmSync(path.join(app.getPath("userData"), directoryName), {
             recursive: true,

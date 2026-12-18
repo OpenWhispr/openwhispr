@@ -259,6 +259,30 @@ test(
   }
 );
 
+test(
+  "a line the user gave someone else stays theirs and never becomes the speaker's clip",
+  { skip },
+  async (t) => {
+    const { service, transcriptOf, raw, voiceClips } = await setup(t);
+    const transcript = transcriptOf().map((segment) =>
+      segment.timestamp === 14.2
+        ? { ...segment, speakerName: "Alice", speakerLocked: true, speakerLockSource: "user" }
+        : segment
+    );
+    raw.prepare("UPDATE notes SET transcript = ? WHERE id = 1").run(JSON.stringify(transcript));
+    const kim = service.list().find((person) => person.name === "Kim");
+    const [suggestion] = service.get(kim.key).suggestions;
+    assert.equal(suggestion.lineCount, 1);
+    const result = await service.answer({ key: kim.key, suggestion, answer: "yes" });
+    assert.deepEqual(
+      voiceClips.voice.listClips(result.profileId).map((clip) => clip.start_ms - T0),
+      [4200]
+    );
+    const alice = transcriptOf().find((segment) => segment.timestamp === 14.2);
+    assert.equal(alice.speakerName, "Alice");
+  }
+);
+
 test("Someone else moves the line to that person", { skip }, async (t) => {
   const { service, tomasId, transcriptOf } = await setup(t);
   const person = service.get(`p:${tomasId}`);

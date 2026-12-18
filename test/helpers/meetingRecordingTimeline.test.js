@@ -34,10 +34,10 @@ test("line times may be epoch ms or seconds after the recording start", () => {
     start: T0 + 2000,
     end: T0 + 3000,
   });
-  assert.deepEqual(
-    lineEpochRange(manifest, { timestamp: T0 + 5000, text: "hi" }, null),
-    { start: T0 + 5000, end: T0 + 5000 + 1200 }
-  );
+  assert.deepEqual(lineEpochRange(manifest, { timestamp: T0 + 5000, text: "hi" }, null), {
+    start: T0 + 5000,
+    end: T0 + 5000 + 1200,
+  });
   assert.equal(lineEpochRange({ startMs: null }, { timestamp: 2, text: "x" }), null);
 });
 
@@ -87,7 +87,8 @@ test("trackRange maps capture time through gaps and the track's own start", () =
 test("expiry dates and days left", () => {
   const day = 24 * 60 * 60 * 1000;
   assert.equal(recordingExpiresAt(T0, 30), T0 + 30 * day);
-  assert.equal(recordingExpiresAt(T0, 0), null);
+  assert.equal(recordingExpiresAt(T0, 0), T0 + 30 * day);
+  assert.equal(recordingExpiresAt(null, 30), null);
   assert.equal(daysLeft(T0 + 30 * day, T0 + 0.5 * day), 30);
   assert.equal(daysLeft(T0, T0 + day), 0);
 });

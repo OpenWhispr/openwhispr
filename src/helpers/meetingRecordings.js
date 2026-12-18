@@ -196,7 +196,6 @@ class MeetingRecordings {
           "voip",
           out,
         ]);
-        fs.rmSync(pcm, { force: true });
       } catch (error) {
         debugLogger.warn(
           "Meeting recording encode failed",
@@ -204,8 +203,16 @@ class MeetingRecordings {
           "meeting"
         );
         fs.rmSync(out, { force: true });
-        fs.rmSync(pcm, { force: true });
         delete manifest.tracks[source];
+      }
+      try {
+        fs.rmSync(pcm, { force: true });
+      } catch (error) {
+        debugLogger.warn(
+          "Meeting recording capture file could not be removed",
+          { source, error: error.message },
+          "meeting"
+        );
       }
     }
     if (!this._exists(manifest.noteId, manifest.id)) return null;
@@ -360,7 +367,6 @@ class MeetingRecordings {
   }
 
   sweep(retentionDays, now = this.now()) {
-    if (!(retentionDays > 0)) return 0;
     let deleted = 0;
     for (const noteId of this._noteIds()) {
       let names = [];

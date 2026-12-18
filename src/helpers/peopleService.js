@@ -338,21 +338,30 @@ class PeopleService {
         target.isSelf ? null : existingProfileId,
         target.name
       );
-      const next = segments.map((entry) => {
-        if (entry.speaker !== speakerId) return entry;
-        const lockedElsewhere =
+      const lockedElsewhere = (entry) =>
+        Boolean(
           (entry.speakerLocked || entry.speakerLockSource === "user") &&
           entry.speakerName &&
-          !sameName(entry.speakerName, target.name);
-        return lockedElsewhere ? entry : lockToName(entry, target.name);
-      });
+          !sameName(entry.speakerName, target.name)
+        );
+      const named = segments.filter(
+        (entry) => entry.speaker === speakerId && !lockedElsewhere(entry)
+      );
+      const next = segments.map((entry) =>
+        named.includes(entry) ? lockToName(entry, target.name) : entry
+      );
       this._writeTranscript(noteId, next);
       const result = await this.voiceClips.confirm({
         noteId,
         person: { ...target, displayName: target.name, profileId: existingProfileId },
         scope: "speaker",
-        lines: segments.filter((entry) => entry.speaker === speakerId).map(asLine),
-        otherLines: otherLines(speakerId),
+        lines: named.map(asLine),
+        otherLines: [
+          ...otherLines(speakerId),
+          ...segments
+            .filter((entry) => entry.speaker === speakerId && lockedElsewhere(entry))
+            .map(asLine),
+        ],
       });
       const profileId = result?.profileId ?? existingProfileId;
       if (profileId != null && !target.isSelf && existingProfileId == null) {

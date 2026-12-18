@@ -57,3 +57,29 @@ test("diarization keeps a reviewed mark and adds the recording", async () => {
   assert.equal(merged.speakerReviewed, true);
   assert.equal(merged.speakerName, "Tomas");
 });
+
+test("only a name the owner gave a line counts as the owner's label", async () => {
+  const { labelledByOwner } = await import("../../src/utils/voiceLines.ts");
+  const base = { id: "a", text: "Hello", source: "system", timestamp: 4, speaker: "speaker_0" };
+  assert.equal(
+    labelledByOwner({
+      ...base,
+      speakerName: "Ada",
+      speakerLocked: true,
+      speakerLockSource: "user",
+    }),
+    true
+  );
+  assert.equal(labelledByOwner({ ...base, speakerName: "Ada", speakerLocked: true }), true);
+  assert.equal(
+    labelledByOwner({
+      ...base,
+      speakerName: "Ada",
+      speakerLocked: true,
+      speakerLockSource: "diarization",
+    }),
+    false
+  );
+  assert.equal(labelledByOwner({ ...base, speakerName: "Ada" }), false);
+  assert.equal(labelledByOwner({ ...base, suggestedName: "Ada", suggestedProfileId: 3 }), false);
+});

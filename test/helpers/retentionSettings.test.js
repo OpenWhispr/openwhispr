@@ -130,6 +130,38 @@ test("no sweep runs before the renderer has synced the persisted settings", () =
   assert.deepEqual(sweeps, []);
 });
 
+test("meeting recordings are only swept by age once the settings are synced", () => {
+  const IPCHandlers = require("../../src/helpers/ipcHandlers");
+  const calls = [];
+  const context = {
+    _retentionSettingsSynced: false,
+    _retentionSettings: { ...DEFAULT_RETENTION_SETTINGS, meetingAudioRetentionDays: 90 },
+    _meetingAudioRetentionDays: IPCHandlers.prototype._meetingAudioRetentionDays,
+    meetingRecordings: {
+      sweep: (days) => {
+        calls.push(["sweep", days]);
+        return 0;
+      },
+      deleteOrphans: (ids) => {
+        calls.push(["orphans", ids]);
+        return 0;
+      },
+    },
+    databaseManager: { getAllNoteIds: () => [1, 2] },
+  };
+
+  IPCHandlers.prototype._sweepMeetingRecordings.call(context);
+  assert.deepEqual(calls, [["orphans", [1, 2]]]);
+
+  context._retentionSettingsSynced = true;
+  calls.length = 0;
+  IPCHandlers.prototype._sweepMeetingRecordings.call(context);
+  assert.deepEqual(calls, [
+    ["sweep", 90],
+    ["orphans", [1, 2]],
+  ]);
+});
+
 test("the first sync sweeps even when the user's settings match the defaults", () => {
   let current = { ...DEFAULT_RETENTION_SETTINGS };
   let synced = false;

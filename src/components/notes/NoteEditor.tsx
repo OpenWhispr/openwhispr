@@ -82,7 +82,7 @@ import {
   resolveSegmentSpeakerName,
   serializeTranscriptSegments,
 } from "../../utils/transcriptSpeakerState";
-import { toVoiceLine, voiceLines } from "../../utils/voiceLines";
+import { labelledByOwner, toVoiceLine, voiceLines } from "../../utils/voiceLines";
 import {
   assignSegmentsToSpeakerTarget,
   getSpeakerNumber,
@@ -892,6 +892,25 @@ export default function NoteEditor({
         onLiveSpeakerLock?.(speakerId, displayName, recorderName);
       }
       const currentClusterMapped = speakerMappings[speakerId];
+      const clusterRows = segments.filter(
+        (s) => s.speaker === speakerId && (!scopeSelfSpeaker || s.recorderName === recorderName)
+      );
+      const distinctLockedNames = new Set(
+        clusterRows
+          .filter((s) => isTranscriptSpeakerLocked(s) && s.speakerName)
+          .map((s) => s.speakerName!)
+      );
+      const hasUnlockedOrMixedSibling = clusterRows.some(
+        (s) => !isTranscriptSpeakerLocked(s) || !s.speakerName || distinctLockedNames.size > 1
+      );
+      const preservesLockedTurn = (s: TranscriptSegment) =>
+        isTranscriptSpeakerLocked(s) &&
+        Boolean(s.speakerName) &&
+        s.speakerName !== displayName &&
+        ((currentClusterMapped
+          ? s.speakerName !== currentClusterMapped
+          : hasUnlockedOrMixedSibling) ||
+          Boolean(s.speaker?.startsWith("override_") && speakerId !== s.speaker));
       // The reserved self ID is shared by recording sessions. Its corrections
       // live on those sessions' rows, never in a mapping that renames all of them.
       if (!scopeSelfSpeaker) {
@@ -903,8 +922,12 @@ export default function NoteEditor({
           email,
           profileId,
           {
-            lines: voiceLines(segments.filter((segment) => segment.speaker === speakerId)),
-            otherLines: voiceLines(segments.filter((segment) => segment.speaker !== speakerId)),
+            lines: voiceLines(clusterRows.filter((segment) => !preservesLockedTurn(segment))),
+            otherLines: voiceLines(
+              segments.filter(
+                (segment) => segment.speaker !== speakerId || preservesLockedTurn(segment)
+              )
+            ),
             isSelf: isYouSpeakerName(profileName, t("notes.speaker.you")),
           }
         );
@@ -917,17 +940,6 @@ export default function NoteEditor({
         return;
       }
 
-      const clusterRows = displaySegments.filter(
-        (s) => s.speaker === speakerId && (!scopeSelfSpeaker || s.recorderName === recorderName)
-      );
-      const distinctLockedNames = new Set(
-        clusterRows
-          .filter((s) => isTranscriptSpeakerLocked(s) && s.speakerName)
-          .map((s) => s.speakerName!)
-      );
-      const hasUnlockedOrMixedSibling = clusterRows.some(
-        (s) => !isTranscriptSpeakerLocked(s) || !s.speakerName || distinctLockedNames.size > 1
-      );
       const detachedOverridesByName = new Map<string, string>();
       const resolveDetachedOverrideId = (lockedName: string) => {
         const existing = detachedOverridesByName.get(lockedName);
@@ -945,16 +957,7 @@ export default function NoteEditor({
         if (s.speaker !== speakerId || (scopeSelfSpeaker && s.recorderName !== recorderName)) {
           return s;
         }
-        const preserveLockedTurn =
-          isTranscriptSpeakerLocked(s) &&
-          Boolean(s.speakerName) &&
-          s.speakerName !== displayName &&
-          ((currentClusterMapped
-            ? s.speakerName !== currentClusterMapped
-            : hasUnlockedOrMixedSibling) ||
-            Boolean(s.speaker?.startsWith("override_") && speakerId !== s.speaker));
-
-        if (preserveLockedTurn && s.speakerName) {
+        if (preservesLockedTurn(s) && s.speakerName) {
           return lockTranscriptSpeaker(s, {
             speaker: s.speaker?.startsWith("override_")
               ? s.speaker
@@ -1113,7 +1116,7 @@ export default function NoteEditor({
           }
         );
         const liveLine = toVoiceLine(targetSeg);
-        if (liveLine) {
+        if (liveLine && !labelledByOwner(targetSeg)) {
           void window.electronAPI?.voiceRecordReview?.({
             noteId: note.id,
             line: liveLine,
@@ -1238,6 +1241,8 @@ export default function NoteEditor({
             lines: [line],
             otherLines: voiceLines(displaySegments.filter((segment) => segment.id !== target.id)),
           });
+        }
+        if (target && line && !labelledByOwner(target)) {
           void window.electronAPI?.voiceRecordReview?.({
             noteId: note.id,
             line,
