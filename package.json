@@ -129,7 +129,7 @@
     "tsx": "^4.23.1",
     "typescript": "^6.0.2",
     "typescript-eslint": "^8.58.1",
-    "vite": "^8.1.6"
+    "vite": "^8.4.4"
   },
   "dependencies": {
     "@ai-sdk/amazon-bedrock": "^4.0.226",
