@@ -108,7 +108,9 @@ export default function PrivacyDataScreen() {
     if (clearingHistoryRef.current) return;
     confirmDestructive(
       'Clear Transcription History',
-      'All dictations and uploaded transcriptions in your history, and any audio kept for retries, will be permanently deleted from this device. Notes and meetings are not affected.',
+      cloudBackupEnabled && signedIn
+        ? 'All dictations and uploaded transcriptions in your history, and any audio kept for retries, will be permanently deleted from this device and your cloud backup. Notes and meetings are not affected.'
+        : 'All dictations and uploaded transcriptions in your history, and any audio kept for retries, will be permanently deleted from this device. Notes and meetings are not affected.',
       async () => {
         if (clearingHistoryRef.current) return;
         clearingHistoryRef.current = true;
@@ -125,7 +127,7 @@ export default function PrivacyDataScreen() {
       },
       { destructiveLabel: 'Clear History' },
     );
-  }, [clearTranscripts]);
+  }, [clearTranscripts, cloudBackupEnabled, signedIn]);
 
   const canClearHistory =
     !isClearingHistory &&

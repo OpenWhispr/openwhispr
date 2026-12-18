@@ -48,10 +48,18 @@ function audioDurationMsFor(transcript: Transcript): number | null {
   return null;
 }
 
-function toPushInput(transcript: Transcript): {
+function safeCreatedAtIso(createdAt: number): string {
+  return Number.isFinite(createdAt)
+    ? new Date(createdAt).toISOString()
+    : new Date().toISOString();
+}
+
+type CreateItem = {
   localId: string;
   payload: TranscriptionPushInput;
-} {
+};
+
+function toPushInput(transcript: Transcript): CreateItem {
   const clientTranscriptionId =
     transcript.clientTranscriptionId ?? transcript.jobId ?? transcript.id;
   return {
@@ -64,14 +72,51 @@ function toPushInput(transcript: Transcript): {
       model: transcript.inferenceRoute?.modelId ?? null,
       audio_duration_ms: audioDurationMsFor(transcript),
       status: 'completed',
-      created_at: new Date(transcript.createdAt).toISOString(),
+      created_at: safeCreatedAtIso(transcript.createdAt),
     },
   };
 }
 
+async function createAndAcknowledge(
+  items: CreateItem[],
+  checkpoint: SyncCheckpoint,
+): Promise<void> {
+  checkpoint(true);
+  const created = await batchCreateTranscriptions(items.map((item) => item.payload));
+  checkpoint();
+
+  const byClientId = new Map(created.map((row) => [row.client_transcription_id, row]));
+  const syncedAt = Date.now();
+  const acks: TranscriptionSyncAck[] = [];
+  let unmatched = 0;
+
+  for (const item of items) {
+    const remote = byClientId.get(item.payload.client_transcription_id);
+    if (remote) {
+      acks.push({
+        localId: item.localId,
+        cloudId: remote.id,
+        clientTranscriptionId: item.payload.client_transcription_id,
+        syncedAt,
+      });
+    } else {
+      unmatched += 1;
+    }
+  }
+
+  if (acks.length > 0) {
+    await useTranscriptStore.getState().markTranscriptionsSynced(acks);
+  }
+  if (unmatched > 0) {
+    Sentry.captureMessage(
+      `pushTranscriptions: ${unmatched}/${items.length} create rows had no matching server response`,
+      'warning',
+    );
+  }
+}
+
 export async function pushTranscriptions(checkpoint: SyncCheckpoint = uncheckedSync): Promise<void> {
   checkpoint();
-  let failed = 0;
 
   const pendingDeletes = getPendingTranscriptionDeletes();
   for (let i = 0; i < pendingDeletes.length; i += PUSH_BATCH_SIZE) {
@@ -86,78 +131,52 @@ export async function pushTranscriptions(checkpoint: SyncCheckpoint = uncheckedS
       if (error instanceof SyncCancelledError) throw error;
       checkpoint();
       if (isPolicyCloudBackupBlocked(error) || isEndpointUnavailableStatus(error)) throw error;
-      failed += 1;
       Sentry.captureException(error, { tags: { sync: 'pushTranscriptions.delete' } });
     }
   }
 
-  const store = useTranscriptStore.getState();
-  if (!store.isLoaded) {
-    await store.loadTranscripts();
-  }
+  const pendingCreates = (await useTranscriptStore.getState().getUnsyncedTranscripts()).map(
+    toPushInput,
+  );
   checkpoint();
-
-  const pendingCreates = useTranscriptStore
-    .getState()
-    .transcripts.filter(
-      (t) =>
-        !t.cloudId &&
-        !t.localOnly &&
-        t.status !== 'failed' &&
-        typeof t.text === 'string' &&
-        t.text.trim().length > 0,
-    )
-    .map(toPushInput);
 
   for (let i = 0; i < pendingCreates.length; i += PUSH_BATCH_SIZE) {
     const chunk = pendingCreates.slice(i, i + PUSH_BATCH_SIZE);
     try {
-      checkpoint(true);
-      const created = await batchCreateTranscriptions(chunk.map((item) => item.payload));
-      checkpoint();
-
-      const byClientId = new Map(created.map((row) => [row.client_transcription_id, row]));
-      const syncedAt = Date.now();
-      const acks: TranscriptionSyncAck[] = [];
-      let unmatched = 0;
-
-      for (const item of chunk) {
-        const remote = byClientId.get(item.payload.client_transcription_id);
-        if (remote) {
-          acks.push({
-            localId: item.localId,
-            cloudId: remote.id,
-            clientTranscriptionId: item.payload.client_transcription_id,
-            syncedAt,
-          });
-        } else {
-          unmatched += 1;
-        }
-      }
-
-      if (acks.length > 0) {
-        await useTranscriptStore.getState().markTranscriptionsSynced(acks);
-      }
-      if (unmatched > 0) {
-        Sentry.captureMessage(
-          `pushTranscriptions: ${unmatched}/${chunk.length} create rows had no matching server response`,
-          'warning',
-        );
-      }
+      await createAndAcknowledge(chunk, checkpoint);
     } catch (error) {
       if (error instanceof SyncCancelledError) throw error;
       checkpoint();
       if (isPolicyCloudBackupBlocked(error) || isEndpointUnavailableStatus(error)) throw error;
       if (isTerminal(error)) {
-        Sentry.captureException(error, { tags: { sync: 'pushTranscriptions.create.terminal' } });
+        if (chunk.length === 1) {
+          await useTranscriptStore.getState().markTranscriptionsRejected([chunk[0].localId]);
+          Sentry.captureException(error, { tags: { sync: 'pushTranscriptions.create.terminal' } });
+          continue;
+        }
+        // Isolate a single malformed row so it does not poison valid rows in the same batch.
+        for (const item of chunk) {
+          try {
+            await createAndAcknowledge([item], checkpoint);
+          } catch (itemError) {
+            if (itemError instanceof SyncCancelledError) throw itemError;
+            checkpoint();
+            if (isPolicyCloudBackupBlocked(itemError) || isEndpointUnavailableStatus(itemError)) {
+              throw itemError;
+            }
+            if (isTerminal(itemError)) {
+              await useTranscriptStore.getState().markTranscriptionsRejected([item.localId]);
+              Sentry.captureException(itemError, {
+                tags: { sync: 'pushTranscriptions.create.terminal' },
+              });
+            } else {
+              Sentry.captureException(itemError, { tags: { sync: 'pushTranscriptions.create' } });
+            }
+          }
+        }
       } else {
-        failed += 1;
         Sentry.captureException(error, { tags: { sync: 'pushTranscriptions.create' } });
       }
     }
-  }
-
-  if (failed > 0) {
-    throw new Error(`pushTranscriptions: ${failed} batch(es) failed`);
   }
 }

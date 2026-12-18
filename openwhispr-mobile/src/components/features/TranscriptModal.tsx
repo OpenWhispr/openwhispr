@@ -13,6 +13,7 @@ interface TranscriptModalProps {
   transcript: Transcript | null;
   visible: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   onSaveAsNote?: (text: string) => void;
 }
 
@@ -20,6 +21,7 @@ export function TranscriptModal({
   transcript,
   visible,
   onClose,
+  onDismiss,
   onSaveAsNote,
 }: TranscriptModalProps) {
   const [activeTab, setActiveTab] = useState<'cleaned' | 'original'>('cleaned');
@@ -28,22 +30,23 @@ export function TranscriptModal({
     setActiveTab('cleaned');
   }, [transcript?.id]);
 
-  if (!transcript) return null;
-
   const hasOriginalComparison = Boolean(
-    transcript.originalText && transcript.originalText !== transcript.text,
+    transcript?.originalText && transcript.originalText !== transcript.text,
   );
-  const displayText =
-    hasOriginalComparison && activeTab === 'original'
+  const displayText = transcript
+    ? hasOriginalComparison && activeTab === 'original'
       ? (transcript.originalText ?? transcript.text)
-      : transcript.text;
+      : transcript.text
+    : '';
 
   const copyToClipboard = async () => {
+    if (!displayText) return;
     await Clipboard.setStringAsync(displayText);
     safeHaptics('success');
   };
 
   const shareTranscript = async () => {
+    if (!displayText) return;
     try {
       await Share.share({ message: displayText });
     } catch {
@@ -53,16 +56,18 @@ export function TranscriptModal({
 
   return (
     <Modal
-      visible={visible}
+      visible={visible && Boolean(transcript)}
       animationType="slide"
       presentationStyle="pageSheet"
       onRequestClose={onClose}
+      onDismiss={onDismiss}
     >
-      <SafeAreaView
-        edges={['left', 'right']}
-        className="flex-1"
-        style={{ backgroundColor: 'transparent' }}
-      >
+      {transcript ? (
+        <SafeAreaView
+          edges={['left', 'right']}
+          className="flex-1"
+          style={{ backgroundColor: 'transparent' }}
+        >
         <View className="flex-row items-center justify-between px-6 pt-12 pb-3">
           <View className="flex-row items-center flex-1">
             <Text className="text-sm text-secondaryLabel">
@@ -126,15 +131,21 @@ export function TranscriptModal({
           <Text className="text-lg text-label leading-7 pb-8">{displayText}</Text>
         </ScrollView>
 
-        <View className="px-6 py-4 border-t border-separator flex-row gap-2.5">
+        <View className="px-4 py-4 border-t border-separator flex-row gap-2">
           <Pressable
             onPress={copyToClipboard}
+            accessibilityRole="button"
             style={{ borderCurve: 'continuous' }}
             className="relative flex-1 flex-row items-center justify-center py-3 px-2 bg-link rounded-lg active:opacity-90"
           >
             <GradientGlassSurface radius={8} />
             <SystemIcon name="doc.on.doc" mdName="Copy" size={16} color="#FFFFFF" />
-            <Text className="ml-1.5 text-sm font-semibold text-white" numberOfLines={1}>
+            <Text
+              className="ml-1.5 text-sm font-semibold text-white"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+            >
               Copy
             </Text>
           </Pressable>
@@ -142,27 +153,40 @@ export function TranscriptModal({
             <Pressable
               testID="transcript-save-as-note-button"
               onPress={() => onSaveAsNote(displayText)}
+              accessibilityRole="button"
               style={{ borderCurve: 'continuous' }}
               className="flex-1 flex-row items-center justify-center py-3 px-2 bg-tertiarySystemFill rounded-lg active:opacity-70"
             >
               <SystemIcon name="note.text.badge.plus" mdName="FilePlus" size={16} color="label" />
-              <Text className="ml-1.5 text-sm font-semibold text-label" numberOfLines={1}>
+              <Text
+                className="ml-1.5 text-sm font-semibold text-label"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+              >
                 Save Note
               </Text>
             </Pressable>
           ) : null}
           <Pressable
             onPress={shareTranscript}
+            accessibilityRole="button"
             style={{ borderCurve: 'continuous' }}
             className="flex-1 flex-row items-center justify-center py-3 px-2 bg-tertiarySystemFill rounded-lg active:opacity-70"
           >
             <SystemIcon name="square.and.arrow.up" mdName="Share2" size={16} color="label" />
-            <Text className="ml-1.5 text-sm font-semibold text-label" numberOfLines={1}>
+            <Text
+              className="ml-1.5 text-sm font-semibold text-label"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+            >
               Share
             </Text>
           </Pressable>
         </View>
       </SafeAreaView>
+      ) : null}
     </Modal>
   );
 }

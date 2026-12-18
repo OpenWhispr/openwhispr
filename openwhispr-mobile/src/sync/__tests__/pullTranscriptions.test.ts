@@ -16,10 +16,12 @@ jest.mock('@/data/remote/transcriptionsApi', () => ({
   fetchTranscriptions: (...args: unknown[]) => mockFetchTranscriptions(...args),
 }));
 
+let mockHistoryEpoch = 1;
 const mockApplySyncedTranscriptions = jest.fn(async () => undefined);
 jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: {
     getState: () => ({
+      getHistoryEpoch: () => mockHistoryEpoch,
       applySyncedTranscriptions: mockApplySyncedTranscriptions,
     }),
   },
@@ -27,6 +29,7 @@ jest.mock('@/store/useTranscriptStore', () => ({
 
 import { pullTranscriptions } from '../pullTranscriptions';
 import { TRANSCRIPTIONS_CURSOR_KEY } from '../pullCursors';
+import { SyncStalledError } from '../syncContext';
 import type { RemoteTranscription } from '@/data/remote/transcriptionsApi';
 
 function remoteRow(overrides: Partial<RemoteTranscription> = {}): RemoteTranscription {
@@ -53,9 +56,10 @@ describe('pullTranscriptions', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockSyncState.clear();
+    mockHistoryEpoch = 1;
   });
 
-  it('walks snapshot pages with before cursor and stores max updated_at', async () => {
+  it('walks snapshot pages with before cursor, batches apply, and stores normalized max updated_at', async () => {
     const firstPage = Array.from({ length: 100 }, (_, i) =>
       remoteRow({
         id: `cloud-${i}`,
@@ -69,7 +73,7 @@ describe('pullTranscriptions', () => {
         id: 'cloud-100',
         client_transcription_id: 'client-100',
         created_at: '2026-12-04T10:00:00.000Z',
-        updated_at: '2026-12-05T16:00:00.000Z',
+        updated_at: '2026-12-05T16:00:00.500Z',
       }),
     ];
 
@@ -84,28 +88,32 @@ describe('pullTranscriptions', () => {
       limit: 100,
       before: firstPage[99].created_at,
     });
-    expect(mockApplySyncedTranscriptions).toHaveBeenCalledTimes(2);
-    expect(mockSyncState.get(TRANSCRIPTIONS_CURSOR_KEY)).toBe('2026-12-05T16:00:00.000Z');
+    expect(mockApplySyncedTranscriptions).toHaveBeenCalledTimes(1);
+    expect(mockApplySyncedTranscriptions).toHaveBeenCalledWith(
+      [...firstPage, ...secondPage],
+      1,
+    );
+    expect(mockSyncState.get(TRANSCRIPTIONS_CURSOR_KEY)).toBe('2026-12-05T16:00:00.500Z');
   });
 
-  it('uses since delta cursor on subsequent pulls and stops on stale cursor', async () => {
+  it('applies delta overlap on subsequent pulls and throws SyncStalledError without saving cursor on stall', async () => {
     mockSyncState.set(TRANSCRIPTIONS_CURSOR_KEY, '2026-12-05T16:00:00.000Z');
     const stuckPage = Array.from({ length: 100 }, (_, i) =>
       remoteRow({
         id: `cloud-${i}`,
-        updated_at: '2026-12-05T16:00:00.000Z',
+        // Matches overlap-adjusted cursor so nextCursor === cursor triggers stall.
+        updated_at: '2026-12-05T15:59:50.000Z',
       }),
     );
     mockFetchTranscriptions.mockResolvedValueOnce(stuckPage);
 
-    await pullTranscriptions();
+    await expect(pullTranscriptions()).rejects.toBeInstanceOf(SyncStalledError);
 
-    expect(mockFetchTranscriptions).toHaveBeenCalledTimes(1);
     expect(mockFetchTranscriptions).toHaveBeenCalledWith({
       limit: 100,
-      since: '2026-12-05T16:00:00.000Z',
+      since: '2026-12-05T15:59:50.000Z',
     });
-    expect(mockApplySyncedTranscriptions).toHaveBeenCalledWith(stuckPage);
+    expect(mockSyncState.get(TRANSCRIPTIONS_CURSOR_KEY)).toBe('2026-12-05T16:00:00.000Z');
   });
 
   it('leaves cursor untouched when initial snapshot is empty', async () => {

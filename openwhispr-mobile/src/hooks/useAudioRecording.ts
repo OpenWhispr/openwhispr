@@ -25,6 +25,7 @@ import {
 import {
   acquireCaptureLease,
   isCaptureLeaseHeld,
+  isDictationLeaseHeld,
   releaseCaptureLease,
   type CaptureLeaseOwner,
 } from '../lib/captureLease';
@@ -46,6 +47,10 @@ import {
   getDefaultRecorderOptions,
 } from '../utils/expoAudio';
 import { useAudioRecorder } from 'expo-audio';
+
+const ACTIVE_DICTATION_REFUSAL = 'Another recording is already in progress.';
+
+let nextDictationLeaseId = 0;
 
 export interface UseAudioRecordingOptions {
   onComplete?: (text: string) => void;
@@ -125,6 +130,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   const openRef = useRef(false);
   // All in-app recordings park the keyboard's warm mic for as long as they capture so its
   // 10-minute idle timeout cannot deactivate AVAudioSession underneath AVAudioRecorder.
+  const dictationLeaseOwnerRef = useRef<`in-app-dictation:${string}`>(
+    `in-app-dictation:${++nextDictationLeaseId}`,
+  );
   const leaseOwnerRef = useRef<Exclude<CaptureLeaseOwner, 'meeting-cloud'> | null>(null);
   // An acquire can still be pending when the hook unmounts; it must not leave the lease held.
   const mountedRef = useRef(true);
@@ -133,9 +141,12 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   const audioRecorder = useAudioRecorder(recorderOptions);
   const isSupported = isExpoAudioAvailable() && !!audioRecorder;
   const allowsBackgroundRecording = options.allowsBackgroundRecording === true;
-  const leaseOwner: Exclude<CaptureLeaseOwner, 'meeting-cloud'> =
+  const requestedLeaseOwner =
     options.captureLeaseOwner ?? (allowsBackgroundRecording ? 'meeting-local' : 'in-app-dictation');
-  const isMeetingCapture = leaseOwner === 'meeting-local';
+  const isMeetingCapture = requestedLeaseOwner === 'meeting-local';
+  const leaseOwner: Exclude<CaptureLeaseOwner, 'meeting-cloud'> = isMeetingCapture
+    ? 'meeting-local'
+    : dictationLeaseOwnerRef.current;
   const saveToHistory = options.saveToHistory !== false;
   const cleanup = options.cleanup !== false;
   const isCancelled = (): boolean => options.shouldCancel?.() === true;
@@ -149,11 +160,28 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     releaseCaptureLease(heldOwner);
   };
 
-  // The recorder belongs to this hook and goes down with it, so the lease must too.
+  const isMeetingCaptureRef = useRef(isMeetingCapture);
+  isMeetingCaptureRef.current = isMeetingCapture;
+  const recorderRef = useRef(audioRecorder);
+  recorderRef.current = audioRecorder;
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (!isMeetingCaptureRef.current && openRef.current && !stoppingRef.current) {
+        openRef.current = false;
+        recordingStartedAtRef.current = null;
+        const uri = recorderRef.current?.uri;
+        Promise.resolve(recorderRef.current?.stop())
+          .catch(() => undefined)
+          .finally(() => {
+            releaseLease();
+            if (uri && typeof FileSystem.deleteAsync === 'function') {
+              FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+            }
+          });
+        return;
+      }
       releaseLease();
     };
   }, []);
@@ -180,6 +208,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       // hooks that are not the meeting recorder are refused.
       if (!isMeetingCapture && isCaptureLeaseHeld()) {
         throw new Error(MEETING_RECORDING_REFUSAL);
+      }
+      if (!isMeetingCapture && !leaseOwnerRef.current && isDictationLeaseHeld()) {
+        throw new Error(ACTIVE_DICTATION_REFUSAL);
       }
       const { expoAudio: audioModule, audioRecorder: recorder } = ensureAudioSupport();
 
@@ -273,12 +304,12 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     }
   };
 
-  const stopRecording = async () => {
+  const stopRecording = async (): Promise<void> => {
     let sourceUriToDiscard: string | null = null;
     try {
       const { audioRecorder: recorder } = ensureAudioSupport();
 
-      if (!isRecording || stoppingRef.current) {
+      if ((!isRecording && !openRef.current) || stoppingRef.current) {
         return;
       }
 
@@ -295,9 +326,12 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         recordingStartedAtRef.current = null;
         openRef.current = false;
       } catch (stopError) {
-        if (!paused) throw stopError;
         recordingStartedAtRef.current = null;
         openRef.current = false;
+        if (!paused) {
+          setIsRecording(false);
+          throw stopError;
+        }
       } finally {
         stoppingRef.current = false;
         // Also on a rejected stop: a failed stop must not leave the keyboard's mic parked.
@@ -370,7 +404,12 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
           options.onLocalModelMissing
         ) {
           if (saveToHistory) {
-            await addFailedRecording(retained, transcriptionProvider, transcribeError);
+            await addFailedRecording(
+              retained,
+              transcriptionProvider,
+              clientTranscriptionId,
+              transcribeError,
+            );
           }
           options.onLocalModelMissing(
             () => {
@@ -384,7 +423,12 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         // reuse it, then hand the billing/retry decision to the caller.
         if (isUsageLimitError(transcribeError) && options.onUsageLimitReached) {
           if (saveToHistory) {
-            await addFailedRecording(retained, transcriptionProvider, transcribeError);
+            await addFailedRecording(
+              retained,
+              transcriptionProvider,
+              clientTranscriptionId,
+              transcribeError,
+            );
           }
           await options.onUsageLimitReached(transcribeError, () =>
             retryWithCloud(retained, clientTranscriptionId, captureContext),
@@ -394,7 +438,12 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
           return;
         }
         if (saveToHistory) {
-          await addFailedRecording(retained, transcriptionProvider, transcribeError);
+          await addFailedRecording(
+            retained,
+            transcriptionProvider,
+            clientTranscriptionId,
+            transcribeError,
+          );
         } else {
           await discardRetainedAudio(retained);
         }
@@ -439,6 +488,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   const addFailedRecording = async (
     retained: RetainedRecordingAudio,
     provider: TranscriptionProvider,
+    clientTranscriptionId: string,
     error: unknown,
   ) => {
     try {
@@ -456,6 +506,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         cleanupUnavailable: jobRouteRef.current.cleanupUnavailable,
         requestContext: 'recording',
         jobId: retained.id,
+        clientTranscriptionId,
         errorMessage: toFriendlyTranscriptionErrorMessage(error),
       });
     } catch (failedRowError) {
@@ -545,6 +596,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       cleanupWarning: processedResult.transcription.cleanupWarning,
       requestContext: 'recording',
       jobId: retained.id,
+      clientTranscriptionId,
     }).then(
       () => true,
       () => false,
@@ -584,7 +636,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       if (!saveToHistory) {
         await discardRetainedAudio(retained);
       } else if (!isNoSpeechError(error)) {
-        await addFailedRecording(retained, 'cloud', error);
+        await addFailedRecording(retained, 'cloud', clientTranscriptionId, error);
       }
       options.onError?.(
         isNoSpeechError(error) ? new Error(NO_SPEECH_ERROR_MESSAGE) : (error as Error),

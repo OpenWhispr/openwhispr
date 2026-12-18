@@ -24,17 +24,16 @@ jest.mock('@/data/remote/transcriptionsApi', () => ({
 }));
 
 import type { Transcript } from '@/types';
-const mockLoadTranscripts = jest.fn(async () => undefined);
+const mockGetUnsyncedTranscripts = jest.fn<Promise<Transcript[]>, []>(async () => []);
 const mockMarkSynced = jest.fn(async () => undefined);
-let mockTranscriptStoreState = {
-  transcripts: [] as Transcript[],
-  isLoaded: true,
-  loadTranscripts: mockLoadTranscripts,
-  markTranscriptionsSynced: mockMarkSynced,
-};
+const mockMarkRejected = jest.fn(async () => undefined);
 jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: {
-    getState: () => mockTranscriptStoreState,
+    getState: () => ({
+      getUnsyncedTranscripts: mockGetUnsyncedTranscripts,
+      markTranscriptionsSynced: mockMarkSynced,
+      markTranscriptionsRejected: mockMarkRejected,
+    }),
   },
 }));
 
@@ -64,24 +63,19 @@ describe('pushTranscriptions', () => {
     jest.clearAllMocks();
     mockSyncState.clear();
     clearPendingTranscriptionDeletes();
-    mockTranscriptStoreState = {
-      transcripts: [],
-      isLoaded: true,
-      loadTranscripts: mockLoadTranscripts,
-      markTranscriptionsSynced: mockMarkSynced,
-    };
+    mockGetUnsyncedTranscripts.mockResolvedValue([]);
   });
 
-  it('pushes only eligible completed transcripts and acknowledges cloud IDs', async () => {
-    mockTranscriptStoreState.transcripts = [
-      transcript({ id: 'eligible-1', jobId: 'job-1' }),
-      transcript({ id: 'already-synced', cloudId: 'cloud-existing' }),
-      transcript({ id: 'local-only', localOnly: true }),
-      transcript({ id: 'failed-row', status: 'failed' }),
-      transcript({ id: 'blank-row', text: '   ' }),
-    ];
+  it('pushes unsynced transcripts with clientTranscriptionId and acknowledges cloud IDs', async () => {
+    mockGetUnsyncedTranscripts.mockResolvedValueOnce([
+      transcript({
+        id: 'eligible-1',
+        jobId: 'job-1',
+        clientTranscriptionId: 'recording-uuid-1',
+      }),
+    ]);
     mockBatchCreate.mockResolvedValueOnce([
-      { id: 'cloud-new-1', client_transcription_id: 'job-1' },
+      { id: 'cloud-new-1', client_transcription_id: 'recording-uuid-1' },
     ]);
 
     await pushTranscriptions();
@@ -89,7 +83,7 @@ describe('pushTranscriptions', () => {
     expect(mockBatchCreate).toHaveBeenCalledTimes(1);
     expect(mockBatchCreate).toHaveBeenCalledWith([
       {
-        client_transcription_id: 'job-1',
+        client_transcription_id: 'recording-uuid-1',
         text: 'Remember to call Alex',
         raw_text: 'um remember to call Alex',
         provider: 'cloud',
@@ -103,9 +97,40 @@ describe('pushTranscriptions', () => {
       expect.objectContaining({
         localId: 'eligible-1',
         cloudId: 'cloud-new-1',
-        clientTranscriptionId: 'job-1',
+        clientTranscriptionId: 'recording-uuid-1',
       }),
     ]);
+  });
+
+  it('isolates a terminal 400 row so valid sibling rows still sync and marks only the bad row rejected', async () => {
+    mockGetUnsyncedTranscripts.mockResolvedValueOnce([
+      transcript({ id: 'bad-row', clientTranscriptionId: 'cid-bad' }),
+      transcript({ id: 'good-row', clientTranscriptionId: 'cid-good' }),
+    ]);
+    const validationError = Object.assign(new Error('Bad Request'), { status: 400 });
+    mockBatchCreate
+      .mockRejectedValueOnce(validationError)
+      .mockRejectedValueOnce(validationError)
+      .mockResolvedValueOnce([{ id: 'cloud-good', client_transcription_id: 'cid-good' }]);
+
+    await pushTranscriptions();
+
+    expect(mockMarkRejected).toHaveBeenCalledWith(['bad-row']);
+    expect(mockMarkSynced).toHaveBeenCalledWith([
+      expect.objectContaining({ localId: 'good-row', cloudId: 'cloud-good' }),
+    ]);
+  });
+
+  it('handles non-finite createdAt without crashing the batch', async () => {
+    mockGetUnsyncedTranscripts.mockResolvedValueOnce([
+      transcript({ id: 'weird-date', clientTranscriptionId: 'cid-date', createdAt: Number.NaN }),
+    ]);
+    mockBatchCreate.mockResolvedValueOnce([
+      { id: 'cloud-date', client_transcription_id: 'cid-date' },
+    ]);
+
+    await expect(pushTranscriptions()).resolves.toBeUndefined();
+    expect(mockMarkSynced).toHaveBeenCalledTimes(1);
   });
 
   it('drains queued cloud deletes and drops unconfirmed IDs after two attempts', async () => {
@@ -124,7 +149,7 @@ describe('pushTranscriptions', () => {
   });
 
   it('rethrows POLICY_CLOUD_BACKUP_BLOCKED without swallowing it', async () => {
-    mockTranscriptStoreState.transcripts = [transcript({ id: 'eligible-1' })];
+    mockGetUnsyncedTranscripts.mockResolvedValueOnce([transcript({ id: 'eligible-1' })]);
     const policyError = Object.assign(new Error('blocked'), {
       status: 403,
       code: 'POLICY_CLOUD_BACKUP_BLOCKED',
@@ -135,7 +160,7 @@ describe('pushTranscriptions', () => {
   });
 
   it('rethrows 404 endpoint-unavailable errors so syncEngine can latch availability', async () => {
-    mockTranscriptStoreState.transcripts = [transcript({ id: 'eligible-1' })];
+    mockGetUnsyncedTranscripts.mockResolvedValueOnce([transcript({ id: 'eligible-1' })]);
     const missingEndpoint = Object.assign(new Error('Not Found'), { status: 404 });
     mockBatchCreate.mockRejectedValueOnce(missingEndpoint);
 

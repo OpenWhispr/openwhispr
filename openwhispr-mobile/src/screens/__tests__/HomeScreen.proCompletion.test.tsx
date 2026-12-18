@@ -23,10 +23,11 @@ const mockHandoffStoreState = {
   isTranscribing: false,
 };
 
+const mockRouterPush = jest.fn();
 jest.mock('expo-router', () => ({
   router: {
     setParams: (...args: unknown[]) => mockRouterSetParams(...args),
-    push: jest.fn(),
+    push: jest.fn((...args: unknown[]) => mockRouterPush(...args)),
     replace: jest.fn(),
   },
   useLocalSearchParams: () => mockRouteParams,
@@ -121,6 +122,16 @@ jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: (selector: (state: typeof mockTranscriptStoreState) => unknown) =>
     selector(mockTranscriptStoreState),
 }));
+const mockCreateNote = jest.fn(() => ({ id: 99 }));
+const mockGetPrivateNoteFolderId = jest.fn(() => 7);
+jest.mock('@/store/useNotesStore', () => ({
+  useNotesStore: {
+    getState: () => ({
+      createNote: mockCreateNote,
+      getPrivateNoteFolderId: mockGetPrivateNoteFolderId,
+    }),
+  },
+}));
 jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: Object.assign(
     (selector: (state: typeof mockProcessingModeStoreState) => unknown) =>
@@ -178,7 +189,17 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 }));
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/features/WaveformVisualizer', () => ({ ProcessingWaveform: () => null }));
-jest.mock('@/components/features/TranscriptModal', () => ({ TranscriptModal: () => null }));
+let latestTranscriptModalProps: {
+  visible?: boolean;
+  onDismiss?: () => void;
+  onSaveAsNote?: (text: string) => void;
+} = {};
+jest.mock('@/components/features/TranscriptModal', () => ({
+  TranscriptModal: (props: typeof latestTranscriptModalProps) => {
+    latestTranscriptModalProps = props;
+    return null;
+  },
+}));
 let mockKeyboardInstalled = true;
 let mockHasKeyboard = true;
 jest.mock('@/components/features/KeyboardSetupCard', () => ({
@@ -271,6 +292,43 @@ describe('HomeScreen recent transcriptions', () => {
     expect(screen.getAllByText(/^Dictation \d+$/)).toHaveLength(65);
     expect(screen.getByText('Dictation 0')).toBeTruthy();
     expect(screen.queryByTestId('home-history-load-more')).toBeNull();
+  });
+
+  it('saves a transcript as a note and defers iOS navigation until modal onDismiss', () => {
+    jest.clearAllMocks();
+    mockTranscriptStoreState.transcripts = [
+      {
+        id: 't1',
+        text: 'Buy oat milk tomorrow morning',
+        createdAt: 1000,
+        updatedAt: 1000,
+        provider: 'cloud',
+      },
+    ];
+    render(<HomeScreen />);
+
+    fireEvent.press(screen.getByText('Buy oat milk tomorrow morning'));
+    expect(latestTranscriptModalProps.visible).toBe(true);
+
+    act(() => {
+      latestTranscriptModalProps.onSaveAsNote?.('Buy oat milk tomorrow morning');
+      // Rapid second tap must be ignored while modal is closing.
+      latestTranscriptModalProps.onSaveAsNote?.('Buy oat milk tomorrow morning');
+    });
+
+    expect(mockCreateNote).toHaveBeenCalledTimes(1);
+    expect(mockCreateNote).toHaveBeenCalledWith(
+      'Buy oat milk tomorrow morning',
+      'Buy oat milk tomorrow morning',
+      7,
+    );
+    expect(latestTranscriptModalProps.visible).toBe(false);
+    expect(mockRouterPush).not.toHaveBeenCalled();
+
+    act(() => {
+      latestTranscriptModalProps.onDismiss?.();
+    });
+    expect(mockRouterPush).toHaveBeenCalledWith('/(tabs)/(notes)/99');
   });
 });
 

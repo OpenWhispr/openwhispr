@@ -127,6 +127,7 @@ export interface Transcript extends CleanupInferenceSnapshot {
   cloudId?: string;
   clientTranscriptionId?: string;
   syncedAt?: number;
+  syncRejected?: boolean;
 }
 
 export interface ReasoningRequest {

@@ -58,6 +58,7 @@ export type FailedTranscriptInput = {
   // The translation target the dictation was recorded with, so a retry translates it too.
   translationTarget?: string;
   jobId?: string;
+  clientTranscriptionId?: string;
   errorMessage: string;
   createdAt?: number;
 };
@@ -82,8 +83,14 @@ interface TranscriptState {
   deleteTranscript: (id: string) => Promise<void>;
   setCurrentTranscript: (transcript: Transcript | null) => void;
   clearTranscripts: () => Promise<void>;
-  applySyncedTranscriptions: (remoteItems: RemoteTranscription[]) => Promise<void>;
+  getHistoryEpoch: () => number;
+  getUnsyncedTranscripts: () => Promise<Transcript[]>;
+  applySyncedTranscriptions: (
+    remoteItems: RemoteTranscription[],
+    expectedEpoch?: number,
+  ) => Promise<void>;
   markTranscriptionsSynced: (acks: TranscriptionSyncAck[]) => Promise<void>;
+  markTranscriptionsRejected: (localIds: string[]) => Promise<void>;
   dropCloudIdsForAccountLink: () => Promise<void>;
   resetForAccountSwitch: () => Promise<void>;
 }
@@ -126,19 +133,50 @@ function requestTranscriptionSync(): void {
   }
 }
 
-function queueCloudTranscriptionDelete(cloudId: string): void {
+function loadTranscriptionDeleteQueue():
+  | typeof import('@/sync/transcriptionDeleteQueue')
+  | null {
   try {
-    const { queueTranscriptionDelete } =
-      require('@/sync/transcriptionDeleteQueue') as typeof import('@/sync/transcriptionDeleteQueue');
-    queueTranscriptionDelete(cloudId);
+    return require('@/sync/transcriptionDeleteQueue') as typeof import('@/sync/transcriptionDeleteQueue');
   } catch {
-    // Sync delete queue unavailable in isolated store tests.
+    return null;
+  }
+}
+
+function queueCloudTranscriptionDelete(cloudId: string): void {
+  const queue = loadTranscriptionDeleteQueue();
+  if (!queue) return;
+  try {
+    queue.queueTranscriptionDelete(cloudId);
+  } catch (error) {
+    if (__DEV__) {
+      console.warn('[transcripts] failed to queue cloud transcription delete:', error);
+    }
+  }
+}
+
+function getPendingDeleteCloudIds(): Set<string> {
+  const queue = loadTranscriptionDeleteQueue();
+  if (!queue) return new Set();
+  try {
+    return new Set(queue.getPendingTranscriptionDeletes().map((entry) => entry.cloudId));
+  } catch {
+    return new Set();
   }
 }
 
 function normalizeSyncedProvider(provider: string | null): TranscriptionProvider {
-  if (provider === 'local' || provider === 'byok' || provider === 'cloud') return provider;
+  if (provider === 'local' || provider?.startsWith('local-')) return 'local';
+  if (provider === 'byok') return 'byok';
   return 'cloud';
+}
+
+function normalizeSyncedRequestContext(
+  source: string | null | undefined,
+): Transcript['requestContext'] {
+  if (source === 'file' || source === 'upload') return 'file';
+  if (source === 'keyboard') return 'keyboard';
+  return undefined;
 }
 
 function parseTimestampMs(iso: string | null | undefined, fallback: number): number {
@@ -147,14 +185,9 @@ function parseTimestampMs(iso: string | null | undefined, fallback: number): num
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function matchesRemoteTranscription(local: Transcript, remote: RemoteTranscription): boolean {
-  if (local.cloudId && local.cloudId === remote.id) return true;
-  const clientId = remote.client_transcription_id;
-  if (!clientId) return false;
-  return (
-    local.clientTranscriptionId === clientId || local.jobId === clientId || local.id === clientId
-  );
-}
+// Bumped on clearTranscripts() and resetForAccountSwitch() so any pull page
+// captured before the wipe is discarded rather than repopulating cleared state.
+let historyEpoch = 0;
 
 function deleteAudioBestEffort(uri: string | undefined, message: string): Promise<void> {
   return deleteManagedTranscriptAudio(uri).catch((cleanupError) => {
@@ -290,6 +323,18 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       }
       set({ transcripts, isLoading: false, isLoaded: true });
       for (const jobId of recoveredJobIds) clearKeyboardProviderRecovery(jobId);
+      if (
+        recoveredJobIds.length > 0 &&
+        transcripts.some(
+          (row) =>
+            !row.cloudId &&
+            !row.localOnly &&
+            row.status !== 'failed' &&
+            row.text.trim().length > 0,
+        )
+      ) {
+        requestTranscriptionSync();
+      }
 
       // Reclaim every managed file no surviving row still points at — expired
       // audio (cleared above) plus orphans from interrupted captures.
@@ -431,6 +476,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           keyboardTone: transcript.keyboardTone,
           translationTarget: transcript.translationTarget,
           jobId: transcript.jobId,
+          ...(transcript.clientTranscriptionId
+            ? { clientTranscriptionId: transcript.clientTranscriptionId }
+            : {}),
           retryCount: 0,
         };
 
@@ -499,6 +547,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       }
       const retryCount = (current.retryCount ?? 0) + 1;
       const retryJobId = `${current.jobId ?? id}-retry-${Date.now()}`;
+      const retryClientTranscriptionId = current.clientTranscriptionId ?? retryJobId;
       const tempUris: string[] = [];
       let audioUri = current.audioUrl;
       let fileName = current.audioFileName;
@@ -535,6 +584,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           fileName,
           mimeType,
           jobId: retryJobId,
+          clientTranscriptionId: retryClientTranscriptionId,
           requestContext: current.requestContext ?? 'recording',
           // History holds dictations and uploads only; meetings are notes.
           purpose: scope,
@@ -567,6 +617,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           translatedTo: processed.translatedTo,
           // Retry succeeded: the row is completed and no longer retryable.
           translationTarget: undefined,
+          clientTranscriptionId: retryClientTranscriptionId,
           audioUrl: undefined,
           status: 'completed',
           errorMessage: undefined,
@@ -666,16 +717,25 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       try {
         await ensureLoaded();
         let deletedCloudId: string | undefined;
+        let audioUrlToDelete: string | undefined;
         await exclusive(async () => {
           const target = get().transcripts.find((t) => t.id === id);
           deletedCloudId = target?.cloudId;
+          audioUrlToDelete = target?.audioUrl;
           const transcripts = get().transcripts.filter((t) => t.id !== id);
           await StorageService.saveTranscripts(transcripts);
-          await deleteManagedTranscriptAudio(target?.audioUrl);
-          set({ transcripts, isLoading: false });
+          if (deletedCloudId) {
+            queueCloudTranscriptionDelete(deletedCloudId);
+          }
+          const current = get().currentTranscript;
+          set({
+            transcripts,
+            ...(current?.id === id ? { currentTranscript: null } : {}),
+            isLoading: false,
+          });
         });
+        await deleteAudioBestEffort(audioUrlToDelete, 'failed to release deleted transcript audio');
         if (deletedCloudId) {
-          queueCloudTranscriptionDelete(deletedCloudId);
           requestTranscriptionSync();
         }
       } catch (error) {
@@ -689,13 +749,21 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
 
     clearTranscripts: async () => {
       try {
+        let queuedCloudDeletes = false;
         await exclusive(async () => {
           set({ isLoading: true, error: null });
           // Read stored rows best-effort if not yet loaded so corrupted storage can still be cleared.
           const stored = get().isLoaded
             ? get().transcripts
             : await StorageService.getTranscripts().catch(() => []);
+          historyEpoch += 1;
           await StorageService.clearTranscripts();
+          for (const row of stored) {
+            if (row.cloudId) {
+              queueCloudTranscriptionDelete(row.cloudId);
+              queuedCloudDeletes = true;
+            }
+          }
           set({ transcripts: [], currentTranscript: null, isLoaded: true });
 
           try {
@@ -759,6 +827,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             set({ isLoading: false });
           }
         });
+        if (queuedCloudDeletes) {
+          requestTranscriptionSync();
+        }
       } catch (error) {
         set({
           error: getErrorMessage(error, 'Failed to clear transcription history'),
@@ -768,47 +839,130 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       }
     },
 
-    applySyncedTranscriptions: async (remoteItems) => {
+    getHistoryEpoch: () => historyEpoch,
+
+    getUnsyncedTranscripts: async () => {
+      await ensureLoaded();
+      return exclusive(async () =>
+        get().transcripts.filter(
+          (t) =>
+            !t.cloudId &&
+            !t.localOnly &&
+            !t.syncRejected &&
+            t.status !== 'failed' &&
+            typeof t.text === 'string' &&
+            t.text.trim().length > 0,
+        ),
+      );
+    },
+
+    applySyncedTranscriptions: async (remoteItems, expectedEpoch) => {
       if (remoteItems.length === 0) return;
       await ensureLoaded();
       const audioToDelete: string[] = [];
       await exclusive(async () => {
+        if (expectedEpoch !== undefined && expectedEpoch !== historyEpoch) return;
+        const pendingDeletes = getPendingDeleteCloudIds();
         const now = Date.now();
-        let next = [...get().transcripts];
+        const rows = [...get().transcripts];
+        const removedIndices = new Set<number>();
+        const byCloudId = new Map<string, number[]>();
+        const byClientId = new Map<string, number[]>();
+        const byJobId = new Map<string, number[]>();
+        const byId = new Map<string, number[]>();
+
+        const addIndex = (map: Map<string, number[]>, key: string | undefined, idx: number) => {
+          if (!key) return;
+          const bucket = map.get(key);
+          if (bucket) bucket.push(idx);
+          else map.set(key, [idx]);
+        };
+
+        const indexRow = (row: Transcript, idx: number) => {
+          addIndex(byCloudId, row.cloudId, idx);
+          addIndex(byClientId, row.clientTranscriptionId, idx);
+          addIndex(byJobId, row.jobId, idx);
+          addIndex(byId, row.id, idx);
+        };
+
+        rows.forEach((row, idx) => indexRow(row, idx));
+
+        const findMatchingIndices = (remote: RemoteTranscription): number[] => {
+          const matches = new Set<number>();
+          const collect = (map: Map<string, number[]>, key: string | null | undefined) => {
+            if (!key) return;
+            const bucket = map.get(key);
+            if (!bucket) return;
+            for (const idx of bucket) {
+              if (!removedIndices.has(idx)) matches.add(idx);
+            }
+          };
+          collect(byCloudId, remote.id);
+          if (remote.client_transcription_id) {
+            collect(byClientId, remote.client_transcription_id);
+            collect(byJobId, remote.client_transcription_id);
+            collect(byId, remote.client_transcription_id);
+          }
+          return [...matches];
+        };
+
         let mutated = false;
+        let removedCurrent = false;
+        const currentId = get().currentTranscript?.id;
 
         for (const remote of remoteItems) {
           if (remote.deleted_at) {
-            const remaining: Transcript[] = [];
-            for (const row of next) {
-              if (matchesRemoteTranscription(row, remote)) {
-                mutated = true;
-                if (row.audioUrl) audioToDelete.push(row.audioUrl);
-              } else {
-                remaining.push(row);
+            for (const idx of findMatchingIndices(remote)) {
+              const row = rows[idx];
+              removedIndices.add(idx);
+              mutated = true;
+              if (row.id === currentId) removedCurrent = true;
+              if (row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
+                audioToDelete.push(row.audioUrl);
               }
             }
-            next = remaining;
             continue;
           }
 
+          if (pendingDeletes.has(remote.id)) continue;
           if (!remote.text || !remote.text.trim()) continue;
 
-          const matchIndex = next.findIndex((row) => matchesRemoteTranscription(row, remote));
-          if (matchIndex >= 0) {
-            const existing = next[matchIndex];
+          const matchedIndices = findMatchingIndices(remote);
+          if (matchedIndices.length > 0) {
+            const idx = matchedIndices[0];
+            const existing = rows[idx];
             const nextClientId =
               remote.client_transcription_id ?? existing.clientTranscriptionId;
+            const upgradedFailed = existing.status === 'failed';
             if (
               existing.cloudId !== remote.id ||
-              existing.clientTranscriptionId !== nextClientId
+              existing.clientTranscriptionId !== nextClientId ||
+              upgradedFailed
             ) {
-              next[matchIndex] = {
+              if (
+                upgradedFailed &&
+                existing.audioUrl &&
+                !activeRetryAudioUris.has(existing.audioUrl)
+              ) {
+                audioToDelete.push(existing.audioUrl);
+              }
+              const updatedRow: Transcript = {
                 ...existing,
                 cloudId: remote.id,
                 ...(nextClientId ? { clientTranscriptionId: nextClientId } : {}),
                 syncedAt: now,
+                ...(upgradedFailed
+                  ? {
+                      text: remote.text,
+                      ...(remote.raw_text ? { originalText: remote.raw_text } : {}),
+                      status: 'completed' as const,
+                      errorMessage: undefined,
+                      audioUrl: undefined,
+                    }
+                  : {}),
               };
+              rows[idx] = updatedRow;
+              indexRow(updatedRow, idx);
               mutated = true;
             }
             continue;
@@ -819,7 +973,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           const spokenDurationMs = normalizeSpokenDurationMs(
             remote.audio_duration_ms ?? undefined,
           );
-          next.push({
+          const requestContext = normalizeSyncedRequestContext(remote.source);
+          const inserted: Transcript = {
             id: remote.client_transcription_id || `cloud-${remote.id}`,
             cloudId: remote.id,
             ...(remote.client_transcription_id
@@ -831,16 +986,26 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             createdAt,
             updatedAt,
             ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
+            ...(requestContext ? { requestContext } : {}),
             provider: normalizeSyncedProvider(remote.provider),
             status: 'completed',
             retryCount: 0,
-          });
+          };
+          const newIdx = rows.push(inserted) - 1;
+          indexRow(inserted, newIdx);
           mutated = true;
         }
 
         if (mutated) {
+          const next =
+            removedIndices.size > 0
+              ? rows.filter((_, idx) => !removedIndices.has(idx))
+              : rows;
           await StorageService.saveTranscripts(next);
-          set({ transcripts: next });
+          set({
+            transcripts: next,
+            ...(removedCurrent ? { currentTranscript: null } : {}),
+          });
         }
       });
 
@@ -857,11 +1022,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       if (acks.length === 0) return;
       await ensureLoaded();
       const byLocalId = new Map(acks.map((ack) => [ack.localId, ack]));
+      const orphanedCloudIds: string[] = [];
       await exclusive(async () => {
+        const matchedLocalIds = new Set<string>();
         let mutated = false;
         const next = get().transcripts.map((row) => {
           const ack = byLocalId.get(row.id);
           if (!ack) return row;
+          matchedLocalIds.add(row.id);
           mutated = true;
           return {
             ...row,
@@ -869,6 +1037,33 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             clientTranscriptionId: ack.clientTranscriptionId,
             syncedAt: ack.syncedAt,
           };
+        });
+        for (const ack of acks) {
+          if (!matchedLocalIds.has(ack.localId)) {
+            orphanedCloudIds.push(ack.cloudId);
+            queueCloudTranscriptionDelete(ack.cloudId);
+          }
+        }
+        if (mutated) {
+          await StorageService.saveTranscripts(next);
+          set({ transcripts: next });
+        }
+      });
+      if (orphanedCloudIds.length > 0) {
+        requestTranscriptionSync();
+      }
+    },
+
+    markTranscriptionsRejected: async (localIds) => {
+      if (localIds.length === 0) return;
+      await ensureLoaded();
+      const rejected = new Set(localIds);
+      await exclusive(async () => {
+        let mutated = false;
+        const next = get().transcripts.map((row) => {
+          if (!rejected.has(row.id) || row.syncRejected) return row;
+          mutated = true;
+          return { ...row, syncRejected: true };
         });
         if (mutated) {
           await StorageService.saveTranscripts(next);
@@ -882,9 +1077,20 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await exclusive(async () => {
         let mutated = false;
         const next = get().transcripts.map((row) => {
-          if (row.cloudId === undefined && row.syncedAt === undefined) return row;
+          if (
+            row.cloudId === undefined &&
+            row.syncedAt === undefined &&
+            row.syncRejected === undefined
+          ) {
+            return row;
+          }
           mutated = true;
-          const { cloudId: _cloudId, syncedAt: _syncedAt, ...rest } = row;
+          const {
+            cloudId: _cloudId,
+            syncedAt: _syncedAt,
+            syncRejected: _syncRejected,
+            ...rest
+          } = row;
           return rest;
         });
         if (mutated) {
@@ -895,10 +1101,14 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     },
 
     resetForAccountSwitch: async () => {
+      // Clear in-memory state immediately so no caller between the auth transition
+      // and the queued storage wipe can observe the previous user's transcripts.
+      historyEpoch += 1;
+      const snapshotBeforeClear = get().isLoaded ? get().transcripts : null;
+      set({ transcripts: [], currentTranscript: null, isLoaded: false, error: null });
       await exclusive(async () => {
-        const stored = get().isLoaded
-          ? get().transcripts
-          : await StorageService.getTranscripts().catch(() => []);
+        const stored =
+          snapshotBeforeClear ?? (await StorageService.getTranscripts().catch(() => []));
         await StorageService.clearTranscripts();
         set({ transcripts: [], currentTranscript: null, isLoaded: true, error: null });
         const audioToDelete = stored

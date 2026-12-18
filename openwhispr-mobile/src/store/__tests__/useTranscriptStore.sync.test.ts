@@ -15,6 +15,9 @@ jest.mock('@/lib/keyboardInferenceRoute', () => ({
   listPendingProviderRecoveryJobs: () => [],
   clearKeyboardProviderRecovery: jest.fn(),
 }));
+jest.mock('@/lib/keyboardDirectOutbox', () => ({
+  clearKeyboardDirectOutbox: jest.fn(async () => undefined),
+}));
 jest.mock('@/lib/providerJobActivity', () => ({ isProviderJobActive: () => false }));
 jest.mock('@/lib/transcribeAndCleanup', () => ({ transcribeAndCleanup: jest.fn() }));
 jest.mock('@/lib/transcriptionLanguage', () => ({ getPreferredTranscriptionLanguage: () => 'en' }));
@@ -40,8 +43,10 @@ jest.mock('@/sync/syncEngine', () => ({
   requestSync: (...args: unknown[]) => mockRequestSync(...args),
 }));
 const mockQueueTranscriptionDelete = jest.fn();
+let mockPendingDeletes: Array<{ cloudId: string; attempts: number }> = [];
 jest.mock('@/sync/transcriptionDeleteQueue', () => ({
   queueTranscriptionDelete: (...args: unknown[]) => mockQueueTranscriptionDelete(...args),
+  getPendingTranscriptionDeletes: () => mockPendingDeletes,
 }));
 
 let mockPersistedTranscripts: unknown[] = [];
@@ -84,6 +89,7 @@ describe('useTranscriptStore sync actions', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockPersistedTranscripts = [];
+    mockPendingDeletes = [];
     useTranscriptStore.setState({
       transcripts: [],
       currentTranscript: null,
@@ -181,5 +187,60 @@ describe('useTranscriptStore sync actions', () => {
     await useTranscriptStore.getState().resetForAccountSwitch();
     expect(useTranscriptStore.getState().transcripts).toEqual([]);
     expect(mockQueueTranscriptionDelete).not.toHaveBeenCalled();
+  });
+
+  it('skips pending cloud deletes during pull, preserves desktop metadata, and discards stale epoch pages', async () => {
+    mockPendingDeletes = [{ cloudId: 'cloud-pending-delete', attempts: 0 }];
+    const epochBeforeClear = useTranscriptStore.getState().getHistoryEpoch();
+
+    await useTranscriptStore.getState().applySyncedTranscriptions(
+      [
+        remoteRow({
+          id: 'cloud-pending-delete',
+          client_transcription_id: 'del-1',
+          text: 'Should not resurrect',
+        }),
+        remoteRow({
+          id: 'cloud-local-file',
+          client_transcription_id: 'desk-1',
+          text: 'Uploaded file from desktop',
+          provider: 'local-whisper',
+          source: 'file',
+        }),
+      ],
+      epochBeforeClear,
+    );
+
+    const rows = useTranscriptStore.getState().transcripts;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      cloudId: 'cloud-local-file',
+      provider: 'local',
+      requestContext: 'file',
+    });
+
+    await useTranscriptStore.getState().clearTranscripts();
+    expect(mockQueueTranscriptionDelete).toHaveBeenCalledWith('cloud-local-file');
+
+    // A stale pull page started before clearTranscripts must be discarded.
+    await useTranscriptStore.getState().applySyncedTranscriptions(
+      [remoteRow({ id: 'cloud-stale', client_transcription_id: 'stale-1', text: 'Stale' })],
+      epochBeforeClear,
+    );
+    expect(useTranscriptStore.getState().transcripts).toHaveLength(0);
+  });
+
+  it('queues cloud delete when a transcript is deleted while its batch-create is in flight', async () => {
+    await useTranscriptStore.getState().markTranscriptionsSynced([
+      {
+        localId: 'deleted-mid-flight',
+        cloudId: 'cloud-orphan-1',
+        clientTranscriptionId: 'cid-orphan',
+        syncedAt: Date.now(),
+      },
+    ]);
+
+    expect(mockQueueTranscriptionDelete).toHaveBeenCalledWith('cloud-orphan-1');
+    expect(mockRequestSync).toHaveBeenCalledWith('after-write');
   });
 });

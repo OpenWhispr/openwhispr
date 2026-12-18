@@ -1,6 +1,11 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { useAudioRecording } from '../useAudioRecording';
-import { acquireCaptureLease, isCaptureLeaseHeld, releaseCaptureLease } from '@/lib/captureLease';
+import {
+  acquireCaptureLease,
+  isCaptureLeaseHeld,
+  isDictationLeaseHeld,
+  releaseCaptureLease,
+} from '@/lib/captureLease';
 
 // The recording path pulls in expo-sqlite-backed stores and the whole transcription pipeline;
 // mock it away so these tests stay on the capture lease.
@@ -13,6 +18,7 @@ jest.mock('@/lib/captureLease', () => ({
   acquireCaptureLease: jest.fn(),
   releaseCaptureLease: jest.fn(),
   isCaptureLeaseHeld: jest.fn(() => false),
+  isDictationLeaseHeld: jest.fn(() => false),
 }));
 
 // permissions.ts re-exports the alert helper, which reaches nativewind through
@@ -199,7 +205,10 @@ describe('useAudioRecording capture lease', () => {
       await result.current.startRecording();
     });
     expect(order).toEqual(['acquire', 'audioMode']);
-    expect(acquireCaptureLease).toHaveBeenCalledWith('in-app-dictation');
+    expect(acquireCaptureLease).toHaveBeenCalledWith(
+      expect.stringMatching(/^in-app-dictation:\d+$/),
+    );
+    const acquiredOwner = (acquireCaptureLease as jest.Mock).mock.calls[0][0];
 
     mockRecorder.isRecording = true;
     await act(async () => {
@@ -207,7 +216,25 @@ describe('useAudioRecording capture lease', () => {
     });
 
     expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
-    expect(releaseCaptureLease).toHaveBeenCalledWith('in-app-dictation');
+    expect(releaseCaptureLease).toHaveBeenCalledWith(acquiredOwner);
+  });
+
+  it('refuses a second concurrent in-app dictation while another dictation holds the lease', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    (isDictationLeaseHeld as jest.Mock).mockReturnValueOnce(true);
+    const onError = jest.fn();
+    const { result } = renderHook(() => useAudioRecording({ onError }));
+
+    let rejection: unknown;
+    await act(async () => {
+      await result.current.startRecording().catch((error: unknown) => {
+        rejection = error;
+      });
+    });
+
+    expect((rejection as Error).message).toBe('Another recording is already in progress.');
+    expect(acquireCaptureLease).not.toHaveBeenCalled();
+    expect(mockRecorder.record).not.toHaveBeenCalled();
   });
 
   it('acquires in-app-dictation lease for background-enabled note dictation', async () => {
@@ -222,7 +249,10 @@ describe('useAudioRecording capture lease', () => {
       await result.current.startRecording();
     });
 
-    expect(acquireCaptureLease).toHaveBeenCalledWith('in-app-dictation');
+    expect(acquireCaptureLease).toHaveBeenCalledWith(
+      expect.stringMatching(/^in-app-dictation:\d+$/),
+    );
+    const acquiredOwner = (acquireCaptureLease as jest.Mock).mock.calls[0][0];
     expect(mockAudioModule.setAudioModeAsync).toHaveBeenCalledWith(
       expect.objectContaining({
         allowsBackgroundRecording: true,
@@ -233,7 +263,7 @@ describe('useAudioRecording capture lease', () => {
     await act(async () => {
       await result.current.cancelRecording();
     });
-    expect(releaseCaptureLease).toHaveBeenCalledWith('in-app-dictation');
+    expect(releaseCaptureLease).toHaveBeenCalledWith(acquiredOwner);
   });
 
   it('releases after stopRecordingRaw has stopped the recorder', async () => {

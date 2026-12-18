@@ -78,6 +78,16 @@ export function subscribeSyncCompletion(listener: (hasQueuedRun: boolean) => voi
 // 404 for a terminal per-row rejection. Mirrors fusedCleanupEndpointUnavailable.
 let snippetsEndpointUnavailable = false;
 let transcriptionsEndpointUnavailable = false;
+// Tracks an in-flight transcript wipe/re-adoption triggered by reconcileSyncIdentity
+// so runSyncNow waits for it before pushing or pulling transcriptions.
+let pendingTranscriptReconcile: Promise<void> = Promise.resolve();
+
+function queueTranscriptReconcile(op: () => Promise<void>): void {
+  const next = pendingTranscriptReconcile.then(op, op).catch((err) => {
+    Sentry.captureException(err, { tags: { sync: 'transcriptions.reconcile' } });
+  });
+  pendingTranscriptReconcile = next;
+}
 
 function isEndpointUnavailable(error: unknown): boolean {
   return (
@@ -223,7 +233,7 @@ function reconcileSyncIdentity(auth: ReturnType<typeof useAuthStore.getState>): 
       useDictionaryStore.getState().reset();
       useSnippetsStore.getState().reset();
       useSharedDictionaryStore.getState().reset();
-      void useTranscriptStore.getState().resetForAccountSwitch();
+      queueTranscriptReconcile(() => useTranscriptStore.getState().resetForAccountSwitch());
     } else if (lastUserId) {
       // The rows stay, but the server migrated billing only: every remote id
       // and pull cursor on this device still belongs to the anonymous user.
@@ -238,7 +248,7 @@ function reconcileSyncIdentity(auth: ReturnType<typeof useAuthStore.getState>): 
       notesRepository.dropRemoteIdsForAccountLink();
       clearPrivateNoteDeletionQueue();
       clearPendingTranscriptionDeletes();
-      void useTranscriptStore.getState().dropCloudIdsForAccountLink();
+      queueTranscriptReconcile(() => useTranscriptStore.getState().dropCloudIdsForAccountLink());
       resetAllPullCursors();
       resetSubscriptionCache();
     }
@@ -496,32 +506,44 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
         }
       }
 
-      // Dictation history sync is likewise independent and isolated, sharing the
-      // same cloud-backup and subscription gates as notes, dictionary, and snippets.
+      // Dictation history sync is isolated from notes/dictionary/snippets and runs
+      // push before pull (matching desktop) so pending deletes and creates land
+      // before delta/snapshot pulls.
+      await pendingTranscriptReconcile;
+      checkpoint();
       if (!transcriptionsEndpointUnavailable) {
-        try {
-          await pullTranscriptions(checkpoint);
-          checkpoint();
-          checkpoint(true);
-          await pushTranscriptions(checkpoint);
-          checkpoint();
-        } catch (err) {
-          if (err instanceof SyncCancelledError) throw err;
-          if (isPolicyCloudBackupBlockedError(err)) {
-            stopSyncForPolicyBlock();
-            return;
-          }
-          if (isEndpointUnavailable(err)) {
-            transcriptionsEndpointUnavailable = true;
-            Sentry.addBreadcrumb({
-              category: 'sync',
-              message:
-                'transcriptions endpoint unavailable; skipping transcription sync this session',
-              level: 'info',
-            });
-          } else {
+        const transcriptionsPassStopped = async (step: () => Promise<void>): Promise<boolean> => {
+          try {
+            await step();
+            checkpoint();
+            return false;
+          } catch (err) {
+            if (err instanceof SyncCancelledError) throw err;
+            if (isPolicyCloudBackupBlockedError(err)) {
+              stopSyncForPolicyBlock();
+              return true;
+            }
+            if (isEndpointUnavailable(err)) {
+              transcriptionsEndpointUnavailable = true;
+              Sentry.addBreadcrumb({
+                category: 'sync',
+                message:
+                  'transcriptions endpoint unavailable; skipping transcription sync this session',
+                level: 'info',
+              });
+              return false;
+            }
             Sentry.captureException(err, { tags: { sync: 'transcriptions' } });
+            return false;
           }
+        };
+        checkpoint(true);
+        if (await transcriptionsPassStopped(() => pushTranscriptions(checkpoint))) return;
+        if (
+          !transcriptionsEndpointUnavailable &&
+          (await transcriptionsPassStopped(() => pullTranscriptions(checkpoint)))
+        ) {
+          return;
         }
       }
 
@@ -682,10 +704,15 @@ export function initSyncTriggers(): void {
         useSharedDictionaryStore.getState().reset();
         // After a real account signs out, whoever signs in next is a new
         // account, not a link, so the next id change has to be free to wipe.
+        // Also wipe synced local transcripts so the previous user's cloud
+        // history never leaks into a guest session.
         // An anonymous session signing out keeps the link armed: the rows
         // still belong to whoever holds the device, and their eventual
         // signup must claim them rather than wipe them.
-        if (!prevState.user?.isAnonymous) clearAnonymousLink();
+        if (!prevState.user?.isAnonymous) {
+          clearAnonymousLink();
+          queueTranscriptReconcile(() => useTranscriptStore.getState().resetForAccountSwitch());
+        }
       }
     }
     lastUserId = nowUserId;

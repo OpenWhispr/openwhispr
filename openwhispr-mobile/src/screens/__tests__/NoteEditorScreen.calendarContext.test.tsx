@@ -187,12 +187,19 @@ jest.mock('@/store/useUsageStore', () => {
   return { useUsageStore };
 });
 
+const mockNavDispatch = jest.fn();
+jest.mock('expo-router/react-navigation', () => ({
+  useNavigation: () => ({ dispatch: mockNavDispatch }),
+  usePreventRemove: jest.fn(),
+}));
+
 const mockDictation: {
   isRecording: boolean;
   isProcessing: boolean;
   currentText: string;
   startRecording: jest.Mock;
   stopRecording: jest.Mock;
+  cancelRecording?: jest.Mock;
   canResumeRecording?: () => boolean;
   audioRecorder?: {
     isRecording: boolean;
@@ -205,12 +212,20 @@ const mockDictation: {
   isProcessing: false,
   currentText: '',
   startRecording: jest.fn(),
-  stopRecording: jest.fn(async () => undefined),
+  stopRecording: jest.fn(async () => {
+    latestUseAudioRecordingOptions.onComplete?.('Dictated text');
+  }),
+  cancelRecording: jest.fn(async () => undefined),
   audioRecorder: null,
 };
-const mockUseAudioRecording = jest.fn((_options?: unknown) => mockDictation);
+let latestUseAudioRecordingOptions: { onComplete?: (text: string) => void } = {};
+const mockUseAudioRecording = jest.fn((options?: { onComplete?: (text: string) => void }) => {
+  latestUseAudioRecordingOptions = options ?? {};
+  return mockDictation;
+});
 jest.mock('@/hooks/useAudioRecording', () => ({
-  useAudioRecording: (options?: unknown) => mockUseAudioRecording(options),
+  useAudioRecording: (options?: { onComplete?: (text: string) => void }) =>
+    mockUseAudioRecording(options),
 }));
 
 jest.mock('@/hooks/useKeyboardHeight', () => ({
@@ -1094,6 +1109,50 @@ describe('NoteEditorScreen recording note', () => {
           "Part of this dictation wasn't recorded",
           expect.stringContaining('under 1 min'),
         );
+      } finally {
+        mockDictation.audioRecorder = null;
+        mockDictation.canResumeRecording = undefined;
+        alertSpy.mockRestore();
+      }
+    });
+
+    it('measures elapsed time at Stop so slow transcription does not trigger a false partial-capture alert', async () => {
+      jest.useFakeTimers();
+      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      const recorder = {
+        isRecording: true,
+        getStatus: () => ({ isRecording: true }),
+        pause: jest.fn(),
+        record: jest.fn(),
+      };
+      mockDictation.isRecording = true;
+      mockDictation.audioRecorder = recorder;
+      mockDictation.canResumeRecording = () => true;
+      mockDictation.stopRecording.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            setTimeout(() => {
+              latestUseAudioRecordingOptions.onComplete?.('Finished after slow upload');
+              resolve();
+            }, 45_000);
+          }),
+      );
+
+      try {
+        const { getByLabelText } = render(<NoteEditorScreen />);
+        act(() => {
+          jest.advanceTimersByTime(10_000);
+        });
+
+        await act(async () => {
+          fireEvent.press(getByLabelText('Stop dictation'));
+          jest.advanceTimersByTime(45_000);
+        });
+
+        expect(alertSpy).not.toHaveBeenCalled();
       } finally {
         mockDictation.audioRecorder = null;
         mockDictation.canResumeRecording = undefined;

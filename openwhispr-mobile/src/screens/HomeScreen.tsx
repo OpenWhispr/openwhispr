@@ -1,6 +1,14 @@
 import { getTranscriptionProvider } from '@/lib/inferenceRouting';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Pressable, ScrollView, ActivityIndicator, Alert, StyleSheet } from 'react-native';
+import {
+  View,
+  Pressable,
+  ScrollView,
+  ActivityIndicator,
+  Alert,
+  Platform,
+  StyleSheet,
+} from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,6 +29,7 @@ import { useAudioWaveform } from '@/hooks/useAudioWaveform';
 import { useFileUpload } from '@/hooks/useFileUpload';
 import { useUsageLimitRecovery } from '@/hooks/useUsageLimitRecovery';
 import { useTranscriptStore } from '@/store/useTranscriptStore';
+import { useNotesStore } from '@/store/useNotesStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useModelDownloadStore } from '@/store/useModelDownloadStore';
 import { useUsageStore } from '@/store/useUsageStore';
@@ -131,6 +140,8 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const [selectedTranscript, setSelectedTranscript] = useState<Transcript | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
+  const pendingNoteIdRef = useRef<number | null>(null);
+  const savingNoteRef = useRef(false);
   const [visibleHistoryCount, setVisibleHistoryCount] = useState(HISTORY_PAGE_SIZE);
   const [showCopiedToast, setShowCopiedToast] = useState(false);
   const [modeToast, setModeToast] = useState<ModeToast | null>(null);
@@ -317,29 +328,52 @@ export default function HomeScreen() {
   };
 
   const openTranscriptModal = (transcript: Transcript) => {
+    savingNoteRef.current = false;
+    pendingNoteIdRef.current = null;
     setSelectedTranscript(transcript);
     setModalVisible(true);
   };
 
   const closeTranscriptModal = () => {
     setModalVisible(false);
-    setSelectedTranscript(null);
+    if (Platform.OS !== 'ios') {
+      setSelectedTranscript(null);
+    }
   };
 
+  // iOS drops router.push calls made while a pageSheet Modal is still animating out;
+  // defer navigation and transcript teardown until onDismiss fires.
+  const handleTranscriptModalDismiss = useCallback(() => {
+    setSelectedTranscript(null);
+    savingNoteRef.current = false;
+    const noteId = pendingNoteIdRef.current;
+    pendingNoteIdRef.current = null;
+    if (noteId !== null) {
+      router.push(`/(tabs)/(notes)/${noteId}`);
+    }
+  }, []);
+
   const handleSaveTranscriptAsNote = useCallback((text: string) => {
+    if (savingNoteRef.current) return;
     const trimmed = text.trim();
     if (!trimmed) return;
+    savingNoteRef.current = true;
     try {
-      const { useNotesStore } =
-        require('@/store/useNotesStore') as typeof import('@/store/useNotesStore');
       const { createNote, getPrivateNoteFolderId } = useNotesStore.getState();
       const title = deriveLocalTitle(trimmed) || 'Untitled';
       const note = createNote(title, trimmed, getPrivateNoteFolderId());
-      setModalVisible(false);
-      setSelectedTranscript(null);
       safeHaptics('success');
-      router.push(`/(tabs)/(notes)/${note.id}`);
+      if (Platform.OS === 'ios') {
+        pendingNoteIdRef.current = note.id;
+        setModalVisible(false);
+      } else {
+        savingNoteRef.current = false;
+        setModalVisible(false);
+        setSelectedTranscript(null);
+        router.push(`/(tabs)/(notes)/${note.id}`);
+      }
     } catch {
+      savingNoteRef.current = false;
       Alert.alert('Error', 'Could not save this transcript as a note.');
     }
   }, []);
@@ -501,6 +535,7 @@ export default function HomeScreen() {
         transcript={selectedTranscript}
         visible={modalVisible}
         onClose={closeTranscriptModal}
+        onDismiss={handleTranscriptModalDismiss}
         onSaveAsNote={handleSaveTranscriptAsNote}
       />
 
@@ -672,7 +707,7 @@ export default function HomeScreen() {
                   onPress={() => setVisibleHistoryCount((count) => count + HISTORY_PAGE_SIZE)}
                   accessibilityRole="button"
                   accessibilityLabel={`Show older dictations, ${remainingHistoryCount} more`}
-                  style={{ borderCurve: 'continuous' }}
+                  style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
                   className="rounded-full bg-secondarySystemGroupedBackground px-5 py-2.5 active:opacity-70"
                 >
                   <Text className="text-sm font-medium text-link">
