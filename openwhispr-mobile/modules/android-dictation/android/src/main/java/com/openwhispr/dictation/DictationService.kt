@@ -1104,7 +1104,8 @@ class DictationService : Service() {
     setState(BubbleState.READY)
   }
   private fun copySaved() {
-    val text = savedText ?: return openResult()
+    if (state != BubbleState.RECOVER) return
+    val text = savedText ?: return
     savedText = null
     unseen = false; face?.unseen = false
     val clipboard = getSystemService(android.content.ClipboardManager::class.java)
