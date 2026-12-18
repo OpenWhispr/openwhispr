@@ -119,8 +119,8 @@
       "message": "アプリケーションの起動に失敗しました:\n\n{{error}}\n\nこの問題を報告してください。"
     },
     "globeHotkey": {
-      "title": "Globe ホットキーが使用できません",
-      "message": "OpenWhispr は Globe キーのホットキーを有効にできませんでした。",
+      "title": "Globe ショートカットが使用できません",
+      "message": "OpenWhispr は Globe キーのショートカットを有効にできませんでした。",
       "details": {
         "unknown": "Globe リスナーの起動中に不明なエラーが発生しました。",
         "fallback": "Globe キーのショートカットは無効のままになります。既存のキーボードショートカットは引き続き使用できます。",
@@ -135,10 +135,10 @@
   },
   "hotkey": {
     "errors": {
-      "callbackRequired": "ホットキー設定にはコールバック関数が必要です",
+      "callbackRequired": "ショートカット設定にはコールバック関数が必要です",
       "globeOnlyMac": "Globe キーは macOS でのみ利用できます。",
       "fnCombinationUnsupported": "Globe/Fn キーは単独でのみ使用できます。",
-      "mouseButtonOnlyMac": "マウスボタンのホットキーは現在 macOS でのみサポートされています。",
+      "mouseButtonOnlyMac": "マウスボタンのショートカットは現在 macOS でのみサポートされています。",
       "alreadyRegistered": "\"{{hotkey}}\" は別のアプリケーションで既に登録されています。",
       "osReserved": "\"{{hotkey}}\" はデスクトップ環境で予約されている可能性があります。",
       "keyNotInKeymap": "GNOME は現在のキーボードレイアウトでは \"{{hotkey}}\" を使用できません。別のキーを選んでください。",
@@ -150,9 +150,9 @@
       "holdKeyNotRecognized": "ホールドを使うには、別のショートカットを選んでください。OpenWhispr のキーリスナーは \"{{hotkey}}\" のキーの一つを認識できません。タップならこのショートカットでも使えます。",
       "registrationFailed": "\"{{hotkey}}\" を登録できませんでした。別のアプリケーションで使用されている可能性があります。",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" には Windows のキーリスナーが必要ですが、このインストールにはありません。通常のキーを使うショートカットを選んでください。",
-      "updateFailedCheckFormat": "「{{hotkey}}」へのホットキーの更新に失敗しました。形式が正しいか確認してください。",
+      "updateFailedCheckFormat": "「{{hotkey}}」へのショートカットの更新に失敗しました。形式が正しいか確認してください。",
       "trySuggestions": "お試しください: {{suggestions}}",
-      "slotConflict": "このホットキーは既に{{slot}}で使用されています。",
+      "slotConflict": "このショートカットは既に{{slot}}で使用されています。",
       "cosmicConfigReadOnly": "OpenWhispr は COSMIC のショートカット設定を保存できませんでした。~/.config/cosmic に書き込み権限があるか確認してください。",
       "updateFailed": "ショートカットを更新できませんでした: {{error}}"
     },
@@ -606,7 +606,7 @@
       "finish": "完了"
     },
     "hotkey": {
-      "couldNotRegisterTitle": "ホットキーを登録できませんでした",
+      "couldNotRegisterTitle": "ショートカットを登録できませんでした",
       "couldNotRegisterDescription": "そのキーの組み合わせは既に使用されている可能性があります。別の組み合わせをお試しください。"
     },
     "setup": {
@@ -617,7 +617,7 @@
     "permissions": {
       "title": "権限",
       "microphoneTitle": "マイク",
-      "microphoneDescription": "あなたの声をテキストに変換します。ホットキーを押すまで何も録音されません。",
+      "microphoneDescription": "あなたの声をテキストに変換します。ショートカットを押すまで何も録音されません。",
       "grant": "許可",
       "grantAccess": "アクセスを許可",
       "accessibilityTitle": "アクセシビリティ",
@@ -640,14 +640,14 @@
     "activation": {
       "title": "ディクテーション設定",
       "description": "ディクテーションの起動方法を設定",
-      "hotkey": "ホットキー",
+      "hotkey": "ショートカット",
       "mode": "モード",
       "tapDescription": "押して開始/停止",
       "holdDescription": "押しながら話す",
       "test": "テスト",
       "hotkeyToStartStop": "{{hotkey}} で開始/停止",
       "holdHotkey": "{{hotkey}} を押し続ける",
-      "textareaPlaceholder": "ここをクリックしてホットキーでディクテーション..."
+      "textareaPlaceholder": "ここをクリックしてショートカットでディクテーション..."
     },
     "connectivity": {
       "title": "このネットワークから OpenWhispr Cloud に接続できません",
@@ -695,7 +695,7 @@
       "title": "会議メモ",
       "description": "会議を記録して要約します",
       "autoDetect": "OpenWhispr は会議中であることを自動的に検出し、メモの開始を提案します。あなたの操作なしに録音されることはありません。",
-      "hotkeyLabel": "会議ホットキー",
+      "hotkeyLabel": "会議ショートカット",
       "hotkeyHint": "任意 — 会議中に押すとすぐにメモを開始できます。"
     },
     "finish": {
@@ -1206,8 +1206,8 @@
       },
       "pushForceStopped": {
         "title": "文字起こしは貼り付けられませんでした",
-        "description": "ホットキーが押されたままディクテーションが終了したため、テキストは貼り付けられませんでした。文字起こしはクリップボードにあります。",
-        "descriptionClipboardFailed": "ホットキーが押されたままディクテーションが終了したため、テキストは貼り付けられず、クリップボードにもコピーできませんでした。"
+        "description": "ショートカットが押されたままディクテーションが終了したため、テキストは貼り付けられませんでした。文字起こしはクリップボードにあります。",
+        "descriptionClipboardFailed": "ショートカットが押されたままディクテーションが終了したため、テキストは貼り付けられず、クリップボードにもコピーできませんでした。"
       },
       "modifiersHeld": {
         "title": "文字起こしは貼り付けられませんでした",
@@ -1260,16 +1260,16 @@
     },
     "hotkeyRegistration": {
       "titles": {
-        "invalidHotkey": "無効なホットキー",
-        "notRegistered": "ホットキー未登録",
-        "saved": "ホットキーを保存しました",
-        "error": "ホットキーエラー"
+        "invalidHotkey": "無効なショートカット",
+        "notRegistered": "ショートカット未登録",
+        "saved": "ショートカットを保存しました",
+        "error": "ショートカットエラー"
       },
       "errors": {
-        "enterValidHotkey": "有効なホットキーを入力してください",
+        "enterValidHotkey": "有効なショートカットを入力してください",
         "unsupportedShortcut": "そのショートカットはサポートされていません。",
         "couldNotRegister": "このキーを登録できませんでした。別のキーを選択してください。",
-        "failedToRegister": "ホットキーの登録に失敗しました。もう一度お試しください。"
+        "failedToRegister": "ショートカットの登録に失敗しました。もう一度お試しください。"
       },
       "messages": {
         "nowUsing": "ディクテーションに {{hotkey}} を使用します"
@@ -1609,14 +1609,14 @@
     }
   },
   "hotkeyInput": {
-    "ariaLabel": "キーの組み合わせを押してホットキーを設定",
+    "ariaLabel": "キーの組み合わせを押してショートカットを設定",
     "clickToChange": "クリックして変更",
     "clickToChangeLower": "クリックして変更",
-    "clickToSet": "クリックしてホットキーを設定",
+    "clickToSet": "クリックしてショートカットを設定",
     "fnCaptureHint": "組み合わせるキーを押すか、離して Globe に設定",
     "fnHeldHint": "+ キーまたは離して Globe に設定",
     "globe": "Globe",
-    "hotkeyLabel": "ホットキー",
+    "hotkeyLabel": "ショートカット",
     "keyHint": "+ キー",
     "listening": "入力待ち...",
     "pressAnyKey": "任意のキーまたは Ctrl+Shift+K を押してください",
@@ -1624,8 +1624,8 @@
     "recording": "記録中",
     "tryShortcut": "Ctrl+Shift+K をお試しください",
     "tryShortcutMac": "⌘⇧K をお試しください",
-    "remove": "ホットキーを削除",
-    "addAnother": "ホットキーをもう1つ追加",
+    "remove": "ショートカットを削除",
+    "addAnother": "ショートカットをもう1つ追加",
     "duplicate": "すでに追加されています",
     "singleModifierNeedsRightSide": "{{key}} だけではショートカットにできません。{{alternative}} を押すか、2つ目のキーを追加してください。"
   },
@@ -1790,8 +1790,8 @@
         "label": "環境設定"
       },
       "hotkeys": {
-        "description": "ディクテーションホットキーと起動モード",
-        "label": "ホットキー"
+        "description": "ディクテーションショートカットと起動モード",
+        "label": "ショートカット"
       },
       "toneStyle": {
         "label": "トーンとスタイル",
@@ -2133,7 +2133,7 @@
         "gnomeHoldSetupDescription": "キーボード入力デバイスへのアクセス権があれば、どのキーを先に離しても録音が止まります。",
         "description": "音声ディクテーションの開始/停止に使用するキーの組み合わせ",
         "resetToDefault": "{{hotkey}}にリセット",
-        "title": "ディクテーションホットキー",
+        "title": "ディクテーションショートカット",
         "linuxPttPermissionTitle": "長押しして話すには追加の設定が必要です",
         "linuxPttPermissionDescription": "次のコマンドを実行し、Linux のユーザーアカウントからログアウトして、再度ログインしてください：sudo usermod -aG input $USER",
         "linuxPttSetupTitle": "長押しして話すには設定が必要です",
@@ -2147,14 +2147,14 @@
         "waylandInputGroupOption": "または、キーボード入力デバイスへのアクセスを許可して OpenWhispr のタップ・ホールド両方のショートカットを直接有効にします（実行後に一度ログアウトして再ログインしてください）:"
       },
       "meetingHotkey": {
-        "title": "ミーティングモードホットキー",
+        "title": "ミーティングモードショートカット",
         "description": "ミーティングモードを開始し、パネルを画面の横に配置する",
-        "layoutLabel": "ホットキーで起動したときに開く:",
+        "layoutLabel": "ショートカットで起動したときに開く:",
         "layoutFullWidth": "全幅",
         "layoutSidePanel": "サイドパネル"
       },
       "voiceAgentHotkey": {
-        "title": "音声アシスタントホットキー",
+        "title": "音声アシスタントショートカット",
         "description": "リクエストを話すと、アシスタントがノート・カレンダー・ウェブツールを使って専用のウィンドウで答えます。先に選択したテキストはコンテキストとして一緒に送られます。"
       },
       "microphone": {
@@ -2341,7 +2341,7 @@
         "stagedBeforePolicy": "このポリシーの適用前に更新の準備が完了しており、アプリの終了時にインストールされる可能性があります。終了または再起動する前に IT 部門にお問い合わせください。"
       },
       "translationHotkey": {
-        "title": "翻訳ホットキー",
+        "title": "翻訳ショートカット",
         "description": "どの言語で話しても、貼り付けられるテキストは翻訳済みになります"
       },
       "transformHotkeys": {
@@ -5491,21 +5491,21 @@
   "app": {
     "toasts": {
       "hotkeyChanged": {
-        "title": "ホットキーが変更されました",
+        "title": "ショートカットが変更されました",
         "description": "\"{{original}}\" が使用できませんでした。代わりに \"{{fallback}}\" を使用します。設定で変更できます。"
       },
       "keyListenerBlocked": {
         "title": "キーリスナーがブロックされました"
       },
       "hotkeyUnavailable": {
-        "title": "ホットキーが使用できません",
-        "description": "選択したホットキーを登録できませんでした。設定から別のホットキーを選択してください。"
+        "title": "ショートカットが使用できません",
+        "description": "選択したショートカットを登録できませんでした。設定から別のショートカットを選択してください。"
       },
       "addedToDict": "{{words}} を辞書に追加しました",
       "undo": "元に戻す",
       "accessibilityMissing": {
         "title": "アクセシビリティの許可が必要です",
-        "description": "OpenWhispr がホットキーの検出とテキストの貼り付けを行うには、アクセシビリティの許可が必要です。コントロールパネルで有効にしてください。"
+        "description": "OpenWhispr がショートカットの検出とテキストの貼り付けを行うには、アクセシビリティの許可が必要です。コントロールパネルで有効にしてください。"
       },
       "gpuFallback": {
         "title": "GPU アクセラレーションを利用できません",
@@ -7479,20 +7479,20 @@
   },
   "dictationTranslation": {
     "title": "音声入力翻訳",
-    "description": "専用ホットキーで、音声入力を別の言語に翻訳して貼り付けます",
+    "description": "専用ショートカットで、音声入力を別の言語に翻訳して貼り付けます",
     "enabled": "音声入力翻訳を有効にする",
-    "enabledDescription": "翻訳ホットキーで開始した音声入力は、整形されてから翻訳されて貼り付けられます",
+    "enabledDescription": "翻訳ショートカットで開始した音声入力は、整形されてから翻訳されて貼り付けられます",
     "sourceLanguage": "話す言語",
     "sourceLanguageDescription": "音声入力する言語。自動検出は複数言語が混在する場合にも対応します",
     "targetLanguage": "翻訳先",
     "targetLanguageDescription": "貼り付けられるテキストの言語",
-    "targetLanguageMissing": "翻訳ホットキーを有効にするには翻訳先の言語を選択してください",
+    "targetLanguageMissing": "翻訳ショートカットを有効にするには翻訳先の言語を選択してください",
     "selectLanguage": "言語を選択…",
     "prompt": {
       "title": "翻訳プロンプト",
       "description": "モデルによる音声入力の翻訳方法をカスタマイズします"
     },
-    "hotkeyHint": "ホットキーは 設定 → ホットキー → 翻訳ホットキー で設定できます",
+    "hotkeyHint": "ショートカットは 設定 → ショートカット → 翻訳ショートカット で設定できます",
     "targetsLabel": "翻訳先の言語",
     "addTarget": "言語を追加…",
     "activeTarget": "使用中の翻訳先言語",

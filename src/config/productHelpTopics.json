@@ -2,7 +2,7 @@
   "hotkeys": {
     "query": "OpenWhispr dictation hotkeys shortcuts hold tap activation mode",
     "path": "/help/dictation/hotkeys",
-    "text": "Set your shortcut and choose when dictation records.\n\n1. **Change the shortcut.** Open Settings → Account → Hotkeys. Click the shortcut field and press your combination. It saves when registration succeeds; there is no separate Save or Apply button.\n2. **Choose Tap or Hold.** Activation Mode is directly below Dictation Hotkey. Tap: press once to start and again to stop. Hold: hold while speaking and release to stop.\n\n- **Availability:** Hold applies to dictation only and depends on your platform and shortcut. Voice Assistant, Translation and Meeting Mode have separate shortcuts.\n- **Privacy:** Activation mode controls when recording starts and stops. It does not decide where audio is processed or guarantee local-only processing.",
+    "text": "Set your shortcut and choose when dictation records.\n\n1. **Change the shortcut.** Open Settings → Account → Shortcuts. Click the shortcut field and press your combination. It saves when registration succeeds; there is no separate Save or Apply button.\n2. **Choose Tap or Hold.** Activation Mode is directly below Dictation Shortcut. Tap: press once to start and again to stop. Hold: hold while speaking and release to stop.\n\n- **Availability:** Hold applies to dictation only and depends on your platform and shortcut. Voice Assistant, Translation and Meeting Mode have separate shortcuts.\n- **Privacy:** Activation mode controls when recording starts and stops. It does not decide where audio is processed or guarantee local-only processing.",
     "paths": ["/help/dictation/hotkeys", "/help/dictation/hold-or-tap"],
     "reviewedAt": "2026-10-07"
   },

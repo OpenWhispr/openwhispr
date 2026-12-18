@@ -240,7 +240,7 @@ test("a card only shows its shortcut, which is changed in the editor and kept on
   });
   assert.equal(h.shortcutLabels().length, 1);
   assert.ok(h.text().includes(copy.noShortcut), "Prompt Engineer has none yet");
-  assert.equal(h.text().includes("Click to set hotkey"), false);
+  assert.equal(h.text().includes("Click to set shortcut"), false);
 
   await h.click("Edit Polish");
   await h.focus(h.shortcutField());
@@ -288,7 +288,7 @@ test("a shortcut that can't be registered keeps the editor open and saves nothin
   await h.click("OK");
   assert.equal(h.value("transform-name"), "Spanish");
   assert.equal(h.value("transform-instructions"), "Translate to Spanish");
-  await h.click("Remove hotkey", h.dialog());
+  await h.click("Remove shortcut", h.dialog());
   await h.click("Create", h.dialog());
   assert.equal(h.store.getState().customTransforms[0].name, "Spanish");
 });

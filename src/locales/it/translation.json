@@ -119,8 +119,8 @@
       "message": "Impossibile avviare l'applicazione:\n\n{{error}}\n\nSegnala questo problema."
     },
     "globeHotkey": {
-      "title": "Tasto Globe non disponibile",
-      "message": "OpenWhispr non è riuscito ad attivare il tasto Globe.",
+      "title": "Scorciatoia Globe non disponibile",
+      "message": "OpenWhispr non è riuscito ad attivare la scorciatoia del tasto Globe.",
       "details": {
         "unknown": "Errore sconosciuto durante l'avvio del listener Globe.",
         "fallback": "La scorciatoia Globe resterà disabilitata; le scorciatoie esistenti continueranno a funzionare.",
@@ -1206,8 +1206,8 @@
       },
       "pushForceStopped": {
         "title": "Trascrizione non incollata",
-        "description": "La dettatura si è interrotta mentre il tasto era ancora premuto, quindi il testo non è stato incollato. La trascrizione è negli appunti.",
-        "descriptionClipboardFailed": "La dettatura si è interrotta mentre il tasto era ancora premuto: il testo non è stato incollato e non è stato possibile copiarlo negli appunti."
+        "description": "La dettatura si è interrotta mentre la scorciatoia era ancora premuta, quindi il testo non è stato incollato. La trascrizione è negli appunti.",
+        "descriptionClipboardFailed": "La dettatura si è interrotta mentre la scorciatoia era ancora premuta: il testo non è stato incollato e non è stato possibile copiarlo negli appunti."
       },
       "modifiersHeld": {
         "title": "Trascrizione non incollata",
@@ -2341,7 +2341,7 @@
         "stagedBeforePolicy": "Un aggiornamento è stato preparato prima dell’applicazione di questa politica e potrebbe essere installato alla chiusura dell’app. Contatta il reparto IT prima di chiudere o riavviare."
       },
       "translationHotkey": {
-        "title": "Hotkey Traduzione",
+        "title": "Scorciatoia di traduzione",
         "description": "Detta in qualsiasi lingua: il testo incollato esce tradotto"
       },
       "transformHotkeys": {
@@ -5529,7 +5529,7 @@
       "undo": "Annulla",
       "accessibilityMissing": {
         "title": "Autorizzazioni di accessibilità richieste",
-        "description": "OpenWhispr necessita delle autorizzazioni di accessibilità per rilevare il tasto di scelta rapida e incollare il testo. Abilitale nel Pannello di controllo."
+        "description": "OpenWhispr necessita delle autorizzazioni di accessibilità per rilevare la scorciatoia e incollare il testo. Abilitale nel Pannello di controllo."
       },
       "gpuFallback": {
         "title": "Accelerazione GPU non disponibile",
@@ -7503,20 +7503,20 @@
   },
   "dictationTranslation": {
     "title": "Traduzione Dettatura",
-    "description": "Una hotkey dedicata che incolla la dettatura tradotta in un'altra lingua",
+    "description": "Una scorciatoia dedicata che incolla la dettatura tradotta in un'altra lingua",
     "enabled": "Abilita Traduzione Dettatura",
-    "enabledDescription": "Le dettature avviate con la hotkey di traduzione vengono ripulite e poi tradotte prima di essere incollate",
+    "enabledDescription": "Le dettature avviate con la scorciatoia di traduzione vengono ripulite e poi tradotte prima di essere incollate",
     "sourceLanguage": "Lingua parlata",
     "sourceLanguageDescription": "La lingua in cui detti: Automatico gestisce anche dettature miste",
     "targetLanguage": "Traduci in",
     "targetLanguageDescription": "La lingua del testo incollato",
-    "targetLanguageMissing": "Scegli una lingua di destinazione per attivare la hotkey di traduzione",
+    "targetLanguageMissing": "Scegli una lingua di destinazione per attivare la scorciatoia di traduzione",
     "selectLanguage": "Seleziona lingua…",
     "prompt": {
       "title": "Prompt di Traduzione",
       "description": "Personalizza come il modello traduce la tua dettatura"
     },
-    "hotkeyHint": "Imposta la hotkey in Impostazioni → Scorciatoie → Hotkey Traduzione",
+    "hotkeyHint": "Imposta la scorciatoia in Impostazioni → Scorciatoie → Scorciatoia di traduzione",
     "targetsLabel": "Lingue di destinazione",
     "addTarget": "Aggiungi lingua…",
     "activeTarget": "Lingua di destinazione attiva",

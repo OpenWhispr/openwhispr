@@ -119,11 +119,11 @@
       "message": "Die Anwendung konnte nicht gestartet werden:\n\n{{error}}\n\nBitte melden Sie dieses Problem."
     },
     "globeHotkey": {
-      "title": "Globe-Hotkey nicht verfügbar",
-      "message": "OpenWhispr konnte den Globe-Hotkey nicht aktivieren.",
+      "title": "Globe-Tastenkürzel nicht verfügbar",
+      "message": "OpenWhispr konnte das Globe-Tastenkürzel nicht aktivieren.",
       "details": {
         "unknown": "Unbekannter Fehler beim Starten des Globe-Listeners.",
-        "fallback": "Der Globe-Hotkey bleibt deaktiviert; vorhandene Tastenkürzel funktionieren weiterhin.",
+        "fallback": "Das Globe-Tastenkürzel bleibt deaktiviert; vorhandene Tastenkürzel funktionieren weiterhin.",
         "devHint": "Führen Sie `npm run compile:globe` aus und bauen Sie die App neu, um die Binary neu zu erzeugen.",
         "reinstallHint": "Installieren Sie OpenWhispr neu oder kontaktieren Sie den Support, wenn das Problem bestehen bleibt."
       }
@@ -135,10 +135,10 @@
   },
   "hotkey": {
     "errors": {
-      "callbackRequired": "Eine Callback-Funktion ist für das Hotkey-Setup erforderlich",
+      "callbackRequired": "Eine Callback-Funktion ist für die Einrichtung des Tastenkürzels erforderlich",
       "globeOnlyMac": "Die Globe-Taste ist nur auf macOS verfügbar.",
       "fnCombinationUnsupported": "Die Globe/Fn-Taste kann nur allein verwendet werden.",
-      "mouseButtonOnlyMac": "Maustasten-Hotkeys werden derzeit nur auf macOS unterstützt.",
+      "mouseButtonOnlyMac": "Maustasten-Tastenkürzel werden derzeit nur auf macOS unterstützt.",
       "alreadyRegistered": "\"{{hotkey}}\" ist bereits von einer anderen Anwendung registriert.",
       "osReserved": "\"{{hotkey}}\" ist möglicherweise von Ihrer Desktop-Umgebung reserviert.",
       "keyNotInKeymap": "GNOME kann „{{hotkey}}“ mit Ihrer Tastaturbelegung nicht verwenden. Wählen Sie eine andere Taste.",
@@ -150,9 +150,9 @@
       "holdKeyNotRecognized": "Um Halten zu nutzen, wählen Sie ein anderes Tastenkürzel: Der Tasten-Listener von OpenWhispr erkennt eine Taste in \"{{hotkey}}\" nicht. Tippen funktioniert damit.",
       "registrationFailed": "\"{{hotkey}}\" konnte nicht registriert werden. Möglicherweise wird es von einer anderen Anwendung verwendet.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" benötigt den Windows-Tasten-Listener, der in dieser Installation fehlt. Wählen Sie ein Tastenkürzel mit einer normalen Taste.",
-      "updateFailedCheckFormat": "Hotkey konnte nicht auf \"{{hotkey}}\" aktualisiert werden. Prüfen Sie, ob das Format gültig ist.",
+      "updateFailedCheckFormat": "Tastenkürzel konnte nicht auf \"{{hotkey}}\" aktualisiert werden. Prüfen Sie, ob das Format gültig ist.",
       "trySuggestions": "Versuchen Sie: {{suggestions}}",
-      "slotConflict": "Diese Tastenkombination wird bereits für {{slot}} verwendet.",
+      "slotConflict": "Dieses Tastenkürzel wird bereits für {{slot}} verwendet.",
       "cosmicConfigReadOnly": "OpenWhispr konnte Ihr Tastenkürzel nicht in der COSMIC-Konfiguration speichern. Prüfen Sie, ob ~/.config/cosmic beschreibbar ist.",
       "updateFailed": "Tastenkürzel konnte nicht geändert werden: {{error}}"
     },
@@ -606,7 +606,7 @@
       "finish": "Fertig"
     },
     "hotkey": {
-      "couldNotRegisterTitle": "Dieser Hotkey konnte nicht registriert werden",
+      "couldNotRegisterTitle": "Dieses Tastenkürzel konnte nicht registriert werden",
       "couldNotRegisterDescription": "Diese Tastenkombination wird möglicherweise bereits verwendet. Versuchen Sie eine andere."
     },
     "setup": {
@@ -617,7 +617,7 @@
     "permissions": {
       "title": "Berechtigungen",
       "microphoneTitle": "Mikrofon",
-      "microphoneDescription": "Wandelt deine Sprache in Text um. Es wird nichts aufgenommen, bis du deinen Hotkey drückst.",
+      "microphoneDescription": "Wandelt deine Sprache in Text um. Es wird nichts aufgenommen, bis du dein Tastenkürzel drückst.",
       "grant": "Erteilen",
       "grantAccess": "Zugriff gewähren",
       "accessibilityTitle": "Bedienungshilfen",
@@ -640,14 +640,14 @@
     "activation": {
       "title": "Diktat-Einrichtung",
       "description": "Legen Sie fest, wie Sie das Diktat auslösen",
-      "hotkey": "Hotkey",
+      "hotkey": "Tastenkürzel",
       "mode": "Modus",
       "tapDescription": "Drücken zum Starten/Stoppen",
       "holdDescription": "Gedrückt halten beim Sprechen",
       "test": "Test",
       "hotkeyToStartStop": "{{hotkey}} zum Starten/Stoppen",
       "holdHotkey": "{{hotkey}} gedrückt halten",
-      "textareaPlaceholder": "Hier klicken und Hotkey zum Diktieren verwenden..."
+      "textareaPlaceholder": "Hier klicken und Tastenkürzel zum Diktieren verwenden..."
     },
     "connectivity": {
       "title": "OpenWhispr Cloud ist aus diesem Netzwerk nicht erreichbar",
@@ -695,7 +695,7 @@
       "title": "Meeting-Notizen",
       "description": "Erfasse und fasse deine Meetings zusammen",
       "autoDetect": "OpenWhispr erkennt automatisch, wenn du in einem Meeting bist, und bietet an, Notizen zu starten — ohne dich wird nichts aufgenommen.",
-      "hotkeyLabel": "Meeting-Hotkey",
+      "hotkeyLabel": "Meeting-Tastenkürzel",
       "hotkeyHint": "Optional — drücke ihn in jedem Meeting, um sofort eine Notiz zu starten."
     },
     "finish": {
@@ -1206,8 +1206,8 @@
       },
       "pushForceStopped": {
         "title": "Transkription nicht eingefügt",
-        "description": "Das Diktat wurde beendet, während die Taste noch gedrückt war, daher wurde der Text nicht eingefügt. Deine Transkription befindet sich in der Zwischenablage.",
-        "descriptionClipboardFailed": "Das Diktat wurde beendet, während die Taste noch gedrückt war. Der Text wurde nicht eingefügt und konnte auch nicht in die Zwischenablage kopiert werden."
+        "description": "Das Diktat wurde beendet, während das Tastenkürzel noch gedrückt war, daher wurde der Text nicht eingefügt. Deine Transkription befindet sich in der Zwischenablage.",
+        "descriptionClipboardFailed": "Das Diktat wurde beendet, während das Tastenkürzel noch gedrückt war. Der Text wurde nicht eingefügt und konnte auch nicht in die Zwischenablage kopiert werden."
       },
       "modifiersHeld": {
         "title": "Transkription nicht eingefügt",
@@ -1260,16 +1260,16 @@
     },
     "hotkeyRegistration": {
       "titles": {
-        "invalidHotkey": "Ungültiger Hotkey",
-        "notRegistered": "Hotkey nicht registriert",
-        "saved": "Hotkey gespeichert",
-        "error": "Hotkey-Fehler"
+        "invalidHotkey": "Ungültiges Tastenkürzel",
+        "notRegistered": "Tastenkürzel nicht registriert",
+        "saved": "Tastenkürzel gespeichert",
+        "error": "Tastenkürzel-Fehler"
       },
       "errors": {
-        "enterValidHotkey": "Bitte geben Sie einen gültigen Hotkey ein",
+        "enterValidHotkey": "Bitte geben Sie ein gültiges Tastenkürzel ein",
         "unsupportedShortcut": "Diese Tastenkombination wird nicht unterstützt.",
         "couldNotRegister": "Diese Taste konnte nicht registriert werden. Bitte wählen Sie eine andere.",
-        "failedToRegister": "Hotkey konnte nicht registriert werden. Bitte versuchen Sie es erneut."
+        "failedToRegister": "Tastenkürzel konnte nicht registriert werden. Bitte versuchen Sie es erneut."
       },
       "messages": {
         "nowUsing": "{{hotkey}} wird jetzt für das Diktat verwendet"
@@ -1703,14 +1703,14 @@
     }
   },
   "hotkeyInput": {
-    "ariaLabel": "Drücken Sie eine Tastenkombination, um den Hotkey festzulegen",
+    "ariaLabel": "Drücken Sie eine Tastenkombination, um das Tastenkürzel festzulegen",
     "clickToChange": "Klicken zum Ändern",
     "clickToChangeLower": "klicken zum Ändern",
-    "clickToSet": "Klicken, um Hotkey festzulegen",
+    "clickToSet": "Klicken, um Tastenkürzel festzulegen",
     "fnCaptureHint": "Drücken Sie eine Taste zum Kombinieren oder loslassen für Globe",
     "fnHeldHint": "+ Taste oder loslassen für Globe",
     "globe": "Globe",
-    "hotkeyLabel": "Hotkey",
+    "hotkeyLabel": "Tastenkürzel",
     "keyHint": "+ Taste",
     "listening": "Lauscht...",
     "pressAnyKey": "Beliebige Taste drücken oder Ctrl+Shift+K",
@@ -1718,8 +1718,8 @@
     "recording": "Aufnahme",
     "tryShortcut": "Versuchen Sie Ctrl+Shift+K",
     "tryShortcutMac": "Versuchen Sie ⌘⇧K",
-    "remove": "Hotkey entfernen",
-    "addAnother": "Weiteren Hotkey hinzufügen",
+    "remove": "Tastenkürzel entfernen",
+    "addAnother": "Weiteres Tastenkürzel hinzufügen",
     "duplicate": "Bereits hinzugefügt",
     "singleModifierNeedsRightSide": "{{key}} allein kann kein Kürzel sein. Drücke stattdessen {{alternative}} oder füge eine zweite Taste hinzu."
   },
@@ -1884,8 +1884,8 @@
         "label": "Einstellungen"
       },
       "hotkeys": {
-        "description": "Diktat-Hotkey & Aktivierung",
-        "label": "Hotkeys"
+        "description": "Diktat-Tastenkürzel & Aktivierung",
+        "label": "Tastenkürzel"
       },
       "toneStyle": {
         "label": "Ton & Stil",
@@ -2905,7 +2905,7 @@
         "gnomeHoldSetupDescription": "Mit Zugriff auf die Tastatureingabegeräte stoppt die Aufnahme, egal welche Taste Sie zuerst loslassen.",
         "description": "Die Tastenkombination, die das Sprachdiktat startet und stoppt",
         "resetToDefault": "Auf {{hotkey}} zurücksetzen",
-        "title": "Diktat-Hotkey",
+        "title": "Diktat-Tastenkürzel",
         "linuxPttPermissionTitle": "Gedrückt halten zum Sprechen erfordert zusätzliche Einrichtung",
         "linuxPttPermissionDescription": "Führen Sie diesen Befehl aus, melden Sie sich dann von Ihrem Linux-Benutzerkonto ab und wieder an: sudo usermod -aG input $USER",
         "linuxPttSetupTitle": "Gedrückt halten zum Sprechen erfordert Einrichtung",
@@ -2919,14 +2919,14 @@
         "waylandInputGroupOption": "Oder gewähren Sie Zugriff auf Tastatureingabegeräte, damit die Tastenkürzel für Tippen und Gedrückt halten von OpenWhispr direkt funktionieren (danach ab- und wieder anmelden):"
       },
       "meetingHotkey": {
-        "title": "Meeting-Modus-Hotkey",
+        "title": "Meeting-Modus-Tastenkürzel",
         "description": "Meeting-Modus starten und das Panel an den Bildschirmrand verschieben",
-        "layoutLabel": "Beim Auslösen per Hotkey öffnen in:",
+        "layoutLabel": "Beim Auslösen per Tastenkürzel öffnen in:",
         "layoutFullWidth": "Volle Breite",
         "layoutSidePanel": "Seitenleiste"
       },
       "voiceAgentHotkey": {
-        "title": "Sprachassistent-Hotkey",
+        "title": "Sprachassistent-Tastenkürzel",
         "description": "Sprechen Sie eine Anfrage und der Assistent antwortet in seinem eigenen Fenster, mit Ihren Notizen, Ihrem Kalender und Web-Tools. Vorher markierter Text geht als Kontext mit."
       },
       "microphone": {
@@ -3113,7 +3113,7 @@
         "stagedBeforePolicy": "Ein Update wurde vor Anwendung dieser Richtlinie bereitgestellt und kann beim Beenden der App installiert werden. Wenden Sie sich an die IT, bevor Sie die App beenden oder neu starten."
       },
       "translationHotkey": {
-        "title": "Übersetzungs-Hotkey",
+        "title": "Übersetzungs-Tastenkürzel",
         "description": "Diktiere in beliebiger Sprache — der eingefügte Text kommt übersetzt heraus"
       },
       "transformHotkeys": {
@@ -5861,21 +5861,21 @@
   "app": {
     "toasts": {
       "hotkeyChanged": {
-        "title": "Tastenkombination geändert",
+        "title": "Tastenkürzel geändert",
         "description": "\"{{original}}\" war nicht verfügbar. Stattdessen wird \"{{fallback}}\" verwendet. Du kannst dies in den Einstellungen ändern."
       },
       "keyListenerBlocked": {
         "title": "Tasten-Listener blockiert"
       },
       "hotkeyUnavailable": {
-        "title": "Tastenkombination nicht verfügbar",
-        "description": "Die ausgewählte Tastenkombination konnte nicht registriert werden. Bitte wähle eine andere in den Einstellungen."
+        "title": "Tastenkürzel nicht verfügbar",
+        "description": "Das ausgewählte Tastenkürzel konnte nicht registriert werden. Bitte wähle ein anderes in den Einstellungen."
       },
       "addedToDict": "{{words}} zu deinem Wörterbuch hinzugefügt",
       "undo": "Rückgängig",
       "accessibilityMissing": {
         "title": "Bedienungshilfen-Berechtigungen erforderlich",
-        "description": "OpenWhispr benötigt Bedienungshilfen-Berechtigungen, um Ihren Hotkey zu erkennen und Text einzufügen. Bitte aktivieren Sie diese in der Systemsteuerung."
+        "description": "OpenWhispr benötigt Bedienungshilfen-Berechtigungen, um Ihr Tastenkürzel zu erkennen und Text einzufügen. Bitte aktivieren Sie diese in der Systemsteuerung."
       },
       "gpuFallback": {
         "title": "GPU-Beschleunigung nicht verfügbar",
@@ -7479,20 +7479,20 @@
   },
   "dictationTranslation": {
     "title": "Diktat-Übersetzung",
-    "description": "Ein eigener Hotkey, der dein Diktat übersetzt in eine andere Sprache einfügt",
+    "description": "Ein eigenes Tastenkürzel, das dein Diktat übersetzt in eine andere Sprache einfügt",
     "enabled": "Diktat-Übersetzung aktivieren",
-    "enabledDescription": "Mit dem Übersetzungs-Hotkey gestartete Diktate werden bereinigt und dann übersetzt, bevor sie eingefügt werden",
+    "enabledDescription": "Mit dem Übersetzungs-Tastenkürzel gestartete Diktate werden bereinigt und dann übersetzt, bevor sie eingefügt werden",
     "sourceLanguage": "Gesprochene Sprache",
     "sourceLanguageDescription": "Die Sprache, in der du diktierst — Automatisch funktioniert auch bei gemischten Diktaten",
     "targetLanguage": "Übersetzen nach",
     "targetLanguageDescription": "Die Sprache des eingefügten Textes",
-    "targetLanguageMissing": "Wähle eine Zielsprache, um den Übersetzungs-Hotkey zu aktivieren",
+    "targetLanguageMissing": "Wähle eine Zielsprache, um das Übersetzungs-Tastenkürzel zu aktivieren",
     "selectLanguage": "Sprache auswählen…",
     "prompt": {
       "title": "Übersetzungs-Prompt",
       "description": "Passe an, wie das Modell dein Diktat übersetzt"
     },
-    "hotkeyHint": "Lege den Hotkey unter Einstellungen → Hotkeys → Übersetzungs-Hotkey fest",
+    "hotkeyHint": "Lege das Tastenkürzel unter Einstellungen → Tastenkürzel → Übersetzungs-Tastenkürzel fest",
     "targetsLabel": "Zielsprachen",
     "addTarget": "Sprache hinzufügen…",
     "activeTarget": "Aktive Zielsprache",
