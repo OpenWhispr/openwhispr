@@ -191,3 +191,35 @@ test("sends max_context=0 per request only on long recordings (>120s) or explici
   body = getBody();
   assert.equal(fieldValue(body, "max_context"), "0");
 });
+
+test("segments asks for srt and returns the text with timed segments", async (t) => {
+  let captured = null;
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      captured = Buffer.concat(chunks).toString("latin1");
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end(
+        "1\n00:00:00,000 --> 00:00:01,500\n Hello there.\n\n2\n00:00:01,500 --> 00:00:03,000\n Bye.\n\n"
+      );
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+
+  const manager = createManager(server.address().port);
+  const result = await manager.transcribe(Buffer.from("audio"), {
+    language: "auto",
+    segments: true,
+  });
+
+  assert.equal(fieldValue(captured, "response_format"), "srt");
+  assert.deepEqual(result, {
+    text: " Hello there. Bye.",
+    segments: [
+      { start: 0, end: 1.5, text: " Hello there." },
+      { start: 1.5, end: 3, text: " Bye." },
+    ],
+  });
+});

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const WhisperManager = require("../../src/helpers/whisper.js");
 const ParakeetManager = require("../../src/helpers/parakeet.js");
+const { parseSrtResponse } = require("../../src/helpers/whisperServer.js");
 
 // "No audio detected" must mean exactly that: the engine decoded the recording
 // and found silence. A malformed or error response is an engine failure and has
@@ -104,5 +105,59 @@ test("parakeet: truncated decode keeps its warning", () => {
     success: true,
     text: "hi",
     warning: "truncated",
+  });
+});
+
+test("whisper: segments keep their times and drop blank markers", () => {
+  assert.deepEqual(
+    whisper.parseWhisperResult({
+      text: " Hallo.  Wie geht's? [BLANK_AUDIO]",
+      segments: [
+        { start: 0, end: 1.5, text: " Hallo. " },
+        { start: 1.5, end: 3, text: " Wie\ngeht's?" },
+        { start: 3, end: 4, text: " [BLANK_AUDIO]" },
+      ],
+    }),
+    {
+      success: true,
+      text: "Hallo. Wie geht's? [BLANK_AUDIO]",
+      segments: [
+        { start: 0, end: 1.5, text: "Hallo." },
+        { start: 1.5, end: 3, text: "Wie geht's?" },
+      ],
+    }
+  );
+});
+
+test("whisper-server srt becomes text plus timed segments", () => {
+  const srt =
+    "1\n00:00:00,030 --> 00:00:07,980\n consulting. Ich habe hier eine Testdatei.\n\n" +
+    "2\n00:00:07,980 --> 00:01:15,010\n Wie gesagt,\n mein Name ist Lars.\n\n";
+  const parsed = parseSrtResponse(srt);
+  assert.deepEqual(parsed.segments, [
+    { start: 0.03, end: 7.98, text: " consulting. Ich habe hier eine Testdatei." },
+    { start: 7.98, end: 75.01, text: " Wie gesagt,\n mein Name ist Lars." },
+  ]);
+  const result = whisper.parseWhisperResult(parsed);
+  assert.equal(result.success, true);
+  assert.equal(
+    result.text,
+    "consulting. Ich habe hier eine Testdatei. Wie gesagt, mein Name ist Lars."
+  );
+  assert.equal(result.segments.length, 2);
+  assert.equal(result.segments[1].text, "Wie gesagt, mein Name ist Lars.");
+});
+
+test("srt for silence is no audio", () => {
+  assert.deepEqual(whisper.parseWhisperResult(parseSrtResponse("\n")), {
+    success: false,
+    message: "No audio detected",
+  });
+});
+
+test("a JSON body on an srt request keeps its meaning", () => {
+  assert.deepEqual(parseSrtResponse('{"text":" Hallo."}'), { text: " Hallo." });
+  assert.deepEqual(parseSrtResponse('\n{"error":"failed to process audio"}'), {
+    error: "failed to process audio",
   });
 });
