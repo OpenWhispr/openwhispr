@@ -23,6 +23,7 @@
   <string name="ow_status_still_writing">Schreibt noch…</string>
   <string name="ow_status_saved">Gespeichert</string>
   <string name="ow_status_open">Öffnen</string>
+  <string name="ow_status_copy">Kopieren</string>
   <string name="ow_status_no_speech">Nichts gehört</string>
   <string name="ow_status_offline">Keine Verbindung</string>
   <string name="ow_status_retry">Erneut</string>

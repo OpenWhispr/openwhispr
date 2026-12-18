@@ -381,17 +381,21 @@ it('asks for a new recording after silence instead of keeping it', async () => {
   expect(FileSystem.deleteAsync).toHaveBeenCalled();
 });
 
-it('offers the saved text when insertion fails or cleanup needs recovery', async () => {
+it('offers the saved text for in-place copy when insertion fails or cleanup needs recovery, and clears Home rescue once copied', async () => {
   jest.mocked(processAndroidAudio).mockResolvedValueOnce('Kept words');
   native.insert.mockResolvedValueOnce(false);
   mockListeners.onStart({ selection: '' });
   mockListeners.onRecording(audio);
   await flush();
-  expect(native.setStatus).toHaveBeenLastCalledWith('recover');
+  expect(native.copyText).not.toHaveBeenCalled();
+  expect(native.setStatus).toHaveBeenLastCalledWith('recover', { text: 'Kept words' });
   expect(useBubbleResult.getState()).toMatchObject({
     text: 'Kept words',
     error: 'insertionFailed',
   });
+
+  mockListeners.onResultCopied({});
+  expect(useBubbleResult.getState()).toMatchObject({ text: '', error: '' });
 
   jest
     .mocked(processAndroidAudio)
@@ -399,7 +403,7 @@ it('offers the saved text when insertion fails or cleanup needs recovery', async
   mockListeners.onStart({ selection: '' });
   mockListeners.onRecording(audio);
   await flush();
-  expect(native.setStatus).toHaveBeenLastCalledWith('recover');
+  expect(native.setStatus).toHaveBeenLastCalledWith('recover', { text: 'raw words' });
   expect(useBubbleResult.getState()).toMatchObject({ text: 'raw words', error: 'cleanupRecovery' });
 });
 

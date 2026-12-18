@@ -37,6 +37,8 @@ object BubbleColors {
   val glassBottom = Color.parseColor("#3466E2")
   /** The status tab's and menu's blue: the one accent (no second brand blue). */
   val brand get() = accent
+  /** Concentric 32 dp action circle tint inside StatusTab: 11 % accent on white, 16 % on dark. */
+  val brandTint get() = pick(Color.argb(28, 21, 85, 212), Color.argb(41, 110, 155, 255))
   /** The menu's icon tiles. */
   val tile get() = pick(Color.parseColor("#F1F2F4"), Color.parseColor("#25262E"))
   /** The glass edge on the cards: black 6% on white, white 8% on dark. */

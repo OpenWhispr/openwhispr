@@ -23,6 +23,7 @@
   <string name="ow_status_still_writing">仍在撰写…</string>
   <string name="ow_status_saved">已保存</string>
   <string name="ow_status_open">打开</string>
+  <string name="ow_status_copy">复制</string>
   <string name="ow_status_no_speech">没听清</string>
   <string name="ow_status_offline">没有网络</string>
   <string name="ow_status_retry">重试</string>

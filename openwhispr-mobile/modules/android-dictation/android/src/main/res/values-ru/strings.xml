@@ -23,6 +23,7 @@
   <string name="ow_status_still_writing">Ещё пишу…</string>
   <string name="ow_status_saved">Сохранено</string>
   <string name="ow_status_open">Открыть</string>
+  <string name="ow_status_copy">Копировать</string>
   <string name="ow_status_no_speech">Не расслышал</string>
   <string name="ow_status_offline">Нет соединения</string>
   <string name="ow_status_retry">Повторить</string>

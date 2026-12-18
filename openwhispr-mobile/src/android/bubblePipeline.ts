@@ -199,12 +199,16 @@ export function startBubblePipeline(): void {
         chars: text.length,
       });
       if (!inserted) {
-        // The words are safe in Home; the bubble offers to open them. With typing access off
+        // The words are safe in Home; the bubble offers a 1-tap copy in place. With typing access off
         // nothing can paste, so they also go on the clipboard and the tab offers to turn it on.
         useBubbleResult.getState().setResult(text, i18n.t('insertionFailed'));
         const typingOff = native.copyText && !native.getStatus().accessibility;
-        if (typingOff) native.copyText!(text);
-        void native.setStatus(typingOff ? 'copied' : 'recover');
+        if (typingOff) {
+          native.copyText!(text);
+          void native.setStatus('copied');
+        } else {
+          void native.setStatus('recover', { text });
+        }
       } else {
         useBubbleResult.setState({ error: '' });
         usePracticeSession.getState().complete(prepared.mode);
@@ -215,7 +219,7 @@ export function startBubblePipeline(): void {
       if (error instanceof AndroidCleanupError) {
         dlog.warn('pipe', 'result', { run: runId, status: 'recover', why: 'cleanup_warning' });
         useBubbleResult.getState().setResult(error.transcript, i18n.t('cleanupRecovery'));
-        void native.setStatus('recover');
+        void native.setStatus('recover', { text: error.transcript });
         return;
       }
       const message = (error as Error).message;
@@ -295,6 +299,9 @@ export function startBubblePipeline(): void {
     void run(audio);
   });
   dictationEvents.addListener('onDismiss', dropKept);
+  dictationEvents.addListener('onResultCopied', () => {
+    useBubbleResult.getState().dismiss();
+  });
   dictationEvents.addListener('onError', ({ message, owner, run }) => {
     dlog.warn('pipe', 'bubble_error', { run, owner: owner || undefined });
     // The microphone is the meeting's: say so, rather than the recorder's own refusal.

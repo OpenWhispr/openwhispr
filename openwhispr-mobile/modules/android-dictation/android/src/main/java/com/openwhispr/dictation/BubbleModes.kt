@@ -56,12 +56,17 @@ enum class MenuItem(val mode: BubbleMode? = null) {
 /** One row of the hold menu. */
 data class MenuRow(val item: MenuItem, val enabled: Boolean)
 
+/** Trailing concentric 32 dp icon badge inside the status tab (Saved → Copy, then Copied → ✓). */
+enum class TabActionIcon { COPY, COPIED_CHECK }
+
 /** Decisions behind the hold menu and the status tab, kept free of Android views so they can be unit tested. */
 object BubbleMenuPolicy {
   /** How long a finger stays down before the menu opens. Lifting earlier is a tap, which dictates. */
   const val HOLD_MS = 400L
   /** How long the status tab stays out when nothing touches it. */
   const val TAB_HOLD_MS = 4000L
+  /** How long the in-place "Copied ✓" confirmation holds after tapping the copy icon. */
+  const val COPIED_CONFIRM_HOLD_MS = 1200L
   /** A failed take's tab stays longer: its recording, kept for Retry, goes when the tab does. */
   const val FAILURE_TAB_HOLD_MS = 7000L
   /** The first-time hint ("Tap to dictate · Hold for more") tucks back after 3 s. */
@@ -175,6 +180,9 @@ object BubbleMenuPolicy {
   /** Whether the first-time hint shows now: the menu hasn't been opened, and it has shown fewer than 3 times. */
   fun showsHint(menuUsed: Boolean, timesShown: Int) =
     !menuUsed && timesShown < HINT_TIMES
+
+  /** Whether StatusMessage.SAVED has text ready to copy straight to the clipboard in place. */
+  fun savedCanCopy(text: String?) = !text.isNullOrEmpty()
 
   /**
    * Translate offers its target in the second line ("Into Spanish"). The target is the label saved in
