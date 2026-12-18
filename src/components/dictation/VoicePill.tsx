@@ -28,6 +28,8 @@ interface VoicePillProps extends Omit<HTMLAttributes<HTMLDivElement>, "children"
   /** The cancel button's liquid skin owns the fused surface; go headless. */
   liquidFused?: boolean;
   agentMode?: boolean;
+  /** A meeting recording borrows the pill: brand accent, like its control panel pill. */
+  meetingMode?: boolean;
   showExpandChevron?: boolean;
   isDragging?: boolean;
   horizontalDirection?: "left" | "right";
@@ -70,6 +72,7 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
     integratedWithPanel = false,
     liquidFused = false,
     agentMode = false,
+    meetingMode = false,
     showExpandChevron = false,
     isDragging = false,
     horizontalDirection = "right",
@@ -108,6 +111,7 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
         showCompactPill && "pr-1.5",
         "shadow-[var(--shadow-card)]",
         STATE_APPEARANCE[state],
+        meetingMode && "border-brand-solid/30",
         className
       )}
       style={{
@@ -128,6 +132,7 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
       data-integrated-with-panel={integratedWithPanel || undefined}
       data-liquid-fused={liquidFused || undefined}
       data-agent-mode={agentMode || undefined}
+      data-meeting-mode={meetingMode || undefined}
       data-agent-beam-active={(agentMode && isThinking) || undefined}
       data-expand-chevron={showExpandChevron || undefined}
       {...props}
@@ -180,7 +185,10 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
       />
 
       <div
-        className="voice-pill-waveform relative shrink-0 overflow-hidden text-primary"
+        className={cn(
+          "voice-pill-waveform relative shrink-0 overflow-hidden",
+          meetingMode ? "text-brand-solid" : "text-primary"
+        )}
         style={{
           width: showCompactPill ? WAVEFORM_LANE_WIDTH_PX : 0,
           height: 24,

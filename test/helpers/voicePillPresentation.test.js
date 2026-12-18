@@ -400,3 +400,29 @@ test("Live Transcript reopen belongs only to an active normal dictation", async 
     false
   );
 });
+
+test("the meeting pill shows only while a meeting records and dictation leaves the pill idle", async () => {
+  const { shouldShowMeetingPill } = await load();
+  const idle = {
+    meetingActive: true,
+    isRecording: false,
+    isProcessing: false,
+    isPreparing: false,
+    isStopping: false,
+    liveTranscriptMounted: false,
+  };
+
+  assert.equal(shouldShowMeetingPill(idle), true);
+  assert.equal(shouldShowMeetingPill({ ...idle, meetingActive: false }), false);
+  // A dictation (or the assistant, which records through it) owns the pill
+  // from the press to its last processing frame, then hands it back.
+  for (const busy of [
+    "isRecording",
+    "isProcessing",
+    "isPreparing",
+    "isStopping",
+    "liveTranscriptMounted",
+  ]) {
+    assert.equal(shouldShowMeetingPill({ ...idle, [busy]: true }), false, busy);
+  }
+});

@@ -344,3 +344,22 @@ test("the voice identity performs an actual SVG geometry morph", async () => {
   assert.equal(agent.agentOpacity, 1);
   assert.equal(agent.constructionOpacity, 0);
 });
+
+// A meeting recording reuses the compact waveform pill; the brand accent of the
+// control panel's meeting pill tells it apart from a dictation.
+test("the meeting pill is the compact waveform pill with the meeting accent", async () => {
+  const meeting = await renderPill("recording", true, "right", { meetingMode: true });
+  const dictation = await renderPill("recording", true);
+  const footprints = await pillFootprints();
+
+  assert.match(meeting, footprints.recording);
+  assert.match(meeting, /data-meeting-mode="true"/);
+  assert.match(meeting, /voice-pill-control[^"]*border-brand-solid\/30/);
+  assert.doesNotMatch(meeting, /border-hover/);
+  assert.match(meeting, /relative shrink-0 overflow-hidden text-brand-solid/);
+  assert.equal(
+    (meeting.match(/w-\[2px\] shrink-0 rounded-full bg-current/g) || []).length,
+    await totalWaveBars()
+  );
+  assert.doesNotMatch(dictation, /data-meeting-mode|brand-solid/);
+});
