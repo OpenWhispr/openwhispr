@@ -21,7 +21,7 @@
     "compile:window-bounds": "node scripts/build-macos-window-bounds.js",
     "compile:parakeet-coreml": "node scripts/build-macos-parakeet-coreml.js",
     "compile:whisper-server": "node scripts/build-whisper-cpp.js --current",
-    "compile:native": "npm run compile:globe && npm run compile:fast-paste && npm run compile:text-monitor && npm run compile:meeting-chat && npm run compile:media-remote && npm run compile:mediaremote-adapter && npm run compile:mic-listener && npm run compile:managed-policy && npm run compile:calendar-listener && npm run compile:audio-tap && npm run compile:window-bounds && npm run compile:parakeet-coreml",
+    "compile:native": "npm run compile:globe && npm run compile:fast-paste && npm run compile:text-monitor && npm run compile:meeting-chat && npm run compile:media-remote && npm run compile:mediaremote-adapter && npm run compile:mic-listener && npm run compile:calendar-listener && npm run compile:audio-tap && npm run compile:window-bounds && npm run compile:parakeet-coreml",
     "prestart": "npm run compile:native && npm run compile:meeting-aec-helper && npm run download:sherpa-onnx && npm run download:yt-dlp && npm run download:qdrant && npm run download:embedding-model && npm run download:whisper-vad-model && npm run download:diarization-models -- --output-dir resources/bin/diarization-models",
     "start": "electron .",
     "dev": "concurrently -k -r \"npm:dev:renderer\" \"npm:dev:main\"",
@@ -66,7 +66,6 @@
     "i18n:check": "node scripts/check-i18n.js",
     "preview": "cd src && vite preview",
     "clean": "node cleanup.js",
-    "compile:managed-policy": "node scripts/build-macos-managed-policy.js",
     "model-registry:verify": "node scripts/sync-model-registry.mjs --check && node model-registry/scripts/validate.cjs && node model-registry/scripts/check-compat.cjs",
     "model-registry:sync": "node scripts/sync-model-registry.mjs",
     "model-registry:pin-release": "node scripts/sync-model-registry.mjs --pin-release"
