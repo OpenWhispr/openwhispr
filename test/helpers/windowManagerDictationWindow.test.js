@@ -9,11 +9,13 @@ const vm = require("node:vm");
 
 // Same stub set as windowManagerMeetingNotification.test.js: WindowManager
 // pulls in electron + sibling managers at require time.
+// Each WindowManager registers its own before-quit listener here.
+const appListeners = [];
 const originalLoad = Module._load;
 Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
   if (request === "electron") {
     return {
-      app: { on: () => undefined },
+      app: { on: (event, listener) => appListeners.push({ event, listener }) },
       screen: {
         getPrimaryDisplay: () => ({}),
         getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }),
@@ -1004,5 +1006,18 @@ test("the meeting level reaches the visible pill only while a meeting records", 
   assert.deepEqual(sent.at(-1), { channel: "meeting-indicator-level", payload: 0 });
 
   manager.setMeetingIndicatorState(MEETING_OVER);
+  assert.equal(manager._meetingIndicatorLevelTimer, null);
+});
+
+test("quitting during a meeting stops the pill's level timer", () => {
+  const registered = appListeners.length;
+  const { manager } = meetingPillManager({ visible: true });
+  const [beforeQuit] = appListeners
+    .slice(registered)
+    .filter(({ event }) => event === "before-quit");
+
+  manager.setMeetingIndicatorState(MEETING);
+  assert.notEqual(manager._meetingIndicatorLevelTimer, null);
+  beforeQuit.listener();
   assert.equal(manager._meetingIndicatorLevelTimer, null);
 });

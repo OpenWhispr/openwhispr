@@ -1,5 +1,3 @@
-const { computePcm16Rms } = require("../utils/audioUtils");
-
 // The macOS tap delivers system audio every 100 ms, so a ~50 ms send window
 // often holds no chunk of a channel; its last level carries over until this
 // long passes without one, then the channel reads as silent.
@@ -7,7 +5,8 @@ const MEETING_INDICATOR_LEVEL_HOLD_MS = 300;
 
 // Raw meeting level for the floating pill: the loudest chunk RMS of either
 // channel per send window. The pill's waveform tracker normalizes it, so no
-// smoothing here. Timer-free; the owner feeds chunks and calls take() per send.
+// smoothing here. Timer-free; the owner feeds each chunk's RMS and calls take()
+// per send.
 const createMeetingIndicatorLevel = ({ holdMs = MEETING_INDICATOR_LEVEL_HOLD_MS } = {}) => {
   // -1 marks a window with no chunk of that channel yet.
   let micWindowMax = -1;
@@ -19,12 +18,10 @@ const createMeetingIndicatorLevel = ({ holdMs = MEETING_INDICATOR_LEVEL_HOLD_MS 
   let lastTaken = null;
 
   // Hot path — runs for every live chunk of both channels.
-  const recordChunk = (source, buffer) => {
+  const recordRms = (source, rms) => {
     if (source === "mic") {
-      const rms = computePcm16Rms(buffer);
       if (rms > micWindowMax) micWindowMax = rms;
     } else if (source === "system") {
-      const rms = computePcm16Rms(buffer);
       if (rms > systemWindowMax) systemWindowMax = rms;
     }
   };
@@ -59,7 +56,16 @@ const createMeetingIndicatorLevel = ({ holdMs = MEETING_INDICATOR_LEVEL_HOLD_MS 
     lastTaken = null;
   };
 
-  return { recordChunk, take, reset };
+  return { recordRms, take, reset };
 };
 
-module.exports = { createMeetingIndicatorLevel, MEETING_INDICATOR_LEVEL_HOLD_MS };
+// The renderer stamps a capture time only on audio it held while main
+// connected; its live chunks carry none. Native capture stamps every chunk but
+// has no renderer sender. Pass the capture time as the caller sent it.
+const isStartupBacklogChunk = (sender, capturedAt) => sender != null && capturedAt != null;
+
+module.exports = {
+  createMeetingIndicatorLevel,
+  isStartupBacklogChunk,
+  MEETING_INDICATOR_LEVEL_HOLD_MS,
+};

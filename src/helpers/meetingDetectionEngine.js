@@ -13,6 +13,7 @@ const { tagEventAttendeesJson } = require("./eventAttendees");
 const createMeetingAutoEndController = require("./meetingAutoEndController");
 const { createMeetingAudioActivityMonitor } = require("./meetingAudioActivityMonitor");
 const { createMeetingIndicatorLevel } = require("./meetingIndicatorLevel");
+const { computePcm16Rms } = require("../utils/audioUtils");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { isIgnorableCaptureApp } = require("./meetingCaptureApps");
 const { mobileGoogleEventId } = require("./calendarNoteLink");
@@ -177,11 +178,13 @@ class MeetingDetectionEngine {
   // startupBacklog marks audio the renderer held while main connected: it
   // still counts for auto-end, but the pill shows only what is heard now.
   recordMeetingAudioChunk(source, buffer, startupBacklog = false) {
+    let rms = null;
     if (this._recordingSession && !startupBacklog) {
-      this._recordingIndicatorLevel.recordChunk(source, buffer);
+      rms = computePcm16Rms(buffer);
+      this._recordingIndicatorLevel.recordRms(source, rms);
     }
     if (!this._autoEndActive) return;
-    this._audioActivityMonitor.recordChunk(source, buffer);
+    this._audioActivityMonitor.recordChunk(source, buffer, rms);
   }
 
   takeRecordingIndicatorLevel() {

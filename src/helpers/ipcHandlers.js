@@ -398,6 +398,7 @@ const {
 const MeetingEchoLeakDetector = require("./meetingEchoLeakDetector");
 const createMeetingSystemAudioWatchdog = require("./meetingSystemAudioWatchdog");
 const createMeetingSystemAudioHandover = require("./meetingSystemAudioHandover");
+const { isStartupBacklogChunk } = require("./meetingIndicatorLevel");
 const {
   partitionPendingMicFinals,
   isRiskyMicDuplicateProfile,
@@ -17055,13 +17056,13 @@ class IPCHandlers {
       const sarvam = meetingConnectionOptions?.provider === "sarvam-realtime";
       if (sarvam) capturedAt ??= captureStartFromDelivery(outboundBuffer, Date.now());
       // Auto-end judges "is anyone audible" from the raw chunk of either
-      // channel, before AEC/holdback/muting can swallow it. From the renderer,
-      // only audio held through the connect carries a capture time.
+      // channel, before AEC/holdback/muting can swallow it. holdAt is the
+      // capture time as sent, before Sarvam fills one in.
       if (!synthetic) {
         this.meetingDetectionEngine?.recordMeetingAudioChunk(
           source,
           outboundBuffer,
-          sender !== null && holdAt !== null
+          isStartupBacklogChunk(sender, holdAt)
         );
       }
 
