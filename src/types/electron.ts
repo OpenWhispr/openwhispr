@@ -15,6 +15,18 @@ import type { TechnicalErrorDetailsData } from "../components/ui/useToast";
 import type { ProviderSettingsTarget } from "../utils/describeProviderError";
 import type { RemovedTranscriptSegment } from "../utils/diarizationCompletion";
 import type { SettingsTarget } from "./agentInteractions";
+import type {
+  MeetingRecordingInfo,
+  PeopleResult,
+  PersonDetail,
+  PersonSummary,
+  VoiceConfirmation,
+  VoiceConfirmPerson,
+  VoiceLine,
+  VoicePersonAnswer,
+  VoiceSuggestion,
+  VoiceSuggestionAnswer,
+} from "./people";
 
 import type {
   CalendarAvailabilityRequest,
@@ -3115,7 +3127,8 @@ declare global {
         speakerId: string,
         displayName: string,
         email?: string | null,
-        profileId?: number | null
+        profileId?: number | null,
+        confirmation?: VoiceConfirmation | null
       ) => Promise<{ success: boolean; profileId: number | null }>;
       lockLiveMeetingSegment?: (
         noteId: number,
@@ -3203,6 +3216,53 @@ declare global {
         noteId: number,
         embeddings: Record<string, number[]>
       ) => Promise<{ success: boolean }>;
+
+      // People and voices
+      peopleList?: () => Promise<PeopleResult & { people?: PersonSummary[] }>;
+      peopleGet?: (key: string) => Promise<PeopleResult & { person?: PersonDetail }>;
+      peopleAnswerSuggestion?: (request: {
+        key: string;
+        suggestion: VoiceSuggestion;
+        answer: VoiceSuggestionAnswer;
+      }) => Promise<PeopleResult & { profileId?: number | null; clipIds?: number[] }>;
+      peopleClipAudio?: (
+        clipId: number
+      ) => Promise<PeopleResult & { mimeType?: string; data?: Uint8Array }>;
+      peopleRemoveClip?: (clipId: number) => Promise<PeopleResult>;
+      peopleDelete?: (key: string) => Promise<PeopleResult>;
+      peopleMerge?: (
+        fromKey: string,
+        intoKey: string
+      ) => Promise<PeopleResult & { profileId?: number }>;
+      onPeopleChanged?: (callback: () => void) => () => void;
+      voiceConfirmLines?: (
+        noteId: number,
+        request: {
+          person: VoiceConfirmPerson;
+          scope: "line" | "speaker";
+          lines: VoiceLine[];
+          otherLines?: VoiceLine[];
+        }
+      ) => Promise<PeopleResult & { clipIds?: number[]; queued?: boolean }>;
+      voiceRecordReview?: (request: {
+        noteId: number;
+        line: VoiceLine;
+        appProfileId?: number | null;
+        appLabel?: string | null;
+        appConfidence?: number | null;
+        answer: VoicePersonAnswer;
+      }) => Promise<PeopleResult>;
+      getMeetingRecordingInfo?: (
+        noteId: number
+      ) => Promise<PeopleResult & Partial<MeetingRecordingInfo>>;
+      getMeetingRecordingLineAudio?: (
+        noteId: number,
+        line: VoiceLine,
+        nextLine?: VoiceLine | null
+      ) => Promise<PeopleResult & { mimeType?: string; data?: Uint8Array; durationMs?: number }>;
+      onMeetingRecordingReady?: (
+        callback: (payload: { noteId: number; recordingId: string }) => void
+      ) => () => void;
 
       // Dictation realtime streaming
       dictationRealtimeWarmup?: (

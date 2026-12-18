@@ -1392,6 +1392,25 @@ class IPCHandlers {
     return this._voiceClips;
   }
 
+  get peopleService() {
+    if (!this._peopleService) {
+      const { PeopleService } = require("./peopleService");
+      this._peopleService = new PeopleService({
+        database: this.databaseManager,
+        recordings: this.meetingRecordings,
+        voiceClips: this.voiceClips,
+        getRetentionDays: () => this._meetingAudioRetentionDays(),
+        isNoteRecording: (noteId) => noteId != null && noteId === this._activeMeetingNoteId,
+        onNoteChanged: (_noteId, note) => {
+          if (!note) return;
+          broadcastToWindows("note-updated", note);
+          if (!note.deleted_at) this._asyncMirrorWrite?.(note);
+        },
+      });
+    }
+    return this._peopleService;
+  }
+
   _meetingAudioRetentionDays() {
     return (
       this._retentionSettings.meetingAudioRetentionDays ??
@@ -15959,11 +15978,75 @@ class IPCHandlers {
 
     ipcMain.handle("delete-speaker-profile", async (_event, profileId) => {
       try {
-        return this.databaseManager.deleteSpeakerProfile(profileId);
+        const result = this.databaseManager.deleteSpeakerProfile(profileId);
+        this.voiceClips.removeFiles(result?.clipFiles ?? []);
+        broadcastToWindows("people-changed");
+        return { success: result?.success ?? false, deleted: Boolean(result?.deleted) };
       } catch (error) {
         debugLogger.error("Failed to delete speaker profile", { error: error.message }, "speaker");
         return { success: false, error: error.message };
       }
+    });
+
+    const peopleCall = (name, run) =>
+      ipcMain.handle(name, async (...args) => {
+        try {
+          return await run(...args);
+        } catch (error) {
+          debugLogger.warn("People request failed", { name, error: error.message }, "speaker");
+          return { success: false, error: error.code || error.message };
+        }
+      });
+
+    peopleCall("people-list", () => ({ success: true, people: this.peopleService.list() }));
+    peopleCall("people-get", (_event, key) => {
+      const person = this.peopleService.get(String(key || ""));
+      return person ? { success: true, person } : { success: false, error: "person_not_found" };
+    });
+    peopleCall("people-answer-suggestion", async (_event, request = {}) => {
+      const result = await this.peopleService.answer(request);
+      this.broadcastUpdatedProfileNotes();
+      broadcastToWindows("people-changed");
+      return result;
+    });
+    peopleCall("people-clip-audio", (_event, clipId) => {
+      const clip = this.peopleService.readClip(Number(clipId));
+      return clip ? { success: true, ...clip } : { success: false, error: "clip_not_found" };
+    });
+    peopleCall("people-remove-clip", (_event, clipId) => {
+      const result = this.peopleService.removeClip(Number(clipId));
+      broadcastToWindows("people-changed");
+      return result;
+    });
+    peopleCall("people-delete", (_event, key) => {
+      const result = this.peopleService.deletePerson(String(key || ""));
+      broadcastToWindows("people-changed");
+      return result;
+    });
+    peopleCall("people-merge", (_event, fromKey, intoKey) => {
+      const result = this.peopleService.merge(String(fromKey || ""), String(intoKey || ""));
+      if (result.success) {
+        this.broadcastUpdatedProfileNotes();
+        broadcastToWindows("people-changed");
+      }
+      return result;
+    });
+    peopleCall("voice-confirm-lines", async (_event, noteId, request = {}) => {
+      const result = await this._confirmVoiceLines(noteId, request);
+      return { success: Boolean(result), clipIds: result?.clipIds ?? [], queued: !!result?.queued };
+    });
+    peopleCall("voice-record-review", (_event, request = {}) => {
+      const result = this.peopleService.recordReview(request);
+      broadcastToWindows("people-changed");
+      return result;
+    });
+    peopleCall("meeting-recording-info", (_event, noteId) => ({
+      success: true,
+      ...this.peopleService.recordingInfo(noteId),
+    }));
+    peopleCall("meeting-recording-line-audio", async (_event, noteId, line, nextLine = null) => {
+      const audio = await this.peopleService.lineAudio(noteId, line, nextLine);
+      return audio ? { success: true, ...audio } : { success: false, error: "no_audio" };
     });
 
     ipcMain.handle("rename-speaker-profile", async (_event, profileId, displayName, email) => {

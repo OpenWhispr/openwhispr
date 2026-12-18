@@ -347,7 +347,7 @@ class PeopleService {
       this._writeTranscript(noteId, next);
       const result = await this.voiceClips.confirm({
         noteId,
-        person: { ...target, profileId: existingProfileId },
+        person: { ...target, displayName: target.name, profileId: existingProfileId },
         scope: "speaker",
         lines: segments.filter((entry) => entry.speaker === speakerId).map(asLine),
         otherLines: otherLines(speakerId),
@@ -371,7 +371,7 @@ class PeopleService {
     const existingProfileId = this._existingProfileId(target);
     const result = await this.voiceClips.confirm({
       noteId,
-      person: { ...target, profileId: existingProfileId },
+      person: { ...target, displayName: target.name, profileId: existingProfileId },
       scope: "line",
       lines: [asLine(segment)],
       otherLines: otherLines(null).filter((_, position) => position !== index),
