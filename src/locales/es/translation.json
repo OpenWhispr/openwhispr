@@ -4954,6 +4954,8 @@
     "openRouterIgnoredNotice": "OpenRouter no envía tu diccionario a sus modelos de voz, así que estas palabras no guiarán la transcripción mientras esté seleccionado para el dictado.",
     "localModelIgnoredNotice": "{{model}} no puede usar tu diccionario, así que estas palabras no guiarán la transcripción mientras esté seleccionado para el dictado. La limpieza con IA sigue aplicándolas cuando está activada.",
     "localModelHotwordsLimitNotice": "{{model}} usa hasta {{limit}} entradas del diccionario como ayuda para la transcripción. Tienen prioridad las entradas personales, seguidas de las de tus teamspaces y, por último, las de tu espacio de trabajo.",
+    "correctWordsTitle": "Corregir palabras casi iguales",
+    "correctWordsDescription": "Sustituye las palabras que se escriben casi igual o suenan como una entrada del diccionario. A veces puede cambiar una palabra que sí querías.",
     "exportDictionary": "Exportar diccionario",
     "exportFailed": "Error al exportar",
     "editWord": "Editar {{word}}",

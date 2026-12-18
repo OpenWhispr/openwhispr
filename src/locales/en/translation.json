@@ -5485,6 +5485,8 @@
     "openRouterIgnoredNotice": "OpenRouter doesn't pass your dictionary to its speech models, so these words won't guide transcription while it's selected for dictation.",
     "localModelIgnoredNotice": "{{model}} can't use your dictionary, so these words won't guide transcription while it's selected for dictation. AI cleanup still applies them when it's on.",
     "localModelHotwordsLimitNotice": "{{model}} uses up to {{limit}} dictionary entries as transcription hints. Personal entries come first, followed by entries from your teamspaces, then your workspace.",
+    "correctWordsTitle": "Correct near misses",
+    "correctWordsDescription": "Replaces words that are spelled almost like, or sound like, a dictionary entry. It can occasionally change a word you meant.",
     "exportDictionary": "Export dictionary",
     "exportFailed": "Export failed",
     "editWord": "Edit {{word}}",
