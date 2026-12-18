@@ -281,10 +281,26 @@
   "dmg": {
     "title": "OpenWhispr",
     "icon": "src/assets/icon.icns",
+    "background": "resources/mac/dmg-background.png",
+    "iconSize": 112,
+    "iconTextSize": 13,
     "window": {
       "width": 540,
       "height": 380
-    }
+    },
+    "contents": [
+      {
+        "x": 148,
+        "y": 216,
+        "type": "file"
+      },
+      {
+        "x": 392,
+        "y": 216,
+        "type": "link",
+        "path": "/Applications"
+      }
+    ]
   },
   "publish": {
     "provider": "github",
