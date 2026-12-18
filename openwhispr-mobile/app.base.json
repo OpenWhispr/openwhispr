@@ -56,6 +56,9 @@
         {
           "ios": {
             "deploymentTarget": "17.0"
+          },
+          "android": {
+            "enableMinifyInReleaseBuilds": true
           }
         }
       ],
@@ -72,7 +75,11 @@
         {
           "url": "https://sentry.io/",
           "project": "react-native",
-          "organization": "herotools-inc"
+          "organization": "herotools-inc",
+          "experimental_android": {
+            "enableAndroidGradlePlugin": true,
+            "uploadNativeSymbols": false
+          }
         }
       ],
       "expo-apple-authentication",
