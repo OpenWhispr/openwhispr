@@ -143,17 +143,33 @@ test("the create dialog groups transcriptions:write with transcriptions:read and
   await render(1);
   await loadKeys();
 
-  const scopeCodes = [...container.querySelectorAll("label")]
-    .map((label) => label.querySelector("code")?.textContent)
-    .filter(Boolean);
-  assert.deepEqual(scopeCodes, [
-    "notes:read",
-    "notes:write",
-    "transcriptions:read",
-    "transcriptions:write",
-    "dictionary:read",
-    "dictionary:write",
-    "snippets:read",
-    "snippets:write",
+  const scopeLabels = [...container.querySelectorAll("label")].filter(
+    (label) => label.querySelector("input")?.type === "checkbox"
+  );
+
+  const rows = scopeLabels.map((label) => {
+    const input = label.querySelector("input");
+    const span = label.querySelector("span");
+    const code = label.querySelector("code");
+    assert.equal(input.checked, true);
+    assert.match(input.getAttribute("class"), /\bshrink-0\b/);
+    assert.match(span.getAttribute("class"), /\bflex-1\b/);
+    assert.match(span.getAttribute("class"), /\bmin-w-0\b/);
+    assert.equal(code.getAttribute("dir"), "ltr");
+    // Avoid ms-auto on a dir="ltr" element: CSS resolves margin-inline-start
+    // from the element's own direction, breaking end-alignment in RTL locales.
+    assert.doesNotMatch(code.getAttribute("class"), /\bms-auto\b/);
+    return [span.textContent, code.textContent];
+  });
+
+  assert.deepEqual(rows, [
+    ["apiKeysSection.scopes.notesRead", "notes:read"],
+    ["apiKeysSection.scopes.notesWrite", "notes:write"],
+    ["apiKeysSection.scopes.transcriptionsRead", "transcriptions:read"],
+    ["apiKeysSection.scopes.transcriptionsWrite", "transcriptions:write"],
+    ["apiKeysSection.scopes.dictionaryRead", "dictionary:read"],
+    ["apiKeysSection.scopes.dictionaryWrite", "dictionary:write"],
+    ["apiKeysSection.scopes.snippetsRead", "snippets:read"],
+    ["apiKeysSection.scopes.snippetsWrite", "snippets:write"],
   ]);
 });

@@ -404,15 +404,12 @@ function CreateKeyDialog({
                         type="checkbox"
                         checked={scopes.has(scope)}
                         onChange={() => toggleScope(scope)}
-                        className="h-3.5 w-3.5 rounded border-default accent-brand-solid cursor-pointer"
+                        className="h-3.5 w-3.5 shrink-0 rounded border-default accent-brand-solid cursor-pointer"
                       />
-                      <span className="text-xs text-primary">
+                      <span className="flex-1 min-w-0 text-xs text-primary">
                         {t(`apiKeysSection.scopes.${API_SCOPE_I18N_KEY[scope]}`)}
                       </span>
-                      <code
-                        dir="ltr"
-                        className="ms-auto text-[10px] font-mono text-secondary/70 shrink-0"
-                      >
+                      <code dir="ltr" className="text-[10px] font-mono text-secondary/70 shrink-0">
                         {scope}
                       </code>
                     </label>
