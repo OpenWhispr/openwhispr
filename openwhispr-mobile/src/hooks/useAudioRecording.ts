@@ -133,9 +133,10 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   const openRef = useRef(false);
   // All in-app recordings park the keyboard's warm mic for as long as they capture so its
   // 10-minute idle timeout cannot deactivate AVAudioSession underneath AVAudioRecorder.
-  const dictationLeaseOwnerRef = useRef<`in-app-dictation:${string}`>(
-    `in-app-dictation:${++nextDictationLeaseId}`,
-  );
+  const dictationLeaseOwnerRef = useRef<`in-app-dictation:${string}` | null>(null);
+  if (!dictationLeaseOwnerRef.current) {
+    dictationLeaseOwnerRef.current = `in-app-dictation:${++nextDictationLeaseId}`;
+  }
   const leaseOwnerRef = useRef<Exclude<CaptureLeaseOwner, 'meeting-cloud'> | null>(null);
   // An acquire can still be pending when the hook unmounts; it must not leave the lease held.
   const mountedRef = useRef(true);
@@ -175,8 +176,15 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         stoppingRef.current = true;
         openRef.current = false;
         recordingStartedAtRef.current = null;
-        const uri = recorderRef.current?.uri;
-        Promise.resolve(recorderRef.current?.stop())
+        let uri: string | null | undefined;
+        try {
+          uri = recorderRef.current?.uri;
+        } catch {
+          uri = undefined;
+        }
+        new Promise<void>((resolve) => {
+          resolve(recorderRef.current?.stop());
+        })
           .catch(() => undefined)
           .finally(() => {
             stoppingRef.current = false;
@@ -187,7 +195,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
           });
         return;
       }
-      releaseLease();
+      if (!stoppingRef.current) {
+        releaseLease();
+      }
     };
   }, []);
 

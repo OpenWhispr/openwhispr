@@ -22,7 +22,9 @@ function deltaStartCursor(since: string): string {
   return new Date(Math.max(0, ms - DELTA_READ_OVERLAP_MS)).toISOString();
 }
 
-export async function pullTranscriptions(checkpoint: SyncCheckpoint = uncheckedSync): Promise<void> {
+export async function pullTranscriptions(
+  checkpoint: SyncCheckpoint = uncheckedSync,
+): Promise<void> {
   checkpoint();
   const since = notesRepository.getSyncState(TRANSCRIPTIONS_CURSOR_KEY);
   const startEpoch = useTranscriptStore.getState().getHistoryEpoch();

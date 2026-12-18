@@ -44,6 +44,7 @@ import {
   clearPendingTranscriptionDeletes,
   getPendingTranscriptionDeletes,
   queueTranscriptionDelete,
+  queueTranscriptionDeletes,
 } from '../transcriptionDeleteQueue';
 
 function transcript(overrides: Partial<Transcript> = {}): Transcript {
@@ -178,7 +179,9 @@ describe('pushTranscriptions', () => {
       transcript({ id: `local-${i}`, clientTranscriptionId: `cid-${i}` }),
     );
     mockGetUnsyncedTranscripts.mockResolvedValueOnce(rows);
-    mockBatchCreate.mockRejectedValueOnce(Object.assign(new Error('Too Many Requests'), { status: 429 }));
+    mockBatchCreate.mockRejectedValueOnce(
+      Object.assign(new Error('Too Many Requests'), { status: 429 }),
+    );
 
     await pushTranscriptions();
 
@@ -201,5 +204,21 @@ describe('pushTranscriptions', () => {
     // 1 batch call + 1 isolated call; must not keep firing calls for row-2 and row-3.
     expect(mockBatchCreate).toHaveBeenCalledTimes(2);
     expect(mockMarkRejected).not.toHaveBeenCalled();
+  });
+
+  it('batches multiple cloud delete IDs with deduplication in a single storage write', () => {
+    const { notesRepository } = require('@/data') as {
+      notesRepository: { setSyncState: jest.Mock };
+    };
+    notesRepository.setSyncState.mockClear();
+
+    queueTranscriptionDeletes(['cloud-1', 'cloud-2', 'cloud-1', '', 'cloud-3']);
+
+    expect(notesRepository.setSyncState).toHaveBeenCalledTimes(1);
+    expect(getPendingTranscriptionDeletes()).toEqual([
+      { cloudId: 'cloud-1', attempts: 0 },
+      { cloudId: 'cloud-2', attempts: 0 },
+      { cloudId: 'cloud-3', attempts: 0 },
+    ]);
   });
 });

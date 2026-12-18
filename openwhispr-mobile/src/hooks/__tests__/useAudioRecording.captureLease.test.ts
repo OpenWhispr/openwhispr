@@ -471,4 +471,32 @@ describe('useAudioRecording capture lease', () => {
     expect(onError).not.toHaveBeenCalled();
     expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
   });
+
+  it('does not release the capture lease early when unmounted while recorder.stop() is in flight', async () => {
+    const { result, unmount } = renderRecording(true);
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    let finishStop!: () => void;
+    mockRecorder.stop.mockReturnValueOnce(
+      new Promise<undefined>((resolve) => {
+        finishStop = () => resolve(undefined);
+      }),
+    );
+
+    let stopPromise!: Promise<string | null>;
+    await act(async () => {
+      stopPromise = result.current.stopRecordingRaw();
+      await Promise.resolve();
+    });
+
+    unmount();
+    expect(releaseCaptureLease).not.toHaveBeenCalled();
+
+    await act(async () => {
+      finishStop();
+      await stopPromise;
+    });
+    expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
+  });
 });

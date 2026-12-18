@@ -77,9 +77,7 @@ describe('pullTranscriptions', () => {
       }),
     ];
 
-    mockFetchTranscriptions
-      .mockResolvedValueOnce(firstPage)
-      .mockResolvedValueOnce(secondPage);
+    mockFetchTranscriptions.mockResolvedValueOnce(firstPage).mockResolvedValueOnce(secondPage);
 
     await pullTranscriptions();
 
@@ -89,10 +87,7 @@ describe('pullTranscriptions', () => {
       before: firstPage[99].created_at,
     });
     expect(mockApplySyncedTranscriptions).toHaveBeenCalledTimes(1);
-    expect(mockApplySyncedTranscriptions).toHaveBeenCalledWith(
-      [...firstPage, ...secondPage],
-      1,
-    );
+    expect(mockApplySyncedTranscriptions).toHaveBeenCalledWith([...firstPage, ...secondPage], 1);
     expect(mockSyncState.get(TRANSCRIPTIONS_CURSOR_KEY)).toBe('2026-12-05T16:00:00.500Z');
   });
 
@@ -142,9 +137,7 @@ describe('pullTranscriptions', () => {
         updated_at: '2026-12-05T15:59:50.000Z',
       }),
     );
-    mockFetchTranscriptions
-      .mockResolvedValueOnce(stuckPage)
-      .mockResolvedValueOnce(stuckPage);
+    mockFetchTranscriptions.mockResolvedValueOnce(stuckPage).mockResolvedValueOnce(stuckPage);
 
     await expect(pullTranscriptions()).rejects.toBeInstanceOf(SyncStalledError);
 

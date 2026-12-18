@@ -38,11 +38,23 @@ export function getPendingTranscriptionDeletes(): PendingTranscriptionDelete[] {
   return readQueue();
 }
 
+export function queueTranscriptionDeletes(cloudIds: string[]): void {
+  if (cloudIds.length === 0) return;
+  const current = readQueue();
+  const existing = new Set(current.map((entry) => entry.cloudId));
+  const added: PendingTranscriptionDelete[] = [];
+  for (const cloudId of cloudIds) {
+    if (!cloudId || existing.has(cloudId)) continue;
+    existing.add(cloudId);
+    added.push({ cloudId, attempts: 0 });
+  }
+  if (added.length === 0) return;
+  writeQueue([...current, ...added]);
+}
+
 export function queueTranscriptionDelete(cloudId: string): void {
   if (!cloudId) return;
-  const current = readQueue();
-  if (current.some((entry) => entry.cloudId === cloudId)) return;
-  writeQueue([...current, { cloudId, attempts: 0 }]);
+  queueTranscriptionDeletes([cloudId]);
 }
 
 /**

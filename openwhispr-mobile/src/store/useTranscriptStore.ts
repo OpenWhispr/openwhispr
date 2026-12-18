@@ -132,17 +132,14 @@ function clearDirectOutbox(): Promise<void> {
 // Lazy: sync modules import useTranscriptStore; keep the store decoupled from SQLite/sync startup.
 function requestTranscriptionSync(): void {
   try {
-    const { requestSync } =
-      require('@/sync/syncEngine') as typeof import('@/sync/syncEngine');
+    const { requestSync } = require('@/sync/syncEngine') as typeof import('@/sync/syncEngine');
     void requestSync('after-write');
   } catch {
     // Sync engine unavailable in isolated store tests.
   }
 }
 
-function loadTranscriptionDeleteQueue():
-  | typeof import('@/sync/transcriptionDeleteQueue')
-  | null {
+function loadTranscriptionDeleteQueue(): typeof import('@/sync/transcriptionDeleteQueue') | null {
   try {
     return require('@/sync/transcriptionDeleteQueue') as typeof import('@/sync/transcriptionDeleteQueue');
   } catch {
@@ -150,16 +147,28 @@ function loadTranscriptionDeleteQueue():
   }
 }
 
-function queueCloudTranscriptionDelete(cloudId: string): void {
+function queueCloudTranscriptionDeletes(cloudIds: string[]): void {
+  if (cloudIds.length === 0) return;
   const queue = loadTranscriptionDeleteQueue();
   if (!queue) return;
   try {
-    queue.queueTranscriptionDelete(cloudId);
+    if (typeof queue.queueTranscriptionDeletes === 'function') {
+      queue.queueTranscriptionDeletes(cloudIds);
+    } else {
+      for (const cloudId of cloudIds) {
+        queue.queueTranscriptionDelete(cloudId);
+      }
+    }
   } catch (error) {
     if (__DEV__) {
-      console.warn('[transcripts] failed to queue cloud transcription delete:', error);
+      console.warn('[transcripts] failed to queue cloud transcription deletes:', error);
     }
   }
+}
+
+function queueCloudTranscriptionDelete(cloudId: string): void {
+  if (!cloudId) return;
+  queueCloudTranscriptionDeletes([cloudId]);
 }
 
 function getPendingDeleteCloudIds(): Set<string> {
@@ -210,6 +219,42 @@ let historyEpoch = 0;
 // during sign-out or account switch does not mistake the cleared state for a
 // user delete and queue permanent cloud deletes.
 let accountSwitchEpoch = 0;
+
+function clearIdleKeyboardRecovery(audioToDelete: Set<string>): void {
+  // Only treat keyboard_recording_job_id as live while a handoff or capture is active;
+  // a finished handoff leaves the id behind until the keyboard consumes or relaunches.
+  const handoffActive =
+    useHandoffStore.getState().isActive ||
+    AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_ACTIVE) === '1';
+  const activeKeyboardJobId = handoffActive
+    ? AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID)
+    : null;
+
+  // Drop idle provider recovery entries so an interrupted dictation isn't restored on next load.
+  try {
+    for (const job of listPendingProviderRecoveryJobs()) {
+      if (job.jobId === activeKeyboardJobId || isProviderJobActive(job.jobId)) continue;
+      clearKeyboardProviderRecovery(job.jobId);
+      if (job.audioUri && !activeRetryAudioUris.has(job.audioUri)) {
+        audioToDelete.add(job.audioUri);
+      }
+    }
+  } catch (cleanupError) {
+    if (__DEV__) {
+      console.warn('[transcripts] failed to clear provider recovery:', cleanupError);
+    }
+  }
+
+  // Drop any idle orphaned Cloud raw transcript so orphanPoll won't re-insert it.
+  const orphanJobId = AppGroupStorage.getItem(
+    APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID,
+  );
+  if (!activeKeyboardJobId || orphanJobId !== activeKeyboardJobId) {
+    AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT);
+    AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
+    AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID);
+  }
+}
 
 function deleteAudioBestEffort(uri: string | undefined, message: string): Promise<void> {
   return deleteManagedTranscriptAudio(uri).catch((cleanupError) => {
@@ -349,10 +394,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         recoveredJobIds.length > 0 &&
         transcripts.some(
           (row) =>
-            !row.cloudId &&
-            !row.localOnly &&
-            row.status !== 'failed' &&
-            row.text.trim().length > 0,
+            !row.cloudId && !row.localOnly && row.status !== 'failed' && row.text.trim().length > 0,
         )
       ) {
         requestTranscriptionSync();
@@ -783,11 +825,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           historyEpoch += 1;
           await StorageService.clearTranscripts();
           if (deleteFromCloud) {
-            for (const row of stored) {
-              if (row.cloudId) {
-                queueCloudTranscriptionDelete(row.cloudId);
-                queuedCloudDeletes = true;
-              }
+            const cloudIds = stored
+              .map((row) => row.cloudId)
+              .filter((cloudId): cloudId is string => Boolean(cloudId));
+            if (cloudIds.length > 0) {
+              queueCloudTranscriptionDeletes(cloudIds);
+              queuedCloudDeletes = true;
             }
           } else {
             // Local-only clear while cloud backup is off: reset the pull cursor
@@ -804,41 +847,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               }
             }
 
-            // Only treat keyboard_recording_job_id as live while a handoff or capture is active;
-            // a finished handoff leaves the id behind until the keyboard consumes or relaunches.
-            const handoffActive =
-              useHandoffStore.getState().isActive ||
-              AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_ACTIVE) === '1';
-            const activeKeyboardJobId = handoffActive
-              ? AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID)
-              : null;
-
-            // Drop idle provider recovery entries so an interrupted dictation isn't restored on next load.
-            try {
-              for (const job of listPendingProviderRecoveryJobs()) {
-                if (job.jobId === activeKeyboardJobId || isProviderJobActive(job.jobId)) continue;
-                clearKeyboardProviderRecovery(job.jobId);
-                if (job.audioUri && !activeRetryAudioUris.has(job.audioUri)) {
-                  audioToDelete.add(job.audioUri);
-                }
-              }
-            } catch (cleanupError) {
-              if (__DEV__) {
-                console.warn('[transcripts] failed to clear provider recovery:', cleanupError);
-              }
-            }
-
-            // Drop any idle orphaned Cloud raw transcript so orphanPoll won't re-insert it.
-            const orphanJobId = AppGroupStorage.getItem(
-              APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID,
-            );
-            if (!activeKeyboardJobId || orphanJobId !== activeKeyboardJobId) {
-              AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT);
-              AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
-              AppGroupStorage.removeItem(
-                APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID,
-              );
-            }
+            clearIdleKeyboardRecovery(audioToDelete);
 
             // Drop queued keyboard direct-dictation outbox records and cancel any in-flight drain.
             await clearDirectOutbox().catch((cleanupError) => {
@@ -962,8 +971,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           if (matchedIndices.length > 0) {
             const idx = matchedIndices[0];
             const existing = rows[idx];
-            const nextClientId =
-              remote.client_transcription_id ?? existing.clientTranscriptionId;
+            const nextClientId = remote.client_transcription_id ?? existing.clientTranscriptionId;
             const upgradedFailed = existing.status === 'failed';
             if (
               existing.cloudId !== remote.id ||
@@ -1001,9 +1009,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
 
           const createdAt = parseTimestampMs(remote.created_at, now);
           const updatedAt = parseTimestampMs(remote.updated_at, createdAt);
-          const spokenDurationMs = normalizeSpokenDurationMs(
-            remote.audio_duration_ms ?? undefined,
-          );
+          const spokenDurationMs = normalizeSpokenDurationMs(remote.audio_duration_ms ?? undefined);
           const requestContext = normalizeSyncedRequestContext(remote.source);
           const inserted: Transcript = {
             id: remote.client_transcription_id || `cloud-${remote.id}`,
@@ -1029,9 +1035,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
 
         if (mutated) {
           const next =
-            removedIndices.size > 0
-              ? rows.filter((_, idx) => !removedIndices.has(idx))
-              : rows;
+            removedIndices.size > 0 ? rows.filter((_, idx) => !removedIndices.has(idx)) : rows;
           await StorageService.saveTranscripts(next);
           set({
             transcripts: next,
@@ -1084,8 +1088,10 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         for (const ack of acks) {
           if (!matchedLocalIds.has(ack.localId)) {
             orphanedCloudIds.push(ack.cloudId);
-            queueCloudTranscriptionDelete(ack.cloudId);
           }
+        }
+        if (orphanedCloudIds.length > 0) {
+          queueCloudTranscriptionDeletes(orphanedCloudIds);
         }
         if (mutated) {
           await StorageService.saveTranscripts(next);
@@ -1167,12 +1173,16 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           snapshotBeforeClear ?? (await StorageService.getTranscripts().catch(() => []));
         await StorageService.clearTranscripts();
         set({ transcripts: [], currentTranscript: null, isLoaded: true, error: null });
-        const audioToDelete = stored
-          .map((row) => row.audioUrl)
-          .filter((uri): uri is string => Boolean(uri) && !activeRetryAudioUris.has(uri!));
-        if (audioToDelete.length > 0) {
+        const audioToDelete = new Set<string>();
+        for (const row of stored) {
+          if (row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
+            audioToDelete.add(row.audioUrl);
+          }
+        }
+        clearIdleKeyboardRecovery(audioToDelete);
+        if (audioToDelete.size > 0) {
           await Promise.all(
-            audioToDelete.map((uri) =>
+            [...audioToDelete].map((uri) =>
               deleteAudioBestEffort(uri, 'failed to release audio on account switch'),
             ),
           );

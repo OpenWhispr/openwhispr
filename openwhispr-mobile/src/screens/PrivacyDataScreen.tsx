@@ -57,6 +57,8 @@ export default function PrivacyDataScreen() {
   const usageAnalytics = config?.usageAnalyticsEnabled ?? true;
   const signedIn = !!user && !isGuest;
   const paidPlanRequired = usage ? !usage.isSubscribed : subscriptionRequired;
+  const willDeleteFromCloud =
+    cloudBackupEnabled && signedIn && !user?.isAnonymous && !paidPlanRequired && !policyBlocked;
 
   // Re-render every 30s so "Last synced X ago" stays current without waiting
   // on the next sync event.
@@ -108,7 +110,7 @@ export default function PrivacyDataScreen() {
     if (clearingHistoryRef.current) return;
     confirmDestructive(
       'Clear Transcription History',
-      cloudBackupEnabled && signedIn
+      willDeleteFromCloud
         ? 'All dictations and uploaded transcriptions in your history, and any audio kept for retries, will be permanently deleted from this device and your cloud backup. Notes and meetings are not affected.'
         : 'All dictations and uploaded transcriptions in your history, and any audio kept for retries, will be permanently deleted from this device. Notes and meetings are not affected.',
       async () => {
@@ -116,7 +118,7 @@ export default function PrivacyDataScreen() {
         clearingHistoryRef.current = true;
         setIsClearingHistory(true);
         try {
-          await clearTranscripts({ deleteFromCloud: cloudBackupEnabled && signedIn });
+          await clearTranscripts({ deleteFromCloud: willDeleteFromCloud });
           safeHaptics('warning');
         } catch {
           Alert.alert('Clear Failed', 'Unable to clear transcription history. Try again.');
@@ -127,7 +129,7 @@ export default function PrivacyDataScreen() {
       },
       { destructiveLabel: 'Clear History' },
     );
-  }, [clearTranscripts, cloudBackupEnabled, signedIn]);
+  }, [clearTranscripts, willDeleteFromCloud]);
 
   const canClearHistory =
     !isClearingHistory &&
@@ -140,7 +142,7 @@ export default function PrivacyDataScreen() {
         : 'Checking stored transcriptions…'
       : transcriptCount === 0
         ? 'No transcriptions are stored on this device.'
-        : `${transcriptCount} ${transcriptCount === 1 ? 'transcription' : 'transcriptions'} will be deleted from this device${cloudBackupEnabled && signedIn ? ' and your cloud backup' : ''}.`;
+        : `${transcriptCount} ${transcriptCount === 1 ? 'transcription' : 'transcriptions'} will be deleted from this device${willDeleteFromCloud ? ' and your cloud backup' : ''}.`;
 
   const description = describeSyncStatus(
     cloudBackupEnabled,

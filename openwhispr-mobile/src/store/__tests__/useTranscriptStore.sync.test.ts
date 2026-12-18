@@ -43,9 +43,13 @@ jest.mock('@/sync/syncEngine', () => ({
   requestSync: (...args: unknown[]) => mockRequestSync(...args),
 }));
 const mockQueueTranscriptionDelete = jest.fn();
+const mockQueueTranscriptionDeletes = jest.fn((cloudIds: string[]) => {
+  for (const id of cloudIds) mockQueueTranscriptionDelete(id);
+});
 let mockPendingDeletes: Array<{ cloudId: string; attempts: number }> = [];
 jest.mock('@/sync/transcriptionDeleteQueue', () => ({
   queueTranscriptionDelete: (...args: unknown[]) => mockQueueTranscriptionDelete(...args),
+  queueTranscriptionDeletes: (cloudIds: string[]) => mockQueueTranscriptionDeletes(cloudIds),
   getPendingTranscriptionDeletes: () => mockPendingDeletes,
 }));
 
@@ -136,9 +140,11 @@ describe('useTranscriptStore sync actions', () => {
   });
 
   it('removes local rows when a remote tombstone arrives', async () => {
-    await useTranscriptStore.getState().applySyncedTranscriptions([
-      remoteRow({ id: 'cloud-1', client_transcription_id: 'mac-1', text: 'Hello' }),
-    ]);
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions([
+        remoteRow({ id: 'cloud-1', client_transcription_id: 'mac-1', text: 'Hello' }),
+      ]);
     expect(useTranscriptStore.getState().transcripts).toHaveLength(1);
 
     await useTranscriptStore.getState().applySyncedTranscriptions([
@@ -154,9 +160,11 @@ describe('useTranscriptStore sync actions', () => {
   });
 
   it('queues cloud delete and triggers sync when deleting a synced transcript', async () => {
-    await useTranscriptStore.getState().applySyncedTranscriptions([
-      remoteRow({ id: 'cloud-9', client_transcription_id: 'mac-9', text: 'Delete me' }),
-    ]);
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions([
+        remoteRow({ id: 'cloud-9', client_transcription_id: 'mac-9', text: 'Delete me' }),
+      ]);
     jest.clearAllMocks();
 
     await useTranscriptStore.getState().deleteTranscript('mac-9');
@@ -177,9 +185,11 @@ describe('useTranscriptStore sync actions', () => {
   });
 
   it('drops cloud IDs on anonymous account link and wipes on account switch without queueing deletes', async () => {
-    await useTranscriptStore.getState().applySyncedTranscriptions([
-      remoteRow({ id: 'cloud-1', client_transcription_id: 'anon-1', text: 'Keep me' }),
-    ]);
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions([
+        remoteRow({ id: 'cloud-1', client_transcription_id: 'anon-1', text: 'Keep me' }),
+      ]);
     await useTranscriptStore.getState().dropCloudIdsForAccountLink();
     expect(useTranscriptStore.getState().transcripts[0]?.cloudId).toBeUndefined();
     expect(useTranscriptStore.getState().transcripts[0]?.text).toBe('Keep me');
@@ -187,6 +197,14 @@ describe('useTranscriptStore sync actions', () => {
     await useTranscriptStore.getState().resetForAccountSwitch();
     expect(useTranscriptStore.getState().transcripts).toEqual([]);
     expect(mockQueueTranscriptionDelete).not.toHaveBeenCalled();
+    const { AppGroupStorage, APP_GROUP_KEYS } =
+      require('../../../modules/app-group-storage/src') as {
+        AppGroupStorage: { removeItem: jest.Mock };
+        APP_GROUP_KEYS: Record<string, string>;
+      };
+    expect(AppGroupStorage.removeItem).toHaveBeenCalledWith(
+      APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT,
+    );
   });
 
   it('skips pending cloud deletes during pull, preserves desktop metadata, and discards stale epoch pages', async () => {
@@ -223,10 +241,12 @@ describe('useTranscriptStore sync actions', () => {
     expect(mockQueueTranscriptionDelete).toHaveBeenCalledWith('cloud-local-file');
 
     // A stale pull page started before clearTranscripts must be discarded.
-    await useTranscriptStore.getState().applySyncedTranscriptions(
-      [remoteRow({ id: 'cloud-stale', client_transcription_id: 'stale-1', text: 'Stale' })],
-      epochBeforeClear,
-    );
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions(
+        [remoteRow({ id: 'cloud-stale', client_transcription_id: 'stale-1', text: 'Stale' })],
+        epochBeforeClear,
+      );
     expect(useTranscriptStore.getState().transcripts).toHaveLength(0);
   });
 
@@ -277,9 +297,11 @@ describe('useTranscriptStore sync actions', () => {
   });
 
   it('skips queueing cloud deletes when clearTranscripts is called with deleteFromCloud false', async () => {
-    await useTranscriptStore.getState().applySyncedTranscriptions([
-      remoteRow({ id: 'cloud-keep', client_transcription_id: 'keep-1', text: 'Keep in cloud' }),
-    ]);
+    await useTranscriptStore
+      .getState()
+      .applySyncedTranscriptions([
+        remoteRow({ id: 'cloud-keep', client_transcription_id: 'keep-1', text: 'Keep in cloud' }),
+      ]);
 
     await useTranscriptStore.getState().clearTranscripts({ deleteFromCloud: false });
 

@@ -982,7 +982,10 @@ export default function NoteEditorScreen({
       prevDictationCapturingRef.current = null;
       return;
     }
-    if (prevDictationCapturingRef.current !== null && prevDictationCapturingRef.current !== dictationCapturing) {
+    if (
+      prevDictationCapturingRef.current !== null &&
+      prevDictationCapturingRef.current !== dictationCapturing
+    ) {
       AccessibilityInfo.announceForAccessibility(
         dictationCapturing ? 'Dictation resumed' : 'Dictation paused',
       );
@@ -1607,9 +1610,7 @@ export default function NoteEditorScreen({
             onViewTranscript={usesSegmentTranscript ? handleViewTranscript : undefined}
             onShare={() => setShareVisible(true)}
             onDelete={
-              liveMeetingNoteId === noteId || isRecording || isProcessing
-                ? undefined
-                : handleDelete
+              liveMeetingNoteId === noteId || isRecording || isProcessing ? undefined : handleDelete
             }
           />
         }

@@ -690,7 +690,9 @@ export default function HomeScreen() {
                           isRetrying={!!retryingTranscriptIds[transcript.id]}
                           onOpen={() => openTranscriptModal(transcript)}
                           onCopy={() => copyToClipboard(transcript.text)}
-                          onRetry={() => handleRetryTranscript(transcript.id).catch(() => undefined)}
+                          onRetry={() =>
+                            handleRetryTranscript(transcript.id).catch(() => undefined)
+                          }
                           onDelete={() => handleDeleteTranscript(transcript.id)}
                         />
                       </React.Fragment>

@@ -49,9 +49,7 @@ function audioDurationMsFor(transcript: Transcript): number | null {
 }
 
 function safeCreatedAtIso(createdAt: number): string {
-  return Number.isFinite(createdAt)
-    ? new Date(createdAt).toISOString()
-    : new Date().toISOString();
+  return Number.isFinite(createdAt) ? new Date(createdAt).toISOString() : new Date().toISOString();
 }
 
 type CreateItem = {
@@ -116,7 +114,9 @@ async function createAndAcknowledge(
   }
 }
 
-export async function pushTranscriptions(checkpoint: SyncCheckpoint = uncheckedSync): Promise<void> {
+export async function pushTranscriptions(
+  checkpoint: SyncCheckpoint = uncheckedSync,
+): Promise<void> {
   checkpoint();
   const accountSwitchEpoch = useTranscriptStore.getState().getAccountSwitchEpoch();
 
