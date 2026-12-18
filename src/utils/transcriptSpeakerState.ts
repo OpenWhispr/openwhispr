@@ -123,6 +123,8 @@ const mergeSpeakerFields = (
     ...incoming,
     id: existing.id,
     ...(existing.recorderName ? { recorderName: existing.recorderName } : {}),
+    ...(!incoming.recordingId && existing.recordingId ? { recordingId: existing.recordingId } : {}),
+    ...(existing.speakerReviewed ? { speakerReviewed: true } : {}),
   } as TranscriptSegment;
 
   // Naming a live speaker locks the name onto the lines it was heard in. When that
@@ -421,6 +423,8 @@ export const serializeTranscriptSegments = (segments: TranscriptSegment[]) =>
       speakerStatus: segment.speakerStatus,
       speakerLocked: segment.speakerLocked,
       speakerLockSource: segment.speakerLockSource,
+      recordingId: segment.recordingId,
+      speakerReviewed: segment.speakerReviewed || undefined,
     }))
   );
 

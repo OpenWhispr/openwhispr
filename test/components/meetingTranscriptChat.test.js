@@ -333,3 +333,21 @@ test("live speaker bar shows the Shared mic toggle instead of Label speakers and
   });
   assert.ok(finalizingWhileDisabled.includes("Finalizing speakers"));
 });
+
+test("after the call each line opens its review, and a confirmed line is marked", async () => {
+  const reviewed = SEGMENTS.map((segment) =>
+    segment.id === "s2" ? { ...segment, speakerReviewed: true } : segment
+  );
+  const html = await renderChat({
+    segments: reviewed,
+    noteId: 1,
+    onConfirmLine: () => {},
+  });
+  assert.equal(html.split('aria-label="Play this line and check who said it"').length - 1, 3);
+  assert.equal(html.split('aria-label="Speaker confirmed"').length - 1, 1);
+});
+
+test("lines can't be reviewed while the meeting is still recording", async () => {
+  const html = await renderChat({ noteId: 1, onConfirmLine: () => {}, isRecording: true });
+  assert.ok(!html.includes("Play this line and check who said it"));
+});

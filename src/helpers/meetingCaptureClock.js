@@ -39,6 +39,9 @@ function createMeetingCaptureClock(bytesPerMs = 48) {
       );
       return offsetMs + (gap?.skippedMs ?? 0);
     },
+    snapshot() {
+      return { firstSampleAt, gaps: gaps.map((gap) => ({ ...gap })) };
+    },
     streamOffsetMs(elapsed) {
       if (!Number.isFinite(elapsed) || elapsed <= 0) return 0;
       let prevSkipped = 0;

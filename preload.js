@@ -496,8 +496,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // Speaker name mapping
   getSpeakerMappings: (noteId) => ipcRenderer.invoke("get-speaker-mappings", noteId),
-  setSpeakerMapping: (noteId, speakerId, displayName, email, profileId) =>
-    ipcRenderer.invoke("set-speaker-mapping", noteId, speakerId, displayName, email, profileId),
+  setSpeakerMapping: (noteId, speakerId, displayName, email, profileId, confirmation) =>
+    ipcRenderer.invoke(
+      "set-speaker-mapping",
+      noteId,
+      speakerId,
+      displayName,
+      email,
+      profileId,
+      confirmation ?? null
+    ),
   lockLiveMeetingSegment: (noteId, segmentId, displayName, profileId, email, meta) =>
     ipcRenderer.invoke(
       "lock-live-meeting-segment",
@@ -511,6 +519,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
   removeSpeakerMapping: (noteId, speakerId) =>
     ipcRenderer.invoke("remove-speaker-mapping", noteId, speakerId),
   getSpeakerProfiles: () => ipcRenderer.invoke("get-speaker-profiles"),
+  peopleList: () => ipcRenderer.invoke("people-list"),
+  peopleGet: (key) => ipcRenderer.invoke("people-get", key),
+  peopleAnswerSuggestion: (request) => ipcRenderer.invoke("people-answer-suggestion", request),
+  peopleClipAudio: (clipId) => ipcRenderer.invoke("people-clip-audio", clipId),
+  peopleRemoveClip: (clipId) => ipcRenderer.invoke("people-remove-clip", clipId),
+  peopleDelete: (key) => ipcRenderer.invoke("people-delete", key),
+  peopleMerge: (fromKey, intoKey) => ipcRenderer.invoke("people-merge", fromKey, intoKey),
+  onPeopleChanged: registerListener("people-changed", (callback) => () => callback()),
+  voiceConfirmLines: (noteId, request) =>
+    ipcRenderer.invoke("voice-confirm-lines", noteId, request),
+  voiceRecordReview: (request) => ipcRenderer.invoke("voice-record-review", request),
+  getMeetingRecordingInfo: (noteId) => ipcRenderer.invoke("meeting-recording-info", noteId),
+  getMeetingRecordingLineAudio: (noteId, line, nextLine) =>
+    ipcRenderer.invoke("meeting-recording-line-audio", noteId, line, nextLine ?? null),
+  onMeetingRecordingReady: registerListener(
+    "meeting-recording-ready",
+    (callback) => (_event, data) => callback(data)
+  ),
   attachSpeakerEmail: (profileId, email) =>
     ipcRenderer.invoke("attach-speaker-email", profileId, email),
   mergeNoteSpeakers: (

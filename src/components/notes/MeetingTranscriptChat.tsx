@@ -36,6 +36,8 @@ import {
   SpeakerPicker,
   type SpeakerProfileLite,
 } from "./MeetingSpeakerControls";
+import { LineReviewBar } from "./LineReviewBar";
+import { useMeetingRecordingInfo } from "../../hooks/useMeetingRecordingInfo";
 
 const BUBBLE_STYLES = {
   mic: {
@@ -244,6 +246,7 @@ function SpeakerLabel({
   onMergeRosterEntry,
   onConfirm,
   onDismiss,
+  openSignal = 0,
   t,
 }: {
   speakerId: string;
@@ -287,9 +290,16 @@ function SpeakerLabel({
   onMergeRosterEntry?: (entry: MeetingSpeakerRosterEntry, target: SpeakerMergeTarget) => void;
   onConfirm?: (speakerId: string, name: string, profileId: number, recorderName?: string) => void;
   onDismiss?: (speakerId: string) => void;
+  openSignal?: number;
   t: (key: string, opts?: Record<string, unknown>) => string;
 }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (openSignal > 0) {
+      setOpen(true);
+      onOpenChange?.(true);
+    }
+  }, [openSignal, onOpenChange]);
   const closingForSplitRef = useRef(false);
   const handleOpenChange = (next: boolean) => {
     if (next) closingForSplitRef.current = false;
@@ -726,6 +736,12 @@ interface SegmentRowProps {
   onDismissSuggestion?: (speakerId: string) => void;
   onAttachSpeakerEmail?: (profileId: number, email: string | null) => void;
   onToggleSelect?: (segmentId: string) => void;
+  noteId?: number;
+  isReviewing?: boolean;
+  canPlay?: boolean;
+  nextSegment?: TranscriptSegment;
+  onToggleReview?: (segmentId: string | null) => void;
+  onConfirmLine?: (segmentId: string) => void;
   t: (key: string, opts?: Record<string, unknown>) => string;
 }
 
@@ -763,9 +779,16 @@ const SegmentRow = memo(function SegmentRow({
   onDismissSuggestion,
   onAttachSpeakerEmail,
   onToggleSelect,
+  noteId,
+  isReviewing = false,
+  canPlay = false,
+  nextSegment,
+  onToggleReview,
+  onConfirmLine,
   t,
 }: SegmentRowProps) {
   const [splitOpen, setSplitOpen] = useState(false);
+  const [pickerSignal, setPickerSignal] = useState(0);
   const [speakerMenuOpen, setSpeakerMenuOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const hasSpeaker = !!segment.speaker;
@@ -819,7 +842,21 @@ const SegmentRow = memo(function SegmentRow({
     });
   };
   const isContactOpen = canAddContact && contactOpen;
-  const keepLabelVisible = isSplitOpen || speakerMenuOpen || isContactOpen;
+  const keepLabelVisible = isSplitOpen || speakerMenuOpen || isContactOpen || isReviewing;
+  const canReview = Boolean(onToggleReview) && !isRecording;
+  const youLabel = t("notes.speaker.you");
+  const reviewGuess = !activeName && segment.suggestedName ? segment.suggestedName : undefined;
+  const reviewName =
+    activeName ||
+    segment.speakerName ||
+    reviewGuess ||
+    (segment.speaker === "you" || (!segment.speaker && segment.source === "mic")
+      ? segment.recorderName || recorderLabel
+      : undefined);
+  const reviewShownName =
+    reviewName && isYouSpeakerName(reviewName, youLabel)
+      ? segment.recorderName || recorderLabel
+      : reviewName;
 
   useEffect(() => {
     if (!canSplit && splitOpen) {
@@ -893,6 +930,7 @@ const SegmentRow = memo(function SegmentRow({
           onMergeRosterEntry={hasSpeaker ? onMergeRosterEntry : undefined}
           onConfirm={onConfirmSuggestion}
           onDismiss={onDismissSuggestion}
+          openSignal={pickerSignal}
           t={t}
         />
         {canAddContact && matchedProfile && matchedProfile.id != null && (
@@ -957,8 +995,35 @@ const SegmentRow = memo(function SegmentRow({
             />
           ) : (
             <div
+              role={canReview ? "button" : undefined}
+              tabIndex={canReview ? 0 : undefined}
+              aria-expanded={canReview ? isReviewing : undefined}
+              aria-label={canReview ? t("notes.review.openLine") : undefined}
+              onClick={
+                canReview
+                  ? (event) => {
+                      if (window.getSelection()?.toString()) return;
+                      event.stopPropagation();
+                      onToggleReview?.(isReviewing ? null : segment.id);
+                    }
+                  : undefined
+              }
+              onKeyDown={
+                canReview
+                  ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        onToggleReview?.(isReviewing ? null : segment.id);
+                      }
+                    }
+                  : undefined
+              }
               className={cn(
-                "px-3 py-1.5 cursor-default transition-colors",
+                "px-3 py-1.5 transition-colors",
+                canReview
+                  ? "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  : "cursor-default",
+                isReviewing && "ring-2 ring-brand-solid/40",
                 "text-[13px] leading-relaxed",
                 selfSide
                   ? cn(
@@ -976,6 +1041,18 @@ const SegmentRow = memo(function SegmentRow({
               <span dir="auto">{segment.text}</span>
             </div>
           )}
+          {segment.speakerReviewed && !isSplitOpen && (
+            <span
+              className={cn(
+                "absolute -bottom-1 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-green-solid text-on-solid",
+                selfSide ? "-end-1" : "-start-1"
+              )}
+              title={t("notes.review.reviewed")}
+              aria-label={t("notes.review.reviewed")}
+            >
+              <Check size={9} />
+            </span>
+          )}
           {selectable && !isSplitOpen && (
             <SelectCheckbox
               isSelected={isSelected}
@@ -984,6 +1061,25 @@ const SegmentRow = memo(function SegmentRow({
             />
           )}
         </div>
+        {isReviewing && !isSplitOpen && (
+          <LineReviewBar
+            noteId={noteId}
+            segment={segment}
+            nextSegment={nextSegment}
+            canPlay={canPlay}
+            name={reviewShownName}
+            isGuess={Boolean(reviewGuess)}
+            selfSide={selfSide}
+            onConfirm={onConfirmLine && reviewName ? () => onConfirmLine(segment.id) : undefined}
+            onSomeoneElse={
+              hasSpeaker || canLabelUnassignedSystem
+                ? () => setPickerSignal((value) => value + 1)
+                : undefined
+            }
+            onSplit={canSplit ? () => setSplitOpen(true) : undefined}
+            onClose={() => onToggleReview?.(null)}
+          />
+        )}
       </div>
     </div>
   );
@@ -1058,6 +1154,8 @@ interface MeetingTranscriptChatProps {
   recorderLabel?: string;
   /** The live recording's microphone is muted; system audio is still transcribed. */
   micMuted?: boolean;
+  noteId?: number;
+  onConfirmLine?: (segmentId: string) => void;
 }
 
 export function MeetingTranscriptChat({
@@ -1094,8 +1192,22 @@ export function MeetingTranscriptChat({
   contentClassName,
   recorderLabel: recorderLabelProp,
   micMuted = false,
+  noteId,
+  onConfirmLine,
 }: MeetingTranscriptChatProps) {
   const { t } = useTranslation();
+  const canReviewLines = Boolean(onConfirmLine) && !isRecording && !isDiarizing;
+  const recording = useMeetingRecordingInfo(noteId, canReviewLines);
+  const [reviewSegmentId, setReviewSegmentId] = useState<string | null>(null);
+  const recordingDaysLeft =
+    recording.hasRecording && recording.expiresAt != null
+      ? Math.max(0, Math.ceil((recording.expiresAt - Date.now()) / 86400000))
+      : null;
+  useEffect(() => {
+    if (reviewSegmentId && !segments.some((segment) => segment.id === reviewSegmentId)) {
+      setReviewSegmentId(null);
+    }
+  }, [reviewSegmentId, segments]);
   const hasContent = segments.length > 0 || Boolean(micPartial) || Boolean(systemPartial);
   // The scroller mounts only once content exists, and a recording opens with
   // partials before its first final segment — the follow effect must re-run on
@@ -1323,6 +1435,15 @@ export function MeetingTranscriptChat({
           {micMutedStatus}
         </div>
       )}
+      {canReviewLines && recordingDaysLeft != null && (
+        <div className={cn("shrink-0 px-4 pt-2", contentClassName)}>
+          <p className="text-[11px] text-tertiary">
+            {recordingDaysLeft === 0
+              ? t("notes.review.recordingKeptToday")
+              : t("notes.review.recordingKept", { count: recordingDaysLeft })}
+          </p>
+        </div>
+      )}
       {shouldRenderRoster && (
         <MeetingSpeakerRosterBar
           entries={roster.entries}
@@ -1407,6 +1528,12 @@ export function MeetingTranscriptChat({
                     onDismissSuggestion={onDismissSuggestion}
                     onAttachSpeakerEmail={onAttachSpeakerEmail}
                     onToggleSelect={onToggleSelect}
+                    noteId={noteId}
+                    isReviewing={reviewSegmentId === segment.id}
+                    canPlay={recording.hasRecording}
+                    nextSegment={reviewSegmentId === segment.id ? segments[i + 1] : undefined}
+                    onToggleReview={canReviewLines ? setReviewSegmentId : undefined}
+                    onConfirmLine={canReviewLines ? onConfirmLine : undefined}
                     t={t}
                   />
                 </div>

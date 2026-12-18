@@ -123,6 +123,7 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   "src/components/onboarding/DemoStep.tsx": ["auto"],
   "src/components/onboarding/LanguageSelectionStep.tsx": ["auto"],
   "src/components/onboarding/UseCaseStep.tsx": ["auto"],
+  "src/components/people/PeopleView.tsx": ["auto"],
   "src/components/settings/ChatAgentSettings.tsx": ["auto"],
   // Feedback is prose in any script; the screenshot file picker is hidden.
   // The workspace icon file picker is hidden.

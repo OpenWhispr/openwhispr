@@ -107,6 +107,8 @@ export interface TranscriptSegment {
   speakerLockSource?: TranscriptSpeakerLockSource;
   /** A user named the current speaker, but later audio may still reassign the row. */
   speakerNameFromUser?: boolean;
+  recordingId?: string;
+  speakerReviewed?: boolean;
 }
 
 export const SIDE_PANEL_BREAKPOINT_PX = 1024;

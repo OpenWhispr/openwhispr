@@ -2012,7 +2012,7 @@
       "lastSynced": "Última sincronización {{time}}",
       "minutesAgo": "hace {{count}}m",
       "audioRetention": "Retención de audio",
-      "audioRetentionDescription": "Almacena el audio de dictado localmente para volver a transcribir y descargar. Los archivos de audio de este dispositivo se eliminan automáticamente tras el periodo de retención, sea cual sea la cuenta que los grabó. El audio de las reuniones nunca se almacena.",
+      "audioRetentionDescription": "Almacena el audio de dictado localmente para volver a transcribir y descargar. Los archivos de audio de este dispositivo se eliminan automáticamente tras el periodo de retención, sea cual sea la cuenta que los grabó. Las grabaciones de reuniones tienen su propio ajuste más abajo.",
       "saveDiscarded": "Guardar dictados descartados",
       "saveDiscardedDescription": "Cuando cancelas un dictado con Escape, conserva su audio en el historial para poder recuperarlo. Requiere tener activadas la retención de datos y de audio.",
       "audioRetentionDisabled": "Desactivado",
@@ -2023,7 +2023,10 @@
       "audioStorageHistoryFiles": "{{count}} archivos en este historial, {{size}}",
       "audioStorageHistoryEmpty": "No hay archivos de audio en este historial",
       "clearHistoryAudio": "Eliminar audio",
-      "clearAllAudioConfirm": "¿Eliminar todos los archivos de audio almacenados? Esta acción no se puede deshacer."
+      "clearAllAudioConfirm": "¿Eliminar todos los archivos de audio almacenados? Esta acción no se puede deshacer.",
+      "meetingAudioRetention": "Grabaciones de reuniones",
+      "meetingAudioRetentionDescription": "Guarda el audio de cada reunión con su nota para poder reproducir cualquier línea y enseñar a la app quién habla. Las grabaciones se eliminan tras este periodo; los clips de voz que confirmaste se conservan hasta que los quites. Solo se graban las reuniones en las que se identifican los hablantes después de la llamada.",
+      "meetingAudioRetentionDisabled": "No guardar"
     },
     "prompts": {
       "description": "Visualiza, personaliza y prueba el prompt de sistema unificado que impulsa la corrección de texto y la detección de instrucciones",
@@ -3161,6 +3164,25 @@
       "loading": "Cargando notas…",
       "retry": "No se pudieron cargar las notas. Reintentar",
       "results": "{{count}} de {{total}} notas"
+    },
+    "review": {
+      "noRecording": "Grabación no disponible",
+      "play": "Reproducir línea",
+      "pause": "Pausa",
+      "position": "Posición de reproducción",
+      "barLabel": "Comprobar quién dijo esta línea",
+      "close": "Cerrar",
+      "whoIsThis": "¿Quién es?",
+      "confirmedAs": "{{name}} · confirmado",
+      "confirmGuess": "Sí, {{name}}",
+      "someoneElse": "Otra persona",
+      "nameSpeaker": "Elegir quién",
+      "openLine": "Reproducir esta línea y comprobar quién la dijo",
+      "reviewed": "Hablante confirmado",
+      "recordingKept_one": "La grabación se elimina en {{count}} día",
+      "recordingKept_many": "La grabación se elimina en {{count}} días",
+      "recordingKept_other": "La grabación se elimina en {{count}} días",
+      "recordingKeptToday": "La grabación se elimina hoy"
     }
   },
   "dictionary": {
@@ -3370,7 +3392,8 @@
     "integrations": "Integraciones",
     "chat": "Chat",
     "collapse": "Contraer barra lateral",
-    "expand": "Expandir barra lateral"
+    "expand": "Expandir barra lateral",
+    "people": "Personas"
   },
   "chat": {
     "answering": "Respondiendo…",
@@ -5603,6 +5626,108 @@
       "strangerInTokyo": "En Tokio",
       "yourNeighbor": "Tu vecino",
       "anotherGhost": "Un fantasma"
+    }
+  },
+  "people": {
+    "search": "Buscar personas",
+    "noMatches": "Nadie coincide con tu búsqueda.",
+    "untitledMeeting": "Reunión sin título",
+    "lastMet": "última reunión {{date}}",
+    "meetingCount_one": "{{count}} reunión",
+    "meetingCount_many": "{{count}} reuniones",
+    "meetingCount_other": "{{count}} reuniones",
+    "groups": {
+      "known": "Voz conocida",
+      "noVoice": "Sin voz aún"
+    },
+    "row": {
+      "yourVoice": "Tu voz",
+      "invitedTo_one": "Invitado a {{count}} reunión",
+      "invitedTo_many": "Invitado a {{count}} reuniones",
+      "invitedTo_other": "Invitado a {{count}} reuniones",
+      "waiting_one": "{{count}} sugerencia pendiente",
+      "waiting_many": "{{count}} sugerencias pendientes",
+      "waiting_other": "{{count}} sugerencias pendientes"
+    },
+    "empty": {
+      "title": "Aún no hay personas",
+      "description": "Las personas aparecen aquí cuando grabas una reunión con ellas o nombras una voz en una transcripción."
+    },
+    "errors": {
+      "title": "No se pudo guardar",
+      "recording": "Esa reunión aún se está grabando. Vuelve a intentarlo cuando termine.",
+      "generic": "Algo salió mal. Vuelve a intentarlo."
+    },
+    "actions": {
+      "more": "Más acciones",
+      "samePersonAs": "Es la misma persona que…",
+      "delete": "Eliminar persona"
+    },
+    "delete": {
+      "title": "¿Eliminar a {{name}}?",
+      "description": "Se eliminan sus clips de voz y la app deja de reconocer su voz. Los nombres que ya están en tus transcripciones se mantienen.",
+      "confirm": "Eliminar"
+    },
+    "voice": {
+      "title": "Voz",
+      "confident": "Segura · nombra a {{name}} automáticamente",
+      "confidentSelf": "Segura · te reconoce automáticamente",
+      "learning": "Aprendiendo · sugiere a {{name}}",
+      "learningSelf": "Aprendiendo · te sugiere",
+      "none": "Sin voz aún",
+      "start": "Confirma una de las sugerencias de abajo, o nombra a {{name}} en una transcripción, para empezar a aprender su voz.",
+      "startSelf": "Confirma tus líneas de abajo, o márcalas como tuyas en una transcripción, para empezar a aprender tu voz.",
+      "clipsLabel": "clips verificados",
+      "clipMeetingsLabel": "reuniones con clips",
+      "reviewValue": "{{right}} de {{total}}",
+      "reviewLabel_one": "líneas correctas en tu última revisión",
+      "reviewLabel_many": "líneas correctas en tus últimas {{count}} revisiones",
+      "reviewLabel_other": "líneas correctas en tus últimas {{count}} revisiones",
+      "noReviews": "aún sin revisiones"
+    },
+    "meetings": {
+      "title": "Reuniones",
+      "empty": "No hay reuniones grabadas.",
+      "spoke": "habló",
+      "invitedOnly": "invitado, no habló",
+      "recordingKept_one": "grabación guardada {{count}} día más",
+      "recordingKept_many": "grabación guardada {{count}} días más",
+      "recordingKept_other": "grabación guardada {{count}} días más",
+      "recordingDeleted": "grabación eliminada"
+    },
+    "clips": {
+      "title": "Clips de voz",
+      "seeAll_one": "Ver {{count}} clip",
+      "seeAll_many": "Ver los {{count}}",
+      "seeAll_other": "Ver los {{count}}",
+      "showFewer": "Ver menos",
+      "empty": "Aún no hay clips verificados.",
+      "remove": "Quitar clip",
+      "removed": "Clip quitado"
+    },
+    "suggestions": {
+      "title": "Clips de voz sugeridos",
+      "toReview_one": "{{count}} por revisar",
+      "toReview_many": "{{count}} por revisar",
+      "toReview_other": "{{count}} por revisar",
+      "empty": "Nada que revisar por ahora.",
+      "hintKnown": "Líneas que la app cree que son de {{name}}, de grabaciones que aún se conservan. Al confirmar, el clip se añade a su voz y se corrige la transcripción de esa reunión.",
+      "hintNoVoice": "Hablantes sin nombre de reuniones a las que se invitó a {{name}}. ¿Es alguno {{name}}?",
+      "hintSelf": "Tus líneas que la app aún no ha confirmado, de grabaciones que aún se conservan. Al confirmarlas aprende tu voz.",
+      "showMore_one": "Ver {{count}} más",
+      "showMore_many": "Ver {{count}} más",
+      "showMore_other": "Ver {{count}} más",
+      "leastCertainFirst": "primero las menos seguras, porque son las que más enseñan a la app",
+      "speakerLines_one": "{{count}} línea de este hablante",
+      "speakerLines_many": "{{count}} líneas de este hablante",
+      "speakerLines_other": "{{count}} líneas de este hablante",
+      "strongMatch": "coincidencia alta",
+      "unsureMatch": "coincidencia dudosa",
+      "itsPerson": "Es {{name}}",
+      "itsMe": "Soy yo",
+      "someoneElse": "Otra persona",
+      "notPerson": "No es {{name}}",
+      "notMe": "No soy yo"
     }
   }
 }

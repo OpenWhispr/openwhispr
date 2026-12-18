@@ -2045,7 +2045,7 @@
       "leaderboardRequiresAccount": "Sign in to manage leaderboard participation.",
       "leaderboardRequiresHistory": "Turn on data retention before joining leaderboards.",
       "audioRetention": "Audio Retention",
-      "audioRetentionDescription": "Store dictation audio locally for re-transcription and download. Audio files on this device are deleted automatically after the retention period, whichever account recorded them. Meeting audio is never stored.",
+      "audioRetentionDescription": "Store dictation audio locally for re-transcription and download. Audio files on this device are deleted automatically after the retention period, whichever account recorded them. Meeting recordings have their own setting below.",
       "audioRetentionDisabled": "Disabled",
       "retentionDays_one": "{{count}} day",
       "retentionDays_other": "{{count}} days",
@@ -2065,7 +2065,10 @@
       "lastSynced": "Last synced {{time}}",
       "minutesAgo": "{{count}}m ago",
       "saveDiscarded": "Save discarded dictations",
-      "saveDiscardedDescription": "When you cancel a dictation with Escape, keep its audio in history so you can recover it. Requires data and audio retention to be on."
+      "saveDiscardedDescription": "When you cancel a dictation with Escape, keep its audio in history so you can recover it. Requires data and audio retention to be on.",
+      "meetingAudioRetention": "Meeting recordings",
+      "meetingAudioRetentionDescription": "Keep each meeting's audio with its note, so you can play any line and teach the app who is speaking. Recordings are deleted after this period; voice clips you confirmed stay until you remove them. Only meetings where speakers are identified after the call are recorded.",
+      "meetingAudioRetentionDisabled": "Don't keep"
     },
     "prompts": {
       "description": "View, customize, and test the unified system prompt that powers text cleanup and instruction detection",
@@ -2504,7 +2507,8 @@
     "integrations": "Integrations",
     "chat": "Chat",
     "collapse": "Collapse sidebar",
-    "expand": "Expand sidebar"
+    "expand": "Expand sidebar",
+    "people": "People"
   },
   "insights": {
     "title": "Insights",
@@ -3299,6 +3303,24 @@
       "loading": "Loading notes…",
       "retry": "Couldn’t load notes. Try again",
       "results": "{{count}} of {{total}} notes"
+    },
+    "review": {
+      "noRecording": "Recording not available",
+      "play": "Play line",
+      "pause": "Pause",
+      "position": "Playback position",
+      "barLabel": "Check who said this line",
+      "close": "Close",
+      "whoIsThis": "Who is this?",
+      "confirmedAs": "{{name}} · confirmed",
+      "confirmGuess": "Yes, {{name}}",
+      "someoneElse": "Someone else",
+      "nameSpeaker": "Choose who",
+      "openLine": "Play this line and check who said it",
+      "reviewed": "Speaker confirmed",
+      "recordingKept_one": "Recording deleted in {{count}} day",
+      "recordingKept_other": "Recording deleted in {{count}} days",
+      "recordingKeptToday": "Recording deleted today"
     }
   },
   "dictionary": {
@@ -5596,6 +5618,99 @@
       "strangerInTokyo": "In Tokyo",
       "yourNeighbor": "Neighbor",
       "anotherGhost": "A ghost"
+    }
+  },
+  "people": {
+    "search": "Search people",
+    "noMatches": "No one matches your search.",
+    "untitledMeeting": "Untitled meeting",
+    "lastMet": "last met {{date}}",
+    "meetingCount_one": "{{count}} meeting",
+    "meetingCount_other": "{{count}} meetings",
+    "groups": {
+      "known": "Voice known",
+      "noVoice": "No voice yet"
+    },
+    "row": {
+      "yourVoice": "Your voice",
+      "invitedTo_one": "Invited to {{count}} meeting",
+      "invitedTo_other": "Invited to {{count}} meetings",
+      "waiting_one": "{{count}} suggestion waiting",
+      "waiting_other": "{{count}} suggestions waiting"
+    },
+    "empty": {
+      "title": "No people yet",
+      "description": "People show up here once you record a meeting with them or name a voice in a transcript."
+    },
+    "errors": {
+      "title": "Couldn't save that",
+      "recording": "That meeting is still recording. Try again once it ends.",
+      "generic": "Something went wrong. Try again."
+    },
+    "actions": {
+      "more": "More actions",
+      "samePersonAs": "Same person as…",
+      "delete": "Delete person"
+    },
+    "delete": {
+      "title": "Delete {{name}}?",
+      "description": "Their voice clips are deleted and the app stops recognizing them. Names already in your transcripts stay.",
+      "confirm": "Delete"
+    },
+    "voice": {
+      "title": "Voice",
+      "confident": "Confident · names {{name}} automatically",
+      "confidentSelf": "Confident · recognizes you automatically",
+      "learning": "Learning · suggests {{name}}",
+      "learningSelf": "Learning · suggests you",
+      "none": "No voice yet",
+      "start": "Confirm one of the suggestions below, or name {{name}} in a transcript, to start learning their voice.",
+      "startSelf": "Confirm your lines below, or mark them as yours in a transcript, to start learning your voice.",
+      "clipsLabel": "verified clips",
+      "clipMeetingsLabel": "meetings with clips",
+      "reviewValue": "{{right}} of {{total}}",
+      "reviewLabel_one": "lines right in your last review",
+      "reviewLabel_other": "lines right in your last {{count}} reviews",
+      "noReviews": "no reviews yet"
+    },
+    "meetings": {
+      "title": "Meetings",
+      "empty": "No recorded meetings.",
+      "spoke": "spoke",
+      "invitedOnly": "invited, didn't speak",
+      "recordingKept_one": "recording kept {{count}} more day",
+      "recordingKept_other": "recording kept {{count}} more days",
+      "recordingDeleted": "recording deleted"
+    },
+    "clips": {
+      "title": "Voice clips",
+      "seeAll_one": "See {{count}} clip",
+      "seeAll_other": "See all {{count}}",
+      "showFewer": "Show fewer",
+      "empty": "No verified clips yet.",
+      "remove": "Remove clip",
+      "removed": "Clip removed"
+    },
+    "suggestions": {
+      "title": "Suggested voice clips",
+      "toReview_one": "{{count}} to review",
+      "toReview_other": "{{count}} to review",
+      "empty": "Nothing to review right now.",
+      "hintKnown": "Lines the app thinks are {{name}}, from recordings still kept. Confirming adds the clip to their voice and fixes that meeting's transcript.",
+      "hintNoVoice": "Unnamed speakers from meetings {{name}} was invited to. Is any of them {{name}}?",
+      "hintSelf": "Your lines the app hasn't confirmed yet, from recordings still kept. Confirming teaches it your voice.",
+      "showMore_one": "Show {{count}} more",
+      "showMore_other": "Show {{count}} more",
+      "leastCertainFirst": "least certain first, since those teach the app the most",
+      "speakerLines_one": "{{count}} line from this speaker",
+      "speakerLines_other": "{{count}} lines from this speaker",
+      "strongMatch": "strong match",
+      "unsureMatch": "unsure match",
+      "itsPerson": "It's {{name}}",
+      "itsMe": "It's me",
+      "someoneElse": "Someone else",
+      "notPerson": "Not {{name}}",
+      "notMe": "Not me"
     }
   }
 }

@@ -9,6 +9,7 @@ const {
 } = require("../utils/audioUtils");
 const { MAX_SPEAKER_COUNT } = require("../constants/speakerDetection.json");
 const { normalizeSpeakerIndexBase } = require("./speakerIndexBase");
+const { scorePersonVoice } = require("./voiceMatcher");
 
 function clampMaxSpeakers(value) {
   const n = Number(value);
@@ -1276,7 +1277,11 @@ class LiveSpeakerIdentifier {
 
       if (!profileEmbedding?.length) continue;
 
-      const similarity = speakerEmbeddings.cosineSimilarity(embedding, profileEmbedding);
+      const similarity = scorePersonVoice(
+        embedding,
+        { voice: profileEmbedding, clipEmbeddings: profile.clipEmbeddings || [] },
+        speakerEmbeddings.cosineSimilarity
+      );
       if (similarity > bestSimilarity) {
         secondBestSimilarity = bestSimilarity;
         bestSimilarity = similarity;

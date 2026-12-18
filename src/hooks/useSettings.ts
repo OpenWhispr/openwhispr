@@ -114,6 +114,7 @@ export interface ApiKeySettings {
 export interface PrivacySettings {
   telemetryEnabled: boolean;
   audioRetentionDays: number;
+  meetingAudioRetentionDays: number;
   transcriptRetentionDays: number;
   dataRetentionEnabled: boolean;
   saveDiscardedTranscriptions: boolean;
@@ -194,15 +195,24 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
 
   // Retention periods are enforced by the main process cleanup sweep
   const audioRetentionDays = useSettingsStore((settings) => settings.audioRetentionDays);
+  const meetingAudioRetentionDays = useSettingsStore(
+    (settings) => settings.meetingAudioRetentionDays
+  );
   const transcriptRetentionDays = useSettingsStore((settings) => settings.transcriptRetentionDays);
   const dataRetentionEnabled = useSettingsStore((settings) => settings.dataRetentionEnabled);
   useEffect(() => {
     window.electronAPI?.syncRetentionSettings?.({
       audioRetentionDays,
+      meetingAudioRetentionDays,
       transcriptRetentionDays,
       dataRetentionEnabled,
     });
-  }, [audioRetentionDays, transcriptRetentionDays, dataRetentionEnabled]);
+  }, [
+    audioRetentionDays,
+    meetingAudioRetentionDays,
+    transcriptRetentionDays,
+    dataRetentionEnabled,
+  ]);
 
   // Sync startup pre-warming preferences to main process. Every window sends
   // policy-effective local models for all scopes before main decides to stop the shared server.

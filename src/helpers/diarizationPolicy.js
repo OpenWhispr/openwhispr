@@ -1,5 +1,6 @@
 // Clustering policy for uploaded files and meeting recordings. Kept free of
 // electron imports so the rules stay unit-testable (pattern: cloudChunkPolicy).
+const { scorePersonVoice } = require("./voiceMatcher");
 
 // sherpa-onnx's cluster threshold is a cosine distance: higher merges more.
 // Over a long recording one speaker's embeddings drift wider, so a constant
@@ -285,14 +286,23 @@ function scoreVoiceAgainstProfiles(voice, profileVoices, similarity) {
   let bestStrict = false;
   let bestScore = 0;
   let runnerUpScore = 0;
+  let bestAutoName = true;
   for (const entry of profileVoices) {
     const { profile, voice: profileVoice } = entry;
-    const score = similarity(voice, profileVoice);
+    const score = scorePersonVoice(
+      voice,
+      {
+        voice: profileVoice,
+        clipEmbeddings: entry.clipEmbeddings ?? profile?.clipEmbeddings ?? [],
+      },
+      similarity
+    );
     if (score > bestScore) {
       runnerUpScore = bestScore;
       bestScore = score;
       best = profile;
       bestStrict = Boolean(entry.strictMatch || profile?.strictMatch);
+      bestAutoName = (entry.autoName ?? profile?.autoName) !== false;
     } else if (score > runnerUpScore) {
       runnerUpScore = score;
     }
@@ -301,7 +311,7 @@ function scoreVoiceAgainstProfiles(voice, profileVoices, similarity) {
   const matchThreshold = bestStrict ? STRICT_VOICE_MATCH_SIMILARITY : VOICE_MATCH_SIMILARITY;
   const matchLead = bestStrict ? STRICT_PROFILE_MATCH_LEAD : PROFILE_MATCH_LEAD;
   const confirmed = bestScore > matchThreshold && bestScore - runnerUpScore >= matchLead;
-  return { profile: best, confirmed, score: bestScore };
+  return { profile: best, confirmed, autoName: bestAutoName, score: bestScore };
 }
 
 // The stored profile closest to a voice, as { profile, confirmed }: confirmed
@@ -309,7 +319,9 @@ function scoreVoiceAgainstProfiles(voice, profileVoices, similarity) {
 // `profileVoices` pairs each profile with its voice.
 function matchVoiceToProfile(voice, profileVoices, similarity) {
   const scored = scoreVoiceAgainstProfiles(voice, profileVoices, similarity);
-  return scored ? { profile: scored.profile, confirmed: scored.confirmed } : null;
+  return scored
+    ? { profile: scored.profile, confirmed: scored.confirmed, autoName: scored.autoName }
+    : null;
 }
 
 function normalizeClaimedName(name) {
@@ -355,14 +367,14 @@ function assignProfilesToVoices(
     a.confirmed === b.confirmed ? b.score - a.score : a.confirmed ? -1 : 1
   );
 
-  for (const { speakerId, profile, confirmed } of candidates) {
+  for (const { speakerId, profile, confirmed, autoName, score } of candidates) {
     const profileId = profile?.id ?? null;
     const normalizedName = normalizeClaimedName(profile?.display_name);
     if (profileId != null && usedIds.has(profileId)) continue;
     if (normalizedName && usedNames.has(normalizedName)) continue;
     if (profileId != null) usedIds.add(profileId);
     if (normalizedName) usedNames.add(normalizedName);
-    assignments.set(speakerId, { profile, confirmed });
+    assignments.set(speakerId, { profile, confirmed, autoName, score });
   }
 
   return assignments;

@@ -22,6 +22,25 @@ function CircleMark({ strokeWidth = 2, ...props }: MarkProps) {
   );
 }
 
+function PauseMark({ strokeWidth = 2, ...props }: MarkProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={24}
+      height={24}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinejoin="round"
+      {...props}
+    >
+      <rect x="6" y="4" width="4" height="16" rx="1" />
+      <rect x="14" y="4" width="4" height="16" rx="1" />
+    </svg>
+  );
+}
+
 function SquareMark({ strokeWidth = 2, ...props }: MarkProps) {
   return (
     <svg
@@ -477,6 +496,7 @@ const ChevronsUpDownMark = glyph(
 export const ChevronsUpDown = createIcon("chevrons-up-down", ChevronsUpDownMark);
 export const Circle = createIcon("circle", CircleMark);
 export const ArrowUp = createIcon("arrow-up", ArrowUpMark);
+export const Pause = createIcon("pause", PauseMark);
 export const Square = createIcon("square", SquareMark);
 export const SquareSlash = createIcon("square-slash", SquareSlashMark);
 export const Bold = createIcon("bold", BoldMark);

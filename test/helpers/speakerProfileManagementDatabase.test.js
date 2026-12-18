@@ -124,7 +124,7 @@ test("deleteSpeakerProfile removes profile and clears speaker_mappings FK withou
   mgr.setSpeakerMapping(noteId, "speaker_0", profileId, "Sarah");
 
   const res = mgr.deleteSpeakerProfile(profileId);
-  assert.deepEqual(res, { success: true, deleted: true });
+  assert.deepEqual(res, { success: true, deleted: true, clipFiles: [] });
 
   assert.equal(mgr.getSpeakerProfiles().length, 0);
   const mappings = mgr.getSpeakerMappings(noteId);

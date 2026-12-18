@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>People page mockup</title>
+<style>
+  body { margin:0; padding:32px; background:#0a0a0a; color:#fff; font:14px/1.5 -apple-system, "Segoe UI", sans-serif; }
+  h2 { font-size:22px; margin:0 0 4px; }
+  h3 { font-size:16px; }
+  .subtitle { color:#a3a3a3; margin:0 0 20px; }
+</style>
+</head>
+<body>
+<style>
+  .ow { --s1:#0f0f0f; --s2:#1a1a1a; --s3:#262626; --bd:#303030; --t1:#fff; --t2:#a3a3a3; --t3:#868686;
+        --brand:#4577e9; --brandS:#151c2a; --brandT:#9cbeff; --grn:#89d298; --grnS:#122015; --amb:#fbbf24; --ambS:#271c0e;
+        background:var(--s1); color:var(--t1); border:1px solid var(--bd); border-radius:12px; overflow:hidden;
+        font:13px/1.4 -apple-system, "Segoe UI", sans-serif; display:flex; text-align:left; margin-bottom:28px; }
+  .ow * { box-sizing:border-box; }
+  .ow .side { width:150px; background:var(--s2); border-right:1px solid var(--bd); padding:14px 8px; flex-shrink:0; }
+  .ow .dots { display:flex; gap:6px; margin:0 0 16px 6px; } .ow .dots i { width:10px; height:10px; border-radius:50%; display:block; }
+  .ow .nav { padding:7px 10px; border-radius:8px; color:var(--t1); display:flex; gap:9px; align-items:center; margin-bottom:2px; }
+  .ow .nav span { width:14px; text-align:center; color:var(--t2); }
+  .ow .nav.on { background:var(--brandS); } .ow .nav.on span { color:var(--brand); }
+  .ow .list { width:240px; border-right:1px solid var(--bd); padding:14px 10px; flex-shrink:0; }
+  .ow .search { background:var(--s2); border:1px solid var(--bd); border-radius:8px; padding:7px 10px; color:var(--t3); margin-bottom:12px; }
+  .ow .grp { font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--t3); margin:12px 6px 6px; }
+  .ow .row { display:flex; align-items:center; gap:9px; padding:7px 8px; border-radius:8px; }
+  .ow .row.on { background:var(--s3); }
+  .ow .av { width:28px; height:28px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:600; font-size:11px; flex-shrink:0; color:#0f0f0f; }
+  .ow .av.none { background:#262626; color:#a3a3a3; border:1px dashed #3d3d3d; }
+  .ow .nm { flex:1; min-width:0; } .ow .nm b { font-weight:500; display:block; } .ow .nm small { color:var(--t3); font-size:11px; }
+  .ow .badge { background:var(--brand); color:#fff; font-size:10px; border-radius:999px; padding:0 6px; }
+  .ow .pill { font-size:10px; border-radius:999px; padding:1px 7px; white-space:nowrap; }
+  .ow .p-conf { background:var(--grnS); color:var(--grn); } .ow .p-learn { background:var(--ambS); color:var(--amb); } .ow .p-none { background:var(--s3); color:var(--t3); }
+  .ow .detail { flex:1; padding:20px 24px; }
+  .ow h1 { font-size:22px; margin:0; font-weight:600; } .ow .sub { color:var(--t2); margin:2px 0 16px; }
+  .ow .card { background:var(--s2); border:1px solid var(--bd); border-radius:10px; padding:12px 14px; margin-bottom:12px; }
+  .ow .card.new { border-color:#233968; background:#121722; }
+  .ow .card h4 { margin:0 0 4px; font-size:12px; color:var(--t2); font-weight:500; text-transform:uppercase; letter-spacing:.05em; display:flex; justify-content:space-between; align-items:center; }
+  .ow .card h4 a { color:var(--brandT); text-transform:none; letter-spacing:0; }
+  .ow .hint { color:var(--t3); font-size:11px; margin-bottom:8px; }
+  .ow .stats { display:flex; gap:22px; } .ow .stats div b { font-size:17px; display:block; } .ow .stats div small { color:var(--t3); }
+  .ow .mrow { display:flex; justify-content:space-between; padding:7px 0; border-top:1px solid var(--bd); }
+  .ow .mrow:first-of-type { border-top:none; } .ow .mrow small { color:var(--t3); }
+  .ow .clip { display:flex; align-items:center; gap:10px; padding:7px 0; border-top:1px solid var(--bd); }
+  .ow .clip.first { border-top:none; }
+  .ow .play { width:24px; height:24px; border-radius:50%; background:var(--brand); color:#fff; display:flex; align-items:center; justify-content:center; font-size:9px; flex-shrink:0; }
+  .ow .play.ghost { background:transparent; border:1px solid var(--brand); color:var(--brandT); }
+  .ow .clip .tx { flex:1; min-width:0; } .ow .clip q { color:var(--t1); quotes:none; display:block; }
+  .ow .clip small { color:var(--t3); white-space:nowrap; } .ow .x { color:var(--t3); }
+  .ow .match { font-size:10px; } .ow .m-strong { color:var(--grn); } .ow .m-unsure { color:var(--amb); }
+  .ow .btn { font-size:11px; border-radius:7px; padding:3px 9px; white-space:nowrap; border:1px solid var(--bd); color:var(--t1); background:var(--s3); }
+  .ow .btn.yes { background:var(--brand); border-color:var(--brand); color:#fff; }
+  .ow .more { color:var(--brandT); font-size:12px; padding-top:8px; border-top:1px solid var(--bd); }
+  .ow .wave { display:flex; gap:2px; align-items:center; height:14px; } .ow .wave i { width:2px; background:#3d3d3d; display:block; border-radius:1px; }
+</style>
+
+<h2>People page, layout A, with suggested voice clips</h2>
+<p class="subtitle">Top: someone whose voice is known (Tomas). Bottom: an invitee with no voice yet. Names other than Tomas are made up.</p>
+
+<div class="ow">
+  <div class="side">
+    <div class="dots"><i style="background:#ec6a5e"></i><i style="background:#f4bf4f"></i><i style="background:#61c554"></i></div>
+    <div class="nav"><span>⌂</span>Home</div>
+    <div class="nav"><span>▥</span>Insights</div>
+    <div class="nav"><span>◻</span>Chat</div>
+    <div class="nav"><span>▤</span>Notes</div>
+    <div class="nav on"><span>☺</span>People</div>
+    <div class="nav"><span>⇧</span>Upload</div>
+    <div class="nav"><span>❒</span>Dictionary</div>
+    <div class="nav"><span>▦</span>Integrations</div>
+  </div>
+  <div class="list">
+    <div class="search">Search people</div>
+    <div class="row"><div class="av" style="background:#9cbeff">JD</div><div class="nm"><b>You</b><small>your voice</small></div><span class="badge">4</span></div>
+    <div class="grp">Voice known</div>
+    <div class="row on"><div class="av" style="background:#89d298">TH</div><div class="nm"><b>Tomas Hiermann</b><small>6 meetings</small></div><span class="badge">7</span></div>
+    <div class="row"><div class="av" style="background:#fbbf24">KA</div><div class="nm"><b>Kim Andersson</b><small>3 meetings</small></div><span class="badge">2</span></div>
+    <div class="grp">No voice yet</div>
+    <div class="row"><div class="av none">OL</div><div class="nm"><b>Oskar Lind</b><small>invited to 2</small></div><span class="badge">3</span></div>
+    <div class="row"><div class="av none">SB</div><div class="nm"><b>Sara Berg</b><small>invited to 1</small></div></div>
+    <div class="hint" style="margin:14px 8px 0">The blue number is suggestions waiting for you.</div>
+  </div>
+  <div class="detail">
+    <h1>Tomas Hiermann</h1>
+    <div class="sub">tomas.hiermann@example.com · 6 meetings · last met Dec 17</div>
+    <div class="card">
+      <h4>Voice <span class="pill p-conf">Confident · names Tomas automatically</span></h4>
+      <div class="stats" style="margin-top:6px">
+        <div><b>28</b><small>verified clips</small></div>
+        <div><b>5</b><small>meetings with clips</small></div>
+        <div><b>41 of 43</b><small>lines right in your last 3 reviews</small></div>
+      </div>
+    </div>
+    <div class="card">
+      <h4>Meetings</h4>
+      <div class="mrow"><span>Improving Development Process with AI</span><small>Dec 17 · spoke · recording kept 30 more days</small></div>
+      <div class="mrow"><span>Sprint review</span><small>Dec 12 · spoke · recording kept 25 more days</small></div>
+      <div class="mrow"><span>Roadmap sync</span><small>Dec 3 · invited, didn't speak</small></div>
+    </div>
+    <div class="card">
+      <h4>Voice clips <a>See all 28</a></h4>
+      <div class="clip first"><div class="play">▶</div><div class="tx"><q>Yes, jag postade länken i chatten till.</q></div><small>Dec 17 · 0:04</small><span class="x">✕</span></div>
+      <div class="clip"><div class="play">▶</div><div class="tx"><q>Där har vi Kim också.</q></div><small>Dec 17 · 0:02</small><span class="x">✕</span></div>
+    </div>
+    <div class="card new">
+      <h4>Suggested voice clips <span class="badge">7 to review</span></h4>
+      <div class="hint">Lines the app thinks are Tomas, from recordings still kept. Confirming adds the clip to his voice and fixes that meeting's transcript.</div>
+      <div class="clip first"><div class="play">▶</div><div class="tx"><q>Vi kan ta det i nästa sprint i stället.</q><small>Sprint review · Dec 12 · 0:06 · <span class="match m-unsure">unsure match</span></small></div><span class="btn yes">✓ It's Tomas</span><span class="btn">Someone else ▾</span></div>
+      <div class="clip"><div class="play">▶</div><div class="tx"><q>Did anyone check the pipeline after lunch?</q><small>Sprint review · Dec 12 · 0:03 · <span class="match m-unsure">unsure match</span></small></div><span class="btn yes">✓ It's Tomas</span><span class="btn">Someone else ▾</span></div>
+      <div class="clip"><div class="play">▶</div><div class="tx"><q>Jag tror att vi behöver en retro på det här.</q><small>Improving Development Process… · Dec 17 · 0:05 · <span class="match m-strong">strong match</span></small></div><span class="btn yes">✓ It's Tomas</span><span class="btn">Someone else ▾</span></div>
+      <div class="more">Show 4 more · least certain shown first, since those teach the app the most</div>
+    </div>
+  </div>
+</div>
+
+<h3 style="margin:6px 0 10px">Someone with no voice yet</h3>
+<div class="ow">
+  <div class="detail">
+    <h1>Oskar Lind</h1>
+    <div class="sub">oskar.lind@example.com · invited to 2 meetings · no voice yet</div>
+    <div class="card">
+      <h4>Voice <span class="pill p-none">No voice yet</span></h4>
+      <div class="hint" style="margin:4px 0 0">Confirm one of the suggestions below, or name him in a transcript, to start learning his voice.</div>
+    </div>
+    <div class="card new">
+      <h4>Suggested voice clips <span class="badge">3 to review</span></h4>
+      <div class="hint">Unnamed speakers from meetings Oskar was invited to. Is any of them Oskar?</div>
+      <div class="clip first"><div class="play">▶</div><div class="tx"><q>Speaker 3: "Jag kan ta kontakten med kunden."</q><small>Improving Development Process… · Dec 17 · 205 lines from this speaker</small></div><span class="btn yes">✓ It's Oskar</span><span class="btn">Someone else ▾</span></div>
+      <div class="clip"><div class="play">▶</div><div class="tx"><q>Speaker 1: "Let's park that until Friday."</q><small>Improving Development Process… · Dec 17 · 71 lines from this speaker</small></div><span class="btn yes">✓ It's Oskar</span><span class="btn">Someone else ▾</span></div>
+      <div class="clip"><div class="play">▶</div><div class="tx"><q>Speaker 2: "Har ni sett den nya designen?"</q><small>Roadmap sync · Dec 3 · 44 lines from this speaker</small></div><span class="btn yes">✓ It's Oskar</span><span class="btn">Someone else ▾</span></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -48,16 +48,18 @@ test("explicit device cleanup covers models, credentials, caches, and browser se
   assert.ok(source.includes("PAID_KEY_CHECKS_FILE"), "device cleanup removes paid key checks");
 });
 
-test("Reset app removes the skills folder and its versions folder", () => {
+test("Reset app removes skills, meeting recordings and voice clips", () => {
   assert.ok(cleanupHandler, "cleanup-app handler is present");
   const list = cleanupHandler[1].match(/for \(const directoryName of (\[[^\]]*\])\)/);
   assert.ok(list, "device cleanup still removes its userData folders in one list");
-  assert.deepEqual(JSON.parse(list[1]), [
+  assert.deepEqual(JSON.parse(list[1].replace(/,\s*\]$/, "]")), [
     "bin",
     "llama-cpp",
     "connectors",
     "skills",
     "skill-versions",
+    "meeting-recordings",
+    "voice-clips",
   ]);
 });
 
@@ -79,10 +81,7 @@ test("device cleanup revokes every stored connector login before the files and r
     "device cleanup revokes every stored login rather than using disconnectAll"
   );
 
-  for (const later of [
-    "this.databaseManager?.db?.close()",
-    'for (const directoryName of ["bin", "llama-cpp", "connectors", "skills", "skill-versions"])',
-  ]) {
+  for (const later of ["this.databaseManager?.db?.close()", "for (const directoryName of ["]) {
     const at = source.indexOf(later);
     assert.ok(at >= 0, `device cleanup still contains ${later}`);
     assert.ok(revoke < at, `connector logins are revoked before ${later}`);

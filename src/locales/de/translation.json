@@ -2045,7 +2045,7 @@
       "modelListUpdates": "Aktualisierungen der Modellliste",
       "modelListUpdatesDescription": "Prüft alle 15 Minuten die öffentliche Modellliste von OpenWhispr auf GitHub auf neue und eingestellte Modelle. Änderungen werden nach einem Neustart vollständig wirksam.",
       "audioRetention": "Audio-Aufbewahrung",
-      "audioRetentionDescription": "Diktat-Audio lokal für erneute Transkription und Download speichern. Audiodateien auf diesem Gerät werden nach Ablauf der Aufbewahrungsfrist automatisch gelöscht, unabhängig davon, welches Konto sie aufgenommen hat. Meeting-Audio wird niemals gespeichert.",
+      "audioRetentionDescription": "Diktat-Audio lokal für erneute Transkription und Download speichern. Audiodateien auf diesem Gerät werden nach Ablauf der Aufbewahrungsfrist automatisch gelöscht, unabhängig davon, welches Konto sie aufgenommen hat. Für Meeting-Aufnahmen gibt es unten eine eigene Einstellung.",
       "audioRetentionDisabled": "Deaktiviert",
       "retentionDays_one": "{{count}} Tag",
       "retentionDays_other": "{{count}} Tage",
@@ -2065,7 +2065,10 @@
       "lastSynced": "Zuletzt synchronisiert {{time}}",
       "minutesAgo": "vor {{count}} Min.",
       "saveDiscarded": "Verworfene Diktate speichern",
-      "saveDiscardedDescription": "Wenn Sie ein Diktat mit Escape abbrechen, bleibt das Audio im Verlauf, damit Sie es wiederherstellen können. Erfordert aktive Daten- und Audio-Aufbewahrung."
+      "saveDiscardedDescription": "Wenn Sie ein Diktat mit Escape abbrechen, bleibt das Audio im Verlauf, damit Sie es wiederherstellen können. Erfordert aktive Daten- und Audio-Aufbewahrung.",
+      "meetingAudioRetention": "Meeting-Aufnahmen",
+      "meetingAudioRetentionDescription": "Bewahrt das Audio jedes Meetings bei seiner Notiz auf, damit du jede Zeile abspielen und der App beibringen kannst, wer spricht. Aufnahmen werden nach diesem Zeitraum gelöscht; bestätigte Sprachclips bleiben, bis du sie entfernst. Aufgenommen werden nur Meetings, deren Sprecher nach dem Anruf erkannt werden.",
+      "meetingAudioRetentionDisabled": "Nicht aufbewahren"
     },
     "prompts": {
       "description": "Den einheitlichen System-Prompt anzeigen, anpassen und testen, der Textbereinigung und Anweisungserkennung steuert",
@@ -2532,7 +2535,8 @@
     "integrations": "Integrationen",
     "chat": "Chat",
     "collapse": "Seitenleiste einklappen",
-    "expand": "Seitenleiste ausklappen"
+    "expand": "Seitenleiste ausklappen",
+    "people": "Personen"
   },
   "chat": {
     "answering": "Antwort wird erstellt…",
@@ -3299,6 +3303,24 @@
       "loading": "Notizen werden geladen…",
       "retry": "Notizen konnten nicht geladen werden. Erneut versuchen",
       "results": "{{count}} von {{total}} Notizen"
+    },
+    "review": {
+      "noRecording": "Aufnahme nicht verfügbar",
+      "play": "Zeile abspielen",
+      "pause": "Pause",
+      "position": "Wiedergabeposition",
+      "barLabel": "Prüfen, wer diese Zeile gesagt hat",
+      "close": "Schließen",
+      "whoIsThis": "Wer ist das?",
+      "confirmedAs": "{{name}} · bestätigt",
+      "confirmGuess": "Ja, {{name}}",
+      "someoneElse": "Jemand anderes",
+      "nameSpeaker": "Person wählen",
+      "openLine": "Diese Zeile abspielen und prüfen, wer sie gesagt hat",
+      "reviewed": "Sprecher bestätigt",
+      "recordingKept_one": "Aufnahme wird in {{count}} Tag gelöscht",
+      "recordingKept_other": "Aufnahme wird in {{count}} Tagen gelöscht",
+      "recordingKeptToday": "Aufnahme wird heute gelöscht"
     }
   },
   "dictionary": {
@@ -5596,6 +5618,99 @@
       "strangerInTokyo": "In Tokio",
       "yourNeighbor": "Nachbar",
       "anotherGhost": "Ein Geist"
+    }
+  },
+  "people": {
+    "search": "Personen suchen",
+    "noMatches": "Niemand passt zu deiner Suche.",
+    "untitledMeeting": "Unbenanntes Meeting",
+    "lastMet": "zuletzt getroffen am {{date}}",
+    "meetingCount_one": "{{count}} Meeting",
+    "meetingCount_other": "{{count}} Meetings",
+    "groups": {
+      "known": "Stimme bekannt",
+      "noVoice": "Noch keine Stimme"
+    },
+    "row": {
+      "yourVoice": "Deine Stimme",
+      "invitedTo_one": "Zu {{count}} Meeting eingeladen",
+      "invitedTo_other": "Zu {{count}} Meetings eingeladen",
+      "waiting_one": "{{count}} Vorschlag wartet",
+      "waiting_other": "{{count}} Vorschläge warten"
+    },
+    "empty": {
+      "title": "Noch keine Personen",
+      "description": "Personen erscheinen hier, sobald du ein Meeting mit ihnen aufnimmst oder eine Stimme in einem Transkript benennst."
+    },
+    "errors": {
+      "title": "Konnte nicht gespeichert werden",
+      "recording": "Dieses Meeting wird noch aufgenommen. Versuche es nach dem Ende erneut.",
+      "generic": "Etwas ist schiefgelaufen. Versuche es erneut."
+    },
+    "actions": {
+      "more": "Weitere Aktionen",
+      "samePersonAs": "Dieselbe Person wie…",
+      "delete": "Person löschen"
+    },
+    "delete": {
+      "title": "{{name}} löschen?",
+      "description": "Die Sprachclips werden gelöscht und die App erkennt die Stimme nicht mehr. Namen, die bereits in deinen Transkripten stehen, bleiben.",
+      "confirm": "Löschen"
+    },
+    "voice": {
+      "title": "Stimme",
+      "confident": "Sicher · benennt {{name}} automatisch",
+      "confidentSelf": "Sicher · erkennt dich automatisch",
+      "learning": "Lernt · schlägt {{name}} vor",
+      "learningSelf": "Lernt · schlägt dich vor",
+      "none": "Noch keine Stimme",
+      "start": "Bestätige einen der Vorschläge unten oder benenne {{name}} in einem Transkript, damit die App die Stimme lernt.",
+      "startSelf": "Bestätige unten deine Zeilen oder markiere sie in einem Transkript als deine, damit die App deine Stimme lernt.",
+      "clipsLabel": "bestätigte Clips",
+      "clipMeetingsLabel": "Meetings mit Clips",
+      "reviewValue": "{{right}} von {{total}}",
+      "reviewLabel_one": "Zeilen richtig bei deiner letzten Prüfung",
+      "reviewLabel_other": "Zeilen richtig bei deinen letzten {{count}} Prüfungen",
+      "noReviews": "noch keine Prüfungen"
+    },
+    "meetings": {
+      "title": "Meetings",
+      "empty": "Keine aufgenommenen Meetings.",
+      "spoke": "hat gesprochen",
+      "invitedOnly": "eingeladen, hat nicht gesprochen",
+      "recordingKept_one": "Aufnahme noch {{count}} Tag gespeichert",
+      "recordingKept_other": "Aufnahme noch {{count}} Tage gespeichert",
+      "recordingDeleted": "Aufnahme gelöscht"
+    },
+    "clips": {
+      "title": "Sprachclips",
+      "seeAll_one": "{{count}} Clip ansehen",
+      "seeAll_other": "Alle {{count}} ansehen",
+      "showFewer": "Weniger anzeigen",
+      "empty": "Noch keine bestätigten Clips.",
+      "remove": "Clip entfernen",
+      "removed": "Clip entfernt"
+    },
+    "suggestions": {
+      "title": "Vorgeschlagene Sprachclips",
+      "toReview_one": "{{count}} zu prüfen",
+      "toReview_other": "{{count}} zu prüfen",
+      "empty": "Gerade gibt es nichts zu prüfen.",
+      "hintKnown": "Zeilen, die die App {{name}} zuordnet, aus noch gespeicherten Aufnahmen. Bestätigen fügt den Clip der Stimme hinzu und korrigiert das Transkript des Meetings.",
+      "hintNoVoice": "Unbenannte Sprecher aus Meetings, zu denen {{name}} eingeladen war. Ist einer davon {{name}}?",
+      "hintSelf": "Deine Zeilen, die die App noch nicht bestätigt hat, aus noch gespeicherten Aufnahmen. Bestätigen bringt ihr deine Stimme bei.",
+      "showMore_one": "{{count}} weiteren anzeigen",
+      "showMore_other": "{{count}} weitere anzeigen",
+      "leastCertainFirst": "die unsichersten zuerst, weil sie der App am meisten beibringen",
+      "speakerLines_one": "{{count}} Zeile von diesem Sprecher",
+      "speakerLines_other": "{{count}} Zeilen von diesem Sprecher",
+      "strongMatch": "starke Übereinstimmung",
+      "unsureMatch": "unsichere Übereinstimmung",
+      "itsPerson": "Das ist {{name}}",
+      "itsMe": "Das bin ich",
+      "someoneElse": "Jemand anderes",
+      "notPerson": "Nicht {{name}}",
+      "notMe": "Nicht ich"
     }
   }
 }

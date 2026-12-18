@@ -45,6 +45,7 @@ function harness({ aec, options = null, detector = null, realDispatch = false } 
     meetingSystemAudioHeard: true,
     clearMeetingSystemAudioSilenceTimer() {},
     meetingSustainedSystemAudio: { recordChunk: () => false },
+    keepMeetingAudio: () => false,
     MEETING_PCM_BYTES_PER_MS: 48,
     MEETING_MIC_BLEED_LOOKBACK_MS: 500,
     MEETING_MIC_STATS_LOG_LIMIT: 0,
@@ -201,6 +202,7 @@ test("headphone auto-detection skips alignment once system audio is probed with 
     meetingSystemAudioHeard: true,
     clearMeetingSystemAudioSilenceTimer() {},
     meetingSustainedSystemAudio: { recordChunk: () => false },
+    keepMeetingAudio: () => false,
     MEETING_PCM_BYTES_PER_MS: 48,
     meetingSystemAudioWatchdog: { recordChunk() {} },
     meetingEchoLeakDetector: {
@@ -366,6 +368,7 @@ test("delayed analysisOnly chunks stay isolated and never block or reorder undis
     meetingSystemAudioHeard: true,
     clearMeetingSystemAudioSilenceTimer() {},
     meetingSustainedSystemAudio: { recordChunk: () => false },
+    keepMeetingAudio: () => false,
     MEETING_PCM_BYTES_PER_MS: 48,
     meetingSystemAudioWatchdog: { recordChunk() {} },
     meetingEchoLeakDetector: {

@@ -17,11 +17,22 @@ test("reports a change when a retention period is shortened", () => {
       changed: true,
       settings: {
         audioRetentionDays: 1,
+        meetingAudioRetentionDays: 30,
         transcriptRetentionDays: 1,
         dataRetentionEnabled: true,
       },
     }
   );
+});
+
+test("meeting recordings keep their own retention period", () => {
+  const { changed, settings } = applyRetentionSettings(DEFAULT_RETENTION_SETTINGS, {
+    meetingAudioRetentionDays: 7,
+  });
+  assert.equal(DEFAULT_RETENTION_SETTINGS.meetingAudioRetentionDays, 30);
+  assert.equal(changed, true);
+  assert.equal(settings.meetingAudioRetentionDays, 7);
+  assert.equal(settings.audioRetentionDays, 30);
 });
 
 test("is idempotent when both values are unchanged — dual-window mount sync", () => {
@@ -35,6 +46,7 @@ test("is idempotent when both values are unchanged — dual-window mount sync", 
 test("keeps the current value when an incoming value is missing or unusable", () => {
   const current = {
     audioRetentionDays: 7,
+    meetingAudioRetentionDays: 14,
     transcriptRetentionDays: 1,
     dataRetentionEnabled: true,
   };
@@ -55,6 +67,7 @@ test("only the main renderer can replace process-global retention settings", () 
   const auxiliaryRenderers = [{}, {}, {}];
   const mainSettings = {
     audioRetentionDays: 7,
+    meetingAudioRetentionDays: 30,
     transcriptRetentionDays: 30,
     dataRetentionEnabled: true,
   };
@@ -91,6 +104,7 @@ test("only the main renderer can replace process-global retention settings", () 
   );
   assert.deepEqual(current, {
     audioRetentionDays: 90,
+    meetingAudioRetentionDays: 30,
     transcriptRetentionDays: 0,
     dataRetentionEnabled: true,
   });
@@ -114,6 +128,38 @@ test("no sweep runs before the renderer has synced the persisted settings", () =
 
   // The 30-day default would have deleted audio a "Disabled" user asked to keep.
   assert.deepEqual(sweeps, []);
+});
+
+test("meeting recordings are only swept by age once the settings are synced", () => {
+  const IPCHandlers = require("../../src/helpers/ipcHandlers");
+  const calls = [];
+  const context = {
+    _retentionSettingsSynced: false,
+    _retentionSettings: { ...DEFAULT_RETENTION_SETTINGS, meetingAudioRetentionDays: 90 },
+    _meetingAudioRetentionDays: IPCHandlers.prototype._meetingAudioRetentionDays,
+    meetingRecordings: {
+      sweep: (days) => {
+        calls.push(["sweep", days]);
+        return 0;
+      },
+      deleteOrphans: (ids) => {
+        calls.push(["orphans", ids]);
+        return 0;
+      },
+    },
+    databaseManager: { getAllNoteIds: () => [1, 2] },
+  };
+
+  IPCHandlers.prototype._sweepMeetingRecordings.call(context);
+  assert.deepEqual(calls, [["orphans", [1, 2]]]);
+
+  context._retentionSettingsSynced = true;
+  calls.length = 0;
+  IPCHandlers.prototype._sweepMeetingRecordings.call(context);
+  assert.deepEqual(calls, [
+    ["sweep", 90],
+    ["orphans", [1, 2]],
+  ]);
 });
 
 test("the first sync sweeps even when the user's settings match the defaults", () => {
@@ -160,6 +206,7 @@ test("a disabled retention setting reaches the sweep before it can delete", () =
   assert.deepEqual(sweptWith, [
     {
       audioRetentionDays: 0,
+      meetingAudioRetentionDays: 30,
       transcriptRetentionDays: 0,
       dataRetentionEnabled: true,
     },

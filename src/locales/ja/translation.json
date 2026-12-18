@@ -1987,7 +1987,7 @@
       "lastSynced": "最終同期 {{time}}",
       "minutesAgo": "{{count}}分前",
       "audioRetention": "音声の保持",
-      "audioRetentionDescription": "再文字起こしやダウンロードのために、ディクテーションの音声をローカルに保存します。このデバイス上の音声ファイルは、どのアカウントで録音されたかにかかわらず、保持期間が過ぎると自動的に削除されます。会議の音声は保存されません。",
+      "audioRetentionDescription": "再文字起こしやダウンロードのために、ディクテーションの音声をローカルに保存します。このデバイス上の音声ファイルは、どのアカウントで録音されたかにかかわらず、保持期間が過ぎると自動的に削除されます。会議の録音には下に別の設定があります。",
       "audioRetentionDisabled": "無効",
       "retentionDays_one": "{{count}}日",
       "retentionDays_other": "{{count}}日",
@@ -1998,7 +1998,10 @@
       "clearHistoryAudio": "音声を削除",
       "clearAllAudioConfirm": "保存されたすべての音声ファイルを削除しますか？この操作は元に戻せません。",
       "saveDiscarded": "破棄したディクテーションを保存",
-      "saveDiscardedDescription": "Escape でディクテーションをキャンセルしたとき、音声を履歴に残して後で復元できるようにします。データと音声の保持を有効にする必要があります。"
+      "saveDiscardedDescription": "Escape でディクテーションをキャンセルしたとき、音声を履歴に残して後で復元できるようにします。データと音声の保持を有効にする必要があります。",
+      "meetingAudioRetention": "会議の録音",
+      "meetingAudioRetentionDescription": "各会議の音声をノートと一緒に保存し、どの発言でも再生して、誰が話しているかをアプリに教えられるようにします。録音はこの期間が過ぎると削除されます。確認済みの音声クリップは削除するまで残ります。通話後に話者が識別された会議だけが録音されます。",
+      "meetingAudioRetentionDisabled": "保存しない"
     },
     "prompts": {
       "description": "テキスト補正と指示検出を行う統合システムプロンプトの表示、カスタマイズ、テスト",
@@ -3136,6 +3139,24 @@
       "loading": "ノートを読み込み中…",
       "retry": "ノートを読み込めませんでした。再試行",
       "results": "{{total}} 件中 {{count}} 件のノート"
+    },
+    "review": {
+      "noRecording": "録音がありません",
+      "play": "この発言を再生",
+      "pause": "一時停止",
+      "position": "再生位置",
+      "barLabel": "この発言の話者を確認",
+      "close": "閉じる",
+      "whoIsThis": "誰の発言ですか？",
+      "confirmedAs": "{{name}}・確認済み",
+      "confirmGuess": "はい、{{name}}",
+      "someoneElse": "別の人",
+      "nameSpeaker": "話者を選ぶ",
+      "openLine": "この発言を再生して話者を確認",
+      "reviewed": "話者を確認済み",
+      "recordingKept_one": "録音は{{count}}日後に削除されます",
+      "recordingKept_other": "録音は{{count}}日後に削除されます",
+      "recordingKeptToday": "録音は今日削除されます"
     }
   },
   "dictionary": {
@@ -3338,7 +3359,8 @@
     "integrations": "連携",
     "chat": "チャット",
     "collapse": "サイドバーを折りたたむ",
-    "expand": "サイドバーを展開"
+    "expand": "サイドバーを展開",
+    "people": "人物"
   },
   "chat": {
     "answering": "回答中…",
@@ -5596,6 +5618,99 @@
       "strangerInTokyo": "東京の誰か",
       "yourNeighbor": "お隣さん",
       "anotherGhost": "ゴースト"
+    }
+  },
+  "people": {
+    "search": "人物を検索",
+    "noMatches": "一致する人物はいません。",
+    "untitledMeeting": "無題の会議",
+    "lastMet": "最後に会った日: {{date}}",
+    "meetingCount_one": "{{count}} 件の会議",
+    "meetingCount_other": "{{count}} 件の会議",
+    "groups": {
+      "known": "声を把握済み",
+      "noVoice": "声はまだ未登録"
+    },
+    "row": {
+      "yourVoice": "あなたの声",
+      "invitedTo_one": "{{count}} 件の会議に招待",
+      "invitedTo_other": "{{count}} 件の会議に招待",
+      "waiting_one": "{{count}} 件の候補が確認待ち",
+      "waiting_other": "{{count}} 件の候補が確認待ち"
+    },
+    "empty": {
+      "title": "まだ人物がいません",
+      "description": "誰かと会議を録音するか、文字起こしで声に名前を付けると、ここに表示されます。"
+    },
+    "errors": {
+      "title": "保存できませんでした",
+      "recording": "その会議はまだ録音中です。終了してからもう一度お試しください。",
+      "generic": "問題が発生しました。もう一度お試しください。"
+    },
+    "actions": {
+      "more": "その他の操作",
+      "samePersonAs": "同じ人物としてまとめる…",
+      "delete": "人物を削除"
+    },
+    "delete": {
+      "title": "{{name}} を削除しますか？",
+      "description": "音声クリップが削除され、アプリはこの声を認識しなくなります。文字起こしに既に入っている名前はそのまま残ります。",
+      "confirm": "削除"
+    },
+    "voice": {
+      "title": "声",
+      "confident": "確実 · {{name}} を自動で特定",
+      "confidentSelf": "確実 · あなたを自動で特定",
+      "learning": "学習中 · {{name}} を提案",
+      "learningSelf": "学習中 · あなたを提案",
+      "none": "声はまだ未登録",
+      "start": "下の候補を確認するか、文字起こしで {{name}} と名前を付けると、声の学習が始まります。",
+      "startSelf": "下のあなたの発言を確認するか、文字起こしで自分の発言として指定すると、あなたの声の学習が始まります。",
+      "clipsLabel": "確認済みクリップ",
+      "clipMeetingsLabel": "クリップのある会議",
+      "reviewValue": "{{total}} 件中 {{right}} 件",
+      "reviewLabel_one": "直近 {{count}} 回の確認で正しかった発言",
+      "reviewLabel_other": "直近 {{count}} 回の確認で正しかった発言",
+      "noReviews": "まだ確認なし"
+    },
+    "meetings": {
+      "title": "会議",
+      "empty": "録音された会議はありません。",
+      "spoke": "発言あり",
+      "invitedOnly": "招待のみ、発言なし",
+      "recordingKept_one": "録音はあと {{count}} 日保存",
+      "recordingKept_other": "録音はあと {{count}} 日保存",
+      "recordingDeleted": "録音は削除済み"
+    },
+    "clips": {
+      "title": "音声クリップ",
+      "seeAll_one": "{{count}} 件を表示",
+      "seeAll_other": "{{count}} 件すべて表示",
+      "showFewer": "表示を減らす",
+      "empty": "確認済みのクリップはまだありません。",
+      "remove": "クリップを削除",
+      "removed": "クリップを削除しました"
+    },
+    "suggestions": {
+      "title": "候補の音声クリップ",
+      "toReview_one": "確認待ち {{count}} 件",
+      "toReview_other": "確認待ち {{count}} 件",
+      "empty": "今のところ確認するものはありません。",
+      "hintKnown": "アプリが {{name}} の発言だと考えている、まだ保存されている録音からの発言です。確認するとクリップが声に追加され、その会議の文字起こしも修正されます。",
+      "hintNoVoice": "{{name}} が招待された会議の、名前のない話者です。この中に {{name}} はいますか？",
+      "hintSelf": "アプリがまだ確認していないあなたの発言です（まだ保存されている録音から）。確認するとあなたの声を学習します。",
+      "showMore_one": "さらに {{count}} 件表示",
+      "showMore_other": "さらに {{count}} 件表示",
+      "leastCertainFirst": "自信の低いものから表示（アプリが最も学べるため）",
+      "speakerLines_one": "この話者の発言 {{count}} 件",
+      "speakerLines_other": "この話者の発言 {{count}} 件",
+      "strongMatch": "一致度が高い",
+      "unsureMatch": "一致度が不確か",
+      "itsPerson": "{{name}} です",
+      "itsMe": "自分です",
+      "someoneElse": "別の人",
+      "notPerson": "{{name}} ではない",
+      "notMe": "自分ではない"
     }
   }
 }
