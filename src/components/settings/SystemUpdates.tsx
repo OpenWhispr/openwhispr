@@ -162,11 +162,13 @@ const SystemUpdates = React.memo(function SystemUpdates({
             description={
               updateStatus.isDevelopment
                 ? t("settingsPage.general.updates.devMode")
-                : !updateStatus.isSupported
-                  ? t("settingsPage.general.updates.managedByPackageManager")
-                  : isUpdateAvailable
-                    ? t("settingsPage.general.updates.newVersionAvailable")
-                    : t("settingsPage.general.updates.latestVersion")
+                : updateStatus.checksDisabled
+                  ? t("settingsPage.general.updates.checksOff")
+                  : !updateStatus.isSupported
+                    ? t("settingsPage.general.updates.managedByPackageManager")
+                    : isUpdateAvailable
+                      ? t("settingsPage.general.updates.newVersionAvailable")
+                      : t("settingsPage.general.updates.latestVersion")
             }
           >
             <div className="flex items-center gap-2.5">
@@ -177,7 +179,7 @@ const SystemUpdates = React.memo(function SystemUpdates({
                 <Badge variant="warning">{t("settingsPage.general.updates.badges.dev")}</Badge>
               ) : isUpdateAvailable ? (
                 <Badge variant="success">{t("settingsPage.general.updates.badges.update")}</Badge>
-              ) : (
+              ) : updateStatus.checksDisabled ? null : (
                 <Badge variant="outline">{t("settingsPage.general.updates.badges.latest")}</Badge>
               )}
             </div>
@@ -302,34 +304,36 @@ const SystemUpdates = React.memo(function SystemUpdates({
           </SettingsPanelRow>
         )}
       </SettingsPanel>
-      <div className="mt-5 flex justify-end">
-        <Button
-          onClick={async () => {
-            try {
-              const result = await checkForUpdates();
-              if (result && !result.updateAvailable) {
-                toast({
-                  title: t("settingsPage.general.updates.dialogs.noUpdates.title"),
-                  description: t("settingsPage.general.updates.dialogs.noUpdates.description"),
+      {!updateStatus.checksDisabled && (
+        <div className="mt-5 flex justify-end">
+          <Button
+            onClick={async () => {
+              try {
+                const result = await checkForUpdates();
+                if (result && !result.updateAvailable) {
+                  toast({
+                    title: t("settingsPage.general.updates.dialogs.noUpdates.title"),
+                    description: t("settingsPage.general.updates.dialogs.noUpdates.description"),
+                  });
+                }
+              } catch {
+                showAlertDialog({
+                  title: t("settingsPage.general.updates.dialogs.checkFailed.title"),
+                  description: t("settingsPage.general.updates.dialogs.checkFailed.description"),
                 });
               }
-            } catch {
-              showAlertDialog({
-                title: t("settingsPage.general.updates.dialogs.checkFailed.title"),
-                description: t("settingsPage.general.updates.dialogs.checkFailed.description"),
-              });
-            }
-          }}
-          disabled={checkingForUpdates || updateStatus.isDevelopment || !updateStatus.isSupported}
-          variant="outline"
-          size="sm"
-        >
-          <RefreshCw size={13} className={`me-1.5 ${checkingForUpdates ? "animate-spin" : ""}`} />
-          {checkingForUpdates
-            ? t("settingsPage.general.updates.checking")
-            : t("settingsPage.general.updates.checkForUpdates")}
-        </Button>
-      </div>
+            }}
+            disabled={checkingForUpdates || updateStatus.isDevelopment || !updateStatus.isSupported}
+            variant="outline"
+            size="sm"
+          >
+            <RefreshCw size={13} className={`me-1.5 ${checkingForUpdates ? "animate-spin" : ""}`} />
+            {checkingForUpdates
+              ? t("settingsPage.general.updates.checking")
+              : t("settingsPage.general.updates.checkForUpdates")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 });

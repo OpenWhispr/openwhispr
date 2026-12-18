@@ -44,9 +44,12 @@ function makeAutoUpdater({ offline = false } = {}) {
 
 // updater.js requires electron and child_process lazily (constructor, cleanup(),
 // Rosetta probe), so the mocks stay installed until afterEach.
-function createUpdateManager(autoUpdater) {
+function createUpdateManager(autoUpdater, { updateChecks = true } = {}) {
   delete require.cache[updaterModulePath];
   Module._load = function loadWithMocks(request, parent, isMain) {
+    if (request === "../package.json" && parent?.filename === updaterModulePath) {
+      return { ...originalLoad.call(this, request, parent, isMain), updateChecks };
+    }
     if (request === "electron-updater") return { autoUpdater };
     if (request === "electron") {
       const emitter = { on() {}, removeListener() {} };
@@ -241,4 +244,37 @@ test("a Linux AppImage is supported, but deb/rpm/tar.gz installs never touch the
   assert.match(result.message, /package manager/);
 
   packaged.cleanup();
+});
+
+test("a build without updateChecks never touches the feed on any platform", async (t) => {
+  for (const platform of ["darwin", "win32", "linux"]) {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    setPlatform(platform);
+    process.env.APPIMAGE = "/opt/OpenWhispr.AppImage";
+    const autoUpdater = makeAutoUpdater();
+    let feedSet = false;
+    autoUpdater.setFeedURL = () => {
+      feedSet = true;
+    };
+    const manager = createUpdateManager(autoUpdater, { updateChecks: false });
+    manager.setAutoUpdatesEnabled(true);
+
+    const status = await manager.getUpdateStatus();
+    assert.equal(status.isSupported, false, platform);
+    assert.equal(status.checksDisabled, true, platform);
+    assert.equal(feedSet, false, `${platform}: no feed is configured`);
+
+    manager.checkForUpdatesOnStartup();
+    t.mock.timers.tick(STARTUP_DELAY_MS + PERIODIC_INTERVAL_MS);
+    const result = await manager.checkForUpdates();
+    const download = await manager.downloadUpdate();
+    assert.equal(autoUpdater.calls, 0, `${platform}: no check`);
+    assert.equal(autoUpdater.downloads, 0, `${platform}: no download`);
+    assert.equal(result.updateAvailable, false);
+    assert.match(result.message, /doesn't check for updates/);
+    assert.equal(download.success, false);
+
+    manager.cleanup();
+    t.mock.timers.reset();
+  }
 });

@@ -1874,6 +1874,7 @@
         },
         "checkForUpdates": "Verificar atualizações",
         "checking": "Verificando...",
+        "checksOff": "Esta versão não procura atualizações",
         "currentVersion": "Versão atual",
         "devMode": "Executando em modo de desenvolvimento",
         "dialogs": {

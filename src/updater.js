@@ -1,9 +1,15 @@
 const { autoUpdater } = require("electron-updater");
 const UpdateHttpExecutor = require("./helpers/updateHttpExecutor");
 
+const updateChecksEnabled = require("../package.json").updateChecks === true;
+
 // electron-updater can only replace an AppImage on Linux; deb, rpm and tar.gz
 // installs are updated by the package manager instead.
-const isUpdaterSupported = process.platform !== "linux" || Boolean(process.env.APPIMAGE);
+const isUpdaterSupported =
+  updateChecksEnabled && (process.platform !== "linux" || Boolean(process.env.APPIMAGE));
+const unsupportedMessage = updateChecksEnabled
+  ? "Updates are installed through the system package manager"
+  : "This build doesn't check for updates";
 
 class UpdateManager {
   constructor() {
@@ -35,7 +41,7 @@ class UpdateManager {
   }
 
   setupAutoUpdater() {
-    if (process.env.NODE_ENV === "development") {
+    if (process.env.NODE_ENV === "development" || !isUpdaterSupported) {
       return;
     }
 
@@ -191,7 +197,7 @@ class UpdateManager {
       if (!isUpdaterSupported) {
         return {
           updateAvailable: false,
-          message: "Updates are installed through the system package manager",
+          message: unsupportedMessage,
         };
       }
 
@@ -249,7 +255,7 @@ class UpdateManager {
       if (!isUpdaterSupported)
         return {
           success: false,
-          message: "Updates are installed through the system package manager",
+          message: unsupportedMessage,
         };
 
       if (this.isDownloading) {
@@ -298,7 +304,7 @@ class UpdateManager {
       if (!isUpdaterSupported)
         return {
           success: false,
-          message: "Updates are installed through the system package manager",
+          message: unsupportedMessage,
         };
 
       if (!this.updateDownloaded) {
@@ -362,6 +368,7 @@ class UpdateManager {
         stagedUpdate: this.hasStagedUpdate(),
         isDevelopment: process.env.NODE_ENV === "development",
         isSupported: isUpdaterSupported,
+        checksDisabled: !updateChecksEnabled,
       };
     } catch (error) {
       console.error("❌ Error getting update status:", error);

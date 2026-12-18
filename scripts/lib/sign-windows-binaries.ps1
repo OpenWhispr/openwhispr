@@ -1,6 +1,6 @@
 # Authenticode helpers for Windows binary signing workflows.
 #
-#   sign-windows-binaries.ps1 -Mode find-unsigned -Dir <dir> [-ReleasePublisher <dn>]
+#   sign-windows-binaries.ps1 -Mode find-unsigned -Dir <dir> -ReleasePublisher <dn>
 #       Inspects embedded Authenticode signatures on every .exe/.dll in <dir>
 #       and writes unsigned files (absolute paths, comma separated) to the
 #       GitHub Actions step output `files` (when GITHUB_OUTPUT is set).
@@ -8,7 +8,7 @@
 #       Microsoft signature (never re-signed as ours). Any binary with an
 #       invalid or unapproved embedded signature fails the job.
 #
-#   sign-windows-binaries.ps1 -Mode verify -Dir <dir> [-ReleasePublisher <dn>]
+#   sign-windows-binaries.ps1 -Mode verify -Dir <dir> -ReleasePublisher <dn>
 #       Fails unless every .exe/.dll in <dir> passes `signtool verify /pa /tw`
 #       (embedded signature + RFC 3161 timestamp) with an approved publisher DN
 #       (Microsoft for bundled MSVC runtime DLLs; ReleasePublisher for .exe,
@@ -17,7 +17,7 @@
 param(
     [Parameter(Mandatory = $true)][ValidateSet('find-unsigned', 'verify')][string]$Mode,
     [Parameter(Mandatory = $true)][string]$Dir,
-    [string]$ReleasePublisher = 'CN=Gizmo Labs Inc., O=Gizmo Labs Inc., L=Wilmington, S=Delaware, C=US'
+    [Parameter(Mandatory = $true)][string]$ReleasePublisher
 )
 
 $ErrorActionPreference = 'Stop'

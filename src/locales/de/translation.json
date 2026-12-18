@@ -1947,6 +1947,7 @@
         },
         "checkForUpdates": "Nach Updates suchen",
         "checking": "Wird geprüft...",
+        "checksOff": "Dieser Build sucht nicht nach Updates",
         "currentVersion": "Aktuelle Version",
         "devMode": "Entwicklungsmodus aktiv",
         "dialogs": {

@@ -1947,6 +1947,7 @@
         },
         "checkForUpdates": "Rechercher les mises à jour",
         "checking": "Vérification...",
+        "checksOff": "Cette version ne recherche pas de mises à jour",
         "currentVersion": "Version actuelle",
         "devMode": "Exécution en mode développement",
         "dialogs": {

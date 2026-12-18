@@ -1880,6 +1880,7 @@
         },
         "checkForUpdates": "アップデートを確認",
         "checking": "確認中...",
+        "checksOff": "このビルドはアップデートを確認しません",
         "currentVersion": "現在のバージョン",
         "devMode": "開発モードで実行中",
         "dialogs": {

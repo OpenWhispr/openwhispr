@@ -1947,6 +1947,7 @@
         },
         "checkForUpdates": "Check for Updates",
         "checking": "Checking...",
+        "checksOff": "This build doesn't check for updates",
         "currentVersion": "Current version",
         "devMode": "Running in development mode",
         "dialogs": {
