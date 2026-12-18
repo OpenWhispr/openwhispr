@@ -33,6 +33,30 @@ final class SystemKeyFeedback: KeyFeedbackGenerating {
   func tick() { selection.selectionChanged() }
 }
 
+// MARK: - Screen awake
+
+/// Keeps the screen from dimming and locking while the keyboard records. Nobody touches the
+/// screen while they dictate, so Auto-Lock (30 s at its shortest) would otherwise lock the
+/// phone mid-take and end the recording. `UIApplication.shared` is unavailable to extensions at
+/// compile time, so the application object is looked up at runtime; where there is none, or iOS
+/// ignores the flag, this does nothing.
+final class ScreenAwakeLock {
+  private var isHeld = false
+
+  /// Turns the idle timer off while `held`, and back on once released.
+  func set(held: Bool) {
+    guard held != isHeld, let application = Self.application else { return }
+    isHeld = held
+    application.setValue(held, forKey: "idleTimerDisabled")
+  }
+
+  private static var application: UIApplication? {
+    let shared = NSSelectorFromString("sharedApplication")
+    guard UIApplication.responds(to: shared) else { return nil }
+    return UIApplication.perform(shared)?.takeUnretainedValue() as? UIApplication
+  }
+}
+
 // MARK: - Long-press accents
 
 /// The row of accented letters above a held key. The finger slides along it to choose;

@@ -1216,6 +1216,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var emojiKeyConstraints: (withEmoji: [NSLayoutConstraint], withoutEmoji: [NSLayoutConstraint]) = ([], [])
 
   private let recordingCanvas = UIView()
+  /// Held while the recording canvas shows, so the screen doesn't lock mid-dictation.
+  private let screenAwake = ScreenAwakeLock()
   // Shown whenever hasFullAccess is false, in place of the keys AND the
   // dictation strip — the amber pill and this panel are never on screen
   // together. Built lazily: the healthy path never needs it and the
@@ -1669,6 +1671,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     agentReviewNoteResetTimer?.invalidate()
     stopRecordingPoll()
     stopHandoffObservers()
+    // Recording goes on without the keyboard on screen; the screen may sleep again then.
+    screenAwake.set(held: false)
   }
 
   deinit {
@@ -2547,6 +2551,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func showRecordingCanvas() {
+    screenAwake.set(held: true)
     hideEmojiPanel()
     setCanvasActionButtonsEnabled(true)
     recordingCanvas.isUserInteractionEnabled = true
@@ -2580,6 +2585,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func hideRecordingCanvas() {
+    screenAwake.set(held: false)
     recordingCanvas.isUserInteractionEnabled = false
     resetRecordingWaveformBars()
 
