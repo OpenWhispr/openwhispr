@@ -27,7 +27,7 @@ interface ToneStyleSetupDialogProps {
   onOpenSettings: (section: string) => void;
 }
 
-// The global h1–h6 rule (Yowza Soft 600, tight tracking) outranks utilities, so
+// The global h1–h6 rule (600, tight tracking) outranks utilities, so
 // these titles force the design's medium weight, spacing and line height.
 const TITLE_TYPE = "whitespace-pre-line font-medium! leading-[31px]! tracking-normal!";
 

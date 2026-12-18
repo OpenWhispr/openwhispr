@@ -43,7 +43,7 @@ prepare_worktree() {
     git -C "$BUILD_DIR" checkout --quiet --force --detach "$sha"
   fi
   git -C "$BUILD_DIR" clean -fdxq \
-    -e node_modules -e resources/bin -e src/assets/fonts -e .local-build.log
+    -e node_modules -e resources/bin -e .local-build.log
 }
 
 install_dependencies() {

@@ -219,8 +219,7 @@ export interface WrappedShareCardOptions {
   dir?: "ltr" | "rtl";
 }
 
-const DISPLAY_FONT_STACK =
-  '"Yowza", "Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+const DISPLAY_FONT_STACK = '"Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 const MONO_FONT_STACK = 'ui-monospace, SFMono-Regular, Menlo, "Noto Sans", monospace';
 
 function fillRoundedRect(
