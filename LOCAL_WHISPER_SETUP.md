@@ -50,17 +50,13 @@ OpenWhispr uses whisper.cpp, a high-performance C++ implementation of OpenAI's W
 
 ## Running From Source
 
-If you're running OpenWhispr locally from a git checkout (not a packaged app), download the whisper.cpp binary for your current platform:
+If you're running OpenWhispr locally from a git checkout (not a packaged app), build whisper-server for your Mac from upstream whisper.cpp:
 
 ```bash
-npm run download:whisper-cpp
+npm run compile:whisper-server
 ```
 
-This puts the binary in `resources/bin/`. For multi-platform packaging from a single machine, use:
-
-```bash
-npm run download:whisper-cpp:all
-```
+This puts the binary in `resources/bin/`. It needs `cmake` on your PATH, or `uv`, which fetches cmake for the build.
 
 ## File Locations
 

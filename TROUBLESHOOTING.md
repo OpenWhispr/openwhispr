@@ -95,7 +95,7 @@
 **Fix:**
 
 1. The whisper.cpp binary is bundled with the app
-2. If running from source, download the current-platform binary: `npm run download:whisper-cpp`
+2. If running from source, build the binary: `npm run compile:whisper-server`
 3. If bundled binary fails, install via package manager:
    - macOS: `brew install whisper-cpp`
    - Linux: Build from source at https://github.com/ggml-org/whisper.cpp
