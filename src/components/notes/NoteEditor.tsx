@@ -121,6 +121,7 @@ import {
   isTranscriptSpeakerLocked,
   isYouSpeakerName,
   lockTranscriptSpeaker,
+  nameTranscriptSpeaker,
   serializeTranscriptSegments,
 } from "../../utils/transcriptSpeakerState";
 import {
@@ -1175,13 +1176,7 @@ export default function NoteEditor({
           });
         }
 
-        return lockTranscriptSpeaker(s, {
-          speakerName: displayName,
-          speaker: speakerId,
-          speakerIsPlaceholder: false,
-          suggestedName: undefined,
-          suggestedProfileId: undefined,
-        });
+        return nameTranscriptSpeaker(s, speakerId, displayName);
       });
       await persistDisplaySegments(currentSegments);
 
