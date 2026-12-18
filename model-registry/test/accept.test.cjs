@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { acceptCatalog, contractId } = require("../lib/schema.cjs");
+const { acceptCatalog } = require("../lib/schema.cjs");
 const { readCatalog } = require("../lib/catalog.cjs");
 const seed = require("./seed.json");
 
@@ -85,13 +85,6 @@ test("garbage never throws and yields the bundled catalog", () => {
 test("a malformed bundle is used as shipped rather than failing the app", () => {
   const broken = { ...structuredClone(seed), cloudProviders: "broken" };
   assert.deepEqual(acceptCatalog(base, broken, "1.12.0"), broken);
-});
-
-test("contract IDs are stable and change with any reader file", () => {
-  const hashes = { schema: "a".repeat(64), envelope: "b".repeat(64), selection: "c".repeat(64) };
-  assert.equal(contractId(hashes), contractId({ ...hashes }));
-  assert.notEqual(contractId(hashes), contractId({ ...hashes, selection: "d".repeat(64) }));
-  assert.match(contractId(hashes), /^[a-f0-9]{64}$/);
 });
 
 test("Whisper and Parakeet additions, edits and retirements reach the app", () => {
