@@ -47,7 +47,8 @@
       "node": "24.20.0",
       "env": {
         "OPENWHISPR_APP_ENV": "production",
-        "BRAND_FONTS_REQUIRED": "1"
+        "BRAND_FONTS_REQUIRED": "1",
+        "SENTRY_ALLOW_FAILURE": "1"
       },
       "android": {
         "buildType": "app-bundle",

@@ -10,6 +10,8 @@ node scripts/eas-android.mjs build --profile android-production --non-interactiv
 
 The command uses EAS CLI 25.1.1 and selects Android. Use `android-billing-test` when that separate billing environment is intended. The existing EAS profiles, signing credentials and update channels still control the build. Building does not submit a release unless an explicit EAS submission option is supplied.
 
+Release builds run R8, which renames classes. The AAB carries the mapping file that Play uses to show readable crash names, and the build also uploads it to Sentry beside the JS source map. `SENTRY_ALLOW_FAILURE` in `android-production` lets a build finish when either upload fails, for example because Sentry is down or the token has expired. The failure is then only in the build log, so search it for `sentry` if Sentry shows renamed classes.
+
 To inspect the archive without starting a remote build:
 
 ```sh
