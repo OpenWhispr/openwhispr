@@ -27,6 +27,12 @@ export function startUpload(place: Place) {
 /** Record a meeting: the start sheet's choices are carried to the recorder, which starts at once. */
 export function startMeeting(place: Place & { eventId?: number; autostart?: boolean }) {
   safeHaptics('light');
+  const { useActiveMeetingStore } =
+    require('@/android/activeMeetingStore') as typeof import('@/android/activeMeetingStore');
+  if (useActiveMeetingStore.getState().capture) {
+    router.navigate('/(tabs)/(notes)/meeting-record');
+    return;
+  }
   const params = placeParams(place);
   if (place.eventId != null) params.eventId = String(place.eventId);
   if (place.autostart) params.autostart = '1';

@@ -242,6 +242,8 @@ export const notesEnglish = {
     'It’s still recording. Stop and save transcribes it on this phone now, or keep only the audio and transcribe it later.',
   keepRecording: 'Keep recording',
   keepOnlyAudio: 'Keep only the audio',
+  meetingInProgress: 'Meeting recording',
+  returnToMeeting: 'Return',
   // Record a meeting sheet notices (R5·3, R5·4)
   micOff: 'Microphone is off',
   micOffBody: 'Allow the microphone for OpenWhispr in Android settings to record meetings.',

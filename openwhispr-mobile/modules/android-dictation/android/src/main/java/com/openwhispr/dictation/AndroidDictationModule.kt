@@ -190,6 +190,9 @@ class AndroidDictationModule : Module() {
       liveSpeakers.value.embed(localFile(uri), localFile(modelDirectory), startMs, endMs, promise)
     }
     Function("releaseSpeakerEmbedder") { if (liveSpeakers.isInitialized()) liveSpeakers.value.stop() }
+    AsyncFunction("sliceMeetingWav") { uri: String, startMs: Double, maxTailMs: Double? ->
+      WavSlice.sliceTail(context.cacheDir, localFile(uri), startMs, maxTailMs ?: 180_000.0)
+    }.runOnQueue(appContext.backgroundCoroutineScope)
     AsyncFunction("releaseMoonshine") { promise: Promise ->
       if (moonshineRuntime.isInitialized()) moonshine.release(promise) else promise.resolve(null)
     }

@@ -20,12 +20,40 @@ object HeadlessPipeline {
 
   /** Set when the pipeline listens; cleared when the JS runtime goes away. */
   @Volatile var ready = false
-  private var wanted = false
+  private var bubbleWanted = false
+  private val activeMeetings = HashSet<Any>()
+  private val wanted: Boolean get() = bubbleWanted || activeMeetings.isNotEmpty()
   private var taskId = 0
   private var waiting: ReactInstanceEventListener? = null
+  private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
   fun start(context: Context) {
-    wanted = true
+    bubbleWanted = true
+    ensureAwake(context)
+  }
+
+  /** Ends the task once neither the bubble nor a live meeting needs JS timers; the runtime lives on. */
+  fun stop(context: Context) {
+    bubbleWanted = false
+    if (!wanted) stopTask(context)
+  }
+
+  /** Keeps JS timers running while a live Cloud/BYOK meeting streams with the screen off or backgrounded. */
+  fun setMeetingAwake(context: Context, token: Any, awake: Boolean) {
+    val app = context.applicationContext
+    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+      applyMeetingAwake(app, token, awake)
+    } else {
+      mainHandler.post { applyMeetingAwake(app, token, awake) }
+    }
+  }
+
+  private fun applyMeetingAwake(context: Context, token: Any, awake: Boolean) {
+    if (awake) activeMeetings.add(token) else activeMeetings.remove(token)
+    if (wanted) ensureAwake(context) else stopTask(context)
+  }
+
+  private fun ensureAwake(context: Context) {
     val host = (context.applicationContext as? ReactApplication)?.reactHost
     if (host == null) { DebugLog.logcat(TAG, "No React host to run the bubble pipeline", warn = true); DebugLog.event('E', "pipe", "no_react_host"); return }
     val running = host.currentReactContext
@@ -47,9 +75,7 @@ object HeadlessPipeline {
     host.start()
   }
 
-  /** Ends the task so JS timers pause again; the runtime itself lives on. */
-  fun stop(context: Context) {
-    wanted = false
+  private fun stopTask(context: Context) {
     if (taskId == 0) return
     val running = (context.applicationContext as? ReactApplication)?.reactHost?.currentReactContext ?: return
     val tasks = HeadlessJsTaskContext.getInstance(running)

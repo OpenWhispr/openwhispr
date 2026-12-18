@@ -10,6 +10,7 @@ import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { useHomeT } from './home/strings';
 import { useTheme } from './ThemeProvider';
 import { useNavigationBarCanvas } from './navigationBar';
+import { ActiveMeetingDockedRow } from './notes/ActiveMeetingBanner';
 import {
   shouldShowTabBar,
   tabColorsFor,
@@ -57,83 +58,93 @@ export function AndroidTabBar({ state, descriptors, navigation }: BottomTabBarPr
 
   const tabs = state.routes.filter((route) => ICONS[route.name]);
   return (
-    <View
-      testID="tab-bar"
-      accessibilityRole="tablist"
-      style={{
-        flexDirection: 'row',
-        minHeight: TAB_BAR_HEIGHT + insets.bottom,
-        paddingBottom: insets.bottom,
-        paddingLeft: insets.left,
-        paddingRight: insets.right,
-        backgroundColor: tabColors.bar,
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: tabColors.hairline,
-      }}
-    >
-      {tabs.map((route, position) => {
-        const selected = route.key === focused.key;
-        const { options } = descriptors[route.key];
-        const label = String(options.title ?? route.name);
-        const icon = ICONS[route.name];
-        const text = tabLabelProps(selected, theme);
-        const onPress = () => {
-          // Native stacks pop to their first screen on this event, and a first screen that
-          // registered useScrollToTop scrolls up.
-          const event = navigation.emit({
-            type: 'tabPress',
-            target: route.key,
-            canPreventDefault: true,
-          });
-          if (!selected && !event.defaultPrevented)
-            navigation.dispatch({ ...CommonActions.navigate(route), target: state.key });
-        };
-        return (
-          <Pressable
-            key={route.key}
-            testID={`tab-${route.name}`}
-            accessibilityRole="tab"
-            accessibilityState={{ selected }}
-            accessibilityLabel={`${label}, ${h('tabPosition', { index: position + 1, count: tabs.length })}`}
-            onPress={onPress}
-            onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
-            style={{
-              flex: 1,
-              minHeight: 48,
-              alignItems: 'center',
-              paddingTop: 12,
-              paddingBottom: 16,
-              paddingHorizontal: 2,
-              gap: 4,
-            }}
-          >
-            <View style={{ width: 56, height: 32, alignItems: 'center', justifyContent: 'center' }}>
-              {/* Mounted rather than recoloured: Android drops the rounding when a view's
+    <>
+      <ActiveMeetingDockedRow
+        backgroundColor={tabColors.bar}
+        borderTopColor={tabColors.hairline}
+        paddingLeft={insets.left}
+        paddingRight={insets.right}
+      />
+      <View
+        testID="tab-bar"
+        accessibilityRole="tablist"
+        style={{
+          flexDirection: 'row',
+          minHeight: TAB_BAR_HEIGHT + insets.bottom,
+          paddingBottom: insets.bottom,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          backgroundColor: tabColors.bar,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: tabColors.hairline,
+        }}
+      >
+        {tabs.map((route, position) => {
+          const selected = route.key === focused.key;
+          const { options } = descriptors[route.key];
+          const label = String(options.title ?? route.name);
+          const icon = ICONS[route.name];
+          const text = tabLabelProps(selected, theme);
+          const onPress = () => {
+            // Native stacks pop to their first screen on this event, and a first screen that
+            // registered useScrollToTop scrolls up.
+            const event = navigation.emit({
+              type: 'tabPress',
+              target: route.key,
+              canPreventDefault: true,
+            });
+            if (!selected && !event.defaultPrevented)
+              navigation.dispatch({ ...CommonActions.navigate(route), target: state.key });
+          };
+          return (
+            <Pressable
+              key={route.key}
+              testID={`tab-${route.name}`}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+              accessibilityLabel={`${label}, ${h('tabPosition', { index: position + 1, count: tabs.length })}`}
+              onPress={onPress}
+              onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
+              style={{
+                flex: 1,
+                minHeight: 48,
+                alignItems: 'center',
+                paddingTop: 12,
+                paddingBottom: 16,
+                paddingHorizontal: 2,
+                gap: 4,
+              }}
+            >
+              <View
+                style={{ width: 56, height: 32, alignItems: 'center', justifyContent: 'center' }}
+              >
+                {/* Mounted rather than recoloured: Android drops the rounding when a view's
                   background changes from transparent to a colour. */}
-              {selected && (
-                <View
-                  testID="tab-pill"
-                  style={{
-                    ...StyleSheet.absoluteFillObject,
-                    borderRadius: 16,
-                    backgroundColor: tabColors.pill,
-                  }}
+                {selected && (
+                  <View
+                    testID="tab-pill"
+                    style={{
+                      ...StyleSheet.absoluteFillObject,
+                      borderRadius: 16,
+                      backgroundColor: tabColors.pill,
+                    }}
+                  />
+                )}
+                <SystemIcon
+                  name={icon.sf}
+                  mdName={icon.md}
+                  size={24}
+                  color={selected ? tabColors.iconSelected : tabColors.icon}
                 />
-              )}
-              <SystemIcon
-                name={icon.sf}
-                mdName={icon.md}
-                size={24}
-                color={selected ? tabColors.iconSelected : tabColors.icon}
-              />
-            </View>
-            <Text {...text} style={[text.style, { alignSelf: 'stretch' }]}>
-              {label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
+              </View>
+              <Text {...text} style={[text.style, { alignSelf: 'stretch' }]}>
+                {label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </>
   );
 }
 

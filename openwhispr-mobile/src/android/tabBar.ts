@@ -16,7 +16,7 @@ export type TabRoute = {
 };
 
 /** Screens that keep the bar: each tab's index, and a Notes folder (Figma L1b). */
-const BAR_SCREENS = new Set(['index', 'notes']);
+export const BAR_SCREENS = new Set(['index', 'notes']);
 
 /**
  * The one rule for when the bar shows: the focused tab is on its index screen (or a Notes

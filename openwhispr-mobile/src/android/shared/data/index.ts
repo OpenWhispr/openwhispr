@@ -3,10 +3,18 @@ import { LocalNotesRepository } from '@/android/data/notesRepository';
 import { calendarRepository } from '@/android/shared/data/calendarRepository';
 import { spacesRepository } from '@/android/shared/data/spacesRepository';
 import { SyncedNotesRepository } from '@/android/shared/data/synced/SyncedNotesRepository';
-import type { NotesRepository } from '@/data/types';
+import type { NewSegment, NewSpeaker, NotesRepository } from '@/data/types';
 import type { CalendarRepository } from '@/data/calendarTypes';
 
-export const notesRepository: NotesRepository = new SyncedNotesRepository(
+export type AndroidNotesRepository = NotesRepository & {
+  checkpointLiveTranscript?(
+    noteId: number,
+    segments: NewSegment[],
+    speakerRows: NewSpeaker[],
+  ): void;
+};
+
+export const notesRepository: AndroidNotesRepository = new SyncedNotesRepository(
   new LocalNotesRepository(),
 );
 export const chatRepository = new LocalChatRepository();

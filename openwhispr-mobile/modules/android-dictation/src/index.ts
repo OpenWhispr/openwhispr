@@ -166,6 +166,12 @@ interface NativeDictation {
   ): Promise<number[]>;
   /** Drops queued voiceprints and frees the speaker model. */
   releaseSpeakerEmbedder(): void;
+  /** Slices `[startMs, end]` of a meeting WAV to a temp file when `1 s <= tail <= maxTailMs`; O(1) memory. */
+  sliceMeetingWav?(
+    uri: string,
+    startMs: number,
+    maxTailMs?: number,
+  ): Promise<{ durationMs: number; tailUri: string | null }>;
   // Debug log (Settings › Analytics). Missing on builds before it.
   setDebugLogging?(enabled: boolean): void;
   isDebugLogging?(): boolean;

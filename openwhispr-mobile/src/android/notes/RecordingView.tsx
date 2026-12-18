@@ -182,7 +182,9 @@ export function RecordingView({
       }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16 }}>
-        <BackButton onPress={() => (router.canGoBack() ? router.back() : undefined)} />
+        <BackButton
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/(notes)'))}
+        />
         <View
           accessibilityRole="timer"
           accessibilityLiveRegion="polite"

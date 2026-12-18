@@ -1198,7 +1198,9 @@ export class LocalNotesRepository implements NotesRepository {
     // dirty local transcript must not survive to silently re-push over it.
     const transcriptChanged = remote.transcript != null && remote.transcript !== local.transcript;
     const shouldRebuild =
-      transcriptChanged && (options.forceTranscript || !this.hasDirtyTranscript(local.id));
+      transcriptChanged &&
+      (options.forceTranscript ||
+        (local.transcriptionStatus !== 'recording' && !this.hasDirtyTranscript(local.id)));
     if (shouldRebuild) {
       this.applyRemoteTranscript(local.id, remote.transcript as string);
     } else if (options.forceTranscript) {
@@ -1632,6 +1634,51 @@ export class LocalNotesRepository implements NotesRepository {
       });
     });
     this.markNoteTranscriptDirty(noteId);
+  }
+
+  /**
+   * Local-only crash-recovery checkpoint while a live meeting is still recording.
+   * Writes segments and any newly seen provisional speakers with `pendingSync: 0`
+   * without dirtying `notes.pending_sync`, so checkpoints never trigger multi-endpoint
+   * Cloud sync passes mid-meeting; `replaceSegments` at Stop/recovery marks them dirty.
+   */
+  checkpointLiveTranscript(
+    noteId: number,
+    segments: NewSegment[],
+    speakerRows: NewSpeaker[],
+  ): void {
+    this.database.transaction((tx) => {
+      if (speakerRows.length > 0) {
+        const existingRows = tx
+          .select({ speakerLabel: speakers.speakerLabel, sortOrder: speakers.sortOrder })
+          .from(speakers)
+          .where(and(eq(speakers.noteId, noteId), isNull(speakers.deletedAt)))
+          .all();
+        const existingLabels = new Set(existingRows.map((row) => row.speakerLabel));
+        let nextSortOrder = existingRows.reduce(
+          (next, row) => Math.max(next, row.sortOrder + 1),
+          0,
+        );
+        for (const row of speakerRows) {
+          if (existingLabels.has(row.speakerLabel)) continue;
+          existingLabels.add(row.speakerLabel);
+          tx.insert(speakers)
+            .values({
+              ...row,
+              noteId,
+              sortOrder: row.sortOrder ?? nextSortOrder++,
+              pendingSync: 0,
+            })
+            .run();
+        }
+      }
+      tx.delete(transcriptSegments).where(eq(transcriptSegments.noteId, noteId)).run();
+      segments.forEach((seg, index) => {
+        tx.insert(transcriptSegments)
+          .values({ ...seg, noteId, sortOrder: seg.sortOrder ?? index, pendingSync: 0 })
+          .run();
+      });
+    });
   }
 
   // A transcript edit (segments/speakers) must dirty the parent note so the sync

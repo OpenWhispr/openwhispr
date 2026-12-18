@@ -231,6 +231,7 @@ export function createRealtimeMeetingWs(
     let cumulativeOffsetMs = 0; // summed wall-clock duration of all prior legs
     let legStartedAt = 0;
     let sessionStartedAt = 0; // drives the rotate-vs-reconnect age
+    let lastFlushAt = 0;
 
     // transport.terminated makes stop()/goTerminal idempotent and cancels in-flight swaps;
     // rotating/reconnecting serialize swaps.
@@ -267,6 +268,7 @@ export function createRealtimeMeetingWs(
         logBacklog();
         return; // during an outage this no-ops; PCM keeps buffering
       }
+      lastFlushAt = Date.now();
       const chunks = pcmRing.drain();
       if (chunks.length === 0) return;
       // Merge by bytes; base64 concatenation is only valid on 3-byte-aligned chunks.
@@ -612,6 +614,17 @@ export function createRealtimeMeetingWs(
     // flushed on open. If the mic fails, abort before any socket exists.
     transport.frameSub = addPcmFrameListener((frame: PcmFrame) => {
       enqueuePcm(Buffer.from(frame.audio, 'base64'));
+      // When the display turns off on Android 16, Choreographer VSYNC pauses JS setInterval/setTimeout
+      // even under HeadlessJsTask, while native AudioRecord (PARTIAL_WAKE_LOCK) keeps delivering PCM
+      // frames every ~100 ms. Driving flush and 55-minute leg rotation from incoming PCM frames keeps
+      // WebSocket streaming real-time with zero ring-buffer backlog drops across locked-screen meetings.
+      const now = Date.now();
+      if (transport.currentWs && now - lastFlushAt >= FLUSH_INTERVAL_MS) {
+        flush();
+      }
+      if (legStartedAt > 0 && now - legStartedAt >= ROTATION_MS) {
+        void rollLeg();
+      }
     });
     try {
       if (lifecycle) await lifecycle.startCapture();

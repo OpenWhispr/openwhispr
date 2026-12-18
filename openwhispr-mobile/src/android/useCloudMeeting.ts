@@ -5,18 +5,16 @@ import {
   type RealtimeUtterance,
 } from './RealtimeMeetingWsService';
 import { finishSpeakers, startSpeakers, type LiveSpeakerResult } from '@/android/liveSpeakers/live';
+import {
+  CloudMeetingFinishError,
+  getPersistentCloudRuntime,
+  startPersistentCloudRuntime,
+  useActiveMeetingStore,
+  type CloudMeetingStatus,
+  type PersistentCloudRuntime,
+} from './activeMeetingStore';
 
-export type CloudMeetingStatus = 'connecting' | 'live' | 'reconnecting' | 'error';
-
-export class CloudMeetingFinishError extends Error {
-  constructor(
-    error: unknown,
-    readonly utterances: RealtimeUtterance[],
-  ) {
-    super(error instanceof Error ? error.message : String(error));
-    this.name = 'CloudMeetingFinishError';
-  }
-}
+export { CloudMeetingFinishError, type CloudMeetingStatus };
 
 export interface CloudMeeting {
   status: CloudMeetingStatus;
@@ -35,21 +33,26 @@ export interface CloudMeeting {
 }
 
 /**
- * Owns a cloud realtime transcription session for a meeting. Starts the WebSocket
- * + native-PCM session when `enabled` becomes true, streams partial/finalized
- * utterances into state, and tracks elapsed time. Lives in `MeetingRecordScreen`
- * (not the presentational recording component) so the screen's finish handler can
- * call `stop()` and read the final utterances/elapsed to persist them.
+ * Owns a cloud realtime transcription session for a meeting. When `keepAliveOnUnmount` is true
+ * (Android live meetings), the session lives in `activeMeetingStore` so navigating across tabs or
+ * screens leaves capture, timers, and SQLite checkpoints running and re-attaches on return.
  */
 export function useCloudMeeting({
   enabled,
   language,
   noteId,
+  keepAliveOnUnmount = false,
 }: {
   enabled: boolean;
   language?: string;
   noteId?: number;
+  keepAliveOnUnmount?: boolean;
 }): CloudMeeting {
+  // Persistent store-backed path for live Android meetings that survive screen navigation.
+  const storeState = useActiveMeetingStore();
+  const persistentRef = useRef<PersistentCloudRuntime | null>(null);
+
+  // Scoped component-local path when `keepAliveOnUnmount` is false (default hook contract).
   const [stopRequested, setStopRequested] = useState(false);
   const [status, setStatus] = useState<CloudMeetingStatus>('connecting');
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +71,24 @@ export function useCloudMeeting({
   const stoppedRef = useRef(false);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      persistentRef.current = null;
+      return;
+    }
+    if (keepAliveOnUnmount) {
+      const existing = getPersistentCloudRuntime(noteId);
+      persistentRef.current = existing ?? startPersistentCloudRuntime({ language, noteId });
+      return () => {
+        // Keep running while the meeting remains registered as active; clean up otherwise.
+        const activeNoteId = useActiveMeetingStore.getState().capture?.noteId;
+        if (activeNoteId != null && (noteId === undefined || activeNoteId === noteId)) {
+          return;
+        }
+        const current = getPersistentCloudRuntime(noteId);
+        if (current) void current.cancel().catch(() => undefined);
+      };
+    }
+
     let cancelled = false;
     stoppedRef.current = false;
     finishRef.current = null;
@@ -83,10 +103,8 @@ export function useCloudMeeting({
     setError(null);
     setElapsedSeconds(0);
     setStatus('connecting');
-    // A key saved for meetings connects each leg itself; otherwise OpenWhispr Cloud does.
     let deps: ReturnType<typeof import('./providers/liveMeeting').liveMeetingDeps>;
     try {
-      // Loaded here so the hook's importers don't pull in the settings store.
       const { liveMeetingDeps } =
         require('./providers/liveMeeting') as typeof import('./providers/liveMeeting');
       deps = liveMeetingDeps(language);
@@ -95,7 +113,6 @@ export function useCloudMeeting({
       setStatus('error');
       return;
     }
-    // Before the transport, so speaker labelling counts the meeting's first audio frame.
     const live = startSpeakers(noteId, (labels) => {
       if (!cancelled && !controller.signal.aborted) setSpeakerLabels(labels);
     });
@@ -121,12 +138,9 @@ export function useCloudMeeting({
           setStatus('error');
         },
         onClose: () => {
-          // A close we didn't initiate (server/network drop) is an error.
           if (!cancelled && !controller.signal.aborted && !stoppedRef.current) setStatus('error');
         },
         onReconnecting: () => {
-          // Safe to clear a transient 'error' here: a terminal failure sets `terminated`
-          // in the service, so no reconnect fires to override it.
           if (!cancelled && !controller.signal.aborted && !stoppedRef.current) {
             setPartialText('');
             setStatus('reconnecting');
@@ -157,20 +171,17 @@ export function useCloudMeeting({
     return () => {
       cancelled = true;
       stoppedRef.current = true;
-      // Stop and save opens the note at once (Figma R2b); a finish already running ends the
-      // session itself, so leaving the screen must not cut off its last words.
       if (finishRef.current) return;
       liveRef.current?.stop();
       controller.abort();
       void sessionRef.current?.stop();
       sessionRef.current = null;
     };
-    // Start once when enabled; language is captured at start and never re-triggers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled]);
+  }, [enabled, keepAliveOnUnmount, noteId]);
 
   useEffect(() => {
-    // Keep the wall clock ticking through a reconnect — it feeds the segment-timing fallback.
+    if (keepAliveOnUnmount) return;
     if (status !== 'live' && status !== 'reconnecting') return;
     const update = () => {
       const startedAt = startedAtRef.current;
@@ -180,9 +191,16 @@ export function useCloudMeeting({
     update();
     const interval = setInterval(update, 1000);
     return () => clearInterval(interval);
-  }, [status]);
+  }, [status, keepAliveOnUnmount]);
 
   const stop = useCallback((): Promise<RealtimeUtterance[]> => {
+    if (keepAliveOnUnmount) {
+      const runtime = persistentRef.current ?? getPersistentCloudRuntime(noteId);
+      if (!runtime) {
+        return Promise.reject(new Error('Meeting stopped before recording was ready.'));
+      }
+      return runtime.stop();
+    }
     if (finishRef.current) return finishRef.current;
     stoppedRef.current = true;
     finishRef.current = (async () => {
@@ -208,9 +226,15 @@ export function useCloudMeeting({
       }
     })();
     return finishRef.current;
-  }, []);
+  }, [keepAliveOnUnmount, noteId]);
 
   const cancel = useCallback(async (): Promise<void> => {
+    if (keepAliveOnUnmount) {
+      const runtime = persistentRef.current ?? getPersistentCloudRuntime(noteId);
+      persistentRef.current = null;
+      if (runtime) await runtime.cancel();
+      return;
+    }
     stoppedRef.current = true;
     liveRef.current?.stop();
     controllerRef.current?.abort();
@@ -222,8 +246,30 @@ export function useCloudMeeting({
         (started) => started.stop(),
         () => undefined,
       );
-  }, []);
-  const speakerResult = useCallback(() => speakerResultRef.current, []);
+  }, [keepAliveOnUnmount, noteId]);
+
+  const speakerResult = useCallback(() => {
+    if (keepAliveOnUnmount) {
+      return (persistentRef.current ?? getPersistentCloudRuntime(noteId))?.speakerResult() ?? null;
+    }
+    return speakerResultRef.current;
+  }, [keepAliveOnUnmount, noteId]);
+
+  if (keepAliveOnUnmount) {
+    return {
+      status: storeState.status,
+      error: storeState.error,
+      partialText: storeState.partialText,
+      utterances: storeState.utterances,
+      elapsedSeconds: storeState.elapsedSeconds,
+      stop,
+      cancel,
+      stopRequested: storeState.stopRequested,
+      speakerLabels: storeState.speakerLabels,
+      speakerResult,
+    };
+  }
+
   return {
     status,
     error,

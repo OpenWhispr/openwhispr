@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { AppState, Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
@@ -182,13 +182,29 @@ function HowVideo({ video }: { video: ExpoVideo }) {
   const player = video.useVideoPlayer(HOW_VIDEO, (p) => {
     p.loop = true;
     p.muted = true;
-    p.play();
+    if (AppState.currentState === 'active') p.play();
   });
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setVisible(true), 50);
-    return () => clearTimeout(timer);
-  }, []);
+    const sub = AppState.addEventListener?.('change', (next) => {
+      try {
+        if (next === 'active') player.play();
+        else player.pause();
+      } catch {
+        // Player may already be released.
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      sub?.remove();
+      try {
+        player.pause();
+      } catch {
+        // Player may already be released before surface detach.
+      }
+    };
+  }, [player]);
   return (
     <video.VideoView
       player={player}

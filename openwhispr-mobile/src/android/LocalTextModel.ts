@@ -33,22 +33,19 @@ import {
   hasSpokenContent,
 } from './cleanupOutput';
 import { joinTextSegments, splitAtSentenceEnds } from './splitAtSentenceEnds';
+import {
+  getLoadedLlama,
+  releaseLoadedLlamaContext,
+  runLlamaExclusive as exclusive,
+  setLoadedLlama,
+} from './llamaContextHolder';
 
-let context: LlamaContext | null = null;
-let loaded: string | null = null;
-let queue: Promise<unknown> = Promise.resolve();
 const diagnostics = __DEV__ || Constants.expoConfig?.extra?.openWhispr?.isDevelopment === true;
 
 const CONTEXT_SIZE = 4096;
 const MAX_CHUNK_WORDS = 600;
 const TEMPLATE_TOKENS = 64;
 const MIN_CHUNK_TOKENS = 256;
-
-function exclusive<T>(work: () => Promise<T>): Promise<T> {
-  const result = queue.then(work, work);
-  queue = result.catch(() => undefined);
-  return result;
-}
 
 export type { AndroidCleanupModelId, AndroidTextEditModelId, AndroidTextModelId };
 export {
@@ -108,23 +105,24 @@ function maxChunkChars(text: string, systemPrompt: string): number {
 async function ensureContextLoaded(
   model: AndroidTextModelId | AndroidCleanupModelId,
 ): Promise<LlamaContext> {
-  if (!context || loaded !== model) {
+  const current = getLoadedLlama();
+  if (!current.context || current.loaded !== model) {
     const loadStartedAt = Date.now();
     if (diagnostics) console.info('[android-reasoning] loading', model);
-    if (context) await context.release();
-    context = null;
-    loaded = null;
-    context = await initLlama({
+    if (current.context) await current.context.release();
+    setLoadedLlama(null, null);
+    const created = await initLlama({
       model: modelPath(model),
       n_ctx: CONTEXT_SIZE,
       cpu_strict: false,
       n_gpu_layers: 0,
       use_mlock: false,
     });
-    loaded = model;
+    setLoadedLlama(created, model);
     if (diagnostics) console.info('[android-reasoning] loaded', model, Date.now() - loadStartedAt);
+    return created;
   }
-  return context;
+  return current.context;
 }
 
 function normalizeLocalError(error: unknown): never {
@@ -322,10 +320,6 @@ export const LocalTextModel = {
     ).catch(normalizeLocalError);
   },
   async release(): Promise<void> {
-    return exclusive(async () => {
-      if (context) await context.release();
-      context = null;
-      loaded = null;
-    });
+    return releaseLoadedLlamaContext();
   },
 };

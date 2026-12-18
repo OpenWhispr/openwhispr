@@ -38,6 +38,8 @@ import { CouldNotOpen, LaunchSplash, SignedOutSheet } from './launch/LaunchScree
 import { onboardingDone, rememberTourSeen } from './onboarding/onboardingMemory';
 import { prefetchSpeakerModel } from './liveSpeakers/speakerModel';
 import { ThemeProvider, useTheme } from './ThemeProvider';
+import { ActiveMeetingFloatingBar } from './notes/ActiveMeetingBanner';
+import { useActiveMeetingStore } from './activeMeetingStore';
 import { logJsStart } from './lib/jsStartLog';
 
 logJsStart('app');
@@ -80,6 +82,11 @@ export default function AndroidRoot() {
     // The bubble's "open" on a kept result; a cold launch lands on the record tab anyway.
     // The status tab's other actions open the page that fixes what went wrong.
     const subscriptions = [
+      dictationEvents?.addListener('onOpenApp', () => {
+        if (useActiveMeetingStore.getState().capture) {
+          router.navigate('/(tabs)/(notes)/meeting-record');
+        }
+      }),
       dictationEvents?.addListener('onOpenResult', () => router.navigate('/(tabs)/(record)')),
       // Out of cloud words · Go Pro: Plan & billing with the out-of-words paywall over it.
       dictationEvents?.addListener('onOpenPlans', () => router.push('/android-pro?paywall=limit')),
@@ -173,6 +180,7 @@ export default function AndroidRoot() {
             ) : showApp ? (
               <>
                 <Stack key={accountRevision} screenOptions={{ headerShown: false }} />
+                <ActiveMeetingFloatingBar />
                 <SettingsToastHost />
                 <SignedOutSheet />
               </>

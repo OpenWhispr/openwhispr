@@ -292,3 +292,38 @@ it('keeps lineClock WAV timestamps at 0 ms drift when Cloud settings settle 1,00
     jest.useRealTimers();
   }
 });
+
+it('keeps flushing PCM frames across 30s of screen-off Choreographer timer freeze with zero backlog drop', async () => {
+  jest.useFakeTimers();
+  let nowMs = 1_000_000;
+  const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => nowMs);
+  try {
+    const socket = new Socket();
+    const starting = startRealtimeMeetingWs({ sampleRate: RATE }, {}, { wsFactory: () => socket });
+    await flush();
+    socket.openReady();
+    socket.emit({ type: 'session.updated', session: {} });
+    const session = await starting;
+
+    // Simulate 30 seconds (300 x 100 ms PCM frames = 1.44 MB > 20s ring cap) WITHOUT advancing JS setInterval!
+    const frameBytes = Buffer.alloc(100 * BYTES_PER_MS, 7);
+    for (let i = 0; i < 300; i += 1) {
+      nowMs += 100;
+      emitPcmFrame(frameBytes);
+    }
+
+    const appends = socket.sentMessages().filter((m) => m.type === 'input_audio_buffer.append');
+    expect(appends.length).toBeGreaterThanOrEqual(140);
+    const totalSentBytes = appends.reduce(
+      (sum, m) => sum + Buffer.from(m.audio!, 'base64').length,
+      0,
+    );
+    // At most the final <150 ms frame remains buffered before stop(); zero bytes were dropped!
+    expect(totalSentBytes).toBeGreaterThanOrEqual(29_900 * BYTES_PER_MS);
+
+    await session.stop();
+  } finally {
+    nowSpy.mockRestore();
+    jest.useRealTimers();
+  }
+});

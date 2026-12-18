@@ -5,11 +5,20 @@ import { usePreventRemove } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
 import { MeetingSetup, StartingView } from './MeetingSetup';
 import { meetingRoute } from './meetingRouting';
-import { LeaveRecordingSheet } from '@/android/notes/LeaveRecordingSheet';
 import { requestMeetingSheet, type MeetingStartNotice } from '@/android/notes/meetingSheetRequest';
 import { useMeetingCalendar } from '@/android/shared/hooks/useMeetingCalendar';
 import { createCloudMeetingContext } from './cloudMeetingContext';
 import { useCloudMeeting, CloudMeetingFinishError } from './useCloudMeeting';
+import {
+  createLiveMeetingCheckpointer,
+  getPersistentCloudRuntime,
+  setActiveCloudCapture,
+  setBackgroundNotificationStopHandler,
+  updateActiveCloudDraft,
+  updateActiveCloudSnapshot,
+  useActiveMeetingStore,
+  type ActiveCloudCapture,
+} from './activeMeetingStore';
 import { CloudMeetingRecording } from '@/components/notes/CloudMeetingRecording.android';
 import { notesRepository } from '@/android/shared/data';
 import { useNotesStore } from '@/android/store/useNotesStore';
@@ -32,15 +41,6 @@ import { setMeetingDebugRun } from './meetingModels';
 import { AndroidDictation } from '../../modules/android-dictation/src';
 
 type Phase = 'prompt' | 'recording' | 'cancelling' | 'cancel-failed';
-type Capture = {
-  noteId: number;
-  sourceFile: string;
-  context: ReturnType<typeof createCloudMeetingContext>;
-  /** Debug-log run id; native capture lines carry it too (setMeetingRun). */
-  run: string;
-  /** Keep only the audio was picked: a cancel retried after it failed still saves it for later. */
-  keepAudio?: boolean;
-};
 
 /** Names the meeting for the debug log, here and in the native capture service. */
 function startMeetingRun(): string {
@@ -70,7 +70,6 @@ async function onPaidPlan(): Promise<boolean> {
     if (held.usage && held.ownerKey === owner) return held.usage.isSubscribed;
     const result = await held.load(true);
     if (result.status === 'loaded') return result.usage.isSubscribed;
-    // Another load for this account overtook this one (sign-in starts its own): wait for it.
     return await new Promise<boolean>((resolve) => {
       let unsubscribe = () => {};
       const timer = setTimeout(() => settle(false), USAGE_WAIT_MS);
@@ -91,10 +90,9 @@ async function onPaidPlan(): Promise<boolean> {
   }
 }
 
-/** How long a Cloud start waits for the account's plan before asking Superwall anyway. */
 const USAGE_WAIT_MS = 5000;
 
-/** Android live meetings (OpenWhispr Cloud or a key); the local screen owns the phone's own. */
+/** Android live meetings (OpenWhispr Cloud or a key); survives tab and screen navigation. */
 export function CloudMeetingScreen(): React.JSX.Element {
   const { t } = useTranslation('android');
   const params = useLocalSearchParams<{
@@ -103,16 +101,14 @@ export function CloudMeetingScreen(): React.JSX.Element {
     eventId?: string;
     autostart?: string;
   }>();
-  const [phase, setPhase] = useState<Phase>('prompt');
+
+  const heldAtMount = useActiveMeetingStore.getState().capture;
+  const [phase, setPhase] = useState<Phase>(() => (heldAtMount ? 'recording' : 'prompt'));
   const [starting, setStarting] = useState(false);
-  const [noteId, setNoteId] = useState<number>();
-  const [rawNotes, setRawNotes] = useState('');
+  const [noteId, setNoteId] = useState<number | undefined>(() => heldAtMount?.noteId);
+  const [rawNotes, setRawNotesState] = useState<string>(() => heldAtMount?.rawNotes ?? '');
   const [exitToNote, setExitToNote] = useState<number | null>(null);
-  const [leaveVisible, setLeaveVisible] = useState(false);
-  // A sheet left open by an earlier run must never act on the next one.
-  useEffect(() => {
-    if (phase !== 'recording') setLeaveVisible(false);
-  }, [phase]);
+
   const focused = useRef(true);
   const mounted = useRef(true);
   useEffect(() => {
@@ -121,23 +117,30 @@ export function CloudMeetingScreen(): React.JSX.Element {
       mounted.current = false;
     };
   }, []);
-  // The speaker model downloads quietly the first time meetings open, so live labels can start.
+
   useEffect(() => {
-    void prefetchSpeakerModel();
+    prefetchSpeakerModel().catch(() => undefined);
   }, []);
+
   const generation = useRef(0);
   const busy = useRef(false);
   const finishing = useRef(false);
-  const capture = useRef<Capture | null>(null);
-  const raw = useRef('');
+  const autoStartConsumed = useRef(false);
+  const capture = useRef<ActiveCloudCapture | null>(heldAtMount);
+  const raw = useRef(rawNotes);
   raw.current = rawNotes;
-  const lastSaved = useRef('');
+  const lastSaved = useRef(heldAtMount?.lastSavedRawNotes ?? '');
+
+  const setRawNotes = useCallback((value: string) => {
+    raw.current = value;
+    setRawNotesState(value);
+    updateActiveCloudDraft(value);
+  }, []);
+
   const { register } = useSuperwallGate();
-  // The calendar event picked on the Notes Start sheet names the note and links it (Figma R0).
   const { calendarEvents, setSelectedCalendarEventId, selectedMeetingContext } =
     useMeetingCalendar(phase);
   const pickedEventId = params.eventId ? Number(params.eventId) : null;
-  // Where it was started from and with which event, so a sheet opened again (a notice) keeps both.
   const place = {
     folderId: params.folderId ? Number(params.folderId) : undefined,
     spaceId: params.spaceId ? Number(params.spaceId) : undefined,
@@ -149,48 +152,71 @@ export function CloudMeetingScreen(): React.JSX.Element {
   }, [pickedEventId, calendarEvents, setSelectedCalendarEventId]);
   const meetingContext = useRef(selectedMeetingContext);
   meetingContext.current = selectedMeetingContext;
+
   const cloud = useCloudMeeting({
     enabled: phase === 'recording',
     language: getPreferredTranscriptionLanguage(),
     noteId,
+    keepAliveOnUnmount: true,
   });
-  const elapsedRef = useRef(0);
-  elapsedRef.current = cloud.elapsedSeconds;
   const {
     cancel: cancelCloud,
     stop: stopCloud,
     elapsedSeconds: cloudElapsed,
     status: cloudStatus,
+    utterances: cloudUtterances,
+    speakerLabels: cloudSpeakerLabels,
+    speakerResult: cloudSpeakerResult,
   } = cloud;
+
+  // Fallback store sync when `useCloudMeeting` is mocked in unit tests (in production,
+  // `PersistentCloudRuntime` already updates `activeMeetingStore` directly).
+  useEffect(() => {
+    const activeRun = capture.current;
+    if (phase !== 'recording' || !activeRun) return;
+    if (getPersistentCloudRuntime(activeRun.noteId)) return;
+    updateActiveCloudSnapshot({
+      status: cloud.status,
+      error: cloud.error ?? null,
+      partialText: cloud.partialText ?? '',
+      utterances: cloud.utterances,
+      elapsedSeconds: cloud.elapsedSeconds,
+      speakerLabels: cloud.speakerLabels ?? {},
+      stopRequested: cloud.stopRequested,
+    });
+  }, [
+    phase,
+    cloud.status,
+    cloud.error,
+    cloud.partialText,
+    cloud.utterances,
+    cloud.elapsedSeconds,
+    cloud.speakerLabels,
+    cloud.stopRequested,
+  ]);
+
   const markFailed = useCallback((id: number) => {
     const status = notesRepository.getNoteById(id)?.transcriptionStatus;
     if (status != null && canTransition(status as TranscriptionStatus, 'failed'))
       useNotesStore.getState().transitionStatus(id, 'failed');
   }, []);
-  // Keep only the audio (Figma R3·2): the note opens as Saved for later, not failed.
-  const markSavedForLater = useCallback(
-    (id: number) => {
-      const status = notesRepository.getNoteById(id)?.transcriptionStatus;
-      if (status != null && canTransition(status as TranscriptionStatus, 'idle'))
-        useNotesStore.getState().transitionStatus(id, 'idle');
-      else markFailed(id);
-    },
-    [markFailed],
-  );
-  const saveRaw = useCallback((run: Capture) => {
-    if (capture.current !== run || !run.context.ownsNote() || raw.current === lastSaved.current)
+
+  const saveRaw = useCallback((run: ActiveCloudCapture) => {
+    const latestText = mounted.current ? raw.current : run.rawNotes;
+    if (
+      useActiveMeetingStore.getState().capture !== run ||
+      !run.context.ownsNote() ||
+      latestText === run.lastSavedRawNotes
+    )
       return;
-    useNotesStore.getState().updateNote(run.noteId, { content: raw.current });
-    lastSaved.current = raw.current;
+    useNotesStore.getState().updateNote(run.noteId, { content: latestText });
+    lastSaved.current = latestText;
+    updateActiveCloudDraft(latestText, latestText);
   }, []);
 
   const cancel = useCallback(
-    async (run: Capture | null, leave = false, why = 'cancel'): Promise<void> => {
-      if (!run || capture.current !== run) return;
-      if (why === 'keep_audio') run.keepAudio = true;
-      const settle = run.keepAudio ? markSavedForLater : markFailed;
-      // Read before cancelling, which stops the clock.
-      const seconds = elapsedRef.current;
+    async (run: ActiveCloudCapture | null, leave = false, why = 'cancel'): Promise<void> => {
+      if (!run || useActiveMeetingStore.getState().capture !== run) return;
       dlog.info('meet', 'stop', { run: run.run, reason: why, cloud: true });
       let draftError: unknown;
       try {
@@ -198,20 +224,26 @@ export function CloudMeetingScreen(): React.JSX.Element {
       } catch (error) {
         draftError = error;
       }
+      run.disposeGuards?.();
+      run.checkpointer.flushNow();
+      run.checkpointer.dispose(true);
       capture.current = null;
+      setActiveCloudCapture(null);
+      setBackgroundNotificationStopHandler(null);
       const request = generation.current;
       if (mounted.current) setPhase('cancelling');
       try {
-        await cancelCloud();
+        if (mounted.current) {
+          await cancelCloud();
+        } else {
+          await getPersistentCloudRuntime(run.noteId)?.cancel();
+        }
         if (draftError) throw draftError;
         const ownsSaved = run.context.ownsSavedNote();
-        // Saved for later says how long the recording is (Figma R3·2).
-        if (ownsSaved && run.keepAudio && seconds > 0)
-          notesRepository.updateNoteMeta(run.noteId, { audioDurationSeconds: seconds });
-        if (ownsSaved) settle(run.noteId);
+        if (ownsSaved) markFailed(run.noteId);
         else
           run.context.recoverInterruptedNoteWhenOwnerReturns(run.sourceFile, () =>
-            settle(run.noteId),
+            markFailed(run.noteId),
           );
         dlog.info('meet', 'cancelled', { run: run.run, saved: ownsSaved });
         if (mounted.current && !capture.current) {
@@ -225,62 +257,299 @@ export function CloudMeetingScreen(): React.JSX.Element {
         Sentry.captureException(error);
         if (mounted.current && !capture.current && run.context.ownsSavedNote()) {
           capture.current = run;
+          setActiveCloudCapture(run);
           setPhase('cancel-failed');
         } else {
           run.context.recoverInterruptedNoteWhenOwnerReturns(run.sourceFile, () =>
-            settle(run.noteId),
+            markFailed(run.noteId),
           );
           run.context.dispose();
           if (mounted.current && !capture.current) {
-            setRawNotes('');
+            setRawNotesState('');
             setPhase('prompt');
           }
         }
       }
     },
-    [cancelCloud, markFailed, markSavedForLater, saveRaw],
+    [cancelCloud, markFailed, saveRaw],
   );
-  const invalidate = useCallback(
-    (why = 'screen_left') => {
-      generation.current += 1;
-      busy.current = false;
-      cancel(capture.current, false, why).catch(Sentry.captureException);
-      if (mounted.current) setStarting(false);
+
+  const cancelRef = useRef(cancel);
+  cancelRef.current = cancel;
+
+  /** Cancels only a pending setup/permission/paywall start; an active recording survives blur. */
+  const abandonPendingStart = useCallback(() => {
+    generation.current += 1;
+    busy.current = false;
+    if (mounted.current) setStarting(false);
+  }, []);
+
+  const invalidateActiveOrPending = useCallback(
+    (why: string) => {
+      abandonPendingStart();
+      cancelRef
+        .current(useActiveMeetingStore.getState().capture, false, why)
+        .catch(Sentry.captureException);
     },
-    [cancel],
+    [abandonPendingStart],
   );
+
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
+      const held = useActiveMeetingStore.getState().capture;
+      if (held && held !== capture.current) {
+        capture.current = held;
+        lastSaved.current = held.lastSavedRawNotes;
+        setRawNotesState(held.rawNotes);
+        setNoteId(held.noteId);
+        setPhase('recording');
+      }
       return () => {
         focused.current = false;
-        invalidate();
+        const active = capture.current;
+        if (active) {
+          // Navigating away keeps the meeting recording in the background; flush drafts & lines.
+          try {
+            saveRaw(active);
+          } catch (error) {
+            Sentry.captureException(error);
+          }
+          active.checkpointer.flushNow();
+          return;
+        }
+        abandonPendingStart();
       };
-    }, [invalidate]),
+    }, [abandonPendingStart, saveRaw]),
   );
+
+  // While on the setup prompt (no active capture yet), account/mode/destination changes abort start.
   useEffect(() => {
     const auth = useAuthStore.subscribe((state, previous) => {
-      if (state.user?.id !== previous.user?.id || state.sessionCookie !== previous.sessionCookie)
-        invalidate('account_change');
+      if (state.user?.id !== previous.user?.id || state.sessionCookie !== previous.sessionCookie) {
+        if (!useActiveMeetingStore.getState().capture) invalidateActiveOrPending('account_change');
+      }
     });
     const mode = useProcessingModeStore.subscribe((state, previous) => {
-      if (state.activeMode !== previous.activeMode) invalidate('mode_change');
+      if (state.activeMode !== previous.activeMode) {
+        if (!useActiveMeetingStore.getState().capture) invalidateActiveOrPending('mode_change');
+      }
     });
     return () => {
       auth();
       mode();
     };
-  }, [invalidate]);
-  useEffect(() => invalidate('destination_change'), [params.folderId, params.spaceId, invalidate]);
+  }, [invalidateActiveOrPending]);
+
+  useEffect(() => {
+    if (!useActiveMeetingStore.getState().capture) abandonPendingStart();
+  }, [params.folderId, params.spaceId, abandonPendingStart]);
+
   useEffect(() => {
     const run = capture.current;
     if (phase !== 'recording' || !run) return;
-    const timer = setTimeout(() => saveRaw(run), 800);
+    const timer = setTimeout(() => {
+      try {
+        saveRaw(run);
+      } catch (error) {
+        Sentry.captureException(error);
+      }
+    }, 800);
     return () => clearTimeout(timer);
   }, [rawNotes, phase, saveRaw]);
 
+  const finish = useCallback(
+    async (why = 'user_stop'): Promise<void> => {
+      const run = capture.current ?? useActiveMeetingStore.getState().capture;
+      if (!run || !run.context.ownsNote() || finishing.current) return;
+      finishing.current = true;
+      dlog.info('meet', 'stop', { run: run.run, reason: why, cloud: true });
+      const identity = useAuthStore.getState();
+      const owned = () => {
+        const current = useAuthStore.getState();
+        return (
+          run.context.ownsNote() &&
+          current.user?.id === identity.user?.id &&
+          current.sessionCookie === identity.sessionCookie
+        );
+      };
+      let draftSaved = true;
+      try {
+        saveRaw(run);
+      } catch (error) {
+        draftSaved = false;
+        Sentry.captureException(error);
+      }
+      const draft = mounted.current ? raw.current : run.rawNotes;
+      const storeSnapshot = useActiveMeetingStore.getState();
+      const elapsed = mounted.current ? cloudElapsed : storeSnapshot.elapsedSeconds;
+      const liveError = (mounted.current ? cloudStatus : storeSnapshot.status) === 'error';
+      const currentUtterances = mounted.current ? cloudUtterances : storeSnapshot.utterances;
+      const currentSpeakerLabels = mounted.current
+        ? cloudSpeakerLabels
+        : storeSnapshot.speakerLabels;
+
+      run.disposeGuards?.();
+      run.checkpointer.flushNow();
+      run.checkpointer.dispose(true);
+      setBackgroundNotificationStopHandler(null);
+
+      try {
+        const status = notesRepository.getNoteById(run.noteId)?.transcriptionStatus;
+        if (status != null && canTransition(status as TranscriptionStatus, 'transcribing'))
+          useNotesStore.getState().transitionStatus(run.noteId, 'transcribing');
+        if (currentUtterances.length > 0)
+          notesRepository.replaceSegments(
+            run.noteId,
+            mapUtterancesToSegments(currentUtterances, elapsed).map((segment, index) => ({
+              ...segment,
+              noteId: run.noteId,
+              speakerLabel: currentSpeakerLabels?.[currentUtterances[index].itemId] ?? null,
+            })),
+          );
+      } catch (error) {
+        Sentry.captureException(error);
+      }
+
+      const heldRuntime = getPersistentCloudRuntime(run.noteId);
+      const stopPromise = mounted.current
+        ? stopCloud()
+        : (heldRuntime?.stop() ?? Promise.resolve(currentUtterances));
+
+      const stopping = stopPromise.then(
+        (utterances) => ({ utterances, interrupted: null as Error | null }),
+        (error: unknown) => ({
+          utterances:
+            error instanceof CloudMeetingFinishError ? error.utterances : currentUtterances,
+          interrupted: error instanceof Error ? error : new Error(String(error)),
+        }),
+      );
+
+      capture.current = null;
+      setActiveCloudCapture(null);
+      setCloudFinish(run.noteId, { stage: 'saving' });
+      if (mounted.current) {
+        setPhase('prompt');
+        if (focused.current) setExitToNote(run.noteId);
+      }
+
+      const abandon = () => {
+        setCloudFinish(run.noteId, null);
+        run.context.recoverInterruptedNoteWhenOwnerReturns(run.sourceFile, () =>
+          markFailed(run.noteId),
+        );
+        run.context.dispose();
+        finishing.current = false;
+      };
+      const settle = async (): Promise<void> => {
+        const { utterances, interrupted } = await stopping;
+        if (!owned()) return abandon();
+        setCloudFinish(run.noteId, { stage: 'finishing' });
+        const fallbackSpeakerResult =
+          currentSpeakerLabels && Object.keys(currentSpeakerLabels).length > 0
+            ? { labels: currentSpeakerLabels, spans: {}, providerLabelled: false }
+            : null;
+        const runtimeSpeakerResult =
+          (mounted.current ? cloudSpeakerResult?.() : null) ??
+          heldRuntime?.speakerResult() ??
+          fallbackSpeakerResult;
+        try {
+          if (!draftSaved) {
+            useNotesStore.getState().updateNote(run.noteId, { content: draft });
+            draftSaved = true;
+          }
+          if (runtimeSpeakerResult)
+            whenLinesSaved(run.noteId, () =>
+              saveLiveSpeakers(run.noteId, utterances, elapsed, runtimeSpeakerResult),
+            );
+          await useNotesStore.getState().finalizeCloudMeeting(run.noteId, utterances, elapsed, {
+            incomplete: interrupted !== null || liveError,
+          });
+          dlog.info('meet', 'save', {
+            run: run.run,
+            ok: true,
+            segments: utterances.length,
+            seconds: elapsed,
+            incomplete: interrupted !== null || liveError,
+          });
+        } catch (error) {
+          dlog.failure('meet', 'save', error, {
+            run: run.run,
+            ok: false,
+            segments: utterances.length,
+          });
+          forgetLinesSaved(run.noteId);
+          if (!owned()) return abandon();
+          Sentry.captureException(error);
+          finishing.current = false;
+          setCloudFinish(run.noteId, {
+            stage: 'failed',
+            retry: () => {
+              settle().catch(Sentry.captureException);
+            },
+          });
+          return;
+        }
+        if (!owned()) return abandon();
+        forgetLinesSaved(run.noteId);
+        const speakers =
+          (mounted.current ? cloudSpeakerResult?.() : null) ?? heldRuntime?.speakerResult() ?? null;
+        if (speakers) {
+          runSpeakerPass(
+            { noteId: run.noteId, utterances, elapsedSeconds: elapsed, result: speakers },
+            {
+              isCurrent: () => {
+                const current = useAuthStore.getState();
+                const note = notesRepository.getNoteById(run.noteId);
+                return (
+                  current.user?.id === identity.user?.id &&
+                  current.sessionCookie === identity.sessionCookie &&
+                  !!note &&
+                  !note.deletedAt
+                );
+              },
+            },
+          ).catch(Sentry.captureException);
+        }
+        setCloudFinish(run.noteId, null);
+        run.context.dispose();
+        finishing.current = false;
+      };
+      await settle();
+    },
+    [
+      stopCloud,
+      cloudElapsed,
+      cloudStatus,
+      cloudUtterances,
+      cloudSpeakerLabels,
+      cloudSpeakerResult,
+      saveRaw,
+      markFailed,
+    ],
+  );
+
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
+
+  useEffect(() => {
+    if (useActiveMeetingStore.getState().capture) {
+      setBackgroundNotificationStopHandler(() => {
+        finishRef.current('notification_stop').catch(Sentry.captureException);
+      });
+    }
+  }, [phase]);
+
   const begin = async () => {
-    if (!focused.current || busy.current || capture.current || phase !== 'prompt') return;
+    if (
+      !focused.current ||
+      busy.current ||
+      capture.current ||
+      useActiveMeetingStore.getState().capture ||
+      phase !== 'prompt'
+    )
+      return;
+    autoStartConsumed.current = true;
     busy.current = true;
     setStarting(true);
     const request = ++generation.current;
@@ -294,7 +563,6 @@ export function CloudMeetingScreen(): React.JSX.Element {
       useProcessingModeStore.getState().activeMode === mode;
     let launched = false;
     let sentBack = false;
-    // Figma R5: a start that ends without recording goes back to the Record a meeting sheet.
     const back = (notice: MeetingStartNotice | null) => {
       sentBack = true;
       requestMeetingSheet(notice, place);
@@ -325,41 +593,71 @@ export function CloudMeetingScreen(): React.JSX.Element {
           const sourceFile = `${directory}meeting-${note.id}.wav`;
           notesRepository.updateNoteMeta(note.id, { sourceFile });
           const context = createCloudMeetingContext(note.id);
-          const run = { noteId: note.id, sourceFile, context, run: startMeetingRun() };
+          const checkpointer = createLiveMeetingCheckpointer(note.id, {
+            canWrite: () => context.ownsNote(),
+          });
+          const run: ActiveCloudCapture = {
+            noteId: note.id,
+            sourceFile,
+            context,
+            run: startMeetingRun(),
+            title: meetingContext.current?.title ?? note.title ?? null,
+            peopleCount: meetingContext.current?.participants?.length,
+            place,
+            rawNotes: note.content,
+            lastSavedRawNotes: note.content,
+            checkpointer,
+          };
+          // Store-level guards stay active even while CloudMeetingScreen is unmounted across tabs.
+          const unsubAuth = useAuthStore.subscribe((state, previous) => {
+            if (
+              state.user?.id !== previous.user?.id ||
+              state.sessionCookie !== previous.sessionCookie
+            ) {
+              cancelRef.current(run, false, 'account_change').catch(Sentry.captureException);
+            }
+          });
+          const unsubMode = useProcessingModeStore.subscribe((state, previous) => {
+            if (state.activeMode !== previous.activeMode) {
+              cancelRef.current(run, false, 'mode_change').catch(Sentry.captureException);
+            }
+          });
+          const onContextAbort = () => {
+            cancelRef.current(run, false, 'context_lost').catch(Sentry.captureException);
+          };
+          context.signal.addEventListener('abort', onContextAbort, { once: true });
+          run.disposeGuards = () => {
+            unsubAuth();
+            unsubMode();
+            context.signal.removeEventListener('abort', onContextAbort);
+          };
+
           dlog.info('meet', 'start', { run: run.run, cloud: true, why: meetingRoute() });
           capture.current = run;
-          context.signal.addEventListener(
-            'abort',
-            () => {
-              cancel(run, false, 'context_lost').catch(Sentry.captureException);
-            },
-            { once: true },
-          );
+          setActiveCloudCapture(run);
+          setBackgroundNotificationStopHandler(() => {
+            finishRef.current('notification_stop').catch(Sentry.captureException);
+          });
           lastSaved.current = note.content;
-          setRawNotes(note.content);
+          setRawNotesState(note.content);
           setNoteId(note.id);
           finishing.current = false;
           setPhase('recording');
         } catch (error) {
           dlog.failure('meet', 'start_failed', error, { cloud: true });
-          // Nothing was recorded (Figma R5·4), so the note made for it goes too.
           if (created != null && current()) useNotesStore.getState().deleteNote(created);
           Sentry.captureException(error);
           if (current()) back('failed');
         }
       };
-      // Only OpenWhispr Cloud spends the account's words; a key meeting meets no paywall, and
-      // nor does a paid plan.
       if (meetingRoute() !== 'cloud' || (await onPaidPlan())) feature();
       else {
         const allowed = await register({
           placement: SUPERWALL_PLACEMENTS.meetingRecordStart,
-          // `cloud`: Superwall's out-of-words audience gates only meetings that spend cloud words.
           params: { expectedSpeakerCount: 0, cloud: true },
           requiresAccount: false,
           feature,
         });
-        // The paywall closed without a purchase.
         if (!allowed && !launched && current()) back(null);
       }
     } catch (error) {
@@ -370,173 +668,36 @@ export function CloudMeetingScreen(): React.JSX.Element {
         busy.current = false;
         setStarting(false);
       }
-      // The account, the mode or the destination changed while starting; leaving says nothing.
       if (!launched && !sentBack && !current() && focused.current && !capture.current) back(null);
     }
   };
 
-  // Stop and save opens the note at once (Figma R2b). The last words, the transcript and the
-  // summary finish here in the background and report to the note's Summary card; leaving this
-  // screen no longer cancels them, and a different account or a lost note stops them writing.
-  const finish = useCallback(
-    async (why = 'user_stop'): Promise<void> => {
-      const run = capture.current;
-      if (!run || !run.context.ownsNote() || finishing.current) return;
-      finishing.current = true;
-      dlog.info('meet', 'stop', { run: run.run, reason: why, cloud: true });
-      const identity = useAuthStore.getState();
-      const owned = () => {
-        const current = useAuthStore.getState();
-        return (
-          run.context.ownsNote() &&
-          current.user?.id === identity.user?.id &&
-          current.sessionCookie === identity.sessionCookie
-        );
-      };
-      let draftSaved = true;
-      try {
-        saveRaw(run);
-      } catch (error) {
-        draftSaved = false;
-        Sentry.captureException(error);
-      }
-      const draft = raw.current;
-      const elapsed = cloudElapsed;
-      const liveError = cloudStatus === 'error';
-      // What was heard so far shows on the Transcript tab while the last words save.
-      try {
-        const status = notesRepository.getNoteById(run.noteId)?.transcriptionStatus;
-        if (status != null && canTransition(status as TranscriptionStatus, 'transcribing'))
-          useNotesStore.getState().transitionStatus(run.noteId, 'transcribing');
-        if (cloud.utterances.length > 0)
-          notesRepository.replaceSegments(
-            run.noteId,
-            mapUtterancesToSegments(cloud.utterances, elapsed).map((segment, index) => ({
-              ...segment,
-              noteId: run.noteId,
-              speakerLabel: cloud.speakerLabels?.[cloud.utterances[index].itemId] ?? null,
-            })),
-          );
-      } catch (error) {
-        Sentry.captureException(error);
-      }
-      const stopping = stopCloud().then(
-        (utterances) => ({ utterances, interrupted: null as Error | null }),
-        (error: unknown) => ({
-          utterances: error instanceof CloudMeetingFinishError ? error.utterances : [],
-          interrupted: error instanceof Error ? error : new Error(String(error)),
-        }),
-      );
-      capture.current = null;
-      setCloudFinish(run.noteId, { stage: 'saving' });
-      setPhase('prompt');
-      setExitToNote(run.noteId);
-
-      const abandon = () => {
-        setCloudFinish(run.noteId, null);
-        run.context.recoverInterruptedNoteWhenOwnerReturns(run.sourceFile, () =>
-          markFailed(run.noteId),
-        );
-        run.context.dispose();
-      };
-      const settle = async (): Promise<void> => {
-        const { utterances, interrupted } = await stopping;
-        if (!owned()) return abandon();
-        setCloudFinish(run.noteId, { stage: 'finishing' });
-        try {
-          if (!draftSaved) {
-            useNotesStore.getState().updateNote(run.noteId, { content: draft });
-            draftSaved = true;
-          }
-          const labels = cloud.speakerResult?.();
-          // Saved with the lines, not after the title, so the note never shows them unlabelled.
-          if (labels)
-            whenLinesSaved(run.noteId, () =>
-              saveLiveSpeakers(run.noteId, utterances, elapsed, labels),
-            );
-          await useNotesStore.getState().finalizeCloudMeeting(run.noteId, utterances, elapsed, {
-            incomplete: interrupted !== null || liveError,
-          });
-          dlog.info('meet', 'save', {
-            run: run.run,
-            ok: true,
-            segments: utterances.length,
-            seconds: elapsed,
-            incomplete: interrupted !== null || liveError,
-          });
-        } catch (error) {
-          dlog.failure('meet', 'save', error, {
-            run: run.run,
-            ok: false,
-            segments: utterances.length,
-          });
-          forgetLinesSaved(run.noteId);
-          if (!owned()) return abandon();
-          Sentry.captureException(error);
-          setCloudFinish(run.noteId, {
-            stage: 'failed',
-            retry: () => {
-              settle().catch(Sentry.captureException);
-            },
-          });
-          return;
-        }
-        if (!owned()) return abandon();
-        forgetLinesSaved(run.noteId);
-        const speakers = cloud.speakerResult?.();
-        if (speakers) {
-          // Minutes for a long meeting, so the note opens first and corrects itself after.
-          runSpeakerPass(
-            { noteId: run.noteId, utterances, elapsedSeconds: elapsed, result: speakers },
-            {
-              // The context is disposed by then; the same account and a live note are enough.
-              isCurrent: () => {
-                const current = useAuthStore.getState();
-                const note = notesRepository.getNoteById(run.noteId);
-                return (
-                  current.user?.id === identity.user?.id &&
-                  current.sessionCookie === identity.sessionCookie &&
-                  !!note &&
-                  !note.deletedAt
-                );
-              },
-            },
-          ).catch(Sentry.captureException);
-        }
-        setCloudFinish(run.noteId, null);
-        run.context.dispose();
-        // An interrupted meeting opens as Transcript incomplete, with Try again.
-      };
-      await settle();
-    },
-    [
-      stopCloud,
-      cloudElapsed,
-      cloudStatus,
-      cloud.utterances,
-      cloud.speakerLabels,
-      cloud.speakerResult,
-      saveRaw,
-      markFailed,
-      t,
-    ],
-  );
   useEffect(() => {
-    if (cloud.stopRequested && phase === 'recording')
-      finish('notification_stop').catch(Sentry.captureException);
+    const activeRun = capture.current;
+    if (!cloud.stopRequested || phase !== 'recording' || !activeRun) return;
+    if (
+      getPersistentCloudRuntime(activeRun.noteId) &&
+      !useActiveMeetingStore.getState().stopRequested
+    )
+      return;
+    finish('notification_stop').catch(Sentry.captureException);
   }, [cloud.stopRequested, phase, finish]);
+
   useEffect(() => {
     if (exitToNote != null && phase === 'prompt') router.replace(`/(tabs)/(notes)/${exitToNote}`);
   }, [exitToNote, phase]);
-  usePreventRemove(phase !== 'prompt', () => {
+
+  // Only block navigation while a cancel is settling or failed; normal recording stays alive in
+  // the background with `ActiveMeetingBanner` so the user can switch tabs and return freely.
+  usePreventRemove(phase === 'cancelling' || phase === 'cancel-failed', () => {
     if (phase === 'cancelling') return;
     if (phase === 'cancel-failed') {
       cancel(capture.current, true, 'cancel_retry').catch(Sentry.captureException);
-      return;
     }
-    // Figma R3·1: the in-app sheet, not a system dialog.
-    setLeaveVisible(true);
   });
+
+  const activeCapture = capture.current ?? heldAtMount;
+
   if (phase === 'prompt' && exitToNote != null)
     return <StartingView status="saving" place={place} />;
   if (phase === 'prompt')
@@ -545,7 +706,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
         title={selectedMeetingContext?.title}
         place={place}
         busy={starting}
-        autoStart={params.autostart === '1'}
+        autoStart={params.autostart === '1' && !autoStartConsumed.current}
         ready={pickedEventId == null || selectedMeetingContext != null}
         onStart={() => {
           begin().catch(Sentry.captureException);
@@ -554,41 +715,25 @@ export function CloudMeetingScreen(): React.JSX.Element {
     );
   if (phase === 'recording' || phase === 'cancel-failed')
     return (
-      <>
-        <CloudMeetingRecording
-          status={phase === 'cancel-failed' ? 'error' : cloud.status}
-          error={phase === 'cancel-failed' ? t('meetingSaveFailedBody') : cloud.error}
-          stopLabel={phase === 'cancel-failed' ? t('retry') : undefined}
-          elapsedSeconds={cloud.elapsedSeconds}
-          rawNotes={rawNotes}
-          onChangeRawNotes={setRawNotes}
-          utterances={cloud.utterances}
-          partialText={cloud.partialText}
-          speakerLabels={cloud.speakerLabels}
-          title={selectedMeetingContext?.title}
-          peopleCount={selectedMeetingContext?.participants?.length}
-          noteId={noteId}
-          onStop={() => {
-            if (phase === 'cancel-failed')
-              cancel(capture.current, true, 'cancel_retry').catch(Sentry.captureException);
-            else finish().catch(Sentry.captureException);
-          }}
-        />
-        <LeaveRecordingSheet
-          visible={leaveVisible}
-          onPhone={false}
-          onStopAndSave={() => {
-            setLeaveVisible(false);
-            finish().catch(Sentry.captureException);
-          }}
-          onKeepRecording={() => setLeaveVisible(false)}
-          onKeepOnlyAudio={() => {
-            setLeaveVisible(false);
-            cancel(capture.current, true, 'keep_audio').catch(Sentry.captureException);
-          }}
-        />
-      </>
+      <CloudMeetingRecording
+        status={phase === 'cancel-failed' ? 'error' : cloud.status}
+        error={phase === 'cancel-failed' ? t('meetingSaveFailedBody') : cloud.error}
+        stopLabel={phase === 'cancel-failed' ? t('retry') : undefined}
+        elapsedSeconds={cloud.elapsedSeconds}
+        rawNotes={rawNotes}
+        onChangeRawNotes={setRawNotes}
+        utterances={cloud.utterances}
+        partialText={cloud.partialText}
+        speakerLabels={cloud.speakerLabels}
+        title={activeCapture?.title ?? selectedMeetingContext?.title}
+        peopleCount={activeCapture?.peopleCount ?? selectedMeetingContext?.participants?.length}
+        noteId={noteId}
+        onStop={() => {
+          if (phase === 'cancel-failed')
+            cancel(capture.current, true, 'cancel_retry').catch(Sentry.captureException);
+          else finish().catch(Sentry.captureException);
+        }}
+      />
     );
-  // Cancelling (Keep only the audio): the recording view, held, until the note opens.
   return <StartingView status="saving" title={selectedMeetingContext?.title} place={place} />;
 }
