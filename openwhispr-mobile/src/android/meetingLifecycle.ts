@@ -109,21 +109,40 @@ export const androidMeetingLifecycle: MeetingLifecycle = {
               return { itemId, text: seg.text, startMs: seg.startMs, endMs: seg.endMs };
             });
             if (tailUri) {
-              const tailResult = await TranscriptionService.transcribe({
-                audioUri: tailUri,
-                ...(keyRoute
-                  ? { provider: 'byok' as const, inferenceRoute: keyRoute }
-                  : { provider: 'cloud' as const }),
-                requestContext: 'file',
-                purpose: 'meeting',
-                clientTranscriptionId: `${getMeetingTranscriptionId(notesRepository, noteId)}:tail`,
-                signal: context?.signal,
-                fileName: `meeting-${noteId}-tail.wav`,
-                mimeType: 'audio/wav',
-                language: getPreferredTranscriptionLanguage(),
-              });
-              context?.checkpoint();
-              const tailText = tailResult.text.trim();
+              let tailText = '';
+              try {
+                const tailResult = await TranscriptionService.transcribe({
+                  audioUri: tailUri,
+                  ...(keyRoute
+                    ? { provider: 'byok' as const, inferenceRoute: keyRoute }
+                    : { provider: 'cloud' as const }),
+                  requestContext: 'file',
+                  purpose: 'meeting',
+                  clientTranscriptionId: `${getMeetingTranscriptionId(notesRepository, noteId)}:tail`,
+                  signal: context?.signal,
+                  fileName: `meeting-${noteId}-tail.wav`,
+                  mimeType: 'audio/wav',
+                  language: getPreferredTranscriptionLanguage(),
+                });
+                context?.checkpoint();
+                tailText = tailResult.text.trim();
+              } catch (tailUploadError) {
+                const status = (tailUploadError as { status?: number })?.status;
+                const detail = String(
+                  (tailUploadError as { body?: unknown; message?: unknown })?.body ??
+                    (tailUploadError as { message?: unknown })?.message ??
+                    '',
+                );
+                // When the few seconds after the last checkpointed turn contain only room silence,
+                // `/api/transcribe` returns 422 UNPROCESSABLE_AUDIO — keep all saved turns without
+                // re-uploading the entire 30–120 minute recording.
+                if (status === 422 && detail.includes('UNPROCESSABLE_AUDIO')) {
+                  context?.checkpoint();
+                  tailText = '';
+                } else {
+                  throw tailUploadError;
+                }
+              }
               if (tailText) {
                 const endMs = Math.max(lastEndMs + 500, Math.round(sliced.durationMs));
                 const itemId = `checkpoint-${noteId}-tail`;

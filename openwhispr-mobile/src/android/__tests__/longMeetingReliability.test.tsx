@@ -263,6 +263,48 @@ describe('recoverOrphanedMeetings + fast tail completion for interrupted 30-min 
     expect(Object.values(savedLabels)).toEqual(['speaker_1', 'speaker_2']);
     expect(mockRunSpeakerPass).toHaveBeenCalledTimes(1);
   });
+
+  it('completes without re-uploading a 30-minute WAV when the short trailing silence returns 422 UNPROCESSABLE_AUDIO', async () => {
+    mockSavedSegments = [
+      {
+        id: 1,
+        noteId: 42,
+        text: 'Standup wrapped up cleanly.',
+        startMs: 0,
+        endMs: 1_810_000,
+        speakerLabel: 'speaker_1',
+        sortOrder: 0,
+      },
+    ];
+    setLiveMeetingClean(42, true);
+    mockSliceWav.mockResolvedValue({
+      durationMs: 1_815_000,
+      tailUri: 'file:///cache/meeting-tail-silent.wav',
+    });
+    mockTranscribe.mockRejectedValueOnce(
+      Object.assign(new Error('UNPROCESSABLE_AUDIO'), {
+        status: 422,
+        body: '{"code":"UNPROCESSABLE_AUDIO"}',
+      }),
+    );
+
+    const { linesSaved } = jest.requireActual('../liveSpeakers/whenSaved');
+    const finalizeCloudMeeting = jest.fn(async () => linesSaved(42));
+    const store = {
+      transitionStatus: jest.fn(),
+      finalizeCloudMeeting,
+      runMeetingPipeline: jest.fn(),
+    };
+
+    await androidMeetingLifecycle.retryTranscription!(
+      { id: 42, sourceFile: 'file:///docs/meeting-42.wav', isPrivate: 0 } as never,
+      () => store as never,
+    );
+
+    // Only the 1 tail call ran; never fell back to uploading the full 30-minute recording!
+    expect(mockTranscribe).toHaveBeenCalledTimes(1);
+    expect(finalizeCloudMeeting).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('ActiveMeetingBanner', () => {
