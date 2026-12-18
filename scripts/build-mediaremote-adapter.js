@@ -39,7 +39,7 @@ const hashFile = path.join(outputDir, `.MediaRemoteAdapter.${targetArch}.hash`);
 
 const FRAMEWORK_NAME = "MediaRemoteAdapter";
 const FRAMEWORK_VERSION = "A";
-const BUNDLE_IDENTIFIER = "com.openwhispr.MediaRemoteAdapter";
+const BUNDLE_IDENTIFIER = "com.localwhispr.MediaRemoteAdapter";
 const SHORT_VERSION = "0.7.6";
 
 const SOURCES = [
@@ -104,6 +104,7 @@ function verifyDylibArch(dylibPath, expectedArch) {
 function hashSources() {
   const hash = crypto.createHash("sha256");
   hash.update(targetArch);
+  hash.update(fs.readFileSync(__filename));
   for (const rel of [...SOURCES, PUBLIC_HEADER].sort()) {
     const full = path.join(sourceRoot, rel);
     hash.update(rel);
