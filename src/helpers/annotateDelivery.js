@@ -14,6 +14,34 @@ const TEMP_SWEEP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const FOCUS_SETTLE_MS = 140;
 const SPLIT_PASTE_SETTLE_MS = 180;
 const ACTIVATION_SETTLE_MS = 350;
+const CHAT_FOCUS_SETTLE_MS = 220;
+const NEW_CHAT_SETTLE_MS = 280;
+
+// Unambiguous chat-focus shortcuts used only as a one-shot retry when an IDE
+// reports PASTE_NOT_READ (meaning no input box had focus on the first attempt).
+function resolveFocusChatShortcut(target) {
+  if (!target || target.variant !== "ide") return null;
+  if (target.id === "antigravity" || target.id === "cursor") {
+    return { key: "l", shift: false };
+  }
+  return null;
+}
+
+// Verified new-chat shortcuts for desktop/IDE apps where the keystroke cannot
+// open a blank browser window or untitled code file.
+function resolveNewChatShortcut(target, platform = process.platform) {
+  if (!target) return null;
+  if (target.id === "chatgpt" && target.variant === "desktop") {
+    return platform === "win32" ? { key: "o", shift: true } : { key: "n", shift: false };
+  }
+  if (
+    (target.id === "claude" && target.variant === "desktop") ||
+    (target.id === "antigravity" && target.variant === "ide")
+  ) {
+    return { key: "n", shift: false };
+  }
+  return null;
+}
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -181,6 +209,7 @@ async function deliverAnnotation({
   transcript = "",
   target,
   autoSubmit = false,
+  newChat = false,
   clipboardManager,
   textEditMonitor,
   selectionManager,
@@ -282,6 +311,17 @@ async function deliverAnnotation({
       : typeof selectionManager?._probeTarget === "function";
   const validateTarget = canVerifyFrontmost ? confirmTarget : undefined;
 
+  if (newChat && typeof clipboardManager.pressShortcut === "function") {
+    const newChatShortcut = resolveNewChatShortcut(resolvedTarget, platform);
+    if (newChatShortcut) {
+      const started = await clipboardManager.pressShortcut(newChatShortcut.key, {
+        shift: newChatShortcut.shift,
+        confirmTarget,
+      });
+      if (started) await delay(NEW_CHAT_SETTLE_MS);
+    }
+  }
+
   let imageAlreadyPasted = false;
   let terminalFallbackText = null;
   try {
@@ -355,6 +395,7 @@ async function deliverAnnotation({
       };
     }
 
+    const focusChatShortcut = resolveFocusChatShortcut(resolvedTarget);
     const result = await clipboardManager.pasteImageAndText({
       pngBuffer,
       transcript: cleanTranscript,
@@ -366,10 +407,26 @@ async function deliverAnnotation({
       onImagePasted: () => {
         imageAlreadyPasted = true;
       },
+      ...(focusChatShortcut && typeof clipboardManager.pressShortcut === "function"
+        ? {
+            onPasteNotRead: async () => {
+              const focused = await clipboardManager.pressShortcut(focusChatShortcut.key, {
+                shift: focusChatShortcut.shift,
+                confirmTarget,
+              });
+              if (!focused) return false;
+              await delay(CHAT_FOCUS_SETTLE_MS);
+              return true;
+            },
+          }
+        : {}),
     });
 
     if (result?.pasted === false) {
-      notify(t("copiedForTitle"), t("pasteUnavailableBody"));
+      notify(
+        t("copiedForTitle"),
+        t(result.reason === "paste-not-read" ? "pasteNotReadBody" : "pasteUnavailableBody")
+      );
     }
 
     return {
@@ -415,6 +472,193 @@ async function deliverAnnotation({
   }
 }
 
+async function writeFallbackText(clipboardManager, text) {
+  try {
+    if (typeof clipboardManager?.writeClipboard === "function") {
+      await clipboardManager.writeClipboard(text);
+    } else {
+      const { clipboard } = require("electron");
+      clipboard?.writeText?.(text);
+    }
+  } catch {}
+}
+
+/**
+ * Text-only handoff for Voice Assistant requests like "Send a message to Gemini
+ * to explore..." where no screen capture was attached or requested.
+ */
+async function deliverTextToApp({
+  transcript = "",
+  target,
+  autoSubmit = false,
+  newChat = false,
+  clipboardManager,
+  textEditMonitor,
+  selectionManager,
+  openExternal = (url) => shell.openExternal(url),
+  notify = notifyUser,
+  platform = process.platform,
+} = {}) {
+  const cleanTranscript = typeof transcript === "string" ? transcript.trim() : "";
+  if (!cleanTranscript) {
+    return { success: false, error: "empty_prompt" };
+  }
+
+  const resolvedTarget = target || {
+    id: "clipboard",
+    label: i18nMain.t("annotate.targets.copyOnly"),
+    deliveryMode: "clipboard-only",
+  };
+
+  const notifyParams = {
+    target: resolvedTarget.label,
+    pasteKey: platform === "darwin" ? "⌘V" : "Ctrl+V",
+    fileName: "",
+  };
+  const t = (key) => i18nMain.t(`annotate.notifications.${key}`, notifyParams);
+
+  const copyTextInstead = async (error, bodyKey) => {
+    await writeFallbackText(clipboardManager, cleanTranscript);
+    notify(t("copiedForTitle"), t(bodyKey));
+    return {
+      success: true,
+      delivered: false,
+      autoSubmitted: false,
+      fallbackCopied: true,
+      mode: "text-only",
+      targetLabel: resolvedTarget.label,
+      error,
+    };
+  };
+
+  if (resolvedTarget.deliveryMode === "clipboard-only") {
+    await writeFallbackText(clipboardManager, cleanTranscript);
+    notify(t("copiedTitle"), t("copiedBody"));
+    return {
+      success: true,
+      delivered: true,
+      autoSubmitted: false,
+      mode: "clipboard-only",
+      targetLabel: resolvedTarget.label,
+      transcript: cleanTranscript,
+    };
+  }
+
+  if (resolvedTarget.deliveryMode === "open-url-clipboard" && resolvedTarget.launchUrl) {
+    await writeFallbackText(clipboardManager, cleanTranscript);
+    await openExternal(resolvedTarget.launchUrl);
+    notify(t("openedTitle"), t("openedBody"));
+    return {
+      success: true,
+      delivered: true,
+      autoSubmitted: false,
+      mode: "opened-url",
+      targetLabel: resolvedTarget.label,
+      transcript: cleanTranscript,
+    };
+  }
+
+  const focus = { textEditMonitor, selectionManager, platform };
+  if (!(await activateTargetWindow(resolvedTarget, focus))) {
+    return await copyTextInstead("activation_failed", "activationFailedBody");
+  }
+  await delay(FOCUS_SETTLE_MS);
+
+  const targetWindow = resolvedTarget.windowId || undefined;
+  const confirmTarget = () => isTargetFrontmost(resolvedTarget, focus);
+  const canVerifyFrontmost =
+    platform === "darwin"
+      ? typeof textEditMonitor?._readFrontmostPid === "function"
+      : typeof selectionManager?._probeTarget === "function";
+  const validateTarget = canVerifyFrontmost ? confirmTarget : undefined;
+
+  if (newChat && typeof clipboardManager.pressShortcut === "function") {
+    const newChatShortcut = resolveNewChatShortcut(resolvedTarget, platform);
+    if (newChatShortcut) {
+      const started = await clipboardManager.pressShortcut(newChatShortcut.key, {
+        shift: newChatShortcut.shift,
+        confirmTarget,
+      });
+      if (started) await delay(NEW_CHAT_SETTLE_MS);
+    }
+  }
+
+  const pasteOptions = {
+    allowClipboardFallback: true,
+    targetWindow,
+    ...(validateTarget ? { validateTarget } : {}),
+  };
+
+  try {
+    let pasteResult = await clipboardManager.pasteText(cleanTranscript, pasteOptions);
+    await pasteResult?.restoreComplete;
+    let verdict = pasteResult?.readVerdict ? await pasteResult.readVerdict : null;
+
+    if (
+      pasteResult?.pasted !== false &&
+      verdict === "PASTE_NOT_READ" &&
+      typeof clipboardManager.pressShortcut === "function"
+    ) {
+      const focusChatShortcut = resolveFocusChatShortcut(resolvedTarget);
+      if (focusChatShortcut) {
+        const focused = await clipboardManager.pressShortcut(focusChatShortcut.key, {
+          shift: focusChatShortcut.shift,
+          confirmTarget,
+        });
+        if (focused) {
+          await delay(CHAT_FOCUS_SETTLE_MS);
+          pasteResult = await clipboardManager.pasteText(cleanTranscript, pasteOptions);
+          await pasteResult?.restoreComplete;
+          verdict = pasteResult?.readVerdict ? await pasteResult.readVerdict : null;
+        }
+      }
+    }
+
+    const pasteNotRead = verdict === "PASTE_NOT_READ";
+    const pasted = pasteResult?.pasted !== false && !pasteNotRead;
+    if (!pasted) {
+      await writeFallbackText(clipboardManager, cleanTranscript);
+      notify(t("copiedForTitle"), t(pasteNotRead ? "pasteNotReadBody" : "pasteUnavailableBody"));
+      return {
+        success: true,
+        delivered: false,
+        autoSubmitted: false,
+        fallbackCopied: true,
+        reason: pasteNotRead ? "paste-not-read" : pasteResult?.reason,
+        mode: "text-only",
+        targetLabel: resolvedTarget.label,
+      };
+    }
+
+    const isTerminal = resolvedTarget.deliveryMode === "path-and-text";
+    const allowAutoSubmit =
+      autoSubmit &&
+      (!isTerminal ||
+        (Boolean(resolvedTarget.cliAgentId) && resolvedTarget.autoSubmitSafe !== false));
+    let autoSubmitted = false;
+    if (allowAutoSubmit) {
+      await delay(80);
+      autoSubmitted = Boolean(await clipboardManager.pressEnter({ confirmTarget }));
+    }
+
+    return {
+      success: true,
+      delivered: true,
+      autoSubmitted,
+      fallbackCopied: false,
+      mode: "text-only",
+      targetLabel: resolvedTarget.label,
+    };
+  } catch (error) {
+    debugLogger.warn(
+      "Text-only app handoff failed; falling back to clipboard",
+      { error: error.message, targetId: resolvedTarget.id },
+      "annotate"
+    );
+    return await copyTextInstead(error.message, "pasteFailedBody");
+  }
+}
+
 module.exports = {
   ANNOTATE_TEMP_SUBDIR,
   annotateTempDirs,
@@ -424,5 +668,8 @@ module.exports = {
   sweepStaleAnnotationTempFiles,
   activateTargetWindow,
   isTargetFrontmost,
+  resolveFocusChatShortcut,
+  resolveNewChatShortcut,
   deliverAnnotation,
+  deliverTextToApp,
 };

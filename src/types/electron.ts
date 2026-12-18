@@ -2015,11 +2015,13 @@ export interface AnnotateSendToAppPayload {
   target: string;
   prompt?: string;
   autoSubmit?: boolean;
+  newChat?: boolean;
+  includeScreenshot?: boolean;
 }
 
 export interface AnnotateSendToAppResult extends AnnotateDeliveryResult {
   awaitingSelection?: boolean;
-  deliveredVia?: "attached_capture";
+  deliveredVia?: "attached_capture" | "text_only";
   targetId?: string | null;
   availableTargets?: string[];
 }
@@ -2044,6 +2046,7 @@ export interface AnnotateSubmitPayload {
   transcript: string;
   targetId: string;
   autoSubmit: boolean;
+  newChat?: boolean;
   saveCapture?: boolean;
   retentionDays?: number;
 }

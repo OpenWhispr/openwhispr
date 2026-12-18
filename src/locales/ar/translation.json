@@ -6339,6 +6339,7 @@
         "permissionDescription": "امنح إذن تسجيل الشاشة من إعدادات النظام ليتمكن OpenWhispr من التقاط الشاشة التي تعلّق عليها.",
         "permissionRelaunch": "تم منح الإذن — أعد تشغيل OpenWhispr ليطبّق macOS إذن تسجيل الشاشة.",
         "permissionButton": "منح الإذن",
+        "advancedOptions": "خيارات متقدمة",
         "defaultTargetLabel": "وكيل الذكاء الاصطناعي الافتراضي:",
         "targetLastUsed": "آخر وكيل مستخدَم",
         "targetPrevious": "التطبيق السابق",
@@ -6348,6 +6349,8 @@
         "cropModeRegion": "اقتصاص حول التعليقات التوضيحية",
         "autoSubmitLabel": "إرسال تلقائي بعد اللصق",
         "autoSubmitDescription": "الضغط على Enter تلقائيًا بعد لصق لقطة الشاشة والنص المفرَّغ في وكيلك",
+        "newChatLabel": "بدء محادثة جديدة",
+        "newChatDescription": "افتح محادثة جديدة قبل اللصق في التطبيقات المدعومة (Claude Desktop، ChatGPT Desktop، Antigravity)",
         "saveCapturesLabel": "حفظ اللقطات لوكلاء الذكاء الاصطناعي",
         "saveCapturesDescription": "الاحتفاظ محليًا بلقطات الشاشة المعلَّمة والأصلية بدقتها الكاملة ليتمكن الوكلاء من فحصها وتكبيرها عبر جسر OpenWhispr CLI",
         "retentionLabel": "الاحتفاظ باللقطات المحفوظة:",
@@ -8644,6 +8647,8 @@
       "streamingUnsupported": "التقاط الصوت غير متاح مع مزوّد يعمل بالبث فقط — اكتب ملاحظة بدلًا من ذلك",
       "cropShort": "اقتصاص",
       "fullShort": "كاملة",
+      "newChatToggle": "بدء محادثة جديدة قبل اللصق (N)",
+      "newChatShort": "محادثة جديدة",
       "cancel": "إلغاء (Esc)",
       "tools": {
         "circle": "دائرة (D)",
@@ -8694,6 +8699,7 @@
       "openedBody": "تم نسخ لقطة الشاشة مع التعليقات. اضغط {{pasteKey}} للصقها.",
       "copiedForTitle": "تم النسخ من أجل {{target}}",
       "pasteUnavailableBody": "اللصق التلقائي غير متاح. اضغط {{pasteKey}} للصق يدويًا.",
+      "pasteNotReadBody": "انقر داخل مربع الدردشة في {{target}} واضغط {{pasteKey}}.",
       "pasteFailedBody": "فشل اللصق التلقائي. اضغط {{pasteKey}} للصق لقطة الشاشة.",
       "activationFailedBody": "تعذّر التبديل إلى {{target}}. اضغط {{pasteKey}} للصق لقطة الشاشة هناك."
     },

@@ -2395,6 +2395,7 @@
         "permissionDescription": "Concede acceso a la grabación de pantalla en Ajustes del Sistema para que OpenWhispr pueda capturar la pantalla que anotas.",
         "permissionRelaunch": "Permiso concedido: reinicia OpenWhispr para que macOS aplique el acceso a la grabación de pantalla.",
         "permissionButton": "Conceder acceso",
+        "advancedOptions": "Opciones avanzadas",
         "defaultTargetLabel": "Agente de IA predeterminado:",
         "targetLastUsed": "Último agente usado",
         "targetPrevious": "App anterior",
@@ -2404,6 +2405,8 @@
         "cropModeRegion": "Recortar alrededor de las anotaciones",
         "autoSubmitLabel": "Enviar automáticamente tras pegar",
         "autoSubmitDescription": "Pulsa Enter automáticamente tras pegar la captura y la transcripción en tu agente",
+        "newChatLabel": "Iniciar un nuevo chat",
+        "newChatDescription": "Abre una conversación nueva antes de pegar en aplicaciones compatibles (Claude Desktop, ChatGPT Desktop, Antigravity)",
         "saveCapturesLabel": "Guardar capturas para los agentes de IA",
         "saveCapturesDescription": "Conserva en local las capturas anotadas y originales a resolución completa para que los agentes puedan inspeccionarlas y ampliarlas mediante el puente CLI de OpenWhispr",
         "retentionLabel": "Conservar las capturas guardadas:",
@@ -8082,6 +8085,8 @@
       "streamingUnsupported": "La captura de voz no está disponible con un proveedor solo de streaming: escribe una nota",
       "cropShort": "Recorte",
       "fullShort": "Completa",
+      "newChatToggle": "Iniciar un nuevo chat antes de pegar (N)",
+      "newChatShort": "Nuevo chat",
       "cancel": "Cancelar (Esc)",
       "tools": {
         "circle": "Círculo (D)",
@@ -8132,6 +8137,7 @@
       "openedBody": "Captura anotada copiada. Pulsa {{pasteKey}} para pegarla.",
       "copiedForTitle": "Copiado para {{target}}",
       "pasteUnavailableBody": "El pegado automático no está disponible. Pulsa {{pasteKey}} para pegar manualmente.",
+      "pasteNotReadBody": "Haz clic en el cuadro de chat en {{target}} y pulsa {{pasteKey}}.",
       "pasteFailedBody": "El pegado automático falló. Pulsa {{pasteKey}} para pegar tu captura.",
       "activationFailedBody": "No se pudo cambiar a {{target}}. Pulsa {{pasteKey}} para pegar tu captura allí."
     },

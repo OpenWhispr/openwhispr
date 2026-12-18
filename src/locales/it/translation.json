@@ -2343,6 +2343,7 @@
         "permissionDescription": "Consenti la registrazione dello schermo in Impostazioni di Sistema, così OpenWhispr può catturare lo schermo che annoti.",
         "permissionRelaunch": "Autorizzazione concessa: riavvia OpenWhispr perché macOS applichi l'accesso alla registrazione dello schermo.",
         "permissionButton": "Consenti accesso",
+        "advancedOptions": "Opzioni avanzate",
         "defaultTargetLabel": "Agente IA predefinito:",
         "targetLastUsed": "Ultimo agente usato",
         "targetPrevious": "App precedente",
@@ -2352,6 +2353,8 @@
         "cropModeRegion": "Ritaglia attorno alle annotazioni",
         "autoSubmitLabel": "Invia automaticamente dopo aver incollato",
         "autoSubmitDescription": "Preme automaticamente Enter dopo aver incollato lo screenshot e la trascrizione nel tuo agente",
+        "newChatLabel": "Avvia una nuova chat",
+        "newChatDescription": "Apre una nuova conversazione prima di incollare nelle app supportate (Claude Desktop, ChatGPT Desktop, Antigravity)",
         "saveCapturesLabel": "Salva le catture per gli agenti IA",
         "saveCapturesDescription": "Conserva in locale gli screenshot annotati e originali a piena risoluzione, così gli agenti possono esaminarli e ingrandirli tramite il bridge CLI di OpenWhispr",
         "retentionLabel": "Conserva le catture salvate:",
@@ -8082,6 +8085,8 @@
       "streamingUnsupported": "L'acquisizione vocale non è disponibile con un provider solo streaming: scrivi una nota",
       "cropShort": "Ritaglio",
       "fullShort": "Intero",
+      "newChatToggle": "Avvia una nuova chat prima di incollare (N)",
+      "newChatShort": "Nuova chat",
       "cancel": "Annulla (Esc)",
       "tools": {
         "circle": "Cerchio (D)",
@@ -8132,6 +8137,7 @@
       "openedBody": "Screenshot annotato copiato. Premi {{pasteKey}} per incollarlo.",
       "copiedForTitle": "Copiato per {{target}}",
       "pasteUnavailableBody": "Incolla automatico non disponibile. Premi {{pasteKey}} per incollare manualmente.",
+      "pasteNotReadBody": "Fai clic nella casella di chat in {{target}} e premi {{pasteKey}}.",
       "pasteFailedBody": "Incolla automatico non riuscito. Premi {{pasteKey}} per incollare lo screenshot.",
       "activationFailedBody": "Impossibile passare a {{target}}. Premi {{pasteKey}} per incollare lì lo screenshot."
     },

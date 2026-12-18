@@ -4027,3 +4027,82 @@ test("_pasteImageAndText places unpasted transcript on clipboard and forwards re
   assert.equal(result.reason, "target-changed");
   assert.equal(fakeClipboard.text, "Fix the button spacing");
 });
+
+test("_pasteImageAndText retries once via onPasteNotRead on PASTE_NOT_READ and preserves clipboard if still unread", async (t) => {
+  withDarwin(t);
+  const Manager = loadClipboardManager();
+  const manager = new Manager();
+  manager.checkAccessibilityPermissions = async () => true;
+  manager._sendRawPasteShortcut = async () => ({ pasted: true });
+  manager.pressEnter = async () => true;
+
+  const samplePng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2m8AAAAASUVORK5CYII=",
+    "base64"
+  );
+
+  // Case 1: First paste gets PASTE_NOT_READ, onPasteNotRead focuses chat input, second paste succeeds.
+  let attempts = 0;
+  let focusCalls = 0;
+  manager._pasteText = async () => {
+    attempts += 1;
+    return {
+      pasted: true,
+      readVerdict: Promise.resolve(attempts === 1 ? "PASTE_NOT_READ" : "PASTE_READ 18"),
+      restoreComplete: Promise.resolve(),
+    };
+  };
+  resetClipboard({ text: "prior-clipboard" });
+  const recovered = await manager._pasteImageAndText({
+    pngBuffer: samplePng,
+    transcript: "Check this layout",
+    autoSubmit: true,
+    allowClipboardFallback: true,
+    imageSettleMs: 0,
+    onPasteNotRead: async () => {
+      focusCalls += 1;
+      return true;
+    },
+  });
+  assert.equal(focusCalls, 1);
+  assert.equal(attempts, 2);
+  assert.equal(recovered.pasted, true);
+  assert.equal(recovered.autoSubmitted, true);
+
+  // Case 2: Still PASTE_NOT_READ after retry -> does not press Enter, does not restore/wipe clipboard.
+  attempts = 0;
+  focusCalls = 0;
+  let enterPressed = false;
+  manager.pressEnter = async () => {
+    enterPressed = true;
+    return true;
+  };
+  manager._pasteText = async () => {
+    attempts += 1;
+    return {
+      pasted: true,
+      readVerdict: Promise.resolve("PASTE_NOT_READ"),
+      restoreComplete: Promise.resolve(),
+    };
+  };
+  resetClipboard({ text: "prior-clipboard" });
+  const unread = await manager._pasteImageAndText({
+    pngBuffer: samplePng,
+    transcript: "Still no focused box",
+    autoSubmit: true,
+    allowClipboardFallback: true,
+    imageSettleMs: 0,
+    onPasteNotRead: async () => {
+      focusCalls += 1;
+      return true;
+    },
+  });
+  assert.equal(focusCalls, 1);
+  assert.equal(attempts, 2);
+  assert.equal(enterPressed, false);
+  assert.equal(unread.pasted, false);
+  assert.equal(unread.autoSubmitted, false);
+  assert.equal(unread.reason, "paste-not-read");
+  assert.equal(fakeClipboard.text, "Still no focused box");
+  assert.ok(fakeClipboard.image);
+});

@@ -3115,6 +3115,7 @@
         "permissionDescription": "Erlauben Sie die Bildschirmaufnahme in den Systemeinstellungen, damit OpenWhispr den Bildschirm erfassen kann, den Sie markieren.",
         "permissionRelaunch": "Berechtigung erteilt – starten Sie OpenWhispr neu, damit macOS den Zugriff auf die Bildschirmaufnahme anwendet.",
         "permissionButton": "Zugriff gewähren",
+        "advancedOptions": "Erweiterte Optionen",
         "defaultTargetLabel": "Standard-KI-Agent:",
         "targetLastUsed": "Zuletzt verwendeter Agent",
         "targetPrevious": "Vorherige App",
@@ -3124,6 +3125,8 @@
         "cropModeRegion": "Um Markierungen zuschneiden",
         "autoSubmitLabel": "Nach dem Einfügen automatisch senden",
         "autoSubmitDescription": "Drückt automatisch Enter, nachdem Screenshot und Transkript in Ihren Agenten eingefügt wurden",
+        "newChatLabel": "Neuen Chat starten",
+        "newChatDescription": "Öffnet vor dem Einfügen eine neue Unterhaltung in unterstützten Apps (Claude Desktop, ChatGPT Desktop, Antigravity)",
         "saveCapturesLabel": "Aufnahmen für KI-Agenten speichern",
         "saveCapturesDescription": "Bewahrt markierte und unbearbeitete Screenshots in voller Auflösung lokal auf, damit Agenten sie über die OpenWhispr-CLI-Bridge prüfen und vergrößern können",
         "retentionLabel": "Gespeicherte Aufnahmen aufbewahren:",
@@ -8058,6 +8061,8 @@
       "streamingUnsupported": "Sprachaufnahme ist mit einem reinen Streaming-Anbieter nicht verfügbar – tippen Sie stattdessen eine Notiz",
       "cropShort": "Ausschnitt",
       "fullShort": "Ganz",
+      "newChatToggle": "Vor dem Einfügen neuen Chat starten (N)",
+      "newChatShort": "Neuer Chat",
       "cancel": "Abbrechen (Esc)",
       "tools": {
         "circle": "Kreis (D)",
@@ -8108,6 +8113,7 @@
       "openedBody": "Annotierter Screenshot kopiert. Drücken Sie {{pasteKey}} zum Einfügen.",
       "copiedForTitle": "Für {{target}} kopiert",
       "pasteUnavailableBody": "Automatisches Einfügen nicht verfügbar. Drücken Sie {{pasteKey}}, um manuell einzufügen.",
+      "pasteNotReadBody": "Klicke in das Chat-Eingabefeld in {{target}} und drücke {{pasteKey}}.",
       "pasteFailedBody": "Automatisches Einfügen fehlgeschlagen. Drücken Sie {{pasteKey}}, um Ihren Screenshot einzufügen.",
       "activationFailedBody": "Wechsel zu {{target}} nicht möglich. Drücken Sie {{pasteKey}}, um Ihren Screenshot dort einzufügen."
     },

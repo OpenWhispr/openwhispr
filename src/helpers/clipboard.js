@@ -1355,6 +1355,7 @@ class ClipboardManager {
           resolve({
             method,
             session,
+            readVerdict: read,
             restoreComplete: read.then((verdict) => {
               debugLogger.debug(
                 "Fast paste finished",
@@ -3026,6 +3027,53 @@ Would you like to open System Settings now?`;
     return this._runKeystroke("xdotool", ["key", "--clearmodifiers", "Return"]);
   }
 
+  async pressShortcut(key, { shift = false, confirmTarget } = {}) {
+    if (typeof key !== "string" || !/^[a-z]$/i.test(key)) return false;
+    if (!(await confirmTarget?.())) return false;
+
+    const lower = key.toLowerCase();
+    const platform = process.platform;
+    if (platform === "darwin") {
+      const fastPasteBinary = this.resolveFastPasteBinary();
+      if (fastPasteBinary) {
+        const args = ["--shortcut", lower, ...(shift ? ["--shift"] : [])];
+        if (await this._runKeystroke(fastPasteBinary, args)) return true;
+      }
+      if (!this.canPasteWithOsascript()) return false;
+      const mods = shift ? "{command down, shift down}" : "{command down}";
+      return this._runKeystroke("osascript", [
+        "-e",
+        `tell application "System Events" to keystroke "${lower}" using ${mods}`,
+      ]);
+    }
+
+    if (platform === "win32") {
+      const sendKeys = shift ? `^+${lower}` : `^${lower}`;
+      return this._runKeystroke(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-WindowStyle",
+          "Hidden",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-Command",
+          `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${sendKeys}')`,
+        ],
+        { timeoutMs: 4000, windowsHide: true, env: windowsPowerShellEnv() }
+      );
+    }
+
+    if (!this.commandExists("xdotool")) return false;
+    await this._awaitModifierRelease?.();
+    return this._runKeystroke("xdotool", [
+      "key",
+      "--clearmodifiers",
+      shift ? `ctrl+shift+${lower}` : `ctrl+${lower}`,
+    ]);
+  }
+
   /**
    * Two-step paste for rich desktop/web AI composers: writes PNG to clipboard,
    * triggers raw paste (Cmd+V / Ctrl+V) so the app attaches the image, waits
@@ -3050,6 +3098,7 @@ Would you like to open System Settings now?`;
     allowClipboardFallback = true,
     imageSettleMs = 320,
     onImagePasted,
+    onPasteNotRead,
   } = {}) {
     const platform = process.platform;
     const originalClipboard = restoreClipboard ? this._saveClipboard() : null;
@@ -3072,56 +3121,105 @@ Would you like to open System Settings now?`;
       }
     }
 
-    clipboard.writeImage(image);
-    // Windows and Linux apply their own paste delays inside pasteWindows/pasteLinux.
-    if (platform === "darwin") {
-      await new Promise((r) => setTimeout(r, PASTE_DELAYS.darwin));
-    }
-
-    if (validateTarget && !(await validateTarget())) {
-      return {
-        pasted: false,
-        reason: "target-changed",
-        restoreComplete: Promise.resolve(),
-      };
-    }
-
-    const imagePasteResult = await this._sendRawPasteShortcut({ targetWindow, validateTarget });
-    if (imagePasteResult?.pasted === false) {
-      return {
-        pasted: false,
-        reason: imagePasteResult.reason || "image-paste-held-back",
-        restoreComplete: Promise.resolve(),
-      };
-    }
-    onImagePasted?.();
-
     const cleanTranscript = typeof transcript === "string" ? transcript.trim() : "";
-    let textPasted = true;
-    let textResult = null;
-    if (cleanTranscript) {
-      await new Promise((r) => setTimeout(r, imageSettleMs));
-      textResult = await this._pasteText(cleanTranscript, {
-        restoreClipboard: false,
-        transientTranscript: true,
-        allowClipboardFallback,
-        silentAccessibilityCheck: true,
-        targetWindow,
-        ...(validateTarget ? { validateTarget } : {}),
-      });
-      // Wait for macOS Chromium unicode typing / PASTE_READ to finish before pressing Enter.
-      await textResult?.restoreComplete;
-      if (textResult?.pasted === false) {
-        textPasted = false;
-        // transientTranscript skipped writing to clipboard; place the unpasted
-        // transcript on the clipboard so manual paste inserts the prompt rather
-        // than duplicating the image that already pasted.
-        if (allowClipboardFallback) {
-          try {
-            clipboard.writeText(cleanTranscript);
-          } catch {}
+
+    const attemptImageAndText = async () => {
+      clipboard.writeImage(image);
+      // Windows and Linux apply their own paste delays inside pasteWindows/pasteLinux.
+      if (platform === "darwin") {
+        await new Promise((r) => setTimeout(r, PASTE_DELAYS.darwin));
+      }
+
+      if (validateTarget && !(await validateTarget())) {
+        return { earlyReturn: { pasted: false, reason: "target-changed" } };
+      }
+
+      const imagePasteResult = await this._sendRawPasteShortcut({ targetWindow, validateTarget });
+      if (imagePasteResult?.pasted === false) {
+        return {
+          earlyReturn: {
+            pasted: false,
+            reason: imagePasteResult.reason || "image-paste-held-back",
+          },
+        };
+      }
+      onImagePasted?.();
+
+      let textPasted = true;
+      let textResult = null;
+      let readVerdict = null;
+      if (cleanTranscript) {
+        await new Promise((r) => setTimeout(r, imageSettleMs));
+        textResult = await this._pasteText(cleanTranscript, {
+          restoreClipboard: false,
+          transientTranscript: true,
+          allowClipboardFallback,
+          silentAccessibilityCheck: true,
+          targetWindow,
+          ...(validateTarget ? { validateTarget } : {}),
+        });
+        // Wait for macOS Chromium unicode typing / PASTE_READ to finish before pressing Enter.
+        await textResult?.restoreComplete;
+        readVerdict = textResult?.readVerdict ? await textResult.readVerdict : null;
+        if (textResult?.pasted === false) {
+          textPasted = false;
         }
       }
+
+      return { textPasted, textResult, readVerdict };
+    };
+
+    let attempt = await attemptImageAndText();
+    if (
+      !attempt.earlyReturn &&
+      attempt.readVerdict === "PASTE_NOT_READ" &&
+      typeof onPasteNotRead === "function"
+    ) {
+      const recovered = Boolean(await onPasteNotRead());
+      if (recovered) {
+        attempt = await attemptImageAndText();
+      }
+    }
+
+    if (attempt.earlyReturn) {
+      return {
+        ...attempt.earlyReturn,
+        restoreComplete: Promise.resolve(),
+      };
+    }
+
+    let { textPasted, textResult, readVerdict } = attempt;
+    if (readVerdict === "PASTE_NOT_READ") {
+      // Neither image nor text was read (e.g. target app had no focused input box).
+      // Keep the screenshot + prompt on the clipboard instead of restoring/wiping it.
+      textPasted = false;
+      if (allowClipboardFallback) {
+        try {
+          if (typeof clipboard.write === "function") {
+            clipboard.write({
+              image,
+              ...(cleanTranscript ? { text: cleanTranscript } : {}),
+            });
+          } else {
+            clipboard.writeImage(image);
+          }
+        } catch {}
+      }
+      return {
+        pasted: false,
+        autoSubmitted: false,
+        reason: "paste-not-read",
+        restoreComplete: Promise.resolve(),
+      };
+    }
+
+    if (!textPasted && cleanTranscript && allowClipboardFallback) {
+      // transientTranscript skipped writing to clipboard; place the unpasted
+      // transcript on the clipboard so manual paste inserts the prompt rather
+      // than duplicating the image that already pasted.
+      try {
+        clipboard.writeText(cleanTranscript);
+      } catch {}
     }
 
     let autoSubmitted = false;

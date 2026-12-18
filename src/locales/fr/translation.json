@@ -3121,6 +3121,7 @@
         "permissionDescription": "Autorisez l'enregistrement de l'écran dans Réglages Système pour qu'OpenWhispr puisse capturer l'écran que vous annotez.",
         "permissionRelaunch": "Autorisation accordée : relancez OpenWhispr pour que macOS applique l'accès à l'enregistrement de l'écran.",
         "permissionButton": "Autoriser l'accès",
+        "advancedOptions": "Options avancées",
         "defaultTargetLabel": "Agent IA par défaut :",
         "targetLastUsed": "Dernier agent utilisé",
         "targetPrevious": "App précédente",
@@ -3130,6 +3131,8 @@
         "cropModeRegion": "Recadrer autour des annotations",
         "autoSubmitLabel": "Envoyer automatiquement après le collage",
         "autoSubmitDescription": "Appuie automatiquement sur Enter après avoir collé la capture et la transcription dans votre agent",
+        "newChatLabel": "Démarrer un nouveau chat",
+        "newChatDescription": "Ouvre une nouvelle conversation avant de coller dans les apps compatibles (Claude Desktop, ChatGPT Desktop, Antigravity)",
         "saveCapturesLabel": "Enregistrer les captures pour les agents IA",
         "saveCapturesDescription": "Conserve en local les captures annotées et brutes en pleine résolution pour que les agents puissent les examiner et zoomer via le pont CLI d'OpenWhispr",
         "retentionLabel": "Conserver les captures enregistrées :",
@@ -8088,6 +8091,8 @@
       "streamingUnsupported": "La capture vocale n'est pas disponible avec un fournisseur en streaming uniquement : saisissez plutôt une note",
       "cropShort": "Recadré",
       "fullShort": "Plein",
+      "newChatToggle": "Démarrer un nouveau chat avant de coller (N)",
+      "newChatShort": "Nouveau chat",
       "cancel": "Annuler (Esc)",
       "tools": {
         "circle": "Cercle (D)",
@@ -8138,6 +8143,7 @@
       "openedBody": "Capture annotée copiée. Appuyez sur {{pasteKey}} pour la coller.",
       "copiedForTitle": "Copié pour {{target}}",
       "pasteUnavailableBody": "Collage automatique indisponible. Appuyez sur {{pasteKey}} pour coller manuellement.",
+      "pasteNotReadBody": "Cliquez dans la zone de saisie de {{target}} et appuyez sur {{pasteKey}}.",
       "pasteFailedBody": "Le collage automatique a échoué. Appuyez sur {{pasteKey}} pour coller votre capture.",
       "activationFailedBody": "Impossible de passer à {{target}}. Appuyez sur {{pasteKey}} pour y coller votre capture."
     },

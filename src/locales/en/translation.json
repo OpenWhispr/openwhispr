@@ -3115,6 +3115,7 @@
         "permissionDescription": "Grant Screen Recording access in System Settings so OpenWhispr can capture the display you annotate.",
         "permissionRelaunch": "Permission granted — relaunch OpenWhispr for macOS to apply Screen Recording access.",
         "permissionButton": "Grant Access",
+        "advancedOptions": "Advanced options",
         "defaultTargetLabel": "Default AI agent:",
         "targetLastUsed": "Last used agent",
         "targetPrevious": "Previous app",
@@ -3124,6 +3125,8 @@
         "cropModeRegion": "Crop around annotations",
         "autoSubmitLabel": "Auto-send after pasting",
         "autoSubmitDescription": "Press Enter automatically after pasting the screenshot and transcript into your agent",
+        "newChatLabel": "Start a new chat",
+        "newChatDescription": "Open a fresh conversation before pasting in supported apps (Claude Desktop, ChatGPT Desktop, Antigravity)",
         "saveCapturesLabel": "Save captures for AI agents",
         "saveCapturesDescription": "Keep full-resolution annotated and raw screenshots locally so agents can inspect and zoom via the OpenWhispr CLI bridge",
         "retentionLabel": "Keep saved captures:",
@@ -8058,6 +8061,8 @@
       "streamingUnsupported": "Voice capture unavailable with streaming-only provider — type a note instead",
       "cropShort": "Crop",
       "fullShort": "Full",
+      "newChatToggle": "Start a new chat before pasting (N)",
+      "newChatShort": "New chat",
       "cancel": "Cancel (Esc)",
       "tools": {
         "circle": "Circle (D)",
@@ -8108,6 +8113,7 @@
       "openedBody": "Annotated screenshot copied. Press {{pasteKey}} to paste.",
       "copiedForTitle": "Copied for {{target}}",
       "pasteUnavailableBody": "Automatic paste unavailable. Press {{pasteKey}} to paste manually.",
+      "pasteNotReadBody": "Click the chat box in {{target}} and press {{pasteKey}}.",
       "pasteFailedBody": "Automatic paste failed. Press {{pasteKey}} to paste your screenshot.",
       "activationFailedBody": "Couldn't switch to {{target}}. Press {{pasteKey}} to paste your screenshot there."
     },

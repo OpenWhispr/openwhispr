@@ -9,7 +9,7 @@ const {
   matchAgentTargets,
   resolveTargetForAppQuery,
 } = require("./annotateTargets");
-const { deliverAnnotation } = require("./annotateDelivery");
+const { deliverAnnotation, deliverTextToApp } = require("./annotateDelivery");
 const { saveCaptureFiles, deleteCaptureFiles } = require("./captureStorage");
 const { i18nMain } = require("./i18nMain");
 
@@ -363,21 +363,20 @@ class AnnotateWindowManager {
   }
 
   /**
-   * Voice handoff ("Send this to Claude"): if an attached region captureId is
-   * stashed for the current account, delivers the native lossless PNG directly
-   * via `deliverAnnotation()`. Otherwise opens `AnnotateOverlay` in standard
-   * `deliver` mode pre-targeted to that app with the spoken prompt pre-filled.
+   * Voice handoff ("Send this to Claude" / "Send a message to Gemini"):
+   * - If `includeScreenshot === false`, sends the text prompt directly to the
+   *   target app without capturing the screen or opening the crop overlay.
+   * - If an attached region captureId is stashed for the current account,
+   *   delivers the native lossless PNG directly via `deliverAnnotation()`.
+   * - Otherwise opens `AnnotateOverlay` in standard `deliver` mode pre-targeted
+   *   to that app with the spoken prompt pre-filled.
    */
   async deliverAttachedCapture(event, payload) {
     if (!isFromWindow(event, this.windowManager.agentWindow?.window)) {
       return { success: false, error: "unauthorized" };
     }
-    if (this.isScreenContextBlocked() || this.isAgentBlocked()) {
+    if (this.isAgentBlocked()) {
       return { success: false, error: "policy_blocked" };
-    }
-    const access = screenContextCapture.getAccessResult();
-    if (!access.supported) {
-      return { success: false, error: "unsupported" };
     }
 
     const wm = this.windowManager;
@@ -385,7 +384,72 @@ class AnnotateWindowManager {
     const prompt = typeof payload?.prompt === "string" ? payload.prompt.trim() : "";
     const captureId = typeof payload?.captureId === "string" ? payload.captureId.trim() : "";
     const autoSubmit = payload?.autoSubmit === true;
+    const newChat = payload?.newChat === true;
+    const includeScreenshot = payload?.includeScreenshot !== false;
     const currentAccountId = this._getActiveAccountId();
+
+    if (!includeScreenshot) {
+      if (!prompt) {
+        return { success: false, error: "empty_prompt" };
+      }
+      if (this.delivering || this.opening || this.isOpen()) {
+        return { success: false, error: "busy" };
+      }
+      this.delivering = true;
+      try {
+        const runningWindows = await discoverRunningWindows({
+          textEditMonitor: wm.textEditMonitor,
+          clipboardManager: this.clipboardManager,
+          platform: this.platform,
+        });
+        if (this.isAgentBlocked()) {
+          return { success: false, error: "policy_blocked" };
+        }
+        const targets = matchAgentTargets(runningWindows, {
+          previousTarget: null,
+          includeAssistant: false,
+        });
+        const resolvedTarget =
+          resolveTargetForAppQuery(targets, targetQuery) ||
+          (targetQuery ? null : targets.find((t) => t.running && t.id !== "clipboard") || null);
+        if (!resolvedTarget) {
+          return {
+            success: false,
+            error: "target_not_found",
+            availableTargets: targets
+              .filter((t) => t.running && t.id !== "clipboard")
+              .map((t) => t.label),
+          };
+        }
+
+        const result = await deliverTextToApp({
+          transcript: prompt,
+          target: resolvedTarget,
+          autoSubmit,
+          newChat,
+          clipboardManager: this.clipboardManager,
+          textEditMonitor: wm.textEditMonitor,
+          selectionManager: wm.selectionManager,
+          platform: this.platform,
+        });
+        return {
+          ...result,
+          deliveredVia: "text_only",
+          targetId: resolvedTarget.id,
+          targetLabel: resolvedTarget.label,
+        };
+      } finally {
+        this.delivering = false;
+      }
+    }
+
+    if (this.isScreenContextBlocked()) {
+      return { success: false, error: "policy_blocked" };
+    }
+    const access = screenContextCapture.getAccessResult();
+    if (!access.supported) {
+      return { success: false, error: "unsupported" };
+    }
 
     const stashed =
       captureId &&
@@ -438,6 +502,7 @@ class AnnotateWindowManager {
           transcript: prompt,
           target: resolvedTarget,
           autoSubmit,
+          newChat,
           clipboardManager: this.clipboardManager,
           textEditMonitor: wm.textEditMonitor,
           selectionManager: wm.selectionManager,
@@ -684,6 +749,7 @@ class AnnotateWindowManager {
 
     const transcript = typeof payload?.transcript === "string" ? payload.transcript : "";
     const autoSubmit = payload?.autoSubmit === true;
+    const newChat = payload?.newChat === true;
     const shouldSaveCapture = payload?.saveCapture === true;
     const retentionDays = Number.isInteger(payload?.retentionDays) ? payload.retentionDays : 0;
     const isRegionCrop = payload?.cropMode === "region";
@@ -835,6 +901,7 @@ class AnnotateWindowManager {
         transcript,
         target: resolvedTarget,
         autoSubmit,
+        newChat,
         clipboardManager: this.clipboardManager,
         textEditMonitor: this.windowManager.textEditMonitor,
         selectionManager: this.windowManager.selectionManager,

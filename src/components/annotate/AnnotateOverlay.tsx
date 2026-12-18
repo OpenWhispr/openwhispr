@@ -15,6 +15,7 @@ import {
   MicOff,
   Minimize,
   Monitor,
+  Plus,
   Send,
   Square,
   Terminal,
@@ -94,6 +95,15 @@ function cursorForCropDrag(kind: CropDragKind): string {
   }
 }
 
+function targetSupportsNewChat(target: AnnotateTarget | null): boolean {
+  if (!target) return false;
+  return (
+    (target.id === "claude" && target.variant === "desktop") ||
+    (target.id === "chatgpt" && target.variant === "desktop") ||
+    (target.id === "antigravity" && target.variant === "ide")
+  );
+}
+
 function targetIcon(target: AnnotateTarget) {
   if (target.variant === "assistant") return BrandMarkIcon;
   if (target.variant === "cli") return Terminal;
@@ -166,6 +176,9 @@ export default function AnnotateOverlay() {
   const [cropMode, setCropMode] = useState<AnnotateCropMode>(
     () => useSettingsStore.getState().annotateCropMode
   );
+  const [newChat, setNewChat] = useState<boolean>(
+    () => useSettingsStore.getState().annotateNewChat
+  );
   const [selectedTargetId, setSelectedTargetId] = useState<string>("previous");
   const [suggestedContextLabel, setSuggestedContextLabel] = useState<string | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -205,6 +218,8 @@ export default function AnnotateOverlay() {
   targetIdRef.current = selectedTargetId;
   const cropModeRef = useRef(cropMode);
   cropModeRef.current = cropMode;
+  const newChatRef = useRef(newChat);
+  newChatRef.current = newChat;
   const typedNoteRef = useRef(typedNote);
   typedNoteRef.current = typedNote;
   const voiceRef = useRef(voice);
@@ -416,6 +431,7 @@ export default function AnnotateOverlay() {
         transcript: combinedTranscript,
         targetId,
         autoSubmit: settings.annotateAutoSubmit,
+        newChat: newChatRef.current,
         saveCapture: settings.annotateSaveCaptures,
         retentionDays: settings.annotateCaptureRetentionDays,
       });
@@ -474,6 +490,7 @@ export default function AnnotateOverlay() {
 
       const settings = useSettingsStore.getState();
       setCropMode(settings.annotateCropMode);
+      setNewChat(settings.annotateNewChat);
       const forcedTarget = payload.initialTargetId
         ? payload.targets.find((item) => item.id === payload.initialTargetId)
         : null;
@@ -663,6 +680,7 @@ export default function AnnotateOverlay() {
       else if (letter === "a") setTool("arrow");
       else if (letter === "c" && !event.repeat)
         setCropMode((prev) => (prev === "full" ? "region" : "full"));
+      else if (letter === "n" && !event.repeat) setNewChat((prev) => !prev);
       else if (letter === "m" && !event.repeat) voiceRef.current.toggleMute();
       else if (event.key === "Backspace" && event.shiftKey) setStrokes([]);
     };
@@ -1359,6 +1377,25 @@ export default function AnnotateOverlay() {
                 : t("annotate.overlay.fullShort")}
             </span>
           </button>
+
+          {targetSupportsNewChat(selectedTarget) && (
+            <button
+              type="button"
+              disabled={submitting}
+              onMouseDown={preventFocus}
+              onClick={() => setNewChat((prev) => !prev)}
+              title={t("annotate.overlay.newChatToggle")}
+              aria-label={t("annotate.overlay.newChatToggle")}
+              aria-pressed={newChat}
+              className={cn(
+                "flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors",
+                newChat ? "bg-text-primary/20 text-primary" : idleButton
+              )}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{t("annotate.overlay.newChatShort")}</span>
+            </button>
+          )}
 
           <button
             type="button"

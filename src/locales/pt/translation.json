@@ -2307,6 +2307,7 @@
         "permissionDescription": "Conceda acesso à gravação de tela nos Ajustes do Sistema para que o OpenWhispr possa capturar a tela que você anota.",
         "permissionRelaunch": "Permissão concedida: reinicie o OpenWhispr para que o macOS aplique o acesso à gravação de tela.",
         "permissionButton": "Conceder acesso",
+        "advancedOptions": "Opções avançadas",
         "defaultTargetLabel": "Agente de IA padrão:",
         "targetLastUsed": "Último agente usado",
         "targetPrevious": "App anterior",
@@ -2316,6 +2317,8 @@
         "cropModeRegion": "Recortar ao redor das anotações",
         "autoSubmitLabel": "Enviar automaticamente após colar",
         "autoSubmitDescription": "Pressiona Enter automaticamente depois de colar a captura e a transcrição no seu agente",
+        "newChatLabel": "Iniciar um novo chat",
+        "newChatDescription": "Abre uma nova conversa antes de colar nos apps compatíveis (Claude Desktop, ChatGPT Desktop, Antigravity)",
         "saveCapturesLabel": "Salvar capturas para agentes de IA",
         "saveCapturesDescription": "Mantém localmente as capturas anotadas e originais em resolução total para que os agentes possam inspecionar e ampliar pela ponte CLI do OpenWhispr",
         "retentionLabel": "Manter capturas salvas:",
@@ -8088,6 +8091,8 @@
       "streamingUnsupported": "A captura de voz não está disponível com um provedor somente de streaming: digite uma nota",
       "cropShort": "Recorte",
       "fullShort": "Inteira",
+      "newChatToggle": "Iniciar um novo chat antes de colar (N)",
+      "newChatShort": "Novo chat",
       "cancel": "Cancelar (Esc)",
       "tools": {
         "circle": "Círculo (D)",
@@ -8138,6 +8143,7 @@
       "openedBody": "Captura anotada copiada. Pressione {{pasteKey}} para colar.",
       "copiedForTitle": "Copiado para {{target}}",
       "pasteUnavailableBody": "Colagem automática indisponível. Pressione {{pasteKey}} para colar manualmente.",
+      "pasteNotReadBody": "Clique na caixa de chat em {{target}} e pressione {{pasteKey}}.",
       "pasteFailedBody": "A colagem automática falhou. Pressione {{pasteKey}} para colar sua captura.",
       "activationFailedBody": "Não foi possível alternar para {{target}}. Pressione {{pasteKey}} para colar sua captura lá."
     },

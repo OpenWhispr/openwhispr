@@ -43,6 +43,7 @@ test("send_capture_to_app forwards active captureId and reports sent vs awaiting
     target: "Claude",
     prompt: "Fix alignment",
     autoSubmit: true,
+    includeScreenshot: true,
   });
 
   // When autoSubmit is false, report status: "pasted" so the assistant tells
@@ -91,7 +92,8 @@ test("send_capture_to_app forwards active captureId and reports sent vs awaiting
     false
   );
 
-  // Without an attached capture, awaiting_selection is NOT treated as already sent.
+  // Without an attached capture and with explicit include_screenshot: true,
+  // awaiting_selection is NOT treated as already sent.
   activeCaptureId = null;
   nextResult = {
     success: true,
@@ -99,9 +101,35 @@ test("send_capture_to_app forwards active captureId and reports sent vs awaiting
     targetId: "claude",
     targetLabel: "Claude",
   };
-  const waiting = await tool.execute({ target: "Claude", prompt: "Fix alignment" });
+  const waiting = await tool.execute({
+    target: "Claude",
+    prompt: "Fix alignment",
+    include_screenshot: true,
+  });
   assert.equal(waiting.success, true);
   assert.equal(waiting.data.status, "awaiting_selection");
+  assert.equal(calls.at(-1).includeScreenshot, true);
+
+  // Without an attached capture and without include_screenshot, defaults to text-only (no crop overlay).
+  autoSubmit = false;
+  nextResult = {
+    success: true,
+    delivered: true,
+    autoSubmitted: false,
+    targetLabel: "Gemini",
+    mode: "text-only",
+  };
+  const textOnly = await tool.execute({
+    target: "Gemini",
+    prompt: "Explore file access security",
+  });
+  assert.equal(textOnly.success, true);
+  assert.equal(textOnly.data.status, "pasted");
+  assert.equal(calls.at(-1).includeScreenshot, false);
+  assert.equal(calls.at(-1).captureId, null);
+  assert.match(textOnly.displayText, /Pasted prompt into Gemini/i);
+  assert.doesNotMatch(textOnly.displayText, /screenshot/i);
+  autoSubmit = true;
   assert.equal(
     isUnbackedClaim("I've sent the screenshot to Claude.", {
       turnCalls: [
@@ -120,13 +148,20 @@ test("send_capture_to_app forwards active captureId and reports sent vs awaiting
     true
   );
 
+  // Text-only calls require a non-empty prompt and never invoke annotateSendToApp.
+  const callsBeforeEmpty = calls.length;
+  const emptyPrompt = await tool.execute({ target: "Gemini" });
+  assert.equal(emptyPrompt.success, false);
+  assert.equal(emptyPrompt.data.status, "empty_prompt");
+  assert.equal(calls.length, callsBeforeEmpty);
+
   // Target not found surfaces available targets clearly.
   nextResult = {
     success: false,
     error: "target_not_found",
     availableTargets: ["Claude Code", "Cursor"],
   };
-  const missing = await tool.execute({ target: "UnknownApp" });
+  const missing = await tool.execute({ target: "UnknownApp", prompt: "Hello" });
   assert.equal(missing.success, false);
   assert.match(missing.displayText, /Claude Code, Cursor/);
 
@@ -178,4 +213,15 @@ test("send_capture_to_app forwards active captureId and reports sent vs awaiting
     }),
     true
   );
+
+  // new_chat argument forwards newChat: true to annotateSendToApp.
+  nextResult = {
+    success: true,
+    delivered: true,
+    autoSubmitted: false,
+    targetLabel: "Antigravity",
+    mode: "image-then-text",
+  };
+  await tool.execute({ target: "Antigravity", prompt: "Fresh thread", new_chat: true });
+  assert.equal(calls.at(-1).newChat, true);
 });

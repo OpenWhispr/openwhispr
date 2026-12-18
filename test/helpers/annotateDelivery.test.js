@@ -24,7 +24,10 @@ const {
   buildCaptureFilename,
   saveAnnotationPng,
   isTargetFrontmost,
+  resolveFocusChatShortcut,
+  resolveNewChatShortcut,
   deliverAnnotation,
+  deliverTextToApp,
 } = require("../../src/helpers/annotateDelivery");
 
 Module._load = origLoad;
@@ -449,4 +452,168 @@ test("path-and-text fallback waits for restoreComplete and writes unpasted promp
   assert.equal(events[0], "restored-original");
   assert.match(events[1], /^wrote:.*Inspect this$/);
   fs.rmSync(result.filePath, { force: true });
+});
+
+test("resolveFocusChatShortcut and resolveNewChatShortcut stay scoped to safe desktop/IDE targets", () => {
+  assert.deepEqual(resolveFocusChatShortcut({ id: "antigravity", variant: "ide" }), {
+    key: "l",
+    shift: false,
+  });
+  assert.deepEqual(resolveFocusChatShortcut({ id: "cursor", variant: "ide" }), {
+    key: "l",
+    shift: false,
+  });
+  assert.equal(resolveFocusChatShortcut({ id: "claude", variant: "web" }), null);
+
+  assert.deepEqual(resolveNewChatShortcut({ id: "claude", variant: "desktop" }, "darwin"), {
+    key: "n",
+    shift: false,
+  });
+  assert.deepEqual(resolveNewChatShortcut({ id: "chatgpt", variant: "desktop" }, "darwin"), {
+    key: "n",
+    shift: false,
+  });
+  assert.deepEqual(resolveNewChatShortcut({ id: "chatgpt", variant: "desktop" }, "win32"), {
+    key: "o",
+    shift: true,
+  });
+  assert.deepEqual(resolveNewChatShortcut({ id: "antigravity", variant: "ide" }, "darwin"), {
+    key: "n",
+    shift: false,
+  });
+  // Never sends Cmd+N / Cmd+Shift+O into browsers or Cursor's editor.
+  assert.equal(resolveNewChatShortcut({ id: "claude", variant: "web" }), null);
+  assert.equal(resolveNewChatShortcut({ id: "chatgpt", variant: "web" }), null);
+  assert.equal(resolveNewChatShortcut({ id: "cursor", variant: "ide" }), null);
+});
+
+test("deliverAnnotation sends newChat shortcut before pasting for Antigravity and passes onPasteNotRead retry", async () => {
+  const calls = [];
+  const notices = [];
+  const result = await deliverAnnotation({
+    pngBuffer: SAMPLE_PNG,
+    transcript: "Inspect customer query",
+    target: {
+      id: "antigravity",
+      label: "Antigravity",
+      variant: "ide",
+      deliveryMode: "image-then-text",
+      pid: 902,
+    },
+    autoSubmit: false,
+    newChat: true,
+    platform: "darwin",
+    textEditMonitor: {
+      activatePid: async () => true,
+      _readFrontmostPid: async () => 902,
+    },
+    clipboardManager: {
+      copyImageToClipboard: () => {},
+      pressShortcut: async (key, opts) => {
+        calls.push(["shortcut", key, Boolean(opts?.shift)]);
+        return true;
+      },
+      pasteImageAndText: async (opts) => {
+        calls.push(["pasteImageAndText", typeof opts.onPasteNotRead === "function"]);
+        await opts.onPasteNotRead?.();
+        return { pasted: false, autoSubmitted: false, reason: "paste-not-read" };
+      },
+    },
+    notify: (...args) => notices.push(args),
+  });
+
+  assert.deepEqual(calls, [
+    ["shortcut", "n", false],
+    ["pasteImageAndText", true],
+    ["shortcut", "l", false],
+  ]);
+  assert.equal(result.delivered, false);
+  assert.equal(result.fallbackCopied, true);
+  assert.equal(result.reason, "paste-not-read");
+  assert.equal(notices.length, 1);
+  assert.match(notices[0][1], /chat box/i);
+  fs.rmSync(result.filePath, { force: true });
+});
+
+test("deliverTextToApp pastes text-only without touching images, retries on PASTE_NOT_READ, and opens closed web agents", async () => {
+  const calls = [];
+  let pasteAttempts = 0;
+  const ideResult = await deliverTextToApp({
+    transcript: "Explore file access security",
+    target: {
+      id: "antigravity",
+      label: "Antigravity",
+      variant: "ide",
+      deliveryMode: "image-then-text",
+      pid: 905,
+    },
+    autoSubmit: true,
+    newChat: false,
+    platform: "darwin",
+    textEditMonitor: {
+      activatePid: async () => true,
+      _readFrontmostPid: async () => 905,
+    },
+    clipboardManager: {
+      copyImageToClipboard: () => {
+        calls.push("UNEXPECTED_IMAGE_COPY");
+      },
+      pressShortcut: async (key) => {
+        calls.push(["shortcut", key]);
+        return true;
+      },
+      pasteText: async (text) => {
+        pasteAttempts += 1;
+        calls.push(["pasteText", text]);
+        return {
+          pasted: true,
+          readVerdict: Promise.resolve(pasteAttempts === 1 ? "PASTE_NOT_READ" : "PASTE_READ 12"),
+          restoreComplete: Promise.resolve(),
+        };
+      },
+      pressEnter: async () => {
+        calls.push("pressEnter");
+        return true;
+      },
+    },
+    notify: () => {},
+  });
+
+  assert.equal(ideResult.success, true);
+  assert.equal(ideResult.delivered, true);
+  assert.equal(ideResult.autoSubmitted, true);
+  assert.equal(ideResult.mode, "text-only");
+  assert.deepEqual(calls, [
+    ["pasteText", "Explore file access security"],
+    ["shortcut", "l"],
+    ["pasteText", "Explore file access security"],
+    "pressEnter",
+  ]);
+
+  // Closed web agent copies prompt text and opens URL without capturing any screenshot.
+  let copiedText = "";
+  let openedUrl = "";
+  const webResult = await deliverTextToApp({
+    transcript: "Explore file access security",
+    target: {
+      id: "gemini",
+      label: "Gemini",
+      variant: "web",
+      deliveryMode: "open-url-clipboard",
+      launchUrl: "https://gemini.google.com",
+    },
+    clipboardManager: {
+      writeClipboard: async (text) => {
+        copiedText = text;
+      },
+    },
+    openExternal: async (url) => {
+      openedUrl = url;
+    },
+    notify: () => {},
+  });
+  assert.equal(webResult.success, true);
+  assert.equal(webResult.mode, "opened-url");
+  assert.equal(copiedText, "Explore file access security");
+  assert.equal(openedUrl, "https://gemini.google.com");
 });

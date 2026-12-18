@@ -3,13 +3,14 @@ import type { ToolDefinition, ToolResult } from "./ToolRegistry";
 export interface ScreenHandoffDeps {
   getActiveCaptureId: () => string | null;
   getAutoSubmit: () => boolean;
+  getNewChat?: () => boolean;
 }
 
 export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinition {
   return {
     name: "send_capture_to_app",
     description:
-      "Send the user's attached screen region (or open the screen selection overlay if none is attached yet) to a coding agent or external app such as Claude, Claude Code, Cursor, ChatGPT, Codex, Gemini, Antigravity, Grok, or a running terminal.",
+      "Send a prompt and/or screen capture to a coding agent or external app such as Claude, Claude Code, Cursor, ChatGPT, Codex, Gemini, Antigravity, Grok, or a running terminal. Sends text-only by default when no screen region is attached; set include_screenshot to true only when the user asks to share a screenshot or what is on their screen.",
     parameters: {
       type: "object",
       properties: {
@@ -21,7 +22,17 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
         prompt: {
           type: "string",
           description:
-            "Optional instructions or question to send alongside the screenshot to the target app.",
+            "Instructions, message, or question to send to the target app (required when not sending a screenshot).",
+        },
+        include_screenshot: {
+          type: "boolean",
+          description:
+            "Set to true ONLY when a screen region is attached or the user explicitly asks to send a screenshot, screen region, or what they are looking at. Leave false for text-only messages or prompts.",
+        },
+        new_chat: {
+          type: "boolean",
+          description:
+            "Set to true when the user explicitly asks to start a new chat in the target app.",
         },
       },
       required: ["target"],
@@ -45,18 +56,33 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
         return {
           success: false,
           data: { status: "unavailable" },
-          displayText: "Screen handoff is not available on this platform.",
+          displayText: "App handoff is not available on this platform.",
         };
       }
 
       try {
         const captureId = deps.getActiveCaptureId();
+        const includeScreenshot =
+          typeof args.include_screenshot === "boolean"
+            ? args.include_screenshot
+            : Boolean(captureId);
+        if (!includeScreenshot && !prompt) {
+          return {
+            success: false,
+            data: { status: "empty_prompt" },
+            displayText: "Missing message or prompt to send.",
+          };
+        }
         const autoSubmit = deps.getAutoSubmit();
+        const newChat =
+          typeof args.new_chat === "boolean" ? args.new_chat : Boolean(deps.getNewChat?.());
         const result = await sendToApp({
-          captureId,
+          captureId: includeScreenshot ? captureId : null,
           target,
           prompt,
           autoSubmit,
+          includeScreenshot,
+          ...(newChat ? { newChat: true } : {}),
         });
 
         if (!result?.success) {
@@ -85,11 +111,16 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
           return {
             success: false,
             data: { status: result?.error || "failed" },
-            displayText: `Couldn't send capture to ${target}: ${result?.error || "unknown error"}`,
+            displayText: `Couldn't send to ${target}: ${result?.error || "unknown error"}`,
           };
         }
 
         const targetName = result.targetLabel || target;
+        const itemLabel = includeScreenshot
+          ? prompt
+            ? "screenshot and prompt"
+            : "screenshot"
+          : "prompt";
         if (result.awaitingSelection) {
           return {
             success: true,
@@ -114,8 +145,8 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
             },
             displayText:
               result.mode === "clipboard-only"
-                ? "Copied screenshot to clipboard."
-                : `Copied screenshot for ${targetName} (press paste in ${targetName}).`,
+                ? `Copied ${itemLabel} to clipboard.`
+                : `Copied ${itemLabel} for ${targetName} (press paste in ${targetName}).`,
           };
         }
 
@@ -128,7 +159,7 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
               destination: targetName,
               mode: result.mode,
             },
-            displayText: `Opened ${targetName} in your browser and copied the screenshot to the clipboard (press paste to attach it).`,
+            displayText: `Opened ${targetName} in your browser and copied the ${itemLabel} to the clipboard (press paste to insert it).`,
           };
         }
 
@@ -137,7 +168,9 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
 
         if (
           !didAutoSubmit &&
-          (result.mode === "image-then-text" || result.mode === "path-and-text")
+          (result.mode === "image-then-text" ||
+            result.mode === "path-and-text" ||
+            result.mode === "text-only")
         ) {
           return {
             success: true,
@@ -148,9 +181,7 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
               autoSubmitted: false,
               mode: result.mode,
             },
-            displayText: prompt
-              ? `Pasted screenshot and prompt into ${targetName} (ready to send).`
-              : `Pasted screenshot into ${targetName} (ready to send).`,
+            displayText: `Pasted ${itemLabel} into ${targetName} (ready to send).`,
           };
         }
 
@@ -163,13 +194,13 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
             ...(didAutoSubmit ? { autoSubmitted: true } : {}),
             mode: result.mode ?? null,
           },
-          displayText: `Sent screenshot to ${targetName}.`,
+          displayText: `Sent ${itemLabel} to ${targetName}.`,
         };
       } catch (error) {
         return {
           success: false,
           data: { status: "error" },
-          displayText: `Failed to send capture to ${target}: ${(error as Error).message}`,
+          displayText: `Failed to send to ${target}: ${(error as Error).message}`,
         };
       }
     },

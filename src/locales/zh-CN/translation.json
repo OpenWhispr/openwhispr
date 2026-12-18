@@ -2343,6 +2343,7 @@
         "permissionDescription": "请在系统设置中授予屏幕录制权限，以便 OpenWhispr 截取你要标注的屏幕。",
         "permissionRelaunch": "权限已授予——请重新启动 OpenWhispr，让 macOS 应用屏幕录制权限。",
         "permissionButton": "授予权限",
+        "advancedOptions": "高级选项",
         "defaultTargetLabel": "默认 AI 智能体：",
         "targetLastUsed": "上次使用的智能体",
         "targetPrevious": "上一个应用",
@@ -2352,6 +2353,8 @@
         "cropModeRegion": "围绕标注区域裁剪",
         "autoSubmitLabel": "粘贴后自动发送",
         "autoSubmitDescription": "将截图和转写文本粘贴到智能体后自动按下 Enter",
+        "newChatLabel": "新建对话",
+        "newChatDescription": "在支持的应用（Claude Desktop、ChatGPT Desktop、Antigravity）中粘贴前自动开启新对话",
         "saveCapturesLabel": "为 AI 智能体保存截图",
         "saveCapturesDescription": "在本地保留全分辨率的标注截图和原始截图，以便智能体通过 OpenWhispr CLI 桥接查看和放大",
         "retentionLabel": "保留已保存的截图：",
@@ -8058,6 +8061,8 @@
       "streamingUnsupported": "仅支持流式传输的服务商无法使用语音输入——请改为输入备注",
       "cropShort": "裁剪",
       "fullShort": "全屏",
+      "newChatToggle": "粘贴前新建对话 (N)",
+      "newChatShort": "新对话",
       "cancel": "取消 (Esc)",
       "tools": {
         "circle": "圈选 (D)",
@@ -8108,6 +8113,7 @@
       "openedBody": "带标注的截图已复制。按 {{pasteKey}} 粘贴。",
       "copiedForTitle": "已为 {{target}} 复制",
       "pasteUnavailableBody": "无法自动粘贴。请按 {{pasteKey}} 手动粘贴。",
+      "pasteNotReadBody": "请点击 {{target}} 中的聊天输入框，然后按 {{pasteKey}}。",
       "pasteFailedBody": "自动粘贴失败。请按 {{pasteKey}} 粘贴截图。",
       "activationFailedBody": "无法切换到 {{target}}。请按 {{pasteKey}} 在那里粘贴截图。"
     },

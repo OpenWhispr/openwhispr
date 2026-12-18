@@ -704,3 +704,51 @@ test("confirmAssistantAttachAndSubmit requires ready and dismissAssistantAttach 
   assert.deepEqual(result, { success: false, cancelled: true });
   assert.equal(showCallsAfterHide, 0);
 });
+
+test("deliverAttachedCapture with includeScreenshot: false sends text-only without opening the crop overlay", async () => {
+  createdWindows.length = 0;
+  const agentWin = new FakeBrowserWindow({});
+  const pastedTexts = [];
+  const wm = makeWindowManager({
+    agentWindow: { window: agentWin, isRecording: () => false },
+    textEditMonitor: {
+      captureTargetPid: async () => 123,
+      getTargetWindowBounds: async () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      activatePid: async () => true,
+      _readFrontmostPid: async () => 777,
+      listRunningWindows: async () => [
+        {
+          pid: 777,
+          appName: "Google Chrome",
+          bundleId: "com.google.Chrome",
+          windowTitles: ["Google Gemini - Google Chrome"],
+        },
+      ],
+    },
+  });
+  const manager = new AnnotateWindowManager(wm, {
+    platform: "darwin",
+    clipboardManager: {
+      pasteText: async (text) => {
+        pastedTexts.push(text);
+        return { pasted: true, restoreComplete: Promise.resolve() };
+      },
+      pressEnter: async () => true,
+    },
+  });
+
+  const res = await manager.deliverAttachedCapture(eventFrom(agentWin), {
+    target: "Gemini",
+    prompt: "Explore file access security",
+    includeScreenshot: false,
+    autoSubmit: false,
+  });
+
+  assert.equal(res.success, true);
+  assert.equal(res.delivered, true);
+  assert.equal(res.deliveredVia, "text_only");
+  assert.equal(res.mode, "text-only");
+  assert.equal(res.awaitingSelection, undefined);
+  assert.equal(manager.isOpen(), false);
+  assert.deepEqual(pastedTexts, ["Explore file access security"]);
+});

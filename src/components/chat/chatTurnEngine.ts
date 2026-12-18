@@ -884,6 +884,7 @@ export function createChatTurnEngine(
               ? {
                   getActiveCaptureId: () => turnOptions.getActiveCaptureId?.() ?? null,
                   getAutoSubmit: () => getSettings().annotateAutoSubmit,
+                  getNewChat: () => getSettings().annotateNewChat,
                 }
               : undefined,
           skills: skillsEnabled
