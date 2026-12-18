@@ -59,6 +59,8 @@ export type BubbleMessage =
 export interface BubbleStatusOptions {
   /** retry / retry-kept: what the status tab says. */
   message?: BubbleMessage;
+  /** recover: the saved text so the status tab's copy button can copy it in place. */
+  text?: string;
 }
 export interface BubbleMenuContext {
   /** "Into {target}" under Translate (Settings › Bubble › Assistant › Translate). */
@@ -91,7 +93,7 @@ interface NativeDictation {
   setPractice(visible: boolean): Promise<void>;
   /**
    * processing · success · retry (nothing kept: Retry listens again) · retry-kept (the recording
-   * is kept: Retry sends onRetry) · recover (the text is kept in the app: the bubble offers to open it)
+   * is kept: Retry sends onRetry) · recover (the text is kept in Home and offered for 1-tap copy)
    */
   setStatus(status: BubbleStatusValue, options?: BubbleStatusOptions): Promise<void>;
   /** Writes the text where the dictation started; `highlight` keeps edited words selected for 1.2 s. */
@@ -231,6 +233,7 @@ export const dictationEvents = AndroidDictation
       onOpenApp: () => void;
       onCancel: () => void;
       onOpenResult: () => void;
+      onResultCopied: () => void;
       onOpenPlans: () => void;
       onOpenSignIn: () => void;
       onOpenModels: () => void;

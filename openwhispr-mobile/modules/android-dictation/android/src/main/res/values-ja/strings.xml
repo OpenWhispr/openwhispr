@@ -23,6 +23,7 @@
   <string name="ow_status_still_writing">まだ作成中…</string>
   <string name="ow_status_saved">保存しました</string>
   <string name="ow_status_open">開く</string>
+  <string name="ow_status_copy">コピー</string>
   <string name="ow_status_no_speech">聞き取れませんでした</string>
   <string name="ow_status_offline">接続なし</string>
   <string name="ow_status_retry">再試行</string>

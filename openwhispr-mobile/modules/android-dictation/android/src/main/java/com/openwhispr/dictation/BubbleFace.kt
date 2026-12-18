@@ -21,7 +21,7 @@ object BubbleMotion {
   val standard = PathInterpolator(0.2f, 0f, 0f, 1f)
   val emphasizedDecelerate = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
   val emphasizedAccelerate = PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
-  val easeOut = PathInterpolator(0f, 0f, 0.2f, 1f)
+  val easeOut = PathInterpolator(0.23f, 1f, 0.32f, 1f)
   val easeIn = PathInterpolator(0.4f, 0f, 1f, 1f)
   /** "Remove animations" (animator duration scale 0): motion that only decorates is left out. */
   fun reduced(context: android.content.Context): Boolean =

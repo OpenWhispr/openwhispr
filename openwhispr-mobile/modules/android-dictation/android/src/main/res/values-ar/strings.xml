@@ -23,6 +23,7 @@
   <string name="ow_status_still_writing">ما زلت أكتب…</string>
   <string name="ow_status_saved">تم الحفظ</string>
   <string name="ow_status_open">فتح</string>
+  <string name="ow_status_copy">نسخ</string>
   <string name="ow_status_no_speech">لم أسمعك</string>
   <string name="ow_status_offline">لا يوجد اتصال</string>
   <string name="ow_status_retry">أعد المحاولة</string>

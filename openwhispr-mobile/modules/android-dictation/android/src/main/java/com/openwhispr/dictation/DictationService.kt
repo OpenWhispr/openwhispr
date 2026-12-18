@@ -109,8 +109,10 @@ class DictationService : Service() {
   private var keyTakeResting = false
   /** Offer the resting take in the next text box outside the app: set by each visit to the app. */
   private var offerKeyTake = false
-  /** Saved text the user hasn't opened yet: a glass dot on the bubble. */
+  /** Saved text the user hasn't opened or copied yet: a glass dot on the bubble. */
   private var unseen = false
+  /** Saved text held while the bubble's StatusTab offers 1-tap copy in place. */
+  private var savedText: String? = null
   private var typing = false
   private var keyboardTop: Int? = null
   private var dockRight = true
@@ -318,6 +320,7 @@ class DictationService : Service() {
       }
       if (state == BubbleState.RECOVER) setState(BubbleState.READY)
       // Home shows the saved text, so it has been seen.
+      savedText = null
       if (unseen) { unseen = false; face?.unseen = false }
       tab.hide(false)
     }
@@ -620,6 +623,21 @@ class DictationService : Service() {
    * alone, that tab goes and the take rests until the next visit to the app offers it again.
    */
   private fun showTab(message: StatusMessage, again: Boolean = false) {
+    if (message == StatusMessage.SAVED && !again && BubbleMenuPolicy.savedCanCopy(savedText)) {
+      tab.show(
+        TabMessage(
+          label = getString(R.string.ow_status_saved),
+          onAction = ::copySaved,
+          onLabel = ::copySaved,
+          actionIcon = TabActionIcon.COPY,
+          actionDescription = getString(R.string.ow_status_copy),
+          holdMs = BubbleMenuPolicy.holdFor(StatusMessage.SAVED),
+        ),
+        bubbleRect(),
+        dockRight,
+      ) { tabGone(StatusMessage.SAVED) }
+      return
+    }
     val (label, offer) = words(message)
     val action = if (again) getString(R.string.ow_bubble_retry) else offer
     val run: (() -> Unit)? = when {
@@ -673,6 +691,7 @@ class DictationService : Service() {
   /** The tab left by itself: a failed take's offer goes with it; saved text keeps its dot. */
   private fun tabGone(message: StatusMessage) {
     if (message == StatusMessage.STILL_WRITING) return
+    if (message == StatusMessage.SAVED) savedText = null
     if (state == BubbleState.RETRY) dismiss()
     else if (state == BubbleState.RECOVER) setState(BubbleState.READY)
   }
@@ -989,7 +1008,7 @@ class DictationService : Service() {
       DebugLog.event('W', "bubble", "begin.ignored", "state" to state, "reason" to if (stopping) "stopping" else "not_ready")
       return
     }
-    retryKept = false
+    retryKept = false; savedText = null
     run = DebugLogFormat.runId(when (next) { BubbleMode.DICTATE -> 'd'; BubbleMode.TRANSLATE -> 't'; else -> 'a' })
     DebugLog.event('I', "bubble", "begin", "run" to run, "mode" to next.wire, "keyboard" to typing)
     if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -1079,12 +1098,35 @@ class DictationService : Service() {
   private fun targetApp(): String = InsertionService.instance?.targetApp.orEmpty()
   private fun dismiss() {
     if (state != BubbleState.RETRY && state != BubbleState.RECOVER) return
-    retryKept = false
+    retryKept = false; savedText = null
     InsertionService.instance?.clearTarget()
     deliver("onDismiss")
     setState(BubbleState.READY)
   }
+  private fun copySaved() {
+    if (state != BubbleState.RECOVER) return
+    val text = savedText ?: return
+    savedText = null
+    unseen = false; face?.unseen = false
+    val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("OpenWhispr", text))
+    DebugLog.event('I', "ins", "clipboard", "run" to run, "chars" to text.length, "source" to "saved_tab")
+    face?.performHapticFeedback(HapticFeedbackConstants.CONFIRM.takeIf { Build.VERSION.SDK_INT >= 30 } ?: HapticFeedbackConstants.CLOCK_TICK)
+    emit?.invoke("onResultCopied", emptyMap())
+    tab.show(
+      TabMessage(
+        label = getString(R.string.ow_status_copied),
+        actionIcon = TabActionIcon.COPIED_CHECK,
+        holdMs = BubbleMenuPolicy.COPIED_CONFIRM_HOLD_MS,
+      ),
+      bubbleRect(),
+      dockRight,
+    ) {
+      if (state == BubbleState.RECOVER) setState(BubbleState.READY)
+    }
+  }
   private fun openResult() {
+    savedText = null
     unseen = false; face?.unseen = false
     tab.hide()
     emit?.invoke("onOpenResult", emptyMap())
@@ -1132,6 +1174,7 @@ class DictationService : Service() {
       "success" -> succeed()
       "retry", "retry-kept", "error" -> fail(StatusMessage.fromWire(options["message"] as? String) ?: StatusMessage.FAILED)
       "recover", "copied" -> {
+        savedText = if (value == "recover") (options["text"] as? String)?.takeIf { it.isNotEmpty() } else null
         setState(BubbleState.RECOVER)
         unseen = true; face?.unseen = true
         face?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -1154,6 +1197,7 @@ class DictationService : Service() {
     handler.removeCallbacks(settleDone); handler.postDelayed(settleDone, 400)
   }
   override fun onDestroy() {
+    savedText = null
     handler.removeCallbacksAndMessages(null); snap?.cancel(); shrinking?.cancel(); pcm?.end(false); pcm = null; recorder?.close(); recorder = null
     tab.hide(false); toast.hide(false)
     target?.let { runCatching { overlays.removeView(it) } }; target = null; targetCircle = null
