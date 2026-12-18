@@ -983,6 +983,15 @@ UI icons come from `src/components/icons/` (vendored Nucleo core outline compone
 6. **Always set explicit `width`/`height`** matching the CSS size, to reserve layout space before decode. Add `decoding="async"` and `draggable={false}` (in Electron a draggable image can be dragged out of the window).
 7. **Assets under 4 KB are inlined** by Vite as base64 data URIs, so they will not appear in `dist/assets/`. Grep the JS chunks for `data:image/webp;base64,` before concluding an asset went missing.
 
+### Local Builds and Smoke Tests (macOS)
+
+To see a change in the packaged app, use the `local-builds` skill (`.claude/skills/local-builds/SKILL.md`); `docs/local-builds.md` is the full reference.
+
+- `npm run local:smoke -- <ref>` builds a branch or commit in the worktree `../openwhispr-build` and runs it in the foreground on a throwaway profile. It leaves the user's checkout, installed app and data alone, so it is safe to run. For uncommitted changes: `npm run local:smoke -- $(git stash create)`
+- `npm run local:install` builds `origin/main` and replaces `/Applications/OpenWhispr.app`, backing up the profile first. Run it only when the user asks
+- `npm run local:setup-signing` creates the user's self-signed "OpenWhispr Local" signing identity. Leave it to the user
+- Don't hand-run `npm run pack` in the user's checkout or copy `resources/bin` between checkouts
+
 ### Adding New Features
 
 1. **New IPC Channel**: Add to both ipcHandlers.js and preload.js
