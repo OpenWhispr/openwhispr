@@ -19,7 +19,7 @@ OpenWhispr.exe --log-level=debug
 Add to your `.env` file and restart:
 
 ```
-OPENWHISPR_LOG_LEVEL=debug
+LOCALWHISPR_LOG_LEVEL=debug
 ```
 
 **Env file locations:**
@@ -97,6 +97,6 @@ When reporting issues:
 
 Debug mode is off by default. To ensure it's disabled:
 
-- Turn off **Debug mode** in **Settings → System → Debug Logging** (this sets `OPENWHISPR_LOG_LEVEL=info` in `.env`)
+- Turn off **Debug mode** in **Settings → System → Debug Logging** (this sets `LOCALWHISPR_LOG_LEVEL=info` in `.env`)
 - Remove `--log-level=debug` from command
-- Remove `OPENWHISPR_LOG_LEVEL` from `.env`
+- Remove `LOCALWHISPR_LOG_LEVEL` from `.env`

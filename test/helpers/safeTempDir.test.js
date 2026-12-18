@@ -34,7 +34,7 @@ test(
 
     const dir = getSafeTempDir();
 
-    assert.equal(dir, path.join(systemTemp, `openwhispr-${process.getuid()}`));
+    assert.equal(dir, path.join(systemTemp, `localwhispr-${process.getuid()}`));
     assert.equal(modeOf(dir), 0o700);
     assert.equal(fs.lstatSync(dir).uid, process.getuid());
     assert.equal(getSafeTempDir(), dir);
@@ -50,7 +50,7 @@ test("a temp dir that is already per-user (macOS) is used as is", posixOnly, (t)
 
 test("a directory name someone else can write to is not trusted", posixOnly, (t) => {
   const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
-  const planted = path.join(systemTemp, `openwhispr-${process.getuid()}`);
+  const planted = path.join(systemTemp, `localwhispr-${process.getuid()}`);
   fs.mkdirSync(planted);
   fs.chmodSync(planted, 0o777);
 
@@ -66,7 +66,7 @@ test("a directory name someone else can write to is not trusted", posixOnly, (t)
 test("a symlink in place of the directory is not followed", posixOnly, (t) => {
   const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
   const target = fs.mkdtempSync(path.join(systemTemp, "elsewhere-"));
-  const planted = path.join(systemTemp, `openwhispr-${process.getuid()}`);
+  const planted = path.join(systemTemp, `localwhispr-${process.getuid()}`);
   fs.symlinkSync(target, planted);
 
   const dir = getSafeTempDir();
@@ -79,7 +79,7 @@ test("a symlink in place of the directory is not followed", posixOnly, (t) => {
 
 test("our own directory that lost its 0700 is tightened and kept", posixOnly, (t) => {
   const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
-  const named = path.join(systemTemp, `openwhispr-${process.getuid()}`);
+  const named = path.join(systemTemp, `localwhispr-${process.getuid()}`);
   fs.mkdirSync(named);
   fs.chmodSync(named, 0o755);
 
@@ -106,7 +106,7 @@ test("the directory comes back after a temp cleaner removed it", posixOnly, (t) 
 
 test("owner permissions are restored before and after caching", posixOnly, (t) => {
   const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o755);
-  const dir = path.join(systemTemp, `openwhispr-${process.getuid()}`);
+  const dir = path.join(systemTemp, `localwhispr-${process.getuid()}`);
   fs.mkdirSync(dir, { mode: 0o500 });
   assert.equal(getSafeTempDir(), dir);
   assert.equal(modeOf(dir), 0o700);
@@ -163,14 +163,14 @@ test(
     mkdir.mock.restore();
     mkdtemp.mock.restore();
     const recovered = getUserTempDir();
-    assert.equal(recovered, path.join(systemTemp, `openwhispr-${process.getuid()}`));
+    assert.equal(recovered, path.join(systemTemp, `localwhispr-${process.getuid()}`));
     assert.equal(modeOf(recovered), 0o700);
   }
 );
 
 test("an unusable mkdtemp fallback directory is removed before throwing", posixOnly, (t) => {
   const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
-  const planted = path.join(systemTemp, `openwhispr-${process.getuid()}`);
+  const planted = path.join(systemTemp, `localwhispr-${process.getuid()}`);
   fs.mkdirSync(planted);
   fs.chmodSync(planted, 0o777);
   const realMkdtemp = fs.mkdtempSync;

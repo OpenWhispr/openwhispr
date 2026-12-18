@@ -33,7 +33,7 @@ while (( $# )); do
   shift
 done
 
-INSTALL_PATH="${OPENWHISPR_INSTALL_PATH:-/Applications/OpenWhispr.app}"
+INSTALL_PATH="${LOCALWHISPR_INSTALL_PATH:-/Applications/OpenWhispr.app}"
 PROFILE_DIR="$HOME/Library/Application Support/open-whispr"
 BACKUP_ROOT="$HOME/Library/Application Support/open-whispr-backups"
 KEEP_BACKUPS=10

@@ -15,14 +15,14 @@ function withRuntime({ platform, argv = [], env = {}, electron }, loadModule) {
   const previousEnvironment = {
     LOG_LEVEL: process.env.LOG_LEVEL,
     NODE_ENV: process.env.NODE_ENV,
-    OPENWHISPR_LOG_LEVEL: process.env.OPENWHISPR_LOG_LEVEL,
+    LOCALWHISPR_LOG_LEVEL: process.env.LOCALWHISPR_LOG_LEVEL,
   };
 
   Object.defineProperty(process, "platform", { value: platform, configurable: true });
   process.argv = ["node", "main.js", ...argv];
   delete process.env.LOG_LEVEL;
   delete process.env.NODE_ENV;
-  delete process.env.OPENWHISPR_LOG_LEVEL;
+  delete process.env.LOCALWHISPR_LOG_LEVEL;
   Object.assign(process.env, env);
 
   Module._load = function loadWithElectronMock(request, parent, isMain) {
@@ -38,7 +38,7 @@ function withRuntime({ platform, argv = [], env = {}, electron }, loadModule) {
     process.argv = previousArgv;
     delete process.env.LOG_LEVEL;
     delete process.env.NODE_ENV;
-    delete process.env.OPENWHISPR_LOG_LEVEL;
+    delete process.env.LOCALWHISPR_LOG_LEVEL;
     for (const [name, value] of Object.entries(previousEnvironment)) {
       if (value !== undefined) process.env[name] = value;
     }
@@ -102,39 +102,36 @@ async function closeLogStream(logger) {
   });
 }
 
-test(
-  "packaged Windows suppresses main and renderer console logging at the default level",
-  async () => {
-    const logger = loadLogger({ platform: "win32", isPackaged: true });
+test("packaged Windows suppresses main and renderer console logging at the default level", async () => {
+  const logger = loadLogger({ platform: "win32", isPackaged: true });
 
-    const calls = await captureConsole(() => {
-      logger.info("Recording started", { microphone: "Default" }, "audio");
-      logger.warn("Recording warning");
-      logger.error("Recording failure");
-      logger.logEntry({
-        level: "info",
-        message: "Pipeline timing",
-        meta: { roundTripDurationMs: 42 },
-        scope: "performance",
-        source: "renderer",
-      });
+  const calls = await captureConsole(() => {
+    logger.info("Recording started", { microphone: "Default" }, "audio");
+    logger.warn("Recording warning");
+    logger.error("Recording failure");
+    logger.logEntry({
+      level: "info",
+      message: "Pipeline timing",
+      meta: { roundTripDurationMs: 42 },
+      scope: "performance",
+      source: "renderer",
     });
+  });
 
-    assert.deepEqual(calls, []);
-    assert.equal(logger.getLogPath(), null, "default INFO logging remains non-persistent");
-  }
-);
+  assert.deepEqual(calls, []);
+  assert.equal(logger.getLogPath(), null, "default INFO logging remains non-persistent");
+});
 
 test("log-level settings never opt a packaged Windows build into console logging", async (t) => {
   const cases = [
     { name: "--log-level", argv: ["--log-level=debug"] },
     {
-      name: "OPENWHISPR_LOG_LEVEL=debug",
-      env: { OPENWHISPR_LOG_LEVEL: "debug" },
+      name: "LOCALWHISPR_LOG_LEVEL=debug",
+      env: { LOCALWHISPR_LOG_LEVEL: "debug" },
     },
     {
-      name: "OPENWHISPR_LOG_LEVEL=info",
-      env: { OPENWHISPR_LOG_LEVEL: "info" },
+      name: "LOCALWHISPR_LOG_LEVEL=info",
+      env: { LOCALWHISPR_LOG_LEVEL: "info" },
     },
     { name: "LOG_LEVEL", env: { LOG_LEVEL: "debug" } },
   ];
@@ -185,42 +182,39 @@ test("development and non-Windows packaged builds preserve console logging", asy
   }
 });
 
-test(
-  "packaged Windows retains debug logs in the file sink while suppressing the console",
-  async () => {
-    const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-debug-logger-"));
-    const logger = loadLogger({
-      platform: "win32",
-      isPackaged: true,
-      env: { OPENWHISPR_LOG_LEVEL: "debug" },
-      isReady: true,
-      userDataPath,
-    });
+test("packaged Windows retains debug logs in the file sink while suppressing the console", async () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-debug-logger-"));
+  const logger = loadLogger({
+    platform: "win32",
+    isPackaged: true,
+    env: { LOCALWHISPR_LOG_LEVEL: "debug" },
+    isReady: true,
+    userDataPath,
+  });
 
-    try {
-      const calls = await captureConsole(() => {
-        logger.logEntry({
-          level: "info",
-          message: "Pipeline timing",
-          scope: "performance",
-          source: "renderer",
-        });
+  try {
+    const calls = await captureConsole(() => {
+      logger.logEntry({
+        level: "info",
+        message: "Pipeline timing",
+        scope: "performance",
+        source: "renderer",
       });
-      const logPath = logger.getLogPath();
-      await closeLogStream(logger);
+    });
+    const logPath = logger.getLogPath();
+    await closeLogStream(logger);
 
-      assert.deepEqual(calls, []);
-      assert.ok(logPath);
-      assert.match(
-        fs.readFileSync(logPath, "utf8"),
-        /\[INFO\]\[performance\]\[renderer\] Pipeline timing/
-      );
-    } finally {
-      await closeLogStream(logger);
-      fs.rmSync(userDataPath, { recursive: true, force: true });
-    }
+    assert.deepEqual(calls, []);
+    assert.ok(logPath);
+    assert.match(
+      fs.readFileSync(logPath, "utf8"),
+      /\[INFO\]\[performance\]\[renderer\] Pipeline timing/
+    );
+  } finally {
+    await closeLogStream(logger);
+    fs.rmSync(userDataPath, { recursive: true, force: true });
   }
-);
+});
 
 test("routine window-drag activity obeys the packaged Windows console policy", async () => {
   delete require.cache[loggerPath];

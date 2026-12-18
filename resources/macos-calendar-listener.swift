@@ -9,7 +9,7 @@
  * Pass --request to prompt for calendar access when it is not determined, and
  * --lookback-seconds <n> to keep that much history in each snapshot.
  * macOS reads the usage strings from the TCC "responsible process": the
- * OpenWhispr app bundle in packaged builds, or this binary's embedded
+ * LocalWhispr app bundle in packaged builds, or this binary's embedded
  * __info_plist in dev, where the manager spawns it via macos-disclaim-exec
  * (see build-macos-calendar-listener.js).
  *

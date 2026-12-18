@@ -12,7 +12,7 @@ The scripts live in [`scripts/local/`](../scripts/local/). They need macOS, Node
 
 ## How a build works
 
-Every build runs in a separate git worktree next to the repo, `../openwhispr-build` (override with `OPENWHISPR_BUILD_DIR`). It is checked out detached at the commit being built, so:
+Every build runs in a separate git worktree next to the repo, `../openwhispr-build` (override with `LOCALWHISPR_BUILD_DIR`). It is checked out detached at the commit being built, so:
 
 - your own checkout, its branch and its `node_modules` are never touched;
 - you can keep editing while a build runs;

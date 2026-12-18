@@ -51,7 +51,7 @@ describe("WhisperManager.getVadModelPath (#1208)", () => {
   beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ow-vad-test-"));
     cacheRoot = path.join(tempRoot, "cache");
-    process.env.OPENWHISPR_CACHE_ROOT = cacheRoot;
+    process.env.LOCALWHISPR_CACHE_ROOT = cacheRoot;
   });
 
   afterEach(() => {

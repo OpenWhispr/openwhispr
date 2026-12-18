@@ -67,7 +67,7 @@ function runStartup({ lockAvailable, hidden, extraArgs = [], expectExit = false 
         ...extraArgs,
         "fixture-private-arg",
       ],
-      env: { OPENWHISPR_CHANNEL: "production" },
+      env: { LOCALWHISPR_CHANNEL: "production" },
       stderr: { write: (msg) => events.push(["stderr", msg]) },
       on() {},
     },

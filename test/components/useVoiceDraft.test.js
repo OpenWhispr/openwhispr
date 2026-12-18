@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const React = require("react");
 const path = require("node:path");
-const sourceRoot = process.env.OPENWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
+const sourceRoot = process.env.LOCALWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
 const {
   createRendererServer,
   installBrowserGlobals,

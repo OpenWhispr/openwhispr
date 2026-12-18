@@ -3399,7 +3399,7 @@ test("a restore bound to a paste session checks the tag first, then the text", a
   const original = { type: "text", data: "previous clipboard" };
   const restoreWith = (text, tag) => {
     resetClipboard({ text });
-    if (tag) fakeClipboard.buffers = { "com.openwhispr.paste-session": tag };
+    if (tag) fakeClipboard.buffers = { "com.localwhispr.paste-session": tag };
     return manager._restoreClipboardAfterDelay(original, {
       delayMs: 0,
       expectedSession: "session-1",

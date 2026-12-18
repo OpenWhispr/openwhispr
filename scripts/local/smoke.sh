@@ -37,8 +37,8 @@ while (( $# )); do
   shift
 done
 
-SMOKE_ROOT="${OPENWHISPR_SMOKE_DIR:-$HOME/.openwhispr-smoke}"
-INSTALL_PATH="${OPENWHISPR_INSTALL_PATH:-/Applications/OpenWhispr.app}"
+SMOKE_ROOT="${LOCALWHISPR_SMOKE_DIR:-$HOME/.openwhispr-smoke}"
+INSTALL_PATH="${LOCALWHISPR_INSTALL_PATH:-/Applications/OpenWhispr.app}"
 KEEP_APPS=3
 
 if [[ -z "$REF" ]]; then
@@ -87,7 +87,7 @@ fi
 
 log "Profile: $PROFILE"
 log "Logs:    $PROFILE/logs"
-OPENWHISPR_LOG_LEVEL=debug "$APP/Contents/MacOS/OpenWhispr" --user-data-dir="$PROFILE" "${APP_ARGS[@]}"
+LOCALWHISPR_LOG_LEVEL=debug "$APP/Contents/MacOS/OpenWhispr" --user-data-dir="$PROFILE" "${APP_ARGS[@]}"
 STATUS=$?
 
 if (( REOPEN_INSTALLED )); then

@@ -21,10 +21,10 @@ test("Windows login items are read and written with the same args", () => {
 });
 
 // Electron 43 parses options.path with CommandLine::FromString().GetProgram(),
-// which truncates an unquoted `C:\Program Files\OpenWhispr\OpenWhispr.exe` to
+// which truncates an unquoted `C:\Program Files\LocalWhispr\LocalWhispr.exe` to
 // `C:\Program` and false-matches unrelated Program Files startup entries (#3763).
 test("#3763: Windows login item options quote execPath with spaces without double-quoting", () => {
-  const exe = "C:\\Program Files\\OpenWhispr\\OpenWhispr.exe";
+  const exe = "C:\\Program Files\\LocalWhispr\\LocalWhispr.exe";
   assert.deepEqual(getLoginItemOptions("win32", exe), {
     path: `"${exe}"`,
     args: [HIDDEN_LAUNCH_FLAG],
@@ -33,7 +33,7 @@ test("#3763: Windows login item options quote execPath with spaces without doubl
     path: `"${exe}"`,
     args: [HIDDEN_LAUNCH_FLAG],
   });
-  assert.deepEqual(getLoginItemOptions("darwin", "/Applications/OpenWhispr.app"), { args: [] });
+  assert.deepEqual(getLoginItemOptions("darwin", "/Applications/LocalWhispr.app"), { args: [] });
   assert.deepEqual(getLoginItemOptions("linux", "/usr/bin/open-whispr"), { args: [] });
 });
 
@@ -146,7 +146,7 @@ test("#3763: machine-scope (HKLM) entries alone do not trigger HKCU migration", 
       loginItemSettings: {
         openAtLogin: false,
         executableWillLaunchAtLogin: true,
-        launchItems: [{ name: "OpenWhispr", scope: "machine", enabled: true, args: [] }],
+        launchItems: [{ name: "LocalWhispr", scope: "machine", enabled: true, args: [] }],
       },
     }),
     false
@@ -157,7 +157,7 @@ test("#3763: machine-scope (HKLM) entries alone do not trigger HKCU migration", 
       loginItemSettings: {
         openAtLogin: false,
         executableWillLaunchAtLogin: true,
-        launchItems: [{ name: "OpenWhispr", scope: "user", enabled: true, args: [] }],
+        launchItems: [{ name: "LocalWhispr", scope: "user", enabled: true, args: [] }],
       },
     }),
     true
@@ -168,12 +168,12 @@ test("#3763: user launch item helpers surface legacy HKCU names without touching
   assert.deepEqual(
     getUserLaunchItemNames({
       launchItems: [
-        { name: "OpenWhispr", scope: "user", enabled: true },
-        { name: "OpenWhisprMachine", scope: "machine", enabled: true },
-        { name: "OpenWhispr", scope: "user", enabled: false },
+        { name: "LocalWhispr", scope: "user", enabled: true },
+        { name: "LocalWhisprMachine", scope: "machine", enabled: true },
+        { name: "LocalWhispr", scope: "user", enabled: false },
       ],
     }),
-    ["OpenWhispr"]
+    ["LocalWhispr"]
   );
 
   assert.deepEqual(
@@ -185,7 +185,7 @@ test("#3763: user launch item helpers surface legacy HKCU names without touching
       afterSettings: {
         openAtLogin: true,
         launchItems: [
-          { name: "com.gizmolabs.openwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+          { name: "com.localwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
           { name: "LegacyFlagged", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
           { name: "LegacyUnflagged", scope: "user", args: [] },
           { name: "MachineItem", scope: "machine", args: [] },
@@ -201,15 +201,11 @@ test("#3763: user launch item helpers surface legacy HKCU names without touching
     getDuplicateMigratedLaunchItemNames({
       beforeSettings: {
         openAtLogin: false,
-        launchItems: [
-          { name: "com.gizmolabs.openwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
-        ],
+        launchItems: [{ name: "com.localwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] }],
       },
       afterSettings: {
         openAtLogin: true,
-        launchItems: [
-          { name: "com.gizmolabs.openwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
-        ],
+        launchItems: [{ name: "com.localwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] }],
       },
     }),
     []
@@ -219,30 +215,30 @@ test("#3763: user launch item helpers surface legacy HKCU names without touching
       beforeSettings: {
         openAtLogin: false,
         launchItems: [
-          { name: "com.gizmolabs.openwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
-          { name: "OpenWhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+          { name: "com.localwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+          { name: "LocalWhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
         ],
       },
       afterSettings: {
         openAtLogin: true,
         launchItems: [
-          { name: "com.gizmolabs.openwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
-          { name: "OpenWhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+          { name: "com.localwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+          { name: "LocalWhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
         ],
       },
     }),
-    ["OpenWhispr"]
+    ["LocalWhispr"]
   );
 });
 
 test("Windows and Linux detect a login launch from the flag on argv", () => {
   for (const platform of ["win32", "linux"]) {
     assert.equal(
-      wasLaunchedHidden({ platform, argv: ["OpenWhispr.exe", HIDDEN_LAUNCH_FLAG] }),
+      wasLaunchedHidden({ platform, argv: ["LocalWhispr.exe", HIDDEN_LAUNCH_FLAG] }),
       true,
       platform
     );
-    assert.equal(wasLaunchedHidden({ platform, argv: ["OpenWhispr.exe"] }), false, platform);
+    assert.equal(wasLaunchedHidden({ platform, argv: ["LocalWhispr.exe"] }), false, platform);
   }
 });
 
@@ -252,7 +248,7 @@ test("macOS detects a login launch from wasOpenedAtLogin, not from argv", () => 
   assert.equal(
     wasLaunchedHidden({
       platform: "darwin",
-      argv: ["OpenWhispr"],
+      argv: ["LocalWhispr"],
       loginItemSettings: { wasOpenedAtLogin: true },
     }),
     true
@@ -260,7 +256,7 @@ test("macOS detects a login launch from wasOpenedAtLogin, not from argv", () => 
   assert.equal(
     wasLaunchedHidden({
       platform: "darwin",
-      argv: ["OpenWhispr", HIDDEN_LAUNCH_FLAG],
+      argv: ["LocalWhispr", HIDDEN_LAUNCH_FLAG],
       loginItemSettings: { wasOpenedAtLogin: false },
     }),
     false
@@ -270,8 +266,8 @@ test("macOS detects a login launch from wasOpenedAtLogin, not from argv", () => 
 test("a relaunch drops the hidden-launch flag and keeps every other arg", () => {
   assert.deepEqual(
     getRelaunchOptions({
-      argv: ["OpenWhispr.exe", HIDDEN_LAUNCH_FLAG, "--log-level=debug"],
-      protocol: "openwhispr",
+      argv: ["LocalWhispr.exe", HIDDEN_LAUNCH_FLAG, "--log-level=debug"],
+      protocol: "localwhispr",
     }),
     { args: ["--log-level=debug"] }
   );
@@ -281,11 +277,11 @@ test("a relaunch drops the deep link that cold-started the app", () => {
   assert.deepEqual(
     getRelaunchOptions({
       argv: [
-        "OpenWhispr.exe",
-        "openwhispr://auth/callback?bearer_token=stale",
+        "LocalWhispr.exe",
+        "localwhispr://auth/callback?bearer_token=stale",
         "--proxy-server=http://proxy:8080",
       ],
-      protocol: "openwhispr",
+      protocol: "localwhispr",
     }),
     { args: ["--proxy-server=http://proxy:8080"] }
   );
@@ -295,17 +291,17 @@ test("an AppImage relaunches from the AppImage file, not its FUSE mount", () => 
   assert.deepEqual(
     getRelaunchOptions({
       argv: ["/tmp/.mount_OpenWh/open-whispr", "--no-sandbox"],
-      protocol: "openwhispr",
-      appImagePath: "/home/user/OpenWhispr.AppImage",
+      protocol: "localwhispr",
+      appImagePath: "/home/user/LocalWhispr.AppImage",
     }),
-    { launcherPath: "/home/user/OpenWhispr.AppImage", args: ["--no-sandbox"] }
+    { launcherPath: "/home/user/LocalWhispr.AppImage", args: ["--no-sandbox"] }
   );
 });
 
 test("the AppImage waiter outlives this process, then execs the file with its args", () => {
   assert.deepEqual(
     getRelaunchWaiter({
-      launcherPath: "/home/user/OpenWhispr.AppImage",
+      launcherPath: "/home/user/LocalWhispr.AppImage",
       args: ["--no-sandbox"],
       pid: 4242,
     }),
@@ -315,7 +311,7 @@ test("the AppImage waiter outlives this process, then execs the file with its ar
         "-c",
         'while kill -0 "$0"; do sleep 0.2; done; exec "$@"',
         "4242",
-        "/home/user/OpenWhispr.AppImage",
+        "/home/user/LocalWhispr.AppImage",
         "--no-sandbox",
       ],
     }

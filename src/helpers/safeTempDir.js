@@ -23,7 +23,7 @@ function verifyPrivateDir(dir, repair = false) {
 }
 
 function privateDirName() {
-  return `openwhispr-${process.getuid()}`;
+  return `localwhispr-${process.getuid()}`;
 }
 
 // Find previous runs' scratch directories for the startup sweep. Enumeration
@@ -103,14 +103,14 @@ function getSafeTempDir() {
   }
 
   const fallbackBase = process.env.ProgramData || "C:\\ProgramData";
-  const fallback = path.join(fallbackBase, "OpenWhispr", "temp");
+  const fallback = path.join(fallbackBase, "LocalWhispr", "temp");
 
   try {
     fs.mkdirSync(fallback, { recursive: true });
     cachedSafeTempDir = fallback;
     return fallback;
   } catch {
-    const rootFallback = path.join(process.env.SystemDrive || "C:", "OpenWhispr", "temp");
+    const rootFallback = path.join(process.env.SystemDrive || "C:", "LocalWhispr", "temp");
     try {
       fs.mkdirSync(rootFallback, { recursive: true });
       cachedSafeTempDir = rootFallback;

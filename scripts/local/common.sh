@@ -1,8 +1,8 @@
 #!/bin/zsh
 
 REPO_DIR="${${(%):-%x}:A:h:h:h}"
-BUILD_DIR="${OPENWHISPR_BUILD_DIR:-$(dirname "$REPO_DIR")/openwhispr-build}"
-SIGN_IDENTITY="${OPENWHISPR_SIGN_IDENTITY:-OpenWhispr Local}"
+BUILD_DIR="${LOCALWHISPR_BUILD_DIR:-$(dirname "$REPO_DIR")/openwhispr-build}"
+SIGN_IDENTITY="${LOCALWHISPR_SIGN_IDENTITY:-OpenWhispr Local}"
 LOCK_DIR="$BUILD_DIR.lock"
 BUILT_APP=""
 

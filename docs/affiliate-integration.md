@@ -1,6 +1,6 @@
 # Creator-link attribution (draft)
 
-The integration is off unless `OPENWHISPR_AFFILIATE_ENABLED=true` and `OPENWHISPR_AFFILIATE_DOMAIN` names `try.openwhispr.com` or the isolated sandbox domain. Keep sandbox and production builds separate. These are public routing settings; the full Dub key stays on the API.
+The integration is off unless `LOCALWHISPR_AFFILIATE_ENABLED=true` and `LOCALWHISPR_AFFILIATE_DOMAIN` names `try.openwhispr.com` or the isolated sandbox domain. Keep sandbox and production builds separate. These are public routing settings; the full Dub key stays on the API.
 
 The existing application protocol accepts `openwhispr://affiliate?link=<encoded creator URL>` or a validated `dub_id`. macOS open-url, cold argv and the Windows/Linux second-instance path use the same strict parser. Existing OAuth, note and invitation handlers remain separate. The candidate is held in the app's user-data directory, binds to the first validated account, and is discarded on account replacement.
 

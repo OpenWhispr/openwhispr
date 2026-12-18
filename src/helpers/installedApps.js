@@ -4,7 +4,7 @@ const os = require("os");
 const path = require("path");
 
 const INSTALLED_CACHE_TTL_MS = 60_000;
-const SELF_APP_TOKENS = new Set(["openwhispr", "electron"]);
+const SELF_APP_TOKENS = new Set(["localwhispr", "openwhispr", "electron"]);
 const INVISIBLE_BIDI_CHARS = /[\u200b-\u200f\u202a-\u202e\ufeff]/g;
 
 let installedAppsCache = null; // { platform, apps, cachedAt }
@@ -41,7 +41,12 @@ function isSelfApp(name, appId) {
     .toLowerCase()
     .replace(/[-_\s]+/g, "");
   if (SELF_APP_TOKENS.has(normalizedName)) return true;
-  if (normalizedId.includes("openwhispr") || normalizedId === "com.github.electron") return true;
+  if (
+    normalizedId.includes("localwhispr") ||
+    normalizedId.includes("openwhispr") ||
+    normalizedId === "com.github.electron"
+  )
+    return true;
   return false;
 }
 

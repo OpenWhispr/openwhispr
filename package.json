@@ -1,7 +1,7 @@
 {
-  "name": "open-whispr",
+  "name": "localwhispr",
   "version": "1.12.7",
-  "description": "A desktop dictation application using whisper.cpp for speech-to-text transcription",
+  "description": "A local-first macOS dictation app using whisper.cpp for speech-to-text transcription",
   "main": "main.js",
   "private": true,
   "engines": {
@@ -79,8 +79,7 @@
     "desktop-app"
   ],
   "author": {
-    "name": "OpenWhispr Team",
-    "email": "support@openwhispr.com"
+    "name": "LocalWhispr"
   },
   "license": "MIT",
   "devDependencies": {

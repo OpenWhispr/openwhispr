@@ -237,7 +237,7 @@ test("extractArchive PowerShell fallback runs without the inherited PSModulePath
   Object.defineProperty(process, "platform", { value: "win32" });
   process.env.PSModulePath = "C:\\Program Files\\PowerShell\\7\\Modules";
   process.env.PSExecutionPolicyPreference = "AllSigned";
-  process.env.OPENWHISPR_TEST_KEEP = "1";
+  process.env.LOCALWHISPR_TEST_KEEP = "1";
   cp.execFile = (_command, _args, options, callback) => {
     env = options.env;
     callback(null);
@@ -251,7 +251,7 @@ test("extractArchive PowerShell fallback runs without the inherited PSModulePath
 
   try {
     await extractArchive("C:\\cache\\binary.zip", "C:\\cache\\extract");
-    assert.equal(env.OPENWHISPR_TEST_KEEP, "1");
+    assert.equal(env.LOCALWHISPR_TEST_KEEP, "1");
     assert.equal(
       Object.keys(env).some((key) => key.toLowerCase() === "psmodulepath"),
       false

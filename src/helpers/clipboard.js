@@ -45,7 +45,7 @@ const FAST_PASTE_TIMEOUT_MS = 3000;
 
 // Tags the fast-paste binary's transcript item; keep in sync with
 // pasteSessionType in resources/macos-fast-paste.swift.
-const PASTE_SESSION_TYPE = "com.openwhispr.paste-session";
+const PASTE_SESSION_TYPE = "com.localwhispr.paste-session";
 const PASTE_POSTED = /^PASTE_POSTED( typed)?$/m;
 const PASTE_READ_VERDICT = /^PASTE_(?:READ \d+|NOT_READ|REPLACED|TYPED)$/m;
 

@@ -50,7 +50,7 @@ function buildHarness(t) {
   const start = source.indexOf("let pasteSessionType");
   const end = source.indexOf("// End of TranscriptPromise.", start);
   assert.ok(start >= 0 && end > start);
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-paste-read-"));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "localwhispr-paste-read-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const harness = path.join(directory, "main.swift");
   const binary = path.join(directory, "paste-read-test");
@@ -89,7 +89,7 @@ test(
   { skip: process.platform !== "darwin" },
   async (t) => {
     const binary = buildHarness(t);
-    const board = `com.openwhispr.test.paste-read.${process.pid}`;
+    const board = `com.localwhispr.test.paste-read.${process.pid}`;
     try {
       await t.test("a late read is the paste landing", async () => {
         const transcript = "Late reader 👍🏽\nsecond line";
@@ -99,7 +99,7 @@ test(
         // Clipboard managers and the caller's restore look at types and the tag only.
         assert.equal(
           run(binary, "inspect", board).trim(),
-          "session-1 org.nspasteboard.TransientType,com.openwhispr.paste-session,public.utf8-plain-text,NSStringPboardType"
+          "session-1 org.nspasteboard.TransientType,com.localwhispr.paste-session,public.utf8-plain-text,NSStringPboardType"
         );
         assert.equal(run(binary, "read", board), transcript);
         const verdict = /PASTE_READ (\d+)/.exec(await owner.exited);

@@ -16,8 +16,8 @@ function ensureDir(dir) {
 
 function getAsciiSafeFallbackRoot() {
   const candidates = [
-    path.join(process.env.ProgramData || "C:\\ProgramData", "OpenWhispr", "cache"),
-    path.join(process.env.SystemDrive || "C:", "OpenWhispr", "cache"),
+    path.join(process.env.ProgramData || "C:\\ProgramData", "LocalWhispr", "cache"),
+    path.join(process.env.SystemDrive || "C:", "LocalWhispr", "cache"),
   ];
 
   for (const candidate of candidates) {
@@ -31,21 +31,21 @@ function getAsciiSafeFallbackRoot() {
 }
 
 function getPreferredCacheRoot(homeCache) {
-  if (process.env.OPENWHISPR_CACHE_ROOT) {
-    return process.env.OPENWHISPR_CACHE_ROOT;
+  if (process.env.LOCALWHISPR_CACHE_ROOT) {
+    return process.env.LOCALWHISPR_CACHE_ROOT;
   }
 
   if (process.platform === "win32") {
     const redirectedProfile = process.env.USERPROFILE;
     if (redirectedProfile && path.isAbsolute(redirectedProfile)) {
-      return path.join(redirectedProfile, ".cache", "openwhispr");
+      return path.join(redirectedProfile, ".cache", "localwhispr");
     }
   }
 
   if (process.platform === "linux") {
     const xdgCacheHome = process.env.XDG_CACHE_HOME;
     if (xdgCacheHome && path.isAbsolute(xdgCacheHome)) {
-      return path.join(xdgCacheHome, "openwhispr");
+      return path.join(xdgCacheHome, "localwhispr");
     }
   }
 
@@ -122,7 +122,7 @@ function migrateLegacyModelDirs(legacyRoot, targetRoot) {
 
 function getCacheRoot() {
   const homeDir = app?.getPath?.("home") || os.homedir();
-  const homeCache = path.join(homeDir, ".cache", "openwhispr");
+  const homeCache = path.join(homeDir, ".cache", "localwhispr");
   let targetRoot = getPreferredCacheRoot(homeCache);
 
   if (process.platform === "win32" && pathHasProblematicChars(targetRoot)) {

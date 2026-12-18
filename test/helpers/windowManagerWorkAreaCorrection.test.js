@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const path = require("node:path");
-const sourceRoot = process.env.OPENWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
+const sourceRoot = process.env.LOCALWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
 
 // #1110's desk as Electron reports it under KDE: the 1080p (left) keeps
 // workArea == bounds and the primary 4K (right) lost 236 DIP to the other

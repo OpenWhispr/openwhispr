@@ -145,7 +145,7 @@ platform-specific (macOS, Windows, a Linux desktop, iOS).
 - On Linux without a keyring, `safeStorage` falls back to plaintext. This matches Electron's default and is
   documented in `SECURITY.md`.
 - Same-user local access to `userData/` or the keychain.
-- Development-only code paths (`npm run dev`, Vite dev server, `OPENWHISPR_LOG_LEVEL=debug` verbosity) unless
+- Development-only code paths (`npm run dev`, Vite dev server, `LOCALWHISPR_LOG_LEVEL=debug` verbosity) unless
   they ship in a release build.
 - Long emails copied to the clipboard by the email-draft connector when they don't fit a compose URL (intended).
 - GitHub Disconnect deleting the login locally without revoking it on github.com (intended; see `CLAUDE.md`).
