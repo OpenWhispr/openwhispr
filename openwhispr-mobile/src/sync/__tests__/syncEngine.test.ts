@@ -89,6 +89,9 @@ const mockPullDictionary = jest.fn();
 const mockPushDictionary = jest.fn();
 const mockPullSnippets = jest.fn();
 const mockPushSnippets = jest.fn();
+const mockPullTranscriptions = jest.fn();
+const mockPushTranscriptions = jest.fn();
+const mockClearPendingTranscriptionDeletes = jest.fn();
 const mockSyncSpaces = jest.fn();
 jest.mock('../syncSpaces', () => ({ syncSpaces: (...args: unknown[]) => mockSyncSpaces(...args) }));
 jest.mock('../pullFolders', () => ({
@@ -117,6 +120,16 @@ jest.mock('../pullSnippets', () => ({
 jest.mock('../pushSnippets', () => ({
   pushSnippets: (...args: unknown[]) => mockPushSnippets(...args),
 }));
+jest.mock('../pullTranscriptions', () => ({
+  pullTranscriptions: (...args: unknown[]) => mockPullTranscriptions(...args),
+}));
+jest.mock('../pushTranscriptions', () => ({
+  pushTranscriptions: (...args: unknown[]) => mockPushTranscriptions(...args),
+}));
+jest.mock('../transcriptionDeleteQueue', () => ({
+  clearPendingTranscriptionDeletes: (...args: unknown[]) =>
+    mockClearPendingTranscriptionDeletes(...args),
+}));
 
 const mockPullSharedDictionary = jest.fn();
 jest.mock('../pullSharedDictionary', () => ({
@@ -137,6 +150,17 @@ jest.mock('@/store/useDictionaryStore', () => ({
 }));
 jest.mock('@/store/useSnippetsStore', () => ({
   useSnippetsStore: { getState: () => ({ reset: jest.fn(), load: jest.fn() }) },
+}));
+
+const mockResetTranscriptsForAccountSwitch = jest.fn(async () => undefined);
+const mockDropTranscriptCloudIdsForAccountLink = jest.fn(async () => undefined);
+jest.mock('@/store/useTranscriptStore', () => ({
+  useTranscriptStore: {
+    getState: () => ({
+      resetForAccountSwitch: mockResetTranscriptsForAccountSwitch,
+      dropCloudIdsForAccountLink: mockDropTranscriptCloudIdsForAccountLink,
+    }),
+  },
 }));
 
 const mockRunInitialBackfillIfNeeded = jest.fn();
@@ -178,6 +202,8 @@ beforeEach(() => {
   mockPushDictionary.mockResolvedValue(undefined);
   mockPullSnippets.mockResolvedValue(undefined);
   mockPushSnippets.mockResolvedValue(undefined);
+  mockPullTranscriptions.mockResolvedValue(undefined);
+  mockPushTranscriptions.mockResolvedValue(undefined);
   mockRunInitialBackfillIfNeeded.mockResolvedValue(undefined);
   mockPullSharedDictionary.mockResolvedValue({ changed: false });
   mockLoadSharedDictionary.mockResolvedValue(undefined);
@@ -1082,5 +1108,47 @@ describe('personal dictionary pass', () => {
 
     expect(mockPushDictionary).not.toHaveBeenCalled();
     expect(useSyncStore.getState().policyBlocked).toBe(true);
+  });
+});
+
+describe('personal transcriptions pass', () => {
+  it('pulls and pushes transcriptions when personal sync is allowed', async () => {
+    requestSync('manual');
+    await flush();
+
+    expect(mockPullTranscriptions).toHaveBeenCalledTimes(1);
+    expect(mockPushTranscriptions).toHaveBeenCalledTimes(1);
+    expect(useSyncStore.getState().status).toBe('idle');
+  });
+
+  it('skips transcriptions when cloud backup is disabled', async () => {
+    mockConfigState.config = { cloudBackupEnabled: false };
+
+    requestSync('manual');
+    await flush();
+
+    expect(mockPullTranscriptions).not.toHaveBeenCalled();
+    expect(mockPushTranscriptions).not.toHaveBeenCalled();
+  });
+
+  it('stops with policyBlocked when transcription sync hits POLICY_CLOUD_BACKUP_BLOCKED', async () => {
+    mockPushTranscriptions.mockRejectedValueOnce(
+      new ApiError('blocked', 403, 'POLICY_CLOUD_BACKUP_BLOCKED'),
+    );
+
+    requestSync('manual');
+    await flush();
+
+    expect(useSyncStore.getState().policyBlocked).toBe(true);
+    expect(useSyncStore.getState().status).toBe('idle');
+  });
+
+  it('resets local transcripts on account switch', async () => {
+    mockAuthState.user = { id: 'user-2' };
+
+    requestSync('manual');
+    await flush();
+
+    expect(mockResetTranscriptsForAccountSwitch).toHaveBeenCalledTimes(1);
   });
 });

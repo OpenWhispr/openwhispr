@@ -230,6 +230,13 @@ export const useAuthStore = create<AuthStore>((set) => ({
       useUsageStore.getState().reset();
       clearAgentSessions();
       withChatHistory((chats) => chats.clearChatHistory());
+      try {
+        const { useTranscriptStore } =
+          require('@/store/useTranscriptStore') as typeof import('@/store/useTranscriptStore');
+        await useTranscriptStore.getState().resetForAccountSwitch();
+      } catch {
+        // Best-effort cleanup during account deletion.
+      }
       await clearStagedSharedCallImports();
       set({ user: null, sessionCookie: null, isGuest: false, isLoading: false });
     } catch (error) {
