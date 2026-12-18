@@ -302,31 +302,19 @@ print(json.dumps({"regular": sorted(collected), "avx2": sorted(avx2)}))
   return JSON.parse(output);
 }
 
-function getPlatformDefines(targetPlatform, targetArch) {
+function getDefines(targetArch) {
   const defines = [
     "WEBRTC_APM_DEBUG_DUMP=0",
     "WEBRTC_ENABLE_PROTOBUF=0",
     "WEBRTC_INTELLIGIBILITY_ENHANCER=0",
     "WEBRTC_NS_FLOAT=1",
     "RTC_DISABLE_CHECK_MSG",
+    "WEBRTC_POSIX=1",
+    "WEBRTC_MAC=1",
   ];
 
-  if (targetPlatform === "win32") {
-    defines.push("WEBRTC_WIN=1", "NOMINMAX", "WIN32_LEAN_AND_MEAN", "_USE_MATH_DEFINES");
-  } else {
-    defines.push("WEBRTC_POSIX=1");
-    if (targetPlatform === "darwin") {
-      defines.push("WEBRTC_MAC=1");
-    } else if (targetPlatform === "linux") {
-      defines.push("WEBRTC_LINUX=1", "_GNU_SOURCE");
-    }
-  }
-
-  const normalizedArch = normalizeArch(targetArch);
-  if (normalizedArch === "arm64") {
+  if (normalizeArch(targetArch) === "arm64") {
     defines.push("WEBRTC_ARCH_ARM64", "WEBRTC_HAS_NEON");
-  } else if (normalizedArch.startsWith("arm")) {
-    defines.push("WEBRTC_ARCH_ARM", "WEBRTC_HAS_NEON");
   }
 
   return defines;
@@ -334,34 +322,6 @@ function getPlatformDefines(targetPlatform, targetArch) {
 
 function getDarwinArch(targetArch) {
   return normalizeArch(targetArch) === "x64" ? "x86_64" : "arm64";
-}
-
-function getArchOptions(targetPlatform, targetArch) {
-  if (targetPlatform !== "darwin") {
-    return [];
-  }
-
-  return ["-arch", getDarwinArch(targetArch)];
-}
-
-function getLinkOptions(targetPlatform) {
-  if (targetPlatform === "linux") {
-    return ["-pthread", "-lm"];
-  }
-
-  if (targetPlatform === "darwin") {
-    return ["-framework", "CoreFoundation"];
-  }
-
-  if (targetPlatform === "win32") {
-    return ["/DEFAULTLIB:winmm.lib"];
-  }
-
-  return [];
-}
-
-function getAvx2CompileOptions(targetPlatform) {
-  return targetPlatform === "win32" ? ["/arch:AVX2"] : ["-mavx2", "-mfma"];
 }
 
 function quoteCmake(value) {
@@ -392,7 +352,7 @@ function writeCmakeManifest(manifest, outputPath) {
   fs.writeFileSync(outputPath, `${lines.join("\n")}\n`);
 }
 
-function buildManifest({ helperRoot, webrtcApmRoot, abslRoot, targetPlatform, targetArch }) {
+function buildManifest({ helperRoot, webrtcApmRoot, abslRoot, targetArch }) {
   const { regular, avx2 } = buildWebrtcSourceList(webrtcApmRoot, targetArch);
   const webrtcSources = [
     ...new Set([
@@ -402,11 +362,6 @@ function buildManifest({ helperRoot, webrtcApmRoot, abslRoot, targetPlatform, ta
   ];
   const avx2Sources = [...avx2];
   const abslSources = ABSL_SOURCES.map((source) => path.join(abslRoot, source));
-  const defines = getPlatformDefines(targetPlatform, targetArch);
-  const baseCompileOptions = targetPlatform === "win32" ? [] : ["-O2"];
-  const compileOptions = [...baseCompileOptions, ...getArchOptions(targetPlatform, targetArch)];
-  const avx2CompileOptions = avx2Sources.length ? getAvx2CompileOptions(targetPlatform) : [];
-  const linkOptions = getLinkOptions(targetPlatform);
   const allRegularSources = [...webrtcSources, ...abslSources];
 
   return {
@@ -414,24 +369,23 @@ function buildManifest({ helperRoot, webrtcApmRoot, abslRoot, targetPlatform, ta
     webrtcSources,
     abslSources,
     avx2Sources,
-    includeDirs: [helperRoot, path.join(helperRoot, "compat"), webrtcApmRoot, abslRoot],
-    defines,
-    compileOptions,
-    avx2CompileOptions,
-    linkOptions,
+    includeDirs: [helperRoot, webrtcApmRoot, abslRoot],
+    defines: getDefines(targetArch),
+    compileOptions: ["-O2", "-arch", getDarwinArch(targetArch)],
+    avx2CompileOptions: avx2Sources.length ? ["-mavx2", "-mfma"] : [],
+    linkOptions: ["-framework", "CoreFoundation"],
     cSources: allRegularSources.filter((source) => source.endsWith(".c")),
     cxxSources: [...allRegularSources, ...avx2Sources].filter((source) => source.endsWith(".cc")),
     allSources: [...allRegularSources, ...avx2Sources],
   };
 }
 
-function computeManifestHash(localFiles, targetPlatform, targetArch) {
+function computeManifestHash(localFiles, targetArch) {
   const hash = crypto.createHash("sha256");
   for (const file of localFiles) {
     hash.update(path.basename(file));
     hash.update(fs.readFileSync(file, "utf8"));
   }
-  hash.update(targetPlatform);
   hash.update(targetArch);
   hash.update(WEBRTC_APM_COMMIT);
   hash.update(ABSEIL_CPP_COMMIT);
