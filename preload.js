@@ -144,6 +144,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onToggleDictation: registerListener("toggle-dictation", (callback) => () => callback()),
   onToggleVoiceAgent: registerListener("toggle-voice-agent", (callback) => () => callback()),
   onToggleTranslation: registerListener("toggle-translation", (callback) => () => callback()),
+  onRunTransform: registerListener(
+    "run-transform",
+    (callback) => (_event, payload) => callback(payload)
+  ),
   onMeetingStartRefused: registerListener(
     "meeting-start-refused",
     (callback) => (_event, code) => callback(code)
@@ -855,6 +859,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Anthropic reasoning
   processAnthropicReasoning: (text, modelId, agentName, config) =>
     ipcRenderer.invoke("process-anthropic-reasoning", text, modelId, agentName, config),
+  cancelAnthropicReasoning: (...args) => ipcRenderer.send("anthropic-reasoning-cancel", ...args),
 
   // Enterprise reasoning (Bedrock, Azure, Vertex) — runs in main process so
   // Node-only SDKs (AWS/Azure/Google credential providers) can resolve.
@@ -1343,6 +1348,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getVoiceAgentKey: () => ipcRenderer.invoke("get-voice-agent-key"),
   updateTranslationHotkey: (hotkey) => ipcRenderer.invoke("update-translation-hotkey", hotkey),
   getTranslationKey: () => ipcRenderer.invoke("get-translation-key"),
+  updateTransformHotkey: (transformId, hotkey, label, options) =>
+    ipcRenderer.invoke("update-transform-hotkey", transformId, hotkey, label, options),
+  getTransformHotkeys: () => ipcRenderer.invoke("get-transform-hotkeys"),
   onPreviewText: registerListener("preview-text", (callback) => (_event, text) => callback(text)),
   onPreviewAppend: registerListener(
     "preview-append",

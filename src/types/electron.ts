@@ -146,6 +146,8 @@ export interface LocalServerPrefs {
   useCleanupModel: boolean;
   cleanupMode: InferenceMode;
   cleanupModel: string;
+  usesTransforms: boolean;
+  hasEligibleTransforms?: boolean;
   useDictationAgent: boolean;
   dictationAgentMode: InferenceMode;
   dictationAgentModel: string;
@@ -2127,6 +2129,7 @@ declare global {
       onToggleDictation: (callback: () => void) => () => void;
       onToggleVoiceAgent?: (callback: () => void) => () => void;
       onToggleTranslation?: (callback: () => void) => () => void;
+      onRunTransform?: (callback: (payload: { transformId: string }) => void) => () => void;
       onMeetingStartRefused?: (callback: (code: string) => void) => () => void;
       onMeetingRecordingSwitched?: (callback: (stoppedTitle: string) => void) => () => void;
       onStartDictation?: (callback: () => void) => () => void;
@@ -3019,6 +3022,7 @@ declare global {
         agentName: string | null,
         config: any
       ) => Promise<{ success: boolean; text?: string } & Partial<IpcErrorFields>>;
+      cancelAnthropicReasoning?: (requestId?: string) => void;
 
       // Enterprise reasoning (Bedrock, Azure, Vertex, Managed Anthropic)
       processEnterpriseReasoning: (
@@ -3706,6 +3710,8 @@ declare global {
         error?: string;
         code?: string;
         status?: number;
+        messageKey?: string;
+        messageParams?: Record<string, string | number>;
       }>;
       cancelCloudReason?: () => void;
       cloudStreamingUsage?: (
@@ -3978,6 +3984,13 @@ declare global {
       getVoiceAgentKey?: () => Promise<string>;
       updateTranslationHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
       getTranslationKey?: () => Promise<string>;
+      updateTransformHotkey?: (
+        transformId: string,
+        hotkey: string,
+        label?: string,
+        options?: { labelOnly?: boolean }
+      ) => Promise<{ success: boolean; message?: string }>;
+      getTransformHotkeys?: () => Promise<Record<string, string>>;
       createAgentConversation?: (
         title: string,
         noteId?: number | null,

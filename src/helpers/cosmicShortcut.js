@@ -5,6 +5,7 @@ const debugLogger = require("./debugLogger");
 const { writeConfigAtomically } = require("./linuxConfigFile");
 const { getLinuxSessionInfo } = require("./linuxSession");
 const LinuxDbusService = require("./linuxDbusService");
+const { isTransformSlot } = require("./transformSlots");
 const {
   DBUS_SERVICE_NAME,
   DBUS_OBJECT_PATH,
@@ -502,7 +503,9 @@ class CosmicShortcutManager {
       return false;
     }
 
-    if (!(slotName in SLOT_DESCRIPTIONS)) {
+    const description =
+      SLOT_DESCRIPTIONS[slotName] || (isTransformSlot(slotName) ? "OpenWhispr Rewrite" : null);
+    if (!description) {
       debugLogger.log?.(`[CosmicShortcut] Unknown slot "${slotName}"`);
       return false;
     }
@@ -544,7 +547,7 @@ class CosmicShortcutManager {
       nextSlots.set(slotName, {
         binding: converted,
         canonicalKey: converted.canonicalKey,
-        description: SLOT_DESCRIPTIONS[slotName],
+        description,
         command: buildCosmicToggleCommand(slotName),
       });
 

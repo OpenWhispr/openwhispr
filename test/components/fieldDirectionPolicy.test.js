@@ -65,6 +65,8 @@ const EXPECTED_SHARED_FIELD_DIRECTIONS = {
   "src/components/ForgotPasswordView.tsx": ["ltr"],
   "src/components/LeaderboardSection.tsx": ["ltr"],
   "src/components/SnippetsView.tsx": ["auto", "auto", "auto"],
+  // A transform's name and instructions: prose in any script.
+  "src/components/TransformsView.tsx": ["auto", "auto"],
   // A typed answer in any script; an API key, always LTR.
   // A Salesforce sign-in host is always written left to right.
   "src/components/connectors/ConnectorLoginRow.tsx": ["ltr"],

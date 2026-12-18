@@ -1113,7 +1113,7 @@
       "smart": "Smart",
       "smartDescription": "Entfernt Füllwörter, übernimmt Selbstkorrekturen und formatiert direkt ohne separate Bereinigung. Formulierungen können leicht geändert oder gekürzt werden.",
       "cleanupTitle": "Standardbereinigung für Diktate",
-      "cleanupDescription": "Wird von Gemini Smart übernommen. Ein separates Bereinigungsmodell läuft nur bei eigenen Prompts oder Ton & Stil."
+      "cleanupDescription": "Wird von Gemini Smart übernommen. Ein separates Bereinigungsmodell läuft nur bei eigenen Prompts, Ton & Stil oder Umformulierungen."
     }
   },
   "hooks": {
@@ -2764,11 +2764,11 @@
         "standard": "Standardbereinigung für Diktate",
         "included": "Im Diktiermodell enthalten. Ein separates Modell ist dafür nicht erforderlich.",
         "advanced": "Erweiterte Bereinigung",
-        "summary": "Gespeicherter Anbieter für eigene Prompts und Ton & Stil",
-        "advancedHelp": "AssemblyAI übernimmt die Standardbereinigung. Wähle den Anbieter, den OpenWhispr für eigene Prompts oder Ton & Stil verwendet.",
+        "summary": "Gespeicherter Anbieter für eigene Prompts, Ton & Stil und Umformulierungen",
+        "advancedHelp": "AssemblyAI übernimmt die Standardbereinigung. Wähle den Anbieter, den OpenWhispr für eigene Prompts, Ton & Stil oder Umformulierungen verwendet.",
         "saved": "Gespeichert",
         "modelNeeded": "Lokales Bereinigungsmodell erforderlich",
-        "modelHelp": "Wähle ein lokales Modell und lade es herunter, um deinen Ton oder eigenen Prompt anzuwenden. AssemblyAI übernimmt die Standardbereinigung."
+        "modelHelp": "Wähle ein lokales Modell und lade es herunter, um deinen Ton, eigenen Prompt oder Umformulierungen anzuwenden. AssemblyAI übernimmt die Standardbereinigung."
       },
       "enableTextCleanup": "Textbereinigung aktivieren",
       "enableTextCleanupDescription": "KI entfernt Füllwörter, korrigiert Grammatik und Zeichensetzung",
@@ -3119,6 +3119,11 @@
       "translationHotkey": {
         "title": "Übersetzungs-Hotkey",
         "description": "Diktiere in beliebiger Sprache — der eingefügte Text kommt übersetzt heraus"
+      },
+      "transformHotkeys": {
+        "title": "Tastenkürzel für Umformulierungen",
+        "description": "Aktive Tastenkürzel für Umformulierungen unter Schreiben.",
+        "manage": "In Schreiben verwalten"
       }
     },
     "permissions": {
@@ -4169,7 +4174,6 @@
     "home": "Startseite",
     "notes": "Notizen",
     "upload": "Hochladen",
-    "dictionary": "Wörterbuch",
     "referral": "Gratis-Monat erhalten",
     "settings": "Einstellungen",
     "getHelp": "Hilfe",
@@ -4194,7 +4198,8 @@
     "accountMenu": "Konto: {{name}}",
     "chat": "Chat",
     "collapse": "Seitenleiste einklappen",
-    "expand": "Seitenleiste ausklappen"
+    "expand": "Seitenleiste ausklappen",
+    "writing": "Schreiben"
   },
   "workspaces": {
     "defaultName": "Workspace von {{name}}",
@@ -8001,6 +8006,95 @@
       "strangerInTokyo": "In Tokio",
       "yourNeighbor": "Nachbar",
       "anotherGhost": "Ein Geist"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Umformulierungen",
+      "toneStyle": "Ton & Stil"
+    }
+  },
+  "transforms": {
+    "title": "Umformulierungen",
+    "description": "Markiere Text in einer beliebigen App und drücke ein Tastenkürzel, um ihn direkt mit KI umzuschreiben.",
+    "configureModel": "Modell wählen",
+    "usesToneStyle": "Nutzt Ton & Stil",
+    "shortcutLabel": "Tastenkürzel",
+    "noShortcut": "Kein Tastenkürzel",
+    "newTransform": "Neue Umformulierung",
+    "newTransformDescription": "Erstelle eine eigene Umschreibungsanweisung mit Tastenkürzel.",
+    "editAction": "{{name}} bearbeiten",
+    "deleteAction": "{{name}} löschen",
+    "limitReached": "Du hast das Limit von {{max}} Umformulierungen erreicht. Lösche eine, um eine weitere hinzuzufügen.",
+    "waylandBindDescription": "Auf diesem Wayland-Desktop erkennt OpenWhispr Tastenkürzel nur, solange ein XWayland-Fenster fokussiert ist. Um eine Umformulierung überall auszuführen, binde ihren Befehl in deiner Compositor-Konfiguration. Du findest ihn, wenn du die Umformulierung bearbeitest.",
+    "modelFootnote": "Läuft über dein Diktatbereinigungs-Modell, auch wenn automatische Bereinigung aus ist.",
+    "openModelSettings": "Modelleinstellungen",
+    "cleanupOffModelNotice": "Automatische Diktatbereinigung ist aus, dieses Modell wird aber weiterhin für deine Umformulierungen verwendet.",
+    "cleanupOnlyModelsNotice": "Modelle, die nur für die Diktatbereinigung gemacht sind, etwa OpenWhispr Text Edit, können keine Umformulierungen ausführen.",
+    "editor": {
+      "createTitle": "Neue Umformulierung",
+      "editTitle": "Umformulierung bearbeiten",
+      "description": "Beschreibe, wie diese Umformulierung den markierten Text ändern soll.",
+      "nameLabel": "Name",
+      "namePlaceholder": "z. B. Kurzfassung",
+      "instructionsLabel": "Anweisungen",
+      "instructionsPlaceholder": "Fasse den markierten Text in präzise Stichpunkte mit klaren Aufgaben am Ende zusammen.",
+      "respectToneStyle": "Ton & Stil anwenden",
+      "respectToneStyleDescription": "Übernimmt deinen konfigurierten Ton & Stil für die aktuelle App.",
+      "templatesLabel": "Mit einer Vorlage starten"
+    },
+    "deleteDialog": {
+      "title": "„{{name}}“ löschen?",
+      "description": "Diese Umformulierung und ihr Tastenkürzel werden entfernt."
+    },
+    "toasts": {
+      "created": "Umformulierung „{{name}}“ erstellt",
+      "updated": "Umformulierung „{{name}}“ aktualisiert",
+      "deleted": "Umformulierung „{{name}}“ gelöscht"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} wurde nicht ausgeführt",
+      "selectTextFirst": "Markiere zuerst Text und drücke das Tastenkürzel erneut.",
+      "selectionTooLarge": "Der markierte Text ist zu lang (maximal {{max}} Zeichen).",
+      "targetChanged": "Fokus oder Auswahl haben sich geändert, bevor der Text ersetzt werden konnte.",
+      "accessibilityUnavailable": "Erteile die Bedienungshilfen-Berechtigung, damit OpenWhispr markierten Text lesen und ersetzen kann.",
+      "modifiersHeld": "Lasse gedrückte Tasten los, bevor du die Umformulierung startest.",
+      "captureFailed": "Der markierte Text konnte aus dieser App nicht gelesen werden.",
+      "noModel": "Wähle in den Einstellungen ein Diktatbereinigungs-Modell für Umformulierungen aus.",
+      "cleanupOnlyModel": "Dein Modell für die Diktatbereinigung kann nur Diktate bereinigen. Wähle ein anderes Modell, um Umformulierungen auszuführen.",
+      "modelNotDownloaded": "Dein Modell für die Diktatbereinigung ist nicht heruntergeladen. Lade es herunter oder wähle in den Einstellungen ein anderes Modell, um Umformulierungen auszuführen.",
+      "workspaceChanged": "Dein Konto oder Workspace hat gewechselt, bevor er fertig war.",
+      "failedTitle": "{{name}} fehlgeschlagen",
+      "failedGeneric": "Die Umformulierung konnte nicht abgeschlossen werden. Bitte versuche es erneut.",
+      "replaceFailedTitle": "Auswahl konnte nicht ersetzt werden",
+      "heldKeys": "Lasse gedrückte Tasten los und klicke auf Wiederholen, um den Text einzufügen.",
+      "copiedToClipboard": "Der umgeschriebene Text wurde stattdessen in die Zwischenablage kopiert.",
+      "replaceFailed": "Konnte die Auswahl nicht ersetzen. Du kannst das Ergebnis unten ansehen und kopieren.",
+      "removeShortcutTitle": "Tastenkürzel konnte nicht entfernt werden",
+      "removeShortcutFailed": "Das Tastenkürzel konnte nicht entfernt werden. Bitte versuche es erneut.",
+      "deleteFailed": "Diese Umformulierung konnte nicht gelöscht werden, da ihr Tastenkürzel nicht entfernt werden konnte. Bitte versuche es erneut."
+    },
+    "presets": {
+      "polish": {
+        "name": "Feinschliff",
+        "description": "Straffe Formulierungen, korrigiere Grammatik und Zeichensetzung und entferne Füllwörter, ohne den Sinn zu verändern."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Verwandle grobe Ideen oder kurze Anfragen in einen klar strukturierten Prompt für einen KI-Assistenten."
+      },
+      "concise": {
+        "name": "Kürzer fassen",
+        "description": "Kürzt den Text auf das Wesentliche, ohne die Bedeutung zu verlieren."
+      },
+      "fixGrammar": {
+        "name": "Grammatik korrigieren",
+        "description": "Korrigiert Rechtschreibung, Grammatik und Zeichensetzung bei gleichem Wortlaut und Ton."
+      }
+    },
+    "empty": {
+      "title": "Noch keine Umformulierungen",
+      "description": "Erstelle deinen eigenen Umschreibungs-Prompt oder starte mit einer Vorlage."
     }
   }
 }

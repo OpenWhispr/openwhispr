@@ -179,6 +179,7 @@ export async function drainKeyboardDirectOutbox(
           text: record.text,
           originalText: record.originalText ?? record.text,
           provider,
+          ...(provider === 'local' ? { localOnly: true } : {}),
           requestContext: 'keyboard',
           keyboardTone: (record.tone ?? 'default') as KeyboardTone,
           translatedTo: record.translatedTo ?? undefined,

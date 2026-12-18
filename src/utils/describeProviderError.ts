@@ -2,7 +2,8 @@ import type { TFunction } from "i18next";
 import type { TechnicalErrorDetailsData, ToastActionConfig } from "../components/ui/useToast";
 import { SELF_HOSTED_NAME, isProviderSettingsTarget } from "../helpers/providerHttpErrors.js";
 
-export type ProviderSettingsTarget = "speechToText" | "llms" | "noteFormatting" | "noteRecording";
+export type ProviderSettingsTarget =
+  "speechToText" | "llms" | "dictationCleanup" | "noteFormatting" | "noteRecording";
 
 interface DescribableError {
   message?: string;

@@ -1113,7 +1113,7 @@
       "smart": "Smart",
       "smartDescription": "Cleans up filler words, self-corrections, and formatting directly without a separate cleanup pass. May reword or omit parts of what you said.",
       "cleanupTitle": "Standard dictation cleanup",
-      "cleanupDescription": "Handled by Gemini Smart. A separate cleanup model runs only for custom prompts or Tone & Style."
+      "cleanupDescription": "Handled by Gemini Smart. A separate cleanup model runs only for custom prompts, Tone & Style or rewrites."
     }
   },
   "hooks": {
@@ -2764,11 +2764,11 @@
         "standard": "Standard dictation cleanup",
         "included": "Included with your dictation model. No separate cleanup model is needed.",
         "advanced": "Advanced cleanup",
-        "summary": "Saved provider for custom prompts and Tone & Style",
-        "advancedHelp": "AssemblyAI handles standard dictation cleanup. Choose which provider OpenWhispr uses when a custom prompt or Tone & Style needs a separate cleanup pass.",
+        "summary": "Saved provider for custom prompts, Tone & Style, and rewrites",
+        "advancedHelp": "AssemblyAI handles standard dictation cleanup. Choose which provider OpenWhispr uses when a custom prompt, Tone & Style, or a rewrite needs a separate cleanup model.",
         "saved": "Saved",
         "modelNeeded": "Local cleanup model needed",
-        "modelHelp": "Choose and download a local cleanup model to apply your tone or custom prompt. AssemblyAI provides standard cleanup."
+        "modelHelp": "Choose and download a local cleanup model to apply your tone, custom prompt, or rewrites. AssemblyAI provides standard cleanup."
       },
       "enableTextCleanup": "Enable text cleanup",
       "enableTextCleanupDescription": "Use AI to remove filler words, fix grammar, and polish punctuation",
@@ -3119,6 +3119,11 @@
       "translationHotkey": {
         "title": "Translation Hotkey",
         "description": "Dictate in any language — the pasted text comes out translated"
+      },
+      "transformHotkeys": {
+        "title": "Rewrite Shortcuts",
+        "description": "Active shortcuts assigned to rewrites in Writing.",
+        "manage": "Manage in Writing"
       }
     },
     "permissions": {
@@ -4033,7 +4038,6 @@
     "insights": "Insights",
     "notes": "Notes",
     "upload": "Upload",
-    "dictionary": "Dictionary",
     "referral": "Get a free month",
     "settings": "Settings",
     "getHelp": "Get help",
@@ -4058,7 +4062,8 @@
     "accountMenu": "Account: {{name}}",
     "chat": "Chat",
     "collapse": "Collapse sidebar",
-    "expand": "Expand sidebar"
+    "expand": "Expand sidebar",
+    "writing": "Writing"
   },
   "insights": {
     "title": "Insights",
@@ -8001,6 +8006,95 @@
       "strangerInTokyo": "In Tokyo",
       "yourNeighbor": "Neighbor",
       "anotherGhost": "A ghost"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Rewrites",
+      "toneStyle": "Tone & Style"
+    }
+  },
+  "transforms": {
+    "title": "Rewrites",
+    "description": "Select text in any app and press a shortcut to rewrite it in place with AI.",
+    "configureModel": "Choose model",
+    "usesToneStyle": "Uses Tone & Style",
+    "shortcutLabel": "Shortcut",
+    "noShortcut": "No shortcut",
+    "newTransform": "New rewrite",
+    "newTransformDescription": "Create your own reusable rewrite prompt and assign a shortcut.",
+    "editAction": "Edit {{name}}",
+    "deleteAction": "Delete {{name}}",
+    "limitReached": "You've reached the limit of {{max}} rewrites. Delete one to add another.",
+    "waylandBindDescription": "On this Wayland desktop, OpenWhispr only hears shortcuts while an XWayland window has focus. To run a rewrite anywhere, bind its command in your compositor config. You'll find the command when you edit the rewrite.",
+    "modelFootnote": "Runs on your Dictation Cleanup model, even when automatic dictation cleanup is off.",
+    "openModelSettings": "Model settings",
+    "cleanupOffModelNotice": "Automatic dictation cleanup is off, but this model is still used by your rewrite shortcuts.",
+    "cleanupOnlyModelsNotice": "Models made only for dictation cleanup, such as OpenWhispr Text Edit, can't run rewrites.",
+    "editor": {
+      "createTitle": "New rewrite",
+      "editTitle": "Edit rewrite",
+      "description": "Describe how this rewrite should change the text you select.",
+      "nameLabel": "Name",
+      "namePlaceholder": "e.g. Executive Summary",
+      "instructionsLabel": "Instructions",
+      "instructionsPlaceholder": "Rewrite the selected text into concise bullet points with clear action items at the end.",
+      "respectToneStyle": "Apply Tone & Style",
+      "respectToneStyleDescription": "Match your configured Tone & Style for the app you're writing in.",
+      "templatesLabel": "Start from a template"
+    },
+    "deleteDialog": {
+      "title": "Delete “{{name}}”?",
+      "description": "This rewrite and its shortcut will be removed."
+    },
+    "toasts": {
+      "created": "Created rewrite “{{name}}”",
+      "updated": "Updated rewrite “{{name}}”",
+      "deleted": "Deleted rewrite “{{name}}”"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} didn't run",
+      "selectTextFirst": "Select some text first, then press the shortcut again.",
+      "selectionTooLarge": "Selected text is too long (maximum {{max}} characters).",
+      "targetChanged": "Focus or selection changed before the rewrite could be applied.",
+      "accessibilityUnavailable": "Grant Accessibility permission so OpenWhispr can read and replace selected text.",
+      "modifiersHeld": "Release held shortcut keys before running the rewrite.",
+      "captureFailed": "Couldn't read the selected text from this app.",
+      "noModel": "Choose a Dictation Cleanup model in Settings to run rewrites.",
+      "cleanupOnlyModel": "Your Dictation Cleanup model can only clean up dictation. Choose another model to run rewrites.",
+      "modelNotDownloaded": "Your Dictation Cleanup model isn’t downloaded. Download it or choose another model in Settings to run rewrites.",
+      "workspaceChanged": "Your account or workspace changed before it finished.",
+      "failedTitle": "{{name}} failed",
+      "failedGeneric": "The rewrite couldn't finish. Please try again.",
+      "replaceFailedTitle": "Couldn't replace selection",
+      "heldKeys": "Release held keys and click Retry to paste the rewritten text.",
+      "copiedToClipboard": "The rewritten text was copied to your clipboard instead.",
+      "replaceFailed": "Couldn't paste over the selection. You can view and copy the rewrite below.",
+      "removeShortcutTitle": "Couldn’t Remove Shortcut",
+      "removeShortcutFailed": "Failed to remove the shortcut. Please try again.",
+      "deleteFailed": "Couldn’t delete this rewrite because its shortcut couldn’t be removed. Please try again."
+    },
+    "presets": {
+      "polish": {
+        "name": "Polish",
+        "description": "Tighten phrasing, fix grammar and punctuation, and remove filler while keeping your meaning."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Turn rough thoughts or a short request into a structured, clear prompt for an AI assistant."
+      },
+      "concise": {
+        "name": "Make concise",
+        "description": "Shorten text to its essential points without losing meaning."
+      },
+      "fixGrammar": {
+        "name": "Fix grammar",
+        "description": "Fix spelling, grammar, and punctuation while keeping your exact wording and tone."
+      }
+    },
+    "empty": {
+      "title": "No rewrites yet",
+      "description": "Create your own rewrite prompt or start from a template below."
     }
   }
 }

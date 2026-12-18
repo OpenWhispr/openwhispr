@@ -130,6 +130,7 @@ async function mountStandaloneSnippetHarness(t, settings = {}) {
     noExternal: ["react-i18next"],
     mockModules: {
       "/helpers/audioManager": FAKE_AUDIO_MANAGER_SOURCE,
+      "/services/runTransform": 'export const runTransformOnText = async () => "";',
       "/stores/settingsStore": SETTINGS_STORE_SOURCE,
       "/stores/policyStore": POLICY_STORE_SOURCE,
       "/utils/logger": LOGGER_SOURCE,

@@ -5,8 +5,15 @@ const os = require("os");
 const debugLogger = require("./debugLogger");
 const { getWritableConfigTarget, writeConfigAtomically } = require("./linuxConfigFile");
 const LinuxDbusService = require("./linuxDbusService");
+const { isTransformSlot } = require("./transformSlots");
 
-const { DBUS_SERVICE_NAME, DBUS_OBJECT_PATH, DBUS_INTERFACE, SLOT_DBUS_METHOD } = LinuxDbusService;
+const {
+  DBUS_SERVICE_NAME,
+  DBUS_OBJECT_PATH,
+  DBUS_INTERFACE,
+  SLOT_DBUS_METHOD,
+  buildToggleCommand,
+} = LinuxDbusService;
 const DBUS_NAME_REQUEST_TIMEOUT_MS = 5000;
 
 // Map Electron modifier names to Hyprland modifier names
@@ -681,7 +688,8 @@ class HyprlandShortcutManager {
     }
 
     const method = SLOT_DBUS_METHOD[slotName];
-    if (!method) {
+    const isTransform = isTransformSlot(slotName);
+    if (!method && !isTransform) {
       debugLogger.log(`[HyprlandShortcut] Unknown slot "${slotName}"`);
       return false;
     }
@@ -725,7 +733,9 @@ class HyprlandShortcutManager {
       return true;
     }
 
-    const pressCommand = `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.${isPtt ? "PttDown" : method}`;
+    const pressCommand = isPtt
+      ? `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.PttDown`
+      : buildToggleCommand(slotName);
     const releaseCommand = `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.PttUp`;
     const persistedPressBind =
       config.format === "lua"
@@ -761,7 +771,9 @@ class HyprlandShortcutManager {
     } catch (err) {
       if (previousBinding === runtimeBinding) {
         try {
-          const previousPress = `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.${previousIsPtt ? "PttDown" : method}`;
+          const previousPress = previousIsPtt
+            ? `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.PttDown`
+            : buildToggleCommand(slotName);
           this._bindRuntime(config, converted, previousIsPtt, previousPress, releaseCommand);
         } catch {}
       }

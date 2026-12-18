@@ -166,6 +166,7 @@ import {
   consumePendingInvitationToken,
   clearPendingInvitationToken,
 } from "../utils/pendingInvitationToken";
+import type { WritingTab } from "./DictionaryView";
 import type { SkillChatRequest, SkillChatStart, SkillOpenRequest } from "../types/skills";
 import type { SourceNote } from "./chat/useSourceNote";
 import { retrySavedCleanup } from "./retryCleanup";
@@ -224,7 +225,7 @@ export default function ControlPanel({
   );
   const [vocabularyTabRequest, setVocabularyTabRequest] = useState<{
     id: number;
-    tab: "dictionary" | "snippets";
+    tab: WritingTab;
   } | null>(null);
   const openCalendarIntegrations = useCallback(() => {
     setIntegrationsSection("calendars");
@@ -379,7 +380,11 @@ export default function ControlPanel({
     await createNote();
     setActiveView("personal-notes");
   }, [createNote]);
+  const clearVocabularyTabRequest = useCallback(() => {
+    setVocabularyTabRequest(null);
+  }, []);
   const showDictionary = useCallback(() => {
+    setVocabularyTabRequest(null);
     settingsNavigation.getState().setSettingsOpen(false);
     setActiveView("dictionary");
   }, [settingsNavigation]);
@@ -727,7 +732,7 @@ export default function ControlPanel({
     setIntegrationsSection(section as IntegrationsSection);
     setActiveView("integrations");
   }, []);
-  const openVocabulary = useCallback((tab: "dictionary" | "snippets") => {
+  const openVocabulary = useCallback((tab: WritingTab) => {
     setVocabularyTabRequest({ id: Date.now(), tab });
     setActiveView("dictionary");
   }, []);
@@ -1687,7 +1692,9 @@ export default function ControlPanel({
                 <Suspense fallback={null}>
                   <DictionaryView
                     onUpgrade={() => openSettings("plansBilling")}
+                    onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
                     requestedTab={vocabularyTabRequest}
+                    onRequestedTabHandled={clearVocabularyTabRequest}
                   />
                 </Suspense>
               )}

@@ -10,6 +10,7 @@ const { getLinuxSessionInfo } = require("./linuxSession");
 const { i18nMain } = require("./i18nMain");
 const { parseHotkeyList } = require("./hotkeyList");
 const { createHotkeyRepeatGate } = require("./hotkeyRepeatGate");
+const { isTransformSlot } = require("./transformSlots");
 
 // Delay to ensure localStorage is accessible after window load
 const HOTKEY_REGISTRATION_DELAY_MS = 1000;
@@ -22,6 +23,9 @@ const DEFAULT_HOTKEY = "Control+Super";
 
 // Dictation has a dedicated native path because it also supports push-to-talk.
 const LINUX_NATIVE_TAP_SLOTS = new Set(["meeting", "voiceAgent", "translation"]);
+function isLinuxNativeTapSlot(slotName) {
+  return LINUX_NATIVE_TAP_SLOTS.has(slotName) || isTransformSlot(slotName);
+}
 
 // Settings titles that name each slot in a conflict message, as the renderer does.
 const SLOT_LABEL_KEYS = {
@@ -145,9 +149,9 @@ class HotkeyManager extends EventEmitter {
     this.useCosmic = false;
     this.linuxDbusService = null;
     this._exclusiveQueue = Promise.resolve();
-    // While the GNOME, Hyprland, or COSMIC registration waits to read the saved hotkey, the
-    // dictation slot holds a placeholder, so a mode change must not re-register it:
-    // the registration takes the mode right after that read.
+    // While the GNOME, Hyprland, KDE, or COSMIC registration waits to read the saved hotkey,
+    // the dictation slot holds a placeholder, so a mode change must not re-register it
+    // (the registration takes the mode right after that read) and no slot conflicts with it.
     this.nativeRegistrationPending = false;
     // Injected by main.js: LinuxKeyManager or WindowsKeyManager checkAvailability.
     // Kept as a function so this module never requires the manager it asks about.
@@ -304,8 +308,7 @@ class HotkeyManager extends EventEmitter {
     }
     if (
       hotkeys.length > 1 &&
-      (((this.useGnome || this.useHyprland || this.useCosmic) &&
-        LINUX_NATIVE_TAP_SLOTS.has(slotName)) ||
+      (((this.useGnome || this.useHyprland || this.useCosmic) && isLinuxNativeTapSlot(slotName)) ||
         (this.useKDE && slotName !== "cancel"))
     ) {
       debugLogger.log(
@@ -314,7 +317,10 @@ class HotkeyManager extends EventEmitter {
     }
 
     // On GNOME (X11 or Wayland), route named slots through native gsettings
-    if (this.useGnome && this.gnomeManager && LINUX_NATIVE_TAP_SLOTS.has(slotName)) {
+    if (this.useGnome && this.gnomeManager && isLinuxNativeTapSlot(slotName)) {
+      const conflict = this._findSlotConflict(slotName, hotkey);
+      if (conflict) return conflict;
+
       const gnomeHotkey = GnomeShortcutManager.convertToGnomeFormat(hotkey);
       if (!gnomeHotkey) {
         debugLogger.log(
@@ -332,6 +338,8 @@ class HotkeyManager extends EventEmitter {
         this.gnomeManager.setVoiceAgentCallback(callback);
       } else if (slotName === "translation") {
         this.gnomeManager.setTranslationCallback(callback);
+      } else {
+        this.gnomeManager.setSlotCallback(slotName, callback);
       }
 
       const result = await this.gnomeManager.registerKeybinding(gnomeHotkey, slotName);
@@ -351,6 +359,7 @@ class HotkeyManager extends EventEmitter {
       slot.hotkeys = [hotkey];
       slot.callback = callback;
       slot.accelerators = [];
+      if (options?.label) slot.label = options.label;
       this.slots.set(slotName, slot);
 
       debugLogger.log(
@@ -363,15 +372,32 @@ class HotkeyManager extends EventEmitter {
     // Temporary slots like "cancel" stay on globalShortcut to avoid stale
     // KGlobalAccel registrations after crash (Escape would stop working system-wide).
     if (this.useKDE && this.kdeManager && slotName !== "cancel") {
+      const conflict = this._findSlotConflict(slotName, hotkey);
+      if (conflict) return conflict;
+
+      const previousHotkey = this.getSlotHotkey(slotName);
       await this.unregisterSlot(slotName);
 
-      const result = await this.kdeManager.registerKeybinding(
-        hotkey,
-        slotName,
-        callback,
-        slotName === "dictation" && this.activationMode === "push"
-      );
+      const registerOnKDE = (key) =>
+        this.kdeManager.registerKeybinding(
+          key,
+          slotName,
+          callback,
+          slotName === "dictation" && this.activationMode === "push"
+        );
+      const result = await registerOnKDE(hotkey);
       if (result !== true) {
+        // Settings still shows the key the slot had, so it has to keep working.
+        if (
+          previousHotkey &&
+          previousHotkey !== hotkey &&
+          (await registerOnKDE(previousHotkey)) === true
+        ) {
+          const slot = this._ensureSlot(slotName);
+          slot.hotkeys = [previousHotkey];
+          slot.callback = callback;
+          if (options?.label) slot.label = options.label;
+        }
         const reason =
           KDE_FAILURE_REASONS[result]?.(hotkey) ||
           i18nMain.t("hotkey.errors.registrationFailed", { hotkey });
@@ -386,13 +412,14 @@ class HotkeyManager extends EventEmitter {
       slot.hotkeys = [hotkey];
       slot.callback = callback;
       slot.accelerators = [];
+      if (options?.label) slot.label = options.label;
       this.slots.set(slotName, slot);
 
       debugLogger.log(`[HotkeyManager] KDE slot "${slotName}" set to "${hotkey}"`);
       return { success: true, hotkey };
     }
 
-    if (this.useCosmic && this.cosmicManager && LINUX_NATIVE_TAP_SLOTS.has(slotName)) {
+    if (this.useCosmic && this.cosmicManager && isLinuxNativeTapSlot(slotName)) {
       const conflict = this._findSlotConflict(slotName, hotkey);
       if (conflict) return conflict;
 
@@ -410,12 +437,13 @@ class HotkeyManager extends EventEmitter {
       slot.hotkeys = [hotkey];
       slot.callback = callback;
       slot.accelerators = [];
+      if (options?.label) slot.label = options.label;
       this.slots.set(slotName, slot);
       debugLogger.log(`[HotkeyManager] COSMIC slot "${slotName}" set to "${hotkey}"`);
       return { success: true, hotkey };
     }
 
-    if (LINUX_NATIVE_TAP_SLOTS.has(slotName) && this.useHyprland && this.hyprlandManager) {
+    if (isLinuxNativeTapSlot(slotName) && this.useHyprland && this.hyprlandManager) {
       const conflict = this._findSlotConflict(slotName, hotkey);
       if (conflict) return conflict;
 
@@ -431,12 +459,13 @@ class HotkeyManager extends EventEmitter {
       slot.hotkeys = [hotkey];
       slot.callback = callback;
       slot.accelerators = [];
+      if (options?.label) slot.label = options.label;
       this.slots.set(slotName, slot);
       debugLogger.log(`[HotkeyManager] Hyprland slot "${slotName}" set to "${hotkey}"`);
       return { success: true, hotkey };
     }
 
-    if (LINUX_NATIVE_TAP_SLOTS.has(slotName) && this.hyprlandInitializationAttempted) {
+    if (isLinuxNativeTapSlot(slotName) && this.hyprlandInitializationAttempted) {
       return {
         success: false,
         error: i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
@@ -447,6 +476,7 @@ class HotkeyManager extends EventEmitter {
     if (result.success) {
       const slot = this._ensureSlot(slotName);
       slot.callback = callback;
+      if (options?.label) slot.label = options.label;
       this.slots.set(slotName, slot);
     }
     // On GNOME Wayland the X11 grab misses Escape while a Wayland app has focus,
@@ -464,16 +494,43 @@ class HotkeyManager extends EventEmitter {
     return result;
   }
 
-  unregisterSlot(slotName) {
+  unregisterSlot(slotName, { forceBackendCleanup = false } = {}) {
     const slot = this.slots.get(slotName);
-    if (!slot || !(slot.hotkeys?.length || slot.accelerators?.length)) return;
+    const hasInMemoryBinding = Boolean(slot && (slot.hotkeys?.length || slot.accelerators?.length));
+    const hasPersistentBackend =
+      slotName !== "cancel" &&
+      Boolean(
+        (this.useKDE && typeof this.kdeManager?.unregisterKeybinding === "function") ||
+        (this.useGnome && typeof this.gnomeManager?.unregisterKeybinding === "function") ||
+        (this.useCosmic && typeof this.cosmicManager?.unregisterKeybinding === "function") ||
+        (this.useHyprland && typeof this.hyprlandManager?.unregisterKeybinding === "function")
+      );
+    if (!hasInMemoryBinding && !(forceBackendCleanup && hasPersistentBackend)) {
+      if (isTransformSlot(slotName)) {
+        this.slots.delete(slotName);
+        this.gnomeManager?.slotCallbacks?.delete?.(slotName);
+        this.linuxDbusService?.clearSlotCallback?.(slotName);
+      }
+      return;
+    }
+
+    const cleanupSlotState = () => {
+      if (slot) {
+        slot.hotkeys = [];
+        slot.accelerators = [];
+      }
+      if (isTransformSlot(slotName)) {
+        this.slots.delete(slotName);
+        this.gnomeManager?.slotCallbacks?.delete?.(slotName);
+        this.linuxDbusService?.clearSlotCallback?.(slotName);
+      }
+    };
 
     const clearOnResult = (promise, backendLabel) =>
       promise
         .then((result) => {
           if (result === false) return false;
-          slot.hotkeys = [];
-          slot.accelerators = [];
+          cleanupSlotState();
           return true;
         })
         .catch((err) => {
@@ -485,11 +542,11 @@ class HotkeyManager extends EventEmitter {
         });
 
     if (slotName !== "cancel") {
-      if (this.useKDE && this.kdeManager) {
+      if (this.useKDE && typeof this.kdeManager?.unregisterKeybinding === "function") {
         return clearOnResult(this.kdeManager.unregisterKeybinding(slotName), "KDE");
       }
 
-      if (this.useGnome && this.gnomeManager) {
+      if (this.useGnome && typeof this.gnomeManager?.unregisterKeybinding === "function") {
         const unbind =
           slotName === "dictation"
             ? this.gnomeManager
@@ -499,11 +556,11 @@ class HotkeyManager extends EventEmitter {
         return clearOnResult(unbind, "GNOME");
       }
 
-      if (this.useCosmic && this.cosmicManager) {
+      if (this.useCosmic && typeof this.cosmicManager?.unregisterKeybinding === "function") {
         return clearOnResult(this.cosmicManager.unregisterKeybinding(slotName), "COSMIC");
       }
 
-      if (this.useHyprland && this.hyprlandManager) {
+      if (this.useHyprland && typeof this.hyprlandManager?.unregisterKeybinding === "function") {
         return clearOnResult(this.hyprlandManager.unregisterKeybinding(slotName), "Hyprland");
       }
     }
@@ -515,7 +572,7 @@ class HotkeyManager extends EventEmitter {
     }
 
     // Release what was actually registered; native-listener entries are null.
-    for (const accel of slot.accelerators || []) {
+    for (const accel of slot?.accelerators || []) {
       if (!accel) continue;
       try {
         globalShortcut.unregister(accel);
@@ -523,8 +580,7 @@ class HotkeyManager extends EventEmitter {
         // already unregistered
       }
     }
-    slot.hotkeys = [];
-    slot.accelerators = [];
+    cleanupSlotState();
   }
 
   // Primary (first) hotkey for a slot — back-compat for callers that expect a
@@ -542,6 +598,16 @@ class HotkeyManager extends EventEmitter {
   slotHasHotkey(slotName, key) {
     if (!key) return false;
     return (this.slots.get(slotName)?.hotkeys ?? []).includes(key);
+  }
+
+  // The name a conflict message gives a slot that has no fixed Settings title.
+  setSlotLabel(slotName, label) {
+    const slot = this.slots.get(slotName);
+    if (slot && label) slot.label = label;
+  }
+
+  getTransformSlotNames() {
+    return [...this.slots.keys()].filter((slotName) => isTransformSlot(slotName));
   }
 
   // Debug-log line for a press or release of a bound hotkey: where it came from,
@@ -1135,6 +1201,7 @@ class HotkeyManager extends EventEmitter {
 
     for (const [otherSlotName, otherSlot] of this.slots) {
       if (otherSlotName === slotName) continue;
+      if (otherSlotName === "dictation" && this.nativeRegistrationPending) continue;
       const otherHotkeys = otherSlot.hotkeys || [];
       const otherAccelerators = otherSlot.accelerators || [];
       const hasEquivalentHyprlandBinding =
@@ -1159,13 +1226,17 @@ class HotkeyManager extends EventEmitter {
         debugLogger.warn(
           `[HotkeyManager] Hotkey "${hotkey}" conflicts with slot "${otherSlotName}"`
         );
+        const conflictLabel = SLOT_LABEL_KEYS[otherSlotName]
+          ? i18nMain.t(SLOT_LABEL_KEYS[otherSlotName])
+          : otherSlot.label ||
+            (isTransformSlot(otherSlotName)
+              ? i18nMain.t("transforms.title", { defaultValue: "Transforms" })
+              : otherSlotName);
         return {
           success: false,
           error: i18nMain.t("hotkey.errors.slotConflict", {
-            slot: SLOT_LABEL_KEYS[otherSlotName]
-              ? i18nMain.t(SLOT_LABEL_KEYS[otherSlotName])
-              : otherSlotName,
-            defaultValue: `This hotkey is already used for ${otherSlotName}`,
+            slot: conflictLabel,
+            defaultValue: `This hotkey is already used for ${conflictLabel}`,
           }),
           reason: "slot_conflict",
           conflictSlot: otherSlotName,
@@ -1464,6 +1535,7 @@ class HotkeyManager extends EventEmitter {
         const registerKDEHotkey = async () => {
           try {
             const hotkey = await this.getSavedDictationHotkey();
+            this.nativeRegistrationPending = false;
             const result = await this.kdeManager.registerKeybinding(
               hotkey,
               "dictation",
@@ -1507,6 +1579,7 @@ class HotkeyManager extends EventEmitter {
           }
         };
 
+        this.nativeRegistrationPending = true;
         this.registrationReady = new Promise((resolve) =>
           setTimeout(resolve, HOTKEY_REGISTRATION_DELAY_MS)
         ).then(registerKDEHotkey);
@@ -1835,6 +1908,12 @@ class HotkeyManager extends EventEmitter {
       `[HotkeyManager] ${backend} keybinding failed for "${hotkey}", trying fallbacks via ${backend} native...`
     );
     for (const fallback of FALLBACK_HOTKEYS) {
+      if (this._findSlotConflict("dictation", fallback)) {
+        debugLogger.log(
+          `[HotkeyManager] Skipping ${backend} fallback hotkey "${fallback}" (used by another slot)`
+        );
+        continue;
+      }
       const success = await registerFn(fallback);
       if (success) {
         this.currentHotkey = fallback;

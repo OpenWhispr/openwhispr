@@ -1113,7 +1113,7 @@
       "smart": "智慧整理",
       "smartDescription": "直接去除語氣詞、修正口誤並整理格式，無需額外的文字整理。可能會改寫或省略部分原話。",
       "cleanupTitle": "標準聽寫整理",
-      "cleanupDescription": "已由 Gemini Smart 處理。僅在啟用自訂提示詞或語氣與風格時使用單獨的整理模型。"
+      "cleanupDescription": "已由 Gemini Smart 處理。僅在使用自訂提示詞、語氣與風格或改寫時使用單獨的整理模型。"
     }
   },
   "hooks": {
@@ -1992,11 +1992,11 @@
         "standard": "標準聽寫整理",
         "included": "已包含在聽寫模型中，無需另外設定整理模型。",
         "advanced": "進階整理",
-        "summary": "為自訂提示詞和語氣與風格儲存的服務供應商",
-        "advancedHelp": "AssemblyAI 負責標準聽寫整理。請選擇 OpenWhispr 在套用自訂提示詞或語氣與風格時使用的服務供應商。",
+        "summary": "為自訂提示詞、語氣與風格以及改寫儲存的服務供應商",
+        "advancedHelp": "AssemblyAI 負責標準聽寫整理。請選擇 OpenWhispr 在套用自訂提示詞、語氣與風格或改寫時使用的服務供應商。",
         "saved": "已儲存",
         "modelNeeded": "需要本機整理模型",
-        "modelHelp": "請選擇並下載本機整理模型，以套用所選語氣或自訂提示詞。標準整理由 AssemblyAI 提供。"
+        "modelHelp": "請選擇並下載本機整理模型，以套用所選語氣、自訂提示詞或改寫。標準整理由 AssemblyAI 提供。"
       },
       "enableTextCleanup": "啟用文字整理",
       "enableTextCleanupDescription": "AI 移除語助詞，修正文法和標點",
@@ -2347,6 +2347,11 @@
       "translationHotkey": {
         "title": "翻譯快捷鍵",
         "description": "用任何語言聽寫——貼上的文字會自動翻譯"
+      },
+      "transformHotkeys": {
+        "title": "改寫快捷鍵",
+        "description": "在「寫作」中為改寫指派的作用中快捷鍵。",
+        "manage": "在寫作中管理"
       }
     },
     "permissions": {
@@ -5297,7 +5302,6 @@
     "home": "首頁",
     "notes": "筆記",
     "upload": "上傳",
-    "dictionary": "字典",
     "referral": "獲得一個月免費",
     "settings": "設定",
     "getHelp": "說明",
@@ -5322,7 +5326,8 @@
     "accountMenu": "帳戶：{{name}}",
     "chat": "聊天",
     "collapse": "收合側邊欄",
-    "expand": "展開側邊欄"
+    "expand": "展開側邊欄",
+    "writing": "寫作"
   },
   "chat": {
     "answering": "正在回答…",
@@ -8001,6 +8006,95 @@
       "strangerInTokyo": "在東京",
       "yourNeighbor": "你鄰居",
       "anotherGhost": "幽靈"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "改寫",
+      "toneStyle": "語氣與風格"
+    }
+  },
+  "transforms": {
+    "title": "改寫",
+    "description": "在任何應用程式中選取文字並按下快捷鍵，即可就地使用 AI 改寫。",
+    "configureModel": "選擇模型",
+    "usesToneStyle": "套用語氣與風格",
+    "shortcutLabel": "快捷鍵",
+    "noShortcut": "無快捷鍵",
+    "newTransform": "新增改寫",
+    "newTransformDescription": "建立可重複使用的自訂改寫提示詞並指派快捷鍵。",
+    "editAction": "編輯 {{name}}",
+    "deleteAction": "刪除 {{name}}",
+    "limitReached": "已達到 {{max}} 個改寫的上限。刪除一個後才能新增。",
+    "waylandBindDescription": "在此 Wayland 桌面上，OpenWhispr 僅在 XWayland 視窗聚焦時才能偵測快捷鍵。若要在任何應用程式中執行改寫，請在合成器設定中綁定其指令。編輯改寫時即可看到該指令。",
+    "modelFootnote": "使用你的聽寫清理模型執行，即使關閉自動聽寫清理也可使用。",
+    "openModelSettings": "模型設定",
+    "cleanupOffModelNotice": "自動聽寫清理已關閉，但你的改寫快捷鍵仍會使用此模型。",
+    "cleanupOnlyModelsNotice": "僅用於聽寫清理的模型（例如 OpenWhispr Text Edit）無法執行改寫。",
+    "editor": {
+      "createTitle": "新增改寫",
+      "editTitle": "編輯改寫",
+      "description": "描述此改寫應如何修改你選取的文字。",
+      "nameLabel": "名稱",
+      "namePlaceholder": "例如：重點摘要",
+      "instructionsLabel": "指令",
+      "instructionsPlaceholder": "將選取的文字改寫為簡潔的條列重點，並在最後列出明確的待辦事項。",
+      "respectToneStyle": "套用語氣與風格",
+      "respectToneStyleDescription": "依據目前所在的應用程式套用你的語氣與風格設定。",
+      "templatesLabel": "從範本開始"
+    },
+    "deleteDialog": {
+      "title": "刪除「{{name}}」？",
+      "description": "將刪除此改寫及其快捷鍵。"
+    },
+    "toasts": {
+      "created": "已建立改寫「{{name}}」",
+      "updated": "已更新改寫「{{name}}」",
+      "deleted": "已刪除改寫「{{name}}」"
+    },
+    "errors": {
+      "didntRunTitle": "無法執行{{name}}",
+      "selectTextFirst": "請先選取文字，然後再次按下快捷鍵。",
+      "selectionTooLarge": "選取的文字過長（上限 {{max}} 個字元）。",
+      "targetChanged": "在套用改寫前，焦點或選取範圍已變更。",
+      "accessibilityUnavailable": "請授予輔助使用權限，讓 OpenWhispr 可以讀取並取代選取文字。",
+      "modifiersHeld": "請先放開按住的快捷鍵再執行改寫。",
+      "captureFailed": "無法從此應用程式讀取選取的文字。",
+      "noModel": "請在設定中選擇聽寫清理模型以執行改寫。",
+      "cleanupOnlyModel": "你的聽寫清理模型只能用於清理聽寫內容。請選擇其他模型來執行改寫。",
+      "modelNotDownloaded": "你的聽寫清理模型尚未下載。請在設定中下載該模型，或選擇其他模型來執行改寫。",
+      "workspaceChanged": "在完成之前，你的帳戶或工作區已切換。",
+      "failedTitle": "{{name}} 失敗",
+      "failedGeneric": "改寫未能完成，請再試一次。",
+      "replaceFailedTitle": "無法取代選取文字",
+      "heldKeys": "請放開按鍵並點擊「重試」以貼上改寫結果。",
+      "copiedToClipboard": "改寫後的文字已複製到剪貼簿。",
+      "replaceFailed": "無法貼上覆蓋選取範圍。你可以在下方檢視並複製改寫結果。",
+      "removeShortcutTitle": "無法移除快捷鍵",
+      "removeShortcutFailed": "移除快捷鍵失敗，請再試一次。",
+      "deleteFailed": "由於無法移除其快捷鍵，無法刪除此改寫，請再試一次。"
+    },
+    "presets": {
+      "polish": {
+        "name": "潤飾",
+        "description": "在保留原意的同時精簡表達、修正文法與標點，並移除贅詞。"
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "將零散想法或簡短需求改寫為清晰、結構化的 AI 助理提示詞。"
+      },
+      "concise": {
+        "name": "精簡內容",
+        "description": "在不遺失原意的前提下將文字精簡為重點。"
+      },
+      "fixGrammar": {
+        "name": "修正文法",
+        "description": "僅修正拼字、文法與標點錯誤，保留原有的措辭與語氣。"
+      }
+    },
+    "empty": {
+      "title": "尚無改寫",
+      "description": "建立你自己的改寫提示詞，或從下方範本開始。"
     }
   }
 }

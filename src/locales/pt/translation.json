@@ -1077,7 +1077,7 @@
       "smart": "Smart",
       "smartDescription": "Remove vícios de fala, aplica autocorreções e formata diretamente sem uma revisão separada. Pode reformular ou omitir partes do que você disse.",
       "cleanupTitle": "Revisão padrão do ditado",
-      "cleanupDescription": "Feita pelo Gemini Smart. Um modelo de revisão separado só é usado para instruções personalizadas ou tom e estilo."
+      "cleanupDescription": "Feita pelo Gemini Smart. Um modelo de revisão separado só é usado para instruções personalizadas, tom e estilo ou reescritas."
     }
   },
   "hooks": {
@@ -1956,11 +1956,11 @@
         "standard": "Revisão padrão do ditado",
         "included": "Incluída no modelo de ditado. Não é necessário um modelo de revisão separado.",
         "advanced": "Revisão avançada",
-        "summary": "Provedor salvo para instruções personalizadas e tom e estilo",
-        "advancedHelp": "O AssemblyAI faz a revisão padrão. Escolha o provedor que o OpenWhispr usa quando suas instruções ou seu tom e estilo exigem uma revisão adicional.",
+        "summary": "Provedor salvo para instruções personalizadas, tom e estilo e reescritas",
+        "advancedHelp": "O AssemblyAI faz a revisão padrão. Escolha o provedor que o OpenWhispr usa quando suas instruções, seu tom e estilo ou as reescritas exigem um modelo separado.",
         "saved": "Salvo",
         "modelNeeded": "É necessário um modelo de revisão local",
-        "modelHelp": "Escolha e baixe um modelo local para aplicar seu tom ou suas instruções. O AssemblyAI faz a revisão padrão."
+        "modelHelp": "Escolha e baixe um modelo local para aplicar seu tom, suas instruções ou as reescritas. O AssemblyAI faz a revisão padrão."
       },
       "enableTextCleanup": "Ativar limpeza de texto",
       "enableTextCleanupDescription": "A IA remove palavras de preenchimento, corrige gramática e pontuação",
@@ -2311,6 +2311,11 @@
       "translationHotkey": {
         "title": "Atalho de Tradução",
         "description": "Dite em qualquer idioma: o texto colado sai traduzido"
+      },
+      "transformHotkeys": {
+        "title": "Atalhos de reescritas",
+        "description": "Atalhos ativos atribuídos a reescritas em Escrita.",
+        "manage": "Gerenciar em Escrita"
       }
     },
     "permissions": {
@@ -5327,7 +5332,6 @@
     "home": "Início",
     "notes": "Notas",
     "upload": "Enviar",
-    "dictionary": "Dicionário",
     "referral": "Ganhe um mês grátis",
     "settings": "Configurações",
     "getHelp": "Ajuda",
@@ -5352,7 +5356,8 @@
     "accountMenu": "Conta: {{name}}",
     "chat": "Chat",
     "collapse": "Recolher barra lateral",
-    "expand": "Expandir barra lateral"
+    "expand": "Expandir barra lateral",
+    "writing": "Escrita"
   },
   "chat": {
     "answering": "Respondendo…",
@@ -8031,6 +8036,95 @@
       "strangerInTokyo": "Em Tóquio",
       "yourNeighbor": "Vizinho",
       "anotherGhost": "Um fantasma"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Reescritas",
+      "toneStyle": "Tom e estilo"
+    }
+  },
+  "transforms": {
+    "title": "Reescritas",
+    "description": "Selecione texto em qualquer app e pressione um atalho para reescrevê-lo no lugar com IA.",
+    "configureModel": "Escolher modelo",
+    "usesToneStyle": "Usa Tom e estilo",
+    "shortcutLabel": "Atalho",
+    "noShortcut": "Sem atalho",
+    "newTransform": "Nova reescrita",
+    "newTransformDescription": "Crie suas próprias instruções de reescrita e defina um atalho.",
+    "editAction": "Editar {{name}}",
+    "deleteAction": "Excluir {{name}}",
+    "limitReached": "Você atingiu o limite de {{max}} reescritas. Exclua uma para adicionar outra.",
+    "waylandBindDescription": "Neste ambiente Wayland, o OpenWhispr só detecta atalhos enquanto uma janela XWayland está em foco. Para usar uma reescrita em qualquer aplicativo, associe o comando dela na configuração do seu compositor. Você encontra o comando ao editar a reescrita.",
+    "modelFootnote": "Usa seu modelo de limpeza de ditado, mesmo quando a limpeza automática está desativada.",
+    "openModelSettings": "Configurações do modelo",
+    "cleanupOffModelNotice": "A limpeza automática está desativada, mas este modelo continua sendo usado pelas reescritas.",
+    "cleanupOnlyModelsNotice": "Modelos feitos apenas para limpar ditados, como o OpenWhispr Text Edit, não conseguem executar reescritas.",
+    "editor": {
+      "createTitle": "Nova reescrita",
+      "editTitle": "Editar reescrita",
+      "description": "Descreva como esta reescrita deve mudar o texto que você selecionar.",
+      "nameLabel": "Nome",
+      "namePlaceholder": "ex. Resumo executivo",
+      "instructionsLabel": "Instruções",
+      "instructionsPlaceholder": "Reescreva o texto selecionado em tópicos concisos com itens de ação claros no final.",
+      "respectToneStyle": "Aplicar Tom e estilo",
+      "respectToneStyleDescription": "Segue o Tom e estilo configurado para o aplicativo em que você está escrevendo.",
+      "templatesLabel": "Começar de um modelo"
+    },
+    "deleteDialog": {
+      "title": "Excluir “{{name}}”?",
+      "description": "Esta reescrita e seu atalho serão removidos."
+    },
+    "toasts": {
+      "created": "Reescrita “{{name}}” criada",
+      "updated": "Reescrita “{{name}}” atualizada",
+      "deleted": "Reescrita “{{name}}” excluída"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} não foi executada",
+      "selectTextFirst": "Selecione algum texto primeiro e pressione o atalho novamente.",
+      "selectionTooLarge": "O texto selecionado é muito longo (máximo de {{max}} caracteres).",
+      "targetChanged": "O foco ou a seleção mudou antes de aplicar a reescrita.",
+      "accessibilityUnavailable": "Conceda permissão de Acessibilidade para o OpenWhispr ler e substituir o texto selecionado.",
+      "modifiersHeld": "Solte as teclas pressionadas antes de executar a reescrita.",
+      "captureFailed": "Não foi possível ler o texto selecionado neste aplicativo.",
+      "noModel": "Escolha um modelo de limpeza de ditado nas Configurações para executar reescritas.",
+      "cleanupOnlyModel": "Seu modelo de limpeza do ditado só consegue limpar ditados. Escolha outro modelo para executar reescritas.",
+      "modelNotDownloaded": "Seu modelo de limpeza do ditado não está baixado. Baixe-o ou escolha outro modelo nas Configurações para executar reescritas.",
+      "workspaceChanged": "Sua conta ou espaço de trabalho mudou antes da conclusão.",
+      "failedTitle": "{{name}} falhou",
+      "failedGeneric": "Não foi possível concluir a reescrita. Tente novamente.",
+      "replaceFailedTitle": "Não foi possível substituir a seleção",
+      "heldKeys": "Solte as teclas e clique em Tentar novamente para colar o texto reescrito.",
+      "copiedToClipboard": "O texto reescrito foi copiado para a área de transferência.",
+      "replaceFailed": "Não foi possível colar sobre a seleção. Você pode ver e copiar o resultado abaixo.",
+      "removeShortcutTitle": "Não foi possível remover o atalho",
+      "removeShortcutFailed": "Falha ao remover o atalho. Tente novamente.",
+      "deleteFailed": "Não foi possível excluir esta reescrita porque não foi possível remover o atalho dela. Tente novamente."
+    },
+    "presets": {
+      "polish": {
+        "name": "Polir",
+        "description": "Aprimore a clareza, corrija gramática e pontuação e remova vícios mantendo sua intenção."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Transforme ideias soltas ou um pedido curto em um prompt claro e estruturado para um assistente de IA."
+      },
+      "concise": {
+        "name": "Tornar conciso",
+        "description": "Encurta o texto aos pontos essenciais sem perder o sentido."
+      },
+      "fixGrammar": {
+        "name": "Corrigir gramática",
+        "description": "Corrige ortografia, gramática e pontuação mantendo sua redação e tom originais."
+      }
+    },
+    "empty": {
+      "title": "Nenhuma reescrita ainda",
+      "description": "Crie seu próprio prompt de reescrita ou comece por um modelo abaixo."
     }
   }
 }
