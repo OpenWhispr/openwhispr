@@ -404,7 +404,10 @@ beforeEach(() => {
   mockCancelCloud.mockReset().mockResolvedValue(undefined);
   mockLocalStart.mockReset().mockResolvedValue(undefined);
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  resetActiveMeetingForTests();
+  jest.restoreAllMocks();
+});
 
 it.each([PermissionsAndroid.RESULTS.DENIED, PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN])(
   'keeps cloud meeting setup available without creating a note when microphone access is %s',

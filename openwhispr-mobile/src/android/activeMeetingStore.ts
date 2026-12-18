@@ -214,6 +214,7 @@ export function startPersistentCloudRuntime(options: {
     };
     tick();
     clockTimer = setInterval(tick, 1000);
+    (clockTimer as { unref?: () => void })?.unref?.();
   };
 
   let deps: ReturnType<typeof import('./providers/liveMeeting').liveMeetingDeps> | null = null;

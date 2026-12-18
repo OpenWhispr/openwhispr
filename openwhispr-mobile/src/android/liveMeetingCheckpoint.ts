@@ -215,6 +215,7 @@ export function createLiveMeetingCheckpointer(
         writeCheckpoint();
       } else if (timer == null) {
         timer = setTimeout(writeCheckpoint, intervalMs);
+        (timer as { unref?: () => void })?.unref?.();
       }
     },
     flushNow() {
