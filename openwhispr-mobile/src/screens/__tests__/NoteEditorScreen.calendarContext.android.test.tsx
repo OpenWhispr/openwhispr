@@ -36,7 +36,7 @@ jest.mock('@/screens/NoteEditorScreen', () => {
 
 import React from 'react';
 import { ProviderExecutionError } from '@/android/providers/ProviderExecutionError';
-import { Alert, Modal, Platform } from 'react-native';
+import { Alert, Modal, Platform, TextInput } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import NoteEditorScreen from '@/screens/NoteEditorScreen.android';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
@@ -101,6 +101,7 @@ const mockLoadVoiceProfiles = jest.fn();
 let mockNote: Note;
 let mockRouteNoteId = '7';
 let mockRouteTab: string | undefined;
+let mockRouteFresh: string | undefined;
 let mockSegments: Segment[];
 let mockSpeakers: Speaker[];
 let mockActions: Action[];
@@ -173,7 +174,7 @@ const mockReplace = jest.fn();
 let mockCanGoBack = true;
 jest.mock('expo-router', () => ({
   useFocusEffect: jest.fn(),
-  useLocalSearchParams: () => ({ id: mockRouteNoteId, tab: mockRouteTab }),
+  useLocalSearchParams: () => ({ id: mockRouteNoteId, tab: mockRouteTab, fresh: mockRouteFresh }),
   useRouter: () => ({
     push: mockPush,
     canGoBack: () => mockCanGoBack,
@@ -627,6 +628,7 @@ beforeEach(() => {
   clearLocalReasoningReadinessCache();
   mockRouteNoteId = '7';
   mockRouteTab = undefined;
+  mockRouteFresh = undefined;
   mockAppleAvailability = 'available';
   mockAuthState.user = { id: 'user-1', email: 'user@example.com', emailVerified: true };
   mockConfigState.config.inference = undefined;
@@ -2243,6 +2245,83 @@ describe('NoteEditorScreen clearing generated notes', () => {
     fireEvent.changeText(getByTestId('enhanced-editor'), '## Rewritten');
     fireEvent(getByTestId('enhanced-editor'), 'blur');
     expect(mockUpdateNote).toHaveBeenLastCalledWith(7, { enhancedContent: '## Rewritten' });
+  });
+});
+
+describe('NoteEditorScreen typing a fresh note', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('focuses the title on open and keeps the body TextInput mounted across sentences and save', () => {
+    jest.useFakeTimers();
+    mockRouteFresh = '1';
+    mockNote = note({
+      title: 'Untitled',
+      content: '',
+      enhancedContent: null,
+      noteType: 'personal',
+      diarizationEnabled: 0,
+      calendarEventId: null,
+      participants: null,
+      transcriptionStatus: 'idle',
+    });
+    mockNotesState.notes = [mockNote];
+    mockSegments = [];
+    mockSpeakers = [];
+
+    const focus = jest.mocked(TextInput.prototype.focus);
+    focus.mockClear();
+    const { getByPlaceholderText, getByTestId, queryByTestId, rerender } = render(
+      <NoteEditorScreen />,
+    );
+    const titleInput = getByPlaceholderText('Title');
+    expect(focus).not.toHaveBeenCalled();
+    act(() => {
+      jest.advanceTimersByTime(350);
+    });
+    expect(focus).toHaveBeenCalledTimes(1);
+
+    fireEvent.changeText(titleInput, 'Trip checklist');
+    expect(getByPlaceholderText('Title').props.value).toBe('Trip checklist');
+
+    const bodyInput = getByTestId('note-content-input');
+    fireEvent(bodyInput, 'focus');
+
+    // First character in an empty body: must NOT swap to NotesReadView and unmount the TextInput.
+    fireEvent.changeText(bodyInput, 'P');
+    expect(queryByTestId('note-content-read')).toBeNull();
+    expect(getByTestId('note-content-input')).toBe(bodyInput);
+
+    // Keep typing several sentences in the body, across the 800ms debounce save and store rerender.
+    fireEvent.changeText(bodyInput, 'Pack passport. ');
+    act(() => {
+      jest.advanceTimersByTime(800);
+    });
+    expect(mockUpdateNote).toHaveBeenCalledWith(7, {
+      title: 'Trip checklist',
+      content: 'Pack passport. ',
+    });
+    mockNote = { ...mockNote, title: 'Trip checklist', content: 'Pack passport. ' };
+    mockNotesState.notes = [mockNote];
+    rerender(<NoteEditorScreen />);
+
+    expect(queryByTestId('note-content-read')).toBeNull();
+    expect(getByTestId('note-content-input')).toBe(bodyInput);
+
+    const fullBody = 'Pack passport. Book airport transfer. Confirm hotel check-in time.';
+    fireEvent.changeText(getByTestId('note-content-input'), fullBody);
+    act(() => {
+      jest.advanceTimersByTime(800);
+    });
+    expect(mockUpdateNote).toHaveBeenLastCalledWith(7, { content: fullBody });
+    expect(getByPlaceholderText('Title').props.value).toBe('Trip checklist');
+    expect(shownNotes()).toBe(fullBody);
+
+    // Blurring the body switches cleanly to the formatted read view.
+    fireEvent(getByTestId('note-content-input'), 'blur');
+    expect(getByTestId('note-content-read')).toBeTruthy();
+    expect(queryByTestId('note-content-input')).toBeNull();
   });
 });
 
