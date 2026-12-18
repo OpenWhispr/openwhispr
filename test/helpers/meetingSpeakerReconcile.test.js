@@ -230,7 +230,7 @@ test("auto-labeling a finished one-on-one leaves the live speaker unnamed", asyn
       ],
       getSpeakerMappings: () => [],
       getSpeakerProfiles: () => [],
-      upsertSpeakerProfile: (name) => ({ id: 7, display_name: name }),
+      linkSpeakerProfile: (name) => ({ id: 7, display_name: name }),
       setSpeakerMapping: (...args) => mappings.push(args),
       updateNote: () => {},
     },
@@ -271,7 +271,7 @@ test("the invitee isn't assumed to be the remote voice when someone else is in t
   const { IPCHandlers } = loadHandlers();
   const label = async (micSpeaker) => {
     const mappings = [];
-    const upserts = [];
+    const links = [];
     const note = {
       participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
       transcript: JSON.stringify([
@@ -287,8 +287,8 @@ test("the invitee isn't assumed to be the remote voice when someone else is in t
           { speaker_id: "speaker_0", embedding: Buffer.alloc(16, 1) },
         ],
         getSpeakerMappings: () => [],
-        upsertSpeakerProfile: (...args) => {
-          upserts.push(args);
+        linkSpeakerProfile: (...args) => {
+          links.push(args);
           return { id: 7, display_name: "Ann" };
         },
         setSpeakerMapping: (...args) => mappings.push(args),
@@ -297,7 +297,7 @@ test("the invitee isn't assumed to be the remote voice when someone else is in t
     });
     fake._tryAutoLabelOneOnOne(NOTE_ID, new Map([["speaker_0", 30]]));
     await new Promise((resolve) => setImmediate(resolve));
-    return [mappings.length, upserts.length];
+    return [mappings.length, links.length];
   };
   assert.deepEqual(await label("you"), [1, 1]);
   assert.deepEqual(await label("speaker_1"), [0, 0]);
@@ -353,7 +353,7 @@ test("auto-labeling skips voiceprint enrollment for brief <10s clusters or multi
 
 test("a resumed one-on-one maps the new session's speaker beside the one already mapped", async () => {
   const { IPCHandlers } = loadHandlers();
-  const upserts = [];
+  const links = [];
   const mappings = [];
   const note = {
     participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
@@ -371,8 +371,8 @@ test("a resumed one-on-one maps the new session's speaker beside the one already
         { speaker_id: "speaker_1", embedding: Buffer.alloc(16, 2) },
       ],
       getSpeakerMappings: () => [{ speaker_id: "speaker_0", profile_id: 7, display_name: "Ann" }],
-      upsertSpeakerProfile: (...args) => {
-        upserts.push(args);
+      linkSpeakerProfile: (...args) => {
+        links.push(args);
         return { id: 7, display_name: "Ann" };
       },
       setSpeakerMapping: (...args) => mappings.push(args),
@@ -384,7 +384,7 @@ test("a resumed one-on-one maps the new session's speaker beside the one already
   fake._tryAutoLabelOneOnOne(NOTE_ID);
   await new Promise((resolve) => setImmediate(resolve));
 
-  assert.equal(upserts.length, 1);
+  assert.equal(links.length, 1);
   assert.deepEqual(mappings, [[NOTE_ID, "speaker_1", 7, "Ann"]]);
 });
 

@@ -16338,6 +16338,7 @@ class IPCHandlers {
           }
         }
         const profile = enrolled ?? this.databaseManager.linkSpeakerProfile(displayName, email);
+        if (!enrolled && profile) this.broadcastUpdatedProfileNotes();
         this.databaseManager.setSpeakerMapping(noteId, speakerId, profile?.id ?? null, displayName);
         let changed = false;
         for (const seg of transcript) {

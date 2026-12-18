@@ -201,7 +201,7 @@ test("upsertSpeakerProfile unit-normalizes inserts/re-enrolls, rejects NaN/zero 
   assert.ok(Math.abs(reVec[2] - 5 / 13) < 1e-6 && Math.abs(reVec[3] - 12 / 13) < 1e-6);
 });
 
-test("_tryAutoLabelOneOnOne only enrolls when exactly 1 unmapped remote cluster has >= 10s of speech", async () => {
+test("_tryAutoLabelOneOnOne names the attendee only when exactly 1 unmapped remote cluster has >= 10s of speech, and never trains their voice", async () => {
   const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
   const originalLoad = Module._load;
   const broadcasts = [];
@@ -248,6 +248,7 @@ test("_tryAutoLabelOneOnOne only enrolls when exactly 1 unmapped remote cluster 
 
     const runAutoLabel = async ({ embeddings, transcript }) => {
       const upserts = [];
+      const links = [];
       const mappings = [];
       const updates = [];
       const note = {
@@ -270,6 +271,10 @@ test("_tryAutoLabelOneOnOne only enrolls when exactly 1 unmapped remote cluster 
               embedding_version: EMBEDDING_VERSION,
             };
           },
+          linkSpeakerProfile: (...args) => {
+            links.push(args);
+            return { id: 99, display_name: args[0], email: args[1] };
+          },
           setSpeakerMapping: (...args) => mappings.push(args),
           updateNote: (id, patch) => updates.push({ id, patch }),
         },
@@ -277,7 +282,7 @@ test("_tryAutoLabelOneOnOne only enrolls when exactly 1 unmapped remote cluster 
       });
       instance._tryAutoLabelOneOnOne(7);
       await new Promise((resolve) => setImmediate(resolve));
-      return { upserts, mappings, updates };
+      return { upserts, links, mappings, updates };
     };
 
     // Case 1: 2 unmapped remote clusters -> refuses to blend multiple voices into 1 attendee.
@@ -291,7 +296,7 @@ test("_tryAutoLabelOneOnOne only enrolls when exactly 1 unmapped remote cluster 
         { source: "system", speaker: "speaker_1", timestamp: 20, endTimestamp: 35, text: "world" },
       ],
     });
-    assert.equal(twoClusters.upserts.length, 0, "must never enroll when >1 remote cluster exists");
+    assert.equal(twoClusters.links.length, 0, "must never name when >1 remote cluster exists");
 
     // Case 2: 1 unmapped cluster with only 4 seconds of speech -> too short to enroll.
     const tooShort = await runAutoLabel({
@@ -300,7 +305,7 @@ test("_tryAutoLabelOneOnOne only enrolls when exactly 1 unmapped remote cluster 
         { source: "system", speaker: "speaker_0", timestamp: 0, endTimestamp: 4, text: "hi there" },
       ],
     });
-    assert.equal(tooShort.upserts.length, 0, "must not enroll cluster with < 10 s of speech");
+    assert.equal(tooShort.links.length, 0, "must not name a cluster with < 10 s of speech");
 
     // Case 3: Exactly 1 unmapped cluster with >= 10 seconds of speech -> enrolls cleanly.
     const valid = await runAutoLabel({
@@ -315,9 +320,11 @@ test("_tryAutoLabelOneOnOne only enrolls when exactly 1 unmapped remote cluster 
         },
       ],
     });
-    assert.equal(valid.upserts.length, 1);
+    assert.equal(valid.links.length, 1);
     assert.equal(valid.mappings.length, 1);
+    assert.equal(valid.mappings[0][2], 99);
     assert.equal(valid.updates.length, 1);
+    for (const run of [twoClusters, tooShort, valid]) assert.equal(run.upserts.length, 0);
   } finally {
     Module._load = originalLoad;
   }
@@ -415,8 +422,8 @@ test("startLiveSpeakerIdentification maps speechStartTime and speechEndTime thro
   assert.ok(payload.speechEndTime > payload.speechStartTime);
 });
 
-// Runs main's real 1-on-1 link: naming the remote voice, saving its voiceprint at stop, and
-// undoing the link when Shared mic is turned on.
+// Runs main's real 1-on-1 link: naming the remote voice, linking it to the attendee at stop
+// without training their voice, and undoing the link when Shared mic is turned on.
 function oneOnOneHarness({ cloud = false } = {}) {
   const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8");
   const start = source.indexOf("const ONE_ON_ONE_BIND_MIN_TURNS =");
@@ -430,6 +437,7 @@ function oneOnOneHarness({ cloud = false } = {}) {
   identifier.setMaxSpeakers(1);
   const speakerId = identifier._assignSpeakerId(embedding);
   const saved = [];
+  const blended = [];
   const cleared = [];
   const context = {
     meetingOneOnOneAttendee: { displayName: "Jordan", email: "jordan@acme.com" },
@@ -453,8 +461,12 @@ function oneOnOneHarness({ cloud = false } = {}) {
       .canAutoRelabelSpeaker,
     liveSpeakerIdentifier: identifier,
     databaseManager: {
+      linkSpeakerProfile: (name, email) => {
+        saved.push({ name, email });
+        return { id: 42, display_name: name, email };
+      },
       upsertSpeakerProfile: (name, email, voice) => {
-        saved.push({ name, email, byteLength: voice.byteLength });
+        blended.push({ name, email, byteLength: voice?.byteLength });
         return { id: 42, display_name: name, email };
       },
     },
@@ -475,6 +487,7 @@ function oneOnOneHarness({ cloud = false } = {}) {
     identifier,
     speakerId,
     saved,
+    blended,
     cleared,
     hear: (from, to) =>
       context.hear(speakerId, { finalized: true, speechStartTime: from, speechEndTime: to }),
@@ -497,7 +510,7 @@ function oneOnOneHarness({ cloud = false } = {}) {
 for (const cloud of [false, true]) {
   const where = cloud ? "on Cloud" : "on this device";
 
-  test(`a 1-on-1 attendee's voice is named during the call and enrolled when it ends, ${where}`, () => {
+  test(`a 1-on-1 attendee's voice is named during the call and linked to them when it ends, without training it, ${where}`, () => {
     const run = oneOnOneHarness({ cloud });
 
     // Shared mic: the attendee may be in the room, so the remote voice isn't theirs to enroll.
@@ -515,9 +528,10 @@ for (const cloud of [false, true]) {
     assert.deepEqual(run.saved, [], "the call can still turn out to be shared");
 
     assert.equal(run.stop(), 42);
-    assert.deepEqual(run.saved, [{ name: "Jordan", email: "jordan@acme.com", byteLength: 16 }]);
+    assert.deepEqual(run.saved, [{ name: "Jordan", email: "jordan@acme.com" }]);
     run.context.saveVoiceprint();
     assert.equal(run.saved.length, 1);
+    assert.deepEqual(run.blended, []);
   });
 
   test(`turning Shared mic on mid-call undoes the 1-on-1 link, ${where}`, () => {
@@ -719,6 +733,7 @@ test("_tryAutoLabelOneOnOne honors recorded diarized cluster durations, rejects 
 
     const run = async ({ transcript, clusterDurations = null, updatedProfileNoteIds = [] }) => {
       const upserts = [];
+      const links = [];
       let tookIds = 0;
       const note = {
         id: 7,
@@ -743,6 +758,10 @@ test("_tryAutoLabelOneOnOne honors recorded diarized cluster durations, rejects 
               embedding_version: EMBEDDING_VERSION,
             };
           },
+          linkSpeakerProfile: (...args) => {
+            links.push(args);
+            return { id: 99, display_name: args[0], email: args[1] };
+          },
           takeLastUpdatedProfileNoteIds: () => {
             tookIds += 1;
             return updatedProfileNoteIds;
@@ -754,7 +773,8 @@ test("_tryAutoLabelOneOnOne honors recorded diarized cluster durations, rejects 
       });
       instance._tryAutoLabelOneOnOne(7, clusterDurations);
       await new Promise((resolve) => setImmediate(resolve));
-      return { upserts, tookIds };
+      assert.equal(upserts.length, 0);
+      return { links, tookIds };
     };
 
     // Two 1-second blips 15 seconds apart with recorded cluster duration 2s -> REJECTED.
@@ -765,7 +785,7 @@ test("_tryAutoLabelOneOnOne honors recorded diarized cluster durations, rejects 
       ],
       clusterDurations: new Map([["speaker_0", 2]]),
     });
-    assert.equal(shortCluster.upserts.length, 0);
+    assert.equal(shortCluster.links.length, 0);
 
     // Same blips without clusterDurations and without endTimestamp -> NOT bypassed by 15s span.
     const blipsNoDurations = await run({
@@ -774,7 +794,7 @@ test("_tryAutoLabelOneOnOne honors recorded diarized cluster durations, rejects 
         { source: "system", speaker: "speaker_0", timestamp: 15, text: "bye" },
       ],
     });
-    assert.equal(blipsNoDurations.upserts.length, 0);
+    assert.equal(blipsNoDurations.links.length, 0);
 
     // Long unspaced CJK speech without endTimestamp -> Intl.Segmenter counts >= 20 words -> ENROLLED.
     const cjk = await run({
@@ -788,7 +808,7 @@ test("_tryAutoLabelOneOnOne honors recorded diarized cluster durations, rejects 
       ],
       updatedProfileNoteIds: [88],
     });
-    assert.equal(cjk.upserts.length, 1);
+    assert.equal(cjk.links.length, 1);
     assert.equal(
       cjk.tookIds,
       1,
@@ -805,7 +825,7 @@ test("_tryAutoLabelOneOnOne honors recorded diarized cluster durations, rejects 
       transcript: [{ source: "system", speaker: "speaker_0", timestamp: 0, text: "hello" }],
       clusterDurations: new Map([["speaker_0", 12.5]]),
     });
-    assert.equal(longCluster.upserts.length, 1);
+    assert.equal(longCluster.links.length, 1);
   } finally {
     Module._load = originalLoad;
   }
@@ -834,7 +854,7 @@ test("mid-meeting Label Speakers toggle OFF discards active diarization spools i
   assert.equal(started, 1);
 });
 
-test("R2-H2: set-speaker-mapping falls back to linkSpeakerProfile for zero/corrupt embeddings and catches errors", async () => {
+test("R2-H2: set-speaker-mapping links an existing person without blending, creates one only from a valid embedding, and catches errors", async () => {
   const { bufferToFloat32, normalizeEmbedding } = require("../../src/helpers/speakerEmbeddings");
   const source = fs.readFileSync(
     path.resolve(__dirname, "../../src/helpers/ipcHandlers.js"),
@@ -850,6 +870,7 @@ test("R2-H2: set-speaker-mapping falls back to linkSpeakerProfile for zero/corru
   let linkCalls = 0;
   let mappingCalls = 0;
   let shouldThrow = false;
+  let existingPerson = { id: 202 };
   let storedEmbedding = Buffer.alloc(16); // all zeros -> invalid embedding
 
   const target = {
@@ -865,7 +886,7 @@ test("R2-H2: set-speaker-mapping falls back to linkSpeakerProfile for zero/corru
       },
       linkSpeakerProfile: () => {
         linkCalls += 1;
-        return { id: 202 };
+        return existingPerson;
       },
       setSpeakerMapping: () => {
         mappingCalls += 1;
@@ -887,27 +908,32 @@ test("R2-H2: set-speaker-mapping falls back to linkSpeakerProfile for zero/corru
   const setSpeakerMapping = handlers.get("set-speaker-mapping");
   assert.ok(setSpeakerMapping);
 
-  // Zero-norm embedding must bypass upsertSpeakerProfile and use linkSpeakerProfile.
-  const zeroRes = await setSpeakerMapping({}, 1, "speaker_0", "Alice", null, null);
-  assert.equal(zeroRes.success, true);
-  assert.equal(zeroRes.profileId, 202);
-  assert.equal(upsertCalls, 0);
+  storedEmbedding = vecBuf([1, 0, 0, 0]);
+  const existingRes = await setSpeakerMapping({}, 1, "speaker_0", "Alice", null, null);
+  assert.equal(existingRes.success, true);
+  assert.equal(existingRes.profileId, 202);
+  assert.equal(upsertCalls, 0, "an existing person's voice is never blended");
   assert.equal(linkCalls, 1);
   assert.equal(mappingCalls, 1);
 
-  // NaN / corrupt byte-length embedding also falls through to linkSpeakerProfile.
+  existingPerson = null;
+  storedEmbedding = Buffer.alloc(16);
+  const zeroRes = await setSpeakerMapping({}, 1, "speaker_0", "Alice", null, null);
+  assert.equal(zeroRes.success, true);
+  assert.equal(zeroRes.profileId, null);
+  assert.equal(upsertCalls, 0);
+  assert.equal(mappingCalls, 2);
+
   storedEmbedding = vecBuf([NaN, 1, 0, 0]);
   const nanRes = await setSpeakerMapping({}, 1, "speaker_0", "Alice", null, null);
   assert.equal(nanRes.success, true);
-  assert.equal(nanRes.profileId, 202);
+  assert.equal(nanRes.profileId, null);
   assert.equal(upsertCalls, 0);
-  assert.equal(linkCalls, 2);
 
-  // Valid embedding uses upsertSpeakerProfile.
   storedEmbedding = vecBuf([1, 0, 0, 0]);
-  const validRes = await setSpeakerMapping({}, 1, "speaker_0", "Alice", null, null);
-  assert.equal(validRes.success, true);
-  assert.equal(validRes.profileId, 101);
+  const newRes = await setSpeakerMapping({}, 1, "speaker_0", "Alice", null, null);
+  assert.equal(newRes.success, true);
+  assert.equal(newRes.profileId, 101);
   assert.equal(upsertCalls, 1);
 
   // Errors are caught and returned cleanly rather than rejecting IPC.

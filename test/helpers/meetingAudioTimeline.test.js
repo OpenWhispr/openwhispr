@@ -111,6 +111,8 @@ function harness({ native = true, local = false } = {}) {
       context.silenceWarningsCancelled += 1;
     },
     dropMeetingMicDiarizationCapture() {},
+    keepMeetingAudio: () => false,
+    meetingNoteId: null,
     ...micGate,
     sendMeetingStreamingAudio,
     meetingLocalMode: local,
@@ -371,6 +373,23 @@ test("a transient Slack ping during an in-person meeting does not discard mic di
   run.rendererSend(loudChunk, "system", 3000);
   assert.equal(run.context.meetingSystemAudioHeard, true);
   assert.equal(droppedMic, true);
+});
+
+test("a call keeps the mic capture while meeting recordings are kept", async () => {
+  let droppedMic = false;
+  const run = harness({ native: false });
+  run.context.keepMeetingAudio = () => true;
+  run.context.dropMeetingMicDiarizationCapture = () => {
+    droppedMic = true;
+  };
+  await run.start();
+  run.at(1000);
+  const loudChunk = Buffer.alloc(48000);
+  for (let i = 0; i < loudChunk.length; i += 2) loudChunk.writeInt16LE(4000, i);
+  run.context.meetingConnectionOptions = { provider: "openai-realtime" };
+  for (const at of [1500, 2000, 2500, 3000]) run.rendererSend(loudChunk, "system", at);
+  assert.equal(run.context.meetingSystemAudioHeard, true);
+  assert.equal(droppedMic, false);
 });
 
 test("raw diarization PCM spool is skipped when diarization is disabled", async () => {

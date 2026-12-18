@@ -277,6 +277,7 @@ function stopHarness(identifications) {
     meetingDiarizationStream: null,
     meetingMicDiarizationStream: null,
     meetingRetractedMicSegments: [],
+    meetingNoteId: null,
     meetingSystemAudioHandover: { reset: () => {} },
     meetingSustainedSystemAudio: { reset: () => {} },
     meetingAnySystemAudioHeard: false,
