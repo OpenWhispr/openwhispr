@@ -11,7 +11,7 @@ const test = require("node:test");
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 
-const { createDb } = require("./harness/db.js");
+const { createDb, postgresConfigured } = require("./harness/db.js");
 const {
   installBrowserGlobals,
   resetBrowserGlobals,
@@ -375,6 +375,12 @@ test("an unattributed word whose cloud row 404s is never re-created, and its own
 });
 
 test("a dictionary from before per-account words upgrades in place", async (t) => {
+  // The upgrade starts from a SQLite file written by an older build, which
+  // only the SQLite backend reads.
+  if (postgresConfigured()) {
+    t.skip("rebuilds a legacy SQLite file in place");
+    return;
+  }
   const db = setup(t);
   if (!db) return;
   const DatabaseManager = db.constructor;

@@ -107,9 +107,32 @@ Repo examples:
 
 - [Custom ASR shim](examples/custom-asr-shim/) for Self-Hosted transcription against non-OpenAI-compatible ASR APIs
 
+This fork adds:
+
+- [Postgres backend](docs/postgres-backend.md) for keeping dictations, notes and sync state in Postgres instead of the local SQLite file
+
+## Storage backend
+
+Everything is stored in a SQLite file by default, and nothing about that
+changes unless you ask for something else. To keep the same data in Postgres:
+
+```bash
+export OPENWHISPR_DATABASE_URL="postgres://user:secret@localhost:5432/openwhispr"
+```
+
+An existing database moves across with:
+
+```bash
+npm run db:migrate:postgres -- --sqlite ~/.config/OpenWhispr/transcriptions.db \
+  --postgres postgres://user:secret@localhost:5432/openwhispr
+```
+
+See [docs/postgres-backend.md](docs/postgres-backend.md) for configuration,
+what the translation layer handles, and the differences worth knowing.
+
 ## Tech stack
 
-React 19, TypeScript, Tailwind CSS v4, Electron 43, better-sqlite3, Core ML, whisper.cpp, sherpa-onnx, onnxruntime-node, llama.cpp, shadcn/ui
+React 19, TypeScript, Tailwind CSS v4, Electron 43, better-sqlite3 or Postgres, Core ML, whisper.cpp, sherpa-onnx, onnxruntime-node, llama.cpp, shadcn/ui
 
 ## Star History
 
