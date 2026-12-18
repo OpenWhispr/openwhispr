@@ -10,6 +10,7 @@ const {
   describeLocalChunk,
   takeReadyLocalChunk,
   deduplicateChunkSeam,
+  segmentsToSentenceTimings,
 } = require("../../src/helpers/meetingLocalChunk");
 const fx = require("./harness/pcmFixtures");
 
@@ -358,4 +359,27 @@ test("takeReadyLocalChunk force: true still bounds oversized backlogs and splits
   for (let i = 1; i < chunks.length; i += 1) {
     assert.equal(chunks[i].contentStartAt, chunks[i - 1].endAt);
   }
+});
+
+test("whisper segments become sentence timings the seam dedup can prune", () => {
+  assert.equal(segmentsToSentenceTimings(undefined), undefined);
+  assert.equal(segmentsToSentenceTimings([{ start: 0, end: 1, text: "  " }]), undefined);
+
+  const timings = segmentsToSentenceTimings([
+    { start: 0, end: 0.4, text: "ends here." },
+    { start: 0.44, end: 2.8, text: " Second sentence starts cleanly. " },
+    { start: Number.NaN, end: 3, text: "dropped" },
+  ]);
+  assert.deepEqual(timings, [
+    { text: "ends here.", startOffsetMs: 0, endOffsetMs: 400 },
+    { text: "Second sentence starts cleanly.", startOffsetMs: 440, endOffsetMs: 2800 },
+  ]);
+
+  const deduped = deduplicateChunkSeam(
+    "First sentence ends here.",
+    "ends here. Second sentence starts cleanly.",
+    { overlapMs: 480, sentenceTimings: timings }
+  );
+  assert.equal(deduped.text, "Second sentence starts cleanly.");
+  assert.deepEqual(deduped.sentenceTimings, [timings[1]]);
 });

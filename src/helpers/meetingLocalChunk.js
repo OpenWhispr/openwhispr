@@ -552,6 +552,26 @@ function deduplicateChunkSeam(
   return { text: workingText, sentenceTimings: workingTimings };
 }
 
+// whisper-server's segments ({ start, end, text }, seconds from the start of the
+// chunk's audio) in the shape Parakeet reports its sentences, so the seam
+// dedup and the per-sentence row timing treat both engines alike.
+function segmentsToSentenceTimings(segments) {
+  if (!Array.isArray(segments)) return undefined;
+  const timings = [];
+  for (const segment of segments) {
+    const text = typeof segment?.text === "string" ? segment.text.trim() : "";
+    const start = Number(segment?.start);
+    const end = Number(segment?.end);
+    if (!text || !Number.isFinite(start) || !Number.isFinite(end)) continue;
+    timings.push({
+      text,
+      startOffsetMs: Math.max(0, Math.round(start * 1000)),
+      endOffsetMs: Math.max(0, Math.round(end * 1000)),
+    });
+  }
+  return timings.length > 0 ? timings : undefined;
+}
+
 module.exports = {
   MIN_FRESH_CHUNK_MS,
   MAX_FRESH_CHUNK_MS,
@@ -565,4 +585,5 @@ module.exports = {
   silenceEchoWindows,
   takeReadyLocalChunk,
   deduplicateChunkSeam,
+  segmentsToSentenceTimings,
 };
