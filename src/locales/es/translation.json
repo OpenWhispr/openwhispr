@@ -1206,8 +1206,8 @@
       },
       "pushForceStopped": {
         "title": "Transcripción no pegada",
-        "description": "El dictado se detuvo mientras la tecla seguía pulsada, así que el texto no se pegó. Tu transcripción está en el portapapeles.",
-        "descriptionClipboardFailed": "El dictado se detuvo mientras la tecla seguía pulsada, así que el texto no se pegó y tampoco se pudo copiar al portapapeles."
+        "description": "El dictado se detuvo mientras el atajo seguía pulsado, así que el texto no se pegó. Tu transcripción está en el portapapeles.",
+        "descriptionClipboardFailed": "El dictado se detuvo mientras el atajo seguía pulsado, así que el texto no se pegó y tampoco se pudo copiar al portapapeles."
       },
       "modifiersHeld": {
         "title": "Transcripción no pegada",

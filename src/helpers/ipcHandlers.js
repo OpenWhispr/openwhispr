@@ -21077,7 +21077,7 @@ class IPCHandlers {
           this.environmentManager.saveVoiceAgentKey?.("");
           this.windowManager.reconcileNativeKeyListeners();
           this._notifyHotkeyChanged("");
-          return { success: true, message: "Voice agent hotkey cleared" };
+          return { success: true, message: "Voice assistant shortcut cleared" };
         }
 
         const result = await hotkeyManager.registerSlot("voiceAgent", hotkey, voiceAgentCallback, {
@@ -21087,7 +21087,7 @@ class IPCHandlers {
         if (result.success) {
           this.environmentManager.saveVoiceAgentKey?.(hotkey);
           this._notifyHotkeyChanged(hotkey);
-          return { success: true, message: `Voice agent hotkey updated to: ${hotkey}` };
+          return { success: true, message: `Voice assistant shortcut updated to: ${hotkey}` };
         }
 
         return { success: false, message: result.error };
@@ -21112,7 +21112,7 @@ class IPCHandlers {
           this.environmentManager.saveTranslationKey?.("");
           this.windowManager.reconcileNativeKeyListeners();
           this._notifyHotkeyChanged("");
-          return { success: true, message: "Translation hotkey cleared" };
+          return { success: true, message: "Translation shortcut cleared" };
         }
 
         const result = await hotkeyManager.registerSlot(
@@ -21127,7 +21127,7 @@ class IPCHandlers {
         if (result.success) {
           this.environmentManager.saveTranslationKey?.(hotkey);
           this._notifyHotkeyChanged(hotkey);
-          return { success: true, message: `Translation hotkey updated to: ${hotkey}` };
+          return { success: true, message: `Translation shortcut updated to: ${hotkey}` };
         }
 
         return { success: false, message: result.error };

@@ -144,13 +144,13 @@
       "keyNotInKeymap": "GNOME 無法在目前的鍵盤配置下使用 \"{{hotkey}}\"。請選擇其他按鍵。",
       "keyReservedByGnome": "GNOME 已將 \"{{hotkey}}\" 用於自身的快捷鍵。請選擇其他按鍵。",
       "rightModifierNeedsListener": "\"{{hotkey}}\" 無法在此桌面上使用，其快捷鍵需要包含一個一般按鍵。請加入一個按鍵，例如 Control+Alt+Space。",
-      "holdNeedsReleaseKey": "按住說話需要 macOS 能偵測到放開的按鍵：Globe、右側 Option 之類的右側按鍵，或帶修飾鍵的快速鍵。點按可用於任何按鍵。",
+      "holdNeedsReleaseKey": "按住說話需要 macOS 能偵測到放開的按鍵：Globe、右側 Option 之類的右側按鍵，或帶修飾鍵的快捷鍵。點按可用於任何按鍵。",
       "holdNeedsRegularKey": "要使用按住模式，請在快捷鍵中加入一個一般按鍵，例如 Control+Alt+Space。桌面環境無法偵測僅按住修飾鍵的操作。",
       "holdNeedsGnomePortal": "要使用按住模式，GNOME 需要全域快捷鍵入口（GNOME 48 及更新版本內建）。點按不需要它。",
       "holdKeyNotRecognized": "要使用按住模式，請選擇其他快捷鍵：OpenWhispr 的按鍵監聽程式無法辨識「{{hotkey}}」中的某個按鍵。點按可以使用此快捷鍵。",
       "registrationFailed": "無法註冊「{{hotkey}}」。可能已被其他應用程式使用。",
       "windowsKeyListenerMissing": "「{{hotkey}}」需要 Windows 按鍵監聽程式，但此安裝中缺少該元件。請選擇包含一般按鍵的快捷鍵。",
-      "updateFailedCheckFormat": "無法將快速鍵更新為「{{hotkey}}」。請檢查格式是否有效。",
+      "updateFailedCheckFormat": "無法將快捷鍵更新為「{{hotkey}}」。請檢查格式是否有效。",
       "trySuggestions": "試試看：{{suggestions}}",
       "slotConflict": "此快捷鍵已用於{{slot}}。",
       "cosmicConfigReadOnly": "OpenWhispr 無法將快捷鍵儲存至 COSMIC 設定檔。請確認 ~/.config/cosmic 具有寫入權限。",
@@ -285,9 +285,9 @@
         "description": "選擇所有適用的語言。這有助於 OpenWhispr 更準確地辨識語言切換。"
       },
       "dictationHotkey": {
-        "title": "選擇你的聽寫快速鍵",
+        "title": "選擇你的聽寫快捷鍵",
         "titleLineOne": "選擇你的",
-        "titleLineTwo": "聽寫快速鍵",
+        "titleLineTwo": "聽寫快捷鍵",
         "description": "想用說話取代打字時按下它。在任何 App 中都能用。",
         "activation": "點按還是按住？"
       },
@@ -318,8 +318,8 @@
       },
       "hotkey": {
         "capture": "請按下你想使用的按鍵",
-        "chooseAnother": "選擇其他快速鍵",
-        "inUse": "此快速鍵已被使用。請選擇其他快速鍵。",
+        "chooseAnother": "選擇其他快捷鍵",
+        "inUse": "此快捷鍵已被使用。請選擇其他快捷鍵。",
         "holding": "繼續按住，或按下另一個鍵"
       },
       "dictationDemo": {
@@ -328,8 +328,8 @@
         "titleLineTwo": "第一次語音輸入",
         "description": "按 {{hotkey}} 開始說話，OpenWhispr 會把你的語音轉成文字。",
         "founder": "你好，我是創辦人 Gabe。感謝你試用 OpenWhispr！",
-        "prompt": "點一下下面的輸入框，按下快速鍵，然後告訴我：你希望 OpenWhispr 為你做些什麼？",
-        "placeholder": "點一下這裡，然後按下快速鍵。OpenWhispr 可以在任何文字框中輸入。"
+        "prompt": "點一下下面的輸入框，按下快捷鍵，然後告訴我：你希望 OpenWhispr 為你做些什麼？",
+        "placeholder": "點一下這裡，然後按下快捷鍵。OpenWhispr 可以在任何文字框中輸入。"
       },
       "assistantDemo": {
         "title": "認識 OpenWhispr Assistant",
@@ -1627,7 +1627,7 @@
     "remove": "移除快捷鍵",
     "addAnother": "新增其他快捷鍵",
     "duplicate": "已新增",
-    "singleModifierNeedsRightSide": "{{key}} 單獨無法作為快速鍵。請按 {{alternative}}，或再加一個按鍵。"
+    "singleModifierNeedsRightSide": "{{key}} 單獨無法作為快捷鍵。請按 {{alternative}}，或再加一個按鍵。"
   },
   "languageSelector": {
     "noLanguagesFound": "找不到語言",

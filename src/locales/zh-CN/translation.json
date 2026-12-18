@@ -1267,7 +1267,7 @@
       },
       "errors": {
         "enterValidHotkey": "请输入有效的快捷键",
-        "unsupportedShortcut": "不支持该快捷方式。",
+        "unsupportedShortcut": "不支持该快捷键。",
         "couldNotRegister": "无法注册此按键，请选择其他按键。",
         "failedToRegister": "注册快捷键失败，请重试。"
       },
@@ -1565,8 +1565,8 @@
   },
   "actionPrompt": "动作提示词",
   "hotkeyGuidance": {
-    "blockedDescription": "以下快捷方式已被屏蔽，因为它们是常用的系统快捷键。",
-    "blockedTitle": "被屏蔽的快捷方式",
+    "blockedDescription": "以下快捷键已被屏蔽，因为它们是常用的系统快捷键。",
+    "blockedTitle": "被屏蔽的快捷键",
     "description": "使用以下平台规则来选择不会与系统冲突的快捷键。",
     "examplesTitle": "有效示例",
     "platforms": {

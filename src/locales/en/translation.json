@@ -119,8 +119,8 @@
       "message": "Failed to start the application:\n\n{{error}}\n\nPlease report this issue."
     },
     "globeHotkey": {
-      "title": "Globe Hotkey Unavailable",
-      "message": "OpenWhispr could not activate the Globe key hotkey.",
+      "title": "Globe Shortcut Unavailable",
+      "message": "OpenWhispr could not activate the Globe key shortcut.",
       "details": {
         "unknown": "Unknown error occurred while starting the Globe listener.",
         "fallback": "The Globe key shortcut will remain disabled; existing keyboard shortcuts continue to work.",
@@ -135,10 +135,10 @@
   },
   "hotkey": {
     "errors": {
-      "callbackRequired": "Callback function is required for hotkey setup",
+      "callbackRequired": "Callback function is required for shortcut setup",
       "globeOnlyMac": "The Globe key is only available on macOS.",
       "fnCombinationUnsupported": "The Globe/Fn key can only be used by itself.",
-      "mouseButtonOnlyMac": "Mouse button hotkeys are currently supported on macOS only.",
+      "mouseButtonOnlyMac": "Mouse button shortcuts are currently supported on macOS only.",
       "alreadyRegistered": "\"{{hotkey}}\" is already registered by another application.",
       "osReserved": "\"{{hotkey}}\" may be reserved by your desktop environment.",
       "keyNotInKeymap": "GNOME can't use \"{{hotkey}}\" with your keyboard layout. Choose another key.",
@@ -150,14 +150,14 @@
       "holdKeyNotRecognized": "To use Hold, choose another shortcut: OpenWhispr's key listener doesn't recognize a key in \"{{hotkey}}\". Tap works with it.",
       "registrationFailed": "Could not register \"{{hotkey}}\". It may be in use by another application.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" needs the Windows key listener, which this install is missing. Choose a shortcut with a regular key.",
-      "updateFailedCheckFormat": "Failed to update hotkey to \"{{hotkey}}\". Check the format is valid.",
+      "updateFailedCheckFormat": "Failed to update shortcut to \"{{hotkey}}\". Check the format is valid.",
       "trySuggestions": "Try: {{suggestions}}",
-      "slotConflict": "This hotkey is already used for {{slot}}.",
+      "slotConflict": "This shortcut is already used for {{slot}}.",
       "cosmicConfigReadOnly": "OpenWhispr couldn't save your shortcut to COSMIC's shortcut config. Check that ~/.config/cosmic is writable.",
-      "updateFailed": "Failed to update hotkey: {{error}}"
+      "updateFailed": "Failed to update shortcut: {{error}}"
     },
-    "updated": "Hotkey updated to: {{hotkey}}",
-    "updatedVia": "Hotkey updated to: {{hotkey}} (via {{backend}})"
+    "updated": "Shortcut updated to: {{hotkey}}",
+    "updatedVia": "Shortcut updated to: {{hotkey}} (via {{backend}})"
   },
   "systemSettings": {
     "microphone": "Please open your system settings to configure microphone permissions.",
@@ -606,7 +606,7 @@
       "finish": "Finish"
     },
     "hotkey": {
-      "couldNotRegisterTitle": "Couldn't register that hotkey",
+      "couldNotRegisterTitle": "Couldn't register that shortcut",
       "couldNotRegisterDescription": "That key combination might already be in use. Try a different one."
     },
     "setup": {
@@ -617,7 +617,7 @@
     "permissions": {
       "title": "Permissions",
       "microphoneTitle": "Microphone",
-      "microphoneDescription": "Turns your speech into text. Nothing is recorded until you press your hotkey.",
+      "microphoneDescription": "Turns your speech into text. Nothing is recorded until you press your shortcut.",
       "grant": "Grant",
       "grantAccess": "Grant Access",
       "accessibilityTitle": "Accessibility",
@@ -640,14 +640,14 @@
     "activation": {
       "title": "Dictation Setup",
       "description": "Configure how you trigger dictation",
-      "hotkey": "Hotkey",
+      "hotkey": "Shortcut",
       "mode": "Mode",
       "tapDescription": "Press to start/stop",
       "holdDescription": "Hold while speaking",
       "test": "Test",
       "hotkeyToStartStop": "{{hotkey}} to start/stop",
       "holdHotkey": "Hold {{hotkey}}",
-      "textareaPlaceholder": "Click here and use your hotkey to dictate..."
+      "textareaPlaceholder": "Click here and use your shortcut to dictate..."
     },
     "connectivity": {
       "title": "We can't reach OpenWhispr Cloud from this network",
@@ -695,7 +695,7 @@
       "title": "Meeting notes",
       "description": "Capture and summarize your meetings",
       "autoDetect": "OpenWhispr automatically detects when you're in a meeting and offers to start notes — nothing is recorded without you.",
-      "hotkeyLabel": "Meeting hotkey",
+      "hotkeyLabel": "Meeting shortcut",
       "hotkeyHint": "Optional — press it in any meeting to start a note instantly."
     },
     "finish": {
@@ -1206,8 +1206,8 @@
       },
       "pushForceStopped": {
         "title": "Transcription not pasted",
-        "description": "Dictation stopped while the hotkey was still held, so the text was not pasted. Your transcription is on the clipboard.",
-        "descriptionClipboardFailed": "Dictation stopped while the hotkey was still held, so the text was not pasted, and it could not be copied to the clipboard either."
+        "description": "Dictation stopped while the shortcut was still held, so the text was not pasted. Your transcription is on the clipboard.",
+        "descriptionClipboardFailed": "Dictation stopped while the shortcut was still held, so the text was not pasted, and it could not be copied to the clipboard either."
       },
       "modifiersHeld": {
         "title": "Transcription not pasted",
@@ -1260,16 +1260,16 @@
     },
     "hotkeyRegistration": {
       "titles": {
-        "invalidHotkey": "Invalid Hotkey",
-        "notRegistered": "Hotkey Not Registered",
-        "saved": "Hotkey Saved",
-        "error": "Hotkey Error"
+        "invalidHotkey": "Invalid Shortcut",
+        "notRegistered": "Shortcut Not Registered",
+        "saved": "Shortcut Saved",
+        "error": "Shortcut Error"
       },
       "errors": {
-        "enterValidHotkey": "Please enter a valid hotkey",
+        "enterValidHotkey": "Please enter a valid shortcut",
         "unsupportedShortcut": "That shortcut is not supported.",
         "couldNotRegister": "This key could not be registered. Please choose a different key.",
-        "failedToRegister": "Failed to register hotkey. Please try again."
+        "failedToRegister": "Failed to register shortcut. Please try again."
       },
       "messages": {
         "nowUsing": "Now using {{hotkey}} for dictation"
@@ -1703,14 +1703,14 @@
     }
   },
   "hotkeyInput": {
-    "ariaLabel": "Press a key combination to set hotkey",
+    "ariaLabel": "Press a key combination to set shortcut",
     "clickToChange": "Click to change",
     "clickToChangeLower": "click to change",
-    "clickToSet": "Click to set hotkey",
+    "clickToSet": "Click to set shortcut",
     "fnCaptureHint": "Press a key to combine, or release for Globe",
     "fnHeldHint": "+ key or release for Globe",
     "globe": "Globe",
-    "hotkeyLabel": "Hotkey",
+    "hotkeyLabel": "Shortcut",
     "keyHint": "+ key",
     "listening": "Listening...",
     "pressAnyKey": "Press any key or Ctrl+Shift+K",
@@ -1718,8 +1718,8 @@
     "recording": "Recording",
     "tryShortcut": "Try Ctrl+Shift+K",
     "tryShortcutMac": "Try ⌘⇧K",
-    "remove": "Remove hotkey",
-    "addAnother": "Add another hotkey",
+    "remove": "Remove shortcut",
+    "addAnother": "Add another shortcut",
     "duplicate": "Already added",
     "singleModifierNeedsRightSide": "{{key}} on its own can't be a shortcut. Press {{alternative}} instead, or add a second key."
   },
@@ -1884,8 +1884,8 @@
         "label": "Preferences"
       },
       "hotkeys": {
-        "description": "Dictation hotkey & activation",
-        "label": "Hotkeys"
+        "description": "Dictation shortcut & activation",
+        "label": "Shortcuts"
       },
       "toneStyle": {
         "label": "Tone & Style",
@@ -2905,7 +2905,7 @@
         "gnomeHoldSetupDescription": "With access to keyboard input devices, recording stops whichever key you release first.",
         "description": "The key combination that starts and stops voice dictation",
         "resetToDefault": "Reset to {{hotkey}}",
-        "title": "Dictation Hotkey",
+        "title": "Dictation Shortcut",
         "linuxPttPermissionTitle": "Hold to Speak needs extra setup",
         "linuxPttPermissionDescription": "Run this command, then log out of your Linux user account and log back in: sudo usermod -aG input $USER",
         "linuxPttSetupTitle": "Hold to Speak needs setup",
@@ -2919,14 +2919,14 @@
         "waylandInputGroupOption": "Or grant keyboard input access so OpenWhispr's own Tap and Hold shortcuts work directly (log out and back in after):"
       },
       "meetingHotkey": {
-        "title": "Meeting Mode Hotkey",
+        "title": "Meeting Mode Shortcut",
         "description": "Start meeting mode and snap the panel to the side of the screen",
-        "layoutLabel": "When triggered by hotkey, open in:",
+        "layoutLabel": "When triggered by shortcut, open in:",
         "layoutFullWidth": "Full width",
         "layoutSidePanel": "Side panel"
       },
       "voiceAgentHotkey": {
-        "title": "Voice Assistant Hotkey",
+        "title": "Voice Assistant Shortcut",
         "description": "Speak a request and the assistant answers in its own window, using your notes, calendar, and web tools. Text you highlight first goes with it as context."
       },
       "microphone": {
@@ -3113,7 +3113,7 @@
         "stagedBeforePolicy": "An update was staged before this policy applied and may install when the app quits. Contact IT before quitting or restarting."
       },
       "translationHotkey": {
-        "title": "Translation Hotkey",
+        "title": "Translation Shortcut",
         "description": "Dictate in any language — the pasted text comes out translated"
       },
       "transformHotkeys": {
@@ -5861,21 +5861,21 @@
   "app": {
     "toasts": {
       "hotkeyChanged": {
-        "title": "Hotkey changed",
+        "title": "Shortcut changed",
         "description": "\"{{original}}\" was unavailable. Using \"{{fallback}}\" instead. You can change this in Settings."
       },
       "keyListenerBlocked": {
         "title": "Key listener blocked"
       },
       "hotkeyUnavailable": {
-        "title": "Hotkey unavailable",
-        "description": "The selected hotkey could not be registered. Please choose a different one in settings."
+        "title": "Shortcut unavailable",
+        "description": "The selected shortcut could not be registered. Please choose a different one in settings."
       },
       "addedToDict": "Added {{words}} to your dictionary",
       "undo": "Undo",
       "accessibilityMissing": {
         "title": "Accessibility permissions required",
-        "description": "OpenWhispr needs accessibility permissions to detect your hotkey and paste text. Please enable them in the Control Panel."
+        "description": "OpenWhispr needs accessibility permissions to detect your shortcut and paste text. Please enable them in the Control Panel."
       },
       "gpuFallback": {
         "title": "GPU acceleration unavailable",
@@ -7479,20 +7479,20 @@
   },
   "dictationTranslation": {
     "title": "Dictation Translation",
-    "description": "A dedicated hotkey that pastes your dictation translated into another language",
+    "description": "A dedicated shortcut that pastes your dictation translated into another language",
     "enabled": "Enable Dictation Translation",
-    "enabledDescription": "Dictations started with the translation hotkey are cleaned up and then translated before pasting",
+    "enabledDescription": "Dictations started with the translation shortcut are cleaned up and then translated before pasting",
     "sourceLanguage": "Spoken language",
     "sourceLanguageDescription": "The language you dictate in — Automatic also handles mixed-language dictation",
     "targetLanguage": "Translate to",
     "targetLanguageDescription": "The language of the pasted text",
-    "targetLanguageMissing": "Pick a target language to activate the translation hotkey",
+    "targetLanguageMissing": "Pick a target language to activate the translation shortcut",
     "selectLanguage": "Select language…",
     "prompt": {
       "title": "Translation Prompt",
       "description": "Customize how the model translates your dictation"
     },
-    "hotkeyHint": "Set the hotkey under Settings → Hotkeys → Translation Hotkey",
+    "hotkeyHint": "Set the shortcut under Settings → Shortcuts → Translation Shortcut",
     "targetsLabel": "Target languages",
     "addTarget": "Add language…",
     "activeTarget": "Active target language",

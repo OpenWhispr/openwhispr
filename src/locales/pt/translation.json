@@ -1170,8 +1170,8 @@
       },
       "pushForceStopped": {
         "title": "Transcrição não colada",
-        "description": "O ditado parou enquanto a tecla ainda estava pressionada, por isso o texto não foi colado. Sua transcrição está na área de transferência.",
-        "descriptionClipboardFailed": "O ditado parou enquanto a tecla ainda estava pressionada, por isso o texto não foi colado e também não foi possível copiá-lo para a área de transferência."
+        "description": "O ditado parou enquanto o atalho ainda estava pressionado, por isso o texto não foi colado. Sua transcrição está na área de transferência.",
+        "descriptionClipboardFailed": "O ditado parou enquanto o atalho ainda estava pressionado, por isso o texto não foi colado e também não foi possível copiá-lo para a área de transferência."
       },
       "modifiersHeld": {
         "title": "Transcrição não colada",

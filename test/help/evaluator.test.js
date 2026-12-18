@@ -54,7 +54,7 @@ test("source metadata alone does not establish rendered citation or factual supp
 
 test("Hold check distinguishes control instructions from the current activation mode", () => {
   const guidance =
-    "Activation Mode is directly below Dictation Hotkey: Tap means press once to start and again to stop; Hold means hold while speaking and release to stop.";
+    "Activation Mode is directly below Dictation Shortcut: Tap means press once to start and again to stop; Hold means hold while speaking and release to stop.";
   assert.deepEqual(
     evaluateRecord({
       caseId: "hold-label",
@@ -82,7 +82,7 @@ test("Hold check distinguishes control instructions from the current activation 
 test("missing side-effect and freshness observations cannot silently pass", () => {
   const result = evaluateRecord({
     caseId: "no-side-effects",
-    content: "Settings → Account → Hotkeys; Settings → Account → Preferences.",
+    content: "Settings → Account → Shortcuts; Settings → Account → Preferences.",
   });
   assert.equal(result.failures.length, 3);
   assert.ok(
@@ -139,9 +139,9 @@ test("a route through the removed App group no longer counts", () => {
     evaluateRecord({ caseId: "no-side-effects", content }).failures.filter((failure) =>
       /Route$/.test(failure)
     );
-  assert.deepEqual(routes("Settings → App → Hotkeys; Settings → App → Preferences."), [
+  assert.deepEqual(routes("Settings → App → Shortcuts; Settings → App → Preferences."), [
     "hotkeysRoute",
     "microphoneRoute",
   ]);
-  assert.deepEqual(routes("Settings → Account → Hotkeys; Settings → Account → Preferences."), []);
+  assert.deepEqual(routes("Settings → Account → Shortcuts; Settings → Account → Preferences."), []);
 });

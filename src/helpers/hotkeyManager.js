@@ -1236,7 +1236,7 @@ class HotkeyManager extends EventEmitter {
           success: false,
           error: i18nMain.t("hotkey.errors.slotConflict", {
             slot: conflictLabel,
-            defaultValue: `This hotkey is already used for ${conflictLabel}`,
+            defaultValue: `This shortcut is already used for ${conflictLabel}.`,
           }),
           reason: "slot_conflict",
           conflictSlot: otherSlotName,
@@ -1975,7 +1975,7 @@ class HotkeyManager extends EventEmitter {
 
   async updateHotkey(hotkeyInput, callback) {
     if (!callback) {
-      throw new Error("Callback function is required for hotkey update");
+      throw new Error("Callback function is required for shortcut update");
     }
 
     try {
