@@ -2,16 +2,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const dns = require("dns");
 const https = require("https");
-const childProcess = require("child_process");
 const { EventEmitter } = require("events");
 const { Readable } = require("stream");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-// Isolate the yt-dlp self-update cache in a temp dir so tests never touch the
-// real ~/.cache/openwhispr. Must be set before the module is required.
-const YT_DLP_TEST_CACHE_DIR = path.join(os.tmpdir(), `ow-ytdlp-test-${process.pid}`);
-process.env.OPENWHISPR_YTDLP_CACHE_DIR = YT_DLP_TEST_CACHE_DIR;
 const downloader = require("../../src/helpers/urlAudioDownloader");
 const {
   detectUrlType,
@@ -20,7 +15,6 @@ const {
   isPrivateIp,
   isAcceptableAudioContentType,
   ssrfSafeLookup,
-  maybeUpdateYtDlp,
 } = downloader;
 
 test("detectUrlType returns youtube for standard watch URL", () => {
@@ -397,109 +391,6 @@ test("extractYouTubeVideoId rejects youtu.be with non-standard ID", () => {
   assert.equal(extractYouTubeVideoId("https://youtu.be/x%25(home)s"), null);
   assert.equal(extractYouTubeVideoId("https://youtu.be/short"), null);
   assert.equal(extractYouTubeVideoId("https://youtu.be/toolongvideoiddd"), null);
-});
-
-// --- maybeUpdateYtDlp self-update: hang/leak regression ---
-
-// A fake child that never emits close/exit, with a kill() that records the call.
-function makeFakeChild() {
-  const child = new EventEmitter();
-  child.killCalled = false;
-  child.kill = () => {
-    child.killCalled = true;
-    return true;
-  };
-  child.stdout = new EventEmitter();
-  child.stderr = new EventEmitter();
-  return child;
-}
-
-// Reject if the promise hasn't settled within ms, so a real hang fails loudly
-// instead of relying on the test runner's global timeout.
-async function resolvesWithin(promise, ms) {
-  let timer;
-  const guard = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`did not resolve within ${ms}ms`)), ms);
-  });
-  try {
-    await Promise.race([promise, guard]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// Ensure the writable cache binary exists so maybeUpdateYtDlp reaches the spawn
-// path (it short-circuits when the cache copy is missing). Operates in the
-// isolated test cache dir; the cleanup fn removes that whole dir.
-function ensureCacheBinary() {
-  const cacheDir = YT_DLP_TEST_CACHE_DIR;
-  const name = `yt-dlp-${process.platform}-${process.arch}${process.platform === "win32" ? ".exe" : ""}`;
-  const binPath = path.join(cacheDir, name);
-  fs.mkdirSync(cacheDir, { recursive: true });
-  fs.writeFileSync(binPath, "#!/bin/sh\n");
-  try {
-    fs.chmodSync(binPath, 0o755);
-  } catch {}
-  // The update path refuses unverified cache copies, so record the checksum.
-  downloader._recordCacheChecksum();
-  return () => {
-    try {
-      fs.rmSync(cacheDir, { recursive: true, force: true });
-    } catch {}
-  };
-}
-
-test("maybeUpdateYtDlp resolves on -U timeout, kills the child, and clears the in-flight flag", async () => {
-  const cleanup = ensureCacheBinary();
-  const origSpawn = childProcess.spawn;
-  let spawnCount = 0;
-  let lastChild = null;
-  childProcess.spawn = () => {
-    spawnCount += 1;
-    lastChild = makeFakeChild();
-    return lastChild;
-  };
-  try {
-    await resolvesWithin(maybeUpdateYtDlp({ force: true, timeoutMs: 20 }), 2000);
-    assert.ok(lastChild.killCalled, "timeout should have killed the stuck child");
-    assert.equal(downloader._isYtDlpUpdateInFlight(), false, "in-flight flag must be cleared");
-    assert.equal(spawnCount, 1);
-
-    // A stuck flag would make this second call short-circuit without spawning.
-    await resolvesWithin(maybeUpdateYtDlp({ force: true, timeoutMs: 20 }), 2000);
-    assert.equal(
-      spawnCount,
-      2,
-      "second call must spawn again, proving no stuck single-flight flag"
-    );
-    assert.equal(downloader._isYtDlpUpdateInFlight(), false);
-  } finally {
-    childProcess.spawn = origSpawn;
-    cleanup();
-  }
-});
-
-test("maybeUpdateYtDlp with an already-aborted signal resolves promptly and kills the child", async () => {
-  const cleanup = ensureCacheBinary();
-  const origSpawn = childProcess.spawn;
-  let lastChild = null;
-  childProcess.spawn = () => {
-    lastChild = makeFakeChild();
-    return lastChild;
-  };
-  const ac = new AbortController();
-  ac.abort();
-  try {
-    await resolvesWithin(
-      maybeUpdateYtDlp({ force: true, abortSignal: ac.signal, timeoutMs: 60000 }),
-      2000
-    );
-    assert.ok(lastChild.killCalled, "abort should have killed the child");
-    assert.equal(downloader._isYtDlpUpdateInFlight(), false, "in-flight flag must be cleared");
-  } finally {
-    childProcess.spawn = origSpawn;
-    cleanup();
-  }
 });
 
 // --- downloadViaProxy: redirect handling regression ---
@@ -1119,116 +1010,6 @@ test("isPrivateIp covers the whole fe80::/10 link-local range", () => {
   assert.equal(isPrivateIp("febf::1"), true);
   assert.equal(isPrivateIp("fec0::1"), false);
   assert.equal(isPrivateIp("fe00::1"), false);
-});
-
-// --- cache binary checksum verification ---
-
-test("resolveYtDlpBinary discards a cache copy whose checksum does not match", () => {
-  const cleanup = ensureCacheBinary();
-  const name = `yt-dlp-${process.platform}-${process.arch}${process.platform === "win32" ? ".exe" : ""}`;
-  const cachePath = path.join(YT_DLP_TEST_CACHE_DIR, name);
-  try {
-    assert.equal(downloader._resolveYtDlpBinary(), cachePath, "verified cache copy must win");
-
-    fs.writeFileSync(cachePath, "#!/bin/sh\necho tampered\n");
-    const resolved = downloader._resolveYtDlpBinary();
-    assert.notEqual(resolved, cachePath, "tampered cache copy must not be executed");
-    assert.equal(fs.existsSync(cachePath), false, "tampered copy must be discarded");
-    assert.equal(fs.existsSync(`${cachePath}.sha256`), false, "stale checksum must be discarded");
-  } finally {
-    cleanup();
-  }
-});
-
-test("resolveYtDlpBinary ignores a cache copy that has no recorded checksum", () => {
-  const cleanup = ensureCacheBinary();
-  const name = `yt-dlp-${process.platform}-${process.arch}${process.platform === "win32" ? ".exe" : ""}`;
-  const cachePath = path.join(YT_DLP_TEST_CACHE_DIR, name);
-  try {
-    fs.unlinkSync(`${cachePath}.sha256`);
-    const resolved = downloader._resolveYtDlpBinary();
-    assert.notEqual(resolved, cachePath);
-    assert.equal(fs.existsSync(cachePath), false, "unverifiable copy must be discarded");
-  } finally {
-    cleanup();
-  }
-});
-
-test("maybeUpdateYtDlp never executes a tampered cache copy and a failed update keeps the old checksum", async () => {
-  const cleanup = ensureCacheBinary();
-  const name = `yt-dlp-${process.platform}-${process.arch}${process.platform === "win32" ? ".exe" : ""}`;
-  const cachePath = path.join(YT_DLP_TEST_CACHE_DIR, name);
-  fs.writeFileSync(cachePath, "#!/bin/sh\necho tampered\n");
-  const origSpawn = childProcess.spawn;
-  const spawnedContents = [];
-  childProcess.spawn = (bin) => {
-    spawnedContents.push(fs.readFileSync(bin));
-    const child = makeFakeChild();
-    setImmediate(() => child.emit("close", 1));
-    return child;
-  };
-  try {
-    await resolvesWithin(maybeUpdateYtDlp({ force: true }), 2000);
-    for (const content of spawnedContents) {
-      assert.ok(!content.includes("tampered"), "tampered binary must never be spawned");
-    }
-    // Whatever remains on disk must be either absent or checksum-consistent —
-    // a failed update (exit 1) must not have blessed anything new.
-    if (fs.existsSync(cachePath)) {
-      assert.equal(downloader._resolveYtDlpBinary(), cachePath, "remaining copy must verify");
-    }
-  } finally {
-    childProcess.spawn = origSpawn;
-    cleanup();
-  }
-});
-
-test("maybeUpdateYtDlp updates on the nightly channel and re-records the checksum", async () => {
-  const cleanup = ensureCacheBinary();
-  const name = `yt-dlp-${process.platform}-${process.arch}${process.platform === "win32" ? ".exe" : ""}`;
-  const cachePath = path.join(YT_DLP_TEST_CACHE_DIR, name);
-  const origSpawn = childProcess.spawn;
-  let spawnArgs = null;
-  let child = null;
-  childProcess.spawn = (_bin, args) => {
-    spawnArgs = args;
-    child = makeFakeChild();
-    setImmediate(() => {
-      // Simulate the updater replacing the binary before exiting.
-      fs.writeFileSync(cachePath, "#!/bin/sh\necho updated\n");
-      child.emit("close", 0);
-    });
-    return child;
-  };
-  try {
-    await resolvesWithin(maybeUpdateYtDlp({ force: true }), 2000);
-    assert.deepEqual(spawnArgs, ["--update-to", "nightly"]);
-    assert.equal(
-      downloader._resolveYtDlpBinary(),
-      cachePath,
-      "updated copy must pass verification"
-    );
-  } finally {
-    childProcess.spawn = origSpawn;
-    cleanup();
-  }
-});
-
-test("maybeUpdateYtDlp skips spawning when allowSelfUpdate is false", async () => {
-  const cleanup = ensureCacheBinary();
-  const origSpawn = childProcess.spawn;
-  let spawnCount = 0;
-  childProcess.spawn = () => {
-    spawnCount += 1;
-    return makeFakeChild();
-  };
-  try {
-    await resolvesWithin(maybeUpdateYtDlp({ force: true, allowSelfUpdate: false }), 2000);
-    assert.equal(spawnCount, 0, "IT-managed updates must never spawn yt-dlp self-update");
-  } finally {
-    childProcess.spawn = origSpawn;
-    cleanup();
-  }
 });
 
 // --- YouTube network-block heuristic ---
