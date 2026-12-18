@@ -2100,6 +2100,8 @@ class WindowManager {
     win.setBounds({ ...bounds, width, height });
   }
 
+  // reason "user" marks the user's explicit show (tray), which hands a meeting
+  // back the pill the user hid; a dictation's show does not.
   showDictationPanel(options = {}) {
     if (this._onboardingActive) return;
     const {
@@ -2107,7 +2109,9 @@ class WindowManager {
       reposition = false,
       targetPidPromise,
       useLastTarget = Boolean(targetPidPromise),
+      reason = null,
     } = options;
+    if (reason === "user") this._setMeetingIndicatorHiddenByUser(false);
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
     if (reposition) {
       void this._repositionToActiveDisplay(targetPidPromise, { useLastTarget });
@@ -2148,7 +2152,7 @@ class WindowManager {
     this.sendCancelDictation();
     this.hideDictationPanel();
     this._onboardingActive = false;
-    if (!this._floatingIconAutoHide) this.showDictationPanel({ reposition: true });
+    if (this._shouldPillBeVisible()) this.showDictationPanel({ reposition: true });
     this.requestCancelShortcutApproval();
     this.agentWindow?.prewarm();
     return true;
@@ -2382,7 +2386,8 @@ class WindowManager {
 
   // reason "user" marks the user's explicit hide (tray, the pill's "Hide for
   // now"). While a meeting records, only that hide or onboarding takes the pill
-  // down; once the user has hidden it, the session's other hides apply again.
+  // down; once the user has hidden it, the pill behaves as it does without a
+  // meeting until the meeting ends or the user shows it again.
   hideDictationPanel({ onlyIfIdle = false, reason = null } = {}) {
     if (
       onlyIfIdle &&
@@ -2391,7 +2396,7 @@ class WindowManager {
       return;
     }
     if (this._meetingIndicator.active && !this._onboardingActive) {
-      if (reason === "user") this._meetingIndicatorHiddenByUser = true;
+      if (reason === "user") this._setMeetingIndicatorHiddenByUser(true);
       else if (!this._meetingIndicatorHiddenByUser) return;
     }
     this._mainWindowPlacementCoordinator.cancelPending();
@@ -2403,22 +2408,45 @@ class WindowManager {
     const previous = this._meetingIndicator;
     const next = { active: active === true, generation, micMuted: micMuted === true };
     this._meetingIndicator = next;
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.webContents.send("meeting-indicator-changed", { ...next });
-    }
-    if (next.active && (!previous.active || next.generation !== previous.generation)) {
-      this._meetingIndicatorHiddenByUser = false;
+    const started = next.active && (!previous.active || next.generation !== previous.generation);
+    const ended = !next.active && previous.active;
+    if (started || ended) this._meetingIndicatorHiddenByUser = false;
+    this._publishMeetingIndicator();
+    if (started) {
       this._startMeetingIndicatorLevel();
       this.showDictationPanel({ reposition: !this.isDictationPanelVisible() });
-    } else if (!next.active && previous.active) {
-      this._meetingIndicatorHiddenByUser = false;
+    } else if (ended) {
       this._stopMeetingIndicatorLevel();
       this._syncIdleScreenFollow();
     }
   }
 
   getMeetingIndicatorState() {
-    return { ...this._meetingIndicator };
+    return { ...this._meetingIndicator, hiddenByUser: this._meetingIndicatorHiddenByUser };
+  }
+
+  _publishMeetingIndicator() {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send(
+        "meeting-indicator-changed",
+        this.getMeetingIndicatorState()
+      );
+    }
+  }
+
+  _setMeetingIndicatorHiddenByUser(hidden) {
+    if (!this._meetingIndicator.active || this._meetingIndicatorHiddenByUser === hidden) return;
+    this._meetingIndicatorHiddenByUser = hidden;
+    this._publishMeetingIndicator();
+  }
+
+  // Whether an idle pill belongs on screen: always without auto-hide, and while
+  // a meeting records unless the user hid it.
+  _shouldPillBeVisible() {
+    return (
+      !this._floatingIconAutoHide ||
+      (this._meetingIndicator.active && !this._meetingIndicatorHiddenByUser)
+    );
   }
 
   _startMeetingIndicatorLevel() {
@@ -2503,7 +2531,7 @@ class WindowManager {
         this.mainWindow &&
         !this.mainWindow.isDestroyed() &&
         !this.mainWindow.isVisible() &&
-        !this._floatingIconAutoHide
+        this._shouldPillBeVisible()
       ) {
         this.showDictationPanel?.({ reposition: true });
       }
@@ -2512,7 +2540,7 @@ class WindowManager {
     win.once("ready-to-show", () => {
       clearTimeout(showTimeout);
       this.enforceMainWindowOnTop();
-      if (!this.mainWindow.isVisible() && !this._floatingIconAutoHide) {
+      if (!this.mainWindow.isVisible() && this._shouldPillBeVisible()) {
         this.showDictationPanel?.({ reposition: true });
       }
     });

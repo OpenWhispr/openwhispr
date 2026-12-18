@@ -1,14 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MeetingIndicatorState } from "../types/electron";
 
-const NO_MEETING: MeetingIndicatorState = { active: false, generation: 0, micMuted: false };
+const NO_MEETING: MeetingIndicatorState = {
+  active: false,
+  generation: 0,
+  micMuted: false,
+  hiddenByUser: false,
+};
 
 /**
  * The meeting recording as main publishes it to the floating pill. The level
  * lives in a ref the waveform polls each frame, so ~20 updates a second never
- * re-render the pill.
+ * re-render the pill. holdsPill: the meeting keeps the pill on screen, which
+ * stops once the user hides it.
  */
-export function useMeetingIndicator(): MeetingIndicatorState & { getLevel: () => number | null } {
+export function useMeetingIndicator(): MeetingIndicatorState & {
+  holdsPill: boolean;
+  getLevel: () => number | null;
+} {
   const [state, setState] = useState<MeetingIndicatorState>(NO_MEETING);
   const levelRef = useRef<number | null>(null);
 
@@ -44,5 +53,5 @@ export function useMeetingIndicator(): MeetingIndicatorState & { getLevel: () =>
   }, []);
 
   const getLevel = useCallback(() => levelRef.current, []);
-  return { ...state, getLevel };
+  return { ...state, holdsPill: state.active && !state.hiddenByUser, getLevel };
 }

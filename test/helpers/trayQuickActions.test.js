@@ -79,3 +79,16 @@ test("the tray's hide item hides the pill as the user's own choice", () => {
   hideItem.click();
   assert.deepEqual(hides, [{ reason: "user" }]);
 });
+
+// Showing the pill from the tray is the user's choice too: it gives a meeting
+// back the pill the user hid.
+test("the tray's show item shows the pill as the user's own choice", () => {
+  const shows = [];
+  const trayManager = createTrayManager([]);
+  trayManager.windowManager.showDictationPanel = (options) => shows.push(options);
+  const showItem = trayManager.buildContextMenuTemplate()[4];
+
+  assert.equal(showItem.label, "tray.toggleDictation.show");
+  showItem.click();
+  assert.deepEqual(shows, [{ focus: true, reposition: true, reason: "user" }]);
+});

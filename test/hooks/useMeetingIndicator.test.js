@@ -62,7 +62,7 @@ async function mountIndicator(t, initial) {
   return { emit, answerInitial, listeners, unmount, state: () => result };
 }
 
-const MEETING = { active: true, generation: 4, micMuted: false };
+const MEETING = { active: true, generation: 4, micMuted: false, hiddenByUser: false };
 
 test("a pill loaded mid-meeting picks the meeting up from main", async (t) => {
   const { answerInitial, state } = await mountIndicator(t, MEETING);
@@ -77,11 +77,11 @@ test("a pill loaded mid-meeting picks the meeting up from main", async (t) => {
 test("a change that arrives first wins over the initial reply", async (t) => {
   const { emit, answerInitial, state } = await mountIndicator(t, MEETING);
 
-  await emit("changed", { active: false, generation: 4, micMuted: false });
+  await emit("changed", { ...MEETING, active: false });
   await answerInitial();
   assert.equal(state().active, false);
 
-  await emit("changed", { active: true, generation: 5, micMuted: true });
+  await emit("changed", { ...MEETING, generation: 5, micMuted: true });
   assert.deepEqual(
     { active: state().active, generation: state().generation, micMuted: state().micMuted },
     { active: true, generation: 5, micMuted: true }
@@ -99,7 +99,7 @@ test("the waveform reads the latest level without re-rendering, and none after t
   assert.equal(getLevel(), 0.02);
   assert.equal(state().getLevel, getLevel);
 
-  await emit("changed", { active: false, generation: 4, micMuted: false });
+  await emit("changed", { ...MEETING, active: false });
   assert.equal(getLevel(), null);
 });
 
@@ -111,4 +111,20 @@ test("unmounting drops both subscriptions", async (t) => {
   await unmount();
   assert.equal(listeners.changed.size, 0);
   assert.equal(listeners.level.size, 0);
+});
+
+// The pill's own auto-hide stays off while the meeting holds the pill, and
+// applies again once the user has hidden it.
+test("the meeting holds the pill until the user hides it", async (t) => {
+  const { emit, answerInitial, state } = await mountIndicator(t, MEETING);
+  assert.equal(state().holdsPill, false);
+
+  await answerInitial();
+  assert.equal(state().holdsPill, true);
+  await emit("changed", { ...MEETING, hiddenByUser: true });
+  assert.equal(state().holdsPill, false);
+  await emit("changed", { ...MEETING, hiddenByUser: false });
+  assert.equal(state().holdsPill, true);
+  await emit("changed", { ...MEETING, active: false });
+  assert.equal(state().holdsPill, false);
 });

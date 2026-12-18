@@ -25,7 +25,7 @@ export function useMainWindowSizeOwner({
   isCommandMenuOpen,
   isCompactPill,
   isDictationActive,
-  isMeetingActive = false,
+  meetingHoldsPill = false,
   liveTranscriptOpen,
   liveTranscriptMounted,
   liveTranscriptOpenRef,
@@ -33,7 +33,7 @@ export function useMainWindowSizeOwner({
   const [handoffActive, setHandoffActive] = useState(false);
   const actionCountRef = useRef(dictationErrorActionCount);
   const dictationActiveRef = useRef(isDictationActive);
-  const meetingActiveRef = useRef(isMeetingActive);
+  const meetingHoldsPillRef = useRef(meetingHoldsPill);
   const handoffRef = useRef(null);
   // Same masking for the panel-return shrink: snapping the native window from
   // panel bounds back to the pill box paints one compositor frame of the old
@@ -48,11 +48,11 @@ export function useMainWindowSizeOwner({
       // Retry (and the hotkey) clear the error card by starting the next
       // dictation. Handing the window back to auto-hide then would leave that
       // recording running with no pill on screen (#2141). A recording meeting
-      // keeps the pill as its indicator the same way.
+      // keeps the pill as its indicator the same way, until the user hides it.
       shouldAutoHide: () =>
         useSettingsStore.getState().floatingIconAutoHide &&
         !dictationActiveRef.current &&
-        !meetingActiveRef.current,
+        !meetingHoldsPillRef.current,
       hideWindow: () => window.electronAPI?.hideWindow?.(),
     });
     handoffRef.current = handoff;
@@ -79,8 +79,8 @@ export function useMainWindowSizeOwner({
   }, [isDictationActive]);
 
   useLayoutEffect(() => {
-    meetingActiveRef.current = isMeetingActive;
-  }, [isMeetingActive]);
+    meetingHoldsPillRef.current = meetingHoldsPill;
+  }, [meetingHoldsPill]);
 
   useLayoutEffect(() => {
     actionCountRef.current = dictationErrorActionCount;

@@ -927,8 +927,9 @@ test("a recording meeting shows the pill and keeps it through every hide but the
 
   manager.setMeetingIndicatorState(MEETING);
   assert.equal(manager.mainWindow.isVisible(), true);
-  assert.deepEqual(sent[0], { channel: "meeting-indicator-changed", payload: MEETING });
-  assert.deepEqual(manager.getMeetingIndicatorState(), MEETING);
+  const shown = { ...MEETING, hiddenByUser: false };
+  assert.deepEqual(sent[0], { channel: "meeting-indicator-changed", payload: shown });
+  assert.deepEqual(manager.getMeetingIndicatorState(), shown);
 
   manager.macCompoundPushState = { active: true, isRecording: false };
   manager.forceStopMacCompoundPush("manual");
@@ -946,7 +947,10 @@ test("a recording meeting shows the pill and keeps it through every hide but the
   assert.equal(manager.mainWindow.isVisible(), false);
 
   manager.setMeetingIndicatorState(MEETING_OVER);
-  assert.deepEqual(sent.at(-1), { channel: "meeting-indicator-changed", payload: MEETING_OVER });
+  assert.deepEqual(sent.at(-1), {
+    channel: "meeting-indicator-changed",
+    payload: { ...MEETING_OVER, hiddenByUser: false },
+  });
   manager.setMeetingIndicatorState({ ...MEETING, generation: 2 });
   assert.equal(manager.mainWindow.isVisible(), true);
   manager.hideDictationPanel();
@@ -996,8 +1000,9 @@ test("the meeting level reaches the visible pill only while a meeting records", 
 
   levels.push(0.3, null);
   manager.hideDictationPanel({ reason: "user" });
+  sent.length = 0;
   manager._sendMeetingIndicatorLevel();
-  assert.deepEqual(sent, [{ channel: "meeting-indicator-level", payload: 0.2 }]);
+  assert.deepEqual(sent, []);
   assert.deepEqual(levels, [null]);
 
   // Back on screen in silence, the pill hears silence rather than a stale level.
@@ -1020,4 +1025,54 @@ test("quitting during a meeting stops the pill's level timer", () => {
   assert.notEqual(manager._meetingIndicatorLevelTimer, null);
   beforeQuit.listener();
   assert.equal(manager._meetingIndicatorLevelTimer, null);
+});
+
+// After the user hides it, the pill behaves as without a meeting: the renderer
+// learns that from the published state, so its own auto-hide applies again.
+test("the user's hide and show reach the pill as part of the meeting state", () => {
+  const { manager, sent } = meetingPillManager({ visible: true });
+  const published = () =>
+    sent.filter(({ channel }) => channel === "meeting-indicator-changed").map((m) => m.payload);
+
+  manager.setMeetingIndicatorState(MEETING);
+  manager.hideDictationPanel({ reason: "user" });
+  assert.deepEqual(published().at(-1), { ...MEETING, hiddenByUser: true });
+  assert.equal(manager.getMeetingIndicatorState().hiddenByUser, true);
+
+  // A dictation's show leaves the user's choice alone.
+  manager.showDictationPanel();
+  assert.equal(manager.getMeetingIndicatorState().hiddenByUser, true);
+  manager.hideDictationPanel({ onlyIfIdle: true });
+  assert.equal(manager.mainWindow.isVisible(), false);
+
+  // Tray → Show gives the meeting its pill back: a short push-to-talk tap no
+  // longer takes it down.
+  manager.showDictationPanel({ reason: "user" });
+  assert.deepEqual(published().at(-1), { ...MEETING, hiddenByUser: false });
+  manager.macCompoundPushState = { active: true, isRecording: false };
+  manager.forceStopMacCompoundPush("manual");
+  assert.equal(manager.mainWindow.isVisible(), true);
+
+  manager.setMeetingIndicatorState(MEETING_OVER);
+});
+
+test("a pill reloaded mid-meeting comes back after onboarding's gate even with auto-hide on", () => {
+  const { manager } = meetingPillManager({ visible: false });
+  manager.setFloatingIconAutoHide(true);
+  manager.setMeetingIndicatorState(MEETING);
+
+  manager.setOnboardingActive(true);
+  assert.equal(manager.mainWindow.isVisible(), false);
+  manager.setOnboardingActive(false);
+  assert.equal(manager.mainWindow.isVisible(), true);
+
+  manager.hideDictationPanel({ reason: "user" });
+  manager.setOnboardingActive(true);
+  manager.setOnboardingActive(false);
+  assert.equal(manager.mainWindow.isVisible(), false);
+
+  manager.setMeetingIndicatorState(MEETING_OVER);
+  manager.setOnboardingActive(true);
+  manager.setOnboardingActive(false);
+  assert.equal(manager.mainWindow.isVisible(), false);
 });

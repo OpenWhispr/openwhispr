@@ -398,6 +398,8 @@ export interface MeetingIndicatorState {
   /** Grows with each recording session; the pill's stop sends it back. */
   generation: number;
   micMuted: boolean;
+  /** The user hid the pill during this meeting; it behaves as without one until shown again. */
+  hiddenByUser: boolean;
 }
 
 /** Fields a main-process handler resolves with in place of a rejected Error. */

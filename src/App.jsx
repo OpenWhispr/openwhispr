@@ -270,7 +270,7 @@ export default function App() {
     isCommandMenuOpen,
     isCompactPill: windowFitsCompactPill,
     isDictationActive: isRecording || isVisuallyProcessing,
-    isMeetingActive: meetingIndicator.active,
+    meetingHoldsPill: meetingIndicator.holdsPill,
     liveTranscriptOpen: liveTranscript.open,
     liveTranscriptMounted: liveTranscript.mounted,
     liveTranscriptOpenRef: liveTranscript.openRef,
@@ -366,7 +366,7 @@ export default function App() {
 
     if (
       floatingIconAutoHide &&
-      !meetingIndicator.active &&
+      !meetingIndicator.holdsPill &&
       !isRecording &&
       !isVisuallyProcessing &&
       toastCount === 0 &&
@@ -393,7 +393,7 @@ export default function App() {
     isRecording,
     isVisuallyProcessing,
     floatingIconAutoHide,
-    meetingIndicator.active,
+    meetingIndicator.holdsPill,
     toastCount,
     dictationErrorPillHandoffActive,
     liveTranscript.mounted,
