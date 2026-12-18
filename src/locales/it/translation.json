@@ -1987,7 +1987,7 @@
       "lastSynced": "Ultima sincronizzazione {{time}}",
       "minutesAgo": "{{count}}m fa",
       "audioRetention": "Conservazione audio",
-      "audioRetentionDescription": "Salva l'audio di dettatura localmente per la ritrascrizione e il download. I file audio su questo dispositivo vengono eliminati automaticamente al termine del periodo di conservazione, qualunque sia l'account che li ha registrati. L'audio delle riunioni non viene mai salvato.",
+      "audioRetentionDescription": "Salva l'audio di dettatura localmente per la ritrascrizione e il download. I file audio su questo dispositivo vengono eliminati automaticamente al termine del periodo di conservazione, qualunque sia l'account che li ha registrati. Le registrazioni delle riunioni hanno un'impostazione a parte qui sotto.",
       "audioRetentionDisabled": "Disattivato",
       "retentionDays_one": "{{count}} giorno",
       "retentionDays_other": "{{count}} giorni",
@@ -1998,7 +1998,10 @@
       "clearHistoryAudio": "Elimina audio",
       "clearAllAudioConfirm": "Eliminare tutti i file audio salvati? Questa azione è irreversibile.",
       "saveDiscarded": "Salva le dettature scartate",
-      "saveDiscardedDescription": "Quando annulli una dettatura con Escape, conserva l'audio nella cronologia per poterla recuperare. Richiede la conservazione di dati e audio attiva."
+      "saveDiscardedDescription": "Quando annulli una dettatura con Escape, conserva l'audio nella cronologia per poterla recuperare. Richiede la conservazione di dati e audio attiva.",
+      "meetingAudioRetention": "Registrazioni delle riunioni",
+      "meetingAudioRetentionDescription": "Conserva l'audio di ogni riunione con la sua nota, così puoi riascoltare qualsiasi riga e insegnare all'app chi sta parlando. Le registrazioni vengono eliminate dopo questo periodo; le clip vocali che hai confermato restano finché non le rimuovi. Vengono registrate solo le riunioni in cui gli interlocutori sono identificati dopo la chiamata.",
+      "meetingAudioRetentionDisabled": "Non conservare"
     },
     "prompts": {
       "description": "Visualizza, personalizza e testa il prompt di sistema unificato che gestisce la correzione del testo e il rilevamento delle istruzioni",
@@ -3364,7 +3367,8 @@
     "integrations": "Integrazioni",
     "chat": "Chat",
     "collapse": "Comprimi barra laterale",
-    "expand": "Espandi barra laterale"
+    "expand": "Espandi barra laterale",
+    "people": "Persone"
   },
   "chat": {
     "answering": "Risposta in corso…",
@@ -5622,6 +5626,108 @@
       "strangerInTokyo": "A Tokyo",
       "yourNeighbor": "Il vicino",
       "anotherGhost": "Un fantasma"
+    }
+  },
+  "people": {
+    "search": "Cerca persone",
+    "noMatches": "Nessuno corrisponde alla ricerca.",
+    "untitledMeeting": "Riunione senza titolo",
+    "lastMet": "ultimo incontro il {{date}}",
+    "meetingCount_one": "{{count}} riunione",
+    "meetingCount_many": "{{count}} riunioni",
+    "meetingCount_other": "{{count}} riunioni",
+    "groups": {
+      "known": "Voce conosciuta",
+      "noVoice": "Ancora nessuna voce"
+    },
+    "row": {
+      "yourVoice": "La tua voce",
+      "invitedTo_one": "Invitato a {{count}} riunione",
+      "invitedTo_many": "Invitato a {{count}} riunioni",
+      "invitedTo_other": "Invitato a {{count}} riunioni",
+      "waiting_one": "{{count}} suggerimento in attesa",
+      "waiting_many": "{{count}} suggerimenti in attesa",
+      "waiting_other": "{{count}} suggerimenti in attesa"
+    },
+    "empty": {
+      "title": "Ancora nessuna persona",
+      "description": "Le persone compaiono qui quando registri una riunione con loro o dai un nome a una voce in una trascrizione."
+    },
+    "errors": {
+      "title": "Impossibile salvare",
+      "recording": "Quella riunione è ancora in registrazione. Riprova quando finisce.",
+      "generic": "Qualcosa è andato storto. Riprova."
+    },
+    "actions": {
+      "more": "Altre azioni",
+      "samePersonAs": "Stessa persona di…",
+      "delete": "Elimina persona"
+    },
+    "delete": {
+      "title": "Eliminare {{name}}?",
+      "description": "Le sue clip vocali vengono eliminate e l'app smette di riconoscerne la voce. I nomi già presenti nelle trascrizioni restano.",
+      "confirm": "Elimina"
+    },
+    "voice": {
+      "title": "Voce",
+      "confident": "Sicura · riconosce {{name}} da sola",
+      "confidentSelf": "Sicura · ti riconosce da sola",
+      "learning": "In apprendimento · suggerisce {{name}}",
+      "learningSelf": "In apprendimento · suggerisce te",
+      "none": "Ancora nessuna voce",
+      "start": "Conferma uno dei suggerimenti qui sotto, o dai il nome {{name}} in una trascrizione, per iniziare a imparare la sua voce.",
+      "startSelf": "Conferma le tue righe qui sotto, o segnale come tue in una trascrizione, per iniziare a imparare la tua voce.",
+      "clipsLabel": "clip verificate",
+      "clipMeetingsLabel": "riunioni con clip",
+      "reviewValue": "{{right}} su {{total}}",
+      "reviewLabel_one": "righe corrette nella tua ultima revisione",
+      "reviewLabel_many": "righe corrette nelle tue ultime {{count}} revisioni",
+      "reviewLabel_other": "righe corrette nelle tue ultime {{count}} revisioni",
+      "noReviews": "ancora nessuna revisione"
+    },
+    "meetings": {
+      "title": "Riunioni",
+      "empty": "Nessuna riunione registrata.",
+      "spoke": "ha parlato",
+      "invitedOnly": "invitato, non ha parlato",
+      "recordingKept_one": "registrazione conservata ancora {{count}} giorno",
+      "recordingKept_many": "registrazione conservata ancora {{count}} giorni",
+      "recordingKept_other": "registrazione conservata ancora {{count}} giorni",
+      "recordingDeleted": "registrazione eliminata"
+    },
+    "clips": {
+      "title": "Clip vocali",
+      "seeAll_one": "Vedi {{count}} clip",
+      "seeAll_many": "Vedi tutte le {{count}}",
+      "seeAll_other": "Vedi tutte le {{count}}",
+      "showFewer": "Mostra meno",
+      "empty": "Ancora nessuna clip verificata.",
+      "remove": "Rimuovi clip",
+      "removed": "Clip rimossa"
+    },
+    "suggestions": {
+      "title": "Clip vocali suggerite",
+      "toReview_one": "{{count}} da rivedere",
+      "toReview_many": "{{count}} da rivedere",
+      "toReview_other": "{{count}} da rivedere",
+      "empty": "Niente da rivedere al momento.",
+      "hintKnown": "Righe che l'app attribuisce a {{name}}, da registrazioni ancora conservate. Confermare aggiunge la clip alla sua voce e corregge la trascrizione di quella riunione.",
+      "hintNoVoice": "Interlocutori senza nome delle riunioni a cui {{name}} era invitato. Qualcuno di loro è {{name}}?",
+      "hintSelf": "Le tue righe che l'app non ha ancora confermato, da registrazioni ancora conservate. Confermarle le insegna la tua voce.",
+      "showMore_one": "Mostra altri {{count}}",
+      "showMore_many": "Mostra altri {{count}}",
+      "showMore_other": "Mostra altri {{count}}",
+      "leastCertainFirst": "prima le meno sicure, perché sono quelle che insegnano di più all'app",
+      "speakerLines_one": "{{count}} riga di questo interlocutore",
+      "speakerLines_many": "{{count}} righe di questo interlocutore",
+      "speakerLines_other": "{{count}} righe di questo interlocutore",
+      "strongMatch": "corrispondenza forte",
+      "unsureMatch": "corrispondenza incerta",
+      "itsPerson": "È {{name}}",
+      "itsMe": "Sono io",
+      "someoneElse": "Qualcun altro",
+      "notPerson": "Non è {{name}}",
+      "notMe": "Non sono io"
     }
   }
 }

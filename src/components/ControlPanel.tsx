@@ -117,6 +117,7 @@ const SIDEBAR_WIDTH_PX = 192;
 const PersonalNotesView = React.lazy(() => import("./notes/PersonalNotesView"));
 const InsightsView = React.lazy(() => import("./InsightsView"));
 const DictionaryView = React.lazy(() => import("./DictionaryView"));
+const PeopleView = React.lazy(() => import("./people/PeopleView"));
 const UploadAudioView = React.lazy(() => import("./notes/UploadAudioView"));
 const IntegrationsView = React.lazy(() => import("./IntegrationsView"));
 const ChatView = React.lazy(() => import("./chat/ChatView"));
@@ -1167,6 +1168,11 @@ export default function ControlPanel({
                     canAutoStartMeeting={canAutoStartMeeting}
                     onMeetingRecordingRequestHandled={handleMeetingRecordingRequestHandled}
                   />
+                </Suspense>
+              )}
+              {activeView === "people" && (
+                <Suspense fallback={null}>
+                  <PeopleView onOpenNote={openNoteInNotes} />
                 </Suspense>
               )}
               {activeView === "dictionary" && (

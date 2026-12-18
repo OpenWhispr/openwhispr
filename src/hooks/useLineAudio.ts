@@ -37,15 +37,26 @@ export function clipAudioSource(clipId: number): LineAudioSource {
   };
 }
 
-export function useLineAudio(source: LineAudioSource | null, { autoPlay = false } = {}) {
-  const [status, setStatus] = useState<LineAudioStatus>(source ? "loading" : "unavailable");
+export function useLineAudio(
+  source: LineAudioSource | null,
+  { autoPlay = false, lazy = false }: { autoPlay?: boolean; lazy?: boolean } = {}
+) {
+  const [status, setStatus] = useState<LineAudioStatus>(
+    source ? (lazy ? "ready" : "loading") : "unavailable"
+  );
   const [currentMs, setCurrentMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
+  const [requested, setRequested] = useState(!lazy);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlRef = useRef<string | null>(null);
   const sourceKey = source?.key ?? null;
   const sourceRef = useRef(source);
   sourceRef.current = source;
+  const playOnLoad = autoPlay || lazy;
+
+  useEffect(() => {
+    setRequested(!lazy);
+  }, [sourceKey, lazy]);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,6 +65,10 @@ export function useLineAudio(source: LineAudioSource | null, { autoPlay = false 
     const current = sourceRef.current;
     if (!current) {
       setStatus("unavailable");
+      return;
+    }
+    if (!requested) {
+      setStatus("ready");
       return;
     }
     setStatus("loading");
@@ -83,7 +98,7 @@ export function useLineAudio(source: LineAudioSource | null, { autoPlay = false 
           setCurrentMs(0);
         });
         setStatus("ready");
-        if (autoPlay) void audio.play().catch(() => setStatus("ready"));
+        if (playOnLoad) void audio.play().catch(() => setStatus("ready"));
       })
       .catch(() => {
         if (!cancelled) setStatus("unavailable");
@@ -95,11 +110,14 @@ export function useLineAudio(source: LineAudioSource | null, { autoPlay = false 
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       urlRef.current = null;
     };
-  }, [sourceKey, autoPlay]);
+  }, [sourceKey, requested, playOnLoad]);
 
   const toggle = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio) return;
+    if (!audio) {
+      setRequested(true);
+      return;
+    }
     if (audio.paused) {
       if (audio.ended) audio.currentTime = 0;
       void audio.play().catch(() => setStatus("ready"));

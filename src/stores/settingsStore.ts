@@ -461,6 +461,7 @@ const NUMERIC_SETTINGS = new Set([
   "micWarmHoldSeconds",
   "meetingMicChannel",
   "audioRetentionDays",
+  "meetingAudioRetentionDays",
   "transcriptRetentionDays",
   "whisperVadThreshold",
   "whisperVadMinSpeechDurationMs",
@@ -1455,6 +1456,7 @@ export interface SettingsState
   setTheme: (value: "light" | "dark" | "auto") => void;
   setTelemetryEnabled: (value: boolean) => void;
   setAudioRetentionDays: (days: number) => void;
+  setMeetingAudioRetentionDays: (days: number) => void;
   setTranscriptRetentionDays: (days: number) => void;
   setDataRetentionEnabled: (value: boolean) => void;
   setSaveDiscardedTranscriptions: (value: boolean) => void;
@@ -1927,6 +1929,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   })(),
   telemetryEnabled: readBoolean("telemetryEnabled", false),
   audioRetentionDays: readNumber("audioRetentionDays", 30),
+  meetingAudioRetentionDays: readNumber("meetingAudioRetentionDays", 30),
   transcriptRetentionDays: readNumber("transcriptRetentionDays", 0),
   dataRetentionEnabled: readBoolean("dataRetentionEnabled", true),
   saveDiscardedTranscriptions: readBoolean("saveDiscardedTranscriptions", false),
@@ -2634,6 +2637,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ micWarmHoldSeconds: snapped });
   },
   setAudioRetentionDays: createNumberSetter("audioRetentionDays"),
+  setMeetingAudioRetentionDays: createNumberSetter("meetingAudioRetentionDays"),
   setTranscriptRetentionDays: createNumberSetter("transcriptRetentionDays"),
   setDataRetentionEnabled: (value: boolean) => {
     if (isBrowser) localStorage.setItem("dataRetentionEnabled", String(value));
@@ -4377,8 +4381,10 @@ export async function initializeSettings(): Promise<void> {
       const parsed = Number(newValue);
       if (Number.isNaN(parsed)) {
         value =
-          key === "audioRetentionDays" ? 30 : (state as unknown as Record<string, unknown>)[key];
-      } else if (key === "audioRetentionDays") {
+          key === "audioRetentionDays" || key === "meetingAudioRetentionDays"
+            ? 30
+            : (state as unknown as Record<string, unknown>)[key];
+      } else if (key === "audioRetentionDays" || key === "meetingAudioRetentionDays") {
         value = Math.round(parsed);
       } else if (key === "micWarmHoldSeconds") {
         // Same whitelist as the setter — a hand-edited localStorage value

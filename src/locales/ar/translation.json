@@ -4215,7 +4215,7 @@
       "modelListUpdates": "تحديثات قائمة النماذج",
       "modelListUpdatesDescription": "يتحقق كل 15 دقيقة من قائمة نماذج OpenWhispr العامة على GitHub بحثًا عن النماذج الجديدة والمتوقفة. تسري التغييرات بالكامل بعد إعادة التشغيل.",
       "audioRetention": "الاحتفاظ بالصوت",
-      "audioRetentionDescription": "تخزين صوت الإملاء محليًا لإعادة التفريغ والتنزيل. تُحذف الملفات الصوتية على هذا الجهاز تلقائيًا بعد فترة الاحتفاظ، أيًّا كان الحساب الذي سجّلها. لا يتم تخزين صوت الاجتماعات أبدًا.",
+      "audioRetentionDescription": "تخزين صوت الإملاء محليًا لإعادة التفريغ والتنزيل. تُحذف الملفات الصوتية على هذا الجهاز تلقائيًا بعد فترة الاحتفاظ، أيًّا كان الحساب الذي سجّلها. لتسجيلات الاجتماعات إعداد خاص بها أدناه.",
       "audioRetentionDisabled": "معطل",
       "retentionDays_zero": "{{count}} أيام",
       "retentionDays_one": "{{count}} يوم",
@@ -4264,7 +4264,10 @@
       "insightsSyncRequiresHistory": "فعّل الاحتفاظ بالبيانات لتسجيل الإحصاءات قبل مزامنتها عبر أجهزتك.",
       "leaderboardDescription": "اعرض اسمك وبريدك الإلكتروني ونشاطك على لوائح المتصدرين المؤهلة لمساحة العمل ونطاق العمل. تبقى النصوص المفرَّغة خاصة.",
       "leaderboardRequiresAccount": "سجّل الدخول لإدارة المشاركة في لوائح المتصدرين.",
-      "leaderboardRequiresHistory": "فعّل الاحتفاظ بالبيانات قبل الانضمام إلى لوائح المتصدرين."
+      "leaderboardRequiresHistory": "فعّل الاحتفاظ بالبيانات قبل الانضمام إلى لوائح المتصدرين.",
+      "meetingAudioRetention": "تسجيلات الاجتماعات",
+      "meetingAudioRetentionDescription": "احتفظ بصوت كل اجتماع مع ملاحظته، لتتمكن من تشغيل أي سطر وتعليم التطبيق من المتحدث. تُحذف التسجيلات بعد هذه الفترة؛ أما مقاطع الصوت التي أكدتها فتبقى حتى تزيلها. لا تُسجَّل إلا الاجتماعات التي يُتعرَّف فيها على المتحدثين بعد المكالمة.",
+      "meetingAudioRetentionDisabled": "عدم الاحتفاظ"
     },
     "prompts": {
       "description": "عرض وتخصيص واختبار موجه النظام الموحد الذي يشغل تنظيف النص واكتشاف التعليمات",
@@ -4977,7 +4980,8 @@
     "chat": "الدردشة",
     "collapse": "طي الشريط الجانبي",
     "expand": "توسيع الشريط الجانبي",
-    "insights": "الإحصاءات"
+    "insights": "الإحصاءات",
+    "people": "الأشخاص"
   },
   "insights": {
     "title": "الإحصاءات",
@@ -5774,6 +5778,135 @@
       "strangerInTokyo": "في طوكيو",
       "yourNeighbor": "جارك",
       "anotherGhost": "شبح آخر"
+    }
+  },
+  "people": {
+    "search": "البحث عن أشخاص",
+    "noMatches": "لا يوجد أحد يطابق بحثك.",
+    "untitledMeeting": "اجتماع بلا عنوان",
+    "lastMet": "آخر لقاء {{date}}",
+    "meetingCount_zero": "{{count}} اجتماع",
+    "meetingCount_one": "اجتماع واحد",
+    "meetingCount_two": "اجتماعان",
+    "meetingCount_few": "{{count}} اجتماعات",
+    "meetingCount_many": "{{count}} اجتماعًا",
+    "meetingCount_other": "{{count}} اجتماع",
+    "groups": {
+      "known": "صوت معروف",
+      "noVoice": "لا صوت بعد"
+    },
+    "row": {
+      "yourVoice": "صوتك",
+      "invitedTo_zero": "مدعو إلى {{count}} اجتماع",
+      "invitedTo_one": "مدعو إلى اجتماع واحد",
+      "invitedTo_two": "مدعو إلى اجتماعين",
+      "invitedTo_few": "مدعو إلى {{count}} اجتماعات",
+      "invitedTo_many": "مدعو إلى {{count}} اجتماعًا",
+      "invitedTo_other": "مدعو إلى {{count}} اجتماع",
+      "waiting_zero": "{{count}} اقتراح بانتظارك",
+      "waiting_one": "اقتراح واحد بانتظارك",
+      "waiting_two": "اقتراحان بانتظارك",
+      "waiting_few": "{{count}} اقتراحات بانتظارك",
+      "waiting_many": "{{count}} اقتراحًا بانتظارك",
+      "waiting_other": "{{count}} اقتراح بانتظارك"
+    },
+    "empty": {
+      "title": "لا يوجد أشخاص بعد",
+      "description": "يظهر الأشخاص هنا بعد أن تسجّل اجتماعًا معهم أو تسمّي صوتًا في تفريغ نصي."
+    },
+    "errors": {
+      "title": "تعذّر الحفظ",
+      "recording": "لا يزال هذا الاجتماع قيد التسجيل. حاول مجددًا بعد انتهائه.",
+      "generic": "حدث خطأ ما. حاول مجددًا."
+    },
+    "actions": {
+      "more": "إجراءات أخرى",
+      "samePersonAs": "الشخص نفسه مثل…",
+      "delete": "حذف الشخص"
+    },
+    "delete": {
+      "title": "حذف {{name}}؟",
+      "description": "تُحذف مقاطع صوته ويتوقف التطبيق عن التعرّف عليه. تبقى الأسماء الموجودة بالفعل في التفريغات النصية.",
+      "confirm": "حذف"
+    },
+    "voice": {
+      "title": "الصوت",
+      "confident": "واثق · يسمّي {{name}} تلقائيًا",
+      "confidentSelf": "واثق · يتعرّف عليك تلقائيًا",
+      "learning": "قيد التعلّم · يقترح {{name}}",
+      "learningSelf": "قيد التعلّم · يقترحك",
+      "none": "لا صوت بعد",
+      "start": "أكّد أحد الاقتراحات أدناه، أو سمِّ {{name}} في تفريغ نصي، ليبدأ التطبيق في تعلّم صوته.",
+      "startSelf": "أكّد أسطرك أدناه، أو حدّدها على أنها لك في تفريغ نصي، ليبدأ التطبيق في تعلّم صوتك.",
+      "clipsLabel": "مقاطع مؤكدة",
+      "clipMeetingsLabel": "اجتماعات فيها مقاطع",
+      "reviewValue": "{{right}} من {{total}}",
+      "reviewLabel_zero": "سطرًا صحيحًا في آخر {{count}} مراجعة",
+      "reviewLabel_one": "سطرًا صحيحًا في آخر مراجعة",
+      "reviewLabel_two": "سطرًا صحيحًا في آخر مراجعتين",
+      "reviewLabel_few": "سطرًا صحيحًا في آخر {{count}} مراجعات",
+      "reviewLabel_many": "سطرًا صحيحًا في آخر {{count}} مراجعة",
+      "reviewLabel_other": "سطرًا صحيحًا في آخر {{count}} مراجعة",
+      "noReviews": "لا مراجعات بعد"
+    },
+    "meetings": {
+      "title": "الاجتماعات",
+      "empty": "لا توجد اجتماعات مسجّلة.",
+      "spoke": "تحدّث",
+      "invitedOnly": "مدعو، لم يتحدث",
+      "recordingKept_zero": "يُحتفظ بالتسجيل {{count}} يوم آخر",
+      "recordingKept_one": "يُحتفظ بالتسجيل يومًا آخر",
+      "recordingKept_two": "يُحتفظ بالتسجيل يومين آخرين",
+      "recordingKept_few": "يُحتفظ بالتسجيل {{count}} أيام أخرى",
+      "recordingKept_many": "يُحتفظ بالتسجيل {{count}} يومًا آخر",
+      "recordingKept_other": "يُحتفظ بالتسجيل {{count}} يوم آخر",
+      "recordingDeleted": "حُذف التسجيل"
+    },
+    "clips": {
+      "title": "مقاطع الصوت",
+      "seeAll_zero": "عرض الكل ({{count}})",
+      "seeAll_one": "عرض الكل ({{count}})",
+      "seeAll_two": "عرض الكل ({{count}})",
+      "seeAll_few": "عرض الكل ({{count}})",
+      "seeAll_many": "عرض الكل ({{count}})",
+      "seeAll_other": "عرض الكل ({{count}})",
+      "showFewer": "عرض أقل",
+      "empty": "لا توجد مقاطع مؤكدة بعد.",
+      "remove": "إزالة المقطع",
+      "removed": "أُزيل المقطع"
+    },
+    "suggestions": {
+      "title": "مقاطع صوت مقترحة",
+      "toReview_zero": "للمراجعة: {{count}}",
+      "toReview_one": "للمراجعة: {{count}}",
+      "toReview_two": "للمراجعة: {{count}}",
+      "toReview_few": "للمراجعة: {{count}}",
+      "toReview_many": "للمراجعة: {{count}}",
+      "toReview_other": "للمراجعة: {{count}}",
+      "empty": "لا يوجد ما تراجعه الآن.",
+      "hintKnown": "أسطر يظن التطبيق أنها لـ {{name}}، من تسجيلات لا تزال محفوظة. يضيف التأكيد المقطع إلى صوته ويصحّح تفريغ ذلك الاجتماع.",
+      "hintNoVoice": "متحدثون بلا أسماء من اجتماعات دُعي إليها {{name}}. هل أحدهم {{name}}؟",
+      "hintSelf": "أسطرك التي لم يؤكدها التطبيق بعد، من تسجيلات لا تزال محفوظة. تأكيدها يعلّمه صوتك.",
+      "showMore_zero": "عرض المزيد ({{count}})",
+      "showMore_one": "عرض المزيد ({{count}})",
+      "showMore_two": "عرض المزيد ({{count}})",
+      "showMore_few": "عرض المزيد ({{count}})",
+      "showMore_many": "عرض المزيد ({{count}})",
+      "showMore_other": "عرض المزيد ({{count}})",
+      "leastCertainFirst": "الأقل يقينًا أولًا، لأنها الأكثر إفادة للتطبيق",
+      "speakerLines_zero": "{{count}} سطر من هذا المتحدث",
+      "speakerLines_one": "سطر واحد من هذا المتحدث",
+      "speakerLines_two": "سطران من هذا المتحدث",
+      "speakerLines_few": "{{count}} أسطر من هذا المتحدث",
+      "speakerLines_many": "{{count}} سطرًا من هذا المتحدث",
+      "speakerLines_other": "{{count}} سطر من هذا المتحدث",
+      "strongMatch": "تطابق قوي",
+      "unsureMatch": "تطابق غير مؤكد",
+      "itsPerson": "إنه {{name}}",
+      "itsMe": "إنه أنا",
+      "someoneElse": "شخص آخر",
+      "notPerson": "ليس {{name}}",
+      "notMe": "ليس أنا"
     }
   }
 }

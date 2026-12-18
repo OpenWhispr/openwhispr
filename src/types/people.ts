@@ -27,6 +27,8 @@ export interface PersonMeeting {
   noteId: number;
   title: string;
   date: number | null;
+  folderId: number | null;
+  spaceId: number | null;
   spoke: boolean;
   invited: boolean;
   lines: number;

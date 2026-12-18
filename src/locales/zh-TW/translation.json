@@ -1987,7 +1987,7 @@
       "lastSynced": "上次同步 {{time}}",
       "minutesAgo": "{{count}}分鐘前",
       "audioRetention": "音訊保留",
-      "audioRetentionDescription": "將語音輸入音訊儲存在本機以便重新轉錄和下載。此裝置上的音訊檔案會在保留期限過後自動刪除，無論由哪個帳戶錄製。會議音訊絕不會被儲存。",
+      "audioRetentionDescription": "將語音輸入音訊儲存在本機以便重新轉錄和下載。此裝置上的音訊檔案會在保留期限過後自動刪除，無論由哪個帳戶錄製。會議錄音有單獨的設定，見下方。",
       "audioRetentionDisabled": "已停用",
       "retentionDays_one": "{{count}} 天",
       "retentionDays_other": "{{count}} 天",
@@ -1998,7 +1998,10 @@
       "clearHistoryAudio": "清除音訊",
       "clearAllAudioConfirm": "刪除所有已儲存的音訊檔案？此操作無法復原。",
       "saveDiscarded": "儲存已捨棄的聽寫",
-      "saveDiscardedDescription": "當你以 Escape 取消聽寫時，將其音訊保留在歷史記錄中以便復原。需要開啟資料與音訊保留。"
+      "saveDiscardedDescription": "當你以 Escape 取消聽寫時，將其音訊保留在歷史記錄中以便復原。需要開啟資料與音訊保留。",
+      "meetingAudioRetention": "會議錄音",
+      "meetingAudioRetentionDescription": "將每場會議的音訊與筆記一起保存，方便你播放任何一句話，並教應用程式辨識誰在說話。錄音會在此期限後刪除；你確認過的語音片段會一直保留，直到你移除。只有通話後辨識了說話者的會議才會錄音。",
+      "meetingAudioRetentionDisabled": "不保留"
     },
     "prompts": {
       "description": "檢視、自訂和測試用於文字整理和指令偵測的統一系統提示詞",
@@ -3356,7 +3359,8 @@
     "integrations": "整合",
     "chat": "聊天",
     "collapse": "收合側邊欄",
-    "expand": "展開側邊欄"
+    "expand": "展開側邊欄",
+    "people": "人員"
   },
   "chat": {
     "answering": "正在回答…",
@@ -5614,6 +5618,99 @@
       "strangerInTokyo": "在東京",
       "yourNeighbor": "你鄰居",
       "anotherGhost": "幽靈"
+    }
+  },
+  "people": {
+    "search": "搜尋人員",
+    "noMatches": "沒有符合的人員。",
+    "untitledMeeting": "未命名會議",
+    "lastMet": "上次見面 {{date}}",
+    "meetingCount_one": "{{count}} 場會議",
+    "meetingCount_other": "{{count}} 場會議",
+    "groups": {
+      "known": "已知聲音",
+      "noVoice": "尚無聲音"
+    },
+    "row": {
+      "yourVoice": "你的聲音",
+      "invitedTo_one": "受邀參加 {{count}} 場會議",
+      "invitedTo_other": "受邀參加 {{count}} 場會議",
+      "waiting_one": "{{count}} 則建議待確認",
+      "waiting_other": "{{count}} 則建議待確認"
+    },
+    "empty": {
+      "title": "還沒有人員",
+      "description": "當你與某人錄製會議，或在轉錄中為某個聲音命名後，他們就會出現在這裡。"
+    },
+    "errors": {
+      "title": "無法儲存",
+      "recording": "該會議仍在錄音中。請在結束後重試。",
+      "generic": "發生問題。請重試。"
+    },
+    "actions": {
+      "more": "更多動作",
+      "samePersonAs": "與此人為同一人…",
+      "delete": "刪除人員"
+    },
+    "delete": {
+      "title": "刪除 {{name}}？",
+      "description": "其語音片段會被刪除，應用程式將不再辨識這個聲音。轉錄中已有的名字會保留。",
+      "confirm": "刪除"
+    },
+    "voice": {
+      "title": "聲音",
+      "confident": "可靠 · 自動標記為 {{name}}",
+      "confidentSelf": "可靠 · 自動辨識你",
+      "learning": "學習中 · 建議為 {{name}}",
+      "learningSelf": "學習中 · 建議為你",
+      "none": "尚無聲音",
+      "start": "確認下方的一則建議，或在轉錄中將說話者命名為 {{name}}，即可開始學習其聲音。",
+      "startSelf": "確認下方你的發言，或在轉錄中將其標記為你的發言，即可開始學習你的聲音。",
+      "clipsLabel": "已確認片段",
+      "clipMeetingsLabel": "含片段的會議",
+      "reviewValue": "{{right}} / {{total}}",
+      "reviewLabel_one": "最近 {{count}} 次檢查中正確的發言",
+      "reviewLabel_other": "最近 {{count}} 次檢查中正確的發言",
+      "noReviews": "尚無檢查"
+    },
+    "meetings": {
+      "title": "會議",
+      "empty": "沒有錄製的會議。",
+      "spoke": "有發言",
+      "invitedOnly": "受邀，未發言",
+      "recordingKept_one": "錄音還保留 {{count}} 天",
+      "recordingKept_other": "錄音還保留 {{count}} 天",
+      "recordingDeleted": "錄音已刪除"
+    },
+    "clips": {
+      "title": "語音片段",
+      "seeAll_one": "查看 {{count}} 個片段",
+      "seeAll_other": "查看全部 {{count}} 個",
+      "showFewer": "收合",
+      "empty": "還沒有已確認的片段。",
+      "remove": "移除片段",
+      "removed": "片段已移除"
+    },
+    "suggestions": {
+      "title": "建議的語音片段",
+      "toReview_one": "{{count}} 則待確認",
+      "toReview_other": "{{count}} 則待確認",
+      "empty": "目前沒有需要確認的內容。",
+      "hintKnown": "應用程式認為是 {{name}} 的發言，來自仍保留的錄音。確認後，該片段會加入其聲音，並修正那場會議的轉錄。",
+      "hintNoVoice": "{{name}} 受邀參加的會議中未命名的說話者。其中有 {{name}} 嗎？",
+      "hintSelf": "應用程式尚未確認的你的發言，來自仍保留的錄音。確認後應用程式會學習你的聲音。",
+      "showMore_one": "再顯示 {{count}} 則",
+      "showMore_other": "再顯示 {{count}} 則",
+      "leastCertainFirst": "最不確定的排在前面，因為它們最能幫助應用程式學習",
+      "speakerLines_one": "此說話者共 {{count}} 句",
+      "speakerLines_other": "此說話者共 {{count}} 句",
+      "strongMatch": "高度相符",
+      "unsureMatch": "相符程度不確定",
+      "itsPerson": "是 {{name}}",
+      "itsMe": "是我",
+      "someoneElse": "其他人",
+      "notPerson": "不是 {{name}}",
+      "notMe": "不是我"
     }
   }
 }

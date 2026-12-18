@@ -43,6 +43,7 @@ const SPEAKER_SCHEMA = `
     note_type TEXT DEFAULT 'personal',
     account_id TEXT,
     space_id INTEGER NOT NULL DEFAULT 1,
+    folder_id INTEGER,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     deleted_at DATETIME

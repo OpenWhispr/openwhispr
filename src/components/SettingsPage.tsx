@@ -658,6 +658,8 @@ export default function SettingsPage({
     setPanelStartPosition,
     audioRetentionDays,
     setAudioRetentionDays,
+    meetingAudioRetentionDays,
+    setMeetingAudioRetentionDays,
     transcriptRetentionDays,
     setTranscriptRetentionDays,
     dataRetentionEnabled,
@@ -705,6 +707,8 @@ export default function SettingsPage({
       setPanelStartPosition: settings.setPanelStartPosition,
       audioRetentionDays: settings.audioRetentionDays,
       setAudioRetentionDays: settings.setAudioRetentionDays,
+      meetingAudioRetentionDays: settings.meetingAudioRetentionDays,
+      setMeetingAudioRetentionDays: settings.setMeetingAudioRetentionDays,
       transcriptRetentionDays: settings.transcriptRetentionDays,
       setTranscriptRetentionDays: settings.setTranscriptRetentionDays,
       dataRetentionEnabled: settings.dataRetentionEnabled,
@@ -2201,6 +2205,39 @@ EOF`,
                           <option value={audioRetentionDays}>
                             {t("settingsPage.privacy.retentionDays", {
                               count: audioRetentionDays,
+                            })}
+                          </option>
+                        )}
+                      {RETENTION_DAY_OPTIONS.map((days) => (
+                        <option key={days} value={days}>
+                          {t("settingsPage.privacy.retentionDays", { count: days })}
+                        </option>
+                      ))}
+                    </select>
+                  </SettingsRow>
+                </SettingsPanelRow>
+                <SettingsPanelRow>
+                  <SettingsRow
+                    label={t("settingsPage.privacy.meetingAudioRetention")}
+                    htmlFor={`${settingsId}-meeting-audio-retention`}
+                    description={t("settingsPage.privacy.meetingAudioRetentionDescription")}
+                  >
+                    <select
+                      id={`${settingsId}-meeting-audio-retention`}
+                      value={meetingAudioRetentionDays}
+                      onChange={(e) => {
+                        setMeetingAudioRetentionDays(parseInt(e.target.value, 10));
+                      }}
+                      className={RETENTION_SELECT_CLASS}
+                    >
+                      <option value={0}>
+                        {t("settingsPage.privacy.meetingAudioRetentionDisabled")}
+                      </option>
+                      {meetingAudioRetentionDays > 0 &&
+                        !RETENTION_DAY_OPTIONS.includes(meetingAudioRetentionDays) && (
+                          <option value={meetingAudioRetentionDays}>
+                            {t("settingsPage.privacy.retentionDays", {
+                              count: meetingAudioRetentionDays,
                             })}
                           </option>
                         )}

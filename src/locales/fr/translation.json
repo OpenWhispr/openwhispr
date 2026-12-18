@@ -2045,7 +2045,7 @@
       "modelListUpdates": "Mises à jour de la liste des modèles",
       "modelListUpdatesDescription": "Consulte toutes les 15 minutes la liste publique des modèles d'OpenWhispr sur GitHub pour repérer les modèles nouveaux et retirés. Les changements prennent pleinement effet après un redémarrage.",
       "audioRetention": "Conservation de l'audio",
-      "audioRetentionDescription": "Stocke l'audio de dictée localement pour la retranscription et le téléchargement. Les fichiers audio de cet appareil sont automatiquement supprimés après la période de conservation, quel que soit le compte qui les a enregistrés. L'audio des réunions n'est jamais stocké.",
+      "audioRetentionDescription": "Stocke l'audio de dictée localement pour la retranscription et le téléchargement. Les fichiers audio de cet appareil sont automatiquement supprimés après la période de conservation, quel que soit le compte qui les a enregistrés. Les enregistrements de réunions ont leur propre réglage ci-dessous.",
       "audioRetentionDisabled": "Désactivé",
       "retentionDays_one": "{{count}} jour",
       "retentionDays_other": "{{count}} jours",
@@ -2065,7 +2065,10 @@
       "lastSynced": "Dernière synchronisation {{time}}",
       "minutesAgo": "il y a {{count}}min",
       "saveDiscarded": "Enregistrer les dictées abandonnées",
-      "saveDiscardedDescription": "Quand vous annulez une dictée avec Échap, conserve son audio dans l'historique pour pouvoir la récupérer. Nécessite la conservation des données et de l'audio."
+      "saveDiscardedDescription": "Quand vous annulez une dictée avec Échap, conserve son audio dans l'historique pour pouvoir la récupérer. Nécessite la conservation des données et de l'audio.",
+      "meetingAudioRetention": "Enregistrements de réunions",
+      "meetingAudioRetentionDescription": "Conserve l'audio de chaque réunion avec sa note, pour réécouter n'importe quelle ligne et apprendre à l'app qui parle. Les enregistrements sont supprimés après cette période ; les extraits de voix que vous avez confirmés restent jusqu'à ce que vous les retiriez. Seules les réunions dont les intervenants sont identifiés après l'appel sont enregistrées.",
+      "meetingAudioRetentionDisabled": "Ne pas conserver"
     },
     "prompts": {
       "description": "Affichez, personnalisez et testez le prompt système unifié qui gère la correction du texte et la détection des instructions",
@@ -2532,7 +2535,8 @@
     "integrations": "Intégrations",
     "chat": "Chat",
     "collapse": "Réduire la barre latérale",
-    "expand": "Développer la barre latérale"
+    "expand": "Développer la barre latérale",
+    "people": "Personnes"
   },
   "chat": {
     "answering": "Réponse en cours…",
@@ -5622,6 +5626,108 @@
       "strangerInTokyo": "À Tokyo",
       "yourNeighbor": "Votre voisin",
       "anotherGhost": "Un fantôme"
+    }
+  },
+  "people": {
+    "search": "Rechercher des personnes",
+    "noMatches": "Personne ne correspond à votre recherche.",
+    "untitledMeeting": "Réunion sans titre",
+    "lastMet": "dernière réunion le {{date}}",
+    "meetingCount_one": "{{count}} réunion",
+    "meetingCount_many": "{{count}} réunions",
+    "meetingCount_other": "{{count}} réunions",
+    "groups": {
+      "known": "Voix connue",
+      "noVoice": "Pas encore de voix"
+    },
+    "row": {
+      "yourVoice": "Votre voix",
+      "invitedTo_one": "Invité à {{count}} réunion",
+      "invitedTo_many": "Invité à {{count}} réunions",
+      "invitedTo_other": "Invité à {{count}} réunions",
+      "waiting_one": "{{count}} suggestion en attente",
+      "waiting_many": "{{count}} suggestions en attente",
+      "waiting_other": "{{count}} suggestions en attente"
+    },
+    "empty": {
+      "title": "Aucune personne pour l'instant",
+      "description": "Les personnes apparaissent ici dès que vous enregistrez une réunion avec elles ou nommez une voix dans une transcription."
+    },
+    "errors": {
+      "title": "Impossible d'enregistrer",
+      "recording": "Cette réunion est encore en cours d'enregistrement. Réessayez quand elle sera terminée.",
+      "generic": "Un problème est survenu. Réessayez."
+    },
+    "actions": {
+      "more": "Plus d'actions",
+      "samePersonAs": "Même personne que…",
+      "delete": "Supprimer la personne"
+    },
+    "delete": {
+      "title": "Supprimer {{name}} ?",
+      "description": "Ses extraits de voix sont supprimés et l'app ne la reconnaît plus. Les noms déjà présents dans vos transcriptions restent.",
+      "confirm": "Supprimer"
+    },
+    "voice": {
+      "title": "Voix",
+      "confident": "Fiable · nomme {{name}} automatiquement",
+      "confidentSelf": "Fiable · vous reconnaît automatiquement",
+      "learning": "Apprentissage · propose {{name}}",
+      "learningSelf": "Apprentissage · vous propose",
+      "none": "Pas encore de voix",
+      "start": "Confirmez l'une des suggestions ci-dessous, ou nommez {{name}} dans une transcription, pour commencer à apprendre sa voix.",
+      "startSelf": "Confirmez vos lignes ci-dessous, ou marquez-les comme les vôtres dans une transcription, pour commencer à apprendre votre voix.",
+      "clipsLabel": "extraits vérifiés",
+      "clipMeetingsLabel": "réunions avec extraits",
+      "reviewValue": "{{right}} sur {{total}}",
+      "reviewLabel_one": "lignes justes lors de votre dernière vérification",
+      "reviewLabel_many": "lignes justes lors de vos {{count}} dernières vérifications",
+      "reviewLabel_other": "lignes justes lors de vos {{count}} dernières vérifications",
+      "noReviews": "aucune vérification"
+    },
+    "meetings": {
+      "title": "Réunions",
+      "empty": "Aucune réunion enregistrée.",
+      "spoke": "a parlé",
+      "invitedOnly": "invité, n'a pas parlé",
+      "recordingKept_one": "enregistrement conservé encore {{count}} jour",
+      "recordingKept_many": "enregistrement conservé encore {{count}} jours",
+      "recordingKept_other": "enregistrement conservé encore {{count}} jours",
+      "recordingDeleted": "enregistrement supprimé"
+    },
+    "clips": {
+      "title": "Extraits de voix",
+      "seeAll_one": "Voir {{count}} extrait",
+      "seeAll_many": "Voir les {{count}}",
+      "seeAll_other": "Voir les {{count}}",
+      "showFewer": "Voir moins",
+      "empty": "Aucun extrait vérifié pour l'instant.",
+      "remove": "Retirer l'extrait",
+      "removed": "Extrait retiré"
+    },
+    "suggestions": {
+      "title": "Extraits de voix suggérés",
+      "toReview_one": "{{count}} à vérifier",
+      "toReview_many": "{{count}} à vérifier",
+      "toReview_other": "{{count}} à vérifier",
+      "empty": "Rien à vérifier pour le moment.",
+      "hintKnown": "Lignes que l'app attribue à {{name}}, issues d'enregistrements encore conservés. Confirmer ajoute l'extrait à sa voix et corrige la transcription de cette réunion.",
+      "hintNoVoice": "Intervenants sans nom des réunions auxquelles {{name}} était invité. L'un d'eux est-il {{name}} ?",
+      "hintSelf": "Vos lignes que l'app n'a pas encore confirmées, issues d'enregistrements encore conservés. Les confirmer lui apprend votre voix.",
+      "showMore_one": "Voir {{count}} de plus",
+      "showMore_many": "Voir {{count}} de plus",
+      "showMore_other": "Voir {{count}} de plus",
+      "leastCertainFirst": "les moins sûres d'abord, car ce sont elles qui apprennent le plus à l'app",
+      "speakerLines_one": "{{count}} ligne de cet intervenant",
+      "speakerLines_many": "{{count}} lignes de cet intervenant",
+      "speakerLines_other": "{{count}} lignes de cet intervenant",
+      "strongMatch": "forte correspondance",
+      "unsureMatch": "correspondance incertaine",
+      "itsPerson": "C'est {{name}}",
+      "itsMe": "C'est moi",
+      "someoneElse": "Quelqu'un d'autre",
+      "notPerson": "Ce n'est pas {{name}}",
+      "notMe": "Ce n'est pas moi"
     }
   }
 }

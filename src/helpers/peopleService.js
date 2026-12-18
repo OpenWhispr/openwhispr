@@ -101,7 +101,7 @@ class PeopleService {
       }));
     const notes = this.db
       .prepare(
-        "SELECT id, title, created_at, participants, transcript FROM notes WHERE deleted_at IS NULL AND transcript IS NOT NULL AND transcript != '' ORDER BY created_at DESC"
+        "SELECT id, title, created_at, participants, transcript, folder_id, space_id FROM notes WHERE deleted_at IS NULL AND transcript IS NOT NULL AND transcript != '' ORDER BY created_at DESC"
       )
       .all()
       .map(prepareNote);

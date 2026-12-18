@@ -77,6 +77,8 @@ function prepareNote(note) {
     id: note.id,
     title: note.title || "",
     date: toTime(note.created_at),
+    folderId: note.folder_id ?? null,
+    spaceId: note.space_id ?? null,
     participants: parseArray(note.participants),
     transcript: parseArray(note.transcript),
   };
@@ -153,6 +155,8 @@ function buildPeople({
         noteId: note.id,
         title: note.title,
         date: note.date,
+        folderId: note.folderId,
+        spaceId: note.spaceId,
         spoke: false,
         invited: false,
         lines: 0,

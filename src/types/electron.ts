@@ -1419,6 +1419,7 @@ declare global {
       deleteAllAudio: () => Promise<{ deleted: number; failed: boolean }>;
       syncRetentionSettings?: (settings: {
         audioRetentionDays: number;
+        meetingAudioRetentionDays?: number;
         transcriptRetentionDays: number;
         dataRetentionEnabled: boolean;
       }) => void;
