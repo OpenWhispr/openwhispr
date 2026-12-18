@@ -3219,7 +3219,6 @@ declare global {
         embeddings: Record<string, number[]>
       ) => Promise<{ success: boolean }>;
 
-      // People and voices
       peopleList?: () => Promise<PeopleResult & { people?: PersonSummary[] }>;
       peopleGet?: (key: string) => Promise<PeopleResult & { person?: PersonDetail }>;
       peopleAnswerSuggestion?: (request: {
