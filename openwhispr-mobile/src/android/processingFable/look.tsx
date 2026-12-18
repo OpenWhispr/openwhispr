@@ -3,11 +3,14 @@ import { SvgXml } from 'react-native-svg';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { useHome } from '../home/kit';
+import type { KeyProviderId } from '../settings/keyCheck';
 import type { SheetTask } from '../settings/ownKey';
 import type { Place, Source } from './places';
 import { PROVIDER_LOGOS } from './providerLogos';
 import { settingsLookFor } from '../settings/look';
 import { themeFor, useTheme, type AndroidTheme } from '../ThemeProvider';
+
+const isCustom = (source: Source): boolean => source === 'custom' || source.startsWith('custom:');
 import type { Scheme } from '../theme';
 
 /**
@@ -70,7 +73,8 @@ export function Tile({
   const th = useTheme();
   const look = useProcessingLook();
   const home = useHome().c;
-  const logo = source && source !== 'custom' ? PROVIDER_LOGOS[source] : null;
+  const custom = Boolean(source && isCustom(source));
+  const logo = source && !custom ? PROVIDER_LOGOS[source as KeyProviderId] : null;
   const color = kind === 'glass' ? th.tokens.onGlass : kind === 'sel' ? home.accent : home.text;
   return (
     <View
@@ -97,7 +101,7 @@ export function Tile({
       ) : (
         <SystemIcon
           name="circle"
-          mdName={source === 'custom' ? 'Link' : (icon ?? 'Circle')}
+          mdName={custom ? 'Link' : (icon ?? 'Circle')}
           size={20}
           color={color}
         />
@@ -110,9 +114,9 @@ export function Tile({
 export function ProviderMark({ source, size }: { source: Source; size: number }) {
   const th = useTheme();
   const look = useProcessingLook();
-  if (source === 'custom')
+  if (isCustom(source))
     return <SystemIcon name="link" mdName="Link" size={size} color={th.tokens.secondary} />;
-  const mark = <SvgXml xml={PROVIDER_LOGOS[source]} width={size} height={size} />;
+  const mark = <SvgXml xml={PROVIDER_LOGOS[source as KeyProviderId]} width={size} height={size} />;
   if (th.scheme !== 'dark') return mark;
   // In dark the mark sits on a small light plate, so black logos don't vanish.
   return (

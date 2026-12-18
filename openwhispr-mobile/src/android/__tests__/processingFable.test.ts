@@ -11,8 +11,8 @@ const mockKeys = new Map<string, string>();
 jest.mock('@/services/providers/ProviderCredentials', () => ({
   getProviderCredential: async (reference: string) =>
     mockKeys.has(reference) ? { apiKey: mockKeys.get(reference) } : null,
-  getProviderCredentialReference: async (id: string) =>
-    id === 'custom' ? `custom.${'a'.repeat(64)}` : `provider.${id}`,
+  getProviderCredentialReference: async (id: string, endpoint?: string) =>
+    id === 'custom' ? `custom.${endpoint ?? 'default'}` : `provider.${id}`,
   getProviderCredentialStatus: async (reference: string) => ({
     isConfigured: mockKeys.has(reference),
   }),
@@ -69,32 +69,42 @@ jest.mock('../models', () => {
   };
 });
 
-// The app's localStorage is SQLite-backed; a plain in-memory one stands in here.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+require('../providers/register');
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { useConfigStore } =
+  require('@/android/store/useConfigStore') as typeof import('@/android/store/useConfigStore');
+
+// The app's localStorage is SQLite-backed (installed by useConfigStore's kv-store import);
+// define our in-memory stand-in after useConfigStore loads so it isn't overwritten.
 const memory = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: {
     getItem: (key: string) => memory.get(key) ?? null,
-    setItem: (key: string, value: string) => void memory.set(key, value),
-    removeItem: (key: string) => void memory.delete(key),
+    setItem: (key: string, value: string) => {
+      memory.set(key, value);
+    },
+    removeItem: (key: string) => {
+      memory.delete(key);
+    },
   },
 });
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-require('../providers/register');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const places = require('../processingFable/places') as typeof import('../processingFable/places');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { useConfigStore } =
-  require('@/android/store/useConfigStore') as typeof import('@/android/store/useConfigStore');
 
 const config = (inference: UserConfig['inference']) => ({ inference }) as UserConfig;
 
 describe('Processing · Fable’s take', () => {
   beforeEach(() => {
     mockDiscover.mockReset();
+    mockProbe.mockReset();
+    mockProbe.mockResolvedValue(null);
     mockKeys.clear();
     mockReady.clear();
+    memory.clear();
+    places.resetCustomServersForTests?.();
     useConfigStore.setState({
       config: { inference: {} } as UserConfig,
       updateConfig: async (change: Partial<UserConfig>) => {
@@ -398,5 +408,180 @@ describe('Processing · Fable’s take', () => {
       providerId: 'gemini',
       modelId: 'gemini-3.5-flash-lite',
     });
+  });
+
+  it('keeps separate speech and text custom servers with their own keys, tasks, removal, and Undo', async () => {
+    const whisperUrl = 'http://192.168.1.50:8000/v1';
+    const qwenUrl = 'http://192.168.1.50:11434/v1';
+
+    const first = await places.addSource('custom', 'whisper-secret-1111', true, {
+      endpoint: whisperUrl,
+      speech: ['whisper-large-v3-turbo'],
+      text: [],
+    });
+    expect(first.tasks).toEqual(['dictation', 'upload']);
+
+    const second = await places.addSource('custom', 'qwen-secret-77b1', true, {
+      endpoint: qwenUrl,
+      speech: [],
+      text: ['qwen2.5-14b-instruct', 'deepseek-r1-14b'],
+    });
+    expect(second.tasks).toEqual(['cleanup', 'notes', 'agent']);
+
+    // Both keys survive in SecureStore — adding Server 2 never deletes Server 1's key.
+    expect(mockKeys.get(`custom.${whisperUrl}`)).toBe('whisper-secret-1111');
+    expect(mockKeys.get(`custom.${qwenUrl}`)).toBe('qwen-secret-77b1');
+
+    const whisperSource = places.customSource(whisperUrl);
+    const qwenSource = places.customSource(qwenUrl);
+    expect(places.sourceName(whisperSource)).toBe('192.168.1.50:8000');
+    expect(places.sourceName(qwenSource)).toBe('192.168.1.50:11434');
+
+    const current = useConfigStore.getState().config;
+    expect(places.tasksOn(whisperSource, current, 'providers', 'account')).toEqual([
+      'dictation',
+      'upload',
+    ]);
+    expect(places.tasksOn(qwenSource, current, 'providers', 'account')).toEqual([
+      'cleanup',
+      'notes',
+      'agent',
+    ]);
+    expect(places.sourceCanRun(whisperSource, 'dictation')).toBe(true);
+    expect(places.sourceCanRun(whisperSource, 'cleanup')).toBe(false);
+    expect(places.sourceCanRun(qwenSource, 'cleanup')).toBe(true);
+    expect(places.sourceModels(qwenSource, 'cleanup')).toEqual([
+      'qwen2.5-14b-instruct',
+      'deepseek-r1-14b',
+    ]);
+
+    // Removing Qwen clears only Qwen's key and moves only its 3 tasks to Cloud; Whisper stays intact.
+    const undoRemoveQwen = await places.removeSource(qwenSource, true, 'account');
+    expect(mockKeys.get(`custom.${whisperUrl}`)).toBe('whisper-secret-1111');
+    expect(mockKeys.has(`custom.${qwenUrl}`)).toBe(false);
+    const afterRemove = useConfigStore.getState().config;
+    expect(afterRemove?.inference?.dictation).toMatchObject({
+      providerId: 'custom',
+      endpoint: whisperUrl,
+      modelId: 'whisper-large-v3-turbo',
+    });
+    expect(afterRemove?.inference?.cleanup).toEqual({ mode: 'openwhispr' });
+    expect(afterRemove?.inference?.notes).toEqual({ mode: 'openwhispr' });
+    expect(afterRemove?.inference?.agent).toEqual({ mode: 'openwhispr' });
+
+    // Undo puts Qwen and its 3 tasks right back alongside Whisper.
+    await undoRemoveQwen();
+    expect(mockKeys.get(`custom.${qwenUrl}`)).toBe('qwen-secret-77b1');
+    expect(useConfigStore.getState().config?.inference?.cleanup).toMatchObject({
+      providerId: 'custom',
+      endpoint: qwenUrl,
+      modelId: 'qwen2.5-14b-instruct',
+    });
+
+    // Undoing the original addSource for Qwen removes only Qwen and leaves Whisper untouched.
+    await second.undo();
+    expect(mockKeys.has(`custom.${qwenUrl}`)).toBe(false);
+    expect(mockKeys.get(`custom.${whisperUrl}`)).toBe('whisper-secret-1111');
+    expect(useConfigStore.getState().config?.inference?.dictation).toMatchObject({
+      endpoint: whisperUrl,
+    });
+  });
+
+  it('migrates the legacy single-server storage key, recovers config endpoints, updates same-URL servers in place, and disambiguates shared hosts', async () => {
+    localStorage.setItem(
+      'android-fable-custom-server',
+      JSON.stringify({
+        endpoint: 'https://llm.acme.internal/v1',
+        speechModels: ['whisper-1'],
+        textModels: [],
+      }),
+    );
+    places.reloadCustomServersFromStorage();
+
+    const legacySource = places.customSource('https://llm.acme.internal/v1');
+    expect(places.sourceName(legacySource)).toBe('llm.acme.internal');
+    expect(places.sourceCanRun(legacySource, 'dictation')).toBe(true);
+
+    // An orphaned custom server already saved on a task in config.inference is recovered automatically.
+    useConfigStore.setState({
+      config: config({
+        cleanup: {
+          mode: 'providers',
+          providerId: 'custom',
+          endpoint: 'http://192.168.1.50:11434/v1',
+          modelId: 'qwen2.5-14b-instruct',
+        },
+      }),
+    } as never);
+    const recoveredSource = places.customSource('http://192.168.1.50:11434/v1');
+    expect(places.sourceCanRun(recoveredSource, 'cleanup')).toBe(true);
+    expect(places.sourceModels(recoveredSource, 'cleanup')).toEqual(['qwen2.5-14b-instruct']);
+    expect(
+      places.placementOf(useConfigStore.getState().config, 'cleanup', 'providers', 'account'),
+    ).toEqual({
+      place: 'key',
+      source: recoveredSource,
+      modelId: 'qwen2.5-14b-instruct',
+    });
+
+    // Re-adding the same URL (with trailing slash) updates in place instead of duplicating.
+    await places.addSource('custom', 'k-updated', false, {
+      endpoint: 'https://llm.acme.internal/v1/',
+      speech: ['whisper-1'],
+      text: ['qwen2.5-7b'],
+    });
+    expect(places.useCustomServers.getState().servers).toHaveLength(1);
+    expect(places.sourceCanRun(legacySource, 'cleanup')).toBe(true);
+
+    // Two servers on the same host with different paths keep distinct readable labels.
+    await places.addSource('custom', '', false, {
+      endpoint: 'https://gw.acme.internal/whisper/v1',
+      speech: ['whisper-1'],
+      text: [],
+    });
+    await places.addSource('custom', '', false, {
+      endpoint: 'https://gw.acme.internal/qwen/v1',
+      speech: [],
+      text: ['qwen3'],
+    });
+    expect(places.sourceName(places.customSource('https://gw.acme.internal/whisper/v1'))).toBe(
+      'gw.acme.internal/whisper',
+    );
+    expect(places.sourceName(places.customSource('https://gw.acme.internal/qwen/v1'))).toBe(
+      'gw.acme.internal/qwen',
+    );
+  });
+
+  it('syncs credentialRef on active tasks when changing a custom server key, handles non-HTTPS synced endpoints, and resets providers mode when the last key is removed', async () => {
+    const url = 'http://192.168.1.50:8000/v1';
+    await places.addSource('custom', '', true, {
+      endpoint: url,
+      speech: ['whisper-1'],
+      text: [],
+    });
+    const src = places.customSource(url);
+    expect(useConfigStore.getState().config?.inference?.dictation?.credentialRef).toBeUndefined();
+
+    // Adding a key later via changeSourceKey attaches credentialRef to active tasks immediately.
+    await places.changeSourceKey(src, 'new-secret-9999');
+    expect(useConfigStore.getState().config?.inference?.dictation?.credentialRef).toBe(
+      `custom.${url}`,
+    );
+
+    // Clearing the key via re-add with Save server only removes credentialRef so runtime won't throw CREDENTIAL_MISSING.
+    await places.addSource('custom', '', false, {
+      endpoint: url,
+      speech: ['whisper-1'],
+      text: [],
+    });
+    expect(useConfigStore.getState().config?.inference?.dictation?.credentialRef).toBeUndefined();
+
+    // Removing custom server while another key (openai on notes) remains keeps providers mode,
+    // and removing that last key afterwards resets default mode back to openwhispr.
+    await places.addSource('openai', 'sk-openai-1', false);
+    await places.runOnSource('openai', 'notes');
+    await places.removeSource(src, true, 'account');
+    await places.removeSource('openai', true, 'account');
+    expect(useConfigStore.getState().config?.inference?.notes).toEqual({ mode: 'openwhispr' });
   });
 });

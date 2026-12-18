@@ -31,7 +31,7 @@ import {
   Tile,
   useProcessingLook,
 } from './look';
-import { TASK_TITLE, type Place, type Source } from './places';
+import { TASK_TITLE, isCustomSource, type Place, type Source } from './places';
 import type { FableT } from './strings';
 
 /** A task inside a place's card: its icon and name, Meetings with a Live or After tag. */
@@ -154,6 +154,7 @@ export const Divider = () => {
 export function RadioRow({
   icon,
   title,
+  titleEllipsizeMode,
   tag,
   subtitle,
   selected,
@@ -164,6 +165,7 @@ export function RadioRow({
 }: {
   icon?: LucideIconName;
   title: string;
+  titleEllipsizeMode?: 'head' | 'middle' | 'tail';
   tag?: { label: string; neutral?: boolean };
   subtitle?: string;
   selected: boolean;
@@ -198,7 +200,13 @@ export function RadioRow({
       {leading ?? (icon && <Tile kind={selected ? 'sel' : 'idle'} icon={icon} />)}
       <View style={{ flex: 1, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Text style={[settings.title, { flexShrink: 1 }]}>{title}</Text>
+          <Text
+            style={[settings.title, { flexShrink: 1 }]}
+            numberOfLines={titleEllipsizeMode ? 1 : undefined}
+            ellipsizeMode={titleEllipsizeMode}
+          >
+            {title}
+          </Text>
           {tag && <Tag label={tag.label} neutral={tag.neutral} />}
         </View>
         {subtitle ? (
@@ -255,8 +263,14 @@ export function SheetCard({ children }: { children: React.ReactNode }) {
 /** An uppercase label over a sheet's section, with the provider's mark when it names one. */
 export function SectionLabel({ children, source }: { children: string; source?: Source }) {
   const { sectionLabel } = useSettingsLook();
+  const custom = Boolean(source && isCustomSource(source));
   const label = (
-    <Text accessibilityRole="header" style={sectionLabel}>
+    <Text
+      accessibilityRole="header"
+      style={[sectionLabel, source ? { flexShrink: 1 } : undefined]}
+      numberOfLines={source ? 1 : undefined}
+      ellipsizeMode={custom ? 'middle' : undefined}
+    >
       {children}
     </Text>
   );

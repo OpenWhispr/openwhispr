@@ -13,15 +13,15 @@ import {
   sourceName,
   sourceTasks,
   useServerCheck,
+  type PickerSource,
   type ServerCheck,
-  type Source,
 } from './places';
 import { useFableT, type FableKey, type FableT } from './strings';
 import { GlassButton, ProviderMark, Tile } from './look';
 import { ChipRow, Field, RadioRow, Reason, SheetCard, SlideIn, TaskChip, taskChip } from './ui';
 
 /** What each provider can run, as its row and the line under the field say it. */
-const CAPABILITY: Record<Source, { row: FableKey; line?: FableKey }> = {
+const CAPABILITY: Record<PickerSource, { row: FableKey; line?: FableKey }> = {
   openai: { row: 'capOpenai', line: 'lineOpenai' },
   groq: { row: 'capGroq', line: 'lineGroq' },
   // Gemini runs what Groq runs: everything but meetings.
@@ -60,7 +60,7 @@ function buttonLabel(t: FableT, count: number) {
 }
 
 /** "OpenAI key added. It runs all 6 tasks." */
-function addedMessage(t: FableT, source: Source, count: number): string {
+function addedMessage(t: FableT, source: PickerSource, count: number): string {
   const provider = sourceName(source);
   if (source === 'custom') return count ? t('serverAddedRuns', { count }) : t('serverAdded');
   if (!count) return t('keyAdded', { provider });
@@ -79,10 +79,10 @@ function ProviderList({
   onChoose,
 }: {
   t: FableT;
-  current: Source;
-  onChoose: (source: Source) => void;
+  current: PickerSource;
+  onChoose: (source: PickerSource) => void;
 }) {
-  const row = (id: Source) => (
+  const row = (id: PickerSource) => (
     <RadioRow
       key={id}
       leading={
@@ -115,7 +115,7 @@ export function AddKeySheet({ visible, onClose }: { visible: boolean; onClose: (
   const settings = useSettings();
   const { c: home, type } = useHome();
   const [page, setPage] = useState<'main' | 'providers'>('main');
-  const [source, setSource] = useState<Source>('openai');
+  const [source, setSource] = useState<PickerSource>('openai');
   const [draft, setDraft] = useState('');
   const [address, setAddress] = useState('');
   const [serverKey, setServerKey] = useState('');
@@ -144,7 +144,7 @@ export function AddKeySheet({ visible, onClose }: { visible: boolean; onClose: (
     if (check.state === 'connected' && !custom) setLocked(draft.trim());
   }, [check.state, custom, draft]);
 
-  const choose = (next: Source) => {
+  const choose = (next: PickerSource) => {
     setSource(next);
     setDraft('');
     setLocked(null);

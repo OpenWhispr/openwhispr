@@ -28,6 +28,7 @@ import type { SheetTask } from '../settings/ownKey';
 import { noOrphan } from '../settings/strings';
 import {
   TASK_TITLE,
+  isCustomSource,
   kindOf,
   modelLabel,
   moveTasksOnDevice,
@@ -265,7 +266,9 @@ export function TaskSheet({
         can,
         subtitle: can
           ? modelLabel(source, task, model)
-          : t('cantRunMeetings', { provider: sourceName(source) }),
+          : t('cantRunMeetings', {
+              provider: isCustomSource(source) ? t('customServer') : sourceName(source),
+            }),
       };
     });
 
@@ -439,33 +442,37 @@ export function TaskSheet({
                   : () => void run(() => moveTasksOnDevice([task]))
               }
             />
-            {keyRows.map((row) => (
-              <RadioRow
-                key={row.source}
-                leading={
-                  <Tile
-                    kind={
-                      row.source !== 'custom' ? 'logo' : row.selected && !waiting ? 'sel' : 'idle'
-                    }
-                    source={row.source}
-                  />
-                }
-                title={
-                  row.source === 'custom'
-                    ? t('customServer')
-                    : t('sourceKey', { provider: sourceName(row.source) })
-                }
-                tag={
-                  meeting && row.can && isLiveProvider(row.source)
-                    ? { label: t('live') }
-                    : undefined
-                }
-                subtitle={row.subtitle}
-                selected={row.selected && !waiting}
-                disabled={!row.can}
-                onPress={row.selected ? undefined : () => pick(() => runOnSource(row.source, task))}
-              />
-            ))}
+            {keyRows.map((row) => {
+              const custom = isCustomSource(row.source);
+              return (
+                <RadioRow
+                  key={row.source}
+                  leading={
+                    <Tile
+                      kind={!custom ? 'logo' : row.selected && !waiting ? 'sel' : 'idle'}
+                      source={row.source}
+                    />
+                  }
+                  title={
+                    custom
+                      ? sourceName(row.source)
+                      : t('sourceKey', { provider: sourceName(row.source) })
+                  }
+                  titleEllipsizeMode={custom ? 'middle' : undefined}
+                  tag={
+                    meeting && row.can && isLiveProvider(row.source)
+                      ? { label: t('live') }
+                      : undefined
+                  }
+                  subtitle={row.subtitle}
+                  selected={row.selected && !waiting}
+                  disabled={!row.can}
+                  onPress={
+                    row.selected ? undefined : () => pick(() => runOnSource(row.source, task))
+                  }
+                />
+              );
+            })}
             <AddRow label={t('addAKey')} onPress={onAddKey} />
           </SheetCard>
         </View>
