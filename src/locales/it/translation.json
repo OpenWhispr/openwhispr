@@ -1880,6 +1880,7 @@
         },
         "checkForUpdates": "Controlla aggiornamenti",
         "checking": "Verifica...",
+        "checksOff": "Questa build non controlla gli aggiornamenti",
         "currentVersion": "Versione corrente",
         "devMode": "In esecuzione in modalità sviluppo",
         "dialogs": {

@@ -8,7 +8,7 @@ Keep responses focused, brief, and concise. Keep disclaimers and caveats short, 
 
 ## Project Overview
 
-**This fork has no OpenWhispr accounts.** There is no sign-in, no paid plan, no OpenWhispr Cloud models, no sync or backup, no workspaces or teamspaces and no device policy (MDM). All data lives in one local space on the device. Local and self-hosted models, BYOK providers, calendar and connector OAuth, the local CLI bridge, recording, notes, chat, local Insights and updates remain. Saved OpenWhispr Cloud selections from earlier builds move to the device at startup (`moveCloudSelectionsToDevice` in `settingsStore.ts`), and the database folds earlier account data into the local space (`user_version` 8, see `database.js`).
+**This fork has no OpenWhispr accounts.** There is no sign-in, no paid plan, no OpenWhispr Cloud models, no sync or backup, no workspaces or teamspaces and no device policy (MDM). All data lives in one local space on the device. Local and self-hosted models, BYOK providers, calendar and connector OAuth, the local CLI bridge, recording, notes, chat and local Insights remain. Builds are unsigned and never check for updates: the updater runs only when `package.json` sets `updateChecks: true`, which nothing does, and Settings says the build doesn't check (`checksDisabled` in the update status). Local builds are made with `npm run local:install` (`origin/main` into /Applications) and `npm run local:smoke` (a branch on a throwaway profile); see `scripts/local/`. Saved OpenWhispr Cloud selections from earlier builds move to the device at startup (`moveCloudSelectionsToDevice` in `settingsStore.ts`), and the database folds earlier account data into the local space (`user_version` 8, see `database.js`).
 
 OpenWhispr is an Electron-based desktop dictation application that uses whisper.cpp for speech-to-text transcription. It supports both local (privacy-focused) and cloud (OpenAI API) processing modes.
 
@@ -998,6 +998,15 @@ UI icons come from `src/components/icons/` (vendored Nucleo core outline compone
 6. **Always set explicit `width`/`height`** matching the CSS size, to reserve layout space before decode. Add `decoding="async"` and `draggable={false}` (in Electron a draggable image can be dragged out of the window).
 7. **Assets under 4 KB are inlined** by Vite as base64 data URIs, so they will not appear in `dist/assets/`. Grep the JS chunks for `data:image/webp;base64,` before concluding an asset went missing.
 
+### Local Builds and Smoke Tests (macOS)
+
+To see a change in the packaged app, use the `local-builds` skill (`.claude/skills/local-builds/SKILL.md`); `docs/local-builds.md` is the full reference.
+
+- `npm run local:smoke -- <ref>` builds a branch or commit in the worktree `../openwhispr-build` and runs it in the foreground on a throwaway profile. It leaves the user's checkout, installed app and data alone, so it is safe to run. For uncommitted changes: `npm run local:smoke -- $(git stash create)`
+- `npm run local:install` builds `origin/main` and replaces `/Applications/OpenWhispr.app`, backing up the profile first. Run it only when the user asks
+- `npm run local:setup-signing` creates the user's self-signed "OpenWhispr Local" signing identity. Leave it to the user
+- Don't hand-run `npm run pack` in the user's checkout or copy `resources/bin` between checkouts
+
 ### Adding New Features
 
 1. **New IPC Channel**: Add to both ipcHandlers.js and preload.js
@@ -1058,7 +1067,7 @@ UI icons come from `src/components/icons/` (vendored Nucleo core outline compone
    - ASAR unpacking needed for FFmpeg
    - Run `npm run download:whisper-cpp` before packaging (current platform)
    - Use `npm run download:whisper-cpp:all` for multi-platform packaging
-   - `scripts/afterSign.js` verifies Authenticode for signed Windows builds (see Platform-Specific Notes → Windows → Code signing)
+   - `scripts/afterSign.js` verifies Authenticode for signed Windows builds; fork builds are unsigned, so it skips (see Platform-Specific Notes → Windows → Code signing)
    - **Lockfile**: Always use Node 24 when running `npm install` (matches CI). If your local Node version differs, use `nvm exec 24 npm install`. Running `npm install` with a different major version will produce an incompatible `package-lock.json` that breaks `npm ci` in CI.
 
 5. **Windows Push-to-Talk Binary**:
@@ -1088,7 +1097,7 @@ UI icons come from `src/components/icons/` (vendored Nucleo core outline compone
 - Requires accessibility permissions for clipboard (auto-paste)
 - Requires microphone permission (prompted by system)
 - Uses AppleScript for reliable pasting
-- Notarization needed for distribution
+- Builds are not notarized; `npm run local:setup-signing` makes a self-signed "OpenWhispr Local" identity that `scripts/local/` signs with, so permissions survive reinstalls
 - Shows in dock with indicator dot when running (LSUIElement: false)
 - whisper.cpp bundled for both arm64 and x64
 - System settings accessible via `x-apple.systempreferences:` URL scheme
@@ -1104,10 +1113,9 @@ UI icons come from `src/components/icons/` (vendored Nucleo core outline compone
 - **Launch at login**: `HKCU\...\Run` entry written by Electron, named after the AppUserModelId, carrying `--hidden` so a login launch goes to the tray
   - Read the state from `executableWillLaunchAtLogin`; `openAtLogin` misses a startup app disabled from Task Manager or Settings
   - `resources/nsis/installer.nsh` removes the `Run` and `StartupApproved\Run` values on uninstall (but not on update), which Electron itself never cleans up
-- **Tray identity**: signed production builds pass a permanent GUID to `new Tray()` (`tray.js`) so Windows keeps the user's tray placement across updates. Never change the GUID
-  - Windows binds an unsigned executable's GUID to its path, so the GUID is gated on the `windowsTrayIdentity` marker that `electron-builder.json` injects through `extraMetadata`
-  - `electron-builder.json` forces Windows code signing; unsigned Windows builds (PR CI, local) must use `electron-builder.unsigned-win.json`, which clears the marker. Never run the `win-unpacked` a failed signed build leaves behind: it carries the marker and may be unsigned
-- **Code signing**: The Windows release uses Azure Trusted Signing for executables and native modules. Smart App Control can block an unsigned `better_sqlite3.node` during startup.
+- **Tray identity**: a signed build may pass a permanent GUID to `new Tray()` (`tray.js`) so Windows keeps the user's tray placement across updates. Never change the GUID
+  - Windows binds an unsigned executable's GUID to its path, so the GUID is gated on a `windowsTrayIdentity` marker in `package.json` (`extraMetadata`). Fork builds are unsigned and don't set it
+- **Code signing**: `electron-builder.json` has no Windows signing configuration, so fork builds are unsigned. A signed build would set `win.forceCodeSigning` and `win.azureSignOptions` (with its `publisherName`); the hooks below then sign and verify. Smart App Control can block an unsigned `better_sqlite3.node` during startup.
   - electron-builder signs executables. The `afterPack` hook also signs DLLs and Node addons that lack an approved signature. It preserves verified Microsoft signatures so App Control publisher rules for ONNX Runtime and DirectML still apply.
   - `afterSign` uses Windows SDK SignTool to verify embedded signatures and timestamps on every packaged `.exe`, `.dll` and `.node` before NSIS runs. SignTool must be on PATH or installed with the Windows SDK. Unsigned builds skip both hooks' Windows signing checks.
   - GPU packs downloaded at runtime (whisper CUDA and Vulkan from `OpenWhispr/whisper.cpp` releases, unsigned through tag 0.0.11 and Authenticode-signed from 0.0.12; llama Vulkan from `ggml-org/llama.cpp` releases, with Windows packs signed via `.github/workflows/sign-llama-vulkan-windows.yml` and pinned in `LlamaVulkanManager`'s `SIGNED_WINDOWS_PACKS`) never pass through `afterPack`, so Smart App Control refuses unsigned ones (#3511, #3822). Blocking `CreateProcess` makes Node throw from `spawn()` (`spawn UNKNOWN`), while blocking an unsigned DLL load exits the process with NTSTATUS `0xC0E90002` (`STATUS_SYSTEM_INTEGRITY_POLICY_VIOLATION`) or `0xC0000428`. Both `whisperServer.js` and `llamaServer.js` fall back to CPU, remember the failure across restarts (cleared on Retry, download, delete, or app upgrade), record the failure reason (`could not launch (...)` or `exit code 0x...`), and both GPU cards surface `gpu.blockedByWindows` via `isGpuLaunchBlockedByWindows`; `llamaServer.js` also skips sibling Vulkan rungs on launch and Windows Code Integrity exits. A Remove whose files Windows won't let go of (`GpuBinaryManager.delete()` retries for about 1.5 s, then returns `error`) writes `WHISPER_*_ENABLED=false` or `LLAMA_VULKAN_ENABLED=false`, which the status IPCs and server binary resolvers treat as disabled, and both cards show the folder to delete by hand

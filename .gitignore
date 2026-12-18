@@ -268,7 +268,7 @@ $RECYCLE.BIN/
 *~
 
 # AI agent skills (keep local)
-.claude/
+.claude/*
 .agent/
 .agents/
 .cline/
@@ -297,6 +297,9 @@ $RECYCLE.BIN/
 .windsurf/
 .zencoder/
 skills/
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/local-builds/
 # The app's own Skills code
 !/src/**/skills/
 !/test/**/skills/

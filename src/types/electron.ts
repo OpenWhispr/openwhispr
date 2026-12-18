@@ -863,6 +863,7 @@ export interface UpdateStatusResult {
   updateDownloaded: boolean;
   isDevelopment: boolean;
   isSupported: boolean;
+  checksDisabled?: boolean;
 }
 
 export interface UpdateInfoResult {

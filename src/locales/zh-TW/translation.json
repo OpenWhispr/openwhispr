@@ -1880,6 +1880,7 @@
         },
         "checkForUpdates": "檢查更新",
         "checking": "檢查中...",
+        "checksOff": "此版本不會檢查更新",
         "currentVersion": "目前版本",
         "devMode": "正在開發模式中執行",
         "dialogs": {

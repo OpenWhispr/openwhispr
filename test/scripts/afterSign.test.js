@@ -12,7 +12,16 @@ const afterSign = require("../../scripts/afterSign").default;
 const { buildPeImage } = require("../helpers/harness/peFixture");
 const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../../src/helpers/whisperCppRelease");
 
-const appPublisher = config.win.azureSignOptions.publisherName;
+const releaseWin = {
+  ...config.win,
+  azureSignOptions: {
+    endpoint: "https://eus.codesigning.azure.net/",
+    certificateProfileName: "example-release",
+    codeSigningAccountName: "Example",
+    publisherName: "CN=Example Publisher, O=Example Publisher, L=Springfield, S=Oregon, C=US",
+  },
+};
+const appPublisher = releaseWin.azureSignOptions.publisherName;
 const microsoft =
   "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
 
@@ -32,7 +41,7 @@ function buildContext(
     appOutDir,
     packager: {
       forceCodeSigning,
-      platformSpecificBuildOptions: config.win,
+      platformSpecificBuildOptions: releaseWin,
       vm: {
         value: Promise.resolve({
           powershellCommand: { value: Promise.resolve("powershell.exe") },
@@ -85,8 +94,8 @@ test("signs unsigned native modules and preserves valid Microsoft signatures", a
   ]);
   assert.match(commands[1], /Invoke-TrustedSigning/);
   assert.match(commands[1], /-Endpoint 'https:\/\/eus\.codesigning\.azure\.net\/'/);
-  assert.match(commands[1], /-CertificateProfileName 'openwhispr-release'/);
-  assert.match(commands[1], /-CodeSigningAccountName 'OpenWhispr'/);
+  assert.match(commands[1], /-CertificateProfileName 'example-release'/);
+  assert.match(commands[1], /-CodeSigningAccountName 'Example'/);
   assert.ok(commands[1].includes(expectedFiles));
   assert.doesNotMatch(commands[1], /@\(/);
   assert.doesNotMatch(commands[1], /DirectML\.dll|already-signed\.dll|better_sqlite3\.node/);
@@ -108,8 +117,12 @@ test("batchSignWithAzure chunks files by AZURE_SIGN_BATCH_SIZE with comma-separa
   await batchSignWithAzure(context, files);
 
   assert.equal(commands.length, 2);
-  assert.ok(commands[0].includes(expectedFilesArg(files.slice(0, AZURE_SIGN_BATCH_SIZE), vm.toVmFile)));
-  assert.ok(commands[1].includes(expectedFilesArg(files.slice(AZURE_SIGN_BATCH_SIZE), vm.toVmFile)));
+  assert.ok(
+    commands[0].includes(expectedFilesArg(files.slice(0, AZURE_SIGN_BATCH_SIZE), vm.toVmFile))
+  );
+  assert.ok(
+    commands[1].includes(expectedFilesArg(files.slice(AZURE_SIGN_BATCH_SIZE), vm.toVmFile))
+  );
   assert.doesNotMatch(commands[0], /@\(/);
   assert.doesNotMatch(commands[1], /@\(/);
 });
@@ -130,7 +143,7 @@ test("falls back to sequential signIf when Azure Trusted Signing is not configur
     { file: "resources\\bin\\ow-onnxrt.dll", error: "Hash mismatch" },
   ]);
   context.packager.platformSpecificBuildOptions = {
-    ...config.win,
+    ...releaseWin,
     azureSignOptions: null,
     signtoolOptions: { publisherName: appPublisher },
   };
@@ -207,12 +220,14 @@ test("afterPack fails a Windows package without the MSVC runtime beside llama-se
 });
 
 test("both signing hooks are registered with electron-builder", () => {
-  const unsignedConfig = require("../../electron-builder.unsigned-win.json");
   assert.equal(config.afterPack, "scripts/afterPack.js");
   assert.equal(config.afterSign, "scripts/afterSign.js");
-  assert.equal(unsignedConfig.extends, "electron-builder.json");
-  assert.equal(unsignedConfig.afterPack, undefined);
-  assert.equal(unsignedConfig.afterSign, undefined);
+});
+
+test("Windows builds are unsigned and leave the tray identity off", () => {
+  assert.equal(config.win.forceCodeSigning, undefined);
+  assert.equal(config.win.azureSignOptions, undefined);
+  assert.equal(config.extraMetadata?.windowsTrayIdentity, undefined);
 });
 
 test("rejects final binaries with invalid signatures, timestamp warnings, or unexpected publishers", async () => {
@@ -239,7 +254,7 @@ test("accepts verified release and approved vendor signatures", async () => {
   const { context } = buildContext([
     {
       file: "OpenWhispr.exe",
-      publisher: "C=US, ST=Delaware, L=Wilmington, O=Gizmo Labs Inc., CN=Gizmo Labs Inc.",
+      publisher: "C=US, ST=Oregon, L=Springfield, O=Example Publisher, CN=Example Publisher",
     },
     { file: "resources\\bin\\DirectML.DLL", publisher: microsoft },
   ]);
