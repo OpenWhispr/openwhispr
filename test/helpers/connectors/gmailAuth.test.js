@@ -109,7 +109,6 @@ test("authorize asks only for gmail.send, exchanges with the PKCE verifier, and 
   const credential = await auth.authorize();
 
   const { options, authUrl } = flows[0];
-  assert.equal(options.errorParam, "gmail_error");
   assert.deepEqual(options.ports, [0]);
   assert.equal(options.callbackPath, "");
   assert.equal(options.timeoutMs, 300000);

@@ -185,6 +185,7 @@ const MAIN_WINDOW_CONFIG = {
     nodeIntegration: false,
     contextIsolation: true,
     sandbox: true,
+    spellcheck: false,
     // The hotkey shows this window from hidden right as the entrance animation
     // and resize mask run; a throttled renderer stutters them for seconds.
     backgroundThrottling: false,
@@ -213,6 +214,7 @@ const AGENT_WINDOW_CONFIG = {
     nodeIntegration: false,
     contextIsolation: true,
     sandbox: true,
+    spellcheck: false,
     // Streaming and the waveform must not stall while another app is in front.
     backgroundThrottling: false,
   },
@@ -310,6 +312,7 @@ const NOTIFICATION_WINDOW_CONFIG = {
     nodeIntegration: false,
     contextIsolation: true,
     sandbox: true,
+    spellcheck: false,
   },
   visibleOnAllWorkspaces: process.platform !== "win32",
   type: OVERLAY_WINDOW_TYPES.notification,

@@ -10,7 +10,7 @@ const { runSystemTar } = require("./systemTar");
 const { TIMEOUTS } = require("../utils/process");
 const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
-const USER_AGENT = "OpenWhispr/1.0";
+const USER_AGENT = "Mozilla/5.0";
 // Only the main-process model/resource download helpers use this partition.
 function getAssetDownloadSession() {
   return session.fromPartition("local-model-assets", { cache: false });

@@ -11,7 +11,6 @@ export const ZOOM_SCRIBE_LIVE_SUBPROTOCOL = "live-asr";
 // Live accepts only 16 kHz mono PCM16. Other input rates are resampled by the client;
 // `audio.sample_rate` in session.update is ignored by the server.
 export const ZOOM_SCRIBE_LIVE_SAMPLE_RATE = 16000;
-export const ZOOM_SCRIBE_TRACKING_PREFIX = "zoom_ai_community_openwhispr_";
 
 // Application limit for the complete encoded JSON body, not a server guarantee.
 // Historical gateway probes accepted 65 MB and rejected 72 MB; published limits

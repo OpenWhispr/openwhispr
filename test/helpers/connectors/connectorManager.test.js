@@ -1449,7 +1449,6 @@ test("a second Connect cancels the abandoned sign-in, and only the new login is 
     connectable({
       authorize: ({ signal } = {}) =>
         runOAuthLoopbackFlow({
-          errorParam: "fake_error",
           signal,
           renderResultPage: () => "done",
           buildAuthUrl: (redirectUri, state) => {

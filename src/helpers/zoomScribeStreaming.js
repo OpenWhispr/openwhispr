@@ -18,7 +18,6 @@ import {
   ZOOM_SCRIBE_LIVE_SAMPLE_RATE,
   ZOOM_SCRIBE_LIVE_SUBPROTOCOL,
   ZOOM_SCRIBE_LIVE_URL,
-  ZOOM_SCRIBE_TRACKING_PREFIX,
   buildLiveSessionUpdate,
   normalizeZoomScribeModel,
   resolveZoomScribeLanguage,
@@ -194,7 +193,7 @@ export class ZoomScribeStreaming {
     if (context === "dictation" && model === ZOOM_SCRIBE_DEFAULT_MODEL) interimResults = false;
     this.model = model;
     this.language = language ?? null;
-    this.trackingId = `${ZOOM_SCRIBE_TRACKING_PREFIX}${randomUUID()}`;
+    this.trackingId = randomUUID();
     if (!this.bufferingAudio) this.beginConnecting();
 
     const resolved = resolveZoomScribeLanguage({ model, language });

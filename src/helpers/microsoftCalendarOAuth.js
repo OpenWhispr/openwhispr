@@ -38,7 +38,6 @@ class MicrosoftCalendarOAuth {
     }
     return runOAuthLoopbackFlow({
       signal,
-      errorParam: "mcal_error",
       // Answered by the loopback server itself, not a page on openwhispr.com.
       renderResultPage: calendarResultPage("microsoftCalendar"),
       buildAuthUrl: (redirectUri, state, codeChallenge) => {

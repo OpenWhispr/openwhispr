@@ -23,7 +23,6 @@ class GoogleCalendarOAuth {
   startOAuthFlow({ signal } = {}) {
     return runOAuthLoopbackFlow({
       signal,
-      errorParam: "gcal_error",
       // Answered by the loopback server itself, not a page on openwhispr.com.
       renderResultPage: calendarResultPage("googleCalendar"),
       buildAuthUrl: (redirectUri, state, codeChallenge) => {

@@ -285,6 +285,10 @@ if (process.platform === "darwin" && app.getName() !== "OpenWhispr") {
   app.setName("OpenWhispr");
 }
 
+app.userAgentFallback = app.userAgentFallback
+  .replace(/ [^ /]+\/\S+(?= Chrome\/)/, "")
+  .replace(/ Electron\/\S+/, "");
+
 // Add global error handling for uncaught exceptions
 process.on("uncaughtException", (error) => {
   console.error("Uncaught Exception:", error);

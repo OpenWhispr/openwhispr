@@ -126,6 +126,7 @@ class QdrantManager extends EventEmitter {
       `  http_port: ${this.port}`,
       `  grpc_port: ${this.port + 1}`,
       "log_level: warn",
+      "telemetry_disabled: true",
       "",
     ].join("\n");
 
@@ -140,6 +141,7 @@ class QdrantManager extends EventEmitter {
 
     const child = spawn(binaryPath, ["--config-path", configPath], {
       cwd: STORAGE_DIR,
+      env: { ...process.env, QDRANT__TELEMETRY_DISABLED: "true" },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: process.platform !== "win32",

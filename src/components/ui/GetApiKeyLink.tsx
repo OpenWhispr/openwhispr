@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { createExternalLinkHandler, withUtm } from "../../utils/externalLinks";
+import { createExternalLinkHandler } from "../../utils/externalLinks";
 
 export function GetApiKeyLink({
   url,
@@ -11,13 +11,12 @@ export function GetApiKeyLink({
   className?: string;
 }) {
   const { t } = useTranslation();
-  const href = withUtm(url, "api_key");
   return (
     <a
-      href={href}
+      href={url}
       target="_blank"
       rel="noopener noreferrer"
-      onClick={createExternalLinkHandler(href)}
+      onClick={createExternalLinkHandler(url)}
       className={className}
     >
       {t(labelKey)}

@@ -1222,7 +1222,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   searchInviteContacts: (query, exclude) =>
     ipcRenderer.invoke("search-invite-contacts", query, exclude),
   upsertContact: (contact) => ipcRenderer.invoke("upsert-contact", contact),
-  getMD5Hash: (text) => ipcRenderer.invoke("get-md5-hash", text),
 
   // Google Calendar event listeners
   onGcalConnectionChanged: registerListener(

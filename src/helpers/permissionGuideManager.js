@@ -281,6 +281,7 @@ class PermissionGuideManager {
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true,
+        spellcheck: false,
       },
     });
     // System Settings may be on another Space; without this the overlay can be

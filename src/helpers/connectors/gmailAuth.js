@@ -226,7 +226,6 @@ function createGmailAuth({
     // Fail before opening a browser on a client_id-less URL.
     if (!client) return Promise.reject(codedError("not_configured"));
     return runOAuthLoopbackFlow({
-      errorParam: "gmail_error",
       ...GMAIL_LOOPBACK,
       renderResultPage,
       signal,

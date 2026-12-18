@@ -102,15 +102,7 @@ function isAllowedGeminiGatewayUrl(rawUrl) {
   if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
   const host = parsed.hostname.toLowerCase();
   const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "[::1]";
-  if (isLoopback) {
-    return parsed.protocol === "ws:" || parsed.protocol === "wss:";
-  }
-  if (parsed.protocol !== "wss:") return false;
-  return (
-    host.endsWith(".gizmovoice.ai") ||
-    host.endsWith(".openwhispr.com") ||
-    (host.startsWith("openwhispr-gemini-stt-") && host.endsWith(".run.app"))
-  );
+  return isLoopback && (parsed.protocol === "ws:" || parsed.protocol === "wss:");
 }
 
 function isGeminiLiveModelId(candidate) {

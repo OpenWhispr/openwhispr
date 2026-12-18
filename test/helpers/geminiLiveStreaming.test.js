@@ -862,9 +862,10 @@ test("regional gateway validates URL allowlist, sends auth subprotocol, and awai
     isAllowedGeminiGatewayUrl(
       "wss://openwhispr-gemini-stt-us-1038843736224.us-east4.run.app/v1/gemini/live"
     ),
-    true
+    false
   );
-  assert.equal(isAllowedGeminiGatewayUrl("wss://orukeet.gizmovoice.ai/v1/gemini/live"), true);
+  assert.equal(isAllowedGeminiGatewayUrl("wss://orukeet.gizmovoice.ai/v1/gemini/live"), false);
+  assert.equal(isAllowedGeminiGatewayUrl("ws://127.0.0.1:9000/v1/gemini/live"), true);
   assert.equal(isAllowedGeminiGatewayUrl("http://evil.example.com/ws"), false);
   assert.equal(isAllowedGeminiGatewayUrl("wss://evil.example.com/ws"), false);
   assert.equal(

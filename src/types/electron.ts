@@ -2815,7 +2815,6 @@ declare global {
         email: string;
         displayName?: string | null;
       }) => Promise<{ success: boolean }>;
-      getMD5Hash: (text: string) => Promise<string>;
 
       // Meeting transcription (streaming, dual-channel)
       meetingTranscriptionPrepare?: (options: {
