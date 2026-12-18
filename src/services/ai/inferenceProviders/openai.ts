@@ -408,6 +408,7 @@ export const openaiProvider: InferenceProvider = {
             if (isRequestCancelled(config.requestId)) throw requestCancelledError();
             throw llmRequestTimeoutError(timeoutSeconds);
           }
+          if ((error as { modelLoadFailed?: boolean })?.modelLoadFailed) throw error;
           if (readingBody) {
             if (base !== openAiBase) typedBaseByResolvedBase.delete(openAiBase);
             throw error;

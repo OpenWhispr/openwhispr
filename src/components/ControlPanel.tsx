@@ -169,7 +169,8 @@ import {
 import type { WritingTab } from "./DictionaryView";
 import type { SkillChatRequest, SkillChatStart, SkillOpenRequest } from "../types/skills";
 import type { SourceNote } from "./chat/useSourceNote";
-import type { MeetingStartSource } from "../types/electron";
+import { retrySavedCleanup } from "./retryCleanup";
+import type { MeetingStartSource, TranscriptionItem } from "../types/electron";
 
 const platform = getCachedPlatform();
 
@@ -885,6 +886,27 @@ export default function ControlPanel({
       }
     },
     [toast, t]
+  );
+
+  const retryCleanup = useCallback(
+    async (item: TranscriptionItem) => {
+      try {
+        const updated = await retrySavedCleanup(item);
+        if (updated) {
+          updateInStore(updated);
+          toast({ title: t("controlPanel.history.retrySuccess") });
+        } else {
+          toast({ title: t("app.toasts.cleanupFailed.title"), variant: "destructive" });
+        }
+      } catch (error) {
+        toast({
+          title: t("app.toasts.cleanupFailed.title"),
+          ...providerErrorToastProps(error, t),
+          variant: "destructive",
+        });
+      }
+    },
+    [t, toast]
   );
 
   const retryTranscription = useCallback(
@@ -1629,6 +1651,7 @@ export default function ControlPanel({
                   clearAllTranscriptions={clearAllTranscriptions}
                   onShowAudioInFolder={showAudioInFolder}
                   onRetryTranscription={retryTranscription}
+                  onRetryCleanup={retryCleanup}
                   showDiscarded={showDiscarded}
                   onToggleDiscarded={toggleShowDiscarded}
                   userName={user?.name}

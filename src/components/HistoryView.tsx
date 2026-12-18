@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "./lib/utils";
 import { useUiLocale } from "../hooks/useUiLocale";
@@ -11,7 +11,11 @@ import DictationHotkeyHint from "./ui/DictationHotkeyHint";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
 import historyEmptyLight from "../assets/empty-states/home-history-light.svg";
 import historyEmptyDark from "../assets/empty-states/home-history-dark.svg";
-import type { TranscriptionItem as TranscriptionItemType } from "../types/electron";
+import { formatMmSs } from "../utils/formatDuration";
+import type {
+  DictationProgress,
+  TranscriptionItem as TranscriptionItemType,
+} from "../types/electron";
 import { formatDateGroup } from "../utils/dateFormatting";
 import { useUpcomingEvents } from "../hooks/useUpcomingEvents";
 import UpcomingMeetings from "./UpcomingMeetings";
@@ -27,6 +31,52 @@ import { isWrapped2026Active, WRAPPED_BANNER_DISMISSED_KEY } from "./wrapped/wra
 
 const WrappedDialog = lazy(() => import("./wrapped/WrappedDialog"));
 
+function HistoryProgress() {
+  const { t } = useTranslation();
+  const [progress, setProgress] = useState<DictationProgress | null>(null);
+  const [now, setNow] = useState(Date.now);
+
+  useEffect(() => {
+    // History can open mid-dictation. A later event wins over a pending snapshot.
+    let acceptSnapshot = true;
+    const unsubscribe = window.electronAPI.onDictationProgress((value) => {
+      acceptSnapshot = false;
+      setProgress(value);
+    });
+    void window.electronAPI.getDictationProgress().then((value) => {
+      if (acceptSnapshot) setProgress(value);
+    });
+    return () => {
+      acceptSnapshot = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const startedAt = progress?.startedAt;
+  useEffect(() => {
+    if (!startedAt) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+
+  if (!progress) return null;
+  return (
+    <div
+      role="status"
+      className="mb-4 flex items-center gap-2.5 rounded-xl border border-default/70 bg-surface-secondary/40 px-4 py-3 text-sm text-primary"
+    >
+      <Loader2 size={15} aria-hidden className="animate-spin text-brand-solid" />
+      {progress.stage === "cleanup"
+        ? t("controlPanel.history.cleaningUp")
+        : t("controlPanel.history.transcribing")}
+      <span aria-hidden className="ms-auto text-xs tabular-nums text-secondary">
+        {formatMmSs(Math.max(0, Math.floor((now - progress.startedAt) / 1000)))}
+      </span>
+    </div>
+  );
+}
+
 interface HistoryViewProps {
   history: TranscriptionItemType[];
   isLoading: boolean;
@@ -40,6 +90,7 @@ interface HistoryViewProps {
   onOpenSettings: (section?: string) => void;
   onOpenIntegrations: () => void;
   onShowAudioInFolder: (id: number) => void;
+  onRetryCleanup?: (item: TranscriptionItemType) => Promise<void>;
   onRetryTranscription: (id: number, options?: { isRecover?: boolean }) => Promise<void>;
   showDiscarded: boolean;
   onToggleDiscarded: () => void;
@@ -59,6 +110,7 @@ function HistoryView({
   onOpenSettings,
   onOpenIntegrations,
   onShowAudioInFolder,
+  onRetryCleanup,
   onRetryTranscription,
   showDiscarded,
   onToggleDiscarded,
@@ -206,6 +258,7 @@ function HistoryView({
 
       <div className="flex gap-8">
         <div className="min-w-0 flex-1">
+          <HistoryProgress />
           {!dataRetentionEnabled && (
             <div className="mb-3 rounded-lg border border-amber bg-amber-surface px-3.5 py-2.5 flex items-center gap-2.5">
               <span className="text-amber shrink-0 text-sm">⊘</span>
@@ -266,6 +319,7 @@ function HistoryView({
                         onDelete={deleteTranscription}
                         onShowAudioInFolder={onShowAudioInFolder}
                         onRetryTranscription={onRetryTranscription}
+                        onRetryCleanup={useCleanupModel ? onRetryCleanup : undefined}
                         onOpenSettings={(section) => onOpenSettings(section ?? "transcription")}
                       />
                     ))}

@@ -17,6 +17,48 @@ async function loadReasoningService(t, cachePrefix) {
   return reasoningService;
 }
 
+test("cancelling during Anthropic credential publication prevents IPC dispatch", async (t) => {
+  let calls = 0;
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        processAnthropicReasoning: async () => {
+          calls++;
+          return { success: true, text: "Cleaned." };
+        },
+      },
+    },
+  });
+  const vite = await createRendererServer(t, {
+    mockModules: {
+      "/stores/settingsStore":
+        "export const waitForSecretPublication = () => globalThis.__publication;",
+    },
+  });
+  const { anthropicProvider } = await vite.ssrLoadModule(
+    "/services/ai/inferenceProviders/anthropic.ts"
+  );
+  const { trackRequest, cancelRequest } = await vite.ssrLoadModule(
+    "/services/ai/requestCancellation.ts"
+  );
+  const requestId = "retry-anthropic";
+  t.after(trackRequest(requestId));
+  const { promise, resolve } = Promise.withResolvers();
+  globalThis.__publication = promise;
+  t.after(() => {
+    delete globalThis.__publication;
+  });
+  const pending = anthropicProvider.call({
+    text: "saved transcript",
+    model: "claude-sonnet-4-5",
+    config: { requestId, systemPrompt: "Clean up" },
+  });
+  cancelRequest(requestId);
+  resolve();
+  await assert.rejects(pending, /Request cancelled/);
+  assert.equal(calls, 0);
+});
+
 function mockFetch(t, behavior) {
   const calls = [];
   const originalFetch = globalThis.fetch;
@@ -136,3 +178,19 @@ for (const { provider, model, displayName } of [
     assert.equal(error.surface, "llm");
   });
 }
+
+test("LAN cleanup reports a failed model load on the first response", async (t) => {
+  const service = await loadReasoningService(t, "openwhispr-lan-model-load-");
+  const calls = mockFetch(t, () =>
+    Response.json(
+      { error: { code: 500, message: "model name=example failed to load", type: "server_error" } },
+      { status: 500 }
+    )
+  );
+  await assert.rejects(runLanCleanup(service), (error) => {
+    assert.equal(error.technicalDetails.status, 500);
+    assert.match(error.technicalDetails.underlyingError, /failed to load/);
+    return true;
+  });
+  assert.equal(calls.length, 1);
+});

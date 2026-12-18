@@ -3686,6 +3686,17 @@ class IPCHandlers {
       }
     );
 
+    ipcMain.on("dictation-cleanup-started", (event, attempt) => {
+      if (isFromWindow(event, this.windowManager.mainWindow)) {
+        this.windowManager.dictationCleanupStarted(attempt);
+      }
+    });
+    ipcMain.handle("get-dictation-progress", (event) =>
+      isFromWindow(event, this.windowManager.controlPanelWindow)
+        ? this.windowManager.dictationProgress
+        : null
+    );
+
     // Dictionary handlers
     ipcMain.on("auto-learn-changed", (_event, enabled) => {
       // Both renderer windows re-sync this on mount — ignore same-value updates (#1080).
@@ -16202,6 +16213,9 @@ class IPCHandlers {
       streaming.onLanguage = (metadata) => {
         if (canNotify()) event.sender.send("dictation-realtime-language", metadata);
       };
+      streaming.onCleanupStart = () => {
+        if (canNotify()) event.sender.send("dictation-realtime-cleanup-start");
+      };
       streaming.onError = (err) => {
         if (!canNotify()) return;
         const error =
@@ -18327,9 +18341,24 @@ class IPCHandlers {
       return { success: true, streamed, text: streamedText };
     });
 
-    ipcMain.handle("update-transcription-text", async (_event, id, text, rawText) => {
+    ipcMain.handle("update-transcription-text", async (_event, id, text, rawText, expected) => {
       try {
-        if (!this.databaseManager.getTranscriptionById(id)) {
+        // A cleanup retry can finish after deletion, a re-transcription or an account switch.
+        // Check the owned row immediately before the synchronous write.
+        const row = this.databaseManager.getTranscriptionById(id);
+        if (
+          !row ||
+          (expected &&
+            (expected.accountId !== this.databaseManager.activeAccountId ||
+              expected.authGeneration !== tokenStore.getState().generation ||
+              row.deleted_at ||
+              row.status !== "completed" ||
+              row.route_kind === "translation" ||
+              row.client_transcription_id !== expected.client_transcription_id ||
+              row.raw_text !== rawText ||
+              row.text !== expected.text ||
+              row.error_code !== expected.error_code))
+        ) {
           return { success: false, error: "Transcription not found" };
         }
         this.databaseManager.updateTranscriptionText(id, text, rawText);

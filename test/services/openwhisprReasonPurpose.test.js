@@ -99,6 +99,25 @@ test("OpenWhispr reasoning labels only dictation-agent requests for server enfor
   assert.equal(requests[1].promptMode, "cleanup");
   assert.equal(requests[1].purpose, "cleanup");
   assert.equal(requests[2].purpose, "translation");
+
+  const { trackRequest, cancelRequest } = await vite.ssrLoadModule(
+    "/services/ai/requestCancellation.ts"
+  );
+  const requestId = "cancelled-cleanup";
+  const release = trackRequest(requestId);
+  t.after(release);
+  cancelRequest(requestId);
+  await assert.rejects(
+    openwhisprProvider.call({
+      text: "private transcript",
+      model: "",
+      agentName: "Whisper",
+      config: { inferenceScope: "dictationCleanup", requestId },
+      ctx: context,
+    }),
+    { status: 499 }
+  );
+  assert.equal(requests.length, 3);
 });
 
 test("OpenWhispr reasoning splits teammates' words into sharedDictionary", async (t) => {

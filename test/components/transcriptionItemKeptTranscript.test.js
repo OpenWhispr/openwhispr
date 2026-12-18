@@ -124,3 +124,39 @@ test("copy and the settings hint act on the kept transcript row", async (t) => {
 
   await React.act(async () => root.unmount());
 });
+
+test("a completed fallback can retry cleanup with no retained audio", async (t) => {
+  const TranscriptionItem = await loadTranscriptionItem(t);
+  const container = installInteractiveDom(t);
+  const root = createRoot(container);
+  const item = row({
+    status: "completed",
+    error_code: "CLEANUP_FAILED",
+    has_audio: 0,
+    text: TRANSCRIPT,
+    raw_text: TRANSCRIPT,
+  });
+  const disabled = render(TranscriptionItem, item);
+  assert.match(disabled, /controlPanel.history.cleanupFailed/);
+  assert.doesNotMatch(disabled, /controlPanel.history.retryCleanup/);
+  const calls = [];
+  await React.act(async () =>
+    root.render(
+      React.createElement(TranscriptionItem, {
+        item,
+        onRetryCleanup: async (value) => calls.push(value),
+      })
+    )
+  );
+  const retry = findElement(
+    container,
+    (element) =>
+      element.tagName === "BUTTON" && element.textContent === "controlPanel.history.retryCleanup"
+  );
+  assert.ok(retry);
+  await React.act(async () =>
+    retry.dispatchEvent({ type: "click", bubbles: true, button: 0, preventDefault() {} })
+  );
+  assert.deepEqual(calls, [item]);
+  await React.act(async () => root.unmount());
+});

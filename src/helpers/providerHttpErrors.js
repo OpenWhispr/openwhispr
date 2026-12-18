@@ -321,7 +321,17 @@ export function providerHttpError(args) {
         ...(underlyingError ? { underlyingError } : {}),
       },
     }),
-    { status }
+    {
+      status,
+      // Repeating a large prompt cannot fix a rejected model load. Keep
+      // ordinary server failures retryable, including "model is loading".
+      ...(selfHosted &&
+      surface === "llm" &&
+      status === 500 &&
+      /\b(?:model(?: name=\S+)? failed to load|failed to load model)\b/i.test(text)
+        ? { modelLoadFailed: true }
+        : {}),
+    }
   );
 }
 

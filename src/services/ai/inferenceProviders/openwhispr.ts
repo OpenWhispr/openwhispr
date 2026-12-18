@@ -1,6 +1,7 @@
 import type { InferenceProvider } from "./types";
 import { INFERENCE_SCOPES } from "../../../config/inferenceScopes";
 import { resolveCloudCleanupTonePayload } from "../../../config/prompts";
+import { isRequestCancelled, requestCancelledError } from "../requestCancellation";
 import { withSessionRefresh } from "../../../lib/auth";
 import { getSettings } from "../../../stores/settingsStore";
 import logger from "../../../utils/logger";
@@ -44,6 +45,7 @@ export const openwhisprProvider: InferenceProvider = {
       : "cleanup";
 
     const result = await withSessionRefresh(async () => {
+      if (isRequestCancelled(config.requestId)) throw requestCancelledError();
       const res = await window.electronAPI?.cloudReason?.(text, {
         agentName,
         ...toCloudDictionaryFields(ctx.getCustomDictionary(), getSettings()),

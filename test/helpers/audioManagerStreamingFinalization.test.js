@@ -3063,6 +3063,34 @@ test("group-score fallback failure still discards the unsupported transcript", a
   assert.equal(r.errors.length, 1);
 });
 
+test("Hosted STT reports cleanup while the combined final is still pending", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  const events = [];
+  let listener;
+  globalThis.window.electronAPI.onDictationRealtimeCleanupStart = (cb) => {
+    listener = cb;
+    return () => {
+      listener = undefined;
+    };
+  };
+  const { published } = await stopManagedDictation(AudioManager, {
+    overrides: {
+      onCleanupStart: () => events.push("cleanup"),
+      getStreamingProvider: () => ({
+        ...hostedSttProvider(),
+        async finalize() {
+          listener?.();
+          events.push("final");
+          return { success: true, text: "hello" };
+        },
+      }),
+    },
+  });
+  assert.deepEqual(events, ["cleanup", "final"]);
+  assert.equal(listener, undefined);
+  assert.equal(published.length, 1);
+});
+
 test("combined cleanup is reused once, while changed options or failed cleanup use the ordinary route", async (t) => {
   const AudioManager = await loadManagerClass(t, {
     "/stores/settingsStore": `

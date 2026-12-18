@@ -226,7 +226,10 @@ class HostedSttStreaming {
       // This is ASR completion, before cleanup starts. Never paste this provisional
       // event; retain its timing separately from the eventual combined final, and
       // its text in case cleanup never finishes.
-      this.asrFinalMs ??= Math.max(0, performance.now() - this.finalStartedAt);
+      if (this.asrFinalMs == null) {
+        this.asrFinalMs = Math.max(0, performance.now() - this.finalStartedAt);
+        this.onCleanupStart?.();
+      }
       this.rawTranscript = message.text;
     } else if (message.type === "final") {
       // A duplicate or unsolicited final must never result in a second paste.
