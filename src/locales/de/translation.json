@@ -3299,6 +3299,24 @@
       "loading": "Notizen werden geladen…",
       "retry": "Notizen konnten nicht geladen werden. Erneut versuchen",
       "results": "{{count}} von {{total}} Notizen"
+    },
+    "review": {
+      "noRecording": "Aufnahme nicht verfügbar",
+      "play": "Zeile abspielen",
+      "pause": "Pause",
+      "position": "Wiedergabeposition",
+      "barLabel": "Prüfen, wer diese Zeile gesagt hat",
+      "close": "Schließen",
+      "whoIsThis": "Wer ist das?",
+      "confirmedAs": "{{name}} · bestätigt",
+      "confirmGuess": "Ja, {{name}}",
+      "someoneElse": "Jemand anderes",
+      "nameSpeaker": "Person wählen",
+      "openLine": "Diese Zeile abspielen und prüfen, wer sie gesagt hat",
+      "reviewed": "Sprecher bestätigt",
+      "recordingKept_one": "Aufnahme wird in {{count}} Tag gelöscht",
+      "recordingKept_other": "Aufnahme wird in {{count}} Tagen gelöscht",
+      "recordingKeptToday": "Aufnahme wird heute gelöscht"
     }
   },
   "dictionary": {

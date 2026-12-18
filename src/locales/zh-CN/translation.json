@@ -3136,6 +3136,24 @@
       "loading": "正在加载笔记…",
       "retry": "无法加载笔记。重试",
       "results": "{{count}} / {{total}} 篇笔记"
+    },
+    "review": {
+      "noRecording": "录音不可用",
+      "play": "播放此句",
+      "pause": "暂停",
+      "position": "播放位置",
+      "barLabel": "确认这句话是谁说的",
+      "close": "关闭",
+      "whoIsThis": "这是谁？",
+      "confirmedAs": "{{name}} · 已确认",
+      "confirmGuess": "是，{{name}}",
+      "someoneElse": "其他人",
+      "nameSpeaker": "选择是谁",
+      "openLine": "播放此句并确认是谁说的",
+      "reviewed": "已确认说话人",
+      "recordingKept_one": "录音将在 {{count}} 天后删除",
+      "recordingKept_other": "录音将在 {{count}} 天后删除",
+      "recordingKeptToday": "录音将于今天删除"
     }
   },
   "dictionary": {

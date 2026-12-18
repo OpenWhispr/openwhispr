@@ -3105,6 +3105,7 @@ declare global {
             speakerLockSource?: "user" | "diarization" | "suggestion";
             splitGroupId?: string;
             splitParentText?: string;
+            recordingId?: string;
           }>;
           speakerEmbeddings?: Record<string, number[]> | null;
           removedSegments?: RemovedTranscriptSegment[];

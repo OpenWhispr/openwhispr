@@ -3154,6 +3154,26 @@
       "loading": "Загрузка заметок…",
       "retry": "Не удалось загрузить заметки. Повторить",
       "results": "{{count}} из {{total}} заметок"
+    },
+    "review": {
+      "noRecording": "Запись недоступна",
+      "play": "Воспроизвести реплику",
+      "pause": "Пауза",
+      "position": "Позиция воспроизведения",
+      "barLabel": "Проверить, кто сказал эту реплику",
+      "close": "Закрыть",
+      "whoIsThis": "Кто это?",
+      "confirmedAs": "{{name}} · подтверждено",
+      "confirmGuess": "Да, {{name}}",
+      "someoneElse": "Кто-то другой",
+      "nameSpeaker": "Выбрать, кто",
+      "openLine": "Воспроизвести реплику и проверить, кто её сказал",
+      "reviewed": "Говорящий подтверждён",
+      "recordingKept_one": "Запись будет удалена через {{count}} день",
+      "recordingKept_few": "Запись будет удалена через {{count}} дня",
+      "recordingKept_many": "Запись будет удалена через {{count}} дней",
+      "recordingKept_other": "Запись будет удалена через {{count}} дня",
+      "recordingKeptToday": "Запись будет удалена сегодня"
     }
   },
   "dictionary": {

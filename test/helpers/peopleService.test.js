@@ -320,3 +320,22 @@ test("the recording info says when the recording is deleted", { skip }, async (t
   assert.equal(info.recordings.length, 1);
   assert.equal(info.recordings[0].expiresAt, T0 + 30 * 24 * 60 * 60 * 1000);
 });
+
+test(
+  "a line the app called Tomas and the user renamed counts against Tomas",
+  { skip },
+  async (t) => {
+    const { service, tomasId, transcriptOf } = await setup(t);
+    const [first] = transcriptOf();
+    service.recordReview({
+      noteId: 1,
+      line: first,
+      appProfileId: null,
+      appLabel: "Tomas",
+      answer: { name: "Kim", email: "kim@example.com" },
+    });
+    const tomas = service.get(`p:${tomasId}`);
+    assert.equal(tomas.review.wrong, 1);
+    assert.equal(tomas.review.right, 0);
+  }
+);

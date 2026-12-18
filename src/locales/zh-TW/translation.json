@@ -3136,6 +3136,24 @@
       "loading": "正在載入筆記…",
       "retry": "無法載入筆記。重試",
       "results": "{{count}} / {{total}} 篇筆記"
+    },
+    "review": {
+      "noRecording": "錄音無法使用",
+      "play": "播放此句",
+      "pause": "暫停",
+      "position": "播放位置",
+      "barLabel": "確認這句話是誰說的",
+      "close": "關閉",
+      "whoIsThis": "這是誰？",
+      "confirmedAs": "{{name}} · 已確認",
+      "confirmGuess": "是，{{name}}",
+      "someoneElse": "其他人",
+      "nameSpeaker": "選擇是誰",
+      "openLine": "播放此句並確認是誰說的",
+      "reviewed": "已確認說話者",
+      "recordingKept_one": "錄音將在 {{count}} 天後刪除",
+      "recordingKept_other": "錄音將在 {{count}} 天後刪除",
+      "recordingKeptToday": "錄音將於今天刪除"
     }
   },
   "dictionary": {

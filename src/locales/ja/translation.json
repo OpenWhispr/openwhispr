@@ -3136,6 +3136,24 @@
       "loading": "ノートを読み込み中…",
       "retry": "ノートを読み込めませんでした。再試行",
       "results": "{{total}} 件中 {{count}} 件のノート"
+    },
+    "review": {
+      "noRecording": "録音がありません",
+      "play": "この発言を再生",
+      "pause": "一時停止",
+      "position": "再生位置",
+      "barLabel": "この発言の話者を確認",
+      "close": "閉じる",
+      "whoIsThis": "誰の発言ですか？",
+      "confirmedAs": "{{name}}・確認済み",
+      "confirmGuess": "はい、{{name}}",
+      "someoneElse": "別の人",
+      "nameSpeaker": "話者を選ぶ",
+      "openLine": "この発言を再生して話者を確認",
+      "reviewed": "話者を確認済み",
+      "recordingKept_one": "録音は{{count}}日後に削除されます",
+      "recordingKept_other": "録音は{{count}}日後に削除されます",
+      "recordingKeptToday": "録音は今日削除されます"
     }
   },
   "dictionary": {

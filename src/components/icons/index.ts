@@ -31,6 +31,7 @@ export {
   MicOff,
   Minimize,
   Office,
+  Pause,
   Quote,
   RubyText,
   SkillStack,

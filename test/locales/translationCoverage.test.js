@@ -41,6 +41,7 @@ const ARABIC_PLURAL_BASES = [
   "skills.upload.submitCount",
   "notes.speaker.turnCount",
   "notes.speaker.scopeAllTurns",
+  "notes.review.recordingKept",
   "dictionary.snippets.variablesCount",
   "agentMode.confirmation.deleteNotesBatchPrompt",
   "agentMode.confirmation.deleteNotesBatchConfirm",

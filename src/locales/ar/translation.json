@@ -3349,6 +3349,28 @@
       "loading": "جارٍ تحميل الملاحظات…",
       "retry": "تعذر تحميل الملاحظات. حاول مجدداً",
       "results": "{{count}} من {{total}} ملاحظات"
+    },
+    "review": {
+      "noRecording": "التسجيل غير متاح",
+      "play": "تشغيل السطر",
+      "pause": "إيقاف مؤقت",
+      "position": "موضع التشغيل",
+      "barLabel": "التحقق من قائل هذا السطر",
+      "close": "إغلاق",
+      "whoIsThis": "من هذا؟",
+      "confirmedAs": "{{name}} · مؤكَّد",
+      "confirmGuess": "نعم، {{name}}",
+      "someoneElse": "شخص آخر",
+      "nameSpeaker": "اختر الشخص",
+      "openLine": "شغّل هذا السطر وتحقق من قائله",
+      "reviewed": "تم تأكيد المتحدث",
+      "recordingKept_zero": "يُحذف التسجيل بعد {{count}} يوم",
+      "recordingKept_one": "يُحذف التسجيل بعد يوم واحد",
+      "recordingKept_two": "يُحذف التسجيل بعد يومين",
+      "recordingKept_few": "يُحذف التسجيل بعد {{count}} أيام",
+      "recordingKept_many": "يُحذف التسجيل بعد {{count}} يومًا",
+      "recordingKept_other": "يُحذف التسجيل بعد {{count}} يوم",
+      "recordingKeptToday": "يُحذف التسجيل اليوم"
     }
   },
   "onboarding": {

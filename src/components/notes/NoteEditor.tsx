@@ -79,8 +79,10 @@ import {
   isTranscriptSpeakerLocked,
   isYouSpeakerName,
   lockTranscriptSpeaker,
+  resolveSegmentSpeakerName,
   serializeTranscriptSegments,
 } from "../../utils/transcriptSpeakerState";
+import { toVoiceLine, voiceLines } from "../../utils/voiceLines";
 import {
   assignSegmentsToSpeakerTarget,
   getSpeakerNumber,
@@ -859,6 +861,14 @@ export default function NoteEditor({
     [diarizedSegments, note, trackSelfPersistedTranscript]
   );
 
+  const appLabelFor = useCallback(
+    (segment: TranscriptSegment) =>
+      resolveSegmentSpeakerName(segment, speakerMappings) ||
+      segment.suggestedName ||
+      (segment.speaker === "you" || (!segment.speaker && segment.source === "mic") ? "You" : null),
+    [speakerMappings]
+  );
+
   const handleMapSpeaker = useCallback(
     async (
       speakerId: string,
@@ -891,7 +901,12 @@ export default function NoteEditor({
           speakerId,
           profileName,
           email,
-          profileId
+          profileId,
+          {
+            lines: voiceLines(segments.filter((segment) => segment.speaker === speakerId)),
+            otherLines: voiceLines(segments.filter((segment) => segment.speaker !== speakerId)),
+            isSelf: isYouSpeakerName(profileName, t("notes.speaker.you")),
+          }
         );
       }
 
@@ -1097,6 +1112,21 @@ export default function NoteEditor({
             isYou,
           }
         );
+        const liveLine = toVoiceLine(targetSeg);
+        if (liveLine) {
+          void window.electronAPI?.voiceRecordReview?.({
+            noteId: note.id,
+            line: liveLine,
+            appProfileId: !targetSeg.speakerName ? (targetSeg.suggestedProfileId ?? null) : null,
+            appLabel: appLabelFor(targetSeg),
+            answer: {
+              name: rawDisplayName,
+              email: email ?? null,
+              profileId: profileId ?? null,
+              isSelf: isYou,
+            },
+          });
+        }
         if (shouldRecordSummaryRename && soleTurnInCluster && previousSpeakerId) {
           recordSummarySpeakerRename(previousLabel, resolvedDisplayName, email, previousSpeakerId);
         }
@@ -1127,6 +1157,8 @@ export default function NoteEditor({
         }
       }
 
+      const singleLine = targetSegmentIds.size === 1;
+      const assigningSelf = isYouSpeakerName(rawDisplayName, t("notes.speaker.you"));
       for (const speakerId of fullySelectedClusters) {
         const previousLabel = resolveCurrentClusterLabel(speakerId, displaySegments);
         setSpeakerMappings((prev) => ({ ...prev, [speakerId]: displayName }));
@@ -1135,7 +1167,14 @@ export default function NoteEditor({
           speakerId,
           rawDisplayName,
           email,
-          profileId
+          profileId,
+          singleLine
+            ? null
+            : {
+                lines: voiceLines(displaySegments.filter((row) => row.speaker === speakerId)),
+                otherLines: voiceLines(displaySegments.filter((row) => row.speaker !== speakerId)),
+                isSelf: assigningSelf,
+              }
         );
         if (shouldRecordSummaryRename) {
           recordSummarySpeakerRename(previousLabel, displayName, email, speakerId);
@@ -1179,14 +1218,62 @@ export default function NoteEditor({
           speakerIsPlaceholder: false,
           suggestedName: undefined,
           suggestedProfileId: undefined,
+          ...(singleLine ? { speakerReviewed: true } : {}),
         });
       });
       await persistDisplaySegments(nextSegments);
+      const person = {
+        displayName: rawDisplayName,
+        email: email ?? null,
+        profileId: profileId ?? null,
+        isSelf: assigningSelf,
+      };
+      if (singleLine) {
+        const target = displaySegments.find((segment) => targetSegmentIds.has(segment.id));
+        const line = toVoiceLine(target);
+        if (target && line) {
+          void window.electronAPI?.voiceConfirmLines?.(note.id, {
+            person,
+            scope: "line",
+            lines: [line],
+            otherLines: voiceLines(displaySegments.filter((segment) => segment.id !== target.id)),
+          });
+          void window.electronAPI?.voiceRecordReview?.({
+            noteId: note.id,
+            line,
+            appProfileId: !target.speakerName ? (target.suggestedProfileId ?? null) : null,
+            appLabel: appLabelFor(target),
+            answer: {
+              name: rawDisplayName,
+              email: email ?? null,
+              profileId: profileId ?? null,
+              isSelf: assigningSelf,
+            },
+          });
+        }
+      } else {
+        const looseRows = displaySegments.filter(
+          (segment) =>
+            targetSegmentIds.has(segment.id) &&
+            !(segment.speaker && fullySelectedSet.has(segment.speaker))
+        );
+        if (looseRows.length > 0) {
+          void window.electronAPI?.voiceConfirmLines?.(note.id, {
+            person,
+            scope: "speaker",
+            lines: voiceLines(looseRows),
+            otherLines: voiceLines(
+              displaySegments.filter((segment) => !targetSegmentIds.has(segment.id))
+            ),
+          });
+        }
+      }
       if (fullySelectedClusters.length > 0) {
         refreshSpeakerProfiles();
       }
     },
     [
+      appLabelFor,
       displaySegments,
       isLiveTranscript,
       note.id,
@@ -1401,6 +1488,22 @@ export default function NoteEditor({
       await assignSegmentsSpeaker(new Set([segmentId]), displayName, email, profileId);
     },
     [assignSegmentsSpeaker]
+  );
+
+  const handleConfirmLine = useCallback(
+    async (segmentId: string) => {
+      const segment = displaySegments.find((row) => row.id === segmentId);
+      if (!segment) return;
+      const named = resolveSegmentSpeakerName(segment, speakerMappings) || segment.speakerName;
+      const isSelfLine =
+        segment.speaker === "you" || (!segment.speaker && segment.source === "mic");
+      const name =
+        named || segment.suggestedName || (isSelfLine ? t("notes.speaker.you") : undefined);
+      if (!name) return;
+      const profileId = !named && segment.suggestedName ? segment.suggestedProfileId : undefined;
+      await assignSegmentsSpeaker(new Set([segmentId]), name, null, profileId);
+    },
+    [assignSegmentsSpeaker, displaySegments, speakerMappings, t]
   );
 
   const handleAssignSegmentCluster = useCallback(
@@ -2150,6 +2253,8 @@ export default function NoteEditor({
                   onAttachSpeakerEmail={handleAttachSpeakerEmail}
                   selectedSegmentIds={selectedSegmentIds}
                   onToggleSelect={handleToggleSelect}
+                  noteId={note.id}
+                  onConfirmLine={handleConfirmLine}
                 />
               )
             ) : viewMode === "transcript" && hasMeetingTranscript ? (

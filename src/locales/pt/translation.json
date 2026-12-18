@@ -3136,6 +3136,25 @@
       "loading": "Carregando notas…",
       "retry": "Não foi possível carregar as notas. Tentar novamente",
       "results": "{{count}} de {{total}} notas"
+    },
+    "review": {
+      "noRecording": "Gravação indisponível",
+      "play": "Reproduzir linha",
+      "pause": "Pausar",
+      "position": "Posição de reprodução",
+      "barLabel": "Verificar quem disse esta linha",
+      "close": "Fechar",
+      "whoIsThis": "Quem é?",
+      "confirmedAs": "{{name}} · confirmado",
+      "confirmGuess": "Sim, {{name}}",
+      "someoneElse": "Outra pessoa",
+      "nameSpeaker": "Escolher quem",
+      "openLine": "Reproduzir esta linha e verificar quem a disse",
+      "reviewed": "Falante confirmado",
+      "recordingKept_one": "Gravação excluída em {{count}} dia",
+      "recordingKept_many": "Gravação excluída em {{count}} dias",
+      "recordingKept_other": "Gravação excluída em {{count}} dias",
+      "recordingKeptToday": "Gravação excluída hoje"
     }
   },
   "dictionary": {

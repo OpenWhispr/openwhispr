@@ -395,6 +395,13 @@ class PeopleService {
     return { success: true, profileId, clipIds: result?.clipIds ?? [] };
   }
 
+  _profileIdForLabel(label) {
+    const name = String(label || "").trim();
+    if (!name) return null;
+    if (sameName(name, YOU)) return this.voice.getSelfProfile()?.id ?? null;
+    return this.database._findSpeakerProfile(name, null, null)?.id ?? null;
+  }
+
   recordReview({
     noteId,
     line,
@@ -417,7 +424,8 @@ class PeopleService {
     const resolvedAppProfileId =
       appProfileId ??
       (target.isSelf && sameName(appLabel, YOU) ? answerProfileId : null) ??
-      (sameName(appLabel, target.name) ? answerProfileId : null);
+      (sameName(appLabel, target.name) ? answerProfileId : null) ??
+      this._profileIdForLabel(appLabel);
     this.voice.addReview({
       noteId,
       lineKey: lineKey(line),

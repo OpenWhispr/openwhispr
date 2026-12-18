@@ -3299,6 +3299,24 @@
       "loading": "Loading notes…",
       "retry": "Couldn’t load notes. Try again",
       "results": "{{count}} of {{total}} notes"
+    },
+    "review": {
+      "noRecording": "Recording not available",
+      "play": "Play line",
+      "pause": "Pause",
+      "position": "Playback position",
+      "barLabel": "Check who said this line",
+      "close": "Close",
+      "whoIsThis": "Who is this?",
+      "confirmedAs": "{{name}} · confirmed",
+      "confirmGuess": "Yes, {{name}}",
+      "someoneElse": "Someone else",
+      "nameSpeaker": "Choose who",
+      "openLine": "Play this line and check who said it",
+      "reviewed": "Speaker confirmed",
+      "recordingKept_one": "Recording deleted in {{count}} day",
+      "recordingKept_other": "Recording deleted in {{count}} days",
+      "recordingKeptToday": "Recording deleted today"
     }
   },
   "dictionary": {

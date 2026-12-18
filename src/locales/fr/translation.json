@@ -3299,6 +3299,25 @@
       "loading": "Chargement des notes…",
       "retry": "Impossible de charger les notes. Réessayer",
       "results": "{{count}} sur {{total}} notes"
+    },
+    "review": {
+      "noRecording": "Enregistrement indisponible",
+      "play": "Lire la ligne",
+      "pause": "Pause",
+      "position": "Position de lecture",
+      "barLabel": "Vérifier qui a dit cette ligne",
+      "close": "Fermer",
+      "whoIsThis": "Qui est-ce ?",
+      "confirmedAs": "{{name}} · confirmé",
+      "confirmGuess": "Oui, {{name}}",
+      "someoneElse": "Quelqu’un d’autre",
+      "nameSpeaker": "Choisir qui",
+      "openLine": "Lire cette ligne et vérifier qui l’a dite",
+      "reviewed": "Intervenant confirmé",
+      "recordingKept_one": "Enregistrement supprimé dans {{count}} jour",
+      "recordingKept_many": "Enregistrement supprimé dans {{count}} jours",
+      "recordingKept_other": "Enregistrement supprimé dans {{count}} jours",
+      "recordingKeptToday": "Enregistrement supprimé aujourd’hui"
     }
   },
   "dictionary": {

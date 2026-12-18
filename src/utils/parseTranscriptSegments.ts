@@ -20,6 +20,8 @@ export function parseTranscriptSegments(raw: string): TranscriptSegment[] {
       speakerStatus?: TranscriptSegment["speakerStatus"];
       speakerLocked?: TranscriptSegment["speakerLocked"];
       speakerLockSource?: TranscriptSegment["speakerLockSource"];
+      recordingId?: string;
+      speakerReviewed?: boolean;
     }>;
     return normalizeTranscriptSegments(
       parsed.map((s, i) => ({
@@ -41,6 +43,10 @@ export function parseTranscriptSegments(raw: string): TranscriptSegment[] {
         speakerStatus: s.speakerStatus,
         speakerLocked: s.speakerLocked,
         speakerLockSource: s.speakerLockSource,
+        ...(typeof s.recordingId === "string" && s.recordingId
+          ? { recordingId: s.recordingId }
+          : {}),
+        ...(s.speakerReviewed === true && { speakerReviewed: true }),
       }))
     );
   } catch (e) {

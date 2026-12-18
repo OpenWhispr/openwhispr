@@ -3323,6 +3323,26 @@
       "loading": "Завантаження нотаток…",
       "retry": "Не вдалося завантажити нотатки. Спробуйте ще раз",
       "results": "Нотатки: {{count}} із {{total}}"
+    },
+    "review": {
+      "noRecording": "Запис недоступний",
+      "play": "Відтворити репліку",
+      "pause": "Пауза",
+      "position": "Позиція відтворення",
+      "barLabel": "Перевірити, хто сказав цю репліку",
+      "close": "Закрити",
+      "whoIsThis": "Хто це?",
+      "confirmedAs": "{{name}} · підтверджено",
+      "confirmGuess": "Так, {{name}}",
+      "someoneElse": "Хтось інший",
+      "nameSpeaker": "Вибрати, хто",
+      "openLine": "Відтворити репліку й перевірити, хто її сказав",
+      "reviewed": "Мовця підтверджено",
+      "recordingKept_one": "Запис буде видалено через {{count}} день",
+      "recordingKept_few": "Запис буде видалено через {{count}} дні",
+      "recordingKept_many": "Запис буде видалено через {{count}} днів",
+      "recordingKept_other": "Запис буде видалено через {{count}} дня",
+      "recordingKeptToday": "Запис буде видалено сьогодні"
     }
   },
   "dictionary": {
