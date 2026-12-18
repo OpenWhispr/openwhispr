@@ -12,7 +12,6 @@ import { IntegrationsNav } from "./integrations/IntegrationsNav";
 import { IntegrationsPane } from "./integrations/IntegrationsPane";
 import { CalendarsPane } from "./integrations/CalendarsPane";
 import { SkillsPane } from "./integrations/SkillsPane";
-import { CliPane } from "./integrations/CliPane";
 
 import type { SkillChatStart, SkillOpenRequest } from "../types/skills";
 import {
@@ -121,7 +120,6 @@ export default function IntegrationsView({
       />
     ),
     calendars: <CalendarsPane title={titleOf("calendars")} />,
-    cli: <CliPane title={titleOf("cli")} active={section === "cli"} />,
   };
 
   return (

@@ -1,17 +1,16 @@
 import type { ComponentType } from "react";
-import { Calendar, Link2, SkillStack, Terminal } from "../icons";
+import { Calendar, Link2, SkillStack } from "../icons";
 
-export type IntegrationsSection = "connectors" | "skills" | "calendars" | "cli";
+export type IntegrationsSection = "connectors" | "skills" | "calendars";
 
 export const DEFAULT_INTEGRATIONS_SECTION: IntegrationsSection = "calendars";
 
 export const INTEGRATIONS_SECTION_GROUPS: ReadonlyArray<{
-  id: "assistant" | "meetings" | "developer";
+  id: "assistant" | "meetings";
   sections: readonly IntegrationsSection[];
 }> = [
   { id: "meetings", sections: ["calendars"] },
   { id: "assistant", sections: ["connectors", "skills"] },
-  { id: "developer", sections: ["cli"] },
 ];
 
 export const INTEGRATIONS_SECTION_ICONS: Record<
@@ -21,7 +20,6 @@ export const INTEGRATIONS_SECTION_ICONS: Record<
   connectors: Link2,
   skills: SkillStack,
   calendars: Calendar,
-  cli: Terminal,
 };
 
 export type SectionMeta = { kind: "count"; value: number };
@@ -41,8 +39,6 @@ export function sectionMeta(
     case "calendars":
       return connectedCalendars > 0 ? { kind: "count", value: connectedCalendars } : null;
     case "skills":
-      return null;
-    case "cli":
       return null;
   }
 }

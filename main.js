@@ -312,7 +312,6 @@ const TrayManager = require("./src/helpers/tray");
 const dockManager = require("./src/helpers/dockManager");
 const autoStart = require("./src/helpers/autoStart");
 const IPCHandlers = require("./src/helpers/ipcHandlers");
-const CliBridge = require("./src/helpers/cliBridge");
 const { createRegistryLoader } = require("./src/helpers/registryLoader");
 const { registerRegistryIpc } = require("./src/helpers/registryIpc");
 const { replaceRegistryData, bundledRegistryData } = require("./src/models/registryData.js");
@@ -390,7 +389,6 @@ let windowsLoopbackAudioManager = null;
 let meetingAecManager = null;
 let semanticSearch = null;
 let ipcHandlers = null;
-let cliBridge = null;
 let globeKeyAlertShown = false;
 let macAccessibilityFeaturesReady = false;
 let startMacAccessibilityFeatures = null;
@@ -940,12 +938,6 @@ async function startApp() {
     require("./src/helpers/modelManagerBridge").default.serverManager.clearGpuFailure();
   }
   registerSidecars();
-
-  cliBridge = new CliBridge(ipcHandlers);
-  cliBridge.start().catch((err) => {
-    debugLogger.error("CLI bridge failed to start", { error: err.message });
-    cliBridge = null;
-  });
 
   await windowManager.setActivationModeCache(environmentManager.getActivationMode());
   windowManager.setFloatingIconAutoHide(environmentManager.getFloatingIconAutoHide());
@@ -1926,10 +1918,6 @@ function performSyncTeardown() {
     wakeRewarmTimer = null;
   }
   whisperManager?.cancelWakeGpuRetry();
-  if (cliBridge) {
-    cliBridge.stop().catch(() => {});
-    cliBridge = null;
-  }
   if (hotkeyManager) {
     hotkeyManager.unregisterAll();
   } else {

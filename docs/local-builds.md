@@ -90,7 +90,6 @@ What a throwaway profile doesn't separate from your installed app:
 
 - downloaded models in `~/.cache/openwhispr`;
 - the keychain item that encrypts API keys (the keys themselves are in the profile);
-- the CLI bridge token in `~/.openwhispr/cli-bridge.json`;
 - the `openwhispr://` link handler, which the smoke build can take over until the installed app starts again;
 - the global hotkeys, unless you use `--solo`.
 

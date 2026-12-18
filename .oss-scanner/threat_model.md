@@ -39,9 +39,7 @@ anyway), physical access to an unlocked device, and attacks that need the user t
 - **Rendering**: notes are Markdown via Tiptap (`src/components/ui/RichTextEditor*.ts*`, `html: false`), chat
   and assistant output, release notes, calendar text. XSS in the renderer, and Markdown images or links that leak
   data to a third party, matter.
-- **Loopback HTTP servers**: the CLI bridge (`src/helpers/cliBridge.js`, 127.0.0.1:8200–8219, bearer token in
-  `~/.openwhispr/cli-bridge.json`; `POST /v1/transcribe` takes a file path checked by `approveAudioPath`) and
-  the OAuth PKCE loopback flow (`src/helpers/oauthLoopbackFlow.js`, used by the Google and Microsoft calendars,
+- **Loopback HTTP servers**: the OAuth PKCE loopback flow (`src/helpers/oauthLoopbackFlow.js`, used by the Google and Microsoft calendars,
   Gmail, Slack and Linear). Slack and Linear redirect through an openwhispr.com relay that forwards to the
   loopback port carried in `state` (`v1.<port>.<nonce>`), so check what a forged or replayed callback can do.
 - **Deep links**: `openwhispr://` (`main.js` `open-url`, `second-instance`, `linuxUrlSchemeHandler.js`):
@@ -107,7 +105,7 @@ agents), `nix/` packaging.
 
 - Desktop tests: `npm test` at the root (Node test runner; Electron is stubbed). Tests sit in `test/`, mirroring
   `src/` (`test/helpers/`, `test/stores/`, `test/components/`). Many helpers are pure modules with unit tests
-  (e.g. `test/helpers/connectors/`, `test/helpers/cliBridge*.test.js`), which are the easiest place to write a
+  (e.g. `test/helpers/connectors/`), which are the easiest place to write a
   reproducer.
 - Native helpers are compiled into `resources/bin/` during the image build (`linux-key-listener`,
   `linux-fast-paste`, `linux-text-monitor`, `linux-system-audio-helper`, `meeting-aec-helper-linux-<arch>`).
@@ -146,7 +144,7 @@ platform-specific (macOS, Windows, a Linux desktop, iOS).
 
 - On Linux without a keyring, `safeStorage` falls back to plaintext. This matches Electron's default and is
   documented in `SECURITY.md`.
-- Same-user local access to `userData/`, `~/.openwhispr/cli-bridge.json` or the keychain.
+- Same-user local access to `userData/` or the keychain.
 - Development-only code paths (`npm run dev`, Vite dev server, `OPENWHISPR_LOG_LEVEL=debug` verbosity) unless
   they ship in a release build.
 - Long emails copied to the clipboard by the email-draft connector when they don't fit a compose URL (intended).

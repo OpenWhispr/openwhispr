@@ -113,8 +113,6 @@ const shownText = (node) => {
 // Focus checks compare as booleans: a failed assert would try to print the DOM.
 const heading = (container, text) =>
   findElement(container, (node) => node.tagName === "H2" && label(node) === text);
-const buttonWithText = (container, text) =>
-  findElement(container, (node) => node.tagName === "BUTTON" && label(node) === text);
 
 async function renderView(
   t,
@@ -178,7 +176,6 @@ test("sectionMeta shows how many connectors and calendars are connected", async 
 
   assert.deepEqual(sectionMeta("connectors", connected), { kind: "count", value: 2 });
   assert.deepEqual(sectionMeta("calendars", connected), { kind: "count", value: 1 });
-  assert.equal(sectionMeta("cli", connected), null);
 
   assert.equal(sectionMeta("connectors", empty), null);
   assert.equal(sectionMeta("calendars", empty), null);
@@ -235,22 +232,22 @@ test("the nav lists every section and switches the pane it shows", async (t) => 
     }
     return false;
   });
-  assert.deepEqual(order, ["calendars", "connectors", "skills", "cli"]);
+  assert.deepEqual(order, ["calendars", "connectors", "skills"]);
   assert.equal(navButton(container, "connectors").getAttribute("aria-current"), "page");
   assert.match(container.textContent, /CONNECTORS SECTION/);
 
-  await React.act(async () => click(navButton(container, "cli")));
+  await React.act(async () => click(navButton(container, "calendars")));
 
-  assert.equal(navButton(container, "cli").getAttribute("aria-current"), "page");
+  assert.equal(navButton(container, "calendars").getAttribute("aria-current"), "page");
   assert.equal(navButton(container, "connectors").getAttribute("aria-current"), null);
   assert.doesNotMatch(shownText(container), /CONNECTORS SECTION/);
-  assert.match(shownText(container), /npm install -g @openwhispr\/cli/);
+  assert.match(shownText(container), /CALENDARS PANE/);
 });
 
 test("a section keeps its state while another one is open", async (t) => {
   const { container } = await renderView(t);
 
-  await React.act(async () => click(navButton(container, "cli")));
+  await React.act(async () => click(navButton(container, "calendars")));
   await React.act(async () => click(navButton(container, "connectors")));
 
   // A connect running in a connector row (GitHub's device code) would stop on unmount.
@@ -264,12 +261,12 @@ test("the Connectors title carries the one beta badge; other sections carry none
   assert.match(titleRow.textContent, /connectors\.beta/);
   assert.equal(shownText(container).match(/connectors\.beta/g).length, 1);
 
-  await React.act(async () => click(navButton(container, "cli")));
+  await React.act(async () => click(navButton(container, "calendars")));
   assert.doesNotMatch(shownText(container), /connectors\.beta/);
 });
 
 test("Calendars stays mounted from any section, so its listeners keep the nav count fresh", async (t) => {
-  const { container } = await renderView(t, { section: "cli" });
+  const { container } = await renderView(t, { section: "skills" });
 
   assert.match(container.textContent, /CALENDARS PANE/);
   assert.doesNotMatch(shownText(container), /CALENDARS PANE/);
@@ -284,12 +281,12 @@ test("the section it's given opens first", async (t) => {
 
 test("picking a section from the nav leaves focus on the nav", async (t) => {
   const { container } = await renderView(t);
-  const cliButton = navButton(container, "cli");
-  cliButton.focus();
+  const calendarsButton = navButton(container, "calendars");
+  calendarsButton.focus();
 
-  await React.act(async () => click(cliButton));
+  await React.act(async () => click(calendarsButton));
 
-  assert.equal(container.ownerDocument.activeElement === cliButton, true);
+  assert.equal(container.ownerDocument.activeElement === calendarsButton, true);
 });
 
 test("the nav shows how many connectors and calendars are connected", async (t) => {
@@ -305,12 +302,4 @@ test("the nav shows how many connectors and calendars are connected", async (t) 
 
   assert.equal(label(navButton(container, "connectors")), "integrations.nav.sections.connectors2");
   assert.equal(label(navButton(container, "calendars")), "integrations.nav.sections.calendars1");
-  assert.equal(label(navButton(container, "cli")), "integrations.nav.sections.cli");
-});
-
-test("the CLI's docs button opens its documentation", async (t) => {
-  const { container, openedUrls } = await renderView(t, { section: "cli" });
-  const pane = heading(container, "integrations.nav.sections.cli").parentNode.parentNode.parentNode;
-  await React.act(async () => click(buttonWithText(pane, "integrations.readDocs")));
-  assert.equal(openedUrls.at(-1), "https://docs.openwhispr.com/cli/install");
 });
