@@ -155,7 +155,7 @@
     ],
     "extendInfo": {
       "LSUIElement": false,
-      "CFBundleIconName": "openwhispr",
+      "CFBundleIconName": "localwhispr",
       "NSMicrophoneUsageDescription": "LocalWhispr uses the microphone to capture your voice for transcription.",
       "NSAudioCaptureUsageDescription": "LocalWhispr uses system audio to capture other participants' audio from calls and meetings.",
       "NSAccessibilityUsageDescription": "LocalWhispr needs accessibility permissions to paste transcribed text into other applications.",

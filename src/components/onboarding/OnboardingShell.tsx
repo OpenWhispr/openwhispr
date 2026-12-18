@@ -396,10 +396,11 @@ export function BrandMark({ className = "" }: { className?: string }) {
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
     >
-      <circle cx="512" cy="512" r="314" stroke="currentColor" strokeWidth="74" />
-      <path d="M512 383V641" stroke="currentColor" strokeWidth="74" strokeLinecap="round" />
-      <path d="M627 457V568" stroke="currentColor" strokeWidth="74" strokeLinecap="round" />
-      <path d="M397 457V568" stroke="currentColor" strokeWidth="74" strokeLinecap="round" />
+      <rect x="126" y="374" width="108" height="277" rx="54" fill="currentColor" />
+      <rect x="292" y="236" width="108" height="553" rx="54" fill="currentColor" />
+      <rect x="458" y="111" width="108" height="802" rx="54" fill="currentColor" />
+      <rect x="624" y="236" width="108" height="553" rx="54" fill="currentColor" />
+      <rect x="790" y="374" width="108" height="277" rx="54" fill="currentColor" />
     </svg>
   );
 }

@@ -1,13 +1,13 @@
 {
   "fill": {
-    "automatic-gradient": "extended-srgb:0.00000,0.53333,1.00000,1.00000"
+    "automatic-gradient": "extended-srgb:0.09804,0.72157,0.60784,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
-          "image-name": "ICON.png",
-          "name": "ICON"
+          "image-name": "waveform.png",
+          "name": "waveform"
         }
       ],
       "shadow": {
