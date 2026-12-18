@@ -137,3 +137,23 @@ test("while creation is refused the keys stay listed and no request opens the di
   await render(3);
   assert.match(container.textContent, /CREATE DIALOG/);
 });
+
+test("the create dialog groups transcriptions:write with transcriptions:read and shows raw scope names", async (t) => {
+  const { container, render, loadKeys } = await renderSection(t, { keyCount: 0 });
+  await render(1);
+  await loadKeys();
+
+  const scopeCodes = [...container.querySelectorAll("label")]
+    .map((label) => label.querySelector("code")?.textContent)
+    .filter(Boolean);
+  assert.deepEqual(scopeCodes, [
+    "notes:read",
+    "notes:write",
+    "transcriptions:read",
+    "transcriptions:write",
+    "dictionary:read",
+    "dictionary:write",
+    "snippets:read",
+    "snippets:write",
+  ]);
+});

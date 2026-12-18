@@ -409,6 +409,12 @@ function CreateKeyDialog({
                       <span className="text-xs text-primary">
                         {t(`apiKeysSection.scopes.${API_SCOPE_I18N_KEY[scope]}`)}
                       </span>
+                      <code
+                        dir="ltr"
+                        className="ms-auto text-[10px] font-mono text-secondary/70 shrink-0"
+                      >
+                        {scope}
+                      </code>
                     </label>
                   ))}
                 </div>
