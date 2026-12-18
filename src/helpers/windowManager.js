@@ -13,6 +13,7 @@ const { createWin32WindowShape } = require("./win32WindowShape");
 const { openExternalUrl: openUrlInExternalBrowser } = require("./externalUrlOpener");
 const HotkeyManager = require("./hotkeyManager");
 const { isGlobeLikeHotkey } = HotkeyManager;
+const { isValidTransformId } = require("./transformSlots");
 const DragManager = require("./dragManager");
 const MainWindowPlacementCoordinator = require("./mainWindowPlacementCoordinator");
 const { plasmaWorkAreas } = require("./plasmaWorkAreas");
@@ -1175,6 +1176,37 @@ class WindowManager {
 
   sendToggleTranslation() {
     this._sendDictationToggle("toggle-translation", "translation");
+  }
+
+  canRunTransform(transformId) {
+    if (!isValidTransformId(transformId)) return false;
+    if (this._onboardingActive) return false;
+    if (this.hotkeyManager.isInListeningMode()) return false;
+    if (this.isDictationActive()) return false;
+    if (this.macCompoundPushState?.active || this.winPushState?.active) return false;
+    if (this.agentWindow?.blocksSelectionTransforms()) return false;
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return false;
+    return true;
+  }
+
+  async sendRunTransform(transformId) {
+    if (!this.canRunTransform(transformId)) return;
+
+    const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
+    void this.selectionManager?.captureTarget?.({ force: true });
+    const wasVisible = this.isDictationPanelVisible();
+    this.showDictationPanel({
+      reposition: true,
+      targetPidPromise,
+    });
+    if (targetPidPromise) {
+      await targetPidPromise.catch(() => {});
+    }
+    if (!this.canRunTransform(transformId)) {
+      if (!wasVisible) this.hideDictationPanel({ onlyIfIdle: true });
+      return;
+    }
+    this.mainWindow.webContents.send("run-transform", { transformId });
   }
 
   // The pill explains a refused meeting start the way it explains a refused

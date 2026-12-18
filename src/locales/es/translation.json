@@ -1109,7 +1109,7 @@
       "smart": "Smart",
       "smartDescription": "Elimina muletillas, aplica autocorrecciones y da formato directamente sin una limpieza adicional. Puede reformular u omitir parte de lo que dijiste.",
       "cleanupTitle": "Limpieza estándar del dictado",
-      "cleanupDescription": "A cargo de Gemini Smart. Solo se usa un modelo de limpieza adicional para instrucciones personalizadas o Tono y estilo."
+      "cleanupDescription": "A cargo de Gemini Smart. Solo se usa un modelo de limpieza adicional para instrucciones personalizadas, Tono y estilo o reescrituras."
     }
   },
   "hooks": {
@@ -2040,11 +2040,11 @@
         "standard": "Limpieza estándar del dictado",
         "included": "Incluida en tu modelo de dictado. No necesitas otro modelo de limpieza.",
         "advanced": "Limpieza avanzada",
-        "summary": "Proveedor guardado para instrucciones personalizadas y Tono y estilo",
-        "advancedHelp": "AssemblyAI se encarga de la limpieza estándar. Elige qué proveedor usa OpenWhispr cuando tus instrucciones o Tono y estilo requieren una limpieza adicional.",
+        "summary": "Proveedor guardado para instrucciones personalizadas, Tono y estilo y reescrituras",
+        "advancedHelp": "AssemblyAI se encarga de la limpieza estándar. Elige qué proveedor usa OpenWhispr cuando tus instrucciones, Tono y estilo o las reescrituras requieren un modelo de limpieza aparte.",
         "saved": "Guardado",
         "modelNeeded": "Se necesita un modelo de limpieza local",
-        "modelHelp": "Elige y descarga un modelo de limpieza local para aplicar tu tono o tus instrucciones. AssemblyAI realiza la limpieza estándar."
+        "modelHelp": "Elige y descarga un modelo de limpieza local para aplicar tu tono, tus instrucciones o las reescrituras. AssemblyAI realiza la limpieza estándar."
       },
       "enableTextCleanup": "Activar corrección de texto",
       "enableTextCleanupDescription": "La IA elimina muletillas, corrige gramática y puntuación",
@@ -2395,6 +2395,11 @@
       "translationHotkey": {
         "title": "Atajo de Traducción",
         "description": "Dicta en cualquier idioma: el texto pegado sale traducido"
+      },
+      "transformHotkeys": {
+        "title": "Atajos de reescrituras",
+        "description": "Atajos activos asignados a reescrituras en Escritura.",
+        "manage": "Gestionar en Escritura"
       }
     },
     "permissions": {
@@ -5369,7 +5374,6 @@
     "home": "Inicio",
     "notes": "Notas",
     "upload": "Subir",
-    "dictionary": "Diccionario",
     "referral": "Obtener un mes gratis",
     "settings": "Configuración",
     "getHelp": "Ayuda",
@@ -5394,7 +5398,8 @@
     "accountMenu": "Cuenta: {{name}}",
     "chat": "Chat",
     "collapse": "Contraer barra lateral",
-    "expand": "Expandir barra lateral"
+    "expand": "Expandir barra lateral",
+    "writing": "Escritura"
   },
   "chat": {
     "answering": "Respondiendo…",
@@ -8021,6 +8026,95 @@
       "strangerInTokyo": "En Tokio",
       "yourNeighbor": "Tu vecino",
       "anotherGhost": "Un fantasma"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Reescrituras",
+      "toneStyle": "Tono y estilo"
+    }
+  },
+  "transforms": {
+    "title": "Reescrituras",
+    "description": "Selecciona texto en cualquier app y pulsa un atajo para reescribirlo en el lugar con IA.",
+    "configureModel": "Elegir modelo",
+    "usesToneStyle": "Usa Tono y estilo",
+    "shortcutLabel": "Atajo",
+    "noShortcut": "Sin atajo",
+    "newTransform": "Nueva reescritura",
+    "newTransformDescription": "Crea tus propias instrucciones de reescritura y asígnales un atajo.",
+    "editAction": "Editar {{name}}",
+    "deleteAction": "Eliminar {{name}}",
+    "limitReached": "Has alcanzado el límite de {{max}} reescrituras. Elimina una para añadir otra.",
+    "waylandBindDescription": "En este escritorio Wayland, OpenWhispr solo detecta los atajos mientras una ventana XWayland tiene el foco. Para usar una reescritura en cualquier aplicación, asigna su comando en la configuración de tu compositor. Lo encontrarás al editar la reescritura.",
+    "modelFootnote": "Usa tu modelo de limpieza de dictado, incluso cuando la limpieza automática está desactivada.",
+    "openModelSettings": "Ajustes del modelo",
+    "cleanupOffModelNotice": "La limpieza automática está desactivada, pero este modelo sigue usándose para tus reescrituras.",
+    "cleanupOnlyModelsNotice": "Los modelos creados solo para limpiar dictados, como OpenWhispr Text Edit, no pueden ejecutar reescrituras.",
+    "editor": {
+      "createTitle": "Nueva reescritura",
+      "editTitle": "Editar reescritura",
+      "description": "Describe cómo debe cambiar esta reescritura el texto que selecciones.",
+      "nameLabel": "Nombre",
+      "namePlaceholder": "p. ej. Resumen ejecutivo",
+      "instructionsLabel": "Instrucciones",
+      "instructionsPlaceholder": "Reescribe el texto seleccionado en viñetas concisas con elementos de acción al final.",
+      "respectToneStyle": "Aplicar Tono y estilo",
+      "respectToneStyleDescription": "Usa el tono configurado para la aplicación en la que estás escribiendo.",
+      "templatesLabel": "Empezar desde una plantilla"
+    },
+    "deleteDialog": {
+      "title": "¿Eliminar «{{name}}»?",
+      "description": "Se eliminará esta reescritura y su atajo."
+    },
+    "toasts": {
+      "created": "Reescritura «{{name}}» creada",
+      "updated": "Reescritura «{{name}}» actualizada",
+      "deleted": "Reescritura «{{name}}» eliminada"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} no se ejecutó",
+      "selectTextFirst": "Selecciona primero un texto y vuelve a pulsar el atajo.",
+      "selectionTooLarge": "El texto seleccionado es demasiado largo (máximo {{max}} caracteres).",
+      "targetChanged": "El foco o la selección cambiaron antes de aplicar el reemplazo.",
+      "accessibilityUnavailable": "Concede permiso de Accesibilidad para que OpenWhispr pueda leer y reemplazar texto seleccionado.",
+      "modifiersHeld": "Suelta las teclas presionadas antes de ejecutar la reescritura.",
+      "captureFailed": "No se pudo leer el texto seleccionado en esta app.",
+      "noModel": "Elige un modelo de limpieza de dictado en Ajustes para usar reescrituras.",
+      "cleanupOnlyModel": "Tu modelo de limpieza de dictado solo sirve para limpiar dictados. Elige otro modelo para ejecutar reescrituras.",
+      "modelNotDownloaded": "Tu modelo de limpieza de dictado no está descargado. Descárgalo o elige otro modelo en Ajustes para ejecutar reescrituras.",
+      "workspaceChanged": "Tu cuenta o espacio de trabajo cambió antes de que terminara.",
+      "failedTitle": "Error en {{name}}",
+      "failedGeneric": "No se pudo completar la reescritura. Inténtalo de nuevo.",
+      "replaceFailedTitle": "No se pudo reemplazar la selección",
+      "heldKeys": "Suelta las teclas y pulsa Reintentar para pegar el texto reescrito.",
+      "copiedToClipboard": "El texto reescrito se copió al portapapeles.",
+      "replaceFailed": "No se pudo pegar sobre la selección. Puedes ver y copiar el resultado abajo.",
+      "removeShortcutTitle": "No se pudo quitar el atajo",
+      "removeShortcutFailed": "No se pudo quitar el atajo. Inténtalo de nuevo.",
+      "deleteFailed": "No se pudo eliminar esta reescritura porque no se pudo quitar su atajo. Inténtalo de nuevo."
+    },
+    "presets": {
+      "polish": {
+        "name": "Pulir",
+        "description": "Mejora la redacción, corrige gramática y puntuación y elimina muletillas manteniendo tu intención."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Convierte ideas sueltas o una petición breve en un prompt claro y estructurado para un asistente de IA."
+      },
+      "concise": {
+        "name": "Hacer conciso",
+        "description": "Acorta el texto a sus puntos esenciales sin perder el significado."
+      },
+      "fixGrammar": {
+        "name": "Corregir gramática",
+        "description": "Corrige ortografía, gramática y puntuación manteniendo tu redacción y tono exactos."
+      }
+    },
+    "empty": {
+      "title": "Aún no hay reescrituras",
+      "description": "Crea tu propio prompt de reescritura o empieza desde una plantilla."
     }
   }
 }

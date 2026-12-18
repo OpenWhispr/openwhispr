@@ -104,6 +104,7 @@ test("exports every Hyprland D-Bus toggle", async () => {
       "GetStatus",
       "PttDown",
       "PttUp",
+      "RunTransform",
       "Start",
       "StartDictation",
       "Stop",

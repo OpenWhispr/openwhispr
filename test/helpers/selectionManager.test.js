@@ -48,6 +48,7 @@ function makeHarness({
   const reads = [...selections];
   const pastes = [];
   const textEditMonitor = {
+    stopMonitoring() {},
     lastTargetPid: 42,
     activatePid: async (pid) => pid === 42,
     getSelectedText: async () => {
@@ -339,6 +340,15 @@ test("replaces only when target and exact selection still match", async () => {
   assert.equal(pastes[0].options.restoreClipboard, true);
 });
 
+test("a replacement ends AutoLearn's watch on the last dictation before it pastes", async () => {
+  const { manager, pastes } = makeHarness({ selections: ["original", "original"] });
+  const capture = await manager.captureSelectedText();
+  const pastesWhenStopped = [];
+  manager.textEditMonitor.stopMonitoring = () => pastesWhenStopped.push(pastes.length);
+  await manager.replaceSelectedText(capture.sessionId, "improved");
+  assert.deepEqual(pastesWhenStopped, [0]);
+});
+
 test("does not paste when the selection changed", async () => {
   const { manager, pastes } = makeHarness({ selections: ["original", "different"] });
   const capture = await manager.captureSelectedText();
@@ -346,6 +356,70 @@ test("does not paste when the selection changed", async () => {
 
   assert.deepEqual(result, { success: false, code: "selection_changed" });
   assert.equal(pastes.length, 0);
+});
+
+// macOS reports whether the target took the text. A PDF or a web page never does.
+test("an edit the target never read is reported as not pasted", async () => {
+  for (const [notRead, expected] of [
+    [true, { success: false, code: "paste_failed" }],
+    [false, { success: true }],
+  ]) {
+    const { manager } = makeHarness({
+      selections: ["original", "original"],
+      pasteResult: { restoreComplete: Promise.resolve(), notRead: Promise.resolve(notRead) },
+    });
+    const capture = await manager.captureSelectedText();
+    assert.deepEqual(await manager.replaceSelectedText(capture.sessionId, "improved"), expected);
+  }
+});
+
+// A shell runs pasted text at each line break. The selection itself can still be read.
+test("text selected in a macOS terminal is captured but never replaced", async () => {
+  const { manager, pastes } = makeHarness({ selections: ["original", "original"] });
+  manager.clipboardManager.isTerminalSignature = (signature) =>
+    signature.toLowerCase().includes("terminal");
+  manager._readExecutablePath = async () =>
+    "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+  const capture = await manager.captureSelectedText();
+
+  assert.equal(capture.status, "selected");
+  assert.deepEqual(await manager.replaceSelectedText(capture.sessionId, "line one\nline two"), {
+    success: false,
+    code: "paste_failed",
+  });
+  assert.deepEqual(pastes, []);
+});
+
+test("text selected in a Windows terminal is never replaced", async () => {
+  for (const [identity, replaced] of [
+    [{ isTerminal: true }, false],
+    [{ exeName: "WindowsTerminal.exe" }, false],
+    [{ exeName: "notepad.exe" }, true],
+  ]) {
+    const pastes = [];
+    const manager = new SelectionManager({
+      clipboardManager: {
+        runClipboardOperation: (operation) => operation(),
+        resolveWindowsFastPasteBinary: () => "windows-fast-paste.exe",
+        isTerminalSignature: (signature) => signature.toLowerCase().includes("terminal"),
+        _pasteText: async (text) => pastes.push(text),
+      },
+      platform: "win32",
+      now: () => 1000,
+    });
+    manager.lastTarget = { kind: "win-hwnd", id: "1A", ...identity };
+    // The copy reports only the window.
+    manager._captureViaClipboard = async () => ({
+      status: "selected",
+      text: "original",
+      target: { kind: "win-hwnd", id: "1A" },
+    });
+    const capture = await manager.captureSelectedText();
+    const result = await manager.replaceSelectedText(capture.sessionId, "improved");
+
+    assert.equal(result.success, replaced, JSON.stringify(identity));
+    assert.deepEqual(pastes, replaced ? ["improved"] : []);
+  }
 });
 
 test("cancelling a selection edit while native revalidation waits prevents its paste", async () => {

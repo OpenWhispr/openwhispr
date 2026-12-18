@@ -352,6 +352,7 @@ const {
 const { getCortiToken } = require("./cortiAuth");
 const { ONBOARDING_DEMO_KINDS, ONBOARDING_DEMO_STATUSES } = require("./onboardingInputPolicy");
 const { focusWindowsHotkeyCaptureWindow } = require("./hotkeyCaptureFocus");
+const { isValidTransformId, toTransformSlot } = require("./transformSlots");
 const { parseHotkeyList } = require("./hotkeyList");
 const { createTinfoilRealtimeSocket } = require("./tinfoilSecureClient");
 const { TINFOIL_REALTIME_MODEL } = require("./tinfoilRealtimeStreaming");
@@ -1155,6 +1156,7 @@ class IPCHandlers {
     this._cloudReasonRequests = new AgentStreamRequestRegistry();
     this._cloudTranscriptionRequests = new AgentStreamRequestRegistry();
     this._enterpriseReasoningRequests = new AgentStreamRequestRegistry();
+    this._anthropicReasoningRequests = new AgentStreamRequestRegistry();
     this._calendarAuthorizationRequests = new AgentStreamRequestRegistry();
     // webContents id -> its release listener, for renderers holding the mic open.
     this._micHoldSenders = new Map();
@@ -2529,6 +2531,7 @@ class IPCHandlers {
     this._remoteCalendarsStarted = false;
     abortDisallowedRequests(this, this.effectivePolicyManager.getCurrent(), true);
     cancelWindowRequests(this._enterpriseReasoningRequests);
+    cancelWindowRequests(this._anthropicReasoningRequests);
     if (
       this._meetingMicStreaming ||
       this._meetingSystemStreaming ||
@@ -7495,8 +7498,9 @@ class IPCHandlers {
             }
           }
 
-          // Re-register non-dictation slots (meeting, agent, translation) that were unregistered on capture enter
-          for (const [slot, info] of hotkeyManager.slots) {
+          // Re-register non-dictation slots (meeting, agent, translation) that were unregistered on capture enter.
+          // Over a copy: KDE removes a transform's slot and adds it back, which a live Map would visit forever.
+          for (const [slot, info] of [...hotkeyManager.slots]) {
             const hotkeys = info?.hotkeys || [];
             if (
               slot === "dictation" ||
@@ -7509,7 +7513,12 @@ class IPCHandlers {
               `[IPC] Re-registering slot "${slot}" ("${hotkeys.join(", ")}") after capture mode`
             );
             const result = await hotkeyManager
-              .registerSlot(slot, hotkeys, info.callback)
+              .registerSlot(
+                slot,
+                hotkeys,
+                info.callback,
+                info.label ? { label: info.label } : undefined
+              )
               .catch((err) => {
                 debugLogger.warn(`[IPC] Failed to re-register slot "${slot}":`, err.message);
                 return { success: false };
@@ -8879,7 +8888,13 @@ class IPCHandlers {
             ? { engine: speechEngine, model: prefs.model, language: prefs.language }
             : null
         );
-        const localServer = resolveLocalServerNeeds(prefs);
+        const localServer = resolveLocalServerNeeds({
+          ...prefs,
+          usesTransforms:
+            prefs.usesTransforms === true ||
+            (prefs.hasEligibleTransforms === true &&
+              this.windowManager?.hotkeyManager?.isWaylandXWaylandOnly?.() === true),
+        });
         this.dictationCleanupPrewarm.setModel(
           localServer.cleanup,
           localServer.cleanup ? prefs.localCleanupPrompt : undefined
@@ -8979,7 +8994,17 @@ class IPCHandlers {
       async (event, text, modelId, _agentName, config) => {
         const timeoutSeconds = getLlmRequestTimeoutSeconds({ scope: config?.inferenceScope });
         const timeoutSignal = AbortSignal.timeout(timeoutSeconds * 1000);
+        const sender = event.sender;
+        const requestId =
+          typeof config?.requestId === "string" && config.requestId.trim()
+            ? config.requestId.trim()
+            : crypto.randomUUID();
+        const controller = this._anthropicReasoningRequests.begin(sender.id, requestId);
+        const cancelOnDestroy = () =>
+          this._anthropicReasoningRequests.cancel(sender.id, requestId, controller);
+        sender.once("destroyed", cancelOnDestroy);
         try {
+          if (sender.isDestroyed()) cancelOnDestroy();
           const apiKey = this.environmentManager.getAnthropicKey();
 
           if (!apiKey) {
@@ -9033,7 +9058,7 @@ class IPCHandlers {
               "anthropic-version": "2023-06-01",
             },
             body: JSON.stringify(requestBody),
-            signal: timeoutSignal,
+            signal: AbortSignal.any([timeoutSignal, controller.signal]),
           });
 
           if (!response.ok) {
@@ -9075,6 +9100,13 @@ class IPCHandlers {
           }
           return { success: true, text: outputText };
         } catch (error) {
+          if (controller.signal.aborted) {
+            return {
+              success: false,
+              error: "Request cancelled",
+              code: "TRANSCRIPTION_CANCELLED",
+            };
+          }
           // proxyFetch also aborts on device-policy signals, so only our own
           // deadline counts as a timeout.
           const failure = timeoutSignal.aborted ? llmRequestTimeoutError(timeoutSeconds) : error;
@@ -9086,9 +9118,17 @@ class IPCHandlers {
               asProviderError(failure, { provider: "Anthropic", model: modelId, surface: "llm" })
             ),
           };
+        } finally {
+          sender.removeListener("destroyed", cancelOnDestroy);
+          this._anthropicReasoningRequests.complete(sender.id, requestId, controller);
         }
       }
     );
+
+    ipcMain.on("anthropic-reasoning-cancel", (event, requestId) => {
+      if (requestId === undefined) this._anthropicReasoningRequests.cancelSender(event.sender.id);
+      else this._anthropicReasoningRequests.cancel(event.sender.id, requestId);
+    });
 
     ipcMain.handle("check-local-reasoning-available", async () => {
       try {
@@ -21096,6 +21136,80 @@ class IPCHandlers {
 
     ipcMain.handle("get-translation-key", async () => {
       return this.environmentManager.getTranslationKey?.() || "";
+    });
+
+    ipcMain.handle("update-transform-hotkey", async (_event, transformId, hotkey, label, options) =>
+      runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
+        if (!isValidTransformId(transformId)) {
+          return {
+            success: false,
+            message: i18nMain.t("hooks.hotkeyRegistration.errors.couldNotRegister"),
+          };
+        }
+        if (
+          hotkey !== "" &&
+          hotkey !== null &&
+          hotkey !== undefined &&
+          typeof hotkey !== "string"
+        ) {
+          return {
+            success: false,
+            message: i18nMain.t("hooks.hotkeyRegistration.errors.couldNotRegister"),
+          };
+        }
+        const normalizedHotkey = typeof hotkey === "string" ? hotkey.trim() : "";
+        const hotkeyManager = this.windowManager.hotkeyManager;
+        const slotName = toTransformSlot(transformId);
+        const slotLabel = typeof label === "string" && label.trim() ? label.trim() : undefined;
+
+        if (options?.labelOnly === true) {
+          if (normalizedHotkey && hotkeyManager.slotHasHotkey(slotName, normalizedHotkey)) {
+            hotkeyManager.setSlotLabel(slotName, slotLabel);
+          }
+          return { success: true };
+        }
+
+        const callback = this.windowManager._getTransformHotkeyCallback?.(transformId);
+        if (!callback) {
+          return { success: false };
+        }
+
+        if (!normalizedHotkey) {
+          const removed = await hotkeyManager.unregisterSlot(slotName, {
+            forceBackendCleanup: true,
+          });
+          if (removed === false) return { success: false };
+          this.environmentManager.saveTransformHotkey?.(transformId, "");
+          this.windowManager._deleteTransformHotkeyCallback?.(transformId);
+          this.windowManager.reconcileNativeKeyListeners();
+          this._notifyHotkeyChanged("");
+          return { success: true };
+        }
+
+        // A rename, or a window syncing names at load, must not rebind a working
+        // key: that resets a held dictation hotkey.
+        if (hotkeyManager.slotHasHotkey(slotName, normalizedHotkey)) {
+          hotkeyManager.setSlotLabel(slotName, slotLabel);
+          return { success: true };
+        }
+
+        const result = await hotkeyManager.registerSlot(slotName, normalizedHotkey, callback, {
+          atomic: true,
+          label: slotLabel,
+        });
+        this.windowManager.reconcileNativeKeyListeners();
+        if (result.success) {
+          this.environmentManager.saveTransformHotkey?.(transformId, normalizedHotkey);
+          this._notifyHotkeyChanged(normalizedHotkey);
+          return { success: true };
+        }
+
+        return { success: false, message: result.error };
+      })
+    );
+
+    ipcMain.handle("get-transform-hotkeys", async () => {
+      return this.environmentManager.getTransformHotkeys?.() || {};
     });
 
     // Provider-neutral availability over the shared calendar cache.

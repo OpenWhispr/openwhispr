@@ -6,12 +6,14 @@ import { useHotkeyModeInfo } from "../../hooks/useHotkeyModeInfo";
 import { useSettingsStore, type HotkeyRegistrationResult } from "../../stores/settingsStore";
 import { usePolicyStore } from "../../stores/policyStore";
 import { isAgentAllowed } from "../../stores/policyRules";
-import { validateHotkeyForSlot } from "../../utils/hotkeyValidation";
+import { validateHotkeyForSlot, type LabeledHotkeySlot } from "../../utils/hotkeyValidation";
+import { buildTransformConflictSlots } from "../../helpers/transforms";
 import { getCachedPlatform } from "../../utils/platform";
 import { formatHotkeyLabel } from "../../utils/hotkeys";
 import logger from "../../utils/logger";
 import { Info } from "../icons";
 import { Alert, AlertTitle, AlertDescription } from "../ui/alert";
+import { Button } from "../ui/button";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "../ui/BidiInterpolatedText";
 import { HotkeyListInput } from "../ui/HotkeyListInput";
 import { ActivationModeSelector } from "../ui/ActivationModeSelector";
@@ -25,6 +27,7 @@ interface Props {
   active: boolean;
   linuxPttAvailable: boolean;
   showAlertDialog: (options: { title: string; description?: string }) => void;
+  onOpenTransforms?: () => void;
 }
 
 const meetingRegisterFn = async (hotkey: string) => {
@@ -33,7 +36,7 @@ const meetingRegisterFn = async (hotkey: string) => {
   return result ?? { success: false };
 };
 
-function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) {
+function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTransforms }: Props) {
   const { t } = useTranslation();
   const {
     dictationKey,
@@ -44,6 +47,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     setVoiceAgentKey,
     translationKey,
     setTranslationKey,
+    transformHotkeys,
+    customTransforms,
     activationMode,
     setActivationMode,
     meetingHotkeyLayoutMode,
@@ -58,6 +63,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
       setVoiceAgentKey: settings.setVoiceAgentKey,
       translationKey: settings.translationKey,
       setTranslationKey: settings.setTranslationKey,
+      transformHotkeys: settings.transformHotkeys,
+      customTransforms: settings.customTransforms,
       activationMode: settings.activationMode,
       setActivationMode: settings.setActivationMode,
       meetingHotkeyLayoutMode: settings.meetingHotkeyLayoutMode,
@@ -107,6 +114,12 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     }
   };
 
+  const transformConflictSlots: LabeledHotkeySlot[] = buildTransformConflictSlots(
+    transformHotkeys,
+    customTransforms,
+    t
+  );
+
   const validateDictationHotkey = (hotkey: string) =>
     validateHotkeyForSlot(
       hotkey,
@@ -115,7 +128,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.translationHotkey.title": translationKey,
       },
-      t
+      t,
+      transformConflictSlots
     );
 
   const validateMeetingHotkey = (hotkey: string) =>
@@ -126,7 +140,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.translationHotkey.title": translationKey,
       },
-      t
+      t,
+      transformConflictSlots
     );
 
   const validateVoiceAgentHotkey = (hotkey: string) =>
@@ -137,7 +152,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.meetingHotkey.title": meetingKey,
         "settingsPage.general.translationHotkey.title": translationKey,
       },
-      t
+      t,
+      transformConflictSlots
     );
 
   const validateTranslationHotkey = (hotkey: string) =>
@@ -148,7 +164,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.meetingHotkey.title": meetingKey,
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
       },
-      t
+      t,
+      transformConflictSlots
     );
 
   const {
@@ -398,6 +415,35 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
           </SettingsPanelRow>
         </SettingsPanel>
       </div>
+
+      {transformConflictSlots.length > 0 && (
+        <div>
+          <SectionHeader
+            title={t("settingsPage.general.transformHotkeys.title")}
+            description={t("settingsPage.general.transformHotkeys.description")}
+          />
+          <SettingsPanel>
+            {transformConflictSlots.map((slot) => (
+              <SettingsPanelRow
+                key={`${slot.label}:${slot.hotkey}`}
+                className="flex items-center justify-between gap-3"
+              >
+                <span className="min-w-0 truncate text-xs text-primary">{slot.label}</span>
+                <kbd className="shrink-0 rounded-md border border-default bg-surface-secondary px-2 py-0.5 font-mono text-[11px] text-secondary">
+                  {formatHotkeyLabel(slot.hotkey)}
+                </kbd>
+              </SettingsPanelRow>
+            ))}
+            {onOpenTransforms && (
+              <SettingsPanelRow className="flex justify-end border-t border-default/70">
+                <Button type="button" variant="outline" size="sm" onClick={onOpenTransforms}>
+                  {t("settingsPage.general.transformHotkeys.manage")}
+                </Button>
+              </SettingsPanelRow>
+            )}
+          </SettingsPanel>
+        </div>
+      )}
     </div>
   );
 }

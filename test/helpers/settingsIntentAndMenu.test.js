@@ -76,6 +76,7 @@ function loadWindowManager() {
     "./onboardingWindowBounds": {},
     "./onboardingInputPolicy": {},
     "./hotkeyRepeatGate": {},
+    "./transformSlots": require("../../src/helpers/transformSlots"),
     url: require("node:url"),
   };
   const module = { exports: {} };

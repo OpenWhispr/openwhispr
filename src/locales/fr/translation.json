@@ -1109,7 +1109,7 @@
       "smart": "Smart",
       "smartDescription": "Supprime les hésitations, corrige les reprises et met en forme directement sans nettoyage supplémentaire. Peut reformuler ou omettre certains passages.",
       "cleanupTitle": "Nettoyage standard de la dictée",
-      "cleanupDescription": "Assuré par Gemini Smart. Un modèle de nettoyage séparé ne s’exécute que pour les instructions personnalisées ou le ton et le style."
+      "cleanupDescription": "Assuré par Gemini Smart. Un modèle de nettoyage séparé ne s’exécute que pour les instructions personnalisées, le ton et le style ou les réécritures."
     }
   },
   "hooks": {
@@ -2766,11 +2766,11 @@
         "standard": "Nettoyage standard de la dictée",
         "included": "Inclus dans votre modèle de dictée. Aucun modèle de nettoyage supplémentaire n’est nécessaire.",
         "advanced": "Nettoyage avancé",
-        "summary": "Fournisseur enregistré pour les instructions personnalisées et le ton et le style",
-        "advancedHelp": "AssemblyAI assure le nettoyage standard. Choisissez le fournisseur utilisé par OpenWhispr quand vos instructions ou votre ton et votre style nécessitent un traitement supplémentaire.",
+        "summary": "Fournisseur enregistré pour les instructions personnalisées, le ton et le style et les réécritures",
+        "advancedHelp": "AssemblyAI assure le nettoyage standard. Choisissez le fournisseur utilisé par OpenWhispr quand vos instructions, votre ton et votre style ou vos réécritures nécessitent un modèle distinct.",
         "saved": "Enregistré",
         "modelNeeded": "Modèle de nettoyage local nécessaire",
-        "modelHelp": "Choisissez et téléchargez un modèle local pour appliquer votre ton ou vos instructions. AssemblyAI assure le nettoyage standard."
+        "modelHelp": "Choisissez et téléchargez un modèle local pour appliquer votre ton, vos instructions ou vos réécritures. AssemblyAI assure le nettoyage standard."
       },
       "enableTextCleanup": "Activer la correction de texte",
       "enableTextCleanupDescription": "L'IA supprime les mots de remplissage, corrige la grammaire et la ponctuation",
@@ -3121,6 +3121,11 @@
       "translationHotkey": {
         "title": "Raccourci de Traduction",
         "description": "Dictez dans n'importe quelle langue : le texte collé ressort traduit"
+      },
+      "transformHotkeys": {
+        "title": "Raccourcis de réécriture",
+        "description": "Raccourcis actifs attribués aux réécritures dans Écriture.",
+        "manage": "Gérer dans Écriture"
       }
     },
     "permissions": {
@@ -4173,7 +4178,6 @@
     "home": "Accueil",
     "notes": "Notes",
     "upload": "Importer",
-    "dictionary": "Dictionnaire",
     "referral": "Obtenir un mois gratuit",
     "settings": "Paramètres",
     "getHelp": "Aide",
@@ -4198,7 +4202,8 @@
     "accountMenu": "Compte : {{name}}",
     "chat": "Chat",
     "collapse": "Réduire la barre latérale",
-    "expand": "Développer la barre latérale"
+    "expand": "Développer la barre latérale",
+    "writing": "Écriture"
   },
   "workspaces": {
     "defaultName": "Espace de travail de {{name}}",
@@ -8027,6 +8032,95 @@
       "strangerInTokyo": "À Tokyo",
       "yourNeighbor": "Votre voisin",
       "anotherGhost": "Un fantôme"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Réécritures",
+      "toneStyle": "Ton et style"
+    }
+  },
+  "transforms": {
+    "title": "Réécritures",
+    "description": "Sélectionnez du texte dans n'importe quelle app et appuyez sur un raccourci pour le réécrire sur place avec l'IA.",
+    "configureModel": "Choisir un modèle",
+    "usesToneStyle": "Utilise Ton et style",
+    "shortcutLabel": "Raccourci",
+    "noShortcut": "Aucun raccourci",
+    "newTransform": "Nouvelle réécriture",
+    "newTransformDescription": "Créez vos propres instructions de réécriture avec un raccourci.",
+    "editAction": "Modifier {{name}}",
+    "deleteAction": "Supprimer {{name}}",
+    "limitReached": "Vous avez atteint la limite de {{max}} réécritures. Supprimez-en une pour en ajouter une autre.",
+    "waylandBindDescription": "Sur ce bureau Wayland, OpenWhispr ne détecte les raccourcis que lorsqu'une fenêtre XWayland a le focus. Pour lancer une réécriture partout, associez sa commande dans la configuration de votre compositeur. Vous la trouverez en modifiant la réécriture.",
+    "modelFootnote": "Utilise votre modèle de nettoyage de dictée, même si le nettoyage automatique est désactivé.",
+    "openModelSettings": "Paramètres du modèle",
+    "cleanupOffModelNotice": "Le nettoyage automatique est désactivé, mais ce modèle reste utilisé par vos raccourcis de réécriture.",
+    "cleanupOnlyModelsNotice": "Les modèles conçus uniquement pour nettoyer les dictées, comme OpenWhispr Text Edit, ne peuvent pas exécuter de réécritures.",
+    "editor": {
+      "createTitle": "Nouvelle réécriture",
+      "editTitle": "Modifier la réécriture",
+      "description": "Décrivez comment cette réécriture doit modifier le texte que vous sélectionnez.",
+      "nameLabel": "Nom",
+      "namePlaceholder": "ex. Résumé exécutif",
+      "instructionsLabel": "Instructions",
+      "instructionsPlaceholder": "Réécris le texte sélectionné en puces concises avec les actions à mener à la fin.",
+      "respectToneStyle": "Appliquer Ton et style",
+      "respectToneStyleDescription": "Adapte le ton selon vos réglages Ton et style pour l'application active.",
+      "templatesLabel": "Partir d’un modèle"
+    },
+    "deleteDialog": {
+      "title": "Supprimer « {{name}} » ?",
+      "description": "Cette réécriture et son raccourci seront supprimés."
+    },
+    "toasts": {
+      "created": "Réécriture « {{name}} » créée",
+      "updated": "Réécriture « {{name}} » mise à jour",
+      "deleted": "Réécriture « {{name}} » supprimée"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} n'a pas pu s'exécuter",
+      "selectTextFirst": "Sélectionnez d'abord du texte, puis réessayez le raccourci.",
+      "selectionTooLarge": "Le texte sélectionné est trop long (maximum {{max}} caractères).",
+      "targetChanged": "Le focus ou la sélection a changé avant l'application du texte.",
+      "accessibilityUnavailable": "Accordez l'autorisation Accessibilité pour permettre à OpenWhispr de lire et remplacer le texte sélectionné.",
+      "modifiersHeld": "Relâchez les touches maintenues avant de lancer la réécriture.",
+      "captureFailed": "Impossible de lire le texte sélectionné dans cette application.",
+      "noModel": "Choisissez un modèle de nettoyage de dictée dans les Paramètres pour exécuter des réécritures.",
+      "cleanupOnlyModel": "Votre modèle de nettoyage de dictée ne sait que nettoyer les dictées. Choisissez un autre modèle pour exécuter des réécritures.",
+      "modelNotDownloaded": "Votre modèle de nettoyage de dictée n’est pas téléchargé. Téléchargez-le ou choisissez un autre modèle dans les Paramètres pour exécuter des réécritures.",
+      "workspaceChanged": "Votre compte ou espace de travail a changé avant la fin.",
+      "failedTitle": "Échec de {{name}}",
+      "failedGeneric": "La réécriture n'a pas pu aboutir. Veuillez réessayer.",
+      "replaceFailedTitle": "Impossible de remplacer la sélection",
+      "heldKeys": "Relâchez les touches et cliquez sur Réessayer pour coller le texte réécrit.",
+      "copiedToClipboard": "Le texte réécrit a été copié dans votre presse-papiers.",
+      "replaceFailed": "Impossible de coller sur la sélection. Vous pouvez voir et copier le texte ci-dessous.",
+      "removeShortcutTitle": "Impossible de supprimer le raccourci",
+      "removeShortcutFailed": "Impossible de supprimer le raccourci. Veuillez réessayer.",
+      "deleteFailed": "Impossible de supprimer cette réécriture car son raccourci n’a pas pu être retiré. Veuillez réessayer."
+    },
+    "presets": {
+      "polish": {
+        "name": "Peaufiner",
+        "description": "Affinez la formulation, corrigez la grammaire et la ponctuation et retirez les hésitations tout en gardant votre sens."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Transformez des idées brutes ou une demande courte en un prompt structuré et clair pour un assistant IA."
+      },
+      "concise": {
+        "name": "Rendre concis",
+        "description": "Raccourcit le texte à l’essentiel sans en perdre le sens."
+      },
+      "fixGrammar": {
+        "name": "Corriger la grammaire",
+        "description": "Corrige l’orthographe, la grammaire et la ponctuation tout en gardant votre formulation et votre ton."
+      }
+    },
+    "empty": {
+      "title": "Aucune réécriture pour le moment",
+      "description": "Créez votre propre instruction de réécriture ou partez d’un modèle ci-dessous."
     }
   }
 }

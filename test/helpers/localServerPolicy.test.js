@@ -68,6 +68,15 @@ test("local mode without a downloaded model pre-warms nothing", async () => {
   assert.deepEqual(needs.models, []);
 });
 
+test("transforms keep the cleanup model with cleanup off, without pre-warming it", async () => {
+  const { resolveLocalServerNeeds } = await load();
+
+  assert.deepEqual(
+    resolveLocalServerNeeds({ ...LOCAL_CLEANUP, useCleanupModel: false, usesTransforms: true }),
+    { cleanup: "", dictationAgent: "", models: ["qwen3-8b-q4_k_m"] }
+  );
+});
+
 test("the shared server survives one scope leaving while the other stays local", async () => {
   const { resolveLocalServerNeeds } = await load();
 

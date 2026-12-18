@@ -16,3 +16,9 @@ export function stripThinkingTags(text) {
     .replace(/<\/think>/gi, "")
     .trim();
 }
+
+// For replies that can quote the user's own <think> tags: removes only the
+// reasoning block a reply opens with.
+export function stripLeadingThinking(text) {
+  return text.replace(/^\s*<think>[\s\S]*?<\/think>/i, "").trim();
+}

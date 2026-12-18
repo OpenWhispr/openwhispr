@@ -1109,7 +1109,7 @@
       "smart": "スマート",
       "smartDescription": "フィラーや言い直しを整え、書式まで直接仕上げるため追加の整形は不要です。言い回しが変わったり一部が省かれたりする場合があります。",
       "cleanupTitle": "通常の音声入力の整形",
-      "cleanupDescription": "Gemini Smart が担当します。カスタム指示やトーン・スタイルを使う場合のみ別の整形モデルが動きます。"
+      "cleanupDescription": "Gemini Smart が担当します。カスタム指示、トーン・スタイル、リライトを使う場合のみ別の整形モデルが動きます。"
     }
   },
   "hooks": {
@@ -1988,11 +1988,11 @@
         "standard": "通常の音声入力の整形",
         "included": "音声入力モデルに含まれています。別の整形モデルは不要です。",
         "advanced": "高度な整形",
-        "summary": "カスタム指示やトーン・スタイル用に保存したプロバイダー",
-        "advancedHelp": "通常の整形は AssemblyAI が行います。カスタム指示やトーン・スタイルの適用に追加の整形が必要なときに OpenWhispr が使うプロバイダーを選択します。",
+        "summary": "カスタム指示・トーンとスタイル・リライト用に保存したプロバイダー",
+        "advancedHelp": "通常の整形は AssemblyAI が行います。カスタム指示、トーン・スタイル、またはリライトで別のクリーンアップモデルが必要なときに OpenWhispr が使うプロバイダーを選択します。",
         "saved": "保存済み",
         "modelNeeded": "ローカル整形モデルが必要です",
-        "modelHelp": "トーンやカスタム指示を適用するには、ローカルモデルを選んでダウンロードしてください。通常の整形は AssemblyAI が行います。"
+        "modelHelp": "トーン、カスタム指示、またはリライトを使うには、ローカルモデルを選んでダウンロードしてください。通常の整形は AssemblyAI が行います。"
       },
       "enableTextCleanup": "テキスト補正を有効にする",
       "enableTextCleanupDescription": "AI がフィラーワードを除去し、文法と句読点を整える",
@@ -2343,6 +2343,11 @@
       "translationHotkey": {
         "title": "翻訳ホットキー",
         "description": "どの言語で話しても、貼り付けられるテキストは翻訳済みになります"
+      },
+      "transformHotkeys": {
+        "title": "リライトのショートカット",
+        "description": "「ライティング」でリライトに割り当てられているショートカット。",
+        "manage": "ライティングで管理"
       }
     },
     "permissions": {
@@ -5293,7 +5298,6 @@
     "home": "ホーム",
     "notes": "ノート",
     "upload": "アップロード",
-    "dictionary": "辞書",
     "referral": "1か月無料を取得",
     "settings": "設定",
     "getHelp": "ヘルプ",
@@ -5318,7 +5322,8 @@
     "accountMenu": "アカウント：{{name}}",
     "chat": "チャット",
     "collapse": "サイドバーを折りたたむ",
-    "expand": "サイドバーを展開"
+    "expand": "サイドバーを展開",
+    "writing": "ライティング"
   },
   "chat": {
     "answering": "回答中…",
@@ -7997,6 +8002,95 @@
       "strangerInTokyo": "東京の誰か",
       "yourNeighbor": "お隣さん",
       "anotherGhost": "ゴースト"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "リライト",
+      "toneStyle": "トーンとスタイル"
+    }
+  },
+  "transforms": {
+    "title": "リライト",
+    "description": "任意のアプリでテキストを選択してショートカットを押すと、その場でAIが書き換えます。",
+    "configureModel": "モデルを選択",
+    "usesToneStyle": "トーンとスタイルを使用",
+    "shortcutLabel": "ショートカット",
+    "noShortcut": "ショートカットなし",
+    "newTransform": "新しいリライト",
+    "newTransformDescription": "再利用できる書き換えプロンプトを作成してショートカットを割り当てます。",
+    "editAction": "{{name}} を編集",
+    "deleteAction": "{{name}} を削除",
+    "limitReached": "リライトの上限（{{max}} 件）に達しました。追加するには、いずれかを削除してください。",
+    "waylandBindDescription": "この Wayland デスクトップでは、XWayland ウィンドウにフォーカスがある間のみショートカットを検出できます。どのアプリでもリライトを実行するには、そのコマンドをコンポジター設定に割り当ててください。コマンドはリライトの編集画面に表示されます。",
+    "modelFootnote": "自動クリーンアップがオフでも、ディクテーションのクリーンアップモデルを使用して実行されます。",
+    "openModelSettings": "モデル設定",
+    "cleanupOffModelNotice": "ディクテーションの自動クリーンアップはオフですが、このモデルはリライトのショートカットで使用されます。",
+    "cleanupOnlyModelsNotice": "OpenWhispr Text Edit など、ディクテーションの整形専用モデルではリライトを実行できません。",
+    "editor": {
+      "createTitle": "新しいリライト",
+      "editTitle": "リライトを編集",
+      "description": "このリライトで選択したテキストをどう変えるかを記述します。",
+      "nameLabel": "名前",
+      "namePlaceholder": "例: エグゼクティブサマリー",
+      "instructionsLabel": "指示",
+      "instructionsPlaceholder": "選択したテキストを簡潔な箇条書きにまとめ、最後に具体的なアクション項目を記載してください。",
+      "respectToneStyle": "トーンとスタイルを適用",
+      "respectToneStyleDescription": "入力中のアプリに設定されたトーンとスタイルに合わせます。",
+      "templatesLabel": "テンプレートから始める"
+    },
+    "deleteDialog": {
+      "title": "「{{name}}」を削除しますか？",
+      "description": "このリライトとショートカットが削除されます。"
+    },
+    "toasts": {
+      "created": "リライト「{{name}}」を作成しました",
+      "updated": "リライト「{{name}}」を更新しました",
+      "deleted": "リライト「{{name}}」を削除しました"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} を実行できませんでした",
+      "selectTextFirst": "先にテキストを選択してから、もう一度ショートカットを押してください。",
+      "selectionTooLarge": "選択されたテキストが長すぎます（最大 {{max}} 文字）。",
+      "targetChanged": "書き換えを適用する前にフォーカスまたは選択が変更されました。",
+      "accessibilityUnavailable": "選択テキストを読み取り・置換できるよう、アクセシビリティ権限を許可してください。",
+      "modifiersHeld": "ショートカットキーを離してからリライトを実行してください。",
+      "captureFailed": "このアプリから選択テキストを読み取れませんでした。",
+      "noModel": "リライトを実行するには、設定でディクテーションのクリーンアップモデルを選択してください。",
+      "cleanupOnlyModel": "現在のディクテーションのクリーンアップモデルは、ディクテーションの整形専用です。リライトを実行するには別のモデルを選択してください。",
+      "modelNotDownloaded": "ディクテーションのクリーンアップモデルがダウンロードされていません。リライトを実行するには、設定でダウンロードするか、別のモデルを選択してください。",
+      "workspaceChanged": "完了する前にアカウントまたはワークスペースが切り替わりました。",
+      "failedTitle": "{{name}} に失敗しました",
+      "failedGeneric": "リライトを完了できませんでした。もう一度お試しください。",
+      "replaceFailedTitle": "選択テキストを置換できませんでした",
+      "heldKeys": "キーを離してから「再試行」をクリックして貼り付けてください。",
+      "copiedToClipboard": "書き換えたテキストをクリップボードにコピーしました。",
+      "replaceFailed": "選択範囲に貼り付けられませんでした。以下から結果を確認・コピーできます。",
+      "removeShortcutTitle": "ショートカットを削除できませんでした",
+      "removeShortcutFailed": "ショートカットの削除に失敗しました。もう一度お試しください。",
+      "deleteFailed": "ショートカットを削除できなかったため、このリライトを削除できませんでした。もう一度お試しください。"
+    },
+    "presets": {
+      "polish": {
+        "name": "ブラッシュアップ",
+        "description": "意図を保ちながら、表現を整え、文法・句読点を修正し、冗長な表現を取り除きます。"
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "メモや短い要望を、AIアシスタント向けの構造化された明確なプロンプトに書き換えます。"
+      },
+      "concise": {
+        "name": "簡潔にする",
+        "description": "意味を損なわずに要点だけを残して文章を短くします。"
+      },
+      "fixGrammar": {
+        "name": "文法を修正",
+        "description": "元の表現やトーンを保ったまま、誤字脱字・文法・句読点のみを修正します。"
+      }
+    },
+    "empty": {
+      "title": "リライトはまだありません",
+      "description": "独自の書き換えプロンプトを作成するか、下のテンプレートから始めましょう。"
     }
   }
 }

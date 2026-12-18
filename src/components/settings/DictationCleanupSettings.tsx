@@ -7,8 +7,11 @@ import {
   useGeminiSmartDictationCleanup,
   usePolicySnapshot,
 } from "../../hooks/usePolicy";
+import { useHotkeyModeInfo } from "../../hooks/useHotkeyModeInfo";
+import { useTransformModelIssue } from "../../hooks/useTransformModelIssue";
 import { selectPolicyEffectiveSettings, useSettingsStore } from "../../stores/settingsStore";
 import type { InferenceMode } from "../../types/electron";
+import { getCachedPlatform } from "../../utils/platform";
 import { ChevronDown } from "../icons";
 import { Button } from "../ui/button";
 import { SettingsPanel, SettingsPanelRow, SettingsRow } from "../ui/SettingsSection";
@@ -68,30 +71,45 @@ export default function DictationCleanupSettings({
   const included = useAssemblyAiDictationCleanup();
   const geminiSmartIncluded = useGeminiSmartDictationCleanup();
   const providerIncluded = included || geminiSmartIncluded;
-  const { mode, model, customized } = useSettingsStore(
+  const { mode, model, customized, hasTransformHotkeys, hasCustomTransforms } = useSettingsStore(
     useShallow((state) => {
       const settings = selectPolicyEffectiveSettings(state, policy);
       return {
         mode: settings.cleanupMode,
         model: settings.cleanupModel,
         customized: settings.toneStyleEnabled || Boolean(settings.customPrompts?.cleanup),
+        hasTransformHotkeys: Object.keys(state.transformHotkeys ?? {}).length > 0,
+        hasCustomTransforms: (state.customTransforms?.length ?? 0) > 0,
       };
     })
   );
+  const { waylandXWaylandOnly } = useHotkeyModeInfo("dictation-cleanup");
+  const hasTransformAccess =
+    hasTransformHotkeys ||
+    (getCachedPlatform() === "linux" && waylandXWaylandOnly && hasCustomTransforms);
+  const transformModelIssue = useTransformModelIssue(hasTransformAccess);
   const visible = usePanelVisible();
   const missing = useMissingLocalModel(
-    providerIncluded && enabled && visible && customized && mode === "local",
+    providerIncluded &&
+      enabled &&
+      visible &&
+      (customized || hasTransformAccess) &&
+      mode === "local",
     model
   );
+  const needsAttention = missing || Boolean(transformModelIssue);
   const [open, setExpanded] = useState(false);
   useEffect(() => {
-    if (missing) setExpanded(true);
+    if (needsAttention) setExpanded(true);
     else if (!enabled || !providerIncluded) setExpanded(false);
-  }, [missing, enabled, providerIncluded]);
+  }, [needsAttention, enabled, providerIncluded]);
   const panelId = useId();
   const localPicker = useRef<HTMLDivElement>(null);
   const editor = (
     <>
+      {hasTransformAccess && mode === "local" && (
+        <p className="text-xs text-secondary">{t("transforms.cleanupOnlyModelsNotice")}</p>
+      )}
       <InferenceConfigEditor
         scope="dictationCleanup"
         onModeChange={onModeChange}
@@ -153,7 +171,11 @@ export default function DictationCleanupSettings({
                 <span className="flex-1">
                   <span className="block font-medium">{t(`${copy}.advanced`)}</span>
                   <span className="block mt-0.5 text-secondary">
-                    {t(missing && !open ? `${copy}.modelNeeded` : `${copy}.summary`)}
+                    {!open && missing
+                      ? t(`${copy}.modelNeeded`)
+                      : !open && transformModelIssue
+                        ? t(transformModelIssue)
+                        : t(`${copy}.summary`)}
                   </span>
                 </span>
                 <span>
@@ -185,6 +207,15 @@ export default function DictationCleanupSettings({
                           {t("models.policy.chooseModel")}
                         </Button>
                       </div>
+                    ) : transformModelIssue ? (
+                      <div className="space-y-2 rounded-lg border border-amber-solid/30 bg-amber-solid/5 p-3">
+                        <p className="text-xs font-medium">{t(transformModelIssue)}</p>
+                        <p className="text-xs text-secondary">
+                          {included
+                            ? t(`${copy}.modelHelp`)
+                            : t("transcription.gemini.cleanupDescription")}
+                        </p>
+                      </div>
                     ) : (
                       <p className="text-xs text-secondary">
                         {included
@@ -201,6 +232,12 @@ export default function DictationCleanupSettings({
         ) : (
           editor
         ))}
+      {!enabled && hasTransformAccess && (
+        <>
+          <p className="text-xs text-secondary">{t("transforms.cleanupOffModelNotice")}</p>
+          {editor}
+        </>
+      )}
     </div>
   );
 }

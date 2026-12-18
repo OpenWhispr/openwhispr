@@ -1109,7 +1109,7 @@
       "smart": "Smart",
       "smartDescription": "Rimuove intercalari, applica le autocorrezioni e formatta direttamente senza un passaggio di pulizia separato. Può riformulare o omettere parte di ciò che hai detto.",
       "cleanupTitle": "Pulizia standard della dettatura",
-      "cleanupDescription": "Gestita da Gemini Smart. Un modello di pulizia separato viene usato solo per istruzioni personalizzate o tono e stile."
+      "cleanupDescription": "Gestita da Gemini Smart. Un modello di pulizia separato viene usato solo per istruzioni personalizzate, tono e stile o riscritture."
     }
   },
   "hooks": {
@@ -1988,11 +1988,11 @@
         "standard": "Pulizia standard della dettatura",
         "included": "Inclusa nel modello di dettatura. Non serve un modello di pulizia separato.",
         "advanced": "Pulizia avanzata",
-        "summary": "Fornitore salvato per istruzioni personalizzate e tono e stile",
-        "advancedHelp": "AssemblyAI gestisce la pulizia standard. Scegli il fornitore che OpenWhispr usa quando le istruzioni personalizzate o il tono e lo stile richiedono un passaggio aggiuntivo.",
+        "summary": "Fornitore salvato per istruzioni personalizzate, tono e stile e riscritture",
+        "advancedHelp": "AssemblyAI gestisce la pulizia standard. Scegli il fornitore che OpenWhispr usa quando le istruzioni personalizzate, il tono e lo stile o le riscritture richiedono un modello dedicato.",
         "saved": "Salvato",
         "modelNeeded": "Serve un modello di pulizia locale",
-        "modelHelp": "Scegli e scarica un modello locale per applicare il tono o le istruzioni personalizzate. AssemblyAI gestisce la pulizia standard."
+        "modelHelp": "Scegli e scarica un modello locale per applicare il tono, le istruzioni personalizzate o le riscritture. AssemblyAI gestisce la pulizia standard."
       },
       "enableTextCleanup": "Attiva correzione testo",
       "enableTextCleanupDescription": "L'IA rimuove parole superflue, corregge grammatica e punteggiatura",
@@ -2343,6 +2343,11 @@
       "translationHotkey": {
         "title": "Hotkey Traduzione",
         "description": "Detta in qualsiasi lingua: il testo incollato esce tradotto"
+      },
+      "transformHotkeys": {
+        "title": "Scorciatoie riscritture",
+        "description": "Scorciatoie attive assegnate alle riscritture in Scrittura.",
+        "manage": "Gestisci in Scrittura"
       }
     },
     "permissions": {
@@ -5317,7 +5322,6 @@
     "home": "Home",
     "notes": "Note",
     "upload": "Carica",
-    "dictionary": "Dizionario",
     "referral": "Ottieni un mese gratis",
     "settings": "Impostazioni",
     "getHelp": "Aiuto",
@@ -5342,7 +5346,8 @@
     "accountMenu": "Account: {{name}}",
     "chat": "Chat",
     "collapse": "Comprimi barra laterale",
-    "expand": "Espandi barra laterale"
+    "expand": "Espandi barra laterale",
+    "writing": "Scrittura"
   },
   "chat": {
     "answering": "Risposta in corso…",
@@ -8021,6 +8026,95 @@
       "strangerInTokyo": "A Tokyo",
       "yourNeighbor": "Il vicino",
       "anotherGhost": "Un fantasma"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Riscritture",
+      "toneStyle": "Tono e stile"
+    }
+  },
+  "transforms": {
+    "title": "Riscritture",
+    "description": "Seleziona del testo in qualsiasi app e premi una scorciatoia per riscriverlo sul posto con l'IA.",
+    "configureModel": "Scegli modello",
+    "usesToneStyle": "Usa Tono e stile",
+    "shortcutLabel": "Scorciatoia",
+    "noShortcut": "Nessuna scorciatoia",
+    "newTransform": "Nuova riscrittura",
+    "newTransformDescription": "Crea le tue istruzioni di riscrittura riutilizzabili con una scorciatoia.",
+    "editAction": "Modifica {{name}}",
+    "deleteAction": "Elimina {{name}}",
+    "limitReached": "Hai raggiunto il limite di {{max}} riscritture. Eliminane una per aggiungerne un'altra.",
+    "waylandBindDescription": "Su questo desktop Wayland, OpenWhispr rileva le scorciatoie solo quando una finestra XWayland è attiva. Per usare una riscrittura ovunque, associa il suo comando nella configurazione del tuo compositor. Lo trovi modificando la riscrittura.",
+    "modelFootnote": "Usa il modello di pulizia della dettatura, anche quando la pulizia automatica è disattivata.",
+    "openModelSettings": "Impostazioni modello",
+    "cleanupOffModelNotice": "La pulizia automatica è disattivata, ma questo modello viene comunque usato dalle riscritture.",
+    "cleanupOnlyModelsNotice": "I modelli creati solo per pulire le dettature, come OpenWhispr Text Edit, non possono eseguire riscritture.",
+    "editor": {
+      "createTitle": "Nuova riscrittura",
+      "editTitle": "Modifica riscrittura",
+      "description": "Descrivi come questa riscrittura deve cambiare il testo che selezioni.",
+      "nameLabel": "Nome",
+      "namePlaceholder": "es. Riepilogo esecutivo",
+      "instructionsLabel": "Istruzioni",
+      "instructionsPlaceholder": "Riscrivi il testo selezionato in punti elenco concisi con le azioni da fare alla fine.",
+      "respectToneStyle": "Applica Tono e stile",
+      "respectToneStyleDescription": "Usa il tono configurato per l'app in cui stai scrivendo.",
+      "templatesLabel": "Inizia da un modello"
+    },
+    "deleteDialog": {
+      "title": "Eliminare «{{name}}»?",
+      "description": "Questa riscrittura e la sua scorciatoia verranno rimosse."
+    },
+    "toasts": {
+      "created": "Riscrittura «{{name}}» creata",
+      "updated": "Riscrittura «{{name}}» aggiornata",
+      "deleted": "Riscrittura «{{name}}» eliminata"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} non è stata eseguita",
+      "selectTextFirst": "Seleziona prima del testo e premi di nuovo la scorciatoia.",
+      "selectionTooLarge": "Il testo selezionato è troppo lungo (massimo {{max}} caratteri).",
+      "targetChanged": "Il focus o la selezione sono cambiati prima di applicare la riscrittura.",
+      "accessibilityUnavailable": "Concedi il permesso di Accessibilità affinché OpenWhispr possa leggere e sostituire il testo selezionato.",
+      "modifiersHeld": "Rilascia i tasti premuti prima di eseguire la riscrittura.",
+      "captureFailed": "Impossibile leggere il testo selezionato da questa app.",
+      "noModel": "Scegli un modello di pulizia della dettatura nelle Impostazioni per usare le riscritture.",
+      "cleanupOnlyModel": "Il tuo modello di pulizia della dettatura può solo pulire le dettature. Scegli un altro modello per eseguire le riscritture.",
+      "modelNotDownloaded": "Il tuo modello di pulizia della dettatura non è scaricato. Scaricalo o scegli un altro modello nelle Impostazioni per eseguire le riscritture.",
+      "workspaceChanged": "Il tuo account o workspace è cambiato prima del completamento.",
+      "failedTitle": "{{name}} non riuscita",
+      "failedGeneric": "Impossibile completare la riscrittura. Riprova.",
+      "replaceFailedTitle": "Impossibile sostituire la selezione",
+      "heldKeys": "Rilascia i tasti premuti e fai clic su Riprova per incollare il testo riscritto.",
+      "copiedToClipboard": "Il testo riscritto è stato copiato negli appunti.",
+      "replaceFailed": "Impossibile incollare sulla selezione. Puoi vedere e copiare il risultato qui sotto.",
+      "removeShortcutTitle": "Impossibile rimuovere la scorciatoia",
+      "removeShortcutFailed": "Impossibile rimuovere la scorciatoia. Riprova.",
+      "deleteFailed": "Impossibile eliminare questa riscrittura perché non è stato possibile rimuovere la sua scorciatoia. Riprova."
+    },
+    "presets": {
+      "polish": {
+        "name": "Rifinisci",
+        "description": "Rendi il testo più chiaro e scorrevole, correggi grammatica e punteggiatura mantenendo il tuo intento."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Trasforma appunti sparsi o una richiesta breve in un prompt chiaro e strutturato per un assistente IA."
+      },
+      "concise": {
+        "name": "Rendi conciso",
+        "description": "Riduci il testo ai punti essenziali senza perderne il significato."
+      },
+      "fixGrammar": {
+        "name": "Correggi grammatica",
+        "description": "Correggi ortografia, grammatica e punteggiatura mantenendo formulazione e tono originali."
+      }
+    },
+    "empty": {
+      "title": "Nessuna riscrittura ancora",
+      "description": "Crea il tuo prompt di riscrittura o inizia da un modello qui sotto."
     }
   }
 }

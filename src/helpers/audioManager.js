@@ -12,11 +12,8 @@ import {
 import { selfHostedSttRequest } from "./selfHostedSttHeaders.js";
 import i18n from "../i18n";
 import ReasoningService from "../services/ReasoningService";
-import {
-  EMPTY_OUTPUT_MESSAGE_KEY,
-  TRUNCATED_OUTPUT_MESSAGE_KEY,
-} from "../services/ai/chatRequestBody";
 import logger from "../utils/logger";
+import { selectionEditFailureKey } from "../utils/selectionEditFailure";
 import {
   assertValidCleanupOutput,
   isFillerOnly,
@@ -886,16 +883,6 @@ const PROXY_TRANSCRIPTION_PROVIDERS = {
       tenant: (apiSettings.cortiTenant || "").trim() || "base",
     }),
   },
-};
-
-// Selection-edit copy for a failed reply, looked up by the cause's messageKey,
-// then by its code.
-const SELECTION_EDIT_FAILURE_COPY = {
-  SELECTION_EDIT_INVALID_RESPONSE: "invalidResponse",
-  OUTPUT_COMPLETION_UNVERIFIED: "invalidResponse",
-  SELECTION_EDIT_EMPTY_RESPONSE: "emptyResponse",
-  [EMPTY_OUTPUT_MESSAGE_KEY]: "emptyResponse",
-  [TRUNCATED_OUTPUT_MESSAGE_KEY]: "truncatedResponse",
 };
 
 // A local model the app does not know is a setup problem, never a reason to send a
@@ -3930,12 +3917,11 @@ class AudioManager {
       }
     } catch (cause) {
       const error = Object.assign(new Error(`Selection edit failed: ${cause.message}`), cause);
-      const failure =
-        SELECTION_EDIT_FAILURE_COPY[cause.messageKey] || SELECTION_EDIT_FAILURE_COPY[cause.code];
       error.code = cause.code || "SELECTION_EDIT_REASONING_FAILED";
-      error.messageKey = failure
-        ? `hooks.audioRecording.selectionEditing.${failure}`
-        : cause.messageKey || "hooks.audioRecording.selectionEditing.reasoningFailed";
+      error.messageKey =
+        selectionEditFailureKey(cause) ||
+        cause.messageKey ||
+        "hooks.audioRecording.selectionEditing.reasoningFailed";
       error.selectionEditFatal = true;
       error.cause = cause;
       throw error;
