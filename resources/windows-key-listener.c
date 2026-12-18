@@ -140,6 +140,28 @@ static BOOL IsWinVk(DWORD vkCode) {
     return vkCode == VK_LWIN || vkCode == VK_RWIN;
 }
 
+// Releasing Alt (or Win) with no other key pressed in between focuses the
+// foreground app's menu (or opens Start), so a lone Alt or Win hotkey takes the
+// caret out of the text field before the paste arrives. See #2983.
+static BOOL ReleaseOpensMenu(DWORD vkCode) {
+    return IsAltVk(vkCode) || IsWinVk(vkCode);
+}
+
+// Tap an unassigned key so Windows no longer sees the modifier as pressed alone.
+// Sent from inside the hook, it reaches the app before the release being handled.
+#define MENU_MASK_VK 0xE8
+
+static void SendMenuMaskKey(void) {
+    INPUT inputs[2] = {0};
+    for (int i = 0; i < 2; i++) {
+        inputs[i].type = INPUT_KEYBOARD;
+        inputs[i].ki.wVk = MENU_MASK_VK;
+        inputs[i].ki.dwExtraInfo = OPENWHISPR_INJECTED_EXTRA_INFO;
+    }
+    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, inputs, sizeof(INPUT));
+}
+
 static void UpdateModifierState(DWORD vkCode, BOOL isKeyDown) {
     if (IsCtrlVk(vkCode)) {
         g_ctrlDown = isKeyDown;
@@ -361,6 +383,7 @@ LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
             } else if (isKeyUp) {
                 // Target key released
                 if (g_isKeyDown) {
+                    if (ReleaseOpensMenu(g_targetVk)) SendMenuMaskKey();
                     g_isKeyDown = FALSE;
                     EnqueueOutputEvent(EVENT_KEY_UP);
                 }
