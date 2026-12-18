@@ -28,16 +28,6 @@ const BINARIES = {
     binaryName: "qdrant",
     outputName: "qdrant-darwin-x64",
   },
-  "linux-x64": {
-    archiveName: "qdrant-x86_64-unknown-linux-gnu.tar.gz",
-    binaryName: "qdrant",
-    outputName: "qdrant-linux-x64",
-  },
-  "win32-x64": {
-    archiveName: "qdrant-x86_64-pc-windows-msvc.zip",
-    binaryName: "qdrant.exe",
-    outputName: "qdrant-win32-x64.exe",
-  },
 };
 
 const BIN_DIR = path.join(__dirname, "..", "resources", "bin");

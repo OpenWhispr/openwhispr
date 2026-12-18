@@ -1,16 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
 
 const {
   parseLinuxControlArgv,
   dispatchLinuxControlAction,
   resolveLinuxCompositorBindCommand,
 } = require("../../src/helpers/linuxCliControl");
-const { buildLinuxWrapperScript } = require("../../scripts/lib/linux-launcher");
 
 test("parseLinuxControlArgv and dispatchLinuxControlAction cover all control flags without touching window focus", () => {
   assert.deepEqual(parseLinuxControlArgv(["--toggle-dictation"]), {
@@ -92,77 +87,4 @@ test("parseLinuxControlArgv and dispatchLinuxControlAction cover all control fla
     if (prevAppImage === undefined) delete process.env.APPIMAGE;
     else process.env.APPIMAGE = prevAppImage;
   }
-});
-
-test("linux-launcher.js bash wrapper intercepts control flags via dbus-send without spawning Electron", (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-launcher-fastpath-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-
-  const binDir = path.join(dir, "bin");
-  fs.mkdirSync(binDir);
-  const dbusLog = path.join(dir, "dbus.log");
-  const electronLog = path.join(dir, "electron.log");
-
-  const fakeDbusSend = path.join(binDir, "dbus-send");
-  fs.writeFileSync(
-    fakeDbusSend,
-    `#!/usr/bin/env bash\nif [ "$FAIL_DBUS" = "1" ]; then exit 1; fi\necho "$@" >> "${dbusLog}"\nexit 0\n`,
-    { mode: 0o755 }
-  );
-
-  const launcherPath = path.join(dir, "open-whispr");
-  fs.writeFileSync(launcherPath, buildLinuxWrapperScript("open-whispr"), { mode: 0o755 });
-  fs.writeFileSync(
-    path.join(dir, "open-whispr-app"),
-    `#!/usr/bin/env bash\necho "$@" >> "${electronLog}"\nexit 0\n`,
-    { mode: 0o755 }
-  );
-
-  const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
-
-  const ok = spawnSync("/bin/bash", [launcherPath, "--toggle-dictation"], {
-    env,
-    encoding: "utf8",
-  });
-  assert.equal(ok.status, 0);
-  assert.equal(fs.existsSync(electronLog), false, "Electron binary must not spawn on fast-path");
-  assert.match(fs.readFileSync(dbusLog, "utf8"), /com\.openwhispr\.App\.Toggle\b/);
-
-  // AppImage AppRun and NixOS wrappers prepend --no-sandbox before user flags.
-  fs.unlinkSync(dbusLog);
-  const appImageFastPath = spawnSync(
-    "/bin/bash",
-    [launcherPath, "--no-sandbox", "--start-dictation"],
-    {
-      env,
-      encoding: "utf8",
-    }
-  );
-  assert.equal(appImageFastPath.status, 0);
-  assert.equal(fs.existsSync(electronLog), false);
-  assert.match(fs.readFileSync(dbusLog, "utf8"), /com\.openwhispr\.App\.StartDictation\b/);
-
-  // Distros without dbus-send or gdbus (e.g. minimal Fedora/NixOS) fall back to busctl.
-  const busctlDir = path.join(dir, "busctl-only");
-  fs.mkdirSync(busctlDir);
-  const busctlLog = path.join(dir, "busctl.log");
-  fs.writeFileSync(
-    path.join(busctlDir, "busctl"),
-    `#!/bin/sh\necho "$@" >> "${busctlLog}"\nexit 0\n`,
-    { mode: 0o755 }
-  );
-  const busctlRes = spawnSync("/bin/bash", [launcherPath, "--cancel-dictation"], {
-    env: { ...process.env, PATH: `${busctlDir}:/nonexistent` },
-    encoding: "utf8",
-  });
-  assert.equal(busctlRes.status, 0);
-  assert.match(fs.readFileSync(busctlLog, "utf8"), /com\.openwhispr\.App CancelDictation\b/);
-
-  const notRunning = spawnSync("/bin/bash", [launcherPath, "--stop-dictation"], {
-    env: { ...env, FAIL_DBUS: "1", PATH: `${binDir}:/nonexistent` },
-    encoding: "utf8",
-  });
-  assert.equal(notRunning.status, 1);
-  assert.match(notRunning.stderr, /OpenWhispr is not running/);
-  assert.equal(fs.existsSync(electronLog), false);
 });

@@ -1404,49 +1404,6 @@ test("darwin: native snapshots exclude background speech while preserving meetin
   }
 });
 
-test("win32: portable native state seam handles reference counts and failures", (t) => {
-  const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-mic-listener-"));
-  const executablePath = path.join(temporaryDirectory, "mic-listener-state-test");
-  t.after(() => fs.rmSync(temporaryDirectory, { force: true, recursive: true }));
-
-  const compileResult = childProcess.spawnSync(
-    process.env.CC || "cc",
-    [
-      "-DMIC_LISTENER_STATE_TEST",
-      "-std=c11",
-      "-Wall",
-      "-Wextra",
-      "-Werror",
-      path.resolve(__dirname, "../../resources/windows-mic-listener.c"),
-      "-o",
-      executablePath,
-    ],
-    { encoding: "utf8" }
-  );
-
-  if (compileResult.error?.code === "ENOENT") {
-    t.skip("no C compiler is available for the portable native-state seam");
-    return;
-  }
-
-  assert.equal(compileResult.status, 0, compileResult.stderr);
-  const scenarios = [
-    { argument: "state", output: /native state tests passed/ },
-    { argument: "ownership", output: /invalid process ownership rejected/ },
-    { argument: "lifecycle", output: /session lifecycle fully released/ },
-    { argument: "expired-state", output: /expired state queued cleanup once/ },
-    { argument: "coverage", output: /unhealthy setup rejected/ },
-  ];
-
-  for (const scenario of scenarios) {
-    const runResult = childProcess.spawnSync(executablePath, [scenario.argument], {
-      encoding: "utf8",
-    });
-    assert.equal(runResult.status, 0, runResult.stderr);
-    assert.match(runResult.stdout, scenario.output);
-  }
-});
-
 // The native listeners are edge-triggered: they emit only on state transitions,
 // so an edge swallowed by a gate is never re-delivered. The detector must
 // remember the last known state and re-evaluate it when the gate lifts.
