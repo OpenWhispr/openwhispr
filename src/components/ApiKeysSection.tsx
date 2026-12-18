@@ -162,13 +162,19 @@ export default function ApiKeysSection({
                     </code>
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    {apiKey.scopes
-                      .filter((scope) => scope in API_SCOPE_I18N_KEY)
-                      .map((scope) => (
-                        <Badge key={scope} variant="outline" className="text-[10px] px-1.5 py-0">
-                          {t(`apiKeysSection.scopes.${API_SCOPE_I18N_KEY[scope as ApiScope]}`)}
+                    {(() => {
+                      const grantedScopes = new Set(apiKey.scopes);
+                      return API_SCOPES.filter((scope) => grantedScopes.has(scope)).map((scope) => (
+                        <Badge
+                          key={scope}
+                          variant="outline"
+                          title={scope}
+                          className="text-[10px] px-1.5 py-0"
+                        >
+                          {t(`apiKeysSection.scopes.${API_SCOPE_I18N_KEY[scope]}`)}
                         </Badge>
-                      ))}
+                      ));
+                    })()}
                     <span className="text-[10px] text-secondary/70 ms-1">
                       {apiKey.last_used_at
                         ? t("apiKeysSection.lastUsed", {
@@ -269,7 +275,7 @@ function CreateKeyDialog({
       const expiresInDays = API_KEY_EXPIRY_OPTIONS.find((o) => o.value === expiry)?.days ?? null;
       const result = await ApiKeysService.create({
         name: name.trim(),
-        scopes: buildFullScopes(Array.from(scopes)),
+        scopes: buildFullScopes(API_SCOPES.filter((scope) => scopes.has(scope))),
         expiresInDays,
       });
       setRawKey(result.key);
@@ -394,7 +400,7 @@ function CreateKeyDialog({
                 <label className="text-xs font-medium text-primary">
                   {t("apiKeysSection.create.scopesLabel")}
                 </label>
-                <div className="space-y-1">
+                <div className="space-y-1 max-h-72 overflow-y-auto">
                   {API_SCOPES.map((scope) => (
                     <label
                       key={scope}
@@ -404,11 +410,14 @@ function CreateKeyDialog({
                         type="checkbox"
                         checked={scopes.has(scope)}
                         onChange={() => toggleScope(scope)}
-                        className="h-3.5 w-3.5 rounded border-default accent-brand-solid cursor-pointer"
+                        className="h-3.5 w-3.5 shrink-0 rounded border-default accent-brand-solid cursor-pointer"
                       />
-                      <span className="text-xs text-primary">
+                      <span className="flex-1 min-w-0 text-xs text-primary">
                         {t(`apiKeysSection.scopes.${API_SCOPE_I18N_KEY[scope]}`)}
                       </span>
+                      <code dir="ltr" className="text-[10px] font-mono text-secondary shrink-0">
+                        {scope}
+                      </code>
                     </label>
                   ))}
                 </div>
