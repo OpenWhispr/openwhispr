@@ -40,6 +40,7 @@ const DRAG_MOVE_TOLERANCE_PX = 5;
 const BASE_SIZE_TOLERANCE_DIP = 2;
 const DISPLAY_EVENTS = ["display-metrics-changed", "display-removed", "display-added"];
 const IDLE_SCREEN_FOLLOW_INTERVAL_MS = 400;
+const MEETING_INDICATOR_LEVEL_INTERVAL_MS = 50;
 const PARKED_CURSOR_WAKE_DISTANCE_PX = 24;
 const ERR_ABORTED = -3;
 const {
@@ -145,10 +146,16 @@ class WindowManager {
     this._externalStartTimer = null;
     this._pendingMeetingNoteNavigation = null;
     this._pendingNoteNavigation = null;
+    // Mirrors meetingDetectionEngine's recording session for the floating pill.
+    this._meetingIndicator = { active: false, generation: 0, micMuted: false };
+    this._meetingIndicatorHiddenByUser = false;
+    this._meetingIndicatorLevelTimer = null;
+    this._meetingIndicatorLevelSkipped = false;
 
     app.on("before-quit", () => {
       this.isQuitting = true;
       this._stopIdleScreenFollow();
+      this._stopMeetingIndicatorLevel();
       this.hotkeyManager.unregisterAll();
     });
   }
@@ -1987,7 +1994,7 @@ class WindowManager {
     if (
       this.isQuitting ||
       this._onboardingActive ||
-      this._floatingIconAutoHide ||
+      (this._floatingIconAutoHide && !this._meetingIndicator.active) ||
       !this.mainWindow ||
       this.mainWindow.isDestroyed() ||
       typeof this.mainWindow.isVisible !== "function" ||
@@ -2373,16 +2380,74 @@ class WindowManager {
     dockManager.setControlPanelVisible(false);
   }
 
-  hideDictationPanel({ onlyIfIdle = false } = {}) {
+  // reason "user" marks the user's explicit hide (tray, the pill's "Hide for
+  // now"). While a meeting records, only that hide or onboarding takes the pill
+  // down; once the user has hidden it, the session's other hides apply again.
+  hideDictationPanel({ onlyIfIdle = false, reason = null } = {}) {
     if (
       onlyIfIdle &&
       (this.isDictationActive() || this.macCompoundPushState?.active || this.winPushState?.active)
     ) {
       return;
     }
+    if (this._meetingIndicator.active && !this._onboardingActive) {
+      if (reason === "user") this._meetingIndicatorHiddenByUser = true;
+      else if (!this._meetingIndicatorHiddenByUser) return;
+    }
     this._mainWindowPlacementCoordinator.cancelPending();
     if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.hide();
     this._stopIdleScreenFollow();
+  }
+
+  setMeetingIndicatorState({ active, generation, micMuted }) {
+    const previous = this._meetingIndicator;
+    const next = { active: active === true, generation, micMuted: micMuted === true };
+    this._meetingIndicator = next;
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send("meeting-indicator-changed", { ...next });
+    }
+    if (next.active && (!previous.active || next.generation !== previous.generation)) {
+      this._meetingIndicatorHiddenByUser = false;
+      this._startMeetingIndicatorLevel();
+      this.showDictationPanel({ reposition: !this.isDictationPanelVisible() });
+    } else if (!next.active && previous.active) {
+      this._meetingIndicatorHiddenByUser = false;
+      this._stopMeetingIndicatorLevel();
+      this._syncIdleScreenFollow();
+    }
+  }
+
+  getMeetingIndicatorState() {
+    return { ...this._meetingIndicator };
+  }
+
+  _startMeetingIndicatorLevel() {
+    if (this._meetingIndicatorLevelTimer) return;
+    this._meetingIndicatorLevelTimer = setInterval(
+      () => this._sendMeetingIndicatorLevel(),
+      MEETING_INDICATOR_LEVEL_INTERVAL_MS
+    );
+    this._meetingIndicatorLevelTimer.unref?.();
+  }
+
+  _stopMeetingIndicatorLevel() {
+    if (!this._meetingIndicatorLevelTimer) return;
+    clearInterval(this._meetingIndicatorLevelTimer);
+    this._meetingIndicatorLevelTimer = null;
+  }
+
+  // Reads every window even while the pill is hidden, so it reappears with the
+  // current level instead of the loudest chunk since it hid.
+  _sendMeetingIndicatorLevel() {
+    if (!this._meetingIndicator.active) return;
+    const level = this.meetingDetectionEngine?.takeRecordingIndicatorLevel?.();
+    if (!this.isDictationPanelVisible()) {
+      this._meetingIndicatorLevelSkipped = true;
+      return;
+    }
+    if (level == null && !this._meetingIndicatorLevelSkipped) return;
+    this._meetingIndicatorLevelSkipped = false;
+    this.mainWindow.webContents.send("meeting-indicator-level", level ?? 0);
   }
 
   isDictationPanelVisible() {

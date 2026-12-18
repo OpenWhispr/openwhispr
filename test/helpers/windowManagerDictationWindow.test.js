@@ -905,3 +905,104 @@ test("sendRunTransform skips during active push-to-talk hold and re-checks guard
     "onboarding starting during target capture blocks run-transform"
   );
 });
+
+function meetingPillManager({ visible }) {
+  const { manager, calls } = makeManager({ visible });
+  const sent = [];
+  manager.mainWindow.webContents = { send: (channel, payload) => sent.push({ channel, payload }) };
+  manager._repositionToActiveDisplay = async () => undefined;
+  return { manager, calls, sent };
+}
+
+const MEETING = { active: true, generation: 1, micMuted: false };
+const MEETING_OVER = { active: false, generation: 1, micMuted: false };
+
+// While a meeting records, the pill is its only indicator outside the control
+// panel: dictation's own hides (a short push-to-talk tap, auto-hide) leave it
+// up, and only the user's explicit hide takes it down for the session.
+test("a recording meeting shows the pill and keeps it through every hide but the user's", () => {
+  const { manager, sent } = meetingPillManager({ visible: false });
+
+  manager.setMeetingIndicatorState(MEETING);
+  assert.equal(manager.mainWindow.isVisible(), true);
+  assert.deepEqual(sent[0], { channel: "meeting-indicator-changed", payload: MEETING });
+  assert.deepEqual(manager.getMeetingIndicatorState(), MEETING);
+
+  manager.macCompoundPushState = { active: true, isRecording: false };
+  manager.forceStopMacCompoundPush("manual");
+  assert.equal(manager.mainWindow.isVisible(), true);
+  manager.hideDictationPanel({ onlyIfIdle: true });
+  manager.hideDictationPanel();
+  assert.equal(manager.mainWindow.isVisible(), true);
+
+  manager.hideDictationPanel({ reason: "user" });
+  assert.equal(manager.mainWindow.isVisible(), false);
+
+  // A dictation still brings the pill back, and its hides work as before.
+  manager.showDictationPanel();
+  manager.hideDictationPanel({ onlyIfIdle: true });
+  assert.equal(manager.mainWindow.isVisible(), false);
+
+  manager.setMeetingIndicatorState(MEETING_OVER);
+  assert.deepEqual(sent.at(-1), { channel: "meeting-indicator-changed", payload: MEETING_OVER });
+  manager.setMeetingIndicatorState({ ...MEETING, generation: 2 });
+  assert.equal(manager.mainWindow.isVisible(), true);
+  manager.hideDictationPanel();
+  assert.equal(manager.mainWindow.isVisible(), true);
+
+  manager.setMeetingIndicatorState({ ...MEETING_OVER, generation: 2 });
+  manager.hideDictationPanel();
+  assert.equal(manager.mainWindow.isVisible(), false);
+});
+
+test("a hidden pill comes back for the next recording after a switch", () => {
+  const { manager } = meetingPillManager({ visible: true });
+
+  manager.setMeetingIndicatorState(MEETING);
+  manager.hideDictationPanel({ reason: "user" });
+  manager.setMeetingIndicatorState({ ...MEETING, generation: 2 });
+  assert.equal(manager.mainWindow.isVisible(), true);
+  manager.setMeetingIndicatorState({ ...MEETING_OVER, generation: 2 });
+});
+
+test("onboarding neither shows the meeting pill nor is blocked from hiding it", () => {
+  const { manager } = meetingPillManager({ visible: false });
+  manager._onboardingActive = true;
+
+  manager.setMeetingIndicatorState(MEETING);
+  assert.equal(manager.mainWindow.isVisible(), false);
+
+  manager.mainWindow.showInactive();
+  manager.hideDictationPanel();
+  assert.equal(manager.mainWindow.isVisible(), false);
+  manager.setMeetingIndicatorState(MEETING_OVER);
+});
+
+test("the meeting level reaches the visible pill only while a meeting records", () => {
+  const { manager, sent } = meetingPillManager({ visible: true });
+  const levels = [0.2, null];
+  manager.meetingDetectionEngine = { takeRecordingIndicatorLevel: () => levels.shift() };
+
+  manager._sendMeetingIndicatorLevel();
+  assert.deepEqual(sent, []);
+
+  manager.setMeetingIndicatorState(MEETING);
+  sent.length = 0;
+  manager._sendMeetingIndicatorLevel();
+  manager._sendMeetingIndicatorLevel();
+  assert.deepEqual(sent, [{ channel: "meeting-indicator-level", payload: 0.2 }]);
+
+  levels.push(0.3, null);
+  manager.hideDictationPanel({ reason: "user" });
+  manager._sendMeetingIndicatorLevel();
+  assert.deepEqual(sent, [{ channel: "meeting-indicator-level", payload: 0.2 }]);
+  assert.deepEqual(levels, [null]);
+
+  // Back on screen in silence, the pill hears silence rather than a stale level.
+  manager.showDictationPanel();
+  manager._sendMeetingIndicatorLevel();
+  assert.deepEqual(sent.at(-1), { channel: "meeting-indicator-level", payload: 0 });
+
+  manager.setMeetingIndicatorState(MEETING_OVER);
+  assert.equal(manager._meetingIndicatorLevelTimer, null);
+});

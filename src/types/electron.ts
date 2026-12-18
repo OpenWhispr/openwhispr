@@ -392,6 +392,14 @@ export interface MeetingAutoEndRequest {
   reason?: MeetingAutoEndReason;
 }
 
+/** The live meeting recording as the floating pill sees it (main owns the session). */
+export interface MeetingIndicatorState {
+  active: boolean;
+  /** Grows with each recording session; the pill's stop sends it back. */
+  generation: number;
+  micMuted: boolean;
+}
+
 /** Fields a main-process handler resolves with in place of a rejected Error. */
 export interface IpcErrorFields {
   error: string;
@@ -2104,7 +2112,7 @@ declare global {
         sessionId: string,
         text: string
       ) => Promise<{ success: boolean; code?: string }>;
-      hideWindow: (options?: { onlyIfIdle?: boolean }) => Promise<void>;
+      hideWindow: (options?: { onlyIfIdle?: boolean; reason?: "user" }) => Promise<void>;
       showDictationPanel: () => Promise<void>;
       openSettingsSection?: (
         section:
@@ -4819,6 +4827,10 @@ declare global {
         callback: (request: MeetingAutoEndRequest) => void
       ) => () => void;
       onMeetingStopRequested?: (callback: (request: { sessionId: string }) => void) => () => void;
+      getMeetingIndicatorState?: () => Promise<MeetingIndicatorState>;
+      meetingIndicatorStop?: (generation: number) => Promise<boolean>;
+      onMeetingIndicatorChanged?: (callback: (state: MeetingIndicatorState) => void) => () => void;
+      onMeetingIndicatorLevel?: (callback: (level: number) => void) => () => void;
       getMeetingNotificationDestination: () => Promise<MeetingResult<MeetingDestinationContext>>;
       selectMeetingNotificationFolder: (
         folder: MeetingFolderRef

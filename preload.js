@@ -1838,6 +1838,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-stop-requested",
     (callback) => (_event, data) => callback(data)
   ),
+  getMeetingIndicatorState: () => ipcRenderer.invoke("get-meeting-indicator-state"),
+  meetingIndicatorStop: (generation) => ipcRenderer.invoke("meeting-indicator-stop", generation),
+  onMeetingIndicatorChanged: registerListener(
+    "meeting-indicator-changed",
+    (callback) => (_event, state) => callback(state)
+  ),
+  onMeetingIndicatorLevel: registerListener(
+    "meeting-indicator-level",
+    (callback) => (_event, level) => callback(level)
+  ),
   getMeetingNotificationDestination: () =>
     ipcRenderer.invoke("get-meeting-notification-destination"),
   selectMeetingNotificationFolder: (folder) =>
