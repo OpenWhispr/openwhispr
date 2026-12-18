@@ -114,6 +114,7 @@ jest.mock('../processingFable/places', () => {
       agent: 'taskAgent',
       meeting: 'taskMeeting',
     },
+    isCustomSource: (source: string) => source === 'custom' || source.startsWith('custom:'),
     placementOf: (_c: unknown, task: string) => placeOf[task],
     usePhoneQueue: create(() => ({ jobs: [], doneBytes: 0, totalBytes: 0 })),
     useSavedSources: () => [{ source: 'openai', tail: 'abcd' }],

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { create } from 'zustand';
 import { useConfigStore } from '@/android/store/useConfigStore';
+import { normalizeBaseUrl } from '@/android/shared/lib/providerEndpoints';
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
 import type { CloudAccess } from '@/lib/inferenceModes';
 import {
@@ -68,8 +69,10 @@ import { meetingModelRows } from '../settings/modelCatalog';
  */
 
 export type Place = 'cloud' | 'device' | 'key';
-/** A key's source: one of the providers, or the one custom server this phone knows. */
-export type Source = KeyProviderId | 'custom';
+export type CustomServerSource = `custom:${string}`;
+export type PickerSource = KeyProviderId | 'custom';
+/** A key's source: one of the providers, `'custom'` in the picker, or `custom:<endpoint>` once saved. */
+export type Source = PickerSource | CustomServerSource;
 /**
  * `skipped`: the task runs nowhere yet. Its chip stays in the Cloud card, which is what saving it
  * there would pick, tagged Skipped and left out of that card's count.
@@ -96,24 +99,78 @@ export const TASK_TITLE = {
  * ones that run the most tasks to the fewest, then text-only OpenRouter, then the custom server on
  * its own card.
  */
-export const SOURCE_LIST: { providers: Source[]; own: Source } = {
+export const SOURCE_LIST: { providers: KeyProviderId[]; own: 'custom' } = {
   providers: ['openai', 'gemini', 'groq', 'deepgram', 'assemblyai', 'elevenlabs', 'openrouter'],
   own: 'custom',
 };
 
+export function isCustomSource(source: string): source is 'custom' | CustomServerSource {
+  return source === 'custom' || source.startsWith('custom:');
+}
+
+export function canonicalServerEndpoint(value: string): string {
+  const normalized = normalizeBaseUrl(normalizeServer(value));
+  if (!normalized) return '';
+  try {
+    const parsed = new URL(normalized);
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return normalized.replace(/\/+$/, '');
+  }
+}
+
+export function customSource(endpoint: string): CustomServerSource {
+  return `custom:${canonicalServerEndpoint(endpoint)}`;
+}
+
+export function customEndpointOf(source: string): string | undefined {
+  if (source.startsWith('custom:')) {
+    const endpoint = canonicalServerEndpoint(source.slice('custom:'.length));
+    return endpoint || undefined;
+  }
+  if (source === 'custom') return allKnownServers()[0]?.endpoint;
+  return undefined;
+}
+
+function serverLabel(endpoint: string, allEndpoints: string[]): string {
+  try {
+    const parsed = new URL(endpoint);
+    const sharedHost = allEndpoints.some((other) => {
+      if (other === endpoint) return false;
+      try {
+        return new URL(other).host === parsed.host;
+      } catch {
+        return false;
+      }
+    });
+    if (!sharedHost) return parsed.host;
+    const suffix = parsed.pathname.replace(/\/v1$/i, '').replace(/\/+$/, '') || parsed.pathname;
+    return suffix && suffix !== '/' ? `${parsed.host}${suffix}` : parsed.host;
+  } catch {
+    return endpoint;
+  }
+}
+
 export function sourceName(source: string): string {
   if (source === 'custom') return fableT('customServer');
+  if (source.startsWith('custom:')) {
+    const endpoint = customEndpointOf(source);
+    if (!endpoint) return fableT('customServer');
+    const known = allKnownServers().map((item) => item.endpoint);
+    return serverLabel(endpoint, known.includes(endpoint) ? known : [...known, endpoint]);
+  }
   return KEY_PROVIDERS.find((item) => item.id === source)?.name ?? source;
 }
 
 /** A custom server transcribes and writes text with whatever models it lists; never live. */
 export function sourceCanRun(source: string, task: SheetTask): boolean {
-  if (source === 'custom') {
+  if (isCustomSource(source)) {
     if (task === 'meeting') return false;
-    const { speechModels, textModels } = useCustomServer.getState();
+    const server = findCustomServer(source);
+    if (!server) return false;
     return task === 'dictation' || task === 'upload'
-      ? !!speechModels?.length
-      : !!textModels?.length;
+      ? server.speechModels.length > 0
+      : server.textModels.length > 0;
   }
   return providerCanRun(source, task);
 }
@@ -149,9 +206,15 @@ export function placementOf(
       selection.modelId,
       selection.reasoningEffort,
     );
+    const source: Source =
+      selection.providerId === 'custom'
+        ? selection.endpoint
+          ? customSource(selection.endpoint)
+          : 'custom'
+        : (selection.providerId as Source);
     return {
       place: 'key',
-      source: selection.providerId as Source,
+      source,
       modelId: selection.modelId,
       ...(effort ? { reasoningEffort: effort } : {}),
     };
@@ -198,7 +261,12 @@ export function processingSummary(
   if (first.place === 'device') return { label: t('thisPhone'), icon: 'Smartphone' };
   const oneSource = placements.every(({ source }) => source === first.source);
   return {
-    label: oneSource && first.source ? sourceName(first.source) : t('ownKey'),
+    label:
+      oneSource && first.source
+        ? isCustomSource(first.source)
+          ? fableT('customServer')
+          : sourceName(first.source)
+        : t('ownKey'),
     icon: 'KeyRound',
   };
 }
@@ -245,27 +313,125 @@ async function restore(saved: Snapshot): Promise<void> {
   useProcessingModeStore.getState().setActiveMode(saved.activeMode, true);
 }
 
-// --- Custom server -------------------------------------------------------------------------
+// --- Custom servers ------------------------------------------------------------------------
 
-const SERVER_KEY = 'android-fable-custom-server';
-type CustomServer = { endpoint?: string; speechModels?: string[]; textModels?: string[] };
-function readServer(): CustomServer {
-  try {
-    return JSON.parse(localStorage.getItem(SERVER_KEY) ?? '{}') as CustomServer;
-  } catch {
-    return {};
+const SERVERS_KEY = 'android-fable-custom-servers';
+const LEGACY_SERVER_KEY = 'android-fable-custom-server';
+
+export type CustomServerEntry = {
+  endpoint: string;
+  speechModels: string[];
+  textModels: string[];
+};
+
+type LegacyCustomServer = { endpoint?: string; speechModels?: string[]; textModels?: string[] };
+
+function sanitizeServerEntries(items: unknown): CustomServerEntry[] {
+  if (!Array.isArray(items)) return [];
+  const byEndpoint = new Map<string, CustomServerEntry>();
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const candidate = raw as LegacyCustomServer;
+    const endpoint = canonicalServerEndpoint(candidate.endpoint ?? '');
+    if (!endpoint) continue;
+    byEndpoint.set(endpoint, {
+      endpoint,
+      speechModels: Array.isArray(candidate.speechModels)
+        ? candidate.speechModels.filter((id): id is string => typeof id === 'string')
+        : [],
+      textModels: Array.isArray(candidate.textModels)
+        ? candidate.textModels.filter((id): id is string => typeof id === 'string')
+        : [],
+    });
   }
+  return [...byEndpoint.values()];
 }
-/** The one custom server this phone knows, with the models it listed when it was checked. */
-export const useCustomServer = create<CustomServer>(() => readServer());
-function rememberServer(server: CustomServer) {
-  useCustomServer.setState(server, true);
+
+function readServers(): CustomServerEntry[] {
   try {
-    if (server.endpoint) localStorage.setItem(SERVER_KEY, JSON.stringify(server));
-    else localStorage.removeItem(SERVER_KEY);
+    const rawList = localStorage.getItem(SERVERS_KEY);
+    if (rawList !== null) return sanitizeServerEntries(JSON.parse(rawList));
+    const rawLegacy = localStorage.getItem(LEGACY_SERVER_KEY);
+    if (rawLegacy) return sanitizeServerEntries([JSON.parse(rawLegacy)]);
+  } catch {
+    // Unreadable storage starts empty.
+  }
+  return [];
+}
+
+/** Every custom server saved on this phone, keyed by canonical address, with its listed models. */
+export const useCustomServers = create<{ servers: CustomServerEntry[] }>(() => ({
+  servers: readServers(),
+}));
+
+function rememberServers(servers: CustomServerEntry[]) {
+  const sanitized = sanitizeServerEntries(servers);
+  useCustomServers.setState({ servers: sanitized }, true);
+  try {
+    if (sanitized.length) localStorage.setItem(SERVERS_KEY, JSON.stringify(sanitized));
+    else localStorage.removeItem(SERVERS_KEY);
+    localStorage.removeItem(LEGACY_SERVER_KEY);
   } catch {
     // Kept for this run only.
   }
+}
+
+export function reloadCustomServersFromStorage() {
+  useCustomServers.setState({ servers: readServers() }, true);
+}
+
+export function resetCustomServersForTests() {
+  lastSources = null;
+  rememberServers([]);
+}
+
+function allKnownServers(
+  stored: CustomServerEntry[] = useCustomServers.getState().servers,
+  config: UserConfig | null = useConfigStore.getState().config,
+): CustomServerEntry[] {
+  const byEndpoint = new Map<string, CustomServerEntry>();
+  for (const server of stored) {
+    const endpoint = canonicalServerEndpoint(server.endpoint);
+    if (!endpoint) continue;
+    byEndpoint.set(endpoint, {
+      endpoint,
+      speechModels: [...server.speechModels],
+      textModels: [...server.textModels],
+    });
+  }
+  const inference = config?.inference;
+  if (inference) {
+    for (const task of SHEET_TASKS) {
+      if (task === 'meeting') continue;
+      const selection = inference[task];
+      if (
+        selection?.mode !== 'providers' ||
+        selection.providerId !== 'custom' ||
+        !selection.endpoint
+      )
+        continue;
+      const endpoint = canonicalServerEndpoint(selection.endpoint);
+      if (!endpoint) continue;
+      const entry = byEndpoint.get(endpoint) ?? {
+        endpoint,
+        speechModels: [],
+        textModels: [],
+      };
+      if (selection.modelId) {
+        const list =
+          task === 'dictation' || task === 'upload' ? entry.speechModels : entry.textModels;
+        if (!list.includes(selection.modelId)) list.push(selection.modelId);
+      }
+      byEndpoint.set(endpoint, entry);
+    }
+  }
+  return [...byEndpoint.values()];
+}
+
+function findCustomServer(source: string): CustomServerEntry | undefined {
+  const endpoint = customEndpointOf(source);
+  if (!endpoint) return undefined;
+  return allKnownServers().find((item) => item.endpoint === endpoint);
 }
 
 /** "http://192.168.1.4:11434" with a scheme added when it was left off. */
@@ -417,48 +583,109 @@ export function useServerCheck(endpoint: string, apiKey: string) {
   };
 }
 
+async function customCredentialRef(endpoint: string): Promise<string | null> {
+  return getProviderCredentialReference('custom', endpoint).catch(() => null);
+}
+
 async function serverKey(endpoint: string): Promise<string> {
-  const credential = await getProviderCredential(
-    await getProviderCredentialReference('custom', endpoint),
-  ).catch(() => null);
+  const reference = await customCredentialRef(endpoint);
+  if (!reference) return '';
+  const credential = await getProviderCredential(reference).catch(() => null);
   return credential?.apiKey ?? '';
 }
 
-async function saveCustomServer(server: CustomServer, apiKey: string): Promise<void> {
-  const previous = useCustomServer.getState().endpoint;
-  if (previous && previous !== server.endpoint)
-    await removeProviderCredential(await getProviderCredentialReference('custom', previous)).catch(
-      () => undefined,
-    );
-  if (apiKey.trim())
-    await setProviderCredential(await getProviderCredentialReference('custom', server.endpoint), {
-      apiKey: apiKey.trim(),
+async function syncCustomServerCredentialRef(
+  endpoint: string,
+  credentialRef: string | undefined,
+): Promise<void> {
+  const { config, updateConfig } = useConfigStore.getState();
+  if (!config?.inference && !config?.rememberedInference) return;
+  let changed = false;
+  const nextInference: NonNullable<UserConfig['inference']> = { ...config.inference };
+  for (const task of SHEET_TASKS) {
+    if (task === 'meeting') continue;
+    const selection = nextInference[task];
+    if (
+      selection?.mode !== 'providers' ||
+      selection.providerId !== 'custom' ||
+      canonicalServerEndpoint(selection.endpoint ?? '') !== endpoint
+    )
+      continue;
+    if (selection.credentialRef === credentialRef) continue;
+    const updated: InferenceSelection = { ...selection };
+    if (credentialRef) updated.credentialRef = credentialRef;
+    else delete updated.credentialRef;
+    nextInference[task] = updated;
+    changed = true;
+  }
+  const nextRemembered: NonNullable<UserConfig['rememberedInference']> = {
+    ...config.rememberedInference,
+  };
+  for (const task of SHEET_TASKS) {
+    if (task === 'meeting') continue;
+    const remembered = nextRemembered[task]?.custom;
+    if (
+      remembered?.mode !== 'providers' ||
+      remembered.providerId !== 'custom' ||
+      canonicalServerEndpoint(remembered.endpoint ?? '') !== endpoint
+    )
+      continue;
+    if (remembered.credentialRef === credentialRef) continue;
+    const updated: InferenceSelection = { ...remembered };
+    if (credentialRef) updated.credentialRef = credentialRef;
+    else delete updated.credentialRef;
+    nextRemembered[task] = { ...nextRemembered[task], custom: updated };
+    changed = true;
+  }
+  if (changed)
+    await updateConfig({
+      ...(config.inference ? { inference: nextInference } : {}),
+      ...(config.rememberedInference ? { rememberedInference: nextRemembered } : {}),
     });
-  rememberServer(server);
 }
 
-async function customSelection(modelId: string): Promise<InferenceSelection> {
-  const { endpoint } = useCustomServer.getState();
-  if (!endpoint) throw new Error('No custom server saved');
+async function saveCustomServer(server: CustomServerEntry, apiKey: string): Promise<void> {
+  const endpoint = canonicalServerEndpoint(server.endpoint);
+  if (!endpoint) return;
   const reference = await getProviderCredentialReference('custom', endpoint);
-  const status = await getProviderCredentialStatus(reference).catch(() => null);
+  const trimmedKey = apiKey.trim();
+  if (trimmedKey) await setProviderCredential(reference, { apiKey: trimmedKey });
+  else await removeProviderCredential(reference).catch(() => undefined);
+  await syncCustomServerCredentialRef(endpoint, trimmedKey ? reference : undefined);
+  const current = useCustomServers.getState().servers;
+  const nextEntry: CustomServerEntry = {
+    endpoint,
+    speechModels: server.speechModels,
+    textModels: server.textModels,
+  };
+  const existingIndex = current.findIndex((item) => item.endpoint === endpoint);
+  const next =
+    existingIndex >= 0
+      ? current.map((item, idx) => (idx === existingIndex ? nextEntry : item))
+      : [...current, nextEntry];
+  rememberServers(next);
+}
+
+async function customSelection(endpoint: string, modelId: string): Promise<InferenceSelection> {
+  if (!endpoint) throw new Error('No custom server saved');
+  const reference = await customCredentialRef(endpoint);
+  const status = reference ? await getProviderCredentialStatus(reference).catch(() => null) : null;
   return {
     mode: 'providers',
     providerId: 'custom',
     modelId,
     endpoint,
-    ...(status?.isConfigured ? { credentialRef: reference } : {}),
+    ...(reference && status?.isConfigured ? { credentialRef: reference } : {}),
   };
 }
 
 /** The models a source offers for a task, for the task sheet's model list. */
 export function sourceModels(source: Source, task: SheetTask): string[] {
   if (task === 'meeting') return isLiveProvider(source) ? [LIVE_MODEL[source]] : [];
-  if (source === 'custom') {
-    const server = useCustomServer.getState();
-    return (
-      (task === 'dictation' || task === 'upload' ? server.speechModels : server.textModels) ?? []
-    );
+  if (isCustomSource(source)) {
+    const server = findCustomServer(source);
+    if (!server) return [];
+    return task === 'dictation' || task === 'upload' ? server.speechModels : server.textModels;
   }
   return providerModels(source, task);
 }
@@ -467,29 +694,37 @@ export function sourceModels(source: Source, task: SheetTask): string[] {
 
 export type SavedSource = { source: Source; tail: string };
 
-/** The saved keys (and the custom server), each with its last four characters, kept current. */
+/** The saved keys (and custom servers), each with its last four characters, kept current. */
 // The last read, so the key card shows at once when Processing opens again (the reads take a
 // moment: each key is decrypted).
 let lastSources: SavedSource[] | null = null;
 
 export function useSavedSources(): SavedSource[] | null {
   const [saved, setSaved] = useState<SavedSource[] | null>(lastSources);
-  const server = useCustomServer((s) => s.endpoint);
+  const servers = useCustomServers((s) => s.servers);
+  const inference = useConfigStore((s) => s.config?.inference);
   useEffect(() => {
     let live = true;
+    let seq = 0;
     const read = async () => {
+      const mine = ++seq;
       const keys = await Promise.all(
         KEY_PROVIDERS.map(async ({ id }) => {
           const key = await savedKey(id).catch(() => null);
           return key ? { source: id as Source, tail: key.trim().slice(-4) } : null;
         }),
       );
+      const knownServers = allKnownServers(servers, useConfigStore.getState().config);
       // A custom server counts as saved even with no key: some servers take none.
-      const custom = server
-        ? { source: 'custom' as Source, tail: (await serverKey(server)).slice(-4) }
-        : null;
-      lastSources = [...keys, custom].filter((item): item is SavedSource => !!item);
-      if (live) setSaved(lastSources);
+      const customRows = await Promise.all(
+        knownServers.map(async ({ endpoint }) => ({
+          source: customSource(endpoint) as Source,
+          tail: (await serverKey(endpoint)).slice(-4),
+        })),
+      );
+      if (!live || mine !== seq) return;
+      lastSources = [...keys.filter((item): item is SavedSource => !!item), ...customRows];
+      setSaved(lastSources);
     };
     void read();
     const unsubscribe = subscribeProviderCredentialChanges(() => void read());
@@ -497,14 +732,14 @@ export function useSavedSources(): SavedSource[] | null {
       live = false;
       unsubscribe();
     };
-  }, [server]);
+  }, [servers, inference]);
   return saved;
 }
 
 /** The saved key of a source ('' for a custom server that takes none). */
 export async function readSourceKey(source: Source): Promise<string> {
-  if (source === 'custom') {
-    const { endpoint } = useCustomServer.getState();
+  if (isCustomSource(source)) {
+    const endpoint = customEndpointOf(source);
     return endpoint ? serverKey(endpoint) : '';
   }
   return (await savedKey(source).catch(() => null)) ?? '';
@@ -514,13 +749,14 @@ export async function readSourceKey(source: Source): Promise<string> {
 
 /** One task onto a saved key, on the given model or the source's starting one. */
 export async function runOnSource(source: Source, task: SheetTask, modelId?: string) {
-  if (source === 'custom') {
-    const server = useCustomServer.getState();
+  if (isCustomSource(source)) {
+    const server = findCustomServer(source);
+    if (!server) return;
     const models =
       task === 'dictation' || task === 'upload' ? server.speechModels : server.textModels;
-    const model = modelId ?? models?.[0];
+    const model = modelId ?? models[0];
     if (!model) return;
-    await setTask(task, await customSelection(model));
+    await setTask(task, await customSelection(server.endpoint, model));
     return;
   }
   await runTaskOnKey(source, task, modelId);
@@ -533,15 +769,15 @@ export async function setTaskReasoningEffort(
   modelId: string | undefined,
   effort: ReasoningEffortLevel | null,
 ): Promise<void> {
-  if (source === 'custom') return;
+  if (isCustomSource(source)) return;
   await runTaskOnKey(source, task, modelId, effort);
 }
 
 /** Every task a key's source can run moves onto it. */
 async function everythingOnSource(source: Source): Promise<SheetTask[]> {
   const tasks = sourceTasks(source);
-  if (source === 'custom') {
-    for (const task of tasks) await runOnSource('custom', task);
+  if (isCustomSource(source)) {
+    for (const task of tasks) await runOnSource(source, task);
     markDefault({ mode: 'providers', providerId: 'custom' as KeyProviderId });
   } else await applyDefault({ mode: 'providers', providerId: source });
   return tasks;
@@ -751,27 +987,36 @@ export async function addSource(
   server?: { endpoint: string; speech: string[]; text: string[] },
 ): Promise<{ tasks: SheetTask[]; undo: () => Promise<void> }> {
   const saved = snapshot();
-  const previousServer = { ...useCustomServer.getState() };
-  const previousKey = await readSourceKey(source);
-  if (source === 'custom' && server)
+  if (isCustomSource(source) && server) {
+    const endpoint = canonicalServerEndpoint(server.endpoint);
+    const target = customSource(endpoint);
+    const previousServers = allKnownServers().map((item) => ({ ...item }));
+    const previousKey = await serverKey(endpoint);
     await saveCustomServer(
-      { endpoint: server.endpoint, speechModels: server.speech, textModels: server.text },
+      { endpoint, speechModels: server.speech, textModels: server.text },
       apiKey,
     );
-  else await saveKey(source as KeyProviderId, apiKey);
+    const tasks = useForAll ? await everythingOnSource(target) : [];
+    return {
+      tasks,
+      undo: async () => {
+        const reference = await customCredentialRef(endpoint);
+        if (reference) {
+          if (previousKey) await setProviderCredential(reference, { apiKey: previousKey });
+          else await removeProviderCredential(reference).catch(() => undefined);
+        }
+        rememberServers(previousServers);
+        await restore(saved);
+      },
+    };
+  }
+  const previousKey = await readSourceKey(source);
+  await saveKey(source as KeyProviderId, apiKey);
   const tasks = useForAll ? await everythingOnSource(source) : [];
   return {
     tasks,
     undo: async () => {
-      if (source === 'custom') {
-        const endpoint = useCustomServer.getState().endpoint;
-        if (endpoint)
-          await removeProviderCredential(
-            await getProviderCredentialReference('custom', endpoint),
-          ).catch(() => undefined);
-        if (previousServer.endpoint) await saveCustomServer(previousServer, previousKey);
-        else rememberServer({});
-      } else if (previousKey) await saveKey(source as KeyProviderId, previousKey);
+      if (previousKey) await saveKey(source as KeyProviderId, previousKey);
       else await removeProviderCredential(await getProviderCredentialReference(source));
       await restore(saved);
     },
@@ -780,9 +1025,9 @@ export async function addSource(
 
 /** Replaces a saved key with a new one that passed its check; its tasks stay on it. */
 export async function changeSourceKey(source: Source, apiKey: string): Promise<void> {
-  if (source === 'custom') {
-    const server = useCustomServer.getState();
-    await saveCustomServer(server, apiKey);
+  if (isCustomSource(source)) {
+    const server = findCustomServer(source);
+    if (server) await saveCustomServer(server, apiKey);
     return;
   }
   await saveKey(source, apiKey);
@@ -811,24 +1056,40 @@ export async function removeSource(
   cloudAccess: CloudAccess,
 ): Promise<() => Promise<void>> {
   const saved = snapshot();
-  const server = { ...useCustomServer.getState() };
+  const previousServers = allKnownServers().map((item) => ({ ...item }));
+  const endpoint = isCustomSource(source) ? customEndpointOf(source) : undefined;
   const key = await readSourceKey(source);
   const config = useConfigStore.getState().config;
   const tasks = tasksOn(source, config, useProcessingModeStore.getState().activeMode, cloudAccess);
   if (signedIn) for (const task of tasks) await setTask(task, { mode: 'openwhispr' });
   else await moveTasksOnDevice(tasks);
-  if (useProcessingDefault.getState().providerId === source)
+  if (isCustomSource(source)) {
+    const reference = endpoint ? await customCredentialRef(endpoint) : null;
+    if (reference) await removeProviderCredential(reference).catch(() => undefined);
+    rememberServers(previousServers.filter((item) => item.endpoint !== endpoint));
+  } else {
+    await removeProviderCredential(await getProviderCredentialReference(source));
+  }
+  const afterConfig = useConfigStore.getState().config;
+  const anyKeyRemaining = SHEET_TASKS.some(
+    (task) =>
+      placementOf(afterConfig, task, useProcessingModeStore.getState().activeMode, cloudAccess)
+        .place === 'key',
+  );
+  const currentDefault = useProcessingDefault.getState();
+  if (
+    (!anyKeyRemaining && currentDefault.mode === 'providers') ||
+    (!isCustomSource(source) && currentDefault.providerId === source)
+  )
     markDefault({ mode: signedIn ? 'openwhispr' : 'local' });
-  if (source === 'custom') {
-    if (server.endpoint)
-      await removeProviderCredential(
-        await getProviderCredentialReference('custom', server.endpoint),
-      ).catch(() => undefined);
-    rememberServer({});
-  } else await removeProviderCredential(await getProviderCredentialReference(source));
   return async () => {
-    if (source === 'custom') await saveCustomServer(server, key);
-    else if (key) await saveKey(source, key);
+    if (isCustomSource(source)) {
+      if (endpoint && key) {
+        const reference = await customCredentialRef(endpoint);
+        if (reference) await setProviderCredential(reference, { apiKey: key });
+      }
+      rememberServers(previousServers);
+    } else if (key) await saveKey(source, key);
     await restore(saved);
   };
 }

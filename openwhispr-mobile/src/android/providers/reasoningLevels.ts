@@ -104,7 +104,8 @@ export function getReasoningCapability(
   providerId: string | undefined,
   modelId: string | undefined,
 ): ReasoningCapability | null {
-  if (!providerId || !modelId || providerId === 'custom') return null;
+  if (!providerId || !modelId || providerId === 'custom' || providerId.startsWith('custom:'))
+    return null;
   const capability = CAPABILITIES[providerId]?.[modelId];
   return capability && capability.options.length > 1 ? capability : null;
 }

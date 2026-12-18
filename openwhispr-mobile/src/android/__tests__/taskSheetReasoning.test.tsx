@@ -94,6 +94,7 @@ jest.mock('../processingFable/places', () => ({
     agent: 'Assistant',
     meeting: 'Meetings',
   },
+  isCustomSource: (source: string) => source === 'custom' || source.startsWith('custom:'),
   kindOf: (task: string) => (task === 'cleanup' ? 'cleanup' : 'text'),
   modelLabel: (_s: string, _t: string, modelId?: string) =>
     modelId === 'gpt-6-luna'

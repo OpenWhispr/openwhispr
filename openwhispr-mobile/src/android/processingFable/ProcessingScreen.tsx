@@ -20,6 +20,7 @@ import {
   cancelPhoneDownloads,
   everythingOnCloud,
   everythingOnDevice,
+  isCustomSource,
   missingForEverything,
   placementOf,
   sourceName,
@@ -274,9 +275,16 @@ export default function ProcessingScreen() {
             <>
               {sources.map(({ source, tail }) => {
                 const items = on('key', source);
-                const ending = tail
-                  ? t(items.length ? 'keyEnding' : 'keyEndingIdle', { tail })
-                  : t(items.length ? 'noKeyNeeded' : 'noKeyNeededIdle');
+                const custom = isCustomSource(source);
+                const ending = custom
+                  ? !items.length
+                    ? t('customServerIdle')
+                    : tail
+                      ? t('customServerEnding', { tail })
+                      : t('customServerNoKey')
+                  : tail
+                    ? t(items.length ? 'keyEnding' : 'keyEndingIdle', { tail })
+                    : t(items.length ? 'noKeyNeeded' : 'noKeyNeededIdle');
                 return (
                   // Keyed by its task count, so a line that loses its chips lays out afresh.
                   <View key={`${source}-${items.length}`}>
@@ -294,9 +302,15 @@ export default function ProcessingScreen() {
                       })}
                     >
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                        <Tile kind={source === 'custom' ? 'idle' : 'logo'} source={source} />
+                        <Tile kind={custom ? 'idle' : 'logo'} source={source} />
                         <View style={{ flex: 1, gap: 2 }}>
-                          <Text style={settings.title}>{sourceName(source)}</Text>
+                          <Text
+                            style={settings.title}
+                            numberOfLines={custom ? 1 : undefined}
+                            ellipsizeMode={custom ? 'middle' : undefined}
+                          >
+                            {sourceName(source)}
+                          </Text>
                           <Text style={settings.subtitle} numberOfLines={1}>
                             {ending}
                           </Text>

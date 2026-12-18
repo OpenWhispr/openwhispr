@@ -11,11 +11,13 @@ import { maskKey } from '../settings/ownKey';
 import { noOrphan } from '../settings/strings';
 import {
   changeSourceKey,
+  customEndpointOf,
+  isCustomSource,
   readSourceKey,
   removeSource,
   sourceName,
   tasksOn,
-  useCustomServer,
+  useCustomServers,
   useServerCheck,
   type Source,
 } from './places';
@@ -44,26 +46,35 @@ export function KeyDetailSheet({
   const config = useConfigStore((s) => s.config);
   const activeMode = useProcessingModeStore((s) => s.activeMode);
   const cloudAccess = cloudAccessFor(useAuthStore((s) => s.user));
-  const endpoint = useCustomServer((s) => s.endpoint);
+  // Subscribe so the sheet stays reactive if custom server entries change.
+  useCustomServers((s) => s.servers);
   // The sheet keeps showing its key while it slides away.
   const [source, setSource] = useState<Source>(requested ?? 'openai');
   const [key, setKey] = useState('');
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
-  const custom = source === 'custom';
+  const custom = isCustomSource(source);
+  const endpoint = custom ? customEndpointOf(source) : undefined;
   const check = useKeyCheck(
     (custom ? 'openai' : source) as KeyProviderId,
     editing && !custom ? draft : '',
   );
-  const server = useServerCheck(editing && custom && draft ? (endpoint ?? '') : '', draft);
+  const server = useServerCheck(editing && custom && draft.trim() ? (endpoint ?? '') : '', draft);
 
   useEffect(() => {
     if (!requested) return;
+    let live = true;
     setSource(requested);
+    setKey('');
     setEditing(false);
     setDraft('');
-    void readSourceKey(requested).then(setKey);
+    void readSourceKey(requested).then((value) => {
+      if (live) setKey(value);
+    });
+    return () => {
+      live = false;
+    };
   }, [requested]);
 
   const result = custom ? server.result : check.result;
@@ -77,7 +88,10 @@ export function KeyDetailSheet({
         setKey(next);
         setEditing(false);
         setDraft('');
-        showToast(t('keyChanged', { provider: sourceName(source) }), 'success');
+        showToast(
+          t('keyChanged', { provider: custom ? t('customServer') : sourceName(source) }),
+          'success',
+        );
       })
       .catch(() => showToast(t('keySaveFailed'), 'error'));
     // t is a fresh function each render; the check's answer decides this.

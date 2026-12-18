@@ -24,6 +24,9 @@ export const fableEnglish = {
   keyEndingIdle: 'Key ending {{tail}} · not running anything',
   noKeyNeeded: 'No key needed',
   noKeyNeededIdle: 'No key needed · not running anything',
+  customServerEnding: 'Custom server · key ending {{tail}}',
+  customServerNoKey: 'Custom server · no key needed',
+  customServerIdle: 'Custom server · not running anything',
   tapTaskHint: 'Tap a task to run it somewhere else.',
   meetingsLive: 'Meetings · live',
   meetingsAfter: 'Meetings · after',
@@ -70,7 +73,7 @@ export const fableEnglish = {
   checkServer: 'Check server',
   foundBoth: 'Found speech and text models. It can’t run meetings live.',
   foundSpeech: 'Found speech models. It can’t run meetings live.',
-  foundText: 'Found text models. It runs text cleanup and notes.',
+  foundText: 'Found text models. It runs text cleanup, notes and assistant.',
   foundNone: 'The server answered, but it lists no models.',
   serverUnreachable:
     'Couldn’t reach this address. Check it, and that this phone is on the same network.',

@@ -62,6 +62,7 @@ jest.mock('../settings/modelCatalog', () => ({
 jest.mock('../settings/processingDefault', () => ({ setTask: jest.fn() }));
 jest.mock('../processingFable/places', () => ({
   TASK_TITLE: new Proxy({}, { get: (_t, task) => String(task) }),
+  isCustomSource: (source: string) => source === 'custom' || source.startsWith('custom:'),
   kindOf: () => 'text',
   modelLabel: () => 'model',
   moveTasksOnDevice: jest.fn(),
