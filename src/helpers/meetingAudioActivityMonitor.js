@@ -36,11 +36,12 @@ const createMeetingAudioActivityMonitor = ({ onActivityChanged = () => {} } = {}
 
   // Hot path — runs for every chunk of both channels. Once a chunk in the
   // current tick has crossed the threshold there is nothing left to learn, so
-  // the RMS pass is skipped until the next tick clears the flag.
-  const recordChunk = (source, buffer) => {
+  // the RMS pass is skipped until the next tick clears the flag. A caller that
+  // already has the chunk's RMS passes it to spare a second pass.
+  const recordChunk = (source, buffer, rms = null) => {
     const channel = CHANNELS[source];
     if (!channel || pending[source]) return;
-    pending[source] = computePcm16Rms(buffer) >= channel.threshold;
+    pending[source] = (rms ?? computePcm16Rms(buffer)) >= channel.threshold;
   };
 
   const tick = (nowMs) => {

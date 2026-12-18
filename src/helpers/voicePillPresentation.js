@@ -230,6 +230,29 @@ export function resolveVoicePillInteraction({
   };
 }
 
+/**
+ * A meeting recording borrows the idle pill: its waveform follows the meeting
+ * and a stop sits beside it. Any dictation, from the press through its last
+ * processing frame, takes the pill back and returns it when done.
+ */
+export function shouldShowMeetingPill({
+  meetingActive,
+  isRecording,
+  isProcessing,
+  isPreparing,
+  isStopping,
+  liveTranscriptMounted,
+}) {
+  return Boolean(
+    meetingActive &&
+    !isRecording &&
+    !isProcessing &&
+    !isPreparing &&
+    !isStopping &&
+    !liveTranscriptMounted
+  );
+}
+
 export function shouldActivateVoicePill({
   hasDragged,
   liveTranscriptMounted,

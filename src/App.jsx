@@ -14,6 +14,7 @@ import { useMainWindowSizeOwner } from "./hooks/useMainWindowSizeOwner";
 import { useMainProcessNotifications } from "./hooks/useMainProcessNotifications";
 import { useListeningEntrancePhase } from "./hooks/useListeningEntrancePhase";
 import { useWindowResizeCompensation } from "./hooks/useWindowResizeCompensation";
+import { useMeetingIndicator } from "./hooks/useMeetingIndicator";
 import { useSettingsStore } from "./stores/settingsStore";
 import { isAgentAllowed } from "./stores/policyRules";
 import { usePolicyStore } from "./stores/policyStore";
@@ -25,6 +26,7 @@ import { VoiceModePanelCore } from "./components/dictation/VoiceModePanelCore";
 import { PillTooltip } from "./components/dictation/PillTooltip";
 import { PillCommandMenu } from "./components/dictation/PillCommandMenu";
 import { LiquidCancelButton } from "./components/dictation/LiquidCancelButton";
+import { MeetingPillStop } from "./components/dictation/MeetingPillStop";
 import { createMainWindowResizeCoordinator } from "./utils/mainWindowResizeCoordinator";
 import {
   LIVE_TRANSCRIPT_ENTRANCE_TIMING,
@@ -38,6 +40,7 @@ import {
   isVoicePillActivationKey,
   shouldActivateVoicePill,
   shouldOfferLiveTranscriptReopen,
+  shouldShowMeetingPill,
 } from "./helpers/voicePillPresentation";
 
 const formatPillHotkeyLabel = (value) =>
@@ -211,6 +214,16 @@ export default function App() {
     liveTranscriptApiRef.current = liveTranscript;
   });
 
+  const meetingIndicator = useMeetingIndicator();
+  const showMeetingPill = shouldShowMeetingPill({
+    meetingActive: meetingIndicator.active,
+    isRecording,
+    isProcessing,
+    isPreparing,
+    isStopping,
+    liveTranscriptMounted: liveTranscript.mounted,
+  });
+
   // Must run before the size owner's ladder effect below: the error teardown
   // drops the live transcript's open ref, which the ladder reads this commit.
   useEffect(() => {
@@ -241,12 +254,14 @@ export default function App() {
     isRecording,
     phase: listeningEntrancePhase,
   });
-  const isCompactPill = isRecording ? listeningEntrance.compactPill : voiceActivity.compactPill;
+  const isCompactPill = isRecording
+    ? listeningEntrance.compactPill
+    : voiceActivity.compactPill || showMeetingPill;
   // BASE and RECORDING resolve to the same native box (windowConfig.js), so
   // recording edges never call setBounds — resizing the transparent window
   // always kicks a compositor frame. This flag still feeds the size ladder so
   // a menu opening over the compact pill resolves to EXPANDED geometry.
-  const windowFitsCompactPill = isRecording || voiceActivity.compactPill;
+  const windowFitsCompactPill = isRecording || voiceActivity.compactPill || showMeetingPill;
 
   const { dictationErrorPillHandoffActive, panelReturnResizeActive } = useMainWindowSizeOwner({
     requestMainWindowSize,
@@ -255,6 +270,7 @@ export default function App() {
     isCommandMenuOpen,
     isCompactPill: windowFitsCompactPill,
     isDictationActive: isRecording || isVisuallyProcessing,
+    meetingHoldsPill: meetingIndicator.holdsPill,
     liveTranscriptOpen: liveTranscript.open,
     liveTranscriptMounted: liveTranscript.mounted,
     liveTranscriptOpenRef: liveTranscript.openRef,
@@ -350,6 +366,7 @@ export default function App() {
 
     if (
       floatingIconAutoHide &&
+      !meetingIndicator.holdsPill &&
       !isRecording &&
       !isVisuallyProcessing &&
       toastCount === 0 &&
@@ -376,13 +393,15 @@ export default function App() {
     isRecording,
     isVisuallyProcessing,
     floatingIconAutoHide,
+    meetingIndicator.holdsPill,
     toastCount,
     dictationErrorPillHandoffActive,
     liveTranscript.mounted,
   ]);
 
+  // The user's own hide: main honours it even while a meeting keeps the pill up.
   const handleClose = () => {
-    window.electronAPI.hideWindow();
+    window.electronAPI.hideWindow({ reason: "user" });
   };
 
   useEffect(() => {
@@ -438,7 +457,10 @@ export default function App() {
     }
   };
 
-  const micTooltip = getMicTooltip();
+  const micTooltip =
+    showMeetingPill && meetingIndicator.micMuted
+      ? t("notes.meetingPill.micMuted")
+      : getMicTooltip();
   const panelOpen = liveTranscript.open;
   const panelMounted = liveTranscript.mounted;
   const canReopenLiveTranscript =
@@ -492,7 +514,9 @@ export default function App() {
   const commonPillState =
     micState === "unavailable"
       ? "unavailable"
-      : listeningEntrance.activeState || voiceActivity.activeState || micState;
+      : listeningEntrance.activeState ||
+        voiceActivity.activeState ||
+        (showMeetingPill ? "recording" : micState);
   const voicePillDock = resolveVoicePillDock({
     liveTranscriptOpen: liveTranscript.open,
     liveTranscriptEntrancePhase: liveTranscript.entrancePhase,
@@ -564,7 +588,8 @@ export default function App() {
               integratedWithPanel={liveTranscript.open}
               liquidFused={cancelSkinActive}
               showExpandChevron={canReopenLiveTranscript && isHovered}
-              getAudioLevel={getAudioLevel}
+              getAudioLevel={showMeetingPill ? meetingIndicator.getLevel : getAudioLevel}
+              meetingMode={showMeetingPill}
               isDragging={isDragging}
               horizontalDirection={voiceHorizontalDirection}
               role={pillIsInteractive ? "button" : "status"}
@@ -636,6 +661,7 @@ export default function App() {
             }}
             onFusedSkinChange={setCancelSkinActive}
           />
+          {showMeetingPill && <MeetingPillStop generation={meetingIndicator.generation} />}
           {!panelMounted && isCommandMenuOpen && (
             <PillCommandMenu
               buttonRef={buttonRef}
@@ -643,6 +669,7 @@ export default function App() {
               isRecording={isRecording}
               agentAllowed={agentAllowed}
               meetingAllowed={meetingAllowed}
+              meetingActive={meetingIndicator.active}
               isHovered={isHovered}
               setWindowInteractivity={setWindowInteractivity}
               onToggleListening={() => {

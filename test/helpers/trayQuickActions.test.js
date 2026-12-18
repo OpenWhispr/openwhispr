@@ -66,3 +66,29 @@ test("the tray's meeting item is disabled while the org refuses meeting recordin
   assert.equal(meetingItem({ code: "POLICY_MEETING_RECORDING_DISABLED" }).enabled, false);
   assert.equal(meetingItem({ code: "POLICY_UNRESOLVABLE" }).enabled, false);
 });
+
+// While a meeting records, only an explicit user hide takes the pill down.
+test("the tray's hide item hides the pill as the user's own choice", () => {
+  const hides = [];
+  const trayManager = createTrayManager([]);
+  trayManager.windowManager.isDictationPanelVisible = () => true;
+  trayManager.windowManager.hideDictationPanel = (options) => hides.push(options);
+  const hideItem = trayManager.buildContextMenuTemplate()[4];
+
+  assert.equal(hideItem.label, "tray.toggleDictation.hide");
+  hideItem.click();
+  assert.deepEqual(hides, [{ reason: "user" }]);
+});
+
+// Showing the pill from the tray is the user's choice too: it gives a meeting
+// back the pill the user hid.
+test("the tray's show item shows the pill as the user's own choice", () => {
+  const shows = [];
+  const trayManager = createTrayManager([]);
+  trayManager.windowManager.showDictationPanel = (options) => shows.push(options);
+  const showItem = trayManager.buildContextMenuTemplate()[4];
+
+  assert.equal(showItem.label, "tray.toggleDictation.show");
+  showItem.click();
+  assert.deepEqual(shows, [{ focus: true, reposition: true, reason: "user" }]);
+});

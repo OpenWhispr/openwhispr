@@ -23,6 +23,8 @@ const STILL_FRAMES = 2;
 const WATCH_FRAMES = 3;
 const SAMPLE_INTERVAL_MS = 50;
 const WAKE_EVENTS = ["transitionrun", "animationstart", "resize"] as const;
+// PillWaveform's conveyor (PillWaveform.tsx).
+const WAVEFORM_TRACK_SELECTOR = "[data-waveform-track]";
 
 function measurePill(element: HTMLElement): Box | null {
   let box: Box | null = null;
@@ -47,6 +49,14 @@ function measurePill(element: HTMLElement): Box | null {
   };
   // A resize mask can carry the pill out of the viewport for a few frames.
   return padded.right > padded.left && padded.bottom > padded.top ? padded : null;
+}
+
+// The waveform rewrites its track's transform every frame for as long as a
+// recording runs, hours during a meeting, and its bars stay inside the pill's
+// box, so its own mutations can never change the shape.
+function isWaveformMutation({ target }: MutationRecord): boolean {
+  const element = target.nodeType === 1 ? (target as Element) : target.parentElement;
+  return Boolean(element?.closest(WAVEFORM_TRACK_SELECTOR));
 }
 
 function sameBox(a: Box | null, b: Box | null): boolean {
@@ -143,7 +153,8 @@ export function useWindowsPillShape({
 
     // A DOM change paints in the frame that commits it (a tooltip, a snapped
     // grow), so measure before that paint, not a frame later.
-    const onMutation = (): void => {
+    const onMutation = (records: MutationRecord[]): void => {
+      if (records.every(isWaveformMutation)) return;
       sample(false);
       watch();
     };
