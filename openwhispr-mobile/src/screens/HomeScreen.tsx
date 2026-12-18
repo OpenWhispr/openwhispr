@@ -1,5 +1,5 @@
 import { getTranscriptionProvider } from '@/lib/inferenceRouting';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Pressable, ScrollView, ActivityIndicator, Alert, StyleSheet } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { StatusBar } from 'expo-status-bar';
@@ -37,6 +37,7 @@ import { isMicPermissionError, isNoSpeechError, showMicPermissionAlert } from '@
 import { isCaptureLeaseHeld } from '@/lib/captureLease';
 import { MEETING_RECORDING_REFUSAL } from '@/lib/meetingRecordingRefusal';
 import { safeHaptics } from '@/lib/utils';
+import { deriveLocalTitle } from '@/utils/generateTitle';
 import { groupByDay } from '@/lib/groupByDay';
 import { transcriptMeta } from '@/lib/transcriptMeta';
 import { BRAND, iosColor } from '@/config/colors';
@@ -108,6 +109,8 @@ function HandoffPhoneIllustration({ transcribing }: { transcribing: boolean }) {
   );
 }
 
+const HISTORY_PAGE_SIZE = 30;
+
 type ModeToast = {
   text: string;
   name: string;
@@ -128,6 +131,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const [selectedTranscript, setSelectedTranscript] = useState<Transcript | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
+  const [visibleHistoryCount, setVisibleHistoryCount] = useState(HISTORY_PAGE_SIZE);
   const [showCopiedToast, setShowCopiedToast] = useState(false);
   const [modeToast, setModeToast] = useState<ModeToast | null>(null);
   const modeToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -322,6 +326,24 @@ export default function HomeScreen() {
     setSelectedTranscript(null);
   };
 
+  const handleSaveTranscriptAsNote = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    try {
+      const { useNotesStore } =
+        require('@/store/useNotesStore') as typeof import('@/store/useNotesStore');
+      const { createNote, getPrivateNoteFolderId } = useNotesStore.getState();
+      const title = deriveLocalTitle(trimmed) || 'Untitled';
+      const note = createNote(title, trimmed, getPrivateNoteFolderId());
+      setModalVisible(false);
+      setSelectedTranscript(null);
+      safeHaptics('success');
+      router.push(`/(tabs)/(notes)/${note.id}`);
+    } catch {
+      Alert.alert('Error', 'Could not save this transcript as a note.');
+    }
+  }, []);
+
   const handleDeleteTranscript = async (id: string) => {
     try {
       await deleteTranscript(id);
@@ -358,9 +380,26 @@ export default function HomeScreen() {
     }
   };
 
+  useEffect(() => {
+    if (transcripts.length <= HISTORY_PAGE_SIZE) {
+      setVisibleHistoryCount(HISTORY_PAGE_SIZE);
+    }
+  }, [transcripts.length]);
+
   const uploadDisabled = isFileProcessing || isRecoveringUsageLimit || inAppDictationBusy;
-  const recentTranscripts = [...transcripts].sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
-  const historyGroups = groupByDay(recentTranscripts, (transcript) => transcript.createdAt);
+  const sortedTranscripts = useMemo(
+    () => [...transcripts].sort((a, b) => b.createdAt - a.createdAt),
+    [transcripts],
+  );
+  const recentTranscripts = useMemo(
+    () => sortedTranscripts.slice(0, visibleHistoryCount),
+    [sortedTranscripts, visibleHistoryCount],
+  );
+  const remainingHistoryCount = Math.max(0, sortedTranscripts.length - recentTranscripts.length);
+  const historyGroups = useMemo(
+    () => groupByDay(recentTranscripts, (transcript) => transcript.createdAt),
+    [recentTranscripts],
+  );
 
   if (isCheckingInitialUrl) {
     return <View className="flex-1 bg-systemBackground" />;
@@ -462,6 +501,7 @@ export default function HomeScreen() {
         transcript={selectedTranscript}
         visible={modalVisible}
         onClose={closeTranscriptModal}
+        onSaveAsNote={handleSaveTranscriptAsNote}
       />
 
       <WrappedModal visible={wrappedModalVisible} onClose={() => setWrappedModalVisible(false)} />
@@ -591,39 +631,57 @@ export default function HomeScreen() {
             Your dictations will show up here.
           </Text>
         ) : (
-          historyGroups.map((group, groupIndex) => (
-            <View key={group.key} testID={`home-history-${group.key}`}>
-              <Text
-                accessibilityRole="header"
-                className={`${groupIndex === 0 ? 'mt-6' : 'mt-5'} mb-2 px-8 text-xs font-semibold uppercase tracking-wider text-secondaryLabel`}
-              >
-                {group.label}
-              </Text>
-              <View
-                className="mx-4 bg-secondarySystemGroupedBackground"
-                style={styles.transcriptsCardShadow}
-              >
-                <View
-                  style={{ borderCurve: 'continuous' }}
-                  className="overflow-hidden rounded-[16px]"
+          <>
+            {historyGroups.map((group, groupIndex) => (
+              <View key={group.key} testID={`home-history-${group.key}`}>
+                <Text
+                  accessibilityRole="header"
+                  className={`${groupIndex === 0 ? 'mt-6' : 'mt-5'} mb-2 px-8 text-xs font-semibold uppercase tracking-wider text-secondaryLabel`}
                 >
-                  {group.items.map((transcript, i) => (
-                    <React.Fragment key={transcript.id}>
-                      {i > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
-                      <HistoryRow
-                        transcript={transcript}
-                        isRetrying={!!retryingTranscriptIds[transcript.id]}
-                        onOpen={() => openTranscriptModal(transcript)}
-                        onCopy={() => copyToClipboard(transcript.text)}
-                        onRetry={() => handleRetryTranscript(transcript.id).catch(() => undefined)}
-                        onDelete={() => handleDeleteTranscript(transcript.id)}
-                      />
-                    </React.Fragment>
-                  ))}
+                  {group.label}
+                </Text>
+                <View
+                  className="mx-4 bg-secondarySystemGroupedBackground"
+                  style={styles.transcriptsCardShadow}
+                >
+                  <View
+                    style={{ borderCurve: 'continuous' }}
+                    className="overflow-hidden rounded-[16px]"
+                  >
+                    {group.items.map((transcript, i) => (
+                      <React.Fragment key={transcript.id}>
+                        {i > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
+                        <HistoryRow
+                          transcript={transcript}
+                          isRetrying={!!retryingTranscriptIds[transcript.id]}
+                          onOpen={() => openTranscriptModal(transcript)}
+                          onCopy={() => copyToClipboard(transcript.text)}
+                          onRetry={() => handleRetryTranscript(transcript.id).catch(() => undefined)}
+                          onDelete={() => handleDeleteTranscript(transcript.id)}
+                        />
+                      </React.Fragment>
+                    ))}
+                  </View>
                 </View>
               </View>
-            </View>
-          ))
+            ))}
+            {remainingHistoryCount > 0 ? (
+              <View className="mt-5 items-center px-4">
+                <Pressable
+                  testID="home-history-load-more"
+                  onPress={() => setVisibleHistoryCount((count) => count + HISTORY_PAGE_SIZE)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Show older dictations, ${remainingHistoryCount} more`}
+                  style={{ borderCurve: 'continuous' }}
+                  className="rounded-full bg-secondarySystemGroupedBackground px-5 py-2.5 active:opacity-70"
+                >
+                  <Text className="text-sm font-medium text-link">
+                    Show older dictations ({remainingHistoryCount} more)
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </>
         )}
       </ScrollView>
 

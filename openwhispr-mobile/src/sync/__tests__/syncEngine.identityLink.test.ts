@@ -44,6 +44,16 @@ jest.mock('@/store/useConfigStore', () => ({
 const noopStore = { getState: () => ({ reset: jest.fn(), load: jest.fn(), set: jest.fn() }) };
 jest.mock('@/store/useDictionaryStore', () => ({ useDictionaryStore: noopStore }));
 jest.mock('@/store/useSnippetsStore', () => ({ useSnippetsStore: noopStore }));
+const mockResetTranscriptsForAccountSwitch = jest.fn(async () => undefined);
+const mockDropTranscriptCloudIdsForAccountLink = jest.fn(async () => undefined);
+jest.mock('@/store/useTranscriptStore', () => ({
+  useTranscriptStore: {
+    getState: () => ({
+      resetForAccountSwitch: mockResetTranscriptsForAccountSwitch,
+      dropCloudIdsForAccountLink: mockDropTranscriptCloudIdsForAccountLink,
+    }),
+  },
+}));
 jest.mock('@/store/useNotesStore', () => ({
   useNotesStore: {
     setState: jest.fn(),
@@ -99,6 +109,11 @@ jest.mock('../pullDictionary', () => ({ pullDictionary: jest.fn() }));
 jest.mock('../pushDictionary', () => ({ pushDictionary: jest.fn() }));
 jest.mock('../pullSnippets', () => ({ pullSnippets: jest.fn() }));
 jest.mock('../pushSnippets', () => ({ pushSnippets: jest.fn() }));
+jest.mock('../pullTranscriptions', () => ({ pullTranscriptions: jest.fn() }));
+jest.mock('../pushTranscriptions', () => ({ pushTranscriptions: jest.fn() }));
+jest.mock('../transcriptionDeleteQueue', () => ({
+  clearPendingTranscriptionDeletes: jest.fn(),
+}));
 jest.mock('../initialBackfill', () => ({ runInitialBackfillIfNeeded: jest.fn() }));
 jest.mock('../pullSharedDictionary', () => ({ pullSharedDictionary: jest.fn() }));
 

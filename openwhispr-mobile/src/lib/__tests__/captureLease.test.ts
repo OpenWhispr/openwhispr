@@ -56,6 +56,7 @@ describe('captureLease', () => {
     afterEach(() => {
       releaseCaptureLease('meeting-cloud');
       releaseCaptureLease('meeting-local');
+      releaseCaptureLease('in-app-dictation');
     });
 
     it('is held from a successful acquire until that owner releases', async () => {
@@ -90,6 +91,21 @@ describe('captureLease', () => {
       releaseCaptureLease('meeting-cloud');
 
       expect(isCaptureLeaseHeld()).toBe(false);
+    });
+
+    it('parks the native warm mic for in-app dictation without marking a meeting as active', async () => {
+      (AppGroupStorage.acquireCaptureLease as jest.Mock).mockResolvedValue(undefined);
+
+      await acquireCaptureLease('in-app-dictation');
+      expect(AppGroupStorage.acquireCaptureLease).toHaveBeenCalledWith('in-app-dictation');
+      expect(isCaptureLeaseHeld()).toBe(false);
+
+      await acquireCaptureLease('meeting-local');
+      expect(isCaptureLeaseHeld()).toBe(true);
+
+      releaseCaptureLease('in-app-dictation');
+      expect(AppGroupStorage.releaseCaptureLease).toHaveBeenCalledWith('in-app-dictation');
+      expect(isCaptureLeaseHeld()).toBe(true);
     });
   });
 });

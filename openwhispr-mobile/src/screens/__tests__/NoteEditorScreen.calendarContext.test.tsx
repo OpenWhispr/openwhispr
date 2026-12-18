@@ -187,15 +187,30 @@ jest.mock('@/store/useUsageStore', () => {
   return { useUsageStore };
 });
 
-const mockDictation = {
+const mockDictation: {
+  isRecording: boolean;
+  isProcessing: boolean;
+  currentText: string;
+  startRecording: jest.Mock;
+  stopRecording: jest.Mock;
+  canResumeRecording?: () => boolean;
+  audioRecorder?: {
+    isRecording: boolean;
+    getStatus: () => { isRecording: boolean };
+    pause: jest.Mock;
+    record: jest.Mock;
+  } | null;
+} = {
   isRecording: false,
   isProcessing: false,
   currentText: '',
   startRecording: jest.fn(),
   stopRecording: jest.fn(async () => undefined),
+  audioRecorder: null,
 };
+const mockUseAudioRecording = jest.fn((_options?: unknown) => mockDictation);
 jest.mock('@/hooks/useAudioRecording', () => ({
-  useAudioRecording: () => mockDictation,
+  useAudioRecording: (options?: unknown) => mockUseAudioRecording(options),
 }));
 
 jest.mock('@/hooks/useKeyboardHeight', () => ({
@@ -1023,6 +1038,87 @@ describe('NoteEditorScreen recording note', () => {
 
       fireEvent.press(getByLabelText('Stop dictation'));
       expect(mockDictation.stopRecording).toHaveBeenCalled();
+    });
+
+    it('configures note dictation with in-app-dictation lease and iOS background recording', () => {
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      render(<NoteEditorScreen />);
+
+      expect(mockUseAudioRecording).toHaveBeenCalledWith(
+        expect.objectContaining({
+          allowsBackgroundRecording: true,
+          captureLeaseOwner: 'in-app-dictation',
+        }),
+      );
+    });
+
+    it('shows NOT RECORDING and freezes the clock when the native recorder pauses, then alerts on partial capture', async () => {
+      jest.useFakeTimers();
+      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      const recorder = {
+        isRecording: true,
+        getStatus: () => ({ isRecording: recorder.isRecording }),
+        pause: jest.fn(),
+        record: jest.fn(),
+      };
+      mockDictation.isRecording = true;
+      mockDictation.audioRecorder = recorder;
+      mockDictation.canResumeRecording = () => true;
+
+      try {
+        const { getByLabelText, getByTestId, getByText } = render(<NoteEditorScreen />);
+
+        expect(getByText('RECORDING')).toBeTruthy();
+        act(() => {
+          jest.advanceTimersByTime(5000);
+        });
+        expect(getByTestId('dictation-capsule-clock').props.children).toBe('00:05');
+
+        recorder.isRecording = false;
+        act(() => {
+          jest.advanceTimersByTime(35_000);
+        });
+        expect(getByText('NOT RECORDING')).toBeTruthy();
+        expect(getByTestId('dictation-capsule-clock').props.children).toBe('00:05');
+
+        await act(async () => {
+          fireEvent.press(getByLabelText('Stop dictation'));
+        });
+        expect(mockDictation.stopRecording).toHaveBeenCalled();
+        expect(alertSpy).toHaveBeenCalledWith(
+          "Part of this dictation wasn't recorded",
+          expect.stringContaining('under 1 min'),
+        );
+      } finally {
+        mockDictation.audioRecorder = null;
+        mockDictation.canResumeRecording = undefined;
+        alertSpy.mockRestore();
+      }
+    });
+
+    it('shows a dismissible Record Meeting tip after 3 minutes of note dictation', () => {
+      jest.useFakeTimers();
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      mockDictation.isRecording = true;
+      mockDictation.audioRecorder = null;
+
+      const { getByLabelText, getByTestId, queryByTestId } = render(<NoteEditorScreen />);
+
+      expect(queryByTestId('long-dictation-meeting-nudge')).toBeNull();
+      act(() => {
+        jest.advanceTimersByTime(180_000);
+      });
+      expect(getByTestId('long-dictation-meeting-nudge')).toBeTruthy();
+
+      fireEvent.press(getByLabelText('Dismiss tip'));
+      expect(queryByTestId('long-dictation-meeting-nudge')).toBeNull();
     });
 
     it('says it is transcribing, with no clock or stop, while the dictation is processed', () => {

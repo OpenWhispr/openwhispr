@@ -147,6 +147,29 @@ describe('useAudioRecording capture lease', () => {
       expect(mockRecorder.prepareToRecordAsync).not.toHaveBeenCalled();
     });
 
+    it('refuses background-enabled note dictation while a meeting holds the lease', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const onError = jest.fn();
+      const { result } = renderHook(() =>
+        useAudioRecording({
+          allowsBackgroundRecording: true,
+          captureLeaseOwner: 'in-app-dictation',
+          onError,
+        }),
+      );
+
+      let rejection: unknown;
+      await act(async () => {
+        await result.current.startRecording().catch((error: unknown) => {
+          rejection = error;
+        });
+      });
+
+      expect((rejection as Error).message).toBe(REFUSAL);
+      expect(acquireCaptureLease).not.toHaveBeenCalled();
+      expect(mockRecorder.record).not.toHaveBeenCalled();
+    });
+
     it('a meeting start is not refused', async () => {
       const onError = jest.fn();
       const { result } = renderHook(() =>
@@ -162,19 +185,55 @@ describe('useAudioRecording capture lease', () => {
     });
   });
 
-  it('does not acquire for dictation', async () => {
+  it('acquires and releases in-app-dictation lease for dictation', async () => {
+    const order: string[] = [];
+    (acquireCaptureLease as jest.Mock).mockImplementation(async () => {
+      order.push('acquire');
+    });
+    mockAudioModule.setAudioModeAsync.mockImplementation(async () => {
+      order.push('audioMode');
+    });
     const { result } = renderRecording(false);
 
     await act(async () => {
       await result.current.startRecording();
     });
+    expect(order).toEqual(['acquire', 'audioMode']);
+    expect(acquireCaptureLease).toHaveBeenCalledWith('in-app-dictation');
+
     mockRecorder.isRecording = true;
     await act(async () => {
       await result.current.cancelRecording();
     });
 
-    expect(acquireCaptureLease).not.toHaveBeenCalled();
-    expect(releaseCaptureLease).not.toHaveBeenCalled();
+    expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
+    expect(releaseCaptureLease).toHaveBeenCalledWith('in-app-dictation');
+  });
+
+  it('acquires in-app-dictation lease for background-enabled note dictation', async () => {
+    const { result } = renderHook(() =>
+      useAudioRecording({
+        allowsBackgroundRecording: true,
+        captureLeaseOwner: 'in-app-dictation',
+      }),
+    );
+
+    await act(async () => {
+      await result.current.startRecording();
+    });
+
+    expect(acquireCaptureLease).toHaveBeenCalledWith('in-app-dictation');
+    expect(mockAudioModule.setAudioModeAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowsBackgroundRecording: true,
+        shouldPlayInBackground: true,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.cancelRecording();
+    });
+    expect(releaseCaptureLease).toHaveBeenCalledWith('in-app-dictation');
   });
 
   it('releases after stopRecordingRaw has stopped the recorder', async () => {

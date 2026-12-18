@@ -238,6 +238,39 @@ describe('HomeScreen recent transcriptions', () => {
     expect(rows[0]).toHaveTextContent('Dictation 30');
     expect(rows[29]).toHaveTextContent(/^Dictation 1$/);
     expect(screen.queryByText('Dictation 0')).toBeNull();
+    expect(screen.getByTestId('home-history-load-more')).toHaveTextContent(
+      'Show older dictations (1 more)',
+    );
+  });
+
+  it('loads older dictations beyond 30 when tapping Show older dictations', () => {
+    mockTranscriptStoreState.transcripts = Array.from(
+      { length: 65 },
+      (_, index): Transcript => ({
+        id: String(index),
+        text: `Dictation ${index}`,
+        createdAt: index,
+        updatedAt: index,
+        provider: 'cloud',
+      }),
+    );
+    render(<HomeScreen />);
+
+    expect(screen.getAllByText(/^Dictation \d+$/)).toHaveLength(30);
+    expect(screen.getByTestId('home-history-load-more')).toHaveTextContent(
+      'Show older dictations (35 more)',
+    );
+
+    fireEvent.press(screen.getByTestId('home-history-load-more'));
+    expect(screen.getAllByText(/^Dictation \d+$/)).toHaveLength(60);
+    expect(screen.getByTestId('home-history-load-more')).toHaveTextContent(
+      'Show older dictations (5 more)',
+    );
+
+    fireEvent.press(screen.getByTestId('home-history-load-more'));
+    expect(screen.getAllByText(/^Dictation \d+$/)).toHaveLength(65);
+    expect(screen.getByText('Dictation 0')).toBeTruthy();
+    expect(screen.queryByTestId('home-history-load-more')).toBeNull();
   });
 });
 

@@ -18,6 +18,9 @@ import { pullDictionary } from './pullDictionary';
 import { pushDictionary } from './pushDictionary';
 import { pullSnippets } from './pullSnippets';
 import { pushSnippets } from './pushSnippets';
+import { pullTranscriptions } from './pullTranscriptions';
+import { pushTranscriptions } from './pushTranscriptions';
+import { clearPendingTranscriptionDeletes } from './transcriptionDeleteQueue';
 import { syncSpaces, type SyncSpacesResult } from './syncSpaces';
 import { pullSharedDictionary } from './pullSharedDictionary';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
@@ -26,6 +29,7 @@ import {
   useSharedDictionaryStore,
 } from '@/store/useSharedDictionaryStore';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
+import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { runInitialBackfillIfNeeded } from './initialBackfill';
 import { resetAllPullCursors } from './pullCursors';
 import {
@@ -73,6 +77,7 @@ export function subscribeSyncCompletion(listener: (hasQueuedRun: boolean) => voi
 // runs before push, so a missing endpoint trips here before push can mistake the
 // 404 for a terminal per-row rejection. Mirrors fusedCleanupEndpointUnavailable.
 let snippetsEndpointUnavailable = false;
+let transcriptionsEndpointUnavailable = false;
 
 function isEndpointUnavailable(error: unknown): boolean {
   return (
@@ -218,6 +223,7 @@ function reconcileSyncIdentity(auth: ReturnType<typeof useAuthStore.getState>): 
       useDictionaryStore.getState().reset();
       useSnippetsStore.getState().reset();
       useSharedDictionaryStore.getState().reset();
+      void useTranscriptStore.getState().resetForAccountSwitch();
     } else if (lastUserId) {
       // The rows stay, but the server migrated billing only: every remote id
       // and pull cursor on this device still belongs to the anonymous user.
@@ -231,6 +237,8 @@ function reconcileSyncIdentity(auth: ReturnType<typeof useAuthStore.getState>): 
       recordAccountLink(lastUserId, userId);
       notesRepository.dropRemoteIdsForAccountLink();
       clearPrivateNoteDeletionQueue();
+      clearPendingTranscriptionDeletes();
+      void useTranscriptStore.getState().dropCloudIdsForAccountLink();
       resetAllPullCursors();
       resetSubscriptionCache();
     }
@@ -484,6 +492,35 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
             });
           } else {
             Sentry.captureException(err, { tags: { sync: 'snippets' } });
+          }
+        }
+      }
+
+      // Dictation history sync is likewise independent and isolated, sharing the
+      // same cloud-backup and subscription gates as notes, dictionary, and snippets.
+      if (!transcriptionsEndpointUnavailable) {
+        try {
+          await pullTranscriptions(checkpoint);
+          checkpoint();
+          checkpoint(true);
+          await pushTranscriptions(checkpoint);
+          checkpoint();
+        } catch (err) {
+          if (err instanceof SyncCancelledError) throw err;
+          if (isPolicyCloudBackupBlockedError(err)) {
+            stopSyncForPolicyBlock();
+            return;
+          }
+          if (isEndpointUnavailable(err)) {
+            transcriptionsEndpointUnavailable = true;
+            Sentry.addBreadcrumb({
+              category: 'sync',
+              message:
+                'transcriptions endpoint unavailable; skipping transcription sync this session',
+              level: 'info',
+            });
+          } else {
+            Sentry.captureException(err, { tags: { sync: 'transcriptions' } });
           }
         }
       }

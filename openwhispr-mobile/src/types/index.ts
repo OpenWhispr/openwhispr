@@ -124,6 +124,9 @@ export interface Transcript extends CleanupInferenceSnapshot {
   translationTarget?: string;
   jobId?: string;
   retryCount?: number;
+  cloudId?: string;
+  clientTranscriptionId?: string;
+  syncedAt?: number;
 }
 
 export interface ReasoningRequest {

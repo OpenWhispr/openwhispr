@@ -121,7 +121,13 @@ import { MeetingNoteHeader } from '@/components/notes/MeetingNoteHeader';
 import { RecordMeetingCapsule } from '@/components/notes/RecordMeetingCapsule';
 import { RecordingCapsule } from '@/components/ui/RecordingCapsule';
 import { useElapsedSeconds } from '@/hooks/useElapsedSeconds';
-import { spokenDuration } from '@/lib/notes/meetingCapture';
+import { useMeetingRecorderHealth } from '@/hooks/useMeetingRecorderHealth';
+import {
+  PARTIAL_DICTATION_TITLE,
+  captureCoverage,
+  partialDictationMessage,
+  spokenDuration,
+} from '@/lib/notes/meetingCapture';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import type { Note } from '@/data/types';
@@ -139,6 +145,7 @@ import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 
 const NOTE_EDITOR_BOTTOM_PADDING = 180;
 const NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING = 8;
+const LONG_NOTE_DICTATION_NUDGE_SECONDS = 3 * 60;
 
 export const isAudioTranscriptNote = (note: Note | null | undefined): boolean =>
   note?.diarizationEnabled === 1 || note?.noteType === 'meeting' || note?.noteType === 'upload';
@@ -903,17 +910,49 @@ export default function NoteEditorScreen({
     Alert.alert('Dictation failed', error.message);
   }, []);
 
-  const { isRecording, isProcessing, currentText, startRecording, stopRecording } =
-    useAudioRecording({
-      onComplete: handleDictationComplete,
-      onError: handleDictationError,
-      // A declined cloud retry keeps the recording, which the failed history row holds for a retry.
-      onLocalModelMissing: (retryWithCloud) => promptLocalModelFallback(retryWithCloud),
-      onUsageLimitReached: handleUsageLimitReached,
-      recordsDictation: true,
-    });
+  const {
+    isRecording,
+    isProcessing,
+    currentText,
+    startRecording,
+    stopRecording,
+    canResumeRecording,
+    audioRecorder,
+  } = useAudioRecording({
+    allowsBackgroundRecording: Platform.OS === 'ios',
+    captureLeaseOwner: 'in-app-dictation',
+    onComplete: handleDictationComplete,
+    onError: handleDictationError,
+    // A declined cloud retry keeps the recording, which the failed history row holds for a retry.
+    onLocalModelMissing: (retryWithCloud) => promptLocalModelFallback(retryWithCloud),
+    onUsageLimitReached: handleUsageLimitReached,
+    recordsDictation: true,
+  });
 
-  const dictationSeconds = useElapsedSeconds(isRecording);
+  const hasHealthRecorder = audioRecorder != null;
+  const dictationHealth = useMeetingRecorderHealth(
+    audioRecorder ?? null,
+    isRecording,
+    canResumeRecording ?? (() => false),
+  );
+  const fallbackDictationSeconds = useElapsedSeconds(isRecording && !hasHealthRecorder);
+  const dictationCapturing = hasHealthRecorder ? dictationHealth.capturing : isRecording;
+  const dictationSeconds = hasHealthRecorder
+    ? Math.floor(dictationHealth.capturedMs / 1000)
+    : fallbackDictationSeconds;
+  const dictationStartedAtRef = useRef<number | null>(null);
+  const dictationCapturedMsRef = useRef(0);
+  dictationCapturedMsRef.current = dictationHealth.capturedMs;
+  const [longDictationNudgeDismissed, setLongDictationNudgeDismissed] = useState(false);
+
+  useEffect(() => {
+    if (isRecording) {
+      dictationStartedAtRef.current = Date.now();
+      setLongDictationNudgeDismissed(false);
+    } else {
+      dictationStartedAtRef.current = null;
+    }
+  }, [isRecording]);
   // The dictation button goes away when a take starts and the stop goes away when it is being
   // transcribed, so VoiceOver is moved to the stop and told what happens next.
   const dictationStopRef = useRef<React.ComponentRef<typeof Pressable>>(null);
@@ -942,7 +981,19 @@ export default function NoteEditorScreen({
     }
     safeHaptics('medium');
     if (isRecording) {
-      await stopRecording();
+      const startedAt = dictationStartedAtRef.current;
+      const capturedMs = dictationCapturedMsRef.current;
+      try {
+        await stopRecording();
+        if (hasHealthRecorder && startedAt !== null) {
+          const coverage = captureCoverage(capturedMs, Date.now() - startedAt);
+          if (coverage.isPartial) {
+            Alert.alert(PARTIAL_DICTATION_TITLE, partialDictationMessage(coverage));
+          }
+        }
+      } catch {
+        // Hook's onError → handleDictationError already surfaced this to the user.
+      }
       return;
     }
     if (cloudModeRequiresAccount(activeMode, user)) {
@@ -965,7 +1016,15 @@ export default function NoteEditorScreen({
     } catch {
       // Hook's onError → handleDictationError already surfaced this to the user.
     }
-  }, [activeMode, isRecording, registerSuperwallGate, startRecording, stopRecording, user]);
+  }, [
+    activeMode,
+    hasHealthRecorder,
+    isRecording,
+    registerSuperwallGate,
+    startRecording,
+    stopRecording,
+    user,
+  ]);
 
   const handleExport = useCallback(
     (format: 'md' | 'txt'): void => {
@@ -1770,13 +1829,38 @@ export default function NoteEditorScreen({
             alignItems: 'center',
           }}
         >
+          {isRecording &&
+          !longDictationNudgeDismissed &&
+          dictationSeconds >= LONG_NOTE_DICTATION_NUDGE_SECONDS ? (
+            <View
+              testID="long-dictation-meeting-nudge"
+              className="mb-2 mx-4 flex-row items-center gap-2 rounded-2xl border border-separator bg-secondarySystemGroupedBackground px-3.5 py-2 shadow-sm"
+              style={{ borderCurve: 'continuous', maxWidth: 360 }}
+            >
+              <Text className="flex-1 text-[12px] leading-4 text-secondaryLabel">
+                Recording a long session? Use Record Meeting for live transcript and recovery.
+              </Text>
+              <Pressable
+                onPress={() => setLongDictationNudgeDismissed(true)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss tip"
+              >
+                <SystemIcon name="xmark" mdName="X" size={12} color="tertiaryLabel" />
+              </Pressable>
+            </View>
+          ) : null}
           {isRecording ? (
             <RecordingCapsule
               testID="dictation-capsule"
-              label="RECORDING"
-              recordingAudio
+              label={dictationCapturing ? 'RECORDING' : 'NOT RECORDING'}
+              recordingAudio={dictationCapturing}
               seconds={dictationSeconds}
-              accessibilityLabel={`Dictating, ${spokenDuration(dictationSeconds)}`}
+              accessibilityLabel={
+                dictationCapturing
+                  ? `Dictating, ${spokenDuration(dictationSeconds)}`
+                  : `Dictation paused, ${spokenDuration(dictationSeconds)}`
+              }
               onStop={() => {
                 handleDictate().catch(() => undefined);
               }}

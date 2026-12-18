@@ -22,7 +22,12 @@ import {
   isMeetingRecordingRefusal,
   MEETING_RECORDING_REFUSAL,
 } from '../lib/meetingRecordingRefusal';
-import { acquireCaptureLease, isCaptureLeaseHeld, releaseCaptureLease } from '../lib/captureLease';
+import {
+  acquireCaptureLease,
+  isCaptureLeaseHeld,
+  releaseCaptureLease,
+  type CaptureLeaseOwner,
+} from '../lib/captureLease';
 import { toFriendlyTranscriptionErrorMessage } from '../lib/transcriptionErrors';
 import { deleteManagedTranscriptAudio, retainTranscriptAudio } from '../lib/transcriptAudio';
 import { isUsageLimitError, type UsageLimitError } from '../lib/usageLimitError';
@@ -46,6 +51,10 @@ export interface UseAudioRecordingOptions {
   onComplete?: (text: string) => void;
   onError?: (error: Error) => void;
   allowsBackgroundRecording?: boolean;
+  // Distinguishes a meeting recorder ('meeting-local') from note/in-app dictation
+  // ('in-app-dictation') when background recording is enabled. Defaults to 'meeting-local' when
+  // allowsBackgroundRecording is true, otherwise 'in-app-dictation'.
+  captureLeaseOwner?: Exclude<CaptureLeaseOwner, 'meeting-cloud'>;
   // Defaults to true. When false, nothing reaches transcript history (no row on
   // success or failure) and the recording is deleted once its outcome is known.
   saveToHistory?: boolean;
@@ -114,8 +123,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   // Whether the recording this hook started is still open. A call or Siri pauses the recorder,
   // which then reports not recording, so cancel can't read that from the recorder.
   const openRef = useRef(false);
-  // Meetings (background recording) park the keyboard's warm mic for as long as they capture.
-  const leaseHeldRef = useRef(false);
+  // All in-app recordings park the keyboard's warm mic for as long as they capture so its
+  // 10-minute idle timeout cannot deactivate AVAudioSession underneath AVAudioRecorder.
+  const leaseOwnerRef = useRef<Exclude<CaptureLeaseOwner, 'meeting-cloud'> | null>(null);
   // An acquire can still be pending when the hook unmounts; it must not leave the lease held.
   const mountedRef = useRef(true);
 
@@ -123,6 +133,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   const audioRecorder = useAudioRecorder(recorderOptions);
   const isSupported = isExpoAudioAvailable() && !!audioRecorder;
   const allowsBackgroundRecording = options.allowsBackgroundRecording === true;
+  const leaseOwner: Exclude<CaptureLeaseOwner, 'meeting-cloud'> =
+    options.captureLeaseOwner ?? (allowsBackgroundRecording ? 'meeting-local' : 'in-app-dictation');
+  const isMeetingCapture = leaseOwner === 'meeting-local';
   const saveToHistory = options.saveToHistory !== false;
   const cleanup = options.cleanup !== false;
   const isCancelled = (): boolean => options.shouldCancel?.() === true;
@@ -130,9 +143,10 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   // Call only once the native recorder has stopped: releasing sooner lets the warm mic re-arm
   // while this recorder's teardown is still deactivating the shared audio session.
   const releaseLease = (): void => {
-    if (!leaseHeldRef.current) return;
-    leaseHeldRef.current = false;
-    releaseCaptureLease('meeting-local');
+    const heldOwner = leaseOwnerRef.current;
+    if (!heldOwner) return;
+    leaseOwnerRef.current = null;
+    releaseCaptureLease(heldOwner);
   };
 
   // The recorder belongs to this hook and goes down with it, so the lease must too.
@@ -164,7 +178,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     try {
       // Before any audio-session call. The meeting recorder holds this lease itself, so only
       // hooks that are not the meeting recorder are refused.
-      if (!allowsBackgroundRecording && isCaptureLeaseHeld()) {
+      if (!isMeetingCapture && isCaptureLeaseHeld()) {
         throw new Error(MEETING_RECORDING_REFUSAL);
       }
       const { expoAudio: audioModule, audioRecorder: recorder } = ensureAudioSupport();
@@ -195,9 +209,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         }
       }
 
-      if (allowsBackgroundRecording && !leaseHeldRef.current) {
-        await acquireCaptureLease('meeting-local');
-        leaseHeldRef.current = true;
+      if (!leaseOwnerRef.current) {
+        await acquireCaptureLease(leaseOwner);
+        leaseOwnerRef.current = leaseOwner;
         acquiredHere = true;
         if (!mountedRef.current) {
           releaseLease();
@@ -236,7 +250,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       recordingStartedAtRef.current = Date.now();
       openRef.current = true;
 
-      if (cleanup && !allowsBackgroundRecording) {
+      if (cleanup && !isMeetingCapture) {
         prewarmLocalCleanup({
           cleanupRoute: jobRouteRef.current?.cleanupRoute,
           context: 'recording',
@@ -275,8 +289,13 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
           ? Date.now() - recordingStartedAtRef.current
           : undefined;
       stoppingRef.current = true;
+      const paused = !recorder.isRecording;
       try {
         await recorder.stop();
+        recordingStartedAtRef.current = null;
+        openRef.current = false;
+      } catch (stopError) {
+        if (!paused) throw stopError;
         recordingStartedAtRef.current = null;
         openRef.current = false;
       } finally {

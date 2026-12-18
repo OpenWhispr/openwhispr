@@ -13,9 +13,15 @@ interface TranscriptModalProps {
   transcript: Transcript | null;
   visible: boolean;
   onClose: () => void;
+  onSaveAsNote?: (text: string) => void;
 }
 
-export function TranscriptModal({ transcript, visible, onClose }: TranscriptModalProps) {
+export function TranscriptModal({
+  transcript,
+  visible,
+  onClose,
+  onSaveAsNote,
+}: TranscriptModalProps) {
   const [activeTab, setActiveTab] = useState<'cleaned' | 'original'>('cleaned');
 
   useEffect(() => {
@@ -120,22 +126,40 @@ export function TranscriptModal({ transcript, visible, onClose }: TranscriptModa
           <Text className="text-lg text-label leading-7 pb-8">{displayText}</Text>
         </ScrollView>
 
-        <View className="px-6 py-4 border-t border-separator flex-row gap-3">
+        <View className="px-6 py-4 border-t border-separator flex-row gap-2.5">
           <Pressable
             onPress={copyToClipboard}
             style={{ borderCurve: 'continuous' }}
-            className="relative flex-1 flex-row items-center justify-center py-3 bg-link rounded-lg active:opacity-90"
+            className="relative flex-1 flex-row items-center justify-center py-3 px-2 bg-link rounded-lg active:opacity-90"
           >
             <GradientGlassSurface radius={8} />
-            <SystemIcon name="doc.on.doc" mdName="Copy" size={18} color="#FFFFFF" />
-            <Text className="ml-2 text-sm font-semibold text-white">Copy</Text>
+            <SystemIcon name="doc.on.doc" mdName="Copy" size={16} color="#FFFFFF" />
+            <Text className="ml-1.5 text-sm font-semibold text-white" numberOfLines={1}>
+              Copy
+            </Text>
           </Pressable>
+          {onSaveAsNote && displayText.trim().length > 0 ? (
+            <Pressable
+              testID="transcript-save-as-note-button"
+              onPress={() => onSaveAsNote(displayText)}
+              style={{ borderCurve: 'continuous' }}
+              className="flex-1 flex-row items-center justify-center py-3 px-2 bg-tertiarySystemFill rounded-lg active:opacity-70"
+            >
+              <SystemIcon name="note.text.badge.plus" mdName="FilePlus" size={16} color="label" />
+              <Text className="ml-1.5 text-sm font-semibold text-label" numberOfLines={1}>
+                Save Note
+              </Text>
+            </Pressable>
+          ) : null}
           <Pressable
             onPress={shareTranscript}
-            className="flex-1 flex-row items-center justify-center py-3 bg-tertiarySystemFill rounded-lg active:opacity-70"
+            style={{ borderCurve: 'continuous' }}
+            className="flex-1 flex-row items-center justify-center py-3 px-2 bg-tertiarySystemFill rounded-lg active:opacity-70"
           >
-            <SystemIcon name="square.and.arrow.up" mdName="Share2" size={18} color="label" />
-            <Text className="ml-2 text-sm font-semibold text-label">Share</Text>
+            <SystemIcon name="square.and.arrow.up" mdName="Share2" size={16} color="label" />
+            <Text className="ml-1.5 text-sm font-semibold text-label" numberOfLines={1}>
+              Share
+            </Text>
           </Pressable>
         </View>
       </SafeAreaView>
