@@ -271,8 +271,10 @@ function suggestionsFor(person, ctx) {
     reviewedKeys = () => new Set(),
     hasClip = () => false,
     similarity = cosine,
+    voices = [],
   } = ctx;
   const voice = personVoice(person);
+  const otherVoices = voices.filter((entry) => entry.key !== person.key && entry.voice);
   const keys = [person.key, person.email ? emailKey(person.email) : null].filter(Boolean);
   const name = normalizeName(person.name);
   const suggestions = [];
@@ -376,12 +378,26 @@ function suggestionsFor(person, ctx) {
     );
     suggestions.push(...lineSuggestions.slice(0, MAX_LINE_SUGGESTIONS_PER_MEETING));
 
+    const soundsLikeSomeoneElse = (speakerId, score) => {
+      const embedding = embeddings.get(speakerId);
+      if (!embedding) return false;
+      return otherVoices.some((other) => {
+        const otherScore = scorePersonVoice(embedding, other.voice, similarity);
+        return (
+          otherScore >= STRONG_MATCH &&
+          otherScore > (score ?? -Infinity) &&
+          !isRejected([other.key], note.id, { speakerId })
+        );
+      });
+    };
+
     for (const [speakerId, group] of unnamedSpeakers) {
       if (person.isSelf && group.some((entry) => entry.seg.source !== "mic")) continue;
       const score = scoreFor(speakerId);
       const voiceMatches = score != null && score > SPEAKER_SUGGESTION_SIMILARITY;
       if (!voiceMatches && !(invited && !voice)) continue;
       if (isRejected(keys, note.id, { speakerId })) continue;
+      if (soundsLikeSomeoneElse(speakerId, score)) continue;
       const sample = group
         .filter((entry) => entry.durationMs >= MIN_SUGGESTION_MS)
         .sort(
@@ -434,6 +450,7 @@ module.exports = {
   isUserConfirmed,
   lineKey,
   normalizeEmail,
+  personVoice,
   prepareNote,
   profileKey,
   resolvedName,

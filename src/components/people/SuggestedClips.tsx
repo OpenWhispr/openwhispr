@@ -170,7 +170,7 @@ function SuggestionRow({
         </p>
         <p className="text-[11px] text-tertiary">
           {meta.join(" · ")}
-          {suggestion.kind === "line" && suggestion.certainty != null && (
+          {suggestion.certainty != null && (
             <>
               {" · "}
               <span

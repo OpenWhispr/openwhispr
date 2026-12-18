@@ -4,6 +4,7 @@ const {
   buildPeople,
   lineKey,
   normalizeEmail,
+  personVoice,
   prepareNote,
   profileKey,
   sortPeople,
@@ -163,6 +164,7 @@ class PeopleService {
         },
         hasClip: (noteId, recordingId, source, start, end) =>
           voice.hasClipFor(null, noteId, recordingId, source, start, end),
+        voices: people.map((person) => ({ key: person.key, voice: personVoice(person) })),
       },
     };
   }

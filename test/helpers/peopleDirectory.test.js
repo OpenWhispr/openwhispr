@@ -240,6 +240,35 @@ test("someone with no voice gets one sample per unnamed speaker of their meeting
   assert.equal(suggestion.durationMs, 6000);
 });
 
+test("an unnamed speaker who sounds like someone else's known voice is not offered", () => {
+  const kim = people().find((person) => person.email === "kim@example.com");
+  const voices = [
+    { key: kim.key, voice: { clipEmbeddings: [STRANGER], voice: null } },
+    { key: "p:9", voice: { clipEmbeddings: [KIM], voice: null } },
+  ];
+  assert.deepEqual(suggestionsFor(kim, context({ voices })), []);
+  const rejected = suggestionsFor(
+    kim,
+    context({
+      voices,
+      isRejected: (keys, noteId, { speakerId }) =>
+        keys.includes("p:9") && speakerId === "speaker_1",
+    })
+  );
+  assert.deepEqual(
+    rejected.map((suggestion) => suggestion.speakerId),
+    ["speaker_1"]
+  );
+  const sameVoice = suggestionsFor(
+    { ...kim, clipEmbeddings: [KIM] },
+    context({ voices: [{ key: "p:9", voice: { clipEmbeddings: [KIM], voice: null } }] })
+  );
+  assert.deepEqual(
+    sameVoice.map((suggestion) => suggestion.speakerId),
+    ["speaker_1"]
+  );
+});
+
 test("a speaker answered 'not this person' is not offered again", () => {
   const kim = people().find((person) => person.email === "kim@example.com");
   const suggestions = suggestionsFor(
