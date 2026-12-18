@@ -1704,11 +1704,13 @@
       "label": "Mantener el micrófono activo",
       "description": "Después de un dictado, mantén el micrófono abierto brevemente para que el siguiente empiece al instante y sin palabras cortadas",
       "privacyNote": "Mientras el micrófono se mantiene abierto, el indicador de micrófono en uso del sistema permanece encendido. No se graba nada entre dictados.",
+      "activityNote": "Después de un dictado, mantiene el micrófono abierto mientras usas tu Mac. Se libera tras 20 segundos de inactividad, al bloquear la pantalla o al entrar en reposo.",
       "options": {
         "0": "Desactivado",
         "10": "10 segundos",
         "60": "1 minuto",
-        "900": "15 minutos"
+        "900": "15 minutos",
+        "-1": "Mientras esté activo"
       }
     }
   },

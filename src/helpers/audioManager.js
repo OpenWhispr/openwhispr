@@ -924,12 +924,18 @@ class AudioManager {
     this._micDeviceKey = micDeviceKey(micSettings);
     this.micStreamHold = new MicStreamHold({
       holdSeconds: this._micHoldSeconds,
+      getRemaining: window.electronAPI?.getMicHoldRemaining,
       onHoldChange: () => this._syncMicOpenGate(),
       isBusy: () =>
         this.isRecording ||
         this.isStreaming ||
         this.mediaRecorder?.state === "recording" ||
         this.preparedMicCapture.active,
+    });
+
+    this._unsubscribeMicBlock = window.electronAPI?.onMicHoldBlocked?.((blocked) => {
+      this.micStreamHold.setBlocked(blocked);
+      if (blocked) this.cancelPreparedMicCapture();
     });
 
     // Every window owns an AudioManager (dictation and the agent overlay), so
@@ -8637,6 +8643,7 @@ class AudioManager {
     const streamingProvider = this.getStreamingProvider(this.getActiveStreamingProviderName());
     this.micRecovery.stop();
     this._unsubscribeSettings?.();
+    this._unsubscribeMicBlock?.();
     this.preparedMicCapture.cancel();
     this._closeBatchPcmTap();
     this.micStreamHold.drop();

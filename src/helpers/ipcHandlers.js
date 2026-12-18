@@ -3650,6 +3650,30 @@ class IPCHandlers {
       return this.databaseManager.getTranscriptionById(id);
     });
 
+    if (process.platform === "darwin" && powerMonitor?.on) {
+      const MIC_HOLD_IDLE_TIMEOUT_SECONDS = 20;
+      const blocks = new Set();
+      for (const [stop, start] of [
+        ["lock-screen", "unlock-screen"],
+        ["suspend", "resume"],
+        ["user-did-resign-active", "user-did-become-active"],
+      ]) {
+        powerMonitor.on(stop, () => {
+          blocks.add(stop);
+          broadcastToWindows("mic-hold-blocked", true);
+        });
+        powerMonitor.on(start, () => {
+          blocks.delete(stop);
+          if (!blocks.size) broadcastToWindows("mic-hold-blocked", false);
+        });
+      }
+      ipcMain.handle("mic-hold-remaining", (event) => {
+        if (blocks.size || !this._micHoldSenders.has(event.sender.id)) return 0;
+        if (powerMonitor.getSystemIdleState(MIC_HOLD_IDLE_TIMEOUT_SECONDS) !== "active") return 0;
+        return Math.max(0, MIC_HOLD_IDLE_TIMEOUT_SECONDS - powerMonitor.getSystemIdleTime());
+      });
+    }
+
     // Every window's AudioManager can hold the mic open outside a recording, so
     // gate the audio-evidence meeting detector until they all release. A
     // renderer that reloads or goes away releases implicitly — otherwise a

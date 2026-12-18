@@ -220,6 +220,15 @@ test("microphone inventory is usable before native label hydration and preserves
     "only the latest reply may reconcile selection"
   );
   assert.match(input().options[0].textContent, /Newest/);
+  await render({ micWarmHoldSeconds: 0 });
+  assert.doesNotMatch(container.textContent, /microphoneSettings\.warmHold\.privacyNote/);
+  assert.doesNotMatch(container.textContent, /microphoneSettings\.warmHold\.activityNote/);
+  await render({ micWarmHoldSeconds: 60 });
+  assert.match(container.textContent, /microphoneSettings\.warmHold\.privacyNote/);
+  assert.doesNotMatch(container.textContent, /microphoneSettings\.warmHold\.activityNote/);
+  await render({ micWarmHoldSeconds: -1 });
+  assert.match(container.textContent, /microphoneSettings\.warmHold\.privacyNote/);
+  assert.match(container.textContent, /microphoneSettings\.warmHold\.activityNote/);
   let late;
   await React.act(async () => {
     late = deviceChanged();

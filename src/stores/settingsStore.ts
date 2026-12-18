@@ -347,7 +347,12 @@ function readNumber(key: string, fallback: number): number {
 
 // Durations offered by the mic warm-hold select; unknown values snap to 0 (off)
 // so a hand-edited localStorage entry can never hold the mic open indefinitely.
-export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900] as const;
+// On macOS, -1 ("While active") is bounded by a 20s system-idle check plus
+// screen-lock, sleep, and user-switch release in the main process.
+export const MIC_WARM_HOLD_CHOICES =
+  typeof window !== "undefined" && window.electronAPI?.getPlatform?.() === "darwin"
+    ? ([0, 10, 60, 900, -1] as const)
+    : ([0, 10, 60, 900] as const);
 
 function snapMicWarmHold(value: number): number {
   return (MIC_WARM_HOLD_CHOICES as readonly number[]).includes(value) ? value : 0;
