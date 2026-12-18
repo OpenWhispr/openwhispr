@@ -2352,6 +2352,7 @@
     },
     "permissions": {
       "accessibilityDescription": "文字起こし後の自動貼り付けに必要",
+      "appControlHint": "macOS 27.3以降では、自動ペーストの許可は「アクセシビリティ」ではなく「プライバシーとセキュリティ」→「System & App Protection Override」で行います。OpenWhisprは追加するまで一覧に表示されません。一覧の下の＋をクリックし、「Recently Requested」からOpenWhisprを選択してください。許可しない場合、テキストはコピーされ、⌘Vでペーストできます。",
       "accessibilityTitle": "アクセシビリティ",
       "description": "OpenWhispr の正常動作に必要なシステム権限をテスト・管理",
       "microphoneDescription": "ディクテーションと文字起こしのためにあなたの声を録音します",

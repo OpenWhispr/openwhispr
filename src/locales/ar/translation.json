@@ -6318,6 +6318,7 @@
     },
     "permissions": {
       "accessibilityDescription": "مطلوب لعمل اللصق التلقائي بعد التفريغ",
+      "appControlHint": "في macOS 27.3 والإصدارات الأحدث، يُمنح اللصق التلقائي من «الخصوصية والأمن» ← System & App Protection Override، وليس من «تسهيلات الاستخدام». لا يظهر OpenWhispr في القائمة حتى تضيفه: انقر على + أسفل القائمة واختر OpenWhispr ضمن Recently Requested. بدون هذا الإذن، يُنسخ النص ويمكنك لصقه باستخدام ⌘V.",
       "accessibilityTitle": "تسهيلات الاستخدام",
       "description": "اختبار وإدارة أذونات النظام المطلوبة لعمل OpenWhispr بشكل صحيح",
       "microphoneDescription": "يلتقط صوتك للإملاء والتفريغ",

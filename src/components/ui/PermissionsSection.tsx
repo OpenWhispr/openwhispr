@@ -7,6 +7,7 @@ import { needsLinuxPasteToolGuidance } from "../../utils/linuxPasteTools";
 import type { UsePermissionsReturn } from "../../hooks/usePermissions";
 import type { SystemAudioAccessResult } from "../../types/electron";
 import { canManageSystemAudioInApp } from "../../utils/systemAudioAccess";
+import { usesAppControlPicker } from "../../utils/macAppControl";
 
 interface PermissionsSectionProps {
   permissions: UsePermissionsReturn;
@@ -49,9 +50,11 @@ export default function PermissionsSection({
             buttonText={t("onboarding.permissions.grantAccess")}
             badge={t("onboarding.permissions.recommended")}
             hint={
-              permissions.accessibilityTroubleshooting
-                ? t("onboarding.permissions.accessibilityTroubleshooting")
-                : undefined
+              usesAppControlPicker()
+                ? t("settingsPage.permissions.appControlHint")
+                : permissions.accessibilityTroubleshooting
+                  ? t("onboarding.permissions.accessibilityTroubleshooting")
+                  : undefined
             }
           />
         )}

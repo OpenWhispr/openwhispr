@@ -3124,6 +3124,7 @@
     },
     "permissions": {
       "accessibilityDescription": "Erforderlich, damit automatisches Einfügen nach der Transkription funktioniert",
+      "appControlHint": "Ab macOS 27.3 wird automatisches Einfügen unter „Datenschutz & Sicherheit“ → „System & App Protection Override“ freigegeben, nicht mehr unter „Bedienungshilfen“. OpenWhispr steht dort erst in der Liste, wenn du es hinzufügst: Klicke auf + unter der Liste und wähle OpenWhispr unter „Recently Requested“. Ohne Freigabe wird der Text kopiert und du kannst ihn mit ⌘V einfügen.",
       "accessibilityTitle": "Bedienungshilfen",
       "description": "Systemberechtigungen testen und verwalten, die OpenWhispr für den ordnungsgemäßen Betrieb benötigt",
       "microphoneDescription": "Nimmt Ihre Stimme für Diktat und Transkription auf",

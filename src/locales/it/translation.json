@@ -2352,6 +2352,7 @@
     },
     "permissions": {
       "accessibilityDescription": "Necessario per l'incollaggio automatico dopo la trascrizione",
+      "appControlHint": "Da macOS 27.3, l’incolla automatico si autorizza in Privacy e sicurezza → System & App Protection Override, non più in Accessibilità. OpenWhispr compare nell’elenco solo dopo averlo aggiunto: fai clic su + sotto l’elenco e scegli OpenWhispr in Recently Requested. Senza questa autorizzazione, il testo viene copiato e puoi incollarlo con ⌘V.",
       "accessibilityTitle": "Accessibilità",
       "description": "Testa e gestisci i permessi di sistema necessari per il corretto funzionamento di OpenWhispr",
       "microphoneDescription": "Cattura la tua voce per la dettatura e la trascrizione",

@@ -137,6 +137,7 @@ import {
 import { usePolicyModeOptions, usePolicySnapshot } from "../hooks/usePolicy";
 import { requestSignIn } from "../utils/requestSignIn";
 import { canManageSystemAudioInApp } from "../utils/systemAudioAccess";
+import { usesAppControlPicker } from "../utils/macAppControl";
 import WorkspaceGeneralSection from "./settings/WorkspaceGeneralSection";
 import WorkspacePeopleSection from "./settings/WorkspacePeopleSection";
 import WorkspaceTeamspacesSection from "./settings/WorkspaceTeamspacesSection";
@@ -3538,6 +3539,11 @@ EOF`,
                         granted={permissionsHook.accessibilityPermissionGranted}
                         onRequest={permissionsHook.requestAccessibilityPermission}
                         buttonText={t("settingsPage.permissions.grantAccess")}
+                        hint={
+                          usesAppControlPicker()
+                            ? t("settingsPage.permissions.appControlHint")
+                            : undefined
+                        }
                       />
                     )}
                     {canManageSystemAudioInApp(systemAudio) && (

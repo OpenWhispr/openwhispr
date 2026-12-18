@@ -2404,6 +2404,7 @@
     },
     "permissions": {
       "accessibilityDescription": "Necesario para que el pegado automático funcione tras la transcripción",
+      "appControlHint": "En macOS 27.3 y posteriores, el pegado automático se concede en Privacidad y seguridad → System & App Protection Override, no en Accesibilidad. OpenWhispr no aparece en la lista hasta que lo añades: haz clic en + debajo de la lista y elige OpenWhispr en Recently Requested. Sin este permiso, el texto se copia y puedes pegarlo con ⌘V.",
       "accessibilityTitle": "Accesibilidad",
       "description": "Prueba y administra los permisos del sistema necesarios para que OpenWhispr funcione correctamente",
       "microphoneDescription": "Captura tu voz para dictado y transcripción",

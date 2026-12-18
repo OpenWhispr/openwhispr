@@ -2352,6 +2352,7 @@
     },
     "permissions": {
       "accessibilityDescription": "轉錄後自動貼上文字所需的權限",
+      "appControlHint": "在 macOS 27.3 及更新版本中，自動貼上需在「隱私權與安全性」→「System & App Protection Override」中授權，而不再是「輔助使用」。OpenWhispr 需要手動加入才會出現在列表中：按一下列表下方的 +，然後在「Recently Requested」中選擇 OpenWhispr。未授權時，文字會被拷貝，你可以用 ⌘V 貼上。",
       "accessibilityTitle": "輔助使用",
       "description": "測試和管理 OpenWhispr 正常運作所需的系統權限",
       "microphoneDescription": "錄製您的聲音用於聽寫和轉錄",
