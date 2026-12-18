@@ -483,6 +483,7 @@ const NO_REPLY: Partial<Record<string, string>> = {
   stopped: "(Stopped before a reply.)",
   interrupted: "(Stopped before a reply.)",
   error: "(The reply failed.)",
+  output_limit: "(The model hit its output limit before replying.)",
 };
 
 // A reply with nothing left in it is left out, and the requests on either side
