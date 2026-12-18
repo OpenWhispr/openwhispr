@@ -2316,6 +2316,7 @@
     },
     "permissions": {
       "accessibilityDescription": "Necessário para colagem automática após a transcrição",
+      "appControlHint": "No macOS 27.3 e posterior, a colagem automática é autorizada em Privacidade e Segurança → System & App Protection Override, e não em Acessibilidade. O OpenWhispr só aparece na lista depois de adicionado: clique em + abaixo da lista e escolha o OpenWhispr em Recently Requested. Sem essa permissão, o texto é copiado e você pode colá-lo com ⌘V.",
       "accessibilityTitle": "Acessibilidade",
       "description": "Teste e gerencie as permissões do sistema necessárias para o OpenWhispr funcionar corretamente",
       "microphoneDescription": "Captura a sua voz para ditado e transcrição",

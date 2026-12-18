@@ -3124,6 +3124,7 @@
     },
     "permissions": {
       "accessibilityDescription": "Required for auto-paste to work after transcription",
+      "appControlHint": "On macOS 27.3 and later, auto-paste is granted in Privacy & Security → System & App Protection Override, not Accessibility. OpenWhispr isn't listed there until you add it: click + below the list and choose OpenWhispr under Recently Requested. Without it, the text is copied and you can paste it with ⌘V.",
       "accessibilityTitle": "Accessibility",
       "description": "Test and manage system permissions required for OpenWhispr to function correctly",
       "microphoneDescription": "Captures your voice for dictation and transcription",
