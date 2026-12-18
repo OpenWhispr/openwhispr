@@ -41,6 +41,7 @@ function loadWindowManager() {
       Menu: {},
     },
     "./debugLogger": { debug() {}, error() {} },
+    "./recordingWakeLock": { getRecordingWakeLock: () => ({ setActive() {} }) },
     "./tokenStore": {},
     "./accountScopeBinding": {},
     "./meetingNotificationDestination": {},
