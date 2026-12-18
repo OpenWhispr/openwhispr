@@ -142,8 +142,38 @@ describe('PrivacyDataScreen clear transcription history', () => {
     await act(async () => {
       await onConfirm();
     });
-    expect(mockTranscriptState.clearTranscripts).toHaveBeenCalledTimes(1);
+    expect(mockTranscriptState.clearTranscripts).toHaveBeenCalledWith({ deleteFromCloud: false });
     expect(mockSafeHaptics).toHaveBeenCalledWith('warning');
+  });
+
+  it('passes deleteFromCloud true and warns about cloud backup when signed in with Cloud Backup enabled', async () => {
+    mockAuthState.user = { id: 'u-1' } as unknown as null;
+    mockAuthState.isGuest = false;
+    mockConfigState.config = { cloudBackupEnabled: true } as unknown as null;
+    mockTranscriptState.transcripts = [{ id: 'a' }];
+    try {
+      render(<PrivacyDataScreen />);
+      expect(
+        screen.getByText('1 transcription will be deleted from this device and your cloud backup.'),
+      ).toBeTruthy();
+
+      fireEvent.press(screen.getByRole('button', { name: /Clear Transcription History/ }));
+      const [, message, onConfirm] = mockConfirmDestructive.mock.calls[0] as [
+        string,
+        string,
+        () => Promise<void>,
+      ];
+      expect(message).toContain('and your cloud backup');
+
+      await act(async () => {
+        await onConfirm();
+      });
+      expect(mockTranscriptState.clearTranscripts).toHaveBeenCalledWith({ deleteFromCloud: true });
+    } finally {
+      mockAuthState.user = null;
+      mockAuthState.isGuest = true;
+      mockConfigState.config = null;
+    }
   });
 
   it('guards against double taps while clearing is in progress', async () => {

@@ -31,7 +31,7 @@ import {
 import { useSnippetsStore } from '@/store/useSnippetsStore';
 import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { runInitialBackfillIfNeeded } from './initialBackfill';
-import { resetAllPullCursors } from './pullCursors';
+import { resetAllPullCursors, TRANSCRIPTIONS_CURSOR_KEY } from './pullCursors';
 import {
   clearAnonymousLink,
   getLastSyncedUserId,
@@ -711,6 +711,14 @@ export function initSyncTriggers(): void {
         // signup must claim them rather than wipe them.
         if (!prevState.user?.isAnonymous) {
           clearAnonymousLink();
+          try {
+            // Local transcripts are wiped on sign-out, so reset the delta cursor;
+            // otherwise the same user signing back in would only delta-pull from
+            // the old cursor and miss all pre-sign-out cloud history.
+            notesRepository.clearSyncState(TRANSCRIPTIONS_CURSOR_KEY);
+          } catch (err) {
+            Sentry.captureException(err, { tags: { sync: 'clearTranscriptionsCursorOnSignOut' } });
+          }
           queueTranscriptReconcile(() => useTranscriptStore.getState().resetForAccountSwitch());
         }
       }

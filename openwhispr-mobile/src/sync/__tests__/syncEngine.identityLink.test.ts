@@ -430,10 +430,11 @@ describe('syncEngine auth triggers', () => {
     expect(mockBackfill).toHaveBeenCalledWith('real-user', expect.any(Function));
   });
 
-  it('clears the link token when a real account signs out so the next account wipes', async () => {
+  it('clears the link token and transcriptions pull cursor when a real account signs out', async () => {
     const state = seedSyncState({
       'sync.user_id': 'real-user',
       'sync.anonymous_user_id': 'anon-user',
+      'transcriptions.last_sync_at': '2026-12-18T09:00:00.000Z',
     });
 
     emitAuthChange({
@@ -445,6 +446,7 @@ describe('syncEngine auth triggers', () => {
     emitAuthChange({ user: null, isGuest: false, sessionCookie: null });
 
     expect(state['sync.anonymous_user_id']).toBeUndefined();
+    expect(state['transcriptions.last_sync_at']).toBeUndefined();
   });
 
   it('sign-out resets the shared store', async () => {

@@ -9,7 +9,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
   },
 }));
 jest.mock('../../../modules/audio-tools/src', () => ({
-  AudioTools: { isAvailable: () => false, cleanup: jest.fn() },
+  AudioTools: { isAvailable: () => false, cleanup: jest.fn(async () => undefined) },
 }));
 jest.mock('@/lib/keyboardInferenceRoute', () => ({
   listPendingProviderRecoveryJobs: () => [],
@@ -26,7 +26,7 @@ jest.mock('@/lib/transcriptAudio', () => ({
   garbageCollectTranscriptAudio: jest.fn(async () => undefined),
   isManagedTranscriptAudioUri: () => false,
   isWavAudioFile: () => false,
-  retainTranscriptAudio: jest.fn(),
+  retainTranscriptAudio: jest.fn(async (uri: string) => uri),
   RETAINED_AUDIO_MAX_AGE_MS: 86_400_000,
   transcriptAudioExists: jest.fn(async () => false),
 }));
@@ -231,16 +231,93 @@ describe('useTranscriptStore sync actions', () => {
   });
 
   it('queues cloud delete when a transcript is deleted while its batch-create is in flight', async () => {
-    await useTranscriptStore.getState().markTranscriptionsSynced([
-      {
-        localId: 'deleted-mid-flight',
-        cloudId: 'cloud-orphan-1',
-        clientTranscriptionId: 'cid-orphan',
-        syncedAt: Date.now(),
-      },
-    ]);
+    const epoch = useTranscriptStore.getState().getAccountSwitchEpoch();
+    await useTranscriptStore.getState().markTranscriptionsSynced(
+      [
+        {
+          localId: 'deleted-mid-flight',
+          cloudId: 'cloud-orphan-1',
+          clientTranscriptionId: 'cid-orphan',
+          syncedAt: Date.now(),
+        },
+      ],
+      epoch,
+    );
 
     expect(mockQueueTranscriptionDelete).toHaveBeenCalledWith('cloud-orphan-1');
     expect(mockRequestSync).toHaveBeenCalledWith('after-write');
+  });
+
+  it('ignores stale push acks after resetForAccountSwitch without queueing cloud deletes', async () => {
+    await useTranscriptStore.getState().addTranscript({
+      id: 'user-a-local',
+      text: 'User A dictation',
+      provider: 'cloud',
+    });
+    const epochBeforeSwitch = useTranscriptStore.getState().getAccountSwitchEpoch();
+
+    await useTranscriptStore.getState().resetForAccountSwitch();
+    mockQueueTranscriptionDelete.mockClear();
+    mockRequestSync.mockClear();
+
+    await useTranscriptStore.getState().markTranscriptionsSynced(
+      [
+        {
+          localId: 'user-a-local',
+          cloudId: 'cloud-user-a-1',
+          clientTranscriptionId: 'user-a-local',
+          syncedAt: Date.now(),
+        },
+      ],
+      epochBeforeSwitch,
+    );
+
+    expect(mockQueueTranscriptionDelete).not.toHaveBeenCalled();
+    expect(mockRequestSync).not.toHaveBeenCalled();
+  });
+
+  it('skips queueing cloud deletes when clearTranscripts is called with deleteFromCloud false', async () => {
+    await useTranscriptStore.getState().applySyncedTranscriptions([
+      remoteRow({ id: 'cloud-keep', client_transcription_id: 'keep-1', text: 'Keep in cloud' }),
+    ]);
+
+    await useTranscriptStore.getState().clearTranscripts({ deleteFromCloud: false });
+
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockQueueTranscriptionDelete).not.toHaveBeenCalled();
+    expect(mockRequestSync).not.toHaveBeenCalled();
+  });
+
+  it('preserves jobId as clientTranscriptionId when retrying a failed keyboard transcript', async () => {
+    const { transcribeAndCleanup } = require('@/lib/transcribeAndCleanup') as {
+      transcribeAndCleanup: jest.Mock;
+    };
+    const { transcriptAudioExists } = require('@/lib/transcriptAudio') as {
+      transcriptAudioExists: jest.Mock;
+    };
+    transcriptAudioExists.mockResolvedValueOnce(true);
+    transcribeAndCleanup.mockResolvedValueOnce({
+      text: 'Recovered keyboard text',
+      originalText: 'recovered keyboard text',
+      transcription: {
+        duration: 4,
+        provider: 'cloud',
+        inferenceRoute: { provider: 'cloud', modelId: 'whisper' },
+      },
+    });
+
+    await useTranscriptStore.getState().addFailedTranscript({
+      id: 'kb-failed-1',
+      jobId: 'kb-job-uuid-42',
+      audioUrl: 'file:///retained/kb.m4a',
+      provider: 'cloud',
+      errorMessage: 'Network lost',
+    });
+
+    const retried = await useTranscriptStore.getState().retryTranscript('kb-failed-1');
+    expect(retried.clientTranscriptionId).toBe('kb-job-uuid-42');
+    expect(transcribeAndCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({ clientTranscriptionId: 'kb-job-uuid-42' }),
+    );
   });
 });

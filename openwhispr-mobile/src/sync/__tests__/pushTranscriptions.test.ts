@@ -24,12 +24,14 @@ jest.mock('@/data/remote/transcriptionsApi', () => ({
 }));
 
 import type { Transcript } from '@/types';
+let mockAccountSwitchEpoch = 3;
 const mockGetUnsyncedTranscripts = jest.fn<Promise<Transcript[]>, []>(async () => []);
 const mockMarkSynced = jest.fn(async () => undefined);
 const mockMarkRejected = jest.fn(async () => undefined);
 jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: {
     getState: () => ({
+      getAccountSwitchEpoch: () => mockAccountSwitchEpoch,
       getUnsyncedTranscripts: mockGetUnsyncedTranscripts,
       markTranscriptionsSynced: mockMarkSynced,
       markTranscriptionsRejected: mockMarkRejected,
@@ -93,13 +95,16 @@ describe('pushTranscriptions', () => {
         created_at: '2026-12-05T14:30:00.000Z',
       },
     ]);
-    expect(mockMarkSynced).toHaveBeenCalledWith([
-      expect.objectContaining({
-        localId: 'eligible-1',
-        cloudId: 'cloud-new-1',
-        clientTranscriptionId: 'recording-uuid-1',
-      }),
-    ]);
+    expect(mockMarkSynced).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          localId: 'eligible-1',
+          cloudId: 'cloud-new-1',
+          clientTranscriptionId: 'recording-uuid-1',
+        }),
+      ],
+      3,
+    );
   });
 
   it('isolates a terminal 400 row so valid sibling rows still sync and marks only the bad row rejected', async () => {
@@ -115,10 +120,11 @@ describe('pushTranscriptions', () => {
 
     await pushTranscriptions();
 
-    expect(mockMarkRejected).toHaveBeenCalledWith(['bad-row']);
-    expect(mockMarkSynced).toHaveBeenCalledWith([
-      expect.objectContaining({ localId: 'good-row', cloudId: 'cloud-good' }),
-    ]);
+    expect(mockMarkRejected).toHaveBeenCalledWith(['bad-row'], 3);
+    expect(mockMarkSynced).toHaveBeenCalledWith(
+      [expect.objectContaining({ localId: 'good-row', cloudId: 'cloud-good' })],
+      3,
+    );
   });
 
   it('handles non-finite createdAt without crashing the batch', async () => {
@@ -165,5 +171,35 @@ describe('pushTranscriptions', () => {
     mockBatchCreate.mockRejectedValueOnce(missingEndpoint);
 
     await expect(pushTranscriptions()).rejects.toBe(missingEndpoint);
+  });
+
+  it('aborts remaining create chunks on transient rate-limit or network errors', async () => {
+    const rows = Array.from({ length: 150 }, (_, i) =>
+      transcript({ id: `local-${i}`, clientTranscriptionId: `cid-${i}` }),
+    );
+    mockGetUnsyncedTranscripts.mockResolvedValueOnce(rows);
+    mockBatchCreate.mockRejectedValueOnce(Object.assign(new Error('Too Many Requests'), { status: 429 }));
+
+    await pushTranscriptions();
+
+    expect(mockBatchCreate).toHaveBeenCalledTimes(1);
+    expect(mockMarkRejected).not.toHaveBeenCalled();
+  });
+
+  it('aborts the 1-by-1 isolation loop immediately when a transient error occurs mid-isolation', async () => {
+    mockGetUnsyncedTranscripts.mockResolvedValueOnce([
+      transcript({ id: 'row-1', clientTranscriptionId: 'cid-1' }),
+      transcript({ id: 'row-2', clientTranscriptionId: 'cid-2' }),
+      transcript({ id: 'row-3', clientTranscriptionId: 'cid-3' }),
+    ]);
+    mockBatchCreate
+      .mockRejectedValueOnce(Object.assign(new Error('Bad Request'), { status: 400 }))
+      .mockRejectedValueOnce(Object.assign(new Error('Rate limited'), { status: 429 }));
+
+    await pushTranscriptions();
+
+    // 1 batch call + 1 isolated call; must not keep firing calls for row-2 and row-3.
+    expect(mockBatchCreate).toHaveBeenCalledTimes(2);
+    expect(mockMarkRejected).not.toHaveBeenCalled();
   });
 });

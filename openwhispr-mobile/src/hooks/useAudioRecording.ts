@@ -122,6 +122,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   const jobRouteRef = useRef<TranscriptionJobRoute>({ provider: 'cloud' });
   const captureContextRef = useRef<ProductEventsCaptureContext | null>(null);
   const recordingStartedAtRef = useRef<number | null>(null);
+  // Held only across an async start: prevents overlapping double-taps from racing permissions,
+  // capture-lease acquisition, or recorder preparation.
+  const startingRef = useRef(false);
   // Held only across a native stop: whichever stop or cancel claims it owns the recording, so a
   // second one never stops it again or deletes the file the first is transcribing.
   const stoppingRef = useRef(false);
@@ -169,12 +172,14 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     return () => {
       mountedRef.current = false;
       if (!isMeetingCaptureRef.current && openRef.current && !stoppingRef.current) {
+        stoppingRef.current = true;
         openRef.current = false;
         recordingStartedAtRef.current = null;
         const uri = recorderRef.current?.uri;
         Promise.resolve(recorderRef.current?.stop())
           .catch(() => undefined)
           .finally(() => {
+            stoppingRef.current = false;
             releaseLease();
             if (uri && typeof FileSystem.deleteAsync === 'function') {
               FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
@@ -200,6 +205,8 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   };
 
   const startRecording = async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
     // A second start while a capture is open reuses its lease, so only the call that acquired
     // may release it when it fails.
     let acquiredHere = false;
@@ -276,6 +283,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         ? snapshotTranscriptionJob('dictation')
         : { ...snapshotTranscriptionJob('dictation', []), cleanupUnavailable: CLEANUP_OFF };
       await recorder.prepareToRecordAsync(recorderOptions);
+      if (!mountedRef.current) {
+        throw new Error('Recording was abandoned before it started');
+      }
       captureContextRef.current = options.recordsDictation ? captureDictationContext() : null;
       await recorder.record();
       recordingStartedAtRef.current = Date.now();
@@ -297,10 +307,12 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       if (!isMicPermissionError(error) && !isMeetingRecordingRefusal(error)) {
         console.error('[audio] Start recording error:', error);
       }
-      if (error instanceof Error) {
+      if (mountedRef.current && error instanceof Error) {
         options.onError?.(error);
       }
       throw error;
+    } finally {
+      startingRef.current = false;
     }
   };
 
@@ -665,7 +677,11 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         // A paused recorder ignores cancel; stopping it finishes the file so it can be deleted.
         await audioRecorder.stop();
       } catch (stopError) {
-        if (!paused) throw stopError;
+        if (!paused) {
+          openRef.current = false;
+          setIsRecording(false);
+          throw stopError;
+        }
       } finally {
         // Also on a rejected stop: a failed stop must not leave the keyboard's mic parked.
         releaseLease();

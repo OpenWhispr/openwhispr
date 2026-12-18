@@ -187,10 +187,19 @@ jest.mock('@/store/useUsageStore', () => {
   return { useUsageStore };
 });
 
-const mockNavDispatch = jest.fn();
+let latestPreventRemove: {
+  preventRemove: boolean;
+  callback?: (event: { data: { action: unknown }; repeat: () => void }) => void;
+} = { preventRemove: false };
 jest.mock('expo-router/react-navigation', () => ({
-  useNavigation: () => ({ dispatch: mockNavDispatch }),
-  usePreventRemove: jest.fn(),
+  usePreventRemove: jest.fn(
+    (
+      preventRemove: boolean,
+      callback?: (event: { data: { action: unknown }; repeat: () => void }) => void,
+    ) => {
+      latestPreventRemove = { preventRemove, callback };
+    },
+  ),
 }));
 
 const mockDictation: {
@@ -1178,6 +1187,43 @@ describe('NoteEditorScreen recording note', () => {
 
       fireEvent.press(getByLabelText('Dismiss tip'));
       expect(queryByTestId('long-dictation-meeting-nudge')).toBeNull();
+    });
+
+    it('cancels recording and calls repeat() when confirming Discard on blocked back navigation', async () => {
+      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      mockDictation.isRecording = true;
+
+      try {
+        render(<NoteEditorScreen />);
+        expect(latestPreventRemove.preventRemove).toBe(true);
+
+        const repeat = jest.fn();
+        act(() => {
+          latestPreventRemove.callback?.({ data: { action: { type: 'GO_BACK' } }, repeat });
+        });
+
+        expect(alertSpy).toHaveBeenCalledWith(
+          'Discard recording?',
+          'Leaving now will stop and discard your active dictation recording.',
+          expect.any(Array),
+        );
+        const buttons = alertSpy.mock.calls[0][2] ?? [];
+        const discardButton = buttons.find((b) => b.text === 'Discard');
+        expect(discardButton).toBeDefined();
+
+        await act(async () => {
+          discardButton?.onPress?.();
+          await Promise.resolve();
+        });
+
+        expect(mockDictation.cancelRecording).toHaveBeenCalledTimes(1);
+        expect(repeat).toHaveBeenCalledTimes(1);
+      } finally {
+        alertSpy.mockRestore();
+      }
     });
 
     it('says it is transcribing, with no clock or stop, while the dictation is processed', () => {

@@ -82,15 +82,22 @@ interface TranscriptState {
   updateTranscript: (id: string, updates: Partial<Transcript>) => Promise<void>;
   deleteTranscript: (id: string) => Promise<void>;
   setCurrentTranscript: (transcript: Transcript | null) => void;
-  clearTranscripts: () => Promise<void>;
+  clearTranscripts: (options?: { deleteFromCloud?: boolean }) => Promise<void>;
   getHistoryEpoch: () => number;
+  getAccountSwitchEpoch: () => number;
   getUnsyncedTranscripts: () => Promise<Transcript[]>;
   applySyncedTranscriptions: (
     remoteItems: RemoteTranscription[],
     expectedEpoch?: number,
   ) => Promise<void>;
-  markTranscriptionsSynced: (acks: TranscriptionSyncAck[]) => Promise<void>;
-  markTranscriptionsRejected: (localIds: string[]) => Promise<void>;
+  markTranscriptionsSynced: (
+    acks: TranscriptionSyncAck[],
+    expectedAccountSwitchEpoch?: number,
+  ) => Promise<void>;
+  markTranscriptionsRejected: (
+    localIds: string[],
+    expectedAccountSwitchEpoch?: number,
+  ) => Promise<void>;
   dropCloudIdsForAccountLink: () => Promise<void>;
   resetForAccountSwitch: () => Promise<void>;
 }
@@ -165,6 +172,17 @@ function getPendingDeleteCloudIds(): Set<string> {
   }
 }
 
+function clearTranscriptionsPullCursor(): void {
+  try {
+    const { notesRepository } = require('@/data') as typeof import('@/data');
+    const { TRANSCRIPTIONS_CURSOR_KEY } =
+      require('@/sync/pullCursors') as typeof import('@/sync/pullCursors');
+    notesRepository.clearSyncState(TRANSCRIPTIONS_CURSOR_KEY);
+  } catch {
+    // Sync storage unavailable in isolated store tests.
+  }
+}
+
 function normalizeSyncedProvider(provider: string | null): TranscriptionProvider {
   if (provider === 'local' || provider?.startsWith('local-')) return 'local';
   if (provider === 'byok') return 'byok';
@@ -188,6 +206,10 @@ function parseTimestampMs(iso: string | null | undefined, fallback: number): num
 // Bumped on clearTranscripts() and resetForAccountSwitch() so any pull page
 // captured before the wipe is discarded rather than repopulating cleared state.
 let historyEpoch = 0;
+// Bumped only on resetForAccountSwitch() so an in-flight push ack that lands
+// during sign-out or account switch does not mistake the cleared state for a
+// user delete and queue permanent cloud deletes.
+let accountSwitchEpoch = 0;
 
 function deleteAudioBestEffort(uri: string | undefined, message: string): Promise<void> {
   return deleteManagedTranscriptAudio(uri).catch((cleanupError) => {
@@ -547,7 +569,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       }
       const retryCount = (current.retryCount ?? 0) + 1;
       const retryJobId = `${current.jobId ?? id}-retry-${Date.now()}`;
-      const retryClientTranscriptionId = current.clientTranscriptionId ?? retryJobId;
+      const retryClientTranscriptionId =
+        current.clientTranscriptionId ?? current.jobId ?? retryJobId;
       const tempUris: string[] = [];
       let audioUri = current.audioUrl;
       let fileName = current.audioFileName;
@@ -747,7 +770,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       set({ currentTranscript: transcript });
     },
 
-    clearTranscripts: async () => {
+    clearTranscripts: async (options) => {
+      const deleteFromCloud = options?.deleteFromCloud !== false;
       try {
         let queuedCloudDeletes = false;
         await exclusive(async () => {
@@ -758,11 +782,17 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             : await StorageService.getTranscripts().catch(() => []);
           historyEpoch += 1;
           await StorageService.clearTranscripts();
-          for (const row of stored) {
-            if (row.cloudId) {
-              queueCloudTranscriptionDelete(row.cloudId);
-              queuedCloudDeletes = true;
+          if (deleteFromCloud) {
+            for (const row of stored) {
+              if (row.cloudId) {
+                queueCloudTranscriptionDelete(row.cloudId);
+                queuedCloudDeletes = true;
+              }
             }
+          } else {
+            // Local-only clear while cloud backup is off: reset the pull cursor
+            // so re-enabling cloud backup later re-downloads cloud history.
+            clearTranscriptionsPullCursor();
           }
           set({ transcripts: [], currentTranscript: null, isLoaded: true });
 
@@ -840,6 +870,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     },
 
     getHistoryEpoch: () => historyEpoch,
+    getAccountSwitchEpoch: () => accountSwitchEpoch,
 
     getUnsyncedTranscripts: async () => {
       await ensureLoaded();
@@ -1018,12 +1049,24 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       }
     },
 
-    markTranscriptionsSynced: async (acks) => {
+    markTranscriptionsSynced: async (acks, expectedAccountSwitchEpoch) => {
       if (acks.length === 0) return;
+      if (
+        expectedAccountSwitchEpoch !== undefined &&
+        accountSwitchEpoch !== expectedAccountSwitchEpoch
+      ) {
+        return;
+      }
       await ensureLoaded();
       const byLocalId = new Map(acks.map((ack) => [ack.localId, ack]));
       const orphanedCloudIds: string[] = [];
       await exclusive(async () => {
+        if (
+          expectedAccountSwitchEpoch !== undefined &&
+          accountSwitchEpoch !== expectedAccountSwitchEpoch
+        ) {
+          return;
+        }
         const matchedLocalIds = new Set<string>();
         let mutated = false;
         const next = get().transcripts.map((row) => {
@@ -1054,11 +1097,23 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       }
     },
 
-    markTranscriptionsRejected: async (localIds) => {
+    markTranscriptionsRejected: async (localIds, expectedAccountSwitchEpoch) => {
       if (localIds.length === 0) return;
+      if (
+        expectedAccountSwitchEpoch !== undefined &&
+        accountSwitchEpoch !== expectedAccountSwitchEpoch
+      ) {
+        return;
+      }
       await ensureLoaded();
       const rejected = new Set(localIds);
       await exclusive(async () => {
+        if (
+          expectedAccountSwitchEpoch !== undefined &&
+          accountSwitchEpoch !== expectedAccountSwitchEpoch
+        ) {
+          return;
+        }
         let mutated = false;
         const next = get().transcripts.map((row) => {
           if (!rejected.has(row.id) || row.syncRejected) return row;
@@ -1104,6 +1159,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       // Clear in-memory state immediately so no caller between the auth transition
       // and the queued storage wipe can observe the previous user's transcripts.
       historyEpoch += 1;
+      accountSwitchEpoch += 1;
       const snapshotBeforeClear = get().isLoaded ? get().transcripts : null;
       set({ transcripts: [], currentTranscript: null, isLoaded: false, error: null });
       await exclusive(async () => {

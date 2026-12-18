@@ -64,13 +64,38 @@ export async function pullTranscriptions(checkpoint: SyncCheckpoint = uncheckedS
     if (page.length < PAGE_SIZE) break;
     const last = page[page.length - 1];
     const nextCursor = since ? last.updated_at : last.created_at;
-    if (!nextCursor || nextCursor === cursor) {
+    const nextCursorMs = toEpochMs(nextCursor);
+    const prevCursorMs = toEpochMs(cursor);
+    if (!nextCursor || !Number.isFinite(nextCursorMs)) {
       await flushBuffered();
       throw new SyncStalledError(
         `pullTranscriptions stalled on ${since ? 'delta' : 'snapshot'} cursor ${cursor ?? '(start)'}`,
       );
     }
-    cursor = nextCursor;
+    if (since) {
+      if (nextCursorMs < prevCursorMs) {
+        await flushBuffered();
+        throw new SyncStalledError(
+          `pullTranscriptions stalled on delta cursor ${cursor ?? '(start)'}`,
+        );
+      }
+      if (nextCursorMs === prevCursorMs) {
+        // A 100-row batch-create or batch-delete shares one identical updated_at;
+        // because /api/transcriptions/list?since= is inclusive (>=), step +1ms
+        // past the tied timestamp so newer rows are still reachable.
+        cursor = new Date(nextCursorMs + 1).toISOString();
+      } else {
+        cursor = nextCursor;
+      }
+    } else {
+      if (cursor !== undefined && nextCursorMs >= prevCursorMs) {
+        await flushBuffered();
+        throw new SyncStalledError(
+          `pullTranscriptions stalled on snapshot cursor ${cursor ?? '(start)'}`,
+        );
+      }
+      cursor = nextCursor;
+    }
   }
 
   await flushBuffered();

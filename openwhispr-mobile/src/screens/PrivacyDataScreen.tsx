@@ -116,7 +116,7 @@ export default function PrivacyDataScreen() {
         clearingHistoryRef.current = true;
         setIsClearingHistory(true);
         try {
-          await clearTranscripts();
+          await clearTranscripts({ deleteFromCloud: cloudBackupEnabled && signedIn });
           safeHaptics('warning');
         } catch {
           Alert.alert('Clear Failed', 'Unable to clear transcription history. Try again.');
@@ -140,7 +140,7 @@ export default function PrivacyDataScreen() {
         : 'Checking stored transcriptions…'
       : transcriptCount === 0
         ? 'No transcriptions are stored on this device.'
-        : `${transcriptCount} ${transcriptCount === 1 ? 'transcription' : 'transcriptions'} will be deleted from this device.`;
+        : `${transcriptCount} ${transcriptCount === 1 ? 'transcription' : 'transcriptions'} will be deleted from this device${cloudBackupEnabled && signedIn ? ' and your cloud backup' : ''}.`;
 
   const description = describeSyncStatus(
     cloudBackupEnabled,

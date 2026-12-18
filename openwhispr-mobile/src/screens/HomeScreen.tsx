@@ -349,7 +349,7 @@ export default function HomeScreen() {
     const noteId = pendingNoteIdRef.current;
     pendingNoteIdRef.current = null;
     if (noteId !== null) {
-      router.push(`/(tabs)/(notes)/${noteId}`);
+      router.push(`/(tabs)/(notes)/${noteId}`, { withAnchor: true });
     }
   }, []);
 
@@ -367,10 +367,9 @@ export default function HomeScreen() {
         pendingNoteIdRef.current = note.id;
         setModalVisible(false);
       } else {
-        savingNoteRef.current = false;
         setModalVisible(false);
         setSelectedTranscript(null);
-        router.push(`/(tabs)/(notes)/${note.id}`);
+        router.push(`/(tabs)/(notes)/${note.id}`, { withAnchor: true });
       }
     } catch {
       savingNoteRef.current = false;

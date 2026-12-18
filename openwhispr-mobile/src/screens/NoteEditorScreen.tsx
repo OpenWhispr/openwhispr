@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { isMicPermissionError, showMicPermissionAlert } from '@/lib/permissions';
 import { type Href, useLocalSearchParams, useRouter } from 'expo-router';
-import { useNavigation, usePreventRemove } from 'expo-router/react-navigation';
+import { usePreventRemove } from 'expo-router/react-navigation';
 import { useLiveMeetingNoteId, useMeetingOpen } from '@/components/notes/liveMeetingNote';
 import { isMeetingBarShown, meetingBarStackOffset } from '@/components/notes/meetingBarLayout';
 import { isCaptureLeaseHeld } from '@/lib/captureLease';
@@ -200,7 +200,6 @@ export default function NoteEditorScreen({
   const { id } = useLocalSearchParams<{ id: string }>();
   const noteId = parseInt(id ?? '', 10);
   const router = useRouter();
-  const navigation = useNavigation();
   const liveMeetingNoteId = useLiveMeetingNoteId();
   const meetingOpen = useMeetingOpen();
   const handoffActive = useHandoffStore((s) => s.isActive);
@@ -991,7 +990,7 @@ export default function NoteEditorScreen({
     prevDictationCapturingRef.current = dictationCapturing;
   }, [isRecording, dictationCapturing]);
 
-  usePreventRemove(isRecording, ({ data }) => {
+  usePreventRemove(isRecording, ({ repeat }) => {
     confirmDestructive(
       'Discard recording?',
       'Leaving now will stop and discard your active dictation recording.',
@@ -999,7 +998,7 @@ export default function NoteEditorScreen({
         Promise.resolve(cancelRecording?.())
           .catch(() => undefined)
           .finally(() => {
-            navigation.dispatch(data.action);
+            repeat();
           });
       },
       { destructiveLabel: 'Discard' },

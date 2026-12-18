@@ -80,6 +80,7 @@ function toPushInput(transcript: Transcript): CreateItem {
 async function createAndAcknowledge(
   items: CreateItem[],
   checkpoint: SyncCheckpoint,
+  accountSwitchEpoch: number,
 ): Promise<void> {
   checkpoint(true);
   const created = await batchCreateTranscriptions(items.map((item) => item.payload));
@@ -105,7 +106,7 @@ async function createAndAcknowledge(
   }
 
   if (acks.length > 0) {
-    await useTranscriptStore.getState().markTranscriptionsSynced(acks);
+    await useTranscriptStore.getState().markTranscriptionsSynced(acks, accountSwitchEpoch);
   }
   if (unmatched > 0) {
     Sentry.captureMessage(
@@ -117,6 +118,7 @@ async function createAndAcknowledge(
 
 export async function pushTranscriptions(checkpoint: SyncCheckpoint = uncheckedSync): Promise<void> {
   checkpoint();
+  const accountSwitchEpoch = useTranscriptStore.getState().getAccountSwitchEpoch();
 
   const pendingDeletes = getPendingTranscriptionDeletes();
   for (let i = 0; i < pendingDeletes.length; i += PUSH_BATCH_SIZE) {
@@ -132,6 +134,8 @@ export async function pushTranscriptions(checkpoint: SyncCheckpoint = uncheckedS
       checkpoint();
       if (isPolicyCloudBackupBlocked(error) || isEndpointUnavailableStatus(error)) throw error;
       Sentry.captureException(error, { tags: { sync: 'pushTranscriptions.delete' } });
+      // Stop on transient/auth/rate-limit failures rather than hammering remaining chunks.
+      return;
     }
   }
 
@@ -143,21 +147,23 @@ export async function pushTranscriptions(checkpoint: SyncCheckpoint = uncheckedS
   for (let i = 0; i < pendingCreates.length; i += PUSH_BATCH_SIZE) {
     const chunk = pendingCreates.slice(i, i + PUSH_BATCH_SIZE);
     try {
-      await createAndAcknowledge(chunk, checkpoint);
+      await createAndAcknowledge(chunk, checkpoint, accountSwitchEpoch);
     } catch (error) {
       if (error instanceof SyncCancelledError) throw error;
       checkpoint();
       if (isPolicyCloudBackupBlocked(error) || isEndpointUnavailableStatus(error)) throw error;
       if (isTerminal(error)) {
         if (chunk.length === 1) {
-          await useTranscriptStore.getState().markTranscriptionsRejected([chunk[0].localId]);
+          await useTranscriptStore
+            .getState()
+            .markTranscriptionsRejected([chunk[0].localId], accountSwitchEpoch);
           Sentry.captureException(error, { tags: { sync: 'pushTranscriptions.create.terminal' } });
           continue;
         }
         // Isolate a single malformed row so it does not poison valid rows in the same batch.
         for (const item of chunk) {
           try {
-            await createAndAcknowledge([item], checkpoint);
+            await createAndAcknowledge([item], checkpoint, accountSwitchEpoch);
           } catch (itemError) {
             if (itemError instanceof SyncCancelledError) throw itemError;
             checkpoint();
@@ -165,17 +171,21 @@ export async function pushTranscriptions(checkpoint: SyncCheckpoint = uncheckedS
               throw itemError;
             }
             if (isTerminal(itemError)) {
-              await useTranscriptStore.getState().markTranscriptionsRejected([item.localId]);
+              await useTranscriptStore
+                .getState()
+                .markTranscriptionsRejected([item.localId], accountSwitchEpoch);
               Sentry.captureException(itemError, {
                 tags: { sync: 'pushTranscriptions.create.terminal' },
               });
             } else {
               Sentry.captureException(itemError, { tags: { sync: 'pushTranscriptions.create' } });
+              return;
             }
           }
         }
       } else {
         Sentry.captureException(error, { tags: { sync: 'pushTranscriptions.create' } });
+        return;
       }
     }
   }

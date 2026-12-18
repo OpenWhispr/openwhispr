@@ -96,22 +96,65 @@ describe('pullTranscriptions', () => {
     expect(mockSyncState.get(TRANSCRIPTIONS_CURSOR_KEY)).toBe('2026-12-05T16:00:00.500Z');
   });
 
-  it('applies delta overlap on subsequent pulls and throws SyncStalledError without saving cursor on stall', async () => {
+  it('steps +1ms past a 100-row tied-timestamp delta batch so newer rows still pull without stalling', async () => {
+    mockSyncState.set(TRANSCRIPTIONS_CURSOR_KEY, '2026-12-05T15:50:00.000Z');
+    const tiedBatch = Array.from({ length: 100 }, (_, i) =>
+      remoteRow({
+        id: `cloud-batch-${i}`,
+        client_transcription_id: `client-batch-${i}`,
+        updated_at: '2026-12-05T16:00:00.000Z',
+      }),
+    );
+    const newerRow = remoteRow({
+      id: 'cloud-newer',
+      client_transcription_id: 'client-newer',
+      updated_at: '2026-12-05T16:01:00.000Z',
+    });
+
+    mockFetchTranscriptions
+      .mockResolvedValueOnce(tiedBatch) // since = 15:49:50.000Z -> advances to 16:00:00.000Z
+      .mockResolvedValueOnce(tiedBatch) // since = 16:00:00.000Z (inclusive >=) -> steps to 16:00:00.001Z
+      .mockResolvedValueOnce([newerRow]); // since = 16:00:00.001Z -> returns newer row
+
+    await pullTranscriptions();
+
+    expect(mockFetchTranscriptions).toHaveBeenNthCalledWith(1, {
+      limit: 100,
+      since: '2026-12-05T15:49:50.000Z',
+    });
+    expect(mockFetchTranscriptions).toHaveBeenNthCalledWith(2, {
+      limit: 100,
+      since: '2026-12-05T16:00:00.000Z',
+    });
+    expect(mockFetchTranscriptions).toHaveBeenNthCalledWith(3, {
+      limit: 100,
+      since: '2026-12-05T16:00:00.001Z',
+    });
+    expect(mockSyncState.get(TRANSCRIPTIONS_CURSOR_KEY)).toBe('2026-12-05T16:01:00.000Z');
+  });
+
+  it('applies delta overlap on subsequent pulls and throws SyncStalledError when the server ignores since', async () => {
     mockSyncState.set(TRANSCRIPTIONS_CURSOR_KEY, '2026-12-05T16:00:00.000Z');
     const stuckPage = Array.from({ length: 100 }, (_, i) =>
       remoteRow({
         id: `cloud-${i}`,
-        // Matches overlap-adjusted cursor so nextCursor === cursor triggers stall.
+        // Server ignores since and keeps returning rows at the overlap-adjusted timestamp.
         updated_at: '2026-12-05T15:59:50.000Z',
       }),
     );
-    mockFetchTranscriptions.mockResolvedValueOnce(stuckPage);
+    mockFetchTranscriptions
+      .mockResolvedValueOnce(stuckPage)
+      .mockResolvedValueOnce(stuckPage);
 
     await expect(pullTranscriptions()).rejects.toBeInstanceOf(SyncStalledError);
 
-    expect(mockFetchTranscriptions).toHaveBeenCalledWith({
+    expect(mockFetchTranscriptions).toHaveBeenNthCalledWith(1, {
       limit: 100,
       since: '2026-12-05T15:59:50.000Z',
+    });
+    expect(mockFetchTranscriptions).toHaveBeenNthCalledWith(2, {
+      limit: 100,
+      since: '2026-12-05T15:59:50.001Z',
     });
     expect(mockSyncState.get(TRANSCRIPTIONS_CURSOR_KEY)).toBe('2026-12-05T16:00:00.000Z');
   });

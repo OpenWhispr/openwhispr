@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { Transcript } from '@/types';
 
@@ -328,7 +328,60 @@ describe('HomeScreen recent transcriptions', () => {
     act(() => {
       latestTranscriptModalProps.onDismiss?.();
     });
-    expect(mockRouterPush).toHaveBeenCalledWith('/(tabs)/(notes)/99');
+    expect(mockRouterPush).toHaveBeenCalledWith('/(tabs)/(notes)/99', { withAnchor: true });
+  });
+
+  it('guards Android Save Note against double-taps and navigates with withAnchor', () => {
+    jest.clearAllMocks();
+    const originalOs = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+    try {
+      mockTranscriptStoreState.transcripts = [
+        {
+          id: 't-android',
+          text: 'Android reminder note',
+          createdAt: 1000,
+          updatedAt: 1000,
+          provider: 'cloud',
+        },
+      ];
+      render(<HomeScreen />);
+
+      fireEvent.press(screen.getByText('Android reminder note'));
+      act(() => {
+        latestTranscriptModalProps.onSaveAsNote?.('Android reminder note');
+        latestTranscriptModalProps.onSaveAsNote?.('Android reminder note');
+      });
+
+      expect(mockCreateNote).toHaveBeenCalledTimes(1);
+      expect(mockRouterPush).toHaveBeenCalledTimes(1);
+      expect(mockRouterPush).toHaveBeenCalledWith('/(tabs)/(notes)/99', { withAnchor: true });
+    } finally {
+      Object.defineProperty(Platform, 'OS', { value: originalOs, configurable: true });
+    }
+  });
+
+  it('resets pagination back to 30 after history is cleared', () => {
+    const makeItems = (count: number): Transcript[] =>
+      Array.from({ length: count }, (_, index) => ({
+        id: String(index),
+        text: `Dictation ${index}`,
+        createdAt: index,
+        updatedAt: index,
+        provider: 'cloud',
+      }));
+    mockTranscriptStoreState.transcripts = makeItems(65);
+    const view = render(<HomeScreen />);
+
+    fireEvent.press(screen.getByTestId('home-history-load-more'));
+    expect(screen.getAllByText(/^Dictation \d+$/)).toHaveLength(60);
+
+    mockTranscriptStoreState.transcripts = [];
+    view.rerender(<HomeScreen />);
+
+    mockTranscriptStoreState.transcripts = makeItems(65);
+    view.rerender(<HomeScreen />);
+    expect(screen.getAllByText(/^Dictation \d+$/)).toHaveLength(30);
   });
 });
 
