@@ -22,6 +22,21 @@ const {
 
 const WEBSOCKET_TIMEOUT_MS = 15000;
 const DISCONNECT_TIMEOUT_MS = 3000;
+// The commit-settle wait at stop scales with the audio the server still has
+// to transcribe, mirroring the Hosted STT route's final deadline
+// (hostedSttStreaming.js: 5000 + audioSeconds * 100, capped at MAX_FINAL_WAIT_MS
+// = 30000). A busy server that runs slower than real time (e.g. a 4 s turn
+// behind a queue) must not drop the last sentence, so the wait is the 3 s base
+// plus 100 ms per second of audio sent, capped at the upstream-hosted 30 s.
+const DISCONNECT_TIMEOUT_MAX_MS = 30000;
+const DISCONNECT_TIMEOUT_MS_PER_AUDIO_SECOND = 100;
+function disconnectCommitTimeoutMs(audioBytesSent, bytesPerSecond = SAMPLE_RATE * 2) {
+  const audioSeconds = bytesPerSecond > 0 ? audioBytesSent / bytesPerSecond : 0;
+  return Math.min(
+    DISCONNECT_TIMEOUT_MAX_MS,
+    DISCONNECT_TIMEOUT_MS + audioSeconds * DISCONNECT_TIMEOUT_MS_PER_AUDIO_SECOND
+  );
+}
 // gpt-live-transcribe acks a commit only once every appended byte is
 // transcribed, and it ran at 0.3–0.8x real time in testing, so its final trails
 // the stop by a large fraction of the dictation length (partials keep streaming
@@ -218,6 +233,7 @@ class OpenAIRealtimeStreaming {
       createSocket,
       streamLabel,
       vadThreshold,
+      url: customUrl,
     } = options;
     if (!apiKey && !createSocket) throw new Error(`${this.providerLabel} API key is required`);
 
@@ -304,7 +320,8 @@ class OpenAIRealtimeStreaming {
           })
         : null;
 
-    const url = "wss://api.openai.com/v1/realtime?intent=transcription";
+    // An explicit custom endpoint URL (Custom tab realtime) outranks OpenAI.
+    const url = customUrl || "wss://api.openai.com/v1/realtime?intent=transcription";
     debugLogger.debug(`${this.providerLabel} connecting`, this._logContext({ model: this.model }));
 
     // Attested providers (Tinfoil) supply their socket via an async factory.
@@ -1071,7 +1088,7 @@ class OpenAIRealtimeStreaming {
               this._logContext()
             );
             done();
-          }, DISCONNECT_TIMEOUT_MS);
+          }, disconnectCommitTimeoutMs(this.audioBytesSent));
 
           // VAD can have several committed turns still transcribing. A terminal
           // event ends the wait only after all known items have settled and,
@@ -1249,6 +1266,7 @@ class OpenAIRealtimeStreaming {
 }
 
 module.exports = OpenAIRealtimeStreaming;
+module.exports.disconnectCommitTimeoutMs = disconnectCommitTimeoutMs;
 module.exports.normalizeLanguage = normalizeLanguage;
 module.exports.hasAudiblePcm = hasAudiblePcm;
 module.exports.computeMeanLogprob = computeMeanLogprob;
