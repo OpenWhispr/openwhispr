@@ -2590,11 +2590,6 @@ declare global {
         model?: string;
         audioBytesSent?: number;
         asrFinalMs?: number;
-        cleanupStatus?: "complete" | "fallback" | "skipped";
-        cleanupText?: string;
-        cleanupError?: string;
-        cleanup?: Record<string, unknown>;
-        cleanupOptions?: Record<string, unknown>;
         error?: string;
       }>;
       geminiStreamingStop?: () => Promise<{

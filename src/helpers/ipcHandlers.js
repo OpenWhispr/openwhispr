@@ -8046,17 +8046,8 @@ class IPCHandlers {
           await Promise.all(
             pairs.map(({ streaming, secret, source }) =>
               streaming.connect({
-                ...(secret && typeof secret === "object"
-                  ? {
-                      apiKey: secret.token,
-                      token: secret.token,
-                      gatewayUrl: secret.gatewayUrl || secret.websocketUrl,
-                      websocketUrl: secret.gatewayUrl || secret.websocketUrl,
-                      resolvedModel: secret.model,
-                      targetLanguage: secret.targetLanguage,
-                      omitLanguage: secret.omitLanguage,
-                    }
-                  : { apiKey: secret, token: secret }),
+                apiKey: secret,
+                token: secret,
                 ...withMeetingSourceConnectOpts(connectOpts, source, options.provider),
               })
             )
@@ -8356,17 +8347,8 @@ class IPCHandlers {
         const connected = Promise.all(
           tracks.map(({ stream, secret, source }) =>
             stream.connect({
-              ...(secret && typeof secret === "object"
-                ? {
-                    apiKey: secret.token,
-                    token: secret.token,
-                    gatewayUrl: secret.gatewayUrl || secret.websocketUrl,
-                    websocketUrl: secret.gatewayUrl || secret.websocketUrl,
-                    resolvedModel: secret.model,
-                    targetLanguage: secret.targetLanguage,
-                    omitLanguage: secret.omitLanguage,
-                  }
-                : { apiKey: secret, token: secret }),
+              apiKey: secret,
+              token: secret,
               ...withMeetingSourceConnectOpts(connectOpts, source, options.provider),
             })
           )
@@ -13728,22 +13710,19 @@ class IPCHandlers {
       return streaming;
     };
 
-    // Managed tokens are constrained to the server's existing model. BYOK can
-    // select newly published compatible models, each requiring its own socket.
+    // Each model needs its own socket.
     const geminiConnectionModel = resolveGeminiLiveModel;
-    // A warm socket cannot cross credentials, modes, models, languages, dictionaries,
-    // or combined cleanup options.
+    // A warm socket cannot cross credentials, models, modes, languages or dictionaries.
     const geminiConnectionKey = (options) =>
       JSON.stringify([
-        options.mode === "byok" ? `byok:${credentialGeneration}` : "managed",
+        credentialGeneration,
         geminiConnectionModel(options),
-        options.mode === "byok" && options.geminiMode === "smart" ? "smart" : "verbatim",
+        options.geminiMode === "smart" ? "smart" : "verbatim",
         options.language || "",
         (options.keyterms || [])
           .map((term) => String(term).trim())
           .filter(Boolean)
           .slice(-100),
-        options.mode === "byok" ? null : options.pipelineOptions || null,
       ]);
 
     const isGeminiSocketWarm = (streaming) =>
@@ -13781,8 +13760,6 @@ class IPCHandlers {
             mode: "byok",
             token: acquired,
             model: geminiConnectionModel(options),
-            refreshToken: () =>
-              fetchRealtimeToken(event, tokenOptions, { signal: controller.signal }),
           }),
           controller.signal
         );
@@ -13966,42 +13943,13 @@ class IPCHandlers {
       }
     });
 
-    const formatGeminiFinalizePayload = (streaming, result) => {
-      const model = streaming?.currentModel || GEMINI_LIVE_MODEL;
-      const audioBytesSent = streaming?.audioBytesSent || 0;
-      const gwCleanup = result?.cleanup;
-      const cleanupOptions = streaming?.cleanupOptions;
-      const cleanupMeta =
-        gwCleanup && typeof gwCleanup === "object"
-          ? {
-              status: gwCleanup.status,
-              ...(gwCleanup.model ? { model: gwCleanup.model } : {}),
-              ...(Number.isFinite(gwCleanup.processingMs)
-                ? { processingMs: gwCleanup.processingMs }
-                : {}),
-              ...(Number.isFinite(gwCleanup.inputTokens)
-                ? { inputTokens: gwCleanup.inputTokens }
-                : {}),
-              ...(Number.isFinite(gwCleanup.outputTokens)
-                ? { outputTokens: gwCleanup.outputTokens }
-                : {}),
-            }
-          : undefined;
-      return {
-        success: true,
-        text: result?.text || "",
-        model,
-        audioBytesSent,
-        ...(Number.isFinite(result?.asrFinalMs) ? { asrFinalMs: result.asrFinalMs } : {}),
-        ...(cleanupMeta ? { cleanup: cleanupMeta } : {}),
-        ...(gwCleanup?.status ? { cleanupStatus: gwCleanup.status } : {}),
-        ...(typeof gwCleanup?.text === "string" ? { cleanupText: gwCleanup.text } : {}),
-        ...(typeof gwCleanup?.error === "string" && gwCleanup?.status !== "fallback"
-          ? { cleanupError: gwCleanup.error }
-          : {}),
-        ...(cleanupOptions ? { cleanupOptions } : {}),
-      };
-    };
+    const formatGeminiFinalizePayload = (streaming, result) => ({
+      success: true,
+      text: result?.text || "",
+      model: streaming?.currentModel || GEMINI_LIVE_MODEL,
+      audioBytesSent: streaming?.audioBytesSent || 0,
+      ...(Number.isFinite(result?.asrFinalMs) ? { asrFinalMs: result.asrFinalMs } : {}),
+    });
 
     ipcMain.on("gemini-streaming-finalize", () => {
       this.geminiStreaming?.finalize();
