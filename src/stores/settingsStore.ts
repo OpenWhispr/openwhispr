@@ -611,8 +611,7 @@ migrateMeetingFollowFlags();
 // persists is available to copy. Before this context existed the upload page
 // used the base dictation settings, so copy each value the user actually set
 // into the matching `upload*` key. Fresh installs have no base keys persisted,
-// so nothing is copied and the upload context falls through to its OpenWhispr
-// Cloud defaults.
+// so the upload context keeps its local defaults.
 const UPLOAD_TRANSCRIPTION_PAIRS: ReadonlyArray<[string, string]> = [
   ["useLocalWhisper", "uploadUseLocalWhisper"],
   ["whisperModel", "uploadWhisperModel"],
@@ -674,30 +673,16 @@ function migrateScopedSelfHosted() {
 
 migrateScopedSelfHosted();
 
-// Dictation and upload render `*TranscriptionMode` in their picker but route on
-// `*UseLocalWhisper` (audioManager, fileTranscription) and `*CloudTranscriptionMode`
-// (the `isOpenWhisprCloud` test), so routing can disagree with what the user sees
-// (#2086). Must run after the upload one-shot copy, which mirrors the dictation
-// keys desync-and-all and then latches.
-//
-// Note Recording is excluded: resolveMeetingTranscriptionOptions branches on
-// `meetingTranscriptionMode`, the key MeetingSettings renders, so it cannot
-// disagree, and no router reads `meetingUseLocalWhisper`.
-//
-// Never complete either rule symmetrically — it would start uploading audio from
-// profiles that exist: the mode-less Settings toggle wrote the local flag alone
-// until 6fb0c906, and ProviderSetupStep writes `cloudTranscriptionMode` before the
-// commit that derives the mode.
+// Honor the local choice in the flag used by dictation and uploads after copying.
+// Never enable uploads on the basis of a stale mode. Meetings use the mode directly.
 const TRANSCRIPTION_ROUTING_KEYS: ReadonlyArray<{
   mode: keyof SettingsState;
   useLocal: keyof SettingsState;
-  cloudMode: keyof SettingsState;
 }> = [
-  { mode: "transcriptionMode", useLocal: "useLocalWhisper", cloudMode: "cloudTranscriptionMode" },
+  { mode: "transcriptionMode", useLocal: "useLocalWhisper" },
   {
     mode: "uploadTranscriptionMode",
     useLocal: "uploadUseLocalWhisper",
-    cloudMode: "uploadCloudTranscriptionMode",
   },
 ];
 
@@ -709,15 +694,6 @@ function reconcileTranscriptionRouting(): void {
     if (mode === "local" && localStorage.getItem(keys.useLocal) !== "true") {
       localStorage.setItem(keys.useLocal, "true");
       repaired.push(keys.useLocal);
-    }
-    // Stored value, not the upload resolver's inherited one: these modes are only
-    // derivable when the scope's own cloud key is set, so unset is not a desync.
-    if (
-      (mode === "providers" || mode === "self-hosted") &&
-      localStorage.getItem(keys.cloudMode) === "openwhispr"
-    ) {
-      localStorage.setItem(keys.cloudMode, "byok");
-      repaired.push(keys.cloudMode);
     }
   }
   if (repaired.length === 0) return;
@@ -886,32 +862,8 @@ function seedDictationAgentScopeFromChat() {
 
 seedDictationAgentScopeFromChat();
 
-// Builds before 1.10.0 ran migrateMeetingFollowFlags() before
-// migrateProviderSettings() had created `transcriptionMode` / `reasoningMode`,
-// so a profile upgrading straight from ≤1.6.7 copied every Note Recording key
-// except the two modes and then latched the follow flags.
-//
-// The two modes fail differently when absent, so they are healed differently.
-// `meetingTranscriptionMode` has no fallback: selectResolvedMeetingTranscription
-// passes it straight through and the store default sends note recordings to
-// OpenWhispr Cloud, so every mode is reconstructed from the snapshot the copy
-// did write — with the same functions migrateProviderSettings() uses, not from
-// today's dictation keys, which the user may have changed since.
-// `noteFormattingMode` does have one: an absent mode reads "openwhispr", but
-// selectIsCloudNoteFormattingMode also requires cloudMode "openwhispr", and the
-// copied cloudMode is "byok", so buildNoteFormattingOverrides emits no provider
-// and processText dispatches from the dictation-cleanup scope. Note formatting
-// therefore follows cleanup rather than leaking, and the only cohort at risk is
-// one whose reasoning snapshot was local and whose cleanup has since moved
-// cloud-ward. So that mode is healed local-ward only: pinning a cloud snapshot
-// would override a since-local cleanup and send note text to a third party.
-//
-// Runs after migrateLLMScopeKeys() so a pre-1.7.0 profile's reasoning snapshot
-// is under its final `noteFormatting*` names. `noteFormattingCloudMode` is the
-// reasoning-side signal: the scope editor can write the provider alone but only
-// ever writes cloudMode together with mode. Idempotent — writing a mode retires
-// its own guard — and it never touches `meetingUseLocalWhisper`, which no router
-// reads but which rule two below depends on.
+// Recover a missing meeting mode from its own snapshot. Only repair note
+// formatting toward local, so a change of cleanup provider cannot upload notes.
 function healSkippedMeetingFollowModes(): Record<string, InferenceMode> {
   if (!isBrowser) return {};
   const healed: Record<string, InferenceMode> = {};
@@ -995,8 +947,8 @@ function migrateRetiredCloudModels() {
       .map(({ storeKeys }) => storeKeys)
       .filter(({ mode }) => {
         const storedMode = localStorage.getItem(mode);
-        // An unset mode loads as the default, openwhispr.
-        return !storedMode || usesCloudModelCatalog(storedMode);
+        // A missing mode uses the local default.
+        return usesCloudModelCatalog(storedMode || "local");
       })
   );
   if (swept.length === 0) return;
@@ -2289,7 +2241,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     const meetingProvider = s.meetingCloudTranscriptionProvider || s.cloudTranscriptionProvider;
     if (
       providerId !== s.cloudTranscriptionProvider &&
-      providerId !== "openwhispr" &&
       !canInheritDictationProviderForMeeting(providerId) &&
       meetingProviders.includes(meetingProvider)
     ) {
@@ -2324,8 +2275,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     const remembered = memory[`${context}:${providerId}`];
     if (context === "dictation") s.setCloudTranscriptionProvider(providerId);
     else setStringSetting(keys.provider, providerId);
-    // OpenWhispr Cloud is not a catalog provider: it has no model to restore or default to.
-    if (providerId === "openwhispr") return;
     setStringSetting(
       keys.model,
       remembered &&
@@ -2855,9 +2804,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       remoteTranscriptionUrl,
       remoteTranscriptionModel,
     } = useSettingsStore.getState();
-    // Each Settings tab selects on its InferenceMode field, so set it for every
-    // scope — otherwise the UI keeps showing the previous mode (e.g. OpenWhispr
-    // Cloud) even though the cloud routing now points at the new provider.
+    // Keep each scope’s picker in sync with its new transcription route.
     const mode = deriveTranscriptionMode(
       useLocalWhisper,
       cloudTranscriptionMode,
@@ -2937,13 +2884,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   // one provider so PHI never reaches a second LLM (e.g. Corti for medical providers).
   setCloudReasoningForAllScopes: (settings) => {
     const s = useSettingsStore.getState();
-    // Onboarding routes every scope to the local runtime or the enterprise
-    // provider by passing "local"/"enterprise" as cleanupCloudMode. Those are
-    // InferenceModes of their own, not cloud routings — deriveReasoningMode
-    // collapses everything non-byok to "openwhispr", which would misroute
-    // privacy-local and manual-enterprise setups to the managed cloud. Map them
-    // straight through and keep them out of the *CloudMode fields, which only
-    // ever hold real cloud routings ("openwhispr"/"byok").
+    // Apply local and enterprise directly without changing the saved BYOK routing.
     const requestedCloudMode = settings.cleanupCloudMode ?? s.cleanupCloudMode;
     const isDirectMode = requestedCloudMode === "local" || requestedCloudMode === "enterprise";
     // Derive the mode from the incoming patch (falling back to current state) so
@@ -3668,8 +3609,6 @@ export function reconcileRetiredCloudModelSelections(): void {
     const replacement =
       retiredReplacement("cloudProviders", provider, model, cloudProviders) ??
       (isAwaitingLlmCatalog(model) ? null : pickDefaultModelId(providerDef));
-    // An OpenWhispr Cloud scope only stores this pair and never sends it, so moving it
-    // is not news to its user.
     if (replacement)
       repoint(
         "cloudProviders",
@@ -4429,51 +4368,3 @@ export async function initializeSettings(): Promise<void> {
     );
   }
 }
-
-// OpenWhispr Cloud needs an OpenWhispr account, so a build without accounts
-// (src/config/accounts.ts) moves every selection still on Cloud, the default
-// included, to this device: speech to the local engine, and each AI scope to
-// local with no model, which is how Settings and onboarding write a scope that
-// is off. The user then picks a local model, their own provider key or a
-// self-hosted server. The Voice Assistant's screen scope is left alone: with no
-// model of its own it follows the Voice Assistant's.
-const CLOUD_FREE_LLM_SCOPES: InferenceScope[] = [
-  "dictationCleanup",
-  "dictationAgent",
-  "noteFormatting",
-  "chatIntelligence",
-  "dictationTranslation",
-];
-
-export function moveCloudSelectionsToDevice(): void {
-  if (!isBrowser) return;
-  localStorage.removeItem("isSignedIn");
-  const state = useSettingsStore.getState();
-  const moved: string[] = [];
-  if (localStorage.getItem("transcriptionMode") === "openwhispr") {
-    state.setTranscriptionMode("local");
-    state.setUseLocalWhisper(true);
-    moved.push("transcriptionMode");
-  }
-  if (localStorage.getItem("uploadTranscriptionMode") === "openwhispr") {
-    state.setUploadTranscriptionMode("local");
-    state.setUploadUseLocalWhisper(true);
-    moved.push("uploadTranscriptionMode");
-  }
-  if (localStorage.getItem("meetingTranscriptionMode") === "openwhispr") {
-    state.setMeetingTranscriptionMode("local");
-    state.setMeetingUseLocalWhisper(true);
-    moved.push("meetingTranscriptionMode");
-  }
-  for (const scope of CLOUD_FREE_LLM_SCOPES) {
-    const modeKey = INFERENCE_SCOPES[scope].storeKeys.mode as keyof SettingsState;
-    if (localStorage.getItem(modeKey) !== "openwhispr") continue;
-    setResolvedLLMConfig(scope, { mode: "local", provider: "", model: "" });
-    moved.push(modeKey as string);
-  }
-  if (moved.length > 0) {
-    logger.info("Moved OpenWhispr Cloud selections to this device", { keys: moved }, "settings");
-  }
-}
-
-moveCloudSelectionsToDevice();

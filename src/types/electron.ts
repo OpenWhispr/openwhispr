@@ -140,7 +140,7 @@ export interface DictationRealtimeSessionOptions {
   provider: string;
   baseUrl?: string;
   model?: string;
-  mode?: "byok" | "openwhispr";
+  mode?: "byok";
   transcriptionMode?: string;
   language?: string;
   sampleRate?: number;
@@ -318,7 +318,7 @@ export interface TranscriptionItem {
   deleted_at: string | null;
 }
 
-export type AnalyticsMode = "local" | "openwhispr_cloud" | "byok" | "self_hosted" | "unknown";
+export type AnalyticsMode = "local" | "byok" | "self_hosted" | "unknown";
 
 export interface AnalyticsEventInput {
   eventId: string;

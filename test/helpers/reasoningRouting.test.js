@@ -13,9 +13,9 @@ test("byok custom provider maps to the self-hosted mode", async () => {
   assert.equal(deriveReasoningMode("byok", "custom"), "self-hosted");
 });
 
-test("a saved openwhispr cloud mode maps to the local mode", async () => {
+test("an unknown routing mode maps to the local mode", async () => {
   const { deriveReasoningMode } = await load();
-  assert.equal(deriveReasoningMode("openwhispr", "corti"), "local");
+  assert.equal(deriveReasoningMode("unknown", "corti"), "local");
 });
 
 test("fan-out routes provider, model and mode to all five scopes", async () => {
@@ -85,14 +85,14 @@ test("fan-out with partial settings only mirrors the provided routing fields", a
     dictationAgent,
     chatIntelligence,
     dictationTranslation,
-  } = buildReasoningScopePatches({ useCleanupModel: true }, "openwhispr");
+  } = buildReasoningScopePatches({ useCleanupModel: true }, "local");
 
   assert.equal(dictationCleanup.useCleanupModel, true);
-  assert.equal(dictationCleanup.cleanupMode, "openwhispr");
+  assert.equal(dictationCleanup.cleanupMode, "local");
   assert.equal("cleanupProvider" in dictationCleanup, false);
 
   for (const scope of [noteFormatting, dictationAgent, chatIntelligence, dictationTranslation]) {
-    assert.deepEqual(scope, { mode: "openwhispr" });
+    assert.deepEqual(scope, { mode: "local" });
   }
 });
 
