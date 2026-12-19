@@ -1,16 +1,12 @@
 const { clipboard, systemPreferences } = require("electron");
-const { spawn, spawnSync } = require("child_process");
+const { spawn } = require("child_process");
 const { randomUUID } = require("crypto");
 const { killProcess } = require("../utils/process");
 const path = require("path");
 const fs = require("fs");
-const os = require("os");
 const debugLogger = require("./debugLogger");
-const { getUserTempDir } = require("./safeTempDir");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
 const { queryPostEventAccess } = require("./settingsWindowState");
-
-const CACHE_TTL_MS = 30000;
 
 // isTrustedAccessibilityClient() is a cheap synchronous syscall (the macOS 27.3
 // input-posting check behind it spawns a short-lived helper), so the cache only
@@ -23,16 +19,7 @@ function pasteCancelledError() {
 
 const PASTE_DELAYS = {
   darwin: 120,
-  win32_fast: 10,
-  win32_pwsh: 40,
-  linux: 50,
 };
-
-// How long a Linux paste or copy waits for the user to let go of held modifiers
-// before giving up and leaving the text on the clipboard. Covers someone still
-// resting on the rest of a push-to-talk chord; a key held on purpose past this
-// surfaces as an unpasted transcript instead of an indefinite wait.
-const MODIFIER_RELEASE_WAIT_MS = 1500;
 
 // How long the macOS fast-paste binary keeps the transcript as a pasteboard
 // promise, waiting for the target to read it (`--await-read` in
@@ -52,27 +39,11 @@ const RESTORE_DELAYS = {
   // transient marker) can't trigger a restore before the target pastes.
   darwin_after_read: 50,
   darwin: 450,
-  win32_pwsh: 500,
-  linux: 800,
-  linux_kde_wayland: 1200,
 };
 
-// VS Code can expose its class on Wayland without an X11 PID. In that case
-// the process-based Electron check cannot recognize its integrated terminal.
-// Match complete identities so unrelated apps containing "code" are unaffected.
-const LINUX_VSCODE_CLASSES = new Set([
-  "code",
-  "code-insiders",
-  "code - insiders",
-  "code-oss",
-  "code - oss",
-  "com.microsoft.vscode",
-]);
-
-// Window classes that identify terminal emulators, which expect
-// Ctrl+Shift+V/C instead of Ctrl+V/C. Mirrors terminal_classes in
-// resources/linux-fast-paste.c — keep the two lists in sync.
-const LINUX_TERMINAL_CLASSES = [
+// Never deliver an assistant answer into a shell prompt.
+const TERMINAL_SIGNATURES = [
+  "iterm",
   "konsole",
   "gnome-terminal",
   "terminal",
@@ -104,43 +75,21 @@ const LINUX_TERMINAL_CLASSES = [
   "xst",
   "stterm",
 ];
-
-// macOS reports localized app names rather than window classes, and iTerm2 has
-// no entry above because it has no Linux window class. Matching it on Linux too
-// is harmless — no such window class exists there.
-const TERMINAL_SIGNATURES = [...LINUX_TERMINAL_CLASSES, "iterm"];
-
-// Omarchy gives terminal-launched apps their own IDs instead of the emulator's
-// class. Keep these prefixes in sync with resources/linux-fast-paste.c.
-const OMARCHY_TERMINAL_PREFIXES = ["org.omarchy.", "tui."];
-
-function isOmarchyTerminalSignature(signature) {
-  const normalized = String(signature || "").toLowerCase();
-  return OMARCHY_TERMINAL_PREFIXES.some((prefix) => normalized.startsWith(prefix));
-}
-
-function writeClipboardInRenderer(webContents, text) {
-  if (!webContents || !webContents.executeJavaScript) {
-    return Promise.reject(new Error("Invalid webContents for clipboard write"));
-  }
-  const escaped = JSON.stringify(text);
-  return webContents.executeJavaScript(`navigator.clipboard.writeText(${escaped})`);
-}
 class ClipboardManager {
   constructor() {
     this.accessibilityCache = { value: null, expiresAt: 0 };
     this.postEventAccess = null;
-    this.commandAvailabilityCache = new Map();
+
     this.fastPastePath = null;
     this.fastPasteChecked = false;
     this.pasteQueue = Promise.resolve();
   }
 
-  // Accepts a Linux window class or a macOS app name. A short name like "st" would
+  // Matches macOS app names. A short name like "st" would
   // match inside unrelated names ("com.system76.CosmicEdit"), so it must be a whole word.
   isTerminalSignature(signature) {
     if (!signature) return false;
-    if (isOmarchyTerminalSignature(signature)) return true;
+
     const normalized = String(signature).toLowerCase();
     const words = normalized.split(/[^a-z0-9]+/);
     return TERMINAL_SIGNATURES.some((term) =>
@@ -322,31 +271,6 @@ class ClipboardManager {
     }
   }
 
-  commandExists(cmd) {
-    const now = Date.now();
-    const cached = this.commandAvailabilityCache.get(cmd);
-    if (cached && now < cached.expiresAt) {
-      return cached.exists;
-    }
-    try {
-      const res = spawnSync("sh", ["-c", `command -v ${cmd}`], {
-        stdio: "ignore",
-      });
-      const exists = res.status === 0;
-      this.commandAvailabilityCache.set(cmd, {
-        exists,
-        expiresAt: now + CACHE_TTL_MS,
-      });
-      return exists;
-    } catch {
-      this.commandAvailabilityCache.set(cmd, {
-        exists: false,
-        expiresAt: now + CACHE_TTL_MS,
-      });
-      return false;
-    }
-  }
-
   async pasteText(text, options = {}) {
     return this._runClipboardOperation(
       () => this._pasteText(text, options),
@@ -392,16 +316,13 @@ class ClipboardManager {
     const startTime = Date.now();
     const platform = process.platform;
     let method = "unknown";
-    const webContents = options.webContents;
     const allowClipboardFallback = options.allowClipboardFallback === true;
     let originalClipboard = null;
-    let originalPrimary = null;
 
     try {
       if (options.isCancelled?.()) throw pasteCancelledError();
       const shouldRestore = options.restoreClipboard !== false;
       originalClipboard = shouldRestore ? this._saveClipboard() : null;
-      originalPrimary = null;
       if (shouldRestore) {
         this.safeLog("💾 Saved original clipboard:", originalClipboard.type);
       }
@@ -411,9 +332,6 @@ class ClipboardManager {
       // here would let clipboard managers and Universal Clipboard pick it up.
       const fastPasteHoldsTranscript = shouldRestore && !!this.resolveFastPasteBinary();
 
-      // Apps paste the clipboard; terminals given Shift+Insert (niri always sends it)
-      // paste the primary selection.
-      const waylandWrites = { clipboard: false, primary: false };
       if (!fastPasteHoldsTranscript) {
         clipboard.writeText(text);
       }
@@ -421,55 +339,53 @@ class ClipboardManager {
 
       let pasteResult = { restoreComplete: Promise.resolve() };
 
-      {
-        method = this.resolveFastPasteBinary() ? "cgevent" : "applescript";
-        this.safeLog("🔍 Checking accessibility permissions for paste operation...");
-        const hasPermissions = await this.checkAccessibilityPermissions(
-          allowClipboardFallback || options.silentAccessibilityCheck === true
-        );
-        if (options.isCancelled?.()) throw pasteCancelledError();
+      method = this.resolveFastPasteBinary() ? "cgevent" : "applescript";
+      this.safeLog("🔍 Checking accessibility permissions for paste operation...");
+      const hasPermissions = await this.checkAccessibilityPermissions(
+        allowClipboardFallback || options.silentAccessibilityCheck === true
+      );
+      if (options.isCancelled?.()) throw pasteCancelledError();
 
-        if (!hasPermissions) {
-          if (fastPasteHoldsTranscript) clipboard.writeText(text);
-          this.safeLog("⚠️ No accessibility permissions - text copied to clipboard only");
-          if (allowClipboardFallback) {
-            this.safeLog("✅ Clipboard fallback used (manual paste required)");
-            return {
-              restoreComplete: Promise.resolve(),
-              pasted: false,
-              reason: "accessibility-missing",
-            };
-          }
-          const errorMsg =
-            "Accessibility permissions required for automatic pasting. Text has been copied to clipboard - please paste manually with Cmd+V.";
-          throw Object.assign(new Error(errorMsg), {
-            code: "ACCESSIBILITY_PERMISSION_REQUIRED",
-            clipboardCopied: true,
-          });
+      if (!hasPermissions) {
+        if (fastPasteHoldsTranscript) clipboard.writeText(text);
+        this.safeLog("⚠️ No accessibility permissions - text copied to clipboard only");
+        if (allowClipboardFallback) {
+          this.safeLog("✅ Clipboard fallback used (manual paste required)");
+          return {
+            restoreComplete: Promise.resolve(),
+            pasted: false,
+            reason: "accessibility-missing",
+          };
         }
+        const errorMsg =
+          "Accessibility permissions required for automatic pasting. Text has been copied to clipboard - please paste manually with Cmd+V.";
+        throw Object.assign(new Error(errorMsg), {
+          code: "ACCESSIBILITY_PERMISSION_REQUIRED",
+          clipboardCopied: true,
+        });
+      }
 
-        this.safeLog("✅ Permissions granted, attempting to paste...");
-        try {
-          pasteResult = await this.pasteMacOS(originalClipboard, {
-            ...options,
-            expectedClipboardText: text,
-          });
-          method = pasteResult?.method || method;
-        } catch (firstError) {
-          if (firstError?.code === "PASTE_TARGET_CHANGED") throw firstError;
-          if (firstError?.code === "PASTE_CANCELLED" || options.isCancelled?.()) {
-            throw pasteCancelledError();
-          }
-          if (firstError?.pasteMayHavePosted) throw firstError;
-          this.safeLog("⚠️ First paste attempt failed, retrying...", firstError?.message);
-          clipboard.writeText(text);
-          await new Promise((r) => setTimeout(r, 200));
-          pasteResult = await this.pasteMacOS(originalClipboard, {
-            ...options,
-            expectedClipboardText: text,
-          });
-          method = pasteResult?.method || method;
+      this.safeLog("✅ Permissions granted, attempting to paste...");
+      try {
+        pasteResult = await this.pasteMacOS(originalClipboard, {
+          ...options,
+          expectedClipboardText: text,
+        });
+        method = pasteResult?.method || method;
+      } catch (firstError) {
+        if (firstError?.code === "PASTE_TARGET_CHANGED") throw firstError;
+        if (firstError?.code === "PASTE_CANCELLED" || options.isCancelled?.()) {
+          throw pasteCancelledError();
         }
+        if (firstError?.pasteMayHavePosted) throw firstError;
+        this.safeLog("⚠️ First paste attempt failed, retrying...", firstError?.message);
+        clipboard.writeText(text);
+        await new Promise((r) => setTimeout(r, 200));
+        pasteResult = await this.pasteMacOS(originalClipboard, {
+          ...options,
+          expectedClipboardText: text,
+        });
+        method = pasteResult?.method || method;
       }
 
       this.safeLog("✅ Paste operation complete", {
@@ -546,7 +462,16 @@ class ClipboardManager {
         let settleRead = null;
         // Before that, a failed binary leaves the transcript for the fallback or the user.
         const keepTranscript = () => {
-          if (session && !options.isCancelled?.()) clipboard.writeText(text);
+          if (!session || options.isCancelled?.()) return true;
+          // This callback runs after the Promise executor. Reject here if the
+          // pasteboard is unavailable, before dispatching any fallback input.
+          try {
+            clipboard.writeText(text);
+            return true;
+          } catch (error) {
+            reject(error);
+            return false;
+          }
         };
 
         if (session) {
@@ -611,7 +536,7 @@ class ClipboardManager {
               resolve({ restoreComplete: Promise.resolve() });
             }
           } else if (useFastPaste && code === 3) {
-            keepTranscript();
+            if (!keepTranscript()) return;
             this.safeLog("CGEvent paste could not resolve the active keyboard layout", {
               stderr: errorOutput.trim(),
             });
@@ -627,12 +552,12 @@ class ClipboardManager {
                 : `CGEvent paste failed (code ${code}), falling back to osascript`,
               { stderr: errorOutput.trim() }
             );
-            keepTranscript();
+            if (!keepTranscript()) return;
             this.fastPasteChecked = true;
             this.fastPastePath = null;
             this.pasteMacOSWithOsascript(originalClipboard, options).then(resolve).catch(reject);
           } else {
-            if (useFastPaste) keepTranscript();
+            if (useFastPaste && !keepTranscript()) return;
             this.accessibilityCache = { value: null, expiresAt: 0 };
             const stderr = errorOutput.trim();
             const errorMsg = `Paste failed (code ${code}${stderr ? `: ${stderr}` : ""}). Text is copied to clipboard - please paste manually with Cmd+V.`;
@@ -651,13 +576,13 @@ class ClipboardManager {
           }
           if (options.isCancelled?.()) return reject(pasteCancelledError());
           if (useFastPaste && this.canPasteWithOsascript()) {
-            keepTranscript();
+            if (!keepTranscript()) return;
             this.safeLog("CGEvent paste error, falling back to osascript");
             this.fastPasteChecked = true;
             this.fastPastePath = null;
             this.pasteMacOSWithOsascript(originalClipboard, options).then(resolve).catch(reject);
           } else {
-            if (useFastPaste) keepTranscript();
+            if (useFastPaste && !keepTranscript()) return;
             const errorMsg = `Paste command failed: ${error.message}. Text is copied to clipboard - please paste manually with Cmd+V.`;
             reject(new Error(errorMsg));
           }
@@ -672,7 +597,7 @@ class ClipboardManager {
               settleRead(null);
               return;
             }
-            keepTranscript();
+            if (!keepTranscript()) return;
             const errorMsg =
               "Paste operation timed out. Text is copied to clipboard - please paste manually with Cmd+V.";
             // PASTE_POSTED may be waiting unread in the pipe, so retrying could paste twice.
@@ -924,26 +849,20 @@ Would you like to open System Settings now?`;
     return clipboard.readText();
   }
 
-  // `xwaylandOnly`: where wl-copy is required (#2621), a write it didn't make reaches
-  // native Wayland apps only while an OpenWhispr window has focus.
-  async writeClipboard(text, webContents = null) {
+  async writeClipboard(text) {
     clipboard.writeText(text);
     return { success: true };
   }
 
   checkPasteTools() {
-    const platform = process.platform;
-
-    {
-      const fastPaste = this.resolveFastPasteBinary();
-      return {
-        platform: "darwin",
-        available: true,
-        method: fastPaste ? "cgevent" : "applescript",
-        requiresPermission: true,
-        tools: [],
-      };
-    }
+    const fastPaste = this.resolveFastPasteBinary();
+    return {
+      platform: "darwin",
+      available: true,
+      method: fastPaste ? "cgevent" : "applescript",
+      requiresPermission: true,
+      tools: [],
+    };
   }
 }
 
