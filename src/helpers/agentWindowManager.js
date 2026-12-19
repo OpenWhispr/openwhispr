@@ -4,8 +4,6 @@ const { i18nMain } = require("./i18nMain");
 const DragManager = require("./dragManager");
 const { isFromWindow } = require("./ipcSender");
 const { slackWindowTitle } = require("./connectors/slackWindowTitle");
-const { createLinuxWindowInputRegion } = require("./linuxWindowInputRegion");
-const { plasmaWorkAreas } = require("./plasmaWorkAreas");
 const { AGENT_WINDOW_CONFIG, WindowPositionUtil } = require("./windowConfig");
 const {
   AGENT_LAYOUT_SIZES,
@@ -64,8 +62,6 @@ class AgentWindowManager {
     // Bumped by every hide, so a show still resolving its display can't undo it.
     this.showGeneration = 0;
     this.inputRegion = null;
-    this.linuxFocusRequest = null;
-    this.linuxFocusRetry = null;
     this.displayListening = false;
     this.refit = () => this._refit();
   }
@@ -287,23 +283,6 @@ class AgentWindowManager {
       this._forget();
       if (!win.isDestroyed()) win.destroy();
     });
-    if (this.platform === "linux") {
-      win.on("focus", () => {
-        if (this.window === win) clearTimeout(this.linuxFocusRetry);
-      });
-      // A click never focuses an override-redirect window; while the user is
-      // typing, a click back into the composer has to take focus again.
-      win.webContents.on("input-event", (_event, input) => {
-        if (
-          input.type === "mouseDown" &&
-          this.keyboardFocus &&
-          !win.isFocused() &&
-          !this.linuxFocusRequest
-        ) {
-          this._focusLinux();
-        }
-      });
-    }
     if (!this.displayListening) {
       this.displayListening = true;
       for (const event of DISPLAY_EVENTS) screen.on(event, this.refit);
@@ -329,10 +308,6 @@ class AgentWindowManager {
     this.layout = "pill";
     this.wide = false;
     this.keyboardFocus = false;
-    this.inputRegion?.stop();
-    this.inputRegion = null;
-    this.linuxFocusRequest = null;
-    clearTimeout(this.linuxFocusRetry);
     this._applyVoiceState("idle");
   }
 
@@ -354,16 +329,12 @@ class AgentWindowManager {
       win.moveTop?.();
       return;
     }
-    // A KDE panel edit raises no display event, so Plasma is asked again on
-    // every show, as for the dictation pill; a change re-anchors the window.
-    void plasmaWorkAreas.refresh();
     const generation = this.showGeneration;
     const display = await resolveDisplay();
     if (this.window !== win || win.isDestroyed() || generation !== this.showGeneration) return;
     this._place(display);
     WindowPositionUtil.setupAlwaysOnTop(win);
     win.showInactive();
-    if (this.platform === "win32") this._restoreWin32Clicks();
     win.moveTop?.();
   }
 
@@ -463,13 +434,13 @@ class AgentWindowManager {
   // Displays as the dictation pill sees them: on KDE, each monitor's own work
   // area (plasmaWorkAreas.js).
   _cursorDisplay() {
-    return plasmaWorkAreas.resolve(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
+    return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   }
 
   // The window's display, or the cursor's when that one is gone.
   _windowDisplay() {
     const display = screen.getAllDisplays().find((candidate) => candidate.id === this.displayId);
-    return display ? plasmaWorkAreas.resolve(display) : this._cursorDisplay();
+    return display ? display : this._cursorDisplay();
   }
 
   _applyBounds() {
@@ -500,68 +471,7 @@ class AgentWindowManager {
   // was in. macOS never focuses: focus() activates the app (and can slide to
   // another Space), while a click makes the non-activating panel key.
   _setKeyboardFocus(requested) {
-    const win = this.window;
-    if (!win || this.platform === "darwin") {
-      this.keyboardFocus = requested;
-      return;
-    }
-    if (requested) {
-      this.keyboardFocus = true;
-      // Created unfocusable so it never steals focus; it must be focusable to
-      // take keys at all (on Linux it stays override-redirect, so the helper
-      // still has to move X focus to it).
-      win.setFocusable(true);
-      if (this.platform === "win32") {
-        win.focus();
-      } else {
-        clearTimeout(this.linuxFocusRetry);
-        if (win.isFocused()) return;
-        this._focusLinux();
-        // Chromium can miss the focus of a window that has only just become
-        // focusable (a card resizing the window in the same moment): once more.
-        this.linuxFocusRetry = setTimeout(() => {
-          if (this.keyboardFocus && this.window === win && win.isVisible() && !win.isFocused()) {
-            this._focusLinux();
-          }
-        }, LINUX_FOCUS_RETRY_MS);
-      }
-      return;
-    }
-    if (!this.keyboardFocus) return;
-    this.keyboardFocus = false;
-    clearTimeout(this.linuxFocusRetry);
-    if (this.platform === "win32") {
-      // focus() activated OpenWhispr; blur hands the foreground back. A window
-      // that no longer has it (hidden, or the user clicked away) must not
-      // blur: that can move the foreground while a press is copying a selection.
-      if (win.isFocused()) win.blur();
-      win.setFocusable(false);
-      return;
-    }
-    win.setFocusable(false);
-    // GNOME hands focus back to the previous app only when the focused
-    // override-redirect window unmaps; wait out a focus request still landing.
-    const returnFocus = () => {
-      if (this.keyboardFocus || this.window !== win || !win.isVisible()) return;
-      win.hide();
-      win.showInactive();
-    };
-    if (this.linuxFocusRequest) void this.linuxFocusRequest.then(returnFocus);
-    else returnFocus();
-  }
-
-  // An override-redirect X11 window takes focus only through the helper.
-  _focusLinux() {
-    const win = this.window;
-    if (this.inputRegion?.window !== win) {
-      this.inputRegion?.stop();
-      this.inputRegion = { window: win, ...createLinuxWindowInputRegion(win) };
-    }
-    const request = this.inputRegion.focus().catch(() => {});
-    this.linuxFocusRequest = request;
-    void request.then(() => {
-      if (this.linuxFocusRequest === request) this.linuxFocusRequest = null;
-    });
+    this.keyboardFocus = requested;
   }
 }
 

@@ -2,7 +2,6 @@ const crypto = require("crypto");
 const { execFile, spawn } = require("child_process");
 const debugLogger = require("./debugLogger");
 const { isBrowserSignature } = require("./toneAppCategories");
-const { parseWindowHandle } = require("./windowsPasteTarget");
 
 const SESSION_TTL_MS = 5 * 60 * 1000;
 const MAX_SELECTION_EDIT_CODE_POINTS = 6000;
@@ -131,87 +130,11 @@ class SelectionManager {
     this._atspiProbeGeneration = 0;
   }
 
-  async captureTarget({ force = false } = {}) {
-    if (this.platform === "darwin") return;
-    if (!force) {
-      if (this._captureTargetPromise) return this._captureTargetPromise;
-      if (
-        this.lastTarget !== null &&
-        this.now() - this._lastTargetCaptureAt < TARGET_CAPTURE_FRESHNESS_MS
-      ) {
-        return;
-      }
-    }
-    this.lastTarget = null;
-    const probe = this._probeTarget();
-    this._captureTargetPromise = probe;
-    const target = await probe;
-    // A newer toggle press may have started its own probe while this one ran;
-    // only the latest probe's result may land in lastTarget.
-    if (this._captureTargetPromise === probe) {
-      this.lastTarget = target;
-      this._lastTargetCaptureAt = this.now();
-      this._captureTargetPromise = null;
-    }
-  }
-
-  async _probeTarget() {
-    if (this.platform === "win32") {
-      const binary = this.clipboardManager.resolveWindowsFastPasteBinary();
-      if (!binary) return null;
-      const result = await runSpawn(binary, ["--detect-only"], { timeout: 700 });
-      const match = result.stdout.match(/TARGET\s+(\S+)/);
-      if (!result.success || !match) return null;
-      const target = {
-        kind: "win-hwnd",
-        id: match[1],
-        windowClass: result.stdout.match(/^WINDOW_CLASS (.+)$/m)?.[1]?.trim() || null,
-        exeName: result.stdout.match(/^EXE_NAME (.+)$/m)?.[1]?.trim() || null,
-        isTerminal: /^IS_TERMINAL true$/m.test(result.stdout),
-      };
-      const title = result.stdout.match(/^WINDOW_TITLE (.+)$/m)?.[1]?.trim();
-      if (title) this._targetTitles.set(target, title);
-      return target;
-    }
-    if (this.platform === "linux") {
-      return this._getLinuxTarget();
-    }
-    return null;
-  }
-
-  // The Windows foreground window captured at record start, for the paste path
-  // to restore before Ctrl+V lands (#859). Waits out an in-flight probe for the
-  // same reason captureSelectedText does: the stop-press probe can still be
-  // running when fast transcription reaches the paste. Carries the window's
-  // identity so the paste can judge whether restoring it makes sense.
-  async getWinTarget() {
-    while (this._captureTargetPromise) {
-      await this._captureTargetPromise;
-    }
-    return this.lastTarget?.kind === "win-hwnd" ? this.lastTarget : null;
-  }
-
-  // Brings a captured Windows window forward and says whether it is in front now. The paste
-  // helper falls back to whatever is in front when its restore fails, so a paste that may
-  // only land in this window asks first. A helper without --restore-window reports the window
-  // in front unchanged, which reads as not restored.
-  async restoreWinTarget(target) {
-    if (target?.kind !== "win-hwnd") return false;
-    const binary = this.clipboardManager.resolveWindowsFastPasteBinary();
-    if (!binary) return false;
-    const result = await runSpawn(binary, ["--restore-window", target.id, "--detect-only"], {
-      timeout: 700,
-    });
-    const front = result.success ? result.stdout.match(/TARGET\s+(\S+)/)?.[1] : null;
-    const wanted = parseWindowHandle(target.id);
-    return wanted !== null && front != null && parseWindowHandle(front) === wanted;
-  }
-
   // The dictation target as the Tone & Style classifier reads it: the app's
   // identity, its window title and, for a macOS or Windows browser page, the URL's host.
   // Titles stay in the main process; only the resulting category leaves it.
   async getTargetAppContext() {
-    if (this.platform === "darwin") {
+    {
       const pid = this.textEditMonitor?.lastTargetPid;
       const context = pid ? await this.textEditMonitor.getAppContext(pid) : null;
       if (!context) return null;
@@ -221,43 +144,6 @@ class SelectionManager {
         urlHost: context.urlHost,
       };
     }
-    while (this._captureTargetPromise) {
-      await this._captureTargetPromise;
-    }
-    const target = this.lastTarget;
-    if (!target) return null;
-    const context = {
-      appSignature:
-        target.kind === "atspi-pid"
-          ? await this._readTargetNames(target.id)
-          : this._targetSignature(target),
-      windowTitle: this._targetTitles.get(target) ?? (await this._readWindowTitle(target)),
-    };
-    if (target.kind === "win-hwnd" && isBrowserSignature(target.exeName)) {
-      const urlHost = await this._readWinUrlHost(target);
-      if (urlHost) context.urlHost = urlHost;
-    }
-    return context;
-  }
-
-  _readWinUrlHost(target) {
-    if (!this.textEditMonitor?.getWindowUrlHost) return Promise.resolve(null);
-    if (!this._targetUrlHosts.has(target)) {
-      this._targetUrlHosts.set(
-        target,
-        Promise.resolve(this.textEditMonitor.getWindowUrlHost(target.id)).catch(() => null)
-      );
-    }
-    return this._targetUrlHosts.get(target);
-  }
-
-  // X11 and KDE titles are read on demand rather than at capture, which also
-  // runs before every paste.
-  async _readWindowTitle(target) {
-    const command = { "x11-window": "xdotool", "kde-window": "kdotool" }[target.kind];
-    if (!command) return null;
-    const result = await runFile(command, ["getwindowname", target.id], { timeout: 500 });
-    return (result.success && result.stdout.trim()) || null;
   }
 
   async captureSelectedText(options = {}) {
@@ -265,24 +151,15 @@ class SelectionManager {
     // on); without it the probe's binary spawn would be pure waste.
     const probeEditable = options.probeEditable === true;
     return this.clipboardManager.runClipboardOperation(async () => {
-      // captureTarget() fires on every toggle press, including stop. Fast
-      // cloud transcription can get here before the stop-press probe lands
-      // (~1s on Wayland AT-SPI), when lastTarget is still nulled from the
-      // probe's start — so wait for the latest probe instead of failing with
-      // target_unavailable while the answer is in flight.
-      while (this._captureTargetPromise) {
-        await this._captureTargetPromise;
-      }
-      if (this.platform === "darwin") {
+      {
         while (this.textEditMonitor?._captureTargetPromise) {
           await this.textEditMonitor._captureTargetPromise;
         }
       }
       this._pruneSessions();
-      const expectedTarget =
-        this.platform === "darwin" && this.textEditMonitor?.lastTargetPid
-          ? { kind: "mac-pid", pid: this.textEditMonitor.lastTargetPid }
-          : this.lastTarget;
+      const expectedTarget = this.textEditMonitor?.lastTargetPid
+        ? { kind: "mac-pid", pid: this.textEditMonitor.lastTargetPid }
+        : this.lastTarget;
       if (!expectedTarget) {
         return { status: "unavailable", code: "target_unavailable" };
       }
@@ -448,7 +325,7 @@ class SelectionManager {
     try {
       if (webContents?.isDestroyed?.() || webContents?.isFocused()) return false;
       const target = session.target;
-      const pid = target.kind === "mac-pid" ? target.pid : await this._linuxTargetPid(target);
+      const pid = target.pid;
       if (
         (await this.textEditMonitor?.isFocusedEditable?.(pid ? { ...target, pid } : target)) !==
         "editable"
@@ -456,10 +333,7 @@ class SelectionManager {
         return false;
       }
       if ((await this._macWindowTitle(target)) !== session.windowTitle) return false;
-      const current =
-        this.platform === "darwin"
-          ? { kind: "mac-pid", pid: await this.textEditMonitor._readFrontmostPid() }
-          : await this._probeTarget();
+      const current = { kind: "mac-pid", pid: await this.textEditMonitor._readFrontmostPid() };
       return (
         this._sameTarget(current, target) &&
         !webContents?.isDestroyed?.() &&
@@ -495,16 +369,9 @@ class SelectionManager {
   }
 
   async _readCurrentSelection(expectedTarget = null, options = {}) {
-    if (this.platform === "darwin") {
+    {
       return this._readMacSelection(expectedTarget, options);
     }
-    if (this.platform === "win32") {
-      return this._readWindowsSelection(expectedTarget, options);
-    }
-    if (this.platform === "linux") {
-      return this._readLinuxSelection(expectedTarget, options);
-    }
-    return { status: "unavailable", code: "unsupported_platform" };
   }
 
   async _readMacSelection(expectedTarget, { activate = false, probeEditable = false } = {}) {
@@ -578,128 +445,6 @@ class SelectionManager {
     return runSpawn(binary, args, { timeout: COPY_TIMEOUT_MS });
   }
 
-  async _readWindowsSelection(expectedTarget, { probeEditable = false } = {}) {
-    const binary = this.clipboardManager.resolveWindowsFastPasteBinary();
-    if (!binary) return { status: "unavailable", code: "copy_helper_unavailable" };
-
-    const capture = await this._captureViaClipboard(async () => {
-      const result = await runSpawn(binary, ["--copy"], { timeout: COPY_TIMEOUT_MS });
-      if (!result.success) return { success: false };
-      const match = result.stdout.match(/COPY_OK\s+(\S+)/);
-      return { success: !!match, target: match ? { kind: "win-hwnd", id: match[1] } : null };
-    }, expectedTarget);
-    // The copy reports only the HWND; a same-window expectedTarget (verified by
-    // _captureViaClipboard) carries the exe/class identity the terminal and
-    // line-copy checks need, so keep it on the target a caret session stores.
-    const target =
-      capture.target && expectedTarget
-        ? { ...expectedTarget, ...capture.target }
-        : capture.target || expectedTarget;
-    return this._markEditableCaret(capture, target, probeEditable);
-  }
-
-  async _readLinuxSelection(expectedTarget, { probeEditable = false } = {}) {
-    const target = await this._getLinuxTarget();
-    if (!target) return { status: "unavailable", code: "target_unavailable" };
-    if (expectedTarget && !this._sameTarget(target, expectedTarget)) {
-      return { status: "target_changed" };
-    }
-    if (this.clipboardManager.isLinuxTerminalWindowClass?.(target.windowClass)) {
-      return { status: "none", target };
-    }
-
-    const binary = this.clipboardManager.resolveLinuxFastPasteBinary();
-    if (target.kind === "atspi-pid") {
-      const capture = await this._readLinuxAtspiSelection(binary, expectedTarget || target);
-      return this._markEditableCaret(
-        capture,
-        capture.target || expectedTarget || target,
-        probeEditable
-      );
-    }
-
-    // Capture runs right after the voice assistant hotkey press, so its keys are
-    // often still down; a Ctrl+C sent into them copies nothing.
-    const modifiers = await this.clipboardManager._awaitModifierRelease();
-    if (modifiers.state === "held") {
-      return { status: "unavailable", code: "modifiers_held" };
-    }
-    // The checks above approved the window focused before the wait. If focus
-    // moved while a key was held, the chord would reach an unchecked window,
-    // and a plain Ctrl+C in a terminal interrupts whatever is running there.
-    // `focus_moved` lets a fresh capture run the command on its own; a session
-    // being revalidated still declines as a changed target.
-    if (modifiers.waitedMs > 0 && !this._sameTarget(await this._getLinuxTarget(), target)) {
-      return { status: "target_changed", code: "focus_moved" };
-    }
-
-    const capture = await this._captureViaClipboard(async () => {
-      if (binary) {
-        if (target.kind === "x11-window") {
-          // The binary classifies the window itself via --window and picks
-          // Ctrl+C or Ctrl+Shift+C accordingly.
-          const result = await runSpawn(binary, ["--copy", "--window", target.id], {
-            timeout: COPY_TIMEOUT_MS,
-          });
-          return { success: result.success, target };
-        }
-
-        // Without an X11 window id the binary cannot classify the target,
-        // and a plain Ctrl+C in a terminal with no selection sends SIGINT —
-        // so only proceed when the compositor reported the window class.
-        if (!target.windowClass) return { success: false };
-        const isTerminal = this.clipboardManager.isLinuxTerminalWindowClass(target.windowClass);
-
-        if (this.clipboardManager._canAccessUinput?.()) {
-          const args = ["--copy", "--uinput"];
-          if (isTerminal) args.push("--terminal");
-          const result = await runSpawn(binary, args, { timeout: COPY_TIMEOUT_MS });
-          return { success: result.success, target };
-        }
-        if (
-          this.clipboardManager._runPortalPaste &&
-          !this.clipboardManager.portalDenied &&
-          !this.clipboardManager.portalUnavailable &&
-          !this.clipboardManager.portalFailed
-        ) {
-          try {
-            await this.clipboardManager._runPortalPaste(binary, {
-              copy: true,
-              terminal: isTerminal,
-            });
-            return { success: true, target };
-          } catch (err) {
-            // Same session-level memory as the paste path (#1614): a stale
-            // portal session would otherwise stall every selection capture.
-            if (err?.message !== "portal-denied" && err?.message !== "portal-dismissed") {
-              this.clipboardManager.portalFailed = true;
-            }
-            return { success: false };
-          }
-        }
-        return { success: false };
-      }
-
-      if (target.kind === "x11-window" && this.clipboardManager.commandExists("xdotool")) {
-        const chord = this.clipboardManager.isLinuxTerminalWindowClass(target.windowClass)
-          ? "ctrl+shift+c"
-          : "ctrl+c";
-        const result = await runFile(
-          "xdotool",
-          ["windowactivate", "--sync", target.id, "key", chord],
-          { timeout: COPY_TIMEOUT_MS }
-        );
-        return { success: result.success, target };
-      }
-      return { success: false };
-    }, expectedTarget || target);
-    return this._markEditableCaret(
-      capture,
-      capture.target || expectedTarget || target,
-      probeEditable
-    );
-  }
-
   async _markEditableCaret(capture, target, probeEditable) {
     if (!probeEditable || capture.status !== "none" || !target) return capture;
     // Generated text pasted into a shell executes on its embedded newlines, so
@@ -711,10 +456,6 @@ class SelectionManager {
     ) {
       return capture;
     }
-    // AT-SPI targets carry only a pid — nothing for the signature check above
-    // to match — so resolve the executable name before a Wayland terminal's
-    // empty prompt can read as a writable caret.
-    if (target.kind === "atspi-pid" && (await this._isTerminalPid(target.id))) return capture;
     // macOS targets normally carry the copier's NSWorkspace app name, already
     // matched above; only an unnamed target needs its executable resolved so a
     // terminal cannot become a caret destination.
@@ -725,7 +466,7 @@ class SelectionManager {
     ) {
       return capture;
     }
-    const pid = await this._linuxTargetPid(target);
+    const pid = target.pid;
     const verdict = await this.textEditMonitor?.isFocusedEditable?.(
       pid ? { ...target, pid } : target
     );
@@ -739,23 +480,6 @@ class SelectionManager {
     // a page without an input; it can also hide a selection matching the clipboard.
     // Unknown accessibility must keep the panel fallback, including on revalidation.
     return capture;
-  }
-
-  // The Linux editable probe answers only for a focused field in this process's
-  // active window, so a focus left behind in another app can't vouch for the
-  // target. null for other target kinds, or when the process can't be read.
-  async _linuxTargetPid(target) {
-    if (target.kind === "atspi-pid") return target.id;
-    if (target.kind === "hyprland-window") return target.pid;
-    if (target.kind === "x11-window") return this._readWindowPid("xdotool", target.id);
-    if (target.kind === "kde-window") return this._readWindowPid("kdotool", target.id);
-    return null;
-  }
-
-  async _readWindowPid(tool, windowId) {
-    const result = await runFile(tool, ["getwindowpid", windowId], { timeout: 500 });
-    const pid = result.success ? result.stdout.trim() : "";
-    return /^[1-9]\d*$/.test(pid) ? pid : null;
   }
 
   // macOS AX and Linux AT-SPI targets carry only a pid; resolve the executable
@@ -785,119 +509,6 @@ class SelectionManager {
     return result.success ? result.stdout.trim() : "";
   }
 
-  async _readLinuxAtspiSelection(binary, expectedTarget) {
-    if (!binary) return { status: "unavailable", code: "copy_helper_unavailable" };
-    if (this.now() < this._atspiCooldownUntil) {
-      return { status: "unavailable", code: "accessibility_unavailable" };
-    }
-
-    const generation = ++this._atspiProbeGeneration;
-    const result = await runSpawn(binary, ["--atspi-selection"], { timeout: COPY_TIMEOUT_MS });
-    if (result.timedOut && generation === this._atspiProbeGeneration) {
-      this._atspiCooldownUntil = this.now() + ATSPI_COOLDOWN_MS;
-      debugLogger.warn("AT-SPI selection probe timed out", { cooldownMs: ATSPI_COOLDOWN_MS });
-    }
-    if (!result.success) return { status: "unavailable", code: "accessibility_unavailable" };
-
-    const selected = result.stdout.match(/^ATSPI_SELECTED\s+(\d+)\s+([A-Za-z0-9+/=]+)$/m);
-    const none = result.stdout.match(/^ATSPI_NONE\s+(\d+)$/m);
-    const pid = selected?.[1] || none?.[1];
-    if (!pid) return { status: "unavailable", code: "accessibility_unavailable" };
-
-    const target = { kind: "atspi-pid", id: pid };
-    if (expectedTarget && !this._sameTarget(target, expectedTarget)) {
-      return { status: "target_changed" };
-    }
-    if (none) return { status: "none", target };
-
-    try {
-      return {
-        status: "selected",
-        text: Buffer.from(selected[2], "base64").toString("utf8"),
-        target,
-      };
-    } catch {
-      return { status: "unavailable", code: "accessibility_unavailable" };
-    }
-  }
-
-  async _getLinuxTarget() {
-    // On native Wayland, xdotool can report a stale XWayland window. Prefer
-    // AT-SPI when available so the target and selected text come from the
-    // compositor's actual focused accessibility object.
-    const isWayland = this.clipboardManager._isWayland?.() === true;
-    if (isWayland) {
-      const atspiTarget = await this._getLinuxAtspiTarget();
-      if (atspiTarget) return atspiTarget;
-    }
-
-    if (this.clipboardManager.commandExists("xdotool") && process.env.DISPLAY) {
-      const result = await runFile("xdotool", ["getactivewindow"], { timeout: 500 });
-      const id = result.stdout.trim();
-      if (result.success && id) {
-        const classResult = await runFile("xdotool", ["getwindowclassname", id], { timeout: 500 });
-        return {
-          kind: "x11-window",
-          id,
-          windowClass: classResult.success ? classResult.stdout.trim().toLowerCase() : null,
-        };
-      }
-    }
-
-    if (this.clipboardManager.commandExists("kdotool")) {
-      const result = await runFile("kdotool", ["getactivewindow"], { timeout: 500 });
-      const id = result.stdout.trim();
-      if (result.success && id) {
-        return {
-          kind: "kde-window",
-          id,
-          windowClass: this.clipboardManager._detectKdeWindowClass?.() || null,
-        };
-      }
-    }
-
-    if (this.clipboardManager.commandExists("hyprctl")) {
-      const result = await runFile("hyprctl", ["activewindow", "-j"], { timeout: 500 });
-      if (result.success) {
-        try {
-          const active = JSON.parse(result.stdout);
-          if (active.address) {
-            const target = {
-              kind: "hyprland-window",
-              id: active.address,
-              windowClass: typeof active.class === "string" ? active.class.toLowerCase() : null,
-              pid: Number.isInteger(active.pid) && active.pid > 0 ? active.pid : null,
-            };
-            if (typeof active.title === "string") this._targetTitles.set(target, active.title);
-            return target;
-          }
-        } catch {}
-      }
-    }
-
-    return isWayland ? null : this._getLinuxAtspiTarget();
-  }
-
-  async _getLinuxAtspiTarget() {
-    if (this.now() < this._atspiCooldownUntil) return null;
-    const binary = this.clipboardManager.resolveLinuxFastPasteBinary();
-    if (!binary) return null;
-    const generation = ++this._atspiProbeGeneration;
-    const result = await runSpawn(binary, ["--atspi-target"], {
-      timeout: ATSPI_TARGET_TIMEOUT_MS,
-    });
-    if (result.timedOut && generation === this._atspiProbeGeneration) {
-      this._atspiCooldownUntil = this.now() + ATSPI_COOLDOWN_MS;
-      debugLogger.warn("AT-SPI target probe timed out", { cooldownMs: ATSPI_COOLDOWN_MS });
-    }
-    const match = result.stdout.match(/^TARGET\s+ATSPI\s+(\d+)$/m);
-    if (!result.success || !match) return null;
-    const target = { kind: "atspi-pid", id: match[1] };
-    const title = result.stdout.match(/^WINDOW_TITLE_B64 ([A-Za-z0-9+/=]+)$/m)?.[1];
-    if (title) this._targetTitles.set(target, Buffer.from(title, "base64").toString("utf8"));
-    return target;
-  }
-
   async _captureViaClipboard(sendCopy, expectedTarget) {
     const original = this.clipboardManager._saveClipboard();
     const beforeWrite = this.clipboardManager._readClipboardTextAll();
@@ -908,9 +519,7 @@ class SelectionManager {
     // proves that a later copy of the original text is a fresh selection.
     // Linux can expose a stale X11/Wayland side again after this snapshot.
     const baseline = new Set(
-      this.platform !== "linux" && afterWrite.includes(sentinel)
-        ? afterWrite
-        : [...beforeWrite, ...afterWrite]
+      afterWrite.includes(sentinel) ? afterWrite : [...beforeWrite, ...afterWrite]
     );
 
     const copyResult = await sendCopy();

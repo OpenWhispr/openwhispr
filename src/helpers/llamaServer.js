@@ -3,15 +3,10 @@ const fs = require("fs");
 const path = require("path");
 const http = require("http");
 const debugLogger = require("./debugLogger");
-const { lowerWindowsInferencePriority } = require("./windowsInferencePriority");
 const { killProcess } = require("../utils/process");
 const { findAvailablePort } = require("../utils/serverUtils");
 const { app } = require("electron");
 const sidecarPidFile = require("./sidecarPidFile");
-const {
-  BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR,
-  hasRequiredLlamaVulkanLibraries,
-} = require("./llamaVulkanManager");
 const { LLAMA_SERVER_BIN_SUBDIR } = require("./llamaCppRelease");
 const { BASELINE_CONTEXT_SIZE } = require("./llamaContextPolicy");
 const {
@@ -206,7 +201,7 @@ class LlamaServerManager {
     const platform = process.platform;
     const arch = process.arch;
     const platformArch = `${platform}-${arch}`;
-    const ext = platform === "win32" ? ".exe" : "";
+    const ext = "";
 
     const resolveBinary = (name) => {
       const candidates = [];
@@ -232,33 +227,10 @@ class LlamaServerManager {
 
     let paths;
 
-    if (platform === "darwin") {
+    {
       const defaultBin =
         resolveBinary(`llama-server-${platformArch}`) || resolveBinary(`llama-server${ext}`);
       paths = defaultBin ? { default: defaultBin } : {};
-    } else {
-      const vulkanEnabled = (process.env.LLAMA_VULKAN_ENABLED || "").toLowerCase() !== "false";
-      const vulkanName = `llama-server-vulkan${ext}`;
-      let vulkanBin = null;
-      if (vulkanEnabled) {
-        try {
-          // Installed by LlamaVulkanManager into its own pack directory
-          const vulkanDir = path.join(app.getPath("userData"), "bin", LLAMA_VULKAN_BIN_SUBDIR);
-          const vulkanPath = path.join(vulkanDir, vulkanName);
-          if (fs.existsSync(vulkanPath) && hasRequiredLlamaVulkanLibraries(vulkanDir)) {
-            vulkanBin = vulkanPath;
-          }
-        } catch {}
-      }
-
-      const cpuBin =
-        resolveBinary(`llama-server-${platformArch}-cpu${ext}`) ||
-        resolveBinary(`llama-server-${platformArch}${ext}`) ||
-        resolveBinary(`llama-server${ext}`);
-
-      paths = {};
-      if (vulkanBin) paths.vulkan = vulkanBin;
-      if (cpuBin) paths.cpu = cpuBin;
     }
 
     // Only cache hits: a miss may be transient (binary downloaded after
@@ -545,7 +517,7 @@ class LlamaServerManager {
         ? PROMPT_LOOKUP_ARGS
         : [];
 
-    if (process.platform === "darwin") {
+    {
       const gpuArgs = [...baseArgs, "--n-gpu-layers", String(options.gpuLayers ?? 99)];
       let usedSpec = specArgs.length > 0;
       try {
@@ -584,8 +556,6 @@ class LlamaServerManager {
       this.activeBackend = "metal";
       this.activeDraftModelPath = usedSpec ? this.draftModelPath : null;
       this.activeSpeculativePromptLookup = usedSpec && this.speculativePromptLookup;
-    } else {
-      await this._startWithGpuFallback(binaryPaths, baseArgs, options, specArgs);
     }
 
     this.httpAgent = new http.Agent({ keepAlive: true, maxSockets: 8 });
@@ -761,12 +731,8 @@ class LlamaServerManager {
     const binDir = path.dirname(binaryPath);
     const env = { ...process.env };
 
-    if (process.platform === "darwin") {
+    {
       env.DYLD_LIBRARY_PATH = binDir + (env.DYLD_LIBRARY_PATH ? `:${env.DYLD_LIBRARY_PATH}` : "");
-    } else if (process.platform === "linux") {
-      env.LD_LIBRARY_PATH = binDir + (env.LD_LIBRARY_PATH ? `:${env.LD_LIBRARY_PATH}` : "");
-    } else if (process.platform === "win32") {
-      env.PATH = binDir + (env.PATH ? `;${env.PATH}` : "");
     }
 
     // Select GPU by UUID + PCI_BUS_ID order so the device is unambiguous. See #531.
@@ -803,7 +769,6 @@ class LlamaServerManager {
         error.gpuFailureReason = describeLaunchError(error);
         throw error;
       }
-      lowerWindowsInferencePriority(child.pid);
       this.process = child;
       sidecarPidFile.write("llama", child.pid);
 
@@ -907,9 +872,6 @@ class LlamaServerManager {
             exitCode: code,
             signal,
           });
-          if (process.platform === "win32" && isWindowsCodeIntegrityExitCode(code)) {
-            startupError.isLaunchError = true;
-          }
           settle(() => reject(startupError));
           return;
         }

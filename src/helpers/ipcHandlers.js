@@ -16,7 +16,6 @@ const { ipcMain, app, shell, BrowserWindow, systemPreferences, net } = require("
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
-const { isRestorablePasteTarget } = require("./windowsPasteTarget");
 const crypto = require("crypto");
 const { getSafeTempDir, getUserTempDir } = require("./safeTempDir");
 const { AsyncLocalStorage } = require("node:async_hooks");
@@ -187,7 +186,6 @@ const { isByokLiveCaptureStream } = require("./transcriptionFallback.js");
 const { DEFAULT_OPENAI_REALTIME_MODEL } = require("../utils/languageSupport.ts");
 const { getCortiToken } = require("./cortiAuth");
 const { ONBOARDING_DEMO_KINDS, ONBOARDING_DEMO_STATUSES } = require("./onboardingInputPolicy");
-const { focusWindowsHotkeyCaptureWindow } = require("./hotkeyCaptureFocus");
 const { parseHotkeyList } = require("./hotkeyList");
 const { createTinfoilRealtimeSocket } = require("./tinfoilSecureClient");
 const { TINFOIL_REALTIME_MODEL } = require("./tinfoilRealtimeStreaming");
@@ -378,8 +376,6 @@ const { listLocalTranscriptionModels } = require("./localTranscriptionModels");
 // approvedAudioPaths, so a compromised renderer can't read arbitrary files.
 function getCanonicalAllowedAudioDirs() {
   const dirs = [os.tmpdir(), app.getPath("userData")];
-  // POSIX scratch folders are already under tmpdir. Only Windows may stage elsewhere.
-  if (process.platform === "win32") dirs.push(getSafeTempDir());
   return dirs.map((d) => {
     try {
       return fs.realpathSync(d);
@@ -599,21 +595,15 @@ class IPCHandlers {
 
     this.diarizationManager = managers.diarizationManager;
     this.windowManager = managers.windowManager;
-    this.windowsKeyManager = managers.windowsKeyManager;
-    this.linuxKeyManager = managers.linuxKeyManager;
     this.textEditMonitor = managers.textEditMonitor;
     this.selectionManager = managers.selectionManager;
     this.getTrayManager = managers.getTrayManager;
-    this.whisperCudaManager = managers.whisperCudaManager;
-    this.whisperVulkanManager = managers.whisperVulkanManager;
     this.googleCalendarManager = managers.googleCalendarManager;
     this.connectorManager = managers.connectorManager;
     this.microsoftCalendarManager = managers.microsoftCalendarManager;
     this.appleCalendarManager = managers.appleCalendarManager;
     this.meetingDetectionEngine = managers.meetingDetectionEngine;
     this.audioTapManager = managers.audioTapManager;
-    this.linuxPortalAudioManager = managers.linuxPortalAudioManager;
-    this.windowsLoopbackAudioManager = managers.windowsLoopbackAudioManager;
     this.meetingAecManager = managers.meetingAecManager;
     this.getSemanticSearch = managers.getSemanticSearch;
     this.oauthProtocolRegistered = managers.oauthProtocolRegistered === true;
@@ -683,7 +673,6 @@ class IPCHandlers {
       );
     }, 20000);
     this._voiceStartupTimer.unref?.();
-    this._logDetectedGpus();
     // Warm the OS default mic answer before the first hotkey press (~2s on Windows).
     resolveSystemDefaultMicrophone();
     this.setupHandlers();
@@ -1313,23 +1302,6 @@ class IPCHandlers {
     if (this.textEditMonitor && this._textEditHandler) {
       this.textEditMonitor.removeListener("text-edited", this._textEditHandler);
       this._textEditHandler = null;
-    }
-  }
-
-  async _logDetectedGpus() {
-    const { listNvidiaGpus } = require("../utils/gpuDetection");
-    const gpus = await listNvidiaGpus();
-    if (gpus.length > 0) {
-      debugLogger.info(
-        "NVIDIA GPUs detected",
-        {
-          count: gpus.length,
-          devices: gpus.map((g) => `[${g.index}] ${g.name} (${g.vramMb}MB) ${g.uuid}`),
-        },
-        "gpu"
-      );
-    } else {
-      debugLogger.debug("No NVIDIA GPUs detected", {}, "gpu");
     }
   }
 
@@ -2249,11 +2221,6 @@ class IPCHandlers {
     ipcMain.handle("set-main-window-interactivity", (event, shouldCapture) => {
       this.windowManager.setMainWindowInteractivity(Boolean(shouldCapture));
       return { success: true };
-    });
-
-    ipcMain.handle("set-main-window-input-region", (event, region) => {
-      if (event.sender !== this.windowManager.mainWindow?.webContents) return null;
-      return this.windowManager.setMainWindowInputRegion(region);
     });
 
     ipcMain.handle("get-main-window-horizontal-direction", () => {
@@ -3434,21 +3401,15 @@ class IPCHandlers {
       // Activating the target by PID is more reliable than hide()'s implicit
       // focus hand-off for Chromium apps like Claude desktop and Brave (#668).
       let activated = false;
-      if (process.platform === "darwin" && this.textEditMonitor) {
+      if (this.textEditMonitor) {
         activated = await this.textEditMonitor.activateTargetPid();
       }
 
       if (!activated && mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
-        if (process.platform === "darwin") {
+        {
           mainWindow.hide();
           await new Promise((resolve) => setTimeout(resolve, 120));
           mainWindow.showInactive();
-        } else {
-          mainWindow.blur();
-          // On Linux blur() leaves X focus on the pill, so the paste would land
-          // in the pill.
-          if (process.platform === "linux") this.windowManager.returnLinuxKeyboardFocus();
-          await new Promise((resolve) => setTimeout(resolve, 80));
         }
       }
 
@@ -3458,32 +3419,11 @@ class IPCHandlers {
       // of ms — too slow for the paste hot path.
       const textToPaste = raw === true ? text : applySmartSpacing(text);
 
-      // Windows: restore the foreground window captured at record start so the
-      // paste lands in the field the user was dictating into, not wherever focus
-      // drifted during transcription (#859). macOS handles this via
-      // activateTargetPid above; Linux re-detects the target inside pasteLinux.
-      const winTarget =
-        process.platform === "win32"
-          ? ((await this.selectionManager?.getWinTarget?.()) ?? null)
-          : null;
-      const targetWindow =
-        winTarget &&
-        isRestorablePasteTarget({
-          target: winTarget,
-          ownExeName: path.basename(process.execPath),
-          ownWindowHandles: BrowserWindow.getAllWindows()
-            .filter((win) => !win.isDestroyed())
-            .map((win) => win.getNativeWindowHandle()),
-        })
-          ? winTarget.id
-          : null;
-
       let pasteResult;
       try {
         pasteResult = await this.clipboardManager.pasteText(textToPaste, {
           ...pasteOptions,
           webContents: event.sender,
-          targetWindow,
           silentAccessibilityCheck: true,
         });
       } catch (error) {
@@ -3536,7 +3476,6 @@ class IPCHandlers {
 
     // Passes `true` to isTrustedAccessibilityClient to trigger the macOS system prompt
     ipcMain.handle("prompt-accessibility-permission", async () => {
-      if (process.platform !== "darwin") return true;
       return systemPreferences.isTrustedAccessibilityClient(true);
     });
 
@@ -3825,234 +3764,6 @@ class IPCHandlers {
 
     ipcMain.handle("whisper-server-status", async () => {
       return this.whisperManager.getServerStatus();
-    });
-
-    ipcMain.handle("detect-gpu", async () => {
-      const { detectNvidiaGpu } = require("../utils/gpuDetection");
-      return detectNvidiaGpu();
-    });
-
-    ipcMain.handle("list-gpus", async () => {
-      const { listNvidiaGpus } = require("../utils/gpuDetection");
-      return listNvidiaGpus();
-    });
-
-    ipcMain.handle("set-gpu-device-index", async (_event, purpose, uuid) => {
-      if (purpose !== "transcription" && purpose !== "intelligence") {
-        return { success: false };
-      }
-      // Empty string clears the pinned GPU; otherwise require an nvidia-smi UUID. See #531.
-      if (typeof uuid !== "string" || (uuid !== "" && !uuid.startsWith("GPU-"))) {
-        return { success: false };
-      }
-      const key = purpose === "intelligence" ? "INTELLIGENCE_GPU_UUID" : "TRANSCRIPTION_GPU_UUID";
-      const oldUuid = process.env[key] || "";
-      process.env[key] = uuid;
-      this.environmentManager.saveAllKeysToEnvFile().catch((err) => {
-        debugLogger.error("Failed to persist GPU UUID", { error: err.message }, "gpu");
-      });
-
-      if (oldUuid !== uuid) {
-        try {
-          if (purpose === "transcription" && this.whisperManager?.serverManager?.process) {
-            debugLogger.info(
-              "Restarting whisper-server for GPU change",
-              { from: oldUuid, to: uuid },
-              "gpu"
-            );
-            await this.whisperManager.restartServerWithGpuPreference();
-          }
-          if (purpose === "intelligence") {
-            const modelManager = require("./modelManagerBridge").default;
-            if (modelManager.serverManager?.process) {
-              debugLogger.info(
-                "Restarting llama-server for GPU change",
-                { from: oldUuid, to: uuid },
-                "gpu"
-              );
-              const modelId = modelManager.currentServerModelId;
-              await modelManager.serverManager.stop();
-              if (modelId) {
-                await modelManager.prewarmServer(modelId);
-              }
-            }
-          }
-        } catch (err) {
-          debugLogger.error(
-            "Failed to restart server after GPU change",
-            { error: err.message, purpose },
-            "gpu"
-          );
-        }
-      }
-
-      return { success: true };
-    });
-
-    ipcMain.handle("get-gpu-device-index", async (_event, purpose) => {
-      if (purpose !== "transcription" && purpose !== "intelligence") {
-        return "";
-      }
-      const key = purpose === "intelligence" ? "INTELLIGENCE_GPU_UUID" : "TRANSCRIPTION_GPU_UUID";
-      return process.env[key] || "";
-    });
-
-    ipcMain.handle("get-cuda-whisper-status", async () => {
-      const { detectNvidiaGpu } = require("../utils/gpuDetection");
-      const gpuInfo = await detectNvidiaGpu();
-      if (!this.whisperCudaManager) {
-        return { downloaded: false, needsUpdate: false, downloading: false, path: null, gpuInfo };
-      }
-      const enabled = this._whisperGpuPackEnabled("WHISPER_CUDA_ENABLED");
-      return {
-        downloaded: enabled && this.whisperCudaManager.isDownloaded(),
-        needsUpdate: enabled && this.whisperCudaManager.needsUpdate(),
-        downloading: this.whisperCudaManager.isDownloading(),
-        path: enabled ? this.whisperCudaManager.getCudaBinaryPath() : null,
-        gpuInfo,
-        ...this._whisperGpuFailureStatus("cuda"),
-        inUse: this.whisperManager.resolveGpuPackInUse() === "cuda",
-        bundledGpu: this._whisperBundledGpu(),
-      };
-    });
-
-    ipcMain.handle("download-cuda-whisper-binary", async (event) => {
-      if (!this.whisperCudaManager) {
-        return { success: false, error: "CUDA not supported on this platform" };
-      }
-      try {
-        const reloadModel = this._whisperReloadModel();
-        // Stop the server first: swapping in a pack a running binary is loaded
-        // from EBUSYs on Windows (same rule as the Vulkan handler below)
-        await this.whisperManager.stopServer().catch(() => {});
-        await this.whisperCudaManager.download((downloaded, total) => {
-          if (!event.sender.isDestroyed()) {
-            event.sender.send("cuda-download-progress", {
-              downloadedBytes: downloaded,
-              totalBytes: total,
-              percentage: total > 0 ? Math.round((downloaded / total) * 100) : 0,
-            });
-          }
-        });
-        this._syncStartupEnv({ WHISPER_CUDA_ENABLED: "true" });
-        this._clearWhisperGpuFailure("cuda");
-        return { success: true, willRestart: this._applyWhisperGpuPreference(reloadModel) };
-      } catch (error) {
-        debugLogger.error("CUDA binary download failed", {
-          error: error.message,
-          stack: error.stack,
-        });
-        return { success: false, error: error.message };
-      }
-    });
-
-    ipcMain.handle("cancel-cuda-whisper-download", async () => {
-      if (!this.whisperCudaManager) return { success: false };
-      return this.whisperCudaManager.cancelDownload();
-    });
-
-    ipcMain.handle("delete-cuda-whisper-binary", async () => {
-      if (!this.whisperCudaManager) return { success: false };
-      if (this.whisperCudaManager.isSupported?.() === false) {
-        return { success: false, error: "Not supported on this platform" };
-      }
-      const reloadModel = this._whisperReloadModel();
-      // Stop the server first so the running binary can be deleted on Windows
-      await this.whisperManager.stopServer().catch(() => {});
-      const result = await this.whisperCudaManager.delete();
-      if (result.error) {
-        // Files Windows wouldn't let go of are switched off instead: a pack on
-        // disk is used unless its flag says "false" (#3511)
-        this._syncStartupEnv({ WHISPER_CUDA_ENABLED: "false" });
-      } else if (result.success) {
-        this._syncStartupEnv({}, ["WHISPER_CUDA_ENABLED"]);
-      }
-      if (result.success || result.error) {
-        this._clearWhisperGpuFailure("cuda");
-        this._applyWhisperGpuPreference(reloadModel);
-      }
-      return result;
-    });
-
-    ipcMain.handle("get-vulkan-whisper-status", async () => {
-      const { detectVulkanGpu } = require("../utils/vulkanDetection");
-      const { detectNvidiaGpu } = require("../utils/gpuDetection");
-      const [vulkan, gpuInfo] = await Promise.all([detectVulkanGpu(), detectNvidiaGpu()]);
-      const enabled = this._whisperGpuPackEnabled("WHISPER_VULKAN_ENABLED");
-      return {
-        downloaded: enabled && (this.whisperVulkanManager?.isDownloaded() ?? false),
-        needsUpdate: enabled && (this.whisperVulkanManager?.needsUpdate() ?? false),
-        downloading: this.whisperVulkanManager?.isDownloading() ?? false,
-        vulkan,
-        hasNvidiaGpu: gpuInfo.hasNvidiaGpu,
-        ...this._whisperGpuFailureStatus("vulkan"),
-        inUse: this.whisperManager.resolveGpuPackInUse() === "vulkan",
-        bundledGpu: this._whisperBundledGpu(),
-      };
-    });
-
-    ipcMain.handle("download-vulkan-whisper-binary", async (event) => {
-      if (!this.whisperVulkanManager) {
-        return { success: false, error: "Vulkan not supported on this platform" };
-      }
-      try {
-        const reloadModel = this._whisperReloadModel();
-        // Stop the server first: overwriting a running binary EBUSYs on Windows
-        await this.whisperManager.stopServer().catch(() => {});
-        await this.whisperVulkanManager.download((downloaded, total) => {
-          if (!event.sender.isDestroyed()) {
-            event.sender.send("vulkan-whisper-download-progress", {
-              downloadedBytes: downloaded,
-              totalBytes: total,
-              percentage: total > 0 ? Math.round((downloaded / total) * 100) : 0,
-            });
-          }
-        });
-        this._syncStartupEnv({ WHISPER_VULKAN_ENABLED: "true" });
-        this._clearWhisperGpuFailure("vulkan");
-        return { success: true, willRestart: this._applyWhisperGpuPreference(reloadModel) };
-      } catch (error) {
-        debugLogger.error("Vulkan whisper binary download failed", {
-          error: error.message,
-          stack: error.stack,
-        });
-        return { success: false, error: error.message };
-      }
-    });
-
-    ipcMain.handle("cancel-vulkan-whisper-download", async () => {
-      if (!this.whisperVulkanManager) return { success: false };
-      return { success: this.whisperVulkanManager.cancelDownload() };
-    });
-
-    ipcMain.handle("delete-vulkan-whisper-binary", async () => {
-      if (!this.whisperVulkanManager) return { success: false };
-      if (this.whisperVulkanManager.isSupported?.() === false) {
-        return { success: false, error: "Not supported on this platform" };
-      }
-      const reloadModel = this._whisperReloadModel();
-      // Stop the server first so the running binary can be deleted on Windows
-      await this.whisperManager.stopServer().catch(() => {});
-      const { deletedCount, error } = await this.whisperVulkanManager.delete();
-      if (error) {
-        // Same as the CUDA pack: files that stay are switched off (#3511)
-        this._syncStartupEnv({ WHISPER_VULKAN_ENABLED: "false" }, ["WHISPER_VULKAN_DEVICE"]);
-      } else {
-        this._syncStartupEnv({}, ["WHISPER_VULKAN_ENABLED", "WHISPER_VULKAN_DEVICE"]);
-      }
-      this._clearWhisperGpuFailure("vulkan");
-      this._applyWhisperGpuPreference(reloadModel);
-      if (error) {
-        return { success: false, deletedCount, error, path: this.whisperVulkanManager.binDir };
-      }
-      return { success: true, deletedCount };
-    });
-
-    // One-time "GPU pack needs re-downloading" notice recorded before any
-    // window existed (#1606). Only the window that shows it can take it.
-    ipcMain.handle("take-gpu-pack-migration-notice", (event) => {
-      if (event.sender !== this._gpuPackNoticeWindow()?.webContents) return null;
-      return require("./gpuPackMigrationNotice").take();
     });
 
     // Clears the remembered GPU failure and reloads the server with the GPU
@@ -4679,21 +4390,11 @@ class IPCHandlers {
     );
 
     ipcMain.handle("set-hotkey-listening-mode", async (event, enabled) => {
-      if (enabled) {
-        const captureWindow = BrowserWindow.fromWebContents(event.sender);
-        // Only the control panel owns editable hotkey fields. Refocusing the
-        // sender before the idempotence check also repairs a stale capture-mode
-        // flag after Windows has moved foreground focus to another window.
-        if (captureWindow === this.windowManager.controlPanelWindow) {
-          focusWindowsHotkeyCaptureWindow(captureWindow);
-        }
-      }
-
       const hotkeyManager = this.windowManager.hotkeyManager;
       const runCaptureTransition = async () => {
         if (this._hotkeyCaptureMode === enabled) return { success: true, skipped: true };
         this._hotkeyCaptureMode = enabled;
-        if (enabled && (process.platform === "win32" || process.platform === "linux")) {
+        if (enabled && process.platform === "linux") {
           // Retired listeners cannot release an active Hold. End it before capture
           // mode blocks the stop event sent to the recording renderer.
           this.windowManager.resetWindowsPushState();
@@ -4718,9 +4419,7 @@ class IPCHandlers {
           isGlobeLikeHotkey(hotkey) ||
           isMouseButtonHotkey(hotkey) ||
           isModifierOnlyHotkey(hotkey) ||
-          isRightSideModifier(hotkey) ||
-          ((process.platform === "win32" || process.platform === "linux") &&
-            isIntlBackslashHotkey(hotkey));
+          isRightSideModifier(hotkey);
 
         if (enabled) {
           // Entering capture mode — unregister ALL slots so none intercept keypresses.
@@ -4741,57 +4440,6 @@ class IPCHandlers {
             }
           }
 
-          // On Windows, stop the Windows key listener
-          if (process.platform === "win32" && this.windowsKeyManager) {
-            debugLogger.log("[IPC] Stopping Windows key listener for hotkey capture mode");
-            this.windowsKeyManager.stop();
-          }
-
-          // On Linux, stop the Linux key listener
-          if (process.platform === "linux" && this.linuxKeyManager) {
-            debugLogger.log("[IPC] Stopping Linux key listener for hotkey capture mode");
-            this.linuxKeyManager.stop();
-          }
-
-          // On GNOME, unregister all native keybindings during capture
-          if (hotkeyManager.isUsingGnome() && hotkeyManager.gnomeManager) {
-            await hotkeyManager.gnomeManager.unregisterPushToTalk();
-            for (const slot of [...hotkeyManager.gnomeManager.registeredSlots]) {
-              debugLogger.log(
-                `[IPC] Unregistering GNOME keybinding (slot "${slot}") for capture mode`
-              );
-              await hotkeyManager.gnomeManager.unregisterKeybinding(slot).catch((err) => {
-                debugLogger.warn(`[IPC] Failed to unregister GNOME slot "${slot}":`, err.message);
-              });
-            }
-          }
-
-          // On Hyprland Wayland, unregister the keybinding during capture
-          if (hotkeyManager.isUsingHyprland() && hotkeyManager.hyprlandManager) {
-            debugLogger.log("[IPC] Unregistering Hyprland keybinding for hotkey capture mode");
-            const unregistered = await hotkeyManager.hyprlandManager
-              .unregisterKeybinding()
-              .catch((err) => {
-                debugLogger.warn("[IPC] Failed to unregister Hyprland keybinding:", err.message);
-                return false;
-              });
-            if (!unregistered) {
-              debugLogger.warn("[IPC] Hyprland keybinding remained active during capture");
-            }
-          }
-
-          // On KDE, unregister active KGlobalAccel slots during capture (#3075)
-          if (hotkeyManager.isUsingKDE() && hotkeyManager.kdeManager) {
-            for (const slot of [...(hotkeyManager.kdeManager.registeredSlots || [])]) {
-              debugLogger.log(
-                `[IPC] Unregistering KDE keybinding (slot "${slot}") for capture mode`
-              );
-              await hotkeyManager.kdeManager.unregisterKeybinding(slot).catch((err) => {
-                debugLogger.warn(`[IPC] Failed to unregister KDE slot "${slot}":`, err.message);
-              });
-            }
-          }
-
           // On COSMIC, unregister custom shortcut entries during capture
           if (hotkeyManager.isUsingCosmic?.() && hotkeyManager.cosmicManager) {
             for (const slot of [...hotkeyManager.cosmicManager.registeredSlots.keys()]) {
@@ -4806,11 +4454,7 @@ class IPCHandlers {
         } else {
           // Exiting capture mode - re-register globalShortcut if not already registered
           // Skip for KDE/GNOME/Hyprland/COSMIC — native path handles re-registration
-          const usesNativePath =
-            hotkeyManager.isUsingKDE() ||
-            hotkeyManager.isUsingGnome() ||
-            hotkeyManager.isUsingHyprland() ||
-            Boolean(hotkeyManager.isUsingCosmic?.());
+          const usesNativePath = Boolean(hotkeyManager.isUsingCosmic?.());
           if (!usesNativePath) {
             const { globalShortcut } = require("electron");
             const dictationSlot = hotkeyManager.slots.get("dictation");
@@ -4839,49 +4483,6 @@ class IPCHandlers {
 
           // Re-sync native key listeners (Windows/Linux) across all hotkey slots now
           // that capture is done. Idempotent — reads the current slot hotkeys.
-          this.windowManager.reconcileNativeKeyListeners();
-
-          // On GNOME, re-register the keybinding with the effective hotkey
-          if (hotkeyManager.isUsingGnome() && hotkeyManager.gnomeManager && effectiveHotkey) {
-            debugLogger.log(
-              `[IPC] Re-registering GNOME keybinding "${effectiveHotkey}" after capture mode`
-            );
-            await hotkeyManager.registerGnomeDictationHotkey(
-              effectiveHotkey,
-              this.windowManager.createHotkeyCallback()
-            );
-          }
-
-          // On Hyprland Wayland, re-register the keybinding with the effective hotkey
-          if (hotkeyManager.isUsingHyprland() && hotkeyManager.hyprlandManager && effectiveHotkey) {
-            debugLogger.log(
-              `[IPC] Re-registering Hyprland keybinding "${effectiveHotkey}" after capture mode`
-            );
-            await hotkeyManager.hyprlandManager.registerKeybinding(
-              effectiveHotkey,
-              this.windowManager.getActivationMode() === "push"
-            );
-          }
-
-          // On KDE (X11 or Wayland), re-register the keybinding with the effective hotkey
-          if (hotkeyManager.isUsingKDE() && hotkeyManager.kdeManager && effectiveHotkey) {
-            debugLogger.log(
-              `[IPC] Re-registering KDE keybinding "${effectiveHotkey}" after capture mode`
-            );
-            const callback = this.windowManager.createHotkeyCallback();
-            const result = await hotkeyManager.kdeManager.registerKeybinding(
-              effectiveHotkey,
-              "dictation",
-              callback,
-              this.windowManager.getActivationMode() === "push"
-            );
-            if (result !== true) {
-              debugLogger.warn(
-                `[IPC] Failed to re-register KDE keybinding "${effectiveHotkey}" after capture mode`,
-                { result }
-              );
-            }
-          }
 
           // On COSMIC (Tap mode), re-register the custom shortcut with the effective hotkey
           if (
@@ -4944,36 +4545,11 @@ class IPCHandlers {
       const hotkeyManager = this.windowManager.hotkeyManager;
       const requestedList =
         typeof requestedHotkey === "string" && requestedHotkey.trim() ? requestedHotkey : undefined;
-      const primaryHotkey =
-        (requestedList && parseHotkeyList(requestedList)[0]) || hotkeyManager.getCurrentHotkey();
       const holdFailure = hotkeyManager.getHoldFailure(requestedList);
-      const isUsingNativeShortcut = this.windowManager.isUsingNativeShortcutHotkeys();
-      const gnomeHoldRelease = hotkeyManager.getGnomeHoldReleaseHelp(primaryHotkey);
-
       return {
-        isUsingGnome: this.windowManager.isUsingGnomeHotkeys(),
-        gnomeHoldReleaseKey: gnomeHoldRelease.releaseKey,
-        gnomeHoldInputAccessDenied: gnomeHoldRelease.inputAccessDenied,
-        isUsingHyprland: this.windowManager.isUsingHyprlandHotkeys(),
-        isUsingKDE: this.windowManager.isUsingKDEHotkeys(),
-        isUsingNativeShortcut,
         supportsPushToTalk: !holdFailure,
         pushToTalkUnavailableReason: holdFailure?.error ?? null,
-        // Lets the renderer show the setup box outside push mode, where the
-        // disabled-Hold tooltip is the only other place this surfaces. Desktop
-        // backends see their own hotkeys, so access matters only without one.
-        linuxInputAccessDenied:
-          hotkeyManager.reliesOnLinuxKeyListener() && holdFailure?.reason === "input_access_denied",
-        waylandXWaylandOnly: hotkeyManager.isWaylandXWaylandOnly?.(primaryHotkey) ?? false,
-        compositorBindCommand:
-          require("./linuxCliControl").resolveLinuxCompositorBindCommand?.() ||
-          "open-whispr --toggle-dictation",
       };
-    });
-
-    ipcMain.handle("get-hyprland-config-status", async () => {
-      if (!this.windowManager.isUsingHyprlandHotkeys()) return null;
-      return this.windowManager.getHyprlandConfigStatus();
     });
 
     // Esc goes to the window that is recording (dictation or the agent
@@ -6535,136 +6111,11 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("detect-vulkan-gpu", async () => {
-      try {
-        const { detectVulkanGpu } = require("../utils/vulkanDetection");
-        return await detectVulkanGpu();
-      } catch (error) {
-        return { available: false, error: error.message };
-      }
-    });
-
     ipcMain.handle("get-computer-profile", () =>
       require("./computerProfile").readComputerProfile()
     );
 
     ipcMain.handle("get-local-setup-space", () => readLocalSetupSpace());
-
-    ipcMain.handle("get-llama-vulkan-status", async () => {
-      try {
-        if (!this._llamaVulkanManager) {
-          const LlamaVulkanManager = require("./llamaVulkanManager");
-          this._llamaVulkanManager = new LlamaVulkanManager();
-        }
-        const enabled = (process.env.LLAMA_VULKAN_ENABLED || "").toLowerCase() !== "false";
-        const status = this._llamaVulkanManager.getStatus();
-        return {
-          ...status,
-          downloaded: enabled && status.downloaded,
-          needsUpdate: enabled && status.needsUpdate,
-        };
-      } catch (error) {
-        return { supported: false, downloaded: false, needsUpdate: false, error: error.message };
-      }
-    });
-
-    ipcMain.handle("download-llama-vulkan-binary", async (event) => {
-      try {
-        if (!this._llamaVulkanManager) {
-          const LlamaVulkanManager = require("./llamaVulkanManager");
-          this._llamaVulkanManager = new LlamaVulkanManager();
-        }
-
-        // Stop Vulkan server before downloading to release file locks on DLLs (Windows EBUSY)
-        const modelManager = require("./modelManagerBridge").default;
-        let stoppedModelId = null;
-        if (
-          modelManager.serverManager.activeBackend === "vulkan" ||
-          modelManager.serverManager.startingRequest
-        ) {
-          stoppedModelId = modelManager.currentServerModelId;
-          await modelManager.stopServer().catch((err) => {
-            debugLogger.warn("Failed to stop Vulkan server before download", {
-              error: err.message,
-            });
-          });
-        }
-
-        const result = await this._llamaVulkanManager.download((downloaded, total) => {
-          if (!event.sender.isDestroyed()) {
-            event.sender.send("llama-vulkan-download-progress", {
-              downloaded,
-              total,
-              percentage: total > 0 ? Math.round((downloaded / total) * 100) : 0,
-            });
-          }
-        });
-
-        if (result.success) {
-          this._syncStartupEnv({ LLAMA_VULKAN_ENABLED: "true" }, ["LLAMA_GPU_BACKEND"]);
-          modelManager.serverManager.cachedServerBinaryPaths = null;
-          this._clearLlamaGpuFailure(modelManager);
-          // Re-read currentServerModelId after the async download so a model switch
-          // during download isn't overwritten by a stale pre-download model ID.
-          const reloadModelId = modelManager.currentServerModelId || stoppedModelId;
-          this._pendingLlamaReload = reloadModelId
-            ? { modelId: reloadModelId, expiresAt: Date.now() + 15_000 }
-            : null;
-          // The next inference picks up the new Vulkan binary. The pack can land in
-          // the background after onboarding, so an answer in progress finishes first.
-          modelManager.stopServerWhenIdle({ cancelOnReuse: false }).catch(() => {});
-        }
-
-        return result;
-      } catch (error) {
-        debugLogger.error("Vulkan binary download failed", {
-          error: error.message,
-          stack: error.stack,
-        });
-        return { success: false, error: error.message };
-      }
-    });
-
-    ipcMain.handle("cancel-llama-vulkan-download", async () => {
-      if (this._llamaVulkanManager) {
-        return { success: this._llamaVulkanManager.cancelDownload() };
-      }
-      return { success: false };
-    });
-
-    ipcMain.handle("delete-llama-vulkan-binary", async () => {
-      try {
-        if (!this._llamaVulkanManager) {
-          const LlamaVulkanManager = require("./llamaVulkanManager");
-          this._llamaVulkanManager = new LlamaVulkanManager();
-        }
-
-        const modelManager = require("./modelManagerBridge").default;
-        this._pendingLlamaReload = null;
-        if (
-          modelManager.serverManager.activeBackend === "vulkan" ||
-          modelManager.serverManager.startingRequest
-        ) {
-          await modelManager.stopServer().catch(() => {});
-        }
-
-        const result = await this._llamaVulkanManager.deleteBinary();
-
-        if (result.error) {
-          // Files Windows wouldn't let go of are switched off instead: a pack on
-          // disk is used unless LLAMA_VULKAN_ENABLED says "false" (#3822).
-          this._syncStartupEnv({ LLAMA_VULKAN_ENABLED: "false" }, ["LLAMA_GPU_BACKEND"]);
-        } else {
-          this._syncStartupEnv({}, ["LLAMA_VULKAN_ENABLED", "LLAMA_GPU_BACKEND"]);
-        }
-        modelManager.serverManager.cachedServerBinaryPaths = null;
-        this._clearLlamaGpuFailure(modelManager);
-
-        return result;
-      } catch (error) {
-        return { success: false, error: error.message };
-      }
-    });
 
     ipcMain.handle("get-log-level", async () => {
       return debugLogger.getLevel();
@@ -6698,8 +6149,7 @@ class IPCHandlers {
     const openSystemSettings = async (settingType) => {
       const platform = process.platform;
       const urls = SYSTEM_SETTINGS_URLS[platform];
-      const useAppPicker =
-        platform === "darwin" && settingType === "accessibility" && usesAppControlPicker();
+      const useAppPicker = settingType === "accessibility" && usesAppControlPicker();
       const url = useAppPicker ? PRIVACY_SETTINGS_URL : urls?.[settingType];
 
       if (!url) {
@@ -6841,7 +6291,7 @@ class IPCHandlers {
 
     ipcMain.handle("request-screen-recording-access", async () => {
       const status = await screenContextCapture.requestAccess();
-      if (process.platform === "darwin" && status !== "granted") {
+      if (status !== "granted") {
         await openSystemSettings("screenRecording");
       }
       return screenContextCapture.getAccessResult();
@@ -6883,17 +6333,11 @@ class IPCHandlers {
     });
 
     ipcMain.handle("request-microphone-access", async () => {
-      if (process.platform !== "darwin") {
-        return { granted: true, status: "granted" };
-      }
       const granted = await systemPreferences.askForMediaAccess("microphone");
       return { granted };
     });
 
     ipcMain.handle("check-microphone-access", () => {
-      if (process.platform !== "darwin") {
-        return { granted: true, status: "granted" };
-      }
       const status = systemPreferences.getMediaAccessStatus("microphone");
       return { granted: status === "granted", status };
     });
@@ -6965,14 +6409,6 @@ class IPCHandlers {
     };
 
     const getSystemAudioAccess = async () => {
-      if (process.platform === "win32") {
-        return getWindowsSystemAudioAccess();
-      }
-
-      if (process.platform === "linux") {
-        return getLinuxSystemAudioAccess();
-      }
-
       if (!this.audioTapManager?.isSupported()) {
         return buildSystemAudioAccess();
       }
@@ -6995,14 +6431,6 @@ class IPCHandlers {
     });
 
     ipcMain.handle("request-system-audio-access", async () => {
-      if (process.platform === "win32") {
-        return getWindowsSystemAudioAccess();
-      }
-
-      if (process.platform === "linux") {
-        return getLinuxSystemAudioAccess();
-      }
-
       if (!this.audioTapManager?.isSupported()) {
         return buildSystemAudioAccess();
       }
@@ -7045,22 +6473,13 @@ class IPCHandlers {
     };
     ipcMain.handle("product-help-basics", async () => ({
       // checkAccess reads the cached permission verdict; it never requests access.
-      systemAudioPermission:
-        process.platform === "darwin"
-          ? this.audioTapManager?.checkAccess()?.status || "unknown"
-          : "unknown",
+      systemAudioPermission: this.audioTapManager?.checkAccess()?.status || "unknown",
       platform: process.platform,
       version: app.getVersion(),
-      microphonePermission:
-        process.platform === "linux"
-          ? "unknown"
-          : systemPreferences.getMediaAccessStatus("microphone"),
-      accessibilityPermission:
-        process.platform === "darwin"
-          ? (await this.clipboardManager.checkAccessibilityPermissions(true))
-            ? "granted"
-            : "not-granted"
-          : "not-applicable",
+      microphonePermission: systemPreferences.getMediaAccessStatus("microphone"),
+      accessibilityPermission: (await this.clipboardManager.checkAccessibilityPermissions(true))
+        ? "granted"
+        : "not-granted",
     }));
     if (this.connectorManager) {
       registerConnectorIpc({
@@ -8907,8 +8326,6 @@ class IPCHandlers {
 
     const getMeetingSystemAudioCapabilityMode = () => {
       if (this.audioTapManager?.isSupported()) return "native";
-      if (process.platform === "win32") return "loopback";
-      if (process.platform === "linux") return "loopback";
       return "unsupported";
     };
 
@@ -8922,21 +8339,6 @@ class IPCHandlers {
 
       if (mode === "native") {
         return { mode, strategy: "native" };
-      }
-
-      if (process.platform === "linux") {
-        const linuxAccess = await getLinuxSystemAudioAccess();
-        return {
-          mode: linuxAccess.mode,
-          strategy: linuxAccess.strategy || "unsupported",
-        };
-      }
-
-      if (process.platform === "win32") {
-        const windowsAccess = await getWindowsSystemAudioAccess({
-          refreshCapability: refreshWindowsCapability,
-        });
-        return { mode: windowsAccess.mode, strategy: windowsAccess.strategy };
       }
 
       // Unreachable today (loopback implies win32 or linux, both handled
@@ -11375,12 +10777,6 @@ class IPCHandlers {
       if (this.audioTapManager) {
         await this.audioTapManager.stop().catch(() => {});
       }
-      if (this.linuxPortalAudioManager) {
-        await this.linuxPortalAudioManager.stop().catch(() => {});
-      }
-      if (this.windowsLoopbackAudioManager) {
-        await this.windowsLoopbackAudioManager.stop().catch(() => {});
-      }
       await stopMeetingAec();
       await stopLiveSpeakerIdentification().catch(() => {});
       // Late finals from either path must land before the reset clears them.
@@ -12686,12 +12082,6 @@ class IPCHandlers {
       try {
         if (this.audioTapManager) {
           await this.audioTapManager.stop();
-        }
-        if (this.linuxPortalAudioManager) {
-          await this.linuxPortalAudioManager.stop().catch(() => {});
-        }
-        if (this.windowsLoopbackAudioManager) {
-          await this.windowsLoopbackAudioManager.stop().catch(() => {});
         }
 
         flushPendingMeetingMicChunks(true);
@@ -14893,7 +14283,7 @@ class IPCHandlers {
           const removed = await hotkeyManager.unregisterSlot("voiceAgent");
           if (removed === false) return { success: false };
           this.environmentManager.saveVoiceAgentKey?.("");
-          this.windowManager.reconcileNativeKeyListeners();
+
           this._notifyHotkeyChanged("");
           return { success: true, message: "Voice agent hotkey cleared" };
         }
@@ -14901,7 +14291,7 @@ class IPCHandlers {
         const result = await hotkeyManager.registerSlot("voiceAgent", hotkey, voiceAgentCallback, {
           atomic: true,
         });
-        this.windowManager.reconcileNativeKeyListeners();
+
         if (result.success) {
           this.environmentManager.saveVoiceAgentKey?.(hotkey);
           this._notifyHotkeyChanged(hotkey);
@@ -14928,7 +14318,7 @@ class IPCHandlers {
           const removed = await hotkeyManager.unregisterSlot("translation");
           if (removed === false) return { success: false };
           this.environmentManager.saveTranslationKey?.("");
-          this.windowManager.reconcileNativeKeyListeners();
+
           this._notifyHotkeyChanged("");
           return { success: true, message: "Translation hotkey cleared" };
         }
@@ -14941,7 +14331,7 @@ class IPCHandlers {
             atomic: true,
           }
         );
-        this.windowManager.reconcileNativeKeyListeners();
+
         if (result.success) {
           this.environmentManager.saveTranslationKey?.(hotkey);
           this._notifyHotkeyChanged(hotkey);

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { parseHotkeyList } from "../utils/hotkeys";
 import logger from "../utils/logger";
 
 export interface HyprlandConfigStatus {
@@ -38,16 +37,11 @@ const DEFAULT_INFO: HotkeyModeInfo = {
   pushToTalkUnavailableReason: null,
   linuxInputAccessDenied: false,
   waylandXWaylandOnly: false,
-  compositorBindCommand: "open-whispr --toggle-dictation",
+  compositorBindCommand: "",
   hyprlandConfigStatus: null,
   loaded: false,
 };
 
-/**
- * Resolves how the dictation hotkey is registered for the current session
- * (native shortcut, Hyprland) and, on Hyprland, whether its config is
- * persistable. `scope` tags log output for the calling surface.
- */
 export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInfo {
   const [modeInfo, setModeInfo] = useState<HotkeyModeInfo>(DEFAULT_INFO);
 
@@ -59,44 +53,19 @@ export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInf
       try {
         const info = await window.electronAPI?.getHotkeyModeInfo?.(hotkey);
         if (!info || cancelled || request !== latestRequest) return;
-        const hyprlandConfigStatus = info.isUsingHyprland
-          ? ((await window.electronAPI?.getHyprlandConfigStatus?.()) ?? null)
-          : null;
-        if (cancelled || request !== latestRequest) return;
         setModeInfo({
-          isUsingNativeShortcut: info.isUsingNativeShortcut,
-          isUsingHyprland: info.isUsingHyprland,
-          gnomeHoldReleaseKey: info.gnomeHoldReleaseKey ?? null,
-          gnomeHoldInputAccessDenied: info.gnomeHoldInputAccessDenied ?? false,
+          ...DEFAULT_INFO,
           supportsPushToTalk: info.supportsPushToTalk,
           pushToTalkUnavailableReason: info.pushToTalkUnavailableReason,
-          linuxInputAccessDenied: info.linuxInputAccessDenied ?? false,
-          waylandXWaylandOnly: info.waylandXWaylandOnly ?? false,
-          compositorBindCommand: info.compositorBindCommand ?? "open-whispr --toggle-dictation",
-          hyprlandConfigStatus,
           loaded: true,
         });
       } catch (error) {
         logger.error("Failed to check hotkey mode", { error }, scope);
       }
     };
-    const unsubscribeWindows = window.electronAPI?.onWindowsPushToTalkUnavailable?.(
-      ({ reason }) => {
-        if (reason === "startup_failed") void checkHotkeyMode();
-      }
-    );
-    const unsubscribeLinux = window.electronAPI?.onLinuxHotkeyUnrecognized?.((refusedKey) => {
-      if (!hotkey || parseHotkeyList(hotkey).includes(refusedKey)) void checkHotkeyMode();
-    });
-    const unsubscribeLinuxPermission = window.electronAPI?.onLinuxPttPermissionDenied?.(() => {
-      void checkHotkeyMode();
-    });
     void checkHotkeyMode();
     return () => {
       cancelled = true;
-      unsubscribeWindows?.();
-      unsubscribeLinux?.();
-      unsubscribeLinuxPermission?.();
     };
   }, [scope, hotkey]);
 

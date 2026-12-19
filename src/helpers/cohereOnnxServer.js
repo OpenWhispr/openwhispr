@@ -3,7 +3,6 @@ const path = require("node:path");
 const debugLogger = require("./debugLogger");
 const { createAbortError } = require("./abortError");
 const { computeTranscriptionTimeoutMs } = require("./transcriptionTimeout");
-const { lowerWindowsInferencePriority } = require("./windowsInferencePriority");
 
 const WORKER_SCRIPT = path.join(__dirname, "..", "workers", "cohereOnnxWorker.js");
 const LOAD_TIMEOUT_MS = 120_000;
@@ -16,7 +15,7 @@ let cachedOrtAvailable = null;
 function isOnnxRuntimeBindingAvailable() {
   if (cachedOrtAvailable !== null) return cachedOrtAvailable;
   // onnxruntime-node ships no darwin/x64 prebuilt binding since 1.24.
-  if (process.platform === "darwin" && process.arch === "x64") {
+  if (process.arch === "x64") {
     cachedOrtAvailable = false;
     return false;
   }
@@ -170,7 +169,6 @@ class CohereOnnxServer {
 
     this.child = child;
     this.port = port1;
-    lowerWindowsInferencePriority(child.pid);
     debugLogger.info("Cohere ONNX worker spawned", { pid: child.pid });
   }
 

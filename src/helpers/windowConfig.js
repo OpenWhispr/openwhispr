@@ -1,41 +1,10 @@
 const path = require("path");
-const { getLinuxSessionInfo } = require("./linuxSession");
 const { ASSISTANT_PANEL_SIZE_LIMITS } = require("./voiceSurfaceGeometry");
 
-const FOCUSLESS_OVERLAY_ROLES = new Set(["main", "notification"]);
-
-function usesGnomeOverlayPolicy(linuxSession) {
-  return (
-    linuxSession.isWayland &&
-    (linuxSession.isGnome || /ubuntu|unity/.test(linuxSession.desktopEnv || ""))
-  );
+const OVERLAY_WINDOW_TYPES = { main: "panel", notification: "panel" };
+function resolveOverlayWindowType() {
+  return "panel";
 }
-
-function resolveOverlayWindowType({ role, platform, linuxSession }) {
-  if (platform === "darwin") return "panel";
-  if (platform !== "linux") return "normal";
-
-  // Sway asks wlroots whether an unmanaged XWayland surface wants focus.
-  // "toolbar" opts in; "notification" keeps the existing text field focused.
-  if (linuxSession.isSway && linuxSession.xwaylandAvailable && FOCUSLESS_OVERLAY_ROLES.has(role)) {
-    return "notification";
-  }
-
-  if (linuxSession.isKde || (role === "main" && usesGnomeOverlayPolicy(linuxSession))) {
-    return "normal";
-  }
-  return "toolbar";
-}
-
-const linuxSession = getLinuxSessionInfo();
-const OVERLAY_WINDOW_TYPES = {
-  main: resolveOverlayWindowType({ role: "main", platform: process.platform, linuxSession }),
-  notification: resolveOverlayWindowType({
-    role: "notification",
-    platform: process.platform,
-    linuxSession,
-  }),
-};
 
 const ASSISTANT_WINDOW_SIZE = {
   width: ASSISTANT_PANEL_SIZE_LIMITS.ratioWidth + ASSISTANT_PANEL_SIZE_LIMITS.gutter,
@@ -251,7 +220,7 @@ const CONTROL_PANEL_CONFIG = {
   // frame's rounded corners. Windows/Linux keep an opaque backing (the renderer
   // paints its own background on top) — see the transparent flag below. The
   // backing is surface/secondary in Dark, the window chrome's own fill.
-  backgroundColor: process.platform === "darwin" ? "#00000000" : "#1a1a1a",
+  backgroundColor: "#00000000",
   webPreferences: {
     preload: path.join(__dirname, "..", "..", "preload.js"),
     nodeIntegration: false,
@@ -271,10 +240,10 @@ const CONTROL_PANEL_CONFIG = {
   resizable: true,
   show: false,
   frame: false,
-  ...(process.platform === "darwin" && {
+  ...{
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 20, y: 20 },
-  }),
+  },
   // macOS only: transparent so a renderer that insets or rounds itself shows
   // the desktop rather than a square page backing bleeding out behind it. Safe
   // for the other control panel screens because each paints its own opaque
@@ -381,7 +350,7 @@ class WindowPositionUtil {
   // `level` only applies on macOS; Windows and Linux already use the strongest
   // level their window managers honor.
   static setupAlwaysOnTop(window, { level = "floating" } = {}) {
-    if (process.platform === "darwin") {
+    {
       // macOS: Use panel level for proper floating behavior
       // This ensures the window stays on top across spaces and fullscreen apps
       window.setAlwaysOnTop(true, level, 1);
@@ -403,13 +372,6 @@ class WindowPositionUtil {
       if (window.isVisible()) {
         window.setAlwaysOnTop(true, level, 1);
       }
-    } else if (process.platform === "win32") {
-      window.setAlwaysOnTop(true, "pop-up-menu");
-    } else if (usesGnomeOverlayPolicy(linuxSession)) {
-      window.setAlwaysOnTop(true, "floating");
-    } else {
-      // KDE XWayland and other Linux — "screen-saver" is the strongest z-level
-      window.setAlwaysOnTop(true, "screen-saver");
     }
   }
 }

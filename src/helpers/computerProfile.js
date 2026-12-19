@@ -1,9 +1,7 @@
 const { execFile } = require("child_process");
 const fs = require("fs");
 const os = require("os");
-const { readActiveGpu, VULKAN_VENDOR_IDS, VENDOR_NAMES } = require("../utils/vulkanDetection");
 const localSetupTable = require("../models/localSetupTable.json");
-const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 // What the local-onboarding screen needs to know about this computer. Every read
 // is independent and fails soft: a missing tool, a timeout or garbled output
@@ -199,8 +197,6 @@ function resolveDeps(deps) {
     // Electron and the GPU helpers load on use so injected deps never pull them in
     getGPUInfo: deps.getGPUInfo ?? ((type) => require("electron").app.getGPUInfo(type)),
     gpuInfoTimeoutMs: deps.gpuInfoTimeoutMs ?? GPU_INFO_TIMEOUT_MS,
-    detectNvidiaGpu:
-      deps.detectNvidiaGpu ?? (() => require("../utils/gpuDetection").detectNvidiaGpu()),
     getParakeetCapability:
       deps.getParakeetCapability ?? (() => require("./parakeetCapability").getParakeetCapability()),
     getPreferredSystemLanguages:
@@ -217,85 +213,6 @@ const NO_HARDWARE = {
   gpu: null,
 };
 
-function parsePciVendorId(pnpDeviceId) {
-  const match = String(pnpDeviceId ?? "").match(/^PCI\\VEN_([0-9a-f]{4})\b/i);
-  return match ? parseInt(match[1], 16) : null;
-}
-
-function bytesToVramMb(bytes) {
-  if (typeof bytes === "boolean" || bytes === null || bytes === "") return null;
-  const num = Number(bytes);
-  if (!Number.isFinite(num) || num <= 0) return null;
-  const mb = Math.round(num / 2 ** 20);
-  return mb > 0 ? mb : null;
-}
-
-function pickBestGpu(candidates) {
-  let best = null;
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    if (!best || (candidate.vramMb ?? -1) > (best.vramMb ?? -1)) best = candidate;
-  }
-  return best;
-}
-
-// Keep nvidia-smi on near-equal VRAM (usable vs nominal MiB) and never let a low-VRAM
-// iGPU overwrite a WMI-detected NVIDIA card whose VRAM couldn't be read.
-function mergeDetectedGpu(nvidia, osGpu) {
-  if (!nvidia) return osGpu;
-  if (!osGpu) return nvidia;
-  if (nvidia.vramMb != null) {
-    return osGpu.vramMb != null && osGpu.vramMb > nvidia.vramMb + VRAM_REPORTING_TOLERANCE_MB
-      ? osGpu
-      : nvidia;
-  }
-  if (osGpu.vramMb == null) return nvidia;
-  return osGpu.vendorId === NVIDIA_VENDOR_ID || osGpu.vramMb >= GPU_MIN_VRAM_MB ? osGpu : nvidia;
-}
-
-function pickWindowsGpu(controllers) {
-  const list = Array.isArray(controllers) ? controllers : controllers ? [controllers] : [];
-  const candidates = [];
-  for (const ctrl of list) {
-    if (!ctrl || typeof ctrl !== "object") continue;
-    if (ctrl.ErrorCode != null && Number(ctrl.ErrorCode) !== 0) continue;
-    if (SOFTWARE_RENDERER.test(String(ctrl.Name ?? ""))) continue;
-    const vendorId = parsePciVendorId(ctrl.PnpDeviceId);
-    if (!VULKAN_VENDOR_IDS.has(vendorId)) continue;
-    const name = cleanGraphicsName(ctrl.Name) || `${VENDOR_NAMES[vendorId]} GPU`;
-    candidates.push({ name, vendorId, vramMb: bytesToVramMb(ctrl.VramBytes) });
-  }
-  return pickBestGpu(candidates);
-}
-
-// Linux DRM sysfs exposes mem_info_vram_total for amdgpu (NVIDIA uses nvidia-smi).
-async function readLinuxGpu(d) {
-  const entries = await attempt(() => d.fs.readdir("/sys/class/drm"), []);
-  const cards = Array.from(entries)
-    .map((entry) => String(entry))
-    .filter((entry) => /^card\d+$/.test(entry))
-    .sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
-  const candidates = await Promise.all(
-    cards.map(async (card) => {
-      const base = `/sys/class/drm/${card}/device`;
-      const [rawVendor, rawVram] = await Promise.all([
-        attempt(async () => String(await d.fs.readFile(`${base}/vendor`, "utf8")), ""),
-        attempt(async () => String(await d.fs.readFile(`${base}/mem_info_vram_total`, "utf8")), ""),
-      ]);
-      const vendorId = parseInt(rawVendor.trim(), 16);
-      if (!VULKAN_VENDOR_IDS.has(vendorId)) return null;
-      const vramMb = bytesToVramMb(rawVram.trim());
-      if (vramMb == null) return null;
-      return { name: null, vendorId, vramMb };
-    })
-  );
-  return pickBestGpu(candidates);
-}
-
-// os.totalmem() is the memory the OS can use: Windows and Linux leave out what the
-// firmware and integrated graphics reserve, so a 16 GB laptop can report 13.9 GB.
-// That is snapped back up to the size it came from; a figure no installed size is
-// close to (a VM given 10 GB) keeps its own rounding.
 function installedMemoryGb(bytes) {
   const gb = bytes / 2 ** 30;
   const installed = INSTALLED_MEMORY_SIZES_GB.find((size) => size >= gb - 0.05);
@@ -321,67 +238,6 @@ async function readMacHardware(d) {
   };
 }
 
-async function readWindowsHardware(d) {
-  const { error, stdout } = await run(
-    d.execFileImpl,
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_HARDWARE_SCRIPT],
-    { timeout: POWERSHELL_TIMEOUT_MS, windowsHide: true, env: windowsPowerShellEnv() }
-  );
-  if (error) return NO_HARDWARE;
-  const hardware = JSON.parse(stdout);
-  // PCSystemType 2 is "Mobile". A desktop with a UPS plugged in can also list a battery,
-  // but a laptop wrongly told it is a desktop is the likelier miss.
-  const isLaptop = hardware.PCSystemType === 2 || Number(hardware.Batteries) > 0;
-  return {
-    name: makerModelName({
-      maker: hardware.Manufacturer,
-      model: hardware.Model,
-      version: hardware.Version,
-    }),
-    formFactor: isLaptop ? "laptop" : "desktop",
-    chipName: null,
-    installedMemoryBytes:
-      Number(hardware.InstalledMemory) > 0 ? Number(hardware.InstalledMemory) : null,
-    gpu: pickWindowsGpu(hardware.VideoControllers),
-  };
-}
-
-async function readLinuxHardware(d) {
-  const readDmi = (field) =>
-    attempt(async () => String(await d.fs.readFile(`/sys/class/dmi/id/${field}`, "utf8")), "");
-  const [maker, model, version, supplies, gpu] = await Promise.all([
-    readDmi("sys_vendor"),
-    readDmi("product_name"),
-    readDmi("product_version"),
-    attempt(() => d.fs.readdir("/sys/class/power_supply"), []),
-    readLinuxGpu(d),
-  ]);
-  return {
-    name: makerModelName({ maker, model, version }),
-    formFactor: Array.from(supplies).some((entry) => /^BAT/i.test(String(entry)))
-      ? "laptop"
-      : "desktop",
-    chipName: null,
-    installedMemoryBytes: null,
-    gpu,
-  };
-}
-
-function readHardware(d) {
-  if (d.platform === "darwin") return readMacHardware(d);
-  if (d.platform === "win32") return readWindowsHardware(d);
-  if (d.platform === "linux") return readLinuxHardware(d);
-  return NO_HARDWARE;
-}
-
-async function readNvidia(d) {
-  if (d.platform === "darwin") return null;
-  const info = await d.detectNvidiaGpu();
-  if (!info?.hasNvidiaGpu) return null;
-  return { name: info.gpuName || "NVIDIA GPU", vramMb: info.vramMb ?? null };
-}
-
 // Every preferred language, as tags ("zh-TW"): a guest who also speaks German needs
 // a model that covers it, and is never asked which languages they speak.
 function preferredLanguages(languages) {
@@ -394,50 +250,21 @@ function preferredLanguages(languages) {
 }
 
 async function buildProfile(d) {
-  const [hardware, cpuModel, nvidia, usableMemoryBytes, parakeetSupported, systemLanguages] =
+  const [hardware, cpuModel, usableMemoryBytes, parakeetSupported, systemLanguages] =
     await Promise.all([
-      attempt(() => readHardware(d), NO_HARDWARE),
+      attempt(() => readMacHardware(d), NO_HARDWARE),
       attempt(() => d.os.cpus()[0]?.model, ""),
-      attempt(() => readNvidia(d), null),
       attempt(() => d.os.totalmem(), 0),
       attempt(() => d.getParakeetCapability().supported === true, false),
       attempt(async () => preferredLanguages(await d.getPreferredSystemLanguages()), ["en"]),
     ]);
-  // A Mac reports its exact size, and Windows its installed modules when CIM answers
-  const memoryGb =
-    d.platform === "darwin"
-      ? Math.round(usableMemoryBytes / 2 ** 30)
-      : hardware.installedMemoryBytes
-        ? Math.round(hardware.installedMemoryBytes / 2 ** 30)
-        : installedMemoryGb(usableMemoryBytes);
-
+  const memoryGb = Math.round(usableMemoryBytes / 2 ** 30);
   const processorName = cleanProcessorName(cpuModel) || cleanProcessorName(hardware.chipName);
   const appleChip = parseAppleChip(processorName);
   // Apple silicon has no separate graphics to name; an unreadable chip on arm64 is still one
   const onAppleChip = Boolean(appleChip) || (d.platform === "darwin" && d.arch === "arm64");
-
-  const bestGpu = onAppleChip ? null : mergeDetectedGpu(nvidia, hardware.gpu);
-
-  let activeGpu = null;
-  if (!onAppleChip && !bestGpu?.name) {
-    activeGpu = await attempt(
-      () => withinTime(readActiveGpu({ getGPUInfo: d.getGPUInfo }), d.gpuInfoTimeoutMs, null),
-      null
-    );
-  }
-  const activeName =
-    activeGpu && !SOFTWARE_RENDERER.test(String(activeGpu.deviceName ?? ""))
-      ? cleanGraphicsName(activeGpu.deviceName)
-      : null;
-  const gpuName = bestGpu
-    ? bestGpu.name ||
-      (activeName && activeGpu?.vendorId === bestGpu.vendorId
-        ? activeName
-        : `${VENDOR_NAMES[bestGpu.vendorId]} GPU`)
-    : null;
-  const graphicsName = onAppleChip ? null : (gpuName ?? cleanGraphicsName(activeGpu?.deviceName));
-  const gpu = bestGpu ? { name: gpuName, vramMb: bestGpu.vramMb ?? null } : null;
-
+  const graphicsName = null,
+    gpu = null;
   return {
     platform: d.platform,
     arch: d.arch,

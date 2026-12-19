@@ -5,8 +5,6 @@ import { useToast } from "./components/ui/useToast";
 import { useHotkey } from "./hooks/useHotkey";
 import { formatHotkeyListLabel } from "./utils/hotkeys";
 import { useWindowDrag } from "./hooks/useWindowDrag";
-import { useLinuxPillInteractivity } from "./hooks/useLinuxPillInteractivity";
-import { useWindowsPillShape } from "./hooks/useWindowsPillShape";
 import { useAudioRecording } from "./hooks/useAudioRecording";
 import { useOnboardingAssistantDemo } from "./hooks/useOnboardingAssistantDemo";
 import { useLiveTranscriptPanel } from "./hooks/useLiveTranscriptPanel";
@@ -477,14 +475,6 @@ export default function App() {
   // The pill hides while a dictation error owns the window and through the
   // masked shrink back from the Live Transcript panel.
   const pillVisuallySuppressed = dictationErrorSuppressesPill || panelReturnResizeActive;
-
-  const pillWindowShape = {
-    pillRef: pillPresenceRef,
-    captureWindow: isCommandMenuOpen || toastCount > 0 || panelMounted || isDragging,
-    pillInteractive: pillIsInteractive && !pillVisuallySuppressed,
-  };
-  useLinuxPillInteractivity(pillWindowShape);
-  useWindowsPillShape(pillWindowShape);
 
   return (
     <div className="dictation-window">

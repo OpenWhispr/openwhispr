@@ -412,28 +412,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   setGpuDeviceIndex: (purpose, uuid) => ipcRenderer.invoke("set-gpu-device-index", purpose, uuid),
   getGpuDeviceIndex: (purpose) => ipcRenderer.invoke("get-gpu-device-index", purpose),
   detectGpu: () => ipcRenderer.invoke("detect-gpu"),
-  getCudaWhisperStatus: () => ipcRenderer.invoke("get-cuda-whisper-status"),
-  downloadCudaWhisperBinary: () => ipcRenderer.invoke("download-cuda-whisper-binary"),
-  cancelCudaWhisperDownload: () => ipcRenderer.invoke("cancel-cuda-whisper-download"),
-  deleteCudaWhisperBinary: () => ipcRenderer.invoke("delete-cuda-whisper-binary"),
-  onCudaDownloadProgress: registerListener(
-    "cuda-download-progress",
-    (callback) => (_event, data) => callback(data)
-  ),
-  onCudaFallbackNotification: registerListener(
-    "cuda-fallback-notification",
-    (callback) => () => callback()
-  ),
-
-  // Vulkan GPU acceleration (whisper on AMD/Intel GPUs)
-  getVulkanWhisperStatus: () => ipcRenderer.invoke("get-vulkan-whisper-status"),
-  downloadVulkanWhisperBinary: () => ipcRenderer.invoke("download-vulkan-whisper-binary"),
-  cancelVulkanWhisperDownload: () => ipcRenderer.invoke("cancel-vulkan-whisper-download"),
-  deleteVulkanWhisperBinary: () => ipcRenderer.invoke("delete-vulkan-whisper-binary"),
-  onVulkanWhisperDownloadProgress: registerListener(
-    "vulkan-whisper-download-progress",
-    (callback) => (_event, data) => callback(data)
-  ),
   onGpuFallbackNotification: registerListener(
     "gpu-fallback-notification",
     (callback) => () => callback()
@@ -441,13 +419,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Main changed the installed packs or the remembered GPU failure (#1736)
   onWhisperGpuStatusChanged: registerListener(
     "whisper-gpu-status-changed",
-    (callback) => () => callback()
-  ),
-
-  // One-time "GPU pack needs re-downloading" notice
-  takeGpuPackMigrationNotice: () => ipcRenderer.invoke("take-gpu-pack-migration-notice"),
-  onGpuPackMigrationNoticeReady: registerListener(
-    "gpu-pack-migration-notice-ready",
     (callback) => () => callback()
   ),
 
@@ -580,7 +551,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   updateHotkey: (hotkey) => ipcRenderer.invoke("update-hotkey", hotkey),
   setHotkeyListeningMode: (enabled) => ipcRenderer.invoke("set-hotkey-listening-mode", enabled),
   getHotkeyModeInfo: (hotkey) => ipcRenderer.invoke("get-hotkey-mode-info", hotkey),
-  getHyprlandConfigStatus: () => ipcRenderer.invoke("get-hyprland-config-status"),
   startWindowDrag: () => ipcRenderer.invoke("start-window-drag"),
   stopWindowDrag: () => ipcRenderer.invoke("stop-window-drag"),
   startControlPanelDrag: () => ipcRenderer.invoke("start-control-panel-drag"),
@@ -747,19 +717,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   llamaServerCancelStart: (requestId) => ipcRenderer.invoke("llama-server-cancel-start", requestId),
   llamaServerStatus: () => ipcRenderer.invoke("llama-server-status"),
   llamaGpuReset: () => ipcRenderer.invoke("llama-gpu-reset"),
-
-  // Vulkan GPU acceleration
-  detectVulkanGpu: () => ipcRenderer.invoke("detect-vulkan-gpu"),
   getComputerProfile: () => ipcRenderer.invoke("get-computer-profile"),
   getLocalSetupSpace: () => ipcRenderer.invoke("get-local-setup-space"),
-  getLlamaVulkanStatus: () => ipcRenderer.invoke("get-llama-vulkan-status"),
-  downloadLlamaVulkanBinary: () => ipcRenderer.invoke("download-llama-vulkan-binary"),
-  cancelLlamaVulkanDownload: () => ipcRenderer.invoke("cancel-llama-vulkan-download"),
-  deleteLlamaVulkanBinary: () => ipcRenderer.invoke("delete-llama-vulkan-binary"),
-  onLlamaVulkanDownloadProgress: registerListener(
-    "llama-vulkan-download-progress",
-    (callback) => (_event, data) => callback(data)
-  ),
 
   getLogLevel: () => ipcRenderer.invoke("get-log-level"),
   onLogLevelChanged: registerListener("log-level-changed", (callback) => () => callback()),
@@ -1026,21 +985,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onDictationKeyActive: registerListener(
     "dictation-key-active",
     (callback) => (_event, key) => callback(key)
-  ),
-  onWindowsPushToTalkUnavailable: registerListener(
-    "windows-ptt-unavailable",
-    (callback) => (_event, data) => callback(data)
-  ),
-  getPendingWindowsListenerBlocked: () =>
-    ipcRenderer.invoke("get-pending-windows-listener-blocked"),
-  onLinuxHotkeyUnrecognized: registerListener(
-    "linux-hotkey-unrecognized",
-    (callback) => (_event, hotkey) => callback(hotkey)
-  ),
-  takeLinuxHotkeyRefusals: () => ipcRenderer.invoke("take-linux-hotkey-refusals"),
-  onLinuxPttPermissionDenied: registerListener(
-    "linux-ptt-permission-denied",
-    (callback) => () => callback()
   ),
 
   // Settings shortcut (Cmd+, / Ctrl+,)

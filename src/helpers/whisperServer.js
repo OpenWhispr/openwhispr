@@ -23,9 +23,6 @@ const { getSafeTempDir } = require("./safeTempDir");
 const { convertToWav, isPcm16Mono16kWav } = require("./ffmpegUtils");
 const { createAbortError } = require("./abortError");
 const sidecarPidFile = require("./sidecarPidFile");
-const { lowerWindowsInferencePriority } = require("./windowsInferencePriority");
-const { BIN_SUBDIR: CUDA_BIN_SUBDIR } = require("./whisperCudaManager");
-const { BIN_SUBDIR: VULKAN_BIN_SUBDIR } = require("./whisperVulkanManager");
 const { sanitizeWhisperVadConfig, DEFAULT_WHISPER_VAD_CONFIG } = require("./whisperVadConfig");
 const {
   computeTranscriptionTimeoutMs,
@@ -190,23 +187,10 @@ function buildWhisperSpawnEnv({
   baseEnv = process.env,
 }) {
   const env = { ...baseEnv };
-  const pathSep = platform === "win32" ? ";" : ":";
-
-  if (platform === "win32") {
-    const safeTmp = getSafeTempDir();
-    env.TEMP = safeTmp;
-    env.TMP = safeTmp;
-    // ggml prints no backtrace on Windows, but its handler setup asserts and
-    // aborts when a ggml DLL from another build was loaded and unloaded in the
-    // process first (llama.cpp's DLLs beside whisper-server did that in 1.12.1)
-    env.GGML_NO_BACKTRACE = "1";
-  }
+  const pathSep = ":";
 
   env.PATH =
     (ffmpegDir ? ffmpegDir + pathSep : "") + serverBinaryDir + pathSep + (baseEnv.PATH || "");
-  if (platform === "linux" && usingCuda) {
-    env.LD_LIBRARY_PATH = [serverBinaryDir, baseEnv.LD_LIBRARY_PATH].filter(Boolean).join(":");
-  }
 
   // Select GPU by UUID + PCI_BUS_ID order so the device is unambiguous. See #531.
   if (usingCuda) {
@@ -429,10 +413,6 @@ class WhisperServerManager extends EventEmitter {
       let ffmpegPath = require("ffmpeg-static");
       ffmpegPath = path.normalize(ffmpegPath);
 
-      if (process.platform === "win32" && !ffmpegPath.endsWith(".exe")) {
-        ffmpegPath += ".exe";
-      }
-
       // Try unpacked ASAR path first (production builds unpack ffmpeg-static)
       const unpackedPath = ffmpegPath.includes("app.asar")
         ? ffmpegPath.replace(/app\.asar([/\\])/, "app.asar.unpacked$1")
@@ -440,7 +420,7 @@ class WhisperServerManager extends EventEmitter {
 
       if (unpackedPath && fs.existsSync(unpackedPath)) {
         // Ensure executable permissions on non-Windows
-        if (process.platform !== "win32") {
+        {
           try {
             fs.accessSync(unpackedPath, fs.constants.X_OK);
           } catch {
@@ -457,7 +437,7 @@ class WhisperServerManager extends EventEmitter {
 
       // Try original path (development or if not in ASAR)
       if (fs.existsSync(ffmpegPath)) {
-        if (process.platform !== "win32") {
+        {
           try {
             fs.accessSync(ffmpegPath, fs.constants.X_OK);
           } catch {
@@ -474,12 +454,7 @@ class WhisperServerManager extends EventEmitter {
     }
 
     // Try system FFmpeg locations
-    const systemCandidates =
-      process.platform === "darwin"
-        ? ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
-        : process.platform === "win32"
-          ? ["C:\\ffmpeg\\bin\\ffmpeg.exe"]
-          : ["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
+    const systemCandidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
 
     for (const candidate of systemCandidates) {
       if (fs.existsSync(candidate)) {
@@ -489,15 +464,15 @@ class WhisperServerManager extends EventEmitter {
     }
 
     const pathEnv = process.env.PATH || "";
-    const pathSep = process.platform === "win32" ? ";" : ":";
+    const pathSep = ":";
     const pathDirs = pathEnv.split(pathSep).map((entry) => entry.replace(/^"|"$/g, ""));
-    const pathBinary = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+    const pathBinary = "ffmpeg";
 
     for (const dir of pathDirs) {
       if (!dir) continue;
       const candidate = path.join(dir, pathBinary);
       if (!fs.existsSync(candidate)) continue;
-      if (process.platform !== "win32") {
+      {
         try {
           fs.accessSync(candidate, fs.constants.X_OK);
         } catch {
@@ -513,23 +488,11 @@ class WhisperServerManager extends EventEmitter {
   }
 
   getServerBinaryPath(options = {}) {
-    const gpuBackend = options.preferCuda ? "cuda" : options.preferVulkan ? "vulkan" : null;
-    if (gpuBackend) {
-      const ext = process.platform === "win32" ? ".exe" : "";
-      const gpuBinary = `whisper-server-${process.platform}-${process.arch}-${gpuBackend}${ext}`;
-      const subdir = gpuBackend === "cuda" ? CUDA_BIN_SUBDIR : VULKAN_BIN_SUBDIR;
-      const gpuPath = path.join(app.getPath("userData"), "bin", subdir, gpuBinary);
-      if (isExecutableFile(gpuPath)) return gpuPath;
-    }
-
     const platform = process.platform;
     const arch = process.arch;
     const platformArch = `${platform}-${arch}`;
-    const binaryName =
-      platform === "win32"
-        ? `whisper-server-${platformArch}.exe`
-        : `whisper-server-${platformArch}`;
-    const genericName = platform === "win32" ? "whisper-server.exe" : "whisper-server";
+    const binaryName = `whisper-server-${platformArch}`;
+    const genericName = "whisper-server";
 
     return resolveBinaryPath(binaryName, genericName);
   }
@@ -757,8 +720,8 @@ class WhisperServerManager extends EventEmitter {
     const stopGen = options.stopGen ?? this.stopGeneration;
     this.startGeneration += 1;
     this._stopRequested = false;
-    const usingCuda = options.useCuda || false;
-    const usingVulkan = !usingCuda && (options.useVulkan || false);
+    const usingCuda = options.useCuda;
+    const usingVulkan = !usingCuda && options.useVulkan;
     const threadResolution = options.threadResolution || resolveWhisperThreads(options);
     const serverBinary = this.getServerBinaryPath(
       usingCuda ? { preferCuda: true } : usingVulkan ? { preferVulkan: true } : {}
@@ -840,7 +803,6 @@ class WhisperServerManager extends EventEmitter {
         cwd: serverBinaryDir,
         detached: process.platform !== "win32",
       });
-      lowerWindowsInferencePriority(this.process?.pid);
     } catch (error) {
       launchError = error;
       this.process = null;

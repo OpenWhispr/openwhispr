@@ -6,7 +6,6 @@ import AppRouter from "./AppRouter.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.tsx";
 import CleanupFailureToastListener from "./components/CleanupFailureToastListener.tsx";
 import RetiredModelSwitchToastListener from "./components/RetiredModelSwitchToastListener.tsx";
-import GpuPackMigrationToastListener from "./components/GpuPackMigrationToastListener.tsx";
 import { I18nDirectionProvider } from "./components/I18nDirectionProvider.tsx";
 import { ToastProvider } from "./components/ui/Toast.tsx";
 import { SettingsProvider } from "./hooks/useSettings";
@@ -39,7 +38,6 @@ void initializeUiLanguage().then(() => {
               <ToastProvider>
                 <RetiredModelSwitchToastListener />
                 <CleanupFailureToastListener />
-                <GpuPackMigrationToastListener />
                 <AppRouter />
               </ToastProvider>
             </SettingsProvider>

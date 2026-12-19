@@ -241,7 +241,7 @@ function createStallChecker(onStall) {
 }
 
 function ytDlpBinaryName() {
-  return `yt-dlp-${process.platform}-${process.arch}${process.platform === "win32" ? ".exe" : ""}`;
+  return `yt-dlp-${process.platform}-${process.arch}${""}`;
 }
 
 // Resolve the bundled yt-dlp sidecar binary. Mirrors whisper.js resolution.
@@ -360,14 +360,6 @@ function jsRuntimeSpawnConfig() {
 // the detached process group on Unix, taskkill /T on Windows — a plain kill on
 // the parent orphans them mid-download.
 function killYtDlpTree(child, signal) {
-  if (process.platform === "win32" && child.pid) {
-    try {
-      childProcess.spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-        windowsHide: true,
-      });
-      return;
-    } catch {}
-  }
   if (child.pid) {
     try {
       process.kill(-child.pid, signal);
@@ -618,7 +610,6 @@ function selectYtDlpOutput(tempDir, prefix) {
 }
 
 async function downloadYouTube(url, onProgress, abortSignal) {
-  seedYtDlpFromBundle();
   const binary = resolveYtDlpPath();
   if (!binary) {
     const err = new Error("yt-dlp binary not found in resources/bin");

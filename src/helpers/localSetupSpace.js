@@ -10,7 +10,6 @@ function localSetupDiskFactors() {
     whisper: require("./whisper").WHISPER_DISK_SPACE_FACTOR,
     parakeet: require("./parakeet").PARAKEET_DISK_SPACE_FACTOR,
     llm: require("./modelManagerBridge").LLM_DISK_SPACE_FACTOR,
-    llamaVulkan: require("./gpuBinaryManager").DISK_SPACE_MULTIPLIER,
   };
 }
 

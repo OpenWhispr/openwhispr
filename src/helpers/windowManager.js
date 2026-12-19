@@ -4,16 +4,12 @@ const {
   describeMeetingNote,
   meetingDestinationContext,
 } = require("./meetingNotificationDestination");
-const { createLinuxWindowInputRegion } = require("./linuxWindowInputRegion");
-const { getLinuxSessionInfo } = require("./linuxSession");
-const { createWin32WindowShape } = require("./win32WindowShape");
 // Aliased: this class has an openExternalUrl method wrapping the helper.
 const { openExternalUrl: openUrlInExternalBrowser } = require("./externalUrlOpener");
 const HotkeyManager = require("./hotkeyManager");
 const { isGlobeLikeHotkey } = HotkeyManager;
 const DragManager = require("./dragManager");
 const MainWindowPlacementCoordinator = require("./mainWindowPlacementCoordinator");
-const { plasmaWorkAreas } = require("./plasmaWorkAreas");
 const MenuManager = require("./menuManager");
 const DevServerManager = require("./devServerManager");
 const {
@@ -149,12 +145,6 @@ class WindowManager {
   }
 
   async createMainWindow() {
-    // The agent window anchors above a center-docked dictation pill, so it
-    // follows once the pill has moved.
-    void plasmaWorkAreas.start(async () => {
-      await this._reanchorMainWindow();
-      this.agentWindow?.refit();
-    });
     const display = this._getCursorDisplay() || screen.getPrimaryDisplay();
     const position = this._getDesiredMainWindowBounds(display);
 
@@ -232,16 +222,6 @@ class WindowManager {
     this._updateMainContentProtection();
   }
 
-  // blur() leaves X focus on the Linux pill, and GNOME hands focus back to the
-  // previous app only when the focused override-redirect window unmaps. A hidden
-  // pill holds no focus, and remapping it would undo whatever hid it.
-  returnLinuxKeyboardFocus() {
-    const win = this.mainWindow;
-    if (!win || win.isDestroyed() || !win.isVisible()) return;
-    win.hide();
-    win.showInactive();
-  }
-
   setMainWindowInteractivity(shouldCapture) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
       return;
@@ -249,61 +229,10 @@ class WindowManager {
 
     this._mainWindowInteractive = Boolean(shouldCapture);
 
-    if (process.platform === "win32") {
-      // Windows click-through forwarding is unreliable for this floating panel.
-      this.mainWindow.setIgnoreMouseEvents(false);
-      return;
-    }
-
-    if (process.platform === "linux") {
-      // Native capture is the fallback when the input-region helper is unavailable.
-      this.mainWindow.setIgnoreMouseEvents(!shouldCapture);
-    } else if (shouldCapture) {
+    if (shouldCapture) {
       this.mainWindow.setIgnoreMouseEvents(false);
     } else {
       this.mainWindow.setIgnoreMouseEvents(true, { forward: true });
-    }
-  }
-
-  _mainWindowInputRegion() {
-    const win = this.mainWindow;
-    if (this._linuxWindowInputRegion?.window !== win) {
-      this._linuxWindowInputRegion?.stop();
-      this._linuxWindowInputRegion = { window: win, ...createLinuxWindowInputRegion(win) };
-    }
-    return this._linuxWindowInputRegion;
-  }
-
-  _win32MainWindowShape() {
-    const win = this.mainWindow;
-    if (this._win32WindowShape?.window !== win) {
-      this._win32WindowShape = { window: win, ...createWin32WindowShape(win) };
-    }
-    return this._win32WindowShape;
-  }
-
-  async setMainWindowInputRegion(region) {
-    const win = this.mainWindow;
-    if (!win || win.isDestroyed()) return false;
-    if (process.platform === "win32") {
-      const visible = win.isVisible() && !win.isMinimized();
-      // A hidden pill shows whole; the renderer shapes it again once shown.
-      this._win32MainWindowShape().set(visible ? region : null);
-      return visible;
-    }
-    if (process.platform !== "linux") return false;
-    this._mainWindowInteractive = region === null;
-    try {
-      // Electron reapplies this flag on every bounds, state and theme change. Clear it for
-      // full-window input and let the helper set the exact clickable area for a collapsed pill.
-      win.setIgnoreMouseEvents(region !== null);
-      await this._mainWindowInputRegion().set(region);
-      return !win.isDestroyed() && win.isVisible() && !win.isMinimized();
-    } catch (error) {
-      // The writer rejects after its process closes, so an old shape cannot
-      // overwrite this fallback and leave native hover unreachable.
-      if (!win.isDestroyed()) win.setIgnoreMouseEvents(false);
-      throw error;
     }
   }
 
@@ -336,7 +265,7 @@ class WindowManager {
   setNotificationInteractivity(sender, interactive) {
     const win = this.notificationWindow;
     if (!win || win.isDestroyed() || sender !== win.webContents) return;
-    if (process.platform !== "linux") win.setIgnoreMouseEvents(!interactive, { forward: true });
+    win.setIgnoreMouseEvents(!interactive, { forward: true });
     const owner = this._meetingNotificationOwner;
     owner.pointerInside = interactive;
     this.updateMeetingNotificationPause(owner);
@@ -372,7 +301,7 @@ class WindowManager {
       return { success: false, code: "INVALID_REQUEST" };
     }
     const win = owner.window;
-    const display = plasmaWorkAreas.resolve(screen.getDisplayMatching(win.getBounds()));
+    const display = screen.getDisplayMatching(win.getBounds());
     const bounds = fitMeetingNotificationWindow(
       state.contentHeight,
       display.workArea || display.bounds
@@ -392,18 +321,14 @@ class WindowManager {
     const previousBounds = win.getBounds();
     if (Object.keys(bounds).some((key) => bounds[key] !== previousBounds[key]))
       win.setBounds(bounds);
-    if (process.platform === "linux") win.setShape(regions);
     if (state.focus === "request" && state.mode !== "closed") {
-      if (process.platform !== "linux") win.setFocusable(true);
+      win.setFocusable(true);
       // macOS panels need show() to activate after becoming focusable. Only an
       // explicit chooser action reaches here; measurement never raises them.
       win.show();
       win.focus();
     } else if (state.focus === "release") {
-      // macOS blur orders the window out and back, blinking the whole card.
-      // Keep it visible while disabling input focus.
-      if (process.platform !== "darwin") win.blur();
-      if (process.platform !== "linux") win.setFocusable(false);
+      win.setFocusable(false);
     }
     const cursor = screen.getCursorScreenPoint();
     owner.pointerInside = regions.some(
@@ -413,8 +338,7 @@ class WindowManager {
         cursor.y >= bounds.y + r.y &&
         cursor.y < bounds.y + r.y + r.height
     );
-    if (process.platform !== "linux")
-      win.setIgnoreMouseEvents(!owner.pointerInside, { forward: true });
+    win.setIgnoreMouseEvents(!owner.pointerInside, { forward: true });
     this.updateMeetingNotificationPause(owner);
     return {
       success: true,
@@ -503,7 +427,7 @@ class WindowManager {
     ) {
       return null;
     }
-    return plasmaWorkAreas.resolve(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
+    return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   }
 
   // The pill is bottom-anchored, so the display that owns its bottom-center
@@ -512,12 +436,10 @@ class WindowManager {
     if (typeof screen.getDisplayNearestPoint !== "function") {
       return null;
     }
-    return plasmaWorkAreas.resolve(
-      screen.getDisplayNearestPoint({
-        x: bounds.x + bounds.width / 2,
-        y: bounds.y + bounds.height,
-      })
-    );
+    return screen.getDisplayNearestPoint({
+      x: bounds.x + bounds.width / 2,
+      y: bounds.y + bounds.height,
+    });
   }
 
   _resolveMainWindowSize(sizeKey, workArea, request) {
@@ -535,9 +457,6 @@ class WindowManager {
   }
 
   _setResizedMainWindowBounds(bounds) {
-    // A Windows shape measured at the old size would cover the wrong part of
-    // the resized window, or none of it, until the resize event clears it.
-    if (process.platform === "win32") this._win32MainWindowShape().prepareResize(bounds);
     this.mainWindow.setBounds(bounds);
   }
 
@@ -741,33 +660,15 @@ class WindowManager {
 
       const activationMode = this.getActivationMode();
       const currentHotkey = triggeredHotkey || this.hotkeyManager.getCurrentHotkey?.();
-
-      if (process.platform === "linux" && activationMode === "push") {
-        if (phase === "down") {
-          this.startWindowsPushToTalk(currentHotkey);
-        } else if (phase === "up") {
-          this.handleWindowsPushKeyUp(currentHotkey);
-        }
-        return;
-      }
       if (phase === "up") return;
 
       if (
-        process.platform === "darwin" &&
         activationMode === "push" &&
         currentHotkey &&
         !isGlobeLikeHotkey(currentHotkey) &&
         currentHotkey.includes("+")
       ) {
         this.startMacCompoundPushToTalk(currentHotkey);
-        return;
-      }
-
-      // Push mode: defer to native listener (globalShortcut can't detect key-up)
-      if (
-        (process.platform === "win32" || process.platform === "linux") &&
-        activationMode === "push"
-      ) {
         return;
       }
 
@@ -922,82 +823,6 @@ class WindowManager {
     }
 
     return required;
-  }
-
-  startWindowsPushToTalk(key) {
-    if (!this._isOnboardingInputAllowed("dictation")) return;
-    if (this.winPushState?.active || this.isDictationProcessing()) {
-      return;
-    }
-
-    const MIN_HOLD_DURATION_MS = 150;
-    const MAX_PUSH_DURATION_MS = 300000;
-    const downTime = Date.now();
-
-    this.showDictationPanel({ reposition: true });
-    this.sendPrepareDictation();
-
-    const safetyTimeoutId = setTimeout(() => {
-      if (!this.winPushState || this.winPushState.downTime !== downTime) return;
-      debugLogger.warn("Native PTT safety timeout", undefined, "ptt");
-      this.handleWindowsPushKeyUp(undefined, { reason: "timeout" });
-    }, MAX_PUSH_DURATION_MS);
-
-    this.winPushState = {
-      active: true,
-      key,
-      downTime,
-      isRecording: false,
-      safetyTimeoutId,
-    };
-
-    setTimeout(() => {
-      if (!this.winPushState || this.winPushState.downTime !== downTime) {
-        return;
-      }
-
-      if (!this.winPushState.isRecording) {
-        this.winPushState.isRecording = true;
-        this.sendStartDictation();
-      }
-    }, MIN_HOLD_DURATION_MS);
-  }
-
-  // With several dictation hotkeys bound, only the key that started the push may
-  // stop it; called without a key to force-stop. "release" is the user letting
-  // go; every other reason ends a push whose trigger keys are still physically
-  // down, which the renderer must know before it pastes.
-  handleWindowsPushKeyUp(key, { reason = "release" } = {}) {
-    if (!this.winPushState?.active) {
-      return;
-    }
-    if (key && this.winPushState.key && key !== this.winPushState.key) {
-      return;
-    }
-
-    if (this.winPushState.safetyTimeoutId) {
-      clearTimeout(this.winPushState.safetyTimeoutId);
-    }
-
-    const wasRecording = this.winPushState.isRecording;
-    this.winPushState = null;
-
-    if (reason !== "release") this._notifyPushForceStopped(reason);
-
-    if (wasRecording) {
-      this.sendStopDictation();
-    } else {
-      this.sendCancelDictationPreparation();
-      this.hideDictationPanel();
-    }
-  }
-
-  resetWindowsPushState() {
-    if (!this.winPushState?.active) {
-      return;
-    }
-
-    this.handleWindowsPushKeyUp(undefined, { reason: "reset" });
   }
 
   _isOnboardingInputAllowed(inputKind) {
@@ -1254,10 +1079,6 @@ class WindowManager {
 
   stopDictationExternal() {
     if (this.hotkeyManager.isInListeningMode()) return false;
-    if (this.winPushState?.active) {
-      this.handleWindowsPushKeyUp(undefined);
-      return true;
-    }
     if (this.macCompoundPushState?.active) {
       this.forceStopMacCompoundPush("external");
       return true;
@@ -1335,7 +1156,6 @@ class WindowManager {
     const success = await this.hotkeyManager.setActivationMode(nextMode);
     if (!success) return false;
     this._cachedActivationMode = nextMode;
-    if (nextMode === "tap") this.requestCancelShortcutApproval();
     return true;
   }
 
@@ -1344,36 +1164,6 @@ class WindowManager {
   async initializeNativeKeyListeners() {
     await this.hotkeyManager.registrationReady;
     this._nativeKeyListenersReady = true;
-    this.reconcileNativeKeyListeners();
-  }
-
-  /**
-   * Sync the native low-level key listeners (Windows/Linux) so every hotkey slot
-   * that needs one is watched. Call after any change to a slot hotkey or the
-   * activation mode. No-op during hotkey capture (listeners are stopped then).
-   */
-  reconcileNativeKeyListeners() {
-    if (this.isQuitting || !this._nativeKeyListenersReady) return;
-    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
-    if (this.hotkeyManager.isInListeningMode()) return;
-    const activationMode = this.getActivationMode();
-    const nativeListenerKeys = this.hotkeyManager.getNativeListenerKeys(activationMode);
-    // Native desktop shortcuts replace the low-level listener in tap mode (except
-    // COSMIC's transient `cancel` slot, which uses evdev when available). In push
-    // mode, keep the dictation listener as a release-event fallback.
-    const keys = this.hotkeyManager.isUsingNativeShortcut()
-      ? nativeListenerKeys.filter(
-          (key) =>
-            (activationMode === "push" && this.hotkeyManager.slotHasHotkey("dictation", key)) ||
-            (this.hotkeyManager.isUsingCosmic?.() &&
-              this.hotkeyManager.slotHasHotkey("cancel", key))
-        )
-      : nativeListenerKeys;
-    if (process.platform === "win32" && this.windowsKeyManager) {
-      this.windowsKeyManager.setKeys(keys);
-    } else if (process.platform === "linux" && this.linuxKeyManager) {
-      this.linuxKeyManager.setKeys(keys);
-    }
   }
 
   setFloatingIconAutoHide(enabled) {
@@ -1406,9 +1196,7 @@ class WindowManager {
       typeof this.controlPanelWindow.getBounds === "function" &&
       typeof screen.getDisplayMatching === "function"
     ) {
-      return plasmaWorkAreas.resolve(
-        screen.getDisplayMatching(this.controlPanelWindow.getBounds())
-      );
+      return screen.getDisplayMatching(this.controlPanelWindow.getBounds());
     }
     return this._getCursorDisplay() || this._getMainWindowDisplayFor(fallbackBounds);
   }
@@ -1449,26 +1237,6 @@ class WindowManager {
 
   async updateHotkey(hotkey) {
     return await this.hotkeyManager.updateHotkey(hotkey, this.createHotkeyCallback());
-  }
-
-  isUsingGnomeHotkeys() {
-    return this.hotkeyManager.isUsingGnome();
-  }
-
-  isUsingHyprlandHotkeys() {
-    return this.hotkeyManager.isUsingHyprland();
-  }
-
-  getHyprlandConfigStatus() {
-    return this.hotkeyManager.getHyprlandConfigStatus();
-  }
-
-  isUsingKDEHotkeys() {
-    return this.hotkeyManager.isUsingKDE();
-  }
-
-  isUsingNativeShortcutHotkeys() {
-    return this.hotkeyManager.isUsingNativeShortcut();
   }
 
   // The control panel is transparent on macOS, where Electron ignores
@@ -1756,15 +1524,10 @@ class WindowManager {
       }
     }
     const bounds = pid ? await this.textEditMonitor.getTargetWindowBounds(pid) : null;
-    return bounds
-      ? plasmaWorkAreas.resolve(screen.getDisplayMatching(bounds))
-      : this._getCursorDisplay();
+    return bounds ? screen.getDisplayMatching(bounds) : this._getCursorDisplay();
   }
 
   _repositionToActiveDisplay(targetPidPromise, options) {
-    // A panel edit that leaves the root work area unchanged raises no display
-    // event, so look again on every show; a change re-anchors the pill.
-    void plasmaWorkAreas.refresh();
     return this._mainWindowPlacementCoordinator.request(
       () => this._resolveActiveDisplay(targetPidPromise, options),
       (activeDisplay, isCurrent) =>
@@ -1869,16 +1632,6 @@ class WindowManager {
   _moveMainWindowTo(newPos, display = null, previousDisplay = null) {
     this._clearRendererResizeMask();
     this.mainWindow.setBounds(newPos);
-    // Windows rescales bounds under the old DPI during a cross-DPI move (WM_DPICHANGED).
-    if (
-      process.platform === "win32" &&
-      previousDisplay &&
-      display &&
-      previousDisplay.id !== display.id &&
-      previousDisplay.scaleFactor !== display.scaleFactor
-    ) {
-      this.mainWindow.setBounds(newPos);
-    }
     this._lastResizeBounds = { ...newPos };
     this._baseBoundsBeforeResize =
       display && !this._isMainWindowAtBaseSize(newPos)
@@ -1918,10 +1671,6 @@ class WindowManager {
   }
 
   _shouldRunIdleScreenFollow() {
-    // Under XWayland, X11 cursor queries freeze while native Wayland windows hold pointer focus.
-    if (process.platform === "linux" && getLinuxSessionInfo().isWayland) {
-      return false;
-    }
     if (
       this.isQuitting ||
       this._onboardingActive ||
@@ -1985,7 +1734,7 @@ class WindowManager {
     }
 
     const cursor = screen.getCursorScreenPoint();
-    const cursorDisplay = plasmaWorkAreas.resolve(screen.getDisplayNearestPoint(cursor));
+    const cursorDisplay = screen.getDisplayNearestPoint(cursor);
     if (!cursorDisplay || cursorDisplay.id === currentDisplay.id) {
       this._parkedCursorPoint = null;
       return { applied: false };
@@ -2080,7 +1829,6 @@ class WindowManager {
     this.hideDictationPanel();
     this._onboardingActive = false;
     if (!this._floatingIconAutoHide) this.showDictationPanel({ reposition: true });
-    this.requestCancelShortcutApproval();
     this.agentWindow?.prewarm();
     return true;
   }
@@ -2166,27 +1914,11 @@ class WindowManager {
     if (activate || !win.isVisible()) win.show();
     win.focus();
     // An opener that leaves the user in another app must not raise a dialog over it.
-    if (activate) this.requestCancelShortcutApproval();
   }
 
   // GNOME asks once before Escape can cancel from any app. Ask while the user is
   // in the control panel, never during onboarding or mid-dictation, where the
   // dialog would take focus from what they are dictating into.
-  requestCancelShortcutApproval() {
-    const win = this.controlPanelWindow;
-    if (
-      this._onboardingActive ||
-      this.isDictationActive() ||
-      !win ||
-      win.isDestroyed() ||
-      !win.isVisible()
-    ) {
-      return;
-    }
-    this.hotkeyManager.requestGnomeCancelShortcutApproval().catch((err) => {
-      debugLogger.warn("[WindowManager] GNOME cancel shortcut approval failed:", err.message);
-    });
-  }
 
   // Compact onboarding starts at smaller bounds, but every mode exposes the
   // complete window-control contract so a frameless window never traps the
@@ -2206,7 +1938,7 @@ class WindowManager {
       Math.min(floor.width, workArea.width),
       Math.min(floor.height, workArea.height)
     );
-    if (process.platform === "darwin" && typeof win.setWindowButtonVisibility === "function") {
+    if (typeof win.setWindowButtonVisibility === "function") {
       win.setWindowButtonVisibility(true);
     }
   }
@@ -2244,7 +1976,7 @@ class WindowManager {
         win.setFullScreenable(state.fullscreenable);
         if (state.minimumSize) win.setMinimumSize(...state.minimumSize);
       }
-      if (process.platform === "darwin" && typeof win.setWindowButtonVisibility === "function") {
+      if (typeof win.setWindowButtonVisibility === "function") {
         win.setWindowButtonVisibility(true);
       }
       this._onboardingRestoreBounds = null;
@@ -2341,28 +2073,6 @@ class WindowManager {
       return;
     }
 
-    if (process.platform === "linux" || process.platform === "win32") {
-      // backgroundThrottling:false keeps document.visibilityState visible even
-      // after hide(). Native visibility owns the Linux input-region and the
-      // Windows window-shape updates, which pause while the pill is hidden.
-      for (const event of ["show", "hide", "minimize", "restore"]) {
-        win.on(event, () => {
-          win.webContents.send(
-            "main-window-visibility-changed",
-            win.isVisible() && !win.isMinimized()
-          );
-        });
-      }
-    }
-
-    if (process.platform === "win32") {
-      const shape = this._win32MainWindowShape();
-      win.on("hide", () => shape.set(null));
-      for (const event of ["resize", "move"]) {
-        win.on(event, shape.revalidate);
-      }
-    }
-
     const onDisplayChanged = () => {
       if (this.mainWindow !== win || win.isDestroyed()) return;
       void this._reanchorMainWindow?.()?.then(() => this.agentWindow?.refit());
@@ -2392,7 +2102,6 @@ class WindowManager {
 
     win.on("show", () => {
       this.enforceMainWindowOnTop();
-      if (process.platform === "win32") this._restoreWin32MainWindowClicks?.();
       this._syncIdleScreenFollow?.();
     });
 
@@ -2452,8 +2161,6 @@ class WindowManager {
       clearTimeout(this._notificationReadyFallback);
       this._notificationReadyFallback = null;
     }
-
-    void plasmaWorkAreas.refresh();
     const position = WindowPositionUtil.getNotificationPosition(
       this._getCursorDisplay() || screen.getPrimaryDisplay()
     );
@@ -2461,7 +2168,7 @@ class WindowManager {
     const win = new BrowserWindow({
       ...NOTIFICATION_WINDOW_CONFIG,
       // Linux has no setFocusable, so the picker's typing needs this from creation.
-      ...(process.platform === "linux" && { focusable: true, type: "normal" }),
+      ...false,
       ...position,
     });
     this.notificationWindow = win;
@@ -2486,7 +2193,7 @@ class WindowManager {
 
     win.setContentProtection(true);
 
-    if (process.platform === "darwin") {
+    {
       win.setIgnoreMouseEvents(true, { forward: true });
     }
 
@@ -2515,7 +2222,6 @@ class WindowManager {
     win.on("closed", () => {
       notificationContents.removeListener("render-process-gone", retireRenderer);
     });
-    if (process.platform === "linux") win.setShape([MEETING_NOTIFICATION_CARD_REGION]);
     win.on("blur", () => {
       if (!this.isMeetingNotificationOwner(owner) || owner.mode === "closed") return;
       this.setMeetingNotificationSurface(owner, {

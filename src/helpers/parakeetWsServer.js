@@ -3,8 +3,6 @@ const fs = require("fs");
 const path = require("path");
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
-const { lowerWindowsInferencePriority } = require("./windowsInferencePriority");
-const { windowsPowerShellEnv } = require("./windowsPowerShell");
 const {
   findAvailablePort,
   resolveBinaryPath,
@@ -79,61 +77,6 @@ const OFFLINE_DECODE_CONCURRENCY = Math.max(
 
 // Windows ignores POSIX file modes. Protect both the directory and the file
 // before writing any words, even when the native-compatible temp root is shared.
-const WINDOWS_HOTWORDS_SCRIPT = `
-$ErrorActionPreference = 'Stop'
-$file = $env:OW_HOTWORDS_FILE
-$dir = [System.IO.DirectoryInfo]::new([System.IO.Path]::GetDirectoryName($file))
-$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-$user = $identity.User
-if ($dir.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { exit 1 }
-$owner = $dir.GetAccessControl().GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-if ($owner -ne $user.Value) {
-  # An elevated token can create directories owned by the built-in Administrators group.
-  $principal = [System.Security.Principal.WindowsPrincipal]::new($identity)
-  if ($owner -ne 'S-1-5-32-544' -or
-      !$principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }
-}
-$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', 'Allow')
-$dirAcl = [System.Security.AccessControl.DirectorySecurity]::new()
-$dirAcl.SetAccessRuleProtection($true, $false)
-$dirAcl.AddAccessRule($rule)
-$dir.SetAccessControl($dirAcl)
-$fileAcl = [System.Security.AccessControl.FileSecurity]::new()
-$fileAcl.SetAccessRuleProtection($true, $false)
-$fileAcl.AddAccessRule($rule)
-$stream = [System.IO.FileStream]::new($file, 'CreateNew', 'Write', 'None', 4096, 'None', $fileAcl)
-try { [Console]::OpenStandardInput().CopyTo($stream) } finally { $stream.Dispose() }
-`;
-
-function writeWindowsHotwordsFile(file, content) {
-  if (!/^[\x21-\x7E]+$/.test(file)) {
-    throw new Error("No native-compatible path for the private hotwords file");
-  }
-  const powershell = path.win32.join(
-    process.env.SystemRoot || "C:\\Windows",
-    "System32",
-    "WindowsPowerShell",
-    "v1.0",
-    "powershell.exe"
-  );
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      powershell,
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        Buffer.from(WINDOWS_HOTWORDS_SCRIPT, "utf16le").toString("base64"),
-      ],
-      { windowsHide: true, timeout: 10000, env: windowsPowerShellEnv({ OW_HOTWORDS_FILE: file }) },
-      (error) =>
-        error ? reject(new Error("Could not create private Windows hotwords file")) : resolve()
-    );
-    // The raw UTF-8 bytes stay off the command line and bypass the console encoding.
-    child.stdin.on("error", () => {}); // Early script failure is reported by execFile.
-    child.stdin.end(content, "utf8");
-  });
-}
 
 class ParakeetWsServer {
   constructor() {
@@ -161,8 +104,7 @@ class ParakeetWsServer {
   getWsBinaryPath(runtime = "offline") {
     const platformArch = `${process.platform}-${process.arch}`;
     const prefix = runtime === "online" ? "sherpa-onnx-online-ws" : "sherpa-onnx-ws";
-    const binaryName =
-      process.platform === "win32" ? `${prefix}-${platformArch}.exe` : `${prefix}-${platformArch}`;
+    const binaryName = `${prefix}-${platformArch}`;
 
     return resolveBinaryPath(binaryName);
   }
@@ -326,10 +268,7 @@ class ParakeetWsServer {
         hotwordsDir = fs.mkdtempSync(path.join(getSafeTempDir(), "openwhispr-hotwords-"));
         const hotwordsFile = path.join(hotwordsDir, "hotwords.txt");
         const content = hotwords.words.map((word) => `${word}\n`).join("");
-        if (process.platform === "win32") {
-          await writeWindowsHotwordsFile(hotwordsFile, content);
-          stopSignal.throwIfAborted();
-        } else {
+        {
           fs.writeFileSync(hotwordsFile, content, { flag: "wx", mode: 0o600 });
         }
         args.push(
@@ -355,7 +294,6 @@ class ParakeetWsServer {
         cwd: getSafeTempDir(),
         detached: process.platform !== "win32",
       });
-      lowerWindowsInferencePriority(child.pid);
       this.process = child;
       sidecarPidFile.write("parakeet", child.pid);
 
