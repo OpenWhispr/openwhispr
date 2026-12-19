@@ -8,14 +8,6 @@ const { killProcess } = require("../utils/process");
 // that bound: these helpers emit a few KB, and an unbounded buffer would let a
 // runaway one grow main-process memory until its deadline.
 const MAX_OUTPUT_BYTES = 1024 * 1024;
-const MPRIS_REQUEST_TIMEOUT_MS = 2000;
-const MPRIS_BUS_DESTINATION = "org.freedesktop.DBus";
-const MPRIS_BUS_PATH = "/org/freedesktop/DBus";
-const MPRIS_BUS_INTERFACE = "org.freedesktop.DBus";
-const MPRIS_PLAYER_PATH = "/org/mpris/MediaPlayer2";
-const MPRIS_PLAYER_INTERFACE = "org.mpris.MediaPlayer2.Player";
-const MPRIS_PROPERTIES_INTERFACE = "org.freedesktop.DBus.Properties";
-const MPRIS_NAME_PREFIX = "org.mpris.MediaPlayer2.";
 
 // Runs `cmd args` asynchronously and resolves with
 // { status, stdout, stderr, timedOut }. Times out after `timeout` ms; on
@@ -28,14 +20,12 @@ const MPRIS_NAME_PREFIX = "org.mpris.MediaPlayer2.";
 // spawn parks the Electron main thread in a nested libuv loop until the
 // child's stdio pipes close, which froze hotkeys, IPC and the dictation
 // window mid-recording (#2073).
-function spawnAsync(cmd, args, { timeout = 3000, env } = {}) {
+function spawnAsync(cmd, args, { timeout = 3000 } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
       child = spawn(cmd, args, {
         stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-        ...(env ? { env } : {}),
       });
     } catch (err) {
       resolve({ status: null, stdout: "", stderr: String(err?.message || err), timedOut: false });
@@ -65,9 +55,7 @@ function spawnAsync(cmd, args, { timeout = 3000, env } = {}) {
     const timer = setTimeout(() => {
       // A helper can finish its work and exit while a descendant it spawned
       // keeps the inherited pipes open, so the deadline can arrive with the
-      // outcome already known. Honour that exit code: discarding it sends the
-      // Windows pause into the media-key fallback, which toggles playback back
-      // on mid-dictation and then leaves it paused afterwards (#2073).
+      // outcome already known. Honor the exit code to avoid toggling twice.
       const exitCode = child.exitCode;
       try {
         // A no-op once the child has exited; dropping our own pipe ends is
@@ -103,24 +91,12 @@ class MediaPlayer {
   constructor() {
     this._macBinaryChecked = false;
     this._macBinaryPath = null;
-    this._mediaSessions = new Map(); // recording ID -> active/restore state and acknowledged owners
-    this._mprisBus = null;
-    this._mprisGeneration = 0;
-    this._mprisPending = new Map();
-    this._mprisRecycleGeneration = null;
-    this._mprisOperationGeneration = null;
     this._closed = false;
     this._didPause = false; // Whether we sent a pause via toggle fallback
-    this._pausedWinApps = []; // GSMTC app IDs we paused (Windows)
-    this._winMediaKeyHelper = null; // Promise of the helper path, or null (Windows)
     this._adapterChecked = false;
     this._adapterPaths = null; // { perl, script, framework } once resolved
     this._pausedViaAdapter = false; // macOS: whether we paused via the adapter
-    // Pause/resume/toggle run one at a time. macOS was already async and had
-    // the race this prevents: a quick tap could run the resume before the
-    // pause had recorded what it paused, stranding media until the next
-    // dictation ended. Windows and Linux inherited the risk by becoming async
-    // too (#2073).
+    // Serialize a quick resume behind the pause that records what to restore.
     this._queue = Promise.resolve();
   }
 
@@ -132,195 +108,8 @@ class MediaPlayer {
     return run;
   }
 
-  _beginMediaSession(id) {
-    if (
-      this._closed ||
-      typeof id !== "string" ||
-      id.length === 0 ||
-      id.length > 128 ||
-      this._mediaSessions.has(id)
-    ) {
-      return null;
-    }
-    for (const prior of this._mediaSessions.values()) prior.active = false;
-    const session = { active: true, ended: false, restore: true, pausedPlayers: [] };
-    this._mediaSessions.set(id, session);
-    return session;
-  }
-
-  _endMediaSession(id, restore) {
-    const session = this._mediaSessions.get(id);
-    if (!session || session.ended) return null;
-    session.ended = true;
-    session.active = false;
-    session.restore = restore === true;
-    return session;
-  }
-
-  _isMprisOperationCurrent() {
-    // No generation means native transport was never acquired, so explicit fallback stays valid.
-    return (
-      !this._closed &&
-      (this._mprisOperationGeneration === null ||
-        this._mprisBus?.generation === this._mprisOperationGeneration)
-    );
-  }
-
-  _getMprisConnection() {
-    if (this._closed) return null;
-    if (this._mprisOperationGeneration !== null) {
-      return this._mprisBus?.generation === this._mprisOperationGeneration ? this._mprisBus : null;
-    }
-    if (this._mprisBus) return this._mprisBus;
-
-    let bus;
-    try {
-      bus = require("@homebridge/dbus-native").sessionBus();
-
-      const generation = ++this._mprisGeneration;
-      const state = { bus, generation };
-      this._mprisBus = state;
-      const disconnect = (event, err) => this._handleMprisDisconnect(generation, event, err);
-      bus.connection.on("error", (err) => disconnect("error", err));
-      bus.connection.on("end", () => disconnect("end"));
-      bus.connection.stream?.on?.("close", () => disconnect("stream close"));
-      try {
-        debugLogger.debug("MPRIS D-Bus connection opened", { generation }, "media");
-      } catch {}
-      return state;
-    } catch (err) {
-      try {
-        bus?.connection?.end?.();
-      } catch {}
-      debugLogger.debug(
-        "MPRIS D-Bus connection unavailable",
-        { error: String(err?.message || err).slice(0, 200) },
-        "media"
-      );
-      return null;
-    }
-  }
-
-  _invokeMpris(message) {
-    if (this._closed) return Promise.reject(new Error("Media player is closed"));
-    const state = this._getMprisConnection();
-    if (!state) return Promise.reject(new Error("MPRIS D-Bus connection unavailable"));
-    if (this._mprisOperationGeneration === null) {
-      this._mprisOperationGeneration = state.generation;
-    }
-
-    const { bus, generation } = state;
-    return new Promise((resolve, reject) => {
-      const key = Symbol(message.member);
-      let settled = false;
-      const settle = (callback, value) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        this._mprisPending.delete(key);
-        callback(value);
-      };
-      const rejectRequest = (err) => settle(reject, this._normalizeMprisError(err, generation));
-      const timer = setTimeout(() => {
-        // dbus-native cannot cancel calls; recycle only after every sibling chain settles.
-        const err = new Error(
-          `MPRIS ${message.member} timed out for ${message.destination || MPRIS_BUS_DESTINATION}`
-        );
-        err.timedOut = true;
-        this._mprisRecycleGeneration = generation;
-        rejectRequest(err);
-      }, MPRIS_REQUEST_TIMEOUT_MS);
-      timer.unref?.();
-
-      this._mprisPending.set(key, { generation, reject: rejectRequest });
-      try {
-        bus.invoke(message, (err, value) => {
-          if (settled) return;
-          if (this._mprisBus !== state) {
-            rejectRequest(new Error("Stale MPRIS D-Bus callback"));
-            return;
-          }
-          if (err) {
-            rejectRequest(err);
-            return;
-          }
-          settle(resolve, value);
-        });
-      } catch (err) {
-        rejectRequest(err);
-      }
-    });
-  }
-
-  _normalizeMprisError(err, generation) {
-    const normalized = err instanceof Error ? err : new Error(err?.message || String(err));
-    if (!(err instanceof Error) && err?.name) normalized.dbusName = err.name;
-    normalized.generation = generation;
-    return normalized;
-  }
-
-  _mprisErrorMeta(err, extra = {}) {
-    const errorName = err?.dbusName || (err?.name !== "Error" ? err?.name : undefined);
-    return {
-      ...extra,
-      errorName: errorName ? String(errorName).slice(0, 200) : undefined,
-      error: String(err?.message || err).slice(0, 200),
-      timedOut: err?.timedOut === true,
-      generation: err?.generation ?? extra.generation,
-    };
-  }
-
-  _handleMprisDisconnect(generation, event, err) {
-    if (!this._invalidateMprisConnection(generation, err || new Error(event))) return;
-    try {
-      debugLogger.warn(
-        "MPRIS D-Bus connection lost",
-        this._mprisErrorMeta(err || new Error(event), { event, generation }),
-        "media"
-      );
-    } catch {}
-  }
-
-  _invalidateMprisConnection(generation, reason) {
-    const state = this._mprisBus;
-    if (!state || state.generation !== generation) return false;
-
-    this._mprisBus = null;
-    // Unique names can be reused after a bus restart, so acknowledged targets expire here too.
-    for (const session of this._mediaSessions.values()) session.pausedPlayers = [];
-    if (this._mprisRecycleGeneration === generation) this._mprisRecycleGeneration = null;
-    for (const pending of this._mprisPending.values()) {
-      if (pending.generation === generation) pending.reject(reason);
-    }
-    try {
-      state.bus.connection.end();
-    } catch {}
-    return true;
-  }
-
-  _recycleMprisConnection() {
-    const generation = this._mprisRecycleGeneration;
-    if (generation === null) return;
-    // Restore on the original connection; actual disconnects still discard unsafe owners.
-    if ([...this._mediaSessions.values()].some((session) => session.pausedPlayers.length)) return;
-    this._mprisRecycleGeneration = null;
-    if (this._mprisBus?.generation !== generation) return;
-    this._invalidateMprisConnection(generation, new Error("MPRIS connection recycled"));
-    try {
-      debugLogger.debug("Recycled timed-out MPRIS D-Bus connection", { generation }, "media");
-    } catch {}
-  }
-
   close() {
     this._closed = true;
-    this._mediaSessions.clear();
-    const state = this._mprisBus;
-    if (state) {
-      this._invalidateMprisConnection(
-        state.generation,
-        new Error("MPRIS connection closed during application shutdown")
-      );
-    }
   }
 
   _resolveMacMediaRemote() {
@@ -394,14 +183,10 @@ class MediaPlayer {
     return this._adapterPaths;
   }
 
-  pauseMedia(sessionId) {
-    const session = null;
-
+  pauseMedia() {
     return this._serialize(async () => {
       try {
-        {
-          return await this._pauseMacOS();
-        }
+        return await this._pauseMacOS();
       } catch (err) {
         debugLogger.warn("Media pause failed", { error: err.message }, "media");
       }
@@ -409,18 +194,15 @@ class MediaPlayer {
     });
   }
 
-  resumeMedia(sessionId, restore = true) {
+  resumeMedia(_sessionId, restore = true) {
     return this._serialize(async () => {
       try {
         if (!restore) {
           this._didPause = false;
           this._pausedViaAdapter = false;
-          this._pausedWinApps = [];
           return false;
         }
-        {
-          return await this._resumeMacOS();
-        }
+        return await this._resumeMacOS();
       } catch (err) {
         debugLogger.warn("Media resume failed", { error: err.message }, "media");
       }
@@ -431,9 +213,7 @@ class MediaPlayer {
   toggleMedia() {
     return this._serialize(async () => {
       try {
-        {
-          return await this._toggleMacOS();
-        }
+        return await this._toggleMacOS();
       } catch (err) {
         debugLogger.warn("Media toggle failed", { error: err.message }, "media");
       }

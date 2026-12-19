@@ -3,8 +3,7 @@ const { resolveBundledBinary } = require("./binaryResolver");
 const debugLogger = require("./debugLogger");
 
 const COMMAND_TIMEOUT_MS = 3000;
-// A failed lookup is retried after this long, so a transient error (a busy
-// PowerShell, a helper still extracting) does not stick for the session.
+// Retry transient helper failures without holding the recording hotkey.
 const FAILURE_RETRY_MS = 30000;
 
 function runFile(command, args, options = {}) {
@@ -15,7 +14,6 @@ function runFile(command, args, options = {}) {
       {
         encoding: "utf8",
         timeout: COMMAND_TIMEOUT_MS,
-        windowsHide: true,
         maxBuffer: 256 * 1024,
         ...options,
       },
@@ -46,29 +44,6 @@ function parseJsonResult(output) {
   };
 }
 
-function parseWpctlResult(output) {
-  const description = String(output || "").match(
-    /^\s*(?:node\.description|device\.description)\s*=\s*"([^"]+)"/m
-  )?.[1];
-  const name = String(output || "").match(/^\s*node\.name\s*=\s*"([^"]+)"/m)?.[1];
-  const label = description || name;
-  return label ? { name: label, nativeId: name || undefined } : null;
-}
-
-function parsePactlSources(output, defaultSourceName) {
-  let sources;
-  try {
-    sources = JSON.parse(output);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(sources)) return null;
-  const source = sources.find((candidate) => candidate?.name === defaultSourceName);
-  if (!source) return null;
-  const label = source.description || source.properties?.["device.description"] || source.name;
-  return label ? { name: label, nativeId: source.name } : null;
-}
-
 function createSystemDefaultMicrophoneResolver({
   platform = process.platform,
   run = runFile,
@@ -88,9 +63,7 @@ function createSystemDefaultMicrophoneResolver({
 
   const lookup = async () => {
     try {
-      let result = null;
-      result = await resolveDarwin();
-
+      const result = await resolveDarwin();
       cache = result ? { ...result, platform, source: "system" } : unavailable;
     } catch (error) {
       debugLogger.debug(
@@ -105,8 +78,7 @@ function createSystemDefaultMicrophoneResolver({
   };
 
   // A successful lookup stays valid until a renderer sees a devicechange and
-  // asks for a refresh: on Windows each lookup is a PowerShell process compiling
-  // C# (~2s), far too slow to sit on the hotkey path. Every caller shares an
+  // asks for a refresh. Every caller shares an
   // in-flight lookup, so all windows use one process and those that wait see the
   // same answer. Dictation's mic open passes wait: false and never sits behind a
   // lookup, including the retry after a failure (#2765). It gets no answer, so it
@@ -129,7 +101,5 @@ function createSystemDefaultMicrophoneResolver({
 module.exports = {
   createSystemDefaultMicrophoneResolver,
   parseJsonResult,
-  parsePactlSources,
-  parseWpctlResult,
   resolveSystemDefaultMicrophone: createSystemDefaultMicrophoneResolver(),
 };
