@@ -1,13 +1,11 @@
 const { createHotkeyRepeatGate } = require("./src/helpers/hotkeyRepeatGate");
 const {
   app,
-  desktopCapturer,
   globalShortcut,
   BrowserWindow,
   dialog,
   ipcMain,
   net,
-  session,
 } = require("electron");
 const path = require("path");
 const tls = require("tls");
@@ -490,9 +488,7 @@ async function dropUnsupportedStartupHold() {
   }
 }
 
-// A desktop backend that cannot register falls back to globalShortcut after the
-// first check, and globalShortcut may still be reading the saved hotkey, so
-// check again once that registration settles.
+// Recheck after a delayed renderer lookup resolves the saved shortcut.
 async function checkStartupHold() {
   windowManager.hotkeyManager.once("hotkey-loaded", () => {
     dropUnsupportedStartupHold().catch((err) => {

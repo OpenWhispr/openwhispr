@@ -40,7 +40,7 @@ function loadHotkeyManager() {
 
 const HotkeyManager = loadHotkeyManager();
 
-function mockManager(backend) {
+function mockManager() {
   const manager = new HotkeyManager();
   Object.assign(manager, {
     activationMode: "tap",
@@ -48,37 +48,22 @@ function mockManager(backend) {
     notifyActiveHotkey: () => {},
     saveHotkeyToRenderer: async () => true,
     setupShortcuts: () => ({ success: true }),
-    registerGnomeDictationHotkey: async () => true,
-    useGnome: backend === "GNOME",
-    useHyprland: backend === "Hyprland",
-    useCosmic: backend === "COSMIC",
-    useKDE: backend === "KDE D-Bus",
-    gnomeManager: {},
-    hyprlandManager: { updateKeybinding: async () => true },
-    cosmicManager: { registerKeybinding: async () => true },
-    kdeManager: {
-      unregisterKeybinding: async () => true,
-      registerKeybinding: async () => true,
-    },
   });
   return manager;
 }
 
-test("hotkey updates use the current UI language for all shortcut backends", async () => {
+test("hotkey updates use the current UI language", async () => {
   const previous = i18nMain.language;
   try {
     for (const language of ["uk", "en"]) {
       changeLanguage(language);
-      for (const backend of [null, "GNOME", "Hyprland", "COSMIC", "KDE D-Bus"]) {
-        const manager = mockManager(backend);
-        const result = await manager.updateHotkey("F8", () => {});
-        const prefix = language === "uk" ? "Гарячу клавішу змінено на F8" : "Hotkey updated to: F8";
-        const via = language === "uk" ? "через" : "via";
-        assert.deepEqual(result, {
-          success: true,
-          message: backend ? `${prefix} (${via} ${backend})` : prefix,
-        });
-      }
+      const manager = mockManager();
+      const result = await manager.updateHotkey("F8", () => {});
+      const prefix = language === "uk" ? "Гарячу клавішу змінено на F8" : "Hotkey updated to: F8";
+      assert.deepEqual(result, {
+        success: true,
+        message: prefix,
+      });
     }
   } finally {
     changeLanguage(previous);

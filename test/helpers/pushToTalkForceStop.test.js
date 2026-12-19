@@ -95,7 +95,7 @@ function makeManager() {
 
 function startPush(t) {
   const harness = makeManager();
-  harness.manager.startWindowsPushToTalk("Control+Space");
+  harness.manager.startMacCompoundPushToTalk("Control+Space");
   t.mock.timers.tick(150); // MIN_HOLD_DURATION_MS — recording actually begins
   assert.deepEqual(harness.channels(), ["prepare-dictation", "start-dictation"]);
   return harness;
@@ -106,54 +106,9 @@ test("a physical release stops dictation without reporting a forced stop", (t) =
   t.after(() => t.mock.timers.reset());
 
   const { manager, channels } = startPush(t);
-  manager.handleWindowsPushKeyUp("Control+Space");
+  manager.handleMacPushModifierUp("control");
 
   assert.deepEqual(channels(), ["prepare-dictation", "start-dictation", "stop-dictation"]);
-});
-
-// GNOME's portal starts a Hold with no hotkey argument, and Mutter sends no
-// Deactivated when a modifier is released before the hotkey's own key. The evdev
-// listener kept on the dictation hotkey in Hold reports that release through
-// main.js's dispatchNativeKeyUp, and it may stop only a push started for the same
-// key, so the portal's push has to carry the dictation hotkey.
-test("a GNOME portal Hold stops on the key listener's release of the dictation hotkey", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.after(() => t.mock.timers.reset());
-  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { value: "linux", configurable: true });
-  t.after(() => Object.defineProperty(process, "platform", originalPlatform));
-
-  const { manager, channels } = makeManager();
-  manager.hotkeyManager.getCurrentHotkey = () => "Control+Shift+D";
-  manager._cachedActivationMode = "push";
-  const portalCallback = manager.createHotkeyCallback();
-
-  await portalCallback(undefined, "down");
-  t.mock.timers.tick(150);
-  manager.handleWindowsPushKeyUp("Control+Shift+F9");
-  assert.deepEqual(channels(), ["prepare-dictation", "start-dictation"], "another key's release");
-  manager.handleWindowsPushKeyUp("Control+Shift+D");
-
-  assert.deepEqual(channels(), ["prepare-dictation", "start-dictation", "stop-dictation"]);
-});
-
-// The safety ceiling ends the push while the trigger keys are still physically
-// down. The renderer has to know, or it pastes into those held modifiers and the
-// transcript is lost with no error (#2047).
-test("the safety ceiling reports a forced stop before the stop it causes", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.after(() => t.mock.timers.reset());
-
-  const { sent, channels } = startPush(t);
-  t.mock.timers.tick(300_000); // MAX_PUSH_DURATION_MS
-
-  assert.deepEqual(channels(), [
-    "prepare-dictation",
-    "start-dictation",
-    "dictation-force-stopped",
-    "stop-dictation",
-  ]);
-  assert.deepEqual(sent.at(-2).payload, { reason: "timeout" });
 });
 
 // Driven through the real ceiling rather than by calling forceStop directly, so
@@ -205,10 +160,6 @@ test("a forced stop leaves the window up for the transcript still being processe
   t.mock.timers.tick(150);
   t.mock.timers.tick(300_000);
   assert.deepEqual(mac.hides, [], "macOS compound");
-
-  const win = startPush(t);
-  t.mock.timers.tick(300_000);
-  assert.deepEqual(win.hides, [], "windows/linux");
 });
 
 // The complementary half: with nothing being transcribed there is no pill to
@@ -230,34 +181,12 @@ test("a forced stop before recording began still hides the window", (t) => {
   assert.deepEqual(mac.hides, [true]);
 });
 
-// Changing the hotkey or activation mode mid-push ends it without a release too.
-test("a settings-driven reset reports a forced stop, not a release", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.after(() => t.mock.timers.reset());
-
-  const { manager, sent, channels } = startPush(t);
-  manager.resetWindowsPushState();
-
-  assert.deepEqual(channels(), [
-    "prepare-dictation",
-    "start-dictation",
-    "dictation-force-stopped",
-    "stop-dictation",
-  ]);
-  assert.deepEqual(sent.at(-2).payload, { reason: "reset" });
-});
-
-function installCaptureHandler(manager, platform) {
+function installCaptureHandler(manager, globalShortcut = {}) {
   manager.hotkeyManager = new HotkeyManager();
   manager.hotkeyManager.currentHotkey = "RightControl";
   manager._cachedActivationMode = "push";
-  manager._nativeKeyListenersReady = true;
-  const nativeKeyManager = { stop() {}, setKeys() {} };
-  manager.windowsKeyManager = manager.linuxKeyManager = nativeKeyManager;
   const owner = {
     windowManager: manager,
-    windowsKeyManager: nativeKeyManager,
-    linuxKeyManager: nativeKeyManager,
   };
   const handlers = new Map();
   const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8");
@@ -266,13 +195,12 @@ function installCaptureHandler(manager, platform) {
   assert.ok(start >= 0 && end > start);
   vm.runInNewContext(`(function () { ${source.slice(start, end)} }).call(owner)`, {
     owner,
-    process: { platform },
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), emit() {} },
     BrowserWindow: { fromWebContents: () => ({}) },
     debugLogger: { log() {}, warn() {} },
     require(name) {
       if (name === "./hotkeyManager") return HotkeyManager;
-      if (name === "electron") return { globalShortcut: {} };
+      if (name === "electron") return { globalShortcut };
       throw new Error(`Unexpected capture dependency: ${name}`);
     },
   });
@@ -280,59 +208,11 @@ function installCaptureHandler(manager, platform) {
   return (enabled) => handler({ sender: {} }, enabled);
 }
 
-for (const platform of ["win32", "linux"]) {
-  for (const phase of ["preparing", "recording"]) {
-    test(`${platform} capture ends a ${phase} Hold and cancellation allows the next Hold`, async (t) => {
-      t.mock.timers.enable({ apis: ["setTimeout"] });
-      t.after(() => t.mock.timers.reset());
-      const { manager, sent, channels, hides } = makeManager();
-      const setCapture = installCaptureHandler(manager, platform);
-      manager.startWindowsPushToTalk("RightControl");
-      if (phase === "recording") t.mock.timers.tick(150);
-
-      await setCapture(true);
-      assert.equal(manager.winPushState, null, "capture cannot leave an orphaned Hold");
-      assert.equal(manager.hotkeyManager.isInListeningMode(), true);
-      assert.deepEqual(
-        channels(),
-        phase === "recording"
-          ? ["prepare-dictation", "start-dictation", "dictation-force-stopped", "stop-dictation"]
-          : ["prepare-dictation", "dictation-force-stopped", "cancel-dictation-preparation"]
-      );
-      assert.deepEqual(sent.at(-2).payload, { reason: "reset" });
-      assert.deepEqual(hides, phase === "preparing" ? [true] : []);
-
-      const stoppedChannels = channels();
-      await setCapture(true);
-      t.mock.timers.tick(300_000);
-      assert.deepEqual(channels(), stoppedChannels, "duplicate capture and old timers stay inert");
-
-      await setCapture(false);
-      assert.equal(manager.hotkeyManager.isInListeningMode(), false);
-      assert.deepEqual(
-        channels(),
-        stoppedChannels,
-        "cancelling capture does not restart recording"
-      );
-      manager.startWindowsPushToTalk("RightControl");
-      t.mock.timers.tick(150);
-      manager.handleWindowsPushKeyUp("RightControl");
-      assert.deepEqual(channels().slice(stoppedChannels.length), [
-        "prepare-dictation",
-        "start-dictation",
-        "stop-dictation",
-      ]);
-      assert.equal(manager.winPushState, null);
-    });
-  }
-}
-
-test("macOS capture does not invoke the Windows/Linux Hold reset", async (t) => {
+test("capture leaves a macOS compound hold intact", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   t.after(() => t.mock.timers.reset());
   const { manager, channels } = makeManager();
-  const setCapture = installCaptureHandler(manager, "darwin");
-  manager.resetWindowsPushState = () => assert.fail("Windows/Linux reset reached macOS");
+  const setCapture = installCaptureHandler(manager);
   manager.startMacCompoundPushToTalk("Control+Option");
   t.mock.timers.tick(150);
   const activePush = manager.macCompoundPushState;
@@ -340,4 +220,26 @@ test("macOS capture does not invoke the Windows/Linux Hold reset", async (t) => 
   await setCapture(false);
   assert.equal(manager.macCompoundPushState, activePush);
   assert.deepEqual(channels(), ["prepare-dictation", "start-dictation"]);
+});
+
+test("capture restores modifier-only accelerators and leaves native slots alone", async () => {
+  const { manager } = makeManager();
+  const active = new Set(["Control+Alt"]);
+  const setCapture = installCaptureHandler(manager, {
+    isRegistered: (key) => active.has(key),
+    unregister: (key) => active.delete(key),
+  });
+  const hotkeys = manager.hotkeyManager;
+  hotkeys.slots.set("dictation", {
+    hotkeys: ["Control+Alt", "RightOption", "GLOBE"],
+    accelerators: ["Control+Alt", null, null],
+  });
+  hotkeys.registerGlobalShortcut = (accelerator) => {
+    active.add(accelerator);
+    return true;
+  };
+  await setCapture(true);
+  assert.deepEqual([...active], []);
+  await setCapture(false);
+  assert.deepEqual([...active], ["Control+Alt"]);
 });

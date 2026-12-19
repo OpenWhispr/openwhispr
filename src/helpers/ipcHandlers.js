@@ -186,7 +186,6 @@ const { isByokLiveCaptureStream } = require("./transcriptionFallback.js");
 const { DEFAULT_OPENAI_REALTIME_MODEL } = require("../utils/languageSupport.ts");
 const { getCortiToken } = require("./cortiAuth");
 const { ONBOARDING_DEMO_KINDS, ONBOARDING_DEMO_STATUSES } = require("./onboardingInputPolicy");
-const { parseHotkeyList } = require("./hotkeyList");
 const { createTinfoilRealtimeSocket } = require("./tinfoilSecureClient");
 const { TINFOIL_REALTIME_MODEL } = require("./tinfoilRealtimeStreaming");
 const { getTinfoilChatModels } = require("./tinfoilCatalog");
@@ -673,7 +672,7 @@ class IPCHandlers {
       );
     }, 20000);
     this._voiceStartupTimer.unref?.();
-    // Warm the OS default mic answer before the first hotkey press (~2s on Windows).
+    // Warm the default microphone lookup before the first hotkey press.
     resolveSystemDefaultMicrophone();
     this.setupHandlers();
     // Lives for the app's lifetime; IPCHandlers has no teardown path.
@@ -4374,40 +4373,15 @@ class IPCHandlers {
       const runCaptureTransition = async () => {
         if (this._hotkeyCaptureMode === enabled) return { success: true, skipped: true };
         this._hotkeyCaptureMode = enabled;
-        if (enabled && process.platform === "linux") {
-          // Retired listeners cannot release an active Hold. End it before capture
-          // mode blocks the stop event sent to the recording renderer.
-          this.windowManager.resetWindowsPushState();
-        }
         this.windowManager.setHotkeyListeningMode(enabled);
         ipcMain.emit("hotkey-listening-mode-changed", null, enabled);
-
-        // Restore from slot state only. A freshly captured hotkey is registered by
-        // its own update IPC (invoked before this one); re-binding it here would
-        // overwrite the primary on DE backends or leak untracked registrations.
-        const effectiveHotkey = hotkeyManager.getCurrentHotkey();
-
-        const {
-          isGlobeLikeHotkey,
-          isModifierOnlyHotkey,
-          isRightSideModifier,
-          isMouseButtonHotkey,
-          isIntlBackslashHotkey,
-        } = require("./hotkeyManager");
-        const usesNativeListener = (hotkey) =>
-          !hotkey ||
-          isGlobeLikeHotkey(hotkey) ||
-          isMouseButtonHotkey(hotkey) ||
-          isModifierOnlyHotkey(hotkey) ||
-          isRightSideModifier(hotkey);
 
         if (enabled) {
           // Entering capture mode — unregister ALL slots so none intercept keypresses.
           // Dictation is always active; meeting and agent may or may not be set.
           const allSlots = hotkeyManager.slots;
           for (const [slot, info] of allSlots) {
-            // Native-listener entries (null accelerator) are handled by stopping
-            // the key listeners below.
+            // Native shortcuts have no accelerator and are muted by capture mode.
             for (const accel of info?.accelerators || []) {
               if (!accel) continue;
               debugLogger.log(
@@ -4419,75 +4393,31 @@ class IPCHandlers {
               } catch {}
             }
           }
-
-          // On COSMIC, unregister custom shortcut entries during capture
-          if (hotkeyManager.isUsingCosmic?.() && hotkeyManager.cosmicManager) {
-            for (const slot of [...hotkeyManager.cosmicManager.registeredSlots.keys()]) {
-              debugLogger.log(
-                `[IPC] Unregistering COSMIC keybinding (slot "${slot}") for capture mode`
-              );
-              await hotkeyManager.cosmicManager.unregisterKeybinding(slot).catch((err) => {
-                debugLogger.warn(`[IPC] Failed to unregister COSMIC slot "${slot}":`, err.message);
-              });
-            }
-          }
         } else {
           // Exiting capture mode - re-register globalShortcut if not already registered
-          // Skip for KDE/GNOME/Hyprland/COSMIC — native path handles re-registration
-          const usesNativePath = Boolean(hotkeyManager.isUsingCosmic?.());
-          if (!usesNativePath) {
-            const { globalShortcut } = require("electron");
-            const dictationSlot = hotkeyManager.slots.get("dictation");
-            const dictationHotkeys = dictationSlot?.hotkeys || [];
-            const dictationAccels = dictationSlot?.accelerators || [];
-            // Re-register every globalShortcut-backed dictation hotkey (entries
-            // with a null accelerator belong to the native key listener).
-            for (let i = 0; i < dictationHotkeys.length; i++) {
-              const hk = dictationHotkeys[i];
-              const accelerator = dictationAccels.length > i ? dictationAccels[i] : hk;
-              if (!hk || !accelerator || usesNativeListener(hk)) continue;
-              if (!globalShortcut.isRegistered(accelerator)) {
-                debugLogger.log(
-                  `[IPC] Re-registering globalShortcut "${accelerator}" after capture mode`
+          const { globalShortcut } = require("electron");
+          const dictationSlot = hotkeyManager.slots.get("dictation");
+          const dictationHotkeys = dictationSlot?.hotkeys || [];
+          const dictationAccels = dictationSlot?.accelerators || [];
+          // Re-register every globalShortcut-backed dictation hotkey (entries
+          // with a null accelerator belong to the native key listener).
+          for (let i = 0; i < dictationHotkeys.length; i++) {
+            const hk = dictationHotkeys[i];
+            const accelerator = dictationAccels[i];
+            if (!hk || !accelerator) continue;
+            if (!globalShortcut.isRegistered(accelerator)) {
+              debugLogger.log(
+                `[IPC] Re-registering globalShortcut "${accelerator}" after capture mode`
+              );
+              const callback = this.windowManager.createHotkeyCallback();
+              const registered = hotkeyManager.registerGlobalShortcut(accelerator, hk, callback);
+              if (!registered) {
+                debugLogger.warn(
+                  `[IPC] Failed to re-register globalShortcut "${accelerator}" after capture mode`
                 );
-                const callback = this.windowManager.createHotkeyCallback();
-                const registered = hotkeyManager.registerGlobalShortcut(accelerator, hk, callback);
-                if (!registered) {
-                  debugLogger.warn(
-                    `[IPC] Failed to re-register globalShortcut "${accelerator}" after capture mode`
-                  );
-                }
               }
             }
           }
-
-          // Re-sync native key listeners (Windows/Linux) across all hotkey slots now
-          // that capture is done. Idempotent — reads the current slot hotkeys.
-
-          // On COSMIC (Tap mode), re-register the custom shortcut with the effective hotkey
-          if (
-            hotkeyManager.isUsingCosmic?.() &&
-            hotkeyManager.cosmicManager &&
-            effectiveHotkey &&
-            this.windowManager.getActivationMode() !== "push"
-          ) {
-            debugLogger.log(
-              `[IPC] Re-registering COSMIC keybinding "${effectiveHotkey}" after capture mode`
-            );
-            const callback = this.windowManager.createHotkeyCallback();
-            const result = await hotkeyManager.cosmicManager.registerKeybinding(
-              effectiveHotkey,
-              "dictation",
-              callback
-            );
-            if (result !== true) {
-              debugLogger.warn(
-                `[IPC] Failed to re-register COSMIC keybinding "${effectiveHotkey}" after capture mode`,
-                { result }
-              );
-            }
-          }
-
           // Re-register non-dictation slots (meeting, agent, translation) that were unregistered on capture enter
           for (const [slot, info] of hotkeyManager.slots) {
             const hotkeys = info?.hotkeys || [];
@@ -4538,7 +4468,6 @@ class IPCHandlers {
     const releaseCancelHotkey = () => {
       this._cancelHotkeyOwner = null;
       this.windowManager.hotkeyManager.unregisterSlot("cancel");
-      this.windowManager.reconcileNativeKeyListeners?.();
     };
     const watchedCancelOwners = new WeakSet();
     const watchCancelOwner = (owner) => {
@@ -4561,7 +4490,6 @@ class IPCHandlers {
       const result = await hotkeyManager.registerSlot("cancel", key, () => {
         if (!owner.isDestroyed()) owner.send("cancel-hotkey-pressed");
       });
-      this.windowManager.reconcileNativeKeyListeners?.();
       return result;
     });
 

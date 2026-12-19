@@ -5,14 +5,11 @@ const { i18nMain } = require("./i18nMain");
 const { parseHotkeyList } = require("./hotkeyList");
 const { createHotkeyRepeatGate } = require("./hotkeyRepeatGate");
 
-// Delay to ensure localStorage is accessible after window load
-const HOTKEY_REGISTRATION_DELAY_MS = 1000;
-
-// Fallback hotkeys tried when primary hotkey registration fails on startup
+// Alternatives offered when all suggested hotkeys are already taken.
 const FALLBACK_HOTKEYS = ["F8", "F9", "Control+Shift+Space"];
 
 // Default hotkey for dictation if no saved value exists
-const DEFAULT_HOTKEY = "Control+Super";
+const DEFAULT_HOTKEY = "GLOBE";
 
 // Settings titles that name each slot in a conflict message, as the renderer does.
 const SLOT_LABEL_KEYS = {
@@ -30,38 +27,12 @@ function isRightSideModifier(hotkey) {
   return RIGHT_SIDE_MODIFIER_PATTERN.test(hotkey);
 }
 
-// Modifier-only combos (e.g. "Control+Super") bypass globalShortcut on Windows
-// and Linux, and use the native low-level keyboard listener instead.
-const MODIFIER_NAMES = new Set([
-  "control",
-  "ctrl",
-  "alt",
-  "option",
-  "shift",
-  "super",
-  "meta",
-  "win",
-  "command",
-  "cmd",
-  "commandorcontrol",
-  "cmdorctrl",
-]);
-
-function isModifierOnlyHotkey(hotkey) {
-  if (!hotkey || !hotkey.includes("+")) return false;
-  return hotkey.split("+").every((part) => MODIFIER_NAMES.has(part.toLowerCase()));
-}
-
 function isGlobeLikeHotkey(hotkey) {
   return hotkey === "GLOBE" || hotkey === "Fn";
 }
 
 function isMouseButtonHotkey(hotkey) {
   return /^MouseButton[45]$/i.test(hotkey || "");
-}
-
-function isIntlBackslashHotkey(hotkey) {
-  return hotkey === "<" || (typeof hotkey === "string" && hotkey.endsWith("+<"));
 }
 
 // macOS only reports a release for keys the native listener watches (Globe,
@@ -91,7 +62,7 @@ function isUnsupportedFnCombination(hotkey) {
 // Suggested alternative hotkeys when registration fails
 const SUGGESTED_HOTKEYS = {
   single: ["F8", "F9", "F10", "Pause", "ScrollLock"],
-  compound: ["Control+Super", "Control+Alt", "Control+Shift+Space", "Alt+F7"],
+  compound: ["Control+Alt", "Alt+Command", "Command+Shift+Space"],
 };
 
 class HotkeyManager extends EventEmitter {
@@ -100,11 +71,10 @@ class HotkeyManager extends EventEmitter {
     // Each slot holds a list of hotkeys (#936). `accelerators` mirrors `hotkeys`
     // index-for-index (null for native-listener entries).
     this.slots = new Map();
-    const defaultDictation = "GLOBE";
+    const defaultDictation = DEFAULT_HOTKEY;
     this.slots.set("dictation", { hotkeys: [defaultDictation], callback: null, accelerators: [] });
-    this.isInitialized = false;
     this.isListeningMode = false;
-    // Completion of dictation startup, including any backend/globalShortcut fallback.
+    // Completion of dictation startup, including the fallback to Globe.
     // Consumers must not use this to delay the windows or the saved-Hold check.
     this.registrationReady = Promise.resolve();
     this._exclusiveQueue = Promise.resolve();
@@ -176,23 +146,14 @@ class HotkeyManager extends EventEmitter {
 
   getSuggestions(failedHotkey) {
     const isCompound = failedHotkey.includes("+");
-    let suggestions = isCompound ? [...SUGGESTED_HOTKEYS.compound] : [...SUGGESTED_HOTKEYS.single];
+    const suggestions = isCompound ? SUGGESTED_HOTKEYS.compound : SUGGESTED_HOTKEYS.single;
 
-    if (isCompound) {
-      suggestions = ["Control+Alt", "Alt+Command", "Command+Shift+Space"];
-    } else {
-    }
-
-    const listenerUnavailable = false;
     // A key another slot holds would only be refused as a conflict. Slots without
     // a callback are placeholders, not registered hotkeys.
     const boundHotkeys = new Set(
       [...this.slots.values()].filter((slot) => slot.callback).flatMap((slot) => slot.hotkeys)
     );
-    const isUsable = (hotkey) =>
-      hotkey !== failedHotkey &&
-      !boundHotkeys.has(hotkey) &&
-      !(listenerUnavailable && isModifierOnlyHotkey(hotkey));
+    const isUsable = (hotkey) => hotkey !== failedHotkey && !boundHotkeys.has(hotkey);
     const usable = suggestions.filter(isUsable);
     return (usable.length > 0 ? usable : FALLBACK_HOTKEYS.filter(isUsable)).slice(0, 3);
   }
@@ -207,8 +168,6 @@ class HotkeyManager extends EventEmitter {
         }),
       };
     }
-    // Native Linux backends bind only the primary hotkey.
-    const hotkey = hotkeys[0];
     const result = this.setupShortcuts(hotkeys, callback, slotName, options);
     if (result.success) {
       const slot = this._ensureSlot(slotName);
@@ -235,8 +194,7 @@ class HotkeyManager extends EventEmitter {
     slot.accelerators = [];
   }
 
-  // Primary (first) hotkey for a slot — back-compat for callers that expect a
-  // single value (display, GNOME/KDE native paths).
+  // Primary hotkey displayed for this slot.
   getSlotHotkey(slotName) {
     return this.slots.get(slotName)?.hotkeys?.[0] ?? null;
   }
@@ -270,22 +228,13 @@ class HotkeyManager extends EventEmitter {
     debugLogger.debug("Hotkey event", { source, action, key, slots, activationMode }, "hotkey");
   }
 
-  // Desktop shortcut backends (GNOME, KDE, Hyprland) report a slot, not a key;
-  // they bind only the slot's primary hotkey.
-  logSlotHotkeyEvent(source, action, slotName) {
-    this.logHotkeyEvent(source, action, this.slots.get(slotName)?.hotkeys?.[0]);
-  }
-
   // Every globalShortcut registration goes through here so its presses reach the
   // debug log. The callback gets the hotkey that fired, so shared callbacks act
   // on the right one.
   registerGlobalShortcut(accelerator, hotkey, callback) {
     const isPress = createHotkeyRepeatGate();
     return globalShortcut.register(accelerator, () => {
-      // A held key re-fires on every autorepeat, so log the hold once. A key the
-      // Windows/Linux listener watches is logged there with its down and up.
-      const nativeListenerLogs = false;
-      if (isPress() && !nativeListenerLogs) {
+      if (isPress()) {
         this.logHotkeyEvent("global-shortcut", "press", hotkey);
       }
       return callback(hotkey);
@@ -316,11 +265,6 @@ class HotkeyManager extends EventEmitter {
     return !this._getHotkeyHoldFailure(hotkey);
   }
 
-  getPushToTalkUnavailableReason(hotkey = this.currentHotkey) {
-    return this._getHotkeyHoldFailure(hotkey)?.error ?? i18nMain.t("windows.pttUnavailable");
-  }
-
-  // Returns the dictation shortcut that works in Tap, or null if none does.
   async setActivationMode(mode) {
     const nextMode = mode === "push" ? "push" : "tap";
     if (this.activationMode === nextMode) return true;
@@ -530,10 +474,7 @@ class HotkeyManager extends EventEmitter {
 
   _findSlotConflict(slotName, hotkey) {
     const accelerator =
-      isGlobeLikeHotkey(hotkey) ||
-      isMouseButtonHotkey(hotkey) ||
-      isRightSideModifier(hotkey) ||
-      isModifierOnlyHotkey(hotkey)
+      isGlobeLikeHotkey(hotkey) || isMouseButtonHotkey(hotkey) || isRightSideModifier(hotkey)
         ? null
         : normalizeToAccelerator(hotkey);
     for (const [otherSlotName, otherSlot] of this.slots) {
@@ -564,8 +505,7 @@ class HotkeyManager extends EventEmitter {
 
   _restorePreviousHotkeys(previousHotkeys, previousAccelerators, callback) {
     (previousHotkeys || []).forEach((previousHotkey, i) => {
-      // Native-listener entries (null accelerator) are re-armed by
-      // reconcileNativeKeyListeners instead.
+      // Native hotkeys have no Electron accelerator to restore.
       const prevAccel = previousAccelerators?.[i];
       if (!prevAccel) return;
       try {
@@ -631,8 +571,6 @@ class HotkeyManager extends EventEmitter {
         }
       });
     }
-
-    this.isInitialized = true;
   }
 
   async loadSavedHotkeyOrDefault(mainWindow, callback) {
@@ -672,54 +610,17 @@ class HotkeyManager extends EventEmitter {
         savedFailure = result;
       }
 
+      // Globe is delivered by the Mac listener even if another app owns a saved shortcut.
+      // Keep that preference so a temporary conflict can resolve on the next launch.
       const defaultHotkey = this.getEffectiveDefaultHotkey();
-      // The user knows their saved hotkey, not the default, so a replacement is
-      // reported against the hotkey they chose.
-      const replacedHotkey = savedFailure ? savedHotkey : defaultHotkey;
-
-      if (defaultHotkey === "GLOBE") {
-        if (savedFailure) this.notifyHotkeyFailure(savedHotkey, savedFailure);
-        this.currentHotkey = "GLOBE";
-        debugLogger.log("[HotkeyManager] Using GLOBE key as default on macOS");
-        await this._persistHotkeyToEnvFile("GLOBE");
-        return;
-      }
-
       const result = this.setupShortcuts(defaultHotkey, callback);
-      if (result.success) {
-        debugLogger.log(
-          `[HotkeyManager] Default hotkey "${defaultHotkey}" registered successfully`
-        );
-        // The saved hotkey stays saved so the next launch retries it.
-        if (savedFailure) {
-          this.notifyActiveHotkey(defaultHotkey);
-          this.notifyHotkeyFallback(savedHotkey, defaultHotkey);
-        }
+      if (!result.success) {
+        this.notifyHotkeyFailure(defaultHotkey, result);
         return;
       }
-
-      debugLogger.log(
-        `[HotkeyManager] Default hotkey "${defaultHotkey}" failed, trying fallbacks...`
-      );
-      for (const fallback of FALLBACK_HOTKEYS) {
-        const fallbackResult = this.setupShortcuts(fallback, callback);
-        if (fallbackResult.success) {
-          debugLogger.log(`[HotkeyManager] Fallback hotkey "${fallback}" registered successfully`);
-          // A fallback found without the Windows listener (blocked this session, or
-          // its binary missing as in #2005) isn't saved, so the next launch retries
-          // the saved hotkey (e.g. a re-created window after the helper was blocked).
-          {
-            await this._persistHotkeyToEnvFile(fallback);
-          }
-          this.notifyActiveHotkey(fallback);
-          this.notifyHotkeyFallback(replacedHotkey, fallback);
-          return;
-        }
-      }
-
-      debugLogger.log("[HotkeyManager] All hotkey fallbacks failed");
-      if (savedFailure) this.notifyHotkeyFailure(savedHotkey, savedFailure);
-      this.notifyHotkeyFailure(defaultHotkey, result);
+      this.notifyActiveHotkey(defaultHotkey);
+      if (savedFailure) this.notifyHotkeyFallback(savedHotkey, defaultHotkey);
+      else await this._persistHotkeyToEnvFile(defaultHotkey);
     } catch (err) {
       debugLogger.error("Failed to initialize hotkey", { error: err.message }, "hotkey");
     } finally {
@@ -741,7 +642,7 @@ class HotkeyManager extends EventEmitter {
 
   async saveHotkeyToRenderer(hotkey) {
     // Save via EnvironmentManager (writes to .env file + process.env).
-    // This is the authoritative backend store, read by getSavedHotkey() on next startup.
+    // Read before registration on the next startup.
     try {
       const EnvironmentManager = require("./environment");
       const envManager = new EnvironmentManager();
@@ -766,51 +667,8 @@ class HotkeyManager extends EventEmitter {
     }
   }
 
-  // DE backends bind one accelerator per slot, so startup registers the primary
-  // saved hotkey. main.js checks a saved Hold against the same key.
-  async getSavedDictationHotkey() {
-    return parseHotkeyList(await this.getSavedHotkey())[0] || DEFAULT_HOTKEY;
-  }
-
-  async getSavedHotkey() {
-    // Read localStorage first (user's preferred hotkey), .env as backup.
-    // localStorage keeps the preference even after a temporary fallback,
-    // so the app retries the preferred hotkey on each startup and only
-    // falls back again if the conflict still exists.
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      try {
-        const lsKey = await this.mainWindow.webContents.executeJavaScript(
-          `localStorage.getItem("dictationKey") || ""`
-        );
-        if (lsKey && lsKey.trim() !== "") return lsKey;
-      } catch (err) {
-        debugLogger.log(
-          "[HotkeyManager] Failed to read dictationKey from localStorage:",
-          err.message
-        );
-      }
-    }
-
-    try {
-      const EnvironmentManager = require("./environment");
-      const envManager = new EnvironmentManager();
-      const envKey = envManager.getDictationKey();
-      if (envKey && envKey.trim() !== "") return envKey;
-    } catch (err) {
-      debugLogger.log("[HotkeyManager] Failed to read dictationKey from .env:", err.message);
-    }
-
-    return DEFAULT_HOTKEY;
-  }
-
-  /**
-   * Returns the effective default hotkey for the current platform.
-   * Where Control+Super doesn't work (X11 modifier-only, GNOME gsettings
-   * requires a regular key, Windows without its key listener), returns the
-   * first fallback (F8).
-   */
   getEffectiveDefaultHotkey() {
-    return "GLOBE";
+    return DEFAULT_HOTKEY;
   }
   notifyActiveHotkey(hotkey) {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -927,7 +785,5 @@ class HotkeyManager extends EventEmitter {
 
 module.exports = HotkeyManager;
 module.exports.isGlobeLikeHotkey = isGlobeLikeHotkey;
-module.exports.isModifierOnlyHotkey = isModifierOnlyHotkey;
 module.exports.isRightSideModifier = isRightSideModifier;
 module.exports.isMouseButtonHotkey = isMouseButtonHotkey;
-module.exports.isIntlBackslashHotkey = isIntlBackslashHotkey;
