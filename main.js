@@ -37,9 +37,7 @@ const DEFAULT_OAUTH_PROTOCOL_BY_CHANNEL = {
 function isElectronBinaryExec() {
   const execPath = (process.execPath || "").toLowerCase();
   return (
-    execPath.includes("/electron.app/contents/macos/electron") ||
-    execPath.endsWith("/electron") ||
-    execPath.endsWith("\\electron.exe")
+    execPath.includes("/electron.app/contents/macos/electron") || execPath.endsWith("/electron")
   );
 }
 
@@ -105,7 +103,7 @@ function shouldRegisterProtocolWithAppArg() {
   return Boolean(process.defaultApp) || isElectronBinaryExec();
 }
 
-// In development, always include the app path argument so macOS/Windows/Linux
+// Include the app path in development so macOS
 // can launch the project app instead of opening bare Electron.
 function getProtocolAppArgs() {
   if (!shouldRegisterProtocolWithAppArg()) return [];
@@ -113,7 +111,7 @@ function getProtocolAppArgs() {
 }
 
 // Register custom protocol for OAuth callbacks.
-function registerOpenWhisprProtocol() {
+function registerLocalWhisprProtocol() {
   const protocol = OAUTH_PROTOCOL;
   if (app.isDefaultProtocolClient(protocol)) return true;
   const appArgs = getProtocolAppArgs();
@@ -128,7 +126,7 @@ function registerOpenWhisprProtocol() {
   return result;
 }
 
-const protocolRegistered = registerOpenWhisprProtocol();
+const protocolRegistered = registerLocalWhisprProtocol();
 if (!protocolRegistered) {
   console.warn(`[Auth] Failed to register ${OAUTH_PROTOCOL}:// protocol handler`);
 }
@@ -136,11 +134,9 @@ if (!protocolRegistered) {
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!gotSingleInstanceLock) {
-  {
-    console.warn(
-      "[Startup] Could not acquire the single-instance lock; another OpenWhispr instance may already be running. Exiting."
-    );
-  }
+  console.warn(
+    "[Startup] Could not acquire the single-instance lock; another LocalWhispr instance may already be running. Exiting."
+  );
   app.exit(0);
 }
 
@@ -266,17 +262,6 @@ function setupProductionPath() {
   }
 }
 
-// Phase 1: Initialize managers + IPC handlers before window content loads
-function syncAutoStartEntry() {
-  try {
-    if (autoStart.syncAutoStartEntry()) {
-      debugLogger.info("Re-pointed the launch-at-login entry at the current executable");
-    }
-  } catch (error) {
-    debugLogger.warn("Failed to sync the launch-at-login entry", { error: error?.message });
-  }
-}
-
 // Reading the login item touches the OS, and failing to answer "did the session
 // start us?" must not stop the app from starting at all. Falling back to false
 // just shows the window, which is what every launch did before.
@@ -397,7 +382,6 @@ function initializeCoreManagers() {
   textEditMonitor = new TextEditMonitor();
   selectionManager = new SelectionManager({ clipboardManager, textEditMonitor });
   audioTapManager = new AudioTapManager();
-  syncAutoStartEntry();
   meetingAecManager = new MeetingAecManager();
   windowManager.textEditMonitor = textEditMonitor;
   windowManager.selectionManager = selectionManager;
@@ -575,16 +559,12 @@ async function startApp() {
           if (success) {
             environmentManager.saveActivationMode(effectiveMode);
           } else {
-            const listenerStartupFailed = false;
-            // The renderer optimistically saved the requested mode. A session-only
-            // Linux fallback must keep the saved Hold when a retry is refused.
-            const linuxSessionFallback = false;
             for (const browserWindow of BrowserWindow.getAllWindows()) {
               if (!browserWindow.isDestroyed()) {
                 browserWindow.webContents.send("setting-updated", {
                   key: "activationMode",
                   value: effectiveMode,
-                  persist: !listenerStartupFailed && !linuxSessionFallback,
+                  persist: true,
                 });
               }
             }
@@ -1217,7 +1197,7 @@ ipcMain.on("mac-accessibility-features-ready", () => {
 
 // App event handlers
 if (gotSingleInstanceLock) {
-  app.on("second-instance", async (_event, commandLine) => {
+  app.on("second-instance", async () => {
     await app.whenReady();
     if (!windowManager) {
       return;
@@ -1239,25 +1219,16 @@ if (gotSingleInstanceLock) {
     }
   });
 
-  app
-    .whenReady()
-    .then(() => {
-      // On Linux, --enable-transparent-visuals requires a short delay before creating
-      // windows to allow the compositor to set up the ARGB visual correctly.
-      // Without this delay, transparent windows flicker on both X11 and Wayland.
-      const delay = 0;
-      return new Promise((resolve) => setTimeout(resolve, delay));
-    })
-    .then(() => {
-      startApp().catch((error) => {
-        console.error("Failed to start app:", error);
-        dialog.showErrorBox(
-          i18nMain.t("startup.error.title"),
-          i18nMain.t("startup.error.message", { error: error.message })
-        );
-        app.exit(1);
-      });
+  app.whenReady().then(() => {
+    startApp().catch((error) => {
+      console.error("Failed to start app:", error);
+      dialog.showErrorBox(
+        i18nMain.t("startup.error.title"),
+        i18nMain.t("startup.error.message", { error: error.message })
+      );
+      app.exit(1);
     });
+  });
 
   app.on("window-all-closed", () => {
     // On macOS, keep the app running even without windows

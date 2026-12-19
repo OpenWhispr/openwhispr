@@ -6,9 +6,8 @@ const vm = require("node:vm");
 
 const mainPath = path.resolve(__dirname, "../../main.js");
 const mainSource = fs.readFileSync(mainPath, "utf8");
-const linuxCliControl = require("../../src/helpers/linuxCliControl");
 
-function runStartup({ lockAvailable, hidden, extraArgs = [], expectExit = false }) {
+function runStartup({ lockAvailable, hidden }) {
   const events = [];
   const exited = Symbol("app.exit");
   const continued = Symbol("post-lock startup");
@@ -16,7 +15,8 @@ function runStartup({ lockAvailable, hidden, extraArgs = [], expectExit = false 
     commandLine: { appendSwitch() {} },
     getPath: () => "/fixture/user-data",
     setPath() {},
-    setDesktopName() {},
+    getName: () => "LocalWhispr",
+    isDefaultProtocolClient: () => true,
     requestSingleInstanceLock: () => {
       events.push(["lock"]);
       return lockAvailable;
@@ -30,21 +30,9 @@ function runStartup({ lockAvailable, hidden, extraArgs = [], expectExit = false 
   const mocks = {
     electron: { app },
     path,
-    http: {},
     tls: { getCACertificates: () => [] },
     dotenv: { config: () => ({}) },
-    "./src/helpers/authSessionUrl": { captureShellEnv() {} },
-    "./src/helpers/xwayland": {
-      XWAYLAND_FLAG: "--ozone-platform=x11",
-      shouldForceXWayland: () => false,
-      xwaylandLaunchFlags: () => ["--ozone-platform=x11"],
-    },
     "./src/helpers/hotkeyRepeatGate": { createHotkeyRepeatGate() {} },
-    "./src/helpers/linuxGpuCompositing": { shouldDisableGpuCompositing: () => false },
-    "./src/helpers/linuxCliControl": linuxCliControl,
-    "./src/helpers/linuxUrlSchemeHandler": {
-      registerLinuxUrlSchemeHandler: () => ({ registered: true }),
-    },
     "./src/helpers/protocolAppPath": { resolveProtocolAppPath: () => "/fixture/app" },
   };
   const context = {
@@ -59,14 +47,9 @@ function runStartup({ lockAvailable, hidden, extraArgs = [], expectExit = false 
     __dirname: path.dirname(mainPath),
     __filename: mainPath,
     process: {
-      platform: "linux",
-      execPath: "/fixture/open-whispr",
-      argv: [
-        "/fixture/open-whispr",
-        ...(hidden ? ["--hidden"] : []),
-        ...extraArgs,
-        "fixture-private-arg",
-      ],
+      platform: "darwin",
+      execPath: "/fixture/LocalWhispr",
+      argv: ["/fixture/LocalWhispr", ...(hidden ? ["--hidden"] : []), "fixture-private-arg"],
       env: { LOCALWHISPR_CHANNEL: "production" },
       stderr: { write: (msg) => events.push(["stderr", msg]) },
       on() {},
@@ -78,7 +61,7 @@ function runStartup({ lockAvailable, hidden, extraArgs = [], expectExit = false 
   };
   assert.throws(
     () => vm.runInNewContext(mainSource, context, { filename: mainPath }),
-    (error) => error === (lockAvailable && !expectExit ? continued : exited)
+    (error) => error === (lockAvailable ? continued : exited)
   );
   return events;
 }
@@ -100,15 +83,4 @@ for (const hidden of [false, true]) {
 
 test("successful single-instance lock continues startup without failure logging", () => {
   assert.deepEqual(runStartup({ lockAvailable: true, hidden: true }), [["lock"], ["continue"]]);
-});
-
-test("Linux CLI control flag forwards silently when running and exits 1 when not running", () => {
-  assert.deepEqual(
-    runStartup({ lockAvailable: false, extraArgs: ["--toggle-dictation"], expectExit: true }),
-    [["lock"], ["exit", 0]]
-  );
-  assert.deepEqual(
-    runStartup({ lockAvailable: true, extraArgs: ["--toggle-dictation"], expectExit: true }),
-    [["lock"], ["stderr", "OpenWhispr is not running.\n"], ["exit", 1]]
-  );
 });
