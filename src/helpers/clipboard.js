@@ -853,17 +853,6 @@ Would you like to open System Settings now?`;
     clipboard.writeText(text);
     return { success: true };
   }
-
-  checkPasteTools() {
-    const fastPaste = this.resolveFastPasteBinary();
-    return {
-      platform: "darwin",
-      available: true,
-      method: fastPaste ? "cgevent" : "applescript",
-      requiresPermission: true,
-      tools: [],
-    };
-  }
 }
 
 module.exports = ClipboardManager;

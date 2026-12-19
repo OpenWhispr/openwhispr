@@ -66,8 +66,7 @@ export interface CleanupSettings {
 
 export interface HotkeySettings {
   dictationKey: string;
-  /** Hotkeys actually registered by the main process (may be a subset of
-   * dictationKey, e.g. primary-only on GNOME/KDE/Hyprland). Display-only. */
+  /** Active shortcuts may be a subset of the requested keys after registration. */
   activeDictationKey: string | null;
   meetingKey: string;
   voiceAgentKey: string;

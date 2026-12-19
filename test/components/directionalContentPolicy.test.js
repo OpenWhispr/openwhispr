@@ -61,7 +61,6 @@ test("technical output values remain LTR inside an Arabic document", () => {
       /<code\s+dir="ltr"[^>]*>\s*\{errorInfo\.copyCommand\}/,
     ],
     ["src/components/ui/TechnicalErrorDetails.tsx", /<pre\s+dir="ltr"[\s\S]*?\{text\}/],
-    ["src/components/ui/NixOsPasteInfo.tsx", /<div\s+dir="ltr"[\s\S]*?<pre/],
     ["src/components/ui/CopyableCommand.tsx", /<div\s+dir="ltr"[\s\S]*?\{command\}/],
     [
       "src/components/EnterpriseProviderConfig.tsx",
@@ -103,15 +102,7 @@ test("localized sentences isolate technical interpolations without changing word
   const expectations = [
     [
       "src/components/settings/HotkeysSection.tsx",
-      /<BidiInterpolatedText[\s\S]*?hyprlandConfigWriteWarningDescription[\s\S]*?value=\{hyprlandConfigStatus\.path\}/,
-    ],
-    [
-      "src/components/settings/HotkeysSection.tsx",
       /<BidiInterpolatedText[\s\S]*?resetToDefault[\s\S]*?value=\{formatHotkeyLabel\(effectiveDefaultHotkey\)\}/,
-    ],
-    [
-      "src/components/settings/HotkeysSection.tsx",
-      /<BidiInterpolatedText[\s\S]*?gnomeHoldReleaseHint[\s\S]*?value=\{formatHotkeyLabel\(gnomeHoldReleaseKey\)\}/,
     ],
     [
       "src/components/integrations/CalendarsPane.tsx",

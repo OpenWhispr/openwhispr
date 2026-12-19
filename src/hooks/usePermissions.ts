@@ -1,7 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import type { PasteToolsResult } from "../types/electron";
 import { useLocalStorage } from "./useLocalStorage";
 import logger from "../utils/logger";
 
@@ -10,13 +9,10 @@ export interface UsePermissionsReturn {
   micPermissionGranted: boolean;
   accessibilityPermissionGranted: boolean;
   micPermissionError: string | null;
-  pasteToolsInfo: PasteToolsResult | null;
-  isCheckingPasteTools: boolean;
   accessibilityTroubleshooting: boolean;
 
   requestMicPermission: () => Promise<void>;
   requestAccessibilityPermission: () => Promise<void>;
-  checkPasteToolsAvailability: () => Promise<PasteToolsResult | null>;
   openMicPrivacySettings: () => Promise<void>;
   openSoundInputSettings: () => Promise<void>;
   setMicPermissionGranted: (granted: boolean) => void;
@@ -40,38 +36,11 @@ const stopTracks = (stream?: MediaStream) => {
 };
 
 const getPlatformSettingsPath = (t: TFunction): string => {
-  if (typeof navigator !== "undefined") {
-    const ua = navigator.userAgent.toLowerCase();
-    if (ua.includes("win")) return t("hooks.permissions.paths.windowsMicrophone");
-    if (ua.includes("linux")) return t("hooks.permissions.paths.linuxSound");
-  }
   return t("hooks.permissions.paths.defaultSound");
 };
 
 const getPlatformPrivacyPath = (t: TFunction): string => {
-  if (typeof navigator !== "undefined") {
-    const ua = navigator.userAgent.toLowerCase();
-    if (ua.includes("win")) return t("hooks.permissions.paths.windowsMicrophone");
-    if (ua.includes("linux")) return t("hooks.permissions.paths.linuxPrivacy");
-  }
   return t("hooks.permissions.paths.defaultPrivacy");
-};
-
-const getPlatform = (): "darwin" | "win32" | "linux" => {
-  if (typeof window !== "undefined" && window.electronAPI?.getPlatform) {
-    const platform = window.electronAPI.getPlatform();
-    if (platform === "darwin" || platform === "win32" || platform === "linux") {
-      return platform;
-    }
-  }
-  // Fallback to user agent detection
-  if (typeof navigator !== "undefined") {
-    const ua = navigator.userAgent.toLowerCase();
-    if (ua.includes("mac")) return "darwin";
-    if (ua.includes("win")) return "win32";
-    if (ua.includes("linux")) return "linux";
-  }
-  return "darwin"; // Default fallback
 };
 
 const describeMicError = (error: unknown, t: TFunction): string => {
@@ -120,19 +89,15 @@ export const usePermissions = (
     "accessibilityPermissionGranted",
     false
   );
-  const [pasteToolsInfo, setPasteToolsInfo] = useState<PasteToolsResult | null>(null);
-  const [isCheckingPasteTools, setIsCheckingPasteTools] = useState(false);
   const [accessibilityTroubleshooting, setAccessibilityTroubleshooting] = useState(false);
   const accessibilityPollCount = useRef(0);
   const owner = useRef(0);
-  const pasteRequest = useRef(0);
   const micRequest = useRef(0);
   const accessibilityRequest = useRef(0);
 
   useEffect(
     () => () => {
       ++owner.current;
-      ++pasteRequest.current;
       ++micRequest.current;
       ++accessibilityRequest.current;
     },
@@ -248,74 +213,25 @@ export const usePermissions = (
     }
   }, [showAlertDialog, t, setMicPermissionGranted]);
 
-  const checkPasteToolsAvailability = useCallback(async (): Promise<PasteToolsResult | null> => {
-    const request = ++pasteRequest.current;
-    setIsCheckingPasteTools(true);
-    try {
-      if (window.electronAPI?.checkPasteTools) {
-        const result = await window.electronAPI.checkPasteTools();
-        if (request !== pasteRequest.current) return null;
-        setPasteToolsInfo(result);
-
-        // On Windows and Linux with tools available, auto-grant accessibility
-        if (result.platform === "win32") {
-          setAccessibilityPermissionGranted(true);
-        } else if (result.platform === "linux" && result.available) {
-          setAccessibilityPermissionGranted(true);
-        }
-        return result;
-      }
-      return null;
-    } catch (error) {
-      logger.error("Failed to check paste tools:", error);
-      return null;
-    } finally {
-      if (request === pasteRequest.current) setIsCheckingPasteTools(false);
-    }
-  }, [setAccessibilityPermissionGranted]);
-
   const requestAccessibilityPermission = useCallback(async () => {
     const generation = owner.current;
-    const platform = getPlatform();
-
-    if (platform === "darwin") {
-      // Check if already granted. Read directly: the 2 s poll supersedes checkAccessibility's reads.
-      const alreadyGranted = await window.electronAPI?.checkAccessibilityPermission?.(true);
-      if (generation !== owner.current) return;
-      if (alreadyGranted) {
-        ++accessibilityRequest.current;
-        setAccessibilityPermissionGranted(true);
-        return;
-      }
-
-      // Open System Settings directly — avoids the undismissable macOS TCC dialog
-      // that isTrustedAccessibilityClient(true) would show.
-      await openSystemSettings("accessibility", window.electronAPI?.openAccessibilitySettings);
-      return;
-    }
-
-    // On Windows, PowerShell SendKeys is always available
-    if (platform === "win32") {
+    // Check if already granted. Read directly: the 2 s poll supersedes checkAccessibility's reads.
+    const alreadyGranted = await window.electronAPI?.checkAccessibilityPermission?.(true);
+    if (generation !== owner.current) return;
+    if (alreadyGranted) {
+      ++accessibilityRequest.current;
       setAccessibilityPermissionGranted(true);
       return;
     }
 
-    // On Linux, auto-paste is optional — grant regardless of paste tool availability
-    if (platform === "linux") {
-      await checkPasteToolsAvailability();
-      if (generation === owner.current) setAccessibilityPermissionGranted(true);
-    }
-  }, [openSystemSettings, checkPasteToolsAvailability, setAccessibilityPermissionGranted]);
-
-  // Check paste tools on mount
-  useEffect(() => {
-    checkPasteToolsAvailability();
-  }, [checkPasteToolsAvailability]);
+    // Open System Settings directly — avoids the undismissable macOS TCC dialog
+    // that isTrustedAccessibilityClient(true) would show.
+    await openSystemSettings("accessibility", window.electronAPI?.openAccessibilitySettings);
+  }, [openSystemSettings, setAccessibilityPermissionGranted]);
 
   // On macOS, re-validate microphone permission on mount to override stale
   // localStorage values (e.g. after TCC reset or app update).
   useEffect(() => {
-    if (getPlatform() !== "darwin") return;
     const request = ++micRequest.current;
     window.electronAPI
       ?.checkMicrophoneAccess?.()
@@ -332,7 +248,7 @@ export const usePermissions = (
   // On macOS, re-validate accessibility permission once this screen is allowed
   // to touch protected features, overriding stale localStorage values.
   useEffect(() => {
-    if (getPlatform() !== "darwin" || !macAccessibilityChecksEnabled) return;
+    if (!macAccessibilityChecksEnabled) return;
     void checkAccessibility();
     const requests = accessibilityRequest;
     return () => {
@@ -342,7 +258,7 @@ export const usePermissions = (
 
   // Poll for accessibility permission changes on macOS (e.g. user grants in System Settings)
   useEffect(() => {
-    if (getPlatform() !== "darwin" || !macAccessibilityChecksEnabled) return;
+    if (!macAccessibilityChecksEnabled) return;
     if (accessibilityPermissionGranted) {
       setAccessibilityTroubleshooting(false);
       accessibilityPollCount.current = 0;
@@ -364,12 +280,9 @@ export const usePermissions = (
     micPermissionGranted,
     accessibilityPermissionGranted,
     micPermissionError,
-    pasteToolsInfo,
-    isCheckingPasteTools,
     accessibilityTroubleshooting,
     requestMicPermission,
     requestAccessibilityPermission,
-    checkPasteToolsAvailability,
     openMicPrivacySettings,
     openSoundInputSettings,
     setMicPermissionGranted,

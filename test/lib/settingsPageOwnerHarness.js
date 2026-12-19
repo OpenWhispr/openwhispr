@@ -7,8 +7,6 @@ const STUBBED_SURFACES = [
   "/ui/MicPermissionWarning",
   "/ui/MicrophoneSettings",
   "/ui/PermissionCard",
-  "/ui/PasteToolsInfo",
-  "/ui/NixOsPasteInfo",
   "/ui/LanguageSelector",
   "/DeveloperSection",
   "/settings/GpuDeviceSelector",
@@ -91,8 +89,6 @@ const SPEECH_MOCKS = {
       return React.createElement("div", {"data-hotkey": props.ariaLabel}, props.footerEnd);
     }
   `,
-  "/ui/LinuxPttSetupInfo": `export default function Info(props) { globalThis.__settingsPageOwner.ptt = props; return null; }`,
-  "/ui/WaylandShortcutSetupInfo": `export default function WaylandInfo(props) { globalThis.__settingsPageOwner.waylandShortcut = props; return null; }`,
   "/ui/button": `import React from "react"; export function Button(props) { globalThis.__settingsPageOwner.buttons.push(props); return React.createElement("button", {onClick: props.onClick, disabled: props.disabled}, props.children); }`,
   "/ui/dialog": `export const ConfirmDialog = () => null; export const AlertDialog = ConfirmDialog; export const Dialog = ConfirmDialog; export const DialogContent = ConfirmDialog; export const DialogHeader = ConfirmDialog; export const DialogTitle = ConfirmDialog; export const DialogDescription = ConfirmDialog; export const DialogFooter = ConfirmDialog;`,
   "/ui/popover": `export const Popover = ({children}) => children; export const PopoverTrigger = Popover; export const PopoverContent = () => null;`,
@@ -111,7 +107,7 @@ const SPEECH_MOCKS = {
     }
   `,
   "/ui/input": `export function Input(props) { globalThis.__settingsPageOwner.inputs.push(props); return null; }`,
-  "/utils/platform": `export const getPlatform = () => "linux"; export const getCachedPlatform = getPlatform;`,
+  "/utils/platform": `export const getPlatform = () => "darwin"; export const getCachedPlatform = getPlatform;`,
   "/ui/ProviderTabs": `export function ProviderTabs(props) { globalThis.__settingsPageOwner.tabs = props; return null; }`,
   "/TranscriptionModelPicker": `
     import React from "react";

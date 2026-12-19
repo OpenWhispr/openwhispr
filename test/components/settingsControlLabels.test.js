@@ -260,8 +260,7 @@ test("small Settings controls use current commands, platform and keyboard select
     configurable: true,
     value: { clipboard: { writeText: async (text) => copied.push(text) } },
   });
-  let platform = "linux";
-  dom.electronAPI = { getPlatform: () => platform };
+  dom.electronAPI = { getPlatform: () => "darwin" };
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-small-actions-",
     noExternal: ["react-i18next"],
@@ -306,21 +305,19 @@ test("small Settings controls use current commands, platform and keyboard select
   assert.equal(container.querySelector("button").getAttribute("aria-label"), "Copy MCP URL");
   let sound = 0;
   let privacy = 0;
-  for (platform of ["linux", "darwin", "win32"]) {
-    await render(
-      React.createElement(Warning, {
-        error: null,
-        onOpenSoundSettings: () => sound++,
-        onOpenPrivacySettings: () => privacy++,
-      })
-    );
-    const buttons = container.querySelectorAll("button");
-    assert.equal(buttons.length, platform === "linux" ? 1 : 2);
-    await React.act(async () => {
-      for (const button of buttons) button.click();
-    });
-  }
-  assert.deepEqual([sound, privacy], [3, 2]);
+  await render(
+    React.createElement(Warning, {
+      error: null,
+      onOpenSoundSettings: () => sound++,
+      onOpenPrivacySettings: () => privacy++,
+    })
+  );
+  const buttons = container.querySelectorAll("button");
+  assert.equal(buttons.length, 2);
+  await React.act(async () => {
+    for (const button of buttons) button.click();
+  });
+  assert.deepEqual([sound, privacy], [1, 1]);
   const selected = [];
   await render(
     React.createElement(Language, {

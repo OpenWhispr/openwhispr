@@ -378,7 +378,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   copyLeaderboardImage: (dataUrl) => ipcRenderer.invoke("leaderboard-copy-image", dataUrl),
   saveLeaderboardImage: (dataUrl, suggestedName) =>
     ipcRenderer.invoke("leaderboard-save-image", dataUrl, suggestedName),
-  checkPasteTools: () => ipcRenderer.invoke("check-paste-tools"),
 
   // Voice drafts (chat input recordings)
   saveTempAudio: (buffer) => ipcRenderer.invoke("save-temp-audio", buffer),
@@ -724,9 +723,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onLogLevelChanged: registerListener("log-level-changed", (callback) => () => callback()),
   log: (entry) => ipcRenderer.invoke("app-log", entry),
 
-  // ydotool status check
-  getYdotoolStatus: () => ipcRenderer.invoke("get-ydotool-status"),
-
   // Debug logging management
   getDebugState: () => ipcRenderer.invoke("get-debug-state"),
   setDebugLogging: (enabled) => ipcRenderer.invoke("set-debug-logging", enabled),
@@ -1002,7 +998,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onAccessibilityMissing: registerListener("accessibility-missing", (callback) => () => callback()),
   checkAccessibilityTrusted: () => ipcRenderer.invoke("check-accessibility-trusted"),
 
-  // Notify main process of activation mode changes (for Windows Push-to-Talk)
+  // Keep the main process in sync with activation mode changes.
   notifyActivationModeChanged: (mode) => ipcRenderer.send("activation-mode-changed", mode),
   notifyHotkeyChanged: (hotkey) => ipcRenderer.send("hotkey-changed", hotkey),
   registerMeetingHotkey: (hotkey) => ipcRenderer.invoke("register-meeting-hotkey", hotkey),

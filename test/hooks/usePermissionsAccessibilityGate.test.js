@@ -24,13 +24,6 @@ test("macOS accessibility checks follow the onboarding feature gate", async (t) 
           return false;
         },
         checkMicrophoneAccess: async () => ({ granted: false }),
-        checkPasteTools: async () => ({
-          platform: "darwin",
-          available: true,
-          method: "cgevent",
-          requiresPermission: true,
-          tools: [],
-        }),
       },
     },
   });

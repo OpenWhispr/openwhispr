@@ -5,23 +5,17 @@ import { useHotkeyRegistration } from "../../hooks/useHotkeyRegistration";
 import { useHotkeyModeInfo } from "../../hooks/useHotkeyModeInfo";
 import { useSettingsStore, type HotkeyRegistrationResult } from "../../stores/settingsStore";
 import { validateHotkeyForSlot } from "../../utils/hotkeyValidation";
-import { getCachedPlatform } from "../../utils/platform";
 import { formatHotkeyLabel } from "../../utils/hotkeys";
 import logger from "../../utils/logger";
-import { Info } from "../icons";
-import { Alert, AlertTitle, AlertDescription } from "../ui/alert";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "../ui/BidiInterpolatedText";
 import { HotkeyListInput } from "../ui/HotkeyListInput";
 import { ActivationModeSelector } from "../ui/ActivationModeSelector";
-import LinuxPttSetupInfo from "../ui/LinuxPttSetupInfo";
-import WaylandShortcutSetupInfo from "../ui/WaylandShortcutSetupInfo";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsPanel, SettingsPanelRow, SectionHeader } from "../ui/SettingsSection";
 import { KeepAlive } from "./KeepAlive";
 
 interface Props {
   active: boolean;
-  linuxPttAvailable: boolean;
   showAlertDialog: (options: { title: string; description?: string }) => void;
 }
 
@@ -31,7 +25,7 @@ const meetingRegisterFn = async (hotkey: string) => {
   return result ?? { success: false };
 };
 
-function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) {
+function HotkeysControls({ active, showAlertDialog }: Props) {
   const { t } = useTranslation();
   const {
     dictationKey,
@@ -148,17 +142,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
       t
     );
 
-  const {
-    isUsingNativeShortcut,
-    isUsingHyprland,
-    hyprlandConfigStatus,
-    gnomeHoldReleaseKey,
-    gnomeHoldInputAccessDenied,
-    pushToTalkUnavailableReason,
-    linuxInputAccessDenied,
-    waylandXWaylandOnly,
-    compositorBindCommand,
-  } = useHotkeyModeInfo("settings", dictationKey);
+  const { pushToTalkUnavailableReason } = useHotkeyModeInfo("settings", dictationKey);
   const [effectiveDefaultHotkey, setEffectiveDefaultHotkey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -183,29 +167,10 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
 
   return (
     <div className="space-y-6">
-      {isUsingHyprland && hyprlandConfigStatus && !hyprlandConfigStatus.canWrite && (
-        <Alert>
-          <Info className="h-4 w-4" />
-          <AlertTitle>
-            {t("settingsPage.general.hotkey.hyprlandConfigWriteWarningTitle")}
-          </AlertTitle>
-          <AlertDescription>
-            <BidiInterpolatedText
-              text={t("settingsPage.general.hotkey.hyprlandConfigWriteWarningDescription", {
-                path: BIDI_VALUE_TOKEN,
-              })}
-              value={hyprlandConfigStatus.path}
-            />
-          </AlertDescription>
-        </Alert>
-      )}
       <div>
         <SectionHeader
           title={t("settingsPage.general.hotkey.title")}
           description={t("settingsPage.general.hotkey.description")}
-          note={
-            isUsingHyprland ? t("settingsPage.general.hotkey.hyprlandUnbindDescription") : undefined
-          }
         />
         <SettingsPanel>
           <SettingsPanelRow>
@@ -215,7 +180,6 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
               onChange={(list) => registerHotkey(list)}
               validate={validateDictationHotkey}
               disabled={isHotkeyRegistering}
-              maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
               required
               footerEnd={
                 effectiveDefaultHotkey &&
@@ -239,48 +203,25 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
             />
           </SettingsPanelRow>
 
-          {(!isUsingNativeShortcut || getCachedPlatform() === "linux") && (
-            <SettingsPanelRow>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-secondary/80">
-                  {t("settingsPage.general.hotkey.activationMode")}
-                </span>
-                <ActivationModeSelector
-                  value={activationMode}
-                  // Main may be running a session-only mode; selecting it
-                  // again must not save it over the user's saved mode.
-                  onChange={(mode) => {
-                    if (mode !== activationMode) setActivationMode(mode);
-                  }}
-                  pushDisabledReason={pushToTalkUnavailableReason ?? undefined}
-                />
-              </div>
-              {activationMode === "push" && gnomeHoldReleaseKey && (
-                <p className="mt-2 text-xs text-secondary">
-                  <BidiInterpolatedText
-                    text={t("settingsPage.general.hotkey.gnomeHoldReleaseHint", {
-                      key: BIDI_VALUE_TOKEN,
-                    })}
-                    value={formatHotkeyLabel(gnomeHoldReleaseKey)}
-                  />
-                </p>
-              )}
-              {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
-                <p className="mt-2 text-xs text-secondary">{pushToTalkUnavailableReason}</p>
-              )}
-              {getCachedPlatform() === "linux" && waylandXWaylandOnly && (
-                <WaylandShortcutSetupInfo command={compositorBindCommand} />
-              )}
-              {getCachedPlatform() === "linux" &&
-                !waylandXWaylandOnly &&
-                (activationMode === "push" || linuxInputAccessDenied) && (
-                  <LinuxPttSetupInfo isAvailable={!linuxInputAccessDenied && linuxPttAvailable} />
-                )}
-              {activationMode === "push" && gnomeHoldInputAccessDenied && (
-                <LinuxPttSetupInfo isAvailable={false} releaseOrder />
-              )}
-            </SettingsPanelRow>
-          )}
+          <SettingsPanelRow>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-secondary/80">
+                {t("settingsPage.general.hotkey.activationMode")}
+              </span>
+              <ActivationModeSelector
+                value={activationMode}
+                // Main may be running a session-only mode; selecting it
+                // again must not save it over the user's saved mode.
+                onChange={(mode) => {
+                  if (mode !== activationMode) setActivationMode(mode);
+                }}
+                pushDisabledReason={pushToTalkUnavailableReason ?? undefined}
+              />
+            </div>
+            {pushToTalkUnavailableReason && (
+              <p className="mt-2 text-xs text-secondary">{pushToTalkUnavailableReason}</p>
+            )}
+          </SettingsPanelRow>
         </SettingsPanel>
       </div>
 
@@ -298,7 +239,6 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
               onClear={() => commitAgentHotkey(setVoiceAgentKey, "")}
               validate={validateVoiceAgentHotkey}
               disabled={isAgentHotkeyCommitting}
-              maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
             />
           </SettingsPanelRow>
         </SettingsPanel>
@@ -318,7 +258,6 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
               onClear={() => commitAgentHotkey(setTranslationKey, "")}
               validate={validateTranslationHotkey}
               disabled={isAgentHotkeyCommitting}
-              maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
             />
           </SettingsPanelRow>
         </SettingsPanel>
@@ -357,7 +296,6 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
               }}
               validate={validateMeetingHotkey}
               disabled={isMeetingHotkeyRegistering}
-              maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
             />
           </SettingsPanelRow>
           <SettingsPanelRow className="flex items-center justify-between gap-3 border-t border-default/70">

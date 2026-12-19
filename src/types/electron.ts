@@ -899,24 +899,6 @@ export interface ParakeetDiagnosticsResult {
   models: string[];
 }
 
-export interface PasteToolsResult {
-  platform: "darwin" | "win32" | "linux";
-  available: boolean;
-  method: string | null;
-  requiresPermission: boolean;
-  isWayland?: boolean;
-  xwaylandAvailable?: boolean;
-  terminalAware?: boolean;
-  hasNativeBinary?: boolean;
-  hasUinput?: boolean;
-  hasWtype?: boolean;
-  isWlroots?: boolean;
-  isCosmic?: boolean;
-  wlCopyMissing?: boolean;
-  tools?: string[];
-  recommendedInstall?: string;
-}
-
 export type GpuBackend = "vulkan" | "cpu" | "metal" | null;
 
 export interface LlamaServerStatus {
@@ -1723,13 +1705,12 @@ declare global {
       checkAccessibilityPermission: (silent?: boolean) => Promise<boolean>;
       promptAccessibilityPermission: () => Promise<boolean>;
       readClipboard: () => Promise<string>;
-      writeClipboard: (text: string) => Promise<{ success: boolean; xwaylandOnly?: boolean }>;
+      writeClipboard: (text: string) => Promise<{ success: boolean }>;
       copyLeaderboardImage: (dataUrl: string) => Promise<{ success: boolean; error?: string }>;
       saveLeaderboardImage: (
         dataUrl: string,
         suggestedName: string
       ) => Promise<{ success: boolean; canceled?: boolean; error?: string }>;
-      checkPasteTools: () => Promise<PasteToolsResult>;
 
       // Audio
 
@@ -2079,40 +2060,9 @@ declare global {
       updateHotkey: (key: string) => Promise<{ success: boolean; message: string }>;
       setHotkeyListeningMode?: (enabled: boolean) => Promise<{ success: boolean }>;
       getHotkeyModeInfo?: (hotkey?: string) => Promise<{
-        isUsingGnome: boolean;
-        gnomeHoldReleaseKey?: string | null;
-        gnomeHoldInputAccessDenied?: boolean;
-        isUsingHyprland: boolean;
-        isUsingKDE: boolean;
-        isUsingNativeShortcut: boolean;
         supportsPushToTalk: boolean;
         pushToTalkUnavailableReason: string | null;
-        linuxInputAccessDenied?: boolean;
-        waylandXWaylandOnly?: boolean;
-        compositorBindCommand?: string;
       }>;
-      getHyprlandConfigStatus?: () => Promise<{ canWrite: boolean; path: string } | null>;
-
-      // Wayland paste diagnostics
-      getYdotoolStatus?: () => Promise<{
-        isLinux: boolean;
-        isWayland: boolean;
-        hasYdotool: boolean;
-        hasYdotoold: boolean;
-        hasWtype: boolean;
-        hasWlCopy: boolean;
-        daemonRunning: boolean;
-        hasService: boolean;
-        hasUinput: boolean;
-        hasUdevRule: boolean;
-        hasGroup: boolean;
-        isNixOS: boolean;
-        isKde: boolean;
-        isWlroots: boolean;
-        isCosmic: boolean;
-        requiresWlCopy: boolean;
-      }>;
-
       // Globe key listener for hotkey capture (macOS only)
       onGlobeKeyPressed?: (callback: () => void) => () => void;
       onGlobeKeyReleased?: (callback: () => void) => () => void;
@@ -2128,17 +2078,6 @@ declare global {
         callback: (data: { key: string; value: unknown; persist?: boolean }) => void
       ) => () => void;
       onDictationKeyActive?: (callback: (key: string) => void) => () => void;
-      onWindowsPushToTalkUnavailable?: (
-        callback: (data: { reason: string; message: string; hotkey?: string | null }) => void
-      ) => () => void;
-      getPendingWindowsListenerBlocked?: () => Promise<{
-        reason: string;
-        message: string;
-        hotkey: string | null;
-      } | null>;
-      onLinuxHotkeyUnrecognized?: (callback: (hotkey: string) => void) => () => void;
-      takeLinuxHotkeyRefusals?: () => Promise<{ hotkey: string; error: string }[]>;
-      onLinuxPttPermissionDenied?: (callback: () => void) => () => void;
 
       // Settings shortcut (Cmd+, / Ctrl+,)
       onShowSettings?: (
@@ -2387,7 +2326,6 @@ declare global {
       getModelCacheRoot?: () => Promise<string>;
       openWhisperModelsFolder?: () => Promise<{ success: boolean; error?: string }>;
 
-      // Windows Push-to-Talk notifications
       notifyActivationModeChanged?: (mode: "tap" | "push") => void;
       notifyHotkeyChanged?: (hotkey: string) => void;
       registerMeetingHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;

@@ -29,12 +29,7 @@ import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import { useSettingsStore } from "../stores/settingsStore";
 import { localSetupMinimumSpaceGb, type LocalSetupPlan } from "../config/localSetup";
 import type { LocalSetupHandOff } from "./onboarding/useLocalSetupDownloads";
-import {
-  formatHotkeyLabel,
-  getDefaultHotkey,
-  parseHotkeyList,
-  serializeHotkeyList,
-} from "../utils/hotkeys";
+import { getDefaultHotkey, parseHotkeyList, serializeHotkeyList } from "../utils/hotkeys";
 import {
   DEFAULT_ASSISTANT_ONBOARDING_HOTKEY,
   formatHotkeyInstruction,
@@ -80,9 +75,6 @@ import {
   resolveAssistantDemoScenario,
 } from "./onboarding/assistantDemoScenario";
 import { ActivationModeSelector } from "./ui/ActivationModeSelector";
-import LinuxPttSetupInfo from "./ui/LinuxPttSetupInfo";
-import WaylandShortcutSetupInfo from "./ui/WaylandShortcutSetupInfo";
-import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
 
 interface OnboardingFlowProps {
   onComplete: (options?: { openSettings?: boolean; setupMode?: OnboardingCompletionMode }) => void;
@@ -160,10 +152,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const [assistantHotkey, setAssistantHotkey] = useState(() =>
     resolveOnboardingAssistantHotkey(parseHotkeyList(settings.voiceAgentKey)[0] ?? "")
   );
-  // Seeded from main rather than getDefaultHotkey(): main already knows when the
-  // platform default can't bind (GNOME/X11 reject modifier-only combos) and
-  // registered a fallback instead — recommending the unregistrable default would
-  // make every confirm of it fail.
   const [recommendedDictationHotkey, setRecommendedDictationHotkey] = useState(getDefaultHotkey);
   const dictationDemoSuccess = session.resume.dictationDemoCompleted;
   const assistantDemoSuccess = session.resume.assistantDemoCompleted;
@@ -238,12 +226,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   } = useScreenRecordingPermission();
   const {
     supportsPushToTalk,
-    gnomeHoldReleaseKey,
-    gnomeHoldInputAccessDenied,
     pushToTalkUnavailableReason,
-    linuxInputAccessDenied,
-    waylandXWaylandOnly,
-    compositorBindCommand,
     loaded: hotkeyModeLoaded,
   } = useHotkeyModeInfo("onboarding", dictationHotkey);
   const { activationMode, setActivationMode } = settings;
@@ -474,10 +457,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     setStageReady(false);
   }, [currentStepId]);
 
-  // Track main's actual registration: the platform default may be unregistrable
-  // (GNOME gsettings and X11 reject modifier-only combos like Control+Super), in
-  // which case main silently registered FALLBACK_HOTKEYS instead. Recommend and
-  // teach the key that really works, not the one that always errors.
+  // Recommend the shortcut actually registered by the main process.
   useEffect(() => {
     let cancelled = false;
     void window.electronAPI
@@ -909,32 +889,10 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
                     pushDisabledReason={pushToTalkUnavailableReason ?? undefined}
                   />
                 </div>
-                {activationMode === "push" && gnomeHoldReleaseKey && (
-                  <p className="mt-2 text-start text-xs leading-[1.4] text-[var(--onboarding-text-secondary)]">
-                    <BidiInterpolatedText
-                      text={t("settingsPage.general.hotkey.gnomeHoldReleaseHint", {
-                        key: BIDI_VALUE_TOKEN,
-                      })}
-                      value={formatHotkeyLabel(gnomeHoldReleaseKey)}
-                    />
-                  </p>
-                )}
-                {/* Denied input access gets the setup box below instead. */}
-                {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
+                {pushToTalkUnavailableReason && (
                   <p className="mt-2 text-start text-xs leading-[1.4] text-[var(--onboarding-text-secondary)]">
                     {pushToTalkUnavailableReason}
                   </p>
-                )}
-                {platform === "linux" && waylandXWaylandOnly && (
-                  <WaylandShortcutSetupInfo command={compositorBindCommand} />
-                )}
-                {platform === "linux" &&
-                  !waylandXWaylandOnly &&
-                  (activationMode === "push" || linuxInputAccessDenied) && (
-                    <LinuxPttSetupInfo isAvailable={!linuxInputAccessDenied} />
-                  )}
-                {activationMode === "push" && gnomeHoldInputAccessDenied && (
-                  <LinuxPttSetupInfo isAvailable={false} releaseOrder />
                 )}
               </div>
             )}

@@ -9,40 +9,16 @@ interface MicPermissionWarningProps {
   onOpenPrivacySettings: () => void;
 }
 
-type Platform = "darwin" | "win32" | "linux";
-
-const getPlatform = (): Platform => {
-  if (typeof window !== "undefined" && window.electronAPI?.getPlatform) {
-    const p = window.electronAPI.getPlatform();
-    if (p === "darwin" || p === "win32" || p === "linux") return p;
-  }
-  // Fallback to user agent
-  if (typeof navigator !== "undefined") {
-    const ua = navigator.userAgent.toLowerCase();
-    if (ua.includes("mac")) return "darwin";
-    if (ua.includes("linux")) return "linux";
-  }
-  return "win32";
-};
-
 export default function MicPermissionWarning({
   error,
   onOpenSoundSettings,
   onOpenPrivacySettings,
 }: MicPermissionWarningProps) {
   const { t } = useTranslation();
-  const platform = getPlatform();
   const config = {
-    message: t(
-      {
-        darwin: "hooks.permissions.warning.messages.macos",
-        win32: "hooks.permissions.warning.messages.windows",
-        linux: "hooks.permissions.warning.messages.linux",
-      }[platform]
-    ),
+    message: t("hooks.permissions.warning.messages.macos"),
     soundLabel: t("hooks.permissions.warning.soundLabel"),
     privacyLabel: t("hooks.permissions.warning.privacyLabel"),
-    showPrivacyButton: platform !== "linux",
   };
 
   return (
@@ -66,16 +42,14 @@ export default function MicPermissionWarning({
           >
             {config.soundLabel}
           </Button>
-          {config.showPrivacyButton && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onOpenPrivacySettings}
-              className="h-6 px-2 text-xs text-amber hover:bg-amber-surface"
-            >
-              {config.privacyLabel}
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onOpenPrivacySettings}
+            className="h-6 px-2 text-xs text-amber hover:bg-amber-surface"
+          >
+            {config.privacyLabel}
+          </Button>
         </div>
       </div>
     </div>

@@ -3523,10 +3523,6 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("check-paste-tools", async () => {
-      return this.clipboardManager.checkPasteTools();
-    });
-
     // Voice drafts (chat input): persist a recorded buffer so the file-based
     // transcription pipeline (all providers) can consume it, then delete it.
     ipcMain.handle("save-temp-audio", async (_event, buffer) => {
@@ -13209,8 +13205,6 @@ class IPCHandlers {
         return { success: false, error: error.message };
       }
     });
-
-    ipcMain.handle("get-ydotool-status", () => require("./ensureYdotool").getYdotoolStatus());
 
     ipcMain.handle("get-debug-state", async () => {
       try {
