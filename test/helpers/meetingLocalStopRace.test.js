@@ -97,7 +97,6 @@ function harness({
     _startOrSkipDiarization: (...args) => diarizations.push(args),
     _resolveMeetingSpeakerIndexBase: () => 0,
     _resolveInitialMeetingSpeakerConfig: () => null,
-    _applyGatewaySpeakerLimit: () => {},
     clearTimeout,
     BrowserWindow: { fromWebContents: () => win },
     ALLOWED_MEETING_PROVIDERS: new Set(["local"]),
@@ -146,7 +145,6 @@ function harness({
     let meetingAecEnabled = false;
     let meetingReconnectPromise = null;
     let cancelMeetingReconnect = null;
-    let gatewayLimitTimer = null;
     let meetingOneOnOneLink = null;
 
     const noop = () => {};
