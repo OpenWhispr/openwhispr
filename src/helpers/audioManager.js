@@ -267,6 +267,7 @@ import {
   isOpenAiRealtimeSelection,
   isGeminiLiveSelection,
   isElevenLabsRealtimeDictationSelection,
+  isCustomRealtimeSelection,
   defaultStreamingProviderName,
   HOSTED_STT_MODEL,
   HOSTED_STT_PROVIDER,
@@ -748,6 +749,7 @@ const STREAMING_PROVIDERS = {
     finalize: () => window.electronAPI.dictationRealtimeFinalize(),
     preferStopTranscript: true,
   },
+  "custom-realtime": makeDictationRealtimeProvider("custom-realtime"),
 };
 
 // Batch providers that must transcribe via a main-process proxy (CORS,
@@ -6427,6 +6429,13 @@ class AudioManager {
 
     // Self-hosted transcription is batch HTTP to the user's server, never cloud realtime WS.
     if (isSelfHostedTranscription(s)) return false;
+
+    // A Custom endpoint streams over its own WS only when the realtime toggle
+    // (or a -realtime model id) opts in; every other Custom selection keeps the
+    // batch HTTP path.
+    if (s.cloudTranscriptionProvider === "custom") {
+      return isCustomRealtimeSelection(s);
+    }
 
     if (
       s.cloudTranscriptionMode === "openwhispr" &&

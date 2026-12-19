@@ -2619,3 +2619,15 @@ test("forwards mean token logprob, sends optional BYOK logprobs/prompt, and prun
   assert.equal(errorCalled, false);
   streaming.cleanup();
 });
+
+test("characterization: disconnect commit timeout scales with audio sent and caps at 30s", async () => {
+  const { disconnectCommitTimeoutMs } = await load();
+  const TWO_BYTES_PER_MS = 48;
+  assert.equal(disconnectCommitTimeoutMs(0), 3000);
+  // 10 s of audio (48000 B/s): 3 s base + 1 s of scaling.
+  assert.equal(disconnectCommitTimeoutMs(10 * 48000), 4000);
+  // Default byte rate is 24 kHz mono PCM16.
+  assert.equal(disconnectCommitTimeoutMs(1000), 3000 + (1000 / TWO_BYTES_PER_MS) * 0.1);
+  // Cap matches the Hosted STT route's MAX_FINAL_WAIT_MS.
+  assert.equal(disconnectCommitTimeoutMs(10 * 3600 * 48000), 30000);
+});

@@ -17302,6 +17302,16 @@ class IPCHandlers {
               createSocket: (signal) =>
                 createTinfoilRealtimeSocket({ model: tinfoilModel, apiKey, signal }),
             });
+          } else if (provider === "custom-realtime") {
+            const { customRealtimeSocketUrl } = await import("./customRealtimeEndpoint.ts");
+            await streaming.connect({
+              apiKey,
+              model: options.model || "whisper-1",
+              language: options.language,
+              // Same 16kHz capture upsampled for OpenAI-compatible servers.
+              captureRate: 16000,
+              url: customRealtimeSocketUrl(options.baseUrl),
+            });
           } else {
             await streaming.connect({
               apiKey,

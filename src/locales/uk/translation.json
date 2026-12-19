@@ -1243,6 +1243,8 @@
     "getKey": "Отримати ключ →",
     "endpointUrl": "URL кінцевої точки",
     "azureHint": "Azure AI Foundry: введіть кінцеву точку ресурсу (наприклад, https://your-resource.cognitiveservices.azure.com), а в полі моделі вкажіть точну назву розгортання.",
+    "customRealtimeToggle": "Реальний час (WebSocket)",
+    "customRealtimeToggleDescription": "Диктує через WebSocket до цієї кінцевої точки (протокол OpenAI Realtime) і показує проміжні слова в реальному часі. Вимкнено — звичайна пакетна завантаження HTTP.",
     "browsedProviderHint": "Наразі використовується {{current}}. Виберіть модель, щоб перейти на {{provider}}.",
     "browsedCustomHint": "Наразі використовується {{current}}. Введіть назву моделі, щоб перейти на власну кінцеву точку.",
     "customInUseHint": "Наразі використовується ваша кінцева точка. Виберіть модель, щоб перейти на {{provider}}.",
