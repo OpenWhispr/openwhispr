@@ -1,7 +1,5 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createHash } = require("node:crypto");
-const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -136,7 +134,7 @@ function loadUpgradeHarness(
   return { manager, root, patchedCatalog };
 }
 
-async function settleStartup(manager) {
+async function settleStartup() {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
@@ -173,7 +171,7 @@ test("startup pre-warms an installed CoreML model and downloads nothing", async 
     localTranscriptionProvider: "nvidia",
     parakeetModel: ribbonId,
   });
-  await settleStartup(manager);
+  await settleStartup();
 
   assert.equal(starts, 1, "the installed model is pre-warmed");
   assert.deepEqual(downloads, []);
@@ -222,7 +220,7 @@ test("startup leaves an ONNX install from an older archive alone", async (t) => 
     localTranscriptionProvider: "nvidia",
     parakeetModel: ribbonId,
   });
-  await settleStartup(manager);
+  await settleStartup();
 
   assert.deepEqual(downloads, []);
   assert.deepEqual(fetches, []);
