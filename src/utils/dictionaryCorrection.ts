@@ -182,6 +182,7 @@ export function correctDictionaryWords(
     }
   }
   if (!text || entries.length === 0) return text;
+  const exactKeys = new Set(entries.map((entry) => entry.key));
   const byLength = new Map<number, Entry[]>();
   for (const entry of entries) {
     const group = byLength.get(entry.key.length);
@@ -203,8 +204,8 @@ export function correctDictionaryWords(
 
   // A long dictation repeats most of its words, so each spelling is matched once.
   const matches = new Map<string, { score: number; entry: Entry } | null>();
-  const bestMatch = (key: string, count: number) => {
-    const id = `${count}:${key}`;
+  const bestMatch = (key: string, count: number, hasExactWord: boolean) => {
+    const id = `${count}:${hasExactWord ? 1 : 0}:${key}`;
     let match = matches.get(id);
     if (match === undefined) {
       match = null;
@@ -219,6 +220,9 @@ export function correctDictionaryWords(
       ) {
         for (const entry of byLength.get(length) ?? []) {
           const score = matchScore(key, count, letters, soundex, entry);
+          // A word already spelled like an entry is right, so it is not a piece
+          // of another one: with "Source" saved, "Open Source Code" is not "OpenSauce_Code".
+          if (score && hasExactWord && count > 1 && count !== entry.wordCount) continue;
           if (score !== null && (match === null || score < match.score)) match = { score, entry };
         }
       }
@@ -234,13 +238,15 @@ export function correctDictionaryWords(
 
     if (first?.key) {
       let key = "";
+      let hasExactWord = false;
       for (let count = 1; count <= MAX_NGRAM; count++) {
         const last = i + (count - 1) * 2;
         const token = tokens[last];
         if (!token?.key || (count > 1 && token.prefix)) break;
         key += token.key;
         if (key.length > MAX_KEY_LENGTH) break;
-        const match = bestMatch(key, count);
+        hasExactWord ||= exactKeys.has(token.key);
+        const match = bestMatch(key, count, hasExactWord);
         if (match && (best === null || match.score < best.score)) best = { ...match, last };
         // Punctuation ends the phrase: "Charge B, then" never joins "then".
         if (token.suffix) break;
