@@ -121,7 +121,6 @@ class WindowManager {
     this.loadErrorShown = false;
     this.macCompoundPushState = null;
     this.winPushState = null;
-    this._nativeKeyListenersReady = false;
     this._cachedActivationMode = "tap";
     this._floatingIconAutoHide = false;
     this._panelStartPosition = "bottom-right";
@@ -878,7 +877,6 @@ class WindowManager {
       const targetPidPromise = keepRecordingTarget
         ? undefined
         : this.textEditMonitor?.captureTargetPid?.();
-      void this.selectionManager?.captureTarget?.({ force: !isStarting });
       if (!isStarting) {
         this._mainWindowPlacementCoordinator.cancelPending();
       }
@@ -1005,7 +1003,6 @@ class WindowManager {
     }
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
-      void this.selectionManager?.captureTarget?.();
       this.showDictationPanel({ reposition: true, targetPidPromise });
       this.mainWindow.webContents.send("start-dictation");
     }
@@ -1157,13 +1154,6 @@ class WindowManager {
     if (!success) return false;
     this._cachedActivationMode = nextMode;
     return true;
-  }
-
-  // Called once dispatch handlers and optional slots are installed. Registration
-  // may still be reading the saved dictation key or falling back to another backend.
-  async initializeNativeKeyListeners() {
-    await this.hotkeyManager.registrationReady;
-    this._nativeKeyListenersReady = true;
   }
 
   setFloatingIconAutoHide(enabled) {

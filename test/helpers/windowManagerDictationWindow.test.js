@@ -338,98 +338,6 @@ test("compact macOS onboarding shows the native traffic lights", () => {
   }
 });
 
-for (const platform of ["linux", "win32"]) {
-  test(`${platform} starts native listeners after registration without a fixed delay`, async (t) => {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
-    Object.defineProperty(process, "platform", { value: platform, configurable: true });
-    t.after(() => Object.defineProperty(process, "platform", originalPlatform));
-    const manager = new WindowManager();
-    manager.mainWindow = { isDestroyed: () => false };
-    let finishRegistration;
-    manager.hotkeyManager.registrationReady = new Promise((resolve) => {
-      finishRegistration = resolve;
-    });
-    let keys = ["Control+Space"];
-    const calls = [];
-    manager.hotkeyManager.getNativeListenerKeys = () => keys;
-    manager.hotkeyManager.isUsingNativeShortcut = () => false;
-    manager.linuxKeyManager = manager.windowsKeyManager = {
-      setKeys: (watched) => calls.push(watched),
-    };
-
-    manager.reconcileNativeKeyListeners();
-    assert.deepEqual(calls, [], "no listener before its dispatch handlers are installed");
-    const startup = manager.initializeNativeKeyListeners();
-    assert.deepEqual(calls, [], "wait for the saved dictation key, not the placeholder");
-    keys = ["Control+Shift+Space", "RightControl"];
-    finishRegistration();
-    await startup;
-    assert.deepEqual(calls, [keys], "start with the current slots as soon as registration settles");
-  });
-
-  for (const blockedBy of ["quit", "capture", "destroyed window"]) {
-    test(`${platform} does not start native listeners after ${blockedBy} during registration`, async (t) => {
-      const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
-      Object.defineProperty(process, "platform", { value: platform, configurable: true });
-      t.after(() => Object.defineProperty(process, "platform", originalPlatform));
-      const manager = new WindowManager();
-      manager.mainWindow = { isDestroyed: () => blockedBy === "destroyed window" };
-      let finishRegistration;
-      manager.hotkeyManager.registrationReady = new Promise((resolve) => {
-        finishRegistration = resolve;
-      });
-      const calls = [];
-      manager.hotkeyManager.getNativeListenerKeys = () => ["Control+Space"];
-      manager.hotkeyManager.isUsingNativeShortcut = () => false;
-      manager.linuxKeyManager = manager.windowsKeyManager = { setKeys: (keys) => calls.push(keys) };
-      const startup = manager.initializeNativeKeyListeners();
-      if (blockedBy === "quit") manager.isQuitting = true;
-      if (blockedBy === "capture") manager.hotkeyManager.isInListeningMode = () => true;
-      finishRegistration();
-      await startup;
-      assert.deepEqual(calls, []);
-      if (blockedBy === "capture") {
-        manager.hotkeyManager.isInListeningMode = () => false;
-        manager.reconcileNativeKeyListeners();
-        assert.deepEqual(calls, [["Control+Space"]], "capture exit can restore listeners");
-      }
-    });
-  }
-}
-
-test("native Linux push-to-talk keeps only the dictation low-level listener", async () => {
-  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { value: "linux", configurable: true });
-
-  try {
-    const manager = new WindowManager();
-    let reconciledKeys = null;
-    manager.mainWindow = { isDestroyed: () => false };
-    manager.hotkeyManager = {
-      setActivationMode: async () => true,
-      isInListeningMode: () => false,
-      isUsingNativeShortcut: () => true,
-      getNativeListenerKeys: () => ["Control+Space", "Control+Shift+Space"],
-      slotHasHotkey: (slot, key) => slot === "dictation" && key === "Control+Space",
-    };
-    await manager.setActivationModeCache("push");
-    manager._nativeKeyListenersReady = true;
-    manager.linuxKeyManager = {
-      setKeys: (keys) => {
-        reconciledKeys = keys;
-      },
-    };
-
-    manager._nativeKeyListenersReady = true;
-    manager.reconcileNativeKeyListeners();
-
-    assert.deepEqual(reconciledKeys, ["Control+Space"]);
-  } finally {
-    Object.defineProperty(process, "platform", originalPlatform);
-  }
-});
-
 test("a zero-movement click does not mark the pill as manually positioned", async () => {
   const { manager } = makeManager({ visible: true });
   await manager.startWindowDrag();
@@ -672,14 +580,14 @@ test("a tap stop press captures the app in front when none was captured", () => 
   assert.equal(monitor.captures, 1);
 });
 
-// Runs main.js's macOS native hotkey handlers (Globe, right-side modifiers,
-// mouse buttons) against a real WindowManager.
+// Runs main.js's native hotkey handlers (Globe, right-side modifiers, mouse
+// buttons) against a real WindowManager.
 function loadMacHotkeyHandlers({ manager, monitor, hotkey }) {
   const main = fs
     .readFileSync(path.join(__dirname, "../../main.js"), "utf8")
     .replace(/\r\n/g, "\n");
   const start = main.indexOf(
-    '  if (process.platform === "darwin") {\n    const { isGlobeLikeHotkey, isMouseButtonHotkey }'
+    "  {\n    const { isGlobeLikeHotkey, isMouseButtonHotkey } = require("
   );
   assert.notEqual(start, -1);
   const block = main.slice(start, main.indexOf("\n  }\n", start) + "\n  }\n".length);

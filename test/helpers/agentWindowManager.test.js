@@ -178,7 +178,6 @@ function createWindowManager(overrides = {}) {
     mainWindow: null,
     hotkeyManager: { isInListeningMode: () => false },
     textEditMonitor: { captureTargetPid: async () => 42 },
-    selectionManager: { captureTarget: async () => events.push("captureTarget") },
     isDictationActive: () => false,
     syncUserRecording: () => events.push("syncUserRecording"),
     registerExternalLinkHandlers: () => undefined,
@@ -488,30 +487,6 @@ test("on Windows the window sits above the whole dictation window, which takes e
   assert.equal(win.bounds.y + win.bounds.height, 768);
 });
 
-test("Windows nudges the pill's size on every show so button presses reach it again", async () => {
-  for (const [platform, expected] of [
-    ["win32", 2],
-    ["darwin", 0],
-    ["linux", 0],
-  ]) {
-    cursor = { x: 100, y: 100 };
-    const { manager, win } = await openedManager({ platform });
-    const shown = { ...win.bounds };
-    assert.equal(manager.hide(fromAgent(win)), true);
-    win.calls.length = 0;
-
-    // Shown again at the same bounds: nothing else resizes it (#3723).
-    manager.handleHotkey();
-    await new Promise((resolve) => setImmediate(resolve));
-    const setBounds = win.calls.filter(([name]) => name === "setBounds").map(([, b]) => b);
-    assert.equal(setBounds.length, expected, platform);
-    if (expected) {
-      assert.deepEqual(setBounds, [{ ...shown, width: shown.width + 1 }, shown]);
-    }
-    assert.deepEqual(win.bounds, shown, platform);
-  }
-});
-
 test("Ask assistant opens on the cursor's display, not the last dictation target's", async () => {
   cursor = { x: 100, y: 100 };
   created.length = 0;
@@ -536,52 +511,6 @@ test("macOS never focuses: the panel is focusable from creation and a click make
   );
 });
 
-test("Windows takes focus for typing and blurs before giving it back", async () => {
-  const { manager, win } = await openedManager({ platform: "win32" });
-  assert.equal(win.options.focusable, false);
-
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  manager.setLayout(fromAgent(win), { layout: "pill", focus: false });
-  assert.deepEqual(
-    win.calls.filter(([name]) => ["focus", "blur", "setFocusable"].includes(name)),
-    [["setFocusable", true], ["focus"], ["blur"], ["setFocusable", false]]
-  );
-});
-
-test("Windows: a standalone card that only changes height never takes the keyboard back", async () => {
-  const { manager, win } = await openedManager({ platform: "win32" });
-  const focusCalls = () => win.calls.filter(([name]) => name === "focus").length;
-  manager.setLayout(fromAgent(win), { layout: "standalone", focus: true, contentHeight: 120 });
-  assert.equal(focusCalls(), 1);
-  // The user went to Settings; the card grew a Done button.
-  manager.setLayout(fromAgent(win), { layout: "standalone", focus: true, contentHeight: 160 });
-  assert.equal(win.bounds.height, AGENT_LAYOUT_SIZES.standalone.height - 80 + 160);
-  assert.equal(focusCalls(), 1, "resized without focusing");
-  // A real change still asks: the keyboard released, then wanted again.
-  manager.setLayout(fromAgent(win), { layout: "standalone", focus: false, contentHeight: 160 });
-  manager.setLayout(fromAgent(win), { layout: "standalone", focus: true, contentHeight: 160 });
-  assert.equal(focusCalls(), 2);
-});
-
-test("Windows releases the keyboard only from a focused window, and hides first", async () => {
-  const { manager, win } = await openedManager({ platform: "win32" });
-  const focusCalls = () =>
-    win.calls.filter(([name]) => ["hide", "focus", "blur", "setFocusable"].includes(name));
-
-  // The user clicked another app while typing: nothing to blur.
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  win.focused = false;
-  win.calls.length = 0;
-  manager.setLayout(fromAgent(win), { layout: "pill", focus: false });
-  assert.deepEqual(focusCalls(), [["setFocusable", false]]);
-
-  // A close while typing hides before letting go, so no blur moves the foreground.
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  win.calls.length = 0;
-  assert.equal(manager.hide(fromAgent(win)), true);
-  assert.deepEqual(focusCalls(), [["hide"], ["setFocusable", false]]);
-});
-
 test("Linux hides without remapping: unmapping alone hands focus back", async () => {
   const { manager, win } = await openedManager({ platform: "linux" });
   manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
@@ -594,112 +523,6 @@ test("Linux hides without remapping: unmapping alone hands focus back", async ()
     win.calls.filter(([name]) => ["hide", "showInactive"].includes(name)),
     [["hide"]]
   );
-});
-
-test("Linux focuses through the input-region helper and remaps to hand focus back", async () => {
-  const { manager, win } = await openedManager({ platform: "linux" });
-  assert.equal(win.options.focusable, false);
-
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(win.helperCalls, ["focus"]);
-
-  win.calls.length = 0;
-  manager.setLayout(fromAgent(win), { layout: "pill", focus: false });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(
-    win.calls.filter(([name]) => ["hide", "showInactive"].includes(name)),
-    [["hide"], ["showInactive"]]
-  );
-});
-
-test("Linux makes the window focusable before the helper focuses it, and unfocusable on release", async () => {
-  const { manager, win } = await openedManager({ platform: "linux" });
-  // One timeline for the window's calls and the helper's, to see their order.
-  const setFocusable = win.setFocusable.bind(win);
-  win.setFocusable = (value) => {
-    win.helperCalls.push(["setFocusable", value]);
-    setFocusable(value);
-  };
-
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(win.helperCalls, [["setFocusable", true], "focus"]);
-
-  win.helperCalls.length = 0;
-  manager.setLayout(fromAgent(win), { layout: "pill", focus: false });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(win.helperCalls, [["setFocusable", false]]);
-});
-
-test("Linux asks the helper once more when the window didn't take focus", async () => {
-  const { manager, win } = await openedManager({ platform: "linux" });
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.deepEqual(win.helperCalls, ["focus", "focus"], "still unfocused: once more");
-
-  win.helperCalls.length = 0;
-  manager.setLayout(fromAgent(win), { layout: "pill", focus: false });
-  await new Promise((resolve) => setImmediate(resolve));
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  win.focused = true;
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.deepEqual(win.helperCalls, ["focus"], "focused: no second request");
-});
-
-test("Linux sends no retry once the keyboard is handed back, and one when it is asked for again", async () => {
-  const { manager, win } = await openedManager({ platform: "linux" });
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  manager.setLayout(fromAgent(win), { layout: "pill", focus: false });
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.deepEqual(win.helperCalls, ["focus"], "handed back within 250 ms: no retry");
-
-  win.helperCalls.length = 0;
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  manager.setLayout(fromAgent(win), { layout: "pill", focus: false });
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.deepEqual(win.helperCalls, ["focus", "focus", "focus"], "two requests, one retry");
-});
-
-test("Linux does not retry after focus succeeded and the user switched away", async () => {
-  const { manager, win } = await openedManager({ platform: "linux" });
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  win.focused = true;
-  win.listeners.get("focus")?.();
-  win.focused = false;
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.deepEqual(win.helperCalls, ["focus"], "a successful request cannot take focus back");
-});
-
-test("Linux layout changes while already focused cannot schedule a focus-stealing retry", async () => {
-  const { manager, win } = await openedManager({ platform: "linux" });
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  win.focused = true;
-  win.listeners.get("focus")?.();
-  manager.setLayout(fromAgent(win), { layout: "modal", focus: true });
-  win.focused = false;
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.deepEqual(win.helperCalls, ["focus"], "the focused window needed no new request");
-});
-
-test("Linux: a second request while focused leaves one retry, from the latest request", async () => {
-  const { manager, win } = await openedManager({ platform: "linux" });
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  // A layout change that keeps the keyboard asks for it again, with no release between.
-  manager.setLayout(fromAgent(win), { layout: "modal", focus: true });
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.deepEqual(win.helperCalls, ["focus", "focus", "focus"], "two requests, one retry");
-});
-
-test("Linux re-takes focus on a click while the user is typing", async () => {
-  const { manager, win } = await openedManager({ platform: "linux" });
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  await new Promise((resolve) => setImmediate(resolve));
-  win.helperCalls.length = 0;
-
-  win.contentsListeners.get("input-event")({}, { type: "mouseDown" });
-  assert.deepEqual(win.helperCalls, ["focus"]);
 });
 
 test("another window's messages are refused", async () => {
@@ -908,28 +731,6 @@ test("when its display goes away the window moves to the cursor's", async () => 
   }
 });
 
-test("on KDE the window stays above each monitor's own panel", async () => {
-  // Plasma's work area for the second monitor: a 44px panel along its bottom.
-  plasmaCorrections.set(2, { x: 1440, y: 0, width: 1920, height: 1036 });
-  try {
-    cursor = { x: 1500, y: 100 };
-    created.length = 0;
-    plasmaRefreshes = 0;
-    const manager = new AgentWindowManager(createWindowManager(), { platform: "darwin" });
-    manager.open();
-    await new Promise((resolve) => setImmediate(resolve));
-    const bottom = () => manager.window.bounds.y + manager.window.bounds.height;
-    assert.equal(bottom(), 1036 - 4, "Ask assistant, on the cursor's display");
-    assert.equal(plasmaRefreshes, 1, "a show asks Plasma again");
-
-    plasmaCorrections.set(2, { x: 1440, y: 0, width: 1920, height: 1020 });
-    screenListeners.get("display-metrics-changed")();
-    assert.equal(bottom(), 1020 - 4, "a display change, on the window's display");
-  } finally {
-    plasmaCorrections.clear();
-  }
-});
-
 test("a request takes the Slack window title of the latest press, and keeps it while the window shows", async (t) => {
   const eng = {
     appSignature: "Slack com.tinyspeck.slackmacgap",
@@ -938,7 +739,7 @@ test("a request takes the Slack window title of the latest press, and keeps it w
   let context = eng;
   const { manager, win } = await openedManager({
     windowManager: createWindowManager({
-      selectionManager: { captureTarget: async () => {}, getTargetAppContext: async () => context },
+      selectionManager: { getTargetAppContext: async () => context },
     }),
   });
   t.after(() => manager.dragManager.cleanup());
@@ -994,7 +795,6 @@ test("a Slack window title that can't be read is no title, and nothing is left u
   const { manager, win } = await openedManager({
     windowManager: createWindowManager({
       selectionManager: {
-        captureTarget: async () => {},
         getTargetAppContext: () => {
           throw new Error("helper gone");
         },

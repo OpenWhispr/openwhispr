@@ -75,7 +75,7 @@ test.before(() => {
   delete require.cache[handlersModulePath];
   const IPCHandlers = require(handlersModulePath);
   const Ctor = IPCHandlers.default || IPCHandlers;
-  target = { textEditMonitor: null, selectionManager: null };
+  target = { textEditMonitor: null };
   Ctor.prototype.setupHandlers.call(
     withHandlerState(
       new Proxy(target, {
@@ -93,18 +93,9 @@ test.after(() => {
   Module._load = originalLoad;
 });
 
-// Recording start awaits this handler (#1944): a stalled Linux AT-SPI or Windows
-// window probe must not hold it, while the macOS frontmost-PID read still must.
-test("capture-dictation-target awaits the target PID but not the window probe", async () => {
-  const probe = deferred();
+// Recording start awaits this handler: it answers once the frontmost PID is read.
+test("capture-dictation-target answers with the target PID once it is read", async () => {
   const pidRead = deferred();
-  let probeStarted = false;
-  target.selectionManager = {
-    captureTarget: () => {
-      probeStarted = true;
-      return probe.promise;
-    },
-  };
   target.textEditMonitor = { captureTargetPid: () => pidRead.promise };
 
   let settled = false;
@@ -115,13 +106,9 @@ test("capture-dictation-target awaits the target PID but not the window probe", 
       return result;
     });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(probeStarted, true);
   assert.equal(settled, false, "the handler must wait for the target PID");
 
   pidRead.resolve(4242);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(settled, true, "the handler must not wait for the window probe");
-  probe.resolve(null);
   assert.deepEqual(await pending, { success: true, pid: 4242 });
 });
 

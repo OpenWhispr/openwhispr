@@ -1,11 +1,6 @@
 const path = require("path");
 const { ASSISTANT_PANEL_SIZE_LIMITS } = require("./voiceSurfaceGeometry");
 
-const OVERLAY_WINDOW_TYPES = { main: "panel", notification: "panel" };
-function resolveOverlayWindowType() {
-  return "panel";
-}
-
 const ASSISTANT_WINDOW_SIZE = {
   width: ASSISTANT_PANEL_SIZE_LIMITS.ratioWidth + ASSISTANT_PANEL_SIZE_LIMITS.gutter,
   height: ASSISTANT_PANEL_SIZE_LIMITS.ratioHeight + ASSISTANT_PANEL_SIZE_LIMITS.gutter,
@@ -166,11 +161,11 @@ const MAIN_WINDOW_CONFIG = {
   show: false,
   skipTaskbar: true,
   focusable: false,
-  visibleOnAllWorkspaces: process.platform !== "win32",
+  visibleOnAllWorkspaces: true,
   fullScreenable: false,
   hasShadow: false,
   acceptsFirstMouse: true,
-  type: OVERLAY_WINDOW_TYPES.main,
+  type: "panel",
 };
 
 // The assistant's own window: a pill, a composer above it, or a modal, sized to
@@ -193,11 +188,11 @@ const AGENT_WINDOW_CONFIG = {
   transparent: true,
   show: false,
   skipTaskbar: true,
-  visibleOnAllWorkspaces: process.platform !== "win32",
+  visibleOnAllWorkspaces: true,
   fullscreenable: false,
   hasShadow: false,
   acceptFirstMouse: true,
-  type: OVERLAY_WINDOW_TYPES.main,
+  type: "panel",
 };
 
 // The expanded flow deliberately uses a denser frame than the main control
@@ -283,8 +278,8 @@ const NOTIFICATION_WINDOW_CONFIG = {
     sandbox: true,
     spellcheck: false,
   },
-  visibleOnAllWorkspaces: process.platform !== "win32",
-  type: OVERLAY_WINDOW_TYPES.notification,
+  visibleOnAllWorkspaces: true,
+  type: "panel",
 };
 
 function fitMeetingNotificationWindow(contentHeight, workArea) {
@@ -391,5 +386,4 @@ module.exports = {
   resolveHorizontalWindowDirection,
   WINDOW_SIZES,
   WindowPositionUtil,
-  resolveOverlayWindowType,
 };

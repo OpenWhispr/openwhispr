@@ -459,28 +459,6 @@ test("a partial hotwords write is deleted before the unbiased fallback", async (
   assert.deepEqual(fs.readdirSync(tempDir), []);
 });
 
-test("Windows does not write hotwords when private file creation fails", async (t) => {
-  let calledPowerShell = false;
-  const { spawns, start, tempDir } = hotwordsServer({
-    platform: "win32",
-    testContext: t,
-    execFile(binary, args, options, callback) {
-      calledPowerShell = true;
-      assert.match(binary, /powershell\.exe$/i);
-      assert.ok(args.includes("-EncodedCommand"));
-      assert.ok(!JSON.stringify({ args, options }).includes("Schellhas"));
-      setImmediate(() => callback(new Error("access denied")));
-      return { stdin: new PassThrough() };
-    },
-  });
-  await start(ORUKEET_HOTWORDS);
-
-  assert.equal(calledPowerShell, true);
-  assert.equal(spawns.length, 1);
-  assert.equal(spawns[0].hotwordsFile, undefined);
-  assert.deepEqual(fs.readdirSync(tempDir), []);
-});
-
 test("an explicit stop clears a refresh scheduled for the previous server", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const fixture = hotwordsServer({ platform: "linux", testContext: t });

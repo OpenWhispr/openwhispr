@@ -7,12 +7,12 @@ const {
   createSystemDefaultMicrophoneResolver,
 } = require("../../src/helpers/systemDefaultMicrophone");
 
-// Starting a dictation must never sit behind the default-mic lookup, which on
-// Windows is a PowerShell process compiling C# (#2765). The real resolver runs
+// Starting a dictation must never sit behind the default-mic lookup, which runs
+// the macos-mic-listener helper (#2765). The real resolver runs
 // here with a lookup the test controls. A regression waits forever on a lookup
 // that never ends, so every test has a timeout: fail, don't hang. The timeout
 // also covers loading AudioManager through Vite, which alone can pass 30 s on a
-// busy Windows machine.
+// busy machine.
 
 const TIMEOUT = { timeout: 120_000 };
 const NATIVE_ANSWER = '{"name":"Desk Microphone","id":"1"}';
@@ -31,7 +31,11 @@ async function setup(t, run) {
     settingsKey: "__micConstraintsSettings",
     settings: { microphoneSelectionMode: "system" },
   });
-  const resolve = createSystemDefaultMicrophoneResolver({ platform: "win32", run });
+  const resolve = createSystemDefaultMicrophoneResolver({
+    platform: "darwin",
+    run,
+    resolveBinary: () => "/app/bin/macos-mic-listener",
+  });
   window.electronAPI = { getSystemDefaultMicrophone: resolve };
   const opened = [];
   installMicCaptureGlobals(t);
