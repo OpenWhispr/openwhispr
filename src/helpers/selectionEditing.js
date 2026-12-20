@@ -1,7 +1,7 @@
 // The editor's verdict that the spoken instruction asks about the selection
 // ("explain this") rather than for a change to it. Pasting an answer over the
 // selection would destroy it, so the app answers in the assistant panel instead.
-export const SELECTION_QUESTION_MARKER = "__OPENWHISPR_SELECTION_QUESTION__";
+export const SELECTION_QUESTION_MARKER = "__LOCALWHISPR_SELECTION_QUESTION__";
 
 const SELECTION_QUESTION_REPLY = JSON.stringify({ replacement: SELECTION_QUESTION_MARKER });
 
@@ -18,7 +18,7 @@ SELECTION EDITING MODE:
 
 // Ends on the full nonce: models can drop decorative closing underscores.
 export function createSelectionCompletionMarker() {
-  return `__OPENWHISPR_SELECTION_COMPLETE_${crypto.randomUUID()}`;
+  return `__LOCALWHISPR_SELECTION_COMPLETE_${crypto.randomUUID()}`;
 }
 
 export function buildSelectionEditSystemPrompt(basePrompt, completionMarker = "") {
@@ -114,7 +114,7 @@ export function extractLocalSelectionEditReplacement(result) {
   if (typeof result !== "string" || !REPLACEMENT_OBJECT.test(result)) throw invalidResponse();
   const replacement = JSON.parse(result).replacement;
   // A damaged question verdict must never be pasted over the document.
-  if (/^__OPENWHISPR_SELECTION_QUESTION(?:__|_?(?=\W|$))/.test(replacement.trimStart())) {
+  if (/^__LOCALWHISPR_SELECTION_QUESTION(?:__|_?(?=\W|$))/.test(replacement.trimStart())) {
     throw invalidResponse();
   }
   return requireReplacement(replacement);

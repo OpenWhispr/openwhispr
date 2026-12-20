@@ -19,7 +19,7 @@ export interface WrappedSlideConfig {
 }
 
 export const WRAPPED_BANNER_DISMISSED_KEY = "wrapped2026BannerDismissed";
-export const WRAPPED_SHARE_FILENAME = "openwhispr-wrapped-2026.png";
+export const WRAPPED_SHARE_FILENAME = "localwhispr-wrapped-2026.png";
 
 export const FAKE_WORD_KEYS = [
   "wrapped.guesses.sourdough",

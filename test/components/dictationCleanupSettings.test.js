@@ -131,7 +131,7 @@ test("a completed download or deletion updates the notice for the same selected 
   assert.ok(missingNotice(panel));
   downloaded = true;
   await React.act(() => {
-    events.dispatchEvent(new Event("openwhispr-local-models-changed"));
+    events.dispatchEvent(new Event("localwhispr-local-models-changed"));
   });
   assert.equal(missingNotice(panel), undefined);
   downloaded = false;

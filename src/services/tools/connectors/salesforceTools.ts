@@ -97,7 +97,7 @@ function checkArgs(action: Action, args: Record<string, unknown>): Checked {
   if (action !== "export_conversation" && action !== "update_fields") return { args: record };
   if (!Number.isSafeInteger(args.noteId) || (args.noteId as number) <= 0)
     return invalid(
-      "Save the conversation as an OpenWhispr note first, then pass its positive integer noteId."
+      "Save the conversation as an LocalWhispr note first, then pass its positive integer noteId."
     );
   if (action === "export_conversation") {
     const title = typeof args.title === "string" ? args.title.replace(/[\r\n]+/g, " ").trim() : "";
@@ -222,7 +222,7 @@ export const salesforceGetBriefingTool = makeTool(
 );
 export const salesforceExportConversationTool = makeTool(
   "export_conversation",
-  "Prepare an editable activity review card for one saved OpenWhispr note and explicitly selected Salesforce record. Saves only after approval; a repeat export updates the known activity.",
+  "Prepare an editable activity review card for one saved LocalWhispr note and explicitly selected Salesforce record. Saves only after approval; a repeat export updates the known activity.",
   {
     ...RECORD_PROPERTIES,
     noteId: { type: "integer", minimum: 1 },

@@ -1824,42 +1824,42 @@ test("a voice model without question tools explicitly identifies a complete care
     },
     {
       name: "explicit clarification",
-      response: "__OPENWHISPR_CARET_QUESTION__\nWhat time should I propose?",
+      response: "__LOCALWHISPR_CARET_QUESTION__\nWhat time should I propose?",
       content: "What time should I propose?",
       finishReason: "stop",
       onlyRead: false,
     },
     {
       name: "ready answer",
-      response: "__OPENWHISPR_CARET_ANSWER__\nMonday works.",
+      response: "__LOCALWHISPR_CARET_ANSWER__\nMonday works.",
       content: "Monday works.",
       finishReason: "stop",
       onlyRead: true,
     },
     {
       name: "ready reply containing a question",
-      response: "__OPENWHISPR_CARET_ANSWER__\nWould Monday work for you?",
+      response: "__LOCALWHISPR_CARET_ANSWER__\nWould Monday work for you?",
       content: "Would Monday work for you?",
       finishReason: "stop",
       onlyRead: true,
     },
     {
       name: "unknown disposition",
-      response: "__OPENWHISPR_CARET_OTHER__\nI need more details.",
-      content: "__OPENWHISPR_CARET_OTHER__\nI need more details.",
+      response: "__LOCALWHISPR_CARET_OTHER__\nI need more details.",
+      content: "__LOCALWHISPR_CARET_OTHER__\nI need more details.",
       finishReason: "stop",
       onlyRead: false,
     },
     {
       name: "conflicting dispositions",
-      response: "__OPENWHISPR_CARET_ANSWER__\n__OPENWHISPR_CARET_QUESTION__\nWhich Monday?",
+      response: "__LOCALWHISPR_CARET_ANSWER__\n__LOCALWHISPR_CARET_QUESTION__\nWhich Monday?",
       content: "Which Monday?",
       finishReason: "stop",
       onlyRead: false,
     },
     {
       name: "duplicate answer disposition",
-      response: "__OPENWHISPR_CARET_ANSWER__\n__OPENWHISPR_CARET_ANSWER__\nMonday works.",
+      response: "__LOCALWHISPR_CARET_ANSWER__\n__LOCALWHISPR_CARET_ANSWER__\nMonday works.",
       content: "Monday works.",
       finishReason: "stop",
       onlyRead: false,
@@ -1867,14 +1867,14 @@ test("a voice model without question tools explicitly identifies a complete care
     {
       name: "revised disposition after reply text",
       response:
-        "__OPENWHISPR_CARET_ANSWER__\nMonday works.\n__OPENWHISPR_CARET_QUESTION__\nWhich Monday?",
+        "__LOCALWHISPR_CARET_ANSWER__\nMonday works.\n__LOCALWHISPR_CARET_QUESTION__\nWhich Monday?",
       content: "Monday works.\n\nWhich Monday?",
       finishReason: "stop",
       onlyRead: false,
     },
     ...["length", "error", undefined].map((finishReason) => ({
       name: `incomplete answer (${finishReason ?? "missing done"})`,
-      response: "__OPENWHISPR_CARET_ANSWER__\nMonday works.",
+      response: "__LOCALWHISPR_CARET_ANSWER__\nMonday works.",
       content: "Monday works.",
       finishReason,
       onlyRead: false,
@@ -1901,7 +1901,7 @@ test("a voice model without question tools explicitly identifies a complete care
     assert.equal(configs.at(-1).tools, undefined, "the bundled 2B model has no ask_user");
     assert.equal(completed.length, 1, scenario.name);
     assert.equal(completed[0].onlyRead, scenario.onlyRead, scenario.name);
-    assert.match(configs.at(-1).config.systemPrompt, /__OPENWHISPR_CARET_ANSWER__/);
+    assert.match(configs.at(-1).config.systemPrompt, /__LOCALWHISPR_CARET_ANSWER__/);
     assert.equal(completed[0].content, scenario.content, scenario.name);
     assert.equal(getMessages().at(-1).content, scenario.content, scenario.name);
     assert.equal(saved.at(-1), scenario.content, scenario.name);
@@ -1909,7 +1909,7 @@ test("a voice model without question tools explicitly identifies a complete care
 
   scenario = { response: "Ordinary chat reply.", finishReason: "stop" };
   await captured.sendToAI("Hello", []);
-  assert.doesNotMatch(configs.at(-1).config.systemPrompt, /__OPENWHISPR_CARET_/);
+  assert.doesNotMatch(configs.at(-1).config.systemPrompt, /__LOCALWHISPR_CARET_/);
   assert.equal(getMessages().at(-1).content, "Ordinary chat reply.");
 });
 
@@ -1930,7 +1930,7 @@ test("split caret disposition prefixes never appear in streamed or saved content
   const shown = [];
   reasoningService.processTextStreamingAI.mock.mockImplementation(() =>
     (async function* () {
-      for (const text of ["__OPEN", "WHISPR_CARET_", "ANSWER__", "\nMonday ", "works."]) {
+      for (const text of ["__LOCAL", "WHISPR_CARET_", "ANSWER__", "\nMonday ", "works."]) {
         yield { type: "content", text };
         t.mock.timers.tick(32);
         shown.push(getMessages().at(-1).content);
@@ -1952,8 +1952,8 @@ test("split caret disposition prefixes never appear in streamed or saved content
   reasoningService.processTextStreamingAI.mock.mockImplementation(() =>
     (async function* () {
       for (const text of [
-        "__OPENWHISPR_CARET_ANSWER__\nMonday works.\n",
-        "__OPEN",
+        "__LOCALWHISPR_CARET_ANSWER__\nMonday works.\n",
+        "__LOCAL",
         "WHISPR_CARET_QUESTION__",
         "\nWhich Monday?",
       ]) {
@@ -1971,13 +1971,13 @@ test("split caret disposition prefixes never appear in streamed or saved content
   assert.equal(completed.at(-1).onlyRead, false);
   assert.equal(completed.at(-1).content, "Monday works.\n\nWhich Monday?");
   assert.equal(
-    revisedShown.some((content) => content.includes("__OPEN")),
+    revisedShown.some((content) => content.includes("__LOCAL")),
     false
   );
 
   reasoningService.processTextStreamingAI.mock.mockImplementation(() =>
     (async function* () {
-      yield { type: "content", text: "__OPENWHISPR_CARET_AN" };
+      yield { type: "content", text: "__LOCALWHISPR_CARET_AN" };
       t.mock.timers.tick(32);
       captured.cancelStream();
     })()
@@ -1985,7 +1985,7 @@ test("split caret disposition prefixes never appear in streamed or saved content
   await captured.sendToAI("Reply again", [], { plainTextResponse: true });
   assert.equal(getMessages().at(-1).content, "");
   assert.equal(
-    saved.some((content) => content.includes("__OPEN")),
+    saved.some((content) => content.includes("__LOCAL")),
     false
   );
 });
@@ -2003,7 +2003,7 @@ test("real local SSE completion controls whether a caret answer can be pasted", 
   let finishReason;
   t.mock.method(globalThis, "fetch", async () => {
     const chunks = [
-      { choices: [{ delta: { content: "__OPENWHISPR_CARET_ANSWER__\nMonday works." } }] },
+      { choices: [{ delta: { content: "__LOCALWHISPR_CARET_ANSWER__\nMonday works." } }] },
     ];
     if (finishReason) chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
     return new Response(

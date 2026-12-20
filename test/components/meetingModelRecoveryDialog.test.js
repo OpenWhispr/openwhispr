@@ -312,7 +312,7 @@ test("a single installed model is offered directly and waits for confirmation", 
   assert.ok(ui.button("Record with Nemotron"));
   assert.equal(ui.dialog().querySelector("select"), null);
   assert.equal(ui.button("Use Cloud"), undefined);
-  await ui.act(() => browser.dispatchEvent(new browser.Event("openwhispr-local-models-changed")));
+  await ui.act(() => browser.dispatchEvent(new browser.Event("localwhispr-local-models-changed")));
   assert.deepEqual(choiceLog, []);
   await ui.click(ui.button("Record with Nemotron"));
   assert.deepEqual(choiceLog, [
@@ -340,7 +340,7 @@ test("installing the original model while the chooser is open updates the sugges
     inventory.models.push({ model: "orukeet-v0.1.0", downloaded: true, success: true });
     return inventory;
   };
-  await ui.act(() => browser.dispatchEvent(new browser.Event("openwhispr-local-models-changed")));
+  await ui.act(() => browser.dispatchEvent(new browser.Event("localwhispr-local-models-changed")));
   assert.match(ui.dialog().textContent, /Orukeet is available again/);
   assert.ok(ui.button("Record with Orukeet"));
   assert.deepEqual(choiceLog, []);

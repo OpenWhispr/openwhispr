@@ -245,7 +245,7 @@ test(
     const realWriteFileSync = fs.writeFileSync;
     t.mock.method(fs, "mkdtempSync", (prefix, ...args) => {
       const created = realMkdtempSync(prefix, ...args);
-      if (path.basename(created).startsWith("openwhispr-audio-merge-")) mergeDir = created;
+      if (path.basename(created).startsWith("localwhispr-audio-merge-")) mergeDir = created;
       return created;
     });
     t.mock.method(fs, "writeFileSync", (filePath, data, options) => {

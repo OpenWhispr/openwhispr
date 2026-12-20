@@ -43,7 +43,7 @@ async function mountPicker(t, { dict = en, language = "en", electronAPI, setting
       "react-i18next": `export const useTranslation = () => globalThis.__langWarnI18n;`,
       "/i18n": `export const normalizeUiLanguage = value => value || "en"; export default { language: "en", changeLanguage: async () => {} };`,
       "/stores/settingsStore": `export * from "/stores/settingsStore.ts";`,
-      "/hooks/useModelDownload": `export const LOCAL_MODELS_CHANGED_EVENT = "openwhispr-local-models-changed"; export const useModelDownload = () => ({ downloads: {}, downloadModel() {}, confirmDeleteModel() {}, deleteModel() {}, cancelDownload() {}, isDownloadingModel: () => false, isCancellingModel: () => false });`,
+      "/hooks/useModelDownload": `export const LOCAL_MODELS_CHANGED_EVENT = "localwhispr-local-models-changed"; export const useModelDownload = () => ({ downloads: {}, downloadModel() {}, confirmDeleteModel() {}, deleteModel() {}, cancelDownload() {}, isDownloadingModel: () => false, isCancellingModel: () => false });`,
       "/hooks/useDialogs": `export const useDialogs = () => ({ confirmDialog: {}, showConfirmDialog() {}, hideConfirmDialog() {} });`,
       "/ui/dialog": `export const ConfirmDialog = () => null;`,
     },

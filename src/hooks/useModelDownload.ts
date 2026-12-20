@@ -24,7 +24,7 @@ const PROGRESS_THROTTLE_MS = 100;
  * (download complete, model deleted), so surfaces that mirror disk truth
  * without owning the download — e.g. useRequiredLocalModels — can re-check.
  */
-export const LOCAL_MODELS_CHANGED_EVENT = "openwhispr-local-models-changed";
+export const LOCAL_MODELS_CHANGED_EVENT = "localwhispr-local-models-changed";
 
 export interface LocalModelsChange {
   modelType: ModelType;

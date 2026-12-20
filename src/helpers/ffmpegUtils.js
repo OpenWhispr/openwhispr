@@ -706,7 +706,7 @@ async function mergeAudioSegments(segments) {
   if (!ffmpegPath) throw new Error("FFmpeg not found - required for audio segment recovery");
 
   const { getSafeTempDir } = require("./safeTempDir");
-  const tempDir = fs.mkdtempSync(path.join(getSafeTempDir(), "openwhispr-audio-merge-"));
+  const tempDir = fs.mkdtempSync(path.join(getSafeTempDir(), "localwhispr-audio-merge-"));
   const outputPath = path.join(tempDir, "merged.webm");
   try {
     const inputPaths = segments.map((segment, index) => {

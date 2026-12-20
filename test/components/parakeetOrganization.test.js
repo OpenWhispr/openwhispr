@@ -193,7 +193,7 @@ test("deleting Orukeet warns about notes and refreshes both open speech pickers"
   await React.act(async () => {
     installed.add(orukeet);
     settings().setMeetingParakeetModel(orukeet);
-    events.dispatchEvent(new Event("openwhispr-local-models-changed"));
+    events.dispatchEvent(new Event("localwhispr-local-models-changed"));
   });
   await React.act(async () => card("dictation", orukeet).props.onDelete());
   await React.act(async () => {

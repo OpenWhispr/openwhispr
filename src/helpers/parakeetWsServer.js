@@ -265,7 +265,7 @@ class ParakeetWsServer {
     let hotwordsDir = null;
     try {
       if (useHotwords) {
-        hotwordsDir = fs.mkdtempSync(path.join(getSafeTempDir(), "openwhispr-hotwords-"));
+        hotwordsDir = fs.mkdtempSync(path.join(getSafeTempDir(), "localwhispr-hotwords-"));
         const hotwordsFile = path.join(hotwordsDir, "hotwords.txt");
         const content = hotwords.words.map((word) => `${word}\n`).join("");
         {

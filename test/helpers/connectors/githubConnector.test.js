@@ -715,7 +715,7 @@ test("a repo the App isn't installed on is named, with the install link, and not
   assert.deepEqual(result, {
     status: "failed",
     errorCode: "not_installed",
-    message: `The OpenWhispr GitHub App isn't installed on evil/secret. Tell the user to install it on that repository: ${INSTALL_URL}`,
+    message: `The LocalWhispr GitHub App isn't installed on evil/secret. Tell the user to install it on that repository: ${INSTALL_URL}`,
   });
   assert.equal(hits(github, SEARCH).length, 0);
 

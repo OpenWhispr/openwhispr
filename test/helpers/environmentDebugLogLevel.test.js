@@ -389,7 +389,7 @@ test("a failed debug save reports failure and the next toggle can still persist"
 for (const enabled of [false, true]) {
   test(`turning debug logging ${enabled ? "on" : "off"} preserves unrelated environment lines`, async (t) => {
     const { EnvironmentManager, envPath } = setup(t);
-    const originalContent = "# Custom settings\nOPENWHISPR_CACHE_ROOT=/custom/models\n\n";
+    const originalContent = "# Custom settings\nLOCALWHISPR_CACHE_ROOT=/custom/models\n\n";
     fs.writeFileSync(envPath, originalContent + "LOCALWHISPR_LOG_LEVEL=debug\n");
     // Keep the custom setting on disk without importing it into the test process.
     const environmentManager = Object.create(EnvironmentManager.prototype);

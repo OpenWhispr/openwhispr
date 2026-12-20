@@ -4,7 +4,7 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 const { llmRequestTimeoutError } = require("../../src/helpers/llmRequestTimeout.js");
 const { asProviderError, providerHttpError } = require("../../src/helpers/providerHttpErrors.js");
 
-const MARKER_RE = /__OPENWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/;
+const MARKER_RE = /__LOCALWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/;
 
 // audioManager pulls in the whole renderer graph; ReasoningService is routed
 // through a globalThis slot so each test can script its responses.

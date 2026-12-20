@@ -772,7 +772,7 @@ body:has(.onboarding-canvas) kbd {
   }
 }
 
-/* OpenWhispr Brand Typography */
+/* LocalWhispr Brand Typography */
 .brand-heading {
   font-family: var(--font-family-display);
   font-weight: 600;

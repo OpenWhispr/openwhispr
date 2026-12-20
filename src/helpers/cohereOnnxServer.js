@@ -130,7 +130,7 @@ class CohereOnnxServer {
 
     const { utilityProcess, MessageChannelMain } = require("electron");
     const child = utilityProcess.fork(WORKER_SCRIPT, [], {
-      serviceName: "openwhispr-cohere-onnx",
+      serviceName: "localwhispr-cohere-onnx",
       stdio: "pipe",
       env: { ...process.env },
       execArgv: ["--max-old-space-size=1024"],

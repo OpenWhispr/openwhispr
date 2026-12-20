@@ -1,6 +1,6 @@
 // GitHub connector (spec §5): search issues and pull requests (a query),
 // create an issue and comment (approval cards), only in the repositories the
-// OpenWhispr GitHub App is installed on. The model only prepares; the card's
+// LocalWhispr GitHub App is installed on. The model only prepares; the card's
 // Send commits exactly what the card shows, re-checked here first.
 const { createGithubApi } = require("./githubApi");
 const { createGithubAuth } = require("./githubAuth");
@@ -237,7 +237,7 @@ function failureMessage(errorCode) {
     case "rate_limited":
       return "GitHub is limiting requests right now. Try again later.";
     case "no_repositories":
-      return "The OpenWhispr GitHub App isn't installed on any repository yet. Tell the user to choose repositories for it in Settings → Integrations → Connectors.";
+      return "The LocalWhispr GitHub App isn't installed on any repository yet. Tell the user to choose repositories for it in Settings → Integrations → Connectors.";
     case "forbidden":
       return "GitHub refused: the user may not have permission for that in this repository.";
     case "not_found":
@@ -255,7 +255,7 @@ function failureMessage(errorCode) {
     case "credential_save_failed":
       return "Couldn't save the refreshed GitHub login.";
     case "not_configured":
-      return "GitHub isn't available in this build of OpenWhispr.";
+      return "GitHub isn't available in this build of LocalWhispr.";
     case "network":
       return "Couldn't reach GitHub.";
     default:
@@ -384,17 +384,17 @@ function createGithubConnector({
       : null;
   }
 
-  // `truncated`: the installations listed more repositories than OpenWhispr
+  // `truncated`: the installations listed more repositories than LocalWhispr
   // reads, so the repo may be installed after all.
   function notInstalled(fullName, truncated = false) {
     if (truncated) {
       return {
         errorCode: "repo_unlisted",
-        message: `The OpenWhispr GitHub App isn't installed on ${fullName}, as far as OpenWhispr can tell: it reads the first 1,000 repositories of each installation. Ask the user to check the name.`,
+        message: `The LocalWhispr GitHub App isn't installed on ${fullName}, as far as LocalWhispr can tell: it reads the first 1,000 repositories of each installation. Ask the user to check the name.`,
       };
     }
     const installUrl = manageUrl();
-    const message = `The OpenWhispr GitHub App isn't installed on ${fullName}.`;
+    const message = `The LocalWhispr GitHub App isn't installed on ${fullName}.`;
     return {
       errorCode: "not_installed",
       message: installUrl
@@ -614,7 +614,7 @@ function createGithubConnector({
   }
 
   // The search over the repo named, or every installed one. `truncated`:
-  // the installations listed more repos than OpenWhispr reads, so some went
+  // the installations listed more repos than LocalWhispr reads, so some went
   // unsearched.
   async function scopedSearch(session, repo, params) {
     let scope;
@@ -982,7 +982,7 @@ function createGithubConnector({
       const listed = await call(opened.session, (token) =>
         installations.list(binding, token, { signal, maxAgeMs: REFETCH_AFTER_MS })
       );
-      // More repositories are installed than OpenWhispr reads (1,000 each).
+      // More repositories are installed than LocalWhispr reads (1,000 each).
       if (listed.ok) return `${listed.repos.length}${listed.truncated ? "+" : ""}`;
       failure = listed;
     }
