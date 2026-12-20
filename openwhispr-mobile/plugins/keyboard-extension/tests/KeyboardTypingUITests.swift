@@ -67,6 +67,8 @@ private extension KeyboardViewController {
     textDidChange(nil)
   }
   var uiTestFieldPolicy: TypingFieldPolicy? { typingEngine?.session.policy }
+  var uiTestSessionTail: String? { typingEngine?.session.tail }
+  func uiTestBackdateLastKeystroke(by seconds: TimeInterval) { lastKeystrokeAt -= seconds }
   var uiTestEngineLoaded: Bool { didLoadTypingEngine && typingEngine != nil }
   var uiTestStripShowsSuggestions: Bool { isSuggestionBarShown && !suggestionBar.isHidden }
   var uiTestPillFrame: CGRect {
@@ -243,7 +245,8 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
   }
 
   // Missed-space split: Backspace deletes the trailing space instead of removing the space
-  // between the two words. Word-chunk delete uses live session text even when the host lags.
+  // between the two words. Repeat & word-chunk delete keep `lastKeystrokeAt` fresh so lagging
+  // host `textDidChange` callbacks never rewind `session.tail`.
   do {
     let (keyboard, proxy, _) = makeTypingKeyboard()
     keyboard.uiTestType("I need withthis ")
@@ -254,14 +257,33 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       "backspace after missed-space split keeps the space between words (got \(proxy.documentContextBeforeInput ?? "nil"))",
       proxy.documentContextBeforeInput == "I need with this"
     )
-    // Simulate a host whose documentContextBeforeInput lags behind rapid deletes.
-    let deletesBefore = proxy.deletes
-    proxy.documentContextBeforeInput = (proxy.documentContextBeforeInput ?? "") + "extra"
-    keyboard.touchTestDeleteWordChunk()
-    // Should delete only "this" (4 chars from live session tail), not "thisextra" (9 chars).
+    // Backdate lastKeystrokeAt past fieldReportSettleDelay (0.40s), run a repeat tick, then fire
+    // a lagging host textDidChange: session.tail must stay live (not rewound to stale host text).
+    keyboard.uiTestBackdateLastKeystroke(by: 0.5)
+    _ = keyboard.touchTestRunRepeatDeleteTick(atCount: 1) // deletes 's' -> "I need with thi"
+    proxy.documentContextBeforeInput = "I need with thisextra"
+    keyboard.touchTestTextDidChange()
     checks.check(
-      "word-chunk delete uses live session buffer over lagging host context (delta=\(proxy.deletes - deletesBefore))",
-      proxy.deletes == deletesBefore + 4
+      "repeat delete stamps lastKeystrokeAt so lagging textDidChange does not rewind tail (\(keyboard.uiTestSessionTail ?? "nil"))",
+      keyboard.uiTestSessionTail == "I need with thi"
+    )
+    let deletesBefore = proxy.deletes
+    keyboard.touchTestDeleteWordChunk()
+    // Should delete only "thi" (3 chars from live session tail), not "thisextra" (9 chars).
+    checks.check(
+      "word-chunk delete uses live session buffer over lagging host context (delta=\(proxy.deletes - deletesBefore), tail=\(keyboard.uiTestSessionTail ?? "nil"))",
+      proxy.deletes == deletesBefore + 3 && keyboard.uiTestSessionTail == "I need with "
+    )
+    // When a short field drains to empty, lagging host text must not cause extra chunk deletes.
+    let (shortBoard, shortProxy, _) = makeTypingKeyboard()
+    shortBoard.uiTestType("Hi")
+    shortBoard.touchTestDeleteWordChunk()
+    shortProxy.documentContextBeforeInput = "Hi" // lagging host still reports old text
+    let beforeEmptyChunk = shortProxy.deletes
+    shortBoard.touchTestDeleteWordChunk()
+    checks.check(
+      "short field emptied to '' does not over-delete from lagging proxy (delta=\(shortProxy.deletes - beforeEmptyChunk))",
+      shortBoard.uiTestSessionTail == "" && shortProxy.deletes == beforeEmptyChunk + 1
     )
   }
 
