@@ -4,7 +4,7 @@
       "sectionTitle": "言語",
       "sectionDescription": "インターフェースと文字起こしの言語を個別に設定",
       "uiLabel": "インターフェース言語",
-      "uiDescription": "OpenWhispr のインターフェースで使用する言語を選択",
+      "uiDescription": "LocalWhispr のインターフェースで使用する言語を選択",
       "transcriptionLabel": "文字起こし言語",
       "transcriptionDescription": "より正確な文字起こしのために話す言語を選択",
       "englishVariantLabel": "英語のスペル（ディクテーション）",
@@ -75,12 +75,12 @@
     },
     "openControlPanel": "コントロールパネルを開く",
     "hideControlPanel": "コントロールパネルを非表示",
-    "quit": "OpenWhispr を終了",
-    "tooltip": "OpenWhispr - 音声ディクテーション"
+    "quit": "LocalWhispr を終了",
+    "tooltip": "LocalWhispr - 音声ディクテーション"
   },
   "menu": {
-    "appLabel": "OpenWhispr",
-    "quit": "OpenWhispr を終了",
+    "appLabel": "LocalWhispr",
+    "quit": "LocalWhispr を終了",
     "speech": "スピーチ",
     "settings": "設定...",
     "file": "ファイル",
@@ -100,8 +100,8 @@
       "message": "ブラウザでリンクを開けませんでした:\n{{url}}\n\nエラー: {{error}}"
     },
     "loadFailure": {
-      "title": "OpenWhispr の読み込みに失敗しました",
-      "message": "OpenWhispr の UI を読み込めませんでした。",
+      "title": "LocalWhispr の読み込みに失敗しました",
+      "message": "LocalWhispr の UI を読み込めませんでした。",
       "detail": {
         "window": "ウィンドウ: {{windowName}}",
         "error": "エラー {{errorCode}}: {{errorDescription}}",
@@ -112,17 +112,17 @@
   },
   "startup": {
     "error": {
-      "title": "OpenWhispr 起動エラー",
+      "title": "LocalWhispr 起動エラー",
       "message": "アプリケーションの起動に失敗しました:\n\n{{error}}\n\nこの問題を報告してください。"
     },
     "globeHotkey": {
       "title": "Globe ホットキーが使用できません",
-      "message": "OpenWhispr は Globe キーのホットキーを有効にできませんでした。",
+      "message": "LocalWhispr は Globe キーのホットキーを有効にできませんでした。",
       "details": {
         "unknown": "Globe リスナーの起動中に不明なエラーが発生しました。",
         "fallback": "Globe キーのショートカットは無効のままになります。既存のキーボードショートカットは引き続き使用できます。",
         "devHint": "`npm run compile:globe` を実行し、アプリを再ビルドしてリスナーバイナリを再生成してください。",
-        "reinstallHint": "OpenWhispr を再インストールするか、問題が解決しない場合はサポートにお問い合わせください。"
+        "reinstallHint": "LocalWhispr を再インストールするか、問題が解決しない場合はサポートにお問い合わせください。"
       }
     }
   },
@@ -192,7 +192,7 @@
   "onboarding": {
     "rehaul": {
       "permissions": {
-        "title": "3 分で OpenWhispr を設定",
+        "title": "3 分で LocalWhispr を設定",
         "microphoneDescription": "録音中だけ音声を聞き取ります。",
         "accessibilityDescription": "どのアプリにもテキストを貼り付けます。",
         "systemAudioTitle": "システムオーディオ",
@@ -205,7 +205,7 @@
         "title": "どの言語を話しますか？",
         "titleLineOne": "どの言語を",
         "titleLineTwo": "話しますか？",
-        "description": "当てはまるものをすべて選択してください。OpenWhisprが言語の切り替えをより正確に認識できるようになります。"
+        "description": "当てはまるものをすべて選択してください。LocalWhisprが言語の切り替えをより正確に認識できるようになります。"
       },
       "dictationHotkey": {
         "title": "ディクテーション用のショートカットを選びましょう",
@@ -215,7 +215,7 @@
         "activation": "タップかホールド？"
       },
       "assistantHotkey": {
-        "title": "OpenWhispr Assistant を設定",
+        "title": "LocalWhispr Assistant を設定",
         "description": "画面を理解し、深く考え、文章を整えて操作までこなす AI のショートカット。",
         "highlights": {
           "models": {
@@ -247,14 +247,14 @@
         "title": "最初のディクテーションを試す",
         "titleLineOne": "最初の",
         "titleLineTwo": "ディクテーションを試す",
-        "description": "{{hotkey}} を押して話し始めてください。OpenWhispr が音声をテキストに変換します。",
-        "prompt": "下のボックスをクリックしてショートカットを押し、教えてください。OpenWhispr に何をしてほしいですか？",
-        "placeholder": "ここをクリックしてからショートカットを押してください。OpenWhispr はどんなテキスト欄にも入力します。"
+        "description": "{{hotkey}} を押して話し始めてください。LocalWhispr が音声をテキストに変換します。",
+        "prompt": "下のボックスをクリックしてショートカットを押し、教えてください。LocalWhispr に何をしてほしいですか？",
+        "placeholder": "ここをクリックしてからショートカットを押してください。LocalWhispr はどんなテキスト欄にも入力します。"
       },
       "assistantDemo": {
-        "title": "OpenWhispr Assistant を使ってみる",
+        "title": "LocalWhispr Assistant を使ってみる",
         "titleLineOne": "ご紹介します",
-        "titleLineTwo": "OpenWhispr Assistant",
+        "titleLineTwo": "LocalWhispr Assistant",
         "email": {
           "subject": "来週コーヒーでも？",
           "senderName": "マリア・アルバレス",
@@ -275,19 +275,19 @@
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "{{hotkey}} を押して返したい内容を話してください。OpenWhispr が画面を読み取り、カレンダーを確認して、空き時間入りの返信に仕上げます。",
+            "description": "{{hotkey}} を押して返したい内容を話してください。LocalWhispr が画面を読み取り、カレンダーを確認して、空き時間入りの返信に仕上げます。",
             "prompt": "「ぜひ話したいと返信して、来週空いている時間をいくつか伝えて」と話してみてください。"
           },
           "screen": {
-            "description": "{{hotkey}} を押して返したい内容を話してください。うまく言い回せなくても、OpenWhispr が画面のメールを読んで返信を書きます。",
+            "description": "{{hotkey}} を押して返したい内容を話してください。うまく言い回せなくても、LocalWhispr が画面のメールを読んで返信を書きます。",
             "prompt": "「今は要点だけ共有しよう、あとサラも入れてと返信して」と話してみてください。"
           },
           "calendar": {
-            "description": "{{hotkey}} を押して返したい内容を話してください。OpenWhispr がカレンダーの空き時間を確認し、ざっくりした一言を送れるメールに整えます。",
+            "description": "{{hotkey}} を押して返したい内容を話してください。LocalWhispr がカレンダーの空き時間を確認し、ざっくりした一言を送れるメールに整えます。",
             "prompt": "「マリアにローンチの件ぜひ話したいと返信して、来週の空いている時間をいくつか伝えて」と話してみてください。"
           },
           "general": {
-            "description": "{{hotkey}} を押して返したい内容を話してください。うまく言い回せなくても、OpenWhispr が短い一言を送れるメールに整えます。",
+            "description": "{{hotkey}} を押して返したい内容を話してください。うまく言い回せなくても、LocalWhispr が短い一言を送れるメールに整えます。",
             "prompt": "「アレックスに、今は要点だけ共有してサラも入れてと返信して」と話してみてください。"
           }
         }
@@ -300,11 +300,11 @@
       },
       "notes": {
         "titleLineOne": "ボットなしでミーティングを録音",
-        "titleLineTwoPrefix": "OpenWhispr の",
+        "titleLineTwoPrefix": "LocalWhispr の",
         "titleLineTwoBrand": "Notes",
-        "description": "OpenWhispr は会話をわかりやすいノートに変換します。ミーティングボットが通話に参加することはありません。",
+        "description": "LocalWhispr は会話をわかりやすいノートに変換します。ミーティングボットが通話に参加することはありません。",
         "hero": {
-          "description": "ミーティングを録音すれば、OpenWhispr が会話をわかりやすく整理されたノートに変換します。",
+          "description": "ミーティングを録音すれば、LocalWhispr が会話をわかりやすく整理されたノートに変換します。",
           "chat": "ミーティングノートとチャット",
           "transcript": "全文の文字起こしを確認",
           "speakers": "誰が何を話したかを確認"
@@ -320,8 +320,8 @@
         }
       },
       "setupChoice": {
-        "title": "OpenWhispr のセットアップを選択",
-        "titleLineOne": "OpenWhispr の",
+        "title": "LocalWhispr のセットアップを選択",
+        "titleLineOne": "LocalWhispr の",
         "titleLineTwo": "セットアップを選択",
         "description": "働き方に合った方法を選んでください。",
         "unavailable": {
@@ -494,7 +494,7 @@
       "systemAudioDescription": "会議レコーダーが通話の相手側の音声（会議、講義、ポッドキャストなど）を聴けるようにします。後から設定で有効にできます。",
       "optional": "任意",
       "recommended": "推奨",
-      "accessibilityTroubleshooting": "システム設定 → アクセシビリティで、OpenWhisprのスイッチをオフにしてから再度オンにしてください。OpenWhisprがリストに表示されていない場合は、+ をクリックしてアプリケーションフォルダから追加してください。それでも解決しませんか？support@openwhispr.com までメールでお問い合わせください。"
+      "accessibilityTroubleshooting": "システム設定 → アクセシビリティで、LocalWhisprのスイッチをオフにしてから再度オンにしてください。LocalWhisprがリストに表示されていない場合は、+ をクリックしてアプリケーションフォルダから追加してください。それでも解決しませんか？support@openwhispr.com までメールでお問い合わせください。"
     },
     "activation": {
       "tapDescription": "押して開始/停止",
@@ -502,12 +502,12 @@
       "holdHotkey": "{{hotkey}} を押し続ける"
     },
     "useCase": {
-      "title": "OpenWhispr をどのように使いますか？",
-      "titleLineOne": "OpenWhisprを",
+      "title": "LocalWhispr をどのように使いますか？",
+      "titleLineOne": "LocalWhisprを",
       "titleLineTwo": "どう使いますか？",
       "description": "当てはまるものをすべて選んでください。それに合わせてセットアップします。",
       "noteLabel": "他に伝えておきたいことはありますか？",
-      "notePlaceholder": "OpenWhispr の使い方を教えてください（任意）",
+      "notePlaceholder": "LocalWhispr の使い方を教えてください（任意）",
       "proceedToSetup": "設定に進む",
       "options": {
         "dictation": {
@@ -541,15 +541,15 @@
       "return": "初期設定に戻る",
       "missingApp": "または＋でアプリを選択",
       "failed": "アクセスを確認できませんでした。",
-      "microphone": "「マイク」でOpenWhisprをオンにしてください。",
-      "accessibility": "OpenWhisprを「アクセシビリティ」にドラッグしてオンにしてください。",
-      "selectApp": "「プライバシーとセキュリティ」で「System & App Protection Override」を開き、OpenWhisprを選択してください。",
-      "systemAudio": "「システムオーディオの録音のみ」でOpenWhisprをオンにしてください。",
-      "screenContext": "OpenWhisprを「画面収録とシステムオーディオ録音」にドラッグしてオンにしてください。",
+      "microphone": "「マイク」でLocalWhisprをオンにしてください。",
+      "accessibility": "LocalWhisprを「アクセシビリティ」にドラッグしてオンにしてください。",
+      "selectApp": "「プライバシーとセキュリティ」で「System & App Protection Override」を開き、LocalWhisprを選択してください。",
+      "systemAudio": "「システムオーディオの録音のみ」でLocalWhisprをオンにしてください。",
+      "screenContext": "LocalWhisprを「画面収録とシステムオーディオ録音」にドラッグしてオンにしてください。",
       "settings": "設定を開く",
       "check": "再確認",
       "restart": "アプリを再起動",
-      "restartRequired": "画面アクセスを適用するにはOpenWhisprを再起動してください。"
+      "restartRequired": "画面アクセスを適用するにはLocalWhisprを再起動してください。"
     }
   },
   "streaming": {
@@ -571,7 +571,7 @@
     },
     "accessibilityMissing": {
       "title": "アクセシビリティの許可が必要です",
-      "description": "OpenWhispr が正しく動作するにはアクセシビリティの許可が必要です。以下で有効にしてください。"
+      "description": "LocalWhispr が正しく動作するにはアクセシビリティの許可が必要です。以下で有効にしてください。"
     },
     "history": {
       "couldNotLoadTitle": "履歴を読み込めませんでした",
@@ -745,7 +745,7 @@
           "modelNotFound": "AWS Bedrock はリージョン {{region}} で選択したモデルを見つけられませんでした。モデル ID とそのリージョンでの提供状況を確認してください。",
           "configurationRejected": "AWS Bedrock はリージョン {{region}} のモデル設定を拒否しました。モデル ID、推論プロファイル、リージョンを確認してください。",
           "notConfigured": "AWS Bedrock が正しく設定されていません。リージョンと AWS 認証情報を確認してください。",
-          "serviceUnavailable": "需要が高いため、AWS Bedrock は一時的に利用できません。これは OpenWhispr の障害ではなく AWS サービス側の問題です。数分後にもう一度お試しください。",
+          "serviceUnavailable": "需要が高いため、AWS Bedrock は一時的に利用できません。これは LocalWhispr の障害ではなく AWS サービス側の問題です。数分後にもう一度お試しください。",
           "throttled": "リクエストが多すぎるため、AWS Bedrock は一時的にリクエストを制限しています。少し待ってから再試行してください。続く場合は、AWS 管理者に Bedrock の使用量とクォータの確認を依頼してください。",
           "timeout": "AWS Bedrock が時間内に応答しませんでした。もう一度お試しください。続く場合は、インターネット接続と AWS Bedrock サービスの状態を確認してください。",
           "network": "AWS Bedrock に接続できませんでした。インターネット接続を確認して、もう一度お試しください。",
@@ -846,7 +846,7 @@
       "translit": "ラテン文字に翻字"
     },
     "elevenlabs": {
-      "keytermsNote": "OpenWhispr は辞書の用語のうち条件を満たすものを ElevenLabs に送信します。用語が含まれる場合、ElevenLabs の料金が 20% 高くなります。"
+      "keytermsNote": "LocalWhispr は辞書の用語のうち条件を満たすものを ElevenLabs に送信します。用語が含まれる場合、ElevenLabs の料金が 20% 高くなります。"
     },
     "zoom": {
       "premiumNote": "English Pro には Zoom Scribe のプレミアムモデルへのアクセスが必要です。"
@@ -940,22 +940,22 @@
         "notAppliedTitle": "選択範囲の編集を適用できませんでした",
         "changed": "処理中に選択したテキストまたは対象アプリが変更されました。置換は行われていません。",
         "expired": "選択範囲の編集が期限切れになりました。テキストを選択し直して再試行してください。",
-        "pasteFailed": "OpenWhispr は編集を生成しましたが、選択したテキストを置換できませんでした。",
-        "modifiersHeld": "OpenWhispr は編集を生成しましたが、修飾キー（Ctrl や Shift など）が押されたままだったため、適用されませんでした。編集内容はクリップボードにあります。",
-        "modifiersHeldClipboardFailed": "OpenWhispr は編集を生成しましたが、修飾キー（Ctrl や Shift など）が押されたままだったため、適用されず、クリップボードにもコピーできませんでした。",
-        "unavailable": "OpenWhispr は選択したテキストを安全に読み取れませんでした。アクセシビリティまたは入力自動化の権限を確認してください。",
+        "pasteFailed": "LocalWhispr は編集を生成しましたが、選択したテキストを置換できませんでした。",
+        "modifiersHeld": "LocalWhispr は編集を生成しましたが、修飾キー（Ctrl や Shift など）が押されたままだったため、適用されませんでした。編集内容はクリップボードにあります。",
+        "modifiersHeldClipboardFailed": "LocalWhispr は編集を生成しましたが、修飾キー（Ctrl や Shift など）が押されたままだったため、適用されず、クリップボードにもコピーできませんでした。",
+        "unavailable": "LocalWhispr は選択したテキストを安全に読み取れませんでした。アクセシビリティまたは入力自動化の権限を確認してください。",
         "tooLarge": "選択範囲が大きすぎます。6,000文字以内を選択してください。",
         "reasoningFailed": "AI は選択範囲の編集を完了できませんでした。元のテキストは変更されていません。",
         "invalidResponse": "AI が無効な編集応答を返しました。テキストは置き換えられていません。テキストを選択して、もう一度お試しください。",
         "emptyResponse": "AI が空の編集結果を返しました。テキストは置き換えられていません。より具体的な指示をお試しください。",
         "truncatedResponse": "AI が編集の完了前に停止しました。テキストは置き換えられていません。選択するテキストを減らしてお試しください。",
-        "wlCopyMissing": "OpenWhispr は編集を生成しましたが、このデスクトップでは Wayland アプリは wl-copy を通してしか貼り付けたテキストを読み取れません。編集を適用するには wl-clipboard をインストールしてください。",
-        "wlCopyFailed": "OpenWhispr は編集を生成しましたが、wl-copy が Wayland アプリ向けにコピーできなかったため、適用されませんでした。"
+        "wlCopyMissing": "LocalWhispr は編集を生成しましたが、このデスクトップでは Wayland アプリは wl-copy を通してしか貼り付けたテキストを読み取れません。編集を適用するには wl-clipboard をインストールしてください。",
+        "wlCopyFailed": "LocalWhispr は編集を生成しましたが、wl-copy が Wayland アプリ向けにコピーできなかったため、適用されませんでした。"
       },
       "pastePermission": {
         "title": "自動貼り付けを許可",
-        "description": "システム設定 → プライバシーとセキュリティ → アクセシビリティでOpenWhisprを有効にしてください。",
-        "settingsFailed": "設定を開けませんでした。システム設定 → プライバシーとセキュリティ → アクセシビリティを開き、OpenWhisprを有効にしてください。",
+        "description": "システム設定 → プライバシーとセキュリティ → アクセシビリティでLocalWhisprを有効にしてください。",
+        "settingsFailed": "設定を開けませんでした。システム設定 → プライバシーとセキュリティ → アクセシビリティを開き、LocalWhisprを有効にしてください。",
         "manualPaste": "下のボタンでテキストをコピーし、{{shortcut}}を押して貼り付けてください。",
         "openSettings": "設定を開く",
         "copyToClipboard": "テキストをコピー",
@@ -967,7 +967,7 @@
       "pasteFailed": {
         "title": "自動貼り付けに失敗しました"
       },
-      "interruptedRecordingRecovered": "このディクテーションの完了前に OpenWhispr が終了したため、録音を復元しました。",
+      "interruptedRecordingRecovered": "このディクテーションの完了前に LocalWhispr が終了したため、録音を復元しました。",
       "waylandClipboard": {
         "title": "文字起こしは貼り付けられませんでした",
         "wlCopyMissing": "このデスクトップでは、Wayland アプリは wl-copy を通してしか貼り付けたテキストを読み取れません。音声入力を貼り付けるには wl-clipboard をインストールしてください。",
@@ -1042,7 +1042,7 @@
       "micErrors": {
         "accessFailed": "マイクへのアクセスに失敗しました。もう一度お試しください。",
         "noMicrophones": "マイクが検出されませんでした。{{settingsPath}} でマイクを接続または選択してください。",
-        "permissionDenied": "権限が拒否されました。{{privacyPath}} を開いて OpenWhispr を許可してください。",
+        "permissionDenied": "権限が拒否されました。{{privacyPath}} を開いて LocalWhispr を許可してください。",
         "couldNotStart": "選択したマイクを開始できませんでした。{{settingsPath}} で入力デバイスを選択してから、テストを再実行してください。",
         "noActiveInput": "アクティブな音声入力が見つかりませんでした。{{settingsPath}} でマイクを選択してください。",
         "unknown": "マイクへのアクセスに失敗しました: {{error}}。別の入力デバイスを選択してもう一度お試しください。",
@@ -1354,13 +1354,13 @@
       "description": "文字起こしのクリーンアップ、コマンド処理、エラー修正を行いながら、あなたの話し方を維持します。",
       "assemblyAiCleanup": {
         "pickerOn": "AssemblyAI Dictation には通常の整形が含まれています。",
-        "pickerOff": "整形はオフです。OpenWhispr は元の発言を貼り付けます。",
+        "pickerOff": "整形はオフです。LocalWhispr は元の発言を貼り付けます。",
         "description": "AssemblyAI は整形済みの文章と元の発言の両方を返します。整形をオンにすると整形済みの文章が、オフにすると元の発言が貼り付けられます。",
         "standard": "通常の音声入力の整形",
         "included": "音声入力モデルに含まれています。別の整形モデルは不要です。",
         "advanced": "高度な整形",
         "summary": "カスタム指示やトーン・スタイル用に保存したプロバイダー",
-        "advancedHelp": "通常の整形は AssemblyAI が行います。カスタム指示やトーン・スタイルの適用に追加の整形が必要なときに OpenWhispr が使うプロバイダーを選択します。",
+        "advancedHelp": "通常の整形は AssemblyAI が行います。カスタム指示やトーン・スタイルの適用に追加の整形が必要なときに LocalWhispr が使うプロバイダーを選択します。",
         "saved": "保存済み",
         "modelNeeded": "ローカル整形モデルが必要です",
         "modelHelp": "トーンやカスタム指示を適用するには、ローカルモデルを選んでダウンロードしてください。通常の整形は AssemblyAI が行います。"
@@ -1368,19 +1368,15 @@
       "enableTextCleanup": "テキスト補正を有効にする",
       "enableTextCleanupDescription": "AI がフィラーワードを除去し、文法と句読点を整える",
       "modes": {
-        "openwhispr": "OpenWhispr Cloud",
         "providers": "自前のキー",
         "local": "ローカル",
         "selfHosted": "セルフホスト",
-        "openwhisprDesc": "信頼できる精度。設定不要。",
         "providersDesc": "自分の API キーで、お好みの LLM プロバイダーに接続します。",
         "localDesc": "端末上のモデル。完全プライベート。",
         "selfHostedDesc": "自前サーバーをネットワーク上に。",
         "enterprise": "エンタープライズ",
         "enterpriseDesc": "組織のクラウドアカウントを使用 (AWS, Azure, GCP)。"
       },
-      "openwhisprCloud": "OpenWhispr Cloud",
-      "openwhisprCloudDescription": "信頼できる精度。設定不要。",
       "title": "AI テキスト補正",
       "toasts": {
         "switchedCustom": {
@@ -1476,7 +1472,7 @@
       "appearance": {
         "auto": "自動",
         "dark": "ダーク",
-        "description": "OpenWhispr の外観を設定",
+        "description": "LocalWhispr の外観を設定",
         "light": "ライト",
         "theme": "テーマ",
         "themeDescription": "ライト、ダーク、またはシステムに合わせる",
@@ -1507,11 +1503,10 @@
         "linuxPttSetupDescription": "キーボード入力デバイスへのアクセス権が必要です。",
         "linuxPttSetupNote": "コマンド実行後、Linux のユーザーアカウントからログアウトし、再度ログインしてください。",
         "hyprlandConfigWriteWarningTitle": "Hyprland のキーバインドは永続化されません",
-        "hyprlandConfigWriteWarningDescription": "OpenWhispr は {{path}} に書き込めないため、Hyprland の設定を再読み込みするとキーバインドは維持されません。ファイルが存在し、書き込み可能であることを確認してください。",
-        "hyprlandUnbindDescription": "Hyprland では、OpenWhispr が選択したショートカットを使用します。同じキーの組み合わせを使う既存の Hyprland バインドは、OpenWhispr がショートカットを登録すると解除されます。",
+        "hyprlandConfigWriteWarningDescription": "LocalWhispr は {{path}} に書き込めないため、Hyprland の設定を再読み込みするとキーバインドは維持されません。ファイルが存在し、書き込み可能であることを確認してください。",
+        "hyprlandUnbindDescription": "Hyprland では、LocalWhispr が選択したショートカットを使用します。同じキーの組み合わせを使う既存の Hyprland バインドは、LocalWhispr がショートカットを登録すると解除されます。",
         "waylandXWaylandOnlyTitle": "Wayland アプリではコンポジターのショートカット設定または入力アクセスが必要です",
-        "waylandXWaylandOnlyDescription": "この Wayland デスクトップでは、XWayland ウィンドウにフォーカスがある間のみショートカットを検出できます。すべてのアプリで音声入力するには、コンポジター設定に次のコマンドを割り当ててください:",
-        "waylandInputGroupOption": "または、キーボード入力デバイスへのアクセスを許可して OpenWhispr のタップ・ホールド両方のショートカットを直接有効にします（実行後に一度ログアウトして再ログインしてください）:"
+        "waylandXWaylandOnlyDescription": "この Wayland デスクトップでは、XWayland ウィンドウにフォーカスがある間のみショートカットを検出できます。すべてのアプリで音声入力するには、コンポジター設定に次のコマンドを割り当ててください:"
       },
       "meetingHotkey": {
         "title": "ミーティングモードホットキー",
@@ -1537,7 +1532,7 @@
       },
       "notifications": {
         "title": "通知",
-        "description": "OpenWhispr が表示できる通知を設定します",
+        "description": "LocalWhispr が表示できる通知を設定します",
         "disableAll": "すべての通知を無効にする",
         "disableAllDescription": "エラーメッセージ以外をすべて消音にする",
         "meetingDetection": "会議の検出",
@@ -1557,14 +1552,14 @@
       },
       "startup": {
         "launchAtLogin": "ログイン時に起動",
-        "launchAtLoginDescription": "ログイン時に OpenWhispr をバックグラウンドで起動します",
+        "launchAtLoginDescription": "ログイン時に LocalWhispr をバックグラウンドで起動します",
         "title": "起動設定",
-        "description": "OpenWhispr の起動時の動作を制御",
+        "description": "LocalWhispr の起動時の動作を制御",
         "startMinimized": "最小化で起動",
         "startMinimizedDescription": "コントロールパネルウィンドウを表示せずに起動",
         "needsApproval": {
           "title": "システム設定での許可が必要です",
-          "description": "macOS は OpenWhispr をログイン項目として登録しましたが、「ログイン項目」での許可を待っています。",
+          "description": "macOS は LocalWhispr をログイン項目として登録しましたが、「ログイン項目」での許可を待っています。",
           "action": "ログイン項目を開く"
         }
       },
@@ -1616,7 +1611,7 @@
           "group": {
             "step1Title": "ユーザーを input グループに追加",
             "step2Title": "ログアウトして再ログイン",
-            "step2Desc": "グループの変更は新しいセッションでのみ有効になります。デスクトップからログアウトし、再ログインしてから OpenWhispr を開き直してください。"
+            "step2Desc": "グループの変更は新しいセッションでのみ有効になります。デスクトップからログアウトし、再ログインしてから LocalWhispr を開き直してください。"
           },
           "service": {
             "step1Title": "サービスディレクトリを作成",
@@ -1640,7 +1635,7 @@
           "manualTitle": "設定に以下を追加してください",
           "manualDesc": "ご自身で設定してからリビルドしてください。",
           "flakeTitle": "flakeからインストールする場合",
-          "flakeDesc": "flakeからOpenWhisprをインストールする場合、programs.openwhispr.enableを有効にするとydotool、uinputモジュール、グループのメンバーシップが自動で設定されます。",
+          "flakeDesc": "flakeからLocalWhisprをインストールする場合、programs.openwhispr.enableを有効にするとydotool、uinputモジュール、グループのメンバーシップが自動で設定されます。",
           "rebuildNote": "sudo nixos-rebuild switchを実行し、グループの変更と/dev/uinputのルールを反映させるためにログアウト後に再ログインしてください。<you>はあなたのユーザー名に置き換えてください。"
         },
         "wlCopyDesc": "このデスクトップで Wayland アプリが貼り付けるテキストを読み取るクリップボードツール"
@@ -1660,13 +1655,13 @@
     "permissions": {
       "accessibilityDescription": "文字起こし後の自動貼り付けに必要",
       "accessibilityTitle": "アクセシビリティ",
-      "description": "OpenWhispr の正常動作に必要なシステム権限をテスト・管理",
+      "description": "LocalWhispr の正常動作に必要なシステム権限をテスト・管理",
       "microphoneDescription": "ディクテーションと文字起こしのためにあなたの声を録音します",
       "microphoneTitle": "マイク",
       "resetAccessibility": {
-        "description": "OpenWhispr をアクセシビリティの権限から削除します。システム設定 > プライバシーとセキュリティ > アクセシビリティ で再度許可する必要があります。",
+        "description": "LocalWhispr をアクセシビリティの権限から削除します。システム設定 > プライバシーとセキュリティ > アクセシビリティ で再度許可する必要があります。",
         "label": "アクセシビリティの権限をリセット",
-        "rowDescription": "アプリの再インストールや再ビルド後の問題を修正するために、システム設定で OpenWhispr を削除してから再追加",
+        "rowDescription": "アプリの再インストールや再ビルド後の問題を修正するために、システム設定で LocalWhispr を削除してから再追加",
         "title": "アクセシビリティの権限をリセット"
       },
       "optional": "任意",
@@ -1692,7 +1687,7 @@
       "leaderboardRequiresAccount": "リーダーボードへの参加を管理するにはサインインしてください。",
       "leaderboardRequiresHistory": "リーダーボードに参加する前にデータ保持を有効にしてください。",
       "usageAnalytics": "使用状況の分析",
-      "usageAnalyticsDescription": "匿名のパフォーマンスデータを共有して OpenWhispr の改善にご協力ください。文字起こしの内容は送信されません。タイミングとエラーデータのみです。",
+      "usageAnalyticsDescription": "匿名のパフォーマンスデータを共有して LocalWhispr の改善にご協力ください。文字起こしの内容は送信されません。タイミングとエラーデータのみです。",
       "dataRetention": "データ保持",
       "dataRetentionDescription": "文字起こしと音声を履歴にローカル保存します。無効にすると、文字起こしは貼り付けられますが保存されません。",
       "transcriptRetention": "文字起こしの保持",
@@ -1751,19 +1746,15 @@
     "transcription": {
       "customSetup": "カスタム設定",
       "customSetupDescription": "独自のプロバイダーと API キーを使用。",
-      "description": "OpenWhispr の音声文字起こし方法を選択",
+      "description": "LocalWhispr の音声文字起こし方法を選択",
       "modes": {
-        "openwhispr": "OpenWhispr Cloud",
         "providers": "クラウドプロバイダー",
         "local": "ローカル",
         "selfHosted": "セルフホスト",
-        "openwhisprDesc": "信頼できる精度。設定不要。",
         "providersDesc": "自分のAPIキーを使用。",
         "localDesc": "端末上のモデル。完全プライベート。",
         "selfHostedDesc": "自前サーバーをネットワーク上に。"
       },
-      "openwhisprCloud": "OpenWhispr Cloud",
-      "openwhisprCloudDescription": "信頼できる精度。設定不要。",
       "title": "音声テキスト変換",
       "toasts": {
         "switchedCustom": {
@@ -1845,8 +1836,7 @@
             "info": "区間を連結するときに途切れないよう、次の区間に延長する音声の長さです。"
           }
         }
-      },
-      "meetingCloudSignedOut": "サインアウト中は OpenWhispr Cloud でノート録音を開始できません。上で別のエンジンを選択してください。"
+      }
     },
     "selfHosted": {
       "endpointUrl": "エンドポイント URL",
@@ -1862,7 +1852,7 @@
       "headerErrors": {
         "missingName": "ヘッダー名を入力してください。",
         "invalidName": "ヘッダー名にスペース、コロン、その他の区切り文字は使えません。",
-        "reserved": "このヘッダーは OpenWhispr が自動で設定します。",
+        "reserved": "このヘッダーは LocalWhispr が自動で設定します。",
         "invalidValue": "この値には、ヘッダーで送れない文字（曲がった引用符など）が含まれています。"
       }
     }
@@ -2636,14 +2626,14 @@
       },
       "systemAudioStopped": {
         "title": "会議の音声が停止しました",
-        "description": "OpenWhispr は他の参加者の音声を取り込めなくなりました。録音を停止してもう一度開始するか、音声出力デバイスを確認してください。"
+        "description": "LocalWhispr は他の参加者の音声を取り込めなくなりました。録音を停止してもう一度開始するか、音声出力デバイスを確認してください。"
       },
       "systemAudioQuiet": {
         "title": "会議の音声が無音になりました",
         "description": "数分間、誰の声も検出されていません。通話が続いている場合は、音声出力デバイスを確認してください。"
       },
       "externalAttendeesBlocked": "この会議には組織外の参加者がいます。組織のポリシーにより、この会議の文字起こしは許可されていません。",
-      "externalAttendeesUnverifiable": "OpenWhispr は招待者全員の所属を確認できませんでした。組織で文字起こしが許可されているのは内部会議のみです。",
+      "externalAttendeesUnverifiable": "LocalWhispr は招待者全員の所属を確認できませんでした。組織で文字起こしが許可されているのは内部会議のみです。",
       "stoppedSarvamKeyChanged": "Sarvam の API キーが変更されたため、録音を停止しました。",
       "recordingInAnotherNote": "別のノートで録音中です。ここで録音を開始するには、先にそちらの録音を停止してください。",
       "recordingSwitched": "このミーティングを文字起こしするため、「{{title}}」の録音を停止しました。",
@@ -2838,7 +2828,7 @@
       "duplicate": "このトリガーのスニペットは既に存在します",
       "emptyTitle": "同じことを言うのは",
       "emptyTitleAccent": "一度だけ",
-      "emptyDescription": "トリガーワードを話すと、OpenWhisprが保存した内容に置き換えます。URL、自己紹介、署名、プロンプトなど。",
+      "emptyDescription": "トリガーワードを話すと、LocalWhisprが保存した内容に置き換えます。URL、自己紹介、署名、プロンプトなど。",
       "new": "新規スニペット",
       "examples": {
         "linkedinTrigger": "私のLinkedIn",
@@ -3095,7 +3085,7 @@
       "visionModelDescription": "スクリーンショット付きのコマンドを、画像対応の別モデルに振り分けます。",
       "permissionTitle": "画面収録",
       "permissionDescription": "画面をキャプチャするには macOS の画面収録の許可が必要です。",
-      "relaunchHint": "画面収録の許可は OpenWhispr の実行中に付与されました。スクリーンショットのキャプチャを開始するには、OpenWhispr を終了して再度開いてください。"
+      "relaunchHint": "画面収録の許可は LocalWhispr の実行中に付与されました。スクリーンショットのキャプチャを開始するには、LocalWhispr を終了して再度開いてください。"
     },
     "prompt": {
       "title": "アシスタントプロンプト",
@@ -3412,15 +3402,15 @@
       "disconnectConfirm": "{{email}} を切断しますか？",
       "disconnectDescription": "このカレンダーからの会議メモは記録されなくなります。",
       "systemAudioRequired": "システムオーディオの権限が必要です",
-      "systemAudioDescription": "会議を文字起こしするには、OpenWhispr に他の参加者の音声を録音するためのシステムオーディオの権限が必要です。画面を録画することはありません。システム設定に移動して有効にします。",
+      "systemAudioDescription": "会議を文字起こしするには、LocalWhispr に他の参加者の音声を録音するためのシステムオーディオの権限が必要です。画面を録画することはありません。システム設定に移動して有効にします。",
       "openSettings": "システム設定を開く",
       "connectFailed": "接続に失敗しました",
       "connectFailedDescription": "Google Calendar への接続中にエラーが発生しました。もう一度お試しください。",
       "browser": {
         "connectedTitle": "Google カレンダーが接続されました",
-        "connectedBody": "このタブを閉じてOpenWhisprに戻ることができます。",
+        "connectedBody": "このタブを閉じてLocalWhisprに戻ることができます。",
         "failedTitle": "Google カレンダーは接続されませんでした",
-        "failedBody": "OpenWhisprに戻ってもう一度お試しください。"
+        "failedBody": "LocalWhisprに戻ってもう一度お試しください。"
       }
     },
     "microsoftCalendar": {
@@ -3435,13 +3425,13 @@
       "disconnectConfirm": "{{email}} を切断しますか？",
       "disconnectDescription": "このカレンダーからの会議メモは記録されなくなります。",
       "connectFailed": "接続に失敗しました",
-      "identityConflict": "このメールアドレスはこのデバイスですでに連携されています。元の Microsoft アカウントを選択するか、先に OpenWhispr でそのカレンダーの連携を解除してください。",
+      "identityConflict": "このメールアドレスはこのデバイスですでに連携されています。元の Microsoft アカウントを選択するか、先に LocalWhispr でそのカレンダーの連携を解除してください。",
       "connectFailedDescription": "Microsoft Calendar への接続中にエラーが発生しました。もう一度お試しください。",
       "browser": {
         "connectedTitle": "Microsoft カレンダーが接続されました",
-        "connectedBody": "このタブを閉じてOpenWhisprに戻ることができます。",
+        "connectedBody": "このタブを閉じてLocalWhisprに戻ることができます。",
         "failedTitle": "Microsoft カレンダーは接続されませんでした",
-        "failedBody": "OpenWhisprに戻ってもう一度お試しください。"
+        "failedBody": "LocalWhisprに戻ってもう一度お試しください。"
       }
     },
     "appleCalendar": {
@@ -3453,10 +3443,10 @@
       "disconnectConfirm": "Apple カレンダーを切断しますか？",
       "disconnectDescription": "Apple カレンダーからの会議メモは記録されなくなります。",
       "permissionDenied": "カレンダーへのアクセスが必要です",
-      "permissionDeniedDescription": "会議を検出するには、OpenWhispr にカレンダーへのアクセスが必要です。システム設定の「プライバシーとセキュリティ」→「カレンダー」で OpenWhispr を有効にしてください。",
+      "permissionDeniedDescription": "会議を検出するには、LocalWhispr にカレンダーへのアクセスが必要です。システム設定の「プライバシーとセキュリティ」→「カレンダー」で LocalWhispr を有効にしてください。",
       "openSettings": "システム設定を開く",
       "connectFailed": "接続に失敗しました",
-      "connectFailedDescription": "Calendar.app への接続中にエラーが発生しました。OpenWhispr を再起動してもう一度お試しください。"
+      "connectFailedDescription": "Calendar.app への接続中にエラーが発生しました。LocalWhispr を再起動してもう一度お試しください。"
     },
     "api": {
       "description": "プログラムからのアクセス用にAPIキーを管理",
@@ -3476,7 +3466,7 @@
       "upgrade": "アップグレード"
     },
     "notABot": {
-      "description": "OpenWhispr はシステムから直接オーディオをキャプチャします — 参加者としてミーティングに参加することはありません。カレンダーを接続して、通常通りノートを取るだけです。"
+      "description": "LocalWhispr はシステムから直接オーディオをキャプチャします — 参加者としてミーティングに参加することはありません。カレンダーを接続して、通常通りノートを取るだけです。"
     },
     "nav": {
       "label": "連携セクション",
@@ -3527,7 +3517,7 @@
         "reconnect_needed": "設定でSlackを再接続する必要があります。",
         "connection_changed": "送信前にSlackの接続が変わったため、何も送信されませんでした。",
         "rate_limited": "Slackが混み合っています。しばらくしてからもう一度お試しください。",
-        "missing_scope": "OpenWhisprにはそこに投稿する権限がありません。設定でSlackを再接続してください。",
+        "missing_scope": "LocalWhisprにはそこに投稿する権限がありません。設定でSlackを再接続してください。",
         "msg_too_long": "メッセージがSlackには長すぎます（整形後で最大12,000文字）。",
         "no_text": "メッセージが空です。",
         "network": "Slackに接続できませんでした。何も送信されていません。",
@@ -3546,9 +3536,9 @@
           "connection_changed": "投稿前にGitHubの接続が変わったため、何も投稿されませんでした。",
           "credential_save_failed": "このコンピューターにGitHubのログイン情報を保存できませんでした。何も投稿されていません。もう一度お試しください。",
           "generic": "問題が発生しました。GitHubには何も投稿されていません。",
-          "not_installed": "このリポジトリにはOpenWhisprのGitHub Appがインストールされていません。設定で追加してください。何も投稿されていません。",
-          "repo_unlisted": "このリポジトリにOpenWhisprのGitHub Appがインストールされているか確認できませんでした。リポジトリ名を確認してください。何も投稿されていません。",
-          "no_repositories": "OpenWhisprのGitHub Appにリポジトリがまだ選択されていません。設定で選択してください。何も投稿されていません。",
+          "not_installed": "このリポジトリにはLocalWhisprのGitHub Appがインストールされていません。設定で追加してください。何も投稿されていません。",
+          "repo_unlisted": "このリポジトリにLocalWhisprのGitHub Appがインストールされているか確認できませんでした。リポジトリ名を確認してください。何も投稿されていません。",
+          "no_repositories": "LocalWhisprのGitHub Appにリポジトリがまだ選択されていません。設定で選択してください。何も投稿されていません。",
           "forbidden": "このリポジトリでこの操作を行う権限がありません。何も投稿されていません。",
           "not_found": "Issueまたはプルリクエストが見つかりませんでした。何も投稿されていません。",
           "issues_disabled": "このリポジトリではIssueが無効になっています。何も投稿されていません。",
@@ -3593,7 +3583,7 @@
           "wrong_workspace": "そのIssueは別のLinearワークスペースにあります。何も送信されていません。",
           "invalid_reference": "それはLinearのIssueではありません。何も送信されていません。",
           "refused": "Linearがリクエストを拒否しました。何も送信されていません。",
-          "unknown_action": "OpenWhisprはLinearでその操作を行えません。何も送信されていません。",
+          "unknown_action": "LocalWhisprはLinearでその操作を行えません。何も送信されていません。",
           "generic": "問題が発生しました。Linearには何も送信されていません。"
         },
         "salesforce": {
@@ -3606,7 +3596,7 @@
           "invalid_input": "Salesforceはこの内容を受け付けませんでした。何も送信されていません。",
           "too_long": "Salesforceには長すぎます。何も送信されていません。",
           "refused": "Salesforceがリクエストを拒否しました。何も送信されていません。",
-          "unknown_action": "OpenWhisprはSalesforceでその操作を行えません。何も送信されていません。",
+          "unknown_action": "LocalWhisprはSalesforceでその操作を行えません。何も送信されていません。",
           "generic": "問題が発生しました。Salesforceには何も送信されていません。",
           "stale_record": "確認後にSalesforceのデータが変更されました。更新して再確認してください。",
           "source_unavailable": "元のノートが見つからないか、アクセスできません。",
@@ -3760,7 +3750,7 @@
         "disconnect_failed": "Slackの接続を解除できませんでした。もう一度お試しください。",
         "token_exchange_failed": "Slackの接続が完了しませんでした。もう一度お試しください。",
         "connection_changed": "接続中にアカウントまたはSlackの接続が変わりました。もう一度お試しください。",
-        "signed_out": "Slackを接続するにはOpenWhisprにサインインしてください。",
+        "signed_out": "Slackを接続するにはLocalWhisprにサインインしてください。",
         "policy_blocked": "組織によってコネクタが無効にされています。",
         "policy_unavailable": "組織の設定を確認できませんでした。もう一度お試しください。",
         "token_missing": "Slackに接続するにはトークンを貼り付けてください。",
@@ -3783,7 +3773,7 @@
       "connectedAs_unknown": "{{account}} として接続済み",
       "needsReconnect": "GitHubを再接続する必要があります。",
       "reviewOnGithub": "GitHubで確認",
-      "disconnectedHint": "このコンピューターから接続を解除しました。GitHub側でOpenWhisprの認可を削除するまで、認可はGitHubに残ります。",
+      "disconnectedHint": "このコンピューターから接続を解除しました。GitHub側でLocalWhisprの認可を削除するまで、認可はGitHubに残ります。",
       "errors": {
         "connect_failed": "GitHubを接続できませんでした。もう一度お試しください。",
         "disconnect_failed": "GitHubの接続を解除できませんでした。もう一度お試しください。",
@@ -3791,7 +3781,7 @@
         "token_exchange_failed": "GitHubの接続が完了しませんでした。もう一度お試しください。",
         "not_configured": "このビルドではGitHubを利用できません。",
         "connection_changed": "接続中にアカウントまたはGitHubの接続が変わりました。もう一度お試しください。",
-        "signed_out": "GitHubを接続するにはOpenWhisprにサインインしてください。",
+        "signed_out": "GitHubを接続するにはLocalWhisprにサインインしてください。",
         "policy_blocked": "組織によってコネクタが無効にされています。",
         "policy_unavailable": "組織の設定を確認できませんでした。もう一度お試しください。",
         "code_expired": "コードの有効期限が切れました。もう一度お試しください。",
@@ -3817,32 +3807,32 @@
       "connect": "接続",
       "reconnect": "再接続",
       "disconnect": "接続を解除",
-      "connecting": "ブラウザで接続を完了してください… Googleでアクセスがブロックされたと表示された場合は、組織のGoogle管理者がOpenWhisprを許可する必要があります。",
+      "connecting": "ブラウザで接続を完了してください… Googleでアクセスがブロックされたと表示された場合は、組織のGoogle管理者がLocalWhisprを許可する必要があります。",
       "connectedAs": "{{account}} として接続済み",
       "needsReconnect": "Gmailを再接続する必要があります。",
-      "grantKept": "接続を解除しました。Google カレンダーが同じ Google の権限を使用しているため、Google カレンダーの接続も解除するまで、OpenWhispr は Google アカウントに表示されたままになります。",
+      "grantKept": "接続を解除しました。Google カレンダーが同じ Google の権限を使用しているため、Google カレンダーの接続も解除するまで、LocalWhispr は Google アカウントに表示されたままになります。",
       "errors": {
         "connect_failed": "Gmailを接続できませんでした。もう一度お試しください。",
         "disconnect_failed": "Gmailの接続を解除できませんでした。もう一度お試しください。",
         "oauth_denied": "アクセスが許可されなかったため、Gmailは接続されませんでした。",
-        "oauth_timeout": "接続に時間がかかりすぎました。Googleでアクセスがブロックされたと表示された場合は、OpenWhisprを許可するよう組織のGoogle管理者に依頼してください。それ以外の場合は、もう一度お試しください。",
+        "oauth_timeout": "接続に時間がかかりすぎました。Googleでアクセスがブロックされたと表示された場合は、LocalWhisprを許可するよう組織のGoogle管理者に依頼してください。それ以外の場合は、もう一度お試しください。",
         "oauth_state_mismatch": "そのサインインリンクは期限切れでした。もう一度お試しください。",
-        "ports_busy": "OpenWhisprが接続に必要なポートを別のアプリが使用しています。そのアプリを閉じてから、もう一度お試しください。",
+        "ports_busy": "LocalWhisprが接続に必要なポートを別のアプリが使用しています。そのアプリを閉じてから、もう一度お試しください。",
         "token_exchange_failed": "Googleの接続が完了しませんでした。もう一度お試しください。",
         "not_configured": "このビルドではGmailを利用できません。",
         "connection_changed": "接続中にアカウントまたはGmailの接続が変わりました。もう一度お試しください。",
-        "signed_out": "Gmailを接続するにはOpenWhisprにサインインしてください。",
+        "signed_out": "Gmailを接続するにはLocalWhisprにサインインしてください。",
         "policy_blocked": "組織によってコネクタが無効にされています。",
         "policy_unavailable": "組織の設定を確認できませんでした。もう一度お試しください。",
         "permission_not_granted": "メール送信の権限が許可されなかったため、Gmailは接続されませんでした。もう一度接続し、その権限をオンのままにしてください。",
         "email_not_verified": "このアカウントのメールアドレスがGoogleで確認されていないため、Gmailは接続されませんでした。",
-        "domain_policy": "組織のGoogle管理者がこのアプリをブロックしています。OpenWhisprを許可するよう管理者に依頼してください。"
+        "domain_policy": "組織のGoogle管理者がこのアプリをブロックしています。LocalWhisprを許可するよう管理者に依頼してください。"
       },
       "browser": {
         "connectedTitle": "Gmailが接続されました",
-        "connectedBody": "このタブを閉じてOpenWhisprに戻ることができます。",
+        "connectedBody": "このタブを閉じてLocalWhisprに戻ることができます。",
         "failedTitle": "Gmailは接続されませんでした",
-        "failedBody": "OpenWhisprに戻ってもう一度お試しください。"
+        "failedBody": "LocalWhisprに戻ってもう一度お試しください。"
       }
     },
     "linear": {
@@ -3865,7 +3855,7 @@
         "disconnect_failed": "Linearの接続を解除できませんでした。もう一度お試しください。",
         "token_exchange_failed": "Linearの接続が完了しませんでした。もう一度お試しください。",
         "connection_changed": "接続中にアカウントまたはLinearの接続が変わりました。もう一度お試しください。",
-        "signed_out": "Linearを接続するにはOpenWhisprにサインインしてください。",
+        "signed_out": "Linearを接続するにはLocalWhisprにサインインしてください。",
         "policy_blocked": "組織によってコネクタが無効にされています。",
         "policy_unavailable": "組織の設定を確認できませんでした。もう一度お試しください。",
         "token_missing": "Linearに接続するにはAPIキーを貼り付けてください。",
@@ -3959,8 +3949,8 @@
           "connection_changed": "GitHubの接続が変わりました。",
           "credential_save_failed": "このコンピューターにGitHubのログイン情報を保存できませんでした。",
           "generic": "GitHubでうまくいきませんでした。",
-          "not_installed": "そこにはOpenWhisprのGitHub Appがインストールされていません。",
-          "repo_unlisted": "そこにOpenWhisprのGitHub Appがインストールされているか確認できませんでした。",
+          "not_installed": "そこにはLocalWhisprのGitHub Appがインストールされていません。",
+          "repo_unlisted": "そこにLocalWhisprのGitHub Appがインストールされているか確認できませんでした。",
           "no_repositories": "GitHubのリポジトリがまだ選択されていません。",
           "forbidden": "そのリポジトリでの権限がありません。",
           "not_found": "そのIssueまたはプルリクエストが見つかりませんでした。",
@@ -4059,11 +4049,11 @@
         "oauth_denied": "アクセスが許可されなかったため、Salesforceは接続されませんでした。",
         "oauth_timeout": "接続に時間がかかりすぎました。もう一度お試しください。",
         "oauth_state_mismatch": "そのサインインリンクは期限切れでした。もう一度お試しください。",
-        "ports_busy": "OpenWhisprが接続に必要なポートを別のアプリが使用しています。そのアプリを閉じてから、もう一度お試しください。",
+        "ports_busy": "LocalWhisprが接続に必要なポートを別のアプリが使用しています。そのアプリを閉じてから、もう一度お試しください。",
         "token_exchange_failed": "Salesforceの接続が完了しませんでした。もう一度お試しください。",
         "not_configured": "このビルドではSalesforceを利用できません。",
         "connection_changed": "接続中にアカウントまたはSalesforceの接続が変わりました。もう一度お試しください。",
-        "signed_out": "Salesforceを接続するにはOpenWhisprにサインインしてください。",
+        "signed_out": "Salesforceを接続するにはLocalWhisprにサインインしてください。",
         "policy_blocked": "組織によってコネクタが無効にされています。",
         "policy_unavailable": "組織の設定を確認できませんでした。もう一度お試しください。",
         "permission_not_granted": "すべての権限が許可されなかったため、Salesforceは接続されませんでした。もう一度接続し、すべて許可してください。",
@@ -4071,19 +4061,19 @@
       },
       "browser": {
         "connectedTitle": "Salesforceが接続されました",
-        "connectedBody": "このタブを閉じてOpenWhisprに戻ることができます。",
+        "connectedBody": "このタブを閉じてLocalWhisprに戻ることができます。",
         "failedTitle": "Salesforceは接続されませんでした",
-        "failedBody": "OpenWhisprに戻ってもう一度お試しください。"
+        "failedBody": "LocalWhisprに戻ってもう一度お試しください。"
       },
       "notes": {
         "updateExisting": "保存済みの活動を更新します。別のタスクは作成されません。",
         "earlierAttemptUncertain": "以前の試行ですでにSalesforceに保存されている可能性があります。もう一度送信する前に、Salesforceでレコードを確認してください。",
         "replacesMissing": "以前保存した活動はSalesforceのこのレコードにもうないか、表示できなくなったため、新しい活動が作成されます。",
-        "editedInSalesforce": "この活動は、OpenWhisprが保存した後にSalesforceで編集されました。送信するとその編集は置き換えられます。",
+        "editedInSalesforce": "この活動は、LocalWhisprが保存した後にSalesforceで編集されました。送信するとその編集は置き換えられます。",
         "sourceNote": "メモ「{{title}}」から。",
         "sourceNoteUntitled": "タイトルのないメモから。"
       },
-      "provenance": "出典: OpenWhispr — {{title}}{{date}}",
+      "provenance": "出典: LocalWhispr — {{title}}{{date}}",
       "briefing": {
         "untitledRecord": "選択したSalesforceレコード",
         "retrieved": "取得日時: {{time}}",
@@ -4199,7 +4189,7 @@
       "more": "{{name}}のその他の操作",
       "files": "ファイル",
       "copyFile": "{{path}}をコピー",
-      "neverRun": "OpenWhisprはスクリプトを実行しません",
+      "neverRun": "LocalWhisprはスクリプトを実行しません",
       "uninstall": "アンインストール",
       "uninstallConfirm": "{{name}}をアンインストールしますか？このコンピューターから削除されます。",
       "problem": "このスキルは修正するまで使えません: {{reason}}",
@@ -4221,7 +4211,7 @@
       "revealFailed": "スキルのフォルダーが見つかりませんでした",
       "writeFailed": "スキルを保存できませんでした",
       "writeFailedNoSpace": "ディスクの空き容量がありません。",
-      "writeFailedPermission": "OpenWhisprがスキルフォルダーに書き込めません。",
+      "writeFailedPermission": "LocalWhisprがスキルフォルダーに書き込めません。",
       "loadFailed": "スキルを読み込めませんでした"
     },
     "manage": {
@@ -4307,7 +4297,7 @@
       "reservedWord": "「claude」または「anthropic」を含む名前はClaudeにアップロードできません",
       "longBody": "指示が500行を超えているため、アシスタントの動作が遅くなることがあります",
       "longDescription": "説明が300文字を超えています。短い説明のほうが確実に選ばれます",
-      "unknownKeys": "先頭に追加の情報があります。OpenWhisprは保持しますが使用しません"
+      "unknownKeys": "先頭に追加の情報があります。LocalWhisprは保持しますが使用しません"
     },
     "recommended": {
       "action-items-to-linear": {
@@ -4389,7 +4379,7 @@
     "systemAudioRequired": "他の参加者の音声を録音するには、システムオーディオの権限が必要です。",
     "openSettings": "システム設定を開く",
     "connectCalendar": "カレンダーを接続",
-    "connectCalendarDescription": "OpenWhispr を離れずに会議を確認して参加できます。",
+    "connectCalendarDescription": "LocalWhispr を離れずに会議を確認して参加できます。",
     "finishInBrowser": "ブラウザで接続を完了してください…"
   },
   "commandSearch": {
@@ -4605,20 +4595,20 @@
       }
     },
     "setup": {
-      "introTitle": "OpenWhispr を\nあなたの話し方に",
+      "introTitle": "LocalWhispr を\nあなたの話し方に",
       "introDescription": "アプリごとにトーンとスタイルを設定します。",
       "personalize": "パーソナライズする",
-      "cleanupOffTitle": "あなたの書き方を\nOpenWhispr に",
+      "cleanupOffTitle": "あなたの書き方を\nLocalWhispr に",
       "cleanupOffDescription": "テキスト補正をオンにして、アプリごとにトーンとスタイルを設定します。",
       "stepDescription": "いちばん自分らしい例を選んでください。",
       "progress": "ステップ {{current}}/{{total}}",
       "finish": "完了"
     },
     "banner": {
-      "title": "あなたの書き方を OpenWhispr に教えましょう",
+      "title": "あなたの書き方を LocalWhispr に教えましょう",
       "description": "仕事にも、友だちにも、その間のすべてにも、好みのトーンを設定できます。",
       "start": "始める",
-      "cleanupOffTitle": "あなたの書き方を OpenWhispr に",
+      "cleanupOffTitle": "あなたの書き方を LocalWhispr に",
       "cleanupOffDescription": "テキスト補正をオンにして、メッセージやメールなどのトーンを選びましょう。",
       "notNow": "後で",
       "decoration": "言葉は、あなたらしく。何を書くときも、誰に書くときも。"
@@ -4770,7 +4760,7 @@
         "timeout": "音声プロバイダーが時間内に応答しませんでした。ネットワークまたは VPN を確認してください。",
         "credentialMissing": "この接続に必要な認証情報がこのデバイスに登録されていません。",
         "configChanged": "組織がこの音声設定を変更しました。セットアップを開き直して、もう一度お試しください。",
-        "protocolFailed": "音声プロバイダーが OpenWhispr で対応していない形式で応答しました。デプロイとプロトコルを確認してください。",
+        "protocolFailed": "音声プロバイダーが LocalWhispr で対応していない形式で応答しました。デプロイとプロトコルを確認してください。",
         "networkFailed": "音声プロバイダーに接続できませんでした。ネットワーク、VPN、DNS を確認してください。",
         "secureStorageUnavailable": "このデバイスには安全な認証情報ストレージがありません。Linux ではキーリング（GNOME Keyring や KWallet など）をインストールしてロックを解除し、もう一度お試しください。"
       },
@@ -4782,19 +4772,19 @@
         "rateLimited": "テストのリクエストが多すぎます。数分待ってからもう一度お試しください。"
       },
       "bootstrapNotProtected": "ブートストラップファイルはあなたが所有し、あなただけが読み取れる必要があります。IT 部門に再配布を依頼してください。",
-      "bootstrapUnreadable": "OpenWhispr がブートストラップファイルを読み取れません。あなたのアカウントで読み取れるよう IT 部門に依頼してください。",
+      "bootstrapUnreadable": "LocalWhispr がブートストラップファイルを読み取れません。あなたのアカウントで読み取れるよう IT 部門に依頼してください。",
       "bootstrapMismatch": "ブートストラップファイルがあなたのアカウント、このワークスペース、またはその設定済み認証情報と一致しません。",
       "testLinkOtherWorkspace": "このテストリンクは別のワークスペース用です。そのワークスペースに切り替えてから、もう一度リンクを開いてください。"
     }
   },
   "wrapped": {
-    "dialogTitle": "2026 OpenWhispr Wrapped",
-    "dialogDescription": "あなたの OpenWhispr 年間まとめ。",
-    "headerLabel": "OpenWhispr Wrapped",
+    "dialogTitle": "2026 LocalWhispr Wrapped",
+    "dialogDescription": "あなたの LocalWhispr 年間まとめ。",
+    "headerLabel": "LocalWhispr Wrapped",
     "drumroll": "ドラムロール…",
     "banner": {
       "badge": "2026 Wrapped",
-      "title": "2026年の OpenWhispr Wrapped が届きました",
+      "title": "2026年の LocalWhispr Wrapped が届きました",
       "cta": "2026年を開く"
     },
     "actions": {
@@ -4860,7 +4850,7 @@
         "sub": "2026年に販売・共有・AI学習に使われたあなたの音声、文字起こし、会議データの量です。"
       },
       "summary": {
-        "eyebrow": "2026 OpenWhispr Wrapped",
+        "eyebrow": "2026 LocalWhispr Wrapped",
         "question": "見るものは何も\nありません。文字通り。",
         "sub": "あなただけの、プライベートな音声入力と会議メモ。"
       },
@@ -4874,9 +4864,9 @@
       },
       "twin": {
         "eyebrow": "質問 05",
-        "question": "2026年のOpenWhisprツインは誰？",
+        "question": "2026年のLocalWhisprツインは誰？",
         "answerHeadline": "文字通り、\nみんな。",
-        "sub": "皆さんのことを何ひとつ知らないので、理論上は世界中の全OpenWhisprユーザーと100%一致します。",
+        "sub": "皆さんのことを何ひとつ知らないので、理論上は世界中の全LocalWhisprユーザーと100%一致します。",
         "youLabel": "あなた",
         "matchBadge": "100% 一致",
         "rerollCta": "別のツインを見る"
@@ -4884,7 +4874,7 @@
     },
     "shareCard": {
       "badge": "2026 Wrapped",
-      "headlineLine1": "2026 OpenWhispr",
+      "headlineLine1": "2026 LocalWhispr",
       "headlineLine2": "Wrappedは空っぽ。",
       "statWordLabel": "最多の音声入力ワード",
       "statWordValue": "不明",
@@ -4894,8 +4884,8 @@
       "statAuraSub": "上位0.00%のプライバシー",
       "statCloudLabel": "販売・学習されたデータ",
       "statCloudValue": "0 バイト",
-      "footerLeft": "OpenWhispr · プライベート音声入力＆メモ",
-      "statTwinLabel": "OpenWhisprツイン",
+      "footerLeft": "LocalWhispr · プライベート音声入力＆メモ",
+      "statTwinLabel": "LocalWhisprツイン",
       "statTwinValue": "みんな",
       "statTwinSub": "100%一致・データ0%"
     },

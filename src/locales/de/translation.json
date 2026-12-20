@@ -4,7 +4,7 @@
       "sectionTitle": "Sprache",
       "sectionDescription": "Oberflächen- und Transkriptionssprache unabhängig einstellen",
       "uiLabel": "Sprache der Oberfläche",
-      "uiDescription": "Wählen Sie die Sprache für die OpenWhispr-Oberfläche",
+      "uiDescription": "Wählen Sie die Sprache für die LocalWhispr-Oberfläche",
       "transcriptionLabel": "Transkriptionssprache",
       "transcriptionDescription": "Wählen Sie die Sprache, die Sie sprechen, für genauere Transkription",
       "englishVariantLabel": "Englische Rechtschreibung (Diktat)",
@@ -75,12 +75,12 @@
     },
     "openControlPanel": "Kontrollzentrum öffnen",
     "hideControlPanel": "Kontrollzentrum ausblenden",
-    "quit": "OpenWhispr beenden",
-    "tooltip": "OpenWhispr – Sprachdiktat"
+    "quit": "LocalWhispr beenden",
+    "tooltip": "LocalWhispr – Sprachdiktat"
   },
   "menu": {
-    "appLabel": "OpenWhispr",
-    "quit": "OpenWhispr beenden",
+    "appLabel": "LocalWhispr",
+    "quit": "LocalWhispr beenden",
     "speech": "Sprache",
     "settings": "Einstellungen …",
     "file": "Datei",
@@ -100,8 +100,8 @@
       "message": "Der Link konnte im Browser nicht geöffnet werden:\n{{url}}\n\nFehler: {{error}}"
     },
     "loadFailure": {
-      "title": "OpenWhispr konnte nicht geladen werden",
-      "message": "OpenWhispr konnte die Benutzeroberfläche nicht laden.",
+      "title": "LocalWhispr konnte nicht geladen werden",
+      "message": "LocalWhispr konnte die Benutzeroberfläche nicht laden.",
       "detail": {
         "window": "Fenster: {{windowName}}",
         "error": "Fehler {{errorCode}}: {{errorDescription}}",
@@ -112,17 +112,17 @@
   },
   "startup": {
     "error": {
-      "title": "OpenWhispr-Startfehler",
+      "title": "LocalWhispr-Startfehler",
       "message": "Die Anwendung konnte nicht gestartet werden:\n\n{{error}}\n\nBitte melden Sie dieses Problem."
     },
     "globeHotkey": {
       "title": "Globe-Hotkey nicht verfügbar",
-      "message": "OpenWhispr konnte den Globe-Hotkey nicht aktivieren.",
+      "message": "LocalWhispr konnte den Globe-Hotkey nicht aktivieren.",
       "details": {
         "unknown": "Unbekannter Fehler beim Starten des Globe-Listeners.",
         "fallback": "Der Globe-Hotkey bleibt deaktiviert; vorhandene Tastenkürzel funktionieren weiterhin.",
         "devHint": "Führen Sie `npm run compile:globe` aus und bauen Sie die App neu, um die Binary neu zu erzeugen.",
-        "reinstallHint": "Installieren Sie OpenWhispr neu oder kontaktieren Sie den Support, wenn das Problem bestehen bleibt."
+        "reinstallHint": "Installieren Sie LocalWhispr neu oder kontaktieren Sie den Support, wenn das Problem bestehen bleibt."
       }
     }
   },
@@ -192,7 +192,7 @@
   "onboarding": {
     "rehaul": {
       "permissions": {
-        "title": "OpenWhispr in 3 Minuten einrichten",
+        "title": "LocalWhispr in 3 Minuten einrichten",
         "microphoneDescription": "Hört nur während der Aufnahme zu.",
         "accessibilityDescription": "Fügt Text in jede App ein.",
         "systemAudioTitle": "Systemaudio",
@@ -205,7 +205,7 @@
         "title": "Welche Sprachen sprechen Sie?",
         "titleLineOne": "Welche Sprachen",
         "titleLineTwo": "sprichst du?",
-        "description": "Wählen Sie alle zutreffenden aus. Das hilft OpenWhispr, Sprachwechsel genauer zu erkennen."
+        "description": "Wählen Sie alle zutreffenden aus. Das hilft LocalWhispr, Sprachwechsel genauer zu erkennen."
       },
       "dictationHotkey": {
         "title": "Wählen Sie Ihr Diktier-Tastenkürzel",
@@ -215,7 +215,7 @@
         "activation": "Tippen oder halten?"
       },
       "assistantHotkey": {
-        "title": "OpenWhispr Assistant einrichten",
+        "title": "LocalWhispr Assistant einrichten",
         "description": "Ihr Kurzbefehl für bildschirmbewusste KI, die tiefer mitdenkt, Text bearbeitet und handelt.",
         "highlights": {
           "models": {
@@ -247,14 +247,14 @@
         "title": "Probieren Sie Ihr erstes Diktat aus",
         "titleLineOne": "Probieren Sie Ihr",
         "titleLineTwo": "erstes Diktat aus",
-        "description": "Drücken Sie {{hotkey}} und sprechen Sie los. OpenWhispr wandelt Ihre Stimme in Text um.",
-        "prompt": "Klicken Sie in das Feld unten, drücken Sie Ihr Tastenkürzel und sagen Sie mir: Was soll OpenWhispr für Sie tun?",
-        "placeholder": "Klicken Sie hier und drücken Sie dann Ihr Tastenkürzel. OpenWhispr schreibt in jedes Textfeld."
+        "description": "Drücken Sie {{hotkey}} und sprechen Sie los. LocalWhispr wandelt Ihre Stimme in Text um.",
+        "prompt": "Klicken Sie in das Feld unten, drücken Sie Ihr Tastenkürzel und sagen Sie mir: Was soll LocalWhispr für Sie tun?",
+        "placeholder": "Klicken Sie hier und drücken Sie dann Ihr Tastenkürzel. LocalWhispr schreibt in jedes Textfeld."
       },
       "assistantDemo": {
-        "title": "OpenWhispr Assistant kennenlernen",
+        "title": "LocalWhispr Assistant kennenlernen",
         "titleLineOne": "Das ist",
-        "titleLineTwo": "OpenWhispr Assistant",
+        "titleLineTwo": "LocalWhispr Assistant",
         "email": {
           "subject": "Kaffee nächste Woche?",
           "senderName": "Maria Alvarez",
@@ -275,19 +275,19 @@
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Drücken Sie {{hotkey}} und sagen Sie kurz, was Sie antworten möchten. OpenWhispr liest Ihren Bildschirm, prüft Ihren Kalender und macht aus einem groben Gedanken eine Antwort mit Ihren freien Zeiten.",
+            "description": "Drücken Sie {{hotkey}} und sagen Sie kurz, was Sie antworten möchten. LocalWhispr liest Ihren Bildschirm, prüft Ihren Kalender und macht aus einem groben Gedanken eine Antwort mit Ihren freien Zeiten.",
             "prompt": "Sagen Sie zum Beispiel: „Antworte, dass ich gern dabei bin, und nenne ein paar freie Zeiten nächste Woche.“"
           },
           "screen": {
-            "description": "Drücken Sie {{hotkey}} und sagen Sie, was Sie antworten möchten, auch wenn die Formulierung noch unklar ist. OpenWhispr liest die E-Mail und schreibt die Antwort.",
+            "description": "Drücken Sie {{hotkey}} und sagen Sie, was Sie antworten möchten, auch wenn die Formulierung noch unklar ist. LocalWhispr liest die E-Mail und schreibt die Antwort.",
             "prompt": "Sagen Sie zum Beispiel: „Antworte, dass wir erstmal nur die wichtigsten Punkte teilen, und ja, nimm Sarah gern dazu.“"
           },
           "calendar": {
-            "description": "Drücken Sie {{hotkey}} und sagen Sie kurz, was Sie antworten möchten. OpenWhispr prüft freie Zeiten im Kalender und macht daraus eine versandfertige E-Mail.",
+            "description": "Drücken Sie {{hotkey}} und sagen Sie kurz, was Sie antworten möchten. LocalWhispr prüft freie Zeiten im Kalender und macht daraus eine versandfertige E-Mail.",
             "prompt": "Sagen Sie zum Beispiel: „Antworte Maria, dass ich gern über den Launch spreche, und nenne ein paar freie Zeiten nächste Woche.“"
           },
           "general": {
-            "description": "Drücken Sie {{hotkey}} und sagen Sie, was Sie antworten möchten, auch wenn die Formulierung noch fehlt. OpenWhispr macht daraus eine versandfertige E-Mail.",
+            "description": "Drücken Sie {{hotkey}} und sagen Sie, was Sie antworten möchten, auch wenn die Formulierung noch fehlt. LocalWhispr macht daraus eine versandfertige E-Mail.",
             "prompt": "Sagen Sie zum Beispiel: „Antworte Alex, dass wir erstmal nur die wichtigsten Punkte teilen, und ja, nimm Sarah gern dazu.“"
           }
         }
@@ -300,11 +300,11 @@
       },
       "notes": {
         "titleLineOne": "Meetings ohne Bot aufzeichnen",
-        "titleLineTwoPrefix": "mit OpenWhispr",
+        "titleLineTwoPrefix": "mit LocalWhispr",
         "titleLineTwoBrand": "Notes",
-        "description": "OpenWhispr verwandelt Ihr Gespräch in klare Notizen. Kein Meeting-Bot nimmt an Ihrem Anruf teil.",
+        "description": "LocalWhispr verwandelt Ihr Gespräch in klare Notizen. Kein Meeting-Bot nimmt an Ihrem Anruf teil.",
         "hero": {
-          "description": "Zeichnen Sie Ihr Meeting auf und lassen Sie OpenWhispr das Gespräch in klare, strukturierte Notizen verwandeln.",
+          "description": "Zeichnen Sie Ihr Meeting auf und lassen Sie LocalWhispr das Gespräch in klare, strukturierte Notizen verwandeln.",
           "chat": "Mit Ihren Meeting-Notizen chatten",
           "transcript": "Das vollständige Transkript ansehen",
           "speakers": "Sehen, wer was gesagt hat"
@@ -320,9 +320,9 @@
         }
       },
       "setupChoice": {
-        "title": "OpenWhispr-Einrichtung wählen",
+        "title": "LocalWhispr-Einrichtung wählen",
         "titleLineOne": "Wählen Sie Ihre",
-        "titleLineTwo": "OpenWhispr-Einrichtung",
+        "titleLineTwo": "LocalWhispr-Einrichtung",
         "description": "Wählen Sie die Option, die zu Ihrer Arbeitsweise passt.",
         "unavailable": {
           "title": "Keine Einrichtungsoption verfügbar",
@@ -494,7 +494,7 @@
       "systemAudioDescription": "Lässt den Meeting-Rekorder die Gegenseite deiner Anrufe hören — Meetings, Vorlesungen, Podcasts. Kann später in den Einstellungen aktiviert werden.",
       "optional": "Optional",
       "recommended": "Empfohlen",
-      "accessibilityTroubleshooting": "Schalte in Systemeinstellungen → Bedienungshilfen den Schalter für OpenWhispr aus und wieder ein. Wenn OpenWhispr gar nicht in der Liste steht, klicke auf + und füge es aus dem Programme-Ordner hinzu. Klappt's immer noch nicht? Schreib an support@openwhispr.com."
+      "accessibilityTroubleshooting": "Schalte in Systemeinstellungen → Bedienungshilfen den Schalter für LocalWhispr aus und wieder ein. Wenn LocalWhispr gar nicht in der Liste steht, klicke auf + und füge es aus dem Programme-Ordner hinzu. Klappt's immer noch nicht? Schreib an support@openwhispr.com."
     },
     "activation": {
       "tapDescription": "Drücken zum Starten/Stoppen",
@@ -502,12 +502,12 @@
       "holdHotkey": "{{hotkey}} gedrückt halten"
     },
     "useCase": {
-      "title": "Wie wirst du OpenWhispr nutzen?",
+      "title": "Wie wirst du LocalWhispr nutzen?",
       "titleLineOne": "Wie wirst du",
-      "titleLineTwo": "OpenWhispr nutzen?",
+      "titleLineTwo": "LocalWhispr nutzen?",
       "description": "Wähle alles Zutreffende aus. Wir passen die Einrichtung darauf an.",
       "noteLabel": "Möchtest du uns noch etwas mitteilen?",
-      "notePlaceholder": "Erzähl uns, wie du OpenWhispr nutzen möchtest (optional)",
+      "notePlaceholder": "Erzähl uns, wie du LocalWhispr nutzen möchtest (optional)",
       "proceedToSetup": "Mit der Einrichtung fortfahren",
       "options": {
         "dictation": {
@@ -541,15 +541,15 @@
       "return": "Zurück zur Einrichtung",
       "missingApp": "Oder wähle die App über +",
       "failed": "Zugriff konnte nicht geprüft werden.",
-      "microphone": "Aktiviere OpenWhispr unter Mikrofon.",
-      "accessibility": "Ziehe OpenWhispr in Bedienungshilfen und aktiviere es.",
-      "selectApp": "Öffne in „Datenschutz & Sicherheit“ den Bereich „System & App Protection Override“ und wähle OpenWhispr aus.",
-      "systemAudio": "Aktiviere OpenWhispr unter „Nur Systemaudioaufnahme“.",
-      "screenContext": "Ziehe OpenWhispr in „Bildschirm- & Systemaudioaufnahme“ und aktiviere es.",
+      "microphone": "Aktiviere LocalWhispr unter Mikrofon.",
+      "accessibility": "Ziehe LocalWhispr in Bedienungshilfen und aktiviere es.",
+      "selectApp": "Öffne in „Datenschutz & Sicherheit“ den Bereich „System & App Protection Override“ und wähle LocalWhispr aus.",
+      "systemAudio": "Aktiviere LocalWhispr unter „Nur Systemaudioaufnahme“.",
+      "screenContext": "Ziehe LocalWhispr in „Bildschirm- & Systemaudioaufnahme“ und aktiviere es.",
       "settings": "Einstellungen",
       "check": "Erneut prüfen",
       "restart": "App neu starten",
-      "restartRequired": "Starte OpenWhispr für den Bildschirmzugriff neu."
+      "restartRequired": "Starte LocalWhispr für den Bildschirmzugriff neu."
     }
   },
   "streaming": {
@@ -571,7 +571,7 @@
     },
     "accessibilityMissing": {
       "title": "Bedienungshilfen-Berechtigungen benötigt",
-      "description": "Wir haben festgestellt, dass OpenWhispr Bedienungshilfen-Berechtigungen benötigt, um korrekt zu funktionieren. Bitte aktivieren Sie diese unten."
+      "description": "Wir haben festgestellt, dass LocalWhispr Bedienungshilfen-Berechtigungen benötigt, um korrekt zu funktionieren. Bitte aktivieren Sie diese unten."
     },
     "history": {
       "couldNotLoadTitle": "Verlauf konnte nicht geladen werden",
@@ -745,7 +745,7 @@
           "modelNotFound": "AWS Bedrock konnte das ausgewählte Modell in der Region {{region}} nicht finden. Prüfe die Modell-ID und ob das Modell dort verfügbar ist.",
           "configurationRejected": "AWS Bedrock hat die Modellkonfiguration für die Region {{region}} abgelehnt. Prüfe Modell-ID, Inferenzprofil und Region.",
           "notConfigured": "AWS Bedrock ist nicht richtig konfiguriert. Prüfe Region und AWS-Anmeldedaten.",
-          "serviceUnavailable": "AWS Bedrock ist wegen hoher Nachfrage vorübergehend nicht verfügbar. Dies ist ein Problem des AWS-Dienstes und kein OpenWhispr-Ausfall. Versuche es in einigen Minuten erneut.",
+          "serviceUnavailable": "AWS Bedrock ist wegen hoher Nachfrage vorübergehend nicht verfügbar. Dies ist ein Problem des AWS-Dienstes und kein LocalWhispr-Ausfall. Versuche es in einigen Minuten erneut.",
           "throttled": "AWS Bedrock begrenzt Anfragen vorübergehend, weil zu viele eingehen. Warte kurz und versuche es erneut. Wenn das Problem anhält, bitte deinen AWS-Administrator, Bedrock-Nutzung und Kontingente zu prüfen.",
           "timeout": "AWS Bedrock hat nicht rechtzeitig geantwortet. Versuche es erneut. Wenn das Problem anhält, prüfe deine Internetverbindung und den Status des AWS-Bedrock-Dienstes.",
           "network": "AWS Bedrock konnte nicht erreicht werden. Prüfe deine Internetverbindung und versuche es erneut.",
@@ -846,7 +846,7 @@
       "translit": "In lateinische Schrift übertragen"
     },
     "elevenlabs": {
-      "keytermsNote": "OpenWhispr sendet geeignete Wörter aus deinem Wörterbuch an ElevenLabs. Wenn solche Wörter mitgesendet werden, berechnet ElevenLabs 20 % mehr."
+      "keytermsNote": "LocalWhispr sendet geeignete Wörter aus deinem Wörterbuch an ElevenLabs. Wenn solche Wörter mitgesendet werden, berechnet ElevenLabs 20 % mehr."
     },
     "zoom": {
       "premiumNote": "English Pro erfordert Zugriff auf die Premium-Modelle von Zoom Scribe."
@@ -940,22 +940,22 @@
         "notAppliedTitle": "Auswahlbearbeitung nicht angewendet",
         "changed": "Der ausgewählte Text oder die Ziel-App wurde während der Verarbeitung geändert. Es wurde nichts ersetzt.",
         "expired": "Die Auswahlbearbeitung ist abgelaufen. Wähle den Text erneut aus und versuche es noch einmal.",
-        "pasteFailed": "OpenWhispr hat die Bearbeitung erstellt, konnte den ausgewählten Text aber nicht ersetzen.",
-        "modifiersHeld": "OpenWhispr hat die Bearbeitung erstellt, aber eine Sondertaste (z. B. Strg oder Umschalt) war noch gedrückt, daher wurde sie nicht angewendet. Die Bearbeitung befindet sich in der Zwischenablage.",
-        "modifiersHeldClipboardFailed": "OpenWhispr hat die Bearbeitung erstellt, aber eine Sondertaste (z. B. Strg oder Umschalt) war noch gedrückt, daher wurde sie nicht angewendet und konnte auch nicht in die Zwischenablage kopiert werden.",
-        "unavailable": "OpenWhispr konnte den ausgewählten Text nicht sicher lesen. Prüfe die Bedienungshilfen oder Eingabeautomatisierung.",
+        "pasteFailed": "LocalWhispr hat die Bearbeitung erstellt, konnte den ausgewählten Text aber nicht ersetzen.",
+        "modifiersHeld": "LocalWhispr hat die Bearbeitung erstellt, aber eine Sondertaste (z. B. Strg oder Umschalt) war noch gedrückt, daher wurde sie nicht angewendet. Die Bearbeitung befindet sich in der Zwischenablage.",
+        "modifiersHeldClipboardFailed": "LocalWhispr hat die Bearbeitung erstellt, aber eine Sondertaste (z. B. Strg oder Umschalt) war noch gedrückt, daher wurde sie nicht angewendet und konnte auch nicht in die Zwischenablage kopiert werden.",
+        "unavailable": "LocalWhispr konnte den ausgewählten Text nicht sicher lesen. Prüfe die Bedienungshilfen oder Eingabeautomatisierung.",
         "tooLarge": "Die Auswahl ist zu groß. Wähle höchstens 6.000 Zeichen aus.",
         "reasoningFailed": "Die KI konnte die Auswahlbearbeitung nicht abschließen. Dein ursprünglicher Text wurde nicht geändert.",
         "invalidResponse": "Die KI hat eine ungültige Bearbeitungsantwort zurückgegeben. Es wurde nichts ersetzt. Wähle den Text aus und versuche es erneut.",
         "emptyResponse": "Die KI hat eine leere Bearbeitung zurückgegeben. Es wurde nichts ersetzt. Versuche eine genauere Anweisung.",
         "truncatedResponse": "Die KI hat die Bearbeitung vorzeitig beendet. Es wurde nichts ersetzt. Versuche, weniger Text auszuwählen.",
-        "wlCopyMissing": "OpenWhispr hat die Änderung erstellt, aber auf diesem Desktop können Wayland-Apps eingefügten Text nur über wl-copy lesen. Installiere wl-clipboard, um Änderungen anzuwenden.",
-        "wlCopyFailed": "OpenWhispr hat die Änderung erstellt, aber wl-copy konnte sie nicht für Wayland-Apps kopieren, daher wurde sie nicht angewendet."
+        "wlCopyMissing": "LocalWhispr hat die Änderung erstellt, aber auf diesem Desktop können Wayland-Apps eingefügten Text nur über wl-copy lesen. Installiere wl-clipboard, um Änderungen anzuwenden.",
+        "wlCopyFailed": "LocalWhispr hat die Änderung erstellt, aber wl-copy konnte sie nicht für Wayland-Apps kopieren, daher wurde sie nicht angewendet."
       },
       "pastePermission": {
         "title": "Automatisches Einfügen erlauben",
-        "description": "Aktiviere OpenWhispr unter Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen.",
-        "settingsFailed": "Die Einstellungen konnten nicht geöffnet werden. Öffne Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen und aktiviere OpenWhispr.",
+        "description": "Aktiviere LocalWhispr unter Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen.",
+        "settingsFailed": "Die Einstellungen konnten nicht geöffnet werden. Öffne Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen und aktiviere LocalWhispr.",
         "manualPaste": "Kopiere deinen Text unten und drücke dann {{shortcut}}, um ihn einzufügen.",
         "openSettings": "Einstellungen öffnen",
         "copyToClipboard": "Text kopieren",
@@ -967,7 +967,7 @@
       "pasteFailed": {
         "title": "Automatisches Einfügen fehlgeschlagen"
       },
-      "interruptedRecordingRecovered": "Wiederhergestellt, nachdem OpenWhispr vor dem Ende dieses Diktats beendet wurde.",
+      "interruptedRecordingRecovered": "Wiederhergestellt, nachdem LocalWhispr vor dem Ende dieses Diktats beendet wurde.",
       "waylandClipboard": {
         "title": "Transkription nicht eingefügt",
         "wlCopyMissing": "Auf diesem Desktop können Wayland-Apps eingefügten Text nur über wl-copy lesen. Installiere wl-clipboard, um deine Diktate einzufügen.",
@@ -1042,7 +1042,7 @@
       "micErrors": {
         "accessFailed": "Mikrofonzugriff fehlgeschlagen. Bitte versuchen Sie es erneut.",
         "noMicrophones": "Keine Mikrofone erkannt. Verbinden oder wählen Sie ein Mikrofon in {{settingsPath}}.",
-        "permissionDenied": "Berechtigung verweigert. Öffnen Sie {{privacyPath}} und erlauben Sie OpenWhispr.",
+        "permissionDenied": "Berechtigung verweigert. Öffnen Sie {{privacyPath}} und erlauben Sie LocalWhispr.",
         "couldNotStart": "Ausgewähltes Mikrofon konnte nicht gestartet werden. Wählen Sie ein Eingabegerät in {{settingsPath}} und führen Sie den Test erneut aus.",
         "noActiveInput": "Keine aktive Audioeingabe gefunden. Wählen Sie ein Mikrofon in {{settingsPath}}.",
         "unknown": "Mikrofonzugriff fehlgeschlagen: {{error}}. Wählen Sie ein anderes Eingabegerät und versuchen Sie es erneut.",
@@ -1088,7 +1088,7 @@
     "systemAudioRequired": "Die Systemaudio-Berechtigung wird benötigt, um den Ton anderer Teilnehmer aufzunehmen.",
     "openSettings": "Systemeinstellungen öffnen",
     "connectCalendar": "Kalender verbinden",
-    "connectCalendarDescription": "Sieh deine Meetings und tritt ihnen bei, ohne OpenWhispr zu verlassen.",
+    "connectCalendarDescription": "Sieh deine Meetings und tritt ihnen bei, ohne LocalWhispr zu verlassen.",
     "finishInBrowser": "Schließe die Verbindung im Browser ab…"
   },
   "cleanupPrompt": "Textbereinigung",
@@ -1373,13 +1373,13 @@
       "description": "Bereinigt Transkriptionen, verarbeitet Befehle und korrigiert Fehler unter Beibehaltung Ihres Stils.",
       "assemblyAiCleanup": {
         "pickerOn": "Die Standardbereinigung ist in AssemblyAI Dictation enthalten.",
-        "pickerOff": "Die Textbereinigung ist aus. OpenWhispr fügt den ursprünglichen Wortlaut ein.",
+        "pickerOff": "Die Textbereinigung ist aus. LocalWhispr fügt den ursprünglichen Wortlaut ein.",
         "description": "AssemblyAI liefert sowohl überarbeiteten Text als auch den ursprünglichen Wortlaut. Bei aktivierter Bereinigung wird der überarbeitete Text eingefügt, andernfalls der ursprüngliche Wortlaut.",
         "standard": "Standardbereinigung für Diktate",
         "included": "Im Diktiermodell enthalten. Ein separates Modell ist dafür nicht erforderlich.",
         "advanced": "Erweiterte Bereinigung",
         "summary": "Gespeicherter Anbieter für eigene Prompts und Ton & Stil",
-        "advancedHelp": "AssemblyAI übernimmt die Standardbereinigung. Wähle den Anbieter, den OpenWhispr für eigene Prompts oder Ton & Stil verwendet.",
+        "advancedHelp": "AssemblyAI übernimmt die Standardbereinigung. Wähle den Anbieter, den LocalWhispr für eigene Prompts oder Ton & Stil verwendet.",
         "saved": "Gespeichert",
         "modelNeeded": "Lokales Bereinigungsmodell erforderlich",
         "modelHelp": "Wähle ein lokales Modell und lade es herunter, um deinen Ton oder eigenen Prompt anzuwenden. AssemblyAI übernimmt die Standardbereinigung."
@@ -1387,19 +1387,15 @@
       "enableTextCleanup": "Textbereinigung aktivieren",
       "enableTextCleanupDescription": "KI entfernt Füllwörter, korrigiert Grammatik und Zeichensetzung",
       "modes": {
-        "openwhispr": "OpenWhispr Cloud",
         "providers": "Eigenen Schlüssel nutzen",
         "local": "Lokal",
         "selfHosted": "Selbst gehostet",
         "enterprise": "Enterprise",
-        "openwhisprDesc": "Zuverlässige Ergebnisse. Keine Einrichtung nötig.",
         "providersDesc": "Verwenden Sie Ihren eigenen API-Schlüssel, um Ihren bevorzugten LLM-Anbieter zu verbinden.",
         "localDesc": "Modelle auf dem Gerät. Voll privat.",
         "selfHostedDesc": "Eigener Server in Ihrem Netzwerk.",
         "enterpriseDesc": "Nutzen Sie das Cloud-Konto Ihrer Organisation (AWS, Azure, GCP)."
       },
-      "openwhisprCloud": "OpenWhispr Cloud",
-      "openwhisprCloudDescription": "Zuverlässige Ergebnisse. Keine Einrichtung nötig.",
       "title": "KI-Textverbesserung",
       "toasts": {
         "switchedCustom": {
@@ -1495,7 +1491,7 @@
       "appearance": {
         "auto": "Auto",
         "dark": "Dunkel",
-        "description": "Steuern Sie das Erscheinungsbild von OpenWhispr",
+        "description": "Steuern Sie das Erscheinungsbild von LocalWhispr",
         "light": "Hell",
         "theme": "Design",
         "themeDescription": "Wählen Sie zwischen Hell, Dunkel oder Systemstandard",
@@ -1526,11 +1522,10 @@
         "linuxPttSetupDescription": "Ihr Benutzer benötigt Zugriff auf die Tastatureingabegeräte.",
         "linuxPttSetupNote": "Melden Sie sich nach dem Ausführen des Befehls von Ihrem Linux-Benutzerkonto ab und dann wieder an.",
         "hyprlandConfigWriteWarningTitle": "Hyprland-Tastenkombinationen werden nicht dauerhaft gespeichert",
-        "hyprlandConfigWriteWarningDescription": "OpenWhispr kann nicht in {{path}} schreiben. Deshalb bleiben Tastenkombinationen nach einem Neuladen der Hyprland-Konfiguration nicht erhalten. Stellen Sie sicher, dass die Datei existiert und beschreibbar ist.",
-        "hyprlandUnbindDescription": "Unter Hyprland beansprucht OpenWhispr die ausgewählte Tastenkombination. Jede vorhandene Hyprland-Belegung mit derselben Tastenkombination wird aufgehoben, wenn OpenWhispr seine Tastenkombination registriert.",
+        "hyprlandConfigWriteWarningDescription": "LocalWhispr kann nicht in {{path}} schreiben. Deshalb bleiben Tastenkombinationen nach einem Neuladen der Hyprland-Konfiguration nicht erhalten. Stellen Sie sicher, dass die Datei existiert und beschreibbar ist.",
+        "hyprlandUnbindDescription": "Unter Hyprland beansprucht LocalWhispr die ausgewählte Tastenkombination. Jede vorhandene Hyprland-Belegung mit derselben Tastenkombination wird aufgehoben, wenn LocalWhispr seine Tastenkombination registriert.",
         "waylandXWaylandOnlyTitle": "Wayland-Apps benötigen ein Compositor-Tastenkürzel oder Eingabezugriff",
-        "waylandXWaylandOnlyDescription": "Auf diesem Wayland-Desktop erkennt OpenWhispr Tastenkürzel nur, solange ein XWayland-Fenster fokussiert ist. Binden Sie diesen Befehl in Ihrer Compositor-Konfiguration, um überall zu diktieren:",
-        "waylandInputGroupOption": "Oder gewähren Sie Zugriff auf Tastatureingabegeräte, damit die Tastenkürzel für Tippen und Gedrückt halten von OpenWhispr direkt funktionieren (danach ab- und wieder anmelden):"
+        "waylandXWaylandOnlyDescription": "Auf diesem Wayland-Desktop erkennt LocalWhispr Tastenkürzel nur, solange ein XWayland-Fenster fokussiert ist. Binden Sie diesen Befehl in Ihrer Compositor-Konfiguration, um überall zu diktieren:"
       },
       "meetingHotkey": {
         "title": "Meeting-Modus-Hotkey",
@@ -1556,7 +1551,7 @@
       },
       "notifications": {
         "title": "Benachrichtigungen",
-        "description": "Legen Sie fest, welche Benachrichtigungen OpenWhispr anzeigen darf",
+        "description": "Legen Sie fest, welche Benachrichtigungen LocalWhispr anzeigen darf",
         "disableAll": "Alle Benachrichtigungen deaktivieren",
         "disableAllDescription": "Alles stummschalten außer Fehlermeldungen",
         "meetingDetection": "Meeting-Erkennung",
@@ -1576,14 +1571,14 @@
       },
       "startup": {
         "launchAtLogin": "Beim Anmelden starten",
-        "launchAtLoginDescription": "OpenWhispr bei der Anmeldung im Hintergrund starten",
+        "launchAtLoginDescription": "LocalWhispr bei der Anmeldung im Hintergrund starten",
         "title": "Autostart",
-        "description": "Steuern Sie das Verhalten von OpenWhispr beim Start",
+        "description": "Steuern Sie das Verhalten von LocalWhispr beim Start",
         "startMinimized": "Minimiert starten",
         "startMinimizedDescription": "Starten, ohne das Einstellungsfenster anzuzeigen",
         "needsApproval": {
           "title": "Bestätigung in den Systemeinstellungen erforderlich",
-          "description": "macOS hat OpenWhispr als Anmeldeobjekt registriert, wartet aber darauf, dass du es unter Anmeldeobjekte erlaubst.",
+          "description": "macOS hat LocalWhispr als Anmeldeobjekt registriert, wartet aber darauf, dass du es unter Anmeldeobjekte erlaubst.",
           "action": "Anmeldeobjekte öffnen"
         }
       },
@@ -1635,7 +1630,7 @@
           "group": {
             "step1Title": "Ihren Benutzer zur Gruppe input hinzufügen",
             "step2Title": "Abmelden und wieder anmelden",
-            "step2Desc": "Gruppenänderungen werden erst nach einer neuen Sitzung wirksam. Melden Sie sich ab, wieder an und öffnen Sie OpenWhispr erneut."
+            "step2Desc": "Gruppenänderungen werden erst nach einer neuen Sitzung wirksam. Melden Sie sich ab, wieder an und öffnen Sie LocalWhispr erneut."
           },
           "service": {
             "step1Title": "Dienstverzeichnis erstellen",
@@ -1659,7 +1654,7 @@
           "manualTitle": "Fügen Sie dies zu Ihrer Konfiguration hinzu",
           "manualDesc": "Selbst konfigurieren, dann neu bauen.",
           "flakeTitle": "Installation über unser flake?",
-          "flakeDesc": "Wenn Sie OpenWhispr über das flake installieren, aktiviert programs.openwhispr.enable automatisch ydotool, das uinput-Modul und die erforderlichen Gruppenmitgliedschaften.",
+          "flakeDesc": "Wenn Sie LocalWhispr über das flake installieren, aktiviert programs.openwhispr.enable automatisch ydotool, das uinput-Modul und die erforderlichen Gruppenmitgliedschaften.",
           "rebuildNote": "Führen Sie sudo nixos-rebuild switch aus, dann ab- und wieder anmelden, damit die Gruppenänderung und die /dev/uinput-Regel wirksam werden. Ersetzen Sie <you> durch Ihren Benutzernamen."
         },
         "wlCopyDesc": "Zwischenablage-Tool, aus dem Wayland-Apps auf diesem Desktop eingefügten Text lesen"
@@ -1679,13 +1674,13 @@
     "permissions": {
       "accessibilityDescription": "Erforderlich, damit automatisches Einfügen nach der Transkription funktioniert",
       "accessibilityTitle": "Bedienungshilfen",
-      "description": "Systemberechtigungen testen und verwalten, die OpenWhispr für den ordnungsgemäßen Betrieb benötigt",
+      "description": "Systemberechtigungen testen und verwalten, die LocalWhispr für den ordnungsgemäßen Betrieb benötigt",
       "microphoneDescription": "Nimmt Ihre Stimme für Diktat und Transkription auf",
       "microphoneTitle": "Mikrofon",
       "resetAccessibility": {
-        "description": "Dadurch wird OpenWhispr aus den Bedienungshilfen-Berechtigungen entfernt. Sie müssen den Zugriff unter Systemeinstellungen > Datenschutz & Sicherheit > Bedienungshilfen erneut gewähren.",
+        "description": "Dadurch wird LocalWhispr aus den Bedienungshilfen-Berechtigungen entfernt. Sie müssen den Zugriff unter Systemeinstellungen > Datenschutz & Sicherheit > Bedienungshilfen erneut gewähren.",
         "label": "Bedienungshilfen-Berechtigungen zurücksetzen",
-        "rowDescription": "Probleme nach Neuinstallation oder Neuerstellung der App beheben, indem OpenWhispr in den Systemeinstellungen entfernt und erneut hinzugefügt wird",
+        "rowDescription": "Probleme nach Neuinstallation oder Neuerstellung der App beheben, indem LocalWhispr in den Systemeinstellungen entfernt und erneut hinzugefügt wird",
         "title": "Bedienungshilfen-Berechtigungen zurücksetzen"
       },
       "optional": "Optional",
@@ -1711,7 +1706,7 @@
       "leaderboardRequiresAccount": "Melden Sie sich an, um Ihre Teilnahme an Bestenlisten zu verwalten.",
       "leaderboardRequiresHistory": "Aktivieren Sie die Datenaufbewahrung, bevor Sie Bestenlisten beitreten.",
       "usageAnalytics": "Nutzungsanalysen",
-      "usageAnalyticsDescription": "Helfen Sie uns, OpenWhispr zu verbessern, indem Sie anonyme Leistungsdaten teilen. Wir senden niemals Transkriptionsinhalte – nur Timing- und Fehlerdaten.",
+      "usageAnalyticsDescription": "Helfen Sie uns, LocalWhispr zu verbessern, indem Sie anonyme Leistungsdaten teilen. Wir senden niemals Transkriptionsinhalte – nur Timing- und Fehlerdaten.",
       "audioRetention": "Audio-Aufbewahrung",
       "audioRetentionDescription": "Diktat-Audio lokal für erneute Transkription und Download speichern. Audiodateien auf diesem Gerät werden nach Ablauf der Aufbewahrungsfrist automatisch gelöscht, unabhängig davon, welches Konto sie aufgenommen hat. Für Meeting-Aufnahmen gibt es unten eine eigene Einstellung.",
       "audioRetentionDisabled": "Deaktiviert",
@@ -1770,19 +1765,15 @@
     "transcription": {
       "customSetup": "Benutzerdefinierte Einrichtung",
       "customSetupDescription": "Verwenden Sie Ihren eigenen Anbieter und API-Schlüssel.",
-      "description": "Wählen Sie, wie OpenWhispr Ihre Stimme transkribiert",
+      "description": "Wählen Sie, wie LocalWhispr Ihre Stimme transkribiert",
       "modes": {
-        "openwhispr": "OpenWhispr Cloud",
         "providers": "Cloud-Anbieter",
         "local": "Lokal",
         "selfHosted": "Selbst gehostet",
-        "openwhisprDesc": "Zuverlässige Ergebnisse. Keine Einrichtung nötig.",
         "providersDesc": "Eigenen API-Schlüssel nutzen.",
         "localDesc": "Modelle auf dem Gerät. Voll privat.",
         "selfHostedDesc": "Eigener Server in Ihrem Netzwerk."
       },
-      "openwhisprCloud": "OpenWhispr Cloud",
-      "openwhisprCloudDescription": "Zuverlässige Ergebnisse. Keine Einrichtung nötig.",
       "title": "Sprache-zu-Text",
       "toasts": {
         "switchedCustom": {
@@ -1864,8 +1855,7 @@
             "info": "Audio, das von einem Segment ins nächste übertragen wird, um abrupte Schnitte beim Zusammenfügen zu vermeiden."
           }
         }
-      },
-      "meetingCloudSignedOut": "Notizaufnahmen mit OpenWhispr Cloud können nicht starten, solange Sie abgemeldet sind. Wählen Sie oben eine andere Engine."
+      }
     },
     "selfHosted": {
       "endpointUrl": "Endpunkt-URL",
@@ -1881,7 +1871,7 @@
       "headerErrors": {
         "missingName": "Geben Sie einen Headernamen ein.",
         "invalidName": "Headernamen dürfen keine Leerzeichen, Doppelpunkte oder andere Trennzeichen enthalten.",
-        "reserved": "Diesen Header setzt OpenWhispr selbst.",
+        "reserved": "Diesen Header setzt LocalWhispr selbst.",
         "invalidValue": "Dieser Wert enthält ein Zeichen, das ein Header nicht übertragen kann, etwa ein typografisches Anführungszeichen."
       }
     }
@@ -2580,14 +2570,14 @@
       },
       "systemAudioStopped": {
         "title": "Meeting-Ton gestoppt",
-        "description": "OpenWhispr nimmt die anderen Teilnehmer nicht mehr auf. Beenden Sie die Aufnahme und starten Sie sie erneut, oder prüfen Sie Ihr Audioausgabegerät."
+        "description": "LocalWhispr nimmt die anderen Teilnehmer nicht mehr auf. Beenden Sie die Aufnahme und starten Sie sie erneut, oder prüfen Sie Ihr Audioausgabegerät."
       },
       "systemAudioQuiet": {
         "title": "Meeting-Audio ist verstummt",
         "description": "Seit einigen Minuten war niemand zu hören. Falls das Gespräch noch läuft, prüfen Sie Ihr Audioausgabegerät."
       },
       "externalAttendeesBlocked": "An diesem Meeting nehmen Personen außerhalb Ihrer Organisation teil. Ihre Organisation erlaubt dafür keine Transkription.",
-      "externalAttendeesUnverifiable": "OpenWhispr konnte nicht alle Personen auf der Einladung überprüfen. Ihre Organisation erlaubt nur die Transkription interner Meetings.",
+      "externalAttendeesUnverifiable": "LocalWhispr konnte nicht alle Personen auf der Einladung überprüfen. Ihre Organisation erlaubt nur die Transkription interner Meetings.",
       "stoppedSarvamKeyChanged": "Die Aufnahme wurde beendet, weil sich der Sarvam-API-Schlüssel geändert hat.",
       "recordingInAnotherNote": "In einer anderen Notiz läuft eine Aufnahme. Beenden Sie sie, bevor Sie hier eine Aufnahme starten.",
       "recordingSwitched": "Aufnahme von „{{title}}“ beendet, um dieses Meeting zu transkribieren.",
@@ -2938,7 +2928,7 @@
       "duplicate": "Ein Snippet mit diesem Auslöser existiert bereits",
       "emptyTitle": "Sag es nur",
       "emptyTitleAccent": "einmal",
-      "emptyDescription": "Sprich ein Auslösewort und OpenWhispr ersetzt es durch deinen gespeicherten Text – Links, Intros, Grußformeln, Prompts.",
+      "emptyDescription": "Sprich ein Auslösewort und LocalWhispr ersetzt es durch deinen gespeicherten Text – Links, Intros, Grußformeln, Prompts.",
       "new": "Neues Snippet",
       "examples": {
         "linkedinTrigger": "Mein LinkedIn",
@@ -3114,7 +3104,7 @@
       "visionModelDescription": "Leitet Befehle mit Screenshot an ein anderes Modell mit Bildverständnis weiter.",
       "permissionTitle": "Bildschirmaufnahme",
       "permissionDescription": "macOS benötigt die Berechtigung zur Bildschirmaufnahme, um Ihren Bildschirm zu erfassen.",
-      "relaunchHint": "Die Bildschirmaufnahme wurde erteilt, während OpenWhispr lief. Beenden und öffnen Sie OpenWhispr erneut, um Screenshots aufzunehmen."
+      "relaunchHint": "Die Bildschirmaufnahme wurde erteilt, während LocalWhispr lief. Beenden und öffnen Sie LocalWhispr erneut, um Screenshots aufzunehmen."
     },
     "prompt": {
       "title": "Assistent-Prompt",
@@ -3431,15 +3421,15 @@
       "disconnectConfirm": "{{email}} trennen?",
       "disconnectDescription": "Besprechungsnotizen werden von diesem Kalender nicht mehr aufgezeichnet.",
       "systemAudioRequired": "Systemaudio-Berechtigung erforderlich",
-      "systemAudioDescription": "Zum Transkribieren von Meetings benötigt OpenWhispr die Systemaudio-Berechtigung, um den Ton anderer Teilnehmer aufzunehmen. Wir nehmen Ihren Bildschirm nie auf. Sie werden zu den Systemeinstellungen weitergeleitet, um diese zu aktivieren.",
+      "systemAudioDescription": "Zum Transkribieren von Meetings benötigt LocalWhispr die Systemaudio-Berechtigung, um den Ton anderer Teilnehmer aufzunehmen. Wir nehmen Ihren Bildschirm nie auf. Sie werden zu den Systemeinstellungen weitergeleitet, um diese zu aktivieren.",
       "openSettings": "Systemeinstellungen öffnen",
       "connectFailed": "Verbindung fehlgeschlagen",
       "connectFailedDescription": "Beim Verbinden mit Google Calendar ist ein Fehler aufgetreten. Bitte versuche es erneut.",
       "browser": {
         "connectedTitle": "Google Calendar ist verbunden",
-        "connectedBody": "Du kannst diesen Tab schließen und zu OpenWhispr zurückkehren.",
+        "connectedBody": "Du kannst diesen Tab schließen und zu LocalWhispr zurückkehren.",
         "failedTitle": "Google Calendar wurde nicht verbunden",
-        "failedBody": "Kehre zu OpenWhispr zurück, um es erneut zu versuchen."
+        "failedBody": "Kehre zu LocalWhispr zurück, um es erneut zu versuchen."
       }
     },
     "microsoftCalendar": {
@@ -3454,13 +3444,13 @@
       "disconnectConfirm": "{{email}} trennen?",
       "disconnectDescription": "Besprechungsnotizen werden von diesem Kalender nicht mehr aufgezeichnet.",
       "connectFailed": "Verbindung fehlgeschlagen",
-      "identityConflict": "Diese Adresse ist auf diesem Gerät bereits verbunden. Wähle das ursprüngliche Microsoft-Konto oder trenne zuerst dessen Kalender in OpenWhispr.",
+      "identityConflict": "Diese Adresse ist auf diesem Gerät bereits verbunden. Wähle das ursprüngliche Microsoft-Konto oder trenne zuerst dessen Kalender in LocalWhispr.",
       "connectFailedDescription": "Beim Verbinden mit Microsoft Calendar ist ein Fehler aufgetreten. Bitte versuche es erneut.",
       "browser": {
         "connectedTitle": "Microsoft Calendar ist verbunden",
-        "connectedBody": "Du kannst diesen Tab schließen und zu OpenWhispr zurückkehren.",
+        "connectedBody": "Du kannst diesen Tab schließen und zu LocalWhispr zurückkehren.",
         "failedTitle": "Microsoft Calendar wurde nicht verbunden",
-        "failedBody": "Kehre zu OpenWhispr zurück, um es erneut zu versuchen."
+        "failedBody": "Kehre zu LocalWhispr zurück, um es erneut zu versuchen."
       }
     },
     "appleCalendar": {
@@ -3472,10 +3462,10 @@
       "disconnectConfirm": "Apple Kalender trennen?",
       "disconnectDescription": "Besprechungsnotizen werden von deinem Apple Kalender nicht mehr aufgezeichnet.",
       "permissionDenied": "Kalenderzugriff erforderlich",
-      "permissionDeniedDescription": "OpenWhispr benötigt Kalenderzugriff, um Besprechungen zu erkennen. Aktiviere OpenWhispr in den Systemeinstellungen unter Datenschutz & Sicherheit → Kalender.",
+      "permissionDeniedDescription": "LocalWhispr benötigt Kalenderzugriff, um Besprechungen zu erkennen. Aktiviere LocalWhispr in den Systemeinstellungen unter Datenschutz & Sicherheit → Kalender.",
       "openSettings": "Systemeinstellungen öffnen",
       "connectFailed": "Verbindung fehlgeschlagen",
-      "connectFailedDescription": "Beim Verbinden mit Calendar.app ist ein Fehler aufgetreten. Starte OpenWhispr neu und versuche es erneut."
+      "connectFailedDescription": "Beim Verbinden mit Calendar.app ist ein Fehler aufgetreten. Starte LocalWhispr neu und versuche es erneut."
     },
     "api": {
       "description": "Verwalte API-Schlüssel für programmatischen Zugriff",
@@ -3495,7 +3485,7 @@
       "upgrade": "Upgrade"
     },
     "notABot": {
-      "description": "OpenWhispr erfasst Audio direkt von deinem System — es nimmt niemals als Teilnehmer an deinen Meetings teil. Verbinde einfach deinen Kalender und mach Notizen wie gewohnt."
+      "description": "LocalWhispr erfasst Audio direkt von deinem System — es nimmt niemals als Teilnehmer an deinen Meetings teil. Verbinde einfach deinen Kalender und mach Notizen wie gewohnt."
     },
     "nav": {
       "label": "Integrationsbereiche",
@@ -3546,7 +3536,7 @@
         "reconnect_needed": "Slack muss in den Einstellungen erneut verbunden werden.",
         "connection_changed": "Die Slack-Verbindung hat sich vor dem Senden geändert, daher wurde nichts gesendet.",
         "rate_limited": "Slack ist gerade ausgelastet. Versuche es in Kürze erneut.",
-        "missing_scope": "OpenWhispr hat keine Berechtigung, dort zu posten. Slack in den Einstellungen erneut verbinden.",
+        "missing_scope": "LocalWhispr hat keine Berechtigung, dort zu posten. Slack in den Einstellungen erneut verbinden.",
         "msg_too_long": "Die Nachricht ist zu lang für Slack (maximal 12.000 Zeichen nach der Formatierung).",
         "no_text": "Die Nachricht ist leer.",
         "network": "Slack war nicht erreichbar. Es wurde nichts gesendet.",
@@ -3565,9 +3555,9 @@
           "connection_changed": "Die GitHub-Verbindung hat sich vor dem Posten geändert, daher wurde nichts gepostet.",
           "credential_save_failed": "Die GitHub-Anmeldung konnte auf diesem Computer nicht gespeichert werden. Es wurde nichts gepostet. Versuche es erneut.",
           "generic": "Etwas ist schiefgelaufen. Es wurde nichts auf GitHub gepostet.",
-          "not_installed": "Die OpenWhispr GitHub App ist in diesem Repository nicht installiert. Füge sie in den Einstellungen hinzu. Es wurde nichts gepostet.",
-          "repo_unlisted": "Es konnte nicht bestätigt werden, dass die OpenWhispr GitHub App in diesem Repository installiert ist. Prüfe den Namen des Repositorys. Es wurde nichts gepostet.",
-          "no_repositories": "Für die OpenWhispr GitHub App sind noch keine Repositorys ausgewählt. Wähle sie in den Einstellungen aus. Es wurde nichts gepostet.",
+          "not_installed": "Die LocalWhispr GitHub App ist in diesem Repository nicht installiert. Füge sie in den Einstellungen hinzu. Es wurde nichts gepostet.",
+          "repo_unlisted": "Es konnte nicht bestätigt werden, dass die LocalWhispr GitHub App in diesem Repository installiert ist. Prüfe den Namen des Repositorys. Es wurde nichts gepostet.",
+          "no_repositories": "Für die LocalWhispr GitHub App sind noch keine Repositorys ausgewählt. Wähle sie in den Einstellungen aus. Es wurde nichts gepostet.",
           "forbidden": "Du hast in diesem Repository keine Berechtigung dafür. Es wurde nichts gepostet.",
           "not_found": "Das Issue oder der Pull Request wurde nicht gefunden. Es wurde nichts gepostet.",
           "issues_disabled": "Issues sind in diesem Repository deaktiviert. Es wurde nichts gepostet.",
@@ -3612,7 +3602,7 @@
           "wrong_workspace": "Dieses Issue liegt in einem anderen Linear-Workspace. Es wurde nichts gesendet.",
           "invalid_reference": "Das ist kein Linear-Issue. Es wurde nichts gesendet.",
           "refused": "Linear hat die Anfrage abgelehnt. Es wurde nichts gesendet.",
-          "unknown_action": "OpenWhispr kann das in Linear nicht. Es wurde nichts gesendet.",
+          "unknown_action": "LocalWhispr kann das in Linear nicht. Es wurde nichts gesendet.",
           "generic": "Etwas ist schiefgelaufen. Es wurde nichts an Linear gesendet."
         },
         "salesforce": {
@@ -3625,7 +3615,7 @@
           "invalid_input": "Salesforce konnte das so nicht annehmen. Es wurde nichts gesendet.",
           "too_long": "Zu lang für Salesforce. Es wurde nichts gesendet.",
           "refused": "Salesforce hat die Anfrage abgelehnt. Es wurde nichts gesendet.",
-          "unknown_action": "OpenWhispr kann das in Salesforce nicht. Es wurde nichts gesendet.",
+          "unknown_action": "LocalWhispr kann das in Salesforce nicht. Es wurde nichts gesendet.",
           "generic": "Etwas ist schiefgelaufen. Es wurde nichts an Salesforce gesendet.",
           "stale_record": "Salesforce wurde seit dieser Prüfung geändert. Aktualisiere die Vorschau und prüfe erneut.",
           "source_unavailable": "Die Quellnotiz fehlt oder ist nicht zugänglich.",
@@ -3779,7 +3769,7 @@
         "disconnect_failed": "Slack konnte nicht getrennt werden. Versuche es erneut.",
         "token_exchange_failed": "Slack hat die Verbindung nicht abgeschlossen. Versuche es erneut.",
         "connection_changed": "Dein Konto oder die Slack-Verbindung hat sich während der Verbindung geändert. Versuche es erneut.",
-        "signed_out": "Melde dich bei OpenWhispr an, um Slack zu verbinden.",
+        "signed_out": "Melde dich bei LocalWhispr an, um Slack zu verbinden.",
         "policy_blocked": "Konnektoren wurden von deiner Organisation deaktiviert.",
         "policy_unavailable": "Die Einstellungen deiner Organisation konnten nicht geprüft werden. Versuche es erneut.",
         "token_missing": "Füge ein Token ein, um Slack zu verbinden.",
@@ -3802,7 +3792,7 @@
       "connectedAs_unknown": "Verbunden als {{account}}",
       "needsReconnect": "GitHub muss erneut verbunden werden.",
       "reviewOnGithub": "Auf GitHub prüfen",
-      "disconnectedHint": "Von diesem Computer getrennt. GitHub behält die Autorisierung von OpenWhispr, bis du sie dort entfernst.",
+      "disconnectedHint": "Von diesem Computer getrennt. GitHub behält die Autorisierung von LocalWhispr, bis du sie dort entfernst.",
       "errors": {
         "connect_failed": "GitHub konnte nicht verbunden werden. Versuche es erneut.",
         "disconnect_failed": "GitHub konnte nicht getrennt werden. Versuche es erneut.",
@@ -3810,7 +3800,7 @@
         "token_exchange_failed": "GitHub hat die Verbindung nicht abgeschlossen. Versuche es erneut.",
         "not_configured": "GitHub ist in dieser Version nicht verfügbar.",
         "connection_changed": "Dein Konto oder die GitHub-Verbindung hat sich während der Verbindung geändert. Versuche es erneut.",
-        "signed_out": "Melde dich bei OpenWhispr an, um GitHub zu verbinden.",
+        "signed_out": "Melde dich bei LocalWhispr an, um GitHub zu verbinden.",
         "policy_blocked": "Konnektoren wurden von deiner Organisation deaktiviert.",
         "policy_unavailable": "Die Einstellungen deiner Organisation konnten nicht geprüft werden. Versuche es erneut.",
         "code_expired": "Der Code ist abgelaufen. Versuche es erneut.",
@@ -3836,32 +3826,32 @@
       "connect": "Verbinden",
       "reconnect": "Erneut verbinden",
       "disconnect": "Trennen",
-      "connecting": "Schließe die Verbindung in deinem Browser ab… Wenn Google den Zugriff als blockiert meldet, muss der Google-Administrator deiner Organisation OpenWhispr zulassen.",
+      "connecting": "Schließe die Verbindung in deinem Browser ab… Wenn Google den Zugriff als blockiert meldet, muss der Google-Administrator deiner Organisation LocalWhispr zulassen.",
       "connectedAs": "Verbunden als {{account}}",
       "needsReconnect": "Gmail muss erneut verbunden werden.",
-      "grantKept": "Getrennt. Google Kalender nutzt dieselbe Google-Berechtigung, daher bleibt OpenWhispr in deinem Google-Konto aufgeführt, bis du auch Google Kalender trennst.",
+      "grantKept": "Getrennt. Google Kalender nutzt dieselbe Google-Berechtigung, daher bleibt LocalWhispr in deinem Google-Konto aufgeführt, bis du auch Google Kalender trennst.",
       "errors": {
         "connect_failed": "Gmail konnte nicht verbunden werden. Versuche es erneut.",
         "disconnect_failed": "Gmail konnte nicht getrennt werden. Versuche es erneut.",
         "oauth_denied": "Gmail wurde nicht verbunden, da der Zugriff nicht erlaubt wurde.",
-        "oauth_timeout": "Die Verbindung hat zu lange gedauert. Wenn Google den Zugriff als blockiert gemeldet hat, bitte den Google-Administrator deiner Organisation, OpenWhispr zuzulassen. Andernfalls versuche es erneut.",
+        "oauth_timeout": "Die Verbindung hat zu lange gedauert. Wenn Google den Zugriff als blockiert gemeldet hat, bitte den Google-Administrator deiner Organisation, LocalWhispr zuzulassen. Andernfalls versuche es erneut.",
         "oauth_state_mismatch": "Dieser Anmeldelink war veraltet. Versuche es erneut.",
-        "ports_busy": "Eine andere App verwendet die Ports, die OpenWhispr zum Verbinden benötigt. Schließe sie und versuche es erneut.",
+        "ports_busy": "Eine andere App verwendet die Ports, die LocalWhispr zum Verbinden benötigt. Schließe sie und versuche es erneut.",
         "token_exchange_failed": "Google hat die Verbindung nicht abgeschlossen. Versuche es erneut.",
         "not_configured": "Gmail ist in dieser Version nicht verfügbar.",
         "connection_changed": "Dein Konto oder die Gmail-Verbindung hat sich während der Verbindung geändert. Versuche es erneut.",
-        "signed_out": "Melde dich bei OpenWhispr an, um Gmail zu verbinden.",
+        "signed_out": "Melde dich bei LocalWhispr an, um Gmail zu verbinden.",
         "policy_blocked": "Konnektoren wurden von deiner Organisation deaktiviert.",
         "policy_unavailable": "Die Einstellungen deiner Organisation konnten nicht geprüft werden. Versuche es erneut.",
         "permission_not_granted": "Gmail wurde nicht verbunden, da die Berechtigung zum Senden von E-Mails nicht erteilt wurde. Verbinde erneut und lass diese Berechtigung aktiviert.",
         "email_not_verified": "Google hat die E-Mail-Adresse dieses Kontos nicht bestätigt, daher wurde Gmail nicht verbunden.",
-        "domain_policy": "Der Google-Administrator deiner Organisation hat diese App blockiert. Bitte ihn, OpenWhispr zuzulassen."
+        "domain_policy": "Der Google-Administrator deiner Organisation hat diese App blockiert. Bitte ihn, LocalWhispr zuzulassen."
       },
       "browser": {
         "connectedTitle": "Gmail ist verbunden",
-        "connectedBody": "Du kannst diesen Tab schließen und zu OpenWhispr zurückkehren.",
+        "connectedBody": "Du kannst diesen Tab schließen und zu LocalWhispr zurückkehren.",
         "failedTitle": "Gmail wurde nicht verbunden",
-        "failedBody": "Kehre zu OpenWhispr zurück, um es erneut zu versuchen."
+        "failedBody": "Kehre zu LocalWhispr zurück, um es erneut zu versuchen."
       }
     },
     "linear": {
@@ -3884,7 +3874,7 @@
         "disconnect_failed": "Linear konnte nicht getrennt werden. Versuche es erneut.",
         "token_exchange_failed": "Linear hat die Verbindung nicht abgeschlossen. Versuche es erneut.",
         "connection_changed": "Dein Konto oder die Linear-Verbindung hat sich während der Verbindung geändert. Versuche es erneut.",
-        "signed_out": "Melde dich bei OpenWhispr an, um Linear zu verbinden.",
+        "signed_out": "Melde dich bei LocalWhispr an, um Linear zu verbinden.",
         "policy_blocked": "Konnektoren wurden von deiner Organisation deaktiviert.",
         "policy_unavailable": "Die Einstellungen deiner Organisation konnten nicht geprüft werden. Versuche es erneut.",
         "token_missing": "Füge einen API-Schlüssel ein, um Linear zu verbinden.",
@@ -3978,8 +3968,8 @@
           "connection_changed": "Die GitHub-Verbindung hat sich geändert.",
           "credential_save_failed": "GitHub-Anmeldung konnte auf diesem Computer nicht gespeichert werden.",
           "generic": "Das hat auf GitHub nicht funktioniert.",
-          "not_installed": "Die OpenWhispr GitHub App ist dort nicht installiert.",
-          "repo_unlisted": "Es konnte nicht bestätigt werden, dass die OpenWhispr GitHub App dort installiert ist.",
+          "not_installed": "Die LocalWhispr GitHub App ist dort nicht installiert.",
+          "repo_unlisted": "Es konnte nicht bestätigt werden, dass die LocalWhispr GitHub App dort installiert ist.",
           "no_repositories": "Noch keine GitHub-Repositorys ausgewählt.",
           "forbidden": "Keine Berechtigung in diesem Repository.",
           "not_found": "Issue oder Pull Request nicht gefunden.",
@@ -4078,11 +4068,11 @@
         "oauth_denied": "Salesforce wurde nicht verbunden, da der Zugriff nicht erlaubt wurde.",
         "oauth_timeout": "Die Verbindung hat zu lange gedauert. Versuche es erneut.",
         "oauth_state_mismatch": "Dieser Anmeldelink war veraltet. Versuche es erneut.",
-        "ports_busy": "Eine andere App verwendet die Ports, die OpenWhispr zum Verbinden benötigt. Schließe sie und versuche es erneut.",
+        "ports_busy": "Eine andere App verwendet die Ports, die LocalWhispr zum Verbinden benötigt. Schließe sie und versuche es erneut.",
         "token_exchange_failed": "Salesforce hat die Verbindung nicht abgeschlossen. Versuche es erneut.",
         "not_configured": "Salesforce ist in dieser Version nicht verfügbar.",
         "connection_changed": "Dein Konto oder die Salesforce-Verbindung hat sich während der Verbindung geändert. Versuche es erneut.",
-        "signed_out": "Melde dich bei OpenWhispr an, um Salesforce zu verbinden.",
+        "signed_out": "Melde dich bei LocalWhispr an, um Salesforce zu verbinden.",
         "policy_blocked": "Konnektoren wurden von deiner Organisation deaktiviert.",
         "policy_unavailable": "Die Einstellungen deiner Organisation konnten nicht geprüft werden. Versuche es erneut.",
         "permission_not_granted": "Salesforce wurde nicht verbunden, da nicht alle Berechtigungen erteilt wurden. Verbinde erneut und erlaube alle.",
@@ -4090,19 +4080,19 @@
       },
       "browser": {
         "connectedTitle": "Salesforce ist verbunden",
-        "connectedBody": "Du kannst diesen Tab schließen und zu OpenWhispr zurückkehren.",
+        "connectedBody": "Du kannst diesen Tab schließen und zu LocalWhispr zurückkehren.",
         "failedTitle": "Salesforce wurde nicht verbunden",
-        "failedBody": "Kehre zu OpenWhispr zurück, um es erneut zu versuchen."
+        "failedBody": "Kehre zu LocalWhispr zurück, um es erneut zu versuchen."
       },
       "notes": {
         "updateExisting": "Die zuvor gespeicherte Aktivität aktualisieren; es wird keine weitere Aufgabe erstellt.",
         "earlierAttemptUncertain": "Ein früherer Versuch hat das möglicherweise schon in Salesforce gespeichert. Prüfe den Datensatz dort, bevor du erneut sendest.",
         "replacesMissing": "Die zuvor gespeicherte Aktivität ist in Salesforce nicht mehr bei diesem Datensatz, oder du kannst sie nicht mehr sehen, daher wird eine neue erstellt.",
-        "editedInSalesforce": "Diese Aktivität wurde in Salesforce bearbeitet, nachdem OpenWhispr sie gespeichert hat. Beim Senden werden diese Änderungen ersetzt.",
+        "editedInSalesforce": "Diese Aktivität wurde in Salesforce bearbeitet, nachdem LocalWhispr sie gespeichert hat. Beim Senden werden diese Änderungen ersetzt.",
         "sourceNote": "Aus der Notiz „{{title}}“.",
         "sourceNoteUntitled": "Aus einer Notiz ohne Titel."
       },
-      "provenance": "Quelle: OpenWhispr — {{title}}{{date}}",
+      "provenance": "Quelle: LocalWhispr — {{title}}{{date}}",
       "briefing": {
         "untitledRecord": "Ausgewählter Salesforce-Datensatz",
         "retrieved": "Abgerufen: {{time}}",
@@ -4218,7 +4208,7 @@
       "more": "Weitere Aktionen für {{name}}",
       "files": "Dateien",
       "copyFile": "{{path}} kopieren",
-      "neverRun": "OpenWhispr führt Skripte nie aus",
+      "neverRun": "LocalWhispr führt Skripte nie aus",
       "uninstall": "Deinstallieren",
       "uninstallConfirm": "{{name}} deinstallieren? Der Skill wird von diesem Computer entfernt.",
       "problem": "Dieser Skill kann erst verwendet werden, wenn er korrigiert ist: {{reason}}",
@@ -4240,7 +4230,7 @@
       "revealFailed": "Ordner des Skills konnte nicht gefunden werden",
       "writeFailed": "Skill konnte nicht gespeichert werden",
       "writeFailedNoSpace": "Deine Festplatte ist voll.",
-      "writeFailedPermission": "OpenWhispr kann nicht in seinen Skills-Ordner schreiben.",
+      "writeFailedPermission": "LocalWhispr kann nicht in seinen Skills-Ordner schreiben.",
       "loadFailed": "Deine Skills konnten nicht gelesen werden"
     },
     "manage": {
@@ -4326,7 +4316,7 @@
       "reservedWord": "Namen mit „claude“ oder „anthropic“ können nicht zu Claude hochgeladen werden",
       "longBody": "Die Anweisungen haben mehr als 500 Zeilen, was den Assistenten verlangsamen kann",
       "longDescription": "Die Beschreibung hat mehr als 300 Zeichen; kürzere werden zuverlässiger ausgewählt",
-      "unknownKeys": "Oben stehen zusätzliche Angaben, die OpenWhispr behält, aber nicht nutzt"
+      "unknownKeys": "Oben stehen zusätzliche Angaben, die LocalWhispr behält, aber nicht nutzt"
     },
     "recommended": {
       "action-items-to-linear": {
@@ -4605,20 +4595,20 @@
       }
     },
     "setup": {
-      "introTitle": "Lassen Sie OpenWhispr\nso schreiben, wie Sie sprechen",
+      "introTitle": "Lassen Sie LocalWhispr\nso schreiben, wie Sie sprechen",
       "introDescription": "Legen Sie Ton und Stil für verschiedene Apps fest.",
       "personalize": "Jetzt anpassen",
-      "cleanupOffTitle": "Bringen Sie OpenWhispr\nIhren Stil bei",
+      "cleanupOffTitle": "Bringen Sie LocalWhispr\nIhren Stil bei",
       "cleanupOffDescription": "Aktivieren Sie die Textbereinigung und legen Sie dann Ton und Stil für verschiedene Apps fest.",
       "stepDescription": "Wählen Sie das Beispiel, das am meisten nach Ihnen klingt.",
       "progress": "Schritt {{current}} von {{total}}",
       "finish": "Fertig"
     },
     "banner": {
-      "title": "Bringen Sie OpenWhispr bei, wie Sie schreiben",
+      "title": "Bringen Sie LocalWhispr bei, wie Sie schreiben",
       "description": "Legen Sie Ihren bevorzugten Ton für Arbeit, Freunde und alles dazwischen fest.",
       "start": "Jetzt starten",
-      "cleanupOffTitle": "Bringen Sie OpenWhispr Ihren Stil bei",
+      "cleanupOffTitle": "Bringen Sie LocalWhispr Ihren Stil bei",
       "cleanupOffDescription": "Aktivieren Sie die Textbereinigung und wählen Sie Ihren Ton für jede App.",
       "notNow": "Nicht jetzt",
       "decoration": "Ihre Worte sollten nach Ihnen klingen. Egal, was Sie schreiben und für wen."
@@ -4770,7 +4760,7 @@
         "timeout": "Der Audioanbieter hat nicht rechtzeitig geantwortet. Prüfen Sie Ihr Netzwerk oder VPN.",
         "credentialMissing": "Ein für diese Verbindung benötigter Zugangsschlüssel ist auf diesem Gerät nicht hinterlegt.",
         "configChanged": "Ihre Organisation hat diese Audiokonfiguration geändert. Öffnen Sie die Einrichtung erneut und versuchen Sie es noch einmal.",
-        "protocolFailed": "Der Audioanbieter hat in einem Format geantwortet, das OpenWhispr nicht unterstützt. Prüfen Sie Bereitstellung und Protokoll.",
+        "protocolFailed": "Der Audioanbieter hat in einem Format geantwortet, das LocalWhispr nicht unterstützt. Prüfen Sie Bereitstellung und Protokoll.",
         "networkFailed": "Der Audioanbieter ist nicht erreichbar. Prüfen Sie Netzwerk, VPN und DNS.",
         "secureStorageUnavailable": "Auf diesem Gerät ist kein sicherer Speicher für Zugangsdaten verfügbar. Installieren und entsperren Sie unter Linux einen Schlüsselbund (etwa GNOME Keyring oder KWallet) und versuchen Sie es erneut."
       },
@@ -4782,19 +4772,19 @@
         "rateLimited": "Zu viele Testanfragen. Warten Sie einige Minuten und versuchen Sie es erneut."
       },
       "bootstrapNotProtected": "Die Bootstrap-Datei muss Ihnen gehören und darf nur für Sie lesbar sein. Bitten Sie die IT, sie erneut bereitzustellen.",
-      "bootstrapUnreadable": "OpenWhispr kann die Bootstrap-Datei nicht lesen. Bitten Sie die IT, sie für Ihr Konto lesbar zu machen.",
+      "bootstrapUnreadable": "LocalWhispr kann die Bootstrap-Datei nicht lesen. Bitten Sie die IT, sie für Ihr Konto lesbar zu machen.",
       "bootstrapMismatch": "Die Bootstrap-Datei passt nicht zu Ihrem Konto, diesem Workspace oder seinen konfigurierten Zugangsdaten.",
       "testLinkOtherWorkspace": "Dieser Testlink gilt für einen anderen Workspace. Wechseln Sie zu diesem Workspace und öffnen Sie den Link erneut."
     }
   },
   "wrapped": {
-    "dialogTitle": "2026 OpenWhispr Wrapped",
-    "dialogDescription": "Dein OpenWhispr Jahresrückblick.",
-    "headerLabel": "OpenWhispr Wrapped",
+    "dialogTitle": "2026 LocalWhispr Wrapped",
+    "dialogDescription": "Dein LocalWhispr Jahresrückblick.",
+    "headerLabel": "LocalWhispr Wrapped",
     "drumroll": "Trommelwirbel bitte...",
     "banner": {
       "badge": "2026 Wrapped",
-      "title": "Dein 2026 OpenWhispr Wrapped ist da",
+      "title": "Dein 2026 LocalWhispr Wrapped ist da",
       "cta": "2026 auspacken"
     },
     "actions": {
@@ -4860,7 +4850,7 @@
         "sub": "Von deiner Stimme, deinen Transkripten oder Meetings wurde 2026 nichts verkauft, geteilt oder für KI-Training genutzt."
       },
       "summary": {
-        "eyebrow": "Mein 2026 OpenWhispr Wrapped",
+        "eyebrow": "Mein 2026 LocalWhispr Wrapped",
         "question": "Hier gibt es nichts\nzu sehen. Wirklich.",
         "sub": "Privates Diktieren & Meeting-Notizen, die allein dir gehören."
       },
@@ -4874,9 +4864,9 @@
       },
       "twin": {
         "eyebrow": "Frage 05",
-        "question": "Wer ist dein OpenWhispr-Zwilling 2026?",
+        "question": "Wer ist dein LocalWhispr-Zwilling 2026?",
         "answerHeadline": "Buchstäblich\nalle.",
-        "sub": "Wir wissen über euch alle genau gar nichts – technisch gesehen bist du also ein 100-%-Match mit jedem OpenWhispr-Nutzer.",
+        "sub": "Wir wissen über euch alle genau gar nichts – technisch gesehen bist du also ein 100-%-Match mit jedem LocalWhispr-Nutzer.",
         "youLabel": "Du",
         "matchBadge": "100 % MATCH",
         "rerollCta": "Nächsten Zwilling treffen"
@@ -4884,7 +4874,7 @@
     },
     "shareCard": {
       "badge": "2026 Wrapped",
-      "headlineLine1": "Mein 2026 OpenWhispr",
+      "headlineLine1": "Mein 2026 LocalWhispr",
       "headlineLine2": "Wrapped ist leer.",
       "statWordLabel": "Meistdiktiertes Wort",
       "statWordValue": "Keine Ahnung",
@@ -4894,8 +4884,8 @@
       "statAuraSub": "Top 0,00 % am privatesten",
       "statCloudLabel": "Verkaufte / trainierte Daten",
       "statCloudValue": "0 Bytes",
-      "footerLeft": "OpenWhispr · Privates Diktieren & Notizen",
-      "statTwinLabel": "OpenWhispr-Zwilling",
+      "footerLeft": "LocalWhispr · Privates Diktieren & Notizen",
+      "statTwinLabel": "LocalWhispr-Zwilling",
       "statTwinValue": "Alle",
       "statTwinSub": "100 % Match, 0 % Daten"
     },
