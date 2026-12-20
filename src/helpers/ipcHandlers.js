@@ -28,7 +28,6 @@ const { bufferToFloat32, normalizeEmbedding } = require("./speakerEmbeddings");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { isFromWindow } = require("./ipcSender");
 const { openExternalUrl } = require("./externalUrlOpener");
-const { hasLinuxMailtoHandler } = require("./connectors/emailConnector");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
 const { BYOK_API_KEYS } = require("../config/secretKeys");
 const { createNoteFilesSync } = require("./noteFilesSync");
@@ -37,7 +36,6 @@ const { decodeLeaderboardPngDataUrl, leaderboardImageFilename } = require("./lea
 const { extractAnthropicText, describeMissingAnthropicText } = require("./anthropicResponse");
 const { toPolicyFailure } = require("./policyResponseError");
 const { resolveSystemDefaultMicrophone } = require("./systemDefaultMicrophone");
-const { openRecordingDevicesSettings } = require("./recordingDevicesSettings");
 const { ipcErrorFields } = require("./ipcErrorFields");
 const {
   PROVIDER_ERROR_CODES,
@@ -4327,13 +4325,6 @@ class IPCHandlers {
         if (!["http:", "https:", "mailto:"].includes(protocol)) {
           return { success: false, error: `Blocked URL scheme: ${protocol}` };
         }
-        if (
-          protocol === "mailto:" &&
-          process.platform === "linux" &&
-          !(await hasLinuxMailtoHandler())
-        ) {
-          return { success: false, error: "No mail app is set up for mailto links" };
-        }
         await openExternalUrl(url);
         return { success: true };
       } catch (error) {
@@ -5811,47 +5802,21 @@ class IPCHandlers {
     });
 
     const SYSTEM_SETTINGS_URLS = {
-      darwin: {
-        microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-        sound: "x-apple.systempreferences:com.apple.preference.sound?input",
-        accessibility:
-          "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-        systemAudio:
-          "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-        screenRecording:
-          "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-        calendars: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars",
-        loginItems: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
-      },
-      win32: {
-        microphone: "ms-settings:privacy-microphone",
-        sound: "ms-settings:sound",
-        loginItems: "ms-settings:startupapps",
-      },
+      microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+      sound: "x-apple.systempreferences:com.apple.preference.sound?input",
+      accessibility:
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+      systemAudio: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+      screenRecording:
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+      calendars: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars",
+      loginItems: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
     };
 
     const openSystemSettings = async (settingType) => {
-      const platform = process.platform;
-      const urls = SYSTEM_SETTINGS_URLS[platform];
       const useAppPicker = settingType === "accessibility" && usesAppControlPicker();
-      const url = useAppPicker ? PRIVACY_SETTINGS_URL : urls?.[settingType];
-
-      if (!url) {
-        // Platform doesn't support this settings URL
-        const messages = {
-          microphone: i18nMain.t("systemSettings.microphone"),
-          sound: i18nMain.t("systemSettings.sound"),
-          accessibility: i18nMain.t("systemSettings.accessibility"),
-          systemAudio: i18nMain.t("systemSettings.systemAudio"),
-          screenRecording: i18nMain.t("systemSettings.screenRecording"),
-          loginItems: i18nMain.t("systemSettings.loginItems"),
-        };
-        return {
-          success: false,
-          error:
-            messages[settingType] || `${settingType} settings are not available on this platform.`,
-        };
-      }
+      const url = useAppPicker ? PRIVACY_SETTINGS_URL : SYSTEM_SETTINGS_URLS[settingType];
+      if (!url) return { success: false, error: `Unknown settings pane: ${settingType}` };
 
       try {
         await shell.openExternal(url);
@@ -5875,13 +5840,6 @@ class IPCHandlers {
     ipcMain.handle("open-system-audio-settings", () => openSystemSettings("systemAudio"));
     ipcMain.handle("open-screen-recording-settings", () => openSystemSettings("screenRecording"));
     ipcMain.handle("open-login-items-settings", () => openSystemSettings("loginItems"));
-    ipcMain.handle("open-recording-devices-settings", async () => {
-      const result = await openRecordingDevicesSettings();
-      if (result.error) {
-        debugLogger.error("Failed to open recording devices settings:", result.error);
-      }
-      return result;
-    });
 
     const ACTIVE_WINDOW_HOST_PATTERN =
       /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;

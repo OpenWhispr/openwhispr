@@ -931,26 +931,17 @@
         "description": "听写停止时快捷键仍处于按下状态，因此未粘贴文本。转录内容已复制到剪贴板。",
         "descriptionClipboardFailed": "听写停止时快捷键仍处于按下状态，因此未粘贴文本，也无法复制到剪贴板。"
       },
-      "modifiersHeld": {
-        "title": "转录内容未粘贴",
-        "description": "修饰键（如 Ctrl 或 Shift）仍处于按下状态，因此未粘贴文本。转录内容已复制到剪贴板。",
-        "descriptionClipboardFailed": "修饰键（如 Ctrl 或 Shift）仍处于按下状态，因此未粘贴文本，也无法复制到剪贴板。"
-      },
       "selectionEditing": {
         "notAppliedTitle": "未应用选中文本编辑",
         "changed": "处理期间，选中的文本或目标应用已发生变化。未替换任何内容。",
         "expired": "选中文本编辑已过期。请重新选择文本后再试。",
         "pasteFailed": "LocalWhispr 已生成编辑结果，但无法替换选中的文本。",
-        "modifiersHeld": "LocalWhispr 已生成编辑结果，但修饰键（如 Ctrl 或 Shift）仍处于按下状态，因此未应用。编辑结果已复制到剪贴板。",
-        "modifiersHeldClipboardFailed": "LocalWhispr 已生成编辑结果，但修饰键（如 Ctrl 或 Shift）仍处于按下状态，因此未应用，也无法复制到剪贴板。",
         "unavailable": "LocalWhispr 无法安全读取选中的文本。请检查辅助功能或输入自动化权限。",
         "tooLarge": "选中的内容过长。请选择不超过 6,000 个字符。",
         "reasoningFailed": "AI 无法完成选中文本编辑。原始文本未被更改。",
         "invalidResponse": "AI 返回的编辑响应格式无效。未替换任何内容。请选中文本后重试。",
         "emptyResponse": "AI 返回了空的编辑结果。未替换任何内容。请尝试更具体的指令。",
-        "truncatedResponse": "AI 在完成编辑之前停止了。未替换任何内容。请尝试选择更少的文本。",
-        "wlCopyMissing": "LocalWhispr 已生成编辑，但在此桌面上，Wayland 应用只能通过 wl-copy 读取粘贴的文本。请安装 wl-clipboard 以应用编辑。",
-        "wlCopyFailed": "LocalWhispr 已生成编辑，但 wl-copy 无法为 Wayland 应用复制它，因此未应用。"
+        "truncatedResponse": "AI 在完成编辑之前停止了。未替换任何内容。请尝试选择更少的文本。"
       },
       "pastePermission": {
         "title": "允许自动粘贴",
@@ -967,12 +958,7 @@
       "pasteFailed": {
         "title": "无法自动粘贴"
       },
-      "interruptedRecordingRecovered": "LocalWhispr 在本次听写完成前关闭，已恢复此录音。",
-      "waylandClipboard": {
-        "title": "转录内容未粘贴",
-        "wlCopyMissing": "在此桌面上，Wayland 应用只能通过 wl-copy 读取粘贴的文本。请安装 wl-clipboard 以粘贴听写内容。",
-        "wlCopyFailed": "wl-copy 无法为 Wayland 应用复制文本，因此未粘贴。点击“重试”再试一次。"
-      }
+      "interruptedRecordingRecovered": "LocalWhispr 在本次听写完成前关闭，已恢复此录音。"
     },
     "clipboard": {
       "pasteFailed": {

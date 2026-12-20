@@ -68,14 +68,6 @@ describe("modelDirUtils cache policy (#1279, #1399)", () => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
-  it("pathHasProblematicChars flags non-ASCII and spaces", () => {
-    const { pathHasProblematicChars } = loadFresh(path.join(tempRoot, "ascii-user"));
-    assert.strictEqual(pathHasProblematicChars("/Users/Anton/.cache/localwhispr"), false);
-    assert.strictEqual(pathHasProblematicChars("/Users/Антон/.cache/localwhispr"), true);
-    assert.strictEqual(pathHasProblematicChars("/Users/詩涵/.cache/localwhispr"), true);
-    assert.strictEqual(pathHasProblematicChars("/Users/Stan Shih/.cache/localwhispr"), true);
-  });
-
   it("preserves the macOS home-cache default", () => {
     const home = path.join(tempRoot, "Users", "stan");
 

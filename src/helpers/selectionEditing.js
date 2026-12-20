@@ -128,11 +128,6 @@ const STANDALONE_CAPTURE_CODES = new Set([
   // macOS: neither the accessibility tree nor a synthetic copy could inspect the
   // app, so a selection is neither readable nor ruled out.
   "accessibility_unavailable",
-  // Linux: keys still held past the wait block the copy, so the same holds.
-  "modifiers_held",
-  // Linux: focus moved while those keys were held, so the window the command
-  // is about was never checked (a target_changed status).
-  "focus_moved",
 ]);
 
 export function getSelectionCaptureDisposition(capture) {

@@ -358,37 +358,6 @@ test("rows keep one fixed height class from idle to finished", async (t) => {
   assert.deepEqual(heights(), fixed, "finished");
 });
 
-test("Windows 16 GB: the assistant reads as not enough memory, with no figures, cleanup starts off", async (t) => {
-  const s = await mount(t, { profile: pc() });
-  const assistant = s.row("assistant");
-  assert.ok(assistant.textContent.includes(`${K}unavailable.notEnoughMemory`));
-  assert.ok(assistant.textContent.includes(`${K}unavailable.exceedsMemory`), "no figures quoted");
-  assert.ok(!assistant.textContent.includes(`${K}unavailable.memoryComputer`));
-  assert.ok(!assistant.textContent.includes(`${K}description.`));
-  assert.ok(!assistant.textContent.includes("2.7 GB"), "an unavailable row shows no size");
-  const leaf = (text) => (n) =>
-    n.textContent === text && n.childNodes.every((child) => child.nodeType === 3);
-  const [heading] = elements(assistant, leaf(`${K}unavailable.notEnoughMemory`));
-  assert.match(cls(heading.parentNode), /whitespace-nowrap/, "the heading keeps one line");
-  assert.equal(s.switchOf("assistant"), undefined);
-  assert.ok(elements(assistant, (n) => n.textContent === "–").length, "a dash tile");
-
-  // Processor-only PCs: cleanup is offered but starts off, still saying what it does.
-  assert.equal(s.switchOf("cleanup").attributes["aria-checked"], "false");
-  assert.ok(s.row("cleanup").textContent.includes(`${K}description.cleanup`));
-  assert.ok(s.row("cleanup").textContent.includes(`${K}badge.optional`));
-  await s.click(s.button());
-  await s.finish(DICTATION);
-  assert.deepEqual(s.calls.llm, [], "nothing but dictation downloads");
-
-  const text = s.container.textContent;
-  assert.ok(text.includes(`${K}computer.windowsLaptop`));
-  assert.ok(text.includes(`${K}computer.processor`));
-  assert.ok(text.includes("Intel Core i5-1235U"));
-  assert.ok(text.includes("Intel Iris Xe"));
-  assert.ok(!text.includes(`${K}computer.chip`));
-});
-
 test("switching cleanup off dims it, keeps its line, drops it from the download", async (t) => {
   const s = await mount(t);
   const planRow = s.plan.rows.find((r) => r.id === "cleanup");
@@ -820,11 +789,6 @@ test("header helpers name the computer and join the languages", async (t) => {
   const t1 = (key) => key;
   assert.equal(step.localSetupComputerName(mac(), t1), "MacBook Pro");
   assert.equal(step.localSetupComputerName(mac({ name: null }), t1), `${K}computer.mac`);
-  assert.equal(step.localSetupComputerName(pc(), t1), `${K}computer.windowsLaptop`);
-  assert.equal(
-    step.localSetupComputerName(pc({ platform: "linux", formFactor: "desktop" }), t1),
-    `${K}computer.linuxDesktop`
-  );
   assert.equal(step.localSetupLanguageLabel(["en"], "en"), "English");
   assert.equal(step.localSetupLanguageLabel(["es", "ja"], "en"), "Spanish and Japanese");
   assert.equal(

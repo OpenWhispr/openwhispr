@@ -225,12 +225,12 @@ test("safePaste passes through why a paste was held back", async (t) => {
   window.electronAPI.pasteText = async () => ({
     success: true,
     pasted: false,
-    reason: "modifiers-held",
+    reason: "accessibility-missing",
   });
 
   assert.deepEqual(await manager.safePaste("held transcript"), {
     pasted: false,
-    reason: "modifiers-held",
+    reason: "accessibility-missing",
   });
 });
 

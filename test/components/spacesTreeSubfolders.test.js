@@ -133,7 +133,6 @@ const MOCKS = {
   `,
   "/stores/settingsStore":
     "export const useSettingsStore = (selector) => selector({ noteFilesEnabled: false });",
-  "/utils/platform": 'export const getCachedPlatform = () => "darwin";',
   "/lib/capabilities":
     "export const spaceCan = () => true; export const workspaceCan = () => true;",
   // Every menu renders open inside its row. Picking an item closes the menu,

@@ -10,16 +10,7 @@ export function localSetupComputerName(
   t: (key: string) => string
 ): string {
   if (profile.name) return profile.name;
-  if (profile.platform === "darwin") return t("onboarding.rehaul.localSetup.computer.mac");
-  const laptop = profile.formFactor === "laptop";
-  if (profile.platform === "win32") {
-    return laptop
-      ? t("onboarding.rehaul.localSetup.computer.windowsLaptop")
-      : t("onboarding.rehaul.localSetup.computer.windowsDesktop");
-  }
-  return laptop
-    ? t("onboarding.rehaul.localSetup.computer.linuxLaptop")
-    : t("onboarding.rehaul.localSetup.computer.linuxDesktop");
+  return t("onboarding.rehaul.localSetup.computer.mac");
 }
 
 /** The plan's languages as one list ("Englisch und Deutsch"), named in the UI language. */

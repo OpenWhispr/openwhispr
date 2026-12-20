@@ -572,7 +572,7 @@ class LlamaServerManager {
           // binary's own directory (as for whisper-server), never a shared temp dir.
           cwd: path.dirname(binaryPath),
           env,
-          detached: process.platform !== "win32",
+          detached: true,
         });
       } catch (error) {
         error.isLaunchError = true;

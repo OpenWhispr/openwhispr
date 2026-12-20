@@ -1076,8 +1076,7 @@ declare global {
         | {
             success: true;
             pasted: boolean;
-            reason?:
-              "modifiers-held" | "accessibility-missing" | "wl-copy-missing" | "wl-copy-failed";
+            reason?: "accessibility-missing";
           }
         | {
             success: false;
@@ -1120,9 +1119,6 @@ declare global {
           | "selection_unavailable"
           | "selection_changed"
           | "paste_failed"
-          | "modifiers_held"
-          | "wl_copy_missing"
-          | "wl_copy_failed"
           | "selection_manager_unavailable";
         error?: string;
       }>;
@@ -2124,7 +2120,6 @@ declare global {
       requestSystemAudioAccess?: () => Promise<SystemAudioAccessResult>;
       openMicrophoneSettings?: () => Promise<{ success: boolean; error?: string }>;
       openSoundInputSettings?: () => Promise<{ success: boolean; error?: string }>;
-      openRecordingDevicesSettings?: () => Promise<{ success: boolean; error?: string }>;
       openAccessibilitySettings?: () => Promise<{ success: boolean; error?: string }>;
       openSystemAudioSettings?: () => Promise<{ success: boolean; error?: string }>;
       openScreenRecordingSettings?: () => Promise<{ success: boolean; error?: string }>;

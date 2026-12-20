@@ -595,7 +595,7 @@ class WhisperServerManager extends EventEmitter {
         windowsHide: true,
         env: spawnEnv,
         cwd: serverBinaryDir,
-        detached: process.platform !== "win32",
+        detached: true,
       });
     } catch (error) {
       launchError = error;

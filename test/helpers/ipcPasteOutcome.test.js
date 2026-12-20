@@ -132,12 +132,12 @@ test("paste-text preserves a clipboard-only fallback as not pasted", async () =>
 test("paste-text tells the renderer why a paste was held back", async () => {
   target.windowManager = { isOnboardingDemoActive: () => false };
   target.clipboardManager = {
-    pasteText: async () => ({ pasted: false, reason: "modifiers-held" }),
+    pasteText: async () => ({ pasted: false, reason: "accessibility-missing" }),
   };
 
   const result = await handlers.get("paste-text")({ sender: { id: 1 } }, "held transcript");
 
-  assert.deepEqual(result, { success: true, pasted: false, reason: "modifiers-held" });
+  assert.deepEqual(result, { success: true, pasted: false, reason: "accessibility-missing" });
 });
 
 test("paste-text does not schedule AutoLearn monitoring after a clipboard-only fallback", async (t) => {

@@ -119,11 +119,6 @@ test("a raw cleanup fallback is reported with whether the dictation was pasted",
   assert.equal(report.pending, 1);
   assert.equal(report.lastFailure.pasted, false);
 
-  // Held back for still-held modifiers: the pill shows and the cause is reported too.
-  report = await recorded({ success: true, pasted: false, reason: "modifiers-held" });
-  assert.equal(report.pending, 1);
-  assert.equal(report.lastFailure.pasted, false);
-
   useSettingsStore.setState({ autoPasteEnabled: false, keepTranscriptionInClipboard: false });
   report = await recorded({ success: true, pasted: true });
   assert.equal(report.pending, 1);

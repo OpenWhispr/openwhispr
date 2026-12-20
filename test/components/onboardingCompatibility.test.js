@@ -28,10 +28,6 @@ async function createOnboardingRenderer(t, platform = "darwin") {
       "onboarding-permission-microphone.webp": `export default "microphone.webp";`,
       "onboarding-permission-accessibility.webp": `export default "accessibility.webp";`,
       "onboarding-permission-system-audio.webp": `export default "system-audio.webp";`,
-      "/utils/platform": `
-        export function getPlatform() { return "${platform}"; }
-        export function getCachedPlatform() { return "${platform}"; }
-      `,
       "/stores/settingsStore": `
         export function useSettingsStore() { return {}; }
         useSettingsStore.getState = () => ({});

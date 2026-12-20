@@ -3,12 +3,6 @@ const os = require("os");
 const fs = require("fs");
 const path = require("path");
 
-// Whether a path has spaces or non-ASCII characters, which some native
-// binaries mishandle.
-function pathHasProblematicChars(candidate) {
-  return !/^[\x21-\x7E]*$/.test(candidate);
-}
-
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
@@ -117,5 +111,4 @@ module.exports = {
   getCacheRoot,
   getModelsDirForService,
   isModelFileReadable,
-  pathHasProblematicChars,
 };

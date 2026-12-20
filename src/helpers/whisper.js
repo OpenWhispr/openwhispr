@@ -15,12 +15,7 @@ const {
 const WhisperServerManager = require("./whisperServer");
 const { getWhisperLanguageHint } = require("../utils/languageSupport.ts");
 const { createAbortError } = require("./abortError");
-const {
-  getCacheRoot,
-  getModelsDirForService,
-  isModelFileReadable,
-  pathHasProblematicChars,
-} = require("./modelDirUtils");
+const { getModelsDirForService, isModelFileReadable } = require("./modelDirUtils");
 
 const {
   registryData: modelRegistryData,
@@ -49,39 +44,6 @@ function getWhisperModelConfig(modelName) {
 
 function getValidModelNames() {
   return Object.keys(modelRegistryData.whisperModels);
-}
-
-// whisper-server reads its arguments in the Windows ANSI code page and crashes
-// on a non-ASCII --vad-model path, as on the model paths #1514 moved (#1208).
-// An install under such a folder bundles the VAD model there, so it is copied
-// into the ASCII-safe cache root. The copy follows pathHasProblematicChars, the
-// rule #1514 uses for the cache root, so a path with spaces is copied too. That
-// root can be the shared ProgramData folder, so an existing copy is reused only
-// when its bytes match, and a new one is renamed into place: a write cut short
-// there would leave a file other accounts can neither use nor replace.
-function asciiSafeVadModelPath(bundledPath) {
-  if (process.platform !== "win32" || !pathHasProblematicChars(bundledPath)) return bundledPath;
-
-  const copyPath = path.join(getCacheRoot(), "whisper-vad", path.basename(bundledPath));
-  const tempPath = `${copyPath}.${process.pid}.tmp`;
-  try {
-    const model = fs.readFileSync(bundledPath);
-    if (!fs.existsSync(copyPath) || !fs.readFileSync(copyPath).equals(model)) {
-      fs.mkdirSync(path.dirname(copyPath), { recursive: true });
-      fs.writeFileSync(tempPath, model);
-      fs.renameSync(tempPath, copyPath);
-    }
-    return copyPath;
-  } catch (error) {
-    try {
-      fs.rmSync(tempPath, { force: true });
-    } catch {}
-    debugLogger.warn("Could not copy the VAD model to an ASCII-safe path", {
-      error: error.message,
-    });
-    // Spaces alone don't crash whisper-server, so such a path keeps VAD working.
-    return /^[\x20-\x7E]*$/.test(bundledPath) ? bundledPath : null;
-  }
 }
 
 class WhisperManager {
@@ -140,10 +102,8 @@ class WhisperManager {
     candidates.push(path.join(__dirname, "..", "..", "resources", "bin", "whisper-vad", fileName));
 
     const resolved = candidates.find((p) => fs.existsSync(p)) || null;
-    const vadModelPath = resolved && asciiSafeVadModelPath(resolved);
-    // A failed copy is retried on the next request rather than kept for the session.
-    if (vadModelPath || !resolved) this.cachedVadModelPath = vadModelPath;
-    return vadModelPath;
+    this.cachedVadModelPath = resolved;
+    return resolved;
   }
 
   async _preWarmServer(settings) {
@@ -799,14 +759,9 @@ class WhisperManager {
       ffmpegPath = require("ffmpeg-static");
       ffmpegPath = path.normalize(ffmpegPath);
 
-      if (process.platform === "win32" && !ffmpegPath.endsWith(".exe")) {
-        ffmpegPath += ".exe";
-      }
-
       debugLogger.debug("FFmpeg static path from module", { ffmpegPath });
 
       // Try unpacked ASAR path first (production builds unpack ffmpeg-static)
-      // Handle both forward slashes and backslashes for cross-platform compatibility
       const unpackedPath = ffmpegPath.includes("app.asar")
         ? ffmpegPath.replace(/app\.asar([/\\])/, "app.asar.unpacked$1")
         : null;
@@ -814,16 +769,14 @@ class WhisperManager {
       if (unpackedPath) {
         debugLogger.debug("Checking unpacked ASAR path", { unpackedPath });
         if (fs.existsSync(unpackedPath)) {
-          if (process.platform !== "win32") {
+          try {
+            fs.accessSync(unpackedPath, fs.constants.X_OK);
+          } catch {
+            debugLogger.debug("FFmpeg not executable, attempting chmod", { unpackedPath });
             try {
-              fs.accessSync(unpackedPath, fs.constants.X_OK);
-            } catch {
-              debugLogger.debug("FFmpeg not executable, attempting chmod", { unpackedPath });
-              try {
-                fs.chmodSync(unpackedPath, 0o755);
-              } catch (chmodErr) {
-                debugLogger.warn("Failed to chmod FFmpeg", { error: chmodErr.message });
-              }
+              fs.chmodSync(unpackedPath, 0o755);
+            } catch (chmodErr) {
+              debugLogger.warn("Failed to chmod FFmpeg", { error: chmodErr.message });
             }
           }
           debugLogger.debug("Found FFmpeg in unpacked ASAR", { path: unpackedPath });
@@ -836,9 +789,7 @@ class WhisperManager {
 
       // Try original path (development or if not in ASAR)
       if (fs.existsSync(ffmpegPath)) {
-        if (process.platform !== "win32") {
-          fs.accessSync(ffmpegPath, fs.constants.X_OK);
-        }
+        fs.accessSync(ffmpegPath, fs.constants.X_OK);
         debugLogger.debug("Found FFmpeg at bundled path", { path: ffmpegPath });
         this.cachedFFmpegPath = ffmpegPath;
         return ffmpegPath;
@@ -850,12 +801,7 @@ class WhisperManager {
     }
 
     // Try system FFmpeg paths
-    const systemCandidates =
-      process.platform === "darwin"
-        ? ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
-        : process.platform === "win32"
-          ? ["C:\\ffmpeg\\bin\\ffmpeg.exe"]
-          : ["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
+    const systemCandidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
 
     debugLogger.debug("Trying system FFmpeg candidates", { candidates: systemCandidates });
 

@@ -45,7 +45,7 @@ class LlamaCppInstaller {
 
   getBinaryName() {
     // llama-server binary name
-    return this.platform === "win32" ? "llama-server.exe" : "llama-server";
+    return "llama-server";
   }
 
   getInstalledBinaryPath() {
@@ -74,8 +74,8 @@ class LlamaCppInstaller {
 
   async getSystemBinaryPath() {
     return new Promise((resolve) => {
-      const checkCmd = this.platform === "win32" ? "where.exe" : "which";
-      const binaryNames = this.platform === "win32" ? ["llama-server.exe"] : ["llama-server"];
+      const checkCmd = "which";
+      const binaryNames = ["llama-server"];
 
       let found = false;
       let remaining = binaryNames.length;

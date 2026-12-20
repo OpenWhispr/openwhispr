@@ -67,13 +67,12 @@ function runSpawn(command, args, options = {}) {
 }
 
 const HELD_BACK_CODES = {
-  "modifiers-held": "modifiers_held",
   cancelled: "cancelled",
   "target-changed": "target_changed",
 };
 
-function heldBackCode(fallback, { code, reason } = {}) {
-  return code === "modifiers_held" ? code : HELD_BACK_CODES[reason] || fallback;
+function heldBackCode(fallback, { reason } = {}) {
+  return HELD_BACK_CODES[reason] || fallback;
 }
 
 class SelectionManager {

@@ -199,35 +199,6 @@ test("cancelling a selection edit while native revalidation waits prevents its p
   assert.deepEqual(pastes, []);
 });
 
-// Keys still held past the modifier wait (#2113) block the edit at two points.
-// Both must say so: "selection_unavailable" sends the user to permissions
-// settings and "paste_failed" hides that the edit is on the clipboard.
-test("a replacement blocked by held modifiers at revalidation reports modifiers_held", async () => {
-  const { manager, pastes } = makeHarness({ selections: ["original"] });
-  const capture = await manager.captureSelectedText();
-  manager._readCurrentSelection = async () => ({ status: "unavailable", code: "modifiers_held" });
-
-  assert.deepEqual(await manager.replaceSelectedText(capture.sessionId, "improved"), {
-    success: false,
-    code: "modifiers_held",
-  });
-  assert.equal(pastes.length, 0);
-});
-
-test("a replacement whose paste was held back for modifiers reports modifiers_held", async () => {
-  const { manager, pastes } = makeHarness({
-    selections: ["original", "original"],
-    pasteResult: { restoreComplete: Promise.resolve(), pasted: false, reason: "modifiers-held" },
-  });
-  const capture = await manager.captureSelectedText();
-
-  assert.deepEqual(await manager.replaceSelectedText(capture.sessionId, "improved"), {
-    success: false,
-    code: "modifiers_held",
-  });
-  assert.equal(pastes.length, 1);
-});
-
 test("selection sessions are single-use", async () => {
   const { manager } = makeHarness({ selections: ["original", "original", "original"] });
   const capture = await manager.captureSelectedText();
@@ -746,36 +717,6 @@ test("treats a clipboard-only fallback as a failed targeted paste", async () => 
     code: "paste_failed",
   });
   assert.equal(pastes.length, 1);
-});
-
-// The assistant's caret paste is blocked the same two ways. The renderer only
-// reads `success`, so this code is for logs and support rather than UI.
-test("an assistant caret paste held back by modifier keys reports modifiers_held", async () => {
-  const { manager } = makeHarness({
-    selections: [
-      { state: "none", editable: true },
-      { state: "none", editable: true },
-    ],
-    pasteResult: { restoreComplete: Promise.resolve(), pasted: false, reason: "modifiers-held" },
-  });
-  const capture = await manager.captureSelectedText({ probeEditable: true });
-
-  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Agent response"), {
-    success: false,
-    code: "modifiers_held",
-  });
-});
-
-test("a caret re-read blocked by held modifier keys reports modifiers_held", async () => {
-  const { manager, pastes } = makeHarness({ selections: [{ state: "none", editable: true }] });
-  const capture = await manager.captureSelectedText({ probeEditable: true });
-  manager._readCurrentSelection = async () => ({ status: "unavailable", code: "modifiers_held" });
-
-  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Agent response"), {
-    success: false,
-    code: "modifiers_held",
-  });
-  assert.equal(pastes.length, 0);
 });
 
 test("a caret verified after clipboard capture delivers the assistant response", async () => {
