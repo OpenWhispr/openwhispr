@@ -118,6 +118,18 @@ struct TrackpadGesture {
     return isTracking ? .ended : .none
   }
 
+  /// Another key went down before this space touch lifted (and before trackpad mode started):
+  /// type the space now so fast two-thumb typing stays in press order, and ignore the lift.
+  mutating func commitPendingSpace() -> TrackpadOutput {
+    switch state {
+    case .pending, .swiping:
+      state = .idle
+      return .typeSpace
+    case .idle, .tracking:
+      return .none
+    }
+  }
+
   /// How many times further a drag at `speed` (points per second) carries the cursor.
   static func acceleration(atSpeed speed: CGFloat) -> CGFloat {
     let share = (speed - slowSpeed) / (fastSpeed - slowSpeed)

@@ -111,6 +111,24 @@ extension TypingTests {
     _ = gesture.holdTimerFired(time: hold)
     check("trackpad: a cancelled drag ends", gesture.cancelled() == .ended)
 
+    // Rollover: another key going down while space is still pending types the space immediately.
+    gesture = TrackpadGesture()
+    _ = gesture.began(at: origin, time: 0)
+    check("trackpad: commitPendingSpace types a pending space", gesture.commitPendingSpace() == .typeSpace)
+    check("trackpad: lifting after rollover does not type a second space", gesture.ended(at: origin, time: 0.1) == .none)
+    check("trackpad: hold timer after rollover does not start trackpad", gesture.holdTimerFired(time: hold) == .none)
+
+    gesture = TrackpadGesture()
+    _ = gesture.began(at: origin, time: 0)
+    _ = gesture.moved(to: CGPoint(x: 140, y: 20), time: 0.05)
+    check("trackpad: commitPendingSpace also flushes a sliding space tap", gesture.commitPendingSpace() == .typeSpace)
+    check("trackpad: and its lift adds nothing", gesture.ended(at: CGPoint(x: 140, y: 20), time: 0.1) == .none)
+
+    gesture = TrackpadGesture()
+    _ = gesture.began(at: origin, time: 0)
+    _ = gesture.holdTimerFired(time: hold)
+    check("trackpad: commitPendingSpace leaves an active trackpad drag alone", gesture.commitPendingSpace() == .none && gesture.isTracking)
+
     // A slow drag: one grapheme per 9 pt, the remainder carried over.
     gesture = TrackpadGesture()
     _ = gesture.began(at: origin, time: 0)

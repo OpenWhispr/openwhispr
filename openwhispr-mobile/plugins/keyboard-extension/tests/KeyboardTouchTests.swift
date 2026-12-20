@@ -376,6 +376,7 @@ private extension KeyboardViewController {
     handleCharacterKeyReleased(characterButtons[index])
   }
   func touchTestLoseLetter(_ index: Int) { handleCharacterKeyReleased(characterButtons[index]) }
+  func touchTestDragExitLetter(_ index: Int) { handleCharacterKeyDragExit(characterButtons[index]) }
   private var touchTestDeleteKey: KeyButton? {
     func find(_ view: UIView) -> KeyButton? {
       if let key = view as? KeyButton, key.accessibilityLabel == "delete" { return key }
@@ -384,7 +385,24 @@ private extension KeyboardViewController {
     }
     return find(keyboardRowsStack)
   }
-  func touchTestPressDelete() { if let key = touchTestDeleteKey { handleOtherKeyDown(key) } }
+  func touchTestPressDelete() { if let key = touchTestDeleteKey { handleBackspaceDown(key) } }
+  func touchTestBeginDeleteLongPress() {
+    guard let key = touchTestDeleteKey else { return }
+    let press = TestLongPress(target: nil, action: nil)
+    key.addGestureRecognizer(press)
+    defer { key.removeGestureRecognizer(press) }
+    press.state = .began
+    handleBackspaceLongPress(press)
+  }
+  func touchTestEndDeleteLongPress() {
+    guard let key = touchTestDeleteKey else { return }
+    let press = TestLongPress(target: nil, action: nil)
+    key.addGestureRecognizer(press)
+    defer { key.removeGestureRecognizer(press) }
+    press.state = .ended
+    handleBackspaceLongPress(press)
+  }
+  func touchTestDeleteWordChunk() { deletePreviousWordChunk() }
   func touchTestPressReturn() { if let key = returnButton { handleOtherKeyDown(key) } }
   func touchTestSetFeedback(_ feedback: KeyFeedbackGenerating) { keyFeedback = feedback }
   /// The letter's long press starting, as the accent row would open.
@@ -1131,9 +1149,62 @@ private enum KeyboardTouchTests {
     (board, proxy) = keyboard()
     board.touchTestPressLetter(15)
     board.touchTestPressDelete()
-    checks.check("rollover: delete going down types the held letter first (\(proxy.inserted))", proxy.inserted == ["H"])
+    checks.check(
+      "rollover: delete going down types the held letter first and deletes once (\(proxy.inserted), deletes=\(proxy.deletes))",
+      proxy.inserted == ["H"] && proxy.deletes == 1
+    )
+    board.touchTestTapDelete()
+    checks.check("rollover: lifting delete does not delete a second time (deletes=\(proxy.deletes))", proxy.deletes == 1)
     board.touchTestLiftLetter(15)
     checks.check("rollover: once (\(proxy.inserted))", proxy.inserted == ["H"])
+
+    // Rolling from Backspace into the replacement letter deletes first, then inserts.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Helx"
+    board.touchTestPressDelete()
+    board.touchTestPressLetter(15)
+    board.touchTestLiftLetter(15)
+    board.touchTestTapDelete()
+    checks.check(
+      "rollover: delete-to-letter deletes before inserting the replacement (\(proxy.documentContextBeforeInput ?? "nil"))",
+      proxy.documentContextBeforeInput == "Helh" && proxy.deletes == 1
+    )
+
+    // Rolling from Space into the next word's first letter puts the space before the letter.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Hello"
+    board.uiTestTrackpad { $0.began(at: CGPoint(x: 200, y: 250), time: 0) }
+    board.touchTestPressLetter(15)
+    board.touchTestLiftLetter(15)
+    board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: 0.08) }
+    checks.check(
+      "rollover: space-to-letter inserts the space before the next letter (\(proxy.documentContextBeforeInput ?? "nil"))",
+      proxy.documentContextBeforeInput == "Hello h"
+    )
+
+    // Dragging briefly out of a rollover-committed key and lifting inside must not double-type.
+    (board, proxy) = keyboard()
+    board.touchTestPressLetter(15)
+    board.touchTestPressLetter(2)
+    board.touchTestDragExitLetter(15)
+    board.touchTestLiftLetter(15)
+    board.touchTestLiftLetter(2)
+    checks.check("rollover: drag-exit on a committed letter does not double-type (\(proxy.inserted))", proxy.inserted == ["H", "e"])
+
+    // Long-press delete continues cleanly from character #2 without re-triggering single-tap delete.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Hello"
+    board.touchTestPressDelete()
+    let afterDown = proxy.documentContextBeforeInput
+    board.touchTestBeginDeleteLongPress()
+    board.touchTestEndDeleteLongPress()
+    checks.check(
+      "backspace long-press: touch-down deletes 1st char and long-press begins on 2nd (\(afterDown ?? "nil") → \(proxy.documentContextBeforeInput ?? "nil"))",
+      afterDown == "Hell" && proxy.documentContextBeforeInput == "Hel" && proxy.deletes == 2
+    )
 
     // Feedback (click and haptic) comes when a key is touched, as on Apple's keyboard: never
     // again when it types, so taps stay even when rollover types a letter early.
@@ -1151,11 +1222,13 @@ private enum KeyboardTouchTests {
     board.touchTestLiftLetter(15)
     checks.check("feedback: nothing at the lifts (\(feedback.taps))", feedback.taps == 3)
     board.touchTestPressDelete()
-    checks.check("feedback: delete taps as it's touched (\(feedback.taps))", feedback.taps == 4)
+    checks.check("feedback: delete taps as it's touched (\(feedback.taps))", feedback.taps == 4 && proxy.deletes == 1)
     board.touchTestTapDelete()
-    checks.check("feedback: and not again as it deletes (\(feedback.taps))", feedback.taps == 4)
+    checks.check("feedback: and not again on lift (\(feedback.taps))", feedback.taps == 4 && proxy.deletes == 1)
     board.touchTestTapLetter(0)
     checks.check("feedback: a key typed with no touch (VoiceOver) still taps (\(feedback.taps))", feedback.taps == 5)
+    board.touchTestTapDelete()
+    checks.check("feedback: delete with no touch (VoiceOver) still taps and deletes (\(feedback.taps))", feedback.taps == 6 && proxy.deletes == 2)
     let emptyField = TestTextProxy()
     emptyField.enablesReturnKeyAutomatically = true
     TestEnvironment.proxy = emptyField

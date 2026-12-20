@@ -1649,6 +1649,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     didDisappear = true
     logRecordMarker("viewWillDisappear")
     heldLetters.removeAll()
+    backspacesDeletedOnDown.removeAll()
     directKeyboardWillDisappear()
     // The process owns direct drafts. Never show a controller's cached text on reappearance.
     if isDirectReview { hideAgentReviewCard() }
@@ -1722,6 +1723,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleCharacterKeyDown(_ sender: KeyButton, forEvent event: UIEvent? = nil) {
+    commitPendingSpace()
     commitHeldLetters()
     let point = layoutMode == .letters
       ? event?.touches(for: sender)?.first?.location(in: keyboardRowsStack)
@@ -1741,9 +1743,23 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
   }
 
+  @objc private func handleCharacterKeyDragExit(_ sender: KeyButton) {
+    keyPopup.hide(owner: sender, after: 0.05)
+  }
+
   @objc private func handleCharacterKeyReleased(_ sender: KeyButton) {
     heldLetters.removeAll { $0.key === sender }
     keyPopup.hide(owner: sender, after: 0.05)
+  }
+
+  /// Another key went down while the space bar was still held (not yet trackpad mode): type
+  /// the space now so fast two-thumb typing keeps press order.
+  private func commitPendingSpace() {
+    let output = trackpadGesture.commitPendingSpace()
+    if output != .none {
+      trackpadHoldTimer?.invalidate()
+      applyTrackpad(output)
+    }
   }
 
   /// Another key went down: every letter still held types now, in the order they went down,
@@ -1757,11 +1773,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
-  /// Delete, return and shortcut keys whose touch-down already played the feedback.
+  /// Return and shortcut keys whose touch-down already played the feedback.
   private var keysPlayedOnTouch = Set<ObjectIdentifier>()
+  /// Backspace keys whose touch-down already deleted once, so lifting doesn't delete again.
+  private var backspacesDeletedOnDown = Set<ObjectIdentifier>()
 
-  /// A key other than a letter went down (delete, return, a shortcut).
+  /// A key other than a letter or delete went down (return, a shortcut).
   @objc private func handleOtherKeyDown(_ sender: KeyButton) {
+    commitPendingSpace()
     commitHeldLetters()
     // A greyed return key does nothing, as on Apple's keyboard.
     if sender === returnButton && isReturnKeyDisabled { return }
@@ -1777,6 +1796,21 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func playTypedKeyFeedback(_ sender: KeyButton?) {
     if let sender, keysPlayedOnTouch.remove(ObjectIdentifier(sender)) != nil { return }
     playKeyClick()
+  }
+
+  @objc private func handleBackspaceDown(_ sender: KeyButton) {
+    commitPendingSpace()
+    commitHeldLetters()
+    backspacesDeletedOnDown.insert(ObjectIdentifier(sender))
+    playKeyClick()
+    deleteBackwardOnce()
+    // "Hello. W" ⌫ starts a sentence again.
+    syncShiftWithContextIfNeeded()
+    refreshAfterEdit()
+  }
+
+  @objc private func handleBackspaceReleased(_ sender: KeyButton) {
+    backspacesDeletedOnDown.remove(ObjectIdentifier(sender))
   }
 
   @objc private func handleShiftTapped() {
@@ -1798,7 +1832,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleBackspaceTapped(_ sender: KeyButton? = nil) {
-    playTypedKeyFeedback(sender)
+    if let sender, backspacesDeletedOnDown.remove(ObjectIdentifier(sender)) != nil { return }
+    playKeyClick()
     deleteBackwardOnce()
     // "Hello. W" ⌫ starts a sentence again.
     syncShiftWithContextIfNeeded()
@@ -1808,10 +1843,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   @objc private func handleBackspaceLongPress(_ gesture: UILongPressGestureRecognizer) {
     switch gesture.state {
     case .began:
-      (gesture.view as? KeyButton)?.isLongPressed = true
+      if let button = gesture.view as? KeyButton {
+        backspacesDeletedOnDown.remove(ObjectIdentifier(button))
+        button.isLongPressed = true
+      }
       startDeleteRepeating()
     case .ended, .cancelled, .failed:
-      (gesture.view as? KeyButton)?.isLongPressed = false
+      if let button = gesture.view as? KeyButton {
+        backspacesDeletedOnDown.remove(ObjectIdentifier(button))
+        button.isLongPressed = false
+      }
       stopDeleteRepeating()
       syncShiftWithContextIfNeeded()
       refreshAfterEdit()
@@ -4127,13 +4168,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     backspace.imageOffsetY = metrics.keycaps.edgeGlyphOffset
     backspace.accessibilityLabel = "delete"
     backspace.addTarget(self, action: #selector(handleBackspaceTapped(_:)), for: .touchUpInside)
-    backspace.addTarget(self, action: #selector(handleOtherKeyDown(_:)), for: .touchDown)
-    backspace.addTarget(self, action: #selector(handleOtherKeyReleased(_:)), for: [.touchUpOutside, .touchCancel])
+    backspace.addTarget(self, action: #selector(handleBackspaceDown(_:)), for: .touchDown)
+    backspace.addTarget(self, action: #selector(handleBackspaceReleased(_:)), for: [.touchUpOutside, .touchCancel])
     let longPress = UILongPressGestureRecognizer(
       target: self,
       action: #selector(handleBackspaceLongPress(_:))
     )
-    longPress.minimumPressDuration = 0.35
+    longPress.minimumPressDuration = 0.42
     backspace.addGestureRecognizer(longPress)
     return backspace
   }
@@ -4185,6 +4226,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     applyTrackpad(trackpadGesture.cancelled())
     swipeTrail.show([], color: Palette.accent)
     heldLetters.removeAll()
+    backspacesDeletedOnDown.removeAll()
     for stack in [keyboardRowsStack, lettersRowsStack, numbersRowsStack, symbolsRowsStack, numberPadStack] {
       stack.arrangedSubviews.forEach { view in
         stack.removeArrangedSubview(view)
@@ -4496,10 +4538,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       }
       button.addTarget(self, action: #selector(handleCharacterKeyTapped(_:)), for: .touchUpInside)
       button.addTarget(self, action: #selector(handleCharacterKeyDown(_:forEvent:)), for: .touchDown)
+      button.addTarget(self, action: #selector(handleCharacterKeyDragExit(_:)), for: .touchDragExit)
       button.addTarget(
         self,
         action: #selector(handleCharacterKeyReleased(_:)),
-        for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit]
+        for: [.touchUpInside, .touchUpOutside, .touchCancel]
       )
       if registersLetters {
         characterButtons.append(button)
@@ -4782,9 +4825,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
+  /// Text before the cursor, preferring the session's live buffer over the host proxy
+  /// (which can lag behind rapid repeated deletes).
+  private var currentContextBeforeCursor: String? {
+    if let session = typing, session.policy != .none, !session.tail.isEmpty {
+      return session.tail
+    }
+    return textDocumentProxy.documentContextBeforeInput
+  }
+
   private func startDeleteRepeating() {
     stopDeleteRepeating()
-    deleteRepeatCount = 0
+    // Touch-down already deleted the first character; repeating continues from the second.
+    deleteRepeatCount = 1
     performRepeatingDelete()
   }
 
@@ -4796,28 +4849,34 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func performRepeatingDelete() {
     playKeyClick()
-    if deleteRepeatCount >= 24 && deleteRepeatCount % 6 == 0 {
+    var pauseAtWordBoundary = false
+    if deleteRepeatCount >= 18 {
       deletePreviousWordChunk()
-    } else if deleteRepeatCount == 0 {
-      deleteBackwardOnce()
     } else if isEmojiSearching {
       emojiPanel?.deleteSearchBackward()
     } else {
+      let before = currentContextBeforeCursor
+      if let before, let deleted = before.last, !deleted.isWhitespace, before.count >= 2 {
+        let next = before[before.index(before.endIndex, offsetBy: -2)]
+        pauseAtWordBoundary = next == " "
+      }
       textDocumentProxy.deleteBackward()
       typing?.noteDeletedBackward()
     }
     deleteRepeatCount += 1
-    scheduleNextDeleteRepeat()
+    scheduleNextDeleteRepeat(pauseAtWordBoundary: pauseAtWordBoundary)
   }
 
-  private func scheduleNextDeleteRepeat() {
+  private func scheduleNextDeleteRepeat(pauseAtWordBoundary: Bool = false) {
     let interval: TimeInterval
-    if deleteRepeatCount < 6 {
-      interval = 0.09
-    } else if deleteRepeatCount < 18 {
-      interval = 0.06
+    if deleteRepeatCount >= 18 {
+      interval = 0.18
+    } else if pauseAtWordBoundary {
+      interval = 0.22
+    } else if deleteRepeatCount < 6 {
+      interval = 0.10
     } else {
-      interval = 0.035
+      interval = 0.06
     }
 
     deleteRepeatTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) {
@@ -4834,7 +4893,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       emojiPanel?.deleteSearchBackward()
       return
     }
-    guard let context = textDocumentProxy.documentContextBeforeInput, !context.isEmpty else {
+    guard let context = currentContextBeforeCursor, !context.isEmpty else {
       textDocumentProxy.deleteBackward()
       typing?.noteDeletedBackward()
       return

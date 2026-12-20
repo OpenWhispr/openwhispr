@@ -114,9 +114,29 @@ extension TypingTests {
       for character in "teh " { document.apply(session.insert(String(character))) }
       check("a word typed again after its correction is kept (\(corrected) → \(document.text))", corrected == "I saw the " && document.text.hasSuffix("teh "))
     }
-    // A missed space is put back; the second word is never dropped.
+    // A missed space is put back; the second word is never dropped, and Backspace after the
+    // split deletes the trailing space rather than gluing the two words back together.
     check("a missed space is put back", typed("I need help withthis now ") == "I need help with this now ")
     check("a missed space after a name is put back", typed("My friend Kimis here ") == "My friend Kim is here ")
+    do {
+      let splitSession = TypingSession(corrector: environment.corrector())
+      splitSession.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: false)
+      var doc = BenchDocument()
+      for ch in "I need help withthis " { doc.apply(splitSession.insert(String(ch))) }
+      let undo = splitSession.backspace()
+      check(
+        "backspace after missed-space split does not remove the inserted space (\(doc.text) | \(String(describing: undo)))",
+        doc.text == "I need help with this " && undo == nil && splitSession.tail == "I need help with this"
+          && !splitSession.corrector.keptAsTyped.contains("withthis")
+      )
+      // Explicit iOS text replacements with spaces still undo on Backspace.
+      splitSession.reset()
+      splitSession.replacements = ["omw": "On my way!"]
+      var replDoc = BenchDocument()
+      for ch in "omw " { replDoc.apply(splitSession.insert(String(ch))) }
+      if let replUndo = splitSession.backspace() { replDoc.apply(replUndo) }
+      check("backspace still undoes multi-word text replacements (\(replDoc.text))", replDoc.text == "omw ")
+    }
     // A letter straight after the full stop: an address or abbreviation, not a sentence end.
     check("a correction before a full stop is undone when a letter follows", typed("I asked i.e. him ") .hasPrefix("I asked i.e."))
     check("an address keeps its lower case", typed("Mail kent.shoemaker now ").contains("kent.shoemaker"))

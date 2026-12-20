@@ -242,6 +242,29 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     checks.check("an undone correction isn't made again", proxy.documentContextBeforeInput == "Teh teh ")
   }
 
+  // Missed-space split: Backspace deletes the trailing space instead of removing the space
+  // between the two words. Word-chunk delete uses live session text even when the host lags.
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard()
+    keyboard.uiTestType("I need withthis ")
+    checks.check("missed-space split inserts space", proxy.documentContextBeforeInput == "I need with this ")
+    keyboard.touchTestPressDelete()
+    keyboard.touchTestTapDelete()
+    checks.check(
+      "backspace after missed-space split keeps the space between words (got \(proxy.documentContextBeforeInput ?? "nil"))",
+      proxy.documentContextBeforeInput == "I need with this"
+    )
+    // Simulate a host whose documentContextBeforeInput lags behind rapid deletes.
+    let deletesBefore = proxy.deletes
+    proxy.documentContextBeforeInput = (proxy.documentContextBeforeInput ?? "") + "extra"
+    keyboard.touchTestDeleteWordChunk()
+    // Should delete only "this" (4 chars from live session tail), not "thisextra" (9 chars).
+    checks.check(
+      "word-chunk delete uses live session buffer over lagging host context (delta=\(proxy.deletes - deletesBefore))",
+      proxy.deletes == deletesBefore + 4
+    )
+  }
+
   // "Other" language: the keyboard has no word list for it, so it leaves the text alone.
   do {
     let defaults = KeyboardTypingTestDefaults()

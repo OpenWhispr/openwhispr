@@ -324,9 +324,14 @@ final class TypingSession {
 
       if let replacement = boundary.replacement {
         edit = TextEdit(deleteCount: typed.count, insert: replacement + text)
-        lastCorrection = LastCorrection(
-          original: typed, replacement: replacement, delimiter: text, sameWord: sameWord(typed, replacement)
-        )
+        // A missed-space split ("withthis" → "with this") shouldn't collapse the space back
+        // out on Backspace, where the user expects to edit the second word.
+        let isMissedSpaceSplit = boundary.result != nil && replacement.contains(" ")
+        if !isMissedSpaceSplit {
+          lastCorrection = LastCorrection(
+            original: typed, replacement: replacement, delimiter: text, sameWord: sameWord(typed, replacement)
+          )
+        }
       } else {
         // Another word went by untouched: the last correction is no longer "just now".
         lastCorrectedWord = nil
