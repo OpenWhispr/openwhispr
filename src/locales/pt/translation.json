@@ -7222,7 +7222,11 @@
     "copy": "Copiar",
     "copied": "Copiado",
     "collapse": "Recolher transcrição",
-    "waitingForInput": "Diga algo..."
+    "waitingForInput": "Diga algo...",
+    "edit": "Editar transcrição",
+    "clickToEdit": "Clique para parar e editar antes de colar",
+    "editDiscard": "Descartar",
+    "editPaste": "Colar"
   },
   "transcript": {
     "speaker": {

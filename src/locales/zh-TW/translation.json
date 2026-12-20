@@ -7192,7 +7192,11 @@
     "copy": "複製",
     "copied": "已複製",
     "collapse": "收合轉錄",
-    "waitingForInput": "說點什麼..."
+    "waitingForInput": "說點什麼...",
+    "edit": "編輯轉錄",
+    "clickToEdit": "點擊以停止並在貼上前編輯",
+    "editDiscard": "捨棄",
+    "editPaste": "貼上"
   },
   "transcript": {
     "speaker": {

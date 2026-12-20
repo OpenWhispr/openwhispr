@@ -7216,7 +7216,11 @@
     "copy": "Copia",
     "copied": "Copiato",
     "collapse": "Comprimi trascrizione",
-    "waitingForInput": "Di qualcosa..."
+    "waitingForInput": "Di qualcosa...",
+    "edit": "Modifica trascrizione",
+    "clickToEdit": "Fai clic per fermare e modificare prima di incollare",
+    "editDiscard": "Scarta",
+    "editPaste": "Incolla"
   },
   "transcript": {
     "speaker": {

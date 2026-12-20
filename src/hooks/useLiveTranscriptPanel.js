@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { liveTranscriptEdit } from "../utils/liveTranscriptEdit";
 import { createLatestValueScheduler } from "../utils/latestValueScheduler";
 import {
   getLiveTranscriptEntranceTimeline,
@@ -11,6 +19,7 @@ const LIVE_TRANSCRIPT_RENDER_INTERVAL_MS = 50;
 const LIVE_TRANSCRIPT_SHELL_GROW_MS = 180;
 const LIVE_TRANSCRIPT_CLOSE_UNMOUNT_MS = 320;
 const LIVE_TRANSCRIPT_FINAL_HIDE_MS = 4000;
+const LIVE_EDIT_ORPHAN_MS = 1500;
 
 /**
  * Owns the live transcript panel: its open/close/entrance choreography, the
@@ -32,6 +41,7 @@ export function useLiveTranscriptPanel({
   const [phase, setPhase] = useState("listening");
   const [entrancePhase, setEntrancePhase] = useState("idle");
   const [manuallyCollapsed, setManuallyCollapsed] = useState(false);
+  const edit = useSyncExternalStore(liveTranscriptEdit.subscribe, liveTranscriptEdit.getState);
 
   const openRef = useRef(open);
   const suppressedRef = useRef(false);
@@ -326,9 +336,18 @@ export function useLiveTranscriptPanel({
     [openPanel, scheduleFinalHide, updateText]
   );
 
+  // An edit whose take ended without a transcript (cancelled, failed, never
+  // stopped) would keep the pill focused and the shortcut bound to "paste".
+  useEffect(() => {
+    if (!edit.active || edit.finalText !== null || isRecording || isProcessing) return;
+    const timer = setTimeout(() => liveTranscriptEdit.cancel(), LIVE_EDIT_ORPHAN_MS);
+    return () => clearTimeout(timer);
+  }, [edit.active, edit.finalText, isRecording, isProcessing]);
+
   // Errors replace the live transcript surface, so unmount it immediately
   // and suppress late preview events until the next recording begins.
   const dismissForError = useCallback(() => {
+    liveTranscriptEdit.cancel();
     clearFinalHide();
     finalHoldRef.current = false;
     suppressedRef.current = true;
@@ -351,7 +370,10 @@ export function useLiveTranscriptPanel({
       if (!suppressedRef.current) openPanel();
     };
 
+    // While the transcript is being edited the panel belongs to the editor.
+    const editing = () => liveTranscriptEdit.getState().active;
     const disposeText = window.electronAPI?.onPreviewText?.((incoming) => {
+      if (editing()) return;
       clearFinalHide();
       const value = incoming?.trim?.() || "";
       updateText(value);
@@ -359,6 +381,7 @@ export function useLiveTranscriptPanel({
       reveal();
     });
     const disposeAppend = window.electronAPI?.onPreviewAppend?.((chunk) => {
+      if (editing()) return;
       clearFinalHide();
       const value = chunk?.trim?.();
       if (!value) return;
@@ -368,11 +391,13 @@ export function useLiveTranscriptPanel({
       reveal();
     });
     const disposeHold = window.electronAPI?.onPreviewHold?.((payload) => {
+      if (editing()) return;
       textSchedulerRef.current.flush();
       setPhase(payload?.showCleanup ? "cleanup" : "final");
       reveal();
     });
     const disposeResult = window.electronAPI?.onPreviewResult?.((payload) => {
+      if (editing()) return;
       const value = payload?.text?.trim?.();
       if (!value) {
         close({ clear: true });
@@ -384,10 +409,17 @@ export function useLiveTranscriptPanel({
       scheduleFinalHide();
     });
     const disposeHide = window.electronAPI?.onPreviewHide?.(() => {
+      if (editing()) return;
       close({ clear: true });
     });
 
+    // The dictation shortcut pastes an edited transcript.
+    const disposeCommit = window.electronAPI?.onLiveEditCommit?.(() => {
+      liveTranscriptEdit.commit();
+    });
+
     return () => {
+      disposeCommit?.();
       disposeText?.();
       disposeAppend?.();
       disposeHold?.();
@@ -417,6 +449,7 @@ export function useLiveTranscriptPanel({
   useEffect(() => {
     const normalRecording = isRecording && !isAssistantVoice;
     if (normalRecording && !previousNormalRecordingRef.current) {
+      liveTranscriptEdit.cancel();
       suppressedRef.current = false;
       setManuallyCollapsed(false);
       const contentWasReady = openRef.current && contentReadyRef.current;
@@ -456,6 +489,7 @@ export function useLiveTranscriptPanel({
     phase,
     entrancePhase,
     manuallyCollapsed,
+    edit,
     openRef,
     requestHeight,
     close,

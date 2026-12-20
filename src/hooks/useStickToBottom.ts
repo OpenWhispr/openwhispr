@@ -18,6 +18,8 @@ const PIN_THRESHOLD_PX = 40;
 interface StickToBottomOptions {
   /** While true the scroller resets to the top and re-pins (e.g. cleared content). */
   resetToTop?: boolean;
+  /** While true nothing pins the scroller: the reader owns its position (e.g. editing). */
+  paused?: boolean;
 }
 
 interface StickToBottomResult<T extends HTMLElement> {
@@ -80,7 +82,7 @@ function leavesBottom(
  */
 export function useStickToBottom<T extends HTMLElement>(
   dep: unknown,
-  { resetToTop = false }: StickToBottomOptions = {}
+  { resetToTop = false, paused = false }: StickToBottomOptions = {}
 ): StickToBottomResult<T> {
   const scrollRef = useRef<T>(null);
   const followerRef = useRef<ScrollFollowController | null>(null);
@@ -94,7 +96,7 @@ export function useStickToBottom<T extends HTMLElement>(
 
   useLayoutEffect(() => {
     const node = scrollRef.current;
-    if (!node) return;
+    if (!node || paused) return;
     if (resetToTop) {
       followerRef.current?.follow();
       node.scrollTop = 0;
@@ -113,7 +115,7 @@ export function useStickToBottom<T extends HTMLElement>(
     // composer re-pins, keeping the last lines above it.
     if (content) ro.observe(content, { box: "border-box" });
     return () => ro.disconnect();
-  }, [dep, resetToTop]);
+  }, [dep, resetToTop, paused]);
 
   const handleScroll = useCallback(() => {
     const node = scrollRef.current;

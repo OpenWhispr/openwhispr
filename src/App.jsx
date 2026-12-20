@@ -21,6 +21,7 @@ import { useTranscriptionContextAllowed } from "./hooks/usePolicy";
 import { meetingStartRefusalKey } from "./helpers/trayActionPolicy";
 import { VoicePill } from "./components/dictation/VoicePill";
 import { LiveTranscriptPanel } from "./components/dictation/LiveTranscriptPanel";
+import { liveTranscriptEdit } from "./utils/liveTranscriptEdit";
 import { VoiceModePanelCore } from "./components/dictation/VoiceModePanelCore";
 import { PillTooltip } from "./components/dictation/PillTooltip";
 import { PillCommandMenu } from "./components/dictation/PillCommandMenu";
@@ -694,6 +695,27 @@ export default function App() {
           contentVisible={liveTranscript.mounted && liveTranscriptEntrance.contentVisible}
           onCollapse={() => liveTranscript.close({ suppress: true })}
           onHoldChange={liveTranscript.holdFinal}
+          onBeginEdit={
+            // The pill has to take keyboard focus and hand it back before the
+            // paste; that has only been proven on Windows so far.
+            isRecording && !isAssistantVoice && window.electronAPI?.getPlatform?.() === "win32"
+              ? () => {
+                  liveTranscriptEdit.begin();
+                  void window.electronAPI?.setLiveEditFocus?.(true);
+                  // A stop that was refused leaves the take running, so the
+                  // shortcut must keep stopping it.
+                  recording.stopRecording().then(
+                    (stopped) => stopped || liveTranscriptEdit.cancel(),
+                    () => liveTranscriptEdit.cancel()
+                  );
+                }
+              : undefined
+          }
+          editing={liveTranscript.edit.active}
+          editText={liveTranscript.edit.finalText}
+          onEditChange={(value) => liveTranscriptEdit.setDraft(value)}
+          onEditCommit={() => liveTranscriptEdit.commit()}
+          onEditCancel={() => liveTranscriptEdit.cancel()}
         />
       </VoiceModePanelCore>
     </div>

@@ -7498,7 +7498,11 @@
     "copy": "Copier",
     "copied": "Copié",
     "collapse": "Réduire la transcription",
-    "waitingForInput": "Dites quelque chose..."
+    "waitingForInput": "Dites quelque chose...",
+    "edit": "Modifier la transcription",
+    "clickToEdit": "Cliquez pour arrêter et modifier avant de coller",
+    "editDiscard": "Ignorer",
+    "editPaste": "Coller"
   },
   "transcript": {
     "speaker": {

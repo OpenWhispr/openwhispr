@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { Check, ChevronDown, Copy } from "../icons";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, ClipboardCheck, Copy, X } from "../icons";
 import { useTranslation } from "react-i18next";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { useStickToBottom } from "../../hooks/useStickToBottom";
@@ -16,6 +16,15 @@ interface LiveTranscriptPanelProps {
   contentVisible: boolean;
   onCollapse: () => void;
   onHoldChange?: (held: boolean) => void;
+  /** While recording: stop and edit the transcript before it is pasted. */
+  onBeginEdit?: () => void;
+  /** The transcript was clicked; the final text may still be on its way. */
+  editing?: boolean;
+  /** Set once the stopped take's final text is ready to edit. */
+  editText?: string | null;
+  onEditChange?: (text: string) => void;
+  onEditCommit?: () => void;
+  onEditCancel?: () => void;
 }
 
 const COPIED_RESET_MS = 1600;
@@ -29,8 +38,40 @@ export function LiveTranscriptPanel({
   contentVisible,
   onCollapse,
   onHoldChange,
+  onBeginEdit,
+  editing = false,
+  editText = null,
+  onEditChange,
+  onEditCommit,
+  onEditCancel,
 }: LiveTranscriptPanelProps) {
   const { t } = useTranslation();
+  const editorOpen = editing && editText !== null;
+  const canBeginEdit = Boolean(onBeginEdit) && !editing;
+  const [draft, setDraft] = useState("");
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!editorOpen) return;
+    setDraft(editText ?? "");
+    const frame = requestAnimationFrame(() => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      // Caret at the end, view at the start: a long message scrolls from there.
+      editor.setSelectionRange(editor.value.length, editor.value.length);
+      editor.focus({ preventScroll: true });
+      const scroller = editor.closest("[data-panel-scroll-region]");
+      if (scroller) scroller.scrollTop = 0;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editorOpen, editText]);
+  // The editor is as tall as its text, so nothing hides inside it: the panel
+  // grows with the draft and, past its height limit, the whole region scrolls.
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    if (!editorOpen || !editor) return;
+    editor.style.height = "auto";
+    editor.style.height = `${editor.scrollHeight}px`;
+  }, [editorOpen, draft, contentVisible]);
   const {
     scrollRef,
     handleScroll,
@@ -38,9 +79,12 @@ export function LiveTranscriptPanel({
     handleTouchStart,
     handleTouchMove,
     handleTouchEnd,
-  } = useStickToBottom<HTMLDivElement>(text, { resetToTop: !text });
+  } = useStickToBottom<HTMLDivElement>(text, { resetToTop: !text, paused: editorOpen });
   const { copied, copy: handleCopy } = useCopyFeedback(text, { resetMs: COPIED_RESET_MS });
-  const shouldShimmer = Boolean(text) && (phase === "live" || phase === "cleanup" || processing);
+  const shouldShimmer =
+    Boolean(text) &&
+    !editorOpen &&
+    (phase === "live" || phase === "cleanup" || processing || editing);
   const shimmerParts = useMemo(
     () => (shouldShimmer ? splitTranscriptForShimmer(text) : { settled: text, active: "" }),
     [shouldShimmer, text]
@@ -58,7 +102,7 @@ export function LiveTranscriptPanel({
         onMouseEnter={() => onHoldChange?.(true)}
         onMouseLeave={() => onHoldChange?.(false)}
         data-panel-scroll-region
-        className={`agent-chat-scroll min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pb-3 pt-8 transition-[opacity,transform] duration-150 ease-out ${
+        className={`agent-chat-scroll ${editorOpen ? "live-transcript-editing" : ""} min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pb-3 pt-8 transition-[opacity,transform] duration-150 ease-out ${
           contentVisible
             ? "translate-y-0 opacity-100"
             : "pointer-events-none translate-y-2 opacity-0"
@@ -69,10 +113,37 @@ export function LiveTranscriptPanel({
         aria-live="polite"
       >
         <div>
-          {text ? (
+          {editorOpen ? (
+            <textarea
+              ref={editorRef}
+              dir="auto"
+              value={draft}
+              rows={1}
+              spellCheck={false}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                onEditChange?.(event.target.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  onEditCancel?.();
+                } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                  event.preventDefault();
+                  onEditCommit?.();
+                }
+              }}
+              aria-label={t("transcriptionPreview.edit")}
+              className="block w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-base leading-relaxed text-primary outline-none"
+            />
+          ) : text ? (
             <p
               dir="auto"
-              className="select-text whitespace-pre-wrap break-words text-base leading-relaxed text-primary"
+              onClick={canBeginEdit ? onBeginEdit : undefined}
+              title={canBeginEdit ? t("transcriptionPreview.clickToEdit") : undefined}
+              className={`select-text whitespace-pre-wrap break-words text-base leading-relaxed text-primary ${
+                canBeginEdit ? "cursor-text" : ""
+              }`}
             >
               <span>{shimmerParts.settled}</span>
               {shimmerParts.active && (
@@ -100,6 +171,27 @@ export function LiveTranscriptPanel({
           }`}
           aria-hidden={!controlsVisible}
         >
+          {editorOpen && (
+            <>
+              <button
+                type="button"
+                onClick={() => onEditCancel?.()}
+                className="inline-flex size-9 items-center justify-center rounded-full border border-default/35 bg-surface-secondary text-secondary shadow-[var(--shadow-card)] transition-colors hover:border-default/60 hover:text-primary"
+                aria-label={t("transcriptionPreview.editDiscard")}
+                title={t("transcriptionPreview.editDiscard")}
+              >
+                <X className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onEditCommit?.()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-default/35 bg-surface-secondary px-3 text-sm text-primary shadow-[var(--shadow-card)] transition-colors hover:border-default/60 hover:bg-surface-tertiary"
+              >
+                <ClipboardCheck className="size-4" />
+                {t("transcriptionPreview.editPaste")}
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => void handleCopy()}
@@ -129,7 +221,7 @@ export function LiveTranscriptPanel({
         aria-hidden="true"
       >
         <p dir="auto" className="whitespace-pre-wrap break-words text-base leading-relaxed">
-          {measurementText || t("transcriptionPreview.waitingForInput")}
+          {editorOpen ? `${draft}\n` : measurementText || t("transcriptionPreview.waitingForInput")}
         </p>
       </div>
     </>

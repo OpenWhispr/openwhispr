@@ -7192,7 +7192,11 @@
     "copy": "コピー",
     "copied": "コピー済み",
     "collapse": "文字起こしを折りたたむ",
-    "waitingForInput": "何か話してください..."
+    "waitingForInput": "何か話してください...",
+    "edit": "文字起こしを編集",
+    "clickToEdit": "クリックして停止し、貼り付け前に編集",
+    "editDiscard": "破棄",
+    "editPaste": "貼り付け"
   },
   "transcript": {
     "speaker": {

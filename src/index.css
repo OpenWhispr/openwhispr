@@ -1600,6 +1600,16 @@ a:hover {
   border-radius: 2px;
 }
 
+/* Editing a long transcript: make it plain the text scrolls. */
+.agent-chat-scroll.live-transcript-editing::-webkit-scrollbar {
+  width: 8px;
+}
+
+.agent-chat-scroll.live-transcript-editing::-webkit-scrollbar-thumb {
+  background: oklch(0.5 0 0 / 0.5);
+  border-radius: 4px;
+}
+
 .agent-chat-scroll::-webkit-scrollbar-thumb:hover {
   background: oklch(0.5 0 0 / 0.3);
 }

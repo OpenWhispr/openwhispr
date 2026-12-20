@@ -54,6 +54,7 @@ import {
   shouldShowStreamingPreview,
 } from "../utils/transcriptionPreview";
 import { canStartDictation } from "../utils/dictationReadiness";
+import { liveTranscriptEdit } from "../utils/liveTranscriptEdit";
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
 import { describeTransformError } from "../utils/describeTransformError";
 import { subscribeAccountBoundary, subscribeAuthBoundary } from "../lib/authRequestContext";
@@ -1081,6 +1082,7 @@ export const useAudioRecording = (toast, options = {}) => {
           const transcribedText = result.text?.trim();
 
           if (!transcribedText) {
+            liveTranscriptEdit.cancel();
             window.electronAPI?.hideDictationPreview?.();
             showDictationError({
               title: t("hooks.audioRecording.noAudio.title"),
@@ -1098,6 +1100,7 @@ export const useAudioRecording = (toast, options = {}) => {
             (await window.electronAPI?.accountChangedSince?.(result.analyticsOccurredAt));
 
           if (sameOwner && !sameOwner()) {
+            liveTranscriptEdit.cancel();
             // Its managed route was left, so it is neither pasted nor answered on
             // another one. The transcript stays on this device, as any dictation's does.
             const persisted = await audioManagerRef.current
@@ -1132,6 +1135,23 @@ export const useAudioRecording = (toast, options = {}) => {
               snippets,
               uiLanguage
             );
+          }
+
+          // The transcript was clicked while recording: hold the paste until
+          // the user has corrected it, then paste exactly what they left.
+          // Selection edits and assistant commands are not dictations to correct.
+          if (result.selectionEdit?.sessionId || result.assistantConversation || outlivedAccount) {
+            liveTranscriptEdit.cancel();
+          } else if (liveTranscriptEdit.getState().active) {
+            const edited = await liveTranscriptEdit.awaitEdit(result.text);
+            if (edited === null) {
+              window.electronAPI?.hideDictationPreview?.();
+              return;
+            }
+            if (edited !== result.text) {
+              result.text = edited;
+              pasteExactly = true;
+            }
           }
 
           setTranscript(result.text);

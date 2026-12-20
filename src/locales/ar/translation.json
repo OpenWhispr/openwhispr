@@ -8054,7 +8054,11 @@
     "copy": "نسخ",
     "copied": "تم النسخ",
     "collapse": "طي النص المفرَّغ",
-    "waitingForInput": "قل شيئًا..."
+    "waitingForInput": "قل شيئًا...",
+    "edit": "تعديل النص",
+    "clickToEdit": "انقر للإيقاف والتعديل قبل اللصق",
+    "editDiscard": "تجاهل",
+    "editPaste": "لصق"
   },
   "transcript": {
     "speaker": {
