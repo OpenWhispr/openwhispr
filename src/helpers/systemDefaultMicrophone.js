@@ -3,7 +3,8 @@ const { resolveBundledBinary } = require("./binaryResolver");
 const debugLogger = require("./debugLogger");
 
 const COMMAND_TIMEOUT_MS = 3000;
-// Retry transient helper failures without holding the recording hotkey.
+// A failed lookup is retried after this long, so a transient error (a helper
+// that timed out or printed nothing usable) does not stick for the session.
 const FAILURE_RETRY_MS = 30000;
 
 function runFile(command, args, options = {}) {
@@ -78,13 +79,13 @@ function createSystemDefaultMicrophoneResolver({
   };
 
   // A successful lookup stays valid until a renderer sees a devicechange and
-  // asks for a refresh. Every caller shares an
-  // in-flight lookup, so all windows use one process and those that wait see the
-  // same answer. Dictation's mic open passes wait: false and never sits behind a
-  // lookup, including the retry after a failure (#2765). It gets no answer, so it
-  // opens Chromium's default device, and the lookup finishes in the background
-  // for the next press. The cache isn't offered while a lookup runs: after a
-  // devicechange it can still name the previous default.
+  // asks for a refresh. Every caller shares an in-flight lookup, so all windows
+  // use one process and those that wait see the same answer. Dictation's mic
+  // open passes wait: false and never sits behind a lookup, including the retry
+  // after a failure (#2765). It gets no answer, so it opens Chromium's default
+  // device, and the lookup finishes in the background for the next press. The
+  // cache isn't offered while a lookup runs: after a devicechange it can still
+  // name the previous default.
   return async ({ refresh = false, wait = true } = {}) => {
     if (!inflight) {
       if (!refresh && cache && (cache.source === "system" || now() - cachedAt < FAILURE_RETRY_MS)) {

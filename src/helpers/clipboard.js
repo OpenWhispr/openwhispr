@@ -85,8 +85,8 @@ class ClipboardManager {
     this.pasteQueue = Promise.resolve();
   }
 
-  // Matches macOS app names. A short name like "st" would
-  // match inside unrelated names ("com.system76.CosmicEdit"), so it must be a whole word.
+  // Matches macOS app names. A short name like "st" would match inside unrelated
+  // names ("Visual Studio Code"), so it must be a whole word.
   isTerminalSignature(signature) {
     if (!signature) return false;
 

@@ -416,15 +416,16 @@ class SelectionManager {
     return capture;
   }
 
-  // Resolve unnamed targets before accepting a writable caret.
+  // Accessibility targets carry only a pid; resolve the executable so a
+  // terminal is recognized before its empty prompt reads as a writable caret.
   async _isTerminalPid(pid) {
     if (!this.clipboardManager.isTerminalSignature) return false;
     const names = await this._readTargetNames(pid);
     return names ? this.clipboardManager.isTerminalSignature(names) : false;
   }
 
-  // "<bundle name> <executable name>" for a pid — "Visual Studio Code Code" on
-  // macOS, the bare comm name — or "" when the pid cannot be read.
+  // "<bundle name> <executable name>" for a pid ("Visual Studio Code Code"), or
+  // "" when the pid cannot be read. `ps` reports the executable's full path.
   async _readTargetNames(pid) {
     const executablePath = await this._readExecutablePath(pid);
     if (!executablePath) return "";
@@ -493,8 +494,8 @@ class SelectionManager {
     return target?.appName || "";
   }
 
-  // Check both target objects because
-  // macOS learns it from the copy helper's own report, so both are checked.
+  // The target captured before the copy may not name the app; the copy
+  // helper's own report does, so both are checked.
   _isLineCopyEditor(...targets) {
     const signature = targets
       .map((target) => this._targetSignature(target))

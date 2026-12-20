@@ -664,19 +664,12 @@ test("only deliberate open activates; closing avoids macOS window restacking", a
     manager.setMeetingNotificationSurface(owner, surface(1, "list"));
     assert.deepEqual(win.focusEvents || [], []);
     manager.setMeetingNotificationSurface(owner, surface(2, "form", "request"));
-    // Linux stays focusable from construction; setFocusable is only supported
-    // by the macOS/Windows path. Both paths must activate only on request.
-    const activation =
-      process.platform === "linux" ? ["show", "focus"] : ["focusable", "show", "focus"];
+    // The panel becomes focusable and takes focus only on request. The window
+    // manager has only the macOS path, so this holds whatever host runs the test.
+    const activation = ["focusable", "show", "focus"];
     assert.deepEqual(win.focusEvents, activation);
     manager.setMeetingNotificationSurface(owner, surface(3, "closed", "release"));
-    const release =
-      process.platform === "darwin"
-        ? ["passive"]
-        : process.platform === "linux"
-          ? ["blur"]
-          : ["blur", "passive"];
-    assert.deepEqual(win.focusEvents, [...activation, ...release]);
+    assert.deepEqual(win.focusEvents, [...activation, "passive"]);
     assert.equal(win.getBounds().height, 84);
   } finally {
     manager.dismissMeetingNotification();
@@ -944,11 +937,7 @@ test("identical layout reports do not resize or show the notification again", as
     manager.setMeetingNotificationSurface(owner, surface(3, "closed", "release"));
     manager.setMeetingNotificationSurface(owner, surface(4, "closed"));
     assert.equal(sizes.length, 2);
-    assert.deepEqual(win.focusEvents, [
-      ...opens,
-      ...(process.platform === "darwin" ? [] : ["blur"]),
-      ...(process.platform === "linux" ? [] : ["passive"]),
-    ]);
+    assert.deepEqual(win.focusEvents, [...opens, "passive"]);
     assert.equal(win.loadUrlCount, initialLoads);
   } finally {
     manager.dismissMeetingNotification();
