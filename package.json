@@ -208,7 +208,7 @@
     "https-proxy-agent": "^9.1.0",
     "i18next": "^26.3.6",
     "js-yaml": "^5.5.0",
-    "katex": "0.18.11",
+    "katex": "0.19.1",
     "kysely": "^0.28.17",
     "lowlight": "3.3.0",
     "object-assign": "^4.1.1",
