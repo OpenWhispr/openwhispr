@@ -24,7 +24,7 @@ test("selection edits send the screenshot on their first call and validate compl
   const calls = [];
   t.mock.method(service, "processText", async (...args) => {
     calls.push(args);
-    const marker = args[3].systemPrompt.match(/__OPENWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/)[0];
+    const marker = args[3].systemPrompt.match(/__LOCALWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/)[0];
     return `Revised paragraph.${marker}`;
   });
   const result = await editSelectedText("Elaborate this", "Short paragraph.", {
@@ -50,7 +50,7 @@ test("the completion marker's instruction stays last, after the screen-context b
   t.mock.method(service, "processText", async (...args) => {
     configs.push(args[3]);
     if (configs.length === 1) throw new Error("image rejected");
-    return `Revised.${args[3].systemPrompt.match(/__OPENWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/)[0]}`;
+    return `Revised.${args[3].systemPrompt.match(/__LOCALWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/)[0]}`;
   });
   await editSelectedText("Elaborate this", "Short.", {
     attachment: { image: "fixture-image", mediaType: "image/jpeg" },
@@ -59,7 +59,10 @@ test("the completion marker's instruction stays last, after the screen-context b
   assert.equal(configs.length, 2);
   for (const { systemPrompt } of configs) {
     const lastLine = systemPrompt.trimEnd().split("\n").at(-1);
-    assert.match(lastLine, /append this exact completion marker.*__OPENWHISPR_SELECTION_COMPLETE_/);
+    assert.match(
+      lastLine,
+      /append this exact completion marker.*__LOCALWHISPR_SELECTION_COMPLETE_/
+    );
   }
   const withScreen = configs[0].systemPrompt;
   assert.ok(withScreen.indexOf("SCREEN CONTEXT:") < withScreen.indexOf("SELECTION EDITING MODE:"));
@@ -83,7 +86,7 @@ test("a screenshot the model refuses costs the edit nothing: it runs once more w
   t.mock.method(service, "processText", async (...args) => {
     configs.push(args[3]);
     if (configs.length === 1) throw new Error("image rejected");
-    const marker = args[3].systemPrompt.match(/__OPENWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/)[0];
+    const marker = args[3].systemPrompt.match(/__LOCALWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/)[0];
     return `Revised.${marker}`;
   });
   const attachment = { image: "fixture-image", mediaType: "image/jpeg" };
@@ -97,7 +100,7 @@ test("a screenshot the model refuses costs the edit nothing: it runs once more w
   assert.match(configs[0].systemPrompt, /SCREEN CONTEXT:/);
   assert.equal(configs[1].screenContext, undefined);
   assert.doesNotMatch(configs[1].systemPrompt, /SCREEN CONTEXT:/);
-  assert.match(configs[1].systemPrompt, /__OPENWHISPR_SELECTION_COMPLETE_/);
+  assert.match(configs[1].systemPrompt, /__LOCALWHISPR_SELECTION_COMPLETE_/);
 
   // Without a screenshot, once cancelled, or on timeouts/429s/outages, a failure is the answer.
   for (const [options, controller, failure] of [
@@ -127,7 +130,7 @@ test("a screenshot the model refuses costs the edit nothing: it runs once more w
 
 test("selection questions return the existing editor verdict; partial edits are rejected", async (t) => {
   const { service, editSelectedText } = await editor(t);
-  let response = "__OPENWHISPR_SELECTION_QUESTION__";
+  let response = "__LOCALWHISPR_SELECTION_QUESTION__";
   t.mock.method(service, "processText", async () => response);
   const options = { signal: new AbortController().signal };
   assert.equal(await editSelectedText("Explain this", "Original text", options), null);
@@ -141,7 +144,7 @@ test("an edit ending at the nonce, with no closing underscores, is accepted; a p
   const { service, editSelectedText } = await editor(t);
   let cut = 0;
   t.mock.method(service, "processText", async (...args) => {
-    const nonce = args[3].systemPrompt.match(/__OPENWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/)[0];
+    const nonce = args[3].systemPrompt.match(/__LOCALWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/)[0];
     return `Revised.${nonce.slice(0, nonce.length - cut)}`;
   });
   const options = { signal: new AbortController().signal };
@@ -188,7 +191,7 @@ for (const mode of ["providers", "local"]) {
     let prompt;
     t.mock.method(service, "processText", async (_text, _model, _name, config) => {
       prompt = config.systemPrompt;
-      const marker = prompt.match(/__OPENWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/)?.[0] ?? "";
+      const marker = prompt.match(/__LOCALWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/)?.[0] ?? "";
       return mode === "providers" ? `edited${marker}` : '{"replacement":"edited"}';
     });
     await editSelectedText("Rewrite this", "Original", {

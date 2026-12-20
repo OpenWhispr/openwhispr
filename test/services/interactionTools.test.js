@@ -296,7 +296,6 @@ test("allowed access attaches the screenshot for the next step", async () => {
   const { createInteractionTools } = await load();
   const store = await loadStore();
   globalThis.window.electronAPI = {
-    getPlatform: () => "linux",
     checkScreenRecordingAccess: async () => ({ granted: true }),
     captureScreenContext: async () => ({ data: "IMG", mediaType: "image/jpeg" }),
   };
@@ -318,7 +317,7 @@ test("Not now during screen capture declines and fences a late screenshot", asyn
   const capture = Promise.withResolvers();
   let captures = 0;
   globalThis.window.electronAPI = {
-    getPlatform: () => "linux",
+    checkScreenRecordingAccess: async () => ({ granted: true }),
     captureScreenContext: () => {
       captures++;
       return capture.promise;

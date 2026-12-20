@@ -50,7 +50,7 @@ test("llama-server starts in its binary's directory, not the temp directory", as
   const LlamaServerManager = loadManagerClass();
   const binaries = [
     path.join(path.sep, "opt", "OpenWhispr", "resources", "bin", "llama", "llama-server"),
-    path.join(os.homedir(), ".config", "OpenWhispr", "bin", "llama-vulkan", "llama-server-vulkan"),
+    path.join(os.homedir(), "Applications", "OpenWhispr.app", "llama", "llama-server"),
   ];
 
   for (const binary of binaries) {

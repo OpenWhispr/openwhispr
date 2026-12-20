@@ -39,7 +39,7 @@ function loadModelManager() {
   };
   try {
     const modelManager = require("../../src/helpers/modelManagerBridge.js").default;
-    // Pin modelsDir to the temp home. getCacheRoot() prefers OPENWHISPR_CACHE_ROOT,
+    // Pin modelsDir to the temp home. getCacheRoot() prefers LOCALWHISPR_CACHE_ROOT,
     // XDG_CACHE_HOME (linux) and USERPROFILE (win32) over the stubbed home, and
     // migrates model folders when they differ, so it must not run here (#3244).
     modelManager.getModelsDir = () => path.join(electronHome, ".cache", "openwhispr", "models");
@@ -502,10 +502,10 @@ test("an answer too small to be worth generating is refused rather than stubbed"
 });
 
 test("a start that steps the context down is not retried at the size that stepped down", async (t) => {
-  // The GPU ladder can load a smaller window than it was asked for without
-  // ever throwing. Treating that as success left the preflight to ask for the
-  // same window again, paying a second full model load to be stepped down
-  // again — the wasted restart the memo exists to prevent.
+  // A server can load a smaller window than it was asked for without ever
+  // throwing. Treating that as success left the preflight to ask for the
+  // same window again, paying a second full model load — the wasted restart
+  // the memo exists to prevent.
   const { modelManager, modelId, serverManager } = await setup(t, { tokenCount: 20514 });
   const port = serverManager.port;
   const attempts = [];
@@ -514,7 +514,7 @@ test("a start that steps the context down is not retried at the size that steppe
     serverManager.ready = true;
     serverManager.process = {};
     serverManager.port = port;
-    // What _startWithGpuFallback records when the reduced-context rung wins.
+    // A server that loaded less than it was asked for.
     serverManager.activeContextSize = 16384;
   };
 

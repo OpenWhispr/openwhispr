@@ -1,22 +1,18 @@
 import topics from "../../config/productHelpTopics.json";
 import { getSettings, selectResolvedLLMConfig } from "../../stores/settingsStore";
 import { projectHelpSettings } from "./helpContext";
-import { bundledHelp, DOCS_ORIGIN } from "../../helpers/productHelpFallback";
+import { HELP_TOOL_NAMES } from "./helpToolNames";
 
+// The in-app help is built in: answering a product question fetches nothing.
 export type HelpTopic = keyof typeof topics;
 export const HELP_TOPICS = Object.keys(topics) as HelpTopic[];
 export interface HelpArticle {
   title: string;
-  url: string;
   path: string;
   text: string;
-  untrusted?: boolean;
   excerpt?: boolean;
 }
 export interface HelpResult {
-  source: "live" | "bundled";
-  reason: "policy" | "privacy" | "rateLimit" | "unavailable" | null;
-  retrievedAt: string | null;
   articles: HelpArticle[];
 }
 export interface HelpBasics {
@@ -27,13 +23,9 @@ export interface HelpBasics {
   systemAudioPermission?: string;
 }
 
-export async function lookupHelp(
-  topic: HelpTopic,
-  signal: AbortSignal,
-  page?: string
-): Promise<HelpResult> {
-  if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-  return bundledHelp(topic, "privacy") as HelpResult;
+export function lookupHelp(topic: HelpTopic): HelpResult {
+  const article = topics[topic];
+  return { articles: [{ title: topic, path: article.path, text: article.text }] };
 }
 
 /** Explicit projection, never spread settings: provider URLs, keys, notes and paths stay private. */
@@ -53,8 +45,7 @@ export async function getHelpContext(topic: HelpTopic): Promise<HelpContext> {
     topic,
     state as unknown as Record<string, unknown>,
     basics,
-    selectResolvedLLMConfig(state, "chatIntelligence"),
-    true
+    selectResolvedLLMConfig(state, "chatIntelligence")
   );
   if (topic === "assistant" || topic === "models") {
     values.voiceAssistantMode = selectResolvedLLMConfig(state, "dictationAgent").mode;
@@ -66,41 +57,32 @@ export async function getHelpContext(topic: HelpTopic): Promise<HelpContext> {
     appVersion: basics.version,
     readAt: new Date().toISOString(),
     values,
-    note: "Read-only current saved configuration and known permission state, not a device test. appVersion is the OpenWhispr app version, not the OS version. For activationMode, push means Hold and tap means Tap. Activation mode does not determine local or cloud processing. Missing values are unknown.",
+    note: "Read-only current saved configuration and known permission state, not a device test. appVersion is the LocalWhispr app version, not the OS version. For activationMode, push means Hold and tap means Tap. Activation mode does not determine local or cloud processing. Missing values are unknown.",
   };
 }
 
-/** Minimal durable evidence. Full documents and current settings belong only to this model turn. */
+export { HELP_TOOL_NAMES };
+
+/** Minimal durable evidence. Full articles and current settings belong only to this model turn. */
 export function productHelpMetadata(
   name: string,
   data: unknown
 ): Record<string, unknown> | undefined {
-  if (!["search_openwhispr_help", "read_openwhispr_help", "get_openwhispr_context"].includes(name))
-    return undefined;
+  if (!HELP_TOOL_NAMES.includes(name)) return undefined;
   const value = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
-  if (name === "get_openwhispr_context")
+  if (name === "get_localwhispr_context")
     return {
       kind: "product-help",
       sources: [],
       settingsRead: true,
       readAt: typeof value.readAt === "string" ? value.readAt : null,
     };
-  const allowedPaths = new Set(Object.values(topics).flatMap((topic) => topic.paths));
+  const allowedPaths = new Set(Object.values(topics).map((topic) => topic.path));
   const sources = (Array.isArray(value.articles) ? value.articles : [])
     .slice(0, 8)
     .flatMap((article) => {
       if (!article?.text || !allowedPaths.has(article.path)) return [];
-      return [
-        {
-          title: article.path.split("/").pop(),
-          path: article.path,
-          url: DOCS_ORIGIN + article.path,
-          source: value.source === "live" ? "live" : "bundled",
-          reason: ["policy", "privacy", "rateLimit", "unavailable"].includes(value.reason as string)
-            ? value.reason
-            : null,
-        },
-      ];
+      return [{ title: article.title, path: article.path }];
     });
-  return { kind: "product-help", sources, readAt: null, retrievedAt: value.retrievedAt ?? null };
+  return { kind: "product-help", sources, readAt: null };
 }

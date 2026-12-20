@@ -7,12 +7,6 @@
 
 const { spawn } = require("child_process");
 const path = require("path");
-const {
-  OZONE_PLATFORM_PREFIX,
-  SCALE_PREFIX,
-  shouldForceXWayland,
-  xwaylandLaunchFlags,
-} = require("../src/helpers/xwayland");
 
 // Remove ELECTRON_RUN_AS_NODE from environment
 delete process.env.ELECTRON_RUN_AS_NODE;
@@ -57,22 +51,14 @@ console.log("[run-electron] Electron path:", electronPath);
 console.log("[run-electron] App dir:", appDir);
 console.log("[run-electron] Args:", args);
 
-// Adding the flag here avoids the self-relaunch in main.js, which kills concurrently in dev mode.
-if (shouldForceXWayland(args)) {
-  args.push(...xwaylandLaunchFlags(args));
-  console.log("[run-electron] Wayland detected, forcing XWayland");
-}
-
 // Chromium flags must come before the app path, app args after.
-const isChromiumFlag = (a) => a.startsWith(OZONE_PLATFORM_PREFIX) || a.startsWith(SCALE_PREFIX);
-const chromiumFlags = args.filter(isChromiumFlag);
+const chromiumFlags = [];
 // Dev-only: OW_DEBUG_CDP=<port> exposes the Chrome DevTools Protocol so tools
 // can inspect the renderers (used for animation/window diagnostics).
 if (process.env.OW_DEBUG_CDP) {
   chromiumFlags.push(`--remote-debugging-port=${process.env.OW_DEBUG_CDP}`);
 }
-const appArgs = args.filter((a) => !isChromiumFlag(a));
-const child = spawn(electronPath, [...chromiumFlags, appDir, ...appArgs], {
+const child = spawn(electronPath, [...chromiumFlags, appDir, ...args], {
   stdio: "inherit",
   env: process.env,
   cwd: appDir,

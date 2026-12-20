@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import logo from "../../assets/logo.svg";
 import { Check, Copy, Download, Loader2, Lock } from "../icons";
 import { cn } from "../lib/utils";
-import { blurBehindOverlays } from "../ui/overlayBlur";
 import {
   FAKE_TWIN_KEYS,
   FAKE_WORD_KEYS,
@@ -293,13 +292,8 @@ export default function WrappedSlideHero({
               className="wrapped-orbit-dot-slow pointer-events-none absolute h-2 w-2 rounded-full bg-[#58A7FE] shadow-lg"
             />
             <div
-              className={cn(
-                "wrapped-ghost-bob relative flex h-26 w-26 flex-col items-center justify-center rounded-full border border-white/25 px-2",
-                blurBehindOverlays && "backdrop-blur-md"
-              )}
-              style={{
-                background: blurBehindOverlays ? "rgba(15, 18, 28, 0.65)" : "rgba(15, 18, 28, 0.9)",
-              }}
+              className="wrapped-ghost-bob relative flex h-26 w-26 flex-col items-center justify-center rounded-full border border-white/25 px-2 backdrop-blur-md"
+              style={{ background: "rgba(15, 18, 28, 0.65)" }}
             >
               <svg
                 width="36"

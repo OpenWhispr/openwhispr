@@ -18,8 +18,8 @@ export const PLAIN_TEXT_RESPONSE_SUFFIX =
   "own line with no marker.";
 
 export const CARET_RESPONSE_PREFIXES = {
-  answer: "__OPENWHISPR_CARET_ANSWER__",
-  question: "__OPENWHISPR_CARET_QUESTION__",
+  answer: "__LOCALWHISPR_CARET_ANSWER__",
+  question: "__LOCALWHISPR_CARET_QUESTION__",
 } as const;
 
 export const CARET_RESPONSE_DISPOSITION_SUFFIX =

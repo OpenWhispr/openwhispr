@@ -18,7 +18,6 @@ async function loadDemoStep(t) {
         }
       `,
       "canvas-confetti": `export default { create() { return Object.assign(() => {}, { reset() {} }); } };`,
-      "onboarding-founder.webp": `export default "founder.webp";`,
       "icons/gmail.svg": `export default "gmail.svg";`,
     },
   });
@@ -118,18 +117,18 @@ test("the assistant demo Screen Context callout surfaces macOS restart and confi
   assert.doesNotMatch(enabled, />onboarding\.rehaul\.permissions\.enable<\/button>/);
 });
 
-test("the dictation demo keeps its chat bubbles and no mail chrome", async (t) => {
+test("the dictation demo shows no person and no mail chrome", async (t) => {
   const DemoStep = await loadDemoStep(t);
   const markup = renderToStaticMarkup(
     React.createElement(DemoStep, {
       ...labels,
       kind: "dictation",
-      firstMessage: "Hi, I am Gabe",
       secondMessage: "Try saying something",
     })
   );
 
-  assert.match(markup, /src="founder\.webp"/);
+  assert.doesNotMatch(markup, /<img/);
+  assert.match(markup, /onboarding\.rehaul\.demo\.typing/);
   assert.doesNotMatch(markup, /gmail\.svg/);
   assert.doesNotMatch(markup, /assistantDemo\.email/);
 });

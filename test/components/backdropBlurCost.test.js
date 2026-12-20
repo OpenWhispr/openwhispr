@@ -4,19 +4,15 @@ const { createElement } = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
-// Linux can composite on the CPU, where a backdrop blur is redrawn on every repaint above it
-// (#2298). The harness renders i18n keys verbatim; the assertions only read classes.
-async function loadModule(t, file, platform) {
+// The harness renders i18n keys verbatim; the assertions only read classes.
+async function loadModule(t, file) {
   installBrowserGlobals(t);
-  const vite = await createRendererServer(t, {
-    cachePrefix: `openwhispr-backdrop-blur-${platform}-test-`,
-    mockModules: { "/utils/platform": `export const getCachedPlatform = () => "${platform}";` },
-  });
+  const vite = await createRendererServer(t, { cachePrefix: "openwhispr-backdrop-blur-test-" });
   return vite.ssrLoadModule(file);
 }
 
-async function renderActionOverlay(t, platform, state) {
-  const mod = await loadModule(t, "/components/notes/ActionProcessingOverlay.tsx", platform);
+async function renderActionOverlay(t, state) {
+  const mod = await loadModule(t, "/components/notes/ActionProcessingOverlay.tsx");
   return renderToStaticMarkup(createElement(mod.default, { state, actionName: "Generate Notes" }));
 }
 
@@ -26,26 +22,8 @@ function cardClass(html) {
   return match[1];
 }
 
-for (const [state, tint] of [
-  ["processing", "accent-solid"],
-  ["success", "green-solid"],
-]) {
-  test(`on Linux the ${state} overlay draws no backdrop blur and an opaque ${tint} card`, async (t) => {
-    const html = await renderActionOverlay(t, "linux", state);
-    const card = cardClass(html);
-
-    assert.doesNotMatch(html, /backdrop-blur/);
-    assert.match(html, /bg-surface-primary\/90/);
-    // The tint is mixed into the background, so the unblurred scanner line can't run through
-    // the label.
-    assert.match(card, new RegExp(`bg-\\[color-mix\\(in_oklab,var\\(--color-${tint}\\)_6%`));
-    assert.match(card, new RegExp(`dark:bg-\\[color-mix\\(in_oklab,var\\(--color-${tint}\\)_8%`));
-    assert.doesNotMatch(card, new RegExp(`bg-${tint}/\\d`));
-  });
-}
-
-test("on macOS a running action keeps its blur and translucent tints", async (t) => {
-  const html = await renderActionOverlay(t, "darwin", "processing");
+test("a running action keeps its blur and translucent tints", async (t) => {
+  const html = await renderActionOverlay(t, "processing");
   const card = cardClass(html);
 
   assert.match(html, /bg-surface-primary\/60/);
@@ -55,17 +33,17 @@ test("on macOS a running action keeps its blur and translucent tints", async (t)
   assert.doesNotMatch(card, /color-mix/);
 });
 
-test("a settings panel draws no backdrop blur on any platform", async (t) => {
+test("a settings panel draws no backdrop blur", async (t) => {
   // It sits on a solid pane, so the blur showed nothing, and scrolling Settings redrew it
   // under every card on each frame.
-  const mod = await loadModule(t, "/components/ui/SettingsSection.tsx", "darwin");
+  const mod = await loadModule(t, "/components/ui/SettingsSection.tsx");
   const html = renderToStaticMarkup(createElement(mod.SettingsPanel, null, "row"));
 
   assert.doesNotMatch(html, /backdrop-blur/);
 });
 
-test("the language picker's trigger draws no backdrop blur on any platform", async (t) => {
-  const mod = await loadModule(t, "/components/ui/LanguageSelector.tsx", "darwin");
+test("the language picker's trigger draws no backdrop blur", async (t) => {
+  const mod = await loadModule(t, "/components/ui/LanguageSelector.tsx");
   const html = renderToStaticMarkup(
     createElement(mod.default, {
       value: "en",

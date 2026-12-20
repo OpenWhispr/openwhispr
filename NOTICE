@@ -1,0 +1,14 @@
+LocalWhispr
+Copyright (c) 2026 Johan Dahl
+
+LocalWhispr is a fork of OpenWhispr (https://github.com/OpenWhispr/openwhispr),
+Copyright (c) 2024 OpenWhispr Team, distributed under the MIT License in the
+LICENSE file. LocalWhispr's changes are distributed under the same licence.
+
+LocalWhispr is not affiliated with or endorsed by OpenWhispr or Gizmo Labs.
+"OpenWhispr", "Ribbon" and "OpenWhispr Text Edit" are used only to name the
+upstream project and the models OpenWhispr trained, which LocalWhispr can
+download when the user picks them.
+
+Third-party components bundled with the app keep their own licences, found
+beside them in the source tree (for example resources/mediaremote-adapter).

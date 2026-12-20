@@ -18,7 +18,7 @@ class LocalEmbeddings {
     const cacheDir = path.join(
       os.homedir(),
       ".cache",
-      "openwhispr",
+      "localwhispr",
       "embedding-models",
       MODEL_SUBDIR
     );

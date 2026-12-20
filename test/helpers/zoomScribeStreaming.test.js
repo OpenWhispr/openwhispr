@@ -16,7 +16,7 @@ test("connect sends the live-asr subprotocol, auth and tracking headers, then se
       assert.equal(client.isConnected, true);
       assert.equal(seen.protocol, "live-asr");
       assert.equal(seen.headers.authorization, "Bearer secret-token");
-      assert.match(seen.headers["x-zm-trackingid"], /^zoom_ai_community_openwhispr_/);
+      assert.match(seen.headers["x-zm-trackingid"], /^[0-9a-f-]{36}$/);
       assert.equal(seen.texts[0].type, "session.update");
       assert.equal(seen.texts[0].config.language, "en-US");
       assert.equal(seen.texts[0].config.model, "zoom-scribe-en");

@@ -31,8 +31,8 @@ async function pathExists(target) {
   }
 }
 
-// Same retries as GpuBinaryManager.delete(): on Windows, antivirus can hold a file
-// it is scanning for a moment.
+// Retries a folder that is briefly busy or still gaining files (EBUSY,
+// ENOTEMPTY, EPERM) instead of failing the reset.
 const RM_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
 
 // Removes an extraction directory and everything in it, or throws. Unpacking over

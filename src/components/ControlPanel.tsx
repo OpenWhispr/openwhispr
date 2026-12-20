@@ -7,13 +7,10 @@ import { Button } from "./ui/button";
 import { PAGE_CONTENT_WIDTH_CLASS } from "./ui/pageWidth";
 import { cn } from "./lib/utils";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
-import { Download, RefreshCw, Loader2, AlertTriangle } from "./icons";
-import PostMigrationOnboarding from "./PostMigrationOnboarding";
 import { ConfirmDialog, AlertDialog } from "./ui/dialog";
 import { useDialogs } from "../hooks/useDialogs";
 import { useHotkey } from "../hooks/useHotkey";
 import { useToast } from "./ui/useToast";
-import { useUpdater } from "../hooks/useUpdater";
 import { useCollapsibleSidebar } from "../hooks/useCollapsibleSidebar";
 import {
   useTranscriptions,
@@ -67,7 +64,6 @@ import MeetingRecordingMount from "./MeetingRecordingMount";
 import MeetingRecordingPill from "./notes/MeetingRecordingPill";
 import NewNoteMenu from "./notes/NewNoteMenu";
 
-import { getCachedPlatform } from "../utils/platform";
 import { isAccessibilitySkipped } from "../utils/permissions";
 import { startRecordingForNote, useCreateNote } from "../hooks/useCreateNote";
 import {
@@ -104,13 +100,10 @@ import AssistantNoteUndoListener from "./notes/AssistantNoteUndoListener";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
 import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
 import logger from "../utils/logger";
-import { GpuAccelerationBanner } from "./GpuAccelerationBanner";
 import { useModalGate } from "../stores/modalGateStore";
 import type { SkillChatRequest, SkillChatStart, SkillOpenRequest } from "../types/skills";
 import type { SourceNote } from "./chat/useSourceNote";
 import type { MeetingStartSource } from "../types/electron";
-
-const platform = getCachedPlatform();
 
 const SIDEBAR_WIDTH_PX = 192;
 
@@ -133,9 +126,6 @@ export default function ControlPanel({
   const history = useTranscriptions();
   const [isLoading, setIsLoading] = useState(true);
   const openSettings = useStore(settingsNavigation, (state) => state.openSettings);
-  const [showPostMigration, setShowPostMigration] = useState(false);
-  const [postMigrationChecked, setPostMigrationChecked] = useState(platform !== "darwin");
-  useModalGate("postMigrationPending", !postMigrationChecked);
   const [aiCTADismissed, setAiCTADismissed] = useState(
     () => localStorage.getItem("aiCTADismissed") === "true"
   );
@@ -182,20 +172,10 @@ export default function ControlPanel({
   // Try now and Create with assistant open a chat; Open skill on a chat's card opens the skill.
   const [skillChatRequest, setSkillChatRequest] = useState<SkillChatRequest | null>(null);
   const [openSkillRequest, setOpenSkillRequest] = useState<SkillOpenRequest | null>(null);
-  const updateReadyToastShown = useRef(false);
   const { hotkey } = useHotkey();
   const { toast } = useToast();
   const useCleanupModel = useSettingsStore((settings) => settings.useCleanupModel);
   const canAutoStartMeeting = useCallback(() => true, []);
-
-  const {
-    status: updateStatus,
-    downloadProgress,
-    isDownloading,
-    isInstalling,
-    downloadUpdate,
-    installUpdate,
-  } = useUpdater();
 
   const { createNote } = useCreateNote(canAutoStartMeeting);
   // The note is created before the view switches so Notes mounts with it already open.
@@ -239,28 +219,8 @@ export default function ControlPanel({
   }, [loadTranscriptions]);
 
   useEffect(() => {
-    if (platform !== "darwin") return;
-    const check = window.electronAPI?.getPostMigrationState?.();
-    if (!check) {
-      setPostMigrationChecked(true);
-      return;
-    }
-    check
-      .then((state) => {
-        if (state?.justMigrated) setShowPostMigration(true);
-      })
-      .finally(() => setPostMigrationChecked(true));
-  }, []);
-
-  const dismissPostMigrationPermanently = useCallback(async () => {
-    await window.electronAPI?.markBundleMigrated?.();
-    setShowPostMigration(false);
-  }, []);
-
-  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const mod = platform === "darwin" ? e.metaKey : e.ctrlKey;
-      if (mod && e.key === "k") {
+      if (e.metaKey && e.key === "k") {
         e.preventDefault();
         setShowSearch(true);
       }
@@ -268,21 +228,6 @@ export default function ControlPanel({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
-
-  useEffect(() => {
-    if (updateStatus.updateDownloaded && !isDownloading) {
-      if (!updateReadyToastShown.current) {
-        updateReadyToastShown.current = true;
-        toast({
-          title: t("controlPanel.update.readyTitle"),
-          description: t("controlPanel.update.readyDescription"),
-          variant: "success",
-        });
-      }
-    } else {
-      updateReadyToastShown.current = false;
-    }
-  }, [updateStatus.updateDownloaded, isDownloading, toast, t]);
 
   // A ref, not a per-run flag: StrictMode's remount must not cancel the first drain.
   const meetingNavigationMounted = useRef(false);
@@ -431,8 +376,6 @@ export default function ControlPanel({
   useEffect(() => {
     const cleanup = window.electronAPI?.onAccessibilityMissing?.(async () => {
       if (isAccessibilitySkipped()) return;
-      const migration = await window.electronAPI?.getPostMigrationState?.();
-      if (migration?.justMigrated) return;
       openSettings("privacyData");
       toast({
         title: t("controlPanel.accessibilityMissing.title"),
@@ -934,72 +877,6 @@ export default function ControlPanel({
     loadTranscriptions(!showDiscarded);
   }, [loadTranscriptions, showDiscarded]);
 
-  const handleUpdateClick = async () => {
-    if (updateStatus.updateDownloaded) {
-      showConfirmDialog({
-        title: t("controlPanel.update.installTitle"),
-        description: t("controlPanel.update.installDescription"),
-        onConfirm: async () => {
-          try {
-            await installUpdate();
-          } catch (error) {
-            toast({
-              title: t("controlPanel.update.couldNotInstallTitle"),
-              description: t("controlPanel.update.couldNotInstallDescription"),
-              variant: "destructive",
-            });
-          }
-        },
-      });
-    } else if (updateStatus.updateAvailable && !isDownloading) {
-      try {
-        await downloadUpdate();
-      } catch (error) {
-        toast({
-          title: t("controlPanel.update.couldNotDownloadTitle"),
-          description: t("controlPanel.update.couldNotDownloadDescription"),
-          variant: "destructive",
-        });
-      }
-    }
-  };
-
-  const getUpdateButtonContent = () => {
-    if (isInstalling) {
-      return (
-        <>
-          <Loader2 size={14} className="animate-spin" />
-          <span>{t("controlPanel.update.installing")}</span>
-        </>
-      );
-    }
-    if (isDownloading) {
-      return (
-        <>
-          <Loader2 size={14} className="animate-spin" />
-          <span>{Math.round(downloadProgress)}%</span>
-        </>
-      );
-    }
-    if (updateStatus.updateDownloaded) {
-      return (
-        <>
-          <RefreshCw size={14} />
-          <span>{t("controlPanel.update.installButton")}</span>
-        </>
-      );
-    }
-    if (updateStatus.updateAvailable) {
-      return (
-        <>
-          <Download size={14} />
-          <span>{t("controlPanel.update.availableButton")}</span>
-        </>
-      );
-    }
-    return null;
-  };
-
   return (
     <div className="h-screen bg-surface-secondary flex flex-col">
       <MeetingRecordingMount />
@@ -1029,12 +906,6 @@ export default function ControlPanel({
         title={alertDialog.title}
         description={alertDialog.description}
         onOk={() => {}}
-      />
-
-      <PostMigrationOnboarding
-        open={showPostMigration}
-        onOpenChange={setShowPostMigration}
-        onDone={dismissPostMigrationPermanently}
       />
 
       {/* Always mounted so the palette chunk is warm and Radix can play its exit animation. */}
@@ -1077,25 +948,7 @@ export default function ControlPanel({
             chatNeedsAttention={activeView !== "chat" && chatNeedsAttention}
             onViewChange={setActiveView}
             onOpenSettings={() => openSettings()}
-            onOpenHelp={() => openSettings("help")}
             settingsNavigation={settingsNavigation}
-            updateAction={
-              !updateStatus.isDevelopment &&
-              (updateStatus.updateAvailable ||
-                updateStatus.updateDownloaded ||
-                isDownloading ||
-                isInstalling) ? (
-                <Button
-                  variant={updateStatus.updateDownloaded ? "default" : "outline"}
-                  size="sm"
-                  onClick={handleUpdateClick}
-                  disabled={isInstalling || isDownloading}
-                  className="gap-1.5 text-xs w-full h-7"
-                >
-                  {getUpdateButtonContent()}
-                </Button>
-              ) : undefined
-            }
           />
         </div>
         <main className="flex-1 flex flex-col overflow-hidden p-2">
@@ -1122,10 +975,6 @@ export default function ControlPanel({
               }
             />
             <div className="scrollbar-hidden flex-1 overflow-y-auto">
-              <GpuAccelerationBanner
-                navigation={settingsNavigation}
-                visible={activeView === "home"}
-              />
               {activeView === "home" && (
                 <HistoryView
                   history={history}

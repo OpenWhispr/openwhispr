@@ -153,7 +153,6 @@ function createSalesforceAuth({
     const config = { ...configured, loginUrl };
     return runOAuthLoopbackFlow({
       ...SALESFORCE_LOOPBACK,
-      errorParam: "salesforce_error",
       renderResultPage,
       signal,
       buildAuthUrl: (redirectUri, state, codeChallenge) => {

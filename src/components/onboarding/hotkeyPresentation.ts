@@ -1,5 +1,4 @@
 import { formatHotkeyLabel, isGlobeLikeHotkey } from "../../utils/hotkeys";
-import type { Platform } from "../../utils/platform";
 
 export interface HotkeyKeycapDescriptor {
   id: string;
@@ -16,7 +15,6 @@ const SYMBOLS: Record<string, string> = {
   Cmd: "⌘",
   Command: "⌘",
   Shift: "⇧",
-  Win: "⊞",
   Super: "◆",
   "Globe/Fn": "◎",
   Fn: "◎",
@@ -48,7 +46,6 @@ const LABELS: Record<string, string> = {
   Cmd: "command",
   Command: "command",
   Shift: "Shift",
-  Win: "windows",
   Super: "super",
   "Globe/Fn": "fn",
   Fn: "fn",
@@ -111,9 +108,9 @@ export const DEFAULT_ASSISTANT_ONBOARDING_HOTKEY = "CommandOrControl+Shift+Space
 /**
  * The chord the dictation step opens on.
  *
- * macOS onboards on Right Option rather than the platform default, but only when
+ * Onboarding opens on Right Option rather than the default hotkey, but only when
  * there is nothing of the user's to lose. `dictationKey` is not that signal on its
- * own — main auto-registers and persists the platform default before onboarding
+ * own — main auto-registers and persists the default hotkey before onboarding
  * ever runs — so `confirmed` is what separates a chord the user stood on the
  * hotkey step and accepted from one that merely got registered for them.
  * finalizeOnboarding re-registers whatever this returns, so substituting over a
@@ -122,17 +119,14 @@ export const DEFAULT_ASSISTANT_ONBOARDING_HOTKEY = "CommandOrControl+Shift+Space
  * that predate the flag.
  */
 export const resolveOnboardingDictationHotkey = ({
-  platform,
   savedHotkey,
   platformDefault,
   confirmed,
 }: {
-  platform: Platform;
   savedHotkey: string;
   platformDefault: string;
   confirmed: boolean;
 }): string => {
-  if (platform !== "darwin") return savedHotkey || platformDefault;
   if (savedHotkey && (confirmed || savedHotkey !== platformDefault)) return savedHotkey;
   return MACOS_DEFAULT_ONBOARDING_HOTKEY;
 };
@@ -145,22 +139,9 @@ export const resolveOnboardingDictationHotkey = ({
 export const resolveOnboardingAssistantHotkey = (savedHotkey: string): string =>
   savedHotkey || DEFAULT_ASSISTANT_ONBOARDING_HOTKEY;
 
-/**
- * One-key picks lead where the platform has a spare key: right Option on macOS,
- * right Ctrl on Windows (right Alt is AltGr on many layouts). Linux offers the
- * effective default alone by choice, not by capability: a modifier-only default
- * like Control+Super runs through the same native listener, so input-device
- * access is a shared prerequisite there rather than the price of a lone right
- * modifier. Right Ctrl needs the same Windows key listener as the Control+Super
- * default, so when main reports another default the listener is missing.
- */
-export const getRecommendedDictationHotkeys = (
-  platform: Platform,
-  effectiveDefault: string
-): string[] => {
-  if (platform === "darwin") return [MACOS_DEFAULT_ONBOARDING_HOTKEY, "GLOBE", "Control+R"];
-  if (platform === "win32" && effectiveDefault === "Control+Super") {
-    return ["RightControl", effectiveDefault];
-  }
-  return [effectiveDefault];
-};
+/** The one-key pick, right Option, leads. */
+export const getRecommendedDictationHotkeys = (): string[] => [
+  MACOS_DEFAULT_ONBOARDING_HOTKEY,
+  "GLOBE",
+  "Control+R",
+];

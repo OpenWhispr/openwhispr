@@ -1,11 +1,10 @@
 {
-  "appId": "com.gizmolabs.openwhispr",
+  "appId": "com.localwhispr",
   "afterPack": "scripts/afterPack.js",
-  "afterSign": "scripts/afterSign.js",
-  "productName": "OpenWhispr",
+  "productName": "LocalWhispr",
   "protocols": {
-    "name": "OpenWhispr Protocol",
-    "schemes": ["openwhispr"]
+    "name": "LocalWhispr Protocol",
+    "schemes": ["localwhispr"]
   },
   "directories": {
     "output": "dist"
@@ -33,7 +32,6 @@
     "src/types/**/*",
     "src/utils.js",
     "src/utils/**/*",
-    "src/updater.js",
     "src/components.json",
     "!node_modules/.cache/**/*",
     "!src/node_modules/**/*",
@@ -102,8 +100,7 @@
     ".env",
     {
       "from": "src/assets",
-      "to": "src/assets",
-      "filter": ["**/*", "!fonts/yowza/**"]
+      "to": "src/assets"
     },
     {
       "from": "resources/bin/",
@@ -120,30 +117,17 @@
         "macos-globe-listener",
         "macos-fast-paste",
         "macos-mic-listener",
-        "macos-managed-policy",
         "macos-calendar-listener",
         "macos-text-monitor",
         "macos-meeting-chat",
         "macos-window-bounds",
         "macos-media-remote",
         "MediaRemoteAdapter.framework/**",
-        "linux-fast-paste",
-        "linux-system-audio-helper",
-        "linux-text-monitor",
-        "linux-key-listener*",
         "meeting-aec-helper-*",
-        "windows-key-listener*",
-        "windows-mic-listener*",
-        "windows-system-audio-helper*",
-        "windows-text-monitor*",
-        "windows-meeting-chat*",
-        "windows-fast-paste*",
         "all-MiniLM-L6-v2/**/*",
         "diarization-models/**/*",
         "whisper-vad/**/*",
-        "*.dylib",
-        "*.dll",
-        "*.so*"
+        "*.dylib"
       ]
     },
     {
@@ -157,7 +141,7 @@
   ],
   "mac": {
     "category": "public.app-category.productivity",
-    "target": ["dmg", "zip"],
+    "target": ["dmg"],
     "icon": "src/assets/icon.icns",
     "gatekeeperAssess": false,
     "hardenedRuntime": true,
@@ -171,109 +155,20 @@
     ],
     "extendInfo": {
       "LSUIElement": false,
-      "CFBundleIconName": "openwhispr",
-      "NSMicrophoneUsageDescription": "OpenWhispr uses the microphone to capture your voice for transcription.",
-      "NSAudioCaptureUsageDescription": "OpenWhispr uses system audio to capture other participants' audio from calls and meetings.",
-      "NSAccessibilityUsageDescription": "OpenWhispr needs accessibility permissions to paste transcribed text into other applications.",
-      "NSCalendarsUsageDescription": "OpenWhispr reads your calendar to detect upcoming meetings and link meeting notes to events.",
-      "NSCalendarsFullAccessUsageDescription": "OpenWhispr reads your calendar to detect upcoming meetings and link meeting notes to events."
+      "CFBundleIconName": "localwhispr",
+      "NSMicrophoneUsageDescription": "LocalWhispr uses the microphone to capture your voice for transcription.",
+      "NSAudioCaptureUsageDescription": "LocalWhispr uses system audio to capture other participants' audio from calls and meetings.",
+      "NSAccessibilityUsageDescription": "LocalWhispr needs accessibility permissions to paste transcribed text into other applications.",
+      "NSCalendarsUsageDescription": "LocalWhispr reads your calendar to detect upcoming meetings and link meeting notes to events.",
+      "NSCalendarsFullAccessUsageDescription": "LocalWhispr reads your calendar to detect upcoming meetings and link meeting notes to events."
     }
   },
-  "win": {
-    "target": ["nsis"],
-    "icon": "src/assets/icon.ico"
-  },
-  "linux": {
-    "target": ["AppImage", "deb", "rpm", "tar.gz"],
-    "icon": "src/assets/icon.png",
-    "category": "Utility",
-    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}"
-  },
-  "flatpak": {
-    "runtime": "org.freedesktop.Platform",
-    "runtimeVersion": "24.08",
-    "sdk": "org.freedesktop.Sdk",
-    "useWaylandFlags": true,
-    "finishArgs": [
-      "--socket=wayland",
-      "--socket=fallback-x11",
-      "--share=network",
-      "--share=ipc",
-      "--device=dri",
-      "--socket=pulseaudio",
-      "--filesystem=home",
-      "--filesystem=xdg-documents",
-      "--filesystem=xdg-download",
-      "--talk-name=org.freedesktop.Notifications",
-      "--talk-name=org.freedesktop.portal.Desktop",
-      "--own-name=com.openwhispr.App"
-    ]
-  },
-  "deb": {
-    "afterInstall": "resources/linux/after-install.sh",
-    "afterRemove": "resources/linux/after-remove.sh",
-    "depends": ["libpipewire-0.3-0"],
-    "fpm": [
-      "--deb-recommends",
-      "ydotool",
-      "--deb-recommends",
-      "ydotoold",
-      "--deb-suggests",
-      "xdotool",
-      "--deb-suggests",
-      "wtype",
-      "--deb-recommends",
-      "wl-clipboard",
-      "--deb-recommends",
-      "xclip",
-      "--deb-suggests",
-      "xsel"
-    ]
-  },
-  "rpm": {
-    "fpm": [
-      "--after-install",
-      "resources/linux/after-install.sh",
-      "--rpm-rpmbuild-define",
-      "_build_id_links none",
-      "--rpm-tag",
-      "Recommends: ydotool",
-      "--rpm-tag",
-      "Recommends: dbus-tools",
-      "--rpm-tag",
-      "Requires: libpipewire-0.3.so.0()(64bit)",
-      "--rpm-tag",
-      "Suggests: xdotool",
-      "--rpm-tag",
-      "Suggests: wtype",
-      "--rpm-tag",
-      "Recommends: wl-clipboard",
-      "--rpm-tag",
-      "Recommends: xclip",
-      "--rpm-tag",
-      "Suggests: xsel"
-    ]
-  },
-  "nsis": {
-    "oneClick": false,
-    "allowToChangeInstallationDirectory": true,
-    "createDesktopShortcut": true,
-    "createStartMenuShortcut": true,
-    "include": "resources/nsis/installer.nsh"
-  },
   "dmg": {
-    "title": "OpenWhispr",
+    "title": "LocalWhispr",
     "icon": "src/assets/icon.icns",
     "window": {
       "width": 540,
       "height": 380
     }
-  },
-  "publish": {
-    "provider": "github",
-    "owner": "OpenWhispr",
-    "repo": "openwhispr",
-    "private": false,
-    "releaseType": "draft"
   }
 }

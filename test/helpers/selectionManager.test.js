@@ -1,8 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
-const { EventEmitter } = require("node:events");
-const childProcess = require("node:child_process");
 
 const selectionManagerPath = require.resolve("../../src/helpers/selectionManager");
 // selectionManager requires "./debugLogger" at load.
@@ -17,7 +15,7 @@ const debugLoggerStub = {
 
 const originalLoad = Module._load;
 
-function loadSelectionManager({ spawn, execFile } = {}) {
+function loadSelectionManager() {
   delete require.cache[selectionManagerPath];
   Module._load = function loadWithElectronMock(request, parent, isMain) {
     if (request === "electron") {
@@ -25,9 +23,6 @@ function loadSelectionManager({ spawn, execFile } = {}) {
     }
     if (request === "./debugLogger") {
       return debugLoggerStub;
-    }
-    if (request === "child_process" && (spawn || execFile)) {
-      return { ...childProcess, ...(spawn && { spawn }), ...(execFile && { execFile }) };
     }
     return originalLoad.call(this, request, parent, isMain);
   };
@@ -68,7 +63,6 @@ function makeHarness({
   const manager = new SelectionManager({
     clipboardManager,
     textEditMonitor,
-    platform: "darwin",
     now,
   });
   return { manager, pastes };
@@ -148,19 +142,18 @@ test("a terminal-flagged target is refused as a caret destination without probin
         return "editable";
       },
     },
-    platform: "win32",
     now: () => 1000,
   });
-  const flagged = { kind: "win-hwnd", id: "1A", isTerminal: true };
-  const byExeName = { kind: "win-hwnd", id: "2B", exeName: "WindowsTerminal.exe" };
-  const editor = { kind: "win-hwnd", id: "3C", exeName: "notepad.exe" };
+  const flagged = { kind: "mac-pid", pid: 12, isTerminal: true };
+  const byAppName = { kind: "mac-pid", pid: 13, appName: "Terminal" };
+  const editor = { kind: "mac-pid", pid: 14, appName: "TextEdit" };
 
   assert.equal(
     (await manager._markEditableCaret({ status: "none", target: flagged }, flagged, true)).status,
     "none"
   );
   assert.equal(
-    (await manager._markEditableCaret({ status: "none", target: byExeName }, byExeName, true))
+    (await manager._markEditableCaret({ status: "none", target: byAppName }, byAppName, true))
       .status,
     "none"
   );
@@ -170,160 +163,6 @@ test("a terminal-flagged target is refused as a caret destination without probin
     "editable"
   );
   assert.equal(probes.length, 1);
-});
-
-// The Windows copy reports only the HWND; the press-time probe's exe name and
-// terminal flag must survive onto the target the caret check and session see.
-test("a Windows caret read keeps the press-time identity the copy doesn't report", async () => {
-  const probes = [];
-  const manager = new SelectionManager({
-    clipboardManager: {
-      resolveWindowsFastPasteBinary: () => "windows-fast-paste.exe",
-      isTerminalSignature: (signature) => signature.toLowerCase().includes("terminal"),
-    },
-    textEditMonitor: {
-      isFocusedEditable: async (target) => {
-        probes.push(target);
-        return "editable";
-      },
-    },
-    platform: "win32",
-    now: () => 1000,
-  });
-  manager._captureViaClipboard = async () => ({
-    status: "none",
-    target: { kind: "win-hwnd", id: "1A" },
-  });
-  const read = (expectedTarget) =>
-    manager._readWindowsSelection(expectedTarget, { probeEditable: true });
-
-  const terminal = await read({ kind: "win-hwnd", id: "1A", isTerminal: true });
-  assert.equal(terminal.status, "none");
-  assert.equal(probes.length, 0);
-
-  const editor = await read({ kind: "win-hwnd", id: "1A", exeName: "notepad.exe" });
-  assert.equal(editor.status, "editable");
-  assert.equal(editor.target.exeName, "notepad.exe");
-});
-
-// AT-SPI targets carry only a pid — no window class or exe name for the
-// signature check — so the executable name must be resolved before a Wayland
-// terminal's empty prompt can read as a writable caret.
-test("a Linux AT-SPI terminal pid never becomes a caret delivery target", async () => {
-  const probes = [];
-  const executableByPid = { 4321: "gnome-terminal-", 8765: "gedit" };
-  const manager = new SelectionManager({
-    clipboardManager: {
-      isTerminalSignature: (signature) => signature.toLowerCase().includes("gnome-terminal"),
-    },
-    textEditMonitor: {
-      isFocusedEditable: async (target) => {
-        probes.push(target);
-        return "editable";
-      },
-    },
-    platform: "linux",
-    now: () => 1000,
-  });
-  manager._readExecutablePath = async (pid) => executableByPid[pid] ?? "";
-  const terminal = { kind: "atspi-pid", id: "4321" };
-  const editor = { kind: "atspi-pid", id: "8765" };
-
-  assert.equal(
-    (await manager._markEditableCaret({ status: "none", target: terminal }, terminal, true)).status,
-    "none"
-  );
-  assert.equal(probes.length, 0, "a terminal pid must be refused without probing");
-  assert.equal(
-    (await manager._markEditableCaret({ status: "none", target: editor }, editor, true)).status,
-    "editable"
-  );
-  assert.equal(probes.length, 1);
-});
-
-test("a Linux caret probe is bound to the target's process", async () => {
-  const probes = [];
-  const manager = new SelectionManager({
-    clipboardManager: {},
-    textEditMonitor: {
-      isFocusedEditable: async (target) => {
-        probes.push(target);
-        return target.pid ? "editable" : "not_editable";
-      },
-    },
-    platform: "linux",
-    now: () => 1000,
-  });
-  const windowPids = { "xdotool 7": "111", "kdotool {kde}": "222" };
-  manager._readWindowPid = async (tool, id) => windowPids[`${tool} ${id}`] ?? null;
-  const mark = (target) => manager._markEditableCaret({ status: "none", target }, target, true);
-
-  const cases = [
-    [{ kind: "atspi-pid", id: "333" }, "333"],
-    [{ kind: "x11-window", id: "7", windowClass: "gedit" }, "111"],
-    [{ kind: "kde-window", id: "{kde}", windowClass: "kate" }, "222"],
-    [{ kind: "hyprland-window", id: "0xabc", windowClass: "gedit", pid: 444 }, 444],
-  ];
-  for (const [target, pid] of cases) {
-    const result = await mark(target);
-    assert.equal(result.status, "editable", target.kind);
-    assert.deepEqual(result.target, target, "the stored target is unchanged");
-    assert.equal(probes.at(-1).pid, pid, target.kind);
-  }
-
-  // A window whose process can't be read is never a caret.
-  for (const target of [
-    { kind: "x11-window", id: "8", windowClass: "gedit" },
-    { kind: "hyprland-window", id: "0xdef", windowClass: "gedit", pid: null },
-  ]) {
-    assert.equal((await mark(target)).status, "none", target.kind);
-    assert.ok(!probes.at(-1).pid, target.kind);
-  }
-});
-
-// Answers keyed by the command line; anything else fails like a missing tool.
-function loadWithExecFile(outputs) {
-  return loadSelectionManager({
-    execFile: (command, args, options, callback) => {
-      const stdout = outputs[[command, ...args].join(" ")];
-      callback(stdout === undefined ? new Error("failed") : null, stdout ?? "", "");
-    },
-  });
-}
-
-test("a Linux window's pid is read by its window id", async () => {
-  const Manager = loadWithExecFile({
-    "xdotool getwindowpid 7": "111\n",
-    "kdotool getwindowpid {kde}": "222\n",
-    "xdotool getwindowpid 9": "0\n",
-  });
-  const manager = new Manager({ clipboardManager: {}, platform: "linux", now: () => 1000 });
-
-  assert.equal(await manager._readWindowPid("xdotool", "7"), "111");
-  assert.equal(await manager._readWindowPid("kdotool", "{kde}"), "222");
-  assert.equal(await manager._readWindowPid("xdotool", "9"), null);
-  assert.equal(await manager._readWindowPid("xdotool", "8"), null);
-});
-
-test("a Hyprland target carries the pid hyprctl reports", async () => {
-  const activeWindow = (fields) => ({
-    "hyprctl activewindow -j": JSON.stringify({ address: "0xabc", class: "Gedit", ...fields }),
-  });
-  const read = (outputs) =>
-    new (loadWithExecFile(outputs))({
-      clipboardManager: { commandExists: (command) => command === "hyprctl" },
-      platform: "linux",
-      now: () => 1000,
-    })._getLinuxTarget();
-
-  assert.deepEqual(await read(activeWindow({ pid: 444 })), {
-    kind: "hyprland-window",
-    id: "0xabc",
-    windowClass: "gedit",
-    pid: 444,
-  });
-  assert.equal((await read(activeWindow({}))).pid, null);
-  assert.equal((await read(activeWindow({ pid: -1 }))).pid, null);
 });
 
 test("replaces only when target and exact selection still match", async () => {
@@ -359,56 +198,6 @@ test("cancelling a selection edit while native revalidation waits prevents its p
   assert.deepEqual(await replacement, { success: false, code: "cancelled" });
   assert.deepEqual(pastes, []);
 });
-
-// Keys still held past the modifier wait (#2113) block the edit at two points.
-// Both must say so: "selection_unavailable" sends the user to permissions
-// settings and "paste_failed" hides that the edit is on the clipboard.
-test("a replacement blocked by held modifiers at revalidation reports modifiers_held", async () => {
-  const { manager, pastes } = makeHarness({ selections: ["original"] });
-  const capture = await manager.captureSelectedText();
-  manager._readCurrentSelection = async () => ({ status: "unavailable", code: "modifiers_held" });
-
-  assert.deepEqual(await manager.replaceSelectedText(capture.sessionId, "improved"), {
-    success: false,
-    code: "modifiers_held",
-  });
-  assert.equal(pastes.length, 0);
-});
-
-test("a replacement whose paste was held back for modifiers reports modifiers_held", async () => {
-  const { manager, pastes } = makeHarness({
-    selections: ["original", "original"],
-    pasteResult: { restoreComplete: Promise.resolve(), pasted: false, reason: "modifiers-held" },
-  });
-  const capture = await manager.captureSelectedText();
-
-  assert.deepEqual(await manager.replaceSelectedText(capture.sessionId, "improved"), {
-    success: false,
-    code: "modifiers_held",
-  });
-  assert.equal(pastes.length, 1);
-});
-
-// No Wayland clipboard written on wlroots, Hyprland or niri (#2621): the edit says
-// why rather than "could not replace".
-for (const [reason, code] of [
-  ["wl-copy-missing", "wl_copy_missing"],
-  ["wl-copy-failed", "wl_copy_failed"],
-]) {
-  test(`a replacement held back for ${reason} reports ${code}`, async () => {
-    const { manager, pastes } = makeHarness({
-      selections: ["original", "original"],
-      pasteResult: { restoreComplete: Promise.resolve(), pasted: false, reason },
-    });
-    const capture = await manager.captureSelectedText();
-
-    assert.deepEqual(await manager.replaceSelectedText(capture.sessionId, "improved"), {
-      success: false,
-      code,
-    });
-    assert.equal(pastes.length, 1);
-  });
-}
 
 test("selection sessions are single-use", async () => {
   const { manager } = makeHarness({ selections: ["original", "original", "original"] });
@@ -446,10 +235,7 @@ test("oversized selections are rejected before creating a session", async () => 
   assert.equal(manager.sessions.size, 0);
 });
 
-// Exercises the clipboard-sentinel path (Windows/Linux) with injected
-// clipboard reads, covering the KDE desync guard: a clipboard side the
-// sentinel write never reached must not be mistaken for the copied selection.
-function makeCaptureHarness({ readClipboard, platform = "linux" }) {
+function makeCaptureHarness({ readClipboard, platform = "darwin" }) {
   const writes = [];
   const clipboardManager = {
     runClipboardOperation: (operation) => operation(),
@@ -467,7 +253,7 @@ function makeCaptureHarness({ readClipboard, platform = "linux" }) {
   return { manager, writes };
 }
 
-const CAPTURE_TARGET = { kind: "x11-window", id: "7" };
+const CAPTURE_TARGET = { kind: "mac-pid", pid: 7 };
 
 test("stale text on a desynced clipboard side is never treated as the selection", async () => {
   const { manager, writes } = makeCaptureHarness({
@@ -504,7 +290,7 @@ test("a copy that replaces the sentinel is captured and the clipboard restored",
   assert.equal(writes.at(-1), "user clipboard");
 });
 
-for (const platform of ["darwin", "win32"]) {
+for (const platform of ["darwin"]) {
   test(`${platform}: a selection already on the clipboard is captured after the sentinel`, async () => {
     let copySent = false;
     const { manager, writes } = makeCaptureHarness({
@@ -536,25 +322,9 @@ for (const platform of ["darwin", "win32"]) {
   });
 }
 
-test("a Linux clipboard side that reappears after the sentinel remains stale", async () => {
-  let copySent = false;
-  const { manager } = makeCaptureHarness({
-    readClipboard: (written) => {
-      if (written.length === 0 || copySent) return ["user clipboard"];
-      return [written[0]];
-    },
-  });
-  const result = await manager._captureViaClipboard(async () => {
-    copySent = true;
-    return { success: true, target: CAPTURE_TARGET };
-  }, null);
-
-  assert.equal(result.status, "none");
-});
-
 // A line copy (one line + trailing terminator) from an empty-selection Ctrl+C
 // in editors like VS Code must never be mistaken for a real selection.
-const VSCODE_TARGET = { kind: "x11-window", id: "7", windowClass: "code" };
+const VSCODE_TARGET = { kind: "mac-pid", pid: 7, appName: "Visual Studio Code" };
 
 function makeLineCopyHarness(copiedText) {
   let polled = false;
@@ -594,7 +364,7 @@ test("a multi-line selection in a line-copy editor is still captured", async () 
 
 test("a trailing-newline selection outside line-copy editors is still captured", async () => {
   const { manager } = makeLineCopyHarness("whole line\n");
-  const firefoxTarget = { kind: "x11-window", id: "7", windowClass: "org.mozilla.firefox" };
+  const firefoxTarget = { kind: "mac-pid", pid: 7, windowClass: "org.mozilla.firefox" };
   const result = await manager._captureViaClipboard(
     async () => ({ success: true, target: firefoxTarget }),
     firefoxTarget
@@ -622,429 +392,6 @@ test("does not overwrite a clipboard value copied while capture is in flight", a
   assert.equal(writes.at(-1), "new user clipboard");
 });
 
-// captureTarget() fires on every toggle press, including stop, and the AT-SPI
-// probe can outlive fast cloud transcription. Reading lastTarget before the
-// stop-press probe lands must wait for it instead of failing closed.
-test("captureSelectedText awaits an in-flight target probe before reading lastTarget", async () => {
-  const clipboardManager = { runClipboardOperation: (operation) => operation() };
-  const manager = new SelectionManager({
-    clipboardManager,
-    textEditMonitor: {},
-    platform: "linux",
-    now: () => 1000,
-  });
-  let resolveProbe;
-  manager._getLinuxTarget = () => new Promise((resolve) => (resolveProbe = resolve));
-  manager._readCurrentSelection = async (expectedTarget) =>
-    expectedTarget
-      ? { status: "selected", text: "picked", target: expectedTarget }
-      : { status: "unavailable", code: "target_unavailable" };
-
-  const probe = manager.captureTarget();
-  const read = manager.captureSelectedText();
-  resolveProbe({ kind: "atspi-pid", id: "2524568" });
-  await probe;
-
-  const result = await read;
-  assert.equal(result.status, "selected");
-  assert.equal(result.text, "picked");
-});
-
-test("start target captures share in-flight and recent work", async () => {
-  let now = 1000;
-  let calls = 0;
-  const resolvers = [];
-  const manager = new SelectionManager({
-    clipboardManager: {},
-    textEditMonitor: {},
-    platform: "linux",
-    now: () => now,
-  });
-  manager._probeTarget = () => {
-    calls += 1;
-    return new Promise((resolve) => resolvers.push(resolve));
-  };
-
-  const first = manager.captureTarget();
-  const joined = manager.captureTarget();
-  assert.equal(calls, 1);
-  resolvers[0]({ kind: "atspi-pid", id: "1" });
-  await Promise.all([first, joined]);
-
-  const reused = manager.captureTarget();
-  assert.equal(calls, 1);
-  await reused;
-
-  now += 250;
-  const refreshed = manager.captureTarget();
-  assert.equal(calls, 2);
-  resolvers[1]({ kind: "atspi-pid", id: "2" });
-  await refreshed;
-});
-
-test("a failed target probe is retried rather than reused", async () => {
-  let calls = 0;
-  const manager = new SelectionManager({
-    clipboardManager: {},
-    textEditMonitor: {},
-    platform: "linux",
-    now: () => 1000,
-  });
-  manager._probeTarget = async () => {
-    calls += 1;
-    return null;
-  };
-
-  await manager.captureTarget();
-  await manager.captureTarget();
-  assert.equal(calls, 2);
-});
-
-test("a forced probe stays fresh and older work cannot overwrite it", async () => {
-  const clipboardManager = { runClipboardOperation: (operation) => operation() };
-  const manager = new SelectionManager({
-    clipboardManager,
-    textEditMonitor: {},
-    platform: "linux",
-    now: () => 1000,
-  });
-  const resolvers = [];
-  manager._getLinuxTarget = () => new Promise((resolve) => resolvers.push(resolve));
-
-  const first = manager.captureTarget();
-  const second = manager.captureTarget({ force: true });
-  resolvers[1]({ kind: "atspi-pid", id: "2" });
-  await second;
-  resolvers[0]({ kind: "atspi-pid", id: "1" });
-  await first;
-
-  assert.deepEqual(manager.lastTarget, { kind: "atspi-pid", id: "2" });
-});
-
-test("Wayland target lookup attempts AT-SPI once", async () => {
-  const spawnCalls = [];
-  const SpawningSelectionManager = loadSelectionManager({
-    spawn: (command, args) => {
-      spawnCalls.push({ command, args });
-      const child = new EventEmitter();
-      child.stdout = new EventEmitter();
-      child.stderr = new EventEmitter();
-      child.kill = () => {};
-      process.nextTick(() => child.emit("close", 1));
-      return child;
-    },
-  });
-  const manager = new SpawningSelectionManager({
-    clipboardManager: {
-      _isWayland: () => true,
-      commandExists: () => false,
-      resolveLinuxFastPasteBinary: () => "/tmp/linux-fast-paste",
-    },
-    platform: "linux",
-    now: () => 1000,
-  });
-
-  assert.equal(await manager._getLinuxTarget(), null);
-  assert.equal(await manager._getLinuxTarget(), null);
-  assert.deepEqual(spawnCalls, [
-    { command: "/tmp/linux-fast-paste", args: ["--atspi-target"] },
-    { command: "/tmp/linux-fast-paste", args: ["--atspi-target"] },
-  ]);
-});
-
-test("an AT-SPI timeout opens a cooldown and retries after it expires", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  let now = 1000;
-  let spawns = 0;
-  let kills = 0;
-  const SpawningSelectionManager = loadSelectionManager({
-    spawn: () => {
-      spawns += 1;
-      const child = new EventEmitter();
-      child.stdout = new EventEmitter();
-      child.stderr = new EventEmitter();
-      child.kill = () => {
-        kills += 1;
-      };
-      return child;
-    },
-  });
-  const manager = new SpawningSelectionManager({
-    clipboardManager: {
-      resolveLinuxFastPasteBinary: () => "/tmp/linux-fast-paste",
-    },
-    platform: "linux",
-    now: () => now,
-  });
-
-  const first = manager._getLinuxAtspiTarget();
-  t.mock.timers.tick(2000);
-  assert.equal(await first, null);
-  assert.equal(spawns, 1);
-  assert.equal(kills, 1);
-
-  const cooledTarget = manager._getLinuxAtspiTarget();
-  assert.equal(spawns, 1, "a target probe must not spawn during the cooldown");
-  assert.equal(await cooledTarget, null);
-  const cooledSelection = manager._readLinuxAtspiSelection("/tmp/linux-fast-paste", {
-    kind: "atspi-pid",
-    id: "42",
-  });
-  assert.equal(spawns, 1, "a selection read must not spawn during the cooldown");
-  assert.equal((await cooledSelection).code, "accessibility_unavailable");
-
-  now += 2000;
-  const retry = manager._getLinuxAtspiTarget();
-  t.mock.timers.tick(2000);
-  assert.equal(await retry, null);
-  assert.equal(spawns, 2);
-  assert.equal(kills, 2);
-
-  now += 2000;
-  const selection = manager._readLinuxAtspiSelection("/tmp/linux-fast-paste", {
-    kind: "atspi-pid",
-    id: "42",
-  });
-  t.mock.timers.tick(1200);
-  assert.equal((await selection).status, "unavailable");
-  assert.equal(spawns, 3);
-  assert.equal(kills, 3);
-  const cooledBySelection = manager._getLinuxAtspiTarget();
-  assert.equal(spawns, 3, "a selection timeout must cool down target probes too");
-  assert.equal(await cooledBySelection, null);
-});
-
-test("older AT-SPI timeouts cannot cool down a newer successful probe", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  let spawns = 0;
-  const SpawningSelectionManager = loadSelectionManager({
-    spawn: () => {
-      spawns += 1;
-      const child = new EventEmitter();
-      child.stdout = new EventEmitter();
-      child.stderr = new EventEmitter();
-      child.kill = () => {};
-      if (spawns >= 3) {
-        process.nextTick(() => {
-          child.stdout.emit("data", "TARGET ATSPI 42\n");
-          child.emit("close", 0);
-        });
-      }
-      return child;
-    },
-  });
-  const manager = new SpawningSelectionManager({
-    clipboardManager: {
-      resolveLinuxFastPasteBinary: () => "/tmp/linux-fast-paste",
-    },
-    platform: "linux",
-    now: () => 1000,
-  });
-
-  const olderTarget = manager._getLinuxAtspiTarget();
-  const olderSelection = manager._readLinuxAtspiSelection("/tmp/linux-fast-paste", {
-    kind: "atspi-pid",
-    id: "42",
-  });
-  const newer = manager._getLinuxAtspiTarget();
-  assert.deepEqual(await newer, { kind: "atspi-pid", id: "42" });
-  t.mock.timers.tick(2000);
-  assert.equal(await olderTarget, null);
-  assert.equal((await olderSelection).status, "unavailable");
-
-  const next = manager._getLinuxAtspiTarget();
-  assert.equal(spawns, 4, "neither older timeout may open a cooldown");
-  assert.deepEqual(await next, { kind: "atspi-pid", id: "42" });
-});
-
-// The Windows paste path restores the window captured at record start (#859).
-// getWinTarget hands the paste that HWND exactly as --detect-only printed
-// it ("TARGET %p", hex) so the binary's base-16 --restore-window parse round-trips.
-test("getWinTarget returns the hex HWND a win32 probe captured (#859)", async () => {
-  const spawnCalls = [];
-  const SpawningSelectionManager = loadSelectionManager({
-    spawn: (command, args) => {
-      spawnCalls.push({ command, args });
-      const probe = new EventEmitter();
-      probe.stdout = new EventEmitter();
-      probe.stderr = new EventEmitter();
-      process.nextTick(() => {
-        probe.stdout.emit(
-          "data",
-          "TARGET 00001A2B\nWINDOW_CLASS Chrome_WidgetWin_1\nIS_TERMINAL false\n"
-        );
-        probe.emit("close", 0);
-      });
-      return probe;
-    },
-  });
-  const manager = new SpawningSelectionManager({
-    clipboardManager: { resolveWindowsFastPasteBinary: () => "/tmp/windows-fast-paste.exe" },
-    textEditMonitor: {},
-    platform: "win32",
-    now: () => 1000,
-  });
-
-  await manager.captureTarget();
-
-  assert.deepEqual(spawnCalls, [
-    { command: "/tmp/windows-fast-paste.exe", args: ["--detect-only"] },
-  ]);
-  assert.equal((await manager.getWinTarget())?.id, "00001A2B");
-});
-
-// The paste helper pastes into whatever is in front when its restore fails, so a paste
-// that may only land in one window asks first whether that window came forward.
-test("restoreWinTarget is true only when the captured window is in front afterwards", async () => {
-  const spawnCalls = [];
-  let front = "00001A2B";
-  let exitCode = 0;
-  const SpawningSelectionManager = loadSelectionManager({
-    spawn: (command, args) => {
-      spawnCalls.push(args);
-      const probe = new EventEmitter();
-      probe.stdout = new EventEmitter();
-      probe.stderr = new EventEmitter();
-      process.nextTick(() => {
-        probe.stdout.emit("data", `TARGET ${front}\nIS_TERMINAL false\n`);
-        probe.emit("close", exitCode);
-      });
-      return probe;
-    },
-  });
-  let binary = "/tmp/windows-fast-paste.exe";
-  const manager = new SpawningSelectionManager({
-    clipboardManager: { resolveWindowsFastPasteBinary: () => binary },
-    textEditMonitor: {},
-    platform: "win32",
-  });
-  const terminal = { kind: "win-hwnd", id: "0x1a2b" };
-
-  assert.equal(await manager.restoreWinTarget(terminal), true, "same handle, other spelling");
-  assert.deepEqual(spawnCalls[0], ["--restore-window", "0x1a2b", "--detect-only"]);
-
-  front = "00009999";
-  assert.equal(await manager.restoreWinTarget(terminal), false, "another window came forward");
-
-  front = "00001A2B";
-  exitCode = 2;
-  assert.equal(await manager.restoreWinTarget(terminal), false, "the helper failed");
-
-  exitCode = 0;
-  assert.equal(await manager.restoreWinTarget({ kind: "win-hwnd", id: "junk" }), false);
-  assert.equal(await manager.restoreWinTarget({ kind: "x11-window", id: "7" }), false);
-
-  binary = null;
-  assert.equal(await manager.restoreWinTarget(terminal), false, "no helper, no paste");
-});
-
-test("a win32 target's app context has its exe, class and title, and a browser's page host", async () => {
-  let exeName = "chrome.exe";
-  let windowClass = "Chrome_WidgetWin_1";
-  let returnedHost = "mail.google.com";
-  const SpawningSelectionManager = loadSelectionManager({
-    spawn: () => {
-      const probe = new EventEmitter();
-      probe.stdout = new EventEmitter();
-      probe.stderr = new EventEmitter();
-      process.nextTick(() => {
-        probe.stdout.emit(
-          "data",
-          `TARGET 00001A2B\nWINDOW_CLASS ${windowClass}\nEXE_NAME ${exeName}\n` +
-            "WINDOW_TITLE Inbox - Gmail - Google Chrome\nIS_TERMINAL false\n"
-        );
-        probe.emit("close", 0);
-      });
-      return probe;
-    },
-  });
-  const hostReads = [];
-  const manager = new SpawningSelectionManager({
-    clipboardManager: { resolveWindowsFastPasteBinary: () => "/tmp/windows-fast-paste.exe" },
-    textEditMonitor: {
-      getWindowUrlHost: async (windowId) => {
-        hostReads.push(windowId);
-        return returnedHost;
-      },
-    },
-    platform: "win32",
-    now: () => 1000,
-  });
-
-  await manager.captureTarget();
-  assert.deepEqual(hostReads, [], "a capture, which also runs before a paste, never reads it");
-
-  const capture = manager.captureTarget({ force: true });
-  const [contextA, contextB] = await Promise.all([
-    manager.getTargetAppContext(),
-    manager.getTargetAppContext(),
-    capture,
-  ]);
-
-  const expected = {
-    appSignature: "chrome.exe Chrome_WidgetWin_1",
-    windowTitle: "Inbox - Gmail - Google Chrome",
-    urlHost: "mail.google.com",
-  };
-  assert.deepEqual(contextA, expected);
-  assert.deepEqual(contextB, expected);
-  assert.deepEqual(hostReads, ["00001A2B"], "concurrent context reads coalesce into one spawn");
-  // The title stays in the main process: the target itself never carries it.
-  assert.equal(JSON.stringify(manager.lastTarget).includes("Inbox"), false);
-
-  // When no host is returned, urlHost is omitted so title fallback applies.
-  returnedHost = null;
-  await manager.captureTarget({ force: true });
-  assert.deepEqual(await manager.getTargetAppContext(), {
-    appSignature: "chrome.exe Chrome_WidgetWin_1",
-    windowTitle: "Inbox - Gmail - Google Chrome",
-  });
-  assert.equal(hostReads.length, 2);
-
-  // Other browsers (Firefox, Edge, uppercase exe names) also query the page host.
-  returnedHost = "github.com";
-  for (const [nextExe, nextClass] of [
-    ["firefox.exe", "MozillaWindowClass"],
-    ["msedge.exe", "Chrome_WidgetWin_1"],
-    ["CHROME.EXE", "Chrome_WidgetWin_1"],
-  ]) {
-    exeName = nextExe;
-    windowClass = nextClass;
-    await manager.captureTarget({ force: true });
-    assert.equal((await manager.getTargetAppContext()).urlHost, "github.com", nextExe);
-  }
-  assert.equal(hostReads.length, 5);
-
-  // Electron apps and UWP frames share window classes or titles but have no page address.
-  for (const [nextExe, nextClass] of [
-    ["slack.exe", "Chrome_WidgetWin_1"],
-    ["ApplicationFrameHost.exe", "ApplicationFrameWindow"],
-  ]) {
-    exeName = nextExe;
-    windowClass = nextClass;
-    await manager.captureTarget({ force: true });
-    const ctx = await manager.getTargetAppContext();
-    assert.equal(ctx.appSignature, `${nextExe} ${nextClass}`);
-    assert.equal("urlHost" in ctx, false, nextExe);
-  }
-  assert.equal(hostReads.length, 5);
-
-  // Missing or partial textEditMonitor degrades cleanly without throwing.
-  exeName = "chrome.exe";
-  windowClass = "Chrome_WidgetWin_1";
-  const withoutMonitor = new SpawningSelectionManager({
-    clipboardManager: { resolveWindowsFastPasteBinary: () => "/tmp/windows-fast-paste.exe" },
-    textEditMonitor: {},
-    platform: "win32",
-    now: () => 1000,
-  });
-  await withoutMonitor.captureTarget({ force: true });
-  assert.deepEqual(await withoutMonitor.getTargetAppContext(), {
-    appSignature: "chrome.exe Chrome_WidgetWin_1",
-    windowTitle: "Inbox - Gmail - Google Chrome",
-  });
-});
-
 test("the app context of a macOS target names the app from its pid", async () => {
   const manager = new SelectionManager({
     clipboardManager: {},
@@ -1055,7 +402,6 @@ test("the app context of a macOS target names the app from its pid", async () =>
           ? { appName: "Google Chrome", bundleId: "com.google.Chrome", urlHost: "mail.google.com" }
           : null,
     },
-    platform: "darwin",
     now: () => 1000,
   });
 
@@ -1064,237 +410,6 @@ test("the app context of a macOS target names the app from its pid", async () =>
     windowTitle: undefined,
     urlHost: "mail.google.com",
   });
-});
-
-test("an X11 target's window title is read only when the app context is asked for", async () => {
-  const calls = [];
-  const ExecSelectionManager = loadSelectionManager({
-    execFile: (command, args, _options, callback) => {
-      calls.push([command, ...args]);
-      callback(null, "Inbox - Gmail - Mozilla Firefox\n", "");
-    },
-  });
-  const manager = new ExecSelectionManager({
-    clipboardManager: {},
-    textEditMonitor: {},
-    platform: "linux",
-    now: () => 1000,
-  });
-  manager.lastTarget = { kind: "x11-window", id: "7", windowClass: "firefox" };
-
-  assert.deepEqual(await manager.getTargetAppContext(), {
-    appSignature: "firefox",
-    windowTitle: "Inbox - Gmail - Mozilla Firefox",
-  });
-  assert.deepEqual(calls, [["xdotool", "getwindowname", "7"]]);
-});
-
-test("an AT-SPI target is named from its pid and titled from its window", async () => {
-  let stdout = "";
-  const SpawningSelectionManager = loadSelectionManager({
-    spawn: () => {
-      const child = new EventEmitter();
-      child.stdout = new EventEmitter();
-      child.stderr = new EventEmitter();
-      child.kill = () => {};
-      process.nextTick(() => {
-        child.stdout.emit("data", stdout);
-        child.emit("close", 0);
-      });
-      return child;
-    },
-  });
-  const manager = new SpawningSelectionManager({
-    clipboardManager: { resolveLinuxFastPasteBinary: () => "/tmp/linux-fast-paste" },
-    textEditMonitor: {},
-    platform: "linux",
-    now: () => 1000,
-  });
-  manager._readTargetNames = async (pid) => (pid === "42" ? "chrome" : "");
-  const title = "Inbox - Gmail - Google Chrome";
-
-  stdout = `TARGET ATSPI 42\nWINDOW_TITLE_B64 ${Buffer.from(title).toString("base64")}\n`;
-  manager.lastTarget = await manager._getLinuxAtspiTarget();
-  assert.deepEqual(manager.lastTarget, { kind: "atspi-pid", id: "42" });
-  assert.deepEqual(await manager.getTargetAppContext(), {
-    appSignature: "chrome",
-    windowTitle: title,
-  });
-
-  // An older helper prints no title.
-  stdout = "TARGET ATSPI 42\n";
-  manager.lastTarget = await manager._getLinuxAtspiTarget();
-  assert.deepEqual(await manager.getTargetAppContext(), {
-    appSignature: "chrome",
-    windowTitle: null,
-  });
-  assert.equal(
-    await new SelectionManager({ platform: "linux", textEditMonitor: {} }).getTargetAppContext(),
-    null
-  );
-});
-
-// captureTarget() nulls lastTarget while its probe runs; a paste racing the
-// stop-press probe must wait for the answer instead of restoring nothing.
-test("getWinTarget waits for an in-flight probe before answering", async () => {
-  const manager = new SelectionManager({
-    clipboardManager: {},
-    textEditMonitor: {},
-    platform: "win32",
-    now: () => 1000,
-  });
-  let resolveProbe;
-  manager._probeTarget = () => new Promise((resolve) => (resolveProbe = resolve));
-
-  const probe = manager.captureTarget();
-  const pending = manager.getWinTarget();
-  resolveProbe({ kind: "win-hwnd", id: "0000F00D" });
-  await probe;
-
-  assert.equal((await pending)?.id, "0000F00D");
-});
-
-test("getWinTarget is null without a capture or with a non-Windows target", async () => {
-  const manager = new SelectionManager({
-    clipboardManager: {},
-    textEditMonitor: {},
-    platform: "linux",
-    now: () => 1000,
-  });
-  assert.equal(await manager.getWinTarget(), null);
-
-  manager.lastTarget = { kind: "x11-window", id: "7" };
-  assert.equal(await manager.getWinTarget(), null);
-});
-
-// Replacement text typed into a shell executes on its embedded newlines, so a
-// terminal target must read as no selection (standalone dictation), not as an
-// editable selection.
-test("a terminal target reads as no selection", async () => {
-  const clipboardManager = {
-    runClipboardOperation: (operation) => operation(),
-    isLinuxTerminalWindowClass: (windowClass) => windowClass === "konsole",
-  };
-  const manager = new SelectionManager({
-    clipboardManager,
-    platform: "linux",
-    now: () => 1000,
-  });
-  const terminalTarget = { kind: "kde-window", id: "9", windowClass: "konsole" };
-  manager._getLinuxTarget = async () => terminalTarget;
-
-  const result = await manager._readLinuxSelection(null);
-  assert.equal(result.status, "none");
-  assert.deepEqual(result.target, terminalTarget);
-});
-
-// Capture runs right after the voice assistant hotkey press, while its keys are
-// often still down. A Ctrl+C sent into them copies nothing, so capture waits for
-// the release and fails closed when the keys stay held.
-for (const [modifiers, expectCopy] of [
-  ["held", false],
-  ["released", true],
-  ["unknown", true],
-]) {
-  test(`Linux selection capture ${expectCopy ? "copies" : "sends no copy"} when modifiers are ${modifiers}`, async () => {
-    let copyAttempts = 0;
-    const manager = new SelectionManager({
-      clipboardManager: {
-        runClipboardOperation: (operation) => operation(),
-        isLinuxTerminalWindowClass: () => false,
-        resolveLinuxFastPasteBinary: () => "/tmp/linux-fast-paste",
-        _awaitModifierRelease: async () => ({ state: modifiers, waitedMs: 0 }),
-      },
-      textEditMonitor: {},
-      platform: "linux",
-      now: () => 1000,
-    });
-    const target = { kind: "x11-window", id: "7", windowClass: "org.gnome.texteditor" };
-    manager._getLinuxTarget = async () => target;
-    manager._captureViaClipboard = async () => {
-      copyAttempts += 1;
-      return { status: "none", target };
-    };
-
-    const result = await manager._readLinuxSelection(null);
-
-    assert.equal(copyAttempts, expectCopy ? 1 : 0);
-    assert.deepEqual(
-      result,
-      expectCopy ? { status: "none", target } : { status: "unavailable", code: "modifiers_held" }
-    );
-  });
-}
-
-// The target was classified before the wait. If focus moved while the keys were
-// held (say, to a terminal), a copy chord would reach a window nobody checked:
-// a plain Ctrl+C there interrupts whatever is running.
-for (const [waitedMs, focusMoved, expectCopy] of [
-  [400, true, false],
-  [400, false, true],
-  [0, true, true],
-]) {
-  test(`Linux selection capture ${expectCopy ? "copies" : "sends no copy"} after a ${waitedMs} ms wait when focus ${focusMoved ? "moved" : "stayed"}`, async () => {
-    let copyAttempts = 0;
-    let targetReads = 0;
-    const manager = new SelectionManager({
-      clipboardManager: {
-        runClipboardOperation: (operation) => operation(),
-        isLinuxTerminalWindowClass: (windowClass) => windowClass === "konsole",
-        resolveLinuxFastPasteBinary: () => "/tmp/linux-fast-paste",
-        _awaitModifierRelease: async () => ({ state: "released", waitedMs }),
-      },
-      textEditMonitor: {},
-      platform: "linux",
-      now: () => 1000,
-    });
-    const target = { kind: "kde-window", id: "7", windowClass: "kate" };
-    const terminal = { kind: "kde-window", id: "9", windowClass: "konsole" };
-    manager._getLinuxTarget = async () => {
-      targetReads += 1;
-      return targetReads > 1 && focusMoved ? terminal : target;
-    };
-    manager._captureViaClipboard = async () => {
-      copyAttempts += 1;
-      return { status: "none", target };
-    };
-
-    const result = await manager._readLinuxSelection(null);
-
-    assert.equal(copyAttempts, expectCopy ? 1 : 0);
-    assert.equal(targetReads, waitedMs > 0 ? 2 : 1, "only a real wait pays for a second lookup");
-    if (!expectCopy) assert.deepEqual(result, { status: "target_changed", code: "focus_moved" });
-  });
-}
-
-test("a Linux session revalidation declines when focus moved during the modifier wait", async () => {
-  let targetReads = 0;
-  let pastes = 0;
-  const manager = new SelectionManager({
-    clipboardManager: {
-      runClipboardOperation: (operation) => operation(),
-      isLinuxTerminalWindowClass: () => false,
-      resolveLinuxFastPasteBinary: () => "/tmp/linux-fast-paste",
-      _awaitModifierRelease: async () => ({ state: "released", waitedMs: 400 }),
-      _pasteText: async () => {
-        pastes += 1;
-        return { pasted: true };
-      },
-    },
-    textEditMonitor: {},
-    platform: "linux",
-    now: () => 1000,
-  });
-  const target = { kind: "kde-window", id: "7", windowClass: "kate" };
-  const other = { kind: "kde-window", id: "9", windowClass: "konsole" };
-  manager._getLinuxTarget = async () => (++targetReads % 2 === 0 ? other : target);
-  manager.sessions.set("edit", { kind: "selection", text: "old", target, expiresAt: 2000 });
-
-  assert.deepEqual(await manager.replaceSelectedText("edit", "new"), {
-    success: false,
-    code: "target_changed",
-  });
-  assert.equal(pastes, 0);
 });
 
 // macOS accessibility never resolves a focused element in Chromium browsers, so
@@ -1319,7 +434,6 @@ function makeMacClipboardHarness({ copyOutput = "COPY_OK 42 Dia", copied = null 
   const manager = new SelectionManager({
     clipboardManager,
     textEditMonitor: { lastTargetPid: 42, getSelectedText: async () => ({ state: "unavailable" }) },
-    platform: "darwin",
     now: () => 1000,
   });
   manager._runCopyHelper = async () => {
@@ -1422,30 +536,6 @@ test("a missing copy helper stays non-fatal so the command still runs", async ()
     status: "unavailable",
     code: "accessibility_unavailable",
   });
-});
-
-// The clipboard fallback is macOS-only; Windows and Linux keep their own capture
-// paths untouched.
-test("a win32 read never reaches the macOS clipboard fallback", async () => {
-  let macCalled = false;
-  const manager = new SelectionManager({
-    clipboardManager: {
-      runClipboardOperation: (operation) => operation(),
-      resolveWindowsFastPasteBinary: () => null,
-    },
-    textEditMonitor: { lastTargetPid: 42 },
-    platform: "win32",
-    now: () => 1000,
-  });
-  manager._readMacSelectionViaClipboard = async () => {
-    macCalled = true;
-    return { status: "selected", text: "wrong platform" };
-  };
-
-  const result = await manager._readCurrentSelection({ kind: "win-hwnd", id: "7" });
-
-  assert.equal(macCalled, false);
-  assert.deepEqual(result, { status: "unavailable", code: "copy_helper_unavailable" });
 });
 
 test("empty replacement output is rejected without consuming a paste", async () => {
@@ -1627,101 +717,6 @@ test("treats a clipboard-only fallback as a failed targeted paste", async () => 
     code: "paste_failed",
   });
   assert.equal(pastes.length, 1);
-});
-
-// The assistant's caret paste is blocked the same two ways. The renderer only
-// reads `success`, so this code is for logs and support rather than UI.
-test("an assistant caret paste held back by modifier keys reports modifiers_held", async () => {
-  const { manager } = makeHarness({
-    selections: [
-      { state: "none", editable: true },
-      { state: "none", editable: true },
-    ],
-    pasteResult: { restoreComplete: Promise.resolve(), pasted: false, reason: "modifiers-held" },
-  });
-  const capture = await manager.captureSelectedText({ probeEditable: true });
-
-  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Agent response"), {
-    success: false,
-    code: "modifiers_held",
-  });
-});
-
-test("a caret re-read blocked by held modifier keys reports modifiers_held", async () => {
-  const { manager, pastes } = makeHarness({ selections: [{ state: "none", editable: true }] });
-  const capture = await manager.captureSelectedText({ probeEditable: true });
-  manager._readCurrentSelection = async () => ({ status: "unavailable", code: "modifiers_held" });
-
-  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Agent response"), {
-    success: false,
-    code: "modifiers_held",
-  });
-  assert.equal(pastes.length, 0);
-});
-
-test("caret delivery pins the captured Windows HWND into the paste helper", async () => {
-  const pastes = [];
-  const manager = new SelectionManager({
-    clipboardManager: {
-      runClipboardOperation: (operation) => operation(),
-      _pasteText: async (text, options) => {
-        pastes.push({ text, options });
-        return { restoreComplete: Promise.resolve() };
-      },
-    },
-    textEditMonitor: {},
-    platform: "win32",
-    now: () => 1000,
-  });
-  manager.sessions.set("caret-session", {
-    kind: "caret",
-    target: { kind: "win-hwnd", id: "00001A2B" },
-    expiresAt: 2000,
-  });
-  manager._readCurrentSelection = async () => ({ status: "editable" });
-
-  assert.deepEqual(await manager.pasteAtCapturedTarget("caret-session", "Agent response"), {
-    success: true,
-  });
-  assert.equal(pastes[0].options.targetWindow, "00001A2B");
-});
-
-// A capture that saw focus move runs the command on its own (nothing was
-// checked), but a session being revalidated has a real target to protect: the
-// selection edit or caret delivery is declined as a changed target.
-test("a Linux session revalidation declines when focus moved during the modifier wait", async () => {
-  let targetReads = 0;
-  let pastes = 0;
-  const manager = new SelectionManager({
-    clipboardManager: {
-      runClipboardOperation: (operation) => operation(),
-      isLinuxTerminalWindowClass: () => false,
-      resolveLinuxFastPasteBinary: () => "/tmp/linux-fast-paste",
-      _awaitModifierRelease: async () => ({ state: "released", waitedMs: 400 }),
-      _pasteText: async () => {
-        pastes += 1;
-        return { pasted: true };
-      },
-    },
-    textEditMonitor: {},
-    platform: "linux",
-    now: () => 1000,
-  });
-  const target = { kind: "kde-window", id: "7", windowClass: "kate" };
-  const other = { kind: "kde-window", id: "9", windowClass: "konsole" };
-  manager._getLinuxTarget = async () => (++targetReads % 2 === 0 ? other : target);
-  manager.sessions.set("edit", { kind: "selection", text: "old", target, expiresAt: 2000 });
-  manager.sessions.set("caret", { kind: "caret", target, expiresAt: 2000 });
-
-  assert.deepEqual(await manager.replaceSelectedText("edit", "new"), {
-    success: false,
-    code: "target_changed",
-  });
-  assert.deepEqual(await manager.pasteAtCapturedTarget("caret", "answer"), {
-    success: false,
-    code: "target_changed",
-  });
-  assert.equal(pastes, 0);
 });
 
 test("a caret verified after clipboard capture delivers the assistant response", async () => {

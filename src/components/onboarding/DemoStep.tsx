@@ -26,7 +26,6 @@ import type {
   OnboardingDemoKind,
   OnboardingDemoStatus,
 } from "../../types/electron";
-import founderAvatar from "../../assets/onboarding-founder.webp";
 import gmailMark from "../../assets/icons/gmail.svg";
 
 /**
@@ -82,28 +81,10 @@ function ConfettiLayer() {
   );
 }
 
-// Figma "Frame 26": 40px round avatar, bottom-aligned with the bubble beside it.
-function FounderAvatar() {
-  return (
-    <img
-      src={founderAvatar}
-      // Decorative: the demo conversation never names the sender, so a
-      // descriptive alt would announce a person the transcript doesn't mention.
-      alt=""
-      aria-hidden="true"
-      width={40}
-      height={40}
-      decoding="async"
-      draggable={false}
-      className="size-9 shrink-0 rounded-full object-cover"
-    />
-  );
-}
-
 // Figma "Frame 25"/"Frame 27": bubble on surface/brand, 10/20 padding, Inter
 // Medium 14/140% in light/surface-primary. Radius 16 rather than the spec's 38:
 // the second message wraps, and a full pill radius turned two lines into a blob.
-function FounderBubble({ children }: { children: ReactNode }) {
+function DemoBubble({ children }: { children: ReactNode }) {
   return (
     <p
       className="w-fit rounded-2xl bg-[var(--onboarding-accent)] px-4 py-2 text-sm font-medium leading-[1.4] text-[var(--onboarding-accent-foreground)]"
@@ -203,7 +184,7 @@ function TypingBubble() {
 
   return (
     // Figma "Onboarding / Frame 25": on light/surface-stroke, 10/20 padding,
-    // hugging the dots row. Radius matches FounderBubble.
+    // hugging the dots row. Radius matches DemoBubble.
     <div
       className="flex items-center rounded-2xl bg-[var(--onboarding-control-border)] px-4 py-2"
       style={BUBBLE_IN}
@@ -223,7 +204,8 @@ export interface AssistantScreenContextPrompt {
 
 interface DemoStepProps {
   kind: OnboardingDemoKind;
-  firstMessage: string;
+  /** Assistant only: the email the demo asks about. */
+  firstMessage?: string;
   secondMessage: string;
   emailKey?: AssistantDemoEmailKey;
   screenContextPrompt?: AssistantScreenContextPrompt;
@@ -239,7 +221,7 @@ interface DemoStepProps {
 
 export default function DemoStep({
   kind,
-  firstMessage,
+  firstMessage = "",
   secondMessage,
   emailKey = "email",
   screenContextPrompt,
@@ -362,31 +344,8 @@ export default function DemoStep({
         // rather than space-y so the card's spacing can't collide with the
         // 12 that separates the two bubble rows.
         <div className="flex flex-col gap-6">
-          <div className="flex flex-col gap-3">
-            {messageCount === 0 ? (
-              <div className="flex items-end gap-2.5">
-                <FounderAvatar />
-                <TypingBubble />
-              </div>
-            ) : (
-              <>
-                {/* Frame 32: the first bubble carries the avatar gutter as padding
-                    (40 avatar + 10 gap) so both messages share one left edge and
-                    the avatar rides the newest row. */}
-                <div className="flex items-end gap-2.5 ps-11">
-                  <FounderBubble>{firstMessage}</FounderBubble>
-                </div>
-                {/* Frame 33 */}
-                <div className="flex items-end gap-2.5">
-                  <FounderAvatar />
-                  {messageCount === 1 ? (
-                    <TypingBubble />
-                  ) : (
-                    <FounderBubble>{secondMessage}</FounderBubble>
-                  )}
-                </div>
-              </>
-            )}
+          <div className="flex">
+            {messageCount < 2 ? <TypingBubble /> : <DemoBubble>{secondMessage}</DemoBubble>}
           </div>
 
           {messageCount >= 2 && (

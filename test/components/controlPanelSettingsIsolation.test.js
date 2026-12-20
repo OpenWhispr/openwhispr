@@ -30,7 +30,6 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
   const mocks = Object.fromEntries(
     [
       "/CommandSearch",
-      "/PostMigrationOnboarding",
       "/MeetingRecordingMount",
       "/notes/MeetingRecordingPill",
       "/notes/NewNoteMenu",
@@ -46,7 +45,6 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
       ...mocks,
       "react-i18next": `const t = key => key; export const useTranslation = () => ({t, i18n: {language: "en"}}); export const initReactI18next = {type: "3rdParty", init() {}};`,
       "/hooks/useHotkey": `export const useHotkey = () => ({hotkey: "F8"});`,
-      "/hooks/useUpdater": `export const useUpdater = () => ({status: {isDevelopment: true}});`,
       "/hooks/useUpcomingEvents": `export const useUpcomingEvents = () => ({events: [], isConnected: false});`,
       "/hooks/useToneStylePrompt": `export const useToneStylePrompt = () => ({});`,
       "/hooks/useUiLocale": `export const useUiLocale = () => "en";`,
@@ -54,7 +52,6 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
       "/hooks/useCreateNote": `export const useCreateNote = () => ({}); export const startRecordingForNote = async () => false;`,
       "/stores/noteStore": `export const subscribeMeetingNotificationFolders = () => () => {}; export const initializeNotes = async () => {}; export const useActiveNoteId = () => null; export const setActiveNoteId = () => {}; export const setActiveFolderId = () => {}; export const navigateToContainer = () => {};`,
       "/stores/meetingRecordingStore": `export const getActiveRecordingSessionId = () => null; export const useIsMeetingMode = () => false; export const useIsNarrowWindow = () => false; const state = {isRecording: false}; export const useMeetingRecordingStore = fn => fn(state); useMeetingRecordingStore.getState = () => state; export const stopRecording = async () => {};`,
-      "/GpuAccelerationBanner": `export const GpuAccelerationBanner = () => null;`,
       "/ui/useToast": `const toast = value => globalThis.__controlPanelIsolation.toasts.push(value); export const useToast = () => ({toast});`,
       "/utils/logger": `export default {warn() {}, info() {}, debug() {}, error() {}, logReasoning() {}};`,
       "/ControlPanelSidebar": `import React from "react"; export default ({onOpenSettings}) => {globalThis.__controlPanelIsolation.panelRenders++; return React.createElement("button", {onClick: onOpenSettings}, "settings");};`,

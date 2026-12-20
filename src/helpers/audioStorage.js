@@ -4,7 +4,7 @@ const { app } = require("electron");
 const debugLogger = require("./debugLogger");
 const { parseDbTimestamp } = require("./dbTimestamp");
 
-// "OpenWhispr-...-{id}.webm", or legacy "{id}.webm".
+// "LocalWhispr-...-{id}.webm", or legacy "{id}.webm".
 function transcriptionIdFromFile(file) {
   const basename = path.basename(file, ".webm");
   const lastDash = basename.lastIndexOf("-");
@@ -38,10 +38,10 @@ class AudioStorageManager {
         const pad = (n) => String(n).padStart(2, "0");
         const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
         const time = `${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
-        return `OpenWhispr-${date}-${time}-${transcriptionId}.webm`;
+        return `LocalWhispr-${date}-${time}-${transcriptionId}.webm`;
       }
     }
-    return `OpenWhispr-${transcriptionId}.webm`;
+    return `LocalWhispr-${transcriptionId}.webm`;
   }
 
   saveAudio(transcriptionId, audioBuffer, timestamp) {

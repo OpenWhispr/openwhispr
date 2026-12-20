@@ -32,20 +32,6 @@ const MOCKS = {
     export const useToast = () => ({ toast, dismiss() {} });
   `,
   "/hooks/useHotkey": `export const useHotkey = () => ({ hotkey: "F8" });`,
-  "/hooks/useUpdater": `
-    export const useUpdater = () => ({
-      status: {},
-      info: null,
-      downloadProgress: 0,
-      isChecking: false,
-      isDownloading: false,
-      isInstalling: false,
-      check() {},
-      download() {},
-      install() {},
-    });`,
-  "./PostMigrationOnboarding": NULL_COMPONENT,
-  "./GpuAccelerationBanner": "export const GpuAccelerationBanner = () => null;",
   "./ControlPanelSidebar": NULL_COMPONENT,
   "./ControlPanelTopBar": "export default (props) => props.actions ?? null;",
   "./HistoryView": NULL_COMPONENT,

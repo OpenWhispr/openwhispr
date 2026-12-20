@@ -29,12 +29,7 @@ import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import { useSettingsStore } from "../stores/settingsStore";
 import { localSetupMinimumSpaceGb, type LocalSetupPlan } from "../config/localSetup";
 import type { LocalSetupHandOff } from "./onboarding/useLocalSetupDownloads";
-import {
-  formatHotkeyLabel,
-  getDefaultHotkey,
-  parseHotkeyList,
-  serializeHotkeyList,
-} from "../utils/hotkeys";
+import { getDefaultHotkey, parseHotkeyList, serializeHotkeyList } from "../utils/hotkeys";
 import {
   DEFAULT_ASSISTANT_ONBOARDING_HOTKEY,
   formatHotkeyInstruction,
@@ -44,12 +39,7 @@ import {
 } from "./onboarding/hotkeyPresentation";
 import { getValidationMessage } from "../utils/hotkeyValidator";
 import { validateHotkeyForSlot } from "../utils/hotkeyValidation";
-import { getPlatform } from "../utils/platform";
-import {
-  ACCESSIBILITY_SKIPPED_KEY,
-  areRequiredPermissionsMet,
-  supportsOnboardingScreenContext,
-} from "../utils/permissions";
+import { ACCESSIBILITY_SKIPPED_KEY, areRequiredPermissionsMet } from "../utils/permissions";
 import logger from "../utils/logger";
 import {
   COMPACT_STEPS,
@@ -80,9 +70,6 @@ import {
   resolveAssistantDemoScenario,
 } from "./onboarding/assistantDemoScenario";
 import { ActivationModeSelector } from "./ui/ActivationModeSelector";
-import LinuxPttSetupInfo from "./ui/LinuxPttSetupInfo";
-import WaylandShortcutSetupInfo from "./ui/WaylandShortcutSetupInfo";
-import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
 
 interface OnboardingFlowProps {
   onComplete: (options?: { openSettings?: boolean; setupMode?: OnboardingCompletionMode }) => void;
@@ -107,7 +94,6 @@ function DemoHotkeyDescription({ text, hotkey }: { text: string; hotkey: string 
 
 export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const { t, i18n } = useTranslation();
-  const platform = getPlatform();
   // Read as onboarding opens, so it has long landed by the local setup step.
   const computerProfile = useComputerProfile();
   const registryVersion = useRegistryVersion();
@@ -151,7 +137,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const { dictationHotkeyConfirmed, assistantHotkeyConfirmed } = session.resume;
   const [dictationHotkey, setDictationHotkey] = useState(() =>
     resolveOnboardingDictationHotkey({
-      platform,
       savedHotkey: parseHotkeyList(settings.dictationKey)[0] ?? "",
       platformDefault: getDefaultHotkey(),
       confirmed: dictationHotkeyConfirmed,
@@ -160,11 +145,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const [assistantHotkey, setAssistantHotkey] = useState(() =>
     resolveOnboardingAssistantHotkey(parseHotkeyList(settings.voiceAgentKey)[0] ?? "")
   );
-  // Seeded from main rather than getDefaultHotkey(): main already knows when the
-  // platform default can't bind (GNOME/X11 reject modifier-only combos) and
-  // registered a fallback instead — recommending the unregistrable default would
-  // make every confirm of it fail.
-  const [recommendedDictationHotkey, setRecommendedDictationHotkey] = useState(getDefaultHotkey);
   const dictationDemoSuccess = session.resume.dictationDemoCompleted;
   const assistantDemoSuccess = session.resume.assistantDemoCompleted;
   const [stageReady, setStageReady] = useState(false);
@@ -238,19 +218,14 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   } = useScreenRecordingPermission();
   const {
     supportsPushToTalk,
-    gnomeHoldReleaseKey,
-    gnomeHoldInputAccessDenied,
     pushToTalkUnavailableReason,
-    linuxInputAccessDenied,
-    waylandXWaylandOnly,
-    compositorBindCommand,
     loaded: hotkeyModeLoaded,
   } = useHotkeyModeInfo("onboarding", dictationHotkey);
   const { activationMode, setActivationMode } = settings;
   const hasConnectedCalendar =
     settings.gcalAccounts.length > 0 ||
     settings.mcalAccounts.length > 0 ||
-    (platform === "darwin" && settings.appleCalendarConnected);
+    settings.appleCalendarConnected;
 
   // The setting turns on only once the permission is actually granted, so an
   // Enable click whose System Settings grant is abandoned can't leave screen
@@ -400,7 +375,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     },
     openSettings: openSettings(window.electronAPI.openScreenRecordingSettings),
   });
-  const guideReady = platform === "darwin" && systemAudio.loaded && screenRecordingLoaded;
+  const guideReady = systemAudio.loaded && screenRecordingLoaded;
   const supportsPermissionGuide =
     currentStepId === "permissions" || currentStepId === "assistant-demo";
   const permissionGuide = usePermissionGuide({
@@ -465,19 +440,16 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   }, [windowMode]);
 
   useEffect(() => {
-    if (platform === "darwin" && shouldInitializeMacAccessibilityFeatures(currentStepId)) {
+    if (shouldInitializeMacAccessibilityFeatures(currentStepId)) {
       window.electronAPI?.markMacAccessibilityFeaturesReady?.();
     }
-  }, [currentStepId, platform]);
+  }, [currentStepId]);
 
   useEffect(() => {
     setStageReady(false);
   }, [currentStepId]);
 
-  // Track main's actual registration: the platform default may be unregistrable
-  // (GNOME gsettings and X11 reject modifier-only combos like Control+Super), in
-  // which case main silently registered FALLBACK_HOTKEYS instead. Recommend and
-  // teach the key that really works, not the one that always errors.
+  // Follow the shortcut actually registered by the main process.
   useEffect(() => {
     let cancelled = false;
     void window.electronAPI
@@ -485,10 +457,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       .then((key) => {
         const effective = key && parseHotkeyList(key)[0];
         if (cancelled || !effective) return;
-        setRecommendedDictationHotkey(effective);
         // finalizeOnboarding registers dictationHotkey without further input on
         // routes that never show the hotkey step, so an unregistrable renderer
-        // default has to be replaced here, not just in the recommendation.
+        // default has to be replaced here.
         setDictationHotkey((current) => (current === getDefaultHotkey() ? effective : current));
       })
       .catch((error) =>
@@ -498,7 +469,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       const fallback = parseHotkeyList(data?.fallback)[0];
       if (!fallback) return;
       setDictationHotkey(fallback);
-      setRecommendedDictationHotkey(fallback);
     });
     return () => {
       cancelled = true;
@@ -526,10 +496,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     showErrorToast: false,
   });
 
-  const validateDictationHotkey = useCallback(
-    (value: string) => getValidationMessage(value, platform),
-    [platform]
-  );
+  const validateDictationHotkey = useCallback((value: string) => getValidationMessage(value), []);
   const validateAssistantHotkey = useCallback(
     (value: string) =>
       validateHotkeyForSlot(
@@ -580,7 +547,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         }
 
         await window.electronAPI?.saveAllKeysToEnv?.();
-        await window.electronAPI?.markBundleMigrated?.();
         await window.electronAPI?.setOnboardingWindowMode?.("restore");
 
         // An older build's pending pick never reaches the tray; the local route
@@ -669,7 +635,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     // An error from an earlier failed attempt must not outlive the retry.
     showFatalError(null);
     if (currentStepId === "permissions") {
-      if (platform === "darwin" && !permissions.accessibilityPermissionGranted) {
+      if (!permissions.accessibilityPermissionGranted) {
         setAccessibilitySkipped(true);
       }
     } else if (currentStepId === "languages") {
@@ -737,7 +703,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     finalizeOnboarding,
     goTo,
     permissions.accessibilityPermissionGranted,
-    platform,
     registerHotkey,
     route,
     session.setupMode,
@@ -877,9 +842,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
                 }
               }}
               recommended={
-                assistant
-                  ? DEFAULT_ASSISTANT_ONBOARDING_HOTKEY
-                  : getRecommendedDictationHotkeys(platform, recommendedDictationHotkey)
+                assistant ? DEFAULT_ASSISTANT_ONBOARDING_HOTKEY : getRecommendedDictationHotkeys()
               }
               captureLabel={t("onboarding.rehaul.hotkey.capture")}
               recommendedLabel={t("common.recommended")}
@@ -910,32 +873,10 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
                     pushDisabledReason={pushToTalkUnavailableReason ?? undefined}
                   />
                 </div>
-                {activationMode === "push" && gnomeHoldReleaseKey && (
-                  <p className="mt-2 text-start text-xs leading-[1.4] text-[var(--onboarding-text-secondary)]">
-                    <BidiInterpolatedText
-                      text={t("settingsPage.general.hotkey.gnomeHoldReleaseHint", {
-                        key: BIDI_VALUE_TOKEN,
-                      })}
-                      value={formatHotkeyLabel(gnomeHoldReleaseKey)}
-                    />
-                  </p>
-                )}
-                {/* Denied input access gets the setup box below instead. */}
-                {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
+                {pushToTalkUnavailableReason && (
                   <p className="mt-2 text-start text-xs leading-[1.4] text-[var(--onboarding-text-secondary)]">
                     {pushToTalkUnavailableReason}
                   </p>
-                )}
-                {platform === "linux" && waylandXWaylandOnly && (
-                  <WaylandShortcutSetupInfo command={compositorBindCommand} />
-                )}
-                {platform === "linux" &&
-                  !waylandXWaylandOnly &&
-                  (activationMode === "push" || linuxInputAccessDenied) && (
-                    <LinuxPttSetupInfo isAvailable={!linuxInputAccessDenied} />
-                  )}
-                {activationMode === "push" && gnomeHoldInputAccessDenied && (
-                  <LinuxPttSetupInfo isAvailable={false} releaseOrder />
                 )}
               </div>
             )}
@@ -952,13 +893,11 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
           screenContextActive,
         });
         const needsScreenContextRelaunch =
-          platform === "darwin" &&
           settings.voiceAgentScreenContext &&
           screenRecordingGranted &&
           screenRecordingNeedsRelaunch;
         const showScreenContextPrompt =
           assistant &&
-          supportsOnboardingScreenContext(platform) &&
           screenRecordingLoaded &&
           (!screenContextActive || enabledScreenContextInDemo);
         const hotkeyInstruction = formatHotkeyInstruction(
@@ -999,11 +938,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
               kind={assistant ? "assistant" : "dictation"}
               emailKey={emailKey}
               initialSuccessful={assistant ? assistantDemoSuccess : dictationDemoSuccess}
-              firstMessage={t(
-                assistant
-                  ? `onboarding.rehaul.assistantDemo.${emailKey}.body`
-                  : "onboarding.rehaul.dictationDemo.founder"
-              )}
+              firstMessage={
+                assistant ? t(`onboarding.rehaul.assistantDemo.${emailKey}.body`) : undefined
+              }
               secondMessage={t(
                 assistant
                   ? `onboarding.rehaul.assistantDemo.scenarios.${scenario}.prompt`

@@ -118,13 +118,16 @@ const computeBaseUrl = (candidates: Array<string | undefined>, fallback: string)
 };
 
 const DEFAULT_OPENAI_BASE = computeBaseUrl(
-  [env.OPENWHISPR_OPENAI_BASE_URL as string | undefined, env.OPENAI_BASE_URL as string | undefined],
+  [
+    env.LOCALWHISPR_OPENAI_BASE_URL as string | undefined,
+    env.OPENAI_BASE_URL as string | undefined,
+  ],
   "https://api.openai.com/v1"
 );
 
 const DEFAULT_TRANSCRIPTION_BASE = computeBaseUrl(
   [
-    env.OPENWHISPR_TRANSCRIPTION_BASE_URL as string | undefined,
+    env.LOCALWHISPR_TRANSCRIPTION_BASE_URL as string | undefined,
     env.WHISPER_BASE_URL as string | undefined,
   ],
   DEFAULT_OPENAI_BASE
@@ -181,3 +184,5 @@ export const RETRY_CONFIG = {
   MAX_DELAY: 10000, // 10 seconds
   BACKOFF_MULTIPLIER: 2,
 } as const;
+
+export const DEFAULT_AGENT_NAME = "LocalWhispr";

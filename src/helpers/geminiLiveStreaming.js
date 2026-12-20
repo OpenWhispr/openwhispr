@@ -6,7 +6,6 @@ const { PcmResampler } = require("./pcmResampler.js");
 const { findSentenceBoundaries, endsWithSentence } = require("./sentenceBoundaries.js");
 const { joinTranscriptSegments } = require("../utils/transcriptJoiner.js");
 const { getRegistryData } = require("../models/registryData.js");
-const { EMBEDDING_DIM } = require("../constants/speakerDetection.json");
 const {
   closedBeforeReady,
   connectTimeoutError,
@@ -20,15 +19,10 @@ const DISCONNECT_TIMEOUT_MS = 3000;
 // Smart mode rewrites and formats the utterance on turn end, so allow a bit
 // more headroom when waiting on an unfinalized turn (no extra cost on early finish).
 const SMART_DISCONNECT_TIMEOUT_MS = 5000;
-// Regional gateway sessions may route a language to pre-streamed gpt-transcribe
-// or MAI-Transcribe-2-Streaming, so allow a wider finalization ceiling there.
-const GATEWAY_DISCONNECT_TIMEOUT_MS = 7500;
 // When a turn already completed on trailing silence and a transient click/breath
 // reopens _turnEnded without producing any speech partial, stop waiting early
 // instead of stalling for the full 3s ceiling.
 const REOPENED_SILENT_TURN_TIMEOUT_MS = 450;
-// Budget for inline gateway Gemma cleanup after ASR generationComplete lands.
-const GATEWAY_CLEANUP_TIMEOUT_MS = 6500;
 const KEEPALIVE_INTERVAL_MS = 15000;
 const COLD_START_BUFFER_SECONDS = 3;
 // A rotation drains the open turn, then mints and redials before audio flows again.
@@ -46,9 +40,6 @@ const SESSION_ROTATE_AGE_MS = 8.5 * 60 * 1000;
 const SESSION_FORCE_ROTATE_AGE_MS = 9.5 * 60 * 1000;
 // Left of a goAway's notice when speech never paused: room to drain the open turn.
 const GO_AWAY_ROTATE_MARGIN_MS = 5000;
-// Cloud Run enforces a 60-minute max WebSocket request lifetime even though the
-// gateway rotates Vertex sockets every 8 minutes internally; pre-empt at 55 min.
-const GATEWAY_MEETING_PREEMPT_MS = 55 * 60 * 1000;
 // Google documents a 1000-phrase ceiling but only promises quality up to 100.
 // Desktop orders keyterms oldest-first with newest entries and snippet triggers
 // last, so slicing from the tail preserves recent additions and triggers.
@@ -62,126 +53,36 @@ const TURN_REOPEN_RMS = 0.012;
 const MEETING_MIC_TURN_REOPEN_RMS = 0.008;
 const SYSTEM_TURN_REOPEN_RMS = 0.002;
 const GEMINI_LIVE_MODEL = "gemini-3.5-transcribe-live";
-const GEMINI_GATEWAY_PROTOCOL = "openwhispr.gemini.v1";
-const GATEWAY_TOKEN_PATTERN = /^[A-Za-z0-9._-]{16,4096}$/;
-const DEFAULT_GATEWAY_MAX_SPEAKERS = 7;
 
-function decodeGatewaySpeakerEmbedding(raw) {
-  if (raw instanceof Float32Array) {
-    if (raw.length !== EMBEDDING_DIM) return null;
-    for (let i = 0; i < raw.length; i += 1) {
-      if (!Number.isFinite(raw[i])) return null;
-    }
-    return new Float32Array(raw);
-  }
-  if (typeof raw !== "string" || !raw) return null;
-  const buf = Buffer.from(raw, "base64");
-  if (buf.byteLength !== EMBEDDING_DIM * 4) return null;
-  const copy = new Uint8Array(buf.byteLength);
-  copy.set(buf);
-  const vec = new Float32Array(copy.buffer);
-  for (let i = 0; i < vec.length; i += 1) {
-    if (!Number.isFinite(vec[i])) return null;
-  }
-  return vec;
+function resolveGeminiLiveTranscriptionMode({ geminiMode, meetingMode } = {}) {
+  return !meetingMode && geminiMode === "smart" ? "SMART" : "VERBATIM";
 }
 
-function encodeGatewaySpeakerEmbedding(vec) {
-  if (!(vec instanceof Float32Array) || vec.length !== EMBEDDING_DIM) return null;
-  return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength).toString("base64");
-}
-
-function isAllowedGeminiGatewayUrl(rawUrl) {
-  if (typeof rawUrl !== "string" || !rawUrl) return false;
-  let parsed;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    return false;
-  }
-  if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
-  const host = parsed.hostname.toLowerCase();
-  const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "[::1]";
-  if (isLoopback) {
-    return parsed.protocol === "ws:" || parsed.protocol === "wss:";
-  }
-  if (parsed.protocol !== "wss:") return false;
-  return (
-    host.endsWith(".gizmovoice.ai") ||
-    host.endsWith(".openwhispr.com") ||
-    (host.startsWith("openwhispr-gemini-stt-") && host.endsWith(".run.app"))
-  );
-}
-
-function isGeminiLiveModelId(candidate) {
-  if (typeof candidate !== "string") return false;
-  const trimmed = candidate.trim();
-  return trimmed.startsWith("gemini-") && /-live(?:-\d+)?$/i.test(trimmed);
-}
-
-function resolveGeminiLiveTranscriptionMode({ mode, geminiMode, meetingMode } = {}) {
-  return mode === "byok" && !meetingMode && geminiMode === "smart" ? "SMART" : "VERBATIM";
-}
-
-function resolveGeminiLiveModel({ model, resolvedModel, mode } = {}) {
-  if (mode === "byok") {
-    if (typeof model !== "string") return GEMINI_LIVE_MODEL;
-    const selected = model.trim();
-    const registered = getRegistryData()
-      .transcriptionProviders.find((provider) => provider.id === "gemini")
-      ?.models.some((entry) => entry.id === selected && entry.streaming);
-    // Keep legacy Gemini IDs usable; new IDs are scoped to the verified catalog.
-    return registered || selected.startsWith("gemini-") ? selected : GEMINI_LIVE_MODEL;
-  }
-  for (const candidate of [resolvedModel, model]) {
-    if (isGeminiLiveModelId(candidate)) return candidate.trim();
-  }
-  return GEMINI_LIVE_MODEL;
+function resolveGeminiLiveModel({ model } = {}) {
+  if (typeof model !== "string") return GEMINI_LIVE_MODEL;
+  const selected = model.trim();
+  const registered = getRegistryData()
+    .transcriptionProviders.find((provider) => provider.id === "gemini")
+    ?.models.some((entry) => entry.id === selected && entry.streaming);
+  // Keep legacy Gemini IDs usable; new IDs are scoped to the catalog.
+  return registered || selected.startsWith("gemini-") ? selected : GEMINI_LIVE_MODEL;
 }
 
 const WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage";
 
-const resolveGatewayEndpoint = (options) =>
-  options?.gatewayUrl || options?.websocketUrl || undefined;
-
-// The two direct Live methods are auth-disjoint: BidiGenerateContent accepts
-// only `key`, BidiGenerateContentConstrained only `access_token`. Regional GCP
-// Cloud Run gateways take no credential in the URL and authenticate via the
-// WebSocket subprotocol instead.
-function buildGeminiLiveUrl(options = {}) {
-  const { mode, token } = options;
-  const gatewayEndpoint = resolveGatewayEndpoint(options);
-  if (mode !== "byok" && gatewayEndpoint) {
-    if (!isAllowedGeminiGatewayUrl(gatewayEndpoint)) {
-      throw new Error("Unsupported Gemini gateway endpoint");
-    }
-    return gatewayEndpoint;
-  }
-  if (mode === "byok") {
-    return `${WS_BASE}.v1beta.GenerativeService.BidiGenerateContent?key=${token}`;
-  }
-  return `${WS_BASE}.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${token}`;
-}
-
-function buildGatewayProtocols(options = {}) {
-  const { mode, token } = options;
-  const gatewayEndpoint = resolveGatewayEndpoint(options);
-  if (mode === "byok" || !gatewayEndpoint) return undefined;
-  if (!GATEWAY_TOKEN_PATTERN.test(String(token || ""))) {
-    throw new Error("Invalid Gemini gateway session token");
-  }
-  return [GEMINI_GATEWAY_PROTOCOL, `auth.${token}`];
+// The user's own API key opens the Live socket directly.
+function buildGeminiLiveUrl({ token } = {}) {
+  return `${WS_BASE}.v1beta.GenerativeService.BidiGenerateContent?key=${token}`;
 }
 
 const AUTH_EXPIRED_REASON_RE = /token|auth|expired|replay|unauthorized|used too many/i;
 
-function closeFrameError(code, reason = "", { isByok = false, isGateway = false } = {}) {
+function closeFrameError(code, reason = "") {
   const reasonText = typeof reason === "string" ? reason.trim() : "";
   if (code === 1011) {
     // Only classify 1011 as AUTH_EXPIRED when the reason indicates a token/auth
-    // issue (or an empty reason on Google's direct constrained socket); server
-    // outages/upstream errors on the regional gateway are transient retries.
-    const isAuthClose = AUTH_EXPIRED_REASON_RE.test(reasonText) || (!isGateway && !reasonText);
+    // issue (or is empty); other server errors are transient retries.
+    const isAuthClose = AUTH_EXPIRED_REASON_RE.test(reasonText) || !reasonText;
     if (isAuthClose) {
       return Object.assign(new Error("Gemini Live session token expired"), {
         code: "AUTH_EXPIRED",
@@ -193,13 +94,8 @@ function closeFrameError(code, reason = "", { isByok = false, isGateway = false 
     });
   }
   if (code === 1007 || code === 1008) {
-    if (isByok) {
-      return Object.assign(new Error("Invalid Gemini API key. Check your key in Settings."), {
-        code: "INVALID_KEY",
-      });
-    }
-    return Object.assign(new Error(`Gemini Live connection rejected (code: ${code})`), {
-      code: "CONNECTION_REJECTED",
+    return Object.assign(new Error("Invalid Gemini API key. Check your key in Settings."), {
+      code: "INVALID_KEY",
     });
   }
   return closedBeforeReady(`Gemini Live closed before ready (code: ${code})`, code);
@@ -222,14 +118,6 @@ class GeminiLiveStreaming {
     this.onSessionEnd = null;
     this.onSessionExpired = null;
     this.onConnectionLost = null;
-    this.onGatewaySpeakerDiarizationReady = null;
-    this.onSpeakerIdentification = null;
-    this.onSpeakerSummary = null;
-    this._isGatewaySession = false;
-    this.speakerDiarizationOptions = null;
-    this.gatewaySpeakerDiarizationActive = false;
-    this._gatewaySpeakerDiarizationSetupInfo = null;
-    this._gatewaySpeakerEmbeddings = new Map();
     this.pendingResolve = null;
     this.pendingReject = null;
     this.connectionTimeout = null;
@@ -264,10 +152,6 @@ class GeminiLiveStreaming {
     this._reopenedLoudFrames = 0;
     this._turnEndResolve = null;
     this._partialWaitResolve = null;
-    this._expectGatewayCleanup = false;
-    this._gatewayCleanupResult = null;
-    this._gatewayCleanupResolve = null;
-    this._hasRotated = false;
     this._rotationPromise = null;
     this._rotationGeneration = 0;
     this._goAwayAt = null;
@@ -328,8 +212,8 @@ class GeminiLiveStreaming {
 
   // The partial sometimes restates the finalized turns first, run together
   // without spaces ("...October.Before then"); only what follows is new.
-  // In meeting mode, an upstream gateway rotation resets the server's turn list,
-  // so any contiguous suffix of completedSegments up to the latest turn is stripped.
+  // In meeting mode, a session rotation resets the server's turn list, so any
+  // contiguous suffix of completedSegments up to the latest turn is stripped.
   _openTurnText() {
     let text = this.openTurnPartial;
     if (this._smartMode) {
@@ -375,84 +259,28 @@ class GeminiLiveStreaming {
     return buildGeminiLiveUrl(options);
   }
 
-  get isGateway() {
-    return Boolean(this._isGatewaySession);
-  }
-
-  set isGateway(value) {
-    this._isGatewaySession = Boolean(value);
-  }
-
-  getSeedSpeakers() {
-    const seeds = [];
-    for (const [speakerId, vec] of this._gatewaySpeakerEmbeddings.entries()) {
-      const encoded = encodeGatewaySpeakerEmbedding(vec);
-      if (speakerId && encoded) {
-        seeds.push({ speakerId, embedding: encoded });
-      }
-    }
-    return seeds;
-  }
-
   _buildSetupMessage(options = {}) {
-    const {
-      model,
-      resolvedModel,
-      mode,
-      geminiMode,
-      language,
-      targetLanguage,
-      omitLanguage,
-      keyterms,
-    } = options;
+    const { model, geminiMode, language, keyterms } = options;
     const customVocabulary = (keyterms || [])
       .map((term) => String(term).trim())
       .filter(Boolean)
       .slice(-MAX_CUSTOM_VOCABULARY);
     const isMeeting = Boolean(options.meetingMode ?? this.meetingMode);
     const inputAudioTranscription = {
-      mode: resolveGeminiLiveTranscriptionMode({ mode, geminiMode, meetingMode: isMeeting }),
+      mode: resolveGeminiLiveTranscriptionMode({ geminiMode, meetingMode: isMeeting }),
     };
     // `languageCodes` on its own costs punctuation and sentence casing, and an
     // invalid locale is accepted silently — only ever send a language the user
     // picked explicitly ("auto" is stripped upstream).
-    const effectiveLanguage = omitLanguage
-      ? null
-      : targetLanguage || (language && language !== "auto" ? language : null);
+    const effectiveLanguage = language && language !== "auto" ? language : null;
     if (effectiveLanguage) inputAudioTranscription.languageCodes = [effectiveLanguage];
     if (customVocabulary.length) inputAudioTranscription.customVocabulary = customVocabulary;
 
-    const explicitOptionsProvided =
-      options &&
-      ("mode" in options ||
-        "gatewayUrl" in options ||
-        "websocketUrl" in options ||
-        "token" in options);
-    const isGatewaySession = explicitOptionsProvided
-      ? mode !== "byok" && Boolean(resolveGatewayEndpoint(options))
-      : this.isGateway;
-    const diarOpts = options?.speakerDiarizationOptions ?? this.speakerDiarizationOptions;
-    const includeSpeakerDiarization = Boolean(isGatewaySession && diarOpts?.enabled === true);
-    const seedSpeakers = includeSpeakerDiarization
-      ? diarOpts.seedSpeakers?.length
-        ? diarOpts.seedSpeakers
-        : this.getSeedSpeakers()
-      : [];
-
     return {
       setup: {
-        model: `models/${resolveGeminiLiveModel({ model, resolvedModel, mode })}`,
+        model: `models/${resolveGeminiLiveModel({ model })}`,
         generationConfig: { responseModalities: ["TEXT"] },
         inputAudioTranscription,
-        ...(includeSpeakerDiarization
-          ? {
-              speakerDiarization: {
-                enabled: true,
-                maxSpeakers: diarOpts.maxSpeakers ?? DEFAULT_GATEWAY_MAX_SPEAKERS,
-                ...(seedSpeakers.length ? { seedSpeakers } : {}),
-              },
-            }
-          : {}),
       },
     };
   }
@@ -462,7 +290,7 @@ class GeminiLiveStreaming {
   }
 
   async connect(options = {}) {
-    const { token, mode, refreshToken } = options;
+    const { token } = options;
     if (!token) {
       throw Object.assign(new Error("Gemini API key not configured. Add your key in Settings."), {
         code: "API_KEY_MISSING",
@@ -477,7 +305,6 @@ class GeminiLiveStreaming {
     this.meetingMode = Boolean(options.meetingMode);
     this._smartMode =
       resolveGeminiLiveTranscriptionMode({
-        mode: options.mode,
         geminiMode: options.geminiMode,
         meetingMode: this.meetingMode,
       }) === "SMART";
@@ -496,9 +323,7 @@ class GeminiLiveStreaming {
       this._smartSegmentOffset = 0;
       this.openTurnPartial = "";
       this.audioBytesSent = 0;
-      this._hasRotated = false;
       this.sessionStartedAt = null;
-      this._gatewaySpeakerEmbeddings.clear();
       this.captureClock = this.meetingMode
         ? createMeetingCaptureClock(() => (this.inputSampleRate * 2) / 1000)
         : null;
@@ -507,40 +332,8 @@ class GeminiLiveStreaming {
       // pre-rotation segments fixed and only replace turns produced by this socket.
       this._smartSegmentOffset = this.completedSegments.length;
     }
-    const gatewayEndpoint = resolveGatewayEndpoint(options);
-    this.currentModel =
-      mode !== "byok" && typeof options.resolvedModel === "string" && options.resolvedModel.trim()
-        ? options.resolvedModel.trim()
-        : resolveGeminiLiveModel(options);
-    this._isGatewaySession = Boolean(mode !== "byok" && gatewayEndpoint);
-    if (options.speakerDiarizationOptions !== undefined) {
-      this.speakerDiarizationOptions = options.speakerDiarizationOptions;
-      // The next connection is seeded from here, so a voice that stays quiet on this one
-      // must not be forgotten: its speaker number would go to someone else.
-      for (const { speakerId, embedding } of this.speakerDiarizationOptions?.seedSpeakers || []) {
-        const voice = decodeGatewaySpeakerEmbedding(embedding);
-        if (voice && !this._gatewaySpeakerEmbeddings.has(speakerId)) {
-          this._gatewaySpeakerEmbeddings.set(speakerId, voice);
-        }
-      }
-    }
-    if (
-      options.preserveTranscript &&
-      this.speakerDiarizationOptions?.enabled === true &&
-      this._gatewaySpeakerEmbeddings.size > 0
-    ) {
-      this.speakerDiarizationOptions = {
-        ...this.speakerDiarizationOptions,
-        seedSpeakers: this.getSeedSpeakers(),
-      };
-    }
-    this.gatewaySpeakerDiarizationActive = false;
-    this._gatewaySpeakerDiarizationSetupInfo = null;
-    this._sessionMaxMs =
-      options.sessionMaxMs ??
-      (this._isGatewaySession && this.meetingMode
-        ? GATEWAY_MEETING_PREEMPT_MS
-        : SESSION_ROTATE_AGE_MS);
+    this.currentModel = resolveGeminiLiveModel(options);
+    this._sessionMaxMs = options.sessionMaxMs ?? SESSION_ROTATE_AGE_MS;
     this._connectionLossNotified = false;
     this._sessionExpired = false;
     this._turnSpeechStartAt = null;
@@ -555,74 +348,10 @@ class GeminiLiveStreaming {
     this._hasCompletedTurn = false;
     this._reopenedWithoutPartial = false;
     this._reopenedLoudFrames = 0;
-    this._expectGatewayCleanup = Boolean(
-      !this._hasRotated && mode !== "byok" && gatewayEndpoint && options.expectCleanup
-    );
-    this._gatewayCleanupResult = null;
     this._finalizedSnapshot = null;
     this._connectOptions = options;
 
-    const connectGen = this._connectGeneration;
-    try {
-      await this._openSocket(options);
-    } catch (err) {
-      const retryable = err.code === "AUTH_EXPIRED" || err.code === "TRANSIENT_CLOSE";
-      if (!retryable || mode === "byok" || !refreshToken) throw err;
-      if (this._connectGeneration !== connectGen) {
-        this.bufferingAudio = false;
-        throw new Error("Realtime connection cancelled");
-      }
-      debugLogger.debug("Gemini Live re-minting single-use token after 1011 close");
-      this.bufferingAudio = true;
-      const refreshed = await refreshToken();
-      if (this._connectGeneration !== connectGen) {
-        this.bufferingAudio = false;
-        throw new Error("Realtime connection cancelled");
-      }
-      const refreshedGateway =
-        refreshed && typeof refreshed === "object" ? resolveGatewayEndpoint(refreshed) : undefined;
-      const nextPatch =
-        refreshed && typeof refreshed === "object"
-          ? {
-              token: refreshed.token,
-              gatewayUrl: refreshedGateway,
-              websocketUrl: refreshedGateway,
-              resolvedModel: refreshed.model,
-              expectCleanup: Boolean(refreshed.cleanup),
-              targetLanguage:
-                typeof refreshed.targetLanguage === "string" ? refreshed.targetLanguage : undefined,
-              omitLanguage:
-                typeof refreshed.omitLanguage === "boolean" ? refreshed.omitLanguage : undefined,
-            }
-          : {
-              token: refreshed,
-              gatewayUrl: undefined,
-              websocketUrl: undefined,
-              resolvedModel: undefined,
-              expectCleanup: false,
-              targetLanguage: undefined,
-              omitLanguage: undefined,
-            };
-      const nextOptions = { ...options, ...nextPatch };
-      const nextGateway = resolveGatewayEndpoint(nextOptions);
-      this.currentModel =
-        mode !== "byok" &&
-        typeof nextOptions.resolvedModel === "string" &&
-        nextOptions.resolvedModel.trim()
-          ? nextOptions.resolvedModel.trim()
-          : resolveGeminiLiveModel(nextOptions);
-      this._connectOptions = nextOptions;
-      this._isGatewaySession = Boolean(mode !== "byok" && nextGateway);
-      this._sessionMaxMs =
-        nextOptions.sessionMaxMs ??
-        (this._isGatewaySession && this.meetingMode
-          ? GATEWAY_MEETING_PREEMPT_MS
-          : SESSION_ROTATE_AGE_MS);
-      this._expectGatewayCleanup = Boolean(
-        !this._hasRotated && mode !== "byok" && nextGateway && nextOptions.expectCleanup
-      );
-      await this._openSocket(nextOptions);
-    }
+    await this._openSocket(options);
   }
 
   _logContext(extra = {}) {
@@ -697,12 +426,9 @@ class GeminiLiveStreaming {
 
   _openSocket(options) {
     const url = this.buildWebSocketUrl(options);
-    const protocols = buildGatewayProtocols(options);
     debugLogger.debug(
       "Gemini Live connecting",
       this._logContext({
-        mode: "byok",
-        gateway: Boolean(resolveGatewayEndpoint(options) && options.mode !== "byok"),
         meetingMode: this.meetingMode,
         inputSampleRate: this.inputSampleRate,
         model: this.currentModel,
@@ -719,7 +445,7 @@ class GeminiLiveStreaming {
         this._rejectPending(connectTimeoutError("Gemini Live connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      const socket = protocols ? new WebSocket(url, protocols) : new WebSocket(url);
+      const socket = new WebSocket(url);
       this.ws = socket;
 
       socket.on("open", () => {
@@ -774,15 +500,9 @@ class GeminiLiveStreaming {
           return;
         }
         this._resolveTurnEnd();
-        this._resolveGatewayCleanup();
         this.cleanup();
         if (!wasActive) {
-          this._rejectPending(
-            closeFrameError(code, reasonText, {
-              isByok: options.mode === "byok",
-              isGateway: this._isGatewaySession,
-            })
-          );
+          this._rejectPending(closeFrameError(code, reasonText));
         } else if (!this.isDisconnecting && !this.isRotating) {
           if (this.meetingMode) this._emitOpenTurnTail();
           // A session killed mid-dictation (the ~10 minute cap, a dead network)
@@ -815,18 +535,12 @@ class GeminiLiveStreaming {
 
   // The complete server vocabulary is `setupComplete` plus
   // `serverContent.{speechState, interimInputTranscription, inputTranscription,
-  // generationComplete, turnComplete}` (plus `serverContent.cleanup`,
-  // `speakerIdentification`, and `speakerSummary` on our regional gateway).
+  // generationComplete, turnComplete}`.
   handleMessage(data) {
     try {
       const message = JSON.parse(data.toString());
 
       if (message.setupComplete) {
-        if (this.isGateway && message.setupComplete?.speakerDiarization?.enabled === true) {
-          this.gatewaySpeakerDiarizationActive = true;
-          this._gatewaySpeakerDiarizationSetupInfo = message.setupComplete.speakerDiarization;
-          this.onGatewaySpeakerDiarizationReady?.(message.setupComplete.speakerDiarization);
-        }
         this._markConnected();
       }
 
@@ -945,93 +659,6 @@ class GeminiLiveStreaming {
         }
       }
 
-      if (
-        serverContent.asrMetadata &&
-        typeof serverContent.asrMetadata.model === "string" &&
-        serverContent.asrMetadata.model.trim()
-      ) {
-        this.currentModel = serverContent.asrMetadata.model.trim();
-      }
-
-      if (
-        this.isGateway &&
-        serverContent.speakerIdentification &&
-        typeof serverContent.speakerIdentification === "object"
-      ) {
-        const raw = serverContent.speakerIdentification;
-        const speakerId = typeof raw.speakerId === "string" ? raw.speakerId : null;
-        if (speakerId) {
-          const mapOffsetToSec = (offsetMs, endExclusive = false) => {
-            if (typeof offsetMs !== "number" || !Number.isFinite(offsetMs) || offsetMs < 0) {
-              return undefined;
-            }
-            const epochMs = this._mapOffsetToEpochMs(offsetMs, endExclusive);
-            return epochMs !== null ? epochMs / 1000 : offsetMs / 1000;
-          };
-          const startTimeSec = mapOffsetToSec(raw.startOffsetMs, false);
-          const endTimeSec = mapOffsetToSec(raw.endOffsetMs, true);
-          const speechStartTimeSec = mapOffsetToSec(raw.speechStartOffsetMs, false);
-          const speechEndTimeSec = mapOffsetToSec(raw.speechEndOffsetMs, true);
-          const embedding = decodeGatewaySpeakerEmbedding(raw.embedding);
-          if (embedding) {
-            if (!raw.tentative || !this._gatewaySpeakerEmbeddings.has(speakerId)) {
-              this._gatewaySpeakerEmbeddings.set(speakerId, embedding);
-            }
-          }
-          this.onSpeakerIdentification?.({
-            speakerId,
-            startTimeSec,
-            endTimeSec,
-            speechStartTimeSec,
-            speechEndTimeSec,
-            embedding,
-            tentative: Boolean(raw.tentative),
-            retroactive: Boolean(raw.retroactive),
-            rejudged: Boolean(raw.rejudged),
-          });
-        }
-      }
-
-      if (
-        this.isGateway &&
-        serverContent.speakerSummary &&
-        typeof serverContent.speakerSummary === "object"
-      ) {
-        const speakers = serverContent.speakerSummary.speakers;
-        if (Array.isArray(speakers)) {
-          for (const entry of speakers) {
-            const spkId = typeof entry?.speakerId === "string" ? entry.speakerId : null;
-            const emb = decodeGatewaySpeakerEmbedding(entry?.embedding);
-            if (spkId && emb) {
-              this._gatewaySpeakerEmbeddings.set(spkId, emb);
-            }
-          }
-        }
-        this.onSpeakerSummary?.(serverContent.speakerSummary);
-      }
-
-      // Gateway inline cleanup only dispatches after audioStreamEnd + turn settlement;
-      // if >=3 frames of trailing room noise reopened _turnEnded without a second
-      // generationComplete, cleanup arrival proves the server has finished settling.
-      if (serverContent.cleanup && typeof serverContent.cleanup === "object") {
-        if (this._audioStreamEndSentAt !== null && this._asrFinalMs === null) {
-          const cleanupMs = Number.isFinite(serverContent.cleanup.processingMs)
-            ? Math.max(0, serverContent.cleanup.processingMs)
-            : 0;
-          this._asrFinalMs = Math.max(0, this._now() - this._audioStreamEndSentAt - cleanupMs);
-        }
-        // A rotated gateway socket only saw audio after rotation; never let its
-        // partial inline cleanup overwrite the full accumulated transcript.
-        if (!this._hasRotated) {
-          this._gatewayCleanupResult = serverContent.cleanup;
-        }
-        this._hasCompletedTurn = true;
-        this._reopenedWithoutPartial = false;
-        this._reopenedLoudFrames = 0;
-        this._resolveGatewayCleanup();
-        this._resolveTurnEnd();
-      }
-
       // The server closes a turn on trailing silence, often before the hotkey is
       // released; that generationComplete already answers the final. In SMART mode,
       // some turns end with turnComplete instead; ignore a single trailing
@@ -1091,8 +718,7 @@ class GeminiLiveStreaming {
     }
   }
 
-  // Direct Google Live sessions hard-cap at ~10 minutes (pre-empted at 8.5 min),
-  // and Cloud Run gateway sockets hard-cap at 60 minutes (pre-empted at 55 min).
+  // Google Live sessions hard-cap at ~10 minutes (pre-empted at 8.5 min).
   // Request proactive renewal via ipcHandlers' overlapping reconnect path.
   _startMeetingSessionTimer() {
     clearTimeout(this._sessionTimer);
@@ -1109,7 +735,7 @@ class GeminiLiveStreaming {
     this._sessionExpired = true;
     debugLogger.debug(
       "Gemini Live meeting session approaching cap, requesting reconnect",
-      this._logContext({ gateway: this._isGatewaySession, sessionMaxMs: this._sessionMaxMs })
+      this._logContext({ sessionMaxMs: this._sessionMaxMs })
     );
     this.onSessionExpired?.({ proactive: true });
   }
@@ -1141,11 +767,6 @@ class GeminiLiveStreaming {
     this._partialWaitResolve = null;
     this._turnEndResolve?.();
     this._turnEndResolve = null;
-  }
-
-  _resolveGatewayCleanup() {
-    this._gatewayCleanupResolve?.();
-    this._gatewayCleanupResolve = null;
   }
 
   // A warm socket sits idle between dictations with no other liveness check; a
@@ -1189,27 +810,19 @@ class GeminiLiveStreaming {
     }
   }
 
-  _rotateGatewaySocket() {
-    return this._rotateBeforeSessionCap();
-  }
-
   _rotateBeforeSessionCap() {
     if (this.isRotating || this.isDisconnecting || !this._connectOptions) {
       return this._rotationPromise;
     }
     const opts = this._connectOptions;
-    if (opts.mode !== "byok" && !opts.refreshToken) return null;
     const generation = ++this._rotationGeneration;
     const abandoned = () => generation !== this._rotationGeneration;
     this.isRotating = true;
-    this._hasRotated = true;
-    this._expectGatewayCleanup = false;
-    this._gatewayCleanupResult = null;
     this.bufferingAudio = true;
     const run = (async () => {
       try {
         if (this.ws?.readyState === WebSocket.OPEN && (!this._turnEnded || this.openTurnPartial)) {
-          this.finalize({ skipCleanup: true });
+          this.finalize();
           if (!this._turnEnded) await this._awaitTurnEnd();
           if (abandoned()) return;
         }
@@ -1221,47 +834,7 @@ class GeminiLiveStreaming {
         this._resetTurnSentenceAnchors();
         this.cleanup();
         this.bufferingAudio = true;
-        const initialGateway = resolveGatewayEndpoint(opts);
-        let nextCreds = {
-          token: opts.token,
-          gatewayUrl: initialGateway,
-          websocketUrl: initialGateway,
-          expectCleanup: false,
-        };
-        if (opts.mode !== "byok" && opts.refreshToken) {
-          const refreshed = await opts.refreshToken({ rotated: true });
-          if (abandoned()) return;
-          if (refreshed && typeof refreshed === "object") {
-            const refreshedGateway = resolveGatewayEndpoint(refreshed);
-            nextCreds = {
-              token: refreshed.token,
-              gatewayUrl: refreshedGateway,
-              websocketUrl: refreshedGateway,
-              resolvedModel: refreshed.model,
-              expectCleanup: false,
-              targetLanguage:
-                typeof refreshed.targetLanguage === "string" ? refreshed.targetLanguage : undefined,
-              omitLanguage:
-                typeof refreshed.omitLanguage === "boolean" ? refreshed.omitLanguage : undefined,
-            };
-          } else {
-            nextCreds = {
-              token: refreshed,
-              gatewayUrl: undefined,
-              websocketUrl: undefined,
-              resolvedModel: undefined,
-              expectCleanup: false,
-              targetLanguage: undefined,
-              omitLanguage: undefined,
-            };
-          }
-        }
-        await this.connect({
-          ...opts,
-          ...nextCreds,
-          expectCleanup: false,
-          preserveTranscript: true,
-        });
+        await this.connect({ ...opts, preserveTranscript: true });
       } catch (err) {
         if (!abandoned()) this._failRotation(err);
       } finally {
@@ -1404,7 +977,7 @@ class GeminiLiveStreaming {
       }
     } else {
       // Rotate on a natural pause past 8.5 min, or force-rotate at 9.5 min before
-      // Google/gateway's ~10 minute hard cap disconnects mid-dictation.
+      // Google's ~10 minute hard cap disconnects mid-dictation.
       // A goAway asks for the same, sooner.
       const now = this._now();
       const socketAgeMs = this.connectedAt !== null ? now - this.connectedAt : 0;
@@ -1450,7 +1023,7 @@ class GeminiLiveStreaming {
 
   // Gemini has no mid-stream finalize: audioStreamEnd ends the turn, and the
   // server answers with the final transcript.
-  finalize({ skipCleanup = false } = {}) {
+  finalize() {
     if (this.ws?.readyState !== WebSocket.OPEN || this._audioStreamEndSentAt !== null) return false;
     if (this._resampler) {
       this._sendPcm16kWireFrame(this._resampler.flush());
@@ -1460,21 +1033,10 @@ class GeminiLiveStreaming {
     if (this._turnEnded && !this.openTurnPartial) {
       this._asrFinalMs = 0;
     }
-    const sendSkipCleanup = Boolean(skipCleanup && this._isGatewaySession);
-    this.ws.send(
-      JSON.stringify({
-        realtimeInput: {
-          audioStreamEnd: true,
-          ...(sendSkipCleanup ? { skipCleanup: true } : {}),
-        },
-      })
-    );
+    this.ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
     debugLogger.debug(
       "Gemini Live audioStreamEnd sent",
-      this._logContext({
-        audioBytesSent: this.audioBytesSent,
-        skipCleanup: sendSkipCleanup,
-      })
+      this._logContext({ audioBytesSent: this.audioBytesSent })
     );
     return true;
   }
@@ -1483,7 +1045,7 @@ class GeminiLiveStreaming {
     if (this._finalizedSnapshot) return this._finalizedSnapshot;
     if (this._rotationPromise) await this._settleRotationForStop();
     if (!this.ws) {
-      return { text: this.getFullTranscript(), asrFinalMs: 0, cleanup: null };
+      return { text: this.getFullTranscript(), asrFinalMs: 0 };
     }
     if (this.ws.readyState === WebSocket.OPEN && this.isConnected) {
       this._flushColdStartBuffer();
@@ -1494,15 +1056,11 @@ class GeminiLiveStreaming {
       if (this._asrFinalMs === null && this._audioStreamEndSentAt !== null) {
         this._asrFinalMs = Math.max(0, this._now() - this._audioStreamEndSentAt);
       }
-      if (this._expectGatewayCleanup && !this._gatewayCleanupResult && this.getFullTranscript()) {
-        await this._awaitGatewayCleanup();
-      }
     }
     if (this.meetingMode) this._emitOpenTurnTail();
     this._finalizedSnapshot = {
       text: this.getFullTranscript(),
       asrFinalMs: this._asrFinalMs ?? 0,
-      cleanup: this._hasRotated ? null : this._gatewayCleanupResult,
     };
     return this._finalizedSnapshot;
   }
@@ -1510,10 +1068,7 @@ class GeminiLiveStreaming {
   disconnect(options = {}) {
     this._connectGeneration += 1;
     if (this._disconnectPromise) {
-      if (options.commit === false) {
-        this._resolveGatewayCleanup();
-        this._abandonRotation();
-      }
+      if (options.commit === false) this._abandonRotation();
       return this._disconnectPromise;
     }
     this._disconnectPromise = this._finishDisconnect(options).finally(() => {
@@ -1554,11 +1109,7 @@ class GeminiLiveStreaming {
   }
 
   async _awaitTurnEnd() {
-    const budgetMs = this._isGatewaySession
-      ? GATEWAY_DISCONNECT_TIMEOUT_MS
-      : this._smartMode
-        ? SMART_DISCONNECT_TIMEOUT_MS
-        : DISCONNECT_TIMEOUT_MS;
+    const budgetMs = this._smartMode ? SMART_DISCONNECT_TIMEOUT_MS : DISCONNECT_TIMEOUT_MS;
     const remaining = budgetMs - (this._now() - this._audioStreamEndSentAt);
     if (remaining <= 0) return;
 
@@ -1567,8 +1118,7 @@ class GeminiLiveStreaming {
     // partial arrives proving real speech is still decoding.
     const shouldShortProbe =
       !this.openTurnPartial &&
-      (this._reopenedWithoutPartial ||
-        (this.meetingMode && !this._isGatewaySession && this._consecutiveSilentAudioMs >= 600));
+      (this._reopenedWithoutPartial || (this.meetingMode && this._consecutiveSilentAudioMs >= 600));
     if (shouldShortProbe) {
       const shortBudget = Math.min(
         remaining,
@@ -1609,24 +1159,6 @@ class GeminiLiveStreaming {
     this._turnEndResolve = null;
   }
 
-  async _awaitGatewayCleanup() {
-    if (this._gatewayCleanupResult || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    let timeoutId;
-    await Promise.race([
-      new Promise((resolve) => {
-        this._gatewayCleanupResolve = resolve;
-      }),
-      new Promise((resolve) => {
-        timeoutId = setTimeout(() => {
-          debugLogger.debug("Gemini gateway inline cleanup timed out, falling back");
-          resolve();
-        }, GATEWAY_CLEANUP_TIMEOUT_MS);
-      }),
-    ]);
-    clearTimeout(timeoutId);
-    this._gatewayCleanupResolve = null;
-  }
-
   _takeTranscript() {
     const snapshot = this._finalizedSnapshot;
     const openTurnLength = this._openTurnText().length;
@@ -1639,7 +1171,6 @@ class GeminiLiveStreaming {
     this.openTurnPartial = "";
     this._resetTurnSentenceAnchors();
     this._finalizedSnapshot = null;
-    this._gatewayCleanupResult = null;
     return { text };
   }
 
@@ -1674,15 +1205,12 @@ module.exports = {
   GeminiLiveStreaming,
   buildGeminiLiveUrl,
   closeFrameError,
-  isAllowedGeminiGatewayUrl,
   GEMINI_LIVE_MODEL,
-  GEMINI_GATEWAY_PROTOCOL,
   MAX_CUSTOM_VOCABULARY,
   MAX_MEETING_COMPLETED_SEGMENTS,
   MAX_WARM_SOCKET_AGE_MS,
   SESSION_ROTATE_AGE_MS,
   SESSION_FORCE_ROTATE_AGE_MS,
-  GATEWAY_MEETING_PREEMPT_MS,
   resolveGeminiLiveModel,
   resolveGeminiLiveTranscriptionMode,
 };

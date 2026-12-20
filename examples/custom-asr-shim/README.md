@@ -1,17 +1,17 @@
-# Custom ASR shim for OpenWhispr
+# Custom ASR shim for LocalWhispr
 
-OpenWhispr's Self-Hosted transcription mode assumes the OpenAI wire format: it POSTs `multipart/form-data` to `{Server URL}/audio/transcriptions` and reads back JSON `{"text": "..."}`. Plenty of ASR APIs do not speak that format. StepFun StepAudio 2.5, Alibaba, Baidu, Tencent, and various enterprise speech platforms each have their own request shape, audio encoding, and response envelope. Point OpenWhispr straight at one of them and the call fails with a 400/501-type error because the bytes on the wire do not line up. A small shim that runs on your machine bridges the two: OpenWhispr keeps speaking OpenAI, the shim translates to and from your vendor, and you change nothing inside OpenWhispr.
+LocalWhispr's Self-Hosted transcription mode assumes the OpenAI wire format: it POSTs `multipart/form-data` to `{Server URL}/audio/transcriptions` and reads back JSON `{"text": "..."}`. Plenty of ASR APIs do not speak that format. StepFun StepAudio 2.5, Alibaba, Baidu, Tencent, and various enterprise speech platforms each have their own request shape, audio encoding, and response envelope. Point LocalWhispr straight at one of them and the call fails with a 400/501-type error because the bytes on the wire do not line up. A small shim that runs on your machine bridges the two: LocalWhispr keeps speaking OpenAI, the shim translates to and from your vendor, and you change nothing inside LocalWhispr.
 
 ## How it works
 
 ```
-OpenWhispr  --multipart audio-->  shim (localhost:8765)  --vendor format-->  ASR API
-OpenWhispr  <--{"text": "..."}--  shim                   <--vendor reply--   ASR API
+LocalWhispr  --multipart audio-->  shim (localhost:8765)  --vendor format-->  ASR API
+LocalWhispr  <--{"text": "..."}--  shim                   <--vendor reply--   ASR API
 ```
 
-The shim listens on `/audio/transcriptions` (and `/v1/audio/transcriptions`), transcodes the recording with ffmpeg into whatever the vendor needs, calls the vendor, and returns the OpenAI-shaped JSON OpenWhispr expects.
+The shim listens on `/audio/transcriptions` (and `/v1/audio/transcriptions`), transcodes the recording with ffmpeg into whatever the vendor needs, calls the vendor, and returns the OpenAI-shaped JSON LocalWhispr expects.
 
-## What OpenWhispr sends and expects
+## What LocalWhispr sends and expects
 
 Request: `POST {Server URL}/audio/transcriptions`, `multipart/form-data`.
 
@@ -22,15 +22,15 @@ Request: `POST {Server URL}/audio/transcriptions`, `multipart/form-data`.
 | `language` | no | Present only when you pick a non-auto language (ISO code like `en`). |
 | `prompt` | no | A custom-dictionary hint string. |
 
-`Authorization: Bearer <key>` is not part of the Self-Hosted panel. Do not require it from OpenWhispr's side. Hold your vendor API key in an environment variable inside the shim (see `STEP_API_KEY` below).
+`Authorization: Bearer <key>` is not part of the Self-Hosted panel. Do not require it from LocalWhispr's side. Hold your vendor API key in an environment variable inside the shim (see `STEP_API_KEY` below).
 
-Self-Hosted transcription is batch HTTP only. OpenWhispr does not send `stream=true` on this path, so the shim returns a single JSON object, not SSE, even if the upstream vendor streams.
+Self-Hosted transcription is batch HTTP only. LocalWhispr does not send `stream=true` on this path, so the shim returns a single JSON object, not SSE, even if the upstream vendor streams.
 
-Response: HTTP 200 with JSON `{"text": "..."}`. OpenWhispr reads the `.text` field. Empty or missing text shows "No audio detected" to the user. A non-200 status is surfaced as an API error.
+Response: HTTP 200 with JSON `{"text": "..."}`. LocalWhispr reads the `.text` field. Empty or missing text shows "No audio detected" to the user. A non-200 status is surfaced as an API error.
 
 ## HTTP vs HTTPS
 
-OpenWhispr requires HTTPS for custom endpoints but exempts private and loopback hosts. A shim on `http://localhost:8765` works over plain HTTP. A shim reachable on a public host must use HTTPS (put it behind a TLS reverse proxy, or terminate TLS in the shim).
+LocalWhispr requires HTTPS for custom endpoints but exempts private and loopback hosts. A shim on `http://localhost:8765` works over plain HTTP. A shim reachable on a public host must use HTTPS (put it behind a TLS reverse proxy, or terminate TLS in the shim).
 
 Plain `http://` is allowed for these hosts:
 
@@ -61,27 +61,20 @@ export STEP_API_KEY=sk-...
 python3 stepaudio_shim.py
 ```
 
-On Windows PowerShell:
+The StepAudio shim transcribes Chinese by default (`language: zh`) and ignores the language LocalWhispr forwards. Change the `language` value in `stepaudio_shim.py` for other languages.
 
-```powershell
-$env:STEP_API_KEY = "sk-..."
-python stepaudio_shim.py
-```
-
-The StepAudio shim transcribes Chinese by default (`language: zh`) and ignores the language OpenWhispr forwards. Change the `language` value in `stepaudio_shim.py` for other languages.
-
-Then in OpenWhispr:
+Then in LocalWhispr:
 
 1. Open **Settings → Transcription**
 2. Choose **Self-Hosted**
 3. Set **Server URL** to `http://localhost:8765`
 4. Optionally set **Model** (passed through as the `model` field; the StepAudio shim ignores it)
 
-The StepAudio shim reads `STEP_API_KEY` from the environment, not from OpenWhispr.
+The StepAudio shim reads `STEP_API_KEY` from the environment, not from LocalWhispr.
 
 ## Adapt it to another vendor
 
-Copy `shim_template.py` and replace the single `transcribe()` function with your vendor's call. Everything else (the HTTP server, the multipart parser, the ffmpeg transcode, the size guard, temp-file cleanup, the response shape) already matches what OpenWhispr expects, so you only touch the one function that talks to your backend. `stepaudio_shim.py` is a worked example of exactly that.
+Copy `shim_template.py` and replace the single `transcribe()` function with your vendor's call. Everything else (the HTTP server, the multipart parser, the ffmpeg transcode, the size guard, temp-file cleanup, the response shape) already matches what LocalWhispr expects, so you only touch the one function that talks to your backend. `stepaudio_shim.py` is a worked example of exactly that.
 
 ## Tests
 

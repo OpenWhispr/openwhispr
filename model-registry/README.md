@@ -1,21 +1,20 @@
-# OpenWhispr model registry
+# LocalWhispr model registry
 
-The list of models OpenWhispr desktop offers, kept as reviewed data in this folder of the main repository. A merged change here is signed and published, and installed apps pick it up without a new release. Provider integrations and native engines still ship in the app, so some models need app code as well; that code goes in the same pull request (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+The list of models LocalWhispr offers, kept as reviewed data in this folder. The app bundles it at build time and never fetches a newer list, so a change here reaches the app with the next build. Provider integrations and native engines ship in the app, so some models need app code as well; that code goes in the same change (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-Until November 2026 the registry was its own repository, `OpenWhispr/model-registry`. Its history is part of this repository's, and apps released before the move still read its `published` branch, which every publication from here is mirrored to.
+The registry started as OpenWhispr's, which signed and published it to installed apps. LocalWhispr keeps the data and its checks and dropped the publishing.
 
 ## Files
 
 - `registry/cloud-providers.json`: reasoning models for the existing cloud providers.
 - `registry/transcription-providers.json`: transcription models and their streaming flag.
-- `registry/enterprise-providers.json`: suggested models for Bedrock, Azure and Vertex, independent of tenant deployments and policy.
+- `registry/enterprise-providers.json`: suggested models for Bedrock, Azure and Vertex, independent of tenant deployments.
 - `registry/local-gguf.json`: local reasoning models and optional draft models.
 - `registry/whisper.json` / `registry/parakeet.json`: local transcription models.
 - `registry/legacy.json`: preserved compatibility data, not editable.
 - `registry/trusted-publishers.json`: Hugging Face organisations allowed to supply files.
-- `test/seed.json`: the catalog of the first app that read the registry, plus any provider added since (the floor every publication must keep).
-- `../src/models/`: the copy the desktop app bundles, generated from this folder by `npm run model-registry:sync` at the repository root. The desktop checks fail when it differs.
-- `compat/clients/<contract>/`: the catalog readers of released apps, which CI tests every catalog against.
+- `test/seed.json`: the oldest catalog the checks compare against (the floor every catalog must keep).
+- `../src/models/`: the copy the app bundles, generated from this folder by `npm run model-registry:sync` at the repository root. The checks fail when it differs.
 
 ## A model's lifecycle
 
@@ -25,11 +24,11 @@ Until November 2026 the registry was its own repository, `OpenWhispr/model-regis
 | Legacy | `"legacy": true` | Still works. Hidden from pickers unless it is the user's current choice or, for a local model, still downloaded. Can be set and cleared. |
 | Retired | `"retired": true`, optional `"replacement": "<id>"` | No longer works (the provider shut it down, or a file was withdrawn). Never listed. Selections move to the replacement, or the provider default, and the user is told. One way only. |
 
-Models are never deleted: retire them. Old caches and apps learn what happened from the retired entry. `minAppVersion` hides a new model from apps too old to use it, and stays fixed once published.
+Models are never deleted: retire them, so a saved selection learns what happened. `minAppVersion` hides a model from a build too old to use it.
 
-Each provider names its `defaultModel`, which must be active and can change at any time. List order is display order only.
+Each provider names its `defaultModel`, which must be active. List order is display order only.
 
-## Correcting a published model
+## Correcting a model
 
 Names, descriptions, lifecycle flags, defaults and order can change freely.
 
@@ -41,45 +40,14 @@ A downloadable file is located by its URL or Hugging Face revision and proven by
 
 A file without a hash can be given one first, then moved. File name, folder, engine type, quantization and context length identify the artifact and cannot change.
 
-Request settings (`tokenParam`, `supportsTemperature`, `supportsThinking`, `disableThinking`, `supportsVision`, `supportsTools`, `reasoningEffort`, `thinkingFloor`, `thinkingOff`) can change, but a wrong one breaks every request: check each one before merging.
+Request settings (`tokenParam`, `supportsTemperature`, `supportsThinking`, `disableThinking`, `supportsVision`, `supportsTools`, `reasoningEffort`, `thinkingFloor`, `thinkingOff`) can change, but a wrong one breaks every request: check each one against the provider's documentation.
 
-## What CI checks
+## Checks
 
-This repository's CI (`.github/workflows/ci.yml`) runs `npm run model-registry:verify` as part of `quality-check`: the app's bundled copy equals this folder, the catalog is valid, and every released reader accepts it. `npm test` runs this folder's tests with the app's.
+`npm run model-registry:verify` (part of `npm run quality-check`) checks that the app's bundled copy equals this folder and that the catalog is valid against `test/seed.json`. `npm test` runs this folder's tests with the app's.
 
-The online checks are not run by CI. Run them by hand before merging a change that adds or moves a download, or changes a request setting:
+`node model-registry/scripts/check-artifacts.cjs [ref]` is an online check to run by hand before committing a change that adds or moves a download: every download new or changed since `ref` (default `origin/main`) exists at its source with the declared hash and size. GGUF files must start with the GGUF header, and Hugging Face files must come from a trusted publisher.
 
-- `node model-registry/scripts/check-artifacts.cjs`: every new or changed download exists at its source with the declared hash and size. GGUF files must start with the GGUF header, and Hugging Face files must come from a trusted publisher.
-- `node model-registry/scripts/check-previous.cjs`: the catalog is a valid next step from the live publication.
+## How the app reads the catalog
 
-## How the app reads a publication
-
-Apps read leniently: a field they do not know is dropped, an entry they cannot understand is skipped on its own (the bundled copy stands in if there is one), and the rest still applies. Provider endpoints and membership always come from the app. Each publication signs `testedClientContracts`, the readers CI ran it through. An app applies a publication only when its own reader is listed, otherwise it keeps its bundled catalog and last good cache.
-
-When a change alters the reader (`lib/schema.cjs`, `lib/envelope.cjs` or `lib/registrySelection.js`), add the new reader under `compat/clients/` in the same pull request (see CONTRIBUTING.md). `npm run model-registry:verify` fails without it, so the pull request cannot merge.
-
-## Publication and recovery
-
-This repository does not publish the catalog. Installed apps read the publication on `OpenWhispr/openwhispr`'s `model-registry-published` branch; the rest of this section describes how that upstream repository publishes it.
-
-`Publish model registry` runs when a commit on `main` changes this folder, and never as part of an app release. It repeats the tests, the catalog validation and the reader and download checks in a job that has no key, waits for a reviewer in the protected `registry-publish` environment, then verifies the published branch, signs with Ed25519, and pushes to this repository's `model-registry-published` branch:
-
-- `v2/manifest.json`: the current publication. `v2/history/<n>.json` keeps every version.
-- `v2/schema.cjs`, `v2/envelope.cjs`, `v2/registrySelection.js`: the exact reader that published it.
-- `manifest.json` and `history/` at the root: the retired v1 format, frozen at version 3.
-
-A publication's source is the last commit that changed this folder, so an app merge neither republishes the catalog nor makes a waiting publication stale. A serialized, non-cancelling queue and a final "is this still the registry at the latest main?" check stop an older run from overwriting a newer publication. A commit that leaves the catalog, its reader and the readers it is tested with as published (documentation, tests, a dependency update) still starts a run, which publishes nothing: apps are not sent a new version of the same data.
-
-Apps released before the move read `OpenWhispr/model-registry`'s `published` branch. The last step of every run pushes the commit this repository serves to that branch, and the run fails if it cannot. Before publishing, a run also takes in any version that repository published itself, so there is one version sequence while both exist. Neither branch is copied on trust: before each push the run checks that the publication is signed by a pinned key, is the newest entry of a history that never lost or changed a version, is not older than what it replaces, and was signed from a registry commit on `main`.
-
-An app release bundles the signed publication of the catalog at its commit (`npm run model-registry:pin-release`). A release cut while a registry change is merged but not yet published fails with a message to approve the waiting publication first.
-
-To undo a bad publication quickly, run **Publish model registry** by hand (Actions → Publish model registry → Run workflow) with the version to restore. It republishes that version's data under a new number: models retired since stay retired, and models added since come back as legacy (hidden from new choices, still working for anyone already using them). A provider added since comes back with its models as legacy too. Then fix `main`, or its next publication will bring the bad data back. A model that must stop working for everyone (a broken file, a provider shutdown) is retired in a normal pull request instead.
-
-A publication must keep testing every reader the last one was tested with. To stop serving a very old app, list its contract in `compat/dropped-clients.json` in a reviewed pull request.
-
-## Keys
-
-`REGISTRY_SIGNING_KEY` and the two deploy keys (one that may update `model-registry-published`, one for the mirror) live only in the `registry-publish` environment, which is limited to `main` and needs a reviewer's approval for every run; pull requests and other workflows never see them. Only public keys are checked in (`trusted-keys.json`). A second, offline recovery key is held separately by the maintainer; switching the signer to it, or recovering from a stolen key, needs an app release that trusts the new key. Apps refuse a version number more than 10,000 above the one they hold, so a stolen key cannot lock them out with one huge number.
-
-This registry does not replace API inference routing, organisation policy catalogs, admin required-model choices or credential storage.
+At launch the app reads its bundled copy through `acceptCatalog` (`lib/schema.cjs`), keeps models the user already downloaded even if their entry is gone, and refuses downloads from publishers not in `registry/trusted-publishers.json`. Provider endpoints and membership always come from the app.

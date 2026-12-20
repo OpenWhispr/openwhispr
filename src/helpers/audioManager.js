@@ -191,6 +191,7 @@ import { sanitizeElevenLabsKeyterms } from "../utils/elevenLabsKeyterms.js";
 import { SCRIBE_SILENCE_MARKER } from "../utils/scribeSilence.js";
 import { normalizeAgentSelectionContext } from "../utils/agentSelectionContext";
 import { getAgentName } from "../utils/agentName";
+import { DEFAULT_AGENT_NAME } from "../config/constants";
 import { shouldDisplayDictationPreview } from "../utils/transcriptionPreview";
 import {
   buildSelectionEditSystemPrompt,
@@ -211,7 +212,6 @@ import {
   defaultStreamingProviderName,
   HOSTED_STT_MODEL,
   HOSTED_STT_PROVIDER,
-  hostedSttDetectedLanguageFields,
   resolveStreamingProviderName,
   buildStreamingSessionOptions,
 } from "./dictationStreamingRouting";
@@ -3873,7 +3873,7 @@ class AudioManager {
     const cleanupProvider = settings.cleanupProvider || "auto";
     const cleanupReachable = !!settings.useCleanupModel && !!cleanupModel;
     const agentName =
-      typeof window !== "undefined" && window.localStorage ? getAgentName() : "OpenWhispr";
+      typeof window !== "undefined" && window.localStorage ? getAgentName() : DEFAULT_AGENT_NAME;
 
     // A provider that cleaned the transcript itself (AssemblyAI Dictation) can
     // stand in for the cleanup step. Voice-assistant commands and translation
@@ -5605,7 +5605,7 @@ class AudioManager {
       this.onError?.({
         code: "NETWORK_ERROR",
         title: "streaming.errors.cloudUnreachable.title",
-        description: "Cloud unreachable — using local engine for this recording.",
+        description: "Transcription service unreachable — using the local engine for this recording.",
         messageKey: "streaming.errors.cloudUnreachable.fallback",
       });
       return { needsFallback: true };
@@ -6837,8 +6837,12 @@ class AudioManager {
     let batchWarning = null;
     let batchFallbackResult = null;
     let failureReport = null;
-    const detectedLanguageFields =
-      providerName === HOSTED_STT_PROVIDER ? hostedSttDetectedLanguageFields(hostedSttFinal) : {};
+    // A Hosted STT server may report the language it heard, which English
+    // spelling needs when dictation runs on auto.
+    const detectedLanguage =
+      providerName === HOSTED_STT_PROVIDER && typeof hostedSttFinal?.language === "string"
+        ? hostedSttFinal.language
+        : undefined;
     let scriptHandled = false;
     let finalizeStSettings = stSettings;
     let finalizeStTranslationRequested = this.translationRequested;
@@ -7097,7 +7101,7 @@ class AudioManager {
         });
         finalText = this.finalizeEnglishSpelling(finalText, finalizeStSettings, {
           transcriptLanguage,
-          detectedLanguage: detectedLanguageFields.sttDetectedLanguage,
+          detectedLanguage,
           effectiveTranslationRequested: finalizeStTranslationRequested,
         });
         if (wasCancelled()) return keepFencedTranscript();

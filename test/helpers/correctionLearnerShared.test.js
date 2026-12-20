@@ -84,9 +84,7 @@ function setupOrukeet(t) {
     databaseManager.db.close();
   });
 
-  for (const method of ["_setupRetentionCleanup", "_logDetectedGpus"]) {
-    t.mock.method(Ctor.prototype, method, () => {});
-  }
+  t.mock.method(Ctor.prototype, "_setupRetentionCleanup", () => {});
   const ipc = new Ctor(
     withHandlerState({
       databaseManager,

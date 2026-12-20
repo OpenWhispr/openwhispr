@@ -49,10 +49,11 @@ test("aliases, help section, repeated requests, plain opens and close reset have
     actions.openSettings();
     assert.equal(navigation.getState().section, "general");
   }
-  const helpNav = createSettingsNavigationStore();
-  helpNav.getState().openSettings("help");
-  assert.equal(helpNav.getState().section, "help", "Get Help section resolves directly");
-  assert.equal(createSettingsNavigationStore("help").getState().section, "help");
+  const systemNav = createSettingsNavigationStore();
+  systemNav.getState().openSettings("system");
+  assert.equal(systemNav.getState().section, "system", "a section resolves directly");
+  assert.equal(createSettingsNavigationStore("system").getState().section, "system");
+  assert.equal(createSettingsNavigationStore("help").getState().section, "general");
   assert.equal(createSettingsNavigationStore("unrecognized").getState().section, "general");
 });
 
@@ -72,7 +73,7 @@ test("onNamedNavigation fires for named opens and not for plain opens", (t) => {
   assert.equal(namedNavigations, 1);
   navigation.getState().openSettings();
   assert.equal(namedNavigations, 1);
-  navigation.getState().openSettings("help");
+  navigation.getState().openSettings("system");
   assert.equal(namedNavigations, 2);
 });
 
@@ -115,12 +116,6 @@ test("construction is write-free, preferences hydrate on first visit and clicks 
   );
   navigation.getState().openSettings("uploadTranscription");
   assert.equal(navigation.getState().speechTab, "upload", "explicit route still applies in memory");
-  navigation.getState().dismissGpuBanner();
-  assert.equal(
-    navigation.getState().gpuBannerDismissed,
-    true,
-    "dismissGpuBanner tolerates storage errors"
-  );
   storage.setItem = originalWrite;
   navigation.getState().setSettingsOpen(false);
   navigation.getState().selectSpeechTab("dictation");
@@ -170,18 +165,16 @@ test("scoped hosts cannot leak selected tabs, close state or actions into anothe
   );
 });
 
-test("ordinary page navigation does not clobber inactive preferences; banner dismissal survives close", (t) => {
+test("ordinary page navigation does not clobber inactive preferences", (t) => {
   const { storage } = installBrowserGlobals(t);
   const navigation = createSettingsNavigationStore("meetings");
   navigation.getState().persistCurrentTab();
   storage.setItem("settings.llmsTab", JSON.stringify("dictationTranslation"));
   navigation.getState().openSettings("general");
   assert.equal(storage.getItem("settings.llmsTab"), JSON.stringify("dictationTranslation"));
-  navigation.getState().dismissGpuBanner();
   navigation.getState().setSettingsOpen(false);
   navigation.getState().openSettings();
-  assert.equal(navigation.getState().gpuBannerDismissed, true);
-  assert.equal(createSettingsNavigationStore().getState().gpuBannerDismissed, true);
+  assert.equal(storage.getItem("settings.llmsTab"), JSON.stringify("dictationTranslation"));
 });
 
 test("explicit sub-tab requests, user sub-tab persistence across visits, and repeat deep links stay in sync", (t) => {

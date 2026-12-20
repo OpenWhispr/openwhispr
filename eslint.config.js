@@ -10,7 +10,7 @@ module.exports = [
       "*.min.js",
       "build/**",
       "src/**", // src has its own config
-      "model-registry/compat/**", // frozen copies of released catalog readers
+      "native/whisper-cpp/**", // upstream sources extracted by the native build
     ],
   },
   // Main process files (CommonJS)

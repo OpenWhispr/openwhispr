@@ -15,7 +15,7 @@ const K = "onboarding.rehaul.localSetup.";
 const DICTATION = "openwhispr-ribbon-1";
 const CLEANUP = "openwhispr-text-edit-2b-v1-q4_k_m";
 const ASSISTANT = "qwen3.5-4b-q4_k_m";
-const FACTORS = { whisper: 1.2, parakeet: 2.5, llm: 1.2, llamaVulkan: 2.5 };
+const FACTORS = { whisper: 1.2, parakeet: 2.5, llm: 1.2 };
 const PLENTY = 200e9;
 const BOTH_ON = { cleanup: true, assistant: true };
 
@@ -28,7 +28,6 @@ const mac = (o) => ({
   appleChip: { generation: 5, tier: "Pro" },
   memoryGb: 48,
   graphicsName: null,
-  gpu: null,
   parakeetSupported: true,
   systemLanguages: ["en"],
   ...o,
@@ -42,12 +41,10 @@ const pc = (o) => ({
   appleChip: null,
   memoryGb: 16,
   graphicsName: "Intel Iris Xe",
-  gpu: null,
   parakeetSupported: true,
   systemLanguages: ["en"],
   ...o,
 });
-const rtx = { name: "NVIDIA GeForce RTX 4060", vramMb: 8188 };
 
 function deferred() {
   let resolve;
@@ -84,10 +81,8 @@ function makeApi({
     parakeet: [],
     whisper: [],
     llm: [],
-    vulkan: 0,
     cancelParakeet: 0,
     cancelLlm: [],
-    cancelVulkan: 0,
   };
   const pending = {};
   const start = (family) => (id) => {
@@ -103,22 +98,15 @@ function makeApi({
     onWhisperDownloadProgress: listen("whisper"),
     onParakeetDownloadProgress: listen("parakeet"),
     onModelDownloadProgress: listen("llm"),
-    onLlamaVulkanDownloadProgress: () => () => {},
     modelGetActiveDownloads: async () => active,
     listWhisperModels: () => inventory.promise.then(() => listed(onDisk.whisper)),
     listParakeetModels: () => inventory.promise.then(() => listed(onDisk.parakeet)),
     modelGetAll: () =>
       inventory.promise.then(() => (onDisk.llm ?? []).map((id) => ({ id, isDownloaded: true }))),
-    getLlamaVulkanStatus: async () => ({ supported: true, downloaded: !!onDisk.pack }),
     getLocalSetupSpace: async () => ({ availableBytes, factors: FACTORS }),
     downloadWhisperModel: start("whisper"),
     downloadParakeetModel: start("parakeet"),
     modelDownload: start("llm"),
-    downloadLlamaVulkanBinary() {
-      calls.vulkan++;
-      pending.pack = deferred();
-      return pending.pack.promise;
-    },
     async cancelParakeetDownload() {
       calls.cancelParakeet++;
       return { success: true };
@@ -128,10 +116,6 @@ function makeApi({
     },
     async modelCancelDownload(id) {
       calls.cancelLlm.push(id);
-      return { success: true };
-    },
-    async cancelLlamaVulkanDownload() {
-      calls.cancelVulkan++;
       return { success: true };
     },
   };
@@ -374,37 +358,6 @@ test("rows keep one fixed height class from idle to finished", async (t) => {
   assert.deepEqual(heights(), fixed, "finished");
 });
 
-test("Windows 16 GB: the assistant reads as not enough memory, with no figures, cleanup starts off", async (t) => {
-  const s = await mount(t, { profile: pc() });
-  const assistant = s.row("assistant");
-  assert.ok(assistant.textContent.includes(`${K}unavailable.notEnoughMemory`));
-  assert.ok(assistant.textContent.includes(`${K}unavailable.exceedsMemory`), "no figures quoted");
-  assert.ok(!assistant.textContent.includes(`${K}unavailable.memoryComputer`));
-  assert.ok(!assistant.textContent.includes(`${K}description.`));
-  assert.ok(!assistant.textContent.includes("2.7 GB"), "an unavailable row shows no size");
-  const leaf = (text) => (n) =>
-    n.textContent === text && n.childNodes.every((child) => child.nodeType === 3);
-  const [heading] = elements(assistant, leaf(`${K}unavailable.notEnoughMemory`));
-  assert.match(cls(heading.parentNode), /whitespace-nowrap/, "the heading keeps one line");
-  assert.equal(s.switchOf("assistant"), undefined);
-  assert.ok(elements(assistant, (n) => n.textContent === "–").length, "a dash tile");
-
-  // Processor-only PCs: cleanup is offered but starts off, still saying what it does.
-  assert.equal(s.switchOf("cleanup").attributes["aria-checked"], "false");
-  assert.ok(s.row("cleanup").textContent.includes(`${K}description.cleanup`));
-  assert.ok(s.row("cleanup").textContent.includes(`${K}badge.optional`));
-  await s.click(s.button());
-  await s.finish(DICTATION);
-  assert.deepEqual(s.calls.llm, [], "nothing but dictation downloads");
-
-  const text = s.container.textContent;
-  assert.ok(text.includes(`${K}computer.windowsLaptop`));
-  assert.ok(text.includes(`${K}computer.processor`));
-  assert.ok(text.includes("Intel Core i5-1235U"));
-  assert.ok(text.includes("Intel Iris Xe"));
-  assert.ok(!text.includes(`${K}computer.chip`));
-});
-
 test("switching cleanup off dims it, keeps its line, drops it from the download", async (t) => {
   const s = await mount(t);
   const planRow = s.plan.rows.find((r) => r.id === "cleanup");
@@ -493,19 +446,6 @@ test("Proceed mid-download hands the rest to the background, which finishes it",
   await React.act(async () => s.pending[ASSISTANT].resolve({ success: true }));
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(ready, [CLEANUP, ASSISTANT]);
-});
-
-test("a model on disk is ready at Proceed even while its graphics pack downloads", async (t) => {
-  const profile = pc({ formFactor: "desktop", memoryGb: 32, gpu: rtx });
-  const s = await mount(t, { profile, onDisk: { parakeet: [DICTATION] } });
-  await s.click(s.button());
-  await s.finish(CLEANUP);
-  assert.equal(s.calls.vulkan, 1, "the pack follows cleanup's model");
-
-  await s.click(s.button());
-  assert.deepEqual(s.proceeded, [
-    { ready: { cleanup: true, assistant: false }, pending: ["assistant"] },
-  ]);
 });
 
 test("a failed dictation says why Proceed is locked and what to do, out loud", async (t) => {
@@ -704,7 +644,6 @@ test("unmount cancels the active item and starts nothing else", async (t) => {
   await s.unmount();
   assert.equal(s.calls.cancelParakeet, 1);
   assert.deepEqual(s.calls.llm, []);
-  assert.equal(s.calls.vulkan, 0);
 });
 
 test("Back keeps the tray claim until the transfer settles, so late errors stay out", async (t) => {
@@ -809,68 +748,6 @@ test("nothing is turned off to fit before the inventory has loaded", async (t) =
   assert.equal(ticks(s.row("dictation")).length + ticks(s.row("cleanup")).length, 2);
 });
 
-test("GPU cleanup row size includes the graphics pack, which is never named", async (t) => {
-  const profile = pc({
-    formFactor: "desktop",
-    memoryGb: 32,
-    gpu: rtx,
-    graphicsName: rtx.name,
-    processorName: "AMD Ryzen 7 7700",
-  });
-  // The real pack (~38 MB) rounds away inside "1.3 GB"; a bigger one shows where it lands.
-  const s = await mount(t, {
-    profile,
-    spokenLanguages: ["de"],
-    mapPlan: (p) => ({ ...p, graphicsPack: p.graphicsPack && { ...p.graphicsPack, bytes: 5e8 } }),
-  });
-  assert.ok(s.plan.graphicsPack, "a GPU plan carries the pack");
-  const cleanup = s.plan.rows.find((r) => r.id === "cleanup");
-  const assistant = s.plan.rows.find((r) => r.id === "assistant");
-  const withPack = s.setup.rowSizeLabel(cleanup, s.plan.graphicsPack);
-  assert.notEqual(withPack, s.setup.rowSizeLabel(cleanup, null));
-  assert.ok(s.row("cleanup").textContent.includes(withPack), s.row("cleanup").textContent);
-  assert.ok(s.row("assistant").textContent.includes(s.setup.rowSizeLabel(assistant, null)));
-  assert.doesNotMatch(s.container.textContent, /vulkan|graphics pack/i);
-  assert.ok(s.container.textContent.includes(`${K}computer.windowsDesktop`));
-  assert.ok(!s.container.textContent.includes("German"));
-
-  // Cleanup off: the pack moves to the assistant row, with its size.
-  await s.click(s.switchOf("cleanup"));
-  assert.ok(
-    s.row("assistant").textContent.includes(s.setup.rowSizeLabel(assistant, s.plan.graphicsPack))
-  );
-  assert.ok(s.row("cleanup").textContent.includes(s.setup.rowSizeLabel(cleanup, null)));
-});
-
-test("Windows 32 GB with AMD Radeon RX 9070 offers the assistant and cleanup on", async (t) => {
-  const rx9070 = { name: "AMD Radeon RX 9070", vramMb: 16384 };
-  const profile = pc({
-    formFactor: "desktop",
-    memoryGb: 32,
-    gpu: rx9070,
-    graphicsName: rx9070.name,
-    processorName: "AMD Ryzen 7 9800X3D",
-  });
-  const s = await mount(t, { profile });
-  assert.equal(s.plan.machineType, "pc-gpu");
-  assert.ok(s.plan.graphicsPack);
-  assert.equal(s.switchOf("cleanup").attributes["aria-checked"], "true");
-  assert.equal(s.switchOf("assistant").attributes["aria-checked"], "true");
-  assert.ok(!s.row("assistant").textContent.includes(`${K}unavailable.notEnoughMemory`));
-  assert.ok(s.container.textContent.includes("AMD Radeon RX 9070"));
-});
-
-test("ComputerCard falls back to profile.gpu.name when graphicsName is null", async (t) => {
-  const profile = pc({
-    formFactor: "desktop",
-    memoryGb: 32,
-    graphicsName: null,
-    gpu: { name: "AMD GPU", vramMb: 16384 },
-  });
-  const s = await mount(t, { profile });
-  assert.ok(s.container.textContent.includes("AMD GPU"));
-});
-
 test("the placeholder holds the card's frame and can show a message", async (t) => {
   const s = await mount(t);
   const rowHeights = new Set(
@@ -912,11 +789,6 @@ test("header helpers name the computer and join the languages", async (t) => {
   const t1 = (key) => key;
   assert.equal(step.localSetupComputerName(mac(), t1), "MacBook Pro");
   assert.equal(step.localSetupComputerName(mac({ name: null }), t1), `${K}computer.mac`);
-  assert.equal(step.localSetupComputerName(pc(), t1), `${K}computer.windowsLaptop`);
-  assert.equal(
-    step.localSetupComputerName(pc({ platform: "linux", formFactor: "desktop" }), t1),
-    `${K}computer.linuxDesktop`
-  );
   assert.equal(step.localSetupLanguageLabel(["en"], "en"), "English");
   assert.equal(step.localSetupLanguageLabel(["es", "ja"], "en"), "Spanish and Japanese");
   assert.equal(

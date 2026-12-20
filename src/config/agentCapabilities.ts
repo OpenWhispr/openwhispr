@@ -1,7 +1,5 @@
-import { DOCS_ORIGIN } from "../helpers/productHelpFallback";
 import type { ConnectionTarget } from "../types/agentInteractions";
 import type { CalendarProvider } from "../utils/calendarConnect";
-import { getCachedPlatform } from "../utils/platform";
 import {
   getCalendarOAuthAvailability,
   type CalendarOAuthAvailability,
@@ -86,7 +84,7 @@ export const CONNECTION_TARGET_NAMES: Readonly<Record<ConnectionTarget, string>>
 
 /**
  * The calendar providers that can be connected: Google and Outlook only when
- * this build has their OAuth client, Apple Calendar only on macOS.
+ * this build has their OAuth client, and Apple Calendar.
  */
 export function calendarProviders(
   availability: CalendarOAuthAvailability = getCalendarOAuthAvailability()
@@ -94,7 +92,7 @@ export function calendarProviders(
   const providers: CalendarProvider[] = [];
   if (availability.google) providers.push("google");
   if (availability.microsoft) providers.push("microsoft");
-  if (getCachedPlatform() === "darwin") providers.push("apple");
+  providers.push("apple");
   return providers;
 }
 
@@ -184,7 +182,7 @@ function describeOne({ name, reason, where }: UnavailableCapability): string {
     case "needsReconnect":
       return `${name}: the connection has expired; the user can reconnect it${at}.`;
     case "modelTooSmall":
-      return `${name}: the selected model runs without tools (small or unrecognized local models do); the user can choose a larger model or a cloud provider${at}. For OpenWhispr product questions, the user can open ${DOCS_ORIGIN} or inspect their current settings in Settings. You can still use anything already in this prompt, such as note text, and write any text the user asks for.`;
+      return `${name}: the selected model runs without tools (small or unrecognized local models do); the user can choose a larger model or a cloud provider${at}. For LocalWhispr product questions, the user can check their current settings in Settings. You can still use anything already in this prompt, such as note text, and write any text the user asks for.`;
   }
 }
 

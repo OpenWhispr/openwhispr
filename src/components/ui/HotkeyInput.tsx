@@ -2,12 +2,11 @@ import React, { useState, useCallback, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Trash2 } from "../icons";
 import {
+  formatHotkeyKeys,
   formatHotkeyLabel,
-  formatHotkeyLabelForPlatform,
   isGlobeLikeHotkey,
   sidedModifierToken,
 } from "../../utils/hotkeys";
-import { getPlatform, type Platform } from "../../utils/platform";
 import {
   hasMetModifierOnlyHoldThreshold,
   heldModifiersAfterKeyDown,
@@ -167,12 +166,12 @@ const MODIFIER_CODE_STEM: Record<ModifierKind, string> = {
 };
 
 /** Token for a modifier whose side is unknown, e.g. one held before capture began. */
-function sidelessModifierToken(kind: ModifierKind, platform: Platform): string {
+function sidelessModifierToken(kind: ModifierKind): string {
   switch (kind) {
     case "ctrl":
       return "Control";
     case "meta":
-      return platform === "darwin" ? "Command" : "Super";
+      return "Command";
     case "alt":
       return "Alt";
     default:
@@ -180,22 +179,18 @@ function sidelessModifierToken(kind: ModifierKind, platform: Platform): string {
   }
 }
 
-function heldModifierToken(
-  kind: ModifierKind,
-  code: string | undefined,
-  platform: Platform
-): string {
-  return (code && sidedModifierToken(code, platform)) || sidelessModifierToken(kind, platform);
+function heldModifierToken(kind: ModifierKind, code: string | undefined): string {
+  return (code && sidedModifierToken(code)) || sidelessModifierToken(kind);
 }
 
 /**
  * Chip label for a held token. "Fn" is spelled out rather than passed through
- * formatHotkeyLabelForPlatform, which resolves it to the "Globe/Fn" name a
+ * formatHotkeyKeys, which resolves it to the "Globe/Fn" name a
  * stored hotkey gets — too long for a chip that sits beside "+ key" and reads
  * as a second key rather than the one the user is holding.
  */
-function heldModifierLabel(token: string, platform: Platform): string {
-  return token === "Fn" ? "Fn" : formatHotkeyLabelForPlatform(token, platform);
+function heldModifierLabel(token: string): string {
+  return token === "Fn" ? "Fn" : formatHotkeyKeys(token);
 }
 
 /** Outcome of releasing a modifier-only chord: a hotkey, a reason it cannot be
@@ -231,20 +226,14 @@ function mapKeyboardEventToHotkey(e: KeyboardEvent, held?: HeldModifiers): strin
     return null;
   }
 
-  const platform = getPlatform();
   const modifiers: string[] = [];
   const ctrl = e.ctrlKey || Boolean(held?.ctrl);
   const meta = e.metaKey || Boolean(held?.meta);
   const alt = e.altKey || Boolean(held?.alt);
   const shift = e.shiftKey || Boolean(held?.shift);
 
-  if (platform === "darwin") {
-    if (ctrl) modifiers.push("Control");
-    if (meta) modifiers.push("Command");
-  } else {
-    if (ctrl) modifiers.push("Control");
-    if (meta) modifiers.push("Super");
-  }
+  if (ctrl) modifiers.push("Control");
+  if (meta) modifiers.push("Command");
 
   if (alt) modifiers.push("Alt");
   if (shift) modifiers.push("Shift");
@@ -285,8 +274,6 @@ export function HotkeyInput({
     shift: false,
   });
   const modifierCodesRef = useRef<Partial<Record<ModifierKind, string>>>({});
-  const platform = getPlatform();
-  const isMac = platform === "darwin";
 
   const resolveModifierOnlyCapture = useCallback(
     (
@@ -300,29 +287,28 @@ export function HotkeyInput({
       // free for ordinary chords.
       if (heldKinds.length === 1) {
         const kind = heldKinds[0];
-        const token = heldModifierToken(kind, codes[kind], platform);
+        const token = heldModifierToken(kind, codes[kind]);
         if (token.startsWith("Right")) {
           return { kind: "hotkey", hotkey: token };
         }
-        const rightSideToken =
-          sidedModifierToken(`${MODIFIER_CODE_STEM[kind]}Right`, platform) ?? token;
+        const rightSideToken = sidedModifierToken(`${MODIFIER_CODE_STEM[kind]}Right`) ?? token;
         return {
           kind: "needsRightSide",
-          held: formatHotkeyLabelForPlatform(token, platform),
-          rightSide: formatHotkeyLabelForPlatform(rightSideToken, platform),
+          held: formatHotkeyKeys(token),
+          rightSide: formatHotkeyKeys(rightSideToken),
         };
       }
 
       if (heldKinds.length >= 2) {
         return {
           kind: "hotkey",
-          hotkey: heldKinds.map((kind) => sidelessModifierToken(kind, platform)).join("+"),
+          hotkey: heldKinds.map((kind) => sidelessModifierToken(kind)).join("+"),
         };
       }
 
       return null;
     },
-    [platform]
+    []
   );
 
   const clearFnHeld = useCallback(() => {
@@ -410,15 +396,9 @@ export function HotkeyInput({
 
       const codes = modifierCodesRef.current;
       const held: string[] = [];
-      const holdKind = (kind: ModifierKind) =>
-        held.push(heldModifierToken(kind, codes[kind], platform));
-      if (isMac) {
-        if (heldNow.meta) holdKind("meta");
-        if (heldNow.ctrl) holdKind("ctrl");
-      } else {
-        if (heldNow.ctrl) holdKind("ctrl");
-        if (heldNow.meta) holdKind("meta");
-      }
+      const holdKind = (kind: ModifierKind) => held.push(heldModifierToken(kind, codes[kind]));
+      if (heldNow.meta) holdKind("meta");
+      if (heldNow.ctrl) holdKind("ctrl");
       if (heldNow.alt) holdKind("alt");
       if (heldNow.shift) holdKind("shift");
       if (fnHeldRef.current) held.push("Fn");
@@ -437,7 +417,7 @@ export function HotkeyInput({
       }
       // If no base key, modifiers are held - don't finalize yet
     },
-    [disabled, isMac, platform, finalizeCapture, onValidationError]
+    [disabled, finalizeCapture, onValidationError]
   );
 
   const handleKeyUp = useCallback(
@@ -543,19 +523,9 @@ export function HotkeyInput({
 
   useEffect(() => {
     if (!autoFocus) return;
-    let cancelled = false;
     let frame: number | null = null;
 
-    const focusCaptureSurface = async (onlyIfPageFocusIsUnclaimed = false) => {
-      if (platform === "win32") {
-        // On Windows, focusing a DOM node does not bring an inactive native
-        // window to the foreground. Main restores/focuses the BrowserWindow as
-        // part of this handshake; waiting for it makes the first chord reliable.
-        const listening = window.electronAPI?.setHotkeyListeningMode?.(true);
-        if (listening) await listening.catch(() => undefined);
-      }
-      if (cancelled) return;
-
+    const focusCaptureSurface = (onlyIfPageFocusIsUnclaimed = false) => {
       if (frame !== null) cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         frame = null;
@@ -569,20 +539,19 @@ export function HotkeyInput({
       });
     };
 
-    void focusCaptureSurface();
-    const handleWindowFocus = () => void focusCaptureSurface(true);
+    focusCaptureSurface();
+    const handleWindowFocus = () => focusCaptureSurface(true);
     const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") void focusCaptureSurface(true);
+      if (document.visibilityState === "visible") focusCaptureSurface(true);
     };
     window.addEventListener("focus", handleWindowFocus);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
-      cancelled = true;
       window.removeEventListener("focus", handleWindowFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [autoFocus, platform]);
+  }, [autoFocus]);
 
   useEffect(() => {
     onHeldModifiersChange?.(activeModifiers.join("+"));
@@ -596,7 +565,7 @@ export function HotkeyInput({
   }, []);
 
   useEffect(() => {
-    if (!isCapturing || !isMac) return;
+    if (!isCapturing) return;
 
     const disposeDown = window.electronAPI?.onGlobeKeyPressed?.(() => {
       setValidationWarning(null);
@@ -619,7 +588,7 @@ export function HotkeyInput({
       disposeDown?.();
       disposeUp?.();
     };
-  }, [isCapturing, isMac, finalizeCapture]);
+  }, [isCapturing, finalizeCapture]);
 
   const displayValue = formatHotkeyLabel(value);
   const isGlobe = isGlobeLikeHotkey(value);
@@ -716,7 +685,7 @@ export function HotkeyInput({
                       key={token}
                       className="px-2.5 py-1 bg-brand-solid/10 border border-brand-solid/20 rounded-sm text-xs font-semibold text-brand-solid"
                     >
-                      {heldModifierLabel(token, platform)}
+                      {heldModifierLabel(token)}
                     </kbd>
                   ))}
                   <span className="text-brand-solid/50 text-sm font-medium">+</span>
@@ -726,9 +695,7 @@ export function HotkeyInput({
                 )}
               </div>
             ) : (
-              <span className="text-xs text-secondary">
-                {isMac ? t("hotkeyInput.pressAnyKeyMac") : t("hotkeyInput.pressAnyKey")}
-              </span>
+              <span className="text-xs text-secondary">{t("hotkeyInput.pressAnyKeyMac")}</span>
             )}
             {validationWarning && (
               <div className="flex items-center gap-1.5 mt-2 px-3 py-1.5 rounded-md bg-amber-solid/8 border border-amber-solid/20 dark:bg-amber-solid/12 dark:border-amber-solid/25">
@@ -828,7 +795,7 @@ export function HotkeyInput({
                         key={token}
                         className="px-2 py-0.5 bg-brand-solid/10 border border-brand-solid/20 rounded-sm text-xs font-semibold text-brand-solid"
                       >
-                        {heldModifierLabel(token, platform)}
+                        {heldModifierLabel(token)}
                       </kbd>
                     ))}
                   </span>
@@ -837,9 +804,7 @@ export function HotkeyInput({
                   </span>
                 </div>
               ) : (
-                <span className="text-xs text-secondary">
-                  {isMac ? t("hotkeyInput.tryShortcutMac") : t("hotkeyInput.tryShortcut")}
-                </span>
+                <span className="text-xs text-secondary">{t("hotkeyInput.tryShortcutMac")}</span>
               )}
             </div>
             {validationWarning && (

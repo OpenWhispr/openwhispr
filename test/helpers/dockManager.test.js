@@ -28,41 +28,17 @@ Module._load = function loadDockManagerWithStubs(request, parent, isMain) {
 const dockManager = require("../../src/helpers/dockManager");
 Module._load = originalLoad;
 
-function onPlatform(platform, run) {
-  const originalPlatform = process.platform;
-  Object.defineProperty(process, "platform", { value: platform });
+test("the Dock icon is only shown or hidden when the control panel changes state", () => {
   dock.visible = true;
   dock.calls = [];
-  try {
-    run();
-  } finally {
-    Object.defineProperty(process, "platform", { value: originalPlatform });
-  }
-}
+  dockManager.init();
+  dockManager.setControlPanelVisible(true);
+  // A second open (Dock-icon click, deep link, Cmd+,) while the panel is up
+  // must not show the icon again: on an active app that hands activation to
+  // the Dock.
+  dockManager.setControlPanelVisible(true);
+  dockManager.setControlPanelVisible(false);
+  dockManager.setControlPanelVisible(true);
 
-test("the Dock icon is only shown or hidden when the control panel changes state", () => {
-  onPlatform("darwin", () => {
-    dockManager.init();
-    dockManager.setControlPanelVisible(true);
-    // A second open (Dock-icon click, deep link, Cmd+,) while the panel is up
-    // must not show the icon again: on an active app that hands activation to
-    // the Dock.
-    dockManager.setControlPanelVisible(true);
-    dockManager.setControlPanelVisible(false);
-    dockManager.setControlPanelVisible(true);
-
-    assert.deepEqual(dock.calls, ["hide", "show", "hide", "show"]);
-  });
-});
-
-test("the Dock icon is left alone outside macOS", () => {
-  for (const platform of ["win32", "linux"]) {
-    onPlatform(platform, () => {
-      dockManager.init();
-      dockManager.setControlPanelVisible(true);
-      dockManager.setControlPanelVisible(false);
-
-      assert.deepEqual(dock.calls, []);
-    });
-  }
+  assert.deepEqual(dock.calls, ["hide", "show", "hide", "show"]);
 });

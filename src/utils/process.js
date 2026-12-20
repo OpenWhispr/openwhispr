@@ -1,43 +1,23 @@
 const { spawn } = require("child_process");
 
 /**
- * Cross-platform process termination
- * Windows doesn't support SIGTERM/SIGKILL signals the same way Unix does
+ * Send a signal to a child process, ignoring one that has already exited.
  * @param {ChildProcess} proc - The process to kill
  * @param {string} signal - Signal name ('SIGTERM' or 'SIGKILL')
- * @param {string} platform - Platform to kill for (defaults to process.platform)
  */
-function killProcess(proc, signal = "SIGTERM", platform = process.platform) {
+function killProcess(proc, signal = "SIGTERM") {
   if (!proc || proc.exitCode !== null) return;
 
   try {
-    if (platform === "win32") {
-      // Without a pid there is nothing for taskkill to target; kill() still works.
-      if (signal === "SIGKILL" && proc.pid != null) {
-        const taskkill = spawn("taskkill", ["/pid", proc.pid.toString(), "/f", "/t"], {
-          stdio: "ignore",
-          windowsHide: true,
-        });
-        taskkill.on("error", () => {});
-      } else {
-        proc.kill();
-      }
-    } else {
-      proc.kill(signal);
-    }
+    proc.kill(signal);
   } catch (e) {
     // Process may already be dead
   }
 }
 
-// Signals the whole process group on Unix so grandchildren get reaped too.
-// Windows' killProcess already passes /T, which covers the descendant tree.
+// Signals the whole process group so grandchildren get reaped too.
 function killProcessGroup(proc, signal = "SIGTERM") {
   if (!proc || proc.exitCode !== null) return;
-  if (process.platform === "win32") {
-    killProcess(proc, signal);
-    return;
-  }
   try {
     process.kill(-proc.pid, signal);
   } catch {

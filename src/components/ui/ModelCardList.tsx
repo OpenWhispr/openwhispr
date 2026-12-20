@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "./button";
 import { cn } from "../lib/utils";
 import type { ColorScheme } from "../../utils/modelPickerStyles";
-import { createExternalLinkHandler, withUtm } from "../../utils/externalLinks";
+import { createExternalLinkHandler } from "../../utils/externalLinks";
 import { isListedModel } from "../../models/legacyModels";
 
 export interface ModelCardOption {
@@ -85,7 +85,7 @@ export function ModelCard({
   const modelIsCancelling = model.isCancelling ?? false;
   const isLegacy = Boolean(model.legacy);
   const isSelectable = !isLegacy && (!isLocalMode || (isDownloaded && !isSelected));
-  const specHref = model.specUrl ? withUtm(model.specUrl, "model_spec") : undefined;
+  const specHref = model.specUrl || undefined;
 
   const handleCardClick = () => {
     if (isSelectable) onSelect(model.value);

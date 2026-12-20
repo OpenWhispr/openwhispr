@@ -3,8 +3,8 @@ import type { TFunction } from "i18next";
 import type { ToastContextType } from "../components/ui/useToast";
 
 /**
- * Surfaces main-process notifications (hotkey fallback/failure, a blocked
- * Windows key listener, GPU fallback, learned dictionary corrections) as toasts
+ * Surfaces main-process notifications (hotkey fallback/failure, learned
+ * dictionary corrections) as toasts
  * in the dictation window.
  */
 export function useMainProcessNotifications({
@@ -38,64 +38,6 @@ export function useMainProcessNotifications({
       });
     };
     const unsubscribeFailed = window.electronAPI?.onHotkeyRegistrationFailed?.(showHotkeyFailure);
-    // evdev can reject several restored shortcuts before this window mounts.
-    const takeLinuxRefusals = async () => {
-      const refusals = await window.electronAPI?.takeLinuxHotkeyRefusals?.();
-      refusals?.forEach(showHotkeyFailure);
-    };
-    const unsubscribeLinuxRefusals = window.electronAPI?.onLinuxHotkeyUnrecognized?.(() => {
-      void takeLinuxRefusals();
-    });
-    void takeLinuxRefusals();
-
-    // Recorded when the helper was blocked and dictation switched to a Tap
-    // shortcut, often before this window listens, so it is taken from main on
-    // mount and on the push. Taking it clears it, so it shows once even if this
-    // effect was cleaned up meanwhile (StrictMode remounts). Without a shortcut,
-    // the hotkey failure toast above already explains it.
-    const takeListenerBlockedNotice = async () => {
-      const notice = await window.electronAPI?.getPendingWindowsListenerBlocked?.();
-      if (!notice?.hotkey) return;
-      toast({
-        title: t("app.toasts.keyListenerBlocked.title"),
-        description: notice.message,
-        duration: 12000,
-      });
-    };
-    void takeListenerBlockedNotice();
-    const unsubscribeListenerBlocked = window.electronAPI?.onWindowsPushToTalkUnavailable?.(
-      (data) => {
-        if (data.reason === "startup_failed") void takeListenerBlockedNotice();
-      }
-    );
-
-    const showGpuFallbackToast = () => {
-      let toastId: string;
-      toastId = toast({
-        title: t("app.toasts.gpuFallback.title"),
-        description: t("app.toasts.gpuFallback.description"),
-        duration: 10000,
-        actions: [
-          {
-            label: t("app.toasts.gpuFallback.retry"),
-            icon: "retry",
-            dismissOnClick: false,
-            onClick: async () => {
-              try {
-                const result = await window.electronAPI?.whisperGpuRetry?.();
-                if (result?.success) dismiss(toastId);
-              } catch {
-                // silently fail — toast stays up for another attempt
-              }
-            },
-          },
-        ],
-      });
-    };
-    const unsubscribeCudaFallback =
-      window.electronAPI?.onCudaFallbackNotification?.(showGpuFallbackToast);
-    const unsubscribeGpuFallback =
-      window.electronAPI?.onGpuFallbackNotification?.(showGpuFallbackToast);
 
     const unsubscribeCorrections = window.electronAPI?.onCorrectionsLearned?.((words) => {
       if (words && words.length > 0) {
@@ -126,10 +68,6 @@ export function useMainProcessNotifications({
     return () => {
       unsubscribeFallback?.();
       unsubscribeFailed?.();
-      unsubscribeLinuxRefusals?.();
-      unsubscribeListenerBlocked?.();
-      unsubscribeCudaFallback?.();
-      unsubscribeGpuFallback?.();
       unsubscribeCorrections?.();
     };
   }, [toast, dismiss, t]);

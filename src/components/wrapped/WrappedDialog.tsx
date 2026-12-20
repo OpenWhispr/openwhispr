@@ -15,7 +15,6 @@ import { isArrowKey, logicalArrowKey } from "../../lib/arrowKeys";
 import { ArrowLeft, ArrowRight, RotateCcw, X } from "../icons";
 import { cn } from "../lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
-import { blurBehindOverlays } from "../ui/overlayBlur";
 import { hasLayerAbove } from "../ui/useDismissGuard";
 import WrappedSlideHero from "./WrappedSlideHero";
 import {
@@ -488,10 +487,7 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label={t("common.close")}
-              className={cn(
-                "flex h-7 w-7 items-center justify-center rounded-full opacity-85 transition-all hover:scale-105 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80",
-                blurBehindOverlays && "backdrop-blur-md"
-              )}
+              className="flex h-7 w-7 items-center justify-center rounded-full opacity-85 backdrop-blur-md transition-all hover:scale-105 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               style={{
                 background: palette.darkText ? "rgba(0,0,0,0.12)" : "rgba(0,0,0,0.34)",
                 color: palette.darkText ? "#111115" : "#FFFFFF",

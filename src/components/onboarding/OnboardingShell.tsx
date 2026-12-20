@@ -1,12 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { OnboardingProgressState } from "./flow";
-import { ArrowLeft, Copy, Minus, Square, X } from "../icons";
+import { ArrowLeft } from "../icons";
 import { Button } from "../ui/button";
 import { BRAND_GLASS_SURFACE } from "../ui/gradientCircle";
 import { cn } from "../lib/utils";
 import { useTranslation } from "react-i18next";
-import { getPlatform } from "../../utils/platform";
-import { useWindowControls } from "../../hooks/useWindowControls";
 import { DitheredHero } from "./DitheredHero";
 import { OnboardingLanguageSwitcher } from "./OnboardingLanguageSwitcher";
 // Imported (not referenced by path) so Vite fingerprints it and it resolves
@@ -34,68 +32,8 @@ interface OnboardingShellProps {
 interface CompactOnboardingFrameProps {
   children: ReactNode;
   showBrandMark?: boolean;
-  showLegalNotice?: boolean;
-  /**
-   * AuthenticationStep and EmailVerificationStep also render inside the control
-   * panel's SignInDialog, where the compact window chrome makes no sense: the
-   * min-h-screen surface would blow out the dialog, and the --onboarding-*
-   * tokens only exist inside .onboarding-canvas. Embedded drops the chrome and
-   * lets the dialog size to its content.
-   */
+  /** Hide the compact chrome when embedding in a dialog. */
   embedded?: boolean;
-}
-
-/**
- * Window controls for the frameless window on Windows and Linux — macOS uses
- * its native traffic lights, so OnboardingShell skips rendering this there.
- * Close hides to the tray; the persisted session resumes the flow on reopen,
- * so this is never a way to lose progress.
- */
-function OnboardingWindowControls() {
-  const { t } = useTranslation();
-  const { isMaximized, minimize, toggleMaximize, close } = useWindowControls();
-
-  const minimizeLabel = t("windowControls.minimize");
-  const maximizeLabel = t(isMaximized ? "windowControls.restore" : "windowControls.maximize");
-  const closeLabel = t("windowControls.close");
-  const buttonClass =
-    "inline-flex size-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 text-[var(--onboarding-text-secondary)] hover:bg-[var(--onboarding-surface-tertiary)] focus-visible:ring-[color-mix(in_srgb,var(--onboarding-accent)_30%,transparent)]";
-
-  return (
-    <div className="flex items-center gap-1">
-      <button
-        type="button"
-        onClick={minimize}
-        title={minimizeLabel}
-        aria-label={minimizeLabel}
-        className={buttonClass}
-      >
-        <Minus className="size-4" aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        onClick={toggleMaximize}
-        title={maximizeLabel}
-        aria-label={maximizeLabel}
-        className={buttonClass}
-      >
-        {isMaximized ? (
-          <Copy className="size-4" aria-hidden="true" />
-        ) : (
-          <Square className="size-3.5" aria-hidden="true" />
-        )}
-      </button>
-      <button
-        type="button"
-        onClick={close}
-        title={closeLabel}
-        aria-label={closeLabel}
-        className={buttonClass}
-      >
-        <X className="size-4" aria-hidden="true" />
-      </button>
-    </div>
-  );
 }
 
 export function OnboardingProgress({ index, total }: { index: number; total: number }) {
@@ -246,9 +184,7 @@ export default function OnboardingShell({
           aria-hidden="true"
         />
       )}
-      {/* Physical top-right chrome (dir="ltr") keeps window controls pinned to
-          the corner in OS order and keeps the switcher opposite macOS traffic
-          lights even when Arabic (RTL) is active. */}
+      {/* Keep the switcher opposite the traffic lights in both layout directions. */}
       <div
         dir="ltr"
         className="absolute right-3 top-3 z-[60] flex items-center gap-1.5"
@@ -256,7 +192,6 @@ export default function OnboardingShell({
         data-no-window-drag=""
       >
         <OnboardingLanguageSwitcher compact={compact} />
-        {getPlatform() !== "darwin" && <OnboardingWindowControls />}
       </div>
 
       <div
@@ -358,11 +293,8 @@ export default function OnboardingShell({
 export function CompactOnboardingFrame({
   children,
   showBrandMark = true,
-  showLegalNotice = true,
   embedded = false,
 }: CompactOnboardingFrameProps) {
-  const { t } = useTranslation();
-
   if (embedded) return <div className="onboarding-embedded-auth">{children}</div>;
 
   return (
@@ -387,30 +319,6 @@ export function CompactOnboardingFrame({
       <div className="relative z-10 mx-auto flex w-full max-w-[30rem] flex-1 flex-col">
         {children}
       </div>
-
-      {showLegalNotice && (
-        <p className="relative z-10 mx-auto mt-auto w-full max-w-sm shrink-0 px-2 pb-4 pt-5 text-center text-xs leading-[18px] text-[var(--onboarding-text-secondary)]">
-          {t("auth.legal.prefix")}{" "}
-          <a
-            href="https://openwhispr.com/terms"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[var(--onboarding-link)] transition-colors hover:opacity-80"
-          >
-            {t("auth.legal.terms")}
-          </a>{" "}
-          {t("auth.legal.and")}{" "}
-          <a
-            href="https://openwhispr.com/privacy"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[var(--onboarding-link)] transition-colors hover:opacity-80"
-          >
-            {t("auth.legal.privacy")}
-          </a>
-          {t("auth.legal.suffix")}
-        </p>
-      )}
     </section>
   );
 }
@@ -424,10 +332,11 @@ export function BrandMark({ className = "" }: { className?: string }) {
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
     >
-      <circle cx="512" cy="512" r="314" stroke="currentColor" strokeWidth="74" />
-      <path d="M512 383V641" stroke="currentColor" strokeWidth="74" strokeLinecap="round" />
-      <path d="M627 457V568" stroke="currentColor" strokeWidth="74" strokeLinecap="round" />
-      <path d="M397 457V568" stroke="currentColor" strokeWidth="74" strokeLinecap="round" />
+      <rect x="126" y="374" width="108" height="277" rx="54" fill="currentColor" />
+      <rect x="292" y="236" width="108" height="553" rx="54" fill="currentColor" />
+      <rect x="458" y="111" width="108" height="802" rx="54" fill="currentColor" />
+      <rect x="624" y="236" width="108" height="553" rx="54" fill="currentColor" />
+      <rect x="790" y="374" width="108" height="277" rx="54" fill="currentColor" />
     </svg>
   );
 }

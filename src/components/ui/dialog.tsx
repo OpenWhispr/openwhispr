@@ -4,7 +4,6 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "../icons";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
-import { blurBehindOverlays } from "./overlayBlur";
 import { DialogDismissalsContext, useDismissGuard, useReturnFocus } from "./useDismissGuard";
 
 function Dialog(props: React.ComponentProps<typeof DialogPrimitive.Root>): React.JSX.Element {
@@ -36,8 +35,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-state-scrim data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
-      blurBehindOverlays && "backdrop-blur-lg",
+      "fixed inset-0 z-50 bg-state-scrim backdrop-blur-lg data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
       className
     )}
     {...props}

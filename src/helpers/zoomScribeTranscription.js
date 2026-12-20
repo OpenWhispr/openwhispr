@@ -4,7 +4,6 @@ import {
   ZOOM_SCRIBE_BODY_LIMIT_BYTES,
   ZOOM_SCRIBE_DOCUMENTED_MIME_TYPES,
   ZOOM_SCRIBE_FAST_URL,
-  ZOOM_SCRIBE_TRACKING_PREFIX,
   buildFastRequestBody,
   normalizeZoomScribeModel,
   parseFastResponse,
@@ -56,7 +55,7 @@ async function postFast({ apiKey, bodyJson, model, proxyFetch, signal, timeoutMs
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
-        "x-zm-trackingid": `${ZOOM_SCRIBE_TRACKING_PREFIX}${randomUUID()}`,
+        "x-zm-trackingid": randomUUID(),
       },
       body: bodyJson,
     });

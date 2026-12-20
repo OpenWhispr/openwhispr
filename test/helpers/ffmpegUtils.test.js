@@ -213,7 +213,7 @@ test(
     const safeTempPath = require.resolve("../../src/helpers/safeTempDir");
     const previousTmpdir = process.env.TMPDIR;
     const sharedTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-merge-shared-"));
-    if (process.platform !== "win32") fs.chmodSync(sharedTemp, 0o1777);
+    fs.chmodSync(sharedTemp, 0o1777);
     process.env.TMPDIR = sharedTemp;
     delete require.cache[safeTempPath];
     t.after(() => {
@@ -245,7 +245,7 @@ test(
     const realWriteFileSync = fs.writeFileSync;
     t.mock.method(fs, "mkdtempSync", (prefix, ...args) => {
       const created = realMkdtempSync(prefix, ...args);
-      if (path.basename(created).startsWith("openwhispr-audio-merge-")) mergeDir = created;
+      if (path.basename(created).startsWith("localwhispr-audio-merge-")) mergeDir = created;
       return created;
     });
     t.mock.method(fs, "writeFileSync", (filePath, data, options) => {
@@ -264,10 +264,8 @@ test(
     assert.ok(merged.length > 0);
     assert.ok(mergeDir);
     assert.equal(path.dirname(mergeDir), expectedParent);
-    if (process.platform !== "win32") {
-      assert.notEqual(expectedParent, sharedTemp);
-      assert.equal(fs.lstatSync(expectedParent).mode & 0o777, 0o700);
-    }
+    assert.notEqual(expectedParent, sharedTemp);
+    assert.equal(fs.lstatSync(expectedParent).mode & 0o777, 0o700);
     assert.equal(writtenSegments.length, 2);
     for (const seg of writtenSegments) assert.equal(seg.mode, 0o600);
     assert.equal(fs.existsSync(mergeDir), false, "merge temp directory is cleaned up");

@@ -21,16 +21,6 @@ const BINARIES = {
     outputName: "yt-dlp-darwin-x64",
     sha256: "498bd0dae17855c599d371d68ec5bafc439a9d8640e838be25c765a9792f261b",
   },
-  "win32-x64": {
-    assetName: "yt-dlp.exe",
-    outputName: "yt-dlp-win32-x64.exe",
-    sha256: "52fe3c26dcf71fbdc85b528589020bb0b8e383155cfa81b64dd447bbe35e24b8",
-  },
-  "linux-x64": {
-    assetName: "yt-dlp_linux",
-    outputName: "yt-dlp-linux-x64",
-    sha256: "6bbb3d314cde4febe36e5fa1d55462e29c974f63444e707871834f6d8cc210ae",
-  },
 };
 
 const BIN_DIR = path.join(__dirname, "..", "resources", "bin");

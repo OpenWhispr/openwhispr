@@ -1,4 +1,5 @@
 const fs = require("node:fs/promises");
+const fsSync = require("node:fs");
 const path = require("node:path");
 
 const {
@@ -6,7 +7,6 @@ const {
   files,
   parseChecksums,
 } = require("../../model-registry/lib/qwen3AsrManifest.cjs");
-const { renameWithRetry } = require("./renameWithRetry");
 
 function decoderArgs(dir) {
   return [
@@ -69,18 +69,17 @@ async function keptFileIsValid(file, sha256, verify, signal) {
 }
 
 async function publish(staging, target) {
-  // Windows refuses a rename for a moment while antivirus scans the new files.
-  if (!(await exists(target))) return renameWithRetry(staging, target);
+  if (!(await exists(target))) return fsSync.renameSync(staging, target);
   // The manager already returned for a complete installation. Replace only a
   // broken model directory, after every byte of its replacement is verified.
   const old = `${staging}.old`;
   await fs.rm(old, { recursive: true, force: true });
-  renameWithRetry(target, old);
+  fsSync.renameSync(target, old);
   try {
-    renameWithRetry(staging, target);
+    fsSync.renameSync(staging, target);
   } catch (installError) {
     try {
-      renameWithRetry(old, target);
+      fsSync.renameSync(old, target);
     } catch {}
     throw installError;
   }

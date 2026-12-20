@@ -3,7 +3,6 @@ const path = require("path");
 const EventEmitter = require("events");
 const fs = require("fs");
 const debugLogger = require("./debugLogger");
-const { normalizeSiteHost } = require("../utils/siteHost.js");
 
 const POLL_INTERVAL_MS = 500;
 const INITIAL_QUERY_DELAY_MS = 500; // Wait for paste to settle in target app
@@ -89,9 +88,8 @@ const MACOS_AX_SCRIPT_BY_PID = (pid) =>
   `end tell`;
 
 class TextEditMonitor extends EventEmitter {
-  constructor({ platform = process.platform } = {}) {
+  constructor() {
     super();
-    this.platform = platform;
     this.process = null;
     this.currentOriginalText = null;
     this.timeout = null;
@@ -102,7 +100,6 @@ class TextEditMonitor extends EventEmitter {
     this._captureTargetPromise = null;
     this._lastCaptureAt = 0;
     this._windowBounds = null;
-    this._urlHostUnsupported = false;
     // PIDs whose AX tree never yields a focused element (see
     // isPersistentAxNoValueFailure). A recycled PID only costs a detour via
     // AppleScript, which is still correct.
@@ -122,7 +119,6 @@ class TextEditMonitor extends EventEmitter {
    * cost a single osascript spawn instead of several.
    */
   captureTargetPid() {
-    if (process.platform !== "darwin") return Promise.resolve(null);
     if (this._captureTargetPromise) return this._captureTargetPromise;
     if (
       this.lastTargetPid !== null &&
@@ -146,10 +142,6 @@ class TextEditMonitor extends EventEmitter {
    */
   _readFrontmostPid() {
     return new Promise((resolve) => {
-      if (process.platform !== "darwin") {
-        resolve(null);
-        return;
-      }
       const script =
         'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier';
       execFile(
@@ -190,15 +182,15 @@ class TextEditMonitor extends EventEmitter {
    * an already-active Chromium app (e.g. Claude Desktop) drops its field's first
    * responder — the focus loss this fixes — and skipping also avoids a needless
    * activation round-trip. Otherwise we activate and poll until the OS reports the
-   * target frontmost, the macOS analogue of Linux's `xdotool windowactivate --sync`.
+   * target frontmost.
    */
   async activateTargetPid() {
-    if (process.platform !== "darwin" || !this.lastTargetPid) return false;
+    if (!this.lastTargetPid) return false;
     return this.activatePid(this.lastTargetPid);
   }
 
   async activatePid(pid) {
-    if (process.platform !== "darwin" || !pid) return false;
+    if (!pid) return false;
     if ((await this._readFrontmostPid()) === pid) return true;
 
     await this._activateApp(pid);
@@ -215,7 +207,7 @@ class TextEditMonitor extends EventEmitter {
 
   getSelectedText(pid, timeoutMs = SELECTED_TEXT_TIMEOUT_MS) {
     return new Promise((resolve) => {
-      if (process.platform !== "darwin" || !pid) {
+      if (!pid) {
         resolve({ state: "unavailable" });
         return;
       }
@@ -311,26 +303,16 @@ class TextEditMonitor extends EventEmitter {
     );
   }
 
-  // Resolves "editable" | "not_editable" | "unknown". "unknown" is macOS-only:
-  // the dormant-Chromium signature, where accessibility cannot inspect the
+  // Resolves "editable" | "not_editable" | "unknown". "unknown" is the
+  // dormant-Chromium signature, where accessibility cannot inspect the
   // focused field at all. The timeout reuses SELECTED_TEXT_TIMEOUT_MS because
   // a dormant tree's verdict only arrives after the same retry ladder.
   async isFocusedEditable(target) {
     const resolved = this.resolveBinary();
     if (!resolved) return "not_editable";
 
-    let args;
-    if (process.platform === "darwin") {
-      if (!target?.pid) return "not_editable";
-      args = [...resolved.args, "--editable-target", String(target.pid)];
-    } else if (process.platform === "linux") {
-      // The probe answers only for the target process's active window, so a
-      // target whose process can't be resolved is never a caret.
-      if (!target?.pid) return "not_editable";
-      args = [...resolved.args, "--probe-editable", String(target.pid)];
-    } else {
-      args = [...resolved.args, "--probe-editable"];
-    }
+    if (!target?.pid) return "not_editable";
+    const args = [...resolved.args, "--editable-target", String(target.pid)];
 
     // The verdict is the first output line. A stale binary that predates the
     // probe flag falls into monitor mode instead: it blocks reading stdin,
@@ -371,12 +353,12 @@ class TextEditMonitor extends EventEmitter {
   /**
    * macOS: the target app's frontmost on-screen window rect, used to decide which
    * display the user is working on. Resolves to null when the app has no
-   * ordinary window (or off macOS), leaving the caller to fall back to the
+   * ordinary window, leaving the caller to fall back to the
    * cursor. Cached over the same press-time burst as captureTargetPid, so the
    * dictation panel and the screen-context capture share one spawn.
    */
   async getTargetWindowBounds(pid, timeoutMs = 700) {
-    if (process.platform !== "darwin" || !pid) return null;
+    if (!pid) return null;
     if (
       this._windowBounds?.pid === pid &&
       Date.now() - this._windowBounds.at < TARGET_CAPTURE_FRESHNESS_MS
@@ -420,7 +402,7 @@ class TextEditMonitor extends EventEmitter {
    * names the app.
    */
   async getAppContext(pid, timeoutMs = 1000) {
-    if (process.platform !== "darwin" || !pid) return null;
+    if (!pid) return null;
     const resolved = this.resolveBinary();
     if (!resolved) return null;
 
@@ -445,56 +427,6 @@ class TextEditMonitor extends EventEmitter {
   }
 
   /**
-   * Windows: the host of the page a browser window shows, or null when the
-   * helper can't tell (text typed in the address bar hides where the tab is),
-   * leaving the window title to go by.
-   */
-  async getWindowUrlHost(windowId, timeoutMs = 700) {
-    if (this.platform !== "win32" || !windowId || this._urlHostUnsupported) return null;
-    const resolved = this.resolveBinary();
-    if (!resolved) return null;
-
-    // A stale binary that predates --url-host enters monitor mode instead:
-    // closing stdin and settling on the first line keeps that case fast
-    // instead of blocking until the timeout, and skips further spawns.
-    return new Promise((resolve) => {
-      const child = spawn(resolved.command, [...resolved.args, "--url-host", String(windowId)], {
-        stdio: ["pipe", "pipe", "ignore"],
-        windowsHide: true,
-      });
-      let buffered = "";
-      let settled = false;
-      const settle = (host) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try {
-          child.kill();
-        } catch {}
-        resolve(host);
-      };
-      const parseLine = (line) => {
-        const match = line.match(/^URL_HOST:(.+)$/);
-        if (match) return normalizeSiteHost(match[1]) || null;
-        if (/^(?:INITIAL_VALUE(?:_B64)?:|NO_ELEMENT$|NO_VALUE$|NOT_EDITABLE$)/.test(line)) {
-          this._urlHostUnsupported = true;
-        }
-        return null;
-      };
-      const timer = setTimeout(() => settle(null), timeoutMs);
-      child.stdin.on("error", () => {});
-      child.stdin.end();
-      child.stdout.on("data", (data) => {
-        buffered += data.toString();
-        const newline = buffered.indexOf("\n");
-        if (newline !== -1) settle(parseLine(buffered.slice(0, newline).trim()));
-      });
-      child.on("error", () => settle(null));
-      child.on("close", () => settle(parseLine(buffered.trim())));
-    });
-  }
-
-  /**
    * Start monitoring the focused text field for edits after a paste.
    * Kills any existing monitor before starting a new one.
    * @param {string} originalText - The transcribed text that was pasted
@@ -504,76 +436,12 @@ class TextEditMonitor extends EventEmitter {
     this.stopMonitoring();
     this.currentOriginalText = originalText;
 
-    if (process.platform === "darwin") {
-      const resolved = this.resolveBinary();
-      if (resolved) {
-        this._startMacOSNative(originalText, timeoutMs, options.targetPid, resolved);
-        return;
-      }
-      this._startMacOSPolling(originalText, timeoutMs, options.targetPid);
-      return;
-    }
-
     const resolved = this.resolveBinary();
-    if (!resolved) {
-      debugLogger.debug("[TextEditMonitor] No binary found for platform", {
-        platform: process.platform,
-      });
-      this.currentOriginalText = null;
+    if (resolved) {
+      this._startMacOSNative(originalText, timeoutMs, options.targetPid, resolved);
       return;
     }
-
-    const { command, args } = resolved;
-    debugLogger.debug("[TextEditMonitor] Resolved binary", { command, args });
-
-    // For native binaries, verify executable permission
-    if (command !== "python3") {
-      try {
-        fs.accessSync(command, fs.constants.X_OK);
-      } catch {
-        debugLogger.debug("[TextEditMonitor] Binary not executable", { command });
-        this.currentOriginalText = null;
-        return;
-      }
-    }
-
-    debugLogger.debug("[TextEditMonitor] Spawning monitor", {
-      textPreview: originalText.substring(0, 80),
-    });
-
-    this.process = spawn(command, args, {
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-    });
-
-    // Send original text via stdin
-    this.process.stdin.write(originalText + "\n");
-    this.process.stdin.end();
-
-    this._stdoutBuffer = "";
-    this.process.stdout.setEncoding("utf8");
-    this.process.stdout.on("data", (chunk) => {
-      debugLogger.debug("[TextEditMonitor] stdout", { data: chunk.trim() });
-      this._handleProcessStdoutChunk(chunk);
-    });
-
-    this.process.stderr.setEncoding("utf8");
-    this.process.stderr.on("data", (data) => {
-      debugLogger.debug("[TextEditMonitor] stderr", { data: data.trim() });
-    });
-
-    this.process.on("error", (err) => {
-      debugLogger.debug("[TextEditMonitor] Process error", { error: err.message });
-      this.process = null;
-    });
-
-    this.process.on("exit", (code, signal) => {
-      debugLogger.debug("[TextEditMonitor] Process exited", { code, signal });
-      this.process = null;
-    });
-
-    // Safety net timeout (binary also self-exits after its own timeout)
-    this.timeout = setTimeout(() => this.stopMonitoring(), timeoutMs);
+    this._startMacOSPolling(originalText, timeoutMs, options.targetPid);
   }
 
   stopMonitoring() {
@@ -859,31 +727,12 @@ class TextEditMonitor extends EventEmitter {
   }
 
   /**
-   * Resolve the platform-specific binary.
+   * Resolve the macos-text-monitor binary.
    * Returns { command, args } or null if unavailable.
    */
   resolveBinary() {
-    const platform = process.platform;
-
-    if (platform === "linux") {
-      const nativePath = this._findFile("linux-text-monitor");
-      if (nativePath) return { command: nativePath, args: [] };
-      const scriptPath = this._findFile("linux-text-monitor.py");
-      return scriptPath ? { command: "python3", args: [scriptPath] } : null;
-    }
-
-    if (platform === "win32") {
-      const binaryPath = this._findFile("windows-text-monitor.exe");
-      return binaryPath ? { command: binaryPath, args: [] } : null;
-    }
-
-    if (platform === "darwin") {
-      const nativePath = this._findFile("macos-text-monitor");
-      if (nativePath) return { command: nativePath, args: [] }; // PID added at spawn time
-      return null;
-    }
-
-    return null;
+    const nativePath = this._findFile("macos-text-monitor");
+    return nativePath ? { command: nativePath, args: [] } : null; // PID added at spawn time
   }
 
   _findFile(fileName) {

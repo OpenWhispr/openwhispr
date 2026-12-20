@@ -15,7 +15,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
-    delete globalThis.__gpuBannerOptions;
+    delete globalThis.__settingsOpen;
     delete globalThis.__settingsModalProps;
   });
   let keydown;
@@ -31,7 +31,6 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
         if (type === "keydown" && keydown === listener) keydown = undefined;
       },
       electronAPI: {
-        getPlatform: () => "linux",
         getSettingsDocumentId: async () => 1,
         setSettingsHostReady(id, ready) {
           readyHost = ready ? id : undefined;
@@ -58,13 +57,6 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
         export function useTranslation() { return { t: (key) => key }; }
         export const initReactI18next = { type: "3rdParty", init() {} };
       `,
-      "/hooks/useGpuBannerAvailability": `
-        const EMPTY = { transcription: false, intelligence: null };
-        export function useGpuBannerAvailability(options) {
-          globalThis.__gpuBannerOptions = options;
-          return EMPTY;
-        }
-      `,
       "/stores/settingsStore": `
         const settings = {
           useLocalWhisper: false,
@@ -85,16 +77,19 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
     },
   });
   const { SettingsHost } = await vite.ssrLoadModule("/components/SettingsHost.tsx");
-  const { GpuAccelerationBanner } = await vite.ssrLoadModule(
-    "/components/GpuAccelerationBanner.tsx"
-  );
   const flush = () => new Promise((resolve) => setImmediate(resolve));
   let openSettings;
   let backgroundRenders = 0;
+  // A background consumer that follows whether Settings is open, as Home's
+  // own subscribers do, without re-rendering the tree around it.
+  function SettingsOpenProbe({ navigation }) {
+    globalThis.__settingsOpen = useStore(navigation, (state) => state.section !== null);
+    return null;
+  }
   function NavigationChild({ navigation }) {
     backgroundRenders++;
     openSettings = useStore(navigation, (state) => state.openSettings);
-    return React.createElement(GpuAccelerationBanner, { navigation });
+    return React.createElement(SettingsOpenProbe, { navigation });
   }
   root = createRoot(container);
   await React.act(async () => {
@@ -115,11 +110,11 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   assert.equal(globalThis.__settingsModalProps.navigation.getState().speechTab, "dictation");
 
   await React.act(async () => globalThis.__settingsModalProps.onOpenChange(false));
-  assert.equal(globalThis.__gpuBannerOptions.settingsOpen, false);
+  assert.equal(globalThis.__settingsOpen, false);
 
   await React.act(async () => {
     let prevented = false;
-    keydown({ ctrlKey: true, key: ",", preventDefault: () => (prevented = true) });
+    keydown({ metaKey: true, key: ",", preventDefault: () => (prevented = true) });
     assert.equal(prevented, true);
     await flush();
   });
@@ -128,11 +123,11 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   await React.act(async () => globalThis.__settingsModalProps.onOpenChange(false));
   await React.act(async () => {
     showSettingsFromMain({ hostId: "disposed", requestId: 1 });
-    assert.equal(globalThis.__gpuBannerOptions.settingsOpen, false);
+    assert.equal(globalThis.__settingsOpen, false);
     showSettingsFromMain({ hostId: readyHost, requestId: 2 });
     await flush();
   });
-  assert.equal(globalThis.__gpuBannerOptions.settingsOpen, true);
+  assert.equal(globalThis.__settingsOpen, true);
 
   const modal = globalThis.__settingsModalProps;
   assert.equal(
@@ -168,7 +163,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   // Duplicate requestId delivery for the same host must be ignored.
   const acksBeforeDup = acknowledgements.length;
   await React.act(async () => {
-    showSettingsFromMain({ hostId: readyHost, requestId: 5, section: "help" });
+    showSettingsFromMain({ hostId: readyHost, requestId: 5, section: "system" });
     await flush();
   });
   assert.equal(modal.navigation.getState().section, "llms", "duplicate requestId is ignored");
@@ -184,8 +179,8 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   assert.deepEqual(openedIntegrations, ["calendars"]);
   assert.equal(modal.navigation.getState().section, null, "integrations route closes Settings");
 
-  await React.act(async () => openSettings("help"));
-  assert.equal(modal.navigation.getState().section, "help");
+  await React.act(async () => openSettings("system"));
+  assert.equal(modal.navigation.getState().section, "system");
   await React.act(async () => openSettings("toneStyle"));
   assert.equal(modal.navigation.getState().section, "toneStyle");
   await React.act(async () => openSettings("noteFormatting"));
@@ -266,7 +261,6 @@ test("named navigation dismisses open child dialogs for both IPC and in-app trig
   let showSettingsFromMain;
   let readyHost;
   dom.electronAPI = {
-    getPlatform: () => "darwin",
     getSettingsDocumentId: async () => 1,
     setSettingsHostReady(id, ready) {
       readyHost = ready ? id : undefined;
@@ -331,9 +325,9 @@ test("named navigation dismisses open child dialogs for both IPC and in-app trig
   await React.act(async () => setChildDialogOpen(true));
   assert.ok(dom.document.querySelector('[role="dialog"]'));
   await React.act(async () =>
-    showSettingsFromMain({ hostId: readyHost, requestId: 1, section: "help" })
+    showSettingsFromMain({ hostId: readyHost, requestId: 1, section: "system" })
   );
-  assert.equal(navigation.getState().section, "help");
+  assert.equal(navigation.getState().section, "system");
   assert.equal(
     dom.document.querySelector('[role="dialog"]'),
     null,

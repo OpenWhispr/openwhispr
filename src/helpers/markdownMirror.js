@@ -3,7 +3,6 @@ const path = require("path");
 const crypto = require("crypto");
 const debugLogger = require("./debugLogger");
 const { WINDOWS_RESERVED_NAME } = require("./windowsReservedName");
-const { renameWithRetry } = require("./renameWithRetry");
 
 // Most file systems allow 255 bytes per name; this leaves room for the suffix.
 const MAX_FOLDER_NAME_BYTES = 120;
@@ -236,7 +235,7 @@ class MarkdownMirror {
         if (deferred?.target === candidatePath && Date.now() < deferred.retryAt) continue;
         const oldRelPath = this._relPath(current);
         try {
-          // Spelling is cosmetic: a held Windows directory must not stall every note write.
+          // Spelling is cosmetic: a held directory must not stall every note write.
           fs.renameSync(current, candidatePath);
         } catch (error) {
           if (!BUSY_DIRECTORY_CODES.has(error.code)) throw error;
@@ -266,8 +265,8 @@ class MarkdownMirror {
 
   _assertWritableFilePath(filePath) {
     this._resolveExistingFolderPath(path.dirname(filePath));
-    // lstat, not exists: a dangling link reads as missing, and where opens follow links
-    // (Windows has no O_NOFOLLOW) writing it would create the link's target.
+    // lstat, not exists: a dangling link reads as missing, and writing through it
+    // would create the link's target.
     const stats = fs.lstatSync(filePath, { throwIfNoEntry: false });
     if (stats && (stats.isSymbolicLink() || !stats.isFile())) {
       throw new Error("Markdown mirror file is not a regular file");
@@ -433,7 +432,7 @@ class MarkdownMirror {
     for (let copy = 2; fs.lstatSync(keptPath, { throwIfNoEntry: false }); copy++) {
       keptPath = path.join(dirPath, `edited-${copy}-${name}`);
     }
-    renameWithRetry(filePath, keptPath);
+    fs.renameSync(filePath, keptPath);
     this._ledger.forget(this._ledgerBasePath, this._relPath(filePath));
   }
 

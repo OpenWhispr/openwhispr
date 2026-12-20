@@ -68,13 +68,13 @@ function ResponseActions({
   onRegenerate,
   onFork,
 }: Omit<AssistantMessageProps, "onContinue">) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const helpEvidence = extractHelpEvidence(message.toolCalls);
   const { copied, copyText, confirmCopied } = useCopyFeedback(message.content);
   const speaking = readAloud.speakingId === message.id;
 
   const copy = async () => {
-    const text = helpAnswerPlainText(message.content, helpEvidence, t, i18n?.resolvedLanguage);
+    const text = helpAnswerPlainText(message.content, helpEvidence, t);
     if (await copyText(text.trim())) confirmCopied(message.content);
   };
 

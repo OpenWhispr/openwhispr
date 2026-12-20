@@ -22,7 +22,6 @@ export type LocalSetupLabel = "fast" | "slower" | "unavailable";
 export type MachineType =
   | "pc-under-16"
   | "pc-16-plus"
-  | "pc-gpu"
   | "mac-under-16"
   | "mac-16-plus" // the cautious row for unread chips
   | `mac-m${number}` // base chip, e.g. "mac-m4"
@@ -54,7 +53,6 @@ export interface LocalSetupPlan {
   languages: string[]; // base codes the pick was made for
   languageTags: string[]; // the same languages to name on screen; Chinese keeps its script
   rows: LocalSetupRow[]; // order dictation, cleanup, assistant
-  graphicsPack: LocalSetupDownload | null;
   /** How the switches start before the user or the space fit touches them. */
   startingSwitches: LocalSetupSwitches;
 }
@@ -89,10 +87,9 @@ interface LocalSetupTable {
     cleanup: string;
     assistant: string;
   };
-  /** Machine-type cut-offs: a Vulkan GPU counts from this much video memory; "16" in the type names. */
-  classification: { gpuMinVramMb: number; memoryBandGb: number };
+  /** Machine-type cut-off: "16" in the type names. */
+  classification: { memoryBandGb: number };
   memoryNeededGb: Record<"cleanup" | "assistant", { mac: number; pc: number }>;
-  graphicsPackBytes: Record<string, number>;
   olderMacDictation: DictationEntry;
   machines: Record<string, MachineEntry>;
 }
@@ -133,7 +130,7 @@ export function isAppleChipMac(profile: ComputerProfile): boolean {
 }
 
 export function classifyMachine(profile: ComputerProfile): MachineType {
-  const { memoryBandGb, gpuMinVramMb } = table.classification;
+  const { memoryBandGb } = table.classification;
   if (isAppleChipMac(profile)) {
     if (!(profile.memoryGb >= memoryBandGb)) return "mac-under-16";
     const chip = profile.appleChip;
@@ -154,11 +151,6 @@ export function classifyMachine(profile: ComputerProfile): MachineType {
       }
     }
     return "mac-16-plus";
-  }
-  const hasVulkanPack = Boolean(table.graphicsPackBytes[`${profile.platform}-${profile.arch}`]);
-  const vramMb = profile.gpu?.vramMb;
-  if (profile.platform !== "darwin" && hasVulkanPack && vramMb != null && vramMb >= gpuMinVramMb) {
-    return "pc-gpu";
   }
   return profile.memoryGb >= memoryBandGb ? "pc-16-plus" : "pc-under-16";
 }
@@ -361,12 +353,6 @@ export function buildLocalSetupPlan(input: {
     textRow("assistant", profile, machine),
   ];
 
-  const packBytes = table.graphicsPackBytes[`${profile.platform}-${profile.arch}`];
-  const graphicsPack: LocalSetupDownload | null =
-    machineType === "pc-gpu" && packBytes
-      ? { kind: "llamaVulkan", id: "llama-vulkan", bytes: packBytes }
-      : null;
-
   return {
     machineType,
     profile,
@@ -378,30 +364,20 @@ export function buildLocalSetupPlan(input: {
         ? row
         : { ...row, label: "unavailable", reason: "catalog", line: null };
     }),
-    graphicsPack,
     startingSwitches: { cleanup: machine.cleanup.startsOn !== false, assistant: true },
   };
 }
 
-/**
- * What to download, row by row, for the switches the user left on. The
- * graphics pack rides with the first text row that is switched on (call 4).
- */
+/** What to download, row by row, for the switches the user left on. */
 export function enabledDownloads(
   plan: LocalSetupPlan,
   switches: LocalSetupSwitches
 ): Array<{ rowId: LocalSetupRowId; items: LocalSetupDownload[] }> {
   const out: Array<{ rowId: LocalSetupRowId; items: LocalSetupDownload[] }> = [];
-  let pack = plan.graphicsPack;
   for (const row of plan.rows) {
     if (row.label === "unavailable") continue;
     if (row.id !== "dictation" && !switches[row.id]) continue;
-    const items = [row.download];
-    if (row.id !== "dictation" && pack) {
-      items.push(pack);
-      pack = null;
-    }
-    out.push({ rowId: row.id, items });
+    out.push({ rowId: row.id, items: [row.download] });
   }
   return out;
 }
@@ -480,7 +456,7 @@ export function fitLocalSetupToSpace(
     if (requested[id] !== undefined || !switches[id] || !row || row.label === "unavailable") {
       return false;
     }
-    // Already downloaded, pack included: turning it off frees nothing.
+    // Already downloaded: turning it off frees nothing.
     const items = enabledDownloads(plan, switches).find((r) => r.rowId === id)?.items ?? [];
     return !items.every(isOnDisk);
   };
@@ -520,8 +496,7 @@ function registrySize(download: LocalSetupDownload): string {
   return speechInfo(download.id)?.size ?? "";
 }
 
-/** The size Settings shows for the row's model, or the combined size with the pack folded in. */
-export function rowSizeLabel(row: LocalSetupRow, pack: LocalSetupDownload | null): string {
-  if (pack) return formatBytes(row.download.bytes + pack.bytes, 1);
+/** The size Settings shows for the row's model. */
+export function rowSizeLabel(row: LocalSetupRow): string {
   return spaceSizeUnit(registrySize(row.download)) || formatBytes(row.download.bytes, 1);
 }

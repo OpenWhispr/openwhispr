@@ -12,7 +12,6 @@ import {
 import { useToast } from "../ui/useToast";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { refreshSkills } from "../../stores/skillsStore";
-import { getCachedPlatform, showInFolderLabelKey } from "../../utils/platform";
 import type { SkillSummary } from "../../types/skills";
 
 // A row's ⋯ menu items, as ConversationItem's.
@@ -87,7 +86,7 @@ export function SkillActionsMenu({
       >
         <DropdownMenuItem onSelect={() => void reveal()} className={ITEM_CLASS}>
           <FolderOpen size={12} className="text-secondary/80" />
-          {t(showInFolderLabelKey(getCachedPlatform()))}
+          {t("controlPanel.history.showInFolder")}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void copyMarkdown()} className={ITEM_CLASS}>
           <Copy size={12} className="text-secondary/80" />

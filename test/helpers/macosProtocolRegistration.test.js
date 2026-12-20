@@ -4,20 +4,19 @@ const vm = require("node:vm");
 const { readSource } = require("./harness/sourceText");
 
 const main = readSource("main.js");
-const start = main.indexOf("function registerOpenWhisprProtocol() {");
+const start = main.indexOf("function registerLocalWhisprProtocol() {");
 assert.notEqual(start, -1);
 const source = main.slice(start, main.indexOf("\n}\n", start) + 2);
 
 function register(platform, alreadyDefault, appArgs = []) {
   const writes = [];
-  const restored = [];
   const result = vm.runInNewContext(`(${source})()`, {
-    OAUTH_PROTOCOL: "openwhispr",
-    process: { platform, execPath: "/app/OpenWhispr" },
+    OAUTH_PROTOCOL: "localwhispr",
+    process: { platform, execPath: "/app/LocalWhispr" },
     app: {
       isDefaultProtocolClient(protocol) {
         assert.equal(platform, "darwin");
-        assert.equal(protocol, "openwhispr");
+        assert.equal(protocol, "localwhispr");
         return alreadyDefault;
       },
       setAsDefaultProtocolClient(...args) {
@@ -26,31 +25,21 @@ function register(platform, alreadyDefault, appArgs = []) {
         return true;
       },
     },
-    getDefaultHtmlHandler: () => "browser.desktop",
     getProtocolAppArgs: () => appArgs,
-    restoreHtmlHandlerIfChanged: (handler) => restored.push(handler),
   });
-  return { result, writes, restored };
+  return { result, writes };
 }
 
 test("macOS startup does not repeat an existing protocol registration", () => {
-  assert.deepEqual(register("darwin", true), { result: true, writes: [], restored: [] });
+  assert.deepEqual(register("darwin", true), { result: true, writes: [] });
 });
 
 test("macOS still registers the sign-in protocol when it is not the default", () => {
-  assert.deepEqual(register("darwin", false).writes, [["openwhispr"]]);
+  assert.deepEqual(register("darwin", false).writes, [["localwhispr"]]);
 });
 
-test("Windows keeps the executable and script arguments for development registration", () => {
-  assert.deepEqual(register("win32", false, ["/app/main.js"]).writes, [
-    ["openwhispr", "/app/OpenWhispr", ["/app/main.js"]],
+test("macOS keeps the executable and script arguments for development registration", () => {
+  assert.deepEqual(register("darwin", false, ["/app/main.js"]).writes, [
+    ["localwhispr", "/app/LocalWhispr", ["/app/main.js"]],
   ]);
-});
-
-test("Linux keeps its HTML handler restoration after protocol registration", () => {
-  assert.deepEqual(register("linux", false), {
-    result: true,
-    writes: [["openwhispr"]],
-    restored: ["browser.desktop"],
-  });
 });

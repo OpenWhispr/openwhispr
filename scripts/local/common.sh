@@ -1,8 +1,9 @@
 #!/bin/zsh
 
 REPO_DIR="${${(%):-%x}:A:h:h:h}"
-BUILD_DIR="${OPENWHISPR_BUILD_DIR:-$(dirname "$REPO_DIR")/openwhispr-build}"
-SIGN_IDENTITY="${OPENWHISPR_SIGN_IDENTITY:-OpenWhispr Local}"
+BUILD_DIR="${LOCALWHISPR_BUILD_DIR:-$(dirname "$REPO_DIR")/localwhispr-build}"
+SIGN_IDENTITY="${LOCALWHISPR_SIGN_IDENTITY:-LocalWhispr Signing}"
+OAUTH_ENV="${LOCALWHISPR_OAUTH_ENV:-$HOME/.config/localwhispr/oauth.env}"
 LOCK_DIR="$BUILD_DIR.lock"
 BUILT_APP=""
 
@@ -43,11 +44,20 @@ prepare_worktree() {
     git -C "$BUILD_DIR" checkout --quiet --force --detach "$sha"
   fi
   git -C "$BUILD_DIR" clean -fdxq \
-    -e node_modules -e resources/bin -e src/assets/fonts -e .local-build.log
+    -e node_modules -e resources/bin -e .local-build.log
+}
+
+copy_oauth_env() {
+  if [[ -f "$OAUTH_ENV" ]]; then
+    install -m 600 "$OAUTH_ENV" "$BUILD_DIR/.env" || die "could not copy $OAUTH_ENV"
+    log "Building in the OAuth client IDs from $OAUTH_ENV"
+  else
+    warn "no $OAUTH_ENV, so this build can't connect calendars or connectors that sign in with OAuth. Put LocalWhispr's client IDs there as KEY=value lines."
+  fi
 }
 
 install_dependencies() {
-  local stamp="$BUILD_DIR/node_modules/.openwhispr-local-build"
+  local stamp="$BUILD_DIR/node_modules/.localwhispr-local-build"
   local want="$( (cat "$BUILD_DIR/package-lock.json"; ls -R "$BUILD_DIR/patches" 2>/dev/null; node -v) | shasum | cut -d' ' -f1)"
   if [[ -f "$stamp" && "$(cat "$stamp")" == "$want" ]]; then
     log "Dependencies unchanged"
@@ -76,12 +86,12 @@ pack_app() {
   local short="$(git -C "$BUILD_DIR" rev-parse --short "$sha")"
   log "Packing $short (several minutes; log: $BUILD_DIR/.local-build.log)"
   (cd "$BUILD_DIR" && npm run pack -- \
-    -c.mac.extendInfo.OpenWhisprGitCommit="$sha" \
+    -c.mac.extendInfo.LocalWhisprGitCommit="$sha" \
     -c.mac.notarize=false) 2>&1 | tee "$BUILD_DIR/.local-build.log" | grep -E '^\s*•|^> |error|Error' >&2
   (( ${pipestatus[1]} == 0 )) || die "npm run pack failed, see $BUILD_DIR/.local-build.log"
 
-  BUILT_APP="$(print -l "$BUILD_DIR"/dist/mac*/OpenWhispr.app(N) | head -1)"
-  [[ -d "$BUILT_APP" ]] || die "no OpenWhispr.app under $BUILD_DIR/dist"
+  BUILT_APP="$(print -l "$BUILD_DIR"/dist/mac*/LocalWhispr.app(N) | head -1)"
+  [[ -d "$BUILT_APP" ]] || die "no LocalWhispr.app under $BUILD_DIR/dist"
   check_sqlite_abi "$BUILT_APP/Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node"
 }
 
@@ -92,7 +102,7 @@ sign_app() {
     codesign --force --deep --timestamp=none --sign "$SIGN_IDENTITY" "$app" 2>/dev/null \
       || die "codesign with \"$SIGN_IDENTITY\" failed"
   else
-    warn "no \"$SIGN_IDENTITY\" certificate; signing ad hoc. macOS will ask for mic and accessibility again after every install. Run scripts/local/setup-signing.sh once to fix that."
+    warn "no \"$SIGN_IDENTITY\" certificate; signing ad hoc. macOS will ask for mic and accessibility again after every install, and for the keychain item that encrypts API keys at launch (the app waits until you answer). Run scripts/local/setup-signing.sh once to fix that."
     codesign --force --deep --sign - "$app" 2>/dev/null || die "ad hoc codesign failed"
   fi
   codesign --verify --deep --strict "$app" || die "signature check failed for $app"
@@ -102,6 +112,7 @@ build_ref() {
   local sha="$1"
   check_node
   prepare_worktree "$sha"
+  copy_oauth_env
   install_dependencies
   pack_app "$sha"
   sign_app "$BUILT_APP"

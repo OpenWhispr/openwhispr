@@ -2,16 +2,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const dns = require("dns");
 const https = require("https");
-const childProcess = require("child_process");
 const { EventEmitter } = require("events");
 const { Readable } = require("stream");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-// Isolate the yt-dlp self-update cache in a temp dir so tests never touch the
-// real ~/.cache/openwhispr. Must be set before the module is required.
-const YT_DLP_TEST_CACHE_DIR = path.join(os.tmpdir(), `ow-ytdlp-test-${process.pid}`);
-process.env.OPENWHISPR_YTDLP_CACHE_DIR = YT_DLP_TEST_CACHE_DIR;
 const downloader = require("../../src/helpers/urlAudioDownloader");
 const {
   detectUrlType,
@@ -20,7 +15,6 @@ const {
   isPrivateIp,
   isAcceptableAudioContentType,
   ssrfSafeLookup,
-  maybeUpdateYtDlp,
 } = downloader;
 
 test("detectUrlType returns youtube for standard watch URL", () => {
@@ -397,109 +391,6 @@ test("extractYouTubeVideoId rejects youtu.be with non-standard ID", () => {
   assert.equal(extractYouTubeVideoId("https://youtu.be/x%25(home)s"), null);
   assert.equal(extractYouTubeVideoId("https://youtu.be/short"), null);
   assert.equal(extractYouTubeVideoId("https://youtu.be/toolongvideoiddd"), null);
-});
-
-// --- maybeUpdateYtDlp self-update: hang/leak regression ---
-
-// A fake child that never emits close/exit, with a kill() that records the call.
-function makeFakeChild() {
-  const child = new EventEmitter();
-  child.killCalled = false;
-  child.kill = () => {
-    child.killCalled = true;
-    return true;
-  };
-  child.stdout = new EventEmitter();
-  child.stderr = new EventEmitter();
-  return child;
-}
-
-// Reject if the promise hasn't settled within ms, so a real hang fails loudly
-// instead of relying on the test runner's global timeout.
-async function resolvesWithin(promise, ms) {
-  let timer;
-  const guard = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`did not resolve within ${ms}ms`)), ms);
-  });
-  try {
-    await Promise.race([promise, guard]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// Ensure the writable cache binary exists so maybeUpdateYtDlp reaches the spawn
-// path (it short-circuits when the cache copy is missing). Operates in the
-// isolated test cache dir; the cleanup fn removes that whole dir.
-function ensureCacheBinary() {
-  const cacheDir = YT_DLP_TEST_CACHE_DIR;
-  const name = `yt-dlp-${process.platform}-${process.arch}${process.platform === "win32" ? ".exe" : ""}`;
-  const binPath = path.join(cacheDir, name);
-  fs.mkdirSync(cacheDir, { recursive: true });
-  fs.writeFileSync(binPath, "#!/bin/sh\n");
-  try {
-    fs.chmodSync(binPath, 0o755);
-  } catch {}
-  // The update path refuses unverified cache copies, so record the checksum.
-  downloader._recordCacheChecksum();
-  return () => {
-    try {
-      fs.rmSync(cacheDir, { recursive: true, force: true });
-    } catch {}
-  };
-}
-
-test("maybeUpdateYtDlp resolves on -U timeout, kills the child, and clears the in-flight flag", async () => {
-  const cleanup = ensureCacheBinary();
-  const origSpawn = childProcess.spawn;
-  let spawnCount = 0;
-  let lastChild = null;
-  childProcess.spawn = () => {
-    spawnCount += 1;
-    lastChild = makeFakeChild();
-    return lastChild;
-  };
-  try {
-    await resolvesWithin(maybeUpdateYtDlp({ force: true, timeoutMs: 20 }), 2000);
-    assert.ok(lastChild.killCalled, "timeout should have killed the stuck child");
-    assert.equal(downloader._isYtDlpUpdateInFlight(), false, "in-flight flag must be cleared");
-    assert.equal(spawnCount, 1);
-
-    // A stuck flag would make this second call short-circuit without spawning.
-    await resolvesWithin(maybeUpdateYtDlp({ force: true, timeoutMs: 20 }), 2000);
-    assert.equal(
-      spawnCount,
-      2,
-      "second call must spawn again, proving no stuck single-flight flag"
-    );
-    assert.equal(downloader._isYtDlpUpdateInFlight(), false);
-  } finally {
-    childProcess.spawn = origSpawn;
-    cleanup();
-  }
-});
-
-test("maybeUpdateYtDlp with an already-aborted signal resolves promptly and kills the child", async () => {
-  const cleanup = ensureCacheBinary();
-  const origSpawn = childProcess.spawn;
-  let lastChild = null;
-  childProcess.spawn = () => {
-    lastChild = makeFakeChild();
-    return lastChild;
-  };
-  const ac = new AbortController();
-  ac.abort();
-  try {
-    await resolvesWithin(
-      maybeUpdateYtDlp({ force: true, abortSignal: ac.signal, timeoutMs: 60000 }),
-      2000
-    );
-    assert.ok(lastChild.killCalled, "abort should have killed the child");
-    assert.equal(downloader._isYtDlpUpdateInFlight(), false, "in-flight flag must be cleared");
-  } finally {
-    childProcess.spawn = origSpawn;
-    cleanup();
-  }
 });
 
 // --- downloadViaProxy: redirect handling regression ---
@@ -1121,116 +1012,6 @@ test("isPrivateIp covers the whole fe80::/10 link-local range", () => {
   assert.equal(isPrivateIp("fe00::1"), false);
 });
 
-// --- cache binary checksum verification ---
-
-test("resolveYtDlpBinary discards a cache copy whose checksum does not match", () => {
-  const cleanup = ensureCacheBinary();
-  const name = `yt-dlp-${process.platform}-${process.arch}${process.platform === "win32" ? ".exe" : ""}`;
-  const cachePath = path.join(YT_DLP_TEST_CACHE_DIR, name);
-  try {
-    assert.equal(downloader._resolveYtDlpBinary(), cachePath, "verified cache copy must win");
-
-    fs.writeFileSync(cachePath, "#!/bin/sh\necho tampered\n");
-    const resolved = downloader._resolveYtDlpBinary();
-    assert.notEqual(resolved, cachePath, "tampered cache copy must not be executed");
-    assert.equal(fs.existsSync(cachePath), false, "tampered copy must be discarded");
-    assert.equal(fs.existsSync(`${cachePath}.sha256`), false, "stale checksum must be discarded");
-  } finally {
-    cleanup();
-  }
-});
-
-test("resolveYtDlpBinary ignores a cache copy that has no recorded checksum", () => {
-  const cleanup = ensureCacheBinary();
-  const name = `yt-dlp-${process.platform}-${process.arch}${process.platform === "win32" ? ".exe" : ""}`;
-  const cachePath = path.join(YT_DLP_TEST_CACHE_DIR, name);
-  try {
-    fs.unlinkSync(`${cachePath}.sha256`);
-    const resolved = downloader._resolveYtDlpBinary();
-    assert.notEqual(resolved, cachePath);
-    assert.equal(fs.existsSync(cachePath), false, "unverifiable copy must be discarded");
-  } finally {
-    cleanup();
-  }
-});
-
-test("maybeUpdateYtDlp never executes a tampered cache copy and a failed update keeps the old checksum", async () => {
-  const cleanup = ensureCacheBinary();
-  const name = `yt-dlp-${process.platform}-${process.arch}${process.platform === "win32" ? ".exe" : ""}`;
-  const cachePath = path.join(YT_DLP_TEST_CACHE_DIR, name);
-  fs.writeFileSync(cachePath, "#!/bin/sh\necho tampered\n");
-  const origSpawn = childProcess.spawn;
-  const spawnedContents = [];
-  childProcess.spawn = (bin) => {
-    spawnedContents.push(fs.readFileSync(bin));
-    const child = makeFakeChild();
-    setImmediate(() => child.emit("close", 1));
-    return child;
-  };
-  try {
-    await resolvesWithin(maybeUpdateYtDlp({ force: true }), 2000);
-    for (const content of spawnedContents) {
-      assert.ok(!content.includes("tampered"), "tampered binary must never be spawned");
-    }
-    // Whatever remains on disk must be either absent or checksum-consistent —
-    // a failed update (exit 1) must not have blessed anything new.
-    if (fs.existsSync(cachePath)) {
-      assert.equal(downloader._resolveYtDlpBinary(), cachePath, "remaining copy must verify");
-    }
-  } finally {
-    childProcess.spawn = origSpawn;
-    cleanup();
-  }
-});
-
-test("maybeUpdateYtDlp updates on the nightly channel and re-records the checksum", async () => {
-  const cleanup = ensureCacheBinary();
-  const name = `yt-dlp-${process.platform}-${process.arch}${process.platform === "win32" ? ".exe" : ""}`;
-  const cachePath = path.join(YT_DLP_TEST_CACHE_DIR, name);
-  const origSpawn = childProcess.spawn;
-  let spawnArgs = null;
-  let child = null;
-  childProcess.spawn = (_bin, args) => {
-    spawnArgs = args;
-    child = makeFakeChild();
-    setImmediate(() => {
-      // Simulate the updater replacing the binary before exiting.
-      fs.writeFileSync(cachePath, "#!/bin/sh\necho updated\n");
-      child.emit("close", 0);
-    });
-    return child;
-  };
-  try {
-    await resolvesWithin(maybeUpdateYtDlp({ force: true }), 2000);
-    assert.deepEqual(spawnArgs, ["--update-to", "nightly"]);
-    assert.equal(
-      downloader._resolveYtDlpBinary(),
-      cachePath,
-      "updated copy must pass verification"
-    );
-  } finally {
-    childProcess.spawn = origSpawn;
-    cleanup();
-  }
-});
-
-test("maybeUpdateYtDlp skips spawning when allowSelfUpdate is false", async () => {
-  const cleanup = ensureCacheBinary();
-  const origSpawn = childProcess.spawn;
-  let spawnCount = 0;
-  childProcess.spawn = () => {
-    spawnCount += 1;
-    return makeFakeChild();
-  };
-  try {
-    await resolvesWithin(maybeUpdateYtDlp({ force: true, allowSelfUpdate: false }), 2000);
-    assert.equal(spawnCount, 0, "IT-managed updates must never spawn yt-dlp self-update");
-  } finally {
-    childProcess.spawn = origSpawn;
-    cleanup();
-  }
-});
-
 // --- YouTube network-block heuristic ---
 
 test("looksLikeYouTubeBlock matches bot checks, 403s, and login walls but not ordinary errors", () => {
@@ -1246,248 +1027,222 @@ test("looksLikeYouTubeBlock matches bot checks, 403s, and login walls but not or
 
 // Builds before the private temp dir staged in the shared system temp dir; the sweep
 // still clears this user's leftovers there, and only this user's.
-test(
-  "sweepStaleTempArtifacts cleans current and previous scratch folders and this user's legacy files",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const previous = process.env.TMPDIR;
-    const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-test-"));
-    fs.chmodSync(systemTemp, 0o1777);
-    process.env.TMPDIR = systemTemp;
-    t.after(() => {
-      if (previous === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = previous;
-      fs.rmSync(systemTemp, { recursive: true, force: true });
-    });
-    const { getSafeTempDir } = require("../../src/helpers/safeTempDir");
-    downloader.sweepStaleTempArtifacts();
-    assert.deepEqual(fs.readdirSync(systemTemp), [], "startup needs no writable scratch folder");
-    const privateTemp = getSafeTempDir();
-    assert.notEqual(privateTemp, systemTemp);
+test("sweepStaleTempArtifacts cleans current and previous scratch folders and this user's legacy files", (t) => {
+  const previous = process.env.TMPDIR;
+  const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-test-"));
+  fs.chmodSync(systemTemp, 0o1777);
+  process.env.TMPDIR = systemTemp;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    fs.rmSync(systemTemp, { recursive: true, force: true });
+  });
+  const { getSafeTempDir } = require("../../src/helpers/safeTempDir");
+  downloader.sweepStaleTempArtifacts();
+  assert.deepEqual(fs.readdirSync(systemTemp), [], "startup needs no writable scratch folder");
+  const privateTemp = getSafeTempDir();
+  assert.notEqual(privateTemp, systemTemp);
 
-    const old = (Date.now() - 3 * 24 * 60 * 60 * 1000) / 1000;
-    const make = (dir, name, stale = true) => {
-      const file = path.join(dir, name);
-      fs.writeFileSync(file, "audio");
-      if (stale) fs.utimesSync(file, old, old);
-      return file;
-    };
-    const stalePrivate = make(privateTemp, "ow-diarize-raw-1.pcm");
-    const freshPrivate = make(privateTemp, "ow-url-2.mp3", false);
-    const staleLegacy = make(systemTemp, "ow-diarize-raw-3.pcm");
-    const previousRun = fs.mkdtempSync(`${privateTemp}-`);
-    const staleRecording = make(previousRun, "ow-diarize-raw-mic-5.pcm");
-    const freshRecording = make(previousRun, "ow-diarize-raw-6.pcm", false);
-    const staleDownload = make(previousRun, "ow-url-7.mp3");
-    const staleDraft = make(privateTemp, "ow-voice-draft-8-abcdef12.webm");
-    const staleLegacyDraft = make(systemTemp, "ow-voice-draft-9-abcdef12.webm");
-    const freshDraft = make(previousRun, "ow-voice-draft-10-abcdef12.webm", false);
-    const staleUpload = make(privateTemp, "ow-upload-1700000000000-abcdef12.mp3");
-    const staleLegacyUpload = make(systemTemp, "ow-upload-1700000000001-abcdef12.mp3");
-    const freshUpload = make(previousRun, "ow-upload-1700000000002-abcdef12.mp3", false);
-    const otherUpload = make(privateTemp, "ow-upload-notes.mp3");
-    const otherRecording = make(privateTemp, "ow-voice-draft-notes.webm");
-    const otherFile = make(previousRun, "notes.txt");
-    const unrelated = make(systemTemp, "something-else.pcm");
-    const staleLink = path.join(systemTemp, "ow-url-4.mp3");
-    fs.symlinkSync(make(systemTemp, "link-target"), staleLink);
-
-    downloader.sweepStaleTempArtifacts();
-
-    assert.equal(fs.existsSync(stalePrivate), false);
-    assert.equal(fs.existsSync(freshPrivate), true);
-    assert.equal(fs.existsSync(staleLegacy), false);
-    assert.equal(fs.existsSync(staleRecording), false);
-    assert.equal(fs.existsSync(freshRecording), true);
-    assert.equal(fs.existsSync(staleDownload), false);
-    assert.equal(fs.existsSync(staleDraft), false);
-    assert.equal(fs.existsSync(staleLegacyDraft), false);
-    assert.equal(fs.existsSync(freshDraft), true);
-    assert.equal(fs.existsSync(staleUpload), false);
-    assert.equal(fs.existsSync(staleLegacyUpload), false);
-    assert.equal(fs.existsSync(freshUpload), true);
-    assert.equal(fs.existsSync(otherUpload), true);
-    assert.equal(fs.existsSync(otherRecording), true);
-    assert.equal(fs.existsSync(otherFile), true);
-    assert.equal(fs.existsSync(unrelated), true);
-    assert.equal(fs.lstatSync(staleLink).isSymbolicLink(), true, "a link is not ours to remove");
-  }
-);
-
-test(
-  "sweepStaleTempArtifacts removes the recordings older builds left in shared temp",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const previous = process.env.TMPDIR;
-    const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-legacy-"));
-    fs.chmodSync(systemTemp, 0o1777);
-    process.env.TMPDIR = systemTemp;
-    t.after(() => {
-      if (previous === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = previous;
-      fs.rmSync(systemTemp, { recursive: true, force: true });
-    });
-    const { getSafeTempDir } = require("../../src/helpers/safeTempDir");
-    const privateTemp = getSafeTempDir();
-
-    const old = (Date.now() - 3 * 24 * 60 * 60 * 1000) / 1000;
-    const make = (dir, name, stale = true) => {
-      const file = path.join(dir, name);
-      fs.writeFileSync(file, "audio");
-      if (stale) fs.utimesSync(file, old, old);
-      return file;
-    };
-    const makeDir = (dir, name, { stale = true, freshChild = false } = {}) => {
-      const folder = path.join(dir, name);
-      fs.mkdirSync(folder);
-      make(folder, "chunk-000.wav", !freshChild);
-      if (stale) fs.utimesSync(folder, old, old);
-      return folder;
-    };
-
-    const staleLegacy = [
-      "ow-audio-1700000000000-abcdef12.webm",
-      "whisper-input-1700000000000.webm",
-      "whisper-output-1700000000000.wav",
-      "parakeet-input-1700000000000.webm",
-      "parakeet-1700000000000.wav",
-      "ow-reencode-1700000000000-4242-3.input",
-      "ow-reencode-1700000000000-4242-3.wav",
-    ].map((name) => make(systemTemp, name));
-    const stalePrivate = make(privateTemp, "whisper-input-1700000000001.webm");
-    const freshLegacy = make(systemTemp, "parakeet-1700000000002.wav", false);
-    const staleChunks = makeDir(systemTemp, "ow-chunks-1700000000000-abcdef12");
-    const stalePrivateChunks = makeDir(privateTemp, "ow-chunks-Ab12Cd");
-    const activeChunks = makeDir(systemTemp, "ow-chunks-1700000000003-abcdef12", {
-      freshChild: true,
-    });
-    const lookalikes = [
-      "parakeet-notes.wav",
-      "whisper-input-draft.webm",
-      "ow-audio-recording.webm",
-      "ow-reencode-1.wav",
-    ].map((name) => make(systemTemp, name));
-    const chunksFile = make(systemTemp, "ow-chunks-1700000000004-abcdef12");
-    const otherChunks = makeDir(systemTemp, "ow-chunks-mine");
-    const sharedMkdtempLike = makeDir(systemTemp, "ow-chunks-backup");
-    const linkTarget = makeDir(systemTemp, "kept-target");
-    const chunksLink = path.join(systemTemp, "ow-chunks-1700000000005-abcdef12");
-    fs.symlinkSync(linkTarget, chunksLink);
-
-    downloader.sweepStaleTempArtifacts();
-
-    for (const file of staleLegacy) assert.equal(fs.existsSync(file), false, file);
-    assert.equal(fs.existsSync(stalePrivate), false);
-    assert.equal(fs.existsSync(freshLegacy), true);
-    assert.equal(fs.existsSync(staleChunks), false);
-    assert.equal(fs.existsSync(stalePrivateChunks), false);
-    assert.equal(fs.existsSync(activeChunks), true, "a folder with a recent file is kept");
-    for (const file of lookalikes) assert.equal(fs.existsSync(file), true, file);
-    assert.equal(fs.existsSync(chunksFile), true, "only a chunk folder is removed");
-    assert.equal(fs.existsSync(otherChunks), true);
-    assert.equal(
-      fs.existsSync(sharedMkdtempLike),
-      true,
-      "a mkdtemp-shaped folder in shared temp is not ours"
-    );
-    assert.equal(fs.lstatSync(chunksLink).isSymbolicLink(), true, "a link is not ours to remove");
-    assert.equal(fs.existsSync(path.join(linkTarget, "chunk-000.wav")), true);
-  }
-);
-
-test(
-  "sweepStaleTempArtifacts removes mkdtemp chunk folders when system temp is private",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const previous = process.env.TMPDIR;
-    const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-private-"));
-    fs.chmodSync(systemTemp, 0o700);
-    process.env.TMPDIR = systemTemp;
-    t.after(() => {
-      if (previous === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = previous;
-      fs.rmSync(systemTemp, { recursive: true, force: true });
-    });
-    const old = (Date.now() - 3 * 24 * 60 * 60 * 1000) / 1000;
-    const chunks = path.join(systemTemp, "ow-chunks-Ab12Cd");
-    fs.mkdirSync(chunks);
-    fs.utimesSync(chunks, old, old);
-
-    downloader.sweepStaleTempArtifacts();
-
-    assert.equal(fs.existsSync(chunks), false);
-  }
-);
-
-test(
-  "sweepStaleTempArtifacts leaves another account's legacy recordings alone",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const previous = process.env.TMPDIR;
-    const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-owner-"));
-    process.env.TMPDIR = systemTemp;
-    const realGetuid = process.getuid;
-    t.after(() => {
-      process.getuid = realGetuid;
-      if (previous === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = previous;
-      fs.rmSync(systemTemp, { recursive: true, force: true });
-    });
-    const old = (Date.now() - 3 * 24 * 60 * 60 * 1000) / 1000;
-    const file = path.join(systemTemp, "whisper-input-1700000000000.webm");
+  const old = (Date.now() - 3 * 24 * 60 * 60 * 1000) / 1000;
+  const make = (dir, name, stale = true) => {
+    const file = path.join(dir, name);
     fs.writeFileSync(file, "audio");
-    fs.utimesSync(file, old, old);
-    const upload = path.join(systemTemp, "ow-upload-1700000000000-abcdef12.mp3");
-    fs.writeFileSync(upload, "audio");
-    fs.utimesSync(upload, old, old);
-    const chunks = path.join(systemTemp, "ow-chunks-1700000000000-abcdef12");
-    fs.mkdirSync(chunks);
-    fs.utimesSync(chunks, old, old);
+    if (stale) fs.utimesSync(file, old, old);
+    return file;
+  };
+  const stalePrivate = make(privateTemp, "ow-diarize-raw-1.pcm");
+  const freshPrivate = make(privateTemp, "ow-url-2.mp3", false);
+  const staleLegacy = make(systemTemp, "ow-diarize-raw-3.pcm");
+  const previousRun = fs.mkdtempSync(`${privateTemp}-`);
+  const staleRecording = make(previousRun, "ow-diarize-raw-mic-5.pcm");
+  const freshRecording = make(previousRun, "ow-diarize-raw-6.pcm", false);
+  const staleDownload = make(previousRun, "ow-url-7.mp3");
+  const staleDraft = make(privateTemp, "ow-voice-draft-8-abcdef12.webm");
+  const staleLegacyDraft = make(systemTemp, "ow-voice-draft-9-abcdef12.webm");
+  const freshDraft = make(previousRun, "ow-voice-draft-10-abcdef12.webm", false);
+  const staleUpload = make(privateTemp, "ow-upload-1700000000000-abcdef12.mp3");
+  const staleLegacyUpload = make(systemTemp, "ow-upload-1700000000001-abcdef12.mp3");
+  const freshUpload = make(previousRun, "ow-upload-1700000000002-abcdef12.mp3", false);
+  const otherUpload = make(privateTemp, "ow-upload-notes.mp3");
+  const otherRecording = make(privateTemp, "ow-voice-draft-notes.webm");
+  const otherFile = make(previousRun, "notes.txt");
+  const unrelated = make(systemTemp, "something-else.pcm");
+  const staleLink = path.join(systemTemp, "ow-url-4.mp3");
+  fs.symlinkSync(make(systemTemp, "link-target"), staleLink);
 
-    // Seen as another account: these files are not owned by the current uid.
-    const otherUid = realGetuid.call(process) + 1;
-    process.getuid = () => otherUid;
-    downloader.sweepStaleTempArtifacts();
+  downloader.sweepStaleTempArtifacts();
 
-    assert.equal(fs.existsSync(file), true);
-    assert.equal(fs.existsSync(upload), true);
-    assert.equal(fs.existsSync(chunks), true);
-  }
-);
+  assert.equal(fs.existsSync(stalePrivate), false);
+  assert.equal(fs.existsSync(freshPrivate), true);
+  assert.equal(fs.existsSync(staleLegacy), false);
+  assert.equal(fs.existsSync(staleRecording), false);
+  assert.equal(fs.existsSync(freshRecording), true);
+  assert.equal(fs.existsSync(staleDownload), false);
+  assert.equal(fs.existsSync(staleDraft), false);
+  assert.equal(fs.existsSync(staleLegacyDraft), false);
+  assert.equal(fs.existsSync(freshDraft), true);
+  assert.equal(fs.existsSync(staleUpload), false);
+  assert.equal(fs.existsSync(staleLegacyUpload), false);
+  assert.equal(fs.existsSync(freshUpload), true);
+  assert.equal(fs.existsSync(otherUpload), true);
+  assert.equal(fs.existsSync(otherRecording), true);
+  assert.equal(fs.existsSync(otherFile), true);
+  assert.equal(fs.existsSync(unrelated), true);
+  assert.equal(fs.lstatSync(staleLink).isSymbolicLink(), true, "a link is not ours to remove");
+});
 
-test(
-  "downloadDirect writes the download readable by the user only",
-  {
-    skip: process.platform === "win32",
-  },
-  async () => {
-    const body = "audiodata";
-    let tempPath;
-    try {
-      await withFakeHttps(
-        (_parsed, options) => ({
-          response: makeDirectResponse({
-            headers: { "content-type": "audio/mpeg", "content-length": String(body.length) },
-            body: options.method === "HEAD" ? undefined : body,
-          }),
+test("sweepStaleTempArtifacts removes the recordings older builds left in shared temp", (t) => {
+  const previous = process.env.TMPDIR;
+  const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-legacy-"));
+  fs.chmodSync(systemTemp, 0o1777);
+  process.env.TMPDIR = systemTemp;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    fs.rmSync(systemTemp, { recursive: true, force: true });
+  });
+  const { getSafeTempDir } = require("../../src/helpers/safeTempDir");
+  const privateTemp = getSafeTempDir();
+
+  const old = (Date.now() - 3 * 24 * 60 * 60 * 1000) / 1000;
+  const make = (dir, name, stale = true) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, "audio");
+    if (stale) fs.utimesSync(file, old, old);
+    return file;
+  };
+  const makeDir = (dir, name, { stale = true, freshChild = false } = {}) => {
+    const folder = path.join(dir, name);
+    fs.mkdirSync(folder);
+    make(folder, "chunk-000.wav", !freshChild);
+    if (stale) fs.utimesSync(folder, old, old);
+    return folder;
+  };
+
+  const staleLegacy = [
+    "ow-audio-1700000000000-abcdef12.webm",
+    "whisper-input-1700000000000.webm",
+    "whisper-output-1700000000000.wav",
+    "parakeet-input-1700000000000.webm",
+    "parakeet-1700000000000.wav",
+    "ow-reencode-1700000000000-4242-3.input",
+    "ow-reencode-1700000000000-4242-3.wav",
+  ].map((name) => make(systemTemp, name));
+  const stalePrivate = make(privateTemp, "whisper-input-1700000000001.webm");
+  const freshLegacy = make(systemTemp, "parakeet-1700000000002.wav", false);
+  const staleChunks = makeDir(systemTemp, "ow-chunks-1700000000000-abcdef12");
+  const stalePrivateChunks = makeDir(privateTemp, "ow-chunks-Ab12Cd");
+  const activeChunks = makeDir(systemTemp, "ow-chunks-1700000000003-abcdef12", {
+    freshChild: true,
+  });
+  const lookalikes = [
+    "parakeet-notes.wav",
+    "whisper-input-draft.webm",
+    "ow-audio-recording.webm",
+    "ow-reencode-1.wav",
+  ].map((name) => make(systemTemp, name));
+  const chunksFile = make(systemTemp, "ow-chunks-1700000000004-abcdef12");
+  const otherChunks = makeDir(systemTemp, "ow-chunks-mine");
+  const sharedMkdtempLike = makeDir(systemTemp, "ow-chunks-backup");
+  const linkTarget = makeDir(systemTemp, "kept-target");
+  const chunksLink = path.join(systemTemp, "ow-chunks-1700000000005-abcdef12");
+  fs.symlinkSync(linkTarget, chunksLink);
+
+  downloader.sweepStaleTempArtifacts();
+
+  for (const file of staleLegacy) assert.equal(fs.existsSync(file), false, file);
+  assert.equal(fs.existsSync(stalePrivate), false);
+  assert.equal(fs.existsSync(freshLegacy), true);
+  assert.equal(fs.existsSync(staleChunks), false);
+  assert.equal(fs.existsSync(stalePrivateChunks), false);
+  assert.equal(fs.existsSync(activeChunks), true, "a folder with a recent file is kept");
+  for (const file of lookalikes) assert.equal(fs.existsSync(file), true, file);
+  assert.equal(fs.existsSync(chunksFile), true, "only a chunk folder is removed");
+  assert.equal(fs.existsSync(otherChunks), true);
+  assert.equal(
+    fs.existsSync(sharedMkdtempLike),
+    true,
+    "a mkdtemp-shaped folder in shared temp is not ours"
+  );
+  assert.equal(fs.lstatSync(chunksLink).isSymbolicLink(), true, "a link is not ours to remove");
+  assert.equal(fs.existsSync(path.join(linkTarget, "chunk-000.wav")), true);
+});
+
+test("sweepStaleTempArtifacts removes mkdtemp chunk folders when system temp is private", (t) => {
+  const previous = process.env.TMPDIR;
+  const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-private-"));
+  fs.chmodSync(systemTemp, 0o700);
+  process.env.TMPDIR = systemTemp;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    fs.rmSync(systemTemp, { recursive: true, force: true });
+  });
+  const old = (Date.now() - 3 * 24 * 60 * 60 * 1000) / 1000;
+  const chunks = path.join(systemTemp, "ow-chunks-Ab12Cd");
+  fs.mkdirSync(chunks);
+  fs.utimesSync(chunks, old, old);
+
+  downloader.sweepStaleTempArtifacts();
+
+  assert.equal(fs.existsSync(chunks), false);
+});
+
+test("sweepStaleTempArtifacts leaves another account's legacy recordings alone", (t) => {
+  const previous = process.env.TMPDIR;
+  const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-owner-"));
+  process.env.TMPDIR = systemTemp;
+  const realGetuid = process.getuid;
+  t.after(() => {
+    process.getuid = realGetuid;
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    fs.rmSync(systemTemp, { recursive: true, force: true });
+  });
+  const old = (Date.now() - 3 * 24 * 60 * 60 * 1000) / 1000;
+  const file = path.join(systemTemp, "whisper-input-1700000000000.webm");
+  fs.writeFileSync(file, "audio");
+  fs.utimesSync(file, old, old);
+  const upload = path.join(systemTemp, "ow-upload-1700000000000-abcdef12.mp3");
+  fs.writeFileSync(upload, "audio");
+  fs.utimesSync(upload, old, old);
+  const chunks = path.join(systemTemp, "ow-chunks-1700000000000-abcdef12");
+  fs.mkdirSync(chunks);
+  fs.utimesSync(chunks, old, old);
+
+  // Seen as another account: these files are not owned by the current uid.
+  const otherUid = realGetuid.call(process) + 1;
+  process.getuid = () => otherUid;
+  downloader.sweepStaleTempArtifacts();
+
+  assert.equal(fs.existsSync(file), true);
+  assert.equal(fs.existsSync(upload), true);
+  assert.equal(fs.existsSync(chunks), true);
+});
+
+test("downloadDirect writes the download readable by the user only", async () => {
+  const body = "audiodata";
+  let tempPath;
+  try {
+    await withFakeHttps(
+      (_parsed, options) => ({
+        response: makeDirectResponse({
+          headers: { "content-type": "audio/mpeg", "content-length": String(body.length) },
+          body: options.method === "HEAD" ? undefined : body,
         }),
-        async () => {
-          const result = await downloader.download(
-            "https://93.184.216.34/interview.mp3",
-            null,
-            null
-          );
-          tempPath = result.tempPath;
-          assert.equal(fs.statSync(tempPath).mode & 0o777, 0o600);
-          assert.equal(fs.statSync(path.dirname(tempPath)).mode & 0o077, 0);
-        }
-      );
-    } finally {
-      if (tempPath) {
-        try {
-          fs.unlinkSync(tempPath);
-        } catch {}
+      }),
+      async () => {
+        const result = await downloader.download("https://93.184.216.34/interview.mp3", null, null);
+        tempPath = result.tempPath;
+        assert.equal(fs.statSync(tempPath).mode & 0o777, 0o600);
+        assert.equal(fs.statSync(path.dirname(tempPath)).mode & 0o077, 0);
       }
+    );
+  } finally {
+    if (tempPath) {
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {}
     }
   }
-);
+});

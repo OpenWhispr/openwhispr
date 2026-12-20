@@ -10,13 +10,11 @@ const sourcePath = require.resolve("../../scripts/download-qdrant");
 const requireFromDownloader = createRequire(sourcePath);
 const downloadUtils = requireFromDownloader("./lib/download-utils");
 const targets = [
-  ["linux-x64", "qdrant-x86_64-unknown-linux-gnu.tar.gz", "qdrant-linux-x64"],
   ["darwin-arm64", "qdrant-aarch64-apple-darwin.tar.gz", "qdrant-darwin-arm64"],
   ["darwin-x64", "qdrant-x86_64-apple-darwin.tar.gz", "qdrant-darwin-x64"],
-  ["win32-x64", "qdrant-x86_64-pc-windows-msvc.zip", "qdrant-win32-x64.exe"],
 ];
 
-async function runDownloader(t, { platformArch = "linux-x64", version, all = false } = {}) {
+async function runDownloader(t, { platformArch = "darwin-arm64", version, all = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "qdrant-download-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const processState = { env: version ? { QDRANT_VERSION: version } : {} };
@@ -54,8 +52,7 @@ async function runDownloader(t, { platformArch = "linux-x64", version, all = fal
           fs.writeFileSync(destination, path.basename(destination));
         },
         async extractArchive(archive, destination) {
-          const binary = archive.endsWith(".zip") ? "qdrant.exe" : "qdrant";
-          fs.writeFileSync(path.join(destination, binary), fs.readFileSync(archive));
+          fs.writeFileSync(path.join(destination, "qdrant"), fs.readFileSync(archive));
         },
         parseArgs: () => ({ platformArch, isCurrent: !all, isAll: all }),
       };
@@ -85,7 +82,7 @@ for (const [platformArch, archiveName, outputName] of targets) {
 
 test("all-platform downloads use one complete release for every binary", async (t) => {
   const result = await runDownloader(t, { all: true });
-  assert.equal(result.downloads.length, 4);
+  assert.equal(result.downloads.length, 2);
   assert.equal(result.lookups.length, 1);
   for (const [, archiveName, outputName] of targets) {
     assert.equal(fs.readFileSync(path.join(result.binDir, outputName), "utf8"), archiveName);
@@ -97,7 +94,7 @@ test("an explicit version downloads that exact tag rather than a matching tag pr
   assert.notEqual(result.processState.exitCode, 1, result.messages.join("\n"));
   assert.equal(result.downloads.length, 1);
   assert.equal(
-    JSON.parse(fs.readFileSync(path.join(result.binDir, ".qdrant-linux-x64.json"))).version,
+    JSON.parse(fs.readFileSync(path.join(result.binDir, ".qdrant-darwin-arm64.json"))).version,
     "v1.19.2"
   );
   assert.deepEqual(result.lookups, [{ repo: "qdrant/qdrant", tag: "v1.19.2" }]);

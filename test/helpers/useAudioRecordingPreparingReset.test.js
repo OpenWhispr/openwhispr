@@ -4,7 +4,7 @@ const React = require("react");
 const fs = require("node:fs");
 const path = require("node:path");
 const Module = require("node:module");
-const sourceRoot = process.env.OPENWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
+const sourceRoot = process.env.LOCALWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
 const { createRoot } = require("react-dom/client");
 const { createRendererServer, installBrowserGlobals, installHookDom } = require(
   path.join(sourceRoot, "test/lib/rendererTestHarness")

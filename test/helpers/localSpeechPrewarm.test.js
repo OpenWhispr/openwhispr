@@ -11,7 +11,6 @@ test("localSpeechPrewarm starts a cold downloaded server when recording begins w
   const starts = [];
   let parakeetStatus = { running: false, starting: false };
   let whisperStatus = { running: false };
-  let rewarmingAfterWake = false;
   const downloaded = new Set(["cohere-transcribe-2.0", "small"]);
 
   const prewarm = createLocalSpeechPrewarm({
@@ -22,11 +21,10 @@ test("localSpeechPrewarm starts a cold downloaded server when recording begins w
     },
     whisperManager: {
       isModelDownloaded: (id) => downloaded.has(id),
-      isRewarmingAfterWake: () => rewarmingAfterWake,
       getServerStatus: () => whisperStatus,
       startServer: async (model) => starts.push({ engine: "whisper-fallback", model }),
     },
-    startWhisper: async (model) => starts.push({ engine: "whisper", model, gpuVad: true }),
+    startWhisper: async (model) => starts.push({ engine: "whisper", model, vad: true }),
   });
 
   prewarm.setRoute({ engine: "parakeet", model: "cohere-transcribe-2.0", language: "auto" });
@@ -44,16 +42,10 @@ test("localSpeechPrewarm starts a cold downloaded server when recording begins w
   prewarm.setLifecycleState("recording");
   assert.equal(starts.length, 1);
 
-  // Wake rewarm suppresses overlapping Whisper prewarm.
-  rewarmingAfterWake = true;
+  // A route change while recording warms Whisper through the VAD startWhisper callback.
   prewarm.setRoute({ engine: "whisper", model: "small" });
-  assert.equal(starts.length, 1);
-
-  // Once wake rewarm clears, recording start uses the GPU/VAD startWhisper callback.
-  rewarmingAfterWake = false;
-  prewarm.setLifecycleState("idle");
-  prewarm.setLifecycleState("recording");
-  assert.deepEqual(starts[1], { engine: "whisper", model: "small", gpuVad: true });
+  assert.deepEqual(starts[1], { engine: "whisper", model: "small", vad: true });
+  whisperStatus = { running: true };
 
   // Undownloaded models are skipped cleanly.
   prewarm.setLifecycleState("idle");
@@ -81,7 +73,6 @@ test("localSpeechPrewarm holds whisper idle-unload across recording and processi
     parakeetManager: {},
     whisperManager: {
       isModelDownloaded: () => true,
-      isRewarmingAfterWake: () => false,
       getServerStatus: () => whisperStatus,
       serverManager: { setIdleHold },
     },
@@ -115,7 +106,6 @@ test("localSpeechPrewarm warms cold whisper with noteRecording VAD and holds idl
     parakeetManager: {},
     whisperManager: {
       isModelDownloaded: () => true,
-      isRewarmingAfterWake: () => false,
       getServerStatus: () => whisperStatus,
       serverManager: { setIdleHold },
     },
@@ -146,7 +136,6 @@ test("localSpeechPrewarm keeps Whisper loaded only while the speech uses Whisper
     parakeetManager: { serverManager: { isModelDownloaded: () => false } },
     whisperManager: {
       isModelDownloaded: () => true,
-      isRewarmingAfterWake: () => false,
       getServerStatus: () => ({ running: true }),
       serverManager: { setIdleHold },
     },

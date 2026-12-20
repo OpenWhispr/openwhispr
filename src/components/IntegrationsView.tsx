@@ -43,7 +43,6 @@ export default function IntegrationsView({
   const section = INTEGRATIONS_SECTIONS.includes(requestedSection)
     ? requestedSection
     : DEFAULT_INTEGRATIONS_SECTION;
-  const isMac = window.electronAPI?.getPlatform?.() === "darwin";
   const readyConnectors = useConnectorStatusStore(
     (state) =>
       CONNECTOR_ROWS.filter((row) => {
@@ -56,7 +55,7 @@ export default function IntegrationsView({
       [
         state.gcalAccounts.length > 0,
         state.mcalAccounts.length > 0,
-        isMac && state.appleCalendarConnected,
+        state.appleCalendarConnected,
       ].filter(Boolean).length
   );
   // A section stays mounted once opened, so a connect or dialog in it survives

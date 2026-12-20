@@ -89,7 +89,6 @@ class PermissionGuideManager {
 
   isOwner(event) {
     return (
-      process.platform === "darwin" &&
       this.windowManager._onboardingActive &&
       isFromWindow(event, this.windowManager.controlPanelWindow)
     );
@@ -281,6 +280,7 @@ class PermissionGuideManager {
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true,
+        spellcheck: false,
       },
     });
     // System Settings may be on another Space; without this the overlay can be

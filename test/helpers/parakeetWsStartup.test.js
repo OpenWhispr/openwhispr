@@ -2,8 +2,6 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { createRequire } = require("node:module");
-const { PassThrough } = require("node:stream");
-const { execFile: realExecFile, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -143,8 +141,6 @@ function hotwordsServer({
   controlledStartup = false,
   onSpawn = () => {},
   fileSystem = fs,
-  execFile,
-  platform = process.platform,
   testContext,
 } = {}) {
   const modelRoot = fs.mkdtempSync(path.join(os.tmpdir(), "parakeet-model-"));
@@ -158,11 +154,10 @@ function hotwordsServer({
   if (withBpeVocab) fs.writeFileSync(path.join(modelDir, "bpe.vocab"), "▁s\t-1.0\n");
   const spawns = [];
   const warnings = [];
-  const appProcess = { platform, arch: process.arch, env: process.env };
+  const appProcess = { platform: process.platform, arch: process.arch, env: process.env };
   const mocks = {
     fs: fileSystem,
     child_process: {
-      execFile: execFile ?? realExecFile,
       spawn: (binary, args) => {
         const hotwordsArg = args.find((arg) => arg.startsWith("--hotwords-file="));
         const hotwordsFile = hotwordsArg?.slice("--hotwords-file=".length);
@@ -243,10 +238,8 @@ test("the hotwords file sits in a folder of its own that only this user can open
   // A fresh, randomly named folder per start, so no planted file or link is in the way.
   assert.equal(path.dirname(firstDir), tempDir);
   assert.notEqual(path.dirname(second.hotwordsFile), firstDir);
-  if (process.platform !== "win32") {
-    assert.equal(first.dirMode, 0o700);
-    assert.equal(first.fileMode, 0o600);
-  }
+  assert.equal(first.dirMode, 0o700);
+  assert.equal(first.fileMode, 0o600);
 });
 
 test("a model directory without bpe.vocab starts without hotwords", async (t) => {
@@ -362,7 +355,6 @@ function managerFor({ server, modelDir }) {
 test("a dictionary edit during a cold start preserves both transcriptions", async (t) => {
   const fixture = hotwordsServer({
     controlledStartup: true,
-    platform: "linux",
     testContext: t,
     onSpawn(spawn, count) {
       if (count > 1) setImmediate(() => sayReady(spawn));
@@ -411,7 +403,6 @@ test("a dictionary edit during a cold start preserves both transcriptions", asyn
 test("an explicit stop during biased startup prevents the fallback from respawning", async (t) => {
   const { server, spawns, start, tempDir } = hotwordsServer({
     controlledStartup: true,
-    platform: "linux",
     testContext: t,
   });
   const started = start(ORUKEET_HOTWORDS);
@@ -440,7 +431,6 @@ test("an explicit stop during biased startup prevents the fallback from respawni
 test("a partial hotwords write is deleted before the unbiased fallback", async (t) => {
   let wroteHotwords = false;
   const { spawns, start, tempDir } = hotwordsServer({
-    platform: "linux",
     testContext: t,
     fileSystem: {
       ...fs,
@@ -459,31 +449,9 @@ test("a partial hotwords write is deleted before the unbiased fallback", async (
   assert.deepEqual(fs.readdirSync(tempDir), []);
 });
 
-test("Windows does not write hotwords when private file creation fails", async (t) => {
-  let calledPowerShell = false;
-  const { spawns, start, tempDir } = hotwordsServer({
-    platform: "win32",
-    testContext: t,
-    execFile(binary, args, options, callback) {
-      calledPowerShell = true;
-      assert.match(binary, /powershell\.exe$/i);
-      assert.ok(args.includes("-EncodedCommand"));
-      assert.ok(!JSON.stringify({ args, options }).includes("Schellhas"));
-      setImmediate(() => callback(new Error("access denied")));
-      return { stdin: new PassThrough() };
-    },
-  });
-  await start(ORUKEET_HOTWORDS);
-
-  assert.equal(calledPowerShell, true);
-  assert.equal(spawns.length, 1);
-  assert.equal(spawns[0].hotwordsFile, undefined);
-  assert.deepEqual(fs.readdirSync(tempDir), []);
-});
-
 test("an explicit stop clears a refresh scheduled for the previous server", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const fixture = hotwordsServer({ platform: "linux", testContext: t });
+  const fixture = hotwordsServer({ testContext: t });
   const { spawns, start } = fixture;
   const manager = managerFor(fixture);
   await start(null);
@@ -498,118 +466,6 @@ test("an explicit stop clears a refresh scheduled for the previous server", asyn
   assert.equal(spawns.length, 2);
   assert.ok(spawns.every((spawn) => !spawn.hotwordsFile));
 });
-
-test("Windows passes UTF-8 hotwords to the private writer before spawning sherpa", async (t) => {
-  const originalModulePath = process.env.PSModulePath;
-  const originalExecPolicy = process.env.PSExecutionPolicyPreference;
-  const originalLowerHotwords = process.env.ow_hotwords_file;
-  process.env.PSModulePath = "C:\\Program Files\\PowerShell\\7\\Modules";
-  process.env.PSExecutionPolicyPreference = "AllSigned";
-  process.env.ow_hotwords_file = "C:\\stale\\hotwords.txt";
-  t.after(() => {
-    if (originalModulePath === undefined) delete process.env.PSModulePath;
-    else process.env.PSModulePath = originalModulePath;
-    if (originalExecPolicy === undefined) delete process.env.PSExecutionPolicyPreference;
-    else process.env.PSExecutionPolicyPreference = originalExecPolicy;
-    if (originalLowerHotwords === undefined) delete process.env.ow_hotwords_file;
-    else process.env.ow_hotwords_file = originalLowerHotwords;
-  });
-
-  const contents = "Ämber Königs\n";
-  const { spawns, start, tempDir } = hotwordsServer({
-    platform: "win32",
-    testContext: t,
-    execFile(_binary, args, options, callback) {
-      const file = options.env.OW_HOTWORDS_FILE;
-      assert.equal(path.dirname(path.dirname(file)), tempDir);
-      assert.equal(fs.existsSync(file), false);
-      assert.ok(!JSON.stringify({ args, options }).includes("Königs"));
-      assert.deepEqual(
-        Object.keys(options.env).filter((key) => key.toLowerCase() === "ow_hotwords_file"),
-        ["OW_HOTWORDS_FILE"]
-      );
-      assert.equal(
-        Object.keys(options.env).some((key) => key.toLowerCase() === "psmodulepath"),
-        false
-      );
-      assert.equal(
-        Object.keys(options.env).some((key) => key.toLowerCase() === "psexecutionpolicypreference"),
-        false
-      );
-      const stdin = new PassThrough();
-      const chunks = [];
-      stdin.on("data", (chunk) => chunks.push(chunk));
-      stdin.on("end", () => {
-        assert.equal(spawns.length, 0);
-        const bytes = Buffer.concat(chunks);
-        assert.deepEqual(bytes, Buffer.from(contents, "utf8"));
-        fs.writeFileSync(file, bytes, { flag: "wx" });
-        callback(null);
-      });
-      return { stdin };
-    },
-  });
-  await start({ score: 2, words: ["Ämber Königs"] });
-
-  assert.equal(spawns.length, 1);
-  assert.equal(spawns[0].hotwordsContent, contents);
-  assert.deepEqual(fs.readdirSync(tempDir), []);
-});
-
-test(
-  "Windows creates the real hotwords directory and file with a current-user-only ACL",
-  { skip: process.platform !== "win32" },
-  async (t) => {
-    // .NET rather than Get-Acl: when node runs under PowerShell 7, as CI's steps do, the
-    // powershell.exe it starts inherits PowerShell 7's module paths and can't autoload
-    // Microsoft.PowerShell.Security.
-    const inspectAcl = `
-$ErrorActionPreference = 'Stop'
-$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$sid = [System.Security.Principal.SecurityIdentifier]
-$file = [System.IO.FileInfo]::new($env:OW_TEST_HOTWORDS_FILE)
-foreach ($entry in @($file, $file.Directory)) {
-  $acl = $entry.GetAccessControl()
-  $rules = @($acl.GetAccessRules($true, $true, $sid))
-  if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or
-      $rules[0].IdentityReference.Value -ne $user -or
-      $rules[0].AccessControlType -ne 'Allow') { exit 1 }
-}
-`;
-    let aclError;
-    const { spawns, start, tempDir } = hotwordsServer({
-      testContext: t,
-      onSpawn({ hotwordsFile }) {
-        assert.ok(hotwordsFile, "expected protected hotwords rather than an unbiased fallback");
-        // Thrown from spawn, a failed check would only surface as the no-hotwords fallback.
-        try {
-          execFileSync(
-            "powershell.exe",
-            [
-              "-NoProfile",
-              "-NonInteractive",
-              "-EncodedCommand",
-              Buffer.from(inspectAcl, "utf16le").toString("base64"),
-            ],
-            {
-              windowsHide: true,
-              timeout: 10000,
-              env: { ...process.env, OW_TEST_HOTWORDS_FILE: hotwordsFile },
-            }
-          );
-        } catch (error) {
-          aclError = error;
-        }
-      },
-    });
-    await start({ score: 2, words: ["Ämber Königs"] });
-
-    assert.ifError(aclError);
-    assert.equal(spawns.length, 1);
-    assert.equal(spawns[0].hotwordsContent, "Ämber Königs\n");
-    assert.deepEqual(fs.readdirSync(tempDir), []);
-  }
-);
 
 test("Fourier loads the Qwen3 decoder, external weights and tokenizer on the offline server", async () => {
   const { args, binary } = await startupArgs("oruk-fourier-2b");

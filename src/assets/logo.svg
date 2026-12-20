@@ -1,7 +1,14 @@
 <svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="1024" height="1024" rx="241" fill="#2056DF"/>
-<circle cx="512" cy="512" r="314" fill="#2056DF" stroke="white" stroke-width="74"/>
-<path d="M512 383V641" stroke="white" stroke-width="74" stroke-linecap="round"/>
-<path d="M627 457V568" stroke="white" stroke-width="74" stroke-linecap="round"/>
-<path d="M397 457V568" stroke="white" stroke-width="74" stroke-linecap="round"/>
+<defs>
+<linearGradient id="tile" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+<stop stop-color="#19B89B"/>
+<stop offset="1" stop-color="#09635E"/>
+</linearGradient>
+</defs>
+<rect width="1024" height="1024" rx="230" fill="url(#tile)"/>
+<rect x="226" y="410" width="80" height="204" rx="40" fill="white"/>
+<rect x="349" y="307" width="80" height="410" rx="40" fill="white"/>
+<rect x="472" y="215" width="80" height="594" rx="40" fill="white"/>
+<rect x="595" y="307" width="80" height="410" rx="40" fill="white"/>
+<rect x="718" y="410" width="80" height="204" rx="40" fill="white"/>
 </svg>

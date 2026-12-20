@@ -38,23 +38,16 @@ test("a dictation pill lifts the dock only while it is in the dock's lower 40%",
     ...Array.from({ length: 196 }, (_, i) => ({ x: 616, y: i * 4, width: 208, height: 120 })),
     { x: 520, y: 396, width: 400, height: 500 },
   ];
-  for (const wholeDictationWindowTakesClicks of [false, true]) {
-    for (const dictationBounds of windows) {
-      const { bottom } = computeAgentAnchor({
-        workArea,
-        dictationBounds,
-        wholeDictationWindowTakesClicks,
-      });
-      const pillTop = dictationBounds.y + dictationBounds.height - 52;
-      const label = `${wholeDictationWindowTakesClicks} ${JSON.stringify(dictationBounds)}`;
-      if (pillTop - 8 < 540 + AGENT_LAYOUT_SIZES.pill.height) {
-        // Out of the way: the dock keeps the bottom and its whole drag range.
-        assert.equal(bottom, 896, label);
-      } else {
-        // In the way: above the pill, or on Windows above its whole window.
-        const top = wholeDictationWindowTakesClicks ? dictationBounds.y : pillTop;
-        assert.ok(bottom <= top - 8, label);
-      }
+  for (const dictationBounds of windows) {
+    const { bottom } = computeAgentAnchor({ workArea, dictationBounds });
+    const pillTop = dictationBounds.y + dictationBounds.height - 52;
+    const label = JSON.stringify(dictationBounds);
+    if (pillTop - 8 < 540 + AGENT_LAYOUT_SIZES.pill.height) {
+      // Out of the way: the dock keeps the bottom and its whole drag range.
+      assert.equal(bottom, 896, label);
+    } else {
+      // In the way: above the pill.
+      assert.ok(bottom <= pillTop - 8, label);
     }
   }
 });

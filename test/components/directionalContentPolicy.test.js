@@ -61,7 +61,6 @@ test("technical output values remain LTR inside an Arabic document", () => {
       /<code\s+dir="ltr"[^>]*>\s*\{errorInfo\.copyCommand\}/,
     ],
     ["src/components/ui/TechnicalErrorDetails.tsx", /<pre\s+dir="ltr"[\s\S]*?\{text\}/],
-    ["src/components/ui/NixOsPasteInfo.tsx", /<div\s+dir="ltr"[\s\S]*?<pre/],
     ["src/components/ui/CopyableCommand.tsx", /<div\s+dir="ltr"[\s\S]*?\{command\}/],
     [
       "src/components/EnterpriseProviderConfig.tsx",
@@ -85,7 +84,6 @@ test("technical output values remain LTR inside an Arabic document", () => {
       "src/components/onboarding/ProviderSetupStep.tsx",
       /<span\s+dir="ltr">\s*\{models\.find\([^{}]*?=== (\w+)\)\?\.name \?\? \1\}\s*<\/span>/,
     ],
-    ["src/components/TranscriptionModelPicker.tsx", /<p\s+dir="ltr"[^>]*>\s*\{gpuFailReason\}/],
     [
       "src/components/skills/UploadSkillsScreen.tsx",
       /<span\s+dir="ltr"[^>]*>\s*\{row\.preview\.fileName\}/,
@@ -103,19 +101,7 @@ test("localized sentences isolate technical interpolations without changing word
   const expectations = [
     [
       "src/components/settings/HotkeysSection.tsx",
-      /<BidiInterpolatedText[\s\S]*?hyprlandConfigWriteWarningDescription[\s\S]*?value=\{hyprlandConfigStatus\.path\}/,
-    ],
-    [
-      "src/components/settings/HotkeysSection.tsx",
       /<BidiInterpolatedText[\s\S]*?resetToDefault[\s\S]*?value=\{formatHotkeyLabel\(effectiveDefaultHotkey\)\}/,
-    ],
-    [
-      "src/components/settings/HotkeysSection.tsx",
-      /<BidiInterpolatedText[\s\S]*?gnomeHoldReleaseHint[\s\S]*?value=\{formatHotkeyLabel\(gnomeHoldReleaseKey\)\}/,
-    ],
-    [
-      "src/components/settings/SystemUpdates.tsx",
-      /<BidiInterpolatedText[\s\S]*?updates\.whatsNew[\s\S]*?value=\{updateInfo\?\.version\}/,
     ],
     [
       "src/components/integrations/CalendarsPane.tsx",

@@ -13,10 +13,9 @@ const {
   writeCmakeManifest,
 } = require("./lib/meeting-aec-build");
 
-const SUPPORTED_PLATFORMS = new Set(["darwin", "linux", "win32"]);
 const SUPPORTED_ARCHES = new Set(["arm64", "x64"]);
 
-if (!SUPPORTED_PLATFORMS.has(process.platform)) {
+if (process.platform !== "darwin") {
   process.exit(0);
 }
 
@@ -33,19 +32,13 @@ const projectRoot = path.resolve(__dirname, "..");
 const helperRoot = path.join(projectRoot, "native", "meeting-aec-helper");
 const sourceDir = path.join(helperRoot, "src");
 const outputDir = path.join(projectRoot, "resources", "bin");
-const buildDir = path.join(helperRoot, "build", `${process.platform}-${targetArch}`);
+const buildDir = path.join(helperRoot, "build", `darwin-${targetArch}`);
 const generatedDir = path.join(buildDir, "generated");
 const objectDir = path.join(buildDir, "obj");
-const binaryName = `meeting-aec-helper-${process.platform}-${targetArch}${
-  process.platform === "win32" ? ".exe" : ""
-}`;
+const binaryName = `meeting-aec-helper-darwin-${targetArch}`;
 const outputBinary = path.join(outputDir, binaryName);
-const builtBinary = path.join(
-  buildDir,
-  process.platform === "win32" ? "Release" : "",
-  `meeting-aec-helper${process.platform === "win32" ? ".exe" : ""}`
-);
-const hashFile = path.join(outputDir, `.meeting-aec-helper.${process.platform}-${targetArch}.hash`);
+const builtBinary = path.join(buildDir, "meeting-aec-helper");
+const hashFile = path.join(outputDir, `.meeting-aec-helper.darwin-${targetArch}.hash`);
 
 function log(message) {
   console.log(`[meeting-aec-helper] ${message}`);
@@ -58,12 +51,14 @@ function ensureDir(dirPath) {
 }
 
 function hasCommand(command) {
-  const checker = process.platform === "win32" ? "where" : "which";
-  const result = spawnSync(checker, [command], {
-    stdio: "pipe",
-    shell: process.platform === "win32",
-  });
-  return result.status === 0;
+  return spawnSync("which", [command], { stdio: "pipe" }).status === 0;
+}
+
+function resolveCmake() {
+  if (process.env.CMAKE) return [process.env.CMAKE];
+  if (hasCommand("cmake")) return ["cmake"];
+  if (hasCommand("uvx")) return ["uvx", "--from", "cmake", "cmake"];
+  return null;
 }
 
 function run(command, args, options = {}) {
@@ -104,23 +99,10 @@ function getDarwinArch() {
 }
 
 function getCompilerToolchain() {
-  if (process.platform === "darwin") {
-    return {
-      cc: hasCommand("clang") ? "clang" : null,
-      cxx: hasCommand("clang++") ? "clang++" : null,
-    };
-  }
-
-  if (process.platform === "linux") {
-    if (hasCommand("clang") && hasCommand("clang++")) {
-      return { cc: "clang", cxx: "clang++" };
-    }
-    if (hasCommand("gcc") && hasCommand("g++")) {
-      return { cc: "gcc", cxx: "g++" };
-    }
-  }
-
-  return { cc: null, cxx: null };
+  return {
+    cc: hasCommand("clang") ? "clang" : null,
+    cxx: hasCommand("clang++") ? "clang++" : null,
+  };
 }
 
 function getSourceObjectName(sourcePath) {
@@ -129,10 +111,6 @@ function getSourceObjectName(sourcePath) {
 }
 
 function buildDirect(manifest) {
-  if (process.platform === "win32") {
-    return false;
-  }
-
   const toolchain = getCompilerToolchain();
   if (!toolchain.cc || !toolchain.cxx) {
     return false;
@@ -185,29 +163,31 @@ function buildDirect(manifest) {
   return linkResult.status === 0 && fs.existsSync(outputBinary);
 }
 
-function configureCMake(cmakeManifestPath) {
-  const args = [
+function configureCMake(cmake, cmakeManifestPath) {
+  const [command, ...prefix] = cmake;
+  return run(command, [
+    ...prefix,
     "-S",
     helperRoot,
     "-B",
     buildDir,
     "-DMEETING_AEC_GENERATED_CMAKE=" + cmakeManifestPath,
     "-DCMAKE_BUILD_TYPE=Release",
-  ];
-
-  if (process.platform === "darwin") {
-    args.push(`-DCMAKE_OSX_ARCHITECTURES=${getDarwinArch()}`);
-  }
-
-  if (process.platform === "win32" && targetArch === "x64") {
-    args.push("-A", "x64", "-T", "ClangCL");
-  }
-
-  return run("cmake", args);
+    `-DCMAKE_OSX_ARCHITECTURES=${getDarwinArch()}`,
+  ]);
 }
 
-function buildCMake() {
-  const result = run("cmake", ["--build", buildDir, "--config", "Release"]);
+function buildCMake(cmake) {
+  const [command, ...prefix] = cmake;
+  const result = run(command, [
+    ...prefix,
+    "--build",
+    buildDir,
+    "--config",
+    "Release",
+    "--parallel",
+    String(os.availableParallelism()),
+  ]);
   if (result.status !== 0 || !fs.existsSync(builtBinary)) {
     return false;
   }
@@ -219,7 +199,7 @@ function buildCMake() {
 async function main() {
   ensureDir(outputDir);
 
-  const currentHash = computeManifestHash(getLocalFiles(), process.platform, targetArch);
+  const currentHash = computeManifestHash(getLocalFiles(), targetArch);
   if (isUpToDate(currentHash)) {
     log("Binary is up to date, skipping build");
     return;
@@ -233,7 +213,6 @@ async function main() {
     helperRoot,
     webrtcApmRoot,
     abslRoot,
-    targetPlatform: process.platform,
     targetArch,
   });
 
@@ -241,10 +220,11 @@ async function main() {
   const cmakeManifestPath = path.join(generatedDir, "meeting-aec-sources.cmake");
   writeCmakeManifest(manifest, cmakeManifestPath);
 
-  if (hasCommand("cmake")) {
-    const configured = configureCMake(cmakeManifestPath);
+  const cmake = resolveCmake();
+  if (cmake) {
+    const configured = configureCMake(cmake, cmakeManifestPath);
     if (configured.status === 0) {
-      built = buildCMake();
+      built = buildCMake(cmake);
     }
   }
 
@@ -258,12 +238,10 @@ async function main() {
     return;
   }
 
-  if (process.platform !== "win32") {
-    fs.chmodSync(outputBinary, 0o755);
-  }
+  fs.chmodSync(outputBinary, 0o755);
 
   fs.writeFileSync(hashFile, currentHash);
-  log(`Built ${binaryName} (${os.platform()} ${targetArch})`);
+  log(`Built ${binaryName}`);
 }
 
 main().catch((error) => {

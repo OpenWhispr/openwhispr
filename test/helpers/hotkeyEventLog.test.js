@@ -34,12 +34,6 @@ function captureDebug(t) {
   return events;
 }
 
-function withPlatform(t, platform) {
-  const original = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { value: platform });
-  t.after(() => Object.defineProperty(process, "platform", original));
-}
-
 async function managerWith(slotName, hotkey, callback = () => {}) {
   const manager = new HotkeyManager();
   await manager.registerSlot(slotName, hotkey, callback, { atomic: true });
@@ -97,18 +91,6 @@ test("nothing is logged while a new hotkey is being captured", async (t) => {
   assert.deepEqual(events, []);
 });
 
-test("a desktop shortcut backend's slot event is logged under the slot's primary hotkey", async (t) => {
-  const events = captureDebug(t);
-  const manager = await managerWith("meeting", "F7");
-  events.length = 0;
-
-  manager.logSlotHotkeyEvent("gnome", "press", "meeting");
-
-  assert.equal(events[0].meta.source, "gnome");
-  assert.equal(events[0].meta.key, "F7");
-  assert.deepEqual(events[0].meta.slots, ["meeting"]);
-});
-
 test("a globalShortcut press is logged before the callback runs", async (t) => {
   const events = captureDebug(t);
   const order = [];
@@ -140,18 +122,6 @@ test("a held globalShortcut is logged once, however often it repeats", async (t)
 
   assert.equal(calls, 3);
   assert.equal(events.length, 1);
-});
-
-test("a hold key the Windows listener watches is logged by the listener, not globalShortcut", async (t) => {
-  withPlatform(t, "win32");
-  const events = captureDebug(t);
-  const manager = await managerWith("dictation", "F8");
-  manager.activationMode = "push";
-  events.length = 0;
-
-  registered.get("F8")();
-
-  assert.deepEqual(events, []);
 });
 
 test("a hotkey restored after a failed change still logs its presses", (t) => {

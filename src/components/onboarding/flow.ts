@@ -1,4 +1,4 @@
-import { PENDING_GRAPHICS_PACK_KEY, PENDING_LOCAL_MODELS_KEY } from "./pendingLocalModels";
+import { PENDING_LOCAL_MODELS_KEY } from "./pendingLocalModels";
 import type { PermissionGuideId } from "../../types/permissionGuide";
 
 export const ONBOARDING_SESSION_KEY = "onboardingSessionV2";
@@ -182,7 +182,6 @@ export function resetOnboardingProgress(storage: OnboardingStorage): void {
   storage.removeItem("onboardingCompleted");
   storage.removeItem("localSetupPending");
   storage.removeItem(PENDING_LOCAL_MODELS_KEY);
-  storage.removeItem(PENDING_GRAPHICS_PACK_KEY);
   storage.setItem(LEGACY_ONBOARDING_STEP_KEY, "0");
 }
 

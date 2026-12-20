@@ -90,13 +90,7 @@ class DiarizationManager {
   getBinaryPath() {
     if (this.cachedBinaryPath) return this.cachedBinaryPath;
 
-    const platformArch = `${process.platform}-${process.arch}`;
-    const binaryName =
-      process.platform === "win32"
-        ? `sherpa-onnx-diarize-${platformArch}.exe`
-        : `sherpa-onnx-diarize-${platformArch}`;
-
-    const resolved = resolveBinaryPath(binaryName);
+    const resolved = resolveBinaryPath(`sherpa-onnx-diarize-${process.platform}-${process.arch}`);
     if (resolved) this.cachedBinaryPath = resolved;
     return resolved;
   }
@@ -395,7 +389,7 @@ class DiarizationManager {
       const proc = spawn(binaryPath, args, {
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
-        detached: process.platform !== "win32",
+        detached: true,
       });
 
       if (Number.isInteger(proc.pid) && proc.pid > 0) {

@@ -13,14 +13,8 @@ import type { UsePermissionsReturn } from "../../hooks/usePermissions";
 import type { SystemAudioAccessResult } from "../../types/electron";
 import type { PermissionGuideId } from "../../types/permissionGuide";
 import { canManageSystemAudioInApp } from "../../utils/systemAudioAccess";
-import { getPlatform } from "../../utils/platform";
-import {
-  areRequiredPermissionsMet,
-  supportsOnboardingScreenContext,
-} from "../../utils/permissions";
-import { needsLinuxPasteToolGuidance } from "../../utils/linuxPasteTools";
+import { areRequiredPermissionsMet } from "../../utils/permissions";
 import MicPermissionWarning from "../ui/MicPermissionWarning";
-import PasteToolsInfo from "../ui/PasteToolsInfo";
 import { CompactOnboardingFrame } from "./OnboardingShell";
 
 interface CompactPermissionsStepProps {
@@ -134,20 +128,8 @@ export default function CompactPermissionsStep({
 }: CompactPermissionsStepProps) {
   const { t } = useTranslation();
   const [busyPermission, setBusyPermission] = useState<PermissionGuideId | null>(null);
-  const platform = getPlatform();
   const canRequestSystemAudio = canManageSystemAudioInApp(systemAudio);
   const requiredGranted = areRequiredPermissionsMet(permissions.micPermissionGranted);
-  // Only macOS has grantable Accessibility (auto-paste) and System Audio
-  // permissions. Windows auto-grants both (SendKeys needs nothing, WASAPI
-  // loopback is permissionless) and Linux has no in-app grant for either, so
-  // showing those rows there is either a no-op button or a dead disabled one.
-  const showAccessibility = platform === "darwin";
-  const showSystemAudio = platform === "darwin";
-  const showScreenContext = supportsOnboardingScreenContext(platform);
-  const showLinuxPasteGuidance =
-    platform === "linux" &&
-    permissions.pasteToolsInfo !== null &&
-    needsLinuxPasteToolGuidance(permissions.pasteToolsInfo);
 
   const request = async (id: PermissionGuideId, action: () => Promise<unknown>) => {
     setBusyPermission(id);
@@ -160,7 +142,7 @@ export default function CompactPermissionsStep({
   };
 
   return (
-    <CompactOnboardingFrame showLegalNotice={false}>
+    <CompactOnboardingFrame>
       <div className="onboarding-shell-scroll relative flex h-full flex-col overflow-y-auto px-5 pb-6 pt-45 text-center">
         {/* text-balance evens the two lines out ("Set up OpenWhispr" / "in 3
             minutes") instead of leaving one word stranded. Preferred over a
@@ -179,37 +161,31 @@ export default function CompactPermissionsStep({
             iconSrc={microphoneIcon}
             onRequest={() => request("microphone", permissions.requestMicPermission)}
           />
-          {showAccessibility && (
-            <>
-              <div className="h-px bg-[var(--onboarding-surface-tertiary)]" />
-              <PermissionRow
-                title={t("onboarding.permissions.accessibilityTitle")}
-                description={t("onboarding.rehaul.permissions.accessibilityDescription")}
-                granted={permissions.accessibilityPermissionGranted}
-                busy={busyPermission === "accessibility"}
-                iconSrc={accessibilityIcon}
-                onRequest={() =>
-                  request("accessibility", permissions.requestAccessibilityPermission)
-                }
-              />
-            </>
-          )}
-          {showSystemAudio && (
-            <>
-              <div className="h-px bg-[var(--onboarding-surface-tertiary)]" />
-              <PermissionRow
-                title={t("onboarding.rehaul.permissions.systemAudioTitle")}
-                description={t("onboarding.rehaul.permissions.systemAudioDescription")}
-                badge={t("onboarding.permissions.optional")}
-                granted={systemAudio.granted}
-                busy={busyPermission === "system-audio"}
-                disabled={!canRequestSystemAudio}
-                iconSrc={systemAudioIcon}
-                onRequest={() => request("system-audio", systemAudio.request)}
-              />
-            </>
-          )}
-          {showScreenContext && screenContext && (
+          <>
+            <div className="h-px bg-[var(--onboarding-surface-tertiary)]" />
+            <PermissionRow
+              title={t("onboarding.permissions.accessibilityTitle")}
+              description={t("onboarding.rehaul.permissions.accessibilityDescription")}
+              granted={permissions.accessibilityPermissionGranted}
+              busy={busyPermission === "accessibility"}
+              iconSrc={accessibilityIcon}
+              onRequest={() => request("accessibility", permissions.requestAccessibilityPermission)}
+            />
+          </>
+          <>
+            <div className="h-px bg-[var(--onboarding-surface-tertiary)]" />
+            <PermissionRow
+              title={t("onboarding.rehaul.permissions.systemAudioTitle")}
+              description={t("onboarding.rehaul.permissions.systemAudioDescription")}
+              badge={t("onboarding.permissions.optional")}
+              granted={systemAudio.granted}
+              busy={busyPermission === "system-audio"}
+              disabled={!canRequestSystemAudio}
+              iconSrc={systemAudioIcon}
+              onRequest={() => request("system-audio", systemAudio.request)}
+            />
+          </>
+          {screenContext && (
             <>
               <div className="h-px bg-[var(--onboarding-surface-tertiary)]" />
               <PermissionRow
@@ -232,7 +208,7 @@ export default function CompactPermissionsStep({
           )}
         </div>
 
-        {platform === "darwin" && screenContext?.enabled && screenContext.needsRelaunch && (
+        {screenContext?.enabled && screenContext.needsRelaunch && (
           <p className="mt-2 text-start text-xs leading-4 text-amber">
             {t("dictationAgent.screenContext.relaunchHint")}
           </p>
@@ -248,20 +224,6 @@ export default function CompactPermissionsStep({
           </div>
         )}
 
-        {showLinuxPasteGuidance && (
-          <div className="mt-3 text-start">
-            <PasteToolsInfo
-              pasteToolsInfo={permissions.pasteToolsInfo}
-              isChecking={permissions.isCheckingPasteTools}
-              onCheck={() => void permissions.checkPasteToolsAvailability()}
-            />
-          </div>
-        )}
-
-        {/* Last child so mt-auto actually pins the actions to the bottom: any
-            element after them rides along on that auto margin, which put the
-            relaunch hint and the two warnings below the buttons — and, on Linux
-            where the paste guidance is the point of the screen, out of view. */}
         <div className="mt-auto flex w-full shrink-0 items-center justify-between gap-3 pt-3">
           {onBack && (
             <button

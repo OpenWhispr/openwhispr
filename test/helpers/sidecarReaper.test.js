@@ -23,10 +23,6 @@ const { reapStaleSidecars, waitForExit } = require("../../src/helpers/sidecarRea
 // anything comfortably above that works.
 const GRACES = { sigtermGraceMs: 1000, sigkillGraceMs: 1000 };
 
-// The reaper matches processes by command line, which tasklist on Windows
-// reports as the bare image name — these process-identity tests are POSIX-only.
-const posixOnly = { skip: process.platform === "win32" };
-
 function createUserDataDir(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sidecar-reaper-"));
   const dir = userDataDir;
@@ -70,7 +66,7 @@ async function waitUntilDead(pid, timeoutMs = 2000) {
   return !isAlive(pid);
 }
 
-test("kills a responsive stale sidecar and clears its entry", posixOnly, async (t) => {
+test("kills a responsive stale sidecar and clears its entry", async (t) => {
   createUserDataDir(t);
   const child = await spawnFakeSidecar(t, { scriptName: "qdrant-fake.js", ignoreSigterm: false });
   sidecarPidFile.write("qdrant", child.pid);
@@ -81,7 +77,7 @@ test("kills a responsive stale sidecar and clears its entry", posixOnly, async (
   assert.deepEqual(sidecarPidFile.readAll(), []);
 });
 
-test("escalates to SIGKILL when a stale sidecar ignores SIGTERM", posixOnly, async (t) => {
+test("escalates to SIGKILL when a stale sidecar ignores SIGTERM", async (t) => {
   createUserDataDir(t);
   const child = await spawnFakeSidecar(t, { scriptName: "qdrant-stuck.js", ignoreSigterm: true });
   sidecarPidFile.write("qdrant", child.pid);
@@ -92,7 +88,7 @@ test("escalates to SIGKILL when a stale sidecar ignores SIGTERM", posixOnly, asy
   assert.deepEqual(sidecarPidFile.readAll(), []);
 });
 
-test("does not kill a reused PID that is no longer the sidecar binary", posixOnly, async (t) => {
+test("does not kill a reused PID that is no longer the sidecar binary", async (t) => {
   createUserDataDir(t);
   const child = await spawnFakeSidecar(t, { scriptName: "other-app.js", ignoreSigterm: false });
   sidecarPidFile.write("qdrant", child.pid);

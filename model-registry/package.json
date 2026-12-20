@@ -1,8 +1,8 @@
 {
-  "name": "@openwhispr/model-registry",
+  "name": "@localwhispr/model-registry",
   "version": "1.0.0",
   "private": true,
-  "description": "Reviewed, signed data for OpenWhispr's desktop model catalog",
+  "description": "Reviewed data for LocalWhispr's model catalog",
   "license": "MIT",
   "engines": {
     "node": ">=24"

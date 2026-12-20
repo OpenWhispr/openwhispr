@@ -2,7 +2,6 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const debugLogger = require("../debugLogger");
-const { renameWithRetry } = require("../renameWithRetry");
 const {
   SKILL_LIMITS,
   SKILL_NAME_PATTERN,
@@ -264,7 +263,7 @@ class SkillLibrary {
           }
         }
         try {
-          renameWithRetry(leftover, path.join(this.skillsDir, movedAside));
+          fs.renameSync(leftover, path.join(this.skillsDir, movedAside));
         } catch (error) {
           unresolved.add(movedAside);
           debugLogger.error(
@@ -916,7 +915,7 @@ class SkillLibrary {
   _removeSkill(name) {
     const trash = path.join(this.skillsDir, `.trash-${crypto.randomUUID()}`);
     try {
-      renameWithRetry(path.join(this.skillsDir, name), trash);
+      fs.renameSync(path.join(this.skillsDir, name), trash);
     } catch (error) {
       if (error.code !== "ENOENT") throw writeError(error);
     }
@@ -976,13 +975,13 @@ class SkillLibrary {
       .find((folder) => fs.existsSync(folder));
     if (backup || !journal.replacing) {
       if (this._exists(name)) {
-        if (staging) renameWithRetry(target, staging);
+        if (staging) fs.renameSync(target, staging);
         else {
           this._discard(target);
           if (this._exists(name)) throw new Error("The failed skill write is still locked");
         }
       }
-      if (backup) renameWithRetry(backup, target);
+      if (backup) fs.renameSync(backup, target);
     }
     fs.unlinkSync(journalPath);
     this.inspected.delete(name);
@@ -1005,7 +1004,7 @@ class SkillLibrary {
         // The filesystem is the final authority on aliases that preflight may not know.
         fs.writeFileSync(destination, file.data, { flag: "wx" });
         // chmod after creation preserves existing permissions even under a stricter umask.
-        if (process.platform !== "win32" && file.mode !== undefined) {
+        if (file.mode !== undefined) {
           fs.chmodSync(destination, file.mode);
         }
       }
@@ -1013,19 +1012,19 @@ class SkillLibrary {
       const state = this.database.getSkillStateForRecovery(name);
       // Publish the journal atomically so a partial write cannot strand an untouched skill.
       fs.writeFileSync(journalStaging, JSON.stringify({ replacing, state }), { flag: "wx" });
-      renameWithRetry(journalStaging, journalPath);
+      fs.renameSync(journalStaging, journalPath);
       if (replacing) {
         movedAside = path.join(this.skillsDir, `.replacing-${id}-${name}`);
-        renameWithRetry(target, movedAside);
+        fs.renameSync(target, movedAside);
       }
-      renameWithRetry(staging, target);
+      fs.renameSync(staging, target);
       saveState();
       if (movedAside) {
         const committed = path.join(this.skillsDir, `.replaced-${id}-${name}`);
-        renameWithRetry(movedAside, committed);
+        fs.renameSync(movedAside, committed);
         movedAside = committed;
       }
-      renameWithRetry(journalPath, committedJournal);
+      fs.renameSync(journalPath, committedJournal);
     } catch (error) {
       if (fs.existsSync(journalPath)) {
         try {
@@ -1086,7 +1085,7 @@ class SkillLibrary {
   _discard(folder) {
     const trash = path.join(this.skillsDir, `.trash-${crypto.randomUUID()}`);
     try {
-      renameWithRetry(folder, trash);
+      fs.renameSync(folder, trash);
     } catch {
       this._removeQuietly(folder);
       return;

@@ -151,10 +151,8 @@ export default function DictionaryView({ requestedTab }: DictionaryViewProps): R
 
   // Where dictation posts when it uses a bring-your-own-key batch provider,
   // resolved the way dictation resolves it (audioManager.resolveBatchRoute).
-  // OpenWhispr Cloud gets the dictionary its own way, local Whisper as a
-  // prompt and measured sherpa models as hotwords.
   const remoteIgnoredTarget = useSettingsStore((s) => {
-    if (s.useLocalWhisper || s.cloudTranscriptionMode === "openwhispr") return null;
+    if (s.useLocalWhisper) return null;
     const route = resolveTranscriptionRoute({ settings: s });
     if (route.transport !== "http-batch") return null;
     if (dictionaryReachesTranscriptionModel(route.endpoint, { model: route.model ?? "" })) {

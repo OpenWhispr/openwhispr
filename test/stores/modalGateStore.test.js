@@ -26,9 +26,9 @@ test("an extra release never leaves a negative count behind", async () => {
   const { useModalGateStore, selectGatedModalOpen } = await load();
   const { setModalOpen } = useModalGateStore.getState();
 
-  setModalOpen("postMigration", false);
-  setModalOpen("postMigration", true);
+  setModalOpen("toneStyleSetup", false);
+  setModalOpen("toneStyleSetup", true);
   assert.equal(selectGatedModalOpen(useModalGateStore.getState()), true);
-  setModalOpen("postMigration", false);
+  setModalOpen("toneStyleSetup", false);
   assert.deepEqual(useModalGateStore.getState().open, {});
 });

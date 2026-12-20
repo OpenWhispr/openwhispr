@@ -9,7 +9,6 @@ const {
   files,
   parseCohereOnnxManifest,
 } = require("../../model-registry/lib/cohereOnnxManifest.cjs");
-const { renameWithRetry } = require("./renameWithRetry");
 
 function stagingPath(target) {
   return path.join(path.dirname(target), `temp-extract-${path.basename(target)}-bundle`);
@@ -127,19 +126,19 @@ async function unpackAssetFile(sourcePath, targetPath, entry, blockBytes, signal
     await fsp.rm(tempTarget, { force: true }).catch(() => {});
     throw new Error(`Restored file checksum mismatch: ${entry.name}`);
   }
-  renameWithRetry(tempTarget, targetPath);
+  fs.renameSync(tempTarget, targetPath);
 }
 
 async function publish(staging, target) {
-  if (!(await exists(target))) return renameWithRetry(staging, target);
+  if (!(await exists(target))) return fs.renameSync(staging, target);
   const old = `${staging}.old`;
   await fsp.rm(old, { recursive: true, force: true });
-  renameWithRetry(target, old);
+  fs.renameSync(target, old);
   try {
-    renameWithRetry(staging, target);
+    fs.renameSync(staging, target);
   } catch (installError) {
     try {
-      renameWithRetry(old, target);
+      fs.renameSync(old, target);
     } catch {}
     throw installError;
   }

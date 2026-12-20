@@ -1,14 +1,9 @@
 import React from "react";
 import { useStore } from "zustand";
-import { Settings, HelpCircle, Star, X } from "./icons";
-import githubMark from "../assets/icons/github.svg";
+import { Settings } from "./icons";
 import { useTranslation } from "react-i18next";
 import { cn } from "./lib/utils";
-import { Button } from "./ui/button";
-import { useGitHubStarNudge } from "../hooks/useGitHubStarNudge";
-import { GITHUB_REPO_URL } from "../lib/support";
 import type { SettingsNavigationStore } from "../stores/settingsNavigationStore";
-import { openExternalLink } from "../utils/externalLinks";
 import { useControlPanelNavItems, type ControlPanelView } from "./controlPanelNav";
 
 export type { ControlPanelView };
@@ -25,7 +20,6 @@ interface ControlPanelSidebarProps {
   chatNeedsAttention?: boolean;
   onViewChange: (view: ControlPanelView) => void;
   onOpenSettings: () => void;
-  onOpenHelp: () => void;
   updateAction?: React.ReactNode;
   settingsNavigation: SettingsNavigationStore;
   /** False when the layout has no room for it; the intro also waits while Settings is open. */
@@ -36,15 +30,11 @@ export default function ControlPanelSidebar({
   chatNeedsAttention = false,
   onViewChange,
   onOpenSettings,
-  onOpenHelp,
   updateAction,
   settingsNavigation,
 }: ControlPanelSidebarProps) {
   const { t } = useTranslation();
   // Subscribed here, not in ControlPanel, so opening Settings re-renders only the sidebar.
-
-  const starNudge = useGitHubStarNudge();
-  const localStar = starNudge.nudge === "local";
 
   const navItems = useControlPanelNavItems();
 
@@ -106,47 +96,6 @@ export default function ControlPanelSidebar({
 
       <div className="flex-1" />
 
-      {starNudge.nudge !== null && (
-        <div className="px-2 pb-2">
-          <div className="relative rounded-xl bg-surface-primary p-3">
-            <button
-              onClick={starNudge.finish}
-              aria-label={t("common.dismiss")}
-              className="absolute top-2 end-2 p-0.5 rounded-sm text-secondary hover:text-primary hover:bg-state-hover transition-colors"
-            >
-              <X size={12} />
-            </button>
-            <span className="mb-2.5 grid size-7 place-items-center rounded-md bg-surface-tertiary">
-              <img
-                src={githubMark}
-                alt=""
-                aria-hidden="true"
-                draggable={false}
-                className="size-4 select-none icon-monochrome"
-              />
-            </span>
-            <p className="text-[13px] font-semibold text-primary mb-0.5">
-              {t(localStar ? "sidebar.githubStar.localTitle" : "sidebar.githubStar.title")}
-            </p>
-            <p className="text-xs leading-snug text-secondary mb-2.5">
-              {t(localStar ? "sidebar.githubStar.localBody" : "sidebar.githubStar.body")}
-            </p>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                openExternalLink(GITHUB_REPO_URL);
-                starNudge.finish();
-              }}
-              className="h-7 w-full text-xs"
-            >
-              <Star size={12} />
-              {t("sidebar.githubStar.action")}
-            </Button>
-          </div>
-        </div>
-      )}
-
       <div className="px-2 pb-2 space-y-0.5">
         {updateAction && (
           <div className="px-1 pb-1" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
@@ -161,11 +110,6 @@ export default function ControlPanelSidebar({
         >
           <Settings size={16} className={rowIconClass} />
           <span className={rowLabelClass}>{t("sidebar.settings")}</span>
-        </button>
-
-        <button onClick={onOpenHelp} aria-label={t("sidebar.getHelp")} className={rowButtonClass}>
-          <HelpCircle size={16} className={rowIconClass} />
-          <span className={rowLabelClass}>{t("sidebar.getHelp")}</span>
         </button>
       </div>
     </div>

@@ -3,15 +3,6 @@ const assert = require("node:assert/strict");
 
 const load = () => import("../../../src/helpers/connectors/emailConnector.js");
 
-// Stands in for child_process.execFile: answers with an exit code and stdout.
-function fakeExecFile(code, stdout, calls = []) {
-  return (file, args, _options, callback) => {
-    calls.push([file, ...args]);
-    const error = code === 0 ? null : Object.assign(new Error("xdg-mime failed"), { code });
-    callback(error, stdout, "");
-  };
-}
-
 function fakes() {
   const calls = { opened: [], copied: [] };
   return {
@@ -19,8 +10,6 @@ function fakes() {
     deps: {
       openExternal: async (url) => calls.opened.push(url),
       writeClipboard: async (text, webContents) => calls.copied.push({ text, webContents }),
-      // The strictest link limit (2,000 for every target).
-      platform: "win32",
     },
   };
 }
@@ -69,7 +58,7 @@ test("a long body goes to the clipboard through the caller's window", async () =
 test("a subject too long for a link goes to the clipboard with the body", async () => {
   const { createEmailConnector } = await load();
   const { calls, deps } = fakes();
-  const subject = "Planning ".repeat(300).trim();
+  const subject = "Planning ".repeat(800).trim();
 
   const result = await createEmailConnector(deps).runDirect(
     "draft",
@@ -80,13 +69,13 @@ test("a subject too long for a link goes to the clipboard with the body", async 
   assert.equal(result.subjectCopied, true);
   assert.equal(result.bodyCopied, true);
   assert.deepEqual(calls.copied, [{ text: `${subject}\n\nAgenda`, webContents: "sender" }]);
-  assert.ok(calls.opened[0].length <= 2000);
+  assert.ok(calls.opened[0].length <= 6000);
 });
 
 test("a subject too long for a link with no body copies only the subject", async () => {
   const { createEmailConnector } = await load();
   const { calls, deps } = fakes();
-  const subject = "Planning ".repeat(300).trim();
+  const subject = "Planning ".repeat(800).trim();
 
   const result = await createEmailConnector(deps).runDirect(
     "draft",
@@ -123,7 +112,6 @@ test("a clipboard write that fails still reports the opened draft, without the t
     writeClipboard: async () => {
       throw new Error("clipboard locked");
     },
-    platform: "win32",
   });
 
   const result = await connector.runDirect(
@@ -147,7 +135,6 @@ test("a clipboard writer that reports failure counts as a failed copy", async ()
   const connector = createEmailConnector({
     openExternal: async () => {},
     writeClipboard: async () => ({ success: false }),
-    platform: "win32",
   });
 
   const result = await connector.runDirect(
@@ -168,81 +155,6 @@ test("a recipient with a non-ASCII domain is labelled with its punycode", async 
     {}
   );
   assert.equal(result.destinationLabel, "a@аррӏе.com (xn--80ak6aa92e.com), b@example.com");
-});
-
-test("the Linux mail-app probe refuses only a clear 'no default'", async () => {
-  const { hasLinuxMailtoHandler } = await load();
-  const probe = (code, stdout, env = {}) =>
-    hasLinuxMailtoHandler({ execFile: fakeExecFile(code, stdout), env });
-
-  assert.equal(await probe(0, "thunderbird.desktop\n"), true);
-  assert.equal(await probe(0, "\n"), false);
-  // KDE 5's xdg-mime exits 4 with nothing to say when no default is set.
-  assert.equal(await probe(4, ""), false);
-  // Any other failure (xdg-mime missing, a timeout, a syntax error) lets the
-  // open go ahead and report itself.
-  assert.equal(await probe("ENOENT", ""), true);
-  assert.equal(await probe(null, ""), true);
-  assert.equal(await probe(1, ""), true);
-});
-
-test("inside Flatpak the probe doesn't ask xdg-mime", async () => {
-  const { hasLinuxMailtoHandler } = await load();
-  const calls = [];
-  const result = await hasLinuxMailtoHandler({
-    execFile: fakeExecFile(0, "", calls),
-    env: { FLATPAK_ID: "com.openwhispr.App" },
-  });
-  assert.equal(result, true);
-  assert.deepEqual(calls, []);
-
-  await hasLinuxMailtoHandler({ execFile: fakeExecFile(0, "", calls), env: {} });
-  assert.deepEqual(calls, [["xdg-mime", "query", "default", "x-scheme-handler/mailto"]]);
-});
-
-test("on Linux, a mailto draft with no default mail app opens nothing", async () => {
-  const { createEmailConnector } = await load();
-  const { calls, deps } = fakes();
-  let queried = 0;
-  const connector = createEmailConnector({
-    ...deps,
-    platform: "linux",
-    hasMailtoHandler: async () => {
-      queried += 1;
-      return false;
-    },
-  });
-  const draft = { to: ["a@example.com"], body: "word ".repeat(600), clipboardReserved: true };
-
-  const result = await connector.runDirect("draft", { ...draft, target: "mailto" }, {});
-  assert.equal(result.errorCode, "open_failed");
-  assert.match(result.message, /default email app/);
-  assert.equal(calls.opened.length, 0);
-  assert.equal(calls.copied.length, 0);
-
-  // Web targets don't need a local mail app.
-  await connector.runDirect("draft", { ...draft, target: "gmail" }, {});
-  assert.equal(queried, 1);
-  assert.equal(calls.opened.length, 1);
-});
-
-test("on Linux, a mailto draft opens when a mail app handles mailto", async () => {
-  const { createEmailConnector } = await load();
-  const { calls, deps } = fakes();
-  const connector = createEmailConnector({
-    ...deps,
-    platform: "linux",
-    hasMailtoHandler: async () => true,
-  });
-
-  const result = await connector.runDirect(
-    "draft",
-    { target: "mailto", to: ["a@example.com"] },
-    {}
-  );
-
-  assert.equal(result.state, "sent");
-  assert.match(calls.opened[0], /^mailto:/);
 });
 
 test("too many recipients for any link opens nothing", async () => {
@@ -313,7 +225,6 @@ test("a failure to open the mail app is reported, not thrown", async () => {
       throw new Error("no handler");
     },
     writeClipboard: async () => {},
-    platform: "win32",
   });
   const result = await connector.runDirect(
     "draft",
@@ -333,7 +244,6 @@ test("a draft that fails to open leaves the user's clipboard alone", async () =>
       throw new Error("no handler");
     },
     writeClipboard: async (text) => copied.push(text),
-    platform: "win32",
   });
   const result = await connector.runDirect(
     "draft",

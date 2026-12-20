@@ -6,7 +6,7 @@ let contextModule;
 test.before(async () => {
   const path = require("node:path");
   const { pathToFileURL } = require("node:url");
-  const root = process.env.OPENWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
+  const root = process.env.LOCALWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
   contextModule = await import(
     pathToFileURL(path.join(root, "src/utils/agentSelectionContext.ts"))
   );

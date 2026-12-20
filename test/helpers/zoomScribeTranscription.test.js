@@ -325,7 +325,7 @@ for (const status of [413, 415]) {
     assert.equal((await transcribeWithZoomScribe(options)).text, "你好世界， hello world");
     assert.equal(transcodes, 1);
     assert.equal(count, 2);
-    assert.match(ids[0], /^zoom_ai_community_openwhispr_/);
+    assert.match(ids[0], /^[0-9a-f-]{36}$/);
     assert.notEqual(ids[0], ids[1]);
     count = 0;
     transcodes = 0;

@@ -4,7 +4,7 @@
       "sectionTitle": "Idioma",
       "sectionDescription": "Defina separadamente os idiomas da interface e da transcrição",
       "uiLabel": "Idioma da interface",
-      "uiDescription": "Escolha o idioma usado na interface do OpenWhispr",
+      "uiDescription": "Escolha o idioma usado na interface do LocalWhispr",
       "transcriptionLabel": "Idioma de transcrição",
       "transcriptionDescription": "Escolha o idioma que você fala para maior precisão",
       "englishVariantLabel": "Ortografia em inglês (ditado)",
@@ -75,17 +75,14 @@
     },
     "openControlPanel": "Abrir painel de controle",
     "hideControlPanel": "Ocultar painel de controle",
-    "quit": "Sair do OpenWhispr",
-    "tooltip": "OpenWhispr - Ditado por voz"
+    "quit": "Sair do LocalWhispr",
+    "tooltip": "LocalWhispr - Ditado por voz"
   },
   "menu": {
-    "appLabel": "OpenWhispr",
-    "quit": "Sair do OpenWhispr",
+    "appLabel": "LocalWhispr",
+    "quit": "Sair do LocalWhispr",
     "speech": "Fala",
     "settings": "Configurações...",
-    "help": "Ajuda",
-    "learnMore": "Saiba mais",
-    "sendFeedback": "Enviar feedback...",
     "file": "Arquivo",
     "closeWindow": "Fechar janela",
     "edit": "Editar",
@@ -103,8 +100,8 @@
       "message": "Falha ao abrir o link no navegador:\n{{url}}\n\nErro: {{error}}"
     },
     "loadFailure": {
-      "title": "OpenWhispr falhou ao carregar",
-      "message": "OpenWhispr não conseguiu carregar a interface.",
+      "title": "LocalWhispr falhou ao carregar",
+      "message": "LocalWhispr não conseguiu carregar a interface.",
       "detail": {
         "window": "Janela: {{windowName}}",
         "error": "Erro {{errorCode}}: {{errorDescription}}",
@@ -115,45 +112,32 @@
   },
   "startup": {
     "error": {
-      "title": "Erro de inicialização do OpenWhispr",
+      "title": "Erro de inicialização do LocalWhispr",
       "message": "Falha ao iniciar o aplicativo:\n\n{{error}}\n\nPor favor, reporte este problema."
     },
     "globeHotkey": {
       "title": "Atalho Globe indisponível",
-      "message": "OpenWhispr não conseguiu ativar o atalho da tecla Globe.",
+      "message": "LocalWhispr não conseguiu ativar o atalho da tecla Globe.",
       "details": {
         "unknown": "Erro desconhecido ao iniciar o listener da tecla Globe.",
         "fallback": "O atalho Globe permanecerá desativado; os atalhos existentes continuarão funcionando.",
         "devHint": "Execute `npm run compile:globe` e reconstrua o app para regenerar o binário.",
-        "reinstallHint": "Reinstale o OpenWhispr ou contate o suporte se o problema persistir."
+        "reinstallHint": "Reinstale o LocalWhispr ou contate o suporte se o problema persistir."
       }
     }
   },
   "hotkey": {
     "errors": {
       "callbackRequired": "Uma função de callback é obrigatória para configurar o atalho",
-      "globeOnlyMac": "A tecla Globe está disponível apenas no macOS.",
       "fnCombinationUnsupported": "A tecla Globe/Fn só pode ser usada sozinha.",
-      "mouseButtonOnlyMac": "Atalhos com botões do mouse atualmente são compatíveis apenas no macOS.",
       "alreadyRegistered": "\"{{hotkey}}\" já está registrada por outro aplicativo.",
-      "osReserved": "\"{{hotkey}}\" pode estar reservada pelo seu ambiente de desktop.",
-      "keyNotInKeymap": "O GNOME não consegue usar \"{{hotkey}}\" com o seu layout de teclado. Escolha outra tecla.",
-      "keyReservedByGnome": "O GNOME já usa \"{{hotkey}}\" para um dos seus próprios atalhos. Escolha outra tecla.",
-      "rightModifierNeedsListener": "\"{{hotkey}}\" não pode ser usada neste ambiente de trabalho, cujos atalhos precisam de uma tecla normal. Adicione uma tecla, como Control+Alt+Space.",
       "holdNeedsReleaseKey": "Segurar para falar precisa de uma tecla cuja soltura o macOS detecte: Globo, uma tecla direita como Option direita ou um atalho com modificador. Tocar funciona com qualquer tecla.",
-      "holdNeedsRegularKey": "Para usar Segurar, adicione uma tecla normal ao atalho, como Control+Alt+Space. O ambiente de desktop não consegue detectar quando você segura apenas teclas modificadoras.",
-      "holdNeedsGnomePortal": "Para usar Segurar, o GNOME precisa do portal de atalhos globais, incluído a partir do GNOME 48. Toque funciona sem ele.",
-      "holdKeyNotRecognized": "Para usar Segurar, escolha outro atalho: o listener de teclas do OpenWhispr não reconhece uma tecla de \"{{hotkey}}\". Toque funciona com ele.",
       "registrationFailed": "Não foi possível registrar \"{{hotkey}}\". Pode estar em uso por outro aplicativo.",
-      "windowsKeyListenerMissing": "\"{{hotkey}}\" precisa do listener de teclas do Windows, que está faltando nesta instalação. Escolha um atalho com uma tecla comum.",
-      "updateFailedCheckFormat": "Não foi possível atualizar o atalho para \"{{hotkey}}\". Verifique se o formato é válido.",
       "trySuggestions": "Tente: {{suggestions}}",
       "slotConflict": "Este atalho já está sendo usado para {{slot}}.",
-      "cosmicConfigReadOnly": "O OpenWhispr não conseguiu salvar seu atalho na configuração do COSMIC. Verifique se ~/.config/cosmic tem permissão de gravação.",
       "updateFailed": "Não foi possível atualizar o atalho: {{error}}"
     },
-    "updated": "Atalho atualizado para: {{hotkey}}",
-    "updatedVia": "Atalho atualizado para: {{hotkey}} (via {{backend}})"
+    "updated": "Atalho atualizado para: {{hotkey}}"
   },
   "systemSettings": {
     "microphone": "Abra as configurações do sistema para configurar as permissões de microfone.",
@@ -163,16 +147,11 @@
     "screenRecording": "As configurações de gravação de tela não estão disponíveis nesta plataforma.",
     "loginItems": "As configurações de itens de início não estão disponíveis nesta plataforma."
   },
-  "windows": {
-    "pttUnavailable": "O listener de teclas do OpenWhispr não está disponível.",
-    "listenerBlocked": "O Windows bloqueou o listener de teclas do OpenWhispr, algo que um antivírus pode fazer. Até você reiniciar o OpenWhispr, o ditado usa \"{{hotkey}}\" no modo Toque, e Segurar e os atalhos só com teclas modificadoras ficam desativados."
-  },
   "common": {
     "continue": "Continuar",
     "retry": "Tentar novamente",
     "back": "Voltar",
     "next": "Avançar",
-    "complete": "Concluir",
     "reset": "Redefinir",
     "refresh": "Atualizar",
     "download": "Baixar",
@@ -181,7 +160,6 @@
     "active": "Ativo",
     "managedByOrg": "Gerenciado pela sua organização",
     "signInRequired": "Login necessário",
-    "comingSoon": "Em breve",
     "cloud": "Nuvem",
     "local": "Local",
     "apiKey": "Chave API",
@@ -196,7 +174,6 @@
     "close": "Fechar",
     "dismiss": "Dispensar",
     "save": "Guardar",
-    "create": "Crear",
     "delete": "Eliminar",
     "actions": "Acciones",
     "error": "Algo salió mal",
@@ -209,7 +186,7 @@
   "onboarding": {
     "rehaul": {
       "permissions": {
-        "title": "Configure o OpenWhispr em 3 minutos",
+        "title": "Configure o LocalWhispr em 3 minutos",
         "microphoneDescription": "Só ouve enquanto você grava.",
         "accessibilityDescription": "Cola o texto em qualquer app.",
         "systemAudioTitle": "Áudio do Sistema",
@@ -222,7 +199,7 @@
         "title": "Quais idiomas você fala?",
         "titleLineOne": "Quais idiomas",
         "titleLineTwo": "você fala?",
-        "description": "Selecione todas as opções aplicáveis. Isso ajuda o OpenWhispr a reconhecer trocas de idioma com mais precisão."
+        "description": "Selecione todas as opções aplicáveis. Isso ajuda o LocalWhispr a reconhecer trocas de idioma com mais precisão."
       },
       "dictationHotkey": {
         "title": "Escolha seu atalho de ditado",
@@ -232,9 +209,7 @@
         "activation": "Tocar ou segurar?"
       },
       "assistantHotkey": {
-        "title": "Configure o OpenWhispr Assistant",
-        "titleLineOne": "Configure o",
-        "titleLineTwo": "OpenWhispr Assistant",
+        "title": "Configure o LocalWhispr Assistant",
         "description": "Seu atalho para uma IA que lê sua tela, pensa mais fundo, edita texto e entra em ação.",
         "highlights": {
           "models": {
@@ -266,15 +241,14 @@
         "title": "Experimente seu primeiro ditado",
         "titleLineOne": "Experimente seu",
         "titleLineTwo": "primeiro ditado",
-        "description": "Pressione {{hotkey}} e comece a falar. O OpenWhispr vai transformar sua voz em texto.",
-        "founder": "Oi, eu sou o Gabe, o fundador. Obrigado por experimentar o OpenWhispr!",
-        "prompt": "Clique na caixa abaixo, pressione seu atalho e me conte: o que você adoraria que o OpenWhispr fizesse por você?",
-        "placeholder": "Clique aqui e depois pressione seu atalho. O OpenWhispr digita em qualquer caixa de texto."
+        "description": "Pressione {{hotkey}} e comece a falar. O LocalWhispr vai transformar sua voz em texto.",
+        "prompt": "Clique na caixa abaixo, pressione seu atalho e me conte: o que você adoraria que o LocalWhispr fizesse por você?",
+        "placeholder": "Clique aqui e depois pressione seu atalho. O LocalWhispr digita em qualquer caixa de texto."
       },
       "assistantDemo": {
-        "title": "Conheça o OpenWhispr Assistant",
+        "title": "Conheça o LocalWhispr Assistant",
         "titleLineOne": "Conheça o",
-        "titleLineTwo": "OpenWhispr Assistant",
+        "titleLineTwo": "LocalWhispr Assistant",
         "email": {
           "subject": "Café na semana que vem?",
           "senderName": "Maria Alvarez",
@@ -295,19 +269,19 @@
         },
         "scenarios": {
           "calendarScreen": {
-            "description": "Pressione {{hotkey}} e diga o que quer responder. O OpenWhispr lê sua tela, consulta seu calendário e transforma uma ideia rápida em uma resposta com seus horários livres.",
+            "description": "Pressione {{hotkey}} e diga o que quer responder. O LocalWhispr lê sua tela, consulta seu calendário e transforma uma ideia rápida em uma resposta com seus horários livres.",
             "prompt": "Tente dizer: “Responda que eu adoraria e compartilhe alguns horários livres na semana que vem.”"
           },
           "screen": {
-            "description": "Pressione {{hotkey}} e diga o que quer responder, mesmo sem saber exatamente como redigir. O OpenWhispr lê o e-mail na tela e escreve para você.",
+            "description": "Pressione {{hotkey}} e diga o que quer responder, mesmo sem saber exatamente como redigir. O LocalWhispr lê o e-mail na tela e escreve para você.",
             "prompt": "Tente dizer: “Responda para enviarmos só os destaques por enquanto e sim, pode incluir a Sarah.”"
           },
           "calendar": {
-            "description": "Pressione {{hotkey}} e diga o que quer responder. O OpenWhispr verifica horários livres no calendário e transforma sua ideia em um e-mail pronto para enviar.",
+            "description": "Pressione {{hotkey}} e diga o que quer responder. O LocalWhispr verifica horários livres no calendário e transforma sua ideia em um e-mail pronto para enviar.",
             "prompt": "Tente dizer: “Responda para a Maria que eu adoraria falar sobre o lançamento e compartilhe alguns horários livres na semana que vem.”"
           },
           "general": {
-            "description": "Pressione {{hotkey}} e diga o que quer responder, mesmo sem saber exatamente como redigir. O OpenWhispr transforma uma ideia rápida em um e-mail pronto para enviar.",
+            "description": "Pressione {{hotkey}} e diga o que quer responder, mesmo sem saber exatamente como redigir. O LocalWhispr transforma uma ideia rápida em um e-mail pronto para enviar.",
             "prompt": "Tente dizer: “Responda para o Alex que devemos enviar só os destaques por enquanto e sim, pode incluir a Sarah.”"
           }
         }
@@ -319,13 +293,12 @@
         "typing": "Digitando…"
       },
       "notes": {
-        "title": "Grave reuniões sem bot com o OpenWhispr Notes",
         "titleLineOne": "Grave reuniões sem um bot",
-        "titleLineTwoPrefix": "com o OpenWhispr",
+        "titleLineTwoPrefix": "com o LocalWhispr",
         "titleLineTwoBrand": "Notes",
-        "description": "O OpenWhispr transforma sua conversa em notas claras. Nenhum bot de reunião entra na sua chamada.",
+        "description": "O LocalWhispr transforma sua conversa em notas claras. Nenhum bot de reunião entra na sua chamada.",
         "hero": {
-          "description": "Grave sua reunião e deixe o OpenWhispr transformar a conversa em notas claras e organizadas.",
+          "description": "Grave sua reunião e deixe o LocalWhispr transformar a conversa em notas claras e organizadas.",
           "chat": "Converse com as notas da reunião",
           "transcript": "Revise a transcrição completa",
           "speakers": "Veja quem disse o quê"
@@ -341,9 +314,9 @@
         }
       },
       "setupChoice": {
-        "title": "Escolha sua configuração do OpenWhispr",
+        "title": "Escolha sua configuração do LocalWhispr",
         "titleLineOne": "Escolha sua configuração",
-        "titleLineTwo": "do OpenWhispr",
+        "titleLineTwo": "do LocalWhispr",
         "description": "Escolha a opção que combina com o seu jeito de trabalhar.",
         "unavailable": {
           "title": "Nenhuma opção de configuração disponível",
@@ -435,7 +408,6 @@
         "downloadInProgress": "Download em andamento",
         "cancelDownload": "Cancelar o download de {{model}}",
         "downloads": "Downloads de modelos",
-        "downloading": "Baixando… {{progress}}%",
         "verifying": "Verificando",
         "installing": "Instalando"
       },
@@ -503,72 +475,33 @@
         }
       }
     },
-    "steps": {
-      "welcome": "Boas-vindas",
-      "setup": "Configuração",
-      "permissions": "Permissões",
-      "activation": "Ditado",
-      "useCase": "Sobre você",
-      "meeting": "Reuniões",
-      "finish": "Concluir"
-    },
     "hotkey": {
-      "couldNotRegisterTitle": "Não foi possível registrar esse atalho",
       "couldNotRegisterDescription": "Essa combinação pode estar em uso. Tente outra."
     },
-    "setup": {
-      "title": "Configuração",
-      "description": "Escolha seu idioma e conceda permissões",
-      "language": "Idioma"
-    },
     "permissions": {
-      "title": "Permissões",
       "microphoneTitle": "Microfone",
       "microphoneDescription": "Transforma sua fala em texto. Nada é gravado até você pressionar seu atalho.",
-      "grant": "Conceder",
       "grantAccess": "Conceder acesso",
       "accessibilityTitle": "Acessibilidade",
       "accessibilityDescription": "Digita o texto final diretamente no aplicativo em que você estiver — documentos, e-mail, chat.",
-      "testAndGrant": "Testar e conceder",
-      "requiredForApp": "Necessário para o OpenWhispr funcionar",
-      "microphoneRequired": "Acesso ao microfone necessário",
-      "openSystemSettings": "Abrir Configurações do Sistema",
       "systemAudioTitle": "Áudio do Sistema",
       "systemAudioDescription": "Permite que o gravador de reuniões ouça o outro lado das suas chamadas — reuniões, aulas, podcasts. Você pode ativar depois nas Configurações.",
       "optional": "Opcional",
       "recommended": "Recomendado",
-      "accessibilityTroubleshooting": "Em Configurações do Sistema → Acessibilidade, desative o interruptor do OpenWhispr e ative-o novamente. Se o OpenWhispr não aparecer na lista, clique em + e adicione-o a partir da pasta Aplicativos. Ainda com problemas? Envie um e-mail para support@openwhispr.com."
-    },
-    "transcription": {
-      "title": "Configuração de transcrição",
-      "description": "Escolha seu modo e provedor",
-      "preferredLanguage": "Idioma preferido"
+      "accessibilityTroubleshooting": "Em Configurações do Sistema → Acessibilidade, desative o interruptor do LocalWhispr e ative-o novamente. Se o LocalWhispr não aparecer na lista, clique em + e adicione-o a partir da pasta Aplicativos. Ainda com problemas? Envie um e-mail para support@openwhispr.com."
     },
     "activation": {
-      "title": "Configuração de ditado",
-      "description": "Configure como acionar o ditado",
-      "hotkey": "Atalho",
-      "mode": "Modo",
       "tapDescription": "Pressione para iniciar/parar",
       "holdDescription": "Segure enquanto fala",
-      "test": "Teste",
-      "hotkeyToStartStop": "{{hotkey}} para iniciar/parar",
-      "holdHotkey": "Segure {{hotkey}}",
-      "textareaPlaceholder": "Clique aqui e use seu atalho para ditar..."
-    },
-    "connectivity": {
-      "title": "Não conseguimos acessar o OpenWhispr Cloud nesta rede",
-      "body": "{{cause}} Você pode mudar para o motor local ou continuar e tentar de novo depois.",
-      "useLocal": "Usar motor local",
-      "continue": "Continuar mesmo assim"
+      "holdHotkey": "Segure {{hotkey}}"
     },
     "useCase": {
-      "title": "Como você vai usar o OpenWhispr?",
+      "title": "Como você vai usar o LocalWhispr?",
       "titleLineOne": "Como você usará",
-      "titleLineTwo": "o OpenWhispr?",
+      "titleLineTwo": "o LocalWhispr?",
       "description": "Escolha todas as opções que se aplicam. Vamos adaptar sua configuração.",
       "noteLabel": "Algo mais que gostaria de nos contar?",
-      "notePlaceholder": "Conte como você pretende usar o OpenWhispr (opcional)",
+      "notePlaceholder": "Conte como você pretende usar o LocalWhispr (opcional)",
       "proceedToSetup": "Continuar a configuração",
       "options": {
         "dictation": {
@@ -595,35 +528,6 @@
           "title": "Transcreva arquivos de áudio",
           "description": "Envie arquivos de áudio para transcrição."
         }
-      },
-      "selectHint": "Selecione todas as opções aplicáveis"
-    },
-    "meeting": {
-      "title": "Notas de reunião",
-      "description": "Capture e resuma suas reuniões",
-      "autoDetect": "O OpenWhispr detecta automaticamente quando você está em uma reunião e oferece iniciar notas — nada é gravado sem você.",
-      "hotkeyLabel": "Atalho de reunião",
-      "hotkeyHint": "Opcional — pressione-o em qualquer reunião para iniciar uma nota na hora."
-    },
-    "finish": {
-      "title": "Tudo pronto",
-      "cloudDescription": "Você está no OpenWhispr Cloud — rápido, preciso, zero retenção de dados e 2.000 palavras grátis por semana. Prefere tudo no seu dispositivo? Mude para o processamento local nas Configurações.",
-      "localDescription": "Você está configurado com processamento local ou sua própria chave. Ajuste como seu áudio é processado a qualquer momento nas Configurações.",
-      "cleanupNote": "A limpeza de texto por IA usa padrões sensatos. Você pode ajustá-la a qualquer momento nas Configurações.",
-      "openSettings": "Abrir Configurações",
-      "skipForNow": "Pular por enquanto",
-      "corti": {
-        "title": "Você nos disse que está aqui pela transcrição clínica",
-        "description": "Firmamos parceria com a Corti — voz para texto de nível clínico com a maior precisão e em conformidade com a HIPAA.",
-        "createAccount": "Crie sua conta Corti",
-        "creditBadge": "US$ 50 de crédito grátis",
-        "regionHint": "Escolha onde seu áudio é processado — EUA ou UE.",
-        "llmHint": "Os recursos de modelo de linguagem também serão executados nos modelos da Corti.",
-        "useCorti": "Usar Corti",
-        "skip": "Agora não",
-        "step1": "Cadastre-se em corti.ai",
-        "step2": "Abra o console da Corti e crie credenciais de API",
-        "step3": "Cole seu Client ID e Secret abaixo"
       }
     },
     "permissionGuide": {
@@ -631,50 +535,37 @@
       "return": "Voltar à configuração",
       "missingApp": "Ou selecione o app com +",
       "failed": "Não foi possível verificar o acesso.",
-      "microphone": "Ative o OpenWhispr em Microfone.",
-      "accessibility": "Arraste o OpenWhispr para Acessibilidade e ative-o.",
-      "selectApp": "Em Privacidade e Segurança, abra System & App Protection Override e selecione o OpenWhispr.",
-      "systemAudio": "Ative o OpenWhispr em Apenas gravação de áudio do sistema.",
-      "screenContext": "Arraste o OpenWhispr para Gravação de tela e áudio do sistema e ative-o.",
+      "microphone": "Ative o LocalWhispr em Microfone.",
+      "accessibility": "Arraste o LocalWhispr para Acessibilidade e ative-o.",
+      "selectApp": "Em Privacidade e Segurança, abra System & App Protection Override e selecione o LocalWhispr.",
+      "systemAudio": "Ative o LocalWhispr em Apenas gravação de áudio do sistema.",
+      "screenContext": "Arraste o LocalWhispr para Gravação de tela e áudio do sistema e ative-o.",
       "settings": "Abrir Ajustes",
       "check": "Verificar novamente",
       "restart": "Reiniciar app",
-      "restartRequired": "Reinicie o OpenWhispr para aplicar o acesso à tela."
+      "restartRequired": "Reinicie o LocalWhispr para aplicar o acesso à tela."
     }
   },
   "streaming": {
     "errors": {
       "cloudUnreachable": {
-        "title": "Não foi possível acessar o OpenWhispr Cloud",
+        "title": "Não foi possível acessar o serviço de transcrição",
         "generic": "A solicitação de rede falhou. Verifique sua conexão.",
-        "dnsBlocked": "O DNS não está resolvendo openwhispr.com — pode ser um bloqueador de anúncios ou filtro.",
+        "dnsBlocked": "O DNS não está resolvendo o endereço do serviço — um bloqueador de anúncios ou filtro pode estar bloqueando.",
         "refused": "A conexão foi recusada — provavelmente um firewall ou VPN.",
         "timeout": "Tempo limite da rede esgotado — VPN, portal cativo ou conexão instável.",
         "tls": "Falha no handshake TLS — verifique o relógio do sistema ou um proxy corporativo.",
-        "fallback": "Cloud indisponível — usando o motor local para esta gravação."
+        "fallback": "Serviço de transcrição inacessível — usando o mecanismo local para esta gravação."
       }
     }
   },
   "controlPanel": {
-    "update": {
-      "readyTitle": "Atualização pronta para instalar",
-      "readyDescription": "Clique em 'Instalar atualização' para reiniciar com a versão mais recente.",
-      "installTitle": "Instalar atualização",
-      "installDescription": "O OpenWhispr será reiniciado para aplicar a atualização. O trabalho em andamento será salvo.",
-      "couldNotInstallTitle": "Não foi possível instalar a atualização",
-      "couldNotInstallDescription": "Algo deu errado. Tente novamente.",
-      "couldNotDownloadTitle": "Não foi possível baixar a atualização",
-      "couldNotDownloadDescription": "Verifique sua conexão e tente novamente.",
-      "installing": "Instalando...",
-      "installButton": "Instalar atualização",
-      "availableButton": "Atualização disponível"
-    },
     "limit": {
       "weeklyDescription": "Seu limite é redefinido continuamente. Faça upgrade para Pro para uso ilimitado."
     },
     "accessibilityMissing": {
       "title": "Permissões de acessibilidade necessárias",
-      "description": "Detectamos que o OpenWhispr precisa de permissões de acessibilidade para funcionar corretamente. Ative-as abaixo."
+      "description": "Detectamos que o LocalWhispr precisa de permissões de acessibilidade para funcionar corretamente. Ative-as abaixo."
     },
     "history": {
       "couldNotLoadTitle": "Não foi possível carregar seu histórico",
@@ -721,7 +612,6 @@
       "showInFolderWindows": "Mostrar no Explorador",
       "showInFolderLinux": "Mostrar no gerenciador de arquivos",
       "retryTranscription": "Retranscrever",
-      "retrying": "Retranscrevendo…",
       "retrySuccess": "Transcrição atualizada",
       "retryError": "Falha ao retranscrever",
       "retryErrors": {
@@ -747,22 +637,14 @@
       "enable": "Ativar melhoria com IA"
     },
     "loading": "Carregando...",
-    "gpu": {
-      "bannerTitle": "Aceleração GPU disponível",
-      "bannerDescription": "Ative a aceleração GPU para um desempenho mais rápido.",
-      "enableButton": "Ativar GPU",
-      "dismissButton": "Agora não"
-    },
     "backToNotes": "Voltar para notas"
   },
   "reasoning": {
     "mode": {
       "cloud": "Nuvem",
       "local": "Local",
-      "enterprise": "Corporativo",
       "localDescription": "Roda no seu dispositivo. Privacidade total, funciona offline.",
-      "cloudDescription": "Modelos avançados via API. Rápido e potente, requer internet.",
-      "enterpriseDescription": "Use as credenciais de nuvem da sua organização."
+      "cloudDescription": "Modelos avançados via API. Rápido e potente, requer internet."
     },
     "custom": {
       "endpointWithProtocol": "Informe uma URL base completa com protocolo (por exemplo, https://server/v1).",
@@ -771,8 +653,6 @@
       "endpointUnauthorized": "O endpoint rejeitou a requisição (401/403). Adicione uma chave API ou ajuste a autenticação do servidor.",
       "endpointTitle": "URL do endpoint",
       "endpointExamples": "Exemplos:",
-      "ollama": "(Ollama)",
-      "localAi": "(LocalAI)",
       "apiKeyOptional": "Chave API (opcional)",
       "apiKeyHelp": "Opcional. Enviada como token Bearer para autenticação. Separada da sua chave API da OpenAI.",
       "applyAndRefresh": "Aplicar e atualizar",
@@ -822,8 +702,6 @@
       "endpointHelp": "Aponte para um servidor compatível com OpenAI na sua rede local (ex.: Ollama, LM Studio, vLLM ou llama-server)."
     },
     "enterprise": {
-      "title": "Provedores corporativos",
-      "description": "Conecte-se a provedores de nuvem usando as credenciais da sua organização.",
       "testConnection": "Testar conexão",
       "testing": "Testando…",
       "testSuccess": "Conectado",
@@ -851,8 +729,7 @@
       "allModels": "Todos os modelos em {{region}}",
       "modelListError": "Não foi possível carregar os modelos.",
       "bedrock": {
-        "ssoHelp": "Usa sua configuração SSO do AWS CLI. Certifique-se de ter executado 'aws sso login'.",
-        "keysHelp": "Informe suas chaves de acesso AWS IAM."
+        "ssoHelp": "Usa sua configuração SSO do AWS CLI. Certifique-se de ter executado 'aws sso login'."
       },
       "errors": {
         "bedrock": {
@@ -862,7 +739,7 @@
           "modelNotFound": "O AWS Bedrock não encontrou o modelo selecionado na região {{region}}. Verifique o ID do modelo e se ele está disponível nessa região.",
           "configurationRejected": "O AWS Bedrock rejeitou a configuração do modelo para a região {{region}}. Verifique o ID do modelo, o perfil de inferência e a região.",
           "notConfigured": "O AWS Bedrock não está configurado corretamente. Verifique a região e as credenciais da AWS.",
-          "serviceUnavailable": "O AWS Bedrock está temporariamente indisponível devido à alta demanda. Este é um problema do serviço da AWS, não uma indisponibilidade do OpenWhispr. Tente novamente em alguns minutos.",
+          "serviceUnavailable": "O AWS Bedrock está temporariamente indisponível devido à alta demanda. Este é um problema do serviço da AWS, não uma indisponibilidade do LocalWhispr. Tente novamente em alguns minutos.",
           "throttled": "O AWS Bedrock está limitando temporariamente as solicitações porque está recebendo muitas. Aguarde um momento e tente novamente. Se continuar, peça ao administrador da AWS para verificar o uso e as cotas do Bedrock.",
           "timeout": "O AWS Bedrock não respondeu a tempo. Tente novamente. Se continuar, verifique sua conexão com a internet e o status do serviço AWS Bedrock.",
           "network": "Não foi possível acessar o AWS Bedrock. Verifique sua conexão com a internet e tente novamente.",
@@ -923,8 +800,6 @@
       "usedByNoteRecording": "A gravação de notas usa {{model}}. Se você excluir esse modelo, terá que escolher outra opção de transcrição antes da próxima gravação."
     },
     "parakeet": {
-      "multilingual": "25 idiomas",
-      "english": "Inglês",
       "requiresMacOS": "macOS {{version}}+",
       "unavailable": "Indisponível"
     },
@@ -949,7 +824,6 @@
     "corti": {
       "clientId": "ID do cliente",
       "clientSecret": "Segredo do cliente",
-      "apiKey": "Chave API",
       "environment": "Região de dados",
       "tenant": "Tenant"
     },
@@ -966,7 +840,7 @@
       "translit": "Transliterar para o alfabeto latino"
     },
     "elevenlabs": {
-      "keytermsNote": "O OpenWhispr envia à ElevenLabs os termos compatíveis do seu dicionário. A ElevenLabs cobra 20% a mais quando esses termos são incluídos."
+      "keytermsNote": "O LocalWhispr envia à ElevenLabs os termos compatíveis do seu dicionário. A ElevenLabs cobra 20% a mais quando esses termos são incluídos."
     },
     "zoom": {
       "premiumNote": "English Pro requer acesso aos modelos premium do Zoom Scribe."
@@ -1023,7 +897,6 @@
         "description": "Não foi possível transcrever parte da gravação."
       },
       "errorDescriptions": {
-        "dailyLimitReached": "Você atingiu o limite de transcrições de hoje. Tente novamente amanhã ou faça upgrade do seu plano.",
         "cloudLimitReachedSaved": "Sua gravação foi salva no histórico. Faça upgrade para transcrevê-la.",
         "providerRateLimited": "Seu provedor de transcrição limitou a solicitação. Aguarde um momento e tente novamente.",
         "openRouterOutOfCredits": "Sua conta do OpenRouter está sem créditos. Recarregue em openrouter.ai e tente novamente.",
@@ -1052,31 +925,22 @@
         "description": "O ditado parou enquanto a tecla ainda estava pressionada, por isso o texto não foi colado. Sua transcrição está na área de transferência.",
         "descriptionClipboardFailed": "O ditado parou enquanto a tecla ainda estava pressionada, por isso o texto não foi colado e também não foi possível copiá-lo para a área de transferência."
       },
-      "modifiersHeld": {
-        "title": "Transcrição não colada",
-        "description": "Uma tecla modificadora (como Ctrl ou Shift) ainda estava pressionada, por isso o texto não foi colado. Sua transcrição está na área de transferência.",
-        "descriptionClipboardFailed": "Uma tecla modificadora (como Ctrl ou Shift) ainda estava pressionada, por isso o texto não foi colado e também não foi possível copiá-lo para a área de transferência."
-      },
       "selectionEditing": {
         "notAppliedTitle": "Edição da seleção não aplicada",
         "changed": "O texto selecionado ou o aplicativo de destino mudou durante o processamento. Nada foi substituído.",
         "expired": "A edição expirou. Selecione o texto novamente e tente de novo.",
-        "pasteFailed": "O OpenWhispr gerou a edição, mas não conseguiu substituir o texto selecionado.",
-        "modifiersHeld": "O OpenWhispr gerou a edição, mas uma tecla modificadora (como Ctrl ou Shift) ainda estava pressionada, por isso ela não foi aplicada. A edição está na área de transferência.",
-        "modifiersHeldClipboardFailed": "O OpenWhispr gerou a edição, mas uma tecla modificadora (como Ctrl ou Shift) ainda estava pressionada, por isso ela não foi aplicada e também não foi possível copiá-la para a área de transferência.",
-        "unavailable": "O OpenWhispr não conseguiu ler o texto selecionado com segurança. Verifique as permissões de acessibilidade ou automação.",
+        "pasteFailed": "O LocalWhispr gerou a edição, mas não conseguiu substituir o texto selecionado.",
+        "unavailable": "O LocalWhispr não conseguiu ler o texto selecionado com segurança. Verifique as permissões de acessibilidade ou automação.",
         "tooLarge": "A seleção é muito grande. Selecione no máximo 6.000 caracteres.",
         "reasoningFailed": "A IA não conseguiu concluir a edição. O texto original não foi alterado.",
         "invalidResponse": "A IA retornou uma resposta de edição inválida. Nada foi substituído. Selecione o texto e tente novamente.",
         "emptyResponse": "A IA retornou uma edição vazia. Nada foi substituído. Tente uma instrução mais específica.",
-        "truncatedResponse": "A IA parou antes de concluir a edição. Nada foi substituído. Tente selecionar menos texto.",
-        "wlCopyMissing": "O OpenWhispr gerou a edição, mas nesta área de trabalho os apps Wayland só conseguem ler o texto colado através do wl-copy. Instale o wl-clipboard para aplicar edições.",
-        "wlCopyFailed": "O OpenWhispr gerou a edição, mas o wl-copy não conseguiu copiá-la para os apps Wayland, por isso ela não foi aplicada."
+        "truncatedResponse": "A IA parou antes de concluir a edição. Nada foi substituído. Tente selecionar menos texto."
       },
       "pastePermission": {
         "title": "Permitir colagem automática",
-        "description": "Ative o OpenWhispr em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade.",
-        "settingsFailed": "Não foi possível abrir os ajustes. Abra Ajustes do Sistema → Privacidade e Segurança → Acessibilidade e ative o OpenWhispr.",
+        "description": "Ative o LocalWhispr em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade.",
+        "settingsFailed": "Não foi possível abrir os ajustes. Abra Ajustes do Sistema → Privacidade e Segurança → Acessibilidade e ative o LocalWhispr.",
         "manualPaste": "Copie o texto abaixo e pressione {{shortcut}} para colá-lo.",
         "openSettings": "Abrir ajustes",
         "copyToClipboard": "Copiar texto",
@@ -1088,12 +952,7 @@
       "pasteFailed": {
         "title": "Não foi possível colar automaticamente"
       },
-      "interruptedRecordingRecovered": "Recuperado após o OpenWhispr fechar antes de terminar este ditado.",
-      "waylandClipboard": {
-        "title": "Transcrição não colada",
-        "wlCopyMissing": "Nesta área de trabalho, os apps Wayland só conseguem ler o texto colado através do wl-copy. Instale o wl-clipboard para colar seus ditados.",
-        "wlCopyFailed": "O wl-copy não conseguiu copiar o texto para os apps Wayland, por isso ele não foi colado. Clique em Tentar novamente para tentar de novo."
-      }
+      "interruptedRecordingRecovered": "Recuperado após o LocalWhispr fechar antes de terminar este ditado."
     },
     "clipboard": {
       "pasteFailed": {
@@ -1157,16 +1016,13 @@
     },
     "permissions": {
       "paths": {
-        "windowsMicrophone": "Configurações -> Privacidade -> Microfone",
-        "linuxSound": "as configurações de som do sistema",
         "defaultSound": "Configurações do sistema -> Som -> Entrada",
-        "linuxPrivacy": "as configurações de privacidade do sistema",
         "defaultPrivacy": "Configurações do sistema -> Privacidade e Segurança -> Microfone"
       },
       "micErrors": {
         "accessFailed": "Falha no acesso ao microfone. Tente novamente.",
         "noMicrophones": "Nenhum microfone detectado. Conecte ou selecione um microfone em {{settingsPath}}.",
-        "permissionDenied": "Permissão negada. Abra {{privacyPath}} e permita o OpenWhispr.",
+        "permissionDenied": "Permissão negada. Abra {{privacyPath}} e permita o LocalWhispr.",
         "couldNotStart": "Não foi possível iniciar o microfone selecionado. Escolha um dispositivo em {{settingsPath}} e teste novamente.",
         "noActiveInput": "Nenhuma entrada de áudio ativa encontrada. Escolha um microfone em {{settingsPath}}.",
         "unknown": "Falha no acesso ao microfone: {{error}}. Selecione outro dispositivo e tente novamente.",
@@ -1185,49 +1041,15 @@
       "micUnavailable": "As APIs de microfone não estão disponíveis neste ambiente. Reinicie o app.",
       "titles": {
         "microphoneUnavailable": "Microfone indisponível",
-        "microphonePermissionRequired": "Permissão de microfone obrigatória",
-        "accessibilityNeeded": "Permissões de acessibilidade necessárias",
-        "readyToGo": "Tudo pronto!",
-        "waylandClipboardMode": "Modo área de transferência no Wayland",
-        "optionalPasteTool": "Opcional: instalar ferramenta de colagem"
+        "microphonePermissionRequired": "Permissão de microfone obrigatória"
       },
-      "descriptions": {
-        "accessibilityNeeded": "Conceda permissões de acessibilidade nas configurações do sistema para habilitar colagem automática.",
-        "windowsReady": "O Windows não exige permissões especiais para colagem automática. Tudo pronto!",
-        "linuxReadyWithMethod": "A colagem automática está disponível usando {{method}}. Tudo pronto!",
-        "waylandClipboardMode": "A colagem automática não está disponível nesta sessão Wayland. O OpenWhispr copiará o texto para a área de transferência e você poderá colar com Ctrl+V.",
-        "optionalPasteTool": "Para colagem automática, instale {{tool}}:\n\n{{installCmd}}{{waylandNote}}\n\nSem isso, você ainda pode usar o OpenWhispr — o texto será copiado para a área de transferência e você poderá colar com Ctrl+V."
-      },
-      "alerts": {
-        "accessibilityNeeded": "Permissões de acessibilidade necessárias! Conceda nas configurações do sistema."
-      },
-      "notes": {
-        "waylandWtype": "\n\nNota: para apps XWayland, xdotool também funciona.",
-        "waylandXwaylandOnly": "\n\nNota: a colagem automática funciona apenas para apps XWayland."
-      },
-      "labels": {
-        "defaultPasteTool": "xdotool",
-        "xdotoolXwayland": "xdotool (apps XWayland)"
-      },
-      "accessibilityTestText": "teste de acessibilidade do OpenWhispr",
       "warning": {
         "messages": {
-          "macos": "Verifique as configurações de Som para selecionar o dispositivo de entrada",
-          "windows": "Verifique as configurações do Windows para selecionar o dispositivo de entrada",
-          "linux": "Verifique as configurações de som do sistema para selecionar o dispositivo de entrada"
+          "macos": "Verifique as configurações de Som para selecionar o dispositivo de entrada"
         },
         "soundLabel": "Som",
         "privacyLabel": "Privacidade"
       }
-    }
-  },
-  "auth": {
-    "legal": {
-      "and": "e",
-      "prefix": "Ao continuar, você concorda com nossos",
-      "privacy": "Política de Privacidade",
-      "suffix": "",
-      "terms": "Termos de Serviço"
     }
   },
   "cleanupPrompt": "Limpeza",
@@ -1302,10 +1124,6 @@
     "reload": "Recarregar",
     "title": "Algo deu errado"
   },
-  "forgotPassword": {
-    "back": "Voltar"
-  },
-  "actionPrompt": "Prompt de ação",
   "hotkeyGuidance": {
     "blockedDescription": "Esses atalhos são bloqueados porque são comumente usados pelo sistema.",
     "blockedTitle": "Atalhos bloqueados",
@@ -1384,7 +1202,6 @@
     "inputDevice": "Dispositivo de entrada",
     "noBuiltInDetected": "Nenhum microfone integrado detectado. Usando o padrão do sistema.",
     "preferBuiltIn": {
-      "description": "Microfones externos podem causar latência ou reduzir a qualidade da transcrição",
       "label": "Preferir microfone integrado"
     },
     "systemDefault": "Padrão do sistema",
@@ -1401,35 +1218,6 @@
         "900": "15 minutos"
       }
     }
-  },
-  "pasteToolsInfo": {
-    "checking": "Verificando capacidades do sistema...",
-    "installCommands": {
-      "archLinux": "# Arch Linux",
-      "debianUbuntu": "# Debian / Ubuntu",
-      "debianUbuntuPop": "# Debian / Ubuntu / Pop!_OS",
-      "debianUbuntuMint": "# Debian / Ubuntu / Mint",
-      "fedoraRhel": "# Fedora / RHEL",
-      "openSuse": "# openSUSE Tumbleweed / Leap"
-    },
-    "installPrefix": "Para colagem automática de texto, instale",
-    "methodReady": "para colagem automática de texto",
-    "noteXwaylandAlso": "Nota: para apps XWayland, xdotool também funciona.",
-    "noteXwaylandOnly": "Nota: a colagem automática funciona apenas para apps XWayland.",
-    "optionalEnableTitle": "Opcional: ativar colagem automática",
-    "readyTitle": "Colagem automática pronta",
-    "recheck": "Verificar novamente",
-    "recheckChecking": "Verificando...",
-    "title": "Colagem automática",
-    "usingMethodPrefix": "Usando",
-    "waylandClipboardDescription": "A colagem automática não está disponível nesta sessão Wayland. O OpenWhispr copiará o texto para a área de transferência para que você cole manualmente com Ctrl+V.",
-    "waylandClipboardTitle": "Modo área de transferência no Wayland",
-    "windowsReady": "O Windows suporta colagem automática nativamente. Nenhuma configuração necessária!",
-    "withoutToolPrefix": "Sem essa ferramenta, o OpenWhispr copiará o texto para a área de transferência. Você poderá colar manualmente com Ctrl+V.",
-    "wtypeFallbackDescription": "O wtype é o método de colagem automática preferido para este compositor wlroots. Há uma alternativa disponível, mas ela pode ser menos confiável.",
-    "xwaylandAppsOnly": "a colagem automática funciona apenas para apps XWayland",
-    "wlClipboardTitle": "Instale o wl-clipboard para colar em apps Wayland",
-    "wlClipboardDescription": "Nesta área de trabalho, os apps Wayland só conseguem ler o texto que o OpenWhispr copia através do wl-copy. Para colar o ditado neles, instale o wl-clipboard:"
   },
   "promptStudio": {
     "common": {
@@ -1508,22 +1296,6 @@
         "description": "Gerencie seu plano, uso e faturamento.",
         "label": "Plano e cobrança"
       },
-      "workspaceGeneral": {
-        "label": "Geral",
-        "description": "Nome e ícone do espaço de trabalho"
-      },
-      "workspacePeople": {
-        "label": "Pessoas",
-        "description": "Membros e equipes"
-      },
-      "workspaceTeamspaces": {
-        "label": "Teamspaces",
-        "description": "Notas compartilhadas"
-      },
-      "workspaceDeveloper": {
-        "label": "Desenvolvedor",
-        "description": "Chaves de API do espaço de trabalho"
-      },
       "general": {
         "description": "Aparência, sons e inicialização",
         "label": "Preferências"
@@ -1551,31 +1323,24 @@
       "system": {
         "description": "Atualizações, armazenamento e ferramentas de desenvolvimento",
         "label": "Sistema"
-      },
-      "help": {
-        "label": "Obter ajuda",
-        "description": "Relate um problema, sugira uma ideia ou encontre uma resposta."
       }
     },
     "title": "Configurações"
   },
   "settingsPage": {
-    "unifiedBilling": {
-      "seatUpdateFailed": "Não foi possível atualizar os assentos do workspace"
-    },
     "aiModels": {
       "customSetup": "Configuração personalizada",
       "customSetupDescription": "Use seu próprio provedor e chave API.",
       "description": "Limpe transcrições, processe comandos e corrija erros preservando seu tom de voz.",
       "assemblyAiCleanup": {
         "pickerOn": "A revisão padrão está incluída no AssemblyAI Dictation.",
-        "pickerOff": "A revisão está desativada. O OpenWhispr colará suas palavras originais.",
+        "pickerOff": "A revisão está desativada. O LocalWhispr colará suas palavras originais.",
         "description": "O AssemblyAI devolve tanto o texto revisado quanto as palavras originais. Mantenha a revisão ativada para colar o texto revisado ou desative-a para colar as palavras originais.",
         "standard": "Revisão padrão do ditado",
         "included": "Incluída no modelo de ditado. Não é necessário um modelo de revisão separado.",
         "advanced": "Revisão avançada",
         "summary": "Provedor salvo para instruções personalizadas e tom e estilo",
-        "advancedHelp": "O AssemblyAI faz a revisão padrão. Escolha o provedor que o OpenWhispr usa quando suas instruções ou seu tom e estilo exigem uma revisão adicional.",
+        "advancedHelp": "O AssemblyAI faz a revisão padrão. Escolha o provedor que o LocalWhispr usa quando suas instruções ou seu tom e estilo exigem uma revisão adicional.",
         "saved": "Salvo",
         "modelNeeded": "É necessário um modelo de revisão local",
         "modelHelp": "Escolha e baixe um modelo local para aplicar seu tom ou suas instruções. O AssemblyAI faz a revisão padrão."
@@ -1583,25 +1348,17 @@
       "enableTextCleanup": "Ativar limpeza de texto",
       "enableTextCleanupDescription": "A IA remove palavras de preenchimento, corrige gramática e pontuação",
       "modes": {
-        "openwhispr": "OpenWhispr Cloud",
         "providers": "Traga sua própria chave",
         "local": "Local",
         "selfHosted": "Auto-hospedado",
-        "openwhisprDesc": "Resultados confiáveis. Sem configuração.",
         "providersDesc": "Use sua própria chave de API para conectar seu provedor de LLM preferido.",
         "localDesc": "Modelos no dispositivo. Privado.",
         "selfHostedDesc": "Seu servidor na sua rede.",
         "enterprise": "Corporativo",
         "enterpriseDesc": "Use a conta de nuvem da sua organização (AWS, Azure, GCP)."
       },
-      "openwhisprCloud": "OpenWhispr Cloud",
-      "openwhisprCloudDescription": "Resultados confiáveis. Sem configuração.",
       "title": "Melhoria de texto com IA",
       "toasts": {
-        "switchedCloud": {
-          "description": "A melhoria de texto usará o serviço de nuvem do OpenWhispr.",
-          "title": "Mudou para OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "Configure seu próprio provedor e chave API.",
           "title": "Mudou para configuração personalizada"
@@ -1695,7 +1452,7 @@
       "appearance": {
         "auto": "Auto",
         "dark": "Escuro",
-        "description": "Controle a aparência do OpenWhispr",
+        "description": "Controle a aparência do LocalWhispr",
         "light": "Claro",
         "theme": "Tema",
         "themeDescription": "Escolha claro, escuro ou acompanhe o sistema",
@@ -1726,11 +1483,10 @@
         "linuxPttSetupDescription": "O seu utilizador precisa de acesso aos dispositivos de entrada do teclado.",
         "linuxPttSetupNote": "Depois de executar o comando, termine a sessão da sua conta de utilizador Linux e volte a iniciá-la.",
         "hyprlandConfigWriteWarningTitle": "Os atalhos do Hyprland não serão mantidos",
-        "hyprlandConfigWriteWarningDescription": "O OpenWhispr não consegue escrever em {{path}}, por isso os atalhos não serão mantidos após recarregar a configuração do Hyprland. Verifique se o ficheiro existe e permite escrita.",
-        "hyprlandUnbindDescription": "No Hyprland, o OpenWhispr reserva o atalho selecionado. Qualquer atalho existente do Hyprland que use a mesma combinação de teclas será desvinculado quando o OpenWhispr registar o atalho.",
+        "hyprlandConfigWriteWarningDescription": "O LocalWhispr não consegue escrever em {{path}}, por isso os atalhos não serão mantidos após recarregar a configuração do Hyprland. Verifique se o ficheiro existe e permite escrita.",
+        "hyprlandUnbindDescription": "No Hyprland, o LocalWhispr reserva o atalho selecionado. Qualquer atalho existente do Hyprland que use a mesma combinação de teclas será desvinculado quando o LocalWhispr registar o atalho.",
         "waylandXWaylandOnlyTitle": "Aplicativos Wayland precisam de um atalho no compositor ou acesso de entrada",
-        "waylandXWaylandOnlyDescription": "Neste ambiente Wayland, o OpenWhispr só detecta atalhos enquanto uma janela XWayland está em foco. Associe este comando na configuração do seu compositor para ditar em qualquer aplicativo:",
-        "waylandInputGroupOption": "Ou conceda acesso aos dispositivos de entrada do teclado para que os atalhos de Toque e Segurar do OpenWhispr funcionem diretamente (encerre a sessão e entre novamente depois):"
+        "waylandXWaylandOnlyDescription": "Neste ambiente Wayland, o LocalWhispr só detecta atalhos enquanto uma janela XWayland está em foco. Associe este comando na configuração do seu compositor para ditar em qualquer aplicativo:"
       },
       "meetingHotkey": {
         "title": "Atalho modo reunião",
@@ -1756,7 +1512,7 @@
       },
       "notifications": {
         "title": "Notificações",
-        "description": "Controle quais notificações o OpenWhispr pode mostrar",
+        "description": "Controle quais notificações o LocalWhispr pode mostrar",
         "disableAll": "Desativar todas as notificações",
         "disableAllDescription": "Silenciar tudo exceto mensagens de erro",
         "meetingDetection": "Detecção de reuniões",
@@ -1776,14 +1532,14 @@
       },
       "startup": {
         "launchAtLogin": "Iniciar ao fazer login",
-        "launchAtLoginDescription": "Iniciar o OpenWhispr em segundo plano ao fazer login",
+        "launchAtLoginDescription": "Iniciar o LocalWhispr em segundo plano ao fazer login",
         "title": "Inicialização",
-        "description": "Controle o comportamento do OpenWhispr ao iniciar",
+        "description": "Controle o comportamento do LocalWhispr ao iniciar",
         "startMinimized": "Iniciar minimizado",
         "startMinimizedDescription": "Iniciar sem mostrar a janela do painel de controle",
         "needsApproval": {
           "title": "Aprovação necessária nas Configurações do Sistema",
-          "description": "O macOS registrou o OpenWhispr como item de início, mas está aguardando que você o permita em Itens de Início.",
+          "description": "O macOS registrou o LocalWhispr como item de início, mas está aguardando que você o permita em Itens de Início.",
           "action": "Abrir Itens de Início"
         }
       },
@@ -1835,7 +1591,7 @@
           "group": {
             "step1Title": "Adicionar o seu utilizador ao grupo input",
             "step2Title": "Terminar sessão e voltar a entrar",
-            "step2Desc": "As alterações de grupo só têm efeito após uma nova sessão. Termine sessão no ambiente de trabalho, inicie sessão novamente e reabra o OpenWhispr."
+            "step2Desc": "As alterações de grupo só têm efeito após uma nova sessão. Termine sessão no ambiente de trabalho, inicie sessão novamente e reabra o LocalWhispr."
           },
           "service": {
             "step1Title": "Criar o diretório do serviço",
@@ -1859,73 +1615,17 @@
           "manualTitle": "Adicione isto à sua configuração",
           "manualDesc": "Configure manualmente e depois reconstrua.",
           "flakeTitle": "A instalar pelo nosso flake?",
-          "flakeDesc": "Se instalar o OpenWhispr pelo flake, programs.openwhispr.enable ativa o ydotool, o módulo uinput e as associações de grupo por si.",
+          "flakeDesc": "Se instalar o LocalWhispr pelo flake, programs.openwhispr.enable ativa o ydotool, o módulo uinput e as associações de grupo por si.",
           "rebuildNote": "Execute sudo nixos-rebuild switch, depois termine a sessão e volte a entrar para que a alteração de grupo e a regra /dev/uinput entrem em vigor. Substitua <you> pelo seu nome de utilizador."
         },
         "wlCopyDesc": "Ferramenta de área de transferência da qual os apps Wayland leem o texto colado nesta área de trabalho"
       },
-      "updates": {
-        "automaticUpdates": "Atualizações automáticas",
-        "automaticUpdatesDescription": "Baixar e instalar atualizações em segundo plano",
-        "badges": {
-          "dev": "Dev",
-          "latest": "Mais recente",
-          "update": "Atualização"
-        },
-        "checkForUpdates": "Verificar atualizações",
-        "checking": "Verificando...",
-        "checksOff": "Esta versão não procura atualizações",
+      "version": {
+        "title": "Versão",
         "currentVersion": "Versão atual",
         "devMode": "Executando em modo de desenvolvimento",
-        "dialogs": {
-          "almostThere": {
-            "description": "A atualização está quase pronta. Aguarde um momento.",
-            "title": "Quase lá"
-          },
-          "checkFailed": {
-            "description": "Tivemos dificuldade ao verificar atualizações. Tente novamente mais tarde.",
-            "title": "Não foi possível verificar atualizações"
-          },
-          "downloadFailed": {
-            "description": "Tivemos dificuldade ao baixar a atualização. Tente novamente.",
-            "title": "Não foi possível baixar a atualização"
-          },
-          "installFailed": {
-            "description": "Tivemos dificuldade ao instalar a atualização. Tente novamente.",
-            "title": "Não foi possível instalar a atualização"
-          },
-          "installUpdate": {
-            "confirmText": "Instalar e reiniciar",
-            "description": "O OpenWhispr será reiniciado para aplicar a atualização.",
-            "title": "Instalar atualização"
-          },
-          "noUpdates": {
-            "description": "Você está na versão mais recente.",
-            "title": "Sem atualizações"
-          },
-          "updateAvailable": {
-            "description": "Atualização disponível: v{{version}}",
-            "title": "Atualização disponível"
-          }
-        },
-        "downloadUpdate": "Baixar atualização {{version}}",
-        "downloading": "Baixando... {{progress}}%",
-        "installAndRestart": "Instalar e reiniciar",
-        "latestVersion": "Você está na versão mais recente",
-        "managedByPackageManager": "As atualizações são instaladas pelo seu gerenciador de pacotes",
-        "newVersion": "Uma versão mais recente está disponível",
-        "newVersionAvailable": "Nova versão disponível",
-        "restarting": "Reiniciando...",
-        "title": "Atualizações",
-        "versionPlaceholder": "—",
-        "whatsNew": "Novidades na v{{version}}",
-        "managedByOrganization": "Gerido pela sua organização.",
-        "itManaged": "A sua organização gere as atualizações.",
-        "policyLoading": "A carregar as definições de atualização…",
-        "policyUnavailable": "Não foi possível carregar as definições de atualização. Verifique se há atualizações para tentar novamente.",
-        "policyChanged": "A política de atualizações mudou. Verifique novamente se há atualizações.",
-        "managedBadge": "Gerido",
-        "stagedBeforePolicy": "Uma atualização foi preparada antes da aplicação desta política e poderá ser instalada ao fechar a aplicação. Contacte a equipa de TI antes de fechar ou reiniciar."
+        "devBadge": "Dev",
+        "versionPlaceholder": "—"
       },
       "translationHotkey": {
         "title": "Atalho de Tradução",
@@ -1935,13 +1635,13 @@
     "permissions": {
       "accessibilityDescription": "Necessário para colagem automática após a transcrição",
       "accessibilityTitle": "Acessibilidade",
-      "description": "Teste e gerencie as permissões do sistema necessárias para o OpenWhispr funcionar corretamente",
+      "description": "Teste e gerencie as permissões do sistema necessárias para o LocalWhispr funcionar corretamente",
       "microphoneDescription": "Captura a sua voz para ditado e transcrição",
       "microphoneTitle": "Microfone",
       "resetAccessibility": {
-        "description": "Isso removerá o OpenWhispr das permissões de acessibilidade. Você precisará conceder novamente em Configurações do Sistema > Privacidade e Segurança > Acessibilidade.",
+        "description": "Isso removerá o LocalWhispr das permissões de acessibilidade. Você precisará conceder novamente em Configurações do Sistema > Privacidade e Segurança > Acessibilidade.",
         "label": "Redefinir permissões de acessibilidade",
-        "rowDescription": "Corrija problemas após reinstalar ou recompilar o app removendo e readicionando o OpenWhispr nas Configurações do Sistema",
+        "rowDescription": "Corrija problemas após reinstalar ou recompilar o app removendo e readicionando o LocalWhispr nas Configurações do Sistema",
         "title": "Redefinir permissões de acessibilidade"
       },
       "optional": "Opcional",
@@ -1959,8 +1659,6 @@
       "cloudBackupDescription": "Salve suas transcrições e notas na nuvem para acesso contínuo em todos os dispositivos.",
       "cloudBackupTeamCaveat": "Notas em teamspaces e notas que você compartilhou são sempre sincronizadas, independentemente desta configuração. Chats que usam conteúdo privado ficam neste dispositivo. Chats de versões anteriores e chats restaurados de um backup também são excluídos.",
       "cloudNotesMigration": "Fazendo backup das notas… {{done}} / {{total}}",
-      "description": "Controle quais dados saem do seu dispositivo. Tudo está desativado por padrão.",
-      "title": "Privacidade",
       "insightsSync": "Sincronizar Estatísticas pessoais",
       "insightsSyncDescription": "Sincronize contagens de palavras, a data e a hora exata de cada ditado, durações e tipos de modelo entre seus dispositivos. O conteúdo das transcrições nunca é incluído. Quando você está conectado, limpar o histórico também remove essas contagens deste dispositivo e da sua conta.",
       "insightsSyncRequiresAccount": "Entre na sua conta para sincronizar dados de Estatísticas sem conteúdo entre seus dispositivos.",
@@ -1969,9 +1667,7 @@
       "leaderboardRequiresAccount": "Entre na sua conta para gerenciar sua participação nas classificações.",
       "leaderboardRequiresHistory": "Ative a retenção de dados antes de participar das classificações.",
       "usageAnalytics": "Análise de uso",
-      "usageAnalyticsDescription": "Ajude-nos a melhorar o OpenWhispr compartilhando métricas anônimas de desempenho. Nunca enviamos conteúdo de transcrição — apenas dados de tempo e erros.",
-      "modelListUpdates": "Atualizações da lista de modelos",
-      "modelListUpdatesDescription": "Verifica a cada 15 minutos a lista pública de modelos do OpenWhispr no GitHub para encontrar modelos novos e descontinuados. As alterações entram totalmente em vigor após reiniciar.",
+      "usageAnalyticsDescription": "Ajude-nos a melhorar o LocalWhispr compartilhando métricas anônimas de desempenho. Nunca enviamos conteúdo de transcrição — apenas dados de tempo e erros.",
       "dataRetention": "Retenção de dados",
       "dataRetentionDescription": "Armazenar transcrições e áudio localmente no seu histórico. Quando desativado, as transcrições são coladas mas não salvas.",
       "transcriptRetention": "Retenção de transcrições",
@@ -2030,25 +1726,17 @@
     "transcription": {
       "customSetup": "Configuração personalizada",
       "customSetupDescription": "Use seu próprio provedor e chave API.",
-      "description": "Escolha como o OpenWhispr transcreve sua voz",
+      "description": "Escolha como o LocalWhispr transcreve sua voz",
       "modes": {
-        "openwhispr": "OpenWhispr Cloud",
         "providers": "Provedores na nuvem",
         "local": "Local",
         "selfHosted": "Auto-hospedado",
-        "openwhisprDesc": "Resultados confiáveis. Sem configuração.",
         "providersDesc": "Use sua própria chave API.",
         "localDesc": "Modelos no dispositivo. Privado.",
         "selfHostedDesc": "Seu servidor na sua rede."
       },
-      "openwhisprCloud": "OpenWhispr Cloud",
-      "openwhisprCloudDescription": "Resultados confiáveis. Sem configuração.",
       "title": "Fala para texto",
       "toasts": {
-        "switchedCloud": {
-          "description": "A transcrição usará o serviço de nuvem do OpenWhispr.",
-          "title": "Mudou para OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "Configure seu próprio provedor e chave API.",
           "title": "Mudou para configuração personalizada"
@@ -2069,10 +1757,6 @@
           "title": "Nuvem corporativa selecionada",
           "description": "A ditado agora usa a transcrição gerida pela sua organização."
         }
-      },
-      "gpuDevice": {
-        "title": "GPU de transcrição",
-        "description": "GPU usada para transcrição local"
       },
       "diarization": {
         "title": "Identificação de falantes",
@@ -2132,13 +1816,6 @@
             "info": "Áudio estendido de um segmento para o próximo, evitando cortes bruscos na concatenação."
           }
         }
-      },
-      "meetingCloudSignedOut": "As gravações de notas não podem começar no OpenWhispr Cloud enquanto você estiver desconectado. Escolha outro motor acima."
-    },
-    "intelligence": {
-      "gpuDevice": {
-        "title": "GPU de inteligência",
-        "description": "GPU usado para processamento IA local"
       }
     },
     "selfHosted": {
@@ -2155,37 +1832,9 @@
       "headerErrors": {
         "missingName": "Digite um nome de cabeçalho.",
         "invalidName": "Nomes de cabeçalho não podem conter espaços, dois-pontos nem outros separadores.",
-        "reserved": "O OpenWhispr define este cabeçalho por conta própria.",
+        "reserved": "O LocalWhispr define este cabeçalho por conta própria.",
         "invalidValue": "Este valor tem um caractere que um cabeçalho não aceita, como uma aspa curva."
       }
-    },
-    "enterpriseCheckout": {
-      "title": "Fazer upgrade para Enterprise",
-      "description": "Escolha o workspace, os assentos e o ciclo de cobrança. O pagamento é concluído no Stripe Checkout.",
-      "allSubscribed": "Os workspaces que você possui já estão no Enterprise ou não podem ser alterados aqui. Para mudanças de plano, fale com vendas.",
-      "workspaceLabel": "Workspace",
-      "seatsLabel": "Assentos",
-      "seatsHint_one": "{{count}} assento em uso no momento",
-      "seatsHint_other": "{{count}} assentos em uso no momento",
-      "intervalLabel": "Ciclo de cobrança",
-      "interval": {
-        "monthly": "Mensal",
-        "annual": "Anual"
-      },
-      "proratedCharge": "Cobrança proporcional",
-      "prorationNote": "A diferença proporcional é adicionada à sua próxima fatura.",
-      "errors": {
-        "previewFailed": "Não foi possível carregar a prévia do upgrade.",
-        "alreadyEnterprise": "Este espaço de trabalho já está no Enterprise.",
-        "subscriptionInactive": "A assinatura deste espaço de trabalho não está ativa. Atualize os dados de cobrança e tente novamente.",
-        "priceNotConfigured": "Os preços do Enterprise não estão disponíveis no momento. Fale com a equipe de vendas."
-      },
-      "priceNote": "O preço final é exibido no checkout.",
-      "continueCta": "Continuar para o checkout",
-      "upgradeDescription": "Faça o upgrade de {{workspace}} de {{plan}} para Enterprise. Assentos e ciclo de cobrança são mantidos; a mudança entra em vigor imediatamente.",
-      "upgradeCta": "Fazer upgrade agora",
-      "upgradedTitle": "Upgrade concluído",
-      "upgradedDescription": "{{workspace}} agora está no Enterprise."
     }
   },
   "models": {
@@ -2439,7 +2088,6 @@
     },
     "sidebar": {
       "newNote": "Nova nota",
-      "searchNotes": "Pesquisar notas",
       "templatesAndActions": "Modelos e ações"
     },
     "spaces": {
@@ -2461,7 +2109,6 @@
         "meetings": "Reuniões",
         "videos": "Vídeos"
       },
-      "title": "Pastas",
       "soon": "Em breve",
       "folderName": "Nome da pasta",
       "topLevel": "Nível superior",
@@ -2506,7 +2153,6 @@
       "asSubtitles": "Como legendas (.srt)",
       "asJson": "Como JSON (.json)",
       "asTranscriptMarkdown": "Como Markdown (.md)",
-      "raw": "Original",
       "aiSummary": "Resumo com IA",
       "saving": "Salvando",
       "transcriptEmptyTitle": "Nenhuma transcrição ainda",
@@ -2520,11 +2166,9 @@
       "startWriting": "Comece a escrever...",
       "tabToLeave": "Pressione Esc e depois Tab ou Shift+Tab para sair do editor.",
       "staleIndicator": "O conteúdo mudou desde o aprimoramento",
-      "live": "Ao vivo",
       "transcript": "Transcrição",
       "notes": "Suas notas",
       "conversationWillAppear": "A conversa aparecerá aqui...",
-      "linkedEvent": "Evento vinculado",
       "noFolder": "Sem pasta",
       "participants": "Participantes",
       "table": {
@@ -2710,7 +2354,6 @@
       "dropToUpload": "Solte para enviar",
       "transcribe": "Transcrever",
       "cancel": "Cancelar",
-      "transcribingCloud": "Transcrevendo pela nuvem...",
       "transcribingLocal": "Transcrevendo localmente...",
       "transcribingProvider": "Transcrevendo via {{provider}}...",
       "cancelTranscription": "Cancelar transcrição",
@@ -2726,7 +2369,6 @@
       "newFolder": "Nova pasta",
       "folderName": "Nome da pasta",
       "create": "Criar",
-      "openwhisprCloud": "OpenWhispr Cloud",
       "custom": "Personalizado",
       "selectFolder": "Selecionar pasta",
       "transcriptionFailed": "Falha na transcrição",
@@ -2736,17 +2378,10 @@
       "noProviderDescription": "Adicione uma chave API ou baixe um modelo local para começar a transcrever.",
       "noProviderAction": "Abrir configurações de transcrição",
       "fileTooLarge": "Este arquivo excede o limite de 500 MB.",
-      "largeFileNote": "Arquivos grandes são divididos e transcritos em paralelo.",
       "chunkProgress": "Transcrevendo parte {{completed}} de {{total}}...",
-      "paidPlanRequired": "A transcrição na nuvem para arquivos acima de 25 MB requer um plano pago. Arquivos grandes são processados com o OpenWhispr Cloud para resultados confiáveis e de alta qualidade.",
       "byokTooLarge": "Chaves API de terceiros suportam apenas arquivos de até {{size}} MB.",
-      "byokTooLargeDetail": "Para arquivos acima de {{size}} MB, o OpenWhispr Cloud cuida da divisão, processamento paralelo e remontagem — para resultados confiáveis sem depender dos limites de provedores de terceiros.",
-      "byokTooLargeNeedsAccount": "Crie uma conta e mude para um plano pago para transcrever arquivos maiores com o OpenWhispr Cloud.",
-      "byokTooLargeNeedsUpgrade": "Mude para um plano pago para transcrever arquivos maiores com o OpenWhispr Cloud.",
-      "switchToCloudForLargeFiles": "Mude para o OpenWhispr Cloud para transcrever este arquivo.",
-      "createAccount": "Criar conta",
+      "byokTooLargeDetail": "Para transcrever um arquivo maior, escolha um modelo de fala local para Envio de áudio ou divida o arquivo.",
       "upgrade": "Fazer upgrade",
-      "switchToCloud": "OpenWhispr Cloud",
       "orDivider": "ou",
       "urlPlaceholder": "Cole uma URL do YouTube ou de áudio",
       "urlDownloading": "Baixando áudio...",
@@ -2776,15 +2411,13 @@
       "batchSaveFailed": "Falha ao salvar a nota",
       "batchUnknownError": "Erro desconhecido",
       "removeFromQueue": "Remover da fila",
-      "diarizationRunsLocally": "A detecção de falantes é executada localmente no seu dispositivo.",
       "urlSubmit": "Adicionar link",
       "urlsSkipped": "Alguns links não puderam ser adicionados ({{n}})",
       "queueFailed": "{{n}} com falha",
       "urlFileTooLarge": "O arquivo é grande demais para baixar. O tamanho máximo é 500 MB.",
       "urlYoutubeBlocked": "O YouTube está bloqueando temporariamente downloads da sua rede. Tente novamente em instantes.",
       "customEndpointInvalid": "O endpoint de transcrição personalizado não está configurado ou é inválido. Atualize-o nas Configurações.",
-      "streamingOnlyProvider": "Este provedor só suporta transcrição ao vivo. Escolha outro provedor para uploads de arquivos e novas tentativas.",
-      "disabledByOrg": "O envio de áudio foi desativado pela sua organização."
+      "streamingOnlyProvider": "Este provedor só suporta transcrição ao vivo. Escolha outro provedor para uploads de arquivos e novas tentativas."
     },
     "meeting": {
       "modelRecovery": {
@@ -2801,8 +2434,6 @@
         "choose": "Escolher transcrição"
       },
       "title": "Notas de reunião",
-      "description": "Transcrições e resumos estruturados",
-      "back": "Voltar",
       "unsupportedProvider": "A gravação de notas não pode usar {{provider}} para transcrição ao vivo. Abra as Configurações e escolha Local ou um provedor de streaming.",
       "noProviderSelected": "Nenhum provedor está selecionado para a gravação de notas. Abra as Configurações e escolha Local ou um provedor de streaming.",
       "systemAudioSilent": {
@@ -2825,14 +2456,14 @@
       },
       "systemAudioStopped": {
         "title": "O áudio da reunião parou",
-        "description": "O OpenWhispr não está mais captando os outros participantes. Pare a gravação e inicie novamente, ou verifique seu dispositivo de saída de som."
+        "description": "O LocalWhispr não está mais captando os outros participantes. Pare a gravação e inicie novamente, ou verifique seu dispositivo de saída de som."
       },
       "systemAudioQuiet": {
         "title": "O áudio da reunião ficou silencioso",
         "description": "Ninguém foi ouvido nos últimos minutos. Se a chamada ainda estiver acontecendo, verifique seu dispositivo de saída de som."
       },
       "externalAttendeesBlocked": "Esta reunião inclui pessoas de fora da sua organização. Sua organização não permite transcrever esta reunião.",
-      "externalAttendeesUnverifiable": "O OpenWhispr não conseguiu verificar todas as pessoas convidadas. Sua organização só permite transcrever reuniões internas.",
+      "externalAttendeesUnverifiable": "O LocalWhispr não conseguiu verificar todas as pessoas convidadas. Sua organização só permite transcrever reuniões internas.",
       "stoppedSarvamKeyChanged": "A gravação foi interrompida porque a chave da API da Sarvam mudou.",
       "recordingInAnotherNote": "Há uma gravação em andamento em outra nota. Pare essa gravação antes de iniciar uma aqui.",
       "recordingSwitched": "A gravação de “{{title}}” foi parada para transcrever esta reunião.",
@@ -3005,10 +2636,6 @@
       "notAdded_one": "Não foi possível adicionar {{count}} nota",
       "notAdded_other": "Não foi possível adicionar {{count}} notas"
     },
-    "realtimeBanner": {
-      "message": "Transcrição em tempo real disponível no Pro",
-      "upgrade": "Fazer upgrade"
-    },
     "enhance": {
       "title": "Erro de aprimoramento"
     },
@@ -3018,20 +2645,14 @@
       "them": "Outro",
       "unknown": "Participante desconhecido",
       "label": "Participante {{n}}",
-      "identifyingSpeakers": "Identificando participantes...",
-      "liveAccuracyHint": "Ainda identificando participantes. A precisão dos rótulos melhorará quando a chamada terminar.",
-      "speakersIdentified": "Participantes identificados",
       "typeNamePlaceholder": "Digite um nome",
       "knownSpeakers": "Falantes conhecidos",
       "thisIsMe": "Sou eu",
       "meetingAttendees": "Participantes da reunião",
-      "assignName": "Atribuir nome",
       "isThisPerson": "É {{name}}?",
       "selected": "{{n}} selecionado(s)",
       "assignTo": "Atribuir a…",
       "deselectAll": "Desmarcar tudo",
-      "confirmed": "Confirmado",
-      "nameAssigned": "Nome atribuído",
       "state": {
         "provisional": "Provisório",
         "confirmed": "Confirmado",
@@ -3189,16 +2810,13 @@
       "remove": "Remover {{trigger}}",
       "editTitle": "Editar snippet",
       "dialogDescription": "Quando você falar o gatilho, ele será substituído pelo seu texto salvo.",
-      "triggerLabel": "Gatilho",
       "triggerPlaceholder": "ex.: minha agenda",
-      "replacementLabel": "Substituição",
       "replacementPlaceholder": "Texto a inserir quando você disser o gatilho…",
-      "variablesLabel": "Inserir",
       "create": "Criar snippet",
       "duplicate": "Já existe um snippet com esse gatilho",
       "emptyTitle": "O que você não deveria ter que dizer",
       "emptyTitleAccent": "duas vezes",
-      "emptyDescription": "Fale um gatilho e o OpenWhispr o substitui pelo que você salvou: URLs, introduções, assinaturas, prompts.",
+      "emptyDescription": "Fale um gatilho e o LocalWhispr o substitui pelo que você salvou: URLs, introduções, assinaturas, prompts.",
       "new": "Novo snippet",
       "examples": {
         "linkedinTrigger": "Meu LinkedIn",
@@ -3206,7 +2824,6 @@
         "signoffTrigger": "Assinatura",
         "signoffText": "Abraços, Alex · alex@example.com"
       },
-      "addPlaceholder": "Adicione uma frase-gatilho — \"minha agenda\", \"meu LinkedIn\"",
       "whenISay": "Quando eu disser",
       "insertTextLabel": "Inserir texto",
       "slashHint": "Digite / para inserir uma variável",
@@ -3254,7 +2871,6 @@
     "emptyDescription": "Adicione palavras que {{agentName}} deve sempre acertar: nomes, ferramentas, siglas.",
     "addFirstWord": "Adicione sua primeira palavra",
     "importList": "Importar uma lista",
-    "importMenu": "Importar",
     "importFromDragon": "Importar do Dragon",
     "dragonImport": {
       "title": "Importar do Dragon",
@@ -3323,8 +2939,6 @@
     }
   },
   "insights": {
-    "title": "Estatísticas",
-    "description": "Uma visão privada dos seus hábitos de ditado e da sua constância.",
     "wordsSpoken": "Palavras ditadas",
     "currentStreak": "Sequência atual",
     "wordsPerMinute": "Palavras por minuto",
@@ -3338,7 +2952,6 @@
     "longestStreak_other": "Recorde: {{count}} dias",
     "wpmCoverage": "Com base em {{count}}% das palavras medidas",
     "activity": "Atividade de ditado",
-    "activityDescription": "Palavras ditadas nos últimos 6 meses",
     "activityLabel": "Mapa de calor da atividade de ditado de 6 meses",
     "activityLess": "Menos",
     "activityMore": "Mais",
@@ -3357,14 +2970,6 @@
     "upload": "Enviar",
     "dictionary": "Dicionário",
     "settings": "Configurações",
-    "getHelp": "Ajuda",
-    "githubStar": {
-      "title": "O OpenWhispr é de código aberto",
-      "body": "Se ele economiza seu tempo, uma estrela no GitHub ajuda mais gente a encontrá-lo.",
-      "localTitle": "Sua voz fica neste dispositivo",
-      "localBody": "O OpenWhispr é de código aberto. Uma estrela no GitHub ajuda mais gente a encontrá-lo.",
-      "action": "Dar estrela no GitHub"
-    },
     "integrations": "Integrações",
     "chat": "Chat",
     "collapse": "Recolher barra lateral",
@@ -3383,7 +2988,6 @@
     "allArchived": "Todas as conversas estão arquivadas",
     "noConversationsDescription": "Suas conversas com o Assistente aparecerão aqui.",
     "loadFailed": "Não foi possível carregar as conversas",
-    "noResults": "Nenhuma conversa encontrada",
     "today": "Hoje",
     "yesterday": "Ontem",
     "previousWeek": "Últimos 7 dias",
@@ -3392,11 +2996,7 @@
     "unarchive": "Desarquivar",
     "delete": "Excluir",
     "deleteConfirm": "Esta conversa será excluída permanentemente. Não é possível desfazer.",
-    "editTitle": "Clique duplo para editar o título",
-    "untitled": "Sem título",
     "searchChats": "Pesquisar chats",
-    "searchTitle": "Pesquisar conversas",
-    "searchDescription": "Pesquisar em todas as conversas",
     "inputPlaceholder": "Pergunte algo...",
     "sourceNote": {
       "from": "Da nota",
@@ -3419,81 +3019,6 @@
     "localModelDownloading": "O modelo do assistente ainda está sendo baixado. O chat será ativado quando estiver pronto.",
     "localModelMissing": "Escolha um modelo para Chat em Configurações para conversar neste dispositivo."
   },
-  "help": {
-    "open": "Abrir",
-    "helpCenter": {
-      "title": "Central de ajuda",
-      "description": "Guias e respostas para as perguntas que mais ouvimos."
-    },
-    "feedback": {
-      "title": "Enviar feedback",
-      "problem": {
-        "tab": "Problema",
-        "title": "Relatar um problema",
-        "description": "Conte o que aconteceu. Uma pessoa lê cada relato e responde por e-mail.",
-        "placeholder": "O que aconteceu, o que você esperava e o que tentou",
-        "send": "Enviar relato",
-        "sentTitle": "Obrigado, seu relato chegou até nós."
-      },
-      "idea": {
-        "tab": "Ideia",
-        "title": "Sugerir uma ideia",
-        "description": "O que deixaria o OpenWhispr mais útil? Conte para que você o usaria.",
-        "placeholder": "O que você gostaria que o OpenWhispr fizesse e como isso ajudaria você",
-        "send": "Enviar ideia",
-        "sentTitle": "Obrigado, sua ideia chegou até nós."
-      },
-      "addScreenshot": "Adicionar captura de tela",
-      "pasteHint": "ou cole uma na caixa de texto",
-      "removeScreenshot": "Remover {{name}}",
-      "includeDiagnostics": "Incluir versão do app, sistema operacional e resumo da configuração",
-      "diagnosticsHint": "Ajuda a reproduzir o problema. Nunca suas notas, transcrições, áudio ou chaves de API.",
-      "showDetails": "Mostrar detalhes",
-      "hideDetails": "Ocultar detalhes",
-      "details": {
-        "appVersion": "Versão do app",
-        "os": "Sistema",
-        "locale": "Idioma",
-        "transcription": "Voz para texto",
-        "cleanup": "Limpeza com IA",
-        "plan": "Plano"
-      },
-      "replyTo": "Vamos responder para {{email}}",
-      "sentDescription": "Uma pessoa vai responder para {{email}}, normalmente em até um dia útil. Para acrescentar algo, basta responder a esse e-mail.",
-      "sendAnother": "Enviar outro",
-      "errors": {
-        "failed": "Não conseguimos enviar. Verifique sua conexão e tente de novo.",
-        "rateLimited": "Você enviou muitos feedbacks hoje. Tente de novo mais tarde ou escreva para support@openwhispr.com.",
-        "screenshotUnreadable": "Não foi possível ler essa imagem. Tente um PNG ou JPEG.",
-        "screenshotTooLarge": "Essa captura de tela é grande demais para enviar. Tente uma menor."
-      },
-      "email": {
-        "title": "Envie seu feedback por e-mail",
-        "description": "Entre para enviar daqui ou escreva para support@openwhispr.com. A versão do app e o sistema operacional já vão no rascunho para você.",
-        "send": "Enviar e-mail ao suporte",
-        "copyAddress": "Copiar endereço"
-      }
-    },
-    "community": {
-      "title": "Comunidade",
-      "github": {
-        "title": "Abrir uma issue no GitHub",
-        "description": "Para bugs técnicos com logs ou passos. Sua versão e seu sistema operacional já vêm preenchidos.",
-        "action": "Nova issue"
-      },
-      "discord": {
-        "title": "Comunidade no Discord",
-        "description": "Tire dúvidas e veja como outras pessoas usam o OpenWhispr.",
-        "action": "Entrar no Discord"
-      }
-    }
-  },
-  "postMigration": {
-    "title": "Bem-vindo de volta ao OpenWhispr",
-    "description": "Suas notas e configurações foram mantidas da versão anterior. No entanto, o macOS trata isto como um novo app, então algumas permissões precisam ser concedidas novamente.",
-    "done": "Concluído",
-    "remindLater": "Lembrar-me mais tarde"
-  },
   "apiKeyInput": {
     "placeholder": "Cole sua chave API",
     "label": "Chave API",
@@ -3505,31 +3030,7 @@
     "addButton": "Adicionar"
   },
   "gpu": {
-    "transcriptionBanner": "Acelere a transcrição com GPU",
-    "reasoningBanner": "Acelere o processamento de IA com GPU",
-    "enableButton": "Ativar GPU",
-    "active": "Aceleração GPU ativa",
-    "ready": "Aceleração GPU pronta",
-    "activating": "Ativando GPU...",
-    "activeBackend": "Aceleração {{backend}} ativa",
-    "readyBackend": "Aceleração {{backend}} pronta",
-    "activatingBackend": "Ativando {{backend}}...",
-    "enableBackend": "Ativar {{backend}}",
-    "cudaDescription": "Aceleração CUDA para GPUs NVIDIA compatíveis. Requer um driver NVIDIA atual e compatível.",
-    "vulkanDescription": "Aceleração Vulkan para GPUs AMD, Intel e NVIDIA compatíveis.",
-    "activationFailed": "Aceleração GPU indisponível",
-    "activationFailedDescription": "OpenWhispr mudou para a transcrição por CPU.",
-    "reasoningActivationFailedDescription": "OpenWhispr mudou para o processamento por CPU.",
-    "retryActivation": "Tentar aceleração por GPU novamente",
-    "redownloadNeeded": "O pacote GPU precisa ser baixado novamente",
-    "redownloadNeededDescription": "Esta versão do OpenWhispr não consegue usar o pacote GPU instalado. Baixe-o novamente para reativar a aceleração GPU.",
-    "redownloadButton": "Baixar o pacote GPU novamente",
-    "downloadFailed": "Não foi possível baixar o pacote GPU.",
-    "removeFailed": "Não foi possível remover todos os arquivos do {{backend}}, então a aceleração {{backend}} foi desativada. Para liberar espaço, feche o OpenWhispr e exclua esta pasta:",
-    "blockedByWindows": "O Windows bloqueou este arquivo. O Controle Inteligente de Aplicativos, uma política de controle de aplicativos ou um antivírus podem bloquear pacotes GPU baixados.",
-    "remove": "Remover",
-    "dismiss": "Agora não",
-    "cancel": "Cancelar"
+    "active": "Aceleração GPU ativa"
   },
   "app": {
     "toasts": {
@@ -3537,35 +3038,18 @@
         "title": "Atalho alterado",
         "description": "\"{{original}}\" não estava disponível. Usando \"{{fallback}}\" em vez disso. Você pode alterar isso nas Configurações."
       },
-      "keyListenerBlocked": {
-        "title": "Listener de teclas bloqueado"
-      },
       "hotkeyUnavailable": {
         "title": "Atalho indisponível",
         "description": "Não foi possível registrar o atalho selecionado. Escolha outro nas configurações."
       },
       "addedToDict": "{{words}} adicionado ao seu dicionário",
       "undo": "Desfazer",
-      "accessibilityMissing": {
-        "title": "Permissões de acessibilidade necessárias",
-        "description": "O OpenWhispr precisa de permissões de acessibilidade para detectar seu atalho e colar texto. Ative-as no Painel de Controle."
-      },
-      "gpuFallback": {
-        "title": "Aceleração GPU indisponível",
-        "description": "OpenWhispr mudou para a transcrição por CPU.",
-        "retry": "Tentar GPU novamente"
-      },
-      "gpuPackMigration": {
-        "title": "O pacote GPU precisa ser baixado novamente",
-        "description": "Esta versão não consegue usar o pacote GPU anterior ({{packs}}). Baixe-o novamente nas Configurações para reativar a aceleração GPU."
-      },
       "cleanupFailed": {
         "title": "Falha na limpeza",
         "description": "Seu ditado foi colado sem limpeza por IA."
       }
     },
     "mic": {
-      "hotkeyToSpeak": "{{hotkey}} para falar",
       "recording": "Gravando...",
       "processing": "Processando...",
       "waitingForMicrophone": "Aguardando microfone…"
@@ -3595,7 +3079,7 @@
       "visionModelDescription": "Encaminha comandos que incluem captura de tela para outro modelo com visão.",
       "permissionTitle": "Gravação de tela",
       "permissionDescription": "O macOS exige permissão de gravação de tela para capturar sua tela.",
-      "relaunchHint": "A permissão de gravação de tela foi concedida enquanto o OpenWhispr estava em execução. Feche e reabra o OpenWhispr para começar a capturar a tela."
+      "relaunchHint": "A permissão de gravação de tela foi concedida enquanto o LocalWhispr estava em execução. Feche e reabra o LocalWhispr para começar a capturar a tela."
     },
     "prompt": {
       "title": "Prompt do assistente",
@@ -3673,15 +3157,13 @@
       "openNote": "Abrir nota",
       "unknownTool": "Ferramenta desconhecida: {{name}}",
       "invalidArgs": "Argumentos de ferramenta inválidos para {{name}}",
-      "search_openwhispr_helpName": "Buscar ajuda do OpenWhispr",
-      "read_openwhispr_helpName": "Ler ajuda do OpenWhispr",
-      "get_openwhispr_contextName": "Ler configurações do OpenWhispr",
+      "search_localwhispr_helpName": "Buscar ajuda do LocalWhispr",
+      "get_localwhispr_contextName": "Ler configurações do LocalWhispr",
       "load_skillName": "Carregar habilidade",
       "propose_skillName": "Propor habilidade",
       "update_skillName": "Atualizar habilidade",
-      "search_openwhispr_helpStatus": "Pesquisando na ajuda do OpenWhispr...",
-      "read_openwhispr_helpStatus": "Lendo a ajuda do OpenWhispr...",
-      "get_openwhispr_contextStatus": "Lendo as configurações do OpenWhispr...",
+      "search_localwhispr_helpStatus": "Pesquisando na ajuda do LocalWhispr...",
+      "get_localwhispr_contextStatus": "Lendo as configurações do LocalWhispr...",
       "ask_userName": "Pergunta",
       "ask_userStatus": "Perguntando a você...",
       "request_connectionName": "Conexão",
@@ -3900,7 +3382,6 @@
     "waitingForAnswer": "Aguardando resposta"
   },
   "integrations": {
-    "apiAccessDisabled": "Sua organização desativou o acesso à API e ao MCP.",
     "title": "Integrações",
     "googleCalendar": {
       "title": "Google Calendar",
@@ -3915,15 +3396,15 @@
       "disconnectConfirm": "Desconectar {{email}}?",
       "disconnectDescription": "As notas de reunião não serão mais gravadas deste calendário.",
       "systemAudioRequired": "Permissão de Áudio do Sistema Necessária",
-      "systemAudioDescription": "Para transcrever reuniões, o OpenWhispr precisa da permissão de Áudio do Sistema para capturar o áudio dos outros participantes. Nunca gravamos a sua tela. Você será levado às Configurações do Sistema para ativá-la.",
+      "systemAudioDescription": "Para transcrever reuniões, o LocalWhispr precisa da permissão de Áudio do Sistema para capturar o áudio dos outros participantes. Nunca gravamos a sua tela. Você será levado às Configurações do Sistema para ativá-la.",
       "openSettings": "Abrir Configurações do Sistema",
       "connectFailed": "Falha na conexão",
       "connectFailedDescription": "Ocorreu um erro ao conectar ao Google Calendar. Tente novamente.",
       "browser": {
         "connectedTitle": "O Google Calendar está conectado",
-        "connectedBody": "Você pode fechar esta aba e voltar para o OpenWhispr.",
+        "connectedBody": "Você pode fechar esta aba e voltar para o LocalWhispr.",
         "failedTitle": "O Google Calendar não foi conectado",
-        "failedBody": "Volte para o OpenWhispr para tentar novamente."
+        "failedBody": "Volte para o LocalWhispr para tentar novamente."
       }
     },
     "microsoftCalendar": {
@@ -3938,13 +3419,13 @@
       "disconnectConfirm": "Desconectar {{email}}?",
       "disconnectDescription": "As notas de reunião não serão mais gravadas deste calendário.",
       "connectFailed": "Falha na conexão",
-      "identityConflict": "Este endereço já está conectado neste dispositivo. Escolha a conta Microsoft original ou desconecte primeiro o calendário dela no OpenWhispr.",
+      "identityConflict": "Este endereço já está conectado neste dispositivo. Escolha a conta Microsoft original ou desconecte primeiro o calendário dela no LocalWhispr.",
       "connectFailedDescription": "Ocorreu um erro ao conectar ao Microsoft Calendar. Tente novamente.",
       "browser": {
         "connectedTitle": "O Microsoft Calendar está conectado",
-        "connectedBody": "Você pode fechar esta aba e voltar para o OpenWhispr.",
+        "connectedBody": "Você pode fechar esta aba e voltar para o LocalWhispr.",
         "failedTitle": "O Microsoft Calendar não foi conectado",
-        "failedBody": "Volte para o OpenWhispr para tentar novamente."
+        "failedBody": "Volte para o LocalWhispr para tentar novamente."
       }
     },
     "appleCalendar": {
@@ -3956,28 +3437,16 @@
       "disconnectConfirm": "Desconectar o Calendário da Apple?",
       "disconnectDescription": "As notas de reunião não serão mais gravadas do seu Calendário da Apple.",
       "permissionDenied": "Acesso ao calendário necessário",
-      "permissionDeniedDescription": "O OpenWhispr precisa de acesso ao calendário para detectar reuniões. Ative o OpenWhispr em Configurações do Sistema, em Privacidade e Segurança → Calendários.",
+      "permissionDeniedDescription": "O LocalWhispr precisa de acesso ao calendário para detectar reuniões. Ative o LocalWhispr em Configurações do Sistema, em Privacidade e Segurança → Calendários.",
       "openSettings": "Abrir Configurações do Sistema",
       "connectFailed": "Falha na conexão",
-      "connectFailedDescription": "Ocorreu um erro ao conectar ao Calendar.app. Reinicie o OpenWhispr e tente novamente."
+      "connectFailedDescription": "Ocorreu um erro ao conectar ao Calendar.app. Reinicie o LocalWhispr e tente novamente."
     },
     "api": {
       "description": "Gerencie chaves de API para acesso programático",
       "proRequired": "Atualize para um plano pago para acessar a API",
       "viewPlans": "Ver planos",
       "useWith": "Use uma chave com"
-    },
-    "mcp": {
-      "description": "Converse, pesquise e trabalhe com suas notas no Claude, ChatGPT e Cursor.",
-      "step1": "Na sua ferramenta de IA, adicione OpenWhispr MCP usando a URL pública",
-      "proRequired": "Atualize para um plano pago para conectar o OpenWhispr ao Claude, ChatGPT e Cursor.",
-      "worksWith": "Funciona com",
-      "copyUrl": "Copiar URL do MCP",
-      "copied": "Copiado",
-      "oauthTitle": "Entrar com OAuth",
-      "oauthDescription": "Em um cliente compatível com OAuth, adicione a URL do servidor, entre no OpenWhispr e autorize o acesso. Não é necessária uma chave de API.",
-      "apiKeyTitle": "Usar uma chave de API",
-      "apiKeyDescription": "Para clientes que aceitam cabeçalhos de solicitação, crie uma chave de API pessoal com as permissões necessárias e use o cabeçalho abaixo."
     },
     "plan": {
       "title": "Seu Plano",
@@ -3991,7 +3460,7 @@
       "upgrade": "Atualizar"
     },
     "notABot": {
-      "description": "O OpenWhispr captura áudio diretamente do seu sistema — ele nunca entra nas suas reuniões como participante. Basta conectar seu calendário e fazer anotações normalmente."
+      "description": "O LocalWhispr captura áudio diretamente do seu sistema — ele nunca entra nas suas reuniões como participante. Basta conectar seu calendário e fazer anotações normalmente."
     },
     "nav": {
       "label": "Seções de integrações",
@@ -4003,10 +3472,8 @@
         "connectors": "Conectores",
         "skills": "Habilidades",
         "calendars": "Calendários",
-        "api": "Chaves de API",
-        "mcp": "Servidor MCP"
-      },
-      "docs": "Documentação de integrações"
+        "api": "Chaves de API"
+      }
     },
     "connectors": {
       "description": "Deixe o assistente usar suas ferramentas. Você aprova cada e-mail, mensagem e issue antes do envio."
@@ -4044,7 +3511,7 @@
         "reconnect_needed": "O Slack precisa ser reconectado nas Configurações.",
         "connection_changed": "A conexão do Slack mudou antes do envio, então nada foi enviado.",
         "rate_limited": "O Slack está ocupado. Tente novamente em breve.",
-        "missing_scope": "O OpenWhispr não tem permissão para publicar ali. Reconecte o Slack nas Configurações.",
+        "missing_scope": "O LocalWhispr não tem permissão para publicar ali. Reconecte o Slack nas Configurações.",
         "msg_too_long": "A mensagem é longa demais para o Slack (no máximo 12.000 caracteres, já formatada).",
         "no_text": "A mensagem está vazia.",
         "network": "Não foi possível acessar o Slack. Nada foi enviado.",
@@ -4063,9 +3530,9 @@
           "connection_changed": "A conexão do GitHub mudou antes da publicação, então nada foi publicado.",
           "credential_save_failed": "Não foi possível salvar o login do GitHub neste computador. Nada foi publicado. Tente novamente.",
           "generic": "Algo deu errado. Nada foi publicado no GitHub.",
-          "not_installed": "O aplicativo OpenWhispr do GitHub não está instalado neste repositório. Adicione-o nas Configurações. Nada foi publicado.",
-          "repo_unlisted": "Não foi possível confirmar que o aplicativo OpenWhispr do GitHub está instalado neste repositório. Verifique o nome do repositório. Nada foi publicado.",
-          "no_repositories": "Ainda não há repositórios escolhidos para o aplicativo OpenWhispr do GitHub. Escolha-os nas Configurações. Nada foi publicado.",
+          "not_installed": "O aplicativo LocalWhispr do GitHub não está instalado neste repositório. Adicione-o nas Configurações. Nada foi publicado.",
+          "repo_unlisted": "Não foi possível confirmar que o aplicativo LocalWhispr do GitHub está instalado neste repositório. Verifique o nome do repositório. Nada foi publicado.",
+          "no_repositories": "Ainda não há repositórios escolhidos para o aplicativo LocalWhispr do GitHub. Escolha-os nas Configurações. Nada foi publicado.",
           "forbidden": "Você não tem permissão para fazer isso no repositório. Nada foi publicado.",
           "not_found": "A issue ou o pull request não foi encontrado. Nada foi publicado.",
           "issues_disabled": "As issues estão desativadas neste repositório. Nada foi publicado.",
@@ -4110,7 +3577,7 @@
           "wrong_workspace": "Essa issue está em outro workspace do Linear. Nada foi enviado.",
           "invalid_reference": "Isso não é uma issue do Linear. Nada foi enviado.",
           "refused": "O Linear recusou a solicitação. Nada foi enviado.",
-          "unknown_action": "O OpenWhispr não pode fazer isso no Linear. Nada foi enviado.",
+          "unknown_action": "O LocalWhispr não pode fazer isso no Linear. Nada foi enviado.",
           "generic": "Algo deu errado. Nada foi enviado ao Linear."
         },
         "salesforce": {
@@ -4123,7 +3590,7 @@
           "invalid_input": "O Salesforce não pôde aceitar isso como está. Nada foi enviado.",
           "too_long": "Longo demais para o Salesforce. Nada foi enviado.",
           "refused": "O Salesforce recusou a solicitação. Nada foi enviado.",
-          "unknown_action": "O OpenWhispr não pode fazer isso no Salesforce. Nada foi enviado.",
+          "unknown_action": "O LocalWhispr não pode fazer isso no Salesforce. Nada foi enviado.",
           "generic": "Algo deu errado. Nada foi enviado ao Salesforce.",
           "stale_record": "O Salesforce mudou desde esta revisão. Atualize e revise novamente.",
           "source_unavailable": "A nota de origem está ausente ou inacessível.",
@@ -4277,7 +3744,7 @@
         "disconnect_failed": "Não foi possível desconectar o Slack. Tente novamente.",
         "token_exchange_failed": "O Slack não concluiu a conexão. Tente novamente.",
         "connection_changed": "Sua conta ou a conexão do Slack mudou durante a conexão. Tente novamente.",
-        "signed_out": "Entre no OpenWhispr para conectar o Slack.",
+        "signed_out": "Entre no LocalWhispr para conectar o Slack.",
         "policy_blocked": "Sua organização desativou os conectores.",
         "policy_unavailable": "Não foi possível verificar as configurações da sua organização. Tente novamente.",
         "token_missing": "Cole um token para conectar o Slack.",
@@ -4300,7 +3767,7 @@
       "connectedAs_unknown": "Conectado como {{account}}",
       "needsReconnect": "O GitHub precisa ser reconectado.",
       "reviewOnGithub": "Revisar no GitHub",
-      "disconnectedHint": "Desconectado deste computador. O GitHub mantém a autorização do OpenWhispr até você removê-la lá.",
+      "disconnectedHint": "Desconectado deste computador. O GitHub mantém a autorização do LocalWhispr até você removê-la lá.",
       "errors": {
         "connect_failed": "Não foi possível conectar o GitHub. Tente novamente.",
         "disconnect_failed": "Não foi possível desconectar o GitHub. Tente novamente.",
@@ -4308,7 +3775,7 @@
         "token_exchange_failed": "O GitHub não concluiu a conexão. Tente novamente.",
         "not_configured": "O GitHub não está disponível nesta versão.",
         "connection_changed": "Sua conta ou a conexão do GitHub mudou durante a conexão. Tente novamente.",
-        "signed_out": "Entre no OpenWhispr para conectar o GitHub.",
+        "signed_out": "Entre no LocalWhispr para conectar o GitHub.",
         "policy_blocked": "Sua organização desativou os conectores.",
         "policy_unavailable": "Não foi possível verificar as configurações da sua organização. Tente novamente.",
         "code_expired": "O código expirou. Tente novamente.",
@@ -4334,32 +3801,32 @@
       "connect": "Conectar",
       "reconnect": "Reconectar",
       "disconnect": "Desconectar",
-      "connecting": "Termine de conectar no seu navegador… Se o Google informar que o acesso está bloqueado, o administrador do Google da sua organização precisa permitir o OpenWhispr.",
+      "connecting": "Termine de conectar no seu navegador… Se o Google informar que o acesso está bloqueado, o administrador do Google da sua organização precisa permitir o LocalWhispr.",
       "connectedAs": "Conectado como {{account}}",
       "needsReconnect": "O Gmail precisa ser reconectado.",
-      "grantKept": "Desconectado. O Google Agenda usa a mesma permissão do Google, então o OpenWhispr continua listado na sua Conta do Google até você desconectar o Google Agenda também.",
+      "grantKept": "Desconectado. O Google Agenda usa a mesma permissão do Google, então o LocalWhispr continua listado na sua Conta do Google até você desconectar o Google Agenda também.",
       "errors": {
         "connect_failed": "Não foi possível conectar o Gmail. Tente novamente.",
         "disconnect_failed": "Não foi possível desconectar o Gmail. Tente novamente.",
         "oauth_denied": "O Gmail não foi conectado porque o acesso não foi permitido.",
-        "oauth_timeout": "A conexão demorou demais. Se o Google informou que o acesso está bloqueado, peça ao administrador do Google da sua organização para permitir o OpenWhispr. Caso contrário, tente novamente.",
+        "oauth_timeout": "A conexão demorou demais. Se o Google informou que o acesso está bloqueado, peça ao administrador do Google da sua organização para permitir o LocalWhispr. Caso contrário, tente novamente.",
         "oauth_state_mismatch": "Esse link de login estava desatualizado. Tente novamente.",
-        "ports_busy": "Outro aplicativo está usando as portas que o OpenWhispr precisa para conectar. Feche-o e tente novamente.",
+        "ports_busy": "Outro aplicativo está usando as portas que o LocalWhispr precisa para conectar. Feche-o e tente novamente.",
         "token_exchange_failed": "O Google não concluiu a conexão. Tente novamente.",
         "not_configured": "O Gmail não está disponível nesta versão.",
         "connection_changed": "Sua conta ou a conexão do Gmail mudou durante a conexão. Tente novamente.",
-        "signed_out": "Entre no OpenWhispr para conectar o Gmail.",
+        "signed_out": "Entre no LocalWhispr para conectar o Gmail.",
         "policy_blocked": "Sua organização desativou os conectores.",
         "policy_unavailable": "Não foi possível verificar as configurações da sua organização. Tente novamente.",
         "permission_not_granted": "O Gmail não foi conectado porque a permissão para enviar e-mails não foi concedida. Conecte novamente e deixe essa permissão marcada.",
         "email_not_verified": "O Google não verificou o endereço de e-mail desta conta, então o Gmail não foi conectado.",
-        "domain_policy": "O administrador do Google da sua organização bloqueou este app. Peça a ele para permitir o OpenWhispr."
+        "domain_policy": "O administrador do Google da sua organização bloqueou este app. Peça a ele para permitir o LocalWhispr."
       },
       "browser": {
         "connectedTitle": "O Gmail está conectado",
-        "connectedBody": "Você pode fechar esta aba e voltar para o OpenWhispr.",
+        "connectedBody": "Você pode fechar esta aba e voltar para o LocalWhispr.",
         "failedTitle": "O Gmail não foi conectado",
-        "failedBody": "Volte para o OpenWhispr para tentar novamente."
+        "failedBody": "Volte para o LocalWhispr para tentar novamente."
       }
     },
     "linear": {
@@ -4382,7 +3849,7 @@
         "disconnect_failed": "Não foi possível desconectar o Linear. Tente novamente.",
         "token_exchange_failed": "O Linear não concluiu a conexão. Tente novamente.",
         "connection_changed": "Sua conta ou a conexão do Linear mudou durante a conexão. Tente novamente.",
-        "signed_out": "Entre no OpenWhispr para conectar o Linear.",
+        "signed_out": "Entre no LocalWhispr para conectar o Linear.",
         "policy_blocked": "Sua organização desativou os conectores.",
         "policy_unavailable": "Não foi possível verificar as configurações da sua organização. Tente novamente.",
         "token_missing": "Cole uma chave de API para conectar o Linear.",
@@ -4476,8 +3943,8 @@
           "connection_changed": "A conexão do GitHub mudou.",
           "credential_save_failed": "Não foi possível salvar o login do GitHub neste computador.",
           "generic": "Não funcionou no GitHub.",
-          "not_installed": "O aplicativo OpenWhispr do GitHub não está instalado lá.",
-          "repo_unlisted": "Não foi possível confirmar que o aplicativo OpenWhispr do GitHub está instalado lá.",
+          "not_installed": "O aplicativo LocalWhispr do GitHub não está instalado lá.",
+          "repo_unlisted": "Não foi possível confirmar que o aplicativo LocalWhispr do GitHub está instalado lá.",
           "no_repositories": "Nenhum repositório do GitHub escolhido ainda.",
           "forbidden": "Sem permissão nesse repositório.",
           "not_found": "Não foi possível encontrar essa issue ou pull request.",
@@ -4576,11 +4043,11 @@
         "oauth_denied": "O Salesforce não foi conectado porque o acesso não foi permitido.",
         "oauth_timeout": "A conexão demorou demais. Tente novamente.",
         "oauth_state_mismatch": "Esse link de login estava desatualizado. Tente novamente.",
-        "ports_busy": "Outro aplicativo está usando as portas que o OpenWhispr precisa para conectar. Feche-o e tente novamente.",
+        "ports_busy": "Outro aplicativo está usando as portas que o LocalWhispr precisa para conectar. Feche-o e tente novamente.",
         "token_exchange_failed": "O Salesforce não concluiu a conexão. Tente novamente.",
         "not_configured": "O Salesforce não está disponível nesta versão.",
         "connection_changed": "Sua conta ou a conexão do Salesforce mudou durante a conexão. Tente novamente.",
-        "signed_out": "Entre no OpenWhispr para conectar o Salesforce.",
+        "signed_out": "Entre no LocalWhispr para conectar o Salesforce.",
         "policy_blocked": "Sua organização desativou os conectores.",
         "policy_unavailable": "Não foi possível verificar as configurações da sua organização. Tente novamente.",
         "permission_not_granted": "O Salesforce não foi conectado porque nem todas as permissões foram concedidas. Conecte novamente e permita todas.",
@@ -4588,19 +4055,19 @@
       },
       "browser": {
         "connectedTitle": "O Salesforce está conectado",
-        "connectedBody": "Você pode fechar esta aba e voltar para o OpenWhispr.",
+        "connectedBody": "Você pode fechar esta aba e voltar para o LocalWhispr.",
         "failedTitle": "O Salesforce não foi conectado",
-        "failedBody": "Volte para o OpenWhispr para tentar novamente."
+        "failedBody": "Volte para o LocalWhispr para tentar novamente."
       },
       "notes": {
         "updateExisting": "Atualizar a atividade salva anteriormente; nenhuma outra tarefa será criada.",
         "earlierAttemptUncertain": "Uma tentativa anterior pode já ter salvado isso no Salesforce. Verifique o registro lá antes de enviar novamente.",
         "replacesMissing": "A atividade salva anteriormente não está mais neste registro do Salesforce, ou você não pode mais vê-la, então uma nova será criada.",
-        "editedInSalesforce": "Esta atividade foi editada no Salesforce depois que o OpenWhispr a salvou. Ao enviar, essas edições serão substituídas.",
+        "editedInSalesforce": "Esta atividade foi editada no Salesforce depois que o LocalWhispr a salvou. Ao enviar, essas edições serão substituídas.",
         "sourceNote": "Da nota “{{title}}”.",
         "sourceNoteUntitled": "De uma nota sem título."
       },
-      "provenance": "Fonte: OpenWhispr — {{title}}{{date}}",
+      "provenance": "Fonte: LocalWhispr — {{title}}{{date}}",
       "briefing": {
         "untitledRecord": "Registro do Salesforce selecionado",
         "retrieved": "Obtido: {{time}}",
@@ -4716,7 +4183,7 @@
       "more": "Mais opções para {{name}}",
       "files": "Arquivos",
       "copyFile": "Copiar {{path}}",
-      "neverRun": "O OpenWhispr nunca executa scripts",
+      "neverRun": "O LocalWhispr nunca executa scripts",
       "uninstall": "Desinstalar",
       "uninstallConfirm": "Desinstalar {{name}}? Ela será removida deste computador.",
       "problem": "Esta habilidade não pode ser usada até ser corrigida: {{reason}}",
@@ -4738,7 +4205,7 @@
       "revealFailed": "Não foi possível encontrar a pasta da habilidade",
       "writeFailed": "Não foi possível salvar a habilidade",
       "writeFailedNoSpace": "Seu disco está cheio.",
-      "writeFailedPermission": "O OpenWhispr não consegue gravar na pasta de habilidades.",
+      "writeFailedPermission": "O LocalWhispr não consegue gravar na pasta de habilidades.",
       "loadFailed": "Não foi possível ler suas habilidades"
     },
     "manage": {
@@ -4824,7 +4291,7 @@
       "reservedWord": "Nomes com \"claude\" ou \"anthropic\" não podem ser enviados ao Claude",
       "longBody": "As instruções têm mais de 500 linhas, o que pode deixar o assistente mais lento",
       "longDescription": "A descrição tem mais de 300 caracteres; as mais curtas são escolhidas com mais confiabilidade",
-      "unknownKeys": "Há detalhes extras no topo que o OpenWhispr mantém, mas não usa"
+      "unknownKeys": "Há detalhes extras no topo que o LocalWhispr mantém, mas não usa"
     },
     "recommended": {
       "action-items-to-linear": {
@@ -4888,36 +4355,7 @@
       "removed": "Removido:",
       "update": "Atualizar habilidade",
       "skippedUpdate": "Ignorada. A habilidade não foi alterada."
-    },
-    "code": {
-      "paste": "Colar no app",
-      "pasteNote": "Cola sem pressionar Enter, para você escolher quando executar.",
-      "pasted": "Colado",
-      "pasteFailed": "Não foi possível colar. O texto está na sua área de transferência."
     }
-  },
-  "calendar": {
-    "title": "Google Agenda",
-    "status": "Status",
-    "connected": "Conectado",
-    "disconnected": "Desconectado",
-    "notConnectedDescription": "Conectar para detectar e gravar reuniões",
-    "connectCta": {
-      "title": "Integração de Calendário",
-      "description": "Detectar reuniões automaticamente e gravar transcrições"
-    },
-    "connect": "Conectar Google Agenda",
-    "connecting": "Conectando...",
-    "disconnect": "Desconectar",
-    "disconnecting": "Desconectando...",
-    "sync": "Sincronizar",
-    "syncing": "Sincronizando...",
-    "calendarsTitle": "Calendários",
-    "upcomingTitle": "Próximos",
-    "noUpcoming": "Nenhum evento próximo",
-    "meetingStarting": "A reunião começa agora",
-    "today": "Hoje",
-    "tomorrow": "Amanhã"
   },
   "upcoming": {
     "now": "Agora",
@@ -4935,32 +4373,8 @@
     "systemAudioRequired": "A permissão de Áudio do Sistema é necessária para capturar o áudio dos outros participantes.",
     "openSettings": "Abrir Configurações do Sistema",
     "connectCalendar": "Conecte seu calendário",
-    "connectCalendarDescription": "Veja suas reuniões e entre nelas sem sair do OpenWhispr.",
+    "connectCalendarDescription": "Veja suas reuniões e entre nelas sem sair do LocalWhispr.",
     "finishInBrowser": "Conclua a conexão no navegador…"
-  },
-  "notesView": {
-    "searchPlaceholder": "Pesquisar notas…",
-    "newNote": "Nova nota",
-    "empty": {
-      "title": "Nenhuma nota ainda",
-      "description": "Crie sua primeira nota para começar."
-    },
-    "searchEmpty": {
-      "title": "Sem resultados",
-      "description": "Nenhuma nota encontrada para \"{{query}}\"."
-    },
-    "noteType": {
-      "personal": "pessoal",
-      "meeting": "reunião",
-      "upload": "upload"
-    }
-  },
-  "noteEditor": {
-    "saved": "Salvo",
-    "deleteNote": "Excluir nota",
-    "deleteConfirmTitle": "Excluir nota?",
-    "deleteConfirmDescription": "Esta nota será excluída permanentemente e não poderá ser recuperada.",
-    "deleteConfirm": "Excluir"
   },
   "commandSearch": {
     "allSpaces": "Todos os espaços",
@@ -4980,49 +4394,6 @@
       "dismiss": "Fechar"
     }
   },
-  "emojiPicker": {
-    "groups": {
-      "smileys": "Smileys e emoções",
-      "people": "Pessoas e corpo",
-      "animals": "Animais e natureza",
-      "food": "Comida e bebida",
-      "travel": "Viagens e lugares",
-      "activities": "Atividades",
-      "objects": "Objetos",
-      "symbols": "Símbolos",
-      "flags": "Bandeiras"
-    }
-  },
-  "permissionsGate": {
-    "title": "Permissões necessárias",
-    "description": "O OpenWhispr precisa de algumas permissões para funcionar neste computador.",
-    "continue": "Continuar"
-  },
-  "apiKeysSection": {
-    "title": "Chaves API",
-    "create": {
-      "expiryOptions": {
-        "never": "Nunca expira",
-        "30days": "30 dias",
-        "60days": "60 dias",
-        "90days": "90 dias",
-        "1year": "1 ano"
-      }
-    },
-    "scopes": {
-      "notesRead": "Ler notas",
-      "notesWrite": "Criar e editar notas",
-      "transcriptionsRead": "Ler transcrições",
-      "dictionaryRead": "Ler dicionário",
-      "dictionaryWrite": "Editar dicionário",
-      "snippetsRead": "Ler snippets",
-      "snippetsWrite": "Editar snippets",
-      "transcriptionsWrite": "Transcrever áudio"
-    },
-    "errors": {
-      "loadFailed": "Falha ao carregar as chaves API"
-    }
-  },
   "embeddedChat": {
     "askPlaceholder": "Pergunte sobre sua nota",
     "close": "Fechar chat",
@@ -5032,9 +4403,6 @@
   },
   "transcriptionPreview": {
     "label": "Pré-visualização",
-    "listening": "Ouvindo...",
-    "polishing": "Aperfeiçoando...",
-    "ready": "Pronto",
     "copy": "Copiar",
     "copied": "Copiado",
     "collapse": "Recolher transcrição",
@@ -5054,10 +4422,7 @@
     "enabledDescription": "Ditados iniciados com o atalho de tradução são limpos e depois traduzidos antes de serem colados",
     "sourceLanguage": "Idioma falado",
     "sourceLanguageDescription": "O idioma em que você dita: Automático também lida com ditados mistos",
-    "targetLanguage": "Traduzir para",
-    "targetLanguageDescription": "O idioma do texto colado",
     "targetLanguageMissing": "Escolha um idioma de destino para ativar o atalho de tradução",
-    "selectLanguage": "Selecionar idioma…",
     "prompt": {
       "title": "Prompt de Tradução",
       "description": "Personalize como o modelo traduz seu ditado"
@@ -5224,20 +4589,20 @@
       }
     },
     "setup": {
-      "introTitle": "Faça o OpenWhispr\nescrever como você fala",
+      "introTitle": "Faça o LocalWhispr\nescrever como você fala",
       "introDescription": "Defina seu tom e estilo em diferentes apps.",
       "personalize": "Personalizar",
-      "cleanupOffTitle": "Ensine ao OpenWhispr\no seu estilo",
+      "cleanupOffTitle": "Ensine ao LocalWhispr\no seu estilo",
       "cleanupOffDescription": "Ative a limpeza de texto e defina seu tom e estilo em diferentes apps.",
       "stepDescription": "Escolha o exemplo que mais se parece com você.",
       "progress": "Etapa {{current}} de {{total}}",
       "finish": "Concluir"
     },
     "banner": {
-      "title": "Ensine ao OpenWhispr como você escreve",
+      "title": "Ensine ao LocalWhispr como você escreve",
       "description": "Defina seu tom preferido para o trabalho, os amigos e tudo o que fica no meio.",
       "start": "Começar",
-      "cleanupOffTitle": "Ensine ao OpenWhispr o seu estilo",
+      "cleanupOffTitle": "Ensine ao LocalWhispr o seu estilo",
       "cleanupOffDescription": "Ative a limpeza de texto e escolha um tom para mensagens, e-mails e mais.",
       "notNow": "Agora não",
       "decoration": "Suas palavras devem soar como você. Não importa o que você escreva, nem para quem."
@@ -5348,22 +4713,8 @@
     }
   },
   "productHelp": {
-    "sources": "Documentação oficial",
+    "sources": "Ajuda integrada",
     "settings": "Configurações atuais",
-    "guidance": "Informações usadas nesta resposta.",
-    "settingsNote": "Opções e permissões conhecidas consultadas para esta resposta, sem alterações; os dispositivos não são testados.",
-    "readAt": "Consultado em {{time}}",
-    "sourceStatus": {
-      "live": "Artigo obtido",
-      "bundled": "Orientações integradas de reserva"
-    },
-    "reason": {
-      "policy": "A política da sua organização limita a consulta à documentação online.",
-      "rateLimit": "O limite de consultas à documentação online foi atingido. São apresentadas as orientações integradas.",
-      "unavailable": "Não foi possível verificar a documentação atual. São apresentadas as orientações integradas.",
-      "privacy": "A consulta à documentação online fica desativada enquanto você não estiver conectado à sua conta ou usar apenas processamento local. São apresentadas as orientações integradas."
-    },
-    "openFailed": "Não foi possível abrir o artigo. Você pode copiar o link e abri-lo no navegador.",
     "topicsList": {
       "hotkeys": "Atalhos",
       "microphone": "Microfone",
@@ -5371,31 +4722,8 @@
       "meetings": "Reuniões",
       "calendar": "Calendários",
       "language": "Idiomas",
-      "backup": "Backup",
-      "assistant": "Assistente",
-      "hold-or-tap": "Segurar ou tocar",
-      "choose-your-microphone": "Escolher o microfone",
-      "microphone-not-working": "O microfone não funciona",
-      "local-models": "Modelos locais",
-      "chat-agent": "Assistente de chat",
-      "record-a-meeting": "Gravar uma reunião",
-      "connect-google-calendar": "Conectar o Google Calendar",
-      "languages": "Ditar em outros idiomas",
-      "sync-across-devices": "Sincronizar notas entre dispositivos"
-    },
-    "appVersion": "Versão do aplicativo",
-    "platform": "Plataforma",
-    "processing": "Processamento",
-    "engine": "Mecanismo",
-    "policy": "Assistente permitido pela política",
-    "on": "Ativado",
-    "off": "Desativado",
-    "microphonePermission": "Permissão do microfone",
-    "specificMicrophone": "Microfone específico",
-    "permissionGranted": "Permitida",
-    "permissionDenied": "Negada",
-    "permissionRestricted": "Restrita",
-    "permissionNotDetermined": "Não solicitada"
+      "assistant": "Assistente"
+    }
   },
   "enterprise": {
     "audio": {
@@ -5426,7 +4754,7 @@
         "timeout": "O provedor de áudio não respondeu a tempo. Verifique sua rede ou VPN.",
         "credentialMissing": "Uma credencial necessária para esta conexão não está provisionada neste dispositivo.",
         "configChanged": "Sua organização alterou esta configuração de áudio. Abra a configuração novamente e tente outra vez.",
-        "protocolFailed": "O provedor de áudio respondeu em um formato que o OpenWhispr não suporta. Verifique a implantação e o protocolo.",
+        "protocolFailed": "O provedor de áudio respondeu em um formato que o LocalWhispr não suporta. Verifique a implantação e o protocolo.",
         "networkFailed": "Não foi possível acessar o provedor de áudio. Verifique sua rede, VPN e DNS.",
         "secureStorageUnavailable": "Este dispositivo não tem armazenamento seguro de credenciais. No Linux, instale e desbloqueie um chaveiro (como GNOME Keyring ou KWallet) e tente novamente."
       },
@@ -5438,23 +4766,19 @@
         "rateLimited": "Muitas solicitações de teste. Aguarde alguns minutos e tente novamente."
       },
       "bootstrapNotProtected": "O arquivo de inicialização deve pertencer a você e só você deve poder lê-lo. Peça à TI para enviá-lo novamente.",
-      "bootstrapUnreadable": "O OpenWhispr não consegue ler o arquivo de inicialização. Peça à TI para torná-lo legível pela sua conta.",
+      "bootstrapUnreadable": "O LocalWhispr não consegue ler o arquivo de inicialização. Peça à TI para torná-lo legível pela sua conta.",
       "bootstrapMismatch": "O arquivo de inicialização não corresponde à sua conta, a este espaço de trabalho ou às credenciais configuradas.",
       "testLinkOtherWorkspace": "Este link de teste é de outro espaço de trabalho. Mude para esse espaço de trabalho e abra o link novamente."
     }
   },
-  "affiliate": {
-    "unavailable": "Não foi possível verificar seu link. Tente novamente ou limpe o campo para continuar.",
-    "privacy": "Os links de criadores não estão disponíveis com suas configurações de rastreamento atuais. Limpe o campo para continuar."
-  },
   "wrapped": {
-    "dialogTitle": "2026 OpenWhispr Wrapped",
-    "dialogDescription": "Sua retrospectiva anual do OpenWhispr.",
-    "headerLabel": "OpenWhispr Wrapped",
+    "dialogTitle": "2026 LocalWhispr Wrapped",
+    "dialogDescription": "Sua retrospectiva anual do LocalWhispr.",
+    "headerLabel": "LocalWhispr Wrapped",
     "drumroll": "Rufem os tambores...",
     "banner": {
       "badge": "2026 Wrapped",
-      "title": "Seu OpenWhispr Wrapped 2026 chegou",
+      "title": "Seu LocalWhispr Wrapped 2026 chegou",
       "cta": "Abrir 2026"
     },
     "actions": {
@@ -5520,7 +4844,7 @@
         "sub": "Da sua voz, transcrições ou reuniões vendidos, compartilhados ou usados para treinar IA em 2026."
       },
       "summary": {
-        "eyebrow": "Meu OpenWhispr Wrapped 2026",
+        "eyebrow": "Meu LocalWhispr Wrapped 2026",
         "question": "Nada para ver\naqui. Literalmente.",
         "sub": "Ditado privado e notas de reunião que pertencem somente a você."
       },
@@ -5534,9 +4858,9 @@
       },
       "twin": {
         "eyebrow": "Pergunta 05",
-        "question": "Quem é o seu gêmeo do OpenWhispr 2026?",
+        "question": "Quem é o seu gêmeo do LocalWhispr 2026?",
         "answerHeadline": "Literalmente\ntodo mundo.",
-        "sub": "Não sabemos absolutamente nada sobre ninguém — então tecnicamente você dá 100% match com cada usuário do OpenWhispr.",
+        "sub": "Não sabemos absolutamente nada sobre ninguém — então tecnicamente você dá 100% match com cada usuário do LocalWhispr.",
         "youLabel": "Você",
         "matchBadge": "100% MATCH",
         "rerollCta": "Ver outro gêmeo"
@@ -5544,7 +4868,7 @@
     },
     "shareCard": {
       "badge": "2026 Wrapped",
-      "headlineLine1": "Meu OpenWhispr Wrapped",
+      "headlineLine1": "Meu LocalWhispr Wrapped",
       "headlineLine2": "2026 está vazio.",
       "statWordLabel": "Palavra mais ditada",
       "statWordValue": "Sem ideia",
@@ -5554,8 +4878,8 @@
       "statAuraSub": "Top 0,00% mais privado",
       "statCloudLabel": "Dados vendidos ou treinados",
       "statCloudValue": "0 bytes",
-      "footerLeft": "OpenWhispr · Ditado privado e notas",
-      "statTwinLabel": "Gêmeo OpenWhispr",
+      "footerLeft": "LocalWhispr · Ditado privado e notas",
+      "statTwinLabel": "Gêmeo LocalWhispr",
       "statTwinValue": "Todos",
       "statTwinSub": "100% match, 0% dados"
     },

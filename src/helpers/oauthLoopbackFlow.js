@@ -3,44 +3,12 @@ const crypto = require("crypto");
 const { openExternalUrl } = require("./externalUrlOpener");
 
 const OAUTH_TIMEOUT_MS = 120000;
-const DEFAULT_DESKTOP_CALLBACK_URL = "https://openwhispr.com/auth/desktop-callback";
 
-const PROTOCOL_BY_CHANNEL = {
-  development: "openwhispr-dev",
-  staging: "openwhispr-staging",
-  production: "openwhispr",
-};
-
-// Thrown by handleCallback to control the error code shown on the hosted
-// desktop-callback page (defaults to "server_error").
 class OAuthFlowError extends Error {
   constructor(redirectCode, message) {
     super(message);
     this.redirectCode = redirectCode;
   }
-}
-
-function getDesktopCallbackUrl() {
-  return process.env.VITE_OPENWHISPR_OAUTH_CALLBACK_URL || DEFAULT_DESKTOP_CALLBACK_URL;
-}
-
-function getProtocol() {
-  const channel = process.env.OPENWHISPR_CHANNEL || "production";
-  return PROTOCOL_BY_CHANNEL[channel] || PROTOCOL_BY_CHANNEL.production;
-}
-
-function buildCallbackRedirect(params) {
-  const url = new URL(getDesktopCallbackUrl());
-  url.searchParams.set("protocol", getProtocol());
-  for (const [key, value] of Object.entries(params)) {
-    url.searchParams.set(key, value);
-  }
-  return url.toString();
-}
-
-function redirect(res, params) {
-  res.writeHead(302, { Location: buildCallbackRedirect(params) });
-  res.end();
 }
 
 function codedError(code, message, extra = {}) {
@@ -52,15 +20,12 @@ function codedError(code, message, extra = {}) {
 // - handleCallback(code, redirectUri, codeVerifier) → resolves the flow result;
 //   called once with a state-validated code, throws (OAuthFlowError for a
 //   specific callback-page code) to reject.
-// - errorParam — query-param name for the hosted desktop-callback page
-//   (e.g. "gcal_error"); the success param is derived from the same prefix.
 // - redirectHost / ports / callbackPath — shape redirect_uri for providers
 //   that match it exactly (fixed ports are tried in order); the server
 //   always listens on 127.0.0.1, and on ::1 too (best effort) when
 //   redirectHost is "localhost", since a browser may resolve that to IPv6
 //   first. With a callbackPath, only that path is a callback.
-// - renderResultPage({ ok }) — answer the browser from this server instead
-//   of the hosted page, for providers that page doesn't know.
+// - renderResultPage({ ok }) — the page this server answers the browser with.
 // - publicRedirectUri — for providers that require an HTTPS redirect: the
 //   provider redirects to that URL (a relay), which forwards the browser to
 //   this server by the port carried in state as v1.<port>.<nonce>. An error
@@ -73,16 +38,14 @@ function codedError(code, message, extra = {}) {
 function runOAuthLoopbackFlow({
   buildAuthUrl,
   handleCallback,
-  errorParam,
   redirectHost = "127.0.0.1",
   ports = [0],
   callbackPath = "",
-  renderResultPage = null,
+  renderResultPage,
   publicRedirectUri = null,
   timeoutMs = OAUTH_TIMEOUT_MS,
   signal = null,
 }) {
-  const connectedParam = errorParam.replace(/_error$/, "_connected");
   if (signal?.aborted) {
     return Promise.reject(codedError("oauth_cancelled", "OAuth flow cancelled"));
   }
@@ -98,13 +61,9 @@ function runOAuthLoopbackFlow({
       publicRedirectUri ?? `http://${redirectHost}:${port}${callbackPath}`;
     let callbackClaimed = false;
 
-    const respond = (res, ok, params) => {
-      if (renderResultPage) {
-        res.writeHead(ok ? 200 : 400, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(renderResultPage({ ok }));
-        return;
-      }
-      redirect(res, params);
+    const respond = (res, ok) => {
+      res.writeHead(ok ? 200 : 400, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(renderResultPage({ ok }));
     };
 
     const invalidRequest = (res) => {
@@ -142,7 +101,7 @@ function runOAuthLoopbackFlow({
 
         if (error) {
           callbackClaimed = true;
-          respond(res, false, { [errorParam]: error });
+          respond(res, false);
           cleanup();
           reject(codedError("oauth_denied", `OAuth error: ${error}`, { providerError: error }));
           return;
@@ -168,12 +127,12 @@ function runOAuthLoopbackFlow({
           codeVerifier
         );
 
-        respond(res, true, { [connectedParam]: "true" });
+        respond(res, true);
         cleanup();
         resolve(result);
       } catch (err) {
         callbackClaimed = true;
-        respond(res, false, { [errorParam]: err.redirectCode || "server_error" });
+        respond(res, false);
         cleanup();
         reject(err);
       }

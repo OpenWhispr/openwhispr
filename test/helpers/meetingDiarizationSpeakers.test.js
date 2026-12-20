@@ -861,302 +861,6 @@ test("splitLiveSpeakers is populated when 2 live speakers map to 2 offline speak
   assert.equal(payload.segments[1].speakerName, "Bea");
 });
 
-test("online gemini-gateway diarization finalizes in 0 ms without spawning sherpa-onnx-diarize and splits rapid handoff turns", async () => {
-  let diarizeSpawned = false;
-  const savedEmbeddings = [];
-  const diarizationManager = Object.assign(new DiarizationManager(), {
-    isAvailable: () => false, // Even without local sherpa-onnx binary/models, gateway online finalizes!
-    convertRawPcmToWav: async () => {
-      diarizeSpawned = true;
-      throw new Error("should not convert raw PCM when gateway online diarization succeeded");
-    },
-    diarize: async () => {
-      diarizeSpawned = true;
-      return [];
-    },
-  });
-  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
-    diarizationManager,
-    speakerDiarizationEnabled: true,
-    databaseManager: {
-      getNote: () => null,
-      getGoogleAccounts: () => [],
-      getSpeakerProfiles: () => [
-        {
-          id: 5,
-          display_name: "Chad",
-          email: "chad@acme.com",
-          embedding: Buffer.from(new Float32Array([0, 1]).buffer),
-        },
-      ],
-      getSpeakerMappings: () => [],
-      remapSpeakers: () => {},
-      saveNoteSpeakerEmbeddings: (noteId, buffers) => savedEmbeddings.push({ noteId, buffers }),
-    },
-    _diarizationSpeakerReservations: new Map(),
-  });
-
-  const transcript = [
-    {
-      id: "rapid-1",
-      text: "Ready to ship? Yeah, push it.",
-      source: "system",
-      timestamp: START_MS,
-      endTimestamp: START_MS + 4500,
-      sentenceTimings: [
-        { text: "Ready to ship?", startOffsetMs: 0, endOffsetMs: 2100 },
-        { text: "Yeah, push it.", startOffsetMs: 2200, endOffsetMs: 4500 },
-      ],
-    },
-  ];
-  const gatewayOnlineDiarization = {
-    turns: [
-      { speaker: "speaker_0", startMs: START_MS, endMs: START_MS + 2100, tentative: false },
-      { speaker: "speaker_1", startMs: START_MS + 2200, endMs: START_MS + 4500, tentative: false },
-    ],
-    speakerEmbeddings: {
-      speaker_0: [1, 0],
-      speaker_1: [0, 1],
-    },
-    speakerDurations: { speaker_0: 2.1, speaker_1: 2.3 },
-    liveSpeakerState: {
-      speaker_0: { displayName: "Josh", profileId: 1, noteId: 77, embedding: [1, 0] },
-      speaker_1: { displayName: null, profileId: null, noteId: 77, embedding: [0, 1] },
-    },
-  };
-
-  let sentSynchronously = null;
-  handlers._startOrSkipDiarization(
-    "session-gateway-0ms",
-    null,
-    START_MS,
-    transcript,
-    {
-      isDestroyed: () => false,
-      webContents: {
-        send: (_ch, data) => {
-          sentSynchronously = data;
-        },
-      },
-    },
-    gatewayOnlineDiarization.liveSpeakerState,
-    { enabled: true },
-    77,
-    "system",
-    0,
-    [],
-    null,
-    gatewayOnlineDiarization
-  );
-
-  assert.equal(diarizeSpawned, false, "must not spawn local sherpa-onnx-diarize");
-  assert.ok(sentSynchronously, "finalizes synchronously in 0 ms");
-  assert.equal(
-    sentSynchronously.segments.length,
-    2,
-    "rapid 4.5s two-speaker turn split into 2 parts"
-  );
-  assert.equal(sentSynchronously.segments[0].text, "Ready to ship?");
-  assert.equal(sentSynchronously.segments[0].speaker, "speaker_0");
-  assert.equal(sentSynchronously.segments[0].speakerName, "Josh");
-  assert.equal(sentSynchronously.segments[1].text, "Yeah, push it.");
-  assert.equal(sentSynchronously.segments[1].speaker, "speaker_1");
-  assert.equal(sentSynchronously.segments[1].speakerName, "Chad");
-  assert.equal(savedEmbeddings.length, 1);
-  assert.deepEqual(Object.keys(savedEmbeddings[0].buffers).sort(), ["speaker_0", "speaker_1"]);
-});
-
-// A count lowered mid-call only binds what Cloud hears next, so the voices it already told
-// apart are folded after the call, as a local recording's are.
-test("a speaker count the user set folds Cloud's extra voices after the call", () => {
-  const START_MS = 1_770_000_000_000;
-  const at = (seconds) => START_MS + seconds * 1000;
-  const run = (sessionConfig) => {
-    const durations = [];
-    const saved = [];
-    const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
-      diarizationManager: Object.assign(new DiarizationManager(), { isAvailable: () => false }),
-      speakerDiarizationEnabled: true,
-      databaseManager: {
-        getNote: () => null,
-        getGoogleAccounts: () => [],
-        getSpeakerProfiles: () => [],
-        getSpeakerMappings: () => [],
-        remapSpeakers: () => {},
-        saveNoteSpeakerEmbeddings: (_noteId, voices) => saved.push(Object.keys(voices).sort()),
-      },
-      _recordDiarizationClusterDurations: (_noteId, seconds) => durations.push(seconds),
-      _diarizationSpeakerReservations: new Map(),
-    });
-    const heard = [
-      ["speaker_0", 0, 30],
-      ["speaker_1", 40, 60],
-      // Closest to speaker_1.
-      ["speaker_2", 70, 75],
-    ];
-    let payload = null;
-    handlers._startOrSkipDiarization(
-      "session-gateway-cap",
-      null,
-      START_MS,
-      heard.map(([speaker, from, to]) => ({
-        id: speaker,
-        text: `${speaker} talking`,
-        source: "system",
-        speaker,
-        timestamp: at(from),
-        endTimestamp: at(to),
-      })),
-      { isDestroyed: () => false, webContents: { send: (_channel, data) => (payload = data) } },
-      null,
-      { enabled: true, ...sessionConfig },
-      77,
-      "system",
-      0,
-      [],
-      null,
-      {
-        turns: heard.map(([speaker, from, to]) => ({
-          speaker,
-          startMs: at(from),
-          endMs: at(to),
-        })),
-        speakerEmbeddings: {
-          speaker_0: [1, 0, 0],
-          speaker_1: [0, 1, 0],
-          speaker_2: [0, 0.8, 0.6],
-        },
-        speakerDurations: { speaker_0: 30, speaker_1: 20, speaker_2: 5 },
-        liveSpeakerState: null,
-      }
-    );
-    return { speakers: payload.segments.map((row) => row.speaker), durations, saved };
-  };
-
-  const explicit = run({ expectedCount: 3, explicit: true });
-  assert.deepEqual(explicit.speakers, ["speaker_0", "speaker_1", "speaker_1"]);
-  assert.deepEqual(explicit.durations, [{ speaker_0: 30, speaker_1: 25 }]);
-  assert.deepEqual(explicit.saved, [["speaker_0", "speaker_1"]]);
-
-  // Invitees only estimate who spoke, and a count that fits folds nobody.
-  for (const config of [{ expectedCount: 3 }, { expectedCount: 4, explicit: true }]) {
-    const kept = run(config);
-    assert.deepEqual(kept.speakers, ["speaker_0", "speaker_1", "speaker_2"]);
-    assert.deepEqual(kept.durations, [{ speaker_0: 30, speaker_1: 20, speaker_2: 5 }]);
-  }
-});
-
-test("gateway online diarization assigns single-speaker turns via pickSpeakerForWindow, keeps non-negative mic-first timestamps, and lets in-person mic sessions use local PCM diarization", async () => {
-  const START_MS = 1_770_000_100_000;
-  let localDiarizeCalled = false;
-  const fakePcm = path.join(tmpDir, "in-person-mic.pcm");
-  fs.writeFileSync(fakePcm, Buffer.alloc(16000 * 2 * 4));
-
-  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
-    diarizationManager: Object.assign(new DiarizationManager(), {
-      isAvailable: () => true,
-      convertRawPcmToWav: async () => fakePcm,
-      diarize: async () => {
-        localDiarizeCalled = true;
-        return [
-          { start: 0, end: 2.0, speaker: "speaker_00" },
-          { start: 2.2, end: 4.0, speaker: "speaker_01" },
-        ];
-      },
-      extractClusterEmbeddings: async () => new Map(),
-    }),
-    speakerEmbeddings: { isModelAvailable: () => false },
-    speakerDiarizationEnabled: true,
-    databaseManager: {
-      getNote: () => null,
-      getGoogleAccounts: () => [],
-      getSpeakerProfiles: () => [],
-      getSpeakerMappings: () => [],
-      remapSpeakers: () => {},
-      saveNoteSpeakerEmbeddings: () => {},
-    },
-    _diarizationSpeakerReservations: new Map(),
-  });
-
-  // 1) Remote call where "You" speaks 2s before the first remote turn, plus a short 1.8s unsplit remote turn.
-  let callResult = null;
-  handlers._startOrSkipDiarization(
-    "session-gateway-mic-first",
-    null,
-    null,
-    [
-      { id: "m1", text: "Hey everyone.", source: "mic", timestamp: START_MS - 2000 },
-      {
-        id: "s1",
-        text: "Hey!",
-        source: "system",
-        timestamp: START_MS,
-        endTimestamp: START_MS + 1800,
-      },
-    ],
-    {
-      isDestroyed: () => false,
-      webContents: { send: (_ch, data) => (callResult = data) },
-    },
-    {
-      speaker_0: { displayName: "Alex", profileId: 10, noteId: 88, embedding: [1, 0] },
-    },
-    { enabled: true },
-    88,
-    "system",
-    0,
-    [],
-    null,
-    {
-      turns: [
-        { speaker: "speaker_0", startMs: START_MS, endMs: START_MS + 1800, tentative: false },
-      ],
-      speakerEmbeddings: { speaker_0: [1, 0] },
-      speakerDurations: { speaker_0: 1.8 },
-    }
-  );
-  assert.ok(callResult);
-  assert.ok(callResult.segments[0].timestamp >= 0, "mic-first timestamp must never be negative");
-  assert.equal(callResult.segments[1].speaker, "speaker_0");
-  assert.equal(callResult.segments[1].speakerName, "Alex");
-
-  // 2) In-person session (`diarizedSource === "mic"` with mic speech) must NOT be hijacked by a stray system turn.
-  const inPersonResult = await new Promise((resolve) => {
-    handlers._startOrSkipDiarization(
-      "session-in-person-cloud",
-      fakePcm,
-      START_MS,
-      [
-        { id: "ip1", text: "First person in room.", source: "mic", timestamp: START_MS + 200 },
-        { id: "ip2", text: "Second person in room.", source: "mic", timestamp: START_MS + 2400 },
-      ],
-      {
-        isDestroyed: () => false,
-        webContents: { send: (_ch, data) => resolve(data) },
-      },
-      null,
-      { enabled: true, expectedCount: 2, explicit: true },
-      89,
-      "mic",
-      0,
-      [],
-      null,
-      {
-        turns: [
-          { speaker: "speaker_0", startMs: START_MS, endMs: START_MS + 500, tentative: false },
-        ],
-        speakerEmbeddings: { speaker_0: [1, 0] },
-        speakerDurations: { speaker_0: 0.5 },
-      }
-    );
-  });
-  assert.equal(localDiarizeCalled, true, "in-person Cloud session must diarize mic PCM locally");
-  assert.deepEqual(
-    inPersonResult.segments.map((s) => s.speaker),
-    ["speaker_0", "speaker_1"]
-  );
-});
-
 test("dev-mode diarization model lookup requires all required files from speakerDetection.json so partial folders never shadow cache", () => {
   const {
     EMBEDDING_MODEL_FILE,
@@ -1286,7 +990,6 @@ test("hybrid meeting with shared mic auto-clusters 5 in-room voices alongside 2 
       0,
       [],
       null,
-      null,
       { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
     );
   });
@@ -1385,7 +1088,6 @@ test("hybrid shared mic drops unreferenced echo-bleed clusters and softens a sin
       0,
       [],
       null,
-      null,
       { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
     );
   });
@@ -1395,97 +1097,6 @@ test("hybrid shared mic drops unreferenced echo-bleed clusters and softens a sin
   assert.equal(byId["sys-0"], "speaker_0");
   assert.equal(byId["mic-real"], "you", "single surviving in-room speaker softens to you");
   assert.deepEqual(Object.keys(payload.speakerEmbeddings), ["speaker_0"]);
-});
-
-test("hybrid shared mic works with Cloud gateway online diarization and keeps pre-toggle mic rows as you", async () => {
-  embeddingModelAvailable = true;
-  voices = new Map([
-    ["speaker_10", [0, 0, 1, 0]],
-    ["speaker_11", [0, 0, 0, 1]],
-  ]);
-
-  const micPcmPath = path.join(tmpDir, "gw-hybrid-mic.pcm");
-  fs.writeFileSync(micPcmPath, Buffer.alloc(1024));
-
-  const savedEmbeddings = [];
-  const diarizationManager = Object.assign(new DiarizationManager(), {
-    isAvailable: () => true,
-    convertRawPcmToWav: async () => {
-      const wavPath = path.join(tmpDir, `gw-hybrid-mic-${Date.now()}-${Math.random()}.wav`);
-      fs.writeFileSync(wavPath, Buffer.alloc(32000 * 60));
-      return wavPath;
-    },
-    diarize: async () => [
-      // Relative to micStartedAt (START_MS + 30_000): 0..8s => 30..38s, 12..20s => 42..50s
-      { start: 0, end: 8, speaker: "speaker_10" },
-      { start: 12, end: 20, speaker: "speaker_11" },
-    ],
-  });
-
-  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
-    diarizationManager,
-    speakerDiarizationEnabled: true,
-    databaseManager: {
-      getNote: () => null,
-      getGoogleAccounts: () => [],
-      getSpeakerProfiles: () => [],
-      getSpeakerMappings: () => [],
-      saveNoteSpeakerEmbeddings: (noteId, buffers) =>
-        savedEmbeddings.push({ noteId, keys: Object.keys(buffers).sort() }),
-    },
-    _diarizationSpeakerReservations: new Map(),
-  });
-
-  const transcript = [
-    { id: "sys-0", text: "hello from remote", source: "system", timestamp: START_MS + 2000 },
-    // Spoken at t=5s, well before shared mic was toggled on at t=30s.
-    {
-      id: "mic-early",
-      text: "early line before toggle",
-      source: "mic",
-      timestamp: START_MS + 5000,
-    },
-    { id: "mic-a", text: "first person in room", source: "mic", timestamp: START_MS + 31000 },
-    { id: "mic-b", text: "second person in room", source: "mic", timestamp: START_MS + 43000 },
-  ];
-
-  const payload = await new Promise((resolve) => {
-    handlers._startOrSkipDiarization(
-      "gw-hybrid-session",
-      null,
-      START_MS,
-      transcript,
-      { isDestroyed: () => false, webContents: { send: (_channel, p) => resolve(p) } },
-      null,
-      { enabled: true, expectedCount: 2, auto: true, sharedMic: true },
-      79,
-      "system",
-      0,
-      [],
-      null,
-      {
-        turns: [{ speaker: "speaker_0", startMs: START_MS + 1000, endMs: START_MS + 6000 }],
-        speakerEmbeddings: { speaker_0: [1, 0, 0, 0] },
-        speakerDurations: { speaker_0: 5 },
-      },
-      { pcmPath: micPcmPath, startedAt: START_MS + 30_000, captureClock: null }
-    );
-  });
-
-  const byId = Object.fromEntries(payload.segments.map((s) => [s.id, s.speaker]));
-  assert.equal(byId["sys-0"], "speaker_0");
-  assert.equal(byId["mic-early"], "you", "pre-toggle mic speech stays labeled you");
-  assert.equal(byId["mic-a"], "speaker_1");
-  assert.equal(byId["mic-b"], "speaker_2");
-  assert.deepEqual(Object.keys(payload.speakerEmbeddings).sort(), [
-    "speaker_0",
-    "speaker_1",
-    "speaker_2",
-  ]);
-  assert.deepEqual(savedEmbeddings.at(-1), {
-    noteId: 79,
-    keys: ["speaker_0", "speaker_1", "speaker_2"],
-  });
 });
 
 test("hybrid shared mic handles negative micOffsetSec when mic starts before system audio", async () => {
@@ -1564,7 +1175,6 @@ test("hybrid shared mic handles negative micOffsetSec when mic starts before sys
       "system",
       0,
       [],
-      null,
       null,
       { pcmPath: micPcmPath, startedAt: START_MS - 15_000, captureClock: null }
     );
@@ -1655,7 +1265,6 @@ test("hybrid shared mic never snaps near-boundary or Deepgram pre-toggle mic row
       "system",
       0,
       [],
-      null,
       null,
       { pcmPath: micPcmPath, startedAt: START_MS + 30_000, captureClock: null }
     );
@@ -1750,7 +1359,6 @@ test("heavy remote loudspeaker bleed in mic PCM is filtered before cap/collapse 
       0,
       [],
       null,
-      null,
       { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
     );
   });
@@ -1759,89 +1367,6 @@ test("heavy remote loudspeaker bleed in mic PCM is filtered before cap/collapse 
   assert.equal(byId["sys-0"], "speaker_0");
   assert.equal(byId["mic-alice-2"], "speaker_1");
   assert.equal(byId["mic-bob"], "speaker_2");
-});
-
-test("gateway hybrid without gateway embeddings omits reconciledLiveSpeakerIds and reserves speaker ceiling while async mic runs", async () => {
-  embeddingModelAvailable = true;
-  voices = new Map([
-    ["speaker_10", [1, 0]],
-    ["speaker_11", [0, 1]],
-  ]);
-
-  const micPcmPath = path.join(tmpDir, "gw-noemb-mic.pcm");
-  fs.writeFileSync(micPcmPath, Buffer.alloc(1024));
-
-  let releaseMicDiarize;
-  const micDiarizeGate = new Promise((resolve) => {
-    releaseMicDiarize = resolve;
-  });
-
-  const diarizationManager = Object.assign(new DiarizationManager(), {
-    isAvailable: () => true,
-    convertRawPcmToWav: async () => {
-      const wavPath = path.join(tmpDir, `gw-noemb-mic-${Date.now()}-${Math.random()}.wav`);
-      fs.writeFileSync(wavPath, Buffer.alloc(32000 * 60));
-      return wavPath;
-    },
-    diarize: async () => {
-      await micDiarizeGate;
-      return [
-        { start: 0, end: 8, speaker: "speaker_10" },
-        { start: 10, end: 18, speaker: "speaker_11" },
-      ];
-    },
-  });
-
-  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
-    diarizationManager,
-    speakerDiarizationEnabled: true,
-    databaseManager: {
-      getNote: () => null,
-      getGoogleAccounts: () => [],
-      getSpeakerProfiles: () => [],
-      getSpeakerMappings: () => [],
-    },
-    _diarizationSpeakerReservations: new Map(),
-  });
-
-  const transcript = [
-    { id: "sys-0", text: "remote line", source: "system", timestamp: START_MS + 1000 },
-    { id: "mic-0", text: "room one", source: "mic", timestamp: START_MS + 2000 },
-    { id: "mic-1", text: "room two", source: "mic", timestamp: START_MS + 12_000 },
-  ];
-
-  const payloadPromise = new Promise((resolve) => {
-    handlers._startOrSkipDiarization(
-      "gw-noemb-reserve",
-      null,
-      START_MS,
-      transcript,
-      { isDestroyed: () => false, webContents: { send: (_channel, p) => resolve(p) } },
-      null,
-      { enabled: true, expectedCount: 2, auto: true, sharedMic: true },
-      83,
-      "system",
-      0,
-      [],
-      null,
-      {
-        turns: [{ speaker: "speaker_0", startMs: START_MS + 500, endMs: START_MS + 4000 }],
-        speakerEmbeddings: {},
-        speakerDurations: {},
-      },
-      { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
-    );
-  });
-
-  // While async mic diarization is still in flight, reservation must already include MAX_SPEAKER_COUNT.
-  const inflightCeiling = handlers._diarizationSpeakerReservations.get("gw-noemb-reserve")?.ceiling;
-  assert.ok(inflightCeiling >= 8, `expected upfront reservation >= 8, got ${inflightCeiling}`);
-
-  releaseMicDiarize();
-  const payload = await payloadPromise;
-
-  assert.equal(payload.reconciledLiveSpeakerIds, undefined);
-  assert.equal(handlers._diarizationSpeakerReservations.get("gw-noemb-reserve")?.ceiling, 3);
 });
 
 test("unreferenced bleed cluster is pruned before mergeClustersByVoice so it cannot merge with or lower threshold for real in-room voices", async () => {
@@ -1911,7 +1436,6 @@ test("unreferenced bleed cluster is pruned before mergeClustersByVoice so it can
       0,
       [],
       null,
-      null,
       { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
     );
   });
@@ -1920,79 +1444,6 @@ test("unreferenced bleed cluster is pruned before mergeClustersByVoice so it can
   assert.equal(byId["sys-0"], "speaker_0");
   assert.equal(byId["mic-a"], "speaker_1");
   assert.equal(byId["mic-b"], "speaker_2");
-});
-
-test("gateway hybrid still delivers results if saveNoteSpeakerEmbeddings throws", async () => {
-  embeddingModelAvailable = true;
-  voices = new Map([
-    ["speaker_10", [0, 1, 0]],
-    ["speaker_11", [0, 0, 1]],
-  ]);
-
-  const micPcmPath = path.join(tmpDir, "gw-save-err-mic.pcm");
-  fs.writeFileSync(micPcmPath, Buffer.alloc(1024));
-
-  const diarizationManager = Object.assign(new DiarizationManager(), {
-    isAvailable: () => true,
-    convertRawPcmToWav: async () => {
-      const wavPath = path.join(tmpDir, `gw-save-err-mic-${Date.now()}-${Math.random()}.wav`);
-      fs.writeFileSync(wavPath, Buffer.alloc(32000 * 60));
-      return wavPath;
-    },
-    diarize: async () => [
-      { start: 0, end: 8, speaker: "speaker_10" },
-      { start: 10, end: 18, speaker: "speaker_11" },
-    ],
-  });
-
-  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
-    diarizationManager,
-    speakerDiarizationEnabled: true,
-    databaseManager: {
-      getNote: () => null,
-      getGoogleAccounts: () => [],
-      getSpeakerProfiles: () => [],
-      getSpeakerMappings: () => [],
-      saveNoteSpeakerEmbeddings: () => {
-        throw new Error("SQLITE_BUSY");
-      },
-    },
-    _diarizationSpeakerReservations: new Map(),
-  });
-
-  const transcript = [
-    { id: "sys-0", text: "remote line", source: "system", timestamp: START_MS + 1000 },
-    { id: "mic-0", text: "room one", source: "mic", timestamp: START_MS + 2000 },
-    { id: "mic-1", text: "room two", source: "mic", timestamp: START_MS + 12_000 },
-  ];
-
-  const payload = await new Promise((resolve) => {
-    handlers._startOrSkipDiarization(
-      "gw-save-err",
-      null,
-      START_MS,
-      transcript,
-      { isDestroyed: () => false, webContents: { send: (_channel, p) => resolve(p) } },
-      null,
-      { enabled: true, expectedCount: 2, auto: true, sharedMic: true },
-      85,
-      "system",
-      0,
-      [],
-      null,
-      {
-        turns: [{ speaker: "speaker_0", startMs: START_MS + 500, endMs: START_MS + 4000 }],
-        speakerEmbeddings: { speaker_0: [1, 0, 0] },
-        speakerDurations: { speaker_0: 3.5 },
-      },
-      { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
-    );
-  });
-
-  const byId = Object.fromEntries(payload.segments.map((s) => [s.id, s.speaker]));
-  assert.equal(byId["sys-0"], "speaker_0");
-  assert.equal(byId["mic-0"], "speaker_1");
-  assert.equal(byId["mic-1"], "speaker_2");
 });
 
 // Runs a Shared mic call through the post-call path: rows are
@@ -2049,7 +1500,6 @@ async function labelSharedMicCall({
       "system",
       0,
       [],
-      null,
       null,
       { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
     );

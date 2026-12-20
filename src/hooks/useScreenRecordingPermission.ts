@@ -1,5 +1,4 @@
 import { useState, useCallback, useEffect, useRef } from "react";
-import { getCachedPlatform } from "../utils/platform";
 import type { ScreenRecordingAccessResult } from "../types/electron";
 
 const DEFAULT_ACCESS: ScreenRecordingAccessResult = {
@@ -9,7 +8,6 @@ const DEFAULT_ACCESS: ScreenRecordingAccessResult = {
 };
 
 export function useScreenRecordingPermission() {
-  const isMacOS = getCachedPlatform() === "darwin";
   const [access, setAccess] = useState<ScreenRecordingAccessResult | null>(null);
   const checkingRef = useRef(false);
   const requestId = useRef(0);
@@ -40,11 +38,10 @@ export function useScreenRecordingPermission() {
   // Screen Recording is granted in System Settings, outside the app — re-check
   // when the user comes back.
   useEffect(() => {
-    if (!isMacOS) return;
     const handleFocus = () => check();
     window.addEventListener("focus", handleFocus);
     return () => window.removeEventListener("focus", handleFocus);
-  }, [isMacOS, check]);
+  }, [check]);
 
   const request = useCallback(async (): Promise<boolean> => {
     const id = ++requestId.current;
@@ -69,6 +66,5 @@ export function useScreenRecordingPermission() {
     loaded: access !== null,
     check,
     request,
-    isMacOS,
   };
 }

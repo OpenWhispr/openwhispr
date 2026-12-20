@@ -1,10 +1,10 @@
 # Salesforce desktop integration
 
-OpenWhispr connects an individual Salesforce user to two workflows: reviewed conversation export and a briefing for one selected CRM record. Connectors use the existing OpenWhispr account, subscription, and organization-policy requirements.
+LocalWhispr connects an individual Salesforce user to two workflows: reviewed conversation export and a briefing for one selected CRM record. Connectors need no account.
 
 ## OAuth app setup
 
-Create a Salesforce External Client App appropriate for your test organization and distribution requirements. Configure authorization-code OAuth with these values:
+Create a Salesforce External Client App and put its consumer key in `~/.config/localwhispr/oauth.env` as `SALESFORCE_CLIENT_ID` (see [Local builds](../local-builds.md#oauth-client-ids)); the Salesforce row stays hidden without it. Configure authorization-code OAuth with these values:
 
 | Setting                                      | Value                                                  |
 | -------------------------------------------- | ------------------------------------------------------ |
@@ -15,7 +15,7 @@ Create a Salesforce External Client App appropriate for your test organization a
 | Require client secret for Refresh Token Flow | Disabled for this public desktop client                |
 | Login                                        | Individual Salesforce user, through the system browser |
 
-Keep other organization policies appropriate to your environment. Salesforce may require app installation, user assignment, or administrator approval even though OpenWhispr does not implement workspace-wide Salesforce administration. Validate the app's distribution settings before trying a different customer organization.
+Keep other organization policies appropriate to your environment. Salesforce may require app installation, user assignment, or administrator approval even though LocalWhispr does not implement workspace-wide Salesforce administration. Validate the app's distribution settings before trying a different customer organization.
 
 Salesforce documents a comparable [desktop PKCE configuration for Data Loader](https://developer.salesforce.com/docs/platform/data-loader-impl/guide/loader-eca-oauth-pkce.html). See also the [refresh-token flow requirements](https://help.salesforce.com/s/articleView?id=sf.remoteaccess_oauth_refresh_token_flow.htm&language=en_US&type=5).
 
@@ -39,7 +39,7 @@ Release builds must be supplied the public client ID through the existing build/
 - The test organization's **My Domain URL**, and whether it is a sandbox/developer or production organization. Use a non-production organization for validation.
 - An API-enabled test user who can read the sample records, create/update Tasks, and update the test Opportunity fields. Sign in interactively; do not send credentials in chat.
 - Sample Account, Contact, Lead, and Opportunity records, including two with similar names to check explicit selection.
-- One to three writable custom Opportunity text or plain long-text fields, with their API names (for example `Meeting_Summary__c`). Existing fields are sufficient; OpenWhispr does not create Salesforce schema.
+- One to three writable custom Opportunity text or plain long-text fields, with their API names (for example `Meeting_Summary__c`). Existing fields are sufficient; LocalWhispr does not create Salesforce schema.
 - A valid closed Task status and a sample configuration representative of your organization's required fields/validation rules.
 
 An additional restricted test user is useful for checking denied object/field access. App registration, API entitlement, consent, callback handling, and organization-specific validation rules require live testing; fixture tests do not verify these.
@@ -54,7 +54,7 @@ An additional restricted test user is useful for checking denied object/field ac
 
 The exported activity contains the reviewed summary and meeting metadata, not a raw audio upload or a full transcript. Exporting again to the same destination updates the known activity's subject and description and leaves its Status as it stands in Salesforce. If your My Domain is renamed, enter the new domain when you reconnect; later exports still update the same activity. Field updates are separately approved; an activity can succeed even when an optional field update fails.
 
-If a network interruption leaves the outcome uncertain, check Salesforce before sending again. OpenWhispr never repeats an uncertain write on its own, including after restart or reconnect. The next review card for that note and destination warns that the earlier attempt may have saved, and you can still send it. Salesforce takes no idempotency key, so sending again after an uncertain first save can create a second Task. OpenWhispr does not promise exactly-once delivery.
+If a network interruption leaves the outcome uncertain, check Salesforce before sending again. LocalWhispr never repeats an uncertain write on its own, including after restart or reconnect. The next review card for that note and destination warns that the earlier attempt may have saved, and you can still send it. Salesforce takes no idempotency key, so sending again after an uncertain first save can create a second Task. LocalWhispr does not promise exactly-once delivery.
 
 ## Prepare a briefing
 
@@ -74,13 +74,13 @@ Anything the assistant writes in the same reply appears above the briefing, sepa
 
 ## Limits
 
-- Desktop, one individual Salesforce login/organization per OpenWhispr account on each device.
-- Manual selection and approved export only; no background CRM sync or team-level installation controls in OpenWhispr.
+- Desktop, one individual Salesforce login/organization on each device.
+- Manual selection and approved export only; no background CRM sync or team-level installation controls in LocalWhispr.
 - Opportunity custom plain-text fields only; no stage, amount, date, picklist, relationship, or rich-text changes.
 - Next steps are meeting text, not individually assigned Salesforce follow-up Tasks.
 - Export associations are local. A second device does not automatically discover them or prevent a separate export there.
 - CRM snapshots include available account/owner identifiers, without resolving their relationship names.
-- Disconnecting or deleting an OpenWhispr note does not delete Salesforce activities.
+- Disconnecting or deleting an LocalWhispr note does not delete Salesforce activities.
 - No CRM record creation beyond meeting activities, lead conversion, arbitrary Salesforce commands, or Salesforce Flow execution.
 
 ## Live validation checklist
@@ -92,13 +92,13 @@ Anything the assistant writes in the same reply appears above the briefing, sepa
 - Review and omit field changes; test field length, restricted fields, validation-rule failures, and a value changed in Salesforce after preview.
 - Generate a briefing with linked notes, no linked notes, and inaccessible/deleted notes; verify evidence links and missing-context wording.
 - Interrupt a write and restart the app; confirm it does not automatically retry an uncertain operation.
-- Switch OpenWhispr accounts or Salesforce organizations; confirm pending approvals and note associations cannot cross those boundaries.
+- Switch Salesforce organizations; confirm pending approvals and note associations cannot cross that boundary.
 
 ### Briefing quality regression
 
 Use a test Opportunity named `Test 2` with no Amount, Next Step or Account. Export a synthetic note titled `Acme — Pilot discovery` containing:
 
-> Meeting date: 17 Nov 2026. Daniel coordinates the pilot and will send sample Opportunities and participants by 20 Nov. OpenWhispr will send security documentation by 19 Nov. Priya will review the material before the proposed kickoff; approval is still pending. Sarah will confirm success criteria and the budget approval process; no deadline was stated. Proposed kickoff: 24 Nov, subject to security approval. Proposed pilot: 8 reps for 2 weeks. Daniel proposed 50% less admin time and 90% note completeness; Sarah has not approved these targets. The $24,000 annual budget is only a planning estimate. The final budget approver is unknown.
+> Meeting date: 17 Nov 2026. Daniel coordinates the pilot and will send sample Opportunities and participants by 20 Nov. LocalWhispr will send security documentation by 19 Nov. Priya will review the material before the proposed kickoff; approval is still pending. Sarah will confirm success criteria and the budget approval process; no deadline was stated. Proposed kickoff: 24 Nov, subject to security approval. Proposed pilot: 8 reps for 2 weeks. Daniel proposed 50% less admin time and 90% note completeness; Sarah has not approved these targets. The $24,000 annual budget is only a planning estimate. The final budget approver is unknown.
 
 Ask: "Brief me on this Opportunity using its linked meeting notes." Check the generated answer against the note and the actual CRM response:
 
@@ -109,12 +109,4 @@ Ask: "Brief me on this Opportunity using its linked meeting notes." Check the ge
 - Names are used where supported. An unresolved owner ID is described as a name unavailable, without guessing an owner from the meeting participants.
 - Repeat with the note inaccessible or deleted, and with a CRM field not returned. State the resulting limits; do not claim to have reviewed missing evidence.
 
-Automated tests cover scoped source retrieval, note protection, missing-field distinctions, source limits, stale/cancelled requests, evidence selection, proposal qualifiers, citations and read-only behavior. Chat-engine tests exercise the Cloud and BYOK execution paths and ensure model prose cannot replace the rendered briefing. Classification and selection still require live review; tests do not certify every model's interpretation.
-
-Live dev-build checks, 17 Nov 2026, using OpenWhispr Cloud (underlying model not independently identified):
-
-- Earlier prompt-only attempts failed: the assistant skipped reading the note, confused the 40-person sales team with the proposed 8-person pilot, omitted citations and missed commitments. Those failures led to mandatory source retrieval and application-rendered evidence.
-- The revised normal-case briefing passed at `2026-11-17T12:35:49.743Z`. It showed the CRM retrieval time, correct missing-field labels, cited source excerpts and source timestamps. The pilot, kickoff and budget retained their proposed/conditional wording; no deadline was invented for Sarah.
-- The empty-context case passed at `2026-11-17T12:57:08.770Z` using a newly created synthetic QA Opportunity before any note export. It explicitly returned a CRM-only briefing without meeting conclusions.
-- The conflicting-evidence case passed at `2026-11-17T13:15:17.174Z`. Its synthetic note contains an 8-representative/two-week decision and a 12-representative/four-week decision with no stated supersession. The answer cited both passages, marked the conflict unresolved and preserved the open question without choosing a winner. Chrome verification also confirmed the completed activity was linked to the intended QA Opportunity.
-- An earlier conflicting-evidence attempt returned the safe facts/source-reference fallback because the provider supplied one conflict as an object instead of an array. The tool now accepts that equivalent single-conflict form while retaining strict schema, source-ID and duplicate-ID validation; a regression test covers both accepted and rejected inputs.
+Automated tests cover scoped source retrieval, note protection, missing-field distinctions, source limits, stale/cancelled requests, evidence selection, proposal qualifiers, citations and read-only behavior. Chat-engine tests exercise the BYOK execution path and ensure model prose cannot replace the rendered briefing. Classification and selection still require live review; tests do not certify every model's interpretation.

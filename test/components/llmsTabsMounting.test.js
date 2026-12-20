@@ -130,7 +130,6 @@ test("LLM keep-alive isolates retained editors from Settings section visibility"
           return null;
         }
       `,
-      "/GpuDeviceSelector": `export default function GpuDeviceSelector() { return null; }`,
       "/InferenceConfigEditor": `
         export default function InferenceConfigEditor() {
           globalThis.__llmSettingsStore((state) => state.modelVersion);

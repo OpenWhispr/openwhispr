@@ -1,8 +1,6 @@
 // The download queue behind "We recommend these settings": one item at a time,
-// dictation, then cleanup, then the assistant (a row's graphics pack follows its
-// model). A failed row doesn't stop the rows after it, and Retry puts it back in
-// line after the one downloading. A failed graphics pack doesn't fail its row:
-// the model runs on the processor without it, and Settings can add it later.
+// dictation, then cleanup, then the assistant. A failed row doesn't stop the
+// rows after it, and Retry puts it back in line after the one downloading.
 // Pure, so useLocalSetupDownloads only runs the item this state names.
 import type { LocalSetupDownload, LocalSetupRowId } from "../../config/localSetup";
 
@@ -49,19 +47,14 @@ export function localSetupItemKey(item: Pick<LocalSetupDownload, "kind" | "id">)
   return `${item.kind}:${item.id}`;
 }
 
-/** A graphics pack that failed: its row goes on without it. */
-function isDroppedPack(item: LocalSetupItemState): boolean {
-  return item.kind === "llamaVulkan" && item.status === "failed";
-}
-
-/** A failure that fails its row: any but the graphics pack's. */
+/** A failure fails its row. */
 function blocksRow(item: LocalSetupItemState): boolean {
-  return item.status === "failed" && !isDroppedPack(item);
+  return item.status === "failed";
 }
 
 /** Nothing left that the row waits on. */
 function isSettled(item: LocalSetupItemState): boolean {
-  return item.status === "done" || isDroppedPack(item);
+  return item.status === "done";
 }
 
 function markOnDisk(rows: LocalSetupRowState[], onDisk: string[]): LocalSetupRowState[] {
@@ -117,18 +110,14 @@ function updateItem(
 
 /**
  * Moves to the next waiting item: the rest of the head row, then the rows behind it.
- * A failed model stops its row, except for a graphics pack riding on it, which every
- * text row needs.
+ * A failed model stops its row.
  */
 function activateNext(state: LocalSetupDownloadState): LocalSetupDownloadState {
   const queue = [...state.queue];
   while (queue.length) {
     const row = state.rows.find((r) => r.rowId === queue[0]);
     const failed = row?.items.some(blocksRow);
-    const index =
-      row?.items.findIndex(
-        (item) => item.status === "waiting" && (!failed || item.kind === "llamaVulkan")
-      ) ?? -1;
+    const index = failed ? -1 : (row?.items.findIndex((item) => item.status === "waiting") ?? -1);
     if (row && index >= 0) {
       const run = state.run + 1;
       return {
@@ -220,21 +209,17 @@ export function rowStatus(state: LocalSetupDownloadState, rowId: LocalSetupRowId
   return "waiting";
 }
 
-/**
- * The row's pie, 0–100: its items weighted by size. Full only once every item is.
- * A graphics pack that failed drops out, so the row's pie fills with its model.
- */
+/** The row's pie, 0–100: its items weighted by size. Full only once every item is. */
 export function rowPercent(state: LocalSetupDownloadState, rowId: LocalSetupRowId): number {
   const row = state.rows.find((r) => r.rowId === rowId);
   if (!row) return 0;
-  const counted = row.items.filter((item) => !isDroppedPack(item));
-  const total = counted.reduce((sum, item) => sum + item.bytes, 0);
+  const total = row.items.reduce((sum, item) => sum + item.bytes, 0);
   if (total <= 0) return row.items.every(isSettled) ? 100 : 0;
-  const done = counted.reduce((sum, item) => sum + (item.bytes * item.percent) / 100, 0);
+  const done = row.items.reduce((sum, item) => sum + (item.bytes * item.percent) / 100, 0);
   return Math.floor((done / total) * 100);
 }
 
-/** The item that failed its row: its model (a failed graphics pack never fails a row). */
+/** The item that failed its row. */
 export function failedItem(
   state: LocalSetupDownloadState,
   rowId: LocalSetupRowId

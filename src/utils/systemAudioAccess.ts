@@ -1,5 +1,4 @@
 import type { SystemAudioAccessResult, SystemAudioStrategy } from "../types/electron";
-import { getCachedPlatform } from "./platform";
 
 export type RendererSystemAudioStrategy = Extract<SystemAudioStrategy, "loopback">;
 
@@ -15,29 +14,6 @@ export const DEFAULT_SYSTEM_AUDIO_ACCESS: SystemAudioAccessResult = {
   strategy: "unsupported",
   restoreTokenAvailable: false,
   portalVersion: null,
-};
-
-export const getFallbackSystemAudioAccess = (
-  platform = getCachedPlatform()
-): SystemAudioAccessResult => {
-  if (platform === "win32") {
-    return {
-      ...DEFAULT_SYSTEM_AUDIO_ACCESS,
-      granted: true,
-      status: "granted",
-      mode: "loopback",
-      strategy: "loopback",
-    };
-  }
-
-  if (platform === "linux") {
-    return {
-      ...DEFAULT_SYSTEM_AUDIO_ACCESS,
-      status: "unknown",
-    };
-  }
-
-  return DEFAULT_SYSTEM_AUDIO_ACCESS;
 };
 
 export const canManageSystemAudioInApp = ({ mode }: Pick<SystemAudioAccessResult, "mode">) =>

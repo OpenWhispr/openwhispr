@@ -23,10 +23,8 @@ const {
   isAppleSiliconMac,
   getCoreMlModelSpec,
   getCoreMlModelDir,
-  needsCoreMlBundleUpgrade,
-  readInstalledOnnxSha256,
 } = require("./parakeetCoreMlCatalog");
-const { downloadCoreMlModel, swapDirectoryAtomically } = require("./parakeetCoreMlDownloader");
+const { downloadCoreMlModel } = require("./parakeetCoreMlDownloader");
 const {
   rememberInstalledModel,
   forgetInstalledModels,
@@ -70,7 +68,6 @@ function getParakeetModelConfig(modelName) {
     supportedLanguages: modelInfo.supportedLanguages || [],
     extractDir: upgrade?.extractDir ?? modelInfo.extractDir,
     manifestArtifact: upgrade?.manifestArtifact ?? null,
-    hasDesktopUpgrade: Boolean(upgrade),
   };
 }
 
@@ -81,7 +78,6 @@ function getValidModelNames() {
 class ParakeetManager {
   constructor() {
     this.currentDownloadProcess = null;
-    this.backgroundUpgradeProcess = null;
     this.isInitialized = false;
     this.serverManager = new ParakeetServerManager();
   }
@@ -202,8 +198,6 @@ class ParakeetManager {
       await this.logDependencyStatus();
 
       await this._preWarmServer(settings);
-
-      this._scheduleBackgroundUpgrades(settings);
     } catch (error) {
       debugLogger.warn("Parakeet initialization error", { error: error.message });
       this.isInitialized = true;
@@ -299,7 +293,6 @@ class ParakeetManager {
   }
 
   async stopServer() {
-    await this._cancelBackgroundUpgrade();
     await this.serverManager?.stopServer?.();
   }
 
@@ -454,8 +447,6 @@ class ParakeetManager {
     if (this.currentDownloadProcess) {
       throw createDownloadInProgressError(modelName, this.currentDownloadProcess.model);
     }
-
-    await this._cancelBackgroundUpgrade();
 
     // On macOS Apple Silicon, prefer native CoreML/ANE bundles when the sidecar
     // binary and CoreML catalog entry exist; all other platforms use ONNX.
@@ -830,235 +821,6 @@ class ParakeetManager {
     );
   }
 
-  async _cancelBackgroundUpgrade(modelName = null) {
-    const active = this.backgroundUpgradeProcess;
-    if (!active || (modelName && active.model !== modelName)) return;
-    active.abort();
-    await active.promise.catch(() => {});
-  }
-
-  _findModelsNeedingBackgroundUpgrade(settings = {}) {
-    const modelsDir = this.getModelsDir();
-    if (!fs.existsSync(modelsDir)) return [];
-    const useCoreMl = Boolean(
-      isAppleSiliconMac() && this.serverManager?.coreMlServer?.isAvailable()
-    );
-    const preferred = settings?.parakeetModel;
-    const ordered = [
-      ...(preferred && getRunnableSpeechModel("parakeetModels", preferred) ? [preferred] : []),
-      ...getValidModelNames().filter((name) => name !== preferred),
-    ];
-    const candidates = [];
-    for (const modelName of ordered) {
-      if (!getRunnableSpeechModel("parakeetModels", modelName)) continue;
-      const modelPath = path.join(modelsDir, modelName);
-      if (!fs.existsSync(modelPath)) continue;
-      const coreMlSpec = useCoreMl ? getCoreMlModelSpec(modelName) : null;
-      if (coreMlSpec) {
-        if (needsCoreMlBundleUpgrade?.(modelName, modelPath)) {
-          candidates.push({ modelName, backend: "coreml", coreMlSpec });
-        }
-        continue;
-      }
-      const modelConfig = getParakeetModelConfig(modelName);
-      if (
-        modelConfig?.hasDesktopUpgrade &&
-        modelConfig.sha256 &&
-        this.serverManager.isModelDownloaded(modelName, isModelFileReadable) &&
-        readInstalledOnnxSha256?.(modelPath, modelConfig.manifestArtifact) !== modelConfig.sha256
-      ) {
-        candidates.push({ modelName, backend: "onnx", modelConfig });
-      }
-    }
-    return candidates;
-  }
-
-  _scheduleBackgroundUpgrades(settings = {}) {
-    if (this.backgroundUpgradeProcess || this.currentDownloadProcess) return;
-    const candidates = this._findModelsNeedingBackgroundUpgrade(settings);
-    if (candidates.length === 0) return;
-
-    (async () => {
-      for (const candidate of candidates) {
-        if (this.currentDownloadProcess) break;
-        await this._runBackgroundModelUpgrade(candidate, settings);
-      }
-    })().catch((error) => {
-      debugLogger.debug("Background Parakeet upgrade loop stopped", { error: error.message });
-    });
-  }
-
-  async _runBackgroundModelUpgrade(candidate, settings = {}) {
-    const { modelName, backend, coreMlSpec, modelConfig } = candidate;
-    const modelPath = this.getModelPath(modelName);
-    const modelsDir = this.getModelsDir();
-    const { signal, abort } = createDownloadSignal();
-    let resolveDone;
-    const promise = new Promise((resolve) => {
-      resolveDone = resolve;
-    });
-    const upgradeProcess = { model: modelName, abort, promise };
-    this.backgroundUpgradeProcess = upgradeProcess;
-
-    try {
-      if (backend === "coreml") {
-        const requiredBytes =
-          (coreMlSpec.expectedSizeBytes || 600_000_000) * PARAKEET_DISK_SPACE_FACTOR;
-        const spaceCheck = await checkDiskSpace(modelsDir, requiredBytes);
-        if (!spaceCheck.ok) {
-          debugLogger.warn("Skipping background CoreML upgrade due to low disk space", {
-            modelName,
-            availableBytes: spaceCheck.availableBytes,
-            requiredBytes,
-          });
-          return;
-        }
-        await downloadCoreMlModel({
-          modelName,
-          modelDir: modelPath,
-          spec: coreMlSpec,
-          signal,
-          beforeActivate: async () => {
-            await this.serverManager?.coreMlServer?.startupPromise?.catch(() => {});
-          },
-        });
-        this.serverManager?.reloadCoreMlSoon?.(modelName);
-        const cfg = getParakeetModelConfig(modelName);
-        if (
-          !signal.aborted &&
-          coreMlSpec.manifestArtifact &&
-          (coreMlSpec.manifestUrl || cfg?.manifestUrl)
-        ) {
-          this._saveModelManifest(cfg, modelPath, coreMlSpec, { overwriteSidecar: true }).catch(
-            (error) => {
-              debugLogger.debug("Optional model manifest unavailable after upgrade", {
-                modelName,
-                error: error.message,
-              });
-            }
-          );
-        }
-        debugLogger.info("Completed background CoreML model upgrade", { modelName });
-        return;
-      }
-
-      const requiredBytes = parakeetDownloadSpace(
-        modelConfig.size,
-        getModelType(modelName),
-        PARAKEET_DISK_SPACE_FACTOR
-      );
-      const spaceCheck = await checkDiskSpace(modelsDir, requiredBytes);
-      if (!spaceCheck.ok) {
-        debugLogger.warn("Skipping background ONNX upgrade due to low disk space", {
-          modelName,
-          availableBytes: spaceCheck.availableBytes,
-          requiredBytes,
-        });
-        return;
-      }
-
-      const archivePath = path.join(modelsDir, `${modelName}-upgrade.tar.bz2`);
-      const extractDir = path.join(modelsDir, `temp-extract-upgrade-${modelName}`);
-      const backupDir = path.join(modelsDir, `.onnx-previous-${modelName}`);
-      try {
-        await downloadFile(modelConfig.url, archivePath, {
-          expectedSha256: modelConfig.sha256,
-          timeout: 600000,
-          signal,
-        });
-        await validateModelArchive(archivePath, modelConfig.extractDir, signal, modelConfig.size);
-        if (signal.aborted) {
-          throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
-        }
-
-        const stagedModelDir = await this._stageExtractedModel(
-          archivePath,
-          extractDir,
-          modelName,
-          modelConfig
-        );
-        const wsServer = this.serverManager?.wsServer;
-        let wasServingModel = false;
-        while (
-          wsServer &&
-          (wsServer.process || wsServer.startupPromise) &&
-          (wsServer.modelName === modelName || wsServer.starting?.modelName === modelName)
-        ) {
-          await this._waitForIdleWsServer(modelName, signal);
-          if (signal.aborted) {
-            throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
-          }
-          wasServingModel = true;
-          await wsServer.stop();
-        }
-
-        await swapDirectoryAtomically(stagedModelDir, modelPath, backupDir);
-
-        if (
-          wasServingModel &&
-          !signal.aborted &&
-          !this.serverManager.getServerStatus().running &&
-          !this.serverManager.getServerStatus().starting
-        ) {
-          this.serverManager.startServer(modelName, settings?.language).catch((error) => {
-            debugLogger.warn("Post-upgrade WS server warm failed (non-fatal)", {
-              modelName,
-              error: error.message,
-            });
-          });
-        }
-
-        if (!signal.aborted && modelConfig.manifestUrl) {
-          this._saveModelManifest(modelConfig, modelPath, null, { overwriteSidecar: true }).catch(
-            (error) => {
-              debugLogger.debug("Optional model manifest unavailable after upgrade", {
-                modelName,
-                error: error.message,
-              });
-            }
-          );
-        }
-        debugLogger.info("Completed background ONNX model upgrade", { modelName });
-      } finally {
-        await fsPromises.unlink(archivePath).catch(() => {});
-        await removeExtractDir(extractDir).catch(() => {});
-        await fsPromises.rm(backupDir, { recursive: true, force: true }).catch(() => {});
-      }
-    } catch (error) {
-      if (!error?.isAbort && !signal.aborted) {
-        debugLogger.warn("Background Parakeet model upgrade failed (keeping existing model)", {
-          modelName,
-          backend,
-          error: error.message,
-        });
-      }
-    } finally {
-      if (this.backgroundUpgradeProcess === upgradeProcess) {
-        this.backgroundUpgradeProcess = null;
-      }
-      resolveDone();
-    }
-  }
-
-  async _waitForIdleWsServer(modelName, signal) {
-    const wsServer = this.serverManager?.wsServer;
-    while (
-      wsServer &&
-      (wsServer.modelName === modelName || wsServer.starting?.modelName === modelName) &&
-      (wsServer.startupPromise ||
-        wsServer.stoppingPromise ||
-        wsServer.activeTranscriptions.size > 0)
-    ) {
-      if (signal?.aborted) {
-        throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
-      }
-      await new Promise((resolve) => {
-        const timer = setTimeout(resolve, 500);
-        timer.unref?.();
-      });
-    }
-  }
-
   async _stageExtractedModel(archivePath, extractDir, modelName, modelConfig) {
     await resetExtractDir(extractDir);
     debugLogger.info("Extracting parakeet archive", { archivePath, extractDir });
@@ -1204,7 +966,6 @@ class ParakeetManager {
   }
 
   async deleteParakeetModel(modelName) {
-    await this._cancelBackgroundUpgrade(modelName);
     const modelPath = this.getModelPath(modelName);
     for (const server of [
       this.serverManager?.cohereOnnxServer,
@@ -1250,7 +1011,6 @@ class ParakeetManager {
     let failed = false;
 
     try {
-      await this._cancelBackgroundUpgrade();
       await this.stopServer();
       if (!fs.existsSync(modelsDir)) {
         return { success: true, deleted_count: 0, freed_bytes: 0, freed_mb: 0 };

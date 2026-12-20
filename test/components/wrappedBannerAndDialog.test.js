@@ -110,7 +110,7 @@ async function mountWrappedTest(t, { confettiResetSpy } = {}) {
   }
 
   const vite = await createRendererServer(t, {
-    cachePrefix: "openwhispr-wrapped-test-",
+    cachePrefix: "localwhispr-wrapped-test-",
     noExternal: ["react-i18next", "canvas-confetti"],
     mockModules: {
       "react-i18next": `
@@ -357,7 +357,7 @@ test("WrappedDialog traverses all slides, guards keyboard input, and exports Sha
   );
   await click(saveBtn);
   assert.equal(savedArgs.length, 1);
-  assert.equal(savedArgs[0].filename, "openwhispr-wrapped-2026.png");
+  assert.equal(savedArgs[0].filename, "localwhispr-wrapped-2026.png");
   assert.equal(
     findElement(container, (el) => el.textContent.includes("wrapped.shareStatus.saved")) === null,
     true,

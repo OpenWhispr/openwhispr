@@ -1,4 +1,4 @@
-// The repositories the OpenWhispr GitHub App is installed on that the user
+// The repositories the LocalWhispr GitHub App is installed on that the user
 // can reach (spec §5.1). Search, create and comment work in these only.
 const { resolveTarget } = require("./targetResolution");
 

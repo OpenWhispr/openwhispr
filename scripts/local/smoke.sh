@@ -9,7 +9,7 @@ Usage: npm run local:smoke -- [REF] [options] [-- extra app arguments]
 
   REF              branch, tag or commit to build (default: HEAD of this checkout)
   --profile DIR    use (and keep) this profile folder instead of a new one in /private/tmp
-  --solo           quit the installed OpenWhispr while the smoke build runs, so hotkeys
+  --solo           quit the installed LocalWhispr while the smoke build runs, so hotkeys
                    don't clash; it is reopened when the smoke build exits
   --rebuild        build again even if this commit was built before
   --debug-port N   open Chrome DevTools Protocol on port N
@@ -37,8 +37,8 @@ while (( $# )); do
   shift
 done
 
-SMOKE_ROOT="${OPENWHISPR_SMOKE_DIR:-$HOME/.openwhispr-smoke}"
-INSTALL_PATH="${OPENWHISPR_INSTALL_PATH:-/Applications/OpenWhispr.app}"
+SMOKE_ROOT="${LOCALWHISPR_SMOKE_DIR:-$HOME/.localwhispr-smoke}"
+INSTALL_PATH="${LOCALWHISPR_INSTALL_PATH:-/Applications/LocalWhispr.app}"
 KEEP_APPS=3
 
 if [[ -z "$REF" ]]; then
@@ -50,7 +50,7 @@ fi
 SHA="$(resolve_ref "$REF")" || exit 1
 LABEL="$(git -C "$REPO_DIR" rev-parse --abbrev-ref "$REF" 2>/dev/null)"
 [[ "$LABEL" == HEAD || -z "$LABEL" ]] && LABEL="$REF"
-APP="$SMOKE_ROOT/apps/${SHA:0:12}/OpenWhispr.app"
+APP="$SMOKE_ROOT/apps/${SHA:0:12}/LocalWhispr.app"
 
 if [[ -d "$APP" ]] && (( ! REBUILD )); then
   log "Reusing the build of ${SHA:0:9} ($LABEL)"
@@ -67,31 +67,31 @@ fi
 if [[ -n "$PROFILE" ]]; then
   mkdir -p "$PROFILE"
 else
-  PROFILE="$(mktemp -d /private/tmp/openwhispr-smoke.XXXXXX)"
+  PROFILE="$(mktemp -d /private/tmp/localwhispr-smoke.XXXXXX)"
 fi
 
 installed_pids() {
-  pgrep -f "^$INSTALL_PATH/Contents/MacOS/OpenWhispr( |\$)"
+  pgrep -f "^$INSTALL_PATH/Contents/MacOS/LocalWhispr( |\$)"
 }
 
 REOPEN_INSTALLED=0
 if (( SOLO )) && [[ -n "$(installed_pids)" ]]; then
-  log "Quitting the installed OpenWhispr for the smoke run"
+  log "Quitting the installed LocalWhispr for the smoke run"
   kill -TERM $(installed_pids) 2>/dev/null
   for _ in {1..30}; do [[ -z "$(installed_pids)" ]] && break; sleep 0.5; done
-  [[ -z "$(installed_pids)" ]] || die "the installed OpenWhispr didn't quit"
+  [[ -z "$(installed_pids)" ]] || die "the installed LocalWhispr didn't quit"
   REOPEN_INSTALLED=1
 elif [[ -n "$(installed_pids)" ]]; then
-  warn "the installed OpenWhispr is running, so the smoke build's hotkeys fall back to F8/F9. Use --solo to avoid that."
+  warn "the installed LocalWhispr is running, so the smoke build's hotkeys fall back to F8/F9. Use --solo to avoid that."
 fi
 
 log "Profile: $PROFILE"
 log "Logs:    $PROFILE/logs"
-OPENWHISPR_LOG_LEVEL=debug "$APP/Contents/MacOS/OpenWhispr" --user-data-dir="$PROFILE" "${APP_ARGS[@]}"
+LOCALWHISPR_LOG_LEVEL=debug "$APP/Contents/MacOS/LocalWhispr" --user-data-dir="$PROFILE" "${APP_ARGS[@]}"
 STATUS=$?
 
 if (( REOPEN_INSTALLED )); then
-  log "Reopening the installed OpenWhispr"
+  log "Reopening the installed LocalWhispr"
   open "$INSTALL_PATH"
 fi
 log "Smoke run ended (exit $STATUS). Profile kept at $PROFILE"

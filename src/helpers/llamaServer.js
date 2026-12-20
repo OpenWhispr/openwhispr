@@ -3,25 +3,11 @@ const fs = require("fs");
 const path = require("path");
 const http = require("http");
 const debugLogger = require("./debugLogger");
-const { lowerWindowsInferencePriority } = require("./windowsInferencePriority");
 const { killProcess } = require("../utils/process");
 const { findAvailablePort } = require("../utils/serverUtils");
 const { app } = require("electron");
 const sidecarPidFile = require("./sidecarPidFile");
-const {
-  BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR,
-  hasRequiredLlamaVulkanLibraries,
-} = require("./llamaVulkanManager");
 const { LLAMA_SERVER_BIN_SUBDIR } = require("./llamaCppRelease");
-const { BASELINE_CONTEXT_SIZE } = require("./llamaContextPolicy");
-const {
-  LLAMA_GPU_FAILURE_KEYS,
-  describeExitCode,
-  describeLaunchError,
-  extractWhisperGpuFailureReason,
-  formatExitCode,
-  isWindowsCodeIntegrityExitCode,
-} = require("./whisperGpuFailureReason");
 const {
   MAX_UNKNOWN_OWNER_CHECKS,
   getPortListenerOwnership,
@@ -33,7 +19,6 @@ const {
 const PORT_RANGE_START = 8221;
 const PORT_RANGE_END = 8240;
 const STARTUP_TIMEOUT_MS = 120000;
-const VULKAN_STARTUP_TIMEOUT_MS = 120000;
 const HEALTH_CHECK_INTERVAL_MS = 5000;
 const HEALTH_CHECK_TIMEOUT_MS = 2000;
 const STARTUP_POLL_INTERVAL_MS = 500;
@@ -62,15 +47,6 @@ function portTakenError(port) {
   const error = new Error(`another process is listening on llama-server's port ${port}`);
   error.portTaken = true;
   return error;
-}
-
-/** Replace an option without mutating the arguments shared by fallback attempts. */
-function withOption(args, option, value) {
-  const index = args.indexOf(option);
-  if (index === -1) return args;
-  const copy = [...args];
-  copy[index + 1] = String(value);
-  return copy;
 }
 
 function resolveDraftSpecType(options) {
@@ -168,8 +144,7 @@ class LlamaServerManager {
     this.activeDraftModelPath = null;
     this.speculativePromptLookup = false;
     this.activeSpeculativePromptLookup = false;
-    // The context that actually loaded, which the GPU ladder may step down
-    // below the requested one.
+    // The context that actually loaded.
     this.activeContextSize = null;
     // The context the running server was started with. Grows on demand and is
     // only reset by stop(), so a short request cannot shrink a window a long
@@ -192,11 +167,6 @@ class LlamaServerManager {
     this.healthCheckFailures = 0;
     this.cachedServerBinaryPaths = null;
     this.activeBackend = null;
-    this.gpuFallbackFailed = process.env[LLAMA_GPU_FAILURE_KEYS.failed] === "true";
-    this.gpuFallbackReason = this.gpuFallbackFailed
-      ? process.env[LLAMA_GPU_FAILURE_KEYS.reason] || null
-      : null;
-    this.onGpuFallback = null;
     this.idleTimer = null;
   }
 
@@ -206,7 +176,7 @@ class LlamaServerManager {
     const platform = process.platform;
     const arch = process.arch;
     const platformArch = `${platform}-${arch}`;
-    const ext = platform === "win32" ? ".exe" : "";
+    const ext = "";
 
     const resolveBinary = (name) => {
       const candidates = [];
@@ -232,33 +202,10 @@ class LlamaServerManager {
 
     let paths;
 
-    if (platform === "darwin") {
+    {
       const defaultBin =
         resolveBinary(`llama-server-${platformArch}`) || resolveBinary(`llama-server${ext}`);
       paths = defaultBin ? { default: defaultBin } : {};
-    } else {
-      const vulkanEnabled = (process.env.LLAMA_VULKAN_ENABLED || "").toLowerCase() !== "false";
-      const vulkanName = `llama-server-vulkan${ext}`;
-      let vulkanBin = null;
-      if (vulkanEnabled) {
-        try {
-          // Installed by LlamaVulkanManager into its own pack directory
-          const vulkanDir = path.join(app.getPath("userData"), "bin", LLAMA_VULKAN_BIN_SUBDIR);
-          const vulkanPath = path.join(vulkanDir, vulkanName);
-          if (fs.existsSync(vulkanPath) && hasRequiredLlamaVulkanLibraries(vulkanDir)) {
-            vulkanBin = vulkanPath;
-          }
-        } catch {}
-      }
-
-      const cpuBin =
-        resolveBinary(`llama-server-${platformArch}-cpu${ext}`) ||
-        resolveBinary(`llama-server-${platformArch}${ext}`) ||
-        resolveBinary(`llama-server${ext}`);
-
-      paths = {};
-      if (vulkanBin) paths.vulkan = vulkanBin;
-      if (cpuBin) paths.cpu = cpuBin;
     }
 
     // Only cache hits: a miss may be transient (binary downloaded after
@@ -412,8 +359,7 @@ class LlamaServerManager {
         startupSignal?.throwIfAborted();
         await this._doStart(modelPath, { ...options, startupSignal });
         startupSignal?.throwIfAborted();
-        // The ladder may have stepped the context down to get a GPU rung to
-        // start; record what loaded, not what was asked for.
+        // Record what loaded, not what was asked for.
         this.contextSize = this.activeContextSize ?? request.contextSize;
         this.draftModelPath = request.draftModelPath;
         this.draftSpecType = request.draftSpecType;
@@ -545,48 +491,45 @@ class LlamaServerManager {
         ? PROMPT_LOOKUP_ARGS
         : [];
 
-    if (process.platform === "darwin") {
-      const gpuArgs = [...baseArgs, "--n-gpu-layers", String(options.gpuLayers ?? 99)];
-      let usedSpec = specArgs.length > 0;
-      try {
-        await this._startWithBinary(
-          binaryPaths.default,
-          [...gpuArgs, ...specArgs],
-          this._buildEnv(binaryPaths.default),
-          STARTUP_TIMEOUT_MS,
-          options.startupSignal
-        );
-      } catch (err) {
-        options.startupSignal?.throwIfAborted();
-        if (this.stopGeneration !== generation) throw cancelledError();
-        if (err?.code === "LOCAL_MODEL_CANCELLED" || err?.portTaken) throw err;
-        if (!usedSpec) throw err;
-        debugLogger.warn("Metal llama-server failed with speculative flags, retrying plain", {
-          error: err.message,
-        });
-        const nextPort = await this.findAvailablePort();
-        if (this.stopGeneration !== generation) throw cancelledError();
-        this.port = nextPort;
-        const plainArgs = [
-          ...this._buildBaseArgs(modelPath, this.port, options),
-          "--n-gpu-layers",
-          String(options.gpuLayers ?? 99),
-        ];
-        await this._startWithBinary(
-          binaryPaths.default,
-          plainArgs,
-          this._buildEnv(binaryPaths.default),
-          STARTUP_TIMEOUT_MS,
-          options.startupSignal
-        );
-        usedSpec = false;
-      }
-      this.activeBackend = "metal";
-      this.activeDraftModelPath = usedSpec ? this.draftModelPath : null;
-      this.activeSpeculativePromptLookup = usedSpec && this.speculativePromptLookup;
-    } else {
-      await this._startWithGpuFallback(binaryPaths, baseArgs, options, specArgs);
+    // Metal is built into the macOS binary.
+    const gpuArgs = [...baseArgs, "--n-gpu-layers", String(options.gpuLayers ?? 99)];
+    let usedSpec = specArgs.length > 0;
+    try {
+      await this._startWithBinary(
+        binaryPaths.default,
+        [...gpuArgs, ...specArgs],
+        this._buildEnv(binaryPaths.default),
+        STARTUP_TIMEOUT_MS,
+        options.startupSignal
+      );
+    } catch (err) {
+      options.startupSignal?.throwIfAborted();
+      if (this.stopGeneration !== generation) throw cancelledError();
+      if (err?.code === "LOCAL_MODEL_CANCELLED" || err?.portTaken) throw err;
+      if (!usedSpec) throw err;
+      debugLogger.warn("Metal llama-server failed with speculative flags, retrying plain", {
+        error: err.message,
+      });
+      const nextPort = await this.findAvailablePort();
+      if (this.stopGeneration !== generation) throw cancelledError();
+      this.port = nextPort;
+      const plainArgs = [
+        ...this._buildBaseArgs(modelPath, this.port, options),
+        "--n-gpu-layers",
+        String(options.gpuLayers ?? 99),
+      ];
+      await this._startWithBinary(
+        binaryPaths.default,
+        plainArgs,
+        this._buildEnv(binaryPaths.default),
+        STARTUP_TIMEOUT_MS,
+        options.startupSignal
+      );
+      usedSpec = false;
     }
+    this.activeBackend = "metal";
+    this.activeDraftModelPath = usedSpec ? this.draftModelPath : null;
+    this.activeSpeculativePromptLookup = usedSpec && this.speculativePromptLookup;
 
     this.httpAgent = new http.Agent({ keepAlive: true, maxSockets: 8 });
     this.startHealthCheck();
@@ -600,179 +543,12 @@ class LlamaServerManager {
     });
   }
 
-  async _startWithGpuFallback(binaryPaths, baseArgs, options, draftArgs = []) {
-    const generation = this.stopGeneration;
-    const gpuArgs = [...baseArgs, "--n-gpu-layers", String(options.gpuLayers ?? 99)];
-    const cpuArgs = baseArgs;
-    const hasDraft = draftArgs.length > 0;
-    const requestedContext = options.contextSize || DEFAULT_CONTEXT_SIZE;
-
-    // Degrade ladder: GPU+MTP, then GPU alone (a live GPU beats speculation), then
-    // CPU+MTP (the bundled pin normally accepts the flags), then plain CPU. The
-    // no-draft rungs collapse into their twins when no drafter is declared, so a
-    // drafterless start keeps today's exact single vulkan->cpu fallback.
-    const rungs = [
-      {
-        backend: "vulkan",
-        name: "Vulkan",
-        binary: binaryPaths.vulkan,
-        args: [...gpuArgs, ...draftArgs],
-        mtp: hasDraft,
-        timeout: VULKAN_STARTUP_TIMEOUT_MS,
-        attemptMsg: "Attempting Vulkan backend startup",
-      },
-      {
-        backend: "vulkan",
-        name: "Vulkan",
-        binary: binaryPaths.vulkan,
-        args: gpuArgs,
-        mtp: false,
-        noDraft: true,
-        timeout: VULKAN_STARTUP_TIMEOUT_MS,
-        attemptMsg: "Attempting Vulkan backend startup",
-      },
-      // A context sized against system RAM can still be too big for a
-      // discrete GPU's own memory, which the app does not probe. Halving it is
-      // far cheaper than the 10-30x cost of dropping to CPU, so try that
-      // first. Omitted entirely when there is nothing to step down to, so a
-      // baseline start keeps today's exact ladder.
-      ...(requestedContext > BASELINE_CONTEXT_SIZE && binaryPaths.vulkan
-        ? [
-            {
-              backend: "vulkan",
-              name: "Vulkan (reduced context)",
-              binary: binaryPaths.vulkan,
-              args: [
-                ...withOption(gpuArgs, "--ctx-size", BASELINE_CONTEXT_SIZE),
-                ...(!this.draftModelPath && this.speculativePromptLookup ? PROMPT_LOOKUP_ARGS : []),
-              ],
-              mtp: false,
-              promptLookupOnly: !this.draftModelPath && this.speculativePromptLookup,
-              contextSize: BASELINE_CONTEXT_SIZE,
-              timeout: VULKAN_STARTUP_TIMEOUT_MS,
-              attemptMsg: "Attempting Vulkan backend startup with a reduced context",
-            },
-          ]
-        : []),
-      {
-        backend: "cpu",
-        name: "CPU",
-        binary: binaryPaths.cpu,
-        args: [...cpuArgs, ...withOption(draftArgs, "--n-gpu-layers-draft", 0)],
-        mtp: hasDraft,
-        timeout: STARTUP_TIMEOUT_MS,
-        attemptMsg: "Starting with CPU backend",
-      },
-      {
-        backend: "cpu",
-        name: "CPU",
-        binary: binaryPaths.cpu,
-        args: cpuArgs,
-        mtp: false,
-        noDraft: true,
-        timeout: STARTUP_TIMEOUT_MS,
-        attemptMsg: "Starting with CPU backend",
-      },
-    ];
-
-    const skipRememberedVulkan = Boolean(binaryPaths.cpu) && this.gpuFallbackFailed;
-
-    const ladder = rungs.filter(
-      (rung) =>
-        rung.binary &&
-        !(rung.noDraft && !hasDraft) &&
-        !(skipRememberedVulkan && rung.backend === "vulkan")
-    );
-    if (ladder.length === 0) throw new Error("No CPU llama-server binary available");
-
-    let lastError = null;
-    let vulkanFailed = false;
-    let vulkanFailureReason = null;
-    for (let i = 0; i < ladder.length; i++) {
-      const rung = ladder[i];
-      try {
-        debugLogger.debug(rung.attemptMsg);
-        await this._startWithBinary(
-          rung.binary,
-          // A fallback picks a new port after the ladder was built.
-          withOption(rung.args, "--port", this.port),
-          this._buildEnv(rung.binary),
-          rung.timeout,
-          options.startupSignal
-        );
-        this.activeBackend = rung.backend;
-        if (rung.backend === "vulkan") {
-          this.clearGpuFailure();
-        } else if (rung.backend === "cpu" && vulkanFailed) {
-          this._recordGpuFallback(vulkanFailureReason);
-        }
-        this.activeDraftModelPath = rung.mtp ? this.draftModelPath : null;
-        this.activeSpeculativePromptLookup = Boolean(
-          (rung.mtp || rung.promptLookupOnly) && this.speculativePromptLookup
-        );
-        // Without this the preflight would believe the full context is
-        // available and send a prompt the server cannot take.
-        this.activeContextSize = rung.contextSize ?? requestedContext;
-        this.contextSize = this.activeContextSize;
-        return;
-      } catch (err) {
-        options.startupSignal?.throwIfAborted();
-        if (this.stopGeneration !== generation) throw cancelledError();
-        if (err?.code === "LOCAL_MODEL_CANCELLED") throw err;
-        // No other backend frees a port another process listens on; the next
-        // request's scan starts past it (see findAvailablePort).
-        if (err?.portTaken) throw err;
-        lastError = err;
-        if (rung.backend === "vulkan") {
-          vulkanFailed = true;
-          const reason =
-            err?.gpuFailureReason ||
-            (typeof err?.exitCode === "number" ? describeExitCode(err.exitCode) : null);
-          if (reason) vulkanFailureReason = reason;
-        }
-        // A binary the OS refuses to launch (e.g. Smart App Control blocking
-        // an unsigned Vulkan pack or its DLLs) fails the same way for every
-        // arg variant; skip sibling rungs sharing it instead of re-triggering
-        // OS prompts.
-        if (err?.isLaunchError) {
-          while (i + 1 < ladder.length && ladder[i + 1].binary === rung.binary) {
-            i++;
-          }
-        }
-        const next = ladder[i + 1];
-        if (next) {
-          debugLogger.warn(`${rung.name} backend failed, falling back to ${next.name}`, {
-            error: err.message,
-          });
-          const port = await this.findAvailablePort();
-          if (this.stopGeneration !== generation) throw cancelledError();
-          this.port = port;
-        }
-      }
-    }
-
-    if (vulkanFailed) {
-      this._recordGpuFallback(vulkanFailureReason);
-    }
-    throw lastError || new Error("No CPU llama-server binary available");
-  }
-
   _buildEnv(binaryPath) {
     const binDir = path.dirname(binaryPath);
     const env = { ...process.env };
 
-    if (process.platform === "darwin") {
+    {
       env.DYLD_LIBRARY_PATH = binDir + (env.DYLD_LIBRARY_PATH ? `:${env.DYLD_LIBRARY_PATH}` : "");
-    } else if (process.platform === "linux") {
-      env.LD_LIBRARY_PATH = binDir + (env.LD_LIBRARY_PATH ? `:${env.LD_LIBRARY_PATH}` : "");
-    } else if (process.platform === "win32") {
-      env.PATH = binDir + (env.PATH ? `;${env.PATH}` : "");
-    }
-
-    // Select GPU by UUID + PCI_BUS_ID order so the device is unambiguous. See #531.
-    env.CUDA_DEVICE_ORDER = "PCI_BUS_ID";
-    if (process.env.INTELLIGENCE_GPU_UUID) {
-      env.CUDA_VISIBLE_DEVICES = process.env.INTELLIGENCE_GPU_UUID;
     }
 
     // Disable llama.cpp auto-fit memory probing (adds ~70s to startup). Set via env
@@ -796,14 +572,12 @@ class LlamaServerManager {
           // binary's own directory (as for whisper-server), never a shared temp dir.
           cwd: path.dirname(binaryPath),
           env,
-          detached: process.platform !== "win32",
+          detached: true,
         });
       } catch (error) {
         error.isLaunchError = true;
-        error.gpuFailureReason = describeLaunchError(error);
         throw error;
       }
-      lowerWindowsInferencePriority(child.pid);
       this.process = child;
       sidecarPidFile.write("llama", child.pid);
 
@@ -835,7 +609,6 @@ class LlamaServerManager {
         if (this.process === child) this.ready = false;
         const launchError = new Error(`Failed to spawn llama-server: ${error.message}`);
         launchError.isLaunchError = true;
-        launchError.gpuFailureReason = describeLaunchError(error);
         settle(() => reject(launchError));
       });
 
@@ -890,7 +663,7 @@ class LlamaServerManager {
           const signal = exitSignal ?? child.signalCode;
           const diagParts = [];
           if (signal) diagParts.push(`signal: ${signal}`);
-          else if (code != null) diagParts.push(`exit code: ${formatExitCode(code)}`);
+          else if (code != null) diagParts.push(`exit code: ${code}`);
           const oomHint =
             signal === "SIGKILL"
               ? " — the process was killed by the OS, likely due to insufficient memory. Try a smaller/more quantized model, or reduce the context size."
@@ -902,14 +675,6 @@ class LlamaServerManager {
           );
           startupError.exitCode = code;
           startupError.signal = signal;
-          startupError.gpuFailureReason = extractWhisperGpuFailureReason({
-            stderr: stderrBuffer,
-            exitCode: code,
-            signal,
-          });
-          if (process.platform === "win32" && isWindowsCodeIntegrityExitCode(code)) {
-            startupError.isLaunchError = true;
-          }
           settle(() => reject(startupError));
           return;
         }
@@ -943,10 +708,6 @@ class LlamaServerManager {
 
         if (Date.now() - startTime >= timeoutMs) {
           const timeoutError = new Error(`llama-server failed to start within ${timeoutMs}ms`);
-          timeoutError.gpuFailureReason = extractWhisperGpuFailureReason({
-            stderr: stderrBuffer,
-            timeoutMs,
-          });
           settle(() => reject(timeoutError));
           return;
         }
@@ -1243,8 +1004,7 @@ class LlamaServerManager {
   }
 
   /**
-   * The context window actually in force, which the GPU startup ladder may
-   * reduce below the requested size. Returns null when it cannot be read.
+   * The context window actually in force. Returns null when it cannot be read.
    */
   async usableContextSize() {
     if (!this.ready || !this.process) return null;
@@ -1557,27 +1317,8 @@ class LlamaServerManager {
       modelPath: this.modelPath,
       modelName: this.modelPath ? path.basename(this.modelPath, ".gguf") : null,
       backend: this.activeBackend,
-      gpuAccelerated: this.activeBackend === "vulkan" || this.activeBackend === "metal",
-      gpuFailed: this.gpuFallbackFailed,
-      gpuFailReason: this.gpuFallbackReason,
+      gpuAccelerated: this.activeBackend === "metal",
     };
-  }
-
-  _recordGpuFallback(reason) {
-    this.gpuFallbackFailed = true;
-    this.gpuFallbackReason = reason || null;
-    this.onGpuFallback?.({ reason: this.gpuFallbackReason });
-  }
-
-  clearGpuFailure() {
-    this.gpuFallbackFailed = false;
-    this.gpuFallbackReason = null;
-  }
-
-  resetGpuDetection() {
-    this.activeBackend = null;
-    this.cachedServerBinaryPaths = null;
-    this.clearGpuFailure();
   }
 }
 

@@ -12,18 +12,15 @@ export const COMPOSE_TARGETS = /** @type {const} */ ([
   "mailto",
 ]);
 
-// Windows caps every URL shell.openExternal opens at 2,081 characters, and
-// the Outlook links and mailto handlers are unmeasured, so they stay at
-// 2,000. Gmail on macOS and Linux takes much longer links (checked 2026-09-24:
-// 6,000 characters open, even through the signed-out redirect; 12,000 is an
-// HTTP 400), which matters because every non-ASCII character costs 6 to 12.
+// The Outlook links and mailto handlers are unmeasured, so they stay at 2,000
+// characters. Gmail takes much longer links (checked 2026-09-24: 6,000
+// characters open, even through the signed-out redirect; 12,000 is an HTTP
+// 400), which matters because every non-ASCII character costs 6 to 12.
 const DEFAULT_COMPOSE_URL_LENGTH = 2000;
 const GMAIL_COMPOSE_URL_LENGTH = 6000;
 
-export function maxComposeUrlLength(target, platform) {
-  return target === "gmail" && (platform === "darwin" || platform === "linux")
-    ? GMAIL_COMPOSE_URL_LENGTH
-    : DEFAULT_COMPOSE_URL_LENGTH;
+export function maxComposeUrlLength(target) {
+  return target === "gmail" ? GMAIL_COMPOSE_URL_LENGTH : DEFAULT_COMPOSE_URL_LENGTH;
 }
 
 // Undocumented but widely used compose deep links.
@@ -240,7 +237,7 @@ function buildUrl(target, { to, cc, subject, body }) {
 
 // Every returned URL fits the limit. What doesn't fit moves to the clipboard,
 // body first, then subject; recipients that alone don't fit are refused.
-export function buildComposeRequest({ target, to, cc = [], subject = "", body = "", platform }) {
+export function buildComposeRequest({ target, to, cc = [], subject = "", body = "" }) {
   if (!COMPOSE_TARGETS.includes(target)) throw new Error(`Unknown compose target: ${target}`);
   // A lone surrogate (half an emoji from a model) would make encodeURIComponent
   // throw. What the compose window would show as nothing (tag characters,
@@ -248,7 +245,7 @@ export function buildComposeRequest({ target, to, cc = [], subject = "", body = 
   // both build the request, so they agree on whether it fits the link.
   subject = singleLineOutgoingText(subject.toWellFormed());
   body = withoutHiddenCharacters(body.toWellFormed());
-  const maxLength = maxComposeUrlLength(target, platform);
+  const maxLength = maxComposeUrlLength(target);
   const fits = (url) => url.length <= maxLength;
 
   const full = buildUrl(target, { to, cc, subject, body });

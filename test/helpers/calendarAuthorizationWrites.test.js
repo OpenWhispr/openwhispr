@@ -198,9 +198,6 @@ for (const stage of ["calendar fetch", "event sync"]) {
 
 test("Apple cancellation stops the authorization helper and ignores its late snapshot", async (t) => {
   const file = require.resolve("../../src/helpers/appleCalendarManager");
-  const platform = process.platform;
-  Object.defineProperty(process, "platform", { value: "darwin" });
-  t.after(() => Object.defineProperty(process, "platform", { value: platform }));
   const children = [];
   Module._load = function (request, parent, isMain) {
     if (request === "electron")

@@ -4,12 +4,7 @@ import type { ModelDefinition } from "../models/ModelRegistry";
 import type { ReasoningConfig } from "../services/BaseReasoningService";
 import type { PermissionGuideState, PermissionGuideAction } from "./permissionGuide";
 import type { TinfoilCatalogModel } from "../models/tinfoilModels";
-import type {
-  AppRuleMatcherDescriptor,
-  DictationTargetResolution,
-  DictationTone,
-  ToneAppCategory,
-} from "../config/toneStyle";
+import type { AppRuleMatcherDescriptor, DictationTargetResolution } from "../config/toneStyle";
 import type { SplitLiveSpeakers } from "../utils/transcriptSpeakerState";
 import type { TechnicalErrorDetailsData } from "../components/ui/useToast";
 import type { ProviderSettingsTarget } from "../utils/describeProviderError";
@@ -68,19 +63,8 @@ import type {
   SkillUploadPreview,
   SkillWriteError,
 } from "./skills";
-import type { ChineseScriptTarget } from "../utils/chineseScript";
-import type { EnglishVariantTarget } from "../utils/englishSpelling";
 
 export type LocalTranscriptionProvider = "whisper" | "nvidia" | "cohere";
-
-export interface MainWindowInputRegion {
-  viewportWidth: number;
-  viewportHeight: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
 
 export type ChineseScriptPreference = "simplified" | "traditional" | "as-transcribed";
 export type EnglishVariantPreference = "as-transcribed" | "en-GB" | "en-US";
@@ -125,22 +109,10 @@ export interface PolicyFailureMetadata {
 // main process defaults a missing value to "openai-realtime" for pre-1.8.4
 // renderers (#1624).
 export interface DictationRealtimeSessionOptions {
-  pipelineOptions?: {
-    agentName?: string;
-    customDictionary?: string[];
-    sharedDictionary?: string[];
-    customPrompt?: string;
-    tone?: DictationTone;
-    appCategory?: ToneAppCategory;
-    language?: string;
-    locale?: string;
-    cleanupScript?: ChineseScriptTarget;
-    cleanupEnglishVariant?: EnglishVariantTarget;
-  };
   provider: string;
   baseUrl?: string;
   model?: string;
-  mode?: "byok" | "openwhispr";
+  mode?: "byok";
   transcriptionMode?: string;
   language?: string;
   sampleRate?: number;
@@ -318,7 +290,7 @@ export interface TranscriptionItem {
   deleted_at: string | null;
 }
 
-export type AnalyticsMode = "local" | "openwhispr_cloud" | "byok" | "self_hosted" | "unknown";
+export type AnalyticsMode = "local" | "byok" | "self_hosted" | "unknown";
 
 export interface AnalyticsEventInput {
   eventId: string;
@@ -620,59 +592,6 @@ export interface ActionItem {
   updated_at: string;
 }
 
-export interface GpuDevice {
-  index: number;
-  uuid: string;
-  name: string;
-  vramMb: number;
-}
-
-export interface GpuInfo {
-  hasNvidiaGpu: boolean;
-  gpuName?: string;
-  driverVersion?: string;
-  vramMb?: number;
-  computeCap?: number;
-  /** Whether the card meets the shipped CUDA build's minimum compute capability. */
-  cudaSupported?: boolean;
-}
-
-export interface CudaWhisperStatus {
-  downloaded: boolean;
-  downloading: boolean;
-  path: string | null;
-  gpuInfo: GpuInfo;
-  /** CUDA fell back to CPU on this machine and stays off until retried. */
-  gpuFailed?: boolean;
-  /** The whisper-server error line saved with that failure; null when none was readable. */
-  gpuFailReason?: string | null;
-  /** The pack the GPU card describes: the one every whisper start picks, else
-   * an installed pack that failed (#1736). At most one pack reports true. */
-  inUse?: boolean;
-  /** An older release installed the pack and this version can't use it. */
-  needsUpdate?: boolean;
-  /** The bundled whisper-server is itself a GPU build and runs on the GPU, so no pack is offered. */
-  bundledGpu?: boolean;
-}
-
-export interface VulkanWhisperStatus {
-  downloaded: boolean;
-  downloading: boolean;
-  vulkan: VulkanGpuResult;
-  hasNvidiaGpu: boolean;
-  /** Vulkan fell back to CPU on this machine and stays off until retried. */
-  gpuFailed?: boolean;
-  /** The whisper-server error line saved with that failure; null when none was readable. */
-  gpuFailReason?: string | null;
-  /** The pack the GPU card describes: the one every whisper start picks, else
-   * an installed pack that failed (#1736). At most one pack reports true. */
-  inUse?: boolean;
-  /** An older release installed the pack and this version can't use it. */
-  needsUpdate?: boolean;
-  /** The bundled whisper-server is itself a GPU build and runs on the GPU, so no pack is offered. */
-  bundledGpu?: boolean;
-}
-
 export interface WhisperServerStatus {
   available: boolean;
   running: boolean;
@@ -681,9 +600,6 @@ export interface WhisperServerStatus {
   isRemote: boolean;
   modelPath: string | null;
   modelName: string | null;
-  gpuBackend: "cuda" | "vulkan" | null;
-  /** True only when the running server is actually using a local GPU backend. */
-  gpuAccelerated: boolean;
 }
 
 export interface WhisperCheckResult {
@@ -798,41 +714,6 @@ export interface ScreenContextImage {
   activeWindow?: ScreenContextActiveWindow;
 }
 
-export type ReleaseNotes = string | Array<{ version: string; note: string | null }> | null;
-
-export interface UpdateCheckResult {
-  code?: string;
-  updateAvailable: boolean;
-  version?: string;
-  releaseDate?: string;
-  files?: any[];
-  releaseNotes?: ReleaseNotes;
-  message?: string;
-}
-
-export interface UpdateStatusResult {
-  effectiveAutoUpdatesEnabled?: boolean;
-  stagedUpdate?: boolean;
-  updateAvailable: boolean;
-  updateDownloaded: boolean;
-  isDevelopment: boolean;
-  isSupported: boolean;
-  checksDisabled?: boolean;
-}
-
-export interface UpdateInfoResult {
-  version?: string;
-  releaseDate?: string;
-  releaseNotes?: ReleaseNotes;
-  files?: any[];
-}
-
-export interface UpdateResult {
-  code?: string;
-  success: boolean;
-  message: string;
-}
-
 export interface AppVersionResult {
   version: string;
 }
@@ -934,25 +815,7 @@ export interface ParakeetDiagnosticsResult {
   models: string[];
 }
 
-export interface PasteToolsResult {
-  platform: "darwin" | "win32" | "linux";
-  available: boolean;
-  method: string | null;
-  requiresPermission: boolean;
-  isWayland?: boolean;
-  xwaylandAvailable?: boolean;
-  terminalAware?: boolean;
-  hasNativeBinary?: boolean;
-  hasUinput?: boolean;
-  hasWtype?: boolean;
-  isWlroots?: boolean;
-  isCosmic?: boolean;
-  wlCopyMissing?: boolean;
-  tools?: string[];
-  recommendedInstall?: string;
-}
-
-export type GpuBackend = "vulkan" | "cpu" | "metal" | null;
+export type GpuBackend = "metal" | null;
 
 export interface LlamaServerStatus {
   available: boolean;
@@ -962,15 +825,6 @@ export interface LlamaServerStatus {
   modelName: string | null;
   backend: GpuBackend;
   gpuAccelerated: boolean;
-  gpuFailed: boolean;
-  gpuFailReason: string | null;
-}
-
-export interface VulkanGpuResult {
-  available: boolean;
-  deviceName?: string;
-  reason?: string;
-  error?: string;
 }
 
 export interface ComputerProfile {
@@ -982,34 +836,18 @@ export interface ComputerProfile {
   appleChip: { generation: number; tier: "" | "Pro" | "Max" | "Ultra" } | null;
   memoryGb: number; // installed GB: a Mac's own figure, Windows' modules, else snapped from usable; 0 = unread
   graphicsName: string | null; // null on Apple chips (UI shows "Built into chip")
-  // Highest-VRAM Vulkan-vendor GPU read from the OS (may be a low-VRAM iGPU on Windows); gate on vramMb, not presence
-  gpu: { name: string; vramMb: number | null } | null;
   parakeetSupported: boolean; // getParakeetCapability().supported (macOS 15.5 rule)
   systemLanguages: string[]; // preferred system languages, as tags, e.g. ["pt-BR", "en-US"]
 }
 
-/** What onboarding's local setup downloads: a speech model, a text model or the graphics pack. */
-export type LocalSetupDownloadKind = "whisper" | "parakeet" | "llm" | "llamaVulkan";
+/** What onboarding's local setup downloads: a speech model or a text model. */
+export type LocalSetupDownloadKind = "whisper" | "parakeet" | "llm";
 
 /** Free space where local models download, and the room each download kind reserves. */
 export interface LocalSetupSpace {
   availableBytes: number;
   /** The room each kind reserves while it downloads and unpacks (main's disk checks). */
   factors: Record<LocalSetupDownloadKind, number>;
-}
-
-export interface LlamaVulkanStatus {
-  supported: boolean;
-  downloaded: boolean;
-  needsUpdate?: boolean;
-  downloading?: boolean;
-  error?: string;
-}
-
-export interface LlamaVulkanDownloadProgress {
-  downloaded: number;
-  total: number;
-  percentage: number;
 }
 
 export interface LocalLLMModelStatus extends ModelDefinition {
@@ -1238,8 +1076,7 @@ declare global {
         | {
             success: true;
             pasted: boolean;
-            reason?:
-              "modifiers-held" | "accessibility-missing" | "wl-copy-missing" | "wl-copy-failed";
+            reason?: "accessibility-missing";
           }
         | {
             success: false;
@@ -1282,9 +1119,6 @@ declare global {
           | "selection_unavailable"
           | "selection_changed"
           | "paste_failed"
-          | "modifiers_held"
-          | "wl_copy_missing"
-          | "wl_copy_failed"
           | "selection_manager_unavailable";
         error?: string;
       }>;
@@ -1758,13 +1592,12 @@ declare global {
       checkAccessibilityPermission: (silent?: boolean) => Promise<boolean>;
       promptAccessibilityPermission: () => Promise<boolean>;
       readClipboard: () => Promise<string>;
-      writeClipboard: (text: string) => Promise<{ success: boolean; xwaylandOnly?: boolean }>;
+      writeClipboard: (text: string) => Promise<{ success: boolean }>;
       copyLeaderboardImage: (dataUrl: string) => Promise<{ success: boolean; error?: string }>;
       saveLeaderboardImage: (
         dataUrl: string,
         suggestedName: string
       ) => Promise<{ success: boolean; canceled?: boolean; error?: string }>;
-      checkPasteTools: () => Promise<PasteToolsResult>;
 
       // Audio
 
@@ -1798,63 +1631,6 @@ declare global {
 
       // Whisper server lifecycle
       whisperServerStatus: () => Promise<WhisperServerStatus>;
-      whisperGpuRetry: () => Promise<{ success: boolean; willRestart: boolean }>;
-
-      // CUDA GPU acceleration
-      listGpus?: () => Promise<GpuDevice[]>;
-      setGpuDeviceIndex?: (
-        purpose: "transcription" | "intelligence",
-        uuid: string
-      ) => Promise<{ success: boolean }>;
-      getGpuDeviceIndex?: (purpose: "transcription" | "intelligence") => Promise<string>;
-      detectGpu: () => Promise<GpuInfo>;
-      getCudaWhisperStatus: () => Promise<CudaWhisperStatus>;
-      downloadCudaWhisperBinary: () => Promise<{
-        success: boolean;
-        willRestart?: boolean;
-        error?: string;
-      }>;
-      cancelCudaWhisperDownload: () => Promise<{ success: boolean }>;
-      /** `error` and `path` are set when the pack's files stayed on disk: main
-       * then switched the pack off (WHISPER_CUDA_ENABLED=false). */
-      deleteCudaWhisperBinary: () => Promise<{ success: boolean; error?: string; path?: string }>;
-      onCudaDownloadProgress: (
-        callback: (data: {
-          downloadedBytes: number;
-          totalBytes: number;
-          percentage: number;
-        }) => void
-      ) => () => void;
-      onCudaFallbackNotification: (callback: () => void) => () => void;
-
-      // Vulkan GPU acceleration (whisper on AMD/Intel GPUs)
-      getVulkanWhisperStatus: () => Promise<VulkanWhisperStatus>;
-      downloadVulkanWhisperBinary: () => Promise<{
-        success: boolean;
-        willRestart?: boolean;
-        error?: string;
-      }>;
-      cancelVulkanWhisperDownload: () => Promise<{ success: boolean }>;
-      /** Like deleteCudaWhisperBinary: `error` and `path` mean the files stayed and the pack is off. */
-      deleteVulkanWhisperBinary: () => Promise<{
-        success: boolean;
-        deletedCount?: number;
-        error?: string;
-        path?: string;
-      }>;
-      onVulkanWhisperDownloadProgress: (
-        callback: (data: {
-          downloadedBytes: number;
-          totalBytes: number;
-          percentage: number;
-        }) => void
-      ) => () => void;
-      onGpuFallbackNotification: (callback: () => void) => () => void;
-      onWhisperGpuStatusChanged: (callback: () => void) => () => void;
-
-      // One-time "GPU pack needs re-downloading" notice, taken by the window that shows it
-      takeGpuPackMigrationNotice: () => Promise<{ packs: string[] } | null>;
-      onGpuPackMigrationNoticeReady: (callback: () => void) => () => void;
 
       // Parakeet operations (NVIDIA via sherpa-onnx)
       transcribeLocalParakeet: (
@@ -2027,26 +1803,8 @@ declare global {
       /** Stops the llamaServerStart tagged `requestId` from waiting, and from swapping its model in. */
       llamaServerCancelStart: (requestId: string) => Promise<void>;
       llamaServerStatus: () => Promise<LlamaServerStatus>;
-      llamaGpuReset: () => Promise<{ success: boolean; willRestart?: boolean; error?: string }>;
-      detectVulkanGpu?: () => Promise<VulkanGpuResult>;
       getComputerProfile: () => Promise<ComputerProfile>;
       getLocalSetupSpace: () => Promise<LocalSetupSpace>;
-      getLlamaVulkanStatus?: () => Promise<LlamaVulkanStatus>;
-      downloadLlamaVulkanBinary?: () => Promise<{
-        success: boolean;
-        cancelled?: boolean;
-        error?: string;
-      }>;
-      cancelLlamaVulkanDownload?: () => Promise<{ success: boolean }>;
-      deleteLlamaVulkanBinary?: () => Promise<{
-        success: boolean;
-        deletedCount?: number;
-        error?: string;
-        path?: string;
-      }>;
-      onLlamaVulkanDownloadProgress?: (
-        callback: (data: LlamaVulkanDownloadProgress) => void
-      ) => () => void;
 
       // Window control operations
       windowMinimize: () => Promise<void>;
@@ -2062,7 +1820,6 @@ declare global {
       startControlPanelDrag: () => Promise<void>;
       stopControlPanelDrag: () => Promise<void>;
       setMainWindowInteractivity: (interactive: boolean) => Promise<void>;
-      setMainWindowInputRegion: (region: MainWindowInputRegion | null) => Promise<boolean>;
       onMainWindowVisibilityChanged: (callback: (visible: boolean) => void) => () => void;
       setNotificationInteractivity: (interactive: boolean) => Promise<void>;
       resizeMainWindow: (
@@ -2100,75 +1857,23 @@ declare global {
       }>;
       relaunchApp: (expectedGeneration?: number) => Promise<void>;
 
-      // Update operations
-      checkForUpdates: () => Promise<UpdateCheckResult>;
-      downloadUpdate: () => Promise<UpdateResult>;
-      installUpdate: () => Promise<UpdateResult>;
       initialModelRegistrySnapshot: import("../models/registryData").RegistrySnapshot;
       getModelRegistry: () => Promise<import("../models/registryData").RegistrySnapshot>;
       onModelRegistryUpdated: (
         callback: (snapshot: import("../models/registryData").RegistrySnapshot) => void
       ) => () => void;
       getAppVersion: () => Promise<AppVersionResult>;
-      getPostMigrationState: () => Promise<{ justMigrated: boolean }>;
       getOAuthProtocolRegistered: () => Promise<boolean>;
       getOAuthProtocol: () => Promise<string>;
-      markBundleMigrated: () => Promise<void>;
-      markBundleMigrationDismissed: () => Promise<void>;
-      getUpdateStatus: () => Promise<UpdateStatusResult>;
-      getUpdateInfo: () => Promise<UpdateInfoResult | null>;
-      setAutoUpdatesEnabled: (enabled: boolean) => Promise<{ success: boolean }>;
-
-      // Update event listeners
-      onUpdateStatusChanged?: (callback: (status: UpdateStatusResult) => void) => () => void;
-      onUpdateAvailable: (callback: (event: undefined, info: any) => void) => () => void;
-      onUpdateNotAvailable: (callback: (event: undefined, info: any) => void) => () => void;
-      onUpdateDownloaded: (callback: (event: undefined, info: any) => void) => () => void;
-      onUpdateDownloadProgress: (
-        callback: (event: undefined, progressObj: any) => void
-      ) => () => void;
-      onUpdateError: (callback: (event: undefined, error: any) => void) => () => void;
-
       openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
 
       // Hotkey management
       updateHotkey: (key: string) => Promise<{ success: boolean; message: string }>;
       setHotkeyListeningMode?: (enabled: boolean) => Promise<{ success: boolean }>;
       getHotkeyModeInfo?: (hotkey?: string) => Promise<{
-        isUsingGnome: boolean;
-        gnomeHoldReleaseKey?: string | null;
-        gnomeHoldInputAccessDenied?: boolean;
-        isUsingHyprland: boolean;
-        isUsingKDE: boolean;
-        isUsingNativeShortcut: boolean;
         supportsPushToTalk: boolean;
         pushToTalkUnavailableReason: string | null;
-        linuxInputAccessDenied?: boolean;
-        waylandXWaylandOnly?: boolean;
-        compositorBindCommand?: string;
       }>;
-      getHyprlandConfigStatus?: () => Promise<{ canWrite: boolean; path: string } | null>;
-
-      // Wayland paste diagnostics
-      getYdotoolStatus?: () => Promise<{
-        isLinux: boolean;
-        isWayland: boolean;
-        hasYdotool: boolean;
-        hasYdotoold: boolean;
-        hasWtype: boolean;
-        hasWlCopy: boolean;
-        daemonRunning: boolean;
-        hasService: boolean;
-        hasUinput: boolean;
-        hasUdevRule: boolean;
-        hasGroup: boolean;
-        isNixOS: boolean;
-        isKde: boolean;
-        isWlroots: boolean;
-        isCosmic: boolean;
-        requiresWlCopy: boolean;
-      }>;
-
       // Globe key listener for hotkey capture (macOS only)
       onGlobeKeyPressed?: (callback: () => void) => () => void;
       onGlobeKeyReleased?: (callback: () => void) => () => void;
@@ -2184,17 +1889,6 @@ declare global {
         callback: (data: { key: string; value: unknown; persist?: boolean }) => void
       ) => () => void;
       onDictationKeyActive?: (callback: (key: string) => void) => () => void;
-      onWindowsPushToTalkUnavailable?: (
-        callback: (data: { reason: string; message: string; hotkey?: string | null }) => void
-      ) => () => void;
-      getPendingWindowsListenerBlocked?: () => Promise<{
-        reason: string;
-        message: string;
-        hotkey: string | null;
-      } | null>;
-      onLinuxHotkeyUnrecognized?: (callback: (hotkey: string) => void) => () => void;
-      takeLinuxHotkeyRefusals?: () => Promise<{ hotkey: string; error: string }[]>;
-      onLinuxPttPermissionDenied?: (callback: () => void) => () => void;
 
       // Settings shortcut (Cmd+, / Ctrl+,)
       onShowSettings?: (
@@ -2408,8 +2102,6 @@ declare global {
         error?: string;
       }>;
       openLogsFolder: () => Promise<{ success: boolean; error?: string }>;
-      getModelRegistryUpdates: () => Promise<boolean>;
-      setModelRegistryUpdates: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
 
       // FFmpeg availability
       checkFFmpegAvailability: () => Promise<FFmpegAvailabilityResult>;
@@ -2428,7 +2120,6 @@ declare global {
       requestSystemAudioAccess?: () => Promise<SystemAudioAccessResult>;
       openMicrophoneSettings?: () => Promise<{ success: boolean; error?: string }>;
       openSoundInputSettings?: () => Promise<{ success: boolean; error?: string }>;
-      openRecordingDevicesSettings?: () => Promise<{ success: boolean; error?: string }>;
       openAccessibilitySettings?: () => Promise<{ success: boolean; error?: string }>;
       openSystemAudioSettings?: () => Promise<{ success: boolean; error?: string }>;
       openScreenRecordingSettings?: () => Promise<{ success: boolean; error?: string }>;
@@ -2445,7 +2136,6 @@ declare global {
       getModelCacheRoot?: () => Promise<string>;
       openWhisperModelsFolder?: () => Promise<{ success: boolean; error?: string }>;
 
-      // Windows Push-to-Talk notifications
       notifyActivationModeChanged?: (mode: "tap" | "push") => void;
       notifyHotkeyChanged?: (hotkey: string) => void;
       registerMeetingHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
@@ -2710,11 +2400,6 @@ declare global {
         model?: string;
         audioBytesSent?: number;
         asrFinalMs?: number;
-        cleanupStatus?: "complete" | "fallback" | "skipped";
-        cleanupText?: string;
-        cleanupError?: string;
-        cleanup?: Record<string, unknown>;
-        cleanupOptions?: Record<string, unknown>;
         error?: string;
       }>;
       geminiStreamingStop?: () => Promise<{
@@ -2870,7 +2555,6 @@ declare global {
         email: string;
         displayName?: string | null;
       }) => Promise<{ success: boolean }>;
-      getMD5Hash: (text: string) => Promise<string>;
 
       // Meeting transcription (streaming, dual-channel)
       meetingTranscriptionPrepare?: (options: {

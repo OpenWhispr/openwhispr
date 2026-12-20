@@ -113,7 +113,7 @@ test("a window whose first seed loses the race takes the list the other window s
   assert.deepEqual(seeds, ["seeded", "refused"]);
   assert.deepEqual(stored, ["Kubernetes"]);
   // Startup then adds the agent name optimistically; its write never settles here.
-  const withoutAgentName = (words) => words.filter((word) => word !== "OpenWhispr");
+  const withoutAgentName = (words) => words.filter((word) => word !== "LocalWhispr");
   for (const window of [controlPanel, dictation]) {
     assert.deepEqual(
       withoutAgentName(window.store.useSettingsStore.getState().customDictionary),
@@ -152,7 +152,7 @@ test("a refused dictionary delta restores the stored list", async (t) => {
   const { store, storage } = await loadSettingsWindow(t, {
     cachePrefix: "openwhispr-settings-delta-refused-",
     electronAPI: {
-      getDictionary: async () => ["OpenWhispr", "A's word"],
+      getDictionary: async () => ["LocalWhispr", "A's word"],
       getSnippets: async () => [],
       applyDictionaryChanges: async () => ({
         success: false,

@@ -352,49 +352,8 @@ test("a background failure counts toward the limit", async (t) => {
   assert.equal(pending.readPendingLocalModels().cleanup.failedAttempts, 1);
 });
 
-test("a graphics pack still on its way at the quit is fetched on the next launch", async (t) => {
-  const packRequests = [];
-  const { pending } = await relaunchWithPending(
-    t,
-    {},
-    {
-      storage: { pendingLocalGraphicsPackFailures: "0" },
-      api: {
-        getLlamaVulkanStatus: async () => ({ downloaded: false }),
-        downloadLlamaVulkanBinary: async () => {
-          packRequests.push("pack");
-          return { success: true };
-        },
-      },
-    }
-  );
-  assert.deepEqual(packRequests, ["pack"]);
-  assert.equal(pending.hasPendingGraphicsPack(), false);
-});
-
-test("a graphics pack that landed before the quit isn't fetched again", async (t) => {
-  const packRequests = [];
-  const { pending } = await relaunchWithPending(
-    t,
-    {},
-    {
-      storage: { pendingLocalGraphicsPackFailures: "0" },
-      api: {
-        getLlamaVulkanStatus: async () => ({ downloaded: true }),
-        downloadLlamaVulkanBinary: async () => {
-          packRequests.push("pack");
-          return { success: true };
-        },
-      },
-    }
-  );
-  assert.deepEqual(packRequests, []);
-  assert.equal(pending.hasPendingGraphicsPack(), false);
-});
-
 test("right after Proceed the tray leaves the step's queue to fetch its rows", async (t) => {
   let endHandOff;
-  const packRequests = [];
   const { tray, requested } = await relaunchWithPending(
     t,
     {
@@ -402,14 +361,6 @@ test("right after Proceed the tray leaves the step's queue to fetch its rows", a
       assistant: { provider: "qwen", modelId: LLM, resumable: true },
     },
     {
-      storage: { pendingLocalGraphicsPackFailures: "0" },
-      api: {
-        getLlamaVulkanStatus: async () => ({ downloaded: false }),
-        downloadLlamaVulkanBinary: async () => {
-          packRequests.push("pack");
-          return { success: true };
-        },
-      },
       // The step's Proceed starts its queue before the control panel's tray mounts.
       beforeMount: ({ registry }) => {
         void registry.runLocalSetupHandOff(() => new Promise((resolve) => (endHandOff = resolve)));
@@ -417,7 +368,6 @@ test("right after Proceed the tray leaves the step's queue to fetch its rows", a
     }
   );
   assert.deepEqual(requested, [], "one download at a time: the step's queue has them");
-  assert.deepEqual(packRequests, [], "the graphics pack isn't fetched twice");
   await React.act(async () => endHandOff());
   assert.equal(tray.registry.isLocalSetupHandOffRunning(), false);
 });

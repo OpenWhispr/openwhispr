@@ -352,16 +352,14 @@ export const ChatMessage = memo(function ChatMessage({
   onFork,
   onContinue,
 }: ChatMessageProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
 
   const helpEvidence = role === "assistant" ? extractHelpEvidence(toolCalls) : null;
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(
-        helpAnswerPlainText(content, helpEvidence, t, i18n?.resolvedLanguage)
-      );
+      await navigator.clipboard.writeText(helpAnswerPlainText(content, helpEvidence, t));
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {

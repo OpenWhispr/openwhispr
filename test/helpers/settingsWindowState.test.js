@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function load({ platform = "darwin", binary = "/bin/macos-window-bounds", execFile } = {}) {
+function load({ binary = "/bin/macos-window-bounds", execFile } = {}) {
   const calls = [];
   const resolves = [];
   const module = { exports: {} };
@@ -13,7 +13,7 @@ function load({ platform = "darwin", binary = "/bin/macos-window-bounds", execFi
     {
       module,
       exports: module.exports,
-      process: { platform, pid: 4242 },
+      process: { pid: 4242 },
       require: (name) => {
         if (name === "child_process")
           return {
@@ -76,16 +76,6 @@ test("never blocks the guide: the helper runs under a timeout", async () => {
   assert.ok(calls[0].options.timeout > 0);
 });
 
-test("is macOS only, and never spawns anything elsewhere", async () => {
-  const { readSettingsWindowState, calls } = load({
-    platform: "win32",
-    execFile: report({ settings: null, authPrompt: false }),
-  });
-
-  assert.equal(await readSettingsWindowState(), null);
-  assert.equal(calls.length, 0);
-});
-
 test("reports nothing when the helper binary is missing from the bundle", async () => {
   const { readSettingsWindowState, calls } = load({
     binary: null,
@@ -126,10 +116,6 @@ test("reports whether the helper is available so the guide can fall back up fron
   assert.equal(load({ execFile: report({}) }).isSettingsWindowStateAvailable(), true);
   assert.equal(
     load({ binary: null, execFile: report({}) }).isSettingsWindowStateAvailable(),
-    false
-  );
-  assert.equal(
-    load({ platform: "win32", execFile: report({}) }).isSettingsWindowStateAvailable(),
     false
   );
 });

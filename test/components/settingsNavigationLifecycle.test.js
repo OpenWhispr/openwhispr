@@ -24,7 +24,6 @@ test("scoped host survives StrictMode and cannot leak across a real remount", as
         if (type === "keydown" && keydown === listener) keydown = null;
       },
       electronAPI: {
-        getPlatform: () => "linux",
         getSettingsDocumentId: async () => 1,
         setSettingsHostReady(id, ready) {
           hostId = ready ? id : null;
@@ -76,7 +75,7 @@ test("scoped host survives StrictMode and cannot leak across a real remount", as
     null,
     "changing the initial seed does not reopen an existing host"
   );
-  await React.act(async () => keydown({ ctrlKey: true, key: ",", preventDefault() {} }));
+  await React.act(async () => keydown({ metaKey: true, key: ",", preventDefault() {} }));
   assert.equal(navigation.getState().section, "general");
   await React.act(async () => actions.setSettingsOpen(false));
   await React.act(async () => fromMain({ hostId, requestId: 1 }));

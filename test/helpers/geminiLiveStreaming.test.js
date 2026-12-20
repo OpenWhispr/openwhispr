@@ -6,14 +6,10 @@ const {
   GeminiLiveStreaming,
   buildGeminiLiveUrl,
   closeFrameError,
-  isAllowedGeminiGatewayUrl,
-  resolveGeminiLiveModel,
-  GEMINI_GATEWAY_PROTOCOL,
   MAX_MEETING_COMPLETED_SEGMENTS,
   MAX_WARM_SOCKET_AGE_MS,
   SESSION_ROTATE_AGE_MS,
   SESSION_FORCE_ROTATE_AGE_MS,
-  GATEWAY_MEETING_PREEMPT_MS,
 } = require("../../src/helpers/geminiLiveStreaming");
 const { computePcm16Rms } = require("../../src/utils/audioUtils");
 const { PcmResampler } = require("../../src/helpers/pcmResampler");
@@ -56,7 +52,7 @@ async function withServer(run, script) {
 
 const audioFrames = (received) => received.filter((message) => message.realtimeInput?.audio);
 
-test("live registry IDs reach the Gemini setup message while managed models stay fixed", async (t) => {
+test("live registry IDs reach the Gemini setup message", async (t) => {
   const store = require("../../src/models/registryData.js");
   const old = store.getRegistrySnapshot();
   const next = structuredClone(old.data);
@@ -76,22 +72,13 @@ test("live registry IDs reach the Gemini setup message while managed models stay
     await streaming.connect({ token: "key", mode: "byok", model: "registry-google-live" });
     assert.equal(received[0].setup.model, "models/registry-google-live");
     assert.equal(streaming.currentModel, "registry-google-live");
-    assert.equal(
-      streaming.buildSetupMessage({ mode: "openwhispr", model: "registry-google-live" }).setup
-        .model,
-      "models/gemini-3.5-transcribe-live"
-    );
   });
 });
 
-test("url: the two Live methods are auth-disjoint and pinned per mode", () => {
+test("url: the user's key opens Google's Live method directly", () => {
   assert.equal(
-    buildGeminiLiveUrl({ mode: "byok", token: "AI-KEY" }),
+    buildGeminiLiveUrl({ token: "AI-KEY" }),
     "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=AI-KEY"
-  );
-  assert.equal(
-    buildGeminiLiveUrl({ mode: "openwhispr", token: "auth_tokens/abc" }),
-    "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=auth_tokens/abc"
   );
 });
 
@@ -225,7 +212,7 @@ test("audio: a dictation shorter than the handshake still reaches the wire", asy
 
 test("setup: a non-Gemini model id never reaches the wire", async () => {
   const streaming = new GeminiLiveStreaming();
-  // Managed dictation carries the BYOK default, which is an OpenAI id.
+  // A model left over from another provider is an OpenAI id.
   assert.equal(
     streaming.buildSetupMessage({ model: "gpt-4o-mini-transcribe" }).setup.model,
     "models/gemini-3.5-transcribe-live"
@@ -234,44 +221,6 @@ test("setup: a non-Gemini model id never reaches the wire", async () => {
     streaming.buildSetupMessage({ model: "gemini-3.5-transcribe-live" }).setup.model,
     "models/gemini-3.5-transcribe-live"
   );
-  assert.equal(
-    streaming.buildSetupMessage({ mode: "openwhispr", model: "gemini-transcribe-live-1" }).setup
-      .model,
-    "models/gemini-transcribe-live-1"
-  );
-  // Direct ephemeral-token fallback: server-returned resolvedModel overrides stale client model.
-  assert.equal(
-    streaming.buildSetupMessage({
-      mode: "openwhispr",
-      model: "gemini-3.5-transcribe-live",
-      resolvedModel: "gemini-transcribe-live-1",
-    }).setup.model,
-    "models/gemini-transcribe-live-1"
-  );
-  // Batch Gemini IDs and non-Gemini gateway backend IDs never leak into Live setup.model.
-  for (const invalidLiveId of [
-    "gemini-3.5-transcribe",
-    "gemini-transcribe-1",
-    "MAI-Transcribe-2-Streaming",
-  ]) {
-    assert.equal(
-      resolveGeminiLiveModel({ mode: "openwhispr", resolvedModel: invalidLiveId }),
-      "gemini-3.5-transcribe-live"
-    );
-  }
-});
-
-test("managed direct ephemeral token connect sends server-returned gemini-transcribe-live-1 in setup", async () => {
-  await withServer(async ({ streaming, received }) => {
-    await streaming.connect({
-      token: "auth_tokens/ephemeral-live1",
-      mode: "openwhispr",
-      model: "gemini-3.5-transcribe-live",
-      resolvedModel: "gemini-transcribe-live-1",
-    });
-    assert.equal(received[0].setup.model, "models/gemini-transcribe-live-1");
-    assert.equal(streaming.currentModel, "gemini-transcribe-live-1");
-  });
 });
 
 test("audio: cold-start buffering is bounded at three seconds of PCM", async () => {
@@ -643,36 +592,11 @@ test("a partial that restates the finalized turns adds only the open turn", asyn
   );
 });
 
-test("errors: a spent managed token is re-minted once and the session survives", async () => {
-  await withServer(
-    async ({ streaming, urls }) => {
-      await streaming.connect({
-        token: "auth_tokens/spent",
-        mode: "openwhispr",
-        refreshToken: async () => "auth_tokens/fresh",
-      });
-      assert.equal(streaming.isConnected, true);
-      assert.deepEqual(urls, ["/?t=auth_tokens/spent", "/?t=auth_tokens/fresh"]);
-    },
-    (socket, _message, connectionCount) => {
-      if (connectionCount === 1) {
-        socket.close(1011, "Token has been used too many times");
-        return;
-      }
-      socket.send(JSON.stringify({ setupComplete: {} }));
-    }
-  );
-});
-
-test("errors: byok never retries a 1011 close (there is no token to re-mint)", async () => {
+test("errors: a 1011 close is never retried (there is no token to re-mint)", async () => {
   await withServer(
     async ({ streaming, urls }) => {
       await assert.rejects(
-        streaming.connect({
-          token: "key",
-          mode: "byok",
-          refreshToken: async () => "unused",
-        }),
+        streaming.connect({ token: "key", mode: "byok" }),
         (err) => err.code === "AUTH_EXPIRED"
       );
       assert.equal(urls.length, 1);
@@ -828,11 +752,7 @@ test("warm socket age guard expires at MAX_WARM_SOCKET_AGE_MS and rotates cleanl
     `ws://127.0.0.1:${server.address().port}/?t=${token}`;
 
   try {
-    await streaming.connect({
-      token: "tok-1",
-      mode: "openwhispr",
-      refreshToken: async () => "tok-2",
-    });
+    await streaming.connect({ token: "tok-1", mode: "byok" });
     assert.equal(streaming.isWarmReusable(), true);
     clock += MAX_WARM_SOCKET_AGE_MS;
     assert.equal(streaming.isWarmReusable(), false);
@@ -857,294 +777,9 @@ test("warm socket age guard expires at MAX_WARM_SOCKET_AGE_MS and rotates cleanl
   }
 });
 
-test("regional gateway validates URL allowlist, sends auth subprotocol, and awaits inline cleanup", async () => {
-  assert.equal(
-    isAllowedGeminiGatewayUrl(
-      "wss://openwhispr-gemini-stt-us-1038843736224.us-east4.run.app/v1/gemini/live"
-    ),
-    true
-  );
-  assert.equal(isAllowedGeminiGatewayUrl("wss://orukeet.gizmovoice.ai/v1/gemini/live"), true);
-  assert.equal(isAllowedGeminiGatewayUrl("http://evil.example.com/ws"), false);
-  assert.equal(isAllowedGeminiGatewayUrl("wss://evil.example.com/ws"), false);
-  assert.equal(
-    isAllowedGeminiGatewayUrl(
-      "wss://openwhispr-gemini-stt-us-123.run.app/v1/gemini/live?leak=secret"
-    ),
-    false
-  );
-
-  const server = new WebSocketServer({
-    host: "127.0.0.1",
-    port: 0,
-    handleProtocols: (protocols) =>
-      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
-  });
-  await new Promise((resolve) => server.once("listening", resolve));
-  let seenProtocols = "";
-  server.on("connection", (socket, req) => {
-    seenProtocols = req.headers["sec-websocket-protocol"] || "";
-    socket.on("message", (raw) => {
-      const msg = JSON.parse(raw.toString());
-      if (msg.setup) {
-        socket.send(JSON.stringify({ setupComplete: {} }));
-        return;
-      }
-      if (msg.realtimeInput?.audioStreamEnd) {
-        socket.send(
-          JSON.stringify({ serverContent: { inputTranscription: { text: "um hello world" } } })
-        );
-        socket.send(
-          JSON.stringify({
-            serverContent: {
-              generationComplete: true,
-              asrMetadata: { backend: "azure-mai-streaming", model: "MAI-Transcribe-2-Streaming" },
-            },
-          })
-        );
-        setTimeout(() => {
-          socket.send(
-            JSON.stringify({
-              serverContent: {
-                cleanup: {
-                  status: "complete",
-                  text: "Hello, world.",
-                  model: "gemma-4-31b",
-                  processingMs: 185,
-                  inputTokens: 42,
-                  outputTokens: 4,
-                  receipt: "eyJ2IjoxfQ.sig",
-                },
-              },
-            })
-          );
-        }, 40);
-      }
-    });
-  });
-
-  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
-  const streaming = new GeminiLiveStreaming();
-  try {
-    await streaming.connect({
-      mode: "openwhispr",
-      token: "gw_signed_session_token_123456",
-      websocketUrl: gatewayUrl,
-      expectCleanup: true,
-    });
-    assert.match(seenProtocols, /openwhispr\.gemini\.v1/);
-    assert.match(seenProtocols, /auth\.gw_signed_session_token_123456/);
-    streaming.sendAudio(LOUD_FRAME);
-    const finalized = await streaming.finalizeAndWait();
-    assert.equal(finalized.text, "um hello world");
-    assert.equal(typeof finalized.asrFinalMs, "number");
-    assert.equal(finalized.cleanup?.status, "complete");
-    assert.equal(finalized.cleanup?.text, "Hello, world.");
-    assert.equal(finalized.cleanup?.model, "gemma-4-31b");
-    assert.equal(streaming.currentModel, "MAI-Transcribe-2-Streaming");
-    assert.deepEqual(await streaming.disconnect(), { text: "um hello world" });
-  } finally {
-    streaming.cleanup();
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
-
-test("gateway inline cleanup resolves turn wait immediately when >=3 noise frames reopened a settled turn", async () => {
-  const server = new WebSocketServer({
-    host: "127.0.0.1",
-    port: 0,
-    handleProtocols: (protocols) =>
-      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
-  });
-  await new Promise((resolve) => server.once("listening", resolve));
-  server.on("connection", (socket) => {
-    let sentInitialTurn = false;
-    socket.on("message", (raw) => {
-      const msg = JSON.parse(raw.toString());
-      if (msg.setup) {
-        socket.send(JSON.stringify({ setupComplete: {} }));
-        return;
-      }
-      if (msg.realtimeInput?.audio && !sentInitialTurn) {
-        sentInitialTurn = true;
-        socket.send(
-          JSON.stringify({
-            serverContent: { inputTranscription: { text: "settled before noise" } },
-          })
-        );
-        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
-        return;
-      }
-      if (msg.realtimeInput?.audioStreamEnd) {
-        // Gateway TURN_SETTLE_TIMEOUT_MS dispatches cleanup directly without a second generationComplete.
-        setTimeout(() => {
-          socket.send(
-            JSON.stringify({
-              serverContent: {
-                cleanup: {
-                  status: "complete",
-                  text: "Settled before noise.",
-                  model: "gemma-4-31b",
-                  processingMs: 35,
-                },
-              },
-            })
-          );
-        }, 60);
-      }
-    });
-  });
-
-  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
-  const streaming = new GeminiLiveStreaming();
-  try {
-    await streaming.connect({
-      mode: "openwhispr",
-      token: "gw_signed_session_token_reopen",
-      websocketUrl: gatewayUrl,
-      expectCleanup: true,
-    });
-    streaming.sendAudio(Buffer.alloc(1600, 1));
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.equal(streaming._turnEnded, true);
-
-    // >=3 loud frames of trailing room noise clear _reopenedWithoutPartial without new speech.
-    streaming.sendAudio(LOUD_FRAME);
-    streaming.sendAudio(LOUD_FRAME);
-    streaming.sendAudio(LOUD_FRAME);
-    assert.equal(streaming._turnEnded, false);
-    assert.equal(streaming._reopenedWithoutPartial, false);
-
-    const start = Date.now();
-    const finalized = await streaming.finalizeAndWait();
-    const elapsed = Date.now() - start;
-
-    assert.ok(elapsed < 500, `expected cleanup to end turn wait (<500ms), got ${elapsed}ms`);
-    assert.equal(finalized.text, "settled before noise");
-    assert.equal(finalized.cleanup?.status, "complete");
-    assert.equal(finalized.cleanup?.text, "Settled before noise.");
-  } finally {
-    streaming.cleanup();
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
-
-test("rotated gateway session disables inline cleanup so partial post-rotation cleanup never overwrites full transcript", async () => {
-  let clock = 2_000_000;
-  const server = new WebSocketServer({
-    host: "127.0.0.1",
-    port: 0,
-    handleProtocols: (protocols) =>
-      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
-  });
-  await new Promise((resolve) => server.once("listening", resolve));
-  let connections = 0;
-  let conn2Replied = false;
-  const conn1StreamEnds = [];
-  server.on("connection", (socket) => {
-    const conn = ++connections;
-    socket.on("message", (raw) => {
-      const msg = JSON.parse(raw.toString());
-      if (msg.setup) {
-        socket.send(JSON.stringify({ setupComplete: {} }));
-        return;
-      }
-      if (conn === 1 && msg.realtimeInput?.audio) {
-        socket.send(
-          JSON.stringify({
-            serverContent: { inputTranscription: { text: "First nine minutes of ideas." } },
-          })
-        );
-        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
-      }
-      if (conn === 1 && msg.realtimeInput?.audioStreamEnd) {
-        conn1StreamEnds.push(msg.realtimeInput);
-      }
-      if (conn === 2 && msg.realtimeInput?.audio && !conn2Replied) {
-        conn2Replied = true;
-        socket.send(
-          JSON.stringify({
-            serverContent: { inputTranscription: { text: "Final two minutes." } },
-          })
-        );
-        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
-      }
-      if (conn === 2 && msg.realtimeInput?.audioStreamEnd) {
-        // Even if an older gateway still sends inline cleanup for conn 2's partial slice,
-        // the desktop client must discard it and hand the full stitched transcript to /api/reason.
-        socket.send(
-          JSON.stringify({
-            serverContent: {
-              cleanup: {
-                status: "complete",
-                text: "Final two minutes.",
-                model: "gemma-4-31b",
-                processingMs: 50,
-              },
-            },
-          })
-        );
-      }
-    });
-  });
-
-  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
-  const streaming = new GeminiLiveStreaming({ now: () => clock });
-  const refreshCalls = [];
-
-  try {
-    await streaming.connect({
-      mode: "openwhispr",
-      token: "gw_token_initial_123456",
-      websocketUrl: gatewayUrl,
-      expectCleanup: true,
-      refreshToken: async (opts) => {
-        refreshCalls.push(opts);
-        return {
-          token: "gw_token_rotated_123456",
-          websocketUrl: gatewayUrl,
-          cleanup: true,
-        };
-      },
-    });
-
-    streaming.sendAudio(LOUD_FRAME);
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.equal(streaming._turnEnded, true);
-
-    clock += SESSION_ROTATE_AGE_MS + 1000;
-    assert.equal(streaming.sendAudio(FRAME), false);
-    await new Promise((resolve) => setTimeout(resolve, 80));
-
-    assert.equal(connections, 2);
-    assert.deepEqual(refreshCalls, [{ rotated: true }]);
-    assert.equal(
-      conn1StreamEnds.length,
-      0,
-      "settled outgoing socket rotates without sending audioStreamEnd"
-    );
-    assert.equal(streaming._expectGatewayCleanup, false);
-
-    streaming.sendAudio(LOUD_FRAME);
-    await new Promise((resolve) => setTimeout(resolve, 30));
-
-    const finalized = await streaming.finalizeAndWait();
-    assert.equal(finalized.text, "First nine minutes of ideas. Final two minutes.");
-    assert.equal(finalized.cleanup, null);
-  } finally {
-    streaming.cleanup();
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
-
-test("continuous speech force-rotates at SESSION_FORCE_ROTATE_AGE_MS with skipCleanup", async () => {
+test("continuous speech force-rotates at SESSION_FORCE_ROTATE_AGE_MS", async () => {
   let clock = 3_000_000;
-  const server = new WebSocketServer({
-    host: "127.0.0.1",
-    port: 0,
-    handleProtocols: (protocols) =>
-      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
-  });
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await new Promise((resolve) => server.once("listening", resolve));
   let connections = 0;
   let conn2Replied = false;
@@ -1186,20 +821,10 @@ test("continuous speech force-rotates at SESSION_FORCE_ROTATE_AGE_MS with skipCl
     });
   });
 
-  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
   const streaming = new GeminiLiveStreaming({ now: () => clock });
+  streaming.buildWebSocketUrl = () => `ws://127.0.0.1:${server.address().port}/ws`;
   try {
-    await streaming.connect({
-      mode: "openwhispr",
-      token: "gw_token_nonstop_123456",
-      websocketUrl: gatewayUrl,
-      expectCleanup: true,
-      refreshToken: async () => ({
-        token: "gw_token_nonstop_2_123456",
-        websocketUrl: gatewayUrl,
-        cleanup: false,
-      }),
-    });
+    await streaming.connect({ mode: "byok", token: "byok-key" });
 
     streaming.sendAudio(LOUD_FRAME);
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -1216,21 +841,20 @@ test("continuous speech force-rotates at SESSION_FORCE_ROTATE_AGE_MS with skipCl
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     assert.equal(connections, 2);
-    assert.deepEqual(conn1StreamEnds, [{ audioStreamEnd: true, skipCleanup: true }]);
+    assert.deepEqual(conn1StreamEnds, [{ audioStreamEnd: true }]);
 
     streaming.sendAudio(LOUD_FRAME);
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     const finalized = await streaming.finalizeAndWait();
     assert.equal(finalized.text, "Talking nonstop without pause. Still going after rotation.");
-    assert.equal(finalized.cleanup, null);
   } finally {
     streaming.cleanup();
     await new Promise((resolve) => server.close(resolve));
   }
 });
 
-test("in-flight rotation awaits token refresh on stop, preserves buffered audio, omits skipCleanup on BYOK, and aborts cleanly on cancel", async () => {
+test("a stop during an in-flight rotation waits for it and keeps the audio buffered meanwhile", async () => {
   let clock = 4_000_000;
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await new Promise((resolve) => server.once("listening", resolve));
@@ -1284,34 +908,8 @@ test("in-flight rotation awaits token refresh on stop, preserves buffered audio,
     // Stop immediately while _rotateBeforeSessionCap is still in flight!
     const stopped = await streaming.disconnect({ commit: true });
     assert.equal(connections, 2);
-    assert.deepEqual(
-      byokStreamEnds,
-      [{ audioStreamEnd: true }],
-      "BYOK direct socket must never receive gateway-only skipCleanup field"
-    );
+    assert.deepEqual(byokStreamEnds, [{ audioStreamEnd: true }]);
     assert.equal(stopped.text, "BYOK nonstop. Buffered during rotation.");
-
-    // Also verify cancel (commit: false) during a slow refreshToken never opens a rogue socket.
-    let cancelClock = 5_000_000;
-    const cancelStream = new GeminiLiveStreaming({ now: () => cancelClock });
-    cancelStream.buildWebSocketUrl = () => `ws://127.0.0.1:${server.address().port}/ws`;
-    await cancelStream.connect({
-      mode: "openwhispr",
-      token: "m1",
-      refreshToken: async () => {
-        await new Promise((resolve) => setTimeout(resolve, 60));
-        return "m2";
-      },
-    });
-    cancelStream._turnEnded = true;
-    cancelClock += SESSION_ROTATE_AGE_MS + 1000;
-    const beforeCancelConns = connections;
-    assert.equal(cancelStream.sendAudio(FRAME), false);
-    await new Promise((resolve) => setTimeout(resolve, 15));
-    await cancelStream.disconnect({ commit: false });
-    await new Promise((resolve) => setTimeout(resolve, 70));
-    assert.equal(connections, beforeCancelConns, "cancelled rotation must not open a new socket");
-    assert.equal(cancelStream.isConnected, false);
   } finally {
     streaming.cleanup();
     await new Promise((resolve) => server.close(resolve));
@@ -1356,14 +954,9 @@ test("PcmResampler 24k->16k passes speech frequencies and attenuates aliasing fr
   assert.ok(aliasGain < 0.02, `expected strong attenuation at 10kHz, got gain=${aliasGain}`);
 });
 
-test("meeting mode: downsamples 24k->16k, flushes tail on stop without double-emitting, strips restated suffixes, and keeps gateway open past 8.5 min", async () => {
+test("meeting mode: downsamples 24k->16k, flushes tail on stop without double-emitting, strips restated suffixes, and asks for renewal past 8.5 min", async () => {
   let clock = 10_000_000;
-  const server = new WebSocketServer({
-    host: "127.0.0.1",
-    port: 0,
-    handleProtocols: (protocols) =>
-      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
-  });
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await new Promise((resolve) => server.once("listening", resolve));
   let connections = 0;
   const received = [];
@@ -1442,8 +1035,8 @@ test("meeting mode: downsamples 24k->16k, flushes tail on stop without double-em
     });
   });
 
-  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
   const streaming = new GeminiLiveStreaming({ now: () => clock });
+  streaming.buildWebSocketUrl = () => `ws://127.0.0.1:${server.address().port}/ws`;
   const finals = [];
   const partials = [];
   let expiredCalls = 0;
@@ -1453,19 +1046,17 @@ test("meeting mode: downsamples 24k->16k, flushes tail on stop without double-em
 
   try {
     await streaming.connect({
-      mode: "openwhispr",
-      token: "gw_meeting_session_token_123456",
-      gatewayUrl,
+      mode: "byok",
+      token: "byok-key",
       meetingMode: true,
       inputSampleRate: 24000,
       streamLabel: "mic",
-      keyterms: ["OpenWhispr", "Priya Nair"],
-      omitLanguage: true,
+      keyterms: ["LocalWhispr", "Priya Nair"],
     });
 
     assert.deepEqual(received[0].setup.inputAudioTranscription, {
       mode: "VERBATIM",
-      customVocabulary: ["OpenWhispr", "Priya Nair"],
+      customVocabulary: ["LocalWhispr", "Priya Nair"],
     });
 
     // Even a tiny sub-lookahead first chunk (< 32 samples) anchors sessionStartedAt and increments caller audioBytesSent.
@@ -1491,22 +1082,17 @@ test("meeting mode: downsamples 24k->16k, flushes tail on stop without double-em
     ]);
     assert.deepEqual(partials, ["Fourth partial", "Rotated partial"]);
 
-    // Gateway session disables client-side rotation and 8.5-min proactive expiry,
-    // then proactively requests Cloud Run socket renewal at 55 minutes (before 60-min LB cap).
+    // A meeting never rotates its own socket: past 8.5 minutes it asks the
+    // meeting layer for a renewal, once, and keeps sending meanwhile.
     clock += SESSION_ROTATE_AGE_MS + 60_000;
     const tailSpeech = makeSinePcm16(24000, 900, 50, 12000);
     assert.equal(sendMeetingStreamingAudio(streaming, tailSpeech, 500_000 + 600_000), true);
     await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.equal(connections, 1, "gateway session must not self-rotate client-side");
-    assert.equal(expiredCalls, 0, "gateway session must not fire onSessionExpired at 8.5 min");
-
-    clock += GATEWAY_MEETING_PREEMPT_MS;
-    const preEmptSilence = Buffer.alloc(0);
-    assert.equal(sendMeetingStreamingAudio(streaming, preEmptSilence, 500_000 + 3_400_000), true);
-    assert.equal(expiredCalls, 0, "zero-byte flush alone does not fire pre-empt");
+    assert.equal(connections, 1, "the meeting layer reconnects, not the client");
+    assert.equal(expiredCalls, 1);
     const tinyCheck = Buffer.alloc(2, 0);
-    assert.equal(sendMeetingStreamingAudio(streaming, tinyCheck, 500_000 + 3_400_050), true);
-    assert.equal(expiredCalls, 1, "gateway session fires proactive onSessionExpired at 55 min");
+    assert.equal(sendMeetingStreamingAudio(streaming, tinyCheck, 500_000 + 600_050), true);
+    assert.equal(expiredCalls, 1, "renewal is asked for once");
 
     // Stop flushes PcmResampler lookahead so total wire samples equal exact 2/3 of 24 kHz input,
     // awaits the final turn, and never double-emits the final segment.
@@ -1628,7 +1214,7 @@ test("meeting mode direct BYOK: speech-onset timestamps on quiet system audio, p
   }
 });
 
-test("GeminiLiveStreaming anchors gateway speech offsets to captureClock.firstSampleAt rather than stale sessionStartedAt", () => {
+test("GeminiLiveStreaming anchors speech offsets to captureClock.firstSampleAt rather than stale sessionStartedAt", () => {
   const streaming = new GeminiLiveStreaming({ now: () => 500_000 });
   const finals = [];
   streaming.meetingMode = true;
@@ -1698,53 +1284,19 @@ test("C3: disconnect cancels in-flight connect pendingReject before cleanup on c
 });
 
 test("H1: closeFrameError tags transient close frames with networkCode", () => {
-  const transient1011 = closeFrameError(1011, "Upstream unavailable", { isGateway: true });
+  const transient1011 = closeFrameError(1011, "Upstream unavailable");
   assert.equal(transient1011.code, "TRANSIENT_CLOSE");
   assert.equal(transient1011.networkCode, "UPSTREAM_UNAVAILABLE");
 
-  const auth1011 = closeFrameError(1011, "Token expired", { isGateway: true });
+  const auth1011 = closeFrameError(1011, "Token expired");
   assert.equal(auth1011.code, "AUTH_EXPIRED");
   assert.equal(auth1011.networkCode, undefined);
 
-  const drop1006 = closeFrameError(1006, "", { isGateway: true });
+  const drop1006 = closeFrameError(1006, "");
   assert.equal(drop1006.networkCode, "ECONNRESET");
 
-  const restart1012 = closeFrameError(1012, "Service restart", { isGateway: true });
+  const restart1012 = closeFrameError(1012, "Service restart");
   assert.equal(restart1012.networkCode, "UPSTREAM_UNAVAILABLE");
-});
-
-test("M1: _awaitTurnEnd skips 800ms meeting silence short-probe on gateway sessions", async () => {
-  const gateway = new GeminiLiveStreaming();
-  gateway.meetingMode = true;
-  gateway._isGatewaySession = true;
-  gateway._consecutiveSilentAudioMs = 1000;
-  gateway._audioStreamEndSentAt = Date.now();
-  gateway._reopenedWithoutPartial = false;
-
-  setTimeout(() => {
-    gateway._resolveTurnEnd();
-  }, 950);
-  const start = Date.now();
-  await gateway._awaitTurnEnd();
-  const settledAt = Date.now() - start;
-  assert.ok(
-    settledAt >= 880,
-    `gateway session should wait past 800ms probe, settled in ${settledAt}ms`
-  );
-
-  // Non-gateway direct meeting session still takes the 800ms short-probe.
-  const direct = new GeminiLiveStreaming();
-  direct.meetingMode = true;
-  direct._isGatewaySession = false;
-  direct._consecutiveSilentAudioMs = 1000;
-  direct._audioStreamEndSentAt = Date.now();
-  const directStart = Date.now();
-  await direct._awaitTurnEnd();
-  const directElapsed = Date.now() - directStart;
-  assert.ok(
-    directElapsed < 1300,
-    `direct meeting session should short-probe at ~800ms, took ${directElapsed}ms`
-  );
 });
 
 test("M2: meeting mic uses 0.008 RMS reopen threshold while dictation uses 0.012", () => {
@@ -1770,142 +1322,6 @@ test("M2: meeting mic uses 0.008 RMS reopen threshold while dictation uses 0.012
   const dictation = makeConnected({ meetingMode: false, streamLabel: null });
   dictation.sendAudio(midFrame, 1000);
   assert.equal(dictation._turnEnded, true, "dictation should stay closed at 0.0095 RMS");
-});
-
-test("L12 & R1-M5: connect 1011 retry and rotation clear stale targetLanguage/omitLanguage/gateway fields and abort on disconnect", async () => {
-  const retryClient = new GeminiLiveStreaming();
-  const openCalls = [];
-  retryClient._openSocket = async (opts) => {
-    openCalls.push(opts);
-    if (openCalls.length === 1) {
-      throw Object.assign(new Error("transient"), {
-        code: "TRANSIENT_CLOSE",
-        networkCode: "UPSTREAM_UNAVAILABLE",
-      });
-    }
-  };
-
-  // Object refresh without targetLanguage/omitLanguage clears stale values from initial options.
-  await retryClient.connect({
-    mode: "openwhispr",
-    token: "tok_1234567890123456",
-    gatewayUrl: "wss://old.openwhispr.com/v1/gemini/live",
-    resolvedModel: "gemini-3.5-transcribe-live",
-    targetLanguage: "es",
-    omitLanguage: true,
-    refreshToken: async () => ({
-      token: "tok_refreshed_123456",
-      gatewayUrl: "wss://new.openwhispr.com/v1/gemini/live",
-      model: "MAI-Transcribe-2-Streaming",
-    }),
-  });
-
-  assert.equal(openCalls.length, 2);
-  assert.equal(retryClient.currentModel, "MAI-Transcribe-2-Streaming");
-  assert.equal(openCalls[1].gatewayUrl, "wss://new.openwhispr.com/v1/gemini/live");
-  assert.equal(openCalls[1].websocketUrl, "wss://new.openwhispr.com/v1/gemini/live");
-  assert.equal(openCalls[1].targetLanguage, undefined);
-  assert.equal(openCalls[1].omitLanguage, undefined);
-
-  // String-token fallback clears gatewayUrl, websocketUrl, resolvedModel, expectCleanup, targetLanguage, omitLanguage.
-  const stringFallbackClient = new GeminiLiveStreaming();
-  const stringOpenCalls = [];
-  stringFallbackClient._openSocket = async (opts) => {
-    stringOpenCalls.push(opts);
-    if (stringOpenCalls.length === 1) {
-      throw Object.assign(new Error("transient"), { code: "AUTH_EXPIRED" });
-    }
-  };
-  await stringFallbackClient.connect({
-    mode: "openwhispr",
-    token: "tok_1234567890123456",
-    gatewayUrl: "wss://old.openwhispr.com/v1/gemini/live",
-    websocketUrl: "wss://old.openwhispr.com/v1/gemini/live",
-    resolvedModel: "MAI-Transcribe-2-Streaming",
-    expectCleanup: true,
-    targetLanguage: "es",
-    omitLanguage: true,
-    refreshToken: async () => "auth_tokens/direct_ephemeral_token",
-  });
-  assert.equal(stringOpenCalls.length, 2);
-  assert.equal(stringOpenCalls[1].token, "auth_tokens/direct_ephemeral_token");
-  assert.equal(stringOpenCalls[1].gatewayUrl, undefined);
-  assert.equal(stringOpenCalls[1].websocketUrl, undefined);
-  assert.equal(stringOpenCalls[1].resolvedModel, undefined);
-  assert.equal(stringOpenCalls[1].expectCleanup, false);
-  assert.equal(stringOpenCalls[1].targetLanguage, undefined);
-  assert.equal(stringOpenCalls[1].omitLanguage, undefined);
-  assert.equal(stringFallbackClient._isGatewaySession, false);
-  assert.equal(stringFallbackClient._expectGatewayCleanup, false);
-
-  // Rotation applies explicit targetLanguage/omitLanguage and clears stale ones when omitted.
-  const rotateClient = new GeminiLiveStreaming();
-  const connectCalls = [];
-  rotateClient.connect = async (opts) => {
-    connectCalls.push(opts);
-  };
-  rotateClient._connectOptions = {
-    mode: "openwhispr",
-    token: "tok_old_123456789012",
-    gatewayUrl: "wss://old.openwhispr.com/v1/gemini/live",
-    websocketUrl: "wss://old.openwhispr.com/v1/gemini/live",
-    targetLanguage: "de",
-    omitLanguage: false,
-    refreshToken: async () => ({
-      token: "tok_rot_123456789012",
-      gatewayUrl: "wss://rotated.openwhispr.com/v1/gemini/live",
-      model: "MAI-Transcribe-2-Streaming",
-      targetLanguage: "fr",
-      omitLanguage: true,
-    }),
-  };
-  await rotateClient._rotateBeforeSessionCap();
-  assert.equal(connectCalls.length, 1);
-  assert.equal(connectCalls[0].gatewayUrl, "wss://rotated.openwhispr.com/v1/gemini/live");
-  assert.equal(connectCalls[0].websocketUrl, "wss://rotated.openwhispr.com/v1/gemini/live");
-  assert.equal(connectCalls[0].resolvedModel, "MAI-Transcribe-2-Streaming");
-  assert.equal(connectCalls[0].targetLanguage, "fr");
-  assert.equal(connectCalls[0].omitLanguage, true);
-
-  rotateClient._connectOptions = {
-    ...rotateClient._connectOptions,
-    targetLanguage: "fr",
-    omitLanguage: true,
-    refreshToken: async () => ({
-      token: "tok_rot_2_1234567890",
-      gatewayUrl: "wss://rotated2.openwhispr.com/v1/gemini/live",
-      model: "MAI-Transcribe-2-Streaming",
-    }),
-  };
-  await rotateClient._rotateBeforeSessionCap();
-  assert.equal(connectCalls.length, 2);
-  assert.equal(connectCalls[1].targetLanguage, undefined);
-  assert.equal(connectCalls[1].omitLanguage, undefined);
-
-  // Disconnect while refreshToken() is pending during 1011 retry aborts without opening an orphan socket.
-  const cancelledClient = new GeminiLiveStreaming();
-  let cancelledOpenCount = 0;
-  let resolveRefresh;
-  cancelledClient._openSocket = async () => {
-    cancelledOpenCount += 1;
-    if (cancelledOpenCount === 1) {
-      throw Object.assign(new Error("transient"), { code: "TRANSIENT_CLOSE" });
-    }
-  };
-  const pendingConnect = cancelledClient.connect({
-    mode: "openwhispr",
-    token: "tok_1234567890123456",
-    refreshToken: () =>
-      new Promise((resolve) => {
-        resolveRefresh = resolve;
-      }),
-  });
-  await new Promise((resolve) => setImmediate(resolve));
-  await cancelledClient.disconnect({ commit: false });
-  resolveRefresh({ token: "tok_late_123456789012" });
-  await assert.rejects(pendingConnect, /Realtime connection cancelled/);
-  assert.equal(cancelledOpenCount, 1, "must not open a second socket after disconnect");
-  assert.equal(cancelledClient.bufferingAudio, false);
 });
 
 const meetingTurn = (now) => {
@@ -2022,211 +1438,6 @@ test("dictation finals carry no sentence times", () => {
   assert.equal(calls[0][3], undefined);
 });
 
-test("online speakerDiarization extension: sent only on gateway, omitted on direct Google/BYOK URLs, maps captureClock offsets, and carries seedSpeakers across 55m rotation", async () => {
-  const makeVec192 = (axis) => {
-    const vec = new Float32Array(192);
-    vec[axis] = 1;
-    return vec;
-  };
-  const vec0 = makeVec192(0);
-  const vec1 = makeVec192(1);
-  const encodeVec = (v) => Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString("base64");
-
-  // 1) Direct BYOK and direct Google constrained URLs MUST NEVER include setup.speakerDiarization!
-  const directClient = new GeminiLiveStreaming();
-  directClient.speakerDiarizationOptions = { enabled: true, maxSpeakers: 6 };
-  const byokSetup = directClient._buildSetupMessage({
-    mode: "byok",
-    token: "AIzaDirectKey1234567890",
-    speakerDiarizationOptions: { enabled: true, maxSpeakers: 6 },
-  });
-  assert.equal(byokSetup.setup.speakerDiarization, undefined, "never sent on BYOK Google URL");
-
-  const constrainedSetup = directClient._buildSetupMessage({
-    mode: "openwhispr",
-    token: "ya29.direct_constrained_token_12345",
-    speakerDiarizationOptions: { enabled: true, maxSpeakers: 6 },
-  });
-  assert.equal(
-    constrainedSetup.setup.speakerDiarization,
-    undefined,
-    "never sent on direct Google constrained URL without gatewayUrl"
-  );
-
-  // 2) Gateway WebSocket session: sends setup.speakerDiarization, activates on setupComplete,
-  // maps speakerIdentification offsets via captureClock, fires onSpeakerSummary, and carries
-  // seedSpeakers forward on _rotateGatewaySocket()!
-  let clock = 1_700_000_000_000;
-  const setupMessages = [];
-  const server = new WebSocketServer({
-    host: "127.0.0.1",
-    port: 0,
-    handleProtocols: (protocols) =>
-      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
-  });
-  await new Promise((resolve) => server.once("listening", resolve));
-  const { port } = server.address();
-  const gatewayUrl = `ws://127.0.0.1:${port}/ws`;
-
-  server.on("connection", (socket) => {
-    socket.on("message", (raw) => {
-      const msg = JSON.parse(raw.toString());
-      if (msg.setup) {
-        setupMessages.push(msg.setup);
-        socket.send(
-          JSON.stringify({
-            setupComplete: {
-              speakerDiarization: {
-                enabled: true,
-                maxSpeakers: msg.setup.speakerDiarization?.maxSpeakers ?? 7,
-              },
-            },
-          })
-        );
-        if (setupMessages.length === 1) {
-          socket.send(
-            JSON.stringify({
-              serverContent: {
-                speakerIdentification: {
-                  speakerId: "speaker_0",
-                  startOffsetMs: 1000,
-                  endOffsetMs: 3500,
-                  speechStartOffsetMs: 1250,
-                  speechEndOffsetMs: 3250,
-                  embedding: encodeVec(vec0),
-                  tentative: false,
-                  retroactive: false,
-                  rejudged: false,
-                },
-              },
-            })
-          );
-          socket.send(
-            JSON.stringify({
-              serverContent: {
-                speakerSummary: {
-                  speakers: [
-                    { speakerId: "speaker_1", embedding: encodeVec(vec1), durationSec: 4.2 },
-                  ],
-                },
-              },
-            })
-          );
-        }
-        return;
-      }
-      if (msg.realtimeInput?.audioStreamEnd) {
-        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
-      }
-    });
-  });
-
-  try {
-    const client = new GeminiLiveStreaming({ now: () => clock });
-    const readyEvents = [];
-    const speakerEvents = [];
-    const summaryEvents = [];
-    client.onGatewaySpeakerDiarizationReady = (info) => readyEvents.push(info);
-    client.onSpeakerIdentification = (ev) => speakerEvents.push(ev);
-    client.onSpeakerSummary = (sum) => summaryEvents.push(sum);
-
-    // Buffer first 24kHz chunk with capturedAt = clock + 500 before connect finishes so captureClock.firstSampleAt = clock + 500!
-    client.beginConnecting({ inputSampleRate: 24000 });
-    const fiveSeconds24k = Buffer.alloc(24000 * 2 * 5);
-    client.sendAudio(fiveSeconds24k, clock + 500);
-
-    await client.connect({
-      mode: "openwhispr",
-      token: "valid_gateway_token_1234567890",
-      gatewayUrl,
-      meetingMode: true,
-      inputSampleRate: 24000,
-      speakerDiarizationOptions: { enabled: true, maxSpeakers: 5 },
-      refreshToken: async () => ({
-        token: "rotated_gateway_token_1234567890",
-        gatewayUrl,
-      }),
-    });
-
-    assert.equal(client.isGateway, true);
-    assert.equal(client.gatewaySpeakerDiarizationActive, true);
-    assert.deepEqual(setupMessages[0].speakerDiarization, {
-      enabled: true,
-      maxSpeakers: 5,
-    });
-    assert.equal(readyEvents.length, 1);
-
-    // Wait a tick for post-setupComplete messages to process after cold-start flush sets captureClock.firstSampleAt.
-    while (!summaryEvents.length) await new Promise((resolve) => setImmediate(resolve));
-    client.handleMessage(
-      JSON.stringify({
-        serverContent: {
-          speakerIdentification: {
-            speakerId: "speaker_0",
-            startOffsetMs: 1000,
-            endOffsetMs: 3500,
-            speechStartOffsetMs: 1250,
-            speechEndOffsetMs: 3250,
-            embedding: encodeVec(vec0),
-            tentative: false,
-            retroactive: true,
-            rejudged: false,
-          },
-        },
-      })
-    );
-
-    const lastIdent = speakerEvents.at(-1);
-    const expectedOriginMs = clock + 500;
-    assert.equal(lastIdent.speakerId, "speaker_0");
-    assert.equal(lastIdent.startTimeSec, (expectedOriginMs + 1000) / 1000);
-    assert.equal(lastIdent.endTimeSec, (expectedOriginMs + 3500) / 1000);
-    assert.equal(lastIdent.speechStartTimeSec, (expectedOriginMs + 1250) / 1000);
-    assert.equal(lastIdent.speechEndTimeSec, (expectedOriginMs + 3250) / 1000);
-    assert.ok(lastIdent.embedding instanceof Float32Array);
-    assert.equal(lastIdent.embedding.length, 192);
-    assert.equal(lastIdent.embedding[0], 1);
-    assert.equal(lastIdent.retroactive, true);
-    assert.equal(summaryEvents.length, 1);
-
-    // Rotate socket at 55m (_rotateGatewaySocket): new socket setup.speakerDiarization.seedSpeakers
-    // automatically carries forward both speaker_0 and speaker_1 centroids!
-    clock += 55 * 60 * 1000;
-    await client._rotateGatewaySocket();
-    assert.equal(setupMessages.length, 2);
-    assert.equal(setupMessages[1].speakerDiarization.enabled, true);
-    assert.equal(setupMessages[1].speakerDiarization.maxSpeakers, 5);
-    assert.deepEqual(setupMessages[1].speakerDiarization.seedSpeakers, [
-      { speakerId: "speaker_0", embedding: encodeVec(vec0) },
-      { speakerId: "speaker_1", embedding: encodeVec(vec1) },
-    ]);
-
-    // A changed speaker count opens a new client, which seeds the one after it with every
-    // voice it was given, even one that stayed quiet meanwhile.
-    const next = new GeminiLiveStreaming({ now: () => clock });
-    await next.connect({
-      mode: "openwhispr",
-      token: "next_gateway_token_1234567890",
-      gatewayUrl,
-      meetingMode: true,
-      inputSampleRate: 24000,
-      speakerDiarizationOptions: {
-        enabled: true,
-        maxSpeakers: 3,
-        seedSpeakers: client.getSeedSpeakers(),
-      },
-    });
-    assert.equal(setupMessages[2].speakerDiarization.maxSpeakers, 3);
-    assert.equal(next.getSeedSpeakers().length, 2);
-    assert.deepEqual(next.getSeedSpeakers(), client.getSeedSpeakers());
-
-    await next.disconnect({ commit: false });
-    await client.disconnect({ commit: false });
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
-
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const sendContent = (socket, serverContent) => socket.send(JSON.stringify({ serverContent }));
 const isLoud = (message) =>
@@ -2258,36 +1469,28 @@ test("a warm socket is retired before Google's 120s close for sending no audio",
   assert.ok(MAX_WARM_SOCKET_AGE_MS <= 90 * 1000);
 });
 
-for (const mode of ["byok", "openwhispr"]) {
-  for (const code of [1006, 1008, 1011]) {
-    test(`a ${mode} session dropped mid-dictation with ${code} is reported once and never redialed`, async () => {
-      let mints = 0;
-      await withServer(
-        async ({ streaming, urls }) => {
-          const seen = watchLoss(streaming);
-          await streaming.connect({
-            token: "t",
-            mode,
-            refreshToken: async () => `mint-${++mints}`,
-          });
-          assert.equal(streaming.connectionLost, false);
-          streaming.sendAudio(LOUD_FRAME);
-          await wait(80);
+for (const code of [1006, 1008, 1011]) {
+  test(`a session dropped mid-dictation with ${code} is reported once and never redialed`, async () => {
+    await withServer(
+      async ({ streaming, urls }) => {
+        const seen = watchLoss(streaming);
+        await streaming.connect({ token: "t", mode: "byok" });
+        assert.equal(streaming.connectionLost, false);
+        streaming.sendAudio(LOUD_FRAME);
+        await wait(80);
 
-          assert.equal(urls.length, 1, "a second socket would hide the audio lost with the first");
-          assert.equal(mints, 0);
-          assert.deepEqual(seen.sessionEnds, [{ text: "heard on 1" }]);
-          assert.deepEqual(seen.errors, [`Connection lost (code: ${code})`]);
-          assert.equal(streaming.connectionLost, true);
-          assert.equal(streaming.sendAudio(LOUD_FRAME), false);
-          assert.deepEqual(await streaming.disconnect(), { text: "heard on 1" });
-        },
-        hearing((socket) =>
-          setTimeout(() => (code === 1006 ? socket.terminate() : socket.close(code)), 15)
-        )
-      );
-    });
-  }
+        assert.equal(urls.length, 1, "a second socket would hide the audio lost with the first");
+        assert.deepEqual(seen.sessionEnds, [{ text: "heard on 1" }]);
+        assert.deepEqual(seen.errors, [`Connection lost (code: ${code})`]);
+        assert.equal(streaming.connectionLost, true);
+        assert.equal(streaming.sendAudio(LOUD_FRAME), false);
+        assert.deepEqual(await streaming.disconnect(), { text: "heard on 1" });
+      },
+      hearing((socket) =>
+        setTimeout(() => (code === 1006 ? socket.terminate() : socket.close(code)), 15)
+      )
+    );
+  });
 }
 
 const goAwayServer = (timeLeft) => {
@@ -2405,31 +1608,43 @@ test("goAway: a meeting hands over to its own reconnect", async () => {
   }, server.script);
 });
 
-// A managed session whose rotation waits on a mint the test controls.
-async function withHeldRotation(run) {
-  let releaseMint;
-  const mint = new Promise((resolve) => (releaseMint = () => resolve("mint-2")));
+// A session whose rotation waits for a redial the test holds: the second
+// socket gets its setupComplete only when the test releases it.
+async function withHeldRotation(run, { holdConnections = [2] } = {}) {
+  const held = [];
+  // Releases the first redial the server held; a socket closed since gets nothing.
+  const releaseRedial = () => {
+    const socket = held.shift();
+    if (socket?.readyState === 1) socket.send(JSON.stringify({ setupComplete: {} }));
+  };
+  const script = (socket, message, conn) => {
+    if (message.setup && holdConnections.includes(conn)) {
+      held.push(socket);
+      return;
+    }
+    hearing()(socket, message, conn);
+  };
   await withServer(async ({ streaming, received, urls }) => {
     let offset = 0;
     streaming._now = () => Date.now() + offset;
     const seen = watchLoss(streaming);
-    await streaming.connect({ token: "mint-1", mode: "openwhispr", refreshToken: () => mint });
+    await streaming.connect({ token: "key", mode: "byok" });
     streaming.sendAudio(LOUD_FRAME);
     await wait(20);
     offset = SESSION_FORCE_ROTATE_AGE_MS + 1000;
     assert.equal(streaming.sendAudio(LOUD_FRAME), false);
     await wait(30);
     assert.equal(streaming.isRotating, true);
-    await run({ streaming, received, urls, seen, releaseMint });
-  }, hearing());
+    await run({ streaming, received, urls, seen, releaseRedial });
+  }, script);
 }
 
 test("rotation: audio waits up to 10s for the next socket and arrives in full", async () => {
-  await withHeldRotation(async ({ streaming, received, urls, seen, releaseMint }) => {
+  await withHeldRotation(async ({ streaming, received, urls, seen, releaseRedial }) => {
     const sentBefore = audioFrames(received).length;
     for (let i = 0; i < 199; i++) streaming.sendAudio(LOUD_FRAME);
     assert.equal(streaming.isRotating, true);
-    releaseMint();
+    releaseRedial();
     await wait(60);
     assert.equal(urls.length, 2);
     assert.equal(audioFrames(received).length - sentBefore, 200);
@@ -2439,19 +1654,20 @@ test("rotation: audio waits up to 10s for the next socket and arrives in full", 
 });
 
 test("rotation: one that outlasts its buffer reports the loss instead of dropping audio", async () => {
-  await withHeldRotation(async ({ streaming, urls, seen, releaseMint }) => {
+  await withHeldRotation(async ({ streaming, urls, seen, releaseRedial }) => {
     for (let i = 0; i < 260; i++) streaming.sendAudio(LOUD_FRAME);
     assert.deepEqual(seen.errors, ["Session rotation outlasted its audio buffer"]);
     assert.equal(streaming.connectionLost, true);
-    releaseMint();
+    releaseRedial();
     await wait(50);
-    assert.equal(urls.length, 1, "the late mint opens nothing");
+    assert.equal(urls.length, 2, "nothing dials again");
+    assert.equal(streaming.isConnected, false, "the held redial was closed");
     assert.deepEqual(await streaming.disconnect(), { text: "Heard on 1." });
   });
 });
 
 test("rotation: a stop waits 3s at most for a hung redial, then reports the loss", async () => {
-  await withHeldRotation(async ({ streaming, urls, seen, releaseMint }) => {
+  await withHeldRotation(async ({ streaming, urls, seen, releaseRedial }) => {
     const startedAt = Date.now();
     await streaming.finalizeAndWait();
     const waitedMs = Date.now() - startedAt;
@@ -2459,44 +1675,48 @@ test("rotation: a stop waits 3s at most for a hung redial, then reports the loss
     assert.equal(streaming.connectionLost, true);
     assert.equal(seen.errors.length, 1);
     assert.deepEqual(await streaming.disconnect(), { text: "Heard on 1." });
-    releaseMint();
+    releaseRedial();
     await wait(50);
-    assert.equal(urls.length, 1);
+    assert.equal(urls.length, 2, "nothing dials again");
+    assert.equal(streaming.isConnected, false);
   });
 });
 
-test("rotation: a cancel ends at once, and its late mint never touches the next dictation", async () => {
-  await withHeldRotation(async ({ streaming, urls, seen, releaseMint }) => {
+test("rotation: a cancel ends at once, and its held redial never touches the next dictation", async () => {
+  await withHeldRotation(async ({ streaming, urls, seen, releaseRedial }) => {
     const startedAt = Date.now();
     await streaming.disconnect({ commit: false });
     assert.ok(Date.now() - startedAt < 500);
     assert.deepEqual(seen.errors, []);
 
-    await streaming.connect({ token: "next", mode: "openwhispr", refreshToken: async () => "n" });
+    await streaming.connect({ token: "next", mode: "byok" });
     const socket = streaming.ws;
-    releaseMint();
+    releaseRedial();
     await wait(50);
-    assert.equal(urls.length, 2);
+    assert.equal(urls.length, 3);
     assert.equal(streaming.ws, socket);
     assert.equal(streaming.isConnected, true);
     assert.equal(streaming.isRotating, false);
     streaming.sendAudio(LOUD_FRAME);
     await wait(20);
-    assert.deepEqual(await streaming.disconnect(), { text: "Heard on 2." });
+    assert.deepEqual(await streaming.disconnect(), { text: "Heard on 3." });
   });
 });
 
 test("rotation: a cancelled one settling late leaves the next dictation's rotation running", async () => {
-  await withHeldRotation(async ({ streaming, releaseMint }) => {
-    await streaming.disconnect({ commit: false });
-    const pending = new Promise(() => {});
-    await streaming.connect({ token: "next", mode: "openwhispr", refreshToken: () => pending });
-    void streaming._rotateBeforeSessionCap();
-    releaseMint();
-    await wait(30);
-    assert.equal(streaming.isRotating, true);
-    await streaming.disconnect({ commit: false });
-  });
+  await withHeldRotation(
+    async ({ streaming, releaseRedial }) => {
+      await streaming.disconnect({ commit: false });
+      await streaming.connect({ token: "next", mode: "byok" });
+      void streaming._rotateBeforeSessionCap();
+      await wait(30);
+      releaseRedial();
+      await wait(30);
+      assert.equal(streaming.isRotating, true);
+      await streaming.disconnect({ commit: false });
+    },
+    { holdConnections: [2, 4] }
+  );
 });
 
 test("rotation: a refused redial reports the loss with the text heard so far", async () => {
@@ -2554,7 +1774,7 @@ for (const [how, expected] of [
   });
 }
 
-test("setup: SMART mode only applies to BYOK non-meeting dictation", () => {
+test("setup: SMART mode only applies to dictation, never meetings", () => {
   const streaming = new GeminiLiveStreaming();
   assert.equal(
     streaming.buildSetupMessage({
@@ -2569,14 +1789,6 @@ test("setup: SMART mode only applies to BYOK non-meeting dictation", () => {
       mode: "byok",
       model: "gemini-transcribe-live-1",
       geminiMode: "verbatim",
-    }).setup.inputAudioTranscription.mode,
-    "VERBATIM"
-  );
-  assert.equal(
-    streaming.buildSetupMessage({
-      mode: "openwhispr",
-      model: "gemini-transcribe-live-1",
-      geminiMode: "smart",
     }).setup.inputAudioTranscription.mode,
     "VERBATIM"
   );

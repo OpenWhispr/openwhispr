@@ -89,8 +89,8 @@ const COREML_MODEL_CATALOG = {
   },
 };
 
-function isAppleSiliconMac(platform = process.platform, arch = process.arch) {
-  return platform === "darwin" && arch === "arm64";
+function isAppleSiliconMac(arch = process.arch) {
+  return arch === "arm64";
 }
 
 function getCoreMlModelSpec(modelName) {
@@ -174,12 +174,6 @@ function readInstalledCoreMlSha256(modelName, modelDir) {
   );
 }
 
-function needsCoreMlBundleUpgrade(modelName, modelDir) {
-  const spec = getCoreMlModelSpec(modelName);
-  if (!spec?.sha256 || !isCoreMlBundleDownloaded(modelName, modelDir)) return false;
-  return readInstalledCoreMlSha256(modelName, modelDir) !== spec.sha256;
-}
-
 function readInstalledOnnxSha256(modelDir, onnxArtifact = null) {
   return (
     readInstallReceiptSha256(modelDir) ||
@@ -199,6 +193,5 @@ module.exports = {
   isCoreMlBundleDownloaded,
   readInstallReceiptSha256,
   readInstalledCoreMlSha256,
-  needsCoreMlBundleUpgrade,
   readInstalledOnnxSha256,
 };

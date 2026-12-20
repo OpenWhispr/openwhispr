@@ -18,99 +18,88 @@ test("isGlobeLikeHotkey matches exactly GLOBE and Fn, nothing else", async () =>
 });
 
 test("empty input formats to an empty label", async () => {
-  const { formatHotkeyLabelForPlatform } = await load();
+  const { formatHotkeyKeys } = await load();
 
-  assert.equal(formatHotkeyLabelForPlatform("", "darwin"), "");
-  assert.equal(formatHotkeyLabelForPlatform("  ", "darwin"), "");
+  assert.equal(formatHotkeyKeys(""), "");
+  assert.equal(formatHotkeyKeys("  "), "");
 });
 
-test("globe-like hotkeys display as Globe/Fn on every platform", async () => {
-  const { formatHotkeyLabelForPlatform } = await load();
+test("Globe and Fn both render as Globe/Fn", async () => {
+  const { formatHotkeyKeys } = await load();
 
-  assert.equal(formatHotkeyLabelForPlatform("GLOBE", "darwin"), "Globe/Fn");
-  assert.equal(formatHotkeyLabelForPlatform("Fn", "win32"), "Globe/Fn");
+  assert.equal(formatHotkeyKeys("GLOBE"), "Globe/Fn");
+  assert.equal(formatHotkeyKeys("Fn"), "Globe/Fn");
 });
 
-test("mouse button hotkeys display with spaces", async () => {
-  const { formatHotkeyLabelForPlatform } = await load();
+test("mouse buttons get readable labels", async () => {
+  const { formatHotkeyKeys } = await load();
 
-  assert.equal(formatHotkeyLabelForPlatform("MouseButton4", "darwin"), "Mouse Button 4");
-  assert.equal(formatHotkeyLabelForPlatform("MouseButton5", "darwin"), "Mouse Button 5");
+  assert.equal(formatHotkeyKeys("MouseButton4"), "Mouse Button 4");
+  assert.equal(formatHotkeyKeys("MouseButton5"), "Mouse Button 5");
 });
 
-test("the same stored accelerator renders per platform: Cmd on macOS, Ctrl on Windows", async () => {
-  const { formatHotkeyLabelForPlatform } = await load();
+test("CommandOrControl renders as Cmd", async () => {
+  const { formatHotkeyKeys } = await load();
 
-  assert.equal(formatHotkeyLabelForPlatform("CommandOrControl+K", "darwin"), "Cmd+K");
-  assert.equal(formatHotkeyLabelForPlatform("CommandOrControl+K", "win32"), "Ctrl+K");
+  assert.equal(formatHotkeyKeys("CommandOrControl+K"), "Cmd+K");
 });
 
-test("Alt displays as Option on macOS and stays Alt on Windows", async () => {
-  const { formatHotkeyLabelForPlatform } = await load();
+test("Alt renders as Option", async () => {
+  const { formatHotkeyKeys } = await load();
 
-  assert.equal(formatHotkeyLabelForPlatform("Alt+R", "darwin"), "Option+R");
-  assert.equal(formatHotkeyLabelForPlatform("Alt+R", "win32"), "Alt+R");
+  assert.equal(formatHotkeyKeys("Alt+R"), "Option+R");
 });
 
-test("Super/Meta display as Cmd on macOS, Win on Windows, Super on Linux", async () => {
-  const { formatHotkeyLabelForPlatform } = await load();
+test("Super and Meta render as Cmd", async () => {
+  const { formatHotkeyKeys } = await load();
 
-  assert.equal(formatHotkeyLabelForPlatform("Super+K", "darwin"), "Cmd+K");
-  assert.equal(formatHotkeyLabelForPlatform("Meta+K", "darwin"), "Cmd+K");
-  assert.equal(formatHotkeyLabelForPlatform("Super+K", "win32"), "Win+K");
-  assert.equal(formatHotkeyLabelForPlatform("Meta+K", "win32"), "Win+K");
-  assert.equal(formatHotkeyLabelForPlatform("Super+K", "linux"), "Super+K");
-  assert.equal(formatHotkeyLabelForPlatform("Meta+K", "linux"), "Super+K");
+  assert.equal(formatHotkeyKeys("Super+K"), "Cmd+K");
+  assert.equal(formatHotkeyKeys("Meta+K"), "Cmd+K");
 });
 
-test("right-side single modifiers get spelled-out platform-aware labels", async () => {
-  const { formatHotkeyLabelForPlatform } = await load();
+test("right-side modifiers say which side", async () => {
+  const { formatHotkeyKeys } = await load();
 
-  assert.equal(formatHotkeyLabelForPlatform("RightOption", "darwin"), "Right Option");
-  assert.equal(formatHotkeyLabelForPlatform("RightOption", "win32"), "Right Alt");
-  assert.equal(formatHotkeyLabelForPlatform("RightSuper", "win32"), "Right Win");
-  assert.equal(formatHotkeyLabelForPlatform("RightCommand", "darwin"), "Right Cmd");
+  assert.equal(formatHotkeyKeys("RightOption"), "Right Option");
+  assert.equal(formatHotkeyKeys("RightAlt"), "Right Option");
+  assert.equal(formatHotkeyKeys("RightCommand"), "Right Cmd");
 });
 
-test("left-side modifiers are labelled by side too, so a rejection can name the key pressed", async () => {
-  const { formatHotkeyLabelForPlatform } = await load();
+test("left-side modifiers say which side", async () => {
+  const { formatHotkeyKeys } = await load();
 
-  assert.equal(formatHotkeyLabelForPlatform("LeftOption", "darwin"), "Left Option");
-  assert.equal(formatHotkeyLabelForPlatform("LeftOption", "win32"), "Left Alt");
-  assert.equal(formatHotkeyLabelForPlatform("LeftControl", "darwin"), "Left Ctrl");
-  assert.equal(formatHotkeyLabelForPlatform("LeftCommand", "darwin"), "Left Cmd");
-  assert.equal(formatHotkeyLabelForPlatform("LeftShift", "linux"), "Left Shift");
+  assert.equal(formatHotkeyKeys("LeftOption"), "Left Option");
+  assert.equal(formatHotkeyKeys("LeftControl"), "Left Ctrl");
+  assert.equal(formatHotkeyKeys("LeftCommand"), "Left Cmd");
+  assert.equal(formatHotkeyKeys("LeftShift"), "Left Shift");
 });
 
-test("bare modifier tokens format like they do inside a chord", async () => {
-  const { formatHotkeyLabelForPlatform } = await load();
+test("lone modifiers format the same way as in a chord", async () => {
+  const { formatHotkeyKeys } = await load();
 
-  assert.equal(formatHotkeyLabelForPlatform("Alt", "darwin"), "Option");
-  assert.equal(formatHotkeyLabelForPlatform("Alt", "win32"), "Alt");
-  assert.equal(formatHotkeyLabelForPlatform("Command", "darwin"), "Cmd");
-  assert.equal(formatHotkeyLabelForPlatform("Super", "linux"), "Super");
+  assert.equal(formatHotkeyKeys("Alt"), "Option");
+  assert.equal(formatHotkeyKeys("Command"), "Cmd");
 });
 
-test("sidedModifierToken names the physical key behind a modifier code", async () => {
+test("sidedModifierToken names the side of a modifier key code", async () => {
   const { sidedModifierToken } = await load();
 
-  assert.equal(sidedModifierToken("AltRight", "darwin"), "RightOption");
-  assert.equal(sidedModifierToken("AltLeft", "darwin"), "LeftOption");
-  assert.equal(sidedModifierToken("AltRight", "win32"), "RightAlt");
-  assert.equal(sidedModifierToken("MetaLeft", "darwin"), "LeftCommand");
-  assert.equal(sidedModifierToken("MetaRight", "linux"), "RightSuper");
-  assert.equal(sidedModifierToken("ControlLeft", "win32"), "LeftControl");
-  assert.equal(sidedModifierToken("ShiftRight", "darwin"), "RightShift");
-  // Sideless codes have no side to report.
-  assert.equal(sidedModifierToken("CapsLock", "darwin"), null);
-  assert.equal(sidedModifierToken("KeyK", "darwin"), null);
+  assert.equal(sidedModifierToken("AltRight"), "RightOption");
+  assert.equal(sidedModifierToken("AltLeft"), "LeftOption");
+  assert.equal(sidedModifierToken("MetaLeft"), "LeftCommand");
+  assert.equal(sidedModifierToken("MetaRight"), "RightCommand");
+  assert.equal(sidedModifierToken("ControlLeft"), "LeftControl");
+  assert.equal(sidedModifierToken("ShiftRight"), "RightShift");
+
+  assert.equal(sidedModifierToken("CapsLock"), null);
+  assert.equal(sidedModifierToken("KeyK"), null);
 });
 
 test("single keys pass through unchanged", async () => {
-  const { formatHotkeyLabelForPlatform } = await load();
+  const { formatHotkeyKeys } = await load();
 
-  assert.equal(formatHotkeyLabelForPlatform("`", "darwin"), "`");
-  assert.equal(formatHotkeyLabelForPlatform("F8", "win32"), "F8");
+  assert.equal(formatHotkeyKeys("`"), "`");
+  assert.equal(formatHotkeyKeys("F8"), "F8");
 });
 
 test("parseHotkey splits modifiers from the base key", async () => {

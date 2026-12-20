@@ -9,8 +9,6 @@
 // from there.
 
 // Whether the Dock icon should be visible right now.
-// Returns null off macOS, where there is no Dock to act on.
-export function resolveDockVisibility({ platform, controlPanelVisible }) {
-  if (platform !== "darwin") return null;
+export function resolveDockVisibility({ controlPanelVisible }) {
   return !!controlPanelVisible;
 }

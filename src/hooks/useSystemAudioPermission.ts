@@ -1,10 +1,8 @@
 import { useState, useCallback, useEffect, useRef } from "react";
-import { getCachedPlatform } from "../utils/platform";
 import type { SystemAudioAccessResult } from "../types/electron";
 import { DEFAULT_SYSTEM_AUDIO_ACCESS } from "../utils/systemAudioAccess";
 
 export function useSystemAudioPermission() {
-  const isMacOS = getCachedPlatform() === "darwin";
   const [access, setAccess] = useState<SystemAudioAccessResult | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const checkingRef = useRef(false);
@@ -38,11 +36,10 @@ export function useSystemAudioPermission() {
   }, [check]);
 
   useEffect(() => {
-    if (!isMacOS) return;
     const handleFocus = () => check();
     window.addEventListener("focus", handleFocus);
     return () => window.removeEventListener("focus", handleFocus);
-  }, [isMacOS, check]);
+  }, [check]);
 
   const openSettings = useCallback(async () => {
     await window.electronAPI?.openSystemAudioSettings?.();
@@ -115,6 +112,5 @@ export function useSystemAudioPermission() {
     request,
     openSettings,
     check,
-    isMacOS,
   };
 }

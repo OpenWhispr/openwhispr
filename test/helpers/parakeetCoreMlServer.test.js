@@ -35,13 +35,9 @@ function loadWithElectronStub(modulePath) {
   }
 }
 
-test("isAppleSiliconMac only enables CoreML on darwin-arm64", () => {
-  assert.equal(isAppleSiliconMac("darwin", "arm64"), true);
-  assert.equal(isAppleSiliconMac("darwin", "x64"), false);
-  assert.equal(isAppleSiliconMac("win32", "x64"), false);
-  assert.equal(isAppleSiliconMac("win32", "arm64"), false);
-  assert.equal(isAppleSiliconMac("linux", "x64"), false);
-  assert.equal(isAppleSiliconMac("linux", "arm64"), false);
+test("isAppleSiliconMac only enables CoreML on arm64", () => {
+  assert.equal(isAppleSiliconMac("arm64"), true);
+  assert.equal(isAppleSiliconMac("x64"), false);
 });
 
 test("CoreML catalog covers Ribbon 1, Parakeet Unified EN, Parakeet v3, Orukeet, and Parakeet 110M, and excludes non-CoreML models", () => {
@@ -208,16 +204,13 @@ test("ParakeetServerManager routes to CoreML on arm64 when bundle exists and fal
   }
 });
 
-test(
-  "ParakeetCoreMlServer spawns, transcribes, reports status, and stops cleanly with PID file cleanup",
-  { skip: process.platform === "win32" },
-  async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-lifecycle-"));
-    const fakeBin = path.join(tmpDir, "fake-parakeet-coreml");
-    const fakeModelDir = path.join(tmpDir, "coreml");
-    fs.mkdirSync(fakeModelDir, { recursive: true });
+test("ParakeetCoreMlServer spawns, transcribes, reports status, and stops cleanly with PID file cleanup", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-lifecycle-"));
+  const fakeBin = path.join(tmpDir, "fake-parakeet-coreml");
+  const fakeModelDir = path.join(tmpDir, "coreml");
+  fs.mkdirSync(fakeModelDir, { recursive: true });
 
-    const script = `#!/usr/bin/env node
+  const script = `#!/usr/bin/env node
 const http = require("http");
 const portIdx = process.argv.indexOf("--port");
 const port = Number(process.argv[portIdx + 1]);
@@ -244,33 +237,32 @@ server.listen(port, "127.0.0.1", () => {
 });
 process.on("SIGTERM", () => server.close(() => process.exit(0)));
 `;
-    fs.writeFileSync(fakeBin, script, { mode: 0o755 });
+  fs.writeFileSync(fakeBin, script, { mode: 0o755 });
 
-    const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
-    const server = new ParakeetCoreMlServer();
-    server.getBinaryPath = () => fakeBin;
+  const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+  const server = new ParakeetCoreMlServer();
+  server.getBinaryPath = () => fakeBin;
 
-    try {
-      await server.start("orukeet-v0.1.0", fakeModelDir);
-      const status = server.getStatus();
-      assert.equal(status.running, true);
-      assert.equal(status.starting, false);
-      assert.equal(status.modelName, "orukeet-v0.1.0");
-      assert.equal(status.backend, "coreml-ane");
+  try {
+    await server.start("orukeet-v0.1.0", fakeModelDir);
+    const status = server.getStatus();
+    assert.equal(status.running, true);
+    assert.equal(status.starting, false);
+    assert.equal(status.modelName, "orukeet-v0.1.0");
+    assert.equal(status.backend, "coreml-ane");
 
-      const result = await server.transcribe(Buffer.alloc(16000 * 4), 16000);
-      assert.equal(result.text, "lifecycle ok");
-      assert.equal(result.elapsed, 12);
+    const result = await server.transcribe(Buffer.alloc(16000 * 4), 16000);
+    assert.equal(result.text, "lifecycle ok");
+    assert.equal(result.elapsed, 12);
 
-      await server.stop();
-      assert.equal(server.getStatus().running, false);
-      assert.equal(server.process, null);
-    } finally {
-      await server.stop();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    await server.stop();
+    assert.equal(server.getStatus().running, false);
+    assert.equal(server.process, null);
+  } finally {
+    await server.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-);
+});
 
 function makeFakeCoreMlServer(t) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-owner-"));
@@ -404,83 +396,71 @@ test("ParakeetCoreMlServer transcribe disables connection pooling and suppresses
   }
 });
 
-test(
-  "ParakeetCoreMlServer fails fast on foreign listener and rotates past takenPort on retry",
-  { skip: process.platform === "win32" },
-  async (t) => {
+test("ParakeetCoreMlServer fails fast on foreign listener and rotates past takenPort on retry", async (t) => {
+  const { server, fakeModelDir } = makeFakeCoreMlServer(t);
+  server._checkHealth = async () => true;
+  server._checkPortOwner = async () => "other";
+
+  await assert.rejects(server.start("orukeet-v0.1.0", fakeModelDir), { portConflict: true });
+  assert.equal(server.ready, false);
+  assert.equal(server.process, null);
+  const takenPort = server.takenPort;
+  assert.ok(Number.isInteger(takenPort));
+
+  server._checkPortOwner = async () => "child";
+  await server.start("orukeet-v0.1.0", fakeModelDir);
+  assert.equal(server.ready, true);
+  assert.notEqual(server.port, takenPort);
+});
+
+test("ParakeetCoreMlServer trusts health immediately when port owner lookup is unavailable", async (t) => {
+  const { server, fakeModelDir } = makeFakeCoreMlServer(t);
+  server._checkHealth = async () => true;
+  let checks = 0;
+  server._checkPortOwner = async () => {
+    checks++;
+    return "unavailable";
+  };
+
+  await server.start("orukeet-v0.1.0", fakeModelDir);
+  assert.equal(checks, 1);
+  assert.equal(server.ready, true);
+});
+
+test("ParakeetCoreMlServer caps consecutive unknown port-owner checks and recovers on transient unknown", async (t) => {
+  // 1) Transient unknown followed by child succeeds
+  {
     const { server, fakeModelDir } = makeFakeCoreMlServer(t);
     server._checkHealth = async () => true;
-    server._checkPortOwner = async () => "other";
+    const answers = ["unknown", "child"];
+    let checks = 0;
+    server._checkPortOwner = async () => {
+      checks++;
+      return answers.shift() ?? "child";
+    };
 
-    await assert.rejects(server.start("orukeet-v0.1.0", fakeModelDir), { portConflict: true });
-    assert.equal(server.ready, false);
-    assert.equal(server.process, null);
-    const takenPort = server.takenPort;
-    assert.ok(Number.isInteger(takenPort));
-
-    server._checkPortOwner = async () => "child";
     await server.start("orukeet-v0.1.0", fakeModelDir);
+    assert.equal(checks, 2);
     assert.equal(server.ready, true);
-    assert.notEqual(server.port, takenPort);
   }
-);
 
-test(
-  "ParakeetCoreMlServer trusts health immediately when port owner lookup is unavailable",
-  { skip: process.platform === "win32" },
-  async (t) => {
+  // 2) Persistent unknown fails open after cap (3 checks) promptly
+  {
     const { server, fakeModelDir } = makeFakeCoreMlServer(t);
     server._checkHealth = async () => true;
     let checks = 0;
     server._checkPortOwner = async () => {
       checks++;
-      return "unavailable";
+      return "unknown";
     };
+    const startedAt = Date.now();
 
     await server.start("orukeet-v0.1.0", fakeModelDir);
-    assert.equal(checks, 1);
+    assert.ok(Date.now() - startedAt < 10000);
+    assert.equal(checks, 3);
     assert.equal(server.ready, true);
   }
-);
-
-test(
-  "ParakeetCoreMlServer caps consecutive unknown port-owner checks and recovers on transient unknown",
-  { skip: process.platform === "win32" },
-  async (t) => {
-    // 1) Transient unknown followed by child succeeds
-    {
-      const { server, fakeModelDir } = makeFakeCoreMlServer(t);
-      server._checkHealth = async () => true;
-      const answers = ["unknown", "child"];
-      let checks = 0;
-      server._checkPortOwner = async () => {
-        checks++;
-        return answers.shift() ?? "child";
-      };
-
-      await server.start("orukeet-v0.1.0", fakeModelDir);
-      assert.equal(checks, 2);
-      assert.equal(server.ready, true);
-    }
-
-    // 2) Persistent unknown fails open after cap (3 checks) promptly
-    {
-      const { server, fakeModelDir } = makeFakeCoreMlServer(t);
-      server._checkHealth = async () => true;
-      let checks = 0;
-      server._checkPortOwner = async () => {
-        checks++;
-        return "unknown";
-      };
-      const startedAt = Date.now();
-
-      await server.start("orukeet-v0.1.0", fakeModelDir);
-      assert.ok(Date.now() - startedAt < 10000);
-      assert.equal(checks, 3);
-      assert.equal(server.ready, true);
-    }
-  }
-);
+});
 
 test("ParakeetCoreMlServer forwards tokenTimings when returned by CoreML TDT sidecar", async () => {
   const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");

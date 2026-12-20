@@ -30,7 +30,7 @@ function getModelDir() {
     return path.resolve(process.env.DIARIZATION_MODEL_DIR);
   }
 
-  return path.join(os.homedir(), ".cache", "openwhispr", "diarization-models");
+  return path.join(os.homedir(), ".cache", "localwhispr", "diarization-models");
 }
 
 function extractTarBz2(archivePath, destDir) {

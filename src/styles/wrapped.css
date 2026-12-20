@@ -1,5 +1,5 @@
 /* ==========================================================================
-   OpenWhispr Wrapped — kinetic motion choreography
+   LocalWhispr Wrapped — kinetic motion choreography
    ========================================================================== */
 
 /* Directional slide entrances */
@@ -423,7 +423,7 @@
   }
 }
 
-/* Slide 6 (OpenWhispr Twin): Two silhouettes slide together into a 100% match Venn merge */
+/* Slide 6 (LocalWhispr Twin): Two silhouettes slide together into a 100% match Venn merge */
 @keyframes wrapped-twin-left {
   0% {
     opacity: 0;

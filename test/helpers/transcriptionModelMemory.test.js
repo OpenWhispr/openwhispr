@@ -157,22 +157,25 @@ test("per-provider transcription model memory", async (t) => {
     }
   });
 
-  await t.test("setCloudTranscriptionForAllScopes keeps the model for OpenWhispr Cloud", () => {
-    state().setCloudTranscriptionProvider("openai");
-    state().setCloudTranscriptionModel("gpt-4o-transcribe");
+  await t.test(
+    "setCloudTranscriptionForAllScopes keeps the selected provider model when no model is passed",
+    () => {
+      state().setCloudTranscriptionProvider("openai");
+      state().setCloudTranscriptionModel("gpt-4o-transcribe");
 
-    state().setCloudTranscriptionForAllScopes({
-      useLocalWhisper: false,
-      cloudTranscriptionMode: "openwhispr",
-      cloudTranscriptionProvider: "openwhispr",
-    });
+      state().setCloudTranscriptionForAllScopes({
+        useLocalWhisper: false,
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "openai",
+      });
 
-    assert.equal(state().cloudTranscriptionProvider, "openwhispr");
-    assert.equal(state().cloudTranscriptionModel, "gpt-4o-transcribe");
-    assert.equal(state().meetingCloudTranscriptionModel, "gpt-4o-transcribe");
-    assert.equal(state().uploadCloudTranscriptionModel, "gpt-4o-transcribe");
-    assert.equal(state().transcriptionModelByProvider["dictation:openai"], "gpt-4o-transcribe");
-  });
+      assert.equal(state().cloudTranscriptionProvider, "openai");
+      assert.equal(state().cloudTranscriptionModel, "gpt-4o-transcribe");
+      assert.equal(state().meetingCloudTranscriptionModel, "gpt-4o-transcribe");
+      assert.equal(state().uploadCloudTranscriptionModel, "gpt-4o-transcribe");
+      assert.equal(state().transcriptionModelByProvider["dictation:openai"], "gpt-4o-transcribe");
+    }
+  );
 
   await t.test("onboarding assigns GPT-Live-Transcribe to dictation and note recording", () => {
     state().setCloudTranscriptionForAllScopes({

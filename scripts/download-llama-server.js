@@ -12,7 +12,6 @@ const {
   cleanupFiles,
 } = require("./lib/download-utils");
 const { LLAMA_CPP_TAG, LLAMA_SERVER_BIN_SUBDIR } = require("../src/helpers/llamaCppRelease");
-const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../src/helpers/whisperCppRelease");
 
 const LLAMA_CPP_REPO = "ggml-org/llama.cpp";
 
@@ -31,24 +30,6 @@ const BINARIES = {
     outputName: "llama-server-darwin-x64",
     libPattern: "*.dylib",
   },
-  "win32-x64-cpu": {
-    platformArch: "win32-x64",
-    assetPattern: /^llama-.*-bin-win-cpu-x64\.zip$/,
-    binaryPath: "build/bin/llama-server.exe",
-    outputName: "llama-server-win32-x64-cpu.exe",
-    libPattern: "*.dll",
-    // llama.cpp's DLLs link the MSVC runtime but the archive doesn't ship it.
-    // download-whisper-cpp.js puts a copy in bin, which isn't on llama-server's
-    // DLL search path, and a PC without the VC++ redistributable has none in System32
-    runtimeLibraries: WINDOWS_MSVC_RUNTIME_LIBRARIES,
-  },
-  "linux-x64-cpu": {
-    platformArch: "linux-x64",
-    assetPattern: /^llama-.*-bin-ubuntu-x64\.tar\.gz$/,
-    binaryPath: "build/bin/llama-server",
-    outputName: "llama-server-linux-x64-cpu",
-    libPattern: "*.so*",
-  },
 };
 
 const BIN_DIR = path.join(__dirname, "..", "resources", "bin");
@@ -56,13 +37,12 @@ const LLAMA_DIR = path.join(BIN_DIR, LLAMA_SERVER_BIN_SUBDIR);
 
 // Builds before LLAMA_SERVER_BIN_SUBDIR put llama.cpp's files in bin itself,
 // where whisper-server loads them; a checkout or cache from then still has them.
-const LEGACY_BIN_FILE = /^(lib)?(ggml|llama|mtmd)([-.]|$)|^libomp(140\.x86_64)?\.dll$/i;
+const LEGACY_BIN_FILE = /^(lib)?(ggml|llama|mtmd)([-.]|$)/i;
 
 // llama.cpp release archives ship shared impl libraries for every CLI tool
 // (bench, cli, completion, fit-params, perplexity, quantize). OpenWhispr only
 // spawns llama-server, so excluding the others shrinks bundles and signing time.
-const UNUSED_LLAMA_IMPL_LIBRARY =
-  /^(lib)?llama-(?!server-impl\b|common\b)[\w-]+-impl\.(dll|dylib|so(\.\d+)*)$/i;
+const UNUSED_LLAMA_IMPL_LIBRARY = /^libllama-(?!server-impl\b|common\b)[\w-]+-impl\.dylib$/i;
 
 function isRequiredLlamaLibrary(fileName) {
   return !UNUSED_LLAMA_IMPL_LIBRARY.test(fileName);
@@ -90,16 +70,6 @@ function removeLegacyBinFiles(binDir = BIN_DIR) {
   }
 }
 
-function copyRuntimeLibraries(config, binDir = BIN_DIR, llamaDir = LLAMA_DIR) {
-  const missing = [];
-  for (const library of config.runtimeLibraries || []) {
-    const source = path.join(binDir, library);
-    if (fs.existsSync(source)) fs.copyFileSync(source, path.join(llamaDir, library));
-    else missing.push(library);
-  }
-  return missing;
-}
-
 let cachedRelease = null;
 
 async function getRelease() {
@@ -115,14 +85,6 @@ function findAsset(release, pattern) {
 async function downloadBinary(key, config, getReleaseFn, isForce = false) {
   if (!config) {
     console.log(`  ${key}: Not supported`);
-    return false;
-  }
-
-  const missingRuntime = copyRuntimeLibraries(config);
-  if (missingRuntime.length > 0) {
-    console.error(
-      `  ${key}: ${missingRuntime.join(", ")} missing from ${BIN_DIR}; run node scripts/download-whisper-cpp.js --current --platform ${config.platformArch.replace("-", " --arch ")} first`
-    );
     return false;
   }
 
@@ -262,7 +224,6 @@ if (require.main === module) {
 
 module.exports = {
   BINARIES,
-  copyRuntimeLibraries,
   isRequiredLlamaLibrary,
   removeLegacyBinFiles,
   removeUnusedLlamaLibraries,

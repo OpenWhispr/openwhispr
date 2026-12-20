@@ -20,8 +20,6 @@ let bindingScope = null;
 let workArea = { x: 0, y: 0, width: 1200, height: 900 };
 let secondaryDisplay = null;
 let cursorPoint = { x: -10000, y: -10000 };
-const plasmaCorrections = new Map();
-let plasmaRefreshes = 0;
 
 const containsPoint = (area, { x, y }) =>
   x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
@@ -164,20 +162,6 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
   }
   if (request === "./dockManager") return {};
   if (request === "./i18nMain") return { i18nMain: { t: (key) => key } };
-  if (request === "./plasmaWorkAreas") {
-    return {
-      plasmaWorkAreas: {
-        start: async () => undefined,
-        refresh: async () => {
-          plasmaRefreshes += 1;
-        },
-        resolve: (display) =>
-          plasmaCorrections.has(display.id)
-            ? { ...display, workArea: plasmaCorrections.get(display.id) }
-            : display,
-      },
-    };
-  }
   if (request === "./windowConfig") {
     const windowConfig = originalLoad.call(this, request, parent, isMain);
     return {
@@ -245,11 +229,9 @@ test.beforeEach(() => {
   workArea = { x: 0, y: 0, width: 1200, height: 900 };
   secondaryDisplay = null;
   cursorPoint = { x: -10000, y: -10000 };
-  plasmaCorrections.clear();
-  plasmaRefreshes = 0;
 });
 
-test("native push-to-talk force-stops after the safety timeout", () => {
+test("a held compound hotkey force-stops after the safety timeout", () => {
   const timers = installFakeTimers();
   const manager = createNormalWindowManager();
   let starts = 0;
@@ -266,7 +248,7 @@ test("native push-to-talk force-stops after the safety timeout", () => {
   };
 
   try {
-    manager.startWindowsPushToTalk("F8");
+    manager.startMacCompoundPushToTalk("Command+Shift+K");
     assert.deepEqual(
       timers.pendingDelays().sort((left, right) => left - right),
       [150, 300000]
@@ -276,7 +258,7 @@ test("native push-to-talk force-stops after the safety timeout", () => {
     assert.equal(starts, 1);
     timers.runDelay(300000);
     assert.equal(stops, 1);
-    assert.equal(manager.winPushState, null);
+    assert.equal(manager.macCompoundPushState, null);
   } finally {
     timers.restore();
   }
@@ -288,26 +270,6 @@ test("a failed activation-mode change preserves the cached mode", async () => {
 
   assert.equal(await manager.setActivationModeCache("push"), false);
   assert.equal(manager.getActivationMode(), "tap");
-});
-
-test("a stop press probes the target again instead of reusing the start press's", () => {
-  const manager = createNormalWindowManager();
-  const captures = [];
-  manager.mainWindow = { isDestroyed: () => false, webContents: { send: () => undefined } };
-  manager.hotkeyManager = {
-    isInListeningMode: () => false,
-    unregisterAll: () => undefined,
-  };
-  manager.textEditMonitor = { captureTargetPid: () => Promise.resolve(null) };
-  manager.selectionManager = { captureTarget: (options) => captures.push(options) };
-  manager.showDictationPanel = () => undefined;
-  manager.sendPrepareDictation = () => undefined;
-
-  manager.sendToggleDictation();
-  manager.setDictationLifecycleState("recording");
-  manager.sendToggleDictation();
-
-  assert.deepEqual(captures, [{ force: false }, { force: true }]);
 });
 
 test("window manager starts fail-closed and suppresses normal-app popup surfaces", async () => {
@@ -385,14 +347,12 @@ test("window creation uses the notification dimensions and position", async () =
 });
 
 test("the card opens and resizes on the display under the cursor, honoring per-display work areas", async () => {
-  secondaryDisplay = { id: 2, workArea: { x: 1200, y: 0, width: 1920, height: 1080 } };
-  plasmaCorrections.set(2, { x: 1200, y: 44, width: 1920, height: 1036 });
+  secondaryDisplay = { id: 2, workArea: { x: 1200, y: 44, width: 1920, height: 1036 } };
   cursorPoint = { x: 2000, y: 500 };
   const manager = createNormalWindowManager();
 
   try {
     const { win, owner } = await showOwned(manager, "audio:sustained-audio");
-    assert.equal(plasmaRefreshes, 1);
     assert.deepEqual(win.getBounds(), { x: 2688, y: 60, width: 416, height: 84 });
 
     assert.equal(manager.setMeetingNotificationSurface(owner, surface(1, "list")).success, true);
@@ -704,19 +664,12 @@ test("only deliberate open activates; closing avoids macOS window restacking", a
     manager.setMeetingNotificationSurface(owner, surface(1, "list"));
     assert.deepEqual(win.focusEvents || [], []);
     manager.setMeetingNotificationSurface(owner, surface(2, "form", "request"));
-    // Linux stays focusable from construction; setFocusable is only supported
-    // by the macOS/Windows path. Both paths must activate only on request.
-    const activation =
-      process.platform === "linux" ? ["show", "focus"] : ["focusable", "show", "focus"];
+    // The panel becomes focusable and takes focus only on request. The window
+    // manager has only the macOS path, so this holds whatever host runs the test.
+    const activation = ["focusable", "show", "focus"];
     assert.deepEqual(win.focusEvents, activation);
     manager.setMeetingNotificationSurface(owner, surface(3, "closed", "release"));
-    const release =
-      process.platform === "darwin"
-        ? ["passive"]
-        : process.platform === "linux"
-          ? ["blur"]
-          : ["blur", "passive"];
-    assert.deepEqual(win.focusEvents, [...activation, ...release]);
+    assert.deepEqual(win.focusEvents, [...activation, "passive"]);
     assert.equal(win.getBounds().height, 84);
   } finally {
     manager.dismissMeetingNotification();
@@ -750,9 +703,7 @@ test("reused detection strings and stale layout cannot mutate the current prompt
   }
 });
 
-test("small negative-origin displays bound the full surface and its input regions", async () => {
-  const platform = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { value: "linux" });
+test("small negative-origin displays bound the full surface", async () => {
   const manager = createNormalWindowManager();
   try {
     const { win, owner } = await showOwned(manager);
@@ -760,12 +711,8 @@ test("small negative-origin displays bound the full surface and its input region
     const result = manager.setMeetingNotificationSurface(owner, surface(1));
     assert.deepEqual(result.value, { width: 320, height: 240, maxHeight: 240 });
     assert.deepEqual(win.getBounds(), { x: -320, y: -240, width: 320, height: 240 });
-    assert.ok(
-      win.shape.every((r) => r.x >= 0 && r.y >= 0 && r.x + r.width <= 320 && r.y + r.height <= 240)
-    );
   } finally {
     manager.dismissMeetingNotification();
-    Object.defineProperty(process, "platform", platform);
   }
 });
 
@@ -990,11 +937,7 @@ test("identical layout reports do not resize or show the notification again", as
     manager.setMeetingNotificationSurface(owner, surface(3, "closed", "release"));
     manager.setMeetingNotificationSurface(owner, surface(4, "closed"));
     assert.equal(sizes.length, 2);
-    assert.deepEqual(win.focusEvents, [
-      ...opens,
-      ...(process.platform === "darwin" ? [] : ["blur"]),
-      ...(process.platform === "linux" ? [] : ["passive"]),
-    ]);
+    assert.deepEqual(win.focusEvents, [...opens, "passive"]);
     assert.equal(win.loadUrlCount, initialLoads);
   } finally {
     manager.dismissMeetingNotification();
@@ -1015,30 +958,18 @@ test("closing a destroyed native window does not read its webContents getter", a
   assert.equal(contents.listenerCount("render-process-gone"), 0);
 });
 
-test("release preserves macOS stacking while Windows and Linux still blur", async () => {
-  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+test("release hands the keyboard back without blurring, so macOS keeps its stacking", async () => {
+  const manager = createNormalWindowManager();
   try {
-    for (const name of ["darwin", "win32", "linux"]) {
-      Object.defineProperty(process, "platform", { value: name });
-      const manager = createNormalWindowManager();
-      try {
-        const { win, owner } = await showOwned(manager);
-        manager.setMeetingNotificationSurface(owner, surface(1, "form", "request"));
-        win.focusEvents = [];
-        manager.setMeetingNotificationSurface(owner, surface(2, "closed", "release"));
-        assert.deepEqual(
-          win.focusEvents,
-          name === "darwin" ? ["passive"] : name === "win32" ? ["blur", "passive"] : ["blur"],
-          name
-        );
-        assert.equal(manager.notificationWindow, win);
-        assert.equal(win.isDestroyed(), false);
-      } finally {
-        manager.dismissMeetingNotification();
-      }
-    }
+    const { win, owner } = await showOwned(manager);
+    manager.setMeetingNotificationSurface(owner, surface(1, "form", "request"));
+    win.focusEvents = [];
+    manager.setMeetingNotificationSurface(owner, surface(2, "closed", "release"));
+    assert.deepEqual(win.focusEvents, ["passive"]);
+    assert.equal(manager.notificationWindow, win);
+    assert.equal(win.isDestroyed(), false);
   } finally {
-    Object.defineProperty(process, "platform", platform);
+    manager.dismissMeetingNotification();
   }
 });
 

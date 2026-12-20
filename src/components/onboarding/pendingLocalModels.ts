@@ -49,8 +49,6 @@ export async function readLocalModelInventory(): Promise<PendingLocalModelInvent
 // shows the failure and waits for the user's Retry.
 export const MAX_AUTOMATIC_DOWNLOAD_ATTEMPTS = 3;
 
-export const PENDING_GRAPHICS_PACK_KEY = "pendingLocalGraphicsPackFailures";
-
 export type PendingLocalModelAvailability = "downloading" | "downloaded" | "missing" | "unknown";
 
 export function readPendingLocalModels(): PendingLocalModelSelections {
@@ -137,27 +135,6 @@ export function isPendingLocalModel(modelId: string): boolean {
   );
 }
 
-/** The graphics pack was still on its way at Proceed: the tray fetches it after a quit. */
-export function rememberPendingGraphicsPack(): void {
-  localStorage.setItem(PENDING_GRAPHICS_PACK_KEY, "0");
-  localStorage.setItem("localSetupPending", "true");
-}
-
-export function hasPendingGraphicsPack(): boolean {
-  return localStorage.getItem(PENDING_GRAPHICS_PACK_KEY) !== null;
-}
-
-export function forgetPendingGraphicsPack(): void {
-  localStorage.removeItem(PENDING_GRAPHICS_PACK_KEY);
-}
-
-/** A pack that keeps failing is given up on: nothing on screen names it, and text models still run. */
-export function recordPendingGraphicsPackFailure(): void {
-  const failures = Number(localStorage.getItem(PENDING_GRAPHICS_PACK_KEY)) + 1;
-  if (failures >= MAX_AUTOMATIC_DOWNLOAD_ATTEMPTS) forgetPendingGraphicsPack();
-  else localStorage.setItem(PENDING_GRAPHICS_PACK_KEY, String(failures));
-}
-
 /**
  * Drops every remembered pick and the flag that lets the tray apply them, so an
  * older build's pick can't switch a row back on over the user's choice. Local
@@ -165,12 +142,11 @@ export function recordPendingGraphicsPackFailure(): void {
  */
 export function discardPendingLocalSetup(): void {
   localStorage.removeItem(PENDING_LOCAL_MODELS_KEY);
-  forgetPendingGraphicsPack();
   localStorage.removeItem("localSetupPending");
 }
 
 export function hasPendingLocalModels(): boolean {
-  return Object.keys(readPendingLocalModels()).length > 0 || hasPendingGraphicsPack();
+  return Object.keys(readPendingLocalModels()).length > 0;
 }
 
 /**

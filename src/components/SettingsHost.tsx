@@ -5,10 +5,8 @@ import {
   type SettingsNavigationStore,
 } from "../stores/settingsNavigationStore";
 import { DialogDismissalsContext } from "./ui/useDismissGuard";
-import { getCachedPlatform } from "../utils/platform";
 
 const SettingsModal = React.lazy(() => import("./SettingsModal"));
-const platform = getCachedPlatform();
 // open-settings-section names an Integrations section as "integrations.<section>".
 const INTEGRATIONS_TARGET_PREFIX = "integrations.";
 
@@ -46,8 +44,7 @@ export function SettingsHost({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      const mod = platform === "darwin" ? event.metaKey : event.ctrlKey;
-      if (mod && event.key === ",") {
+      if (event.metaKey && event.key === ",") {
         event.preventDefault();
         openSettings();
       }

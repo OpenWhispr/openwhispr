@@ -1,9 +1,7 @@
-import { getCachedPlatform } from "../utils/platform";
-
 // The recording error for a microphone that failed to open, or null when the
 // failure wasn't the microphone's. The pill translates the title by `code` and
 // the description by `messageKey`.
-export function describeMicStartError(error, platform = getCachedPlatform()) {
+export function describeMicStartError(error) {
   switch (error?.name) {
     case "NotAllowedError":
     case "PermissionDeniedError":
@@ -31,10 +29,7 @@ export function describeMicStartError(error, platform = getCachedPlatform()) {
       }
       return {
         code: "MIC_IN_USE",
-        messageKey:
-          platform === "win32"
-            ? "hooks.audioRecording.errorDescriptions.micInUseWindows"
-            : "hooks.audioRecording.errorDescriptions.micInUse",
+        messageKey: "hooks.audioRecording.errorDescriptions.micInUse",
       };
     case "MicUnusableError":
       return {

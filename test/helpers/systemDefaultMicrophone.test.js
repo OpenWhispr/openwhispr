@@ -4,46 +4,34 @@ const { deferred } = require("./harness/deferred");
 
 const helper = require("../../src/helpers/systemDefaultMicrophone");
 
-test("parses a WirePlumber default source", () => {
+test("the native helper returns the last JSON line and a stable device ID", () => {
   assert.deepEqual(
-    helper.parseWpctlResult(`
-      node.name = "alsa_input.pci-0000_00_1f.3.analog-stereo"
-      node.description = "Built-in Audio Analog Stereo"
-    `),
+    helper.parseJsonResult('log line\n{"name":" External Mic ","id":"device-1"}\n'),
     {
-      name: "Built-in Audio Analog Stereo",
-      nativeId: "alsa_input.pci-0000_00_1f.3.analog-stereo",
+      name: "External Mic",
+      nativeId: "device-1",
     }
   );
+  assert.equal(helper.parseJsonResult('{"name":" "}'), null);
 });
 
-test("parses a PulseAudio default source", () => {
-  const sources = JSON.stringify([
-    { name: "usb", description: "USB Microphone" },
-    { name: "internal", description: "Internal Microphone" },
-  ]);
-  assert.deepEqual(helper.parsePactlSources(sources, "internal"), {
-    name: "Internal Microphone",
-    nativeId: "internal",
-  });
-});
-
-function wpctlResolver({ now = () => 100, respond } = {}) {
+function micResolver({ now = () => 100, respond } = {}) {
   let calls = 0;
   const resolve = helper.createSystemDefaultMicrophoneResolver({
-    platform: "linux",
+    resolveBinary: (name) => name,
     now,
-    run: (command) => {
+    run: (command, args) => {
       calls += 1;
-      if (command !== "wpctl") throw new Error("unexpected command");
-      return respond ? respond() : 'node.description = "Desk Microphone"';
+      assert.equal(command, "macos-mic-listener");
+      assert.deepEqual(args, ["--print-default-input"]);
+      return respond ? respond() : '{"name":"Desk Microphone"}';
     },
   });
   return { resolve, calls: () => calls };
 }
 
 test("resolver keeps a successful lookup until asked to refresh", async () => {
-  const { resolve, calls } = wpctlResolver();
+  const { resolve, calls } = micResolver();
 
   assert.equal((await resolve()).name, "Desk Microphone");
   assert.equal((await resolve()).name, "Desk Microphone");
@@ -57,7 +45,7 @@ test("resolver retries a failed lookup only after the back-off", async () => {
   let clock = 0;
   let calls = 0;
   const resolve = helper.createSystemDefaultMicrophoneResolver({
-    platform: "linux",
+    resolveBinary: (name) => name,
     now: () => clock,
     run: async () => {
       calls += 1;
@@ -68,18 +56,18 @@ test("resolver retries a failed lookup only after the back-off", async () => {
   assert.equal((await resolve()).source, "unavailable");
   clock = 1000;
   await resolve();
-  assert.equal(calls, 2, "wpctl then pactl, no retry inside the back-off");
+  assert.equal(calls, 1, "no retry inside the back-off");
   clock = 31000;
   await resolve();
-  assert.equal(calls, 4);
+  assert.equal(calls, 2);
 });
 
 test("concurrent lookups share one process", async () => {
   let release;
-  const { resolve, calls } = wpctlResolver({
+  const { resolve, calls } = micResolver({
     respond: () =>
       new Promise((done) => {
-        release = () => done('node.description = "Desk Microphone"');
+        release = () => done('{"name":"Desk Microphone"}');
       }),
   });
 
@@ -98,12 +86,12 @@ const TIMEOUT = { timeout: 5000 };
 
 test("wait: false gets no answer during the first lookup, then the result", TIMEOUT, async () => {
   const lookup = deferred();
-  const { resolve, calls } = wpctlResolver({ respond: () => lookup.promise });
+  const { resolve, calls } = micResolver({ respond: () => lookup.promise });
 
   assert.equal((await resolve({ wait: false })).source, "unavailable");
   assert.equal(calls(), 1, "the lookup started in the background");
 
-  lookup.resolve('node.description = "Desk Microphone"');
+  lookup.resolve('{"name":"Desk Microphone"}');
   await settle();
 
   assert.equal((await resolve({ wait: false })).name, "Desk Microphone");
@@ -115,11 +103,11 @@ test("wait: false doesn't sit behind the retry of a failed lookup", TIMEOUT, asy
   let calls = 0;
   const retry = deferred();
   const resolve = helper.createSystemDefaultMicrophoneResolver({
-    platform: "win32",
+    resolveBinary: (name) => name,
     now: () => clock,
     run: () => {
       calls += 1;
-      return calls === 1 ? Promise.reject(new Error("Add-Type is not allowed")) : retry.promise;
+      return calls === 1 ? Promise.reject(new Error("Helper unavailable")) : retry.promise;
     },
   });
 
@@ -140,8 +128,8 @@ test("wait: false doesn't sit behind the retry of a failed lookup", TIMEOUT, asy
 
 test("wait: false never gets the old answer while a refresh runs", TIMEOUT, async () => {
   const refresh = deferred();
-  const { resolve, calls } = wpctlResolver({
-    respond: () => (calls() === 1 ? 'node.description = "Old Microphone"' : refresh.promise),
+  const { resolve, calls } = micResolver({
+    respond: () => (calls() === 1 ? '{"name":"Old Microphone"}' : refresh.promise),
   });
 
   assert.equal((await resolve()).name, "Old Microphone");
@@ -149,47 +137,7 @@ test("wait: false never gets the old answer while a refresh runs", TIMEOUT, asyn
 
   assert.equal((await resolve({ wait: false })).source, "unavailable");
 
-  refresh.resolve('node.description = "New Microphone"');
+  refresh.resolve('{"name":"New Microphone"}');
   assert.equal((await refreshing).name, "New Microphone");
   assert.equal((await resolve({ wait: false })).name, "New Microphone");
-});
-
-test("win32 lookup runs Windows PowerShell without inherited PSModulePath or execution policy", async (t) => {
-  const originalModulePath = process.env.PSModulePath;
-  const originalExecPolicy = process.env.PSExecutionPolicyPreference;
-  process.env.PSModulePath = "C:\\Program Files\\PowerShell\\7\\Modules";
-  process.env.PSExecutionPolicyPreference = "AllSigned";
-  t.after(() => {
-    if (originalModulePath === undefined) delete process.env.PSModulePath;
-    else process.env.PSModulePath = originalModulePath;
-    if (originalExecPolicy === undefined) delete process.env.PSExecutionPolicyPreference;
-    else process.env.PSExecutionPolicyPreference = originalExecPolicy;
-  });
-
-  let captured;
-  const resolve = helper.createSystemDefaultMicrophoneResolver({
-    platform: "win32",
-    run: async (command, args, options) => {
-      captured = { command, args, options };
-      return '{"name":"Desk Microphone","id":"mic-1"}';
-    },
-  });
-
-  assert.deepEqual(await resolve(), {
-    name: "Desk Microphone",
-    nativeId: "mic-1",
-    platform: "win32",
-    source: "system",
-  });
-  assert.match(captured.command, /powershell\.exe$/i);
-  assert.equal(
-    Object.keys(captured.options.env).some((key) => key.toLowerCase() === "psmodulepath"),
-    false
-  );
-  assert.equal(
-    Object.keys(captured.options.env).some(
-      (key) => key.toLowerCase() === "psexecutionpolicypreference"
-    ),
-    false
-  );
 });

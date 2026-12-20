@@ -41,8 +41,7 @@ test.beforeEach(() => {
 test("unregisterSlot releases every accelerator the slot registered", async () => {
   const manager = new HotkeyManager();
 
-  // Only Windows diverts modifier-only combos to the native listener, so
-  // everywhere else globalShortcut owns "Control+Alt" and must release it.
+  // The modifier chord uses the same Electron registration as the function key.
   await manager.registerSlot("meeting", "F7,Control+Alt", noop, { atomic: true });
 
   manager.unregisterSlot("meeting");
@@ -67,7 +66,6 @@ test("unregisterSlot never releases an accelerator the slot does not own", async
 
   await manager.registerSlot("meeting", "F7", noop, { atomic: true });
   await manager.registerSlot("cancel", "F8", noop, { atomic: true });
-  // Linux registration defensively unregisters first; only teardown is under test.
   unregisterCalls.length = 0;
 
   manager.unregisterSlot("meeting");

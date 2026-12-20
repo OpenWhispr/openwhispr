@@ -14,7 +14,6 @@ import {
   isPastePermissionNoticeDismissed,
   dismissPastePermissionNotice,
 } from "../utils/permissions";
-import { getCachedPlatform } from "../utils/platform";
 import { holdsAudioUntilConnected, isByokAssemblyAiStream } from "../helpers/transcriptionFallback";
 import { getOnboardingDemoKind } from "../utils/onboardingDemo";
 import {
@@ -31,16 +30,8 @@ const SELECTION_EDIT_DETAIL_KEY_BY_CODE = {
   selection_changed: "changed",
   session_expired: "expired",
   paste_failed: "pasteFailed",
-  wl_copy_missing: "wlCopyMissing",
-  wl_copy_failed: "wlCopyFailed",
-};
-// Pastes held back because Wayland apps can't read the text yet (#2621).
-const WAYLAND_CLIPBOARD_REASON_KEYS = {
-  "wl-copy-missing": "wlCopyMissing",
-  "wl-copy-failed": "wlCopyFailed",
 };
 const DEMO_AUDIO_LEVEL_INTERVAL_MS = 80;
-const EXCLUSIVE_MODE_STEPS_DURATION_MS = 15000;
 
 export const useAudioRecording = (toast, options = {}) => {
   const { t } = useTranslation();
@@ -451,8 +442,6 @@ export const useAudioRecording = (toast, options = {}) => {
         audioManagerRef.current?.streamingPartialText
       ).trim() || fallback.trim();
 
-    // `onRetry` replaces the default Retry (a new recording) for a pill whose
-    // transcript is already kept and only needs delivering again.
     const showDictationError = ({
       title,
       description,
@@ -461,7 +450,6 @@ export const useAudioRecording = (toast, options = {}) => {
       code,
       settingsLaunchFailed = false,
       clipboardFallback = false,
-      onRetry,
       settingsTarget,
       technicalDetails,
     }) => {
@@ -556,46 +544,16 @@ export const useAudioRecording = (toast, options = {}) => {
         return;
       }
       const recoverableTranscript = getRecoverableTranscript(transcript);
-      // A retried paste can wait on held keys with no visible progress, so a
-      // second click is ignored until it settles, and a paste that lands after
-      // a newer pill or recording leaves that one alone.
-      let retrying = false;
-      const retry = async () => {
-        if (retrying || !isCurrent()) return;
-        retrying = true;
-        try {
-          if ((await onRetry()) && isCurrent()) dismissDictationError?.();
-        } finally {
-          retrying = false;
-        }
-      };
       const actions = [
         {
           label: t("common.retry"),
           icon: "retry",
           dismissOnClick: false,
-          onClick: onRetry ? retry : () => performStartRecording(lastStartOptionsRef.current),
+          onClick: () => performStartRecording(lastStartOptionsRef.current),
         },
       ];
 
       actions.push(...providerErrorActions({ settingsTarget, technicalDetails }, t, isCurrent));
-
-      // The Recording tab is where a mic's exclusive-mode checkbox lives (#1138).
-      const showsExclusiveModeSteps = code === "MIC_IN_USE" && getCachedPlatform() === "win32";
-      if (showsExclusiveModeSteps) {
-        actions.push({
-          label: t("hooks.audioRecording.errorActions.openSoundSettings"),
-          icon: "settings",
-          // Opening the dialog leaves the pill and its steps up.
-          dismissOnClick: false,
-          feedback: {
-            successLabel: t("hooks.audioRecording.errorActions.openSoundSettings"),
-            failureLabel: t("hooks.audioRecording.errorActions.soundSettingsFailed"),
-          },
-          onClick: async () =>
-            (await window.electronAPI?.openRecordingDevicesSettings?.())?.success === true,
-        });
-      }
 
       if (recoverableTranscript) {
         actions.push({
@@ -612,8 +570,7 @@ export const useAudioRecording = (toast, options = {}) => {
         description,
         variant: "destructive",
         presentation: "dictation-error",
-        // Long enough to follow the steps into the Sound dialog, still timed.
-        duration: showsExclusiveModeSteps ? EXCLUSIVE_MODE_STEPS_DURATION_MS : duration,
+        duration,
         onClose,
         actions,
       });
@@ -968,16 +925,15 @@ export const useAudioRecording = (toast, options = {}) => {
             }
           };
 
-          // A paste held back (keys still down, or no Wayland clipboard written) keeps
-          // the transcript and says why it did not land. `onRetry`, when given, replaces the
-          // pill's record-again Retry. `generation` is the pill
+          // A paste held back (the push was force-stopped with its keys still down)
+          // keeps the transcript and says why it did not land. `generation` is the pill
           // generation when the attempt began: if the next dictation started while
           // it waited, that recording owns the pill (and would dismiss this one at
           // once) and its live preview, so the transcript only stays on the clipboard.
           let heldBehindNewerDictation = false;
           const reportHeldBackPaste = async (
             delivery,
-            { title, description, descriptionClipboardFailed, onRetry },
+            { title, description, descriptionClipboardFailed },
             generation = dictationErrorGenerationRef.current
           ) => {
             const keptInClipboard = await keepInClipboard(delivery);
@@ -997,7 +953,6 @@ export const useAudioRecording = (toast, options = {}) => {
               // action on this pill is the recovery path either way.
               description: keptInClipboard ? description : descriptionClipboardFailed,
               transcript: result.rawText ?? result.text,
-              onRetry,
             });
           };
 
@@ -1029,36 +984,6 @@ export const useAudioRecording = (toast, options = {}) => {
                 code: "ACCESSIBILITY_PERMISSION_REQUIRED",
                 clipboardFallback: true,
               });
-            } else if (pasteOutcome.reason === "modifiers-held") {
-              await reportHeldBackPaste(
-                "modifiers-held",
-                {
-                  title: t("hooks.audioRecording.modifiersHeld.title"),
-                  description: t("hooks.audioRecording.modifiersHeld.description"),
-                  descriptionClipboardFailed: t(
-                    "hooks.audioRecording.modifiersHeld.descriptionClipboardFailed"
-                  ),
-                  // The modifier wait runs again, so the kept text is safe to re-paste.
-                  onRetry: pasteTranscript,
-                },
-                generation
-              );
-            } else if (WAYLAND_CLIPBOARD_REASON_KEYS[pasteOutcome.reason]) {
-              // Wayland apps may not read the clipboard copy here either, so the text
-              // never claims to be on it. Retry writes and pastes the kept text again.
-              const description = t(
-                `hooks.audioRecording.waylandClipboard.${WAYLAND_CLIPBOARD_REASON_KEYS[pasteOutcome.reason]}`
-              );
-              await reportHeldBackPaste(
-                pasteOutcome.reason,
-                {
-                  title: t("hooks.audioRecording.waylandClipboard.title"),
-                  description,
-                  descriptionClipboardFailed: description,
-                  onRetry: pasteTranscript,
-                },
-                generation
-              );
             }
             return pasteOutcome.pasted;
           };
@@ -1067,9 +992,8 @@ export const useAudioRecording = (toast, options = {}) => {
           if (pushForceStoppedRef.current && autoPasteEnabled && !result.assistantConversation) {
             // The push hit its safety ceiling while the trigger keys were still
             // down. Injecting the paste shortcut into those held modifiers is
-            // what silently loses the transcript, so keep it instead. Only macOS
-            // and Windows force-stop, and neither waits for held modifiers, so
-            // Retry records again rather than pasting.
+            // what silently loses the transcript, so keep it instead. Retry
+            // records again rather than pasting.
             await reportHeldBackPaste("push-force-stopped", {
               title: t("hooks.audioRecording.pushForceStopped.title"),
               description: t("hooks.audioRecording.pushForceStopped.description"),
@@ -1081,7 +1005,6 @@ export const useAudioRecording = (toast, options = {}) => {
             const pasteStart = performance.now();
             let pasteSucceeded;
             if (result.selectionEdit?.sessionId) {
-              const generation = dictationErrorGenerationRef.current;
               const replacement = await whilePasting(() =>
                 window.electronAPI?.replaceSelectedText?.(
                   result.selectionEdit.sessionId,
@@ -1090,20 +1013,7 @@ export const useAudioRecording = (toast, options = {}) => {
                 )
               );
               pasteSucceeded = replacement?.success === true;
-              if (replacement?.code === "modifiers_held") {
-                await reportHeldBackPaste(
-                  "selection-edit-modifiers-held",
-                  {
-                    title: t("hooks.audioRecording.selectionEditing.notAppliedTitle"),
-                    description: t("hooks.audioRecording.selectionEditing.modifiersHeld"),
-                    descriptionClipboardFailed: t(
-                      "hooks.audioRecording.selectionEditing.modifiersHeldClipboardFailed"
-                    ),
-                    onRetry: pasteTranscript,
-                  },
-                  generation
-                );
-              } else if (!pasteSucceeded) {
+              if (!pasteSucceeded) {
                 window.electronAPI?.hideDictationPreview?.();
                 if (keepTranscriptionInClipboard) {
                   await keepInClipboard("selection-edit-fallback");

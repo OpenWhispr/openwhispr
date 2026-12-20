@@ -1,6 +1,5 @@
 import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen } from "../icons";
 import { cn } from "../lib/utils";
 import {
   INTEGRATIONS_SECTION_GROUPS,
@@ -8,8 +7,6 @@ import {
   type IntegrationsSection,
   type SectionMeta,
 } from "./integrationsSections";
-
-export const INTEGRATIONS_DOCS_URL = "https://docs.openwhispr.com";
 
 interface IntegrationsNavProps {
   active: IntegrationsSection;
@@ -91,16 +88,6 @@ export function IntegrationsNav({
           </div>
         </div>
       ))}
-
-      <div className="flex-1" />
-      <button
-        type="button"
-        onClick={() => window.electronAPI?.openExternal?.(INTEGRATIONS_DOCS_URL)}
-        className="flex items-center gap-2 h-7 px-2.5 rounded-md text-xs text-secondary outline-none transition-colors hover:text-primary hover:bg-text-primary/4 focus-visible:ring-1 focus-visible:ring-brand-solid/30"
-      >
-        <BookOpen size={14} className="shrink-0" />
-        {t("integrations.nav.docs")}
-      </button>
     </nav>
   );
 }

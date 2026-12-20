@@ -29,7 +29,6 @@ const GLOBALS = [
   "__onSelectUiLanguage",
   "__menuContentProps",
   "__menuItemActions",
-  "__platform",
 ];
 
 async function loadSwitcherHarness(t) {
@@ -42,7 +41,6 @@ async function loadSwitcherHarness(t) {
   globalThis.__uiLanguageLocale = "en";
   globalThis.__selectUiLanguageCalls = [];
   globalThis.__menuItemActions = new Map();
-  globalThis.__platform = "darwin";
 
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-onboarding-language-switcher-",
@@ -67,21 +65,6 @@ async function loadSwitcherHarness(t) {
           globalThis.__selectUiLanguageCalls.push(language);
           globalThis.__onSelectUiLanguage?.(language);
           return Promise.resolve();
-        }
-      `,
-      "/utils/platform": `
-        export function getPlatform() {
-          return globalThis.__platform;
-        }
-      `,
-      "/hooks/useWindowControls": `
-        export function useWindowControls() {
-          return {
-            isMaximized: false,
-            minimize: () => {},
-            toggleMaximize: () => {},
-            close: () => {},
-          };
         }
       `,
       "/ui/dropdown-menu": `
@@ -215,10 +198,9 @@ test("anchors menu to physical right in RTL and uses onboarding tokens on expand
   assert.equal(globalThis.__menuContentProps.align, "start");
 });
 
-test("OnboardingShell places switcher at physical top-right before Windows/Linux controls", async (t) => {
+test("OnboardingShell keeps the switcher opposite macOS controls at both sizes", async (t) => {
   const { mount, OnboardingShell } = await loadSwitcherHarness(t);
 
-  globalThis.__platform = "darwin";
   const macContainer = await mount(
     React.createElement(
       OnboardingShell,
@@ -236,7 +218,6 @@ test("OnboardingShell places switcher at physical top-right before Windows/Linux
   assert.match(macChrome.attributes.class, /\btop-3\b/);
   assert.equal(findAll(macChrome, (node) => node.tagName === "BUTTON").length, 1);
 
-  globalThis.__platform = "win32";
   const winContainer = await mount(
     React.createElement(
       OnboardingShell,
@@ -249,9 +230,6 @@ test("OnboardingShell places switcher at physical top-right before Windows/Linux
     (node) => node.tagName === "DIV" && node.attributes?.["data-no-window-drag"] === ""
   )[0];
   const buttons = findAll(winChrome, (node) => node.tagName === "BUTTON");
-  assert.equal(buttons.length, 4);
+  assert.equal(buttons.length, 1);
   assert.equal(trimmedText(buttons[0]), "English");
-  assert.equal(buttons[1].attributes["aria-label"], "windowControls.minimize");
-  assert.equal(buttons[2].attributes["aria-label"], "windowControls.maximize");
-  assert.equal(buttons[3].attributes["aria-label"], "windowControls.close");
 });

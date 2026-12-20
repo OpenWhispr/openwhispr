@@ -15,10 +15,8 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import {
   clearPendingLocalModelFailures,
   consumePendingLocalModel,
-  forgetPendingGraphicsPack,
   forgetPendingLocalModel,
   getPendingLocalModelAvailability,
-  hasPendingGraphicsPack,
   hasPendingLocalModels,
   isPendingLocalModel,
   MAX_AUTOMATIC_DOWNLOAD_ATTEMPTS,
@@ -39,7 +37,6 @@ import { isTrayInstalling, mergeHydratedDownloads } from "./localDownloadState";
 import { AnimatedEllipsis } from "./AnimatedEllipsis";
 import { ONBOARDING_SESSION_KEY, isDownloadOwningOnboardingStepActive } from "./flow";
 import { isLocalSetupDownload, isLocalSetupHandOffRunning } from "./localSetupDownloadClaims";
-import { getPlatform } from "../../utils/platform";
 
 type DownloadKind = "whisper" | "parakeet" | "llm";
 
@@ -146,15 +143,10 @@ function settlePendingDownloads(inventory: PendingLocalModelInventory): {
   return { resume, failed };
 }
 
-// One at a time, as the setup step does; text models run better once the pack is here.
-async function resumeDownloads(modelIds: string[], graphicsPack: boolean): Promise<void> {
+// One at a time, as the setup step does.
+async function resumeDownloads(modelIds: string[]): Promise<void> {
   // Right after Proceed the step's own queue still runs in this window and fetches these.
   if (isLocalSetupHandOffRunning()) return;
-  if (graphicsPack) {
-    const status = await window.electronAPI?.getLlamaVulkanStatus?.().catch(() => undefined);
-    if (status?.downloaded) forgetPendingGraphicsPack();
-    else await downloadInBackground({ kind: "llamaVulkan", id: "llama-vulkan" });
-  }
   for (const id of modelIds) await downloadInBackground({ kind: "llm", id });
 }
 
@@ -270,7 +262,7 @@ export default function BackgroundModelDownloadTray({
       }
 
       const { resume, failed } = settlePendingDownloads(inventory);
-      void resumeDownloads(resume, hasPendingGraphicsPack());
+      void resumeDownloads(resume);
 
       setDownloads((current) =>
         mergeHydratedDownloads(active, current, removedDuringHydration.current)
@@ -476,12 +468,7 @@ export default function BackgroundModelDownloadTray({
   );
 
   const activeDownloads = useMemo(() => Object.values(downloads), [downloads]);
-  const positionClass =
-    placement === "onboarding"
-      ? getPlatform() === "darwin"
-        ? "end-5 top-5"
-        : "end-5 top-14"
-      : "end-7 bottom-5";
+  const positionClass = placement === "onboarding" ? "end-5 top-5" : "end-7 bottom-5";
 
   useEffect(() => {
     if (hydrated && activeDownloads.length === 0 && !hasPendingLocalModels()) {

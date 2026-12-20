@@ -4,8 +4,6 @@ const { i18nMain } = require("./i18nMain");
 const DragManager = require("./dragManager");
 const { isFromWindow } = require("./ipcSender");
 const { slackWindowTitle } = require("./connectors/slackWindowTitle");
-const { createLinuxWindowInputRegion } = require("./linuxWindowInputRegion");
-const { plasmaWorkAreas } = require("./plasmaWorkAreas");
 const { AGENT_WINDOW_CONFIG, WindowPositionUtil } = require("./windowConfig");
 const {
   AGENT_LAYOUT_SIZES,
@@ -16,8 +14,6 @@ const {
 
 const VOICE_STATES = new Set(["idle", "recording", "transcribing"]);
 const DISPLAY_EVENTS = ["display-metrics-changed", "display-added", "display-removed"];
-// How long a Linux focus request may take before the helper is asked again.
-const LINUX_FOCUS_RETRY_MS = 250;
 
 const sameBounds = (a, b) =>
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
@@ -30,9 +26,8 @@ const sameBounds = (a, b) =>
  * owns placement, focus, and the voice state that keeps dictation off the mic.
  */
 class AgentWindowManager {
-  constructor(windowManager, { platform = process.platform } = {}) {
+  constructor(windowManager) {
     this.windowManager = windowManager;
-    this.platform = platform;
     this.window = null;
     this.ready = false;
     // The one message a renderer that is still loading gets once it is ready.
@@ -63,9 +58,6 @@ class AgentWindowManager {
     this.keyboardFocus = false;
     // Bumped by every hide, so a show still resolving its display can't undo it.
     this.showGeneration = 0;
-    this.inputRegion = null;
-    this.linuxFocusRequest = null;
-    this.linuxFocusRetry = null;
     this.displayListening = false;
     this.refit = () => this._refit();
   }
@@ -90,7 +82,6 @@ class AgentWindowManager {
     let targetPidPromise;
     if (external && !this.isRecording()) {
       targetPidPromise = windowManager.textEditMonitor?.captureTargetPid?.();
-      void windowManager.selectionManager?.captureTarget?.({ force: true });
       this._readSlackTitle(targetPidPromise);
     }
     void this._show(() => windowManager._resolveActiveDisplay(targetPidPromise));
@@ -241,7 +232,7 @@ class AgentWindowManager {
       title: i18nMain.t("agentWindow.title"),
       // A macOS panel stays focusable from creation: making it focusable later
       // needs show(), which activates the app and can slide to another Space.
-      focusable: this.platform === "darwin",
+      focusable: true,
     });
     this.window = win;
     this.ready = false;
@@ -287,23 +278,6 @@ class AgentWindowManager {
       this._forget();
       if (!win.isDestroyed()) win.destroy();
     });
-    if (this.platform === "linux") {
-      win.on("focus", () => {
-        if (this.window === win) clearTimeout(this.linuxFocusRetry);
-      });
-      // A click never focuses an override-redirect window; while the user is
-      // typing, a click back into the composer has to take focus again.
-      win.webContents.on("input-event", (_event, input) => {
-        if (
-          input.type === "mouseDown" &&
-          this.keyboardFocus &&
-          !win.isFocused() &&
-          !this.linuxFocusRequest
-        ) {
-          this._focusLinux();
-        }
-      });
-    }
     if (!this.displayListening) {
       this.displayListening = true;
       for (const event of DISPLAY_EVENTS) screen.on(event, this.refit);
@@ -329,10 +303,6 @@ class AgentWindowManager {
     this.layout = "pill";
     this.wide = false;
     this.keyboardFocus = false;
-    this.inputRegion?.stop();
-    this.inputRegion = null;
-    this.linuxFocusRequest = null;
-    clearTimeout(this.linuxFocusRetry);
     this._applyVoiceState("idle");
   }
 
@@ -354,30 +324,13 @@ class AgentWindowManager {
       win.moveTop?.();
       return;
     }
-    // A KDE panel edit raises no display event, so Plasma is asked again on
-    // every show, as for the dictation pill; a change re-anchors the window.
-    void plasmaWorkAreas.refresh();
     const generation = this.showGeneration;
     const display = await resolveDisplay();
     if (this.window !== win || win.isDestroyed() || generation !== this.showGeneration) return;
     this._place(display);
     WindowPositionUtil.setupAlwaysOnTop(win);
     win.showInactive();
-    if (this.platform === "win32") this._restoreWin32Clicks();
     win.moveTop?.();
-  }
-
-  // hide() also hides Chromium's child input window, and showInactive() does
-  // not bring it back, so this unfocusable window eats every button press
-  // until something resizes it (see windowManager's
-  // _restoreWin32MainWindowClicks). A take that stays in the pill, such as a
-  // selection edit, never resizes it, which left its × dead: nudge the width
-  // and put it back. The requested bounds, not getBounds(), so fractional DPI
-  // rounding never grows the window.
-  _restoreWin32Clicks() {
-    const bounds = this._bounds(this._windowDisplay());
-    this.window.setBounds({ ...bounds, width: bounds.width + 1 });
-    this.window.setBounds(bounds);
   }
 
   // The title of the Slack window the latest press was over (or a wake word
@@ -413,9 +366,7 @@ class AgentWindowManager {
     if (!win) return;
     void this.dragManager.stopWindowDrag();
     this.showGeneration += 1;
-    // Hidden before the keyboard is released: hiding hands focus back by
-    // itself, and a release first could raise another window (the dictation
-    // pill on Windows) or flash a remap on Linux.
+    // Hidden before the keyboard is released: hiding hands focus back by itself.
     if (win.isVisible()) win.hide();
     this._setKeyboardFocus(false);
     // Shrunk while hidden, so the next show never paints a stale modal frame.
@@ -437,9 +388,6 @@ class AgentWindowManager {
     return computeAgentAnchor({
       workArea: display.workArea || display.bounds,
       dictationBounds: this._centerDockedDictationBounds(display),
-      // Windows sends every click in the dictation window to it; elsewhere its
-      // transparent area lets clicks through.
-      wholeDictationWindowTakesClicks: this.platform === "win32",
     });
   }
 
@@ -460,16 +408,14 @@ class AgentWindowManager {
     return screen.getDisplayMatching(bounds).id === display.id ? bounds : null;
   }
 
-  // Displays as the dictation pill sees them: on KDE, each monitor's own work
-  // area (plasmaWorkAreas.js).
   _cursorDisplay() {
-    return plasmaWorkAreas.resolve(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()));
+    return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   }
 
   // The window's display, or the cursor's when that one is gone.
   _windowDisplay() {
     const display = screen.getAllDisplays().find((candidate) => candidate.id === this.displayId);
-    return display ? plasmaWorkAreas.resolve(display) : this._cursorDisplay();
+    return display ? display : this._cursorDisplay();
   }
 
   _applyBounds() {
@@ -500,68 +446,7 @@ class AgentWindowManager {
   // was in. macOS never focuses: focus() activates the app (and can slide to
   // another Space), while a click makes the non-activating panel key.
   _setKeyboardFocus(requested) {
-    const win = this.window;
-    if (!win || this.platform === "darwin") {
-      this.keyboardFocus = requested;
-      return;
-    }
-    if (requested) {
-      this.keyboardFocus = true;
-      // Created unfocusable so it never steals focus; it must be focusable to
-      // take keys at all (on Linux it stays override-redirect, so the helper
-      // still has to move X focus to it).
-      win.setFocusable(true);
-      if (this.platform === "win32") {
-        win.focus();
-      } else {
-        clearTimeout(this.linuxFocusRetry);
-        if (win.isFocused()) return;
-        this._focusLinux();
-        // Chromium can miss the focus of a window that has only just become
-        // focusable (a card resizing the window in the same moment): once more.
-        this.linuxFocusRetry = setTimeout(() => {
-          if (this.keyboardFocus && this.window === win && win.isVisible() && !win.isFocused()) {
-            this._focusLinux();
-          }
-        }, LINUX_FOCUS_RETRY_MS);
-      }
-      return;
-    }
-    if (!this.keyboardFocus) return;
-    this.keyboardFocus = false;
-    clearTimeout(this.linuxFocusRetry);
-    if (this.platform === "win32") {
-      // focus() activated OpenWhispr; blur hands the foreground back. A window
-      // that no longer has it (hidden, or the user clicked away) must not
-      // blur: that can move the foreground while a press is copying a selection.
-      if (win.isFocused()) win.blur();
-      win.setFocusable(false);
-      return;
-    }
-    win.setFocusable(false);
-    // GNOME hands focus back to the previous app only when the focused
-    // override-redirect window unmaps; wait out a focus request still landing.
-    const returnFocus = () => {
-      if (this.keyboardFocus || this.window !== win || !win.isVisible()) return;
-      win.hide();
-      win.showInactive();
-    };
-    if (this.linuxFocusRequest) void this.linuxFocusRequest.then(returnFocus);
-    else returnFocus();
-  }
-
-  // An override-redirect X11 window takes focus only through the helper.
-  _focusLinux() {
-    const win = this.window;
-    if (this.inputRegion?.window !== win) {
-      this.inputRegion?.stop();
-      this.inputRegion = { window: win, ...createLinuxWindowInputRegion(win) };
-    }
-    const request = this.inputRegion.focus().catch(() => {});
-    this.linuxFocusRequest = request;
-    void request.then(() => {
-      if (this.linuxFocusRequest === request) this.linuxFocusRequest = null;
-    });
+    this.keyboardFocus = requested;
   }
 }
 

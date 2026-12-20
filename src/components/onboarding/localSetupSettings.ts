@@ -24,7 +24,6 @@ import {
   consumePendingLocalModel,
   discardPendingLocalSetup,
   readPendingLocalModels,
-  rememberPendingGraphicsPack,
   rememberPendingLocalModel,
 } from "./pendingLocalModels";
 
@@ -118,13 +117,8 @@ export function applyLocalSetupSettings(plan: LocalSetupPlan, switches: LocalSet
 
 type OptionalRowId = Exclude<LocalSetupRowId, "dictation">;
 
-/** Rows switched on at Proceed whose models are still downloading, and the graphics pack if it is too. */
-export function rememberPendingLocalSetupRows(
-  plan: LocalSetupPlan,
-  rowIds: OptionalRowId[],
-  graphicsPackPending = false
-): void {
-  if (graphicsPackPending) rememberPendingGraphicsPack();
+/** Rows switched on at Proceed whose models are still downloading. */
+export function rememberPendingLocalSetupRows(plan: LocalSetupPlan, rowIds: OptionalRowId[]): void {
   for (const id of rowIds) {
     const row = plan.rows.find((r) => r.id === id);
     const provider = row && modelRegistry.getModel(row.modelId)?.provider.id;

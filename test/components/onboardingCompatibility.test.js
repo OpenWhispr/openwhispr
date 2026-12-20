@@ -7,7 +7,7 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 const noop = () => {};
 const asyncNoop = async () => {};
 
-async function createOnboardingRenderer(t, platform = "linux") {
+async function createOnboardingRenderer(t, platform = "darwin") {
   installBrowserGlobals(t, {
     window: { electronAPI: { getPlatform: () => platform } },
   });
@@ -28,10 +28,6 @@ async function createOnboardingRenderer(t, platform = "linux") {
       "onboarding-permission-microphone.webp": `export default "microphone.webp";`,
       "onboarding-permission-accessibility.webp": `export default "accessibility.webp";`,
       "onboarding-permission-system-audio.webp": `export default "system-audio.webp";`,
-      "/utils/platform": `
-        export function getPlatform() { return "${platform}"; }
-        export function getCachedPlatform() { return "${platform}"; }
-      `,
       "/stores/settingsStore": `
         export function useSettingsStore() { return {}; }
         useSettingsStore.getState = () => ({});
@@ -49,12 +45,9 @@ function permissions(overrides = {}) {
     micPermissionGranted: false,
     accessibilityPermissionGranted: false,
     micPermissionError: null,
-    pasteToolsInfo: null,
-    isCheckingPasteTools: false,
     accessibilityTroubleshooting: false,
     requestMicPermission: asyncNoop,
     requestAccessibilityPermission: asyncNoop,
-    checkPasteToolsAvailability: async () => null,
     openMicPrivacySettings: asyncNoop,
     openSoundInputSettings: asyncNoop,
     setMicPermissionGranted: noop,
@@ -87,33 +80,6 @@ const screenContext = {
   request: async () => false,
 };
 
-test("Linux onboarding exposes labelled minimize, maximize, and close controls in both modes", async (t) => {
-  const vite = await createOnboardingRenderer(t);
-  const { default: OnboardingShell } = await vite.ssrLoadModule(
-    "/components/onboarding/OnboardingShell.tsx"
-  );
-
-  for (const compact of [true, false]) {
-    const mode = compact ? "compact" : "expanded";
-    const markup = renderToStaticMarkup(
-      React.createElement(OnboardingShell, { compact }, React.createElement("div"))
-    );
-
-    for (const control of ["minimize", "maximize", "close"]) {
-      assert.match(
-        markup,
-        new RegExp(`title="windowControls\\.${control}"`),
-        `${mode} ${control} title`
-      );
-      assert.match(
-        markup,
-        new RegExp(`aria-label="windowControls\\.${control}"`),
-        `${mode} ${control} aria-label`
-      );
-    }
-  }
-});
-
 test("Back can be shown and held inert, so the footer stays put while onboarding finishes", async (t) => {
   const vite = await createOnboardingRenderer(t);
   const { default: OnboardingShell } = await vite.ssrLoadModule(
@@ -133,7 +99,7 @@ test("Back can be shown and held inert, so the footer stays put while onboarding
   assert.match(back({ backDisabled: true }), /\sdisabled=""/);
 });
 
-test("a denied microphone exposes the existing Linux settings recovery", async (t) => {
+test("a denied microphone exposes the macOS settings recovery", async (t) => {
   const vite = await createOnboardingRenderer(t);
   const { default: CompactPermissionsStep } = await vite.ssrLoadModule(
     "/components/onboarding/CompactPermissionsStep.tsx"
@@ -150,68 +116,6 @@ test("a denied microphone exposes the existing Linux settings recovery", async (
   assert.match(markup, /Microphone blocked by the OS/);
   assert.match(markup, />hooks.permissions.warning.soundLabel<\/button>/);
   assertGuidancePrecedesActions(markup, "Microphone blocked by the OS");
-});
-
-test("Linux onboarding shows paste-tool installation and recheck guidance", async (t) => {
-  const vite = await createOnboardingRenderer(t);
-  const { default: CompactPermissionsStep } = await vite.ssrLoadModule(
-    "/components/onboarding/CompactPermissionsStep.tsx"
-  );
-
-  const markup = renderToStaticMarkup(
-    React.createElement(CompactPermissionsStep, {
-      permissions: permissions({
-        pasteToolsInfo: {
-          platform: "linux",
-          available: false,
-          method: null,
-          requiresPermission: false,
-          isWayland: false,
-          isWlroots: false,
-          hasWtype: false,
-          recommendedInstall: "xdotool",
-        },
-      }),
-      systemAudio,
-      onContinue: noop,
-    })
-  );
-
-  assert.match(markup, /sudo apt install xdotool/);
-  assert.match(markup, />pasteToolsInfo.recheck<\/button>/);
-  assertGuidancePrecedesActions(markup, "sudo apt install xdotool");
-});
-
-// COSMIC never recommends wtype because cosmic-comp drops virtual-keyboard modifiers.
-test("COSMIC onboarding does not recommend wtype when uinput is available", async (t) => {
-  const vite = await createOnboardingRenderer(t);
-  const { default: CompactPermissionsStep } = await vite.ssrLoadModule(
-    "/components/onboarding/CompactPermissionsStep.tsx"
-  );
-
-  const render = (available = true) =>
-    renderToStaticMarkup(
-      React.createElement(CompactPermissionsStep, {
-        permissions: permissions({
-          pasteToolsInfo: {
-            platform: "linux",
-            available,
-            method: available ? "uinput" : null,
-            requiresPermission: false,
-            isWayland: true,
-            isWlroots: false,
-            isCosmic: true,
-            hasWtype: false,
-            recommendedInstall: available ? undefined : "xdotool",
-          },
-        }),
-        systemAudio,
-        onContinue: noop,
-      })
-    );
-
-  assert.doesNotMatch(render(true), /sudo apt install wtype/);
-  assert.match(render(false), /sudo apt install xdotool/);
 });
 
 test("permissions offers Back ahead of Continue and gates Continue on microphone access", async (t) => {
@@ -313,54 +217,6 @@ test("macOS onboarding omits Screen Context when the flow does not offer it", as
     React.createElement(CompactPermissionsStep, {
       permissions: permissions(),
       systemAudio,
-      onContinue: noop,
-    })
-  );
-
-  assert.doesNotMatch(markup, /dictationAgent\.screenContext\.title/);
-});
-
-test("Windows onboarding offers Screen Context as a permissionless opt-in", async (t) => {
-  const vite = await createOnboardingRenderer(t, "win32");
-  const { default: CompactPermissionsStep } = await vite.ssrLoadModule(
-    "/components/onboarding/CompactPermissionsStep.tsx"
-  );
-
-  const markup = renderToStaticMarkup(
-    React.createElement(CompactPermissionsStep, {
-      permissions: permissions(),
-      systemAudio,
-      screenContext: {
-        ...screenContext,
-        enabled: true,
-        granted: true,
-      },
-      onContinue: noop,
-    })
-  );
-
-  assert.match(markup, /dictationAgent\.screenContext\.title/);
-  assert.match(markup, /data-icon="laptop"/);
-  assert.equal(
-    markup.match(/onboarding\.permissions\.optional/g)?.length,
-    1,
-    "Screen Context should be labelled Optional on Windows"
-  );
-  assert.match(markup, />onboarding\.rehaul\.permissions\.enabled<\/button>/);
-  assert.doesNotMatch(markup, /dictationAgent\.screenContext\.relaunchHint/);
-});
-
-test("Linux onboarding does not show Screen Context", async (t) => {
-  const vite = await createOnboardingRenderer(t);
-  const { default: CompactPermissionsStep } = await vite.ssrLoadModule(
-    "/components/onboarding/CompactPermissionsStep.tsx"
-  );
-
-  const markup = renderToStaticMarkup(
-    React.createElement(CompactPermissionsStep, {
-      permissions: permissions(),
-      systemAudio,
-      screenContext,
       onContinue: noop,
     })
   );

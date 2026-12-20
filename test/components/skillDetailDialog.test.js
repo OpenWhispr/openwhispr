@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const React = require("react");
 
 const { findElement } = require("../lib/interactiveDom");
-const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 const {
   ariaLabel,
   click,
@@ -393,21 +392,6 @@ test("a reread that fails stops showing the earlier read", async (t) => {
   await settle();
 
   assert.equal(markdown(), null);
-});
-
-test("the reveal label follows the platform", async (t) => {
-  installBrowserGlobals(t);
-  const vite = await createRendererServer(t, { cachePrefix: "openwhispr-platform-label-test-" });
-  const { showInFolderLabelKey } = await vite.ssrLoadModule("/utils/platform.ts");
-
-  assert.deepEqual(
-    ["darwin", "win32", "linux"].map((platform) => showInFolderLabelKey(platform)),
-    [
-      "controlPanel.history.showInFolder",
-      "controlPanel.history.showInFolderWindows",
-      "controlPanel.history.showInFolderLinux",
-    ]
-  );
 });
 
 test("a refreshed skill with the same timestamp rereads its instructions", async (t) => {

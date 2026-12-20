@@ -1383,7 +1383,6 @@ for (const { label, atStart, midCall, micChunks } of [
       _setSessionSpeakerConfig: require(modulePath).prototype._setSessionSpeakerConfig,
       _applyLiveSpeakerLimit: () => {},
       _ensureLiveSpeakerIdentificationRunning: () => {},
-      _setGatewayLiveSpeakerEnabled: () => {},
       _resolveMeetingSpeakerIndexBase: () => 0,
       diarizationManager: { isAvailable: () => true },
       windowManager: { controlPanelWindow: null },
@@ -1391,7 +1390,7 @@ for (const { label, atStart, midCall, micChunks } of [
     };
     Object.assign(target, stubs);
     t.after(() => {
-      for (const [, systemPath, , , , , , , , , , , , mic] of diarized) {
+      for (const [, systemPath, , , , , , , , , , , mic] of diarized) {
         for (const file of [systemPath, mic?.pcmPath]) if (file) fs.rmSync(file, { force: true });
       }
       for (const name of Object.keys(stubs)) delete target[name];
@@ -1431,7 +1430,7 @@ for (const { label, atStart, midCall, micChunks } of [
     speak(10);
     assert.equal((await invoke("meeting-transcription-stop")).success, true);
 
-    const [, systemPath, , , , , , , source, , , , , mic] = diarized[0];
+    const [, systemPath, , , , , , , source, , , , mic] = diarized[0];
     assert.equal(source, "system");
     assert.equal(fs.statSync(systemPath).size, 40 * chunk.byteLength);
     assert.equal(mic ? fs.statSync(mic.pcmPath).size / chunk.byteLength : null, micChunks);

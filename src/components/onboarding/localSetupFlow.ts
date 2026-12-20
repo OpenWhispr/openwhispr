@@ -34,9 +34,9 @@ export async function proceedWithLocalSetup(
   }
 ): Promise<void> {
   await finish(() => {
-    const { ready, pending, graphicsPackPending, continueInBackground } = handOff();
+    const { ready, pending, continueInBackground } = handOff();
     settings.apply(plan, ready);
-    settings.remember(plan, pending, graphicsPackPending);
+    settings.remember(plan, pending);
     continueInBackground((item) => settings.activate(item.id));
   });
 }

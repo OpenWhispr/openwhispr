@@ -14,9 +14,7 @@ function compareVersions(left, right) {
   return 0;
 }
 
-function getParakeetCapability({ platform = process.platform, systemVersion } = {}) {
-  if (platform !== "darwin") return { supported: true };
-
+function getParakeetCapability({ systemVersion } = {}) {
   const detectedVersion =
     systemVersion ??
     (typeof process.getSystemVersion === "function" ? process.getSystemVersion() : null);

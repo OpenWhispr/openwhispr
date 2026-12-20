@@ -1,5 +1,4 @@
 const { z } = require("zod");
-const { createHash } = require("node:crypto");
 const {
   selectCatalogForVersion,
   isRegistryVersion,
@@ -238,7 +237,6 @@ function buildSchemas(strict) {
     ),
     // Preserved legacy sections have no runtime consumer. They cannot be edited remotely.
     diarizationModels: z.record(z.string(), z.json()),
-    openwhisprCloudModels: z.json(),
   });
   return { models, providers, maps, catalog };
 }
@@ -252,9 +250,8 @@ const PROVIDER_SECTIONS = [
   "localProviders",
 ];
 const MAP_SECTIONS = ["whisperModels", "parakeetModels"];
-const LEGACY_SECTIONS = ["diarizationModels", "openwhisprCloudModels"];
-// Fields that change the shape of a provider request. Editing one on a published model
-// is allowed but needs a maintainer's explicit acknowledgement (capability-change label).
+const LEGACY_SECTIONS = ["diarizationModels"];
+// Fields that change the shape of a provider request.
 const CAPABILITY_FIELDS = [
   "tokenParam",
   "supportsTemperature",
@@ -573,8 +570,7 @@ function assertCompatibleCatalog(input, previousInput, { floor } = {}) {
   return next;
 }
 
-// Published models whose request settings changed; registry CI requires a maintainer's
-// capability-change label before these can merge.
+// Published models whose request settings changed.
 function capabilityChanges(input, previousInput) {
   const next = validateCatalog(input);
   const previous = readPrevious(previousInput);
@@ -691,28 +687,6 @@ function acceptCatalog(input, bundled, appVersion) {
   }
 }
 
-const manifestSchema = z.object({
-  schemaVersion: z.literal(SCHEMA_VERSION),
-  manifestVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  publishedAt: z.iso.datetime(),
-  sourceCommit: z.string().regex(/^[a-f0-9]{40}$/),
-  // The publisher's own reader, so desktop sync can vendor exactly that code.
-  contractHashes: z.object({ schema: sha256, envelope: sha256, selection: sha256 }),
-  // Every app reader this catalog was run through in CI. An app applies the catalog
-  // only when its own contract is listed.
-  testedClientContracts: z.array(sha256).min(1).max(1000),
-  data: z.record(z.string(), z.unknown()),
-});
-function validateManifest(input) {
-  return manifestSchema.parse(input);
-}
-
-function contractId(hashes) {
-  return createHash("sha256")
-    .update(`schema:${hashes.schema}\nenvelope:${hashes.envelope}\nselection:${hashes.selection}\n`)
-    .digest("hex");
-}
-
 module.exports = {
   SCHEMA_VERSION,
   PROVIDER_SECTIONS,
@@ -723,6 +697,4 @@ module.exports = {
   capabilityChanges,
   acceptCatalog,
   settleReferences,
-  validateManifest,
-  contractId,
 };

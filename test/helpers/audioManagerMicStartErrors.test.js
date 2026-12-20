@@ -3,13 +3,12 @@ const assert = require("node:assert/strict");
 const { loadAudioManager } = require("./harness/audioManager");
 
 // A microphone that won't open must reach the pill as a mic error with a code
-// it can translate, from the batch and the streaming start alike. On Windows,
-// another app holding the mic in exclusive mode surfaces as NotReadableError (#1138).
+// it can translate, from the batch and the streaming start alike. Another app
+// holding the mic surfaces as NotReadableError (#1138).
 async function managerWhoseMicFails(t, error) {
   const { createManager, vite } = await loadAudioManager(t, {
     cachePrefix: "openwhispr-mic-start-errors-test-",
     settingsKey: "__micStartErrorsSettings",
-    mockModules: { "/utils/platform": 'export const getCachedPlatform = () => "win32";' },
   });
   const { getRecordingErrorTitle } = await vite.ssrLoadModule("/utils/recordingErrors.ts");
   const errors = [];
@@ -49,7 +48,7 @@ test("a batch start on a microphone another app holds reports MIC_IN_USE", async
   assert.deepEqual(errors, [
     {
       code: "MIC_IN_USE",
-      messageKey: "hooks.audioRecording.errorDescriptions.micInUseWindows",
+      messageKey: "hooks.audioRecording.errorDescriptions.micInUse",
     },
   ]);
 });
@@ -65,7 +64,7 @@ test("a streaming start on a microphone another app holds reports MIC_IN_USE too
   assert.deepEqual(errors, [
     {
       code: "MIC_IN_USE",
-      messageKey: "hooks.audioRecording.errorDescriptions.micInUseWindows",
+      messageKey: "hooks.audioRecording.errorDescriptions.micInUse",
     },
   ]);
 });

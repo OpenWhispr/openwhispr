@@ -1,6 +1,6 @@
 # Local Whisper Setup
 
-OpenWhispr supports local speech-to-text processing using whisper.cpp. This keeps your audio completely private—nothing leaves your device.
+LocalWhispr supports local speech-to-text processing using whisper.cpp. This keeps your audio completely private—nothing leaves your device.
 
 ## Quick Start
 
@@ -25,48 +25,34 @@ The first transcription will download the model automatically.
 
 ## GPU Acceleration
 
-Local Whisper can run on your GPU for much faster transcription:
-
-- **macOS**: Metal acceleration is built in — no setup needed on Apple Silicon
-- **NVIDIA (Windows/Linux)**: CUDA acceleration; Linux requires a current compatible NVIDIA driver, but not the CUDA Toolkit
-- **AMD / Intel (Windows/Linux)**: Vulkan acceleration for Radeon, Arc, and integrated GPUs
-- **NVIDIA alternative**: Vulkan is also supported and is used automatically when its runtime is installed and CUDA fails
-
-GPU runtimes are downloaded on demand with SHA-256-verified checksums. If one fails, OpenWhispr uses the next available backend and finally CPU, so dictation keeps working.
+Local Whisper uses Metal on Apple Silicon, with no setup needed. If the GPU fails, LocalWhispr falls back to the CPU, so dictation keeps working.
 
 ## How It Works
 
-OpenWhispr uses whisper.cpp, a high-performance C++ implementation of OpenAI's Whisper model:
+LocalWhispr uses whisper.cpp, a high-performance C++ implementation of OpenAI's Whisper model:
 
 1. whisper.cpp binary is bundled with the app (or uses system installation as fallback)
-2. GGML models are downloaded on first use to `~/.cache/openwhispr/whisper-models/`
+2. GGML models are downloaded on first use to `~/.cache/localwhispr/whisper-models/`
 3. Audio is processed locally using FFmpeg (bundled with the app)
 
 ## Requirements
 
 - **Disk Space**: 75MB–3GB depending on model
 - **RAM**: 1GB–10GB depending on model
-- **GPU driver**: required for GPU acceleration; the CUDA Toolkit is not required
 
 ## Running From Source
 
-If you're running OpenWhispr locally from a git checkout (not a packaged app), download the whisper.cpp binary for your current platform:
+If you're running LocalWhispr from a git checkout (not a packaged app), build whisper-server for your Mac from upstream whisper.cpp:
 
 ```bash
-npm run download:whisper-cpp
+npm run compile:whisper-server
 ```
 
-This puts the binary in `resources/bin/`. For multi-platform packaging from a single machine, use:
-
-```bash
-npm run download:whisper-cpp:all
-```
+This puts the binary in `resources/bin/`. It needs `cmake` on your PATH, or `uv`, which fetches cmake for the build.
 
 ## File Locations
 
-| Data   | macOS                                 | Windows                                           | Linux                                 |
-| ------ | ------------------------------------- | ------------------------------------------------- | ------------------------------------- |
-| Models | `~/.cache/openwhispr/whisper-models/` | `%USERPROFILE%\.cache\openwhispr\whisper-models\` | `~/.cache/openwhispr/whisper-models/` |
+Models are stored in `~/.cache/localwhispr/whisper-models/`.
 
 ## Troubleshooting
 
@@ -74,9 +60,7 @@ npm run download:whisper-cpp:all
 
 1. Click **Recheck Installation** in Control Panel
 2. Restart the app
-3. If bundled binary fails, install via package manager:
-   - macOS: `brew install whisper-cpp`
-   - Linux: Build from source at https://github.com/ggml-org/whisper.cpp
+3. If the bundled binary fails, install whisper.cpp with `brew install whisper-cpp`
 
 ### Transcription Fails
 
@@ -88,17 +72,16 @@ npm run download:whisper-cpp:all
 
 1. Use smaller models (tiny or base)
 2. Close resource-intensive apps
-3. Consider using cloud mode for large files
+3. Consider a cloud provider with your own key for large files
 
 ## Privacy Comparison
 
-| Mode             | Audio Leaves Device                 | Internet Required       | Cost                                     |
-| ---------------- | ----------------------------------- | ----------------------- | ---------------------------------------- |
-| Local            | No                                  | Only for model download | Free                                     |
-| BYOK cloud       | Yes, to the provider you configured | Yes                     | Your provider's API pricing              |
-| OpenWhispr Cloud | Yes, to OpenWhispr                  | Yes                     | Free weekly allowance, then subscription |
+| Mode       | Audio Leaves Device                 | Internet Required       | Cost                        |
+| ---------- | ----------------------------------- | ----------------------- | --------------------------- |
+| Local      | No                                  | Only for model download | Free                        |
+| BYOK cloud | Yes, to the provider you configured | Yes                     | Your provider's API pricing |
 
-Local mode never needs an OpenWhispr account or a paid plan. OpenWhispr Cloud includes a free weekly allowance; paid plans raise or remove the Cloud limits. BYOK cloud mode uses your own provider key and is billed by that provider.
+BYOK cloud mode uses your own provider key and is billed by that provider.
 
 ## Optional local model residency
 

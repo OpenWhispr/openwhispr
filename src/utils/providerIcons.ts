@@ -1,5 +1,5 @@
 import orukIcon from "@/assets/icons/providers/oruk.webp";
-import openwhisprIcon from "@/assets/logo.svg";
+import openwhisprIcon from "@/assets/icons/providers/openwhispr.svg";
 import openaiIcon from "@/assets/icons/providers/openai.svg";
 import anthropicIcon from "@/assets/icons/providers/anthropic.svg";
 import geminiIcon from "@/assets/icons/providers/gemini.svg";

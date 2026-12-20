@@ -45,7 +45,6 @@ import {
 import { localMutationErrorKey } from "../../lib/localMutationError";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { cn } from "../lib/utils";
-import { getCachedPlatform } from "../../utils/platform";
 import { treeHorizontalIntent, treeRowActionClearanceStyle } from "./treeDirection";
 import {
   defaultFolderDisplayName,
@@ -185,11 +184,6 @@ interface SpacesTreeProps {
 
 function spaceDisplayName(space: SpaceItem, t: TFn): string {
   return space.kind === "private" ? t("notes.spaces.personal") : space.name;
-}
-
-function getFileManagerName(): string {
-  const platform = getCachedPlatform();
-  return platform === "darwin" ? "Finder" : platform === "win32" ? "Explorer" : "Files";
 }
 
 function SectionHeader({
@@ -471,7 +465,6 @@ function FolderRow({
   isDropSuccess,
   dropHandlers,
   noteFilesEnabled,
-  fileManagerName,
   onActivate,
   onToggle,
   onNewNote,
@@ -493,7 +486,6 @@ function FolderRow({
   isDropSuccess: boolean;
   dropHandlers: DropHandlers;
   noteFilesEnabled: boolean;
-  fileManagerName: string;
   onActivate: () => void;
   onToggle: () => void;
   onNewNote: () => void;
@@ -643,7 +635,7 @@ function FolderRow({
                 className={MENU_ITEM_CLASS}
               >
                 <ExternalLink size={11} className="text-secondary/70" />
-                {t("notes.context.showInFileManager", { manager: fileManagerName })}
+                {t("notes.context.showInFileManager", { manager: "Finder" })}
               </DropdownMenuItem>
             )}
             {!folder.is_default && (
@@ -759,7 +751,6 @@ function NoteLeaf({
   spaces,
   folderRows,
   noteFilesEnabled,
-  fileManagerName,
   onOpen,
   onMove,
   onCreateFolderAndMove,
@@ -781,7 +772,6 @@ function NoteLeaf({
   /** The folder rows of each space in `spaces`, by space id. */
   folderRows: Map<number, FolderRowGroup[]>;
   noteFilesEnabled: boolean;
-  fileManagerName: string;
   onOpen: () => void;
   onMove: (target: NoteMoveTarget) => void;
   onCreateFolderAndMove: (noteId: number, folderName: string) => void;
@@ -922,7 +912,7 @@ function NoteLeaf({
                 className={MENU_ITEM_CLASS}
               >
                 <ExternalLink size={11} className="text-secondary/70" />
-                {t("notes.context.showInFileManager", { manager: fileManagerName })}
+                {t("notes.context.showInFileManager", { manager: "Finder" })}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
             </>
@@ -1011,7 +1001,6 @@ export default function SpacesTree({
 }: SpacesTreeProps) {
   const { t, i18n } = useTranslation();
   const { toast, dismiss } = useToast();
-  const fileManagerName = getFileManagerName();
 
   const spaces = useSpaces();
   const folders = useFolders();
@@ -1530,7 +1519,6 @@ export default function SpacesTree({
       spaces={spaces}
       folderRows={folderRowsBySpace}
       noteFilesEnabled={noteFilesEnabled}
-      fileManagerName={fileManagerName}
       onOpen={() => activateRow({ type: "note", key: `n:${note.id}`, note, parentKey, level })}
       onMove={(target) => void commitMoveNote(note.id, target)}
       onCreateFolderAndMove={onCreateFolderAndMove}
@@ -1631,7 +1619,6 @@ export default function SpacesTree({
             isDefaultFolder: Boolean(folder.is_default),
           })}
           noteFilesEnabled={noteFilesEnabled}
-          fileManagerName={fileManagerName}
           onActivate={() =>
             activateRow({ type: "folder", key: folderKey, folder, parentKey, level })
           }

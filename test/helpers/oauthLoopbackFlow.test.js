@@ -38,7 +38,7 @@ function startFlow(handleCallback = async () => ({ ok: true }), options = {}) {
 
   try {
     const flow = runOAuthLoopbackFlow({
-      errorParam: "gcal_error",
+      renderResultPage: ({ ok }) => (ok ? "connected" : "failed"),
       ...options,
       buildAuthUrl: (uri, flowState) => {
         redirectUri = uri;
@@ -236,7 +236,7 @@ test("a request with no code leaves the flow running until a real callback", asy
   const success = await fetch(`${redirectUri}/?code=ok&state=${getState()}`, {
     redirect: "manual",
   });
-  assert.equal(success.status, 302);
+  assert.equal(success.status, 200);
   assert.deepEqual(await flow, { code: "ok" });
 });
 
@@ -248,7 +248,7 @@ test("a provider error query still fails the flow immediately", async () => {
   const response = await fetch(`${redirectUri}/?error=access_denied`, {
     redirect: "manual",
   });
-  assert.equal(response.status, 302);
+  assert.equal(response.status, 400);
   await rejected;
 });
 
@@ -283,7 +283,7 @@ test("a late state mismatch cannot reject a valid callback already in progress",
   const validResponse = await validResponsePromise;
   assert.equal(mismatchResponse.status, 400);
   assert.equal(outcomeBeforeRelease, "pending");
-  assert.equal(validResponse.status, 302);
+  assert.equal(validResponse.status, 200);
   assert.equal(await flowOutcome, "resolved");
 });
 
@@ -316,7 +316,7 @@ test("a late malformed request cannot reject a valid callback already in progres
   const validResponse = await validResponsePromise;
   assert.equal(malformedStatus, 400);
   assert.equal(outcomeBeforeRelease, "pending");
-  assert.equal(validResponse.status, 302);
+  assert.equal(validResponse.status, 200);
   assert.equal(await flowOutcome, "resolved");
 });
 
@@ -358,7 +358,7 @@ test("a second valid callback cannot start another token exchange", async () => 
   assert.equal(duplicateResponse.status, 400);
   assert.equal(outcomeBeforeRelease, "pending");
   assert.equal(getCallbackCount(), 1);
-  assert.equal(firstResponse.status, 302);
+  assert.equal(firstResponse.status, 200);
   assert.deepEqual(await flowOutcome, {
     status: "resolved",
     result: { code: "first" },
@@ -376,7 +376,7 @@ test("an accepted callback cannot run after a malformed request rejects the flow
   const rejected = assert.rejects(flow, /Invalid URL/);
 
   try {
-    assert.equal(await requestPath(redirectUri, "//["), 302);
+    assert.equal(await requestPath(redirectUri, "//["), 400);
     await rejected;
 
     const lateStatus = await parkedRequest.complete(`?code=late&state=${getState()}`);
@@ -563,7 +563,7 @@ test("a busy fixed port falls through to the next with one browser launch; all b
   }
 });
 
-test("a local result page replaces the hosted desktop-callback redirect", async () => {
+test("the flow answers the browser with its local result page", async () => {
   const started = startFlow(async () => ({ ok: true }), {
     renderResultPage: ({ ok }) => `<p>${ok ? "connected" : "failed"}</p>`,
   });
@@ -696,7 +696,7 @@ test("an abort after the provider answered lets the exchange finish", async () =
   // The caller decides what to do with a login it no longer wants; the flow
   // never drops one the provider already issued.
   assert.deepEqual(await started.flow, { code: "c9" });
-  assert.equal((await response).status, 302);
+  assert.equal((await response).status, 200);
 });
 
 async function stillWaiting(flow) {

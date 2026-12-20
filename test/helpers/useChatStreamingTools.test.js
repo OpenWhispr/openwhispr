@@ -249,7 +249,7 @@ test("a surface that doesn't opt in (container chat) never offers them", async (
   await captured.sendToAI("Reply to Maria", []);
   assert.ok(offeredTools[0].length > 0);
   assert.equal(offersConnectors(offeredTools[0]), false);
-  assert.ok(offeredTools[0].includes("search_openwhispr_help"));
+  assert.ok(offeredTools[0].includes("search_localwhispr_help"));
 });
 
 // Review Focus #5 (registration drift): a connector becoming ready after the
@@ -1148,15 +1148,15 @@ test("the onboarding demo isn't told to send the user off to enable anything", a
   assert.doesNotMatch(systemPromptOf(sentMessages[0]), /Not available in this conversation/);
 });
 
-test("official help is offered to the model without automatic lookup", async (t) => {
+test("built-in help is offered to the model without automatic lookup", async (t) => {
   const calls = [];
   const { captured, offeredTools } = await renderChatStreaming(t, CONNECTOR_SURFACE, {
     electronAPI: { productHelp: async (...args) => calls.push(args) },
   });
   await captured.sendToAI("How do I change an OpenWhispr shortcut?", []);
-  for (const name of ["search_openwhispr_help", "read_openwhispr_help", "get_openwhispr_context"])
+  for (const name of ["search_localwhispr_help", "get_localwhispr_context"])
     assert.ok(offeredTools[0].includes(name), name);
-  assert.equal(calls.length, 0, "only an explicit model tool call fetches documentation");
+  assert.equal(calls.length, 0, "only an explicit model tool call reads help");
 });
 
 for (const [surface, hookOptions] of [
@@ -1286,8 +1286,8 @@ test("onboarding excludes product-help tools", async (t) => {
   });
   await captured.sendToAI("Can we connect over coffee?", []);
   assert.ok(offeredTools[0].length > 0);
-  assert.ok(!offeredTools[0].includes("search_openwhispr_help"));
-  assert.ok(!offeredTools[0].includes("get_openwhispr_context"));
+  assert.ok(!offeredTools[0].includes("search_localwhispr_help"));
+  assert.ok(!offeredTools[0].includes("get_localwhispr_context"));
 });
 
 test("BYOK help tools expose evidence to the model but persist no articles or settings snapshot", async (t) => {
@@ -1307,7 +1307,7 @@ test("BYOK help tools expose evidence to the model but persist no articles or se
     }
   );
   async function* stream(execute) {
-    for (const name of ["search_openwhispr_help", "get_openwhispr_context"]) {
+    for (const name of ["search_localwhispr_help", "get_localwhispr_context"]) {
       const id = `call-${name}`;
       yield { type: "tool_calls", calls: [{ id, name, arguments: '{"topic":"hotkeys"}' }] };
       const result = await execute(name, id);
@@ -1337,7 +1337,7 @@ test("BYOK help tools expose evidence to the model but persist no articles or se
   assert.match(JSON.stringify(modelOutputs), /Set your shortcut and choose when dictation records/);
   assert.match(JSON.stringify(modelOutputs), /Control\+Alt\+Q/);
   const saved = getMessages().find((message) => message.role === "assistant").toolCalls;
-  assert.match(JSON.stringify(saved), /https:\/\/docs\.openwhispr\.com\/help\/dictation\/hotkeys/);
+  assert.match(JSON.stringify(saved), /\/help\/dictation\/hotkeys/);
   assert.doesNotMatch(JSON.stringify(saved), /Set your shortcut|Control\+Alt\+Q|activationMode/);
   assert.equal(saved[1].metadata.settingsRead, true);
   assert.ok(saved[1].metadata.readAt);
@@ -1824,42 +1824,42 @@ test("a voice model without question tools explicitly identifies a complete care
     },
     {
       name: "explicit clarification",
-      response: "__OPENWHISPR_CARET_QUESTION__\nWhat time should I propose?",
+      response: "__LOCALWHISPR_CARET_QUESTION__\nWhat time should I propose?",
       content: "What time should I propose?",
       finishReason: "stop",
       onlyRead: false,
     },
     {
       name: "ready answer",
-      response: "__OPENWHISPR_CARET_ANSWER__\nMonday works.",
+      response: "__LOCALWHISPR_CARET_ANSWER__\nMonday works.",
       content: "Monday works.",
       finishReason: "stop",
       onlyRead: true,
     },
     {
       name: "ready reply containing a question",
-      response: "__OPENWHISPR_CARET_ANSWER__\nWould Monday work for you?",
+      response: "__LOCALWHISPR_CARET_ANSWER__\nWould Monday work for you?",
       content: "Would Monday work for you?",
       finishReason: "stop",
       onlyRead: true,
     },
     {
       name: "unknown disposition",
-      response: "__OPENWHISPR_CARET_OTHER__\nI need more details.",
-      content: "__OPENWHISPR_CARET_OTHER__\nI need more details.",
+      response: "__LOCALWHISPR_CARET_OTHER__\nI need more details.",
+      content: "__LOCALWHISPR_CARET_OTHER__\nI need more details.",
       finishReason: "stop",
       onlyRead: false,
     },
     {
       name: "conflicting dispositions",
-      response: "__OPENWHISPR_CARET_ANSWER__\n__OPENWHISPR_CARET_QUESTION__\nWhich Monday?",
+      response: "__LOCALWHISPR_CARET_ANSWER__\n__LOCALWHISPR_CARET_QUESTION__\nWhich Monday?",
       content: "Which Monday?",
       finishReason: "stop",
       onlyRead: false,
     },
     {
       name: "duplicate answer disposition",
-      response: "__OPENWHISPR_CARET_ANSWER__\n__OPENWHISPR_CARET_ANSWER__\nMonday works.",
+      response: "__LOCALWHISPR_CARET_ANSWER__\n__LOCALWHISPR_CARET_ANSWER__\nMonday works.",
       content: "Monday works.",
       finishReason: "stop",
       onlyRead: false,
@@ -1867,14 +1867,14 @@ test("a voice model without question tools explicitly identifies a complete care
     {
       name: "revised disposition after reply text",
       response:
-        "__OPENWHISPR_CARET_ANSWER__\nMonday works.\n__OPENWHISPR_CARET_QUESTION__\nWhich Monday?",
+        "__LOCALWHISPR_CARET_ANSWER__\nMonday works.\n__LOCALWHISPR_CARET_QUESTION__\nWhich Monday?",
       content: "Monday works.\n\nWhich Monday?",
       finishReason: "stop",
       onlyRead: false,
     },
     ...["length", "error", undefined].map((finishReason) => ({
       name: `incomplete answer (${finishReason ?? "missing done"})`,
-      response: "__OPENWHISPR_CARET_ANSWER__\nMonday works.",
+      response: "__LOCALWHISPR_CARET_ANSWER__\nMonday works.",
       content: "Monday works.",
       finishReason,
       onlyRead: false,
@@ -1901,7 +1901,7 @@ test("a voice model without question tools explicitly identifies a complete care
     assert.equal(configs.at(-1).tools, undefined, "the bundled 2B model has no ask_user");
     assert.equal(completed.length, 1, scenario.name);
     assert.equal(completed[0].onlyRead, scenario.onlyRead, scenario.name);
-    assert.match(configs.at(-1).config.systemPrompt, /__OPENWHISPR_CARET_ANSWER__/);
+    assert.match(configs.at(-1).config.systemPrompt, /__LOCALWHISPR_CARET_ANSWER__/);
     assert.equal(completed[0].content, scenario.content, scenario.name);
     assert.equal(getMessages().at(-1).content, scenario.content, scenario.name);
     assert.equal(saved.at(-1), scenario.content, scenario.name);
@@ -1909,7 +1909,7 @@ test("a voice model without question tools explicitly identifies a complete care
 
   scenario = { response: "Ordinary chat reply.", finishReason: "stop" };
   await captured.sendToAI("Hello", []);
-  assert.doesNotMatch(configs.at(-1).config.systemPrompt, /__OPENWHISPR_CARET_/);
+  assert.doesNotMatch(configs.at(-1).config.systemPrompt, /__LOCALWHISPR_CARET_/);
   assert.equal(getMessages().at(-1).content, "Ordinary chat reply.");
 });
 
@@ -1930,7 +1930,7 @@ test("split caret disposition prefixes never appear in streamed or saved content
   const shown = [];
   reasoningService.processTextStreamingAI.mock.mockImplementation(() =>
     (async function* () {
-      for (const text of ["__OPEN", "WHISPR_CARET_", "ANSWER__", "\nMonday ", "works."]) {
+      for (const text of ["__LOCAL", "WHISPR_CARET_", "ANSWER__", "\nMonday ", "works."]) {
         yield { type: "content", text };
         t.mock.timers.tick(32);
         shown.push(getMessages().at(-1).content);
@@ -1952,8 +1952,8 @@ test("split caret disposition prefixes never appear in streamed or saved content
   reasoningService.processTextStreamingAI.mock.mockImplementation(() =>
     (async function* () {
       for (const text of [
-        "__OPENWHISPR_CARET_ANSWER__\nMonday works.\n",
-        "__OPEN",
+        "__LOCALWHISPR_CARET_ANSWER__\nMonday works.\n",
+        "__LOCAL",
         "WHISPR_CARET_QUESTION__",
         "\nWhich Monday?",
       ]) {
@@ -1971,13 +1971,13 @@ test("split caret disposition prefixes never appear in streamed or saved content
   assert.equal(completed.at(-1).onlyRead, false);
   assert.equal(completed.at(-1).content, "Monday works.\n\nWhich Monday?");
   assert.equal(
-    revisedShown.some((content) => content.includes("__OPEN")),
+    revisedShown.some((content) => content.includes("__LOCAL")),
     false
   );
 
   reasoningService.processTextStreamingAI.mock.mockImplementation(() =>
     (async function* () {
-      yield { type: "content", text: "__OPENWHISPR_CARET_AN" };
+      yield { type: "content", text: "__LOCALWHISPR_CARET_AN" };
       t.mock.timers.tick(32);
       captured.cancelStream();
     })()
@@ -1985,7 +1985,7 @@ test("split caret disposition prefixes never appear in streamed or saved content
   await captured.sendToAI("Reply again", [], { plainTextResponse: true });
   assert.equal(getMessages().at(-1).content, "");
   assert.equal(
-    saved.some((content) => content.includes("__OPEN")),
+    saved.some((content) => content.includes("__LOCAL")),
     false
   );
 });
@@ -2003,7 +2003,7 @@ test("real local SSE completion controls whether a caret answer can be pasted", 
   let finishReason;
   t.mock.method(globalThis, "fetch", async () => {
     const chunks = [
-      { choices: [{ delta: { content: "__OPENWHISPR_CARET_ANSWER__\nMonday works." } }] },
+      { choices: [{ delta: { content: "__LOCALWHISPR_CARET_ANSWER__\nMonday works." } }] },
     ];
     if (finishReason) chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
     return new Response(

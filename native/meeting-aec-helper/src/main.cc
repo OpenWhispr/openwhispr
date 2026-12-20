@@ -6,11 +6,6 @@
 #include <string>
 #include <vector>
 
-#ifdef _WIN32
-#include <fcntl.h>
-#include <io.h>
-#endif
-
 #include "rtc_base/logging.h"
 
 namespace {
@@ -18,13 +13,6 @@ namespace {
 constexpr uint8_t kSystemStream = 1;
 constexpr uint8_t kMicStream = 2;
 constexpr int kDefaultSampleRate = 24000;
-
-void SetBinaryMode() {
-#ifdef _WIN32
-  _setmode(_fileno(stdin), _O_BINARY);
-  _setmode(_fileno(stdout), _O_BINARY);
-#endif
-}
 
 void EmitJsonLine(const std::string& line) {
   std::cerr << line << std::endl;
@@ -90,7 +78,6 @@ int ParseSampleRate(int argc, char* argv[]) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  SetBinaryMode();
   webrtc::LogMessage::SetLogToStderr(false);
   webrtc::LogMessage::LogToDebug(webrtc::LS_NONE);
 

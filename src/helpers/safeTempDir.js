@@ -2,7 +2,6 @@ const os = require("os");
 const fs = require("fs");
 const path = require("path");
 
-let cachedSafeTempDir = null;
 let cachedPrivateTempDir = null;
 
 // Require a real directory that only this user can list, write and enter.
@@ -23,13 +22,12 @@ function verifyPrivateDir(dir, repair = false) {
 }
 
 function privateDirName() {
-  return `openwhispr-${process.getuid()}`;
+  return `localwhispr-${process.getuid()}`;
 }
 
 // Find previous runs' scratch directories for the startup sweep. Enumeration
 // never changes permissions.
 function getPrivateTempDirs(systemTemp) {
-  if (process.platform === "win32") return [];
   const name = privateDirName();
   const randomName = new RegExp(`^${name}-[a-zA-Z0-9]{6}$`);
   try {
@@ -43,8 +41,8 @@ function getPrivateTempDirs(systemTemp) {
   }
 }
 
-// On Linux os.tmpdir() is often shared. A directory that is already per-user
-// (macOS) is used as it is.
+// macOS's os.tmpdir() is already per-user and is used as it is; a shared one
+// (TMPDIR pointed elsewhere) gets a private subdirectory.
 function privateDirIn(systemTemp) {
   // Revalidate on every call, but keep a usable fallback for the entire job.
   if (
@@ -77,49 +75,15 @@ function privateDirIn(systemTemp) {
   return dir;
 }
 
-// The temp dir for the user's own scratch files: on macOS and Linux a directory only
-// this user can open (see privateDirIn), on Windows the user's own TEMP.
+// The temp dir for the user's own scratch files: a directory only this user
+// can open (see privateDirIn).
 function getUserTempDir() {
-  const systemTemp = os.tmpdir();
-  return process.platform === "win32" ? systemTemp : privateDirIn(systemTemp);
+  return privateDirIn(os.tmpdir());
 }
 
 // Returns a temp directory for staging audio and other scratch files.
-// macOS/Linux: the same private directory as getUserTempDir.
-// Windows: falls back to ProgramData when TEMP contains spaces or non-ASCII characters,
-// as many native binaries (whisper-server, ffmpeg) don't handle these paths correctly.
 function getSafeTempDir() {
-  if (process.platform !== "win32") return getUserTempDir();
-
-  if (cachedSafeTempDir) return cachedSafeTempDir;
-
-  const systemTemp = os.tmpdir();
-
-  // On Windows, check for problematic characters: non-ASCII or spaces
-  const hasProblematicChars = !/^[\x21-\x7E]*$/.test(systemTemp);
-  if (!hasProblematicChars) {
-    cachedSafeTempDir = systemTemp;
-    return systemTemp;
-  }
-
-  const fallbackBase = process.env.ProgramData || "C:\\ProgramData";
-  const fallback = path.join(fallbackBase, "OpenWhispr", "temp");
-
-  try {
-    fs.mkdirSync(fallback, { recursive: true });
-    cachedSafeTempDir = fallback;
-    return fallback;
-  } catch {
-    const rootFallback = path.join(process.env.SystemDrive || "C:", "OpenWhispr", "temp");
-    try {
-      fs.mkdirSync(rootFallback, { recursive: true });
-      cachedSafeTempDir = rootFallback;
-      return rootFallback;
-    } catch {
-      cachedSafeTempDir = systemTemp;
-      return systemTemp;
-    }
-  }
+  return getUserTempDir();
 }
 
 module.exports = { getSafeTempDir, getUserTempDir, getPrivateTempDirs, verifyPrivateDir };

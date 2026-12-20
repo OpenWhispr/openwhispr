@@ -3,16 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Check } from "../icons";
 import { cn } from "../lib/utils";
 import { Button } from "../ui/button";
-import { blurBehindOverlays } from "../ui/overlayBlur";
 import type { ActionProcessingState } from "../../hooks/useActionProcessing";
 import type { NoteActionProgress } from "../../stores/actionProcessingStore";
-
-// The card's tint mixed into the background rather than laid over it: opaque, so on Linux, with
-// no blur, the scanner line passes behind the label instead of through it.
-const OPAQUE_ACCENT_CARD =
-  "bg-[color-mix(in_oklab,var(--color-accent-solid)_6%,var(--color-surface-primary))] dark:bg-[color-mix(in_oklab,var(--color-accent-solid)_8%,var(--color-surface-primary))]";
-const OPAQUE_SUCCESS_CARD =
-  "bg-[color-mix(in_oklab,var(--color-green-solid)_6%,var(--color-surface-primary))] dark:bg-[color-mix(in_oklab,var(--color-green-solid)_8%,var(--color-surface-primary))]";
 
 interface ActionProcessingOverlayProps {
   state: ActionProcessingState;
@@ -60,14 +52,10 @@ export default function ActionProcessingOverlay({
   const isFadingOut = state === "idle";
 
   return (
-    // No blur on Linux: Linux can composite on the CPU, which would redraw it on every frame
-    // of the scanner animation for as long as an action runs (#2298). A denser tint stands in.
     <div
       className={cn(
         "absolute inset-0 z-[5] flex items-center justify-center",
-        blurBehindOverlays
-          ? "bg-surface-primary/60 dark:bg-surface-primary/70 backdrop-blur-md"
-          : "bg-surface-primary/90",
+        "bg-surface-primary/60 dark:bg-surface-primary/70 backdrop-blur-md",
         "transition-opacity duration-300",
         isFadingOut && "opacity-0 pointer-events-none"
       )}
@@ -101,16 +89,10 @@ export default function ActionProcessingOverlay({
           isSuccess
             ? "border-green-solid/12 dark:border-green-solid/15"
             : "border-accent-solid/12 dark:border-accent-solid/15",
-          blurBehindOverlays
-            ? cn(
-                isSuccess
-                  ? "bg-green-solid/6 dark:bg-green-solid/8"
-                  : "bg-accent-solid/6 dark:bg-accent-solid/8",
-                "backdrop-blur-xl"
-              )
-            : isSuccess
-              ? OPAQUE_SUCCESS_CARD
-              : OPAQUE_ACCENT_CARD,
+          isSuccess
+            ? "bg-green-solid/6 dark:bg-green-solid/8"
+            : "bg-accent-solid/6 dark:bg-accent-solid/8",
+          "backdrop-blur-xl",
           "border rounded-xl px-6 py-3 shadow-elevated",
           "transition-colors duration-300"
         )}

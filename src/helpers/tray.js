@@ -3,12 +3,6 @@ const path = require("path");
 const fs = require("fs");
 const debugLogger = require("./debugLogger");
 const { i18nMain } = require("./i18nMain");
-const { windowsTrayIdentity } = require("../../package.json");
-
-// Permanent identity for signed production Windows builds; keep across releases.
-// Windows binds an unsigned executable's GUID to its path, so only builds from the
-// signed config, which sets windowsTrayIdentity, may use it.
-const WINDOWS_PRODUCTION_TRAY_GUID = "9afd9bd5-53da-42ef-8334-6e2b494c66fe";
 
 // macOS saves the menu-bar position under this GUID, so changing it resets every
 // user's placement. Electron lowercases the GUID before handing it to macOS, so
@@ -137,25 +131,13 @@ class TrayManager {
         return;
       }
 
-      if (process.platform === "darwin") {
-        // The position key is an undocumented AppKit default, so placement is best
-        // effort. Position 0 starts the icon as far right as macOS allows, beside
-        // the system icons. A registered default only fills in for a missing value,
-        // so once the user drags the icon, their saved position wins.
-        systemPreferences.registerDefaults({ [MACOS_TRAY_POSITION_KEY]: 0 });
-        this.tray = new Tray(trayIcon, MACOS_TRAY_GUID);
-        this.tray.setIgnoreDoubleClickEvents(true);
-      } else if (
-        process.platform === "win32" &&
-        process.env.OPENWHISPR_CHANNEL === "production" &&
-        windowsTrayIdentity === true
-      ) {
-        // Other channels have their own profile and single-instance lock, so they can
-        // run beside production and must not claim its GUID.
-        this.tray = new Tray(trayIcon, WINDOWS_PRODUCTION_TRAY_GUID);
-      } else {
-        this.tray = new Tray(trayIcon);
-      }
+      // The position key is an undocumented AppKit default, so placement is best
+      // effort. Position 0 starts the icon as far right as macOS allows, beside
+      // the system icons. A registered default only fills in for a missing value,
+      // so once the user drags the icon, their saved position wins.
+      systemPreferences.registerDefaults({ [MACOS_TRAY_POSITION_KEY]: 0 });
+      this.tray = new Tray(trayIcon, MACOS_TRAY_GUID);
+      this.tray.setIgnoreDoubleClickEvents(true);
 
       this.updateTrayMenu();
       this.setupTrayEventHandlers();
@@ -165,55 +147,24 @@ class TrayManager {
   }
 
   async loadTrayIcon() {
-    const platform = process.platform;
-    const isDevelopment = process.env.NODE_ENV === "development";
-
-    const candidatePaths = [];
-
-    if (platform === "darwin") {
-      if (isDevelopment) {
-        candidatePaths.push(path.join(__dirname, "..", "assets", "iconTemplate@3x.png"));
-      } else {
-        candidatePaths.push(
-          path.join(process.resourcesPath, "src", "assets", "iconTemplate@3x.png"),
-          path.join(process.resourcesPath, "assets", "iconTemplate@3x.png"),
-          path.join(
-            process.resourcesPath,
-            "app.asar.unpacked",
-            "src",
-            "assets",
-            "iconTemplate@3x.png"
-          ),
-          path.join(__dirname, "..", "..", "src", "assets", "iconTemplate@3x.png"),
-          path.join(app.getAppPath(), "src", "assets", "iconTemplate@3x.png")
-        );
-      }
-    } else {
-      const fileName = platform === "win32" ? "icon.ico" : "icon.png";
-      if (isDevelopment) {
-        candidatePaths.push(
-          path.join(__dirname, "..", "assets", fileName),
-          path.join(__dirname, "..", "assets", "icon.png")
-        );
-      } else {
-        candidatePaths.push(
-          path.join(process.resourcesPath, "src", "assets", fileName),
-          path.join(process.resourcesPath, "assets", fileName),
-          path.join(process.resourcesPath, "app.asar.unpacked", "src", "assets", fileName),
-          path.join(__dirname, "..", "..", "src", "assets", fileName),
-          path.join(app.getAppPath(), "src", "assets", fileName)
-        );
-      }
-    }
+    const fileName = "iconTemplate@3x.png";
+    const candidatePaths =
+      process.env.NODE_ENV === "development"
+        ? [path.join(__dirname, "..", "assets", fileName)]
+        : [
+            path.join(process.resourcesPath, "src", "assets", fileName),
+            path.join(process.resourcesPath, "assets", fileName),
+            path.join(process.resourcesPath, "app.asar.unpacked", "src", "assets", fileName),
+            path.join(__dirname, "..", "..", "src", "assets", fileName),
+            path.join(app.getAppPath(), "src", "assets", fileName),
+          ];
 
     for (const testPath of candidatePaths) {
       try {
         if (fs.existsSync(testPath)) {
           const icon = nativeImage.createFromPath(testPath);
           if (icon && !icon.isEmpty()) {
-            if (platform === "darwin") {
-              icon.setTemplateImage(true);
-            }
+            icon.setTemplateImage(true);
             debugLogger.debug("Using tray icon", { path: testPath }, "tray");
             return icon;
           }
@@ -334,12 +285,6 @@ class TrayManager {
   setupTrayEventHandlers() {
     if (!this.tray) {
       return;
-    }
-
-    if (process.platform !== "darwin") {
-      this.tray.on("click", () => {
-        void this.toggleControlPanelFromTray();
-      });
     }
 
     this.tray.on("destroyed", () => {

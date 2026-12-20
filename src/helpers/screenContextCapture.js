@@ -13,17 +13,6 @@ const QUALITY_LADDER = [82, 70, 55];
 const MAX_ENCODED_BYTES = 1_500_000;
 const FALLBACK_EDGE_PX = 1024;
 
-// Wayland routes desktopCapturer through the xdg-desktop-portal picker (a
-// dialog per capture) and cursor coordinates are unreliable there, so screen
-// context is unsupported on Wayland rather than half-broken.
-function isWaylandSession() {
-  return (
-    process.platform === "linux" &&
-    ((process.env.XDG_SESSION_TYPE || "").toLowerCase() === "wayland" ||
-      !!process.env.WAYLAND_DISPLAY)
-  );
-}
-
 // macOS applies a Screen Recording grant only at process launch:
 // getMediaAccessStatus flips to "granted" the moment the user toggles System
 // Settings, but desktopCapturer keeps returning stale/blank frames until the
@@ -31,13 +20,9 @@ function isWaylandSession() {
 let launchStatus = null;
 
 function getAccessStatus() {
-  if (isWaylandSession()) return "unsupported";
-  if (process.platform === "darwin") {
-    const status = systemPreferences.getMediaAccessStatus("screen");
-    if (launchStatus === null) launchStatus = status;
-    return status;
-  }
-  return "granted";
+  const status = systemPreferences.getMediaAccessStatus("screen");
+  if (launchStatus === null) launchStatus = status;
+  return status;
 }
 
 function getAccessResult() {
@@ -45,9 +30,8 @@ function getAccessResult() {
   return {
     granted: status === "granted",
     status,
-    supported: status !== "unsupported",
-    needsRelaunch:
-      process.platform === "darwin" && status === "granted" && launchStatus !== "granted",
+    supported: true,
+    needsRelaunch: status === "granted" && launchStatus !== "granted",
   };
 }
 
@@ -183,7 +167,7 @@ async function captureActiveDisplay(targetBounds = null) {
 // what registers the app in the Screen Recording TCC list and triggers the
 // one-time OS prompt.
 async function requestAccess() {
-  if (process.platform === "darwin" && getAccessStatus() !== "granted") {
+  if (getAccessStatus() !== "granted") {
     await desktopCapturer
       .getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } })
       .catch(() => {});

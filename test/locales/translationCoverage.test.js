@@ -20,7 +20,6 @@ const ARABIC_PLURAL_BASES = [
   "settingsPage.privacy.audioStorageHistoryFiles",
   "settingsPage.privacy.hoursAgo",
   "settingsPage.privacy.minutesAgo",
-  "settingsPage.enterpriseCheckout.seatsHint",
   "notes.spaces.noteCount",
   "notes.folders.subfolderCount",
   "notes.addToFolder.addCount",

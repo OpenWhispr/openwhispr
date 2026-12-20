@@ -6,21 +6,16 @@ const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
-async function renderPreview(t, platform) {
-  installBrowserGlobals(t, {
-    window: { electronAPI: { getPlatform: () => platform } },
-  });
+async function renderPreview(t) {
+  installBrowserGlobals(t, { window: { electronAPI: {} } });
   const vite = await createRendererServer(t, {
-    cachePrefix: `openwhispr-assistant-hotkey-preview-${platform}-`,
+    cachePrefix: "openwhispr-assistant-hotkey-preview-",
     noExternal: ["react-i18next"],
     mockModules: {
       "react-i18next": `
         export function useTranslation() {
           return { t(key) { return key; } };
         }
-      `,
-      "/utils/platform": `
-        export function getPlatform() { return "${platform}"; }
       `,
       "icons/apple-calendar.webp": `export default "apple-calendar.webp";`,
       "icons/apps/asana.svg": `export default "asana.svg";`,
@@ -48,8 +43,8 @@ async function renderPreview(t, platform) {
   return renderToStaticMarkup(React.createElement(AssistantHotkeyPreview));
 }
 
-test("macOS assistant setup showcase renders 4 capability rows in order plus upcoming integrations strip", async (t) => {
-  const markup = await renderPreview(t, "darwin");
+test("assistant setup showcase renders 4 capability rows in order plus upcoming integrations strip", async (t) => {
+  const markup = await renderPreview(t);
 
   const sections = ["models", "screen", "context", "tools"];
   const indices = sections.map((section) =>
@@ -93,15 +88,6 @@ test("macOS assistant setup showcase renders 4 capability rows in order plus upc
     assert.match(markup, new RegExp(`src="${icon.replace(".", "\\.")}"`), `missing ${icon}`);
   }
   assert.doesNotMatch(markup, /data-icon="file-text"/);
-});
-
-test("non-macOS assistant setup showcase swaps Apple Calendar for the Notes badge", async (t) => {
-  const markup = await renderPreview(t, "win32");
-
-  assert.match(markup, /src="google-calendar\.svg"/);
-  assert.match(markup, /src="microsoft-calendar\.webp"/);
-  assert.doesNotMatch(markup, /src="apple-calendar\.webp"/);
-  assert.match(markup, /data-icon="file-text"/);
 });
 
 test("every locale defines all 4 assistant setup highlights and comingSoon label", () => {

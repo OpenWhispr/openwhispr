@@ -12,7 +12,7 @@ function requestMarker(config) {
   const marker = match[1];
   assert.match(
     marker,
-    /^__OPENWHISPR_SELECTION_COMPLETE_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:__)?$/
+    /^__LOCALWHISPR_SELECTION_COMPLETE_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:__)?$/
   );
   assert.equal(config.requireCompleteOutput, true);
   return marker;

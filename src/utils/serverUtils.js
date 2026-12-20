@@ -43,8 +43,7 @@ async function findAvailablePort(rangeStart, rangeEnd, { startAfter } = {}) {
 function isExecutableFile(candidate) {
   try {
     if (!fs.statSync(candidate).isFile()) return false;
-    // Windows selects the packaged .exe; POSIX also requires execute permission.
-    if (process.platform !== "win32") fs.accessSync(candidate, fs.constants.X_OK);
+    fs.accessSync(candidate, fs.constants.X_OK);
     return true;
   } catch {
     return false;
@@ -54,8 +53,8 @@ function isExecutableFile(candidate) {
 const pendingDecoderLaunches = new Map();
 
 // --help loads the decoder and exits before opening a model or listening on a port.
-// Only recovery requests this check: a Windows execute ACL or missing native
-// dependency is visible when the loader starts, even on a readable binary.
+// Only recovery requests this check: a missing native dependency is visible
+// when the loader starts, even on a readable binary.
 function canLaunchSpeechDecoder(binary) {
   if (!binary) return Promise.resolve(false);
   const pending = pendingDecoderLaunches.get(binary);
