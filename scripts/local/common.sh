@@ -102,7 +102,7 @@ sign_app() {
     codesign --force --deep --timestamp=none --sign "$SIGN_IDENTITY" "$app" 2>/dev/null \
       || die "codesign with \"$SIGN_IDENTITY\" failed"
   else
-    warn "no \"$SIGN_IDENTITY\" certificate; signing ad hoc. macOS will ask for mic and accessibility again after every install. Run scripts/local/setup-signing.sh once to fix that."
+    warn "no \"$SIGN_IDENTITY\" certificate; signing ad hoc. macOS will ask for mic and accessibility again after every install, and for the keychain item that encrypts API keys at launch (the app waits until you answer). Run scripts/local/setup-signing.sh once to fix that."
     codesign --force --deep --sign - "$app" 2>/dev/null || die "ad hoc codesign failed"
   fi
   codesign --verify --deep --strict "$app" || die "signature check failed for $app"

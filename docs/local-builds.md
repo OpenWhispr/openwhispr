@@ -34,7 +34,7 @@ Calendar and connector sign-in use LocalWhispr's own OAuth apps. Their client ID
 
 ## Signing
 
-Builds are not notarized. With the "LocalWhispr Signing" identity in your keychain, every build is signed with it, so macOS sees the same app from build to build and keeps its Microphone, Accessibility and Screen Recording permissions. Without it, builds are signed ad hoc and macOS asks for those permissions again after every install.
+Builds are not notarized. With the "LocalWhispr Signing" identity in your keychain, every build is signed with it, so macOS sees the same app from build to build and keeps its Microphone, Accessibility and Screen Recording permissions. Without it, builds are signed ad hoc and macOS asks for those permissions again after every install. An ad hoc build also asks for the keychain item that encrypts API keys, which every LocalWhispr build and profile shares: the app waits on that prompt and won't quit (not even on Ctrl-C) until you answer it.
 
 `local:setup-signing` asks for your keychain password if macOS needs it. Running it again is safe: it only checks that signing works.
 
