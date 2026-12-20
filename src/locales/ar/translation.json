@@ -42,7 +42,6 @@
         "description": "تعذر تفريغ جزء من التسجيل."
       },
       "errorDescriptions": {
-        "dailyLimitReached": "لقد وصلت إلى حد التفريغ اليومي. حاول مرة أخرى غدًا أو قم بترقية خطتك.",
         "cloudLimitReachedSaved": "تم حفظ تسجيلك في السجل. قم بالترقية لتفريغه.",
         "providerRateLimited": "قام مزود التفريغ بتقييد معدل الطلب. انتظر لحظة وحاول مرة أخرى.",
         "openRouterOutOfCredits": "نفد رصيد حسابك على OpenRouter. اشحن رصيدك على openrouter.ai، ثم حاول مرة أخرى.",
@@ -176,10 +175,7 @@
     },
     "permissions": {
       "paths": {
-        "windowsMicrophone": "الإعدادات ← الخصوصية ← الميكروفون",
-        "linuxSound": "إعدادات صوت النظام الخاص بك",
         "defaultSound": "إعدادات النظام ← الصوت ← الإدخال",
-        "linuxPrivacy": "إعدادات خصوصية النظام الخاص بك",
         "defaultPrivacy": "إعدادات النظام ← الخصوصية والأمان ← الميكروفون"
       },
       "micErrors": {
@@ -204,36 +200,11 @@
       "micUnavailable": "واجهات برمجة تطبيقات الميكروفون (APIs) غير متوفرة في هذه البيئة. يرجى إعادة تشغيل التطبيق.",
       "titles": {
         "microphoneUnavailable": "الميكروفون غير متوفر",
-        "microphonePermissionRequired": "إذن الميكروفون مطلوب",
-        "accessibilityNeeded": "أذونات تسهيلات الاستخدام مطلوبة",
-        "readyToGo": "جاهز للبدء!",
-        "waylandClipboardMode": "وضع الحافظة في Wayland",
-        "optionalPasteTool": "اختياري: تثبيت أداة اللصق"
+        "microphonePermissionRequired": "إذن الميكروفون مطلوب"
       },
-      "descriptions": {
-        "accessibilityNeeded": "يرجى منح أذونات تسهيلات الاستخدام في إعدادات النظام لتمكين اللصق التلقائي للنص.",
-        "windowsReady": "لا يتطلب Windows أذونات خاصة للصق التلقائي. أنت جاهز للبدء!",
-        "linuxReadyWithMethod": "اللصق التلقائي متاح باستخدام {{method}}. أنت جاهز للبدء!",
-        "waylandClipboardMode": "اللصق التلقائي غير متوفر في جلسة Wayland هذه. سيقوم OpenWhispr بنسخ النص إلى الحافظة الخاصة بك ويمكنك لصقه باستخدام Ctrl+V.",
-        "optionalPasteTool": "لتمكين اللصق التلقائي، قم بتثبيت {{tool}}:\n\n{{installCmd}}{{waylandNote}}\n\nبدون ذلك، لا يزال بإمكانك استخدام OpenWhispr - سيتم نسخ النص إلى الحافظة الخاصة بك ويمكنك لصقه باستخدام Ctrl+V."
-      },
-      "alerts": {
-        "accessibilityNeeded": "أذونات تسهيلات الاستخدام مطلوبة! يرجى منحها في إعدادات النظام."
-      },
-      "notes": {
-        "waylandWtype": "\n\nملاحظة: بالنسبة لتطبيقات XWayland، تعمل أداة xdotool أيضًا.",
-        "waylandXwaylandOnly": "\n\nملاحظة: يعمل اللصق التلقائي لتطبيقات XWayland فقط."
-      },
-      "labels": {
-        "defaultPasteTool": "xdotool",
-        "xdotoolXwayland": "xdotool (تطبيقات XWayland)"
-      },
-      "accessibilityTestText": "اختبار تسهيلات الاستخدام لـ OpenWhispr",
       "warning": {
         "messages": {
-          "macos": "تحقق من إعدادات الصوت (Sound) لتحديد جهاز الإدخال الخاص بك",
-          "windows": "تحقق من إعدادات Windows لتحديد جهاز الإدخال الخاص بك",
-          "linux": "تحقق من إعدادات صوت النظام لتحديد جهاز الإدخال الخاص بك"
+          "macos": "تحقق من إعدادات الصوت (Sound) لتحديد جهاز الإدخال الخاص بك"
         },
         "soundLabel": "الصوت",
         "privacyLabel": "الخصوصية"
@@ -473,10 +444,8 @@
     "mode": {
       "cloud": "سحابي (Cloud)",
       "local": "محلي (Local)",
-      "enterprise": "مؤسسي (Enterprise)",
       "localDescription": "يعمل على جهازك. خصوصية تامة، يعمل بدون إنترنت.",
-      "cloudDescription": "نماذج متقدمة عبر API. سريعة وقادرة، وتتطلب اتصالًا بالإنترنت.",
-      "enterpriseDescription": "استخدم بيانات اعتماد مزود السحابة الخاص بمؤسستك."
+      "cloudDescription": "نماذج متقدمة عبر API. سريعة وقادرة، وتتطلب اتصالًا بالإنترنت."
     },
     "custom": {
       "endpointWithProtocol": "أدخل عنوان URL أساسي كامل يتضمن البروتوكول (على سبيل المثال، https://server/v1).",
@@ -485,8 +454,6 @@
       "endpointUnauthorized": "رفضت نقطة النهاية الطلب (401/403). أضف مفتاح API أو اضبط إعدادات مصادقة الخادم.",
       "endpointTitle": "عنوان URL لنقطة النهاية",
       "endpointExamples": "أمثلة:",
-      "ollama": "(Ollama)",
-      "localAi": "(LocalAI)",
       "apiKeyOptional": "مفتاح API (اختياري)",
       "apiKeyHelp": "اختياري. يتم إرساله كرمز Bearer للمصادقة. هذا منفصل عن مفتاح OpenAI API الخاص بك.",
       "applyAndRefresh": "تطبيق وتحديث",
@@ -536,8 +503,6 @@
       "endpointHelp": "أدخل عنوان خادم متوافق مع OpenAI على شبكتك المحلية (مثل Ollama أو LM Studio أو vLLM أو llama-server)."
     },
     "enterprise": {
-      "title": "مزودو الخدمات للمؤسسات",
-      "description": "اتصل بمزودي الخدمات السحابية باستخدام بيانات اعتماد مؤسستك.",
       "testConnection": "اختبار الاتصال",
       "testing": "جاري الاختبار...",
       "testSuccess": "متصل",
@@ -565,8 +530,7 @@
       "allModels": "جميع النماذج في {{region}}",
       "modelListError": "تعذر تحميل النماذج.",
       "bedrock": {
-        "ssoHelp": "يستخدم تكوين AWS CLI SSO الخاص بك. تأكد من أنك قمت بتشغيل 'aws sso login'.",
-        "keysHelp": "أدخل مفاتيح وصول AWS IAM الخاصة بك."
+        "ssoHelp": "يستخدم تكوين AWS CLI SSO الخاص بك. تأكد من أنك قمت بتشغيل 'aws sso login'."
       },
       "errors": {
         "bedrock": {
@@ -663,7 +627,6 @@
       "showInFolderWindows": "إظهار في مستكشف الملفات",
       "showInFolderLinux": "إظهار في مدير الملفات",
       "retryTranscription": "إعادة التفريغ",
-      "retrying": "جاري إعادة التفريغ...",
       "retrySuccess": "تم تحديث التفريغ",
       "retryError": "فشلت إعادة التفريغ",
       "retryErrors": {
@@ -712,7 +675,6 @@
     "backToNotes": "العودة إلى الملاحظات"
   },
   "integrations": {
-    "apiAccessDisabled": "أوقفت مؤسستك الوصول إلى واجهة API وMCP.",
     "title": "التكاملات (Integrations)",
     "googleCalendar": {
       "title": "تقويم Google",
@@ -779,18 +741,6 @@
       "viewPlans": "عرض الخطط",
       "useWith": "استخدم مفتاحًا مع"
     },
-    "mcp": {
-      "description": "الدردشة والبحث والعمل مع ملاحظاتك داخل Claude وChatGPT وCursor.",
-      "step1": "في أداة الذكاء الاصطناعي الخاصة بك، أضف OpenWhispr MCP باستخدام عنوان URL العام",
-      "proRequired": "قم بالترقية إلى خطة مدفوعة لتوصيل OpenWhispr بـ Claude وChatGPT وCursor.",
-      "worksWith": "يعمل مع",
-      "copyUrl": "نسخ عنوان URL لـ MCP",
-      "copied": "تم النسخ",
-      "oauthTitle": "تسجيل الدخول باستخدام OAuth",
-      "oauthDescription": "في عميل يدعم OAuth، أضف عنوان URL للخادم، ثم سجّل الدخول إلى OpenWhispr واسمح بالوصول. لا تحتاج إلى مفتاح API.",
-      "apiKeyTitle": "استخدام مفتاح API",
-      "apiKeyDescription": "للعملاء الذين يقبلون ترويسات الطلبات، أنشئ مفتاح API شخصيًا بالأذونات التي تحتاجها واستخدم الترويسة أدناه."
-    },
     "plan": {
       "title": "خطتك",
       "current": "الحالية",
@@ -815,8 +765,7 @@
         "connectors": "الموصلات",
         "skills": "المهارات",
         "calendars": "التقويمات",
-        "api": "مفاتيح API",
-        "mcp": "خادم MCP"
+        "api": "مفاتيح API"
       }
     },
     "connectors": {
@@ -1719,12 +1668,6 @@
       "removed": "أُزيل:",
       "update": "تحديث المهارة",
       "skippedUpdate": "تم التخطي. لم تتغير المهارة."
-    },
-    "code": {
-      "paste": "لصق في التطبيق",
-      "pasteNote": "يلصق دون الضغط على Enter، لتختار أنت متى تشغّله.",
-      "pasted": "تم اللصق",
-      "pasteFailed": "تعذّر اللصق. النص موجود في الحافظة."
     }
   },
   "dictionary": {
@@ -1754,11 +1697,8 @@
       "remove": "إزالة {{trigger}}",
       "editTitle": "تعديل المقتطف",
       "dialogDescription": "عندما تنطق العبارة المفتاحية، يتم استبدالها بالنص المحفوظ الخاص بك.",
-      "triggerLabel": "العبارة المفتاحية",
       "triggerPlaceholder": "مثال: رابط التقويم",
-      "replacementLabel": "الاستبدال",
       "replacementPlaceholder": "النص المراد إدراجه عندما تنطق العبارة المفتاحية…",
-      "variablesLabel": "إدراج",
       "create": "إنشاء مقتطف",
       "duplicate": "يوجد مقتطف بهذه العبارة المفتاحية بالفعل",
       "emptyTitle": "الأشياء التي لا ينبغي أن تضطر إلى قولها",
@@ -1771,7 +1711,6 @@
         "signoffTrigger": "ختام الرسالة",
         "signoffText": "أطيب التحيات، Alex · alex@example.com"
       },
-      "addPlaceholder": "أضف عبارة مفتاحية — \"طلب مستثمر\"، \"رابط التقويم\"",
       "whenISay": "عندما أقول",
       "insertTextLabel": "أدرج النص",
       "slashHint": "اكتب / لإدراج متغير",
@@ -1822,7 +1761,6 @@
     "emptyDescription": "أضف الكلمات التي يجب أن يكتبها {{agentName}} بشكل صحيح دائمًا: الأسماء، الأدوات، الاختصارات.",
     "addFirstWord": "أضف كلمتك الأولى",
     "importList": "استيراد قائمة",
-    "importMenu": "استيراد",
     "importFromDragon": "استيراد من Dragon",
     "dragonImport": {
       "title": "استيراد من Dragon",
@@ -2033,31 +1971,6 @@
         "transcriptionPipeline": "مسار التفريغ الصوتي"
       },
       "title": "ما يتم تسجيله"
-    }
-  },
-  "apiKeysSection": {
-    "title": "مفاتيح API",
-    "create": {
-      "expiryOptions": {
-        "never": "لا تنتهي صلاحيته أبدًا",
-        "30days": "30 يومًا",
-        "60days": "60 يومًا",
-        "90days": "90 يومًا",
-        "1year": "سنة واحدة"
-      }
-    },
-    "scopes": {
-      "notesRead": "قراءة الملاحظات",
-      "notesWrite": "إنشاء وتعديل الملاحظات",
-      "transcriptionsRead": "قراءة النصوص المفرَّغة",
-      "dictionaryRead": "قراءة القاموس",
-      "dictionaryWrite": "تعديل القاموس",
-      "snippetsRead": "قراءة المقتطفات",
-      "snippetsWrite": "تعديل المقتطفات",
-      "transcriptionsWrite": "تحويل الصوت إلى نص"
-    },
-    "errors": {
-      "loadFailed": "فشل تحميل مفاتيح API"
     }
   },
   "dictationAgent": {
@@ -2411,21 +2324,11 @@
     },
     "waitingForAnswer": "في انتظار الإجابة"
   },
-  "noteEditor": {
-    "saved": "تم الحفظ",
-    "deleteNote": "حذف الملاحظة",
-    "deleteConfirmTitle": "هل تريد حذف الملاحظة؟",
-    "deleteConfirmDescription": "سيتم حذف هذه الملاحظة نهائيًا ولا يمكن استعادتها.",
-    "deleteConfirm": "حذف"
-  },
   "app": {
     "toasts": {
       "hotkeyChanged": {
         "title": "تم تغيير مفتاح الاختصار",
         "description": "\"{{original}}\" غير متوفر. يتم استخدام \"{{fallback}}\" بدلًا منه. يمكنك تغيير هذا في الإعدادات."
-      },
-      "keyListenerBlocked": {
-        "title": "تم حظر مستمع المفاتيح"
       },
       "hotkeyUnavailable": {
         "title": "مفتاح الاختصار غير متوفر",
@@ -2433,18 +2336,10 @@
       },
       "addedToDict": "تمت إضافة {{words}} إلى قاموسك",
       "undo": "تراجع",
-      "accessibilityMissing": {
-        "title": "أذونات تسهيلات الاستخدام مطلوبة",
-        "description": "يحتاج OpenWhispr إلى أذونات تسهيلات الاستخدام لاكتشاف مفتاح الاختصار الخاص بك ولصق النص. يرجى تمكينها في لوحة التحكم."
-      },
       "gpuFallback": {
         "title": "تسريع GPU غير متوفر",
         "description": "انتقل OpenWhispr إلى استخدام وحدة المعالجة المركزية (CPU) للتفريغ الصوتي.",
         "retry": "إعادة تجربة GPU"
-      },
-      "gpuPackMigration": {
-        "title": "تحتاج حزمة GPU إلى إعادة التنزيل",
-        "description": "لا يمكن لهذا الإصدار استخدام حزمة GPU السابقة ({{packs}}). أعد تنزيلها من الإعدادات لإعادة تشغيل تسريع GPU."
       },
       "cleanupFailed": {
         "title": "فشل التنقيح",
@@ -2452,7 +2347,6 @@
       }
     },
     "mic": {
-      "hotkeyToSpeak": "{{hotkey}} للتحدث",
       "recording": "جاري التسجيل...",
       "processing": "جاري المعالجة...",
       "waitingForMicrophone": "في انتظار الميكروفون…"
@@ -2468,29 +2362,6 @@
       "askAssistant": "اسأل المساعد",
       "startMeetingRecording": "بدء تسجيل الاجتماع"
     }
-  },
-  "calendar": {
-    "title": "تقويم Google",
-    "status": "الحالة",
-    "connected": "متصل",
-    "disconnected": "غير متصل",
-    "notConnectedDescription": "قم بالاتصال لاكتشاف وتسجيل الاجتماعات",
-    "connectCta": {
-      "title": "تكامل التقويم",
-      "description": "اكتشاف الاجتماعات تلقائيًا وتسجيل التفريغات الصوتية"
-    },
-    "connect": "ربط تقويم Google",
-    "connecting": "جاري الربط...",
-    "disconnect": "قطع الاتصال",
-    "disconnecting": "جاري قطع الاتصال...",
-    "sync": "مزامنة",
-    "syncing": "جاري المزامنة...",
-    "calendarsTitle": "التقاويم",
-    "upcomingTitle": "القادمة",
-    "noUpcoming": "لا توجد أحداث قادمة",
-    "meetingStarting": "يبدأ الاجتماع الآن",
-    "today": "اليوم",
-    "tomorrow": "غدًا"
   },
   "upcoming": {
     "now": "الآن",
@@ -2527,7 +2398,6 @@
     },
     "sidebar": {
       "newNote": "ملاحظة جديدة",
-      "searchNotes": "البحث في الملاحظات",
       "templatesAndActions": "القوالب والإجراءات"
     },
     "spaces": {
@@ -2553,7 +2423,6 @@
         "meetings": "الاجتماعات",
         "videos": "الفيديوهات"
       },
-      "title": "المجلدات",
       "soon": "قريبًا",
       "folderName": "اسم المجلد",
       "topLevel": "المستوى الأعلى",
@@ -2602,7 +2471,6 @@
       "asSubtitles": "كترجمة (.srt)",
       "asJson": "بصيغة JSON (.json)",
       "asTranscriptMarkdown": "بصيغة Markdown (.md)",
-      "raw": "خام",
       "aiSummary": "ملخص بالذكاء الاصطناعي",
       "saving": "جاري الحفظ",
       "transcriptEmptyTitle": "لا يوجد نص مفرَّغ بعد",
@@ -2616,11 +2484,9 @@
       "startWriting": "ابدأ الكتابة...",
       "tabToLeave": "اضغط على Esc ثم Tab أو Shift+Tab للخروج من المحرر.",
       "staleIndicator": "تم تغيير المحتوى منذ التحسين",
-      "live": "مباشر",
       "transcript": "النص المفرَّغ",
       "notes": "ملاحظاتك",
       "conversationWillAppear": "ستظهر المحادثة هنا...",
-      "linkedEvent": "الحدث المرتبط",
       "noFolder": "بدون مجلد",
       "participants": "المشاركون",
       "table": {
@@ -2806,7 +2672,6 @@
       "dropToUpload": "أسقط للرفع",
       "transcribe": "تفريغ",
       "cancel": "إلغاء",
-      "transcribingCloud": "جاري التفريغ عبر السحابة...",
       "transcribingLocal": "جاري التفريغ محليًا...",
       "transcribingProvider": "جاري التفريغ عبر {{provider}}...",
       "cancelTranscription": "إلغاء التفريغ",
@@ -2821,7 +2686,6 @@
       "newFolder": "مجلد جديد",
       "folderName": "اسم المجلد",
       "create": "إنشاء",
-      "openwhisprCloud": "OpenWhispr Cloud",
       "custom": "مخصص",
       "selectFolder": "تحديد مجلد",
       "transcriptionFailed": "فشل التفريغ",
@@ -2831,17 +2695,10 @@
       "noProviderDescription": "أضف مفتاح API أو قم بتنزيل نموذج محلي لبدء التفريغ.",
       "noProviderAction": "فتح إعدادات التفريغ",
       "fileTooLarge": "يتجاوز هذا الملف حد الـ 500 ميغابايت.",
-      "paidPlanRequired": "التفريغ السحابي للملفات التي يزيد حجمها عن 25 ميغابايت يتطلب خطة مدفوعة. تتم معالجة الملفات الكبيرة باستخدام OpenWhispr Cloud للحصول على نتائج موثوقة وعالية الجودة.",
-      "largeFileNote": "يتم تقسيم الملفات الكبيرة وتفريغها بالتوازي.",
       "chunkProgress": "جاري تفريغ الجزء {{completed}} من {{total}}...",
       "byokTooLarge": "تدعم مفاتيح API التابعة لجهات خارجية ملفات يصل حجمها إلى {{size}} ميغابايت فقط.",
       "byokTooLargeDetail": "بالنسبة إلى الملفات التي يزيد حجمها على {{size}} ميغابايت، يتولى OpenWhispr Cloud تقسيمها ومعالجتها بالتوازي وإعادة تجميعها — لتحصل على نتائج موثوقة دون الاعتماد على حدود مزودي الجهات الخارجية.",
-      "byokTooLargeNeedsAccount": "أنشئ حسابًا وقم بالترقية إلى خطة مدفوعة لتفريغ الملفات الأكبر حجمًا باستخدام OpenWhispr Cloud.",
-      "byokTooLargeNeedsUpgrade": "قم بالترقية إلى خطة مدفوعة لتفريغ الملفات الأكبر حجمًا باستخدام OpenWhispr Cloud.",
-      "switchToCloudForLargeFiles": "قم بالتبديل إلى OpenWhispr Cloud لتفريغ هذا الملف.",
-      "createAccount": "إنشاء حساب",
       "upgrade": "ترقية",
-      "switchToCloud": "OpenWhispr Cloud",
       "orDivider": "أو",
       "urlPlaceholder": "الصق رابط YouTube أو رابط صوتي",
       "urlDownloading": "جاري تنزيل الصوت...",
@@ -2871,7 +2728,6 @@
       "batchSaveFailed": "فشل حفظ الملاحظة",
       "batchUnknownError": "خطأ غير معروف",
       "removeFromQueue": "إزالة من قائمة الانتظار",
-      "diarizationRunsLocally": "يعمل اكتشاف المتحدث محليًا على جهازك.",
       "urlSubmit": "إضافة رابط",
       "urlsSkipped": "تعذر إضافة بعض الروابط ({{n}})",
       "queueFailed": "فشل {{n}}",
@@ -2879,8 +2735,7 @@
       "urlYoutubeBlocked": "يحظر YouTube التنزيلات من شبكتك مؤقتًا. حاول مرة أخرى بعد قليل.",
       "customEndpointInvalid": "نقطة نهاية التفريغ المخصصة غير مهيأة أو غير صالحة. قم بتحديثها في الإعدادات.",
       "streamingOnlyProvider": "هذا المزود يدعم التفريغ المباشر فقط. اختر مزودًا آخر لرفع الملفات وإعادة المحاولة.",
-      "diarizationWarning": "تعذر تطبيق تحديد المتحدثين. حُفظ النص المفرَّغ دون تسميات المتحدثين.",
-      "disabledByOrg": "تم تعطيل رفع الملفات الصوتية بواسطة مؤسستك."
+      "diarizationWarning": "تعذر تطبيق تحديد المتحدثين. حُفظ النص المفرَّغ دون تسميات المتحدثين."
     },
     "meeting": {
       "modelRecovery": {
@@ -2897,8 +2752,6 @@
         "choose": "اختيار طريقة النسخ"
       },
       "title": "ملاحظات الاجتماع",
-      "description": "نصوص مفرَّغة وملخصات مهيكلة",
-      "back": "رجوع",
       "systemAudioSilent": {
         "title": "لم يتم اكتشاف صوت الاجتماع بعد",
         "description": "لم يلتقط الصوت حتى الآن سوى ميكروفونك. هل أنت في مكالمة فيديو؟ تحقق من أن صوت الاجتماع يُشغَّل على هذا الكمبيوتر وأنه غير مكتوم. هل تسجّل اجتماعًا حضوريًا؟ يمكنك تجاهل هذا — فالميكروفون يلتقط صوت الغرفة."
@@ -3124,9 +2977,6 @@
       "them": "الطرف الآخر",
       "unknown": "متحدث غير معروف",
       "label": "المتحدث {{n}}",
-      "identifyingSpeakers": "جاري التعرف على المتحدثين...",
-      "liveAccuracyHint": "لا يزال التعرف على المتحدثين جاريًا. ستتحسن دقة التسمية بمجرد انتهاء المكالمة.",
-      "speakersIdentified": "تم التعرف على المتحدثين",
       "typeNamePlaceholder": "اكتب اسمًا",
       "nameOrEmailPlaceholder": "اكتب اسمًا أو بريدًا إلكترونيًا",
       "knownSpeakers": "متحدثون معروفون",
@@ -3137,13 +2987,10 @@
       "emailPlaceholder": "name@example.com",
       "save": "حفظ",
       "cancel": "إلغاء",
-      "assignName": "تعيين اسم",
       "isThisPerson": "هل هذا {{name}}؟",
       "selected": "تم تحديد {{n}}",
       "assignTo": "تعيين إلى…",
       "deselectAll": "إلغاء تحديد الكل",
-      "confirmed": "مؤكد",
-      "nameAssigned": "تم تعيين الاسم",
       "state": {
         "provisional": "مؤقت",
         "confirmed": "مؤكد",
@@ -3313,8 +3160,6 @@
       },
       "assistantHotkey": {
         "title": "قم بإعداد OpenWhispr Assistant",
-        "titleLineOne": "قم بإعداد",
-        "titleLineTwo": "OpenWhispr Assistant",
         "description": "اختصارك لذكاء اصطناعي يفهم شاشتك، ويفكر بعمق، ويحرر النصوص، وينفّذ المهام.",
         "highlights": {
           "models": {
@@ -3398,7 +3243,6 @@
         "typing": "جاري الكتابة..."
       },
       "notes": {
-        "title": "سجل الاجتماعات بدون روبوت مع OpenWhispr Notes",
         "titleLineOne": "سجل الاجتماعات بدون روبوت",
         "titleLineTwoPrefix": "مع",
         "titleLineTwoBrand": "OpenWhispr Notes",
@@ -3514,7 +3358,6 @@
         "downloadInProgress": "التنزيل قيد التقدم",
         "cancelDownload": "إلغاء تنزيل {{model}}",
         "downloads": "تنزيلات النماذج",
-        "downloading": "جاري التنزيل... {{progress}}%",
         "verifying": "جارٍ التحقق",
         "installing": "جاري التثبيت"
       },
@@ -3582,64 +3425,25 @@
         }
       }
     },
-    "steps": {
-      "welcome": "مرحبًا",
-      "setup": "الإعداد",
-      "permissions": "الأذونات",
-      "activation": "الإملاء",
-      "useCase": "عنك",
-      "meeting": "الاجتماعات",
-      "finish": "إنهاء"
-    },
     "hotkey": {
-      "couldNotRegisterTitle": "تعذر تسجيل هذا الاختصار",
       "couldNotRegisterDescription": "قد تكون تركيبة المفاتيح هذه قيد الاستخدام بالفعل. جرب واحدة أخرى."
     },
-    "setup": {
-      "title": "الإعداد",
-      "description": "اختر لغتك وامنح الأذونات",
-      "language": "اللغة"
-    },
     "permissions": {
-      "title": "الأذونات",
       "microphoneTitle": "الميكروفون",
       "microphoneDescription": "يحول كلامك إلى نص. لا يتم تسجيل أي شيء حتى تضغط على اختصار لوحة المفاتيح الخاص بك.",
-      "grant": "منح",
       "grantAccess": "منح الوصول",
       "accessibilityTitle": "تسهيلات الاستخدام",
       "accessibilityDescription": "يكتب النص النهائي مباشرة في أي تطبيق تستخدمه — المستندات، البريد الإلكتروني، الدردشة.",
-      "testAndGrant": "اختبار ومنح",
-      "requiredForApp": "مطلوب لعمل OpenWhispr",
-      "microphoneRequired": "الوصول إلى الميكروفون مطلوب",
-      "openSystemSettings": "فتح إعدادات النظام",
       "systemAudioTitle": "صوت النظام",
       "systemAudioDescription": "يتيح لمسجل الاجتماع سماع الجانب الآخر من مكالماتك — الاجتماعات، المحاضرات، البودكاست. يمكنك تشغيل هذا لاحقًا في الإعدادات.",
       "optional": "اختياري",
       "recommended": "موصى به",
       "accessibilityTroubleshooting": "في إعدادات النظام ← تسهيلات الاستخدام، أوقف مفتاح تبديل OpenWhispr ثم أعد تشغيله. إذا لم يكن OpenWhispr موجودًا في القائمة أصلًا، فانقر على + وأضفه من مجلد التطبيقات. هل ما زلت تواجه مشكلة؟ راسلنا على support@openwhispr.com."
     },
-    "transcription": {
-      "title": "إعداد التفريغ",
-      "description": "اختر وضعك ومزودك",
-      "preferredLanguage": "اللغة المفضلة"
-    },
     "activation": {
-      "title": "إعداد الإملاء",
-      "description": "قم بتكوين كيفية تشغيل الإملاء",
-      "hotkey": "اختصار لوحة المفاتيح",
-      "mode": "الوضع",
       "tapDescription": "اضغط للبدء/الإيقاف",
       "holdDescription": "استمر في الضغط أثناء التحدث",
-      "test": "اختبار",
-      "hotkeyToStartStop": "{{hotkey}} للبدء/الإيقاف",
-      "holdHotkey": "اضغط باستمرار على {{hotkey}}",
-      "textareaPlaceholder": "انقر هنا واستخدم اختصار لوحة المفاتيح الخاص بك للإملاء..."
-    },
-    "connectivity": {
-      "title": "لا يمكننا الوصول إلى OpenWhispr Cloud من هذه الشبكة",
-      "body": "{{cause}} يمكنك التبديل إلى المحرك المحلي، أو المتابعة والمحاولة مرة أخرى لاحقًا.",
-      "useLocal": "استخدام المحرك المحلي",
-      "continue": "المتابعة على أي حال"
+      "holdHotkey": "اضغط باستمرار على {{hotkey}}"
     },
     "useCase": {
       "title": "كيف ستستخدم OpenWhispr؟",
@@ -3674,35 +3478,6 @@
           "title": "تفريغ الملفات الصوتية",
           "description": "ارفع الملفات الصوتية لتفريغها."
         }
-      },
-      "selectHint": "حدد كل ما ينطبق"
-    },
-    "meeting": {
-      "title": "ملاحظات الاجتماعات",
-      "description": "سجّل اجتماعاتك ولخّصها",
-      "autoDetect": "يكتشف OpenWhispr تلقائيًا عندما تكون في اجتماع ويعرض بدء تدوين الملاحظات — لا يتم تسجيل أي شيء بدون إذنك.",
-      "hotkeyLabel": "اختصار الاجتماع",
-      "hotkeyHint": "اختياري — اضغط عليه في أي اجتماع لبدء ملاحظة على الفور."
-    },
-    "finish": {
-      "title": "لقد انتهيت من الإعداد",
-      "cloudDescription": "أنت تستخدم OpenWhispr Cloud — سريع ودقيق ولا يحتفظ بالبيانات، مع 2,000 كلمة مجانية كل أسبوع. هل تفضل كل شيء على جهازك؟ قم بالتبديل إلى المعالجة المحلية في الإعدادات.",
-      "localDescription": "لقد قمت بإعداد المعالجة المحلية أو مفتاحك الخاص. يمكنك ضبط كيفية معالجة صوتك في أي وقت في الإعدادات.",
-      "cleanupNote": "يعمل تنظيف النص بالذكاء الاصطناعي بإعدادات افتراضية معقولة. يمكنك تعديلها في أي وقت في الإعدادات.",
-      "openSettings": "فتح الإعدادات",
-      "skipForNow": "تخطي في الوقت الحالي",
-      "corti": {
-        "title": "أخبرتنا أنك هنا من أجل التفريغ السريري",
-        "description": "لقد عقدنا شراكة مع Corti — تحويل الكلام إلى نص من الدرجة السريرية بأعلى دقة، وهو متوافق مع قانون HIPAA.",
-        "createAccount": "أنشئ حساب Corti الخاص بك",
-        "creditBadge": "رصيد مجاني بقيمة 50 دولارًا",
-        "regionHint": "اختر مكان معالجة صوتك — الولايات المتحدة أو الاتحاد الأوروبي.",
-        "llmHint": "ستعمل ميزات نموذج اللغة أيضًا على نماذج Corti.",
-        "useCorti": "استخدام Corti",
-        "skip": "ليس الآن",
-        "step1": "سجل في corti.ai",
-        "step2": "افتح وحدة تحكم Corti وأنشئ بيانات اعتماد API",
-        "step3": "الصق معرف العميل وسر العميل أدناه"
       }
     },
     "permissionGuide": {
@@ -3722,9 +3497,6 @@
     }
   },
   "settingsPage": {
-    "unifiedBilling": {
-      "seatUpdateFailed": "تعذر تحديث مقاعد مساحة العمل"
-    },
     "aiModels": {
       "customSetup": "إعداد مخصص",
       "customSetupDescription": "استخدم المزود ومفتاح API الخاص بك.",
@@ -3760,10 +3532,6 @@
       "openwhisprCloudDescription": "دقة موثوقة. لا حاجة للإعداد.",
       "title": "تحسين النص بالذكاء الاصطناعي",
       "toasts": {
-        "switchedCloud": {
-          "description": "سيستخدم تحسين النص الخدمة السحابية لـ OpenWhispr.",
-          "title": "تم التبديل إلى OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "قم بتكوين المزود ومفتاح API الخاصين بك.",
           "title": "تم التبديل إلى الإعداد المخصص"
@@ -4169,10 +3937,6 @@
       "openwhisprCloudDescription": "دقة موثوقة. لا حاجة للإعداد.",
       "title": "تحويل الكلام إلى نص",
       "toasts": {
-        "switchedCloud": {
-          "description": "سيستخدم التفريغ الخدمة السحابية لـ OpenWhispr.",
-          "title": "تم التبديل إلى OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "قم بتكوين المزود ومفتاح API الخاصين بك.",
           "title": "تم التبديل إلى الإعداد المخصص"
@@ -4282,38 +4046,6 @@
         "reserved": "يضبط OpenWhispr هذه الترويسة بنفسه.",
         "invalidValue": "تحتوي هذه القيمة على حرف لا يمكن أن تحمله الترويسة، مثل علامة اقتباس منحنية."
       }
-    },
-    "enterpriseCheckout": {
-      "title": "الترقية إلى Enterprise",
-      "description": "اختر مساحة عمل والمقاعد ودورة الفوترة. يتم الدفع في Stripe Checkout.",
-      "allSubscribed": "مساحات العمل التي تمتلكها على خطة Enterprise بالفعل أو لا يمكن تغييرها هنا. لإجراء تغييرات على الخطة، اتصل بالمبيعات.",
-      "workspaceLabel": "مساحة العمل",
-      "seatsLabel": "المقاعد",
-      "seatsHint_zero": "{{count}} مقاعد قيد الاستخدام حاليًا",
-      "seatsHint_one": "{{count}} مقعد قيد الاستخدام حاليًا",
-      "seatsHint_two": "{{count}} مقعدان قيد الاستخدام حاليًا",
-      "seatsHint_few": "{{count}} مقاعد قيد الاستخدام حاليًا",
-      "seatsHint_many": "{{count}} مقعدًا قيد الاستخدام حاليًا",
-      "seatsHint_other": "{{count}} مقعد قيد الاستخدام حاليًا",
-      "intervalLabel": "دورة الفوترة",
-      "interval": {
-        "monthly": "شهريًا",
-        "annual": "سنويًا"
-      },
-      "proratedCharge": "رسوم تناسبية",
-      "prorationNote": "تتم إضافة الفرق التناسبي إلى فاتورتك القادمة.",
-      "errors": {
-        "previewFailed": "تعذر تحميل معاينة الترقية.",
-        "alreadyEnterprise": "مساحة العمل هذه على خطة Enterprise بالفعل.",
-        "subscriptionInactive": "اشتراك مساحة العمل هذه غير نشط. قم بتحديث تفاصيل الفوترة وحاول مرة أخرى.",
-        "priceNotConfigured": "أسعار Enterprise غير متوفرة الآن. يرجى الاتصال بالمبيعات."
-      },
-      "priceNote": "يظهر السعر النهائي عند الدفع.",
-      "continueCta": "المتابعة إلى الدفع",
-      "upgradeDescription": "ترقية {{workspace}} من {{plan}} إلى Enterprise. يتم ترحيل المقاعد ودورة الفوترة؛ التغيير يسري فورًا.",
-      "upgradeCta": "الترقية الآن",
-      "upgradedTitle": "تمت الترقية إلى Enterprise",
-      "upgradedDescription": "أصبحت {{workspace}} الآن على Enterprise."
     }
   },
   "settings": {
@@ -4446,28 +4178,15 @@
   "hotkey": {
     "errors": {
       "callbackRequired": "دالة الاستدعاء مطلوبة لإعداد اختصار لوحة المفاتيح",
-      "globeOnlyMac": "مفتاح Globe متوفر فقط على نظام macOS.",
       "fnCombinationUnsupported": "يمكن استخدام مفتاح Globe/Fn بمفرده فقط.",
-      "mouseButtonOnlyMac": "اختصارات أزرار الماوس مدعومة حاليًا على نظام macOS فقط.",
       "alreadyRegistered": "\"{{hotkey}}\" مسجل بالفعل بواسطة تطبيق آخر.",
-      "osReserved": "قد يكون \"{{hotkey}}\" محجوزًا بواسطة بيئة سطح المكتب لديك.",
-      "keyNotInKeymap": "لا يمكن لـ GNOME استخدام \"{{hotkey}}\" مع تخطيط لوحة المفاتيح الحالي. اختر مفتاحًا آخر.",
-      "keyReservedByGnome": "يستخدم GNOME بالفعل \"{{hotkey}}\" لأحد اختصاراته الخاصة. اختر مفتاحًا آخر.",
-      "rightModifierNeedsListener": "لا يمكن استخدام \"{{hotkey}}\" على سطح المكتب هذا، إذ تحتاج اختصاراته إلى مفتاح عادي. أضف مفتاحًا، مثل Control+Alt+Space.",
       "holdNeedsReleaseKey": "يحتاج الضغط المستمر للتحدث إلى مفتاح يمكن لـ macOS أن يرصد تحريره: Globe، أو مفتاح جانبي أيمن مثل Option الأيمن، أو اختصار مع مفتاح تعديل. أما النقر فيعمل مع أي مفتاح.",
-      "holdNeedsRegularKey": "لاستخدام «استمرار الضغط»، أضف مفتاحًا عاديًا إلى الاختصار، مثل Control+Alt+Space. لا يستطيع سطح المكتب لديك رصد الضغط المستمر على مفاتيح التعديل وحدها.",
-      "holdNeedsGnomePortal": "لاستخدام «استمرار الضغط»، يحتاج GNOME إلى بوابة الاختصارات العامة المتوفرة في GNOME 48 والإصدارات الأحدث. أما «نقر» فيعمل بدونها.",
-      "holdKeyNotRecognized": "لاستخدام «استمرار الضغط»، اختر اختصارًا آخر: لا يتعرف مستمع المفاتيح في OpenWhispr على أحد المفاتيح في \"{{hotkey}}\". أما «نقر» فيعمل معه.",
       "registrationFailed": "تعذر تسجيل \"{{hotkey}}\". قد يكون قيد الاستخدام بواسطة تطبيق آخر.",
-      "windowsKeyListenerMissing": "يحتاج \"{{hotkey}}\" إلى مستمع مفاتيح Windows، وهو غير موجود في هذا التثبيت. اختر اختصارًا يتضمن مفتاحًا عاديًا.",
-      "updateFailedCheckFormat": "فشل تحديث الاختصار إلى \"{{hotkey}}\". تأكد من أن التنسيق صالح.",
       "trySuggestions": "جرّب: {{suggestions}}",
       "slotConflict": "هذا الاختصار مستخدم بالفعل لـ {{slot}}.",
-      "cosmicConfigReadOnly": "تعذّر على OpenWhispr حفظ الاختصار في إعدادات COSMIC. تحقّق من إمكانية الكتابة في ~/.config/cosmic.",
       "updateFailed": "تعذر تحديث اختصار لوحة المفاتيح: {{error}}"
     },
-    "updated": "تم تحديث اختصار لوحة المفاتيح إلى: {{hotkey}}",
-    "updatedVia": "تم تحديث اختصار لوحة المفاتيح إلى: {{hotkey}} (عبر {{backend}})"
+    "updated": "تم تحديث اختصار لوحة المفاتيح إلى: {{hotkey}}"
   },
   "systemSettings": {
     "microphone": "يرجى فتح إعدادات النظام لديك لضبط أذونات الميكروفون.",
@@ -4483,16 +4202,11 @@
     "restore": "استعادة",
     "close": "إغلاق"
   },
-  "windows": {
-    "pttUnavailable": "مستمع مفاتيح OpenWhispr غير متوفر.",
-    "listenerBlocked": "حظر Windows مستمع مفاتيح OpenWhispr، وقد تفعل برامج مكافحة الفيروسات ذلك. حتى تعيد تشغيل OpenWhispr، يستخدم الإملاء \"{{hotkey}}\" في وضع النقر، ويتوقف استمرار الضغط والاختصارات المكونة من مفاتيح التعديل فقط."
-  },
   "common": {
     "continue": "متابعة",
     "retry": "إعادة المحاولة",
     "back": "رجوع",
     "next": "التالي",
-    "complete": "مكتمل",
     "reset": "إعادة تعيين",
     "refresh": "تحديث",
     "download": "تنزيل",
@@ -4501,7 +4215,6 @@
     "active": "نشط",
     "managedByOrg": "مُدار بواسطة مؤسستك",
     "signInRequired": "تسجيل الدخول مطلوب",
-    "comingSoon": "قريبًا",
     "cloud": "سحابي",
     "local": "محلي",
     "apiKey": "مفتاح API",
@@ -4516,7 +4229,6 @@
     "close": "إغلاق",
     "dismiss": "تجاهل",
     "save": "حفظ",
-    "create": "إنشاء",
     "delete": "حذف",
     "actions": "إجراءات",
     "error": "حدث خطأ ما",
@@ -4552,8 +4264,6 @@
       "usedByNoteRecording": "يستخدم تسجيل الملاحظات نموذج {{model}}. إذا حذفته، فستحتاج إلى اختيار طريقة أخرى للنسخ قبل التسجيل التالي."
     },
     "parakeet": {
-      "multilingual": "25 لغة",
-      "english": "الإنجليزية",
       "requiresMacOS": "macOS {{version}}+",
       "unavailable": "غير متوفر"
     },
@@ -4578,7 +4288,6 @@
     "corti": {
       "clientId": "معرف العميل (Client ID)",
       "clientSecret": "سر العميل (Client Secret)",
-      "apiKey": "مفتاح API",
       "environment": "منطقة البيانات",
       "tenant": "المستأجر"
     },
@@ -4616,10 +4325,6 @@
     "reload": "إعادة التحميل",
     "title": "حدث خطأ ما"
   },
-  "forgotPassword": {
-    "back": "رجوع"
-  },
-  "actionPrompt": "موجه الإجراء",
   "hotkeyGuidance": {
     "blockedDescription": "تم حظر هذه الاختصارات لأنها تُستخدم عادةً بواسطة النظام.",
     "blockedTitle": "الاختصارات المحظورة",
@@ -4698,7 +4403,6 @@
     "inputDevice": "جهاز الإدخال",
     "noBuiltInDetected": "لم يتم اكتشاف ميكروفون مدمج. سيتم استخدام الإعداد الافتراضي للنظام.",
     "preferBuiltIn": {
-      "description": "قد تتسبب الميكروفونات الخارجية في حدوث تأخير أو تقليل جودة التفريغ الصوتي",
       "label": "تفضيل الميكروفون المدمج"
     },
     "systemDefault": "الافتراضي للنظام",
@@ -4716,35 +4420,6 @@
       }
     }
   },
-  "pasteToolsInfo": {
-    "checking": "جاري التحقق من إمكانيات النظام...",
-    "installCommands": {
-      "archLinux": "# Arch Linux",
-      "debianUbuntu": "# Debian / Ubuntu",
-      "debianUbuntuPop": "# Debian / Ubuntu / Pop!_OS",
-      "debianUbuntuMint": "# Debian / Ubuntu / Mint",
-      "fedoraRhel": "# Fedora / RHEL",
-      "openSuse": "# openSUSE Tumbleweed / Leap"
-    },
-    "installPrefix": "لتفعيل اللصق التلقائي للنص، ثبّت",
-    "methodReady": "للصق التلقائي للنص",
-    "noteXwaylandAlso": "ملاحظة: بالنسبة لتطبيقات XWayland، تعمل xdotool أيضًا.",
-    "noteXwaylandOnly": "ملاحظة: اللصق التلقائي يعمل مع تطبيقات XWayland فقط.",
-    "optionalEnableTitle": "اختياري: تفعيل اللصق التلقائي",
-    "readyTitle": "اللصق التلقائي جاهز",
-    "recheck": "إعادة التحقق",
-    "recheckChecking": "جاري التحقق...",
-    "title": "اللصق التلقائي",
-    "usingMethodPrefix": "يتم استخدام",
-    "waylandClipboardDescription": "اللصق التلقائي غير متوفر في جلسة Wayland هذه. سيقوم OpenWhispr بنسخ النص إلى الحافظة الخاصة بك لتتمكن من لصقه يدويًا باستخدام Ctrl+V.",
-    "waylandClipboardTitle": "وضع الحافظة في Wayland",
-    "windowsReady": "نظام Windows يدعم اللصق التلقائي بشكل افتراضي. لا يتطلب أي إعداد!",
-    "withoutToolPrefix": "بدون هذه الأداة، سيقوم OpenWhispr بنسخ النص إلى الحافظة الخاصة بك. يمكنك بعد ذلك اللصق يدويًا باستخدام Ctrl+V.",
-    "wtypeFallbackDescription": "يُعد wtype الطريقة المفضلة للصق التلقائي في مركب wlroots هذا. يتوفر بديل آخر، ولكنه قد يكون أقل موثوقية.",
-    "xwaylandAppsOnly": "اللصق التلقائي يعمل مع تطبيقات XWayland فقط",
-    "wlClipboardTitle": "ثبّت wl-clipboard للصق في تطبيقات Wayland",
-    "wlClipboardDescription": "على سطح المكتب هذا، لا تستطيع تطبيقات Wayland قراءة النص الذي ينسخه OpenWhispr إلا عبر wl-copy. للصق الإملاء فيها، ثبّت wl-clipboard:"
-  },
   "settingsModal": {
     "groups": {
       "account": "الحساب",
@@ -4760,22 +4435,6 @@
       "plansBilling": {
         "description": "أدِر خطتك واستخدامك وفواتيرك.",
         "label": "الخطة والفواتير"
-      },
-      "workspaceGeneral": {
-        "label": "عام",
-        "description": "اسم مساحة العمل وأيقونتها"
-      },
-      "workspacePeople": {
-        "label": "الأشخاص",
-        "description": "الأعضاء والفرق"
-      },
-      "workspaceTeamspaces": {
-        "label": "مساحات الفريق",
-        "description": "ملاحظات مشتركة"
-      },
-      "workspaceDeveloper": {
-        "label": "للمطورين",
-        "description": "مفاتيح API لمساحة العمل"
       },
       "general": {
         "description": "المظهر والأصوات وبدء التشغيل",
@@ -4822,8 +4481,6 @@
     "people": "الأشخاص"
   },
   "insights": {
-    "title": "الإحصاءات",
-    "description": "عرض خاص لعاداتك في الإملاء ومدى استمرارك.",
     "wordsSpoken": "الكلمات المنطوقة",
     "currentStreak": "التتابع الحالي",
     "wordsPerMinute": "الكلمات في الدقيقة",
@@ -4845,7 +4502,6 @@
     "longestStreak_other": "الأطول: {{count}} يوم",
     "wpmCoverage": "استنادًا إلى نسبة {{count}}% من الكلمات المقاسة",
     "activity": "نشاط التحدث",
-    "activityDescription": "الكلمات المنطوقة خلال الأشهر الستة الماضية",
     "activityLabel": "خريطة حرارية لنشاط التحدث خلال ستة أشهر",
     "activityLess": "أقل",
     "activityMore": "أكثر",
@@ -4873,7 +4529,6 @@
     "allArchived": "جميع المحادثات مؤرشفة",
     "noConversationsDescription": "ستظهر محادثاتك مع المساعد هنا.",
     "loadFailed": "تعذر تحميل المحادثات",
-    "noResults": "لا توجد محادثات مطابقة",
     "today": "اليوم",
     "yesterday": "أمس",
     "previousWeek": "آخر 7 أيام",
@@ -4882,11 +4537,7 @@
     "unarchive": "إلغاء الأرشفة",
     "delete": "حذف",
     "deleteConfirm": "سيتم حذف هذه المحادثة نهائيًا. لا يمكن التراجع عن هذا الإجراء.",
-    "editTitle": "انقر نقرًا مزدوجًا لتعديل العنوان",
-    "untitled": "بدون عنوان",
     "searchChats": "البحث في المحادثات",
-    "searchTitle": "البحث في المحادثات",
-    "searchDescription": "البحث في جميع محادثاتك",
     "inputPlaceholder": "اسأل عن أي شيء...",
     "sourceNote": {
       "from": "من",
@@ -4946,23 +4597,6 @@
     "dismiss": "ليس الآن",
     "cancel": "إلغاء"
   },
-  "notesView": {
-    "searchPlaceholder": "البحث في الملاحظات...",
-    "newNote": "ملاحظة جديدة",
-    "empty": {
-      "title": "لا توجد ملاحظات بعد",
-      "description": "أنشئ ملاحظتك الأولى للبدء."
-    },
-    "searchEmpty": {
-      "title": "لا توجد نتائج",
-      "description": "لم يتم العثور على ملاحظات لـ \"{{query}}\"."
-    },
-    "noteType": {
-      "personal": "شخصي",
-      "meeting": "اجتماع",
-      "upload": "مرفوع"
-    }
-  },
   "commandSearch": {
     "allSpaces": "جميع المساحات",
     "title": "البحث",
@@ -4981,24 +4615,6 @@
       "dismiss": "تجاهل"
     }
   },
-  "emojiPicker": {
-    "groups": {
-      "smileys": "الوجوه والمشاعر",
-      "people": "الأشخاص والجسم",
-      "animals": "الحيوانات والطبيعة",
-      "food": "الطعام والشراب",
-      "travel": "السفر والأماكن",
-      "activities": "الأنشطة",
-      "objects": "الأشياء",
-      "symbols": "الرموز",
-      "flags": "الأعلام"
-    }
-  },
-  "permissionsGate": {
-    "title": "الأذونات مطلوبة",
-    "description": "يحتاج OpenWhispr إلى بعض الأذونات للعمل على هذا الكمبيوتر.",
-    "continue": "متابعة"
-  },
   "embeddedChat": {
     "askPlaceholder": "اسأل أي شيء عن ملاحظتك",
     "close": "إغلاق الدردشة",
@@ -5008,9 +4624,6 @@
   },
   "transcriptionPreview": {
     "label": "معاينة",
-    "listening": "جاري الاستماع...",
-    "polishing": "جاري التحسين...",
-    "ready": "جاهز",
     "copy": "نسخ",
     "copied": "تم النسخ",
     "collapse": "طي النص المفرَّغ",
@@ -5030,10 +4643,7 @@
     "enabledDescription": "الإملاءات التي تبدأ باختصار الترجمة تُنظَّف ثم تُترجم قبل لصقها",
     "sourceLanguage": "اللغة المنطوقة",
     "sourceLanguageDescription": "اللغة التي تملي بها — يتعامل الوضع التلقائي أيضًا مع الإملاء متعدد اللغات",
-    "targetLanguage": "ترجم إلى",
-    "targetLanguageDescription": "لغة النص الملصق",
     "targetLanguageMissing": "اختر لغة مستهدفة لتفعيل اختصار الترجمة",
-    "selectLanguage": "حدد اللغة...",
     "prompt": {
       "title": "موجه الترجمة",
       "description": "خصص كيف يترجم النموذج الإملاء الخاص بك"
@@ -5381,10 +4991,6 @@
       "bootstrapMismatch": "ملف التهيئة لا يطابق حسابك أو مساحة العمل هذه أو بيانات الاعتماد المُعدّة لها.",
       "testLinkOtherWorkspace": "رابط الاختبار هذا لمساحة عمل أخرى. انتقل إلى مساحة العمل تلك وافتح الرابط مرة أخرى."
     }
-  },
-  "affiliate": {
-    "unavailable": "تعذر التحقق من الرابط. حاول مجددًا أو امسح الحقل للمتابعة.",
-    "privacy": "روابط منشئي المحتوى غير متاحة مع إعدادات التتبع الحالية. امسح الحقل للمتابعة."
   },
   "wrapped": {
     "dialogTitle": "ملخص OpenWhispr لعام 2026",

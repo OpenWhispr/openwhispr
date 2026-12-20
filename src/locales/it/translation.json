@@ -129,28 +129,15 @@
   "hotkey": {
     "errors": {
       "callbackRequired": "È necessaria una funzione callback per configurare la scorciatoia",
-      "globeOnlyMac": "Il tasto Globe è disponibile solo su macOS.",
       "fnCombinationUnsupported": "Il tasto Globe/Fn può essere utilizzato solo da solo.",
-      "mouseButtonOnlyMac": "Le scorciatoie con i tasti del mouse sono attualmente supportate solo su macOS.",
       "alreadyRegistered": "\"{{hotkey}}\" è già registrata da un'altra applicazione.",
-      "osReserved": "\"{{hotkey}}\" potrebbe essere riservata dal sistema operativo.",
-      "keyNotInKeymap": "GNOME non può usare \"{{hotkey}}\" con il tuo layout di tastiera. Scegli un altro tasto.",
-      "keyReservedByGnome": "GNOME usa già \"{{hotkey}}\" per una delle sue scorciatoie. Scegli un altro tasto.",
-      "rightModifierNeedsListener": "\"{{hotkey}}\" non può essere usato su questo desktop, le cui scorciatoie richiedono un tasto normale. Aggiungi un tasto, ad esempio Control+Alt+Space.",
       "holdNeedsReleaseKey": "Tieni premuto per parlare richiede un tasto di cui macOS rilevi il rilascio: Globo, un tasto destro come Opzione destra o una scorciatoia con modificatore. Tocca funziona con qualsiasi tasto.",
-      "holdNeedsRegularKey": "Per usare Tieni premuto, aggiungi un tasto normale alla scorciatoia, ad esempio Control+Alt+Space. Il desktop non può rilevare la pressione prolungata dei soli tasti modificatori.",
-      "holdNeedsGnomePortal": "Per usare Tieni premuto, GNOME ha bisogno del portale delle scorciatoie globali, incluso da GNOME 48 in poi. Tocca funziona anche senza.",
-      "holdKeyNotRecognized": "Per usare Tieni premuto, scegli un'altra scorciatoia: il listener di tasti di OpenWhispr non riconosce un tasto di \"{{hotkey}}\". Tocca funziona con questa.",
       "registrationFailed": "Impossibile registrare \"{{hotkey}}\". Potrebbe essere in uso da un'altra applicazione.",
-      "windowsKeyListenerMissing": "\"{{hotkey}}\" richiede il listener di tasti di Windows, che manca in questa installazione. Scegli una scorciatoia con un tasto normale.",
-      "updateFailedCheckFormat": "Impossibile aggiornare la scorciatoia a \"{{hotkey}}\". Verifica che il formato sia valido.",
       "trySuggestions": "Prova: {{suggestions}}",
       "slotConflict": "Questa scorciatoia è già utilizzata per {{slot}}.",
-      "cosmicConfigReadOnly": "OpenWhispr non ha potuto salvare la scorciatoia nella configurazione di COSMIC. Verifica che ~/.config/cosmic sia scrivibile.",
       "updateFailed": "Impossibile aggiornare la scorciatoia: {{error}}"
     },
-    "updated": "Scorciatoia aggiornata a: {{hotkey}}",
-    "updatedVia": "Scorciatoia aggiornata a: {{hotkey}} (tramite {{backend}})"
+    "updated": "Scorciatoia aggiornata a: {{hotkey}}"
   },
   "systemSettings": {
     "microphone": "Apri le impostazioni di sistema per configurare i permessi del microfono.",
@@ -166,16 +153,11 @@
     "restore": "Ripristina",
     "close": "Chiudi"
   },
-  "windows": {
-    "pttUnavailable": "Il listener di tasti di OpenWhispr non è disponibile.",
-    "listenerBlocked": "Windows ha bloccato il listener di tasti di OpenWhispr, cosa che può fare un antivirus. Finché non riavvii OpenWhispr, la dettatura usa \"{{hotkey}}\" in modalità Tocca, e Tieni premuto e le scorciatoie di soli tasti modificatori sono disattivati."
-  },
   "common": {
     "continue": "Continua",
     "retry": "Riprova",
     "back": "Indietro",
     "next": "Avanti",
-    "complete": "Completa",
     "reset": "Reimposta",
     "refresh": "Aggiorna",
     "download": "Scarica",
@@ -184,7 +166,6 @@
     "active": "Attivo",
     "managedByOrg": "Gestito dalla tua organizzazione",
     "signInRequired": "Accesso richiesto",
-    "comingSoon": "Prossimamente",
     "cloud": "Cloud",
     "local": "Locale",
     "apiKey": "Chiave API",
@@ -199,7 +180,6 @@
     "close": "Chiudi",
     "dismiss": "Ignora",
     "save": "Salva",
-    "create": "Crea",
     "delete": "Elimina",
     "actions": "Azioni",
     "error": "Si è verificato un errore",
@@ -236,8 +216,6 @@
       },
       "assistantHotkey": {
         "title": "Configura OpenWhispr Assistant",
-        "titleLineOne": "Configura",
-        "titleLineTwo": "OpenWhispr Assistant",
         "description": "La tua scorciatoia per un’IA che legge lo schermo, ragiona a fondo, modifica testo e agisce.",
         "highlights": {
           "models": {
@@ -321,7 +299,6 @@
         "typing": "Sta scrivendo…"
       },
       "notes": {
-        "title": "Registra le riunioni senza bot con OpenWhispr Notes",
         "titleLineOne": "Registra le riunioni senza bot",
         "titleLineTwoPrefix": "con OpenWhispr",
         "titleLineTwoBrand": "Notes",
@@ -437,7 +414,6 @@
         "downloadInProgress": "Download in corso",
         "cancelDownload": "Annulla il download di {{model}}",
         "downloads": "Download dei modelli",
-        "downloading": "Download in corso… {{progress}}%",
         "verifying": "Verifica",
         "installing": "Installazione"
       },
@@ -505,64 +481,25 @@
         }
       }
     },
-    "steps": {
-      "welcome": "Benvenuto",
-      "setup": "Configurazione",
-      "permissions": "Permessi",
-      "activation": "Dettatura",
-      "useCase": "Su di te",
-      "meeting": "Riunioni",
-      "finish": "Fine"
-    },
     "hotkey": {
-      "couldNotRegisterTitle": "Impossibile registrare questa scorciatoia",
       "couldNotRegisterDescription": "Questa combinazione potrebbe essere già in uso. Prova con un'altra."
     },
-    "setup": {
-      "title": "Configurazione",
-      "description": "Scegli la lingua e concedi i permessi",
-      "language": "Lingua"
-    },
     "permissions": {
-      "title": "Permessi",
       "microphoneTitle": "Microfono",
       "microphoneDescription": "Trasforma la tua voce in testo. Non viene registrato nulla finché non premi la scorciatoia.",
-      "grant": "Concedi",
       "grantAccess": "Concedi accesso",
       "accessibilityTitle": "Accessibilità",
       "accessibilityDescription": "Digita il testo finale direttamente nell'app in cui ti trovi — documenti, email, chat.",
-      "testAndGrant": "Testa e concedi",
-      "requiredForApp": "Necessario per usare OpenWhispr",
-      "microphoneRequired": "Accesso al microfono richiesto",
-      "openSystemSettings": "Apri Impostazioni di Sistema",
       "systemAudioTitle": "Audio di Sistema",
       "systemAudioDescription": "Permette al registratore delle riunioni di sentire l'altro lato delle tue chiamate — riunioni, lezioni, podcast. Puoi attivarlo più tardi nelle Impostazioni.",
       "optional": "Facoltativo",
       "recommended": "Consigliato",
       "accessibilityTroubleshooting": "In Impostazioni di Sistema → Accessibilità, disattiva l'interruttore di OpenWhispr e riattivalo. Se OpenWhispr non compare nell'elenco, fai clic su + e aggiungilo dalla cartella Applicazioni. Ancora problemi? Scrivi a support@openwhispr.com."
     },
-    "transcription": {
-      "title": "Configurazione trascrizione",
-      "description": "Scegli modalità e provider",
-      "preferredLanguage": "Lingua preferita"
-    },
     "activation": {
-      "title": "Configurazione dettatura",
-      "description": "Configura come avviare la dettatura",
-      "hotkey": "Scorciatoia",
-      "mode": "Modalità",
       "tapDescription": "Premi per avviare/fermare",
       "holdDescription": "Tieni premuto mentre parli",
-      "test": "Test",
-      "hotkeyToStartStop": "{{hotkey}} per avviare/fermare",
-      "holdHotkey": "Tieni premuto {{hotkey}}",
-      "textareaPlaceholder": "Clicca qui e usa la scorciatoia per dettare..."
-    },
-    "connectivity": {
-      "title": "Non riusciamo a raggiungere OpenWhispr Cloud da questa rete",
-      "body": "{{cause}} Puoi passare al motore locale o continuare e riprovare più tardi.",
-      "useLocal": "Usa motore locale",
-      "continue": "Continua comunque"
+      "holdHotkey": "Tieni premuto {{hotkey}}"
     },
     "useCase": {
       "title": "Come userai OpenWhispr?",
@@ -597,35 +534,6 @@
           "title": "Trascrivi file audio",
           "description": "Carica file audio da trascrivere."
         }
-      },
-      "selectHint": "Seleziona tutte le opzioni pertinenti"
-    },
-    "meeting": {
-      "title": "Note delle riunioni",
-      "description": "Cattura e riassumi le tue riunioni",
-      "autoDetect": "OpenWhispr rileva automaticamente quando sei in riunione e ti propone di avviare le note — nulla viene registrato senza di te.",
-      "hotkeyLabel": "Scorciatoia riunione",
-      "hotkeyHint": "Facoltativa — premila in qualsiasi riunione per avviare subito una nota."
-    },
-    "finish": {
-      "title": "Tutto pronto",
-      "cloudDescription": "Sei su OpenWhispr Cloud: veloce, preciso, zero conservazione dei dati e 2.000 parole gratis a settimana. Preferisci tutto sul tuo dispositivo? Passa all'elaborazione locale nelle Impostazioni.",
-      "localDescription": "Sei configurato con l'elaborazione locale o con la tua chiave. Regola come viene elaborato il tuo audio in qualsiasi momento nelle Impostazioni.",
-      "cleanupNote": "La pulizia del testo con IA usa impostazioni predefinite sensate. Puoi regolarla in qualsiasi momento nelle Impostazioni.",
-      "openSettings": "Apri Impostazioni",
-      "skipForNow": "Salta per ora",
-      "corti": {
-        "title": "Ci hai detto che sei qui per la trascrizione clinica",
-        "description": "Siamo partner di Corti — riconoscimento vocale di livello clinico con la massima accuratezza, conforme alla HIPAA.",
-        "createAccount": "Crea il tuo account Corti",
-        "creditBadge": "50 $ di credito gratuito",
-        "regionHint": "Scegli dove elaborare il tuo audio — USA o UE.",
-        "llmHint": "Anche le funzioni dei modelli linguistici verranno eseguite sui modelli Corti.",
-        "useCorti": "Usa Corti",
-        "skip": "Non ora",
-        "step1": "Registrati su corti.ai",
-        "step2": "Apri la console Corti e crea le credenziali API",
-        "step3": "Incolla qui sotto Client ID e Secret"
       }
     },
     "permissionGuide": {
@@ -710,7 +618,6 @@
       "showInFolderWindows": "Mostra in Esplora file",
       "showInFolderLinux": "Mostra nel gestore file",
       "retryTranscription": "Ritrascrivi",
-      "retrying": "Ritrascrizione in corso…",
       "retrySuccess": "Trascrizione aggiornata",
       "retryError": "Ritrascrizione non riuscita",
       "retryErrors": {
@@ -748,10 +655,8 @@
     "mode": {
       "cloud": "Cloud",
       "local": "Locale",
-      "enterprise": "Aziendale",
       "localDescription": "Funziona sul tuo dispositivo. Privacy completa, funziona offline.",
-      "cloudDescription": "Modelli avanzati via API. Veloci e potenti, richiedono internet.",
-      "enterpriseDescription": "Usa le credenziali cloud della tua organizzazione."
+      "cloudDescription": "Modelli avanzati via API. Veloci e potenti, richiedono internet."
     },
     "custom": {
       "endpointWithProtocol": "Inserisci un URL base completo di protocollo (ad esempio, https://server/v1).",
@@ -760,8 +665,6 @@
       "endpointUnauthorized": "L'endpoint ha rifiutato la richiesta (401/403). Aggiungi una chiave API o modifica le impostazioni di autenticazione del server.",
       "endpointTitle": "URL endpoint",
       "endpointExamples": "Esempi:",
-      "ollama": "(Ollama)",
-      "localAi": "(LocalAI)",
       "apiKeyOptional": "Chiave API (opzionale)",
       "apiKeyHelp": "Opzionale. Inviata come token Bearer per l'autenticazione. Separata dalla chiave API OpenAI.",
       "applyAndRefresh": "Applica e aggiorna",
@@ -811,8 +714,6 @@
       "endpointHelp": "Punta a un server compatibile con OpenAI sulla tua rete locale (es. Ollama, LM Studio, vLLM o llama-server)."
     },
     "enterprise": {
-      "title": "Provider Enterprise",
-      "description": "Connettiti ai provider cloud usando le credenziali della tua organizzazione.",
       "testConnection": "Testa connessione",
       "testing": "Test in corso…",
       "testSuccess": "Connesso",
@@ -840,8 +741,7 @@
       "allModels": "Tutti i modelli in {{region}}",
       "modelListError": "Impossibile caricare i modelli.",
       "bedrock": {
-        "ssoHelp": "Usa la tua configurazione SSO di AWS CLI. Assicurati di aver eseguito 'aws sso login'.",
-        "keysHelp": "Inserisci le tue chiavi di accesso AWS IAM."
+        "ssoHelp": "Usa la tua configurazione SSO di AWS CLI. Assicurati di aver eseguito 'aws sso login'."
       },
       "errors": {
         "bedrock": {
@@ -912,8 +812,6 @@
       "usedByNoteRecording": "La registrazione note usa {{model}}. Se lo elimini, dovrai scegliere un’altra opzione di trascrizione prima della prossima registrazione."
     },
     "parakeet": {
-      "multilingual": "25 lingue",
-      "english": "Inglese",
       "requiresMacOS": "macOS {{version}}+",
       "unavailable": "Non disponibile"
     },
@@ -938,7 +836,6 @@
     "corti": {
       "clientId": "ID client",
       "clientSecret": "Client secret",
-      "apiKey": "Chiave API",
       "environment": "Regione dei dati",
       "tenant": "Tenant"
     },
@@ -1012,7 +909,6 @@
         "description": "Non è stato possibile trascrivere una parte della registrazione."
       },
       "errorDescriptions": {
-        "dailyLimitReached": "Hai raggiunto il limite di trascrizioni di oggi. Riprova domani o aggiorna il tuo piano.",
         "cloudLimitReachedSaved": "La tua registrazione è salvata nella cronologia. Passa a un piano a pagamento per trascriverla.",
         "providerRateLimited": "Il tuo provider di trascrizione ha limitato la richiesta. Attendi un momento e riprova.",
         "openRouterOutOfCredits": "Il tuo account OpenRouter ha esaurito i crediti. Ricaricalo su openrouter.ai e riprova.",
@@ -1146,10 +1042,7 @@
     },
     "permissions": {
       "paths": {
-        "windowsMicrophone": "Impostazioni -> Privacy -> Microfono",
-        "linuxSound": "le impostazioni audio di sistema",
         "defaultSound": "Impostazioni di sistema -> Audio -> Ingresso",
-        "linuxPrivacy": "le impostazioni privacy di sistema",
         "defaultPrivacy": "Impostazioni di sistema -> Privacy e sicurezza -> Microfono"
       },
       "micErrors": {
@@ -1174,36 +1067,11 @@
       "micUnavailable": "Le API del microfono non sono disponibili in questo ambiente. Riavvia l'app.",
       "titles": {
         "microphoneUnavailable": "Microfono non disponibile",
-        "microphonePermissionRequired": "Permesso microfono richiesto",
-        "accessibilityNeeded": "Permessi di accessibilità necessari",
-        "readyToGo": "Tutto pronto!",
-        "waylandClipboardMode": "Modalità appunti su Wayland",
-        "optionalPasteTool": "Opzionale: installa strumento di incollaggio"
+        "microphonePermissionRequired": "Permesso microfono richiesto"
       },
-      "descriptions": {
-        "accessibilityNeeded": "Concedi i permessi di accessibilità nelle impostazioni di sistema per abilitare l'incollaggio automatico.",
-        "windowsReady": "Windows non richiede permessi speciali per l'incollaggio automatico. È tutto pronto!",
-        "linuxReadyWithMethod": "L'incollaggio automatico è disponibile tramite {{method}}. È tutto pronto!",
-        "waylandClipboardMode": "L'incollaggio automatico non è disponibile in questa sessione Wayland. OpenWhispr copierà il testo negli appunti e potrai incollare con Ctrl+V.",
-        "optionalPasteTool": "Per l'incollaggio automatico, installa {{tool}}:\n\n{{installCmd}}{{waylandNote}}\n\nAnche senza questo puoi usare OpenWhispr: il testo verrà copiato negli appunti e potrai incollare con Ctrl+V."
-      },
-      "alerts": {
-        "accessibilityNeeded": "Permessi di accessibilità necessari! Concedili nelle impostazioni di sistema."
-      },
-      "notes": {
-        "waylandWtype": "\n\nNota: per le app XWayland, funziona anche xdotool.",
-        "waylandXwaylandOnly": "\n\nNota: l'incollaggio automatico funziona solo per le app XWayland."
-      },
-      "labels": {
-        "defaultPasteTool": "xdotool",
-        "xdotoolXwayland": "xdotool (app XWayland)"
-      },
-      "accessibilityTestText": "Test accessibilità OpenWhispr",
       "warning": {
         "messages": {
-          "macos": "Controlla le impostazioni Audio per selezionare il dispositivo di ingresso",
-          "windows": "Controlla le impostazioni di Windows per selezionare il dispositivo di ingresso",
-          "linux": "Controlla le impostazioni audio di sistema per selezionare il dispositivo di ingresso"
+          "macos": "Controlla le impostazioni Audio per selezionare il dispositivo di ingresso"
         },
         "soundLabel": "Audio",
         "privacyLabel": "Privacy"
@@ -1282,10 +1150,6 @@
     "reload": "Ricarica",
     "title": "Qualcosa è andato storto"
   },
-  "forgotPassword": {
-    "back": "Indietro"
-  },
-  "actionPrompt": "Prompt di azione",
   "hotkeyGuidance": {
     "blockedDescription": "Queste scorciatoie sono bloccate perché comunemente usate dal sistema.",
     "blockedTitle": "Scorciatoie bloccate",
@@ -1364,7 +1228,6 @@
     "inputDevice": "Dispositivo di ingresso",
     "noBuiltInDetected": "Nessun microfono integrato rilevato. Verrà usato quello predefinito di sistema.",
     "preferBuiltIn": {
-      "description": "I microfoni esterni possono causare latenza o ridurre la qualità della trascrizione",
       "label": "Preferisci microfono integrato"
     },
     "systemDefault": "Predefinito di sistema",
@@ -1381,35 +1244,6 @@
         "900": "15 minuti"
       }
     }
-  },
-  "pasteToolsInfo": {
-    "checking": "Verifica delle funzionalità di sistema...",
-    "installCommands": {
-      "archLinux": "# Arch Linux",
-      "debianUbuntu": "# Debian / Ubuntu",
-      "debianUbuntuPop": "# Debian / Ubuntu / Pop!_OS",
-      "debianUbuntuMint": "# Debian / Ubuntu / Mint",
-      "fedoraRhel": "# Fedora / RHEL",
-      "openSuse": "# openSUSE Tumbleweed / Leap"
-    },
-    "installPrefix": "Per l'incollaggio automatico del testo, installa",
-    "methodReady": "per l'incollaggio automatico del testo",
-    "noteXwaylandAlso": "Nota: per le app XWayland, funziona anche xdotool.",
-    "noteXwaylandOnly": "Nota: l'incollaggio automatico funziona solo per le app XWayland.",
-    "optionalEnableTitle": "Opzionale: abilita l'incollaggio automatico",
-    "readyTitle": "Incollaggio automatico pronto",
-    "recheck": "Ricontrolla",
-    "recheckChecking": "Verifica...",
-    "title": "Incollaggio automatico",
-    "usingMethodPrefix": "In uso",
-    "waylandClipboardDescription": "L'incollaggio automatico non è disponibile in questa sessione Wayland. OpenWhispr copierà il testo negli appunti, così potrai incollare manualmente con Ctrl+V.",
-    "waylandClipboardTitle": "Modalità appunti su Wayland",
-    "windowsReady": "Windows supporta l'incollaggio automatico senza configurazione aggiuntiva!",
-    "withoutToolPrefix": "Senza questo strumento, OpenWhispr copierà il testo negli appunti. Potrai poi incollare manualmente con Ctrl+V.",
-    "wtypeFallbackDescription": "wtype è il metodo di incollaggio automatico preferito per questo compositor wlroots. È disponibile un'alternativa, ma potrebbe essere meno affidabile.",
-    "xwaylandAppsOnly": "l'incollaggio automatico funziona solo per le app XWayland",
-    "wlClipboardTitle": "Installa wl-clipboard per incollare nelle app Wayland",
-    "wlClipboardDescription": "Su questo desktop, le app Wayland possono leggere il testo copiato da OpenWhispr solo tramite wl-copy. Per incollarvi la dettatura, installa wl-clipboard:"
   },
   "promptStudio": {
     "common": {
@@ -1488,22 +1322,6 @@
         "description": "Gestisci il piano, l’utilizzo e la fatturazione.",
         "label": "Piano e fatturazione"
       },
-      "workspaceGeneral": {
-        "label": "Generale",
-        "description": "Nome e icona dell'area di lavoro"
-      },
-      "workspacePeople": {
-        "label": "Persone",
-        "description": "Membri e team"
-      },
-      "workspaceTeamspaces": {
-        "label": "Teamspace",
-        "description": "Note condivise"
-      },
-      "workspaceDeveloper": {
-        "label": "Sviluppatore",
-        "description": "Chiavi API dell'area di lavoro"
-      },
       "general": {
         "description": "Aspetto, suoni e avvio",
         "label": "Preferenze"
@@ -1536,9 +1354,6 @@
     "title": "Impostazioni"
   },
   "settingsPage": {
-    "unifiedBilling": {
-      "seatUpdateFailed": "Impossibile aggiornare i posti dell'area di lavoro"
-    },
     "aiModels": {
       "customSetup": "Configurazione personalizzata",
       "customSetupDescription": "Usa il tuo provider e la tua chiave API.",
@@ -1574,10 +1389,6 @@
       "openwhisprCloudDescription": "Risultati affidabili. Nessuna configurazione necessaria.",
       "title": "Miglioramento testo con IA",
       "toasts": {
-        "switchedCloud": {
-          "description": "Il miglioramento del testo userà il servizio cloud di OpenWhispr.",
-          "title": "Passato a OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "Configura il tuo provider e la tua chiave API.",
           "title": "Passato a configurazione personalizzata"
@@ -1961,10 +1772,6 @@
       "openwhisprCloudDescription": "Risultati affidabili. Nessuna configurazione necessaria.",
       "title": "Riconoscimento vocale",
       "toasts": {
-        "switchedCloud": {
-          "description": "La trascrizione userà il servizio cloud di OpenWhispr.",
-          "title": "Passato a OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "Configura il tuo provider e la tua chiave API.",
           "title": "Passato a configurazione personalizzata"
@@ -2074,34 +1881,6 @@
         "reserved": "OpenWhispr imposta già questa intestazione.",
         "invalidValue": "Questo valore contiene un carattere che un'intestazione non può trasportare, come una virgoletta curva."
       }
-    },
-    "enterpriseCheckout": {
-      "title": "Passa a Enterprise",
-      "description": "Scegli lo spazio di lavoro, i posti e il ciclo di fatturazione. Il pagamento viene completato in Stripe Checkout.",
-      "allSubscribed": "Gli spazi di lavoro di tua proprietà sono già su Enterprise o non possono essere modificati qui. Per cambiare piano, contatta il team vendite.",
-      "workspaceLabel": "Spazio di lavoro",
-      "seatsLabel": "Posti",
-      "seatsHint_one": "{{count}} posto attualmente in uso",
-      "seatsHint_other": "{{count}} posti attualmente in uso",
-      "intervalLabel": "Ciclo di fatturazione",
-      "interval": {
-        "monthly": "Mensile",
-        "annual": "Annuale"
-      },
-      "proratedCharge": "Addebito proporzionale",
-      "prorationNote": "La differenza proporzionale viene aggiunta alla prossima fattura.",
-      "errors": {
-        "previewFailed": "Impossibile caricare l'anteprima dell'upgrade.",
-        "alreadyEnterprise": "Questo workspace è già su Enterprise.",
-        "subscriptionInactive": "L'abbonamento di questo workspace non è attivo. Aggiorna i dati di fatturazione e riprova.",
-        "priceNotConfigured": "I prezzi Enterprise non sono al momento disponibili. Contatta il team vendite."
-      },
-      "priceNote": "Il prezzo finale viene mostrato al momento del pagamento.",
-      "continueCta": "Continua al pagamento",
-      "upgradeDescription": "Aggiorna {{workspace}} da {{plan}} a Enterprise. Posti e ciclo di fatturazione restano invariati; la modifica ha effetto immediato.",
-      "upgradeCta": "Esegui l'upgrade",
-      "upgradedTitle": "Upgrade completato",
-      "upgradedDescription": "{{workspace}} è ora su Enterprise."
     }
   },
   "models": {
@@ -2349,7 +2128,6 @@
     },
     "sidebar": {
       "newNote": "Nuova nota",
-      "searchNotes": "Cerca note",
       "templatesAndActions": "Modelli e azioni"
     },
     "spaces": {
@@ -2371,7 +2149,6 @@
         "meetings": "Riunioni",
         "videos": "Video"
       },
-      "title": "Cartelle",
       "soon": "Presto",
       "folderName": "Nome cartella",
       "topLevel": "Livello principale",
@@ -2416,7 +2193,6 @@
       "asSubtitles": "Come sottotitoli (.srt)",
       "asJson": "Come JSON (.json)",
       "asTranscriptMarkdown": "Come Markdown (.md)",
-      "raw": "Originale",
       "aiSummary": "Riepilogo AI",
       "saving": "Salvataggio",
       "transcriptEmptyTitle": "Ancora nessuna trascrizione",
@@ -2430,11 +2206,9 @@
       "startWriting": "Inizia a scrivere...",
       "tabToLeave": "Premi Esc, poi Tab o Maiusc+Tab per uscire dall’editor.",
       "staleIndicator": "Il contenuto è cambiato dall'ultimo miglioramento",
-      "live": "Dal vivo",
       "transcript": "Trascrizione",
       "notes": "Le tue note",
       "conversationWillAppear": "La conversazione apparirà qui...",
-      "linkedEvent": "Evento collegato",
       "noFolder": "Nessuna cartella",
       "participants": "Partecipanti",
       "table": {
@@ -2620,7 +2394,6 @@
       "dropToUpload": "Rilascia per caricare",
       "transcribe": "Trascrivi",
       "cancel": "Annulla",
-      "transcribingCloud": "Trascrizione nel cloud...",
       "transcribingLocal": "Trascrizione locale...",
       "transcribingProvider": "Trascrizione tramite {{provider}}...",
       "cancelTranscription": "Annulla trascrizione",
@@ -2636,7 +2409,6 @@
       "newFolder": "Nuova cartella",
       "folderName": "Nome cartella",
       "create": "Crea",
-      "openwhisprCloud": "OpenWhispr Cloud",
       "custom": "Personalizzato",
       "selectFolder": "Seleziona cartella",
       "transcriptionFailed": "Trascrizione non riuscita",
@@ -2646,17 +2418,10 @@
       "noProviderDescription": "Aggiungi una chiave API o scarica un modello locale per iniziare a trascrivere.",
       "noProviderAction": "Apri impostazioni di trascrizione",
       "fileTooLarge": "Questo file supera il limite di 500 MB.",
-      "largeFileNote": "I file di grandi dimensioni vengono suddivisi e trascritti in parallelo.",
       "chunkProgress": "Trascrizione parte {{completed}} di {{total}}...",
-      "paidPlanRequired": "La trascrizione cloud per file superiori a 25 MB richiede un piano a pagamento. I file di grandi dimensioni vengono elaborati con OpenWhispr Cloud per risultati affidabili e di alta qualità.",
       "byokTooLarge": "Le chiavi API di terze parti supportano solo file fino a {{size}} MB.",
       "byokTooLargeDetail": "Per file superiori a {{size}} MB, OpenWhispr Cloud gestisce la suddivisione, l'elaborazione parallela e il riassemblaggio — per risultati affidabili senza dipendere dai limiti dei provider di terze parti.",
-      "byokTooLargeNeedsAccount": "Crea un account e passa a un piano a pagamento per trascrivere file più grandi con OpenWhispr Cloud.",
-      "byokTooLargeNeedsUpgrade": "Passa a un piano a pagamento per trascrivere file più grandi con OpenWhispr Cloud.",
-      "switchToCloudForLargeFiles": "Passa a OpenWhispr Cloud per trascrivere questo file.",
-      "createAccount": "Crea account",
       "upgrade": "Aggiorna",
-      "switchToCloud": "OpenWhispr Cloud",
       "orDivider": "oppure",
       "urlPlaceholder": "Incolla un URL di YouTube o audio",
       "urlDownloading": "Download dell'audio in corso...",
@@ -2686,15 +2451,13 @@
       "batchSaveFailed": "Salvataggio nota non riuscito",
       "batchUnknownError": "Errore sconosciuto",
       "removeFromQueue": "Rimuovi dalla coda",
-      "diarizationRunsLocally": "Il rilevamento parlanti viene eseguito localmente sul tuo dispositivo.",
       "urlSubmit": "Aggiungi link",
       "urlsSkipped": "Alcuni link non sono stati aggiunti ({{n}})",
       "queueFailed": "{{n}} non riusciti",
       "urlFileTooLarge": "Il file è troppo grande per essere scaricato. La dimensione massima è 500 MB.",
       "urlYoutubeBlocked": "YouTube sta bloccando temporaneamente i download dalla tua rete. Riprova tra poco.",
       "customEndpointInvalid": "L'endpoint di trascrizione personalizzato non è configurato o non è valido. Aggiornalo nelle Impostazioni.",
-      "streamingOnlyProvider": "Questo provider supporta solo la trascrizione dal vivo. Scegli un altro provider per i caricamenti di file e i nuovi tentativi.",
-      "disabledByOrg": "Il caricamento di audio è disattivato dalla tua organizzazione."
+      "streamingOnlyProvider": "Questo provider supporta solo la trascrizione dal vivo. Scegli un altro provider per i caricamenti di file e i nuovi tentativi."
     },
     "meeting": {
       "modelRecovery": {
@@ -2711,8 +2474,6 @@
         "choose": "Scegli la trascrizione"
       },
       "title": "Note delle riunioni",
-      "description": "Trascrizioni e riassunti strutturati",
-      "back": "Indietro",
       "unsupportedProvider": "La registrazione delle note non può usare {{provider}} per la trascrizione dal vivo. Apri le Impostazioni e scegli Locale o un provider in streaming.",
       "noProviderSelected": "Nessun provider selezionato per la registrazione delle note. Apri le Impostazioni e scegli Locale o un provider in streaming.",
       "systemAudioSilent": {
@@ -2928,20 +2689,14 @@
       "them": "Loro",
       "unknown": "Partecipante sconosciuto",
       "label": "Partecipante {{n}}",
-      "identifyingSpeakers": "Identificazione dei partecipanti...",
-      "liveAccuracyHint": "Identificazione dei partecipanti in corso. La precisione delle etichette migliorerà al termine della chiamata.",
-      "speakersIdentified": "Partecipanti identificati",
       "typeNamePlaceholder": "Digita un nome",
       "knownSpeakers": "Parlanti noti",
       "thisIsMe": "Sono io",
       "meetingAttendees": "Partecipanti alla riunione",
-      "assignName": "Assegna nome",
       "isThisPerson": "È {{name}}?",
       "selected": "{{n}} selezionati",
       "assignTo": "Assegna a…",
       "deselectAll": "Deseleziona tutto",
-      "confirmed": "Confermato",
-      "nameAssigned": "Nome assegnato",
       "state": {
         "provisional": "Provvisorio",
         "confirmed": "Confermato",
@@ -3099,11 +2854,8 @@
       "remove": "Rimuovi {{trigger}}",
       "editTitle": "Modifica snippet",
       "dialogDescription": "Quando pronunci il trigger, viene sostituito con il tuo testo salvato.",
-      "triggerLabel": "Trigger",
       "triggerPlaceholder": "es. mio calendario",
-      "replacementLabel": "Sostituzione",
       "replacementPlaceholder": "Testo da inserire quando pronunci il trigger…",
-      "variablesLabel": "Inserisci",
       "create": "Crea snippet",
       "duplicate": "Esiste già uno snippet con questo trigger",
       "emptyTitle": "Quello che non dovresti dover dire",
@@ -3116,7 +2868,6 @@
         "signoffTrigger": "Firma",
         "signoffText": "Saluti, Alex · alex@example.com"
       },
-      "addPlaceholder": "Aggiungi una frase trigger: \"mio calendario\", \"il mio LinkedIn\"",
       "whenISay": "Quando dico",
       "insertTextLabel": "Inserisci testo",
       "slashHint": "Digita / per inserire una variabile",
@@ -3164,7 +2915,6 @@
     "emptyDescription": "Aggiungi le parole che {{agentName}} deve sempre riconoscere: nomi, strumenti, acronimi.",
     "addFirstWord": "Aggiungi la tua prima parola",
     "importList": "Importa un elenco",
-    "importMenu": "Importa",
     "importFromDragon": "Importa da Dragon",
     "dragonImport": {
       "title": "Importa da Dragon",
@@ -3233,8 +2983,6 @@
     }
   },
   "insights": {
-    "title": "Statistiche",
-    "description": "Una visione privata delle tue abitudini di dettatura e della tua costanza.",
     "wordsSpoken": "Parole dettate",
     "currentStreak": "Serie attuale",
     "wordsPerMinute": "Parole al minuto",
@@ -3248,7 +2996,6 @@
     "longestStreak_other": "Record: {{count}} giorni",
     "wpmCoverage": "Basato sul {{count}} % delle parole misurate",
     "activity": "Attività di dettatura",
-    "activityDescription": "Parole dettate negli ultimi 6 mesi",
     "activityLabel": "Mappa di calore dell'attività di dettatura su 6 mesi",
     "activityLess": "Meno",
     "activityMore": "Più",
@@ -3285,7 +3032,6 @@
     "allArchived": "Tutte le chat sono archiviate",
     "noConversationsDescription": "Le tue chat con l'Assistente appariranno qui.",
     "loadFailed": "Impossibile caricare le chat",
-    "noResults": "Nessuna conversazione corrispondente",
     "today": "Oggi",
     "yesterday": "Ieri",
     "previousWeek": "Ultimi 7 giorni",
@@ -3294,11 +3040,7 @@
     "unarchive": "Ripristina",
     "delete": "Elimina",
     "deleteConfirm": "Questa conversazione verrà eliminata permanentemente. Non è possibile annullare.",
-    "editTitle": "Doppio clic per modificare il titolo",
-    "untitled": "Senza titolo",
     "searchChats": "Cerca chat",
-    "searchTitle": "Cerca conversazioni",
-    "searchDescription": "Cerca in tutte le conversazioni",
     "inputPlaceholder": "Chiedi qualcosa...",
     "sourceNote": {
       "from": "Dalla nota",
@@ -3364,27 +3106,16 @@
         "title": "Scorciatoia modificata",
         "description": "\"{{original}}\" non era disponibile. Verrà usato \"{{fallback}}\" al suo posto. Puoi modificarlo nelle Impostazioni."
       },
-      "keyListenerBlocked": {
-        "title": "Listener di tasti bloccato"
-      },
       "hotkeyUnavailable": {
         "title": "Scorciatoia non disponibile",
         "description": "Non è stato possibile registrare la scorciatoia selezionata. Scegline un’altra nelle impostazioni."
       },
       "addedToDict": "{{words}} aggiunto al tuo dizionario",
       "undo": "Annulla",
-      "accessibilityMissing": {
-        "title": "Autorizzazioni di accessibilità richieste",
-        "description": "OpenWhispr necessita delle autorizzazioni di accessibilità per rilevare il tasto di scelta rapida e incollare il testo. Abilitale nel Pannello di controllo."
-      },
       "gpuFallback": {
         "title": "Accelerazione GPU non disponibile",
         "description": "OpenWhispr sta usando la trascrizione CPU.",
         "retry": "Riprova GPU"
-      },
-      "gpuPackMigration": {
-        "title": "Il pacchetto GPU deve essere scaricato di nuovo",
-        "description": "Questa versione non può usare il pacchetto GPU precedente ({{packs}}). Scaricalo di nuovo nelle Impostazioni per riattivare l'accelerazione GPU."
       },
       "cleanupFailed": {
         "title": "Pulizia non riuscita",
@@ -3392,7 +3123,6 @@
       }
     },
     "mic": {
-      "hotkeyToSpeak": "{{hotkey}} per parlare",
       "recording": "Registrazione...",
       "processing": "Elaborazione...",
       "waitingForMicrophone": "In attesa del microfono…"
@@ -3725,7 +3455,6 @@
     "waitingForAnswer": "In attesa di risposta"
   },
   "integrations": {
-    "apiAccessDisabled": "La tua organizzazione ha disattivato l’accesso all’API e a MCP.",
     "title": "Integrazioni",
     "googleCalendar": {
       "title": "Google Calendar",
@@ -3792,18 +3521,6 @@
       "viewPlans": "Visualizza i piani",
       "useWith": "Usa una chiave con"
     },
-    "mcp": {
-      "description": "Chatta, cerca e lavora con le tue note in Claude, ChatGPT e Cursor.",
-      "step1": "Nel tuo strumento di IA, aggiungi OpenWhispr MCP usando l'URL pubblico",
-      "proRequired": "Passa a un piano a pagamento per collegare OpenWhispr a Claude, ChatGPT e Cursor.",
-      "worksWith": "Funziona con",
-      "copyUrl": "Copia URL MCP",
-      "copied": "Copiato",
-      "oauthTitle": "Accedi con OAuth",
-      "oauthDescription": "In un client che supporta OAuth, aggiungi l’URL del server, accedi a OpenWhispr e autorizza l’accesso. Non serve una chiave API.",
-      "apiKeyTitle": "Usa una chiave API",
-      "apiKeyDescription": "Per i client che accettano intestazioni di richiesta, crea una chiave API personale con le autorizzazioni necessarie e usa l’intestazione seguente."
-    },
     "plan": {
       "title": "Il tuo Piano",
       "current": "Attuale",
@@ -3828,8 +3545,7 @@
         "connectors": "Connettori",
         "skills": "Skill",
         "calendars": "Calendari",
-        "api": "Chiavi API",
-        "mcp": "Server MCP"
+        "api": "Chiavi API"
       }
     },
     "connectors": {
@@ -4712,36 +4428,7 @@
       "removed": "Rimosso:",
       "update": "Aggiorna skill",
       "skippedUpdate": "Saltata. La skill non è stata modificata."
-    },
-    "code": {
-      "paste": "Incolla nell'app",
-      "pasteNote": "Incolla senza premere Invio, così scegli tu quando eseguirlo.",
-      "pasted": "Incollato",
-      "pasteFailed": "Impossibile incollare. Il testo è negli appunti."
     }
-  },
-  "calendar": {
-    "title": "Google Calendar",
-    "status": "Stato",
-    "connected": "Connesso",
-    "disconnected": "Disconnesso",
-    "notConnectedDescription": "Connetti per rilevare e registrare le riunioni",
-    "connectCta": {
-      "title": "Integrazione Calendario",
-      "description": "Rileva automaticamente le riunioni e registra le trascrizioni"
-    },
-    "connect": "Connetti Google Calendar",
-    "connecting": "Connessione...",
-    "disconnect": "Disconnetti",
-    "disconnecting": "Disconnessione...",
-    "sync": "Sincronizza",
-    "syncing": "Sincronizzazione...",
-    "calendarsTitle": "Calendari",
-    "upcomingTitle": "In programma",
-    "noUpcoming": "Nessun evento in programma",
-    "meetingStarting": "La riunione inizia ora",
-    "today": "Oggi",
-    "tomorrow": "Domani"
   },
   "upcoming": {
     "now": "In corso",
@@ -4762,30 +4449,6 @@
     "connectCalendarDescription": "Vedi le tue riunioni e partecipa senza uscire da OpenWhispr.",
     "finishInBrowser": "Completa la connessione nel browser…"
   },
-  "notesView": {
-    "searchPlaceholder": "Cerca note…",
-    "newNote": "Nuova nota",
-    "empty": {
-      "title": "Nessuna nota ancora",
-      "description": "Crea la tua prima nota per iniziare."
-    },
-    "searchEmpty": {
-      "title": "Nessun risultato",
-      "description": "Nessuna nota trovata per «{{query}}»."
-    },
-    "noteType": {
-      "personal": "personale",
-      "meeting": "riunione",
-      "upload": "caricamento"
-    }
-  },
-  "noteEditor": {
-    "saved": "Salvato",
-    "deleteNote": "Elimina nota",
-    "deleteConfirmTitle": "Eliminare la nota?",
-    "deleteConfirmDescription": "Questa nota verrà eliminata definitivamente e non potrà essere recuperata.",
-    "deleteConfirm": "Elimina"
-  },
   "commandSearch": {
     "allSpaces": "Tutti gli spazi",
     "title": "Cerca",
@@ -4804,49 +4467,6 @@
       "dismiss": "Chiudi"
     }
   },
-  "emojiPicker": {
-    "groups": {
-      "smileys": "Faccine ed emozioni",
-      "people": "Persone e corpo",
-      "animals": "Animali e natura",
-      "food": "Cibo e bevande",
-      "travel": "Viaggi e luoghi",
-      "activities": "Attività",
-      "objects": "Oggetti",
-      "symbols": "Simboli",
-      "flags": "Bandiere"
-    }
-  },
-  "permissionsGate": {
-    "title": "Autorizzazioni necessarie",
-    "description": "OpenWhispr ha bisogno di alcune autorizzazioni per funzionare su questo computer.",
-    "continue": "Continua"
-  },
-  "apiKeysSection": {
-    "title": "Chiavi API",
-    "create": {
-      "expiryOptions": {
-        "never": "Non scade mai",
-        "30days": "30 giorni",
-        "60days": "60 giorni",
-        "90days": "90 giorni",
-        "1year": "1 anno"
-      }
-    },
-    "scopes": {
-      "notesRead": "Leggi note",
-      "notesWrite": "Crea e modifica note",
-      "transcriptionsRead": "Leggi trascrizioni",
-      "dictionaryRead": "Leggi dizionario",
-      "dictionaryWrite": "Modifica dizionario",
-      "snippetsRead": "Leggi snippet",
-      "snippetsWrite": "Modifica snippet",
-      "transcriptionsWrite": "Trascrivi audio"
-    },
-    "errors": {
-      "loadFailed": "Impossibile caricare le chiavi API"
-    }
-  },
   "embeddedChat": {
     "askPlaceholder": "Chiedi qualcosa sulla tua nota",
     "close": "Chiudi chat",
@@ -4856,9 +4476,6 @@
   },
   "transcriptionPreview": {
     "label": "Anteprima",
-    "listening": "In ascolto...",
-    "polishing": "Rifinitura...",
-    "ready": "Pronto",
     "copy": "Copia",
     "copied": "Copiato",
     "collapse": "Comprimi trascrizione",
@@ -4878,10 +4495,7 @@
     "enabledDescription": "Le dettature avviate con la hotkey di traduzione vengono ripulite e poi tradotte prima di essere incollate",
     "sourceLanguage": "Lingua parlata",
     "sourceLanguageDescription": "La lingua in cui detti: Automatico gestisce anche dettature miste",
-    "targetLanguage": "Traduci in",
-    "targetLanguageDescription": "La lingua del testo incollato",
     "targetLanguageMissing": "Scegli una lingua di destinazione per attivare la hotkey di traduzione",
-    "selectLanguage": "Seleziona lingua…",
     "prompt": {
       "title": "Prompt di Traduzione",
       "description": "Personalizza come il modello traduce la tua dettatura"
@@ -5229,10 +4843,6 @@
       "bootstrapMismatch": "Il file di bootstrap non corrisponde al tuo account, a questo workspace o alle credenziali configurate.",
       "testLinkOtherWorkspace": "Questo link di test è per un altro workspace. Passa a quel workspace e apri di nuovo il link."
     }
-  },
-  "affiliate": {
-    "unavailable": "Non è stato possibile verificare il link. Riprova o svuota il campo per continuare.",
-    "privacy": "I link dei creator non sono disponibili con le impostazioni di tracciamento attuali. Svuota il campo per continuare."
   },
   "wrapped": {
     "dialogTitle": "2026 OpenWhispr Wrapped",

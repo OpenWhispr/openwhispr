@@ -129,28 +129,15 @@
   "hotkey": {
     "errors": {
       "callbackRequired": "ホットキー設定にはコールバック関数が必要です",
-      "globeOnlyMac": "Globe キーは macOS でのみ利用できます。",
       "fnCombinationUnsupported": "Globe/Fn キーは単独でのみ使用できます。",
-      "mouseButtonOnlyMac": "マウスボタンのホットキーは現在 macOS でのみサポートされています。",
       "alreadyRegistered": "\"{{hotkey}}\" は別のアプリケーションで既に登録されています。",
-      "osReserved": "\"{{hotkey}}\" はデスクトップ環境で予約されている可能性があります。",
-      "keyNotInKeymap": "GNOME は現在のキーボードレイアウトでは \"{{hotkey}}\" を使用できません。別のキーを選んでください。",
-      "keyReservedByGnome": "GNOME はすでに \"{{hotkey}}\" を独自のショートカットに使用しています。別のキーを選んでください。",
-      "rightModifierNeedsListener": "\"{{hotkey}}\" はこのデスクトップでは使用できません。ショートカットには通常のキーが必要です。Control+Alt+Space のようにキーを追加してください。",
       "holdNeedsReleaseKey": "ホールドして話すには、macOS が離したことを検知できるキーが必要です。Globe、右 Option のような右側のキー、または修飾キー付きのショートカットです。タップならどのキーでも使えます。",
-      "holdNeedsRegularKey": "ホールドを使うには、Control+Alt+Space のようにショートカットに通常のキーを追加してください。デスクトップは修飾キーだけを押し続けていることを検知できません。",
-      "holdNeedsGnomePortal": "ホールドを使うには、GNOME 48 以降に含まれるグローバルショートカットポータルが必要です。タップはポータルがなくても使えます。",
-      "holdKeyNotRecognized": "ホールドを使うには、別のショートカットを選んでください。OpenWhispr のキーリスナーは \"{{hotkey}}\" のキーの一つを認識できません。タップならこのショートカットでも使えます。",
       "registrationFailed": "\"{{hotkey}}\" を登録できませんでした。別のアプリケーションで使用されている可能性があります。",
-      "windowsKeyListenerMissing": "\"{{hotkey}}\" には Windows のキーリスナーが必要ですが、このインストールにはありません。通常のキーを使うショートカットを選んでください。",
-      "updateFailedCheckFormat": "「{{hotkey}}」へのホットキーの更新に失敗しました。形式が正しいか確認してください。",
       "trySuggestions": "お試しください: {{suggestions}}",
       "slotConflict": "このホットキーは既に{{slot}}で使用されています。",
-      "cosmicConfigReadOnly": "OpenWhispr は COSMIC のショートカット設定を保存できませんでした。~/.config/cosmic に書き込み権限があるか確認してください。",
       "updateFailed": "ショートカットを更新できませんでした: {{error}}"
     },
-    "updated": "ショートカットを {{hotkey}} に更新しました",
-    "updatedVia": "ショートカットを {{hotkey}} に更新しました（{{backend}} 経由）"
+    "updated": "ショートカットを {{hotkey}} に更新しました"
   },
   "systemSettings": {
     "microphone": "システム設定を開いてマイクの権限を設定してください。",
@@ -166,16 +153,11 @@
     "restore": "元のサイズに戻す",
     "close": "閉じる"
   },
-  "windows": {
-    "pttUnavailable": "OpenWhispr のキーリスナーを利用できません。",
-    "listenerBlocked": "Windows が OpenWhispr のキーリスナーをブロックしました。ウイルス対策ソフトが原因の場合があります。OpenWhispr を再起動するまで、音声入力は \"{{hotkey}}\" をタップモードで使用し、ホールドと修飾キーのみのショートカットは無効になります。"
-  },
   "common": {
     "continue": "続ける",
     "retry": "再試行",
     "back": "戻る",
     "next": "次へ",
-    "complete": "完了",
     "reset": "リセット",
     "refresh": "更新",
     "download": "ダウンロード",
@@ -184,7 +166,6 @@
     "active": "有効",
     "managedByOrg": "組織によって管理されています",
     "signInRequired": "サインインが必要です",
-    "comingSoon": "近日公開",
     "cloud": "クラウド",
     "local": "ローカル",
     "apiKey": "API キー",
@@ -199,7 +180,6 @@
     "close": "閉じる",
     "dismiss": "閉じる",
     "save": "保存",
-    "create": "作成",
     "delete": "削除",
     "actions": "操作",
     "error": "問題が発生しました",
@@ -236,8 +216,6 @@
       },
       "assistantHotkey": {
         "title": "OpenWhispr Assistant を設定",
-        "titleLineOne": "セットアップ",
-        "titleLineTwo": "OpenWhispr Assistant",
         "description": "画面を理解し、深く考え、文章を整えて操作までこなす AI のショートカット。",
         "highlights": {
           "models": {
@@ -321,7 +299,6 @@
         "typing": "入力中…"
       },
       "notes": {
-        "title": "ボットなしで会議を録音 — OpenWhispr Notes",
         "titleLineOne": "ボットなしでミーティングを録音",
         "titleLineTwoPrefix": "OpenWhispr の",
         "titleLineTwoBrand": "Notes",
@@ -437,7 +414,6 @@
         "downloadInProgress": "ダウンロード中",
         "cancelDownload": "{{model}} のダウンロードをキャンセル",
         "downloads": "モデルのダウンロード",
-        "downloading": "ダウンロード中… {{progress}}%",
         "verifying": "検証中",
         "installing": "インストール中"
       },
@@ -505,64 +481,25 @@
         }
       }
     },
-    "steps": {
-      "welcome": "ようこそ",
-      "setup": "セットアップ",
-      "permissions": "権限",
-      "activation": "ディクテーション",
-      "useCase": "あなたについて",
-      "meeting": "会議",
-      "finish": "完了"
-    },
     "hotkey": {
-      "couldNotRegisterTitle": "ホットキーを登録できませんでした",
       "couldNotRegisterDescription": "そのキーの組み合わせは既に使用されている可能性があります。別の組み合わせをお試しください。"
     },
-    "setup": {
-      "title": "セットアップ",
-      "description": "言語を選択し、権限を許可してください",
-      "language": "言語"
-    },
     "permissions": {
-      "title": "権限",
       "microphoneTitle": "マイク",
       "microphoneDescription": "あなたの声をテキストに変換します。ホットキーを押すまで何も録音されません。",
-      "grant": "許可",
       "grantAccess": "アクセスを許可",
       "accessibilityTitle": "アクセシビリティ",
       "accessibilityDescription": "完成したテキストを、今使っているアプリ（ドキュメント、メール、チャット）に直接入力します。",
-      "testAndGrant": "テストして許可",
-      "requiredForApp": "OpenWhispr の動作に必要です",
-      "microphoneRequired": "マイクへのアクセスが必要です",
-      "openSystemSettings": "システム設定を開く",
       "systemAudioTitle": "システムオーディオ",
       "systemAudioDescription": "会議レコーダーが通話の相手側の音声（会議、講義、ポッドキャストなど）を聴けるようにします。後から設定で有効にできます。",
       "optional": "任意",
       "recommended": "推奨",
       "accessibilityTroubleshooting": "システム設定 → アクセシビリティで、OpenWhisprのスイッチをオフにしてから再度オンにしてください。OpenWhisprがリストに表示されていない場合は、+ をクリックしてアプリケーションフォルダから追加してください。それでも解決しませんか？support@openwhispr.com までメールでお問い合わせください。"
     },
-    "transcription": {
-      "title": "文字起こし設定",
-      "description": "モードとプロバイダーを選択してください",
-      "preferredLanguage": "優先言語"
-    },
     "activation": {
-      "title": "ディクテーション設定",
-      "description": "ディクテーションの起動方法を設定",
-      "hotkey": "ホットキー",
-      "mode": "モード",
       "tapDescription": "押して開始/停止",
       "holdDescription": "押しながら話す",
-      "test": "テスト",
-      "hotkeyToStartStop": "{{hotkey}} で開始/停止",
-      "holdHotkey": "{{hotkey}} を押し続ける",
-      "textareaPlaceholder": "ここをクリックしてホットキーでディクテーション..."
-    },
-    "connectivity": {
-      "title": "このネットワークから OpenWhispr Cloud に接続できません",
-      "body": "{{cause}} ローカルエンジンに切り替えるか、続行して後でもう一度お試しください。",
-      "useLocal": "ローカルエンジンを使う",
-      "continue": "そのまま続行"
+      "holdHotkey": "{{hotkey}} を押し続ける"
     },
     "useCase": {
       "title": "OpenWhispr をどのように使いますか？",
@@ -597,35 +534,6 @@
           "title": "音声ファイルを文字起こし",
           "description": "音声ファイルをアップロードして文字起こしします。"
         }
-      },
-      "selectHint": "当てはまるものをすべて選択してください"
-    },
-    "meeting": {
-      "title": "会議メモ",
-      "description": "会議を記録して要約します",
-      "autoDetect": "OpenWhispr は会議中であることを自動的に検出し、メモの開始を提案します。あなたの操作なしに録音されることはありません。",
-      "hotkeyLabel": "会議ホットキー",
-      "hotkeyHint": "任意 — 会議中に押すとすぐにメモを開始できます。"
-    },
-    "finish": {
-      "title": "準備完了",
-      "cloudDescription": "OpenWhispr Cloud をご利用中です — 高速・高精度、データ保持なし、毎週 2,000 ワード無料。すべてを端末内で処理したい場合は、設定からローカル処理に切り替えられます。",
-      "localDescription": "ローカル処理またはご自身の API キーで設定済みです。音声の処理方法はいつでも設定から変更できます。",
-      "cleanupNote": "AI によるテキスト整形は適切な初期設定で動作します。設定からいつでも調整できます。",
-      "openSettings": "設定を開く",
-      "skipForNow": "今はスキップ",
-      "corti": {
-        "title": "臨床文字起こしが目的とのことですね",
-        "description": "私たちは Corti と提携しています — 最高精度の臨床グレード音声認識で、HIPAA に準拠しています。",
-        "createAccount": "Corti アカウントを作成",
-        "creditBadge": "50ドルの無料クレジット",
-        "regionHint": "音声の処理場所を選べます — 米国または EU。",
-        "llmHint": "言語モデル機能も Corti モデルで実行されます。",
-        "useCorti": "Corti を使う",
-        "skip": "後で",
-        "step1": "corti.ai でアカウントを作成",
-        "step2": "Corti コンソールで API 認証情報を作成",
-        "step3": "Client ID と Secret を下に貼り付け"
       }
     },
     "permissionGuide": {
@@ -710,7 +618,6 @@
       "showInFolderWindows": "エクスプローラーで表示",
       "showInFolderLinux": "ファイルマネージャーで表示",
       "retryTranscription": "再文字起こし",
-      "retrying": "再文字起こし中…",
       "retrySuccess": "文字起こしが更新されました",
       "retryError": "再文字起こしに失敗しました",
       "retryErrors": {
@@ -748,10 +655,8 @@
     "mode": {
       "cloud": "クラウド",
       "local": "ローカル",
-      "enterprise": "エンタープライズ",
       "localDescription": "デバイス上で動作。完全なプライバシー保護、オフライン対応。",
-      "cloudDescription": "API 経由の高度なモデル。高速・高機能、インターネット接続が必要。",
-      "enterpriseDescription": "組織のクラウド認証情報を使用します。"
+      "cloudDescription": "API 経由の高度なモデル。高速・高機能、インターネット接続が必要。"
     },
     "custom": {
       "endpointWithProtocol": "プロトコルを含む完全なベース URL を入力してください（例: https://server/v1）。",
@@ -760,8 +665,6 @@
       "endpointUnauthorized": "エンドポイントがリクエストを拒否しました（401/403）。API キーを追加するか、サーバーの認証設定を調整してください。",
       "endpointTitle": "エンドポイント URL",
       "endpointExamples": "例:",
-      "ollama": "（Ollama）",
-      "localAi": "（LocalAI）",
       "apiKeyOptional": "API キー（任意）",
       "apiKeyHelp": "任意。Bearer トークンとして認証に使用されます。OpenAI API キーとは別のものです。",
       "applyAndRefresh": "適用して更新",
@@ -811,8 +714,6 @@
       "endpointHelp": "ローカルネットワーク上の OpenAI 互換サーバーを指定します（例: Ollama、LM Studio、vLLM、llama-server）。"
     },
     "enterprise": {
-      "title": "エンタープライズプロバイダー",
-      "description": "組織のクラウドプロバイダー認証情報を使用して接続します。",
       "testConnection": "接続をテスト",
       "testing": "テスト中…",
       "testSuccess": "接続成功",
@@ -840,8 +741,7 @@
       "allModels": "{{region}} のすべてのモデル",
       "modelListError": "モデルを読み込めませんでした。",
       "bedrock": {
-        "ssoHelp": "AWS CLI の SSO 設定を使用します。'aws sso login' を実行済みであることを確認してください。",
-        "keysHelp": "AWS IAM のアクセスキーを入力してください。"
+        "ssoHelp": "AWS CLI の SSO 設定を使用します。'aws sso login' を実行済みであることを確認してください。"
       },
       "errors": {
         "bedrock": {
@@ -912,8 +812,6 @@
       "usedByNoteRecording": "ノート録音には {{model}} が使われています。削除すると、次回の録音前に別の文字起こし方法を選ぶ必要があります。"
     },
     "parakeet": {
-      "multilingual": "25 言語対応",
-      "english": "英語",
       "requiresMacOS": "macOS {{version}}+",
       "unavailable": "利用不可"
     },
@@ -938,7 +836,6 @@
     "corti": {
       "clientId": "クライアントID",
       "clientSecret": "クライアントシークレット",
-      "apiKey": "API キー",
       "environment": "データリージョン",
       "tenant": "テナント"
     },
@@ -1012,7 +909,6 @@
         "description": "録音の一部を文字起こしできませんでした。"
       },
       "errorDescriptions": {
-        "dailyLimitReached": "本日の文字起こし上限に達しました。明日もう一度お試しいただくか、プランをアップグレードしてください。",
         "cloudLimitReachedSaved": "録音は履歴に保存されています。文字起こしするにはアップグレードしてください。",
         "providerRateLimited": "文字起こしプロバイダーがリクエストを制限しました。しばらく待ってからもう一度お試しください。",
         "openRouterOutOfCredits": "OpenRouter アカウントのクレジットがなくなりました。openrouter.ai でチャージしてから、もう一度お試しください。",
@@ -1146,10 +1042,7 @@
     },
     "permissions": {
       "paths": {
-        "windowsMicrophone": "設定 -> プライバシー -> マイク",
-        "linuxSound": "システムのサウンド設定",
         "defaultSound": "システム設定 -> サウンド -> 入力",
-        "linuxPrivacy": "システムのプライバシー設定",
         "defaultPrivacy": "システム設定 -> プライバシーとセキュリティ -> マイク"
       },
       "micErrors": {
@@ -1174,36 +1067,11 @@
       "micUnavailable": "この環境ではマイク API が利用できません。アプリを再起動してください。",
       "titles": {
         "microphoneUnavailable": "マイクが利用できません",
-        "microphonePermissionRequired": "マイクの権限が必要です",
-        "accessibilityNeeded": "アクセシビリティの権限が必要です",
-        "readyToGo": "準備完了！",
-        "waylandClipboardMode": "Wayland でのクリップボードモード",
-        "optionalPasteTool": "オプション: 貼り付けツールのインストール"
+        "microphonePermissionRequired": "マイクの権限が必要です"
       },
-      "descriptions": {
-        "accessibilityNeeded": "テキストの自動貼り付けを有効にするには、システム設定でアクセシビリティの権限を許可してください。",
-        "windowsReady": "Windows では自動貼り付けに特別な権限は必要ありません。準備完了です！",
-        "linuxReadyWithMethod": "{{method}} を使用した自動貼り付けが利用可能です。準備完了です！",
-        "waylandClipboardMode": "この Wayland セッションでは自動貼り付けが利用できません。OpenWhispr はテキストをクリップボードにコピーしますので、Ctrl+V で貼り付けてください。",
-        "optionalPasteTool": "自動貼り付けには {{tool}} をインストールしてください:\n\n{{installCmd}}{{waylandNote}}\n\nインストールしなくても OpenWhispr は使用できます。テキストがクリップボードにコピーされるので、Ctrl+V で貼り付けてください。"
-      },
-      "alerts": {
-        "accessibilityNeeded": "アクセシビリティの権限が必要です！システム設定で許可してください。"
-      },
-      "notes": {
-        "waylandWtype": "\n\n注: XWayland アプリでは xdotool も使用できます。",
-        "waylandXwaylandOnly": "\n\n注: 自動貼り付けは XWayland アプリのみで動作します。"
-      },
-      "labels": {
-        "defaultPasteTool": "xdotool",
-        "xdotoolXwayland": "xdotool（XWayland アプリ）"
-      },
-      "accessibilityTestText": "OpenWhispr アクセシビリティテスト",
       "warning": {
         "messages": {
-          "macos": "サウンド設定で入力デバイスを確認してください",
-          "windows": "Windows の設定で入力デバイスを確認してください",
-          "linux": "システムのサウンド設定で入力デバイスを確認してください"
+          "macos": "サウンド設定で入力デバイスを確認してください"
         },
         "soundLabel": "サウンド",
         "privacyLabel": "プライバシー"
@@ -1282,10 +1150,6 @@
     "reload": "再読み込み",
     "title": "問題が発生しました"
   },
-  "forgotPassword": {
-    "back": "戻る"
-  },
-  "actionPrompt": "アクションプロンプト",
   "hotkeyGuidance": {
     "blockedDescription": "これらのショートカットはシステムでよく使われるためブロックされています。",
     "blockedTitle": "ブロックされたショートカット",
@@ -1364,7 +1228,6 @@
     "inputDevice": "入力デバイス",
     "noBuiltInDetected": "内蔵マイクが検出されません。システムのデフォルトを使用しています。",
     "preferBuiltIn": {
-      "description": "外部マイクは遅延や文字起こし品質の低下を引き起こす場合があります",
       "label": "内蔵マイクを優先"
     },
     "systemDefault": "システムデフォルト",
@@ -1381,35 +1244,6 @@
         "900": "15分"
       }
     }
-  },
-  "pasteToolsInfo": {
-    "checking": "システム機能を確認中...",
-    "installCommands": {
-      "archLinux": "# Arch Linux",
-      "debianUbuntu": "# Debian / Ubuntu",
-      "debianUbuntuPop": "# Debian / Ubuntu / Pop!_OS",
-      "debianUbuntuMint": "# Debian / Ubuntu / Mint",
-      "fedoraRhel": "# Fedora / RHEL",
-      "openSuse": "# openSUSE Tumbleweed / Leap"
-    },
-    "installPrefix": "テキストの自動貼り付けには",
-    "methodReady": "で自動貼り付け可能",
-    "noteXwaylandAlso": "注: XWayland アプリでは xdotool も使用できます。",
-    "noteXwaylandOnly": "注: 自動貼り付けは XWayland アプリのみで動作します。",
-    "optionalEnableTitle": "オプション: 自動貼り付けを有効にする",
-    "readyTitle": "自動貼り付け準備完了",
-    "recheck": "再確認",
-    "recheckChecking": "確認中...",
-    "title": "自動貼り付け",
-    "usingMethodPrefix": "使用中:",
-    "waylandClipboardDescription": "この Wayland セッションでは自動貼り付けが利用できません。OpenWhispr はテキストをクリップボードにコピーしますので、Ctrl+V で手動で貼り付けてください。",
-    "waylandClipboardTitle": "Wayland でのクリップボードモード",
-    "windowsReady": "Windows は自動貼り付けに標準対応しています。設定は不要です！",
-    "withoutToolPrefix": "このツールがない場合、OpenWhispr はテキストをクリップボードにコピーします。Ctrl+V で手動で貼り付けてください。",
-    "wtypeFallbackDescription": "この wlroots 系コンポジターでは wtype が推奨される自動貼り付け方法です。代替手段も利用できますが、信頼性が低い場合があります。",
-    "xwaylandAppsOnly": "自動貼り付けは XWayland アプリのみで動作します",
-    "wlClipboardTitle": "Wayland アプリに貼り付けるには wl-clipboard をインストールしてください",
-    "wlClipboardDescription": "このデスクトップでは、Wayland アプリは OpenWhispr がコピーしたテキストを wl-copy を通してしか読み取れません。音声入力を貼り付けるには、wl-clipboard をインストールしてください："
   },
   "promptStudio": {
     "common": {
@@ -1488,22 +1322,6 @@
         "description": "プラン、使用状況、請求を管理します。",
         "label": "プランと請求"
       },
-      "workspaceGeneral": {
-        "label": "一般",
-        "description": "ワークスペースの名前とアイコン"
-      },
-      "workspacePeople": {
-        "label": "ユーザー",
-        "description": "メンバーとチーム"
-      },
-      "workspaceTeamspaces": {
-        "label": "Teamspace",
-        "description": "共有ノート"
-      },
-      "workspaceDeveloper": {
-        "label": "開発者",
-        "description": "ワークスペースの API キー"
-      },
       "general": {
         "description": "外観、サウンド、起動設定",
         "label": "環境設定"
@@ -1536,9 +1354,6 @@
     "title": "設定"
   },
   "settingsPage": {
-    "unifiedBilling": {
-      "seatUpdateFailed": "ワークスペースのシートを更新できませんでした"
-    },
     "aiModels": {
       "customSetup": "カスタム設定",
       "customSetupDescription": "独自のプロバイダーと API キーを使用。",
@@ -1574,10 +1389,6 @@
       "openwhisprCloudDescription": "信頼できる精度。設定不要。",
       "title": "AI テキスト補正",
       "toasts": {
-        "switchedCloud": {
-          "description": "テキスト補正に OpenWhispr のクラウドサービスを使用します。",
-          "title": "OpenWhispr Cloud に切り替えました"
-        },
         "switchedCustom": {
           "description": "独自のプロバイダーと API キーを設定してください。",
           "title": "カスタム設定に切り替えました"
@@ -1961,10 +1772,6 @@
       "openwhisprCloudDescription": "信頼できる精度。設定不要。",
       "title": "音声テキスト変換",
       "toasts": {
-        "switchedCloud": {
-          "description": "文字起こしに OpenWhispr のクラウドサービスを使用します。",
-          "title": "OpenWhispr Cloud に切り替えました"
-        },
         "switchedCustom": {
           "description": "独自のプロバイダーと API キーを設定してください。",
           "title": "カスタム設定に切り替えました"
@@ -2074,34 +1881,6 @@
         "reserved": "このヘッダーは OpenWhispr が自動で設定します。",
         "invalidValue": "この値には、ヘッダーで送れない文字（曲がった引用符など）が含まれています。"
       }
-    },
-    "enterpriseCheckout": {
-      "title": "Enterpriseにアップグレード",
-      "description": "ワークスペース、シート数、請求サイクルを選択してください。支払いはStripe Checkoutで完了します。",
-      "allSubscribed": "所有しているワークスペースは既にEnterpriseであるか、ここでは変更できません。プランの変更は営業までお問い合わせください。",
-      "workspaceLabel": "ワークスペース",
-      "seatsLabel": "シート数",
-      "seatsHint_one": "現在{{count}}シート使用中",
-      "seatsHint_other": "現在{{count}}シート使用中",
-      "intervalLabel": "請求サイクル",
-      "interval": {
-        "monthly": "月払い",
-        "annual": "年払い"
-      },
-      "proratedCharge": "日割り料金",
-      "prorationNote": "日割り計算された差額は次回の請求書に追加されます。",
-      "errors": {
-        "previewFailed": "アップグレードのプレビューを読み込めませんでした。",
-        "alreadyEnterprise": "このワークスペースはすでに Enterprise プランです。",
-        "subscriptionInactive": "このワークスペースのサブスクリプションが有効ではありません。請求情報を更新して再度お試しください。",
-        "priceNotConfigured": "Enterprise の料金は現在ご利用いただけません。営業までお問い合わせください。"
-      },
-      "priceNote": "最終的な価格はチェックアウト時に表示されます。",
-      "continueCta": "チェックアウトへ進む",
-      "upgradeDescription": "{{workspace}}を{{plan}}からEnterpriseにアップグレードします。シート数と請求サイクルは引き継がれ、変更は即時に適用されます。",
-      "upgradeCta": "今すぐアップグレード",
-      "upgradedTitle": "Enterpriseにアップグレードしました",
-      "upgradedDescription": "{{workspace}}はEnterpriseになりました。"
     }
   },
   "models": {
@@ -2349,7 +2128,6 @@
     },
     "sidebar": {
       "newNote": "新しいノート",
-      "searchNotes": "ノートを検索",
       "templatesAndActions": "テンプレートとアクション"
     },
     "spaces": {
@@ -2368,11 +2146,9 @@
     "editor": {
       "transcribe": "文字起こし",
       "staleIndicator": "強化後にコンテンツが変更されました",
-      "live": "ライブ",
       "transcript": "文字起こし",
       "notes": "あなたのノート",
       "conversationWillAppear": "会話がここに表示されます...",
-      "linkedEvent": "リンクされたイベント",
       "noFolder": "フォルダなし",
       "participants": "参加者",
       "untitled": "無題",
@@ -2386,7 +2162,6 @@
       "asSubtitles": "字幕ファイル (.srt)",
       "asJson": "JSON (.json)",
       "asTranscriptMarkdown": "Markdown (.md)",
-      "raw": "元のテキスト",
       "aiSummary": "AI要約",
       "saving": "保存中",
       "transcriptEmptyTitle": "文字起こしはまだありません",
@@ -2735,7 +2510,6 @@
         "meetings": "ミーティング",
         "videos": "ビデオ"
       },
-      "title": "フォルダ",
       "soon": "近日公開",
       "folderName": "フォルダ名",
       "topLevel": "最上位",
@@ -2776,7 +2550,6 @@
       "dropToUpload": "ドロップしてアップロード",
       "transcribe": "文字起こし",
       "cancel": "キャンセル",
-      "transcribingCloud": "クラウドで文字起こし中...",
       "transcribingLocal": "ローカルで文字起こし中...",
       "transcribingProvider": "{{provider}} で文字起こし中...",
       "cancelTranscription": "文字起こしをキャンセル",
@@ -2792,7 +2565,6 @@
       "newFolder": "新しいフォルダ",
       "folderName": "フォルダ名",
       "create": "作成",
-      "openwhisprCloud": "OpenWhispr Cloud",
       "custom": "カスタム",
       "selectFolder": "フォルダを選択",
       "transcriptionFailed": "文字起こしに失敗しました",
@@ -2802,17 +2574,10 @@
       "noProviderDescription": "API キーを追加するか、ローカルモデルをダウンロードして文字起こしを開始してください。",
       "noProviderAction": "文字起こし設定を開く",
       "fileTooLarge": "このファイルは 500 MB の制限を超えています。",
-      "largeFileNote": "大容量ファイルは分割され、並列で文字起こしされます。",
       "chunkProgress": "パート {{completed}} / {{total}} を文字起こし中...",
-      "paidPlanRequired": "25 MB を超えるファイルのクラウド文字起こしには有料プランが必要です。大容量ファイルは OpenWhispr Cloud で信頼性の高い高品質な結果を得られます。",
       "byokTooLarge": "サードパーティの API キーは {{size}} MB までのファイルのみ対応しています。",
       "byokTooLargeDetail": "{{size}} MB を超えるファイルは、OpenWhispr Cloud が分割・並列処理・結合を行います。サードパーティの制限に依存せず、信頼性の高い結果が得られます。",
-      "byokTooLargeNeedsAccount": "アカウントを作成し、有料プランにアップグレードすると、OpenWhispr Cloud でより大きなファイルを文字起こしできます。",
-      "byokTooLargeNeedsUpgrade": "有料プランにアップグレードすると、OpenWhispr Cloud でより大きなファイルを文字起こしできます。",
-      "switchToCloudForLargeFiles": "このファイルを文字起こしするには OpenWhispr Cloud に切り替えてください。",
-      "createAccount": "アカウント作成",
       "upgrade": "アップグレード",
-      "switchToCloud": "OpenWhispr Cloud",
       "orDivider": "または",
       "urlPlaceholder": "YouTubeまたは音声URLを貼り付け",
       "urlDownloading": "音声をダウンロード中...",
@@ -2842,15 +2607,13 @@
       "batchSaveFailed": "ノートの保存に失敗しました",
       "batchUnknownError": "不明なエラー",
       "removeFromQueue": "キューから削除",
-      "diarizationRunsLocally": "話者検出はお使いのデバイス上でローカルに実行されます。",
       "urlSubmit": "リンクを追加",
       "urlsSkipped": "追加できなかったリンクがあります（{{n}}件）",
       "queueFailed": "{{n}}件失敗",
       "urlFileTooLarge": "ファイルが大きすぎてダウンロードできません。最大サイズは500 MBです。",
       "urlYoutubeBlocked": "YouTubeがお使いのネットワークからのダウンロードを一時的にブロックしています。しばらくしてからもう一度お試しください。",
       "customEndpointInvalid": "カスタム文字起こしエンドポイントが未設定か無効です。設定から更新してください。",
-      "streamingOnlyProvider": "このプロバイダーはライブ文字起こしのみに対応しています。ファイルのアップロードや再実行には別のプロバイダーを選択してください。",
-      "disabledByOrg": "組織によって音声のアップロードが無効にされています。"
+      "streamingOnlyProvider": "このプロバイダーはライブ文字起こしのみに対応しています。ファイルのアップロードや再実行には別のプロバイダーを選択してください。"
     },
     "meeting": {
       "modelRecovery": {
@@ -2867,8 +2630,6 @@
         "choose": "文字起こし方法を選択"
       },
       "title": "議事録",
-      "description": "文字起こしと構造化されたサマリー",
-      "back": "戻る",
       "unsupportedProvider": "ノート録音ではライブ文字起こしに {{provider}} を利用できません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "noProviderSelected": "ノート録音のプロバイダーが選択されていません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "systemAudioSilent": {
@@ -2928,20 +2689,14 @@
       "them": "相手",
       "unknown": "不明な話者",
       "label": "話者 {{n}}",
-      "identifyingSpeakers": "話者を識別中...",
-      "liveAccuracyHint": "話者を識別中です。通話終了後にラベルの精度が向上します。",
-      "speakersIdentified": "話者を識別しました",
       "typeNamePlaceholder": "名前を入力",
       "knownSpeakers": "登録済みの話者",
       "thisIsMe": "これは自分です",
       "meetingAttendees": "会議の参加者",
-      "assignName": "名前を割り当て",
       "isThisPerson": "{{name}}さんですか？",
       "selected": "{{n}}件選択中",
       "assignTo": "割り当て…",
       "deselectAll": "すべて選択解除",
-      "confirmed": "確認済み",
-      "nameAssigned": "名前を割り当てました",
       "state": {
         "provisional": "仮",
         "confirmed": "確認済み",
@@ -3097,11 +2852,8 @@
       "remove": "{{trigger}}を削除",
       "editTitle": "スニペットを編集",
       "dialogDescription": "トリガーを話すと、保存したテキストに置き換わります。",
-      "triggerLabel": "トリガー",
       "triggerPlaceholder": "例: カレンダーリンク",
-      "replacementLabel": "置換テキスト",
       "replacementPlaceholder": "トリガーを話したときに挿入されるテキスト…",
-      "variablesLabel": "挿入",
       "create": "スニペットを作成",
       "duplicate": "このトリガーのスニペットは既に存在します",
       "emptyTitle": "同じことを言うのは",
@@ -3114,7 +2866,6 @@
         "signoffTrigger": "署名",
         "signoffText": "よろしくお願いします。Alex · alex@example.com"
       },
-      "addPlaceholder": "トリガーフレーズを追加 — 「カレンダーリンク」「署名」など",
       "whenISay": "こう話したとき",
       "insertTextLabel": "挿入するテキスト",
       "slashHint": "/ を入力して変数を挿入",
@@ -3161,7 +2912,6 @@
     "emptyDescription": "{{agentName}}に正しく認識してほしい言葉を追加しましょう。名前、ツール、略語など。",
     "addFirstWord": "最初の単語を追加",
     "importList": "リストをインポート",
-    "importMenu": "インポート",
     "importFromDragon": "Dragon からインポート",
     "dragonImport": {
       "title": "Dragon からインポート",
@@ -3225,8 +2975,6 @@
     }
   },
   "insights": {
-    "title": "統計",
-    "description": "ディクテーションの習慣と継続状況をプライベートに確認できます。",
     "wordsSpoken": "話した単語数",
     "currentStreak": "現在の連続日数",
     "wordsPerMinute": "1分あたりの単語数",
@@ -3240,7 +2988,6 @@
     "longestStreak_other": "最長: {{count}} 日",
     "wpmCoverage": "計測できた単語の {{count}}% に基づく",
     "activity": "発話アクティビティ",
-    "activityDescription": "過去6か月間に話した単語数",
     "activityLabel": "6か月間の発話アクティビティのヒートマップ",
     "activityLess": "少ない",
     "activityMore": "多い",
@@ -3277,7 +3024,6 @@
     "allArchived": "すべてのチャットはアーカイブ済みです",
     "noConversationsDescription": "アシスタントとのチャットはここに表示されます。",
     "loadFailed": "チャットを読み込めませんでした",
-    "noResults": "該当する会話がありません",
     "today": "今日",
     "yesterday": "昨日",
     "previousWeek": "過去7日間",
@@ -3286,11 +3032,7 @@
     "unarchive": "アーカイブ解除",
     "delete": "削除",
     "deleteConfirm": "この会話は完全に削除されます。元に戻すことはできません。",
-    "editTitle": "ダブルクリックでタイトルを編集",
-    "untitled": "無題",
     "searchChats": "チャットを検索",
-    "searchTitle": "会話を検索",
-    "searchDescription": "すべての会話を検索",
     "inputPlaceholder": "何でも聞いてください...",
     "sourceNote": {
       "from": "元のノート",
@@ -3356,27 +3098,16 @@
         "title": "ホットキーが変更されました",
         "description": "\"{{original}}\" が使用できませんでした。代わりに \"{{fallback}}\" を使用します。設定で変更できます。"
       },
-      "keyListenerBlocked": {
-        "title": "キーリスナーがブロックされました"
-      },
       "hotkeyUnavailable": {
         "title": "ホットキーが使用できません",
         "description": "選択したホットキーを登録できませんでした。設定から別のホットキーを選択してください。"
       },
       "addedToDict": "{{words}} を辞書に追加しました",
       "undo": "元に戻す",
-      "accessibilityMissing": {
-        "title": "アクセシビリティの許可が必要です",
-        "description": "OpenWhispr がホットキーの検出とテキストの貼り付けを行うには、アクセシビリティの許可が必要です。コントロールパネルで有効にしてください。"
-      },
       "gpuFallback": {
         "title": "GPU アクセラレーションを利用できません",
         "description": "OpenWhispr は CPU 文字起こしに切り替えました。",
         "retry": "GPU を再試行"
-      },
-      "gpuPackMigration": {
-        "title": "GPU パックの再ダウンロードが必要です",
-        "description": "このバージョンでは以前の GPU パック（{{packs}}）を使用できません。設定から再ダウンロードすると GPU アクセラレーションが再び有効になります。"
       },
       "cleanupFailed": {
         "title": "クリーンアップに失敗しました",
@@ -3384,7 +3115,6 @@
       }
     },
     "mic": {
-      "hotkeyToSpeak": "{{hotkey}} で話す",
       "recording": "録音中...",
       "processing": "処理中...",
       "waitingForMicrophone": "マイクを待っています…"
@@ -3717,7 +3447,6 @@
     "waitingForAnswer": "回答を待っています"
   },
   "integrations": {
-    "apiAccessDisabled": "組織により API と MCP へのアクセスが無効になっています。",
     "title": "連携",
     "googleCalendar": {
       "title": "Google カレンダー",
@@ -3784,18 +3513,6 @@
       "viewPlans": "プランを表示",
       "useWith": "キーの利用先"
     },
-    "mcp": {
-      "description": "Claude、ChatGPT、Cursor内でメモを使ってチャット、検索、作業ができます。",
-      "step1": "AIツールで、公開URLを使用してOpenWhispr MCPを追加します",
-      "proRequired": "OpenWhispr を Claude、ChatGPT、Cursor に接続するには、有料プランへのアップグレードが必要です。",
-      "worksWith": "対応アプリ",
-      "copyUrl": "MCP URLをコピー",
-      "copied": "コピーしました",
-      "oauthTitle": "OAuth でログイン",
-      "oauthDescription": "OAuth 対応のクライアントにサーバー URL を追加し、OpenWhispr にログインしてアクセスを許可します。API キーは不要です。",
-      "apiKeyTitle": "API キーを使用",
-      "apiKeyDescription": "リクエストヘッダーに対応するクライアントでは、必要な権限を持つ個人用 API キーを作成し、以下のヘッダーを使用してください。"
-    },
     "plan": {
       "title": "プラン",
       "current": "現在",
@@ -3820,8 +3537,7 @@
         "connectors": "コネクタ",
         "skills": "スキル",
         "calendars": "カレンダー",
-        "api": "APIキー",
-        "mcp": "MCPサーバー"
+        "api": "APIキー"
       }
     },
     "connectors": {
@@ -4704,36 +4420,7 @@
       "removed": "削除:",
       "update": "スキルを更新",
       "skippedUpdate": "スキップしました。スキルは変更されていません。"
-    },
-    "code": {
-      "paste": "アプリに貼り付け",
-      "pasteNote": "Enter キーを押さずに貼り付けるので、実行するタイミングは自分で決められます。",
-      "pasted": "貼り付けました",
-      "pasteFailed": "貼り付けできませんでした。テキストはクリップボードにあります。"
     }
-  },
-  "calendar": {
-    "title": "Google カレンダー",
-    "status": "ステータス",
-    "connected": "接続済み",
-    "disconnected": "未接続",
-    "notConnectedDescription": "接続してミーティングを検出・録音する",
-    "connectCta": {
-      "title": "カレンダー連携",
-      "description": "ミーティングを自動検出し、文字起こしを記録する"
-    },
-    "connect": "Google カレンダーを接続",
-    "connecting": "接続中...",
-    "disconnect": "切断",
-    "disconnecting": "切断中...",
-    "sync": "同期",
-    "syncing": "同期中...",
-    "calendarsTitle": "カレンダー",
-    "upcomingTitle": "今後の予定",
-    "noUpcoming": "今後の予定はありません",
-    "meetingStarting": "ミーティングが開始されます",
-    "today": "今日",
-    "tomorrow": "明日"
   },
   "upcoming": {
     "now": "進行中",
@@ -4754,30 +4441,6 @@
     "connectCalendarDescription": "OpenWhispr を離れずに会議を確認して参加できます。",
     "finishInBrowser": "ブラウザで接続を完了してください…"
   },
-  "notesView": {
-    "searchPlaceholder": "ノートを検索…",
-    "newNote": "新しいノート",
-    "empty": {
-      "title": "ノートがまだありません",
-      "description": "最初のノートを作成してください。"
-    },
-    "searchEmpty": {
-      "title": "結果なし",
-      "description": "「{{query}}」に一致するノートが見つかりませんでした。"
-    },
-    "noteType": {
-      "personal": "個人",
-      "meeting": "会議",
-      "upload": "アップロード"
-    }
-  },
-  "noteEditor": {
-    "saved": "保存済み",
-    "deleteNote": "ノートを削除",
-    "deleteConfirmTitle": "ノートを削除しますか？",
-    "deleteConfirmDescription": "このノートは完全に削除され、復元できません。",
-    "deleteConfirm": "削除"
-  },
   "commandSearch": {
     "allSpaces": "すべてのスペース",
     "title": "検索",
@@ -4796,49 +4459,6 @@
       "dismiss": "閉じる"
     }
   },
-  "emojiPicker": {
-    "groups": {
-      "smileys": "スマイリーと感情",
-      "people": "人と体",
-      "animals": "動物と自然",
-      "food": "食べ物と飲み物",
-      "travel": "旅行と場所",
-      "activities": "アクティビティ",
-      "objects": "物",
-      "symbols": "記号",
-      "flags": "旗"
-    }
-  },
-  "permissionsGate": {
-    "title": "権限が必要です",
-    "description": "OpenWhispr がこのコンピュータで動作するために、いくつかの権限が必要です。",
-    "continue": "続行"
-  },
-  "apiKeysSection": {
-    "title": "APIキー",
-    "create": {
-      "expiryOptions": {
-        "never": "無期限",
-        "30days": "30日間",
-        "60days": "60日間",
-        "90days": "90日間",
-        "1year": "1年"
-      }
-    },
-    "scopes": {
-      "notesRead": "ノートの読み取り",
-      "notesWrite": "ノートの作成と編集",
-      "transcriptionsRead": "文字起こしの読み取り",
-      "dictionaryRead": "辞書を読み取り",
-      "dictionaryWrite": "辞書を編集",
-      "snippetsRead": "スニペットを読み取り",
-      "snippetsWrite": "スニペットを編集",
-      "transcriptionsWrite": "音声を文字起こし"
-    },
-    "errors": {
-      "loadFailed": "APIキーを読み込めませんでした"
-    }
-  },
   "embeddedChat": {
     "askPlaceholder": "ノートについて何でも質問",
     "close": "チャットを閉じる",
@@ -4848,9 +4468,6 @@
   },
   "transcriptionPreview": {
     "label": "プレビュー",
-    "listening": "聞き取り中...",
-    "polishing": "整えています...",
-    "ready": "準備完了",
     "copy": "コピー",
     "copied": "コピー済み",
     "collapse": "文字起こしを折りたたむ",
@@ -4870,10 +4487,7 @@
     "enabledDescription": "翻訳ホットキーで開始した音声入力は、整形されてから翻訳されて貼り付けられます",
     "sourceLanguage": "話す言語",
     "sourceLanguageDescription": "音声入力する言語。自動検出は複数言語が混在する場合にも対応します",
-    "targetLanguage": "翻訳先",
-    "targetLanguageDescription": "貼り付けられるテキストの言語",
     "targetLanguageMissing": "翻訳ホットキーを有効にするには翻訳先の言語を選択してください",
-    "selectLanguage": "言語を選択…",
     "prompt": {
       "title": "翻訳プロンプト",
       "description": "モデルによる音声入力の翻訳方法をカスタマイズします"
@@ -5221,10 +4835,6 @@
       "bootstrapMismatch": "ブートストラップファイルがあなたのアカウント、このワークスペース、またはその設定済み認証情報と一致しません。",
       "testLinkOtherWorkspace": "このテストリンクは別のワークスペース用です。そのワークスペースに切り替えてから、もう一度リンクを開いてください。"
     }
-  },
-  "affiliate": {
-    "unavailable": "リンクを確認できませんでした。もう一度お試しいただくか、入力欄を空にして続行してください。",
-    "privacy": "現在のトラッキング設定ではクリエイターのリンクを利用できません。入力欄を空にして続行してください。"
   },
   "wrapped": {
     "dialogTitle": "2026 OpenWhispr Wrapped",

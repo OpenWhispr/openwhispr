@@ -29,20 +29,6 @@ export const EMOJI_COLUMNS = 9;
 export const RECENT_EMOJI_LIMIT = EMOJI_COLUMNS;
 export const FLAGS_GROUP = 9;
 
-// Translation keys under emojiPicker.groups, by emojibase group id. Group 2
-// (skin-tone and hair components) is never shown.
-export const EMOJI_GROUP_KEYS: Record<number, string> = {
-  0: "smileys",
-  1: "people",
-  3: "animals",
-  4: "food",
-  5: "travel",
-  6: "activities",
-  7: "objects",
-  8: "symbols",
-  9: "flags",
-};
-
 // Country flags are regional-indicator pairs and subdivision flags are tag
 // sequences; Windows draws both as letters. Other flags (🏁 🏳️‍🌈 🏴‍☠️) render fine.
 export function isRegionalFlag(emoji: string): boolean {

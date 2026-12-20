@@ -129,28 +129,15 @@
   "hotkey": {
     "errors": {
       "callbackRequired": "Для настройки горячей клавиши необходима функция обратного вызова",
-      "globeOnlyMac": "Клавиша Globe доступна только на macOS.",
       "fnCombinationUnsupported": "Клавишу Globe/Fn можно использовать только отдельно.",
-      "mouseButtonOnlyMac": "Горячие клавиши на кнопках мыши в настоящее время поддерживаются только на macOS.",
       "alreadyRegistered": "«{{hotkey}}» уже зарегистрирована другим приложением.",
-      "osReserved": "«{{hotkey}}» может быть зарезервирована вашей операционной системой.",
-      "keyNotInKeymap": "GNOME не может использовать «{{hotkey}}» с вашей раскладкой клавиатуры. Выберите другую клавишу.",
-      "keyReservedByGnome": "GNOME уже использует «{{hotkey}}» для одного из своих сочетаний клавиш. Выберите другую клавишу.",
-      "rightModifierNeedsListener": "«{{hotkey}}» нельзя использовать в этой среде рабочего стола: её сочетаниям клавиш нужна обычная клавиша. Добавьте клавишу, например Control+Alt+Space.",
       "holdNeedsReleaseKey": "Для удержания нужна клавиша, отпускание которой macOS может заметить: Globe, правая клавиша вроде правого Option или сочетание с модификатором. Нажатие работает с любой клавишей.",
-      "holdNeedsRegularKey": "Чтобы использовать режим «Удержание», добавьте в сочетание обычную клавишу, например Control+Alt+Space. Среда рабочего стола не может сообщить об удержании одних только клавиш-модификаторов.",
-      "holdNeedsGnomePortal": "Чтобы использовать режим «Удержание», GNOME нужен портал глобальных сочетаний клавиш, который есть в GNOME 48 и новее. Режим «Нажатие» работает и без него.",
-      "holdKeyNotRecognized": "Чтобы использовать режим «Удержание», выберите другое сочетание: слушатель клавиш OpenWhispr не распознаёт одну из клавиш в «{{hotkey}}». Режим «Нажатие» работает с ним.",
       "registrationFailed": "Не удалось зарегистрировать «{{hotkey}}». Возможно, она используется другим приложением.",
-      "windowsKeyListenerMissing": "«{{hotkey}}» требует слушателя клавиш Windows, которого нет в этой установке. Выберите сочетание с обычной клавишей.",
-      "updateFailedCheckFormat": "Не удалось обновить горячую клавишу на «{{hotkey}}». Проверьте правильность формата.",
       "trySuggestions": "Попробуйте: {{suggestions}}",
       "slotConflict": "Эта горячая клавиша уже используется для {{slot}}.",
-      "cosmicConfigReadOnly": "OpenWhispr не удалось сохранить сочетание клавиш в настройках COSMIC. Проверьте права на запись в ~/.config/cosmic.",
       "updateFailed": "Не удалось изменить горячую клавишу: {{error}}"
     },
-    "updated": "Горячая клавиша изменена на {{hotkey}}",
-    "updatedVia": "Горячая клавиша изменена на {{hotkey}} (через {{backend}})"
+    "updated": "Горячая клавиша изменена на {{hotkey}}"
   },
   "systemSettings": {
     "microphone": "Откройте системные настройки для настройки разрешений микрофона.",
@@ -166,16 +153,11 @@
     "restore": "Восстановить",
     "close": "Закрыть"
   },
-  "windows": {
-    "pttUnavailable": "Слушатель клавиш OpenWhispr недоступен.",
-    "listenerBlocked": "Windows заблокировала слушатель клавиш OpenWhispr — так может поступить антивирус. До перезапуска OpenWhispr диктовка использует \"{{hotkey}}\" в режиме «Нажатие», а «Удержание» и сочетания только из клавиш-модификаторов отключены."
-  },
   "common": {
     "continue": "Продолжить",
     "retry": "Повторить",
     "back": "Назад",
     "next": "Далее",
-    "complete": "Готово",
     "reset": "Сбросить",
     "refresh": "Обновить",
     "download": "Скачать",
@@ -184,7 +166,6 @@
     "active": "Активно",
     "managedByOrg": "Управляется вашей организацией",
     "signInRequired": "Требуется вход",
-    "comingSoon": "Скоро",
     "cloud": "Облако",
     "local": "Локально",
     "apiKey": "API-ключ",
@@ -199,7 +180,6 @@
     "close": "Закрыть",
     "dismiss": "Скрыть",
     "save": "Сохранить",
-    "create": "Создать",
     "delete": "Удалить",
     "actions": "Действия",
     "error": "Что-то пошло не так",
@@ -236,8 +216,6 @@
       },
       "assistantHotkey": {
         "title": "Настройте OpenWhispr Assistant",
-        "titleLineOne": "Настройте",
-        "titleLineTwo": "OpenWhispr Assistant",
         "description": "Ваше сочетание для ИИ, который видит экран, глубже думает, правит текст и действует.",
         "highlights": {
           "models": {
@@ -321,7 +299,6 @@
         "typing": "Печатает…"
       },
       "notes": {
-        "title": "Записывайте встречи без бота с OpenWhispr Notes",
         "titleLineOne": "Записывайте встречи без бота",
         "titleLineTwoPrefix": "с OpenWhispr",
         "titleLineTwoBrand": "Notes",
@@ -437,7 +414,6 @@
         "downloadInProgress": "Загрузка выполняется",
         "cancelDownload": "Отменить загрузку {{model}}",
         "downloads": "Загрузки моделей",
-        "downloading": "Загрузка… {{progress}}%",
         "verifying": "Проверка",
         "installing": "Установка"
       },
@@ -505,64 +481,25 @@
         }
       }
     },
-    "steps": {
-      "welcome": "Приветствие",
-      "setup": "Настройка",
-      "permissions": "Разрешения",
-      "activation": "Диктовка",
-      "useCase": "О вас",
-      "meeting": "Встречи",
-      "finish": "Готово"
-    },
     "hotkey": {
-      "couldNotRegisterTitle": "Не удалось зарегистрировать горячую клавишу",
       "couldNotRegisterDescription": "Эта комбинация клавиш, возможно, уже используется. Попробуйте другую."
     },
-    "setup": {
-      "title": "Настройка",
-      "description": "Выберите язык и предоставьте разрешения",
-      "language": "Язык"
-    },
     "permissions": {
-      "title": "Разрешения",
       "microphoneTitle": "Микрофон",
       "microphoneDescription": "Превращает вашу речь в текст. Ничего не записывается, пока вы не нажмёте горячую клавишу.",
-      "grant": "Предоставить",
       "grantAccess": "Предоставить доступ",
       "accessibilityTitle": "Универсальный доступ",
       "accessibilityDescription": "Вводит готовый текст прямо в приложение, где вы находитесь, — документы, почта, чат.",
-      "testAndGrant": "Проверить и предоставить",
-      "requiredForApp": "Необходимо для работы OpenWhispr",
-      "microphoneRequired": "Требуется доступ к микрофону",
-      "openSystemSettings": "Открыть Системные настройки",
       "systemAudioTitle": "Системное аудио",
       "systemAudioDescription": "Позволяет рекордеру встреч слышать собеседников в ваших звонках — встречи, лекции, подкасты. Можно включить позже в Настройках.",
       "optional": "Необязательно",
       "recommended": "Рекомендуется",
       "accessibilityTroubleshooting": "В Системных настройках → Универсальный доступ выключите переключатель OpenWhispr и снова включите его. Если OpenWhispr вообще нет в списке, нажмите + и добавьте его из папки «Программы». Всё ещё не работает? Напишите на support@openwhispr.com."
     },
-    "transcription": {
-      "title": "Настройка транскрипции",
-      "description": "Выберите режим и провайдера",
-      "preferredLanguage": "Предпочитаемый язык"
-    },
     "activation": {
-      "title": "Настройка диктовки",
-      "description": "Настройте способ запуска диктовки",
-      "hotkey": "Горячая клавиша",
-      "mode": "Режим",
       "tapDescription": "Нажмите для старта/остановки",
       "holdDescription": "Удерживайте во время речи",
-      "test": "Тест",
-      "hotkeyToStartStop": "{{hotkey}} для старта/остановки",
-      "holdHotkey": "Удерживайте {{hotkey}}",
-      "textareaPlaceholder": "Нажмите сюда и используйте горячую клавишу для диктовки..."
-    },
-    "connectivity": {
-      "title": "Не удаётся подключиться к OpenWhispr Cloud из этой сети",
-      "body": "{{cause}} Вы можете переключиться на локальный движок или продолжить и повторить попытку позже.",
-      "useLocal": "Использовать локальный движок",
-      "continue": "Продолжить всё равно"
+      "holdHotkey": "Удерживайте {{hotkey}}"
     },
     "useCase": {
       "title": "Как вы будете использовать OpenWhispr?",
@@ -597,35 +534,6 @@
           "title": "Расшифровывайте аудиофайлы",
           "description": "Загружайте аудиофайлы для расшифровки."
         }
-      },
-      "selectHint": "Выберите все подходящие варианты"
-    },
-    "meeting": {
-      "title": "Заметки встреч",
-      "description": "Записывайте и резюмируйте встречи",
-      "autoDetect": "OpenWhispr автоматически определяет, когда вы на встрече, и предлагает начать заметки — без вас ничего не записывается.",
-      "hotkeyLabel": "Горячая клавиша встречи",
-      "hotkeyHint": "Необязательно — нажмите её на любой встрече, чтобы сразу начать заметку."
-    },
-    "finish": {
-      "title": "Всё готово",
-      "cloudDescription": "Вы используете OpenWhispr Cloud: быстро, точно, без хранения данных и 2 000 слов бесплатно каждую неделю. Хотите, чтобы всё оставалось на устройстве? Переключитесь на локальную обработку в Настройках.",
-      "localDescription": "У вас настроена локальная обработка или собственный ключ. Изменить обработку аудио можно в любой момент в Настройках.",
-      "cleanupNote": "ИИ-очистка текста работает с разумными настройками по умолчанию. Их можно изменить в Настройках.",
-      "openSettings": "Открыть Настройки",
-      "skipForNow": "Пока пропустить",
-      "corti": {
-        "title": "Вы сказали, что вам нужна клиническая транскрипция",
-        "description": "Мы сотрудничаем с Corti — распознавание речи клинического уровня с высочайшей точностью, соответствует HIPAA.",
-        "createAccount": "Создать аккаунт Corti",
-        "creditBadge": "50 $ бесплатных кредитов",
-        "regionHint": "Выберите, где обрабатывать ваше аудио — США или ЕС.",
-        "llmHint": "Функции языковых моделей также будут выполняться на моделях Corti.",
-        "useCorti": "Использовать Corti",
-        "skip": "Не сейчас",
-        "step1": "Зарегистрируйтесь на corti.ai",
-        "step2": "Откройте консоль Corti и создайте учётные данные API",
-        "step3": "Вставьте Client ID и Secret ниже"
       }
     },
     "permissionGuide": {
@@ -710,7 +618,6 @@
       "showInFolderWindows": "Показать в Проводнике",
       "showInFolderLinux": "Показать в файловом менеджере",
       "retryTranscription": "Повторить расшифровку",
-      "retrying": "Повторная расшифровка…",
       "retrySuccess": "Расшифровка обновлена",
       "retryError": "Не удалось повторить расшифровку",
       "retryErrors": {
@@ -748,10 +655,8 @@
     "mode": {
       "cloud": "Облако",
       "local": "Локально",
-      "enterprise": "Корпоративный",
       "localDescription": "Работает на вашем устройстве. Полная приватность, работает офлайн.",
-      "cloudDescription": "Продвинутые модели через API. Быстро и мощно, требуется интернет.",
-      "enterpriseDescription": "Используйте учётные данные облачного провайдера вашей организации."
+      "cloudDescription": "Продвинутые модели через API. Быстро и мощно, требуется интернет."
     },
     "custom": {
       "endpointWithProtocol": "Введите полный базовый URL, включая протокол (например, https://server/v1).",
@@ -760,8 +665,6 @@
       "endpointUnauthorized": "Конечная точка отклонила запрос (401/403). Добавьте API-ключ или измените настройки авторизации сервера.",
       "endpointTitle": "URL конечной точки",
       "endpointExamples": "Примеры:",
-      "ollama": "(Ollama)",
-      "localAi": "(LocalAI)",
       "apiKeyOptional": "API-ключ (необязательно)",
       "apiKeyHelp": "Необязательно. Отправляется как Bearer-токен для аутентификации. Это не ваш API-ключ OpenAI.",
       "applyAndRefresh": "Применить и обновить",
@@ -811,8 +714,6 @@
       "endpointHelp": "Укажите OpenAI-совместимый сервер в вашей локальной сети (например, Ollama, LM Studio, vLLM или llama-server)."
     },
     "enterprise": {
-      "title": "Корпоративные провайдеры",
-      "description": "Подключайтесь к облачным провайдерам с учётными данными вашей организации.",
       "testConnection": "Проверить соединение",
       "testing": "Проверка…",
       "testSuccess": "Подключено",
@@ -840,8 +741,7 @@
       "allModels": "Все модели в {{region}}",
       "modelListError": "Не удалось загрузить модели.",
       "bedrock": {
-        "ssoHelp": "Использует настройки SSO из AWS CLI. Убедитесь, что выполнили 'aws sso login'.",
-        "keysHelp": "Введите ключи доступа AWS IAM."
+        "ssoHelp": "Использует настройки SSO из AWS CLI. Убедитесь, что выполнили 'aws sso login'."
       },
       "errors": {
         "bedrock": {
@@ -912,8 +812,6 @@
       "usedByNoteRecording": "Для записи заметок используется {{model}}. Если удалить эту модель, перед следующей записью потребуется выбрать другой способ расшифровки."
     },
     "parakeet": {
-      "multilingual": "25 языков",
-      "english": "Английский",
       "requiresMacOS": "macOS {{version}}+",
       "unavailable": "Недоступно"
     },
@@ -938,7 +836,6 @@
     "corti": {
       "clientId": "ID клиента",
       "clientSecret": "Секрет клиента",
-      "apiKey": "API-ключ",
       "environment": "Регион данных",
       "tenant": "Тенант"
     },
@@ -1012,7 +909,6 @@
         "description": "Не удалось транскрибировать часть записи."
       },
       "errorDescriptions": {
-        "dailyLimitReached": "Достигнут дневной лимит транскрипций. Попробуйте завтра или обновите тариф.",
         "cloudLimitReachedSaved": "Запись сохранена в истории. Перейдите на платный тариф, чтобы расшифровать её.",
         "providerRateLimited": "Ваш провайдер транскрипции ограничил запрос. Подождите немного и попробуйте снова.",
         "openRouterOutOfCredits": "На вашем аккаунте OpenRouter закончились кредиты. Пополните баланс на openrouter.ai и попробуйте снова.",
@@ -1146,10 +1042,7 @@
     },
     "permissions": {
       "paths": {
-        "windowsMicrophone": "Параметры -> Конфиденциальность -> Микрофон",
-        "linuxSound": "системные настройки звука",
         "defaultSound": "Системные настройки -> Звук -> Вход",
-        "linuxPrivacy": "системные настройки конфиденциальности",
         "defaultPrivacy": "Системные настройки -> Конфиденциальность и безопасность -> Микрофон"
       },
       "micErrors": {
@@ -1174,36 +1067,11 @@
       "micUnavailable": "API микрофона недоступны в этой среде. Перезапустите приложение.",
       "titles": {
         "microphoneUnavailable": "Микрофон недоступен",
-        "microphonePermissionRequired": "Требуется разрешение на использование микрофона",
-        "accessibilityNeeded": "Требуются разрешения универсального доступа",
-        "readyToGo": "Всё готово!",
-        "waylandClipboardMode": "Режим буфера обмена в Wayland",
-        "optionalPasteTool": "Дополнительно: установите утилиту вставки"
+        "microphonePermissionRequired": "Требуется разрешение на использование микрофона"
       },
-      "descriptions": {
-        "accessibilityNeeded": "Предоставьте разрешения универсального доступа в системных настройках для автоматической вставки текста.",
-        "windowsReady": "Windows не требует специальных разрешений для автоматической вставки. Всё готово!",
-        "linuxReadyWithMethod": "Автоматическая вставка доступна через {{method}}. Всё готово!",
-        "waylandClipboardMode": "Автоматическая вставка недоступна в этой сессии Wayland. OpenWhispr скопирует текст в буфер обмена, и вы сможете вставить его с помощью Ctrl+V.",
-        "optionalPasteTool": "Для автоматической вставки установите {{tool}}:\n\n{{installCmd}}{{waylandNote}}\n\nБез этого инструмента OpenWhispr будет копировать текст в буфер обмена, и вы сможете вставить его с помощью Ctrl+V."
-      },
-      "alerts": {
-        "accessibilityNeeded": "Требуются разрешения универсального доступа! Предоставьте их в системных настройках."
-      },
-      "notes": {
-        "waylandWtype": "\n\nПримечание: для приложений XWayland также работает xdotool.",
-        "waylandXwaylandOnly": "\n\nПримечание: автоматическая вставка работает только для приложений XWayland."
-      },
-      "labels": {
-        "defaultPasteTool": "xdotool",
-        "xdotoolXwayland": "xdotool (приложения XWayland)"
-      },
-      "accessibilityTestText": "Тест универсального доступа OpenWhispr",
       "warning": {
         "messages": {
-          "macos": "Проверьте настройки звука, чтобы выбрать устройство ввода",
-          "windows": "Проверьте настройки Windows, чтобы выбрать устройство ввода",
-          "linux": "Проверьте системные настройки звука, чтобы выбрать устройство ввода"
+          "macos": "Проверьте настройки звука, чтобы выбрать устройство ввода"
         },
         "soundLabel": "Звук",
         "privacyLabel": "Конфиденциальность"
@@ -1282,10 +1150,6 @@
     "reload": "Перезагрузить",
     "title": "Что-то пошло не так"
   },
-  "forgotPassword": {
-    "back": "Назад"
-  },
-  "actionPrompt": "Промпт действия",
   "hotkeyGuidance": {
     "blockedDescription": "Эти сочетания заблокированы, так как часто используются системой.",
     "blockedTitle": "Заблокированные сочетания",
@@ -1364,7 +1228,6 @@
     "inputDevice": "Устройство ввода",
     "noBuiltInDetected": "Встроенный микрофон не обнаружен. Используется системный по умолчанию.",
     "preferBuiltIn": {
-      "description": "Внешние микрофоны могут вызывать задержку или снижение качества транскрипции",
       "label": "Предпочитать встроенный микрофон"
     },
     "systemDefault": "Системный по умолчанию",
@@ -1381,35 +1244,6 @@
         "900": "15 минут"
       }
     }
-  },
-  "pasteToolsInfo": {
-    "checking": "Проверка системных возможностей...",
-    "installCommands": {
-      "archLinux": "# Arch Linux",
-      "debianUbuntu": "# Debian / Ubuntu",
-      "debianUbuntuPop": "# Debian / Ubuntu / Pop!_OS",
-      "debianUbuntuMint": "# Debian / Ubuntu / Mint",
-      "fedoraRhel": "# Fedora / RHEL",
-      "openSuse": "# openSUSE Tumbleweed / Leap"
-    },
-    "installPrefix": "Для автоматической вставки текста установите",
-    "methodReady": "для автоматической вставки текста",
-    "noteXwaylandAlso": "Примечание: для приложений XWayland также работает xdotool.",
-    "noteXwaylandOnly": "Примечание: автоматическая вставка работает только для приложений XWayland.",
-    "optionalEnableTitle": "Дополнительно: включите автоматическую вставку",
-    "readyTitle": "Автоматическая вставка готова",
-    "recheck": "Проверить снова",
-    "recheckChecking": "Проверка...",
-    "title": "Автоматическая вставка",
-    "usingMethodPrefix": "Используется",
-    "waylandClipboardDescription": "Автоматическая вставка недоступна в этой сессии Wayland. OpenWhispr скопирует текст в буфер обмена, и вы сможете вставить его вручную с помощью Ctrl+V.",
-    "waylandClipboardTitle": "Режим буфера обмена в Wayland",
-    "windowsReady": "Windows поддерживает автоматическую вставку из коробки. Настройка не требуется!",
-    "withoutToolPrefix": "Без этого инструмента OpenWhispr скопирует текст в буфер обмена. Вы сможете вставить его вручную с помощью Ctrl+V.",
-    "wtypeFallbackDescription": "wtype — предпочтительный способ автоматической вставки для этого композитора wlroots. Доступен резервный вариант, но он может быть менее надёжным.",
-    "xwaylandAppsOnly": "автоматическая вставка работает только для приложений XWayland",
-    "wlClipboardTitle": "Установите wl-clipboard, чтобы вставлять текст в приложения Wayland",
-    "wlClipboardDescription": "На этом рабочем столе приложения Wayland читают текст, скопированный OpenWhispr, только через wl-copy. Чтобы вставлять в них диктовку, установите wl-clipboard:"
   },
   "promptStudio": {
     "common": {
@@ -1488,22 +1322,6 @@
         "description": "Управляйте тарифом, использованием и оплатой.",
         "label": "Тариф и оплата"
       },
-      "workspaceGeneral": {
-        "label": "Общие",
-        "description": "Название и значок рабочего пространства"
-      },
-      "workspacePeople": {
-        "label": "Люди",
-        "description": "Участники и команды"
-      },
-      "workspaceTeamspaces": {
-        "label": "Teamspaces",
-        "description": "Общие заметки"
-      },
-      "workspaceDeveloper": {
-        "label": "Разработчик",
-        "description": "API-ключи рабочего пространства"
-      },
       "general": {
         "description": "Внешний вид, звуки и автозапуск",
         "label": "Настройки"
@@ -1536,9 +1354,6 @@
     "title": "Настройки"
   },
   "settingsPage": {
-    "unifiedBilling": {
-      "seatUpdateFailed": "Не удалось обновить места рабочего пространства"
-    },
     "aiModels": {
       "customSetup": "Пользовательская настройка",
       "customSetupDescription": "Используйте собственного провайдера и API-ключ.",
@@ -1574,10 +1389,6 @@
       "openwhisprCloudDescription": "Надёжные результаты. Без настройки.",
       "title": "ИИ-улучшение текста",
       "toasts": {
-        "switchedCloud": {
-          "description": "Улучшение текста будет использовать облачный сервис OpenWhispr.",
-          "title": "Переключено на OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "Настройте собственного провайдера и API-ключ.",
           "title": "Переключено на пользовательскую настройку"
@@ -1963,10 +1774,6 @@
       "openwhisprCloudDescription": "Надёжные результаты. Без настройки.",
       "title": "Распознавание речи",
       "toasts": {
-        "switchedCloud": {
-          "description": "Транскрипция будет использовать облачный сервис OpenWhispr.",
-          "title": "Переключено на OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "Настройте собственного провайдера и API-ключ.",
           "title": "Переключено на пользовательскую настройку"
@@ -2076,36 +1883,6 @@
         "reserved": "OpenWhispr задаёт этот заголовок сам.",
         "invalidValue": "В значении есть символ, который нельзя передать в заголовке, например типографская кавычка."
       }
-    },
-    "enterpriseCheckout": {
-      "title": "Перейти на Enterprise",
-      "description": "Выберите рабочее пространство, количество мест и период оплаты. Оплата выполняется в Stripe Checkout.",
-      "allSubscribed": "Ваши рабочие пространства уже на плане Enterprise или их нельзя изменить здесь. Для изменения плана свяжитесь с отделом продаж.",
-      "workspaceLabel": "Рабочее пространство",
-      "seatsLabel": "Места",
-      "seatsHint_one": "Сейчас используется {{count}} место",
-      "seatsHint_few": "Сейчас используется {{count}} места",
-      "seatsHint_many": "Сейчас используется {{count}} мест",
-      "seatsHint_other": "Сейчас используется {{count}} места",
-      "intervalLabel": "Период оплаты",
-      "interval": {
-        "monthly": "Ежемесячно",
-        "annual": "Ежегодно"
-      },
-      "proratedCharge": "Пропорциональная плата",
-      "prorationNote": "Пропорциональная разница будет добавлена к следующему счету.",
-      "errors": {
-        "previewFailed": "Не удалось загрузить предварительный расчет обновления.",
-        "alreadyEnterprise": "Это рабочее пространство уже на плане Enterprise.",
-        "subscriptionInactive": "Подписка этого рабочего пространства неактивна. Обновите платежные данные и попробуйте снова.",
-        "priceNotConfigured": "Цены Enterprise сейчас недоступны. Свяжитесь с отделом продаж."
-      },
-      "priceNote": "Итоговая цена отображается при оформлении.",
-      "continueCta": "Перейти к оплате",
-      "upgradeDescription": "Обновите {{workspace}} с плана {{plan}} до Enterprise. Количество мест и период оплаты сохраняются; изменение вступает в силу сразу.",
-      "upgradeCta": "Обновить сейчас",
-      "upgradedTitle": "План обновлён до Enterprise",
-      "upgradedDescription": "{{workspace}} теперь на плане Enterprise."
     }
   },
   "models": {
@@ -2353,7 +2130,6 @@
     },
     "sidebar": {
       "newNote": "Новая заметка",
-      "searchNotes": "Поиск заметок",
       "templatesAndActions": "Шаблоны и действия"
     },
     "spaces": {
@@ -2377,7 +2153,6 @@
         "meetings": "Встречи",
         "videos": "Видео"
       },
-      "title": "Папки",
       "soon": "Скоро",
       "folderName": "Название папки",
       "topLevel": "Верхний уровень",
@@ -2424,7 +2199,6 @@
       "asSubtitles": "Как субтитры (.srt)",
       "asJson": "Как JSON (.json)",
       "asTranscriptMarkdown": "Как Markdown (.md)",
-      "raw": "Исходный",
       "aiSummary": "ИИ-сводка",
       "saving": "Сохранение",
       "transcriptEmptyTitle": "Транскрипции пока нет",
@@ -2438,11 +2212,9 @@
       "startWriting": "Начните писать...",
       "tabToLeave": "Нажмите Esc, затем Tab или Shift+Tab, чтобы выйти из редактора.",
       "staleIndicator": "Содержимое изменилось после улучшения",
-      "live": "Живой",
       "transcript": "Транскрипция",
       "notes": "Ваши заметки",
       "conversationWillAppear": "Разговор появится здесь...",
-      "linkedEvent": "Связанное событие",
       "noFolder": "Без папки",
       "participants": "Участники",
       "table": {
@@ -2628,7 +2400,6 @@
       "dropToUpload": "Отпустите для загрузки",
       "transcribe": "Транскрибировать",
       "cancel": "Отмена",
-      "transcribingCloud": "Транскрибирование через облако...",
       "transcribingLocal": "Локальное транскрибирование...",
       "transcribingProvider": "Транскрибирование через {{provider}}...",
       "cancelTranscription": "Отменить транскрибирование",
@@ -2644,7 +2415,6 @@
       "newFolder": "Новая папка",
       "folderName": "Название папки",
       "create": "Создать",
-      "openwhisprCloud": "OpenWhispr Cloud",
       "custom": "Другой",
       "selectFolder": "Выбрать папку",
       "transcriptionFailed": "Ошибка транскрибирования",
@@ -2654,17 +2424,10 @@
       "noProviderDescription": "Добавьте API-ключ или скачайте локальную модель, чтобы начать транскрипцию.",
       "noProviderAction": "Открыть настройки транскрипции",
       "fileTooLarge": "Этот файл превышает ограничение в 500 MB.",
-      "largeFileNote": "Большие файлы разделяются и транскрибируются параллельно.",
       "chunkProgress": "Транскрибирование части {{completed}} из {{total}}...",
-      "paidPlanRequired": "Облачная транскрипция файлов более 25 МБ требует платного плана. Большие файлы обрабатываются через OpenWhispr Cloud для надёжных и качественных результатов.",
       "byokTooLarge": "Сторонние API-ключи поддерживают файлы только до {{size}} МБ.",
       "byokTooLargeDetail": "Для файлов более {{size}} МБ OpenWhispr Cloud выполняет разделение, параллельную обработку и сборку — для надёжных результатов без ограничений сторонних провайдеров.",
-      "byokTooLargeNeedsAccount": "Создайте аккаунт и перейдите на платный план, чтобы транскрибировать большие файлы через OpenWhispr Cloud.",
-      "byokTooLargeNeedsUpgrade": "Перейдите на платный план, чтобы транскрибировать большие файлы через OpenWhispr Cloud.",
-      "switchToCloudForLargeFiles": "Переключитесь на OpenWhispr Cloud, чтобы транскрибировать этот файл.",
-      "createAccount": "Создать аккаунт",
       "upgrade": "Обновить",
-      "switchToCloud": "OpenWhispr Cloud",
       "orDivider": "или",
       "urlPlaceholder": "Вставьте URL YouTube или аудиофайла",
       "urlDownloading": "Загрузка аудио...",
@@ -2694,15 +2457,13 @@
       "batchSaveFailed": "Не удалось сохранить заметку",
       "batchUnknownError": "Неизвестная ошибка",
       "removeFromQueue": "Удалить из очереди",
-      "diarizationRunsLocally": "Распознавание говорящих выполняется локально на вашем устройстве.",
       "urlSubmit": "Добавить ссылку",
       "urlsSkipped": "Некоторые ссылки не удалось добавить ({{n}})",
       "queueFailed": "{{n}} с ошибкой",
       "urlFileTooLarge": "Файл слишком большой для загрузки. Максимальный размер — 500 МБ.",
       "urlYoutubeBlocked": "YouTube временно блокирует загрузки из вашей сети. Попробуйте снова чуть позже.",
       "customEndpointInvalid": "Пользовательская конечная точка транскрипции не настроена или недействительна. Обновите её в Настройках.",
-      "streamingOnlyProvider": "Этот провайдер поддерживает только транскрипцию в реальном времени. Для загрузки файлов и повторных попыток выберите другого провайдера.",
-      "disabledByOrg": "Загрузка аудио отключена вашей организацией."
+      "streamingOnlyProvider": "Этот провайдер поддерживает только транскрипцию в реальном времени. Для загрузки файлов и повторных попыток выберите другого провайдера."
     },
     "meeting": {
       "modelRecovery": {
@@ -2719,8 +2480,6 @@
         "choose": "Выбрать способ расшифровки"
       },
       "title": "Заметки со встреч",
-      "description": "Транскрипции и структурированные резюме",
-      "back": "Назад",
       "unsupportedProvider": "Запись заметок не может использовать {{provider}} для live-расшифровки. Откройте настройки и выберите локальный режим или потоковый провайдер.",
       "noProviderSelected": "Для записи заметок не выбран провайдер. Откройте настройки и выберите локальный режим или потоковый провайдер.",
       "systemAudioSilent": {
@@ -2938,20 +2697,14 @@
       "them": "Собеседник",
       "unknown": "Неизвестный участник",
       "label": "Участник {{n}}",
-      "identifyingSpeakers": "Определение участников...",
-      "liveAccuracyHint": "Ещё определяем участников. Точность меток улучшится после завершения звонка.",
-      "speakersIdentified": "Участники определены",
       "typeNamePlaceholder": "Введите имя",
       "knownSpeakers": "Известные собеседники",
       "thisIsMe": "Это я",
       "meetingAttendees": "Участники встречи",
-      "assignName": "Назначить имя",
       "isThisPerson": "Это {{name}}?",
       "selected": "Выбрано: {{n}}",
       "assignTo": "Назначить…",
       "deselectAll": "Снять выделение",
-      "confirmed": "Подтверждено",
-      "nameAssigned": "Имя назначено",
       "state": {
         "provisional": "Временный",
         "confirmed": "Подтверждено",
@@ -3119,11 +2872,8 @@
       "remove": "Удалить {{trigger}}",
       "editTitle": "Изменить сниппет",
       "dialogDescription": "Когда вы произносите триггер, он заменяется сохранённым текстом.",
-      "triggerLabel": "Триггер",
       "triggerPlaceholder": "например, мой календарь",
-      "replacementLabel": "Замена",
       "replacementPlaceholder": "Текст, который будет вставлен при произнесении триггера…",
-      "variablesLabel": "Вставить",
       "create": "Создать сниппет",
       "duplicate": "Сниппет с таким триггером уже существует",
       "emptyTitle": "То, что не нужно повторять",
@@ -3136,7 +2886,6 @@
         "signoffTrigger": "Подпись",
         "signoffText": "С уважением, Алекс · alex@example.com"
       },
-      "addPlaceholder": "Добавьте фразу-триггер — «мой календарь», «мой LinkedIn»",
       "whenISay": "Когда я говорю",
       "insertTextLabel": "Вставить текст",
       "slashHint": "Введите / для вставки переменной",
@@ -3185,7 +2934,6 @@
     "emptyDescription": "Добавьте слова, которые {{agentName}} всегда должен распознавать: имена, инструменты, аббревиатуры.",
     "addFirstWord": "Добавьте первое слово",
     "importList": "Импортировать список",
-    "importMenu": "Импортировать",
     "importFromDragon": "Импортировать из Dragon",
     "dragonImport": {
       "title": "Импортировать из Dragon",
@@ -3259,8 +3007,6 @@
     }
   },
   "insights": {
-    "title": "Статистика",
-    "description": "Личный обзор ваших привычек диктовки и регулярности.",
     "wordsSpoken": "Продиктовано слов",
     "currentStreak": "Текущая серия",
     "wordsPerMinute": "Слов в минуту",
@@ -3278,7 +3024,6 @@
     "longestStreak_other": "Рекорд: {{count}} дня",
     "wpmCoverage": "На основе {{count}} % измеренных слов",
     "activity": "Речевая активность",
-    "activityDescription": "Продиктованные слова за последние 6 месяцев",
     "activityLabel": "Тепловая карта речевой активности за 6 месяцев",
     "activityLess": "Меньше",
     "activityMore": "Больше",
@@ -3317,7 +3062,6 @@
     "allArchived": "Все чаты в архиве",
     "noConversationsDescription": "Здесь появятся ваши чаты с ассистентом.",
     "loadFailed": "Не удалось загрузить чаты",
-    "noResults": "Совпадений не найдено",
     "today": "Сегодня",
     "yesterday": "Вчера",
     "previousWeek": "Последние 7 дней",
@@ -3326,11 +3070,7 @@
     "unarchive": "Из архива",
     "delete": "Удалить",
     "deleteConfirm": "Эта беседа будет удалена навсегда. Отменить действие невозможно.",
-    "editTitle": "Двойной клик для редактирования названия",
-    "untitled": "Без названия",
     "searchChats": "Поиск чатов",
-    "searchTitle": "Поиск бесед",
-    "searchDescription": "Поиск по всем беседам",
     "inputPlaceholder": "Спросите что-нибудь...",
     "sourceNote": {
       "from": "Из заметки",
@@ -3396,27 +3136,16 @@
         "title": "Горячая клавиша изменена",
         "description": "\"{{original}}\" была недоступна. Вместо неё используется \"{{fallback}}\". Вы можете изменить это в Настройках."
       },
-      "keyListenerBlocked": {
-        "title": "Слушатель клавиш заблокирован"
-      },
       "hotkeyUnavailable": {
         "title": "Горячая клавиша недоступна",
         "description": "Не удалось зарегистрировать выбранную комбинацию. Выберите другую в настройках."
       },
       "addedToDict": "{{words}} добавлено в ваш словарь",
       "undo": "Отменить",
-      "accessibilityMissing": {
-        "title": "Требуются разрешения универсального доступа",
-        "description": "OpenWhispr нужны разрешения универсального доступа для распознавания горячей клавиши и вставки текста. Включите их в Панели управления."
-      },
       "gpuFallback": {
         "title": "Ускорение GPU недоступно",
         "description": "OpenWhispr переключился на транскрипцию на CPU.",
         "retry": "Повторить GPU"
-      },
-      "gpuPackMigration": {
-        "title": "Требуется повторная загрузка GPU-пакета",
-        "description": "Эта версия не может использовать прежний GPU-пакет ({{packs}}). Загрузите его заново в настройках, чтобы снова включить ускорение GPU."
       },
       "cleanupFailed": {
         "title": "Не удалось выполнить очистку",
@@ -3424,7 +3153,6 @@
       }
     },
     "mic": {
-      "hotkeyToSpeak": "{{hotkey}} для записи",
       "recording": "Запись...",
       "processing": "Обработка...",
       "waitingForMicrophone": "Ожидание микрофона…"
@@ -3775,7 +3503,6 @@
     "waitingForAnswer": "Ожидание ответа"
   },
   "integrations": {
-    "apiAccessDisabled": "Ваша организация отключила доступ к API и MCP.",
     "title": "Интеграции",
     "googleCalendar": {
       "title": "Google Calendar",
@@ -3842,18 +3569,6 @@
       "viewPlans": "Посмотреть планы",
       "useWith": "Ключ работает с"
     },
-    "mcp": {
-      "description": "Общайтесь, ищите и работайте с заметками в Claude, ChatGPT и Cursor.",
-      "step1": "В вашем инструменте ИИ добавьте OpenWhispr MCP, используя публичный URL",
-      "proRequired": "Перейдите на платный план, чтобы подключить OpenWhispr к Claude, ChatGPT и Cursor.",
-      "worksWith": "Работает с",
-      "copyUrl": "Копировать URL MCP",
-      "copied": "Скопировано",
-      "oauthTitle": "Войти через OAuth",
-      "oauthDescription": "В клиенте с поддержкой OAuth добавьте URL сервера, затем войдите в OpenWhispr и разрешите доступ. Ключ API не нужен.",
-      "apiKeyTitle": "Использовать ключ API",
-      "apiKeyDescription": "Для клиентов, поддерживающих заголовки запросов, создайте личный ключ API с нужными разрешениями и используйте заголовок ниже."
-    },
     "plan": {
       "title": "Ваш план",
       "current": "Текущий",
@@ -3878,8 +3593,7 @@
         "connectors": "Коннекторы",
         "skills": "Навыки",
         "calendars": "Календари",
-        "api": "API-ключи",
-        "mcp": "MCP-сервер"
+        "api": "API-ключи"
       }
     },
     "connectors": {
@@ -4772,36 +4486,7 @@
       "removed": "Удалено:",
       "update": "Обновить навык",
       "skippedUpdate": "Пропущено. Навык не изменён."
-    },
-    "code": {
-      "paste": "Вставить в приложение",
-      "pasteNote": "Вставляется без нажатия Enter, чтобы вы сами решили, когда запускать.",
-      "pasted": "Вставлено",
-      "pasteFailed": "Не удалось вставить. Текст в буфере обмена."
     }
-  },
-  "calendar": {
-    "title": "Google Календарь",
-    "status": "Статус",
-    "connected": "Подключено",
-    "disconnected": "Отключено",
-    "notConnectedDescription": "Подключите для обнаружения и записи встреч",
-    "connectCta": {
-      "title": "Интеграция с Календарём",
-      "description": "Автоматическое обнаружение встреч и запись транскрипций"
-    },
-    "connect": "Подключить Google Календарь",
-    "connecting": "Подключение...",
-    "disconnect": "Отключить",
-    "disconnecting": "Отключение...",
-    "sync": "Синхронизировать",
-    "syncing": "Синхронизация...",
-    "calendarsTitle": "Календари",
-    "upcomingTitle": "Предстоящие",
-    "noUpcoming": "Нет предстоящих событий",
-    "meetingStarting": "Встреча начинается сейчас",
-    "today": "Сегодня",
-    "tomorrow": "Завтра"
   },
   "upcoming": {
     "now": "Сейчас",
@@ -4822,30 +4507,6 @@
     "connectCalendarDescription": "Просматривайте встречи и присоединяйтесь к ним, не выходя из OpenWhispr.",
     "finishInBrowser": "Завершите подключение в браузере…"
   },
-  "notesView": {
-    "searchPlaceholder": "Поиск заметок…",
-    "newNote": "Новая заметка",
-    "empty": {
-      "title": "Заметок пока нет",
-      "description": "Создайте первую заметку, чтобы начать."
-    },
-    "searchEmpty": {
-      "title": "Нет результатов",
-      "description": "По запросу «{{query}}» заметки не найдены."
-    },
-    "noteType": {
-      "personal": "личная",
-      "meeting": "встреча",
-      "upload": "загрузка"
-    }
-  },
-  "noteEditor": {
-    "saved": "Сохранено",
-    "deleteNote": "Удалить заметку",
-    "deleteConfirmTitle": "Удалить заметку?",
-    "deleteConfirmDescription": "Эта заметка будет удалена безвозвратно.",
-    "deleteConfirm": "Удалить"
-  },
   "commandSearch": {
     "allSpaces": "Все пространства",
     "title": "Поиск",
@@ -4864,49 +4525,6 @@
       "dismiss": "Закрыть"
     }
   },
-  "emojiPicker": {
-    "groups": {
-      "smileys": "Смайлики и эмоции",
-      "people": "Люди и тело",
-      "animals": "Животные и природа",
-      "food": "Еда и напитки",
-      "travel": "Путешествия и места",
-      "activities": "Занятия",
-      "objects": "Предметы",
-      "symbols": "Символы",
-      "flags": "Флаги"
-    }
-  },
-  "permissionsGate": {
-    "title": "Требуются разрешения",
-    "description": "OpenWhispr нужны некоторые разрешения для работы на этом компьютере.",
-    "continue": "Продолжить"
-  },
-  "apiKeysSection": {
-    "title": "API-ключи",
-    "create": {
-      "expiryOptions": {
-        "never": "Бессрочно",
-        "30days": "30 дней",
-        "60days": "60 дней",
-        "90days": "90 дней",
-        "1year": "1 год"
-      }
-    },
-    "scopes": {
-      "notesRead": "Чтение заметок",
-      "notesWrite": "Создание и редактирование заметок",
-      "transcriptionsRead": "Чтение транскрипций",
-      "dictionaryRead": "Чтение словаря",
-      "dictionaryWrite": "Изменение словаря",
-      "snippetsRead": "Чтение сниппетов",
-      "snippetsWrite": "Изменение сниппетов",
-      "transcriptionsWrite": "Транскрибировать аудио"
-    },
-    "errors": {
-      "loadFailed": "Не удалось загрузить API-ключи"
-    }
-  },
   "embeddedChat": {
     "askPlaceholder": "Спросите о своей заметке",
     "close": "Закрыть чат",
@@ -4916,9 +4534,6 @@
   },
   "transcriptionPreview": {
     "label": "Предпросмотр",
-    "listening": "Слушаю...",
-    "polishing": "Полирую...",
-    "ready": "Готово",
     "copy": "Копировать",
     "copied": "Скопировано",
     "collapse": "Свернуть транскрипцию",
@@ -4938,10 +4553,7 @@
     "enabledDescription": "Диктовки, начатые горячей клавишей перевода, очищаются и затем переводятся перед вставкой",
     "sourceLanguage": "Язык речи",
     "sourceLanguageDescription": "Язык, на котором вы диктуете — «Автоматически» подходит и для смешанной речи",
-    "targetLanguage": "Перевести на",
-    "targetLanguageDescription": "Язык вставляемого текста",
     "targetLanguageMissing": "Выберите целевой язык, чтобы активировать горячую клавишу перевода",
-    "selectLanguage": "Выберите язык…",
     "prompt": {
       "title": "Промпт перевода",
       "description": "Настройте, как модель переводит вашу диктовку"
@@ -5289,10 +4901,6 @@
       "bootstrapMismatch": "Файл начальной настройки не соответствует вашему аккаунту, этому рабочему пространству или его учетным данным.",
       "testLinkOtherWorkspace": "Эта тестовая ссылка относится к другому рабочему пространству. Переключитесь на него и откройте ссылку снова."
     }
-  },
-  "affiliate": {
-    "unavailable": "Не удалось проверить ссылку. Повторите попытку или очистите поле, чтобы продолжить.",
-    "privacy": "Ссылки авторов недоступны при текущих настройках отслеживания. Очистите поле, чтобы продолжить."
   },
   "wrapped": {
     "dialogTitle": "2026 OpenWhispr Wrapped",

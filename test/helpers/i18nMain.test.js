@@ -1,7 +1,11 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
-const { i18nMain, normalizeUiLanguage, SUPPORTED_UI_LANGUAGES } = require("../../src/helpers/i18nMain");
+const {
+  i18nMain,
+  normalizeUiLanguage,
+  SUPPORTED_UI_LANGUAGES,
+} = require("../../src/helpers/i18nMain");
 
 describe("normalizeUiLanguage", () => {
   it("keeps exact supported tags, including underscore zh_CN / zh_TW", () => {
@@ -36,8 +40,8 @@ describe("Ukrainian main-process bundle", () => {
     assert.equal(i18nMain.t("menu.edit", { lng: "uk" }), "Редагування");
     assert.equal(i18nMain.t("window.unavailable", { lng: "uk" }), "Вікно недоступне");
     assert.equal(
-      i18nMain.t("hotkey.updatedVia", { lng: "uk", hotkey: "F8", backend: "GNOME" }),
-      "Гарячу клавішу змінено на F8 (через GNOME)"
+      i18nMain.t("hotkey.errors.registrationFailed", { lng: "uk", hotkey: "F8" }),
+      "Не вдалося зареєструвати «F8». Можливо, її використовує інший застосунок."
     );
     assert.match(i18nMain.t("cleanupPrompt", { lng: "uk", ns: "prompts" }), /слова-паразити/);
   });

@@ -129,28 +129,15 @@
   "hotkey": {
     "errors": {
       "callbackRequired": "设置快捷键需要回调函数",
-      "globeOnlyMac": "Globe 键仅在 macOS 上可用。",
       "fnCombinationUnsupported": "Globe/Fn 键只能单独使用。",
-      "mouseButtonOnlyMac": "鼠标按键快捷键目前仅在 macOS 上受支持。",
       "alreadyRegistered": "\"{{hotkey}}\" 已被其他应用注册。",
-      "osReserved": "\"{{hotkey}}\" 可能被系统保留。",
-      "keyNotInKeymap": "GNOME 无法在当前键盘布局下使用 \"{{hotkey}}\"。请选择其他按键。",
-      "keyReservedByGnome": "GNOME 已将 \"{{hotkey}}\" 用于自身的快捷键。请选择其他按键。",
-      "rightModifierNeedsListener": "\"{{hotkey}}\" 无法在此桌面上使用，其快捷键需要包含一个普通按键。请添加一个按键，例如 Control+Alt+Space。",
       "holdNeedsReleaseKey": "按住说话需要 macOS 能检测到松开的按键：Globe、右侧 Option 之类的右侧按键，或带修饰键的快捷键。点按可用于任何按键。",
-      "holdNeedsRegularKey": "要使用按住模式，请在快捷键中添加一个普通按键，例如 Control+Alt+Space。桌面环境无法检测仅按住修饰键的操作。",
-      "holdNeedsGnomePortal": "要使用按住模式，GNOME 需要全局快捷键门户（GNOME 48 及更高版本自带）。点按无需该门户。",
-      "holdKeyNotRecognized": "要使用按住模式，请选择其他快捷键：OpenWhispr 的按键监听器无法识别 \"{{hotkey}}\" 中的某个按键。点按可以使用此快捷键。",
       "registrationFailed": "无法注册 \"{{hotkey}}\"，该快捷键可能已被其他应用占用。",
-      "windowsKeyListenerMissing": "\"{{hotkey}}\" 需要 Windows 按键监听器，但此安装中缺少该组件。请选择包含普通按键的快捷键。",
-      "updateFailedCheckFormat": "无法将快捷键更新为 \"{{hotkey}}\"，请检查格式是否有效。",
       "trySuggestions": "建议尝试：{{suggestions}}",
       "slotConflict": "此快捷键已用于{{slot}}。",
-      "cosmicConfigReadOnly": "OpenWhispr 无法将快捷键保存到 COSMIC 配置中。请检查 ~/.config/cosmic 是否可写。",
       "updateFailed": "无法更新快捷键：{{error}}"
     },
-    "updated": "快捷键已更新为：{{hotkey}}",
-    "updatedVia": "快捷键已更新为：{{hotkey}}（通过 {{backend}}）"
+    "updated": "快捷键已更新为：{{hotkey}}"
   },
   "systemSettings": {
     "microphone": "请打开系统设置以配置麦克风权限。",
@@ -166,16 +153,11 @@
     "restore": "还原",
     "close": "关闭"
   },
-  "windows": {
-    "pttUnavailable": "OpenWhispr 按键监听器不可用。",
-    "listenerBlocked": "Windows 阻止了 OpenWhispr 按键监听器，杀毒软件可能会这样做。在重启 OpenWhispr 之前，听写将以点按模式使用 \"{{hotkey}}\"，按住模式和仅含修饰键的快捷键均已停用。"
-  },
   "common": {
     "continue": "继续",
     "retry": "重试",
     "back": "返回",
     "next": "下一步",
-    "complete": "完成",
     "reset": "重置",
     "refresh": "刷新",
     "download": "下载",
@@ -184,7 +166,6 @@
     "active": "已激活",
     "managedByOrg": "由您的组织管理",
     "signInRequired": "需要登录",
-    "comingSoon": "即将推出",
     "cloud": "云端",
     "local": "本地",
     "apiKey": "API Key",
@@ -199,7 +180,6 @@
     "close": "关闭",
     "dismiss": "忽略",
     "save": "保存",
-    "create": "创建",
     "delete": "删除",
     "actions": "操作",
     "error": "出了点问题",
@@ -236,8 +216,6 @@
       },
       "assistantHotkey": {
         "title": "设置 OpenWhispr Assistant",
-        "titleLineOne": "设置",
-        "titleLineTwo": "OpenWhispr Assistant",
         "description": "用专属快捷键唤醒能读懂屏幕、深度思考、改写文字并付诸行动的 AI。",
         "highlights": {
           "models": {
@@ -321,7 +299,6 @@
         "typing": "正在输入…"
       },
       "notes": {
-        "title": "用 OpenWhispr Notes 录制会议，无需机器人加入",
         "titleLineOne": "无需机器人即可录制会议",
         "titleLineTwoPrefix": "使用 OpenWhispr",
         "titleLineTwoBrand": "Notes",
@@ -437,7 +414,6 @@
         "downloadInProgress": "下载进行中",
         "cancelDownload": "取消下载 {{model}}",
         "downloads": "模型下载",
-        "downloading": "正在下载… {{progress}}%",
         "verifying": "正在验证",
         "installing": "安装中"
       },
@@ -505,64 +481,25 @@
         }
       }
     },
-    "steps": {
-      "welcome": "欢迎",
-      "setup": "设置",
-      "permissions": "权限",
-      "activation": "听写",
-      "useCase": "关于你",
-      "meeting": "会议",
-      "finish": "完成"
-    },
     "hotkey": {
-      "couldNotRegisterTitle": "无法注册该快捷键",
       "couldNotRegisterDescription": "该组合键可能已被占用，请尝试其他组合。"
     },
-    "setup": {
-      "title": "设置",
-      "description": "选择语言并授予权限",
-      "language": "语言"
-    },
     "permissions": {
-      "title": "权限",
       "microphoneTitle": "麦克风",
       "microphoneDescription": "将你的语音转为文字。按下快捷键之前不会录制任何内容。",
-      "grant": "授权",
       "grantAccess": "授予访问权限",
       "accessibilityTitle": "辅助功能",
       "accessibilityDescription": "将完成的文字直接输入到你正在使用的应用中 — 文档、邮件、聊天。",
-      "testAndGrant": "测试并授权",
-      "requiredForApp": "OpenWhispr 运行所必需的权限",
-      "microphoneRequired": "需要麦克风访问权限",
-      "openSystemSettings": "打开系统设置",
       "systemAudioTitle": "系统音频",
       "systemAudioDescription": "让会议录音机听到通话另一方的声音 — 会议、讲座、播客。你可以稍后在“设置”中开启。",
       "optional": "可选",
       "recommended": "推荐",
       "accessibilityTroubleshooting": "在系统设置 → 辅助功能中，将 OpenWhispr 的开关关闭再重新打开。如果列表中根本没有 OpenWhispr，请点按 + 并从“应用程序”文件夹中添加。还是不行？请发邮件至 support@openwhispr.com。"
     },
-    "transcription": {
-      "title": "转录设置",
-      "description": "选择模式和服务商",
-      "preferredLanguage": "首选语言"
-    },
     "activation": {
-      "title": "听写设置",
-      "description": "配置触发听写的方式",
-      "hotkey": "快捷键",
-      "mode": "模式",
       "tapDescription": "按下开始/停止",
       "holdDescription": "按住说话",
-      "test": "测试",
-      "hotkeyToStartStop": "{{hotkey}} 开始/停止",
-      "holdHotkey": "按住 {{hotkey}}",
-      "textareaPlaceholder": "点击此处，然后使用快捷键进行听写..."
-    },
-    "connectivity": {
-      "title": "无法从该网络连接到 OpenWhispr Cloud",
-      "body": "{{cause}} 你可以切换到本地引擎，或继续并稍后重试。",
-      "useLocal": "使用本地引擎",
-      "continue": "仍然继续"
+      "holdHotkey": "按住 {{hotkey}}"
     },
     "useCase": {
       "title": "你会如何使用 OpenWhispr？",
@@ -597,35 +534,6 @@
           "title": "转写音频文件",
           "description": "上传音频文件进行转写。"
         }
-      },
-      "selectHint": "可多选"
-    },
-    "meeting": {
-      "title": "会议笔记",
-      "description": "捕捉并总结你的会议",
-      "autoDetect": "OpenWhispr 会自动检测你是否在开会，并提议开始记录 — 未经你确认不会录制任何内容。",
-      "hotkeyLabel": "会议快捷键",
-      "hotkeyHint": "可选 — 在任何会议中按下即可立即开始记录。"
-    },
-    "finish": {
-      "title": "一切就绪",
-      "cloudDescription": "你正在使用 OpenWhispr Cloud — 快速、准确、零数据保留，每周免费 2,000 词。希望一切都在本地？可在“设置”中切换到本地处理。",
-      "localDescription": "你已配置本地处理或自带密钥。可随时在“设置”中调整音频处理方式。",
-      "cleanupNote": "AI 文本清理使用合理的默认设置，可随时在“设置”中调整。",
-      "openSettings": "打开设置",
-      "skipForNow": "暂时跳过",
-      "corti": {
-        "title": "你告诉我们你是为临床转写而来",
-        "description": "我们与 Corti 合作 — 临床级语音转文字，准确率最高，并符合 HIPAA。",
-        "createAccount": "创建你的 Corti 账户",
-        "creditBadge": "50 美元免费额度",
-        "regionHint": "选择音频处理地区 — 美国或欧盟。",
-        "llmHint": "语言模型功能也将在 Corti 模型上运行。",
-        "useCorti": "使用 Corti",
-        "skip": "暂不需要",
-        "step1": "在 corti.ai 注册",
-        "step2": "打开 Corti 控制台并创建 API 凭据",
-        "step3": "在下方粘贴 Client ID 和 Secret"
       }
     },
     "permissionGuide": {
@@ -710,7 +618,6 @@
       "showInFolderWindows": "在资源管理器中显示",
       "showInFolderLinux": "在文件管理器中显示",
       "retryTranscription": "重新转录",
-      "retrying": "正在重新转录…",
       "retrySuccess": "转录已更新",
       "retryError": "重新转录失败",
       "retryErrors": {
@@ -748,10 +655,8 @@
     "mode": {
       "cloud": "云端",
       "local": "本地",
-      "enterprise": "企业",
       "localDescription": "在你的设备上运行，完全隐私，离线可用。",
-      "cloudDescription": "通过 API 使用高级模型，快速且强大，需要联网。",
-      "enterpriseDescription": "使用你组织的云服务商凭据。"
+      "cloudDescription": "通过 API 使用高级模型，快速且强大，需要联网。"
     },
     "custom": {
       "endpointWithProtocol": "请输入包含协议的完整 URL（例如 https://server/v1）。",
@@ -760,8 +665,6 @@
       "endpointUnauthorized": "端点拒绝了请求（401/403）。请添加 API Key 或调整服务器认证设置。",
       "endpointTitle": "端点 URL",
       "endpointExamples": "示例：",
-      "ollama": "（Ollama）",
-      "localAi": "（LocalAI）",
       "apiKeyOptional": "API Key（可选）",
       "apiKeyHelp": "可选。作为 Bearer token 用于身份验证，与 OpenAI API Key 无关。",
       "applyAndRefresh": "应用并刷新",
@@ -811,8 +714,6 @@
       "endpointHelp": "指向本地网络中兼容 OpenAI 的服务器（例如 Ollama、LM Studio、vLLM 或 llama-server）。"
     },
     "enterprise": {
-      "title": "企业级提供商",
-      "description": "使用你组织的凭据连接云端提供商。",
       "testConnection": "测试连接",
       "testing": "测试中…",
       "testSuccess": "已连接",
@@ -840,8 +741,7 @@
       "allModels": "{{region}} 的全部模型",
       "modelListError": "无法加载模型。",
       "bedrock": {
-        "ssoHelp": "使用你的 AWS CLI SSO 配置。请确保已运行 'aws sso login'。",
-        "keysHelp": "输入你的 AWS IAM 访问密钥。"
+        "ssoHelp": "使用你的 AWS CLI SSO 配置。请确保已运行 'aws sso login'。"
       },
       "errors": {
         "bedrock": {
@@ -912,8 +812,6 @@
       "usedByNoteRecording": "笔记录音使用 {{model}}。删除后，你需要在下次录音前选择其他转写方式。"
     },
     "parakeet": {
-      "multilingual": "25 种语言",
-      "english": "英语",
       "requiresMacOS": "macOS {{version}}+",
       "unavailable": "不可用"
     },
@@ -938,7 +836,6 @@
     "corti": {
       "clientId": "客户端 ID",
       "clientSecret": "客户端密钥",
-      "apiKey": "API Key",
       "environment": "数据区域",
       "tenant": "租户"
     },
@@ -1012,7 +909,6 @@
         "description": "部分录音内容无法转录。"
       },
       "errorDescriptions": {
-        "dailyLimitReached": "已达今日转录上限。请明天再试或升级你的套餐。",
         "cloudLimitReachedSaved": "你的录音已保存在历史记录中。升级即可转录。",
         "providerRateLimited": "你的转录服务商限制了请求频率。请稍候再试。",
         "openRouterOutOfCredits": "你的 OpenRouter 账户余额不足。请在 openrouter.ai 充值后重试。",
@@ -1146,10 +1042,7 @@
     },
     "permissions": {
       "paths": {
-        "windowsMicrophone": "设置 -> 隐私 -> 麦克风",
-        "linuxSound": "系统声音设置",
         "defaultSound": "系统设置 -> 声音 -> 输入",
-        "linuxPrivacy": "系统隐私设置",
         "defaultPrivacy": "系统设置 -> 隐私与安全 -> 麦克风"
       },
       "micErrors": {
@@ -1174,36 +1067,11 @@
       "micUnavailable": "此环境中麦克风 API 不可用，请重启应用。",
       "titles": {
         "microphoneUnavailable": "麦克风不可用",
-        "microphonePermissionRequired": "需要麦克风权限",
-        "accessibilityNeeded": "需要辅助功能权限",
-        "readyToGo": "准备就绪！",
-        "waylandClipboardMode": "Wayland 上的剪贴板模式",
-        "optionalPasteTool": "可选：安装粘贴工具"
+        "microphonePermissionRequired": "需要麦克风权限"
       },
-      "descriptions": {
-        "accessibilityNeeded": "请在系统设置中授予辅助功能权限，以启用自动粘贴。",
-        "windowsReady": "Windows 无需特殊权限即可自动粘贴，一切就绪！",
-        "linuxReadyWithMethod": "可使用 {{method}} 进行自动粘贴，一切就绪！",
-        "waylandClipboardMode": "此 Wayland 会话不支持自动粘贴。OpenWhispr 会将文本复制到剪贴板，你可以使用 Ctrl+V 粘贴。",
-        "optionalPasteTool": "如需自动粘贴功能，请安装 {{tool}}：\n\n{{installCmd}}{{waylandNote}}\n\n即使不安装，你仍然可以使用 OpenWhispr——文本会被复制到剪贴板，你可以使用 Ctrl+V 粘贴。"
-      },
-      "alerts": {
-        "accessibilityNeeded": "需要辅助功能权限！请在系统设置中授权。"
-      },
-      "notes": {
-        "waylandWtype": "\n\n注意：对于 XWayland 应用，xdotool 也适用。",
-        "waylandXwaylandOnly": "\n\n注意：自动粘贴仅适用于 XWayland 应用。"
-      },
-      "labels": {
-        "defaultPasteTool": "xdotool",
-        "xdotoolXwayland": "xdotool（XWayland 应用）"
-      },
-      "accessibilityTestText": "OpenWhispr 辅助功能测试",
       "warning": {
         "messages": {
-          "macos": "请检查声音设置以选择输入设备",
-          "windows": "请检查 Windows 设置以选择输入设备",
-          "linux": "请检查系统声音设置以选择输入设备"
+          "macos": "请检查声音设置以选择输入设备"
         },
         "soundLabel": "声音",
         "privacyLabel": "隐私"
@@ -1282,10 +1150,6 @@
     "reload": "重新加载",
     "title": "出了点问题"
   },
-  "forgotPassword": {
-    "back": "返回"
-  },
-  "actionPrompt": "动作提示词",
   "hotkeyGuidance": {
     "blockedDescription": "以下快捷方式已被屏蔽，因为它们是常用的系统快捷键。",
     "blockedTitle": "被屏蔽的快捷方式",
@@ -1364,7 +1228,6 @@
     "inputDevice": "输入设备",
     "noBuiltInDetected": "未检测到内置麦克风，正在使用系统默认设备。",
     "preferBuiltIn": {
-      "description": "外接麦克风可能导致延迟或降低转录质量",
       "label": "优先使用内置麦克风"
     },
     "systemDefault": "系统默认",
@@ -1381,35 +1244,6 @@
         "900": "15 分钟"
       }
     }
-  },
-  "pasteToolsInfo": {
-    "checking": "正在检查系统功能...",
-    "installCommands": {
-      "archLinux": "# Arch Linux",
-      "debianUbuntu": "# Debian / Ubuntu",
-      "debianUbuntuPop": "# Debian / Ubuntu / Pop!_OS",
-      "debianUbuntuMint": "# Debian / Ubuntu / Mint",
-      "fedoraRhel": "# Fedora / RHEL",
-      "openSuse": "# openSUSE Tumbleweed / Leap"
-    },
-    "installPrefix": "如需自动粘贴文本，请安装",
-    "methodReady": "用于自动粘贴文本",
-    "noteXwaylandAlso": "注意：对于 XWayland 应用，xdotool 也适用。",
-    "noteXwaylandOnly": "注意：自动粘贴仅适用于 XWayland 应用。",
-    "optionalEnableTitle": "可选：启用自动粘贴",
-    "readyTitle": "自动粘贴已就绪",
-    "recheck": "重新检查",
-    "recheckChecking": "检查中...",
-    "title": "自动粘贴",
-    "usingMethodPrefix": "使用",
-    "waylandClipboardDescription": "此 Wayland 会话不支持自动粘贴。OpenWhispr 会将文本复制到剪贴板，你可以使用 Ctrl+V 手动粘贴。",
-    "waylandClipboardTitle": "Wayland 上的剪贴板模式",
-    "windowsReady": "Windows 原生支持自动粘贴，无需额外设置！",
-    "withoutToolPrefix": "如果不安装此工具，OpenWhispr 会将文本复制到剪贴板，你可以使用 Ctrl+V 手动粘贴。",
-    "wtypeFallbackDescription": "wtype 是此 wlroots 合成器上的首选自动粘贴方式。有备用方案可用，但可能不太可靠。",
-    "xwaylandAppsOnly": "自动粘贴仅适用于 XWayland 应用",
-    "wlClipboardTitle": "安装 wl-clipboard 以粘贴到 Wayland 应用",
-    "wlClipboardDescription": "在此桌面上，Wayland 应用只能通过 wl-copy 读取 OpenWhispr 复制的文本。要将听写内容粘贴到这些应用中，请安装 wl-clipboard："
   },
   "promptStudio": {
     "common": {
@@ -1488,22 +1322,6 @@
         "description": "管理你的套餐、用量和账单。",
         "label": "套餐与账单"
       },
-      "workspaceGeneral": {
-        "label": "常规",
-        "description": "工作区名称和图标"
-      },
-      "workspacePeople": {
-        "label": "人员",
-        "description": "成员和团队"
-      },
-      "workspaceTeamspaces": {
-        "label": "Teamspace",
-        "description": "共享笔记"
-      },
-      "workspaceDeveloper": {
-        "label": "开发者",
-        "description": "工作区 API 密钥"
-      },
       "general": {
         "description": "外观、声音与启动",
         "label": "偏好设置"
@@ -1536,9 +1354,6 @@
     "title": "设置"
   },
   "settingsPage": {
-    "unifiedBilling": {
-      "seatUpdateFailed": "无法更新工作区席位"
-    },
     "aiModels": {
       "customSetup": "自定义设置",
       "customSetupDescription": "使用你自己的服务商和 API Key。",
@@ -1574,10 +1389,6 @@
       "openwhisprCloudDescription": "准确可靠，无需设置。",
       "title": "AI 文本增强",
       "toasts": {
-        "switchedCloud": {
-          "description": "文本增强将使用 OpenWhispr 云端服务。",
-          "title": "已切换到 OpenWhispr 云端"
-        },
         "switchedCustom": {
           "description": "请配置你的服务商和 API Key。",
           "title": "已切换到自定义设置"
@@ -1961,10 +1772,6 @@
       "openwhisprCloudDescription": "准确可靠，无需设置。",
       "title": "语音转文字",
       "toasts": {
-        "switchedCloud": {
-          "description": "转录将使用 OpenWhispr 云端服务。",
-          "title": "已切换到 OpenWhispr 云端"
-        },
         "switchedCustom": {
           "description": "请配置你的服务商和 API Key。",
           "title": "已切换到自定义设置"
@@ -2074,34 +1881,6 @@
         "reserved": "OpenWhispr 会自行设置此请求头。",
         "invalidValue": "此值包含请求头无法携带的字符，例如弯引号。"
       }
-    },
-    "enterpriseCheckout": {
-      "title": "升级到 Enterprise",
-      "description": "选择工作区、席位数量和计费周期。付款将在 Stripe Checkout 中完成。",
-      "allSubscribed": "您拥有的工作区已在 Enterprise 方案或无法在此更改。如需更改方案，请联系销售。",
-      "workspaceLabel": "工作区",
-      "seatsLabel": "席位",
-      "seatsHint_one": "当前已使用 {{count}} 个席位",
-      "seatsHint_other": "当前已使用 {{count}} 个席位",
-      "intervalLabel": "计费周期",
-      "interval": {
-        "monthly": "按月",
-        "annual": "按年"
-      },
-      "proratedCharge": "按比例费用",
-      "prorationNote": "按比例计算的差额将计入下一张账单。",
-      "errors": {
-        "previewFailed": "无法加载升级预览。",
-        "alreadyEnterprise": "该工作区已在 Enterprise 计划中。",
-        "subscriptionInactive": "该工作区的订阅未激活。请更新账单信息后重试。",
-        "priceNotConfigured": "Enterprise 价格暂不可用。请联系销售。"
-      },
-      "priceNote": "最终价格将在结账时显示。",
-      "continueCta": "继续结账",
-      "upgradeDescription": "将 {{workspace}} 从{{plan}}升级到 Enterprise。席位和计费周期保持不变，更改立即生效。",
-      "upgradeCta": "立即升级",
-      "upgradedTitle": "已升级到 Enterprise",
-      "upgradedDescription": "{{workspace}} 现已升级到 Enterprise。"
     }
   },
   "models": {
@@ -2349,7 +2128,6 @@
     },
     "sidebar": {
       "newNote": "新建笔记",
-      "searchNotes": "搜索笔记",
       "templatesAndActions": "模板和操作"
     },
     "spaces": {
@@ -2371,7 +2149,6 @@
         "meetings": "会议",
         "videos": "视频"
       },
-      "title": "文件夹",
       "soon": "即将推出",
       "folderName": "文件夹名称",
       "topLevel": "顶层",
@@ -2416,7 +2193,6 @@
       "asSubtitles": "导出为字幕 (.srt)",
       "asJson": "导出为 JSON (.json)",
       "asTranscriptMarkdown": "导出为 Markdown (.md)",
-      "raw": "原始内容",
       "aiSummary": "AI 摘要",
       "saving": "保存中",
       "transcriptEmptyTitle": "暂无转录",
@@ -2430,11 +2206,9 @@
       "startWriting": "开始书写...",
       "tabToLeave": "按 Esc，再按 Tab 或 Shift+Tab 离开编辑器。",
       "staleIndicator": "内容在增强后已更改",
-      "live": "实时",
       "transcript": "转录",
       "notes": "你的笔记",
       "conversationWillAppear": "对话将显示在这里...",
-      "linkedEvent": "关联日程",
       "noFolder": "无文件夹",
       "participants": "参与者",
       "table": {
@@ -2620,7 +2394,6 @@
       "dropToUpload": "拖放以上传",
       "transcribe": "转录",
       "cancel": "取消",
-      "transcribingCloud": "正在通过云端转录...",
       "transcribingLocal": "正在本地转录...",
       "transcribingProvider": "正在通过 {{provider}} 转录...",
       "cancelTranscription": "取消转录",
@@ -2636,7 +2409,6 @@
       "newFolder": "新建文件夹",
       "folderName": "文件夹名称",
       "create": "创建",
-      "openwhisprCloud": "OpenWhispr Cloud",
       "custom": "自定义",
       "selectFolder": "选择文件夹",
       "transcriptionFailed": "转录失败",
@@ -2646,17 +2418,10 @@
       "noProviderDescription": "添加 API Key 或下载本地模型以开始转录。",
       "noProviderAction": "打开转录设置",
       "fileTooLarge": "此文件超过了 500 MB 的大小限制。",
-      "largeFileNote": "大文件将被分割并平行转录。",
       "chunkProgress": "正在转录第 {{completed}} 部分，共 {{total}} 部分...",
-      "paidPlanRequired": "超过 25 MB 的文件需要付费计划才能使用云端转录。大文件通过 OpenWhispr Cloud 处理，确保可靠、高质量的结果。",
       "byokTooLarge": "第三方 API 密钥仅支持 {{size}} MB 以内的文件。",
       "byokTooLargeDetail": "超过 {{size}} MB 的文件由 OpenWhispr Cloud 负责分割、并行处理和重组——无需依赖第三方服务限制，即可获得可靠的结果。",
-      "byokTooLargeNeedsAccount": "创建账户并升级到付费计划，即可使用 OpenWhispr Cloud 转录更大的文件。",
-      "byokTooLargeNeedsUpgrade": "升级到付费计划，即可使用 OpenWhispr Cloud 转录更大的文件。",
-      "switchToCloudForLargeFiles": "切换到 OpenWhispr Cloud 来转录此文件。",
-      "createAccount": "创建账户",
       "upgrade": "升级",
-      "switchToCloud": "OpenWhispr Cloud",
       "orDivider": "或",
       "urlPlaceholder": "粘贴 YouTube 或音频 URL",
       "urlDownloading": "正在下载音频...",
@@ -2686,15 +2451,13 @@
       "batchSaveFailed": "保存笔记失败",
       "batchUnknownError": "未知错误",
       "removeFromQueue": "从队列中移除",
-      "diarizationRunsLocally": "说话人检测在您的设备上本地运行。",
       "urlSubmit": "添加链接",
       "urlsSkipped": "部分链接无法添加（{{n}} 个）",
       "queueFailed": "{{n}} 个失败",
       "urlFileTooLarge": "文件过大，无法下载。最大大小为 500 MB。",
       "urlYoutubeBlocked": "YouTube 暂时阻止了来自您网络的下载。请稍后重试。",
       "customEndpointInvalid": "自定义转写端点未配置或无效。请在设置中更新。",
-      "streamingOnlyProvider": "该服务商仅支持实时转录。请为文件上传和重试选择其他服务商。",
-      "disabledByOrg": "您的组织已禁用音频上传。"
+      "streamingOnlyProvider": "该服务商仅支持实时转录。请为文件上传和重试选择其他服务商。"
     },
     "meeting": {
       "modelRecovery": {
@@ -2711,8 +2474,6 @@
         "choose": "选择转写方式"
       },
       "title": "会议笔记",
-      "description": "转录与结构化摘要",
-      "back": "返回",
       "unsupportedProvider": "笔记录音无法使用 {{provider}} 进行实时转录。请打开设置，选择本地或支持流式传输的服务商。",
       "noProviderSelected": "尚未为笔记录音选择服务商。请打开设置，选择本地或支持流式传输的服务商。",
       "systemAudioSilent": {
@@ -2928,20 +2689,14 @@
       "them": "对方",
       "unknown": "未知发言者",
       "label": "发言者 {{n}}",
-      "identifyingSpeakers": "正在识别发言者...",
-      "liveAccuracyHint": "正在识别发言者。通话结束后，标签准确性会提升。",
-      "speakersIdentified": "已识别发言者",
       "typeNamePlaceholder": "输入姓名",
       "knownSpeakers": "已知说话者",
       "thisIsMe": "这是我",
       "meetingAttendees": "会议参与者",
-      "assignName": "分配姓名",
       "isThisPerson": "这是{{name}}吗？",
       "selected": "已选 {{n}} 个",
       "assignTo": "分配给…",
       "deselectAll": "取消全选",
-      "confirmed": "已确认",
-      "nameAssigned": "姓名已分配",
       "state": {
         "provisional": "临时",
         "confirmed": "已确认",
@@ -3097,11 +2852,8 @@
       "remove": "删除 {{trigger}}",
       "editTitle": "编辑片段",
       "dialogDescription": "当你说出触发词时，它会被替换为你保存的文本。",
-      "triggerLabel": "触发词",
       "triggerPlaceholder": "例如：我的日程链接",
-      "replacementLabel": "替换文本",
       "replacementPlaceholder": "说出触发词时插入的文本…",
-      "variablesLabel": "插入",
       "create": "创建片段",
       "duplicate": "已存在使用此触发词的片段",
       "emptyTitle": "同样的话，只说",
@@ -3114,7 +2866,6 @@
         "signoffTrigger": "签名",
         "signoffText": "祝好，Alex · alex@example.com"
       },
-      "addPlaceholder": "添加触发词——“我的日程链接”“签名”",
       "whenISay": "当我说出",
       "insertTextLabel": "插入文本",
       "slashHint": "输入 / 插入变量",
@@ -3161,7 +2912,6 @@
     "emptyDescription": "添加希望{{agentName}}始终识别正确的词：名字、工具、缩写。",
     "addFirstWord": "添加第一个词",
     "importList": "导入列表",
-    "importMenu": "导入",
     "importFromDragon": "从 Dragon 导入",
     "dragonImport": {
       "title": "从 Dragon 导入",
@@ -3225,8 +2975,6 @@
     }
   },
   "insights": {
-    "title": "统计",
-    "description": "私密查看你的听写习惯与坚持情况。",
     "wordsSpoken": "已听写字数",
     "currentStreak": "当前连续天数",
     "wordsPerMinute": "每分钟字数",
@@ -3240,7 +2988,6 @@
     "longestStreak_other": "最长：{{count}} 天",
     "wpmCoverage": "基于 {{count}}% 已测量的字数",
     "activity": "听写活跃度",
-    "activityDescription": "过去 6 个月内听写的字数",
     "activityLabel": "6 个月听写活跃度热力图",
     "activityLess": "较少",
     "activityMore": "较多",
@@ -3277,7 +3024,6 @@
     "allArchived": "所有聊天均已归档",
     "noConversationsDescription": "与助手的聊天会显示在这里。",
     "loadFailed": "无法加载聊天记录",
-    "noResults": "没有匹配的对话",
     "today": "今天",
     "yesterday": "昨天",
     "previousWeek": "最近 7 天",
@@ -3286,11 +3032,7 @@
     "unarchive": "取消归档",
     "delete": "删除",
     "deleteConfirm": "此对话将被永久删除，无法撤消。",
-    "editTitle": "双击编辑标题",
-    "untitled": "无标题",
     "searchChats": "搜索聊天",
-    "searchTitle": "搜索对话",
-    "searchDescription": "搜索所有对话",
     "inputPlaceholder": "随便问点什么...",
     "sourceNote": {
       "from": "来自",
@@ -3356,27 +3098,16 @@
         "title": "快捷键已更改",
         "description": "\"{{original}}\" 不可用，已改用 \"{{fallback}}\"。您可以在设置中更改。"
       },
-      "keyListenerBlocked": {
-        "title": "按键监听器已被阻止"
-      },
       "hotkeyUnavailable": {
         "title": "快捷键不可用",
         "description": "无法注册所选快捷键。请在设置中选择其他快捷键。"
       },
       "addedToDict": "已将 {{words}} 添加到你的词典",
       "undo": "撤消",
-      "accessibilityMissing": {
-        "title": "需要辅助功能权限",
-        "description": "OpenWhispr 需要辅助功能权限来检测快捷键和粘贴文本。请在控制面板中启用。"
-      },
       "gpuFallback": {
         "title": "GPU 加速不可用",
         "description": "OpenWhispr 已切换为 CPU 转录。",
         "retry": "重试 GPU"
-      },
-      "gpuPackMigration": {
-        "title": "需要重新下载 GPU 加速包",
-        "description": "此版本无法使用之前的 GPU 加速包（{{packs}}）。请在设置中重新下载以重新启用 GPU 加速。"
       },
       "cleanupFailed": {
         "title": "清理失败",
@@ -3384,7 +3115,6 @@
       }
     },
     "mic": {
-      "hotkeyToSpeak": "{{hotkey}} 说话",
       "recording": "录音中...",
       "processing": "处理中...",
       "waitingForMicrophone": "等待麦克风…"
@@ -3717,7 +3447,6 @@
     "waitingForAnswer": "等待回答"
   },
   "integrations": {
-    "apiAccessDisabled": "您的组织已关闭 API 和 MCP 访问权限。",
     "title": "集成",
     "googleCalendar": {
       "title": "Google 日历",
@@ -3784,18 +3513,6 @@
       "viewPlans": "查看套餐",
       "useWith": "密钥可用于"
     },
-    "mcp": {
-      "description": "在 Claude、ChatGPT 和 Cursor 中与你的笔记一起聊天、搜索和工作。",
-      "step1": "在你的 AI 工具中，使用公开 URL 添加 OpenWhispr MCP",
-      "proRequired": "升级到付费计划，以将 OpenWhispr 连接到 Claude、ChatGPT 和 Cursor。",
-      "worksWith": "支持",
-      "copyUrl": "复制 MCP URL",
-      "copied": "已复制",
-      "oauthTitle": "通过 OAuth 登录",
-      "oauthDescription": "在支持 OAuth 的客户端中添加服务器 URL，然后登录 OpenWhispr 并授权访问。无需 API 密钥。",
-      "apiKeyTitle": "使用 API 密钥",
-      "apiKeyDescription": "对于支持请求标头的客户端，请创建具有所需权限的个人 API 密钥，并使用以下标头。"
-    },
     "plan": {
       "title": "您的方案",
       "current": "当前",
@@ -3820,8 +3537,7 @@
         "connectors": "连接器",
         "skills": "技能",
         "calendars": "日历",
-        "api": "API 密钥",
-        "mcp": "MCP 服务器"
+        "api": "API 密钥"
       }
     },
     "connectors": {
@@ -4704,36 +4420,7 @@
       "removed": "移除：",
       "update": "更新技能",
       "skippedUpdate": "已跳过，技能未更改。"
-    },
-    "code": {
-      "paste": "粘贴到应用",
-      "pasteNote": "粘贴时不会按 Enter 键，由您决定何时运行。",
-      "pasted": "已粘贴",
-      "pasteFailed": "无法粘贴，文本已在您的剪贴板中。"
     }
-  },
-  "calendar": {
-    "title": "Google 日历",
-    "status": "状态",
-    "connected": "已连接",
-    "disconnected": "未连接",
-    "notConnectedDescription": "连接以检测和录制会议",
-    "connectCta": {
-      "title": "日历集成",
-      "description": "自动检测会议并录制转录"
-    },
-    "connect": "连接 Google 日历",
-    "connecting": "连接中...",
-    "disconnect": "断开连接",
-    "disconnecting": "断开中...",
-    "sync": "同步",
-    "syncing": "同步中...",
-    "calendarsTitle": "日历",
-    "upcomingTitle": "即将到来",
-    "noUpcoming": "没有即将到来的事件",
-    "meetingStarting": "会议即将开始",
-    "today": "今天",
-    "tomorrow": "明天"
   },
   "upcoming": {
     "now": "进行中",
@@ -4754,30 +4441,6 @@
     "connectCalendarDescription": "无需离开 OpenWhispr 即可查看并加入您的会议。",
     "finishInBrowser": "请在浏览器中完成连接…"
   },
-  "notesView": {
-    "searchPlaceholder": "搜索笔记…",
-    "newNote": "新建笔记",
-    "empty": {
-      "title": "暂无笔记",
-      "description": "创建你的第一条笔记开始使用。"
-    },
-    "searchEmpty": {
-      "title": "无结果",
-      "description": "未找到与“{{query}}”匹配的笔记。"
-    },
-    "noteType": {
-      "personal": "个人",
-      "meeting": "会议",
-      "upload": "上传"
-    }
-  },
-  "noteEditor": {
-    "saved": "已保存",
-    "deleteNote": "删除笔记",
-    "deleteConfirmTitle": "删除笔记？",
-    "deleteConfirmDescription": "此笔记将被永久删除，无法恢复。",
-    "deleteConfirm": "删除"
-  },
   "commandSearch": {
     "allSpaces": "所有空间",
     "title": "搜索",
@@ -4796,49 +4459,6 @@
       "dismiss": "关闭"
     }
   },
-  "emojiPicker": {
-    "groups": {
-      "smileys": "表情与情感",
-      "people": "人物与身体",
-      "animals": "动物与自然",
-      "food": "食物与饮料",
-      "travel": "旅行与地点",
-      "activities": "活动",
-      "objects": "物品",
-      "symbols": "符号",
-      "flags": "旗帜"
-    }
-  },
-  "permissionsGate": {
-    "title": "需要权限",
-    "description": "OpenWhispr 需要一些权限才能在此电脑上正常运行。",
-    "continue": "继续"
-  },
-  "apiKeysSection": {
-    "title": "API 密钥",
-    "create": {
-      "expiryOptions": {
-        "never": "永不过期",
-        "30days": "30 天",
-        "60days": "60 天",
-        "90days": "90 天",
-        "1year": "1 年"
-      }
-    },
-    "scopes": {
-      "notesRead": "读取笔记",
-      "notesWrite": "创建和编辑笔记",
-      "transcriptionsRead": "读取转录",
-      "dictionaryRead": "读取词典",
-      "dictionaryWrite": "编辑词典",
-      "snippetsRead": "读取片段",
-      "snippetsWrite": "编辑片段",
-      "transcriptionsWrite": "转录音频"
-    },
-    "errors": {
-      "loadFailed": "无法加载 API 密钥"
-    }
-  },
   "embeddedChat": {
     "askPlaceholder": "询问关于笔记的任何问题",
     "close": "关闭聊天",
@@ -4848,9 +4468,6 @@
   },
   "transcriptionPreview": {
     "label": "预览",
-    "listening": "正在聆听...",
-    "polishing": "正在润色...",
-    "ready": "就绪",
     "copy": "复制",
     "copied": "已复制",
     "collapse": "折叠转录",
@@ -4870,10 +4487,7 @@
     "enabledDescription": "通过翻译快捷键开始的听写会先整理再翻译，然后粘贴",
     "sourceLanguage": "口语语言",
     "sourceLanguageDescription": "你听写时使用的语言——自动检测也能处理混合语言听写",
-    "targetLanguage": "翻译为",
-    "targetLanguageDescription": "粘贴文本的语言",
     "targetLanguageMissing": "请选择目标语言以启用翻译快捷键",
-    "selectLanguage": "选择语言…",
     "prompt": {
       "title": "翻译提示词",
       "description": "自定义模型翻译听写内容的方式"
@@ -5221,10 +4835,6 @@
       "bootstrapMismatch": "引导文件与您的账号、此工作区或其配置的凭据不匹配。",
       "testLinkOtherWorkspace": "此测试链接对应的是其他工作区。请切换到该工作区，然后重新打开链接。"
     }
-  },
-  "affiliate": {
-    "unavailable": "无法检查此链接。请重试，或清空输入框以继续。",
-    "privacy": "当前跟踪设置不支持创作者链接。请清空输入框以继续。"
   },
   "wrapped": {
     "dialogTitle": "2026 OpenWhispr Wrapped",

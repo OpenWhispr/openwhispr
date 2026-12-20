@@ -129,28 +129,15 @@
   "hotkey": {
     "errors": {
       "callbackRequired": "設定快捷鍵需要回呼函式",
-      "globeOnlyMac": "Globe 鍵僅在 macOS 上可用。",
       "fnCombinationUnsupported": "Globe/Fn 鍵只能單獨使用。",
-      "mouseButtonOnlyMac": "滑鼠按鍵快捷鍵目前僅在 macOS 上受支援。",
       "alreadyRegistered": "\"{{hotkey}}\" 已被其他應用程式註冊。",
-      "osReserved": "\"{{hotkey}}\" 可能被你的作業系統保留。",
-      "keyNotInKeymap": "GNOME 無法在目前的鍵盤配置下使用 \"{{hotkey}}\"。請選擇其他按鍵。",
-      "keyReservedByGnome": "GNOME 已將 \"{{hotkey}}\" 用於自身的快捷鍵。請選擇其他按鍵。",
-      "rightModifierNeedsListener": "\"{{hotkey}}\" 無法在此桌面上使用，其快捷鍵需要包含一個一般按鍵。請加入一個按鍵，例如 Control+Alt+Space。",
       "holdNeedsReleaseKey": "按住說話需要 macOS 能偵測到放開的按鍵：Globe、右側 Option 之類的右側按鍵，或帶修飾鍵的快速鍵。點按可用於任何按鍵。",
-      "holdNeedsRegularKey": "要使用按住模式，請在快捷鍵中加入一個一般按鍵，例如 Control+Alt+Space。桌面環境無法偵測僅按住修飾鍵的操作。",
-      "holdNeedsGnomePortal": "要使用按住模式，GNOME 需要全域快捷鍵入口（GNOME 48 及更新版本內建）。點按不需要它。",
-      "holdKeyNotRecognized": "要使用按住模式，請選擇其他快捷鍵：OpenWhispr 的按鍵監聽程式無法辨識「{{hotkey}}」中的某個按鍵。點按可以使用此快捷鍵。",
       "registrationFailed": "無法註冊「{{hotkey}}」。可能已被其他應用程式使用。",
-      "windowsKeyListenerMissing": "「{{hotkey}}」需要 Windows 按鍵監聽程式，但此安裝中缺少該元件。請選擇包含一般按鍵的快捷鍵。",
-      "updateFailedCheckFormat": "無法將快速鍵更新為「{{hotkey}}」。請檢查格式是否有效。",
       "trySuggestions": "試試看：{{suggestions}}",
       "slotConflict": "此快捷鍵已用於{{slot}}。",
-      "cosmicConfigReadOnly": "OpenWhispr 無法將快捷鍵儲存至 COSMIC 設定檔。請確認 ~/.config/cosmic 具有寫入權限。",
       "updateFailed": "無法更新快捷鍵：{{error}}"
     },
-    "updated": "快捷鍵已更新為：{{hotkey}}",
-    "updatedVia": "快捷鍵已更新為：{{hotkey}}（透過 {{backend}}）"
+    "updated": "快捷鍵已更新為：{{hotkey}}"
   },
   "systemSettings": {
     "microphone": "請開啟系統設定來配置麥克風權限。",
@@ -166,16 +153,11 @@
     "restore": "還原",
     "close": "關閉"
   },
-  "windows": {
-    "pttUnavailable": "OpenWhispr 按鍵監聽程式無法使用。",
-    "listenerBlocked": "Windows 封鎖了 OpenWhispr 按鍵監聽程式，防毒軟體可能會這樣做。在重新啟動 OpenWhispr 之前，聽寫將以點按模式使用 \"{{hotkey}}\"，按住模式和僅含修飾鍵的快捷鍵皆已停用。"
-  },
   "common": {
     "continue": "繼續",
     "retry": "重試",
     "back": "返回",
     "next": "下一步",
-    "complete": "完成",
     "reset": "重設",
     "refresh": "重新整理",
     "download": "下載",
@@ -184,7 +166,6 @@
     "active": "使用中",
     "managedByOrg": "由您的組織管理",
     "signInRequired": "需要登入",
-    "comingSoon": "即將推出",
     "cloud": "雲端",
     "local": "本機",
     "apiKey": "API Key",
@@ -199,7 +180,6 @@
     "close": "關閉",
     "dismiss": "忽略",
     "save": "儲存",
-    "create": "建立",
     "delete": "刪除",
     "actions": "操作",
     "error": "發生錯誤",
@@ -236,8 +216,6 @@
       },
       "assistantHotkey": {
         "title": "設定 OpenWhispr Assistant",
-        "titleLineOne": "設定",
-        "titleLineTwo": "OpenWhispr Assistant",
         "description": "用專屬快捷鍵喚醒能讀懂螢幕、深度思考、改寫文字並付諸行動的 AI。",
         "highlights": {
           "models": {
@@ -321,7 +299,6 @@
         "typing": "正在輸入…"
       },
       "notes": {
-        "title": "用 OpenWhispr Notes 錄製會議，無需機器人加入",
         "titleLineOne": "不需機器人也能錄製會議",
         "titleLineTwoPrefix": "使用 OpenWhispr",
         "titleLineTwoBrand": "Notes",
@@ -437,7 +414,6 @@
         "downloadInProgress": "下載進行中",
         "cancelDownload": "取消下載 {{model}}",
         "downloads": "模型下載",
-        "downloading": "正在下載… {{progress}}%",
         "verifying": "正在驗證",
         "installing": "安裝中"
       },
@@ -505,64 +481,25 @@
         }
       }
     },
-    "steps": {
-      "welcome": "歡迎",
-      "setup": "設定",
-      "permissions": "權限",
-      "activation": "聽寫",
-      "useCase": "關於你",
-      "meeting": "會議",
-      "finish": "完成"
-    },
     "hotkey": {
-      "couldNotRegisterTitle": "無法註冊該快捷鍵",
       "couldNotRegisterDescription": "該組合鍵可能已被使用。請嘗試其他組合。"
     },
-    "setup": {
-      "title": "設定",
-      "description": "選擇語言並授予權限",
-      "language": "語言"
-    },
     "permissions": {
-      "title": "權限",
       "microphoneTitle": "麥克風",
       "microphoneDescription": "將你的語音轉為文字。按下快捷鍵之前不會錄製任何內容。",
-      "grant": "授權",
       "grantAccess": "授予存取權限",
       "accessibilityTitle": "輔助使用",
       "accessibilityDescription": "將完成的文字直接輸入到你正在使用的應用程式 — 文件、郵件、聊天。",
-      "testAndGrant": "測試並授權",
-      "requiredForApp": "OpenWhispr 運作所需",
-      "microphoneRequired": "需要麥克風存取權限",
-      "openSystemSettings": "打開系統設定",
       "systemAudioTitle": "系統音訊",
       "systemAudioDescription": "讓會議錄音機聽到通話另一方的聲音 — 會議、講座、Podcast。你可以稍後在「設定」中開啟。",
       "optional": "可選",
       "recommended": "建議",
       "accessibilityTroubleshooting": "在系統設定 → 輔助使用中，將 OpenWhispr 的開關關閉再重新開啟。如果清單中根本沒有 OpenWhispr，請點按 + 並從「應用程式」資料夾加入。還是不行？請寄信至 support@openwhispr.com。"
     },
-    "transcription": {
-      "title": "轉錄設定",
-      "description": "選擇模式和服務供應商",
-      "preferredLanguage": "偏好語言"
-    },
     "activation": {
-      "title": "聽寫設定",
-      "description": "設定觸發語音輸入的方式",
-      "hotkey": "快捷鍵",
-      "mode": "模式",
       "tapDescription": "按一下開始/停止",
       "holdDescription": "按住時說話",
-      "test": "測試",
-      "hotkeyToStartStop": "{{hotkey}} 開始/停止",
-      "holdHotkey": "按住 {{hotkey}}",
-      "textareaPlaceholder": "點擊這裡，然後使用快捷鍵開始語音輸入..."
-    },
-    "connectivity": {
-      "title": "無法從此網路連線到 OpenWhispr Cloud",
-      "body": "{{cause}} 你可以切換到本機引擎，或繼續並稍後再試。",
-      "useLocal": "使用本機引擎",
-      "continue": "仍然繼續"
+      "holdHotkey": "按住 {{hotkey}}"
     },
     "useCase": {
       "title": "你會如何使用 OpenWhispr？",
@@ -597,35 +534,6 @@
           "title": "轉寫音訊檔案",
           "description": "上傳音訊檔案進行轉寫。"
         }
-      },
-      "selectHint": "可複選"
-    },
-    "meeting": {
-      "title": "會議筆記",
-      "description": "擷取並總結你的會議",
-      "autoDetect": "OpenWhispr 會自動偵測你是否正在開會，並提議開始記錄 — 未經你確認不會錄製任何內容。",
-      "hotkeyLabel": "會議快捷鍵",
-      "hotkeyHint": "選填 — 在任何會議中按下即可立即開始記錄。"
-    },
-    "finish": {
-      "title": "一切就緒",
-      "cloudDescription": "你正在使用 OpenWhispr Cloud — 快速、準確、零資料保留，每週免費 2,000 字。希望一切都在裝置上？可在「設定」中切換到本機處理。",
-      "localDescription": "你已設定本機處理或自備金鑰。可隨時在「設定」中調整音訊處理方式。",
-      "cleanupNote": "AI 文字清理使用合理的預設值，可隨時在「設定」中調整。",
-      "openSettings": "開啟設定",
-      "skipForNow": "暫時略過",
-      "corti": {
-        "title": "你告訴我們你是為臨床轉寫而來",
-        "description": "我們與 Corti 合作 — 臨床級語音轉文字，準確率最高，並符合 HIPAA。",
-        "createAccount": "建立你的 Corti 帳戶",
-        "creditBadge": "50 美元免費額度",
-        "regionHint": "選擇音訊處理地區 — 美國或歐盟。",
-        "llmHint": "語言模型功能也會在 Corti 模型上執行。",
-        "useCorti": "使用 Corti",
-        "skip": "暫時不用",
-        "step1": "在 corti.ai 註冊",
-        "step2": "開啟 Corti 控制台並建立 API 憑證",
-        "step3": "在下方貼上 Client ID 和 Secret"
       }
     },
     "permissionGuide": {
@@ -710,7 +618,6 @@
       "showInFolderWindows": "在檔案總管中顯示",
       "showInFolderLinux": "在檔案管理員中顯示",
       "retryTranscription": "重新轉錄",
-      "retrying": "正在重新轉錄…",
       "retrySuccess": "轉錄已更新",
       "retryError": "重新轉錄失敗",
       "retryErrors": {
@@ -748,10 +655,8 @@
     "mode": {
       "cloud": "雲端",
       "local": "本機",
-      "enterprise": "企業",
       "localDescription": "在你的裝置上執行。完全私密，可離線使用。",
-      "cloudDescription": "透過 API 使用進階模型。快速且強大，需要網路。",
-      "enterpriseDescription": "使用你組織的雲端服務商憑證。"
+      "cloudDescription": "透過 API 使用進階模型。快速且強大，需要網路。"
     },
     "custom": {
       "endpointWithProtocol": "請輸入包含通訊協定的完整 URL（例如 https://server/v1）。",
@@ -760,8 +665,6 @@
       "endpointUnauthorized": "端點拒絕了請求（401/403）。請新增 API Key 或調整伺服器驗證設定。",
       "endpointTitle": "端點 URL",
       "endpointExamples": "範例：",
-      "ollama": "（Ollama）",
-      "localAi": "（LocalAI）",
       "apiKeyOptional": "API Key（選填）",
       "apiKeyHelp": "選填。作為 Bearer token 傳送以進行驗證。這與你的 OpenAI API Key 無關。",
       "applyAndRefresh": "套用並重新整理",
@@ -811,8 +714,6 @@
       "endpointHelp": "指向本地網路中相容 OpenAI 的伺服器（例如 Ollama、LM Studio、vLLM 或 llama-server）。"
     },
     "enterprise": {
-      "title": "企業級提供商",
-      "description": "使用你組織的憑證連線到雲端提供商。",
       "testConnection": "測試連線",
       "testing": "測試中…",
       "testSuccess": "已連線",
@@ -840,8 +741,7 @@
       "allModels": "{{region}} 的全部模型",
       "modelListError": "無法載入模型。",
       "bedrock": {
-        "ssoHelp": "使用你的 AWS CLI SSO 設定。請確保已執行 'aws sso login'。",
-        "keysHelp": "輸入你的 AWS IAM 存取金鑰。"
+        "ssoHelp": "使用你的 AWS CLI SSO 設定。請確保已執行 'aws sso login'。"
       },
       "errors": {
         "bedrock": {
@@ -912,8 +812,6 @@
       "usedByNoteRecording": "筆記錄音使用 {{model}}。刪除後，你需要在下次錄音前選擇其他轉錄方式。"
     },
     "parakeet": {
-      "multilingual": "25 種語言",
-      "english": "英文",
       "requiresMacOS": "macOS {{version}}+",
       "unavailable": "無法使用"
     },
@@ -938,7 +836,6 @@
     "corti": {
       "clientId": "用戶端 ID",
       "clientSecret": "用戶端密鑰",
-      "apiKey": "API Key",
       "environment": "資料區域",
       "tenant": "租戶"
     },
@@ -1012,7 +909,6 @@
         "description": "部分錄音內容無法轉錄。"
       },
       "errorDescriptions": {
-        "dailyLimitReached": "已達今日的轉錄上限。請明天再試或升級你的方案。",
         "cloudLimitReachedSaved": "你的錄音已儲存在歷史記錄中。升級即可轉錄。",
         "providerRateLimited": "你的轉錄服務商限制了請求頻率。請稍候再試。",
         "openRouterOutOfCredits": "你的 OpenRouter 帳戶餘額不足。請在 openrouter.ai 儲值後再試一次。",
@@ -1146,10 +1042,7 @@
     },
     "permissions": {
       "paths": {
-        "windowsMicrophone": "設定 -> 隱私權 -> 麥克風",
-        "linuxSound": "你的系統音效設定",
         "defaultSound": "系統設定 -> 聲音 -> 輸入",
-        "linuxPrivacy": "你的系統隱私權設定",
         "defaultPrivacy": "系統設定 -> 隱私權與安全性 -> 麥克風"
       },
       "micErrors": {
@@ -1174,36 +1067,11 @@
       "micUnavailable": "此環境中無法使用麥克風 API。請重新啟動應用程式。",
       "titles": {
         "microphoneUnavailable": "麥克風無法使用",
-        "microphonePermissionRequired": "需要麥克風權限",
-        "accessibilityNeeded": "需要輔助使用權限",
-        "readyToGo": "準備就緒！",
-        "waylandClipboardMode": "Wayland 剪貼簿模式",
-        "optionalPasteTool": "選用：安裝貼上工具"
+        "microphonePermissionRequired": "需要麥克風權限"
       },
-      "descriptions": {
-        "accessibilityNeeded": "請在系統設定中授予輔助使用權限，以啟用自動貼上功能。",
-        "windowsReady": "Windows 不需要特殊權限即可自動貼上。一切就緒！",
-        "linuxReadyWithMethod": "已使用 {{method}} 啟用自動貼上。一切就緒！",
-        "waylandClipboardMode": "此 Wayland 工作階段不支援自動貼上。OpenWhispr 會將文字複製到剪貼簿，你可以使用 Ctrl+V 貼上。",
-        "optionalPasteTool": "如需自動貼上，請安裝 {{tool}}：\n\n{{installCmd}}{{waylandNote}}\n\n沒有安裝也可以使用 OpenWhispr，文字會複製到剪貼簿，你可以使用 Ctrl+V 貼上。"
-      },
-      "alerts": {
-        "accessibilityNeeded": "需要輔助使用權限！請在系統設定中授權。"
-      },
-      "notes": {
-        "waylandWtype": "\n\n注意：XWayland 應用程式也可使用 xdotool。",
-        "waylandXwaylandOnly": "\n\n注意：自動貼上僅適用於 XWayland 應用程式。"
-      },
-      "labels": {
-        "defaultPasteTool": "xdotool",
-        "xdotoolXwayland": "xdotool（XWayland 應用程式）"
-      },
-      "accessibilityTestText": "OpenWhispr 輔助使用測試",
       "warning": {
         "messages": {
-          "macos": "請檢查聲音設定以選擇輸入裝置",
-          "windows": "請檢查 Windows 設定以選擇輸入裝置",
-          "linux": "請檢查系統音效設定以選擇輸入裝置"
+          "macos": "請檢查聲音設定以選擇輸入裝置"
         },
         "soundLabel": "聲音",
         "privacyLabel": "隱私權"
@@ -1282,10 +1150,6 @@
     "reload": "重新載入",
     "title": "發生錯誤"
   },
-  "forgotPassword": {
-    "back": "返回"
-  },
-  "actionPrompt": "動作提示詞",
   "hotkeyGuidance": {
     "blockedDescription": "這些快捷鍵已被封鎖，因為它們通常是系統保留的。",
     "blockedTitle": "已封鎖的快捷鍵",
@@ -1364,7 +1228,6 @@
     "inputDevice": "輸入裝置",
     "noBuiltInDetected": "未偵測到內建麥克風。使用系統預設裝置。",
     "preferBuiltIn": {
-      "description": "外接麥克風可能造成延遲或降低轉錄品質",
       "label": "優先使用內建麥克風"
     },
     "systemDefault": "系統預設",
@@ -1381,35 +1244,6 @@
         "900": "15 分鐘"
       }
     }
-  },
-  "pasteToolsInfo": {
-    "checking": "正在檢查系統功能...",
-    "installCommands": {
-      "archLinux": "# Arch Linux",
-      "debianUbuntu": "# Debian / Ubuntu",
-      "debianUbuntuPop": "# Debian / Ubuntu / Pop!_OS",
-      "debianUbuntuMint": "# Debian / Ubuntu / Mint",
-      "fedoraRhel": "# Fedora / RHEL",
-      "openSuse": "# openSUSE Tumbleweed / Leap"
-    },
-    "installPrefix": "如需自動貼上文字，請安裝",
-    "methodReady": "用於自動貼上文字",
-    "noteXwaylandAlso": "注意：XWayland 應用程式也可使用 xdotool。",
-    "noteXwaylandOnly": "注意：自動貼上僅適用於 XWayland 應用程式。",
-    "optionalEnableTitle": "選用：啟用自動貼上",
-    "readyTitle": "自動貼上已就緒",
-    "recheck": "重新檢查",
-    "recheckChecking": "檢查中...",
-    "title": "自動貼上",
-    "usingMethodPrefix": "使用",
-    "waylandClipboardDescription": "此 Wayland 工作階段不支援自動貼上。OpenWhispr 會將文字複製到剪貼簿，你可以使用 Ctrl+V 手動貼上。",
-    "waylandClipboardTitle": "Wayland 剪貼簿模式",
-    "windowsReady": "Windows 內建支援自動貼上。不需要額外設定！",
-    "withoutToolPrefix": "若未安裝此工具，OpenWhispr 會將文字複製到剪貼簿。你可以使用 Ctrl+V 手動貼上。",
-    "wtypeFallbackDescription": "wtype 是此 wlroots 合成器上的首選自動貼上方式。有備用方案可用，但可能較不可靠。",
-    "xwaylandAppsOnly": "自動貼上僅適用於 XWayland 應用程式",
-    "wlClipboardTitle": "安裝 wl-clipboard 以貼上到 Wayland 應用程式",
-    "wlClipboardDescription": "在此桌面上，Wayland 應用程式只能透過 wl-copy 讀取 OpenWhispr 複製的文字。若要將聽寫內容貼上到這些應用程式，請安裝 wl-clipboard："
   },
   "promptStudio": {
     "common": {
@@ -1488,22 +1322,6 @@
         "description": "管理你的方案、用量和帳單。",
         "label": "方案與帳單"
       },
-      "workspaceGeneral": {
-        "label": "一般",
-        "description": "工作區名稱與圖示"
-      },
-      "workspacePeople": {
-        "label": "人員",
-        "description": "成員與團隊"
-      },
-      "workspaceTeamspaces": {
-        "label": "Teamspace",
-        "description": "共享筆記"
-      },
-      "workspaceDeveloper": {
-        "label": "開發者",
-        "description": "工作區 API 金鑰"
-      },
       "general": {
         "description": "外觀、音效與啟動",
         "label": "偏好設定"
@@ -1536,9 +1354,6 @@
     "title": "設定"
   },
   "settingsPage": {
-    "unifiedBilling": {
-      "seatUpdateFailed": "無法更新工作區席次"
-    },
     "aiModels": {
       "customSetup": "自訂設定",
       "customSetupDescription": "使用你自己的供應商和 API Key。",
@@ -1574,10 +1389,6 @@
       "openwhisprCloudDescription": "準確可靠，無需設定。",
       "title": "AI 文字增強",
       "toasts": {
-        "switchedCloud": {
-          "description": "文字增強將使用 OpenWhispr 雲端服務。",
-          "title": "已切換至 OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "設定你自己的供應商和 API Key。",
           "title": "已切換至自訂設定"
@@ -1961,10 +1772,6 @@
       "openwhisprCloudDescription": "準確可靠，無需設定。",
       "title": "語音轉文字",
       "toasts": {
-        "switchedCloud": {
-          "description": "轉錄將使用 OpenWhispr 雲端服務。",
-          "title": "已切換至 OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "設定你自己的供應商和 API Key。",
           "title": "已切換至自訂設定"
@@ -2074,34 +1881,6 @@
         "reserved": "OpenWhispr 會自行設定此標頭。",
         "invalidValue": "此值包含標頭無法攜帶的字元，例如彎引號。"
       }
-    },
-    "enterpriseCheckout": {
-      "title": "升級至 Enterprise",
-      "description": "選擇工作區、席位數量與計費週期。付款將在 Stripe Checkout 中完成。",
-      "allSubscribed": "您擁有的工作區已是 Enterprise 方案或無法在此變更。如需變更方案，請聯絡銷售團隊。",
-      "workspaceLabel": "工作區",
-      "seatsLabel": "席位",
-      "seatsHint_one": "目前已使用 {{count}} 個席位",
-      "seatsHint_other": "目前已使用 {{count}} 個席位",
-      "intervalLabel": "計費週期",
-      "interval": {
-        "monthly": "按月",
-        "annual": "按年"
-      },
-      "proratedCharge": "按比例費用",
-      "prorationNote": "按比例計算的差額將計入下一張帳單。",
-      "errors": {
-        "previewFailed": "無法載入升級預覽。",
-        "alreadyEnterprise": "該工作區已在 Enterprise 方案中。",
-        "subscriptionInactive": "該工作區的訂閱未啟用。請更新帳單資訊後重試。",
-        "priceNotConfigured": "Enterprise 價格暫不可用。請聯絡銷售。"
-      },
-      "priceNote": "最終價格將在結帳時顯示。",
-      "continueCta": "繼續結帳",
-      "upgradeDescription": "將 {{workspace}} 從{{plan}}升級至 Enterprise。席位與計費週期維持不變，變更立即生效。",
-      "upgradeCta": "立即升級",
-      "upgradedTitle": "已升級至 Enterprise",
-      "upgradedDescription": "{{workspace}} 現已升級至 Enterprise。"
     }
   },
   "models": {
@@ -2349,7 +2128,6 @@
     },
     "sidebar": {
       "newNote": "新增筆記",
-      "searchNotes": "搜尋筆記",
       "templatesAndActions": "範本與動作"
     },
     "spaces": {
@@ -2371,7 +2149,6 @@
         "meetings": "會議",
         "videos": "影片"
       },
-      "title": "資料夾",
       "soon": "即將推出",
       "folderName": "資料夾名稱",
       "topLevel": "最上層",
@@ -2416,7 +2193,6 @@
       "asSubtitles": "匯出為字幕 (.srt)",
       "asJson": "匯出為 JSON (.json)",
       "asTranscriptMarkdown": "匯出為 Markdown (.md)",
-      "raw": "原始",
       "aiSummary": "AI 摘要",
       "saving": "儲存中",
       "transcriptEmptyTitle": "尚無轉錄",
@@ -2430,11 +2206,9 @@
       "startWriting": "開始撰寫...",
       "tabToLeave": "按 Esc，再按 Tab 或 Shift+Tab 離開編輯器。",
       "staleIndicator": "內容在增強後已變更",
-      "live": "即時",
       "transcript": "轉錄",
       "notes": "你的筆記",
       "conversationWillAppear": "對話將顯示在這裡...",
-      "linkedEvent": "關聯行程",
       "noFolder": "無資料夾",
       "participants": "參與者",
       "table": {
@@ -2620,7 +2394,6 @@
       "dropToUpload": "拖放以上傳",
       "transcribe": "轉錄",
       "cancel": "取消",
-      "transcribingCloud": "透過雲端轉錄中...",
       "transcribingLocal": "本機轉錄中...",
       "transcribingProvider": "透過 {{provider}} 轉錄中...",
       "cancelTranscription": "取消轉錄",
@@ -2636,7 +2409,6 @@
       "newFolder": "新增資料夾",
       "folderName": "資料夾名稱",
       "create": "建立",
-      "openwhisprCloud": "OpenWhispr Cloud",
       "custom": "自訂",
       "selectFolder": "選擇資料夾",
       "transcriptionFailed": "轉錄失敗",
@@ -2646,17 +2418,10 @@
       "noProviderDescription": "新增 API Key 或下載本機模型以開始轉錄。",
       "noProviderAction": "開啟轉錄設定",
       "fileTooLarge": "此檔案超過 500 MB 的大小限制。",
-      "largeFileNote": "大型檔案將被分割並平行轉錄。",
       "chunkProgress": "正在轉錄第 {{completed}} 部分，共 {{total}} 部分...",
-      "paidPlanRequired": "超過 25 MB 的檔案需要付費方案才能使用雲端轉錄。大型檔案透過 OpenWhispr Cloud 處理，確保可靠、高品質的結果。",
       "byokTooLarge": "第三方 API 金鑰僅支援 {{size}} MB 以內的檔案。",
       "byokTooLargeDetail": "超過 {{size}} MB 的檔案由 OpenWhispr Cloud 負責分割、平行處理和重組——無需依賴第三方服務限制，即可獲得可靠的結果。",
-      "byokTooLargeNeedsAccount": "建立帳戶並升級至付費方案，即可使用 OpenWhispr Cloud 轉錄更大的檔案。",
-      "byokTooLargeNeedsUpgrade": "升級至付費方案，即可使用 OpenWhispr Cloud 轉錄更大的檔案。",
-      "switchToCloudForLargeFiles": "切換到 OpenWhispr Cloud 來轉錄此檔案。",
-      "createAccount": "建立帳戶",
       "upgrade": "升級",
-      "switchToCloud": "OpenWhispr Cloud",
       "orDivider": "或",
       "urlPlaceholder": "貼上 YouTube 或音訊 URL",
       "urlDownloading": "正在下載音訊...",
@@ -2686,15 +2451,13 @@
       "batchSaveFailed": "儲存筆記失敗",
       "batchUnknownError": "未知錯誤",
       "removeFromQueue": "從佇列中移除",
-      "diarizationRunsLocally": "說話人偵測在您的裝置上本機執行。",
       "urlSubmit": "新增連結",
       "urlsSkipped": "部分連結無法新增（{{n}} 個）",
       "queueFailed": "{{n}} 個失敗",
       "urlFileTooLarge": "檔案過大，無法下載。大小上限為 500 MB。",
       "urlYoutubeBlocked": "YouTube 暫時封鎖了來自您網路的下載。請稍後再試。",
       "customEndpointInvalid": "自訂轉錄端點未設定或無效。請在設定中更新。",
-      "streamingOnlyProvider": "此服務商僅支援即時轉錄。請為檔案上傳與重試選擇其他服務商。",
-      "disabledByOrg": "您的組織已停用音訊上傳。"
+      "streamingOnlyProvider": "此服務商僅支援即時轉錄。請為檔案上傳與重試選擇其他服務商。"
     },
     "meeting": {
       "modelRecovery": {
@@ -2711,8 +2474,6 @@
         "choose": "選擇轉錄方式"
       },
       "title": "會議筆記",
-      "description": "轉錄與結構化摘要",
-      "back": "返回",
       "unsupportedProvider": "筆記錄音無法使用 {{provider}} 進行即時轉錄。請開啟設定，選擇本機或支援串流的服務商。",
       "noProviderSelected": "尚未為筆記錄音選擇服務商。請開啟設定，選擇本機或支援串流的服務商。",
       "systemAudioSilent": {
@@ -2928,20 +2689,14 @@
       "them": "對方",
       "unknown": "未知發言者",
       "label": "發言者 {{n}}",
-      "identifyingSpeakers": "正在辨識發言者...",
-      "liveAccuracyHint": "仍在辨識發言者。通話結束後，標籤準確度會提升。",
-      "speakersIdentified": "已辨識發言者",
       "typeNamePlaceholder": "輸入姓名",
       "knownSpeakers": "已知發言者",
       "thisIsMe": "這是我",
       "meetingAttendees": "會議參與者",
-      "assignName": "指派姓名",
       "isThisPerson": "這是{{name}}嗎？",
       "selected": "已選 {{n}} 個",
       "assignTo": "指派給…",
       "deselectAll": "取消全選",
-      "confirmed": "已確認",
-      "nameAssigned": "姓名已指派",
       "state": {
         "provisional": "暫定",
         "confirmed": "已確認",
@@ -3097,11 +2852,8 @@
       "remove": "刪除 {{trigger}}",
       "editTitle": "編輯片段",
       "dialogDescription": "當你說出觸發詞時，它會被替換為你儲存的文字。",
-      "triggerLabel": "觸發詞",
       "triggerPlaceholder": "例如：我的行事曆連結",
-      "replacementLabel": "替換文字",
       "replacementPlaceholder": "說出觸發詞時插入的文字…",
-      "variablesLabel": "插入",
       "create": "建立片段",
       "duplicate": "已存在使用此觸發詞的片段",
       "emptyTitle": "同樣的話，只說",
@@ -3114,7 +2866,6 @@
         "signoffTrigger": "簽名",
         "signoffText": "祝好，Alex · alex@example.com"
       },
-      "addPlaceholder": "新增觸發詞——「我的行事曆連結」「簽名」",
       "whenISay": "當我說出",
       "insertTextLabel": "插入文字",
       "slashHint": "輸入 / 插入變數",
@@ -3161,7 +2912,6 @@
     "emptyDescription": "新增希望{{agentName}}始終辨識正確的詞：名字、工具、縮寫。",
     "addFirstWord": "新增第一個詞",
     "importList": "匯入清單",
-    "importMenu": "匯入",
     "importFromDragon": "從 Dragon 匯入",
     "dragonImport": {
       "title": "從 Dragon 匯入",
@@ -3225,8 +2975,6 @@
     }
   },
   "insights": {
-    "title": "統計",
-    "description": "私密檢視你的聽寫習慣與持續狀況。",
     "wordsSpoken": "已聽寫字數",
     "currentStreak": "目前連續天數",
     "wordsPerMinute": "每分鐘字數",
@@ -3240,7 +2988,6 @@
     "longestStreak_other": "最長：{{count}} 天",
     "wpmCoverage": "根據 {{count}}% 已測量的字數",
     "activity": "聽寫活躍度",
-    "activityDescription": "過去 6 個月內聽寫的字數",
     "activityLabel": "6 個月聽寫活躍度熱圖",
     "activityLess": "較少",
     "activityMore": "較多",
@@ -3277,7 +3024,6 @@
     "allArchived": "所有聊天皆已封存",
     "noConversationsDescription": "與助理的聊天會顯示在這裡。",
     "loadFailed": "無法載入聊天紀錄",
-    "noResults": "沒有符合的對話",
     "today": "今天",
     "yesterday": "昨天",
     "previousWeek": "最近 7 天",
@@ -3286,11 +3032,7 @@
     "unarchive": "取消封存",
     "delete": "刪除",
     "deleteConfirm": "此對話將被永久刪除，無法復原。",
-    "editTitle": "雙擊編輯標題",
-    "untitled": "無標題",
     "searchChats": "搜尋聊天",
-    "searchTitle": "搜尋對話",
-    "searchDescription": "搜尋所有對話",
     "inputPlaceholder": "隨便問點什麼...",
     "sourceNote": {
       "from": "來自",
@@ -3356,27 +3098,16 @@
         "title": "快捷鍵已變更",
         "description": "\"{{original}}\" 無法使用，已改用 \"{{fallback}}\"。您可以在設定中變更。"
       },
-      "keyListenerBlocked": {
-        "title": "按鍵監聽程式已被封鎖"
-      },
       "hotkeyUnavailable": {
         "title": "快捷鍵無法使用",
         "description": "無法註冊所選快捷鍵。請在設定中選擇其他快捷鍵。"
       },
       "addedToDict": "已將 {{words}} 加入到你的詞典",
       "undo": "復原",
-      "accessibilityMissing": {
-        "title": "需要輔助使用權限",
-        "description": "OpenWhispr 需要輔助使用權限來偵測快捷鍵和貼上文字。請在控制面板中啟用。"
-      },
       "gpuFallback": {
         "title": "GPU 加速無法使用",
         "description": "OpenWhispr 已切換為 CPU 轉錄。",
         "retry": "重試 GPU"
-      },
-      "gpuPackMigration": {
-        "title": "需要重新下載 GPU 加速包",
-        "description": "此版本無法使用先前的 GPU 加速包（{{packs}}）。請在設定中重新下載以重新啟用 GPU 加速。"
       },
       "cleanupFailed": {
         "title": "清理失敗",
@@ -3384,7 +3115,6 @@
       }
     },
     "mic": {
-      "hotkeyToSpeak": "{{hotkey}} 說話",
       "recording": "錄音中...",
       "processing": "處理中...",
       "waitingForMicrophone": "等待麥克風…"
@@ -3717,7 +3447,6 @@
     "waitingForAnswer": "等待回答"
   },
   "integrations": {
-    "apiAccessDisabled": "您的組織已關閉 API 和 MCP 的存取權限。",
     "title": "整合",
     "googleCalendar": {
       "title": "Google 日曆",
@@ -3784,18 +3513,6 @@
       "viewPlans": "查看方案",
       "useWith": "金鑰可用於"
     },
-    "mcp": {
-      "description": "在 Claude、ChatGPT 和 Cursor 中與你的筆記一起聊天、搜尋和工作。",
-      "step1": "在你的 AI 工具中，使用公開 URL 新增 OpenWhispr MCP",
-      "proRequired": "升級到付費方案，以將 OpenWhispr 連接到 Claude、ChatGPT 和 Cursor。",
-      "worksWith": "支援",
-      "copyUrl": "複製 MCP URL",
-      "copied": "已複製",
-      "oauthTitle": "透過 OAuth 登入",
-      "oauthDescription": "在支援 OAuth 的用戶端中新增伺服器 URL，然後登入 OpenWhispr 並授權存取。不需要 API 金鑰。",
-      "apiKeyTitle": "使用 API 金鑰",
-      "apiKeyDescription": "對於支援請求標頭的用戶端，請建立具有所需權限的個人 API 金鑰，並使用以下標頭。"
-    },
     "plan": {
       "title": "您的方案",
       "current": "目前",
@@ -3820,8 +3537,7 @@
         "connectors": "連接器",
         "skills": "技能",
         "calendars": "行事曆",
-        "api": "API 金鑰",
-        "mcp": "MCP 伺服器"
+        "api": "API 金鑰"
       }
     },
     "connectors": {
@@ -4704,36 +4420,7 @@
       "removed": "移除：",
       "update": "更新技能",
       "skippedUpdate": "已略過，技能未變更。"
-    },
-    "code": {
-      "paste": "貼到應用程式",
-      "pasteNote": "貼上時不會按 Enter 鍵，由您決定何時執行。",
-      "pasted": "已貼上",
-      "pasteFailed": "無法貼上，文字已在您的剪貼簿中。"
     }
-  },
-  "calendar": {
-    "title": "Google 日曆",
-    "status": "狀態",
-    "connected": "已連接",
-    "disconnected": "未連接",
-    "notConnectedDescription": "連接以偵測和錄製會議",
-    "connectCta": {
-      "title": "日曆整合",
-      "description": "自動偵測會議並錄製轉錄"
-    },
-    "connect": "連接 Google 日曆",
-    "connecting": "連接中...",
-    "disconnect": "中斷連接",
-    "disconnecting": "中斷中...",
-    "sync": "同步",
-    "syncing": "同步中...",
-    "calendarsTitle": "日曆",
-    "upcomingTitle": "即將到來",
-    "noUpcoming": "沒有即將到來的事件",
-    "meetingStarting": "會議即將開始",
-    "today": "今天",
-    "tomorrow": "明天"
   },
   "upcoming": {
     "now": "進行中",
@@ -4754,30 +4441,6 @@
     "connectCalendarDescription": "無需離開 OpenWhispr 即可查看並加入您的會議。",
     "finishInBrowser": "請在瀏覽器中完成連結…"
   },
-  "notesView": {
-    "searchPlaceholder": "搜尋筆記…",
-    "newNote": "新建筆記",
-    "empty": {
-      "title": "尚無筆記",
-      "description": "建立你的第一則筆記開始使用。"
-    },
-    "searchEmpty": {
-      "title": "無結果",
-      "description": "找不到與「{{query}}」相符的筆記。"
-    },
-    "noteType": {
-      "personal": "個人",
-      "meeting": "會議",
-      "upload": "上傳"
-    }
-  },
-  "noteEditor": {
-    "saved": "已儲存",
-    "deleteNote": "刪除筆記",
-    "deleteConfirmTitle": "刪除筆記？",
-    "deleteConfirmDescription": "此筆記將被永久刪除，無法復原。",
-    "deleteConfirm": "刪除"
-  },
   "commandSearch": {
     "allSpaces": "所有空間",
     "title": "搜尋",
@@ -4796,49 +4459,6 @@
       "dismiss": "關閉"
     }
   },
-  "emojiPicker": {
-    "groups": {
-      "smileys": "表情與情感",
-      "people": "人物與身體",
-      "animals": "動物與自然",
-      "food": "食物與飲料",
-      "travel": "旅行與地點",
-      "activities": "活動",
-      "objects": "物品",
-      "symbols": "符號",
-      "flags": "旗幟"
-    }
-  },
-  "permissionsGate": {
-    "title": "需要權限",
-    "description": "OpenWhispr 需要一些權限才能在此電腦上正常運作。",
-    "continue": "繼續"
-  },
-  "apiKeysSection": {
-    "title": "API 金鑰",
-    "create": {
-      "expiryOptions": {
-        "never": "永不過期",
-        "30days": "30 天",
-        "60days": "60 天",
-        "90days": "90 天",
-        "1year": "1 年"
-      }
-    },
-    "scopes": {
-      "notesRead": "讀取筆記",
-      "notesWrite": "建立與編輯筆記",
-      "transcriptionsRead": "讀取轉錄",
-      "dictionaryRead": "讀取字典",
-      "dictionaryWrite": "編輯字典",
-      "snippetsRead": "讀取片段",
-      "snippetsWrite": "編輯片段",
-      "transcriptionsWrite": "轉錄音訊"
-    },
-    "errors": {
-      "loadFailed": "無法載入 API 金鑰"
-    }
-  },
   "embeddedChat": {
     "askPlaceholder": "詢問關於筆記的任何問題",
     "close": "關閉聊天",
@@ -4848,9 +4468,6 @@
   },
   "transcriptionPreview": {
     "label": "預覽",
-    "listening": "正在聆聽...",
-    "polishing": "正在潤飾...",
-    "ready": "就緒",
     "copy": "複製",
     "copied": "已複製",
     "collapse": "收合轉錄",
@@ -4870,10 +4487,7 @@
     "enabledDescription": "透過翻譯快捷鍵開始的聽寫會先整理再翻譯，然後貼上",
     "sourceLanguage": "口說語言",
     "sourceLanguageDescription": "你聽寫時使用的語言——自動偵測也能處理混合語言聽寫",
-    "targetLanguage": "翻譯為",
-    "targetLanguageDescription": "貼上文字的語言",
     "targetLanguageMissing": "請選擇目標語言以啟用翻譯快捷鍵",
-    "selectLanguage": "選擇語言…",
     "prompt": {
       "title": "翻譯提示詞",
       "description": "自訂模型翻譯聽寫內容的方式"
@@ -5221,10 +4835,6 @@
       "bootstrapMismatch": "引導檔案與您的帳號、此工作區或其設定的憑證不符。",
       "testLinkOtherWorkspace": "此測試連結對應的是其他工作區。請切換到該工作區，然後重新開啟連結。"
     }
-  },
-  "affiliate": {
-    "unavailable": "無法檢查此連結。請重試，或清空輸入欄以繼續。",
-    "privacy": "目前的追蹤設定不支援創作者連結。請清空輸入欄以繼續。"
   },
   "wrapped": {
     "dialogTitle": "2026 OpenWhispr Wrapped",

@@ -129,28 +129,15 @@
   "hotkey": {
     "errors": {
       "callbackRequired": "Callback function is required for hotkey setup",
-      "globeOnlyMac": "The Globe key is only available on macOS.",
       "fnCombinationUnsupported": "The Globe/Fn key can only be used by itself.",
-      "mouseButtonOnlyMac": "Mouse button hotkeys are currently supported on macOS only.",
       "alreadyRegistered": "\"{{hotkey}}\" is already registered by another application.",
-      "osReserved": "\"{{hotkey}}\" may be reserved by your desktop environment.",
-      "keyNotInKeymap": "GNOME can't use \"{{hotkey}}\" with your keyboard layout. Choose another key.",
-      "keyReservedByGnome": "GNOME already uses \"{{hotkey}}\" for one of its own shortcuts. Choose another key.",
-      "rightModifierNeedsListener": "\"{{hotkey}}\" can't be used on this desktop, whose shortcuts need a regular key. Add a key, such as Control+Alt+Space.",
       "holdNeedsReleaseKey": "Hold-to-talk needs a key macOS can see you release: Globe, a right-side key like Right Option, or a shortcut with a modifier. Tap works with any key.",
-      "holdNeedsRegularKey": "To use Hold, add a regular key to the shortcut, such as Control+Alt+Space. Your desktop can't report holding modifier keys alone.",
-      "holdNeedsGnomePortal": "To use Hold, GNOME needs its global shortcuts portal, which comes with GNOME 48 and newer. Tap works without it.",
-      "holdKeyNotRecognized": "To use Hold, choose another shortcut: OpenWhispr's key listener doesn't recognize a key in \"{{hotkey}}\". Tap works with it.",
       "registrationFailed": "Could not register \"{{hotkey}}\". It may be in use by another application.",
-      "windowsKeyListenerMissing": "\"{{hotkey}}\" needs the Windows key listener, which this install is missing. Choose a shortcut with a regular key.",
-      "updateFailedCheckFormat": "Failed to update hotkey to \"{{hotkey}}\". Check the format is valid.",
       "trySuggestions": "Try: {{suggestions}}",
       "slotConflict": "This hotkey is already used for {{slot}}.",
-      "cosmicConfigReadOnly": "OpenWhispr couldn't save your shortcut to COSMIC's shortcut config. Check that ~/.config/cosmic is writable.",
       "updateFailed": "Failed to update hotkey: {{error}}"
     },
-    "updated": "Hotkey updated to: {{hotkey}}",
-    "updatedVia": "Hotkey updated to: {{hotkey}} (via {{backend}})"
+    "updated": "Hotkey updated to: {{hotkey}}"
   },
   "systemSettings": {
     "microphone": "Please open your system settings to configure microphone permissions.",
@@ -166,16 +153,11 @@
     "restore": "Restore",
     "close": "Close"
   },
-  "windows": {
-    "pttUnavailable": "OpenWhispr's key listener isn't available.",
-    "listenerBlocked": "Windows blocked OpenWhispr's key listener, which antivirus software can do. Until you restart OpenWhispr, dictation uses \"{{hotkey}}\" in Tap mode, and Hold and modifier-only shortcuts are off."
-  },
   "common": {
     "continue": "Continue",
     "retry": "Retry",
     "back": "Back",
     "next": "Next",
-    "complete": "Complete",
     "reset": "Reset",
     "refresh": "Refresh",
     "download": "Download",
@@ -184,7 +166,6 @@
     "active": "Active",
     "managedByOrg": "Managed by your organization",
     "signInRequired": "Sign in Required",
-    "comingSoon": "Coming Soon",
     "cloud": "Cloud",
     "local": "Local",
     "apiKey": "API Key",
@@ -199,7 +180,6 @@
     "close": "Close",
     "dismiss": "Dismiss",
     "save": "Save",
-    "create": "Create",
     "delete": "Delete",
     "actions": "Actions",
     "error": "Something went wrong",
@@ -236,8 +216,6 @@
       },
       "assistantHotkey": {
         "title": "Set up OpenWhispr Assistant",
-        "titleLineOne": "Set up",
-        "titleLineTwo": "OpenWhispr Assistant",
         "description": "Your shortcut for screen-aware AI that thinks deeper, edits text, and takes action.",
         "highlights": {
           "models": {
@@ -321,7 +299,6 @@
         "typing": "Typing…"
       },
       "notes": {
-        "title": "Record meetings without a bot with OpenWhispr Notes",
         "titleLineOne": "Record meetings without a bot",
         "titleLineTwoPrefix": "with OpenWhispr",
         "titleLineTwoBrand": "Notes",
@@ -437,7 +414,6 @@
         "downloadInProgress": "Download in progress",
         "cancelDownload": "Cancel download of {{model}}",
         "downloads": "Model downloads",
-        "downloading": "Downloading… {{progress}}%",
         "verifying": "Verifying",
         "installing": "Installing"
       },
@@ -505,64 +481,25 @@
         }
       }
     },
-    "steps": {
-      "welcome": "Welcome",
-      "setup": "Setup",
-      "permissions": "Permissions",
-      "activation": "Dictation",
-      "useCase": "About you",
-      "meeting": "Meetings",
-      "finish": "Finish"
-    },
     "hotkey": {
-      "couldNotRegisterTitle": "Couldn't register that hotkey",
       "couldNotRegisterDescription": "That key combination might already be in use. Try a different one."
     },
-    "setup": {
-      "title": "Setup",
-      "description": "Choose your language and grant permissions",
-      "language": "Language"
-    },
     "permissions": {
-      "title": "Permissions",
       "microphoneTitle": "Microphone",
       "microphoneDescription": "Turns your speech into text. Nothing is recorded until you press your hotkey.",
-      "grant": "Grant",
       "grantAccess": "Grant Access",
       "accessibilityTitle": "Accessibility",
       "accessibilityDescription": "Types the finished text straight into whatever app you're in — docs, email, chat.",
-      "testAndGrant": "Test & Grant",
-      "requiredForApp": "Required for OpenWhispr to work",
-      "microphoneRequired": "Microphone access required",
-      "openSystemSettings": "Open System Settings",
       "systemAudioTitle": "System Audio",
       "systemAudioDescription": "Lets the meeting recorder hear the other side of your calls — meetings, lectures, podcasts. You can turn this on later in Settings.",
       "optional": "Optional",
       "recommended": "Recommended",
       "accessibilityTroubleshooting": "In System Settings → Accessibility, switch OpenWhispr's toggle off and back on. If OpenWhispr isn't in the list at all, click + and add it from your Applications folder. Still stuck? Email support@openwhispr.com."
     },
-    "transcription": {
-      "title": "Transcription Setup",
-      "description": "Choose your mode and provider",
-      "preferredLanguage": "Preferred Language"
-    },
     "activation": {
-      "title": "Dictation Setup",
-      "description": "Configure how you trigger dictation",
-      "hotkey": "Hotkey",
-      "mode": "Mode",
       "tapDescription": "Press to start/stop",
       "holdDescription": "Hold while speaking",
-      "test": "Test",
-      "hotkeyToStartStop": "{{hotkey}} to start/stop",
-      "holdHotkey": "Hold {{hotkey}}",
-      "textareaPlaceholder": "Click here and use your hotkey to dictate..."
-    },
-    "connectivity": {
-      "title": "We can't reach OpenWhispr Cloud from this network",
-      "body": "{{cause}} You can switch to the local engine, or continue and try again later.",
-      "useLocal": "Use local engine",
-      "continue": "Continue anyway"
+      "holdHotkey": "Hold {{hotkey}}"
     },
     "useCase": {
       "title": "How will you use OpenWhispr?",
@@ -597,35 +534,6 @@
           "title": "Transcribe audio files",
           "description": "Upload audio files for transcription."
         }
-      },
-      "selectHint": "Select all that apply"
-    },
-    "meeting": {
-      "title": "Meeting notes",
-      "description": "Capture and summarize your meetings",
-      "autoDetect": "OpenWhispr automatically detects when you're in a meeting and offers to start notes — nothing is recorded without you.",
-      "hotkeyLabel": "Meeting hotkey",
-      "hotkeyHint": "Optional — press it in any meeting to start a note instantly."
-    },
-    "finish": {
-      "title": "You're all set",
-      "cloudDescription": "You're on OpenWhispr Cloud — fast, accurate, zero data retention, 2,000 words free every week. Prefer everything on-device? Switch to local processing in Settings.",
-      "localDescription": "You're set up with local processing or your own key. Adjust how your audio is processed anytime in Settings.",
-      "cleanupNote": "AI text cleanup runs with sensible defaults. You can adjust it anytime in Settings.",
-      "openSettings": "Open Settings",
-      "skipForNow": "Skip for now",
-      "corti": {
-        "title": "You told us you're here for clinical transcription",
-        "description": "We've partnered with Corti — clinical-grade speech-to-text with the highest accuracy, and it's HIPAA compliant.",
-        "createAccount": "Create your Corti account",
-        "creditBadge": "$50 free credit",
-        "regionHint": "Choose where your audio is processed — US or EU.",
-        "llmHint": "Language model features will also run on Corti models.",
-        "useCorti": "Use Corti",
-        "skip": "Not now",
-        "step1": "Sign up on corti.ai",
-        "step2": "Open the Corti console and create API credentials",
-        "step3": "Paste your Client ID and Secret below"
       }
     },
     "permissionGuide": {
@@ -696,7 +604,6 @@
       "showInFolderWindows": "Show in Explorer",
       "showInFolderLinux": "Show in File Manager",
       "retryTranscription": "Re-transcribe",
-      "retrying": "Re-transcribing...",
       "retrySuccess": "Transcription updated",
       "retryError": "Failed to re-transcribe",
       "retryErrors": {
@@ -748,10 +655,8 @@
     "mode": {
       "cloud": "Cloud",
       "local": "Local",
-      "enterprise": "Enterprise",
       "localDescription": "Runs on your device. Complete privacy, works offline.",
-      "cloudDescription": "Advanced models via API. Fast and capable, requires internet.",
-      "enterpriseDescription": "Use your organization's own cloud provider credentials."
+      "cloudDescription": "Advanced models via API. Fast and capable, requires internet."
     },
     "custom": {
       "endpointWithProtocol": "Enter a full base URL including protocol (for example, https://server/v1).",
@@ -760,8 +665,6 @@
       "endpointUnauthorized": "Endpoint rejected the request (401/403). Add an API key or adjust server auth settings.",
       "endpointTitle": "Endpoint URL",
       "endpointExamples": "Examples:",
-      "ollama": "(Ollama)",
-      "localAi": "(LocalAI)",
       "apiKeyOptional": "API Key (Optional)",
       "apiKeyHelp": "Optional. Sent as a Bearer token for authentication. This is separate from your OpenAI API key.",
       "applyAndRefresh": "Apply & Refresh",
@@ -811,8 +714,6 @@
       "endpointHelp": "Point to an OpenAI-compatible server on your local network (e.g. Ollama, LM Studio, vLLM, or llama-server)."
     },
     "enterprise": {
-      "title": "Enterprise Providers",
-      "description": "Connect to cloud providers using your organization's credentials.",
       "testConnection": "Test Connection",
       "testing": "Testing...",
       "testSuccess": "Connected",
@@ -840,8 +741,7 @@
       "allModels": "All Models in {{region}}",
       "modelListError": "Could not load models.",
       "bedrock": {
-        "ssoHelp": "Uses your AWS CLI SSO configuration. Ensure you have run 'aws sso login'.",
-        "keysHelp": "Enter your AWS IAM access keys."
+        "ssoHelp": "Uses your AWS CLI SSO configuration. Ensure you have run 'aws sso login'."
       },
       "errors": {
         "bedrock": {
@@ -912,8 +812,6 @@
       "usedByNoteRecording": "Note Recording uses {{model}}. If you delete it, you’ll choose another transcription option before your next recording."
     },
     "parakeet": {
-      "multilingual": "25 languages",
-      "english": "English",
       "requiresMacOS": "macOS {{version}}+",
       "unavailable": "Unavailable"
     },
@@ -938,7 +836,6 @@
     "corti": {
       "clientId": "Client ID",
       "clientSecret": "Client Secret",
-      "apiKey": "API Key",
       "environment": "Data Region",
       "tenant": "Tenant"
     },
@@ -1012,7 +909,6 @@
         "description": "Part of the recording couldn't be transcribed."
       },
       "errorDescriptions": {
-        "dailyLimitReached": "You've reached today's transcription limit. Try again tomorrow or upgrade your plan.",
         "cloudLimitReachedSaved": "Your recording is saved in History. Upgrade to transcribe it.",
         "providerRateLimited": "Your transcription provider rate-limited the request. Wait a moment and try again.",
         "openRouterOutOfCredits": "Your OpenRouter account is out of credits. Top up at openrouter.ai, then try again.",
@@ -1146,10 +1042,7 @@
     },
     "permissions": {
       "paths": {
-        "windowsMicrophone": "Settings -> Privacy -> Microphone",
-        "linuxSound": "your system sound settings",
         "defaultSound": "System Settings -> Sound -> Input",
-        "linuxPrivacy": "your system privacy settings",
         "defaultPrivacy": "System Settings -> Privacy & Security -> Microphone"
       },
       "micErrors": {
@@ -1174,64 +1067,16 @@
       "micUnavailable": "Microphone APIs are unavailable in this environment. Please restart the app.",
       "titles": {
         "microphoneUnavailable": "Microphone Unavailable",
-        "microphonePermissionRequired": "Microphone Permission Required",
-        "accessibilityNeeded": "Accessibility Permissions Needed",
-        "readyToGo": "Ready to Go!",
-        "waylandClipboardMode": "Clipboard Mode on Wayland",
-        "optionalPasteTool": "Optional: Install Paste Tool"
+        "microphonePermissionRequired": "Microphone Permission Required"
       },
-      "descriptions": {
-        "accessibilityNeeded": "Please grant accessibility permissions in System Settings to enable automatic text pasting.",
-        "windowsReady": "Windows does not require special permissions for automatic pasting. You're all set!",
-        "linuxReadyWithMethod": "Automatic pasting is available using {{method}}. You are all set!",
-        "waylandClipboardMode": "Automatic pasting is not available on this Wayland session. OpenWhispr will copy text to your clipboard and you can paste with Ctrl+V.",
-        "optionalPasteTool": "For automatic pasting, install {{tool}}:\n\n{{installCmd}}{{waylandNote}}\n\nWithout this, you can still use OpenWhispr - text will be copied to your clipboard and you can paste with Ctrl+V."
-      },
-      "alerts": {
-        "accessibilityNeeded": "Accessibility permissions needed! Please grant them in System Settings."
-      },
-      "notes": {
-        "waylandWtype": "\n\nNote: For XWayland apps, xdotool also works.",
-        "waylandXwaylandOnly": "\n\nNote: Automatic pasting works for XWayland apps only."
-      },
-      "labels": {
-        "defaultPasteTool": "xdotool",
-        "xdotoolXwayland": "xdotool (XWayland apps)"
-      },
-      "accessibilityTestText": "OpenWhispr accessibility test",
       "warning": {
         "messages": {
-          "macos": "Check Sound settings to select your input device",
-          "windows": "Check Windows Settings to select your input device",
-          "linux": "Check system sound settings to select your input device"
+          "macos": "Check Sound settings to select your input device"
         },
         "soundLabel": "Sound",
         "privacyLabel": "Privacy"
       }
     }
-  },
-  "calendar": {
-    "title": "Google Calendar",
-    "status": "Status",
-    "connected": "Connected",
-    "disconnected": "Disconnected",
-    "notConnectedDescription": "Connect to detect and record meetings",
-    "connectCta": {
-      "title": "Calendar Integration",
-      "description": "Auto-detect meetings and record transcriptions"
-    },
-    "connect": "Connect Google Calendar",
-    "connecting": "Connecting...",
-    "disconnect": "Disconnect",
-    "disconnecting": "Disconnecting...",
-    "sync": "Sync",
-    "syncing": "Syncing...",
-    "calendarsTitle": "Calendars",
-    "upcomingTitle": "Upcoming",
-    "noUpcoming": "No upcoming events",
-    "meetingStarting": "Meeting starting now",
-    "today": "Today",
-    "tomorrow": "Tomorrow"
   },
   "upcoming": {
     "now": "Now",
@@ -1318,41 +1163,12 @@
       "title": "What gets logged"
     }
   },
-  "apiKeysSection": {
-    "title": "API Keys",
-    "create": {
-      "expiryOptions": {
-        "never": "Never expires",
-        "30days": "30 days",
-        "60days": "60 days",
-        "90days": "90 days",
-        "1year": "1 year"
-      }
-    },
-    "scopes": {
-      "notesRead": "Read notes",
-      "notesWrite": "Create & edit notes",
-      "transcriptionsRead": "Read transcriptions",
-      "dictionaryRead": "Read dictionary",
-      "dictionaryWrite": "Edit dictionary",
-      "snippetsRead": "Read snippets",
-      "snippetsWrite": "Edit snippets",
-      "transcriptionsWrite": "Transcribe audio"
-    },
-    "errors": {
-      "loadFailed": "Failed to load API keys"
-    }
-  },
   "dictionarySuffix": "Dictionary Suffix",
   "errorBoundary": {
     "description": "An unexpected error occurred. Please reload to try again.",
     "reload": "Reload",
     "title": "Something went wrong"
   },
-  "forgotPassword": {
-    "back": "Back"
-  },
-  "actionPrompt": "Action Prompt",
   "hotkeyGuidance": {
     "blockedDescription": "These shortcuts are blocked because they are commonly used by the system.",
     "blockedTitle": "Blocked shortcuts",
@@ -1431,7 +1247,6 @@
     "inputDevice": "Input Device",
     "noBuiltInDetected": "No built-in microphone detected. Using system default.",
     "preferBuiltIn": {
-      "description": "External microphones may cause latency or reduced transcription quality",
       "label": "Prefer Built-in Microphone"
     },
     "systemDefault": "System Default",
@@ -1448,35 +1263,6 @@
         "900": "15 minutes"
       }
     }
-  },
-  "pasteToolsInfo": {
-    "checking": "Checking system capabilities...",
-    "installCommands": {
-      "archLinux": "# Arch Linux",
-      "debianUbuntu": "# Debian / Ubuntu",
-      "debianUbuntuPop": "# Debian / Ubuntu / Pop!_OS",
-      "debianUbuntuMint": "# Debian / Ubuntu / Mint",
-      "fedoraRhel": "# Fedora / RHEL",
-      "openSuse": "# openSUSE Tumbleweed / Leap"
-    },
-    "installPrefix": "For automatic text pasting, install",
-    "methodReady": "for automatic text pasting",
-    "noteXwaylandAlso": "Note: For XWayland apps, xdotool also works.",
-    "noteXwaylandOnly": "Note: automatic pasting works for XWayland apps only.",
-    "optionalEnableTitle": "Optional: Enable Automatic Pasting",
-    "readyTitle": "Automatic Pasting Ready",
-    "recheck": "Re-check",
-    "recheckChecking": "Checking...",
-    "title": "Automatic Pasting",
-    "usingMethodPrefix": "Using",
-    "waylandClipboardDescription": "Automatic pasting isn't available on this Wayland session. OpenWhispr will copy text to your clipboard so you can paste manually with Ctrl+V.",
-    "waylandClipboardTitle": "Clipboard Mode on Wayland",
-    "windowsReady": "Windows supports automatic pasting out of the box. No setup required!",
-    "withoutToolPrefix": "Without this tool, OpenWhispr will copy text to your clipboard. You can then paste manually with Ctrl+V.",
-    "wtypeFallbackDescription": "wtype is the preferred auto-paste method for this wlroots compositor. A fallback is available, but may be less reliable.",
-    "xwaylandAppsOnly": "automatic pasting works for XWayland apps only",
-    "wlClipboardTitle": "Install wl-clipboard to paste into Wayland apps",
-    "wlClipboardDescription": "On this desktop, Wayland apps can only read text that OpenWhispr copies through wl-copy. To paste dictation into them, install wl-clipboard:"
   },
   "promptStudio": {
     "common": {
@@ -1555,22 +1341,6 @@
         "description": "Manage your plan, usage and billing.",
         "label": "Plan & Billing"
       },
-      "workspaceGeneral": {
-        "label": "General",
-        "description": "Workspace name and icon"
-      },
-      "workspacePeople": {
-        "label": "People",
-        "description": "Members and teams"
-      },
-      "workspaceTeamspaces": {
-        "label": "Teamspaces",
-        "description": "Shared notes"
-      },
-      "workspaceDeveloper": {
-        "label": "Developer",
-        "description": "Workspace API keys"
-      },
       "general": {
         "description": "Appearance, sounds & startup",
         "label": "Preferences"
@@ -1603,9 +1373,6 @@
     "title": "Settings"
   },
   "settingsPage": {
-    "unifiedBilling": {
-      "seatUpdateFailed": "Couldn't update workspace seats"
-    },
     "aiModels": {
       "customSetup": "Custom Setup",
       "customSetupDescription": "Use your own provider and API key.",
@@ -1641,10 +1408,6 @@
       "openwhisprCloudDescription": "Reliable accuracy. No setup needed.",
       "title": "AI Text Enhancement",
       "toasts": {
-        "switchedCloud": {
-          "description": "Text enhancement will use OpenWhispr's cloud service.",
-          "title": "Switched to OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "Configure your own provider and API key.",
           "title": "Switched to Custom Setup"
@@ -2028,10 +1791,6 @@
       "openwhisprCloudDescription": "Reliable accuracy. No setup needed.",
       "title": "Speech to Text",
       "toasts": {
-        "switchedCloud": {
-          "description": "Transcription will use OpenWhispr's cloud service.",
-          "title": "Switched to OpenWhispr Cloud"
-        },
         "switchedCustom": {
           "description": "Configure your own provider and API key.",
           "title": "Switched to Custom Setup"
@@ -2141,34 +1900,6 @@
         "reserved": "OpenWhispr sets this header itself.",
         "invalidValue": "This value has a character a header can't carry, such as a curly quote."
       }
-    },
-    "enterpriseCheckout": {
-      "title": "Upgrade to Enterprise",
-      "description": "Choose a workspace, seats, and billing cycle. Payment is completed in Stripe Checkout.",
-      "allSubscribed": "The workspaces you own are already on Enterprise or can't be changed here. To make plan changes, contact sales.",
-      "workspaceLabel": "Workspace",
-      "seatsLabel": "Seats",
-      "seatsHint_one": "{{count}} seat currently in use",
-      "seatsHint_other": "{{count}} seats currently in use",
-      "intervalLabel": "Billing cycle",
-      "interval": {
-        "monthly": "Monthly",
-        "annual": "Annual"
-      },
-      "proratedCharge": "Prorated charge",
-      "prorationNote": "The prorated difference is added to your next invoice.",
-      "errors": {
-        "previewFailed": "Couldn't load the upgrade preview.",
-        "alreadyEnterprise": "This workspace is already on Enterprise.",
-        "subscriptionInactive": "This workspace's subscription isn't active. Update your billing details and try again.",
-        "priceNotConfigured": "Enterprise pricing isn't available right now. Please contact sales."
-      },
-      "priceNote": "Final pricing is shown at checkout.",
-      "continueCta": "Continue to checkout",
-      "upgradeDescription": "Upgrade {{workspace}} from {{plan}} to Enterprise. Seats and billing cycle carry over; the change takes effect immediately.",
-      "upgradeCta": "Upgrade now",
-      "upgradedTitle": "Upgraded to Enterprise",
-      "upgradedDescription": "{{workspace}} is now on Enterprise."
     }
   },
   "models": {
@@ -2414,8 +2145,6 @@
     "people": "People"
   },
   "insights": {
-    "title": "Insights",
-    "description": "A private view of your dictation habits and momentum.",
     "wordsSpoken": "Words spoken",
     "currentStreak": "Current streak",
     "wordsPerMinute": "Words per minute",
@@ -2429,7 +2158,6 @@
     "longestStreak_other": "Longest: {{count}} days",
     "wpmCoverage": "Based on {{count}}% of measured words",
     "activity": "Speaking activity",
-    "activityDescription": "Words spoken over the last 6 months",
     "activityLabel": "6-month speaking activity heatmap",
     "activityLess": "Less",
     "activityMore": "More",
@@ -2453,7 +2181,6 @@
     "allArchived": "All chats are archived",
     "noConversationsDescription": "Your chats with Assistant will appear here.",
     "loadFailed": "Couldn't load chats",
-    "noResults": "No matching conversations",
     "today": "Today",
     "yesterday": "Yesterday",
     "previousWeek": "Previous 7 Days",
@@ -2462,11 +2189,7 @@
     "unarchive": "Unarchive",
     "delete": "Delete",
     "deleteConfirm": "This conversation will be permanently deleted. This cannot be undone.",
-    "editTitle": "Double-click to edit title",
-    "untitled": "Untitled",
     "searchChats": "Search chats",
-    "searchTitle": "Search conversations",
-    "searchDescription": "Search across all your conversations",
     "inputPlaceholder": "Ask anything...",
     "sourceNote": {
       "from": "From",
@@ -2505,7 +2228,6 @@
     },
     "sidebar": {
       "newNote": "New note",
-      "searchNotes": "Search notes",
       "templatesAndActions": "Templates & Actions"
     },
     "spaces": {
@@ -2527,7 +2249,6 @@
         "meetings": "Meetings",
         "videos": "Videos"
       },
-      "title": "Folders",
       "soon": "Soon",
       "folderName": "Folder name",
       "topLevel": "Top level",
@@ -2572,7 +2293,6 @@
       "asSubtitles": "As Subtitles (.srt)",
       "asJson": "As JSON (.json)",
       "asTranscriptMarkdown": "As Markdown (.md)",
-      "raw": "Raw",
       "aiSummary": "AI Summary",
       "saving": "Saving",
       "transcriptEmptyTitle": "No transcript yet",
@@ -2586,11 +2306,9 @@
       "startWriting": "Start writing...",
       "tabToLeave": "Press Esc, then Tab or Shift+Tab to leave the editor.",
       "staleIndicator": "Content has changed since enhancement",
-      "live": "Live",
       "transcript": "Transcript",
       "notes": "Your notes",
       "conversationWillAppear": "Conversation will appear here...",
-      "linkedEvent": "Linked event",
       "noFolder": "No folder",
       "participants": "Participants",
       "table": {
@@ -2776,7 +2494,6 @@
       "dropToUpload": "Drop to upload",
       "transcribe": "Transcribe",
       "cancel": "Cancel",
-      "transcribingCloud": "Transcribing via cloud...",
       "transcribingLocal": "Transcribing locally...",
       "transcribingProvider": "Transcribing via {{provider}}...",
       "cancelTranscription": "Cancel transcription",
@@ -2792,7 +2509,6 @@
       "newFolder": "New Folder",
       "folderName": "Folder name",
       "create": "Create",
-      "openwhisprCloud": "OpenWhispr Cloud",
       "custom": "Custom",
       "selectFolder": "Select folder",
       "transcriptionFailed": "Transcription failed",
@@ -2802,17 +2518,10 @@
       "noProviderDescription": "Add an API key or download a local model to start transcribing.",
       "noProviderAction": "Open Transcription Settings",
       "fileTooLarge": "This file exceeds the 500 MB limit.",
-      "paidPlanRequired": "Cloud transcription for files over 25 MB requires a paid plan. Large files are processed with OpenWhispr Cloud for reliable, high-quality results.",
-      "largeFileNote": "Large files are split and transcribed in parallel.",
       "chunkProgress": "Transcribing part {{completed}} of {{total}}...",
       "byokTooLarge": "Third-party API keys only support files up to {{size}} MB.",
       "byokTooLargeDetail": "For files over {{size}} MB, OpenWhispr Cloud handles splitting, parallel processing, and reassembly — so you get reliable results without depending on third-party provider limits.",
-      "byokTooLargeNeedsAccount": "Create an account and upgrade to a paid plan to transcribe larger files with OpenWhispr Cloud.",
-      "byokTooLargeNeedsUpgrade": "Upgrade to a paid plan to transcribe larger files with OpenWhispr Cloud.",
-      "switchToCloudForLargeFiles": "Switch to OpenWhispr Cloud to transcribe this file.",
-      "createAccount": "Create Account",
       "upgrade": "Upgrade",
-      "switchToCloud": "OpenWhispr Cloud",
       "orDivider": "or",
       "urlPlaceholder": "Paste a YouTube or audio URL",
       "urlDownloading": "Downloading audio...",
@@ -2842,15 +2551,13 @@
       "batchSaveFailed": "Failed to save note",
       "batchUnknownError": "Unknown error",
       "removeFromQueue": "Remove from queue",
-      "diarizationRunsLocally": "Speaker detection runs locally on your device.",
       "urlSubmit": "Add link",
       "urlsSkipped": "Some links couldn't be added ({{n}})",
       "queueFailed": "{{n}} failed",
       "urlFileTooLarge": "File is too large to download. The maximum size is 500 MB.",
       "urlYoutubeBlocked": "YouTube is temporarily blocking downloads from your network. Try again in a little while.",
       "customEndpointInvalid": "Custom transcription endpoint is not configured or invalid. Update it in Settings.",
-      "streamingOnlyProvider": "This provider only supports live transcription. Choose another provider for file uploads and retries.",
-      "disabledByOrg": "Audio upload is disabled by your organization."
+      "streamingOnlyProvider": "This provider only supports live transcription. Choose another provider for file uploads and retries."
     },
     "meeting": {
       "modelRecovery": {
@@ -2867,8 +2574,6 @@
         "choose": "Choose transcription"
       },
       "title": "Meeting Notes",
-      "description": "Transcriptions & structured summaries",
-      "back": "Back",
       "unsupportedProvider": "Note Recording can't use {{provider}} for live transcription. Open Settings and choose Local or a streaming provider.",
       "noProviderSelected": "No provider is selected for Note Recording. Open Settings and choose Local or a streaming provider.",
       "systemAudioSilent": {
@@ -3084,9 +2789,6 @@
       "them": "Them",
       "unknown": "Unknown Speaker",
       "label": "Speaker {{n}}",
-      "identifyingSpeakers": "Identifying speakers...",
-      "liveAccuracyHint": "Still identifying speakers. Labeling accuracy will improve once the call ends.",
-      "speakersIdentified": "Speakers identified",
       "typeNamePlaceholder": "Type a name",
       "nameOrEmailPlaceholder": "Type a name or email",
       "knownSpeakers": "Known speakers",
@@ -3097,13 +2799,10 @@
       "emailPlaceholder": "name@example.com",
       "save": "Save",
       "cancel": "Cancel",
-      "assignName": "Assign name",
       "isThisPerson": "Is this {{name}}?",
       "selected": "{{n}} selected",
       "assignTo": "Assign to…",
       "deselectAll": "Deselect all",
-      "confirmed": "Confirmed",
-      "nameAssigned": "Name assigned",
       "state": {
         "provisional": "Provisional",
         "confirmed": "Confirmed",
@@ -3253,11 +2952,8 @@
       "remove": "Remove {{trigger}}",
       "editTitle": "Edit snippet",
       "dialogDescription": "When you speak the trigger, it's replaced with your saved text.",
-      "triggerLabel": "Trigger",
       "triggerPlaceholder": "e.g. cal link",
-      "replacementLabel": "Replacement",
       "replacementPlaceholder": "Text to insert when you say the trigger…",
-      "variablesLabel": "Insert",
       "create": "Create snippet",
       "duplicate": "A snippet with this trigger already exists",
       "emptyTitle": "Stuff you shouldn't have to say",
@@ -3270,7 +2966,6 @@
         "signoffTrigger": "Sign off",
         "signoffText": "Best, Alex · alex@example.com"
       },
-      "addPlaceholder": "Add a trigger phrase — \"investor ask\", \"cal link\"",
       "whenISay": "When I say",
       "insertTextLabel": "Insert text",
       "slashHint": "Type / to insert a variable",
@@ -3317,7 +3012,6 @@
     "emptyDescription": "Add words for {{agentName}} to always get right: names, tools, acronyms.",
     "addFirstWord": "Add your first word",
     "importList": "Import a list",
-    "importMenu": "Import",
     "importFromDragon": "Import from Dragon",
     "dragonImport": {
       "title": "Import from Dragon",
@@ -3423,27 +3117,16 @@
         "title": "Hotkey changed",
         "description": "\"{{original}}\" was unavailable. Using \"{{fallback}}\" instead. You can change this in Settings."
       },
-      "keyListenerBlocked": {
-        "title": "Key listener blocked"
-      },
       "hotkeyUnavailable": {
         "title": "Hotkey unavailable",
         "description": "The selected hotkey could not be registered. Please choose a different one in settings."
       },
       "addedToDict": "Added {{words}} to your dictionary",
       "undo": "Undo",
-      "accessibilityMissing": {
-        "title": "Accessibility permissions required",
-        "description": "OpenWhispr needs accessibility permissions to detect your hotkey and paste text. Please enable them in the Control Panel."
-      },
       "gpuFallback": {
         "title": "GPU acceleration unavailable",
         "description": "OpenWhispr switched to CPU transcription.",
         "retry": "Retry GPU"
-      },
-      "gpuPackMigration": {
-        "title": "GPU pack needs re-downloading",
-        "description": "This version can't use your earlier GPU pack ({{packs}}). Download it again in Settings to turn GPU acceleration back on."
       },
       "cleanupFailed": {
         "title": "Cleanup failed",
@@ -3451,7 +3134,6 @@
       }
     },
     "mic": {
-      "hotkeyToSpeak": "{{hotkey}} to talk",
       "recording": "Recording...",
       "processing": "Processing...",
       "waitingForMicrophone": "Waiting for microphone…"
@@ -3784,7 +3466,6 @@
     "waitingForAnswer": "Waiting for answer"
   },
   "integrations": {
-    "apiAccessDisabled": "Your organization has turned off API and MCP access.",
     "title": "Integrations",
     "googleCalendar": {
       "title": "Google Calendar",
@@ -3851,18 +3532,6 @@
       "viewPlans": "View Plans",
       "useWith": "Use a key with"
     },
-    "mcp": {
-      "description": "Chat, search, and work with your notes inside Claude, ChatGPT, and Cursor.",
-      "step1": "In your AI tool, add OpenWhispr MCP using the public URL",
-      "proRequired": "Upgrade to a paid plan to connect OpenWhispr to Claude, ChatGPT, and Cursor.",
-      "worksWith": "Works with",
-      "copyUrl": "Copy MCP URL",
-      "copied": "Copied",
-      "oauthTitle": "Sign in with OAuth",
-      "oauthDescription": "In a client that supports OAuth, add the server URL, then sign in to OpenWhispr and approve access. No API key needed.",
-      "apiKeyTitle": "Use an API key",
-      "apiKeyDescription": "For clients that accept request headers, create a personal API key with the permissions you need and use the header below."
-    },
     "plan": {
       "title": "Your Plan",
       "current": "Current",
@@ -3887,8 +3556,7 @@
         "connectors": "Connectors",
         "skills": "Skills",
         "calendars": "Calendars",
-        "api": "API keys",
-        "mcp": "MCP server"
+        "api": "API keys"
       }
     },
     "connectors": {
@@ -4771,37 +4439,7 @@
       "removed": "Removed:",
       "update": "Update skill",
       "skippedUpdate": "Skipped. The skill wasn't changed."
-    },
-    "code": {
-      "paste": "Paste into app",
-      "pasteNote": "Pastes without pressing Enter, so you choose when to run it.",
-      "pasted": "Pasted",
-      "pasteFailed": "Couldn't paste. The text is on your clipboard."
     }
-  },
-  "notesView": {
-    "searchPlaceholder": "Search notes…",
-    "newNote": "New Note",
-    "empty": {
-      "title": "No notes yet",
-      "description": "Create your first note to get started."
-    },
-    "searchEmpty": {
-      "title": "No results",
-      "description": "No notes found for \"{{query}}\"."
-    },
-    "noteType": {
-      "personal": "personal",
-      "meeting": "meeting",
-      "upload": "upload"
-    }
-  },
-  "noteEditor": {
-    "saved": "Saved",
-    "deleteNote": "Delete note",
-    "deleteConfirmTitle": "Delete note?",
-    "deleteConfirmDescription": "This note will be permanently deleted and cannot be recovered.",
-    "deleteConfirm": "Delete"
   },
   "commandSearch": {
     "allSpaces": "All spaces",
@@ -4821,24 +4459,6 @@
       "dismiss": "Dismiss"
     }
   },
-  "emojiPicker": {
-    "groups": {
-      "smileys": "Smileys & emotion",
-      "people": "People & body",
-      "animals": "Animals & nature",
-      "food": "Food & drink",
-      "travel": "Travel & places",
-      "activities": "Activities",
-      "objects": "Objects",
-      "symbols": "Symbols",
-      "flags": "Flags"
-    }
-  },
-  "permissionsGate": {
-    "title": "Permissions Required",
-    "description": "OpenWhispr needs a few permissions to work on this computer.",
-    "continue": "Continue"
-  },
   "embeddedChat": {
     "askPlaceholder": "Ask anything about your note",
     "close": "Close chat",
@@ -4848,9 +4468,6 @@
   },
   "transcriptionPreview": {
     "label": "Preview",
-    "listening": "Listening...",
-    "polishing": "Polishing...",
-    "ready": "Ready",
     "copy": "Copy",
     "copied": "Copied",
     "collapse": "Collapse transcript",
@@ -4870,10 +4487,7 @@
     "enabledDescription": "Dictations started with the translation hotkey are cleaned up and then translated before pasting",
     "sourceLanguage": "Spoken language",
     "sourceLanguageDescription": "The language you dictate in — Automatic also handles mixed-language dictation",
-    "targetLanguage": "Translate to",
-    "targetLanguageDescription": "The language of the pasted text",
     "targetLanguageMissing": "Pick a target language to activate the translation hotkey",
-    "selectLanguage": "Select language…",
     "prompt": {
       "title": "Translation Prompt",
       "description": "Customize how the model translates your dictation"
@@ -5221,10 +4835,6 @@
       "bootstrapMismatch": "The bootstrap file doesn't match your account, this workspace or its configured credentials.",
       "testLinkOtherWorkspace": "This test link is for a different workspace. Switch to that workspace and open the link again."
     }
-  },
-  "affiliate": {
-    "unavailable": "We couldn’t check your link. Try again, or clear the field to continue.",
-    "privacy": "Creator links are unavailable with your current tracking settings. Clear the field to continue."
   },
   "wrapped": {
     "dialogTitle": "2026 OpenWhispr Wrapped",
