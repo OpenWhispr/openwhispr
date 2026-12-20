@@ -223,6 +223,7 @@ import { correctDictionaryWords } from "../utils/dictionaryCorrection.ts";
 import {
   getDictionaryHintTiers,
   getEffectiveDictionaryWords,
+  findSnippetTriggerRanges,
   preservesSnippetExpansions,
   getPersonalDictionaryWords,
   getKeytermDictionaryWords,
@@ -3260,7 +3261,9 @@ class AudioManager {
     return correctDictionaryWords(
       text,
       getEffectiveDictionaryWords(settings),
-      getBaseLanguageCode(this.getEffectiveSttLanguage(settings))
+      getBaseLanguageCode(this.getEffectiveSttLanguage(settings)),
+      // A trigger that already reads right must reach snippet expansion unchanged.
+      findSnippetTriggerRanges(text, settings.snippets)
     );
   }
 

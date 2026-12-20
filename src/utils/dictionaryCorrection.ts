@@ -16,6 +16,14 @@ interface Entry {
   word: string;
   key: string;
   wordCount: number;
+  soundex: string | null;
+  letters: Uint8Array;
+}
+
+/** A stretch of the transcript, as character offsets, that must stay as spoken. */
+export interface ProtectedRange {
+  start: number;
+  end: number;
 }
 
 interface Token {
@@ -61,6 +69,32 @@ function fullSoundex(key: string): string | null {
   return null;
 }
 
+// Counts of a-z, 0-9 and everything else. Two keys can't be closer than their
+// counts are, which rules out most of a large dictionary without the full
+// edit distance.
+const LETTER_BINS = 37;
+function letterCounts(key: string): Uint8Array {
+  const counts = new Uint8Array(LETTER_BINS);
+  for (let i = 0; i < key.length; i++) {
+    const code = key.charCodeAt(i);
+    if (code >= 97 && code <= 122) counts[code - 97]++;
+    else if (code >= 48 && code <= 57) counts[code - 22]++;
+    else counts[36]++;
+  }
+  return counts;
+}
+
+function minimumEdits(a: Uint8Array, b: Uint8Array): number {
+  let extra = 0;
+  let missing = 0;
+  for (let i = 0; i < LETTER_BINS; i++) {
+    const difference = a[i] - b[i];
+    if (difference > 0) extra += difference;
+    else missing -= difference;
+  }
+  return Math.max(extra, missing);
+}
+
 function editDistance(a: string, b: string): number {
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
@@ -80,15 +114,21 @@ function isInflection(a: string, b: string): boolean {
 }
 
 /** How far the spoken words are from the entry, or null when they don't match. */
-function matchScore(key: string, count: number, entry: Entry, phonetic: boolean): number | null {
+function matchScore(
+  key: string,
+  count: number,
+  letters: Uint8Array,
+  soundex: string | null,
+  entry: Entry
+): number | null {
   if (key === entry.key) return 0;
   const length = Math.max(key.length, entry.key.length);
   if (Math.abs(key.length - entry.key.length) > Math.max(2, length * 0.25)) return null;
+  if (minimumEdits(letters, entry.letters) >= length * MAX_PHONETIC_DISTANCE) return null;
   if (count === 1 && isInflection(key, entry.key)) return null;
 
   const distance = editDistance(key, entry.key) / length;
-  const code = phonetic ? fullSoundex(key) : null;
-  const soundsAlike = code !== null && code === fullSoundex(entry.key);
+  const soundsAlike = soundex !== null && soundex === entry.soundex;
   // Joining or splitting words on spelling alone turns "open a file" into "OpenAI file".
   if (count !== entry.wordCount && !soundsAlike) return null;
 
@@ -110,32 +150,84 @@ function withSentenceCase(word: string, spoken: string): string {
     : word;
 }
 
+// "C++", "C#" and ".NET" keep their symbols only in the entry: the key is the
+// bare letters, so matching on it would turn every "C" into "C++".
+const PLAIN_EDGES = /^[\p{L}\p{N}](?:.*[\p{L}\p{N}])?$/su;
+
 /**
  * Replaces misheard dictionary words in `text` with their dictionary spelling.
  * `language` is the spoken language, or undefined/"auto" when unknown: Soundex
  * describes English sounds, so any other language matches on spelling alone.
+ * Words inside `protectedRanges` (snippet triggers) are left as spoken.
  */
 export function correctDictionaryWords(
   text: string,
   dictionary: readonly string[],
-  language?: string | null
+  language?: string | null,
+  protectedRanges: readonly ProtectedRange[] = []
 ): string {
+  const phonetic = !language || language === "auto" || /^en\b/i.test(language);
   const entries: Entry[] = [];
   for (const raw of dictionary) {
     const word = raw.trim();
     const key = matchKey(word);
-    if (key && key.length <= MAX_KEY_LENGTH) {
-      entries.push({ word, key, wordCount: word.split(/\s+/).length });
+    if (key && key.length <= MAX_KEY_LENGTH && PLAIN_EDGES.test(word)) {
+      entries.push({
+        word,
+        key,
+        wordCount: word.split(/\s+/).length,
+        soundex: phonetic ? fullSoundex(key) : null,
+        letters: letterCounts(key),
+      });
     }
   }
   if (!text || entries.length === 0) return text;
+  const byLength = new Map<number, Entry[]>();
+  for (const entry of entries) {
+    const group = byLength.get(entry.key.length);
+    if (group) group.push(entry);
+    else byLength.set(entry.key.length, [entry]);
+  }
 
-  const phonetic = !language || language === "auto" || /^en\b/i.test(language);
   // Odd items are the whitespace between words, which is kept as it was.
   const parts = text.split(/(\s+)/);
-  const tokens = parts.map((part, i) => (i % 2 === 0 ? toToken(part) : null));
-  let output = "";
+  let offset = 0;
+  const tokens = parts.map((part, i) => {
+    const start = offset;
+    offset += part.length;
+    if (i % 2 === 1) return null;
+    const token = toToken(part);
+    if (protectedRanges.some((range) => range.start < offset && range.end > start)) token.key = "";
+    return token;
+  });
 
+  // A long dictation repeats most of its words, so each spelling is matched once.
+  const matches = new Map<string, { score: number; entry: Entry } | null>();
+  const bestMatch = (key: string, count: number) => {
+    const id = `${count}:${key}`;
+    let match = matches.get(id);
+    if (match === undefined) {
+      match = null;
+      const letters = letterCounts(key);
+      const soundex = phonetic ? fullSoundex(key) : null;
+      // Only entries of a similar length can match.
+      const reach = Math.ceil(key.length / 3) + 2;
+      for (
+        let length = key.length - reach;
+        length <= key.length + reach && match?.score !== 0;
+        length++
+      ) {
+        for (const entry of byLength.get(length) ?? []) {
+          const score = matchScore(key, count, letters, soundex, entry);
+          if (score !== null && (match === null || score < match.score)) match = { score, entry };
+        }
+      }
+      matches.set(id, match);
+    }
+    return match;
+  };
+
+  let output = "";
   for (let i = 0; i < parts.length;) {
     const first = tokens[i];
     let best: { score: number; entry: Entry; last: number } | null = null;
@@ -148,12 +240,8 @@ export function correctDictionaryWords(
         if (!token?.key || (count > 1 && token.prefix)) break;
         key += token.key;
         if (key.length > MAX_KEY_LENGTH) break;
-        for (const entry of entries) {
-          const score = matchScore(key, count, entry, phonetic);
-          if (score !== null && (best === null || score < best.score)) {
-            best = { score, entry, last };
-          }
-        }
+        const match = bestMatch(key, count);
+        if (match && (best === null || match.score < best.score)) best = { ...match, last };
         // Punctuation ends the phrase: "Charge B, then" never joins "then".
         if (token.suffix) break;
       }
