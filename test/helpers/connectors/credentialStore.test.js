@@ -134,21 +134,17 @@ test("a failed rename keeps the previous credential and removes the temp file", 
   assert.deepEqual(fs.readdirSync(dir), ["slack.bin"]);
 });
 
-test(
-  "the credentials directory is private to the user",
-  { skip: process.platform === "win32" },
-  async () => {
-    const { createCredentialStore } = await load();
-    const dir = path.join(tempDir(), "connectors");
-    fs.mkdirSync(dir, { mode: 0o755 });
-    const store = createCredentialStore({ dir, secretCrypto: fakeCrypto, logger: silentLogger });
+test("the credentials directory is private to the user", async () => {
+  const { createCredentialStore } = await load();
+  const dir = path.join(tempDir(), "connectors");
+  fs.mkdirSync(dir, { mode: 0o755 });
+  const store = createCredentialStore({ dir, secretCrypto: fakeCrypto, logger: silentLogger });
 
-    store.replace("slack", { accessToken: "a" });
+  store.replace("slack", { accessToken: "a" });
 
-    assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
-    assert.equal(fs.statSync(path.join(dir, "slack.bin")).mode & 0o777, 0o600);
-  }
-);
+  assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(path.join(dir, "slack.bin")).mode & 0o777, 0o600);
+});
 
 test("an unreadable credential is logged without its error message", async () => {
   const { createCredentialStore } = await load();

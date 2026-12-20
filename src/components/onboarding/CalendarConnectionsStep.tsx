@@ -14,7 +14,6 @@ export default function CalendarConnectionsStep() {
   const { t } = useTranslation();
   const store = useSettingsStore();
   const { connecting, error, appleDenied, connect } = useCalendarConnect();
-  const isMac = window.electronAPI?.getPlatform?.() === "darwin";
   const oauth = useCalendarOAuthAvailability();
 
   useEffect(() => {
@@ -51,18 +50,14 @@ export default function CalendarConnectionsStep() {
       connected: store.mcalAccounts.length > 0,
       available: oauth.microsoft,
     },
-    ...(isMac
-      ? [
-          {
-            id: "apple" as const,
-            icon: appleCalendarIcon,
-            title: t("onboarding.rehaul.notes.connectors.appleTitle"),
-            description: t("onboarding.rehaul.notes.connectors.appleDescription"),
-            connected: store.appleCalendarConnected,
-            available: true,
-          },
-        ]
-      : []),
+    {
+      id: "apple" as const,
+      icon: appleCalendarIcon,
+      title: t("onboarding.rehaul.notes.connectors.appleTitle"),
+      description: t("onboarding.rehaul.notes.connectors.appleDescription"),
+      connected: store.appleCalendarConnected,
+      available: true,
+    },
   ].filter((provider) => provider.available || provider.connected);
 
   return (

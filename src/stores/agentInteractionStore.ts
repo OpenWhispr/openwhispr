@@ -12,7 +12,6 @@ import { APPROVAL_TTL_MS, approvalKey } from "./connectorApprovalStore";
 import { isConnectorReady, refreshConnectorStatus } from "./connectorStatusStore";
 import type { CalendarProvider } from "../utils/calendarConnect";
 import type { SettingsState } from "./settingsStore";
-import { getCachedPlatform } from "../utils/platform";
 
 // Every surface that renders a card imports this store, and the settings
 // store brings the app's i18n setup with it, so it loads only when used.
@@ -416,16 +415,14 @@ export async function connectInteraction(
   }
 }
 
-// macOS asks for Screen Recording first; elsewhere capture needs no grant.
+// Capture needs the Screen Recording grant, asked for first.
 async function captureScreen(): Promise<
   { image: ChatImageAttachment } | { failure: "permission_denied" | "capture_failed" }
 > {
-  if (getCachedPlatform() === "darwin") {
-    const granted =
-      (await window.electronAPI?.checkScreenRecordingAccess?.())?.granted ||
-      (await window.electronAPI?.requestScreenRecordingAccess?.())?.granted;
-    if (!granted) return { failure: "permission_denied" };
-  }
+  const granted =
+    (await window.electronAPI?.checkScreenRecordingAccess?.())?.granted ||
+    (await window.electronAPI?.requestScreenRecordingAccess?.())?.granted;
+  if (!granted) return { failure: "permission_denied" };
   // Capture yields null on any failure (or an org block); it never throws.
   const image = await window.electronAPI?.captureScreenContext?.();
   return image

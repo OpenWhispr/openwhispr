@@ -31,7 +31,6 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
         if (type === "keydown" && keydown === listener) keydown = undefined;
       },
       electronAPI: {
-        getPlatform: () => "linux",
         getSettingsDocumentId: async () => 1,
         setSettingsHostReady(id, ready) {
           readyHost = ready ? id : undefined;
@@ -115,7 +114,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
 
   await React.act(async () => {
     let prevented = false;
-    keydown({ ctrlKey: true, key: ",", preventDefault: () => (prevented = true) });
+    keydown({ metaKey: true, key: ",", preventDefault: () => (prevented = true) });
     assert.equal(prevented, true);
     await flush();
   });
@@ -262,7 +261,6 @@ test("named navigation dismisses open child dialogs for both IPC and in-app trig
   let showSettingsFromMain;
   let readyHost;
   dom.electronAPI = {
-    getPlatform: () => "darwin",
     getSettingsDocumentId: async () => 1,
     setSettingsHostReady(id, ready) {
       readyHost = ready ? id : undefined;

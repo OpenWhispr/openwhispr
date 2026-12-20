@@ -8,7 +8,6 @@ const { EventEmitter } = require("node:events");
 const noSettings = () => ({ settings: null, authPrompt: false });
 
 function fixture({
-  platform = "darwin",
   systemVersion = "26.6.2",
   packaged = true,
   deferredLoad = false,
@@ -88,7 +87,6 @@ function fixture({
       exports,
       __dirname: path.join(__dirname, "../../src/helpers"),
       process: {
-        platform,
         getSystemVersion: () => systemVersion,
         env: {},
         execPath: "/Applications/OpenWhispr.app/Contents/MacOS/OpenWhispr",
@@ -141,9 +139,6 @@ function fixture({
             readSettingsWindowState: async () => settingsState(),
             isSettingsWindowStateAvailable: () => available,
           };
-        // The faked platform's path rules, not the host's: on a Windows host the
-        // darwin bundle path would otherwise resolve onto a drive letter.
-        if (name === "path") return platform === "win32" ? path.win32 : path.posix;
         return require(name);
       },
     }
@@ -422,7 +417,7 @@ test("the overlay follows the settings window when the user moves it", async () 
   assert.equal(guide.getBounds().y, 460);
 });
 
-test("only the onboarding owner can open a guide, and unsupported platforms do nothing", async () => {
+test("only the onboarding owner can open a guide", async () => {
   const setup = fixture();
   assert.equal(await setup.manager.open({ sender: {} }, state), false);
   assert.equal(
@@ -436,9 +431,6 @@ test("only the onboarding owner can open a guide, and unsupported platforms do n
     await setup.manager.open({ ...setup.event(setup.owner), senderFrame: {} }, state),
     false
   );
-  const other = fixture({ platform: "win32" });
-  assert.equal(await other.manager.open(other.event(other.owner), state), false);
-  assert.equal(other.windows.length, 1);
 });
 
 test("actions reject stale steps and drag only the packaged application", async () => {

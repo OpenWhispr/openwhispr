@@ -59,24 +59,17 @@ const dockZoneTop = (workArea) =>
 /**
  * Where the window's bottom-center sits on a display: the bottom center of the
  * work area, lifted above the dictation pill when that pill is docked in the
- * center of the same display. Where the dictation window takes clicks across
- * its whole area (Windows), it is lifted above that window instead. A pill
- * that leaves no room for the agent above it within the lower 40% isn't in
- * the way.
+ * center of the same display. A pill that leaves no room for the agent above
+ * it within the lower 40% isn't in the way.
  */
-function computeAgentAnchor({
-  workArea,
-  dictationBounds = null,
-  wholeDictationWindowTakesClicks = false,
-}) {
+function computeAgentAnchor({ workArea, dictationBounds = null }) {
   const centerX = workArea.x + workArea.width / 2;
   let bottom = workArea.y + workArea.height - BOTTOM_MARGIN;
   const pillTop = dictationBounds
     ? dictationBounds.y + dictationBounds.height - DICTATION_DOCK_INSET - DICTATION_PILL_HEIGHT
     : null;
   if (pillTop !== null && pillTop - DICTATION_GAP >= dockZoneTop(workArea)) {
-    const dictationTop = wholeDictationWindowTakesClicks ? dictationBounds.y : pillTop;
-    bottom = Math.min(bottom, dictationTop - DICTATION_GAP);
+    bottom = Math.min(bottom, pillTop - DICTATION_GAP);
   }
   return { centerX, bottom };
 }

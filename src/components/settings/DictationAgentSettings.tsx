@@ -20,7 +20,6 @@ export default function DictationAgentSettings() {
     (s) => s.setUseDictationAgentVisionModel
   );
   const {
-    isMacOS,
     granted: screenGranted,
     supported: screenSupported,
     needsRelaunch: screenNeedsRelaunch,
@@ -32,11 +31,11 @@ export default function DictationAgentSettings() {
       setVoiceAgentScreenContext(enabled);
       // Keeps the dictation overlay out of its own screenshots.
       window.electronAPI?.setScreenContextEnabled?.(enabled);
-      if (enabled && isMacOS && !screenGranted) {
+      if (enabled && !screenGranted) {
         void requestScreenAccess();
       }
     },
-    [setVoiceAgentScreenContext, isMacOS, screenGranted, requestScreenAccess]
+    [setVoiceAgentScreenContext, screenGranted, requestScreenAccess]
   );
 
   return (
@@ -97,7 +96,7 @@ export default function DictationAgentSettings() {
               </SettingsPanelRow>
             )}
           </SettingsPanel>
-          {voiceAgentScreenContext && isMacOS && !screenGranted && (
+          {voiceAgentScreenContext && !screenGranted && (
             <PermissionCard
               icon={Monitor}
               title={t("dictationAgent.screenContext.permissionTitle")}
@@ -107,7 +106,7 @@ export default function DictationAgentSettings() {
               buttonText={t("onboarding.permissions.grantAccess")}
             />
           )}
-          {voiceAgentScreenContext && isMacOS && screenNeedsRelaunch && (
+          {voiceAgentScreenContext && screenNeedsRelaunch && (
             <p className="text-[11px] text-amber/80 leading-snug">
               {t("dictationAgent.screenContext.relaunchHint")}
             </p>

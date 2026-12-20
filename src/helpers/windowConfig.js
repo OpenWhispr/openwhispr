@@ -239,16 +239,12 @@ const CONTROL_PANEL_CONFIG = {
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 20, y: 20 },
   },
-  // macOS only: transparent so a renderer that insets or rounds itself shows
-  // the desktop rather than a square page backing bleeding out behind it. Safe
-  // for the other control panel screens because each paints its own opaque
-  // background (ControlPanel's root is `bg-surface-primary`); only the compact
-  // onboarding steps clear body/#root — see index.css. Not on Windows/Linux:
-  // transparency is creation-time-only and this window outlives onboarding, and
-  // on Windows `transparent` forces thickFrame:false (no maximize/Aero-snap)
-  // and renders black when compositing is off. The compact onboarding frame
-  // falls back to square corners there by design.
-  transparent: process.platform === "darwin",
+  // Transparent so a renderer that insets or rounds itself shows the desktop
+  // rather than a square page backing bleeding out behind it. Safe for the
+  // other control panel screens because each paints its own opaque background
+  // (ControlPanel's root is `bg-surface-primary`); only the compact onboarding
+  // steps clear body/#root — see index.css.
+  transparent: true,
   minimizable: true,
   maximizable: true,
   closable: true,

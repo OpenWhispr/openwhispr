@@ -14,10 +14,7 @@ const PERMISSION_REQUEST_TIMEOUT_MS = 5000;
 let binaryPath;
 function helperBinary() {
   if (binaryPath === undefined) {
-    binaryPath =
-      process.platform === "darwin"
-        ? resolveBundledBinary("macos-window-bounds", "permission-guide")
-        : null;
+    binaryPath = resolveBundledBinary("macos-window-bounds", "permission-guide");
   }
   return binaryPath;
 }

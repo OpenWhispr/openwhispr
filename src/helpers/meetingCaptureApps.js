@@ -12,20 +12,15 @@ const CALLING_APP_ID =
 // ignore list stores it. macOS reports the process that opened the input, often
 // a helper inside the app's bundle (Chromium, Electron), so the outermost bundle
 // names the app there.
-function captureAppFromProcess({ name, path }, platform = process.platform) {
+function captureAppFromProcess({ name, path }) {
   // ps-list leaves `path` empty for an executable path with many spaces (Chrome's
   // helpers) and reports the whole path as `name` instead.
   const executable = path || name || "";
-  if (platform === "darwin") {
-    const bundle = /\/([^/]+)\.app(?:\/|$)/.exec(executable);
-    if (bundle) return { id: bundle[1].toLowerCase(), name: bundle[1] };
-  }
-  const fileName = executable.split(/[\\/]/).pop();
+  const bundle = /\/([^/]+)\.app(?:\/|$)/.exec(executable);
+  if (bundle) return { id: bundle[1].toLowerCase(), name: bundle[1] };
+  const fileName = executable.split("/").pop();
   if (!fileName) return null;
-  return {
-    id: fileName.toLowerCase(),
-    name: platform === "win32" ? fileName.replace(/\.exe$/i, "") : fileName,
-  };
+  return { id: fileName.toLowerCase(), name: fileName };
 }
 
 // The card never offers to ignore a browser or a calling app: the id covers the
@@ -35,8 +30,7 @@ function isIgnorableCaptureApp({ id }) {
 }
 
 async function resolveCaptureApps(pids) {
-  // Windows reports a session it can't attribute to one process as pid 0, which
-  // the process list names "[System Process]": no app to name or ignore.
+  // A pid of 0 is no process: no app to name or ignore.
   const attributable = pids.filter((pid) => pid > 0);
   if (!attributable.length) return new Map();
   let processes = await processListCache.getProcesses();

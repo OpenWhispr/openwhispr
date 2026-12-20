@@ -5,13 +5,12 @@ const { createRoot } = require("react-dom/client");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 const { installInteractiveDom, findElement } = require("../lib/interactiveDom");
 
-async function mountCard(t, { platform, state = {}, oauth = { google: true, microsoft: true } }) {
+async function mountCard(t, { state = {}, oauth = { google: true, microsoft: true } } = {}) {
   let root;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
   });
   installBrowserGlobals(t);
-  globalThis.window.electronAPI.getPlatform = () => platform;
   globalThis.window.electronAPI.calendarGetOAuthAvailability = async () => oauth;
   const container = installInteractiveDom(t);
   const vite = await createRendererServer(t, {
@@ -45,23 +44,15 @@ async function mountCard(t, { platform, state = {}, oauth = { google: true, micr
   return { container, calls: hook.calls, button, click };
 }
 
-test("each calendar connects in place, with Apple only on a Mac", async (t) => {
-  const mac = await mountCard(t, { platform: "darwin" });
+test("each calendar connects in place", async (t) => {
+  const mac = await mountCard(t);
   for (const name of ["Google", "Outlook", "Apple"]) assert.ok(mac.button(name), name);
   await mac.click(mac.button("Outlook"));
   assert.deepEqual(mac.calls, [["connect", "microsoft"]]);
 });
 
-test("Windows and Linux offer Google and Outlook", async (t) => {
-  const { button } = await mountCard(t, { platform: "win32" });
-  assert.ok(button("Google"));
-  assert.ok(button("Outlook"));
-  assert.equal(button("Apple"), null);
-});
-
 test("Google and Outlook are left out when the build has no OAuth client for them", async (t) => {
   const mac = await mountCard(t, {
-    platform: "darwin",
     oauth: { google: false, microsoft: true },
   });
   assert.equal(mac.button("Google"), null);
@@ -69,17 +60,8 @@ test("Google and Outlook are left out when the build has no OAuth client for the
   assert.ok(mac.button("Apple"));
 });
 
-test("the card is not shown when no calendar can be connected", async (t) => {
-  const { container } = await mountCard(t, {
-    platform: "linux",
-    oauth: { google: false, microsoft: false },
-  });
-  assert.equal(container.textContent, "");
-});
-
 test("a connect waiting on the browser can be called off", async (t) => {
   const { container, calls, button, click } = await mountCard(t, {
-    platform: "darwin",
     state: { connecting: "google" },
   });
   assert.notEqual(button("Outlook").getAttribute("disabled"), null, "one connect at a time");
@@ -93,7 +75,6 @@ test("a connect waiting on the browser can be called off", async (t) => {
 
 test("a denied Apple Calendar points to Privacy settings", async (t) => {
   const { button, click } = await mountCard(t, {
-    platform: "darwin",
     state: { error: "denied", appleDenied: true },
   });
   let opened = 0;

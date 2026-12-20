@@ -14,8 +14,6 @@ const {
 
 const VOICE_STATES = new Set(["idle", "recording", "transcribing"]);
 const DISPLAY_EVENTS = ["display-metrics-changed", "display-added", "display-removed"];
-// How long a Linux focus request may take before the helper is asked again.
-const LINUX_FOCUS_RETRY_MS = 250;
 
 const sameBounds = (a, b) =>
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
@@ -28,9 +26,8 @@ const sameBounds = (a, b) =>
  * owns placement, focus, and the voice state that keeps dictation off the mic.
  */
 class AgentWindowManager {
-  constructor(windowManager, { platform = process.platform } = {}) {
+  constructor(windowManager) {
     this.windowManager = windowManager;
-    this.platform = platform;
     this.window = null;
     this.ready = false;
     // The one message a renderer that is still loading gets once it is ready.
@@ -61,7 +58,6 @@ class AgentWindowManager {
     this.keyboardFocus = false;
     // Bumped by every hide, so a show still resolving its display can't undo it.
     this.showGeneration = 0;
-    this.inputRegion = null;
     this.displayListening = false;
     this.refit = () => this._refit();
   }
@@ -236,7 +232,7 @@ class AgentWindowManager {
       title: i18nMain.t("agentWindow.title"),
       // A macOS panel stays focusable from creation: making it focusable later
       // needs show(), which activates the app and can slide to another Space.
-      focusable: this.platform === "darwin",
+      focusable: true,
     });
     this.window = win;
     this.ready = false;
@@ -337,19 +333,6 @@ class AgentWindowManager {
     win.moveTop?.();
   }
 
-  // hide() also hides Chromium's child input window, and showInactive() does
-  // not bring it back, so this unfocusable window eats every button press
-  // until something resizes it (see windowManager's
-  // _restoreWin32MainWindowClicks). A take that stays in the pill, such as a
-  // selection edit, never resizes it, which left its × dead: nudge the width
-  // and put it back. The requested bounds, not getBounds(), so fractional DPI
-  // rounding never grows the window.
-  _restoreWin32Clicks() {
-    const bounds = this._bounds(this._windowDisplay());
-    this.window.setBounds({ ...bounds, width: bounds.width + 1 });
-    this.window.setBounds(bounds);
-  }
-
   // The title of the Slack window the latest press was over (or a wake word
   // spoken over), read after the target is captured. Only a request the
   // window starts afterwards takes it (requestStarted), so a press that just
@@ -383,9 +366,7 @@ class AgentWindowManager {
     if (!win) return;
     void this.dragManager.stopWindowDrag();
     this.showGeneration += 1;
-    // Hidden before the keyboard is released: hiding hands focus back by
-    // itself, and a release first could raise another window (the dictation
-    // pill on Windows) or flash a remap on Linux.
+    // Hidden before the keyboard is released: hiding hands focus back by itself.
     if (win.isVisible()) win.hide();
     this._setKeyboardFocus(false);
     // Shrunk while hidden, so the next show never paints a stale modal frame.
@@ -407,9 +388,6 @@ class AgentWindowManager {
     return computeAgentAnchor({
       workArea: display.workArea || display.bounds,
       dictationBounds: this._centerDockedDictationBounds(display),
-      // Windows sends every click in the dictation window to it; elsewhere its
-      // transparent area lets clicks through.
-      wholeDictationWindowTakesClicks: this.platform === "win32",
     });
   }
 
@@ -430,8 +408,6 @@ class AgentWindowManager {
     return screen.getDisplayMatching(bounds).id === display.id ? bounds : null;
   }
 
-  // Displays as the dictation pill sees them: on KDE, each monitor's own work
-  // area (plasmaWorkAreas.js).
   _cursorDisplay() {
     return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   }

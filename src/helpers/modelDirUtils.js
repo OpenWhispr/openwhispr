@@ -3,8 +3,8 @@ const os = require("os");
 const fs = require("fs");
 const path = require("path");
 
-// Same rule as safeTempDir: native whisper/parakeet binaries crash on Windows
-// when model paths contain spaces or non-ASCII (CJK / Cyrillic profile dirs).
+// Whether a path has spaces or non-ASCII characters, which some native
+// binaries mishandle.
 function pathHasProblematicChars(candidate) {
   return !/^[\x21-\x7E]*$/.test(candidate);
 }
@@ -12,44 +12,6 @@ function pathHasProblematicChars(candidate) {
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
-}
-
-function getAsciiSafeFallbackRoot() {
-  const candidates = [
-    path.join(process.env.ProgramData || "C:\\ProgramData", "LocalWhispr", "cache"),
-    path.join(process.env.SystemDrive || "C:", "LocalWhispr", "cache"),
-  ];
-
-  for (const candidate of candidates) {
-    if (pathHasProblematicChars(candidate)) continue;
-    try {
-      return ensureDir(candidate);
-    } catch {}
-  }
-
-  return null;
-}
-
-function getPreferredCacheRoot(homeCache) {
-  if (process.env.LOCALWHISPR_CACHE_ROOT) {
-    return process.env.LOCALWHISPR_CACHE_ROOT;
-  }
-
-  if (process.platform === "win32") {
-    const redirectedProfile = process.env.USERPROFILE;
-    if (redirectedProfile && path.isAbsolute(redirectedProfile)) {
-      return path.join(redirectedProfile, ".cache", "localwhispr");
-    }
-  }
-
-  if (process.platform === "linux") {
-    const xdgCacheHome = process.env.XDG_CACHE_HOME;
-    if (xdgCacheHome && path.isAbsolute(xdgCacheHome)) {
-      return path.join(xdgCacheHome, "localwhispr");
-    }
-  }
-
-  return homeCache;
 }
 
 // Only these subdirs move from the home cache to getCacheRoot(). qdrant-data,
@@ -123,11 +85,7 @@ function migrateLegacyModelDirs(legacyRoot, targetRoot) {
 function getCacheRoot() {
   const homeDir = app?.getPath?.("home") || os.homedir();
   const homeCache = path.join(homeDir, ".cache", "localwhispr");
-  let targetRoot = getPreferredCacheRoot(homeCache);
-
-  if (process.platform === "win32" && pathHasProblematicChars(targetRoot)) {
-    targetRoot = getAsciiSafeFallbackRoot() || homeCache;
-  }
+  const targetRoot = process.env.LOCALWHISPR_CACHE_ROOT || homeCache;
 
   if (targetRoot === homeCache) return homeCache;
   return migrateLegacyModelDirs(homeCache, targetRoot) ? targetRoot : homeCache;
@@ -141,7 +99,7 @@ function getModelsDirForService(service) {
 // must reach callers that can retry checking storage.
 function isModelFileReadable(filePath) {
   try {
-    // A Windows ACL can permit reading attributes while denying file data.
+    // Permissions can allow reading attributes while denying file data.
     // Nonblocking open also avoids waiting on a pipe at a model-file path.
     const fd = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
     try {

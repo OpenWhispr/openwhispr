@@ -64,11 +64,7 @@ class QdrantManager extends EventEmitter {
   getBinaryPath() {
     if (this.cachedBinaryPath) return this.cachedBinaryPath;
 
-    const platformArch = `${process.platform}-${process.arch}`;
-    const binaryName =
-      process.platform === "win32" ? `qdrant-${platformArch}.exe` : `qdrant-${platformArch}`;
-
-    const resolved = resolveBinaryPath(binaryName);
+    const resolved = resolveBinaryPath(`qdrant-${process.platform}-${process.arch}`);
     if (resolved) this.cachedBinaryPath = resolved;
     return resolved;
   }
@@ -144,7 +140,7 @@ class QdrantManager extends EventEmitter {
       env: { ...process.env, QDRANT__TELEMETRY_DISABLED: "true" },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-      detached: process.platform !== "win32",
+      detached: true,
     });
     this.process = child;
     sidecarPidFile.write("qdrant", child.pid);

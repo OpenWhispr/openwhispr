@@ -44,16 +44,12 @@ function loadWindowManager() {
     "./tokenStore": {},
     "./accountScopeBinding": {},
     "./meetingNotificationDestination": {},
-    "./linuxWindowInputRegion": {},
-    "./linuxSession": { getLinuxSessionInfo: () => ({ isWayland: false }) },
-    "./win32WindowShape": {},
     "./externalUrlOpener": {},
     "./hotkeyManager": Stub,
     "./dragManager": Stub,
     "./mainWindowPlacementCoordinator": class {
       cancelPending() {}
     },
-    "./plasmaWorkAreas": { plasmaWorkAreas: {} },
     "./menuManager": { setupControlPanelMenu() {} },
     "./devServerManager": {},
     "./navigationGuard": {},

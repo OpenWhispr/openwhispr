@@ -9,7 +9,6 @@ import {
 } from "../../../helpers/connectors/emailCompose";
 import type { ConnectorDirectResult } from "../../../types/connectors";
 import type { ComposeTarget, EmailDraftTarget } from "../../../utils/emailDraftTarget";
-import { getCachedPlatform } from "../../../utils/platform";
 import { useConnectorStatusStore } from "../../../stores/connectorStatusStore";
 import { connectorErrorText } from "../../../utils/connectorErrorCopy";
 import { connectFirst } from "../interactionTools";
@@ -297,7 +296,7 @@ function createComposeDraftTool(target: ComposeTarget): ToolDefinition {
       // replace the first one's text before the user pastes it. Main refuses
       // to use the clipboard unless this draft reserved it. Built before the
       // slots are claimed, so nothing can throw between a claim and its release.
-      const preview = buildComposeRequest({ ...draft, platform: getCachedPlatform() });
+      const preview = buildComposeRequest(draft);
       const clipboardReserved = preview.ok && preview.clipboardText !== null;
       const overflow = {
         subject: preview.ok && preview.subjectCopied,

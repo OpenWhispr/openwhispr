@@ -86,7 +86,7 @@ test("empty fields are left out of the URL", async () => {
 
 test("a body that would push the URL past the limit moves to the clipboard", async () => {
   const { buildComposeRequest } = await load();
-  const body = "é".repeat(400);
+  const body = "é".repeat(1200);
   const { url, clipboardText, bodyCopied } = buildComposeRequest({
     target: "gmail",
     to: ["a@example.com"],
@@ -97,7 +97,7 @@ test("a body that would push the URL past the limit moves to the clipboard", asy
   assert.equal(bodyCopied, true);
   assert.equal(new URL(url).searchParams.get("body"), null);
   assert.equal(new URL(url).searchParams.get("su"), "Notes");
-  assert.ok(url.length <= 2000);
+  assert.ok(url.length <= 6000);
 });
 
 test("a body that fits stays in the URL", async () => {
@@ -142,25 +142,22 @@ test("recipients too long for any link are refused instead of opening a broken l
 
 test("no returned link ever exceeds the limit", async () => {
   const { buildComposeRequest, COMPOSE_TARGETS, maxComposeUrlLength } = await load();
-  for (const platform of ["darwin", "linux", "win32"]) {
-    for (const target of COMPOSE_TARGETS) {
-      const limit = maxComposeUrlLength(target, platform);
-      for (const recipients of [1, 10, 40, 80]) {
-        for (const subjectLength of [0, 50, 900, 2500]) {
-          for (const bodyLength of [0, 300, 1900, 5000]) {
-            const result = buildComposeRequest({
-              target,
-              to: Array.from({ length: recipients }, (_, i) => `person${i}@example.com`),
-              subject: "ü".repeat(subjectLength),
-              body: "é ".repeat(bodyLength),
-              platform,
-            });
-            if (result.ok) {
-              assert.ok(
-                result.url.length <= limit,
-                `${platform} ${target} ${recipients}/${subjectLength}/${bodyLength}: ${result.url.length}`
-              );
-            }
+  for (const target of COMPOSE_TARGETS) {
+    const limit = maxComposeUrlLength(target);
+    for (const recipients of [1, 10, 40, 80]) {
+      for (const subjectLength of [0, 50, 900, 2500]) {
+        for (const bodyLength of [0, 300, 1900, 5000]) {
+          const result = buildComposeRequest({
+            target,
+            to: Array.from({ length: recipients }, (_, i) => `person${i}@example.com`),
+            subject: "ü".repeat(subjectLength),
+            body: "é ".repeat(bodyLength),
+          });
+          if (result.ok) {
+            assert.ok(
+              result.url.length <= limit,
+              `${target} ${recipients}/${subjectLength}/${bodyLength}: ${result.url.length}`
+            );
           }
         }
       }
@@ -168,24 +165,21 @@ test("no returned link ever exceeds the limit", async () => {
   }
 });
 
-test("Gmail on macOS and Linux keeps a longer non-ASCII body in the link", async () => {
+test("Gmail keeps a longer non-ASCII body in the link", async () => {
   const { buildComposeRequest, maxComposeUrlLength } = await load();
   // ~500 Cyrillic characters encode to ~5,000 URL characters.
   const body = "Привет, это письмо. ".repeat(25);
-  const request = (target, platform) =>
-    buildComposeRequest({ target, to: ["a@example.com"], subject: "Notes", body, platform });
+  const request = (target) =>
+    buildComposeRequest({ target, to: ["a@example.com"], subject: "Notes", body });
 
-  for (const platform of ["darwin", "linux"]) {
-    const { url, clipboardText } = request("gmail", platform);
-    assert.equal(clipboardText, null, platform);
-    assert.equal(new URL(url).searchParams.get("body"), body, platform);
-    assert.ok(url.length <= maxComposeUrlLength("gmail", platform));
-  }
-  // Windows caps every opened URL near 2,081; the other targets are unmeasured.
-  assert.equal(request("gmail", "win32").clipboardText, body);
-  assert.equal(request("outlookWork", "darwin").clipboardText, body);
-  assert.equal(request("mailto", "linux").clipboardText, body);
-  assert.equal(maxComposeUrlLength("gmail", undefined), 2000);
+  const { url, clipboardText } = request("gmail");
+  assert.equal(clipboardText, null);
+  assert.equal(new URL(url).searchParams.get("body"), body);
+  assert.ok(url.length <= maxComposeUrlLength("gmail"));
+  // The other targets are unmeasured.
+  assert.equal(request("outlookWork").clipboardText, body);
+  assert.equal(request("mailto").clipboardText, body);
+  assert.equal(maxComposeUrlLength("mailto"), 2000);
 });
 
 test("email address validation", async () => {
@@ -370,7 +364,6 @@ test("half an emoji in the subject or body can't break the link", async () => {
       to: ["a@example.com"],
       subject: "Hi \uD83D",
       body: "\uDC00 done",
-      platform: "darwin",
     });
     const params = new URL(url).searchParams;
     assert.equal(params.get(target === "gmail" ? "su" : "subject"), "Hi \uFFFD");
@@ -381,7 +374,6 @@ test("half an emoji in the subject or body can't break the link", async () => {
     target: "mailto",
     to: ["a@example.com"],
     body: `${"word ".repeat(600)}\uD83D`,
-    platform: "win32",
   });
   assert.ok(clipboardText.endsWith("\uFFFD"));
 });

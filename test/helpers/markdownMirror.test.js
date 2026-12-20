@@ -525,11 +525,7 @@ test("a transcript moves with its note and deleteNote finds both", (t) => {
   assert.equal(fs.existsSync(moved), false);
 });
 
-const skipOnWindows = {
-  skip: process.platform === "win32" && "a read-only directory doesn't stop writes on Windows",
-};
-
-test("a write that fails leaves the note's existing file in place", skipOnWindows, (t) => {
+test("a write that fails leaves the note's existing file in place", (t) => {
   const basePath = tempMirror(t);
   const note = { id: 53, title: "Keep", content: "Body" };
   markdownMirror.writeNote(note, placement("Private notes", "Old"));
@@ -1394,33 +1390,6 @@ test("an old transcript with a speaker renamed by hand is kept", (t) => {
   assert.equal(fs.readFileSync(path.join(dir, "edited-95-call-transcript.md"), "utf8"), handEdited);
 });
 
-test("on Windows, a rename refused for a moment is tried again", (t) => {
-  const basePath = tempMirror(t);
-  const note = { id: 96, title: "Plan", content: "Body" };
-  write(note, "Private notes");
-  fs.appendFileSync(markdownMirror.getNotePath(96), "\nmine");
-  const original = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { ...original, value: "win32" });
-  t.after(() => Object.defineProperty(process, "platform", original));
-  const realRename = fs.renameSync;
-  let refused = 0;
-  t.mock.method(fs, "renameSync", (from, to) => {
-    if (refused < 2) {
-      refused++;
-      throw Object.assign(new Error("busy"), { code: "EBUSY" });
-    }
-    return realRename(from, to);
-  });
-
-  write({ ...note, content: "Body v2" }, "Private notes");
-  fs.renameSync.mock.restore();
-
-  assert.deepEqual(fs.readdirSync(path.join(basePath, "Private notes")).sort(), [
-    "96-plan.md",
-    "edited-96-plan.md",
-  ]);
-});
-
 test("an old transcript saved before its speakers were identified counts as unchanged", (t) => {
   const basePath = tempMirror(t);
   const dir = path.join(basePath, "General");
@@ -1785,9 +1754,6 @@ for (const code of ["EBUSY", "EPERM", "EACCES"]) {
       markdownMirror.writeNote(note, before);
       if (note.id % 2 === 0) markdownMirror.writeTranscript(note, before, {});
     }
-    const platform = Object.getOwnPropertyDescriptor(process, "platform");
-    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
-    t.after(() => Object.defineProperty(process, "platform", platform));
     const wait = t.mock.method(Atomics, "wait", () => "timed-out");
     let now = 1000;
     t.mock.method(Date, "now", () => now);

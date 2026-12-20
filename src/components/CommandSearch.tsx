@@ -15,7 +15,6 @@ import {
 } from "./icons";
 import { cn } from "./lib/utils";
 import { useDismissGuard } from "./ui/useDismissGuard";
-import { blurBehindOverlays } from "./ui/overlayBlur";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -401,12 +400,7 @@ export default function CommandSearch({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay
-          className={cn(
-            "fixed inset-0 z-50 bg-state-scrim data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
-            blurBehindOverlays && "backdrop-blur-sm"
-          )}
-        />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-state-scrim backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
         <DialogPrimitive.Content
           ref={registerContent}
           onInteractOutside={(e) => {

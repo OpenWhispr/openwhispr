@@ -292,12 +292,11 @@ class ModelManager {
       // The GGUF is the file llama.cpp actually loads, so it outranks the
       // registry, which is wrong for at least the qwen2.5-7b entries.
       trainedContextTokens: metadata?.contextLength || modelInfo.model.contextLength || 0,
-      // Anywhere but Apple Silicon the GPU may have its own memory that we do
-      // not probe, so the system-RAM budget alone is not a safe bound. Stay
-      // modest. Intel Macs count: a discrete Radeon has a few GB of its own,
-      // and the start path has no reduced-context rung to catch an over-sized
-      // window.
-      discreteGpuUnverified: process.platform !== "darwin" || process.arch !== "arm64",
+      // On an Intel Mac the GPU may have its own memory that we do not probe
+      // (a discrete Radeon has a few GB of its own), so the system-RAM budget
+      // alone is not a safe bound, and the start path has no reduced-context
+      // rung to catch an over-sized window.
+      discreteGpuUnverified: process.arch !== "arm64",
     });
 
     debugLogger.info("Resolved llama-server context ceiling", {

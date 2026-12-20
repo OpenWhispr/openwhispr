@@ -6,10 +6,7 @@ const {
 } = require("./calendarAvailability");
 
 function connectedCalendarProviders(calendarProviders) {
-  return calendarProviders.filter(
-    ({ provider, manager }) =>
-      (provider !== "apple" || process.platform === "darwin") && manager?.isConnected?.()
-  );
+  return calendarProviders.filter(({ manager }) => manager?.isConnected?.());
 }
 
 function getCalendarAvailability({

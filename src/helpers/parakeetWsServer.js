@@ -1,4 +1,4 @@
-const { execFile, spawn } = require("child_process");
+const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const WebSocket = require("ws");
@@ -292,7 +292,7 @@ class ParakeetWsServer {
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
         cwd: getSafeTempDir(),
-        detached: process.platform !== "win32",
+        detached: true,
       });
       this.process = child;
       sidecarPidFile.write("parakeet", child.pid);

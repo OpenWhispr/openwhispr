@@ -89,7 +89,6 @@ class PermissionGuideManager {
 
   isOwner(event) {
     return (
-      process.platform === "darwin" &&
       this.windowManager._onboardingActive &&
       isFromWindow(event, this.windowManager.controlPanelWindow)
     );

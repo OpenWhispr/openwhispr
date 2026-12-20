@@ -8,7 +8,6 @@ const childProcess = require("node:child_process");
 
 const managerModulePath = require.resolve("../../src/helpers/globeKeyManager");
 const originalLoad = Module._load;
-const originalPlatform = process.platform;
 
 // resolveListenerBinary walks real candidate paths, so the first one is pinned
 // here instead of depending on whether the binary happens to be built.
@@ -20,10 +19,6 @@ const LISTENER_PATH = path.join(
   "bin",
   "macos-globe-listener"
 );
-
-function setPlatform(platform) {
-  Object.defineProperty(process, "platform", { value: platform, configurable: true });
-}
 
 function makeChild() {
   const child = new EventEmitter();
@@ -72,7 +67,6 @@ function installFakeTimers() {
 // arguments handed to the native listener.
 function loadManager({ markerExists = true } = {}) {
   delete require.cache[managerModulePath];
-  setPlatform("darwin");
 
   const spawnCalls = [];
   const spawn = (command, args) => {
@@ -114,7 +108,6 @@ function loadManager({ markerExists = true } = {}) {
 
 afterEach(() => {
   Module._load = originalLoad;
-  setPlatform(originalPlatform);
 });
 
 test("spawn args carry the state path and omit suppression by default", () => {
@@ -204,15 +197,11 @@ test("an unconfirmed recovery termination blocks the long-lived listener", async
   }
 });
 
-test("leftover preference recovery is skipped without a marker or off macOS", async () => {
+test("leftover preference recovery is skipped without a state path or a marker", async () => {
   const { GlobeKeyManager, spawnCalls } = loadManager();
   const manager = new GlobeKeyManager();
 
   await manager.restoreLeftoverSystemPreference();
-  setPlatform("win32");
-  await new GlobeKeyManager({
-    preferenceStatePath: "/tmp/state.json",
-  }).restoreLeftoverSystemPreference();
 
   assert.equal(spawnCalls.length, 0);
 
@@ -340,14 +329,4 @@ test("no state path means no state argument", () => {
   manager.stop();
 
   assert.deepEqual(spawnCalls[0].args, ["--suppress-system-globe-action"]);
-});
-
-test("the listener is not started off macOS", () => {
-  const { GlobeKeyManager, spawnCalls } = loadManager();
-  setPlatform("win32");
-  const manager = new GlobeKeyManager({ preferenceStatePath: "/tmp/state.json" });
-
-  manager.start();
-
-  assert.equal(spawnCalls.length, 0);
 });

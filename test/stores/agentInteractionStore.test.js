@@ -360,7 +360,6 @@ test("a calendar connection runs the provider the user picks", async () => {
 
 test("allowed screen access hands the screenshot to the turn, never to the result", async () => {
   const store = await loadStore({
-    getPlatform: () => "linux",
     checkScreenRecordingAccess: async () => ({ granted: true }),
     captureScreenContext: async () => ({ data: "BASE64", mediaType: "image/jpeg" }),
   });
@@ -434,7 +433,6 @@ test("pruning preserves open waiters, working cards and current receipts", async
 
 test("Not now on access is a refusal, and a failed capture is unavailable", async () => {
   const store = await loadStore({
-    getPlatform: () => "linux",
     checkScreenRecordingAccess: async () => ({ granted: true }),
     captureScreenContext: async () => null,
   });

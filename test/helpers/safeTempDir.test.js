@@ -5,7 +5,6 @@ const os = require("node:os");
 const path = require("node:path");
 
 const modulePath = require.resolve("../../src/helpers/safeTempDir");
-const posixOnly = { skip: process.platform === "win32" };
 const modeOf = (dir) => fs.lstatSync(dir).mode & 0o777;
 
 // A freshly loaded module (nothing cached) whose system temp dir has the given mode.
@@ -24,31 +23,28 @@ function withSystemTemp(t, mode) {
   return { systemTemp, getSafeTempDir: require(modulePath).getSafeTempDir };
 }
 
-// /tmp on Linux: every account can list it and read what lands there with the
-// default mode, which is how FFmpeg and others create the audio staged here.
-test(
-  "a temp dir shared between users yields a directory only the owner can open",
-  posixOnly,
-  (t) => {
-    const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
+// A shared temp dir such as /tmp: every account can list it and read what lands
+// there with the default mode, which is how FFmpeg and others create the audio
+// staged here.
+test("a temp dir shared between users yields a directory only the owner can open", (t) => {
+  const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
 
-    const dir = getSafeTempDir();
+  const dir = getSafeTempDir();
 
-    assert.equal(dir, path.join(systemTemp, `localwhispr-${process.getuid()}`));
-    assert.equal(modeOf(dir), 0o700);
-    assert.equal(fs.lstatSync(dir).uid, process.getuid());
-    assert.equal(getSafeTempDir(), dir);
-  }
-);
+  assert.equal(dir, path.join(systemTemp, `localwhispr-${process.getuid()}`));
+  assert.equal(modeOf(dir), 0o700);
+  assert.equal(fs.lstatSync(dir).uid, process.getuid());
+  assert.equal(getSafeTempDir(), dir);
+});
 
-test("a temp dir that is already per-user (macOS) is used as is", posixOnly, (t) => {
+test("a temp dir that is already per-user (macOS) is used as is", (t) => {
   const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o700);
 
   assert.equal(getSafeTempDir(), systemTemp);
   assert.deepEqual(fs.readdirSync(systemTemp), []);
 });
 
-test("a directory name someone else can write to is not trusted", posixOnly, (t) => {
+test("a directory name someone else can write to is not trusted", (t) => {
   const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
   const planted = path.join(systemTemp, `localwhispr-${process.getuid()}`);
   fs.mkdirSync(planted);
@@ -63,7 +59,7 @@ test("a directory name someone else can write to is not trusted", posixOnly, (t)
   assert.equal(getSafeTempDir(), dir);
 });
 
-test("a symlink in place of the directory is not followed", posixOnly, (t) => {
+test("a symlink in place of the directory is not followed", (t) => {
   const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
   const target = fs.mkdtempSync(path.join(systemTemp, "elsewhere-"));
   const planted = path.join(systemTemp, `localwhispr-${process.getuid()}`);
@@ -77,7 +73,7 @@ test("a symlink in place of the directory is not followed", posixOnly, (t) => {
   assert.equal(modeOf(dir), 0o700);
 });
 
-test("our own directory that lost its 0700 is tightened and kept", posixOnly, (t) => {
+test("our own directory that lost its 0700 is tightened and kept", (t) => {
   const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
   const named = path.join(systemTemp, `localwhispr-${process.getuid()}`);
   fs.mkdirSync(named);
@@ -87,7 +83,7 @@ test("our own directory that lost its 0700 is tightened and kept", posixOnly, (t
   assert.equal(modeOf(named), 0o700);
 });
 
-test("getUserTempDir hands out the same private directory", posixOnly, (t) => {
+test("getUserTempDir hands out the same private directory", (t) => {
   const { getSafeTempDir } = withSystemTemp(t, 0o1777);
   const { getUserTempDir } = require(modulePath);
 
@@ -95,7 +91,7 @@ test("getUserTempDir hands out the same private directory", posixOnly, (t) => {
   assert.equal(modeOf(getUserTempDir()), 0o700);
 });
 
-test("the directory comes back after a temp cleaner removed it", posixOnly, (t) => {
+test("the directory comes back after a temp cleaner removed it", (t) => {
   const { getSafeTempDir } = withSystemTemp(t, 0o1777);
   const dir = getSafeTempDir();
   fs.rmSync(dir, { recursive: true });
@@ -104,7 +100,7 @@ test("the directory comes back after a temp cleaner removed it", posixOnly, (t) 
   assert.equal(modeOf(dir), 0o700);
 });
 
-test("owner permissions are restored before and after caching", posixOnly, (t) => {
+test("owner permissions are restored before and after caching", (t) => {
   const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o755);
   const dir = path.join(systemTemp, `localwhispr-${process.getuid()}`);
   fs.mkdirSync(dir, { mode: 0o500 });
@@ -117,58 +113,50 @@ test("owner permissions are restored before and after caching", posixOnly, (t) =
   assert.equal(modeOf(systemTemp), 0o755);
 });
 
-test(
-  "a random fallback is checked and stays in use after named creation recovers",
-  posixOnly,
-  (t) => {
-    const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
-    const mkdir = t.mock.method(fs, "mkdirSync", () => {
-      throw new Error("Unavailable");
-    });
-    const mkdtemp = fs.mkdtempSync;
-    t.mock.method(fs, "mkdtempSync", (prefix) => {
-      const dir = mkdtemp(prefix);
-      fs.chmodSync(dir, 0o500);
-      return dir;
-    });
+test("a random fallback is checked and stays in use after named creation recovers", (t) => {
+  const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
+  const mkdir = t.mock.method(fs, "mkdirSync", () => {
+    throw new Error("Unavailable");
+  });
+  const mkdtemp = fs.mkdtempSync;
+  t.mock.method(fs, "mkdtempSync", (prefix) => {
+    const dir = mkdtemp(prefix);
+    fs.chmodSync(dir, 0o500);
+    return dir;
+  });
 
-    const fallback = getSafeTempDir();
-    assert.equal(modeOf(fallback), 0o700);
-    mkdir.mock.restore();
-    fs.chmodSync(fallback, 0o500);
-    assert.equal(getSafeTempDir(), fallback);
-    assert.equal(modeOf(fallback), 0o700);
-    const { getPrivateTempDirs } = require(modulePath);
-    assert.deepEqual(getPrivateTempDirs(systemTemp), [fallback]);
-  }
-);
+  const fallback = getSafeTempDir();
+  assert.equal(modeOf(fallback), 0o700);
+  mkdir.mock.restore();
+  fs.chmodSync(fallback, 0o500);
+  assert.equal(getSafeTempDir(), fallback);
+  assert.equal(modeOf(fallback), 0o700);
+  const { getPrivateTempDirs } = require(modulePath);
+  assert.deepEqual(getPrivateTempDirs(systemTemp), [fallback]);
+});
 
-test(
-  "audio staging stops on directory setup failure and retries next time",
-  posixOnly,
-  async (t) => {
-    const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
-    const { getUserTempDir } = require(modulePath);
-    const { convertBufferToWav } = require("../../src/helpers/ffmpegUtils");
-    const unavailable = () => {
-      throw Object.assign(new Error("No space"), { code: "ENOSPC" });
-    };
-    const mkdir = t.mock.method(fs, "mkdirSync", unavailable);
-    const mkdtemp = t.mock.method(fs, "mkdtempSync", unavailable);
-    assert.throws(getSafeTempDir, { code: "ENOSPC" });
-    assert.throws(getUserTempDir, { code: "ENOSPC" });
-    await assert.rejects(convertBufferToWav(Buffer.from("recording")), { code: "ENOSPC" });
-    assert.deepEqual(fs.readdirSync(systemTemp), []);
+test("audio staging stops on directory setup failure and retries next time", async (t) => {
+  const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
+  const { getUserTempDir } = require(modulePath);
+  const { convertBufferToWav } = require("../../src/helpers/ffmpegUtils");
+  const unavailable = () => {
+    throw Object.assign(new Error("No space"), { code: "ENOSPC" });
+  };
+  const mkdir = t.mock.method(fs, "mkdirSync", unavailable);
+  const mkdtemp = t.mock.method(fs, "mkdtempSync", unavailable);
+  assert.throws(getSafeTempDir, { code: "ENOSPC" });
+  assert.throws(getUserTempDir, { code: "ENOSPC" });
+  await assert.rejects(convertBufferToWav(Buffer.from("recording")), { code: "ENOSPC" });
+  assert.deepEqual(fs.readdirSync(systemTemp), []);
 
-    mkdir.mock.restore();
-    mkdtemp.mock.restore();
-    const recovered = getUserTempDir();
-    assert.equal(recovered, path.join(systemTemp, `localwhispr-${process.getuid()}`));
-    assert.equal(modeOf(recovered), 0o700);
-  }
-);
+  mkdir.mock.restore();
+  mkdtemp.mock.restore();
+  const recovered = getUserTempDir();
+  assert.equal(recovered, path.join(systemTemp, `localwhispr-${process.getuid()}`));
+  assert.equal(modeOf(recovered), 0o700);
+});
 
-test("an unusable mkdtemp fallback directory is removed before throwing", posixOnly, (t) => {
+test("an unusable mkdtemp fallback directory is removed before throwing", (t) => {
   const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
   const planted = path.join(systemTemp, `localwhispr-${process.getuid()}`);
   fs.mkdirSync(planted);

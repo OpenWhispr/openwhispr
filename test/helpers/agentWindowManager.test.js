@@ -3,16 +3,13 @@ const assert = require("node:assert/strict");
 const Module = require("node:module");
 
 // The agent window's main-process side with Electron stubbed: placement,
-// focus per platform, the voice state that keeps dictation off the mic,
+// focus, the voice state that keeps dictation off the mic,
 // readiness, crashes, and sender checks.
 const displays = [
   { id: 1, workArea: { x: 0, y: 0, width: 1440, height: 900 } },
   { id: 2, workArea: { x: 1440, y: 0, width: 1920, height: 1080 } },
 ];
 let cursor = { x: 100, y: 100 };
-// KDE's per-monitor work areas (plasmaWorkAreas.js), by display id.
-const plasmaCorrections = new Map();
-let plasmaRefreshes = 0;
 const screenListeners = new Map();
 const created = [];
 let uiLanguage = "en";
@@ -30,8 +27,6 @@ class FakeBrowserWindow {
   constructor(options) {
     this.options = options;
     this.calls = [];
-    // What the Linux input-region helper was asked for this window.
-    this.helperCalls = [];
     this.visible = false;
     this.focused = false;
     this.destroyed = false;
@@ -135,27 +130,6 @@ Module._load = function loadWithStubs(request, parent, isMain) {
       },
     };
   }
-  if (request === "./plasmaWorkAreas") {
-    return {
-      plasmaWorkAreas: {
-        refresh: async () => {
-          plasmaRefreshes += 1;
-        },
-        resolve: (display) =>
-          plasmaCorrections.has(display.id)
-            ? { ...display, workArea: plasmaCorrections.get(display.id) }
-            : display,
-      },
-    };
-  }
-  if (request === "./linuxWindowInputRegion") {
-    return {
-      createLinuxWindowInputRegion: (win) => ({
-        focus: async () => win.helperCalls.push("focus"),
-        stop: () => win.helperCalls.push("stop"),
-      }),
-    };
-  }
   if (request === "./windowConfig") {
     return {
       AGENT_WINDOW_CONFIG: { transparent: true },
@@ -187,9 +161,9 @@ function createWindowManager(overrides = {}) {
   };
 }
 
-async function openedManager({ platform = "darwin", windowManager = createWindowManager() } = {}) {
+async function openedManager({ windowManager = createWindowManager() } = {}) {
   created.length = 0;
-  const manager = new AgentWindowManager(windowManager, { platform });
+  const manager = new AgentWindowManager(windowManager);
   manager.handleHotkey();
   const win = manager.window;
   manager.markReady({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
@@ -199,102 +173,99 @@ async function openedManager({ platform = "darwin", windowManager = createWindow
 
 const fromAgent = (win) => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
 
-for (const platform of ["darwin", "win32", "linux"]) {
-  test(`a dragged dock keeps dictation clearance on drag and reopen on ${platform}`, async (t) => {
-    cursor = { x: 720, y: 400 };
-    let dictationVisible = false;
-    const { manager, win } = await openedManager({
-      platform,
-      windowManager: createWindowManager({
-        _panelStartPosition: "center",
-        mainWindow: {
-          isDestroyed: () => false,
-          isVisible: () => dictationVisible,
-          getBounds: () => ({ x: 616, y: 776, width: 208, height: 120 }),
-        },
-      }),
-    });
-    t.after(() => manager.dragManager.cleanup());
-    manager.setLayout(fromAgent(win), { layout: "modal", focus: false });
-    manager.setDragging(fromAgent(win), true);
-    cursor = { x: 720, y: 9000 };
-    manager.dragManager.updateWindowPosition();
-    manager.setDragging(fromAgent(win), false);
-    assert.equal(manager.anchor.bottom, 896);
-
-    dictationVisible = true;
-    manager.hide(fromAgent(win));
-    cursor = { x: 720, y: 400 };
-    manager.handleHotkey();
-    await new Promise((resolve) => setImmediate(resolve));
-    const ceiling = platform === "win32" ? 768 : 836;
-    assert.equal(win.bounds.y + win.bounds.height, ceiling, "restored dock clears dictation");
-    manager.setLayout(fromAgent(win), { layout: "modal", focus: false });
-    manager.setDragging(fromAgent(win), true);
-    cursor = { x: 720, y: 9000 };
-    manager.dragManager.updateWindowPosition();
-    manager.setDragging(fromAgent(win), false);
-    manager.setLayout(fromAgent(win), { layout: "pill", focus: false });
-    assert.equal(win.bounds.y + win.bounds.height, ceiling, "dragged dock clears dictation");
+test(`a dragged dock keeps dictation clearance on drag and reopen`, async (t) => {
+  cursor = { x: 720, y: 400 };
+  let dictationVisible = false;
+  const { manager, win } = await openedManager({
+    windowManager: createWindowManager({
+      _panelStartPosition: "center",
+      mainWindow: {
+        isDestroyed: () => false,
+        isVisible: () => dictationVisible,
+        getBounds: () => ({ x: 616, y: 776, width: 208, height: 120 }),
+      },
+    }),
   });
+  t.after(() => manager.dragManager.cleanup());
+  manager.setLayout(fromAgent(win), { layout: "modal", focus: false });
+  manager.setDragging(fromAgent(win), true);
+  cursor = { x: 720, y: 9000 };
+  manager.dragManager.updateWindowPosition();
+  manager.setDragging(fromAgent(win), false);
+  assert.equal(manager.anchor.bottom, 896);
 
-  for (const layout of ["pill", "typing", "standalone"]) {
-    test(`dragging the ${layout} layout moves the modal's shared dock on ${platform}`, async (t) => {
-      cursor = { x: 720, y: 400 };
-      const { manager, win } = await openedManager({ platform });
-      t.after(() => manager.dragManager.cleanup());
-      manager.setLayout(fromAgent(win), { layout, focus: false, contentHeight: 120 });
-      manager.setDragging(fromAgent(win), true);
-      cursor = { x: 620, y: 264 };
-      manager.dragManager.updateWindowPosition();
-      manager.setDragging(fromAgent(win), false);
-      assert.deepEqual(manager.anchor, { centerX: 620, bottom: 760 });
-      manager.setLayout(fromAgent(win), { layout: "modal", focus: false });
-      assert.equal(win.bounds.x + win.bounds.width / 2, 620);
-      assert.equal(win.bounds.y + win.bounds.height, 760);
-      manager.hide(fromAgent(win));
-      manager.setDragging(fromAgent(win), true);
-      assert.equal(
-        manager.dragManager.isDragActive(),
-        false,
-        "a hidden window cannot start dragging"
-      );
-    });
-  }
+  dictationVisible = true;
+  manager.hide(fromAgent(win));
+  cursor = { x: 720, y: 400 };
+  manager.handleHotkey();
+  await new Promise((resolve) => setImmediate(resolve));
+  const ceiling = 836;
+  assert.equal(win.bounds.y + win.bounds.height, ceiling, "restored dock clears dictation");
+  manager.setLayout(fromAgent(win), { layout: "modal", focus: false });
+  manager.setDragging(fromAgent(win), true);
+  cursor = { x: 720, y: 9000 };
+  manager.dragManager.updateWindowPosition();
+  manager.setDragging(fromAgent(win), false);
+  manager.setLayout(fromAgent(win), { layout: "pill", focus: false });
+  assert.equal(win.bounds.y + win.bounds.height, ceiling, "dragged dock clears dictation");
+});
 
-  test(`a dragged modal keeps its dock across layouts and reopening on ${platform}`, async (t) => {
+for (const layout of ["pill", "typing", "standalone"]) {
+  test(`dragging the ${layout} layout moves the modal's shared dock`, async (t) => {
     cursor = { x: 720, y: 400 };
-    const { manager, win } = await openedManager({ platform });
+    const { manager, win } = await openedManager();
     t.after(() => manager.dragManager.cleanup());
-    manager.setLayout(fromAgent(win), { layout: "modal", focus: false });
+    manager.setLayout(fromAgent(win), { layout, focus: false, contentHeight: 120 });
     manager.setDragging(fromAgent(win), true);
     cursor = { x: 620, y: 264 };
     manager.dragManager.updateWindowPosition();
     manager.setDragging(fromAgent(win), false);
     assert.deepEqual(manager.anchor, { centerX: 620, bottom: 760 });
-    assert.equal(win.bounds.y + win.bounds.height, 760);
-
-    manager.setLayout(fromAgent(win), { layout: "typing", focus: false });
+    manager.setLayout(fromAgent(win), { layout: "modal", focus: false });
     assert.equal(win.bounds.x + win.bounds.width / 2, 620);
     assert.equal(win.bounds.y + win.bounds.height, 760);
     manager.hide(fromAgent(win));
-    manager.handleHotkey();
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(win.bounds.x + win.bounds.width / 2, 620);
-    assert.equal(win.bounds.y + win.bounds.height, 760);
-
-    manager.hide(fromAgent(win));
-    cursor = { x: 2000, y: 500 };
-    manager.handleHotkey();
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(win.bounds.x + win.bounds.width / 2, 2400, "another display uses its own dock");
-    manager.hide(fromAgent(win));
-    cursor = { x: 620, y: 264 };
-    manager.handleHotkey();
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(win.bounds.x + win.bounds.width / 2, 620);
+    manager.setDragging(fromAgent(win), true);
+    assert.equal(
+      manager.dragManager.isDragActive(),
+      false,
+      "a hidden window cannot start dragging"
+    );
   });
 }
+
+test(`a dragged modal keeps its dock across layouts and reopening`, async (t) => {
+  cursor = { x: 720, y: 400 };
+  const { manager, win } = await openedManager();
+  t.after(() => manager.dragManager.cleanup());
+  manager.setLayout(fromAgent(win), { layout: "modal", focus: false });
+  manager.setDragging(fromAgent(win), true);
+  cursor = { x: 620, y: 264 };
+  manager.dragManager.updateWindowPosition();
+  manager.setDragging(fromAgent(win), false);
+  assert.deepEqual(manager.anchor, { centerX: 620, bottom: 760 });
+  assert.equal(win.bounds.y + win.bounds.height, 760);
+
+  manager.setLayout(fromAgent(win), { layout: "typing", focus: false });
+  assert.equal(win.bounds.x + win.bounds.width / 2, 620);
+  assert.equal(win.bounds.y + win.bounds.height, 760);
+  manager.hide(fromAgent(win));
+  manager.handleHotkey();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(win.bounds.x + win.bounds.width / 2, 620);
+  assert.equal(win.bounds.y + win.bounds.height, 760);
+
+  manager.hide(fromAgent(win));
+  cursor = { x: 2000, y: 500 };
+  manager.handleHotkey();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(win.bounds.x + win.bounds.width / 2, 2400, "another display uses its own dock");
+  manager.hide(fromAgent(win));
+  cursor = { x: 620, y: 264 };
+  manager.handleHotkey();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(win.bounds.x + win.bounds.width / 2, 620);
+});
 
 test("dragging stays in the lower centered region and stops when the modal leaves", async (t) => {
   cursor = { x: 720, y: 400 };
@@ -367,7 +338,7 @@ test("only the pill that reads Waiting for answer widens the pill window", async
 
 test("a press before the renderer is ready reaches it once it is", () => {
   created.length = 0;
-  const manager = new AgentWindowManager(createWindowManager(), { platform: "darwin" });
+  const manager = new AgentWindowManager(createWindowManager());
   manager.handleHotkey();
   const win = manager.window;
   assert.deepEqual(win.sent, []);
@@ -458,41 +429,23 @@ test("the pill sits above a dictation pill docked in the center of the same disp
 });
 
 test("a dictation pill dragged out of the lower 40% leaves the bottom center to the agent", async () => {
-  for (const platform of ["darwin", "win32"]) {
-    cursor = { x: 100, y: 100 };
-    const mainWindow = {
-      isDestroyed: () => false,
-      isVisible: () => true,
-      getBounds: () => ({ x: 616, y: 20, width: 208, height: 120 }),
-    };
-    const { win } = await openedManager({
-      platform,
-      windowManager: createWindowManager({ _panelStartPosition: "center", mainWindow }),
-    });
-    assert.equal(win.bounds.y + win.bounds.height, 896, platform);
-  }
-});
-
-test("on Windows the window sits above the whole dictation window, which takes every click", async () => {
   cursor = { x: 100, y: 100 };
   const mainWindow = {
     isDestroyed: () => false,
     isVisible: () => true,
-    getBounds: () => ({ x: 616, y: 776, width: 208, height: 120 }),
+    getBounds: () => ({ x: 616, y: 20, width: 208, height: 120 }),
   };
   const { win } = await openedManager({
-    platform: "win32",
     windowManager: createWindowManager({ _panelStartPosition: "center", mainWindow }),
   });
-  assert.equal(win.bounds.y + win.bounds.height, 768);
+  assert.equal(win.bounds.y + win.bounds.height, 896);
 });
 
 test("Ask assistant opens on the cursor's display, not the last dictation target's", async () => {
   cursor = { x: 100, y: 100 };
   created.length = 0;
   const manager = new AgentWindowManager(
-    createWindowManager({ _resolveActiveDisplay: async () => displays[1] }),
-    { platform: "darwin" }
+    createWindowManager({ _resolveActiveDisplay: async () => displays[1] })
   );
   manager.open();
   await new Promise((resolve) => setImmediate(resolve));
@@ -500,7 +453,7 @@ test("Ask assistant opens on the cursor's display, not the last dictation target
 });
 
 test("macOS never focuses: the panel is focusable from creation and a click makes it key", async () => {
-  const { manager, win } = await openedManager({ platform: "darwin" });
+  const { manager, win } = await openedManager();
   assert.equal(win.options.focusable, true);
 
   manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
@@ -508,20 +461,6 @@ test("macOS never focuses: the panel is focusable from creation and a click make
   assert.deepEqual(
     win.calls.filter(([name]) => ["focus", "blur", "setFocusable"].includes(name)),
     []
-  );
-});
-
-test("Linux hides without remapping: unmapping alone hands focus back", async () => {
-  const { manager, win } = await openedManager({ platform: "linux" });
-  manager.setLayout(fromAgent(win), { layout: "typing", focus: true });
-  await new Promise((resolve) => setImmediate(resolve));
-  win.calls.length = 0;
-
-  manager.hide(fromAgent(win));
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(
-    win.calls.filter(([name]) => ["hide", "showInactive"].includes(name)),
-    [["hide"]]
   );
 });
 
@@ -809,7 +748,7 @@ test("a Slack window title that can't be read is no title, and nothing is left u
 });
 
 test("assistant window title and copy menu follow the selected UI language", () => {
-  const manager = new AgentWindowManager(createWindowManager(), { platform: "win32" });
+  const manager = new AgentWindowManager(createWindowManager());
   try {
     // Safe no-op before a window is created.
     manager.refreshLocalizedUi();

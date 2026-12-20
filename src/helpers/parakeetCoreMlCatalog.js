@@ -89,8 +89,8 @@ const COREML_MODEL_CATALOG = {
   },
 };
 
-function isAppleSiliconMac(platform = process.platform, arch = process.arch) {
-  return platform === "darwin" && arch === "arm64";
+function isAppleSiliconMac(arch = process.arch) {
+  return arch === "arm64";
 }
 
 function getCoreMlModelSpec(modelName) {

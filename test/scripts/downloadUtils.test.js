@@ -184,10 +184,8 @@ test("copyLibraries preserves relative symlinks and respects optional filter", (
 
   fs.writeFileSync(path.join(srcDir, "libllama.0.9.0.dylib"), "binary-payload");
   fs.writeFileSync(path.join(srcDir, "libllama-bench-impl.dylib"), "unused-bench");
-  if (process.platform !== "win32") {
-    fs.symlinkSync("libllama.0.9.0.dylib", path.join(srcDir, "libllama.0.dylib"));
-    fs.symlinkSync("libllama.0.dylib", path.join(srcDir, "libllama.dylib"));
-  }
+  fs.symlinkSync("libllama.0.9.0.dylib", path.join(srcDir, "libllama.0.dylib"));
+  fs.symlinkSync("libllama.0.dylib", path.join(srcDir, "libllama.dylib"));
 
   const copied = copyLibraries(srcDir, destDir, "*.dylib", {
     filter: (name) => !name.includes("bench-impl"),
@@ -199,12 +197,10 @@ test("copyLibraries preserves relative symlinks and respects optional filter", (
     fs.readFileSync(path.join(destDir, "libllama.0.9.0.dylib"), "utf8"),
     "binary-payload"
   );
-  if (process.platform !== "win32") {
-    assert.equal(fs.lstatSync(path.join(destDir, "libllama.0.dylib")).isSymbolicLink(), true);
-    assert.equal(fs.readlinkSync(path.join(destDir, "libllama.0.dylib")), "libllama.0.9.0.dylib");
-    assert.equal(fs.lstatSync(path.join(destDir, "libllama.dylib")).isSymbolicLink(), true);
-    assert.equal(fs.readlinkSync(path.join(destDir, "libllama.dylib")), "libllama.0.dylib");
-  }
+  assert.equal(fs.lstatSync(path.join(destDir, "libllama.0.dylib")).isSymbolicLink(), true);
+  assert.equal(fs.readlinkSync(path.join(destDir, "libllama.0.dylib")), "libllama.0.9.0.dylib");
+  assert.equal(fs.lstatSync(path.join(destDir, "libllama.dylib")).isSymbolicLink(), true);
+  assert.equal(fs.readlinkSync(path.join(destDir, "libllama.dylib")), "libllama.0.dylib");
 });
 
 // Minimal valid zip: single file "test-file.txt" containing "hello from test\n".

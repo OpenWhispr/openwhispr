@@ -63,7 +63,6 @@ function makeHarness({
   const manager = new SelectionManager({
     clipboardManager,
     textEditMonitor,
-    platform: "darwin",
     now,
   });
   return { manager, pastes };
@@ -143,7 +142,6 @@ test("a terminal-flagged target is refused as a caret destination without probin
         return "editable";
       },
     },
-    platform: "darwin",
     now: () => 1000,
   });
   const flagged = { kind: "mac-pid", pid: 12, isTerminal: true };
@@ -433,7 +431,6 @@ test("the app context of a macOS target names the app from its pid", async () =>
           ? { appName: "Google Chrome", bundleId: "com.google.Chrome", urlHost: "mail.google.com" }
           : null,
     },
-    platform: "darwin",
     now: () => 1000,
   });
 
@@ -466,7 +463,6 @@ function makeMacClipboardHarness({ copyOutput = "COPY_OK 42 Dia", copied = null 
   const manager = new SelectionManager({
     clipboardManager,
     textEditMonitor: { lastTargetPid: 42, getSelectedText: async () => ({ state: "unavailable" }) },
-    platform: "darwin",
     now: () => 1000,
   });
   manager._runCopyHelper = async () => {

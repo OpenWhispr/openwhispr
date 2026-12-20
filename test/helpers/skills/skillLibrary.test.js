@@ -451,13 +451,7 @@ test("a failed swap puts the old skill back", async (t) => {
   assert.deepEqual(listDir(skillsDir), ["keep"]);
 });
 
-// Antivirus and the search indexer can hold a file Windows just saw written for a moment.
-function onPlatform(t, platform) {
-  const original = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { ...original, value: platform });
-  t.after(() => Object.defineProperty(process, "platform", original));
-}
-
+// Refuses the first two renames, as a file another process holds would.
 function renamesRefusedTwice(t, code) {
   const realRename = fs.renameSync;
   let refused = 0;
@@ -470,25 +464,9 @@ function renamesRefusedTwice(t, code) {
   });
 }
 
-test("on Windows, a rename refused for a moment is tried again", async (t) => {
-  for (const code of ["EPERM", "EACCES", "EBUSY"]) {
-    const { library, skillsDir } = setup(t);
-    const [preview] = await library.previewUploads([markdownUpload("a.md", skillText("busy"))]);
-    onPlatform(t, "win32");
-    renamesRefusedTwice(t, code);
-
-    const result = library.commitUploads({ tokens: [preview.token], replace: [] });
-    t.mock.restoreAll();
-
-    assert.deepEqual(result, { installed: ["busy"], failed: [] }, code);
-    assert.deepEqual(listDir(skillsDir), ["busy"], code);
-  }
-});
-
-test("elsewhere, a refused rename isn't tried again", async (t) => {
+test("a refused rename isn't tried again", async (t) => {
   const { library } = setup(t);
   const [preview] = await library.previewUploads([markdownUpload("a.md", skillText("busy"))]);
-  onPlatform(t, "darwin");
   renamesRefusedTwice(t, "EPERM");
 
   const result = library.commitUploads({ tokens: [preview.token], replace: [] });
@@ -670,9 +648,7 @@ test("folders starting with a dot, like an interrupted write's, are never listed
 test("a folder whose name the app can't address is left out, not listed unmanageable", (t) => {
   const { library, database, skillsDir } = setup(t);
   writeFolder(skillsDir, "con", { "SKILL.md": skillText("con") });
-  // Windows refuses to create a folder with "?" in its name at all.
-  if (process.platform !== "win32")
-    writeFolder(skillsDir, "what?", { "SKILL.md": skillText("what") });
+  writeFolder(skillsDir, "what?", { "SKILL.md": skillText("what") });
   writeFolder(skillsDir, "real", { "SKILL.md": skillText("real") });
 
   assert.deepEqual(

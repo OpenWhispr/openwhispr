@@ -754,7 +754,7 @@ test("only one draft per turn may put its text on the clipboard", async (t) => {
   const { createEmailDraftTool } = await loadEmail();
   const { createToolExecutionScope } = await loadScope();
   const scope = createToolExecutionScope();
-  // mailto keeps a 2,000-character link on every platform.
+  // mailto keeps a 2,000-character link.
   const tool = createEmailDraftTool("mailto");
   const longBody = "word ".repeat(600);
 

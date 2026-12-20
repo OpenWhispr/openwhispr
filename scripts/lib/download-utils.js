@@ -310,30 +310,10 @@ function downloadFile(url, dest, retryCount = 0) {
 }
 
 async function extractZip(zipPath, destDir) {
-  if (process.platform === "win32") {
-    // Use unzipper package on Windows for better path handling
-    const unzipper = require("unzipper");
-    await fs
-      .createReadStream(zipPath)
-      .pipe(unzipper.Extract({ path: destDir }))
-      .promise();
-  } else {
-    execFileSync("unzip", ["-o", zipPath, "-d", destDir], { stdio: "inherit" });
-  }
+  execFileSync("unzip", ["-o", zipPath, "-d", destDir], { stdio: "inherit" });
 }
 
 function extractTarGz(tarPath, destDir) {
-  if (process.platform === "win32") {
-    const { resolveSystemTarExecutable } = require("../../src/helpers/systemTar");
-    const cwd = path.win32.dirname(tarPath);
-    const archiveArg = path.win32.basename(tarPath);
-    const destArg = path.win32.relative(cwd, destDir) || ".";
-    execFileSync(resolveSystemTarExecutable(), ["-xzf", archiveArg, "-C", destArg], {
-      cwd,
-      stdio: "inherit",
-    });
-    return;
-  }
   execFileSync("tar", ["-xzf", tarPath, "-C", destDir], { stdio: "inherit" });
 }
 
@@ -395,9 +375,7 @@ function parseArgs() {
 }
 
 function setExecutable(filePath) {
-  if (process.platform !== "win32") {
-    fs.chmodSync(filePath, 0o755);
-  }
+  fs.chmodSync(filePath, 0o755);
 }
 
 function matchesPattern(filename, pattern) {

@@ -29,7 +29,7 @@ const {
 } = require("./dictationLifecycle");
 const { DEV_SERVER_PORT } = DevServerManager;
 const DRAG_MOVE_TOLERANCE_PX = 5;
-// Fractional DPI can round getBounds() outward by up to 2 DIPs (see win32WindowShape.js).
+// Fractional DPI can round getBounds() outward by up to 2 DIPs.
 const BASE_SIZE_TOLERANCE_DIP = 2;
 const DISPLAY_EVENTS = ["display-metrics-changed", "display-removed", "display-added"];
 const IDLE_SCREEN_FOLLOW_INTERVAL_MS = 400;
@@ -1381,9 +1381,7 @@ class WindowManager {
       dockManager.setControlPanelVisible(false);
     });
 
-    MenuManager.setupControlPanelMenu(this.controlPanelWindow, (section) =>
-      this.openSettings(section)
-    );
+    MenuManager.setupControlPanelMenu((section) => this.openSettings(section));
 
     // Committed main-frame documents only: will-navigate can still block a started navigation.
     // The initial load may already own a queued note; only release a replaced document's session.
@@ -2541,9 +2539,7 @@ class WindowManager {
     this.agentWindow?.refreshLocalizedUi();
 
     if (this.controlPanelWindow && !this.controlPanelWindow.isDestroyed()) {
-      MenuManager.setupControlPanelMenu(this.controlPanelWindow, (section) =>
-        this.openSettings(section)
-      );
+      MenuManager.setupControlPanelMenu((section) => this.openSettings(section));
       this.controlPanelWindow.setTitle(i18nMain.t("window.controlPanelTitle"));
     }
 

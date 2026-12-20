@@ -45,11 +45,11 @@ function parseJsonResult(output) {
 }
 
 function createSystemDefaultMicrophoneResolver({
-  platform = process.platform,
   run = runFile,
   resolveBinary = resolveBundledBinary,
   now = Date.now,
 } = {}) {
+  const platform = process.platform;
   const unavailable = { name: "", platform, source: "unavailable" };
   let cache = null;
   let cachedAt = 0;

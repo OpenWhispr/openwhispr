@@ -113,14 +113,6 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
     };
   if (request === "./dockManager") return {};
   if (request === "./i18nMain") return { i18nMain: { t: (key) => key } };
-  if (request === "./linuxWindowInputRegion") {
-    return {
-      createLinuxWindowInputRegion: () => ({
-        focus: async () => undefined,
-        stop: () => undefined,
-      }),
-    };
-  }
   if (request === "./windowConfig") {
     return {
       MAIN_WINDOW_CONFIG: {},

@@ -1,4 +1,3 @@
-const { execFile } = require("child_process");
 const {
   buildComposeRequest,
   isContactEmailAddress,
@@ -10,35 +9,9 @@ function stringList(value) {
   return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 }
 
-// Electron hands a Linux mailto link to xdg-email without waiting for it, so
-// a missing mail app would still look like an opened draft. Only a clear "no
-// default" answer refuses: empty output, which KDE 5's xdg-mime pairs with
-// exit code 4. Any other failure lets the open go ahead and report itself.
-// Inside Flatpak the sandbox's MIME database is empty and the portal picks
-// the handler, so there is nothing to ask.
-function hasLinuxMailtoHandler({ execFile: run = execFile, env = process.env } = {}) {
-  if (env.FLATPAK_ID) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    run(
-      "xdg-mime",
-      ["query", "default", "x-scheme-handler/mailto"],
-      { timeout: 2000 },
-      (error, stdout) => {
-        const noDefault = stdout.trim() === "" && (!error || error.code === 4);
-        resolve(!noDefault);
-      }
-    );
-  });
-}
-
 // A compose window is the user's review step: they press Send in their own
 // mail client, so drafting needs no approval card.
-function createEmailConnector({
-  openExternal,
-  writeClipboard,
-  platform = process.platform,
-  hasMailtoHandler = hasLinuxMailtoHandler,
-}) {
+function createEmailConnector({ openExternal, writeClipboard }) {
   return {
     id: "email",
     actions: { draft: { kind: "direct" } },
@@ -77,7 +50,6 @@ function createEmailConnector({
         cc,
         subject: typeof args.subject === "string" ? args.subject : "",
         body: typeof args.body === "string" ? args.body : "",
-        platform,
       });
       if (!request.ok) {
         return failed(
@@ -90,13 +62,6 @@ function createEmailConnector({
       if (request.clipboardText !== null && args.clipboardReserved !== true) {
         return failed("clipboard_unreserved", "This draft is too long for a link.");
       }
-      if (target === "mailto" && platform === "linux" && !(await hasMailtoHandler())) {
-        return failed(
-          "open_failed",
-          "No email app is set up to open drafts. Ask the user to set a default email app, or to pick Gmail or Outlook for 'Draft emails in' under Integrations."
-        );
-      }
-
       // A cancel (Esc) that landed during the checks above still stops it.
       if (runtime.signal?.aborted) return { state: "not_sent", reason: "cancelled" };
       try {
@@ -135,4 +100,4 @@ function buildEmailConnector(deps) {
   });
 }
 
-module.exports = { createEmailConnector, buildEmailConnector, hasLinuxMailtoHandler };
+module.exports = { createEmailConnector, buildEmailConnector };

@@ -2160,7 +2160,7 @@ test("a preview reaches the card with only its defined, typed fields", async () 
   }
 });
 
-test("Esc during the Linux mail-app probe stops the draft before it opens or copies", async () => {
+test("an Esc that lands before the draft opens stops it before it opens or copies", async () => {
   const [{ createConnectorManager }, { createPendingActions }, { createEmailConnector }] =
     await Promise.all([
       loadManager(),
@@ -2171,15 +2171,11 @@ test("Esc during the Linux mail-app probe stops the draft before it opens or cop
   const opened = [];
   const copied = [];
   const email = createEmailConnector({
-    platform: "linux",
     openExternal: async (url) => opened.push(url),
     writeClipboard: async (text) => copied.push(text),
-    // The user presses Esc while xdg-mime is still answering.
-    hasMailtoHandler: async () => {
-      controller.abort();
-      return true;
-    },
   });
+  // The user presses Esc before the compose window opens.
+  controller.abort();
   const log = fakeLog();
   const manager = createConnectorManager({
     connectors: [email],

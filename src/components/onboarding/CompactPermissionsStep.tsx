@@ -13,11 +13,7 @@ import type { UsePermissionsReturn } from "../../hooks/usePermissions";
 import type { SystemAudioAccessResult } from "../../types/electron";
 import type { PermissionGuideId } from "../../types/permissionGuide";
 import { canManageSystemAudioInApp } from "../../utils/systemAudioAccess";
-import { getPlatform } from "../../utils/platform";
-import {
-  areRequiredPermissionsMet,
-  supportsOnboardingScreenContext,
-} from "../../utils/permissions";
+import { areRequiredPermissionsMet } from "../../utils/permissions";
 import MicPermissionWarning from "../ui/MicPermissionWarning";
 import { CompactOnboardingFrame } from "./OnboardingShell";
 
@@ -132,10 +128,8 @@ export default function CompactPermissionsStep({
 }: CompactPermissionsStepProps) {
   const { t } = useTranslation();
   const [busyPermission, setBusyPermission] = useState<PermissionGuideId | null>(null);
-  const platform = getPlatform();
   const canRequestSystemAudio = canManageSystemAudioInApp(systemAudio);
   const requiredGranted = areRequiredPermissionsMet(permissions.micPermissionGranted);
-  const showScreenContext = supportsOnboardingScreenContext(platform);
 
   const request = async (id: PermissionGuideId, action: () => Promise<unknown>) => {
     setBusyPermission(id);
@@ -191,7 +185,7 @@ export default function CompactPermissionsStep({
               onRequest={() => request("system-audio", systemAudio.request)}
             />
           </>
-          {showScreenContext && screenContext && (
+          {screenContext && (
             <>
               <div className="h-px bg-[var(--onboarding-surface-tertiary)]" />
               <PermissionRow
@@ -214,7 +208,7 @@ export default function CompactPermissionsStep({
           )}
         </div>
 
-        {platform === "darwin" && screenContext?.enabled && screenContext.needsRelaunch && (
+        {screenContext?.enabled && screenContext.needsRelaunch && (
           <p className="mt-2 text-start text-xs leading-4 text-amber">
             {t("dictationAgent.screenContext.relaunchHint")}
           </p>

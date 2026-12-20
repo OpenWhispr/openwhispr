@@ -74,7 +74,6 @@ async function openSearch(t, { spaces, notes }) {
       "/ui/useDismissGuard": `
         export const useDismissGuard = () => ({ registerContent() {}, shouldBlockDismiss: () => false });
       `,
-      "/ui/overlayBlur": `export const blurBehindOverlays = false;`,
     },
   });
   const { default: CommandSearch } = await vite.ssrLoadModule("/components/CommandSearch.tsx");

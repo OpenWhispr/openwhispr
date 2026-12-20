@@ -109,15 +109,11 @@ class ClipboardManager {
     return [...new Set(texts.filter((text) => typeof text === "string"))];
   }
 
-  _resolveNativeBinary(binaryName, platform, cacheKeyChecked, cacheKeyPath) {
+  _resolveNativeBinary(binaryName, cacheKeyChecked, cacheKeyPath) {
     if (this[cacheKeyChecked]) {
       return this[cacheKeyPath];
     }
     this[cacheKeyChecked] = true;
-
-    if (process.platform !== platform) {
-      return null;
-    }
 
     const candidates = new Set([
       path.join(__dirname, "..", "..", "resources", "bin", binaryName),
@@ -156,12 +152,7 @@ class ClipboardManager {
   }
 
   resolveFastPasteBinary() {
-    return this._resolveNativeBinary(
-      "macos-fast-paste",
-      "darwin",
-      "fastPasteChecked",
-      "fastPastePath"
-    );
+    return this._resolveNativeBinary("macos-fast-paste", "fastPasteChecked", "fastPastePath");
   }
 
   _saveClipboard() {

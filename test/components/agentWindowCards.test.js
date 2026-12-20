@@ -91,7 +91,7 @@ const MOCKS = {
   "/notes/AssistantNoteUndoListener": `export default function Listener() { return null; }`,
 };
 
-async function mountWindow(t, { platform } = {}) {
+async function mountWindow(t) {
   globalThis.__selectionEdits = { calls: [], result: null };
   let root = null;
   t.after(() => root && React.act(async () => root.unmount()));
@@ -135,7 +135,6 @@ async function mountWindow(t, { platform } = {}) {
     onAgentWindowDismiss: on("dismiss"),
     onCancelHotkeyPressed: on("cancel"),
     connectorCancel: async () => ({ cancelled: true }),
-    ...(platform ? { getPlatform: () => platform } : {}),
   };
   // Frames as plain timers: the window fades through two of them around each resize.
   globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
@@ -1054,12 +1053,10 @@ test("the modal's glow is full on an empty chat, faint while speaking or working
   assert.equal(glow(), "soft", "speaking a follow-up in the chat");
 });
 
-for (const platform of ["darwin", "win32", "linux"]) {
-  test(`the window's opaque surfaces need no backdrop blur on ${platform}`, async (t) => {
-    const view = await mountWindow(t, { platform });
-    assert.equal(view.host.querySelector(".agent-window").hasAttribute("data-blur"), false);
-  });
-}
+test("the window's opaque surfaces need no backdrop blur", async (t) => {
+  const view = await mountWindow(t);
+  assert.equal(view.host.querySelector(".agent-window").hasAttribute("data-blur"), false);
+});
 
 test("a fork with nothing of its own yet shows its chip, not the new-chat prompt", async (t) => {
   const view = await mountWindow(t);
@@ -2074,12 +2071,11 @@ for (const action of ["dismiss", "Stop", "unmount", "newer request"]) {
         },
       },
       textEditMonitor: {},
-      platform: "win32",
       now: () => 1000,
     });
     manager.sessions.set("pending-caret", {
       kind: "caret",
-      target: { kind: "win-hwnd", id: "123" },
+      target: { kind: "mac-pid", pid: 123 },
       expiresAt: 2000,
     });
     manager._readCurrentSelection = () => probe.promise;

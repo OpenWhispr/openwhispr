@@ -18,7 +18,6 @@ test("the native helper returns the last JSON line and a stable device ID", () =
 function micResolver({ now = () => 100, respond } = {}) {
   let calls = 0;
   const resolve = helper.createSystemDefaultMicrophoneResolver({
-    platform: "darwin",
     resolveBinary: (name) => name,
     now,
     run: (command, args) => {
@@ -46,7 +45,6 @@ test("resolver retries a failed lookup only after the back-off", async () => {
   let clock = 0;
   let calls = 0;
   const resolve = helper.createSystemDefaultMicrophoneResolver({
-    platform: "darwin",
     resolveBinary: (name) => name,
     now: () => clock,
     run: async () => {
@@ -105,7 +103,6 @@ test("wait: false doesn't sit behind the retry of a failed lookup", TIMEOUT, asy
   let calls = 0;
   const retry = deferred();
   const resolve = helper.createSystemDefaultMicrophoneResolver({
-    platform: "darwin",
     resolveBinary: (name) => name,
     now: () => clock,
     run: () => {

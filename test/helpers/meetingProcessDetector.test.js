@@ -4,11 +4,6 @@ const Module = require("node:module");
 
 const detectorPath = require.resolve("../../src/helpers/meetingProcessDetector");
 const originalLoad = Module._load;
-const originalPlatform = process.platform;
-
-function setPlatform(platform) {
-  Object.defineProperty(process, "platform", { value: platform, configurable: true });
-}
 
 // Every scan awaits a process list the test releases by hand, so a stop() or a
 // second start() can be interleaved while a scan is still in flight. The
@@ -18,10 +13,12 @@ Module._load = function loadWithMocks(request, parent, isMain) {
   if (parent?.filename === detectorPath) {
     if (request === "electron") {
       return {
-        systemPreferences: {
-          subscribeWorkspaceNotification: () => 1,
-          unsubscribeWorkspaceNotification: () => {},
-        },
+        systemPreferences: current.workspaceNotifications
+          ? {
+              subscribeWorkspaceNotification: () => 1,
+              unsubscribeWorkspaceNotification: () => {},
+            }
+          : {},
       };
     }
     if (request === "./debugLogger") {
@@ -44,9 +41,8 @@ Module._load = function loadWithMocks(request, parent, isMain) {
   return originalLoad.call(this, request, parent, isMain);
 };
 
-function loadDetector(platform) {
-  setPlatform(platform);
-  current = { infoLogs: [], pendingScans: [] };
+function loadDetector({ workspaceNotifications = true } = {}) {
+  current = { infoLogs: [], pendingScans: [], workspaceNotifications };
   delete require.cache[detectorPath];
   const MeetingProcessDetector = require(detectorPath);
   const { infoLogs, pendingScans } = current;
@@ -62,27 +58,23 @@ test.after(() => {
   Module._load = originalLoad;
 });
 
-test.afterEach(() => {
-  setPlatform(originalPlatform);
-});
-
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("stop() on a never-started detector is a silent no-op", () => {
-  const { detector, infoLogs } = loadDetector("darwin");
+  const { detector, infoLogs } = loadDetector();
   detector.stop();
   assert.deepEqual(infoLogs, []);
 });
 
 test("stop() after start() still reports the shutdown", () => {
-  const { detector, infoLogs } = loadDetector("darwin");
+  const { detector, infoLogs } = loadDetector();
   detector.start();
   detector.stop();
   assert.ok(infoLogs.includes("Stopped meeting process detector"));
 });
 
 test("a macOS initial scan that completes after stop() cannot revive a stopped detector", async () => {
-  const { detector, releaseScan } = loadDetector("darwin");
+  const { detector, releaseScan } = loadDetector();
   const detected = [];
   detector.on("meeting-process-detected", (event) => detected.push(event.processKey));
 
@@ -96,7 +88,7 @@ test("a macOS initial scan that completes after stop() cannot revive a stopped d
 });
 
 test("a macOS initial scan superseded by a newer start() is discarded", async () => {
-  const { detector, releaseScan, pendingScans } = loadDetector("darwin");
+  const { detector, releaseScan, pendingScans } = loadDetector();
   const detected = [];
   detector.on("meeting-process-detected", (event) => detected.push(event.processKey));
 
@@ -114,7 +106,7 @@ test("a macOS initial scan superseded by a newer start() is discarded", async ()
 });
 
 test("a live macOS initial scan still reports already-running meeting apps", async () => {
-  const { detector, releaseScan } = loadDetector("darwin");
+  const { detector, releaseScan } = loadDetector();
   detector.start();
   releaseScan(["zoom.us"]);
   await settle();
@@ -127,7 +119,7 @@ test("a live macOS initial scan still reports already-running meeting apps", asy
 });
 
 test("a polling scan that completes after stop() cannot revive a stopped detector", async (t) => {
-  const { detector, releaseScan } = loadDetector("linux");
+  const { detector, releaseScan } = loadDetector({ workspaceNotifications: false });
   t.after(() => detector.stop());
   const detected = [];
   detector.on("meeting-process-detected", (event) => detected.push(event.processKey));

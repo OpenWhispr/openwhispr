@@ -24,12 +24,9 @@ import type {
   TranscriptionErrorCode,
 } from "../../types/electron";
 import { cn } from "../lib/utils";
-import { getCachedPlatform, showInFolderLabelKey } from "../../utils/platform";
 import { formatMmSs } from "../../utils/formatDuration";
 import { describeProviderError } from "../../utils/describeProviderError";
 import { asCloudNetworkError } from "../../helpers/providerHttpErrors.js";
-
-const platform = getCachedPlatform();
 
 const ACTION_BUTTON_CLASS =
   "h-7 w-7 rounded-full text-secondary/70 hover:text-primary hover:bg-text-primary/6";
@@ -146,7 +143,7 @@ export default function TranscriptionItem({
     hasAudio && {
       key: "folder",
       icon: FolderOpen,
-      label: t(showInFolderLabelKey(platform)),
+      label: t("controlPanel.history.showInFolder"),
       onSelect: () => onShowAudioInFolder?.(item.id),
     },
     {

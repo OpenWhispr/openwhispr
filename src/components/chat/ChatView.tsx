@@ -23,7 +23,6 @@ import type { SourceNote } from "./useSourceNote";
 import { deriveConversationTitle } from "../../lib/conversationTitle";
 import { SkillChatActionsContext } from "./skillChatActions";
 import { useDialogs } from "../../hooks/useDialogs";
-import { getCachedPlatform } from "../../utils/platform";
 import { observeChatComposerInset } from "./composerLayout";
 import { type AttachedSkill } from "./chatSkillMemory";
 import type { SkillChatRequest } from "../../types/skills";
@@ -31,8 +30,6 @@ import { GitFork } from "../icons";
 import { unsentForkContext } from "../../utils/agentSelectionContext";
 
 const CommandSearch = lazy(() => import("../CommandSearch"));
-
-const platform = getCachedPlatform();
 
 interface ChatViewProps {
   /** A new id opens a new chat with that skill attached. */
@@ -277,8 +274,7 @@ export default function ChatView({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const mod = platform === "darwin" ? e.metaKey : e.ctrlKey;
-      if (mod && e.key === "n") {
+      if (e.metaKey && e.key === "n") {
         e.preventDefault();
         startNewChat();
       }

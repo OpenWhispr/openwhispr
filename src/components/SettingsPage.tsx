@@ -721,11 +721,7 @@ export default function SettingsPage({
 
   const [isRemovingModels, setIsRemovingModels] = useState(false);
   const [retiredLocalModels, setRetiredLocalModels] = useState<Array<{ name: string }>>([]);
-  const [cachePathHint, setCachePathHint] = useState(
-    typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)
-      ? "%USERPROFILE%\\.cache\\localwhispr"
-      : "~/.cache/localwhispr"
-  );
+  const [cachePathHint, setCachePathHint] = useState("~/.cache/localwhispr");
   useEffect(() => {
     if (activeSection !== "system") return;
     let active = true;

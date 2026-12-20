@@ -39,7 +39,6 @@ import type { CalendarAttendee } from "../types/calendar";
 import {
   DEFAULT_SYSTEM_AUDIO_ACCESS,
   getDisplayCaptureModeForStrategy,
-  getFallbackSystemAudioAccess,
   isRendererSystemAudioStrategy,
 } from "../utils/systemAudioAccess";
 import {
@@ -1651,7 +1650,7 @@ async function startRecordingAttempt(
     try {
       initialSystemAudioAccess =
         (await (api?.checkSystemAudioAccess?.() ?? DEFAULT_SYSTEM_AUDIO_ACCESS)) ??
-        getFallbackSystemAudioAccess();
+        DEFAULT_SYSTEM_AUDIO_ACCESS;
       while (startOperation.isCurrent()) {
         const requested = pending.args;
         if (requested.canAutoStart?.() === false) {

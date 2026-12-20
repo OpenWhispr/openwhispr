@@ -187,7 +187,6 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   const systemAudio = useSystemAudioPermission();
   const { request: requestSystemAudioAccess } = systemAudio;
   const needsSystemAudioGrant = !systemAudio.granted && canManageSystemAudioInApp(systemAudio);
-  const isMac = window.electronAPI?.getPlatform?.() === "darwin";
   const oauth = useCalendarOAuthAvailability();
   const showGoogle = oauth.google || gcalAccounts.length > 0;
   const showMicrosoft = oauth.microsoft || mcalAccounts.length > 0;
@@ -323,7 +322,6 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   }, [setMcalAccounts]);
 
   useEffect(() => {
-    if (!isMac) return;
     window.electronAPI?.acalGetConnectionStatus?.().then((status) => {
       if (status) {
         setAppleCalendarConnected(status.connected);
@@ -335,7 +333,7 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
       setAppleSourceNames(data.sourceNames ?? []);
     });
     return () => unsub?.();
-  }, [isMac, setAppleCalendarConnected]);
+  }, [setAppleCalendarConnected]);
 
   return (
     <IntegrationsPane title={title} description={t("integrations.notABot.description")}>
@@ -384,17 +382,15 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
           </>
         )}
 
-        {isMac && (
-          <ProviderRow
-            icon={appleCalendarIcon}
-            i18nKey="integrations.appleCalendar"
-            connected={appleCalendarConnected}
-            isConnecting={isAppleConnecting}
-            onConnect={handleAppleConnect}
-          />
-        )}
+        <ProviderRow
+          icon={appleCalendarIcon}
+          i18nKey="integrations.appleCalendar"
+          connected={appleCalendarConnected}
+          isConnecting={isAppleConnecting}
+          onConnect={handleAppleConnect}
+        />
 
-        {isMac && appleCalendarConnected && (
+        {appleCalendarConnected && (
           <SettingsPanelRow>
             <div className="group flex items-center gap-3 ps-12">
               <CalendarDays className="h-3.5 w-3.5 text-secondary/70 shrink-0" />

@@ -45,13 +45,7 @@ function fakeImage(
   };
 }
 
-// The module reads `process.platform` when called, not when imported, so the
-// override has to outlive the import — otherwise the darwin-only permission
-// branch is skipped on Linux CI and every status looks granted.
-function loadCapture(
-  t,
-  { image, platform = "darwin", accessStatus = "granted", matchedDisplay } = {}
-) {
+function loadCapture(t, { image, accessStatus = "granted", matchedDisplay } = {}) {
   delete require.cache[modulePath];
   let currentAccessStatus = accessStatus;
   const calls = {
@@ -63,13 +57,7 @@ function loadCapture(
     },
   };
 
-  const originalPlatform = process.platform;
-  Object.defineProperty(process, "platform", { value: platform, configurable: true });
   t.after(() => {
-    Object.defineProperty(process, "platform", {
-      value: originalPlatform,
-      configurable: true,
-    });
     delete require.cache[modulePath];
   });
 
@@ -195,20 +183,6 @@ test("a grant made while the app is running is flagged as needing a relaunch", (
 
 test("a grant that predates launch never asks for a relaunch", (t) => {
   const { capture } = loadCapture(t, { image: fakeImage(() => 300_000) });
-
-  assert.deepEqual(capture.getAccessResult(), {
-    granted: true,
-    status: "granted",
-    supported: true,
-    needsRelaunch: false,
-  });
-});
-
-test("non-macOS platforms never need a relaunch", (t) => {
-  const { capture } = loadCapture(t, {
-    image: fakeImage(() => 300_000),
-    platform: "win32",
-  });
 
   assert.deepEqual(capture.getAccessResult(), {
     granted: true,

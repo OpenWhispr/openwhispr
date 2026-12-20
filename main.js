@@ -612,7 +612,6 @@ async function startApp() {
   if (!startMinimized) {
     await windowManager.createControlPanelWindow();
   }
-  await hotkeyManager.hyprlandRegistrationReady;
 
   // Set up voice agent hotkey (dictation routed straight to the dictation
   // agent, bypassing cleanup). Tap-only slots gate autorepeat like the

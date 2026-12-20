@@ -241,7 +241,7 @@ function createStallChecker(onStall) {
 }
 
 function ytDlpBinaryName() {
-  return `yt-dlp-${process.platform}-${process.arch}${""}`;
+  return `yt-dlp-${process.platform}-${process.arch}`;
 }
 
 // Resolve the bundled yt-dlp sidecar binary. Mirrors whisper.js resolution.
@@ -356,9 +356,9 @@ function jsRuntimeSpawnConfig() {
   };
 }
 
-// Kill yt-dlp AND its subprocesses (ffmpeg postprocessor, node JS-runtime):
-// the detached process group on Unix, taskkill /T on Windows — a plain kill on
-// the parent orphans them mid-download.
+// Kill yt-dlp AND its subprocesses (ffmpeg postprocessor, node JS-runtime)
+// through its detached process group — a plain kill on the parent orphans them
+// mid-download.
 function killYtDlpTree(child, signal) {
   if (child.pid) {
     try {
@@ -385,7 +385,7 @@ function runYtDlp(binaryPath, args, abortSignal, timeoutMs, onOutput) {
       child = childProcess.spawn(binaryPath, [...runtime.args, ...args], {
         windowsHide: true,
         env: runtime.env,
-        detached: process.platform !== "win32",
+        detached: true,
       });
     } catch (e) {
       reject(
@@ -489,32 +489,25 @@ function sweepStaleTempArtifacts(maxAgeMs = 24 * 60 * 60 * 1000) {
   // Discover existing roots, including fallback folders from earlier runs, without
   // creating a directory at startup. Older builds staged directly in systemTemp.
   const systemTemp = os.tmpdir();
-  const posix = process.platform !== "win32";
-  const dirs = posix
-    ? [systemTemp, ...getPrivateTempDirs(systemTemp)]
-    : new Set([systemTemp, getSafeTempDir()]);
-  for (const dir of dirs) {
-    // On Windows, voice drafts stay in user TEMP even when native tools stage elsewhere.
-    const sweepDrafts = posix || dir === systemTemp;
-    // The system temp directory itself may be this user's alone (macOS).
-    const privateDir = posix && (dir !== systemTemp || verifyPrivateDir(dir));
+  for (const dir of [systemTemp, ...getPrivateTempDirs(systemTemp)]) {
+    // The system temp directory itself may be this user's alone.
+    const privateDir = dir !== systemTemp || verifyPrivateDir(dir);
     try {
       for (const f of fs.readdirSync(dir)) {
-        const chunkDir =
-          posix && (LEGACY_CHUNK_DIR.test(f) || (privateDir && MKDTEMP_CHUNK_DIR.test(f)));
+        const chunkDir = LEGACY_CHUNK_DIR.test(f) || (privateDir && MKDTEMP_CHUNK_DIR.test(f));
         if (
           !chunkDir &&
           !f.startsWith("ow-url-") &&
           !f.startsWith("ow-diarize-") &&
           !/^ow-upload-\d+-[0-9a-f]{8}\.mp3$/.test(f) &&
-          !(sweepDrafts && /^ow-voice-draft-\d+-[0-9a-f]{8}\.webm$/.test(f)) &&
-          !(posix && LEGACY_AUDIO_FILES.some((pattern) => pattern.test(f)))
+          !/^ow-voice-draft-\d+-[0-9a-f]{8}\.webm$/.test(f) &&
+          !LEGACY_AUDIO_FILES.some((pattern) => pattern.test(f))
         )
           continue;
         const p = path.join(dir, f);
         try {
           const stat = fs.lstatSync(p);
-          if (posix && stat.uid !== process.getuid()) continue;
+          if (stat.uid !== process.getuid()) continue;
           if (chunkDir) {
             if (stat.isDirectory() && newestMtime(p) < cutoff) {
               fs.rmSync(p, { recursive: true, force: true });

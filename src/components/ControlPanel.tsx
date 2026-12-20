@@ -64,7 +64,6 @@ import MeetingRecordingMount from "./MeetingRecordingMount";
 import MeetingRecordingPill from "./notes/MeetingRecordingPill";
 import NewNoteMenu from "./notes/NewNoteMenu";
 
-import { getCachedPlatform } from "../utils/platform";
 import { isAccessibilitySkipped } from "../utils/permissions";
 import { startRecordingForNote, useCreateNote } from "../hooks/useCreateNote";
 import {
@@ -105,8 +104,6 @@ import { useModalGate } from "../stores/modalGateStore";
 import type { SkillChatRequest, SkillChatStart, SkillOpenRequest } from "../types/skills";
 import type { SourceNote } from "./chat/useSourceNote";
 import type { MeetingStartSource } from "../types/electron";
-
-const platform = getCachedPlatform();
 
 const SIDEBAR_WIDTH_PX = 192;
 
@@ -223,8 +220,7 @@ export default function ControlPanel({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const mod = platform === "darwin" ? e.metaKey : e.ctrlKey;
-      if (mod && e.key === "k") {
+      if (e.metaKey && e.key === "k") {
         e.preventDefault();
         setShowSearch(true);
       }

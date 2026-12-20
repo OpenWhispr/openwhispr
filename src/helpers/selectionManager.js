@@ -77,15 +77,9 @@ function heldBackCode(fallback, { code, reason } = {}) {
 }
 
 class SelectionManager {
-  constructor({
-    clipboardManager,
-    textEditMonitor,
-    platform = process.platform,
-    now = Date.now,
-  } = {}) {
+  constructor({ clipboardManager, textEditMonitor, now = Date.now } = {}) {
     this.clipboardManager = clipboardManager;
     this.textEditMonitor = textEditMonitor;
-    this.platform = platform;
     this.now = now;
     this.sessions = new Map();
   }
@@ -304,11 +298,7 @@ class SelectionManager {
   // One line per refusal: the renderer keeps the answer in the window either
   // way, so the debug log is where a declined paste is diagnosed.
   _declineAssistantPaste(code, details = {}) {
-    debugLogger.info(
-      "Assistant response paste declined",
-      { code, platform: this.platform, ...details },
-      "clipboard"
-    );
+    debugLogger.info("Assistant response paste declined", { code, ...details }, "clipboard");
     return { success: false, code };
   }
 

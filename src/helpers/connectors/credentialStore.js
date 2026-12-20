@@ -25,7 +25,7 @@ function createCredentialStore({ dir, secretCrypto, logger, fsImpl = fs }) {
     const file = fileFor(connectorId);
     fsImpl.mkdirSync(dir, { recursive: true, mode: 0o700 });
     // mkdir's mode only applies when it creates the directory.
-    if (process.platform !== "win32") fsImpl.chmodSync(dir, 0o700);
+    fsImpl.chmodSync(dir, 0o700);
     const text = JSON.stringify(credential);
     const data = secretCrypto.isAvailable()
       ? secretCrypto.encrypt(text)

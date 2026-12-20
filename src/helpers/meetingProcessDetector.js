@@ -19,17 +19,11 @@ const BUNDLE_APP_NAMES = {
   facetime: "FaceTime",
 };
 
-const MEETING_APPS = {
-  win32: [
-    { processKey: "zoom", appName: "Zoom", imageName: "cpthost.exe" },
-    { processKey: "teams", appName: "Microsoft Teams", imageName: "ms-teams_modulehost.exe" },
-    { processKey: "webex", appName: "Webex", imageName: "webexmeetingsapp.exe" },
-  ],
-  linux: [
-    { processKey: "zoom", appName: "Zoom", imageName: "zoom" },
-    { processKey: "teams", appName: "Microsoft Teams", imageName: "teams" },
-  ],
-};
+// Watched by name when workspace notifications are unavailable.
+const POLLING_FALLBACK_APPS = [
+  { processKey: "zoom", appName: "Zoom", imageName: "zoom" },
+  { processKey: "teams", appName: "Microsoft Teams", imageName: "teams" },
+];
 
 class MeetingProcessDetector extends EventEmitter {
   constructor() {
@@ -47,22 +41,7 @@ class MeetingProcessDetector extends EventEmitter {
     if (this._running) return;
     this._running = true;
     const generation = ++this._startGeneration;
-
-    if (process.platform === "darwin") {
-      this._startDarwin(generation);
-    } else {
-      const apps = MEETING_APPS[process.platform] || [];
-      debugLogger.info(
-        "Process detector started",
-        {
-          platform: process.platform,
-          appsMonitored: apps.map((a) => a.appName),
-          intervalMs: POLL_INTERVAL_MS,
-        },
-        "meeting"
-      );
-      this._startPolling(generation);
-    }
+    this._startDarwin(generation);
   }
 
   _startDarwin(generation) {
@@ -154,12 +133,10 @@ class MeetingProcessDetector extends EventEmitter {
   }
 
   _startPollingFallback(generation) {
-    const apps = MEETING_APPS.linux || [];
     debugLogger.info(
       "Process detector started (polling fallback)",
       {
-        platform: process.platform,
-        appsMonitored: apps.map((a) => a.appName),
+        appsMonitored: POLLING_FALLBACK_APPS.map((a) => a.appName),
         intervalMs: POLL_INTERVAL_MS,
       },
       "meeting"
@@ -212,23 +189,17 @@ class MeetingProcessDetector extends EventEmitter {
   }
 
   _getAppName(processKey) {
-    if (process.platform === "darwin") {
-      return BUNDLE_APP_NAMES[processKey] || processKey;
-    }
-    const apps = MEETING_APPS[process.platform] || [];
-    const entry = apps.find((a) => a.processKey === processKey);
-    return entry ? entry.appName : processKey;
+    return BUNDLE_APP_NAMES[processKey] || processKey;
   }
 
   async _poll(generation) {
     if (this._polling) return;
     this._polling = true;
     try {
-      const apps = MEETING_APPS[process.platform] || MEETING_APPS.linux || [];
       const processList = await processListCache.getProcessList();
       if (this._isStale(generation)) return;
 
-      for (const { processKey, appName, imageName } of apps) {
+      for (const { processKey, appName, imageName } of POLLING_FALLBACK_APPS) {
         const isRunning = processList.includes(imageName);
         this._updateDetection(processKey, appName, isRunning);
       }

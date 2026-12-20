@@ -1,6 +1,4 @@
 import { useTranslation } from "react-i18next";
-import { FileText } from "../icons";
-import { getPlatform } from "../../utils/platform";
 import appleCalendarIcon from "../../assets/icons/apple-calendar.webp";
 import asanaIcon from "../../assets/icons/apps/asana.svg";
 import attioIcon from "../../assets/icons/apps/attio.svg";
@@ -22,8 +20,7 @@ import salesforceIcon from "../../assets/icons/salesforce.svg";
 
 type BadgeSpec =
   | { id: string; kind: "full"; src: string }
-  | { id: string; kind: "framed"; src: string; glyphClassName: string }
-  | { id: string; kind: "notes" };
+  | { id: string; kind: "framed"; src: string; glyphClassName: string };
 
 const MODEL_BADGES: readonly BadgeSpec[] = [
   { id: "claude", kind: "full", src: claudeIcon },
@@ -65,17 +62,6 @@ function BadgeCluster({
   return (
     <div className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
       {badges.map((badge) => {
-        if (badge.kind === "notes") {
-          return (
-            <span
-              key={badge.id}
-              className={`flex ${tileSize} items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--onboarding-accent)_12%,var(--onboarding-surface))] text-[var(--onboarding-accent)] ring-1 ring-[var(--onboarding-control-border)]`}
-            >
-              <FileText className="size-3.5" />
-            </span>
-          );
-        }
-
         if (badge.kind === "framed") {
           return (
             <span
@@ -118,7 +104,6 @@ function BadgeCluster({
 
 export default function AssistantHotkeyPreview() {
   const { t } = useTranslation();
-  const isMac = getPlatform() === "darwin";
 
   const contextBadges: readonly BadgeSpec[] = [
     {
@@ -133,14 +118,12 @@ export default function AssistantHotkeyPreview() {
       src: microsoftCalendarIcon,
       glyphClassName: "size-[18px]",
     },
-    isMac
-      ? {
-          id: "apple-calendar",
-          kind: "framed",
-          src: appleCalendarIcon,
-          glyphClassName: "size-[18px]",
-        }
-      : { id: "notes", kind: "notes" },
+    {
+      id: "apple-calendar",
+      kind: "framed",
+      src: appleCalendarIcon,
+      glyphClassName: "size-[18px]",
+    },
   ];
 
   const highlights = [

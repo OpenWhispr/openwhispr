@@ -39,12 +39,7 @@ import {
 } from "./onboarding/hotkeyPresentation";
 import { getValidationMessage } from "../utils/hotkeyValidator";
 import { validateHotkeyForSlot } from "../utils/hotkeyValidation";
-import { getPlatform } from "../utils/platform";
-import {
-  ACCESSIBILITY_SKIPPED_KEY,
-  areRequiredPermissionsMet,
-  supportsOnboardingScreenContext,
-} from "../utils/permissions";
+import { ACCESSIBILITY_SKIPPED_KEY, areRequiredPermissionsMet } from "../utils/permissions";
 import logger from "../utils/logger";
 import {
   COMPACT_STEPS,
@@ -99,7 +94,6 @@ function DemoHotkeyDescription({ text, hotkey }: { text: string; hotkey: string 
 
 export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const { t, i18n } = useTranslation();
-  const platform = getPlatform();
   // Read as onboarding opens, so it has long landed by the local setup step.
   const computerProfile = useComputerProfile();
   const registryVersion = useRegistryVersion();
@@ -143,7 +137,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const { dictationHotkeyConfirmed, assistantHotkeyConfirmed } = session.resume;
   const [dictationHotkey, setDictationHotkey] = useState(() =>
     resolveOnboardingDictationHotkey({
-      platform,
       savedHotkey: parseHotkeyList(settings.dictationKey)[0] ?? "",
       platformDefault: getDefaultHotkey(),
       confirmed: dictationHotkeyConfirmed,
@@ -152,7 +145,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const [assistantHotkey, setAssistantHotkey] = useState(() =>
     resolveOnboardingAssistantHotkey(parseHotkeyList(settings.voiceAgentKey)[0] ?? "")
   );
-  const [recommendedDictationHotkey, setRecommendedDictationHotkey] = useState(getDefaultHotkey);
   const dictationDemoSuccess = session.resume.dictationDemoCompleted;
   const assistantDemoSuccess = session.resume.assistantDemoCompleted;
   const [stageReady, setStageReady] = useState(false);
@@ -233,7 +225,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const hasConnectedCalendar =
     settings.gcalAccounts.length > 0 ||
     settings.mcalAccounts.length > 0 ||
-    (platform === "darwin" && settings.appleCalendarConnected);
+    settings.appleCalendarConnected;
 
   // The setting turns on only once the permission is actually granted, so an
   // Enable click whose System Settings grant is abandoned can't leave screen
@@ -383,7 +375,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     },
     openSettings: openSettings(window.electronAPI.openScreenRecordingSettings),
   });
-  const guideReady = platform === "darwin" && systemAudio.loaded && screenRecordingLoaded;
+  const guideReady = systemAudio.loaded && screenRecordingLoaded;
   const supportsPermissionGuide =
     currentStepId === "permissions" || currentStepId === "assistant-demo";
   const permissionGuide = usePermissionGuide({
@@ -448,16 +440,16 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   }, [windowMode]);
 
   useEffect(() => {
-    if (platform === "darwin" && shouldInitializeMacAccessibilityFeatures(currentStepId)) {
+    if (shouldInitializeMacAccessibilityFeatures(currentStepId)) {
       window.electronAPI?.markMacAccessibilityFeaturesReady?.();
     }
-  }, [currentStepId, platform]);
+  }, [currentStepId]);
 
   useEffect(() => {
     setStageReady(false);
   }, [currentStepId]);
 
-  // Recommend the shortcut actually registered by the main process.
+  // Follow the shortcut actually registered by the main process.
   useEffect(() => {
     let cancelled = false;
     void window.electronAPI
@@ -465,10 +457,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       .then((key) => {
         const effective = key && parseHotkeyList(key)[0];
         if (cancelled || !effective) return;
-        setRecommendedDictationHotkey(effective);
         // finalizeOnboarding registers dictationHotkey without further input on
         // routes that never show the hotkey step, so an unregistrable renderer
-        // default has to be replaced here, not just in the recommendation.
+        // default has to be replaced here.
         setDictationHotkey((current) => (current === getDefaultHotkey() ? effective : current));
       })
       .catch((error) =>
@@ -478,7 +469,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       const fallback = parseHotkeyList(data?.fallback)[0];
       if (!fallback) return;
       setDictationHotkey(fallback);
-      setRecommendedDictationHotkey(fallback);
     });
     return () => {
       cancelled = true;
@@ -506,10 +496,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     showErrorToast: false,
   });
 
-  const validateDictationHotkey = useCallback(
-    (value: string) => getValidationMessage(value, platform),
-    [platform]
-  );
+  const validateDictationHotkey = useCallback((value: string) => getValidationMessage(value), []);
   const validateAssistantHotkey = useCallback(
     (value: string) =>
       validateHotkeyForSlot(
@@ -648,7 +635,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     // An error from an earlier failed attempt must not outlive the retry.
     showFatalError(null);
     if (currentStepId === "permissions") {
-      if (platform === "darwin" && !permissions.accessibilityPermissionGranted) {
+      if (!permissions.accessibilityPermissionGranted) {
         setAccessibilitySkipped(true);
       }
     } else if (currentStepId === "languages") {
@@ -716,7 +703,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     finalizeOnboarding,
     goTo,
     permissions.accessibilityPermissionGranted,
-    platform,
     registerHotkey,
     route,
     session.setupMode,
@@ -856,9 +842,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
                 }
               }}
               recommended={
-                assistant
-                  ? DEFAULT_ASSISTANT_ONBOARDING_HOTKEY
-                  : getRecommendedDictationHotkeys(platform, recommendedDictationHotkey)
+                assistant ? DEFAULT_ASSISTANT_ONBOARDING_HOTKEY : getRecommendedDictationHotkeys()
               }
               captureLabel={t("onboarding.rehaul.hotkey.capture")}
               recommendedLabel={t("common.recommended")}
@@ -909,13 +893,11 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
           screenContextActive,
         });
         const needsScreenContextRelaunch =
-          platform === "darwin" &&
           settings.voiceAgentScreenContext &&
           screenRecordingGranted &&
           screenRecordingNeedsRelaunch;
         const showScreenContextPrompt =
           assistant &&
-          supportsOnboardingScreenContext(platform) &&
           screenRecordingLoaded &&
           (!screenContextActive || enabledScreenContextInDemo);
         const hotkeyInstruction = formatHotkeyInstruction(
