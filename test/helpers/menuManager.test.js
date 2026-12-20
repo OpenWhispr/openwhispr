@@ -92,7 +92,7 @@ test("main and control panel menus use the Ukrainian dictionary on every platfor
           .map((item) => item.label)
           .filter(Boolean);
         assert.ok(appSubmenuLabels.includes("Налаштування…"));
-        assert.ok(appSubmenuLabels.includes("Вийти з OpenWhispr"));
+        assert.ok(appSubmenuLabels.includes("Вийти з LocalWhispr"));
       }
 
       let windowMenu = null;

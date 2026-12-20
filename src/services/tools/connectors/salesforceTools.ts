@@ -97,7 +97,7 @@ function checkArgs(action: Action, args: Record<string, unknown>): Checked {
   if (action !== "export_conversation" && action !== "update_fields") return { args: record };
   if (!Number.isSafeInteger(args.noteId) || (args.noteId as number) <= 0)
     return invalid(
-      "Save the conversation as an LocalWhispr note first, then pass its positive integer noteId."
+      "Save the conversation as a LocalWhispr note first, then pass its positive integer noteId."
     );
   if (action === "export_conversation") {
     const title = typeof args.title === "string" ? args.title.replace(/[\r\n]+/g, " ").trim() : "";

@@ -1,6 +1,7 @@
 import topics from "../../config/productHelpTopics.json";
 import { getSettings, selectResolvedLLMConfig } from "../../stores/settingsStore";
 import { projectHelpSettings } from "./helpContext";
+import { HELP_TOOL_NAMES } from "./helpToolNames";
 
 // The in-app help is built in: answering a product question fetches nothing.
 export type HelpTopic = keyof typeof topics;
@@ -60,7 +61,7 @@ export async function getHelpContext(topic: HelpTopic): Promise<HelpContext> {
   };
 }
 
-export const HELP_TOOL_NAMES = ["search_localwhispr_help", "get_localwhispr_context"];
+export { HELP_TOOL_NAMES };
 
 /** Minimal durable evidence. Full articles and current settings belong only to this model turn. */
 export function productHelpMetadata(

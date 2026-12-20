@@ -1,5 +1,5 @@
 import topics from "../../config/productHelpTopics.json";
-import { HELP_TOOL_NAMES } from "../../services/help/productHelp";
+import { HELP_TOOL_NAMES } from "../../services/help/helpToolNames";
 import type { ToolCallInfo } from "./types";
 
 export interface HelpSource {

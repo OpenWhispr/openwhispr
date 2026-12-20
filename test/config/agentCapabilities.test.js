@@ -261,13 +261,13 @@ test("a model too small for tools may still use the prompt's notes and write tex
   assert.match(text, /write any text the user asks for/);
 });
 
-test("models without tools point to the existing documentation site", async () => {
+test("models without tools point to Settings, never to a documentation site", async () => {
   const { describeUnavailable } = await load();
   const text = describeUnavailable([
     { name: "Tools", reason: "modelTooSmall", where: LOCATIONS.models },
   ]);
-  assert.match(text, /https:\/\/docs\.openwhispr\.com/);
-  assert.doesNotMatch(text, /Support → OpenWhispr Help/);
+  assert.match(text, /check their current settings in Settings/);
+  assert.doesNotMatch(text, /https?:\/\/|Support → /);
 });
 
 test("Salesforce can offer main's connection card when its configured login is missing", async () => {

@@ -64,7 +64,7 @@ test("help evidence names the built-in topics in Chat, with no links", async (t)
       })
     )
   );
-  assert.match(container.textContent, /Built-in helpShortcuts/);
+  assert.match(container.textContent, /productHelp\.sourceshotkeys/);
   assert.equal(
     findElement(container, (element) => element.tagName === "A"),
     null
@@ -114,7 +114,7 @@ test("Chat explicit Copy strips help markup and keeps the topics used", async (t
   await React.act(async () => button.dispatchEvent({ type: "click", bubbles: true }));
   assert.match(copied, /1\. Choose your microphone\./);
   assert.doesNotMatch(copied, /\*\*/);
-  assert.match(copied, /\n\nBuilt-in help\n- Shortcuts$/);
+  assert.match(copied, /\n\nproductHelp\.sources\n- hotkeys$/);
   // Ordinary model messages retain their existing raw Markdown copy behavior.
   await render(undefined);
   await React.act(async () => button.dispatchEvent({ type: "click", bubbles: true }));
