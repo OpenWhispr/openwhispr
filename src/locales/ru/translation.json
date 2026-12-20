@@ -3532,15 +3532,13 @@
       "openNote": "Открыть заметку",
       "unknownTool": "Неизвестный инструмент: {{name}}",
       "invalidArgs": "Недопустимые аргументы инструмента для {{name}}",
-      "search_openwhispr_helpName": "Поиск справки OpenWhispr",
-      "read_openwhispr_helpName": "Чтение справки OpenWhispr",
-      "get_openwhispr_contextName": "Чтение настроек OpenWhispr",
+      "search_localwhispr_helpName": "Поиск справки LocalWhispr",
+      "get_localwhispr_contextName": "Чтение настроек LocalWhispr",
       "load_skillName": "Загрузить навык",
       "propose_skillName": "Предложить навык",
       "update_skillName": "Обновить навык",
-      "search_openwhispr_helpStatus": "Поиск в справке OpenWhispr...",
-      "read_openwhispr_helpStatus": "Чтение справки OpenWhispr...",
-      "get_openwhispr_contextStatus": "Чтение настроек OpenWhispr...",
+      "search_localwhispr_helpStatus": "Поиск в справке LocalWhispr...",
+      "get_localwhispr_contextStatus": "Чтение настроек LocalWhispr...",
       "ask_userName": "Вопрос",
       "ask_userStatus": "Задаю вопрос...",
       "request_connectionName": "Подключение",
@@ -5234,22 +5232,8 @@
     }
   },
   "productHelp": {
-    "sources": "Официальная документация",
+    "sources": "Встроенная справка",
     "settings": "Текущие настройки",
-    "guidance": "Информация, использованная для этого ответа.",
-    "settingsNote": "Настройки и известные разрешения прочитаны для этого ответа без изменений; устройства не проверялись.",
-    "readAt": "Прочитано: {{time}}",
-    "sourceStatus": {
-      "live": "Статья загружена",
-      "bundled": "Встроенная резервная справка"
-    },
-    "reason": {
-      "policy": "Политика вашей организации ограничивает доступ к онлайн-документации.",
-      "rateLimit": "Достигнут лимит запросов онлайн-документации. Показана встроенная справка.",
-      "unavailable": "Не удалось проверить текущую документацию. Показана встроенная справка.",
-      "privacy": "Поиск онлайн-документации отключён, пока вы не вошли в аккаунт или используете только локальную обработку. Показана встроенная справка."
-    },
-    "openFailed": "Не удалось открыть статью. Скопируйте ссылку и откройте её в браузере.",
     "topicsList": {
       "hotkeys": "Горячие клавиши",
       "microphone": "Микрофон",
@@ -5257,31 +5241,8 @@
       "meetings": "Встречи",
       "calendar": "Календари",
       "language": "Языки",
-      "backup": "Резервная копия",
-      "assistant": "Ассистент",
-      "hold-or-tap": "Удержание или нажатие",
-      "choose-your-microphone": "Выбор микрофона",
-      "microphone-not-working": "Микрофон не работает",
-      "local-models": "Локальные модели",
-      "chat-agent": "Чат-агент",
-      "record-a-meeting": "Запись встречи",
-      "connect-google-calendar": "Подключение Google Calendar",
-      "languages": "Диктовка на других языках",
-      "sync-across-devices": "Синхронизация заметок между устройствами"
-    },
-    "appVersion": "Версия приложения",
-    "platform": "Платформа",
-    "processing": "Обработка",
-    "engine": "Движок",
-    "policy": "Ассистент разрешён политикой",
-    "on": "Вкл.",
-    "off": "Выкл.",
-    "microphonePermission": "Разрешение на доступ к микрофону",
-    "specificMicrophone": "Выбранный микрофон",
-    "permissionGranted": "Разрешено",
-    "permissionDenied": "Отклонено",
-    "permissionRestricted": "Ограничено",
-    "permissionNotDetermined": "Не запрашивалось"
+      "assistant": "Ассистент"
+    }
   },
   "enterprise": {
     "audio": {

@@ -10299,7 +10299,6 @@ class IPCHandlers {
         model,
         options.baseUrl,
         provider === HOSTED_STT_PROVIDER ? options.transcriptionMode : null,
-        options.pipelineOptions,
         readsSavedKey ? credentialGeneration : null,
         provider === "openai-realtime"
           ? OpenAIRealtimeStreaming.normalizeLanguage(options.language, model)

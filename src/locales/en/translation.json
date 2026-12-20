@@ -3559,15 +3559,13 @@
       "openNote": "Open note",
       "unknownTool": "Unknown tool: {{name}}",
       "invalidArgs": "Invalid tool arguments for {{name}}",
-      "search_openwhispr_helpName": "Search OpenWhispr help",
-      "read_openwhispr_helpName": "Read OpenWhispr help",
-      "get_openwhispr_contextName": "Read OpenWhispr settings",
+      "search_localwhispr_helpName": "Search LocalWhispr help",
+      "get_localwhispr_contextName": "Read LocalWhispr settings",
       "load_skillName": "Load skill",
       "propose_skillName": "Propose skill",
       "update_skillName": "Update skill",
-      "search_openwhispr_helpStatus": "Searching OpenWhispr help...",
-      "read_openwhispr_helpStatus": "Reading OpenWhispr help...",
-      "get_openwhispr_contextStatus": "Reading OpenWhispr settings...",
+      "search_localwhispr_helpStatus": "Searching LocalWhispr help...",
+      "get_localwhispr_contextStatus": "Reading LocalWhispr settings...",
       "ask_userName": "Question",
       "ask_userStatus": "Asking you...",
       "request_connectionName": "Connection",
@@ -5166,22 +5164,8 @@
     }
   },
   "productHelp": {
-    "sources": "Official documentation",
+    "sources": "Built-in help",
     "settings": "Current app settings",
-    "guidance": "Information used for this reply.",
-    "settingsNote": "Read-only choices and known permissions captured for this reply; this does not test your devices.",
-    "readAt": "Read at {{time}}",
-    "sourceStatus": {
-      "live": "Article retrieved",
-      "bundled": "Built-in fallback"
-    },
-    "reason": {
-      "policy": "Your organization’s policy limits online documentation lookup.",
-      "rateLimit": "Online documentation lookup reached its limit. Built-in guidance is shown.",
-      "unavailable": "Current documentation could not be checked. Built-in guidance is shown.",
-      "privacy": "Online documentation lookup is off while you’re signed out or using only local processing. Built-in guidance is shown."
-    },
-    "openFailed": "Could not open the article. You can copy its link and open it in your browser.",
     "topicsList": {
       "hotkeys": "Shortcuts",
       "microphone": "Microphone",
@@ -5189,31 +5173,8 @@
       "meetings": "Meetings",
       "calendar": "Calendars",
       "language": "Languages",
-      "backup": "Backup",
-      "assistant": "Assistant",
-      "hold-or-tap": "Hold or tap",
-      "choose-your-microphone": "Choose your microphone",
-      "microphone-not-working": "Microphone not working",
-      "local-models": "Local models",
-      "chat-agent": "Chat agent",
-      "record-a-meeting": "Record a meeting",
-      "connect-google-calendar": "Connect Google Calendar",
-      "languages": "Dictating in other languages",
-      "sync-across-devices": "Sync notes across devices"
-    },
-    "appVersion": "App version",
-    "platform": "Platform",
-    "processing": "Processing",
-    "engine": "Engine",
-    "policy": "Assistant allowed by policy",
-    "on": "On",
-    "off": "Off",
-    "microphonePermission": "Microphone permission",
-    "specificMicrophone": "Specific microphone",
-    "permissionGranted": "Allowed",
-    "permissionDenied": "Denied",
-    "permissionRestricted": "Restricted",
-    "permissionNotDetermined": "Not requested"
+      "assistant": "Assistant"
+    }
   },
   "enterprise": {
     "audio": {

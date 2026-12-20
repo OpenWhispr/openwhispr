@@ -4,12 +4,7 @@ import type { ModelDefinition } from "../models/ModelRegistry";
 import type { ReasoningConfig } from "../services/BaseReasoningService";
 import type { PermissionGuideState, PermissionGuideAction } from "./permissionGuide";
 import type { TinfoilCatalogModel } from "../models/tinfoilModels";
-import type {
-  AppRuleMatcherDescriptor,
-  DictationTargetResolution,
-  DictationTone,
-  ToneAppCategory,
-} from "../config/toneStyle";
+import type { AppRuleMatcherDescriptor, DictationTargetResolution } from "../config/toneStyle";
 import type { SplitLiveSpeakers } from "../utils/transcriptSpeakerState";
 import type { TechnicalErrorDetailsData } from "../components/ui/useToast";
 import type { ProviderSettingsTarget } from "../utils/describeProviderError";
@@ -68,8 +63,6 @@ import type {
   SkillUploadPreview,
   SkillWriteError,
 } from "./skills";
-import type { ChineseScriptTarget } from "../utils/chineseScript";
-import type { EnglishVariantTarget } from "../utils/englishSpelling";
 
 export type LocalTranscriptionProvider = "whisper" | "nvidia" | "cohere";
 
@@ -116,18 +109,6 @@ export interface PolicyFailureMetadata {
 // main process defaults a missing value to "openai-realtime" for pre-1.8.4
 // renderers (#1624).
 export interface DictationRealtimeSessionOptions {
-  pipelineOptions?: {
-    agentName?: string;
-    customDictionary?: string[];
-    sharedDictionary?: string[];
-    customPrompt?: string;
-    tone?: DictationTone;
-    appCategory?: ToneAppCategory;
-    language?: string;
-    locale?: string;
-    cleanupScript?: ChineseScriptTarget;
-    cleanupEnglishVariant?: EnglishVariantTarget;
-  };
   provider: string;
   baseUrl?: string;
   model?: string;

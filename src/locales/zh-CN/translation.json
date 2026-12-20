@@ -3492,15 +3492,13 @@
       "openNote": "打开笔记",
       "unknownTool": "未知工具：{{name}}",
       "invalidArgs": "{{name}} 的工具参数无效",
-      "search_openwhispr_helpName": "搜索 OpenWhispr 帮助",
-      "read_openwhispr_helpName": "阅读 OpenWhispr 帮助",
-      "get_openwhispr_contextName": "读取 OpenWhispr 设置",
+      "search_localwhispr_helpName": "搜索 LocalWhispr 帮助",
+      "get_localwhispr_contextName": "读取 LocalWhispr 设置",
       "load_skillName": "加载技能",
       "propose_skillName": "提议技能",
       "update_skillName": "更新技能",
-      "search_openwhispr_helpStatus": "正在搜索 OpenWhispr 帮助...",
-      "read_openwhispr_helpStatus": "正在阅读 OpenWhispr 帮助...",
-      "get_openwhispr_contextStatus": "正在读取 OpenWhispr 设置...",
+      "search_localwhispr_helpStatus": "正在搜索 LocalWhispr 帮助...",
+      "get_localwhispr_contextStatus": "正在读取 LocalWhispr 设置...",
       "ask_userName": "提问",
       "ask_userStatus": "正在询问你...",
       "request_connectionName": "连接",
@@ -5166,22 +5164,8 @@
     }
   },
   "productHelp": {
-    "sources": "官方文档",
+    "sources": "内置帮助",
     "settings": "当前应用设置",
-    "guidance": "此回复使用的信息。",
-    "settingsNote": "为本次回复读取的设置和已知权限；不会更改设置或测试设备。",
-    "readAt": "读取时间：{{time}}",
-    "sourceStatus": {
-      "live": "已获取文章",
-      "bundled": "内置备用指南"
-    },
-    "reason": {
-      "policy": "您组织的策略限制了在线文档查询。",
-      "rateLimit": "在线文档查询已达到上限。现显示内置指南。",
-      "unavailable": "无法核实当前文档。现显示内置指南。",
-      "privacy": "未登录或仅使用本地处理时，在线文档查询处于关闭状态。现显示内置指南。"
-    },
-    "openFailed": "无法打开文章。您可以复制链接并在浏览器中打开。",
     "topicsList": {
       "hotkeys": "快捷键",
       "microphone": "麦克风",
@@ -5189,31 +5173,8 @@
       "meetings": "会议",
       "calendar": "日历",
       "language": "语言",
-      "backup": "备份",
-      "assistant": "助手",
-      "hold-or-tap": "按住或点按",
-      "choose-your-microphone": "选择麦克风",
-      "microphone-not-working": "麦克风无法使用",
-      "local-models": "本地模型",
-      "chat-agent": "聊天助手",
-      "record-a-meeting": "录制会议",
-      "connect-google-calendar": "连接 Google 日历",
-      "languages": "用其他语言听写",
-      "sync-across-devices": "在设备间同步笔记"
-    },
-    "appVersion": "应用版本",
-    "platform": "平台",
-    "processing": "处理方式",
-    "engine": "引擎",
-    "policy": "策略允许使用助手",
-    "on": "开启",
-    "off": "关闭",
-    "microphonePermission": "麦克风权限",
-    "specificMicrophone": "指定麦克风",
-    "permissionGranted": "已允许",
-    "permissionDenied": "已拒绝",
-    "permissionRestricted": "受限",
-    "permissionNotDetermined": "尚未请求"
+      "assistant": "助手"
+    }
   },
   "enterprise": {
     "audio": {

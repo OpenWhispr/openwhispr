@@ -3500,15 +3500,13 @@
       "openNote": "Abrir nota",
       "unknownTool": "Ferramenta desconhecida: {{name}}",
       "invalidArgs": "Argumentos de ferramenta inválidos para {{name}}",
-      "search_openwhispr_helpName": "Buscar ajuda do OpenWhispr",
-      "read_openwhispr_helpName": "Ler ajuda do OpenWhispr",
-      "get_openwhispr_contextName": "Ler configurações do OpenWhispr",
+      "search_localwhispr_helpName": "Buscar ajuda do LocalWhispr",
+      "get_localwhispr_contextName": "Ler configurações do LocalWhispr",
       "load_skillName": "Carregar habilidade",
       "propose_skillName": "Propor habilidade",
       "update_skillName": "Atualizar habilidade",
-      "search_openwhispr_helpStatus": "Pesquisando na ajuda do OpenWhispr...",
-      "read_openwhispr_helpStatus": "Lendo a ajuda do OpenWhispr...",
-      "get_openwhispr_contextStatus": "Lendo as configurações do OpenWhispr...",
+      "search_localwhispr_helpStatus": "Pesquisando na ajuda do LocalWhispr...",
+      "get_localwhispr_contextStatus": "Lendo as configurações do LocalWhispr...",
       "ask_userName": "Pergunta",
       "ask_userStatus": "Perguntando a você...",
       "request_connectionName": "Conexão",
@@ -5174,22 +5172,8 @@
     }
   },
   "productHelp": {
-    "sources": "Documentação oficial",
+    "sources": "Ajuda integrada",
     "settings": "Configurações atuais",
-    "guidance": "Informações usadas nesta resposta.",
-    "settingsNote": "Opções e permissões conhecidas consultadas para esta resposta, sem alterações; os dispositivos não são testados.",
-    "readAt": "Consultado em {{time}}",
-    "sourceStatus": {
-      "live": "Artigo obtido",
-      "bundled": "Orientações integradas de reserva"
-    },
-    "reason": {
-      "policy": "A política da sua organização limita a consulta à documentação online.",
-      "rateLimit": "O limite de consultas à documentação online foi atingido. São apresentadas as orientações integradas.",
-      "unavailable": "Não foi possível verificar a documentação atual. São apresentadas as orientações integradas.",
-      "privacy": "A consulta à documentação online fica desativada enquanto você não estiver conectado à sua conta ou usar apenas processamento local. São apresentadas as orientações integradas."
-    },
-    "openFailed": "Não foi possível abrir o artigo. Você pode copiar o link e abri-lo no navegador.",
     "topicsList": {
       "hotkeys": "Atalhos",
       "microphone": "Microfone",
@@ -5197,31 +5181,8 @@
       "meetings": "Reuniões",
       "calendar": "Calendários",
       "language": "Idiomas",
-      "backup": "Backup",
-      "assistant": "Assistente",
-      "hold-or-tap": "Segurar ou tocar",
-      "choose-your-microphone": "Escolher o microfone",
-      "microphone-not-working": "O microfone não funciona",
-      "local-models": "Modelos locais",
-      "chat-agent": "Assistente de chat",
-      "record-a-meeting": "Gravar uma reunião",
-      "connect-google-calendar": "Conectar o Google Calendar",
-      "languages": "Ditar em outros idiomas",
-      "sync-across-devices": "Sincronizar notas entre dispositivos"
-    },
-    "appVersion": "Versão do aplicativo",
-    "platform": "Plataforma",
-    "processing": "Processamento",
-    "engine": "Mecanismo",
-    "policy": "Assistente permitido pela política",
-    "on": "Ativado",
-    "off": "Desativado",
-    "microphonePermission": "Permissão do microfone",
-    "specificMicrophone": "Microfone específico",
-    "permissionGranted": "Permitida",
-    "permissionDenied": "Negada",
-    "permissionRestricted": "Restrita",
-    "permissionNotDetermined": "Não solicitada"
+      "assistant": "Assistente"
+    }
   },
   "enterprise": {
     "audio": {

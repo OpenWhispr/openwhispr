@@ -3599,15 +3599,13 @@
       "openNote": "Відкрити нотатку",
       "unknownTool": "Невідомий інструмент: {{name}}",
       "invalidArgs": "Недійсні аргументи інструмента {{name}}",
-      "search_openwhispr_helpName": "Пошук у довідці OpenWhispr",
-      "read_openwhispr_helpName": "Читати довідку OpenWhispr",
-      "get_openwhispr_contextName": "Переглянути налаштування OpenWhispr",
+      "search_localwhispr_helpName": "Пошук у довідці LocalWhispr",
+      "get_localwhispr_contextName": "Переглянути налаштування LocalWhispr",
       "load_skillName": "Завантажити навичку",
       "propose_skillName": "Запропонувати навичку",
       "update_skillName": "Оновити навичку",
-      "search_openwhispr_helpStatus": "Пошук у довідці OpenWhispr…",
-      "read_openwhispr_helpStatus": "Читання довідки OpenWhispr…",
-      "get_openwhispr_contextStatus": "Читання налаштувань OpenWhispr…",
+      "search_localwhispr_helpStatus": "Пошук у довідці LocalWhispr…",
+      "get_localwhispr_contextStatus": "Читання налаштувань LocalWhispr…",
       "ask_userName": "Запитання",
       "ask_userStatus": "Запитання до вас…",
       "request_connectionName": "Підключення",
@@ -5234,22 +5232,8 @@
     }
   },
   "productHelp": {
-    "sources": "Офіційна документація",
+    "sources": "Вбудована довідка",
     "settings": "Поточні налаштування застосунку",
-    "guidance": "Відомості, використані для цієї відповіді.",
-    "settingsNote": "Для цієї відповіді отримано параметри в режимі читання та відомі дозволи; пристрої не тестувалися.",
-    "readAt": "Прочитано о {{time}}",
-    "sourceStatus": {
-      "live": "Статтю отримано",
-      "bundled": "Вбудований резервний варіант"
-    },
-    "reason": {
-      "policy": "Політика вашої організації обмежує пошук в онлайн-документації.",
-      "rateLimit": "Досягнуто ліміту пошуку в онлайн-документації. Показано вбудовані рекомендації.",
-      "unavailable": "Не вдалося перевірити актуальну документацію. Показано вбудовані рекомендації.",
-      "privacy": "Пошук в онлайн-документації вимкнено, коли ви не ввійшли в обліковий запис або використовуєте лише локальну обробку. Показано вбудовані рекомендації."
-    },
-    "openFailed": "Не вдалося відкрити статтю. Можна скопіювати посилання й відкрити його в браузері.",
     "topicsList": {
       "hotkeys": "Гарячі клавіші",
       "microphone": "Мікрофон",
@@ -5257,31 +5241,8 @@
       "meetings": "Зустрічі",
       "calendar": "Календарі",
       "language": "Мови",
-      "backup": "Резервне копіювання",
-      "assistant": "Асистент",
-      "hold-or-tap": "Утримання або натискання",
-      "choose-your-microphone": "Вибір мікрофона",
-      "microphone-not-working": "Мікрофон не працює",
-      "local-models": "Локальні моделі",
-      "chat-agent": "Агент чату",
-      "record-a-meeting": "Запис зустрічі",
-      "connect-google-calendar": "Підключення Google Calendar",
-      "languages": "Диктування іншими мовами",
-      "sync-across-devices": "Синхронізація нотаток між пристроями"
-    },
-    "appVersion": "Версія застосунку",
-    "platform": "Платформа",
-    "processing": "Обробка",
-    "engine": "Система розпізнавання",
-    "policy": "Асистент дозволений політикою",
-    "on": "Увімкнено",
-    "off": "Вимкнено",
-    "microphonePermission": "Дозвіл на доступ до мікрофона",
-    "specificMicrophone": "Конкретний мікрофон",
-    "permissionGranted": "Дозволено",
-    "permissionDenied": "Заборонено",
-    "permissionRestricted": "Обмежено",
-    "permissionNotDetermined": "Не запитувалося"
+      "assistant": "Асистент"
+    }
   },
   "enterprise": {
     "audio": {

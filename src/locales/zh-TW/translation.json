@@ -3492,15 +3492,13 @@
       "openNote": "開啟筆記",
       "unknownTool": "未知工具：{{name}}",
       "invalidArgs": "{{name}} 的工具參數無效",
-      "search_openwhispr_helpName": "搜尋 OpenWhispr 說明",
-      "read_openwhispr_helpName": "閱讀 OpenWhispr 說明",
-      "get_openwhispr_contextName": "讀取 OpenWhispr 設定",
+      "search_localwhispr_helpName": "搜尋 LocalWhispr 說明",
+      "get_localwhispr_contextName": "讀取 LocalWhispr 設定",
       "load_skillName": "載入技能",
       "propose_skillName": "提議技能",
       "update_skillName": "更新技能",
-      "search_openwhispr_helpStatus": "正在搜尋 OpenWhispr 說明...",
-      "read_openwhispr_helpStatus": "正在閱讀 OpenWhispr 說明...",
-      "get_openwhispr_contextStatus": "正在讀取 OpenWhispr 設定...",
+      "search_localwhispr_helpStatus": "正在搜尋 LocalWhispr 說明...",
+      "get_localwhispr_contextStatus": "正在讀取 LocalWhispr 設定...",
       "ask_userName": "提問",
       "ask_userStatus": "正在詢問你...",
       "request_connectionName": "連結",
@@ -5166,22 +5164,8 @@
     }
   },
   "productHelp": {
-    "sources": "官方文件",
+    "sources": "內建說明",
     "settings": "目前應用程式設定",
-    "guidance": "此回覆使用的資訊。",
-    "settingsNote": "為本次回覆讀取的設定和已知權限；不會變更設定或測試裝置。",
-    "readAt": "讀取時間：{{time}}",
-    "sourceStatus": {
-      "live": "已取得文章",
-      "bundled": "內建備用指南"
-    },
-    "reason": {
-      "policy": "您組織的政策限制了線上文件查詢。",
-      "rateLimit": "線上文件查詢已達上限。目前顯示內建指南。",
-      "unavailable": "無法核實目前的文件。目前顯示內建指南。",
-      "privacy": "未登入或僅使用本機處理時，線上文件查詢會關閉。目前顯示內建指南。"
-    },
-    "openFailed": "無法開啟文章。您可以複製連結並在瀏覽器中開啟。",
     "topicsList": {
       "hotkeys": "快捷鍵",
       "microphone": "麥克風",
@@ -5189,31 +5173,8 @@
       "meetings": "會議",
       "calendar": "行事曆",
       "language": "語言",
-      "backup": "備份",
-      "assistant": "助理",
-      "hold-or-tap": "按住或點按",
-      "choose-your-microphone": "選擇麥克風",
-      "microphone-not-working": "麥克風無法使用",
-      "local-models": "本機模型",
-      "chat-agent": "聊天助理",
-      "record-a-meeting": "錄製會議",
-      "connect-google-calendar": "連接 Google 日曆",
-      "languages": "用其他語言聽寫",
-      "sync-across-devices": "在裝置間同步筆記"
-    },
-    "appVersion": "應用程式版本",
-    "platform": "平台",
-    "processing": "處理方式",
-    "engine": "引擎",
-    "policy": "政策允許使用助理",
-    "on": "開啟",
-    "off": "關閉",
-    "microphonePermission": "麥克風權限",
-    "specificMicrophone": "指定麥克風",
-    "permissionGranted": "已允許",
-    "permissionDenied": "已拒絕",
-    "permissionRestricted": "受限",
-    "permissionNotDetermined": "尚未請求"
+      "assistant": "助理"
+    }
   },
   "enterprise": {
     "audio": {

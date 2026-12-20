@@ -418,7 +418,7 @@ test("a retired speech model with nothing else on disk keeps running, and says s
   assert.deepEqual(toasts.takeQueuedRetiredModelSwitches(), [], "told once");
 });
 
-test("a retired speech model still runs from disk, and Orukeet's cloud languages stay", async () => {
+test("a retired speech model still runs from disk", async () => {
   const store = await import("../../src/models/registryData.js");
   const data = structuredClone(seed);
   retireLocal(data, "whisperModels", "small", "medium");
@@ -436,16 +436,6 @@ test("a retired speech model still runs from disk, and Orukeet's cloud languages
   assert.equal(getModelRuntime("nemotron-speech-streaming-en-0.6b"), "online");
   const { isOnlineParakeetModel } = await import("../../src/models/ModelRegistry.ts");
   assert.equal(isOnlineParakeetModel("nemotron-speech-streaming-en-0.6b"), true);
-
-  const routing = await import("../../src/helpers/dictationStreamingRouting.js");
-  assert.equal(routing.isHostedSttLanguage("en"), true);
-  assert.equal(
-    routing.shouldRetranscribeHostedSttLanguage({
-      language: "auto",
-      final: { language: "en", languageConfidence: 0.99, languageAudioSeconds: 5 },
-    }),
-    false
-  );
 });
 
 test("a retired GGUF model moves to a replacement on disk, otherwise asks again", async (t) => {

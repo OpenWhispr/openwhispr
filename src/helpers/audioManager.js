@@ -212,7 +212,6 @@ import {
   defaultStreamingProviderName,
   HOSTED_STT_MODEL,
   HOSTED_STT_PROVIDER,
-  hostedSttDetectedLanguageFields,
   resolveStreamingProviderName,
   buildStreamingSessionOptions,
 } from "./dictationStreamingRouting";
@@ -6838,8 +6837,12 @@ class AudioManager {
     let batchWarning = null;
     let batchFallbackResult = null;
     let failureReport = null;
-    const detectedLanguageFields =
-      providerName === HOSTED_STT_PROVIDER ? hostedSttDetectedLanguageFields(hostedSttFinal) : {};
+    // A Hosted STT server may report the language it heard, which English
+    // spelling needs when dictation runs on auto.
+    const detectedLanguage =
+      providerName === HOSTED_STT_PROVIDER && typeof hostedSttFinal?.language === "string"
+        ? hostedSttFinal.language
+        : undefined;
     let scriptHandled = false;
     let finalizeStSettings = stSettings;
     let finalizeStTranslationRequested = this.translationRequested;
@@ -7098,7 +7101,7 @@ class AudioManager {
         });
         finalText = this.finalizeEnglishSpelling(finalText, finalizeStSettings, {
           transcriptLanguage,
-          detectedLanguage: detectedLanguageFields.sttDetectedLanguage,
+          detectedLanguage,
           effectiveTranslationRequested: finalizeStTranslationRequested,
         });
         if (wasCancelled()) return keepFencedTranscript();

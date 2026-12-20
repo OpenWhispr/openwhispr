@@ -3567,15 +3567,13 @@
       "openNote": "Ouvrir la note",
       "unknownTool": "Outil inconnu : {{name}}",
       "invalidArgs": "Arguments d'outil invalides pour {{name}}",
-      "search_openwhispr_helpName": "Rechercher dans l’aide OpenWhispr",
-      "read_openwhispr_helpName": "Lire l’aide OpenWhispr",
-      "get_openwhispr_contextName": "Lire les paramètres OpenWhispr",
+      "search_localwhispr_helpName": "Rechercher dans l’aide LocalWhispr",
+      "get_localwhispr_contextName": "Lire les paramètres LocalWhispr",
       "load_skillName": "Charger une compétence",
       "propose_skillName": "Proposer une compétence",
       "update_skillName": "Mettre à jour une compétence",
-      "search_openwhispr_helpStatus": "Recherche dans l’aide OpenWhispr...",
-      "read_openwhispr_helpStatus": "Lecture de l’aide OpenWhispr...",
-      "get_openwhispr_contextStatus": "Lecture des paramètres OpenWhispr...",
+      "search_localwhispr_helpStatus": "Recherche dans l’aide LocalWhispr...",
+      "get_localwhispr_contextStatus": "Lecture des paramètres LocalWhispr...",
       "ask_userName": "Question",
       "ask_userStatus": "Question en cours...",
       "request_connectionName": "Connexion",
@@ -5174,22 +5172,8 @@
     }
   },
   "productHelp": {
-    "sources": "Documentation officielle",
+    "sources": "Aide intégrée",
     "settings": "Réglages actuels",
-    "guidance": "Informations utilisées pour cette réponse.",
-    "settingsNote": "Choix et autorisations connus relevés pour cette réponse, en lecture seule ; vos appareils ne sont pas testés.",
-    "readAt": "Consulté le {{time}}",
-    "sourceStatus": {
-      "live": "Article récupéré",
-      "bundled": "Guide intégré de secours"
-    },
-    "reason": {
-      "policy": "La politique de votre organisation limite la consultation de la documentation en ligne.",
-      "rateLimit": "La limite de consultation de la documentation en ligne est atteinte. Le guide intégré est affiché.",
-      "unavailable": "La documentation actuelle n’a pas pu être vérifiée. Le guide intégré est affiché.",
-      "privacy": "La consultation de la documentation en ligne est désactivée tant que vous n’êtes pas connecté ou que vous utilisez uniquement le traitement local. Le guide intégré est affiché."
-    },
-    "openFailed": "Impossible d’ouvrir l’article. Vous pouvez copier son lien et l’ouvrir dans votre navigateur.",
     "topicsList": {
       "hotkeys": "Raccourcis",
       "microphone": "Microphone",
@@ -5197,31 +5181,8 @@
       "meetings": "Réunions",
       "calendar": "Calendriers",
       "language": "Langues",
-      "backup": "Sauvegarde",
-      "assistant": "Assistant",
-      "hold-or-tap": "Maintenir ou appuyer",
-      "choose-your-microphone": "Choisir votre microphone",
-      "microphone-not-working": "Le microphone ne fonctionne pas",
-      "local-models": "Modèles locaux",
-      "chat-agent": "Agent de chat",
-      "record-a-meeting": "Enregistrer une réunion",
-      "connect-google-calendar": "Connecter Google Calendar",
-      "languages": "Dicter dans d’autres langues",
-      "sync-across-devices": "Synchroniser les notes entre appareils"
-    },
-    "appVersion": "Version de l’application",
-    "platform": "Plateforme",
-    "processing": "Traitement",
-    "engine": "Moteur",
-    "policy": "Assistant autorisé par la politique",
-    "on": "Activé",
-    "off": "Désactivé",
-    "microphonePermission": "Autorisation du microphone",
-    "specificMicrophone": "Microphone spécifique",
-    "permissionGranted": "Autorisé",
-    "permissionDenied": "Refusé",
-    "permissionRestricted": "Restreint",
-    "permissionNotDetermined": "Non demandé"
+      "assistant": "Assistant"
+    }
   },
   "enterprise": {
     "audio": {

@@ -249,7 +249,7 @@ test("a surface that doesn't opt in (container chat) never offers them", async (
   await captured.sendToAI("Reply to Maria", []);
   assert.ok(offeredTools[0].length > 0);
   assert.equal(offersConnectors(offeredTools[0]), false);
-  assert.ok(offeredTools[0].includes("search_openwhispr_help"));
+  assert.ok(offeredTools[0].includes("search_localwhispr_help"));
 });
 
 // Review Focus #5 (registration drift): a connector becoming ready after the
@@ -1148,15 +1148,15 @@ test("the onboarding demo isn't told to send the user off to enable anything", a
   assert.doesNotMatch(systemPromptOf(sentMessages[0]), /Not available in this conversation/);
 });
 
-test("official help is offered to the model without automatic lookup", async (t) => {
+test("built-in help is offered to the model without automatic lookup", async (t) => {
   const calls = [];
   const { captured, offeredTools } = await renderChatStreaming(t, CONNECTOR_SURFACE, {
     electronAPI: { productHelp: async (...args) => calls.push(args) },
   });
   await captured.sendToAI("How do I change an OpenWhispr shortcut?", []);
-  for (const name of ["search_openwhispr_help", "read_openwhispr_help", "get_openwhispr_context"])
+  for (const name of ["search_localwhispr_help", "get_localwhispr_context"])
     assert.ok(offeredTools[0].includes(name), name);
-  assert.equal(calls.length, 0, "only an explicit model tool call fetches documentation");
+  assert.equal(calls.length, 0, "only an explicit model tool call reads help");
 });
 
 for (const [surface, hookOptions] of [
@@ -1286,8 +1286,8 @@ test("onboarding excludes product-help tools", async (t) => {
   });
   await captured.sendToAI("Can we connect over coffee?", []);
   assert.ok(offeredTools[0].length > 0);
-  assert.ok(!offeredTools[0].includes("search_openwhispr_help"));
-  assert.ok(!offeredTools[0].includes("get_openwhispr_context"));
+  assert.ok(!offeredTools[0].includes("search_localwhispr_help"));
+  assert.ok(!offeredTools[0].includes("get_localwhispr_context"));
 });
 
 test("BYOK help tools expose evidence to the model but persist no articles or settings snapshot", async (t) => {
@@ -1307,7 +1307,7 @@ test("BYOK help tools expose evidence to the model but persist no articles or se
     }
   );
   async function* stream(execute) {
-    for (const name of ["search_openwhispr_help", "get_openwhispr_context"]) {
+    for (const name of ["search_localwhispr_help", "get_localwhispr_context"]) {
       const id = `call-${name}`;
       yield { type: "tool_calls", calls: [{ id, name, arguments: '{"topic":"hotkeys"}' }] };
       const result = await execute(name, id);
@@ -1337,7 +1337,7 @@ test("BYOK help tools expose evidence to the model but persist no articles or se
   assert.match(JSON.stringify(modelOutputs), /Set your shortcut and choose when dictation records/);
   assert.match(JSON.stringify(modelOutputs), /Control\+Alt\+Q/);
   const saved = getMessages().find((message) => message.role === "assistant").toolCalls;
-  assert.match(JSON.stringify(saved), /https:\/\/docs\.openwhispr\.com\/help\/dictation\/hotkeys/);
+  assert.match(JSON.stringify(saved), /\/help\/dictation\/hotkeys/);
   assert.doesNotMatch(JSON.stringify(saved), /Set your shortcut|Control\+Alt\+Q|activationMode/);
   assert.equal(saved[1].metadata.settingsRead, true);
   assert.ok(saved[1].metadata.readAt);

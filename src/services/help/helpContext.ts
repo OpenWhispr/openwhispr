@@ -4,8 +4,7 @@ export function projectHelpSettings(
   topic: HelpTopic,
   state: Record<string, unknown>,
   basics: HelpBasics,
-  chat: { mode: string; provider: string },
-  agentAllowed: boolean
+  chat: { mode: string; provider: string }
 ): Record<string, string | boolean | null> {
   const values: Record<string, string | boolean | null> = {};
   const add = (key: string, value: unknown) => {
@@ -58,13 +57,11 @@ export function projectHelpSettings(
       "chatProvider",
       chat.mode === "providers" || chat.mode === "local" ? chat.provider : chat.mode
     );
-    add("agentAllowed", agentAllowed);
   }
   if (topic === "language") {
     add("uiLanguage", state.uiLanguage);
     add("preferredLanguage", state.preferredLanguage);
   }
-  if (topic === "backup") add("cloudBackupEnabled", state.cloudBackupEnabled);
   if (topic === "calendar") {
     add("gcalConnected", state.gcalConnected);
     add("mcalConnected", state.mcalConnected);
