@@ -555,13 +555,13 @@
   "streaming": {
     "errors": {
       "cloudUnreachable": {
-        "title": "OpenWhispr Cloud nicht erreichbar",
+        "title": "Transkriptionsdienst nicht erreichbar",
         "generic": "Die Netzwerkanfrage ist fehlgeschlagen. Prüfen Sie Ihre Verbindung.",
-        "dnsBlocked": "DNS löst openwhispr.com nicht auf — ein Werbeblocker oder Filter blockiert es möglicherweise.",
+        "dnsBlocked": "Das DNS löst die Adresse des Dienstes nicht auf – möglicherweise blockiert ein Werbeblocker oder Filter sie.",
         "refused": "Verbindung wurde abgelehnt — wahrscheinlich eine Firewall oder ein VPN.",
         "timeout": "Netzwerk-Zeitüberschreitung — VPN, Captive Portal oder instabile Verbindung.",
         "tls": "TLS-Handshake fehlgeschlagen — prüfen Sie Ihre Systemuhr oder einen Unternehmens-Proxy.",
-        "fallback": "Cloud nicht erreichbar — lokale Engine wird für diese Aufnahme verwendet."
+        "fallback": "Transkriptionsdienst nicht erreichbar – für diese Aufnahme wird die lokale Engine verwendet."
       }
     }
   },
@@ -2520,7 +2520,7 @@
       "fileTooLarge": "Diese Datei überschreitet das Limit von 500 MB.",
       "chunkProgress": "Transkribiere Teil {{completed}} von {{total}}...",
       "byokTooLarge": "API-Schlüssel von Drittanbietern unterstützen nur Dateien bis {{size}} MB.",
-      "byokTooLargeDetail": "Für Dateien über {{size}} MB übernimmt OpenWhispr Cloud das Aufteilen, die parallele Verarbeitung und das Zusammenführen — so erhältst du zuverlässige Ergebnisse ohne die Einschränkungen von Drittanbietern.",
+      "byokTooLargeDetail": "Um eine größere Datei zu transkribieren, wähle ein lokales Sprachmodell für den Audio-Upload oder teile die Datei auf.",
       "upgrade": "Upgraden",
       "orDivider": "oder",
       "urlPlaceholder": "YouTube- oder Audio-URL einfügen",
@@ -2775,10 +2775,6 @@
       "emptyEditorTitle": "Vorlage auswählen",
       "emptyEditorDescription": "Wählen Sie eine Vorlage aus der Liste oder erstellen Sie eine neue",
       "outputHint": "Eine Vorlage erstellt oder ersetzt die KI-Zusammenfassung anhand deiner Notizen und des Transkripts."
-    },
-    "realtimeBanner": {
-      "message": "Echtzeit-Transkription mit Pro verfügbar",
-      "upgrade": "Upgraden"
     },
     "enhance": {
       "title": "Verbesserungsfehler"

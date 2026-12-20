@@ -555,13 +555,13 @@
   "streaming": {
     "errors": {
       "cloudUnreachable": {
-        "title": "No se puede conectar con OpenWhispr Cloud",
+        "title": "No se puede conectar con el servicio de transcripción",
         "generic": "La solicitud de red falló. Comprueba tu conexión.",
-        "dnsBlocked": "El DNS no resuelve openwhispr.com: puede que un bloqueador de anuncios o un filtro lo esté bloqueando.",
+        "dnsBlocked": "El DNS no resuelve la dirección del servicio: puede que un bloqueador de anuncios o un filtro lo esté bloqueando.",
         "refused": "La conexión fue rechazada: probablemente un firewall o una VPN.",
         "timeout": "Se agotó el tiempo de la red: VPN, portal cautivo o conexión inestable.",
         "tls": "Falló el handshake TLS: revisa el reloj del sistema o un proxy corporativo.",
-        "fallback": "Cloud no disponible: usando el motor local para esta grabación."
+        "fallback": "Servicio de transcripción inaccesible: se usa el motor local para esta grabación."
       }
     }
   },
@@ -2420,7 +2420,7 @@
       "fileTooLarge": "Este archivo supera el límite de 500 MB.",
       "chunkProgress": "Transcribiendo parte {{completed}} de {{total}}...",
       "byokTooLarge": "Las claves API de terceros solo admiten archivos de hasta {{size}} MB.",
-      "byokTooLargeDetail": "Para archivos de más de {{size}} MB, OpenWhispr Cloud se encarga de dividir, procesar en paralelo y reensamblar, obteniendo resultados fiables sin depender de los límites de proveedores de terceros.",
+      "byokTooLargeDetail": "Para transcribir un archivo más grande, elige un modelo de voz local para Subir audio o divide el archivo.",
       "upgrade": "Mejorar plan",
       "orDivider": "o",
       "urlPlaceholder": "Pega una URL de YouTube o de audio",
@@ -2675,10 +2675,6 @@
       "noNotesAvailable": "No hay otras notas disponibles",
       "notAdded_one": "No se pudo añadir {{count}} nota",
       "notAdded_other": "No se pudieron añadir {{count}} notas"
-    },
-    "realtimeBanner": {
-      "message": "Transcripción en tiempo real disponible con Pro",
-      "upgrade": "Mejorar"
     },
     "enhance": {
       "title": "Error de mejora"

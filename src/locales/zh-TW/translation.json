@@ -555,13 +555,13 @@
   "streaming": {
     "errors": {
       "cloudUnreachable": {
-        "title": "無法連線到 OpenWhispr Cloud",
+        "title": "無法連線到轉寫服務",
         "generic": "網路請求失敗，請檢查你的連線。",
-        "dnsBlocked": "DNS 無法解析 openwhispr.com — 廣告封鎖器或過濾器可能阻擋了它。",
+        "dnsBlocked": "DNS 無法解析該服務的位址——可能遭廣告攔截器或過濾器封鎖。",
         "refused": "連線被拒絕 — 可能是防火牆或 VPN。",
         "timeout": "網路逾時 — VPN、強制入口頁或連線不穩定。",
         "tls": "TLS 交握失敗 — 請檢查系統時鐘或企業 Proxy。",
-        "fallback": "Cloud 無法連線 — 本次錄音將使用本機引擎。"
+        "fallback": "無法連線到轉寫服務——此錄音將使用本機引擎。"
       }
     }
   },
@@ -2420,7 +2420,7 @@
       "fileTooLarge": "此檔案超過 500 MB 的大小限制。",
       "chunkProgress": "正在轉錄第 {{completed}} 部分，共 {{total}} 部分...",
       "byokTooLarge": "第三方 API 金鑰僅支援 {{size}} MB 以內的檔案。",
-      "byokTooLargeDetail": "超過 {{size}} MB 的檔案由 OpenWhispr Cloud 負責分割、平行處理和重組——無需依賴第三方服務限制，即可獲得可靠的結果。",
+      "byokTooLargeDetail": "若要轉寫更大的檔案，請為音訊上傳選擇本機語音模型，或分割檔案。",
       "upgrade": "升級",
       "orDivider": "或",
       "urlPlaceholder": "貼上 YouTube 或音訊 URL",
@@ -2675,10 +2675,6 @@
       "noNotesAvailable": "沒有其他可用的筆記",
       "notAdded_one": "{{count}} 則筆記無法加入",
       "notAdded_other": "{{count}} 則筆記無法加入"
-    },
-    "realtimeBanner": {
-      "message": "Pro 方案可使用即時轉錄",
-      "upgrade": "升級"
     },
     "enhance": {
       "title": "增強錯誤"

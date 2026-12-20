@@ -549,13 +549,13 @@
   "streaming": {
     "errors": {
       "cloudUnreachable": {
-        "title": "Não foi possível acessar o OpenWhispr Cloud",
+        "title": "Não foi possível acessar o serviço de transcrição",
         "generic": "A solicitação de rede falhou. Verifique sua conexão.",
-        "dnsBlocked": "O DNS não está resolvendo openwhispr.com — pode ser um bloqueador de anúncios ou filtro.",
+        "dnsBlocked": "O DNS não está resolvendo o endereço do serviço — um bloqueador de anúncios ou filtro pode estar bloqueando.",
         "refused": "A conexão foi recusada — provavelmente um firewall ou VPN.",
         "timeout": "Tempo limite da rede esgotado — VPN, portal cativo ou conexão instável.",
         "tls": "Falha no handshake TLS — verifique o relógio do sistema ou um proxy corporativo.",
-        "fallback": "Cloud indisponível — usando o motor local para esta gravação."
+        "fallback": "Serviço de transcrição inacessível — usando o mecanismo local para esta gravação."
       }
     }
   },
@@ -2420,7 +2420,7 @@
       "fileTooLarge": "Este arquivo excede o limite de 500 MB.",
       "chunkProgress": "Transcrevendo parte {{completed}} de {{total}}...",
       "byokTooLarge": "Chaves API de terceiros suportam apenas arquivos de até {{size}} MB.",
-      "byokTooLargeDetail": "Para arquivos acima de {{size}} MB, o OpenWhispr Cloud cuida da divisão, processamento paralelo e remontagem — para resultados confiáveis sem depender dos limites de provedores de terceiros.",
+      "byokTooLargeDetail": "Para transcrever um arquivo maior, escolha um modelo de fala local para Envio de áudio ou divida o arquivo.",
       "upgrade": "Fazer upgrade",
       "orDivider": "ou",
       "urlPlaceholder": "Cole uma URL do YouTube ou de áudio",
@@ -2675,10 +2675,6 @@
       "noNotesAvailable": "Nenhuma outra nota disponível",
       "notAdded_one": "Não foi possível adicionar {{count}} nota",
       "notAdded_other": "Não foi possível adicionar {{count}} notas"
-    },
-    "realtimeBanner": {
-      "message": "Transcrição em tempo real disponível no Pro",
-      "upgrade": "Fazer upgrade"
     },
     "enhance": {
       "title": "Erro de aprimoramento"

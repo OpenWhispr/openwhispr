@@ -555,13 +555,13 @@
   "streaming": {
     "errors": {
       "cloudUnreachable": {
-        "title": "OpenWhispr Cloud に接続できません",
+        "title": "文字起こしサービスに接続できません",
         "generic": "ネットワーク要求に失敗しました。接続を確認してください。",
-        "dnsBlocked": "DNS が the server を解決できません — 広告ブロッカーやフィルターに遮断されている可能性があります。",
+        "dnsBlocked": "DNSがサービスのアドレスを解決できません。広告ブロッカーやフィルターがブロックしている可能性があります。",
         "refused": "接続が拒否されました — ファイアウォールまたは VPN の可能性があります。",
         "timeout": "ネットワークがタイムアウトしました — VPN、キャプティブポータル、または不安定な接続。",
         "tls": "TLS ハンドシェイクに失敗しました — システム時計または企業プロキシを確認してください。",
-        "fallback": "Cloud に接続できません — この録音にはローカルエンジンを使用します。"
+        "fallback": "文字起こしサービスに接続できません。この録音にはローカルエンジンを使用します。"
       }
     }
   },
@@ -2576,7 +2576,7 @@
       "fileTooLarge": "このファイルは 500 MB の制限を超えています。",
       "chunkProgress": "パート {{completed}} / {{total}} を文字起こし中...",
       "byokTooLarge": "サードパーティの API キーは {{size}} MB までのファイルのみ対応しています。",
-      "byokTooLargeDetail": "{{size}} MB を超えるファイルは、OpenWhispr Cloud が分割・並列処理・結合を行います。サードパーティの制限に依存せず、信頼性の高い結果が得られます。",
+      "byokTooLargeDetail": "より大きなファイルを文字起こしするには、音声アップロードにローカル音声モデルを選ぶか、ファイルを分割してください。",
       "upgrade": "アップグレード",
       "orDivider": "または",
       "urlPlaceholder": "YouTubeまたは音声URLを貼り付け",
@@ -2675,10 +2675,6 @@
       "returnToNote": "録音に戻る",
       "waitingForMicrophone": "マイクを待っています",
       "micMuted": "マイクはミュート中"
-    },
-    "realtimeBanner": {
-      "message": "Pro でリアルタイム文字起こしが利用可能",
-      "upgrade": "アップグレード"
     },
     "enhance": {
       "title": "強化エラー"

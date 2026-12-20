@@ -555,13 +555,13 @@
   "streaming": {
     "errors": {
       "cloudUnreachable": {
-        "title": "Impossible d'atteindre OpenWhispr Cloud",
+        "title": "Impossible de joindre le service de transcription",
         "generic": "La requête réseau a échoué. Vérifiez votre connexion.",
-        "dnsBlocked": "Le DNS ne résout pas openwhispr.com — un bloqueur de publicités ou un filtre le bloque peut-être.",
+        "dnsBlocked": "Le DNS ne résout pas l’adresse du service — un bloqueur de publicités ou un filtre la bloque peut-être.",
         "refused": "La connexion a été refusée — probablement un pare-feu ou un VPN.",
         "timeout": "Délai réseau dépassé — VPN, portail captif ou connexion instable.",
         "tls": "Échec du handshake TLS — vérifiez l'horloge système ou un proxy d'entreprise.",
-        "fallback": "Cloud injoignable — utilisation du moteur local pour cet enregistrement."
+        "fallback": "Service de transcription injoignable — le moteur local est utilisé pour cet enregistrement."
       }
     }
   },
@@ -2520,7 +2520,7 @@
       "fileTooLarge": "Ce fichier dépasse la limite de 500 MB.",
       "chunkProgress": "Transcription de la partie {{completed}} sur {{total}}...",
       "byokTooLarge": "Les clés API tierces ne prennent en charge que les fichiers jusqu'à {{size}} Mo.",
-      "byokTooLargeDetail": "Pour les fichiers de plus de {{size}} Mo, OpenWhispr Cloud gère le découpage, le traitement parallèle et le réassemblage — pour des résultats fiables sans dépendre des limites des fournisseurs tiers.",
+      "byokTooLargeDetail": "Pour transcrire un fichier plus volumineux, choisissez un modèle vocal local pour l’import audio, ou découpez le fichier.",
       "upgrade": "Mettre à niveau",
       "orDivider": "ou",
       "urlPlaceholder": "Collez une URL YouTube ou audio",
@@ -2775,10 +2775,6 @@
       "emptyEditorTitle": "Sélectionner un modèle",
       "emptyEditorDescription": "Choisissez un modèle dans la liste ou créez-en un nouveau",
       "outputHint": "Appliquer un modèle crée ou remplace le résumé IA à partir de vos notes et de la transcription."
-    },
-    "realtimeBanner": {
-      "message": "Transcription en temps réel disponible avec Pro",
-      "upgrade": "Passer à Pro"
     },
     "enhance": {
       "title": "Erreur d'amélioration"
