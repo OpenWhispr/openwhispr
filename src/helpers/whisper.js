@@ -1,11 +1,9 @@
 const { canLaunchSpeechDecoder } = require("../utils/serverUtils");
-const { EventEmitter } = require("events");
 const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const debugLogger = require("./debugLogger");
 const { listSpeechModelInventory } = require("./localTranscriptionModels");
-const { warnGpuFallback } = require("./gpuFallbackLog");
 const {
   downloadFile,
   createDownloadSignal,
@@ -35,8 +33,6 @@ const {
 } = require("./installedModels");
 
 const CACHE_TTL_MS = 30000;
-// A GPU can take longer to come back after wake than the first re-warm waits
-const WAKE_GPU_RETRY_DELAY_MS = 30000;
 // Room a download reserves: the model file plus headroom.
 const WHISPER_DISK_SPACE_FACTOR = 1.2;
 
@@ -88,43 +84,8 @@ function asciiSafeVadModelPath(bundledPath) {
   }
 }
 
-// WHISPER_GPU_FAILED holds a comma-separated list of backends that fell back
-// to CPU on this machine (e.g. "cuda" or "cuda,vulkan")
-function resolveFailedGpuBackends(value) {
-  return String(value || "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
-}
-
-function shouldRewarmOnWake({
-  isRemote,
-  useCuda,
-  useVulkan,
-  wantsGpu,
-  modelName,
-  transcribing,
-  rewarmInFlight,
-}) {
-  // Re-warm a running local GPU whisper-server, since sleep evicts its model from
-  // VRAM (#766), and a CPU one that should be on the GPU again, since wake is when
-  // a GPU that failed this session is likely back (#2265). Skip remote servers,
-  // and skip while a transcription (already warming the server) or another
-  // re-warm is in flight.
-  return (
-    !isRemote &&
-    !!(useCuda || useVulkan || wantsGpu) &&
-    !!modelName &&
-    !transcribing &&
-    !rewarmInFlight
-  );
-}
-
-// Emits "gpu-status-changed" when a wake re-warm or its retry has tried a GPU
-// that failed this session again, so the GPU cards re-read (ipcHandlers).
-class WhisperManager extends EventEmitter {
+class WhisperManager {
   constructor() {
-    super();
     this.cachedFFmpegPath = null;
     this.currentDownloadProcess = null;
     this.ffmpegAvailabilityCache = { result: null, expiresAt: 0 };
@@ -132,172 +93,14 @@ class WhisperManager extends EventEmitter {
     // Server manager for HTTP-based transcription
     this.serverManager = new WhisperServerManager();
     this.currentServerModel = null;
-    // An idle-unloaded server is gone on purpose: a wake from sleep must not
-    // load it back onto the GPU (onWakeFromSleep keys off currentServerModel).
-    // The next dictation starts it again and sets the model.
+    // An idle-unloaded server is gone on purpose: the next dictation starts it
+    // again and sets the model.
     this.serverManager.on("idle-stop", () => {
       this.currentServerModel = null;
-      this._giveFailedGpuAFreshStart();
     });
     this.cachedVadModelPath = undefined;
     // A count, not a flag: dictations, uploads and retries can overlap
     this._activeTranscriptions = 0;
-    this._rewarmInFlight = false;
-    this._wakeGpuRetryTimer = null;
-    // Set by a wake with unload-when-idle on, until the next transcription
-    this._retryGpuAfterWake = false;
-    this._cudaBinaryManager = null;
-    this._vulkanBinaryManager = null;
-
-    // A proven backend's failure (see the server's startedGpuKeys) keeps it
-    // off only until the next wake or launch. It is never written to
-    // WHISPER_GPU_FAILED, so no manual Retry is needed once the GPU is back.
-    // Maps the backend to its failure reason, for the GPU card. #2265
-    this._sessionGpuFailures = new Map();
-    this.serverManager.on("cuda-fallback", ({ proven, reason } = {}) => {
-      if (proven) this._sessionGpuFailures.set("cuda", reason || null);
-    });
-    this.serverManager.on("gpu-fallback", ({ proven, reason } = {}) => {
-      if (proven) this._sessionGpuFailures.set("vulkan", reason || null);
-    });
-  }
-
-  setGpuBinaryManagers({ cuda, vulkan }) {
-    this._cudaBinaryManager = cuda || null;
-    this._vulkanBinaryManager = vulkan || null;
-  }
-
-  getFailedGpuBackends() {
-    return [
-      ...new Set([
-        ...resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED),
-        ...this._sessionGpuFailures.keys(),
-      ]),
-    ];
-  }
-
-  getSessionGpuFailureReason(backend) {
-    return this._sessionGpuFailures.get(backend) ?? null;
-  }
-
-  forgetSessionGpuFailures(backend) {
-    if (backend) this._sessionGpuFailures.delete(backend);
-    else this._sessionGpuFailures.clear();
-  }
-
-  // The GPU backend for every server start is resolved fresh from the current
-  // env + installed packs, so enabling or removing a pack applies immediately
-  // instead of after an app restart. A pack on disk implies intent: the user
-  // downloaded it, so it engages unless WHISPER_*_ENABLED is explicitly set to
-  // "false" (case-insensitive; an opt-out that survives without deleting the
-  // pack). Requiring the flag to be present stranded downloaded packs on
-  // silent CPU whenever the .env line was lost (#1340). WHISPER_GPU_FAILED
-  // lists backends that crashed on this machine (persisted by ipcHandlers
-  // when the server falls back to CPU); they stay off until the user retries
-  // or re-downloads, so a doomed backend isn't re-attempted — and its model
-  // reload re-paid — on every launch. Session-only failures (see the
-  // constructor) stay off until the next wake or launch.
-  resolveGpuStartOptions() {
-    const failed = this.getFailedGpuBackends();
-    const useCuda =
-      (process.env.WHISPER_CUDA_ENABLED || "").toLowerCase() !== "false" &&
-      !failed.includes("cuda") &&
-      !!this._cudaBinaryManager?.isDownloaded();
-    const vulkanAvailable =
-      (process.env.WHISPER_VULKAN_ENABLED || "").toLowerCase() !== "false" &&
-      !failed.includes("vulkan") &&
-      !!this._vulkanBinaryManager?.isDownloaded();
-    // Always set fallbackToVulkan: callers merge this over the last start's
-    // options, so an omitted false would keep a stale true
-    return {
-      useCuda,
-      useVulkan: !useCuda && vulkanAvailable,
-      fallbackToVulkan: useCuda && vulkanAvailable,
-    };
-  }
-
-  // Why a backend the user wants can't be used, or null when it isn't wanted.
-  // Like resolveGpuStartOptions, an unset flag still wants a pack on disk.
-  _gpuFallbackReason(envVar, manager, backend) {
-    const flag = (process.env[envVar] || "").toLowerCase();
-    if (flag === "false") return null;
-    const needsUpdate = !!manager?.needsUpdate?.();
-    const downloaded = !!manager?.isDownloaded?.();
-    if (flag !== "true" && !needsUpdate && !downloaded) return null;
-    if (needsUpdate) return "pack needs update";
-    if (!downloaded) return "pack not installed or missing required libraries";
-    // A wanted, downloaded pack is skipped only after it failed on this machine.
-    if (resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED).includes(backend)) {
-      return "previous failure recorded";
-    }
-    if (this._sessionGpuFailures.has(backend)) {
-      const reason = this._sessionGpuFailures.get(backend);
-      return `failed this session, tried again after wake${reason ? `: ${reason}` : ""}`;
-    }
-    return null;
-  }
-
-  _warnIfGpuFallback() {
-    const { useCuda, useVulkan } = this.resolveGpuStartOptions();
-    if (useCuda) return;
-    const runningOn = useVulkan ? "Vulkan" : "CPU";
-    const cudaReason = this._gpuFallbackReason(
-      "WHISPER_CUDA_ENABLED",
-      this._cudaBinaryManager,
-      "cuda"
-    );
-    const vulkanReason = this._gpuFallbackReason(
-      "WHISPER_VULKAN_ENABLED",
-      this._vulkanBinaryManager,
-      "vulkan"
-    );
-    const [label, pack, reason] = cudaReason
-      ? ["CUDA", "CUDA whisper", cudaReason]
-      : ["Vulkan", "Vulkan whisper", vulkanReason];
-    if (!reason) return;
-
-    const key = `${pack}:${reason}:${runningOn}`;
-    if (this._lastGpuFallbackWarning === key) return;
-    this._lastGpuFallbackWarning = key;
-    warnGpuFallback(`Whisper ${label} enabled but cannot be used, falling back to ${runningOn}`, {
-      pack,
-      reason,
-    });
-  }
-
-  // The pack the settings card describes, so the card never disagrees with the
-  // server (#1736): the pack every server start picks now (a GPU server always
-  // runs on it; while a pack change restarts the server, it names the target),
-  // else the installed pack that fell back to CPU, CUDA first, so its reason
-  // and Retry show. null when neither applies (no pack, or a pack opted out
-  // with WHISPER_*_ENABLED=false): the card then chooses which pack to offer.
-  resolveGpuPackInUse() {
-    const { useCuda, useVulkan } = this.resolveGpuStartOptions();
-    if (useCuda) return "cuda";
-    if (useVulkan) return "vulkan";
-    const failed = this.getFailedGpuBackends();
-    const cudaEnabled = (process.env.WHISPER_CUDA_ENABLED || "").toLowerCase() !== "false";
-    const vulkanEnabled = (process.env.WHISPER_VULKAN_ENABLED || "").toLowerCase() !== "false";
-    if (cudaEnabled && failed.includes("cuda") && this._cudaBinaryManager?.isDownloaded()) {
-      return "cuda";
-    }
-    if (vulkanEnabled && failed.includes("vulkan") && this._vulkanBinaryManager?.isDownloaded()) {
-      return "vulkan";
-    }
-    return null;
-  }
-
-  // Re-resolve GPU options and reload the server in place. Used after a GPU
-  // pack download, delete, or failure-retry so the change takes effect without
-  // an app restart. Callers that had to stop the server before touching pack
-  // files pass the model they captured first; no-op when none was loaded.
-  async restartServerWithGpuPreference(modelName = this.currentServerModel) {
-    if (!modelName || this.serverManager.isRemote) return { success: true, restarted: false };
-
-    const options = { ...this.serverManager.lastStartOptions, ...this.resolveGpuStartOptions() };
-    await this.stopServer();
-    const result = await this.startServer(modelName, options);
-    return { ...result, restarted: true };
   }
 
   getModelsDir() {
@@ -351,8 +154,6 @@ class WhisperManager extends EventEmitter {
 
     // Pre-warm whisper-server if local mode enabled (eliminates 2-5s cold-start delay)
     const { localTranscriptionProvider, whisperModel } = settings;
-    const gpuOptions = this.resolveGpuStartOptions();
-    const { useCuda, useVulkan } = gpuOptions;
 
     if (
       localTranscriptionProvider === "whisper" &&
@@ -362,17 +163,11 @@ class WhisperManager extends EventEmitter {
       const modelPath = this.getModelPath(whisperModel);
 
       if (fs.existsSync(modelPath)) {
-        this._warnIfGpuFallback();
-        debugLogger.info("Pre-warming whisper-server", {
-          model: whisperModel,
-          modelPath,
-          cuda: useCuda,
-          vulkan: useVulkan,
-        });
+        debugLogger.info("Pre-warming whisper-server", { model: whisperModel, modelPath });
 
         try {
           const serverStartTime = Date.now();
-          await this.serverManager.start(modelPath, gpuOptions);
+          await this.serverManager.start(modelPath);
           this.currentServerModel = whisperModel;
 
           debugLogger.info("whisper-server pre-warmed successfully", {
@@ -514,15 +309,11 @@ class WhisperManager extends EventEmitter {
     this.currentServerModel = null;
   }
 
+  // A wake from sleep with "unload when idle" on stops the server instead of
+  // keeping it loaded with nobody dictating; the next dictation starts it again.
   async onWakeFromSleep() {
     const sm = this.serverManager;
     const modelName = this.currentServerModel;
-    const gpu = this.resolveGpuStartOptions();
-    this.cancelWakeGpuRetry();
-    this._retryGpuAfterWake = sm.unloadWhenIdle;
-    // With unload-when-idle on, never reload onto the GPU on wake with nobody
-    // dictating — stop and clear currentServerModel instead so the next
-    // dictation warms it on demand.
     if (
       sm.unloadWhenIdle &&
       !sm.isRemote &&
@@ -530,122 +321,12 @@ class WhisperManager extends EventEmitter {
       !sm.hasIdleHolds?.() &&
       (modelName || sm.process)
     ) {
-      debugLogger.info(
-        "whisper-server unload-when-idle enabled, stopping on wake instead of re-warming",
-        {
-          model: modelName,
-        }
-      );
-      await this.stopServer();
-      this._giveFailedGpuAFreshStart();
-      return false;
-    }
-    if (
-      !shouldRewarmOnWake({
-        isRemote: sm.isRemote,
-        useCuda: sm.useCuda,
-        useVulkan: sm.useVulkan,
-        // A session-only failure is a GPU that worked earlier this session, so
-        // wake is when to try it again
-        wantsGpu: gpu.useCuda || gpu.useVulkan || this._sessionGpuFailures.size > 0,
-        modelName,
-        transcribing: this._activeTranscriptions > 0,
-        rewarmInFlight: this._rewarmInFlight,
-      })
-    ) {
-      if (this._sessionGpuFailures.size === 0) return false;
-      if (modelName && !sm.isRemote) {
-        // The local server is busy: try the GPU again once it is free
-        this._scheduleWakeGpuRetry(modelName);
-      } else {
-        // No local server to reload: its next start tries the GPU
-        this._giveFailedGpuAFreshStart();
-      }
-      return false;
-    }
-
-    const rewarmed = await this._retrySessionGpu(modelName);
-    // The re-warm runs seconds after wake, which can be before the GPU is usable
-    // again or while its start times out on a busy system: when it fell back
-    // from a proven backend, try once more a little later.
-    if (rewarmed && this._sessionGpuFailures.size > 0) this._scheduleWakeGpuRetry(modelName);
-    return rewarmed;
-  }
-
-  // With no server loaded, the next start is free to try this session's failed
-  // GPUs again. The cards re-read, since they still show the failures.
-  _giveFailedGpuAFreshStart() {
-    if (this._sessionGpuFailures.size === 0) return;
-    this.forgetSessionGpuFailures();
-    this.emit("gpu-status-changed");
-  }
-
-  _scheduleWakeGpuRetry(modelName) {
-    this.cancelWakeGpuRetry();
-    this._wakeGpuRetryTimer = setTimeout(() => {
-      this._wakeGpuRetryTimer = null;
-      // Skip when a Retry, a pack change or another start already moved on
-      if (!this._sessionGpuOutranksRunning() || this.currentServerModel !== modelName) return;
-      // Never restart under a running dictation or another re-warm: wait again
-      if (this._activeTranscriptions > 0 || this._rewarmInFlight) {
-        this._scheduleWakeGpuRetry(modelName);
-        return;
-      }
-      this._retrySessionGpu(modelName).catch((err) => {
-        debugLogger.warn("whisper-server wake GPU retry failed", { error: err.message });
+      debugLogger.info("whisper-server unload-when-idle enabled, stopping on wake", {
+        model: modelName,
       });
-    }, WAKE_GPU_RETRY_DELAY_MS);
-  }
-
-  // Whether a backend that failed this session comes before the one the server
-  // runs now (CUDA, then Vulkan, then CPU): a CUDA failure that landed on
-  // Vulkan is still worth retrying.
-  _sessionGpuOutranksRunning() {
-    const sm = this.serverManager;
-    const runningRank = sm.useCuda ? 0 : sm.useVulkan ? 1 : 2;
-    return [...this._sessionGpuFailures.keys()].some(
-      (backend) => (backend === "cuda" ? 0 : 1) < runningRank
-    );
-  }
-
-  // Tries this session's failed GPUs again. The cards re-read whatever it
-  // lands on, since they still show the failures it forgot.
-  async _retrySessionGpu(modelName) {
-    const hadFailures = this._sessionGpuFailures.size > 0;
-    this.forgetSessionGpuFailures();
-    try {
-      return await this._rewarmServer(modelName);
-    } finally {
-      if (hadFailures) this.emit("gpu-status-changed");
+      await this.stopServer();
     }
-  }
-
-  cancelWakeGpuRetry() {
-    clearTimeout(this._wakeGpuRetryTimer);
-    this._wakeGpuRetryTimer = null;
-  }
-
-  isRewarmingAfterWake() {
-    return this._rewarmInFlight;
-  }
-
-  // Reloads with the last start options (VAD, threads) so the server matches
-  // the signature the next dictation will use; a bare start would otherwise be
-  // rejected by start()'s no-op guard and reload the model on the first
-  // dictation. See #766. GPU flags are re-resolved, so a backend remembered as
-  // failed is not re-attempted.
-  async _rewarmServer(modelName) {
-    this._rewarmInFlight = true;
-    try {
-      debugLogger.info("Re-warming whisper-server after wake from sleep", { model: modelName });
-      const result = await this.restartServerWithGpuPreference(modelName);
-      if (!result.success) {
-        debugLogger.warn("whisper-server wake re-warm failed", { reason: result.reason });
-      }
-      return result.success;
-    } finally {
-      this._rewarmInFlight = false;
-    }
+    return false;
   }
 
   getServerStatus() {
@@ -702,7 +383,7 @@ class WhisperManager extends EventEmitter {
   }
 
   async transcribeViaServer(audioBlob, model, language, initialPrompt = null, options = {}) {
-    // Mark the server busy so a wake re-warm doesn't kill an in-flight dictation. See #766.
+    // Mark the server busy so a wake unload doesn't kill an in-flight dictation.
     this._activeTranscriptions += 1;
     try {
       return await this._runServerTranscription(audioBlob, model, language, initialPrompt, options);
@@ -726,20 +407,12 @@ class WhisperManager extends EventEmitter {
       debugLogger.warn("VAD requested but ggml-silero model unavailable; running without VAD");
     }
 
-    this._warnIfGpuFallback();
     await this.serverManager.start(modelPath, {
-      ...this.resolveGpuStartOptions(),
       vadEnabled,
       vadModelPath,
       vadConfig: options.vadConfig || null,
     });
     this.currentServerModel = model;
-    // The first load after a wake can find the GPU not ready yet and fall back:
-    // try it again a little later, as a wake re-warm does.
-    if (this._retryGpuAfterWake) {
-      this._retryGpuAfterWake = false;
-      if (this._sessionGpuFailures.size > 0) this._scheduleWakeGpuRetry(model);
-    }
 
     // Convert audioBlob to Buffer if needed
     let audioBuffer;
@@ -1268,6 +941,4 @@ class WhisperManager extends EventEmitter {
 }
 
 module.exports = WhisperManager;
-module.exports.shouldRewarmOnWake = shouldRewarmOnWake;
-module.exports.resolveFailedGpuBackends = resolveFailedGpuBackends;
 module.exports.WHISPER_DISK_SPACE_FACTOR = WHISPER_DISK_SPACE_FACTOR;

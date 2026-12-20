@@ -643,12 +643,6 @@
       "enable": "Увімкнути покращення за допомогою ШІ"
     },
     "loading": "Завантаження…",
-    "gpu": {
-      "bannerTitle": "Доступне прискорення GPU",
-      "bannerDescription": "Увімкніть прискорення GPU для швидшої роботи.",
-      "enableButton": "Увімкнути GPU",
-      "dismissButton": "Не зараз"
-    },
     "backToNotes": "Назад до нотаток"
   },
   "reasoning": {
@@ -1814,10 +1808,6 @@
           "description": "Для диктування використовується розгортання розпізнавання, яким керує ваша організація."
         }
       },
-      "gpuDevice": {
-        "title": "GPU для розпізнавання",
-        "description": "Графічний процесор для локального розпізнавання мовлення"
-      },
       "diarization": {
         "title": "Розпізнавання мовців",
         "description": "Визначайте окремих мовців у записах зустрічей",
@@ -1878,12 +1868,6 @@
         }
       },
       "meetingCloudSignedOut": "Запис нотаток у OpenWhispr Cloud неможливо розпочати без входу. Виберіть іншу модель вище."
-    },
-    "intelligence": {
-      "gpuDevice": {
-        "title": "GPU для ШІ",
-        "description": "Графічний процесор для локальної обробки ШІ"
-      }
     },
     "selfHosted": {
       "endpointUrl": "URL кінцевої точки",
@@ -3119,31 +3103,7 @@
     "addButton": "додати"
   },
   "gpu": {
-    "transcriptionBanner": "Прискорте розпізнавання мовлення за допомогою GPU",
-    "reasoningBanner": "Прискорте обробку ШІ за допомогою GPU",
-    "enableButton": "Увімкнути GPU",
-    "active": "Прискорення GPU активне",
-    "ready": "Прискорення GPU готове",
-    "activating": "Активація GPU…",
-    "activeBackend": "Прискорення {{backend}} активне",
-    "readyBackend": "Прискорення {{backend}} готове",
-    "activatingBackend": "Активація {{backend}}…",
-    "enableBackend": "Увімкнути {{backend}}",
-    "cudaDescription": "Прискорення CUDA для підтримуваних GPU NVIDIA. Потрібен актуальний сумісний драйвер NVIDIA.",
-    "vulkanDescription": "Прискорення Vulkan для сумісних GPU AMD, Intel і NVIDIA.",
-    "activationFailed": "Прискорення GPU недоступне",
-    "activationFailedDescription": "OpenWhispr перейшов на розпізнавання за допомогою CPU.",
-    "reasoningActivationFailedDescription": "OpenWhispr перейшов на обробку за допомогою CPU.",
-    "retryActivation": "Повторити активацію прискорення GPU",
-    "redownloadNeeded": "Потрібно повторно завантажити пакет GPU",
-    "redownloadNeededDescription": "Ця версія OpenWhispr не може використовувати встановлений пакет GPU. Завантажте його повторно, щоб відновити прискорення GPU.",
-    "redownloadButton": "Повторно завантажити пакет GPU",
-    "downloadFailed": "Не вдалося завантажити пакет GPU.",
-    "removeFailed": "Не вдалося видалити всі файли {{backend}}, тому прискорення {{backend}} вимкнено. Щоб звільнити місце, закрийте OpenWhispr і видаліть цю папку:",
-    "blockedByWindows": "Windows заблокувала цей файл. Smart App Control, політика керування застосунками або антивірус можуть блокувати завантажені пакети GPU.",
-    "remove": "Видалити",
-    "dismiss": "Не зараз",
-    "cancel": "Скасувати"
+    "active": "Прискорення GPU активне"
   },
   "app": {
     "toasts": {
@@ -3157,11 +3117,6 @@
       },
       "addedToDict": "Додано до словника: {{words}}",
       "undo": "Скасувати дію",
-      "gpuFallback": {
-        "title": "Прискорення GPU недоступне",
-        "description": "OpenWhispr перейшов на розпізнавання за допомогою CPU.",
-        "retry": "Повторити з GPU"
-      },
       "cleanupFailed": {
         "title": "Не вдалося відредагувати текст",
         "description": "Оригінальне диктування вставлено без обробки ШІ."

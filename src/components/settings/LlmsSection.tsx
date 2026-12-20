@@ -13,7 +13,6 @@ import ChatAgentSettings from "./ChatAgentSettings";
 import DictationAgentSettings from "./DictationAgentSettings";
 import DictationTranslationSettings from "./DictationTranslationSettings";
 import DictationCleanupSettings from "./DictationCleanupSettings";
-import GpuDeviceSelector from "./GpuDeviceSelector";
 import InferenceConfigEditor from "./InferenceConfigEditor";
 import { TabPanel } from "../ui/TabPanel";
 import { KeepAlive } from "./KeepAlive";
@@ -49,9 +48,7 @@ function CleanupSettings() {
         enabled={useCleanupModel}
         onEnabledChange={setUseCleanupModel}
         onModeChange={handleCleanupModeChange}
-      >
-        <GpuDeviceSelector purpose="intelligence" />
-      </DictationCleanupSettings>
+      />
       <div className="border-t border-default/70 pt-6">
         <SectionHeader
           title={t("settingsPage.prompts.title")}

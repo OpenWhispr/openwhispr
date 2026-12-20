@@ -31,12 +31,10 @@ function createManager(port, canConvert) {
     ready: true,
     hostname: "127.0.0.1",
     port,
-    useCuda: false,
-    useVulkan: false,
     canConvert,
     process: {},
     modelPath: "/tmp/model.bin",
-    lastStartOptions: { useCuda: false, useVulkan: false },
+    lastStartOptions: {},
   });
   return manager;
 }

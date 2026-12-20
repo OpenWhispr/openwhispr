@@ -37,22 +37,20 @@ function freshRoot(t) {
   return path.join(base, ".cache", "openwhispr");
 }
 
-test("the handler returns the four exported factors", async (t) => {
+test("the handler returns the three exported factors", async (t) => {
   const { readLocalSetupSpace } = require(path.join(helpers, "localSetupSpace"));
   const { factors } = await readLocalSetupSpace({ getCacheRoot: () => freshRoot(t) });
 
   const { WHISPER_DISK_SPACE_FACTOR } = require(path.join(helpers, "whisper"));
   const { PARAKEET_DISK_SPACE_FACTOR } = require(path.join(helpers, "parakeet"));
   const { LLM_DISK_SPACE_FACTOR } = require(path.join(helpers, "modelManagerBridge"));
-  const { DISK_SPACE_MULTIPLIER } = require(path.join(helpers, "gpuBinaryManager"));
   assert.deepEqual(factors, {
     whisper: WHISPER_DISK_SPACE_FACTOR,
     parakeet: PARAKEET_DISK_SPACE_FACTOR,
     llm: LLM_DISK_SPACE_FACTOR,
-    llamaVulkan: DISK_SPACE_MULTIPLIER,
   });
   // The figures the download paths check today (global call 3).
-  assert.deepEqual(factors, { whisper: 1.2, parakeet: 2.5, llm: 1.2, llamaVulkan: 2.5 });
+  assert.deepEqual(factors, { whisper: 1.2, parakeet: 2.5, llm: 1.2 });
 });
 
 test("the download checks use the exported factors, not their own literals", () => {
@@ -64,7 +62,6 @@ test("the download checks use the exported factors, not their own literals", () 
     "parakeet.js":
       /parakeetDownloadSpace\(\s*modelConfig\.size,\s*modelType,\s*PARAKEET_DISK_SPACE_FACTOR\s*\)/,
     "modelManagerBridge.js": /set\(modelId, requiredBytes \* LLM_DISK_SPACE_FACTOR\)/,
-    "gpuBinaryManager.js": /\* DISK_SPACE_MULTIPLIER;/,
   };
   for (const [file, pattern] of Object.entries(checks)) {
     assert.match(read(file), pattern, file);

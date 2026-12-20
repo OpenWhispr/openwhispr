@@ -20,7 +20,6 @@ async function setupPicker(t) {
         models: [{ model: "turbo", downloaded: true }],
       }),
       listParakeetModels: async () => ({ success: true, models: [] }),
-      whisperGpuStatus: async () => ({ cuda: {}, vulkan: {} }),
     },
     {
       get: (target, name) =>

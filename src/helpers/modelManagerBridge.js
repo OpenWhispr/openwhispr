@@ -294,9 +294,9 @@ class ModelManager {
       trainedContextTokens: metadata?.contextLength || modelInfo.model.contextLength || 0,
       // Anywhere but Apple Silicon the GPU may have its own memory that we do
       // not probe, so the system-RAM budget alone is not a safe bound. Stay
-      // modest and let the GPU fallback ladder handle the rest. Intel Macs
-      // count: a discrete Radeon has a few GB of its own, and the darwin start
-      // path has no reduced-context rung to catch an over-sized window.
+      // modest. Intel Macs count: a discrete Radeon has a few GB of its own,
+      // and the start path has no reduced-context rung to catch an over-sized
+      // window.
       discreteGpuUnverified: process.platform !== "darwin" || process.arch !== "arm64",
     });
 
@@ -803,10 +803,9 @@ class ModelManager {
 
       try {
         await startAt(contextSize);
-        // The GPU ladder can load a smaller window than it was asked for
-        // without ever throwing. Recording that is what stops the preflight
-        // asking for the same window again and paying a second model load to
-        // be stepped down again.
+        // A server that loaded a smaller window than it was asked for is
+        // recorded, so the preflight doesn't ask for the same window again and
+        // pay a second model load.
         if (this.serverManager.contextSize < contextSize) refuse(contextSize);
       } catch (error) {
         // The running server was left alone, which says nothing about this window.

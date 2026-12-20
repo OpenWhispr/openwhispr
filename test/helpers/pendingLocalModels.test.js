@@ -152,24 +152,6 @@ test("failed background downloads count per model, and Retry starts over", async
   assert.equal(pending.isPendingLocalModel("a"), false);
 });
 
-test("a graphics pack that keeps failing is given up on", async () => {
-  global.localStorage = createStorage();
-  const pending = await import("../../src/components/onboarding/pendingLocalModels.ts");
-  pending.rememberPendingGraphicsPack();
-  assert.equal(pending.hasPendingLocalModels(), true);
-  assert.equal(localStorage.getItem("localSetupPending"), "true");
-  for (let attempt = 1; attempt < pending.MAX_AUTOMATIC_DOWNLOAD_ATTEMPTS; attempt++) {
-    pending.recordPendingGraphicsPackFailure();
-    assert.equal(pending.hasPendingGraphicsPack(), true);
-  }
-  pending.recordPendingGraphicsPackFailure();
-  assert.equal(pending.hasPendingGraphicsPack(), false);
-
-  pending.rememberPendingGraphicsPack();
-  pending.discardPendingLocalSetup();
-  assert.equal(pending.hasPendingGraphicsPack(), false);
-});
-
 test("chat only says the assistant is on its way while a text model is really downloading", async () => {
   global.localStorage = createStorage();
   const pending = await import("../../src/components/onboarding/pendingLocalModels.ts");

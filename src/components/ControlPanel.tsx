@@ -101,7 +101,6 @@ import AssistantNoteUndoListener from "./notes/AssistantNoteUndoListener";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
 import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
 import logger from "../utils/logger";
-import { GpuAccelerationBanner } from "./GpuAccelerationBanner";
 import { useModalGate } from "../stores/modalGateStore";
 import type { SkillChatRequest, SkillChatStart, SkillOpenRequest } from "../types/skills";
 import type { SourceNote } from "./chat/useSourceNote";
@@ -980,10 +979,6 @@ export default function ControlPanel({
               }
             />
             <div className="scrollbar-hidden flex-1 overflow-y-auto">
-              <GpuAccelerationBanner
-                navigation={settingsNavigation}
-                visible={activeView === "home"}
-              />
               {activeView === "home" && (
                 <HistoryView
                   history={history}

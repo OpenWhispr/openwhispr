@@ -124,7 +124,6 @@ async function buildProfile(d) {
     appleChip,
     memoryGb,
     graphicsName: null,
-    gpu: null,
     parakeetSupported,
     systemLanguages,
   };
@@ -140,7 +139,6 @@ function fallbackProfile(deps) {
     appleChip: null,
     memoryGb: 0,
     graphicsName: null,
-    gpu: null,
     parakeetSupported: false,
     systemLanguages: ["en"],
   };

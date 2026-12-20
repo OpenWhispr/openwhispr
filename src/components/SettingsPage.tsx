@@ -55,7 +55,6 @@ import HotkeysSection from "./settings/HotkeysSection";
 import { Toggle } from "./ui/toggle";
 
 import DeveloperSection from "./DeveloperSection";
-import GpuDeviceSelector from "./settings/GpuDeviceSelector";
 import LlmsKeepAlive from "./settings/LlmsSection";
 import SpeechToTextTabs from "./settings/SpeechToTextTabs";
 import { KeepAlive } from "./settings/KeepAlive";
@@ -558,9 +557,6 @@ function TranscriptionSection() {
           onHeadersChange={(rows) => setSelfHostedSttHeaders("dictation", rows)}
         />
       )}
-
-      {/* Local decoding still serves meetings and uploads, so the GPU choice stays reachable. */}
-      <GpuDeviceSelector purpose="transcription" />
     </div>
   );
 }

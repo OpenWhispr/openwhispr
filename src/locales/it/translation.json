@@ -643,12 +643,6 @@
       "enable": "Attiva miglioramento IA"
     },
     "loading": "Caricamento...",
-    "gpu": {
-      "bannerTitle": "Accelerazione GPU disponibile",
-      "bannerDescription": "Attiva l'accelerazione GPU per prestazioni più veloci.",
-      "enableButton": "Attiva GPU",
-      "dismissButton": "Non ora"
-    },
     "backToNotes": "Torna alle note"
   },
   "reasoning": {
@@ -1793,10 +1787,6 @@
           "description": "La dettatura ora usa la trascrizione gestita dalla tua organizzazione."
         }
       },
-      "gpuDevice": {
-        "title": "GPU trascrizione",
-        "description": "GPU usata per la trascrizione locale"
-      },
       "diarization": {
         "title": "Identificazione dei parlanti",
         "description": "Identificare i singoli parlanti nelle registrazioni delle riunioni",
@@ -1857,12 +1847,6 @@
         }
       },
       "meetingCloudSignedOut": "Le registrazioni delle note non possono avviarsi con OpenWhispr Cloud finché non hai effettuato l'accesso. Scegli un altro motore qui sopra."
-    },
-    "intelligence": {
-      "gpuDevice": {
-        "title": "GPU di intelligenza",
-        "description": "GPU usata per l'elaborazione IA locale"
-      }
     },
     "selfHosted": {
       "endpointUrl": "URL endpoint",
@@ -3070,31 +3054,7 @@
     "addButton": "Aggiungi"
   },
   "gpu": {
-    "transcriptionBanner": "Velocizza la trascrizione con la GPU",
-    "reasoningBanner": "Velocizza l'elaborazione IA con la GPU",
-    "enableButton": "Attiva GPU",
-    "active": "Accelerazione GPU attiva",
-    "ready": "Accelerazione GPU pronta",
-    "activating": "Attivazione GPU...",
-    "activeBackend": "Accelerazione {{backend}} attiva",
-    "readyBackend": "Accelerazione {{backend}} pronta",
-    "activatingBackend": "Attivazione di {{backend}}...",
-    "enableBackend": "Attiva {{backend}}",
-    "cudaDescription": "Accelerazione CUDA per GPU NVIDIA supportate. Richiede un driver NVIDIA aggiornato e compatibile.",
-    "vulkanDescription": "Accelerazione Vulkan per GPU AMD, Intel e NVIDIA compatibili.",
-    "activationFailed": "Accelerazione GPU non disponibile",
-    "activationFailedDescription": "OpenWhispr sta usando la trascrizione CPU.",
-    "reasoningActivationFailedDescription": "OpenWhispr sta usando l'elaborazione CPU.",
-    "retryActivation": "Riprova l'accelerazione GPU",
-    "redownloadNeeded": "Il pacchetto GPU deve essere scaricato di nuovo",
-    "redownloadNeededDescription": "Questa versione di OpenWhispr non può usare il pacchetto GPU installato. Scaricalo di nuovo per riattivare l'accelerazione GPU.",
-    "redownloadButton": "Scarica di nuovo il pacchetto GPU",
-    "downloadFailed": "Impossibile scaricare il pacchetto GPU.",
-    "removeFailed": "Impossibile rimuovere tutti i file {{backend}}, quindi l'accelerazione {{backend}} è disattivata. Per liberare spazio, chiudi OpenWhispr ed elimina questa cartella:",
-    "blockedByWindows": "Windows ha bloccato questo file. Il Controllo intelligente delle app, un criterio di controllo delle applicazioni o un antivirus possono bloccare i pacchetti GPU scaricati.",
-    "remove": "Rimuovi",
-    "dismiss": "Non ora",
-    "cancel": "Annulla"
+    "active": "Accelerazione GPU attiva"
   },
   "app": {
     "toasts": {
@@ -3108,11 +3068,6 @@
       },
       "addedToDict": "{{words}} aggiunto al tuo dizionario",
       "undo": "Annulla",
-      "gpuFallback": {
-        "title": "Accelerazione GPU non disponibile",
-        "description": "OpenWhispr sta usando la trascrizione CPU.",
-        "retry": "Riprova GPU"
-      },
       "cleanupFailed": {
         "title": "Pulizia non riuscita",
         "description": "La dettatura è stata incollata senza pulizia IA."

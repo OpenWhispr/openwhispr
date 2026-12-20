@@ -643,12 +643,6 @@
       "enable": "KI-Verbesserung aktivieren"
     },
     "loading": "Laden...",
-    "gpu": {
-      "bannerTitle": "GPU-Beschleunigung verfügbar",
-      "bannerDescription": "Aktiviere die GPU-Beschleunigung für schnellere Leistung.",
-      "enableButton": "GPU aktivieren",
-      "dismissButton": "Nicht jetzt"
-    },
     "backToNotes": "Zurück zu Notizen"
   },
   "reasoning": {
@@ -1812,10 +1806,6 @@
           "description": "Diktate verwenden jetzt die von Ihrer Organisation verwaltete Transkription."
         }
       },
-      "gpuDevice": {
-        "title": "Transkriptions-GPU",
-        "description": "GPU für lokale Spracherkennung"
-      },
       "diarization": {
         "title": "Sprechererkennung",
         "description": "Einzelne Sprecher in Besprechungsaufnahmen identifizieren",
@@ -1876,12 +1866,6 @@
         }
       },
       "meetingCloudSignedOut": "Notizaufnahmen mit OpenWhispr Cloud können nicht starten, solange Sie abgemeldet sind. Wählen Sie oben eine andere Engine."
-    },
-    "intelligence": {
-      "gpuDevice": {
-        "title": "Intelligenz-GPU",
-        "description": "GPU für lokale KI-Verarbeitung"
-      }
     },
     "selfHosted": {
       "endpointUrl": "Endpunkt-URL",
@@ -3081,31 +3065,7 @@
     "addButton": "Hinzufügen"
   },
   "gpu": {
-    "transcriptionBanner": "Transkription mit GPU beschleunigen",
-    "reasoningBanner": "KI-Verarbeitung mit GPU beschleunigen",
-    "enableButton": "GPU aktivieren",
-    "active": "GPU-Beschleunigung aktiv",
-    "ready": "GPU-Beschleunigung bereit",
-    "activating": "GPU wird aktiviert...",
-    "activeBackend": "{{backend}}-Beschleunigung aktiv",
-    "readyBackend": "{{backend}}-Beschleunigung bereit",
-    "activatingBackend": "{{backend}} wird aktiviert...",
-    "enableBackend": "{{backend}} aktivieren",
-    "cudaDescription": "CUDA-Beschleunigung für unterstützte NVIDIA-GPUs. Erfordert einen aktuellen kompatiblen NVIDIA-Treiber.",
-    "vulkanDescription": "Vulkan-Beschleunigung für kompatible AMD-, Intel- und NVIDIA-GPUs.",
-    "activationFailed": "GPU-Beschleunigung nicht verfügbar",
-    "activationFailedDescription": "OpenWhispr verwendet die CPU-Transkription.",
-    "reasoningActivationFailedDescription": "OpenWhispr verwendet die CPU-Verarbeitung.",
-    "retryActivation": "GPU-Beschleunigung erneut versuchen",
-    "redownloadNeeded": "GPU-Paket muss erneut heruntergeladen werden",
-    "redownloadNeededDescription": "Diese Version von OpenWhispr kann dein installiertes GPU-Paket nicht verwenden. Lade es erneut herunter, um die GPU-Beschleunigung wieder einzuschalten.",
-    "redownloadButton": "GPU-Paket erneut herunterladen",
-    "downloadFailed": "Das GPU-Paket konnte nicht heruntergeladen werden.",
-    "removeFailed": "Nicht alle {{backend}}-Dateien konnten entfernt werden, daher ist die {{backend}}-Beschleunigung jetzt aus. Um den Speicherplatz freizugeben, beende OpenWhispr und lösche diesen Ordner:",
-    "blockedByWindows": "Windows hat diese Datei blockiert. Die intelligente App-Steuerung, eine Richtlinie zur Anwendungssteuerung oder Antivirensoftware kann heruntergeladene GPU-Pakete blockieren.",
-    "remove": "Entfernen",
-    "dismiss": "Nicht jetzt",
-    "cancel": "Abbrechen"
+    "active": "GPU-Beschleunigung aktiv"
   },
   "app": {
     "toasts": {
@@ -3119,11 +3079,6 @@
       },
       "addedToDict": "{{words}} zu deinem Wörterbuch hinzugefügt",
       "undo": "Rückgängig",
-      "gpuFallback": {
-        "title": "GPU-Beschleunigung nicht verfügbar",
-        "description": "OpenWhispr verwendet die CPU-Transkription.",
-        "retry": "GPU erneut versuchen"
-      },
       "cleanupFailed": {
         "title": "Bereinigung fehlgeschlagen",
         "description": "Dein Diktat wurde ohne KI-Bereinigung eingefügt."

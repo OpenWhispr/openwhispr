@@ -666,12 +666,6 @@
       "enable": "تمكين التحسين بالذكاء الاصطناعي"
     },
     "loading": "جاري التحميل...",
-    "gpu": {
-      "bannerTitle": "تسريع وحدة معالجة الرسومات (GPU) متاح",
-      "bannerDescription": "قم بتمكين تسريع وحدة معالجة الرسومات للحصول على أداء أسرع.",
-      "enableButton": "تمكين وحدة معالجة الرسومات (GPU)",
-      "dismissButton": "ليس الآن"
-    },
     "backToNotes": "العودة إلى الملاحظات"
   },
   "integrations": {
@@ -2336,11 +2330,6 @@
       },
       "addedToDict": "تمت إضافة {{words}} إلى قاموسك",
       "undo": "تراجع",
-      "gpuFallback": {
-        "title": "تسريع GPU غير متوفر",
-        "description": "انتقل OpenWhispr إلى استخدام وحدة المعالجة المركزية (CPU) للتفريغ الصوتي.",
-        "retry": "إعادة تجربة GPU"
-      },
       "cleanupFailed": {
         "title": "فشل التنقيح",
         "description": "تم لصق الإملاء الأصلي دون تنقيح بالذكاء الاصطناعي."
@@ -3954,10 +3943,6 @@
           "description": "يستخدم الإملاء الآن نشر التفريغ الذي تديره مؤسستك."
         }
       },
-      "gpuDevice": {
-        "title": "وحدة معالجة الرسومات للتفريغ",
-        "description": "وحدة معالجة الرسومات المستخدمة لتحويل الكلام إلى نص محليًا"
-      },
       "diarization": {
         "title": "تحديد المتحدث",
         "description": "التعرف على كل متحدث على حدة في تسجيلات الاجتماعات",
@@ -4018,12 +4003,6 @@
         }
       },
       "meetingCloudSignedOut": "لا يمكن بدء تسجيل الملاحظات عبر OpenWhispr Cloud وأنت غير مسجل الدخول. اختر محركًا آخر أعلاه."
-    },
-    "intelligence": {
-      "gpuDevice": {
-        "title": "وحدة معالجة الرسومات للذكاء الاصطناعي",
-        "description": "وحدة معالجة الرسومات المستخدمة لمعالجة الذكاء الاصطناعي المحلي"
-      }
     },
     "selfHosted": {
       "endpointUrl": "عنوان URL لنقطة النهاية",
@@ -4567,31 +4546,7 @@
     "addButton": "إضافة"
   },
   "gpu": {
-    "transcriptionBanner": "اجعل التفريغ الصوتي أسرع باستخدام تسريع GPU",
-    "reasoningBanner": "اجعل معالجة الذكاء الاصطناعي أسرع باستخدام تسريع GPU",
-    "enableButton": "تفعيل GPU",
-    "active": "تسريع GPU نشط",
-    "ready": "تسريع GPU جاهز",
-    "activating": "جاري تفعيل GPU...",
-    "activeBackend": "تسريع {{backend}} نشط",
-    "readyBackend": "تسريع {{backend}} جاهز",
-    "activatingBackend": "جاري تفعيل {{backend}}...",
-    "enableBackend": "تفعيل {{backend}}",
-    "cudaDescription": "تسريع CUDA لوحدات معالجة الرسومات NVIDIA المدعومة. يتطلب تعريف NVIDIA حديثًا ومتوافقًا.",
-    "vulkanDescription": "تسريع Vulkan لوحدات معالجة الرسومات المتوافقة من AMD وIntel وNVIDIA.",
-    "activationFailed": "تسريع GPU غير متاح",
-    "activationFailedDescription": "انتقل OpenWhispr إلى استخدام وحدة المعالجة المركزية (CPU) للتفريغ الصوتي.",
-    "reasoningActivationFailedDescription": "انتقل OpenWhispr إلى استخدام وحدة المعالجة المركزية (CPU) للمعالجة.",
-    "retryActivation": "إعادة محاولة تفعيل GPU",
-    "redownloadNeeded": "تحتاج حزمة GPU إلى إعادة التنزيل",
-    "redownloadNeededDescription": "لا يمكن لهذا الإصدار من OpenWhispr استخدام حزمة GPU المثبتة. أعد تنزيلها لإعادة تشغيل تسريع GPU.",
-    "redownloadButton": "إعادة تنزيل حزمة GPU",
-    "downloadFailed": "تعذّر تنزيل حزمة GPU.",
-    "removeFailed": "تعذّرت إزالة جميع ملفات {{backend}}، لذا تم إيقاف تسريع {{backend}}. لتحرير المساحة، أغلق OpenWhispr واحذف هذا المجلد:",
-    "blockedByWindows": "حظر Windows هذا الملف. قد يحظر التحكم الذكي في التطبيقات أو سياسة للتحكم في التطبيقات أو برنامج مكافحة الفيروسات حزم GPU التي تم تنزيلها.",
-    "remove": "إزالة",
-    "dismiss": "ليس الآن",
-    "cancel": "إلغاء"
+    "active": "تسريع GPU نشط"
   },
   "commandSearch": {
     "allSpaces": "جميع المساحات",

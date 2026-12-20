@@ -643,12 +643,6 @@
       "enable": "启用 AI 增强"
     },
     "loading": "加载中...",
-    "gpu": {
-      "bannerTitle": "GPU 加速可用",
-      "bannerDescription": "启用 GPU 加速以获得更快的性能。",
-      "enableButton": "启用 GPU",
-      "dismissButton": "暂不启用"
-    },
     "backToNotes": "返回笔记"
   },
   "reasoning": {
@@ -1793,10 +1787,6 @@
           "description": "听写现在使用贵组织管理的转录部署。"
         }
       },
-      "gpuDevice": {
-        "title": "转录 GPU",
-        "description": "用于本地语音识别的 GPU"
-      },
       "diarization": {
         "title": "说话人识别",
         "description": "识别会议录音中的各个说话人",
@@ -1857,12 +1847,6 @@
         }
       },
       "meetingCloudSignedOut": "未登录时，无法使用 OpenWhispr Cloud 开始笔记录音。请在上方选择其他引擎。"
-    },
-    "intelligence": {
-      "gpuDevice": {
-        "title": "智能处理 GPU",
-        "description": "用于本地 AI 处理的 GPU"
-      }
     },
     "selfHosted": {
       "endpointUrl": "端点 URL",
@@ -3062,31 +3046,7 @@
     "addButton": "添加密钥"
   },
   "gpu": {
-    "transcriptionBanner": "使用 GPU 加速转录",
-    "reasoningBanner": "使用 GPU 加速 AI 处理",
-    "enableButton": "启用 GPU",
-    "active": "GPU 加速已启用",
-    "ready": "GPU 加速已就绪",
-    "activating": "正在激活 GPU...",
-    "activeBackend": "{{backend}} 加速已启用",
-    "readyBackend": "{{backend}} 加速已就绪",
-    "activatingBackend": "正在启用 {{backend}}...",
-    "enableBackend": "启用 {{backend}}",
-    "cudaDescription": "适用于受支持的 NVIDIA GPU 的 CUDA 加速。需要当前兼容的 NVIDIA 驱动程序。",
-    "vulkanDescription": "适用于兼容的 AMD、Intel 和 NVIDIA GPU 的 Vulkan 加速。",
-    "activationFailed": "GPU 加速不可用",
-    "activationFailedDescription": "OpenWhispr 已切换为 CPU 转录。",
-    "reasoningActivationFailedDescription": "OpenWhispr 已切换为 CPU 处理。",
-    "retryActivation": "重试 GPU 加速",
-    "redownloadNeeded": "需要重新下载 GPU 加速包",
-    "redownloadNeededDescription": "此版本的 OpenWhispr 无法使用已安装的 GPU 加速包。请重新下载以重新启用 GPU 加速。",
-    "redownloadButton": "重新下载 GPU 加速包",
-    "downloadFailed": "无法下载 GPU 加速包。",
-    "removeFailed": "无法移除所有 {{backend}} 文件，因此已关闭 {{backend}} 加速。如需释放空间，请退出 OpenWhispr 并删除此文件夹：",
-    "blockedByWindows": "Windows 阻止了此文件。智能应用控制、应用程序控制策略或防病毒软件可能会阻止下载的 GPU 加速包。",
-    "remove": "移除",
-    "dismiss": "暂不启用",
-    "cancel": "取消"
+    "active": "GPU 加速已启用"
   },
   "app": {
     "toasts": {
@@ -3100,11 +3060,6 @@
       },
       "addedToDict": "已将 {{words}} 添加到你的词典",
       "undo": "撤消",
-      "gpuFallback": {
-        "title": "GPU 加速不可用",
-        "description": "OpenWhispr 已切换为 CPU 转录。",
-        "retry": "重试 GPU"
-      },
       "cleanupFailed": {
         "title": "清理失败",
         "description": "你的听写已直接粘贴，未经 AI 清理。"

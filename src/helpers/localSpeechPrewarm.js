@@ -28,7 +28,6 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
       return;
     }
     if (!downloaded) return;
-    if (current.engine === "whisper" && manager.isRewarmingAfterWake?.()) return;
     const status = manager.getServerStatus?.();
     if (!status || status.running || status.starting || manager.serverManager?.startupPromise) {
       return;

@@ -90,7 +90,6 @@ test("reads a Mac", async () => {
   assert.deepEqual(profile.appleChip, { generation: 5, tier: "Pro" });
   assert.equal(profile.memoryGb, 48);
   assert.equal(profile.graphicsName, null);
-  assert.equal(profile.gpu, null);
   assert.equal(profile.parakeetSupported, true);
   assert.deepEqual(profile.systemLanguages, ["en-US"]);
   assert.equal(calls.length, 1);
@@ -131,7 +130,6 @@ test("an Intel Mac names its processor and no separate graphics", async () => {
   assert.equal(profile.appleChip, null);
   assert.equal(profile.processorName, "Intel Core i7-8750H");
   assert.equal(profile.graphicsName, null);
-  assert.equal(profile.gpu, null);
 });
 
 test("a Mac's memory is its exact size, never snapped up", async () => {
@@ -176,7 +174,6 @@ test("failed reads degrade to nulls", async () => {
   );
   assert.equal(profile.name, null);
   assert.equal(profile.graphicsName, null);
-  assert.equal(profile.gpu, null);
   assert.equal(profile.appleChip, null);
   assert.equal(profile.formFactor, "desktop");
   assert.equal(profile.processorName, "");

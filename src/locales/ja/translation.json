@@ -643,12 +643,6 @@
       "enable": "AI 補正を有効にする"
     },
     "loading": "読み込み中...",
-    "gpu": {
-      "bannerTitle": "GPU アクセラレーションが利用可能",
-      "bannerDescription": "GPU アクセラレーションを有効にしてパフォーマンスを向上させましょう。",
-      "enableButton": "GPU を有効化",
-      "dismissButton": "後で"
-    },
     "backToNotes": "ノートに戻る"
   },
   "reasoning": {
@@ -1793,10 +1787,6 @@
           "description": "音声入力は組織が管理する文字起こしを使用します。"
         }
       },
-      "gpuDevice": {
-        "title": "文字起こしGPU",
-        "description": "ローカル音声認識に使用するGPU"
-      },
       "diarization": {
         "title": "話者識別",
         "description": "会議録音で個々の話者を識別",
@@ -1857,12 +1847,6 @@
         }
       },
       "meetingCloudSignedOut": "サインアウト中は OpenWhispr Cloud でノート録音を開始できません。上で別のエンジンを選択してください。"
-    },
-    "intelligence": {
-      "gpuDevice": {
-        "title": "インテリジェンスGPU",
-        "description": "ローカルAI処理に使用するGPU"
-      }
     },
     "selfHosted": {
       "endpointUrl": "エンドポイント URL",
@@ -3062,31 +3046,7 @@
     "addButton": "追加"
   },
   "gpu": {
-    "transcriptionBanner": "GPU で文字起こしを高速化",
-    "reasoningBanner": "GPU で AI 処理を高速化",
-    "enableButton": "GPU を有効化",
-    "active": "GPU アクセラレーション有効",
-    "ready": "GPUアクセラレーション準備完了",
-    "activating": "GPU を有効化中...",
-    "activeBackend": "{{backend}} アクセラレーション有効",
-    "readyBackend": "{{backend}} アクセラレーション準備完了",
-    "activatingBackend": "{{backend}} を有効化中...",
-    "enableBackend": "{{backend}} を有効化",
-    "cudaDescription": "対応する NVIDIA GPU 向けの CUDA アクセラレーションです。現在の互換性のある NVIDIA ドライバーが必要です。",
-    "vulkanDescription": "対応する AMD、Intel、NVIDIA GPU 向けの Vulkan アクセラレーションです。",
-    "activationFailed": "GPU アクセラレーションを利用できません",
-    "activationFailedDescription": "OpenWhispr は CPU 文字起こしに切り替えました。",
-    "reasoningActivationFailedDescription": "OpenWhispr は CPU 処理に切り替えました。",
-    "retryActivation": "GPU アクセラレーションを再試行",
-    "redownloadNeeded": "GPU パックの再ダウンロードが必要です",
-    "redownloadNeededDescription": "このバージョンの OpenWhispr はインストール済みの GPU パックを使用できません。再ダウンロードすると GPU アクセラレーションが再び有効になります。",
-    "redownloadButton": "GPU パックを再ダウンロード",
-    "downloadFailed": "GPU パックをダウンロードできませんでした。",
-    "removeFailed": "{{backend}} のファイルをすべて削除できなかったため、{{backend}} アクセラレーションをオフにしました。空き容量を確保するには、OpenWhispr を終了してこのフォルダーを削除してください:",
-    "blockedByWindows": "Windows がこのファイルをブロックしました。スマート アプリ コントロール、アプリケーション制御ポリシー、またはウイルス対策ソフトウェアが、ダウンロードした GPU パックをブロックすることがあります。",
-    "remove": "削除",
-    "dismiss": "後で",
-    "cancel": "キャンセル"
+    "active": "GPU アクセラレーション有効"
   },
   "app": {
     "toasts": {
@@ -3100,11 +3060,6 @@
       },
       "addedToDict": "{{words}} を辞書に追加しました",
       "undo": "元に戻す",
-      "gpuFallback": {
-        "title": "GPU アクセラレーションを利用できません",
-        "description": "OpenWhispr は CPU 文字起こしに切り替えました。",
-        "retry": "GPU を再試行"
-      },
       "cleanupFailed": {
         "title": "クリーンアップに失敗しました",
         "description": "ディクテーションは AI クリーンアップなしで貼り付けられました。"

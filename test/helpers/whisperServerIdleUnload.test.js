@@ -7,7 +7,6 @@ const path = require("node:path");
 
 const WhisperServerManager = require("../../src/helpers/whisperServer.js");
 const WhisperManager = require("../../src/helpers/whisper.js");
-const { shouldRewarmOnWake } = require("../../src/helpers/whisper.js");
 
 const MINUTE = 60 * 1000;
 const { IDLE_UNLOAD_TIMEOUT_MS } = WhisperServerManager;
@@ -72,7 +71,7 @@ test("by default a pre-warmed server is never unloaded", async (t) => {
   assert.equal(manager.idleTimer, null);
 });
 
-// The reported case: the app pre-warms the CUDA server at launch and nobody
+// The reported case: the app pre-warms the server at launch and nobody
 // dictates, so the timer must already run from the start, not only after a request.
 test("with unload on, a server that only pre-warmed stops after fifteen idle minutes", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
@@ -293,7 +292,6 @@ test("overlapping same-model requests with different VAD share the load so neith
     manager.process = createFakeProcess();
     manager.ready = true;
     manager.modelPath = modelPath;
-    manager.gpuSignature = WhisperServerManager.getGpuSignature(options);
   };
   manager._transcribeTracked = async () => {
     assert.equal(manager.ready, true, "server must stay ready for both overlapping callers");
@@ -410,21 +408,6 @@ test("an external stop() cancels a caller waiting for another model's request", 
   assert.deepEqual(loads, ["ggml-base.bin"], "a stopped server stays stopped");
 });
 
-test("a GPU fallback restarts from inside its own request without waiting for it", async () => {
-  const { manager, loads } = makeModelSwapManager();
-  await manager.start(TURBO, { useCuda: true });
-  manager._transcribeTracked = async () => {
-    // The crashed server's model is gone by the time the fallback starts
-    manager.process = null;
-    manager.ready = false;
-    manager.modelPath = null;
-    await manager.start(TURBO, { pinGpuFallback: true });
-    return { text: "ok" };
-  };
-  assert.deepEqual(await manager.transcribe(Buffer.alloc(0)), { text: "ok" });
-  assert.deepEqual(loads, ["ggml-turbo.bin", "ggml-turbo.bin"]);
-});
-
 test("different-model request waits for the first load, and an external stop() cancels waiting callers", async () => {
   const manager = new WhisperServerManager();
   const firstStart = createDeferred();
@@ -510,43 +493,6 @@ test("_stopForRestart aborts whenever stopGeneration advances during teardown", 
   await assert.rejects(internalTeardown, (err) => err.isStopped === true);
 });
 
-test("a concurrent GPU caller waiting on a CPU fallback startup reuses the pinned CPU server", async () => {
-  const manager = new WhisperServerManager();
-  const cpuStart = createDeferred();
-  const starts = [];
-
-  manager._doStart = async (modelPath, options) => {
-    starts.push({ modelPath, useCuda: Boolean(options.useCuda) });
-    if (starts.length === 1) {
-      await cpuStart.promise;
-    }
-    manager.process = createFakeProcess();
-    manager.ready = true;
-    manager.modelPath = modelPath;
-    manager.useCuda = Boolean(options.useCuda);
-    manager.useVulkan = Boolean(options.useVulkan);
-    manager.gpuSignature = WhisperServerManager.getGpuSignature(options);
-  };
-
-  // Fallback starts CPU with pinGpuFallback while a second caller requests CUDA.
-  const fallbackStart = manager.start("/models/ggml-turbo.bin", {
-    useCuda: false,
-    useVulkan: false,
-    pinGpuFallback: true,
-  });
-  const concurrentCudaCaller = manager.start("/models/ggml-turbo.bin", {
-    useCuda: true,
-    useVulkan: false,
-  });
-
-  cpuStart.resolve();
-  await Promise.all([fallbackStart, concurrentCudaCaller]);
-
-  assert.equal(starts.length, 1, "concurrent caller must reuse pinned CPU fallback");
-  assert.equal(manager.gpuFallbackActive, true);
-  assert.equal(manager.useCuda, false);
-});
-
 test("an external stop() during an internal restart teardown aborts the restart", async () => {
   const manager = new WhisperServerManager();
   const proc1 = createFakeProcess();
@@ -591,73 +537,78 @@ test("a live server whose health check failed still unloads when idle", async (t
   assert.equal(stops.length, 1, "wedged live process must still be idle-stopped");
 });
 
-// Without this, a wake from sleep would load the unloaded model back onto the GPU.
-test("an idle unload stops the wake re-warm until the next dictation", async (t) => {
+// Without this, a wake from sleep would load the unloaded model back.
+test("an idle unload leaves nothing for a wake to load until the next dictation", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const whisper = new WhisperManager();
   const { manager, start } = makeManager(whisper.serverManager);
-  manager.useCuda = true;
   manager.setUnloadWhenIdle(true);
+  let starts = 0;
+  const realStart = manager.start.bind(manager);
+  manager.start = (...args) => {
+    starts += 1;
+    return realStart(...args);
+  };
 
   await start();
   whisper.currentServerModel = "turbo-q5";
   t.mock.timers.tick(IDLE_UNLOAD_TIMEOUT_MS);
 
   assert.equal(whisper.currentServerModel, null);
-  assert.equal(
-    shouldRewarmOnWake({
-      isRemote: manager.isRemote,
-      useCuda: manager.useCuda,
-      useVulkan: manager.useVulkan,
-      wantsGpu: true,
-      modelName: whisper.currentServerModel,
-      transcribing: false,
-      rewarmInFlight: false,
-    }),
-    false
-  );
+  assert.equal(await whisper.onWakeFromSleep(), false);
+  assert.equal(starts, 1, "a wake never loads the model again");
 });
 
-// With unload-when-idle on, waking from sleep never reloads onto the GPU with
+// With unload-when-idle on, waking from sleep never reloads the model with
 // nobody dictating — even if idle for less than 15 minutes or if the child died during sleep.
 test("onWakeFromSleep always unloads when unloadWhenIdle is on unless an active hold exists", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const whisper = new WhisperManager();
   const { manager, stops, start } = makeManager(whisper.serverManager);
-  manager.useCuda = true;
   manager.setUnloadWhenIdle(true);
-  whisper.resolveGpuStartOptions = () => ({ useCuda: true, useVulkan: false });
-  let rewarmAttempts = 0;
-  whisper._retrySessionGpu = async () => {
-    rewarmAttempts += 1;
-    return true;
-  };
 
   // Case 1: idle for only 1 minute before sleep — still unloads on wake.
   await start();
   whisper.currentServerModel = "turbo-q5";
   t.mock.timers.tick(1 * MINUTE);
   assert.equal(await whisper.onWakeFromSleep(), false);
-  assert.equal(rewarmAttempts, 0);
   assert.equal(stops.length, 1);
   assert.equal(whisper.currentServerModel, null);
 
-  // Case 2: child process died during sleep leaving currentServerModel set — still clears instead of re-warming.
+  // Case 2: child process died during sleep leaving currentServerModel set — still clears.
   await start();
   whisper.currentServerModel = "turbo-q5";
   manager.process = null;
   manager.ready = false;
   assert.equal(await whisper.onWakeFromSleep(), false);
-  assert.equal(rewarmAttempts, 0);
   assert.equal(whisper.currentServerModel, null);
 
   // Case 3: an active hold prevents wake from tearing down the live session.
   await start();
   whisper.currentServerModel = "turbo-q5";
   manager.setIdleHold("dictation", true);
-  assert.equal(await whisper.onWakeFromSleep(), true);
-  assert.equal(rewarmAttempts, 1);
+  const stopsBefore = stops.length;
+  assert.equal(await whisper.onWakeFromSleep(), false);
+  assert.equal(stops.length, stopsBefore);
+  assert.equal(whisper.currentServerModel, "turbo-q5");
   manager.setIdleHold("dictation", false);
+});
+
+test("overlapping transcriptions keep the server busy until the last one ends", async () => {
+  const manager = new WhisperManager();
+  const pending = [];
+  manager._runServerTranscription = () =>
+    new Promise((resolve) => pending.push(() => resolve({ text: "ok" })));
+
+  const first = manager.transcribeViaServer(Buffer.from("a"), "tiny", null);
+  const second = manager.transcribeViaServer(Buffer.from("b"), "tiny", null);
+  pending[0]();
+  await first;
+  assert.equal(manager._activeTranscriptions, 1);
+
+  pending[1]();
+  await second;
+  assert.equal(manager._activeTranscriptions, 0);
 });
 
 test("main.js wires the startup env and the agent-voice prewarm", () => {
@@ -681,7 +632,7 @@ test("main.js wires the startup env and the agent-voice prewarm", () => {
 
   // Every internal restart teardown in WhisperServerManager routes through _stopForRestart(stopGen).
   const restartStops = serverSrc.match(/await this\._stopForRestart\(stopGen\)/g) || [];
-  assert.equal(restartStops.length, 5, "all 5 internal restart sites guard stopGeneration");
+  assert.equal(restartStops.length, 2, "both internal restart sites guard stopGeneration");
 });
 
 test("startup pre-warm is skipped when unloadWhenIdle is already enabled from env", async (t) => {
@@ -697,14 +648,13 @@ test("startup pre-warm is skipped when unloadWhenIdle is already enabled from en
     starts.push({ modelPath, options });
   };
   whisper.getModelPath = () => modelFile;
-  whisper.resolveGpuStartOptions = () => ({ useCuda: true, useVulkan: false });
 
   whisper.serverManager.setUnloadWhenIdle(true);
   await whisper._preWarmServer({
     localTranscriptionProvider: "whisper",
     whisperModel: "turbo",
   });
-  assert.equal(starts.length, 0, "must not wake the dGPU at startup when unload-when-idle is on");
+  assert.equal(starts.length, 0, "must not load the model at startup when unload-when-idle is on");
 
   whisper.serverManager.setUnloadWhenIdle(false);
   await whisper._preWarmServer({

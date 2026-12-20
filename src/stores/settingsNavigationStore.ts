@@ -63,8 +63,6 @@ interface NavigationState {
   requestedSubTab: string | null;
   speechTab: SpeechTab | null;
   llmTab: LlmTab | null;
-  gpuBannerDismissed: boolean;
-  dismissGpuBanner: () => void;
   openSettings: (section?: string, subTab?: string) => void;
   setSettingsOpen: (open: boolean) => void;
   selectSpeechTab: (tab: string) => void;
@@ -123,21 +121,6 @@ export function createSettingsNavigationStore(
     ...state,
     openIntegrations: null,
     openVocabulary: null,
-    gpuBannerDismissed: (() => {
-      try {
-        return localStorage.getItem("gpuBannerDismissedUnified") === "true";
-      } catch {
-        return false;
-      }
-    })(),
-    dismissGpuBanner: () => {
-      set({ gpuBannerDismissed: true });
-      try {
-        localStorage.setItem("gpuBannerDismissedUnified", "true");
-      } catch (error) {
-        console.error('Error setting localStorage key "gpuBannerDismissedUnified":', error);
-      }
-    },
     openSettings: (request, subTab) => {
       const current = get();
       if (!request && current.section !== null) return;

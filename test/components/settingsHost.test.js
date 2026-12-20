@@ -15,7 +15,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
-    delete globalThis.__gpuBannerOptions;
+    delete globalThis.__settingsOpen;
     delete globalThis.__settingsModalProps;
   });
   let keydown;
@@ -58,13 +58,6 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
         export function useTranslation() { return { t: (key) => key }; }
         export const initReactI18next = { type: "3rdParty", init() {} };
       `,
-      "/hooks/useGpuBannerAvailability": `
-        const EMPTY = { transcription: false, intelligence: null };
-        export function useGpuBannerAvailability(options) {
-          globalThis.__gpuBannerOptions = options;
-          return EMPTY;
-        }
-      `,
       "/stores/settingsStore": `
         const settings = {
           useLocalWhisper: false,
@@ -85,16 +78,19 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
     },
   });
   const { SettingsHost } = await vite.ssrLoadModule("/components/SettingsHost.tsx");
-  const { GpuAccelerationBanner } = await vite.ssrLoadModule(
-    "/components/GpuAccelerationBanner.tsx"
-  );
   const flush = () => new Promise((resolve) => setImmediate(resolve));
   let openSettings;
   let backgroundRenders = 0;
+  // A background consumer that follows whether Settings is open, as Home's
+  // own subscribers do, without re-rendering the tree around it.
+  function SettingsOpenProbe({ navigation }) {
+    globalThis.__settingsOpen = useStore(navigation, (state) => state.section !== null);
+    return null;
+  }
   function NavigationChild({ navigation }) {
     backgroundRenders++;
     openSettings = useStore(navigation, (state) => state.openSettings);
-    return React.createElement(GpuAccelerationBanner, { navigation });
+    return React.createElement(SettingsOpenProbe, { navigation });
   }
   root = createRoot(container);
   await React.act(async () => {
@@ -115,7 +111,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   assert.equal(globalThis.__settingsModalProps.navigation.getState().speechTab, "dictation");
 
   await React.act(async () => globalThis.__settingsModalProps.onOpenChange(false));
-  assert.equal(globalThis.__gpuBannerOptions.settingsOpen, false);
+  assert.equal(globalThis.__settingsOpen, false);
 
   await React.act(async () => {
     let prevented = false;
@@ -128,11 +124,11 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   await React.act(async () => globalThis.__settingsModalProps.onOpenChange(false));
   await React.act(async () => {
     showSettingsFromMain({ hostId: "disposed", requestId: 1 });
-    assert.equal(globalThis.__gpuBannerOptions.settingsOpen, false);
+    assert.equal(globalThis.__settingsOpen, false);
     showSettingsFromMain({ hostId: readyHost, requestId: 2 });
     await flush();
   });
-  assert.equal(globalThis.__gpuBannerOptions.settingsOpen, true);
+  assert.equal(globalThis.__settingsOpen, true);
 
   const modal = globalThis.__settingsModalProps;
   assert.equal(

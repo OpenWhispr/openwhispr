@@ -31,7 +31,7 @@ async function pathExists(target) {
   }
 }
 
-// Same retries as GpuBinaryManager.delete(): on Windows, antivirus can hold a file
+// Retries because on Windows antivirus can hold a file
 // it is scanning for a moment.
 const RM_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
 

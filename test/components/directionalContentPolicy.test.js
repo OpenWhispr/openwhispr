@@ -84,7 +84,6 @@ test("technical output values remain LTR inside an Arabic document", () => {
       "src/components/onboarding/ProviderSetupStep.tsx",
       /<span\s+dir="ltr">\s*\{models\.find\([^{}]*?=== (\w+)\)\?\.name \?\? \1\}\s*<\/span>/,
     ],
-    ["src/components/TranscriptionModelPicker.tsx", /<p\s+dir="ltr"[^>]*>\s*\{gpuFailReason\}/],
     [
       "src/components/skills/UploadSkillsScreen.tsx",
       /<span\s+dir="ltr"[^>]*>\s*\{row\.preview\.fileName\}/,

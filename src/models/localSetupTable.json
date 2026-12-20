@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "basis": "Design §8 as tightened 2026-10-26 (Titan 7f688d9e3; Part A report, 'Tightening pass'), Macs keyed by chip (Titan f794efae2; Part A report, 'Macs by chip'). M = measured on Josh's M5 Pro, P = predicted. graphicsPackBytes are the llama.cpp b12110 Vulkan release asset sizes.",
+  "basis": "Design §8 as tightened 2026-10-26 (Titan 7f688d9e3; Part A report, 'Tightening pass'), Macs keyed by chip (Titan f794efae2; Part A report, 'Macs by chip'). M = measured on Josh's M5 Pro, P = predicted.",
   "models": {
     "dictation": {
       "english": "openwhispr-ribbon-1",
@@ -14,7 +14,6 @@
     "assistant": "qwen3.5-4b-q4_k_m"
   },
   "classification": {
-    "gpuMinVramMb": 6000,
     "memoryBandGb": 16
   },
   "memoryNeededGb": {
@@ -26,10 +25,6 @@
       "mac": 16,
       "pc": 16
     }
-  },
-  "graphicsPackBytes": {
-    "win32-x64": 37661146,
-    "linux-x64": 35858360
   },
   "olderMacDictation": {
     "label": "slower",
@@ -106,39 +101,6 @@
         "firstWordsSeconds": [180, 420]
       },
       "source": "P: tightening pass (Titan 7f688d9e3); as pc-under-16, memory changes nothing on the processor"
-    },
-    "pc-gpu": {
-      "dictation": {
-        "english": {
-          "label": "fast",
-          "seconds": [1, 2.5]
-        },
-        "european": {
-          "label": "fast",
-          "seconds": [1, 2.5]
-        },
-        "hindi": {
-          "label": "fast",
-          "seconds": [1, 2.5]
-        },
-        "cohere": {
-          "label": "fast",
-          "seconds": [1, 2.5]
-        },
-        "other": {
-          "label": "slower",
-          "seconds": [3, 4]
-        }
-      },
-      "cleanup": {
-        "label": "fast",
-        "addedSeconds": [0, 0.9]
-      },
-      "assistant": {
-        "label": "slower",
-        "firstWordsSeconds": [4, 12]
-      },
-      "source": "P: tightening pass (Titan 7f688d9e3); speech as pc-under-16 (no speech graphics pack, Whisper Small on the processor), text on the Vulkan graphics pack"
     },
     "mac-under-16": {
       "dictation": {

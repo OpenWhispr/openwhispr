@@ -592,59 +592,6 @@ export interface ActionItem {
   updated_at: string;
 }
 
-export interface GpuDevice {
-  index: number;
-  uuid: string;
-  name: string;
-  vramMb: number;
-}
-
-export interface GpuInfo {
-  hasNvidiaGpu: boolean;
-  gpuName?: string;
-  driverVersion?: string;
-  vramMb?: number;
-  computeCap?: number;
-  /** Whether the card meets the shipped CUDA build's minimum compute capability. */
-  cudaSupported?: boolean;
-}
-
-export interface CudaWhisperStatus {
-  downloaded: boolean;
-  downloading: boolean;
-  path: string | null;
-  gpuInfo: GpuInfo;
-  /** CUDA fell back to CPU on this machine and stays off until retried. */
-  gpuFailed?: boolean;
-  /** The whisper-server error line saved with that failure; null when none was readable. */
-  gpuFailReason?: string | null;
-  /** The pack the GPU card describes: the one every whisper start picks, else
-   * an installed pack that failed (#1736). At most one pack reports true. */
-  inUse?: boolean;
-  /** An older release installed the pack and this version can't use it. */
-  needsUpdate?: boolean;
-  /** The bundled whisper-server is itself a GPU build and runs on the GPU, so no pack is offered. */
-  bundledGpu?: boolean;
-}
-
-export interface VulkanWhisperStatus {
-  downloaded: boolean;
-  downloading: boolean;
-  vulkan: VulkanGpuResult;
-  hasNvidiaGpu: boolean;
-  /** Vulkan fell back to CPU on this machine and stays off until retried. */
-  gpuFailed?: boolean;
-  /** The whisper-server error line saved with that failure; null when none was readable. */
-  gpuFailReason?: string | null;
-  /** The pack the GPU card describes: the one every whisper start picks, else
-   * an installed pack that failed (#1736). At most one pack reports true. */
-  inUse?: boolean;
-  /** An older release installed the pack and this version can't use it. */
-  needsUpdate?: boolean;
-  /** The bundled whisper-server is itself a GPU build and runs on the GPU, so no pack is offered. */
-  bundledGpu?: boolean;
-}
-
 export interface WhisperServerStatus {
   available: boolean;
   running: boolean;
@@ -653,9 +600,6 @@ export interface WhisperServerStatus {
   isRemote: boolean;
   modelPath: string | null;
   modelName: string | null;
-  gpuBackend: "cuda" | "vulkan" | null;
-  /** True only when the running server is actually using a local GPU backend. */
-  gpuAccelerated: boolean;
 }
 
 export interface WhisperCheckResult {
@@ -871,7 +815,7 @@ export interface ParakeetDiagnosticsResult {
   models: string[];
 }
 
-export type GpuBackend = "vulkan" | "cpu" | "metal" | null;
+export type GpuBackend = "metal" | null;
 
 export interface LlamaServerStatus {
   available: boolean;
@@ -881,15 +825,6 @@ export interface LlamaServerStatus {
   modelName: string | null;
   backend: GpuBackend;
   gpuAccelerated: boolean;
-  gpuFailed: boolean;
-  gpuFailReason: string | null;
-}
-
-export interface VulkanGpuResult {
-  available: boolean;
-  deviceName?: string;
-  reason?: string;
-  error?: string;
 }
 
 export interface ComputerProfile {
@@ -901,34 +836,18 @@ export interface ComputerProfile {
   appleChip: { generation: number; tier: "" | "Pro" | "Max" | "Ultra" } | null;
   memoryGb: number; // installed GB: a Mac's own figure, Windows' modules, else snapped from usable; 0 = unread
   graphicsName: string | null; // null on Apple chips (UI shows "Built into chip")
-  // Highest-VRAM Vulkan-vendor GPU read from the OS (may be a low-VRAM iGPU on Windows); gate on vramMb, not presence
-  gpu: { name: string; vramMb: number | null } | null;
   parakeetSupported: boolean; // getParakeetCapability().supported (macOS 15.5 rule)
   systemLanguages: string[]; // preferred system languages, as tags, e.g. ["pt-BR", "en-US"]
 }
 
-/** What onboarding's local setup downloads: a speech model, a text model or the graphics pack. */
-export type LocalSetupDownloadKind = "whisper" | "parakeet" | "llm" | "llamaVulkan";
+/** What onboarding's local setup downloads: a speech model or a text model. */
+export type LocalSetupDownloadKind = "whisper" | "parakeet" | "llm";
 
 /** Free space where local models download, and the room each download kind reserves. */
 export interface LocalSetupSpace {
   availableBytes: number;
   /** The room each kind reserves while it downloads and unpacks (main's disk checks). */
   factors: Record<LocalSetupDownloadKind, number>;
-}
-
-export interface LlamaVulkanStatus {
-  supported: boolean;
-  downloaded: boolean;
-  needsUpdate?: boolean;
-  downloading?: boolean;
-  error?: string;
-}
-
-export interface LlamaVulkanDownloadProgress {
-  downloaded: number;
-  total: number;
-  percentage: number;
 }
 
 export interface LocalLLMModelStatus extends ModelDefinition {
@@ -1716,63 +1635,6 @@ declare global {
 
       // Whisper server lifecycle
       whisperServerStatus: () => Promise<WhisperServerStatus>;
-      whisperGpuRetry: () => Promise<{ success: boolean; willRestart: boolean }>;
-
-      // CUDA GPU acceleration
-      listGpus?: () => Promise<GpuDevice[]>;
-      setGpuDeviceIndex?: (
-        purpose: "transcription" | "intelligence",
-        uuid: string
-      ) => Promise<{ success: boolean }>;
-      getGpuDeviceIndex?: (purpose: "transcription" | "intelligence") => Promise<string>;
-      detectGpu: () => Promise<GpuInfo>;
-      getCudaWhisperStatus: () => Promise<CudaWhisperStatus>;
-      downloadCudaWhisperBinary: () => Promise<{
-        success: boolean;
-        willRestart?: boolean;
-        error?: string;
-      }>;
-      cancelCudaWhisperDownload: () => Promise<{ success: boolean }>;
-      /** `error` and `path` are set when the pack's files stayed on disk: main
-       * then switched the pack off (WHISPER_CUDA_ENABLED=false). */
-      deleteCudaWhisperBinary: () => Promise<{ success: boolean; error?: string; path?: string }>;
-      onCudaDownloadProgress: (
-        callback: (data: {
-          downloadedBytes: number;
-          totalBytes: number;
-          percentage: number;
-        }) => void
-      ) => () => void;
-      onCudaFallbackNotification: (callback: () => void) => () => void;
-
-      // Vulkan GPU acceleration (whisper on AMD/Intel GPUs)
-      getVulkanWhisperStatus: () => Promise<VulkanWhisperStatus>;
-      downloadVulkanWhisperBinary: () => Promise<{
-        success: boolean;
-        willRestart?: boolean;
-        error?: string;
-      }>;
-      cancelVulkanWhisperDownload: () => Promise<{ success: boolean }>;
-      /** Like deleteCudaWhisperBinary: `error` and `path` mean the files stayed and the pack is off. */
-      deleteVulkanWhisperBinary: () => Promise<{
-        success: boolean;
-        deletedCount?: number;
-        error?: string;
-        path?: string;
-      }>;
-      onVulkanWhisperDownloadProgress: (
-        callback: (data: {
-          downloadedBytes: number;
-          totalBytes: number;
-          percentage: number;
-        }) => void
-      ) => () => void;
-      onGpuFallbackNotification: (callback: () => void) => () => void;
-      onWhisperGpuStatusChanged: (callback: () => void) => () => void;
-
-      // One-time "GPU pack needs re-downloading" notice, taken by the window that shows it
-      takeGpuPackMigrationNotice: () => Promise<{ packs: string[] } | null>;
-      onGpuPackMigrationNoticeReady: (callback: () => void) => () => void;
 
       // Parakeet operations (NVIDIA via sherpa-onnx)
       transcribeLocalParakeet: (
@@ -1945,26 +1807,8 @@ declare global {
       /** Stops the llamaServerStart tagged `requestId` from waiting, and from swapping its model in. */
       llamaServerCancelStart: (requestId: string) => Promise<void>;
       llamaServerStatus: () => Promise<LlamaServerStatus>;
-      llamaGpuReset: () => Promise<{ success: boolean; willRestart?: boolean; error?: string }>;
-      detectVulkanGpu?: () => Promise<VulkanGpuResult>;
       getComputerProfile: () => Promise<ComputerProfile>;
       getLocalSetupSpace: () => Promise<LocalSetupSpace>;
-      getLlamaVulkanStatus?: () => Promise<LlamaVulkanStatus>;
-      downloadLlamaVulkanBinary?: () => Promise<{
-        success: boolean;
-        cancelled?: boolean;
-        error?: string;
-      }>;
-      cancelLlamaVulkanDownload?: () => Promise<{ success: boolean }>;
-      deleteLlamaVulkanBinary?: () => Promise<{
-        success: boolean;
-        deletedCount?: number;
-        error?: string;
-        path?: string;
-      }>;
-      onLlamaVulkanDownloadProgress?: (
-        callback: (data: LlamaVulkanDownloadProgress) => void
-      ) => () => void;
 
       // Window control operations
       windowMinimize: () => Promise<void>;

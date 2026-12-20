@@ -150,7 +150,7 @@ function ComputerCard({ profile }: { profile: ComputerProfile }): ReactElement {
       t("onboarding.rehaul.localSetup.computer.graphics"),
       appleChip
         ? t("onboarding.rehaul.localSetup.computer.builtIn")
-        : (profile.graphicsName ?? profile.gpu?.name ?? DASH),
+        : (profile.graphicsName ?? DASH),
     ],
   ];
 
@@ -532,18 +532,13 @@ export function LocalSetupStep({
               ? completedRetiredDictation
               : planRow;
           const on = row.id === "dictation" || switches[row.id];
-          // The graphics pack's size shows on the row it downloads with, unnamed.
-          const pack =
-            queue
-              .find(({ rowId }) => rowId === row.id)
-              ?.items.find((item) => item.kind === "llamaVulkan") ?? null;
           return (
             <SetupRow
               key={row.id}
               row={row}
               on={on}
               description={describe(row, on)}
-              size={rowSizeLabel(row, pack)}
+              size={rowSizeLabel(row)}
               progress={downloads.rows[row.id]}
               started={downloads.started}
               switchable={row.id !== "dictation"}

@@ -1,12 +1,5 @@
 const { createHotkeyRepeatGate } = require("./src/helpers/hotkeyRepeatGate");
-const {
-  app,
-  globalShortcut,
-  BrowserWindow,
-  dialog,
-  ipcMain,
-  net,
-} = require("electron");
+const { app, globalShortcut, BrowserWindow, dialog, ipcMain, net } = require("electron");
 const path = require("path");
 const tls = require("tls");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
@@ -189,7 +182,6 @@ const TextEditMonitor = require("./src/helpers/textEditMonitor");
 const SelectionManager = require("./src/helpers/selectionManager");
 const { PermissionGuideManager } = require("./src/helpers/permissionGuideManager");
 const { AgentWindowManager } = require("./src/helpers/agentWindowManager");
-const { resetWhisperGpuFailureOnUpgrade } = require("./src/helpers/whisperGpuUpgradeReset");
 const GoogleCalendarManager = require("./src/helpers/googleCalendarManager");
 const MicrosoftCalendarManager = require("./src/helpers/microsoftCalendarManager");
 const AppleCalendarManager = require("./src/helpers/appleCalendarManager");
@@ -533,12 +525,6 @@ async function startApp() {
   // Phase 1: Core managers + IPC handlers before windows
   initializeCoreManagers();
   await environmentManager.init();
-  // After any upgrade the GPU gets one fresh attempt: clear the remembered
-  // failure before pre-warm resolves GPU backends, including the already-
-  // constructed LlamaServerManager singleton.
-  if (resetWhisperGpuFailureOnUpgrade(environmentManager)) {
-    require("./src/helpers/modelManagerBridge").default.serverManager.clearGpuFailure();
-  }
   registerSidecars();
 
   await windowManager.setActivationModeCache(environmentManager.getActivationMode());
@@ -749,19 +735,17 @@ async function startApp() {
     }
     if (microsoftCalendarManager) microsoftCalendarManager.onWakeFromSleep();
     if (appleCalendarManager) appleCalendarManager.onWakeFromSleep();
-    // Sleep evicts the local GPU model from VRAM; reload it once the driver settles. See #766.
-    // A GPU retry left over from the last wake would fire before then.
-    whisperManager?.cancelWakeGpuRetry();
+    // With "unload when idle" on, a wake unloads the local model (see onWakeFromSleep).
     if (wakeRewarmTimer) clearTimeout(wakeRewarmTimer);
     wakeRewarmTimer = setTimeout(() => {
       wakeRewarmTimer = null;
       whisperManager?.onWakeFromSleep().catch((err) => {
-        debugLogger.debug("whisper wake re-warm error (non-fatal)", { error: err.message });
+        debugLogger.debug("whisper wake handling error (non-fatal)", { error: err.message });
       });
     }, WHISPER_WAKE_REWARM_DELAY_MS);
   });
 
-  // Non-blocking server pre-warming; GPU backend resolved by the manager
+  // Non-blocking server pre-warming
   whisperManager.serverManager.setUnloadWhenIdle(process.env.WHISPER_UNLOAD_WHEN_IDLE === "true");
   const whisperSettings = {
     localTranscriptionProvider: process.env.LOCAL_TRANSCRIPTION_PROVIDER || "",
@@ -1295,7 +1279,6 @@ function performSyncTeardown() {
     clearTimeout(wakeRewarmTimer);
     wakeRewarmTimer = null;
   }
-  whisperManager?.cancelWakeGpuRetry();
   if (hotkeyManager) {
     hotkeyManager.unregisterAll();
   } else {

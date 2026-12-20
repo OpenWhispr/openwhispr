@@ -32,7 +32,6 @@ const MOCKS = {
     export const useToast = () => ({ toast, dismiss() {} });
   `,
   "/hooks/useHotkey": `export const useHotkey = () => ({ hotkey: "F8" });`,
-  "./GpuAccelerationBanner": "export const GpuAccelerationBanner = () => null;",
   "./ControlPanelSidebar": NULL_COMPONENT,
   "./ControlPanelTopBar": "export default (props) => props.actions ?? null;",
   "./HistoryView": NULL_COMPONENT,

@@ -30,11 +30,6 @@ const { isFromWindow } = require("./ipcSender");
 const { openExternalUrl } = require("./externalUrlOpener");
 const { hasLinuxMailtoHandler } = require("./connectors/emailConnector");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
-const { resolveFailedGpuBackends } = require("./whisper");
-const {
-  LLAMA_GPU_FAILURE_KEYS,
-  WHISPER_GPU_FAILURE_REASON_KEYS,
-} = require("./whisperGpuFailureReason");
 const { BYOK_API_KEYS } = require("../config/secretKeys");
 const { createNoteFilesSync } = require("./noteFilesSync");
 
@@ -569,12 +564,6 @@ class IPCHandlers {
     this.whisperManager = managers.whisperManager;
     this.parakeetManager = managers.parakeetManager;
     const localModelManager = require("./modelManagerBridge").default;
-    this._pendingLlamaReload = null;
-    if (localModelManager?.serverManager) {
-      localModelManager.serverManager.onGpuFallback = ({ reason }) => {
-        this._recordLlamaGpuFailure(reason);
-      };
-    }
     this.dictationCleanupPrewarm = createLocalCleanupPrewarm(localModelManager);
     this.dictationSpeechPrewarm = createLocalSpeechPrewarm({
       parakeetManager: this.parakeetManager,
@@ -583,7 +572,6 @@ class IPCHandlers {
         const vadOptions = this._resolveWhisperVadOptions(vadContext);
         const vadEnabled = vadOptions.vadEnabled === true;
         return this.whisperManager.startServer(model, {
-          ...this.whisperManager.resolveGpuStartOptions(),
           vadEnabled,
           vadModelPath: vadEnabled ? this.whisperManager.getVadModelPath() : null,
           vadConfig: vadOptions.vadConfig || null,
@@ -677,7 +665,6 @@ class IPCHandlers {
     // Lives for the app's lifetime; IPCHandlers has no teardown path.
 
     if (this.whisperManager?.serverManager) {
-      this._attachWhisperServerListeners(this.whisperManager.serverManager);
     }
   }
 
@@ -1525,153 +1512,6 @@ class IPCHandlers {
     }
   }
 
-  _whisperGpuFailedBackends() {
-    return resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED);
-  }
-
-  _attachWhisperServerListeners(serverManager) {
-    // Landing on the Vulkan pack or a bundled GPU build (#2168) keeps the GPU:
-    // no "switched to CPU" pop-up, but every GPU card re-reads to follow the server.
-    // WhisperManager keeps a proven backend's failure for the session only, so it
-    // isn't remembered here, and a wake re-warm retries it on its own, so its CPU
-    // fallback there isn't announced either: the cards only re-read. See #2265.
-    const isSilent = (proven) => proven && this.whisperManager.isRewarmingAfterWake();
-    serverManager.on("cuda-fallback", ({ reason, fallbackBackend, proven }) => {
-      if (!proven) this._recordWhisperGpuFailure("cuda", reason);
-      if (fallbackBackend !== "cpu" || isSilent(proven)) {
-        broadcastToWindows("whisper-gpu-status-changed");
-      } else {
-        broadcastToWindows("cuda-fallback-notification", {});
-      }
-    });
-    serverManager.on("gpu-fallback", ({ reason, fallbackBackend, proven }) => {
-      if (!proven) this._recordWhisperGpuFailure("vulkan", reason);
-      if (fallbackBackend !== "cpu" || isSilent(proven)) {
-        broadcastToWindows("whisper-gpu-status-changed");
-      } else {
-        broadcastToWindows("gpu-fallback-notification", {});
-      }
-    });
-    // Persist the discrete-GPU pin so later launches spawn pinned directly
-    // instead of paying a second Vulkan cold start. See #1606.
-    serverManager.on("vulkan-device-pinned", ({ index }) => {
-      this._syncStartupEnv({ WHISPER_VULKAN_DEVICE: String(index) });
-    });
-    serverManager.on("vulkan-device-pin-cleared", () => {
-      this._syncStartupEnv({}, ["WHISPER_VULKAN_DEVICE"]);
-    });
-    // The GPU card and banner stop offering a pack (see _whisperBundledGpu)
-    serverManager.on("bundled-gpu", () => broadcastToWindows("whisper-gpu-status-changed"));
-    // A wake re-warm retried a GPU that failed this session: only main knows
-    // whether a saved failure still holds, so the cards re-read
-    this.whisperManager.on("gpu-status-changed", () =>
-      broadcastToWindows("whisper-gpu-status-changed")
-    );
-  }
-
-  // A pack switched off with WHISPER_*_ENABLED=false is never used, so the GPU
-  // card must not call it ready or ask to re-download it. A Remove that
-  // couldn't delete the files leaves a pack in this state (#3511).
-  _whisperGpuPackEnabled(enabledEnvVar) {
-    return (process.env[enabledEnvVar] || "").toLowerCase() !== "false";
-  }
-
-  // A bundled whisper-server built for the GPU runs on it with no pack (#2168),
-  // so no pack is offered.
-  _whisperBundledGpu() {
-    const { serverManager } = this.whisperManager;
-    return (
-      !serverManager.useCuda && !serverManager.useVulkan && serverManager.getStatus().gpuAccelerated
-    );
-  }
-
-  // Remember the failed backend, and the error line that explains it, so the
-  // backend isn't re-attempted (and its model reload re-paid) on every launch
-  // and the settings card can say why (#1736). Cleared by retry, re-download,
-  // delete, and the once-per-upgrade reset. The reason is written in the same
-  // .env write as the flag. A failure with no readable reason clears the older
-  // one, so a stale cause is never shown.
-  _recordWhisperGpuFailure(backend, reason) {
-    const failed = this._whisperGpuFailedBackends();
-    if (!failed.includes(backend)) failed.push(backend);
-    const reasonKey = WHISPER_GPU_FAILURE_REASON_KEYS[backend];
-    this._syncStartupEnv(
-      { WHISPER_GPU_FAILED: failed.join(","), ...(reason ? { [reasonKey]: reason } : {}) },
-      reason ? [] : [reasonKey]
-    );
-  }
-
-  _clearWhisperGpuFailure(backend) {
-    this.whisperManager.forgetSessionGpuFailures(backend);
-    this.whisperManager.serverManager.forgetGpuProofs(backend);
-    const failed = this._whisperGpuFailedBackends().filter((b) => b !== backend);
-    const reasonKey = WHISPER_GPU_FAILURE_REASON_KEYS[backend];
-    if (failed.length > 0) {
-      this._syncStartupEnv({ WHISPER_GPU_FAILED: failed.join(",") }, [reasonKey]);
-    } else {
-      this._syncStartupEnv({}, ["WHISPER_GPU_FAILED", reasonKey]);
-    }
-  }
-
-  _recordLlamaGpuFailure(reason) {
-    this._syncStartupEnv(
-      {
-        [LLAMA_GPU_FAILURE_KEYS.failed]: "true",
-        ...(reason ? { [LLAMA_GPU_FAILURE_KEYS.reason]: reason } : {}),
-      },
-      reason ? [] : [LLAMA_GPU_FAILURE_KEYS.reason]
-    );
-  }
-
-  _clearLlamaGpuFailure(modelManager) {
-    modelManager.serverManager.clearGpuFailure();
-    this._syncStartupEnv({}, [LLAMA_GPU_FAILURE_KEYS.failed, LLAMA_GPU_FAILURE_KEYS.reason]);
-  }
-
-  // The control panel shows the GPU pack notice. An app started to the tray
-  // creates none, so there the dictation panel shows it instead (#2554).
-  _gpuPackNoticeWindow() {
-    const { controlPanelWindow, mainWindow, startedMinimized } = this.windowManager;
-    if (controlPanelWindow && !controlPanelWindow.isDestroyed()) return controlPanelWindow;
-    if (startedMinimized && mainWindow && !mainWindow.isDestroyed()) return mainWindow;
-    return null;
-  }
-
-  // Includes a proven backend's failure kept for the session only (#2265),
-  // whose reason is newer than a saved one
-  _whisperGpuFailureStatus(backend) {
-    const gpuFailed = this.whisperManager.getFailedGpuBackends().includes(backend);
-    const reason = gpuFailed
-      ? this.whisperManager.getSessionGpuFailureReason(backend) ||
-        process.env[WHISPER_GPU_FAILURE_REASON_KEYS[backend]]
-      : null;
-    return { gpuFailed, gpuFailReason: reason || null };
-  }
-
-  // Captured before a handler stops the server to touch pack files (stopServer
-  // clears currentServerModel); tells _applyWhisperGpuPreference what to reload.
-  _whisperReloadModel() {
-    return this.whisperManager.serverManager.isRemote
-      ? null
-      : this.whisperManager.currentServerModel;
-  }
-
-  // Apply a GPU pack change to the loaded server without blocking the caller's
-  // IPC reply (a Vulkan cold start can take minutes); the renderer follows
-  // progress by polling whisper-server-status. Returns whether a reload was
-  // kicked off so the UI shows "activating" only when one is coming.
-  _applyWhisperGpuPreference(modelName) {
-    this.whisperManager.restartServerWithGpuPreference(modelName).catch((err) => {
-      debugLogger.error("whisper-server GPU preference restart failed", { error: err.message });
-    });
-    // Every pack download or delete and every Retry ends here, already saved.
-    // Tell every window, not just the caller's: Retry on the fallback pop-up
-    // runs in the dictation window, and Settings keeps up to three GPU cards
-    // mounted (#1736). A fallback is announced where it is recorded.
-    broadcastToWindows("whisper-gpu-status-changed");
-    return !!modelName;
-  }
-
   _syncStartupEnv(setVars, clearVars = []) {
     let changed = false;
     for (const [key, value] of Object.entries(setVars)) {
@@ -1691,8 +1531,7 @@ class IPCHandlers {
         set: Object.keys(setVars),
         cleared: clearVars.filter((k) => !process.env[k]),
       });
-      // A swallowed .env write failure here left GPU enablement flags silently
-      // out of sync with the packs on disk (#1340) — log which keys were lost.
+      // Log which keys a failed .env write lost.
       this.environmentManager.saveAllKeysToEnvFile().catch((err) => {
         debugLogger.error("Failed to persist startup env vars to .env", {
           set: Object.keys(setVars),
@@ -2022,14 +1861,7 @@ class IPCHandlers {
     ipcMain.handle("onboarding-set-active", (event, active) => {
       if (typeof active !== "boolean") return false;
       this.windowManager.setSettingsBlocked(event, active);
-      const result = this.windowManager.setOnboardingActive(active);
-      // The dictation panel can show the GPU pack notice only once the normal
-      // app is up: until then it stays hidden.
-      const noticeWindow = this._gpuPackNoticeWindow();
-      if (!active && noticeWindow && noticeWindow === this.windowManager.mainWindow) {
-        noticeWindow.webContents.send("gpu-pack-migration-notice-ready");
-      }
-      return result;
+      return this.windowManager.setOnboardingActive(active);
     });
 
     ipcMain.handle("onboarding-demo-begin", (_event, session) => {
@@ -3737,10 +3569,7 @@ class IPCHandlers {
     });
 
     ipcMain.handle("whisper-server-start", async (event, modelName) => {
-      return this.whisperManager.startServer(
-        modelName,
-        this.whisperManager.resolveGpuStartOptions()
-      );
+      return this.whisperManager.startServer(modelName);
     });
 
     ipcMain.handle("whisper-server-stop", async () => {
@@ -3749,20 +3578,6 @@ class IPCHandlers {
 
     ipcMain.handle("whisper-server-status", async () => {
       return this.whisperManager.getServerStatus();
-    });
-
-    // Clears the remembered GPU failure and reloads the server with the GPU
-    // backend re-enabled (Retry on the "GPU could not be activated" state)
-    ipcMain.handle("whisper-gpu-retry", async () => {
-      this.whisperManager.forgetSessionGpuFailures();
-      this._syncStartupEnv({}, [
-        "WHISPER_GPU_FAILED",
-        ...Object.values(WHISPER_GPU_FAILURE_REASON_KEYS),
-      ]);
-      return {
-        success: true,
-        willRestart: this._applyWhisperGpuPreference(this._whisperReloadModel()),
-      };
     });
 
     ipcMain.handle("check-ffmpeg-availability", async (event) => {
@@ -4634,9 +4449,6 @@ class IPCHandlers {
     ipcMain.handle("model-delete", async (event, modelId) => {
       try {
         const modelManager = require("./modelManagerBridge").default;
-        if (this._pendingLlamaReload?.modelId === modelId) {
-          this._pendingLlamaReload = null;
-        }
         await modelManager.deleteModel(modelId);
         return { success: true };
       } catch (error) {
@@ -5961,7 +5773,6 @@ class IPCHandlers {
           await modelManager.serverStartOptions(modelInfo, { signal: abortController.signal })
         );
         modelManager.currentServerModelId = modelId;
-        this._pendingLlamaReload = null;
 
         return { success: true, port: modelManager.serverManager.port };
       } catch (error) {
@@ -5981,31 +5792,6 @@ class IPCHandlers {
         return modelManager.getServerStatus();
       } catch (error) {
         return { available: false, running: false, error: error.message };
-      }
-    });
-
-    ipcMain.handle("llama-gpu-reset", async () => {
-      try {
-        const modelManager = require("./modelManagerBridge").default;
-        const pending = this._pendingLlamaReload;
-        this._pendingLlamaReload = null;
-        const pendingModelId = pending && pending.expiresAt > Date.now() ? pending.modelId : null;
-        const candidateModelId = modelManager.currentServerModelId || pendingModelId;
-        this._clearLlamaGpuFailure(modelManager);
-        modelManager.serverManager.resetGpuDetection();
-        await modelManager.stopServer();
-
-        // Only report willRestart when the model is still installed and ready to pre-warm.
-        const canRestart = Boolean(
-          candidateModelId && (await modelManager.isModelDownloaded(candidateModelId))
-        );
-        if (canRestart) {
-          modelManager.prewarmServer(candidateModelId).catch(() => {});
-        }
-
-        return { success: true, willRestart: canRestart };
-      } catch (error) {
-        return { success: false, error: error.message };
       }
     });
 

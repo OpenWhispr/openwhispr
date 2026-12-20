@@ -1,8 +1,6 @@
 // Runs the "We recommend these settings" downloads one at a time through the
 // app's existing download machinery: useModelDownload for the models (errors
-// shown on the row, not in a dialog) and the llama-vulkan IPC for the graphics
-// pack (a failure is only logged: nothing on screen names the pack, and its row
-// goes on without it). localSetupDownloadState decides what runs next; this hook
+// shown on the row, not in a dialog). localSetupDownloadState decides what runs next; this hook
 // only starts the item it names and reports back. Unmounting (Back) cancels the
 // item in flight and starts nothing else; models that already finished stay on
 // disk. Proceed instead hands what is left over (handOff), and it finishes in the
@@ -36,12 +34,7 @@ import {
   releaseLocalSetupDownload,
   runLocalSetupHandOff,
 } from "./localSetupDownloadClaims";
-import {
-  forgetPendingGraphicsPack,
-  readLocalModelInventory,
-  recordPendingGraphicsPackFailure,
-  recordPendingLocalModelFailure,
-} from "./pendingLocalModels";
+import { readLocalModelInventory, recordPendingLocalModelFailure } from "./pendingLocalModels";
 
 export interface LocalSetupRowProgress {
   status: RowStatus;
@@ -57,8 +50,6 @@ export interface LocalSetupHandOff {
   ready: LocalSetupSwitches;
   /** Switched on, with the model still on its way: turned on once it lands. */
   pending: OptionalRowId[];
-  /** The graphics pack hasn't landed yet: a quit mustn't lose it. */
-  graphicsPackPending: boolean;
   /**
    * Keeps the transfer in flight and the rest of the queue going after the step
    * is gone; onModelReady runs as each model lands.
@@ -72,14 +63,11 @@ type ModelDownloader = Pick<
   ReturnType<typeof useModelDownload>,
   "downloadModel" | "cancelDownload" | "downloads" | "downloadErrors"
 >;
-type Downloaders = Record<Exclude<LocalSetupDownload["kind"], "llamaVulkan">, ModelDownloader>;
+type Downloaders = Record<LocalSetupDownload["kind"], ModelDownloader>;
 
-/** Keys (localSetupItemKey) of every model, and the graphics pack, already on disk. */
-export async function readLocalSetupInventory(packId: string | undefined): Promise<string[]> {
-  const [{ whisper, parakeet, llm }, pack] = await Promise.all([
-    readLocalModelInventory(),
-    packId ? window.electronAPI?.getLlamaVulkanStatus?.().catch(() => undefined) : undefined,
-  ]);
+/** Keys (localSetupItemKey) of every model already on disk. */
+export async function readLocalSetupInventory(): Promise<string[]> {
+  const { whisper, parakeet, llm } = await readLocalModelInventory();
   const keys: string[] = [];
   for (const model of whisper ?? []) {
     if (model.downloaded) keys.push(localSetupItemKey({ kind: "whisper", id: model.model }));
@@ -90,27 +78,10 @@ export async function readLocalSetupInventory(packId: string | undefined): Promi
   for (const model of llm ?? []) {
     if (model.isDownloaded) keys.push(localSetupItemKey({ kind: "llm", id: model.id }));
   }
-  if (packId && pack?.downloaded) {
-    keys.push(localSetupItemKey({ kind: "llamaVulkan", id: packId }));
-  }
   return keys;
 }
 
-function warnPackFailed(error: string | undefined): void {
-  logger.warn(
-    "Graphics pack download failed; text models run on the processor",
-    { error: error ?? "no result" },
-    "onboarding"
-  );
-}
-
 async function downloadItem(item: LocalSetupDownload, downloaders: Downloaders): Promise<boolean> {
-  if (item.kind === "llamaVulkan") {
-    const result = await window.electronAPI?.downloadLlamaVulkanBinary?.();
-    if (result?.success === true) return true;
-    if (!result?.cancelled) warnPackFailed(result?.error);
-    return false;
-  }
   return downloaders[item.kind].downloadModel(item.id);
 }
 
@@ -120,16 +91,6 @@ export async function downloadInBackground(
   item: Pick<LocalSetupDownload, "kind" | "id">
 ): Promise<boolean> {
   const api = window.electronAPI;
-  if (item.kind === "llamaVulkan") {
-    const result = await api?.downloadLlamaVulkanBinary?.();
-    if (result?.success === true) {
-      forgetPendingGraphicsPack();
-      return true;
-    }
-    warnPackFailed(result?.error);
-    recordPendingGraphicsPackFailure();
-    return false;
-  }
   const result =
     item.kind === "whisper"
       ? await api?.downloadWhisperModel?.(item.id)
@@ -152,14 +113,9 @@ async function finishInBackground(
 ): Promise<void> {
   for (const { item, result } of steps) {
     const ok = await (result ?? downloadInBackground(item)).catch(() => false);
-    if (ok && item.kind !== "llamaVulkan") onModelReady(item);
+    if (ok) onModelReady(item);
     // The transfer already in flight at Proceed reports here; the rest count themselves.
-    if (result && item.kind === "llamaVulkan") {
-      if (ok) forgetPendingGraphicsPack();
-      else recordPendingGraphicsPackFailure();
-    } else if (result && !ok) {
-      recordPendingLocalModelFailure(item.id);
-    }
+    if (result && !ok) recordPendingLocalModelFailure(item.id);
   }
 }
 
@@ -196,11 +152,10 @@ export function useLocalSetupDownloads(
     dispatch({ type: "configure", rows: queueRows });
   }, [queueRows]);
 
-  const packId = plan.graphicsPack?.id;
   const [inventoryLoaded, setInventoryLoaded] = useState(false);
   useEffect(() => {
     let disposed = false;
-    void readLocalSetupInventory(packId).then((onDisk) => {
+    void readLocalSetupInventory().then((onDisk) => {
       if (disposed) return;
       dispatch({ type: "inventory", onDisk });
       setInventoryLoaded(true);
@@ -208,7 +163,7 @@ export function useLocalSetupDownloads(
     return () => {
       disposed = true;
     };
-  }, [packId]);
+  }, []);
 
   // The item in flight, with its request. Cleared on unmount, so a result that
   // lands after Back is dropped.
@@ -243,11 +198,7 @@ export function useLocalSetupDownloads(
       if (!running || handedOffRef.current) return;
       // A request that already came back has nothing left to settle and release it.
       if (unsettledRunRef.current === running.run) releaseLocalSetupDownload(running.item);
-      if (running.item.kind === "llamaVulkan") {
-        void window.electronAPI?.cancelLlamaVulkanDownload?.();
-      } else {
-        void downloadersRef.current[running.item.kind].cancelDownload(running.item.id);
-      }
+      void downloadersRef.current[running.item.kind].cancelDownload(running.item.id);
     };
   }, []);
 
@@ -273,10 +224,10 @@ export function useLocalSetupDownloads(
         releaseLocalSetupDownload(item);
         return;
       }
-      if (ok || item.kind === "llamaVulkan") {
+      if (ok) {
         releaseLocalSetupDownload(item);
         runningRef.current = null;
-        dispatch({ type: ok ? "complete" : "fail", run });
+        dispatch({ type: "complete", run });
         return;
       }
       // Failed, or refused because this model is already downloading: the next
@@ -287,10 +238,9 @@ export function useLocalSetupDownloads(
   }, [current, run]);
 
   // Progress for a model comes from its useModelDownload instance.
-  const modelStatus =
-    current && current.kind !== "llamaVulkan"
-      ? { whisper, parakeet, llm }[current.kind].downloads[current.id]
-      : undefined;
+  const modelStatus = current
+    ? { whisper, parakeet, llm }[current.kind].downloads[current.id]
+    : undefined;
   const phase = modelStatus?.phase;
   const progress = modelStatus?.progress ?? 0;
   useEffect(() => {
@@ -327,18 +277,8 @@ export function useLocalSetupDownloads(
       return;
     }
     const key = localSetupItemKey(current);
-    void readLocalSetupInventory(undefined).then((onDisk) => finish(onDisk.includes(key)));
+    void readLocalSetupInventory().then((onDisk) => finish(onDisk.includes(key)));
   }, [current, downloading, run, unsettledRun]);
-
-  // The graphics pack reports through its own channel.
-  useEffect(() => {
-    const dispose = window.electronAPI?.onLlamaVulkanDownloadProgress?.((data) => {
-      const running = runningRef.current;
-      if (running?.item.kind !== "llamaVulkan") return;
-      dispatch({ type: "progress", run: running.run, percent: data.percentage });
-    });
-    return () => dispose?.();
-  }, []);
 
   const whisperErrors = whisper.downloadErrors;
   const parakeetErrors = parakeet.downloadErrors;
@@ -352,8 +292,7 @@ export function useLocalSetupDownloads(
         out[rowId] = {
           status: rowStatus(state, rowId),
           percent: rowPercent(state, rowId),
-          error:
-            failed && failed.kind !== "llamaVulkan" ? errors[failed.kind][failed.id] : undefined,
+          error: failed ? errors[failed.kind][failed.id] : undefined,
         };
         continue;
       }
@@ -370,12 +309,9 @@ export function useLocalSetupDownloads(
 
   const handOff = useCallback((): LocalSetupHandOff => {
     const current = stateRef.current;
-    // A row's state is its model's: a graphics pack still on its way doesn't hold
-    // back a model already on disk.
+    // A row's state is its model's.
     const modelOf = (rowId: OptionalRowId): LocalSetupItemState | undefined =>
-      current.rows
-        .find((row) => row.rowId === rowId)
-        ?.items.find((item) => item.kind !== "llamaVulkan");
+      current.rows.find((row) => row.rowId === rowId)?.items[0];
     const ready = { cleanup: false, assistant: false };
     const pending: OptionalRowId[] = [];
     for (const rowId of ["cleanup", "assistant"] as const) {
@@ -383,10 +319,6 @@ export function useLocalSetupDownloads(
       if (status === "done") ready[rowId] = true;
       else if (status && isQueued(status)) pending.push(rowId);
     }
-
-    const graphicsPackPending = current.rows.some((row) =>
-      row.items.some((item) => item.kind === "llamaVulkan" && item.status !== "done")
-    );
 
     const continueInBackground = (onModelReady: (item: LocalSetupDownload) => void): void => {
       cancelledRef.current = true;
@@ -399,12 +331,11 @@ export function useLocalSetupDownloads(
         handOverLocalSetupDownload(running.item);
         steps.push({ item: running.item, result: running.result });
       }
-      // What hasn't started yet, in queue order. A failed row stays as it is, but
-      // the graphics pack riding on it serves every text row.
+      // What hasn't started yet, in queue order. A failed row stays as it is.
       for (const row of current.rows) {
-        const failed = failedItem(current, row.rowId);
+        if (failedItem(current, row.rowId)) continue;
         for (const item of row.items) {
-          if (item.status === "waiting" && (!failed || item.kind === "llamaVulkan")) {
+          if (item.status === "waiting") {
             steps.push({ item: { kind: item.kind, id: item.id, bytes: item.bytes } });
           }
         }
@@ -412,7 +343,7 @@ export function useLocalSetupDownloads(
       void runLocalSetupHandOff(() => finishInBackground(steps, onModelReady));
     };
 
-    return { ready, pending, graphicsPackPending, continueInBackground };
+    return { ready, pending, continueInBackground };
   }, []);
 
   return {
