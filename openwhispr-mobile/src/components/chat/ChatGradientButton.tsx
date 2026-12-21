@@ -1,7 +1,11 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { Animated, Easing, Pressable, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BRAND_GRADIENT } from '@/config/colors';
 import { getChatColorsForScheme, useThemePalette } from '@/hooks/useThemePalette';
+import { usePressScale, useReducedMotionFlag } from '@/hooks/useMotion';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export const COMPOSER_BUTTON_SIZE = 38;
 export const COMPOSER_BUTTON_RADIUS = COMPOSER_BUTTON_SIZE / 2;
@@ -25,21 +29,71 @@ export function ChatGradientButton({
 }: ChatGradientButtonProps): React.JSX.Element {
   const { scheme } = useThemePalette();
   const chatColors = getChatColorsForScheme(scheme);
+  const reducedMotion = useReducedMotionFlag();
+  const { scaleStyle, handlePressIn, handlePressOut } = usePressScale({
+    pressedScale: 0.92,
+    disabled,
+  });
+  const ringPulse = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!active || reducedMotion) {
+      ringPulse.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(ringPulse, {
+          toValue: 1,
+          duration: 850,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(ringPulse, {
+          toValue: 0,
+          duration: 850,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [active, reducedMotion, ringPulse]);
+
+  const ringScale = ringPulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.14],
+  });
+  const ringOpacity = ringPulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.95, 0.35],
+  });
+
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
       hitSlop={2}
-      style={disabled ? styles.disabled : undefined}
+      style={[scaleStyle, disabled && styles.disabled]}
     >
       {/* Drawn outside the button, so the ring doesn't move it. */}
       {active ? (
-        <View
+        <Animated.View
           pointerEvents="none"
-          style={[styles.ring, { borderColor: chatColors.listeningRing }]}
+          style={[
+            styles.ring,
+            {
+              borderColor: chatColors.listeningRing,
+              opacity: reducedMotion ? 1 : ringOpacity,
+              transform: [{ scale: reducedMotion ? 1 : ringScale }],
+            },
+          ]}
         />
       ) : null}
       <LinearGradient
@@ -50,7 +104,7 @@ export function ChatGradientButton({
       >
         {children}
       </LinearGradient>
-    </Pressable>
+    </AnimatedPressable>
   );
 }
 

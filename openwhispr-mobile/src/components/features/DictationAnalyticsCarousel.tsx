@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   AppState,
   Pressable,
   ScrollView,
@@ -25,6 +26,7 @@ import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 import { READABLE_CONTENT_MAX_WIDTH } from '@/components/ui/readableColumn';
 import { BRAND } from '@/config/colors';
 import { useThemePalette } from '@/hooks/useThemePalette';
+import { SPRING_GENTLE, useReducedMotionFlag } from '@/hooks/useMotion';
 import { computeDictationStats } from '@/lib/dictationStats';
 import { localDateKey } from '@/lib/groupByDay';
 import { safeHaptics } from '@/lib/utils';
@@ -115,6 +117,54 @@ function StreakFlameIllustration({ size = 44 }: { size?: number }) {
   );
 }
 
+function SparklineBar({
+  height,
+  color,
+  index,
+  reducedMotion,
+}: {
+  height: number;
+  color: string;
+  index: number;
+  reducedMotion: boolean;
+}) {
+  const progress = useRef(new Animated.Value(reducedMotion ? 1 : 0.15)).current;
+
+  useEffect(() => {
+    if (reducedMotion) {
+      progress.setValue(1);
+      return;
+    }
+    const anim = Animated.sequence([
+      Animated.delay(index * 35),
+      Animated.spring(progress, {
+        toValue: 1,
+        ...SPRING_GENTLE,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [index, progress, reducedMotion]);
+
+  const translateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [height / 2, 0],
+  });
+
+  return (
+    <Animated.View
+      style={[
+        styles.sparklineBar,
+        {
+          height,
+          backgroundColor: color,
+          transform: [{ translateY }, { scaleY: progress }],
+        },
+      ]}
+    />
+  );
+}
+
 function FirstDictationCard({ dictatesInApp }: { dictatesInApp: boolean }) {
   const { palette, isDark } = useThemePalette();
   const emptyGradient = [palette.amberSurface, palette.surfacePrimary] as const;
@@ -174,6 +224,7 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
   hideEmptyState = false,
 }: DictationAnalyticsCarouselProps) {
   const { palette, isDark } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
   const { width: windowWidth } = useWindowDimensions();
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -355,7 +406,7 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
           >
-            {stats.last7Days.map((day) => {
+            {stats.last7Days.map((day, index) => {
               const barHeight =
                 day.words > 0
                   ? Math.max(
@@ -367,11 +418,11 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
               return (
                 <View key={day.date} style={styles.sparklineColumn}>
                   <View style={[styles.sparklineTrack, { backgroundColor: trackBg }]}>
-                    <View
-                      style={[
-                        styles.sparklineBar,
-                        { height: barHeight, backgroundColor: barColor },
-                      ]}
+                    <SparklineBar
+                      height={barHeight}
+                      color={barColor}
+                      index={index}
+                      reducedMotion={reducedMotion}
                     />
                   </View>
                   <Text

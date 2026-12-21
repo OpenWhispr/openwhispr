@@ -6,6 +6,7 @@ import {
   Pressable,
   ActivityIndicator,
   Alert,
+  Animated,
   Platform,
 } from 'react-native';
 import { Text } from '@/components/ui/Text';
@@ -24,6 +25,7 @@ import {
 } from '@/lib/referralApi';
 import { safeHaptics, isValidEmail } from '@/lib/utils';
 import { useThemePalette } from '@/hooks/useThemePalette';
+import { usePopScale } from '@/hooks/useMotion';
 import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 import { AppFont } from '@/lib/fonts';
 import { handleAccountRequiredError, requiresRealAccount } from '@/lib/accountAccess';
@@ -202,6 +204,7 @@ export default function ReferralScreen() {
   const [emailInput, setEmailInput] = useState('');
   const [sendingInvite, setSendingInvite] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyPopStyle = usePopScale(copied);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -401,12 +404,14 @@ export default function ReferralScreen() {
                   style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
                   className="w-[68px] items-center justify-center border-l border-border-default"
                 >
-                  <SystemIcon
-                    name={copied ? 'checkmark' : 'doc.on.doc'}
-                    mdName={copied ? 'Check' : 'Copy'}
-                    size={16}
-                    color={copied ? 'systemGreen' : 'link'}
-                  />
+                  <Animated.View style={copyPopStyle}>
+                    <SystemIcon
+                      name={copied ? 'checkmark' : 'doc.on.doc'}
+                      mdName={copied ? 'Check' : 'Copy'}
+                      size={16}
+                      color={copied ? 'systemGreen' : 'link'}
+                    />
+                  </Animated.View>
                 </Pressable>
               </View>
               <View className="h-px bg-border-default" />

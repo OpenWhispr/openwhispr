@@ -1,7 +1,8 @@
-import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useThemePalette } from '@/hooks/useThemePalette';
+import { SPRING_INDICATOR, useReducedMotionFlag } from '@/hooks/useMotion';
 
 export interface SegmentedControlOption<T extends string> {
   value: T;
@@ -21,10 +22,13 @@ interface SegmentedControlProps<T extends string> {
   className?: string;
 }
 
+const TRACK_PADDING = 3;
+const TRACK_GAP = 4;
+
 /**
  * Single desktop-aligned segmented control used across NoteEditor, MeetingTabs,
- * TranscriptModal, and Preferences. Uses plain StyleSheet for the active tab pill
- * so NativeWind never upgrades className-based shadows on tab switch.
+ * TranscriptModal, and Preferences. Slides its active pill smoothly on the UI
+ * thread once measured, falling back to static active styling before layout.
  */
 export function SegmentedControl<T extends string>({
   options,
@@ -35,6 +39,41 @@ export function SegmentedControl<T extends string>({
   className,
 }: SegmentedControlProps<T>): React.JSX.Element {
   const { palette, isDark } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
+  const [trackWidth, setTrackWidth] = useState(0);
+  const translateX = useRef(new Animated.Value(0)).current;
+  const hasSnappedInitial = useRef(false);
+
+  const activeIndex = Math.max(
+    0,
+    options.findIndex((option) => option.value === value),
+  );
+  const count = Math.max(1, options.length);
+  const innerWidth = Math.max(0, trackWidth - TRACK_PADDING * 2);
+  const segmentWidth = innerWidth > 0 ? (innerWidth - TRACK_GAP * (count - 1)) / count : 0;
+  const targetX = activeIndex * (segmentWidth + TRACK_GAP);
+  const canSlide = segmentWidth > 0;
+
+  useEffect(() => {
+    if (!canSlide) return;
+    if (!hasSnappedInitial.current || reducedMotion) {
+      hasSnappedInitial.current = true;
+      translateX.setValue(targetX);
+      return;
+    }
+    Animated.spring(translateX, {
+      toValue: targetX,
+      ...SPRING_INDICATOR,
+    }).start();
+  }, [canSlide, reducedMotion, targetX, translateX]);
+
+  const handleLayout = (event: LayoutChangeEvent) => {
+    const nextWidth = event.nativeEvent.layout.width;
+    if (nextWidth > 0 && nextWidth !== trackWidth) {
+      setTrackWidth(nextWidth);
+    }
+  };
+
   const trackBg = isDark ? palette.surfaceTertiary : 'rgba(0, 0, 0, 0.055)';
   const activeBg = isDark ? '#363636' : palette.surfacePrimary;
   const paddingY = size === 'sm' ? 'py-1.5' : 'py-2';
@@ -42,9 +81,24 @@ export function SegmentedControl<T extends string>({
 
   return (
     <View
-      className={`flex-row gap-1 rounded-[12px] p-[3px] ${className ?? ''}`}
+      onLayout={handleLayout}
+      className={`relative flex-row gap-1 rounded-[12px] p-[3px] ${className ?? ''}`}
       style={{ backgroundColor: trackBg, borderCurve: 'continuous' }}
     >
+      {canSlide ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.indicator,
+            {
+              width: segmentWidth,
+              backgroundColor: activeBg,
+              transform: [{ translateX }],
+            },
+            isDark ? styles.activeDark : styles.activeLight,
+          ]}
+        />
+      ) : null}
       {options.map((option) => {
         const isActive = option.value === value;
         return (
@@ -55,12 +109,14 @@ export function SegmentedControl<T extends string>({
             accessibilityState={{ selected: isActive }}
             onPress={() => onChange(option.value)}
             className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-[8px] px-2.5 ${paddingY}`}
-            style={[
+            style={({ pressed }) => [
               styles.tab,
-              isActive && {
-                backgroundColor: activeBg,
-                ...(isDark ? styles.activeDark : styles.activeLight),
-              },
+              !canSlide &&
+                isActive && {
+                  backgroundColor: activeBg,
+                  ...(isDark ? styles.activeDark : styles.activeLight),
+                },
+              !isActive && pressed && styles.pressedInactive,
             ]}
           >
             <Text
@@ -89,10 +145,23 @@ export function SegmentedControl<T extends string>({
 }
 
 const styles = StyleSheet.create({
+  indicator: {
+    position: 'absolute',
+    top: TRACK_PADDING,
+    bottom: TRACK_PADDING,
+    left: TRACK_PADDING,
+    borderRadius: 8,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'transparent',
+  },
   tab: {
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'transparent',
+  },
+  pressedInactive: {
+    opacity: 0.65,
   },
   activeLight: {
     boxShadow: '0px 1px 3px rgba(0, 0, 0, 0.08)',

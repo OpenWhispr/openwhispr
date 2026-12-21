@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, View } from 'react-native';
-import Animated from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { getChatColorsForScheme, useThemePalette } from '@/hooks/useThemePalette';
@@ -47,11 +53,24 @@ export function ChatSteps({
 }: ChatStepsProps): React.JSX.Element {
   const { scheme } = useThemePalette();
   const chatColors = getChatColorsForScheme(scheme);
+  const reducedMotion = useReducedMotion();
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const working = variant === 'working';
   // Dims no further than keeps the label readable.
   const labelPulse = usePulseStyle(0.6, 1000, working);
+  const chevronRotation = useSharedValue(0);
+
+  useEffect(() => {
+    const target = expanded ? 180 : 0;
+    chevronRotation.value = reducedMotion
+      ? target
+      : withTiming(target, { duration: 180, easing: Easing.inOut(Easing.ease) });
+  }, [chevronRotation, expanded, reducedMotion]);
+
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${chevronRotation.value}deg` }],
+  }));
 
   useEffect(() => {
     if (!working) return;
@@ -131,9 +150,9 @@ export function ChatSteps({
             {formatElapsed(Math.floor(elapsedMs / 1000))}
           </Text>
         ) : null}
-        <View style={expanded ? styles.flipped : undefined}>
+        <Animated.View style={chevronStyle}>
           <SystemIcon name="chevron.down" mdName="ChevronDown" size={16} color="secondaryLabel" />
-        </View>
+        </Animated.View>
       </Pressable>
 
       {slow ? <ChatSlowNotice /> : null}
@@ -161,5 +180,4 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   labelWrap: { flexShrink: 1 },
-  flipped: { transform: [{ rotate: '180deg' }] },
 });

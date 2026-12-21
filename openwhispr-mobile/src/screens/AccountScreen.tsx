@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { Alert, Platform, View, Pressable } from 'react-native';
+import { Alert, Animated, Platform, View, Pressable } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import Constants from 'expo-constants';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
@@ -32,6 +32,9 @@ import { loadAffiliateOffer, type AffiliateOffer } from '@/lib/affiliateOffer';
 import { AccountCreatorLink, type CreatorOfferResult } from '@/components/AccountCreatorLink';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useCardSurfaceStyle } from '@/components/ui/cardShadow';
+import { usePressScale } from '@/hooks/useMotion';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 import { LaptopWaveIcon } from '@/components/features/desktopLink/LaptopWaveIcon';
 
 const SHOW_GOOGLE_CALENDAR_INTEGRATION = Platform.OS === 'ios';
@@ -279,6 +282,11 @@ export default function AccountScreen() {
     name: accountName,
     subtitle: accountSubtitle,
   } = getAccountDisplay(user, isGuest);
+  const {
+    scaleStyle: profileScaleStyle,
+    handlePressIn: handleProfilePressIn,
+    handlePressOut: handleProfilePressOut,
+  } = usePressScale({ pressedScale: 0.985 });
 
   return (
     <View className="flex-1 bg-systemBackground">
@@ -288,12 +296,14 @@ export default function AccountScreen() {
       />
       <SettingsScreen automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled">
         {(user || isGuest) && (
-          <Pressable
+          <AnimatedPressable
             onPress={() => router.push('/(account)/profile')}
+            onPressIn={handleProfilePressIn}
+            onPressOut={handleProfilePressOut}
             accessibilityRole="button"
             accessibilityLabel={`${accountName}, ${accountSubtitle}`}
-            style={({ pressed }) => [cardSurfaceStyle, { opacity: pressed ? 0.85 : 1 }]}
-            className="mx-4 mb-4 flex-row items-center gap-3 p-3.5"
+            style={[cardSurfaceStyle, profileScaleStyle]}
+            className="mx-4 mb-4 flex-row items-center gap-3 p-3.5 active:opacity-90"
           >
             <View className="h-11 w-11 items-center justify-center overflow-hidden rounded-full bg-brand">
               <GradientGlassSurface shape="circle" />
@@ -318,7 +328,7 @@ export default function AccountScreen() {
               size={13}
               color="tertiaryLabel"
             />
-          </Pressable>
+          </AnimatedPressable>
         )}
 
         <Pressable

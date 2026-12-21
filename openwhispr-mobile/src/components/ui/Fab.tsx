@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Animated as RNAnimated, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useIsFocused } from 'expo-router/react-navigation';
 import Animated, {
@@ -17,6 +17,7 @@ import { TAB_BAR_CLEARANCE } from '@/components/ui/tabBarClearance';
 import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 import { BRAND } from '@/config/colors';
 import { useThemePalette } from '@/hooks/useThemePalette';
+import { usePressScale, useReducedMotionFlag } from '@/hooks/useMotion';
 import { safeHaptics } from '@/lib/utils';
 
 const SIZE = 56;
@@ -61,14 +62,29 @@ export function Fab({
   const right = FAB_RIGHT + useReadableInset();
   const hasMenu = (actions?.length ?? 0) > 0;
   const [open, setOpen] = useState(false);
+  const [menuMounted, setMenuMounted] = useState(false);
+  const reducedMotion = useReducedMotionFlag();
+  const { scaleStyle, handlePressIn, handlePressOut } = usePressScale({ pressedScale: 0.92 });
   const progress = useSharedValue(0);
 
   useEffect(() => {
+    if (open) {
+      setMenuMounted(true);
+    }
+    if (reducedMotion) {
+      progress.value = open ? 1 : 0;
+      if (!open) setMenuMounted(false);
+      return;
+    }
     progress.value = withTiming(open ? 1 : 0, {
-      duration: open ? 220 : 160,
+      duration: open ? 230 : 160,
       easing: open ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
     });
-  }, [open, progress]);
+    if (!open && menuMounted) {
+      const timer = setTimeout(() => setMenuMounted(false), 170);
+      return () => clearTimeout(timer);
+    }
+  }, [open, progress, reducedMotion, menuMounted]);
 
   const handleFabPress = () => {
     safeHaptics('light');
@@ -112,9 +128,9 @@ export function Fab({
         />
       )}
 
-      {open && (
+      {menuMounted && (
         <GlassContainer
-          pointerEvents="box-none"
+          pointerEvents={open ? 'box-none' : 'none'}
           style={[StyleSheet.absoluteFill, styles.menuLayer]}
         >
           {actions?.map((action, index) => (
@@ -130,28 +146,33 @@ export function Fab({
         </GlassContainer>
       )}
 
-      <View
-        style={{
-          position: 'absolute',
-          right,
-          bottom: BOTTOM,
-          width: SIZE,
-          height: SIZE,
-          borderRadius: SIZE / 2,
-          backgroundColor: BRAND,
-          alignItems: 'center',
-          justifyContent: 'center',
-          shadowColor: '#000',
-          shadowOffset: { width: 0, height: 6 },
-          shadowOpacity: 0.28,
-          shadowRadius: 10,
-          elevation: 9999,
-          zIndex: 9999,
-        }}
+      <RNAnimated.View
+        style={[
+          {
+            position: 'absolute',
+            right,
+            bottom: BOTTOM,
+            width: SIZE,
+            height: SIZE,
+            borderRadius: SIZE / 2,
+            backgroundColor: BRAND,
+            alignItems: 'center',
+            justifyContent: 'center',
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: 6 },
+            shadowOpacity: 0.28,
+            shadowRadius: 10,
+            elevation: 9999,
+            zIndex: 9999,
+          },
+          scaleStyle,
+        ]}
       >
         <GradientGlassSurface shape="circle" />
         <Pressable
           onPress={handleFabPress}
+          onPressIn={handlePressIn}
+          onPressOut={handlePressOut}
           accessibilityRole="button"
           accessibilityLabel={hasMenu && open ? 'Close menu' : accessibilityLabel}
           accessibilityState={hasMenu ? { expanded: open } : undefined}
@@ -161,14 +182,14 @@ export function Fab({
             borderRadius: SIZE / 2,
             alignItems: 'center',
             justifyContent: 'center',
-            opacity: pressed ? 0.85 : 1,
+            opacity: pressed ? 0.9 : 1,
           })}
         >
           <Animated.View style={iconStyle}>
             <BrandDiscMark icon={icon} mdIcon={mdIcon} />
           </Animated.View>
         </Pressable>
-      </View>
+      </RNAnimated.View>
     </>
   );
 }
@@ -204,7 +225,7 @@ function MiniAction({ action, index, progress, right, onPress }: MiniActionProps
     const local = Math.max(0, Math.min(1, (progress.value - start) / span));
     return {
       opacity: local,
-      transform: [{ translateY: (1 - local) * 14 }],
+      transform: [{ translateY: (1 - local) * 14 }, { scale: 0.9 + local * 0.1 }],
     };
   });
 

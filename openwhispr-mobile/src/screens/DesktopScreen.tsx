@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Animated, Pressable, ScrollView, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
@@ -15,6 +15,9 @@ import {
   type DesktopLinkResult,
 } from '@/lib/desktopLinkApi';
 import { safeHaptics } from '@/lib/utils';
+import { usePopScale, usePressScale } from '@/hooks/useMotion';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 type EmailState =
   | { kind: 'idle' }
@@ -61,6 +64,7 @@ export default function DesktopScreen() {
   const canEmail = !requiresRealAccount(user) && Boolean(user?.email);
   const [emailState, setEmailState] = useState<EmailState>({ kind: 'idle' });
   const [copied, setCopied] = useState(false);
+  const copyPopStyle = usePopScale(copied);
   // Set before the first await, so a second tap before the button re-renders disabled is dropped.
   const sendingRef = useRef(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -111,6 +115,11 @@ export default function DesktopScreen() {
 
   const sending = emailState.kind === 'sending';
   const sent = emailState.kind === 'sent';
+  const {
+    scaleStyle: emailButtonScale,
+    handlePressIn: handleEmailPressIn,
+    handlePressOut: handleEmailPressOut,
+  } = usePressScale({ pressedScale: 0.97, disabled: sending || sent });
 
   return (
     <View className="flex-1 bg-systemBackground">
@@ -142,17 +151,16 @@ export default function DesktopScreen() {
       >
         {canEmail ? (
           <View className="gap-2">
-            <Pressable
+            <AnimatedPressable
               testID="desktop-email-button"
               accessibilityRole="button"
               accessibilityState={{ disabled: sending || sent, busy: sending }}
               disabled={sending || sent}
               onPress={handleEmail}
-              style={({ pressed }) => ({
-                borderCurve: 'continuous',
-                opacity: pressed ? 0.85 : 1,
-              })}
-              className="relative h-[54px] flex-row items-center justify-center gap-2 overflow-hidden rounded-full bg-brand"
+              onPressIn={handleEmailPressIn}
+              onPressOut={handleEmailPressOut}
+              style={[{ borderCurve: 'continuous' }, emailButtonScale]}
+              className="relative h-[54px] flex-row items-center justify-center gap-2 overflow-hidden rounded-full bg-brand active:opacity-90"
             >
               <GradientGlassSurface />
               {sending ? (
@@ -165,7 +173,7 @@ export default function DesktopScreen() {
               ) : (
                 <Text className="text-[16px] font-semibold text-white">Email me the link</Text>
               )}
-            </Pressable>
+            </AnimatedPressable>
             <Text
               testID="desktop-email-note"
               className={`text-center text-[12px] ${emailState.kind === 'error' ? 'text-systemRed' : 'text-secondaryLabel'}`}
@@ -187,7 +195,11 @@ export default function DesktopScreen() {
           hitSlop={6}
           className="h-11 flex-row items-center justify-center gap-1.5 active:opacity-60"
         >
-          {copied ? <SystemIcon name="checkmark" mdName="Check" size={14} color="link" /> : null}
+          {copied ? (
+            <Animated.View style={copyPopStyle}>
+              <SystemIcon name="checkmark" mdName="Check" size={14} color="link" />
+            </Animated.View>
+          ) : null}
           <Text className="text-[16px] font-semibold text-link">
             {copied ? 'Link copied' : 'Copy download link'}
           </Text>

@@ -3,6 +3,7 @@ import { AccessibilityInfo, Animated, StyleSheet } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { useThemePalette } from '@/hooks/useThemePalette';
+import { SPRING_GENTLE, useReducedMotionFlag } from '@/hooks/useMotion';
 
 export type ToastType = 'success' | 'error' | 'info';
 
@@ -17,8 +18,10 @@ interface ToastProps {
 
 export function Toast({ message, visible, type = 'info', topOffset = 24, showId }: ToastProps) {
   const { palette, isDark } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
   const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(-20)).current;
+  const translateY = useRef(new Animated.Value(-16)).current;
+  const scale = useRef(new Animated.Value(0.95)).current;
 
   // The toast ignores touches, so VoiceOver would never reach it on its own.
   useEffect(() => {
@@ -27,19 +30,34 @@ export function Toast({ message, visible, type = 'info', topOffset = 24, showId 
 
   useEffect(() => {
     if (visible) {
+      if (reducedMotion) {
+        opacity.setValue(1);
+        translateY.setValue(0);
+        scale.setValue(1);
+        return;
+      }
       opacity.setValue(0);
-      translateY.setValue(-20);
+      translateY.setValue(-16);
+      scale.setValue(0.95);
       Animated.parallel([
-        Animated.timing(opacity, { toValue: 1, duration: 200, useNativeDriver: true }),
-        Animated.timing(translateY, { toValue: 0, duration: 200, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }),
+        Animated.spring(translateY, { toValue: 0, ...SPRING_GENTLE }),
+        Animated.spring(scale, { toValue: 1, ...SPRING_GENTLE }),
       ]).start();
     } else {
+      if (reducedMotion) {
+        opacity.setValue(0);
+        translateY.setValue(-10);
+        scale.setValue(0.96);
+        return;
+      }
       Animated.parallel([
         Animated.timing(opacity, { toValue: 0, duration: 150, useNativeDriver: true }),
         Animated.timing(translateY, { toValue: -10, duration: 150, useNativeDriver: true }),
+        Animated.timing(scale, { toValue: 0.96, duration: 150, useNativeDriver: true }),
       ]).start();
     }
-  }, [visible, showId, opacity, translateY]);
+  }, [visible, showId, opacity, translateY, scale, reducedMotion]);
 
   const icon =
     type === 'success'
@@ -58,7 +76,7 @@ export function Toast({ message, visible, type = 'info', topOffset = 24, showId 
         {
           top: topOffset,
           opacity,
-          transform: [{ translateY }],
+          transform: [{ translateY }, { scale }],
           backgroundColor: palette.surfacePrimary,
           borderColor: palette.borderDefault,
           ...(isDark ? styles.darkShadow : styles.lightShadow),

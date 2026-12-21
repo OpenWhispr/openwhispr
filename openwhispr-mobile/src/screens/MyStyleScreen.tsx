@@ -1,5 +1,5 @@
 import { useEffect, useMemo, type ReactNode } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Animated, Pressable, ScrollView, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
@@ -17,6 +17,9 @@ import { useConfigStore } from '@/store/useConfigStore';
 import { DEFAULT_KEYBOARD_TONE, toneLabel } from '@/lib/keyboardTone';
 import { safeHaptics } from '@/lib/utils';
 import { useCardSurfaceStyle } from '@/components/ui/cardShadow';
+import { usePressScale } from '@/hooks/useMotion';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
@@ -41,8 +44,9 @@ function StyleCard({
 }) {
   const router = useRouter();
   const cardSurfaceStyle = useCardSurfaceStyle();
+  const { scaleStyle, handlePressIn, handlePressOut } = usePressScale({ pressedScale: 0.98 });
   return (
-    <Pressable
+    <AnimatedPressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={detail ? `${title}, ${detail}` : title}
@@ -51,8 +55,10 @@ function StyleCard({
         safeHaptics('selection');
         router.push(href);
       }}
-      style={({ pressed }) => [cardSurfaceStyle, { opacity: pressed ? 0.85 : 1 }]}
-      className="flex-row items-center gap-4 p-4"
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      style={[cardSurfaceStyle, scaleStyle]}
+      className="flex-row items-center gap-4 p-4 active:opacity-90"
     >
       <View
         style={{ borderCurve: 'continuous' }}
@@ -76,7 +82,7 @@ function StyleCard({
         <Text className="text-[14px] leading-[19px] text-secondaryLabel">{description}</Text>
       </View>
       <SystemIcon name="chevron.right" mdName="ChevronRight" size={14} color="tertiaryLabel" />
-    </Pressable>
+    </AnimatedPressable>
   );
 }
 

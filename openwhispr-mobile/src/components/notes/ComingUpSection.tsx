@@ -1,4 +1,5 @@
-import { Pressable, View } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { Animated, Easing, Pressable, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { AttendeeStack } from '@/components/notes/AttendeeAvatars';
@@ -12,6 +13,9 @@ import {
 import { safeHaptics } from '@/lib/utils';
 import { CARD_RADIUS, CARD_SHADOW, useCardSurfaceStyle } from '@/components/ui/cardShadow';
 import { useThemePalette } from '@/hooks/useThemePalette';
+import { usePressScale, useReducedMotionFlag } from '@/hooks/useMotion';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 function NextMeetingCard({
   meeting,
@@ -23,6 +27,9 @@ function NextMeetingCard({
   onPress: () => void;
 }) {
   const { isDark } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
+  const { scaleStyle, handlePressIn, handlePressOut } = usePressScale({ pressedScale: 0.985 });
+  const dotPulse = useRef(new Animated.Value(1)).current;
   const { event } = meeting;
   const title = event.summary?.trim() || DEFAULT_MEETING_TITLE;
   const startsIn = meetingStartsIn(event, now);
@@ -30,19 +37,46 @@ function NextMeetingCard({
   const attendees = meetingAttendees(event);
   const hasNote = meeting.noteId != null;
 
+  useEffect(() => {
+    if (reducedMotion) {
+      dotPulse.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(dotPulse, {
+          toValue: 0.35,
+          duration: 1100,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(dotPulse, {
+          toValue: 1,
+          duration: 1100,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [dotPulse, reducedMotion]);
+
   return (
-    <Pressable
+    <AnimatedPressable
       testID="coming-up-card"
       accessibilityRole="button"
       accessibilityLabel={`${title}, ${startsIn}, ${range}`}
       accessibilityHint={hasNote ? 'Opens its note' : 'Starts a note for it'}
       onPress={onPress}
-      style={({ pressed }) => [
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      style={[
         { borderRadius: CARD_RADIUS, borderCurve: 'continuous' },
         !isDark && CARD_SHADOW,
-        { opacity: pressed ? 0.85 : 1 },
+        scaleStyle,
       ]}
-      className="bg-surface-primary"
+      className="bg-surface-primary active:opacity-90"
     >
       <View
         style={{ borderCurve: 'continuous' }}
@@ -51,7 +85,10 @@ function NextMeetingCard({
         {/* Calm desktop-aligned brand/surface header band */}
         <View className="flex-row items-center justify-between border-b border-brand-border bg-brand-surface px-4 py-2">
           <View className="flex-row items-center gap-1.5">
-            <View className="h-1.5 w-1.5 rounded-full bg-brand-solid" />
+            <Animated.View
+              style={{ opacity: dotPulse }}
+              className="h-1.5 w-1.5 rounded-full bg-brand-solid"
+            />
             <Text className="text-[12px] font-semibold text-brand-text">{startsIn}</Text>
           </View>
           <Text
@@ -77,7 +114,7 @@ function NextMeetingCard({
           <SystemIcon name="chevron.right" mdName="ChevronRight" size={14} color="tertiaryLabel" />
         </View>
       </View>
-    </Pressable>
+    </AnimatedPressable>
   );
 }
 

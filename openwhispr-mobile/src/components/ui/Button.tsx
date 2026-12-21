@@ -1,10 +1,13 @@
 import React from 'react';
-import { Pressable, ActivityIndicator, type ViewStyle } from 'react-native';
+import { Animated, Pressable, ActivityIndicator, type ViewStyle } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils';
 import { useThemePalette } from '@/hooks/useThemePalette';
+import { usePressScale } from '@/hooks/useMotion';
 import { GradientGlassSurface } from './GradientGlassSurface';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 const buttonVariants = cva(
   'flex flex-row items-center justify-center rounded-full font-medium transition-all active:opacity-80',
@@ -83,11 +86,20 @@ export function Button({
   disabled,
   children,
   style,
+  onPressIn,
+  onPressOut,
   ...props
 }: ButtonProps) {
   const { palette } = useThemePalette();
   const isDisabled = disabled || loading;
   const isGradient = (variant ?? 'default') === 'default';
+  const animatePress = variant !== 'link' && variant !== 'ghost' && typeof style !== 'function';
+  const { scaleStyle, handlePressIn, handlePressOut } = usePressScale({
+    pressedScale: 0.97,
+    disabled: Boolean(isDisabled) || !animatePress,
+    onPressIn,
+    onPressOut,
+  });
   const spinnerColor =
     variant === 'link'
       ? palette.brandText
@@ -95,23 +107,42 @@ export function Button({
         ? palette.textPrimary
         : palette.textOnSolid;
 
-  return (
-    <Pressable
-      className={cn(buttonVariants({ variant, size, className }), isDisabled && 'opacity-50')}
-      disabled={isDisabled}
-      style={
-        typeof style === 'function'
-          ? (state) => [isGradient && GRADIENT_SHADOW, style(state)]
-          : [isGradient && GRADIENT_SHADOW, style]
-      }
-      {...props}
-    >
+  const content = (
+    <>
       {isGradient ? <GradientGlassSurface /> : null}
       {loading ? (
         <ActivityIndicator size="small" color={spinnerColor} />
       ) : (
         <Text className={cn(textVariants({ variant, size }))}>{children}</Text>
       )}
-    </Pressable>
+    </>
+  );
+
+  if (typeof style === 'function') {
+    return (
+      <Pressable
+        className={cn(buttonVariants({ variant, size, className }), isDisabled && 'opacity-50')}
+        disabled={isDisabled}
+        onPressIn={onPressIn}
+        onPressOut={onPressOut}
+        style={(state) => [isGradient && GRADIENT_SHADOW, style(state)]}
+        {...props}
+      >
+        {content}
+      </Pressable>
+    );
+  }
+
+  return (
+    <AnimatedPressable
+      className={cn(buttonVariants({ variant, size, className }), isDisabled && 'opacity-50')}
+      disabled={isDisabled}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      style={[isGradient && GRADIENT_SHADOW, animatePress && scaleStyle, style]}
+      {...props}
+    >
+      {content}
+    </AnimatedPressable>
   );
 }
