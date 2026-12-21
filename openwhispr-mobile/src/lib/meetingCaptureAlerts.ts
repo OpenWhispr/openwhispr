@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Alert, AppState, Platform } from 'react-native';
-import { getNotificationStatus } from '@/lib/notifications';
+import { getNotificationStatus, requestNotifications } from '@/lib/notifications';
 import {
   PARTIAL_CAPTURE_TITLE,
   meetingCaptureAlert,
@@ -18,6 +18,10 @@ const CAPTURE_PAUSED_DELAY_SECONDS = 20;
 
 const CAPTURE_PAUSED_TITLE = 'Meeting recording paused';
 const CAPTURE_PAUSED_BODY = 'Open OpenWhispr to resume recording.';
+
+const NOTIFICATION_REASON_TITLE = 'Know when recording pauses';
+const NOTIFICATION_REASON_MESSAGE =
+  'A phone call or another app can pause a meeting recording. OpenWhispr can notify you so you can resume it.';
 
 type NotificationsModule = typeof import('expo-notifications');
 
@@ -76,6 +80,41 @@ export async function cancelCapturePausedNotification(id: string | null): Promis
   } catch {
     // Never delivered, or already dismissed.
   }
+}
+
+// The reason is on screen; a second meeting must not stack another over it.
+let notificationReasonOpen = false;
+
+/**
+ * Asks for the notification permission "recording paused" needs, the first time it could be
+ * asked: iOS only, and only while iOS has never shown its own prompt. The reason comes first, with
+ * the one button that leads to that prompt, so iOS's record of the answer is what keeps this from
+ * being asked twice.
+ */
+export async function requestCapturePausedPermission(): Promise<void> {
+  if (Platform.OS !== 'ios') return;
+  if (notificationReasonOpen || AppState.currentState !== 'active') return;
+  if ((await getNotificationStatus()) !== 'undetermined') return;
+  if (notificationReasonOpen) return;
+  notificationReasonOpen = true;
+  Alert.alert(NOTIFICATION_REASON_TITLE, NOTIFICATION_REASON_MESSAGE, [
+    {
+      text: 'Continue',
+      onPress: () => {
+        notificationReasonOpen = false;
+        requestNotifications().catch(() => undefined);
+      },
+    },
+  ]);
+}
+
+/** Asks for notification permission once a meeting is `recording` (see above). */
+export function useCapturePausedPermission(recording: boolean): void {
+  useEffect(() => {
+    if (!recording) return;
+    // A failed permission read asks nothing; the next meeting tries again.
+    requestCapturePausedPermission().catch(() => undefined);
+  }, [recording]);
 }
 
 /**

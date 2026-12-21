@@ -43,9 +43,13 @@ import {
   classifyClose,
   legItemPrefix,
   namespaceItemId,
+  jitteredDelayMs,
+  pcm16Samples,
   pcmBytesToMs,
+  pcmFrameMaxBytes,
   pcmTailCapBytes,
   shortLegBackoffMs,
+  splitPcm,
   RECONNECT_MAX_RETRIES,
   RECONNECT_INITIAL_DELAY_MS,
   RECONNECT_MAX_DELAY_MS,
@@ -70,6 +74,9 @@ const MAX_GEMINI_COMPLETED_SEGMENTS = 16;
 // bufferedAmount is undefined on RN, so batching sends at this cadence is the only
 // backpressure control available.
 const FLUSH_INTERVAL_MS = 150;
+// A token request with no answer by now is given up, so a stalled one can't hold a reconnect
+// or a rotation (which ignores its own leg closing meanwhile) for as long as the OS allows.
+const CREDENTIALS_TIMEOUT_MS = 12000;
 const WS_OPEN = 1; // WebSocket.OPEN, decoupled from the global so tests can inject a fake
 const AUDIBLE_COMMIT_RMS_FLOOR = 0.002;
 const AUDIBLE_COMMIT_PEAK_FLOOR = 0.006;
@@ -86,8 +93,14 @@ interface PcmAudibility {
   audible: boolean;
 }
 
-function computePcmStats(pcmBuffer: Buffer): PcmAudibility & { rms: number; peak: number } {
-  const sampleCount = Math.floor(pcmBuffer.length / 2);
+type PcmStats = PcmAudibility & { rms: number; peak: number };
+
+const isPcmAudible = (rms: number, peak: number): boolean =>
+  rms >= AUDIBLE_COMMIT_RMS_FLOOR || peak >= AUDIBLE_COMMIT_PEAK_FLOOR;
+
+function computePcmStats(pcmBuffer: Buffer): PcmStats {
+  const samples = pcm16Samples(pcmBuffer);
+  const sampleCount = samples.length;
   if (sampleCount === 0) {
     const nonZero = pcmBuffer.some((byte) => byte !== 0);
     return {
@@ -101,7 +114,7 @@ function computePcmStats(pcmBuffer: Buffer): PcmAudibility & { rms: number; peak
   let sumSquares = 0;
   let peak = 0;
   for (let i = 0; i < sampleCount; i++) {
-    const sample = Math.abs(pcmBuffer.readInt16LE(i * 2)) / 0x7fff;
+    const sample = Math.abs(samples[i]) / 0x7fff;
     if (sample > peak) peak = sample;
     sumSquares += sample * sample;
   }
@@ -111,7 +124,25 @@ function computePcmStats(pcmBuffer: Buffer): PcmAudibility & { rms: number; peak
     sumSquares,
     rms,
     peak,
-    audible: rms >= AUDIBLE_COMMIT_RMS_FLOOR || peak >= AUDIBLE_COMMIT_PEAK_FLOOR,
+    audible: isPcmAudible(rms, peak),
+  };
+}
+
+const isPcmLevel = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+// The levels native measured for a frame, on the scale computePcmStats uses. Null when the
+// frame carries none (a native build from before it measured them), so the frame is measured here.
+function pcmStatsFromFrame(frame: PcmFrame, byteLength: number): PcmStats | null {
+  const { rms, peak } = frame;
+  const sampleCount = Math.floor(byteLength / 2);
+  if (sampleCount === 0 || !isPcmLevel(rms) || !isPcmLevel(peak)) return null;
+  return {
+    sampleCount,
+    sumSquares: rms * rms * sampleCount,
+    rms,
+    peak,
+    audible: isPcmAudible(rms, peak),
   };
 }
 
@@ -344,11 +375,34 @@ export async function startRealtimeMeetingWs(
       : {}),
   });
 
-  const fetchOpenAiCredentials = async (): Promise<LegCredentials> => {
+  // Runs a token request under one deadline, however many calls it makes. The deadline ends the
+  // wait itself, so it holds even for a request that ignores its abort signal.
+  const withCredentialsTimeout = async <T>(
+    request: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        // No status, so a reconnect tries again. Rejected before the abort, whose own
+        // rejection of the request would otherwise be the error reported.
+        reject(new Error('Realtime token request timed out'));
+        controller.abort();
+      }, CREDENTIALS_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([request(controller.signal), timedOut]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  const fetchOpenAiCredentials = async (signal: AbortSignal): Promise<LegCredentials> => {
     try {
       const { clientSecret } = await api.post<TokenResponse>(
         '/api/openai-realtime-token',
         tokenBody(),
+        { signal },
       );
       return { transport: 'openai', clientSecret };
     } catch (error) {
@@ -368,12 +422,17 @@ export async function startRealtimeMeetingWs(
   const createStoppedError = (): Error & { status: number } =>
     Object.assign(new Error('session stopped'), { status: 499 });
 
-  const fetchLegCredentials = async (): Promise<LegCredentials> => {
+  const fetchLegCredentials = (): Promise<LegCredentials> =>
+    withCredentialsTimeout(fetchLegCredentialsWithin);
+
+  const fetchLegCredentialsWithin = async (signal: AbortSignal): Promise<LegCredentials> => {
     if (terminated) throw createStoppedError();
     if (!geminiFallbackActive && (opts.provider === 'gemini' || typeof api.get === 'function')) {
       if (!resolvedConfig) {
         try {
-          const cfg = await api.get<NoteRecordingConfigResponse>('/api/note-recording-config');
+          const cfg = await api.get<NoteRecordingConfigResponse>('/api/note-recording-config', {
+            signal,
+          });
           if (terminated) throw createStoppedError();
           const providers = Array.isArray(cfg?.providers) ? cfg.providers : [];
           const preferred = providers[0];
@@ -393,6 +452,7 @@ export async function startRealtimeMeetingWs(
           }
         } catch (error) {
           if (terminated) throw createStoppedError();
+          if (signal.aborted) throw error;
           if (isPermanentGeminiUnavailableError(error)) {
             resolvedConfig = { useGemini: false };
             geminiFallbackActive = true;
@@ -405,14 +465,18 @@ export async function startRealtimeMeetingWs(
       if (terminated) throw createStoppedError();
       if (resolvedConfig?.useGemini && !geminiFallbackActive) {
         try {
-          const geminiToken = await api.post<GeminiTokenResponse>('/api/gemini-live-token', {
-            purpose: 'meeting',
-            gatewayVersion: 1,
-            streams: 1,
-            meetingSessionId,
-            model: resolvedConfig.model || GEMINI_DEFAULT_MODEL,
-            ...(opts.language && opts.language !== 'auto' ? { language: opts.language } : {}),
-          });
+          const geminiToken = await api.post<GeminiTokenResponse>(
+            '/api/gemini-live-token',
+            {
+              purpose: 'meeting',
+              gatewayVersion: 1,
+              streams: 1,
+              meetingSessionId,
+              model: resolvedConfig.model || GEMINI_DEFAULT_MODEL,
+              ...(opts.language && opts.language !== 'auto' ? { language: opts.language } : {}),
+            },
+            { signal },
+          );
           if (terminated) throw createStoppedError();
           const gatewayUrl = geminiToken?.gatewayUrl ?? geminiToken?.websocketUrl;
           const gatewayToken =
@@ -433,6 +497,7 @@ export async function startRealtimeMeetingWs(
           geminiFallbackActive = true;
         } catch (error) {
           if (terminated) throw createStoppedError();
+          if (signal.aborted) throw error;
           if (shouldPropagateGeminiTokenError(error)) {
             throw transcriptionPolicyErrorFromApiError(error) ?? error;
           }
@@ -443,7 +508,7 @@ export async function startRealtimeMeetingWs(
       }
     }
     if (terminated) throw createStoppedError();
-    return fetchOpenAiCredentials();
+    return fetchOpenAiCredentials(signal);
   };
 
   // The leg whose message the reducer is handling, so a completed turn credits that leg.
@@ -607,6 +672,8 @@ export async function startRealtimeMeetingWs(
   let flushTimer: ReturnType<typeof setInterval> | null = null;
   let rotationTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectDelayTimer: ReturnType<typeof setTimeout> | null = null;
+  // Ends the reconnect backoff's current wait; null while none is running.
+  let wakeReconnectBackoff: (() => void) | null = null;
   let rotateDelayTimer: ReturnType<typeof setTimeout> | null = null;
   // Legs in a row the server closed within SHORT_LEG_MS of opening.
   let consecutiveShortLegs = 0;
@@ -654,11 +721,10 @@ export async function startRealtimeMeetingWs(
   // Per-frame audibility and energy sums computed once at enqueue so flush() avoids rescanning PCM bytes.
   const pendingChunkAudibility = new WeakMap<Buffer, PcmAudibility>();
 
-  const enqueuePcm = (buf: Buffer): void => {
+  const enqueuePcm = (buf: Buffer, stats: PcmStats): void => {
     const startMs = bytesToMs(capturedBytes);
     capturedBytes += buf.length;
     const endMs = bytesToMsCeil(capturedBytes);
-    const stats = computePcmStats(buf);
     if (callbacks.onAudioActivity && buf.length >= 2) {
       callbacks.onAudioActivity({ startMs, endMs, rms: stats.rms, peak: stats.peak });
     }
@@ -678,6 +744,7 @@ export async function startRealtimeMeetingWs(
   };
 
   const preRollMaxBytes = Math.ceil((SILENCE_GATE_PREROLL_MS * sampleRate * 2) / 1000);
+  const frameMaxBytes = pcmFrameMaxBytes(sampleRate);
 
   const flush = (): void => {
     const ws = currentWs;
@@ -745,31 +812,36 @@ export async function startRealtimeMeetingWs(
       if (meta) {
         meta.timeline.record(pcmBytesToMs(meta.sentBytes, sampleRate), payloadStartMs);
       }
-      if (meta?.transport === 'gemini') {
-        const pcm16k = resamplePcm16To16k(payload, sampleRate, meta.resampleState);
-        if (pcm16k.length > 0) {
-          ws.send(
-            JSON.stringify({
-              realtimeInput: {
-                audio: {
-                  data: pcm16k.toString('base64'),
-                  mimeType: `audio/pcm;rate=${GEMINI_SAMPLE_RATE}`,
+      // A reconnect's replay can be the whole ring, far more than one message should carry.
+      for (const frame of splitPcm(payload, frameMaxBytes)) {
+        if (meta?.transport === 'gemini') {
+          const pcm16k = resamplePcm16To16k(frame, sampleRate, meta.resampleState);
+          if (pcm16k.length > 0) {
+            ws.send(
+              JSON.stringify({
+                realtimeInput: {
+                  audio: {
+                    data: pcm16k.toString('base64'),
+                    mimeType: `audio/pcm;rate=${GEMINI_SAMPLE_RATE}`,
+                  },
                 },
-              },
-            }),
+              }),
+            );
+          }
+        } else {
+          ws.send(
+            JSON.stringify({ type: 'input_audio_buffer.append', audio: frame.toString('base64') }),
           );
         }
-      } else {
-        ws.send(
-          JSON.stringify({ type: 'input_audio_buffer.append', audio: payload.toString('base64') }),
-        );
+        // Counted as each frame goes out, so the leg's audio clock and its speech marks match
+        // what the server was sent even when a later frame's send throws.
+        if (meta) {
+          meta.sentBytes += frame.length;
+          if (audible) meta.audibleThroughBytes = meta.sentBytes;
+          if (gatewaySpeech) meta.gatewaySpeechThroughBytes = meta.sentBytes;
+        }
       }
-      if (meta) {
-        meta.sentUpToMs = bytesToMsCeil(capturedBytes);
-        meta.sentBytes += payload.length;
-        if (audible) meta.audibleThroughBytes = meta.sentBytes;
-        if (gatewaySpeech) meta.gatewaySpeechThroughBytes = meta.sentBytes;
-      }
+      if (meta) meta.sentUpToMs = bytesToMsCeil(capturedBytes);
     } catch {
       // Socket may have closed between the readyState check and send; drop the chunk.
       sendDroppedBytes += merged.length;
@@ -960,6 +1032,8 @@ export async function startRealtimeMeetingWs(
       clearTimeout(reconnectDelayTimer);
       reconnectDelayTimer = null;
     }
+    // A reconnect waiting out its backoff finds the session stopped now, not a delay later.
+    wakeReconnectBackoff?.();
     if (rotateDelayTimer) {
       clearTimeout(rotateDelayTimer);
       rotateDelayTimer = null;
@@ -1408,7 +1482,7 @@ export async function startRealtimeMeetingWs(
         if (isPermanentGeminiUnavailableError(error)) {
           geminiFallbackActive = true;
         }
-        const fallbackCreds = await fetchOpenAiCredentials();
+        const fallbackCreds = await withCredentialsTimeout(fetchOpenAiCredentials);
         if (terminated) throw createStoppedError();
         legIndex += 1;
         return connectLeg(fallbackCreds, createMeta('openai', legIndex));
@@ -1516,10 +1590,29 @@ export async function startRealtimeMeetingWs(
     runReconnect();
   };
 
+  const waitForReconnectBackoff = (delayMs: number): Promise<void> =>
+    new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (): void => {
+        if (timer) clearTimeout(timer);
+        if (wakeReconnectBackoff === finish) wakeReconnectBackoff = null;
+        resolve();
+      };
+      wakeReconnectBackoff = finish;
+      timer = setTimeout(finish, jitteredDelayMs(delayMs));
+    });
+
   // `first` is the session's first connect (a recorded meeting starts capture before any
   // socket): it only becomes an outage, for the callbacks, once an attempt has failed.
   const runReconnect = (first = false): void => {
     let announced = !first;
+    // The network coming back retries at once, where the backoff alone could sit out up to
+    // RECONNECT_MAX_DELAY_MS of a connection that already works.
+    const networkSub = Network.addNetworkStateListener((state) => {
+      if (state.isConnected !== false && state.isInternetReachable !== false) {
+        wakeReconnectBackoff?.();
+      }
+    });
     withRetry(
       async () => {
         // Bail once stopped so a stop() mid-backoff can't keep opening sockets / fetching
@@ -1538,6 +1631,7 @@ export async function startRealtimeMeetingWs(
         initialDelay: RECONNECT_INITIAL_DELAY_MS,
         maxDelay: RECONNECT_MAX_DELAY_MS,
         shouldRetry: (error) => !terminated && shouldRetryReconnect(error),
+        wait: waitForReconnectBackoff,
         onRetry: () => {
           if (announced || terminated) return;
           announced = true;
@@ -1546,6 +1640,7 @@ export async function startRealtimeMeetingWs(
       },
     )
       .then((ws) => {
+        networkSub.remove();
         reconnecting = false;
         if (terminated) {
           closeWs(ws); // resolved after stop() — abandon it
@@ -1556,6 +1651,7 @@ export async function startRealtimeMeetingWs(
         if (announced) callbacks.onReconnected?.();
       })
       .catch((error) => {
+        networkSub.remove();
         reconnecting = false;
         if (terminated) return;
         goTerminal(error, first && !announced); // 4xx token — utterances still preserved
@@ -1645,7 +1741,8 @@ export async function startRealtimeMeetingWs(
 
   const startCapture = async (): Promise<void> => {
     frameSub = addPcmFrameListener((frame: PcmFrame) => {
-      enqueuePcm(Buffer.from(frame.audio, 'base64'));
+      const buf = Buffer.from(frame.audio, 'base64');
+      enqueuePcm(buf, pcmStatsFromFrame(frame, buf.length) ?? computePcmStats(buf));
     });
     captureSub = addCaptureStateListener((event) => {
       callbacks.onCaptureState?.({ capturing: event.state === 'capturing', reason: event.reason });

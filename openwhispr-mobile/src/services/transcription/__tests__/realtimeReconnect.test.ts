@@ -8,6 +8,10 @@ import {
   applyLegOffset,
   shouldRotate,
   pcmTailCapBytes,
+  pcm16Samples,
+  pcmFrameMaxBytes,
+  splitPcm,
+  jitteredDelayMs,
   ROTATION_MS,
   ROTATE_ON_RECONNECT_THRESHOLD_MS,
   RECONNECT_MAX_RETRIES,
@@ -335,5 +339,85 @@ describe('reconnect constants', () => {
     expect(RECONNECT_INITIAL_DELAY_MS).toBe(1000);
     expect(RECONNECT_MAX_DELAY_MS).toBe(15000);
     expect(CONNECT_TIMEOUT_MS).toBe(15000);
+  });
+});
+
+describe('pcm16Samples', () => {
+  const reference = (pcm: Buffer): number[] => {
+    const out: number[] = [];
+    for (let i = 0; i + 1 < pcm.length; i += 2) out.push(pcm.readInt16LE(i));
+    return out;
+  };
+  // Every byte value in both halves of a sample, extremes included.
+  const pcmBytes = (): Buffer => {
+    const samples = [0, 1, -1, 255, 256, -256, 0x7fff, -0x8000, 12345, -12345];
+    const pcm = Buffer.alloc(samples.length * 2);
+    samples.forEach((sample, i) => pcm.writeInt16LE(sample, i * 2));
+    return pcm;
+  };
+
+  it('reads the samples readInt16LE reads, from a buffer decoded from base64', () => {
+    const pcm = Buffer.from(pcmBytes().toString('base64'), 'base64');
+    expect(Array.from(pcm16Samples(pcm))).toEqual(reference(pcm));
+    expect(Array.from(pcm16Samples(pcm))).toEqual([
+      0, 1, -1, 255, 256, -256, 0x7fff, -0x8000, 12345, -12345,
+    ]);
+  });
+
+  it('reads a buffer that starts at an odd byte offset', () => {
+    const backing = Buffer.alloc(64);
+    pcmBytes().copy(backing, 3);
+    const pcm = backing.subarray(3, 3 + 20);
+    expect(pcm.byteOffset % 2).toBe(1);
+    expect(Array.from(pcm16Samples(pcm))).toEqual(reference(pcm));
+  });
+
+  it('reads a buffer at an even, non-zero offset in place', () => {
+    const backing = Buffer.alloc(64);
+    pcmBytes().copy(backing, 6);
+    const pcm = backing.subarray(6, 6 + 20);
+    const samples = pcm16Samples(pcm);
+    expect(Array.from(samples)).toEqual(reference(pcm));
+    expect(samples.buffer).toBe(pcm.buffer);
+  });
+
+  it('leaves out a trailing odd byte, and reads nothing from a single byte', () => {
+    const pcm = Buffer.concat([pcmBytes(), Buffer.from([7])]);
+    expect(Array.from(pcm16Samples(pcm))).toEqual(reference(pcm));
+    expect(pcm16Samples(Buffer.from([7]))).toHaveLength(0);
+    expect(pcm16Samples(Buffer.alloc(0))).toHaveLength(0);
+  });
+});
+
+describe('splitPcm', () => {
+  it('keeps a buffer within the limit as it is', () => {
+    const pcm = Buffer.from([1, 2, 3, 4]);
+    expect(splitPcm(pcm, 4)).toEqual([pcm]);
+    expect(splitPcm(pcm, 4)[0]).toBe(pcm);
+  });
+
+  it('cuts a longer buffer into consecutive pieces that join back byte for byte', () => {
+    const pcm = Buffer.from(Array.from({ length: 1001 }, (_, i) => (i * 7) % 256));
+    const frames = splitPcm(pcm, 200);
+    expect(frames.map((frame) => frame.length)).toEqual([200, 200, 200, 200, 200, 1]);
+    expect(Buffer.concat(frames).equals(pcm)).toBe(true);
+  });
+
+  it('holds one second of PCM16 mono in a frame', () => {
+    expect(pcmFrameMaxBytes(24000)).toBe(48000);
+    expect(pcmFrameMaxBytes(16000)).toBe(32000);
+  });
+});
+
+describe('jitteredDelayMs', () => {
+  it('cuts a delay by up to half and never lengthens it', () => {
+    expect(jitteredDelayMs(15000, () => 0)).toBe(7500);
+    expect(jitteredDelayMs(15000, () => 0.5)).toBe(11250);
+    expect(jitteredDelayMs(15000, () => 0.999999)).toBe(15000);
+    for (let i = 0; i < 100; i++) {
+      const delay = jitteredDelayMs(1000);
+      expect(delay).toBeGreaterThanOrEqual(500);
+      expect(delay).toBeLessThanOrEqual(1000);
+    }
   });
 });

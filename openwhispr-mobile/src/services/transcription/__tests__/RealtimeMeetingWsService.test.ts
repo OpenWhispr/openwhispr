@@ -37,6 +37,7 @@ jest.mock('@/lib/captureLease', () => ({
 
 jest.mock('expo-network', () => ({
   getNetworkStateAsync: jest.fn(),
+  addNetworkStateListener: jest.fn(),
 }));
 
 jest.mock('../../../../modules/live-pcm-streaming/src', () => ({
@@ -154,10 +155,20 @@ function ageLeg(): void {
   jest.advanceTimersByTime(SHORT_LEG_MS);
 }
 
-function emitFrame(bytes: number[]): void {
+function emitFrame(bytes: number[], levels: Record<string, unknown> = {}): void {
   const calls = (addPcmFrameListener as jest.Mock).mock.calls;
-  const cb = calls[calls.length - 1]?.[0] as ((frame: { audio: string }) => void) | undefined;
-  cb?.({ audio: Buffer.from(bytes).toString('base64') });
+  const cb = calls[calls.length - 1]?.[0] as
+    | ((frame: { audio: string } & Record<string, unknown>) => void)
+    | undefined;
+  cb?.({ audio: Buffer.from(bytes).toString('base64'), ...levels });
+}
+
+/** The network listener the running reconnect registered. */
+function emitNetworkState(state: { isConnected?: boolean }): void {
+  const calls = (Network.addNetworkStateListener as jest.Mock).mock.calls;
+  (calls[calls.length - 1]?.[0] as ((event: { isConnected?: boolean }) => void) | undefined)?.(
+    state,
+  );
 }
 
 /** The native writer reports it could not keep the meeting's file. */
@@ -191,6 +202,9 @@ const completed = (itemId: string, transcript: string): WsMessage => ({
   transcript,
 });
 
+/** The session the latest boot() returned, for a helper that boots on a test's behalf. */
+let lastSession: Awaited<ReturnType<typeof startRealtimeMeetingWs>> | null = null;
+
 /** Boot a session and open its first leg. Returns the session + first leg. */
 async function boot(
   callbacks: Parameters<typeof startRealtimeMeetingWs>[1] = {},
@@ -201,6 +215,7 @@ async function boot(
   const leg1 = lastLeg();
   leg1.open();
   const session = await startPromise;
+  lastSession = session;
   return { session, leg1 };
 }
 
@@ -212,6 +227,7 @@ beforeEach(() => {
     model: 'gpt-4o-mini-transcribe',
   });
   (Network.getNetworkStateAsync as jest.Mock).mockReset().mockResolvedValue({ isConnected: true });
+  (Network.addNetworkStateListener as jest.Mock).mockReset().mockReturnValue({ remove: jest.fn() });
   (LivePCMStreaming.start as jest.Mock).mockReset().mockResolvedValue(undefined);
   (LivePCMStreaming.stop as jest.Mock).mockReset().mockResolvedValue(undefined);
   (addPcmFrameListener as jest.Mock).mockReset().mockReturnValue({ remove: jest.fn() });
@@ -2216,9 +2232,10 @@ describe("startRealtimeMeetingWs — timing for our own commit's turn", () => {
     const sendsAfterSilence = leg1.sent.length;
     expect(sendsAfterSilence).toBe(sendsAfterSpeech + 2);
 
-    // Speech resumes at capture 6000..7000 ms; pre-roll + speech are sent together.
+    // Speech resumes at capture 6000..7000 ms; the pre-roll and the speech go out in the same
+    // flush, a second to a message.
     await sendSeconds(1);
-    expect(leg1.sent.length).toBe(sendsAfterSilence + 1);
+    expect(leg1.sent.length).toBe(sendsAfterSilence + 2);
 
     // Server reports speech_started at leg offset 3000 ms (right after the 3 s sent
     // before suppression), which must map to capture 5000 ms (6000 ms minus the 1 s pre-roll chunk).
@@ -2240,6 +2257,446 @@ describe("startRealtimeMeetingWs — timing for our own commit's turn", () => {
     expect(resumed).toBeDefined();
     expect(resumed?.startMs).toBe(5000);
     expect(resumed?.endMs).toBe(6000);
+  });
+});
+
+describe('startRealtimeMeetingWs — reconnect backoff', () => {
+  const tokenCalls = (): number => (api.post as jest.Mock).mock.calls.length;
+
+  /** A live meeting whose leg dropped while offline, sitting in the backoff's 15 s steps. */
+  async function offlineInBackoff(): Promise<FakeWebSocket> {
+    const { leg1 } = await boot();
+    (Network.getNetworkStateAsync as jest.Mock).mockResolvedValue({ isConnected: false });
+    ageLeg();
+    leg1.serverClose(1006);
+    await flushMicro();
+    // 1 + 2 + 4 + 8 s at most, then 15 s a step.
+    await jest.advanceTimersByTimeAsync(20_000);
+    await flushMicro();
+    expect(lastLeg()).toBe(leg1);
+    return leg1;
+  }
+
+  it('retries as soon as the network listener reports a connection, not a backoff later', async () => {
+    const leg1 = await offlineInBackoff();
+    (Network.getNetworkStateAsync as jest.Mock).mockResolvedValue({ isConnected: true });
+
+    emitNetworkState({ isConnected: true });
+    await flushMicro();
+
+    const leg2 = lastLeg();
+    expect(leg2).not.toBe(leg1);
+    leg2.open();
+    await flushMicro();
+    emitFrame([5, 5]);
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+    expect(leg2.appendedBytes()).toBe(2);
+  });
+
+  it('keeps waiting when the listener reports the network still down', async () => {
+    const leg1 = await offlineInBackoff();
+    const samples = (Network.getNetworkStateAsync as jest.Mock).mock.calls.length;
+
+    emitNetworkState({ isConnected: false });
+    await flushMicro();
+
+    expect((Network.getNetworkStateAsync as jest.Mock).mock.calls.length).toBe(samples);
+    expect(lastLeg()).toBe(leg1);
+  });
+
+  it('listens to the network only while a reconnect runs', async () => {
+    const { leg1 } = await boot();
+    expect(Network.addNetworkStateListener).not.toHaveBeenCalled();
+
+    ageLeg();
+    leg1.serverClose(1006);
+    await flushMicro();
+    expect(Network.addNetworkStateListener).toHaveBeenCalledTimes(1);
+    const subscription = (Network.addNetworkStateListener as jest.Mock).mock.results[0].value as {
+      remove: jest.Mock;
+    };
+    expect(subscription.remove).not.toHaveBeenCalled();
+
+    lastLeg().open();
+    await flushMicro();
+    expect(subscription.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends a waiting reconnect at Stop without sitting out the backoff', async () => {
+    await offlineInBackoff();
+    const subscription = (Network.addNetworkStateListener as jest.Mock).mock.results[0].value as {
+      remove: jest.Mock;
+    };
+    const samples = (Network.getNetworkStateAsync as jest.Mock).mock.calls.length;
+
+    await lastSession?.stop();
+    await flushMicro();
+
+    expect(subscription.remove).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+    expect((Network.getNetworkStateAsync as jest.Mock).mock.calls.length).toBe(samples);
+  });
+
+  it('shortens each backoff step by up to half', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      const { leg1 } = await boot();
+      (api.post as jest.Mock).mockRejectedValue(new Error('network down'));
+      ageLeg();
+      leg1.serverClose(1006);
+      await flushMicro();
+      const afterFirst = tokenCalls();
+
+      // Half of the 1 s first step.
+      await jest.advanceTimersByTimeAsync(499);
+      expect(tokenCalls()).toBe(afterFirst);
+      await jest.advanceTimersByTimeAsync(1);
+      await flushMicro();
+      expect(tokenCalls()).toBe(afterFirst + 1);
+
+      // Half of the 2 s second step.
+      await jest.advanceTimersByTimeAsync(999);
+      expect(tokenCalls()).toBe(afterFirst + 1);
+      await jest.advanceTimersByTimeAsync(1);
+      await flushMicro();
+      expect(tokenCalls()).toBe(afterFirst + 2);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it('never waits longer than the nominal step', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0.999999);
+    try {
+      const { leg1 } = await boot();
+      (api.post as jest.Mock).mockRejectedValue(new Error('network down'));
+      ageLeg();
+      leg1.serverClose(1006);
+      await flushMicro();
+      const afterFirst = tokenCalls();
+
+      await jest.advanceTimersByTimeAsync(1000);
+      await flushMicro();
+      expect(tokenCalls()).toBe(afterFirst + 1);
+    } finally {
+      random.mockRestore();
+    }
+  });
+});
+
+describe('startRealtimeMeetingWs — a token request that never answers', () => {
+  const TOKEN_TIMEOUT_MS = 12_000;
+  const neverAnswers = (): Promise<never> => new Promise<never>(() => undefined);
+  const signalOf = (call: number): AbortSignal =>
+    ((api.post as jest.Mock).mock.calls[call][2] as { signal: AbortSignal }).signal;
+
+  it('gives a reconnect its token request up after 12 s and tries again', async () => {
+    const callbacks = { onError: jest.fn(), onReconnected: jest.fn() };
+    const { leg1 } = await boot(callbacks);
+    (api.post as jest.Mock).mockImplementationOnce(neverAnswers);
+
+    ageLeg();
+    leg1.serverClose(1006);
+    await flushMicro();
+    const stalled = (api.post as jest.Mock).mock.calls.length - 1;
+    expect(signalOf(stalled).aborted).toBe(false);
+
+    await jest.advanceTimersByTimeAsync(TOKEN_TIMEOUT_MS - 1);
+    expect(signalOf(stalled).aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    await flushMicro();
+    expect(signalOf(stalled).aborted).toBe(true);
+
+    // The retry's first backoff step, then a request that answers.
+    await jest.advanceTimersByTimeAsync(1000);
+    await flushMicro();
+    const leg2 = lastLeg();
+    expect(leg2).not.toBe(leg1);
+    leg2.open();
+    await flushMicro();
+    expect(callbacks.onReconnected).toHaveBeenCalledTimes(1);
+    expect(callbacks.onError).not.toHaveBeenCalled();
+    expect(LivePCMStreaming.stop).not.toHaveBeenCalled();
+  });
+
+  it('gives a rotation its token request up after 12 s and reconnects instead', async () => {
+    const callbacks = { onReconnecting: jest.fn(), onReconnected: jest.fn() };
+    const { leg1 } = await boot(callbacks);
+    (api.post as jest.Mock).mockImplementationOnce(neverAnswers);
+
+    await advanceToRotation();
+    await flushMicro();
+    expect(lastLeg()).toBe(leg1);
+    expect(callbacks.onReconnecting).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(TOKEN_TIMEOUT_MS);
+    await flushMicro();
+    expect(callbacks.onReconnecting).toHaveBeenCalledTimes(1);
+    const leg2 = lastLeg();
+    expect(leg2).not.toBe(leg1);
+    leg2.open();
+    await flushMicro();
+    expect(callbacks.onReconnected).toHaveBeenCalledTimes(1);
+    expect(LivePCMStreaming.stop).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unrecorded start whose first token request never answers', async () => {
+    (api.post as jest.Mock).mockImplementation(neverAnswers);
+    const start = startRealtimeMeetingWs({}, {}, { wsFactory });
+    const outcome = start.then(
+      () => 'started',
+      (error: Error) => error.message,
+    );
+
+    await jest.advanceTimersByTimeAsync(TOKEN_TIMEOUT_MS);
+    await flushMicro();
+
+    await expect(outcome).resolves.toBe('Realtime token request timed out');
+    expect(LivePCMStreaming.start).not.toHaveBeenCalled();
+  });
+
+  it('leaves no timer behind once the token arrives', async () => {
+    const { session, leg1 } = await boot();
+    const stopped = session.stop();
+    leg1.emit(commitEmpty);
+    await stopped;
+    expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+describe('startRealtimeMeetingWs — audio frames on the socket', () => {
+  const SAMPLE_RATE = 24000;
+  const FRAME_MAX_BYTES = SAMPLE_RATE * 2;
+  const speechStopped = (itemId: string, audioEndMs: number): WsMessage => ({
+    type: 'input_audio_buffer.speech_stopped',
+    item_id: itemId,
+    audio_end_ms: audioEndMs,
+  });
+
+  /** `bytes` of audible PCM16 whose content differs sample to sample. */
+  const audio = (bytes: number, seed: number): Buffer => {
+    const pcm = Buffer.alloc(bytes);
+    for (let i = 0; i + 1 < bytes; i += 2) {
+      pcm.writeInt16LE(((i * 31 + seed * 977) % 20000) - 10000, i);
+    }
+    return pcm;
+  };
+
+  const appended = (leg: FakeWebSocket): Buffer[] =>
+    leg.appends().map((append) => Buffer.from(append.audio as string, 'base64'));
+
+  it('replays a ring of several seconds as the same bytes, a second or less to a message', async () => {
+    const { session, leg1 } = await boot();
+    const first = audio(FRAME_MAX_BYTES, 1);
+    emitFrame([...first]);
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10); // capture 0..1 s reaches leg one
+    expect(appended(leg1)).toEqual([first]);
+    leg1.emit(speechStarted('a', 0));
+    leg1.emit(speechStopped('a', 1_000));
+    leg1.emit(completed('a', 'first second'));
+
+    ageLeg();
+    leg1.serverClose(1006);
+    await flushMicro();
+    // 3.75 s held while the socket is down, in frames that don't line up with a second.
+    const held = [audio(30_000, 2), audio(50_002, 3), audio(4_798, 4), audio(95_200, 5)];
+    for (const frame of held) emitFrame([...frame]);
+
+    const leg2 = lastLeg();
+    leg2.open();
+    await flushMicro();
+
+    const frames = appended(leg2);
+    expect(frames.map((frame) => frame.length)).toEqual([
+      FRAME_MAX_BYTES,
+      FRAME_MAX_BYTES,
+      FRAME_MAX_BYTES,
+      36_000,
+    ]);
+    expect(Buffer.concat(frames).equals(Buffer.concat(held))).toBe(true);
+
+    // The leg's clock still starts at the first byte it was sent, captured at 1 s, and runs
+    // through every frame of the replay.
+    leg2.emit(speechStarted('b', 500));
+    leg2.emit(speechStopped('b', 3_500));
+    leg2.emit(committed('b'));
+    leg2.emit(completed('b', 'replayed'));
+    expect(session.utterances()[1]).toMatchObject({
+      itemId: 'L2:b',
+      startMs: 1_500,
+      endMs: 4_500,
+    });
+    expect(session.capturedMs()).toBe(4_750);
+    expect(session.droppedMs()).toBe(0);
+    expect(session.droppedWindows()).toEqual([]);
+
+    // Everything the replay sent counts as sent: the next frame lands right after it.
+    const next = audio(4_800, 6);
+    emitFrame([...next]);
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+    expect(appended(leg2)[4]).toEqual(next);
+    leg2.emit(speechStarted('c', 3_750));
+    leg2.emit(completed('c', 'live again'));
+    expect(session.utterances()[2]).toMatchObject({ itemId: 'L2:c', startMs: 4_750 });
+  });
+
+  it('sends a flush of a second or less as the one message it always was', async () => {
+    const { leg1 } = await boot();
+    const frame = audio(FRAME_MAX_BYTES, 7);
+    emitFrame([...frame.subarray(0, 20_000)]);
+    emitFrame([...frame.subarray(20_000)]);
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+    expect(appended(leg1)).toEqual([frame]);
+  });
+
+  it("keeps the leg's clock on what the server was sent when a later frame's send throws", async () => {
+    const { session, leg1 } = await boot();
+    ageLeg();
+    leg1.serverClose(1006);
+    await flushMicro();
+    emitFrame([...audio(FRAME_MAX_BYTES, 1)]);
+    emitFrame([...audio(FRAME_MAX_BYTES, 2)]);
+    const leg2 = lastLeg();
+    const send = leg2.send.bind(leg2);
+    let sends = 0;
+    leg2.send = (data: string): void => {
+      sends += 1;
+      if (sends === 2) throw new Error('INVALID_STATE_ERR');
+      send(data);
+    };
+    leg2.open();
+    await flushMicro();
+
+    // The first second went out; the flush is reported lost whole, as a failed send always was.
+    expect(appended(leg2)).toHaveLength(1);
+    expect(session.droppedMs()).toBe(2_000);
+    expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 2_000 }]);
+
+    // Capture 2..3 s follows the one second the server holds, so its 1.5 s is capture 2.5 s.
+    emitFrame([...audio(FRAME_MAX_BYTES, 3)]);
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+    expect(appended(leg2)).toHaveLength(2);
+    leg2.emit(speechStarted('a', 1_500));
+    leg2.emit(completed('a', 'after the failed send'));
+    expect(session.utterances()[0]).toMatchObject({ startMs: 2_500 });
+  });
+});
+
+describe('startRealtimeMeetingWs — frame levels', () => {
+  /** What the service measured before native sent levels: readInt16LE over every sample. */
+  const referenceLevels = (pcm: Buffer): { rms: number; peak: number } => {
+    const sampleCount = Math.floor(pcm.length / 2);
+    let sumSquares = 0;
+    let peak = 0;
+    for (let i = 0; i < sampleCount; i++) {
+      const sample = Math.abs(pcm.readInt16LE(i * 2)) / 0x7fff;
+      if (sample > peak) peak = sample;
+      sumSquares += sample * sample;
+    }
+    return { rms: Math.sqrt(sumSquares / sampleCount), peak };
+  };
+
+  const mixedPcm = (): Buffer => {
+    const samples = [0, 1, -1, 300, -300, 0x7fff, -0x8000, 12345, -23456, 77];
+    const pcm = Buffer.alloc(samples.length * 2);
+    samples.forEach((sample, i) => pcm.writeInt16LE(sample, i * 2));
+    return pcm;
+  };
+
+  it('measures a frame without levels exactly as before', async () => {
+    const onAudioActivity = jest.fn();
+    await boot({ onAudioActivity }, { sampleRate: 100 });
+    const pcm = mixedPcm();
+
+    emitFrame([...pcm]);
+
+    const { rms, peak } = referenceLevels(pcm);
+    expect(onAudioActivity).toHaveBeenCalledWith({ startMs: 0, endMs: 100, rms, peak });
+    expect(peak).toBe(0x8000 / 0x7fff);
+  });
+
+  it("takes native's levels in place of its own measurement", async () => {
+    const onAudioActivity = jest.fn();
+    await boot({ onAudioActivity }, { sampleRate: 100 });
+
+    // Bytes that measure as silence, so the reported levels can only be native's.
+    emitFrame(new Array(200).fill(0), { rms: 0.25, peak: 0.5 });
+
+    expect(onAudioActivity).toHaveBeenCalledWith({ startMs: 0, endMs: 1000, rms: 0.25, peak: 0.5 });
+  });
+
+  it.each([
+    ['a missing peak', { rms: 0.25 }],
+    ['a missing rms', { peak: 0.5 }],
+    ['a level that is not a number', { rms: '0.25', peak: 0.5 }],
+    ['a NaN level', { rms: Number.NaN, peak: 0.5 }],
+    ['an infinite level', { rms: 0.25, peak: Number.POSITIVE_INFINITY }],
+    ['a negative level', { rms: -0.25, peak: 0.5 }],
+  ])('measures the frame itself given %s', async (_name, levels) => {
+    const onAudioActivity = jest.fn();
+    await boot({ onAudioActivity }, { sampleRate: 100 });
+    const pcm = mixedPcm();
+
+    emitFrame([...pcm], levels);
+
+    expect(onAudioActivity).toHaveBeenCalledWith({
+      startMs: 0,
+      endMs: 100,
+      ...referenceLevels(pcm),
+    });
+  });
+
+  // sampleRate 100 → 200 bytes a second.
+  const SECOND_BYTES = 200;
+  const loudSecond = (): number[] => {
+    const pcm = Buffer.alloc(SECOND_BYTES);
+    for (let i = 0; i < SECOND_BYTES; i += 2) pcm.writeInt16LE(8000, i);
+    return [...pcm];
+  };
+
+  /** Sends after 1 s of speech and then 5 s whose bytes are `second`, sent with `levels`. */
+  async function sendsAfterFiveSeconds(
+    second: number[],
+    levels: Record<string, unknown>,
+  ): Promise<number> {
+    const { leg1 } = await boot({}, { sampleRate: 100 });
+    emitFrame(loudSecond());
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+    const before = leg1.sent.length;
+    for (let i = 0; i < 5; i++) {
+      emitFrame(second, levels);
+      await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+    }
+    return leg1.sent.length - before;
+  }
+
+  it("gates silence on native's levels as it does on its own", async () => {
+    // The 2 s hangover is sent, the 3 s after it held back.
+    expect(await sendsAfterFiveSeconds(new Array(SECOND_BYTES).fill(0), {})).toBe(2);
+    expect(await sendsAfterFiveSeconds(loudSecond(), { rms: 0, peak: 0 })).toBe(2);
+  });
+
+  it("keeps sending audio native's levels call audible", async () => {
+    expect(await sendsAfterFiveSeconds(loudSecond(), {})).toBe(5);
+    expect(
+      await sendsAfterFiveSeconds(new Array(SECOND_BYTES).fill(0), { rms: 0.2, peak: 0.3 }),
+    ).toBe(5);
+  });
+
+  it("commits a tail native's levels call audible, and not one they call silent", async () => {
+    const stopAfterTail = async (levels: Record<string, unknown>): Promise<boolean> => {
+      const { session, leg1 } = await boot({}, { sampleRate: 100 });
+      emitFrame(new Array(SECOND_BYTES).fill(0), levels);
+      await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+      const stopping = session.stop();
+      await flushMicro();
+      leg1.emit(commitEmpty);
+      await stopping;
+      return leg1.didCommit();
+    };
+    expect(await stopAfterTail({ rms: 0.2, peak: 0.3 })).toBe(true);
+    expect(await stopAfterTail({ rms: 0, peak: 0 })).toBe(false);
+    expect(await stopAfterTail({})).toBe(false);
   });
 });
 

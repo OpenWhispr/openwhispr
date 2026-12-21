@@ -21,6 +21,7 @@ import {
   alertCloudMeetingCapture,
   alertIfPartialCapture,
   useCapturePausedNotification,
+  useCapturePausedPermission,
 } from '@/lib/meetingCaptureAlerts';
 import { reportCaptureInterrupted, reportMeetingFinished } from '@/lib/meetingCaptureTelemetry';
 import { registerActiveMeeting } from '@/lib/notes/activeMeeting';
@@ -998,6 +999,9 @@ export function MeetingSessionProvider({
       stop().catch(Sentry.captureException);
     },
   });
+
+  // Asked once audio is being captured, so it never lands on the microphone prompt.
+  useCapturePausedPermission(meetingActivityPhase === 'recording' && capturedSeconds > 0);
 
   // An ended cloud session never resumes, so it is never announced as paused.
   useCapturePausedNotification(

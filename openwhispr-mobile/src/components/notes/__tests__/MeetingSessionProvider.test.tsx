@@ -12,6 +12,7 @@ import {
   alertCloudMeetingCapture,
   alertIfPartialCapture,
   useCapturePausedNotification,
+  useCapturePausedPermission,
 } from '@/lib/meetingCaptureAlerts';
 import { useMeetingLiveActivity } from '@/hooks/useMeetingLiveActivity';
 import { alertMeetingStartFailed } from '@/lib/alerts';
@@ -118,6 +119,7 @@ jest.mock('@/lib/meetingCaptureAlerts', () => ({
   alertCloudMeetingCapture: jest.fn(),
   alertIfPartialCapture: jest.fn(),
   useCapturePausedNotification: jest.fn(),
+  useCapturePausedPermission: jest.fn(),
 }));
 
 jest.mock('@/lib/meetingCaptureTelemetry', () => ({
@@ -1240,6 +1242,24 @@ describe('MeetingSessionProvider', () => {
       expect(mockState.transitionStatus).toHaveBeenCalledWith(42, 'failed');
       expect(alertMeetingStartFailed).not.toHaveBeenCalled();
       expect(mockCloud.stop).not.toHaveBeenCalled();
+    });
+
+    it('asks for notification permission only once the meeting has captured audio', () => {
+      mockCloud.capturedSeconds = 0;
+      const view = renderProvider();
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(false);
+      act(() => {
+        session.startCloud(input);
+      });
+      // Still connecting: the microphone prompt may be up.
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(false);
+
+      act(() => {
+        mockCloud.capturedSeconds = 1;
+        view.rerender(providerTree());
+      });
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(true);
+      mockCloud.capturedSeconds = 30;
     });
 
     it('never announces a session that ended mid-meeting as paused', () => {

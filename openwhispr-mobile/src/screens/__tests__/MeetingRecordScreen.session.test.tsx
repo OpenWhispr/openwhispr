@@ -78,6 +78,7 @@ jest.mock('@/lib/meetingCaptureAlerts', () => ({
   alertCloudMeetingCapture: jest.fn(),
   alertIfPartialCapture: jest.fn(),
   useCapturePausedNotification: jest.fn(),
+  useCapturePausedPermission: jest.fn(),
 }));
 jest.mock('@/lib/meetingCaptureTelemetry', () => ({
   reportCaptureInterrupted: jest.fn(),

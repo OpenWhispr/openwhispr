@@ -36,6 +36,14 @@ export function shortLegBackoffMs(consecutiveShortLegs: number): number {
   );
 }
 
+/**
+ * A backoff delay cut by up to half, so clients cut off together don't all retry together.
+ * Never longer than `delayMs`: the capped backoff stays the longest a retry waits.
+ */
+export function jitteredDelayMs(delayMs: number, random: () => number = Math.random): number {
+  return Math.round(delayMs * (0.5 + random() * 0.5));
+}
+
 export const PCM_TAIL_SECONDS = 20;
 
 // PCM16 mono is 2 bytes/sample.
@@ -46,6 +54,38 @@ export function pcmTailCapBytes(sampleRate: number): number {
 /** How long `bytes` of PCM16 mono last, in ms, unrounded; callers pick the rounding. */
 export function pcmBytesToMs(bytes: number, sampleRate: number): number {
   return (bytes * 1000) / (sampleRate * 2);
+}
+
+/** The most PCM16 mono one socket message carries: one second. */
+export function pcmFrameMaxBytes(sampleRate: number): number {
+  return sampleRate * 2;
+}
+
+/** `pcm` cut into consecutive pieces of at most `maxBytes`, sharing its memory. */
+export function splitPcm(pcm: Buffer, maxBytes: number): Buffer[] {
+  if (pcm.length <= maxBytes) return [pcm];
+  const frames: Buffer[] = [];
+  for (let offset = 0; offset < pcm.length; offset += maxBytes) {
+    frames.push(pcm.subarray(offset, offset + maxBytes));
+  }
+  return frames;
+}
+
+const HOST_IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
+/**
+ * The whole little-endian PCM16 samples of `pcm`; a trailing odd byte is left out. A view over
+ * the buffer's own memory where the host can read it in place, else a decoded copy: a typed
+ * array can't start at an odd byte offset, and reads in the host's byte order.
+ */
+export function pcm16Samples(pcm: Buffer): Int16Array {
+  const sampleCount = Math.floor(pcm.length / 2);
+  if (HOST_IS_LITTLE_ENDIAN && pcm.byteOffset % 2 === 0) {
+    return new Int16Array(pcm.buffer, pcm.byteOffset, sampleCount);
+  }
+  const samples = new Int16Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) samples[i] = pcm.readInt16LE(i * 2);
+  return samples;
 }
 
 /** A stretch of captured audio, `[startMs, endMs)` on the capture clock. */

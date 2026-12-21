@@ -4,8 +4,10 @@ import { captureCoverage } from '@/lib/notes/meetingCapture';
 import {
   alertIfPartialCapture,
   cancelCapturePausedNotification,
+  requestCapturePausedPermission,
   scheduleCapturePausedNotification,
   useCapturePausedNotification,
+  useCapturePausedPermission,
 } from '../meetingCaptureAlerts';
 
 const mockSchedule = jest.fn();
@@ -286,6 +288,114 @@ describe('alertIfPartialCapture', () => {
   it('stays quiet when the whole meeting was recorded', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     alertIfPartialCapture(captureCoverage(1_795_000, 1_800_000));
+    expect(alert).not.toHaveBeenCalled();
+  });
+});
+
+describe('requestCapturePausedPermission', () => {
+  type AlertButton = { text: string; onPress?: () => void };
+  let alert: jest.SpyInstance;
+
+  const buttons = (call = 0): AlertButton[] => alert.mock.calls[call][2] as AlertButton[];
+  // Every test that raises the reason answers it, since the module remembers one on screen.
+  const pressContinue = (call = 0): void => buttons(call)[0].onPress?.();
+
+  beforeEach(() => {
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockGetNotificationStatus.mockResolvedValue('undetermined');
+    mockRequestNotifications.mockResolvedValue('granted');
+    setAppState('active');
+  });
+
+  it('gives the reason first and asks iOS only from its one button', async () => {
+    await requestCapturePausedPermission();
+
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0][0]).toBe('Know when recording pauses');
+    expect(alert.mock.calls[0][1]).toBe(
+      'A phone call or another app can pause a meeting recording. OpenWhispr can notify you so you can resume it.',
+    );
+    expect(buttons().map((button) => button.text)).toEqual(['Continue']);
+    expect(mockRequestNotifications).not.toHaveBeenCalled();
+
+    pressContinue();
+    expect(mockRequestNotifications).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['granted', 'denied', 'unavailable'])(
+    'asks nothing once iOS reads %s',
+    async (status) => {
+      mockGetNotificationStatus.mockResolvedValue(status);
+      await requestCapturePausedPermission();
+      expect(alert).not.toHaveBeenCalled();
+      expect(mockRequestNotifications).not.toHaveBeenCalled();
+    },
+  );
+
+  it('asks nothing off iOS, without reading the permission', async () => {
+    setPlatform('android');
+    await requestCapturePausedPermission();
+    expect(alert).not.toHaveBeenCalled();
+    expect(mockGetNotificationStatus).not.toHaveBeenCalled();
+  });
+
+  it('asks nothing while the app is not on screen', async () => {
+    setAppState('background');
+    await requestCapturePausedPermission();
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('does not stack a second reason over one still on screen', async () => {
+    await Promise.all([requestCapturePausedPermission(), requestCapturePausedPermission()]);
+    await requestCapturePausedPermission();
+    expect(alert).toHaveBeenCalledTimes(1);
+
+    pressContinue();
+    await requestCapturePausedPermission();
+    expect(alert).toHaveBeenCalledTimes(2);
+    pressContinue(1);
+  });
+
+  it('survives a permission request that fails', async () => {
+    mockRequestNotifications.mockRejectedValue(new Error('no native module'));
+    await requestCapturePausedPermission();
+    expect(() => pressContinue()).not.toThrow();
+    await Promise.resolve();
+  });
+});
+
+describe('useCapturePausedPermission', () => {
+  let alert: jest.SpyInstance;
+
+  beforeEach(() => {
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockGetNotificationStatus.mockResolvedValue('undetermined');
+    mockRequestNotifications.mockResolvedValue('granted');
+    setAppState('active');
+  });
+
+  it('asks when a meeting starts recording, not before and not again while it runs', async () => {
+    const view = renderHook(
+      ({ recording }: { recording: boolean }) => useCapturePausedPermission(recording),
+      { initialProps: { recording: false } },
+    );
+    await act(async () => {});
+    expect(mockGetNotificationStatus).not.toHaveBeenCalled();
+
+    view.rerender({ recording: true });
+    await act(async () => {});
+    expect(alert).toHaveBeenCalledTimes(1);
+
+    view.rerender({ recording: true });
+    await act(async () => {});
+    expect(alert).toHaveBeenCalledTimes(1);
+    (alert.mock.calls[0][2] as { onPress?: () => void }[])[0].onPress?.();
+  });
+
+  it('swallows a failed permission read', async () => {
+    mockGetNotificationStatus.mockRejectedValue(new Error('unreadable'));
+    renderHook(() => useCapturePausedPermission(true));
+    await act(async () => {});
     expect(alert).not.toHaveBeenCalled();
   });
 });
