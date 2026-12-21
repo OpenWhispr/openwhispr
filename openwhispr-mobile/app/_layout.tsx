@@ -369,6 +369,7 @@ export function RootStack({
             contentStyle: undefined,
             animation: 'slide_from_right',
             gestureEnabled: true,
+            fullScreenGestureEnabled: false,
           }}
         />
         {/* Sign-in keeps its gradient edge to edge and insets its own content. */}

@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Animated,
   Easing,
-  PanResponder,
   Pressable,
   StyleSheet,
   View,
   type LayoutChangeEvent,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useFocusEffect } from 'expo-router';
 import { Text } from '@/components/ui/Text';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
@@ -252,8 +252,8 @@ function ToneSliderCard({
   const progress = useRef(new Animated.Value(activeIndex / maxIndex)).current;
   const thumbScale = useRef(new Animated.Value(1)).current;
   const draggingRef = useRef(false);
+  const committedRef = useRef(false);
   const trackWidthRef = useRef(0);
-  const startXRef = useRef(0);
   const dragStartIndexRef = useRef(activeIndex);
   const lastIndexRef = useRef(activeIndex);
   const onPreviewRef = useRef(onPreviewChange);
@@ -313,65 +313,79 @@ function ToneSliderCard({
     [maxIndex, progress, reducedMotion],
   );
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 4,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: (evt) => {
-          const width = trackWidthRef.current;
-          if (width <= 0) return;
-          dragStartIndexRef.current = lastIndexRef.current;
-          setDragging(true);
-          const x = clamp(evt.nativeEvent.locationX - THUMB_SIZE / 2, 0, width);
-          startXRef.current = x;
-          const ratio = x / width;
-          progress.setValue(ratio);
-          const nextIndex = clamp(Math.round(ratio * maxIndex), 0, maxIndex);
-          if (nextIndex !== lastIndexRef.current) {
-            lastIndexRef.current = nextIndex;
-            safeHaptics('selection');
-            onPreviewRef.current(SLIDER_TONE_ORDER[nextIndex]);
-          }
-        },
-        onPanResponderMove: (_, gesture) => {
-          const width = trackWidthRef.current;
-          if (!draggingRef.current || width <= 0) return;
-          const x = clamp(startXRef.current + gesture.dx, 0, width);
-          const ratio = x / width;
-          progress.setValue(ratio);
-          const nextIndex = clamp(Math.round(ratio * maxIndex), 0, maxIndex);
-          if (nextIndex !== lastIndexRef.current) {
-            lastIndexRef.current = nextIndex;
-            safeHaptics('selection');
-            onPreviewRef.current(SLIDER_TONE_ORDER[nextIndex]);
-          }
-        },
-        onPanResponderRelease: () => {
-          if (!draggingRef.current) return;
-          setDragging(false);
-          snapAndCommit(lastIndexRef.current);
-        },
-        onPanResponderTerminate: () => {
-          if (!draggingRef.current) return;
-          setDragging(false);
-          const originalIndex = dragStartIndexRef.current;
-          lastIndexRef.current = originalIndex;
-          const toValue = originalIndex / maxIndex;
-          if (reducedMotion) {
-            progress.setValue(toValue);
-          } else {
-            Animated.spring(progress, {
-              toValue,
-              ...SPRING_INDICATOR,
-            }).start();
-          }
-          onPreviewRef.current(SLIDER_TONE_ORDER[originalIndex]);
-        },
-      }),
-    [maxIndex, progress, reducedMotion, setDragging, snapAndCommit],
-  );
+  const sliderGesture = useMemo(() => {
+    const updateFromX = (rawX: number) => {
+      const width = trackWidthRef.current;
+      if (width <= 0) return;
+      const x = clamp(rawX - THUMB_SIZE / 2, 0, width);
+      const ratio = x / width;
+      progress.setValue(ratio);
+      const nextIndex = clamp(Math.round(ratio * maxIndex), 0, maxIndex);
+      if (nextIndex !== lastIndexRef.current) {
+        lastIndexRef.current = nextIndex;
+        safeHaptics('selection');
+        onPreviewRef.current(SLIDER_TONE_ORDER[nextIndex]);
+      }
+    };
+
+    const pan = Gesture.Pan()
+      .activeOffsetX([-3, 3])
+      .failOffsetY([-20, 20])
+      .shouldCancelWhenOutside(false)
+      .runOnJS(true)
+      .onStart((event) => {
+        if (trackWidthRef.current <= 0) return;
+        dragStartIndexRef.current = lastIndexRef.current;
+        committedRef.current = false;
+        setDragging(true);
+        updateFromX(event.x);
+      })
+      .onUpdate((event) => {
+        if (!draggingRef.current) return;
+        updateFromX(event.x);
+      })
+      .onEnd(() => {
+        if (!draggingRef.current) return;
+        committedRef.current = true;
+        setDragging(false);
+        snapAndCommit(lastIndexRef.current);
+      })
+      .onFinalize(() => {
+        if (!draggingRef.current) return;
+        setDragging(false);
+        if (committedRef.current) return;
+        const originalIndex = dragStartIndexRef.current;
+        lastIndexRef.current = originalIndex;
+        const toValue = originalIndex / maxIndex;
+        if (reducedMotion) {
+          progress.setValue(toValue);
+        } else {
+          Animated.spring(progress, {
+            toValue,
+            ...SPRING_INDICATOR,
+          }).start();
+        }
+        onPreviewRef.current(SLIDER_TONE_ORDER[originalIndex]);
+      });
+
+    const tap = Gesture.Tap()
+      .maxDistance(12)
+      .runOnJS(true)
+      .onEnd((event, success) => {
+        const width = trackWidthRef.current;
+        if (!success || width <= 0) return;
+        const x = clamp(event.x - THUMB_SIZE / 2, 0, width);
+        const nextIndex = clamp(Math.round((x / width) * maxIndex), 0, maxIndex);
+        if (nextIndex !== lastIndexRef.current) {
+          safeHaptics('selection');
+        }
+        lastIndexRef.current = nextIndex;
+        onPreviewRef.current(SLIDER_TONE_ORDER[nextIndex]);
+        snapAndCommit(nextIndex);
+      });
+
+    return Gesture.Race(pan, tap);
+  }, [maxIndex, progress, reducedMotion, setDragging, snapAndCommit]);
 
   const handleTrackLayout = (event: LayoutChangeEvent) => {
     const nextWidth = event.nativeEvent.layout.width;
@@ -420,80 +434,81 @@ function ToneSliderCard({
           </View>
         </View>
 
-        <View
-          testID="tone-slider"
-          accessible
-          accessibilityRole="adjustable"
-          accessibilityLabel="Tone"
-          accessibilityValue={{
-            text: activeInfo.label,
-            min: 0,
-            max: maxIndex,
-            now: activeIndex,
-          }}
-          accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-          onAccessibilityAction={(event) => {
-            if (event.nativeEvent.actionName === 'increment' && activeIndex < maxIndex) {
-              handleStopPress(activeIndex + 1);
-            } else if (event.nativeEvent.actionName === 'decrement' && activeIndex > 0) {
-              handleStopPress(activeIndex - 1);
-            }
-          }}
-          style={[styles.sliderTouchArea, dimmedByRule && styles.sliderMuted]}
-          {...panResponder.panHandlers}
-        >
-          <View onLayout={handleTrackLayout} pointerEvents="none" style={styles.trackContainer}>
-            <View style={[styles.track, { backgroundColor: palette.surfaceTertiary }]}>
+        <GestureDetector gesture={sliderGesture}>
+          <View
+            testID="tone-slider"
+            accessible
+            accessibilityRole="adjustable"
+            accessibilityLabel="Tone"
+            accessibilityValue={{
+              text: activeInfo.label,
+              min: 0,
+              max: maxIndex,
+              now: activeIndex,
+            }}
+            accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+            onAccessibilityAction={(event) => {
+              if (event.nativeEvent.actionName === 'increment' && activeIndex < maxIndex) {
+                handleStopPress(activeIndex + 1);
+              } else if (event.nativeEvent.actionName === 'decrement' && activeIndex > 0) {
+                handleStopPress(activeIndex - 1);
+              }
+            }}
+            style={[styles.sliderTouchArea, dimmedByRule && styles.sliderMuted]}
+          >
+            <View onLayout={handleTrackLayout} pointerEvents="none" style={styles.trackContainer}>
+              <View style={[styles.track, { backgroundColor: palette.surfaceTertiary }]}>
+                {trackWidth > 0 ? (
+                  <Animated.View
+                    style={[
+                      styles.trackFill,
+                      {
+                        width: trackWidth,
+                        backgroundColor: palette.brandSolid,
+                        transform: [{ translateX: fillTranslateX }, { scaleX: progress }],
+                      },
+                    ]}
+                  />
+                ) : null}
+              </View>
+
+              {trackWidth > 0
+                ? SLIDER_TONE_ORDER.map((tone, index) => {
+                    const inset = TRACK_HEIGHT / 2;
+                    const usable = Math.max(0, trackWidth - inset * 2);
+                    const left = inset + (index / maxIndex) * usable - TICK_SIZE / 2;
+                    const passed = index <= activeIndex;
+                    return (
+                      <View
+                        key={tone}
+                        style={[
+                          styles.tick,
+                          {
+                            left,
+                            backgroundColor: passed ? palette.surfacePrimary : palette.textTertiary,
+                            opacity: passed ? 0.65 : 0.45,
+                          },
+                        ]}
+                      />
+                    );
+                  })
+                : null}
+
               {trackWidth > 0 ? (
                 <Animated.View
                   style={[
-                    styles.trackFill,
+                    styles.thumb,
                     {
-                      width: trackWidth,
-                      backgroundColor: palette.brandSolid,
-                      transform: [{ translateX: fillTranslateX }, { scaleX: progress }],
+                      backgroundColor: '#FFFFFF',
+                      borderColor: palette.brandSolid,
+                      transform: [{ translateX: thumbTranslateX }, { scale: thumbScale }],
                     },
                   ]}
                 />
               ) : null}
             </View>
-
-            {trackWidth > 0
-              ? SLIDER_TONE_ORDER.map((tone, index) => {
-                  const inset = TRACK_HEIGHT / 2;
-                  const usable = Math.max(0, trackWidth - inset * 2);
-                  const left = inset + (index / maxIndex) * usable - TICK_SIZE / 2;
-                  const passed = index <= activeIndex;
-                  return (
-                    <View
-                      key={tone}
-                      style={[
-                        styles.tick,
-                        {
-                          left,
-                          backgroundColor: passed ? palette.surfacePrimary : palette.textTertiary,
-                          opacity: passed ? 0.65 : 0.45,
-                        },
-                      ]}
-                    />
-                  );
-                })
-              : null}
-
-            {trackWidth > 0 ? (
-              <Animated.View
-                style={[
-                  styles.thumb,
-                  {
-                    backgroundColor: '#FFFFFF',
-                    borderColor: palette.brandSolid,
-                    transform: [{ translateX: thumbTranslateX }, { scale: thumbScale }],
-                  },
-                ]}
-              />
-            ) : null}
           </View>
-        </View>
+        </GestureDetector>
 
         <View className="mt-1 flex-row items-start justify-between">
           {SLIDER_TONE_ORDER.map((tone, index) => {

@@ -11,6 +11,33 @@ const mockReconcile = jest.fn(async () => {});
 let mockConfig: Record<string, unknown> | null = null;
 let mockActiveMode = 'cloud';
 
+jest.mock('react-native-gesture-handler', () => {
+  const makeGesture = () => {
+    const gesture: Record<string, unknown> = {};
+    for (const method of [
+      'activeOffsetX',
+      'failOffsetY',
+      'shouldCancelWhenOutside',
+      'maxDistance',
+      'runOnJS',
+      'onStart',
+      'onUpdate',
+      'onEnd',
+      'onFinalize',
+    ]) {
+      gesture[method] = () => gesture;
+    }
+    return gesture;
+  };
+  return {
+    Gesture: {
+      Pan: makeGesture,
+      Tap: makeGesture,
+      Race: () => makeGesture(),
+    },
+    GestureDetector: ({ children }: { children: React.ReactNode }) => children,
+  };
+});
 jest.mock('expo-router', () => ({
   useFocusEffect: (cb: () => void) => {
     const ReactModule = require('react');
