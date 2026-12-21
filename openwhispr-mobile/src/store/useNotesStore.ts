@@ -596,11 +596,13 @@ const finalizeMeetingNoteContent = async (
         const title = generatedTitle || (!canUseCloud ? deriveLocalTitle(transcriptText) : '');
         // Read again: the user may have named or deleted the note while the title was generated.
         const latest = notesRepository.getNoteById(noteId);
-        const stillUnnamed =
-          !!latest &&
-          !latest.deletedAt &&
-          (!keepNamedTitle || isRegenerableNoteTitle(latest.title));
-        if (title && stillUnnamed) notesRepository.updateNote(noteId, { title });
+        const titleUntouched = !!latest && !latest.deletedAt && latest.title === currentNote.title;
+        if (title && titleUntouched) {
+          notesRepository.updateNote(noteId, { title });
+          // Shown now, while the row still reads as a local change: an open editor that learned
+          // of it only after the push was acknowledged would take it for another device's edit.
+          useNotesStore.getState().loadNotes();
+        }
       }
     }
   }

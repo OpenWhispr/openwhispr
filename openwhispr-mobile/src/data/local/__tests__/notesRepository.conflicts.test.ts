@@ -771,6 +771,21 @@ describe('LocalNotesRepository.resolveConflictKeepBoth', () => {
     expect(repo.getPendingNotes().map((note) => note.id)).toEqual([copy.id]);
   });
 
+  it('keeps the meeting link, the legacy transcript text and the recording time on the copy', () => {
+    const { repo, db, local } = parked();
+    db.update(notes)
+      .set({ calendarEventId: 'event-1', transcript: 'legacy text', recordingStartedAt: 1234 })
+      .where(eq(notes.id, local.id))
+      .run();
+
+    expect(noteRow(db, repo.resolveConflictKeepBoth(local.id)!)).toMatchObject({
+      calendarEventId: 'event-1',
+      transcript: 'legacy text',
+      recordingStartedAt: 1234,
+      isPrivate: 0,
+    });
+  });
+
   it('copies the transcript and its speakers, without the recording', () => {
     const { repo, db, local } = parked();
     db.update(notes)

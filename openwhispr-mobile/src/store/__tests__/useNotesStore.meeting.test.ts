@@ -4386,6 +4386,72 @@ describe('summary status', () => {
     ]);
   });
 
+  it('keeps a title the user typed while the title was being generated', async () => {
+    mockConfigState.config.autoGenerateNoteTitle = true;
+    const meeting = {
+      id: 7,
+      title: 'Meeting',
+      content: '',
+      noteType: 'meeting',
+      diarizationEnabled: 0,
+      isPrivate: 0,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+      calendarEventId: null,
+      participants: null,
+    };
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue(meeting);
+    mockGenerateNoteTitle.mockImplementationOnce(async () => {
+      (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+        ...meeting,
+        title: 'Weekly sync with Dana',
+      });
+      return 'Generated meeting title';
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    expect(mockGenerateNoteTitle).toHaveBeenCalledTimes(1);
+    expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ title: expect.anything() }),
+    );
+  });
+
+  it('shows a generated title as soon as it is written', async () => {
+    mockConfigState.config.autoGenerateNoteTitle = true;
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Meeting',
+      content: '',
+      noteType: 'meeting',
+      diarizationEnabled: 0,
+      isPrivate: 0,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+      calendarEventId: null,
+      participants: null,
+    });
+    const summary = holdSummary();
+    const loadNotes = jest.fn();
+    useNotesStore.setState({ loadNotes });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    const update = notesRepository.updateNote as jest.Mock;
+    const titleWrite = update.mock.calls.findIndex(
+      ([, patch]) => patch.title === 'Generated meeting title',
+    );
+    const reloads = [...loadNotes.mock.invocationCallOrder];
+    summary.release('Notes.');
+    await summarySettled();
+
+    expect(titleWrite).toBeGreaterThanOrEqual(0);
+    expect(reloads.some((order) => order > update.mock.invocationCallOrder[titleWrite])).toBe(true);
+  });
+
   it('the on-device pipeline returns with the transcript while the summary is still being written', async () => {
     const summary = holdSummary();
 
