@@ -8,7 +8,6 @@ import type {
 import { canUseCalendar } from '@/lib/calendar/calendarAccountStatus';
 import {
   lacksNoteText,
-  parseChatQuery,
   type ChatCalendar,
   type ChatFollowUp,
   type ChatNotesPeriod,
@@ -122,8 +121,8 @@ export interface FoundNotes {
 
 export interface NotesLookup extends FoundNotes {
   /**
-   * Transcripts by note id, of the notes sent that have no text of their own or that matched in
-   * their transcript.
+   * Transcripts by note id: of every note looked at that has no text of its own (sent or passed
+   * over as empty), and of the notes sent that matched in their transcript or were carried over.
    */
   transcripts: Map<number, string>;
 }
@@ -233,26 +232,4 @@ export const lookupNotes = (
     }
   }
   return { ...found, transcripts };
-};
-
-export interface LookupContextInput {
-  question: string;
-  now: Date;
-  includePrivate: boolean;
-  maxNotes: number;
-}
-
-export interface LookupContext extends NotesLookup {
-  query: ChatQuery;
-  calendar: ChatCalendar;
-}
-
-/** The calendar and the notes a question is about, in one read. Throws when the notes can't be read. */
-export const lookupContext = (
-  { question, now, includePrivate, maxNotes }: LookupContextInput,
-  deps: LookupDeps = createDefaultLookupDeps(),
-): LookupContext => {
-  const query = parseChatQuery(question, now);
-  const calendar = lookupCalendar(deps, now);
-  return { query, calendar, ...lookupNotes({ query, includePrivate, maxNotes }, deps) };
 };

@@ -8,9 +8,10 @@ jest.mock('expo/fetch', () => ({
   fetch: jest.fn(),
 }));
 
+let mockAuthUser: { isAnonymous: boolean } | undefined;
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: {
-    getState: () => ({ sessionCookie: 'test-cookie' }),
+    getState: () => ({ sessionCookie: 'test-cookie', user: mockAuthUser }),
   },
 }));
 
@@ -21,6 +22,12 @@ jest.mock('../AgentStreamClient', () => ({
 jest.mock('../composerContext', () => ({
   dictationAgentUsesNotes: jest.fn(() => false),
   lookupComposerContext: jest.fn(() => null),
+  composerContextNotesReadable: jest.fn(() => true),
+}));
+
+const mockLoadCalendar = jest.fn(async () => {});
+jest.mock('@/store/useGoogleCalendarStore', () => ({
+  useGoogleCalendarStore: { getState: () => ({ accounts: [], load: mockLoadCalendar }) },
 }));
 
 jest.mock('@/lib/keyboardAgentSync', () => ({
@@ -74,7 +81,11 @@ import {
   isKeyboardAgentCancelled,
 } from '@/lib/keyboardAgentSync';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
-import { dictationAgentUsesNotes, lookupComposerContext } from '../composerContext';
+import {
+  composerContextNotesReadable,
+  dictationAgentUsesNotes,
+  lookupComposerContext,
+} from '../composerContext';
 import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
 import {
   generateForJob,
@@ -147,6 +158,8 @@ beforeEach(() => {
   mockIsKeyboardAgentCancelled.mockReturnValue(false);
   mockUsesNotes.mockReturnValue(false);
   mockLookupContext.mockReturnValue(null);
+  (composerContextNotesReadable as jest.Mock).mockReturnValue(true);
+  mockAuthUser = undefined;
 });
 
 // ---------------------------------------------------------------------------
@@ -1040,8 +1053,26 @@ it('retains multi-paragraph selectedText across follow_up and regenerate', async
 // ---------------------------------------------------------------------------
 
 describe('user context', () => {
-  const CONTEXT =
-    'NOW:\nThursday\n\nCALENDAR (next 48 hours):\n<calendar>\n- Standup · 2:00 PM–2:30 PM\n</calendar>';
+  const CONTEXT = {
+    text: 'NOW:\nThursday\n\nCALENDAR (next 48 hours):\n<calendar>\n- Standup · 2:00 PM–2:30 PM\n</calendar>',
+    noteIds: [7],
+  };
+  const mockNotesReadable = composerContextNotesReadable as jest.Mock;
+
+  async function composeWithContext(): Promise<void> {
+    mockUsesNotes.mockReturnValue(true);
+    mockLookupContext.mockReturnValue(CONTEXT);
+    const job = makeComposeJob();
+    mockStreamAgentText.mockResolvedValue("DRAFT\nI'm free after 2:30.");
+    mockReadKeyboardAgentJob.mockReturnValue(job);
+    await generateForJob(job, "Tell him I'm free after my 2pm", makeConfig().config);
+  }
+
+  async function sendFollowUp(): Promise<void> {
+    const job = makeComposeJob({ jobId: `${Date.now() + 1}-f`, kind: 'follow_up' });
+    mockReadKeyboardAgentJob.mockReturnValue(job);
+    await generateForJob(job, 'Make it friendlier', makeConfig().config);
+  }
 
   function promptOf(call: number): string {
     return mockStreamAgentText.mock.calls[call][0].systemPrompt ?? '';
@@ -1057,6 +1088,14 @@ describe('user context', () => {
     await generateForJob(job, "Tell him I'm free after my 2pm", makeConfig().config);
 
     expect(mockLookupContext).toHaveBeenCalledWith("Tell him I'm free after my 2pm");
+    // Decided on the route the request runs on, and with the calendar's accounts loaded.
+    expect(mockUsesNotes).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      undefined,
+      expect.objectContaining({ mode: 'openwhispr' }),
+    );
+    expect(mockLoadCalendar).toHaveBeenCalled();
     expect(promptOf(0)).toContain('USER CONTEXT:');
     expect(promptOf(0)).toContain('- Standup · 2:00 PM–2:30 PM');
   });
@@ -1107,6 +1146,32 @@ describe('user context', () => {
     expect(mockSaveAgentSessions).toHaveBeenLastCalledWith([
       expect.objectContaining({ userContext: CONTEXT }),
     ]);
+  });
+
+  it('stops sending it once the assistant may no longer read notes', async () => {
+    await composeWithContext();
+    mockUsesNotes.mockReturnValue(false);
+
+    await sendFollowUp();
+    // Turned back on, what was dropped stays dropped.
+    mockUsesNotes.mockReturnValue(true);
+    await handleAgentAction(
+      makeAction({ requestId: makeRequestId(Date.now() + 2) }),
+      makeConfig().config,
+    );
+
+    expect(promptOf(1)).not.toContain('USER CONTEXT:');
+    expect(promptOf(2)).not.toContain('USER CONTEXT:');
+  });
+
+  it('stops sending it once a note it quotes can no longer be sent', async () => {
+    await composeWithContext();
+    mockNotesReadable.mockReturnValue(false);
+
+    await sendFollowUp();
+
+    expect(mockNotesReadable).toHaveBeenCalledWith([7]);
+    expect(promptOf(1)).not.toContain('USER CONTEXT:');
   });
 });
 
@@ -1182,12 +1247,48 @@ describe('answers', () => {
         latestRequestId: null,
       },
     ]);
-    mockStreamAgentText.mockResolvedValue('DRAFT\nHello!');
+    mockStreamAgentText.mockResolvedValue('Answer\nHello!');
 
     await handleAgentAction(makeAction(), makeConfig().config);
 
+    // It keeps the prompt it started with, so its replies are never read for a first line.
+    expect(mockStreamAgentText.mock.calls[0][0].systemPrompt).not.toContain('RESPONSE TYPE');
     expect(mockWriteKeyboardAgentResult).toHaveBeenCalledWith(
-      expect.objectContaining({ versions: ['Hi!', 'Hello!'], dispositions: ['draft', 'draft'] }),
+      expect.objectContaining({
+        versions: ['Hi!', 'Answer\nHello!'],
+        dispositions: ['draft', 'draft'],
+      }),
+    );
+  });
+
+  it('asks for the same answer again, not a different one', async () => {
+    const job = makeComposeJob({ jobId: makeRequestId(Date.now()) });
+    mockStreamAgentText.mockResolvedValue('ANSWER\nAt 2 PM.');
+    mockReadKeyboardAgentJob.mockReturnValue(job);
+    await generateForJob(job, 'When is my next meeting?', makeConfig().config);
+
+    await handleAgentAction(
+      makeAction({ requestId: makeRequestId(Date.now() + 1) }),
+      makeConfig().config,
+    );
+
+    expect(mockStreamAgentText.mock.calls[1][0].messages.at(-1)).toEqual({
+      role: 'user',
+      content: 'Answer the same question again in different words. Keep every fact the same.',
+    });
+  });
+
+  it("gives onboarding's anonymous try drafts only", async () => {
+    mockAuthUser = { isAnonymous: true };
+    const job = makeComposeJob();
+    mockStreamAgentText.mockResolvedValue('Sounds good!');
+    mockReadKeyboardAgentJob.mockReturnValue(job);
+
+    await generateForJob(job, 'Reply that it sounds good', makeConfig().config);
+
+    expect(mockStreamAgentText.mock.calls[0][0].systemPrompt).not.toContain('RESPONSE TYPE');
+    expect(mockWriteKeyboardAgentResult).toHaveBeenCalledWith(
+      expect.objectContaining({ versions: ['Sounds good!'], dispositions: ['draft'] }),
     );
   });
 });

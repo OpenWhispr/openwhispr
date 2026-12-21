@@ -396,6 +396,16 @@ describe('readComposerDisposition', () => {
     ['DRAFT\nSee you at 2!', 'draft', 'See you at 2!'],
     ['ANSWER:\n\nAt 2 PM.', 'answer', 'At 2 PM.'],
     ['  DRAFT \r\nHi Sam,\n\nThanks.', 'draft', 'Hi Sam,\n\nThanks.'],
+    // What models write in place of the bare word.
+    ['draft\nhey, see you at 2', 'draft', 'hey, see you at 2'],
+    ['Answer\nAt 2 PM.', 'answer', 'At 2 PM.'],
+    ['**ANSWER**\nAt 2 PM.', 'answer', 'At 2 PM.'],
+    ['**Draft:**\nSee you at 2!', 'draft', 'See you at 2!'],
+    ['"DRAFT"\nSee you at 2!', 'draft', 'See you at 2!'],
+    ['ANSWER.\nAt 2 PM.', 'answer', 'At 2 PM.'],
+    ['ANSWER: At 2 PM.', 'answer', 'At 2 PM.'],
+    ['DRAFT: Hey Sam, see you at 2!', 'draft', 'Hey Sam, see you at 2!'],
+    ['\uFEFFANSWER\nAt 2 PM.', 'answer', 'At 2 PM.'],
   ])('reads %j', (reply, disposition, text) => {
     expect(readComposerDisposition(reply)).toEqual({ disposition, text });
   });
@@ -404,7 +414,7 @@ describe('readComposerDisposition', () => {
     ['a reply without the line', 'See you at 2!'],
     ['a draft that opens with the word', 'Answer the phone when Sam calls.'],
     ['the word in a sentence', 'ANSWER me by Friday please.'],
-    ['lowercase', 'answer\nAt 2 PM.'],
+    ['the word in another language', 'ENTWURF\nBis um 2!'],
   ])('takes %s as a draft of the whole reply', (_label, reply) => {
     expect(readComposerDisposition(reply)).toEqual({ disposition: 'draft', text: reply });
   });

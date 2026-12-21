@@ -25,6 +25,7 @@ import type { ChatMessage, ChatSource, ChatStep, ChatStepId } from './types';
 import { buildBudgetedChatPayload, resolveChatBudget } from './chatBudget';
 
 const CONTEXT_LIMIT_NOTE_CHAR_BUDGET = 3_000;
+
 export interface ChatTurnInput {
   question: string;
   history: ChatMessage[];
@@ -265,8 +266,7 @@ export async function runChatTurn(
       deps,
     ),
   );
-  const { transcripts } = found;
-  const { notes } = found;
+  const { notes, transcripts } = found;
   setStep({
     id: 'search',
     status: 'done',

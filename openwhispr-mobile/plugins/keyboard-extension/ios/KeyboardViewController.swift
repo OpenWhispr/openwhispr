@@ -2274,10 +2274,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// The agent review overlay: an alpha-swapped card (like recordingCanvas) at
   /// the existing keyboard height. Its top row mirrors the recording canvas (✕
-  /// dismiss / ✓ insert in the corners) with the "Ask for changes" follow-up
-  /// capsule centred between them; a scrollable read-only text view of the
-  /// generated text; a bottom bar with ↻ regenerate leading and the 1/N pager
-  /// centred. The header label is hidden by default and only surfaces to flash a
+  /// dismiss / ✓ insert in the corners, Copy in place of ✓ for an answer) with the
+  /// "Ask for changes" follow-up capsule centred between them; a scrollable read-only
+  /// text view of the generated text; a bottom bar with ↻ regenerate leading, the 1/N
+  /// pager centred and, for an answer, Insert trailing. The header label is hidden by default and only surfaces to flash a
   /// transient note (see flashAgentReviewNote), swapping out with the capsule.
   private func setupAgentReviewCanvas() {
     agentReviewCanvas.backgroundColor = .clear
@@ -6964,6 +6964,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isAgentActionInFlight = false
     isAgentRecordingActive = false
     agentReviewVersions = []
+    agentReviewAnswers = []
     if meetingRecording {
       showMeetingRecordingHint()
       logRecordMarker("handleDarwinStartFallback.meetingRecording")
@@ -7347,6 +7348,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     hideEmojiPanel()
     isAgentReviewShown = true
     applyKeyboardHeight()
+    // A note flashed just before the card was hidden never reset itself (its timer only acts on a
+    // shown card), so the capsule comes back here.
+    agentReviewNoteResetTimer?.invalidate()
+    agentReviewHeaderLabel.isHidden = true
+    agentReviewFollowUpButton.isHidden = false
     displayActiveAgentVersion()
     refreshAgentReviewControls()
     setProcessingCancelVisible(false)
@@ -7391,7 +7397,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard validateReview() else { return }
     playKeyClick()
     UIPasteboard.general.string = agentReviewTextView.text ?? ""
-    logRecordMarker("handleAgentReviewCopyTapped")
+    logRecordMarker("handleAgentReviewInsertTapped.copy")
     flashAgentReviewNote("Copied")
   }
 
@@ -7399,7 +7405,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     insertActiveAgentVersion()
   }
 
-  /// ✓ insert: drop the generated text into the field (natively replacing a
+  /// Insert: drop the generated text into the field (natively replacing a
   /// still-live selection), flash "Inserted", clear the result, return to idle.
   private func insertActiveAgentVersion() {
     guard validateReview() else { return }

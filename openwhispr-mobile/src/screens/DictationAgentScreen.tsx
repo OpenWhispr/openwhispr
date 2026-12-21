@@ -7,18 +7,26 @@ import { SettingsSwitch } from '@/components/ui/SettingsSwitch';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
+import { getDictationAgentName, isDictationAgentEnabled } from '@/lib/dictationAgent';
 import {
-  getDictationAgentName,
-  isChatEnabled,
-  isDictationAgentEnabled,
-} from '@/lib/dictationAgent';
-import { dictationAgentUsesNotes } from '@/services/agent/composerContext';
+  composerContextBlock,
+  dictationAgentUsesNotes,
+  type ComposerContextBlock,
+} from '@/services/agent/composerContext';
 import { useAuthStore } from '@/store/useAuthStore';
 import { safeHaptics } from '@/lib/utils';
 import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 
 const DEFAULT_AGENT_NAME = 'OpenWhispr';
+
+const USE_NOTES_BLOCKED: Record<ComposerContextBlock, string> = {
+  localMode: 'Not available in Local Mode, where your notes stay on this iPhone.',
+  chatOff: 'Turn on Chat to let your assistant use your notes and calendar.',
+  chatOnDevice:
+    'Not available while Chat runs on this iPhone, where your notes stay. Choose another AI for Chat in AI Models to use this.',
+  signIn: 'Sign in to let your assistant use your notes and calendar.',
+};
 
 export function DictationAgentScreen(): React.JSX.Element {
   const { palette } = useThemePalette();
@@ -51,20 +59,7 @@ export function DictationAgentScreen(): React.JSX.Element {
   const handleToggleUseNotes = useConfigToggle('dictationAgentUseNotes');
   const usesNotes = dictationAgentUsesNotes(config, activeMode, user);
   // Where the switch can't apply, it shows off and says why instead of taking taps.
-  const canUseNotes = dictationAgentUsesNotes(
-    config ? { ...config, dictationAgentUseNotes: true } : null,
-    activeMode,
-    user,
-  );
-  let useNotesDescription =
-    'Your assistant looks up your notes and the next two days of your calendar for what you ask, and sends what it finds with your request. Private notes are never sent.';
-  if (activeMode === 'private') {
-    useNotesDescription = 'Not available in Local Mode, where your notes stay on this iPhone.';
-  } else if (!isChatEnabled(config)) {
-    useNotesDescription = 'Turn on Chat to let your assistant use your notes and calendar.';
-  } else if (!canUseNotes) {
-    useNotesDescription = 'Sign in to let your assistant use your notes and calendar.';
-  }
+  const useNotesBlock = composerContextBlock(config, activeMode, user);
 
   const commitName = useCallback((): void => {
     const trimmed = nameValue.trim();
@@ -82,10 +77,10 @@ export function DictationAgentScreen(): React.JSX.Element {
         <View className="mx-4 mb-2 px-4">
           <Text className="text-[13px] text-secondaryLabel">
             Tap the wand on the OpenWhispr keyboard and say what to write, like a reply or a rewrite
-            of the selected text, or ask a question, like when your next meeting is. Your assistant
-            drafts or answers for you to insert, copy, regenerate or change. Saying its name while
-            dictating gives no command. It runs on the AI chosen for the Voice Assistant in AI
-            Models, whatever Dictation uses.
+            of the selected text. With OpenWhispr open in the background you can also ask a
+            question, like when your next meeting is. Your assistant drafts or answers for you to
+            insert, copy, regenerate or change. Saying its name while dictating gives no command. It
+            runs on the AI chosen for the Voice Assistant in AI Models, whatever Dictation uses.
           </Text>
         </View>
 
@@ -164,12 +159,16 @@ export function DictationAgentScreen(): React.JSX.Element {
             icon="note.text"
             mdIcon="NotebookText"
             title="Use My Notes and Calendar"
-            description={useNotesDescription}
+            description={
+              useNotesBlock
+                ? USE_NOTES_BLOCKED[useNotesBlock]
+                : 'When you ask about your schedule or something in your notes, your assistant looks up your meetings for the next two days and the notes that match, and sends them with your request to the AI chosen for it. Private notes are never sent.'
+            }
             rightElement={
               <SettingsSwitch
                 value={usesNotes}
                 onValueChange={handleToggleUseNotes}
-                disabled={!isAvailable || !canUseNotes}
+                disabled={!isAvailable || useNotesBlock !== null}
               />
             }
             showChevron={false}

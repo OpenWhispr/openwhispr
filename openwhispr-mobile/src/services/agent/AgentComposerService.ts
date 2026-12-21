@@ -15,7 +15,13 @@ import {
   readComposerDisposition,
   type ComposerDisposition,
 } from './composerPrompt';
-import { dictationAgentUsesNotes, lookupComposerContext } from './composerContext';
+import {
+  composerContextNotesReadable,
+  dictationAgentUsesNotes,
+  lookupComposerContext,
+  type ComposerContext,
+} from './composerContext';
+import type { AuthUser } from '@/lib/authClient';
 import type { KeyboardAgentJob } from '@/lib/keyboardAgentSync';
 import type { TextInferenceSnapshot } from '@/types';
 
@@ -41,6 +47,9 @@ const MAX_SESSION_VERSIONS = 5;
 export const MAX_WINDOW_TURNS = 8;
 
 const REGENERATE_INSTRUCTION = 'Write a different version of the same request.';
+// A different version of an answer must not be a different answer.
+const REGENERATE_ANSWER_INSTRUCTION =
+  'Answer the same question again in different words. Keep every fact the same.';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -61,10 +70,16 @@ export interface AgentSession {
   /** What each version is, in step with `versions`. Sessions saved before answers have none. */
   dispositions?: ComposerDisposition[];
   /**
-   * The calendar and notes looked up for the session's first instruction. Every later version is
-   * written from the same block, so versions don't disagree about the facts.
+   * Whether the session's replies say what they are (a draft or an answer). Set when it starts and
+   * kept, so every version is asked for and read the same way.
    */
-  userContext?: string;
+  answers?: boolean;
+  /**
+   * The calendar and notes looked up for the instruction the session started with. Later versions
+   * are written from the same block, so they don't disagree about the facts, for as long as it may
+   * still be sent (currentUserContext).
+   */
+  userContext?: ComposerContext;
   /** Unix ms of the last completed generation. Used for TTL pruning. */
   lastActivityAtMs: number;
   /** Latest requestId (jobId or action requestId) started for this session. */
@@ -89,10 +104,16 @@ export interface PersistedAgentSession {
   /** What each version is, in step with `versions`. Sessions saved before answers have none. */
   dispositions?: ComposerDisposition[];
   /**
-   * The calendar and notes looked up for the session's first instruction. Every later version is
-   * written from the same block, so versions don't disagree about the facts.
+   * Whether the session's replies say what they are (a draft or an answer). Set when it starts and
+   * kept, so every version is asked for and read the same way.
    */
-  userContext?: string;
+  answers?: boolean;
+  /**
+   * The calendar and notes looked up for the instruction the session started with. Later versions
+   * are written from the same block, so they don't disagree about the facts, for as long as it may
+   * still be sent (currentUserContext).
+   */
+  userContext?: ComposerContext;
   lastActivityAtMs: number;
   latestRequestId: string | null;
 }
@@ -142,7 +163,8 @@ function toPersisted(session: AgentSession): PersistedAgentSession {
     messages: session.messages,
     versions: session.versions,
     ...(session.dispositions && { dispositions: session.dispositions }),
-    ...(session.userContext !== undefined && { userContext: session.userContext }),
+    ...(session.answers && { answers: true }),
+    ...(session.userContext && { userContext: session.userContext }),
     lastActivityAtMs: session.lastActivityAtMs,
     latestRequestId: session.latestRequestId,
   };
@@ -268,20 +290,53 @@ function resolveLanguage(): string | undefined {
   return languages[0];
 }
 
-/**
- * The user's calendar and notes for a spoken instruction, when the assistant may read them.
- * The stores are required lazily: the auth store imports this module.
- */
-function resolveUserContext(instruction: string): string | null {
+// Required lazily: the auth store imports this module.
+function currentUser(): AuthUser | null {
   const { useAuthStore } = require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
+  return useAuthStore.getState().user;
+}
+
+/** Whether a session's requests may carry the user's notes and calendar right now. */
+function mayUseNotes(session: AgentSession): boolean {
   const { useProcessingModeStore } =
     require('@/store/useProcessingModeStore') as typeof import('@/store/useProcessingModeStore');
-  const allowed = dictationAgentUsesNotes(
+  return dictationAgentUsesNotes(
     useConfigStore.getState().config,
     useProcessingModeStore.getState().activeMode,
-    useAuthStore.getState().user,
+    currentUser(),
+    session.inferenceRoute,
   );
-  return allowed ? lookupComposerContext(instruction) : null;
+}
+
+/** The user's calendar and notes for the instruction a session starts with, when it may read them. */
+function lookupUserContext(session: AgentSession, instruction: string): ComposerContext | null {
+  if (!mayUseNotes(session)) return null;
+  // The calendar store is filled by the screens that show it, which a launch from the keyboard
+  // may not have opened. Its load reads this phone's copy before it first yields, so the accounts
+  // are there for the lookup; nothing here waits, which keeps a request's start in one step for
+  // the supersede rule.
+  const { useGoogleCalendarStore } =
+    require('@/store/useGoogleCalendarStore') as typeof import('@/store/useGoogleCalendarStore');
+  if (useGoogleCalendarStore.getState().accounts.length === 0) {
+    useGoogleCalendarStore
+      .getState()
+      .load()
+      .catch(() => undefined);
+  }
+  return lookupComposerContext(instruction);
+}
+
+/**
+ * The session's USER CONTEXT for a later request. It is dropped for good once it may no longer
+ * be sent: the switch, Chat or the mode changed since, or a note it quotes was deleted, made
+ * private or left with its team.
+ */
+function currentUserContext(session: AgentSession): string | undefined {
+  const context = session.userContext;
+  if (!context) return undefined;
+  if (mayUseNotes(session) && composerContextNotesReadable(context.noteIds)) return context.text;
+  session.userContext = undefined;
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -342,9 +397,19 @@ async function runGeneration(params: {
   userMessage: AgentMessage;
   systemPrompt: string;
   setKeyboardStatus: AgentComposerConfig['setKeyboardStatus'];
+  /** Whether the system prompt asked for a first line saying what the reply is. */
+  readsDisposition: boolean;
   commit: (versions: string[], dispositions: ComposerDisposition[]) => boolean;
 }): Promise<void> {
-  const { session, requestId, userMessage, systemPrompt, setKeyboardStatus, commit } = params;
+  const {
+    session,
+    requestId,
+    userMessage,
+    systemPrompt,
+    setKeyboardStatus,
+    readsDisposition,
+    commit,
+  } = params;
 
   session.inFlightController?.abort();
   session.latestRequestId = requestId;
@@ -381,10 +446,10 @@ async function runGeneration(params: {
 
   if (!isCurrentRequest(session, requestId)) return;
 
-  // A rewrite is never asked for a first line, so its reply is its text whatever it opens with.
-  const { disposition, text } = session.selectedText
-    ? { disposition: 'draft' as const, text: generatedText }
-    : readComposerDisposition(generatedText);
+  // A reply that wasn't asked for a first line is its text whatever it opens with.
+  const { disposition, text } = readsDisposition
+    ? readComposerDisposition(generatedText)
+    : { disposition: 'draft' as const, text: generatedText };
   const versions = [...session.versions, text].slice(-MAX_SESSION_VERSIONS);
   // Sessions saved before answers existed hold drafts only.
   const earlier = session.dispositions ?? session.versions.map((): ComposerDisposition => 'draft');
@@ -430,6 +495,8 @@ export async function generateForJob(
     // compose always gets a fresh session (idempotent: overwrite any stale one).
     sessions.get(sessionId)?.inFlightController?.abort();
     session = createSession(sessionId, agentRoute, selectedText);
+    // Onboarding's anonymous try is scripted around a draft to insert, so it gets no answers.
+    session.answers = !session.selectedText && !currentUser()?.isAnonymous;
   } else {
     const existing = getSession(sessionId);
     if (!existing) {
@@ -445,19 +512,19 @@ export async function generateForJob(
       : { role: 'user', content: instruction };
 
   if (kind === 'compose' && !session.selectedText) {
-    const userContext = resolveUserContext(instruction);
-    if (userContext) session.userContext = userContext;
+    session.userContext = lookupUserContext(session, instruction) ?? undefined;
   }
 
+  const rewrittenText = selectedText ?? session.selectedText;
   const systemPrompt = buildComposerSystemPrompt({
     tone,
     ...resolveDictionary(),
     contextBefore,
     contextAfter,
-    selectedText: selectedText ?? session.selectedText,
+    selectedText: rewrittenText,
     language: resolveLanguage(),
-    userContext: session.userContext,
-    allowAnswers: true,
+    userContext: currentUserContext(session),
+    allowAnswers: session.answers,
   });
 
   await runGeneration({
@@ -466,6 +533,7 @@ export async function generateForJob(
     userMessage,
     systemPrompt,
     setKeyboardStatus,
+    readsDisposition: !!session.answers && !rewrittenText,
     commit: (versions, dispositions) => {
       // Pre-write cancel checkpoint: the user tapped X on the "Writing" pill.
       // Drop the result before writing so the keyboard never shows a card for a
@@ -516,16 +584,23 @@ export async function handleAgentAction(
     ...resolveDictionary(),
     selectedText: session.selectedText,
     language: resolveLanguage(),
-    userContext: session.userContext,
-    allowAnswers: true,
+    userContext: currentUserContext(session),
+    allowAnswers: session.answers,
   });
 
   await runGeneration({
     session,
     requestId,
-    userMessage: { role: 'user', content: REGENERATE_INSTRUCTION },
+    userMessage: {
+      role: 'user',
+      content:
+        session.dispositions?.at(-1) === 'answer'
+          ? REGENERATE_ANSWER_INSTRUCTION
+          : REGENERATE_INSTRUCTION,
+    },
     systemPrompt,
     setKeyboardStatus,
+    readsDisposition: !!session.answers && !session.selectedText,
     commit: (versions, dispositions) => {
       // Pre-write cancel checkpoint: X on the "Writing" pill during a regenerate.
       // Drop before writing so a cancelled action never re-shows the card (the

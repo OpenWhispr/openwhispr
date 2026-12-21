@@ -5,7 +5,8 @@ import type {
   GoogleCalendarEvent,
   Note,
 } from '@/data';
-import { lookupCalendar, lookupContext, type LookupDeps } from '../lookupContext';
+import { parseChatQuery } from '@/lib/chat/chatContext';
+import { lookupCalendar, lookupNotes, type LookupDeps } from '../lookupContext';
 
 // Built with local-time constructors so assertions don't depend on the machine's timezone.
 const NOW = new Date(2026, 9, 22, 9, 0, 0);
@@ -51,18 +52,16 @@ const makeDeps = (overrides: Partial<LookupDeps> = {}): LookupDeps => ({
 });
 
 const lookup = (question: string, deps: LookupDeps, includePrivate = false) =>
-  lookupContext({ question, now: NOW, includePrivate, maxNotes: 2 }, deps);
+  lookupNotes({ query: parseChatQuery(question, NOW), includePrivate, maxNotes: 2 }, deps);
 
-describe('lookupContext', () => {
-  it('finds the notes a topic question names, and the calendar', () => {
+describe('lookupNotes', () => {
+  it('finds the notes a topic question names', () => {
     const deps = makeDeps();
     const found = lookup('What did we decide about pricing?', deps);
 
     expect(found.notes).toEqual([PRICING, ROADMAP]);
     expect(found.total).toBe(2);
     expect(found.period).toBeNull();
-    expect(found.calendar).toEqual([STANDUP]);
-    expect(found.query.terms).toContain('pricing');
     expect(deps.getCandidateNotes).toHaveBeenCalledWith(
       expect.arrayContaining(['pricing']),
       expect.objectContaining({ includePrivate: false, limit: 4 }),
