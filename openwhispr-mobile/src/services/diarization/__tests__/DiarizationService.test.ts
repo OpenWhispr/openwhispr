@@ -509,23 +509,65 @@ describe('processMeeting', () => {
       segments: texts.map((text, index) => ({ text, t0: index * 100, t1: index * 100 + 90 })),
     });
 
-    it('drops a known phantom line and a segment that is only a repeat, keeping the speech', async () => {
+    it('drops a known phantom line and keeps the speech', async () => {
       const { deps, calls } = makeDeps({
         transcribe: async () =>
-          utterances([
-            'Let us finalize the budget.',
-            'Thanks for watching!',
-            'no no no no no',
-            'and then I told him no no no no no',
-          ]),
+          utterances(['Let us finalize the budget.', 'Thanks for watching!', '[Music]']),
       });
 
       await processMeeting({ noteId: 1, wavUri: 'file://m.wav', skipDiarization: true }, deps);
 
       expect((calls.segments as Array<{ text: string }>).map((segment) => segment.text)).toEqual([
         'Let us finalize the budget.',
-        'and then I told him no no no no no',
       ]);
+    });
+
+    // No audio evidence here says whether a repeat was said or is a decoder loop.
+    it('keeps a repeat whole: a lone repeat, a chant, and a line that is mostly one phrase', async () => {
+      const spoken = [
+        'no no no no no',
+        'Defense! Defense! Defense! Defense! Defense! Defense!',
+        'and then I told him no no no no no',
+        'I said thank you thank you thank you thank you thank you thank you thank you',
+        'we want cake we want cake we want cake we want cake we want cake',
+      ];
+      const { deps, calls } = makeDeps({ transcribe: async () => utterances(spoken) });
+
+      await processMeeting({ noteId: 1, wavUri: 'file://m.wav', skipDiarization: true }, deps);
+
+      expect((calls.segments as Array<{ text: string }>).map((segment) => segment.text)).toEqual(
+        spoken,
+      );
+    });
+
+    it('keeps a recording that is only a repeat instead of failing with no speech', async () => {
+      const { deps, calls } = makeDeps({
+        transcribe: async () => utterances(['no no no no no', 'Thanks for watching!']),
+      });
+
+      await processMeeting({ noteId: 1, wavUri: 'file://m.wav', skipDiarization: true }, deps);
+
+      expect((calls.segments as Array<{ text: string }>).map((segment) => segment.text)).toEqual([
+        'no no no no no',
+      ]);
+    });
+
+    it('keeps every word of a diarized repeat', async () => {
+      const words = ['no', 'no', 'no', 'no', 'no', 'no'];
+      const { deps, calls } = makeDeps({
+        transcribe: async () => ({
+          text: words.join(' '),
+          duration: 5,
+          provider: 'local',
+          segments: words.map((text, index) => ({ text, t0: index * 50, t1: index * 50 + 40 })),
+        }),
+      });
+
+      await processMeeting({ noteId: 1, wavUri: 'file://m.wav', expectedSpeakerCount: 2 }, deps);
+
+      expect(
+        (calls.segments as Array<{ text: string }>).map((segment) => segment.text).join(' '),
+      ).toBe('no no no no no no');
     });
 
     it("drops a short fragment in a script the note's languages do not use", async () => {

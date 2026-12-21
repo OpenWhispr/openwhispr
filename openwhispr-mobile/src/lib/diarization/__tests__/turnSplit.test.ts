@@ -159,13 +159,63 @@ describe('splitMultiSpeakerTurn', () => {
 });
 
 describe('assignSpeakersToSegments with a shared turn', () => {
+  const twoSpeakers = [turn('speaker_0', 0, 14_000), turn('speaker_1', 14_000, 24_000)];
+  const shared = { text: FOUR, startMs: 4000, endMs: 24_000, sortOrder: 1, noteId: 4 };
+  const measuredAt = (...rows: { startMs: number; endMs: number }[]) => {
+    const keys = new Set(rows.map((item) => `${item.startMs}:${item.endMs}`));
+    return {
+      hasMeasuredSpeech: (item: { startMs: number; endMs: number }) =>
+        keys.has(`${item.startMs}:${item.endMs}`),
+    };
+  };
+
+  // A backfilled piece, a chunk, a commit's turn: the times are a window, not where each
+  // sentence was spoken, so the text stays whole.
+  it('never splits a row whose times are not its own measured speech', () => {
+    const unmarked = assignSpeakersToSegments([shared], twoSpeakers);
+    expect(unmarked).toEqual([{ ...shared, speakerLabel: null }]);
+
+    const marked = assignSpeakersToSegments([shared], twoSpeakers, {
+      hasMeasuredSpeech: () => false,
+    });
+    expect(marked).toEqual([{ ...shared, speakerLabel: null }]);
+  });
+
+  it('adds no rows when the speaker pass runs again over a split turn', () => {
+    // Each part is long enough, with two sentences and two speakers, to be split again.
+    const long = {
+      text: `${FOUR} ${FOUR}`,
+      startMs: 0,
+      endMs: 30_000,
+      sortOrder: 0,
+      noteId: 4,
+    };
+    const speakers = [
+      turn('speaker_0', 0, 8000),
+      turn('speaker_1', 8000, 22_000),
+      turn('speaker_0', 22_000, 30_000),
+    ];
+    const options = measuredAt(long);
+    const once = assignSpeakersToSegments([long], speakers, options);
+    expect(once.length).toBeGreaterThan(1);
+
+    // Without the check, the middle part splits again once a later pass hears two voices in it.
+    const laterPass = [turn('speaker_1', 8000, 15_000), turn('speaker_2', 15_000, 22_000)];
+    const middle = once.find((part) => part.speakerLabel === 'speaker_1');
+    expect(middle && splitMultiSpeakerTurn(middle, laterPass)).not.toBeNull();
+    for (const turns of [speakers, laterPass]) {
+      const again = assignSpeakersToSegments(once, turns, options);
+      expect(again.map(({ text, startMs, endMs }) => ({ text, startMs, endMs }))).toEqual(
+        once.map(({ text, startMs, endMs }) => ({ text, startMs, endMs })),
+      );
+    }
+  });
+
   it('returns a row per speaker and keeps the other fields on each', () => {
     const out = assignSpeakersToSegments(
-      [
-        { text: 'Hello there.', startMs: 0, endMs: 3000, sortOrder: 0, noteId: 4 },
-        { text: FOUR, startMs: 4000, endMs: 24_000, sortOrder: 1, noteId: 4 },
-      ],
-      [turn('speaker_0', 0, 14_000), turn('speaker_1', 14_000, 24_000)],
+      [{ text: 'Hello there.', startMs: 0, endMs: 3000, sortOrder: 0, noteId: 4 }, shared],
+      twoSpeakers,
+      measuredAt(shared),
     );
 
     expect(out.map((segment) => [segment.speakerLabel, segment.text])).toEqual([

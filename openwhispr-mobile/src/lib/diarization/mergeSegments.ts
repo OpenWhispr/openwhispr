@@ -1,3 +1,4 @@
+import { UNSPACED_SCRIPT } from '@/lib/unspacedScripts';
 import { endsWithSentence } from './sentenceBoundaries';
 
 export interface Word {
@@ -27,10 +28,6 @@ export interface MergedSegment {
 interface LabeledWord extends Word {
   speakerLabel: string;
 }
-
-/** Scripts written without spaces, where any token can open a new speaker's turn. */
-const UNSPACED_SCRIPT =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
 const ENDS_WITH_QUESTION = /[?？؟]["'”’)\]）」』】]*$/u;
 
@@ -119,6 +116,7 @@ export const mergeWordsWithSpeakers = (
 
   let prevLabel = turns[0]?.speakerLabel ?? 'speaker_0';
   const labeled: LabeledWord[] = words.map((word, index) => {
+    // In a script written without spaces any token can open a new speaker's turn.
     const continuesWord =
       index > 0 && word.startsWord === false && !UNSPACED_SCRIPT.test(word.text);
     const label = continuesWord ? prevLabel : (bestTurnLabel(word, turns) ?? prevLabel);

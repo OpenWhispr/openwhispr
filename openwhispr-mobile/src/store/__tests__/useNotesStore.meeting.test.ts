@@ -1401,6 +1401,88 @@ describe('meeting post-pass', () => {
       ]);
     });
 
+    describe('a turn two speakers share', () => {
+      const SHARED = 'Alpha one two. Bravo one two. Delta one two. Gamma one two.';
+      const twoVoices = {
+        speakerCount: 2,
+        segments: [
+          { start: 0, end: 14, speakerId: 0 },
+          { start: 14, end: 24, speakerId: 1 },
+        ],
+        embeddings: { 0: [1, 0], 1: [0, 1] },
+      };
+      const rows = (): [string, number, number, string | null][] =>
+        saved.map((row) => [row.text, row.startMs, row.endMs, row.speakerLabel]);
+
+      beforeEach(() => {
+        diarize.mockResolvedValue(twoVoices);
+      });
+
+      it("splits a live turn timed by the provider's own speech start and end, once", async () => {
+        await finalize({ utterances: [utterance(SHARED, 4000, 24_000)] });
+
+        const split = rows();
+        expect(split.map(([text, , , label]) => [text, label])).toEqual([
+          ['Alpha one two. Bravo one two.', 'speaker_0'],
+          ['Delta one two. Gamma one two.', 'speaker_1'],
+        ]);
+        expect([split[0][1], split[1][2]]).toEqual([4000, 24_000]);
+
+        // A later pass (launch recovery, a resumed backfill) adds no rows, whatever it hears.
+        filesOnDisk.add(RECORDING);
+        note = { ...note, sourceFile: RECORDING };
+        diarize.mockResolvedValue({
+          speakerCount: 3,
+          segments: [
+            { start: 4, end: 9, speakerId: 2 },
+            { start: 9, end: 14, speakerId: 0 },
+            { start: 14, end: 19, speakerId: 1 },
+            { start: 19, end: 24, speakerId: 2 },
+          ],
+          embeddings: { 0: [1, 0], 1: [0, 1], 2: [1, 1] },
+        });
+        await expect(
+          useNotesStore.getState().labelMeetingSpeakers(7, { utteranceTimed: true }),
+        ).resolves.toBe(true);
+
+        expect(diarize).toHaveBeenCalledTimes(2);
+        expect(rows().map(([text, startMs, endMs]) => [text, startMs, endMs])).toEqual(
+          split.map(([text, startMs, endMs]) => [text, startMs, endMs]),
+        );
+      });
+
+      it('keeps a turn whole when its times are an estimate', async () => {
+        await finalize({
+          utterances: [{ ...utterance(SHARED, 4000, 24_000), timingEstimated: true }],
+        });
+
+        expect(rows().map(([text, startMs, endMs]) => [text, startMs, endMs])).toEqual([
+          [SHARED, 4000, 24_000],
+        ]);
+      });
+
+      it('keeps a backfilled piece whole, and a merge after the speaker pass adds no copy', async () => {
+        mockCloudTranscribe.mockResolvedValue({ text: SHARED, duration: 20, provider: 'cloud' });
+
+        await finalize({
+          utterances: [utterance('Live.', 0, 2000)],
+          droppedWindows: [{ startMs: 4000, endMs: 24_000 }],
+        });
+
+        expect(rows().map(([text, startMs, endMs]) => [text, startMs, endMs])).toEqual([
+          ['Live.', 0, 2000],
+          [SHARED, 4000, 24_000],
+        ]);
+        expect(
+          meetingPostPass
+            .mergeTranscript(saved, [
+              { text: SHARED, startMs: 4000, endMs: 24_000, speakerLabel: null },
+            ])
+            .map((row) => row.text),
+        ).toEqual(['Live.', SHARED]);
+      });
+    });
+
     it('leaves the transcript alone when the model is missing', async () => {
       modelDownloaded = false;
 
@@ -3160,8 +3242,9 @@ describe('runMeetingPipeline', () => {
         ([request]) => request.temperature === 0.3,
       );
     const savedNothingToSummarize = (): void => {
+      // Not the plain input hash, which a note whose notes were emptied keeps.
       expect(notesRepository.updateNote).toHaveBeenCalledWith(7, {
-        enhancedAtContentHash: expect.any(String),
+        enhancedAtContentHash: expect.stringMatching(/^nothing-to-summarize:.+/),
       });
       expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
         7,
@@ -3177,27 +3260,29 @@ describe('runMeetingPipeline', () => {
       (notesRepository.getNoteById as jest.Mock).mockReturnValue(emptyMeeting());
     });
 
-    it('asks no model about a transcript under 20 words and records why there are no notes', async () => {
-      (notesRepository.getSegments as jest.Mock).mockReturnValue([
-        segment('Hello? Can you hear me? Testing.'),
-      ]);
+    it.each([
+      [
+        'a 15-word memo',
+        'Remind me to call the dentist on Friday and move the car before street cleaning.',
+      ],
+      ['a short Thai meeting', 'เราตกลงเลื่อนการเปิดตัวไปวันศุกร์ และสมชายจะส่งงบประมาณพรุ่งนี้'],
+      ['a greeting', 'Hello? Can you hear me? Testing.'],
+    ])('sends %s to the model, which decides', async (_, text) => {
+      (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(text)]);
+      (ReasoningService.processText as jest.Mock).mockResolvedValue({
+        text: 'Short notes.',
+        model: 'test',
+      });
 
       await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
 
-      expect(notesRequests()).toHaveLength(0);
-      expect(generateLocalMeetingNotes).not.toHaveBeenCalled();
-      savedNothingToSummarize();
-    });
-
-    it("summarizes a short transcript that has the user's own notes", async () => {
-      (notesRepository.getNoteById as jest.Mock).mockReturnValue(
-        emptyMeeting('Renewal is due in March.'),
+      const requests = notesRequests() as [{ text: string }][];
+      expect(requests).toHaveLength(1);
+      expect(requests[0][0].text).toContain(text);
+      expect(notesRepository.updateNote).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ enhancedContent: 'Short notes.' }),
       );
-      (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Hello? Testing.')]);
-
-      await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
-
-      expect(notesRequests()).toHaveLength(1);
     });
 
     it('saves no notes when the model answers that there is nothing to summarize', async () => {
@@ -3337,6 +3422,47 @@ describe('runMeetingPipeline', () => {
     expect(notesRepository.updateNote).toHaveBeenCalledWith(
       7,
       expect.objectContaining({ enhancedContent: 'Local notes' }),
+    );
+  });
+
+  it.each([
+    ['records nothing for a run that wrote no text, so the next run tries again', '', false],
+    ['records nothing to summarize for the marker', 'NOTHING_TO_SUMMARIZE', true],
+  ])('on this iPhone, %s', async (_, reply, recorded) => {
+    mockAuthState.user = signedInUser;
+    mockConfigState.config.inference = { notes: { mode: 'local' } };
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Planning Sync',
+      content: '',
+      noteType: 'meeting',
+      isPrivate: 0,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+    });
+    (notesRepository.getActions as jest.Mock).mockReturnValue([
+      { id: 1, name: 'Generate Notes', prompt: 'Transform this meeting.', isDefault: 1 },
+    ]);
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(SPOKEN)]);
+    (generateLocalMeetingNotes as jest.Mock).mockResolvedValue(reply);
+    jest
+      .spyOn(localReasoning, 'getLocalReasoningReadiness')
+      .mockResolvedValueOnce({ status: 'ready', tokenCounting: false });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+
+    expect(generateLocalMeetingNotes).toHaveBeenCalledTimes(1);
+    const hashWrites = (notesRepository.updateNote as jest.Mock).mock.calls.filter(
+      ([, updates]) => updates.enhancedAtContentHash !== undefined,
+    );
+    expect(hashWrites.map(([, updates]) => updates)).toEqual(
+      recorded
+        ? [{ enhancedAtContentHash: expect.stringMatching(/^nothing-to-summarize:.+/) }]
+        : [],
+    );
+    expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ enhancedContent: expect.anything() }),
     );
   });
 

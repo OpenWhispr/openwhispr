@@ -1,8 +1,5 @@
+import { UNSPACED_SCRIPT } from '@/lib/unspacedScripts';
 import type { WhisperSegment } from '../../types';
-
-/** Scripts written without spaces, whose tokens never open with one. */
-const UNSPACED_SCRIPT =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
 /**
  * whisper.cpp with `maxLen: 1` returns one segment per token, and a token that opens a word

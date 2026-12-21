@@ -466,7 +466,12 @@ export function useCloudMeeting({
       const filteredUtterances = session
         .utterances()
         .filter((u) => !droppedIds.has(u.itemId))
-        .map((u) => (trimmedTexts.has(u.itemId) ? { ...u, text: trimmedTexts.get(u.itemId)! } : u));
+        // A trimmed turn's times still span the words that were cut.
+        .map((u) =>
+          trimmedTexts.has(u.itemId)
+            ? { ...u, text: trimmedTexts.get(u.itemId)!, timingEstimated: true }
+            : u,
+        );
       return {
         utterances: filteredUtterances,
         droppedWindows: session.droppedWindows(),

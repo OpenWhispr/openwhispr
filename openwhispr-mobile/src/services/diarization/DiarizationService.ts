@@ -8,6 +8,7 @@ import {
 import { mergeWordsWithSpeakers } from '@/lib/diarization/mergeSegments';
 import { applyProvisional } from '@/lib/diarization/speakerState';
 import { evaluateMeetingTranscript } from '@/lib/notes/meetingHallucinationFilter';
+import { UNSPACED_SCRIPT } from '@/lib/unspacedScripts';
 import type { TranscriptionResponse, TranscriptionStatus } from '@/types';
 import type { NewSegment, NewSpeaker, Speaker } from '@/data/types';
 
@@ -90,7 +91,6 @@ const UNDIARIZED_MAX_SEGMENT_MS = 20_000;
 const UNDIARIZED_MAX_WORDS = 35;
 const UNDIARIZED_UTTERANCE_AVG_DURATION_MS = 1_500;
 const SENTENCE_END_PATTERN = /[.!?。！？]["')\]」』】]*$/;
-const UNSPACED_SCRIPT_PATTERN = /[\u3040-\u30ff\u3400-\u9fff\u0e00-\u0e7f]/;
 
 function isWordLevelSegments(
   segments: Array<{ text: string; startMs: number; endMs: number }>,
@@ -100,7 +100,7 @@ function isWordLevelSegments(
   if (segmentGranularity === 'word') return true;
   if (segments.length <= 1) return false;
 
-  const hasUnspacedScript = segments.some((seg) => UNSPACED_SCRIPT_PATTERN.test(seg.text));
+  const hasUnspacedScript = segments.some((seg) => UNSPACED_SCRIPT.test(seg.text));
   if (hasUnspacedScript) {
     const totalNonWsChars = segments.reduce(
       (sum, seg) => sum + seg.text.replace(/\s+/g, '').length,
@@ -202,13 +202,18 @@ function buildUndiarizedSegments(
 }
 
 // On-device engines report no log-probabilities and the recording has no level trace here, so
-// this is the filter's phrase, repetition and script checks only.
+// only the filter's rules that need no audio evidence drop a segment: stock phrases, annotations
+// and wrong-script fragments. Whether a repeat was said ("no no no no no", a chant) or is a
+// decoder loop can't be told without the audio, so a repeat is kept whole.
+const REPETITION_REASONS = new Set(['repetition_loop', 'repetition_loop_trimmed']);
+
 const withoutHallucinations = (
   segments: NewSegment[],
   languages: readonly string[],
 ): NewSegment[] =>
   segments.flatMap((segment) => {
     const decision = evaluateMeetingTranscript(segment.text ?? '', { languages });
+    if (decision.reason && REPETITION_REASONS.has(decision.reason)) return [segment];
     return decision.action === 'drop' ? [] : [{ ...segment, text: decision.text }];
   });
 

@@ -1990,7 +1990,14 @@ describe("startRealtimeMeetingWs — timing for our own commit's turn", () => {
     await stopped;
 
     expect(session.droppedWindows()).toEqual([]);
-    const expected = { itemId: 'L1:m', text: 'cut off at stop', startMs: 1000, endMs: 3000 };
+    // An estimate from what was sent, which the speaker pass must not split by.
+    const expected = {
+      itemId: 'L1:m',
+      text: 'cut off at stop',
+      startMs: 1000,
+      endMs: 3000,
+      timingEstimated: true,
+    };
     expect(onUtterance).toHaveBeenLastCalledWith(expected);
     expect(session.utterances()).toEqual([
       { itemId: 'L1:a', text: 'turn a', startMs: 0, endMs: 1000 },
@@ -2506,6 +2513,51 @@ describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallbac
       await stopping2;
       expect(leg2.closed).toBe(true);
       expect(session2.droppedWindows()).toEqual([{ startMs: 500, endMs: 2000 }]);
+    } finally {
+      delete apiWithGet.get;
+    }
+  });
+
+  it('marks a turn the provider sent no speech offsets for as timed by estimate, and no other', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({
+      providers: [{ id: 'gemini', default: true }],
+    });
+    apiWithGet.post.mockResolvedValue({
+      gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+      token: 'gw_tok_estimate',
+      model: 'gemini-3.5-transcribe-live',
+    });
+
+    try {
+      const startPromise = startRealtimeMeetingWs({ sampleRate: 24000 }, {}, { wsFactory });
+      await flushMicro();
+      const leg = lastLeg();
+      leg.open();
+      leg.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      const session = await startPromise;
+
+      const oneSecAudible = Buffer.alloc(48000);
+      for (let i = 0; i < 24000; i++) oneSecAudible.writeInt16LE(1500, i * 2);
+      emitFrame([...oneSecAudible]);
+      emitFrame([...oneSecAudible]);
+      await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+
+      const turn = (inputTranscription: Record<string, unknown>) =>
+        leg.onmessage?.({
+          data: JSON.stringify({ serverContent: { inputTranscription, generationComplete: true } }),
+        });
+      turn({ text: 'Measured turn', speechStartOffsetMs: 0, speechEndOffsetMs: 500 });
+      await flushMicro();
+      turn({ text: 'No offsets' });
+      await flushMicro();
+
+      expect(session.utterances().map((u) => [u.text, u.timingEstimated ?? false])).toEqual([
+        ['Measured turn', false],
+        ['No offsets', true],
+      ]);
+      void session.stop();
+      await jest.advanceTimersByTimeAsync(6000);
     } finally {
       delete apiWithGet.get;
     }

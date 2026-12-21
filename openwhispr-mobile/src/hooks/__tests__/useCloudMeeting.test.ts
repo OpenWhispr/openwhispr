@@ -824,6 +824,44 @@ describe('useCloudMeeting', () => {
     ]);
   });
 
+  it('marks a turn the guard trimmed as timed by estimate, since its times span the cut words', async () => {
+    const { result } = setup();
+    await goLive();
+    const fake = latest();
+    const loop = `We agreed on the launch date. ${'Thank you. '.repeat(12).trim()}`;
+
+    act(() => {
+      fake.deliver('Actual meeting decision.');
+      fake.deliver(loop);
+    });
+    const kept = result.current.utterances.map((u) => u.text);
+    expect(kept).toHaveLength(2);
+    expect(kept[1]).not.toBe(loop);
+
+    let stopped: Promise<CloudMeetingResult> = Promise.resolve({
+      utterances: [],
+      droppedWindows: [],
+      recordingUri: null,
+    });
+    act(() => {
+      stopped = result.current.stop();
+    });
+    let value: CloudMeetingResult | null = null;
+    await act(async () => {
+      fake.drain.resolve();
+      value = await stopped;
+    });
+    expect(
+      (value as unknown as CloudMeetingResult).utterances.map((u) => [
+        u.text,
+        u.timingEstimated ?? false,
+      ]),
+    ).toEqual([
+      ['Actual meeting decision.', false],
+      [kept[1], true],
+    ]);
+  });
+
   it('passes keyterms into hallucinationGuard so dictionary words survive in non-Latin meetings', async () => {
     const hook = renderHook(() =>
       useCloudMeeting({

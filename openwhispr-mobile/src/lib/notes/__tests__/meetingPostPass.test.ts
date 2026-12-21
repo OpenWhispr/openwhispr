@@ -359,6 +359,34 @@ describe('mergeTranscript', () => {
     ]);
   });
 
+  // The key a merged piece is found by is its window, so the speaker pass must leave it whole.
+  it('does not duplicate a long backfilled piece two speakers share after a speaker pass', () => {
+    const piece = {
+      ...seg('We should ship Friday. Is QA done? Not yet. Then Monday it is.', 10_000, 0),
+      endMs: 30_000,
+    };
+    const turns = [
+      { speakerLabel: 'SPEAKER_00', startMs: 10_000, endMs: 20_000 },
+      { speakerLabel: 'SPEAKER_01', startMs: 20_000, endMs: 30_000 },
+    ];
+    const labelled = assignSpeakersToSegments(
+      mergeTranscript([seg('Live.', 0, 0)], [piece]),
+      turns,
+    );
+    expect(labelled.map((s) => [s.text, s.startMs, s.endMs])).toEqual([
+      ['Live.', 0, labelled[0].endMs],
+      [piece.text, 10_000, 30_000],
+    ]);
+
+    const merged = mergeTranscript(labelled, [{ ...piece }]);
+    expect(merged.map((s) => s.text)).toEqual(['Live.', piece.text]);
+    // A second speaker pass leaves it as it is.
+    expect(assignSpeakersToSegments(merged, turns).map((s) => s.text)).toEqual([
+      'Live.',
+      piece.text,
+    ]);
+  });
+
   it('never alters a live segment', () => {
     const live = [{ ...seg('kept', 1000, 4), endMs: 9000 }];
     const merged = mergeTranscript(live, []);

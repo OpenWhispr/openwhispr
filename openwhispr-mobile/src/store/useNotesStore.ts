@@ -72,9 +72,9 @@ import {
 import { SpeakerProfileOwnerAlreadyExistsError } from '@/data/local/notesRepository';
 import {
   buildActionSystemPrompt,
-  hasTooLittleToSummarize,
   isDefaultGenerateNotesAction,
   isNothingToSummarizeReply,
+  nothingToSummarizeHash,
 } from '@/lib/notes/generateNotesPrompt';
 import { buildDictationHintTiers } from '@/lib/dictationHints';
 import { splitLlmDictionary } from '@/lib/snippets';
@@ -428,23 +428,20 @@ const autoGenerateMeetingNotes = async (
       : undefined,
   });
   const contentHash = makeContentHash(generationInput);
-  if (!generationInput.trim() || note.enhancedAtContentHash === contentHash) return;
-
-  // The hash without notes records that this material had nothing to summarize: the editor says
-  // so, and a later pass over the same material doesn't ask again.
-  const recordNothingToSummarize = () => {
-    if (notesRepository.getNoteById(noteId)?.enhancedContent?.trim()) return;
-    notesRepository.updateNote(noteId, { enhancedAtContentHash: contentHash });
-  };
+  const nothingToSummarize = nothingToSummarizeHash(contentHash);
   if (
-    hasTooLittleToSummarize({
-      transcriptText: segments.map((segment) => segment.text).join(' '),
-      rawNotes: note.content,
-    })
+    !generationInput.trim() ||
+    note.enhancedAtContentHash === contentHash ||
+    note.enhancedAtContentHash === nothingToSummarize
   ) {
-    recordNothingToSummarize();
     return;
   }
+
+  // Recorded so the editor says so, and a later pass over the same material doesn't ask again.
+  const recordNothingToSummarize = () => {
+    if (notesRepository.getNoteById(noteId)?.enhancedContent?.trim()) return;
+    notesRepository.updateNote(noteId, { enhancedAtContentHash: nothingToSummarize });
+  };
 
   const routing = { isPrivateNote: note.isPrivate === 1 };
   // Another account's credentials never carry this transcript to the cloud.
@@ -461,6 +458,7 @@ const autoGenerateMeetingNotes = async (
   const systemPrompt = buildActionSystemPrompt({
     actionPrompt: action.prompt,
     inputKind: 'meeting-transcript',
+    isDefaultGenerateNotesAction: true,
     hasSpeakerLabels: hasLabeledSpeakers,
     customDictionary: dictionary.personal,
     sharedDictionary: dictionary.shared,
@@ -951,6 +949,11 @@ interface NotesStore {
       fence?: MeetingAccountFence;
       /** Rows at these times keep the speaker they have, or their lack of one. */
       keepUnchanged?: readonly AudioWindow[];
+      /**
+       * Rows at these times carry the provider's own speech start and end for their text. Only
+       * they may be split between speakers; every other row keeps its text and times whole.
+       */
+      measuredSpeech?: readonly AudioWindow[];
     },
   ) => Promise<boolean>;
   /** Deletes a meeting's recording and clears its `sourceFile`. Never throws. */
@@ -1463,6 +1466,8 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       const note = get().insertMeetingNote(
         {
           title,
+          // A phone call has two sides.
+          expectedSpeakerCount: 2,
           diarizationEnabled: canDiarize,
           folderId: input.folderId,
           spaceId: input.spaceId,
@@ -1542,7 +1547,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         pipelineStarted = true;
         meetingBackfillsInFlight.add(note.id);
         get()
-          .runMeetingPipeline(note.id, destUri, undefined, {
+          .runMeetingPipeline(note.id, destUri, 2, {
             fence,
             keepNamedTitle: true,
             skipDiarization: !canDiarize,
@@ -1819,10 +1824,11 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     meetingBackfillsInFlight.add(noteId);
     try {
       get().transitionStatus(noteId, 'transcribing'); // recording -> transcribing
-      const { segments: live, untimed } = mapUtterancesToSegments(
-        result.utterances,
-        capturedSeconds,
-      );
+      const {
+        segments: live,
+        untimed,
+        measured,
+      } = mapUtterancesToSegments(result.utterances, capturedSeconds);
       // Saved first, so whatever happens to the post-pass the live transcript is kept.
       notesRepository.replaceSegments(noteId, withNoteId(noteId, live));
       const recordingUri = isManagedMeetingAudioUri(noteId, result.recordingUri)
@@ -1894,7 +1900,12 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         (untimed.length === 0 ||
           (timedCount >= MIN_TIMED_UTTERANCES &&
             timedCount / result.utterances.length >= MIN_TIMED_UTTERANCE_SHARE));
-      await get().labelMeetingSpeakers(noteId, { utteranceTimed, fence, keepUnchanged: untimed });
+      await get().labelMeetingSpeakers(noteId, {
+        utteranceTimed,
+        fence,
+        keepUnchanged: untimed,
+        measuredSpeech: measured,
+      });
       get().transitionStatus(noteId, 'done');
       if (transcript.some((segment) => segment.text?.trim())) {
         logTranscriptionCompleted({ source: 'meeting', provider: 'cloud' });
@@ -2083,14 +2094,19 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
 
   labelMeetingSpeakers: async (
     noteId,
-    { utteranceTimed, exclusive = false, fence, keepUnchanged = [] },
+    { utteranceTimed, exclusive = false, fence, keepUnchanged = [], measuredSpeech = [] },
   ) => {
     if (!utteranceTimed) return false;
     if (exclusive) {
       if (meetingBackfillsInFlight.has(noteId)) return false;
       meetingBackfillsInFlight.add(noteId);
       try {
-        return await get().labelMeetingSpeakers(noteId, { utteranceTimed, fence, keepUnchanged });
+        return await get().labelMeetingSpeakers(noteId, {
+          utteranceTimed,
+          fence,
+          keepUnchanged,
+          measuredSpeech,
+        });
       } finally {
         meetingBackfillsInFlight.delete(noteId);
       }
@@ -2132,11 +2148,16 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       // Read again: the segments are the user's text and may have changed while it ran.
       const current = savedAsNew(noteId, notesRepository.getSegments(noteId));
       const turns = diarizationToTurns(diarization);
+      const measured = new Set(measuredSpeech.map(windowKey));
       const labelledRows = current.map((saved) =>
-        isKept(saved) ? null : assignSpeakersToSegments([saved], turns),
+        isKept(saved)
+          ? null
+          : assignSpeakersToSegments([saved], turns, {
+              hasMeasuredSpeech: (row) => measured.has(windowKey(row)),
+            }),
       );
       const relabelled = labelledRows.flatMap((rows, index) => rows ?? [current[index]]);
-      // An utterance two speakers share came back as a row for each: number the rows again.
+      // A measured turn two speakers share came back as a row for each: number the rows again.
       const segments =
         relabelled.length === current.length
           ? relabelled

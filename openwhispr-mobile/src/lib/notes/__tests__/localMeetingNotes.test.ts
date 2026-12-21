@@ -345,7 +345,7 @@ describe('local meeting notes', () => {
   });
 
   // Each chunk reports the action items it heard, so one raised early and confirmed later repeats.
-  it('merges duplicate action items by normalized text', () => {
+  it('merges duplicate action items by normalized text, one per owner', () => {
     const withItems = (actionItems: { text: string; owner: string | null }[]) => ({
       ...partialNotes(''),
       actionItems,
@@ -366,6 +366,7 @@ describe('local meeting notes', () => {
     ).toEqual([
       { text: 'Send the revised proposal.', owner: 'Dana' },
       { text: 'Book the venue', owner: 'Alice' },
+      { text: 'Book the venue!', owner: 'Bob' },
       { text: 'Send the revised budget', owner: null },
     ]);
   });
@@ -456,6 +457,25 @@ describe('local meeting notes', () => {
 
       await expect(generateLocalMeetingNotes(7)).resolves.toBe('NOTHING_TO_SUMMARIZE');
       expect(mockGenerateMeetingNotes).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers with no text, a failed run, when every chunk came back empty', async () => {
+      mockGetSegments.mockReturnValue(segmentsOf(2));
+      mockFitsBudget.mockImplementation(onePerChunk);
+      mockGenerateMeetingNotes.mockResolvedValue(partialNotes(''));
+
+      await expect(generateLocalMeetingNotes(7)).resolves.toBe('');
+      expect(mockGenerateMeetingNotes).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not take one marker as the answer for a chunk that came back empty', async () => {
+      mockGetSegments.mockReturnValue(segmentsOf(2));
+      mockFitsBudget.mockImplementation(onePerChunk);
+      mockGenerateMeetingNotes
+        .mockResolvedValueOnce(partialNotes('NOTHING_TO_SUMMARIZE'))
+        .mockResolvedValueOnce(partialNotes(''));
+
+      await expect(generateLocalMeetingNotes(7)).resolves.toBe('');
     });
 
     it('merges by hand when the merge answers that there is nothing to summarize', async () => {

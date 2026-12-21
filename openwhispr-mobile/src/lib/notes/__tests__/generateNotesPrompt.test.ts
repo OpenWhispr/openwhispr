@@ -1,10 +1,10 @@
 import {
   buildActionSystemPrompt,
-  hasTooLittleToSummarize,
   isNothingToSummarizeReply,
   MEETING_OUTPUT_LANGUAGE_RULE,
   NOTE_OUTPUT_LANGUAGE_RULE,
   NOTHING_TO_SUMMARIZE,
+  nothingToSummarizeHash,
 } from '@/lib/notes/generateNotesPrompt';
 
 describe('buildActionSystemPrompt', () => {
@@ -12,6 +12,7 @@ describe('buildActionSystemPrompt', () => {
     const prompt = buildActionSystemPrompt({
       actionPrompt: 'Transform this meeting into notes.',
       inputKind: 'meeting-transcript',
+      isDefaultGenerateNotesAction: true,
     });
 
     expect(prompt).toContain('Do NOT include any preamble');
@@ -33,6 +34,7 @@ describe('buildActionSystemPrompt', () => {
     const prompt = buildActionSystemPrompt({
       actionPrompt: 'Transform this meeting into notes.',
       inputKind: 'meeting-transcript',
+      isDefaultGenerateNotesAction: true,
       hasSpeakerLabels: false,
     });
 
@@ -47,6 +49,7 @@ describe('buildActionSystemPrompt shared dictionary', () => {
   const input = {
     actionPrompt: 'Summarize.',
     inputKind: 'plain-note' as const,
+    isDefaultGenerateNotesAction: false,
     customDictionary: ['Piha'],
   };
 
@@ -65,6 +68,7 @@ describe('buildActionSystemPrompt output language', () => {
     const prompt = buildActionSystemPrompt({
       actionPrompt: 'x',
       inputKind: 'meeting-transcript',
+      isDefaultGenerateNotesAction: true,
     });
     expect(prompt).toContain(MEETING_OUTPUT_LANGUAGE_RULE);
     expect(prompt.indexOf(MEETING_OUTPUT_LANGUAGE_RULE)).toBeLessThan(
@@ -76,6 +80,7 @@ describe('buildActionSystemPrompt output language', () => {
     const prompt = buildActionSystemPrompt({
       actionPrompt: 'x',
       inputKind: 'plain-note',
+      isDefaultGenerateNotesAction: true,
     });
     expect(prompt).toContain(NOTE_OUTPUT_LANGUAGE_RULE);
     expect(prompt.indexOf(NOTE_OUTPUT_LANGUAGE_RULE)).toBeLessThan(
@@ -87,6 +92,7 @@ describe('buildActionSystemPrompt output language', () => {
     const prompt = buildActionSystemPrompt({
       actionPrompt: 'Translate these notes into English.',
       inputKind: 'plain-note',
+      isDefaultGenerateNotesAction: false,
     });
     for (const rule of [NOTE_OUTPUT_LANGUAGE_RULE, MEETING_OUTPUT_LANGUAGE_RULE]) {
       expect(rule).toContain('Unless the instructions below ask for another language');
@@ -100,14 +106,43 @@ describe('buildActionSystemPrompt wrapper', () => {
     buildActionSystemPrompt({
       actionPrompt: 'List the risks.',
       inputKind: 'meeting-transcript',
+      isDefaultGenerateNotesAction: true,
       hasSpeakerLabels,
     });
   const notePrompt = buildActionSystemPrompt({
     actionPrompt: 'List the risks.',
     inputKind: 'plain-note',
+    isDefaultGenerateNotesAction: true,
   });
+  // The whole prompt a custom action got before the meeting wrapper changed.
+  const CUSTOM_ACTION_PROMPT = `You are a note enhancement assistant. The user will provide raw notes - possibly voice-transcribed, rough, or unstructured. Your job is to clean them up according to the instructions below while preserving all original meaning and information. Output clean markdown.
 
-  it('gives every action on a transcript the meeting wrapper', () => {
+FORMAT RULES (strict):
+- Do NOT include any preamble: no title, no date/time/location, no attendee list, no topic header. Start directly with the content.
+- Do NOT use tables, horizontal rules, or block quotes.
+- Do NOT list or guess participant names/roles.
+- Keep the tone professional and concise. Bias toward brevity.
+${NOTE_OUTPUT_LANGUAGE_RULE}
+
+Instructions: Write a follow-up email.`;
+
+  it.each(['meeting-transcript', 'plain-note'] as const)(
+    'gives a custom action on a %s its own prompt, with no summary wrapper',
+    (inputKind) => {
+      const prompt = buildActionSystemPrompt({
+        actionPrompt: 'Write a follow-up email.',
+        inputKind,
+        isDefaultGenerateNotesAction: false,
+        hasSpeakerLabels: true,
+      });
+      expect(prompt).toBe(CUSTOM_ACTION_PROMPT);
+      expect(prompt).not.toContain(NOTHING_TO_SUMMARIZE);
+      expect(prompt).not.toContain('## Key Discussion Points');
+      expect(prompt).not.toContain('1-2 sentence');
+    },
+  );
+
+  it('gives the default notes action on a transcript the meeting wrapper', () => {
     expect(meetingPrompt()).toContain('You are a professional meeting notes assistant.');
     expect(meetingPrompt()).toContain('never invent a speaker identity or action owner');
     expect(meetingPrompt().endsWith('Instructions: List the risks.')).toBe(true);
@@ -148,6 +183,7 @@ describe('buildActionSystemPrompt wrapper', () => {
       buildActionSystemPrompt({
         actionPrompt: 'x',
         inputKind: 'meeting-transcript',
+        isDefaultGenerateNotesAction: true,
         customDictionary: ['Piha', ' piha ', 'Gizmo'],
       }).endsWith(
         'Instructions: x\n\nCustom Dictionary (use these exact spellings when they appear in the text): Piha, Gizmo',
@@ -182,32 +218,10 @@ describe('isNothingToSummarizeReply', () => {
   });
 });
 
-describe('hasTooLittleToSummarize', () => {
-  const words = (count: number): string => Array.from({ length: count }, () => 'word').join(' ');
-
-  it('skips a transcript under 20 words with no notes', () => {
-    expect(hasTooLittleToSummarize({ transcriptText: 'Hello? Can you hear me? Testing.' })).toBe(
-      true,
-    );
-    expect(hasTooLittleToSummarize({ transcriptText: words(19), rawNotes: '  ' })).toBe(true);
-    expect(hasTooLittleToSummarize({ transcriptText: '' })).toBe(true);
-  });
-
-  it('summarizes a transcript of 20 words or more', () => {
-    expect(hasTooLittleToSummarize({ transcriptText: words(20) })).toBe(false);
-  });
-
-  it("summarizes a short transcript the user's own notes go with", () => {
-    expect(
-      hasTooLittleToSummarize({ transcriptText: 'Hello.', rawNotes: 'Renewal is due in March' }),
-    ).toBe(false);
-  });
-
-  it('counts Chinese, Japanese and Korean by word, not by space', () => {
-    const sentence =
-      '我们今天讨论了第三季度的销售目标和下个月的发布计划，然后决定推迟到周五再确认预算。';
-    expect(sentence.split(/\s+/)).toHaveLength(1);
-    expect(hasTooLittleToSummarize({ transcriptText: sentence })).toBe(false);
-    expect(hasTooLittleToSummarize({ transcriptText: '你好，听得到吗？' })).toBe(true);
+describe('nothingToSummarizeHash', () => {
+  it('is never the plain input hash, which emptied notes keep', () => {
+    expect(nothingToSummarizeHash('abc123')).not.toBe('abc123');
+    expect(nothingToSummarizeHash('abc123')).toBe(nothingToSummarizeHash('abc123'));
+    expect(nothingToSummarizeHash('abc123')).not.toBe(nothingToSummarizeHash('abc124'));
   });
 });

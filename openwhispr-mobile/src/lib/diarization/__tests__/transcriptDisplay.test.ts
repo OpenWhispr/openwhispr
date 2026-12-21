@@ -5,6 +5,7 @@ import {
   getSpeakerDisplayColor,
   getSpeakerDisplayName,
   groupTranscriptSegments,
+  groupTranscriptSegmentsForDisplay,
   UNLABELED_BLOCK_MAX_MS,
 } from '../transcriptDisplay';
 
@@ -261,17 +262,56 @@ describe('groupTranscriptSegments unlabeled blocks', () => {
         speakerLabel: 'SPEAKER_00',
       }),
     );
-    const blocks = groupTranscriptSegments(segments, [speaker({})]);
+    const blocks = groupTranscriptSegmentsForDisplay(segments, [speaker({})]);
     expect(blocks.map((block) => block.timestamp)).toEqual(['0:00', '1:40', '3:20']);
     expect(new Set(blocks.map((block) => block.speakerName)).size).toBe(1);
+  });
+
+  // Builds before the display breaks wrote one block per run of a speaker. The summary's input
+  // hash is taken from this text, so it must not change for notes summarized by those builds.
+  it('keeps a long stretch by one speaker as one block in exported and hashed text', () => {
+    const monologue = Array.from({ length: 13 }, (_, index) =>
+      segment({
+        id: index + 1,
+        startMs: index * 20_000,
+        endMs: (index + 1) * 20_000,
+        text: `s${index}`,
+        speakerLabel: 'SPEAKER_00',
+      }),
+    );
+    const afterPause = segment({
+      id: 14,
+      startMs: 600_000,
+      endMs: 601_000,
+      text: 'later',
+      speakerLabel: 'SPEAKER_00',
+    });
+    const segments = [...monologue, afterPause];
+    const text = `${monologue.map((row) => row.text).join(' ')} later`;
+
+    const blocks = groupTranscriptSegments(segments, [speaker({})]);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ startMs: 0, endMs: 601_000, timestamp: '0:00', text });
+    expect(formatTranscriptForExport({ title: 'Standup', segments, speakers: [speaker({})] })).toBe(
+      `Standup\n\n[0:00] Speaker 1: ${text}`,
+    );
+    expect(
+      formatTranscriptForExport({
+        blocks: groupTranscriptSegmentsForDisplay(segments, [speaker({})]),
+      }),
+    ).not.toBe(formatTranscriptForExport({ segments, speakers: [speaker({})] }));
   });
 
   it('starts a new block for the same speaker after a 60 s gap', () => {
     const at = (id: number, startMs: number): Segment =>
       segment({ id, startMs, endMs: startMs + 1000, text: `s${id}`, speakerLabel: 'SPEAKER_00' });
 
-    expect(groupTranscriptSegments([at(1, 0), at(2, 60_999)], [speaker({})])).toHaveLength(1);
-    expect(groupTranscriptSegments([at(1, 0), at(2, 61_000)], [speaker({})])).toHaveLength(2);
+    expect(
+      groupTranscriptSegmentsForDisplay([at(1, 0), at(2, 60_999)], [speaker({})]),
+    ).toHaveLength(1);
+    expect(
+      groupTranscriptSegmentsForDisplay([at(1, 0), at(2, 61_000)], [speaker({})]),
+    ).toHaveLength(2);
   });
 
   it('keeps unlabeled segments with identical fallback timings in one block', () => {

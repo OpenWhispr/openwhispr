@@ -1,5 +1,4 @@
 import { sharedDictionaryHint } from '@/lib/sharedDictionaryHints';
-import { countSpokenWords } from '@/lib/wordCount';
 import { stripThinkingTags } from '@/services/reasoning/buildProviderPrompt';
 import type { Action } from '@/data';
 
@@ -8,7 +7,8 @@ export type GenerateNotesInputKind = 'plain-note' | 'meeting-transcript';
 export interface BuildActionSystemPromptInput {
   actionPrompt: string;
   inputKind: GenerateNotesInputKind;
-  /** False when no transcript line names a speaker; only the meeting prompt reads it. */
+  isDefaultGenerateNotesAction: boolean;
+  /** False when no transcript line names a speaker; only the default meeting prompt reads it. */
   hasSpeakerLabels?: boolean;
   customDictionary?: string[];
   // Teammates' words, quoted as data after the personal list.
@@ -25,6 +25,15 @@ export const NOTE_OUTPUT_LANGUAGE_RULE =
 /** A notes run's reply when the material has nothing to summarize: nothing is saved. */
 export const NOTHING_TO_SUMMARIZE = 'NOTHING_TO_SUMMARIZE';
 
+const NOTHING_TO_SUMMARIZE_HASH_PREFIX = 'nothing-to-summarize:';
+
+/**
+ * What a note's `enhancedAtContentHash` holds after a run answered with the marker for the input
+ * of that hash. Distinct from the plain hash, which a note whose notes the user emptied still has.
+ */
+export const nothingToSummarizeHash = (inputHash: string): string =>
+  `${NOTHING_TO_SUMMARIZE_HASH_PREFIX}${inputHash}`;
+
 // A copy of desktop's rule (NON_SUBSTANTIVE_NOTES_INSTRUCTIONS in src/helpers/builtinActions.js).
 // The last sentence is there because a model that reasons first reads "substantive" as
 // work-related and declines a personal conversation.
@@ -34,23 +43,6 @@ const MEETING_OWNER_DEADLINE_RULE =
   '- Give an action item an owner or a deadline only when the transcript or the user\'s notes state it. Never guess one, and never write a placeholder such as "Owner not specified" or "TBD".';
 const NOTE_OWNER_DEADLINE_RULE =
   '- Give a task an owner or a deadline only when the notes state it. Never guess one, and never write a placeholder such as "Owner not specified" or "TBD".';
-
-// A recording this short is a greeting or a mic check; a model asked to summarize it invents one.
-const MIN_TRANSCRIPT_WORDS_TO_SUMMARIZE = 20;
-
-/**
- * Whether a meeting has too little to summarize without asking a model: a transcript under about
- * 20 words and no notes of the user's. A transcript whose words can't be counted (Chinese,
- * Japanese and Korean without Intl.Segmenter) is left to the model.
- */
-export function hasTooLittleToSummarize(input: {
-  transcriptText: string;
-  rawNotes?: string | null;
-}): boolean {
-  if (input.rawNotes?.trim()) return false;
-  const words = countSpokenWords(input.transcriptText);
-  return words !== null && words < MIN_TRANSCRIPT_WORDS_TO_SUMMARIZE;
-}
 
 /**
  * Whether the reply is the marker itself, as models wrap it: in a fence or emphasis, after a short
@@ -68,14 +60,15 @@ export function isNothingToSummarizeReply(reply: string): boolean {
   return lead.length <= 200 && !/^(?:#|[-*+]\s|\d+[.)]\s)/m.test(lead);
 }
 
-const BASE_SYSTEM_PROMPT = `You are a note enhancement assistant. The user will provide raw notes - possibly voice-transcribed, rough, or unstructured. Your job is to clean them up according to the instructions below while preserving all original meaning and information. Output clean markdown.
+const noteSystemPrompt = (
+  isDefaultAction: boolean,
+): string => `You are a note enhancement assistant. The user will provide raw notes - possibly voice-transcribed, rough, or unstructured. Your job is to clean them up according to the instructions below while preserving all original meaning and information. Output clean markdown.
 
 FORMAT RULES (strict):
 - Do NOT include any preamble: no title, no date/time/location, no attendee list, no topic header. Start directly with the content.
 - Do NOT use tables, horizontal rules, or block quotes.
 - Do NOT list or guess participant names/roles.
-- Keep the tone professional and concise. Bias toward brevity.
-${NOTE_OWNER_DEADLINE_RULE}
+- Keep the tone professional and concise. Bias toward brevity.${isDefaultAction ? `\n${NOTE_OWNER_DEADLINE_RULE}` : ''}
 ${NOTE_OUTPUT_LANGUAGE_RULE}
 
 Instructions: `;
@@ -139,14 +132,15 @@ const appendCustomDictionarySuffix = (prompt: string, words: string[] | undefine
   return `${prompt}${CUSTOM_DICTIONARY_SUFFIX}${normalized.join(', ')}`;
 };
 
-// The material picks the wrapper, as on desktop (flatSystemPrompt in src/helpers/templatePrompts.js):
-// a transcript gets the meeting prompt whichever action runs, with or without speaker labels, and
-// anything else is the user's own notes.
+// Only the default notes action gets the meeting wrapper and the owner rule. A summary format, a
+// nothing-to-summarize rule or a limit on owners would override a custom action's own
+// instructions (a follow-up email, a translation, "suggest an owner for each task"), so a custom
+// action keeps the plain wrapper it has always had, whatever the material.
 export const buildActionSystemPrompt = (input: BuildActionSystemPromptInput): string => {
   const basePrompt =
-    input.inputKind === 'meeting-transcript'
+    input.inputKind === 'meeting-transcript' && input.isDefaultGenerateNotesAction
       ? meetingSystemPrompt(input.hasSpeakerLabels !== false)
-      : BASE_SYSTEM_PROMPT;
+      : noteSystemPrompt(input.isDefaultGenerateNotesAction);
 
   const prompt = appendCustomDictionarySuffix(
     `${basePrompt}${input.actionPrompt}`,

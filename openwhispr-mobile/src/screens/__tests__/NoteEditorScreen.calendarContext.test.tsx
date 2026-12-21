@@ -7,6 +7,7 @@ import { generateNoteTitle } from '@/utils/generateTitle';
 import { buildMeetingNotesInput } from '@/lib/notes/meetingNotesInput';
 import { formatTranscriptForExport } from '@/lib/diarization/transcriptDisplay';
 import { makeContentHash } from '@/lib/utils';
+import { nothingToSummarizeHash } from '@/lib/notes/generateNotesPrompt';
 import { clearLocalReasoningReadinessCache, LocalReasoningError } from '@/lib/localReasoning';
 import { extractCorrections } from '@/lib/correctionLearner';
 import type { Action, Note, Segment, Speaker, SpeakerProfile } from '@/data/types';
@@ -673,9 +674,7 @@ describe('NoteEditorScreen generated meeting context', () => {
       participants: null,
     });
     mockNotesState.notes = [mockNote];
-    // Long enough to summarize: a transcript under about 20 words never reaches a model.
-    const text =
-      'Ship the onboarding fix before the launch next week, and then confirm that the checklist is ready for the whole team.';
+    const text = 'Ship the onboarding fix.';
     mockSegments = [segment({ text, speakerLabel: null })];
     mockSpeakers = [];
 
@@ -744,8 +743,11 @@ describe('NoteEditorScreen generated meeting context', () => {
     mockProcessingModeState.activeMode = 'cloud';
   });
 
-  it('gives a custom action on a transcript the meeting input and the meeting prompt', async () => {
-    mockActions = [defaultAction(), defaultAction({ id: 2, name: 'Risks', isDefault: 0 })];
+  it('gives a custom action on a transcript the note itself and its own prompt', async () => {
+    mockActions = [
+      defaultAction(),
+      defaultAction({ id: 2, name: 'Risks', prompt: 'List the risks.', isDefault: 0 }),
+    ];
     mockActionsState.actions = mockActions;
     mockSegments = [segment({ speakerLabel: null })];
     mockSpeakers = [];
@@ -757,9 +759,11 @@ describe('NoteEditorScreen generated meeting context', () => {
 
     await waitFor(() => expect(ReasoningService.processText).toHaveBeenCalledTimes(1));
     const request = (ReasoningService.processText as jest.Mock).mock.calls[0][0];
-    expect(request.text).toContain('Event title: Customer Planning');
-    expect(request.text).not.toContain('Unknown speaker');
-    expect(request.systemPrompt).toContain('You are a professional meeting notes assistant.');
+    expect(request.text).not.toContain('Event title: Customer Planning');
+    expect(request.text).not.toBe(calendarContextInputForCurrentNote());
+    expect(request.systemPrompt).toContain('You are a note enhancement assistant.');
+    expect(request.systemPrompt).not.toContain('meeting notes assistant');
+    expect(request.systemPrompt).not.toContain('NOTHING_TO_SUMMARIZE');
     await waitFor(() =>
       expect(mockUpdateNote).toHaveBeenCalledWith(
         7,
@@ -791,7 +795,9 @@ describe('NoteEditorScreen generated meeting context', () => {
         expect(alertSpy).toHaveBeenCalledWith('Nothing to summarize', expect.any(String)),
       );
       expect(mockUpdateNote).toHaveBeenCalledWith(7, {
-        enhancedAtContentHash: makeContentHash(calendarContextInputForCurrentNote()),
+        enhancedAtContentHash: nothingToSummarizeHash(
+          makeContentHash(calendarContextInputForCurrentNote()),
+        ),
       });
       expect(mockUpdateNote).not.toHaveBeenCalledWith(
         7,
@@ -800,7 +806,7 @@ describe('NoteEditorScreen generated meeting context', () => {
       expect(generateNoteTitle).not.toHaveBeenCalled();
     });
 
-    it('asks no model about a transcript of a few words with no notes beside it', async () => {
+    it('sends a transcript of a few words with no notes beside it to the model', async () => {
       mockNote = note({ content: '' });
       mockNotesState.notes = [mockNote];
 
@@ -809,8 +815,8 @@ describe('NoteEditorScreen generated meeting context', () => {
         fireEvent.press(getByTestId('run-action-1'));
       });
 
-      await waitFor(() => expect(alertSpy).toHaveBeenCalledTimes(1));
-      expect(ReasoningService.processText).not.toHaveBeenCalled();
+      await waitFor(() => expect(ReasoningService.processText).toHaveBeenCalledTimes(1));
+      expect(alertSpy).not.toHaveBeenCalled();
     });
 
     it('keeps the notes the note already has', async () => {
@@ -832,7 +838,9 @@ describe('NoteEditorScreen generated meeting context', () => {
 
     it('shows the notice on a note whose material was found empty', () => {
       mockNote = note({
-        enhancedAtContentHash: makeContentHash(calendarContextInputForCurrentNote()),
+        enhancedAtContentHash: nothingToSummarizeHash(
+          makeContentHash(calendarContextInputForCurrentNote()),
+        ),
       });
       mockNotesState.notes = [mockNote];
 
@@ -841,8 +849,23 @@ describe('NoteEditorScreen generated meeting context', () => {
       expect(getByTestId('nothing-to-summarize-notice')).toBeTruthy();
     });
 
+    // Emptied notes keep the hash of the run that wrote them, which found plenty to summarize.
+    it('shows no notice on a note whose generated notes the user emptied', () => {
+      mockNote = note({
+        enhancedContent: '',
+        enhancedAtContentHash: makeContentHash(calendarContextInputForCurrentNote()),
+      });
+      mockNotesState.notes = [mockNote];
+
+      const { queryByTestId } = render(<NoteEditorScreen />);
+
+      expect(queryByTestId('nothing-to-summarize-notice')).toBeNull();
+    });
+
     it('drops the notice once the material changes, and never shows it beside notes', () => {
-      mockNote = note({ enhancedAtContentHash: makeContentHash('an earlier transcript') });
+      mockNote = note({
+        enhancedAtContentHash: nothingToSummarizeHash(makeContentHash('an earlier transcript')),
+      });
       mockNotesState.notes = [mockNote];
       const first = render(<NoteEditorScreen />);
       expect(first.queryByTestId('nothing-to-summarize-notice')).toBeNull();
@@ -2435,10 +2458,7 @@ describe('NoteEditorScreen clearing generated notes', () => {
     act(() => {
       jest.advanceTimersByTime(800);
     });
-    expect(mockUpdateNote).toHaveBeenCalledWith(7, {
-      enhancedContent: '',
-      enhancedAtContentHash: null,
-    });
+    expect(mockUpdateNote).toHaveBeenCalledWith(7, { enhancedContent: '' });
 
     // The store now holds the cleared notes.
     mockNote = note({ enhancedContent: '' });

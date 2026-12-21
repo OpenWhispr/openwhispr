@@ -100,9 +100,10 @@ const continuesSpeakerBlock = (previous: TranscriptBlock, segment: Segment): boo
   segment.startMs - previous.endMs < SPEAKER_BLOCK_GAP_MS &&
   segment.startMs - previous.startMs < SPEAKER_BLOCK_MAX_MS;
 
-export const groupTranscriptSegments = (
+const groupSegments = (
   segments: Segment[],
   speakers: Speaker[],
+  continuesSpeaker: (previous: TranscriptBlock, segment: Segment) => boolean,
 ): TranscriptBlock[] => {
   const speakerEntries = speakers.map((speaker, index) => ({
     speaker,
@@ -121,7 +122,7 @@ export const groupTranscriptSegments = (
 
     const previous = blocks[blocks.length - 1];
     const joinsPrevious = entry
-      ? previous?.speakerName === speakerName && continuesSpeakerBlock(previous, segment)
+      ? previous?.speakerName === speakerName && continuesSpeaker(previous, segment)
       : previous?.speakerId === null && continuesUnlabeledBlock(previous, segment);
     if (previous && joinsPrevious) {
       previous.text = joinText(previous.text, text);
@@ -146,6 +147,22 @@ export const groupTranscriptSegments = (
     return blocks;
   }, []);
 };
+
+/**
+ * The transcript as exports, prompts and the summary's input hash read it: consecutive segments
+ * of one speaker are one block however long. Changing how this groups changes that text, and
+ * every note summarized before the change would show its summary as out of date.
+ */
+export const groupTranscriptSegments = (
+  segments: Segment[],
+  speakers: Speaker[],
+): TranscriptBlock[] => groupSegments(segments, speakers, () => true);
+
+/** The transcript as shown: a speaker's block also ends after a 60 s pause or at 90 s. */
+export const groupTranscriptSegmentsForDisplay = (
+  segments: Segment[],
+  speakers: Speaker[],
+): TranscriptBlock[] => groupSegments(segments, speakers, continuesSpeakerBlock);
 
 export const formatTranscriptForExport = (input: FormatTranscriptInput): string => {
   const blocks =

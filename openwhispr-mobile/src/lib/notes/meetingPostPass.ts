@@ -154,7 +154,8 @@ export async function backfillDroppedAudio(
 /**
  * Live and backfilled segments in spoken order. A backfilled piece whose exact window a row
  * already holds was merged by an earlier run that died before it could record so, and is left
- * out. That row may carry a speaker by now, but the speaker pass never moves a row's times.
+ * out. That row may carry a speaker by now, but its times are the same: the speaker pass splits
+ * only a live turn with measured speech, never a backfilled piece, whose times are a window.
  */
 export function mergeTranscript(
   live: CloudMeetingSegment[],

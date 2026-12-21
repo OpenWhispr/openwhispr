@@ -106,17 +106,23 @@ const actionItemKey = (text: string): string =>
     .trim();
 
 // Each chunk reports the action items it heard, so one raised early and confirmed later comes back
-// twice. The first wording is kept, with the owner a later mention names when the first names none.
+// twice. The first wording is kept, with the owner a later mention names when the first names
+// none. The same task for two different owners is two items: each of them has it to do.
 function dedupeActionItems(items: MeetingActionItem[]): MeetingActionItem[] {
-  const byKey = new Map<string, MeetingActionItem>();
+  const deduped: MeetingActionItem[] = [];
   for (const item of items) {
     const key = actionItemKey(item.text);
     if (!key) continue;
-    const kept = byKey.get(key);
-    if (!kept) byKey.set(key, { ...item });
-    else if (!kept.owner && item.owner) kept.owner = item.owner;
+    const owner = item.owner?.toLocaleLowerCase() ?? null;
+    const sameTask = deduped.filter((kept) => actionItemKey(kept.text) === key);
+    if (sameTask.some((kept) => owner === null || kept.owner?.toLocaleLowerCase() === owner)) {
+      continue;
+    }
+    const unowned = sameTask.find((kept) => !kept.owner);
+    if (unowned) unowned.owner = item.owner;
+    else deduped.push({ ...item });
   }
-  return [...byKey.values()];
+  return deduped;
 }
 
 export function mergeStructuredMeetingNotes(
@@ -265,6 +271,8 @@ function splitTranscriptLine(line: string): [string, string] | null {
 async function generateStructuredNotes(input: {
   instructions: string;
   prompt: string;
+  /** Told when the model answers with the nothing-to-summarize marker. */
+  onMarkerReply?: () => void;
 }): Promise<StructuredMeetingNotes> {
   try {
     const notes = await AppleLLM.generateMeetingNotes({
@@ -273,6 +281,7 @@ async function generateStructuredNotes(input: {
       temperature: 0.2,
       maxTokens: LOCAL_OUTPUT_TOKEN_RESERVE,
     });
+    if (isNothingToSummarizeReply(notes.summary?.trim() ?? '')) input.onMarkerReply?.();
     return normalizeMeetingNotes(notes);
   } catch (error) {
     throw toLocalReasoningError(error);
@@ -299,6 +308,7 @@ async function mapChunkWithRetry(input: {
   instructions: string;
   previousSummary?: string;
   outputLimitSplitsLeft?: number;
+  onMarkerReply: () => void;
 }): Promise<StructuredMeetingNotes[]> {
   const outputLimitSplitsLeft = input.outputLimitSplitsLeft ?? MAX_OUTPUT_LIMIT_SPLITS;
   const chunkInput = buildChunkInput({
@@ -316,6 +326,7 @@ async function mapChunkWithRetry(input: {
           chunkInput,
           previousSummary: input.previousSummary,
         }),
+        onMarkerReply: input.onMarkerReply,
       }),
     ];
   } catch (error) {
@@ -435,7 +446,9 @@ async function fitMeetingDictionary(
 
 /**
  * Meeting notes written on this iPhone, a chunk of transcript at a time. Returns
- * NOTHING_TO_SUMMARIZE when no chunk held anything to summarize.
+ * NOTHING_TO_SUMMARIZE only when every chunk answered with that marker. Chunks that came back
+ * with nothing at all are a run that failed, not a meeting with nothing in it: that returns no
+ * text, which callers treat as a failure they can try again.
  */
 export async function generateLocalMeetingNotes(
   noteId: number,
@@ -461,6 +474,7 @@ export async function generateLocalMeetingNotes(
     buildActionSystemPrompt({
       actionPrompt,
       inputKind: 'meeting-transcript',
+      isDefaultGenerateNotesAction: true,
       hasSpeakerLabels: hasLabeledSpeakers,
       customDictionary: dictionary.personal,
       sharedDictionary: dictionary.shared,
@@ -494,6 +508,7 @@ export async function generateLocalMeetingNotes(
   });
 
   const mapped: StructuredMeetingNotes[] = [];
+  let markerReplies = 0;
   for (const [index, linesInChunk] of chunks.entries()) {
     const previousSummary = mapped[mapped.length - 1]?.summary;
     mapped.push(
@@ -504,14 +519,19 @@ export async function generateLocalMeetingNotes(
         includeRawNotes: index === 0,
         instructions,
         previousSummary,
+        onMarkerReply: () => {
+          markerReplies += 1;
+        },
       })),
     );
   }
 
   const withContent = mapped.filter(hasMeetingNotesContent);
+  const emptyReply =
+    mapped.length > 0 && markerReplies === mapped.length ? NOTHING_TO_SUMMARIZE : '';
   const markdown =
     withContent.length === 0
-      ? NOTHING_TO_SUMMARIZE
+      ? emptyReply
       : renderStructuredMeetingNotesToMarkdown(
           await reduceStructuredNotes({
             notes: withContent,

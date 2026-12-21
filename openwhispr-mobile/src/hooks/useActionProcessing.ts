@@ -4,7 +4,6 @@ import { useConfigStore } from '@/store/useConfigStore';
 import { generateNoteTitle } from '@/utils/generateTitle';
 import {
   buildActionSystemPrompt,
-  hasTooLittleToSummarize,
   isDefaultGenerateNotesAction,
   isNothingToSummarizeReply,
   type GenerateNotesInputKind,
@@ -25,10 +24,9 @@ export interface RunActionOptions {
   routing?: ReasoningRoutingOptions;
   /**
    * The meeting whose saved transcript the input was built from. Its default notes are written a
-   * chunk at a time when they run on this iPhone, and aren't asked for at all when the transcript
-   * is too short to summarize.
+   * chunk at a time when they run on this iPhone.
    */
-  meeting?: { noteId: number; transcriptText: string; rawNotes: string };
+  meetingNoteId?: number;
 }
 
 interface UseActionProcessingOptions {
@@ -65,19 +63,16 @@ export function useActionProcessing({
       };
 
       try {
-        const defaultMeetingNotes = isDefaultGenerateNotesAction(action)
-          ? options.meeting
-          : undefined;
-        if (defaultMeetingNotes && hasTooLittleToSummarize(defaultMeetingNotes)) {
-          finishWithNothingToSummarize();
-          return;
-        }
+        const isDefaultAction = isDefaultGenerateNotesAction(action);
+        const inputKind = options.inputKind ?? 'plain-note';
+        const localMeetingNoteId = isDefaultAction ? options.meetingNoteId : undefined;
 
         const buildPrompt = ({ personal, shared }: LlmDictionary): string =>
           buildActionSystemPrompt({
             actionPrompt: action.prompt,
-            inputKind: options.inputKind ?? 'plain-note',
+            inputKind,
             hasSpeakerLabels: options.hasSpeakerLabels,
+            isDefaultGenerateNotesAction: isDefaultAction,
             customDictionary: personal,
             sharedDictionary: shared,
           });
@@ -118,14 +113,16 @@ export function useActionProcessing({
           }
         };
         const text =
-          defaultMeetingNotes &&
+          localMeetingNoteId !== undefined &&
           localRequired &&
           (await getLocalReasoningReadiness()).status === 'ready'
-            ? await generateOnDevice(defaultMeetingNotes.noteId)
+            ? await generateOnDevice(localMeetingNoteId)
             : await generate();
         if (cancelledRef.current) return;
 
-        if (isNothingToSummarizeReply(text)) {
+        // Only the meeting prompt asks for the marker; any other reply is the action's own text.
+        const askedForMarker = isDefaultAction && inputKind === 'meeting-transcript';
+        if (askedForMarker && isNothingToSummarizeReply(text)) {
           finishWithNothingToSummarize();
           return;
         }
