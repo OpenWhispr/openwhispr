@@ -7,6 +7,7 @@ import {
   type ThemeTokens,
 } from './themeTokens.generated';
 import {
+  LIGHT_CANVAS,
   getChatColorsForScheme,
   resolveTokenColor,
   useThemePalette,
@@ -16,6 +17,7 @@ import {
 export {
   BRAND_GLASS_GRADIENT,
   DARK_TOKENS,
+  LIGHT_CANVAS,
   LIGHT_TOKENS,
   THEME_TOKENS,
   resolveTokenColor,
@@ -30,7 +32,7 @@ export const BRAND = LIGHT_TOKENS.brandSolid;
 // buttons, FABs, avatars, and the Swift keyboard/activity extensions.
 export const BRAND_GRADIENT = BRAND_GLASS_GRADIENT;
 
-export const APP_BACKGROUND = LIGHT_TOKENS.surfaceSecondary;
+export const APP_BACKGROUND = LIGHT_CANVAS;
 
 export function getActiveColorScheme(): ColorScheme {
   return Appearance.getColorScheme() === 'dark' ? 'dark' : 'light';

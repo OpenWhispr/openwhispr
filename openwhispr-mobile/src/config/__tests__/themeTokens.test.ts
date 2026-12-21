@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { Appearance } from 'react-native';
-import { DARK_TOKENS, LIGHT_TOKENS, iosColor, resolveTokenColor } from '../colors';
+import { DARK_TOKENS, LIGHT_CANVAS, LIGHT_TOKENS, iosColor, resolveTokenColor } from '../colors';
 import { applyAppearancePreference } from '@/lib/appearance';
 
 const ROOT = path.resolve(__dirname, '../../../..');
@@ -38,7 +38,8 @@ describe('mobile theme tokens', () => {
     const rn = cssToReactNativeRuntime(result.css);
     const vars = rn.rootVariables ?? {};
 
-    expect(Object.keys(vars).length).toBe(26);
+    expect(Object.keys(vars).length).toBe(27);
+    expect(vars['--rgb-canvas']).toEqual({ light: [242, 242, 242], dark: [26, 26, 26] });
     expect(vars['--rgb-surface-primary']).toEqual({ light: [255, 255, 255], dark: [15, 15, 15] });
     expect(vars['--rgb-surface-secondary']).toEqual({ light: [247, 247, 247], dark: [26, 26, 26] });
     expect(vars['--rgb-brand-solid']).toEqual({ light: [69, 119, 233], dark: [69, 119, 233] });
@@ -46,7 +47,7 @@ describe('mobile theme tokens', () => {
   });
 
   it('resolves distinct light and dark surfaces and text tokens', () => {
-    expect(iosColor('systemBackground', 'light')).toBe(LIGHT_TOKENS.surfaceSecondary);
+    expect(iosColor('systemBackground', 'light')).toBe(LIGHT_CANVAS);
     expect(iosColor('systemBackground', 'dark')).toBe(DARK_TOKENS.surfaceSecondary);
     expect(iosColor('secondarySystemGroupedBackground', 'light')).toBe(LIGHT_TOKENS.surfacePrimary);
     expect(iosColor('secondarySystemGroupedBackground', 'dark')).toBe(DARK_TOKENS.surfacePrimary);

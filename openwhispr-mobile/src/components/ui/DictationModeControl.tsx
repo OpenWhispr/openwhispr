@@ -134,7 +134,7 @@ export function DictationModeControl({ onModeChange }: DictationModeControlProps
 }
 
 const styles = StyleSheet.create({
-  pill: { borderRadius: 999, overflow: 'hidden' },
+  pill: { borderRadius: 999 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,9 +1,9 @@
-import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, Pressable, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
-import { SEARCH_FIELD_HEIGHT, SearchField } from '@/components/ui/SearchField';
+import { SearchField } from '@/components/ui/SearchField';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { readableColumn } from '@/components/ui/readableColumn';
@@ -12,6 +12,7 @@ import { MoveToFolderSheet } from '@/components/notes/MoveToFolderSheet';
 import { useLiveMeetingNoteId } from '@/components/notes/liveMeetingNote';
 import { useMoveNote } from '@/hooks/useMoveNote';
 import { useNoteSearch } from '@/hooks/useNoteSearch';
+import { useReducedMotionFlag } from '@/hooks/useMotion';
 import { useNotesStore } from '@/store/useNotesStore';
 import {
   highlightParts,
@@ -146,7 +147,22 @@ function ResultRow({
  */
 export default function NoteSearchScreen() {
   const { isDark } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
   const insets = useSafeAreaInsets();
+  const chipsEntrance = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (reducedMotion) {
+      chipsEntrance.setValue(1);
+      return;
+    }
+    Animated.timing(chipsEntrance, {
+      toValue: 1,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [chipsEntrance, reducedMotion]);
   const params = useLocalSearchParams<{ folderId?: string }>();
   const folderId = params.folderId ? Number(params.folderId) : null;
   const [query, setQuery] = useState('');
@@ -203,7 +219,7 @@ export default function NoteSearchScreen() {
   return (
     <View className="flex-1 bg-systemBackground">
       <View className="px-4" style={[readableColumn, { paddingTop: insets.top + 8 }]}>
-        <View className="min-h-[44px] flex-row items-center gap-3">
+        <View className="min-h-[44px] flex-row items-center gap-2.5">
           <SearchField
             value={query}
             onChangeText={setQuery}
@@ -211,33 +227,43 @@ export default function NoteSearchScreen() {
             accessibilityLabel="Search notes"
             autoFocus
           />
-          <GlassIconButton
-            size={SEARCH_FIELD_HEIGHT}
-            accessibilityLabel="Close search"
-            onPress={close}
-          >
+          <GlassIconButton accessibilityLabel="Close search" onPress={close}>
             <SystemIcon name="xmark" mdName="X" size={14} color="label" />
           </GlassIconButton>
         </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          className="mt-3 grow-0"
-          contentContainerStyle={{ gap: 8 }}
+        <Animated.View
+          style={{
+            opacity: chipsEntrance,
+            transform: [
+              {
+                translateY: chipsEntrance.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [-6, 0],
+                }),
+              },
+            ],
+          }}
         >
-          {chips.map((chip) => (
-            <FilterChip
-              key={chip.id}
-              label={chip.label}
-              selected={filter === chip.id}
-              onPress={() => {
-                safeHaptics('selection');
-                setFilter(chip.id);
-              }}
-            />
-          ))}
-        </ScrollView>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            className="mt-3 grow-0"
+            contentContainerStyle={{ gap: 8 }}
+          >
+            {chips.map((chip) => (
+              <FilterChip
+                key={chip.id}
+                label={chip.label}
+                selected={filter === chip.id}
+                onPress={() => {
+                  safeHaptics('selection');
+                  setFilter(chip.id);
+                }}
+              />
+            ))}
+          </ScrollView>
+        </Animated.View>
       </View>
 
       <ScrollView

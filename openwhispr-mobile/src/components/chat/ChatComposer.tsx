@@ -124,19 +124,20 @@ export function ChatComposer({
   // typed meanwhile.
   const locked = disabled || busy;
   // The voice states take the input's place at its resting height, so the composer doesn't jump.
-  const fieldHeight = tall ? 'min-h-[60px]' : 'min-h-[40px]';
+  // Resting height matches COMPOSER_BUTTON_SIZE (38) + 7px top/bottom padding = 52px (full pill at r=26).
+  const fieldHeight = tall ? 'min-h-[56px]' : 'min-h-[38px]';
 
   const field = listening ? (
     <ListeningField audioRecorder={listening.audioRecorder} onCancel={listening.onCancel} />
   ) : transcribing ? (
-    <View className="h-10 justify-center">
+    <View className="h-[38px] justify-center">
       <Text className="text-[16px] text-secondaryLabel">Transcribing…</Text>
     </View>
   ) : null;
 
   return (
     <View
-      className={`flex-row items-end gap-2 border border-border-default bg-surface-primary py-1.5 pr-1.5 ${
+      className={`flex-row items-end gap-2 border border-border-default bg-surface-primary py-[7px] pr-[7px] ${
         listening ? 'pl-2' : 'pl-4'
       }`}
       style={styles.container}
@@ -153,8 +154,8 @@ export function ChatComposer({
           placeholderTextColor={palette.textTertiary}
           editable={!disabled}
           multiline
-          textAlignVertical="top"
-          className={`max-h-[120px] flex-1 py-2 text-[16px] leading-[22px] text-label ${fieldHeight}`}
+          textAlignVertical="center"
+          className={`max-h-[120px] flex-1 py-1.5 text-[16px] leading-[22px] text-label ${fieldHeight}`}
           style={{ fontFamily: AppFont.regular }}
         />
       )}
@@ -200,7 +201,7 @@ export function ChatComposer({
 
 const styles = StyleSheet.create({
   container: {
-    borderRadius: 22,
+    borderRadius: 26,
     borderCurve: 'continuous',
   },
   stop: {

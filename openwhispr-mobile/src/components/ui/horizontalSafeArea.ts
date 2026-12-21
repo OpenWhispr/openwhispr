@@ -23,11 +23,8 @@ export function horizontalSafeAreaStyle(
 
 export function useHorizontalSafeAreaStyle(): ViewStyle {
   const { left, right } = useSafeAreaInsets();
-  const { palette } = useThemePalette();
-  return useMemo(
-    () => horizontalSafeAreaStyle({ left, right }, palette.surfaceSecondary),
-    [left, right, palette.surfaceSecondary],
-  );
+  const { canvas } = useThemePalette();
+  return useMemo(() => horizontalSafeAreaStyle({ left, right }, canvas), [left, right, canvas]);
 }
 
 /**

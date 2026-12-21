@@ -50,8 +50,8 @@ module.exports = {
         tertiaryLabel: rgb('text-tertiary'),
         quaternaryLabel: 'rgb(var(--rgb-text-tertiary) / 0.65)',
 
-        systemBackground: rgb('surface-secondary'),
-        systemGroupedBackground: rgb('surface-secondary'),
+        systemBackground: rgb('canvas'),
+        systemGroupedBackground: rgb('canvas'),
         secondarySystemBackground: rgb('surface-tertiary'),
         secondarySystemGroupedBackground: rgb('surface-primary'),
         tertiarySystemFill: 'rgb(var(--rgb-text-primary) / 0.06)',
@@ -69,7 +69,7 @@ module.exports = {
         border: rgb('border-default'),
         input: rgb('border-default'),
         ring: rgb('border-focus'),
-        background: rgb('surface-secondary'),
+        background: rgb('canvas'),
         foreground: rgb('text-primary'),
         primary: {
           DEFAULT: rgb('brand-solid'),

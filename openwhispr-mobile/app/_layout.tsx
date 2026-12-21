@@ -7,7 +7,7 @@ import { Stack, router, useSegments, type Href } from 'expo-router';
 import { ThemeProvider, DarkTheme, DefaultTheme, type Theme } from 'expo-router/react-navigation';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
-import { DARK_TOKENS, LIGHT_TOKENS } from '@/config/colors';
+import { DARK_TOKENS, LIGHT_CANVAS, LIGHT_TOKENS } from '@/config/colors';
 import { applyAppearancePreference } from '@/lib/appearance';
 import { useFonts } from 'expo-font';
 import {
@@ -333,7 +333,7 @@ function buildNavigationTheme(isDark: boolean): Theme {
     colors: {
       ...base?.colors,
       primary: tokens.brandSolid,
-      background: tokens.surfaceSecondary,
+      background: isDark ? DARK_TOKENS.surfaceSecondary : LIGHT_CANVAS,
       card: tokens.surfacePrimary,
       text: tokens.textPrimary,
       border: tokens.borderDefault,

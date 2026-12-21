@@ -38,8 +38,11 @@ export function useReducedMotionFlag(): boolean {
     let mounted = true;
     AccessibilityInfo.isReduceMotionEnabled?.()
       ?.then((enabled) => {
-        cachedReduceMotion = Boolean(enabled);
-        if (mounted) setReduced(Boolean(enabled));
+        const next = Boolean(enabled);
+        cachedReduceMotion = next;
+        if (mounted) {
+          setReduced((prev) => (prev === next ? prev : next));
+        }
       })
       .catch(() => undefined);
 

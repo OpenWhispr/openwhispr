@@ -1,12 +1,18 @@
 import { ReactNode, forwardRef } from 'react';
-import { View, TextInput, type TextInputProps, type TextInputInstance } from 'react-native';
+import {
+  Platform,
+  View,
+  TextInput,
+  type TextInputProps,
+  type TextInputInstance,
+} from 'react-native';
 import { Glass } from '@/components/ui/Glass';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 
-/** A round glass capsule, the height of the glass close button that sits beside it. */
-export const SEARCH_FIELD_HEIGHT = 44;
+/** A sleek round glass capsule, visually balanced with the 36pt glass close button beside it. */
+export const SEARCH_FIELD_HEIGHT = 38;
 
 type SearchFieldProps = {
   value: string;
@@ -33,20 +39,18 @@ export const SearchField = forwardRef<TextInputInstance, SearchFieldProps>(funct
   },
   ref,
 ) {
-  const { palette, isDark } = useThemePalette();
+  const { palette } = useThemePalette();
   return (
     <Glass
       style={{
         flex: 1,
         height: SEARCH_FIELD_HEIGHT,
         borderRadius: SEARCH_FIELD_HEIGHT / 2,
-        borderWidth: 1,
-        borderColor: palette.borderDefault,
-        ...(isDark ? null : { boxShadow: '0px 1px 4px rgba(0, 0, 0, 0.06)' }),
+        ...(Platform.OS === 'ios' ? null : { borderWidth: 1, borderColor: palette.borderDefault }),
       }}
     >
-      <View className="flex-1 flex-row items-center gap-2 pl-4 pr-3">
-        <SystemIcon name="magnifyingglass" mdName="Search" size={16} color="secondaryLabel" />
+      <View className="flex-1 flex-row items-center gap-2 pl-3.5 pr-3">
+        <SystemIcon name="magnifyingglass" mdName="Search" size={15} color="secondaryLabel" />
         <TextInput
           ref={ref}
           value={value}

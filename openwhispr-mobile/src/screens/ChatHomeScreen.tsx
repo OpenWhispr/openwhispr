@@ -193,7 +193,6 @@ function ChatHome({ revision }: { revision: number }): React.JSX.Element {
             onChangeText={setDraft}
             placeholder="Summarize my meetings this week"
             inputLabel="Ask anything"
-            tall
             busy={busy}
             canStop={transcribingHere}
             disabled={false}
