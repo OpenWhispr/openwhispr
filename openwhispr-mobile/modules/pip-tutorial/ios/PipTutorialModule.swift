@@ -121,6 +121,10 @@ public class PipTutorialModule: Module {
       if #available(iOS 14.2, *) {
         pipController.canStartPictureInPictureAutomaticallyFromInline = true
       }
+      if #available(iOS 15.0, *) {
+        // Hide the 15s skip-forward/skip-back scrubber buttons on a short looping tutorial.
+        pipController.requiresLinearPlayback = true
+      }
       let delegate = PipDelegate(
         onDidStart: { [weak self] in
           self?.resolveStart(StartOutcome.started)

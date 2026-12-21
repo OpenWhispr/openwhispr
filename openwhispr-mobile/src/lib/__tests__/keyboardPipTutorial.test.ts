@@ -32,6 +32,15 @@ describe('startKeyboardPipTutorial', () => {
     expect(mockCaptureMessage).not.toHaveBeenCalled();
   });
 
+  it('plays the shorter Full Access video when requested', async () => {
+    mockPipStart.mockResolvedValue('started');
+
+    await expect(startKeyboardPipTutorial('full-access')).resolves.toBe(true);
+
+    expect(mockPipStart).toHaveBeenCalledWith('keyboard-full-access');
+    expect(mockCaptureMessage).not.toHaveBeenCalled();
+  });
+
   it('reports why the overlay did not start', async () => {
     mockPipStart.mockResolvedValue('timeout:possible=false');
 

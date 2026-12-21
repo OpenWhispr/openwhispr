@@ -1,12 +1,25 @@
-import { useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  Pressable,
+  StyleSheet,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { iosColor } from '@/config/colors';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
 import { readableColumn } from '@/components/ui/readableColumn';
+
+// Remembers the last rendered onboarding progress ratio across step mounts so
+// the progress bar smoothly interpolates from the previous step instead of snapping.
+let lastProgressRatio: number | null = null;
 
 interface OnboardingShellProps {
   progress?: { current: number; total: number };
@@ -60,11 +73,78 @@ export function OnboardingShell({
   footerNote,
   children,
 }: OnboardingShellProps): ReactElement {
+  const reducedMotion = useReducedMotion();
   const inFlight = useRef(false);
   const failedAction = useRef<OnboardingAction | null>(null);
   const [busyAction, setBusyAction] = useState<OnboardingAction | null>(null);
   const busy = busyAction !== null;
   const [error, setError] = useState<string | null>(null);
+
+  const progressRatio =
+    progress && progress.total > 0
+      ? Math.min(1, Math.max(0, progress.current / progress.total))
+      : null;
+  const progressPercent = progressRatio !== null ? Math.round(progressRatio * 100) : null;
+
+  // Smoothly animate the progress fill from the previous step's ratio to this step's ratio.
+  const [trackWidth, setTrackWidth] = useState(0);
+  const initialRatio = progressRatio !== null ? (lastProgressRatio ?? progressRatio) : 0;
+  const progressAnim = useRef(new Animated.Value(initialRatio)).current;
+
+  useEffect(() => {
+    if (progressRatio === null) {
+      lastProgressRatio = null;
+      return;
+    }
+    lastProgressRatio = progressRatio;
+    if (reducedMotion) {
+      progressAnim.setValue(progressRatio);
+      return;
+    }
+    Animated.timing(progressAnim, {
+      toValue: progressRatio,
+      duration: 300,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [progressAnim, progressRatio, reducedMotion]);
+
+  // Subtle entrance glide on step content while keeping the top header anchored.
+  const enterAnim = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+  useEffect(() => {
+    if (reducedMotion) {
+      enterAnim.setValue(1);
+      return;
+    }
+    Animated.timing(enterAnim, {
+      toValue: 1,
+      duration: 240,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [enterAnim, reducedMotion]);
+
+  const handleTrackLayout = (event: LayoutChangeEvent): void => {
+    const width = event.nativeEvent.layout.width;
+    if (width > 0 && width !== trackWidth) {
+      setTrackWidth(width);
+    }
+  };
+
+  const fillTranslateX = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-trackWidth / 2, 0],
+  });
+
+  const contentAnimatedStyle = {
+    opacity: enterAnim.interpolate({ inputRange: [0, 1], outputRange: [0.25, 1] }),
+    transform: [
+      {
+        translateY: enterAnim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }),
+      },
+    ],
+  };
+
   const run = async (actionName: OnboardingAction): Promise<void> => {
     if (inFlight.current) return;
     const action = { primary: onCta, secondary: onSecondaryCta, back: onBack, skip: onSkip }[
@@ -85,12 +165,9 @@ export function OnboardingShell({
     }
   };
 
-  const progressPercent =
-    progress && progress.total > 0
-      ? Math.min(100, Math.max(0, Math.round((progress.current / progress.total) * 100)))
-      : null;
-
-  const hasFooter = Boolean(error || (ctaLabel && onCta) || (secondaryCtaLabel && onSecondaryCta) || footerNote);
+  const hasFooter = Boolean(
+    error || (ctaLabel && onCta) || (secondaryCtaLabel && onSecondaryCta) || footerNote,
+  );
 
   return (
     <SafeAreaView className="flex-1 bg-systemBackground" edges={['top', 'bottom', 'left', 'right']}>
@@ -116,15 +193,29 @@ export function OnboardingShell({
           <View className={onHelp || onSkip ? 'flex-1 pr-4' : 'flex-1'}>
             {progress && progressPercent !== null ? (
               <View
+                onLayout={handleTrackLayout}
                 accessibilityRole="progressbar"
                 accessibilityLabel={`Step ${progress.current} of ${progress.total}`}
                 accessibilityValue={{ min: 0, max: progress.total, now: progress.current }}
                 className="h-1 w-full overflow-hidden rounded-full bg-tertiarySystemFill"
               >
-                <View
-                  className="h-full rounded-full bg-primary"
-                  style={{ width: `${progressPercent}%` }}
-                />
+                {trackWidth > 0 ? (
+                  <Animated.View
+                    className="h-full rounded-full bg-primary"
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: trackWidth,
+                        transform: [{ translateX: fillTranslateX }, { scaleX: progressAnim }],
+                      },
+                    ]}
+                  />
+                ) : (
+                  <View
+                    className="h-full rounded-full bg-primary"
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                )}
               </View>
             ) : null}
           </View>
@@ -156,7 +247,7 @@ export function OnboardingShell({
           ) : null}
         </View>
 
-        <View className="flex-1 px-6 pt-6">
+        <Animated.View className="flex-1 px-6 pt-6" style={contentAnimatedStyle}>
           {titleNode ?? (
             <Text
               accessibilityRole="header"
@@ -170,7 +261,7 @@ export function OnboardingShell({
           ) : null}
 
           <View className="mt-5 flex-1">{children}</View>
-        </View>
+        </Animated.View>
 
         {hasFooter ? (
           <View className="px-6 pb-4">
@@ -246,6 +337,15 @@ export function OnboardingShell({
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  progressFill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+  },
+});
 
 function renderTitle(title: string, accent: string | undefined): ReactNode {
   if (!accent) return title;

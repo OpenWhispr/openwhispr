@@ -1,27 +1,46 @@
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Linking, View } from 'react-native';
+import { Alert, Animated, AppState, Linking, View } from 'react-native';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
 import { getExpoAudioModule } from '@/utils/expoAudio';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
+import { safeHaptics } from '@/lib/utils';
 import { AppGroupStorage } from '../../../../modules/app-group-storage/src';
 
 type PermissionState = 'checking' | 'undetermined' | 'granted' | 'denied' | 'unavailable';
 
 type RecordingPermissionStatus = { granted: boolean; canAskAgain: boolean };
 
+const GRANT_CONFIRM_MS = 420;
+
 export function MicrophoneStep() {
   const { goNext, goBack, progress } = useOnboardingStep('microphone');
+  const reducedMotion = useReducedMotion();
   const setPermissionGranted = useOnboardingStore((s) => s.setPermissionGranted);
   const replaying = useOnboardingStore((s) => s.replaying);
   const [state, setState] = useState<PermissionState>('checking');
   const [requesting, setRequesting] = useState(false);
+  const [justGranted, setJustGranted] = useState(false);
   const [advanceError, setAdvanceError] = useState<string | null>(null);
   const requestingRef = useRef(false);
   const advancedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const badgeScale = useRef(new Animated.Value(0.82)).current;
+
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false;
+      if (confirmTimerRef.current) {
+        clearTimeout(confirmTimerRef.current);
+        confirmTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Marks the permission as granted and moves on, exactly once — guards against
   // the mount check, the AppState re-check, and the request all racing to advance.
@@ -38,9 +57,37 @@ export function MicrophoneStep() {
       await goNext();
     } catch (error) {
       advancedRef.current = false;
-      setAdvanceError(describeOnboardingError(error, 'Could not save progress.'));
+      if (mountedRef.current) {
+        setJustGranted(false);
+        setAdvanceError(describeOnboardingError(error, 'Could not save progress.'));
+      }
     }
   }, [goNext, setPermissionGranted]);
+
+  const confirmAndAdvance = useCallback(async () => {
+    safeHaptics('success');
+    if (reducedMotion) {
+      await advance();
+      return;
+    }
+    setJustGranted(true);
+    badgeScale.setValue(0.82);
+    Animated.spring(badgeScale, {
+      toValue: 1,
+      tension: 320,
+      friction: 18,
+      useNativeDriver: true,
+    }).start();
+
+    await new Promise<void>((resolve) => {
+      confirmTimerRef.current = setTimeout(() => {
+        confirmTimerRef.current = null;
+        resolve();
+      }, GRANT_CONFIRM_MS);
+    });
+    if (!mountedRef.current) return;
+    await advance();
+  }, [advance, badgeScale, reducedMotion]);
 
   const applyStatus = useCallback(
     async (status: RecordingPermissionStatus) => {
@@ -97,7 +144,7 @@ export function MicrophoneStep() {
       const result = await audio.AudioModule.requestRecordingPermissionsAsync();
 
       if (result.granted) {
-        await advance();
+        await confirmAndAdvance();
         return;
       }
 
@@ -127,10 +174,10 @@ export function MicrophoneStep() {
 
       await goNext();
     } finally {
-      setRequesting(false);
+      if (mountedRef.current) setRequesting(false);
       requestingRef.current = false;
     }
-  }, [advance, goNext, setPermissionGranted]);
+  }, [confirmAndAdvance, goNext, setPermissionGranted]);
 
   const handleOpenSettings = useCallback(() => {
     Linking.openSettings();
@@ -224,20 +271,46 @@ export function MicrophoneStep() {
       title="Allow microphone access"
       titleAccent="microphone"
       subtitle="Needed so OpenWhispr can convert your speech into text in any app and record meeting notes."
-      ctaLabel="Continue"
-      ctaLoading={requesting}
+      ctaLabel={justGranted ? 'Microphone on' : 'Continue'}
+      ctaDisabled={justGranted}
+      ctaLoading={requesting && !justGranted}
       onCta={handleAllow}
     >
       <View className="flex-1 items-center justify-center gap-5">
-        <View className="h-28 w-28 items-center justify-center rounded-3xl border border-separator bg-secondarySystemGroupedBackground">
-          <SystemIcon name="mic.fill" mdName="Mic" size={48} color="brand" />
+        <View
+          className={`h-28 w-28 items-center justify-center rounded-3xl border bg-secondarySystemGroupedBackground ${
+            justGranted ? 'border-systemGreen/40' : 'border-separator'
+          }`}
+        >
+          <SystemIcon
+            name="mic.fill"
+            mdName="Mic"
+            size={48}
+            color={justGranted ? 'systemGreen' : 'brand'}
+          />
         </View>
-        <View className="flex-row items-center gap-1.5 rounded-full bg-quaternarySystemFill px-3.5 py-2">
-          <SystemIcon name="lock.fill" mdName="Lock" size={13} color="systemGreen" />
-          <Text className="text-[13px] font-medium text-secondaryLabel">
-            Only listens while you actively record
-          </Text>
-        </View>
+        {justGranted ? (
+          <Animated.View
+            accessibilityLiveRegion="polite"
+            style={{ transform: [{ scale: badgeScale }] }}
+            className="flex-row items-center gap-1.5 rounded-full bg-systemGreen/15 px-3.5 py-2"
+          >
+            <SystemIcon
+              name="checkmark.circle.fill"
+              mdName="CheckCircle2"
+              size={15}
+              color="systemGreen"
+            />
+            <Text className="text-[13px] font-semibold text-systemGreen">Microphone on</Text>
+          </Animated.View>
+        ) : (
+          <View className="flex-row items-center gap-1.5 rounded-full bg-quaternarySystemFill px-3.5 py-2">
+            <SystemIcon name="lock.fill" mdName="Lock" size={13} color="systemGreen" />
+            <Text className="text-[13px] font-medium text-secondaryLabel">
+              Only listens while you actively record
+            </Text>
+          </View>
+        )}
       </View>
     </OnboardingShell>
   );

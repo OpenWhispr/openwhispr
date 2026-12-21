@@ -82,7 +82,11 @@ jest.mock('../../../../../modules/app-group-storage/src', () => ({
 }));
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: (selector: (s: unknown) => unknown) =>
-    selector({ user: { id: 'anon', isAnonymous: true }, isGuest: false, ensureAnonymousSession: jest.fn() }),
+    selector({
+      user: { id: 'anon', isAnonymous: true },
+      isGuest: false,
+      ensureAnonymousSession: jest.fn(),
+    }),
 }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: (selector: (s: unknown) => unknown) =>
@@ -296,4 +300,55 @@ it('explains a failed continue from the blocked-microphone alert', async () => {
   const buttons = alert.mock.calls[0][2] ?? [];
   await act(async () => buttons.find((button) => button.text === 'Continue')?.onPress?.());
   expect(alert).toHaveBeenLastCalledWith('Could not continue', 'Could not save progress.');
+});
+
+it('shows a brief Microphone on confirmation beat after granting permission interactively', async () => {
+  jest.useFakeTimers();
+  mockMicPermission.mockResolvedValue({ granted: false, canAskAgain: true });
+  mockRequestMicPermission.mockResolvedValue({ granted: true, canAskAgain: true });
+
+  const screen = render(<MicrophoneStep />);
+  await screen.findByText('Allow microphone access');
+
+  await act(async () => {
+    fireEvent.press(screen.getByText('Continue'));
+  });
+
+  expect(screen.getAllByText('Microphone on').length).toBeGreaterThan(0);
+  expect(mockNext).not.toHaveBeenCalled();
+
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+  });
+
+  expect(mockNext).toHaveBeenCalledWith('microphone');
+});
+
+it('shows a Checking indicator while polling on return from Settings', async () => {
+  jest.useFakeTimers();
+  jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
+  let onState: ((state: 'background' | 'active') => void) | undefined;
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+    onState = listener;
+    return { remove: jest.fn() };
+  });
+
+  const screen = render(<KeyboardIntroStep />);
+  await act(async () => {
+    fireEvent.press(screen.getByText('Open Settings'));
+  });
+
+  act(() => onState?.('background'));
+  await act(async () => {
+    onState?.('active');
+  });
+
+  expect(screen.getByText('Checking…')).toBeTruthy();
+
+  await act(async () => {
+    jest.advanceTimersByTime(1200);
+  });
+
+  expect(screen.queryByText('Checking…')).toBeNull();
+  expect(screen.getByText('Did you enable the keyboard?')).toBeTruthy();
 });

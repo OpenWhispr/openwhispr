@@ -89,7 +89,7 @@ export default function KeyboardFullAccessScreen() {
     setSettingsLaunchPending(true);
 
     try {
-      await startKeyboardPipTutorial();
+      await startKeyboardPipTutorial('full-access');
       await Linking.openSettings();
     } finally {
       setSettingsLaunchPending(false);
