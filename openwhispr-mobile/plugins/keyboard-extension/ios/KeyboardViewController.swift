@@ -1259,7 +1259,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private let agentReviewCanvas = UIView()
   private let agentReviewHeaderLabel = UILabel()
   private let agentReviewTextView = UITextView()
+  // The card's main action, top right: Insert for a draft, Copy for an answer.
   private let agentReviewInsertButton = UIButton(type: .system)
+  // Insert for an answer, bottom right: an answer is for the user to read, so inserting it comes second.
+  private let agentReviewAnswerInsertButton = UIButton(type: .system)
   private let agentReviewDismissButton = UIButton(type: .system)
   private let agentReviewRegenerateButton = UIButton(type: .system)
   private let agentReviewFollowUpButton = UIButton(type: .system)
@@ -1408,6 +1411,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   // currently displayed. Switching pages only updates the text view (no App
   // Group writes); insert uses agentReviewVersions[agentReviewActiveIndex].
   private var agentReviewVersions: [String] = []
+  // Which versions answer a question the user asked for themselves, in step with the versions.
+  // A version past its end is a draft.
+  private var agentReviewAnswers: [Bool] = []
+  private var isActiveAgentVersionAnswer: Bool {
+    agentReviewAnswers.indices.contains(agentReviewActiveIndex) && agentReviewAnswers[agentReviewActiveIndex]
+  }
   private var agentReviewActiveIndex = 0
   // The session the shown reply belongs to, so follow-up/regenerate thread onto
   // it. Empty when no card is shown.
@@ -2322,6 +2331,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     agentReviewCanvas.addSubview(agentReviewInsertButton)
 
     configureIconButton(
+      agentReviewAnswerInsertButton,
+      systemImage: "text.insert",
+      accessibilityLabel: "Insert",
+      action: #selector(handleAgentReviewAnswerInsertTapped)
+    )
+    agentReviewAnswerInsertButton.isHidden = true
+    agentReviewCanvas.addSubview(agentReviewAnswerInsertButton)
+
+    configureIconButton(
       agentReviewRegenerateButton,
       systemImage: "arrow.clockwise",
       accessibilityLabel: "Regenerate",
@@ -2398,7 +2416,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       agentReviewHeaderLabel.leadingAnchor.constraint(equalTo: agentReviewDismissButton.trailingAnchor, constant: 8),
       agentReviewHeaderLabel.trailingAnchor.constraint(equalTo: agentReviewInsertButton.leadingAnchor, constant: -8),
 
-      // Bottom bar: ↻ regenerate leading, pager centred, bottom-right empty.
+      // Bottom bar: ↻ regenerate leading, pager centred, an answer's Insert trailing.
+      agentReviewAnswerInsertButton.trailingAnchor.constraint(equalTo: agentReviewCanvas.trailingAnchor, constant: -16),
+      agentReviewAnswerInsertButton.centerYAnchor.constraint(equalTo: agentReviewRegenerateButton.centerYAnchor),
+      agentReviewAnswerInsertButton.widthAnchor.constraint(equalToConstant: Metrics.recordingActionButtonSize),
+      agentReviewAnswerInsertButton.heightAnchor.constraint(equalToConstant: Metrics.recordingActionButtonSize),
       agentReviewRegenerateButton.leadingAnchor.constraint(equalTo: agentReviewCanvas.leadingAnchor, constant: 16),
       agentReviewRegenerateButton.bottomAnchor.constraint(equalTo: agentReviewCanvas.bottomAnchor, constant: -12),
       agentReviewRegenerateButton.widthAnchor.constraint(equalToConstant: Metrics.recordingActionButtonSize),
@@ -2415,7 +2437,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       agentReviewActionStack.leadingAnchor.constraint(
         greaterThanOrEqualTo: agentReviewRegenerateButton.trailingAnchor, constant: 8),
       agentReviewActionStack.trailingAnchor.constraint(
-        lessThanOrEqualTo: agentReviewCanvas.trailingAnchor, constant: -16),
+        lessThanOrEqualTo: agentReviewAnswerInsertButton.leadingAnchor, constant: -8),
 
       // Text view spans between the ✕ top row and the ↻ bottom bar.
       agentReviewTextView.topAnchor.constraint(equalTo: agentReviewDismissButton.bottomAnchor, constant: 10),
@@ -7229,6 +7251,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isDirectReview = direct
     applyKeyboardHeight()
     agentReviewVersions = result.versions
+    agentReviewAnswers = result.dispositions.map { $0 == "answer" }
     agentReviewActiveIndex = result.activeIndex
     agentReviewSessionId = result.sessionId
     // Clear any transient note left over from a prior session so the capsule (not
@@ -7264,6 +7287,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func refreshAgentReviewControls() {
     let count = agentReviewVersions.count
     let showPager = count > 1
+    // An answer is read, not sent: its main action copies it, and Insert moves to the bottom bar.
+    let isAnswer = isActiveAgentVersionAnswer
+    agentReviewInsertButton.setImage(UIImage(systemName: isAnswer ? "doc.on.doc" : "checkmark"), for: .normal)
+    agentReviewInsertButton.accessibilityLabel = isAnswer ? "Copy" : "Insert"
+    agentReviewAnswerInsertButton.isHidden = !isAnswer
     agentReviewPagerPrevButton.isHidden = !showPager
     agentReviewPagerNextButton.isHidden = !showPager
     agentReviewPagerLabel.isHidden = !showPager
@@ -7302,6 +7330,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       isDirectReview = false
       agentReviewTextView.text = ""
       agentReviewVersions = []
+      agentReviewAnswers = []
       agentReviewActiveIndex = 0
       agentReviewSessionId = ""
     }
@@ -7352,9 +7381,27 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     hideAgentReviewCard()
   }
 
+  /// The card's main action. A draft is inserted. An answer is copied and the card stays, so it
+  /// can still be read, changed or inserted.
+  @objc private func handleAgentReviewInsertTapped() {
+    guard isActiveAgentVersionAnswer else {
+      insertActiveAgentVersion()
+      return
+    }
+    guard validateReview() else { return }
+    playKeyClick()
+    UIPasteboard.general.string = agentReviewTextView.text ?? ""
+    logRecordMarker("handleAgentReviewCopyTapped")
+    flashAgentReviewNote("Copied")
+  }
+
+  @objc private func handleAgentReviewAnswerInsertTapped() {
+    insertActiveAgentVersion()
+  }
+
   /// ✓ insert: drop the generated text into the field (natively replacing a
   /// still-live selection), flash "Inserted", clear the result, return to idle.
-  @objc private func handleAgentReviewInsertTapped() {
+  private func insertActiveAgentVersion() {
     guard validateReview() else { return }
     let text = agentReviewTextView.text ?? ""
     playKeyClick()
@@ -7533,6 +7580,9 @@ private struct AgentResult {
   let sessionId: String
   let jobId: String
   let updatedAtMs: Double?
+  /// "draft" or "answer" per version, as the app wrote them. Empty when it wrote none (an older
+  /// app, or a card the keyboard wrote itself): every version is then a draft.
+  var dispositions: [String] = []
 }
 
 /// What a dictation the keyboard sends itself translates into (`DirectDictationRuntime`'s
@@ -7948,6 +7998,9 @@ private struct KeyboardHandoffProvider {
     // Session identity drives follow-up/regenerate; fall back to the job id for
     // legacy writes that predate the session field.
     let sessionId = (object["sessionId"] as? String) ?? jobId
+    // Used only when it lines up with the versions.
+    let written = object["dispositions"] as? [String] ?? []
+    let dispositions = written.count == versions.count ? written : []
 
     let activeJobId = defaults.string(forKey: recordingJobIdKey)
     if let activeJobId, !activeJobId.isEmpty, !jobId.isEmpty, activeJobId != jobId,
@@ -7961,7 +8014,8 @@ private struct KeyboardHandoffProvider {
       activeIndex: clampedIndex,
       sessionId: sessionId,
       jobId: jobId,
-      updatedAtMs: updatedAtMs
+      updatedAtMs: updatedAtMs,
+      dispositions: dispositions
     )
   }
 

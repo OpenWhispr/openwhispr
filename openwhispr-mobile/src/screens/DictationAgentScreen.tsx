@@ -7,7 +7,13 @@ import { SettingsSwitch } from '@/components/ui/SettingsSwitch';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
-import { getDictationAgentName, isDictationAgentEnabled } from '@/lib/dictationAgent';
+import {
+  getDictationAgentName,
+  isChatEnabled,
+  isDictationAgentEnabled,
+} from '@/lib/dictationAgent';
+import { dictationAgentUsesNotes } from '@/services/agent/composerContext';
+import { useAuthStore } from '@/store/useAuthStore';
 import { safeHaptics } from '@/lib/utils';
 import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
@@ -19,6 +25,7 @@ export function DictationAgentScreen(): React.JSX.Element {
   const config = useConfigStore((state) => state.config);
   const updateConfig = useConfigStore((state) => state.updateConfig);
   const activeMode = useProcessingModeStore((state) => state.activeMode);
+  const user = useAuthStore((state) => state.user);
 
   const agentSelected = !!config?.inference?.agent;
   // Bring Your Own Key skips the assistant until it has a selection of its own.
@@ -41,6 +48,23 @@ export function DictationAgentScreen(): React.JSX.Element {
     [updateConfig],
   );
   const handleToggleShareContext = useConfigToggle('dictationAgentShareContext');
+  const handleToggleUseNotes = useConfigToggle('dictationAgentUseNotes');
+  const usesNotes = dictationAgentUsesNotes(config, activeMode, user);
+  // Where the switch can't apply, it shows off and says why instead of taking taps.
+  const canUseNotes = dictationAgentUsesNotes(
+    config ? { ...config, dictationAgentUseNotes: true } : null,
+    activeMode,
+    user,
+  );
+  let useNotesDescription =
+    'Your assistant looks up your notes and the next two days of your calendar for what you ask, and sends what it finds with your request. Private notes are never sent.';
+  if (activeMode === 'private') {
+    useNotesDescription = 'Not available in Local Mode, where your notes stay on this iPhone.';
+  } else if (!isChatEnabled(config)) {
+    useNotesDescription = 'Turn on Chat to let your assistant use your notes and calendar.';
+  } else if (!canUseNotes) {
+    useNotesDescription = 'Sign in to let your assistant use your notes and calendar.';
+  }
 
   const commitName = useCallback((): void => {
     const trimmed = nameValue.trim();
@@ -58,9 +82,10 @@ export function DictationAgentScreen(): React.JSX.Element {
         <View className="mx-4 mb-2 px-4">
           <Text className="text-[13px] text-secondaryLabel">
             Tap the wand on the OpenWhispr keyboard and say what to write, like a reply or a rewrite
-            of the selected text. Your assistant drafts it for you to insert, regenerate or change.
-            Saying its name while dictating gives no command. It runs on the AI chosen for the Voice
-            Assistant in AI Models, whatever Dictation uses.
+            of the selected text, or ask a question, like when your next meeting is. Your assistant
+            drafts or answers for you to insert, copy, regenerate or change. Saying its name while
+            dictating gives no command. It runs on the AI chosen for the Voice Assistant in AI
+            Models, whatever Dictation uses.
           </Text>
         </View>
 
@@ -130,6 +155,21 @@ export function DictationAgentScreen(): React.JSX.Element {
                 value={shareContext}
                 onValueChange={handleToggleShareContext}
                 disabled={!isAvailable}
+              />
+            }
+            showChevron={false}
+          />
+          <SettingsRow
+            iconStyle="line"
+            icon="note.text"
+            mdIcon="NotebookText"
+            title="Use My Notes and Calendar"
+            description={useNotesDescription}
+            rightElement={
+              <SettingsSwitch
+                value={usesNotes}
+                onValueChange={handleToggleUseNotes}
+                disabled={!isAvailable || !canUseNotes}
               />
             }
             showChevron={false}

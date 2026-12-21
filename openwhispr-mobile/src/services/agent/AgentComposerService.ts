@@ -10,7 +10,12 @@ import {
 } from '@/lib/keyboardAgentSync';
 import { StorageService } from '@/services/storage/StorageService';
 import { streamAgentText, type AgentMessage } from './AgentStreamClient';
-import { buildComposerSystemPrompt } from './composerPrompt';
+import {
+  buildComposerSystemPrompt,
+  readComposerDisposition,
+  type ComposerDisposition,
+} from './composerPrompt';
+import { dictationAgentUsesNotes, lookupComposerContext } from './composerContext';
 import type { KeyboardAgentJob } from '@/lib/keyboardAgentSync';
 import type { TextInferenceSnapshot } from '@/types';
 
@@ -53,6 +58,13 @@ export interface AgentSession {
   selectedText?: string;
   messages: AgentMessage[];
   versions: string[];
+  /** What each version is, in step with `versions`. Sessions saved before answers have none. */
+  dispositions?: ComposerDisposition[];
+  /**
+   * The calendar and notes looked up for the session's first instruction. Every later version is
+   * written from the same block, so versions don't disagree about the facts.
+   */
+  userContext?: string;
   /** Unix ms of the last completed generation. Used for TTL pruning. */
   lastActivityAtMs: number;
   /** Latest requestId (jobId or action requestId) started for this session. */
@@ -74,6 +86,13 @@ export interface PersistedAgentSession {
   selectedText?: string;
   messages: AgentMessage[];
   versions: string[];
+  /** What each version is, in step with `versions`. Sessions saved before answers have none. */
+  dispositions?: ComposerDisposition[];
+  /**
+   * The calendar and notes looked up for the session's first instruction. Every later version is
+   * written from the same block, so versions don't disagree about the facts.
+   */
+  userContext?: string;
   lastActivityAtMs: number;
   latestRequestId: string | null;
 }
@@ -122,6 +141,8 @@ function toPersisted(session: AgentSession): PersistedAgentSession {
     ...(session.selectedText !== undefined && { selectedText: session.selectedText }),
     messages: session.messages,
     versions: session.versions,
+    ...(session.dispositions && { dispositions: session.dispositions }),
+    ...(session.userContext !== undefined && { userContext: session.userContext }),
     lastActivityAtMs: session.lastActivityAtMs,
     latestRequestId: session.latestRequestId,
   };
@@ -247,6 +268,22 @@ function resolveLanguage(): string | undefined {
   return languages[0];
 }
 
+/**
+ * The user's calendar and notes for a spoken instruction, when the assistant may read them.
+ * The stores are required lazily: the auth store imports this module.
+ */
+function resolveUserContext(instruction: string): string | null {
+  const { useAuthStore } = require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
+  const { useProcessingModeStore } =
+    require('@/store/useProcessingModeStore') as typeof import('@/store/useProcessingModeStore');
+  const allowed = dictationAgentUsesNotes(
+    useConfigStore.getState().config,
+    useProcessingModeStore.getState().activeMode,
+    useAuthStore.getState().user,
+  );
+  return allowed ? lookupComposerContext(instruction) : null;
+}
+
 // ---------------------------------------------------------------------------
 // Message windowing
 // ---------------------------------------------------------------------------
@@ -305,7 +342,7 @@ async function runGeneration(params: {
   userMessage: AgentMessage;
   systemPrompt: string;
   setKeyboardStatus: AgentComposerConfig['setKeyboardStatus'];
-  commit: (generatedText: string, versions: string[]) => boolean;
+  commit: (versions: string[], dispositions: ComposerDisposition[]) => boolean;
 }): Promise<void> {
   const { session, requestId, userMessage, systemPrompt, setKeyboardStatus, commit } = params;
 
@@ -344,11 +381,20 @@ async function runGeneration(params: {
 
   if (!isCurrentRequest(session, requestId)) return;
 
-  const versions = [...session.versions, generatedText].slice(-MAX_SESSION_VERSIONS);
-  if (!commit(generatedText, versions)) return;
+  // A rewrite is never asked for a first line, so its reply is its text whatever it opens with.
+  const { disposition, text } = session.selectedText
+    ? { disposition: 'draft' as const, text: generatedText }
+    : readComposerDisposition(generatedText);
+  const versions = [...session.versions, text].slice(-MAX_SESSION_VERSIONS);
+  // Sessions saved before answers existed hold drafts only.
+  const earlier = session.dispositions ?? session.versions.map((): ComposerDisposition => 'draft');
+  const dispositions = [...earlier, disposition].slice(-MAX_SESSION_VERSIONS);
+  if (!commit(versions, dispositions)) return;
 
+  // The reply is kept as the model wrote it, first line included, so later turns follow its shape.
   session.messages = [...messages, { role: 'assistant', content: generatedText }];
   session.versions = versions;
+  session.dispositions = dispositions;
   session.lastActivityAtMs = Date.now();
   persistSessions();
 
@@ -398,6 +444,11 @@ export async function generateForJob(
       ? { role: 'user', content: `Revise your latest version: ${instruction}` }
       : { role: 'user', content: instruction };
 
+  if (kind === 'compose' && !session.selectedText) {
+    const userContext = resolveUserContext(instruction);
+    if (userContext) session.userContext = userContext;
+  }
+
   const systemPrompt = buildComposerSystemPrompt({
     tone,
     ...resolveDictionary(),
@@ -405,6 +456,8 @@ export async function generateForJob(
     contextAfter,
     selectedText: selectedText ?? session.selectedText,
     language: resolveLanguage(),
+    userContext: session.userContext,
+    allowAnswers: true,
   });
 
   await runGeneration({
@@ -413,7 +466,7 @@ export async function generateForJob(
     userMessage,
     systemPrompt,
     setKeyboardStatus,
-    commit: (_text, versions) => {
+    commit: (versions, dispositions) => {
       // Pre-write cancel checkpoint: the user tapped X on the "Writing" pill.
       // Drop the result before writing so the keyboard never shows a card for a
       // cancelled compose (the keyboard also rejects a late agent_ready by job).
@@ -424,6 +477,7 @@ export async function generateForJob(
         sessionId,
         jobId,
         versions,
+        dispositions,
         activeIndex: versions.length - 1,
       });
       return true;
@@ -462,6 +516,8 @@ export async function handleAgentAction(
     ...resolveDictionary(),
     selectedText: session.selectedText,
     language: resolveLanguage(),
+    userContext: session.userContext,
+    allowAnswers: true,
   });
 
   await runGeneration({
@@ -470,7 +526,7 @@ export async function handleAgentAction(
     userMessage: { role: 'user', content: REGENERATE_INSTRUCTION },
     systemPrompt,
     setKeyboardStatus,
-    commit: (_text, versions) => {
+    commit: (versions, dispositions) => {
       // Pre-write cancel checkpoint: X on the "Writing" pill during a regenerate.
       // Drop before writing so a cancelled action never re-shows the card (the
       // keyboard also rejects a late agent_ready for this session/action).
@@ -479,6 +535,7 @@ export async function handleAgentAction(
         sessionId,
         jobId: requestId,
         versions,
+        dispositions,
         activeIndex: versions.length - 1,
       });
       return true;

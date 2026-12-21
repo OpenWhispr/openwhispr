@@ -860,6 +860,59 @@ const formatNotesSection = (
   return { section: `${heading}\n${listed}`, sources };
 };
 
+const formatChatNow = (now: Date): string =>
+  now.toLocaleString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+export interface UserContextInput {
+  notes: Note[];
+  calendar: ChatCalendar;
+  now: Date;
+  /** The search terms of the request the notes were found for. */
+  terms: string[];
+  transcripts?: ReadonlyMap<number, string>;
+  noteCharBudget: number;
+  noteCharCap: number;
+  calendarCharBudget: number;
+}
+
+/**
+ * The user's calendar for the next 48 hours and the notes found for a request, as text for a
+ * prompt that isn't the chat's own (the keyboard's assistant). Fenced as the chat's sections are,
+ * so the prompt can call what is inside <calendar> and <notes> data. Null when there is neither a
+ * readable calendar nor a note to send.
+ */
+export const formatUserContext = (input: UserContextInput): string | null => {
+  const { notes, calendar, now, terms, transcripts } = input;
+  const { section, sources } = formatNotesSection(
+    notes,
+    input.noteCharBudget,
+    input.noteCharCap,
+    transcripts,
+    terms,
+    undefined,
+    false,
+    '',
+  );
+  const hasCalendar = Array.isArray(calendar);
+  if (!hasCalendar && sources.length === 0) return null;
+  return [
+    `NOW:\n${formatChatNow(now)}`,
+    hasCalendar
+      ? `CALENDAR (next 48 hours):\n${formatCalendarSection(calendar, now, 48, input.calendarCharBudget)}`
+      : '',
+    sources.length > 0 ? section : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+};
+
 export const buildChatPayload = (input: ChatPayloadInput): ChatPayload => {
   const {
     question,
@@ -875,14 +928,7 @@ export const buildChatPayload = (input: ChatPayloadInput): ChatPayload => {
     period,
     followUp,
   } = input;
-  const today = now.toLocaleString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  const today = formatChatNow(now);
   const { terms, scope } = parseChatQuery(question, now);
   // A follow-up's notes come with the lines the question that found them matched.
   const { section: notesSection, sources } = formatNotesSection(
