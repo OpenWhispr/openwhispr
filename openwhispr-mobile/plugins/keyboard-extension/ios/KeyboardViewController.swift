@@ -3260,7 +3260,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private static let toneMenuItems: [(value: String, title: String)] = [
-    ("default", "Default"),
+    ("default", "Balanced"),
     ("formal", "Formal"),
     ("casual", "Casual"),
     ("very_casual", "Very Casual"),

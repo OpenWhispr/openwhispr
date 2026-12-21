@@ -34,7 +34,7 @@ const SLIDER_TONE_ORDER: readonly KeyboardTone[] = [
 
 const SHORT_SLIDER_LABELS: Record<KeyboardTone, string> = {
   formal: 'Formal',
-  default: 'Default',
+  default: 'Balanced',
   casual: 'Casual',
   very_casual: 'Very\nCasual',
   excited: 'Excited',
@@ -123,7 +123,7 @@ function TonePreviewCard({ tone }: { tone: KeyboardTone }) {
               className="rounded-full border border-brand-border bg-brand-surface px-2.5 py-0.5"
             >
               <Text className="text-[11px] font-semibold text-brand-text">
-                {toneInfo?.label ?? 'Default'}
+                {toneInfo?.label ?? 'Balanced'}
               </Text>
             </View>
           </View>
@@ -167,6 +167,7 @@ function ToneSliderCard({
   const draggingRef = useRef(false);
   const trackWidthRef = useRef(0);
   const startXRef = useRef(0);
+  const dragStartIndexRef = useRef(activeIndex);
   const lastIndexRef = useRef(activeIndex);
   const onPreviewRef = useRef(onPreviewChange);
   const onCommitRef = useRef(onCommit);
@@ -234,6 +235,7 @@ function ToneSliderCard({
         onPanResponderGrant: (evt) => {
           const width = trackWidthRef.current;
           if (width <= 0) return;
+          dragStartIndexRef.current = lastIndexRef.current;
           setDragging(true);
           const x = clamp(evt.nativeEvent.locationX - THUMB_SIZE / 2, 0, width);
           startXRef.current = x;
@@ -248,7 +250,7 @@ function ToneSliderCard({
         },
         onPanResponderMove: (_, gesture) => {
           const width = trackWidthRef.current;
-          if (width <= 0) return;
+          if (!draggingRef.current || width <= 0) return;
           const x = clamp(startXRef.current + gesture.dx, 0, width);
           const ratio = x / width;
           progress.setValue(ratio);
@@ -260,15 +262,28 @@ function ToneSliderCard({
           }
         },
         onPanResponderRelease: () => {
+          if (!draggingRef.current) return;
           setDragging(false);
           snapAndCommit(lastIndexRef.current);
         },
         onPanResponderTerminate: () => {
+          if (!draggingRef.current) return;
           setDragging(false);
-          snapAndCommit(lastIndexRef.current);
+          const originalIndex = dragStartIndexRef.current;
+          lastIndexRef.current = originalIndex;
+          const toValue = originalIndex / maxIndex;
+          if (reducedMotion) {
+            progress.setValue(toValue);
+          } else {
+            Animated.spring(progress, {
+              toValue,
+              ...SPRING_INDICATOR,
+            }).start();
+          }
+          onPreviewRef.current(SLIDER_TONE_ORDER[originalIndex]);
         },
       }),
-    [maxIndex, progress, setDragging, snapAndCommit],
+    [maxIndex, progress, reducedMotion, setDragging, snapAndCommit],
   );
 
   const handleTrackLayout = (event: LayoutChangeEvent) => {
@@ -354,7 +369,9 @@ function ToneSliderCard({
 
             {trackWidth > 0
               ? SLIDER_TONE_ORDER.map((tone, index) => {
-                  const left = (index / maxIndex) * trackWidth - TICK_SIZE / 2;
+                  const inset = TRACK_HEIGHT / 2;
+                  const usable = Math.max(0, trackWidth - inset * 2);
+                  const left = inset + (index / maxIndex) * usable - TICK_SIZE / 2;
                   const passed = index <= activeIndex;
                   return (
                     <View
@@ -426,8 +443,13 @@ export function KeyboardToneSettings({ showPreview = true }: { showPreview?: boo
   const savedTone: KeyboardTone = config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
   const [previewTone, setPreviewTone] = useState<KeyboardTone>(savedTone);
   const [dragging, setDragging] = useState(false);
+  const prevSavedToneRef = useRef<KeyboardTone>(savedTone);
 
+  // Only mirror external config updates when savedTone itself changes, so
+  // releasing a drag never snaps previewTone back while saveConfig is in flight.
   useEffect(() => {
+    if (prevSavedToneRef.current === savedTone) return;
+    prevSavedToneRef.current = savedTone;
     if (!dragging) {
       setPreviewTone(savedTone);
     }

@@ -52,7 +52,7 @@ it('loads both lists and hides their counts until they are read', () => {
   expect(mockLoadDictionary).toHaveBeenCalledTimes(1);
   expect(mockLoadSnippets).toHaveBeenCalledTimes(1);
   expect(screen.queryByText(/words?$/)).toBeNull();
-  expect(screen.getByText('Default')).toBeTruthy();
+  expect(screen.getByText('Balanced')).toBeTruthy();
 });
 
 it('shows each count and the chosen tone', () => {

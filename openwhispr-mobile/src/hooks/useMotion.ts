@@ -25,37 +25,57 @@ export const SPRING_GENTLE = {
   useNativeDriver: true,
 } as const;
 
-let cachedReduceMotion: boolean | null = null;
+// Shared module-level subscription so every animated control doesn't register
+// its own native AccessibilityInfo listener or race an older initial query.
+let reduceMotionValue = false;
+let reduceMotionInitialized = false;
+let reduceMotionEventSeen = false;
+const reduceMotionListeners = new Set<(value: boolean) => void>();
+
+function notifyReduceMotion(next: boolean): void {
+  if (next === reduceMotionValue) return;
+  reduceMotionValue = next;
+  for (const listener of reduceMotionListeners) {
+    listener(next);
+  }
+}
+
+function ensureReduceMotionSubscription(): void {
+  if (reduceMotionInitialized) return;
+  reduceMotionInitialized = true;
+
+  AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
+    reduceMotionEventSeen = true;
+    notifyReduceMotion(Boolean(enabled));
+  });
+
+  AccessibilityInfo.isReduceMotionEnabled?.()
+    ?.then((enabled) => {
+      if (!reduceMotionEventSeen) {
+        notifyReduceMotion(Boolean(enabled));
+      }
+    })
+    .catch(() => undefined);
+}
 
 /**
  * Tracks the OS "Reduce Motion" accessibility preference using React Native's
  * built-in AccessibilityInfo API (safe in Jest without Reanimated mocks).
  */
 export function useReducedMotionFlag(): boolean {
-  const [reduced, setReduced] = useState<boolean>(cachedReduceMotion ?? false);
+  const [reduced, setReduced] = useState<boolean>(reduceMotionValue);
 
   useEffect(() => {
-    let mounted = true;
-    AccessibilityInfo.isReduceMotionEnabled?.()
-      ?.then((enabled) => {
-        const next = Boolean(enabled);
-        cachedReduceMotion = next;
-        if (mounted) {
-          setReduced((prev) => (prev === next ? prev : next));
-        }
-      })
-      .catch(() => undefined);
-
-    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
-      cachedReduceMotion = Boolean(enabled);
-      if (mounted) setReduced(Boolean(enabled));
-    });
-
+    ensureReduceMotionSubscription();
+    if (reduceMotionValue !== reduced) {
+      setReduced(reduceMotionValue);
+    }
+    const listener = (next: boolean) => setReduced(next);
+    reduceMotionListeners.add(listener);
     return () => {
-      mounted = false;
-      sub?.remove?.();
+      reduceMotionListeners.delete(listener);
     };
-  }, []);
+  }, [reduced]);
 
   return reduced;
 }
@@ -112,10 +132,10 @@ export function usePressScale({
 
   const handlePressOut = useCallback(
     (event: GestureResponderEvent) => {
-      animateTo(1);
+      if (!disabled) animateTo(1);
       onPressOut?.(event);
     },
-    [animateTo, onPressOut],
+    [animateTo, disabled, onPressOut],
   );
 
   return {
@@ -137,7 +157,11 @@ export function usePopScale(trigger: boolean): ScaleTransformStyle {
   useEffect(() => {
     const justActivated = trigger && !prevTrigger.current;
     prevTrigger.current = trigger;
-    if (!justActivated || reducedMotion) return;
+    if (reducedMotion) {
+      scale.setValue(1);
+      return;
+    }
+    if (!justActivated) return;
     scale.setValue(0.72);
     Animated.spring(scale, {
       toValue: 1,

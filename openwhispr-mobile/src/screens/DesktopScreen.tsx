@@ -17,8 +17,6 @@ import {
 import { safeHaptics } from '@/lib/utils';
 import { usePopScale, usePressScale } from '@/hooks/useMotion';
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-
 type EmailState =
   | { kind: 'idle' }
   | { kind: 'sending' }
@@ -151,29 +149,31 @@ export default function DesktopScreen() {
       >
         {canEmail ? (
           <View className="gap-2">
-            <AnimatedPressable
-              testID="desktop-email-button"
-              accessibilityRole="button"
-              accessibilityState={{ disabled: sending || sent, busy: sending }}
-              disabled={sending || sent}
-              onPress={handleEmail}
-              onPressIn={handleEmailPressIn}
-              onPressOut={handleEmailPressOut}
-              style={[{ borderCurve: 'continuous' }, emailButtonScale]}
-              className="relative h-[54px] flex-row items-center justify-center gap-2 overflow-hidden rounded-full bg-brand active:opacity-90"
-            >
-              <GradientGlassSurface />
-              {sending ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : sent ? (
-                <>
-                  <SystemIcon name="checkmark" mdName="Check" size={15} color="#FFFFFF" />
-                  <Text className="text-[16px] font-semibold text-white">Email sent</Text>
-                </>
-              ) : (
-                <Text className="text-[16px] font-semibold text-white">Email me the link</Text>
-              )}
-            </AnimatedPressable>
+            <Animated.View style={emailButtonScale}>
+              <Pressable
+                testID="desktop-email-button"
+                accessibilityRole="button"
+                accessibilityState={{ disabled: sending || sent, busy: sending }}
+                disabled={sending || sent}
+                onPress={handleEmail}
+                onPressIn={handleEmailPressIn}
+                onPressOut={handleEmailPressOut}
+                style={{ borderCurve: 'continuous' }}
+                className="relative h-[54px] flex-row items-center justify-center gap-2 overflow-hidden rounded-full bg-brand active:opacity-90"
+              >
+                <GradientGlassSurface />
+                {sending ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : sent ? (
+                  <>
+                    <SystemIcon name="checkmark" mdName="Check" size={15} color="#FFFFFF" />
+                    <Text className="text-[16px] font-semibold text-white">Email sent</Text>
+                  </>
+                ) : (
+                  <Text className="text-[16px] font-semibold text-white">Email me the link</Text>
+                )}
+              </Pressable>
+            </Animated.View>
             <Text
               testID="desktop-email-note"
               className={`text-center text-[12px] ${emailState.kind === 'error' ? 'text-systemRed' : 'text-secondaryLabel'}`}

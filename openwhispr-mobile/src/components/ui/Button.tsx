@@ -9,31 +9,28 @@ import { GradientGlassSurface } from './GradientGlassSurface';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
-const buttonVariants = cva(
-  'flex flex-row items-center justify-center rounded-full font-medium transition-all active:opacity-80',
-  {
-    variants: {
-      variant: {
-        default: 'bg-primary',
-        destructive: 'bg-destructive',
-        outline: 'border border-border-default bg-surface-primary',
-        secondary: 'border border-border-default bg-surface-tertiary',
-        ghost: 'bg-transparent',
-        link: 'bg-transparent underline-offset-4',
-      },
-      size: {
-        default: 'h-12 px-6 py-3',
-        sm: 'h-10 px-4 py-2',
-        lg: 'h-14 px-8 py-4',
-        icon: 'h-12 w-12',
-      },
+const buttonVariants = cva('flex flex-row items-center justify-center rounded-full font-medium', {
+  variants: {
+    variant: {
+      default: 'bg-primary',
+      destructive: 'bg-destructive',
+      outline: 'border border-border-default bg-surface-primary',
+      secondary: 'border border-border-default bg-surface-tertiary',
+      ghost: 'bg-transparent active:opacity-70',
+      link: 'bg-transparent underline-offset-4 active:opacity-70',
     },
-    defaultVariants: {
-      variant: 'default',
-      size: 'default',
+    size: {
+      default: 'h-12 px-6 py-3',
+      sm: 'h-10 px-4 py-2',
+      lg: 'h-14 px-8 py-4',
+      icon: 'h-12 w-12',
     },
   },
-);
+  defaultVariants: {
+    variant: 'default',
+    size: 'default',
+  },
+});
 
 const textVariants = cva('font-medium text-center', {
   variants: {
@@ -118,14 +115,18 @@ export function Button({
     </>
   );
 
-  if (typeof style === 'function') {
+  if (!animatePress) {
     return (
       <Pressable
         className={cn(buttonVariants({ variant, size, className }), isDisabled && 'opacity-50')}
         disabled={isDisabled}
         onPressIn={onPressIn}
         onPressOut={onPressOut}
-        style={(state) => [isGradient && GRADIENT_SHADOW, style(state)]}
+        style={
+          typeof style === 'function'
+            ? (state) => [isGradient && GRADIENT_SHADOW, style(state)]
+            : [isGradient && GRADIENT_SHADOW, style]
+        }
         {...props}
       >
         {content}
@@ -139,7 +140,7 @@ export function Button({
       disabled={isDisabled}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
-      style={[isGradient && GRADIENT_SHADOW, animatePress && scaleStyle, style]}
+      style={[isGradient && GRADIENT_SHADOW, scaleStyle, style]}
       {...props}
     >
       {content}

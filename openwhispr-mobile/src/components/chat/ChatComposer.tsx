@@ -65,7 +65,7 @@ function ListeningField({
   const numBars = Math.min(WAVEFORM_HISTORY, Math.floor((width + BAR_GAP) / (BAR_WIDTH + BAR_GAP)));
 
   return (
-    <View className="h-10 flex-row items-center gap-2">
+    <View className="h-[38px] flex-row items-center gap-2">
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Cancel recording"

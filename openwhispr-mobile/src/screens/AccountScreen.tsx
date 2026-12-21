@@ -33,8 +33,6 @@ import { AccountCreatorLink, type CreatorOfferResult } from '@/components/Accoun
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useCardSurfaceStyle } from '@/components/ui/cardShadow';
 import { usePressScale } from '@/hooks/useMotion';
-
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 import { LaptopWaveIcon } from '@/components/features/desktopLink/LaptopWaveIcon';
 
 const SHOW_GOOGLE_CALENDAR_INTEGRATION = Platform.OS === 'ios';
@@ -296,39 +294,41 @@ export default function AccountScreen() {
       />
       <SettingsScreen automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled">
         {(user || isGuest) && (
-          <AnimatedPressable
-            onPress={() => router.push('/(account)/profile')}
-            onPressIn={handleProfilePressIn}
-            onPressOut={handleProfilePressOut}
-            accessibilityRole="button"
-            accessibilityLabel={`${accountName}, ${accountSubtitle}`}
-            style={[cardSurfaceStyle, profileScaleStyle]}
-            className="mx-4 mb-4 flex-row items-center gap-3 p-3.5 active:opacity-90"
-          >
-            <View className="h-11 w-11 items-center justify-center overflow-hidden rounded-full bg-brand">
-              <GradientGlassSurface shape="circle" />
-              <Text className="text-[17px] font-semibold tracking-tight text-white">
-                {isGuest ? 'G' : initials}
-              </Text>
-            </View>
-            <View className="flex-1">
-              <View className="flex-row items-center gap-2">
-                <Text numberOfLines={1} className="shrink text-[17px] font-semibold text-label">
-                  {accountName}
+          <Animated.View style={profileScaleStyle} className="mx-4 mb-4">
+            <Pressable
+              onPress={() => router.push('/(account)/profile')}
+              onPressIn={handleProfilePressIn}
+              onPressOut={handleProfilePressOut}
+              accessibilityRole="button"
+              accessibilityLabel={`${accountName}, ${accountSubtitle}`}
+              style={cardSurfaceStyle}
+              className="flex-row items-center gap-3 p-3.5 active:opacity-90"
+            >
+              <View className="h-11 w-11 items-center justify-center overflow-hidden rounded-full bg-brand">
+                <GradientGlassSurface shape="circle" />
+                <Text className="text-[17px] font-semibold tracking-tight text-white">
+                  {isGuest ? 'G' : initials}
                 </Text>
-                {user ? <PlanBadge usage={usage} /> : null}
               </View>
-              <Text numberOfLines={1} className="mt-0.5 text-sm text-secondaryLabel">
-                {accountSubtitle}
-              </Text>
-            </View>
-            <SystemIcon
-              name="chevron.right"
-              mdName="ChevronRight"
-              size={13}
-              color="tertiaryLabel"
-            />
-          </AnimatedPressable>
+              <View className="flex-1">
+                <View className="flex-row items-center gap-2">
+                  <Text numberOfLines={1} className="shrink text-[17px] font-semibold text-label">
+                    {accountName}
+                  </Text>
+                  {user ? <PlanBadge usage={usage} /> : null}
+                </View>
+                <Text numberOfLines={1} className="mt-0.5 text-sm text-secondaryLabel">
+                  {accountSubtitle}
+                </Text>
+              </View>
+              <SystemIcon
+                name="chevron.right"
+                mdName="ChevronRight"
+                size={13}
+                color="tertiaryLabel"
+              />
+            </Pressable>
+          </Animated.View>
         )}
 
         <Pressable

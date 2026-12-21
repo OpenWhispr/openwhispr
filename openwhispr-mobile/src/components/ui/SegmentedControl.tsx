@@ -44,15 +44,12 @@ export function SegmentedControl<T extends string>({
   const translateX = useRef(new Animated.Value(0)).current;
   const hasSnappedInitial = useRef(false);
 
-  const activeIndex = Math.max(
-    0,
-    options.findIndex((option) => option.value === value),
-  );
+  const activeIndex = options.findIndex((option) => option.value === value);
   const count = Math.max(1, options.length);
   const innerWidth = Math.max(0, trackWidth - TRACK_PADDING * 2);
   const segmentWidth = innerWidth > 0 ? (innerWidth - TRACK_GAP * (count - 1)) / count : 0;
-  const targetX = activeIndex * (segmentWidth + TRACK_GAP);
-  const canSlide = segmentWidth > 0;
+  const canSlide = segmentWidth > 0 && activeIndex >= 0;
+  const targetX = Math.max(0, activeIndex) * (segmentWidth + TRACK_GAP);
 
   useEffect(() => {
     if (!canSlide) return;

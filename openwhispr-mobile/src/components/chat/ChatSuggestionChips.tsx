@@ -4,8 +4,6 @@ import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 import { usePressScale } from '@/hooks/useMotion';
 import type { ChatSuggestion } from '@/lib/chat/chatSuggestions';
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-
 interface ChatSuggestionChipsProps {
   suggestions: ChatSuggestion[];
   onPress: (suggestion: ChatSuggestion) => void;
@@ -26,21 +24,23 @@ function SuggestionChip({
     disabled,
   });
   return (
-    <AnimatedPressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={() => onPress(suggestion)}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
-      hitSlop={2}
-      className="min-h-[40px] justify-center border border-border-default bg-surface-primary px-3.5 active:opacity-80"
-      style={[styles.chip, scaleStyle, disabled && styles.disabled]}
-    >
-      <Text numberOfLines={1} className="text-[15px] text-label" style={styles.label}>
-        {suggestion.label}
-      </Text>
-    </AnimatedPressable>
+    <Animated.View style={scaleStyle}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={() => onPress(suggestion)}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        hitSlop={2}
+        className="min-h-[40px] justify-center border border-border-default bg-surface-primary px-3.5 active:opacity-80"
+        style={[styles.chip, disabled && styles.disabled]}
+      >
+        <Text numberOfLines={1} className="text-[15px] text-label" style={styles.label}>
+          {suggestion.label}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 

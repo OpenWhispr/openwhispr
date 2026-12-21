@@ -19,8 +19,6 @@ import { safeHaptics } from '@/lib/utils';
 import { useCardSurfaceStyle } from '@/components/ui/cardShadow';
 import { usePressScale } from '@/hooks/useMotion';
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-
 function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
@@ -46,43 +44,45 @@ function StyleCard({
   const cardSurfaceStyle = useCardSurfaceStyle();
   const { scaleStyle, handlePressIn, handlePressOut } = usePressScale({ pressedScale: 0.98 });
   return (
-    <AnimatedPressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={detail ? `${title}, ${detail}` : title}
-      accessibilityHint={description}
-      onPress={() => {
-        safeHaptics('selection');
-        router.push(href);
-      }}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
-      style={[cardSurfaceStyle, scaleStyle]}
-      className="flex-row items-center gap-4 p-4 active:opacity-90"
-    >
-      <View
-        style={{ borderCurve: 'continuous' }}
-        className={`h-[76px] w-[76px] items-center justify-center rounded-[12px] border ${
-          accent
-            ? 'border-accent-solid/25 bg-accent-solid/10'
-            : 'border-brand-border bg-brand-surface'
-        }`}
+    <Animated.View style={scaleStyle}>
+      <Pressable
+        testID={testID}
+        accessibilityRole="button"
+        accessibilityLabel={detail ? `${title}, ${detail}` : title}
+        accessibilityHint={description}
+        onPress={() => {
+          safeHaptics('selection');
+          router.push(href);
+        }}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        style={cardSurfaceStyle}
+        className="flex-row items-center gap-4 p-4 active:opacity-90"
       >
-        {art}
-      </View>
-      <View className="min-w-0 flex-1 gap-[3px]">
-        <Text className="text-[18px] font-semibold text-label">{title}</Text>
-        {detail ? (
-          <Text
-            className={`text-[14px] font-medium ${accent ? 'text-accent-text' : 'text-brand-text'}`}
-          >
-            {detail}
-          </Text>
-        ) : null}
-        <Text className="text-[14px] leading-[19px] text-secondaryLabel">{description}</Text>
-      </View>
-      <SystemIcon name="chevron.right" mdName="ChevronRight" size={14} color="tertiaryLabel" />
-    </AnimatedPressable>
+        <View
+          style={{ borderCurve: 'continuous' }}
+          className={`h-[76px] w-[76px] items-center justify-center rounded-[12px] border ${
+            accent
+              ? 'border-accent-solid/25 bg-accent-solid/10'
+              : 'border-brand-border bg-brand-surface'
+          }`}
+        >
+          {art}
+        </View>
+        <View className="min-w-0 flex-1 gap-[3px]">
+          <Text className="text-[18px] font-semibold text-label">{title}</Text>
+          {detail ? (
+            <Text
+              className={`text-[14px] font-medium ${accent ? 'text-accent-text' : 'text-brand-text'}`}
+            >
+              {detail}
+            </Text>
+          ) : null}
+          <Text className="text-[14px] leading-[19px] text-secondaryLabel">{description}</Text>
+        </View>
+        <SystemIcon name="chevron.right" mdName="ChevronRight" size={14} color="tertiaryLabel" />
+      </Pressable>
+    </Animated.View>
   );
 }
 

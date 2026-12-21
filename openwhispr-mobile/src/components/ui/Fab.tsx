@@ -68,23 +68,28 @@ export function Fab({
   const progress = useSharedValue(0);
 
   useEffect(() => {
-    if (open) {
-      setMenuMounted(true);
-    }
     if (reducedMotion) {
       progress.value = open ? 1 : 0;
-      if (!open) setMenuMounted(false);
       return;
     }
     progress.value = withTiming(open ? 1 : 0, {
       duration: open ? 230 : 160,
       easing: open ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
     });
-    if (!open && menuMounted) {
-      const timer = setTimeout(() => setMenuMounted(false), 170);
-      return () => clearTimeout(timer);
+  }, [open, progress, reducedMotion]);
+
+  useEffect(() => {
+    if (open) {
+      setMenuMounted(true);
+      return;
     }
-  }, [open, progress, reducedMotion, menuMounted]);
+    if (reducedMotion) {
+      setMenuMounted(false);
+      return;
+    }
+    const timer = setTimeout(() => setMenuMounted(false), 170);
+    return () => clearTimeout(timer);
+  }, [open, reducedMotion]);
 
   const handleFabPress = () => {
     safeHaptics('light');
