@@ -53,7 +53,7 @@ test("microphone inventory is usable before native label hydration and preserves
     noExternal: ["react-i18next"],
     mockModules: {
       "react-i18next": `const t = (key, opts) => (opts?.device ? key + ":" + opts.device : key); export const useTranslation = () => ({t});`,
-      "../icons": `export const RefreshCw = () => null; export const Mic = () => null;`,
+      "../icons": `export const RefreshCw = () => null;`,
       "/stores/settingsStore": `export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900];`,
     },
   });
@@ -271,7 +271,7 @@ test("MicrophoneSettings avoids duplicating (Built-in) on labels that already ca
         const t = (key) => (key === "microphoneSettings.builtIn" ? "(Built-in)" : key);
         export const useTranslation = () => ({ t });
       `,
-      "../icons": `export const RefreshCw = () => null; export const Mic = () => null;`,
+      "../icons": `export const RefreshCw = () => null;`,
       "/stores/settingsStore": `export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900];`,
     },
   });
@@ -418,7 +418,7 @@ test("MicrophoneSettings unlocks empty-ID devices via native permission, filters
     noExternal: ["react-i18next"],
     mockModules: {
       "react-i18next": `const t = (key) => key; export const useTranslation = () => ({ t });`,
-      "../icons": `export const RefreshCw = () => null; export const Mic = () => null;`,
+      "../icons": `export const RefreshCw = () => null;`,
       "/stores/settingsStore": `export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900];`,
     },
   });

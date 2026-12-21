@@ -6075,11 +6075,9 @@
       "appearance": {
         "auto": "تلقائي",
         "dark": "داكن",
-        "description": "تحكم في مظهر OpenWhispr",
         "light": "فاتح",
         "theme": "السمة",
-        "themeDescription": "اختر المظهر الفاتح أو الداكن أو مطابقة إعدادات النظام",
-        "title": "المظهر"
+        "themeDescription": "اختر المظهر الفاتح أو الداكن أو مطابقة إعدادات النظام"
       },
       "floatingIcon": {
         "autoHide": "إخفاء لوحة الإملاء تلقائيًا",
@@ -6088,9 +6086,7 @@
         "startPositionDescription": "المكان الذي تظهر فيه لوحة الإملاء على الشاشة",
         "bottomRight": "أسفل اليمين",
         "center": "أسفل الوسط",
-        "bottomLeft": "أسفل اليسار",
-        "description": "التحكم في وقت ظهور رمز الإملاء على شاشتك",
-        "title": "الرمز العائم"
+        "bottomLeft": "أسفل اليسار"
       },
       "hotkey": {
         "activationMode": "وضع التنشيط",
@@ -6123,26 +6119,19 @@
         "title": "اختصار المساعد الصوتي",
         "description": "انطق طلبًا وسيجيب المساعد في نافذته الخاصة مستخدمًا ملاحظاتك وتقويمك وأدوات الويب. يُرسل النص الذي تحدده مسبقًا معه كسياق."
       },
-      "microphone": {
-        "description": "حدد جهاز الإدخال الذي تريد استخدامه للإملاء",
-        "title": "الميكروفون"
-      },
+      "microphone": {},
       "soundEffects": {
         "dictationSounds": "أصوات الإملاء",
         "dictationSoundsDescription": "تشغيل نغمة عند بدء التسجيل وإيقافه",
         "pauseMedia": "إيقاف مؤقت للوسائط",
-        "pauseMediaDescription": "إيقاف الموسيقى مؤقتًا تلقائيًا عند بدء الإملاء",
-        "title": "المؤثرات الصوتية"
+        "pauseMediaDescription": "إيقاف الموسيقى مؤقتًا تلقائيًا عند بدء الإملاء"
       },
       "notifications": {
         "title": "الإشعارات",
         "description": "تحكم في الإشعارات التي يمكن لـ OpenWhispr إظهارها",
-        "disableAll": "تعطيل جميع الإشعارات",
-        "disableAllDescription": "كتم كل شيء باستثناء رسائل الخطأ",
         "meetingDetection": "اكتشاف الاجتماع",
         "meetingDetectionDescription": "إعلام عند اكتشاف اجتماع حتى تتمكن من بدء التسجيل",
         "ignoredApps": "التطبيقات المتجاهلة",
-        "ignoredAppsDescription": "لا يعرض اكتشاف الاجتماعات تنبيهًا عندما تستخدم هذه التطبيقات الميكروفون",
         "stopIgnoringApp": "إيقاف التجاهل",
         "calendarReminders": "تذكيرات التقويم",
         "calendarRemindersDescription": "إعلام عند اقتراب موعد بدء اجتماع مجدول",
@@ -6151,7 +6140,6 @@
         "allowAllMutedDescription": "تم كتم جميع الإشعارات باستثناء الأخطاء الحرجة"
       },
       "clipboard": {
-        "title": "الحافظة",
         "autoPaste": "لصق تلقائي",
         "autoPasteDescription": "لصق النص المفرَّغ تلقائيًا في التطبيق النشط عند انتهاء الإملاء",
         "keepInClipboard": "الاحتفاظ بالنص المفرَّغ في الحافظة",
@@ -6160,8 +6148,6 @@
       "startup": {
         "launchAtLogin": "بدء التشغيل عند تسجيل الدخول",
         "launchAtLoginDescription": "تشغيل OpenWhispr في الخلفية عند تسجيل الدخول",
-        "title": "بدء التشغيل",
-        "description": "تحكم في كيفية تصرف OpenWhispr عند تشغيله",
         "startMinimized": "البدء مصغرًا",
         "startMinimizedDescription": "التشغيل دون إظهار نافذة لوحة التحكم",
         "needsApproval": {
@@ -7094,8 +7080,6 @@
       }
     },
     "language": {
-      "sectionTitle": "اللغة",
-      "sectionDescription": "تعيين لغات الواجهة والتفريغ الصوتي بشكل مستقل",
       "uiLabel": "لغة الواجهة",
       "uiDescription": "اختر اللغة المستخدمة في واجهة OpenWhispr",
       "transcriptionLabel": "لغة التفريغ الصوتي",
@@ -7111,7 +7095,7 @@
       "chineseScriptSimplified": "مبسطة (简体)",
       "chineseScriptTraditional": "تقليدية (繁體)",
       "regionalTitle": "التهجئة والكتابة الإقليمية (الإملاء)",
-      "regionalDefault": "الافتراضي (كما تم نسخه)"
+      "regionalDefault": "الافتراضي (كما تم تفريغه)"
     },
     "noteFiles": {
       "title": "حفظ الملاحظات كملفات",

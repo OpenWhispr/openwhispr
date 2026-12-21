@@ -134,9 +134,10 @@ test("After dictation maps bijectively onto autoPasteEnabled + keepTranscription
   );
   assert.equal(
     container.querySelector('[aria-label="settingsPage.dictionary.autoLearnTitle"]').disabled,
-    true,
-    "Auto-learn is disabled when not auto-pasting"
+    false,
+    "already-enabled Auto-learn stays clickable to turn off when not auto-pasting"
   );
+  assert.match(container.textContent, /autoLearnRequiresPaste/);
 
   // Switch to History only -> autoPaste=false, keepClipboard=false
   const historyButton = [...container.querySelectorAll("button")].find((b) =>
@@ -215,11 +216,133 @@ test("Regional spelling & script disclosure collapses by default and expands whe
 
   const disclosure = container.querySelector('button[aria-expanded="false"]');
   assert.ok(disclosure);
+  assert.equal(
+    disclosure.getAttribute("aria-controls"),
+    null,
+    "collapsed disclosure does not reference an unmounted panel"
+  );
   await React.act(async () => disclosure.click());
+  const expandedPanelId = disclosure.getAttribute("aria-controls");
+  assert.ok(expandedPanelId && container.ownerDocument.getElementById(expandedPanelId));
   assert.ok(
     container.querySelector('[aria-label="settings.language.englishVariantLabel"]'),
     "expanding disclosure reveals English spelling selector"
   );
+});
+
+test("History only shows data-retention warning and respects org policy lock", async (t) => {
+  const { container, render } = await mountAuditDom(t);
+  const { PreferencesSection } = await loadModules(t);
+  let openedPrivacy = 0;
+
+  await render(
+    React.createElement(
+      PreferencesSection,
+      baseProps({
+        autoPasteEnabled: false,
+        keepTranscriptionInClipboard: false,
+        effectiveDataRetentionEnabled: false,
+        historyLockedByPolicy: false,
+        onOpenPrivacyData: () => {
+          openedPrivacy += 1;
+        },
+      })
+    )
+  );
+  assert.match(container.textContent, /settingsPage\.general\.dictation\.historyDisabledWarning/);
+  const openBtn = [...container.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === "settingsPage.general.dictation.openPrivacyData"
+  );
+  assert.ok(openBtn);
+  await React.act(async () => openBtn.click());
+  assert.equal(openedPrivacy, 1);
+
+  await render(
+    React.createElement(
+      PreferencesSection,
+      baseProps({
+        autoPasteEnabled: false,
+        keepTranscriptionInClipboard: false,
+        effectiveDataRetentionEnabled: false,
+        historyLockedByPolicy: true,
+        onOpenPrivacyData: () => {
+          openedPrivacy += 1;
+        },
+      })
+    )
+  );
+  assert.match(container.textContent, /settingsPage\.general\.dictation\.historyLockedByOrg/);
+  assert.equal(
+    [...container.querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === "settingsPage.general.dictation.openPrivacyData"
+    ),
+    undefined,
+    "org-locked policy hides the Privacy & Data button"
+  );
+});
+
+test("Auto-learn can still be turned off when global auto-paste is off and Open Dictionary navigates", async (t) => {
+  const { container, render } = await mountAuditDom(t);
+  const { PreferencesSection } = await loadModules(t);
+  let autoLearn = true;
+  let openedDictionary = 0;
+
+  await render(
+    React.createElement(
+      PreferencesSection,
+      baseProps({
+        autoPasteEnabled: false,
+        keepTranscriptionInClipboard: true,
+        autoLearnCorrections: autoLearn,
+        setAutoLearnCorrections: (v) => {
+          autoLearn = v;
+        },
+      })
+    )
+  );
+  const autoLearnToggle = () =>
+    container.querySelector('button[aria-label="settingsPage.dictionary.autoLearnTitle"]');
+  assert.equal(
+    autoLearnToggle().disabled,
+    false,
+    "allows disabling an already-enabled Auto-learn toggle (e.g. for per-app paste rules)"
+  );
+  await React.act(async () => autoLearnToggle().click());
+  assert.equal(autoLearn, false);
+
+  await render(
+    React.createElement(
+      PreferencesSection,
+      baseProps({
+        autoPasteEnabled: false,
+        keepTranscriptionInClipboard: true,
+        autoLearnCorrections: false,
+      })
+    )
+  );
+  assert.equal(
+    autoLearnToggle().disabled,
+    true,
+    "disables turning Auto-learn on while global auto-paste is off"
+  );
+
+  await render(
+    React.createElement(
+      PreferencesSection,
+      baseProps({
+        autoPasteEnabled: true,
+        onOpenDictionary: () => {
+          openedDictionary += 1;
+        },
+      })
+    )
+  );
+  const dictBtn = [...container.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === "settingsPage.general.dictation.openDictionary"
+  );
+  assert.ok(dictBtn);
+  await React.act(async () => dictBtn.click());
+  assert.equal(openedDictionary, 1);
 });
 
 test("getPasteReadinessWarning reports accurate cross-platform setup messages", async (t) => {
@@ -342,4 +465,149 @@ test("getPasteReadinessWarning reports accurate cross-platform setup messages", 
     }),
     "settingsPage.general.dictation.pasteNeedsX11"
   );
+
+  // COSMIC uses uinput/ydotool, not wtype (pop-os/cosmic-comp#2945)
+  assert.equal(
+    getPasteReadinessWarning({
+      platform: "linux",
+      ydotoolStatus: {
+        isLinux: true,
+        isWayland: true,
+        isWlroots: false,
+        isCosmic: true,
+        isKde: false,
+        isNixOS: false,
+        requiresWlCopy: false,
+        hasWtype: false,
+        hasYdotool: true,
+        hasYdotoold: true,
+        hasWlCopy: false,
+        hasUinput: true,
+        hasUdevRule: true,
+        hasGroup: false,
+        hasService: false,
+        daemonRunning: true,
+      },
+      t: id,
+    }),
+    null,
+    "COSMIC with working ydotool + uinput does not require wtype, input group, or systemd unit"
+  );
+
+  // KDE bridges XWayland clipboard natively and does not require wl-copy
+  assert.equal(
+    getPasteReadinessWarning({
+      platform: "linux",
+      ydotoolStatus: {
+        isLinux: true,
+        isWayland: true,
+        isWlroots: false,
+        isCosmic: false,
+        isKde: true,
+        isNixOS: false,
+        requiresWlCopy: false,
+        hasWtype: false,
+        hasYdotool: true,
+        hasYdotoold: true,
+        hasWlCopy: false,
+        hasUinput: true,
+        hasUdevRule: true,
+        hasGroup: true,
+        hasService: true,
+        daemonRunning: true,
+      },
+      t: id,
+    }),
+    null,
+    "KDE does not require wl-copy"
+  );
+
+  // GNOME RemoteDesktop portal or native uinput binary is ready even without ydotoold
+  assert.equal(
+    getPasteReadinessWarning({
+      platform: "linux",
+      pasteToolsInfo: {
+        platform: "linux",
+        isWayland: true,
+        available: true,
+        method: "portal",
+        requiresPermission: true,
+      },
+      ydotoolStatus: {
+        isLinux: true,
+        isWayland: true,
+        isWlroots: false,
+        isCosmic: false,
+        isKde: false,
+        isNixOS: false,
+        requiresWlCopy: false,
+        hasWtype: false,
+        hasYdotool: false,
+        hasYdotoold: false,
+        hasWlCopy: false,
+        hasUinput: false,
+        hasUdevRule: false,
+        hasGroup: false,
+        hasService: false,
+        daemonRunning: false,
+      },
+      t: id,
+    }),
+    null,
+    "GNOME portal paste does not show a false ydotool warning"
+  );
+
+  // NixOS + wlroots missing wtype or wl-copy reports the actual missing tool instead of ydotool
+  assert.equal(
+    getPasteReadinessWarning({
+      platform: "linux",
+      ydotoolStatus: {
+        isLinux: true,
+        isWayland: true,
+        isWlroots: true,
+        isCosmic: false,
+        isKde: false,
+        isNixOS: true,
+        requiresWlCopy: true,
+        hasWtype: true,
+        hasYdotool: false,
+        hasYdotoold: false,
+        hasWlCopy: false,
+        hasUinput: false,
+        hasUdevRule: false,
+        hasGroup: false,
+        hasService: false,
+        daemonRunning: false,
+      },
+      t: id,
+    }),
+    "settingsPage.general.dictation.pasteNeedsWlCopy"
+  );
+  assert.equal(
+    getPasteReadinessWarning({
+      platform: "linux",
+      ydotoolStatus: {
+        isLinux: true,
+        isWayland: true,
+        isWlroots: true,
+        isCosmic: false,
+        isKde: false,
+        isNixOS: true,
+        requiresWlCopy: true,
+        hasWtype: false,
+        hasYdotool: false,
+        hasYdotoold: false,
+        hasWlCopy: true,
+        hasUinput: false,
+        hasUdevRule: false,
+        hasGroup: false,
+        hasService: false,
+        daemonRunning: false,
+      },
+      t: id,
+    }),
+    "settingsPage.general.dictation.pasteNeedsWtype"
+  );
+
+  assert.equal(getPasteReadinessWarning({ platform: "win32", t: id }), null);
 });

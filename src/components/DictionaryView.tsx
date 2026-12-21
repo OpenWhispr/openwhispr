@@ -1178,12 +1178,13 @@ function DictionaryPage({
                   />
                 )}
 
-                {/* ─── Auto-learn from corrections (Personal dictionary only) ─── */}
-                {openList === "personal" && autoLearn && (
+                {/* ─── Auto-learn from corrections (Personal / All words views) ─── */}
+                {personalView && autoLearn && (
                   <div
                     className={cn(
                       "flex items-center justify-between gap-4 rounded-lg border border-default/70 bg-surface-primary/50 px-4 py-2.5",
-                      !autoPasteEnabled && "opacity-60"
+                      !autoPasteEnabled && !autoLearn.autoLearnCorrections && "opacity-60",
+                      selectionActive && "mt-2"
                     )}
                   >
                     <div className="min-w-0 flex-1">
@@ -1199,7 +1200,7 @@ function DictionaryPage({
                     <Toggle
                       ariaLabel={t("settingsPage.dictionary.autoLearnTitle")}
                       checked={autoLearn.autoLearnCorrections}
-                      disabled={!autoPasteEnabled}
+                      disabled={!autoPasteEnabled && !autoLearn.autoLearnCorrections}
                       onChange={autoLearn.setAutoLearnCorrections}
                     />
                   </div>

@@ -1,8 +1,6 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "語言",
-      "sectionDescription": "分別設定介面語言和轉錄語言",
       "uiLabel": "介面語言",
       "uiDescription": "選擇 OpenWhispr 介面使用的語言",
       "transcriptionLabel": "轉錄語言",
@@ -2112,17 +2110,13 @@
       "appearance": {
         "auto": "自動",
         "dark": "深色",
-        "description": "控制 OpenWhispr 的外觀",
         "light": "淺色",
         "theme": "主題",
-        "themeDescription": "選擇淺色、深色或跟隨系統",
-        "title": "外觀"
+        "themeDescription": "選擇淺色、深色或跟隨系統"
       },
       "floatingIcon": {
         "autoHide": "自動隱藏聽寫面板",
         "autoHideDescription": "在開始聽寫前保持聽寫面板隱藏",
-        "description": "控制語音輸入圖示在畫面上的顯示時機",
-        "title": "浮動圖示",
         "startPosition": "聽寫面板位置",
         "startPositionDescription": "聽寫面板在螢幕上的顯示位置",
         "bottomRight": "右下角",
@@ -2160,26 +2154,19 @@
         "title": "語音助理快捷鍵",
         "description": "說出請求，助理會在自己的視窗中回答，並使用你的筆記、行事曆和網頁工具。事先選取的文字會作為上下文一併送出。"
       },
-      "microphone": {
-        "description": "選擇用於語音輸入的輸入裝置",
-        "title": "麥克風"
-      },
+      "microphone": {},
       "soundEffects": {
         "dictationSounds": "語音輸入音效",
         "dictationSoundsDescription": "錄音開始和結束時播放提示音",
         "pauseMedia": "暫停媒體",
-        "pauseMediaDescription": "開始聽寫時自動暫停音樂",
-        "title": "音效"
+        "pauseMediaDescription": "開始聽寫時自動暫停音樂"
       },
       "notifications": {
         "title": "通知",
         "description": "設定 OpenWhispr 可以顯示哪些通知",
-        "disableAll": "停用所有通知",
-        "disableAllDescription": "靜音除錯誤訊息外的所有內容",
         "meetingDetection": "會議偵測",
         "meetingDetectionDescription": "偵測到會議時通知您以便開始錄音",
         "ignoredApps": "已忽略的應用程式",
-        "ignoredAppsDescription": "這些應用程式使用麥克風時，會議偵測不會提示",
         "stopIgnoringApp": "取消忽略",
         "calendarReminders": "行事曆提醒",
         "calendarRemindersDescription": "預定會議即將開始時通知您",
@@ -2188,7 +2175,6 @@
         "allowAllMutedDescription": "除嚴重錯誤外，所有通知均已靜音"
       },
       "clipboard": {
-        "title": "剪貼簿",
         "autoPaste": "自動貼上",
         "autoPasteDescription": "聽寫結束後自動將轉錄文字貼上到目前使用中的應用程式",
         "keepInClipboard": "將轉錄內容保留在剪貼簿",
@@ -2197,8 +2183,6 @@
       "startup": {
         "launchAtLogin": "登入時啟動",
         "launchAtLoginDescription": "登入時在背景啟動 OpenWhispr",
-        "title": "啟動",
-        "description": "控制 OpenWhispr 啟動時的行為",
         "startMinimized": "啟動時最小化",
         "startMinimizedDescription": "啟動時不顯示控制面板視窗",
         "needsApproval": {

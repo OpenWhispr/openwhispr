@@ -1,8 +1,6 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "言語",
-      "sectionDescription": "インターフェースと文字起こしの言語を個別に設定",
       "uiLabel": "インターフェース言語",
       "uiDescription": "OpenWhispr のインターフェースで使用する言語を選択",
       "transcriptionLabel": "文字起こし言語",
@@ -2112,17 +2110,13 @@
       "appearance": {
         "auto": "自動",
         "dark": "ダーク",
-        "description": "OpenWhispr の外観を設定",
         "light": "ライト",
         "theme": "テーマ",
-        "themeDescription": "ライト、ダーク、またはシステムに合わせる",
-        "title": "外観"
+        "themeDescription": "ライト、ダーク、またはシステムに合わせる"
       },
       "floatingIcon": {
         "autoHide": "ディクテーションパネルを自動的に隠す",
         "autoHideDescription": "音声入力を開始するまでディクテーションパネルを非表示にします",
-        "description": "画面上のディクテーションアイコンの表示を制御",
-        "title": "フローティングアイコン",
         "startPosition": "ディクテーションパネルの位置",
         "startPositionDescription": "ディクテーションパネルを画面上に表示する位置",
         "bottomRight": "右下",
@@ -2160,26 +2154,19 @@
         "title": "音声アシスタントショートカット",
         "description": "リクエストを話すと、アシスタントがノート・カレンダー・ウェブツールを使って専用のウィンドウで答えます。先に選択したテキストはコンテキストとして一緒に送られます。"
       },
-      "microphone": {
-        "description": "ディクテーションに使用する入力デバイスを選択",
-        "title": "マイク"
-      },
+      "microphone": {},
       "soundEffects": {
         "dictationSounds": "ディクテーション音",
         "dictationSoundsDescription": "録音の開始・停止時に効果音を再生",
         "pauseMedia": "メディアを一時停止",
-        "pauseMediaDescription": "ディクテーション開始時に音楽を自動的に一時停止",
-        "title": "サウンドエフェクト"
+        "pauseMediaDescription": "ディクテーション開始時に音楽を自動的に一時停止"
       },
       "notifications": {
         "title": "通知",
         "description": "OpenWhispr が表示できる通知を設定します",
-        "disableAll": "すべての通知を無効にする",
-        "disableAllDescription": "エラーメッセージ以外をすべて消音にする",
         "meetingDetection": "会議の検出",
         "meetingDetectionDescription": "会議が検出されたときに通知して録音を開始できるようにする",
         "ignoredApps": "無視するアプリ",
-        "ignoredAppsDescription": "これらのアプリがマイクを使っても会議の確認を表示しません",
         "stopIgnoringApp": "無視をやめる",
         "calendarReminders": "カレンダーリマインダー",
         "calendarRemindersDescription": "予定された会議がまもなく始まるときに通知する",
@@ -2188,7 +2175,6 @@
         "allowAllMutedDescription": "重大なエラー以外のすべての通知をミュート中"
       },
       "clipboard": {
-        "title": "クリップボード",
         "autoPaste": "自動貼り付け",
         "autoPasteDescription": "ディクテーション完了後、文字起こしテキストをアクティブなアプリに自動的に貼り付けます",
         "keepInClipboard": "文字起こしをクリップボードに保持",
@@ -2197,8 +2183,6 @@
       "startup": {
         "launchAtLogin": "ログイン時に起動",
         "launchAtLoginDescription": "ログイン時に OpenWhispr をバックグラウンドで起動します",
-        "title": "起動設定",
-        "description": "OpenWhispr の起動時の動作を制御",
         "startMinimized": "最小化で起動",
         "startMinimizedDescription": "コントロールパネルウィンドウを表示せずに起動",
         "needsApproval": {

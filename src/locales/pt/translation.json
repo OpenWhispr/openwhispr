@@ -1,8 +1,6 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "Idioma",
-      "sectionDescription": "Defina separadamente os idiomas da interface e da transcrição",
       "uiLabel": "Idioma da interface",
       "uiDescription": "Escolha o idioma usado na interface do OpenWhispr",
       "transcriptionLabel": "Idioma de transcrição",
@@ -2076,17 +2074,13 @@
       "appearance": {
         "auto": "Auto",
         "dark": "Escuro",
-        "description": "Controle a aparência do OpenWhispr",
         "light": "Claro",
         "theme": "Tema",
-        "themeDescription": "Escolha claro, escuro ou acompanhe o sistema",
-        "title": "Aparência"
+        "themeDescription": "Escolha claro, escuro ou acompanhe o sistema"
       },
       "floatingIcon": {
         "autoHide": "Ocultar automaticamente o painel de ditado",
         "autoHideDescription": "Manter o painel de ditado oculto até você começar a ditar",
-        "description": "Controle quando o ícone de ditado fica visível na tela",
-        "title": "Ícone flutuante",
         "startPosition": "Posição do painel de ditado",
         "startPositionDescription": "Onde o painel de ditado aparece na tela",
         "bottomRight": "Inferior direito",
@@ -2124,26 +2118,19 @@
         "title": "Atalho do assistente de voz",
         "description": "Diga um pedido e o assistente responde na própria janela, usando suas notas, calendário e ferramentas web. O texto que você destacar antes vai junto como contexto."
       },
-      "microphone": {
-        "description": "Selecione qual dispositivo de entrada usar para ditado",
-        "title": "Microfone"
-      },
+      "microphone": {},
       "soundEffects": {
         "dictationSounds": "Sons de ditado",
         "dictationSoundsDescription": "Tocar um som ao iniciar e parar a gravação",
         "pauseMedia": "Pausar mídia",
-        "pauseMediaDescription": "Pausar a música automaticamente ao iniciar o ditado",
-        "title": "Efeitos sonoros"
+        "pauseMediaDescription": "Pausar a música automaticamente ao iniciar o ditado"
       },
       "notifications": {
         "title": "Notificações",
         "description": "Controle quais notificações o OpenWhispr pode mostrar",
-        "disableAll": "Desativar todas as notificações",
-        "disableAllDescription": "Silenciar tudo exceto mensagens de erro",
         "meetingDetection": "Detecção de reuniões",
         "meetingDetectionDescription": "Notificar quando uma reunião for detectada para iniciar a gravação",
         "ignoredApps": "Apps ignorados",
-        "ignoredAppsDescription": "A detecção de reuniões não avisa quando estes apps usam o microfone",
         "stopIgnoringApp": "Parar de ignorar",
         "calendarReminders": "Lembretes do calendário",
         "calendarRemindersDescription": "Notificar quando uma reunião agendada está prestes a começar",
@@ -2152,7 +2139,6 @@
         "allowAllMutedDescription": "Todas as notificações estão silenciadas, exceto erros críticos"
       },
       "clipboard": {
-        "title": "Área de transferência",
         "autoPaste": "Colagem automática",
         "autoPasteDescription": "Colar automaticamente o texto transcrito no aplicativo ativo ao finalizar o ditado",
         "keepInClipboard": "Manter transcrição na área de transferência",
@@ -2161,8 +2147,6 @@
       "startup": {
         "launchAtLogin": "Iniciar ao fazer login",
         "launchAtLoginDescription": "Iniciar o OpenWhispr em segundo plano ao fazer login",
-        "title": "Inicialização",
-        "description": "Controle o comportamento do OpenWhispr ao iniciar",
         "startMinimized": "Iniciar minimizado",
         "startMinimizedDescription": "Iniciar sem mostrar a janela do painel de controle",
         "needsApproval": {

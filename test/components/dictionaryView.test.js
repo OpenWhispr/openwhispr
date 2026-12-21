@@ -2399,3 +2399,61 @@ test("the dictionary follows Arabic direction through its tab container", async 
   assert.equal(byAttribute(container, "data-dictionary-tabs").getAttribute("dir"), "rtl");
   assert.equal(addInput(container).getAttribute("dir"), "auto");
 });
+
+test("Auto-learn card appears on All and Personal dictionary views, hides on shared lists, and respects autoPasteEnabled", async (t) => {
+  const toggled = [];
+  globalThis.__autoLearn = {
+    autoLearnCorrections: false,
+    setAutoLearnCorrections: (value) => toggled.push(value),
+  };
+  t.after(() => {
+    delete globalThis.__autoLearn;
+  });
+
+  const { container, rerender } = await renderView(t, {
+    settings: { autoPasteEnabled: true },
+    mockModules: {
+      "/hooks/autoLearnContext": `
+        export const useOptionalAutoLearnCorrections = () => globalThis.__autoLearn;
+      `,
+    },
+  });
+
+  const autoLearnToggle = () =>
+    findElement(
+      container,
+      (el) => el.getAttribute?.("aria-label") === "settingsPage.dictionary.autoLearnTitle"
+    );
+
+  // Default workspace view ("all") shows Auto-learn
+  assert.ok(autoLearnToggle(), "visible on default workspace 'all' view");
+  assert.equal(isDisabled(autoLearnToggle()), false);
+  await click(autoLearnToggle());
+  assert.deepEqual(toggled, [true]);
+
+  // Switching to a shared-only list hides Auto-learn
+  globalThis.__shared.requestedList = "workspace";
+  await rerender();
+  assert.equal(autoLearnToggle(), null, "hidden on shared-only list");
+
+  // Switching back to Personal with autoPasteEnabled: false disables turning ON,
+  // but still allows turning OFF if already enabled
+  globalThis.__shared.requestedList = "personal";
+  globalThis.__settings.autoPasteEnabled = false;
+  globalThis.__autoLearn = {
+    autoLearnCorrections: false,
+    setAutoLearnCorrections: (value) => toggled.push(value),
+  };
+  await rerender();
+  assert.ok(autoLearnToggle());
+  assert.equal(isDisabled(autoLearnToggle()), true);
+
+  globalThis.__autoLearn = {
+    autoLearnCorrections: true,
+    setAutoLearnCorrections: (value) => toggled.push(value),
+  };
+  await rerender();
+  assert.equal(isDisabled(autoLearnToggle()), false);
+  await click(autoLearnToggle());
+  assert.deepEqual(toggled, [true, false]);
+});

@@ -7,6 +7,8 @@ interface NixOsPasteInfoProps {
     hasWtype: boolean;
     hasUinput: boolean;
     daemonRunning: boolean;
+    requiresWlCopy?: boolean;
+    hasWlCopy?: boolean;
   };
   onRecheck: () => void;
 }
@@ -80,6 +82,7 @@ export default function NixOsPasteInfo({ status, onRecheck }: NixOsPasteInfoProp
         <StatusPill ok={status.hasYdotool} label="ydotool" />
         <StatusPill ok={status.hasUinput} label="/dev/uinput" />
         <StatusPill ok={status.daemonRunning} label="ydotoold" />
+        {status.requiresWlCopy && <StatusPill ok={!!status.hasWlCopy} label="wl-copy" />}
       </div>
 
       <div className="space-y-2">

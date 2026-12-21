@@ -1083,14 +1083,21 @@ export default function SettingsPage({
 
   // Wayland paste tool status for diagnostics (shared between Preferences readiness warning and Permissions).
   const [ydotoolStatus, setYdotoolStatus] = useState<YdotoolStatus | null>(null);
+  const [ydotoolError, setYdotoolError] = useState(false);
 
   const ydotoolRequest = useRef(0);
   const refreshYdotoolStatus = useCallback(async () => {
     const request = ++ydotoolRequest.current;
     try {
       const status = await window.electronAPI?.getYdotoolStatus?.();
-      if (status && request === ydotoolRequest.current) setYdotoolStatus(status);
-    } catch {}
+      if (request !== ydotoolRequest.current) return;
+      if (status) {
+        setYdotoolStatus(status);
+        setYdotoolError(false);
+      }
+    } catch {
+      if (request === ydotoolRequest.current) setYdotoolError(true);
+    }
   }, []);
 
   const checkPasteToolsAvailability = permissionsHook.checkPasteToolsAvailability;
@@ -1109,10 +1116,32 @@ export default function SettingsPage({
   }, [activeSection, refreshYdotoolStatus, checkPasteToolsAvailability]);
 
   const permissionsSectionRef = useRef<HTMLDivElement | null>(null);
+  const dataRetentionSectionRef = useRef<HTMLDivElement | null>(null);
+  const scrolledSubTabRef = useRef<string | null>(null);
+  const linuxDiagnosticsSettled =
+    getCachedPlatform() !== "linux" ||
+    ydotoolStatus !== null ||
+    permissionsHook.pasteToolsInfo !== null;
   useEffect(() => {
-    if (activeSection !== "privacyData" || initialSubTab !== "permissions") return;
-    permissionsSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  }, [activeSection, initialSubTab, ydotoolStatus]);
+    if (activeSection !== "privacyData") {
+      scrolledSubTabRef.current = null;
+      return;
+    }
+    if (initialSubTab === "permissions") {
+      const key = linuxDiagnosticsSettled ? "permissions:ready" : "permissions:initial";
+      if (scrolledSubTabRef.current === "permissions:ready" || scrolledSubTabRef.current === key) {
+        return;
+      }
+      scrolledSubTabRef.current = key;
+      permissionsSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (initialSubTab === "dataRetention") {
+      if (scrolledSubTabRef.current === "dataRetention") return;
+      scrolledSubTabRef.current = "dataRetention";
+      dataRetentionSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    }
+  }, [activeSection, initialSubTab, linuxDiagnosticsSettled]);
 
   const { theme, setTheme } = useTheme();
   const usage = useUsage();
@@ -1305,15 +1334,19 @@ export default function SettingsPage({
   }, [activeSection, noteFilesEnabled]);
 
   const noteFilesPickingRef = useRef(false);
+  const noteFilesToggleRequest = useRef(0);
 
   const handleNoteFilesToggle = async (enabled: boolean) => {
-    const previous = noteFilesEnabled;
+    const request = ++noteFilesToggleRequest.current;
+    const previous = useSettingsStore.getState().noteFilesEnabled;
+    const currentPath = useSettingsStore.getState().noteFilesPath;
     setNoteFilesEnabled(enabled);
     try {
       const result = await window.electronAPI?.noteFilesSetEnabled?.(
         enabled,
-        noteFilesPath || undefined
+        currentPath || undefined
       );
+      if (request !== noteFilesToggleRequest.current) return;
       if (result && !result.success) {
         setNoteFilesEnabled(previous);
         toast({
@@ -1323,6 +1356,7 @@ export default function SettingsPage({
         });
       }
     } catch {
+      if (request !== noteFilesToggleRequest.current) return;
       setNoteFilesEnabled(previous);
       toast({
         title: t("settings.noteFiles.title"),
@@ -1335,10 +1369,11 @@ export default function SettingsPage({
   const handleNoteFilesChangePath = async () => {
     if (noteFilesPickingRef.current) return;
     noteFilesPickingRef.current = true;
+    let previous: string | null = null;
     try {
       const result = await window.electronAPI?.noteFilesPickFolder?.();
       if (result?.canceled || !result?.path) return;
-      const previous = noteFilesPath;
+      previous = useSettingsStore.getState().noteFilesPath;
       setNoteFilesPath(result.path);
       const saveResult = await window.electronAPI?.noteFilesSetPath?.(result.path);
       if (saveResult && !saveResult.success) {
@@ -1350,6 +1385,7 @@ export default function SettingsPage({
         });
       }
     } catch {
+      if (previous !== null) setNoteFilesPath(previous);
       toast({
         title: t("settings.noteFiles.path"),
         description: t("common.error"),
@@ -2234,8 +2270,8 @@ export default function SettingsPage({
               else navigation.getState().openSettings("privacyData", "permissions");
             }}
             onOpenPrivacyData={() => {
-              if (onNavigateToSection) onNavigateToSection("privacyData");
-              else navigation.getState().openSettings("privacyData");
+              if (onNavigateToSection) onNavigateToSection("privacyData", "dataRetention");
+              else navigation.getState().openSettings("privacyData", "dataRetention");
             }}
             onOpenDictionary={
               openVocabulary
@@ -2519,7 +2555,7 @@ export default function SettingsPage({
             </div>
 
             {/* Data Retention */}
-            <div className="border-t border-default/70 pt-6">
+            <div ref={dataRetentionSectionRef} className="border-t border-default/70 pt-6">
               <SettingsPanel>
                 <SettingsPanelRow>
                   <SettingsRow
@@ -2638,6 +2674,7 @@ export default function SettingsPage({
               <LinuxPasteSetup
                 platform={platform}
                 ydotoolStatus={ydotoolStatus}
+                ydotoolError={ydotoolError}
                 onRefreshYdotool={() => void refreshYdotoolStatus()}
                 pasteToolsInfo={permissionsHook.pasteToolsInfo}
                 isCheckingPasteTools={permissionsHook.isCheckingPasteTools}

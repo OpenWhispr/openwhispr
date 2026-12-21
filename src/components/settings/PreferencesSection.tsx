@@ -361,12 +361,12 @@ export default function PreferencesSection({
                   <button
                     type="button"
                     aria-expanded={regionalOpen}
-                    aria-controls={regionalPanelId}
+                    aria-controls={regionalOpen ? regionalPanelId : undefined}
                     onClick={() => setRegionalOpen((open) => !open)}
                     className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-start text-xs hover:bg-text-primary/3 transition-colors rounded-md ${FOCUS_RING_CLASS}`}
                   >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span className="font-medium text-primary shrink-0">
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                      <span className="font-medium text-primary">
                         {t("settings.language.regionalTitle")}
                       </span>
                       <span className="text-secondary/80 truncate">{regionalSummary}</span>
@@ -390,7 +390,7 @@ export default function PreferencesSection({
                       >
                         <select
                           id={englishVariantId}
-                          className={`${SETTINGS_SELECT_CLASS} w-44`}
+                          className={`${SETTINGS_SELECT_CLASS} min-w-44 max-w-full`}
                           aria-label={t("settings.language.englishVariantLabel")}
                           value={englishVariantPreference}
                           onChange={(event) =>
@@ -418,7 +418,7 @@ export default function PreferencesSection({
                       >
                         <select
                           id={chineseScriptId}
-                          className={`${SETTINGS_SELECT_CLASS} w-44`}
+                          className={`${SETTINGS_SELECT_CLASS} min-w-44 max-w-full`}
                           aria-label={t("settings.language.chineseScriptLabel")}
                           value={chineseScriptPreference}
                           onChange={(event) =>
@@ -449,10 +449,15 @@ export default function PreferencesSection({
           {/* After dictation (3-mode control + conditional Keep in clipboard + readiness warning) */}
           <SettingsPanelRow>
             <div className="space-y-3">
-              <SettingsRow
-                label={t("settingsPage.general.dictation.afterDictation")}
-                description={afterDictationDescription}
-              >
+              <div className="space-y-2.5">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-primary">
+                    {t("settingsPage.general.dictation.afterDictation")}
+                  </p>
+                  <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">
+                    {afterDictationDescription}
+                  </p>
+                </div>
                 <div
                   className={SEGMENTED_CONTAINER_CLASS}
                   role="group"
@@ -488,7 +493,7 @@ export default function PreferencesSection({
                     );
                   })}
                 </div>
-              </SettingsRow>
+              </div>
 
               {pasteReadinessWarning && (
                 <div className="rounded-md border border-amber-solid/30 bg-amber-solid/8 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -540,7 +545,9 @@ export default function PreferencesSection({
           </SettingsPanelRow>
 
           {/* Auto-learn from corrections */}
-          <SettingsPanelRow className={afterDictationMode === "paste" ? "" : "opacity-60"}>
+          <SettingsPanelRow
+            className={afterDictationMode === "paste" || autoLearnCorrections ? "" : "opacity-60"}
+          >
             <SettingsRow
               label={t("settingsPage.dictionary.autoLearnTitle")}
               description={
@@ -568,7 +575,7 @@ export default function PreferencesSection({
               <Toggle
                 ariaLabel={t("settingsPage.dictionary.autoLearnTitle")}
                 checked={autoLearnCorrections}
-                disabled={afterDictationMode !== "paste"}
+                disabled={afterDictationMode !== "paste" && !autoLearnCorrections}
                 onChange={setAutoLearnCorrections}
               />
             </SettingsRow>
@@ -650,32 +657,31 @@ export default function PreferencesSection({
             onDeviceSelect={setSelectedMicDevice}
             onMicWarmHoldSecondsChange={setMicWarmHoldSeconds}
             onOpenPermissions={onOpenPermissions}
-          >
-            <SettingsPanelRow>
-              <SettingsRow
-                label={t("settingsPage.general.soundEffects.dictationSounds")}
-                description={t("settingsPage.general.soundEffects.dictationSoundsDescription")}
-              >
-                <Toggle
-                  ariaLabel={t("settingsPage.general.soundEffects.dictationSounds")}
-                  checked={audioCuesEnabled}
-                  onChange={setAudioCuesEnabled}
-                />
-              </SettingsRow>
-            </SettingsPanelRow>
-            <SettingsPanelRow>
-              <SettingsRow
-                label={t("settingsPage.general.soundEffects.pauseMedia")}
-                description={t("settingsPage.general.soundEffects.pauseMediaDescription")}
-              >
-                <Toggle
-                  ariaLabel={t("settingsPage.general.soundEffects.pauseMedia")}
-                  checked={pauseMediaOnDictation}
-                  onChange={setPauseMediaOnDictation}
-                />
-              </SettingsRow>
-            </SettingsPanelRow>
-          </MicrophoneSettings>
+          />
+          <SettingsPanelRow>
+            <SettingsRow
+              label={t("settingsPage.general.soundEffects.dictationSounds")}
+              description={t("settingsPage.general.soundEffects.dictationSoundsDescription")}
+            >
+              <Toggle
+                ariaLabel={t("settingsPage.general.soundEffects.dictationSounds")}
+                checked={audioCuesEnabled}
+                onChange={setAudioCuesEnabled}
+              />
+            </SettingsRow>
+          </SettingsPanelRow>
+          <SettingsPanelRow>
+            <SettingsRow
+              label={t("settingsPage.general.soundEffects.pauseMedia")}
+              description={t("settingsPage.general.soundEffects.pauseMediaDescription")}
+            >
+              <Toggle
+                ariaLabel={t("settingsPage.general.soundEffects.pauseMedia")}
+                checked={pauseMediaOnDictation}
+                onChange={setPauseMediaOnDictation}
+              />
+            </SettingsRow>
+          </SettingsPanelRow>
         </SettingsPanel>
       </div>
 
@@ -730,7 +736,7 @@ export default function PreferencesSection({
                       key={app.id}
                       className="inline-flex items-center gap-1 rounded-full border border-default/70 bg-surface-secondary/70 px-2 py-0.5 text-xs text-primary"
                     >
-                      <span className="max-w-[180px] truncate" title={app.name}>
+                      <span dir="auto" className="max-w-[180px] truncate" title={app.name}>
                         {app.name}
                       </span>
                       <button
@@ -741,7 +747,7 @@ export default function PreferencesSection({
                             meetingDetectionIgnoredApps.filter((ignored) => ignored.id !== app.id)
                           )
                         }
-                        className={`p-0.5 -me-0.5 rounded-full text-secondary hover:text-primary hover:bg-text-primary/8 transition-colors ${FOCUS_RING_CLASS}`}
+                        className={`p-1 -me-1 rounded-full text-secondary hover:text-primary hover:bg-text-primary/8 transition-colors ${FOCUS_RING_CLASS}`}
                       >
                         <X className="h-3 w-3" />
                       </button>

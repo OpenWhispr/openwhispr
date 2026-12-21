@@ -10,7 +10,11 @@ import {
   getLinuxPasteInstallCommands,
   needsLinuxPasteToolGuidance,
 } from "../../utils/linuxPasteTools";
-import type { YdotoolStatus } from "../../utils/pasteReadiness";
+import {
+  getWaylandPasteRequirements,
+  isWaylandPasteReady,
+  type YdotoolStatus,
+} from "../../utils/pasteReadiness";
 
 interface PasteCheckStep {
   title: string;
@@ -31,6 +35,7 @@ interface PasteCheckItem {
 interface LinuxPasteSetupProps {
   platform: string;
   ydotoolStatus: YdotoolStatus | null;
+  ydotoolError?: boolean;
   onRefreshYdotool: () => void;
   pasteToolsInfo: PasteToolsResult | null;
   isCheckingPasteTools: boolean;
@@ -40,6 +45,7 @@ interface LinuxPasteSetupProps {
 export default function LinuxPasteSetup({
   platform,
   ydotoolStatus,
+  ydotoolError = false,
   onRefreshYdotool,
   pasteToolsInfo,
   isCheckingPasteTools,
@@ -74,12 +80,14 @@ export default function LinuxPasteSetup({
       );
     }
 
+    const { wtypeRequired, ydotoolRequired, wlCopyRequired } =
+      getWaylandPasteRequirements(ydotoolStatus);
     const checks: PasteCheckItem[] = [
       {
         key: "hasWtype",
         label: "wtype",
         ok: ydotoolStatus.hasWtype,
-        required: ydotoolStatus.isWlroots || ydotoolStatus.isCosmic,
+        required: wtypeRequired,
         desc: t("settingsPage.general.waylandPaste.wtypeDesc"),
         steps: [
           {
@@ -97,7 +105,7 @@ export default function LinuxPasteSetup({
         key: "hasYdotool",
         label: "ydotool",
         ok: ydotoolStatus.hasYdotool,
-        required: !ydotoolStatus.isWlroots,
+        required: ydotoolRequired,
         desc: t("settingsPage.general.waylandPaste.ydotoolDesc", {
           defaultValue: "Input automation tool for Wayland",
         }),
@@ -230,7 +238,7 @@ export default function LinuxPasteSetup({
           defaultValue: "input group",
         }),
         ok: ydotoolStatus.hasGroup,
-        required: !ydotoolStatus.isWlroots,
+        required: ydotoolRequired && !ydotoolStatus.hasUinput,
         desc: t("settingsPage.general.waylandPaste.inputGroupDesc", {
           defaultValue: "User must be in the input group (requires re-login)",
         }),
@@ -258,7 +266,7 @@ export default function LinuxPasteSetup({
           defaultValue: "systemd service",
         }),
         ok: ydotoolStatus.hasService,
-        required: !ydotoolStatus.isWlroots,
+        required: ydotoolRequired && !ydotoolStatus.daemonRunning,
         desc: t("settingsPage.general.waylandPaste.serviceDesc", {
           defaultValue: "User service file for auto-starting ydotoold",
         }),
@@ -314,7 +322,7 @@ EOF`,
           defaultValue: "ydotoold daemon",
         }),
         ok: ydotoolStatus.daemonRunning,
-        required: !ydotoolStatus.isWlroots,
+        required: ydotoolRequired,
         desc: t("settingsPage.general.waylandPaste.daemonDesc", {
           defaultValue: "Background service must be running",
         }),
@@ -352,12 +360,12 @@ EOF`,
       },
     ];
 
-    if (ydotoolStatus.requiresWlCopy || ydotoolStatus.isKde) {
+    if (wlCopyRequired || ydotoolStatus.isKde) {
       checks.push({
         key: "hasWlCopy",
         label: "wl-copy",
         ok: ydotoolStatus.hasWlCopy,
-        required: ydotoolStatus.requiresWlCopy || ydotoolStatus.isKde,
+        required: wlCopyRequired,
         desc: t("settingsPage.general.waylandPaste.wlCopyDesc"),
         steps: [
           {
@@ -372,7 +380,7 @@ EOF`,
       });
     }
 
-    const allOk = checks.filter((c) => c.required).every((c) => c.ok);
+    const allOk = isWaylandPasteReady(ydotoolStatus, pasteToolsInfo);
     const activeGuide = checks.find((c) => c.key === ydotoolGuideKey);
 
     return (
@@ -407,7 +415,7 @@ EOF`,
                   type="button"
                   onClick={onRefreshYdotool}
                   aria-label={t("settingsPage.general.waylandPaste.recheck")}
-                  className="shrink-0 text-secondary hover:text-primary transition-colors"
+                  className="shrink-0 rounded-sm text-secondary hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/60"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                 </button>
@@ -503,7 +511,10 @@ EOF`,
                                       onClick={() =>
                                         navigator.clipboard.writeText(c.cmd).catch(() => {})
                                       }
-                                      className="shrink-0 p-1.5 rounded-md hover:bg-surface-secondary transition-colors text-secondary hover:text-primary"
+                                      className="shrink-0 p-1.5 rounded-md hover:bg-surface-secondary transition-colors text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/60"
+                                      aria-label={t("settingsPage.general.waylandPaste.copy", {
+                                        defaultValue: "Copy",
+                                      })}
                                       title={t("settingsPage.general.waylandPaste.copy", {
                                         defaultValue: "Copy",
                                       })}
@@ -524,6 +535,38 @@ EOF`,
             )}
           </DialogContent>
         </Dialog>
+      </div>
+    );
+  }
+
+  // If Wayland diagnostics failed to load, show a retryable fallback instead of an empty void.
+  if (pasteToolsInfo?.isWayland && ydotoolError) {
+    return (
+      <div className="mt-5">
+        <SettingsPanel>
+          <SettingsPanelRow>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-primary">
+                  {t("settingsPage.general.waylandPaste.title", {
+                    defaultValue: "Wayland Paste Setup",
+                  })}
+                </p>
+                <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">
+                  {t("common.error")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onRefreshYdotool}
+                className="shrink-0 flex items-center gap-1.5 text-xs text-secondary hover:text-primary transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/60"
+              >
+                <RotateCw className="w-3 h-3" />
+                {t("settingsPage.general.waylandPaste.recheck", { defaultValue: "Re-check" })}
+              </button>
+            </div>
+          </SettingsPanelRow>
+        </SettingsPanel>
       </div>
     );
   }

@@ -1,8 +1,6 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "Sprache",
-      "sectionDescription": "Oberflächen- und Transkriptionssprache unabhängig einstellen",
       "uiLabel": "Sprache der Oberfläche",
       "uiDescription": "Wählen Sie die Sprache für die OpenWhispr-Oberfläche",
       "transcriptionLabel": "Transkriptionssprache",
@@ -2884,11 +2882,9 @@
       "appearance": {
         "auto": "Auto",
         "dark": "Dunkel",
-        "description": "Steuern Sie das Erscheinungsbild von OpenWhispr",
         "light": "Hell",
         "theme": "Design",
-        "themeDescription": "Wählen Sie zwischen Hell, Dunkel oder Systemstandard",
-        "title": "Darstellung"
+        "themeDescription": "Wählen Sie zwischen Hell, Dunkel oder Systemstandard"
       },
       "floatingIcon": {
         "autoHide": "Diktatleiste automatisch ausblenden",
@@ -2897,9 +2893,7 @@
         "startPositionDescription": "Wo die Diktatleiste auf dem Bildschirm erscheint",
         "bottomRight": "Unten rechts",
         "center": "Unten Mitte",
-        "bottomLeft": "Unten links",
-        "description": "Steuern Sie, wann das Diktat-Symbol auf Ihrem Bildschirm sichtbar ist",
-        "title": "Schwebendes Symbol"
+        "bottomLeft": "Unten links"
       },
       "hotkey": {
         "activationMode": "Aktivierungsmodus",
@@ -2932,26 +2926,19 @@
         "title": "Sprachassistent-Tastenkürzel",
         "description": "Sprechen Sie eine Anfrage und der Assistent antwortet in seinem eigenen Fenster, mit Ihren Notizen, Ihrem Kalender und Web-Tools. Vorher markierter Text geht als Kontext mit."
       },
-      "microphone": {
-        "description": "Wählen Sie das Eingabegerät für das Diktat",
-        "title": "Mikrofon"
-      },
+      "microphone": {},
       "soundEffects": {
         "dictationSounds": "Diktat-Signaltöne",
         "dictationSoundsDescription": "Ton abspielen, wenn die Aufnahme startet und stoppt",
         "pauseMedia": "Medien pausieren",
-        "pauseMediaDescription": "Musik beim Starten der Diktat automatisch pausieren",
-        "title": "Soundeffekte"
+        "pauseMediaDescription": "Musik beim Starten der Diktat automatisch pausieren"
       },
       "notifications": {
         "title": "Benachrichtigungen",
         "description": "Legen Sie fest, welche Benachrichtigungen OpenWhispr anzeigen darf",
-        "disableAll": "Alle Benachrichtigungen deaktivieren",
-        "disableAllDescription": "Alles stummschalten außer Fehlermeldungen",
         "meetingDetection": "Meeting-Erkennung",
         "meetingDetectionDescription": "Benachrichtigen, wenn ein Meeting erkannt wird, um die Aufnahme zu starten",
         "ignoredApps": "Ignorierte Apps",
-        "ignoredAppsDescription": "Die Meeting-Erkennung fragt nicht nach, wenn diese Apps das Mikrofon nutzen",
         "stopIgnoringApp": "Nicht mehr ignorieren",
         "calendarReminders": "Kalendererinnerungen",
         "calendarRemindersDescription": "Benachrichtigen, wenn ein geplantes Meeting bald beginnt",
@@ -2960,7 +2947,6 @@
         "allowAllMutedDescription": "Alle Benachrichtigungen außer kritischen Fehlern sind stummgeschaltet"
       },
       "clipboard": {
-        "title": "Zwischenablage",
         "autoPaste": "Automatisches Einfügen",
         "autoPasteDescription": "Transkribierten Text nach dem Diktieren automatisch in die aktive App einfügen",
         "keepInClipboard": "Transkription in der Zwischenablage behalten",
@@ -2969,8 +2955,6 @@
       "startup": {
         "launchAtLogin": "Beim Anmelden starten",
         "launchAtLoginDescription": "OpenWhispr bei der Anmeldung im Hintergrund starten",
-        "title": "Autostart",
-        "description": "Steuern Sie das Verhalten von OpenWhispr beim Start",
         "startMinimized": "Minimiert starten",
         "startMinimizedDescription": "Starten, ohne das Einstellungsfenster anzuzeigen",
         "needsApproval": {
@@ -3150,7 +3134,7 @@
         "pasteNeedsWayland": "Für automatisches Einfügen unter Wayland ist eine zusätzliche Einrichtung erforderlich.",
         "pasteNeedsNixOs": "Für automatisches Einfügen unter NixOS ist eine ydotool- und /dev/uinput-Konfiguration erforderlich.",
         "pasteNeedsX11": "Für automatisches Einfügen unter Linux ist xdotool erforderlich.",
-        "historyDisabledWarning": "Die Datenspeicherung ist deaktiviert, daher werden Diktate nicht im Verlauf gespeichert.",
+        "historyDisabledWarning": "Die Datenaufbewahrung ist deaktiviert, daher werden Diktate nicht im Verlauf gespeichert.",
         "historyLockedByOrg": "Der lokale Diktatverlauf wurde von Ihrer Organisation deaktiviert, daher werden Diktate nicht gespeichert.",
         "openPrivacyData": "Datenschutz & Daten öffnen"
       },

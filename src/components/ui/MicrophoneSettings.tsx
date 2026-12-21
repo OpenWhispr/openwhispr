@@ -27,8 +27,6 @@ interface MicrophoneSettingsProps {
   onDeviceSelect: (deviceId: string, label: string) => void;
   onMicWarmHoldSecondsChange: (seconds: number) => void;
   onOpenPermissions?: () => void;
-  /** Optional SettingsPanelRow elements rendered between Microphone and Keep Microphone Warm. */
-  children?: React.ReactNode;
 }
 
 export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
@@ -40,7 +38,6 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
   onDeviceSelect,
   onMicWarmHoldSecondsChange,
   onOpenPermissions,
-  children,
 }) => {
   const { t } = useTranslation();
   const inputLabelId = React.useId();
@@ -217,7 +214,7 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
               ) : (
                 <select
                   aria-labelledby={inputLabelId}
-                  className={`${SETTINGS_SELECT_CLASS} max-w-52`}
+                  className={`${SETTINGS_SELECT_CLASS} max-w-64`}
                   value={selectorValue}
                   onChange={(event) => {
                     const value = event.target.value;
@@ -282,8 +279,6 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
             )}
         </div>
       </SettingsPanelRow>
-
-      {children}
 
       <SettingsPanelRow>
         <div className="space-y-2">

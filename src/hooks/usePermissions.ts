@@ -290,6 +290,7 @@ export const usePermissions = (
       if (alreadyGranted) {
         ++accessibilityRequest.current;
         setAccessibilityPermissionGranted(true);
+        setAccessibilityChecked(true);
         return;
       }
 

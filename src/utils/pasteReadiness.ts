@@ -1,48 +1,48 @@
-import type { PasteToolsResult } from "../types/electron";
+import type { PasteToolsResult, YdotoolStatus } from "../types/electron";
 import { needsLinuxPasteToolGuidance } from "./linuxPasteTools";
 
-export interface YdotoolStatus {
-  isLinux: boolean;
-  isWayland: boolean;
-  hasYdotool: boolean;
-  hasYdotoold: boolean;
-  hasWtype: boolean;
-  hasWlCopy: boolean;
-  daemonRunning: boolean;
-  hasService: boolean;
-  hasUinput: boolean;
-  hasUdevRule: boolean;
-  hasGroup: boolean;
-  isKde: boolean;
-  isWlroots: boolean;
-  isCosmic: boolean;
-  requiresWlCopy: boolean;
-  isNixOS: boolean;
+export type { YdotoolStatus };
+
+export interface WaylandPasteRequirements {
+  wtypeRequired: boolean;
+  ydotoolRequired: boolean;
+  wlCopyRequired: boolean;
 }
 
-export function isWaylandPasteReady(status: YdotoolStatus): boolean {
-  const wlCopyRequired = status.requiresWlCopy || status.isKde;
+/**
+ * Single source of truth for Wayland paste tool requirements, matching
+ * clipboard.js (wtype is wlroots-only; COSMIC uses uinput/ydotool due to
+ * pop-os/cosmic-comp#2945) and linuxSession.js (KDE bridges XWayland clipboard
+ * natively and does not require wl-copy).
+ */
+export function getWaylandPasteRequirements(status: YdotoolStatus): WaylandPasteRequirements {
+  return {
+    wtypeRequired: status.isWlroots,
+    ydotoolRequired: !status.isWlroots,
+    wlCopyRequired: status.requiresWlCopy,
+  };
+}
+
+export function isWaylandPasteReady(
+  status: YdotoolStatus,
+  pasteToolsInfo?: PasteToolsResult | null
+): boolean {
+  const { wtypeRequired, wlCopyRequired } = getWaylandPasteRequirements(status);
   if (wlCopyRequired && !status.hasWlCopy) return false;
-  if (status.isNixOS) {
-    return status.isWlroots
-      ? status.hasWtype
-      : status.hasYdotool && status.hasUinput && status.daemonRunning;
+  if (wtypeRequired) {
+    return status.hasWtype || pasteToolsInfo?.method === "hyprland-sendshortcut";
   }
-  const wtypeRequired = status.isWlroots || status.isCosmic;
-  const ydotoolRequired = !status.isWlroots;
-  if (wtypeRequired && !status.hasWtype) return false;
-  if (
-    ydotoolRequired &&
-    (!status.hasYdotool ||
-      !status.hasYdotoold ||
-      !status.hasUinput ||
-      !status.hasGroup ||
-      !status.hasService ||
-      !status.daemonRunning)
-  ) {
-    return false;
-  }
-  return true;
+  // GNOME/KDE RemoteDesktop portal or native uinput binary already paste without ydotoold.
+  if (pasteToolsInfo?.method === "portal") return true;
+  if (pasteToolsInfo?.hasNativeBinary && pasteToolsInfo?.hasUinput) return true;
+  // Matches ensureYdotool.js: a running daemon with /dev/uinput access works even with
+  // uaccess ACLs (no input group) or non-systemd autostart (no user unit file).
+  return (
+    status.hasYdotool &&
+    status.hasUinput &&
+    status.daemonRunning &&
+    (status.isNixOS || status.hasYdotoold)
+  );
 }
 
 export function getPasteReadinessWarning({
@@ -65,15 +65,16 @@ export function getPasteReadinessWarning({
   }
   if (platform === "linux") {
     if (ydotoolStatus?.isLinux && ydotoolStatus.isWayland) {
-      if (isWaylandPasteReady(ydotoolStatus)) return null;
-      if (ydotoolStatus.isNixOS) {
-        return t("settingsPage.general.dictation.pasteNeedsNixOs");
+      if (isWaylandPasteReady(ydotoolStatus, pasteToolsInfo)) return null;
+      const { wtypeRequired, wlCopyRequired } = getWaylandPasteRequirements(ydotoolStatus);
+      if (wlCopyRequired && !ydotoolStatus.hasWlCopy) {
+        return t("settingsPage.general.dictation.pasteNeedsWlCopy");
       }
-      if ((ydotoolStatus.isWlroots || ydotoolStatus.isCosmic) && !ydotoolStatus.hasWtype) {
+      if (wtypeRequired && !ydotoolStatus.hasWtype) {
         return t("settingsPage.general.dictation.pasteNeedsWtype");
       }
-      if ((ydotoolStatus.requiresWlCopy || ydotoolStatus.isKde) && !ydotoolStatus.hasWlCopy) {
-        return t("settingsPage.general.dictation.pasteNeedsWlCopy");
+      if (ydotoolStatus.isNixOS) {
+        return t("settingsPage.general.dictation.pasteNeedsNixOs");
       }
       return t("settingsPage.general.dictation.pasteNeedsWayland");
     }

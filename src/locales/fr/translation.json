@@ -1,8 +1,6 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "Langue",
-      "sectionDescription": "Configurez séparément la langue de l'interface et de la transcription",
       "uiLabel": "Langue de l'interface",
       "uiDescription": "Choisissez la langue utilisée dans l'interface OpenWhispr",
       "transcriptionLabel": "Langue de transcription",
@@ -2890,11 +2888,9 @@
       "appearance": {
         "auto": "Auto",
         "dark": "Sombre",
-        "description": "Contrôlez l'apparence d'OpenWhispr",
         "light": "Clair",
         "theme": "Thème",
-        "themeDescription": "Choisissez clair, sombre ou suivre le système",
-        "title": "Apparence"
+        "themeDescription": "Choisissez clair, sombre ou suivre le système"
       },
       "floatingIcon": {
         "autoHide": "Masquer automatiquement le panneau de dictée",
@@ -2903,9 +2899,7 @@
         "startPositionDescription": "Emplacement d’affichage du panneau de dictée à l’écran",
         "bottomRight": "En bas à droite",
         "center": "En bas au centre",
-        "bottomLeft": "En bas à gauche",
-        "description": "Contrôlez quand l'icône de dictée est visible à l'écran",
-        "title": "Icône flottante"
+        "bottomLeft": "En bas à gauche"
       },
       "hotkey": {
         "activationMode": "Mode d'activation",
@@ -2938,26 +2932,19 @@
         "title": "Raccourci de l'assistant vocal",
         "description": "Dites une demande et l'assistant répond dans sa propre fenêtre, en utilisant vos notes, votre calendrier et les outils web. Le texte que vous surlignez avant l'accompagne comme contexte."
       },
-      "microphone": {
-        "description": "Sélectionnez le périphérique d'entrée à utiliser pour la dictée",
-        "title": "Microphone"
-      },
+      "microphone": {},
       "soundEffects": {
         "dictationSounds": "Sons de dictée",
         "dictationSoundsDescription": "Jouer un son au début et à la fin de l'enregistrement",
         "pauseMedia": "Mettre en pause le média",
-        "pauseMediaDescription": "Mettre automatiquement la musique en pause au début de la dictée",
-        "title": "Effets sonores"
+        "pauseMediaDescription": "Mettre automatiquement la musique en pause au début de la dictée"
       },
       "notifications": {
         "title": "Notifications",
         "description": "Choisissez les notifications qu'OpenWhispr peut afficher",
-        "disableAll": "Désactiver toutes les notifications",
-        "disableAllDescription": "Tout couper sauf les messages d'erreur",
         "meetingDetection": "Détection de réunion",
         "meetingDetectionDescription": "Prévenir quand une réunion est détectée pour lancer l'enregistrement",
         "ignoredApps": "Apps ignorées",
-        "ignoredAppsDescription": "La détection de réunion ne vous sollicite pas quand ces apps utilisent le micro",
         "stopIgnoringApp": "Ne plus ignorer",
         "calendarReminders": "Rappels de calendrier",
         "calendarRemindersDescription": "Prévenir quand une réunion planifiée va commencer",
@@ -2966,7 +2953,6 @@
         "allowAllMutedDescription": "Toutes les notifications sont désactivées sauf les erreurs critiques"
       },
       "clipboard": {
-        "title": "Presse-papiers",
         "autoPaste": "Collage automatique",
         "autoPasteDescription": "Coller automatiquement le texte transcrit dans l'application active à la fin de la dictée",
         "keepInClipboard": "Garder la transcription dans le presse-papiers",
@@ -2975,8 +2961,6 @@
       "startup": {
         "launchAtLogin": "Lancer au démarrage",
         "launchAtLoginDescription": "Lancer OpenWhispr en arrière-plan à l'ouverture de session",
-        "title": "Démarrage",
-        "description": "Contrôlez le comportement d'OpenWhispr au lancement",
         "startMinimized": "Démarrer réduit",
         "startMinimizedDescription": "Lancer sans afficher la fenêtre du panneau de contrôle",
         "needsApproval": {
@@ -3146,8 +3130,8 @@
         "modeHistory": "Historique uniquement",
         "afterDictationCopyDescription": "Copier le texte transcrit dans le presse-papiers pour le coller manuellement",
         "afterDictationHistoryDescription": "Enregistrer dans l’historique sans coller ni modifier le presse-papiers",
-        "fixInPermissions": "Corriger dans Autorisations",
-        "openPermissions": "Ouvrir Autorisations",
+        "fixInPermissions": "Corriger dans Permissions",
+        "openPermissions": "Ouvrir Permissions",
         "openDictionary": "Ouvrir le dictionnaire",
         "autoLearnRequiresPaste": "Actif uniquement lorsque « Après la dictée » est réglé sur « Coller au curseur ».",
         "pasteNeedsAccessibility": "L’autorisation d’accessibilité est requise pour le collage automatique.",
@@ -3158,7 +3142,7 @@
         "pasteNeedsX11": "Le collage automatique sous Linux nécessite xdotool.",
         "historyDisabledWarning": "La conservation des données est désactivée : les dictées ne seront pas enregistrées dans l’historique.",
         "historyLockedByOrg": "L’historique local de dictée est désactivé par votre organisation : les dictées ne seront pas enregistrées.",
-        "openPrivacyData": "Ouvrir Confidentialité et données"
+        "openPrivacyData": "Ouvrir Confidentialité & données"
       },
       "audio": {
         "title": "Audio",
