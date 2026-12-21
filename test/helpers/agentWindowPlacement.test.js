@@ -30,6 +30,37 @@ test("drag limits leave every layout on screen, including small and offset displ
   }
 });
 
+test("pill layout expands vertically and stays on screen when carrying a manual attachment chip", () => {
+  const workArea = { x: 0, y: 25, width: 1440, height: 875 };
+  const anchor = computeAgentAnchor({ workArea });
+  const base = computeAgentWindowBounds({ anchor, layout: "pill", workArea });
+  const attached = computeAgentWindowBounds({
+    anchor,
+    layout: "pill",
+    workArea,
+    contentHeight: 54,
+  });
+  assert.ok(attached.height > base.height);
+  assert.ok(attached.width >= 296);
+  assert.equal(attached.y + attached.height, base.y + base.height);
+});
+
+test("typing layout expands vertically for header chips while keeping the bottom anchored on screen", () => {
+  const workArea = { x: 0, y: 25, width: 1440, height: 875 };
+  const anchor = computeAgentAnchor({ workArea });
+  const base = computeAgentWindowBounds({ anchor, layout: "typing", workArea });
+  const withChip = computeAgentWindowBounds({
+    anchor,
+    layout: "typing",
+    workArea,
+    contentHeight: 56,
+  });
+  assert.equal(withChip.height, base.height + 56);
+  assert.equal(withChip.width, base.width);
+  assert.equal(withChip.y + withChip.height, base.y + base.height);
+  assert.ok(withChip.y >= workArea.y);
+});
+
 test("a dictation pill lifts the dock only while it is in the dock's lower 40%", () => {
   const workArea = { x: 0, y: 0, width: 1440, height: 900 };
   // The 208x120 dictation window dragged from the top to the bottom, and docked

@@ -92,6 +92,18 @@ class AgentWindowManager {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
     if (windowManager.isDictationActive()) return;
+    if (windowManager.annotateWindow?.isOpen?.() || windowManager.annotateWindow?.opening) {
+      // Pressing the Voice Assistant hotkey while cropping in assistant-attach
+      // mode while actively recording attaches the selection and submits the take.
+      if (
+        this.isRecording() &&
+        windowManager.annotateWindow.isOpen?.() &&
+        windowManager.annotateWindow.activeSession?.mode === "assistant-attach"
+      ) {
+        windowManager.annotateWindow.confirmAssistantAttachAndSubmit?.();
+      }
+      return;
+    }
     const win = this._ensureWindow();
     const external = !(win.isVisible() && win.isFocused());
     let targetPidPromise;
@@ -110,7 +122,13 @@ class AgentWindowManager {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
     // The typing layout takes the keyboard, and with it a dictation's paste.
-    if (windowManager.isDictationActive()) return;
+    if (
+      windowManager.isDictationActive() ||
+      windowManager.annotateWindow?.isOpen?.() ||
+      windowManager.annotateWindow?.opening
+    ) {
+      return;
+    }
     this._ensureWindow();
     void this._show(async () => this._cursorDisplay());
     this._send("agent-window-open", { layout });
@@ -126,7 +144,24 @@ class AgentWindowManager {
     const attachment =
       typeof command.attachment?.image === "string" &&
       typeof command.attachment?.mediaType === "string"
-        ? { image: command.attachment.image, mediaType: command.attachment.mediaType }
+        ? {
+            image: command.attachment.image,
+            mediaType: command.attachment.mediaType,
+            ...(typeof command.attachment.captureId === "string"
+              ? { captureId: command.attachment.captureId }
+              : {}),
+            ...(Number.isInteger(command.attachment.width) && command.attachment.width > 0
+              ? { width: command.attachment.width }
+              : {}),
+            ...(Number.isInteger(command.attachment.height) && command.attachment.height > 0
+              ? { height: command.attachment.height }
+              : {}),
+            ...(command.attachment.annotated === true ? { annotated: true } : {}),
+            ...(command.attachment.cropMode === "full" || command.attachment.cropMode === "region"
+              ? { cropMode: command.attachment.cropMode }
+              : {}),
+            ...(command.attachment.manual === true ? { manual: true } : {}),
+          }
         : null;
     const selectedText =
       typeof command.selectedContext?.text === "string" ? command.selectedContext.text : "";
@@ -182,10 +217,19 @@ class AgentWindowManager {
     // the app the user went to.
     const refocus = request.layout !== this.layout || focus !== this.keyboardFocus;
     this.layout = request.layout;
-    this.contentHeight = standalone ? request.contentHeight : 0;
+    this.contentHeight =
+      standalone ||
+      ((request.layout === "pill" || request.layout === "typing") &&
+        Number.isFinite(request.contentHeight) &&
+        request.contentHeight > 0)
+        ? request.contentHeight
+        : 0;
     this.wide = request.layout === "pill" && request.wide === true;
     this._applyBounds();
-    if (refocus) this._setKeyboardFocus(focus);
+    const annotateActive = Boolean(
+      this.windowManager.annotateWindow?.isOpen?.() || this.windowManager.annotateWindow?.opening
+    );
+    if (refocus && !(focus && annotateActive)) this._setKeyboardFocus(focus);
     return true;
   }
 
@@ -213,7 +257,12 @@ class AgentWindowManager {
       !attempt
     )
       return false;
-    if (state === "recording" && this.windowManager.isDictationActive()) return false;
+    if (
+      state === "recording" &&
+      (this.windowManager.isDictationActive() || this.windowManager.annotateWindow?.isRecording?.())
+    ) {
+      return false;
+    }
     if (state === "recording" && !this.voiceAttempt) this.voiceAttempt = attempt;
     if (this.voiceAttempt !== attempt) return false;
     this._applyVoiceState(state);
@@ -231,7 +280,9 @@ class AgentWindowManager {
     // through main's hotkey guard, so it is told when the agent holds the mic.
     const main = this.windowManager.mainWindow;
     if (wasRecording !== this.isRecording() && main && !main.isDestroyed()) {
-      main.webContents.send("agent-recording-changed", this.isRecording());
+      const anyAuxRecording =
+        this.isRecording() || Boolean(this.windowManager.annotateWindow?.isRecording?.());
+      main.webContents.send("agent-recording-changed", anyAuxRecording);
     }
   }
 
@@ -336,12 +387,15 @@ class AgentWindowManager {
     this.pending = null;
     this.layout = "pill";
     this.wide = false;
+    this.contentHeight = 0;
     this.keyboardFocus = false;
     this.inputRegion?.stop();
     this.inputRegion = null;
     this.linuxFocusRequest = null;
     clearTimeout(this.linuxFocusRetry);
     this._applyVoiceState("idle");
+    this.windowManager.annotateWindow?.dismissAssistantAttach?.();
+    this.windowManager.annotateWindow?.clearAttachedCapture?.();
   }
 
   _send(channel, payload, isCurrent) {
@@ -426,8 +480,10 @@ class AgentWindowManager {
     // pill on Windows) or flash a remap on Linux.
     if (win.isVisible()) win.hide();
     this._setKeyboardFocus(false);
+    this.windowManager.annotateWindow?.dismissAssistantAttach?.();
     // Shrunk while hidden, so the next show never paints a stale modal frame.
     this.layout = "pill";
+    this.contentHeight = 0;
     this.wide = false;
     if (this.anchor) this._applyBounds();
   }

@@ -396,7 +396,8 @@
     "deviceLocalOnly": "Questo dispositivo usa solo elaborazione locale. Le funzioni cloud non sono disponibili, anche per gli account già connessi.",
     "deviceSignInRequired": "La tua organizzazione richiede l’accesso su questo dispositivo.",
     "devicePolicyInvalid": "La policy del dispositivo non è leggibile o non è valida. Contatta l’amministratore. OpenWhispr non può essere usato finché la policy non viene corretta.",
-    "deviceWorkspaceUnavailable": "Questo dispositivo richiede elaborazione locale, ma la policy dello spazio di lavoro dell’account salvato non è disponibile. Esci per continuare senza quell’account o contatta l’amministratore."
+    "deviceWorkspaceUnavailable": "Questo dispositivo richiede elaborazione locale, ma la policy dello spazio di lavoro dell’account salvato non è disponibile. Esci per continuare senza quell’account o contatta l’amministratore.",
+    "beta": "Beta"
   },
   "onboarding": {
     "rehaul": {
@@ -2499,6 +2500,41 @@
       "audio": {
         "title": "Audio",
         "description": "Microfono, segnali acustici di dettatura e riproduzione multimediale"
+      },
+      "annotateHotkey": {
+        "title": "Scorciatoia per l’annotazione dello schermo",
+        "description": "Cerchia qualsiasi cosa sullo schermo mentre parli e invia la cattura annotata direttamente al tuo agente IA",
+        "enableLabel": "Attiva l'annotazione dello schermo",
+        "enableDescription": "Blocca lo schermo con la scorciatoia, cerchia gli elementi dell'interfaccia mentre detti e invia tutto direttamente a Claude, ChatGPT, Gemini, Antigravity, Cursor o Grok",
+        "policyBlocked": "L’annotazione dello schermo è disabilitata dai criteri della tua organizzazione.",
+        "permissionTitle": "Autorizzazione alla registrazione dello schermo richiesta",
+        "permissionDescription": "Consenti la registrazione dello schermo in Impostazioni di Sistema, così OpenWhispr può catturare lo schermo che annoti.",
+        "permissionRelaunch": "Autorizzazione concessa: riavvia OpenWhispr perché macOS applichi l'accesso alla registrazione dello schermo.",
+        "permissionButton": "Consenti accesso",
+        "advancedOptions": "Opzioni avanzate",
+        "defaultTargetLabel": "Agente IA predefinito:",
+        "targetLastUsed": "Ultimo agente usato",
+        "targetPrevious": "App precedente",
+        "targetClipboard": "Solo copia",
+        "cropModeLabel": "Inquadratura di esportazione:",
+        "cropModeFull": "Schermo intero",
+        "cropModeRegion": "Ritaglia attorno alle annotazioni",
+        "autoSubmitLabel": "Invia automaticamente dopo aver incollato",
+        "autoSubmitDescription": "Preme automaticamente Enter dopo aver incollato lo screenshot e la trascrizione nel tuo agente",
+        "newChatLabel": "Avvia una nuova chat",
+        "newChatDescription": "Apre una nuova conversazione prima di incollare nelle app supportate (Claude Desktop, ChatGPT Desktop)",
+        "saveCapturesLabel": "Salva le catture per gli agenti IA",
+        "saveCapturesDescription": "Conserva in locale gli screenshot annotati e originali a piena risoluzione, così gli agenti possono esaminarli e ingrandirli tramite il bridge CLI di OpenWhispr",
+        "retentionLabel": "Conserva le catture salvate:",
+        "retention7Days": "7 giorni",
+        "retention30Days": "30 giorni",
+        "retention90Days": "90 giorni",
+        "retentionManual": "Fino all'eliminazione",
+        "savedCount": "Salvate in locale: {{count}}",
+        "deleteAllCaptures": "Elimina tutte le catture",
+        "deleteAllConfirmTitle": "Eliminare tutte le catture salvate?",
+        "deleteAllConfirmDescription": "Tutti gli screenshot salvati verranno rimossi da questo dispositivo. L'operazione non può essere annullata.",
+        "deleteAllFailed": "Impossibile eliminare le catture salvate"
       }
     },
     "permissions": {
@@ -5871,7 +5907,8 @@
       "delete_skillName": "Elimina skill",
       "delete_skillStatus": "Eliminazione skill…",
       "manageFolderName": "Gestisci cartella",
-      "manageFolderStatus": "Aggiornamento cartelle"
+      "manageFolderStatus": "Aggiornamento cartelle",
+      "send_capture_to_appStatus": "Invio all’app…"
     },
     "turn": {
       "reasoning": "Ragionamento",
@@ -6038,7 +6075,8 @@
       "close": "Chiudi",
       "regenerate": "Rigenera",
       "readAloud": "Leggi ad alta voce",
-      "stopReading": "Interrompi la lettura"
+      "stopReading": "Interrompi la lettura",
+      "selectScreenRegion": "Seleziona area dello schermo"
     },
     "notices": {
       "nothingHeard": "Non ho sentito nulla",
@@ -6046,7 +6084,9 @@
       "micUnavailable": "Microfono non disponibile",
       "regenerateFailed": "Impossibile rigenerare la risposta",
       "dictationActive": "La dettatura sta usando il microfono",
-      "answerAgain": "Rispondi di nuovo a questa domanda"
+      "answerAgain": "Rispondi di nuovo a questa domanda",
+      "screenRecordingRequired": "Consenti la registrazione dello schermo per selezionare un’area",
+      "screenRecordingRelaunch": "Riavvia OpenWhispr per attivare la selezione dello schermo"
     },
     "composer": {
       "placeholder": "Detta o scrivi la tua domanda…",
@@ -6086,7 +6126,16 @@
       "steps_one": "{{count}} passaggio",
       "steps_other": "{{count}} passaggi"
     },
-    "waitingForAnswer": "In attesa di risposta"
+    "waitingForAnswer": "In attesa di risposta",
+    "attachedScreen": {
+      "region": "Area dello schermo",
+      "fullScreen": "Schermo intero",
+      "cleanCrop": "Ritaglio pulito",
+      "annotated": "Annotato",
+      "preview": "Anteprima screenshot allegato",
+      "edit": "Riseleziona area dello schermo",
+      "remove": "Rimuovi screenshot allegato"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "La tua organizzazione ha disattivato l’accesso all’API e a MCP.",
@@ -8264,5 +8313,87 @@
       "title": "Nessuna riscrittura ancora",
       "description": "Crea il tuo prompt di riscrittura o inizia da un modello qui sotto."
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "Evidenzia ciò che vuoi mostrare mentre parli · Enter per inviare · Esc per annullare",
+      "notePlaceholder": "Aggiungi una nota extra da inviare con lo screenshot…",
+      "muteMic": "Disattiva microfono (M)",
+      "unmuteMic": "Attiva microfono (M)",
+      "muted": "Disattivato",
+      "cropRegion": "Ritaglia attorno alle annotazioni (C)",
+      "cropFull": "Schermo intero con annotazioni (C)",
+      "toggleNote": "Aggiungi nota scritta",
+      "undo": "Annulla tratto ({{shortcut}})",
+      "clear": "Cancella i disegni",
+      "sending": "Invio…",
+      "sendTo": "Invia a {{target}}",
+      "send": "Invia",
+      "lastUsedFor": "Ultimo utilizzo per {{context}}: {{target}}",
+      "streamingUnsupported": "L'acquisizione vocale non è disponibile con un provider solo streaming: scrivi una nota",
+      "cropShort": "Ritaglio",
+      "fullShort": "Intero",
+      "newChatToggle": "Avvia una nuova chat prima di incollare (N)",
+      "newChatShort": "Nuova chat",
+      "cancel": "Annulla (Esc)",
+      "tools": {
+        "circle": "Cerchio (D)",
+        "box": "Rettangolo (R)",
+        "arrow": "Freccia (A)"
+      },
+      "moreTargets": "Altro",
+      "attachHint": "Trascina per selezionare un’area · Invio per allegare · Esc per annullare",
+      "attach": "Allega",
+      "attaching": "Allegando…",
+      "attachFullScreen": "Allega schermo intero",
+      "annotateToggle": "Annota",
+      "fullScreenAction": "Schermo intero",
+      "cropRegionAction": "Ritaglia area",
+      "assistantListening": "In ascolto…"
+    },
+    "targets": {
+      "previousApp": "App precedente",
+      "previousShort": "Precedente",
+      "previousSublabel": "App precedente",
+      "previousTerminalSublabel": "Precedente · Terminale",
+      "terminalSublabel": "Terminale · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Web · {{app}}",
+      "desktopIde": "IDE desktop",
+      "desktopApp": "App desktop",
+      "openUrl": "Apri {{url}}",
+      "notRunning": "Non in esecuzione · Copia immagine",
+      "copyOnly": "Solo copia",
+      "copyShort": "Copia",
+      "copySublabel": "Salva il PNG e copia negli appunti",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "Terminale",
+      "fallbackBrowser": "Browser",
+      "assistant": "Assistente OpenWhispr",
+      "assistantShort": "Assistente",
+      "assistantSublabel": "Assistente vocale integrato"
+    },
+    "errors": {
+      "unsupportedPlatform": "L'annotazione dello schermo non è ancora disponibile su Wayland",
+      "sendFailed": "Impossibile inviare la cattura. Riprova."
+    },
+    "notifications": {
+      "copiedTitle": "Screenshot copiato",
+      "copiedBody": "Premi {{pasteKey}} per incollare lo screenshot annotato.",
+      "copiedSavedBody": "Premi {{pasteKey}} per incollare lo screenshot (salvato in {{fileName}}).",
+      "openedTitle": "{{target}} aperto",
+      "openedBody": "Screenshot annotato copiato. Premi {{pasteKey}} per incollarlo.",
+      "copiedForTitle": "Copiato per {{target}}",
+      "pasteUnavailableBody": "Incolla automatico non disponibile. Premi {{pasteKey}} per incollare manualmente.",
+      "pasteNotReadBody": "Fai clic nella casella di chat in {{target}} e premi {{pasteKey}}.",
+      "pasteFailedBody": "Incolla automatico non riuscito. Premi {{pasteKey}} per incollare lo screenshot.",
+      "activationFailedBody": "Impossibile passare a {{target}}. Premi {{pasteKey}} per incollare lì lo screenshot.",
+      "textCopiedTitle": "Messaggio copiato",
+      "textCopiedBody": "Premi {{pasteKey}} in qualsiasi app per incollare il messaggio.",
+      "textOpenedBody": "Messaggio copiato negli appunti. Premi {{pasteKey}} in {{target}} per incollarlo.",
+      "textActivationFailedBody": "Impossibile portare {{target}} in primo piano. Premi {{pasteKey}} lì per incollare il messaggio.",
+      "textPasteFailedBody": "Il messaggio è negli appunti. Premi {{pasteKey}} per incollarlo."
+    },
+    "assistantDefaultPrompt": "Guarda questo screenshot."
   }
 }

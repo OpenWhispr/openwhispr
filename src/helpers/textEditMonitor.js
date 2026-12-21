@@ -445,6 +445,62 @@ class TextEditMonitor extends EventEmitter {
   }
 
   /**
+   * macOS: list visible regular applications with their PID, bundle ID, name,
+   * and normal-layer window titles in front-to-back z-order.
+   */
+  async listRunningWindows(timeoutMs = 1500) {
+    if (process.platform !== "darwin") return [];
+    const resolved = this.resolveBinary();
+    if (!resolved) return [];
+
+    return new Promise((resolve) => {
+      execFile(
+        resolved.command,
+        [...resolved.args, "--list-windows"],
+        { timeout: timeoutMs, maxBuffer: 512 * 1024 },
+        (_error, stdout) => {
+          try {
+            const parsed = JSON.parse((stdout || "").trim() || "[]");
+            resolve(Array.isArray(parsed) ? parsed : []);
+          } catch {
+            resolve([]);
+          }
+        }
+      );
+    });
+  }
+
+  /**
+   * macOS: raise a specific window by exact title within an application PID
+   * so multi-window browsers and terminals focus the intended window.
+   */
+  async raiseWindowByTitle(pid, title, timeoutMs = 1000) {
+    if (process.platform !== "darwin") return false;
+    if (!Number.isInteger(pid) || pid <= 0 || typeof title !== "string" || !title) return false;
+    const resolved = this.resolveBinary();
+    if (!resolved) return false;
+
+    return new Promise((resolve) => {
+      execFile(
+        resolved.command,
+        [...resolved.args, "--raise-window", String(pid), title],
+        { timeout: timeoutMs },
+        (error) => {
+          if (!error) {
+            resolve(true);
+            return;
+          }
+          if (error.code === 2) {
+            resolve("ax-unavailable");
+            return;
+          }
+          resolve(false);
+        }
+      );
+    });
+  }
+
+  /**
    * Windows: the host of the page a browser window shows, or null when the
    * helper can't tell (text typed in the address bar hides where the tab is),
    * leaving the window title to go by.

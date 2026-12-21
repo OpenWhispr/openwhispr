@@ -19,6 +19,7 @@ const USER_DATA_ENTRIES = [
   ...sqliteFiles("transcriptions-dev.db"),
   ...sqliteFiles("meta-activation.db"),
   "audio",
+  "captures",
   "notes",
   "logs",
   ".env",

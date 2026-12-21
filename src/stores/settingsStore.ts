@@ -142,6 +142,10 @@ import {
 import type { EnterpriseSetupMode } from "../types/enterpriseIdentity";
 import { bindInferenceRouteSetupMode, getManagedScopeResolution } from "./enterpriseIdentityStore";
 import { syncAfterLocalWrite } from "../services/syncAfterLocalWrite";
+import {
+  parseAnnotateTargetByContext,
+  recordContextTarget,
+} from "../components/annotate/annotateContextMemory";
 
 let _ReasoningService: typeof import("../services/ReasoningService").default | null = null;
 
@@ -351,6 +355,14 @@ export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900] as const;
 
 function snapMicWarmHold(value: number): number {
   return (MIC_WARM_HOLD_CHOICES as readonly number[]).includes(value) ? value : 0;
+}
+
+// Retention periods offered for saved annotation captures (0 keeps them until
+// deleted); a stored value outside them reads as 30 days.
+const ANNOTATE_RETENTION_CHOICES: readonly number[] = [7, 30, 90, 0];
+
+function snapAnnotateRetention(value: number): number {
+  return ANNOTATE_RETENTION_CHOICES.includes(value) ? value : 30;
 }
 
 /** The microphone input Note Recording streams: 0 is Input 1, 1 is Input 2. */
@@ -628,6 +640,10 @@ const BOOLEAN_SETTINGS = new Set([
   "keepLocalModelLoaded",
   "unloadTranscriptionModelWhenIdle",
   "voiceAgentScreenContext",
+  "annotateEnabled",
+  "annotateAutoSubmit",
+  "annotateNewChat",
+  "annotateSaveCaptures",
   "useDictationAgentVisionModel",
   "useDictationTranslation",
   "translationDisableThinking",
@@ -680,6 +696,7 @@ const NUMERIC_SETTINGS = new Set([
   "meetingMicChannel",
   "audioRetentionDays",
   "transcriptRetentionDays",
+  "annotateCaptureRetentionDays",
   "whisperVadThreshold",
   "whisperVadMinSpeechDurationMs",
   "whisperVadMinSilenceDurationMs",
@@ -1442,6 +1459,17 @@ export interface SettingsState
   // Voice-agent screen context: opt-in screenshot capture, plus an optional
   // dedicated model used only when a screenshot is attached.
   voiceAgentScreenContext: boolean;
+  // Screen annotation overlay: circle UI while dictating and send to coding agents.
+  annotateEnabled: boolean;
+  annotateKey: string;
+  annotateDefaultTarget: string;
+  annotateLastTargetId: string;
+  annotateAutoSubmit: boolean;
+  annotateNewChat: boolean;
+  annotateCropMode: "full" | "region";
+  annotateSaveCaptures: boolean;
+  annotateCaptureRetentionDays: number;
+  annotateTargetByContext: Record<string, string>;
   emailDraftTarget: EmailDraftTargetSetting;
   defaultSummaryTemplateId: string;
   toneStyleEnabled: boolean;
@@ -1671,6 +1699,16 @@ export interface SettingsState
   setVoiceAgentKey: (key: string) => Promise<HotkeyRegistrationResult>;
   translationKey: string;
   setTranslationKey: (key: string) => Promise<HotkeyRegistrationResult>;
+  setAnnotateEnabled: (enabled: boolean) => void;
+  setAnnotateKey: (key: string) => Promise<HotkeyRegistrationResult>;
+  setAnnotateDefaultTarget: (target: string) => void;
+  setAnnotateLastTargetId: (targetId: string) => void;
+  setAnnotateAutoSubmit: (enabled: boolean) => void;
+  setAnnotateNewChat: (enabled: boolean) => void;
+  setAnnotateCropMode: (mode: "full" | "region") => void;
+  setAnnotateSaveCaptures: (enabled: boolean) => void;
+  setAnnotateCaptureRetentionDays: (days: number) => void;
+  rememberAnnotateTargetForContext: (contextKey: string, targetId: string) => void;
   customTransforms: CustomTransform[];
   transformHotkeys: Record<string, string>;
   setCustomTransforms: (transforms: CustomTransform[]) => void;
@@ -1827,7 +1865,7 @@ function createNumberSetter(key: string) {
 // being persisted. Rolls back to the previous key if registration fails.
 // Resolves to false on failure so optimistic UIs (HotkeyListInput) can revert.
 function createRegisteredHotkeySetter(
-  key: "voiceAgentKey" | "translationKey",
+  key: "voiceAgentKey" | "translationKey" | "annotateKey",
   label: string,
   getRegisterFn: () => ((hotkey: string) => Promise<HotkeyRegistrationResult>) | undefined,
   fallbackSave?: (hotkey: string) => void
@@ -2157,6 +2195,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   meetingKey: readString("meetingKey", ""),
   voiceAgentKey: readString("voiceAgentKey", ""),
   translationKey: readString("translationKey", ""),
+  annotateKey: readString("annotateKey", ""),
   customTransforms: (() => {
     if (!isBrowser) return createDefaultTransforms();
     try {
@@ -2513,6 +2552,18 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   dictationAgentCustomApiKey: readString("dictationAgentCustomApiKey", ""),
 
   voiceAgentScreenContext: readBoolean("voiceAgentScreenContext", false),
+  annotateEnabled: readBoolean("annotateEnabled", false),
+  annotateDefaultTarget: readString("annotateDefaultTarget", "lastUsed"),
+  annotateLastTargetId: readString("annotateLastTargetId", ""),
+  annotateAutoSubmit: readBoolean("annotateAutoSubmit", false),
+  annotateNewChat: readBoolean("annotateNewChat", false),
+  annotateCropMode: readString("annotateCropMode", "full") === "region" ? "region" : "full",
+  annotateSaveCaptures: readBoolean("annotateSaveCaptures", false),
+  annotateCaptureRetentionDays: (() => {
+    const raw = readString("annotateCaptureRetentionDays", "30").trim();
+    return snapAnnotateRetention(raw === "" ? 30 : Number(raw));
+  })(),
+  annotateTargetByContext: parseAnnotateTargetByContext(readString("annotateTargetByContext", "")),
   emailDraftTarget: normalizeEmailDraftTarget(readString("emailDraftTarget", "auto")),
   defaultSummaryTemplateId: readString("defaultSummaryTemplateId", GENERATE_NOTES_KEY),
   toneStyleEnabled: readBoolean("toneStyleEnabled", false),
@@ -2561,6 +2612,32 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   ),
 
   setVoiceAgentScreenContext: createBooleanSetter("voiceAgentScreenContext"),
+  setAnnotateEnabled: createBooleanSetter("annotateEnabled"),
+  setAnnotateDefaultTarget: createStringSetter("annotateDefaultTarget"),
+  setAnnotateLastTargetId: createStringSetter("annotateLastTargetId"),
+  setAnnotateAutoSubmit: createBooleanSetter("annotateAutoSubmit"),
+  setAnnotateNewChat: createBooleanSetter("annotateNewChat"),
+  setAnnotateCropMode: (mode: "full" | "region") => {
+    const normalized = mode === "region" ? "region" : "full";
+    if (isBrowser) localStorage.setItem("annotateCropMode", normalized);
+    set({ annotateCropMode: normalized });
+  },
+  setAnnotateSaveCaptures: createBooleanSetter("annotateSaveCaptures"),
+  setAnnotateCaptureRetentionDays: (days: number) => {
+    const safe = snapAnnotateRetention(days);
+    if (isBrowser) localStorage.setItem("annotateCaptureRetentionDays", String(safe));
+    set({ annotateCaptureRetentionDays: safe });
+  },
+  rememberAnnotateTargetForContext: (contextKey: string, targetId: string) => {
+    if (!contextKey || !targetId) return;
+    const next = recordContextTarget(
+      useSettingsStore.getState().annotateTargetByContext,
+      contextKey,
+      targetId
+    );
+    if (isBrowser) localStorage.setItem("annotateTargetByContext", JSON.stringify(next));
+    set({ annotateTargetByContext: next });
+  },
   setEmailDraftTarget: createStringSetter("emailDraftTarget"),
   setDefaultSummaryTemplateId: createStringSetter("defaultSummaryTemplateId"),
   setToneStyleEnabled: createBooleanSetter("toneStyleEnabled"),
@@ -2945,6 +3022,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     "translationKey",
     "translation hotkey",
     () => window.electronAPI?.updateTranslationHotkey
+  ),
+  setAnnotateKey: createRegisteredHotkeySetter(
+    "annotateKey",
+    "annotate hotkey",
+    () => window.electronAPI?.updateAnnotateHotkey
   ),
   setCustomTransforms: (transforms: CustomTransform[]) => {
     const normalized = normalizeCustomTransforms(transforms);
@@ -3951,7 +4033,11 @@ export function selectPolicyEffectiveSettings(
   const writable = effective as unknown as Record<string, unknown>;
   const blockedLocalScopes: PolicyBlockedLocalScope[] = [];
 
-  if (!isScreenContextAllowed(policyState)) writable.voiceAgentScreenContext = false;
+  if (!isScreenContextAllowed(policyState)) {
+    writable.voiceAgentScreenContext = false;
+    writable.annotateEnabled = false;
+    writable.annotateSaveCaptures = false;
+  }
 
   for (const keys of TRANSCRIPTION_CONTEXT_KEYS) {
     const rawSelection = getTranscriptionSelection(state, keys.context);
@@ -4742,6 +4828,18 @@ export async function initializeSettings(): Promise<void> {
     }
     if (
       event.storageArea === localStorage &&
+      event.newValue === null &&
+      (event.key === "annotateTargetByContext" || event.key === "annotateLastTargetId")
+    ) {
+      useSettingsStore.setState(
+        event.key === "annotateTargetByContext"
+          ? { annotateTargetByContext: {} }
+          : { annotateLastTargetId: "" }
+      );
+      return;
+    }
+    if (
+      event.storageArea === localStorage &&
       event.key === "appDictationRules" &&
       event.newValue === null
     ) {
@@ -4802,6 +4900,10 @@ export async function initializeSettings(): Promise<void> {
       value = newValue === "true";
     } else if (key === "meetingDetectionIgnoredApps") {
       value = parseIgnoredApps(newValue);
+    } else if (key === "annotateTargetByContext") {
+      value = parseAnnotateTargetByContext(newValue);
+    } else if (key === "annotateCropMode") {
+      value = newValue === "region" ? "region" : "full";
     } else if (ARRAY_SETTINGS.has(key)) {
       try {
         const parsed = JSON.parse(newValue);
@@ -4812,12 +4914,17 @@ export async function initializeSettings(): Promise<void> {
     } else if (key === SHARED_HINTS_KEY) {
       value = parseSharedHints(newValue, localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY));
     } else if (NUMERIC_SETTINGS.has(key)) {
-      const parsed = Number(newValue);
+      const trimmed = typeof newValue === "string" ? newValue.trim() : "";
+      const parsed = trimmed === "" ? Number.NaN : Number(trimmed);
       if (Number.isNaN(parsed)) {
         value =
-          key === "audioRetentionDays" ? 30 : (latest as unknown as Record<string, unknown>)[key];
+          key === "audioRetentionDays" || key === "annotateCaptureRetentionDays"
+            ? 30
+            : (latest as unknown as Record<string, unknown>)[key];
       } else if (key === "audioRetentionDays") {
         value = Math.round(parsed);
+      } else if (key === "annotateCaptureRetentionDays") {
+        value = snapAnnotateRetention(parsed);
       } else if (key === "micWarmHoldSeconds") {
         // Same whitelist as the setter — a hand-edited localStorage value
         // synced from another window must not exceed the offered durations.
@@ -5118,6 +5225,25 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
+    // Sync annotate hotkey from main process
+    try {
+      const envKey = await window.electronAPI.getAnnotateKey?.();
+      if (envKey) {
+        if (envKey !== state.annotateKey) createStringSetter("annotateKey")(envKey);
+        // Main registers the hotkey from the saved key alone, so a saved key
+        // means the feature is on.
+        if (!state.annotateEnabled) createBooleanSetter("annotateEnabled")(true);
+      } else if (typeof envKey === "string" && state.annotateKey) {
+        createStringSetter("annotateKey")("");
+      }
+    } catch (err) {
+      logger.warn(
+        "Failed to sync annotate hotkey on startup",
+        { error: (err as Error).message },
+        "settings"
+      );
+    }
+
     // Sync transform hotkeys from main process and prune any orphaned custom transform bindings
     try {
       const envTransformHotkeys = await window.electronAPI.getTransformHotkeys?.();
@@ -5366,6 +5492,12 @@ export async function initializeSettings(): Promise<void> {
       );
     });
   window.electronAPI?.onDatabaseAccountScopeChanged?.((scope) => {
+    // Which agent a site or app last went to is the previous account's.
+    if (listsAccountId !== undefined && scope.accountId !== listsAccountId) {
+      localStorage.removeItem("annotateTargetByContext");
+      localStorage.removeItem("annotateLastTargetId");
+      useSettingsStore.setState({ annotateTargetByContext: {}, annotateLastTargetId: "" });
+    }
     listsAccountId = scope.accountId;
     noteListsVisibleAccount(scope.visibleAccountId);
   });
