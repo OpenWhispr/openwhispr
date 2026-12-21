@@ -542,11 +542,31 @@ private extension KeyboardViewController {
   var touchTestFollowUpWakeLinkLive: Bool { agentReviewFollowUpWakeLink?.view.isUserInteractionEnabled == true }
   func touchTestTapInsertHeld() { handleInsertHeldTapped() }
   func touchTestTapProcessingCancel() { handleProcessingCancelTapped() }
+  var touchTestProcessingCancelButton: UIButton { processingCancelButton }
   var touchTestProcessingCancelShown: Bool { !processingCancelButton.isHidden }
+  var touchTestPillTitleLineBreakMode: NSLineBreakMode? { recordButton.configuration?.titleLineBreakMode }
+  func touchTestUpdateSuggestionBarVisibility() { updateSuggestionBarVisibility() }
+  var touchTestProcessingCancelFrame: CGRect {
+    topBar.layoutIfNeeded()
+    return processingCancelButton.convert(processingCancelButton.bounds, to: view)
+  }
+  var touchTestAgentFrame: CGRect {
+    topBar.layoutIfNeeded()
+    return agentButton.convert(agentButton.bounds, to: view)
+  }
+  var touchTestStripGuideFrame: CGRect {
+    topBar.layoutIfNeeded()
+    return topBar.convert(stripGuide.layoutFrame, to: view)
+  }
+  var touchTestExcludedRegion: CGRect? { keyboardRowsStack.excludedRegion }
   func touchTestTapConfirm() { handleStopRecordingTapped() }
   func touchTestTapCancel() { handleCancelRecordingTapped() }
   func touchTestDirectWillDisappear() { directKeyboardWillDisappear() }
-  func touchTestShowLongRunning() { showLongRunningRecordState(title: "Transcribing") }
+  func touchTestShowLongRunning(title: String = "Transcribing") { showLongRunningRecordState(title: title) }
+  func touchTestApplyPillTitle(_ title: String) {
+    applyRecordButtonStyle(title: title, image: CachedImages.brandLogoMark)
+  }
+  func touchTestRefreshAgentButton() { refreshAgentButton() }
   func touchTestShowAgentWriting() { showAgentWritingState() }
   func touchTestStartAgentInPlace() { startAgentRecordingInPlace() }
   static var touchTestDirectOwner: KeyboardViewController? {
@@ -995,11 +1015,23 @@ private enum KeyboardTouchTests {
     TestEnvironment.reset()
     defer { TestEnvironment.reset() }
 
+    let sharedDefaults = KeyboardHandoffProvider.shared.sharedDefaults()
+    let agentKey = "keyboard_agent_enabled"
+    let savedAgentEnabled = sharedDefaults?.object(forKey: agentKey)
+    defer {
+      if let savedAgentEnabled { sharedDefaults?.set(savedAgentEnabled, forKey: agentKey) }
+      else { sharedDefaults?.removeObject(forKey: agentKey) }
+    }
+    sharedDefaults?.set("1", forKey: agentKey)
+
     for (width, tablet) in [(CGFloat(852), false), (CGFloat(1024), true)] {
       TestEnvironment.tablet = tablet
       TestEnvironment.landscape = !tablet
       let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: width)
-      keyboard.touchTestAgentButton.isHidden = false
+      let optionsFace = keyboard.uiTestOptionsFrame
+      let agentFace = keyboard.touchTestAgentFrame
+      checks.check("\(width)pt: agent button sits to the trailing side of options",
+                   !keyboard.touchTestAgentButton.isHidden && agentFace.minX >= optionsFace.maxX + 7.5)
       for button in [keyboard.touchTestOptionsButton, keyboard.touchTestAgentButton] {
         let face = button.convert(button.bounds, to: keyboard.view)
         let point = CGPoint(x: face.midX, y: face.minY - 6)
