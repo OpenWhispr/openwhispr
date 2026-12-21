@@ -31,6 +31,7 @@ export {
   MicOff,
   Minimize,
   Office,
+  Palette,
   Quote,
   RubyText,
   SelectRegion,
