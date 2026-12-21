@@ -4774,7 +4774,9 @@
     "createMenu": {
       "note": "Notiz",
       "assistantChat": "Assistent-Chat",
-      "chooseType": "Auswählen, was erstellt werden soll"
+      "chooseType": "Auswählen, was erstellt werden soll",
+      "createFailed": "Notiz konnte nicht erstellt werden",
+      "createFailedDescription": "OpenWhispr konnte die neue Notiz nicht speichern. Bitte versuche es erneut."
     },
     "editor": {
       "untitled": "Unbenannt",
@@ -4986,6 +4988,7 @@
     },
     "upload": {
       "title": "Audio hochladen",
+      "fonadaLanguage": "Transkriptionssprache",
       "using": "Verwendet {{model}}",
       "dropOrBrowse": "Audio- oder Videodatei ablegen oder klicken zum Durchsuchen",
       "supportedFormats": "MP3, WAV, M4A, MP4, MOV und die meisten anderen Audio- oder Videoformate",
@@ -5908,6 +5911,8 @@
     },
     "commandMenu": {
       "stopListening": "Aufnahme beenden",
+      "pauseMic": "Mikrofon pausieren",
+      "resumeMic": "Mikrofon fortsetzen",
       "startListening": "Aufnahme starten",
       "hideForNow": "Vorerst ausblenden",
       "askAssistant": "Assistent fragen",

@@ -4185,7 +4185,9 @@
     "createMenu": {
       "note": "筆記",
       "assistantChat": "助理聊天",
-      "chooseType": "選擇要建立的內容"
+      "chooseType": "選擇要建立的內容",
+      "createFailed": "無法建立筆記",
+      "createFailedDescription": "OpenWhispr 無法儲存新筆記。請再試一次。"
     },
     "editor": {
       "untitled": "未命名",
@@ -4397,6 +4399,7 @@
     },
     "upload": {
       "title": "上傳音訊",
+      "fonadaLanguage": "轉錄語言",
       "using": "使用 {{model}}",
       "dropOrBrowse": "拖放音訊或影片檔案，或點擊瀏覽",
       "supportedFormats": "MP3、WAV、M4A、MP4、MOV 及大多數其他音訊或影片格式",
@@ -5538,6 +5541,8 @@
     },
     "commandMenu": {
       "stopListening": "停止錄音",
+      "pauseMic": "暫停麥克風",
+      "resumeMic": "恢復麥克風",
       "startListening": "開始錄音",
       "hideForNow": "暫時隱藏",
       "askAssistant": "詢問助理",

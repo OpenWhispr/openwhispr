@@ -4962,7 +4962,9 @@
     "createMenu": {
       "note": "Нотатка",
       "assistantChat": "Чат з асистентом",
-      "chooseType": "Виберіть, що створити"
+      "chooseType": "Виберіть, що створити",
+      "createFailed": "Не вдалося створити нотатку",
+      "createFailedDescription": "OpenWhispr не зміг зберегти нову нотатку. Спробуйте ще раз."
     },
     "editor": {
       "untitled": "Без назви",
@@ -5174,6 +5176,7 @@
     },
     "upload": {
       "title": "Завантажити аудіо",
+      "fonadaLanguage": "Мова транскрибування",
       "using": "Використовується {{model}}",
       "dropOrBrowse": "Перетягніть аудіо- чи відеофайл або натисніть, щоб вибрати",
       "supportedFormats": "MP3, WAV, M4A, MP4, MOV та більшість інших форматів аудіо й відео",
@@ -6150,6 +6153,8 @@
     },
     "commandMenu": {
       "stopListening": "Припинити прослуховування",
+      "pauseMic": "Призупинити мікрофон",
+      "resumeMic": "Відновити мікрофон",
       "startListening": "Почати прослуховування",
       "hideForNow": "Тимчасово приховати",
       "askAssistant": "Запитати асистента",

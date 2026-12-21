@@ -4477,10 +4477,13 @@
     "createMenu": {
       "note": "ノート",
       "assistantChat": "アシスタントとのチャット",
-      "chooseType": "作成する項目を選択"
+      "chooseType": "作成する項目を選択",
+      "createFailed": "ノートを作成できませんでした",
+      "createFailedDescription": "OpenWhispr は新しいノートを保存できませんでした。もう一度お試しください。"
     },
     "upload": {
       "title": "音声をアップロード",
+      "fonadaLanguage": "文字起こしの言語",
       "using": "{{model}} を使用中",
       "dropOrBrowse": "音声または動画ファイルをドロップ、またはクリックして選択",
       "supportedFormats": "MP3、WAV、M4A、MP4、MOV など、ほとんどの音声・動画形式",
@@ -5538,6 +5541,8 @@
     },
     "commandMenu": {
       "stopListening": "録音を停止",
+      "pauseMic": "マイクを一時停止",
+      "resumeMic": "マイクを再開",
       "startListening": "録音を開始",
       "hideForNow": "一時的に非表示",
       "askAssistant": "アシスタントに質問",

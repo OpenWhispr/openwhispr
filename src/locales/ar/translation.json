@@ -3484,6 +3484,8 @@
     },
     "commandMenu": {
       "stopListening": "إيقاف الاستماع",
+      "pauseMic": "إيقاف الميكروفون مؤقتًا",
+      "resumeMic": "استئناف الميكروفون",
       "startListening": "بدء الاستماع",
       "hideForNow": "إخفاء الآن",
       "askAssistant": "اسأل المساعد",
@@ -3726,7 +3728,9 @@
     "createMenu": {
       "note": "ملاحظة",
       "assistantChat": "دردشة مع المساعد",
-      "chooseType": "اختر ما تريد إنشاءه"
+      "chooseType": "اختر ما تريد إنشاءه",
+      "createFailed": "تعذّر إنشاء الملاحظة",
+      "createFailedDescription": "تعذّر على OpenWhispr حفظ الملاحظة الجديدة. يُرجى المحاولة مرة أخرى."
     },
     "editor": {
       "untitled": "بدون عنوان",
@@ -3938,6 +3942,7 @@
     },
     "upload": {
       "title": "رفع ملف صوتي",
+      "fonadaLanguage": "لغة النسخ",
       "using": "باستخدام {{model}}",
       "dropOrBrowse": "أفلت ملف صوت أو فيديو، أو انقر للتصفح",
       "supportedFormats": "MP3 وWAV وM4A وMP4 وMOV ومعظم صيغ الصوت أو الفيديو الأخرى",

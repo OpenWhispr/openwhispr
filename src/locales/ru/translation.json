@@ -4293,7 +4293,9 @@
     "createMenu": {
       "note": "Заметка",
       "assistantChat": "Чат с помощником",
-      "chooseType": "Выбрать, что создать"
+      "chooseType": "Выбрать, что создать",
+      "createFailed": "Не удалось создать заметку",
+      "createFailedDescription": "OpenWhispr не смог сохранить новую заметку. Попробуйте ещё раз."
     },
     "editor": {
       "untitled": "Без названия",
@@ -4505,6 +4507,7 @@
     },
     "upload": {
       "title": "Загрузить аудио",
+      "fonadaLanguage": "Язык расшифровки",
       "using": "Используется {{model}}",
       "dropOrBrowse": "Перетащите аудио- или видеофайл или нажмите для выбора",
       "supportedFormats": "MP3, WAV, M4A, MP4, MOV и большинство других аудио- и видеоформатов",
@@ -5718,6 +5721,8 @@
     },
     "commandMenu": {
       "stopListening": "Остановить запись",
+      "pauseMic": "Приостановить микрофон",
+      "resumeMic": "Возобновить микрофон",
       "startListening": "Начать запись",
       "hideForNow": "Скрыть",
       "askAssistant": "Спросить помощника",

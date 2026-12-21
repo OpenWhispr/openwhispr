@@ -4239,7 +4239,9 @@
     "createMenu": {
       "note": "Nota",
       "assistantChat": "Chat con el asistente",
-      "chooseType": "Elegir qué crear"
+      "chooseType": "Elegir qué crear",
+      "createFailed": "No se pudo crear la nota",
+      "createFailedDescription": "OpenWhispr no pudo guardar la nueva nota. Inténtalo de nuevo."
     },
     "editor": {
       "untitled": "Sin título",
@@ -4451,6 +4453,7 @@
     },
     "upload": {
       "title": "Subir audio",
+      "fonadaLanguage": "Idioma de transcripción",
       "using": "Usando {{model}}",
       "dropOrBrowse": "Arrastra un archivo de audio o video, o haz clic para explorar",
       "supportedFormats": "MP3, WAV, M4A, MP4, MOV y la mayoría de los demás formatos de audio o video",
@@ -5614,6 +5617,8 @@
     },
     "commandMenu": {
       "stopListening": "Dejar de escuchar",
+      "pauseMic": "Pausar micrófono",
+      "resumeMic": "Reanudar micrófono",
       "startListening": "Empezar a escuchar",
       "hideForNow": "Ocultar por ahora",
       "askAssistant": "Preguntar al asistente",
