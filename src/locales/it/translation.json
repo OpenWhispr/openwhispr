@@ -2334,8 +2334,8 @@
       },
       "transformHotkeys": {
         "title": "Scorciatoie riscritture",
-        "description": "Scorciatoie attive assegnate alle riscritture in Scrittura.",
-        "manage": "Gestisci in Scrittura"
+        "description": "Scorciatoie attive assegnate alle tue riscritture.",
+        "manage": "Gestisci in Riscritture"
       },
       "app": {
         "title": "Aspetto e avvio",
@@ -4926,8 +4926,6 @@
     "exportFailed": "Esportazione non riuscita",
     "editWord": "Modifica {{word}}",
     "noMatches": "Nessuna corrispondenza — premi Invio per aggiungere \"{{word}}\"",
-    "tabDictionary": "Dizionario",
-    "tabSnippets": "Snippet",
     "snippets": {
       "title": "Snippet",
       "edit": "Modifica {{trigger}}",
@@ -5367,7 +5365,10 @@
     "chat": "Chat",
     "collapse": "Comprimi barra laterale",
     "expand": "Espandi barra laterale",
-    "writing": "Scrittura"
+    "dictionary": "Dizionario",
+    "snippets": "Snippet",
+    "toneStyle": "Tono e stile",
+    "transforms": "Riscritture"
   },
   "chat": {
     "answering": "Risposta in corso…",
@@ -8046,12 +8047,6 @@
       "strangerInTokyo": "A Tokyo",
       "yourNeighbor": "Il vicino",
       "anotherGhost": "Un fantasma"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "Riscritture",
-      "toneStyle": "Tono e stile"
     }
   },
   "transforms": {

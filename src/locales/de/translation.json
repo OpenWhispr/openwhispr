@@ -3106,8 +3106,8 @@
       },
       "transformHotkeys": {
         "title": "Tastenkürzel für Umformulierungen",
-        "description": "Aktive Tastenkürzel für Umformulierungen unter Schreiben.",
-        "manage": "In Schreiben verwalten"
+        "description": "Aktive Tastenkürzel für deine Umformulierungen.",
+        "manage": "In Umformulierungen verwalten"
       },
       "app": {
         "title": "Darstellung & Start",
@@ -4215,7 +4215,10 @@
     "chat": "Chat",
     "collapse": "Seitenleiste einklappen",
     "expand": "Seitenleiste ausklappen",
-    "writing": "Schreiben"
+    "dictionary": "Wörterbuch",
+    "snippets": "Snippets",
+    "toneStyle": "Ton & Stil",
+    "transforms": "Umformulierungen"
   },
   "workspaces": {
     "defaultName": "Workspace von {{name}}",
@@ -5509,8 +5512,6 @@
     "exportFailed": "Export fehlgeschlagen",
     "editWord": "{{word}} bearbeiten",
     "noMatches": "Keine Treffer — Enter drücken, um \"{{word}}\" hinzuzufügen",
-    "tabDictionary": "Wörterbuch",
-    "tabSnippets": "Snippets",
     "snippets": {
       "title": "Snippets",
       "edit": "{{trigger}} bearbeiten",
@@ -8022,12 +8023,6 @@
       "strangerInTokyo": "In Tokio",
       "yourNeighbor": "Nachbar",
       "anotherGhost": "Ein Geist"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "Umformulierungen",
-      "toneStyle": "Ton & Stil"
     }
   },
   "transforms": {

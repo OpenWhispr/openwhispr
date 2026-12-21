@@ -197,8 +197,13 @@ test("an edit opened as A never overwrites B's snippet with the same trigger", a
 });
 
 test("a new snippet drafted as A isn't added to B's list", async (t) => {
-  const { container, main, store, root, SnippetsView } = await renderSnippets(t);
-  await React.act(async () => root.render(React.createElement(SnippetsView, { createRequest: 1 })));
+  const { container, main, store } = await renderSnippets(t);
+  const newButton = findElement(
+    container,
+    (node) => node.tagName === "BUTTON" && node.textContent?.includes("dictionary.snippets.new")
+  );
+  assert.ok(newButton, "the New snippet button is rendered in the toolbar");
+  await click(newButton);
   const dialog = findElement(container, (node) => node.getAttribute?.("data-dialog") === "");
   assert.ok(dialog, "the new snippet dialog is open");
   const triggerInput = findElement(

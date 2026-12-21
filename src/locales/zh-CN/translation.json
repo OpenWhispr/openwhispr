@@ -2334,8 +2334,8 @@
       },
       "transformHotkeys": {
         "title": "改写快捷键",
-        "description": "在“写作”中为改写设置的活动快捷键。",
-        "manage": "在写作中管理"
+        "description": "为改写设置的活动快捷键。",
+        "manage": "在改写中管理"
       },
       "app": {
         "title": "外观与启动",
@@ -4923,8 +4923,6 @@
     "editWord": "编辑 {{word}}",
     "wordsReady_one": "{{count}} 个词语就绪",
     "noMatches": "无匹配项 — 按 Enter 添加“{{word}}”",
-    "tabDictionary": "词典",
-    "tabSnippets": "片段",
     "snippets": {
       "title": "片段",
       "edit": "编辑 {{trigger}}",
@@ -5343,7 +5341,10 @@
     "chat": "聊天",
     "collapse": "折叠侧边栏",
     "expand": "展开侧边栏",
-    "writing": "写作"
+    "dictionary": "词典",
+    "snippets": "片段",
+    "toneStyle": "语气与风格",
+    "transforms": "改写"
   },
   "chat": {
     "answering": "正在回答…",
@@ -8022,12 +8023,6 @@
       "strangerInTokyo": "在东京",
       "yourNeighbor": "你邻居",
       "anotherGhost": "幽灵"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "改写",
-      "toneStyle": "语气与风格"
     }
   },
   "transforms": {

@@ -2334,8 +2334,8 @@
       },
       "transformHotkeys": {
         "title": "改寫快捷鍵",
-        "description": "在「寫作」中為改寫指派的作用中快捷鍵。",
-        "manage": "在寫作中管理"
+        "description": "為改寫指派的作用中快捷鍵。",
+        "manage": "在改寫中管理"
       },
       "app": {
         "title": "外觀與啟動",
@@ -4923,8 +4923,6 @@
     "editWord": "編輯 {{word}}",
     "wordsReady_one": "{{count}} 個詞語就緒",
     "noMatches": "無相符項目 — 按 Enter 新增「{{word}}」",
-    "tabDictionary": "字典",
-    "tabSnippets": "片段",
     "snippets": {
       "title": "片段",
       "edit": "編輯 {{trigger}}",
@@ -5343,7 +5341,10 @@
     "chat": "聊天",
     "collapse": "收合側邊欄",
     "expand": "展開側邊欄",
-    "writing": "寫作"
+    "dictionary": "字典",
+    "snippets": "片段",
+    "toneStyle": "語氣與風格",
+    "transforms": "改寫"
   },
   "chat": {
     "answering": "正在回答…",
@@ -8022,12 +8023,6 @@
       "strangerInTokyo": "在東京",
       "yourNeighbor": "你鄰居",
       "anotherGhost": "幽靈"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "改寫",
-      "toneStyle": "語氣與風格"
     }
   },
   "transforms": {

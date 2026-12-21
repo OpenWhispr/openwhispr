@@ -2386,8 +2386,8 @@
       },
       "transformHotkeys": {
         "title": "Atajos de reescrituras",
-        "description": "Atajos activos asignados a reescrituras en Escritura.",
-        "manage": "Gestionar en Escritura"
+        "description": "Atajos activos asignados a tus reescrituras.",
+        "manage": "Gestionar en Reescrituras"
       },
       "app": {
         "title": "Apariencia e inicio",
@@ -4978,8 +4978,6 @@
     "exportFailed": "Error al exportar",
     "editWord": "Editar {{word}}",
     "noMatches": "Sin coincidencias — pulsa Enter para añadir \"{{word}}\"",
-    "tabDictionary": "Diccionario",
-    "tabSnippets": "Snippets",
     "snippets": {
       "title": "Snippets",
       "edit": "Editar {{trigger}}",
@@ -5419,7 +5417,10 @@
     "chat": "Chat",
     "collapse": "Contraer barra lateral",
     "expand": "Expandir barra lateral",
-    "writing": "Escritura"
+    "dictionary": "Diccionario",
+    "snippets": "Snippets",
+    "toneStyle": "Tono y estilo",
+    "transforms": "Reescrituras"
   },
   "chat": {
     "answering": "Respondiendo…",
@@ -8046,12 +8047,6 @@
       "strangerInTokyo": "En Tokio",
       "yourNeighbor": "Tu vecino",
       "anotherGhost": "Un fantasma"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "Reescrituras",
-      "toneStyle": "Tono y estilo"
     }
   },
   "transforms": {

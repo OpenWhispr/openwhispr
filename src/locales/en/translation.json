@@ -3106,8 +3106,8 @@
       },
       "transformHotkeys": {
         "title": "Rewrite Shortcuts",
-        "description": "Active shortcuts assigned to rewrites in Writing.",
-        "manage": "Manage in Writing"
+        "description": "Active shortcuts assigned to your rewrites.",
+        "manage": "Manage in Rewrites"
       },
       "app": {
         "title": "Appearance & Startup",
@@ -4079,7 +4079,10 @@
     "chat": "Chat",
     "collapse": "Collapse sidebar",
     "expand": "Expand sidebar",
-    "writing": "Writing"
+    "dictionary": "Dictionary",
+    "snippets": "Snippets",
+    "toneStyle": "Tone & Style",
+    "transforms": "Rewrites"
   },
   "insights": {
     "title": "Insights",
@@ -5509,8 +5512,6 @@
     "exportFailed": "Export failed",
     "editWord": "Edit {{word}}",
     "noMatches": "No matches — press Enter to add \"{{word}}\"",
-    "tabDictionary": "Dictionary",
-    "tabSnippets": "Snippets",
     "snippets": {
       "title": "Snippets",
       "edit": "Edit {{trigger}}",
@@ -8022,12 +8023,6 @@
       "strangerInTokyo": "In Tokyo",
       "yourNeighbor": "Neighbor",
       "anotherGhost": "A ghost"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "Rewrites",
-      "toneStyle": "Tone & Style"
     }
   },
   "transforms": {

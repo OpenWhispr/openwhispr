@@ -3112,8 +3112,8 @@
       },
       "transformHotkeys": {
         "title": "Raccourcis de réécriture",
-        "description": "Raccourcis actifs attribués aux réécritures dans Écriture.",
-        "manage": "Gérer dans Écriture"
+        "description": "Raccourcis actifs attribués à vos réécritures.",
+        "manage": "Gérer dans Réécritures"
       },
       "app": {
         "title": "Apparence et démarrage",
@@ -4223,7 +4223,10 @@
     "chat": "Chat",
     "collapse": "Réduire la barre latérale",
     "expand": "Développer la barre latérale",
-    "writing": "Écriture"
+    "dictionary": "Dictionnaire",
+    "snippets": "Snippets",
+    "toneStyle": "Ton et style",
+    "transforms": "Réécritures"
   },
   "workspaces": {
     "defaultName": "Espace de travail de {{name}}",
@@ -5518,8 +5521,6 @@
     "exportFailed": "Échec de l'exportation",
     "editWord": "Modifier {{word}}",
     "noMatches": "Aucune correspondance — appuyez sur Entrée pour ajouter « {{word}} »",
-    "tabDictionary": "Dictionnaire",
-    "tabSnippets": "Snippets",
     "snippets": {
       "title": "Snippets",
       "edit": "Modifier {{trigger}}",
@@ -8052,12 +8053,6 @@
       "strangerInTokyo": "À Tokyo",
       "yourNeighbor": "Votre voisin",
       "anotherGhost": "Un fantôme"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "Réécritures",
-      "toneStyle": "Ton et style"
     }
   },
   "transforms": {

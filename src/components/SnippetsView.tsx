@@ -52,6 +52,7 @@ import {
   type SnippetVariableName,
 } from "../utils/snippets";
 import DictionaryEmptyIllustration from "./DictionaryEmptyIllustration";
+import { SnippetsToolbar } from "./dictionary/SnippetsToolbar";
 
 const VARIABLE_ICONS: Record<SnippetVariableName, IconComponent> = {
   clipboard: ClipboardCheck,
@@ -625,41 +626,24 @@ function SnippetEditorDialog({
   );
 }
 
-export interface SnippetsViewProps {
-  search?: string;
-  /** Incremented by the header toolbar's "+ New snippet" button to open the create modal. */
-  createRequest?: number;
-}
-
 // Remounted when the snippets start belonging to another account, which drops
 // any open draft; a save from the old instance carries its owner and is refused.
-export default function SnippetsView(props: SnippetsViewProps): React.ReactElement {
+export default function SnippetsView(): React.ReactElement {
   const listsOwner = useListsOwnerRevision();
-  return <SnippetsEditor key={listsOwner} listsOwner={listsOwner} {...props} />;
+  return <SnippetsEditor key={listsOwner} listsOwner={listsOwner} />;
 }
 
-function SnippetsEditor({
-  listsOwner,
-  search = "",
-  createRequest = 0,
-}: SnippetsViewProps & { listsOwner: number }): React.ReactElement {
+function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElement {
   const { t } = useTranslation();
   const snippets = useSettingsStore((settings) => settings.snippets);
   const setSnippets = useSettingsStore((settings) => settings.setSnippets);
   const { isSignedIn } = useAuth();
+  const [search, setSearch] = useState("");
   const [editorState, setEditorState] = useState<{ open: boolean; snippet: Snippet | null }>({
     open: false,
     snippet: null,
   });
   const [referralLink, setReferralLink] = useState<string | null>(null);
-  const lastCreateRequest = useRef(createRequest);
-
-  useEffect(() => {
-    if (createRequest > lastCreateRequest.current) {
-      setEditorState({ open: true, snippet: null });
-    }
-    lastCreateRequest.current = createRequest;
-  }, [createRequest]);
 
   useEffect(() => {
     if (!isSignedIn) {
@@ -740,14 +724,15 @@ function SnippetsEditor({
   };
 
   const handleRemove = (removed: string) => {
-    setSnippets(
-      snippets.filter((s) => s.trigger !== removed),
-      listsOwner
-    );
+    const next = snippets.filter((s) => s.trigger !== removed);
+    setSnippets(next, listsOwner);
+    if (next.length === 0) setSearch("");
   };
 
   return (
-    <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex flex-col gap-3 px-6 py-5")}>
+    <div
+      className={cn(PAGE_CONTENT_WIDTH_CLASS, "@container/snippets flex flex-col gap-3 px-6 py-5")}
+    >
       <SnippetEditorDialog
         open={editorState.open}
         snippet={editorState.snippet}
@@ -758,6 +743,14 @@ function SnippetsEditor({
         triggerExists={triggerExists}
         onSave={handleSave}
       />
+
+      {snippets.length > 0 && (
+        <SnippetsToolbar
+          search={search}
+          onSearchChange={setSearch}
+          onNewSnippet={() => setEditorState({ open: true, snippet: null })}
+        />
+      )}
 
       {/* ─── Snippet list / empty state ─── */}
       <div
