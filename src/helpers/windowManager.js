@@ -232,7 +232,7 @@ class WindowManager {
 
   _updateMainContentProtection() {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
-    this.mainWindow.setContentProtection(
+    this.mainWindow.setContentProtection?.(
       Boolean(this._screenContextProtection || this._annotateContentProtection)
     );
   }

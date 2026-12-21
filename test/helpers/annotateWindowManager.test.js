@@ -578,9 +578,11 @@ test("deliverAttachedCapture opens pre-targeted overlay when no capture is stash
 
 test("openForAssistantAttach elevates the live recording pill above the overlay and restores it on exit", async () => {
   createdWindows.length = 0;
+  const { WindowPositionUtil } = require("../../src/helpers/windowConfig");
+  const origSetupAlwaysOnTop = WindowPositionUtil.setupAlwaysOnTop;
   const agentWin = new FakeBrowserWindow({});
   const agentLevels = [];
-  agentWin.setAlwaysOnTop = (_flag, level) => agentLevels.push(level);
+  const overlayLevels = [];
   agentWin.show();
   const wm = makeWindowManager({
     agentWindow: {
@@ -592,25 +594,34 @@ test("openForAssistantAttach elevates the live recording pill above the overlay 
   });
   const manager = new AnnotateWindowManager(wm, { platform: "darwin" });
 
-  const pendingAttach = manager.openForAssistantAttach(eventFrom(agentWin));
-  await new Promise((r) => setImmediate(r));
-  const overlayWin = createdWindows[1];
-  const overlayLevels = [];
-  overlayWin.setAlwaysOnTop = (_flag, level) => overlayLevels.push(level);
+  let overlayWin = null;
+  WindowPositionUtil.setupAlwaysOnTop = (win, opts = {}) => {
+    const level = opts.level ?? "floating";
+    if (win === agentWin) agentLevels.push(level);
+    else if (win === overlayWin) overlayLevels.push(level);
+  };
 
-  const overlayEvent = eventFrom(overlayWin);
-  manager.markReady(overlayEvent);
-  const openMsg = overlayWin.sent.find((m) => m.channel === "annotate-window-open");
-  assert.equal(openMsg.payload.agentRecording, true);
-  assert.equal(openMsg.payload.agentPillElevated, true);
+  try {
+    const pendingAttach = manager.openForAssistantAttach(eventFrom(agentWin));
+    await new Promise((r) => setImmediate(r));
+    overlayWin = createdWindows[1];
 
-  manager.markFrameReady(overlayEvent, openMsg.payload.sessionId);
-  assert.equal(overlayLevels.at(-1), "pop-up-menu");
-  assert.equal(agentLevels.at(-1), "screen-saver");
+    const overlayEvent = eventFrom(overlayWin);
+    manager.markReady(overlayEvent);
+    const openMsg = overlayWin.sent.find((m) => m.channel === "annotate-window-open");
+    assert.equal(openMsg.payload.agentRecording, true);
+    assert.equal(openMsg.payload.agentPillElevated, true);
 
-  manager.cancel(overlayEvent);
-  await pendingAttach;
-  assert.equal(agentLevels.at(-1), "floating");
+    manager.markFrameReady(overlayEvent, openMsg.payload.sessionId);
+    assert.equal(overlayLevels.at(-1), "pop-up-menu");
+    assert.equal(agentLevels.at(-1), "screen-saver");
+
+    manager.cancel(overlayEvent);
+    await pendingAttach;
+    assert.equal(agentLevels.at(-1), "floating");
+  } finally {
+    WindowPositionUtil.setupAlwaysOnTop = origSetupAlwaysOnTop;
+  }
 });
 
 test("confirmAssistantAttachAndSubmit confirms active crop and flags submitVoice for AgentWindow", async () => {

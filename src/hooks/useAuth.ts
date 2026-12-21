@@ -268,7 +268,7 @@ export function useAuth() {
         useSettingsStore.getState().setInsightsSyncEnabled(false);
         localStorage.removeItem("annotateTargetByContext");
         localStorage.removeItem("annotateLastTargetId");
-        useSettingsStore.setState({ annotateTargetByContext: {}, annotateLastTargetId: "" });
+        useSettingsStore.setState?.({ annotateTargetByContext: {}, annotateLastTargetId: "" });
         // The departing account's leaderboard answer must not outlive it, and a
         // read still in flight for it must not land on the next one. The opt-out
         // this device is still holding for that account is kept: it is queued in
