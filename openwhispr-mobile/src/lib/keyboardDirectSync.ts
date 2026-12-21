@@ -24,7 +24,11 @@ export type KeyboardDirectDisabledReason =
   // Local Mode with no model installed.
   | 'local_model_missing';
 
-export type KeyboardLocalModel = 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3';
+export type KeyboardLocalModel =
+  | 'openwhispr-ribbon-1'
+  | 'parakeet-v2'
+  | 'parakeet-v3'
+  | 'parakeet-110m';
 
 export interface KeyboardAppleCleanupConfig {
   instructions: string;
