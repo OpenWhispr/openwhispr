@@ -1,11 +1,24 @@
 import type React from "react";
 import { useTranslation } from "react-i18next";
-import { Home, BarChart3, MessageSquare, NotebookPen, Pencil, Upload, Blocks } from "./icons";
+import {
+  Home,
+  BarChart3,
+  MessageSquare,
+  NotebookPen,
+  BookOpen,
+  PanelRight,
+  SquareSparkle,
+  Wand2,
+  Upload,
+  Blocks,
+} from "./icons";
 import { isAgentAllowed, isPolicyActionAllowed } from "../stores/policyRules";
 import { usePolicyStore } from "../stores/policyStore";
 
+export type WritingView = "dictionary" | "snippets" | "toneStyle" | "transforms";
+
 export type ControlPanelView =
-  "home" | "insights" | "chat" | "personal-notes" | "dictionary" | "upload" | "integrations";
+  "home" | "insights" | "chat" | "personal-notes" | "upload" | WritingView | "integrations";
 
 export interface ControlPanelNavItem {
   id: ControlPanelView;
@@ -33,7 +46,10 @@ export function useControlPanelNavItems(): ControlPanelNavItem[] {
     ...(policyActionsAllowed
       ? [{ id: "upload" as const, label: t("sidebar.upload"), icon: Upload }]
       : []),
-    { id: "dictionary", label: t("sidebar.writing"), icon: Pencil },
+    { id: "dictionary", label: t("sidebar.dictionary"), icon: BookOpen },
+    { id: "snippets", label: t("sidebar.snippets"), icon: PanelRight },
+    { id: "toneStyle", label: t("sidebar.toneStyle"), icon: SquareSparkle },
+    { id: "transforms", label: t("sidebar.transforms"), icon: Wand2 },
     { id: "integrations", label: t("sidebar.integrations"), icon: Blocks },
   ];
 }

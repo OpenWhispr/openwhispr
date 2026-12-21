@@ -11,7 +11,6 @@ const OPENAI = {
   cleanupProvider: "openai",
   cleanupModel: "gpt-6-luna",
 };
-const TRANSFORMS_TAB = { id: 1, tab: "transforms" };
 const custom = (id) => ({
   id,
   name: `Mine ${id}`,
@@ -19,7 +18,7 @@ const custom = (id) => ({
   respectToneStyle: false,
 });
 
-// The Writing page's Transforms tab over the real settings store and the real Radix dialogs.
+// The Rewrites page over the real settings store and the real Radix dialogs.
 async function mount(t, { settings = {}, electronAPI = {} } = {}) {
   const { dom, render } = await mountAuditDom(t);
   Object.assign(dom.electronAPI, {
@@ -33,9 +32,7 @@ async function mount(t, { settings = {}, electronAPI = {} } = {}) {
       "/useAuth": "export const useAuth = () => ({ isSignedIn: false, user: null });",
     },
   });
-  const { default: DictionaryView } = await vite.ssrLoadModule("/components/DictionaryView.tsx");
-  // The tab loads its page on demand; loaded here, it renders at once.
-  await vite.ssrLoadModule("/components/TransformsView.tsx");
+  const { default: TransformsView } = await vite.ssrLoadModule("/components/TransformsView.tsx");
   const { ToastContext } = await vite.ssrLoadModule("/components/ui/useToast.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const { default: i18n } = await vite.ssrLoadModule("/i18n.ts");
@@ -53,9 +50,7 @@ async function mount(t, { settings = {}, electronAPI = {} } = {}) {
     React.createElement(
       ToastContext.Provider,
       { value: { toast: (entry) => toasts.push(entry.title), dismiss() {}, toastCount: 0 } },
-      React.createElement(DictionaryView, {
-        requestedTab: TRANSFORMS_TAB,
-        onUpgrade() {},
+      React.createElement(TransformsView, {
         onOpenCleanupSettings: () => (opened += 1),
       })
     )

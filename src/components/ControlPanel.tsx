@@ -101,7 +101,11 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import ControlPanelSidebar from "./ControlPanelSidebar";
 import ControlPanelTopBar from "./ControlPanelTopBar";
-import { useControlPanelNavItems, type ControlPanelView } from "./controlPanelNav";
+import {
+  useControlPanelNavItems,
+  type ControlPanelView,
+  type WritingView,
+} from "./controlPanelNav";
 import {
   DEFAULT_INTEGRATIONS_SECTION,
   type IntegrationsSection,
@@ -166,7 +170,6 @@ import {
   consumePendingInvitationToken,
   clearPendingInvitationToken,
 } from "../utils/pendingInvitationToken";
-import type { WritingTab } from "./DictionaryView";
 import type { SkillChatRequest, SkillChatStart, SkillOpenRequest } from "../types/skills";
 import type { SourceNote } from "./chat/useSourceNote";
 import type { MeetingStartSource } from "../types/electron";
@@ -179,6 +182,9 @@ const ReferralModal = React.lazy(() => import("./ReferralModal"));
 const PersonalNotesView = React.lazy(() => import("./notes/PersonalNotesView"));
 const InsightsView = React.lazy(() => import("./InsightsView"));
 const DictionaryView = React.lazy(() => import("./DictionaryView"));
+const SnippetsView = React.lazy(() => import("./SnippetsView"));
+const TransformsView = React.lazy(() => import("./TransformsView"));
+const ToneStyleSection = React.lazy(() => import("./settings/ToneStyleSection"));
 const UploadAudioView = React.lazy(() => import("./notes/UploadAudioView"));
 const IntegrationsView = React.lazy(() => import("./IntegrationsView"));
 const ChatView = React.lazy(() => import("./chat/ChatView"));
@@ -222,10 +228,6 @@ export default function ControlPanel({
   const [integrationsSection, setIntegrationsSection] = useState<IntegrationsSection>(
     DEFAULT_INTEGRATIONS_SECTION
   );
-  const [vocabularyTabRequest, setVocabularyTabRequest] = useState<{
-    id: number;
-    tab: WritingTab;
-  } | null>(null);
   const openCalendarIntegrations = useCallback(() => {
     setIntegrationsSection("calendars");
     setActiveView("integrations");
@@ -379,11 +381,7 @@ export default function ControlPanel({
     await createNote();
     setActiveView("personal-notes");
   }, [createNote]);
-  const clearVocabularyTabRequest = useCallback(() => {
-    setVocabularyTabRequest(null);
-  }, []);
   const showDictionary = useCallback(() => {
-    setVocabularyTabRequest(null);
     settingsNavigation.getState().setSettingsOpen(false);
     setActiveView("dictionary");
   }, [settingsNavigation]);
@@ -731,9 +729,8 @@ export default function ControlPanel({
     setIntegrationsSection(section as IntegrationsSection);
     setActiveView("integrations");
   }, []);
-  const openVocabulary = useCallback((tab: WritingTab) => {
-    setVocabularyTabRequest({ id: Date.now(), tab });
-    setActiveView("dictionary");
+  const openVocabulary = useCallback((view: WritingView) => {
+    setActiveView(view);
   }, []);
   // The dictation panel's Upgrade: the limit dialog, whether or not it showed this session.
   const openUpgradePrompt = useCallback(() => {
@@ -1667,11 +1664,27 @@ export default function ControlPanel({
               )}
               {activeView === "dictionary" && (
                 <Suspense fallback={null}>
-                  <DictionaryView
-                    onUpgrade={() => openSettings("plansBilling")}
+                  <DictionaryView onUpgrade={() => openSettings("plansBilling")} />
+                </Suspense>
+              )}
+              {activeView === "snippets" && (
+                <Suspense fallback={null}>
+                  <SnippetsView />
+                </Suspense>
+              )}
+              {activeView === "toneStyle" && (
+                <Suspense fallback={null}>
+                  <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-5")}>
+                    <ToneStyleSection
+                      onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
+                    />
+                  </div>
+                </Suspense>
+              )}
+              {activeView === "transforms" && (
+                <Suspense fallback={null}>
+                  <TransformsView
                     onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
-                    requestedTab={vocabularyTabRequest}
-                    onRequestedTabHandled={clearVocabularyTabRequest}
                   />
                 </Suspense>
               )}

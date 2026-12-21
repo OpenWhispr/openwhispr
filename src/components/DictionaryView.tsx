@@ -1,6 +1,4 @@
 import {
-  Suspense,
-  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -10,18 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  ChevronDown,
-  Download,
-  FileText,
-  NotebookPen,
-  PanelRight,
-  Plus,
-  Sparkles,
-  SquareSparkle,
-  Upload,
-  Wand2,
-} from "./icons";
+import { ChevronDown, Download, FileText, Plus, Sparkles, Upload } from "./icons";
 import { Textarea } from "./ui/textarea";
 import { Button } from "./ui/button";
 import { PAGE_CONTENT_WIDTH_CLASS } from "./ui/pageWidth";
@@ -35,12 +22,9 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { useToast } from "./ui/useToast";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
-import SnippetsView from "./SnippetsView";
 import DictionaryEmptyIllustration from "./DictionaryEmptyIllustration";
 import { DictionaryListPicker } from "./dictionary/DictionaryListPicker";
 import { DictionaryToolbar } from "./dictionary/DictionaryToolbar";
-import { SnippetsToolbar } from "./dictionary/SnippetsToolbar";
 import {
   DictionaryAddField,
   type AddTarget,
@@ -98,10 +82,6 @@ import { workspaceCan } from "../lib/capabilities";
 import { usePolicySnapshot } from "../hooks/usePolicy";
 import { useManagedScopeResolution } from "../stores/enterpriseIdentityStore";
 import { isOpenRouterEndpoint, resolveTranscriptionRoute } from "../helpers/transcriptionRoute";
-import { MAX_CUSTOM_TRANSFORMS } from "../helpers/transforms";
-
-const TransformsView = lazy(() => import("./TransformsView"));
-const ToneStyleSection = lazy(() => import("./settings/ToneStyleSection"));
 
 interface DragonImportScope {
   workspaceId: string | null;
@@ -182,50 +162,27 @@ const isSharedList = (list: ListKey): boolean => list !== "all" && list !== "per
 const sameWord = (left: string, right: string): boolean =>
   dictionaryWordKey(left) === dictionaryWordKey(right);
 
-export type WritingTab = "dictionary" | "snippets" | "transforms" | "toneStyle";
-
 interface DictionaryViewProps {
   // Opens Plans & Billing from a Shared list's upsell.
   onUpgrade: () => void;
-  onOpenCleanupSettings?: () => void;
-  requestedTab?: { id: number; tab: WritingTab } | null;
-  onRequestedTabHandled?: () => void;
 }
 
 // Remounted when the personal lists start belonging to another account, which
 // closes any open editor or selection; an edit from the old instance carries
 // its owner and is refused.
-export default function DictionaryView({
-  onUpgrade,
-  onOpenCleanupSettings,
-  requestedTab,
-  onRequestedTabHandled,
-}: DictionaryViewProps): ReactElement {
+export default function DictionaryView({ onUpgrade }: DictionaryViewProps): ReactElement {
   const listsOwner = useListsOwnerRevision();
-  return (
-    <DictionaryPage
-      key={listsOwner}
-      listsOwner={listsOwner}
-      onUpgrade={onUpgrade}
-      onOpenCleanupSettings={onOpenCleanupSettings}
-      requestedTab={requestedTab}
-      onRequestedTabHandled={onRequestedTabHandled}
-    />
-  );
+  return <DictionaryPage key={listsOwner} listsOwner={listsOwner} onUpgrade={onUpgrade} />;
 }
 
 function DictionaryPage({
   onUpgrade,
-  onOpenCleanupSettings,
-  requestedTab,
-  onRequestedTabHandled,
   listsOwner,
 }: DictionaryViewProps & { listsOwner: number }): ReactElement {
   const { t, i18n } = useTranslation();
   const customDictionary = useSettingsStore((settings) => settings.customDictionary);
   const updateStoredDictionary = useSettingsStore((settings) => settings.updateCustomDictionary);
   const snippets = useSettingsStore((settings) => settings.snippets);
-  const customTransformCount = useSettingsStore((settings) => settings.customTransforms.length);
   const updateCustomDictionary = useCallback(
     (changes: { add?: string[]; remove?: string[] }): void =>
       updateStoredDictionary(changes, listsOwner),
@@ -251,12 +208,8 @@ function DictionaryPage({
   const lastSyncedAt = useSharedDictionaryStore((state) => state.lastSyncedAt);
   const requestedList = useSharedDictionaryStore((state) => state.requestedList);
 
-  const [tab, setTab] = useState<string>(requestedTab?.tab ?? "dictionary");
   const [list, setList] = useState<ListKey>(requestedList ?? "all");
   const [search, setSearch] = useState("");
-  const [snippetSearch, setSnippetSearch] = useState("");
-  const [createSnippetRequest, setCreateSnippetRequest] = useState(0);
-  const [createTransformRequest, setCreateTransformRequest] = useState(0);
   const [sort, setSort] = useState<SortKey>(readSort);
   const [rememberedTarget, setRememberedTarget] = useState<RememberedTarget | undefined>(
     readRememberedTarget
@@ -332,22 +285,14 @@ function DictionaryPage({
     };
   }, []);
 
-  // The arrival toast's "View words" can ask for a list while the page is open,
-  // even on the Snippets tab.
+  // The arrival toast's "View words" can ask for a list while the page is open.
   useEffect(() => {
     if (!requestedList) return;
-    setTab("dictionary");
     setList(requestedList);
     // A search left over from before would filter out the words it asked to show.
     setSearch("");
     useSharedDictionaryStore.getState().setRequestedList(null);
   }, [requestedList]);
-
-  useEffect(() => {
-    if (!requestedTab) return;
-    setTab(requestedTab.tab);
-    onRequestedTabHandled?.();
-  }, [requestedTab, onRequestedTabHandled]);
 
   const access = resolveSharedAccessState({
     status,
@@ -888,10 +833,9 @@ function DictionaryPage({
     );
 
   return (
-    <Tabs
+    <div
       dir={i18n.dir()}
-      value={tab}
-      onValueChange={setTab}
+      data-dictionary-view=""
       className="@container/dictionary flex flex-col h-full"
     >
       <ConfirmDialog
@@ -943,86 +887,33 @@ function DictionaryPage({
         onShare={shareRequested}
       />
 
-      <div
-        className={cn(
-          PAGE_CONTENT_WIDTH_CLASS,
-          "flex flex-col items-stretch justify-between gap-3 px-6 pt-6 @[880px]/dictionary:flex-row @[880px]/dictionary:flex-wrap @[880px]/dictionary:items-center"
-        )}
-      >
-        <TabsList
-          variant="pill"
-          className="shrink-0 self-start justify-start overflow-x-auto max-w-full"
-        >
-          <TabsTrigger value="dictionary" variant="pill" className="shrink-0">
-            <NotebookPen size={16} />
-            {t("dictionary.tabDictionary")}
-          </TabsTrigger>
-          <TabsTrigger value="snippets" variant="pill" className="shrink-0">
-            <PanelRight size={16} />
-            {t("dictionary.tabSnippets")}
-          </TabsTrigger>
-          <TabsTrigger value="transforms" variant="pill" className="shrink-0">
-            <Wand2 size={16} />
-            {t("writing.tabs.transforms")}
-          </TabsTrigger>
-          <TabsTrigger value="toneStyle" variant="pill" className="shrink-0">
-            <SquareSparkle size={16} />
-            {t("writing.tabs.toneStyle")}
-          </TabsTrigger>
-        </TabsList>
-        {tab === "dictionary" && (
-          <DictionaryToolbar
-            listPicker={
-              pickerShown ? (
-                <DictionaryListPicker
-                  entries={pickerEntries}
-                  selected={openList}
-                  onSelect={selectList}
-                />
-              ) : undefined
-            }
-            search={search}
-            onSearchChange={setSearch}
-            sort={sort}
-            onSortChange={(next) => {
-              setSort(next);
-              writeStorage(SORT_STORAGE_KEY, next);
-            }}
-            showSync={isSignedIn}
-            syncing={storeSyncing || actions.syncing}
-            lastSyncedAt={lastSyncedAt}
-            onSync={() => void actions.sync()}
-          />
-        )}
-        {tab === "snippets" && snippets.length > 0 && (
-          <SnippetsToolbar
-            search={snippetSearch}
-            onSearchChange={setSnippetSearch}
-            onNewSnippet={() => setCreateSnippetRequest((count) => count + 1)}
-          />
-        )}
-        {tab === "transforms" &&
-          customTransformCount > 0 &&
-          customTransformCount < MAX_CUSTOM_TRANSFORMS && (
-            <div className="flex min-w-0 items-center justify-end">
-              <Button
-                size="sm"
-                onClick={() => setCreateTransformRequest((count) => count + 1)}
-                className="h-8 gap-1.5 px-3.5 text-xs"
-              >
-                <Plus size={14} />
-                {t("transforms.newTransform")}
-              </Button>
-            </div>
-          )}
+      <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex items-center px-6 pt-5")}>
+        <DictionaryToolbar
+          listPicker={
+            pickerShown ? (
+              <DictionaryListPicker
+                entries={pickerEntries}
+                selected={openList}
+                onSelect={selectList}
+              />
+            ) : undefined
+          }
+          search={search}
+          onSearchChange={setSearch}
+          sort={sort}
+          onSortChange={(next) => {
+            setSort(next);
+            writeStorage(SORT_STORAGE_KEY, next);
+          }}
+          showSync={isSignedIn}
+          syncing={storeSyncing || actions.syncing}
+          lastSyncedAt={lastSyncedAt}
+          onSync={() => void actions.sync()}
+        />
       </div>
 
-      <TabsContent
-        ref={scrollRef}
-        value="dictionary"
-        className="flex-1 min-h-0 mt-0 overflow-y-auto"
-      >
-        <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-5")}>
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
+        <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 pt-3 pb-5")}>
           <div className="flex min-w-0 flex-1 flex-col gap-3">
             {lockedAccess && !readOnlyList ? (
               <SharedDictionaryLocked
@@ -1190,33 +1081,7 @@ function DictionaryPage({
             )}
           </div>
         </div>
-      </TabsContent>
-
-      <TabsContent value="snippets" className="flex-1 min-h-0 mt-0 overflow-y-auto">
-        <SnippetsView search={snippetSearch} createRequest={createSnippetRequest} />
-      </TabsContent>
-
-      <TabsContent value="transforms" className="flex-1 min-h-0 mt-0 overflow-y-auto">
-        {tab === "transforms" && (
-          <Suspense fallback={null}>
-            <TransformsView
-              onOpenCleanupSettings={() => onOpenCleanupSettings?.()}
-              createRequest={createTransformRequest}
-              onCreateRequestHandled={() => setCreateTransformRequest(0)}
-            />
-          </Suspense>
-        )}
-      </TabsContent>
-
-      <TabsContent value="toneStyle" className="flex-1 min-h-0 mt-0 overflow-y-auto">
-        {tab === "toneStyle" && (
-          <Suspense fallback={null}>
-            <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-5")}>
-              <ToneStyleSection onOpenCleanupSettings={() => onOpenCleanupSettings?.()} />
-            </div>
-          </Suspense>
-        )}
-      </TabsContent>
-    </Tabs>
+      </div>
+    </div>
   );
 }

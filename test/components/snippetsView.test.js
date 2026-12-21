@@ -60,8 +60,12 @@ async function openNewSnippetDialog(t) {
     container.remove();
   });
 
-  await ui.act(() => root.render(h(SnippetsView, { createRequest: 0 })));
-  await ui.act(() => root.render(h(SnippetsView, { createRequest: 1 })));
+  await ui.act(() => root.render(h(SnippetsView)));
+  const newButton = Array.from(doc().querySelectorAll("button")).find((btn) =>
+    btn.textContent?.includes("New snippet")
+  );
+  assert.ok(newButton, "the New snippet button exists");
+  await ui.click(newButton);
 
   return { root };
 }
@@ -326,7 +330,7 @@ test("reopening Edit mode after closing from Preview starts in Write mode", asyn
     container.remove();
   });
 
-  await ui.act(() => root.render(h(SnippetsView, { createRequest: 0 })));
+  await ui.act(() => root.render(h(SnippetsView)));
   await ui.click(doc().querySelector('button[aria-label="Edit recap"]'));
 
   const previewTab = Array.from(doc().querySelectorAll('[role="tab"]')).find((tab) =>
