@@ -363,6 +363,22 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     )
     lagBoard.viewWillDisappear(false)
 
+    // 3b. Early lagging host with nil documentIdentifier must NOT treat nil == nil as clearedByHost.
+    let (nilIdBoard, _, _) = makeTypingKeyboard { proxy in
+      proxy.hidesDocumentIdentifier = true
+      proxy.tracksText = false
+      proxy.hasText = false
+      proxy.documentContextBeforeInput = nil
+      proxy.documentContextAfterInput = nil
+    }
+    nilIdBoard.touchTestTapLetter(15) // inserts "H" while host still reports nil/empty
+    nilIdBoard.touchTestTextDidChange() // lagging empty textDidChange with nil documentIdentifier
+    checks.check(
+      "nil documentIdentifier lagging empty textDidChange does not trigger clearedByHost (\(nilIdBoard.uiTestSessionTail ?? "nil"), shift=\(nilIdBoard.touchTestShift))",
+      nilIdBoard.uiTestSessionTail == "H" && !nilIdBoard.touchTestShift
+    )
+    nilIdBoard.viewWillDisappear(false)
+
     // 4. Deferred fieldSyncTimer restores Shift when host edits text to sentence end within 0.40s.
     let (deferBoard, deferProxy, _) = makeTypingKeyboard()
     deferBoard.uiTestType("Hello")

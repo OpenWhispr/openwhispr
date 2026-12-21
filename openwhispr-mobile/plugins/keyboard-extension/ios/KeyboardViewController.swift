@@ -1663,12 +1663,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     keyPopup.hide()
     accentPopup.hide()
     accentKey = nil
-    heldLetters.removeAll()
-    keysPlayedOnTouch.removeAll()
-    backspacesDeletedOnDown.removeAll()
-    shiftsHandledOnDown.removeAll()
-    modeButtonDownMode = nil
-    returnDisabledOnDown = false
+    clearTouchTrackingState()
     directKeyboardWillDisappear()
     // The process owns direct drafts. Never show a controller's cached text on reappearance.
     if isDirectReview { hideAgentReviewCard() }
@@ -1829,9 +1824,21 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Layout mode active when `modeButton` (`123`/`ABC`) went down, preventing double-flips when
   /// a pending Space or apostrophe already returned to letters before `modeButton` lifts.
   private var modeButtonDownMode: KeyboardLayoutMode?
+  /// Layout mode active when row-3 `pageKey` (`#+=`/`123`) went down.
+  private var pageButtonDownMode: KeyboardLayoutMode?
   /// Return key was transiently disabled on touch-down (e.g. lagging host `hasText`); if it
   /// enables before touch-up, lifting should still submit instead of being dropped.
   private var returnDisabledOnDown = false
+
+  private func clearTouchTrackingState() {
+    heldLetters.removeAll()
+    keysPlayedOnTouch.removeAll()
+    backspacesDeletedOnDown.removeAll()
+    shiftsHandledOnDown.removeAll()
+    modeButtonDownMode = nil
+    pageButtonDownMode = nil
+    returnDisabledOnDown = false
+  }
 
   /// A key other than a letter or delete went down (return, a shortcut).
   @objc private func handleOtherKeyDown(_ sender: KeyButton) {
@@ -1979,12 +1986,30 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshShiftState()
   }
 
-  /// Row 3 #+= / 123: numbers ⇄ symbols.
-  @objc private func handlePageKeyTapped() {
+  @objc private func handlePageKeyDown(_ sender: KeyButton) {
     guard !trackpadGesture.isTracking else { return }
     let previousMode = layoutMode
     commitPendingRollover()
-    guard layoutMode == previousMode else { return }
+    pageButtonDownMode = layoutMode == previousMode ? previousMode : nil
+  }
+
+  @objc private func handlePageKeyReleased(_ sender: KeyButton) {
+    pageButtonDownMode = nil
+  }
+
+  /// Row 3 #+= / 123: numbers ⇄ symbols.
+  @objc private func handlePageKeyTapped(_ sender: KeyButton? = nil, forEvent event: UIEvent? = nil) {
+    let downMode = pageButtonDownMode
+    pageButtonDownMode = nil
+    guard !trackpadGesture.isTracking else { return }
+    if let downMode {
+      guard layoutMode == downMode else { return }
+    } else {
+      guard event?.allTouches?.isEmpty != false else { return }
+    }
+    let previousMode = layoutMode
+    commitPendingRollover()
+    guard layoutMode == previousMode, layoutMode == .numbers || layoutMode == .symbols else { return }
     playKeyClick()
     layoutMode = layoutMode == .numbers ? .symbols : .numbers
     refreshVisibleKeyboardMode()
@@ -3216,6 +3241,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // the buffer to empty within the settle window.
     let clearedByHost = !proxy.hasText
       && (proxy.documentContextBeforeInput ?? "").isEmpty
+      && reportingDocument != nil
       && reportingDocument == currentDocumentID
       && !session.tail.isEmpty
       && now - lastDeletedToEmptyAt >= Metrics.fieldReportSettleDelay
@@ -4017,12 +4043,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       swipeRecognizer.isEnabled = false
       swipeRecognizer.isEnabled = true
       swipeTrail.show([], color: Palette.accent)
-      heldLetters.removeAll()
-      keysPlayedOnTouch.removeAll()
-      backspacesDeletedOnDown.removeAll()
-      shiftsHandledOnDown.removeAll()
-      modeButtonDownMode = nil
-      returnDisabledOnDown = false
+      clearTouchTrackingState()
       keyPopup.hide()
       accentPopup.hide()
       accentKey = nil
@@ -4427,12 +4448,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     cancelDeleteLongPress()
     teardownTrackpad()
     swipeTrail.show([], color: Palette.accent)
-    heldLetters.removeAll()
-    keysPlayedOnTouch.removeAll()
-    backspacesDeletedOnDown.removeAll()
-    shiftsHandledOnDown.removeAll()
-    modeButtonDownMode = nil
-    returnDisabledOnDown = false
+    clearTouchTrackingState()
     for stack in [keyboardRowsStack, lettersRowsStack, numbersRowsStack, symbolsRowsStack, numberPadStack] {
       stack.arrangedSubviews.forEach { view in
         stack.removeArrangedSubview(view)
@@ -4799,7 +4815,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     } else {
       pageKey.titleLabel?.font = KeyFont.pageLabel
     }
-    pageKey.addTarget(self, action: #selector(handlePageKeyTapped), for: .touchUpInside)
+    pageKey.addTarget(self, action: #selector(handlePageKeyTapped(_:forEvent:)), for: .touchUpInside)
+    pageKey.addTarget(self, action: #selector(handlePageKeyDown(_:)), for: .touchDown)
+    pageKey.addTarget(self, action: #selector(handlePageKeyReleased(_:)), for: [.touchUpOutside, .touchCancel])
     addThirdRow(
       leadingKey: pageKey, keys: makeKeyStack(Self.punctuationRow, registersLetters: false), to: stack
     )

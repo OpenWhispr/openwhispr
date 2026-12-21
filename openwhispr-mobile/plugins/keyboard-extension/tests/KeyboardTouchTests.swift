@@ -432,6 +432,21 @@ private extension KeyboardViewController {
   var touchTestHasDeleteRepeatTimer: Bool { deleteRepeatTimer != nil }
   var touchTestHasSuggestionRestTimer: Bool { suggestionRestTimer != nil }
   func touchTestTapShift() { handleShiftTapped() }
+  private var touchTestPageKey: KeyButton? {
+    func find(_ view: UIView) -> KeyButton? {
+      if let key = view as? KeyButton,
+        key.accessibilityLabel == "more symbols" || key.accessibilityLabel == "numbers",
+        key !== modeButton
+      {
+        return key
+      }
+      for subview in view.subviews { if let found = find(subview) { return found } }
+      return nil
+    }
+    return find(numbersRowsStack) ?? find(symbolsRowsStack)
+  }
+  func touchTestPressPage() { if let key = touchTestPageKey { handlePageKeyDown(key) } }
+  func touchTestLiftPage(with event: UIEvent? = nil) { handlePageKeyTapped(touchTestPageKey, forEvent: event) }
   func touchTestTapPage() { handlePageKeyTapped() }
   private func touchTestNumberKey(_ output: String) -> KeyButton? {
     func find(_ view: UIView) -> KeyButton? {
@@ -1378,10 +1393,20 @@ private enum KeyboardTouchTests {
     board.touchTestTapMode()
     board.touchTestTapNumberKey("5")
     board.touchTestStartPendingSpaceWithTimer()
+    board.touchTestPressPage()
+    board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: 0.08) }
+    board.touchTestLiftPage(with: modeRolloverTouch)
+    checks.check(
+      "rollover: space-to-#+= on 123 stays on letters in natural lift order (letters=\(board.uiTestIsLettersMode), text=\(proxy.documentContextBeforeInput ?? "nil"))",
+      board.uiTestIsLettersMode && proxy.documentContextBeforeInput == "5 5 5 "
+    )
+    board.touchTestTapMode()
+    board.touchTestTapNumberKey("5")
+    board.touchTestStartPendingSpaceWithTimer()
     board.touchTestTapPage()
     checks.check(
-      "rollover: space-to-#+= on 123 stays on letters without flipping back (letters=\(board.uiTestIsLettersMode), text=\(proxy.documentContextBeforeInput ?? "nil"))",
-      board.uiTestIsLettersMode && proxy.documentContextBeforeInput == "5 5 5 "
+      "rollover: space-to-#+= on 123 stays on letters in reversed lift order (letters=\(board.uiTestIsLettersMode), text=\(proxy.documentContextBeforeInput ?? "nil"))",
+      board.uiTestIsLettersMode && proxy.documentContextBeforeInput == "5 5 5 5 "
     )
     board.touchTestTapMode()
     board.touchTestPressNumberKey("'")
