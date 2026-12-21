@@ -2966,22 +2966,30 @@ Would you like to open System Settings now?`;
     return this.winAnnotateBinary;
   }
 
-  _runKeystroke(command, args, { timeoutMs = 1500, ...spawnOptions } = {}) {
+  _runKeystroke(command, args, { timeoutMs = 1500, returnDetails = false, ...spawnOptions } = {}) {
     return new Promise((resolve) => {
+      const done = (ok, timedOut = false) => resolve(returnDetails ? { ok, timedOut } : ok);
       const proc = spawn(command, args, { stdio: "ignore", ...spawnOptions });
       const timer = setTimeout(() => {
         killProcess(proc, "SIGKILL");
-        resolve(false);
+        done(false, true);
       }, timeoutMs);
       proc.on("error", () => {
         clearTimeout(timer);
-        resolve(false);
+        done(false, false);
       });
       proc.on("close", (code) => {
         clearTimeout(timer);
-        resolve(code === 0);
+        done(code === 0, false);
       });
     });
+  }
+
+  async _waitLinuxModifiersAndConfirm(confirmTarget) {
+    const modifiers = await this._awaitModifierRelease?.();
+    if (modifiers?.state === "held") return false;
+    if (modifiers?.waitedMs > 0 && !(await confirmTarget?.())) return false;
+    return true;
   }
 
   // Enter submits whatever has focus, so it is sent only once the caller has
@@ -3025,7 +3033,7 @@ Would you like to open System Settings now?`;
     }
 
     if (!this.commandExists("xdotool")) return false;
-    await this._awaitModifierRelease?.();
+    if (!(await this._waitLinuxModifiersAndConfirm(confirmTarget))) return false;
     return this._runKeystroke("xdotool", ["key", "--clearmodifiers", "Return"]);
   }
 
@@ -3039,7 +3047,9 @@ Would you like to open System Settings now?`;
       const fastPasteBinary = this.resolveFastPasteBinary();
       if (fastPasteBinary) {
         const args = ["--shortcut", lower, ...(shift ? ["--shift"] : [])];
-        if (await this._runKeystroke(fastPasteBinary, args)) return true;
+        const status = await this._runKeystroke(fastPasteBinary, args, { returnDetails: true });
+        if (status.ok) return true;
+        if (status.timedOut) return false;
       }
       if (!this.canPasteWithOsascript()) return false;
       const mods = shift ? "{command down, shift down}" : "{command down}";
@@ -3068,7 +3078,7 @@ Would you like to open System Settings now?`;
     }
 
     if (!this.commandExists("xdotool")) return false;
-    await this._awaitModifierRelease?.();
+    if (!(await this._waitLinuxModifiersAndConfirm(confirmTarget))) return false;
     return this._runKeystroke("xdotool", [
       "key",
       "--clearmodifiers",
@@ -3231,12 +3241,17 @@ Would you like to open System Settings now?`;
       autoSubmitted = Boolean(await this.pressEnter({ confirmTarget }));
     }
 
+    const isLinuxWayland = platform === "linux" && Boolean(this._isWayland?.());
+    const isLinuxKde =
+      platform === "linux" && /kde|plasma/i.test(process.env.XDG_CURRENT_DESKTOP || "");
     const restoreDelay =
       platform === "darwin"
         ? RESTORE_DELAYS.darwin
         : platform === "win32"
           ? RESTORE_DELAYS.win32_pwsh
-          : RESTORE_DELAYS.linux;
+          : isLinuxKde && isLinuxWayland
+            ? RESTORE_DELAYS.linux_kde_wayland
+            : RESTORE_DELAYS.linux;
 
     const restoreComplete =
       (originalClipboard || originalPrimary != null) && textPasted
@@ -3247,6 +3262,9 @@ Would you like to open System Settings now?`;
                 expectedSession: textResult?.session ?? undefined,
                 // Empty when typed directly (pasteboard still holds the PNG, not text) or image-only.
                 expectedText: textResult?.method === "typed" ? "" : cleanTranscript,
+                ...(isLinuxWayland && originalClipboard.type === "text"
+                  ? { restore: () => this._writeClipboardWayland(originalClipboard.data) }
+                  : {}),
               });
             } else {
               await new Promise((r) => setTimeout(r, restoreDelay));

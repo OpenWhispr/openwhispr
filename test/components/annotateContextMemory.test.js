@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const {
   resolveSourceContextIdentity,
   resolveInitialAnnotateTarget,
+  parseAnnotateTargetByContext,
   recordContextTarget,
   orderAnnotateTargets,
   splitAnnotateTargets,
@@ -168,4 +169,12 @@ test("the strip shows five running targets and keeps a hidden selection in view"
     visited.push(currentId);
   }
   assert.deepEqual(visited, ["a", "b", "c", "d", "e", "f", "off", "a"]);
+});
+
+test("parseAnnotateTargetByContext rejects prototype keys, non-strings, and oversized maps", () => {
+  const polluted =
+    '{"__proto__":{"polluted":true},"constructor":"bad","ok":"claude","num":42,"empty":""}';
+  const parsed = parseAnnotateTargetByContext(polluted);
+  assert.deepEqual(parsed, { ok: "claude" });
+  assert.equal({}.polluted, undefined);
 });

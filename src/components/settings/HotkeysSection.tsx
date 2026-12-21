@@ -640,10 +640,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
                     <span className="text-xs text-secondary/80">
                       {t("settingsPage.general.annotateHotkey.defaultTargetLabel")}
                     </span>
-                    <Select
-                      value={annotateDefaultTarget}
-                      onValueChange={setAnnotateDefaultTarget}
-                    >
+                    <Select value={annotateDefaultTarget} onValueChange={setAnnotateDefaultTarget}>
                       <SelectTrigger
                         aria-label={t("settingsPage.general.annotateHotkey.defaultTargetLabel")}
                         className="h-7 w-auto min-w-52 max-w-[18rem] text-xs rounded-lg px-2.5 [&>svg]:h-3 [&>svg]:w-3"
@@ -669,7 +666,10 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
                         >
                           Claude Code
                         </SelectItem>
-                        <SelectItem value="claude" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                        <SelectItem
+                          value="claude"
+                          className="text-xs py-1.5 ps-2.5 pe-7 rounded-md"
+                        >
                           Claude
                         </SelectItem>
                         <SelectItem
@@ -678,7 +678,10 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
                         >
                           ChatGPT
                         </SelectItem>
-                        <SelectItem value="gemini" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                        <SelectItem
+                          value="gemini"
+                          className="text-xs py-1.5 ps-2.5 pe-7 rounded-md"
+                        >
                           Gemini
                         </SelectItem>
                         <SelectItem
@@ -687,7 +690,10 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
                         >
                           Antigravity
                         </SelectItem>
-                        <SelectItem value="cursor" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
+                        <SelectItem
+                          value="cursor"
+                          className="text-xs py-1.5 ps-2.5 pe-7 rounded-md"
+                        >
                           Cursor
                         </SelectItem>
                         <SelectItem value="grok" className="text-xs py-1.5 ps-2.5 pe-7 rounded-md">
@@ -760,9 +766,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
                   <SettingsPanelRow>
                     <SettingsRow
                       label={t("settingsPage.general.annotateHotkey.saveCapturesLabel")}
-                      description={t(
-                        "settingsPage.general.annotateHotkey.saveCapturesDescription"
-                      )}
+                      description={t("settingsPage.general.annotateHotkey.saveCapturesDescription")}
                     >
                       <Toggle
                         ariaLabel={t("settingsPage.general.annotateHotkey.saveCapturesLabel")}

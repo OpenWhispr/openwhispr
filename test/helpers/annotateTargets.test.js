@@ -551,4 +551,46 @@ test("cliCommandName ignores absolute-path arguments and isTerminalWindow avoids
   assert.equal(isTerminalWindow({ appName: "Hyper Notes" }), false);
   assert.equal(isTerminalWindow({ appName: "Wave", exeName: "Wave.exe" }), true);
   assert.equal(isTerminalWindow({ appName: "Hyper" }), true);
+
+  // Relative-path file arguments to standard Unix tools are never misclassified as AI CLIs.
+  assert.equal(cliCommandName("/usr/bin/vim docs/claude.js"), null);
+  assert.equal(cliCommandName("/bin/cat ./gemini"), null);
+  assert.equal(cliCommandName("/usr/bin/less notes/codex"), null);
+
+  // Edge non-profile site titles and mid-title browser names never falsely match AI web agents.
+  const falseBrowserTargets = matchAgentTargets([
+    {
+      pid: 901,
+      appName: "Microsoft Edge",
+      bundleId: "com.microsoft.edgemac",
+      windowTitles: ["Claude - Wikipedia - Microsoft Edge", "Gemini - GitHub - Microsoft Edge"],
+    },
+    {
+      pid: 902,
+      appName: "Google Chrome",
+      bundleId: "com.google.Chrome",
+      windowTitles: ["Claude - Arc - GitHub - Google Chrome"],
+    },
+  ]);
+  assert.equal(falseBrowserTargets.find((t) => t.id === "claude")?.running, false);
+  assert.equal(falseBrowserTargets.find((t) => t.id === "gemini")?.running, false);
+
+  // Genuine Edge profile titles still match.
+  const validEdgeTargets = matchAgentTargets([
+    {
+      pid: 903,
+      appName: "Microsoft Edge",
+      bundleId: "com.microsoft.edgemac",
+      windowTitles: ["Claude - Work - Microsoft Edge"],
+    },
+  ]);
+  assert.equal(validEdgeTargets.find((t) => t.id === "claude")?.running, true);
+
+  // Duplicate terminal processes sharing a bundleId receive distinct target IDs.
+  const dupTerms = matchAgentTargets([
+    { pid: 1001, appName: "Ghostty", bundleId: "com.mitchellh.ghostty", windowTitles: ["zsh"] },
+    { pid: 1002, appName: "Ghostty", bundleId: "com.mitchellh.ghostty", windowTitles: ["zsh"] },
+  ]);
+  const termIds = dupTerms.filter((t) => t.id.startsWith("terminal:")).map((t) => t.id);
+  assert.equal(new Set(termIds).size, 2);
 });

@@ -122,31 +122,62 @@ func observerCallback(
 //        macos-text-monitor --app-context <pid>
 //        macos-text-monitor --list-windows
 //        macos-text-monitor --raise-window <pid> <title>
+func normalizeTitleForMatch(_ raw: String) -> String {
+    var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let range = value.range(of: #"^\(\d+\)\s*"#, options: .regularExpression) {
+        value.removeSubrange(range)
+    }
+    if let first = value.unicodeScalars.first, !CharacterSet.alphanumerics.contains(first),
+       value.count > 2 {
+        let rest = value.dropFirst().trimmingCharacters(in: .whitespaces)
+        if !rest.isEmpty { value = rest }
+    }
+    return value
+}
+
 if CommandLine.arguments.count >= 4 && CommandLine.arguments[1] == "--raise-window" {
     guard let pid = Int32(CommandLine.arguments[2]), pid > 0 else {
         exit(1)
     }
+    if !AXIsProcessTrusted() {
+        exit(2)
+    }
     let targetTitle = CommandLine.arguments[3]
+    let normalizedTarget = normalizeTitleForMatch(targetTitle)
     AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
     let appElement = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(appElement, 0.5)
     var windowsValue: CFTypeRef?
     let err = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsValue)
+    if err == .apiDisabled {
+        exit(2)
+    }
     if err == .success, let axWindows = windowsValue as? [AXUIElement] {
+        var matchedWindow: AXUIElement?
+        var fuzzyWindow: AXUIElement?
         for axWin in axWindows {
             var titleValue: CFTypeRef?
             if AXUIElementCopyAttributeValue(axWin, kAXTitleAttribute as CFString, &titleValue) == .success,
-               let title = titleValue as? String,
-               title == targetTitle {
-                var minimizedValue: CFTypeRef?
-                if AXUIElementCopyAttributeValue(axWin, kAXMinimizedAttribute as CFString, &minimizedValue) == .success,
-                   let minimized = minimizedValue as? Bool, minimized {
-                    AXUIElementSetAttributeValue(axWin, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+               let title = titleValue as? String {
+                if title == targetTitle {
+                    matchedWindow = axWin
+                    break
                 }
-                AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
-                let raised = AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
-                exit(raised == .success ? 0 : 1)
+                if fuzzyWindow == nil && !normalizedTarget.isEmpty &&
+                    normalizeTitleForMatch(title) == normalizedTarget {
+                    fuzzyWindow = axWin
+                }
             }
+        }
+        if let axWin = matchedWindow ?? fuzzyWindow {
+            var minimizedValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axWin, kAXMinimizedAttribute as CFString, &minimizedValue) == .success,
+               let minimized = minimizedValue as? Bool, minimized {
+                AXUIElementSetAttributeValue(axWin, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            }
+            AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
+            let raised = AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
+            exit(raised == .success ? 0 : 1)
         }
     }
     exit(1)

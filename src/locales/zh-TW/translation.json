@@ -5884,7 +5884,7 @@
       "delete_skillStatus": "正在刪除技能…",
       "manageFolderName": "管理資料夾",
       "manageFolderStatus": "正在更新資料夾",
-      "send_capture_to_appStatus": "正在傳送截圖…"
+      "send_capture_to_appStatus": "正在傳送到應用程式…"
     },
     "turn": {
       "reasoning": "推理過程",
@@ -8363,7 +8363,12 @@
       "pasteUnavailableBody": "無法自動貼上。請按 {{pasteKey}} 手動貼上。",
       "pasteNotReadBody": "請點擊 {{target}} 中的聊天輸入框，然後按 {{pasteKey}}。",
       "pasteFailedBody": "自動貼上失敗。請按 {{pasteKey}} 貼上截圖。",
-      "activationFailedBody": "無法切換至 {{target}}。請按 {{pasteKey}} 在該處貼上截圖。"
+      "activationFailedBody": "無法切換至 {{target}}。請按 {{pasteKey}} 在該處貼上截圖。",
+      "textCopiedTitle": "訊息已複製",
+      "textCopiedBody": "在任意應用程式中按 {{pasteKey}} 即可貼上訊息。",
+      "textOpenedBody": "訊息已複製到剪貼簿。在 {{target}} 中按 {{pasteKey}} 即可貼上。",
+      "textActivationFailedBody": "無法將 {{target}} 置於最前。請在其中按 {{pasteKey}} 貼上訊息。",
+      "textPasteFailedBody": "訊息已在剪貼簿中。按 {{pasteKey}} 即可貼上。"
     },
     "assistantDefaultPrompt": "請查看這張截圖。"
   }

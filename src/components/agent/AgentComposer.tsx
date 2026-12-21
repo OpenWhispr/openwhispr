@@ -108,6 +108,7 @@ export function AgentComposer({
             submit();
           } else if (
             event.key === "Backspace" &&
+            !event.repeat &&
             !draft &&
             hasAttachment &&
             onBackspaceEmpty &&

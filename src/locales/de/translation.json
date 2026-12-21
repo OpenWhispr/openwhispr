@@ -3274,7 +3274,7 @@
         "description": "Mikrofoneingang, Diktattöne und Medienwiedergabe"
       },
       "annotateHotkey": {
-        "title": "Hotkey für Bildschirmanmerkungen",
+        "title": "Bildschirmanmerkung-Tastenkürzel",
         "description": "Kreisen Sie beim Sprechen etwas auf dem Bildschirm ein und senden Sie die markierte Aufnahme direkt an Ihren KI-Agenten",
         "enableLabel": "Bildschirmanmerkungen aktivieren",
         "enableDescription": "Frieren Sie den Bildschirm per Hotkey ein, kreisen Sie beim Diktieren UI-Elemente ein und senden Sie alles direkt an Claude, ChatGPT, Gemini, Antigravity, Cursor oder Grok",
@@ -6254,7 +6254,7 @@
       "delete_skillStatus": "Skill wird gelöscht…",
       "manageFolderName": "Ordner verwalten",
       "manageFolderStatus": "Ordner werden aktualisiert",
-      "send_capture_to_appStatus": "Screenshot wird gesendet…"
+      "send_capture_to_appStatus": "Wird an App gesendet…"
     },
     "turn": {
       "reasoning": "Gedankengang",
@@ -8363,7 +8363,12 @@
       "pasteUnavailableBody": "Automatisches Einfügen nicht verfügbar. Drücken Sie {{pasteKey}}, um manuell einzufügen.",
       "pasteNotReadBody": "Klicke in das Chat-Eingabefeld in {{target}} und drücke {{pasteKey}}.",
       "pasteFailedBody": "Automatisches Einfügen fehlgeschlagen. Drücken Sie {{pasteKey}}, um Ihren Screenshot einzufügen.",
-      "activationFailedBody": "Wechsel zu {{target}} nicht möglich. Drücken Sie {{pasteKey}}, um Ihren Screenshot dort einzufügen."
+      "activationFailedBody": "Wechsel zu {{target}} nicht möglich. Drücken Sie {{pasteKey}}, um Ihren Screenshot dort einzufügen.",
+      "textCopiedTitle": "Nachricht kopiert",
+      "textCopiedBody": "Drücke {{pasteKey}} in einer beliebigen App, um deine Nachricht einzufügen.",
+      "textOpenedBody": "Nachricht in die Zwischenablage kopiert. Drücke {{pasteKey}} in {{target}} zum Einfügen.",
+      "textActivationFailedBody": "{{target}} konnte nicht in den Vordergrund geholt werden. Drücke dort {{pasteKey}}, um deine Nachricht einzufügen.",
+      "textPasteFailedBody": "Nachricht liegt in der Zwischenablage. Drücke {{pasteKey}} zum Einfügen."
     },
     "assistantDefaultPrompt": "Schau dir diesen Screenshot an."
   }

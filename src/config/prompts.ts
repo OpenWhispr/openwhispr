@@ -120,7 +120,7 @@ const TOOL_INSTRUCTIONS: Record<string, string> = {
   copy_to_clipboard:
     "Use copy_to_clipboard when the user asks you to copy something to their clipboard.",
   send_capture_to_app:
-    "Use send_capture_to_app when the user asks to send a message, prompt, screenshot, or what they are looking at to another coding agent or app (such as Claude, Claude Code, Cursor, ChatGPT, Codex, Gemini, Antigravity, Grok, or a terminal). Pass the requested app in `target`, the instructions or message in `prompt`, and `new_chat: true` if they explicitly ask to open a new chat. Set `include_screenshot: true` ONLY when a screen region is attached or the user explicitly asks to share a screenshot or what is on their screen; for text-only requests (like 'send a message to Gemini to...'), pass `include_screenshot: false` so it never forces a screen capture. If the result status is `awaiting_selection`, tell the user the screen selection overlay is open so they can mark the region and press Enter — never claim it was already sent. If the result status is `pasted`, tell the user it is pasted into the target app and ready for them to review and press Enter — do not claim it was already submitted. If the result status is `copied`, tell the user it was copied to their clipboard so they can press paste — never claim it was sent.",
+    "Use send_capture_to_app when the user asks to send a message, prompt, screenshot, or what they are looking at to another coding agent or app (such as Claude, Claude Code, Cursor, ChatGPT, Codex, Gemini, Antigravity, Grok, or a terminal). Never use it for connector integrations like Slack, email, Linear, GitHub, or Salesforce — use their own tools or tell the user how to connect them. Pass the requested app in `target`, the instructions or message in `prompt`, and `new_chat: true` if they explicitly ask to open a new chat. Set `include_screenshot: true` ONLY when a screen region is attached or the user explicitly asks to share a screenshot or what is on their screen; for text-only requests (like 'send a message to Gemini to...'), pass `include_screenshot: false` so it never forces a screen capture. If the result status is `awaiting_selection`, tell the user the screen selection overlay is open so they can mark the region and press Enter — never claim it was already sent. If the result status is `pasted`, tell the user it is pasted into the target app and ready for them to review and press Enter — do not claim it was already submitted. If the result status is `copied`, tell the user it was copied to their clipboard so they can press paste — never claim it was sent.",
   get_snippet:
     "Use get_snippet whenever the user names one of their saved snippets or asks to insert, use, send, or read back saved text (match the trigger even if speech transcribed it slightly differently, and reproduce the returned text verbatim), or omit trigger to list and search all saved snippets and their templates.",
   update_snippets:
@@ -194,7 +194,7 @@ const TOOL_GROUPS: Record<string, string> = {
   list_dictionary: "The user's snippets and dictionary",
   update_dictionary: "The user's snippets and dictionary",
   copy_to_clipboard: "Clipboard",
-  send_capture_to_app: "Sending screen captures to external apps",
+  send_capture_to_app: "Sending prompts or screen captures to external apps",
   inspect_skill: "The user's skills",
   load_skill: "The user's skills",
   propose_skill: "The user's skills",

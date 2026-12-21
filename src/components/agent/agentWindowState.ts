@@ -335,8 +335,8 @@ export function resolveAgentPillControls(
   // While the screen-region crop overlay is open over an elevated recording pill,
   // keep the pill as a minimal live waveform + Close indicator so Expand/Keyboard
   // can't pop a panel on top of the frozen crop screen.
-  if (options.selectingRegion && status === "listening") {
-    return controls(["close"], { waveform: true });
+  if (options.selectingRegion) {
+    return controls(["close"], status === "listening" ? { waveform: true } : {});
   }
   if (placement === "typing") return controls(["expand", "mic", "close"]);
   const expand: AgentPillButton[] = placement === "compact" ? ["expand"] : [];

@@ -78,6 +78,7 @@ class AnnotateWindowManager {
     this.voiceAttempt = null;
     this.activeSession = null;
     this.opening = false;
+    this._openingMode = null;
     this.delivering = false;
     this.openGeneration = 0;
     this._attachedCapture = null;
@@ -98,7 +99,7 @@ class AnnotateWindowManager {
   dismissAssistantAttach() {
     if (this.activeSession?.mode === "assistant-attach") {
       this.dismiss({ restoreAgent: false });
-    } else if (this.opening) {
+    } else if (this.opening && this._openingMode === "assistant-attach") {
       this.openGeneration += 1;
     }
   }
@@ -154,6 +155,7 @@ class AnnotateWindowManager {
     }
 
     this.opening = true;
+    this._openingMode = "deliver";
     const myGen = ++this.openGeneration;
     try {
       const access = screenContextCapture.getAccessResult();
@@ -192,7 +194,7 @@ class AnnotateWindowManager {
         }),
       ]);
 
-      const capture = await screenContextCapture.captureDisplayForAnnotation(targetBounds);
+      const capture = await this._captureDisplayExcludingOwnChrome(targetBounds);
       if (!capture?.success) {
         debugLogger.warn(
           "Annotate capture failed",
@@ -246,6 +248,7 @@ class AnnotateWindowManager {
       return false;
     } finally {
       this.opening = false;
+      this._openingMode = null;
     }
   }
 
@@ -275,8 +278,10 @@ class AnnotateWindowManager {
     }
 
     this.opening = true;
+    this._openingMode = "assistant-attach";
     const myGen = ++this.openGeneration;
     let hidAgentForLinux = false;
+    let agentShowGen = null;
     let sessionId = null;
     try {
       const access = screenContextCapture.getAccessResult();
@@ -293,14 +298,19 @@ class AnnotateWindowManager {
       }
 
       const agentBounds = wm.agentWindow?.window?.getBounds?.() || null;
+      agentShowGen = wm.agentWindow?.showGeneration ?? null;
       hidAgentForLinux = await this._hideAgentWindowIfLinux();
-      const capture = await screenContextCapture.captureDisplayForAnnotation(agentBounds);
+      const capture = await this._captureDisplayExcludingOwnChrome(agentBounds);
       if (!capture?.success) {
-        this._restoreAgentWindow(hidAgentForLinux, false);
+        this._restoreLinuxAgentIfUnchanged(hidAgentForLinux, agentShowGen);
         return { success: false, error: capture?.error || "capture_failed" };
       }
 
-      const agentStillVisible = Boolean(hidAgentForLinux || wm.agentWindow?.window?.isVisible?.());
+      const agentStillVisible = Boolean(
+        (hidAgentForLinux &&
+          (agentShowGen === null || wm.agentWindow?.showGeneration === agentShowGen)) ||
+        wm.agentWindow?.window?.isVisible?.()
+      );
       if (
         myGen !== this.openGeneration ||
         !agentStillVisible ||
@@ -311,7 +321,7 @@ class AnnotateWindowManager {
         this.isScreenContextBlocked() ||
         this.isAgentBlocked()
       ) {
-        this._restoreAgentWindow(hidAgentForLinux, false);
+        this._restoreLinuxAgentIfUnchanged(hidAgentForLinux, agentShowGen);
         return { success: false, cancelled: true };
       }
 
@@ -340,15 +350,16 @@ class AnnotateWindowManager {
       });
     } catch (error) {
       debugLogger.error("Assistant screen attach failed", { error: error.message }, "annotate");
-      this._restoreAgentWindow(hidAgentForLinux, false);
+      this._restoreLinuxAgentIfUnchanged(hidAgentForLinux, agentShowGen);
       this._endSession();
       return { success: false, error: "attach_failed" };
     } finally {
-      if (this.openGeneration === myGen) this.opening = false;
+      this.opening = false;
+      this._openingMode = null;
     }
 
     if (!sessionId || this.activeSession?.id !== sessionId) {
-      this._restoreAgentWindow(hidAgentForLinux, false);
+      this._restoreLinuxAgentIfUnchanged(hidAgentForLinux, agentShowGen);
       return { success: false, cancelled: true };
     }
 
@@ -519,10 +530,10 @@ class AnnotateWindowManager {
       }
     }
 
-    return this._openForTarget({ targetQuery, initialNote: prompt });
+    return this._openForTarget({ targetQuery, initialNote: prompt, initialNewChat: newChat });
   }
 
-  async _openForTarget({ targetQuery = "", initialNote = "" } = {}) {
+  async _openForTarget({ targetQuery = "", initialNote = "", initialNewChat = null } = {}) {
     const wm = this.windowManager;
     if (
       wm._onboardingActive ||
@@ -534,13 +545,15 @@ class AnnotateWindowManager {
     ) {
       return { success: false, error: "busy" };
     }
-    if (this.isScreenContextBlocked()) {
+    if (this.isScreenContextBlocked() || this.isAgentBlocked()) {
       return { success: false, error: "policy_blocked" };
     }
 
     this.opening = true;
+    this._openingMode = "deliver";
     const myGen = ++this.openGeneration;
     let hidAgentForLinux = false;
+    let agentShowGen = null;
     try {
       const access = screenContextCapture.getAccessResult();
       if (!access.supported) return { success: false, error: "unsupported" };
@@ -556,6 +569,7 @@ class AnnotateWindowManager {
       }
 
       const agentBounds = wm.agentWindow?.window?.getBounds?.() || null;
+      agentShowGen = wm.agentWindow?.showGeneration ?? null;
       hidAgentForLinux = await this._hideAgentWindowIfLinux();
       const [runningWindows, capture] = await Promise.all([
         discoverRunningWindows({
@@ -563,26 +577,31 @@ class AnnotateWindowManager {
           clipboardManager: this.clipboardManager,
           platform: this.platform,
         }),
-        screenContextCapture.captureDisplayForAnnotation(agentBounds),
+        this._captureDisplayExcludingOwnChrome(agentBounds),
       ]);
-      // Restore Linux window inactive right after capture so renderer visibility stays in sync.
-      if (hidAgentForLinux) {
-        this._restoreAgentWindow(true, false);
-        hidAgentForLinux = false;
-      }
 
-      if (!capture?.success) {
-        return { success: false, error: capture?.error || "capture_failed" };
-      }
       if (
         myGen !== this.openGeneration ||
         wm.isQuitting ||
         wm._onboardingActive ||
         wm.hotkeyManager?.isInListeningMode?.() ||
         wm.isDictationActive?.() ||
-        this.isScreenContextBlocked()
+        this.isScreenContextBlocked() ||
+        this.isAgentBlocked()
       ) {
+        this._restoreLinuxAgentIfUnchanged(hidAgentForLinux, agentShowGen);
+        hidAgentForLinux = false;
         return { success: false, error: "cancelled" };
+      }
+
+      // Restore Linux window inactive right after capture so renderer visibility stays in sync.
+      if (hidAgentForLinux) {
+        this._restoreLinuxAgentIfUnchanged(true, agentShowGen);
+        hidAgentForLinux = false;
+      }
+
+      if (!capture?.success) {
+        return { success: false, error: capture?.error || "capture_failed" };
       }
 
       const targets = matchAgentTargets(runningWindows, {
@@ -608,6 +627,7 @@ class AnnotateWindowManager {
         sourceUrlHost: null,
         initialTargetId: matched?.id || null,
         initialNote: initialNote || null,
+        ...(typeof initialNewChat === "boolean" ? { initialNewChat } : {}),
       });
 
       return {
@@ -618,11 +638,12 @@ class AnnotateWindowManager {
       };
     } catch (error) {
       debugLogger.error("Annotate open for target failed", { error: error.message }, "annotate");
-      if (hidAgentForLinux) this._restoreAgentWindow(true, false);
+      this._restoreLinuxAgentIfUnchanged(hidAgentForLinux, agentShowGen);
       this._endSession();
       return { success: false, error: "open_failed" };
     } finally {
       this.opening = false;
+      this._openingMode = null;
     }
   }
 
@@ -661,6 +682,7 @@ class AnnotateWindowManager {
 
   cancel(event) {
     if (!isFromWindow(event, this.window)) return false;
+    if (!this.activeSession) return true;
     this._endSession();
     return true;
   }
@@ -723,21 +745,22 @@ class AnnotateWindowManager {
       };
       const submitVoice = this._submitVoiceAfterAttach;
       this._submitVoiceAfterAttach = false;
-      this._settlePendingAttach({
-        success: true,
-        ...(submitVoice ? { submitVoice: true } : {}),
-        attachment: {
-          captureId,
-          image: encoded.data,
-          mediaType: encoded.mediaType,
-          width,
-          height,
-          annotated,
-          cropMode,
-          manual: true,
+      this._endSession({
+        attachResult: {
+          success: true,
+          ...(submitVoice ? { submitVoice: true } : {}),
+          attachment: {
+            captureId,
+            image: encoded.data,
+            mediaType: encoded.mediaType,
+            width,
+            height,
+            annotated,
+            cropMode,
+            manual: true,
+          },
         },
       });
-      this._endSession();
       return { success: true, mode: "assistant-attach" };
     }
 
@@ -1051,10 +1074,13 @@ class AnnotateWindowManager {
     });
     // Esc must close the overlay even when the renderer can't, and dismiss()
     // notifies the renderer so voice capture always tears down cleanly.
-    win.webContents.on("before-input-event", (_event, input) => {
+    win.webContents.on("before-input-event", (event, input) => {
       if (this.window !== win || input.type !== "keyDown" || input.key !== "Escape") return;
       // Esc during IME composition only cancels the composition.
-      if (!input.isComposing) this.dismiss();
+      if (!input.isComposing && this.isOpen()) {
+        event.preventDefault?.();
+        this.dismiss();
+      }
     });
     win.webContents.on("render-process-gone", (_event, details) => {
       if (this.window !== win || details?.reason === "clean-exit") return;
@@ -1144,6 +1170,56 @@ class AnnotateWindowManager {
     return true;
   }
 
+  _restoreLinuxAgentIfUnchanged(hidAgentForLinux, agentShowGen) {
+    if (!hidAgentForLinux) return;
+    const wm = this.windowManager;
+    if (wm.isQuitting || wm._onboardingActive) return;
+    if (agentShowGen !== null && wm.agentWindow?.showGeneration !== agentShowGen) return;
+    this._restoreAgentWindow(true, false);
+  }
+
+  async _captureDisplayExcludingOwnChrome(targetBounds) {
+    const wm = this.windowManager;
+    const mainWin = wm.mainWindow;
+    const mainVisible = Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isVisible?.());
+    let tempProtected = false;
+    let hidMainForLinux = false;
+    if (mainVisible) {
+      if (this.platform === "linux") {
+        mainWin.hide();
+        hidMainForLinux = true;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      } else if (
+        !wm._screenContextProtection &&
+        !wm._annotateContentProtection &&
+        typeof mainWin.setContentProtection === "function"
+      ) {
+        mainWin.setContentProtection(true);
+        tempProtected = true;
+      }
+    }
+    try {
+      return await screenContextCapture.captureDisplayForAnnotation(targetBounds);
+    } finally {
+      if (tempProtected) {
+        if (typeof wm._updateMainContentProtection === "function") {
+          wm._updateMainContentProtection();
+        } else if (mainWin && !mainWin.isDestroyed()) {
+          mainWin.setContentProtection(false);
+        }
+      }
+      if (
+        hidMainForLinux &&
+        mainWin &&
+        !mainWin.isDestroyed() &&
+        !wm.isQuitting &&
+        !wm._onboardingActive
+      ) {
+        mainWin.showInactive?.() ?? mainWin.show();
+      }
+    }
+  }
+
   _restoreAgentWindow(restoreHidden, focus) {
     const agent = this.windowManager.agentWindow;
     const agentWin = agent?.window;
@@ -1181,6 +1257,7 @@ class AnnotateWindowManager {
     sourceUrlHost,
     initialTargetId = null,
     initialNote = null,
+    initialNewChat = null,
     agentRecording = false,
     keepAgentPillAbove = false,
     agentPillClearancePx = null,
@@ -1228,6 +1305,7 @@ class AnnotateWindowManager {
       sourceContext,
       ...(initialTargetId ? { initialTargetId } : {}),
       ...(initialNote ? { initialNote } : {}),
+      ...(typeof initialNewChat === "boolean" ? { initialNewChat } : {}),
       ...(agentRecording ? { agentRecording: true } : {}),
       ...(keepAgentPillAbove ? { agentPillElevated: true } : {}),
       ...(typeof agentPillClearancePx === "number" ? { agentPillClearancePx } : {}),
@@ -1247,7 +1325,7 @@ class AnnotateWindowManager {
 
   // Every way a session ends goes through here, so none can leave the voice
   // state recording (which keeps dictation and the agent off the microphone).
-  _endSession({ restoreAgent = true } = {}) {
+  _endSession({ restoreAgent = true, attachResult = null } = {}) {
     this.openGeneration += 1;
     clearTimeout(this.readyTimer);
     this.readyTimer = null;
@@ -1260,7 +1338,9 @@ class AnnotateWindowManager {
     this._applyVoiceState("idle");
     this._hide();
     this._restoreElevatedAgentWindow();
-    this._settlePendingAttach({ success: false, cancelled: true }, { restoreAgent });
+    this._settlePendingAttach(attachResult || { success: false, cancelled: true }, {
+      restoreAgent,
+    });
   }
 
   _forget() {

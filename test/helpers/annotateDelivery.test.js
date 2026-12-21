@@ -23,6 +23,7 @@ Module._load = function (request, _parent, _isMain) {
 const {
   buildCaptureFilename,
   saveAnnotationPng,
+  activateTargetWindow,
   isTargetFrontmost,
   resolveFocusChatShortcut,
   resolveNewChatShortcut,
@@ -616,4 +617,128 @@ test("deliverTextToApp pastes text-only without touching images, retries on PAST
   assert.equal(webResult.mode, "opened-url");
   assert.equal(copiedText, "Explore file access security");
   assert.equal(openedUrl, "https://gemini.google.com");
+});
+
+test("deliverTextToApp sanitizes multi-line terminal prompts and isTargetFrontmost supports Wayland probes", async () => {
+  const pasted = [];
+  const termResult = await deliverTextToApp({
+    transcript: "line one\nrm -rf /\r\nline three\x07",
+    target: {
+      id: "terminal:ghostty",
+      label: "Ghostty",
+      variant: "cli",
+      deliveryMode: "path-and-text",
+      isTerminal: true,
+      pid: 42,
+      cliAgentId: null,
+    },
+    autoSubmit: true,
+    platform: "darwin",
+    textEditMonitor: {
+      _readFrontmostPid: async () => 42,
+      activatePid: async () => true,
+    },
+    clipboardManager: {
+      pasteText: async (text) => {
+        pasted.push(text);
+        return { pasted: true, restoreComplete: Promise.resolve() };
+      },
+      pressEnter: async () => {
+        throw new Error("must not auto-submit plain terminal");
+      },
+    },
+    notify: () => {},
+  });
+  assert.equal(termResult.success, true);
+  assert.equal(termResult.delivered, true);
+  assert.equal(termResult.autoSubmitted, false);
+  assert.deepEqual(pasted, ["line one rm -rf / line three"]);
+
+  assert.equal(
+    await isTargetFrontmost(
+      { pid: 404, windowId: "0x12" },
+      {
+        platform: "linux",
+        selectionManager: { _probeTarget: async () => ({ kind: "atspi-pid", id: "404" }) },
+      }
+    ),
+    true
+  );
+  assert.equal(
+    await isTargetFrontmost(
+      { pid: 404, windowId: "0x12" },
+      {
+        platform: "linux",
+        selectionManager: {
+          _probeTarget: async () => ({ kind: "hyprland-window", id: "abc", pid: 404 }),
+        },
+      }
+    ),
+    true
+  );
+  assert.equal(
+    await isTargetFrontmost(
+      { pid: 404, windowId: "kde-win-9" },
+      {
+        platform: "linux",
+        selectionManager: { _probeTarget: async () => ({ kind: "kde-window", id: "kde-win-9" }) },
+      }
+    ),
+    true
+  );
+
+  // macOS multi-window activation degrades gracefully when AX is unavailable (macOS 27.3 App Control Picker).
+  assert.equal(
+    await activateTargetWindow(
+      { id: "claude", pid: 77, matchedTitle: "Claude", windowCount: 2 },
+      {
+        platform: "darwin",
+        textEditMonitor: {
+          _readFrontmostPid: async () => 77,
+          raiseWindowByTitle: async () => "ax-unavailable",
+        },
+      }
+    ),
+    true
+  );
+
+  // path-and-text honors PASTE_NOT_READ: skips Enter and writes unpasted text to clipboard.
+  let fallback = "";
+  let enterPressed = false;
+  const unreadTerm = await deliverAnnotation({
+    pngBuffer: Buffer.from("fake-png"),
+    transcript: "Fix this",
+    autoSubmit: true,
+    target: {
+      id: "claude-code",
+      label: "Claude Code",
+      variant: "cli",
+      deliveryMode: "path-and-text",
+      cliAgentId: "claude-code",
+      autoSubmitSafe: true,
+      pid: 99,
+    },
+    platform: "darwin",
+    textEditMonitor: { _readFrontmostPid: async () => 99, activatePid: async () => true },
+    clipboardManager: {
+      pasteText: async () => ({
+        pasted: true,
+        readVerdict: Promise.resolve("PASTE_NOT_READ"),
+        restoreComplete: Promise.resolve(),
+      }),
+      writeClipboard: async (text) => {
+        fallback = text;
+      },
+      pressEnter: async () => {
+        enterPressed = true;
+        return true;
+      },
+    },
+    notify: () => {},
+  });
+  assert.equal(unreadTerm.delivered, false);
+  assert.equal(unreadTerm.fallbackCopied, true);
+  assert.equal(unreadTerm.reason, "paste-not-read");
+  assert.equal(enterPressed, false);
+  assert.match(fallback, /Fix this$/);
 });

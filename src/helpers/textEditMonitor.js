@@ -485,7 +485,17 @@ class TextEditMonitor extends EventEmitter {
         resolved.command,
         [...resolved.args, "--raise-window", String(pid), title],
         { timeout: timeoutMs },
-        (error) => resolve(!error)
+        (error) => {
+          if (!error) {
+            resolve(true);
+            return;
+          }
+          if (error.code === 2) {
+            resolve("ax-unavailable");
+            return;
+          }
+          resolve(false);
+        }
       );
     });
   }

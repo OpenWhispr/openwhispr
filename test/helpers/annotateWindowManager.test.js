@@ -752,3 +752,102 @@ test("deliverAttachedCapture with includeScreenshot: false sends text-only witho
   assert.equal(manager.isOpen(), false);
   assert.deepEqual(pastedTexts, ["Explore file access security"]);
 });
+
+test("openForAssistantAttach clears opening lock on mid-capture dismiss or error and hides overlay before settling attach", async () => {
+  const agentWin = new FakeBrowserWindow({});
+  agentWin.show();
+  const order = [];
+  agentWin.focus = () => order.push("agent-focus");
+  const wm = makeWindowManager({
+    agentWindow: { window: agentWin, isRecording: () => false, keyboardFocus: true },
+  });
+  const manager = new AnnotateWindowManager(wm, { platform: "darwin" });
+
+  // 1. Mid-capture dismissAssistantAttach bumps openGeneration; opening must still reset to false.
+  const origCapture = screenContextCapture.captureDisplayForAnnotation;
+  screenContextCapture.captureDisplayForAnnotation = async () => {
+    manager.dismissAssistantAttach();
+    return {
+      success: true,
+      dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      width: 1440,
+      height: 900,
+      scaleFactor: 2,
+      displayBounds: { x: 0, y: 0, width: 1440, height: 900 },
+    };
+  };
+  try {
+    const cancelled = await manager.openForAssistantAttach(eventFrom(agentWin));
+    assert.equal(cancelled.success, false);
+    assert.equal(cancelled.cancelled, true);
+    assert.equal(manager.opening, false);
+  } finally {
+    screenContextCapture.captureDisplayForAnnotation = origCapture;
+  }
+
+  // 2. Mid-capture exception must also reset opening to false.
+  screenContextCapture.captureDisplayForAnnotation = async () => {
+    throw new Error("boom");
+  };
+  try {
+    const failed = await manager.openForAssistantAttach(eventFrom(agentWin));
+    assert.equal(failed.success, false);
+    assert.equal(manager.opening, false);
+  } finally {
+    screenContextCapture.captureDisplayForAnnotation = origCapture;
+  }
+
+  // 3. Successful attach hides the overlay BEFORE focusing AgentWindow.
+  const attachPromise = manager.openForAssistantAttach(eventFrom(agentWin));
+  await new Promise((r) => setImmediate(r));
+  const overlayWin = manager.window;
+  const origHide = overlayWin.hide.bind(overlayWin);
+  overlayWin.hide = () => {
+    order.push("overlay-hide");
+    origHide();
+  };
+  manager.markReady(eventFrom(overlayWin));
+  const openMsg = overlayWin.sent.at(-1).payload;
+  manager.markFrameReady(eventFrom(overlayWin), openMsg.sessionId);
+
+  await manager.submit(eventFrom(overlayWin), {
+    sessionId: openMsg.sessionId,
+    pngBase64: "iVBORw0KGgo=",
+    width: 200,
+    height: 100,
+  });
+  const attached = await attachPromise;
+  assert.equal(attached.success, true);
+  assert.ok(order.indexOf("overlay-hide") !== -1);
+  assert.ok(order.indexOf("overlay-hide") < order.indexOf("agent-focus"));
+});
+
+test("deliverAttachedCapture forwards newChat to _openForTarget as initialNewChat", async () => {
+  const agentWin = new FakeBrowserWindow({});
+  const wm = makeWindowManager({
+    agentWindow: { window: agentWin, isRecording: () => false },
+    textEditMonitor: {
+      captureTargetPid: async () => 123,
+      getTargetWindowBounds: async () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      listRunningWindows: async () => [
+        {
+          pid: 555,
+          appName: "Claude",
+          bundleId: "com.anthropic.claudefordesktop",
+          windowTitles: ["Claude"],
+        },
+      ],
+    },
+  });
+  const manager = new AnnotateWindowManager(wm, { platform: "darwin" });
+
+  const res = await manager.deliverAttachedCapture(eventFrom(agentWin), {
+    target: "Claude",
+    prompt: "Fix bug",
+    includeScreenshot: true,
+    newChat: true,
+  });
+  assert.equal(res.success, true);
+  assert.equal(res.awaitingSelection, true);
+  assert.equal(manager.pendingOpen?.initialNewChat, true);
+});

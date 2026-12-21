@@ -2006,6 +2006,7 @@ export interface AnnotateOpenPayload {
   sourceContext: AnnotateSourceContext;
   initialTargetId?: string;
   initialNote?: string;
+  initialNewChat?: boolean;
   /** True when Voice Assistant is actively recording during assistant-attach mode. */
   agentRecording?: boolean;
   /** True when the compact Voice Assistant recording pill is elevated above the crop overlay. */
@@ -2043,10 +2044,11 @@ export interface AnnotateSendToAppPayload {
   includeScreenshot?: boolean;
 }
 
-export interface AnnotateSendToAppResult extends AnnotateDeliveryResult {
+export interface AnnotateSendToAppResult extends Omit<AnnotateDeliveryResult, "targetLabel"> {
   awaitingSelection?: boolean;
   deliveredVia?: "attached_capture" | "text_only";
   targetId?: string | null;
+  targetLabel?: string | null;
   availableTargets?: string[];
 }
 

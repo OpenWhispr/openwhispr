@@ -7,7 +7,7 @@ const debugLogger = require("./debugLogger");
 const { i18nMain } = require("./i18nMain");
 const { getSafeTempDir, getUserTempDir } = require("./safeTempDir");
 const { parseWindowHandle } = require("./windowsPasteTarget");
-const { formatTerminalPrompt } = require("./annotateTargets");
+const { formatTerminalPrompt, sanitizeTerminalText } = require("./annotateTargets");
 
 const ANNOTATE_TEMP_SUBDIR = "openwhispr-annotate";
 const TEMP_SWEEP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -55,7 +55,27 @@ function annotateTempDirs() {
 
 function getAnnotateTempDir({ spaceFree = false } = {}) {
   const dir = annotateTempDirs().find((candidate) => !spaceFree || !/\s/.test(candidate));
-  if (dir) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (dir) {
+    const existed = fs.existsSync(dir);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // On Windows, falling back from %TEMP% to ProgramData inherits Users:(RX);
+    // restrict the directory ACL to the current user so shared accounts cannot read PNGs.
+    if (
+      !existed &&
+      process.platform === "win32" &&
+      dir !== path.join(getUserTempDir(), ANNOTATE_TEMP_SUBDIR)
+    ) {
+      const user = process.env.USERNAME;
+      if (user) {
+        execFile(
+          "icacls",
+          [dir, "/inheritance:r", "/grant:r", `${user}:(OI)(CI)F`],
+          { timeout: 2000, windowsHide: true },
+          () => {}
+        );
+      }
+    }
+  }
   return dir ?? null;
 }
 
@@ -141,8 +161,8 @@ async function activateTargetWindow(
     if (hasPid && (await textEditMonitor?._readFrontmostPid?.()) === target.pid) {
       if (needsWindowRaise && target.id !== "previous") {
         const raised = await textEditMonitor.raiseWindowByTitle(target.pid, target.matchedTitle);
-        if (!raised) return false;
-        await delay(ACTIVATION_SETTLE_MS);
+        if (raised === false) return false;
+        if (raised === true) await delay(ACTIVATION_SETTLE_MS);
       }
       return true;
     }
@@ -153,7 +173,7 @@ async function activateTargetWindow(
     if (!activated) return false;
     if (needsWindowRaise) {
       const raised = await textEditMonitor.raiseWindowByTitle(target.pid, target.matchedTitle);
-      if (!raised && target.id !== "previous") return false;
+      if (raised === false && target.id !== "previous") return false;
     }
     await delay(ACTIVATION_SETTLE_MS);
     return true;
@@ -191,6 +211,17 @@ async function isTargetFrontmost(
   if (platform === "win32") {
     const wanted = parseWindowHandle(target.windowId);
     return wanted !== null && front?.kind === "win-hwnd" && parseWindowHandle(front.id) === wanted;
+  }
+  if (front?.kind === "atspi-pid") {
+    const frontPid = Number(front.id);
+    return Number.isInteger(target.pid) && target.pid > 0 && frontPid === target.pid;
+  }
+  if (front?.kind === "hyprland-window") {
+    if (Number.isInteger(target.pid) && target.pid > 0 && front.pid === target.pid) return true;
+    return Boolean(target.windowId) && String(front.id) === String(target.windowId);
+  }
+  if (front?.kind === "kde-window") {
+    return Boolean(target.windowId) && String(front.id) === String(target.windowId);
   }
   // wmctrl lists window ids in hex, xdotool in decimal.
   const wantedX11 = target.windowId != null && target.windowId !== "" ? Number(target.windowId) : 0;
@@ -234,12 +265,21 @@ async function deliverAnnotation({
   const isTerminalDelivery = resolvedTarget.deliveryMode === "path-and-text";
   const existingHasSpaces = typeof existingFilePath === "string" && /\s/.test(existingFilePath);
   const canReuseExisting = Boolean(existingFilePath) && (!isTerminalDelivery || !existingHasSpaces);
-  const tempDir = canReuseExisting ? null : getAnnotateTempDir({ spaceFree: isTerminalDelivery });
-  const filePath = tempDir
-    ? saveAnnotationPng(pngBuffer, { dir: tempDir })
-    : canReuseExisting
-      ? existingFilePath
-      : null;
+  let filePath = canReuseExisting ? existingFilePath : null;
+  if (!canReuseExisting) {
+    try {
+      const tempDir = getAnnotateTempDir({ spaceFree: isTerminalDelivery });
+      filePath = tempDir ? saveAnnotationPng(pngBuffer, { dir: tempDir }) : null;
+    } catch (error) {
+      if (isTerminalDelivery) throw error;
+      debugLogger.warn(
+        "Failed to persist annotation temp PNG; continuing without file path",
+        { error: error.message },
+        "annotate"
+      );
+      filePath = null;
+    }
+  }
   setImmediate(() => sweepStaleAnnotationTempFiles());
 
   const notifyParams = {
@@ -342,41 +382,36 @@ async function deliverAnnotation({
       // Each paste restores the clipboard it found, and the second starts once the
       // first has restored, so the pair ends on the user's own clipboard.
       let lastPaste = await clipboardManager.pasteText(primaryText, pasteOptions);
+      let verdict = lastPaste?.readVerdict ? await lastPaste.readVerdict : null;
+      let pasteNotRead = verdict === "PASTE_NOT_READ";
       let unpastedText = null;
-      if (lastPaste?.pasted === false) {
+      if (lastPaste?.pasted === false || pasteNotRead) {
         unpastedText = `${primaryText}${followUpText || ""}`;
       } else if (followUpText) {
         await lastPaste?.restoreComplete;
         await delay(SPLIT_PASTE_SETTLE_MS);
         lastPaste = await clipboardManager.pasteText(followUpText, pasteOptions);
-        if (lastPaste?.pasted === false) {
+        verdict = lastPaste?.readVerdict ? await lastPaste.readVerdict : null;
+        pasteNotRead = verdict === "PASTE_NOT_READ";
+        if (lastPaste?.pasted === false || pasteNotRead) {
           unpastedText = followUpText;
         }
       }
 
-      if (lastPaste?.pasted === false) {
-        // Target-changed restores the original clipboard; wait for that restore
-        // before placing the unpasted text on the clipboard for manual paste.
+      const delivered = lastPaste?.pasted !== false && !pasteNotRead;
+      if (!delivered) {
+        // Target-changed / PASTE_NOT_READ restores the original clipboard; wait for that
+        // restore before placing the unpasted text on the clipboard for manual paste.
         await lastPaste?.restoreComplete;
         if (unpastedText) {
-          try {
-            if (typeof clipboardManager.writeClipboard === "function") {
-              await clipboardManager.writeClipboard(unpastedText);
-            } else {
-              const { clipboard } = require("electron");
-              clipboard?.writeText?.(unpastedText);
-            }
-          } catch {}
+          await writeFallbackText(clipboardManager, unpastedText);
         }
-        notify(t("copiedForTitle"), t("pasteUnavailableBody"));
+        notify(t("copiedForTitle"), t(pasteNotRead ? "pasteNotReadBody" : "pasteUnavailableBody"));
       }
 
       // Enter in a terminal with no confirmed agent CLI would run the pasted line as a command.
       const allowAutoSubmit =
-        autoSubmit &&
-        Boolean(cliAgentId) &&
-        resolvedTarget.autoSubmitSafe !== false &&
-        lastPaste?.pasted !== false;
+        autoSubmit && Boolean(cliAgentId) && resolvedTarget.autoSubmitSafe !== false && delivered;
       let autoSubmitted = false;
       if (allowAutoSubmit) {
         await lastPaste?.restoreComplete;
@@ -386,9 +421,10 @@ async function deliverAnnotation({
 
       return {
         success: true,
-        delivered: lastPaste?.pasted !== false,
+        delivered,
         autoSubmitted,
-        fallbackCopied: lastPaste?.pasted === false,
+        fallbackCopied: !delivered,
+        ...(pasteNotRead ? { reason: "paste-not-read" } : {}),
         mode: "path-and-text",
         targetLabel: resolvedTarget.label,
         filePath,
@@ -410,6 +446,7 @@ async function deliverAnnotation({
       ...(focusChatShortcut && typeof clipboardManager.pressShortcut === "function"
         ? {
             onPasteNotRead: async () => {
+              imageAlreadyPasted = false;
               const focused = await clipboardManager.pressShortcut(focusChatShortcut.key, {
                 shift: focusChatShortcut.shift,
                 confirmTarget,
@@ -499,16 +536,21 @@ async function deliverTextToApp({
   notify = notifyUser,
   platform = process.platform,
 } = {}) {
-  const cleanTranscript = typeof transcript === "string" ? transcript.trim() : "";
-  if (!cleanTranscript) {
-    return { success: false, error: "empty_prompt" };
-  }
-
   const resolvedTarget = target || {
     id: "clipboard",
     label: i18nMain.t("annotate.targets.copyOnly"),
     deliveryMode: "clipboard-only",
   };
+  const isTerminal =
+    resolvedTarget.deliveryMode === "path-and-text" || resolvedTarget.isTerminal === true;
+  const cleanTranscript = isTerminal
+    ? sanitizeTerminalText(transcript)
+    : typeof transcript === "string"
+      ? transcript.trim()
+      : "";
+  if (!cleanTranscript) {
+    return { success: false, error: "empty_prompt" };
+  }
 
   const notifyParams = {
     target: resolvedTarget.label,
@@ -533,7 +575,7 @@ async function deliverTextToApp({
 
   if (resolvedTarget.deliveryMode === "clipboard-only") {
     await writeFallbackText(clipboardManager, cleanTranscript);
-    notify(t("copiedTitle"), t("copiedBody"));
+    notify(t("textCopiedTitle"), t("textCopiedBody"));
     return {
       success: true,
       delivered: true,
@@ -547,7 +589,7 @@ async function deliverTextToApp({
   if (resolvedTarget.deliveryMode === "open-url-clipboard" && resolvedTarget.launchUrl) {
     await writeFallbackText(clipboardManager, cleanTranscript);
     await openExternal(resolvedTarget.launchUrl);
-    notify(t("openedTitle"), t("openedBody"));
+    notify(t("openedTitle"), t("textOpenedBody"));
     return {
       success: true,
       delivered: true,
@@ -560,7 +602,7 @@ async function deliverTextToApp({
 
   const focus = { textEditMonitor, selectionManager, platform };
   if (!(await activateTargetWindow(resolvedTarget, focus))) {
-    return await copyTextInstead("activation_failed", "activationFailedBody");
+    return await copyTextInstead("activation_failed", "textActivationFailedBody");
   }
   await delay(FOCUS_SETTLE_MS);
 
@@ -630,7 +672,6 @@ async function deliverTextToApp({
       };
     }
 
-    const isTerminal = resolvedTarget.deliveryMode === "path-and-text";
     const allowAutoSubmit =
       autoSubmit &&
       (!isTerminal ||
@@ -655,7 +696,7 @@ async function deliverTextToApp({
       { error: error.message, targetId: resolvedTarget.id },
       "annotate"
     );
-    return await copyTextInstead(error.message, "pasteFailedBody");
+    return await copyTextInstead(error.message, "textPasteFailedBody");
   }
 }
 

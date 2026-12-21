@@ -2504,7 +2504,7 @@
         "description": "Микрофон, звуковые сигналы диктовки и управление воспроизведением"
       },
       "annotateHotkey": {
-        "title": "Горячая клавиша аннотации экрана",
+        "title": "Сочетание для аннотации экрана",
         "description": "Обведите что угодно на экране, пока говорите, и отправьте снимок с пометками прямо своему ИИ-агенту",
         "enableLabel": "Включить аннотацию экрана",
         "enableDescription": "Заморозьте экран горячей клавишей, обводите элементы интерфейса во время диктовки и отправляйте всё прямо в Claude, ChatGPT, Gemini, Antigravity, Cursor или Grok",
@@ -6066,7 +6066,7 @@
       "delete_skillStatus": "Удаление навыка…",
       "manageFolderName": "Управление папкой",
       "manageFolderStatus": "Обновление папок",
-      "send_capture_to_appStatus": "Отправка снимка экрана…"
+      "send_capture_to_appStatus": "Отправка в приложение…"
     },
     "turn": {
       "reasoning": "Рассуждение",
@@ -8643,7 +8643,12 @@
       "pasteUnavailableBody": "Автоматическая вставка недоступна. Нажмите {{pasteKey}}, чтобы вставить вручную.",
       "pasteNotReadBody": "Нажмите на поле чата в {{target}} и нажмите {{pasteKey}}.",
       "pasteFailedBody": "Автоматическая вставка не удалась. Нажмите {{pasteKey}}, чтобы вставить снимок.",
-      "activationFailedBody": "Не удалось переключиться на {{target}}. Нажмите {{pasteKey}}, чтобы вставить снимок там."
+      "activationFailedBody": "Не удалось переключиться на {{target}}. Нажмите {{pasteKey}}, чтобы вставить снимок там.",
+      "textCopiedTitle": "Сообщение скопировано",
+      "textCopiedBody": "Нажмите {{pasteKey}} в любом приложении, чтобы вставить сообщение.",
+      "textOpenedBody": "Сообщение скопировано в буфер обмена. Нажмите {{pasteKey}} в {{target}}, чтобы вставить.",
+      "textActivationFailedBody": "Не удалось вывести {{target}} на передний план. Нажмите там {{pasteKey}}, чтобы вставить сообщение.",
+      "textPasteFailedBody": "Сообщение в буфере обмена. Нажмите {{pasteKey}}, чтобы вставить."
     },
     "assistantDefaultPrompt": "Посмотри на этот снимок экрана."
   }

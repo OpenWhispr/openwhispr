@@ -287,18 +287,22 @@ export default function AnnotateOverlay() {
     setDockAtTop(false);
     setMoreOpen(false);
     setSuggestedContextLabel(null);
+    voiceRef.current.cancel();
     voiceRef.current.clearError();
   }, [releaseVeilCanvas]);
+
+  const handleDismissLocal = useCallback(() => {
+    submitGenRef.current += 1;
+    resetSessionState();
+    setSession(null);
+  }, [resetSessionState]);
 
   // Always cancellable — even mid-transcription or before session arrives —
   // so a full-screen `screen-saver` overlay can never trap the user.
   const handleCancel = useCallback(() => {
-    submitGenRef.current += 1;
-    voiceRef.current.cancel();
-    resetSessionState();
-    setSession(null);
+    handleDismissLocal();
     void window.electronAPI?.annotateWindowCancel?.();
-  }, [resetSessionState]);
+  }, [handleDismissLocal]);
 
   const handleSubmit = useCallback(async () => {
     const currentSession = sessionRef.current;
@@ -350,7 +354,7 @@ export default function AnnotateOverlay() {
           : finalStrokes;
         const flattened = await flattenAnnotatedImage({
           dataUrl: currentSession.screenshot.dataUrl,
-          strokes: finalStrokes,
+          strokes: visibleStrokes,
           cropMode: effectiveCropMode,
           explicitCropRect: hasRegion ? selectionRectRef.current : null,
         });
@@ -473,12 +477,13 @@ export default function AnnotateOverlay() {
   handleSubmitRef.current = handleSubmit;
   const handleCancelRef = useRef(handleCancel);
   handleCancelRef.current = handleCancel;
+  const handleDismissLocalRef = useRef(handleDismissLocal);
+  handleDismissLocalRef.current = handleDismissLocal;
 
   // Wire main-process lifecycle events and signal readiness.
   useEffect(() => {
     const unsubOpen = window.electronAPI?.onAnnotateWindowOpen?.((payload) => {
       submitGenRef.current += 1;
-      voiceRef.current.cancel();
       resetSessionState();
       setSession(payload);
       paintedSessionIdRef.current = null;
@@ -490,7 +495,11 @@ export default function AnnotateOverlay() {
 
       const settings = useSettingsStore.getState();
       setCropMode(settings.annotateCropMode);
-      setNewChat(settings.annotateNewChat);
+      setNewChat(
+        typeof payload.initialNewChat === "boolean"
+          ? payload.initialNewChat
+          : settings.annotateNewChat
+      );
       const forcedTarget = payload.initialTargetId
         ? payload.targets.find((item) => item.id === payload.initialTargetId)
         : null;
@@ -529,7 +538,7 @@ export default function AnnotateOverlay() {
     });
 
     const unsubDismiss = window.electronAPI?.onAnnotateWindowDismiss?.(() => {
-      handleCancelRef.current();
+      handleDismissLocalRef.current();
     });
 
     window.electronAPI?.annotateWindowReady?.();
@@ -680,8 +689,11 @@ export default function AnnotateOverlay() {
       else if (letter === "a") setTool("arrow");
       else if (letter === "c" && !event.repeat)
         setCropMode((prev) => (prev === "full" ? "region" : "full"));
-      else if (letter === "n" && !event.repeat) setNewChat((prev) => !prev);
-      else if (letter === "m" && !event.repeat) voiceRef.current.toggleMute();
+      else if (letter === "n" && !event.repeat) {
+        const activeTarget =
+          currentSession.targets.find((item) => item.id === targetIdRef.current) ?? null;
+        if (targetSupportsNewChat(activeTarget)) setNewChat((prev) => !prev);
+      } else if (letter === "m" && !event.repeat) voiceRef.current.toggleMute();
       else if (event.key === "Backspace" && event.shiftKey) setStrokes([]);
     };
 

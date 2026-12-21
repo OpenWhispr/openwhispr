@@ -235,6 +235,7 @@ export default function AgentWindow() {
   previewAttachmentOpenRef.current = previewAttachmentOpen;
   const lastCaptureIdRef = useRef<string | null>(null);
   const activeTurnCaptureIdRef = useRef<string | null>(null);
+  const activeTurnAttachedCaptureRef = useRef(false);
 
   useEffect(() => {
     if (!state.attachment?.manual || state.layout !== "modal" || !state.visible) {
@@ -247,6 +248,7 @@ export default function AgentWindow() {
     if (stateRef.current.attachment || lastCaptureIdRef.current || activeTurnCaptureIdRef.current) {
       lastCaptureIdRef.current = null;
       activeTurnCaptureIdRef.current = null;
+      activeTurnAttachedCaptureRef.current = false;
       dispatch({ type: "setAttachment", attachment: null });
       void window.electronAPI?.annotateClearAttachedCapture?.().catch(() => {});
     }
@@ -274,6 +276,13 @@ export default function AgentWindow() {
         : (stateRef.current.attachment?.captureId ?? lastCaptureIdRef.current),
     []
   );
+  const hasCurrentTurnCapture = useCallback(
+    () =>
+      chatBusyRef.current
+        ? activeTurnAttachedCaptureRef.current
+        : Boolean(stateRef.current.attachment?.captureId),
+    []
+  );
 
   // The sandboxed window can't resolve a session; policy follows main's account.
   useEffect(() => mirrorActiveAccountScope(), []);
@@ -285,6 +294,7 @@ export default function AgentWindow() {
   const chat = useAgentChat({
     onRegenerateFailed,
     getActiveCaptureId,
+    hasCurrentTurnCapture,
   });
   const {
     busy: chatBusy,
@@ -558,12 +568,18 @@ export default function AgentWindow() {
       if (attachment?.captureId) {
         lastCaptureIdRef.current = attachment.captureId;
         activeTurnCaptureIdRef.current = attachment.captureId;
+        activeTurnAttachedCaptureRef.current = true;
       } else if (attachment) {
         // A fresh automatic full-screen capture supersedes an older turn's manual capture.
+        if (lastCaptureIdRef.current || activeTurnCaptureIdRef.current) {
+          void window.electronAPI?.annotateClearAttachedCapture?.().catch(() => {});
+        }
         lastCaptureIdRef.current = null;
         activeTurnCaptureIdRef.current = null;
+        activeTurnAttachedCaptureRef.current = false;
       } else {
         activeTurnCaptureIdRef.current = lastCaptureIdRef.current;
+        activeTurnAttachedCaptureRef.current = false;
       }
       busyRef.current = true;
       // Main points this request's Slack posts at the latest press's window.
@@ -762,6 +778,16 @@ export default function AgentWindow() {
             return;
           }
         }
+        if (
+          lastCaptureIdRef.current ||
+          activeTurnCaptureIdRef.current ||
+          stateRef.current.attachment?.captureId
+        ) {
+          lastCaptureIdRef.current = null;
+          activeTurnCaptureIdRef.current = null;
+          activeTurnAttachedCaptureRef.current = false;
+          void window.electronAPI?.annotateClearAttachedCapture?.().catch(() => {});
+        }
         dispatch({ type: "setContext", context: null });
         dispatch({ type: "setAttachment", attachment: null });
       } catch {
@@ -830,7 +856,8 @@ export default function AgentWindow() {
   });
   const { cancel: cancelNudge } = nudge;
 
-  const pillAttachmentHeight = state.layout === "pill" && state.attachment?.manual ? 54 : 0;
+  const pillAttachmentHeight =
+    state.layout === "pill" && state.attachment?.manual && !selectingRegion ? 54 : 0;
   const typingExtraHeight =
     state.layout === "typing"
       ? Math.min(112, (state.attachment?.manual ? 56 : 0) + (state.selectedContext ? 56 : 0))
@@ -1003,17 +1030,7 @@ export default function AgentWindow() {
   );
 
   const { cancel: cancelTake } = voice;
-  // The take belongs to the chat it was spoken in: opening another drops it.
-  const dropTake = useCallback(() => {
-    cancelCaretDelivery();
-    selectionEditRef.current?.abort();
-    selectionEditRef.current = null;
-    editTargetRef.current = null;
-    setEditingSelection(false);
-    busyRef.current = chatBusyRef.current;
-    droppedTakeRef.current = takeRef.current;
-    pressRef.current += 1;
-    pressCaptureRef.current = null;
+  const clearChatCapture = useCallback(() => {
     if (
       lastCaptureIdRef.current ||
       activeTurnCaptureIdRef.current ||
@@ -1021,12 +1038,35 @@ export default function AgentWindow() {
     ) {
       lastCaptureIdRef.current = null;
       activeTurnCaptureIdRef.current = null;
+      activeTurnAttachedCaptureRef.current = false;
       void window.electronAPI?.annotateClearAttachedCapture?.().catch(() => {});
     }
     dispatch({ type: "setAttachment", attachment: null });
-    dispatch({ type: "setContext", context: null });
-    cancelTake();
-  }, [cancelCaretDelivery, cancelTake, dispatch]);
+  }, [dispatch]);
+
+  // The take belongs to the chat it was spoken in: opening another drops it.
+  // Cancelling a voice take via Esc keeps manually attached regions and stashed chat captures.
+  const dropTake = useCallback(
+    ({ clearChat = true }: { clearChat?: boolean } = {}) => {
+      cancelCaretDelivery();
+      selectionEditRef.current?.abort();
+      selectionEditRef.current = null;
+      editTargetRef.current = null;
+      setEditingSelection(false);
+      busyRef.current = chatBusyRef.current;
+      droppedTakeRef.current = takeRef.current;
+      pressRef.current += 1;
+      pressCaptureRef.current = null;
+      if (clearChat) {
+        clearChatCapture();
+      } else if (!stateRef.current.attachment?.manual) {
+        dispatch({ type: "setAttachment", attachment: null });
+      }
+      dispatch({ type: "setContext", context: null });
+      cancelTake();
+    },
+    [cancelCaretDelivery, cancelTake, clearChatCapture, dispatch]
+  );
   const stopRequest = useCallback(() => {
     // An answer stopped on its way to the caret stays in the pill.
     if (caretDeliveryRef.current && replyId) expandedRepliesRef.current.add(replyId);
@@ -1124,11 +1164,11 @@ export default function AgentWindow() {
       return;
     }
     if (selectionEditRef.current) {
-      dropTake();
+      dropTake({ clearChat: false });
       return;
     }
     if (listening || transcribing) {
-      dropTake();
+      dropTake({ clearChat: false });
       if (openedByTakeRef.current && stateRef.current.layout === "pill") void close();
       return;
     }
@@ -1332,7 +1372,7 @@ export default function AgentWindow() {
   }, [dispatch]);
 
   const openAttachmentPreview = useCallback(() => {
-    if (!stateRef.current.attachment?.manual) return;
+    if (selectingRegionRef.current || !stateRef.current.attachment?.manual) return;
     setPreviewAttachmentOpen(true);
     if (stateRef.current.layout !== "modal") {
       openedByTakeRef.current = false;
@@ -1674,7 +1714,7 @@ export default function AgentWindow() {
             </div>
             {pill("compact")}
           </>
-        ) : state.attachment?.manual ? (
+        ) : state.attachment?.manual && !selectingRegion ? (
           <div className="flex flex-col items-center gap-2">
             <div className="w-[280px] shrink-0">
               <AttachedScreenChip
@@ -1691,13 +1731,13 @@ export default function AgentWindow() {
         ) : (
           pill("compact")
         )}
+        {previewAttachmentOpen && state.attachment?.manual && state.layout === "modal" && (
+          <AttachedScreenLightbox
+            attachment={state.attachment}
+            onClose={() => setPreviewAttachmentOpen(false)}
+          />
+        )}
       </div>
-      {previewAttachmentOpen && state.attachment?.manual && state.layout === "modal" && (
-        <AttachedScreenLightbox
-          attachment={state.attachment}
-          onClose={() => setPreviewAttachmentOpen(false)}
-        />
-      )}
       {/* The assistant edits notes from here; its Undo shows once this window has focus. */}
       <AssistantNoteUndoListener />
     </div>

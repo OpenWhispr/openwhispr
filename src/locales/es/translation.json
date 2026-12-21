@@ -5960,7 +5960,7 @@
       "delete_skillStatus": "Eliminando habilidad…",
       "manageFolderName": "Gestionar carpeta",
       "manageFolderStatus": "Actualizando carpetas",
-      "send_capture_to_appStatus": "Enviando captura de pantalla…"
+      "send_capture_to_appStatus": "Enviando a la aplicación…"
     },
     "turn": {
       "reasoning": "Razonamiento",
@@ -8387,7 +8387,12 @@
       "pasteUnavailableBody": "El pegado automático no está disponible. Pulsa {{pasteKey}} para pegar manualmente.",
       "pasteNotReadBody": "Haz clic en el cuadro de chat en {{target}} y pulsa {{pasteKey}}.",
       "pasteFailedBody": "El pegado automático falló. Pulsa {{pasteKey}} para pegar tu captura.",
-      "activationFailedBody": "No se pudo cambiar a {{target}}. Pulsa {{pasteKey}} para pegar tu captura allí."
+      "activationFailedBody": "No se pudo cambiar a {{target}}. Pulsa {{pasteKey}} para pegar tu captura allí.",
+      "textCopiedTitle": "Mensaje copiado",
+      "textCopiedBody": "Pulsa {{pasteKey}} en cualquier aplicación para pegar tu mensaje.",
+      "textOpenedBody": "Mensaje copiado al portapapeles. Pulsa {{pasteKey}} en {{target}} para pegarlo.",
+      "textActivationFailedBody": "No se pudo traer {{target}} al frente. Pulsa {{pasteKey}} allí para pegar tu mensaje.",
+      "textPasteFailedBody": "El mensaje está en tu portapapeles. Pulsa {{pasteKey}} para pegarlo."
     },
     "assistantDefaultPrompt": "Mira esta captura de pantalla."
   }

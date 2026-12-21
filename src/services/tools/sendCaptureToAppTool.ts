@@ -2,6 +2,7 @@ import type { ToolDefinition, ToolResult } from "./ToolRegistry";
 
 export interface ScreenHandoffDeps {
   getActiveCaptureId: () => string | null;
+  hasCurrentTurnCapture?: () => boolean;
   getAutoSubmit: () => boolean;
   getNewChat?: () => boolean;
 }
@@ -62,10 +63,13 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
 
       try {
         const captureId = deps.getActiveCaptureId();
+        const attachedToCurrentTurn = deps.hasCurrentTurnCapture
+          ? deps.hasCurrentTurnCapture()
+          : Boolean(captureId);
         const includeScreenshot =
           typeof args.include_screenshot === "boolean"
             ? args.include_screenshot
-            : Boolean(captureId);
+            : attachedToCurrentTurn;
         if (!includeScreenshot && !prompt) {
           return {
             success: false,

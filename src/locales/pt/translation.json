@@ -5914,7 +5914,7 @@
       "delete_skillStatus": "Excluindo habilidade…",
       "manageFolderName": "Gerenciar pasta",
       "manageFolderStatus": "Atualizando pastas",
-      "send_capture_to_appStatus": "Enviando captura de tela…"
+      "send_capture_to_appStatus": "Enviando para o aplicativo…"
     },
     "turn": {
       "reasoning": "Raciocínio",
@@ -8393,7 +8393,12 @@
       "pasteUnavailableBody": "Colagem automática indisponível. Pressione {{pasteKey}} para colar manualmente.",
       "pasteNotReadBody": "Clique na caixa de chat em {{target}} e pressione {{pasteKey}}.",
       "pasteFailedBody": "A colagem automática falhou. Pressione {{pasteKey}} para colar sua captura.",
-      "activationFailedBody": "Não foi possível alternar para {{target}}. Pressione {{pasteKey}} para colar sua captura lá."
+      "activationFailedBody": "Não foi possível alternar para {{target}}. Pressione {{pasteKey}} para colar sua captura lá.",
+      "textCopiedTitle": "Mensagem copiada",
+      "textCopiedBody": "Pressione {{pasteKey}} em qualquer aplicativo para colar sua mensagem.",
+      "textOpenedBody": "Mensagem copiada para a área de transferência. Pressione {{pasteKey}} em {{target}} para colar.",
+      "textActivationFailedBody": "Não foi possível trazer {{target}} para frente. Pressione {{pasteKey}} lá para colar sua mensagem.",
+      "textPasteFailedBody": "A mensagem está na área de transferência. Pressione {{pasteKey}} para colar."
     },
     "assistantDefaultPrompt": "Olhe esta captura de tela."
   }

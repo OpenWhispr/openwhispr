@@ -117,7 +117,7 @@ static BOOL IsWindowCloaked(HWND hwnd) {
     static DwmGetWindowAttributeFn pDwmGetWindowAttribute = NULL;
     if (!initialized) {
         initialized = TRUE;
-        HMODULE dwm = LoadLibraryA("dwmapi.dll");
+        HMODULE dwm = LoadLibraryExA("dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (dwm) {
             pDwmGetWindowAttribute = (DwmGetWindowAttributeFn)GetProcAddress(dwm, "DwmGetWindowAttribute");
         }

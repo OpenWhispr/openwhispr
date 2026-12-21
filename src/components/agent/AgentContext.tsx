@@ -130,7 +130,7 @@ export function AttachedScreenLightbox({
       aria-modal="true"
       aria-label={title}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-2 z-50 flex items-center justify-center rounded-3xl bg-black/75 p-4 backdrop-blur-sm"
     >
       <div
         onClick={(event) => event.stopPropagation()}

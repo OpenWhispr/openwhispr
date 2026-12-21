@@ -387,6 +387,7 @@ class AgentWindowManager {
     this.pending = null;
     this.layout = "pill";
     this.wide = false;
+    this.contentHeight = 0;
     this.keyboardFocus = false;
     this.inputRegion?.stop();
     this.inputRegion = null;
@@ -394,6 +395,7 @@ class AgentWindowManager {
     clearTimeout(this.linuxFocusRetry);
     this._applyVoiceState("idle");
     this.windowManager.annotateWindow?.dismissAssistantAttach?.();
+    this.windowManager.annotateWindow?.clearAttachedCapture?.();
   }
 
   _send(channel, payload, isCurrent) {

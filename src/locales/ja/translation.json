@@ -2502,7 +2502,7 @@
         "description": "マイク入力、効果音、メディア再生の制御"
       },
       "annotateHotkey": {
-        "title": "画面注釈ホットキー",
+        "title": "画面注釈ショートカット",
         "description": "話しながら画面上の気になる箇所を丸で囲み、注釈付きのキャプチャをAIエージェントに直接送信します",
         "enableLabel": "画面注釈を有効にする",
         "enableDescription": "ショートカットで画面を固定し、ディクテーションしながら UI 要素を丸で囲んで、Claude、ChatGPT、Gemini、Antigravity、Cursor、Grok に直接送信します",
@@ -5884,7 +5884,7 @@
       "delete_skillStatus": "スキルを削除中…",
       "manageFolderName": "フォルダを管理",
       "manageFolderStatus": "フォルダを更新中",
-      "send_capture_to_appStatus": "スクリーンショットを送信中…"
+      "send_capture_to_appStatus": "アプリに送信中…"
     },
     "turn": {
       "reasoning": "推論",
@@ -8363,7 +8363,12 @@
       "pasteUnavailableBody": "自動貼り付けは利用できません。{{pasteKey}} を押して手動で貼り付けてください。",
       "pasteNotReadBody": "{{target}}のチャット入力欄をクリックして{{pasteKey}}を押してください。",
       "pasteFailedBody": "自動貼り付けに失敗しました。{{pasteKey}} を押してスクリーンショットを貼り付けてください。",
-      "activationFailedBody": "{{target}} に切り替えられませんでした。{{pasteKey}} を押してそこにスクリーンショットを貼り付けてください。"
+      "activationFailedBody": "{{target}} に切り替えられませんでした。{{pasteKey}} を押してそこにスクリーンショットを貼り付けてください。",
+      "textCopiedTitle": "メッセージをコピーしました",
+      "textCopiedBody": "任意のアプリで {{pasteKey}} を押してメッセージを貼り付けてください。",
+      "textOpenedBody": "メッセージをクリップボードにコピーしました。{{target}} で {{pasteKey}} を押して貼り付けてください。",
+      "textActivationFailedBody": "{{target}} を最前面に表示できませんでした。そこで {{pasteKey}} を押してメッセージを貼り付けてください。",
+      "textPasteFailedBody": "メッセージはクリップボードにあります。{{pasteKey}} を押して貼り付けてください。"
     },
     "assistantDefaultPrompt": "このスクリーンショットを見てください。"
   }

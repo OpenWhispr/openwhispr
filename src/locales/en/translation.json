@@ -3274,7 +3274,7 @@
         "description": "Microphone input, dictation feedback cues, and media playback"
       },
       "annotateHotkey": {
-        "title": "Screen Annotation Hotkey",
+        "title": "Screen Annotation Shortcut",
         "description": "Circle anything on screen while speaking and send the annotated capture straight to your AI agent",
         "enableLabel": "Enable screen annotation",
         "enableDescription": "Freeze your screen on shortcut, circle UI elements while dictating, and route directly to Claude, ChatGPT, Gemini, Antigravity, Cursor, or Grok",
@@ -6254,7 +6254,7 @@
       "delete_skillStatus": "Deleting skill…",
       "manageFolderName": "Manage folder",
       "manageFolderStatus": "Updating folders",
-      "send_capture_to_appStatus": "Sending screenshot…"
+      "send_capture_to_appStatus": "Sending to app…"
     },
     "turn": {
       "reasoning": "Reasoning",
@@ -8363,7 +8363,12 @@
       "pasteUnavailableBody": "Automatic paste unavailable. Press {{pasteKey}} to paste manually.",
       "pasteNotReadBody": "Click the chat box in {{target}} and press {{pasteKey}}.",
       "pasteFailedBody": "Automatic paste failed. Press {{pasteKey}} to paste your screenshot.",
-      "activationFailedBody": "Couldn't switch to {{target}}. Press {{pasteKey}} to paste your screenshot there."
+      "activationFailedBody": "Couldn't switch to {{target}}. Press {{pasteKey}} to paste your screenshot there.",
+      "textCopiedTitle": "Message copied",
+      "textCopiedBody": "Press {{pasteKey}} in any app to paste your message.",
+      "textOpenedBody": "Message copied to clipboard. Press {{pasteKey}} inside {{target}} to paste.",
+      "textActivationFailedBody": "Could not bring {{target}} to the front. Press {{pasteKey}} there to paste your message.",
+      "textPasteFailedBody": "Message is on your clipboard. Press {{pasteKey}} to paste."
     },
     "assistantDefaultPrompt": "Look at this screenshot."
   }

@@ -238,7 +238,7 @@ function isBrowserWindow(win) {
   return false;
 }
 
-const EDGE_NON_PROFILE_SUFFIX_RE = /\b(search|bing|google|duckduckgo|yahoo)\b/i;
+const EDGE_PROFILE_SEGMENT_RE = /^(personal|work|profile\s+\d+|guest|inprivate|school)$/i;
 
 // The app or site a window title belongs to is its last part, before the browser's
 // own name: "Chat - Claude - Google Chrome" is Claude's, "claude - Google Search" is not.
@@ -249,14 +249,18 @@ function titleOwner(title) {
     .toLowerCase()
     .split(/\s+[-—–|]\s+/)
     .map((part) => part.trim());
-  const browserAt = parts.findIndex(
-    (part) => BROWSER_APP_TOKENS.has(part) || part.startsWith("microsoft edge")
-  );
+  let browserAt = -1;
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    if (BROWSER_APP_TOKENS.has(parts[i]) || parts[i].startsWith("microsoft edge")) {
+      browserAt = i;
+      break;
+    }
+  }
   const own = browserAt === -1 ? parts : parts.slice(0, browserAt);
   const isEdge = browserAt !== -1 && parts[browserAt].startsWith("microsoft edge");
   const last = own[own.length - 1] || "";
   const profileFallback =
-    isEdge && own.length >= 2 && !EDGE_NON_PROFILE_SUFFIX_RE.test(last)
+    isEdge && own.length >= 2 && EDGE_PROFILE_SEGMENT_RE.test(last)
       ? own[own.length - 2] || ""
       : "";
   return { name: last, profileFallback, inBrowser: browserAt !== -1 };
@@ -585,13 +589,17 @@ function matchAgentTargets(
 
   // Any other open terminal: one target per app, since its windows share a process.
   const offeredPids = new Set(targets.map((target) => target.pid).filter(Boolean));
+  const usedIds = new Set(targets.map((target) => target.id));
   for (const win of windows) {
     if (!isTerminalWindow(win) || !win.pid || offeredPids.has(win.pid)) continue;
     offeredPids.add(win.pid);
     const name = win.appName || t("annotate.targets.fallbackTerminal");
     const cliDef = detectCliAgent(win);
+    const baseId = `terminal:${win.bundleId || win.pid}`;
+    const id = usedIds.has(baseId) ? `${baseId}:${win.pid}` : baseId;
+    usedIds.add(id);
     targets.push({
-      id: `terminal:${win.bundleId || win.pid}`,
+      id,
       label: name,
       shortLabel: name,
       sublabel: t("annotate.targets.fallbackTerminal"),
@@ -720,20 +728,27 @@ function resolveTargetForAppQuery(targets = [], query = "") {
 }
 
 /**
+ * Collapse line breaks and strip control characters so text pasted into a
+ * terminal can never execute lines as shell commands.
+ */
+function sanitizeTerminalText(text) {
+  return typeof text === "string"
+    ? text
+        .replace(/\s*[\r\n\u2028\u2029\u0085]+\s*/g, " ")
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\x00-\x1f\x7f]/g, "")
+        .trim()
+    : "";
+}
+
+/**
  * Format a saved image path + spoken transcript for a terminal. Always one line:
  * the terminal may be a plain shell, where each pasted line would run as a command.
  * Returns { primaryText, followUpText } where followUpText is non-null when
  * splitting avoids Claude Code's long-paste collapse (#3602).
  */
 function formatTerminalPrompt(filePath, transcript, cliAgentId) {
-  const cleanTranscript =
-    typeof transcript === "string"
-      ? transcript
-          .replace(/\s*[\r\n\u2028\u2029\u0085]+\s*/g, " ")
-          // eslint-disable-next-line no-control-regex
-          .replace(/[\x00-\x1f\x7f]/g, "")
-          .trim()
-      : "";
+  const cleanTranscript = sanitizeTerminalText(transcript);
   const imageRef = cliAgentId === "gemini" ? `@${filePath}` : filePath;
   if (!cleanTranscript) return { primaryText: imageRef, followUpText: null };
 
@@ -801,11 +816,22 @@ function cliCommandName(cmdline) {
   if (!SCRIPT_RUNTIMES.has(command)) {
     const direct = matchCliToken(command);
     if (direct) return direct;
-    // If argv[0] started an absolute path with spaces, scan forward for the path segment end.
-    // A token starting with "/" or "-" starts a new argument, not a continuation of the path.
-    if (argv[0].startsWith("/")) {
+    // If argv[0] started an unquoted absolute path with spaces (not already a complete
+    // binary path like /usr/bin/vim), scan forward for the path segment end.
+    const rawArg0 = argv[0].replace(/^["']|["']$/g, "");
+    const looksLikeCompleteBin =
+      /^\/(?:usr\/(?:local\/)?)?s?bin\/[^/]+$/.test(rawArg0) ||
+      (rawArg0.startsWith("/") && fs.existsSync(rawArg0));
+    if (rawArg0.startsWith("/") && !looksLikeCompleteBin) {
       for (let i = 1; i < argv.length; i++) {
-        if (argv[i].startsWith("-") || argv[i].startsWith("/")) break;
+        if (
+          argv[i].startsWith("-") ||
+          argv[i].startsWith("/") ||
+          argv[i].startsWith("./") ||
+          argv[i].startsWith("../")
+        ) {
+          break;
+        }
         const seg = path.basename(argv[i].replace(/^["']|["']$/g, ""));
         if (SCRIPT_RUNTIMES.has(seg)) {
           command = seg;
@@ -1045,5 +1071,6 @@ module.exports = {
   matchAgentTargets,
   resolveTargetForAppQuery,
   formatTerminalPrompt,
+  sanitizeTerminalText,
   discoverRunningWindows,
 };

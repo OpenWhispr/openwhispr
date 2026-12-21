@@ -3108,7 +3108,7 @@
       "delete_skillStatus": "جارٍ حذف المهارة…",
       "manageFolderName": "إدارة المجلد",
       "manageFolderStatus": "جارٍ تحديث المجلدات",
-      "send_capture_to_appStatus": "جارٍ إرسال لقطة الشاشة…"
+      "send_capture_to_appStatus": "جارٍ الإرسال إلى التطبيق…"
     },
     "turn": {
       "reasoning": "الاستدلال",
@@ -6346,7 +6346,7 @@
         "description": "الميكروفون، نغمات الإملاء، والتحكم في تشغيل الوسائط"
       },
       "annotateHotkey": {
-        "title": "مفتاح اختصار التعليق على الشاشة",
+        "title": "اختصار التعليق على الشاشة",
         "description": "ضع دائرة حول أي شيء على الشاشة أثناء التحدث وأرسل اللقطة المعلَّمة مباشرةً إلى وكيل الذكاء الاصطناعي لديك",
         "enableLabel": "تفعيل التعليق على الشاشة",
         "enableDescription": "جمِّد الشاشة بمفتاح الاختصار، وضع دوائر حول عناصر الواجهة أثناء الإملاء، وأرسلها مباشرةً إلى Claude أو ChatGPT أو Gemini أو Antigravity أو Cursor أو Grok",
@@ -8953,7 +8953,12 @@
       "pasteUnavailableBody": "اللصق التلقائي غير متاح. اضغط {{pasteKey}} للصق يدويًا.",
       "pasteNotReadBody": "انقر داخل مربع الدردشة في {{target}} واضغط {{pasteKey}}.",
       "pasteFailedBody": "فشل اللصق التلقائي. اضغط {{pasteKey}} للصق لقطة الشاشة.",
-      "activationFailedBody": "تعذّر التبديل إلى {{target}}. اضغط {{pasteKey}} للصق لقطة الشاشة هناك."
+      "activationFailedBody": "تعذّر التبديل إلى {{target}}. اضغط {{pasteKey}} للصق لقطة الشاشة هناك.",
+      "textCopiedTitle": "تم نسخ الرسالة",
+      "textCopiedBody": "اضغط {{pasteKey}} في أي تطبيق للصق رسالتك.",
+      "textOpenedBody": "تم نسخ الرسالة إلى الحافظة. اضغط {{pasteKey}} داخل {{target}} للصقها.",
+      "textActivationFailedBody": "تعذّر إظهار {{target}} في المقدمة. اضغط {{pasteKey}} هناك للصق رسالتك.",
+      "textPasteFailedBody": "الرسالة موجودة في الحافظة. اضغط {{pasteKey}} للصقها."
     },
     "assistantDefaultPrompt": "انظر إلى لقطة الشاشة هذه."
   }

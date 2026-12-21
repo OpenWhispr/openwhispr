@@ -79,13 +79,23 @@ export function resolveInitialAnnotateTarget({
   };
 }
 
+const FORBIDDEN_CONTEXT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export function parseAnnotateTargetByContext(raw: string | null): Record<string, string> {
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, string>)
-      : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const valid = Object.entries(parsed).filter(
+      ([k, v]) =>
+        k.length > 0 && !FORBIDDEN_CONTEXT_KEYS.has(k) && typeof v === "string" && v.length > 0
+    );
+    const trimmed = valid.slice(Math.max(0, valid.length - MAX_REMEMBERED_CONTEXTS));
+    const clean: Record<string, string> = {};
+    for (const [k, v] of trimmed) {
+      clean[k] = v as string;
+    }
+    return clean;
   } catch {
     return {};
   }

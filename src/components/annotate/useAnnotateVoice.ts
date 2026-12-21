@@ -29,6 +29,7 @@ export function useAnnotateVoice() {
 
   const attemptRef = useRef<{ id: string; abandoned: boolean } | null>(null);
   const openingRef = useRef(false);
+  const recordingRef = useRef(false);
   const captureEndedRef = useRef(true);
   const pendingResolveRef = useRef<((result: AnnotateVoiceResult) => void) | null>(null);
   // Takes ended by mute or submit, in the order they were spoken.
@@ -78,6 +79,7 @@ export function useAnnotateVoice() {
     onError: () => fail("agentWindow.notices.transcriptionFailed"),
     onMicError: () => fail("agentWindow.notices.micUnavailable"),
     onCaptureEnd: () => {
+      recordingRef.current = false;
       captureEndedRef.current = true;
       if (attemptRef.current?.abandoned) report("idle");
     },
@@ -100,6 +102,7 @@ export function useAnnotateVoice() {
   }, [status, opening, report, settlePending]);
 
   const cancel = useCallback(() => {
+    recordingRef.current = false;
     if (attemptRef.current) attemptRef.current.abandoned = true;
     settlePending(EMPTY_TAKE);
     takesRef.current = [];
@@ -138,6 +141,7 @@ export function useAnnotateVoice() {
           if (started) cancelTake();
           return false;
         }
+        recordingRef.current = true;
         void playStartCue();
         return true;
       } catch {
@@ -161,9 +165,11 @@ export function useAnnotateVoice() {
   // sent to transcription, one still opening has heard nothing and is dropped.
   const endTake = useCallback(() => {
     if (openingRef.current) {
+      recordingRef.current = false;
       if (attemptRef.current) attemptRef.current.abandoned = true;
       cancelTake();
-    } else if (status === "recording" && !pendingResolveRef.current) {
+    } else if ((recordingRef.current || status === "recording") && !pendingResolveRef.current) {
+      recordingRef.current = false;
       takesRef.current.push(
         new Promise((resolve) => {
           pendingResolveRef.current = resolve;
@@ -177,7 +183,7 @@ export function useAnnotateVoice() {
   const toggleMute = useCallback(() => {
     if (streamingOnlyProvider) return;
     if (status === "transcribing") setResumeQueued((queued) => !queued);
-    else if (status === "recording" || openingRef.current) endTake();
+    else if (recordingRef.current || status === "recording" || openingRef.current) endTake();
     else void start({ queueIfBusy: true });
   }, [endTake, start, status, streamingOnlyProvider]);
 

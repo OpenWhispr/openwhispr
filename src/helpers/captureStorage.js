@@ -104,20 +104,20 @@ function removeCapturesDirectory() {
 function sweepStaleZoomFiles(outputDir, maxAgeMs = ZOOM_TEMP_MAX_AGE_MS) {
   try {
     if (!fs.existsSync(outputDir)) return;
-    const cutoff = Date.now() - maxAgeMs;
+    const cutoff = maxAgeMs == null ? null : Date.now() - maxAgeMs;
     for (const entry of fs.readdirSync(outputDir)) {
       if (!entry.startsWith("zoom-") || !entry.endsWith(".png")) continue;
       const fullPath = path.join(outputDir, entry);
       try {
         const stat = fs.lstatSync(fullPath);
-        if (stat.isFile() && stat.mtimeMs < cutoff) fs.unlinkSync(fullPath);
+        if (stat.isFile() && (cutoff == null || stat.mtimeMs < cutoff)) fs.unlinkSync(fullPath);
       } catch {}
     }
   } catch {}
 }
 
 function clearZoomTempFiles(outputDir = path.join(getUserTempDir(), ZOOM_TEMP_SUBDIR)) {
-  sweepStaleZoomFiles(outputDir, -1);
+  sweepStaleZoomFiles(outputDir, null);
 }
 
 function sweepOrphanCaptureFiles(

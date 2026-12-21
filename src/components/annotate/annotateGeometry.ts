@@ -542,6 +542,8 @@ export function drawStrokesOnContext(
   }
 
   for (const stroke of strokes) {
+    const minPoints = stroke.tool === "circle" ? 1 : 2;
+    if (stroke.points.length < minPoints) continue;
     const lineWidth = stroke.widthPx * widthScale;
 
     // Soft white outer halo ensures high contrast on both dark IDEs and light pages.
@@ -580,40 +582,45 @@ function renderExportPngWithinBudget(
     const canvas = document.createElement("canvas");
     canvas.width = outWidth;
     canvas.height = outHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas 2D context unavailable");
+    try {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas 2D context unavailable");
 
-    ctx.drawImage(
-      img,
-      cropRect.x,
-      cropRect.y,
-      cropRect.width,
-      cropRect.height,
-      0,
-      0,
-      outWidth,
-      outHeight
-    );
+      ctx.drawImage(
+        img,
+        cropRect.x,
+        cropRect.y,
+        cropRect.width,
+        cropRect.height,
+        0,
+        0,
+        outWidth,
+        outHeight
+      );
 
-    // Never bake the dark spotlight veil into the exported PNG so vision models
-    // keep full legibility across surrounding UI labels.
-    const scaledCrop: PixelRect = {
-      x: cropRect.x * scale,
-      y: cropRect.y * scale,
-      width: outWidth,
-      height: outHeight,
-    };
-    drawStrokesOnContext(ctx, strokes, fullWidth * scale, fullHeight * scale, {
-      spotlight: false,
-      cropRect: scaledCrop,
-    });
+      // Never bake the dark spotlight veil into the exported PNG so vision models
+      // keep full legibility across surrounding UI labels.
+      const scaledCrop: PixelRect = {
+        x: cropRect.x * scale,
+        y: cropRect.y * scale,
+        width: outWidth,
+        height: outHeight,
+      };
+      drawStrokesOnContext(ctx, strokes, fullWidth * scale, fullHeight * scale, {
+        spotlight: false,
+        cropRect: scaledCrop,
+      });
 
-    const exported = canvas.toDataURL("image/png");
-    const commaIdx = exported.indexOf(",");
-    const pngBase64 = commaIdx >= 0 ? exported.slice(commaIdx + 1) : exported;
-    best = { pngBase64, width: outWidth, height: outHeight };
-    const approxBytes = Math.floor((pngBase64.length * 3) / 4);
-    if (approxBytes <= maxBytes) break;
+      const exported = canvas.toDataURL("image/png");
+      const commaIdx = exported.indexOf(",");
+      const pngBase64 = commaIdx >= 0 ? exported.slice(commaIdx + 1) : exported;
+      best = { pngBase64, width: outWidth, height: outHeight };
+      const approxBytes = Math.floor((pngBase64.length * 3) / 4);
+      if (approxBytes <= maxBytes) break;
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
   return best;
 }

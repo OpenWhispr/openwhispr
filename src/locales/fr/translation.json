@@ -3280,7 +3280,7 @@
         "description": "Entrée microphone, signaux sonores de dictée et lecture multimédia"
       },
       "annotateHotkey": {
-        "title": "Raccourci d'annotation d'écran",
+        "title": "Raccourci d’annotation d’écran",
         "description": "Entourez n'importe quel élément à l'écran tout en parlant et envoyez la capture annotée directement à votre agent IA",
         "enableLabel": "Activer l'annotation d'écran",
         "enableDescription": "Figez l'écran avec le raccourci, entourez des éléments de l'interface en dictant et envoyez le tout directement à Claude, ChatGPT, Gemini, Antigravity, Cursor ou Grok",
@@ -6284,7 +6284,7 @@
       "delete_skillStatus": "Suppression de la compétence…",
       "manageFolderName": "Gérer le dossier",
       "manageFolderStatus": "Mise à jour des dossiers",
-      "send_capture_to_appStatus": "Envoi de la capture d’écran…"
+      "send_capture_to_appStatus": "Envoi vers l’application…"
     },
     "turn": {
       "reasoning": "Raisonnement",
@@ -8393,7 +8393,12 @@
       "pasteUnavailableBody": "Collage automatique indisponible. Appuyez sur {{pasteKey}} pour coller manuellement.",
       "pasteNotReadBody": "Cliquez dans la zone de saisie de {{target}} et appuyez sur {{pasteKey}}.",
       "pasteFailedBody": "Le collage automatique a échoué. Appuyez sur {{pasteKey}} pour coller votre capture.",
-      "activationFailedBody": "Impossible de passer à {{target}}. Appuyez sur {{pasteKey}} pour y coller votre capture."
+      "activationFailedBody": "Impossible de passer à {{target}}. Appuyez sur {{pasteKey}} pour y coller votre capture.",
+      "textCopiedTitle": "Message copié",
+      "textCopiedBody": "Appuyez sur {{pasteKey}} dans n’importe quelle application pour coller votre message.",
+      "textOpenedBody": "Message copié dans le presse-papiers. Appuyez sur {{pasteKey}} dans {{target}} pour le coller.",
+      "textActivationFailedBody": "Impossible d’afficher {{target}} au premier plan. Appuyez sur {{pasteKey}} dedans pour coller votre message.",
+      "textPasteFailedBody": "Le message est dans le presse-papiers. Appuyez sur {{pasteKey}} pour le coller."
     },
     "assistantDefaultPrompt": "Regarde cette capture d’écran."
   }

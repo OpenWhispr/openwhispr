@@ -224,4 +224,42 @@ test("send_capture_to_app forwards active captureId and reports sent vs awaiting
   };
   await tool.execute({ target: "Antigravity", prompt: "Fresh thread", new_chat: true });
   assert.equal(calls.at(-1).newChat, true);
+
+  // Prior-turn stashed capture never leaks onto a later turn's text-only request when
+  // hasCurrentTurnCapture() is false, unless include_screenshot: true is explicitly passed.
+  let currentTurnHasCapture = false;
+  const scopedTool = createSendCaptureToAppTool({
+    getActiveCaptureId: () => "cap-prev-turn",
+    hasCurrentTurnCapture: () => currentTurnHasCapture,
+    getAutoSubmit: () => false,
+  });
+  nextResult = {
+    success: true,
+    delivered: true,
+    autoSubmitted: false,
+    targetLabel: "Gemini",
+    mode: "text-only",
+  };
+  const laterTextOnly = await scopedTool.execute({
+    target: "Gemini",
+    prompt: "Write an ISO date regex",
+  });
+  assert.equal(laterTextOnly.success, true);
+  assert.equal(calls.at(-1).includeScreenshot, false);
+  assert.equal(calls.at(-1).captureId, null);
+
+  nextResult = {
+    success: true,
+    delivered: true,
+    autoSubmitted: false,
+    targetLabel: "Gemini",
+    mode: "image-then-text",
+  };
+  await scopedTool.execute({
+    target: "Gemini",
+    prompt: "Send that screenshot too",
+    include_screenshot: true,
+  });
+  assert.equal(calls.at(-1).includeScreenshot, true);
+  assert.equal(calls.at(-1).captureId, "cap-prev-turn");
 });
