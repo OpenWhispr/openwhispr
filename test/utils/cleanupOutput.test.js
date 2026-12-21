@@ -163,3 +163,124 @@ test("the wider check accepts ordinary cleanup, including modest growth", async 
     assert.doesNotThrow(() => assertPlausibleCleanupOutput(raw, output), output);
   }
 });
+
+test("cleanup rejects mid-sentence dictionary prompt-copy leaks", async () => {
+  const { assertValidCleanupOutput } = await import("../../src/utils/cleanupOutput.ts");
+  const raw =
+    "But we need to think about this because it doesn't make sense that the app is selected, but it says you can search open or installed websites or type in a URL.";
+
+  // Exact regression: model latched onto "open" -> "OpenWhispr" and copied the dictionary list.
+  assert.throws(
+    () =>
+      assertValidCleanupOutput(
+        raw,
+        "But we need to think about this because it doesn't make sense that the app is selected, but it says you can search OpenWhispr, Review this PR, Post a PR approval message, or type in a URL.",
+        { dictionaryLists: [["OpenWhispr", "Review this PR", "Post a PR approval message"]] }
+      ),
+    {
+      code: "CLEANUP_OUTPUT_INVALID",
+      messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+    }
+  );
+
+  // Two-word personal dictionary list leak without snippets.
+  assert.throws(
+    () =>
+      assertValidCleanupOutput(
+        raw,
+        "But we need to think about this because it doesn't make sense that the app is selected, but it says you can search OpenWhispr, Parakeet, or type in a URL.",
+        { dictionaryLists: [["OpenWhispr", "Parakeet", "Electron"]] }
+      ),
+    {
+      code: "CLEANUP_OUTPUT_INVALID",
+      messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+    }
+  );
+
+  // Shared team dictionary JSON-formatted leak and curly-quoted / semicolon / CJK / symbol-suffixed leaks.
+  for (const [leakedOutput, list] of [
+    ['We should deploy this to ["GCP","SOTA","SOC2"] soon.', ["GCP", "SOTA", "SOC2", "Orukeet"]],
+    ["We should check “OpenWhispr”, “Parakeet” soon.", ["OpenWhispr", "Parakeet"]],
+    ["We should check OpenWhispr; Parakeet soon.", ["OpenWhispr", "Parakeet"]],
+    ["We should check C++, C# soon.", ["C++", "C#"]],
+    ["We should check C++, Rust soon.", ["C++", "Rust"]],
+    ["我们应该检查超微、英伟达显卡。", ["超微", "英伟达"]],
+  ]) {
+    assert.throws(
+      () =>
+        assertValidCleanupOutput(
+          "we should deploy this to our cloud environment soon",
+          leakedOutput,
+          {
+            dictionaryLists: [list],
+          }
+        ),
+      {
+        code: "CLEANUP_OUTPUT_INVALID",
+        messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+      },
+      leakedOutput
+    );
+  }
+});
+
+test("cleanup allows legitimate consecutive dictionary terms, phonetic repairs, and stays fast on long inputs", async () => {
+  const { assertValidCleanupOutput } = await import("../../src/utils/cleanupOutput.ts");
+
+  for (const [raw, output, list] of [
+    [
+      "we support gcp, sota, and soc2 in production",
+      "We support GCP, SOTA, and SOC2 in production.",
+      ["GCP", "SOTA", "SOC2"],
+    ],
+    [
+      "we use open whisper, parakeet, and electron",
+      "We use OpenWhispr, Parakeet, and Electron.",
+      ["OpenWhispr", "Parakeet", "Electron"],
+    ],
+    [
+      "open whisper is fast and parakeet runs locally",
+      "OpenWhispr is fast. Parakeet runs locally.",
+      ["OpenWhispr", "Parakeet"],
+    ],
+    // Single phonetic/acronym/CJK-homophone STT repair inside a consecutive dictionary list.
+    [
+      "we deploy to gcb, aws, and azure",
+      "We deploy to GCP, AWS, and Azure.",
+      ["GCP", "AWS", "Azure"],
+    ],
+    [
+      "we use cloud, cursor, and vercel",
+      "We use Claude, Cursor, and Vercel.",
+      ["Claude", "Cursor", "Vercel"],
+    ],
+    [
+      "we deploy with docker, engine x, and kubernetes",
+      "We deploy with Docker, Nginx, and Kubernetes.",
+      ["Docker", "Nginx", "Kubernetes"],
+    ],
+    ["我们使用阿里运、腾讯", "我们使用阿里云、腾讯。", ["阿里云", "腾讯"]],
+    // Diacritics, German ß, CJK substrings.
+    ["send my cafe, resume, and notes", "Send my Café, Résumé, and notes.", ["Café", "Résumé"]],
+    ["visit Friedrich Strasse, Zurich", "Visit Friedrich Straße, Zürich.", ["Straße", "Zürich"]],
+    ["使用超微处理器和英伟达显卡", "使用超微、英伟达显卡。", ["超微", "英伟达"]],
+    // Multi-word dictionary entry must not match across sentence boundaries.
+    ["leave it open. saw, code it", "Leave it open. Source, code it.", ["Open Source", "Code"]],
+  ]) {
+    assert.doesNotThrow(
+      () => assertValidCleanupOutput(raw, output, { dictionaryLists: [list] }),
+      output
+    );
+  }
+
+  // Performance regression guard: 2,000-word dictation with 200 consecutive grounded terms must stay fast.
+  const dict200 = Array.from({ length: 200 }, (_, i) => `CustomTerm${String(i).padStart(3, "0")}`);
+  const filler = Array.from({ length: 1800 }, (_, i) => `word${i}`).join(" ");
+  const longRaw = `${filler} ${dict200.join(", ")}`;
+  const longOutput = `${filler} ${dict200.join(", ")}.`;
+  const startMs = performance.now();
+  assert.doesNotThrow(() =>
+    assertValidCleanupOutput(longRaw, longOutput, { dictionaryLists: [dict200] })
+  );
+  assert.ok(performance.now() - startMs < 500, "validation must stay linear on long inputs");
+});

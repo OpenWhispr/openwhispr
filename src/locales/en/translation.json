@@ -1323,6 +1323,7 @@
         "providerKeyMissing": "No API key is set for your transcription provider. Add it in Settings → Speech to Text.",
         "cleanupTruncated": "The AI model ran out of room before it finished cleaning up your dictation.",
         "cleanupDuplicated": "AI cleanup repeated the transcript. The original text was kept.",
+        "cleanupDictionaryLeak": "AI cleanup inserted unrelated dictionary terms. The original text was kept.",
         "cleanupEmptyReply": "The AI model returned an empty reply instead of the cleaned-up dictation.",
         "micPermissionDenied": "Please grant microphone permission in your system settings and try again.",
         "micNotFound": "No microphone was detected. Please connect a microphone and try again.",

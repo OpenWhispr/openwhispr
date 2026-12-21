@@ -30,7 +30,7 @@ let cachedMatcher: SnippetMatcher | null = null;
 // triggers like "İmza" never matched. Folding İ to a plain "i" gives Map
 // keys a canonical form, and matching İ/ı explicitly in the pattern lets the
 // regex find them in the transcript.
-function foldCapitalIDot(value: string): string {
+export function foldCapitalIDot(value: string): string {
   return value.replace(/İ/g, "i");
 }
 
@@ -344,6 +344,210 @@ export function expandSnippets(
   });
 }
 
+export const SHARED_WORD_SEGMENTER = new Intl.Segmenter("und", { granularity: "word" });
+const CJK_OR_HANGUL_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const COMBINING_MARKS_RE = /\p{M}+/gu;
+const LEADING_SIGIL_RE = /^([@/#$])/;
+const TRAILING_SIGIL_RE = /([+#]+)$/;
+const MAX_FUZZY_TARGET_CHARS = 64;
+const levenshteinRow = new Int32Array(MAX_FUZZY_TARGET_CHARS + 1);
+
+function foldLexicalText(text: string): string {
+  return foldCapitalIDot(text.normalize("NFKC"))
+    .replace(/ı/g, "i")
+    .replace(/ß/g, "ss")
+    .normalize("NFKD")
+    .replace(COMBINING_MARKS_RE, "")
+    .toLowerCase();
+}
+
+function lexicalWords(text: string): string[] {
+  const normalized = foldLexicalText(text).replace(/['’]/gu, "").replace(/\p{P}/gu, " ");
+  return Array.from(SHARED_WORD_SEGMENTER.segment(normalized))
+    .filter((segment) => segment.isWordLike)
+    .map((segment) => segment.segment);
+}
+
+// Banded Levenshtein distance with early exit once every cell in a row exceeds
+// `maxEdits`. Uses a single reusable Int32Array so hot loops allocate nothing.
+function boundedLevenshtein(a: string, b: string, maxEdits: number): number {
+  if (a === b) return 0;
+  if (a.length > b.length) [a, b] = [b, a];
+  if (b.length - a.length > maxEdits) return maxEdits + 1;
+  if (a.length === 0) return b.length;
+
+  for (let i = 0; i <= a.length; i++) levenshteinRow[i] = i;
+  for (let j = 1; j <= b.length; j++) {
+    let diag = levenshteinRow[0];
+    levenshteinRow[0] = j;
+    let rowMin = j;
+    const bj = b.charCodeAt(j - 1);
+    for (let i = 1; i <= a.length; i++) {
+      const nextDiag = levenshteinRow[i];
+      const cost = a.charCodeAt(i - 1) === bj ? 0 : 1;
+      const value = Math.min(levenshteinRow[i] + 1, levenshteinRow[i - 1] + 1, diag + cost);
+      levenshteinRow[i] = value;
+      if (value < rowMin) rowMin = value;
+      diag = nextDiag;
+    }
+    if (rowMin > maxEdits) return maxEdits + 1;
+  }
+  return levenshteinRow[a.length];
+}
+
+function hasExplicitSigilMatch(foldedSource: string, trimmedTarget: string): boolean {
+  const leading = LEADING_SIGIL_RE.exec(trimmedTarget);
+  const trailing = TRAILING_SIGIL_RE.exec(trimmedTarget);
+  if (!leading && !trailing) return true;
+  return foldedSource.includes(foldLexicalText(trimmedTarget));
+}
+
+export interface LexicalMatcher {
+  /** Whether `targetPhrase` has a verbatim or close STT-spelling match in the source text. */
+  hasMatch(targetPhrase: string): boolean;
+  /**
+   * Like `hasMatch`, but marks the matched word span as consumed so repeated
+   * hallucinations cannot double-ground against the same spoken span.
+   */
+  consumeMatch(targetPhrase: string): boolean;
+}
+
+/**
+ * Pre-tokenizes `sourceText` once for repeated lexical grounding checks
+ * (avoiding repeated Intl.Segmenter passes on long dictations).
+ */
+export function createLexicalMatcher(sourceText: string): LexicalMatcher {
+  const foldedSource = foldLexicalText(sourceText);
+  const sourceWords = lexicalWords(sourceText);
+  const sourceCompact = sourceWords.join("");
+  const consumed = new Uint8Array(sourceWords.length);
+  let compactConsumedFrom = 0;
+
+  const findAndOptionallyConsume = (targetPhrase: string, markConsumed: boolean): boolean => {
+    const trimmed = targetPhrase.trim();
+    if (!trimmed || !foldedSource) return false;
+    if (!hasExplicitSigilMatch(foldedSource, trimmed)) return false;
+
+    const targetWords = lexicalWords(trimmed);
+    const targetJoined = targetWords.join("");
+    if (!targetJoined) {
+      return foldedSource.includes(foldLexicalText(trimmed));
+    }
+    if (sourceWords.length === 0) return false;
+
+    // CJK/Hangul scripts have no spaces and Intl.Segmenter("und") can split
+    // compounds or attached Korean particles differently from the target term.
+    if (CJK_OR_HANGUL_RE.test(targetJoined)) {
+      const idx = sourceCompact.indexOf(targetJoined, markConsumed ? compactConsumedFrom : 0);
+      if (idx !== -1) {
+        if (markConsumed) compactConsumedFrom = idx + targetJoined.length;
+        return true;
+      }
+    }
+
+    const maxWindow = Math.min(
+      sourceWords.length,
+      targetWords.length === 1
+        ? Math.min(5, Math.max(3, targetJoined.length))
+        : targetWords.length + 2
+    );
+    const fuzzyMinWindow = Math.max(1, targetWords.length - 1);
+    const allowFuzzy = targetJoined.length >= 5 && targetJoined.length <= MAX_FUZZY_TARGET_CHARS;
+
+    for (let start = 0; start < sourceWords.length; start++) {
+      if (markConsumed && consumed[start]) continue;
+      let joined = "";
+      const endLimit = Math.min(sourceWords.length, start + maxWindow);
+      for (let end = start; end < endLimit; end++) {
+        if (markConsumed && consumed[end]) break;
+        joined += sourceWords[end];
+        const windowLen = end - start + 1;
+        const isExact =
+          joined === targetJoined ||
+          (targetJoined.length >= 2 &&
+            windowLen === targetWords.length &&
+            joined === `${targetJoined}s`);
+        if (isExact) {
+          if (markConsumed) {
+            for (let k = start; k <= end; k++) consumed[k] = 1;
+          }
+          return true;
+        }
+        if (!allowFuzzy || windowLen < fuzzyMinWindow) continue;
+        if (joined.length > MAX_FUZZY_TARGET_CHARS) continue;
+        const minLen = Math.min(joined.length, targetJoined.length);
+        const maxEdits = Math.floor(minLen * 0.25);
+        if (maxEdits < 1 || Math.abs(joined.length - targetJoined.length) > maxEdits) continue;
+        if (boundedLevenshtein(joined, targetJoined, maxEdits) <= maxEdits) {
+          if (markConsumed) {
+            for (let k = start; k <= end; k++) consumed[k] = 1;
+          }
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  return {
+    hasMatch: (targetPhrase: string) => findAndOptionallyConsume(targetPhrase, false),
+    consumeMatch: (targetPhrase: string) => findAndOptionallyConsume(targetPhrase, true),
+  };
+}
+
+// Whether `sourceText` contains a verbatim or close STT-spelling match for
+// `targetPhrase` (e.g. "open whisper" -> "OpenWhispr", "my calandly" -> "my Calendly").
+export function hasPlausibleLexicalMatch(sourceText: string, targetPhrase: string): boolean {
+  return createLexicalMatcher(sourceText).hasMatch(targetPhrase);
+}
+
+interface MatchedSnippetOccurrence {
+  match: string;
+  replacement: string;
+  start: number;
+  end: number;
+}
+
+function collectSnippetMatches(
+  text: string,
+  matcher: SnippetMatcher
+): { normalized: string; items: MatchedSnippetOccurrence[] } {
+  const normalized = text.normalize("NFC");
+  const items: MatchedSnippetOccurrence[] = [];
+  for (const found of normalized.matchAll(matcher.regex)) {
+    const replacement = resolveReplacement(found[0], matcher.replacements);
+    if (replacement === undefined) continue;
+    items.push({
+      match: found[0],
+      replacement,
+      start: found.index,
+      end: found.index + found[0].length,
+    });
+  }
+  return { normalized, items };
+}
+
+/**
+ * Distinct snippet trigger phrases that already match inside `text`.
+ * Passed on-demand to cleanup so Tone & Style or UK/US spelling rules do not
+ * rewrite an embedded spoken trigger (e.g. "my sig" -> "my signature"), while
+ * keeping unspoken triggers completely out of LLM system prompts.
+ */
+export function matchedSnippetTriggers(text: string, snippets?: Snippet[] | null): string[] {
+  if (!text) return [];
+  const matcher = getMatcher(snippets);
+  if (!matcher) return [];
+  const seen = new Set<string>();
+  const matched: string[] = [];
+  for (const item of collectSnippetMatches(text, matcher).items) {
+    const key = dictionaryWordKey(item.match);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    matched.push(item.match);
+  }
+  return matched;
+}
+
 // Cleanup can change the surrounding prose and casing, but it must preserve
 // the saved text each spoken trigger will insert, in order and with repeats.
 export function preservesSnippetExpansions(
@@ -353,15 +557,99 @@ export function preservesSnippetExpansions(
 ): boolean {
   const matcher = getMatcher(snippets);
   if (!matcher) return true;
-  const replacementsIn = (text: string): string[] =>
-    Array.from(text.normalize("NFC").matchAll(matcher.regex), ([match]) =>
-      resolveReplacement(match, matcher.replacements)
-    ).filter((replacement) => replacement !== undefined);
-  const original = replacementsIn(spoken);
-  const candidate = replacementsIn(rewritten);
+  const original = collectSnippetMatches(spoken, matcher).items;
+  const candidate = collectSnippetMatches(rewritten, matcher).items;
   return (
     original.length === candidate.length &&
-    original.every((replacement, index) => replacement === candidate[index])
+    original.every((item, index) => item.replacement === candidate[index].replacement)
+  );
+}
+
+function containsWholeWords(haystack: string, needle: string): boolean {
+  const hWords = lexicalWords(haystack);
+  const nWords = lexicalWords(needle);
+  if (nWords.length === 0 || nWords.length > hWords.length) return false;
+  for (let i = 0; i <= hWords.length - nWords.length; i++) {
+    if (nWords.every((w, j) => hWords[i + j] === w)) return true;
+  }
+  return false;
+}
+
+/**
+ * Like `preservesSnippetExpansions`, but allows cleanup to repair a misheard
+ * trigger (e.g. "open whisper review" -> "OpenWhispr review") when the raw
+ * transcript contains a plausible lexical near-match outside already-matched
+ * triggers. Spoken triggers may never be dropped or reordered, and each
+ * newly-introduced trigger must consume its own unmasked spoken span.
+ */
+export function preservesOrGroundsSnippetExpansions(
+  spoken: string,
+  rewritten: string,
+  snippets?: Snippet[] | null
+): boolean {
+  const matcher = getMatcher(snippets);
+  if (!matcher) return true;
+
+  const original = collectSnippetMatches(spoken, matcher);
+  const candidate = collectSnippetMatches(rewritten, matcher);
+  if (original.items.length === 0 && candidate.items.length === 0) return true;
+
+  let originalIndex = 0;
+  const consumedOriginalIndexes = new Set<number>();
+  const newlyIntroduced: string[] = [];
+
+  for (const item of candidate.items) {
+    if (
+      originalIndex < original.items.length &&
+      item.replacement === original.items[originalIndex].replacement
+    ) {
+      consumedOriginalIndexes.add(originalIndex);
+      originalIndex++;
+      continue;
+    }
+
+    // Allow a shorter matched trigger (e.g. "review") to upgrade to a longer
+    // overlapping trigger (e.g. "OpenWhispr review") when the surrounding
+    // spoken context lexically grounds the full longer trigger.
+    if (
+      originalIndex < original.items.length &&
+      containsWholeWords(item.match, original.items[originalIndex].match)
+    ) {
+      const leftBound = originalIndex > 0 ? original.items[originalIndex - 1].end : 0;
+      const rightBound =
+        originalIndex + 1 < original.items.length
+          ? original.items[originalIndex + 1].start
+          : original.normalized.length;
+      const windowText = original.normalized.slice(leftBound, rightBound);
+      if (hasPlausibleLexicalMatch(windowText, item.match)) {
+        consumedOriginalIndexes.add(originalIndex);
+        originalIndex++;
+        continue;
+      }
+    }
+
+    newlyIntroduced.push(item.match);
+  }
+
+  if (originalIndex < original.items.length) return false;
+  if (newlyIntroduced.length === 0) return true;
+
+  // Split `spoken` into isolated segments around consumed triggers so words on
+  // opposite sides of a removed trigger cannot concatenate, and consume each
+  // matched span so one misheard phrase cannot ground multiple copies.
+  const segmentMatchers: LexicalMatcher[] = [];
+  let cursor = 0;
+  for (let i = 0; i < original.items.length; i++) {
+    if (!consumedOriginalIndexes.has(i)) continue;
+    const seg = original.normalized.slice(cursor, original.items[i].start);
+    if (seg.trim()) segmentMatchers.push(createLexicalMatcher(seg));
+    cursor = original.items[i].end;
+  }
+  const tail = original.normalized.slice(cursor);
+  if (tail.trim()) segmentMatchers.push(createLexicalMatcher(tail));
+
+  return newlyIntroduced.every((trigger) =>
+    segmentMatchers.some((segMatcher) => segMatcher.consumeMatch(trigger))
   );
 }
 
@@ -413,9 +701,9 @@ function sharedTiers(
 
 /**
  * Hint words in priority order: [personal + snippet triggers, space, workspace].
- * Snippet triggers rank with personal words so they survive both the STT prompt
- * and the cleanup-model suffix. The personal tier is returned as saved (no
- * dedupe) so a list without shared words is exactly what it always was.
+ * Snippet triggers rank with personal words for STT hints and spelling
+ * preservation. The personal tier is returned as saved (no dedupe) so a list
+ * without shared words is exactly what it always was.
  */
 export function getDictionaryHintTiers(settings?: DictionaryHintSettings | null): string[][] {
   const dictionary = getPersonalDictionaryWords(settings);
@@ -428,8 +716,8 @@ export function getDictionaryHintTiers(settings?: DictionaryHintSettings | null)
 }
 
 /**
- * Dictionary words plus snippet triggers — the hint list fed to the STT
- * prompt and cleanup-model dictionary suffix so triggers survive both.
+ * Dictionary words plus snippet triggers — the hint list fed to STT prompts
+ * and spelling preservation (LLM system prompts omit unspoken snippet triggers).
  */
 export function getDictionaryHintWords(settings?: DictionaryHintSettings | null): string[] {
   return getDictionaryHintTiers(settings).flat();
@@ -553,15 +841,15 @@ export function getLlmDictionaryWords(
 }
 
 /**
- * Splits a dictionary word list into the user's own words (personal words and
- * snippet triggers) and the teammates' words it carries, so a prompt can quote
- * the shared ones as data. A word in both counts as personal, as dedupe does.
+ * Splits a dictionary word list into the user's own personal words and the
+ * teammates' words it carries, so a prompt can quote the shared ones as data.
+ * A word in both counts as personal, as dedupe does.
  */
 export function splitSharedDictionaryWords(
   words: readonly string[],
   settings?: DictionaryHintSettings | null
 ): { personal: string[]; shared: string[] } {
-  const [personalTier, space, workspace] = getDictionaryHintTiers(settings);
+  const [personalTier, space, workspace] = effectiveTiers(settings);
   const personalKeys = new Set(personalTier.map(dictionaryWordKey));
   const sharedKeys = new Set([...space, ...workspace].map(dictionaryWordKey));
   const personal: string[] = [];
@@ -581,9 +869,9 @@ export interface CloudDictionaryFields {
 
 /**
  * The dictionary fields of an OpenWhispr Cloud LLM request: the user's own
- * words (and snippet triggers) in `customDictionary`, as always, and teammates'
- * words in `sharedDictionary`, which the API quotes as data. The field is left
- * out when there are none, so a personal-only body is what it always was.
+ * words in `customDictionary`, and teammates' words in `sharedDictionary`,
+ * which the API quotes as data. The field is left out when there are none, so a
+ * personal-only body is what it always was.
  */
 export function toCloudDictionaryFields(
   words: readonly string[],
@@ -595,12 +883,28 @@ export function toCloudDictionaryFields(
     : { customDictionary: personal };
 }
 
-/** toCloudDictionaryFields for the LLM dictionary words, snippet triggers included. */
+/** toCloudDictionaryFields for the LLM dictionary words (personal + shared, no snippet triggers). */
 export function getCloudLlmDictionaryFields(
   settings: DictionaryHintSettings | null | undefined
 ): CloudDictionaryFields {
   return toCloudDictionaryFields(
-    getLlmDictionaryWords(settings, { includeTriggers: true }),
+    getLlmDictionaryWords(settings, { includeTriggers: false }),
     settings
   );
+}
+
+/**
+ * Ordered [personal, shared] dictionary lists sent in LLM cleanup prompts,
+ * for checking whether cleanup output leaked a consecutive run from either list.
+ */
+export function getCleanupValidationDictionaryLists(
+  words: readonly string[],
+  settings?: DictionaryHintSettings | null
+): string[][] {
+  if (words.length === 0) return [];
+  const { personal, shared } = splitSharedDictionaryWords(words, settings);
+  const lists: string[][] = [];
+  if (personal.length >= 2) lists.push(personal);
+  if (shared.length >= 2) lists.push(shared);
+  return lists;
 }

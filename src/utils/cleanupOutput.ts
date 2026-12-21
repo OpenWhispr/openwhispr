@@ -1,8 +1,25 @@
 import logger from "./logger";
+import { createLexicalMatcher, foldCapitalIDot, SHARED_WORD_SEGMENTER } from "./snippets";
 
-const wordSegmenter = new Intl.Segmenter("und", { granularity: "word" });
 const cleanupLabel =
   /^(?:Cleaned transcript:|\*\*Cleaned transcript:\*\*|\*\*Cleaned transcript\*\*:)$/i;
+const LIST_SEPARATOR_GAP = /^[\s"'“”‘’`[\]()]*[,、，،;][\s"'“”‘’`[\]()]*$/u;
+const INTERNAL_TOKEN_GAP = /^[\s\-/'’]*$/u;
+const TRAILING_TOKEN_SIGILS = /^[+#]+/;
+
+export interface CleanupValidationOptions {
+  /**
+   * Ordered dictionary lists sent in the cleanup prompt (e.g. personal words
+   * and shared team words), used to detect prompt-copy hallucinations.
+   */
+  dictionaryLists?: ReadonlyArray<readonly string[]>;
+}
+
+interface IndexedToken {
+  token: string;
+  start: number;
+  end: number;
+}
 
 function comparisonTokens(text: string): string[] {
   // Keep contractions as one word when punctuation is discarded.
@@ -11,12 +28,154 @@ function comparisonTokens(text: string): string[] {
     .toLowerCase()
     .replace(/['’]/gu, "")
     .replace(/\p{P}/gu, " ");
-  return Array.from(wordSegmenter.segment(normalized))
+  return Array.from(SHARED_WORD_SEGMENTER.segment(normalized))
     .filter((segment) => segment.isWordLike)
     .map((segment) => segment.segment);
 }
 
-export function assertValidCleanupOutput(rawText: string, output: string): void {
+function indexedTokens(text: string): IndexedToken[] {
+  const result: IndexedToken[] = [];
+  for (const segment of SHARED_WORD_SEGMENTER.segment(text)) {
+    if (!segment.isWordLike) continue;
+    let end = segment.index + segment.segment.length;
+    let rawSeg = segment.segment;
+    // Keep trailing language/tech sigils (C++, C#, F#) attached to their token
+    // so they stay distinct and don't break list-separator detection.
+    const trailing = TRAILING_TOKEN_SIGILS.exec(text.slice(end));
+    if (trailing) {
+      rawSeg += trailing[0];
+      end += trailing[0].length;
+    }
+    const token = foldCapitalIDot(rawSeg.normalize("NFKC")).toLowerCase().replace(/['’]/gu, "");
+    if (!token) continue;
+    result.push({ token, start: segment.index, end });
+  }
+  return result;
+}
+
+// Rejects prompt-copy hallucinations where the cleanup model copies a
+// consecutive list-separated run of >=2 dictionary entries in prompt order
+// and at least 2 copied entries have no plausible match in the raw transcript.
+// Requiring >=2 ungrounded entries prevents false positives when a user
+// legitimately lists consecutive dictionary terms and cleanup repairs one
+// phonetic/acronym STT error (e.g. "gcb, aws, azure" -> "GCP, AWS, Azure").
+function containsUngroundedDictionaryRun(
+  rawText: string,
+  output: string,
+  dictionaryLists?: ReadonlyArray<readonly string[]>
+): boolean {
+  if (!dictionaryLists?.length) return false;
+  const outTokens = indexedTokens(output);
+  if (outTokens.length < 2) return false;
+
+  const rawMatcher = createLexicalMatcher(rawText);
+  const groundedCache = new Map<string, boolean>();
+  const isGrounded = (entry: string): boolean => {
+    const cached = groundedCache.get(entry);
+    if (cached !== undefined) return cached;
+    const result = rawMatcher.hasMatch(entry);
+    groundedCache.set(entry, result);
+    return result;
+  };
+
+  for (const list of dictionaryLists) {
+    if (!Array.isArray(list) || list.length < 2) continue;
+    const entries: Array<{ raw: string; tokens: string[] }> = [];
+    for (const item of list) {
+      if (typeof item !== "string") continue;
+      const tokens = indexedTokens(item).map((t) => t.token);
+      if (tokens.length === 0) continue;
+      const prev = entries[entries.length - 1];
+      if (
+        prev &&
+        prev.tokens.length === tokens.length &&
+        prev.tokens.every((t, i) => t === tokens[i])
+      ) {
+        continue;
+      }
+      entries.push({ raw: item, tokens });
+    }
+    if (entries.length < 2) continue;
+
+    const byFirstToken = new Map<string, number[]>();
+    for (let i = 0; i < entries.length - 1; i++) {
+      const first = entries[i].tokens[0];
+      const bucket = byFirstToken.get(first);
+      if (bucket) bucket.push(i);
+      else byFirstToken.set(first, [i]);
+    }
+
+    const matchesAt = (pos: number, entryTokens: string[]): boolean => {
+      if (pos + entryTokens.length > outTokens.length) return false;
+      for (let i = 0; i < entryTokens.length; i++) {
+        if (outTokens[pos + i].token !== entryTokens[i]) return false;
+        if (i > 0) {
+          const internalGap = output.slice(outTokens[pos + i - 1].end, outTokens[pos + i].start);
+          if (!INTERNAL_TOKEN_GAP.test(internalGap)) return false;
+        }
+      }
+      return true;
+    };
+
+    const visitedStart = new Set<string>();
+    for (let pos = 0; pos < outTokens.length; pos++) {
+      const candidates = byFirstToken.get(outTokens[pos].token);
+      if (!candidates) continue;
+      for (const startEntry of candidates) {
+        const key = `${pos}:${startEntry}`;
+        if (visitedStart.has(key)) continue;
+        if (!matchesAt(pos, entries[startEntry].tokens)) continue;
+
+        let cursor = pos + entries[startEntry].tokens.length;
+        let endEntry = startEntry;
+        const matchedPositions: Array<[number, number]> = [[pos, startEntry]];
+        while (endEntry + 1 < entries.length) {
+          const next = entries[endEntry + 1];
+          if (cursor >= outTokens.length) break;
+          const gap = output.slice(outTokens[cursor - 1].end, outTokens[cursor].start);
+          if (!LIST_SEPARATOR_GAP.test(gap)) break;
+          if (!matchesAt(cursor, next.tokens)) break;
+          matchedPositions.push([cursor, endEntry + 1]);
+          cursor += next.tokens.length;
+          endEntry++;
+        }
+
+        if (endEntry > startEntry) {
+          for (const [mPos, mEntry] of matchedPositions) visitedStart.add(`${mPos}:${mEntry}`);
+          let ungroundedCount = 0;
+          for (let e = startEntry; e <= endEntry; e++) {
+            if (!isGrounded(entries[e].raw)) {
+              ungroundedCount++;
+              if (ungroundedCount >= 2) return true;
+            }
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export function assertValidCleanupOutput(
+  rawText: string,
+  output: string,
+  options?: CleanupValidationOptions
+): void {
+  if (containsUngroundedDictionaryRun(rawText, output, options?.dictionaryLists)) {
+    logger.logReasoning("CLEANUP_OUTPUT_REJECTED", {
+      reason: "dictionary_prompt_leak",
+      inputLength: rawText.length,
+      outputLength: output.length,
+    });
+    throw Object.assign(
+      new Error("AI cleanup leaked dictionary terms. The original text was kept."),
+      {
+        code: "CLEANUP_OUTPUT_INVALID",
+        messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+      }
+    );
+  }
+
   // Collapse stutters ("the the") so they don't read as saying a word twice.
   const originalTokens = comparisonTokens(rawText).filter(
     (token, index, all) => token !== all[index - 1]

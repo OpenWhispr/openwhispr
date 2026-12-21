@@ -1287,6 +1287,7 @@
         "providerKeyMissing": "Nenhuma chave de API definida para seu provedor de transcrição. Adicione-a em Configurações → Voz para texto.",
         "cleanupTruncated": "O modelo de IA ficou sem espaço antes de terminar a limpeza do seu ditado.",
         "cleanupDuplicated": "A limpeza por IA repetiu a transcrição. O texto original foi mantido.",
+        "cleanupDictionaryLeak": "A limpeza por IA inseriu termos não relacionados do dicionário. O texto original foi mantido.",
         "cleanupEmptyReply": "O modelo de IA devolveu uma resposta vazia em vez do ditado limpo.",
         "micPermissionDenied": "Conceda permissão de microfone nas configurações do sistema e tente novamente.",
         "micNotFound": "Nenhum microfone foi detectado. Conecte um microfone e tente novamente.",
