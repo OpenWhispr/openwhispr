@@ -1291,6 +1291,16 @@ class AnnotateWindowManager {
     if (this.platform === "win32") win.setBounds(targetRect);
     win.setResizable?.(false);
 
+    const display = screen.getDisplayMatching?.(targetRect) || screen.getPrimaryDisplay?.() || null;
+    const workAreaTop = Math.min(
+      120,
+      Math.max(0, Math.round((display?.workArea?.y ?? targetRect.y) - targetRect.y))
+    );
+    // Notched MacBooks hide the top ~37-44px center behind the camera housing
+    // even when the menu bar auto-hides (workArea.y === bounds.y).
+    const topClearance = Math.max(workAreaTop, this.platform === "darwin" ? 40 : 0);
+    const topInsetPx = Math.max(20, topClearance + 16);
+
     this.pendingOpen = {
       sessionId,
       mode,
@@ -1303,6 +1313,7 @@ class AnnotateWindowManager {
       },
       targets,
       sourceContext,
+      topInsetPx,
       ...(initialTargetId ? { initialTargetId } : {}),
       ...(initialNote ? { initialNote } : {}),
       ...(typeof initialNewChat === "boolean" ? { initialNewChat } : {}),

@@ -848,6 +848,7 @@ export default function AnnotateOverlay() {
   }
 
   const isAttachMode = session.mode === "assistant-attach";
+  const topInsetPx = session.topInsetPx ?? 20;
   const isListening = voice.status === "recording" || voice.opening;
   const visibleError = submitFailed
     ? t("annotate.errors.sendFailed")
@@ -931,8 +932,9 @@ export default function AnnotateOverlay() {
 
         {showOverlayRecordingBadge && (
           <div
+            style={{ top: `${topInsetPx}px` }}
             className={cn(
-              "pointer-events-none fixed top-5 left-5 z-20 flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium text-primary",
+              "pointer-events-none fixed left-5 z-20 flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium text-primary",
               panel
             )}
           >
@@ -943,8 +945,9 @@ export default function AnnotateOverlay() {
 
         {!hasRegion && cropMode === "region" && !submitting && (
           <div
+            style={{ top: `${topInsetPx}px` }}
             className={cn(
-              "pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 rounded-full px-4 py-1.5 text-xs font-medium text-primary",
+              "pointer-events-none fixed left-1/2 -translate-x-1/2 rounded-full px-4 py-1.5 text-xs font-medium text-primary",
               panel
             )}
           >
@@ -1144,8 +1147,9 @@ export default function AnnotateOverlay() {
       {/* First-stroke hint pill at top when canvas is empty and dock is at bottom */}
       {strokes.length === 0 && !activeStroke && !submitting && !dockAtTop && (
         <div
+          style={{ top: `${topInsetPx}px` }}
           className={cn(
-            "pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 rounded-full px-4 py-1.5 text-xs font-medium text-primary",
+            "pointer-events-none fixed left-1/2 -translate-x-1/2 rounded-full px-4 py-1.5 text-xs font-medium text-primary",
             panel
           )}
         >
@@ -1155,9 +1159,10 @@ export default function AnnotateOverlay() {
 
       {/* Floating compact HUD dock (auto-dodges strokes) */}
       <div
+        style={dockAtTop ? { top: `${topInsetPx}px` } : undefined}
         className={cn(
           "fixed left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 transition-all duration-200 max-w-[94vw]",
-          dockAtTop ? "top-5 flex-col-reverse" : "bottom-5 flex-col"
+          dockAtTop ? "flex-col-reverse" : "bottom-5 flex-col"
         )}
       >
         {/* Visible voice/submit error banner */}

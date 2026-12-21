@@ -2013,6 +2013,8 @@ export interface AnnotateOpenPayload {
   agentPillElevated?: boolean;
   /** Bottom clearance in CSS pixels to keep the floating action bar above the elevated pill. */
   agentPillClearancePx?: number;
+  /** Top inset in CSS pixels to keep top-anchored overlay HUD clear of the macOS notch and top bars. */
+  topInsetPx?: number;
 }
 
 export interface AnnotateAssistantAttachment {

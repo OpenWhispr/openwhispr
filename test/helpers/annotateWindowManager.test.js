@@ -4,6 +4,7 @@ const Module = require("node:module");
 
 const origLoad = Module._load;
 const createdWindows = [];
+let mockDisplayWorkAreaY = undefined;
 
 class FakeBrowserWindow {
   constructor(options) {
@@ -69,9 +70,19 @@ Module._load = function (request, _parent, _isMain) {
           size: { width: 1440, height: 900 },
           scaleFactor: 2,
         }),
-        getDisplayMatching: () => ({
+        getDisplayMatching: (rect) => ({
           id: 1,
-          bounds: { x: 0, y: 0, width: 1440, height: 900 },
+          bounds: rect || { x: 0, y: 0, width: 1440, height: 900 },
+          ...(mockDisplayWorkAreaY !== undefined
+            ? {
+                workArea: {
+                  x: rect?.x ?? 0,
+                  y: mockDisplayWorkAreaY,
+                  width: rect?.width ?? 1440,
+                  height: (rect?.height ?? 900) - mockDisplayWorkAreaY,
+                },
+              }
+            : {}),
           size: { width: 1440, height: 900 },
           scaleFactor: 2,
         }),
@@ -850,4 +861,30 @@ test("deliverAttachedCapture forwards newChat to _openForTarget as initialNewCha
   assert.equal(res.success, true);
   assert.equal(res.awaitingSelection, true);
   assert.equal(manager.pendingOpen?.initialNewChat, true);
+});
+
+test("open payload computes notch-safe topInsetPx on macOS and top-bar clearance on other platforms", async () => {
+  try {
+    // macOS with auto-hidden menu bar (workArea.y === 0): still clears the ~40px camera notch.
+    mockDisplayWorkAreaY = 0;
+    let opened = await openSession({ platform: "darwin" });
+    assert.equal(opened.win.sent[0].payload.topInsetPx, 56);
+
+    // macOS with a taller menu bar (44px): clears the full menu bar + 16px margin.
+    mockDisplayWorkAreaY = 44;
+    opened = await openSession({ platform: "darwin" });
+    assert.equal(opened.win.sent[0].payload.topInsetPx, 60);
+
+    // Windows/Linux without a top bar keeps the default 20px inset.
+    mockDisplayWorkAreaY = 0;
+    opened = await openSession({ platform: "win32" });
+    assert.equal(opened.win.sent[0].payload.topInsetPx, 20);
+
+    // Linux with a 32px top panel clears it with 16px margin.
+    mockDisplayWorkAreaY = 32;
+    opened = await openSession({ platform: "linux" });
+    assert.equal(opened.win.sent[0].payload.topInsetPx, 48);
+  } finally {
+    mockDisplayWorkAreaY = undefined;
+  }
 });
