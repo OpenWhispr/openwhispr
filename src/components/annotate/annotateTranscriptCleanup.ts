@@ -95,15 +95,20 @@ export async function finalizeAnnotateTranscript(
       managed.kind !== "managed" && cleanup.mode === "self-hosted" && !!cleanup.remoteUrl?.trim();
     const model =
       managed.kind === "managed" ? managed.model : isCloud ? "" : cleanup.model?.trim() || "";
+    const hasCustomEndpoint =
+      cleanup.mode !== "providers" ||
+      cleanup.provider !== "custom" ||
+      !!cleanup.cloudBaseUrl?.trim();
     const cleanupReachable =
       managed.kind === "managed" ||
-      resolveModeReachability({
-        mode: cleanup.mode,
-        provider: cleanup.provider,
-        model,
-        isCloud,
-        isSelfHosted,
-      });
+      (hasCustomEndpoint &&
+        resolveModeReachability({
+          mode: cleanup.mode,
+          provider: cleanup.provider,
+          model,
+          isCloud,
+          isSelfHosted,
+        }));
 
     if (managed.kind !== "error" && cleanupReachable) {
       const requestId = crypto.randomUUID();

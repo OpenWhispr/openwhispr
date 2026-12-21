@@ -39,14 +39,10 @@ function toRendererTarget(target) {
     id: target.id,
     label: target.label,
     shortLabel: target.shortLabel,
+    sublabel: typeof target.sublabel === "string" ? target.sublabel : "",
     variant: target.variant,
     running: Boolean(target.running),
-    available: Boolean(target.available),
     deliveryMode: target.deliveryMode,
-    ...(target.cli ? { cli: target.cli } : {}),
-    ...(target.url ? { url: target.url } : {}),
-    ...(target.appName ? { appName: target.appName } : {}),
-    ...(target.bundleId ? { bundleId: target.bundleId } : {}),
   };
 }
 

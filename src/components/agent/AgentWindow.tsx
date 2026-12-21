@@ -604,6 +604,9 @@ export default function AgentWindow() {
       };
       // Explicit screenshot Q&A must stay in the assistant rather than pasting
       // into a background field captured before the prompt was spoken.
+      if (attachment?.manual && extras?.caretSessionId) {
+        void window.electronAPI?.cancelSelectionEdit?.(extras.caretSessionId).catch(() => {});
+      }
       const caretSessionId = attachment?.manual ? undefined : extras?.caretSessionId;
       caretDeliveryRef.current = caretSessionId ?? null;
       // An answer that only read is typed into the field the take was spoken
@@ -937,8 +940,11 @@ export default function AgentWindow() {
               }
             }
           } else if (capture?.status === "editable") {
-            if (isCurrent()) caretRef.current = { press, sessionId: capture.sessionId };
-            else void window.electronAPI?.cancelSelectionEdit?.(capture.sessionId).catch(() => {});
+            if (isCurrent() && !stateRef.current.attachment?.manual) {
+              caretRef.current = { press, sessionId: capture.sessionId };
+            } else {
+              void window.electronAPI?.cancelSelectionEdit?.(capture.sessionId).catch(() => {});
+            }
           } else if (
             isCurrent() &&
             capture &&

@@ -1971,13 +1971,6 @@ export interface AnnotateTarget {
     | "open-url-clipboard"
     | "assistant-direct"
     | "clipboard-only";
-  launchUrl?: string;
-  pid: number | null;
-  windowId: string | null;
-  bundleId: string | null;
-  appName: string | null;
-  isTerminal: boolean;
-  cliAgentId?: string | null;
 }
 
 /**

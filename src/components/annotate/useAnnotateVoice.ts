@@ -190,28 +190,31 @@ export function useAnnotateVoice() {
   // failed take or a refused send still carries it.
   const stopAndCollect = useCallback(async (): Promise<AnnotateVoiceResult> => {
     setResumeQueued(false);
-    endTake();
-    const results = await Promise.all(takesRef.current.splice(0));
-    const newRawTexts = results.map((result) => result.text).filter(Boolean);
-    const lastResult = results[results.length - 1];
-    if (newRawTexts.length > 0) {
-      const abort = new AbortController();
-      cleanupAbortRef.current = abort;
-      try {
+    cleanupAbortRef.current?.abort();
+    const abort = new AbortController();
+    cleanupAbortRef.current = abort;
+    try {
+      endTake();
+      const results = await Promise.all(takesRef.current.splice(0));
+      if (abort.signal.aborted) return EMPTY_TAKE;
+      const newRawTexts = results.map((result) => result.text).filter(Boolean);
+      const lastResult = results[results.length - 1];
+      if (newRawTexts.length > 0) {
         const processed = await finalizeAnnotateTranscript(newRawTexts.join(" "), {
           signal: abort.signal,
         });
-        if (!abort.signal.aborted && processed) {
+        if (abort.signal.aborted) return EMPTY_TAKE;
+        if (processed) {
           textsRef.current.push(processed);
         }
-      } finally {
-        if (cleanupAbortRef.current === abort) cleanupAbortRef.current = null;
       }
+      return {
+        text: textsRef.current.join(" "),
+        error: lastResult?.error ?? null,
+      };
+    } finally {
+      if (cleanupAbortRef.current === abort) cleanupAbortRef.current = null;
     }
-    return {
-      text: textsRef.current.join(" "),
-      error: lastResult?.error ?? null,
-    };
   }, [endTake]);
 
   const clearError = useCallback(() => setErrorKey(null), []);

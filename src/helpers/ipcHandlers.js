@@ -2288,6 +2288,8 @@ class IPCHandlers {
     };
     void runHotkeyExclusive(hotkeyManager, async () => {
       if (isBlockedNow()) return;
+      const currentSavedKey = this.environmentManager?.getAnnotateKey?.() || "";
+      if (!currentSavedKey) return;
       if (hotkeyManager.isInListeningMode?.()) {
         this._pendingAnnotatePolicyRestore = true;
         return;
@@ -2298,9 +2300,14 @@ class IPCHandlers {
         this.windowManager.annotateWindow?.prewarm();
         return;
       }
-      const result = await hotkeyManager.registerSlot("annotate", savedKey, annotateCallback, {
-        atomic: true,
-      });
+      const result = await hotkeyManager.registerSlot(
+        "annotate",
+        currentSavedKey,
+        annotateCallback,
+        {
+          atomic: true,
+        }
+      );
       if (result?.success && isBlockedNow()) {
         await hotkeyManager.unregisterSlot("annotate");
         this.windowManager.setAnnotateContentProtection?.(false);
@@ -2311,7 +2318,7 @@ class IPCHandlers {
       if (result?.success) {
         this.windowManager.setAnnotateContentProtection?.(true);
         this.windowManager.annotateWindow?.prewarm();
-        this._notifyHotkeyChanged?.(savedKey);
+        this._notifyHotkeyChanged?.(currentSavedKey);
       }
     }).catch(() => {});
   }

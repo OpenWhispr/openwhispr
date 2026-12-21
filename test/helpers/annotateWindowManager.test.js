@@ -912,10 +912,15 @@ test("open payload strips raw window titles, ignores pre-reveal confirm, and rej
   manager.markReady(event);
 
   const openPayload = win.sent[0].payload;
-  // Raw window titles never cross main -> renderer IPC, while activeSession retains them for main delivery.
+  // Raw window titles never cross main -> renderer IPC, while renderer fields (including sublabel)
+  // are preserved and activeSession retains full metadata for main delivery.
+  assert.ok(openPayload.targets.length > 0);
   for (const target of openPayload.targets) {
+    assert.equal(typeof target.sublabel, "string");
+    assert.ok(target.sublabel.length > 0);
     assert.equal("matchedTitle" in target, false);
     assert.equal("autoSubmitSafe" in target, false);
+    assert.equal("pid" in target, false);
   }
   assert.ok(manager.activeSession.targets.some((t) => t.matchedTitle));
 

@@ -36,6 +36,7 @@ import { CARD_SURFACE_CLASS } from "./ui/surfaces";
 import { cn } from "./lib/utils";
 import { useDialogs } from "../hooks/useDialogs";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
+import { useScreenRecordingPermission } from "../hooks/useScreenRecordingPermission";
 import { useToast } from "./ui/useToast";
 import { hasEnabledAppRules } from "../config/toneStyle";
 import { useSettingsStore } from "../stores/settingsStore";
@@ -149,8 +150,9 @@ export default function TransformsView({
   const [deleteTarget, setDeleteTarget] = useState({ id: "", name: "" });
   const savingRef = useRef(false);
   const screenContextAllowed = usePolicyStore(isScreenContextAllowed);
+  const { supported: annotateScreenSupported } = useScreenRecordingPermission();
   const showWaylandManualSetup = getCachedPlatform() === "linux" && waylandXWaylandOnly;
-  const annotateActive = annotateEnabled && screenContextAllowed && !showWaylandManualSetup;
+  const annotateActive = annotateEnabled && screenContextAllowed && annotateScreenSupported;
   // With cleanup off, Settings shows the model while a shortcut (or Wayland D-Bus
   // compositor binding) can invoke a transform.
   const hasShortcut = Object.keys(transformHotkeys).length > 0;
