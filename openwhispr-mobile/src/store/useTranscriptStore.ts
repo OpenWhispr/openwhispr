@@ -7,6 +7,8 @@ import {
 } from '@/lib/keyboardInferenceRoute';
 import { AudioTools } from '../../modules/audio-tools/src';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
+import { applyStyleRuleToRequest } from '@/lib/keyboardStyleRules';
+import { readKeyboardStyleRuleSnapshot, readKeyboardToneSnapshot } from '@/lib/keyboardToneSync';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
 import { toFriendlyTranscriptionErrorMessage } from '@/lib/transcriptionErrors';
 import {
@@ -347,8 +349,19 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           }
         } else if (!loaded.some((row) => row.id === job.jobId || row.jobId === job.jobId)) {
           if (!job.result && !job.audioUri) continue;
-          const translationTarget =
+          const recoveredTone =
+            job.requestContext === 'keyboard' ? readKeyboardToneSnapshot(job.jobId) : undefined;
+          const recoveredRule =
+            job.requestContext === 'keyboard'
+              ? (readKeyboardStyleRuleSnapshot(job.jobId) ?? undefined)
+              : undefined;
+          const rawTranslationTarget =
             job.requestContext === 'keyboard' ? keyboardTranslationTargetFor(job.jobId) : undefined;
+          const translationTarget =
+            job.requestContext === 'keyboard' && recoveredRule
+              ? applyStyleRuleToRequest({ translationTarget: rawTranslationTarget }, recoveredRule)
+                  .translationTarget
+              : rawTranslationTarget;
           loaded.push({
             ...job.route,
             id: job.jobId,
@@ -358,6 +371,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             createdAt: now,
             updatedAt: now,
             requestContext: job.requestContext,
+            ...(recoveredTone ? { keyboardTone: recoveredTone } : {}),
+            ...(recoveredRule ? { keyboardStyleRule: recoveredRule } : {}),
             status: job.result ? 'completed' : 'failed',
             audioUrl: job.result ? undefined : job.audioUri,
             cleanupWarning: job.result ? recoveredRawWarning(translationTarget) : undefined,
@@ -638,6 +653,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         const processed = await transcribeAndCleanup({
           audioUri,
           provider,
+          localOnly: current.localOnly,
           inferenceRoute,
           cleanupRoute:
             textRoutes.cleanupRoute ??

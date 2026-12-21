@@ -423,12 +423,7 @@ final class DirectDictation {
       ))
       recordEngine = DirectDictationRecord.cloudEngine
     case let .local(model, languageHint):
-      let effectiveHint: String?
-      if let override = styleRule?.language?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
-        effectiveHint = override == "auto" ? nil : override
-      } else {
-        effectiveHint = languageHint
-      }
+      let effectiveHint = styleRule?.resolvedSttLanguage(fallback: languageHint) ?? languageHint
       engine = .local(model: model, languageHint: effectiveHint)
       recordEngine = model.rawValue
     }
@@ -453,7 +448,7 @@ final class DirectDictation {
       try deps.store.begin(
         jobId: jobId, userId: config.userId, documentID: documentID, tone: tone, engine: recordEngine,
         translationTarget: translation?.code, translationLabel: translation?.label,
-        styleRuleId: styleRule?.id
+        styleRuleId: styleRule?.id, styleRule: styleRule
       )
       let writer = try PcmFileWriter(url: deps.store.pcmURL(jobId: jobId))
       // Clear any waiting dictation before installing `job`, so a re-entrant `onHeldChange`
@@ -769,12 +764,14 @@ final class DirectDictation {
       token: nextToken,
       jobId: record.jobId,
       config: config,
-      // The target the take started with, not today's.
+      // The target and style rule the take started with, not today's.
       engine: .cloud(DirectRequestContext(
         config: config, jobId: record.jobId, tone: record.tone, cookie: cookie,
-        translationTarget: record.translationTarget, translationLabel: record.translationLabel
+        translationTarget: record.translationTarget, translationLabel: record.translationLabel,
+        styleRule: record.styleRule
       )),
       tone: record.tone,
+      styleRule: record.styleRule,
       documentID: documentID,
       contextBefore: readContextBefore?(),
       writer: nil,
@@ -1248,8 +1245,18 @@ final class DirectDictation {
       translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
       return
     }
-    let effectiveTone = current.styleRule?.mode == "preset" ? (current.styleRule?.tone ?? "default") : current.tone
-    let customStyle = current.styleRule?.mode == "custom" ? current.styleRule?.customStyle : nil
+    // Match app-side transcribeAndCleanup: On-Device Apple Intelligence cleanup only applies
+    // tone/custom style when the snapshot explicitly allows toneApplies.
+    let effectiveTone: String
+    if let rule = current.styleRule {
+      effectiveTone = rule.mode == "preset" ? (rule.tone ?? "default") : "default"
+    } else {
+      effectiveTone = current.tone
+    }
+    let customStyle =
+      (current.config.cleanup.toneApplies && current.styleRule?.mode == "custom")
+      ? current.styleRule?.customStyle
+      : nil
     let instructions = DirectAppleCleanup.buildInstructions(
       base: spec.instructions,
       tone: effectiveTone,
@@ -1314,7 +1321,7 @@ final class DirectDictation {
     // whatever its snapshot says. No target, or one that is the dictation language itself:
     // nothing to translate.
     guard case let .cloud(context) = current.engine, let target = context.translationTarget,
-      !DirectDictationRequests.isSameLanguage(context.effectiveLanguage, target)
+      !DirectDictationRequests.isSameLanguage(context.effectiveCleanupLanguage ?? context.effectiveLanguage, target)
     else {
       finish(text: expanded, original: original, cleanupApplied: cleanupApplied, translatedTo: nil,
              translationFailed: false)
@@ -1576,7 +1583,12 @@ final class DirectDictation {
       state = .failed(.noSpeech)
       return
     }
-    let assistantTone = context.styleRule?.mode == "preset" ? context.styleRule?.tone : context.tone
+    let assistantTone: String?
+    if let rule = context.styleRule {
+      assistantTone = rule.mode == "preset" ? rule.tone : nil
+    } else {
+      assistantTone = context.tone == "default" ? nil : context.tone
+    }
     let assistantCustomStyle = context.styleRule?.mode == "custom" ? context.styleRule?.customStyle : nil
     let owner = AssistantOwner(context.config, context.cookie)
     if let sessionId = take.followUpOf {
@@ -1812,15 +1824,21 @@ final class DirectDictation {
     let styleRule = deps.readStyleRule()
     let isLocal: Bool
     if case .local = eligible { isLocal = true } else { isLocal = false }
-    let effectiveLanguage: String?
-    if let override = styleRule?.language?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
-      effectiveLanguage = override == "auto" ? nil : override
-    } else {
-      effectiveLanguage = config.language
+    let effectiveSourceLanguage =
+      styleRule?.resolvedCleanupLanguage(fallback: config.language) ?? config.language
+    // Local Parakeet/Ribbon models only cover specific languages; hand off to the app when a
+    // rule overrides to an unsupported language or "auto".
+    if case let .local(model, _) = eligible,
+      let override = styleRule?.normalizedLanguageOverride,
+      !model.supportsLanguageOverride(override)
+    {
+      return nil
     }
-    // Parakeet v2 is English-only: if a rule overrides language to something else, hand off to the app.
-    if case let .local(model, _) = eligible, model == .parakeetV2,
-      let override = styleRule?.language, !override.isEmpty, override != "en"
+    // Apple Intelligence cleanup instructions have the global language baked in; hand off if a
+    // style rule overrides the language so the app builds matching instructions.
+    if config.appleCleanup != nil,
+      let override = styleRule?.normalizedLanguageOverride,
+      override != config.cleanup.language
     {
       return nil
     }
@@ -1830,20 +1848,10 @@ final class DirectDictation {
     {
       return nil
     }
-    let translation: (code: String, label: String)?
-    if let ruleTarget = styleRule?.translationTarget, !ruleTarget.isEmpty {
-      if ruleTarget == "off" {
-        translation = nil
-      } else if let label = styleRule?.translationLabel, !label.isEmpty {
-        translation = (code: ruleTarget, label: label)
-      } else {
-        return nil
-      }
-    } else {
-      translation = deps.readTranslation()
-    }
-    guard let translation else { return (config, eligible, nil, styleRule) }
-    if DirectDictationRequests.isSameLanguage(effectiveLanguage, translation.code) {
+    // `readTranslation()` already resolves rule overrides ("off" or language target) and
+    // translation applicability cleanly via KeyboardOptionsMenu.effectiveTranslation.
+    guard let translation = deps.readTranslation() else { return (config, eligible, nil, styleRule) }
+    if DirectDictationRequests.isSameLanguage(effectiveSourceLanguage, translation.code) {
       return (config, eligible, isLocal ? nil : translation, styleRule)
     }
     guard !isLocal, config.translation.enabled else { return nil }

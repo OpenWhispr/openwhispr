@@ -21,6 +21,8 @@ export interface LocalEngineDescriptor {
 export interface LocalTranscribeOptions {
   /** Single-language hint for the Whisper branch. */
   language?: string;
+  /** Explicit style-rule language override: null = auto-detect, string = single base language. */
+  languageOverride?: string | null;
   wordTimestamps?: boolean;
   /** Return utterance-level timed segments without forcing Whisper's maxLen=1 BPE token split. */
   segmentTimestamps?: boolean;
@@ -88,11 +90,19 @@ export class LocalTranscriptionService {
     };
   }
 
-  private static async resolveEngine(model?: LocalModelKey): Promise<{
+  private static async resolveEngine(
+    model?: LocalModelKey,
+    languageOverride?: string | null,
+  ): Promise<{
     languages: string[];
     choice: LocalEngineChoice;
   }> {
-    const languages = getPreferredTranscriptionLanguages();
+    const languages =
+      languageOverride === null
+        ? []
+        : languageOverride
+          ? [languageOverride]
+          : getPreferredTranscriptionLanguages();
     const availability = await this.getAvailability();
     return { languages, choice: selectLocalEngine(languages, availability, model) };
   }
@@ -101,7 +111,7 @@ export class LocalTranscriptionService {
     audioUri: string,
     options: LocalTranscribeOptions = {},
   ): Promise<TranscriptionResponse> {
-    const { languages, choice } = await this.resolveEngine(options.model);
+    const { languages, choice } = await this.resolveEngine(options.model, options.languageOverride);
 
     if (choice.engine === 'parakeet') {
       // Don't keep both runtimes' weights resident (~600 MB + ~500 MB) — release the idle one.

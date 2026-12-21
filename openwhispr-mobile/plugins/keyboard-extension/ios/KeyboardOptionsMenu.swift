@@ -51,8 +51,15 @@ enum KeyboardOptionsMenu {
     let rules: [KeyboardStyleRuleItem]
     let toneLocked: Bool
 
+    /// Active rule only when it actually applies under the current cleanup mode.
+    var effectiveActiveRule: KeyboardStyleRuleItem? {
+      guard let activeRule else { return nil }
+      return (!toneLocked || !activeRule.requiresCleanupTone) ? activeRule : nil
+    }
+
     var activeLabel: String {
-      if let activeRule { return activeRule.name }
+      if let effectiveActiveRule { return effectiveActiveRule.name }
+      if toneLocked { return "Default" }
       return KeyboardOptionsMenu.toneItems.first { $0.value == activeTone }?.title ?? "Default"
     }
   }
@@ -158,13 +165,13 @@ enum KeyboardOptionsMenu {
     return toneApplicable && tone != "default"
   }
 
-  /// Short label shown beside "Tap to speak" on the resting pill when a custom style rule is active.
+  /// Short label shown beside "Tap to speak" on the resting pill when an applicable custom rule is active.
   static func restingPillRuleTag(
-    for activeRule: KeyboardStyleRuleItem?, maxLength: Int = 14
+    for activeRule: KeyboardStyleRuleItem?, toneApplicable: Bool = true, maxLength: Int = 14
   ) -> String? {
-    guard let name = activeRule?.name.trimmingCharacters(in: .whitespacesAndNewlines),
-      !name.isEmpty, maxLength > 1
-    else { return nil }
+    guard let activeRule, !activeRule.requiresCleanupTone || toneApplicable else { return nil }
+    let name = activeRule.name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty, maxLength > 1 else { return nil }
     if name.count <= maxLength { return name }
     return String(name.prefix(maxLength - 1)).trimmingCharacters(in: .whitespaces) + "\u{2026}"
   }

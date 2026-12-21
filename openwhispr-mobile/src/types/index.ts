@@ -250,7 +250,13 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   inferenceRoute?: Extract<InferenceRoute, { mode: 'providers' }>;
   audioUri: string;
   provider: TranscriptionProvider;
+  /** True for takes that must never leave this iPhone (e.g. keyboard Local Mode retries). */
+  localOnly?: boolean;
   language?: string;
+  /** Explicit rule language override for local engine routing (null = explicit auto). */
+  languageOverride?: string | null;
+  /** Regional language code for fused cloud cleanup (null = explicit auto). */
+  cleanupLanguage?: string | null;
   fileName?: string;
   mimeType?: string;
   jobId?: string;

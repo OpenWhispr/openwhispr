@@ -169,7 +169,8 @@ describe('keyboardStyleRules', () => {
         customRule,
       ),
     ).toEqual({
-      language: 'en-US',
+      language: 'en',
+      languageOverride: 'en',
       cleanupLanguage: 'en-US',
       keyboardTone: 'default',
       customStyle: 'Be brief and direct',
@@ -185,6 +186,7 @@ describe('keyboardStyleRules', () => {
       ),
     ).toEqual({
       language: undefined,
+      languageOverride: null,
       cleanupLanguage: null,
       keyboardTone: 'default',
       customStyle: undefined,

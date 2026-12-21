@@ -511,7 +511,10 @@ private extension KeyboardViewController {
   }
   func touchTestRefreshPill() { refreshRecordButton() }
   func touchTestSetHostIsOwnApp(_ value: Bool) { hostIsOwnApp = value }
-  var touchTestPillTitle: String? { recordButton.configuration?.title }
+  var touchTestPillTitle: String? {
+    recordButton.configuration?.title
+      ?? recordButton.configuration?.attributedTitle.map { String($0.characters) }
+  }
   var touchTestPillOpensApp: Bool { pillOpensApp }
   var touchTestPillActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchUpInside) ?? [] }
   var touchTestPillTouchDownActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchDown) ?? [] }
@@ -560,7 +563,7 @@ private extension KeyboardViewController {
   /// What the Translate menu's Off and language actions run.
   func touchTestSelectTranslation(_ code: String?) {
     KeyboardHandoffProvider.shared.setTranslationTarget(code)
-    translationTargetDidChange()
+    optionsSelectionDidChange()
   }
   /// The opener the dictation Link hands over; nil before its view has appeared.
   func touchTestSetOpener(_ opener: OpenURLAction?) { openURLAction = opener }

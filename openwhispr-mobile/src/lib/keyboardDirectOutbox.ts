@@ -2,7 +2,13 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { AppState } from 'react-native';
 import { requiresRealAccount } from '@/lib/accountAccess';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
-import { findActiveStyleRule } from '@/lib/keyboardStyleRules';
+import {
+  findActiveStyleRule,
+  normalizeStyleRule,
+  parseAppGroupStyleRuleItems,
+  PRESET_STYLE_TONES,
+  type PresetStyleTone,
+} from '@/lib/keyboardStyleRules';
 import { translationFailureReason } from '@/lib/keyboardTranslation';
 import { countSpokenWords } from '@/lib/wordCount';
 import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
@@ -13,7 +19,7 @@ import {
   type FailedTranscriptInput,
 } from '@/store/useTranscriptStore';
 import type { KeyboardStyleRule, KeyboardTone, TranscriptionProvider } from '@/types';
-import { AppGroupStorage } from '../../modules/app-group-storage/src';
+import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage/src';
 
 /** The keyboard's folder in the App Group container (DirectDictationStore.folderName). */
 export const KEYBOARD_DIRECT_FOLDER = 'direct-dictations';
@@ -43,6 +49,16 @@ interface DirectDictationRecord {
   durationMs?: number;
   tone?: string;
   styleRuleId?: string | null;
+  /** Frozen DirectStyleRule snapshot captured by the keyboard when the take started. */
+  styleRule?: {
+    id: string;
+    mode: string;
+    tone?: string | null;
+    customStyle?: string | null;
+    language?: string | null;
+    translationTarget?: string | null;
+    translationLabel?: string | null;
+  } | null;
   text?: string | null;
   originalText?: string | null;
   cleanupApplied?: boolean | null;
@@ -120,6 +136,40 @@ function isLocalTake(record: DirectDictationRecord): boolean {
 // (DirectDictationRecord.assistantEngine). It is never a dictation: no History row, no retry.
 function isAssistantTake(record: DirectDictationRecord): boolean {
   return record.engine === 'assistant';
+}
+
+function styleRuleFromRecord(
+  record: DirectDictationRecord,
+  resolveById?: (ruleId: string) => KeyboardStyleRule | null,
+): KeyboardStyleRule | undefined {
+  if (record.styleRule) {
+    const raw = record.styleRule;
+    const style =
+      raw.mode === 'raw'
+        ? { mode: 'raw' as const }
+        : raw.mode === 'preset' &&
+            typeof raw.tone === 'string' &&
+            PRESET_STYLE_TONES.includes(raw.tone as PresetStyleTone)
+          ? { mode: 'preset' as const, tone: raw.tone as PresetStyleTone }
+          : raw.mode === 'custom' && typeof raw.customStyle === 'string'
+            ? { mode: 'custom' as const, instruction: raw.customStyle }
+            : { mode: 'default' as const };
+    const normalized = normalizeStyleRule({
+      id: raw.id,
+      name: raw.id,
+      enabled: true,
+      style,
+      overrides: {
+        language: raw.language ?? undefined,
+        translationTarget: raw.translationTarget ?? undefined,
+      },
+    });
+    if (normalized) return normalized;
+  }
+  if (record.styleRuleId && resolveById) {
+    return resolveById(record.styleRuleId) ?? undefined;
+  }
+  return undefined;
 }
 
 function durationSeconds(record: DirectDictationRecord): number | undefined {
@@ -237,9 +287,12 @@ export async function drainKeyboardDirectOutbox(
         provider,
         ...(provider === 'local' ? { localOnly: true } : {}),
         requestContext: 'keyboard',
-        keyboardTone: (record.tone ?? 'default') as KeyboardTone,
-        ...(record.styleRuleId && deps.resolveStyleRule
-          ? { keyboardStyleRule: deps.resolveStyleRule(record.styleRuleId) ?? undefined }
+        keyboardTone:
+          record.styleRule || record.styleRuleId
+            ? 'default'
+            : ((record.tone ?? 'default') as KeyboardTone),
+        ...(styleRuleFromRecord(record, deps.resolveStyleRule)
+          ? { keyboardStyleRule: styleRuleFromRecord(record, deps.resolveStyleRule) }
           : {}),
         // Nothing was translated yet: the target it was recorded with, so a retry translates it.
         // A Local take never has one (translating is a network request), so even a record that
@@ -322,7 +375,11 @@ function defaultOutboxDeps(): OutboxDeps {
     resolveStyleRule: (ruleId) => {
       const { useConfigStore } =
         require('@/store/useConfigStore') as typeof import('@/store/useConfigStore');
-      return findActiveStyleRule(useConfigStore.getState().config?.keyboardStyleRules, ruleId);
+      const fromConfig = useConfigStore.getState().config?.keyboardStyleRules;
+      const rules = Array.isArray(fromConfig)
+        ? fromConfig
+        : parseAppGroupStyleRuleItems(AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_STYLE_RULES));
+      return findActiveStyleRule(rules, ruleId);
     },
     recordCompleted: ({ captureId, words, occurredAt, provider }) =>
       recordDictationCompleted({

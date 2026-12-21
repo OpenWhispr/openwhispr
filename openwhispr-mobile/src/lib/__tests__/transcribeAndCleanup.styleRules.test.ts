@@ -28,18 +28,20 @@ jest.mock('@/lib/permissions', () => ({
   isNoSpeechError: () => false,
 }));
 
+let mockUser: { id: string; isAnonymous: boolean } | null = { id: 'u-1', isAnonymous: false };
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: { getState: () => ({ user: { id: 'u-1', isAnonymous: false } }) },
+  useAuthStore: { getState: () => ({ user: mockUser }) },
 }));
 
+let mockConfig: Record<string, unknown> = {
+  defaultMode: 'cloud',
+  cleanupEnabled: true,
+  preferredLanguage: 'en',
+};
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: {
     getState: () => ({
-      config: {
-        defaultMode: 'cloud',
-        cleanupEnabled: true,
-        preferredLanguage: 'en',
-      },
+      config: mockConfig,
     }),
   },
 }));
@@ -70,6 +72,12 @@ import type { KeyboardStyleRule } from '@/types';
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockUser = { id: 'u-1', isAnonymous: false };
+  mockConfig = {
+    defaultMode: 'cloud',
+    cleanupEnabled: true,
+    preferredLanguage: 'en',
+  };
   mockTranscribe.mockResolvedValue({
     text: 'raw transcript sig',
     provider: 'cloud',
@@ -169,6 +177,105 @@ describe('transcribeAndCleanup with custom style rules', () => {
         tone: 'formal',
         fromStyleRule: true,
         language: null,
+      }),
+    );
+  });
+
+  it('strips regional tags for STT while preserving regional cleanupLanguage and translation source check', async () => {
+    const regionalRule: KeyboardStyleRule = {
+      id: 'r-zh',
+      name: 'Traditional Chinese to Simplified',
+      enabled: true,
+      style: { mode: 'custom', instruction: 'Use formal phrasing' },
+      overrides: { language: 'zh-TW', translationTarget: 'zh-CN' },
+    };
+
+    await transcribeAndCleanup({
+      audioUri: 'file:///a.m4a',
+      provider: 'cloud',
+      cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+      language: 'en',
+      requestContext: 'keyboard',
+      keyboardStyleRule: regionalRule,
+    });
+
+    expect(mockTranscribe).toHaveBeenCalledWith(
+      expect.objectContaining({
+        language: 'zh',
+        languageOverride: 'zh',
+        cleanupLanguage: 'zh-TW',
+      }),
+    );
+    expect(mockCleanupTranscript).toHaveBeenCalledWith(
+      'raw transcript sig',
+      expect.objectContaining({ language: 'zh-TW', customStyle: 'Use formal phrasing' }),
+    );
+    expect(mockTranslateTranscript).toHaveBeenCalledWith(
+      'Cleaned transcript Best, Alex',
+      expect.objectContaining({ target: 'zh-CN' }),
+    );
+  });
+
+  it('never runs rule-requested translation on local provider or for guest users', async () => {
+    const translateRule: KeyboardStyleRule = {
+      id: 'r-tr',
+      name: 'Always Spanish',
+      enabled: true,
+      style: { mode: 'raw' },
+      overrides: { translationTarget: 'es' },
+    };
+
+    await transcribeAndCleanup({
+      audioUri: 'file:///a.m4a',
+      provider: 'local',
+      cleanupRoute: { mode: 'local', scope: 'cleanup' },
+      language: 'en',
+      requestContext: 'keyboard',
+      keyboardStyleRule: translateRule,
+    });
+    expect(mockTranslateTranscript).not.toHaveBeenCalled();
+
+    mockUser = { id: 'guest-1', isAnonymous: true };
+    await transcribeAndCleanup({
+      audioUri: 'file:///a.m4a',
+      provider: 'cloud',
+      cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+      language: 'en',
+      requestContext: 'keyboard',
+      keyboardStyleRule: translateRule,
+    });
+    expect(mockTranslateTranscript).not.toHaveBeenCalled();
+  });
+
+  it('does not forward customStyle or preset tone when cleanup runs on-device', async () => {
+    mockConfig = {
+      defaultMode: 'cloud',
+      cleanupEnabled: true,
+      preferredLanguage: 'en',
+      inference: { cleanup: { mode: 'local' } },
+    };
+    const customRule: KeyboardStyleRule = {
+      id: 'r-custom-local',
+      name: 'Bullets',
+      enabled: true,
+      style: { mode: 'custom', instruction: 'Use bullets' },
+    };
+
+    await transcribeAndCleanup({
+      audioUri: 'file:///a.m4a',
+      provider: 'cloud',
+      cleanupRoute: { mode: 'local', scope: 'cleanup' },
+      language: 'en',
+      requestContext: 'keyboard',
+      keyboardStyleRule: customRule,
+    });
+
+    expect(mockCleanupTranscript).toHaveBeenCalledWith(
+      'raw transcript sig',
+      expect.objectContaining({
+        tone: undefined,
+        customStyle: undefined,
+        fromStyleRule: undefined,
       }),
     );
   });

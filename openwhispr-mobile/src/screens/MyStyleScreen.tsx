@@ -1,6 +1,6 @@
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
-import { useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
@@ -14,6 +14,7 @@ import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
 import { isMovedToSharedList } from '@/lib/sharedDictionaryHints';
 import { useConfigStore } from '@/store/useConfigStore';
 import { activeStyleLabel } from '@/lib/keyboardStyleRules';
+import { reconcileKeyboardToneFromAppGroup } from '@/lib/keyboardToneSync';
 import { safeHaptics } from '@/lib/utils';
 import { CARD_SHADOW } from '@/components/ui/cardShadow';
 
@@ -97,6 +98,13 @@ export default function MyStyleScreen() {
   useEffect(() => {
     if (!snippetsLoaded) loadSnippets();
   }, [snippetsLoaded, loadSnippets]);
+  useFocusEffect(
+    useCallback(() => {
+      if (hasOpenWhisprKeyboard()) {
+        reconcileKeyboardToneFromAppGroup().catch(() => {});
+      }
+    }, []),
+  );
 
   return (
     <View className="flex-1 bg-systemBackground">

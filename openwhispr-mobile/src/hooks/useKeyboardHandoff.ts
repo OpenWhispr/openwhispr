@@ -28,7 +28,7 @@ import {
   snapshotKeyboardStyleRule,
   readKeyboardStyleRuleSnapshot,
 } from '@/lib/keyboardToneSync';
-import { applyStyleRuleToRequest } from '@/lib/keyboardStyleRules';
+import { applyStyleRuleToRequest, resolveCleanupStyleForKeyboard } from '@/lib/keyboardStyleRules';
 import {
   snapshotKeyboardTranslation,
   readKeyboardTranslationSnapshot,
@@ -543,6 +543,13 @@ export function useKeyboardHandoff(
             cleanupWarning = translationFailureReason(translationTarget);
           }
         }
+        const orphanCleanupStyle = resolveCleanupStyleForKeyboard(
+          {
+            cleanupMode: recoveredRoute?.cleanupRoute?.mode,
+            activeMode: useProcessingModeStore.getState().activeMode,
+          },
+          rawStyle,
+        );
         const cleaned =
           alreadyCleaned ||
           rawStyle.skipCleanup ||
@@ -556,9 +563,9 @@ export function useKeyboardHandoff(
                 onSkipped: (reason): void => {
                   cleanupWarning = reason;
                 },
-                tone: rawStyle.keyboardTone,
-                customStyle: rawStyle.customStyle,
-                fromStyleRule: rawStyle.fromStyleRule,
+                tone: orphanCleanupStyle.tone,
+                customStyle: orphanCleanupStyle.customStyle,
+                fromStyleRule: orphanCleanupStyle.fromStyleRule,
                 language: rawStyle.cleanupLanguage,
                 includeSnippetTriggers: true,
                 context: 'keyboard',
@@ -976,11 +983,16 @@ export function useKeyboardHandoff(
           }
           try {
             markTiming('agent_transcribe_start');
+            const agentApplied = applyStyleRuleToRequest(
+              { language: getPreferredTranscriptionLanguage(), keyboardTone },
+              keyboardStyleRule,
+            );
             const transcription = await TranscriptionService.transcribe({
               ...jobRoute,
               audioUri: fileUri,
               provider,
-              language: getPreferredTranscriptionLanguage(),
+              language: agentApplied.language,
+              languageOverride: agentApplied.languageOverride,
               fileName,
               mimeType,
               // A provider jobId saves the result for relaunch recovery, which

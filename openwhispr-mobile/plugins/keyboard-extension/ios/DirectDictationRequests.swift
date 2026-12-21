@@ -20,15 +20,15 @@ struct DirectRequestContext: Equatable {
   var styleRule: DirectStyleRule? = nil
 
   var effectiveLanguage: String? {
-    if let override = styleRule?.language?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
-      return override == "auto" ? nil : override
+    if let styleRule {
+      return styleRule.resolvedSttLanguage(fallback: config.language)
     }
     return config.language
   }
 
   var effectiveCleanupLanguage: String? {
-    if let override = styleRule?.language?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
-      return override == "auto" ? nil : override
+    if let styleRule {
+      return styleRule.resolvedCleanupLanguage(fallback: config.cleanup.language)
     }
     return config.cleanup.language
   }
@@ -95,8 +95,9 @@ enum DirectDictationRequests {
     ]
     if let language = context.effectiveLanguage { fields.append(("language", language)) }
     if !config.dictionary.prompt.isEmpty { fields.append(("prompt", config.dictionary.prompt)) }
+    let usesCustomStyleReason = config.cleanup.toneApplies && context.effectiveCustomStyle != nil
     guard config.cleanup.enabled, !context.isAssistantInstruction, !context.skipsCleanup,
-      context.effectiveCustomStyle == nil
+      !usesCustomStyleReason
     else { return fields }
 
     fields.append(("cleanup", "full"))
@@ -188,9 +189,10 @@ enum DirectDictationRequests {
   static func makeTranslateRequest(_ context: DirectRequestContext, text: String) throws -> URLRequest? {
     let base = try cloudBaseURL(context)
     let translation = context.config.translation
+    let sourceLanguage = context.effectiveCleanupLanguage ?? context.effectiveLanguage
     guard translation.enabled, !translation.prompt.isEmpty,
       let target = context.translationTarget, let label = context.translationLabel,
-      !isSameLanguage(context.effectiveLanguage, target)
+      !isSameLanguage(sourceLanguage, target)
     else { return nil }
     let payload: [String: Any] = [
       "text": text,

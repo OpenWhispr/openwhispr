@@ -110,4 +110,98 @@ describe('reconcileKeyboardToneFromAppGroup', () => {
     expect(useConfigStore.getState().config?.activeKeyboardStyleRuleId).toBeNull();
     expect(store.keyboard_active_style_rule_id).toBeUndefined();
   });
+
+  it('preserves a keyboard-selected rule across cold launch startKeyboardToneSync and reconciles it', async () => {
+    const rule = {
+      id: 'rule-cold',
+      name: 'Cold Rule',
+      enabled: true,
+      style: { mode: 'custom', instruction: 'Short bullets' },
+    };
+    useProcessingModeStore.setState({ activeMode: 'cloud' });
+    useConfigStore.setState({
+      config: {
+        defaultMode: 'cloud',
+        cleanupEnabled: true,
+        keyboardTone: 'default',
+        keyboardStyleRules: [rule],
+        activeKeyboardStyleRuleId: null,
+      } as any,
+      isLoading: false,
+    });
+    // User picked rule-cold in the keyboard before launching the app.
+    store.keyboard_active_style_rule_id = 'rule-cold';
+
+    const stop = startKeyboardToneSync();
+    try {
+      // Starting sync must NOT overwrite the keyboard-chosen active rule id.
+      expect(store.keyboard_active_style_rule_id).toBe('rule-cold');
+
+      // Transient loading emissions must also not wipe App Group rule keys.
+      useConfigStore.setState({ config: null, isLoading: true });
+      expect(store.keyboard_active_style_rule_id).toBe('rule-cold');
+
+      useConfigStore.setState({
+        config: {
+          defaultMode: 'cloud',
+          cleanupEnabled: true,
+          keyboardTone: 'default',
+          keyboardStyleRules: [rule],
+          activeKeyboardStyleRuleId: null,
+        } as any,
+        isLoading: false,
+      });
+
+      await reconcileKeyboardToneFromAppGroup();
+      expect(useConfigStore.getState().config?.activeKeyboardStyleRuleId).toBe('rule-cold');
+    } finally {
+      stop();
+    }
+  });
+
+  it('clears activeKeyboardStyleRuleId when keyboard switches back to a built-in tone', async () => {
+    useConfigStore.setState({
+      config: {
+        defaultMode: 'cloud',
+        keyboardTone: 'default',
+        keyboardStyleRules: [
+          {
+            id: 'rule-1',
+            name: 'Brief',
+            enabled: true,
+            style: { mode: 'custom', instruction: 'Be brief' },
+          },
+        ],
+        activeKeyboardStyleRuleId: 'rule-1',
+      } as any,
+      isLoading: false,
+    });
+    // Keyboard cleared the custom rule and switched to formal tone.
+    delete store.keyboard_active_style_rule_id;
+    store.keyboard_dictation_tone = 'formal';
+
+    await reconcileKeyboardToneFromAppGroup();
+
+    expect(useConfigStore.getState().config?.activeKeyboardStyleRuleId).toBeNull();
+    expect(useConfigStore.getState().config?.keyboardTone).toBe('formal');
+  });
+
+  it('writes keyboard_tone_applicable=0 when cleanup runs on-device even in cloud mode', () => {
+    useProcessingModeStore.setState({ activeMode: 'cloud' });
+    useConfigStore.setState({
+      config: {
+        defaultMode: 'cloud',
+        cleanupEnabled: true,
+        inference: { cleanup: { mode: 'local' } },
+      } as any,
+      isLoading: false,
+    });
+
+    const stop = startKeyboardToneSync();
+    try {
+      expect(store.keyboard_tone_applicable).toBe('0');
+    } finally {
+      stop();
+    }
+  });
 });

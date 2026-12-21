@@ -99,5 +99,52 @@ extension DirectDictationTests {
       field: DirectAssistantField(selectedText: "Old text")
     )
     expect(rewritePrompt.contains("Apply this style to the full rewritten text"), true, "assistant rewrite applies custom style")
+
+    // 7. Regional language override splits base ISO-639-1 for STT and full regional tag for cleanup
+    let regionalRule = DirectStyleRule(
+      id: "r-zh", mode: "custom", customStyle: "Use formal register", language: "zh-TW"
+    )
+    let regionalContext = DirectRequestContext(
+      config: config, jobId: "j-zh", tone: "default", cookie: "s=1",
+      translationTarget: nil, translationLabel: nil, styleRule: regionalRule
+    )
+    let regionalFields = DirectDictationRequests.transcribeFields(regionalContext)
+    expect(regionalFields.first { $0.name == "language" }?.value, "zh", "STT language strips regional subtag")
+    expect(regionalContext.effectiveCleanupLanguage, "zh-TW", "cleanup language preserves regional subtag")
+
+    // 8. When toneApplies is false, a custom rule does not disable fused cleanup
+    let lockedConfigJSON = configJSON.replacingOccurrences(of: #""toneApplies": true"#, with: #""toneApplies": false"#)
+    if let lockedConfig = DirectDictationConfig.decode(lockedConfigJSON) {
+      let lockedContext = DirectRequestContext(
+        config: lockedConfig, jobId: "j-locked", tone: "formal", cookie: "s=1",
+        translationTarget: nil, translationLabel: nil, styleRule: customRule
+      )
+      let lockedFields = DirectDictationRequests.transcribeFields(lockedContext)
+      expect(lockedFields.contains { $0.name == "cleanup" }, true, "locked tone keeps fused cleanup enabled")
+      expect(lockedFields.contains { $0.name == "tone" }, false, "locked tone omits tone field")
+    }
+
+    // 9. DirectLocalModel.supportsLanguageOverride validates language support per local model
+    expect(DirectLocalModel.parakeetV2.supportsLanguageOverride("en"), true, "v2 supports en")
+    expect(DirectLocalModel.parakeetV2.supportsLanguageOverride("en-GB"), true, "v2 supports en-GB")
+    expect(DirectLocalModel.parakeetV2.supportsLanguageOverride("es"), false, "v2 rejects es")
+    expect(DirectLocalModel.parakeetV2.supportsLanguageOverride("auto"), false, "v2 rejects auto")
+    expect(DirectLocalModel.parakeetV3.supportsLanguageOverride("de"), true, "v3 supports de")
+    expect(DirectLocalModel.parakeetV3.supportsLanguageOverride("es-MX"), true, "v3 supports es-MX")
+    expect(DirectLocalModel.parakeetV3.supportsLanguageOverride("ja"), false, "v3 rejects ja")
+    expect(DirectLocalModel.ribbon1.supportsLanguageOverride("fr"), true, "ribbon1 supports fr")
+    expect(DirectLocalModel.ribbon1.supportsLanguageOverride("auto"), false, "ribbon1 rejects auto")
+
+    // 10. DirectDictationStore persists styleRule snapshot across disk round-trip
+    let tmpDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("style-rule-store-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let store = DirectDictationStore(directory: tmpDir, now: { 1000 })
+    try? store.begin(
+      jobId: "j-persist", userId: "u1", documentID: UUID(), tone: "formal", engine: "cloud",
+      translationTarget: "es", translationLabel: "Spanish",
+      styleRuleId: customRule.id, styleRule: customRule
+    )
+    let reloaded = store.record(jobId: "j-persist")
+    expect(reloaded?.styleRule, customRule, "record round-trips styleRule from disk")
   }
 }

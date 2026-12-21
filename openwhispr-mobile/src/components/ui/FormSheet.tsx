@@ -152,6 +152,7 @@ export function FormSheet({
             <ScrollView
               className="mt-7 flex-1"
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
               showsVerticalScrollIndicator={false}
             >
               {children}

@@ -84,11 +84,26 @@ enum KeyboardOptionsMenuTests {
     expect(section.toneLocked, false, "unlocked when tone applicable")
 
     let fallbackSection = KeyboardOptionsMenu.styleSection(
-      storedRuleId: "missing", storedTone: "casual", rules: rules, toneApplicable: false
+      storedRuleId: "missing", storedTone: "casual", rules: rules, toneApplicable: true
     )
     expect(fallbackSection.activeRule, nil, "missing rule falls back to tone")
+    expect(fallbackSection.effectiveActiveRule, nil, "missing rule has no effective rule")
     expect(fallbackSection.activeLabel, "Casual", "fallback active label uses tone title")
-    expect(fallbackSection.toneLocked, true, "locked when tone inapplicable")
+    expect(fallbackSection.toneLocked, false, "unlocked when tone applicable")
+
+    let lockedCustomSection = KeyboardOptionsMenu.styleSection(
+      storedRuleId: "r1", storedTone: "casual", rules: rules, toneApplicable: false
+    )
+    expect(lockedCustomSection.activeRule?.id, "r1", "stored rule retained on locked section")
+    expect(lockedCustomSection.effectiveActiveRule, nil, "custom rule inactive when tone locked")
+    expect(lockedCustomSection.activeLabel, "Default", "locked custom rule shows Default label")
+    expect(lockedCustomSection.toneLocked, true, "locked when tone inapplicable")
+
+    let lockedRawSection = KeyboardOptionsMenu.styleSection(
+      storedRuleId: "r2", storedTone: "casual", rules: rules, toneApplicable: false
+    )
+    expect(lockedRawSection.effectiveActiveRule?.id, "r2", "raw rule remains effective when tone locked")
+    expect(lockedRawSection.activeLabel, "Raw Mode Very Long Rule Name", "locked raw rule keeps its rule label")
 
     // Effective translation honors rule override and rule force-off
     let fromRule = KeyboardOptionsMenu.effectiveTranslation(
@@ -129,8 +144,16 @@ enum KeyboardOptionsMenuTests {
       true, "non-default tone shows indicator"
     )
 
-    // Resting pill tag truncation
+    // Resting pill tag truncation and applicability gating
     expect(KeyboardOptionsMenu.restingPillRuleTag(for: rules[0]), "Slack Concise", "short rule name kept")
+    expect(
+      KeyboardOptionsMenu.restingPillRuleTag(for: rules[0], toneApplicable: false),
+      nil, "custom rule pill tag hidden when tone inapplicable"
+    )
+    expect(
+      KeyboardOptionsMenu.restingPillRuleTag(for: rules[1], toneApplicable: false, maxLength: 14),
+      "Raw Mode Very\u{2026}", "raw rule pill tag stays visible when tone inapplicable"
+    )
     expect(
       KeyboardOptionsMenu.restingPillRuleTag(for: rules[1], maxLength: 14),
       "Raw Mode Very\u{2026}", "long rule name truncated"

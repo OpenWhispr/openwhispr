@@ -246,7 +246,7 @@ struct DirectDictationConfig: Equatable {
 }
 
 /// Active custom style rule captured at take start for direct in-keyboard dictation.
-struct DirectStyleRule: Equatable {
+struct DirectStyleRule: Codable, Equatable {
   let id: String
   /// "default" | "preset" | "custom" | "raw"
   let mode: String
@@ -256,6 +256,27 @@ struct DirectStyleRule: Equatable {
   /// "off" disables translation; a language code overrides the translation target.
   var translationTarget: String? = nil
   var translationLabel: String? = nil
+
+  var normalizedLanguageOverride: String? {
+    guard let raw = language?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      return nil
+    }
+    return raw
+  }
+
+  /// Base ISO-639-1 code for STT engines (strips regional subtags like "en-US" → "en").
+  func resolvedSttLanguage(fallback: String?) -> String? {
+    guard let override = normalizedLanguageOverride else { return fallback }
+    if override.lowercased() == "auto" { return nil }
+    let first = override.split(whereSeparator: { $0 == "-" || $0 == "_" }).first
+    return first.map { String($0).lowercased() }
+  }
+
+  /// Full language code for cleanup & translation (preserves regional subtags like "en-GB").
+  func resolvedCleanupLanguage(fallback: String?) -> String? {
+    guard let override = normalizedLanguageOverride else { return fallback }
+    return override.lowercased() == "auto" ? nil : override
+  }
 
   // Mirrors `src/lib/keyboardStyleRules.ts` and desktop `src/config/prompts/toneStyle.ts`.
   static let priorityInstruction =

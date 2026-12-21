@@ -1,4 +1,5 @@
 import type { KeyboardTone, ProcessingMode, UserConfig } from '@/types';
+import { toApiLanguage } from './languages';
 import { DEFAULT_KEYBOARD_TONE, isToneApplicable, toneLabel } from './keyboardTone';
 import { translationLabel } from './keyboardTranslation';
 
@@ -184,8 +185,19 @@ export function isStyleRuleApplicable(
   rule: KeyboardStyleRule,
   mode: ProcessingMode,
   cleanupEnabled: boolean | undefined,
+  options: { cleanupOnDevice?: boolean; translationApplicable?: boolean } = {},
 ): boolean {
-  if (rule.style.mode === 'raw' || rule.style.mode === 'default') return true;
+  if (rule.style.mode === 'raw') return true;
+  if (rule.style.mode === 'default') {
+    const hasTranslationTarget = Boolean(
+      rule.overrides?.translationTarget && rule.overrides.translationTarget !== 'off',
+    );
+    if (hasTranslationTarget && !rule.overrides?.language) {
+      return options.translationApplicable ?? true;
+    }
+    return true;
+  }
+  if (options.cleanupOnDevice) return false;
   return isToneApplicable(mode, cleanupEnabled);
 }
 
@@ -297,8 +309,11 @@ export function parseAppGroupStyleRuleItems(json: string | null | undefined): Ke
 }
 
 export interface AppliedKeyboardStyle {
+  /** Base ISO-639-1 code for STT APIs (no region subtag); undefined means auto-detect. */
   language: string | undefined;
-  /** Distinct from `language` so cleanup knows when `'auto'` explicitly overrides `preferredLanguage`. */
+  /** Explicit rule STT override for local engine routing: null = explicit auto, undefined = no override. */
+  languageOverride: string | null | undefined;
+  /** Full regional language code for cleanup & translation; null = explicit auto, undefined = no override. */
   cleanupLanguage: string | null | undefined;
   keyboardTone: KeyboardTone | undefined;
   customStyle: string | undefined;
@@ -323,6 +338,7 @@ export function applyStyleRuleToRequest(
   if (!rule) {
     return {
       language: base.language,
+      languageOverride: undefined,
       cleanupLanguage: undefined,
       keyboardTone: base.keyboardTone,
       customStyle: undefined,
@@ -332,9 +348,17 @@ export function applyStyleRuleToRequest(
     };
   }
 
-  const languageOverride = rule.overrides?.language;
-  const language = languageOverride === 'auto' ? undefined : (languageOverride ?? base.language);
-  const cleanupLanguage = languageOverride === 'auto' ? null : (languageOverride ?? undefined);
+  const rawLanguageOverride = rule.overrides?.language;
+  const sttOverride =
+    rawLanguageOverride === 'auto'
+      ? undefined
+      : rawLanguageOverride
+        ? toApiLanguage(rawLanguageOverride)
+        : undefined;
+  const language = rawLanguageOverride === 'auto' ? undefined : (sttOverride ?? base.language);
+  const languageOverride = rawLanguageOverride === 'auto' ? null : (sttOverride ?? undefined);
+  const cleanupLanguage =
+    rawLanguageOverride === 'auto' ? null : (rawLanguageOverride ?? undefined);
 
   const targetOverride = rule.overrides?.translationTarget;
   const translationTarget = base.localOnly
@@ -346,6 +370,7 @@ export function applyStyleRuleToRequest(
   if (rule.style.mode === 'raw') {
     return {
       language,
+      languageOverride,
       cleanupLanguage,
       keyboardTone: 'default',
       customStyle: undefined,
@@ -357,6 +382,7 @@ export function applyStyleRuleToRequest(
   if (rule.style.mode === 'preset') {
     return {
       language,
+      languageOverride,
       cleanupLanguage,
       keyboardTone: rule.style.tone,
       customStyle: undefined,
@@ -368,6 +394,7 @@ export function applyStyleRuleToRequest(
   if (rule.style.mode === 'custom' && rule.style.instruction.trim()) {
     return {
       language,
+      languageOverride,
       cleanupLanguage,
       keyboardTone: 'default',
       customStyle: rule.style.instruction.trim(),
@@ -379,6 +406,7 @@ export function applyStyleRuleToRequest(
 
   return {
     language,
+    languageOverride,
     cleanupLanguage,
     keyboardTone: 'default',
     customStyle: undefined,
@@ -386,4 +414,35 @@ export function applyStyleRuleToRequest(
     fromStyleRule: false,
     translationTarget,
   };
+}
+
+/**
+ * Resolves the effective tone / customStyle to forward to cleanup for a keyboard
+ * dictation or recovered orphan, ensuring on-device/local cleanup and inapplicable
+ * processing modes never receive tones or custom style instructions.
+ */
+export function resolveCleanupStyleForKeyboard(
+  options: {
+    cleanupMode?: 'openwhispr' | 'providers' | 'local';
+    activeMode: ProcessingMode;
+    cleanupEnabled?: boolean;
+  },
+  applied: Pick<AppliedKeyboardStyle, 'keyboardTone' | 'customStyle' | 'fromStyleRule'>,
+): {
+  tone?: KeyboardTone;
+  customStyle?: string;
+  fromStyleRule?: boolean;
+} {
+  if (options.cleanupMode === 'local') return {};
+  if (!isToneApplicable(options.activeMode, options.cleanupEnabled)) return {};
+  if (applied.customStyle) {
+    return { customStyle: applied.customStyle, fromStyleRule: true };
+  }
+  if (applied.keyboardTone && applied.keyboardTone !== 'default') {
+    return {
+      tone: applied.keyboardTone,
+      ...(applied.fromStyleRule ? { fromStyleRule: true } : {}),
+    };
+  }
+  return {};
 }

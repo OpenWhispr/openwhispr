@@ -179,4 +179,35 @@ describe('KeyboardToneSettings with custom rules', () => {
     fireEvent.press(screen.getByTestId('mock-delete-rule'));
     expect(mockSaveKeyboardStyleRules).toHaveBeenCalledWith([], undefined);
   });
+
+  it('tapping the edit button does not activate an inactive custom rule', () => {
+    mockConfig = {
+      defaultMode: 'cloud',
+      cleanupEnabled: true,
+      keyboardTone: 'default',
+      keyboardStyleRules: [slackRule],
+      activeKeyboardStyleRuleId: null,
+    };
+    render(<KeyboardToneSettings showPreview />);
+
+    fireEvent.press(screen.getByTestId('edit-style-rule-rule-slack'));
+    expect(screen.getByText('Editing Slack Concise')).toBeTruthy();
+    expect(mockSetActiveKeyboardStyleRule).not.toHaveBeenCalled();
+  });
+
+  it('shows the on-device cleanup notice when cleanup is set to local in cloud mode', () => {
+    mockConfig = {
+      defaultMode: 'cloud',
+      cleanupEnabled: true,
+      inference: { cleanup: { mode: 'local' } },
+      keyboardTone: 'default',
+      keyboardStyleRules: [slackRule],
+      activeKeyboardStyleRuleId: 'rule-slack',
+    };
+    render(<KeyboardToneSettings showPreview />);
+
+    expect(
+      screen.getByText(/Custom styles and tones require Cloud or Bring Your Own Key/),
+    ).toBeTruthy();
+  });
 });

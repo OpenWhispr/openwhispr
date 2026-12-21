@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Text } from '@/components/ui/Text';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
@@ -57,11 +57,12 @@ function StylePreview({
           ? `Follows your rule: “${activeRule.style.instruction}”`
           : PREVIEW_WRITTEN.default
     : PREVIEW_WRITTEN[tone];
+  const overrideSummary = activeRule?.overrides ? summarizeStyleRule(activeRule) : null;
 
   return (
-    <View className="mx-4 mb-4" style={{ borderCurve: 'continuous' }}>
+    <View className="mx-4 mb-4" style={styles.continuous}>
       <View
-        style={{ borderCurve: 'continuous' }}
+        style={styles.continuous}
         className="gap-3 rounded-[14px] border border-separator bg-secondarySystemGroupedBackground px-4 py-3.5"
       >
         <View className="gap-1">
@@ -75,9 +76,21 @@ function StylePreview({
           <Text className="text-[12px] font-semibold uppercase tracking-wider text-link">
             {writtenLabel}
           </Text>
-          <Text testID="tone-preview-written" className="text-[15px] leading-5 text-label">
+          <Text
+            testID="tone-preview-written"
+            numberOfLines={activeRule?.style.mode === 'custom' ? 3 : undefined}
+            className="text-[15px] leading-5 text-label"
+          >
             {writtenText}
           </Text>
+          {overrideSummary ? (
+            <Text
+              testID="tone-preview-overrides"
+              className="mt-0.5 text-[12px] text-secondaryLabel"
+            >
+              {overrideSummary}
+            </Text>
+          ) : null}
         </View>
       </View>
     </View>
@@ -106,12 +119,14 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
     () => findActiveStyleRule(rules, config?.activeKeyboardStyleRuleId),
     [rules, config?.activeKeyboardStyleRuleId],
   );
-  const applicable = isToneApplicable(activeMode, config?.cleanupEnabled);
+  const cleanupOnDevice = config?.inference?.cleanup?.mode === 'local';
+  const applicable = !cleanupOnDevice && isToneApplicable(activeMode, config?.cleanupEnabled);
   const hasCustomPrompt = useCustomPromptsStore(
     (state) => resolveCustomPrompt(state.customPrompts.cleanup) !== undefined,
   );
   const activeRuleNeedsCleanup =
-    activeRule !== null && !isStyleRuleApplicable(activeRule, activeMode, config?.cleanupEnabled);
+    activeRule !== null &&
+    !isStyleRuleApplicable(activeRule, activeMode, config?.cleanupEnabled, { cleanupOnDevice });
 
   const notice = !applicable
     ? activeRuleNeedsCleanup
@@ -195,7 +210,7 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
         {showPreview ? <StylePreview tone={selectedTone} activeRule={activeRule} /> : null}
 
         {notice ? (
-          <View className="mx-4 mb-3" style={{ borderCurve: 'continuous' }}>
+          <View className="mx-4 mb-3" style={styles.continuous}>
             <View className="rounded-[14px] border border-separator bg-secondarySystemGroupedBackground px-4 py-3">
               <Text className="text-[13px] text-secondaryLabel">{notice}</Text>
             </View>
@@ -208,35 +223,51 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
             const summary = rule.enabled
               ? summarizeStyleRule(rule)
               : `Off · ${summarizeStyleRule(rule)}`;
+            // Render row body and Edit button as sibling Pressables (not nested) so VoiceOver
+            // can focus both independently and taps on Edit never accidentally activate the rule.
             return (
-              <SettingsRow
+              <View
                 key={rule.id}
-                iconStyle="line"
-                icon={rule.style.mode === 'raw' ? 'text.quote' : 'slider.horizontal.3'}
-                mdIcon={rule.style.mode === 'raw' ? 'Quote' : 'SlidersHorizontal'}
-                title={rule.name}
-                description={summary}
-                onPress={() => onSelectRule(rule)}
-                selected={selected}
-                showChevron={false}
-                rightElement={
-                  <View className="flex-row items-center gap-3">
-                    {selected ? (
-                      <SystemIcon name="checkmark" mdName="Check" size={18} color="systemBlue" />
-                    ) : null}
-                    <Pressable
-                      testID={`edit-style-rule-${rule.id}`}
-                      hitSlop={10}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Edit ${rule.name}`}
-                      onPress={() => openEditRule(rule)}
-                      style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
-                    >
-                      <SystemIcon name="pencil" mdName="Pencil" size={16} color="secondaryLabel" />
-                    </Pressable>
+                className={`min-h-[50px] flex-row items-center pl-4 pr-2 ${rule.enabled ? '' : 'opacity-60'}`}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${rule.name}, ${summary}`}
+                  onPress={() => onSelectRule(rule)}
+                  className="flex-1 flex-row items-center py-2.5 pr-2 active:opacity-70"
+                >
+                  <View className="mr-3 w-[22px] items-center justify-center">
+                    <SystemIcon
+                      name={rule.style.mode === 'raw' ? 'text.quote' : 'slider.horizontal.3'}
+                      mdName={rule.style.mode === 'raw' ? 'Quote' : 'SlidersHorizontal'}
+                      size={20}
+                      color="secondaryLabel"
+                    />
                   </View>
-                }
-              />
+                  <View className="min-w-0 flex-1 pr-2">
+                    <Text className="text-[17px] leading-[22px] text-label" numberOfLines={1}>
+                      {rule.name}
+                    </Text>
+                    <Text className="mt-0.5 text-[13px] text-secondaryLabel" numberOfLines={2}>
+                      {summary}
+                    </Text>
+                  </View>
+                  {selected ? (
+                    <SystemIcon name="checkmark" mdName="Check" size={18} color="systemBlue" />
+                  ) : null}
+                </Pressable>
+                <Pressable
+                  testID={`edit-style-rule-${rule.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit ${rule.name}`}
+                  onPress={() => openEditRule(rule)}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+                  className="h-11 w-11 items-center justify-center"
+                >
+                  <SystemIcon name="pencil" mdName="Pencil" size={17} color="secondaryLabel" />
+                </Pressable>
+              </View>
             );
           })}
           {!atRuleLimit ? (
@@ -303,3 +334,9 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
 export default function KeyboardToneScreen() {
   return <KeyboardToneSettings />;
 }
+
+const styles = StyleSheet.create({
+  continuous: {
+    borderCurve: 'continuous',
+  },
+});

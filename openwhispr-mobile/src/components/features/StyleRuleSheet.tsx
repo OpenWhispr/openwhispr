@@ -1,6 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View, type TextInputInstance } from 'react-native';
-import { MenuView } from '@react-native-menu/menu';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
+import { MenuView, type MenuAction } from '@react-native-menu/menu';
 import { Text } from '@/components/ui/Text';
 import { FormSheet } from '@/components/ui/FormSheet';
 import { SettingsSwitch } from '@/components/ui/SettingsSwitch';
@@ -22,6 +29,7 @@ import {
 } from '@/lib/keyboardStyleRules';
 import { toneLabel } from '@/lib/keyboardTone';
 import { translationLabel } from '@/lib/keyboardTranslation';
+import { keyboardCanTranslate } from '@/lib/keyboardTranslationSync';
 import { safeHaptics } from '@/lib/utils';
 
 const LABEL_COLOR = iosColor('label');
@@ -46,7 +54,7 @@ type Props = {
   onDelete?: (ruleId: string) => void;
 };
 
-function PickerRow({
+const PickerRow = memo(function PickerRow({
   label,
   valueLabel,
   actions,
@@ -54,26 +62,27 @@ function PickerRow({
 }: {
   label: string;
   valueLabel: string;
-  actions: { id: string; title: string; state: 'on' | 'off' }[];
+  actions: MenuAction[];
   onSelect: (id: string) => void;
 }): React.ReactElement {
   return (
-    <View className="flex-row items-center justify-between py-2.5">
-      <Text className="text-[15px] text-label">{label}</Text>
-      <MenuView
-        title={label}
-        shouldOpenOnLongPress={false}
-        actions={actions}
-        onPressAction={({ nativeEvent }) => {
-          safeHaptics('selection');
-          onSelect(nativeEvent.event);
-        }}
+    <MenuView
+      title={label}
+      shouldOpenOnLongPress={false}
+      actions={actions}
+      onOpenMenu={() => Keyboard.dismiss()}
+      onPressAction={({ nativeEvent }) => {
+        safeHaptics('selection');
+        onSelect(nativeEvent.event);
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${label}: ${valueLabel}`}
+        className="flex-row items-center justify-between py-2.5"
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${label}: ${valueLabel}`}
-          className="max-w-[200px] flex-row items-center gap-1.5"
-        >
+        <Text className="text-[15px] text-label">{label}</Text>
+        <View className="max-w-[200px] flex-row items-center gap-1.5">
           <Text numberOfLines={1} className="shrink text-[15px] text-secondaryLabel">
             {valueLabel}
           </Text>
@@ -83,11 +92,11 @@ function PickerRow({
             size={13}
             color="tertiaryLabel"
           />
-        </Pressable>
-      </MenuView>
-    </View>
+        </View>
+      </Pressable>
+    </MenuView>
   );
-}
+});
 
 export function StyleRuleSheet({
   visible,
@@ -105,7 +114,9 @@ export function StyleRuleSheet({
   const [translationTarget, setTranslationTarget] = useState('');
   const [enabled, setEnabled] = useState(true);
   const nameRef = useRef<TextInputInstance>(null);
+  const instructionRef = useRef<TextInputInstance>(null);
   const isEditing = Boolean(initial);
+  const canTranslate = keyboardCanTranslate();
 
   useEffect(() => {
     if (!visible) return;
@@ -158,50 +169,62 @@ export function StyleRuleSheet({
         ? 'Pick a language or translation override, or choose another style mode.'
         : null;
 
-  const languageActions = useMemo(
+  const languageActions = useMemo<MenuAction[]>(
     () => [
       {
         id: GLOBAL_DEFAULT,
         title: 'Global default',
-        state: (language ? 'off' : 'on') as 'on' | 'off',
+        state: language ? 'off' : 'on',
       },
       ...registry.languages.map(({ code, label }) => ({
         id: code,
         title: label,
-        state: (language === code ? 'on' : 'off') as 'on' | 'off',
+        state: (language === code ? 'on' : 'off') as MenuAction['state'],
       })),
     ],
     [language],
   );
 
-  const translationActions = useMemo(
+  const translationActions = useMemo<MenuAction[]>(
     () => [
       {
         id: GLOBAL_DEFAULT,
         title: 'Global default',
-        state: (translationTarget ? 'off' : 'on') as 'on' | 'off',
+        state: translationTarget ? 'off' : 'on',
       },
       {
         id: 'off',
         title: 'Force off',
-        state: (translationTarget === 'off' ? 'on' : 'off') as 'on' | 'off',
+        state: translationTarget === 'off' ? 'on' : 'off',
       },
       ...registry.languages
         .filter(({ code }) => code !== 'auto')
         .map(({ code, label }) => ({
           id: code,
           title: label,
-          state: (translationTarget === code ? 'on' : 'off') as 'on' | 'off',
+          state: (translationTarget === code ? 'on' : 'off') as MenuAction['state'],
         })),
     ],
     [translationTarget],
   );
 
-  const languageLabel = !language
-    ? 'Global default'
-    : language === 'auto'
-      ? 'Auto-detect'
-      : translationLabel(language);
+  const handleSelectLanguage = useCallback((value: string) => {
+    setLanguage(value === GLOBAL_DEFAULT ? '' : value);
+  }, []);
+
+  const handleSelectTranslation = useCallback((value: string) => {
+    setTranslationTarget(value === GLOBAL_DEFAULT ? '' : value);
+  }, []);
+
+  const handleNameSubmit = useCallback(() => {
+    if (mode === 'custom') {
+      instructionRef.current?.focus();
+    } else {
+      Keyboard.dismiss();
+    }
+  }, [mode]);
+
+  const languageLabel = !language ? 'Global default' : translationLabel(language);
   const translationDisplayLabel = !translationTarget
     ? 'Global default'
     : translationTarget === 'off'
@@ -257,7 +280,8 @@ export function StyleRuleSheet({
           placeholder="e.g. Slack Concise, Client Email (ES)"
           placeholderTextColor={PLACEHOLDER_COLOR}
           maxLength={MAX_STYLE_RULE_NAME_LENGTH}
-          returnKeyType="next"
+          returnKeyType={mode === 'custom' ? 'next' : 'done'}
+          onSubmitEditing={handleNameSubmit}
           style={styles.input}
         />
       </View>
@@ -296,6 +320,7 @@ export function StyleRuleSheet({
         <View className="mt-3">
           <View style={styles.continuous} className="rounded-xl bg-tertiarySystemFill px-3.5 py-3">
             <TextInput
+              ref={instructionRef}
               accessibilityLabel="Custom style instructions"
               value={instruction}
               onChangeText={setInstruction}
@@ -306,12 +331,13 @@ export function StyleRuleSheet({
               style={[styles.input, styles.multiline]}
             />
           </View>
-          <View className="mt-2 flex-row items-center justify-between gap-2">
+          <View className="mt-2 flex-row items-start justify-between gap-2">
             <View className="flex-1 flex-row flex-wrap gap-1.5">
               {STYLE_RULE_EXAMPLES.map((example) => (
                 <Pressable
                   key={example.label}
                   accessibilityRole="button"
+                  accessibilityHint={`Replaces instructions with ${example.label.toLowerCase()} style`}
                   onPress={() => {
                     safeHaptics('selection');
                     setInstruction(example.instruction);
@@ -325,7 +351,7 @@ export function StyleRuleSheet({
                 </Pressable>
               ))}
             </View>
-            <Text className="text-[12px] text-tertiaryLabel">
+            <Text className="pt-1 text-[12px] text-tertiaryLabel">
               {instruction.length}/{MAX_CUSTOM_STYLE_LENGTH}
             </Text>
           </View>
@@ -387,15 +413,19 @@ export function StyleRuleSheet({
           label="Dictation language"
           valueLabel={languageLabel}
           actions={languageActions}
-          onSelect={(value) => setLanguage(value === GLOBAL_DEFAULT ? '' : value)}
+          onSelect={handleSelectLanguage}
         />
-        <View className="h-px bg-separator" />
-        <PickerRow
-          label="Translate to"
-          valueLabel={translationDisplayLabel}
-          actions={translationActions}
-          onSelect={(value) => setTranslationTarget(value === GLOBAL_DEFAULT ? '' : value)}
-        />
+        {canTranslate ? (
+          <>
+            <View className="h-px bg-separator" />
+            <PickerRow
+              label="Translate to"
+              valueLabel={translationDisplayLabel}
+              actions={translationActions}
+              onSelect={handleSelectTranslation}
+            />
+          </>
+        ) : null}
       </View>
 
       {isEditing ? (
