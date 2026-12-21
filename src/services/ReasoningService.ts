@@ -20,7 +20,7 @@ import {
   hasEffectiveCustomCleanupPrompt,
   wrapCleanupTranscript,
 } from "../config/prompts";
-import { stripThinkingTags } from "../helpers/stripThinking.js";
+import { stripLeadingThinking, stripThinkingTags } from "../helpers/stripThinking.js";
 import {
   getLlmRequestTimeoutSeconds,
   getLlmStreamingFirstByteTimeoutSeconds,
@@ -594,8 +594,8 @@ class ReasoningService extends BaseReasoningService {
     // Reasoning models leak <think> blocks into non-streamed output; strip them
     // unless the user explicitly enabled thinking (same default as streaming).
     const rawContent = choice.message?.content?.trim() || "";
-    const responseText =
-      config.disableThinking !== false ? stripThinkingTags(rawContent) : rawContent;
+    const stripThinking = config.keepQuotedThinking ? stripLeadingThinking : stripThinkingTags;
+    const responseText = config.disableThinking !== false ? stripThinking(rawContent) : rawContent;
 
     if (!responseText) {
       logger.logReasoning(`${providerName.toUpperCase()}_EMPTY_RESPONSE`, {

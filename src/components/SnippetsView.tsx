@@ -9,6 +9,7 @@ import {
   Gift,
   Globe,
   Link,
+  Loader2,
   Mail,
   Maximize,
   Mic,
@@ -17,10 +18,20 @@ import {
   Plus,
   Search,
   Sparkles,
+  Upload,
   User,
   X,
   type IconComponent,
 } from "./icons";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
+import ImportPreviewDialog from "./import/ImportPreviewDialog";
+import { useCompetitorImport } from "./import/useCompetitorImport";
+import { getCachedPlatform } from "../utils/platform";
 import {
   Dialog,
   DialogContent,
@@ -52,6 +63,7 @@ import {
   type SnippetVariableName,
 } from "../utils/snippets";
 import DictionaryEmptyIllustration from "./DictionaryEmptyIllustration";
+import { SnippetsToolbar } from "./dictionary/SnippetsToolbar";
 
 const VARIABLE_ICONS: Record<SnippetVariableName, IconComponent> = {
   clipboard: ClipboardCheck,
@@ -625,41 +637,47 @@ function SnippetEditorDialog({
   );
 }
 
-export interface SnippetsViewProps {
-  search?: string;
-  /** Incremented by the header toolbar's "+ New snippet" button to open the create modal. */
-  createRequest?: number;
-}
-
 // Remounted when the snippets start belonging to another account, which drops
 // any open draft; a save from the old instance carries its owner and is refused.
-export default function SnippetsView(props: SnippetsViewProps): React.ReactElement {
+export default function SnippetsView(): React.ReactElement {
   const listsOwner = useListsOwnerRevision();
-  return <SnippetsEditor key={listsOwner} listsOwner={listsOwner} {...props} />;
+  return <SnippetsEditor key={listsOwner} listsOwner={listsOwner} />;
 }
 
-function SnippetsEditor({
-  listsOwner,
-  search = "",
-  createRequest = 0,
-}: SnippetsViewProps & { listsOwner: number }): React.ReactElement {
+function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElement {
   const { t } = useTranslation();
   const snippets = useSettingsStore((settings) => settings.snippets);
   const setSnippets = useSettingsStore((settings) => settings.setSnippets);
   const { isSignedIn } = useAuth();
+  const [search, setSearch] = useState("");
+  const platform = getCachedPlatform();
+  const [importError, setImportError] = useState<{ title: string; description: string } | null>(
+    null
+  );
+  const {
+    state: importState,
+    rendererPlan: importPlan,
+    startImport,
+    toggleEntity: toggleImportEntity,
+    confirmImport,
+    closeDialog: closeImportDialog,
+  } = useCompetitorImport({
+    defaultSelection: {
+      dictionary: false,
+      snippets: true,
+      transcriptions: false,
+      notes: false,
+      appRules: false,
+      customTransforms: false,
+    },
+    onError: (title, description) => setImportError({ title, description }),
+  });
+  const importPicking = importState.phase === "picking";
   const [editorState, setEditorState] = useState<{ open: boolean; snippet: Snippet | null }>({
     open: false,
     snippet: null,
   });
   const [referralLink, setReferralLink] = useState<string | null>(null);
-  const lastCreateRequest = useRef(createRequest);
-
-  useEffect(() => {
-    if (createRequest > lastCreateRequest.current) {
-      setEditorState({ open: true, snippet: null });
-    }
-    lastCreateRequest.current = createRequest;
-  }, [createRequest]);
 
   useEffect(() => {
     if (!isSignedIn) {
@@ -740,14 +758,74 @@ function SnippetsEditor({
   };
 
   const handleRemove = (removed: string) => {
-    setSnippets(
-      snippets.filter((s) => s.trigger !== removed),
-      listsOwner
-    );
+    const next = snippets.filter((s) => s.trigger !== removed);
+    setSnippets(next, listsOwner);
+    if (next.length === 0) setSearch("");
   };
 
+  const renderImportDropdown = (trigger: React.ReactElement) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => void startImport("wispr-flow", "auto")}>
+          {t("settings.competitorImport.sources.wispr-flow.name")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void startImport("superwhisper", "auto")}>
+          {t("settings.competitorImport.sources.superwhisper.name")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void startImport("aqua-voice", "auto")}>
+          {t("settings.competitorImport.sources.aqua-voice.name")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void startImport("voiceink", "auto")}>
+          {t("settings.competitorImport.sources.voiceink.name")}
+        </DropdownMenuItem>
+        {platform === "darwin" && (
+          <DropdownMenuItem onSelect={() => void startImport("macos-text-replacements", "auto")}>
+            {t("settings.competitorImport.sources.macos-text-replacements.name")}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onSelect={() => void startImport("macwhisper", "pick")}>
+          {t("settings.competitorImport.sources.macwhisper.name")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void startImport("gboard", "pick")}>
+          {t("settings.competitorImport.sources.gboard.name")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void startImport("generic", "pick")}>
+          {t("settings.competitorImport.sources.generic.name")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   return (
-    <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex flex-col gap-3 px-6 py-5")}>
+    <div
+      className={cn(PAGE_CONTENT_WIDTH_CLASS, "@container/snippets flex flex-col gap-3 px-6 py-5")}
+    >
+      <ImportPreviewDialog
+        state={importState}
+        rendererPlan={importPlan}
+        onToggleEntity={toggleImportEntity}
+        onConfirm={() => void confirmImport()}
+        onClose={closeImportDialog}
+      />
+      <Dialog
+        open={importError !== null}
+        onOpenChange={(open) => {
+          if (!open) setImportError(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{importError?.title ?? ""}</DialogTitle>
+            <DialogDescription>{importError?.description ?? ""}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button size="sm" onClick={() => setImportError(null)}>
+              {t("common.close")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <SnippetEditorDialog
         open={editorState.open}
         snippet={editorState.snippet}
@@ -758,6 +836,14 @@ function SnippetsEditor({
         triggerExists={triggerExists}
         onSave={handleSave}
       />
+
+      {snippets.length > 0 && (
+        <SnippetsToolbar
+          search={search}
+          onSearchChange={setSearch}
+          onNewSnippet={() => setEditorState({ open: true, snippet: null })}
+        />
+      )}
 
       {/* ─── Snippet list / empty state ─── */}
       <div
@@ -771,9 +857,26 @@ function SnippetsEditor({
       >
         {snippets.length > 0 && (
           <>
-            <h3 className="text-xs font-semibold text-primary/45">
-              {t("dictionary.snippets.title")}
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-primary/45">
+                {t("dictionary.snippets.title")}
+              </h3>
+              {renderImportDropdown(
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={importPicking}
+                  className="h-6 gap-1 px-2 text-xs text-primary/60"
+                >
+                  {importPicking ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <Upload size={12} />
+                  )}
+                  {t("dictionary.snippets.importMenu")}
+                </Button>
+              )}
+            </div>
             <div className="mt-2.5 border-t border-dashed border-text-primary/10" />
           </>
         )}
@@ -787,13 +890,25 @@ function SnippetsEditor({
               <p className="mt-3 max-w-xl text-base leading-relaxed text-primary/50 dark:text-primary/65">
                 {t("dictionary.snippets.emptyDescription")}
               </p>
-              <Button
-                className="mt-6 px-5 font-normal"
-                onClick={() => setEditorState({ open: true, snippet: null })}
-              >
-                <Plus size={16} />
-                {t("dictionary.snippets.new")}
-              </Button>
+              <div className="mt-6 flex flex-wrap items-center gap-2">
+                <Button
+                  className="px-5 font-normal"
+                  onClick={() => setEditorState({ open: true, snippet: null })}
+                >
+                  <Plus size={16} />
+                  {t("dictionary.snippets.new")}
+                </Button>
+                {renderImportDropdown(
+                  <Button variant="outline" disabled={importPicking} className="px-4 font-normal">
+                    {importPicking ? (
+                      <Loader2 size={15} className="animate-spin" />
+                    ) : (
+                      <Upload size={15} />
+                    )}
+                    {t("dictionary.snippets.importMenu")}
+                  </Button>
+                )}
+              </div>
             </div>
             <DictionaryEmptyIllustration variant="snippets" />
           </div>

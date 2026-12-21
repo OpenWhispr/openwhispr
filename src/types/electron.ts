@@ -1,4 +1,5 @@
 import type { SarvamMode } from "../utils/sarvam.js";
+import type { GeminiTranscriptionMode } from "../utils/gemini.js";
 import type { ModelDefinition } from "../models/ModelRegistry";
 import type { ReasoningConfig } from "../services/BaseReasoningService";
 import type { PermissionGuideState, PermissionGuideAction } from "./permissionGuide";
@@ -145,6 +146,8 @@ export interface LocalServerPrefs {
   useCleanupModel: boolean;
   cleanupMode: InferenceMode;
   cleanupModel: string;
+  usesTransforms: boolean;
+  hasEligibleTransforms?: boolean;
   useDictationAgent: boolean;
   dictationAgentMode: InferenceMode;
   dictationAgentModel: string;
@@ -212,6 +215,7 @@ export interface DictationRealtimeSessionOptions {
   language?: string;
   sampleRate?: number;
   sarvamMode?: SarvamMode;
+  geminiMode?: GeminiTranscriptionMode;
   sarvamCaptureId?: string;
   liveCaptureId?: string;
   keyterms?: string[];
@@ -1118,6 +1122,7 @@ export interface MemberRemovalPreview {
   members: OwnedMemberContent[];
   already_removed: string[];
   transfer_required: boolean;
+  can_wipe_devices?: boolean;
 }
 
 export interface MemberRemovalResult {
@@ -1686,6 +1691,25 @@ export interface ParakeetDiagnosticsResult {
   cohereOnnx?: { available: boolean };
   modelsDir: string;
   models: string[];
+}
+
+export interface YdotoolStatus {
+  isLinux: boolean;
+  isWayland: boolean;
+  hasYdotool: boolean;
+  hasYdotoold: boolean;
+  hasWtype: boolean;
+  hasWlCopy: boolean;
+  daemonRunning: boolean;
+  hasService: boolean;
+  hasUinput: boolean;
+  hasUdevRule: boolean;
+  hasGroup: boolean;
+  isNixOS: boolean;
+  isKde: boolean;
+  isWlroots: boolean;
+  isCosmic: boolean;
+  requiresWlCopy: boolean;
 }
 
 export interface PasteToolsResult {
@@ -2273,6 +2297,7 @@ declare global {
       onToggleDictation: (callback: () => void) => () => void;
       onToggleVoiceAgent?: (callback: () => void) => () => void;
       onToggleTranslation?: (callback: () => void) => () => void;
+      onRunTransform?: (callback: (payload: { transformId: string }) => void) => () => void;
       onMeetingStartRefused?: (callback: (code: string) => void) => () => void;
       onMeetingRecordingSwitched?: (callback: (stoppedTitle: string) => void) => () => void;
       onStartDictation?: (callback: () => void) => () => void;
@@ -2411,6 +2436,7 @@ declare global {
           preferredLanguage?: string;
           translationSourceLanguage?: string;
           sarvamMode?: SarvamMode;
+          geminiTranscriptionMode?: GeminiTranscriptionMode;
           keyterms?: string[];
           transcriptionMode?: InferenceMode;
           remoteTranscriptionType?: SelfHostedType;
@@ -2429,6 +2455,8 @@ declare global {
         warning?: string;
         // The transcript as the provider rewrote it (AssemblyAI Dictation).
         cleanedText?: string;
+        // True when Gemini Smart mode handled cleanup in the transcription pass.
+        geminiSmart?: boolean;
         sttLanguage?: string;
         error?: string;
         code?: string;
@@ -2830,6 +2858,113 @@ declare global {
         fileName?: string;
         bytes?: Uint8Array;
       }>;
+      importerDetectInstalled?: () => Promise<{
+        success: boolean;
+        detected: Array<{ sourceId: string; detectedPath: string }>;
+      }>;
+      importerPreview?: (options: {
+        sourceId: string;
+        mode?: "auto" | "pick";
+        pickDirectory?: boolean;
+      }) => Promise<{
+        canceled: boolean;
+        success?: boolean;
+        needsPicker?: boolean;
+        error?: string;
+        sourceId?: string;
+        sourceLabel?: string;
+        counts?: {
+          dictionary: { total: number; samples: string[] };
+          snippets: { total: number; samples: string[] };
+          transcriptions: {
+            total: number;
+            newCount: number;
+            duplicateCount: number;
+            samples: string[];
+          };
+          notes: {
+            total: number;
+            newCount: number;
+            duplicateCount: number;
+            samples: string[];
+          };
+          appRules: { total: number; samples: string[] };
+          customTransforms: { total: number; samples: string[] };
+        };
+        rendererItems?: {
+          dictionary: string[];
+          snippets: Array<{ trigger: string; replacement: string }>;
+          appRules: Array<{
+            id: string;
+            enabled: boolean;
+            name: string;
+            match: { kind: "app" | "site"; appId?: string; appName?: string; urlHost?: string };
+            style:
+              | { mode: "inherit" }
+              | { mode: "preset"; tone: "formal" | "casual" | "very_casual" | "excited" }
+              | { mode: "custom"; instruction: string }
+              | { mode: "raw" };
+            overrides?: {
+              language?: string;
+              translationTarget?: string;
+              autoPaste?: boolean;
+              keepInClipboard?: boolean;
+            };
+          }>;
+          customTransforms: Array<{
+            id: string;
+            name: string;
+            instructions: string;
+            respectToneStyle?: boolean;
+          }>;
+        };
+        warningCount?: number;
+      }>;
+      importerCommit?: (selection?: {
+        dictionary?: boolean;
+        snippets?: boolean;
+        transcriptions?: boolean;
+        notes?: boolean;
+        appRules?: boolean;
+        customTransforms?: boolean;
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        sourceId?: string;
+        notes?: { imported: number; skipped: number };
+        transcriptions?: { imported: number; skipped: number };
+        rendererPayload?: {
+          dictionary: string[];
+          snippets: Array<{ trigger: string; replacement: string }>;
+          appRules: Array<{
+            id: string;
+            enabled: boolean;
+            name: string;
+            match: { kind: "app" | "site"; appId?: string; appName?: string; urlHost?: string };
+            style:
+              | { mode: "inherit" }
+              | { mode: "preset"; tone: "formal" | "casual" | "very_casual" | "excited" }
+              | { mode: "custom"; instruction: string }
+              | { mode: "raw" };
+            overrides?: {
+              language?: string;
+              translationTarget?: string;
+              autoPaste?: boolean;
+              keepInClipboard?: boolean;
+            };
+          }>;
+          customTransforms: Array<{
+            id: string;
+            name: string;
+            instructions: string;
+            respectToneStyle?: boolean;
+          }>;
+        };
+      }>;
+      importerCancel?: () => Promise<{ success: boolean }>;
+      onTranscriptionsChanged?: (
+        callback: (payload: { imported?: number; sourceId?: string }) => void
+      ) => () => void;
       showNoteFile?: (noteId: number) => Promise<{ success: boolean }>;
       showFolderInExplorer?: (folderId: number) => Promise<{ success: boolean }>;
 
@@ -3058,6 +3193,8 @@ declare global {
       takeGpuPackMigrationNotice: () => Promise<{ packs: string[] } | null>;
       onGpuPackMigrationNoticeReady: (callback: () => void) => () => void;
 
+      takeLocalDataWipeNotice: () => Promise<"workspace-removal" | null>;
+
       // Parakeet operations (NVIDIA via sherpa-onnx)
       transcribeLocalParakeet: (
         audioBlob: ArrayBuffer,
@@ -3156,6 +3293,7 @@ declare global {
         agentName: string | null,
         config: any
       ) => Promise<{ success: boolean; text?: string } & Partial<IpcErrorFields>>;
+      cancelAnthropicReasoning?: (requestId?: string) => void;
 
       // Enterprise reasoning (Bedrock, Azure, Vertex, Managed Anthropic)
       processEnterpriseReasoning: (
@@ -3356,24 +3494,7 @@ declare global {
       getHyprlandConfigStatus?: () => Promise<{ canWrite: boolean; path: string } | null>;
 
       // Wayland paste diagnostics
-      getYdotoolStatus?: () => Promise<{
-        isLinux: boolean;
-        isWayland: boolean;
-        hasYdotool: boolean;
-        hasYdotoold: boolean;
-        hasWtype: boolean;
-        hasWlCopy: boolean;
-        daemonRunning: boolean;
-        hasService: boolean;
-        hasUinput: boolean;
-        hasUdevRule: boolean;
-        hasGroup: boolean;
-        isNixOS: boolean;
-        isKde: boolean;
-        isWlroots: boolean;
-        isCosmic: boolean;
-        requiresWlCopy: boolean;
-      }>;
+      getYdotoolStatus?: () => Promise<YdotoolStatus>;
 
       // Globe key listener for hotkey capture (macOS only)
       onGlobeKeyPressed?: (callback: () => void) => () => void;
@@ -3423,6 +3544,7 @@ declare global {
         model?: string;
         language?: string;
         keyterms?: string[];
+        geminiMode?: GeminiTranscriptionMode;
       }) => Promise<ProxyTranscriptionResult>;
 
       // Groq API key management
@@ -3842,6 +3964,8 @@ declare global {
         error?: string;
         code?: string;
         status?: number;
+        messageKey?: string;
+        messageParams?: Record<string, string | number>;
       }>;
       cancelCloudReason?: () => void;
       cloudStreamingUsage?: (
@@ -4116,6 +4240,13 @@ declare global {
       getTranslationKey?: () => Promise<string>;
       updateAnnotateHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
       getAnnotateKey?: () => Promise<string>;
+      updateTransformHotkey?: (
+        transformId: string,
+        hotkey: string,
+        label?: string,
+        options?: { labelOnly?: boolean }
+      ) => Promise<{ success: boolean; message?: string }>;
+      getTransformHotkeys?: () => Promise<Record<string, string>>;
       createAgentConversation?: (
         title: string,
         noteId?: number | null,

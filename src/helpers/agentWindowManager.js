@@ -74,6 +74,13 @@ class AgentWindowManager {
     return this.voiceState === "recording";
   }
 
+  // A take reads the selection itself, and a focused window takes the copy and
+  // paste keys meant for the app behind it. Merely open, it is in nobody's way.
+  blocksSelectionTransforms() {
+    const win = this.window;
+    return this.voiceState !== "idle" || Boolean(win && !win.isDestroyed() && win.isFocused());
+  }
+
   prewarm() {
     this._ensureWindow();
   }

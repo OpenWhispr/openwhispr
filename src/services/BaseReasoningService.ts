@@ -32,6 +32,8 @@ export interface ReasoningConfig {
   cleanupScript?: ChineseScriptTarget;
   cleanupEnglishVariant?: EnglishVariantTarget;
   requireCompleteOutput?: boolean;
+  /** The reply may quote the user's own <think> tags, so strip only a block it opens with. */
+  keepQuotedThinking?: boolean;
   /** Bundled local server only; callers must validate the decoded response. */
   responseFormat?: { type: "json_object"; schema: Record<string, unknown> };
   /**

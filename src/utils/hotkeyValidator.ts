@@ -594,7 +594,7 @@ export function validateHotkey(
     if (platform !== "darwin") {
       return {
         valid: false,
-        error: "Mouse button hotkeys are currently supported on macOS only.",
+        error: "Mouse button shortcuts are currently supported on macOS only.",
       };
     }
     return { valid: true };
@@ -605,7 +605,7 @@ export function validateHotkey(
   if (/mousebutton[45]/i.test(hotkey)) {
     return {
       valid: false,
-      error: "Mouse button hotkeys cannot be combined with other keys.",
+      error: "Mouse button shortcuts cannot be combined with other keys.",
     };
   }
 
@@ -683,8 +683,8 @@ export function validateHotkey(
         valid: false,
         error:
           platform === "darwin"
-            ? "Single modifier hotkeys must use the right-side key (e.g., RightOption). Or add a regular key (e.g., Control+Space)."
-            : "Single modifier hotkeys must use the right-side key (e.g., RightOption). Or use two modifiers (e.g., Control+Alt).",
+            ? "Single modifier shortcuts must use the right-side key (e.g., RightOption). Or add a regular key (e.g., Control+Space)."
+            : "Single modifier shortcuts must use the right-side key (e.g., RightOption). Or use two modifiers (e.g., Control+Alt).",
         errorCode: "LEFT_MODIFIER_ONLY",
       };
     }

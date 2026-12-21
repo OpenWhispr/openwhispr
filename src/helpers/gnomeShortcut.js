@@ -3,10 +3,12 @@ const debugLogger = require("./debugLogger");
 const GnomeGlobalShortcutsPortal = require("./gnomeGlobalShortcutsPortal");
 const cancelShortcutApproval = require("./gnomeCancelShortcutApproval");
 const LinuxDbusService = require("./linuxDbusService");
+const { parseTransformSlot } = require("./transformSlots");
 const { ELECTRON_TO_XKB_KEY_MAP, SHIFTED_PUNCTUATION_TO_XKB_KEY_MAP } = require("./linuxKeysyms");
 
 const { REGISTRATION } = GnomeGlobalShortcutsPortal;
-const { DBUS_SERVICE_NAME, DBUS_OBJECT_PATH, DBUS_INTERFACE } = LinuxDbusService;
+const { DBUS_SERVICE_NAME, DBUS_OBJECT_PATH, DBUS_INTERFACE, buildToggleCommand } =
+  LinuxDbusService;
 
 // Per-slot gsettings paths and display names
 const SLOT_CONFIG = {
@@ -92,10 +94,15 @@ function normalizeAccelerator(accelerator) {
 
 function getSlotConfig(slotName) {
   const config = SLOT_CONFIG[slotName];
-  if (!config) {
-    throw new Error(`[GnomeShortcut] Unknown slot: "${slotName}"`);
+  if (config) return config;
+  const transformId = parseTransformSlot(slotName);
+  if (transformId) {
+    return {
+      path: `/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/openwhispr-transform-${transformId}/`,
+      name: `OpenWhispr Rewrite (${transformId})`,
+    };
   }
-  return config;
+  throw new Error(`[GnomeShortcut] Unknown slot: "${slotName}"`);
 }
 
 class GnomeShortcutManager {
@@ -106,7 +113,7 @@ class GnomeShortcutManager {
     this.meetingCallback = null;
     this.voiceAgentCallback = null;
     this.translationCallback = null;
-    this.annotateCallback = null;
+    this.slotCallbacks = new Map();
     this.globalShortcutsPortal = new GnomeGlobalShortcutsPortal();
     // Escape is bound only while a recording runs, in its own portal session.
     this.cancelShortcutsPortal = new GnomeGlobalShortcutsPortal({
@@ -162,10 +169,10 @@ class GnomeShortcutManager {
     debugLogger.log("[GnomeShortcut] Translation callback registered");
   }
 
-  setAnnotateCallback(callback) {
-    this.annotateCallback = callback;
-    this.dbusService?.setSlotCallback("annotate", callback);
-    debugLogger.log("[GnomeShortcut] Annotate callback registered");
+  setSlotCallback(slotName, callback) {
+    this.slotCallbacks.set(slotName, callback);
+    this.dbusService?.setSlotCallback(slotName, callback);
+    debugLogger.log(`[GnomeShortcut] Slot callback registered for "${slotName}"`);
   }
 
   // Older builds persisted a gsettings keybinding for the removed chat-agent
@@ -213,7 +220,9 @@ class GnomeShortcutManager {
     if (this.translationCallback) {
       this.dbusService.setSlotCallback("translation", this.translationCallback);
     }
-    if (this.annotateCallback) this.dbusService.setSlotCallback("annotate", this.annotateCallback);
+    for (const [slotName, cb] of this.slotCallbacks) {
+      this.dbusService.setSlotCallback(slotName, cb);
+    }
 
     const ok = await this.dbusService.start();
     if (!ok) {
@@ -382,16 +391,7 @@ class GnomeShortcutManager {
     const binding = keysym ? shortcut.replace(EXTENDED_FUNCTION_KEY, keysym) : shortcut;
 
     const { path: keybindingPath, name: keybindingName } = getSlotConfig(slotName);
-
-    const SLOT_DBUS_METHOD = {
-      dictation: "Toggle",
-      meeting: "ToggleMeeting",
-      voiceAgent: "ToggleVoiceAgent",
-      translation: "ToggleTranslation",
-      annotate: "ToggleAnnotate",
-    };
-    const dbusMethod = SLOT_DBUS_METHOD[slotName] || "Toggle";
-    const command = `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.${dbusMethod}`;
+    const command = buildToggleCommand(slotName);
 
     try {
       const existing = this.getExistingKeybindings();

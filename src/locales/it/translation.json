@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "Lingua",
-      "sectionDescription": "Imposta separatamente la lingua dell'interfaccia e quella di trascrizione",
       "uiLabel": "Lingua dell'interfaccia",
       "uiDescription": "Scegli la lingua usata nell'interfaccia di OpenWhispr",
       "transcriptionLabel": "Lingua di trascrizione",
-      "transcriptionDescription": "Scegli la lingua che parli per una trascrizione più accurata",
+      "transcriptionDescription": "Lingua parlata per dettatura e registrazione note, o rilevamento automatico",
       "englishVariantLabel": "Ortografia inglese (dettatura)",
       "englishVariantDescription": "Quando viene rilevato l'inglese, usa l'ortografia inglese britannica o americana per le trascrizioni dettate.",
       "englishVariantAsTranscribed": "Mantieni come trascritto",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "Quando viene rilevato il cinese, converte le trascrizioni dettate in caratteri semplificati o tradizionali. Il cinese parlato suona uguale; Whisper restituisce una sola scrittura.",
       "chineseScriptAsTranscribed": "Mantieni come trascritto",
       "chineseScriptSimplified": "Semplificato (简体)",
-      "chineseScriptTraditional": "Tradizionale (繁體)"
+      "chineseScriptTraditional": "Tradizionale (繁體)",
+      "regionalTitle": "Ortografia e scrittura regionale (dettatura)",
+      "regionalDefault": "Predefinito (come trascritto)"
     },
     "noteFiles": {
       "title": "Salva note come file",
@@ -65,6 +65,138 @@
         "description": "L’ingresso dell’interfaccia audio a cui è collegato il microfono. Scegli Ingresso 2 se Registrazione note non sente nulla da un microfono sul secondo ingresso.",
         "input1": "Ingresso 1",
         "input2": "Ingresso 2"
+      }
+    },
+    "competitorImport": {
+      "title": "Importa da un’altra app",
+      "description": "Porta con te dizionario, snippet, regole, cronologia dettatura o note quando passi a OpenWhispr.",
+      "detectedHeading": "Rilevato su questo computer",
+      "detectedBadge": "Rilevato",
+      "quickImport": "Importa da {{source}}",
+      "autoImport": "Importazione rapida",
+      "chooseFile": "Scegli file",
+      "chooseFolder": "Scegli cartella",
+      "chooseFileOrFolder": "Scegli file o cartella",
+      "tabs": {
+        "dictation": "Dettatura e scorciatoie",
+        "notes": "Note e riunioni"
+      },
+      "entities": {
+        "dictionary": "Parole del dizionario",
+        "snippets": "Snippet",
+        "transcriptions": "Cronologia dettatura",
+        "notes": "Note e riunioni",
+        "appRules": "Regole app",
+        "customTransforms": "Trasformazioni"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "Rileva automaticamente flow.sqlite oppure seleziona Dizionario (.csv) o Snippet (.json) esportati."
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "Rileva automaticamente la cartella Superwhisper (vocabolario, sostituzioni, modalità e cronologia)."
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "Rileva automaticamente gli archivi locali VoiceInk o scegli file JSON/CSV esportati."
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "Importa automaticamente tramite la CLI aqua o scegli dizionario/sostituzioni esportati (.json o .csv)."
+        },
+        "macos-text-replacements": {
+          "name": "Sostituzioni testo macOS",
+          "howTo": "Legge direttamente le sostituzioni testo della tastiera o importa un file .plist."
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "Importa Trova e sostituisci globale (.json) o trascrizioni esportate (.json, .srt, .vtt, .md)."
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "Importa un elenco personalizzato di parole e frasi esportato (.txt o .xml)."
+        },
+        "gboard": {
+          "name": "Dizionario personale Gboard",
+          "howTo": "Importa PersonalDictionary.zip o dictionary.txt dalle impostazioni di Gboard."
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "In Notion: Impostazioni → Esporta → Markdown e CSV (includi sottopagine), poi seleziona il .zip o la cartella."
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "Fai clic su Importazione rapida per importare da Note di Apple o scegli file .md / .html esportati."
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "In Granola: Impostazioni → Profilo → Genera CSV, poi seleziona uno o più file .csv."
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "Scarica le riunioni da Fireflies in .json, .md, .docx, .csv o .srt (oppure un archivio .zip)."
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "Esporta le trascrizioni da Otter in .txt, .docx o .srt (o .zip) con relatori e timestamp."
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "Esporta Google Keep da Google Takeout, poi seleziona il .zip o la cartella estratta."
+        },
+        "google-docs": {
+          "name": "Google Docs e Meet",
+          "howTo": "Scarica Docs o Note di Gemini come .md o .docx (oppure lo .zip Drive di Google Takeout)."
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Cartella Markdown",
+          "howTo": "Importa un vault Obsidian, un'esportazione Markdown o qualsiasi cartella di file .md."
+        },
+        "generic": {
+          "name": "CSV, JSON o YAML (Altre app)",
+          "howTo": "Funziona con Willow Voice, Raycast Snippets, Espanso YAML, TextExpander e Fathom."
+        }
+      },
+      "preview": {
+        "title": "Importa da {{source}}",
+        "description": "Seleziona cosa importare da {{fileName}}.",
+        "nothingNew": "Tutto in questa esportazione è già in OpenWhispr.",
+        "selectAtLeastOne": "Seleziona almeno una categoria da importare.",
+        "newCount": "{{count}} nuovi",
+        "duplicates": "{{count}} già presenti",
+        "overLimit": "{{count}} oltre il limite",
+        "confirm": "Importa {{count}}",
+        "importing": "Importazione…",
+        "allOverLimit": "Tutti i nuovi elementi superano i limiti di archiviazione attuali.",
+        "warnings_one": "{{count}} avviso di formattazione è stato adattato o saltato.",
+        "warnings_other": "{{count}} avvisi di formattazione sono stati adattati o saltati."
+      },
+      "done": {
+        "title": "Importazione completata",
+        "summary": "Importato: {{items}}.",
+        "nothingAdded": "Nessun nuovo elemento aggiunto."
+      },
+      "summary": {
+        "dictionary": "Dizionario: {{count}}",
+        "snippets": "Snippet: {{count}}",
+        "notes": "Note: {{count}}",
+        "transcriptions": "Dettature: {{count}}",
+        "appRules": "Regole: {{count}}",
+        "customTransforms": "Trasformazioni: {{count}}"
+      },
+      "error": {
+        "title": "Importazione non riuscita",
+        "EMPTY_FILE": "Nessun elemento importabile trovato.",
+        "FILE_TOO_LARGE": "Il file o l’archivio selezionato è troppo grande.",
+        "TOO_MANY_FILES": "La cartella o l’archivio contiene troppi file.",
+        "UNRECOGNIZED_FORMAT": "Formato file non riconosciuto per l’app scelta.",
+        "NO_DATA_ROWS": "Il file contiene solo intestazioni.",
+        "ACCOUNT_CHANGED": "L’account attivo è cambiato. Riprova l’anteprima.",
+        "generic": "Impossibile leggere i dati di importazione. Controlla i permessi e riprova.",
+        "ACCESS_DENIED": "OpenWhispr non ha il permesso di leggere automaticamente questa app. Concedi l'accesso nelle Impostazioni di Sistema o scegli manualmente un file esportato.",
+        "LOCAL_HISTORY_DISABLED": "Questa esportazione contiene solo la cronologia di dettatura, al momento disattivata in Privacy e dati."
       }
     }
   },
@@ -119,14 +251,18 @@
       "message": "Impossibile avviare l'applicazione:\n\n{{error}}\n\nSegnala questo problema."
     },
     "globeHotkey": {
-      "title": "Tasto Globe non disponibile",
-      "message": "OpenWhispr non è riuscito ad attivare il tasto Globe.",
+      "title": "Scorciatoia Globe non disponibile",
+      "message": "OpenWhispr non è riuscito ad attivare la scorciatoia del tasto Globe.",
       "details": {
         "unknown": "Errore sconosciuto durante l'avvio del listener Globe.",
         "fallback": "La scorciatoia Globe resterà disabilitata; le scorciatoie esistenti continueranno a funzionare.",
         "devHint": "Esegui `npm run compile:globe` e ricompila l'app per rigenerare il binario.",
         "reinstallHint": "Reinstalla OpenWhispr o contatta il supporto se il problema persiste."
       }
+    },
+    "localDataWipe": {
+      "title": "OpenWhispr non è riuscito a rimuovere tutti i dati",
+      "message": "La tua organizzazione ha chiesto a OpenWhispr di rimuovere i suoi dati da questo dispositivo e una parte non è stata eliminata, quindi OpenWhispr non si aprirà. Riavvia il computer e apri di nuovo OpenWhispr per riprovare. Se continua a succedere, contatta il team IT."
     }
   },
   "hotkey": {
@@ -1099,6 +1235,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro richiede l’accesso ai modelli premium di Zoom Scribe."
+    },
+    "gemini": {
+      "mode": "Modalità di trascrizione",
+      "verbatim": "Parola per parola",
+      "smart": "Smart",
+      "smartDescription": "Rimuove intercalari, applica le autocorrezioni e formatta direttamente senza un passaggio di pulizia separato. Può riformulare o omettere parte di ciò che hai detto.",
+      "cleanupTitle": "Pulizia standard della dettatura",
+      "cleanupDescription": "Gestita da Gemini Smart. Un modello di pulizia separato viene usato solo per istruzioni personalizzate, tono e stile o riscritture."
     }
   },
   "hooks": {
@@ -1195,8 +1339,8 @@
       },
       "pushForceStopped": {
         "title": "Trascrizione non incollata",
-        "description": "La dettatura si è interrotta mentre il tasto era ancora premuto, quindi il testo non è stato incollato. La trascrizione è negli appunti.",
-        "descriptionClipboardFailed": "La dettatura si è interrotta mentre il tasto era ancora premuto: il testo non è stato incollato e non è stato possibile copiarlo negli appunti."
+        "description": "La dettatura si è interrotta mentre la scorciatoia era ancora premuta, quindi il testo non è stato incollato. La trascrizione è negli appunti.",
+        "descriptionClipboardFailed": "La dettatura si è interrotta mentre la scorciatoia era ancora premuta: il testo non è stato incollato e non è stato possibile copiarlo negli appunti."
       },
       "modifiersHeld": {
         "title": "Trascrizione non incollata",
@@ -1647,7 +1791,8 @@
         "60": "1 minuto",
         "900": "15 minuti"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} non è connesso"
   },
   "pasteToolsInfo": {
     "checking": "Verifica delle funzionalità di sistema...",
@@ -1775,7 +1920,7 @@
         "description": "Chiavi API dell'area di lavoro"
       },
       "general": {
-        "description": "Aspetto, suoni e avvio",
+        "description": "Aspetto, dettatura, audio e notifiche",
         "label": "Preferenze"
       },
       "hotkeys": {
@@ -1977,11 +2122,11 @@
         "standard": "Pulizia standard della dettatura",
         "included": "Inclusa nel modello di dettatura. Non serve un modello di pulizia separato.",
         "advanced": "Pulizia avanzata",
-        "summary": "Fornitore salvato per istruzioni personalizzate e tono e stile",
-        "advancedHelp": "AssemblyAI gestisce la pulizia standard. Scegli il fornitore che OpenWhispr usa quando le istruzioni personalizzate o il tono e lo stile richiedono un passaggio aggiuntivo.",
+        "summary": "Fornitore salvato per istruzioni personalizzate, tono e stile e riscritture",
+        "advancedHelp": "AssemblyAI gestisce la pulizia standard. Scegli il fornitore che OpenWhispr usa quando le istruzioni personalizzate, il tono e lo stile o le riscritture richiedono un modello dedicato.",
         "saved": "Salvato",
         "modelNeeded": "Serve un modello di pulizia locale",
-        "modelHelp": "Scegli e scarica un modello locale per applicare il tono o le istruzioni personalizzate. AssemblyAI gestisce la pulizia standard."
+        "modelHelp": "Scegli e scarica un modello locale per applicare il tono, le istruzioni personalizzate o le riscritture. AssemblyAI gestisce la pulizia standard."
       },
       "enableTextCleanup": "Attiva correzione testo",
       "enableTextCleanupDescription": "L'IA rimuove parole superflue, corregge grammatica e punteggiatura",
@@ -2098,19 +2243,15 @@
       "appearance": {
         "auto": "Automatico",
         "dark": "Scuro",
-        "description": "Personalizza l'aspetto di OpenWhispr",
         "light": "Chiaro",
         "theme": "Tema",
-        "themeDescription": "Scegli chiaro, scuro o in base al sistema",
-        "title": "Aspetto"
+        "themeDescription": "Scegli chiaro, scuro o in base al sistema"
       },
       "floatingIcon": {
-        "autoHide": "Nascondi automaticamente quando inattivo",
-        "autoHideDescription": "Mantieni l'icona nascosta finché non inizi a dettare",
-        "description": "Controlla quando l'icona di dettatura è visibile sullo schermo",
-        "title": "Icona flottante",
-        "startPosition": "Posizione iniziale",
-        "startPositionDescription": "Dove appare il pannello di registrazione vocale sullo schermo",
+        "autoHide": "Nascondi automaticamente il pannello di dettatura",
+        "autoHideDescription": "Mantieni nascosto il pannello di dettatura finché non inizi a dettare",
+        "startPosition": "Posizione del pannello di dettatura",
+        "startPositionDescription": "Dove appare il pannello di dettatura sullo schermo",
         "bottomRight": "In basso a destra",
         "center": "In basso al centro",
         "bottomLeft": "In basso a sinistra"
@@ -2146,33 +2287,26 @@
         "title": "Scorciatoia dell'assistente vocale",
         "description": "Pronuncia una richiesta e l'assistente risponde nella sua finestra, usando le tue note, il calendario e gli strumenti web. Il testo che evidenzi prima lo accompagna come contesto."
       },
-      "microphone": {
-        "description": "Seleziona il dispositivo di ingresso da usare per la dettatura",
-        "title": "Microfono"
-      },
       "soundEffects": {
         "dictationSounds": "Suoni di dettatura",
         "dictationSoundsDescription": "Riproduci un tono quando la registrazione inizia e finisce",
         "pauseMedia": "Pausa multimedia",
-        "pauseMediaDescription": "Metti automaticamente in pausa la musica quando inizia la dettatura",
-        "title": "Effetti sonori"
+        "pauseMediaDescription": "Metti automaticamente in pausa la musica quando inizia la dettatura"
       },
       "notifications": {
         "title": "Notifiche",
         "description": "Scegli quali notifiche OpenWhispr può mostrare",
-        "disableAll": "Disattiva tutte le notifiche",
-        "disableAllDescription": "Silenzia tutto tranne i messaggi di errore",
         "meetingDetection": "Rilevamento riunioni",
         "meetingDetectionDescription": "Avvisa quando viene rilevata una riunione per avviare la registrazione",
         "ignoredApps": "App ignorate",
-        "ignoredAppsDescription": "Il rilevamento delle riunioni non avvisa quando queste app usano il microfono",
         "stopIgnoringApp": "Non ignorare più",
         "calendarReminders": "Promemoria calendario",
-        "calendarRemindersDescription": "Avvisa quando una riunione programmata sta per iniziare"
+        "calendarRemindersDescription": "Avvisa quando una riunione programmata sta per iniziare",
+        "allowAll": "Consenti notifiche",
+        "allowAllDescription": "Mostra notifiche desktop per riunioni e promemoria del calendario",
+        "allowAllMutedDescription": "Tutte le notifiche sono silenziate tranne gli errori critici"
       },
       "clipboard": {
-        "title": "Appunti",
-        "autoPaste": "Incollaggio automatico",
         "autoPasteDescription": "Incolla automaticamente il testo trascritto nell'app attiva al termine della dettatura",
         "keepInClipboard": "Mantieni la trascrizione negli appunti",
         "keepInClipboardDescription": "Mantieni il testo dettato negli appunti per poterlo incollare manualmente se necessario"
@@ -2180,8 +2314,6 @@
       "startup": {
         "launchAtLogin": "Avvia all'accesso",
         "launchAtLoginDescription": "Avvia OpenWhispr in background all'accesso",
-        "title": "Avvio",
-        "description": "Controlla il comportamento di OpenWhispr all'avvio",
         "startMinimized": "Avvia ridotto a icona",
         "startMinimizedDescription": "Avvia senza mostrare la finestra del pannello di controllo",
         "needsApproval": {
@@ -2330,8 +2462,44 @@
         "stagedBeforePolicy": "Un aggiornamento è stato preparato prima dell’applicazione di questa politica e potrebbe essere installato alla chiusura dell’app. Contatta il reparto IT prima di chiudere o riavviare."
       },
       "translationHotkey": {
-        "title": "Hotkey Traduzione",
+        "title": "Scorciatoia di traduzione",
         "description": "Detta in qualsiasi lingua: il testo incollato esce tradotto"
+      },
+      "transformHotkeys": {
+        "title": "Scorciatoie riscritture",
+        "description": "Scorciatoie attive assegnate alle tue riscritture.",
+        "manage": "Gestisci in Riscritture"
+      },
+      "app": {
+        "title": "Aspetto e avvio",
+        "description": "Tema, lingua dell’interfaccia e comportamento all’avvio di OpenWhispr"
+      },
+      "dictation": {
+        "title": "Dettatura",
+        "description": "Lingua parlata, inserimento delle trascrizioni e pannello di dettatura",
+        "afterDictation": "Dopo la dettatura",
+        "modePaste": "Incolla al cursore",
+        "modeCopy": "Copia negli appunti",
+        "modeHistory": "Solo cronologia",
+        "afterDictationCopyDescription": "Copia il testo trascritto negli appunti per incollarlo manualmente",
+        "afterDictationHistoryDescription": "Salva nella cronologia senza incollare né modificare gli appunti",
+        "fixInPermissions": "Correggi in Permessi",
+        "openPermissions": "Apri Permessi",
+        "openDictionary": "Apri dizionario",
+        "autoLearnRequiresPaste": "Attivo solo quando «Dopo la dettatura» è impostato su «Incolla al cursore».",
+        "pasteNeedsAccessibility": "Per l’incollaggio automatico è richiesta l’autorizzazione di Accessibilità.",
+        "pasteNeedsWtype": "L’incollaggio automatico su questo desktop Wayland richiede wtype.",
+        "pasteNeedsWlCopy": "L’incollaggio automatico su questo desktop Wayland richiede wl-clipboard (wl-copy).",
+        "pasteNeedsWayland": "L’incollaggio automatico su Wayland richiede configurazioni aggiuntive.",
+        "pasteNeedsNixOs": "L’incollaggio automatico su NixOS richiede la configurazione di ydotool e /dev/uinput.",
+        "pasteNeedsX11": "L’incollaggio automatico su Linux richiede xdotool.",
+        "historyDisabledWarning": "La conservazione dei dati è disattivata, quindi le dettature non verranno salvate nella cronologia.",
+        "historyLockedByOrg": "La cronologia locale delle dettature è disattivata dalla tua organizzazione, quindi le dettature non verranno salvate.",
+        "openPrivacyData": "Apri Privacy e dati"
+      },
+      "audio": {
+        "title": "Audio",
+        "description": "Microfono, segnali acustici di dettatura e riproduzione multimediale"
       },
       "annotateHotkey": {
         "title": "Scorciatoia per l'annotazione dello schermo",
@@ -2430,7 +2598,8 @@
       "clearHistoryAudio": "Elimina audio",
       "clearAllAudioConfirm": "Eliminare tutti i file audio salvati? Questa azione è irreversibile.",
       "saveDiscarded": "Salva le dettature scartate",
-      "saveDiscardedDescription": "Quando annulli una dettatura con Escape, conserva l'audio nella cronologia per poterla recuperare. Richiede la conservazione di dati e audio attiva."
+      "saveDiscardedDescription": "Quando annulli una dettatura con Escape, conserva l'audio nella cronologia per poterla recuperare. Richiede la conservazione di dati e audio attiva.",
+      "audioRetentionDuration": "Conserva audio per"
     },
     "prompts": {
       "description": "Visualizza, personalizza e testa il prompt di sistema unificato che gestisce la correzione del testo e il rilevamento delle istruzioni",
@@ -4764,28 +4933,6 @@
       "notAdded_one": "Impossibile aggiungere {{count}} nota",
       "notAdded_other": "Impossibile aggiungere {{count}} note"
     },
-    "onboarding": {
-      "llm": {
-        "title": "Configura un modello IA",
-        "description": "Le azioni usano l'IA per trasformare le tue note. Configura un modello linguistico per iniziare.",
-        "configured": "Modello IA configurato"
-      },
-      "templates": {
-        "title": "Modelli e azioni",
-        "description": "I modelli danno forma al tuo riepilogo AI, dalle note di riunione dettagliate alle sezioni che definisci tu. Le azioni si eseguono su una nota, come scrivere un'email di follow-up nella chat.",
-        "builtInLabel": "I tuoi modelli",
-        "createTitle": "Crea il tuo modello",
-        "createDescription": "Descrivi il riepilogo che desideri. Puoi aggiungere sezioni, altri modelli e azioni in seguito.",
-        "created": "Creato!"
-      },
-      "getStarted": "Inizia",
-      "systemAudio": {
-        "title": "Audio di sistema",
-        "description": "Cattura l'audio delle riunioni e di altre app insieme al microfono.",
-        "grant": "Concedi permesso",
-        "enabled": "Attivato"
-      }
-    },
     "realtimeBanner": {
       "message": "Trascrizione in tempo reale disponibile con Pro",
       "upgrade": "Passa a Pro"
@@ -4899,6 +5046,16 @@
       "invite": "Invita",
       "author": {
         "you": "Tu"
+      },
+      "emptyShowcase": {
+        "heading": "Cosa puoi fare con ogni nota",
+        "customize": "Personalizza",
+        "templatesDescription": "Decidi come l’IA riassume le tue note: scegli un formato integrato o definisci le tue sezioni.",
+        "browseTemplates": "Esplora i modelli",
+        "actionsDescription": "Esegui azioni con un clic su qualsiasi nota per scrivere follow-up, estrarre attività o accorciare un riepilogo.",
+        "browseActions": "Esplora le azioni",
+        "newTemplate": "Nuovo",
+        "newAction": "Nuova"
       }
     },
     "assistantUndo": {
@@ -4937,8 +5094,6 @@
     "exportFailed": "Esportazione non riuscita",
     "editWord": "Modifica {{word}}",
     "noMatches": "Nessuna corrispondenza — premi Invio per aggiungere \"{{word}}\"",
-    "tabDictionary": "Dizionario",
-    "tabSnippets": "Snippet",
     "snippets": {
       "title": "Snippet",
       "edit": "Modifica {{trigger}}",
@@ -5012,7 +5167,8 @@
       "expandEditor": "Espandi editor",
       "collapseEditor": "Riduci editor",
       "writeTab": "Scrivi",
-      "previewTab": "Anteprima"
+      "previewTab": "Anteprima",
+      "importMenu": "Importa"
     },
     "emptyTitle": "Aggiungi parole al tuo dizionario",
     "emptyDescription": "Aggiungi le parole che {{agentName}} deve sempre riconoscere: nomi, strumenti, acronimi.",
@@ -5353,7 +5509,6 @@
     "home": "Home",
     "notes": "Note",
     "upload": "Carica",
-    "dictionary": "Dizionario",
     "referral": "Ottieni un mese gratis",
     "settings": "Impostazioni",
     "getHelp": "Aiuto",
@@ -5378,7 +5533,11 @@
     "accountMenu": "Account: {{name}}",
     "chat": "Chat",
     "collapse": "Comprimi barra laterale",
-    "expand": "Espandi barra laterale"
+    "expand": "Espandi barra laterale",
+    "dictionary": "Dizionario",
+    "snippets": "Snippet",
+    "toneStyle": "Tono e stile",
+    "transforms": "Riscritture"
   },
   "chat": {
     "answering": "Risposta in corso…",
@@ -5560,7 +5719,7 @@
       "undo": "Annulla",
       "accessibilityMissing": {
         "title": "Autorizzazioni di accessibilità richieste",
-        "description": "OpenWhispr necessita delle autorizzazioni di accessibilità per rilevare il tasto di scelta rapida e incollare il testo. Abilitale nel Pannello di controllo."
+        "description": "OpenWhispr necessita delle autorizzazioni di accessibilità per rilevare la scorciatoia e incollare il testo. Abilitale nel Pannello di controllo."
       },
       "gpuFallback": {
         "title": "Accelerazione GPU non disponibile",
@@ -5574,6 +5733,10 @@
       "cleanupFailed": {
         "title": "Pulizia non riuscita",
         "description": "La dettatura è stata incollata senza pulizia IA."
+      },
+      "localDataWiped": {
+        "title": "La tua organizzazione ha rimosso i dati di OpenWhispr da questo dispositivo",
+        "description": "Sei stato rimosso dall'area di lavoro della tua organizzazione, quindi OpenWhispr ha eliminato ciò che conservava su questo dispositivo ed è ripartito da zero."
       }
     },
     "mic": {
@@ -7484,7 +7647,9 @@
       "failedTitle_one": "Impossibile rimuovere {{count}} membro",
       "failedTitle_other": "Impossibile rimuovere {{count}} membri",
       "transferDone_one": "Contenuti e accesso admin del teamspace riassegnati a {{name}}. Rimosso {{count}} membro.",
-      "transferDone_other": "Contenuti e accesso admin del teamspace riassegnati a {{name}}. Rimossi {{count}} membri."
+      "transferDone_other": "Contenuti e accesso admin del teamspace riassegnati a {{name}}. Rimossi {{count}} membri.",
+      "wipeDevices": "Cancella i dati di OpenWhispr dai dispositivi interessati",
+      "wipeDevicesHint": "La prossima volta che OpenWhispr si connette su uno di questi dispositivi gestiti da quest'area di lavoro, eliminerà lì tutte le note, le registrazioni e le impostazioni, anche i dati di altri account."
     },
     "cancelInvitation": {
       "title": "Annullare l'invito per {{email}}?",
@@ -7541,20 +7706,20 @@
   },
   "dictationTranslation": {
     "title": "Traduzione Dettatura",
-    "description": "Una hotkey dedicata che incolla la dettatura tradotta in un'altra lingua",
+    "description": "Una scorciatoia dedicata che incolla la dettatura tradotta in un'altra lingua",
     "enabled": "Abilita Traduzione Dettatura",
-    "enabledDescription": "Le dettature avviate con la hotkey di traduzione vengono ripulite e poi tradotte prima di essere incollate",
+    "enabledDescription": "Le dettature avviate con la scorciatoia di traduzione vengono ripulite e poi tradotte prima di essere incollate",
     "sourceLanguage": "Lingua parlata",
     "sourceLanguageDescription": "La lingua in cui detti: Automatico gestisce anche dettature miste",
     "targetLanguage": "Traduci in",
     "targetLanguageDescription": "La lingua del testo incollato",
-    "targetLanguageMissing": "Scegli una lingua di destinazione per attivare la hotkey di traduzione",
+    "targetLanguageMissing": "Scegli una lingua di destinazione per attivare la scorciatoia di traduzione",
     "selectLanguage": "Seleziona lingua…",
     "prompt": {
       "title": "Prompt di Traduzione",
       "description": "Personalizza come il modello traduce la tua dettatura"
     },
-    "hotkeyHint": "Imposta la hotkey in Impostazioni → Scorciatoie → Hotkey Traduzione",
+    "hotkeyHint": "Imposta la scorciatoia in Impostazioni → Scorciatoie → Scorciatoia di traduzione",
     "targetsLabel": "Lingue di destinazione",
     "addTarget": "Aggiungi lingua…",
     "activeTarget": "Lingua di destinazione attiva",
@@ -8064,6 +8229,89 @@
       "strangerInTokyo": "A Tokyo",
       "yourNeighbor": "Il vicino",
       "anotherGhost": "Un fantasma"
+    }
+  },
+  "transforms": {
+    "title": "Riscritture",
+    "description": "Seleziona del testo in qualsiasi app e premi una scorciatoia per riscriverlo sul posto con l'IA.",
+    "configureModel": "Scegli modello",
+    "usesToneStyle": "Usa Tono e stile",
+    "shortcutLabel": "Scorciatoia",
+    "noShortcut": "Nessuna scorciatoia",
+    "newTransform": "Nuova riscrittura",
+    "newTransformDescription": "Crea le tue istruzioni di riscrittura riutilizzabili con una scorciatoia.",
+    "editAction": "Modifica {{name}}",
+    "deleteAction": "Elimina {{name}}",
+    "limitReached": "Hai raggiunto il limite di {{max}} riscritture. Eliminane una per aggiungerne un'altra.",
+    "waylandBindDescription": "Su questo desktop Wayland, OpenWhispr rileva le scorciatoie solo quando una finestra XWayland è attiva. Per usare una riscrittura ovunque, associa il suo comando nella configurazione del tuo compositor. Lo trovi modificando la riscrittura.",
+    "modelFootnote": "Usa il modello di pulizia della dettatura, anche quando la pulizia automatica è disattivata.",
+    "openModelSettings": "Impostazioni modello",
+    "cleanupOffModelNotice": "La pulizia automatica è disattivata, ma questo modello viene comunque usato dalle riscritture.",
+    "cleanupOnlyModelsNotice": "I modelli creati solo per pulire le dettature, come OpenWhispr Text Edit, non possono eseguire riscritture.",
+    "editor": {
+      "createTitle": "Nuova riscrittura",
+      "editTitle": "Modifica riscrittura",
+      "description": "Descrivi come questa riscrittura deve cambiare il testo che selezioni.",
+      "nameLabel": "Nome",
+      "namePlaceholder": "es. Riepilogo esecutivo",
+      "instructionsLabel": "Istruzioni",
+      "instructionsPlaceholder": "Riscrivi il testo selezionato in punti elenco concisi con le azioni da fare alla fine.",
+      "respectToneStyle": "Applica Tono e stile",
+      "respectToneStyleDescription": "Usa il tono configurato per l'app in cui stai scrivendo.",
+      "templatesLabel": "Inizia da un modello"
+    },
+    "deleteDialog": {
+      "title": "Eliminare «{{name}}»?",
+      "description": "Questa riscrittura e la sua scorciatoia verranno rimosse."
+    },
+    "toasts": {
+      "created": "Riscrittura «{{name}}» creata",
+      "updated": "Riscrittura «{{name}}» aggiornata",
+      "deleted": "Riscrittura «{{name}}» eliminata"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} non è stata eseguita",
+      "selectTextFirst": "Seleziona prima del testo e premi di nuovo la scorciatoia.",
+      "selectionTooLarge": "Il testo selezionato è troppo lungo (massimo {{max}} caratteri).",
+      "targetChanged": "Il focus o la selezione sono cambiati prima di applicare la riscrittura.",
+      "accessibilityUnavailable": "Concedi il permesso di Accessibilità affinché OpenWhispr possa leggere e sostituire il testo selezionato.",
+      "modifiersHeld": "Rilascia i tasti premuti prima di eseguire la riscrittura.",
+      "captureFailed": "Impossibile leggere il testo selezionato da questa app.",
+      "noModel": "Scegli un modello di pulizia della dettatura nelle Impostazioni per usare le riscritture.",
+      "cleanupOnlyModel": "Il tuo modello di pulizia della dettatura può solo pulire le dettature. Scegli un altro modello per eseguire le riscritture.",
+      "modelNotDownloaded": "Il tuo modello di pulizia della dettatura non è scaricato. Scaricalo o scegli un altro modello nelle Impostazioni per eseguire le riscritture.",
+      "workspaceChanged": "Il tuo account o workspace è cambiato prima del completamento.",
+      "failedTitle": "{{name}} non riuscita",
+      "failedGeneric": "Impossibile completare la riscrittura. Riprova.",
+      "replaceFailedTitle": "Impossibile sostituire la selezione",
+      "heldKeys": "Rilascia i tasti premuti e fai clic su Riprova per incollare il testo riscritto.",
+      "copiedToClipboard": "Il testo riscritto è stato copiato negli appunti.",
+      "replaceFailed": "Impossibile incollare sulla selezione. Puoi vedere e copiare il risultato qui sotto.",
+      "removeShortcutTitle": "Impossibile rimuovere la scorciatoia",
+      "removeShortcutFailed": "Impossibile rimuovere la scorciatoia. Riprova.",
+      "deleteFailed": "Impossibile eliminare questa riscrittura perché non è stato possibile rimuovere la sua scorciatoia. Riprova."
+    },
+    "presets": {
+      "polish": {
+        "name": "Rifinisci",
+        "description": "Rendi il testo più chiaro e scorrevole, correggi grammatica e punteggiatura mantenendo il tuo intento."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Trasforma appunti sparsi o una richiesta breve in un prompt chiaro e strutturato per un assistente IA."
+      },
+      "concise": {
+        "name": "Rendi conciso",
+        "description": "Riduci il testo ai punti essenziali senza perderne il significato."
+      },
+      "fixGrammar": {
+        "name": "Correggi grammatica",
+        "description": "Correggi ortografia, grammatica e punteggiatura mantenendo formulazione e tono originali."
+      }
+    },
+    "empty": {
+      "title": "Nessuna riscrittura ancora",
+      "description": "Crea il tuo prompt di riscrittura o inizia da un modello qui sotto."
     }
   },
   "annotate": {

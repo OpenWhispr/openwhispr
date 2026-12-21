@@ -63,11 +63,18 @@ export const openwhisprProvider: InferenceProvider = {
       });
 
       if (!res?.success) {
-        const err: Error & { code?: string; status?: number } = new Error(
-          res?.error || "OpenWhispr cloud reasoning failed"
-        );
+        const err: Error & {
+          code?: string;
+          status?: number;
+          messageKey?: string;
+          messageParams?: Record<string, string | number>;
+        } = new Error(res?.error || "OpenWhispr cloud reasoning failed");
         err.code = res?.code;
         if (typeof res?.status === "number") err.status = res.status;
+        if (typeof res?.messageKey === "string") err.messageKey = res.messageKey;
+        if (res?.messageParams && typeof res.messageParams === "object") {
+          err.messageParams = res.messageParams;
+        }
         throw err;
       }
 

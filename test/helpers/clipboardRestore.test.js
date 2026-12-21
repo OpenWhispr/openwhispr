@@ -3042,6 +3042,7 @@ for (const [label, lines, delayMs] of [
     const result = await manager.pasteMacOS(ORIGINAL, { expectedClipboardText: "dictated text" });
     await result.restoreComplete;
 
+    assert.equal(await result.notRead, lines.includes("PASTE_NOT_READ"));
     assert.deepEqual(restores[0].options, sessionRestore(delayMs, calls[0]));
   });
 }

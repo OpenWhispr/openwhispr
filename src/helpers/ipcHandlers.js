@@ -330,7 +330,6 @@ const { createLocalCleanupPrewarm } = require("./localCleanupPrewarm");
 const { createLocalSpeechPrewarm } = require("./localSpeechPrewarm");
 const { resolveLocalServerNeeds, shouldStopLocalServer } = require("./localServerPolicy");
 const autoStart = require("./autoStart");
-const { getRelaunchOptions, getRelaunchWaiter } = require("./autoStartPolicy");
 const HyprlandShortcutManager = require("./hyprlandShortcut");
 const AssemblyAiStreaming = require("./assemblyAiStreaming");
 const { i18nMain, changeLanguage } = require("./i18nMain");
@@ -353,6 +352,7 @@ const {
 const { getCortiToken } = require("./cortiAuth");
 const { ONBOARDING_DEMO_KINDS, ONBOARDING_DEMO_STATUSES } = require("./onboardingInputPolicy");
 const { focusWindowsHotkeyCaptureWindow } = require("./hotkeyCaptureFocus");
+const { isValidTransformId, toTransformSlot } = require("./transformSlots");
 const { parseHotkeyList } = require("./hotkeyList");
 const { createTinfoilRealtimeSocket } = require("./tinfoilSecureClient");
 const { TINFOIL_REALTIME_MODEL } = require("./tinfoilRealtimeStreaming");
@@ -1156,6 +1156,7 @@ class IPCHandlers {
     this._cloudReasonRequests = new AgentStreamRequestRegistry();
     this._cloudTranscriptionRequests = new AgentStreamRequestRegistry();
     this._enterpriseReasoningRequests = new AgentStreamRequestRegistry();
+    this._anthropicReasoningRequests = new AgentStreamRequestRegistry();
     this._calendarAuthorizationRequests = new AgentStreamRequestRegistry();
     // webContents id -> its release listener, for renderers holding the mic open.
     this._micHoldSenders = new Map();
@@ -1192,6 +1193,8 @@ class IPCHandlers {
     this._captureRetentionDays = null;
     this._granolaImportPending = null;
     this._granolaImportRequest = 0;
+    this._unifiedImportPending = null;
+    this._unifiedImportRequest = 0;
     this._analyticsHistoryBackfillPromise = null;
     this.speakerDiarizationEnabled = true;
     // Default for the saved process-detection toggle. The engine keeps both detectors
@@ -2138,6 +2141,18 @@ class IPCHandlers {
     });
   }
 
+  _wipeForWorkspaceRemoval(removal) {
+    if (this._workspaceRemovalWipeRequested) return true;
+    debugLogger.warn("Removed from the managing workspace; wiping local data", {
+      workspaceId: removal.workspaceId,
+    });
+    const { requestWorkspaceRemovalWipe } = require("./localDataWipe");
+    if (!requestWorkspaceRemovalWipe(app.getPath("userData"), removal)) return false;
+    this._workspaceRemovalWipeRequested = true;
+    void this.relaunchApp();
+    return true;
+  }
+
   _getPersonalDictionarySafe() {
     try {
       return this.databaseManager.getDictionary();
@@ -2588,6 +2603,7 @@ class IPCHandlers {
     this._remoteCalendarsStarted = false;
     abortDisallowedRequests(this, this.effectivePolicyManager.getCurrent(), true);
     cancelWindowRequests(this._enterpriseReasoningRequests);
+    cancelWindowRequests(this._anthropicReasoningRequests);
     if (
       this._meetingMicStreaming ||
       this._meetingSystemStreaming ||
@@ -6741,6 +6757,12 @@ class IPCHandlers {
       return { success: true, deletedCount };
     });
 
+    // One-time workspace-removal wipe notice (#3323), for the control panel.
+    ipcMain.handle("take-local-data-wipe-notice", (event) => {
+      if (event.sender !== this.windowManager.controlPanelWindow?.webContents) return null;
+      return require("./localDataWipe").takeWipeNotice(app.getPath("userData"));
+    });
+
     // One-time "GPU pack needs re-downloading" notice recorded before any
     // window existed (#1606). Only the window that shows it can take it.
     ipcMain.handle("take-gpu-pack-migration-notice", (event) => {
@@ -7117,7 +7139,7 @@ class IPCHandlers {
 
     // Under `npm run dev` the Vite server dies with Electron, so a relaunched dev
     // instance would have no renderer: just quit there.
-    ipcMain.handle("relaunch-app", async (_event, expectedGeneration) => {
+    this.relaunchApp = async (expectedGeneration) => {
       if (
         expectedGeneration !== undefined &&
         (generationChanged(expectedGeneration) || tokenStore.get())
@@ -7134,25 +7156,12 @@ class IPCHandlers {
         if (success) return;
       }
       this.updateManager.deferInstallOnQuit();
-      const { launcherPath, args } = getRelaunchOptions({
-        argv: process.argv,
-        protocol: this.oauthProtocol,
-        appImagePath: process.env.APPIMAGE,
-      });
-      if (launcherPath) {
-        const waiter = getRelaunchWaiter({ launcherPath, args, pid: process.pid });
-        require("child_process")
-          .spawn(waiter.file, waiter.args, {
-            detached: true,
-            stdio: "ignore",
-            cwd: path.dirname(launcherPath), // never inside the directory being removed
-          })
-          .unref();
-      } else {
-        app.relaunch({ args });
-      }
+      autoStart.scheduleRelaunch(this.oauthProtocol);
       app.quit();
-    });
+    };
+    ipcMain.handle("relaunch-app", (_event, expectedGeneration) =>
+      this.relaunchApp(expectedGeneration)
+    );
 
     ipcMain.handle("cleanup-app", async (event, expectedGeneration) => {
       if (expectedGeneration !== undefined && !tokenStore.beginDeviceErase(expectedGeneration))
@@ -7662,8 +7671,9 @@ class IPCHandlers {
             }
           }
 
-          // Re-register non-dictation slots (meeting, agent, translation) that were unregistered on capture enter
-          for (const [slot, info] of hotkeyManager.slots) {
+          // Re-register non-dictation slots (meeting, agent, translation) that were unregistered on capture enter.
+          // Over a copy: KDE removes a transform's slot and adds it back, which a live Map would visit forever.
+          for (const [slot, info] of [...hotkeyManager.slots]) {
             const hotkeys = info?.hotkeys || [];
             if (
               slot === "dictation" ||
@@ -7676,7 +7686,12 @@ class IPCHandlers {
               `[IPC] Re-registering slot "${slot}" ("${hotkeys.join(", ")}") after capture mode`
             );
             const result = await hotkeyManager
-              .registerSlot(slot, hotkeys, info.callback)
+              .registerSlot(
+                slot,
+                hotkeys,
+                info.callback,
+                info.label ? { label: info.label } : undefined
+              )
               .catch((err) => {
                 debugLogger.warn(`[IPC] Failed to re-register slot "${slot}":`, err.message);
                 return { success: false };
@@ -8259,17 +8274,20 @@ class IPCHandlers {
     // OpenAI-compatible multipart, so batch transcription is proxied through main.
     handleProviderTranscription(
       "proxy-gemini-transcription",
-      serializeIpcError(async (event, { audioBuffer, model, language, keyterms }, signal) => {
-        return await transcribeWithGemini({
-          signal,
-          audioBuffer: Buffer.from(audioBuffer),
-          model,
-          contentType: "audio/webm",
-          language,
-          keyterms,
-          apiKey: this.environmentManager.getGeminiKey(),
-        });
-      })
+      serializeIpcError(
+        async (event, { audioBuffer, model, language, keyterms, geminiMode }, signal) => {
+          return await transcribeWithGemini({
+            signal,
+            audioBuffer: Buffer.from(audioBuffer),
+            model,
+            contentType: "audio/webm",
+            language,
+            keyterms,
+            geminiMode,
+            apiKey: this.environmentManager.getGeminiKey(),
+          });
+        }
+      )
     );
 
     // ElevenLabs Scribe authenticates with xi-api-key and takes model_id /
@@ -9047,7 +9065,13 @@ class IPCHandlers {
             ? { engine: speechEngine, model: prefs.model, language: prefs.language }
             : null
         );
-        const localServer = resolveLocalServerNeeds(prefs);
+        const localServer = resolveLocalServerNeeds({
+          ...prefs,
+          usesTransforms:
+            prefs.usesTransforms === true ||
+            (prefs.hasEligibleTransforms === true &&
+              this.windowManager?.hotkeyManager?.isWaylandXWaylandOnly?.() === true),
+        });
         this.dictationCleanupPrewarm.setModel(
           localServer.cleanup,
           localServer.cleanup ? prefs.localCleanupPrompt : undefined
@@ -9147,7 +9171,17 @@ class IPCHandlers {
       async (event, text, modelId, _agentName, config) => {
         const timeoutSeconds = getLlmRequestTimeoutSeconds({ scope: config?.inferenceScope });
         const timeoutSignal = AbortSignal.timeout(timeoutSeconds * 1000);
+        const sender = event.sender;
+        const requestId =
+          typeof config?.requestId === "string" && config.requestId.trim()
+            ? config.requestId.trim()
+            : crypto.randomUUID();
+        const controller = this._anthropicReasoningRequests.begin(sender.id, requestId);
+        const cancelOnDestroy = () =>
+          this._anthropicReasoningRequests.cancel(sender.id, requestId, controller);
+        sender.once("destroyed", cancelOnDestroy);
         try {
+          if (sender.isDestroyed()) cancelOnDestroy();
           const apiKey = this.environmentManager.getAnthropicKey();
 
           if (!apiKey) {
@@ -9201,7 +9235,7 @@ class IPCHandlers {
               "anthropic-version": "2023-06-01",
             },
             body: JSON.stringify(requestBody),
-            signal: timeoutSignal,
+            signal: AbortSignal.any([timeoutSignal, controller.signal]),
           });
 
           if (!response.ok) {
@@ -9243,6 +9277,13 @@ class IPCHandlers {
           }
           return { success: true, text: outputText };
         } catch (error) {
+          if (controller.signal.aborted) {
+            return {
+              success: false,
+              error: "Request cancelled",
+              code: "TRANSCRIPTION_CANCELLED",
+            };
+          }
           // proxyFetch also aborts on device-policy signals, so only our own
           // deadline counts as a timeout.
           const failure = timeoutSignal.aborted ? llmRequestTimeoutError(timeoutSeconds) : error;
@@ -9254,9 +9295,17 @@ class IPCHandlers {
               asProviderError(failure, { provider: "Anthropic", model: modelId, surface: "llm" })
             ),
           };
+        } finally {
+          sender.removeListener("destroyed", cancelOnDestroy);
+          this._anthropicReasoningRequests.complete(sender.id, requestId, controller);
         }
       }
     );
+
+    ipcMain.on("anthropic-reasoning-cancel", (event, requestId) => {
+      if (requestId === undefined) this._anthropicReasoningRequests.cancelSender(event.sender.id);
+      else this._anthropicReasoningRequests.cancel(event.sender.id, requestId);
+    });
 
     ipcMain.handle("check-local-reasoning-available", async () => {
       try {
@@ -10336,6 +10385,7 @@ class IPCHandlers {
           binding: accountScopeBinding.read(),
         })?.accountId ?? null,
       broadcast: (snapshot) => this.effectivePolicyManager?.updateWorkspace(snapshot),
+      onWorkspaceRemoval: (removal) => this._wipeForWorkspaceRemoval(removal),
       logger: debugLogger,
     });
     let cookieGeneration = null;
@@ -11684,9 +11734,13 @@ class IPCHandlers {
         const { convertBufferToWav, isWavFormat } = require("./ffmpegUtils");
         // Renderer pre-flight owns policy; retry re-routes stored audio through
         // whatever is selected NOW.
+        const retryPolicy = productPolicyState(
+          this.effectivePolicyManager.getCurrent(),
+          app.getVersion()
+        );
         const route = resolveTranscriptionRoute({
           settings: { ...settings, preferredLanguage },
-          policy: productPolicyState(this.effectivePolicyManager.getCurrent(), app.getVersion()),
+          policy: retryPolicy,
           providers: transcriptionProviderBaseUrls(),
           managed: settings?.managed,
         });
@@ -11913,15 +11967,29 @@ class IPCHandlers {
           if (route.sizeCapBytes && buffer.byteLength > route.sizeCapBytes) {
             throw new Error(byokSizeCapError(route.sizeCapBytes));
           }
+          const { isGeminiSmartCleanupAllowedByPolicy } = await import("../stores/policyRules.ts");
+          const geminiMode =
+            recording.route_kind !== "translation" &&
+            settings?.geminiTranscriptionMode === "smart" &&
+            isGeminiSmartCleanupAllowedByPolicy(retryPolicy)
+              ? "smart"
+              : "verbatim";
           const { text } = await transcribeWithGemini({
             signal,
             audioBuffer: buffer,
             model: route.model,
             contentType: "audio/webm",
             language: route.language,
+            keyterms: settings?.keyterms,
+            geminiMode,
             apiKey: this.environmentManager.getGeminiKey(),
           });
-          result = { text, source: "gemini", model: route.model };
+          result = {
+            text,
+            source: "gemini",
+            model: route.model,
+            ...(geminiMode === "smart" ? { geminiSmart: true } : {}),
+          };
         } else if (route.transport === "proxied" && route.provider === "assemblyai") {
           const { text, cleanedText } = await transcribeAssemblyAiDictation(event, {
             signal,
@@ -12126,6 +12194,7 @@ class IPCHandlers {
           transcription: updated,
           ...(result.warning ? { warning: result.warning } : {}),
           ...(result.cleanedText ? { cleanedText: result.cleanedText } : {}),
+          ...(result.geminiSmart ? { geminiSmart: true } : {}),
           ...(result.sttLanguage ? { sttLanguage: result.sttLanguage } : {}),
         };
       } catch (rawError) {
@@ -18353,7 +18422,7 @@ class IPCHandlers {
           return { success: true };
         }
         const trimmed = text.trim();
-        if (!trimmed && !options?.openSession) {
+        if (!trimmed && !options?.openSession && !dictationPreviewSessionActive) {
           return { success: true };
         }
         if (!dictationPreviewSessionActive) {
@@ -20671,6 +20740,7 @@ class IPCHandlers {
       JSON.stringify([
         options.mode === "byok" ? `byok:${credentialGeneration}` : "managed",
         geminiConnectionModel(options),
+        options.mode === "byok" && options.geminiMode === "smart" ? "smart" : "verbatim",
         options.language || "",
         (options.keyterms || [])
           .map((term) => String(term).trim())
@@ -21193,7 +21263,7 @@ class IPCHandlers {
           this.environmentManager.saveVoiceAgentKey?.("");
           this.windowManager.reconcileNativeKeyListeners();
           this._notifyHotkeyChanged("");
-          return { success: true, message: "Voice agent hotkey cleared" };
+          return { success: true, message: "Voice assistant shortcut cleared" };
         }
 
         const result = await hotkeyManager.registerSlot("voiceAgent", hotkey, voiceAgentCallback, {
@@ -21203,7 +21273,7 @@ class IPCHandlers {
         if (result.success) {
           this.environmentManager.saveVoiceAgentKey?.(hotkey);
           this._notifyHotkeyChanged(hotkey);
-          return { success: true, message: `Voice agent hotkey updated to: ${hotkey}` };
+          return { success: true, message: `Voice assistant shortcut updated to: ${hotkey}` };
         }
 
         return { success: false, message: result.error };
@@ -21228,7 +21298,7 @@ class IPCHandlers {
           this.environmentManager.saveTranslationKey?.("");
           this.windowManager.reconcileNativeKeyListeners();
           this._notifyHotkeyChanged("");
-          return { success: true, message: "Translation hotkey cleared" };
+          return { success: true, message: "Translation shortcut cleared" };
         }
 
         const result = await hotkeyManager.registerSlot(
@@ -21243,7 +21313,7 @@ class IPCHandlers {
         if (result.success) {
           this.environmentManager.saveTranslationKey?.(hotkey);
           this._notifyHotkeyChanged(hotkey);
-          return { success: true, message: `Translation hotkey updated to: ${hotkey}` };
+          return { success: true, message: `Translation shortcut updated to: ${hotkey}` };
         }
 
         return { success: false, message: result.error };
@@ -21314,6 +21384,80 @@ class IPCHandlers {
 
     ipcMain.handle("get-annotate-key", async () => {
       return this.environmentManager.getAnnotateKey?.() || "";
+    });
+
+    ipcMain.handle("update-transform-hotkey", async (_event, transformId, hotkey, label, options) =>
+      runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
+        if (!isValidTransformId(transformId)) {
+          return {
+            success: false,
+            message: i18nMain.t("hooks.hotkeyRegistration.errors.couldNotRegister"),
+          };
+        }
+        if (
+          hotkey !== "" &&
+          hotkey !== null &&
+          hotkey !== undefined &&
+          typeof hotkey !== "string"
+        ) {
+          return {
+            success: false,
+            message: i18nMain.t("hooks.hotkeyRegistration.errors.couldNotRegister"),
+          };
+        }
+        const normalizedHotkey = typeof hotkey === "string" ? hotkey.trim() : "";
+        const hotkeyManager = this.windowManager.hotkeyManager;
+        const slotName = toTransformSlot(transformId);
+        const slotLabel = typeof label === "string" && label.trim() ? label.trim() : undefined;
+
+        if (options?.labelOnly === true) {
+          if (normalizedHotkey && hotkeyManager.slotHasHotkey(slotName, normalizedHotkey)) {
+            hotkeyManager.setSlotLabel(slotName, slotLabel);
+          }
+          return { success: true };
+        }
+
+        const callback = this.windowManager._getTransformHotkeyCallback?.(transformId);
+        if (!callback) {
+          return { success: false };
+        }
+
+        if (!normalizedHotkey) {
+          const removed = await hotkeyManager.unregisterSlot(slotName, {
+            forceBackendCleanup: true,
+          });
+          if (removed === false) return { success: false };
+          this.environmentManager.saveTransformHotkey?.(transformId, "");
+          this.windowManager._deleteTransformHotkeyCallback?.(transformId);
+          this.windowManager.reconcileNativeKeyListeners();
+          this._notifyHotkeyChanged("");
+          return { success: true };
+        }
+
+        // A rename, or a window syncing names at load, must not rebind a working
+        // key: that resets a held dictation hotkey.
+        if (hotkeyManager.slotHasHotkey(slotName, normalizedHotkey)) {
+          hotkeyManager.setSlotLabel(slotName, slotLabel);
+          return { success: true };
+        }
+
+        const result = await hotkeyManager.registerSlot(slotName, normalizedHotkey, callback, {
+          atomic: true,
+          label: slotLabel,
+        });
+        this.windowManager.reconcileNativeKeyListeners();
+        if (result.success) {
+          this.environmentManager.saveTransformHotkey?.(transformId, normalizedHotkey);
+          this._notifyHotkeyChanged(normalizedHotkey);
+          return { success: true };
+        }
+
+        return { success: false, message: result.error };
+      })
+    );
+
+    ipcMain.handle("get-transform-hotkeys", async () => {
+      return this.environmentManager.getTransformHotkeys?.() || {};
     });
 
     // Provider-neutral availability over the shared calendar cache.
@@ -22093,6 +22237,353 @@ class IPCHandlers {
       } catch (error) {
         debugLogger.error("Dragon import failed", { error: error.message }, "dragon-import");
         return { canceled: false, success: false, error: "READ_FAILED" };
+      }
+    });
+
+    const clearUnifiedImportPending = () => {
+      const existing = this._unifiedImportPending;
+      if (!existing) return;
+      this._unifiedImportPending = null;
+      existing.dispose?.();
+    };
+
+    ipcMain.handle("importer-detect-installed", async () => {
+      try {
+        const { detectInstalledApps } = await import("./importers/detectInstalledApps.js");
+        return { success: true, detected: await detectInstalledApps() };
+      } catch (error) {
+        debugLogger.error(
+          "Competitor detection failed",
+          { error: error.message },
+          "competitor-import"
+        );
+        return { success: false, detected: [] };
+      }
+    });
+
+    ipcMain.handle("importer-cancel", async (event) => {
+      // Bump request counter so any slow in-flight preview (e.g. Apple Notes JXA)
+      // discards its result instead of re-installing a pending bundle after cancel.
+      this._unifiedImportRequest = (this._unifiedImportRequest || 0) + 1;
+      if (this._unifiedImportPending?.sender === event.sender) {
+        clearUnifiedImportPending();
+      }
+      return { success: true };
+    });
+
+    ipcMain.handle("importer-preview", async (event, options = {}) => {
+      const sourceId = typeof options?.sourceId === "string" ? options.sourceId : "";
+      const mode = options?.mode === "auto" ? "auto" : "pick";
+      const request = (this._unifiedImportRequest = (this._unifiedImportRequest || 0) + 1);
+      clearUnifiedImportPending();
+      const isStale = () =>
+        request !== this._unifiedImportRequest || Boolean(event.sender?.isDestroyed?.());
+
+      try {
+        const [
+          { getImportSourceMeta, isBundleEmpty },
+          { detectInstalledApps },
+          { runAutoImporter, runImporterForPaths },
+        ] = await Promise.all([
+          import("./importers/types.js"),
+          import("./importers/detectInstalledApps.js"),
+          import("./importers/registry.js"),
+        ]);
+        if (isStale()) return { canceled: true };
+
+        const meta = getImportSourceMeta(sourceId);
+        if (!meta) {
+          return { canceled: false, success: false, error: "UNSUPPORTED_SOURCE" };
+        }
+
+        let selectedPaths = [];
+        let directAutoLabel = null;
+        if (mode === "auto") {
+          if (meta.directAutoImport) {
+            directAutoLabel = meta.defaultFolderName || sourceId;
+          } else {
+            const detected = await detectInstalledApps();
+            if (isStale()) return { canceled: true };
+            const hit = detected.find((item) => item.sourceId === sourceId);
+            if (!hit) {
+              return { canceled: false, success: false, needsPicker: true, error: "NOT_DETECTED" };
+            }
+            selectedPaths = [hit.detectedPath];
+          }
+        } else {
+          const { dialog } = require("electron");
+          const parentWindow = BrowserWindow.fromWebContents(event.sender);
+          const properties = [];
+          if (meta.pickerMode === "directory" || options?.pickDirectory) {
+            properties.push("openDirectory");
+          } else if (meta.pickerMode === "fileOrDir") {
+            properties.push("openFile", "multiSelections");
+            // macOS supports selecting either files or folders in one dialog; Windows/Linux do not.
+            if (process.platform === "darwin") {
+              properties.push("openDirectory");
+            }
+          } else if (meta.pickerMode === "multiFile") {
+            properties.push("openFile", "multiSelections");
+          } else {
+            properties.push("openFile");
+          }
+
+          const filterLabel = meta.defaultFolderName || sourceId;
+          const dialogOptions = {
+            properties,
+            ...(meta.extensions.length > 0 && !properties.includes("openDirectory")
+              ? { filters: [{ name: filterLabel, extensions: meta.extensions }] }
+              : {}),
+          };
+          const result = parentWindow
+            ? await dialog.showOpenDialog(parentWindow, dialogOptions)
+            : await dialog.showOpenDialog(dialogOptions);
+          if (isStale()) return { canceled: true };
+          if (result.canceled || !result.filePaths.length) {
+            return { canceled: true };
+          }
+          selectedPaths = [...result.filePaths].sort();
+        }
+
+        let bundle;
+        try {
+          bundle =
+            mode === "auto"
+              ? await runAutoImporter(sourceId, selectedPaths[0] ?? null)
+              : await runImporterForPaths(sourceId, selectedPaths);
+        } catch (parseError) {
+          if (isStale()) return { canceled: true };
+          if (mode === "auto" && (parseError?.code === "EACCES" || parseError?.code === "EPERM")) {
+            return { canceled: false, success: false, error: "ACCESS_DENIED" };
+          }
+          const knownCodes = new Set([
+            "EMPTY_FILE",
+            "FILE_TOO_LARGE",
+            "TOO_MANY_FILES",
+            "INVALID_JSON",
+            "INVALID_YAML",
+            "HEADERS_UNRECOGNIZED",
+            "NO_DATA_ROWS",
+            "UNSUPPORTED_XML",
+            "UNRECOGNIZED_FORMAT",
+            "UNSUPPORTED_SOURCE",
+          ]);
+          const code = knownCodes.has(parseError?.code) ? parseError.code : "READ_FAILED";
+          debugLogger.error(
+            "Competitor import preview failed",
+            { sourceId, error: parseError?.message },
+            "competitor-import"
+          );
+          return { canceled: false, success: false, error: code };
+        }
+
+        if (isStale()) return { canceled: true };
+        const localHistoryDisabled = this._retentionSettings?.dataRetentionEnabled === false;
+        const effectiveTranscriptions = localHistoryDisabled ? [] : bundle.transcriptions;
+
+        const effectiveBundle = { ...bundle, transcriptions: effectiveTranscriptions };
+        if (isBundleEmpty(effectiveBundle)) {
+          if (localHistoryDisabled && bundle.transcriptions.length > 0) {
+            return { canceled: false, success: false, error: "LOCAL_HISTORY_DISABLED" };
+          }
+          return { canceled: false, success: false, error: "EMPTY_FILE" };
+        }
+
+        const existingNoteIds =
+          bundle.notes.length > 0
+            ? new Set(this.databaseManager.getImportedClientNoteIds(bundle.notes))
+            : new Set();
+        const freshNotes = bundle.notes.filter((n) => !existingNoteIds.has(n.clientNoteId));
+
+        const existingTxIds =
+          effectiveTranscriptions.length > 0
+            ? new Set(
+                this.databaseManager.getImportedClientTranscriptionIds(effectiveTranscriptions)
+              )
+            : new Set();
+        const freshTranscriptions = effectiveTranscriptions.filter(
+          (tx) => !existingTxIds.has(tx.clientTranscriptionId)
+        );
+
+        const sender = event.sender;
+        const onDestroyed = () => {
+          if (this._unifiedImportPending?.sender === sender) {
+            this._unifiedImportPending = null;
+          }
+        };
+        sender?.once?.("destroyed", onDestroyed);
+        this._unifiedImportPending = {
+          sourceId,
+          bundle,
+          accountId: this.databaseManager.activeAccountId ?? null,
+          sender,
+          dispose: () => sender?.removeListener?.("destroyed", onDestroyed),
+        };
+
+        const formattedSourceLabel =
+          directAutoLabel ||
+          (selectedPaths.length > 3
+            ? `${selectedPaths
+                .slice(0, 2)
+                .map((p) => path.basename(p))
+                .join(", ")} (+${selectedPaths.length - 2})`
+            : selectedPaths.map((p) => path.basename(p)).join(", "));
+
+        return {
+          canceled: false,
+          success: true,
+          sourceId,
+          sourceLabel: formattedSourceLabel,
+          counts: {
+            dictionary: {
+              total: bundle.dictionary.length,
+              samples: bundle.dictionary.slice(0, 5),
+            },
+            snippets: {
+              total: bundle.snippets.length,
+              samples: bundle.snippets.slice(0, 5).map((s) => s.trigger),
+            },
+            transcriptions: {
+              total: effectiveTranscriptions.length,
+              newCount: freshTranscriptions.length,
+              duplicateCount: effectiveTranscriptions.length - freshTranscriptions.length,
+              samples: freshTranscriptions.slice(0, 3).map((tx) => tx.text.slice(0, 80)),
+            },
+            notes: {
+              total: bundle.notes.length,
+              newCount: freshNotes.length,
+              duplicateCount: bundle.notes.length - freshNotes.length,
+              samples: freshNotes.slice(0, 5).map((n) => n.title),
+            },
+            appRules: {
+              total: bundle.appRules.length,
+              samples: bundle.appRules.slice(0, 5).map((r) => r.name),
+            },
+            customTransforms: {
+              total: bundle.customTransforms.length,
+              samples: bundle.customTransforms.slice(0, 5).map((tr) => tr.name),
+            },
+          },
+          // Send lightweight keys (omit full 4KB snippet replacement bodies) for live preview dedup.
+          rendererItems: {
+            dictionary: bundle.dictionary,
+            snippets: bundle.snippets.map((s) => ({ trigger: s.trigger, replacement: "" })),
+            appRules: bundle.appRules,
+            customTransforms: bundle.customTransforms,
+          },
+          warningCount: bundle.warnings.length,
+        };
+      } catch (error) {
+        if (isStale()) return { canceled: true };
+        debugLogger.error(
+          "Competitor import preview failed",
+          { sourceId, error: error.message },
+          "competitor-import"
+        );
+        return { canceled: false, success: false, error: "READ_FAILED" };
+      }
+    });
+
+    ipcMain.handle("importer-commit", async (event, selection = {}) => {
+      const pending = this._unifiedImportPending;
+      if (!pending || pending.sender !== event.sender) {
+        return { success: false, error: "NO_PENDING_IMPORT" };
+      }
+      clearUnifiedImportPending();
+
+      const currentAccountId = this.databaseManager.activeAccountId ?? null;
+      if (pending.accountId !== currentAccountId) {
+        return { success: false, error: "ACCOUNT_CHANGED" };
+      }
+
+      const { bundle, sourceId } = pending;
+      const include = (key) => selection?.[key] !== false;
+      const localHistoryDisabled = this._retentionSettings?.dataRetentionEnabled === false;
+
+      try {
+        let notesResult = { imported: 0, skipped: 0, errors: [] };
+        if (include("notes") && bundle.notes.length > 0) {
+          notesResult = this.databaseManager.importNotes(bundle.notes, {
+            folderName: bundle.folderName || "Imported",
+          });
+          if (notesResult.errors?.length > 0) {
+            debugLogger.warn(
+              "Some notes failed during competitor import",
+              { sourceId, errorCount: notesResult.errors.length },
+              "competitor-import"
+            );
+          }
+          if (notesResult.imported > 0) {
+            setImmediate(() => {
+              try {
+                this.notifyVectorChanges();
+                if (this.noteFiles?.enabled) {
+                  this.noteFiles.rebuild().catch((rebuildError) => {
+                    debugLogger.error(
+                      "Note file rebuild failed after competitor import",
+                      { sourceId, error: rebuildError.message },
+                      "competitor-import"
+                    );
+                  });
+                }
+              } catch (sideEffectError) {
+                debugLogger.error(
+                  "Competitor import side effects failed",
+                  { sourceId, error: sideEffectError.message },
+                  "competitor-import"
+                );
+              }
+            });
+          }
+        }
+
+        let txResult = { imported: 0, skipped: 0, errors: [] };
+        if (
+          !localHistoryDisabled &&
+          include("transcriptions") &&
+          bundle.transcriptions.length > 0
+        ) {
+          txResult = this.databaseManager.importTranscriptions(bundle.transcriptions);
+          if (txResult.errors?.length > 0) {
+            debugLogger.warn(
+              "Some transcriptions failed during competitor import",
+              { sourceId, errorCount: txResult.errors.length },
+              "competitor-import"
+            );
+          }
+          if (txResult.imported > 0) {
+            setImmediate(() => {
+              try {
+                broadcastToWindows("transcriptions-changed", {
+                  imported: txResult.imported,
+                  sourceId,
+                });
+              } catch {
+                // Best-effort refresh broadcast.
+              }
+            });
+          }
+        }
+
+        return {
+          success: true,
+          sourceId,
+          notes: { imported: notesResult.imported, skipped: notesResult.skipped },
+          transcriptions: { imported: txResult.imported, skipped: txResult.skipped },
+          rendererPayload: {
+            dictionary: include("dictionary") ? bundle.dictionary : [],
+            snippets: include("snippets") ? bundle.snippets : [],
+            appRules: include("appRules") ? bundle.appRules : [],
+            customTransforms: include("customTransforms") ? bundle.customTransforms : [],
+          },
+        };
+      } catch (error) {
+        debugLogger.error(
+          "Competitor import commit failed",
+          { sourceId, error: error.message },
+          "competitor-import"
+        );
+        return { success: false, error: "IMPORT_FAILED" };
       }
     });
 

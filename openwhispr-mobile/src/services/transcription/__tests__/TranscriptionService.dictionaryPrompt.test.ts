@@ -271,3 +271,43 @@ test('a non-Groq BYOK prompt still counts characters', async (): Promise<void> =
   expect(prompt).toBe(UKRAINIAN.join(', '));
   expect(utf8Bytes(prompt)).toBeGreaterThan(890);
 });
+
+test('custom Parakeet and OpenRouter BYOK routes omit the dictionary prompt', async (): Promise<void> => {
+  mockPersonal = PERSONAL;
+  mockSharedWorkspace = [];
+
+  for (const route of [
+    {
+      providerId: 'custom',
+      endpoint: 'http://192.168.0.217:8000/v1',
+      modelId: 'nvidia/parakeet-tdt-0.6b-v3',
+    },
+    {
+      providerId: 'custom',
+      endpoint: 'http://192.168.0.217:8000/v1',
+      modelId: 'nvidia/parakeet-tdt_ctc-1.1b',
+    },
+    {
+      providerId: 'openrouter',
+      endpoint: 'https://openrouter.ai/api/v1',
+      modelId: 'openai/gpt-transcribe',
+    },
+    {
+      providerId: 'custom',
+      endpoint: 'https://openrouter.ai/api/v1',
+      modelId: 'openai/gpt-transcribe',
+    },
+  ]) {
+    jest.mocked(transcribeWithProvider).mockClear();
+    expect(await byokPrompt(route)).toBeUndefined();
+  }
+
+  jest.mocked(transcribeWithProvider).mockClear();
+  expect(
+    await byokPrompt({
+      providerId: 'custom',
+      endpoint: 'http://192.168.0.217:8000/v1',
+      modelId: 'whisper-1',
+    }),
+  ).toBe(PERSONAL.join(', '));
+});

@@ -200,6 +200,21 @@ async function openedManager({ platform = "darwin", windowManager = createWindow
 
 const fromAgent = (win) => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
 
+test("only a focused or listening agent window blocks a selection transform", async () => {
+  const { manager, win } = await openedManager();
+  assert.equal(win.visible, true);
+  assert.equal(manager.blocksSelectionTransforms(), false, "open beside the app being edited");
+
+  win.focused = true;
+  assert.equal(manager.blocksSelectionTransforms(), true);
+  win.focused = false;
+
+  for (const voiceState of ["recording", "transcribing"]) {
+    manager.voiceState = voiceState;
+    assert.equal(manager.blocksSelectionTransforms(), true, voiceState);
+  }
+});
+
 for (const platform of ["darwin", "win32", "linux"]) {
   test(`a dragged dock keeps dictation clearance on drag and reopen on ${platform}`, async (t) => {
     cursor = { x: 720, y: 400 };

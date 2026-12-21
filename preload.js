@@ -174,6 +174,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onToggleDictation: registerListener("toggle-dictation", (callback) => () => callback()),
   onToggleVoiceAgent: registerListener("toggle-voice-agent", (callback) => () => callback()),
   onToggleTranslation: registerListener("toggle-translation", (callback) => () => callback()),
+  onRunTransform: registerListener(
+    "run-transform",
+    (callback) => (_event, payload) => callback(payload)
+  ),
   onMeetingStartRefused: registerListener(
     "meeting-start-refused",
     (callback) => (_event, code) => callback(code)
@@ -437,6 +441,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   granolaImportPickAndPreview: () => ipcRenderer.invoke("granola-import-pick-and-preview"),
   granolaImportRun: () => ipcRenderer.invoke("granola-import-run"),
   dragonImportPickFile: () => ipcRenderer.invoke("dragon-import-pick-file"),
+  importerDetectInstalled: () => ipcRenderer.invoke("importer-detect-installed"),
+  importerPreview: (options) => ipcRenderer.invoke("importer-preview", options),
+  importerCommit: (selection) => ipcRenderer.invoke("importer-commit", selection),
+  importerCancel: () => ipcRenderer.invoke("importer-cancel"),
+  onTranscriptionsChanged: registerListener(
+    "transcriptions-changed",
+    (callback) => (_event, payload) => callback(payload)
+  ),
   showNoteFile: (noteId) => ipcRenderer.invoke("show-note-file", noteId),
   showFolderInExplorer: (folderId) => ipcRenderer.invoke("show-folder-in-explorer", folderId),
 
@@ -607,6 +619,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // One-time "GPU pack needs re-downloading" notice
   takeGpuPackMigrationNotice: () => ipcRenderer.invoke("take-gpu-pack-migration-notice"),
+  takeLocalDataWipeNotice: () => ipcRenderer.invoke("take-local-data-wipe-notice"),
   onGpuPackMigrationNoticeReady: registerListener(
     "gpu-pack-migration-notice-ready",
     (callback) => () => callback()
@@ -878,6 +891,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Anthropic reasoning
   processAnthropicReasoning: (text, modelId, agentName, config) =>
     ipcRenderer.invoke("process-anthropic-reasoning", text, modelId, agentName, config),
+  cancelAnthropicReasoning: (...args) => ipcRenderer.send("anthropic-reasoning-cancel", ...args),
 
   // Enterprise reasoning (Bedrock, Azure, Vertex) — runs in main process so
   // Node-only SDKs (AWS/Azure/Google credential providers) can resolve.
@@ -1364,6 +1378,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getTranslationKey: () => ipcRenderer.invoke("get-translation-key"),
   updateAnnotateHotkey: (hotkey) => ipcRenderer.invoke("update-annotate-hotkey", hotkey),
   getAnnotateKey: () => ipcRenderer.invoke("get-annotate-key"),
+  updateTransformHotkey: (transformId, hotkey, label, options) =>
+    ipcRenderer.invoke("update-transform-hotkey", transformId, hotkey, label, options),
+  getTransformHotkeys: () => ipcRenderer.invoke("get-transform-hotkeys"),
   onPreviewText: registerListener("preview-text", (callback) => (_event, text) => callback(text)),
   onPreviewAppend: registerListener(
     "preview-append",

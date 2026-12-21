@@ -3389,6 +3389,7 @@ class DatabaseManager {
                AND (? IS NULL OR transcription.id <= ?)
                AND transcription.deleted_at IS NULL
                AND transcription.status = 'completed'
+               AND COALESCE(transcription.provider, '') NOT LIKE 'import:%'
                AND TRIM(COALESCE(NULLIF(TRIM(transcription.raw_text), ''), transcription.text, '')) != ''
                AND NOT EXISTS (
                  SELECT 1 FROM analytics_events event
@@ -6051,36 +6052,137 @@ class DatabaseManager {
   }
 
   /**
-   * Bulk-insert externally imported notes (e.g. a Granola CSV export).
-   * Unlike saveNote, rows carry their own client_note_id and original
-   * created_at/updated_at; the UNIQUE client_note_id index makes re-imports
-   * idempotent (duplicates are skipped, never overwritten).
+   * Bulk-insert externally imported notes (e.g. Granola, Notion, Google Keep/Docs,
+   * Obsidian/Markdown). Preserves original created_at/updated_at, supports per-row
+   * noteType and optional 1-level subfolderName (enforcing OpenWhispr's 2-level
+   * folder cap), and uses UNIQUE client_note_id + source_file for idempotency.
    */
   importNotes(rows, { noteType = "meeting", folderName = "Imported" } = {}) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const spaceId = this.getPrivateSpaceId();
       const accountId = this._accountIdForSpace(spaceId);
+      const folderScope = this._accountScopeCondition("folders");
 
-      let folderId = null;
-      try {
-        const folderScope = this._accountScopeCondition("folders");
-        // A subfolder of that name is the user's own and takes no imports.
-        const existing = this.db
-          .prepare(
-            `SELECT id FROM folders
-             WHERE name = ? AND space_id = ? AND parent_folder_id IS NULL AND deleted_at IS NULL
-               AND ${folderScope.sql}`
-          )
-          .get(folderName, spaceId, ...folderScope.params);
-        folderId = existing?.id ?? this.createFolder(folderName, spaceId)?.folder?.id ?? null;
-      } catch (folderError) {
-        debugLogger.error(
-          "Import folder resolution failed; importing without a folder",
-          { error: folderError.message },
-          "notes"
-        );
-      }
+      const rootFolderCache = new Map();
+      const subFolderCache = new Map();
+
+      const resolveRootFolderId = (name) => {
+        const cleanName =
+          (typeof name === "string" && name.trim()) ||
+          (typeof folderName === "string" && folderName.trim()) ||
+          "Imported";
+        if (rootFolderCache.has(cleanName)) return rootFolderCache.get(cleanName);
+        let resolvedId = null;
+        try {
+          // A subfolder of that name is the user's own and takes no imports.
+          const existing = this.db
+            .prepare(
+              `SELECT id FROM folders
+               WHERE name = ? AND space_id = ? AND parent_folder_id IS NULL AND deleted_at IS NULL
+                 AND ${folderScope.sql}`
+            )
+            .get(cleanName, spaceId, ...folderScope.params);
+          resolvedId = existing?.id ?? null;
+          if (resolvedId == null) {
+            const created = this.createFolder(cleanName, spaceId);
+            if (created?.success && created.folder?.id != null) {
+              resolvedId = created.folder.id;
+            } else {
+              // Name collision with an existing subfolder in the same space: namespace root.
+              const fallbackName = Array.from(`${cleanName} (Imported)`)
+                .slice(0, 100)
+                .join("")
+                .trim();
+              const existingFallback = this.db
+                .prepare(
+                  `SELECT id FROM folders
+                   WHERE name = ? AND space_id = ? AND parent_folder_id IS NULL AND deleted_at IS NULL
+                     AND ${folderScope.sql}`
+                )
+                .get(fallbackName, spaceId, ...folderScope.params);
+              resolvedId =
+                existingFallback?.id ??
+                this.createFolder(fallbackName, spaceId)?.folder?.id ??
+                null;
+            }
+          }
+        } catch (folderError) {
+          debugLogger.error(
+            "Import folder resolution failed; importing without a folder",
+            { error: folderError.message },
+            "notes"
+          );
+        }
+        rootFolderCache.set(cleanName, resolvedId);
+        return resolvedId;
+      };
+
+      const lookupExistingRootFolderId = (name) => {
+        const cleanName =
+          (typeof name === "string" && name.trim()) ||
+          (typeof folderName === "string" && folderName.trim()) ||
+          "Imported";
+        try {
+          const existing = this.db
+            .prepare(
+              `SELECT id FROM folders
+               WHERE name = ? AND space_id = ? AND parent_folder_id IS NULL AND deleted_at IS NULL
+                 AND ${folderScope.sql}`
+            )
+            .get(cleanName, spaceId, ...folderScope.params);
+          return existing?.id ?? null;
+        } catch {
+          return null;
+        }
+      };
+
+      const resolveSubfolderId = (rootName, rootId, rawSubName) => {
+        const subName = typeof rawSubName === "string" ? rawSubName.trim() : "";
+        if (!subName || rootId == null) return rootId;
+        const cacheKey = `${rootId}|${subName}`;
+        if (subFolderCache.has(cacheKey)) return subFolderCache.get(cacheKey);
+        let resolvedId = rootId;
+        try {
+          const existing = this.db
+            .prepare(
+              `SELECT id FROM folders
+               WHERE name = ? AND space_id = ? AND parent_folder_id = ? AND deleted_at IS NULL
+                 AND ${folderScope.sql}`
+            )
+            .get(subName, spaceId, rootId, ...folderScope.params);
+          if (existing?.id != null) {
+            resolvedId = existing.id;
+          } else {
+            const created = this.createFolder(subName, spaceId, rootId);
+            if (created?.success && created.folder?.id != null) {
+              resolvedId = created.folder.id;
+            } else {
+              // Name collision with another folder or reserved name: namespace under root.
+              const prefixed = Array.from(`${rootName} - ${subName}`).slice(0, 100).join("").trim();
+              const existingPrefixed = this.db
+                .prepare(
+                  `SELECT id FROM folders
+                   WHERE name = ? AND space_id = ? AND parent_folder_id = ? AND deleted_at IS NULL
+                     AND ${folderScope.sql}`
+                )
+                .get(prefixed, spaceId, rootId, ...folderScope.params);
+              if (existingPrefixed?.id != null) {
+                resolvedId = existingPrefixed.id;
+              } else {
+                const retry = this.createFolder(prefixed, spaceId, rootId);
+                if (retry?.success && retry.folder?.id != null) {
+                  resolvedId = retry.folder.id;
+                }
+              }
+            }
+          }
+        } catch {
+          resolvedId = rootId;
+        }
+        subFolderCache.set(cacheKey, resolvedId);
+        return resolvedId;
+      };
 
       const insert = this.db.prepare(`
         INSERT INTO notes (client_note_id, title, content, content_sync_operation, note_type, source_file,
@@ -6096,37 +6198,55 @@ class DatabaseManager {
         "source_file",
         rows.map((row) => row.sourceFile).filter(Boolean)
       );
+      const existingClientIds = this._storedNoteValues(
+        "client_note_id",
+        rows.map((row) => row.clientNoteId).filter(Boolean)
+      );
 
       let imported = 0;
       let skipped = 0;
+      let firstRootFolderId = null;
       const noteIds = [];
       const errors = [];
       this.db.transaction(() => {
         for (const row of rows) {
           try {
-            if (row.sourceFile && importedSources.has(row.sourceFile)) {
+            if (
+              (row.sourceFile && importedSources.has(row.sourceFile)) ||
+              (row.clientNoteId && existingClientIds.has(row.clientNoteId))
+            ) {
               skipped++;
               continue;
             }
+            const rowRootName =
+              (typeof row.folderName === "string" && row.folderName.trim()) ||
+              (typeof folderName === "string" && folderName.trim()) ||
+              "Imported";
+            const rowRootId = resolveRootFolderId(rowRootName);
+            if (firstRootFolderId == null && rowRootId != null) firstRootFolderId = rowRootId;
+            const targetFolderId = resolveSubfolderId(rowRootName, rowRootId, row.subfolderName);
+            const rowNoteType =
+              row.noteType === "personal" || row.noteType === "meeting" ? row.noteType : noteType;
             const result = insert.run(
               row.clientNoteId,
               row.title,
               row.content,
               typedTextOperation(row.content),
-              noteType,
+              rowNoteType,
               row.sourceFile,
-              folderId,
+              targetFolderId,
               spaceId,
               accountId,
-              row.transcript,
-              row.participants,
-              row.createdAt,
-              row.createdAt
+              row.transcript ?? null,
+              row.participants ?? null,
+              row.createdAt ?? null,
+              row.createdAt ?? null
             );
             if (result.changes === 1) {
               imported++;
               noteIds.push(Number(result.lastInsertRowid));
               if (row.sourceFile) importedSources.add(row.sourceFile);
+              if (row.clientNoteId) existingClientIds.add(row.clientNoteId);
             } else {
               skipped++;
             }
@@ -6136,9 +6256,106 @@ class DatabaseManager {
         }
       })();
 
+      const folderId = firstRootFolderId ?? lookupExistingRootFolderId(folderName);
       return { success: true, imported, skipped, folderId, noteIds, errors };
     } catch (error) {
       debugLogger.error("Error importing notes", { error: error.message }, "notes");
+      throw error;
+    }
+  }
+
+  /**
+   * Bulk-insert externally imported dictation history (Wispr Flow, Superwhisper,
+   * VoiceInk). Uses deterministic `client_transcription_id` for idempotency and
+   * tags `provider = 'import:<source>'` so analytics/leaderboard backfill skips it.
+   */
+  importTranscriptions(rows) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      const insert = this.db.prepare(`
+        INSERT INTO transcriptions (
+          client_transcription_id, text, raw_text, audio_duration_ms,
+          provider, model, status, sync_status, timestamp, created_at, account_id
+        ) VALUES (
+          ?, ?, ?, ?, ?, ?, 'completed', 'pending',
+          COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP), ?
+        )
+        ON CONFLICT(client_transcription_id) DO NOTHING
+      `);
+
+      let imported = 0;
+      let skipped = 0;
+      const errors = [];
+      this.db.transaction(() => {
+        for (const row of rows) {
+          try {
+            const text = typeof row.text === "string" ? row.text.trim() : "";
+            if (!text || !row.clientTranscriptionId) {
+              skipped++;
+              continue;
+            }
+            const provider =
+              typeof row.provider === "string" && row.provider.startsWith("import:")
+                ? row.provider
+                : "import:external";
+            const normalizedTs = row.timestamp
+              ? (toDbTimestamp(row.timestamp)?.replace(/(?:\.000)?Z$/, "") ?? null)
+              : null;
+            const result = insert.run(
+              row.clientTranscriptionId,
+              text,
+              row.rawText ?? null,
+              Number.isFinite(row.audioDurationMs) ? Math.round(row.audioDurationMs) : null,
+              provider,
+              row.model ?? null,
+              normalizedTs,
+              normalizedTs,
+              this.activeAccountId
+            );
+            if (result.changes === 1) {
+              imported++;
+            } else {
+              skipped++;
+            }
+          } catch (rowError) {
+            errors.push({
+              clientTranscriptionId: row.clientTranscriptionId,
+              error: rowError.message,
+            });
+          }
+        }
+      })();
+
+      return { success: true, imported, skipped, errors };
+    } catch (error) {
+      debugLogger.error("Error importing transcriptions", { error: error.message }, "database");
+      throw error;
+    }
+  }
+
+  getImportedClientTranscriptionIds(rows) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      const ids = rows.map((row) => row.clientTranscriptionId).filter(Boolean);
+      const stored = new Set();
+      for (let i = 0; i < ids.length; i += 500) {
+        const chunk = ids.slice(i, i + 500);
+        const placeholders = chunk.map(() => "?").join(",");
+        for (const row of this.db
+          .prepare(
+            `SELECT client_transcription_id FROM transcriptions WHERE client_transcription_id IN (${placeholders})`
+          )
+          .all(...chunk)) {
+          stored.add(row.client_transcription_id);
+        }
+      }
+      return ids.filter((id) => stored.has(id));
+    } catch (error) {
+      debugLogger.error(
+        "Error checking imported transcriptions",
+        { error: error.message },
+        "database"
+      );
       throw error;
     }
   }
@@ -6149,11 +6366,10 @@ class DatabaseManager {
     for (let i = 0; i < values.length; i += 500) {
       const chunk = values.slice(i, i + 500);
       const placeholders = chunk.map(() => "?").join(",");
-      for (const value of this.db
+      for (const row of this.db
         .prepare(`SELECT ${column} FROM notes WHERE ${column} IN (${placeholders})`)
-        .pluck()
         .all(...chunk)) {
-        stored.add(value);
+        stored.add(row[column]);
       }
     }
     return stored;
@@ -15202,15 +15418,32 @@ class DatabaseManager {
       // locally written row uses, so a raw cloud value would sort above every
       // local dictation from the same UTC day whatever the hour.
       const cloudOccurredAt = toDbTimestamp(cloudTranscription.created_at);
+      const cloudProvider =
+        typeof cloudTranscription.provider === "string" && cloudTranscription.provider.trim()
+          ? cloudTranscription.provider.trim()
+          : null;
+      const cloudModel =
+        typeof cloudTranscription.model === "string" && cloudTranscription.model.trim()
+          ? cloudTranscription.model.trim()
+          : null;
+      const cloudDurationMs = Number.isFinite(cloudTranscription.audio_duration_ms)
+        ? Math.round(cloudTranscription.audio_duration_ms)
+        : null;
       const stmt = this.db.prepare(`
-        INSERT INTO transcriptions (client_transcription_id, cloud_id, text, raw_text, status, sync_status, created_at, timestamp, account_id)
-        VALUES (?, ?, ?, ?, ?, 'synced', ?, COALESCE(?, CURRENT_TIMESTAMP), ?)
+        INSERT INTO transcriptions (
+          client_transcription_id, cloud_id, text, raw_text, status,
+          provider, model, audio_duration_ms, sync_status, created_at, timestamp, account_id
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, COALESCE(?, CURRENT_TIMESTAMP), ?)
         ON CONFLICT(client_transcription_id) DO UPDATE SET
           account_id = COALESCE(excluded.account_id, account_id),
           cloud_id = excluded.cloud_id,
           text = excluded.text,
           raw_text = excluded.raw_text,
           status = excluded.status,
+          provider = COALESCE(excluded.provider, provider),
+          model = COALESCE(excluded.model, model),
+          audio_duration_ms = COALESCE(excluded.audio_duration_ms, audio_duration_ms),
           sync_status = 'synced'
       `);
       return this.db.transaction(() => {
@@ -15263,6 +15496,9 @@ class DatabaseManager {
           text,
           rawText,
           status,
+          cloudProvider,
+          cloudModel,
+          cloudDurationMs,
           cloudTranscription.created_at,
           cloudOccurredAt,
           this.activeAccountId

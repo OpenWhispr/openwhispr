@@ -34,7 +34,12 @@ import {
   clearTranscriptions as clearStore,
 } from "../stores/transcriptionStore";
 import { clearInsightsCache } from "../lib/insightsCache";
-import { getSettings, useSettingsStore } from "../stores/settingsStore";
+import {
+  getEffectiveCleanupModel,
+  getSettings,
+  isCloudCleanupMode,
+  useSettingsStore,
+} from "../stores/settingsStore";
 import {
   startNewChat,
   subscribeChatAccountScope,
@@ -54,6 +59,7 @@ import {
   limitBatchKeyterms,
 } from "../utils/snippets";
 import { sarvamTranscriptLanguage } from "../utils/sarvam";
+import { resolveEffectiveGeminiMode } from "../utils/gemini";
 import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
 import {
@@ -76,6 +82,7 @@ import {
 import {
   allowsPersonalDictationCleanup,
   canUseAssemblyAiRewrite,
+  canUseGeminiSmartCleanup,
   getManagedTranscriptionResolution,
 } from "../services/managedTranscription";
 import {
@@ -94,7 +101,11 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import ControlPanelSidebar from "./ControlPanelSidebar";
 import ControlPanelTopBar from "./ControlPanelTopBar";
-import { useControlPanelNavItems, type ControlPanelView } from "./controlPanelNav";
+import {
+  useControlPanelNavItems,
+  type ControlPanelView,
+  type VocabularyView,
+} from "./controlPanelNav";
 import {
   DEFAULT_INTEGRATIONS_SECTION,
   type IntegrationsSection,
@@ -171,6 +182,9 @@ const ReferralModal = React.lazy(() => import("./ReferralModal"));
 const PersonalNotesView = React.lazy(() => import("./notes/PersonalNotesView"));
 const InsightsView = React.lazy(() => import("./InsightsView"));
 const DictionaryView = React.lazy(() => import("./DictionaryView"));
+const SnippetsView = React.lazy(() => import("./SnippetsView"));
+const TransformsView = React.lazy(() => import("./TransformsView"));
+const ToneStyleSection = React.lazy(() => import("./settings/ToneStyleSection"));
 const UploadAudioView = React.lazy(() => import("./notes/UploadAudioView"));
 const IntegrationsView = React.lazy(() => import("./IntegrationsView"));
 const ChatView = React.lazy(() => import("./chat/ChatView"));
@@ -200,6 +214,10 @@ export default function ControlPanel({
   const [showSearch, setShowSearch] = useState(false);
   const showDiscarded = useShowDiscarded();
   const [activeView, setActiveView] = useState<ControlPanelView>("home");
+  const mainScrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
+  }, [activeView]);
   // The chat keeps its turns running behind other views; one that waits on the user marks Chat.
   const chatNeedsAttention = useChatNeedsAttention();
   useModalGate("invitation", invitationToken !== null);
@@ -214,10 +232,6 @@ export default function ControlPanel({
   const [integrationsSection, setIntegrationsSection] = useState<IntegrationsSection>(
     DEFAULT_INTEGRATIONS_SECTION
   );
-  const [vocabularyTabRequest, setVocabularyTabRequest] = useState<{
-    id: number;
-    tab: "dictionary" | "snippets";
-  } | null>(null);
   const openCalendarIntegrations = useCallback(() => {
     setIntegrationsSection("calendars");
     setActiveView("integrations");
@@ -373,6 +387,8 @@ export default function ControlPanel({
   }, [createNote]);
   const showDictionary = useCallback(() => {
     settingsNavigation.getState().setSettingsOpen(false);
+    setShowSearch(false);
+    setShowReferrals(false);
     setActiveView("dictionary");
   }, [settingsNavigation]);
   const policyActionsAllowed = usePolicyStore((state) => isPolicyActionAllowed(state));
@@ -672,7 +688,7 @@ export default function ControlPanel({
       if (isAccessibilitySkipped()) return;
       const migration = await window.electronAPI?.getPostMigrationState?.();
       if (migration?.justMigrated) return;
-      openSettings("privacyData");
+      openSettings("privacyData", "permissions");
       toast({
         title: t("controlPanel.accessibilityMissing.title"),
         description: t("controlPanel.accessibilityMissing.description"),
@@ -719,9 +735,10 @@ export default function ControlPanel({
     setIntegrationsSection(section as IntegrationsSection);
     setActiveView("integrations");
   }, []);
-  const openVocabulary = useCallback((tab: "dictionary" | "snippets") => {
-    setVocabularyTabRequest({ id: Date.now(), tab });
-    setActiveView("dictionary");
+  const openVocabulary = useCallback((view: VocabularyView) => {
+    setShowSearch(false);
+    setShowReferrals(false);
+    setActiveView(view);
   }, []);
   // The dictation panel's Upgrade: the limit dialog, whether or not it showed this session.
   const openUpgradePrompt = useCallback(() => {
@@ -934,6 +951,11 @@ export default function ControlPanel({
           cloudTranscriptionModel: s.cloudTranscriptionModel,
           cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
           sarvamMode: s.sarvamMode,
+          geminiTranscriptionMode: resolveEffectiveGeminiMode(s, {
+            providerLlmAllowed: canUseGeminiSmartCleanup(),
+            cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
+            hasAppRuleStyle: Boolean(ruleToneStyle),
+          }),
           cortiEnvironment: s.cortiEnvironment,
           cortiTenant: s.cortiTenant,
           parakeetModel: s.parakeetModel,
@@ -1136,8 +1158,15 @@ export default function ControlPanel({
                   })
                     ? result.cleanedText.trim()
                     : "";
+                const geminiSmartStandsIn =
+                  Boolean(result.geminiSmart) &&
+                  providerCleanupStandsIn(currentSettings, {
+                    cleanupReachable: !!model || isCloud,
+                    providerLlmAllowed: canUseGeminiSmartCleanup(),
+                    hasAppRuleStyle: Boolean(ruleToneStyle),
+                  });
                 if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
-                if (providerCleanedText || model || isCloud) {
+                if (!geminiSmartStandsIn && (providerCleanedText || model || isCloud)) {
                   const reasonedText =
                     providerCleanedText ||
                     (await ReasoningService.processText(
@@ -1528,7 +1557,7 @@ export default function ControlPanel({
                 </div>
               }
             />
-            <div className="scrollbar-hidden flex-1 overflow-y-auto">
+            <div ref={mainScrollRef} className="scrollbar-hidden flex-1 overflow-y-auto">
               {updateRequiredByOrg && (
                 <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 mb-3")}>
                   <div className="rounded-lg border border-amber bg-amber-surface p-3">
@@ -1643,9 +1672,27 @@ export default function ControlPanel({
               )}
               {activeView === "dictionary" && (
                 <Suspense fallback={null}>
-                  <DictionaryView
-                    onUpgrade={() => openSettings("plansBilling")}
-                    requestedTab={vocabularyTabRequest}
+                  <DictionaryView onUpgrade={() => openSettings("plansBilling")} />
+                </Suspense>
+              )}
+              {activeView === "snippets" && (
+                <Suspense fallback={null}>
+                  <SnippetsView />
+                </Suspense>
+              )}
+              {activeView === "toneStyle" && (
+                <Suspense fallback={null}>
+                  <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-5")}>
+                    <ToneStyleSection
+                      onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
+                    />
+                  </div>
+                </Suspense>
+              )}
+              {activeView === "transforms" && (
+                <Suspense fallback={null}>
+                  <TransformsView
+                    onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
                   />
                 </Suspense>
               )}

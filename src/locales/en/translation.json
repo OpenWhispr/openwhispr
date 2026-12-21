@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "Language",
-      "sectionDescription": "Set interface and transcription languages independently",
       "uiLabel": "Interface language",
       "uiDescription": "Choose the language used throughout OpenWhispr's interface",
       "transcriptionLabel": "Transcription language",
-      "transcriptionDescription": "Choose the language you speak for more accurate transcription",
+      "transcriptionDescription": "Language you speak for dictation and note recording, or auto-detect",
       "englishVariantLabel": "English spelling (dictation)",
       "englishVariantDescription": "When English is detected, use British or American English spelling conventions for dictated transcripts.",
       "englishVariantAsTranscribed": "Keep as transcribed",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "When Chinese is detected, convert dictated transcripts to Simplified or Traditional characters. Spoken Chinese is the same either way; Whisper only returns one script.",
       "chineseScriptAsTranscribed": "Keep as transcribed",
       "chineseScriptSimplified": "Simplified (简体)",
-      "chineseScriptTraditional": "Traditional (繁體)"
+      "chineseScriptTraditional": "Traditional (繁體)",
+      "regionalTitle": "Regional spelling & script (dictation)",
+      "regionalDefault": "Default (as transcribed)"
     },
     "noteFiles": {
       "title": "Save notes as files",
@@ -65,6 +65,138 @@
         "description": "The input your microphone is plugged into on an audio interface. Pick Input 2 if Note Recording hears nothing from a mic on the interface's second input.",
         "input1": "Input 1",
         "input2": "Input 2"
+      }
+    },
+    "competitorImport": {
+      "title": "Import from another app",
+      "description": "Bring your dictionary, snippets, rules, dictation history, or notes when switching to OpenWhispr.",
+      "detectedHeading": "Detected on this computer",
+      "detectedBadge": "Detected",
+      "quickImport": "Import from {{source}}",
+      "autoImport": "Quick import",
+      "chooseFile": "Choose file",
+      "chooseFolder": "Choose folder",
+      "chooseFileOrFolder": "Choose file or folder",
+      "tabs": {
+        "dictation": "Dictation & Shortcuts",
+        "notes": "Notes & Meetings"
+      },
+      "entities": {
+        "dictionary": "Dictionary words",
+        "snippets": "Snippets",
+        "transcriptions": "Dictation history",
+        "notes": "Notes & meetings",
+        "appRules": "App rules",
+        "customTransforms": "Custom transforms"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "Auto-detects flow.sqlite, or select exported Dictionary (.csv) or Snippets (.json)."
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "Auto-detects your Superwhisper folder (vocabulary, replacements, modes, and history)."
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "Auto-detects VoiceInk local stores, or select exported JSON/CSV files."
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "Auto-imports via the aqua CLI if installed, or pick exported dictionary/replacements (.json or .csv)."
+        },
+        "macos-text-replacements": {
+          "name": "macOS Text Replacements",
+          "howTo": "Reads Keyboard Text Replacements directly, or import a dragged .plist file."
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "Import Global Find & Replace (.json) or exported transcripts (.json, .srt, .vtt, .md)."
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "Import an exported custom word and phrase list (.txt or .xml)."
+        },
+        "gboard": {
+          "name": "Gboard Personal Dictionary",
+          "howTo": "Import PersonalDictionary.zip or dictionary.txt from Gboard settings."
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "In Notion: Settings → Export → Markdown & CSV (include subpages), then pick the .zip or folder."
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "Click Quick import to pull directly from the Notes app, or pick exported .md / .html files."
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "In Granola: Settings → Profile → Generate CSV, then pick one or more .csv files."
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "Download meetings from Fireflies as .json, .md, .docx, .csv, or .srt (or a .zip batch)."
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "Export transcripts from Otter as .txt, .docx, or .srt (or a .zip batch) with speakers and timestamps."
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "Export Google Keep from Google Takeout, then pick the .zip or extracted Keep folder."
+        },
+        "google-docs": {
+          "name": "Google Docs & Meet",
+          "howTo": "Download Docs or Notes by Gemini as .md or .docx (or Google Takeout Drive .zip)."
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Markdown Folder",
+          "howTo": "Import an Obsidian vault, Apple Notes Markdown export, or any folder of .md files."
+        },
+        "generic": {
+          "name": "CSV, JSON, or YAML (Other apps)",
+          "howTo": "Works with Willow Voice, Raycast Snippets, Espanso YAML, TextExpander, and Fathom."
+        }
+      },
+      "preview": {
+        "title": "Import from {{source}}",
+        "description": "Select what to import from {{fileName}}.",
+        "nothingNew": "Everything in this export is already in OpenWhispr.",
+        "selectAtLeastOne": "Select at least one category to import.",
+        "newCount": "{{count}} new",
+        "duplicates": "{{count}} already present",
+        "overLimit": "{{count}} over limit",
+        "confirm": "Import {{count}}",
+        "importing": "Importing…",
+        "allOverLimit": "All new items exceed your current storage limits.",
+        "warnings_one": "{{count}} formatting warning was adjusted or skipped.",
+        "warnings_other": "{{count}} formatting warnings were adjusted or skipped."
+      },
+      "done": {
+        "title": "Import complete",
+        "summary": "Imported {{items}}.",
+        "nothingAdded": "No new items were added."
+      },
+      "summary": {
+        "dictionary": "Dictionary: {{count}}",
+        "snippets": "Snippets: {{count}}",
+        "notes": "Notes: {{count}}",
+        "transcriptions": "Dictations: {{count}}",
+        "appRules": "App rules: {{count}}",
+        "customTransforms": "Transforms: {{count}}"
+      },
+      "error": {
+        "title": "Import failed",
+        "EMPTY_FILE": "No importable items were found.",
+        "FILE_TOO_LARGE": "The selected file or archive is too large to import.",
+        "TOO_MANY_FILES": "The selected archive or folder contains too many files.",
+        "UNRECOGNIZED_FORMAT": "This file format was not recognized for the chosen app.",
+        "NO_DATA_ROWS": "The file has headers but no data rows.",
+        "ACCOUNT_CHANGED": "Your active account changed before the import finished. Please preview again.",
+        "generic": "Could not read the import data. Check permissions and try again.",
+        "ACCESS_DENIED": "OpenWhispr doesn't have permission to read this app automatically. Grant access in System Settings or choose an exported file manually.",
+        "LOCAL_HISTORY_DISABLED": "This export only contains dictation history, which is currently disabled in Privacy & Data."
       }
     }
   },
@@ -119,22 +251,26 @@
       "message": "Failed to start the application:\n\n{{error}}\n\nPlease report this issue."
     },
     "globeHotkey": {
-      "title": "Globe Hotkey Unavailable",
-      "message": "OpenWhispr could not activate the Globe key hotkey.",
+      "title": "Globe Shortcut Unavailable",
+      "message": "OpenWhispr could not activate the Globe key shortcut.",
       "details": {
         "unknown": "Unknown error occurred while starting the Globe listener.",
         "fallback": "The Globe key shortcut will remain disabled; existing keyboard shortcuts continue to work.",
         "devHint": "Run `npm run compile:globe` and rebuild the app to regenerate the listener binary.",
         "reinstallHint": "Try reinstalling OpenWhispr or contact support if the issue persists."
       }
+    },
+    "localDataWipe": {
+      "title": "OpenWhispr couldn't remove all of its data",
+      "message": "Your organization asked OpenWhispr to remove its data from this device, and some of it couldn't be deleted, so OpenWhispr won't open. Restart your computer and open OpenWhispr again to try once more. If this keeps happening, contact your IT team."
     }
   },
   "hotkey": {
     "errors": {
-      "callbackRequired": "Callback function is required for hotkey setup",
+      "callbackRequired": "Callback function is required for shortcut setup",
       "globeOnlyMac": "The Globe key is only available on macOS.",
       "fnCombinationUnsupported": "The Globe/Fn key can only be used by itself.",
-      "mouseButtonOnlyMac": "Mouse button hotkeys are currently supported on macOS only.",
+      "mouseButtonOnlyMac": "Mouse button shortcuts are currently supported on macOS only.",
       "alreadyRegistered": "\"{{hotkey}}\" is already registered by another application.",
       "osReserved": "\"{{hotkey}}\" may be reserved by your desktop environment.",
       "keyNotInKeymap": "GNOME can't use \"{{hotkey}}\" with your keyboard layout. Choose another key.",
@@ -146,14 +282,14 @@
       "holdKeyNotRecognized": "To use Hold, choose another shortcut: OpenWhispr's key listener doesn't recognize a key in \"{{hotkey}}\". Tap works with it.",
       "registrationFailed": "Could not register \"{{hotkey}}\". It may be in use by another application.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" needs the Windows key listener, which this install is missing. Choose a shortcut with a regular key.",
-      "updateFailedCheckFormat": "Failed to update hotkey to \"{{hotkey}}\". Check the format is valid.",
+      "updateFailedCheckFormat": "Failed to update shortcut to \"{{hotkey}}\". Check the format is valid.",
       "trySuggestions": "Try: {{suggestions}}",
-      "slotConflict": "This hotkey is already used for {{slot}}.",
+      "slotConflict": "This shortcut is already used for {{slot}}.",
       "cosmicConfigReadOnly": "OpenWhispr couldn't save your shortcut to COSMIC's shortcut config. Check that ~/.config/cosmic is writable.",
-      "updateFailed": "Failed to update hotkey: {{error}}"
+      "updateFailed": "Failed to update shortcut: {{error}}"
     },
-    "updated": "Hotkey updated to: {{hotkey}}",
-    "updatedVia": "Hotkey updated to: {{hotkey}} (via {{backend}})"
+    "updated": "Shortcut updated to: {{hotkey}}",
+    "updatedVia": "Shortcut updated to: {{hotkey}} (via {{backend}})"
   },
   "systemSettings": {
     "microphone": "Please open your system settings to configure microphone permissions.",
@@ -603,7 +739,7 @@
       "finish": "Finish"
     },
     "hotkey": {
-      "couldNotRegisterTitle": "Couldn't register that hotkey",
+      "couldNotRegisterTitle": "Couldn't register that shortcut",
       "couldNotRegisterDescription": "That key combination might already be in use. Try a different one."
     },
     "setup": {
@@ -614,7 +750,7 @@
     "permissions": {
       "title": "Permissions",
       "microphoneTitle": "Microphone",
-      "microphoneDescription": "Turns your speech into text. Nothing is recorded until you press your hotkey.",
+      "microphoneDescription": "Turns your speech into text. Nothing is recorded until you press your shortcut.",
       "grant": "Grant",
       "grantAccess": "Grant Access",
       "accessibilityTitle": "Accessibility",
@@ -637,14 +773,14 @@
     "activation": {
       "title": "Dictation Setup",
       "description": "Configure how you trigger dictation",
-      "hotkey": "Hotkey",
+      "hotkey": "Shortcut",
       "mode": "Mode",
       "tapDescription": "Press to start/stop",
       "holdDescription": "Hold while speaking",
       "test": "Test",
       "hotkeyToStartStop": "{{hotkey}} to start/stop",
       "holdHotkey": "Hold {{hotkey}}",
-      "textareaPlaceholder": "Click here and use your hotkey to dictate..."
+      "textareaPlaceholder": "Click here and use your shortcut to dictate..."
     },
     "connectivity": {
       "title": "We can't reach OpenWhispr Cloud from this network",
@@ -692,7 +828,7 @@
       "title": "Meeting notes",
       "description": "Capture and summarize your meetings",
       "autoDetect": "OpenWhispr automatically detects when you're in a meeting and offers to start notes — nothing is recorded without you.",
-      "hotkeyLabel": "Meeting hotkey",
+      "hotkeyLabel": "Meeting shortcut",
       "hotkeyHint": "Optional — press it in any meeting to start a note instantly."
     },
     "finish": {
@@ -1099,6 +1235,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro requires Zoom Scribe premium model access."
+    },
+    "gemini": {
+      "mode": "Output mode",
+      "verbatim": "Verbatim",
+      "smart": "Smart",
+      "smartDescription": "Cleans up filler words, self-corrections, and formatting directly without a separate cleanup pass. May reword or omit parts of what you said.",
+      "cleanupTitle": "Standard dictation cleanup",
+      "cleanupDescription": "Handled by Gemini Smart. A separate cleanup model runs only for custom prompts, Tone & Style or rewrites."
     }
   },
   "hooks": {
@@ -1195,8 +1339,8 @@
       },
       "pushForceStopped": {
         "title": "Transcription not pasted",
-        "description": "Dictation stopped while the hotkey was still held, so the text was not pasted. Your transcription is on the clipboard.",
-        "descriptionClipboardFailed": "Dictation stopped while the hotkey was still held, so the text was not pasted, and it could not be copied to the clipboard either."
+        "description": "Dictation stopped while the shortcut was still held, so the text was not pasted. Your transcription is on the clipboard.",
+        "descriptionClipboardFailed": "Dictation stopped while the shortcut was still held, so the text was not pasted, and it could not be copied to the clipboard either."
       },
       "modifiersHeld": {
         "title": "Transcription not pasted",
@@ -1249,16 +1393,16 @@
     },
     "hotkeyRegistration": {
       "titles": {
-        "invalidHotkey": "Invalid Hotkey",
-        "notRegistered": "Hotkey Not Registered",
-        "saved": "Hotkey Saved",
-        "error": "Hotkey Error"
+        "invalidHotkey": "Invalid Shortcut",
+        "notRegistered": "Shortcut Not Registered",
+        "saved": "Shortcut Saved",
+        "error": "Shortcut Error"
       },
       "errors": {
-        "enterValidHotkey": "Please enter a valid hotkey",
+        "enterValidHotkey": "Please enter a valid shortcut",
         "unsupportedShortcut": "That shortcut is not supported.",
         "couldNotRegister": "This key could not be registered. Please choose a different key.",
-        "failedToRegister": "Failed to register hotkey. Please try again."
+        "failedToRegister": "Failed to register shortcut. Please try again."
       },
       "messages": {
         "nowUsing": "Now using {{hotkey}} for dictation"
@@ -1692,14 +1836,14 @@
     }
   },
   "hotkeyInput": {
-    "ariaLabel": "Press a key combination to set hotkey",
+    "ariaLabel": "Press a key combination to set shortcut",
     "clickToChange": "Click to change",
     "clickToChangeLower": "click to change",
-    "clickToSet": "Click to set hotkey",
+    "clickToSet": "Click to set shortcut",
     "fnCaptureHint": "Press a key to combine, or release for Globe",
     "fnHeldHint": "+ key or release for Globe",
     "globe": "Globe",
-    "hotkeyLabel": "Hotkey",
+    "hotkeyLabel": "Shortcut",
     "keyHint": "+ key",
     "listening": "Listening...",
     "pressAnyKey": "Press any key or Ctrl+Shift+K",
@@ -1707,8 +1851,8 @@
     "recording": "Recording",
     "tryShortcut": "Try Ctrl+Shift+K",
     "tryShortcutMac": "Try ⌘⇧K",
-    "remove": "Remove hotkey",
-    "addAnother": "Add another hotkey",
+    "remove": "Remove shortcut",
+    "addAnother": "Add another shortcut",
     "duplicate": "Already added",
     "singleModifierNeedsRightSide": "{{key}} on its own can't be a shortcut. Press {{alternative}} instead, or add a second key."
   },
@@ -1741,7 +1885,8 @@
         "60": "1 minute",
         "900": "15 minutes"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} is not connected"
   },
   "pasteToolsInfo": {
     "checking": "Checking system capabilities...",
@@ -1869,12 +2014,12 @@
         "description": "Workspace API keys"
       },
       "general": {
-        "description": "Appearance, sounds & startup",
+        "description": "Appearance, dictation, audio & notifications",
         "label": "Preferences"
       },
       "hotkeys": {
-        "description": "Dictation hotkey & activation",
-        "label": "Hotkeys"
+        "description": "Dictation shortcut & activation",
+        "label": "Shortcuts"
       },
       "toneStyle": {
         "label": "Tone & Style",
@@ -2749,11 +2894,11 @@
         "standard": "Standard dictation cleanup",
         "included": "Included with your dictation model. No separate cleanup model is needed.",
         "advanced": "Advanced cleanup",
-        "summary": "Saved provider for custom prompts and Tone & Style",
-        "advancedHelp": "AssemblyAI handles standard dictation cleanup. Choose which provider OpenWhispr uses when a custom prompt or Tone & Style needs a separate cleanup pass.",
+        "summary": "Saved provider for custom prompts, Tone & Style, and rewrites",
+        "advancedHelp": "AssemblyAI handles standard dictation cleanup. Choose which provider OpenWhispr uses when a custom prompt, Tone & Style, or a rewrite needs a separate cleanup model.",
         "saved": "Saved",
         "modelNeeded": "Local cleanup model needed",
-        "modelHelp": "Choose and download a local cleanup model to apply your tone or custom prompt. AssemblyAI provides standard cleanup."
+        "modelHelp": "Choose and download a local cleanup model to apply your tone, custom prompt, or rewrites. AssemblyAI provides standard cleanup."
       },
       "enableTextCleanup": "Enable text cleanup",
       "enableTextCleanupDescription": "Use AI to remove filler words, fix grammar, and polish punctuation",
@@ -2870,22 +3015,18 @@
       "appearance": {
         "auto": "Auto",
         "dark": "Dark",
-        "description": "Control how OpenWhispr looks",
         "light": "Light",
         "theme": "Theme",
-        "themeDescription": "Choose light, dark, or match your system",
-        "title": "Appearance"
+        "themeDescription": "Choose light, dark, or match your system"
       },
       "floatingIcon": {
-        "autoHide": "Auto-hide when idle",
-        "autoHideDescription": "Keep the icon hidden until you start dictating",
-        "startPosition": "Start position",
-        "startPositionDescription": "Where the voice recorder panel appears on screen",
+        "autoHide": "Auto-hide dictation panel",
+        "autoHideDescription": "Keep the dictation panel hidden until you start dictating",
+        "startPosition": "Dictation panel position",
+        "startPositionDescription": "Where the dictation panel appears on screen",
         "bottomRight": "Bottom Right",
         "center": "Bottom Center",
-        "bottomLeft": "Bottom Left",
-        "description": "Control when the dictation icon is visible on your screen",
-        "title": "Floating Icon"
+        "bottomLeft": "Bottom Left"
       },
       "hotkey": {
         "activationMode": "Activation Mode",
@@ -2894,7 +3035,7 @@
         "gnomeHoldSetupDescription": "With access to keyboard input devices, recording stops whichever key you release first.",
         "description": "The key combination that starts and stops voice dictation",
         "resetToDefault": "Reset to {{hotkey}}",
-        "title": "Dictation Hotkey",
+        "title": "Dictation Shortcut",
         "linuxPttPermissionTitle": "Hold to Speak needs extra setup",
         "linuxPttPermissionDescription": "Run this command, then log out of your Linux user account and log back in: sudo usermod -aG input $USER",
         "linuxPttSetupTitle": "Hold to Speak needs setup",
@@ -2908,43 +3049,36 @@
         "waylandInputGroupOption": "Or grant keyboard input access so OpenWhispr's own Tap and Hold shortcuts work directly (log out and back in after):"
       },
       "meetingHotkey": {
-        "title": "Meeting Mode Hotkey",
+        "title": "Meeting Mode Shortcut",
         "description": "Start meeting mode and snap the panel to the side of the screen",
-        "layoutLabel": "When triggered by hotkey, open in:",
+        "layoutLabel": "When triggered by shortcut, open in:",
         "layoutFullWidth": "Full width",
         "layoutSidePanel": "Side panel"
       },
       "voiceAgentHotkey": {
-        "title": "Voice Assistant Hotkey",
+        "title": "Voice Assistant Shortcut",
         "description": "Speak a request and the assistant answers in its own window, using your notes, calendar, and web tools. Text you highlight first goes with it as context."
-      },
-      "microphone": {
-        "description": "Select which input device to use for dictation",
-        "title": "Microphone"
       },
       "soundEffects": {
         "dictationSounds": "Dictation sounds",
         "dictationSoundsDescription": "Play a tone when recording starts and stops",
         "pauseMedia": "Pause media",
-        "pauseMediaDescription": "Automatically pause music when dictation starts",
-        "title": "Sound Effects"
+        "pauseMediaDescription": "Automatically pause music when dictation starts"
       },
       "notifications": {
         "title": "Notifications",
         "description": "Control which notifications OpenWhispr can show",
-        "disableAll": "Disable all notifications",
-        "disableAllDescription": "Silence everything except error messages",
         "meetingDetection": "Meeting detection",
         "meetingDetectionDescription": "Notify when a meeting is detected so you can start recording",
         "ignoredApps": "Ignored apps",
-        "ignoredAppsDescription": "Meeting detection doesn't prompt when these apps use the microphone",
         "stopIgnoringApp": "Stop ignoring",
         "calendarReminders": "Calendar reminders",
-        "calendarRemindersDescription": "Notify when a scheduled meeting is about to start"
+        "calendarRemindersDescription": "Notify when a scheduled meeting is about to start",
+        "allowAll": "Allow notifications",
+        "allowAllDescription": "Show desktop notifications for meetings and calendar reminders",
+        "allowAllMutedDescription": "All notifications are silenced except critical errors"
       },
       "clipboard": {
-        "title": "Clipboard",
-        "autoPaste": "Automatic pasting",
         "autoPasteDescription": "Automatically paste transcribed text into the active app when dictation finishes",
         "keepInClipboard": "Keep transcription in clipboard",
         "keepInClipboardDescription": "Keep dictated text in your clipboard so you can paste it manually if needed"
@@ -2952,8 +3086,6 @@
       "startup": {
         "launchAtLogin": "Launch at login",
         "launchAtLoginDescription": "Start OpenWhispr in the background when you log in",
-        "title": "Startup",
-        "description": "Control how OpenWhispr behaves when it launches",
         "startMinimized": "Start minimized",
         "startMinimizedDescription": "Launch without showing the control panel window",
         "needsApproval": {
@@ -3102,8 +3234,44 @@
         "stagedBeforePolicy": "An update was staged before this policy applied and may install when the app quits. Contact IT before quitting or restarting."
       },
       "translationHotkey": {
-        "title": "Translation Hotkey",
+        "title": "Translation Shortcut",
         "description": "Dictate in any language — the pasted text comes out translated"
+      },
+      "transformHotkeys": {
+        "title": "Rewrite Shortcuts",
+        "description": "Active shortcuts assigned to your rewrites.",
+        "manage": "Manage in Rewrites"
+      },
+      "app": {
+        "title": "Appearance & Startup",
+        "description": "Theme, interface language, and how OpenWhispr launches"
+      },
+      "dictation": {
+        "title": "Dictation",
+        "description": "Spoken language, how transcripts land, and the dictation panel",
+        "afterDictation": "After dictation",
+        "modePaste": "Paste at cursor",
+        "modeCopy": "Copy to clipboard",
+        "modeHistory": "History only",
+        "afterDictationCopyDescription": "Copy transcribed text to your clipboard so you can paste it manually",
+        "afterDictationHistoryDescription": "Save to dictation history without pasting or changing your clipboard",
+        "fixInPermissions": "Fix in Permissions",
+        "openPermissions": "Open Permissions",
+        "openDictionary": "Open Dictionary",
+        "autoLearnRequiresPaste": "Only active when After dictation is set to Paste at cursor.",
+        "pasteNeedsAccessibility": "Accessibility permission is required for automatic pasting.",
+        "pasteNeedsWtype": "Automatic pasting on this Wayland desktop requires wtype.",
+        "pasteNeedsWlCopy": "Automatic pasting on this Wayland desktop requires wl-clipboard (wl-copy).",
+        "pasteNeedsWayland": "Automatic pasting on Wayland requires additional setup.",
+        "pasteNeedsNixOs": "Automatic pasting on NixOS requires ydotool and /dev/uinput configuration.",
+        "pasteNeedsX11": "Automatic pasting on Linux requires xdotool.",
+        "historyDisabledWarning": "Data retention is turned off, so dictations will not be saved to history.",
+        "historyLockedByOrg": "Local dictation history is turned off by your organization, so dictations will not be saved.",
+        "openPrivacyData": "Open Privacy & Data"
+      },
+      "audio": {
+        "title": "Audio",
+        "description": "Microphone input, dictation feedback cues, and media playback"
       },
       "annotateHotkey": {
         "title": "Screen Annotation Hotkey",
@@ -3202,7 +3370,8 @@
       "lastSynced": "Last synced {{time}}",
       "minutesAgo": "{{count}}m ago",
       "saveDiscarded": "Save discarded dictations",
-      "saveDiscardedDescription": "When you cancel a dictation with Escape, keep its audio in history so you can recover it. Requires data and audio retention to be on."
+      "saveDiscardedDescription": "When you cancel a dictation with Escape, keep its audio in history so you can recover it. Requires data and audio retention to be on.",
+      "audioRetentionDuration": "Keep audio for"
     },
     "prompts": {
       "description": "View, customize, and test the unified system prompt that powers text cleanup and instruction detection",
@@ -4053,7 +4222,6 @@
     "insights": "Insights",
     "notes": "Notes",
     "upload": "Upload",
-    "dictionary": "Dictionary",
     "referral": "Get a free month",
     "settings": "Settings",
     "getHelp": "Get help",
@@ -4078,7 +4246,11 @@
     "accountMenu": "Account: {{name}}",
     "chat": "Chat",
     "collapse": "Collapse sidebar",
-    "expand": "Expand sidebar"
+    "expand": "Expand sidebar",
+    "dictionary": "Dictionary",
+    "snippets": "Snippets",
+    "toneStyle": "Tone & Style",
+    "transforms": "Rewrites"
   },
   "insights": {
     "title": "Insights",
@@ -4435,7 +4607,9 @@
       "failedTitle_one": "Couldn't remove {{count}} member",
       "failedTitle_other": "Couldn't remove {{count}} members",
       "transferDone_one": "Reassigned content and teamspace Admin access to {{name}}. Removed {{count}} member.",
-      "transferDone_other": "Reassigned content and teamspace Admin access to {{name}}. Removed {{count}} members."
+      "transferDone_other": "Reassigned content and teamspace Admin access to {{name}}. Removed {{count}} members.",
+      "wipeDevices": "Wipe OpenWhispr data on their devices",
+      "wipeDevicesHint": "Next time OpenWhispr connects on a device this workspace manages for them, it deletes all notes, recordings and settings there, other accounts' included."
     },
     "cancelInvitation": {
       "title": "Cancel the invitation for {{email}}?",
@@ -5346,28 +5520,6 @@
       "emptyEditorDescription": "Choose a template from the list or create a new one",
       "outputHint": "Applying a template creates or replaces the AI summary using your notes and transcript."
     },
-    "onboarding": {
-      "llm": {
-        "title": "Configure an AI model",
-        "description": "Actions use AI to transform your notes. Set up a language model to get started.",
-        "configured": "AI model configured"
-      },
-      "templates": {
-        "title": "Templates and Actions",
-        "description": "Templates shape your AI summary, from detailed meeting notes to sections you define. Actions run on a note, like drafting a follow-up email in the chat.",
-        "builtInLabel": "Your templates",
-        "createTitle": "Create your own template",
-        "createDescription": "Describe the summary you want. You can add sections, more templates, and actions later.",
-        "created": "Created!"
-      },
-      "getStarted": "Get Started",
-      "systemAudio": {
-        "title": "System Audio",
-        "description": "Capture audio from meetings and other apps alongside your microphone.",
-        "grant": "Grant Permission",
-        "enabled": "Enabled"
-      }
-    },
     "realtimeBanner": {
       "message": "Real-time transcription available on Pro",
       "upgrade": "Upgrade"
@@ -5481,6 +5633,16 @@
       "invite": "Invite",
       "author": {
         "you": "You"
+      },
+      "emptyShowcase": {
+        "heading": "What you can do with every note",
+        "customize": "Customize",
+        "templatesDescription": "Shape how AI summarizes your notes — pick a built-in format or define your own sections.",
+        "browseTemplates": "Browse templates",
+        "actionsDescription": "Run one-click prompts on any note to draft follow-ups, extract to-dos, or tighten a summary.",
+        "browseActions": "Browse actions",
+        "newTemplate": "New",
+        "newAction": "New"
       }
     },
     "assistantUndo": {
@@ -5518,8 +5680,6 @@
     "exportFailed": "Export failed",
     "editWord": "Edit {{word}}",
     "noMatches": "No matches — press Enter to add \"{{word}}\"",
-    "tabDictionary": "Dictionary",
-    "tabSnippets": "Snippets",
     "snippets": {
       "title": "Snippets",
       "edit": "Edit {{trigger}}",
@@ -5592,7 +5752,8 @@
       "expandEditor": "Expand editor",
       "collapseEditor": "Collapse editor",
       "writeTab": "Write",
-      "previewTab": "Preview"
+      "previewTab": "Preview",
+      "importMenu": "Import"
     },
     "emptyTitle": "Add words to your dictionary",
     "emptyDescription": "Add words for {{agentName}} to always get right: names, tools, acronyms.",
@@ -5890,21 +6051,21 @@
   "app": {
     "toasts": {
       "hotkeyChanged": {
-        "title": "Hotkey changed",
+        "title": "Shortcut changed",
         "description": "\"{{original}}\" was unavailable. Using \"{{fallback}}\" instead. You can change this in Settings."
       },
       "keyListenerBlocked": {
         "title": "Key listener blocked"
       },
       "hotkeyUnavailable": {
-        "title": "Hotkey unavailable",
-        "description": "The selected hotkey could not be registered. Please choose a different one in settings."
+        "title": "Shortcut unavailable",
+        "description": "The selected shortcut could not be registered. Please choose a different one in settings."
       },
       "addedToDict": "Added {{words}} to your dictionary",
       "undo": "Undo",
       "accessibilityMissing": {
         "title": "Accessibility permissions required",
-        "description": "OpenWhispr needs accessibility permissions to detect your hotkey and paste text. Please enable them in the Control Panel."
+        "description": "OpenWhispr needs accessibility permissions to detect your shortcut and paste text. Please enable them in the Control Panel."
       },
       "gpuFallback": {
         "title": "GPU acceleration unavailable",
@@ -5918,6 +6079,10 @@
       "cleanupFailed": {
         "title": "Cleanup failed",
         "description": "Original dictation pasted without AI cleanup."
+      },
+      "localDataWiped": {
+        "title": "Your organization removed this device's OpenWhispr data",
+        "description": "You were removed from your organization's workspace, so OpenWhispr deleted what it stored on this device and started fresh."
       }
     },
     "mic": {
@@ -7517,20 +7682,20 @@
   },
   "dictationTranslation": {
     "title": "Dictation Translation",
-    "description": "A dedicated hotkey that pastes your dictation translated into another language",
+    "description": "A dedicated shortcut that pastes your dictation translated into another language",
     "enabled": "Enable Dictation Translation",
-    "enabledDescription": "Dictations started with the translation hotkey are cleaned up and then translated before pasting",
+    "enabledDescription": "Dictations started with the translation shortcut are cleaned up and then translated before pasting",
     "sourceLanguage": "Spoken language",
     "sourceLanguageDescription": "The language you dictate in — Automatic also handles mixed-language dictation",
     "targetLanguage": "Translate to",
     "targetLanguageDescription": "The language of the pasted text",
-    "targetLanguageMissing": "Pick a target language to activate the translation hotkey",
+    "targetLanguageMissing": "Pick a target language to activate the translation shortcut",
     "selectLanguage": "Select language…",
     "prompt": {
       "title": "Translation Prompt",
       "description": "Customize how the model translates your dictation"
     },
-    "hotkeyHint": "Set the hotkey under Settings → Hotkeys → Translation Hotkey",
+    "hotkeyHint": "Set the shortcut under Settings → Shortcuts → Translation Shortcut",
     "targetsLabel": "Target languages",
     "addTarget": "Add language…",
     "activeTarget": "Active target language",
@@ -8040,6 +8205,89 @@
       "strangerInTokyo": "In Tokyo",
       "yourNeighbor": "Neighbor",
       "anotherGhost": "A ghost"
+    }
+  },
+  "transforms": {
+    "title": "Rewrites",
+    "description": "Select text in any app and press a shortcut to rewrite it in place with AI.",
+    "configureModel": "Choose model",
+    "usesToneStyle": "Uses Tone & Style",
+    "shortcutLabel": "Shortcut",
+    "noShortcut": "No shortcut",
+    "newTransform": "New rewrite",
+    "newTransformDescription": "Create your own reusable rewrite prompt and assign a shortcut.",
+    "editAction": "Edit {{name}}",
+    "deleteAction": "Delete {{name}}",
+    "limitReached": "You've reached the limit of {{max}} rewrites. Delete one to add another.",
+    "waylandBindDescription": "On this Wayland desktop, OpenWhispr only hears shortcuts while an XWayland window has focus. To run a rewrite anywhere, bind its command in your compositor config. You'll find the command when you edit the rewrite.",
+    "modelFootnote": "Runs on your Dictation Cleanup model, even when automatic dictation cleanup is off.",
+    "openModelSettings": "Model settings",
+    "cleanupOffModelNotice": "Automatic dictation cleanup is off, but this model is still used by your rewrite shortcuts.",
+    "cleanupOnlyModelsNotice": "Models made only for dictation cleanup, such as OpenWhispr Text Edit, can't run rewrites.",
+    "editor": {
+      "createTitle": "New rewrite",
+      "editTitle": "Edit rewrite",
+      "description": "Describe how this rewrite should change the text you select.",
+      "nameLabel": "Name",
+      "namePlaceholder": "e.g. Executive Summary",
+      "instructionsLabel": "Instructions",
+      "instructionsPlaceholder": "Rewrite the selected text into concise bullet points with clear action items at the end.",
+      "respectToneStyle": "Apply Tone & Style",
+      "respectToneStyleDescription": "Match your configured Tone & Style for the app you're writing in.",
+      "templatesLabel": "Start from a template"
+    },
+    "deleteDialog": {
+      "title": "Delete “{{name}}”?",
+      "description": "This rewrite and its shortcut will be removed."
+    },
+    "toasts": {
+      "created": "Created rewrite “{{name}}”",
+      "updated": "Updated rewrite “{{name}}”",
+      "deleted": "Deleted rewrite “{{name}}”"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} didn't run",
+      "selectTextFirst": "Select some text first, then press the shortcut again.",
+      "selectionTooLarge": "Selected text is too long (maximum {{max}} characters).",
+      "targetChanged": "Focus or selection changed before the rewrite could be applied.",
+      "accessibilityUnavailable": "Grant Accessibility permission so OpenWhispr can read and replace selected text.",
+      "modifiersHeld": "Release held shortcut keys before running the rewrite.",
+      "captureFailed": "Couldn't read the selected text from this app.",
+      "noModel": "Choose a Dictation Cleanup model in Settings to run rewrites.",
+      "cleanupOnlyModel": "Your Dictation Cleanup model can only clean up dictation. Choose another model to run rewrites.",
+      "modelNotDownloaded": "Your Dictation Cleanup model isn’t downloaded. Download it or choose another model in Settings to run rewrites.",
+      "workspaceChanged": "Your account or workspace changed before it finished.",
+      "failedTitle": "{{name}} failed",
+      "failedGeneric": "The rewrite couldn't finish. Please try again.",
+      "replaceFailedTitle": "Couldn't replace selection",
+      "heldKeys": "Release held keys and click Retry to paste the rewritten text.",
+      "copiedToClipboard": "The rewritten text was copied to your clipboard instead.",
+      "replaceFailed": "Couldn't paste over the selection. You can view and copy the rewrite below.",
+      "removeShortcutTitle": "Couldn’t Remove Shortcut",
+      "removeShortcutFailed": "Failed to remove the shortcut. Please try again.",
+      "deleteFailed": "Couldn’t delete this rewrite because its shortcut couldn’t be removed. Please try again."
+    },
+    "presets": {
+      "polish": {
+        "name": "Polish",
+        "description": "Tighten phrasing, fix grammar and punctuation, and remove filler while keeping your meaning."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Turn rough thoughts or a short request into a structured, clear prompt for an AI assistant."
+      },
+      "concise": {
+        "name": "Make concise",
+        "description": "Shorten text to its essential points without losing meaning."
+      },
+      "fixGrammar": {
+        "name": "Fix grammar",
+        "description": "Fix spelling, grammar, and punctuation while keeping your exact wording and tone."
+      }
+    },
+    "empty": {
+      "title": "No rewrites yet",
+      "description": "Create your own rewrite prompt or start from a template below."
     }
   },
   "annotate": {
