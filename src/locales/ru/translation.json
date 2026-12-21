@@ -2524,7 +2524,7 @@
         "autoSubmitLabel": "Отправлять автоматически после вставки",
         "autoSubmitDescription": "Автоматически нажимать Enter после вставки снимка экрана и расшифровки в агент",
         "newChatLabel": "Начинать новый чат",
-        "newChatDescription": "Открывать новый диалог перед вставкой в поддерживаемых приложениях (Claude Desktop, ChatGPT Desktop, Antigravity)",
+        "newChatDescription": "Открывать новый диалог перед вставкой в поддерживаемых приложениях (Claude Desktop, ChatGPT Desktop)",
         "saveCapturesLabel": "Сохранять снимки для ИИ-агентов",
         "saveCapturesDescription": "Хранить локально размеченные и исходные снимки экрана в полном разрешении, чтобы агенты могли изучать и увеличивать их через CLI-мост OpenWhispr",
         "retentionLabel": "Хранить сохранённые снимки:",

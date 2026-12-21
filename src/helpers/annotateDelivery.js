@@ -27,17 +27,14 @@ function resolveFocusChatShortcut(target) {
   return null;
 }
 
-// Verified new-chat shortcuts for desktop/IDE apps where the keystroke cannot
-// open a blank browser window or untitled code file.
+// Verified new-chat shortcuts for dedicated chat desktop apps where the
+// keystroke cannot open a blank browser window or untitled code file.
 function resolveNewChatShortcut(target, platform = process.platform) {
   if (!target) return null;
   if (target.id === "chatgpt" && target.variant === "desktop") {
-    return platform === "win32" ? { key: "o", shift: true } : { key: "n", shift: false };
+    return platform === "darwin" ? { key: "n", shift: false } : { key: "o", shift: true };
   }
-  if (
-    (target.id === "claude" && target.variant === "desktop") ||
-    (target.id === "antigravity" && target.variant === "ide")
-  ) {
+  if (target.id === "claude" && target.variant === "desktop") {
     return { key: "n", shift: false };
   }
   return null;
@@ -83,15 +80,15 @@ function getAnnotateTempDir({ spaceFree = false } = {}) {
       !hardenedWindowsDirs.has(dir)
     ) {
       const user = process.env.USERNAME;
-      if (user) {
-        const principal = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${user}` : user;
-        const res = spawnSync(
-          "icacls",
-          [dir, "/inheritance:r", "/grant:r", `${principal}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F"],
-          { timeout: 2000, windowsHide: true }
-        );
-        if (res.status === 0) hardenedWindowsDirs.add(dir);
-      }
+      if (!user) return null;
+      const principal = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${user}` : user;
+      const res = spawnSync(
+        "icacls",
+        [dir, "/inheritance:r", "/grant:r", `${principal}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F"],
+        { timeout: 2000, windowsHide: true }
+      );
+      if (res.error || res.status !== 0) return null;
+      hardenedWindowsDirs.add(dir);
     }
   }
   return dir ?? null;

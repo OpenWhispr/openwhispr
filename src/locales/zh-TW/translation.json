@@ -2522,7 +2522,7 @@
         "autoSubmitLabel": "貼上後自動傳送",
         "autoSubmitDescription": "將擷取畫面與轉寫文字貼到代理後自動按下 Enter",
         "newChatLabel": "開啟新對話",
-        "newChatDescription": "在支援的應用程式（Claude Desktop、ChatGPT Desktop、Antigravity）中貼上前自動開啟新對話",
+        "newChatDescription": "在支援的應用程式（Claude Desktop、ChatGPT Desktop）中貼上前自動開啟新對話",
         "saveCapturesLabel": "為 AI 代理儲存擷取畫面",
         "saveCapturesDescription": "在本機保留完整解析度的標註擷取畫面與原始擷取畫面，讓代理可透過 OpenWhispr CLI 橋接檢視與放大",
         "retentionLabel": "保留已儲存的擷取畫面：",

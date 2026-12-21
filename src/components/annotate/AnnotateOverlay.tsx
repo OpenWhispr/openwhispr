@@ -99,8 +99,7 @@ function targetSupportsNewChat(target: AnnotateTarget | null): boolean {
   if (!target) return false;
   return (
     (target.id === "claude" && target.variant === "desktop") ||
-    (target.id === "chatgpt" && target.variant === "desktop") ||
-    (target.id === "antigravity" && target.variant === "ide")
+    (target.id === "chatgpt" && target.variant === "desktop")
   );
 }
 
@@ -960,7 +959,7 @@ export default function AnnotateOverlay() {
             className="pointer-events-none fixed z-10 rounded-md bg-black/75 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-white shadow-sm"
             style={{
               left: `${Math.min(viewW - 96, Math.max(8, selectionRect!.x * viewW))}px`,
-              top: `${Math.max(8, selectionRect!.y * viewH - 26)}px`,
+              top: `${Math.max(topInsetPx, selectionRect!.y * viewH - 26)}px`,
             }}
           >
             {regionPxW} × {regionPxH}
@@ -971,7 +970,7 @@ export default function AnnotateOverlay() {
           className="fixed z-20 flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-col items-center gap-2 transition-all duration-150"
           style={
             anchorBelowSelection
-              ? { left: `${barLeft}px`, top: `${selBottomPx + 12}px` }
+              ? { left: `${barLeft}px`, top: `${Math.max(topInsetPx, selBottomPx + 12)}px` }
               : { left: "50%", bottom: `${pillClearanceBottom}px` }
           }
         >

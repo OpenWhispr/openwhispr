@@ -3035,7 +3035,8 @@ Would you like to open System Settings now?`;
       );
     }
 
-    if (!this.commandExists("xdotool")) return false;
+    // xdotool exits 0 on Wayland without delivering keys to native Wayland windows.
+    if (this._isWayland() || !this.commandExists("xdotool")) return false;
     if (!(await this._waitLinuxModifiersAndConfirm(confirmTarget))) return false;
     return this._runKeystroke("xdotool", ["key", "--clearmodifiers", "Return"]);
   }
@@ -3080,7 +3081,7 @@ Would you like to open System Settings now?`;
       );
     }
 
-    if (!this.commandExists("xdotool")) return false;
+    if (this._isWayland() || !this.commandExists("xdotool")) return false;
     if (!(await this._waitLinuxModifiersAndConfirm(confirmTarget))) return false;
     return this._runKeystroke("xdotool", [
       "key",

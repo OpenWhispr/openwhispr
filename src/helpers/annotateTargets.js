@@ -289,7 +289,12 @@ function findDesktopAppMatch(windows, def) {
     }
     if (appName && nameSet.has(appName)) return true;
     if (exeName && nameSet.has(exeName)) return true;
-    if (winClass && nameSet.has(winClass)) return true;
+    if (
+      winClass &&
+      (nameSet.has(winClass) || winClass.split(".").some((token) => token && nameSet.has(token)))
+    ) {
+      return true;
+    }
     // Allow title-based fallback ONLY when appName/exeName/bundleId are absent
     // (e.g. Linux X11 xdotool fallback without /proc access).
     if (!bundle && !exeName && !winClass && win.titleOnly) {
@@ -330,23 +335,16 @@ function runsCli(win, def) {
 }
 
 // Auto-submit (Enter) in a terminal is only safe when the focused/matched
-// window title itself confirms an agent CLI, or when a single-window terminal
-// has no conflicting non-CLI title (never when a background tab owns the CLI
-// while another window/tab is a plain shell).
+// window title itself positively confirms the agent CLI. If window titles are
+// unavailable (e.g. missing Screen Recording permission or off-Space window) or
+// the CLI has no title confirmation pattern (tabbed terminals can run a shell
+// in the active tab), fail closed and leave the prompt pasted for review.
 function isTerminalAutoSubmitSafe(win, def) {
-  if (!def) return false;
+  if (!def || !def.cliTitlePattern) return false;
   const titles = Array.isArray(win?.windowTitles) ? win.windowTitles.filter(Boolean) : [];
+  if (titles.length === 0) return false;
   const primaryTitle = win?.matchedTitle || win?.activeWindowTitle || titles[0] || "";
-  if (def.cliTitlePattern) {
-    if (primaryTitle && def.cliTitlePattern.test(primaryTitle)) return true;
-    // If another window has a title, or the active title doesn't match the CLI
-    // pattern while a title IS present, don't risk pressing Enter in a plain shell.
-    if (titles.length > 0) return false;
-    return true;
-  }
-  // CLIs without a distinct title pattern (codex/gemini): only auto-submit if
-  // the terminal has at most one window so we can't hit Enter in a sibling window.
-  return titles.length <= 1;
+  return Boolean(primaryTitle && def.cliTitlePattern.test(primaryTitle));
 }
 
 function findTerminalCliMatch(windows, def) {

@@ -2247,12 +2247,15 @@ class IPCHandlers {
   }
 
   _retireAnnotateForPolicy() {
+    this._pendingAnnotatePolicyRestore = false;
     this.windowManager.annotateWindow?.dismiss();
     this.windowManager.annotateWindow?.destroy();
     this.windowManager.setAnnotateContentProtection?.(false);
     const hotkeyManager = this.windowManager.hotkeyManager;
     if (!hotkeyManager) return;
     void runHotkeyExclusive(hotkeyManager, async () => {
+      const current = this.effectivePolicyManager?.getCurrent?.();
+      if (current && current.status !== "error" && !isScreenContextBlocked(current)) return;
       this.windowManager.setAnnotateContentProtection?.(false);
       if (hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0) {
         await hotkeyManager.unregisterSlot("annotate");
@@ -2285,7 +2288,16 @@ class IPCHandlers {
     };
     void runHotkeyExclusive(hotkeyManager, async () => {
       if (isBlockedNow()) return;
-      if (hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0) return;
+      if (hotkeyManager.isInListeningMode?.()) {
+        this._pendingAnnotatePolicyRestore = true;
+        return;
+      }
+      this._pendingAnnotatePolicyRestore = false;
+      if (hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0) {
+        this.windowManager.setAnnotateContentProtection?.(true);
+        this.windowManager.annotateWindow?.prewarm();
+        return;
+      }
       const result = await hotkeyManager.registerSlot("annotate", savedKey, annotateCallback, {
         atomic: true,
       });
@@ -7708,6 +7720,11 @@ class IPCHandlers {
               debugLogger.warn(`[IPC] Slot "${slot}" was not restored after capture`);
             }
           }
+
+          if (this._pendingAnnotatePolicyRestore) {
+            this._pendingAnnotatePolicyRestore = false;
+            this._restoreAnnotateForPolicy();
+          }
         }
 
         return { success: true };
@@ -10462,11 +10479,7 @@ class IPCHandlers {
         if (snapshot.status === "error" || isScreenContextBlocked(snapshot)) {
           this._retireAnnotateForPolicy();
         } else if (snapshot.status !== "loading") {
-          if (this.windowManager.hotkeyManager?.getSlotHotkeys?.("annotate")?.length > 0) {
-            this.windowManager.annotateWindow?.prewarm();
-          } else {
-            this._restoreAnnotateForPolicy();
-          }
+          this._restoreAnnotateForPolicy();
         }
         broadcastToWindows("effective-policy-changed", snapshot);
       },

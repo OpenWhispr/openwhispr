@@ -3380,7 +3380,7 @@
         "autoSubmitLabel": "Автоматично надсилати після вставки",
         "autoSubmitDescription": "Натискати Enter після вставки в підтримуваних агентів.",
         "newChatLabel": "Починати новий чат",
-        "newChatDescription": "Відкривати нову розмову перед вставкою в підтримуваних застосунках (Claude Desktop, ChatGPT Desktop, Antigravity)",
+        "newChatDescription": "Відкривати нову розмову перед вставкою в підтримуваних застосунках (Claude Desktop, ChatGPT Desktop)",
         "saveCapturesLabel": "Зберігати знімки для ШІ-агентів",
         "saveCapturesDescription": "Зберігати повнорозмірні знімки з анотаціями та оригінали локально, щоб агенти могли переглядати та масштабувати їх через CLI-міст OpenWhispr.",
         "retentionLabel": "Термін зберігання знімків:",

@@ -478,17 +478,53 @@ test("resolveFocusChatShortcut and resolveNewChatShortcut stay scoped to safe de
     key: "o",
     shift: true,
   });
-  assert.deepEqual(resolveNewChatShortcut({ id: "antigravity", variant: "ide" }, "darwin"), {
-    key: "n",
-    shift: false,
+  assert.deepEqual(resolveNewChatShortcut({ id: "chatgpt", variant: "desktop" }, "linux"), {
+    key: "o",
+    shift: true,
   });
-  // Never sends Cmd+N / Cmd+Shift+O into browsers or Cursor's editor.
+  // Never sends Cmd+N / Cmd+Shift+O into browsers or IDEs (where Cmd+N opens an untitled code file).
   assert.equal(resolveNewChatShortcut({ id: "claude", variant: "web" }), null);
   assert.equal(resolveNewChatShortcut({ id: "chatgpt", variant: "web" }), null);
   assert.equal(resolveNewChatShortcut({ id: "cursor", variant: "ide" }), null);
+  assert.equal(resolveNewChatShortcut({ id: "antigravity", variant: "ide" }, "darwin"), null);
 });
 
-test("deliverAnnotation sends newChat shortcut before pasting for Antigravity and passes onPasteNotRead retry", async () => {
+test("deliverAnnotation sends newChat shortcut for Claude Desktop and passes onPasteNotRead retry for IDEs", async () => {
+  const claudeCalls = [];
+  const claudeRes = await deliverAnnotation({
+    pngBuffer: SAMPLE_PNG,
+    transcript: "Start fresh",
+    target: {
+      id: "claude",
+      label: "Claude",
+      variant: "desktop",
+      deliveryMode: "image-then-text",
+      pid: 901,
+    },
+    autoSubmit: false,
+    newChat: true,
+    platform: "darwin",
+    textEditMonitor: {
+      activatePid: async () => true,
+      _readFrontmostPid: async () => 901,
+    },
+    clipboardManager: {
+      copyImageToClipboard: () => {},
+      pressShortcut: async (key, opts) => {
+        claudeCalls.push(["shortcut", key, Boolean(opts?.shift)]);
+        return true;
+      },
+      pasteImageAndText: async () => {
+        claudeCalls.push(["pasteImageAndText"]);
+        return { pasted: true, autoSubmitted: false };
+      },
+    },
+    notify: () => {},
+  });
+  assert.deepEqual(claudeCalls, [["shortcut", "n", false], ["pasteImageAndText"]]);
+  assert.equal(claudeRes.delivered, true);
+  fs.rmSync(claudeRes.filePath, { force: true });
+
   const calls = [];
   const notices = [];
   const result = await deliverAnnotation({
@@ -523,8 +559,8 @@ test("deliverAnnotation sends newChat shortcut before pasting for Antigravity an
     notify: (...args) => notices.push(args),
   });
 
+  // Antigravity IDE skips raw Cmd+N (avoiding Untitled-1 files) and still retries focus via Cmd+L.
   assert.deepEqual(calls, [
-    ["shortcut", "n", false],
     ["pasteImageAndText", true],
     ["shortcut", "l", false],
   ]);

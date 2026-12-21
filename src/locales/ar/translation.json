@@ -6366,7 +6366,7 @@
         "autoSubmitLabel": "إرسال تلقائي بعد اللصق",
         "autoSubmitDescription": "الضغط على Enter تلقائيًا بعد لصق لقطة الشاشة والنص المفرَّغ في وكيلك",
         "newChatLabel": "بدء محادثة جديدة",
-        "newChatDescription": "افتح محادثة جديدة قبل اللصق في التطبيقات المدعومة (Claude Desktop، ChatGPT Desktop، Antigravity)",
+        "newChatDescription": "افتح محادثة جديدة قبل اللصق في التطبيقات المدعومة (Claude Desktop، ChatGPT Desktop)",
         "saveCapturesLabel": "حفظ اللقطات لوكلاء الذكاء الاصطناعي",
         "saveCapturesDescription": "الاحتفاظ محليًا بلقطات الشاشة المعلَّمة والأصلية بدقتها الكاملة ليتمكن الوكلاء من فحصها وتكبيرها عبر جسر OpenWhispr CLI",
         "retentionLabel": "الاحتفاظ باللقطات المحفوظة:",

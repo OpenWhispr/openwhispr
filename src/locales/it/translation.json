@@ -2522,7 +2522,7 @@
         "autoSubmitLabel": "Invia automaticamente dopo aver incollato",
         "autoSubmitDescription": "Preme automaticamente Enter dopo aver incollato lo screenshot e la trascrizione nel tuo agente",
         "newChatLabel": "Avvia una nuova chat",
-        "newChatDescription": "Apre una nuova conversazione prima di incollare nelle app supportate (Claude Desktop, ChatGPT Desktop, Antigravity)",
+        "newChatDescription": "Apre una nuova conversazione prima di incollare nelle app supportate (Claude Desktop, ChatGPT Desktop)",
         "saveCapturesLabel": "Salva le catture per gli agenti IA",
         "saveCapturesDescription": "Conserva in locale gli screenshot annotati e originali a piena risoluzione, così gli agenti possono esaminarli e ingrandirli tramite il bridge CLI di OpenWhispr",
         "retentionLabel": "Conserva le catture salvate:",

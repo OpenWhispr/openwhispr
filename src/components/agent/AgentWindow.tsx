@@ -602,7 +602,9 @@ export default function AgentWindow() {
         }
         dispatch({ type: "notice", notice: "chat.sendNotStarted" });
       };
-      const caretSessionId = extras?.caretSessionId;
+      // Explicit screenshot Q&A must stay in the assistant rather than pasting
+      // into a background field captured before the prompt was spoken.
+      const caretSessionId = attachment?.manual ? undefined : extras?.caretSessionId;
       caretDeliveryRef.current = caretSessionId ?? null;
       // An answer that only read is typed into the field the take was spoken
       // over; one that asked or acted, or that a newer take overtook, stays here.
@@ -901,7 +903,8 @@ export default function AgentWindow() {
         external
           ? window.electronAPI?.captureSelectedText?.({
               // Only an answer that can be pasted needs the writable-field probe.
-              probeEditable: getSettings().autoPasteEnabled,
+              // Skip probing when a manual screenshot is already attached so Q&A stays in-assistant.
+              probeEditable: getSettings().autoPasteEnabled && !hasManualAttachment,
             })
           : null
       )
@@ -1595,6 +1598,8 @@ export default function AgentWindow() {
         focused={
           surface.shown &&
           keyboardWanted &&
+          !selectingRegion &&
+          !previewAttachmentOpen &&
           (card?.interaction !== "apiKey" || state.draft.trim() !== "")
         }
         header={

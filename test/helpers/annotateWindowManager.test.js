@@ -888,3 +888,54 @@ test("open payload computes notch-safe topInsetPx on macOS and top-bar clearance
     mockDisplayWorkAreaY = undefined;
   }
 });
+
+test("open payload strips raw window titles, ignores pre-reveal confirm, and rejects recording outside deliver mode", async () => {
+  createdWindows.length = 0;
+  const wm = makeWindowManager({
+    textEditMonitor: {
+      captureTargetPid: async () => 123,
+      getTargetWindowBounds: async () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      listRunningWindows: async () => [
+        {
+          pid: 123,
+          appName: "Google Chrome",
+          bundleId: "com.google.Chrome",
+          windowTitles: ["Secret Salary Sheet - Claude - Google Chrome"],
+        },
+      ],
+    },
+  });
+  const manager = new AnnotateWindowManager(wm, { platform: "darwin" });
+  assert.equal(await manager.handleHotkey(), true);
+  const win = createdWindows[0];
+  const event = eventFrom(win);
+  manager.markReady(event);
+
+  const openPayload = win.sent[0].payload;
+  // Raw window titles never cross main -> renderer IPC, while activeSession retains them for main delivery.
+  for (const target of openPayload.targets) {
+    assert.equal("matchedTitle" in target, false);
+    assert.equal("autoSubmitSafe" in target, false);
+  }
+  assert.ok(manager.activeSession.targets.some((t) => t.matchedTitle));
+
+  // Second hotkey press before frame-ready reveal is ignored (no blind confirm).
+  assert.equal(await manager.handleHotkey(), true);
+  assert.equal(
+    win.sent.some((msg) => msg.channel === "annotate-window-confirm"),
+    false
+  );
+
+  // After reveal, second press confirms normally.
+  manager.markFrameReady(event, openPayload.sessionId);
+  assert.equal(await manager.handleHotkey(), true);
+  assert.equal(
+    win.sent.some((msg) => msg.channel === "annotate-window-confirm"),
+    true
+  );
+
+  // After dismiss, late recording state is rejected.
+  manager.dismiss();
+  assert.equal(manager.setVoiceState(event, "recording", "late-attempt"), false);
+  assert.equal(manager.isRecording(), false);
+});

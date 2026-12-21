@@ -33,6 +33,23 @@ function toDimension(value, max) {
   return Number.isInteger(value) && value > 0 && value <= max ? value : 0;
 }
 
+function toRendererTarget(target) {
+  if (!target || typeof target !== "object") return target;
+  return {
+    id: target.id,
+    label: target.label,
+    shortLabel: target.shortLabel,
+    variant: target.variant,
+    running: Boolean(target.running),
+    available: Boolean(target.available),
+    deliveryMode: target.deliveryMode,
+    ...(target.cli ? { cli: target.cli } : {}),
+    ...(target.url ? { url: target.url } : {}),
+    ...(target.appName ? { appName: target.appName } : {}),
+    ...(target.bundleId ? { bundleId: target.bundleId } : {}),
+  };
+}
+
 function sanitizeAnnotations(annotations) {
   if (!Array.isArray(annotations)) return [];
   const clean = [];
@@ -140,10 +157,13 @@ class AnnotateWindowManager {
     const wm = this.windowManager;
     if (wm._onboardingActive || wm.hotkeyManager?.isInListeningMode?.()) return false;
 
-    // A second press confirms & submits; while the renderer is still loading
-    // it is ignored, so it never replaces the session waiting to be shown.
+    // A second press confirms & submits once visible; while the renderer is
+    // still loading or decoding its first frame it is ignored so it never
+    // blindly submits before the user sees the overlay.
     if (this.isOpen()) {
-      this._send("annotate-window-confirm");
+      if (!this.pendingShowSessionId) {
+        this._send("annotate-window-confirm");
+      }
       return true;
     }
 
@@ -670,7 +690,9 @@ class AnnotateWindowManager {
     }
     if (
       state === "recording" &&
-      (this.windowManager.isDictationActive?.() || this.windowManager.agentWindow?.isRecording?.())
+      (this.activeSession?.mode !== "deliver" ||
+        this.windowManager.isDictationActive?.() ||
+        this.windowManager.agentWindow?.isRecording?.())
     ) {
       return false;
     }
@@ -1311,7 +1333,7 @@ class AnnotateWindowManager {
         scaleFactor: capture.scaleFactor,
         displayBounds: bounds,
       },
-      targets,
+      targets: Array.isArray(targets) ? targets.map(toRendererTarget) : [],
       sourceContext,
       topInsetPx,
       ...(initialTargetId ? { initialTargetId } : {}),

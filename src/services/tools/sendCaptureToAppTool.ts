@@ -125,6 +125,9 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
             ? "screenshot and prompt"
             : "screenshot"
           : "prompt";
+        // Clipboard-only and URL-open fallbacks for screenshot delivery only
+        // copy the PNG image (not the prompt text), so keep the summary truthful.
+        const copiedItemLabel = includeScreenshot ? "screenshot" : "prompt";
         if (result.awaitingSelection) {
           return {
             success: true,
@@ -149,8 +152,8 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
             },
             displayText:
               result.mode === "clipboard-only"
-                ? `Copied ${itemLabel} to clipboard.`
-                : `Copied ${itemLabel} for ${targetName} (press paste in ${targetName}).`,
+                ? `Copied ${copiedItemLabel} to clipboard.`
+                : `Copied ${copiedItemLabel} for ${targetName} (press paste in ${targetName}).`,
           };
         }
 
@@ -163,7 +166,7 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
               destination: targetName,
               mode: result.mode,
             },
-            displayText: `Opened ${targetName} in your browser and copied the ${itemLabel} to the clipboard (press paste to insert it).`,
+            displayText: `Opened ${targetName} in your browser and copied the ${copiedItemLabel} to the clipboard (press paste to insert it).`,
           };
         }
 

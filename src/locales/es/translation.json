@@ -2574,7 +2574,7 @@
         "autoSubmitLabel": "Enviar automáticamente tras pegar",
         "autoSubmitDescription": "Pulsa Enter automáticamente tras pegar la captura y la transcripción en tu agente",
         "newChatLabel": "Iniciar un nuevo chat",
-        "newChatDescription": "Abre una conversación nueva antes de pegar en aplicaciones compatibles (Claude Desktop, ChatGPT Desktop, Antigravity)",
+        "newChatDescription": "Abre una conversación nueva antes de pegar en aplicaciones compatibles (Claude Desktop, ChatGPT Desktop)",
         "saveCapturesLabel": "Guardar capturas para los agentes de IA",
         "saveCapturesDescription": "Conserva en local las capturas anotadas y originales a resolución completa para que los agentes puedan inspeccionarlas y ampliarlas mediante el puente CLI de OpenWhispr",
         "retentionLabel": "Conservar las capturas guardadas:",

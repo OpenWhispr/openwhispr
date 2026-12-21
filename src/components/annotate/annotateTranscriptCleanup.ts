@@ -6,9 +6,12 @@ import {
   selectIsCloudCleanupMode,
   selectResolvedLLMConfig,
 } from "../../stores/settingsStore";
-import { getManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
+import {
+  getManagedScopeResolution,
+  refreshEnterpriseIdentityForUse,
+} from "../../stores/enterpriseIdentityStore";
 import { resolveDictationToneStyle } from "../../config/toneStyle";
-import { resolveModeProvider } from "../../helpers/dictationRouting.js";
+import { resolveModeProvider, resolveModeReachability } from "../../helpers/dictationRouting.js";
 import { hasTextContent } from "../../helpers/translationChain.js";
 import { getAgentName } from "../../utils/agentName";
 import {
@@ -27,6 +30,7 @@ const ANNOTATE_CLEANUP_BUSY_WAIT_MS = 2000;
 export interface AnnotateCleanupDeps {
   getSettings?: typeof getSettings;
   getManagedScopeResolution?: typeof getManagedScopeResolution;
+  refreshEnterpriseIdentityForUse?: typeof refreshEnterpriseIdentityForUse;
   processText?: (
     text: string,
     model: string,
@@ -60,6 +64,7 @@ export async function finalizeAnnotateTranscript(
 
   const readSettings = deps.getSettings ?? getSettings;
   const readManaged = deps.getManagedScopeResolution ?? getManagedScopeResolution;
+  const refreshEnterprise = deps.refreshEnterpriseIdentityForUse ?? refreshEnterpriseIdentityForUse;
   const processText =
     deps.processText ??
     ((text, model, agentName, config, onScriptHandled) =>
@@ -70,11 +75,19 @@ export async function finalizeAnnotateTranscript(
   const expand = deps.expandSnippets ?? expandSnippetsWithRuntimeContext;
   const cancelProvider = deps.cancelProvider ?? defaultCancelProvider;
 
-  const settings = readSettings();
+  let settings = readSettings();
   let text = normalized;
   let scriptHandled = false;
 
   if (settings.useCleanupModel) {
+    try {
+      await refreshEnterprise();
+    } catch {
+      // Managed refresh failure falls through to the current local/manual state.
+    }
+    if (signal?.aborted) return "";
+    settings = readSettings();
+
     const managed = readManaged("dictationCleanup", settings.enterpriseSetupMode);
     const cleanup = selectResolvedLLMConfig(settings, "dictationCleanup");
     const isCloud = managed.kind !== "managed" && selectIsCloudCleanupMode(settings);
@@ -82,7 +95,15 @@ export async function finalizeAnnotateTranscript(
       managed.kind !== "managed" && cleanup.mode === "self-hosted" && !!cleanup.remoteUrl?.trim();
     const model =
       managed.kind === "managed" ? managed.model : isCloud ? "" : cleanup.model?.trim() || "";
-    const cleanupReachable = managed.kind === "managed" || isCloud || isSelfHosted || !!model;
+    const cleanupReachable =
+      managed.kind === "managed" ||
+      resolveModeReachability({
+        mode: cleanup.mode,
+        provider: cleanup.provider,
+        model,
+        isCloud,
+        isSelfHosted,
+      });
 
     if (managed.kind !== "error" && cleanupReachable) {
       const requestId = crypto.randomUUID();
@@ -148,27 +169,36 @@ export async function finalizeAnnotateTranscript(
 
   if (signal?.aborted) return "";
 
-  const chineseTarget = resolveChineseScriptTarget(
-    settings.preferredLanguage,
-    settings.chineseScriptPreference,
-    text
-  );
-  if (chineseTarget) {
-    text = scriptHandled
-      ? await applyChineseScriptAfterCleanup(text, chineseTarget)
-      : await applyChineseScript(text, chineseTarget);
-    if (signal?.aborted) return "";
-  }
+  try {
+    const chineseTarget = resolveChineseScriptTarget(
+      settings.preferredLanguage,
+      settings.chineseScriptPreference,
+      text
+    );
+    if (chineseTarget) {
+      text = scriptHandled
+        ? await applyChineseScriptAfterCleanup(text, chineseTarget)
+        : await applyChineseScript(text, chineseTarget);
+      if (signal?.aborted) return "";
+    }
 
-  const englishTarget = resolveEnglishVariantTarget(
-    settings.preferredLanguage,
-    settings.englishVariantPreference,
-    text
-  );
-  if (englishTarget) {
-    text = applyEnglishSpelling(text, englishTarget, {
-      preserveWords: getDictionaryHintWords(settings),
-    });
+    const englishTarget = resolveEnglishVariantTarget(
+      settings.preferredLanguage,
+      settings.englishVariantPreference,
+      text
+    );
+    if (englishTarget) {
+      text = applyEnglishSpelling(text, englishTarget, {
+        preserveWords: getDictionaryHintWords(settings),
+      });
+    }
+  } catch (error) {
+    if (signal?.aborted) return "";
+    logger.warn(
+      "Annotate script/spelling finalization failed, keeping text",
+      { error: error instanceof Error ? error.message : String(error) },
+      "annotate"
+    );
   }
 
   const standaloneTrigger = standaloneSnippetTrigger(text, settings.snippets);

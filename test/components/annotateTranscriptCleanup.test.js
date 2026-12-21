@@ -167,4 +167,58 @@ test("finalizeAnnotateTranscript runs dictation cleanup, fails open, respects ab
   assert.equal(capturedModel, "gemini-2.5-flash");
   assert.equal(capturedConfig.temperature, undefined);
   assert.equal(british, "Fix colour alignment.");
+
+  // 6. Signed-out Cloud with a stale cleanupModel never dispatches cleanup.
+  let staleCloudCalled = false;
+  const staleCloud = await finalizeAnnotateTranscript("keep raw when signed out", {
+    deps: {
+      getSettings: () =>
+        makeSettings({
+          isSignedIn: false,
+          cleanupMode: "openwhispr",
+          cleanupCloudMode: "openwhispr",
+          cleanupModel: "gpt-4o-mini",
+        }),
+      getManagedScopeResolution: manualScope,
+      refreshEnterpriseIdentityForUse: async () => {},
+      processText: async () => {
+        staleCloudCalled = true;
+        return "should not run";
+      },
+      expandSnippets: async (text) => text,
+    },
+  });
+  assert.equal(staleCloudCalled, false);
+  assert.equal(staleCloud, "keep raw when signed out");
+
+  // 7. Awaits refreshEnterpriseIdentityForUse before resolving managed cleanup scope.
+  let managedRefreshed = false;
+  let managedModelUsed = null;
+  const managedResult = await finalizeAnnotateTranscript("enterprise dictation", {
+    deps: {
+      getSettings: () =>
+        makeSettings({
+          isSignedIn: true,
+          cleanupMode: "providers",
+          cleanupProvider: "",
+          cleanupModel: "",
+          enterpriseSetupMode: "managed",
+        }),
+      refreshEnterpriseIdentityForUse: async () => {
+        managedRefreshed = true;
+      },
+      getManagedScopeResolution: () =>
+        managedRefreshed
+          ? { kind: "managed", provider: "bedrock", model: "anthropic.claude-3-5" }
+          : { kind: "error", code: "MANAGED_CONFIG_LOADING", message: "Loading" },
+      processText: async (_text, model) => {
+        managedModelUsed = model;
+        return "Enterprise dictation.";
+      },
+      expandSnippets: async (text) => text,
+    },
+  });
+  assert.equal(managedRefreshed, true);
+  assert.equal(managedModelUsed, "anthropic.claude-3-5");
+  assert.equal(managedResult, "Enterprise dictation.");
 });

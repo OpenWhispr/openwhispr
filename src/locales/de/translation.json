@@ -3294,7 +3294,7 @@
         "autoSubmitLabel": "Nach dem Einfügen automatisch senden",
         "autoSubmitDescription": "Drückt automatisch Enter, nachdem Screenshot und Transkript in Ihren Agenten eingefügt wurden",
         "newChatLabel": "Neuen Chat starten",
-        "newChatDescription": "Öffnet vor dem Einfügen eine neue Unterhaltung in unterstützten Apps (Claude Desktop, ChatGPT Desktop, Antigravity)",
+        "newChatDescription": "Öffnet vor dem Einfügen eine neue Unterhaltung in unterstützten Apps (Claude Desktop, ChatGPT Desktop)",
         "saveCapturesLabel": "Aufnahmen für KI-Agenten speichern",
         "saveCapturesDescription": "Bewahrt markierte und unbearbeitete Screenshots in voller Auflösung lokal auf, damit Agenten sie über die OpenWhispr-CLI-Bridge prüfen und vergrößern können",
         "retentionLabel": "Gespeicherte Aufnahmen aufbewahren:",

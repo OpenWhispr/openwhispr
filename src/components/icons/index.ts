@@ -38,7 +38,6 @@ export {
   SkillStack,
   Square,
   SquareSlash,
-  SquareSparkle,
   Strikethrough,
   Subscript,
   Superscript,

@@ -2522,7 +2522,7 @@
         "autoSubmitLabel": "貼り付け後に自動送信",
         "autoSubmitDescription": "スクリーンショットと文字起こしをエージェントに貼り付けたあと、自動的に Enter を押します",
         "newChatLabel": "新しいチャットを開始",
-        "newChatDescription": "対応アプリ（Claude Desktop、ChatGPT Desktop、Antigravity）で貼り付ける前に新しい会話を開きます",
+        "newChatDescription": "対応アプリ（Claude Desktop、ChatGPT Desktop）で貼り付ける前に新しい会話を開きます",
         "saveCapturesLabel": "AIエージェント用にキャプチャを保存",
         "saveCapturesDescription": "注釈付きと元のスクリーンショットをフル解像度でローカルに保存し、エージェントが OpenWhispr CLI ブリッジ経由で確認・拡大できるようにします",
         "retentionLabel": "保存したキャプチャの保持期間:",

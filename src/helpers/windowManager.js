@@ -172,6 +172,7 @@ class WindowManager {
     });
 
     this.setMainWindowInteractivity(false);
+    this._updateMainContentProtection();
     this.registerMainWindowEvents();
     this.registerExternalLinkHandlers(this.mainWindow, false);
 

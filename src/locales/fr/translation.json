@@ -3300,7 +3300,7 @@
         "autoSubmitLabel": "Envoyer automatiquement après le collage",
         "autoSubmitDescription": "Appuie automatiquement sur Enter après avoir collé la capture et la transcription dans votre agent",
         "newChatLabel": "Démarrer un nouveau chat",
-        "newChatDescription": "Ouvre une nouvelle conversation avant de coller dans les apps compatibles (Claude Desktop, ChatGPT Desktop, Antigravity)",
+        "newChatDescription": "Ouvre une nouvelle conversation avant de coller dans les apps compatibles (Claude Desktop, ChatGPT Desktop)",
         "saveCapturesLabel": "Enregistrer les captures pour les agents IA",
         "saveCapturesDescription": "Conserve en local les captures annotées et brutes en pleine résolution pour que les agents puissent les examiner et zoomer via le pont CLI d'OpenWhispr",
         "retentionLabel": "Conserver les captures enregistrées :",

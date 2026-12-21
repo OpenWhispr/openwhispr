@@ -596,3 +596,40 @@ test("cliCommandName ignores absolute-path arguments and isTerminalWindow avoids
   const termIds = dupTerms.filter((t) => t.id.startsWith("terminal:")).map((t) => t.id);
   assert.equal(new Set(termIds).size, 2);
 });
+
+test("terminal autoSubmitSafe fails closed on empty titles or unconfirmed CLIs, and Linux WM_CLASS tokens match desktop IDEs", () => {
+  // Missing window titles (e.g. text-only handoff without Screen Recording permission) fail closed.
+  const noTitles = matchAgentTargets([
+    {
+      pid: 401,
+      appName: "Ghostty",
+      bundleId: "com.mitchellh.ghostty",
+      windowTitles: [],
+      childCommands: ["claude"],
+    },
+  ]);
+  assert.equal(noTitles.find((t) => t.id === "claude-code")?.autoSubmitSafe, false);
+
+  // Tabbed terminal running Codex without title confirmation fails closed.
+  const codexTabbed = matchAgentTargets([
+    {
+      pid: 402,
+      appName: "Ghostty",
+      bundleId: "com.mitchellh.ghostty",
+      windowTitles: ["ssh prod-server"],
+      childCommands: ["codex"],
+    },
+  ]);
+  assert.equal(codexTabbed.find((t) => t.id === "chatgpt")?.autoSubmitSafe, false);
+
+  // Linux X11 desktop IDE where /proc/<pid>/comm is "electron" but WM_CLASS is "cursor.Cursor".
+  const linuxIde = matchAgentTargets([
+    {
+      pid: 403,
+      appName: "electron",
+      windowClass: "cursor.Cursor",
+      windowTitles: ["index.ts — Cursor"],
+    },
+  ]);
+  assert.equal(linuxIde.find((t) => t.id === "cursor")?.running, true);
+});
