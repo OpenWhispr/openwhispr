@@ -22,6 +22,7 @@ import { clearAllSessions as clearAgentSessions } from '@/services/agent/AgentCo
 import { claimNoteShareTokens, clearNoteShareTokens } from '@/lib/notes/noteShareTokens';
 import { stopActiveMeeting } from '@/lib/notes/activeMeeting';
 import { withChatHistory } from '@/lib/chat/withChatHistory';
+import { consumePendingSharedImportId } from '@/lib/sharedCallImportLink';
 
 const GUEST_SESSION_KEY = 'openwhispr_guest_session';
 
@@ -191,6 +192,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     useUsageStore.getState().reset();
     clearAgentSessions();
     withChatHistory((chats) => (realAccount ? chats.clearChatHistory() : chats.stopChatTurn()));
+    await clearStagedSharedCallImports();
     set({ user: null, sessionCookie: null, isGuest: false, isLoading: false });
   },
 
@@ -228,6 +230,14 @@ export const useAuthStore = create<AuthStore>((set) => ({
       useUsageStore.getState().reset();
       clearAgentSessions();
       withChatHistory((chats) => chats.clearChatHistory());
+      try {
+        const { useTranscriptStore } =
+          require('@/store/useTranscriptStore') as typeof import('@/store/useTranscriptStore');
+        await useTranscriptStore.getState().resetForAccountSwitch();
+      } catch {
+        // Best-effort cleanup during account deletion.
+      }
+      await clearStagedSharedCallImports();
       set({ user: null, sessionCookie: null, isGuest: false, isLoading: false });
     } catch (error) {
       set({ isLoading: false, error: error instanceof Error ? error.message : 'Delete failed' });
@@ -237,6 +247,17 @@ export const useAuthStore = create<AuthStore>((set) => ({
 
   clearError: () => set({ error: null }),
 }));
+
+async function clearStagedSharedCallImports(): Promise<void> {
+  consumePendingSharedImportId();
+  try {
+    const { clearSharedCallImports } =
+      require('@/lib/sharedCallImport') as typeof import('@/lib/sharedCallImport');
+    await clearSharedCallImports().catch(() => undefined);
+  } catch {
+    // Best-effort — unavailable native modules in tests or non-iOS builds must not block sign-out.
+  }
+}
 
 // A running meeting's cloud finalise needs the session, so it settles first. A failure to stop must
 // not trap the user in the account they are leaving.

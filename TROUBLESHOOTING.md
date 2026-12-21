@@ -102,7 +102,7 @@
 4. Clear model cache: `rm -rf ~/.cache/openwhispr/whisper-models`
 5. Try cloud transcription as fallback
 
-**GPU acceleration (CUDA / Vulkan):** If the GPU-accelerated whisper-server crashes at startup (unsupported GPU, out of VRAM), OpenWhispr automatically restarts it on CPU, retries the same request, and shows a "using CPU instead" notice — the dictation still completes. GPU acceleration can be toggled off from the GPU card in the transcription model picker. That card also shows the error line that caused the fallback (for example `vk::PhysicalDevice::createDevice: ErrorDeviceLost`); include it, or a screenshot of the card, when you report a GPU problem.
+**GPU acceleration (CUDA / Vulkan):** CUDA and Vulkan runtime packs download directly from GitHub's release asset CDN (`release-assets.githubusercontent.com`). If the GPU-accelerated whisper-server crashes at startup (unsupported GPU, out of VRAM), OpenWhispr automatically restarts it on CPU, retries the same request, and shows a "using CPU instead" notice — the dictation still completes. GPU acceleration can be toggled off from the GPU card in the transcription model picker. That card also shows the error line that caused the fallback (for example `vk::PhysicalDevice::createDevice: ErrorDeviceLost`); include it, or a screenshot of the card, when you report a GPU problem. Recordings longer than two minutes automatically disable decoder context carryover (`max_context=0`) so local Whisper does not loop on repeated phrases.
 
 ### Wayland Clipboard Issues (Linux)
 
@@ -116,11 +116,12 @@
    - Debian/Ubuntu: `sudo apt install wl-clipboard`
    - Fedora/RHEL: `sudo dnf install wl-clipboard`
    - Arch: `sudo pacman -S wl-clipboard`
-2. OpenWhispr chooses a compositor-specific paste method:
+2. OpenWhispr uses `/dev/uinput` natively where permitted (configured out of the box on `.deb` and `.rpm`), or chooses a compositor-specific paste method:
    - Hyprland: `wtype`, then `hyprctl dispatch sendshortcut`
    - Sway and other wlroots compositors: `wtype`
+   - COSMIC: `/dev/uinput` (`Shift+Insert`) or `ydotool` (not `wtype`)
    - GNOME and KDE Plasma: the RemoteDesktop keyboard portal
-   - `ydotool` is a fallback and requires the `ydotoold` daemon
+   - `ydotool` is a fallback and requires the `ydotoold` daemon (the `.deb` package recommends `ydotool` without blocking installation on Debian 13)
 3. Restart OpenWhispr after installing
 
 OpenWhispr tries clipboard methods in order: `wl-copy` (most reliable) → renderer `navigator.clipboard` → X11 fallback.
@@ -160,7 +161,7 @@ When you report the flicker, add `--log-level=debug` on its own line in the same
 2. Make sure the PipeWire user service is running for the current session
 3. Sign out and back in after installing or updating PipeWire packages
 4. Restart OpenWhispr and start meeting transcription again
-5. No screen-share chooser is expected for Linux system audio; OpenWhispr captures the default sink monitor directly through PipeWire
+5. No screen-share chooser is expected for Linux system audio; OpenWhispr captures the default sink monitor directly through PipeWire using the `Music` media role so Bluetooth headphones stay in high-quality A2DP playback mode during meetings
 
 ### GNOME Hold Keeps Recording (Linux)
 

@@ -17,7 +17,12 @@ const {
   createMeetingHallucinationGuard,
 } = require("../../src/helpers/meetingFragmentFilter");
 const { pickIdentificationForPoint } = require("../../src/helpers/speakerRangeMatch");
-const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
+const {
+  MAX_FRESH_CHUNK_MS,
+  bufferEntriesDurationMs,
+  localBufferEntry,
+  describeLocalChunk,
+} = require("../../src/helpers/meetingLocalChunk");
 const { isSystemEchoCandidate } = require("../../src/helpers/meetingMicHoldback");
 const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
 
@@ -60,6 +65,7 @@ test("rows without letters are kept", () => {
 test("any of the user's languages makes its script expected", () => {
   assert.equal(isWrongScriptFragment("Да.", ["en", "ru"]), false);
   assert.equal(isWrongScriptFragment("어.", ["en", "ru"]), true);
+  assert.equal(isWrongScriptFragment("어.", ["es", "eu"]), true);
 });
 
 test("region codes count as their base language", () => {
@@ -137,6 +143,8 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     removeRacingMicEntriesFor: () => [],
     cancelMeetingReconnect: null,
     meetingReconnectPromise: null,
+    gatewayLimitTimer: null,
+    clearTimeout,
     meetingTranscriptIncomplete: false,
     drainingMeetingStreams: new Map(),
     clearMeetingSystemAudioSilenceTimer() {},
@@ -161,6 +169,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     )}
     ${sliceBetween("const stopMeetingReconnect = ", "const resetMeetingStreamingState = ")}
     ${sliceBetween("const disconnectMeetingStreaming = ", "const clearMeetingSystemAudioSilenceTimer = ")}
+    ${sliceBetween("const abandonsLocalBacklog = ", "const dropMeetingMicDiarizationCapture = ")}
     ${sliceBetween("const stopMeetingTranscription = ", "const meetingTranscriptionLifecycle = ")}
     this.attach = attachMeetingStreamingHandlers;
     this.stop = stopMeetingTranscription;`,
@@ -324,6 +333,8 @@ function localHarness({ language, text }) {
     meetingConnectionOptions: { language },
     fragmentFilterLanguages,
     Buffer,
+    MAX_FRESH_CHUNK_MS,
+    bufferEntriesDurationMs,
     describeLocalChunk,
     meetingLocalBuffers: {
       mic: [localBufferEntry(Buffer.alloc(4800), { capturedAt: 0 })],

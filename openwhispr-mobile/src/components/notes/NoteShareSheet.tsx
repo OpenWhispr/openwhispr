@@ -15,6 +15,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Text } from '@/components/ui/Text';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { INVALID_EMAIL_ERROR, useNoteSharing } from '@/hooks/useNoteSharing';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
@@ -192,6 +193,7 @@ export function NoteShareSheet({ noteId, onClose, onFlushDraft, onExport }: Note
   const linkManaged = Boolean(visibility && shared && canManage && allowed(visibility));
   const canAddPeople = canManage && !backupOff && allowed('invited');
   const scrollContentStyle = { paddingHorizontal: 24, paddingBottom: insets.bottom + 24, gap: 18 };
+  const { palette } = useThemePalette();
   // Hex literal: the native menu can't serialize PlatformColor.
   const menuIconColor = scheme === 'dark' ? 'rgba(255, 255, 255, 0.95)' : 'rgba(0, 0, 0, 0.85)';
   // Waiting for the upload can be abandoned; a sharing change in flight must finish to keep its link.
@@ -350,7 +352,7 @@ export function NoteShareSheet({ noteId, onClose, onFlushDraft, onExport }: Note
       id: DISABLE_SHARING_ID,
       title: 'Disable external sharing',
       image: 'lock',
-      imageColor: '#FF3B30',
+      imageColor: palette.redSolid,
       attributes: { destructive: true, disabled: sharing.busy },
     });
   }

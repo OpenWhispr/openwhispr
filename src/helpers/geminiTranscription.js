@@ -6,6 +6,7 @@ const {
   providerError,
   redactProviderBody,
 } = require("./providerHttpErrors");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 // Gemini batch transcription models (gemini-transcribe-1, gemini-3.5-transcribe)
 // are served by the Interactions API; Live models only exist on WebSockets.
@@ -30,17 +31,17 @@ function extractText(data) {
   if (typeof outputText === "string" && outputText.trim()) {
     return outputText;
   }
-  return (data?.steps || [])
+  const parts = (data?.steps || [])
     .flatMap((step) => step?.content || [])
     .filter((part) => part?.type === "text" && typeof part.text === "string")
-    .map((part) => part.text)
-    .join(" ");
+    .map((part) => part.text);
+  return joinTranscriptSegments(parts);
 }
 
 const MAX_CUSTOM_VOCABULARY = 100;
 
 async function transcribeWithGemini(
-  { audioBuffer, model, contentType, language, keyterms, apiKey, signal },
+  { audioBuffer, model, contentType, language, keyterms, geminiMode, apiKey, signal },
   fetchImpl
 ) {
   if (!apiKey?.trim()) {
@@ -54,6 +55,11 @@ async function transcribeWithGemini(
   const resolvedModel =
     trimmedModel && !isGeminiLiveModelId(trimmedModel) ? trimmedModel : DEFAULT_BATCH_MODEL;
   const transcriptionConfig = {};
+  // Interactions API uses lowercase "smart" (unlike Live WebSocket's "SMART").
+  // Keep Google's verbatim default unless the caller explicitly opts into smart.
+  if (geminiMode === "smart") {
+    transcriptionConfig.mode = "smart";
+  }
   if (language && language !== "auto") {
     transcriptionConfig.language_codes = [language];
   }
@@ -82,7 +88,12 @@ async function transcribeWithGemini(
 
   debugLogger.debug(
     "Gemini batch transcription starting",
-    { model: resolvedModel, language, audioBytes: audioBuffer.byteLength },
+    {
+      model: resolvedModel,
+      language,
+      geminiMode: transcriptionConfig.mode || "verbatim",
+      audioBytes: audioBuffer.byteLength,
+    },
     "transcription"
   );
 

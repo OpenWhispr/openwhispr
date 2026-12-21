@@ -35,6 +35,7 @@ Capslock: KEY_CAPSLOCK
 Control+D: ctrl KEY_D
 Control+Shift+Space: ctrl shift KEY_SPACE
 \`: KEY_GRAVE
+Super+<: super KEY_102ND
 F8: KEY_F8
 CommandOrControl+F13: ctrl KEY_F13
 RightAlt: right-alt modifiers-only

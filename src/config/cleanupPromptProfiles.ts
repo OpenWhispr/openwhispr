@@ -83,6 +83,11 @@ function findProfile(modelId: string): CleanupPromptProfile | null {
   return null;
 }
 
+/** Whether the model was trained only to clean up dictation, so it can't follow other instructions. */
+export function runsOnlyDictationCleanup(modelId: string): boolean {
+  return findProfile(modelId) !== null;
+}
+
 /**
  * The profile for this request, or null to use the shared cleanup prompt. Only
  * default dictation cleanup qualifies: a prompt the caller or the user wrote

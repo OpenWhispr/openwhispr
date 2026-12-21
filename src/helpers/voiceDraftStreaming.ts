@@ -762,7 +762,11 @@ export function startVoiceDraftStream(
           })
           .then((res) => {
             if (res?.success) {
-              window.dispatchEvent?.(new Event("usage-changed"));
+              if (window.electronAPI?.emitSyncEvent) {
+                void window.electronAPI.emitSyncEvent("usage-changed").catch(() => {});
+              } else {
+                window.dispatchEvent?.(new Event("usage-changed"));
+              }
             }
           })
           .catch(() => {});

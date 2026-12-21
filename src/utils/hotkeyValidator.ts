@@ -318,7 +318,7 @@ const LINUX_EXAMPLES = [
 ] as const;
 
 export const VALIDATION_RULES = [
-  "Uses three keys or fewer",
+  "Uses three keys or fewer (up to five on macOS)",
   "Includes at least one modifier or non-alphanumeric key",
   "Does not mix left and right versions of the same modifier",
   "Is not reserved by the system",
@@ -594,7 +594,7 @@ export function validateHotkey(
     if (platform !== "darwin") {
       return {
         valid: false,
-        error: "Mouse button hotkeys are currently supported on macOS only.",
+        error: "Mouse button shortcuts are currently supported on macOS only.",
       };
     }
     return { valid: true };
@@ -605,7 +605,7 @@ export function validateHotkey(
   if (/mousebutton[45]/i.test(hotkey)) {
     return {
       valid: false,
-      error: "Mouse button hotkeys cannot be combined with other keys.",
+      error: "Mouse button shortcuts cannot be combined with other keys.",
     };
   }
 
@@ -614,10 +614,14 @@ export function validateHotkey(
     .map((part) => part.trim())
     .filter(Boolean);
 
-  if (parts.length > 3) {
+  const maxKeys = platform === "darwin" ? 5 : 3;
+  if (parts.length > maxKeys) {
     return {
       valid: false,
-      error: "Shortcuts are limited to three keys.",
+      error:
+        platform === "darwin"
+          ? "Shortcuts are limited to five keys."
+          : "Shortcuts are limited to three keys.",
       errorCode: "TOO_MANY_KEYS",
     };
   }
@@ -667,7 +671,7 @@ export function validateHotkey(
     return {
       valid: false,
       error:
-        "Two-modifier shortcuts are not supported on macOS. Use a right-side modifier on its own (e.g. RightOption), or add a regular key.",
+        "Modifier-only shortcuts are not supported on macOS. Use a right-side modifier on its own (e.g. RightOption), or add a regular key.",
       errorCode: "MODIFIER_ONLY_UNSUPPORTED",
     };
   }
@@ -679,8 +683,8 @@ export function validateHotkey(
         valid: false,
         error:
           platform === "darwin"
-            ? "Single modifier hotkeys must use the right-side key (e.g., RightOption). Or add a regular key (e.g., Control+Space)."
-            : "Single modifier hotkeys must use the right-side key (e.g., RightOption). Or use two modifiers (e.g., Control+Alt).",
+            ? "Single modifier shortcuts must use the right-side key (e.g., RightOption). Or add a regular key (e.g., Control+Space)."
+            : "Single modifier shortcuts must use the right-side key (e.g., RightOption). Or use two modifiers (e.g., Control+Alt).",
         errorCode: "LEFT_MODIFIER_ONLY",
       };
     }

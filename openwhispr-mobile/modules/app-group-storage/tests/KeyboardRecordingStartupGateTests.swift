@@ -39,7 +39,11 @@ struct KeyboardRecordingStartupGateTests {
 
     precondition(!gate.requestStart(jobId: "unmounted", isReady: false))
     gate.reset()
+    precondition(gate.pendingJobId == nil, "reset clears pendingJobId")
     precondition(!gate.release(currentJobId: "unmounted", stopRequested: false, cancelled: false))
+    // Cold launch with no pending Darwin start and a stale cancel flag must leave pendingJobId nil.
+    precondition(gate.pendingJobId == nil)
+    precondition(!gate.release(currentJobId: "stale-job", stopRequested: false, cancelled: true))
     // A bare Darwin start post (no stamp) or a stale or garbled stamp starts nothing.
     let now: Int64 = 1_800_000_000_000
     precondition(!DarwinStartRequest.isFresh(stampMs: nil, nowMs: now), "no stamp, no start")

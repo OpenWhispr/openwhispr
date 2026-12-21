@@ -15,6 +15,9 @@ extension SwipeParameters {
     case "languageWeight": languageWeight = value
     case "cornerCut": cornerCut = value
     case "endWeight": endWeight = value
+    case "alignWeight": alignWeight = value
+    case "cornerWeight": cornerWeight = value
+    case "sharkBlend": sharkBlend = value
     default: fatalError("Unknown parameter \(name)")
     }
   }
@@ -198,6 +201,8 @@ enum SwipeSentencesBench {
     let elisions = environment.language.elisions
     let edges = CharacterSet.punctuationCharacters.union(.symbols)
     var words = 0, top1 = 0, top3 = 0, missing = 0
+    var inLexTop1 = 0, inLexTop3 = 0, oovTop1 = 0, oovTop3 = 0
+    var times: [Double] = []
 
     for sentence in environment.lines("sentences.\(environment.language.rawValue).\(environment.split).txt") {
       var previousID: Int? = TypingLexicon.sentenceStart
@@ -219,21 +224,32 @@ enum SwipeSentencesBench {
         else { continue }
         let lower = word.lowercased()
         words += 1
-        guard lexicon.ids(forKey: lexicon.key(of: word)).contains(where: { lexicon.word($0).lowercased() == lower }) else {
-          missing += 1
-          continue
-        }
+        let inLexicon = lexicon.ids(forKey: lexicon.key(of: word)).contains(where: { lexicon.word($0).lowercased() == lower })
+        if !inLexicon { missing += 1 }
+        let started = DispatchTime.now().uptimeNanoseconds
         let candidates = decoder.decode(path: path, previousID: before, limit: 3).map { $0.lowercased() }
-        if candidates.first == lower { top1 += 1 }
-        if candidates.contains(lower) { top3 += 1 }
+        times.append(Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6)
+        if candidates.first == lower {
+          top1 += 1
+          if inLexicon { inLexTop1 += 1 } else { oovTop1 += 1 }
+        }
+        if candidates.contains(lower) {
+          top3 += 1
+          if inLexicon { inLexTop3 += 1 } else { oovTop3 += 1 }
+        }
         if verbose, candidates.first != lower {
-          print("\(candidates.contains(lower) ? "SECOND" : "MISS") \(lower) → \(candidates.joined(separator: " "))")
+          print("\(inLexicon ? "" : "OOV-")\(candidates.contains(lower) ? "SECOND" : "MISS") \(lower) → \(candidates.joined(separator: " "))")
         }
       }
     }
-    print("Swipe in sentences \(environment.language.rawValue)/\(environment.layout.rawValue) \(environment.split): \(words) words, \(percent(missing, words)) not in the lexicon (counted as failures)")
-    print("  top-1 \(percent(top1, words))  top-3 \(percent(top3, words))")
-    print("  of the words in the lexicon: top-1 \(percent(top1, words - missing))  top-3 \(percent(top3, words - missing))")
+    times.sort()
+    let mean = times.reduce(0, +) / Double(max(times.count, 1))
+    let p95 = times.isEmpty ? 0 : times[min(times.count - 1, Int(Double(times.count) * 0.95))]
+    print("Swipe in sentences \(environment.language.rawValue)/\(environment.layout.rawValue) \(environment.split): \(words) words, \(percent(missing, words)) not in the lexicon")
+    print("  overall  top-1 \(percent(top1, words))  top-3 \(percent(top3, words))")
+    print("  in-lex   top-1 \(percent(inLexTop1, words - missing))  top-3 \(percent(inLexTop3, words - missing))")
+    print("  oov      top-1 \(percent(oovTop1, missing)) (\(oovTop1)/\(missing))  top-3 \(percent(oovTop3, missing)) (\(oovTop3)/\(missing))")
+    print(String(format: "  decode   mean %.2f ms  p95 %.2f ms  max %.2f ms", mean, p95, times.last ?? 0))
   }
 }
 
@@ -258,7 +274,7 @@ enum SwipeRealBench {
       }
       let geometry = KeyGeometry(
         centres: centres, pitch: CGFloat(pitch), keySize: CGSize(width: pitch - 6, height: rowPitch - 11),
-        rowPitch: CGFloat(rowPitch)
+        rowPitch: CGFloat(rowPitch), language: environment.language
       )
       let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry)
       for (name, value) in environment.overrides { decoder.parameters.set(name, value) }

@@ -10,11 +10,26 @@ function createCloudConfigRequestHandler({
 }) {
   return async function handleCloudConfigRequest(event) {
     try {
+      // Unconfigured local installs and pre-sign-in startup are expected states, not errors.
       const apiUrl = getApiUrl();
-      if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
+      if (!apiUrl) {
+        logger?.debug?.(`${configPath} unavailable`, { code: "NO_API" });
+        return {
+          success: false,
+          code: "NO_API",
+          error: "OpenWhispr API URL not configured",
+        };
+      }
 
       const authHeader = await getAuthHeader(event);
-      if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
+      if (!authHeader || !Object.keys(authHeader).length) {
+        logger?.debug?.(`${configPath} unavailable`, { code: "AUTH_REQUIRED" });
+        return {
+          success: false,
+          code: "AUTH_REQUIRED",
+          error: "Not authenticated",
+        };
+      }
 
       // The caller keeps its own freshness window; a Chromium-cached copy would
       // re-serve a route the server already withdrew (e.g. after a refused

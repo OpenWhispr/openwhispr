@@ -274,6 +274,7 @@ DWORD ParseKeyCode(const char* keyName) {
     if (strcmp(keyName, ",") == 0) return VK_OEM_COMMA;
     if (strcmp(keyName, ".") == 0) return VK_OEM_PERIOD;
     if (strcmp(keyName, "/") == 0) return VK_OEM_2;
+    if (strcmp(keyName, "<") == 0) return VK_OEM_102;
 
     // Single letter/number - convert to VK code
     if (strlen(keyName) == 1) {

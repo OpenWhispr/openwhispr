@@ -64,6 +64,8 @@ int main(void) {
     EXPECT(ParseCompoundHotkey("PrintScreen") == VK_SNAPSHOT);
     EXPECT(ParseCompoundHotkey("Control+PrintScreen") == VK_SNAPSHOT);
     EXPECT(g_requireCtrl);
+    EXPECT(ParseCompoundHotkey("Super+<") == VK_OEM_102);
+    EXPECT(g_requireWin);
 
     // Synthetic keystrokes tagged by windows-fast-paste must be ignored.
     ResetListenerState();

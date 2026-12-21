@@ -1,9 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
-
-const read = (relativePath) => readFileSync(join(__dirname, "../..", relativePath), "utf8");
+const { readSource: read } = require("../helpers/harness/sourceText");
 
 // Reopening Insights paints what this session already fetched. What it must
 // never do is hide a newer answer the user asked for, or keep a board a gate
@@ -83,10 +80,9 @@ test("clearing or shortening history drops the kept Insights answers", () => {
   );
   const settings = read("src/components/SettingsPage.tsx");
   const retentionStart = settings.indexOf("setTranscriptRetentionDays(parseInt(");
-  const onRetentionChange = settings.slice(
-    retentionStart,
-    settings.indexOf("className={RETENTION_SELECT_CLASS}", retentionStart)
-  );
+  const retentionEnd = settings.indexOf("className={SETTINGS_SELECT_CLASS}", retentionStart);
+  assert.ok(retentionStart >= 0 && retentionEnd > retentionStart);
+  const onRetentionChange = settings.slice(retentionStart, retentionEnd);
   assert.ok(
     onRetentionChange.includes("clearInsightsCache();"),
     "a shorter retention period deletes counters the kept summary still counts"

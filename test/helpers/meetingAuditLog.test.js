@@ -641,3 +641,21 @@ test("recording.started records posted-by-openwhispr and told-by-member, rejecti
     [true, true, null]
   );
 });
+
+test("localDataWiped records trigger and incomplete reason", async () => {
+  const { log } = harness();
+  log.localDataWiped({ trigger: "device-policy", incomplete: false });
+  log.localDataWiped({ trigger: "workspace-removal", incomplete: true });
+  log.localDataWiped({ trigger: "unknown-trigger", incomplete: false });
+  await log.flush();
+
+  const wipes = lines().filter((line) => line.event === "local-data.wiped");
+  assert.deepEqual(
+    wipes.map(({ trigger, reason }) => ({ trigger, reason })),
+    [
+      { trigger: "device-policy", reason: null },
+      { trigger: "workspace-removal", reason: "incomplete" },
+      { trigger: null, reason: null },
+    ]
+  );
+});

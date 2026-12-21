@@ -342,6 +342,7 @@ function phaseCount(project: Project, targetUuid: string, isa: string) {
 // Sorted, as phaseFiles returns them.
 const KEYBOARD_SOURCES = [
   'Autocorrector.swift',
+  'DirectAppleCleanup.swift',
   'DirectAssistant.swift',
   'DirectAudioEncoder.swift',
   'DirectAudioRoute.swift',
@@ -356,6 +357,7 @@ const KEYBOARD_SOURCES = [
   'EmojiPanelView.swift',
   'HitTargetModel.swift',
   'KeyGeometry.swift',
+  'KeyboardAppleCleanupRunner.swift',
   'KeyboardCapitalization.swift',
   'KeyboardCredentialStore.swift',
   'KeyboardInteractions.swift',
@@ -689,6 +691,7 @@ describe('withKeyboardExtension mods', () => {
     for (const settings of buildSettingsOf(project, KEYBOARD_TARGET)) {
       expect(unquote(settings.IPHONEOS_DEPLOYMENT_TARGET)).toBe('17.0');
       expect(String(settings.OTHER_LDFLAGS)).toContain('-lc++');
+      expect(String(settings.OTHER_LDFLAGS)).toContain('-weak_framework FoundationModels');
       expect(unquote(settings.SWIFT_ACTIVE_COMPILATION_CONDITIONS)).toBe(
         '$(inherited) OPENWHISPR_KEYBOARD_EXTENSION',
       );

@@ -1,9 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-
-const read = (relativePath) => fs.readFileSync(path.join(__dirname, "../..", relativePath), "utf8");
+const { readSource: read } = require("../helpers/harness/sourceText");
 
 test("the leaderboard is tabbed inside the Insights view", () => {
   const controlPanel = read("src/components/ControlPanel.tsx");
@@ -64,7 +61,7 @@ test("the leaderboard is tabbed inside the Insights view", () => {
 });
 
 test("analytics and leaderboard consent copy are concise and independently scoped", () => {
-  for (const locale of ["en", "de", "es", "fr", "it", "ja", "pt", "ru", "zh-CN", "zh-TW"]) {
+  for (const locale of ["en", "de", "es", "fr", "it", "ja", "pt", "ru", "uk", "zh-CN", "zh-TW"]) {
     const { insights } = JSON.parse(read(`src/locales/${locale}/translation.json`));
     const descriptions = [
       insights.leaderboard.joinDescription,

@@ -388,7 +388,9 @@ function linuxFileSystem(files, overrides = {}) {
     }),
     stat: async () => ({ uid: 0, mode: 0o755 }),
     open: async (filePath, flags) => {
-      assert.ok(flags & require("node:fs").constants.O_NOFOLLOW);
+      // Windows has no O_NOFOLLOW; everywhere else the reader must refuse symlinks.
+      const { O_NOFOLLOW } = require("node:fs").constants;
+      if (O_NOFOLLOW !== undefined) assert.ok(flags & O_NOFOLLOW);
       const value = files[filePath.split("/").at(-1)];
       if (value === undefined) throw Object.assign(new Error("missing"), { code: "ENOENT" });
       const data = Buffer.from(typeof value === "string" ? value : JSON.stringify(value));
@@ -586,4 +588,28 @@ test("a read that completes after stop does not land", async () => {
   finish({ RequireSignIn: false });
   await pending;
   assert.equal(reader.manager.getSnapshot().status, "loading");
+});
+
+test("WipeLocalDataOnLaunch and WipeLocalDataIncludesModels normalize and validate types", () => {
+  const tokenOnly = normalizeDeviceValues({ WipeLocalDataOnLaunch: "offboard-2026-01" });
+  assert.equal(tokenOnly.status, "valid");
+  assert.equal(tokenOnly.managed, true);
+  assert.equal(tokenOnly.wipeLocalDataOnLaunch, "offboard-2026-01");
+  assert.equal(tokenOnly.wipeLocalDataIncludesModels, false);
+
+  // Blank token is treated as unset.
+  assert.equal(normalizeDeviceValues({ WipeLocalDataOnLaunch: "   " }).status, "absent");
+
+  // WipeLocalDataIncludesModels alone does not make a device managed, but keeps its boolean value.
+  const modelsOnly = normalizeDeviceValues({ WipeLocalDataIncludesModels: true });
+  assert.equal(modelsOnly.status, "absent");
+  assert.equal(modelsOnly.managed, false);
+  assert.equal(modelsOnly.wipeLocalDataIncludesModels, true);
+
+  assert.equal(normalizeDeviceValues({ WipeLocalDataIncludesModels: false }).status, "absent");
+
+  // Wrong types fail validation.
+  assert.throws(() => normalizeDeviceValues({ WipeLocalDataOnLaunch: 123 }));
+  assert.throws(() => normalizeDeviceValues({ WipeLocalDataIncludesModels: "true" }));
+  assert.throws(() => normalizeDeviceValues({ WipeLocalDataIncludesModels: null }));
 });

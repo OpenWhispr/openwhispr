@@ -971,6 +971,39 @@ export async function initializeNotesTree(): Promise<void> {
   }
 }
 
+/**
+ * Invalidate cached per-container note lists after a bulk DB import and reload
+ * the tree once so newly imported notes appear immediately even inside folders
+ * that were already opened earlier in the session.
+ */
+export async function reloadNotesAfterImport() {
+  const accountGen = accountGeneration;
+  invalidateKeyedLoadGenerations(containerLoadGenerations);
+  containerLoadsInFlight.clear();
+  const [spaces, folders] = await Promise.all([loadSpaces(), loadFolders()]);
+  if (accountGen !== accountGeneration) return;
+  const validKeys = new Set<string>([
+    ...spaces.map((s) => spaceContainerKey(s.id)),
+    ...folders.map((f) => folderContainerKey(f.id)),
+  ]);
+  const state = useNoteStore.getState();
+  const keysToReload = new Set<string>();
+  if (state.activeContext) {
+    const activeKey = contextContainerKey(state.activeContext);
+    if (validKeys.has(activeKey)) keysToReload.add(activeKey);
+  }
+  for (const key of state.expandedContainers) {
+    if (validKeys.has(key)) keysToReload.add(key);
+  }
+  for (const key of Object.keys(state.notesByContainer)) {
+    if (validKeys.has(key)) keysToReload.add(key);
+  }
+  if (keysToReload.size === 0) {
+    return initializeNotesTree();
+  }
+  await Promise.all([...keysToReload].map((key) => loadContainerNotes(key)));
+}
+
 export async function initializeNotes(
   noteType?: string | null,
   limit = DEFAULT_LIMIT,

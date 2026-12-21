@@ -76,6 +76,7 @@ async function micInUsePill(
     noExternal: ["react-i18next"],
     mockModules: {
       "/helpers/audioManager": FAKE_AUDIO_MANAGER_SOURCE,
+      "/services/runTransform": 'export const runTransformOnText = async () => "";',
       "/utils/platform": "export const getCachedPlatform = () => globalThis.__micInUsePlatform;",
       "/stores/settingsStore":
         "export const getSettings = () => ({ pauseMediaOnDictation: false });",

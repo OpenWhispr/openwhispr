@@ -60,7 +60,7 @@ beforeEach(() => {
 it('shows illustrative examples and saves a selected tone only on Continue', async () => {
   const screen = render(<ToneStep />);
   expect(screen.getAllByRole('radio')).toHaveLength(5);
-  expect(screen.getByRole('radio', { name: /^Default\./ })).toBeSelected();
+  expect(screen.getByRole('radio', { name: /^Balanced\./ })).toBeSelected();
   fireEvent.press(screen.getByRole('radio', { name: /^Formal\./ }));
   expect(screen.getByRole('radio', { name: /^Formal\./ })).toBeSelected();
   expect(mockUpdateConfig).not.toHaveBeenCalled();

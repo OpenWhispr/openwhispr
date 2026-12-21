@@ -11,10 +11,12 @@ export type KeyboardTone = 'default' | 'formal' | 'casual' | 'very_casual' | 'ex
 // 'other': a language the keyboard has no word list for, typed without suggestions or autocorrect.
 // 'fr_CH': the same, with è, é and à on keys of their own ('fr' is French with typing help).
 export type KeyboardTypingLanguage = 'en' | 'de' | 'es' | 'fr' | 'fr_CH' | 'other';
-export type KeyboardTypingLayout = 'qwerty' | 'qwertz' | 'azerty';
+export type KeyboardTypingLayout = 'qwerty' | 'qwertz' | 'qwertz_no_umlauts' | 'azerty';
 export type InferenceMode = 'openwhispr' | 'local' | 'providers';
+export type AppearancePreference = 'system' | 'light' | 'dark';
 
 export interface UserConfig {
+  appearance?: AppearancePreference;
   inference?: Partial<Record<InferenceScope, InferenceSelection>>;
   rememberedInference?: Partial<Record<InferenceScope, Record<string, InferenceSelection>>>;
   // Workflows set automatically, by Local Mode holding them on this iPhone or a dictation change
@@ -47,6 +49,7 @@ export interface UserConfig {
   // One-time Home nudge toward the hardware-keyboard dictation shortcut, shown
   // the first time a hardware keyboard is attached.
   hardwareKeyboardNudgeDismissedAt?: string;
+  wrapped2026BannerDismissedAt?: string;
   keyboardTone?: KeyboardTone;
   // Language code the keyboard translates dictation into; null or unset is Off.
   keyboardTranslationTarget?: string | null;
@@ -98,7 +101,6 @@ export interface Transcript extends CleanupInferenceSnapshot {
   id: string;
   text: string;
   originalText?: string;
-  reasonedText?: string;
   createdAt: number;
   updatedAt: number;
   audioUrl?: string;
@@ -124,6 +126,10 @@ export interface Transcript extends CleanupInferenceSnapshot {
   translationTarget?: string;
   jobId?: string;
   retryCount?: number;
+  cloudId?: string;
+  clientTranscriptionId?: string;
+  syncedAt?: number;
+  syncRejected?: boolean;
 }
 
 export interface ReasoningRequest {
@@ -266,8 +272,10 @@ export interface TranscriptionResponse extends CleanupInferenceSnapshot {
   fileSizeBytes?: number;
   mimeType?: string;
   serverTiming?: Record<string, string | number | boolean | null>;
-  /** Present only when word timestamps were requested (meeting path). t0/t1 in centiseconds. */
+  /** Present only when word or segment timestamps were requested (meeting path). t0/t1 in centiseconds. */
   segments?: WhisperSegment[];
+  /** Granularity of `segments` when present: per-word tokens vs utterance-level segments. */
+  segmentGranularity?: 'word' | 'utterance';
   /** Set only when `text` is a translation into this language. */
   translatedTo?: string;
 }

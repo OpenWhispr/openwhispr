@@ -50,8 +50,8 @@ import {
   resolveOnboardingAssistantHotkey,
   resolveOnboardingDictationHotkey,
 } from "./onboarding/hotkeyPresentation";
-import { getValidationMessage } from "../utils/hotkeyValidator";
-import { validateHotkeyForSlot } from "../utils/hotkeyValidation";
+import { validateHotkeyForSlot, type LabeledHotkeySlot } from "../utils/hotkeyValidation";
+import { buildTransformConflictSlots } from "../helpers/transforms";
 import { getPlatform } from "../utils/platform";
 import {
   ACCESSIBILITY_SKIPPED_KEY,
@@ -135,6 +135,8 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     useShallow((state) => ({
       dictationKey: state.dictationKey,
       voiceAgentKey: state.voiceAgentKey,
+      transformHotkeys: state.transformHotkeys,
+      customTransforms: state.customTransforms,
       activationMode: state.activationMode,
       onboardingUseCases: state.onboardingUseCases,
       onboardingUseCaseNote: state.onboardingUseCaseNote,
@@ -150,6 +152,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       setOnboardingUseCaseNote: state.setOnboardingUseCaseNote,
       setSpokenLanguages: state.setSpokenLanguages,
       setPreferredLanguage: state.setPreferredLanguage,
+      setEnglishVariantPreference: state.setEnglishVariantPreference,
       setVoiceAgentScreenContext: state.setVoiceAgentScreenContext,
       setCloudReasoningForAllScopes: state.setCloudReasoningForAllScopes,
       setCloudTranscriptionForAllScopes: state.setCloudTranscriptionForAllScopes,
@@ -681,18 +684,25 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     showErrorToast: false,
   });
 
+  const transformConflictSlots = useMemo<LabeledHotkeySlot[]>(
+    () =>
+      buildTransformConflictSlots(settings.transformHotkeys, settings.customTransforms || [], t),
+    [settings.customTransforms, settings.transformHotkeys, t]
+  );
+
   const validateDictationHotkey = useCallback(
-    (value: string) => getValidationMessage(value, platform),
-    [platform]
+    (value: string) => validateHotkeyForSlot(value, {}, t, transformConflictSlots),
+    [t, transformConflictSlots]
   );
   const validateAssistantHotkey = useCallback(
     (value: string) =>
       validateHotkeyForSlot(
         value,
         { "settingsPage.general.hotkey.title": withExtraDictationHotkeys(dictationHotkey) },
-        t
+        t,
+        transformConflictSlots
       ),
-    [dictationHotkey, t, withExtraDictationHotkeys]
+    [dictationHotkey, t, transformConflictSlots, withExtraDictationHotkeys]
   );
 
   const confirmDictationHotkey = useCallback(
@@ -912,6 +922,11 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       settings.setPreferredLanguage(
         settings.spokenLanguages.length === 1 ? settings.spokenLanguages[0] : "auto"
       );
+      // Auto-detect doesn't say which English the user writes. American stays as
+      // transcribed, which is how speech models already spell it.
+      const writesBritish =
+        settings.spokenLanguages.includes("en-GB") && !settings.spokenLanguages.includes("en-US");
+      settings.setEnglishVariantPreference(writesBritish ? "en-GB" : "as-transcribed");
     } else if (currentStepId === "use-cases") {
       syncUseCases();
     } else if (currentStepId === "dictation-hotkey") {

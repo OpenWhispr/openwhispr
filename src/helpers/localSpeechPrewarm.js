@@ -5,14 +5,29 @@ const { DICTATION_LIFECYCLE } = require("./dictationLifecycle");
 // overlaps with speech capture (e.g. after Cohere ONNX idle unload or an engine switch),
 // without interrupting a server already serving or starting another model.
 function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhisper }) {
-  let active = false;
+  let dictationActive = false;
+  let agentVoiceActive = false;
   let route = null;
 
-  function maybeWarm() {
-    if (!active || !route) return;
+  // Only speech that uses Whisper keeps its model loaded
+  function updateWhisperHolds() {
+    const usesWhisper = route?.engine === "whisper";
+    const server = whisperManager?.serverManager;
+    server?.setIdleHold?.("dictation", usesWhisper && dictationActive);
+    server?.setIdleHold?.("agent-voice", usesWhisper && agentVoiceActive);
+  }
+
+  function maybeWarm(vadContext = "dictation") {
+    if ((!dictationActive && !agentVoiceActive) || !route) return;
     const current = route;
     const manager = current.engine === "parakeet" ? parakeetManager : whisperManager;
-    if (!manager?.isModelDownloaded?.(current.model)) return;
+    let downloaded = false;
+    try {
+      downloaded = Boolean(manager?.isModelDownloaded?.(current.model));
+    } catch {
+      return;
+    }
+    if (!downloaded) return;
     if (current.engine === "whisper" && manager.isRewarmingAfterWake?.()) return;
     const status = manager.getServerStatus?.();
     if (!status || status.running || status.starting || manager.serverManager?.startupPromise) {
@@ -23,7 +38,7 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
       current.engine === "parakeet"
         ? manager.startServer(current.model, current.language)
         : startWhisper
-          ? startWhisper(current.model)
+          ? startWhisper(current.model, vadContext)
           : manager.startServer(current.model);
     promise?.catch((error) => {
       debugLogger.debug("Local speech dictation pre-warm failed", {
@@ -52,14 +67,23 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
         return;
       }
       route = normalized;
-      maybeWarm();
+      updateWhisperHolds();
+      maybeWarm(dictationActive ? "dictation" : "noteRecording");
     },
     setLifecycleState(state) {
       if (state !== DICTATION_LIFECYCLE.RECORDING && state !== DICTATION_LIFECYCLE.IDLE) return;
       const isRecording = state === DICTATION_LIFECYCLE.RECORDING;
-      if (active === isRecording) return;
-      active = isRecording;
-      maybeWarm();
+      if (dictationActive === isRecording) return;
+      dictationActive = isRecording;
+      updateWhisperHolds();
+      if (isRecording) maybeWarm("dictation");
+    },
+    setAgentVoiceState(state) {
+      const isActive = state !== "idle";
+      if (agentVoiceActive === isActive) return;
+      agentVoiceActive = isActive;
+      updateWhisperHolds();
+      if (state === "recording") maybeWarm("noteRecording");
     },
   };
 }

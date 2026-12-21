@@ -12,9 +12,15 @@ import { API_ENDPOINTS, TOKEN_LIMITS, buildApiUrl, ensureV1Suffix } from "../con
 import { resolveRetiredCloudModel } from "../config/retiredCloudModelPolicy.js";
 import logger from "../utils/logger";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
+import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
 import { getSettings, isCloudCleanupMode, waitForSecretPublication } from "../stores/settingsStore";
-import { CLAIM_CHECK_NOTE, STEP_LIMIT_NOTE, wrapCleanupTranscript } from "../config/prompts";
-import { stripThinkingTags } from "../helpers/stripThinking.js";
+import {
+  CLAIM_CHECK_NOTE,
+  STEP_LIMIT_NOTE,
+  hasEffectiveCustomCleanupPrompt,
+  wrapCleanupTranscript,
+} from "../config/prompts";
+import { stripLeadingThinking, stripThinkingTags } from "../helpers/stripThinking.js";
 import {
   getLlmRequestTimeoutSeconds,
   getLlmStreamingFirstByteTimeoutSeconds,
@@ -588,8 +594,8 @@ class ReasoningService extends BaseReasoningService {
     // Reasoning models leak <think> blocks into non-streamed output; strip them
     // unless the user explicitly enabled thinking (same default as streaming).
     const rawContent = choice.message?.content?.trim() || "";
-    const responseText =
-      config.disableThinking !== false ? stripThinkingTags(rawContent) : rawContent;
+    const stripThinking = config.keepQuotedThinking ? stripLeadingThinking : stripThinkingTags;
+    const responseText = config.disableThinking !== false ? stripThinking(rawContent) : rawContent;
 
     if (!responseText) {
       logger.logReasoning(`${providerName.toUpperCase()}_EMPTY_RESPONSE`, {
@@ -634,7 +640,7 @@ class ReasoningService extends BaseReasoningService {
       config.inferenceScope === "dictationCleanup" &&
       !config.systemPrompt &&
       !config.requiresAgent &&
-      !(config.cleanupPrompt ?? settings.customPrompts.cleanup);
+      !hasEffectiveCustomCleanupPrompt(config, settings.customPrompts.cleanup);
     const isImplicitCleanup =
       config.provider === undefined && config.baseUrl === undefined && config.lanUrl === undefined;
     const implicitProvider =
@@ -1618,7 +1624,11 @@ class ReasoningService extends BaseReasoningService {
       finishReason?: string;
       message?: string;
     };
-    const queue: Array<StreamEvent | { type: "__error"; error: string } | { type: "__end" }> = [];
+    const queue: Array<
+      | StreamEvent
+      | { type: "__error"; error: string; code?: string; status?: number }
+      | { type: "__end" }
+    > = [];
     let resolve: (() => void) | null = null;
     let cancelled = false;
     let closed = false;
@@ -1633,7 +1643,12 @@ class ReasoningService extends BaseReasoningService {
     });
     const cleanupError = electronAPI?.onAgentStreamError?.((payload) => {
       if (payload.requestId !== requestId || closed || cancelled) return;
-      queue.push({ type: "__error", error: payload.error });
+      queue.push({
+        type: "__error",
+        error: payload.error,
+        code: payload.code,
+        status: payload.status,
+      });
       resolve?.();
     });
     const cleanupEnd = electronAPI?.onAgentStreamEnd?.((payload) => {
@@ -1677,7 +1692,13 @@ class ReasoningService extends BaseReasoningService {
           while (queue.length > 0) {
             const item = queue.shift()!;
             if (item.type === "__end") return;
-            if (item.type === "__error") throw new Error((item as { error: string }).error);
+            if (item.type === "__error") {
+              const streamErr = item as { error: string; code?: string; status?: number };
+              throw Object.assign(new Error(streamErr.error), {
+                ...(streamErr.code ? { code: streamErr.code } : {}),
+                ...(typeof streamErr.status === "number" ? { status: streamErr.status } : {}),
+              });
+            }
             if (item.type === "error") {
               throw new Error((item as StreamEvent).message || "Stream interrupted");
             }
@@ -1776,7 +1797,13 @@ class ReasoningService extends BaseReasoningService {
               }
             }
           } catch (error) {
-            if (!operationWasCancelled() && step === 0 && screenContext && !emittedOutput) {
+            if (
+              !operationWasCancelled() &&
+              step === 0 &&
+              screenContext &&
+              !emittedOutput &&
+              shouldRetryWithoutScreenContext(error)
+            ) {
               screenContext = undefined;
               systemPrompt = config.textOnlySystemPrompt ?? config.systemPrompt;
               finishReason = "unknown";

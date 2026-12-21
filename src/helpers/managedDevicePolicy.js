@@ -9,8 +9,19 @@ const { registryData } = require("../models/registryData.js");
 const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 const execute = promisify(execFile);
-const DEVICE_KEYS = ["Policy", "RequireSignIn", "AuditLogPath", "DisableMeetingRecording"];
-const BOOLEAN_DEVICE_KEYS = ["RequireSignIn", "DisableMeetingRecording"];
+const DEVICE_KEYS = [
+  "Policy",
+  "RequireSignIn",
+  "AuditLogPath",
+  "WipeLocalDataOnLaunch",
+  "WipeLocalDataIncludesModels",
+  "DisableMeetingRecording",
+];
+const BOOLEAN_DEVICE_KEYS = [
+  "RequireSignIn",
+  "WipeLocalDataIncludesModels",
+  "DisableMeetingRecording",
+];
 const MAX_POLICY_BYTES = 1024 * 1024;
 const MODES = ["openwhispr", "providers", "local", "self-hosted", "enterprise"];
 const FOCUS_REFRESH_THROTTLE_MS = 30 * 1000;
@@ -92,21 +103,26 @@ function normalizeDeviceValues(input) {
   const values = Object.fromEntries(
     DEVICE_KEYS.filter((key) => Object.hasOwn(input, key)).map((key) => [key, input[key]])
   );
-  if (
-    Object.keys(values).length === 0 ||
-    (Object.keys(values).length === 1 && values.DisableMeetingRecording === false)
-  ) {
-    return ABSENT_SNAPSHOT;
+  // A blank token asks for no wipe: clearing the value is how IT may retire one.
+  if (typeof values.WipeLocalDataOnLaunch === "string" && !values.WipeLocalDataOnLaunch.trim()) {
+    delete values.WipeLocalDataOnLaunch;
+  }
+  const isInertKey = (key) =>
+    (key === "DisableMeetingRecording" && values[key] === false) ||
+    (key === "WipeLocalDataIncludesModels" && typeof values[key] === "boolean");
+  if (Object.keys(values).every(isInertKey)) {
+    return values.WipeLocalDataIncludesModels === true
+      ? { ...ABSENT_SNAPSHOT, wipeLocalDataIncludesModels: true }
+      : ABSENT_SNAPSHOT;
   }
   for (const key of BOOLEAN_DEVICE_KEYS) {
     if (values[key] !== undefined && typeof values[key] !== "boolean")
       throw new Error("Invalid device boolean");
   }
-  if (
-    values.AuditLogPath !== undefined &&
-    (typeof values.AuditLogPath !== "string" || !values.AuditLogPath.trim())
-  )
-    throw new Error("Invalid device string");
+  for (const key of ["AuditLogPath", "WipeLocalDataOnLaunch"]) {
+    if (values[key] !== undefined && (typeof values[key] !== "string" || !values[key].trim()))
+      throw new Error("Invalid device string");
+  }
   const hasPolicy = Object.hasOwn(values, "Policy");
   let policy = defaultDevicePolicy();
   if (hasPolicy) {
@@ -130,13 +146,31 @@ function normalizeDeviceValues(input) {
     localOnly: values.RequireSignIn === false,
     // Where the meeting audit log is written (meetingAuditLog.js).
     auditLogPath: values.AuditLogPath ?? null,
+    // Offboarding wipe token and whether to delete models (localDataWipe.js).
+    wipeLocalDataOnLaunch: values.WipeLocalDataOnLaunch ?? null,
+    wipeLocalDataIncludesModels: values.WipeLocalDataIncludesModels ?? false,
   };
+}
+
+function deviceSnapshot(values) {
+  try {
+    return normalizeDeviceValues(values);
+  } catch {
+    // The refusals an invalid policy causes still go to IT's audit folder.
+    const auditLogPath = values?.AuditLogPath;
+    return typeof auditLogPath === "string" && auditLogPath.trim()
+      ? { ...INVALID_SNAPSHOT, auditLogPath }
+      : INVALID_SNAPSHOT;
+  }
 }
 
 async function readTrustedJson(filePath, { fileSystem = fs.promises, ownerId = 0 } = {}) {
   let handle;
   try {
-    handle = await fileSystem.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    handle = await fileSystem.open(
+      filePath,
+      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)
+    );
     const stat = await handle.stat();
     if (
       !stat.isFile() ||
@@ -165,7 +199,7 @@ async function readLinuxValues({
 } = {}) {
   try {
     const stat = await fileSystem.lstat(directory);
-    const parent = await fileSystem.stat(path.dirname(directory));
+    const parent = await fileSystem.stat(path.posix.dirname(directory));
     if (
       !stat.isDirectory() ||
       stat.isSymbolicLink() ||
@@ -180,8 +214,8 @@ async function readLinuxValues({
     throw error;
   }
   const [policy, device] = await Promise.all([
-    readTrustedJson(path.join(directory, "policy.json"), { fileSystem, ownerId }),
-    readTrustedJson(path.join(directory, "device.json"), { fileSystem, ownerId }),
+    readTrustedJson(path.posix.join(directory, "policy.json"), { fileSystem, ownerId }),
+    readTrustedJson(path.posix.join(directory, "device.json"), { fileSystem, ownerId }),
   ]);
   if (device !== undefined && !isPlainObject(device)) {
     throw invalidDeployment("Invalid Linux device settings");
@@ -349,11 +383,11 @@ async function hasPolicyEvidence({
   const preferences = `${MACOS_PREFERENCES_DOMAIN}.plist`;
   const files =
     platform === "linux"
-      ? ["policy.json", "device.json"].map((name) => path.join(LINUX_POLICY_DIRECTORY, name))
+      ? ["policy.json", "device.json"].map((name) => path.posix.join(LINUX_POLICY_DIRECTORY, name))
       : platform === "darwin"
         ? [
-            path.join("/Library/Managed Preferences", preferences),
-            path.join("/Library/Managed Preferences", os.userInfo().username, preferences),
+            path.posix.join("/Library/Managed Preferences", preferences),
+            path.posix.join("/Library/Managed Preferences", os.userInfo().username, preferences),
           ]
         : [];
   const found = await Promise.all(
@@ -399,7 +433,7 @@ function createManagedDevicePolicy({
     if (platform !== "linux" && platform !== "darwin") return;
     const parent = platform === "linux" ? "/etc" : "/Library";
     const name = platform === "linux" ? "openwhispr" : "Managed Preferences";
-    for (const directory of [parent, path.join(parent, name)]) {
+    for (const directory of [parent, path.posix.join(parent, name)]) {
       if (watchers.has(directory)) continue;
       try {
         const watcher = fs.watch(
@@ -454,15 +488,7 @@ function createManagedDevicePolicy({
       );
       return ABSENT_SNAPSHOT;
     }
-    try {
-      return normalizeDeviceValues(values);
-    } catch {
-      // The refusals an invalid policy causes still go to IT's audit folder.
-      const auditLogPath = values?.AuditLogPath;
-      return typeof auditLogPath === "string" && auditLogPath.trim()
-        ? { ...INVALID_SNAPSHOT, auditLogPath }
-        : INVALID_SNAPSHOT;
-    }
+    return deviceSnapshot(values);
   }
   function refresh() {
     reading ??= (async () => {
@@ -520,6 +546,7 @@ function createManagedDevicePolicy({
 module.exports = {
   createManagedDevicePolicy,
   defaultDevicePolicy,
+  deviceSnapshot,
   hasPolicyEvidence,
   normalizeDeviceValues,
   readDeviceValues,

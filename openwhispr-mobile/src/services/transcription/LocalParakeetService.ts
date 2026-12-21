@@ -7,13 +7,16 @@ import {
 } from './parakeetModelDownloader';
 import { LOCAL_MODEL_TITLES } from '../../lib/localModelCatalog';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
+import { localModelKeyForParakeetVersion } from './localEngine';
+import { LocalAsrResidency } from './localAsrResidency';
 import { tokenTimingsToWhisperSegments } from './parakeetSegments';
 
 export interface ParakeetTranscribeServiceOptions {
   version: ParakeetVersion;
-  /** Base ISO code hint for v3's language filter; omit for auto language ID. Ignored by v2. */
+  /** Base ISO code hint for v3's language filter; omit for auto language ID. Ignored by v2 and 110M. */
   language?: string;
   wordTimestamps?: boolean;
+  segmentTimestamps?: boolean;
 }
 
 /**
@@ -27,6 +30,10 @@ export interface ParakeetTranscribeServiceOptions {
 export class LocalParakeetService {
   private static currentVersion: ParakeetVersion | null = null;
   private static operationChain: Promise<unknown> = Promise.resolve();
+  private static readonly residency = new LocalAsrResidency({
+    isLoaded: () => this.currentVersion !== null,
+    requestRelease: () => this.releaseIfIdle(),
+  });
 
   private static runExclusive<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.operationChain.then(operation, operation);
@@ -74,8 +81,7 @@ export class LocalParakeetService {
   static async deleteModel(version: ParakeetVersion): Promise<void> {
     await this.runExclusive(async () => {
       if (this.currentVersion === version) {
-        await ParakeetASR.release();
-        this.currentVersion = null;
+        await this.releaseEngine();
       }
       await ParakeetASR.deleteModel(version);
     });
@@ -88,16 +94,30 @@ export class LocalParakeetService {
    * wait so a dictation tap never pays it.
    */
   static async prepare(version: ParakeetVersion): Promise<void> {
-    await this.runExclusive(() => this.ensurePrepared(version));
+    this.residency.beginOperation('prepare');
+    await this.runExclusive(async () => {
+      try {
+        await this.ensurePrepared(version);
+      } finally {
+        await this.residency.endOperation('prepare', () => this.releaseEngine());
+      }
+    });
+  }
+
+  static setRecordingActive(active: boolean): void {
+    this.residency.setRecordingActive(active);
   }
 
   private static async ensurePrepared(version: ParakeetVersion): Promise<void> {
     if (this.currentVersion === version) {
       return;
     }
-    // Native prepare releases the loaded engine before loading the new one, so a failed load
-    // leaves nothing warm.
-    this.currentVersion = null;
+    // Release any previously loaded slot explicitly before calling native prepare(): native
+    // prepare() validates the target folder before releasing the old manager, so an early
+    // failure would otherwise leak the prior ~600 MB weights while JS believes nothing is loaded.
+    if (this.currentVersion !== null) {
+      await this.releaseEngine();
+    }
     await ParakeetASR.prepare(version);
     this.currentVersion = version;
   }
@@ -114,31 +134,37 @@ export class LocalParakeetService {
     if (!(await ParakeetASR.isModelDownloaded(options.version))) {
       // Message must satisfy isLocalModelMissingError so the Home screen's
       // download-or-cloud-once fallback prompt keeps working.
-      const label =
-        options.version === 'ribbon-1'
-          ? LOCAL_MODEL_TITLES['openwhispr-ribbon-1']
-          : `Parakeet ${options.version}`;
+      const label = LOCAL_MODEL_TITLES[localModelKeyForParakeetVersion(options.version)];
       throw new Error(`Model "${label}" is not available. Please download it first from Settings.`);
     }
 
+    this.residency.beginOperation('transcribe');
     return this.runExclusive(async () => {
-      await this.ensurePrepared(options.version);
+      try {
+        await this.ensurePrepared(options.version);
 
-      const startTime = Date.now();
-      const result = await ParakeetASR.transcribe(audioUri, options.version, {
-        language: options.language,
-        tokenTimings: options.wordTimestamps ?? false,
-      });
+        const wantTimings = Boolean(options.wordTimestamps || options.segmentTimestamps);
+        const startTime = Date.now();
+        const result = await ParakeetASR.transcribe(audioUri, options.version, {
+          language: options.language,
+          tokenTimings: wantTimings,
+        });
 
-      return {
-        text: result.text.trim(),
-        duration: result.audioSeconds,
-        provider: 'local' as const,
-        processingMs: Date.now() - startTime,
-        ...(options.wordTimestamps
-          ? { segments: tokenTimingsToWhisperSegments(result.tokenTimings ?? []) }
-          : {}),
-      };
+        return {
+          text: result.text.trim(),
+          duration: result.audioSeconds,
+          provider: 'local' as const,
+          processingMs: Date.now() - startTime,
+          ...(wantTimings
+            ? {
+                segments: tokenTimingsToWhisperSegments(result.tokenTimings ?? []),
+                segmentGranularity: 'word' as const,
+              }
+            : {}),
+        };
+      } finally {
+        await this.residency.endOperation('transcribe', () => this.releaseEngine());
+      }
     });
   }
 
@@ -155,11 +181,25 @@ export class LocalParakeetService {
     await this.runExclusive(() => this.releaseEngine());
   }
 
+  private static releaseIfIdle(): Promise<void> {
+    return this.runExclusive(async () => {
+      if (this.residency.isBusy()) {
+        return;
+      }
+      await this.releaseEngine();
+    });
+  }
+
   private static async releaseEngine(): Promise<void> {
     if (this.currentVersion === null) {
+      this.residency.onReleased();
       return;
     }
-    await ParakeetASR.release();
     this.currentVersion = null;
+    try {
+      await ParakeetASR.release();
+    } finally {
+      this.residency.onReleased();
+    }
   }
 }

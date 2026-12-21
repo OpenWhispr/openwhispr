@@ -20,10 +20,10 @@ struct ParakeetTranscribeOptions: Record {
 // Verified against patched FluidAudio 0.18.5 (scripts/ensure-patched-fluidaudio.js):
 //   - Offline MLModel loading: never calls FluidAudio's download-on-failure loader.
 //   - Ribbon 1 loads as v3 with an 8,198-token vocabulary, so its blank ID follows the
-//     vocabulary; the patch keeps it. Parakeet v2 and v3 keep FluidAudio's own blank ID.
+//     vocabulary; the patch keeps it. Parakeet v2, v3 and the 110M keep FluidAudio's own blank ID.
 //   - Weights live in the App Group (SharedSpeechModels) so the iOS keyboard extension shares them.
 public class ParakeetASRModule: Module {
-  // int8 is the only precision we ship (applies to v3 only; v2 ignores it). One constant so a
+  // int8 is the only precision we ship (applies to v3 only; v2 and the 110M ignore it). One constant so a
   // future int4 experiment is a one-line change across modelSpec/exists/load.
   private static let encoderPrecision: ParakeetEncoderPrecision = .int8
 
@@ -48,9 +48,12 @@ public class ParakeetASRModule: Module {
   // Standalone sampler used to bracket the Whisper benchmark run (driven from JS) with the SAME
   // probe as Parakeet.
   private let externalSampler = PeakSampler()
+  private let fastDownloader = FastModelDownloader()
 
   public func definition() -> ModuleDefinition {
     Name("ParakeetASR")
+
+    Events("onDownloadProgress")
 
     // --- Model management (consent-gated in JS, mirroring the diarization module) ---
 
@@ -81,12 +84,20 @@ public class ParakeetASRModule: Module {
         ]
       }
 
-      let v = slot.asrModelVersion
-      let repo: Repo = (v == .v3) ? .parakeetV3 : .parakeetV2
-      let bundles: Set<String> =
-        (v == .v3)
-        ? ModelNames.ASR.requiredModelsV3(precision: Self.encoderPrecision)
-        : ModelNames.ASR.requiredModels
+      let repo: Repo
+      let bundles: Set<String>
+      switch slot.asrModelVersion {
+      case .v3:
+        repo = .parakeetV3
+        bundles = ModelNames.ASR.requiredModelsV3(precision: Self.encoderPrecision)
+      case .tdtCtc110m:
+        // The 110M model fuses the encoder into Preprocessor.mlmodelc, so it has no Encoder bundle.
+        repo = .parakeetTdtCtc110m
+        bundles = ModelNames.ASR.requiredModelsFused
+      default:
+        repo = .parakeetV2
+        bundles = ModelNames.ASR.requiredModels
+      }
       return [
         "kind": "hf-tree",
         "repo": repo.remotePath,
@@ -226,6 +237,73 @@ public class ParakeetASRModule: Module {
       return try SharedSpeechModels.cleanupModelsDirectory().path
     }
 
+    AsyncFunction("downloadFile") {
+      (id: String, url: String, destinationUri: String, expectedBytes: Double?, promise: Promise) in
+      let expectedInt64: Int64?
+      if let expectedBytes {
+        guard expectedBytes.isFinite, expectedBytes >= 0, expectedBytes < Double(Int64.max) else {
+          promise.reject("INVALID_ARGUMENT", "Invalid expected byte count: \(expectedBytes).")
+          return
+        }
+        expectedInt64 = Int64(expectedBytes)
+      } else {
+        expectedInt64 = nil
+      }
+      let destinationURL = Self.fileURL(from: destinationUri)
+      Task.detached(priority: .userInitiated) { [weak self] in
+        guard let self else {
+          promise.reject("CANCELLED", "Download cancelled.")
+          return
+        }
+        let bgTask = await BackgroundTaskGuard.begin(name: "OpenWhisprModelDownload") {
+          self.fastDownloader.pauseForBackground(id: id)
+        }
+        defer {
+          bgTask.endOnce()
+        }
+        if bgTask.isExpired {
+          promise.reject(
+            FastModelDownloader.DownloadError.backgroundPaused.code,
+            FastModelDownloader.DownloadError.backgroundPaused.localizedDescription
+          )
+          return
+        }
+        do {
+          try await self.fastDownloader.download(
+            id: id,
+            urlString: url,
+            destination: destinationURL,
+            expectedBytes: expectedInt64
+          ) { [weak self] bytesWritten, totalBytes in
+            self?.sendEvent(
+              "onDownloadProgress",
+              [
+                "id": id,
+                "bytesWritten": Double(bytesWritten),
+                "totalBytes": Double(totalBytes),
+              ]
+            )
+          }
+          promise.resolve(nil)
+        } catch let error as FastModelDownloader.DownloadError {
+          promise.reject(error.code, error.localizedDescription)
+        } catch {
+          promise.reject("DOWNLOAD_ERROR", error.localizedDescription)
+        }
+      }
+    }
+
+    AsyncFunction("cancelDownload") { (id: String, promise: Promise) in
+      Task {
+        await self.fastDownloader.cancel(id: id)
+        promise.resolve(nil)
+      }
+    }
+
+    AsyncFunction("existingCleanupModelsDirectory") { () -> String? in
+      return SharedSpeechModels.existingCleanupModelsDirectory()?.path
+    }
+
     AsyncFunction("deleteModel") { (version: String, promise: Promise) in
       Task {
         do {
@@ -333,7 +411,8 @@ public class ParakeetASRModule: Module {
             sampler = PeakSampler()
             sampler?.start()
           }
-          var state = TdtDecoderState.make()
+          // The decoder state's shape follows the model: two LSTM layers, one for the 110M.
+          var state = TdtDecoderState.make(decoderLayers: slot.asrModelVersion.decoderLayers)
           // Unknown codes fall back to nil (auto language ID).
           let language: Language? =
             slot.supportsLanguageHint ? options.language.flatMap { Language(rawValue: $0) } : nil
@@ -409,7 +488,7 @@ public class ParakeetASRModule: Module {
       throw NSError(
         domain: "ParakeetASR", code: 2,
         userInfo: [
-          NSLocalizedDescriptionKey: "Unknown model version '\(s)' (expected v2, v3, or ribbon-1)"
+          NSLocalizedDescriptionKey: "Unknown model version '\(s)' (expected v2, v3, ribbon-1, or 110m)"
         ])
     }
     return slot
@@ -427,6 +506,13 @@ public class ParakeetASRModule: Module {
   }
 
   private static func loadModelsOffline(from dir: URL, slot: SpeechModelSlot) throws -> AsrModels {
+    func loadBundle(_ name: String, units: MLComputeUnits) throws -> MLModel {
+      let config = AsrModels.defaultConfiguration()
+      config.computeUnits = units
+      return try MLModel(contentsOf: dir.appendingPathComponent(name), configuration: config)
+    }
+    let vocabularyURL = dir.appendingPathComponent(ModelNames.ASR.vocabularyFile)
+
     let encoderFile: String
     let jointFile: String
     switch slot {
@@ -439,19 +525,25 @@ public class ParakeetASRModule: Module {
     case .ribbon1:
       encoderFile = ModelNames.ASR.encoderFile
       jointFile = ModelNames.ASR.jointV3File
-    }
-
-    func loadBundle(_ name: String, units: MLComputeUnits) throws -> MLModel {
-      let config = AsrModels.defaultConfiguration()
-      config.computeUnits = units
-      return try MLModel(contentsOf: dir.appendingPathComponent(name), configuration: config)
+    case .tdtCtc110m:
+      // Preprocessor.mlmodelc holds the conformer encoder too, so it runs on the Neural Engine
+      // (where FluidAudio's own loader places it) and there is no separate encoder.
+      return AsrModels(
+        encoder: nil,
+        preprocessor: try loadBundle(ModelNames.ASR.preprocessorFile, units: .cpuAndNeuralEngine),
+        decoder: try loadBundle(ModelNames.ASR.decoderFile, units: .cpuAndNeuralEngine),
+        joint: try loadBundle(ModelNames.ASR.jointFile, units: .cpuAndNeuralEngine),
+        configuration: AsrModels.defaultConfiguration(),
+        vocabulary: try loadVocabulary(vocabularyURL),
+        version: slot.asrModelVersion
+      )
     }
 
     let preprocessor = try loadBundle(ModelNames.ASR.preprocessorFile, units: .cpuOnly)
     let encoder = try loadBundle(encoderFile, units: .cpuAndNeuralEngine)
     let decoder = try loadBundle(ModelNames.ASR.decoderFile, units: .cpuAndNeuralEngine)
     let joint = try loadBundle(jointFile, units: .cpuAndNeuralEngine)
-    let vocabulary = try loadVocabulary(dir.appendingPathComponent(ModelNames.ASR.vocabularyFile))
+    let vocabulary = try loadVocabulary(vocabularyURL)
 
     return AsrModels(
       encoder: encoder,
@@ -524,15 +616,21 @@ public class ParakeetASRModule: Module {
     }
   }
 
-  /// Recursive sum of file sizes under `dir` (`.mlmodelc` are directories of weight files). 0 if absent.
+  /// Recursive sum of on-disk allocated file sizes under `dir` (`.mlmodelc` are directories of
+  /// weight files; `.totalFileAllocatedSizeKey` avoids counting sparse `ftruncate` holes).
   private static func directorySize(_ dir: URL) -> UInt64 {
     let fm = FileManager.default
-    guard let en = fm.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])
+    let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey]
+    guard let en = fm.enumerator(at: dir, includingPropertiesForKeys: keys)
     else { return 0 }
     var total: UInt64 = 0
     for case let url as URL in en {
-      let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-      if values?.isRegularFile == true, let size = values?.fileSize { total += UInt64(size) }
+      let values = try? url.resourceValues(forKeys: Set(keys))
+      if values?.isRegularFile == true,
+        let size = values?.totalFileAllocatedSize ?? values?.fileSize
+      {
+        total += UInt64(max(0, size))
+      }
     }
     return total
   }
@@ -544,6 +642,58 @@ public class ParakeetASRModule: Module {
     return mirror.children.reduce(into: "") { result, element in
       guard let value = element.value as? Int8, value != 0 else { return }
       result.append(Character(UnicodeScalar(UInt8(value))))
+    }
+  }
+}
+
+/// Ensures `UIApplication.shared.endBackgroundTask(_:)` is invoked at most once even when both the
+/// iOS expiration handler and the download completion `defer` race.
+private final class BackgroundTaskGuard: @unchecked Sendable {
+  private let lock = NSLock()
+  private var taskId: UIBackgroundTaskIdentifier = .invalid
+  private var expired = false
+
+  var isExpired: Bool {
+    lock.withLock { expired }
+  }
+
+  static func begin(
+    name: String,
+    onExpire: @escaping @Sendable () -> Void
+  ) async -> BackgroundTaskGuard {
+    let guardBox = BackgroundTaskGuard()
+    await MainActor.run {
+      let id = UIApplication.shared.beginBackgroundTask(withName: name) {
+        guardBox.lock.lock()
+        guardBox.expired = true
+        guardBox.lock.unlock()
+        onExpire()
+        guardBox.endOnce()
+      }
+      let deniedInBackground =
+        id == .invalid && UIApplication.shared.applicationState == .background
+      guardBox.lock.lock()
+      guardBox.taskId = id
+      if deniedInBackground {
+        guardBox.expired = true
+      }
+      guardBox.lock.unlock()
+    }
+    return guardBox
+  }
+
+  func endOnce() {
+    lock.lock()
+    let id = taskId
+    taskId = .invalid
+    lock.unlock()
+    guard id != .invalid else { return }
+    if Thread.isMainThread {
+      UIApplication.shared.endBackgroundTask(id)
+    } else {
+      DispatchQueue.main.async {
+        UIApplication.shared.endBackgroundTask(id)
+      }
     }
   }
 }

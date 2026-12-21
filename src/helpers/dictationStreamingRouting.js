@@ -6,9 +6,11 @@
 // allowlist rejected undefined). Pure module, mirrors meetingTranscriptionRouting.
 import { getEffectiveDictionaryWords } from "../utils/snippets.ts";
 import { resolveSarvamMode, sarvamKeyterms } from "../utils/sarvam.js";
+import { resolveEffectiveGeminiMode } from "../utils/gemini.js";
 import { getProviderLanguageHint } from "../utils/languageSupport.ts";
 import { isHostedSttStreaming, isSelfHostedTranscription } from "./selfHostedTranscription.js";
 import { isStreamingOnlySelection, resolveByokModel } from "./transcriptionRoute.ts";
+import { withHttpsScheme } from "../utils/urlUtils.ts";
 import { isElevenLabsRealtimeSelection } from "../models/appTranscriptionProviders.js";
 import { registryData as modelRegistryData, subscribeRegistry } from "../models/registryData.js";
 import bundledRegistryData from "../models/modelRegistryData.json" with { type: "json" };
@@ -300,6 +302,9 @@ export function buildStreamingSessionOptions({
   language,
   keyterms,
   voiceAgentRequested = false,
+  translationRequested = false,
+  geminiSmartAllowed = true,
+  cleanupReachable = false,
   pipelineOptions,
 }) {
   const options = {
@@ -327,14 +332,25 @@ export function buildStreamingSessionOptions({
   if (providerName === "tinfoil-realtime" && !voiceAgentRequested) {
     options.preview = true;
   }
-  if (providerName === "gemini" && options.mode !== "byok" && pipelineOptions) {
-    options.pipelineOptions = pipelineOptions;
+  if (providerName === "gemini") {
+    if (options.mode === "byok") {
+      options.geminiMode = resolveEffectiveGeminiMode(settings, {
+        voiceAgentRequested,
+        translationRequested,
+        providerLlmAllowed: geminiSmartAllowed,
+        cleanupReachable,
+      });
+    } else if (pipelineOptions) {
+      options.pipelineOptions = pipelineOptions;
+    }
   }
   if (providerName === HOSTED_STT_PROVIDER) {
     options.model = HOSTED_STT_MODEL;
     if (options.mode !== "byok" && pipelineOptions) options.pipelineOptions = pipelineOptions;
     if (options.mode === "byok") {
-      options.baseUrl = settings.remoteTranscriptionUrl || settings.cloudTranscriptionBaseUrl;
+      const rawBaseUrl =
+        settings.remoteTranscriptionUrl || settings.cloudTranscriptionBaseUrl || "";
+      options.baseUrl = rawBaseUrl ? withHttpsScheme(rawBaseUrl) : rawBaseUrl;
       options.transcriptionMode = isSelfHostedTranscription(settings) ? "self-hosted" : undefined;
     }
   }

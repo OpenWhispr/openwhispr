@@ -238,6 +238,19 @@ export function useKeyboardHandoff(
       return cachedSessionRef.current?.user ?? null;
     };
 
+    let recordingHoldJobId: string | null = null;
+    const acquireLocalRecordingHold = (jobId?: string | null) => {
+      if (useProcessingModeStore.getState().activeMode !== 'private') return;
+      recordingHoldJobId = jobId || '__active__';
+      TranscriptionService.setLocalRecordingActive?.(true);
+    };
+    const releaseLocalRecordingHold = (jobId?: string | null) => {
+      if (recordingHoldJobId === null) return;
+      if (jobId && recordingHoldJobId !== jobId) return;
+      recordingHoldJobId = null;
+      TranscriptionService.setLocalRecordingActive?.(false);
+    };
+
     const begin = (jobId?: string | null) => {
       activeRef.current = true;
       startedAtRef.current = Date.now();
@@ -745,6 +758,7 @@ export function useKeyboardHandoff(
       }
       clearPendingTranscriptState();
       setKeyboardStatus('recording');
+      acquireLocalRecordingHold(jobId);
       prepareLocalModelIfNeeded({
         prewarmCleanup: selfHosted && intent !== 'agent-recording' && !agentJob,
       });
@@ -759,6 +773,7 @@ export function useKeyboardHandoff(
       if (!started) {
         if (__DEV__) console.log('[keyboard-handoff] startNativeRecording failed');
         setKeyboardStatus('error', 'start_native_recording_failed');
+        releaseLocalRecordingHold(jobId);
         cleanup({ resetStatus: false });
         // Return the user to the app they were dictating into — the keyboard
         // surfaces the error state there. Leaving them in OpenWhispr with no
@@ -875,6 +890,7 @@ export function useKeyboardHandoff(
           AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_CANCEL_REQUESTED) === '1';
         AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_CANCEL_REQUESTED);
         if (cancelRequested) {
+          releaseLocalRecordingHold(jobId);
           cleanup();
           return;
         }
@@ -889,6 +905,7 @@ export function useKeyboardHandoff(
             'setup_required',
             'This recording could not be routed. Check AI Models, then record again.',
           );
+          releaseLocalRecordingHold(jobId);
           cleanup({ resetStatus: false });
           return;
         }
@@ -899,6 +916,7 @@ export function useKeyboardHandoff(
         let retainedAudioUrl: string | null = null;
 
         const flagNoSpeech = () => {
+          releaseLocalRecordingHold(jobId);
           markTiming('no_speech_detected');
           setKeyboardStatus('no_speech');
           useHandoffStore.getState().setNoSpeechDetected(true);
@@ -1274,6 +1292,8 @@ export function useKeyboardHandoff(
           await addFailedKeyboardTranscript(error);
           setKeyboardStatus('error', toFriendlyTranscriptionErrorMessage(error));
           cleanup({ resetStatus: false });
+        } finally {
+          releaseLocalRecordingHold(jobId);
         }
       },
     );
@@ -1288,6 +1308,7 @@ export function useKeyboardHandoff(
       if (activeJobId && readKeyboardAgentJob(activeJobId)) {
         clearKeyboardAgentJob();
       }
+      releaseLocalRecordingHold(activeJobId);
       cleanup({ resetStatus: false });
     });
 
@@ -1323,6 +1344,7 @@ export function useKeyboardHandoff(
       if (AppState.currentState === 'active') {
         LiveActivity.startSession();
       }
+      acquireLocalRecordingHold(bgJobId);
       prepareLocalModelIfNeeded({
         prewarmCleanup: AppState.currentState === 'active' && !bgAgentJob,
       });
@@ -1386,6 +1408,7 @@ export function useKeyboardHandoff(
       mounted = false;
       pendingUrl = null;
       releaseStartupRef.current = null;
+      releaseLocalRecordingHold();
       stoppedSub?.remove();
       errorSub?.remove();
       bgStartedSub?.remove();

@@ -1,10 +1,9 @@
 import { View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { CloudOff } from 'lucide-react-native';
 import { GroupedList } from './GroupedList';
 import { SwipeableCard, type RestoreRow } from '@/components/ui/SwipeableCard';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { iosColor, BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { formatNoteRowTime } from '@/lib/formatNoteRowTime';
 import type { DateBucketKey } from '@/lib/groupNotesByDate';
 import type { Note } from '@/data';
@@ -29,6 +28,7 @@ export function NoteRow({
   onMove,
   tinted = false,
 }: NoteRowProps) {
+  const { palette } = useThemePalette();
   const title = note.title || 'Untitled';
   const preview = (note.content || 'No additional text').replace(/\s+/g, ' ').trim();
   const timeLabel = formatNoteRowTime(note.updatedAt, bucket);
@@ -38,7 +38,7 @@ export function NoteRow({
       onDelete={onDelete}
       onMove={onMove}
       inset
-      cardBackground={tinted ? iosColor('systemBackground') : undefined}
+      cardBackground={tinted ? palette.surfaceSecondary : palette.surfacePrimary}
     >
       <GroupedList.Row
         onPress={onPress}
@@ -67,7 +67,7 @@ export function NoteRow({
             </View>
             {note.isPrivate === 1 && (
               <View className="shrink-0">
-                <CloudOff size={14} color={BRAND} strokeWidth={2} />
+                <SystemIcon name="icloud.slash" mdName="CloudOff" size={14} color="brand" />
               </View>
             )}
           </View>

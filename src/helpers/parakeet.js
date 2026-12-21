@@ -452,6 +452,7 @@ class ParakeetManager {
       modelName: model,
       language: options.language,
       signal: options.signal,
+      onProgress: options.onProgress,
     });
     const elapsed = Date.now() - startTime;
 
@@ -487,9 +488,16 @@ class ParakeetManager {
     }
 
     // Surfaced by the renderer as a partial-transcription warning toast.
-    return output.truncated
-      ? { success: true, text, warning: "truncated" }
-      : { success: true, text };
+    const sentenceTimings =
+      Array.isArray(output.sentenceTimings) && output.sentenceTimings.length > 0
+        ? output.sentenceTimings
+        : undefined;
+    return {
+      success: true,
+      text,
+      ...(output.truncated ? { warning: "truncated" } : {}),
+      ...(sentenceTimings ? { sentenceTimings } : {}),
+    };
   }
 
   async downloadParakeetModel(modelName, progressCallback = null) {
@@ -1326,8 +1334,11 @@ class ParakeetManager {
       this.serverManager?.wsServer,
       this.serverManager?.coreMlServer,
     ]) {
-      if (server && (server.modelName === modelName || server.starting?.modelName === modelName)) {
+      if (!server) continue;
+      if (server.modelName === modelName || server.starting?.modelName === modelName) {
         await server.stop();
+      } else if (server.stoppingPromise) {
+        await server.stoppingPromise.catch(() => {});
       }
     }
 

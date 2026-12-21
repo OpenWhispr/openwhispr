@@ -22,9 +22,14 @@ import { getDictionaryHintWords } from "../utils/snippets";
 import { getAgentName } from "../utils/agentName";
 import { usePolicyStore } from "../stores/policyStore";
 import { isScreenContextAllowed } from "../stores/policyRules";
-import { resolveDictationToneStyle, type ToneAppCategory } from "../config/toneStyle";
+import {
+  findAppRuleById,
+  resolveDictationToneStyle,
+  type ToneAppCategory,
+} from "../config/toneStyle";
 import { selectionEditToneSentence } from "../config/prompts/toneStyle";
 import type { ChatImageAttachment } from "../components/chat/types";
+import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
 
 /** Null means the instruction asks about the selection; answer it in chat. */
 export async function editSelectedText(
@@ -33,10 +38,12 @@ export async function editSelectedText(
   {
     attachment,
     appCategory,
+    matchedRuleId,
     signal,
   }: {
     attachment?: ChatImageAttachment | null;
     appCategory?: ToneAppCategory | null;
+    matchedRuleId?: string | null;
     signal: AbortSignal;
   }
 ): Promise<string | null> {
@@ -62,9 +69,14 @@ export async function editSelectedText(
   const usesJsonResponse = local || (provider === "openwhispr" && Boolean(screenContext));
   const marker = usesJsonResponse ? "" : createSelectionCompletionMarker();
   const dictionary = getDictionaryHintWords(settings);
-  const toneSentence = settings.toneStyleEnabled
-    ? selectionEditToneSentence(resolveDictationToneStyle(settings.toneStyles, appCategory ?? null))
-    : "";
+  const matchedRule = findAppRuleById(settings.appDictationRules, matchedRuleId);
+  const resolvedToneStyle = resolveDictationToneStyle(
+    settings.toneStyles,
+    appCategory ?? null,
+    matchedRule,
+    settings.toneStyleEnabled
+  );
+  const toneSentence = selectionEditToneSentence(resolvedToneStyle);
   const cloudBasePrompt = [
     resolvePrompt("dictationAgent", {
       agentName,
@@ -137,9 +149,11 @@ export async function editSelectedText(
     try {
       result = await run(config);
     } catch (error) {
-      // As with the wake word, a screenshot the model or transport rejects
-      // must not cost the edit: run it once more without the screenshot.
-      if (!config.screenContext || signal.aborted) throw error;
+      // Only rerun text-only when the model or endpoint rejected the screenshot;
+      // timeouts, rate limits, auth failures, and outages must surface directly.
+      if (!config.screenContext || signal.aborted || !shouldRetryWithoutScreenContext(error)) {
+        throw error;
+      }
       result = await run({ ...config, screenContext: undefined, systemPrompt });
     }
     signal.throwIfAborted();

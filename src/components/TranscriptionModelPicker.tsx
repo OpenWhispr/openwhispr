@@ -1,5 +1,7 @@
 import { useState, useEffect, useId, useCallback, useMemo, useRef, type ReactNode } from "react";
+import { migrateLegacyCohereModelId } from "../helpers/cohereModelId.js";
 import { SARVAM_MODES } from "../utils/sarvam.js";
+import { GEMINI_TRANSCRIPTION_MODES } from "../utils/gemini.js";
 import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import { isAwaitingCatalog } from "../models/modelLifecycle.js";
 import { getRegistryData } from "../models/registryData.js";
@@ -10,6 +12,8 @@ import { Button } from "./ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Download, Trash2, Cloud, Lock, X, Zap, Check, CircleAlert } from "./icons";
 import { ProviderIcon } from "./ui/ProviderIcon";
+import { Toggle } from "./ui/toggle";
+import { SettingsPanel, SettingsPanelRow, SettingsRow } from "./ui/SettingsSection";
 import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
 import { ProviderTabs } from "./ui/ProviderTabs";
 import ModelCardList from "./ui/ModelCardList";
@@ -64,6 +68,7 @@ import { isByokTranscriptionModelAllowed } from "../services/managedTranscriptio
 import {
   useAssemblyAiDictationCleanup,
   useByokTranscriptionModelAllowed,
+  useGeminiSmartModeAllowed,
   usePolicySnapshot,
 } from "../hooks/usePolicy";
 import {
@@ -81,7 +86,7 @@ import {
 import { getRemoteProviderIcon } from "../utils/providerIcons";
 import { createExternalLinkHandler } from "../utils/externalLinks";
 import { API_ENDPOINTS, normalizeBaseUrl } from "../config/constants";
-import { isAzureOpenAIEndpoint } from "../utils/urlUtils";
+import { isAzureOpenAIEndpoint, withHttpsScheme } from "../utils/urlUtils";
 import { GetApiKeyLink } from "./ui/GetApiKeyLink";
 import { ConnectionCheckAnnouncer } from "./ui/ConnectionCheckAnnouncer";
 import { ProviderCheckField } from "./ui/ProviderCheckField";
@@ -408,6 +413,7 @@ interface TranscriptionModelPickerProps {
   variant?: "onboarding" | "settings";
   mode?: "cloud" | "local";
   streamingOnly?: boolean;
+  afterLocalModels?: ReactNode;
 }
 
 const CLOUD_PROVIDER_TABS = [
@@ -671,11 +677,18 @@ export default function TranscriptionModelPicker({
   variant = "settings",
   mode,
   streamingOnly = false,
+  afterLocalModels,
 }: TranscriptionModelPickerProps) {
   const registryVersion = useRegistryVersion();
   const { t, i18n } = useTranslation();
   const switchCloudTranscriptionProvider = useSettingsStore(
     (s) => s.switchCloudTranscriptionProvider
+  );
+  const unloadTranscriptionModelWhenIdle = useSettingsStore(
+    (s) => s.unloadTranscriptionModelWhenIdle
+  );
+  const setUnloadTranscriptionModelWhenIdle = useSettingsStore(
+    (s) => s.setUnloadTranscriptionModelWhenIdle
   );
   const openaiApiKey = useSettingsStore((s) => s.openaiApiKey);
   const setOpenaiApiKey = useSettingsStore((s) => s.setOpenaiApiKey);
@@ -692,6 +705,9 @@ export default function TranscriptionModelPicker({
   const setSarvamApiKey = useSettingsStore((s) => s.setSarvamApiKey);
   const geminiApiKey = useSettingsStore((s) => s.geminiApiKey);
   const setGeminiApiKey = useSettingsStore((s) => s.setGeminiApiKey);
+  const geminiModeId = useId();
+  const geminiTranscriptionMode = useSettingsStore((s) => s.geminiTranscriptionMode);
+  const setGeminiTranscriptionMode = useSettingsStore((s) => s.setGeminiTranscriptionMode);
   const cortiClientId = useSettingsStore((s) => s.cortiClientId);
   const setCortiClientId = useSettingsStore((s) => s.setCortiClientId);
   const cortiClientSecret = useSettingsStore((s) => s.cortiClientSecret);
@@ -852,6 +868,7 @@ export default function TranscriptionModelPicker({
   const styles = MODEL_PICKER_COLORS[colorScheme];
   const policyState = usePolicySnapshot();
   const assemblyAiCleanup = useAssemblyAiDictationCleanup();
+  const geminiSmartAllowed = useGeminiSmartModeAllowed();
   const cleanupEnabled = useSettingsStore((state) => state.useCleanupModel);
   const modelAllowed = useByokTranscriptionModelAllowed(policyState);
   const providerAllowed = useCallback(
@@ -1052,12 +1069,16 @@ export default function TranscriptionModelPicker({
     const knownProviderUrls = new Set(
       getTranscriptionProviders().map((provider) => normalizeBaseUrl(provider.baseUrl))
     );
-    const normalizedBaseUrl = normalizeBaseUrl(cloudTranscriptionBaseUrl);
+    const normalizedBaseUrl = normalizeBaseUrl(withHttpsScheme(cloudTranscriptionBaseUrl || ""));
     const hasCustomUrl = Boolean(
       normalizedBaseUrl &&
       normalizedBaseUrl !== normalizeBaseUrl(API_ENDPOINTS.TRANSCRIPTION_BASE) &&
       !knownProviderUrls.has(normalizedBaseUrl)
     );
+    const normalizedCommittedModel =
+      committedCloudProvider === "cohere"
+        ? migrateLegacyCohereModelId(committedCloudModel)
+        : committedCloudModel;
     // Reconcile null means the input needs no correction — echo the browsed
     // input, not the committed pair, or browsing to the Custom tab (always
     // reconciled as valid) would never display it.
@@ -1066,20 +1087,20 @@ export default function TranscriptionModelPicker({
     if (
       !browsedCloudProvider &&
       cloudProviders.some((provider) => provider.id === committedCloudProvider) &&
-      isAwaitingCatalog("transcriptionProviders", committedCloudModel)
+      isAwaitingCatalog("transcriptionProviders", normalizedCommittedModel)
     ) {
-      return { provider: committedCloudProvider, model: committedCloudModel };
+      return { provider: committedCloudProvider, model: normalizedCommittedModel };
     }
     return (
       reconcileCloudProviderSelection({
         selectedProvider: browsedCloudProvider ?? committedCloudProvider,
-        selectedModel: committedCloudModel,
+        selectedModel: normalizedCommittedModel,
         allowedProviders: cloudProviders,
         customAllowed: !streamingOnly && providerAllowed("custom"),
         hasCustomUrl,
       }) ?? {
         provider: browsedCloudProvider ?? committedCloudProvider,
-        model: committedCloudModel,
+        model: normalizedCommittedModel,
       }
     );
   }, [
@@ -1624,12 +1645,12 @@ export default function TranscriptionModelPicker({
   );
 
   const handleBaseUrlBlur = useCallback(() => {
-    if (!setCloudTranscriptionBaseUrl || selectedCloudProvider !== "custom") return;
+    if (!setCloudTranscriptionBaseUrl || displayedCloudProvider !== "custom") return;
 
     const trimmed = (cloudTranscriptionBaseUrl || "").trim();
     if (!trimmed) return;
 
-    const normalized = normalizeBaseUrl(trimmed);
+    const normalized = normalizeBaseUrl(withHttpsScheme(trimmed));
 
     if (normalized && normalized !== cloudTranscriptionBaseUrl) {
       setCloudTranscriptionBaseUrl(normalized);
@@ -1642,13 +1663,14 @@ export default function TranscriptionModelPicker({
         const providerNormalized = normalizeBaseUrl(provider.baseUrl);
         if (normalized === providerNormalized) {
           switchCloudTranscriptionProvider(transcriptionContext, provider.id);
+          setBrowsedCloudProvider(null);
           break;
         }
       }
     }
   }, [
     cloudTranscriptionBaseUrl,
-    selectedCloudProvider,
+    displayedCloudProvider,
     setCloudTranscriptionBaseUrl,
     switchCloudTranscriptionProvider,
     transcriptionContext,
@@ -2361,6 +2383,36 @@ export default function TranscriptionModelPicker({
                     </div>
                   )}
 
+                  {displayedCloudProvider === "gemini" &&
+                    transcriptionContext === "dictation" &&
+                    geminiSmartAllowed && (
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-primary" htmlFor={geminiModeId}>
+                          {t("transcription.gemini.mode")}
+                        </label>
+                        <Select
+                          value={geminiTranscriptionMode}
+                          onValueChange={setGeminiTranscriptionMode}
+                        >
+                          <SelectTrigger className="h-8 text-sm" id={geminiModeId}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {GEMINI_TRANSCRIPTION_MODES.map((mode) => (
+                              <SelectItem key={mode} value={mode}>
+                                {t(`transcription.gemini.${mode}`)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        {geminiTranscriptionMode === "smart" && (
+                          <p className="text-xs text-secondary/70">
+                            {t("transcription.gemini.smartDescription")}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-primary">{t("common.model")}</label>
                     <ModelCardList
@@ -2591,6 +2643,30 @@ export default function TranscriptionModelPicker({
             {internalLocalProvider === "whisper" && renderLocalModels()}
             {usesParakeetManager(internalLocalProvider) && renderParakeetModels()}
           </div>
+
+          {afterLocalModels && <div className="pt-2">{afterLocalModels}</div>}
+
+          {internalLocalProvider === "whisper" &&
+            Object.keys(WHISPER_MODEL_INFO).some((id) =>
+              isLocalModelAllowedByPolicy(policyState, "transcription", id)
+            ) && (
+              <div className="pt-2">
+                <SettingsPanel>
+                  <SettingsPanelRow>
+                    <SettingsRow
+                      label={t("transcription.unloadWhenIdle.label")}
+                      description={t("transcription.unloadWhenIdle.help")}
+                    >
+                      <Toggle
+                        checked={unloadTranscriptionModelWhenIdle}
+                        onChange={setUnloadTranscriptionModelWhenIdle}
+                        ariaLabel={t("transcription.unloadWhenIdle.label")}
+                      />
+                    </SettingsRow>
+                  </SettingsPanelRow>
+                </SettingsPanel>
+              </div>
+            )}
         </>
       )}
 

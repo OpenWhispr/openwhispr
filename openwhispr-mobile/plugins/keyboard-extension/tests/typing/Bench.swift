@@ -39,6 +39,8 @@ extension AutocorrectParameters {
     case "farSubstitution": farSubstitution = value
     case "vowelSubstitution": vowelSubstitution = value
     case "accentSubstitution": accentSubstitution = value
+    case "heldUmlaut": heldUmlaut = value
+    case "heldUmlautMargin": heldUmlautMargin = value
     case "transposition": transposition = value
     case "missedLetter": missedLetter = value
     case "missedDoubleLetter": missedDoubleLetter = value
@@ -71,6 +73,7 @@ extension AutocorrectParameters {
     case "sameKeyMargin": sameKeyMargin = value
     case "completionPenalty": completionPenalty = value
     case "lowerCaseNameMargin": lowerCaseNameMargin = value
+    case "lowerCaseNounMargin": lowerCaseNounMargin = value
     case "nameDoubleLetter": nameDoubleLetter = value
     case "inflectedFormMargin": inflectedFormMargin = value
     case "unsupportedRealWordMargin": unsupportedRealWordMargin = value
@@ -79,8 +82,25 @@ extension AutocorrectParameters {
     case "vowelTransposition": vowelTransposition = value
     case "distantTransposition": distantTransposition = value
     case "unknownSentenceStart": unknownSentenceStart = value
+    case "spatialWeight": spatialWeight = value
+    case "spatialAmbiguousThreshold": spatialAmbiguousThreshold = value
+    case "retroactiveSpatialMargin": retroactiveSpatialMargin = value
     default: fatalError("Unknown parameter \(name)")
     }
+  }
+}
+
+extension KeyGeometry {
+  /// The letter as someone who leaves the umlauts to autocorrect types it: a, o, u and ss
+  /// where the umlauts have no key, itself elsewhere.
+  func plainlyTyped(_ character: Character) -> String {
+    guard lacksUmlautKeys, let code = character.lowercased().utf16.first, centresByCode[code] == nil else {
+      return String(character)
+    }
+    if code == 0xDF { return "ss" }
+    let plain = KeyGeometry.unaccented(code)
+    guard plain != code, let scalar = UnicodeScalar(plain) else { return String(character) }
+    return character.isUppercase ? String(scalar).uppercased() : String(scalar)
   }
 }
 

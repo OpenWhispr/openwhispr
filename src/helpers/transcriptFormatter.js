@@ -1,4 +1,5 @@
 const { i18nMain } = require("./i18nMain");
+const { parseDbTimestamp } = require("./dbTimestamp");
 const { isSpeakerLocked } = require("./speakerAssignmentPolicy");
 
 function resolveSpeaker(seg, speakerMappings, recorderLabel) {
@@ -49,13 +50,8 @@ function parseNoteDate(createdAt) {
     return new Date(createdAt);
   }
 
-  const value = String(createdAt).trim();
-  if (/[zZ]|[+-]\d{2}:\d{2}$/.test(value)) {
-    return new Date(value);
-  }
-
-  // SQLite CURRENT_TIMESTAMP is UTC without a timezone suffix.
-  return new Date(value.includes("T") ? `${value}Z` : `${value.replace(" ", "T")}Z`);
+  // Share the SQLite UTC and explicit-offset rules used by other date readers.
+  return parseDbTimestamp(String(createdAt)) || new Date(NaN);
 }
 
 function resolveRecordingStartMs(segments, note) {
@@ -139,7 +135,7 @@ function isUntimed(segments) {
 }
 
 function formatTimestamp(seconds) {
-  const s = Math.floor(seconds);
+  const s = Math.max(0, Math.floor(seconds));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
@@ -147,7 +143,7 @@ function formatTimestamp(seconds) {
 }
 
 function formatSrtTimestamp(seconds) {
-  const totalMs = Math.round(seconds * 1000);
+  const totalMs = Math.max(0, Math.round(seconds * 1000));
   const ms = totalMs % 1000;
   const s = Math.floor(totalMs / 1000);
   const h = Math.floor(s / 3600);

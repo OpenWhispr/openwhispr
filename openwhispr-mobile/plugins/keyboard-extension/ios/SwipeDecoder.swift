@@ -32,6 +32,26 @@ struct SwipeParameters {
   /// How far a word's template cuts each corner, as a fraction of the shorter leg. Fingers
   /// round corners, so a template through the exact key centres fits long words badly.
   var cornerCut = 0.25
+  /// Weight of elastic monotonic key-to-path alignment in Stage 2 rescoring, eliminating
+  /// arc-length phase shifts when one leg is stretched or cut.
+  var alignWeight = 1.0
+  /// Penalty for sharp turning points (corners) in the trajectory that no key of the
+  /// candidate word explains.
+  var cornerWeight = 2.5
+  /// Blend factor applied to Stage 1 SHARK2 shape+offset fit when combining with Stage 2
+  /// elastic alignment and corner coverage (1.0 keeps full SHARK2 weight).
+  var sharkBlend = 0.90
+  /// Assumed log10 frequency of a word the user taught the keyboard, and of a contact's
+  /// name. The user writes their own words; of hundreds of contacts they write few, and at
+  /// the learned words' frequency those names take swipes from lexicon words. Measured on
+  /// simulated swipes: below -5.2 a learned name loses to lexicon words of a similar shape
+  /// ("Müller" → "Miller"), and above -4.6 a thousand learned words cost lexicon words
+  /// twice as many swipes for no more names.
+  var learnedFrequency = -4.6
+  var contactFrequency = -5.6
+  /// Contacts indexed for swipe decoding at most. Learned words aren't counted: their
+  /// store has its own limit.
+  var maxContactWords = 250
 }
 
 /// Turns a swipe across the letter keys into words (after SHARK2: Kristensson & Zhai 2004).
@@ -63,6 +83,71 @@ final class SwipeDecoder {
   private var builtFirstKeys = Set<UInt8>()
   /// Every entry's keys, repeated letters collapsed ("hello" → h e l o).
   private var entryKeys: [UInt8] = []
+
+  /// A word outside the bundled lexicon: one the user taught the keyboard, or a contact's name.
+  private struct SupplementaryEntry {
+    let word: String
+    let folded: String
+    let keys: [UInt8]
+    let length: Float
+  }
+  /// By first and last key, as `buckets`, but kept by `releaseIndex()`: nothing could
+  /// rebuild them.
+  private var learnedBuckets: [Int: [SupplementaryEntry]] = [:]
+  private var learnedFolded = Set<String>()
+  private var contactBuckets: [Int: [SupplementaryEntry]] = [:]
+
+  /// The words the user taught the keyboard: every one can be swiped.
+  func setLearnedWords<S: Sequence>(_ words: S) where S.Element == String {
+    learnedBuckets.removeAll(keepingCapacity: true)
+    learnedFolded.removeAll(keepingCapacity: true)
+    for word in words { addLearnedWord(word) }
+  }
+
+  /// A word learned since `setLearnedWords`, so it can be swiped at once.
+  func addLearnedWord(_ word: String) {
+    guard let (bucket, entry) = supplementaryEntry(for: word), learnedFolded.insert(entry.folded).inserted
+    else { return }
+    learnedBuckets[bucket, default: []].append(entry)
+  }
+
+  /// Names from the system's contacts. The first `parameters.maxContactWords` in sorted
+  /// order are kept, so the same names can be swiped whatever order they arrive in.
+  func setContactWords<S: Sequence>(_ words: S) where S.Element == String {
+    contactBuckets.removeAll(keepingCapacity: true)
+    var folded = Set<String>()
+    for word in words.sorted() {
+      guard folded.count < parameters.maxContactWords else { break }
+      guard let (bucket, entry) = supplementaryEntry(for: word), folded.insert(entry.folded).inserted
+      else { continue }
+      contactBuckets[bucket, default: []].append(entry)
+    }
+  }
+
+  /// The word's bucket and entry; nil for a word the lexicon has, one with a letter the
+  /// layout can't type, and one on a single key.
+  private func supplementaryEntry(for word: String) -> (bucket: Int, entry: SupplementaryEntry)? {
+    let lower = word.lowercased()
+    let codes = lexicon.key(of: word)
+    if lexicon.ids(forKey: codes).contains(where: { lexicon.word($0).lowercased() == lower }) { return nil }
+    var keys: [UInt8] = []
+    var length: Float = 0
+    for code in codes {
+      guard let key = keyByCode[code] else { return nil }
+      if keys.last != key {
+        if let last = keys.last {
+          let dx = keyX[Int(key)] - keyX[Int(last)], dy = keyY[Int(key)] - keyY[Int(last)]
+          length += (dx * dx + dy * dy).squareRoot()
+        }
+        keys.append(key)
+      }
+    }
+    guard keys.count >= 2, keys.count < SwipeDecoder.longestWord else { return nil }
+    return (
+      Int(keys[0]) << 8 | Int(keys[keys.count - 1]),
+      SupplementaryEntry(word: word, folded: lower, keys: keys, length: length)
+    )
+  }
 
   /// Drops the lazily built swipe index so the extension can reclaim its heap on memory
   /// pressure; the next swipe rebuilds only the buckets it needs.
@@ -127,33 +212,46 @@ final class SwipeDecoder {
   }
 
   func decode(path: [CGPoint], previousID: Int?, limit: Int = 3) -> [String] {
-    guard path.count >= 2, limit > 0, !keyX.isEmpty else { return [] }
+    guard path.count >= 2, limit > 0, !keyX.isEmpty, pitch.isFinite, pitch > 0 else { return [] }
     let count = min(path.count, 4096)
     var points = [Float](repeating: 0, count: 2 * count)
     for index in 0..<count {
-      points[2 * index] = Float(path[index].x) / pitch
-      points[2 * index + 1] = Float(path[index].y) / pitch
+      let x = Float(path[index].x) / pitch
+      let y = Float(path[index].y) / pitch
+      guard x.isFinite, y.isFinite else { return [] }
+      points[2 * index] = x
+      points[2 * index + 1] = y
     }
     let pathLength = points.withUnsafeBufferPointer {
       SwipeDecoder.resample($0.baseAddress!, count: count, into: pathSamples)
     }
+    guard pathLength.isFinite, pathLength > 0 else { return [] }
 
     let radius = Float(parameters.endRadius)
     let starts = keys(near: points[0], points[1], within: radius)
     let ends = keys(near: points[2 * count - 2], points[2 * count - 1], within: radius)
     let shortest = pathLength * Float(parameters.shortestRatio) - Float(parameters.lengthSlack)
     let longest = pathLength * Float(parameters.longestRatio) + Float(parameters.lengthSlack)
-    let shapeWeight = Float(parameters.shapeWeight), offsetWeight = Float(parameters.offsetWeight)
     let languageWeight = parameters.languageWeight
-    let endWeight = Float(parameters.endWeight)
-    let samples = SwipeDecoder.sampleCount
-    let cutoff = Float(parameters.farthest) * Float(samples)
+    let endWeight = parameters.endWeight
+    let cutoff = Float(parameters.farthest) * Float(SwipeDecoder.sampleCount)
     let evidence = 1 + Float(parameters.lengthEvidence) * pathLength
 
-    // The best few keys by fit and by their commonest word's frequency; their words are
-    // then ranked with the previous word taken into account.
-    var best: [(score: Double, fit: Double, node: Int)] = []
-    let keep = max(8, 3 * limit)
+    // Stage 1: fast SHARK2 scan to shortlist candidates. Keep both top combined-score nodes
+    // and top pure-geometry nodes so context-favoured words aren't evicted before bigram
+    // rescoring in Stage 2.
+    struct Stage1Candidate {
+      var rankScore: Double
+      var sharkFit: Double
+      var endDistSq: Double
+      var node: Int
+      var keysStart: Int
+      var keyCount: Int
+    }
+    var bestCombined: [Stage1Candidate] = []
+    var bestGeometry: [Stage1Candidate] = []
+    let keepCombined = max(24, 6 * limit)
+    let keepGeometry = previousID != nil ? 16 : 8
 
     for first in starts {
       buildIndex(firstKey: first)
@@ -169,45 +267,82 @@ final class SwipeDecoder {
           let entry = bucket[index]
           index += 1
           template(for: entry)
-          var sumX: Float = 0, sumY: Float = 0, sumSquares: Float = 0
-          var sample = 0
-          while sample < samples, sumSquares <= cutoff {
-            let dx = pathSamples[2 * sample] - templateSamples[2 * sample]
-            let dy = pathSamples[2 * sample + 1] - templateSamples[2 * sample + 1]
-            sumX += dx
-            sumY += dy
-            sumSquares += dx * dx + dy * dy
-            sample += 1
-          }
-          guard sumSquares <= cutoff else { continue }
-          let n = Float(samples)
-          let offset = (sumX * sumX + sumY * sumY) / (n * n)
-          let shape = max(0, sumSquares / n - offset)
-          // Where the finger came down and where it lifted are aimed at; the middle is not.
-          let last = 2 * (samples - 1)
-          let startX = pathSamples[0] - templateSamples[0], startY = pathSamples[1] - templateSamples[1]
-          let endX = pathSamples[last] - templateSamples[last], endY = pathSamples[last + 1] - templateSamples[last + 1]
-          let ends = startX * startX + startY * startY + endX * endX + endY * endY
-          let fit = Double(-(shapeWeight * shape + offsetWeight * offset) * evidence - endWeight * ends)
+          guard let metrics = sharkMetrics(cutoff: cutoff, evidence: evidence) else { continue }
+          let fullFit = metrics.sharkFit - endWeight * metrics.endsSq
           let node = Int(entry.node)
-          let score = fit + languageWeight * lexicon.log10Frequency(lexicon.terminals(of: node).lowerBound)
-          if best.count < keep || score > best[best.count - 1].score {
-            let position = best.firstIndex { $0.score < score } ?? best.count
-            best.insert((score, fit, node), at: position)
-            if best.count > keep { best.removeLast() }
+          let unigram = lexicon.log10Frequency(lexicon.terminals(of: node).lowerBound)
+          let score = fullFit + languageWeight * unigram
+
+          if bestCombined.count < keepCombined || score > bestCombined[bestCombined.count - 1].rankScore {
+            let candidate = Stage1Candidate(
+              rankScore: score, sharkFit: metrics.sharkFit, endDistSq: metrics.endsSq,
+              node: node, keysStart: Int(entry.keysStart), keyCount: Int(entry.keyCount)
+            )
+            let position = bestCombined.firstIndex { $0.rankScore < score } ?? bestCombined.count
+            bestCombined.insert(candidate, at: position)
+            if bestCombined.count > keepCombined { bestCombined.removeLast() }
+          }
+          if bestGeometry.count < keepGeometry || fullFit > bestGeometry[bestGeometry.count - 1].rankScore {
+            let candidate = Stage1Candidate(
+              rankScore: fullFit, sharkFit: metrics.sharkFit, endDistSq: metrics.endsSq,
+              node: node, keysStart: Int(entry.keysStart), keyCount: Int(entry.keyCount)
+            )
+            let position = bestGeometry.firstIndex { $0.rankScore < fullFit } ?? bestGeometry.count
+            bestGeometry.insert(candidate, at: position)
+            if bestGeometry.count > keepGeometry { bestGeometry.removeLast() }
           }
         }
       }
     }
 
+    // Merge combined and geometry shortlists without duplicates.
+    var merged = bestCombined
+    for candidate in bestGeometry where !merged.contains(where: { $0.node == candidate.node }) {
+      merged.append(candidate)
+    }
+
+    // Stage 2: elastic monotonic key-to-path alignment + salient corner coverage + bigram rescoring.
+    let salientCorners = extractSalientCorners()
+    let alignWeight = parameters.alignWeight
+    let cornerWeight = parameters.cornerWeight
+    let sharkBlend = parameters.sharkBlend
+
     var words: [(score: Double, word: String, folded: String, node: Int)] = []
-    for candidate in best {
+    for candidate in merged {
+      let elasticFit = elasticAlignmentFit(
+        keysStart: candidate.keysStart, keyCount: candidate.keyCount,
+        salientCorners: salientCorners,
+        alignWeight: alignWeight, cornerWeight: cornerWeight
+      )
+      let fit = sharkBlend * candidate.sharkFit + elasticFit - endWeight * candidate.endDistSq
       for id in lexicon.terminals(of: candidate.node) where lexicon.utf8(id).last != 0x27 {
         let word = lexicon.word(id)
-        let score = candidate.fit + languageWeight * lexicon.log10Probability(of: id, after: previousID)
+        let score = fit + languageWeight * lexicon.log10Probability(of: id, after: previousID)
         words.append((score, word, word.lowercased(), candidate.node))
       }
     }
+
+    for (supplementary, frequency) in [
+      (learnedBuckets, parameters.learnedFrequency), (contactBuckets, parameters.contactFrequency),
+    ] where !supplementary.isEmpty {
+      for first in starts {
+        for last in ends {
+          guard let bucket = supplementary[Int(first) << 8 | Int(last)] else { continue }
+          for entry in bucket where entry.length >= shortest && entry.length <= longest {
+            entry.keys.withUnsafeBufferPointer { keys in
+              template(forKeys: keys)
+              guard let metrics = sharkMetrics(cutoff: cutoff, evidence: evidence) else { return }
+              let elasticFit = elasticAlignmentFit(
+                keys: keys, salientCorners: salientCorners, alignWeight: alignWeight, cornerWeight: cornerWeight
+              )
+              let fit = sharkBlend * metrics.sharkFit + elasticFit - endWeight * metrics.endsSq
+              words.append((fit + languageWeight * frequency, entry.word, entry.folded, -1))
+            }
+          }
+        }
+      }
+    }
+
     words.sort { $0.score > $1.score }
     var result: [String] = []
     var seen = Set<String>()
@@ -215,7 +350,7 @@ final class SwipeDecoder {
     // two of them at most, so a word with other keys ("estas") still gets a place.
     var perNode: [Int: Int] = [:]
     for entry in words where seen.insert(entry.folded).inserted {
-      if lexicon.foldsAccents {
+      if lexicon.foldsAccents, entry.node >= 0 {
         guard perNode[entry.node, default: 0] < 2 else { continue }
         perNode[entry.node, default: 0] += 1
       }
@@ -223,6 +358,183 @@ final class SwipeDecoder {
       if result.count == limit { break }
     }
     return result
+  }
+
+  // MARK: Elastic monotonic alignment & corners
+
+  /// Compares `pathSamples` against `templateSamples` using SHARK2 shape, offset, and endpoint terms.
+  @inline(__always)
+  private func sharkMetrics(cutoff: Float, evidence: Float) -> (sharkFit: Double, endsSq: Double)? {
+    let samples = SwipeDecoder.sampleCount
+    var sumX: Float = 0, sumY: Float = 0, sumSquares: Float = 0
+    var sample = 0
+    while sample < samples, sumSquares <= cutoff {
+      let dx = pathSamples[2 * sample] - templateSamples[2 * sample]
+      let dy = pathSamples[2 * sample + 1] - templateSamples[2 * sample + 1]
+      sumX += dx
+      sumY += dy
+      sumSquares += dx * dx + dy * dy
+      sample += 1
+    }
+    guard sumSquares <= cutoff else { return nil }
+    let count = Float(samples)
+    let offset = (sumX * sumX + sumY * sumY) / (count * count)
+    let shape = max(0, sumSquares / count - offset)
+    // Where the finger came down and where it lifted are aimed at; the middle is not.
+    let lastIndex = 2 * (samples - 1)
+    let startX = pathSamples[0] - templateSamples[0], startY = pathSamples[1] - templateSamples[1]
+    let endX = pathSamples[lastIndex] - templateSamples[lastIndex]
+    let endY = pathSamples[lastIndex + 1] - templateSamples[lastIndex + 1]
+    let endsSq = Double(startX * startX + startY * startY + endX * endX + endY * endY)
+    let sharkFit = Double(-(Float(parameters.shapeWeight) * shape + Float(parameters.offsetWeight) * offset) * evidence)
+    return (sharkFit, endsSq)
+  }
+
+  private struct SalientCorner {
+    let x: Float
+    let y: Float
+    /// Turning sharpness in (0, 1], where 1 is a 180° hairpin reversal and 0.5 is a 90° bend.
+    let weight: Float
+  }
+
+  /// Turning sharpness in [0, 1] at every interior sample of `pathSamples`: the sharpest
+  /// turn between the samples one and two steps to either side.
+  private func pathSharpness() -> [Float] {
+    let count = SwipeDecoder.sampleCount
+    var sharpness = [Float](repeating: 0, count: count)
+    for t in 1..<(count - 1) {
+      let x = pathSamples[2 * t], y = pathSamples[2 * t + 1]
+      var bestSharp: Float = 0
+      for window in 1...2 {
+        let t0 = max(0, t - window), t1 = min(count - 1, t + window)
+        let ax = x - pathSamples[2 * t0], ay = y - pathSamples[2 * t0 + 1]
+        let bx = pathSamples[2 * t1] - x, by = pathSamples[2 * t1 + 1] - y
+        let lengthA = (ax * ax + ay * ay).squareRoot()
+        let lengthB = (bx * bx + by * by).squareRoot()
+        guard lengthA > 0.05, lengthB > 0.05 else { continue }
+        let cosAngle = max(-1, min(1, (ax * bx + ay * by) / (lengthA * lengthB)))
+        let sharp = (1 - cosAngle) * 0.5
+        if sharp > bestSharp { bestSharp = sharp }
+      }
+      sharpness[t] = bestSharp
+    }
+    return sharpness
+  }
+
+  /// Finds interior turning points (local curvature peaks) in `pathSamples`.
+  private func extractSalientCorners() -> [SalientCorner] {
+    let sampleCount = SwipeDecoder.sampleCount
+    let sharpness = pathSharpness()
+    var result: [SalientCorner] = []
+    for t in 2..<(sampleCount - 2) {
+      let value = sharpness[t]
+      // > ~45° turn and local maximum in a ±2 window.
+      guard value > 0.15,
+        value >= sharpness[t - 1], value >= sharpness[t + 1],
+        value >= sharpness[t - 2], value > sharpness[t + 2]
+      else { continue }
+      result.append(SalientCorner(x: pathSamples[2 * t], y: pathSamples[2 * t + 1], weight: value))
+    }
+    return result
+  }
+
+  private func elasticAlignmentFit(
+    keysStart: Int, keyCount: Int,
+    salientCorners: [SalientCorner],
+    alignWeight: Double, cornerWeight: Double
+  ) -> Double {
+    entryKeys.withUnsafeBufferPointer { buffer in
+      elasticAlignmentFit(
+        keys: UnsafeBufferPointer(start: buffer.baseAddress! + keysStart, count: keyCount),
+        salientCorners: salientCorners,
+        alignWeight: alignWeight, cornerWeight: cornerWeight
+      )
+    }
+  }
+
+  /// Minimum total squared distance of a monotonic alignment of `(targetX, targetY)` onto
+  /// `samples`, anchoring the first target at sample 0 and the last target at the final sample.
+  private static func monotonicAlignmentTotal(
+    targetX: [Float], targetY: [Float], samples: UnsafePointer<Float>, sampleCount: Int
+  ) -> Double {
+    let keyCount = targetX.count
+    guard keyCount >= 2, sampleCount >= 2 else { return 0 }
+    var previous = [Float](repeating: .infinity, count: sampleCount)
+    var current = [Float](repeating: .infinity, count: sampleCount)
+    do {
+      let dx = samples[0] - targetX[0], dy = samples[1] - targetY[0]
+      previous[0] = dx * dx + dy * dy
+    }
+    if keyCount > 2 {
+      for j in 1..<(keyCount - 1) {
+        let kx = targetX[j], ky = targetY[j]
+        var runningMin: Float = .infinity
+        for t in 0..<sampleCount {
+          if previous[t] < runningMin { runningMin = previous[t] }
+          let dx = samples[2 * t] - kx, dy = samples[2 * t + 1] - ky
+          current[t] = runningMin + dx * dx + dy * dy
+        }
+        swap(&previous, &current)
+      }
+    }
+    let lastIndex = 2 * (sampleCount - 1)
+    let endDX = samples[lastIndex] - targetX[keyCount - 1]
+    let endDY = samples[lastIndex + 1] - targetY[keyCount - 1]
+    var bestBeforeEnd: Float = .infinity
+    for t in 0..<sampleCount where previous[t] < bestBeforeEnd { bestBeforeEnd = previous[t] }
+    return Double(bestBeforeEnd + endDX * endDX + endDY * endDY)
+  }
+
+  /// Exact Viterbi monotonic alignment of `keys` onto the 32 resampled path frames, plus
+  /// corner-coverage penalty for unexplained sharp turns in the path.
+  private func elasticAlignmentFit(
+    keys: UnsafeBufferPointer<UInt8>,
+    salientCorners: [SalientCorner],
+    alignWeight: Double, cornerWeight: Double
+  ) -> Double {
+    let keyCount = keys.count
+    guard keyCount >= 2 else { return 0 }
+    let cut = Float(parameters.cornerCut)
+    var targetX = [Float](repeating: 0, count: keyCount)
+    var targetY = [Float](repeating: 0, count: keyCount)
+    for j in 0..<keyCount {
+      let keyIndex = Int(keys[j])
+      let x = keyX[keyIndex], y = keyY[keyIndex]
+      if cut > 0, j > 0, j < keyCount - 1 {
+        let before = Int(keys[j - 1]), after = Int(keys[j + 1])
+        let inX = keyX[before] - x, inY = keyY[before] - y
+        let outX = keyX[after] - x, outY = keyY[after] - y
+        let inLength = (inX * inX + inY * inY).squareRoot()
+        let outLength = (outX * outX + outY * outY).squareRoot()
+        if inLength > 0, outLength > 0 {
+          let reach = cut * min(inLength, outLength)
+          let fromX = x + inX * (reach / inLength), fromY = y + inY * (reach / inLength)
+          let toX = x + outX * (reach / outLength), toY = y + outY * (reach / outLength)
+          targetX[j] = 0.25 * fromX + 0.5 * x + 0.25 * toX
+          targetY[j] = 0.25 * fromY + 0.5 * y + 0.25 * toY
+          continue
+        }
+      }
+      targetX[j] = x
+      targetY[j] = y
+    }
+    let alignTotal = SwipeDecoder.monotonicAlignmentTotal(
+      targetX: targetX, targetY: targetY, samples: pathSamples, sampleCount: SwipeDecoder.sampleCount
+    )
+    var cornerMiss: Double = 0
+    if !salientCorners.isEmpty, cornerWeight > 0 {
+      for corner in salientCorners {
+        var nearestSq: Float = .infinity
+        for j in 0..<keyCount {
+          let dx = corner.x - targetX[j], dy = corner.y - targetY[j]
+          let d2 = dx * dx + dy * dy
+          if d2 < nearestSq { nearestSq = d2 }
+        }
+        let excess = max(0, nearestSq - 0.12)
+        cornerMiss += Double(corner.weight * excess)
+      }
+    }
+    return -(alignWeight * alignTotal + cornerWeight * cornerMiss)
   }
 
   // MARK: Index
@@ -287,6 +599,13 @@ final class SwipeDecoder {
   private func template(for entry: Entry) {
     let count = Int(entry.keyCount)
     let start = Int(entry.keysStart)
+    entryKeys.withUnsafeBufferPointer { keys in
+      template(forKeys: UnsafeBufferPointer(start: keys.baseAddress! + start, count: count))
+    }
+  }
+
+  private func template(forKeys keys: UnsafeBufferPointer<UInt8>) {
+    let count = keys.count
     let cut = Float(parameters.cornerCut)
     var written = 0
     @inline(__always) func add(_ x: Float, _ y: Float) {
@@ -294,28 +613,26 @@ final class SwipeDecoder {
       corners[2 * written + 1] = y
       written += 1
     }
-    entryKeys.withUnsafeBufferPointer { keys in
-      for index in 0..<count {
-        let key = Int(keys[start + index])
-        let x = keyX[key], y = keyY[key]
-        guard cut > 0, index > 0, index < count - 1 else {
-          add(x, y)
-          continue
-        }
-        let before = Int(keys[start + index - 1]), after = Int(keys[start + index + 1])
-        let inX = keyX[before] - x, inY = keyY[before] - y
-        let outX = keyX[after] - x, outY = keyY[after] - y
-        let reach = cut * min((inX * inX + inY * inY).squareRoot(), (outX * outX + outY * outY).squareRoot())
-        let inScale = reach / (inX * inX + inY * inY).squareRoot()
-        let outScale = reach / (outX * outX + outY * outY).squareRoot()
-        let fromX = x + inX * inScale, fromY = y + inY * inScale
-        let toX = x + outX * outScale, toY = y + outY * outScale
-        // A quadratic curve from one leg to the other, pulled towards the key.
-        for step in 0...SwipeDecoder.curveSteps {
-          let t = Float(step) / Float(SwipeDecoder.curveSteps)
-          let a = (1 - t) * (1 - t), b = 2 * t * (1 - t), c = t * t
-          add(a * fromX + b * x + c * toX, a * fromY + b * y + c * toY)
-        }
+    for index in 0..<count {
+      let key = Int(keys[index])
+      let x = keyX[key], y = keyY[key]
+      guard cut > 0, index > 0, index < count - 1 else {
+        add(x, y)
+        continue
+      }
+      let before = Int(keys[index - 1]), after = Int(keys[index + 1])
+      let inX = keyX[before] - x, inY = keyY[before] - y
+      let outX = keyX[after] - x, outY = keyY[after] - y
+      let reach = cut * min((inX * inX + inY * inY).squareRoot(), (outX * outX + outY * outY).squareRoot())
+      let inScale = reach / (inX * inX + inY * inY).squareRoot()
+      let outScale = reach / (outX * outX + outY * outY).squareRoot()
+      let fromX = x + inX * inScale, fromY = y + inY * inScale
+      let toX = x + outX * outScale, toY = y + outY * outScale
+      // A quadratic curve from one leg to the other, pulled towards the key.
+      for step in 0...SwipeDecoder.curveSteps {
+        let t = Float(step) / Float(SwipeDecoder.curveSteps)
+        let a = (1 - t) * (1 - t), b = 2 * t * (1 - t), c = t * t
+        add(a * fromX + b * x + c * toX, a * fromY + b * y + c * toY)
       }
     }
     _ = SwipeDecoder.resample(corners, count: written, into: templateSamples)
