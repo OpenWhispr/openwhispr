@@ -250,17 +250,21 @@ describe('transcript search index upkeep', () => {
     expect(indexedCount(db)).toBe(0);
   });
 
-  it('appendSegments makes each live line findable, in transcript order', () => {
+  it('live lines are indexed once the meeting ends, not on each append', () => {
     const { repo, db } = createMemoryRepository();
     const note = createNote(db);
+    repo.replaceSegments(note.id, [segment('An earlier recording about zebras.', 0)]);
+
     repo.appendSegments(note.id, [segment('Second line about wombats.', 1)]);
     repo.appendSegments(note.id, [segment('First line about aardvarks.', 0)]);
 
+    expect(found(repo, 'zebra')).toEqual([]);
+    expect(found(repo, 'wombat')).toEqual([]);
+
+    expect(repo.indexTranscriptsForSearch(10)).toBe(1);
+
     expect(found(repo, 'aardvark')).toEqual([note.id]);
     expect(found(repo, 'wombat')).toEqual([note.id]);
-    expect(indexedText(db, note.id)).toBe(
-      'First line about aardvarks.\nSecond line about wombats.',
-    );
   });
 
   it('applyRemoteTranscript indexes a pulled transcript and replaces the local one', () => {

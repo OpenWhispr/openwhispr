@@ -1856,7 +1856,10 @@ export class LocalNotesRepository implements NotesRepository {
       for (const batch of inBatches(rows, SEGMENT_INSERT_BATCH)) {
         tx.insert(transcriptSegments).values(batch).run();
       }
-      this.indexTranscript(tx, noteId);
+      // Rebuilding the index on every live line would cost more the longer the meeting runs.
+      // Dropping the row marks the note unindexed: the replaceSegments that ends the meeting
+      // indexes it, or the launch backfill does after a kill.
+      tx.run(sql`DELETE FROM notes_fts WHERE rowid = ${noteId}`);
     });
   }
 

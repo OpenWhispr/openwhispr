@@ -351,7 +351,9 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
   if (!auth.user || auth.isGuest) return;
   // The user asked or came back, or the connection or the session is back: notes waiting out a
   // failed push go now.
-  if (RETRIES_WAITING_NOTES.has(reason)) notesRepository.clearNotePushRetryTimes();
+  if (RETRIES_WAITING_NOTES.has(reason) && !(reason === 'foreground' && isForegroundThrottled())) {
+    notesRepository.clearNotePushRetryTimes();
+  }
   if (inFlight) {
     if (!pendingTrigger || QUEUE_PRIORITY[reason] > QUEUE_PRIORITY[pendingTrigger]) {
       pendingTrigger = reason;
