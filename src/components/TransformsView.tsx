@@ -1,5 +1,4 @@
 import {
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -58,8 +57,6 @@ import { getCachedPlatform } from "../utils/platform";
 
 interface TransformsViewProps {
   onOpenCleanupSettings: () => void;
-  createRequest?: number;
-  onCreateRequestHandled?: () => void;
 }
 
 interface TransformDraft {
@@ -99,8 +96,6 @@ const keepNextFocus = ({ relatedTarget }: FocusEvent<HTMLDivElement>) => {
 
 export default function TransformsView({
   onOpenCleanupSettings,
-  createRequest = 0,
-  onCreateRequestHandled,
 }: TransformsViewProps): ReactElement {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -146,7 +141,6 @@ export default function TransformsView({
   const [editor, setEditor] = useState<TransformDraft>(newDraft);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState({ id: "", name: "" });
-  const lastCreateRequest = useRef(0);
   const savingRef = useRef(false);
   const showWaylandManualSetup = getCachedPlatform() === "linux" && waylandXWaylandOnly;
   // With cleanup off, Settings shows the model while a shortcut (or Wayland D-Bus
@@ -170,14 +164,6 @@ export default function TransformsView({
     setEditor(draft);
     setEditorOpen(true);
   };
-
-  useEffect(() => {
-    if (createRequest > lastCreateRequest.current) {
-      openEditor(newDraft());
-      onCreateRequestHandled?.();
-    }
-    lastCreateRequest.current = createRequest;
-  }, [createRequest, onCreateRequestHandled]);
 
   const cards = useMemo(
     () =>
@@ -293,11 +279,23 @@ export default function TransformsView({
 
   return (
     <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-5 space-y-5")}>
-      <div>
-        <h2 className="text-base font-normal! tracking-normal! text-primary">
-          {t("transforms.title")}
-        </h2>
-        <p className="mt-1 text-[13px] text-secondary">{t("transforms.description")}</p>
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-base font-normal! tracking-normal! text-primary">
+            {t("transforms.title")}
+          </h2>
+          <p className="mt-1 text-[13px] text-secondary">{t("transforms.description")}</p>
+        </div>
+        {cards.length > 0 && !atTransformCap && (
+          <Button
+            size="sm"
+            onClick={() => openEditor(newDraft())}
+            className="h-8 shrink-0 gap-1.5 px-3.5 text-xs"
+          >
+            <Plus size={14} />
+            {t("transforms.newTransform")}
+          </Button>
+        )}
       </div>
 
       {isUsingHyprland && hyprlandConfigStatus && !hyprlandConfigStatus.canWrite && (

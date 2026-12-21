@@ -10,7 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
-import { cn } from "../lib/utils";
 import type { RendererImportPlan } from "../../helpers/importers/rendererImport";
 import type { CompetitorImportState, ImportEntityKey } from "./useCompetitorImport";
 
@@ -20,9 +19,6 @@ interface ImportPreviewDialogProps {
   onToggleEntity: (key: ImportEntityKey) => void;
   onConfirm: () => void;
   onClose: () => void;
-  /** Optional z-index override (e.g. `z-[70]` above onboarding window chrome). */
-  contentClassName?: string;
-  overlayClassName?: string;
 }
 
 interface EntityRowInfo {
@@ -39,8 +35,6 @@ export default function ImportPreviewDialog({
   onToggleEntity,
   onConfirm,
   onClose,
-  contentClassName,
-  overlayClassName,
 }: ImportPreviewDialogProps): React.ReactElement {
   const { t } = useTranslation();
 
@@ -289,8 +283,7 @@ export default function ImportPreviewDialog({
         onPointerDownOutside={(event) => {
           if (importing) event.preventDefault();
         }}
-        overlayClassName={overlayClassName}
-        className={cn("sm:max-w-md", contentClassName)}
+        className="sm:max-w-md"
       >
         {body}
       </DialogContent>

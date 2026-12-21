@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "Language",
-      "sectionDescription": "Set interface and transcription languages independently",
       "uiLabel": "Interface language",
       "uiDescription": "Choose the language used throughout OpenWhispr's interface",
       "transcriptionLabel": "Transcription language",
-      "transcriptionDescription": "Choose the language you speak for more accurate transcription",
+      "transcriptionDescription": "Language you speak for dictation and note recording, or auto-detect",
       "englishVariantLabel": "English spelling (dictation)",
       "englishVariantDescription": "When English is detected, use British or American English spelling conventions for dictated transcripts.",
       "englishVariantAsTranscribed": "Keep as transcribed",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "When Chinese is detected, convert dictated transcripts to Simplified or Traditional characters. Spoken Chinese is the same either way; Whisper only returns one script.",
       "chineseScriptAsTranscribed": "Keep as transcribed",
       "chineseScriptSimplified": "Simplified (简体)",
-      "chineseScriptTraditional": "Traditional (繁體)"
+      "chineseScriptTraditional": "Traditional (繁體)",
+      "regionalTitle": "Regional spelling & script (dictation)",
+      "regionalDefault": "Default (as transcribed)"
     },
     "noteFiles": {
       "title": "Save notes as files",
@@ -80,10 +80,6 @@
       "tabs": {
         "dictation": "Dictation & Shortcuts",
         "notes": "Notes & Meetings"
-      },
-      "onboarding": {
-        "title": "Switching from another app?",
-        "description": "Bring your saved words, snippets, and settings in one click."
       },
       "entities": {
         "dictionary": "Dictionary words",
@@ -1888,7 +1884,8 @@
         "60": "1 minute",
         "900": "15 minutes"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} is not connected"
   },
   "pasteToolsInfo": {
     "checking": "Checking system capabilities...",
@@ -2016,7 +2013,7 @@
         "description": "Workspace API keys"
       },
       "general": {
-        "description": "Appearance, sounds & startup",
+        "description": "Appearance, dictation, audio & notifications",
         "label": "Preferences"
       },
       "hotkeys": {
@@ -3017,22 +3014,18 @@
       "appearance": {
         "auto": "Auto",
         "dark": "Dark",
-        "description": "Control how OpenWhispr looks",
         "light": "Light",
         "theme": "Theme",
-        "themeDescription": "Choose light, dark, or match your system",
-        "title": "Appearance"
+        "themeDescription": "Choose light, dark, or match your system"
       },
       "floatingIcon": {
-        "autoHide": "Auto-hide when idle",
-        "autoHideDescription": "Keep the icon hidden until you start dictating",
-        "startPosition": "Start position",
-        "startPositionDescription": "Where the voice recorder panel appears on screen",
+        "autoHide": "Auto-hide dictation panel",
+        "autoHideDescription": "Keep the dictation panel hidden until you start dictating",
+        "startPosition": "Dictation panel position",
+        "startPositionDescription": "Where the dictation panel appears on screen",
         "bottomRight": "Bottom Right",
         "center": "Bottom Center",
-        "bottomLeft": "Bottom Left",
-        "description": "Control when the dictation icon is visible on your screen",
-        "title": "Floating Icon"
+        "bottomLeft": "Bottom Left"
       },
       "hotkey": {
         "activationMode": "Activation Mode",
@@ -3065,33 +3058,26 @@
         "title": "Voice Assistant Shortcut",
         "description": "Speak a request and the assistant answers in its own window, using your notes, calendar, and web tools. Text you highlight first goes with it as context."
       },
-      "microphone": {
-        "description": "Select which input device to use for dictation",
-        "title": "Microphone"
-      },
       "soundEffects": {
         "dictationSounds": "Dictation sounds",
         "dictationSoundsDescription": "Play a tone when recording starts and stops",
         "pauseMedia": "Pause media",
-        "pauseMediaDescription": "Automatically pause music when dictation starts",
-        "title": "Sound Effects"
+        "pauseMediaDescription": "Automatically pause music when dictation starts"
       },
       "notifications": {
         "title": "Notifications",
         "description": "Control which notifications OpenWhispr can show",
-        "disableAll": "Disable all notifications",
-        "disableAllDescription": "Silence everything except error messages",
         "meetingDetection": "Meeting detection",
         "meetingDetectionDescription": "Notify when a meeting is detected so you can start recording",
         "ignoredApps": "Ignored apps",
-        "ignoredAppsDescription": "Meeting detection doesn't prompt when these apps use the microphone",
         "stopIgnoringApp": "Stop ignoring",
         "calendarReminders": "Calendar reminders",
-        "calendarRemindersDescription": "Notify when a scheduled meeting is about to start"
+        "calendarRemindersDescription": "Notify when a scheduled meeting is about to start",
+        "allowAll": "Allow notifications",
+        "allowAllDescription": "Show desktop notifications for meetings and calendar reminders",
+        "allowAllMutedDescription": "All notifications are silenced except critical errors"
       },
       "clipboard": {
-        "title": "Clipboard",
-        "autoPaste": "Automatic pasting",
         "autoPasteDescription": "Automatically paste transcribed text into the active app when dictation finishes",
         "keepInClipboard": "Keep transcription in clipboard",
         "keepInClipboardDescription": "Keep dictated text in your clipboard so you can paste it manually if needed"
@@ -3099,8 +3085,6 @@
       "startup": {
         "launchAtLogin": "Launch at login",
         "launchAtLoginDescription": "Start OpenWhispr in the background when you log in",
-        "title": "Startup",
-        "description": "Control how OpenWhispr behaves when it launches",
         "startMinimized": "Start minimized",
         "startMinimizedDescription": "Launch without showing the control panel window",
         "needsApproval": {
@@ -3254,8 +3238,39 @@
       },
       "transformHotkeys": {
         "title": "Rewrite Shortcuts",
-        "description": "Active shortcuts assigned to rewrites in Writing.",
-        "manage": "Manage in Writing"
+        "description": "Active shortcuts assigned to your rewrites.",
+        "manage": "Manage in Rewrites"
+      },
+      "app": {
+        "title": "Appearance & Startup",
+        "description": "Theme, interface language, and how OpenWhispr launches"
+      },
+      "dictation": {
+        "title": "Dictation",
+        "description": "Spoken language, how transcripts land, and the dictation panel",
+        "afterDictation": "After dictation",
+        "modePaste": "Paste at cursor",
+        "modeCopy": "Copy to clipboard",
+        "modeHistory": "History only",
+        "afterDictationCopyDescription": "Copy transcribed text to your clipboard so you can paste it manually",
+        "afterDictationHistoryDescription": "Save to dictation history without pasting or changing your clipboard",
+        "fixInPermissions": "Fix in Permissions",
+        "openPermissions": "Open Permissions",
+        "openDictionary": "Open Dictionary",
+        "autoLearnRequiresPaste": "Only active when After dictation is set to Paste at cursor.",
+        "pasteNeedsAccessibility": "Accessibility permission is required for automatic pasting.",
+        "pasteNeedsWtype": "Automatic pasting on this Wayland desktop requires wtype.",
+        "pasteNeedsWlCopy": "Automatic pasting on this Wayland desktop requires wl-clipboard (wl-copy).",
+        "pasteNeedsWayland": "Automatic pasting on Wayland requires additional setup.",
+        "pasteNeedsNixOs": "Automatic pasting on NixOS requires ydotool and /dev/uinput configuration.",
+        "pasteNeedsX11": "Automatic pasting on Linux requires xdotool.",
+        "historyDisabledWarning": "Data retention is turned off, so dictations will not be saved to history.",
+        "historyLockedByOrg": "Local dictation history is turned off by your organization, so dictations will not be saved.",
+        "openPrivacyData": "Open Privacy & Data"
+      },
+      "audio": {
+        "title": "Audio",
+        "description": "Microphone input, dictation feedback cues, and media playback"
       }
     },
     "permissions": {
@@ -3319,7 +3334,8 @@
       "lastSynced": "Last synced {{time}}",
       "minutesAgo": "{{count}}m ago",
       "saveDiscarded": "Save discarded dictations",
-      "saveDiscardedDescription": "When you cancel a dictation with Escape, keep its audio in history so you can recover it. Requires data and audio retention to be on."
+      "saveDiscardedDescription": "When you cancel a dictation with Escape, keep its audio in history so you can recover it. Requires data and audio retention to be on.",
+      "audioRetentionDuration": "Keep audio for"
     },
     "prompts": {
       "description": "View, customize, and test the unified system prompt that powers text cleanup and instruction detection",
@@ -4195,7 +4211,10 @@
     "chat": "Chat",
     "collapse": "Collapse sidebar",
     "expand": "Expand sidebar",
-    "writing": "Writing"
+    "dictionary": "Dictionary",
+    "snippets": "Snippets",
+    "toneStyle": "Tone & Style",
+    "transforms": "Rewrites"
   },
   "insights": {
     "title": "Insights",
@@ -5625,8 +5644,6 @@
     "exportFailed": "Export failed",
     "editWord": "Edit {{word}}",
     "noMatches": "No matches — press Enter to add \"{{word}}\"",
-    "tabDictionary": "Dictionary",
-    "tabSnippets": "Snippets",
     "snippets": {
       "title": "Snippets",
       "edit": "Edit {{trigger}}",
@@ -8139,12 +8156,6 @@
       "strangerInTokyo": "In Tokyo",
       "yourNeighbor": "Neighbor",
       "anotherGhost": "A ghost"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "Rewrites",
-      "toneStyle": "Tone & Style"
     }
   },
   "transforms": {

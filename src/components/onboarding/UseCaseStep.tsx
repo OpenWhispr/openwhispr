@@ -1,7 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { OnboardingStepHeader } from "./OnboardingShell";
 import { USE_CASE_OPTIONS } from "./useCases";
-import OnboardingImportCard from "../import/OnboardingImportCard";
 
 interface UseCaseStepProps {
   useCases: string[];
@@ -42,8 +41,6 @@ export default function UseCaseStep({
           the card hugs its text instead of being pinned to a height.
           px-1/py-1 leaves room for the focus ring inside the scroll box. */}
       <div className="onboarding-shell-scroll mx-auto mt-5 flex w-full max-w-md min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1 py-1">
-        <OnboardingImportCard />
-
         {USE_CASE_OPTIONS.map(({ id }) => {
           const selected = useCases.includes(id);
           return (

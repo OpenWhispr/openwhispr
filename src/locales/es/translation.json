@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "Idioma",
-      "sectionDescription": "Configura por separado el idioma de la interfaz y de la transcripción",
       "uiLabel": "Idioma de la interfaz",
       "uiDescription": "Elige el idioma usado en la interfaz de OpenWhispr",
       "transcriptionLabel": "Idioma de transcripción",
-      "transcriptionDescription": "Elige el idioma que hablas para mejorar la precisión",
+      "transcriptionDescription": "Idioma que hablas para dictado y grabación de notas, o detección automática",
       "englishVariantLabel": "Ortografía en inglés (dictado)",
       "englishVariantDescription": "Cuando se detecte inglés, usar la ortografía del inglés británico o estadounidense en las transcripciones dictadas.",
       "englishVariantAsTranscribed": "Mantener como se transcribió",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "Cuando se detecte chino, convierte las transcripciones dictadas a caracteres simplificados o tradicionales. El chino hablado suena igual; Whisper solo devuelve una escritura.",
       "chineseScriptAsTranscribed": "Mantener como se transcribió",
       "chineseScriptSimplified": "Simplificado (简体)",
-      "chineseScriptTraditional": "Tradicional (繁體)"
+      "chineseScriptTraditional": "Tradicional (繁體)",
+      "regionalTitle": "Ortografía y escritura regional (dictado)",
+      "regionalDefault": "Predeterminado (tal como se transcribe)"
     },
     "noteFiles": {
       "title": "Guardar notas como archivos",
@@ -80,10 +80,6 @@
       "tabs": {
         "dictation": "Dictado y atajos",
         "notes": "Notas y reuniones"
-      },
-      "onboarding": {
-        "title": "¿Cambias desde otra app?",
-        "description": "Trae tus palabras, fragmentos y ajustes en un clic."
       },
       "entities": {
         "dictionary": "Palabras del diccionario",
@@ -1846,7 +1842,8 @@
         "60": "1 minuto",
         "900": "15 minutos"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} no está conectado"
   },
   "pasteToolsInfo": {
     "checking": "Verificando capacidades del sistema...",
@@ -1974,7 +1971,7 @@
         "description": "Claves API del espacio de trabajo"
       },
       "general": {
-        "description": "Apariencia, sonidos e inicio",
+        "description": "Apariencia, dictado, audio y notificaciones",
         "label": "Preferencias"
       },
       "hotkeys": {
@@ -2297,19 +2294,15 @@
       "appearance": {
         "auto": "Auto",
         "dark": "Oscuro",
-        "description": "Controla el aspecto de OpenWhispr",
         "light": "Claro",
         "theme": "Tema",
-        "themeDescription": "Elige claro, oscuro o según tu sistema",
-        "title": "Apariencia"
+        "themeDescription": "Elige claro, oscuro o según tu sistema"
       },
       "floatingIcon": {
-        "autoHide": "Ocultar automáticamente cuando está inactivo",
-        "autoHideDescription": "Mantén el ícono oculto hasta que comiences a dictar",
-        "description": "Controla cuándo es visible el ícono de dictado en tu pantalla",
-        "title": "Ícono flotante",
-        "startPosition": "Posición inicial",
-        "startPositionDescription": "Dónde aparece el panel de grabación de voz en la pantalla",
+        "autoHide": "Ocultar automáticamente el panel de dictado",
+        "autoHideDescription": "Mantener el panel de dictado oculto hasta que empieces a dictar",
+        "startPosition": "Posición del panel de dictado",
+        "startPositionDescription": "Dónde aparece el panel de dictado en la pantalla",
         "bottomRight": "Inferior derecha",
         "center": "Inferior centro",
         "bottomLeft": "Inferior izquierda"
@@ -2345,33 +2338,26 @@
         "title": "Atajo del asistente de voz",
         "description": "Di una solicitud y el asistente responde en su propia ventana, usando tus notas, calendario y herramientas web. El texto que resaltes antes se envía con ella como contexto."
       },
-      "microphone": {
-        "description": "Selecciona qué dispositivo de entrada usar para dictado",
-        "title": "Micrófono"
-      },
       "soundEffects": {
         "dictationSounds": "Sonidos de dictado",
         "dictationSoundsDescription": "Reproduce un tono al iniciar y detener la grabación",
         "pauseMedia": "Pausar multimedia",
-        "pauseMediaDescription": "Pausar la música automáticamente al iniciar el dictado",
-        "title": "Efectos de sonido"
+        "pauseMediaDescription": "Pausar la música automáticamente al iniciar el dictado"
       },
       "notifications": {
         "title": "Notificaciones",
         "description": "Controla qué notificaciones puede mostrar OpenWhispr",
-        "disableAll": "Desactivar todas las notificaciones",
-        "disableAllDescription": "Silenciar todo excepto los mensajes de error",
         "meetingDetection": "Detección de reuniones",
         "meetingDetectionDescription": "Notificar cuando se detecta una reunión para iniciar la grabación",
         "ignoredApps": "Apps ignoradas",
-        "ignoredAppsDescription": "La detección de reuniones no avisa cuando estas apps usan el micrófono",
         "stopIgnoringApp": "Dejar de ignorar",
         "calendarReminders": "Recordatorios del calendario",
-        "calendarRemindersDescription": "Notificar cuando una reunión programada está a punto de comenzar"
+        "calendarRemindersDescription": "Notificar cuando una reunión programada está a punto de comenzar",
+        "allowAll": "Permitir notificaciones",
+        "allowAllDescription": "Mostrar notificaciones de escritorio para reuniones y recordatorios de calendario",
+        "allowAllMutedDescription": "Todas las notificaciones están silenciadas excepto los errores críticos"
       },
       "clipboard": {
-        "title": "Portapapeles",
-        "autoPaste": "Pegado automático",
         "autoPasteDescription": "Pegar automáticamente el texto transcrito en la aplicación activa al finalizar el dictado",
         "keepInClipboard": "Mantener transcripción en el portapapeles",
         "keepInClipboardDescription": "Mantener el texto dictado en el portapapeles para poder pegarlo manualmente si es necesario"
@@ -2379,8 +2365,6 @@
       "startup": {
         "launchAtLogin": "Abrir al iniciar sesión",
         "launchAtLoginDescription": "Inicia OpenWhispr en segundo plano al iniciar sesión",
-        "title": "Inicio",
-        "description": "Controla el comportamiento de OpenWhispr al iniciar",
         "startMinimized": "Iniciar minimizado",
         "startMinimizedDescription": "Iniciar sin mostrar la ventana del panel de control",
         "needsApproval": {
@@ -2534,8 +2518,39 @@
       },
       "transformHotkeys": {
         "title": "Atajos de reescrituras",
-        "description": "Atajos activos asignados a reescrituras en Escritura.",
-        "manage": "Gestionar en Escritura"
+        "description": "Atajos activos asignados a tus reescrituras.",
+        "manage": "Gestionar en Reescrituras"
+      },
+      "app": {
+        "title": "Apariencia e inicio",
+        "description": "Tema, idioma de la interfaz y comportamiento al iniciar OpenWhispr"
+      },
+      "dictation": {
+        "title": "Dictado",
+        "description": "Idioma hablado, entrega de transcripciones y panel de dictado",
+        "afterDictation": "Después de dictar",
+        "modePaste": "Pegar en el cursor",
+        "modeCopy": "Copiar al portapapeles",
+        "modeHistory": "Solo historial",
+        "afterDictationCopyDescription": "Copia el texto transcrito al portapapeles para pegarlo manualmente",
+        "afterDictationHistoryDescription": "Guarda en el historial de dictado sin pegar ni modificar el portapapeles",
+        "fixInPermissions": "Corregir en Permisos",
+        "openPermissions": "Abrir Permisos",
+        "openDictionary": "Abrir diccionario",
+        "autoLearnRequiresPaste": "Solo activo cuando «Después de dictar» está en «Pegar en el cursor».",
+        "pasteNeedsAccessibility": "Se requiere el permiso de Accesibilidad para el pegado automático.",
+        "pasteNeedsWtype": "El pegado automático en este escritorio Wayland requiere wtype.",
+        "pasteNeedsWlCopy": "El pegado automático en este escritorio Wayland requiere wl-clipboard (wl-copy).",
+        "pasteNeedsWayland": "El pegado automático en Wayland requiere configuración adicional.",
+        "pasteNeedsNixOs": "El pegado automático en NixOS requiere configurar ydotool y /dev/uinput.",
+        "pasteNeedsX11": "El pegado automático en Linux requiere xdotool.",
+        "historyDisabledWarning": "La retención de datos está desactivada, por lo que los dictados no se guardarán en el historial.",
+        "historyLockedByOrg": "Tu organización desactivó el historial local de dictado, por lo que los dictados no se guardarán.",
+        "openPrivacyData": "Abrir Privacidad y datos"
+      },
+      "audio": {
+        "title": "Audio",
+        "description": "Micrófono, tonos de dictado y reproducción multimedia"
       }
     },
     "permissions": {
@@ -2599,7 +2614,8 @@
       "audioStorageHistoryFiles": "{{count}} archivos en este historial, {{size}}",
       "audioStorageHistoryEmpty": "No hay archivos de audio en este historial",
       "clearHistoryAudio": "Eliminar audio",
-      "clearAllAudioConfirm": "¿Eliminar todos los archivos de audio almacenados? Esta acción no se puede deshacer."
+      "clearAllAudioConfirm": "¿Eliminar todos los archivos de audio almacenados? Esta acción no se puede deshacer.",
+      "audioRetentionDuration": "Conservar audio durante"
     },
     "prompts": {
       "description": "Visualiza, personaliza y prueba el prompt de sistema unificado que impulsa la corrección de texto y la detección de instrucciones",
@@ -5094,8 +5110,6 @@
     "exportFailed": "Error al exportar",
     "editWord": "Editar {{word}}",
     "noMatches": "Sin coincidencias — pulsa Enter para añadir \"{{word}}\"",
-    "tabDictionary": "Diccionario",
-    "tabSnippets": "Snippets",
     "snippets": {
       "title": "Snippets",
       "edit": "Editar {{trigger}}",
@@ -5536,7 +5550,10 @@
     "chat": "Chat",
     "collapse": "Contraer barra lateral",
     "expand": "Expandir barra lateral",
-    "writing": "Escritura"
+    "dictionary": "Diccionario",
+    "snippets": "Snippets",
+    "toneStyle": "Tono y estilo",
+    "transforms": "Reescrituras"
   },
   "chat": {
     "answering": "Respondiendo…",
@@ -8163,12 +8180,6 @@
       "strangerInTokyo": "En Tokio",
       "yourNeighbor": "Tu vecino",
       "anotherGhost": "Un fantasma"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "Reescrituras",
-      "toneStyle": "Tono y estilo"
     }
   },
   "transforms": {

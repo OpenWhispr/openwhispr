@@ -14,8 +14,6 @@ import {
   FolderOpen,
   LogOut,
   UserCircle,
-  Sun,
-  Moon,
   Monitor,
   Cloud,
   Key,
@@ -25,11 +23,6 @@ import {
   Sparkles,
   AlertTriangle,
   Loader2,
-  CircleCheck,
-  CircleX,
-  RotateCw,
-  BookOpen,
-  Copy,
   Trash2,
 } from "./icons";
 import { useAuth } from "../hooks/useAuth";
@@ -42,10 +35,7 @@ import { checkoutErrorDescriptionKey } from "../lib/billingPortalError";
 import { useBillingPortal } from "../hooks/useBillingPortal";
 import { usePersonalPlanBilling } from "../hooks/usePersonalPlanBilling";
 import MicPermissionWarning from "./ui/MicPermissionWarning";
-import MicrophoneSettings from "./ui/MicrophoneSettings";
 import PermissionCard from "./ui/PermissionCard";
-import PasteToolsInfo from "./ui/PasteToolsInfo";
-import NixOsPasteInfo from "./ui/NixOsPasteInfo";
 import TranscriptionModelPicker from "./TranscriptionModelPicker";
 import SelfHostedPanel from "./SelfHostedPanel";
 import {
@@ -58,7 +48,6 @@ import {
   DialogDescription,
   DialogFooter,
 } from "./ui/dialog";
-import { Alert, AlertTitle, AlertDescription } from "./ui/alert";
 import { useAutoLearnCorrections } from "../hooks/useSettings";
 import { useDialogs } from "../hooks/useDialogs";
 import { useSignOut } from "../hooks/useSignOut";
@@ -70,10 +59,6 @@ import { useSystemAudioPermission } from "../hooks/useSystemAudioPermission";
 import SystemUpdates from "./settings/SystemUpdates";
 import HotkeysSection from "./settings/HotkeysSection";
 import { getCachedPlatform } from "../utils/platform";
-import {
-  getLinuxPasteInstallCommands,
-  needsLinuxPasteToolGuidance,
-} from "../utils/linuxPasteTools";
 import { Toggle } from "./ui/toggle";
 import { FourierPilotOption } from "./settings/FourierPilotOption";
 import DeveloperSection from "./DeveloperSection";
@@ -83,18 +68,13 @@ import SpeechToTextTabs from "./settings/SpeechToTextTabs";
 import { KeepAlive } from "./settings/KeepAlive";
 import { MeetingTranscriptionPanel } from "./settings/MeetingSettings";
 import { UploadTranscriptionPanel } from "./settings/UploadSettings";
-import LanguageSelector from "./ui/LanguageSelector";
-import { UI_LANGUAGE_OPTIONS } from "../locales/uiLanguages";
 import { Skeleton } from "./ui/skeleton";
 import { useToast } from "./ui/useToast";
 import { useTheme } from "../hooks/useTheme";
-import type {
-  ChineseScriptPreference,
-  EnglishVariantPreference,
-  InferenceMode,
-} from "../types/electron";
+import type { InferenceMode } from "../types/electron";
 import logger from "../utils/logger";
 import {
+  SETTINGS_SELECT_CLASS,
   SettingsRow,
   SettingsPanel,
   SettingsPanelRow,
@@ -108,8 +88,11 @@ import { cn } from "./lib/utils";
 import { GRADIENT_CIRCLE } from "./ui/gradientCircle";
 import WhisperVadSettings from "./settings/WhisperVadSettings";
 import { startMigration, useMigration } from "../stores/noteStore.js";
-import ImportHubSection from "./import/ImportHubSection";
 import { syncService } from "../services/SyncService.js";
+import ImportHubSection from "./import/ImportHubSection";
+import LinuxPasteSetup from "./settings/LinuxPasteSetup";
+import PreferencesSection from "./settings/PreferencesSection";
+import type { YdotoolStatus } from "../utils/pasteReadiness";
 import { formatBytes } from "../utils/formatBytes";
 import { discardPendingLocalSetup } from "./onboarding/pendingLocalModels";
 import {
@@ -196,9 +179,6 @@ interface SettingsPageProps {
 const PERSONAL_BILLING_REQUEST: PlansBillingRequest = { kind: "personal" };
 
 const RETENTION_DAY_OPTIONS = [1, 7, 14, 30, 60, 90];
-
-const RETENTION_SELECT_CLASS =
-  "h-7 rounded border border-default/70 bg-surface-secondary/80 px-2.5 text-xs font-medium text-primary shadow-sm hover:border-hover hover:bg-surface-primary/70 focus:outline-none focus:ring-2 focus:ring-focus/30 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-200";
 
 const noop = () => {};
 
@@ -630,6 +610,7 @@ export default function SettingsPage({
 }: SettingsPageProps) {
   const registryVersion = useRegistryVersion();
   const navigationSection = useStore(navigation, (state) => state.section ?? "general");
+  const openVocabulary = useStore(navigation, (state) => state.openVocabulary);
   const activeSection = shownSection ?? navigationSection;
   // Stable children still isolate hidden panels from unrelated page renders.
   const speechPanels = useMemo(
@@ -859,45 +840,68 @@ export default function SettingsPage({
     );
   };
 
-  // Wayland paste tool status for diagnostics.
-  const [ydotoolStatus, setYdotoolStatus] = useState<{
-    isLinux: boolean;
-    isWayland: boolean;
-    hasYdotool: boolean;
-    hasYdotoold: boolean;
-    hasWtype: boolean;
-    hasWlCopy: boolean;
-    daemonRunning: boolean;
-    hasService: boolean;
-    hasUinput: boolean;
-    hasUdevRule: boolean;
-    hasGroup: boolean;
-    isKde: boolean;
-    isWlroots: boolean;
-    isCosmic: boolean;
-    requiresWlCopy: boolean;
-    isNixOS: boolean;
-  } | null>(null);
-  const [ydotoolGuideKey, setYdotoolGuideKey] = useState<string | null>(null);
+  // Wayland paste tool status for diagnostics (shared between Preferences readiness warning and Permissions).
+  const [ydotoolStatus, setYdotoolStatus] = useState<YdotoolStatus | null>(null);
+  const [ydotoolError, setYdotoolError] = useState(false);
 
   const ydotoolRequest = useRef(0);
   const refreshYdotoolStatus = useCallback(async () => {
     const request = ++ydotoolRequest.current;
     try {
       const status = await window.electronAPI?.getYdotoolStatus?.();
-      if (status && request === ydotoolRequest.current) setYdotoolStatus(status);
-    } catch {}
+      if (request !== ydotoolRequest.current) return;
+      if (status) {
+        setYdotoolStatus(status);
+        setYdotoolError(false);
+      }
+    } catch {
+      if (request === ydotoolRequest.current) setYdotoolError(true);
+    }
   }, []);
 
+  const checkPasteToolsAvailability = permissionsHook.checkPasteToolsAvailability;
   useEffect(() => {
-    if (activeSection === "general" && getCachedPlatform() === "linux") {
+    if (
+      (activeSection === "general" || activeSection === "privacyData") &&
+      getCachedPlatform() === "linux"
+    ) {
       void refreshYdotoolStatus();
+      void checkPasteToolsAvailability?.();
     }
     const requests = ydotoolRequest;
     return () => {
       ++requests.current;
     };
-  }, [activeSection, refreshYdotoolStatus]);
+  }, [activeSection, refreshYdotoolStatus, checkPasteToolsAvailability]);
+
+  const permissionsSectionRef = useRef<HTMLDivElement | null>(null);
+  const dataRetentionSectionRef = useRef<HTMLDivElement | null>(null);
+  const scrolledSubTabRef = useRef<string | null>(null);
+  const linuxDiagnosticsSettled =
+    getCachedPlatform() !== "linux" ||
+    ((ydotoolStatus !== null || ydotoolError) && permissionsHook.pasteToolsInfo !== null);
+  useEffect(() => {
+    if (activeSection !== "privacyData") {
+      scrolledSubTabRef.current = null;
+      return;
+    }
+    if (initialSubTab === "permissions") {
+      const key = linuxDiagnosticsSettled ? "permissions:ready" : "permissions:initial";
+      if (scrolledSubTabRef.current === "permissions:ready" || scrolledSubTabRef.current === key) {
+        return;
+      }
+      scrolledSubTabRef.current = key;
+      permissionsSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (initialSubTab === "dataRetention") {
+      if (scrolledSubTabRef.current === "dataRetention") return;
+      scrolledSubTabRef.current = "dataRetention";
+      dataRetentionSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      return;
+    }
+    scrolledSubTabRef.current = null;
+  }, [activeSection, initialSubTab, linuxDiagnosticsSettled]);
 
   const { theme, setTheme } = useTheme();
   const usage = useUsage();
@@ -1076,7 +1080,7 @@ export default function SettingsPage({
   const [noteFilesRebuilding, setNoteFilesRebuilding] = useState(false);
 
   useEffect(() => {
-    if (activeSection !== "general" || !noteFilesEnabled) return;
+    if (activeSection !== "system" || !noteFilesEnabled) return;
     let active = true;
     window.electronAPI
       ?.noteFilesGetDefaultPath?.()
@@ -1089,16 +1093,67 @@ export default function SettingsPage({
     };
   }, [activeSection, noteFilesEnabled]);
 
+  const noteFilesPickingRef = useRef(false);
+  const noteFilesToggleRequest = useRef(0);
+
   const handleNoteFilesToggle = async (enabled: boolean) => {
+    const request = ++noteFilesToggleRequest.current;
+    const previous = useSettingsStore.getState().noteFilesEnabled;
+    const currentPath = useSettingsStore.getState().noteFilesPath;
     setNoteFilesEnabled(enabled);
-    await window.electronAPI?.noteFilesSetEnabled?.(enabled, noteFilesPath || undefined);
+    try {
+      const result = await window.electronAPI?.noteFilesSetEnabled?.(
+        enabled,
+        currentPath || undefined
+      );
+      if (request !== noteFilesToggleRequest.current) return;
+      if (result && !result.success) {
+        setNoteFilesEnabled(previous);
+        toast({
+          title: t("settings.noteFiles.title"),
+          description: result.error || t("common.error"),
+          variant: "destructive",
+        });
+      }
+    } catch {
+      if (request !== noteFilesToggleRequest.current) return;
+      setNoteFilesEnabled(previous);
+      toast({
+        title: t("settings.noteFiles.title"),
+        description: t("common.error"),
+        variant: "destructive",
+      });
+    }
   };
 
   const handleNoteFilesChangePath = async () => {
-    const result = await window.electronAPI?.noteFilesPickFolder?.();
-    if (result?.canceled || !result?.path) return;
-    setNoteFilesPath(result.path);
-    await window.electronAPI?.noteFilesSetPath?.(result.path);
+    if (noteFilesPickingRef.current) return;
+    noteFilesPickingRef.current = true;
+    let previous: string | null = null;
+    try {
+      const result = await window.electronAPI?.noteFilesPickFolder?.();
+      if (result?.canceled || !result?.path) return;
+      previous = useSettingsStore.getState().noteFilesPath;
+      setNoteFilesPath(result.path);
+      const saveResult = await window.electronAPI?.noteFilesSetPath?.(result.path);
+      if (saveResult && !saveResult.success) {
+        setNoteFilesPath(previous);
+        toast({
+          title: t("settings.noteFiles.path"),
+          description: saveResult.error || t("common.error"),
+          variant: "destructive",
+        });
+      }
+    } catch {
+      if (previous !== null) setNoteFilesPath(previous);
+      toast({
+        title: t("settings.noteFiles.path"),
+        description: t("common.error"),
+        variant: "destructive",
+      });
+    } finally {
+      noteFilesPickingRef.current = false;
+    }
   };
 
   const handleNoteFilesRebuild = async () => {
@@ -1112,6 +1167,12 @@ export default function SettingsPage({
           variant: "destructive",
         });
       }
+    } catch {
+      toast({
+        title: t("settings.noteFiles.rebuildError.title"),
+        description: t("settings.noteFiles.rebuildError.description"),
+        variant: "destructive",
+      });
     } finally {
       setNoteFilesRebuilding(false);
     }
@@ -1910,1025 +1971,77 @@ export default function SettingsPage({
 
       case "general":
         return (
-          <div className="space-y-6">
-            {/* Appearance */}
-            <div>
-              <SectionHeader
-                title={t("settingsPage.general.appearance.title")}
-                description={t("settingsPage.general.appearance.description")}
-              />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.appearance.theme")}
-                    description={t("settingsPage.general.appearance.themeDescription")}
-                  >
-                    <div className="inline-flex items-center gap-px p-0.5 bg-surface-secondary/60 rounded-md">
-                      {(
-                        [
-                          {
-                            value: "light",
-                            icon: Sun,
-                            label: t("settingsPage.general.appearance.light"),
-                          },
-                          {
-                            value: "dark",
-                            icon: Moon,
-                            label: t("settingsPage.general.appearance.dark"),
-                          },
-                          {
-                            value: "auto",
-                            icon: Monitor,
-                            label: t("settingsPage.general.appearance.auto"),
-                          },
-                        ] as const
-                      ).map((option) => {
-                        const Icon = option.icon;
-                        const isSelected = theme === option.value;
-                        return (
-                          <button
-                            key={option.value}
-                            onClick={() => setTheme(option.value)}
-                            className={`
-                              flex items-center gap-1 px-2.5 py-1 rounded-[5px] text-xs font-medium
-                              transition-colors duration-100
-                              ${
-                                isSelected
-                                  ? "bg-surface-primary dark:bg-surface-tertiary text-primary shadow-sm"
-                                  : "text-secondary hover:text-primary"
-                              }
-                            `}
-                          >
-                            <Icon className={`w-3 h-3 ${isSelected ? "text-brand-solid" : ""}`} />
-                            {option.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </SettingsRow>
-                </SettingsPanelRow>
-              </SettingsPanel>
-            </div>
-
-            {/* Sound Effects */}
-            <div>
-              <SectionHeader title={t("settingsPage.general.soundEffects.title")} />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.soundEffects.dictationSounds")}
-                    description={t("settingsPage.general.soundEffects.dictationSoundsDescription")}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.general.soundEffects.dictationSounds")}
-                      checked={audioCuesEnabled}
-                      onChange={setAudioCuesEnabled}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.soundEffects.pauseMedia")}
-                    description={t("settingsPage.general.soundEffects.pauseMediaDescription")}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.general.soundEffects.pauseMedia")}
-                      checked={pauseMediaOnDictation}
-                      onChange={setPauseMediaOnDictation}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-              </SettingsPanel>
-            </div>
-
-            {/* Notifications */}
-            <div>
-              <SectionHeader
-                title={t("settingsPage.general.notifications.title")}
-                description={t("settingsPage.general.notifications.description")}
-              />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.notifications.disableAll")}
-                    description={t("settingsPage.general.notifications.disableAllDescription")}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.general.notifications.disableAll")}
-                      checked={!notificationsEnabled}
-                      onChange={(v) => setNotificationsEnabled(!v)}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.notifications.meetingDetection")}
-                    description={t(
-                      "settingsPage.general.notifications.meetingDetectionDescription"
-                    )}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.general.notifications.meetingDetection")}
-                      checked={notifyMeetingDetection}
-                      onChange={setNotifyMeetingDetection}
-                      disabled={!notificationsEnabled}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-                {meetingDetectionIgnoredApps.length > 0 && (
-                  // Dimmed like the toggles above while detection is off, but
-                  // Stop ignoring stays usable so the list can still be tidied.
-                  <SettingsPanelRow
-                    className={notificationsEnabled && notifyMeetingDetection ? "" : "opacity-60"}
-                  >
-                    <p className="text-xs font-medium text-primary">
-                      {t("settingsPage.general.notifications.ignoredApps")}
-                    </p>
-                    <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">
-                      {t("settingsPage.general.notifications.ignoredAppsDescription")}
-                    </p>
-                    <ul className="mt-2 space-y-1">
-                      {meetingDetectionIgnoredApps.map((app) => (
-                        <li key={app.id} className="flex items-center justify-between gap-3">
-                          <span className="min-w-0 truncate text-xs text-primary" title={app.name}>
-                            {app.name}
-                          </span>
-                          <Button
-                            onClick={() =>
-                              setMeetingDetectionIgnoredApps(
-                                meetingDetectionIgnoredApps.filter(
-                                  (ignored) => ignored.id !== app.id
-                                )
-                              )
-                            }
-                            variant="ghost"
-                            size="sm"
-                            className="shrink-0 text-primary/70 hover:text-primary"
-                          >
-                            {t("settingsPage.general.notifications.stopIgnoringApp")}
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
-                  </SettingsPanelRow>
-                )}
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.notifications.calendarReminders")}
-                    description={t(
-                      "settingsPage.general.notifications.calendarRemindersDescription"
-                    )}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.general.notifications.calendarReminders")}
-                      checked={notifyCalendarReminders}
-                      onChange={setNotifyCalendarReminders}
-                      disabled={!notificationsEnabled}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-              </SettingsPanel>
-            </div>
-
-            {/* Clipboard */}
-            <div>
-              <SectionHeader title={t("settingsPage.general.clipboard.title")} />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.clipboard.autoPaste")}
-                    description={t("settingsPage.general.clipboard.autoPasteDescription")}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.general.clipboard.autoPaste")}
-                      checked={autoPasteEnabled}
-                      onChange={setAutoPasteEnabled}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.clipboard.keepInClipboard")}
-                    description={t("settingsPage.general.clipboard.keepInClipboardDescription")}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.general.clipboard.keepInClipboard")}
-                      checked={keepTranscriptionInClipboard}
-                      onChange={setKeepTranscriptionInClipboard}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-              </SettingsPanel>
-            </div>
-
-            {/* Save Notes as Files */}
-            <div>
-              <SectionHeader title={t("settings.noteFiles.title")} />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settings.noteFiles.title")}
-                    description={t("settings.noteFiles.description")}
-                  >
-                    <Toggle
-                      ariaLabel={t("settings.noteFiles.title")}
-                      checked={noteFilesEnabled}
-                      onChange={handleNoteFilesToggle}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-                {noteFilesEnabled && (
-                  <>
-                    <SettingsPanelRow>
-                      <SettingsRow
-                        label={t("settings.noteFiles.path")}
-                        description={
-                          <span dir="ltr" className="block break-all">
-                            {noteFilesPath || noteFilesDefaultPath || "..."}
-                          </span>
-                        }
-                      >
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs"
-                          onClick={handleNoteFilesChangePath}
-                        >
-                          {t("settings.noteFiles.changePath")}
-                        </Button>
-                      </SettingsRow>
-                    </SettingsPanelRow>
-                    <SettingsPanelRow>
-                      <SettingsRow
-                        label={t("settings.noteFiles.rebuild")}
-                        description={t("settings.noteFiles.rebuildDescription")}
-                      >
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs"
-                          disabled={noteFilesRebuilding}
-                          onClick={handleNoteFilesRebuild}
-                        >
-                          {noteFilesRebuilding ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            t("settings.noteFiles.rebuild")
-                          )}
-                        </Button>
-                      </SettingsRow>
-                    </SettingsPanelRow>
-                  </>
-                )}
-              </SettingsPanel>
-            </div>
-
-            {/* Floating Icon */}
-            <div>
-              <SectionHeader
-                title={t("settingsPage.general.floatingIcon.title")}
-                description={t("settingsPage.general.floatingIcon.description")}
-              />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.floatingIcon.autoHide")}
-                    description={t("settingsPage.general.floatingIcon.autoHideDescription")}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.general.floatingIcon.autoHide")}
-                      checked={floatingIconAutoHide}
-                      onChange={setFloatingIconAutoHide}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.floatingIcon.startPosition")}
-                    htmlFor={`${settingsId}-start-position`}
-                    description={t("settingsPage.general.floatingIcon.startPositionDescription")}
-                  >
-                    <select
-                      id={`${settingsId}-start-position`}
-                      value={panelStartPosition}
-                      onChange={(e) =>
-                        setPanelStartPosition(
-                          e.target.value as "bottom-right" | "center" | "bottom-left"
-                        )
-                      }
-                      className="h-7 rounded border border-default/70 bg-surface-secondary/80 px-2.5 text-xs font-medium text-primary shadow-sm hover:border-hover hover:bg-surface-primary/70 focus:outline-none focus:ring-2 focus:ring-focus/30 focus:ring-offset-1 transition-colors duration-200"
-                    >
-                      <option value="bottom-right">
-                        {t("settingsPage.general.floatingIcon.bottomRight")}
-                      </option>
-                      <option value="center">
-                        {t("settingsPage.general.floatingIcon.center")}
-                      </option>
-                      <option value="bottom-left">
-                        {t("settingsPage.general.floatingIcon.bottomLeft")}
-                      </option>
-                    </select>
-                  </SettingsRow>
-                </SettingsPanelRow>
-              </SettingsPanel>
-            </div>
-
-            {/* Language */}
-            <div>
-              <SectionHeader
-                title={t("settings.language.sectionTitle")}
-                description={t("settings.language.sectionDescription")}
-              />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settings.language.uiLabel")}
-                    description={t("settings.language.uiDescription")}
-                  >
-                    <LanguageSelector
-                      ariaLabel={t("settings.language.uiLabel")}
-                      value={uiLanguage}
-                      onChange={setUiLanguage}
-                      options={UI_LANGUAGE_OPTIONS}
-                      className="min-w-32"
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settings.language.transcriptionLabel")}
-                    description={t("settings.language.transcriptionDescription")}
-                  >
-                    <LanguageSelector
-                      ariaLabel={t("settings.language.transcriptionLabel")}
-                      value={preferredLanguage}
-                      onChange={(value) =>
-                        updateTranscriptionSettings({ preferredLanguage: value })
-                      }
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-                {preferredLanguage === "auto" && (
-                  <>
-                    <SettingsPanelRow>
-                      <SettingsRow
-                        label={t("settings.language.englishVariantLabel")}
-                        description={t("settings.language.englishVariantDescription")}
-                      >
-                        <select
-                          className={`${RETENTION_SELECT_CLASS} w-44`}
-                          aria-label={t("settings.language.englishVariantLabel")}
-                          value={englishVariantPreference}
-                          onChange={(event) =>
-                            updateTranscriptionSettings({
-                              englishVariantPreference: event.target
-                                .value as EnglishVariantPreference,
-                            })
-                          }
-                        >
-                          <option value="as-transcribed">
-                            {t("settings.language.englishVariantAsTranscribed")}
-                          </option>
-                          <option value="en-GB">
-                            {t("settings.language.englishVariantBritish")}
-                          </option>
-                          <option value="en-US">
-                            {t("settings.language.englishVariantAmerican")}
-                          </option>
-                        </select>
-                      </SettingsRow>
-                    </SettingsPanelRow>
-                    <SettingsPanelRow>
-                      <SettingsRow
-                        label={t("settings.language.chineseScriptLabel")}
-                        description={t("settings.language.chineseScriptDescription")}
-                      >
-                        <select
-                          className={`${RETENTION_SELECT_CLASS} w-44`}
-                          aria-label={t("settings.language.chineseScriptLabel")}
-                          value={chineseScriptPreference}
-                          onChange={(event) =>
-                            updateTranscriptionSettings({
-                              chineseScriptPreference: event.target
-                                .value as ChineseScriptPreference,
-                            })
-                          }
-                        >
-                          <option value="as-transcribed">
-                            {t("settings.language.chineseScriptAsTranscribed")}
-                          </option>
-                          <option value="simplified">
-                            {t("settings.language.chineseScriptSimplified")}
-                          </option>
-                          <option value="traditional">
-                            {t("settings.language.chineseScriptTraditional")}
-                          </option>
-                        </select>
-                      </SettingsRow>
-                    </SettingsPanelRow>
-                  </>
-                )}
-              </SettingsPanel>
-            </div>
-
-            {/* Startup */}
-            <div>
-              <SectionHeader
-                title={t("settingsPage.general.startup.title")}
-                description={t("settingsPage.general.startup.description")}
-              />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.startup.launchAtLogin")}
-                    description={t("settingsPage.general.startup.launchAtLoginDescription")}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.general.startup.launchAtLogin")}
-                      checked={autoStartEnabled}
-                      onChange={(checked: boolean) => handleAutoStartChange(checked)}
-                      disabled={autoStartLoading}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-                {autoStartNeedsApproval && (
-                  <SettingsPanelRow>
-                    <Alert variant="warning">
-                      <AlertTriangle className="h-4 w-4" />
-                      <AlertTitle>
-                        {t("settingsPage.general.startup.needsApproval.title")}
-                      </AlertTitle>
-                      <AlertDescription className="space-y-2">
-                        <p>{t("settingsPage.general.startup.needsApproval.description")}</p>
-                        <Button
-                          onClick={() => void window.electronAPI?.openLoginItemsSettings?.()}
-                          variant="outline"
-                          size="sm"
-                        >
-                          {t("settingsPage.general.startup.needsApproval.action")}
-                        </Button>
-                      </AlertDescription>
-                    </Alert>
-                  </SettingsPanelRow>
-                )}
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.general.startup.startMinimized")}
-                    description={t("settingsPage.general.startup.startMinimizedDescription")}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.general.startup.startMinimized")}
-                      checked={startMinimized}
-                      onChange={setStartMinimized}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-              </SettingsPanel>
-            </div>
-
-            {/* Microphone */}
-            <div>
-              <SectionHeader
-                title={t("settingsPage.general.microphone.title")}
-                description={t("settingsPage.general.microphone.description")}
-              />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <MicrophoneSettings
-                    microphoneSelectionMode={microphoneSelectionMode}
-                    selectedMicDeviceId={selectedMicDeviceId}
-                    selectedMicDeviceLabel={selectedMicDeviceLabel}
-                    micWarmHoldSeconds={micWarmHoldSeconds}
-                    onSelectionModeChange={setMicrophoneSelectionMode}
-                    onDeviceSelect={setSelectedMicDevice}
-                    onMicWarmHoldSecondsChange={setMicWarmHoldSeconds}
-                  />
-                </SettingsPanelRow>
-              </SettingsPanel>
-            </div>
-
-            {/* Dictionary */}
-            <div>
-              <SectionHeader
-                title={t("settingsPage.dictionary.autoLearnTitle", {
-                  defaultValue: "Auto-learn from corrections",
-                })}
-              />
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("settingsPage.dictionary.autoLearnTitle", {
-                      defaultValue: "Auto-learn from corrections",
-                    })}
-                    description={t("settingsPage.dictionary.autoLearnDescription", {
-                      defaultValue:
-                        "When you correct a transcription in the target app, the corrected word is automatically added to your dictionary.",
-                    })}
-                  >
-                    <Toggle
-                      ariaLabel={t("settingsPage.dictionary.autoLearnTitle")}
-                      checked={autoLearnCorrections}
-                      onChange={setAutoLearnCorrections}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-              </SettingsPanel>
-            </div>
-
-            {/* Wayland Paste Diagnostics — only on Linux + Wayland */}
-            {ydotoolStatus?.isLinux && ydotoolStatus?.isWayland && (
-              <div>
-                <SectionHeader
-                  title={t("settingsPage.general.waylandPaste.title", {
-                    defaultValue: "Wayland Paste Setup",
-                  })}
-                  description={t("settingsPage.general.waylandPaste.description", {
-                    defaultValue:
-                      "Auto-paste on Wayland uses ydotool or wtype. wtype is preferred on wlroots compositors.",
-                  })}
-                />
-                {(() => {
-                  if (ydotoolStatus.isNixOS) {
-                    return (
-                      <NixOsPasteInfo status={ydotoolStatus} onRecheck={refreshYdotoolStatus} />
-                    );
+          <PreferencesSection
+            theme={theme}
+            setTheme={setTheme}
+            uiLanguage={uiLanguage}
+            setUiLanguage={setUiLanguage}
+            autoStartEnabled={autoStartEnabled}
+            autoStartNeedsApproval={autoStartNeedsApproval}
+            autoStartLoading={autoStartLoading}
+            onAutoStartChange={(checked) => void handleAutoStartChange(checked)}
+            startMinimized={startMinimized}
+            setStartMinimized={setStartMinimized}
+            preferredLanguage={preferredLanguage}
+            englishVariantPreference={englishVariantPreference}
+            chineseScriptPreference={chineseScriptPreference}
+            onUpdateTranscriptionSettings={updateTranscriptionSettings}
+            autoPasteEnabled={autoPasteEnabled}
+            setAutoPasteEnabled={setAutoPasteEnabled}
+            keepTranscriptionInClipboard={keepTranscriptionInClipboard}
+            setKeepTranscriptionInClipboard={setKeepTranscriptionInClipboard}
+            autoLearnCorrections={autoLearnCorrections}
+            setAutoLearnCorrections={setAutoLearnCorrections}
+            floatingIconAutoHide={floatingIconAutoHide}
+            setFloatingIconAutoHide={setFloatingIconAutoHide}
+            panelStartPosition={panelStartPosition}
+            setPanelStartPosition={setPanelStartPosition}
+            microphoneSelectionMode={microphoneSelectionMode}
+            selectedMicDeviceId={selectedMicDeviceId}
+            selectedMicDeviceLabel={selectedMicDeviceLabel}
+            micWarmHoldSeconds={micWarmHoldSeconds}
+            setMicrophoneSelectionMode={setMicrophoneSelectionMode}
+            setSelectedMicDevice={setSelectedMicDevice}
+            setMicWarmHoldSeconds={setMicWarmHoldSeconds}
+            audioCuesEnabled={audioCuesEnabled}
+            setAudioCuesEnabled={setAudioCuesEnabled}
+            pauseMediaOnDictation={pauseMediaOnDictation}
+            setPauseMediaOnDictation={setPauseMediaOnDictation}
+            notificationsEnabled={notificationsEnabled}
+            setNotificationsEnabled={setNotificationsEnabled}
+            notifyMeetingDetection={notifyMeetingDetection}
+            setNotifyMeetingDetection={setNotifyMeetingDetection}
+            meetingDetectionIgnoredApps={meetingDetectionIgnoredApps}
+            setMeetingDetectionIgnoredApps={setMeetingDetectionIgnoredApps}
+            notifyCalendarReminders={notifyCalendarReminders}
+            setNotifyCalendarReminders={setNotifyCalendarReminders}
+            platform={platform}
+            accessibilityPermissionGranted={
+              permissionsHook.accessibilityChecked
+                ? permissionsHook.accessibilityPermissionGranted
+                : undefined
+            }
+            pasteToolsInfo={permissionsHook.pasteToolsInfo}
+            ydotoolStatus={ydotoolStatus}
+            effectiveDataRetentionEnabled={effectiveDataRetentionEnabled}
+            historyLockedByPolicy={historyLockedByPolicy}
+            onOpenPermissions={() => {
+              if (onNavigateToSection) onNavigateToSection("privacyData", "permissions");
+              else navigation.getState().openSettings("privacyData", "permissions");
+            }}
+            onOpenPrivacyData={() => {
+              if (onNavigateToSection) onNavigateToSection("privacyData", "dataRetention");
+              else navigation.getState().openSettings("privacyData", "dataRetention");
+            }}
+            onOpenDictionary={
+              openVocabulary
+                ? () => {
+                    openVocabulary("dictionary");
+                    navigation.getState().setSettingsOpen(false);
                   }
-                  const checks = [
-                    {
-                      key: "hasWtype",
-                      label: "wtype",
-                      ok: ydotoolStatus.hasWtype,
-                      required: ydotoolStatus.isWlroots || ydotoolStatus.isCosmic,
-                      desc: t("settingsPage.general.waylandPaste.wtypeDesc"),
-                      steps: [
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.wtype.step1Title"),
-                          desc: t("settingsPage.general.waylandPaste.guide.wtype.step1Desc"),
-                          cmds: getLinuxPasteInstallCommands(t, "wtype"),
-                        },
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.wtype.step2Title"),
-                          cmds: [{ cmd: "which wtype" }],
-                        },
-                      ],
-                    },
-                    {
-                      key: "hasYdotool",
-                      label: "ydotool",
-                      ok: ydotoolStatus.hasYdotool,
-                      required: !ydotoolStatus.isWlroots,
-                      desc: t("settingsPage.general.waylandPaste.ydotoolDesc", {
-                        defaultValue: "Input automation tool for Wayland",
-                      }),
-                      steps: [
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.ydotool.step1Title", {
-                            defaultValue: "Install ydotool",
-                          }),
-                          desc: t("settingsPage.general.waylandPaste.guide.ydotool.step1Desc", {
-                            defaultValue:
-                              "Use your distribution's package manager to install ydotool.",
-                          }),
-                          cmds: getLinuxPasteInstallCommands(t, "ydotool"),
-                        },
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.ydotool.step2Title", {
-                            defaultValue: "Verify installation",
-                          }),
-                          desc: t("settingsPage.general.waylandPaste.guide.ydotool.step2Desc", {
-                            defaultValue: "Check that ydotool is available in your PATH.",
-                          }),
-                          cmds: [{ cmd: "which ydotool" }],
-                        },
-                      ],
-                    },
-                    {
-                      key: "hasYdotoold",
-                      label: "ydotoold",
-                      ok: ydotoolStatus.hasYdotoold,
-                      required: !ydotoolStatus.isWlroots,
-                      desc: t("settingsPage.general.waylandPaste.ydotooldDesc", {
-                        defaultValue: "Daemon for ydotool (separate package on Ubuntu/Pop!_OS)",
-                      }),
-                      steps: [
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.ydotoold.step1Title", {
-                            defaultValue: "Install ydotoold",
-                          }),
-                          desc: t("settingsPage.general.waylandPaste.guide.ydotoold.step1Desc", {
-                            defaultValue:
-                              "On Ubuntu and Pop!_OS, ydotoold is a separate package. On Fedora, it's included with ydotool.",
-                          }),
-                          cmds: [
-                            {
-                              label: "Ubuntu / Pop!_OS / Debian",
-                              cmd: "sudo apt install ydotoold",
-                            },
-                            { label: "Fedora", cmd: "# Already included in the ydotool package" },
-                            { label: "Arch Linux", cmd: "# Included in the ydotool package" },
-                          ],
-                        },
-                      ],
-                    },
-                    {
-                      key: "hasUinput",
-                      label: "/dev/uinput",
-                      ok: ydotoolStatus.hasUinput,
-                      required: !ydotoolStatus.isWlroots,
-                      desc: t("settingsPage.general.waylandPaste.uinputDesc", {
-                        defaultValue: "Kernel input device access",
-                      }),
-                      note: !ydotoolStatus.hasUinput
-                        ? ydotoolStatus.hasUdevRule
-                          ? t("settingsPage.general.waylandPaste.uinputRuleFound", {
-                              defaultValue: "Rule present but not active. A reboot should fix it.",
-                            })
-                          : t("settingsPage.general.waylandPaste.uinputRuleMissing", {
-                              defaultValue: "no udev rule found",
-                            })
-                        : undefined,
-                      steps:
-                        ydotoolStatus.hasUdevRule && !ydotoolStatus.hasUinput
-                          ? [
-                              {
-                                title: t(
-                                  "settingsPage.general.waylandPaste.guide.uinput.ruleFoundTitle",
-                                  {
-                                    defaultValue: "udev rule already configured",
-                                  }
-                                ),
-                                desc: t(
-                                  "settingsPage.general.waylandPaste.guide.uinput.ruleFoundDesc",
-                                  {
-                                    defaultValue:
-                                      "The udev rule for /dev/uinput is already on your system but hasn't taken effect. Try reloading:",
-                                  }
-                                ),
-                                cmds: [
-                                  {
-                                    cmd: "sudo udevadm control --reload-rules && sudo udevadm trigger /dev/uinput",
-                                  },
-                                ],
-                              },
-                              {
-                                title: t(
-                                  "settingsPage.general.waylandPaste.guide.uinput.rebootTitle",
-                                  {
-                                    defaultValue: "If reloading didn't help, reboot",
-                                  }
-                                ),
-                                desc: t(
-                                  "settingsPage.general.waylandPaste.guide.uinput.rebootDesc",
-                                  {
-                                    defaultValue:
-                                      "On some distros, udev changes only apply after a full reboot. Restart your computer and come back to re-check.",
-                                  }
-                                ),
-                              },
-                            ]
-                          : [
-                              {
-                                title: t(
-                                  "settingsPage.general.waylandPaste.guide.uinput.step1Title",
-                                  {
-                                    defaultValue: "Create a udev rule",
-                                  }
-                                ),
-                                desc: t(
-                                  "settingsPage.general.waylandPaste.guide.uinput.step1Desc",
-                                  {
-                                    defaultValue:
-                                      "This rule grants access to /dev/uinput for users in the input group.",
-                                  }
-                                ),
-                                cmds: [
-                                  {
-                                    cmd: 'echo \'KERNEL=="uinput", GROUP="input", MODE="0660", TAG+="uaccess"\' | sudo tee /etc/udev/rules.d/70-uinput.rules',
-                                  },
-                                ],
-                              },
-                              {
-                                title: t(
-                                  "settingsPage.general.waylandPaste.guide.uinput.step2Title",
-                                  {
-                                    defaultValue: "Reload udev rules",
-                                  }
-                                ),
-                                desc: t(
-                                  "settingsPage.general.waylandPaste.guide.uinput.step2Desc",
-                                  {
-                                    defaultValue: "Apply the new rule without rebooting.",
-                                  }
-                                ),
-                                cmds: [
-                                  {
-                                    cmd: "sudo udevadm control --reload-rules && sudo udevadm trigger /dev/uinput",
-                                  },
-                                ],
-                              },
-                            ],
-                    },
-                    {
-                      key: "hasGroup",
-                      label: t("settingsPage.general.waylandPaste.inputGroup", {
-                        defaultValue: "input group",
-                      }),
-                      ok: ydotoolStatus.hasGroup,
-                      required: !ydotoolStatus.isWlroots,
-                      desc: t("settingsPage.general.waylandPaste.inputGroupDesc", {
-                        defaultValue: "User must be in the input group (requires re-login)",
-                      }),
-                      steps: [
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.group.step1Title", {
-                            defaultValue: "Add your user to the input group",
-                          }),
-                          cmds: [{ cmd: "sudo usermod -aG input $USER" }],
-                        },
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.group.step2Title", {
-                            defaultValue: "Log out and back in",
-                          }),
-                          desc: t("settingsPage.general.waylandPaste.guide.group.step2Desc", {
-                            defaultValue:
-                              "Group changes only take effect after a new login session. Log out of your desktop and log back in, then reopen OpenWhispr.",
-                          }),
-                        },
-                      ],
-                    },
-                    {
-                      key: "hasService",
-                      label: t("settingsPage.general.waylandPaste.service", {
-                        defaultValue: "systemd service",
-                      }),
-                      ok: ydotoolStatus.hasService,
-                      required: !ydotoolStatus.isWlroots,
-                      desc: t("settingsPage.general.waylandPaste.serviceDesc", {
-                        defaultValue: "User service file for auto-starting ydotoold",
-                      }),
-                      steps: [
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.service.step1Title", {
-                            defaultValue: "Create the service directory",
-                          }),
-                          cmds: [{ cmd: "mkdir -p ~/.config/systemd/user" }],
-                        },
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.service.step2Title", {
-                            defaultValue: "Create the service file",
-                          }),
-                          desc: t("settingsPage.general.waylandPaste.guide.service.step2Desc", {
-                            defaultValue:
-                              "This creates a user-level systemd service that starts ydotoold automatically when you log in.",
-                          }),
-                          cmds: [
-                            {
-                              cmd: `cat > ~/.config/systemd/user/ydotoold.service << 'EOF'
-[Unit]
-Description=ydotoold - ydotool daemon
-After=graphical-session.target
-PartOf=graphical-session.target
-
-[Service]
-ExecStart=/usr/bin/ydotoold
-Restart=on-failure
-RestartSec=1s
-
-[Install]
-WantedBy=graphical-session.target
-EOF`,
-                            },
-                          ],
-                        },
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.service.step3Title", {
-                            defaultValue: "Reload and enable",
-                          }),
-                          cmds: [
-                            {
-                              cmd: "systemctl --user daemon-reload && systemctl --user enable ydotoold",
-                            },
-                          ],
-                        },
-                      ],
-                    },
-                    {
-                      key: "daemonRunning",
-                      label: t("settingsPage.general.waylandPaste.daemon", {
-                        defaultValue: "ydotoold daemon",
-                      }),
-                      ok: ydotoolStatus.daemonRunning,
-                      required: !ydotoolStatus.isWlroots,
-                      desc: t("settingsPage.general.waylandPaste.daemonDesc", {
-                        defaultValue: "Background service must be running",
-                      }),
-                      steps: [
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.daemon.step1Title", {
-                            defaultValue: "Start the daemon",
-                          }),
-                          desc: t("settingsPage.general.waylandPaste.guide.daemon.step1Desc", {
-                            defaultValue: "Start ydotoold and enable it so it runs on every login.",
-                          }),
-                          cmds: [
-                            {
-                              cmd: "systemctl --user enable ydotoold && systemctl --user start ydotoold",
-                            },
-                            {
-                              label: "Arch Linux (service is named ydotool.service)",
-                              cmd: "systemctl --user enable --now ydotool.service",
-                            },
-                          ],
-                        },
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.daemon.step2Title", {
-                            defaultValue: "Verify it's running",
-                          }),
-                          cmds: [
-                            { cmd: "systemctl --user status ydotoold" },
-                            {
-                              label: "Arch Linux",
-                              cmd: "systemctl --user status ydotool.service",
-                            },
-                          ],
-                        },
-                      ],
-                    },
-                  ];
-
-                  if (ydotoolStatus.requiresWlCopy || ydotoolStatus.isKde) {
-                    checks.push({
-                      key: "hasWlCopy",
-                      label: "wl-copy",
-                      ok: ydotoolStatus.hasWlCopy,
-                      required: ydotoolStatus.requiresWlCopy || ydotoolStatus.isKde,
-                      desc: t("settingsPage.general.waylandPaste.wlCopyDesc"),
-                      steps: [
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.wlCopy.step1Title"),
-                          cmds: getLinuxPasteInstallCommands(t, "wl-clipboard"),
-                        },
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.wlCopy.step2Title"),
-                          cmds: [{ cmd: "which wl-copy" }],
-                        },
-                      ],
-                    });
-                  }
-
-                  const allOk = checks.filter((c) => c.required).every((c) => c.ok);
-                  const activeGuide = checks.find((c) => c.key === ydotoolGuideKey);
-
-                  return (
-                    <>
-                      {allOk ? (
-                        <SettingsPanel>
-                          <SettingsPanelRow>
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <CircleCheck className="h-4 w-4 text-green-solid" />
-                                <span className="text-sm">
-                                  {t("settingsPage.general.waylandPaste.allGoodDesc", {
-                                    defaultValue: "Auto-paste is ready to go.",
-                                  })}
-                                </span>
-                              </div>
-                              <button
-                                onClick={refreshYdotoolStatus}
-                                aria-label={t("settingsPage.general.waylandPaste.recheck")}
-                                className="shrink-0 text-secondary hover:text-primary transition-colors"
-                              >
-                                <RotateCw className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </SettingsPanelRow>
-                        </SettingsPanel>
-                      ) : (
-                        <>
-                          <div className="rounded-xl border border-default overflow-hidden">
-                            <div className="divide-y divide-default">
-                              {checks.map((item) => (
-                                <div key={item.key} className="px-4 py-3">
-                                  <div className="flex items-center gap-2.5">
-                                    {item.ok ? (
-                                      <CircleCheck className="h-4 w-4 shrink-0 text-green-solid" />
-                                    ) : (
-                                      <CircleX className="h-4 w-4 shrink-0 text-red-solid" />
-                                    )}
-                                    <div className="flex-1 min-w-0">
-                                      <span className="text-sm font-medium">{item.label}</span>
-                                      <span className="text-xs text-secondary ms-2">
-                                        {item.desc}
-                                      </span>
-                                      {item.note && (
-                                        <p className="text-[11px] text-amber mt-0.5">{item.note}</p>
-                                      )}
-                                    </div>
-                                    {!item.ok && (
-                                      <button
-                                        onClick={() => setYdotoolGuideKey(item.key)}
-                                        className="shrink-0 flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-default hover:bg-surface-secondary transition-colors text-primary"
-                                      >
-                                        <BookOpen className="w-3 h-3" />
-                                        {t("settingsPage.general.waylandPaste.guide.open", {
-                                          defaultValue: "Guide",
-                                        })}
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                          <button
-                            onClick={refreshYdotoolStatus}
-                            className="flex items-center gap-1.5 mt-3 text-xs text-secondary hover:text-primary transition-colors"
-                          >
-                            <RotateCw className="w-3 h-3" />
-                            {t("settingsPage.general.waylandPaste.recheck", {
-                              defaultValue: "Re-check",
-                            })}
-                          </button>
-                        </>
-                      )}
-
-                      {/* Step-by-step guide dialog */}
-                      <Dialog
-                        open={!!activeGuide}
-                        onOpenChange={(open) => !open && setYdotoolGuideKey(null)}
-                      >
-                        <DialogContent className="sm:max-w-lg max-h-[80vh] overflow-y-auto">
-                          {activeGuide && (
-                            <>
-                              <DialogHeader>
-                                <DialogTitle className="flex items-center gap-2">
-                                  <BookOpen className="w-4 h-4" />
-                                  {activeGuide.label}
-                                </DialogTitle>
-                                <DialogDescription>{activeGuide.desc}</DialogDescription>
-                              </DialogHeader>
-                              <div className="space-y-5 mt-2">
-                                {activeGuide.steps.map((step, i) => (
-                                  <div key={i}>
-                                    <div className="flex items-start gap-3">
-                                      <span className="shrink-0 w-6 h-6 rounded-full bg-brand-solid text-on-solid flex items-center justify-center text-xs font-semibold">
-                                        {i + 1}
-                                      </span>
-                                      <div className="flex-1 min-w-0">
-                                        <p className="text-sm font-medium">{step.title}</p>
-                                        {step.desc && (
-                                          <p className="text-xs text-secondary mt-0.5">
-                                            {step.desc}
-                                          </p>
-                                        )}
-                                        {step.cmds && step.cmds.length > 0 && (
-                                          <div className="mt-2 space-y-2">
-                                            {step.cmds.map((c, j) => (
-                                              <div key={j}>
-                                                {c.label && (
-                                                  <p className="text-[11px] text-secondary mb-1">
-                                                    {c.label}
-                                                  </p>
-                                                )}
-                                                <div className="flex items-start gap-1.5">
-                                                  <pre
-                                                    dir="ltr"
-                                                    className="flex-1 text-[11px] bg-surface-secondary/60 rounded-md px-3 py-2 font-mono whitespace-pre-wrap break-all select-all overflow-x-auto"
-                                                  >
-                                                    {c.cmd}
-                                                  </pre>
-                                                  <button
-                                                    onClick={() =>
-                                                      navigator.clipboard.writeText(c.cmd)
-                                                    }
-                                                    className="shrink-0 p-1.5 rounded-md hover:bg-surface-secondary transition-colors text-secondary hover:text-primary"
-                                                    title={t(
-                                                      "settingsPage.general.waylandPaste.copy",
-                                                      { defaultValue: "Copy" }
-                                                    )}
-                                                  >
-                                                    <Copy className="w-3.5 h-3.5" />
-                                                  </button>
-                                                </div>
-                                              </div>
-                                            ))}
-                                          </div>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </>
-                          )}
-                        </DialogContent>
-                      </Dialog>
-                    </>
-                  );
-                })()}
-              </div>
-            )}
-          </div>
+                : undefined
+            }
+          />
         );
 
       case "hotkeys":
@@ -3141,9 +2254,8 @@ EOF`,
               <SettingsPanel>
                 <SettingsPanelRow>
                   <SettingsRow
-                    label={t("settingsPage.privacy.audioRetention")}
+                    label={t("settingsPage.privacy.audioRetentionDuration")}
                     htmlFor={`${settingsId}-audio-retention`}
-                    description={t("settingsPage.privacy.audioRetentionDescription")}
                   >
                     <select
                       id={`${settingsId}-audio-retention`}
@@ -3153,7 +2265,7 @@ EOF`,
                         if (audioRetentionCap !== null && days > audioRetentionCap) return;
                         setAudioRetentionDays(days);
                       }}
-                      className={RETENTION_SELECT_CLASS}
+                      className={SETTINGS_SELECT_CLASS}
                     >
                       <option value={0}>{t("settingsPage.privacy.audioRetentionDisabled")}</option>
                       {enforcedAudioRetentionDays > 0 &&
@@ -3203,7 +2315,7 @@ EOF`,
             </div>
 
             {/* Data Retention */}
-            <div className="border-t border-default/70 pt-6">
+            <div ref={dataRetentionSectionRef} className="border-t border-default/70 pt-6">
               <SettingsPanel>
                 <SettingsPanelRow>
                   <SettingsRow
@@ -3238,7 +2350,7 @@ EOF`,
                         // open on the kept totals that still count them.
                         clearInsightsCache();
                       }}
-                      className={RETENTION_SELECT_CLASS}
+                      className={SETTINGS_SELECT_CLASS}
                     >
                       <option value={0}>
                         {t("settingsPage.privacy.transcriptRetentionForever")}
@@ -3268,7 +2380,7 @@ EOF`,
             </div>
 
             {/* Permissions */}
-            <div className="border-t border-default/70 pt-6">
+            <div ref={permissionsSectionRef} className="border-t border-default/70 pt-6">
               <SectionHeader
                 title={t("settingsPage.permissions.title")}
                 description={t("settingsPage.permissions.description")}
@@ -3319,15 +2431,18 @@ EOF`,
                 />
               )}
 
-              {platform === "linux" &&
-                permissionsHook.pasteToolsInfo &&
-                needsLinuxPasteToolGuidance(permissionsHook.pasteToolsInfo) && (
-                  <PasteToolsInfo
-                    pasteToolsInfo={permissionsHook.pasteToolsInfo}
-                    isChecking={permissionsHook.isCheckingPasteTools}
-                    onCheck={permissionsHook.checkPasteToolsAvailability}
-                  />
-                )}
+              <LinuxPasteSetup
+                platform={platform}
+                ydotoolStatus={ydotoolStatus}
+                ydotoolError={ydotoolError}
+                onRefreshYdotool={() => {
+                  void refreshYdotoolStatus();
+                  void checkPasteToolsAvailability?.();
+                }}
+                pasteToolsInfo={permissionsHook.pasteToolsInfo}
+                isCheckingPasteTools={permissionsHook.isCheckingPasteTools}
+                onCheckPasteTools={permissionsHook.checkPasteToolsAvailability}
+              />
 
               {platform === "darwin" && (
                 <div className="mt-5">
@@ -3356,23 +2471,18 @@ EOF`,
                 </div>
               )}
             </div>
-
-            {/* Import from another app */}
-            <div className="mt-6 border-t border-default/70 pt-6">
-              <ImportHubSection showAlertDialog={showAlertDialog} />
-            </div>
           </div>
         );
 
       case "system":
         return (
           <div className="space-y-6">
-            {/* Developer Tools */}
-            <div className="mt-6 border-t border-default/70 pt-6">
-              <DeveloperSection />
+            {/* Import from another app */}
+            <div>
+              <ImportHubSection showAlertDialog={showAlertDialog} />
             </div>
 
-            {/* Data Management */}
+            {/* Data Management & Local Storage */}
             <div className="border-t border-default/70 pt-6">
               <SectionHeader
                 title={t("settingsPage.developer.dataManagementTitle")}
@@ -3380,6 +2490,65 @@ EOF`,
               />
 
               <div className="space-y-4">
+                {/* Save Notes as Files */}
+                <SettingsPanel>
+                  <SettingsPanelRow>
+                    <SettingsRow
+                      label={t("settings.noteFiles.title")}
+                      description={t("settings.noteFiles.description")}
+                    >
+                      <Toggle
+                        ariaLabel={t("settings.noteFiles.title")}
+                        checked={noteFilesEnabled}
+                        onChange={(checked) => void handleNoteFilesToggle(checked)}
+                      />
+                    </SettingsRow>
+                  </SettingsPanelRow>
+                  {noteFilesEnabled && (
+                    <>
+                      <SettingsPanelRow>
+                        <SettingsRow
+                          label={t("settings.noteFiles.path")}
+                          description={
+                            <span dir="ltr" className="block break-all">
+                              {noteFilesPath || noteFilesDefaultPath || "..."}
+                            </span>
+                          }
+                        >
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs"
+                            onClick={() => void handleNoteFilesChangePath()}
+                          >
+                            {t("settings.noteFiles.changePath")}
+                          </Button>
+                        </SettingsRow>
+                      </SettingsPanelRow>
+                      <SettingsPanelRow>
+                        <SettingsRow
+                          label={t("settings.noteFiles.rebuild")}
+                          description={t("settings.noteFiles.rebuildDescription")}
+                        >
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs"
+                            disabled={noteFilesRebuilding}
+                            onClick={() => void handleNoteFilesRebuild()}
+                          >
+                            {noteFilesRebuilding ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              t("settings.noteFiles.rebuild")
+                            )}
+                          </Button>
+                        </SettingsRow>
+                      </SettingsPanelRow>
+                    </>
+                  )}
+                </SettingsPanel>
+
                 <SettingsPanel>
                   <SettingsPanelRow>
                     <SettingsRow
@@ -3427,65 +2596,71 @@ EOF`,
                     </SettingsPanelRow>
                   )}
                 </SettingsPanel>
+              </div>
+            </div>
 
-                <SettingsPanel>
-                  <SettingsPanelRow>
-                    <SettingsRow
-                      label={t("settingsPage.developer.resetAppData")}
-                      description={t("settingsPage.developer.resetAppDataDescription")}
-                    >
-                      <Button
-                        onClick={() => {
-                          showConfirmDialog({
-                            title: t("settingsPage.developer.resetAll.title"),
-                            description: t("settingsPage.developer.resetAll.description"),
-                            onConfirm: async () => {
-                              resetChatForAccountChange();
+            {/* Developer Tools */}
+            <div className="border-t border-default/70 pt-6">
+              <DeveloperSection />
+            </div>
+
+            {/* Danger Zone: Reset App Data */}
+            <div className="border-t border-default/70 pt-6">
+              <SettingsPanel>
+                <SettingsPanelRow>
+                  <SettingsRow
+                    label={t("settingsPage.developer.resetAppData")}
+                    description={t("settingsPage.developer.resetAppDataDescription")}
+                  >
+                    <Button
+                      onClick={() => {
+                        showConfirmDialog({
+                          title: t("settingsPage.developer.resetAll.title"),
+                          description: t("settingsPage.developer.resetAll.description"),
+                          onConfirm: async () => {
+                            resetChatForAccountChange();
+                            try {
                               try {
-                                try {
-                                  await signOut();
-                                } catch {}
-                                const cleanup = await window.electronAPI?.cleanupApp();
-                                if (cleanup && !cleanup.success) {
-                                  showAlertDialog({
-                                    title: t("settingsPage.developer.resetAll.failedTitle"),
-                                    description: t(
-                                      "settingsPage.developer.resetAll.failedDescription"
-                                    ),
-                                  });
-                                } else {
-                                  showAlertDialog({
-                                    title: t("settingsPage.developer.resetAll.successTitle"),
-                                    description: t(
-                                      "settingsPage.developer.resetAll.successDescription"
-                                    ),
-                                  });
-                                }
-                                // cleanup-app closes the database before removing files; relaunch reopens it.
-                                setTimeout(() => window.electronAPI?.relaunchApp(), 1000);
-                              } catch {
+                                await signOut();
+                              } catch {}
+                              const cleanup = await window.electronAPI?.cleanupApp();
+                              if (cleanup && !cleanup.success) {
                                 showAlertDialog({
                                   title: t("settingsPage.developer.resetAll.failedTitle"),
                                   description: t(
                                     "settingsPage.developer.resetAll.failedDescription"
                                   ),
                                 });
+                              } else {
+                                showAlertDialog({
+                                  title: t("settingsPage.developer.resetAll.successTitle"),
+                                  description: t(
+                                    "settingsPage.developer.resetAll.successDescription"
+                                  ),
+                                });
                               }
-                            },
-                            variant: "destructive",
-                            confirmText: t("settingsPage.developer.resetAll.confirmText"),
-                          });
-                        }}
-                        variant="outline"
-                        size="sm"
-                        className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid"
-                      >
-                        {t("common.reset")}
-                      </Button>
-                    </SettingsRow>
-                  </SettingsPanelRow>
-                </SettingsPanel>
-              </div>
+                              // cleanup-app closes the database before removing files; relaunch reopens it.
+                              setTimeout(() => window.electronAPI?.relaunchApp(), 1000);
+                            } catch {
+                              showAlertDialog({
+                                title: t("settingsPage.developer.resetAll.failedTitle"),
+                                description: t("settingsPage.developer.resetAll.failedDescription"),
+                              });
+                            }
+                          },
+                          variant: "destructive",
+                          confirmText: t("settingsPage.developer.resetAll.confirmText"),
+                        });
+                      }}
+                      variant="outline"
+                      size="sm"
+                      className="text-red border-red-solid/30 hover:bg-red-solid/10 dark:hover:bg-red-solid/10 hover:border-red-solid"
+                    >
+                      {t("common.reset")}
+                    </Button>
+                  </SettingsRow>
+                </SettingsPanelRow>
+              </SettingsPanel>
             </div>
           </div>
         );

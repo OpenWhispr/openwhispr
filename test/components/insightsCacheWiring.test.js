@@ -80,10 +80,9 @@ test("clearing or shortening history drops the kept Insights answers", () => {
   );
   const settings = read("src/components/SettingsPage.tsx");
   const retentionStart = settings.indexOf("setTranscriptRetentionDays(parseInt(");
-  const onRetentionChange = settings.slice(
-    retentionStart,
-    settings.indexOf("className={RETENTION_SELECT_CLASS}", retentionStart)
-  );
+  const retentionEnd = settings.indexOf("className={SETTINGS_SELECT_CLASS}", retentionStart);
+  assert.ok(retentionStart >= 0 && retentionEnd > retentionStart);
+  const onRetentionChange = settings.slice(retentionStart, retentionEnd);
   assert.ok(
     onRetentionChange.includes("clearInsightsCache();"),
     "a shorter retention period deletes counters the kept summary still counts"

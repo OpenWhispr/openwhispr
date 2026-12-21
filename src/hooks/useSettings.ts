@@ -1,5 +1,11 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import {
+  AutoLearnCorrectionsContext,
+  useAutoLearnCorrections,
+  useOptionalAutoLearnCorrections,
+  type AutoLearnCorrectionsValue,
+} from "./autoLearnContext";
 import {
   useSettingsStore,
   initializeSettings,
@@ -147,12 +153,8 @@ export interface ChatAgentSettings {
   chatAgentCustomApiKey: string;
 }
 
-interface AutoLearnCorrectionsValue {
-  autoLearnCorrections: boolean;
-  setAutoLearnCorrections: (enabled: boolean) => void;
-}
-
-const AutoLearnCorrectionsContext = createContext<AutoLearnCorrectionsValue | null>(null);
+export { useAutoLearnCorrections, useOptionalAutoLearnCorrections };
+export type { AutoLearnCorrectionsValue };
 
 function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   const applyCustomDictionaryFromExternal = useSettingsStore(
@@ -359,10 +361,4 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     { value: autoLearnCorrections },
     children
   );
-}
-
-export function useAutoLearnCorrections(): AutoLearnCorrectionsValue {
-  const value = useContext(AutoLearnCorrectionsContext);
-  if (!value) throw new Error("useAutoLearnCorrections must be used within SettingsProvider");
-  return value;
 }

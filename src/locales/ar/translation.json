@@ -2365,8 +2365,6 @@
     "exportFailed": "فشل التصدير",
     "editWord": "تعديل {{word}}",
     "noMatches": "لا توجد تطابقات — اضغط على Enter لإضافة \"{{word}}\"",
-    "tabDictionary": "القاموس",
-    "tabSnippets": "المقتطفات",
     "snippets": {
       "title": "المقتطفات",
       "edit": "تعديل {{trigger}}",
@@ -6076,22 +6074,18 @@
       "appearance": {
         "auto": "تلقائي",
         "dark": "داكن",
-        "description": "تحكم في مظهر OpenWhispr",
         "light": "فاتح",
         "theme": "السمة",
-        "themeDescription": "اختر المظهر الفاتح أو الداكن أو مطابقة إعدادات النظام",
-        "title": "المظهر"
+        "themeDescription": "اختر المظهر الفاتح أو الداكن أو مطابقة إعدادات النظام"
       },
       "floatingIcon": {
-        "autoHide": "إخفاء تلقائي عند الخمول",
-        "autoHideDescription": "إبقاء الرمز مخفيًا حتى تبدأ في الإملاء",
-        "startPosition": "موضع البدء",
-        "startPositionDescription": "مكان ظهور لوحة مسجل الصوت على الشاشة",
+        "autoHide": "إخفاء لوحة الإملاء تلقائيًا",
+        "autoHideDescription": "إبقاء لوحة الإملاء مخفية حتى تبدأ الإملاء",
+        "startPosition": "موضع لوحة الإملاء",
+        "startPositionDescription": "المكان الذي تظهر فيه لوحة الإملاء على الشاشة",
         "bottomRight": "أسفل اليمين",
         "center": "أسفل الوسط",
-        "bottomLeft": "أسفل اليسار",
-        "description": "التحكم في وقت ظهور رمز الإملاء على شاشتك",
-        "title": "الرمز العائم"
+        "bottomLeft": "أسفل اليسار"
       },
       "hotkey": {
         "activationMode": "وضع التنشيط",
@@ -6124,33 +6118,26 @@
         "title": "اختصار المساعد الصوتي",
         "description": "انطق طلبًا وسيجيب المساعد في نافذته الخاصة مستخدمًا ملاحظاتك وتقويمك وأدوات الويب. يُرسل النص الذي تحدده مسبقًا معه كسياق."
       },
-      "microphone": {
-        "description": "حدد جهاز الإدخال الذي تريد استخدامه للإملاء",
-        "title": "الميكروفون"
-      },
       "soundEffects": {
         "dictationSounds": "أصوات الإملاء",
         "dictationSoundsDescription": "تشغيل نغمة عند بدء التسجيل وإيقافه",
         "pauseMedia": "إيقاف مؤقت للوسائط",
-        "pauseMediaDescription": "إيقاف الموسيقى مؤقتًا تلقائيًا عند بدء الإملاء",
-        "title": "المؤثرات الصوتية"
+        "pauseMediaDescription": "إيقاف الموسيقى مؤقتًا تلقائيًا عند بدء الإملاء"
       },
       "notifications": {
         "title": "الإشعارات",
         "description": "تحكم في الإشعارات التي يمكن لـ OpenWhispr إظهارها",
-        "disableAll": "تعطيل جميع الإشعارات",
-        "disableAllDescription": "كتم كل شيء باستثناء رسائل الخطأ",
         "meetingDetection": "اكتشاف الاجتماع",
         "meetingDetectionDescription": "إعلام عند اكتشاف اجتماع حتى تتمكن من بدء التسجيل",
         "ignoredApps": "التطبيقات المتجاهلة",
-        "ignoredAppsDescription": "لا يعرض اكتشاف الاجتماعات تنبيهًا عندما تستخدم هذه التطبيقات الميكروفون",
         "stopIgnoringApp": "إيقاف التجاهل",
         "calendarReminders": "تذكيرات التقويم",
-        "calendarRemindersDescription": "إعلام عند اقتراب موعد بدء اجتماع مجدول"
+        "calendarRemindersDescription": "إعلام عند اقتراب موعد بدء اجتماع مجدول",
+        "allowAll": "السماح بالإشعارات",
+        "allowAllDescription": "عرض إشعارات سطح المكتب للاجتماعات وتذكيرات التقويم",
+        "allowAllMutedDescription": "تم كتم جميع الإشعارات باستثناء الأخطاء الحرجة"
       },
       "clipboard": {
-        "title": "الحافظة",
-        "autoPaste": "لصق تلقائي",
         "autoPasteDescription": "لصق النص المفرَّغ تلقائيًا في التطبيق النشط عند انتهاء الإملاء",
         "keepInClipboard": "الاحتفاظ بالنص المفرَّغ في الحافظة",
         "keepInClipboardDescription": "احتفظ بالنص المُملى في الحافظة حتى تتمكن من لصقه يدويًا إذا لزم الأمر"
@@ -6158,8 +6145,6 @@
       "startup": {
         "launchAtLogin": "بدء التشغيل عند تسجيل الدخول",
         "launchAtLoginDescription": "تشغيل OpenWhispr في الخلفية عند تسجيل الدخول",
-        "title": "بدء التشغيل",
-        "description": "تحكم في كيفية تصرف OpenWhispr عند تشغيله",
         "startMinimized": "البدء مصغرًا",
         "startMinimizedDescription": "التشغيل دون إظهار نافذة لوحة التحكم",
         "needsApproval": {
@@ -6313,8 +6298,39 @@
       },
       "transformHotkeys": {
         "title": "اختصارات إعادة الصياغة",
-        "description": "الاختصارات النشطة المعيّنة لإعادة الصياغة في الكتابة.",
-        "manage": "الإدارة في الكتابة"
+        "description": "الاختصارات النشطة المعيّنة لإعادة الصياغة.",
+        "manage": "الإدارة في إعادة الصياغة"
+      },
+      "app": {
+        "title": "المظهر وبدء التشغيل",
+        "description": "السمة، لغة الواجهة، وسلوك تشغيل OpenWhispr"
+      },
+      "dictation": {
+        "title": "الإملاء",
+        "description": "اللغة المنطوقة، طريقة إدراج النص، ولوحة الإملاء",
+        "afterDictation": "بعد الإملاء",
+        "modePaste": "لصق عند المؤشر",
+        "modeCopy": "نسخ إلى الحافظة",
+        "modeHistory": "السجل فقط",
+        "afterDictationCopyDescription": "نسخ النص المفرَّغ إلى الحافظة للصقه يدويًا",
+        "afterDictationHistoryDescription": "الحفظ في سجل الإملاء دون اللصق أو تغيير الحافظة",
+        "fixInPermissions": "الإصلاح في الأذونات",
+        "openPermissions": "فتح الأذونات",
+        "openDictionary": "فتح القاموس",
+        "autoLearnRequiresPaste": "يعمل فقط عند ضبط «بعد الإملاء» على «لصق عند المؤشر».",
+        "pasteNeedsAccessibility": "يلزم إذن إمكانية الوصول لتفعيل اللصق التلقائي.",
+        "pasteNeedsWtype": "يتطلب اللصق التلقائي في بيئة Wayland هذه تثبيت wtype.",
+        "pasteNeedsWlCopy": "يتطلب اللصق التلقائي في بيئة Wayland هذه تثبيت wl-clipboard (wl-copy).",
+        "pasteNeedsWayland": "يتطلب اللصق التلقائي على Wayland إعدادًا إضافيًا.",
+        "pasteNeedsNixOs": "يتطلب اللصق التلقائي على NixOS إعداد ydotool و/dev/uinput.",
+        "pasteNeedsX11": "يتطلب اللصق التلقائي على Linux تثبيت xdotool.",
+        "historyDisabledWarning": "الاحتفاظ بالبيانات متوقف، لذا لن يتم حفظ الإملاءات في السجل.",
+        "historyLockedByOrg": "تم إيقاف سجل الإملاء المحلي بواسطة مؤسستك، لذا لن يتم حفظ الإملاءات.",
+        "openPrivacyData": "فتح الخصوصية والبيانات"
+      },
+      "audio": {
+        "title": "الصوت",
+        "description": "الميكروفون، نغمات الإملاء، والتحكم في تشغيل الوسائط"
       }
     },
     "permissions": {
@@ -6400,7 +6416,8 @@
       "insightsSyncRequiresHistory": "فعّل الاحتفاظ بالبيانات لتسجيل الإحصاءات قبل مزامنتها عبر أجهزتك.",
       "leaderboardDescription": "اعرض اسمك وبريدك الإلكتروني ونشاطك على لوائح المتصدرين المؤهلة لمساحة العمل ونطاق العمل. تبقى النصوص المفرَّغة خاصة.",
       "leaderboardRequiresAccount": "سجّل الدخول لإدارة المشاركة في لوائح المتصدرين.",
-      "leaderboardRequiresHistory": "فعّل الاحتفاظ بالبيانات قبل الانضمام إلى لوائح المتصدرين."
+      "leaderboardRequiresHistory": "فعّل الاحتفاظ بالبيانات قبل الانضمام إلى لوائح المتصدرين.",
+      "audioRetentionDuration": "الاحتفاظ بالصوت لمدة"
     },
     "prompts": {
       "description": "عرض وتخصيص واختبار موجه النظام الموحد الذي يشغل تنظيف النص واكتشاف التعليمات",
@@ -7060,12 +7077,10 @@
       }
     },
     "language": {
-      "sectionTitle": "اللغة",
-      "sectionDescription": "تعيين لغات الواجهة والتفريغ الصوتي بشكل مستقل",
       "uiLabel": "لغة الواجهة",
       "uiDescription": "اختر اللغة المستخدمة في واجهة OpenWhispr",
       "transcriptionLabel": "لغة التفريغ الصوتي",
-      "transcriptionDescription": "اختر اللغة التي تتحدث بها للحصول على تفريغ صوتي أكثر دقة",
+      "transcriptionDescription": "اللغة التي تتحدث بها للإملاء وتسجيل الملاحظات، أو الكشف التلقائي",
       "englishVariantLabel": "التهجئة الإنجليزية (الإملاء)",
       "englishVariantDescription": "عند اكتشاف اللغة الإنجليزية، استخدم قواعد الإملاء الإنجليزية البريطانية أو الأمريكية للنصوص المُملاة.",
       "englishVariantAsTranscribed": "الإبقاء على النص كما تم تفريغه",
@@ -7075,7 +7090,9 @@
       "chineseScriptDescription": "عند اكتشاف اللغة الصينية، سيتم تحويل النص المُملى إلى أحرف مبسطة أو تقليدية. اللغة الصينية المنطوقة هي نفسها في كلتا الحالتين؛ لا يُرجع Whisper سوى نظام كتابة واحد.",
       "chineseScriptAsTranscribed": "الإبقاء على النص كما تم تفريغه",
       "chineseScriptSimplified": "مبسطة (简体)",
-      "chineseScriptTraditional": "تقليدية (繁體)"
+      "chineseScriptTraditional": "تقليدية (繁體)",
+      "regionalTitle": "التهجئة والكتابة الإقليمية (الإملاء)",
+      "regionalDefault": "الافتراضي (كما تم تفريغه)"
     },
     "noteFiles": {
       "title": "حفظ الملاحظات كملفات",
@@ -7114,10 +7131,6 @@
       "tabs": {
         "dictation": "الإملاء والاختصارات",
         "notes": "الملاحظات والاجتماعات"
-      },
-      "onboarding": {
-        "title": "تنتقل من تطبيق آخر؟",
-        "description": "انقل كلماتك ومقتطفاتك وإعداداتك بنقرة واحدة."
       },
       "entities": {
         "dictionary": "كلمات القاموس",
@@ -7656,7 +7669,8 @@
         "60": "دقيقة واحدة",
         "900": "15 دقيقة"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} غير متصل"
   },
   "pasteToolsInfo": {
     "checking": "جاري التحقق من إمكانيات النظام...",
@@ -7722,7 +7736,7 @@
         "description": "مفاتيح API لمساحة العمل"
       },
       "general": {
-        "description": "المظهر والأصوات وبدء التشغيل",
+        "description": "المظهر، الإملاء، الصوت والإشعارات",
         "label": "التفضيلات"
       },
       "hotkeys": {
@@ -7786,7 +7800,10 @@
     "collapse": "طي الشريط الجانبي",
     "expand": "توسيع الشريط الجانبي",
     "insights": "الإحصاءات",
-    "writing": "الكتابة"
+    "dictionary": "القاموس",
+    "snippets": "المقتطفات",
+    "toneStyle": "النبرة والأسلوب",
+    "transforms": "إعادة الصياغة"
   },
   "insights": {
     "title": "الإحصاءات",
@@ -8729,12 +8746,6 @@
       "strangerInTokyo": "في طوكيو",
       "yourNeighbor": "جارك",
       "anotherGhost": "شبح آخر"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "إعادة الصياغة",
-      "toneStyle": "النبرة والأسلوب"
     }
   },
   "transforms": {

@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "Lingua",
-      "sectionDescription": "Imposta separatamente la lingua dell'interfaccia e quella di trascrizione",
       "uiLabel": "Lingua dell'interfaccia",
       "uiDescription": "Scegli la lingua usata nell'interfaccia di OpenWhispr",
       "transcriptionLabel": "Lingua di trascrizione",
-      "transcriptionDescription": "Scegli la lingua che parli per una trascrizione più accurata",
+      "transcriptionDescription": "Lingua parlata per dettatura e registrazione note, o rilevamento automatico",
       "englishVariantLabel": "Ortografia inglese (dettatura)",
       "englishVariantDescription": "Quando viene rilevato l'inglese, usa l'ortografia inglese britannica o americana per le trascrizioni dettate.",
       "englishVariantAsTranscribed": "Mantieni come trascritto",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "Quando viene rilevato il cinese, converte le trascrizioni dettate in caratteri semplificati o tradizionali. Il cinese parlato suona uguale; Whisper restituisce una sola scrittura.",
       "chineseScriptAsTranscribed": "Mantieni come trascritto",
       "chineseScriptSimplified": "Semplificato (简体)",
-      "chineseScriptTraditional": "Tradizionale (繁體)"
+      "chineseScriptTraditional": "Tradizionale (繁體)",
+      "regionalTitle": "Ortografia e scrittura regionale (dettatura)",
+      "regionalDefault": "Predefinito (come trascritto)"
     },
     "noteFiles": {
       "title": "Salva note come file",
@@ -80,10 +80,6 @@
       "tabs": {
         "dictation": "Dettatura e scorciatoie",
         "notes": "Note e riunioni"
-      },
-      "onboarding": {
-        "title": "Passi da un’altra app?",
-        "description": "Importa parole, snippet e impostazioni in un clic."
       },
       "entities": {
         "dictionary": "Parole del dizionario",
@@ -1794,7 +1790,8 @@
         "60": "1 minuto",
         "900": "15 minuti"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} non è connesso"
   },
   "pasteToolsInfo": {
     "checking": "Verifica delle funzionalità di sistema...",
@@ -1922,7 +1919,7 @@
         "description": "Chiavi API dell'area di lavoro"
       },
       "general": {
-        "description": "Aspetto, suoni e avvio",
+        "description": "Aspetto, dettatura, audio e notifiche",
         "label": "Preferenze"
       },
       "hotkeys": {
@@ -2245,19 +2242,15 @@
       "appearance": {
         "auto": "Automatico",
         "dark": "Scuro",
-        "description": "Personalizza l'aspetto di OpenWhispr",
         "light": "Chiaro",
         "theme": "Tema",
-        "themeDescription": "Scegli chiaro, scuro o in base al sistema",
-        "title": "Aspetto"
+        "themeDescription": "Scegli chiaro, scuro o in base al sistema"
       },
       "floatingIcon": {
-        "autoHide": "Nascondi automaticamente quando inattivo",
-        "autoHideDescription": "Mantieni l'icona nascosta finché non inizi a dettare",
-        "description": "Controlla quando l'icona di dettatura è visibile sullo schermo",
-        "title": "Icona flottante",
-        "startPosition": "Posizione iniziale",
-        "startPositionDescription": "Dove appare il pannello di registrazione vocale sullo schermo",
+        "autoHide": "Nascondi automaticamente il pannello di dettatura",
+        "autoHideDescription": "Mantieni nascosto il pannello di dettatura finché non inizi a dettare",
+        "startPosition": "Posizione del pannello di dettatura",
+        "startPositionDescription": "Dove appare il pannello di dettatura sullo schermo",
         "bottomRight": "In basso a destra",
         "center": "In basso al centro",
         "bottomLeft": "In basso a sinistra"
@@ -2293,33 +2286,26 @@
         "title": "Scorciatoia dell'assistente vocale",
         "description": "Pronuncia una richiesta e l'assistente risponde nella sua finestra, usando le tue note, il calendario e gli strumenti web. Il testo che evidenzi prima lo accompagna come contesto."
       },
-      "microphone": {
-        "description": "Seleziona il dispositivo di ingresso da usare per la dettatura",
-        "title": "Microfono"
-      },
       "soundEffects": {
         "dictationSounds": "Suoni di dettatura",
         "dictationSoundsDescription": "Riproduci un tono quando la registrazione inizia e finisce",
         "pauseMedia": "Pausa multimedia",
-        "pauseMediaDescription": "Metti automaticamente in pausa la musica quando inizia la dettatura",
-        "title": "Effetti sonori"
+        "pauseMediaDescription": "Metti automaticamente in pausa la musica quando inizia la dettatura"
       },
       "notifications": {
         "title": "Notifiche",
         "description": "Scegli quali notifiche OpenWhispr può mostrare",
-        "disableAll": "Disattiva tutte le notifiche",
-        "disableAllDescription": "Silenzia tutto tranne i messaggi di errore",
         "meetingDetection": "Rilevamento riunioni",
         "meetingDetectionDescription": "Avvisa quando viene rilevata una riunione per avviare la registrazione",
         "ignoredApps": "App ignorate",
-        "ignoredAppsDescription": "Il rilevamento delle riunioni non avvisa quando queste app usano il microfono",
         "stopIgnoringApp": "Non ignorare più",
         "calendarReminders": "Promemoria calendario",
-        "calendarRemindersDescription": "Avvisa quando una riunione programmata sta per iniziare"
+        "calendarRemindersDescription": "Avvisa quando una riunione programmata sta per iniziare",
+        "allowAll": "Consenti notifiche",
+        "allowAllDescription": "Mostra notifiche desktop per riunioni e promemoria del calendario",
+        "allowAllMutedDescription": "Tutte le notifiche sono silenziate tranne gli errori critici"
       },
       "clipboard": {
-        "title": "Appunti",
-        "autoPaste": "Incollaggio automatico",
         "autoPasteDescription": "Incolla automaticamente il testo trascritto nell'app attiva al termine della dettatura",
         "keepInClipboard": "Mantieni la trascrizione negli appunti",
         "keepInClipboardDescription": "Mantieni il testo dettato negli appunti per poterlo incollare manualmente se necessario"
@@ -2327,8 +2313,6 @@
       "startup": {
         "launchAtLogin": "Avvia all'accesso",
         "launchAtLoginDescription": "Avvia OpenWhispr in background all'accesso",
-        "title": "Avvio",
-        "description": "Controlla il comportamento di OpenWhispr all'avvio",
         "startMinimized": "Avvia ridotto a icona",
         "startMinimizedDescription": "Avvia senza mostrare la finestra del pannello di controllo",
         "needsApproval": {
@@ -2482,8 +2466,39 @@
       },
       "transformHotkeys": {
         "title": "Scorciatoie riscritture",
-        "description": "Scorciatoie attive assegnate alle riscritture in Scrittura.",
-        "manage": "Gestisci in Scrittura"
+        "description": "Scorciatoie attive assegnate alle tue riscritture.",
+        "manage": "Gestisci in Riscritture"
+      },
+      "app": {
+        "title": "Aspetto e avvio",
+        "description": "Tema, lingua dell’interfaccia e comportamento all’avvio di OpenWhispr"
+      },
+      "dictation": {
+        "title": "Dettatura",
+        "description": "Lingua parlata, inserimento delle trascrizioni e pannello di dettatura",
+        "afterDictation": "Dopo la dettatura",
+        "modePaste": "Incolla al cursore",
+        "modeCopy": "Copia negli appunti",
+        "modeHistory": "Solo cronologia",
+        "afterDictationCopyDescription": "Copia il testo trascritto negli appunti per incollarlo manualmente",
+        "afterDictationHistoryDescription": "Salva nella cronologia senza incollare né modificare gli appunti",
+        "fixInPermissions": "Correggi in Permessi",
+        "openPermissions": "Apri Permessi",
+        "openDictionary": "Apri dizionario",
+        "autoLearnRequiresPaste": "Attivo solo quando «Dopo la dettatura» è impostato su «Incolla al cursore».",
+        "pasteNeedsAccessibility": "Per l’incollaggio automatico è richiesta l’autorizzazione di Accessibilità.",
+        "pasteNeedsWtype": "L’incollaggio automatico su questo desktop Wayland richiede wtype.",
+        "pasteNeedsWlCopy": "L’incollaggio automatico su questo desktop Wayland richiede wl-clipboard (wl-copy).",
+        "pasteNeedsWayland": "L’incollaggio automatico su Wayland richiede configurazioni aggiuntive.",
+        "pasteNeedsNixOs": "L’incollaggio automatico su NixOS richiede la configurazione di ydotool e /dev/uinput.",
+        "pasteNeedsX11": "L’incollaggio automatico su Linux richiede xdotool.",
+        "historyDisabledWarning": "La conservazione dei dati è disattivata, quindi le dettature non verranno salvate nella cronologia.",
+        "historyLockedByOrg": "La cronologia locale delle dettature è disattivata dalla tua organizzazione, quindi le dettature non verranno salvate.",
+        "openPrivacyData": "Apri Privacy e dati"
+      },
+      "audio": {
+        "title": "Audio",
+        "description": "Microfono, segnali acustici di dettatura e riproduzione multimediale"
       }
     },
     "permissions": {
@@ -2547,7 +2562,8 @@
       "clearHistoryAudio": "Elimina audio",
       "clearAllAudioConfirm": "Eliminare tutti i file audio salvati? Questa azione è irreversibile.",
       "saveDiscarded": "Salva le dettature scartate",
-      "saveDiscardedDescription": "Quando annulli una dettatura con Escape, conserva l'audio nella cronologia per poterla recuperare. Richiede la conservazione di dati e audio attiva."
+      "saveDiscardedDescription": "Quando annulli una dettatura con Escape, conserva l'audio nella cronologia per poterla recuperare. Richiede la conservazione di dati e audio attiva.",
+      "audioRetentionDuration": "Conserva audio per"
     },
     "prompts": {
       "description": "Visualizza, personalizza e testa il prompt di sistema unificato che gestisce la correzione del testo e il rilevamento delle istruzioni",
@@ -5042,8 +5058,6 @@
     "exportFailed": "Esportazione non riuscita",
     "editWord": "Modifica {{word}}",
     "noMatches": "Nessuna corrispondenza — premi Invio per aggiungere \"{{word}}\"",
-    "tabDictionary": "Dizionario",
-    "tabSnippets": "Snippet",
     "snippets": {
       "title": "Snippet",
       "edit": "Modifica {{trigger}}",
@@ -5484,7 +5498,10 @@
     "chat": "Chat",
     "collapse": "Comprimi barra laterale",
     "expand": "Espandi barra laterale",
-    "writing": "Scrittura"
+    "dictionary": "Dizionario",
+    "snippets": "Snippet",
+    "toneStyle": "Tono e stile",
+    "transforms": "Riscritture"
   },
   "chat": {
     "answering": "Risposta in corso…",
@@ -8163,12 +8180,6 @@
       "strangerInTokyo": "A Tokyo",
       "yourNeighbor": "Il vicino",
       "anotherGhost": "Un fantasma"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "Riscritture",
-      "toneStyle": "Tono e stile"
     }
   },
   "transforms": {

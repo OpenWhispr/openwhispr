@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "语言",
-      "sectionDescription": "分别设置界面语言和转录语言",
       "uiLabel": "界面语言",
       "uiDescription": "选择 OpenWhispr 界面使用的语言",
       "transcriptionLabel": "转录语言",
-      "transcriptionDescription": "选择你说话的语言，以提高转录准确率",
+      "transcriptionDescription": "选择您在听写和笔记录音时使用的语言，或自动检测",
       "englishVariantLabel": "英语拼写（听写）",
       "englishVariantDescription": "检测到英语时，对听写转录结果使用英式英语或美式英语拼写。",
       "englishVariantAsTranscribed": "保持转录原样",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "检测到中文时，将听写的转录结果转换为简体或繁体。口语听起来一样；Whisper 只会输出一种字形。",
       "chineseScriptAsTranscribed": "保持转录原样",
       "chineseScriptSimplified": "简体",
-      "chineseScriptTraditional": "繁体"
+      "chineseScriptTraditional": "繁体",
+      "regionalTitle": "区域拼写与文字（听写）",
+      "regionalDefault": "默认（按转录结果）"
     },
     "noteFiles": {
       "title": "将笔记保存为文件",
@@ -80,10 +80,6 @@
       "tabs": {
         "dictation": "听写与快捷方式",
         "notes": "笔记与会议"
-      },
-      "onboarding": {
-        "title": "从其他应用切换而来？",
-        "description": "一键导入您保存的词典、短语和设置。"
       },
       "entities": {
         "dictionary": "词典词汇",
@@ -1794,7 +1790,8 @@
         "60": "1 分钟",
         "900": "15 分钟"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} 未连接"
   },
   "pasteToolsInfo": {
     "checking": "正在检查系统功能...",
@@ -1922,7 +1919,7 @@
         "description": "工作区 API 密钥"
       },
       "general": {
-        "description": "外观、声音与启动",
+        "description": "外观、听写、音频与通知",
         "label": "偏好设置"
       },
       "hotkeys": {
@@ -2245,19 +2242,15 @@
       "appearance": {
         "auto": "自动",
         "dark": "深色",
-        "description": "控制 OpenWhispr 的外观",
         "light": "浅色",
         "theme": "主题",
-        "themeDescription": "选择浅色、深色或跟随系统",
-        "title": "外观"
+        "themeDescription": "选择浅色、深色或跟随系统"
       },
       "floatingIcon": {
-        "autoHide": "空闲时自动隐藏",
-        "autoHideDescription": "在开始听写前保持图标隐藏",
-        "description": "控制听写图标在屏幕上的显示",
-        "title": "悬浮图标",
-        "startPosition": "起始位置",
-        "startPositionDescription": "语音录制面板在屏幕上的显示位置",
+        "autoHide": "自动隐藏听写面板",
+        "autoHideDescription": "在开始听写前保持听写面板隐藏",
+        "startPosition": "听写面板位置",
+        "startPositionDescription": "听写面板在屏幕上的显示位置",
         "bottomRight": "右下角",
         "center": "底部居中",
         "bottomLeft": "左下角"
@@ -2293,33 +2286,26 @@
         "title": "语音助手快捷键",
         "description": "说出请求，助手会在自己的窗口中回答，并使用你的笔记、日历和网页工具。事先选中的文本会作为上下文一并发送。"
       },
-      "microphone": {
-        "description": "选择用于听写的输入设备",
-        "title": "麦克风"
-      },
       "soundEffects": {
         "dictationSounds": "听写音效",
         "dictationSoundsDescription": "在录音开始和停止时播放提示音",
         "pauseMedia": "暂停媒体",
-        "pauseMediaDescription": "开始听写时自动暂停音乐",
-        "title": "音效"
+        "pauseMediaDescription": "开始听写时自动暂停音乐"
       },
       "notifications": {
         "title": "通知",
         "description": "设置 OpenWhispr 可以显示哪些通知",
-        "disableAll": "禁用所有通知",
-        "disableAllDescription": "静音除错误消息外的所有内容",
         "meetingDetection": "会议检测",
         "meetingDetectionDescription": "检测到会议时通知您以便开始录音",
         "ignoredApps": "已忽略的应用",
-        "ignoredAppsDescription": "这些应用使用麦克风时，会议检测不会提示",
         "stopIgnoringApp": "取消忽略",
         "calendarReminders": "日历提醒",
-        "calendarRemindersDescription": "预定会议即将开始时通知您"
+        "calendarRemindersDescription": "预定会议即将开始时通知您",
+        "allowAll": "允许通知",
+        "allowAllDescription": "显示会议检测和日历提醒的桌面通知",
+        "allowAllMutedDescription": "除严重错误外，已静音所有通知"
       },
       "clipboard": {
-        "title": "剪贴板",
-        "autoPaste": "自动粘贴",
         "autoPasteDescription": "听写结束后自动将转录文本粘贴到当前活动的应用中",
         "keepInClipboard": "将转录内容保留在剪贴板",
         "keepInClipboardDescription": "将听写文本保留在剪贴板中，以便在需要时手动粘贴"
@@ -2327,8 +2313,6 @@
       "startup": {
         "launchAtLogin": "登录时启动",
         "launchAtLoginDescription": "登录时在后台启动 OpenWhispr",
-        "title": "启动",
-        "description": "控制 OpenWhispr 启动时的行为",
         "startMinimized": "启动时最小化",
         "startMinimizedDescription": "启动时不显示控制面板窗口",
         "needsApproval": {
@@ -2482,8 +2466,39 @@
       },
       "transformHotkeys": {
         "title": "改写快捷键",
-        "description": "在“写作”中为改写设置的活动快捷键。",
-        "manage": "在写作中管理"
+        "description": "为改写设置的活动快捷键。",
+        "manage": "在改写中管理"
+      },
+      "app": {
+        "title": "外观与启动",
+        "description": "主题、界面语言以及 OpenWhispr 的启动方式"
+      },
+      "dictation": {
+        "title": "听写",
+        "description": "口语语言、文本输出方式和听写面板",
+        "afterDictation": "听写完成后",
+        "modePaste": "粘贴到光标处",
+        "modeCopy": "复制到剪贴板",
+        "modeHistory": "仅保存到历史",
+        "afterDictationCopyDescription": "将转录文本复制到剪贴板以便手动粘贴",
+        "afterDictationHistoryDescription": "仅保存到听写历史，不粘贴也不更改剪贴板",
+        "fixInPermissions": "前往权限修复",
+        "openPermissions": "打开权限",
+        "openDictionary": "打开词典",
+        "autoLearnRequiresPaste": "仅在“听写完成后”设为“粘贴到光标处”时生效。",
+        "pasteNeedsAccessibility": "自动粘贴需要辅助功能权限。",
+        "pasteNeedsWtype": "在此 Wayland 桌面上自动粘贴需要安装 wtype。",
+        "pasteNeedsWlCopy": "在此 Wayland 桌面上自动粘贴需要安装 wl-clipboard (wl-copy)。",
+        "pasteNeedsWayland": "在 Wayland 上自动粘贴需要额外设置。",
+        "pasteNeedsNixOs": "在 NixOS 上自动粘贴需要配置 ydotool 和 /dev/uinput。",
+        "pasteNeedsX11": "在 Linux 上自动粘贴需要安装 xdotool。",
+        "historyDisabledWarning": "数据保留已关闭，因此听写内容不会保存到历史记录。",
+        "historyLockedByOrg": "您的组织已关闭本地听写历史记录，因此听写内容不会被保存。",
+        "openPrivacyData": "打开隐私与数据"
+      },
+      "audio": {
+        "title": "音频",
+        "description": "麦克风输入、听写提示音和媒体播放控制"
       }
     },
     "permissions": {
@@ -2547,7 +2562,8 @@
       "clearHistoryAudio": "清除音频",
       "clearAllAudioConfirm": "删除所有已存储的音频文件？此操作无法撤销。",
       "saveDiscarded": "保存已放弃的听写",
-      "saveDiscardedDescription": "用 Escape 取消听写时，将其音频保留在历史记录中以便恢复。需开启数据和音频保留。"
+      "saveDiscardedDescription": "用 Escape 取消听写时，将其音频保留在历史记录中以便恢复。需开启数据和音频保留。",
+      "audioRetentionDuration": "音频保留时长"
     },
     "prompts": {
       "description": "查看、自定义和测试用于文本整理和指令识别的统一系统提示词",
@@ -5039,8 +5055,6 @@
     "editWord": "编辑 {{word}}",
     "wordsReady_one": "{{count}} 个词语就绪",
     "noMatches": "无匹配项 — 按 Enter 添加“{{word}}”",
-    "tabDictionary": "词典",
-    "tabSnippets": "片段",
     "snippets": {
       "title": "片段",
       "edit": "编辑 {{trigger}}",
@@ -5460,7 +5474,10 @@
     "chat": "聊天",
     "collapse": "折叠侧边栏",
     "expand": "展开侧边栏",
-    "writing": "写作"
+    "dictionary": "词典",
+    "snippets": "片段",
+    "toneStyle": "语气与风格",
+    "transforms": "改写"
   },
   "chat": {
     "answering": "正在回答…",
@@ -8139,12 +8156,6 @@
       "strangerInTokyo": "在东京",
       "yourNeighbor": "你邻居",
       "anotherGhost": "幽灵"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "改写",
-      "toneStyle": "语气与风格"
     }
   },
   "transforms": {
