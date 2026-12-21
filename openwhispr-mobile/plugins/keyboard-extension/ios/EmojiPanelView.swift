@@ -53,10 +53,18 @@ protocol EmojiPanelDelegate: AnyObject {
 /// the glyphs are drawn, and cached, in WebKit's own process. The field, section header,
 /// category bar and "no results" label stay native.
 final class EmojiPanelView: UIView, WKNavigationDelegate {
+  struct GridMetrics: Equatable {
+    let cellWidth: CGFloat
+    let cellHeight: CGFloat
+    let rows: Int
+    let fontSize: CGFloat
+  }
+
   /// The height to give the panel while `isSearching`.
   static let searchHeight: CGFloat = 94
   /// Extra height added to phone portrait keyboards while browsing emoji so four generous
-  /// rows fit beneath the search capsule and section header, matching native iOS.
+  /// rows fit beneath the search capsule and section header (three on 320pt compact), matching
+  /// native iOS.
   static let portraitExtraHeight: CGFloat = 16
 
   weak var delegate: EmojiPanelDelegate?
@@ -86,6 +94,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   private let catalog: EmojiCatalog
   private let preferences: EmojiPreferences
   private var recents: [String] = []
+  private var hadRecents = false
   private var results: [Emoji] = []
 
   /// Made when the panel first comes on screen: the web view and its page of every emoji.
@@ -94,7 +103,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   /// Whether the page has loaded and shows the panel's current state. Until then the grid
   /// is empty; the tests and the simulator harness wait for it.
   private(set) var isContentReady = false
-  private var pageMetrics: [CGFloat] = []
+  private var pageMetrics: GridMetrics?
 
   /// For screenshot tests: the emoji as WebKit draws them, and where in the panel. A layer
   /// render of the panel shows none of it, since the page is drawn in another process.
@@ -113,11 +122,14 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   private let tabBar = UIView()
   private let categoryStrip = CategoryScrubStrip()
   private let tabSelectionPill = UIView()
-  private let lettersButton = EmojiActionButton(type: .system)
-  private let deleteButton = EmojiActionButton(type: .system)
-  private var tabButtons: [UIButton] = []
+  private let lettersButton = EmojiActionButton(type: .custom)
+  private let deleteButton = EmojiActionButton(type: .custom)
+  private var tabButtons: [CategoryTabButton] = []
   private(set) var selectedSection = 0
   private var deleteTimer: Timer?
+
+  /// Exposed for tests inspecting the active category title.
+  var currentSectionTitle: String? { sectionHeaderLabel.text }
 
   private static let horizontalPad: CGFloat = 10
 
@@ -146,6 +158,10 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
       light: UIColor(white: 0, alpha: 0.40),
       dark: UIColor(white: 1, alpha: 0.45)
     )
+    static let disabledTabTint = dynamicColor(
+      light: UIColor(white: 0, alpha: 0.20),
+      dark: UIColor(white: 1, alpha: 0.22)
+    )
   }
 
   init(catalog: EmojiCatalog, preferences: EmojiPreferences, language: TypingLanguage) {
@@ -166,6 +182,10 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+  deinit {
+    stopDeleting()
+  }
+
   // MARK: Search
 
   func beginSearch() {
@@ -179,7 +199,10 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     guard isSearching else { return }
     isSearching = false
     searchText = ""
+    // JS `mode(false)` scrolls back to the start; match the native header and pill upfront.
+    selectedSection = recents.isEmpty ? 1 : 0
     modeChanged()
+    updateTabs(animated: false)
   }
 
   func appendSearch(_ text: String) { searchText += text }
@@ -198,8 +221,13 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   /// finger would make the next tap land on the wrong one.
   func reloadRecents() {
     recents = preferences.recents.filter(catalog.canDraw)
-    // With nothing used yet the panel opens on the smileys, so that is the tab to mark.
-    if recents.isEmpty, selectedSection == 0, !isSearching { selectedSection = 1 }
+    if recents.isEmpty, selectedSection == 0, !isSearching {
+      selectedSection = 1
+    } else if !recents.isEmpty, !hadRecents, selectedSection == 1, !isSearching {
+      // First recent recorded since opening on Smileys at scroll 0: Recents now sits at x = 0.
+      selectedSection = 0
+    }
+    hadRecents = !recents.isEmpty
     showRecents()
     if isSearching, searchText.isEmpty { showStrip() }
     updateTabs(animated: false)
@@ -289,7 +317,8 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   private func cell(_ emoji: Emoji) -> String {
     var shown = emoji.string
     if let tone = preferences.skinTone(for: emoji), catalog.canDraw(tone) { shown = tone }
-    let tones = emoji.hasSkinTones ? " b=\"\(EmojiPanelView.escaped(emoji.string))\"" : ""
+    let hasDrawableTones = emoji.hasSkinTones && !catalog.variants(of: emoji).isEmpty
+    let tones = hasDrawableTones ? " b=\"\(EmojiPanelView.escaped(emoji.string))\"" : ""
     let name = EmojiPanelView.escaped(catalog.name(of: emoji, language: language))
     return "<button class=emoji type=button aria-label=\"\(name)\"\(tones)>\(EmojiPanelView.escaped(shown))</button>"
   }
@@ -298,7 +327,8 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   /// changing it.
   private func recentCell(_ string: String) -> String {
     let base = catalog.emoji(matching: string)
-    let tones = base?.hasSkinTones == true ? " b=\"\(EmojiPanelView.escaped(base?.string ?? ""))\"" : ""
+    let hasDrawableTones = base.map { $0.hasSkinTones && !catalog.variants(of: $0).isEmpty } ?? false
+    let tones = hasDrawableTones ? " b=\"\(EmojiPanelView.escaped(base?.string ?? ""))\"" : ""
     let name = EmojiPanelView.escaped(base.map { catalog.name(of: $0, language: language) } ?? string)
     return "<button class=emoji type=button r aria-label=\"\(name)\"\(tones)>\(EmojiPanelView.escaped(string))</button>"
   }
@@ -346,7 +376,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
 
   private func loadPage() {
     isContentReady = false
-    pageMetrics = []
+    pageMetrics = nil
     let sections = catalog.categories.map { "<section>\($0.emoji.map(cell).joined())</section>" }.joined()
     webView?.loadHTMLString(
       EmojiPanelView.pageHead + "<div id=g><section class=empty></section>\(sections)</div><div id=s></div><div id=t></div>"
@@ -380,7 +410,11 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     updatePageMetrics()
     showRecents()
     run("mode", isSearching)
-    if isSearching { showStrip() }
+    if isSearching {
+      showStrip()
+    } else if selectedSection > (recents.isEmpty ? 1 : 0), itemCount(in: selectedSection) > 0 {
+      run("go", selectedSection)
+    }
   }
 
   fileprivate func handle(_ body: Any) {
@@ -397,11 +431,16 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
       }
     case "hold":
       // A long press on an emoji with skin tones: the page shows the choices.
-      guard let string = message["b"] as? String, let base = catalog.emoji(matching: string) else { return }
+      guard let string = message["b"] as? String, let base = catalog.emoji(matching: string) else {
+        run("closeTones")
+        return
+      }
       let tones = catalog.variants(of: base)
       if !tones.isEmpty {
         delegate?.emojiPanelDidTriggerFeedback(self)
         run("showTones", [base.string] + tones, message["s"] as? String ?? "")
+      } else {
+        run("closeTones")
       }
     case "tone":
       guard let string = message["b"] as? String, let base = catalog.emoji(matching: string),
@@ -418,13 +457,13 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   /// Computes native iOS-proportioned grid metrics: 4 spacious rows in portrait (2 in
   /// landscape), ~50–52pt columns so 7–8 emoji fit across with a gentle peek of the next
   /// column as a scroll cue, and large flex-centred glyphs that never clip.
-  static func gridMetrics(for size: CGSize, isSearching: Bool) -> [CGFloat] {
-    guard size.width > 0, size.height > 0 else { return [] }
+  static func gridMetrics(for size: CGSize, isSearching: Bool) -> GridMetrics? {
+    guard size.width > 0, size.height > 0 else { return nil }
     if isSearching {
       let cellHeight = max(38, size.height.rounded(.down))
       let cellWidth: CGFloat = 52
       let fontSize = min(35, max(28, (min(cellWidth, cellHeight) * 0.74).rounded()))
-      return [cellWidth, cellHeight, 1, fontSize]
+      return GridMetrics(cellWidth: cellWidth, cellHeight: cellHeight, rows: 1, fontSize: fontSize)
     }
     let bottomGap: CGFloat = size.height < 120 ? 2 : 4
     let gridHeight = max(36, size.height - bottomGap)
@@ -440,15 +479,16 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
       cellWidth = 52
     }
     let fontSize = min(35, max(28, (min(cellWidth, cellHeight) * 0.79).rounded()))
-    return [cellWidth, cellHeight, CGFloat(rows), fontSize]
+    return GridMetrics(cellWidth: cellWidth, cellHeight: cellHeight, rows: rows, fontSize: fontSize)
   }
 
   private func updatePageMetrics() {
-    guard let size = webView?.bounds.size, size.width > 0, size.height > 0 else { return }
-    let metrics = EmojiPanelView.gridMetrics(for: size, isSearching: isSearching)
-    guard !metrics.isEmpty, metrics != pageMetrics, isContentReady else { return }
+    guard let size = webView?.bounds.size,
+      let metrics = EmojiPanelView.gridMetrics(for: size, isSearching: isSearching),
+      metrics != pageMetrics, isContentReady
+    else { return }
     pageMetrics = metrics
-    run("layout", metrics[0], metrics[1], metrics[2], metrics[3])
+    run("layout", metrics.cellWidth, metrics.cellHeight, metrics.rows, metrics.fontSize)
   }
 
   private static let pageHead = """
@@ -463,7 +503,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     html,body{margin:0;height:100%;background:transparent;overflow-y:hidden;touch-action:pan-x;
     -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:none;
     -webkit-tap-highlight-color:transparent;font-family:"Apple Color Emoji"}
-    body{padding:0 var(--pad);width:max-content;min-width:calc(100% - var(--pad)*2)}
+    body{padding:0 var(--pad);width:max-content;min-width:100%}
     #g{display:flex;width:max-content;height:100%}
     section,#s{display:grid;grid-auto-flow:column;grid-template-rows:repeat(var(--rows),var(--ch));grid-auto-columns:var(--cw)}
     section{margin-right:20px}
@@ -488,7 +528,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   /// finger can slide onto one, as on Apple's keyboard.
   private static let pageScript = """
     var grid=document.getElementById('g'),strip=document.getElementById('s'),tones=document.getElementById('t');
-    var secs=grid.children,cur=-1,locked=-1,held=null,touch=null,timer=0,frame=0,pad=10,cw=50,ch=43;
+    var secs=grid.children,cur=-1,locked=false,lockX=0,held=null,touch=null,timer=0,frame=0,pad=10,cw=50,ch=43;
     function post(m){webkit.messageHandlers.emoji.postMessage(m)}
     function cellOf(e){return e&&e.closest?e.closest('button.emoji'):null}
     function touchOf(list,id){for(var k=0;k<list.length;k++)if(list[k].identifier===id)return list[k];return null}
@@ -499,14 +539,19 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
       if(!held||!opts.length)return null;
       var r=tones.getBoundingClientRect();
       if(x<r.left||x>r.right||y<r.top-28||y>r.bottom+28)return null;
-      for(var k=0;k<opts.length;k++){var q=opts[k].getBoundingClientRect();if(x>=q.left&&x<q.right)return opts[k]}
-      return null}
+      var best=null,bestD=1e9;
+      for(var k=0;k<opts.length;k++){
+        var q=opts[k].getBoundingClientRect();
+        if(x>=q.left&&x<q.right)return opts[k];
+        var d=Math.abs(x-(q.left+q.right)/2);
+        if(d<bestD){bestD=d;best=opts[k]}}
+      return best}
     function mark(o){var opts=toneButtons();for(var k=0;k<opts.length;k++)opts[k].classList.toggle('on',opts[k]===o)}
     function choose(o){post({t:'tone',b:held.getAttribute('b'),s:o.textContent});closeTones()}
     function far(t,u){return Math.abs(t.clientX-u.x)>8||Math.abs(t.clientY-u.y)>8}
     function drop(){clearTimeout(timer);if(touch){if(touch.c)touch.c.classList.remove('p');touch.dead=true}}
     document.addEventListener('touchstart',function(e){
-      locked=-1;
+      locked=false;
       if(touch)return;
       var t=e.changedTouches[0],c=cellOf(e.target);
       if(held){
@@ -550,32 +595,40 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     });
     document.addEventListener('touchcancel',function(){drop();touch=null},{passive:true});
     function report(){
-      if(document.body.className||locked>=0)return;
+      if(document.body.className)return;
+      if(locked){if(Math.abs(window.scrollX-lockX)<=2)return;locked=false}
       var x=window.scrollX+pad+cw/2,s=-1;
       for(var k=0;k<secs.length;k++)if(!secs[k].classList.contains('empty')&&secs[k].offsetWidth&&secs[k].offsetLeft<=x)s=k;
       if(s>=0&&s!==cur){cur=s;post({t:'section',i:s})}}
     window.addEventListener('scroll',function(){
       if(held&&!touch)closeTones();
       if(!frame)frame=requestAnimationFrame(function(){frame=0;report()})},{passive:true});
+    window.addEventListener('wheel',function(){locked=false},{passive:true});
     function layout(w,h,rows,fs){
-      var a=cellOf(document.elementFromPoint(pad+cw/2,ch/2)),st=document.documentElement.style;
+      var a=cellOf(document.elementFromPoint(pad+cw/2,ch/2))||cellOf(document.elementFromPoint(pad+cw/2+24,ch/2));
+      var st=document.documentElement.style;
       cw=w;ch=h;
       st.setProperty('--cw',w+'px');st.setProperty('--ch',h+'px');
       st.setProperty('--rows',rows);st.setProperty('--fs',fs+'px');
       closeTones();
+      locked=false;
       // Back to the emoji the user was at: a new cell size moves every column.
-      if(a&&!document.body.className)window.scrollTo(Math.max(0,a.offsetLeft-pad),0)}
+      if(a&&!document.body.className)window.scrollTo(Math.max(0,a.offsetLeft-pad),0);
+      report()}
     function recents(html){
-      locked=-1;
+      locked=false;
+      var prevW=secs[0].offsetWidth;
       secs[0].classList.toggle('empty',!html);
       secs[0].innerHTML=html;
+      var nextW=secs[0].offsetWidth;
+      if(window.scrollX>0&&nextW!==prevW)window.scrollTo(Math.max(0,window.scrollX+(nextW-prevW)),0);
       report()}
-    function mode(searching){closeTones();locked=-1;document.body.className=searching?'q':'';window.scrollTo(0,0);cur=-1;report()}
+    function mode(searching){closeTones();locked=false;document.body.className=searching?'q':'';window.scrollTo(0,0);cur=-1;report()}
     function results(html){closeTones();strip.innerHTML=html;window.scrollTo(0,0)}
     function go(i){
       var s=secs[i];
       if(s&&!s.classList.contains('empty')&&s.offsetWidth){
-        closeTones();locked=i;cur=i;window.scrollTo(Math.max(0,s.offsetLeft-pad),0)}}
+        closeTones();cur=i;window.scrollTo(Math.max(0,s.offsetLeft-pad),0);lockX=window.scrollX;locked=true}}
     function setTone(b,s){
       var all=document.querySelectorAll('button.emoji[b]:not([r])');
       for(var k=0;k<all.length;k++)if(all[k].getAttribute('b')===b)all[k].textContent=s}
@@ -589,8 +642,8 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
         tones.appendChild(e)});
       tones.style.display='flex';
       var r=held.getBoundingClientRect(),w=tones.offsetWidth,h=tones.offsetHeight;
-      // Above the emoji when there is room, else below it, else (the search strip) over it.
-      var y=r.top-h-6;if(y<4)y=r.bottom+6;if(y+h>innerHeight-4)y=Math.max(4,(innerHeight-h)/2);
+      // Above the emoji when there is room, else below it, else centred in the search strip.
+      var y=r.top-h-6;if(y<4)y=r.bottom+6;if(y+h>innerHeight-4)y=Math.max(1,(innerHeight-h)/2);
       tones.style.left=Math.min(Math.max(6,r.left+r.width/2-w/2),Math.max(6,innerWidth-w-6))+'px';
       tones.style.top=y+'px'}
     post({t:'ready'});
@@ -622,10 +675,12 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     caret.isUserInteractionEnabled = false
     searchField.addSubview(caret)
 
+    // Added as a sibling of searchField (not a subview) so searchField's isAccessibilityElement
+    // never hides the cancel button from VoiceOver while searching.
     cancelSearchButton.setImage(EmojiPanelView.symbol(["xmark.circle.fill"], pointSize: 16), for: .normal)
     cancelSearchButton.tintColor = .secondaryLabel
     cancelSearchButton.addTarget(self, action: #selector(cancelSearchTapped), for: .touchUpInside)
-    searchField.addSubview(cancelSearchButton)
+    addSubview(cancelSearchButton)
     updateSearchField()
   }
 
@@ -642,13 +697,14 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
 
   private func updateCaretAnimation() {
     caret.layer.removeAnimation(forKey: "blink")
-    guard isSearching, window != nil else { return }
+    guard isSearching, window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
     let blink = CABasicAnimation(keyPath: "opacity")
     blink.fromValue = 1
     blink.toValue = 0
     blink.duration = 0.52
     blink.autoreverses = true
     blink.repeatCount = .infinity
+    blink.isRemovedOnCompletion = false
     blink.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     caret.layer.add(blink, forKey: "blink")
   }
@@ -665,8 +721,8 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     addSubview(tabBar)
 
     lettersButton.setTitle("ABC", for: .normal)
+    lettersButton.setTitleColor(.label, for: .normal)
     lettersButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-    lettersButton.tintColor = .label
     lettersButton.pressedBackgroundColor = Look.actionPressedBackground
     lettersButton.addTarget(self, action: #selector(lettersTapped), for: .touchUpInside)
     tabBar.addSubview(lettersButton)
@@ -678,11 +734,19 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     )
     deleteButton.tintColor = .label
     deleteButton.pressedBackgroundColor = Look.actionPressedBackground
+    deleteButton.accessibilityAction = { [weak self] in
+      guard let self else { return }
+      self.delegate?.emojiPanelDidTapDelete(self)
+    }
     deleteButton.addTarget(self, action: #selector(deleteDown), for: .touchDown)
-    deleteButton.addTarget(self, action: #selector(stopDeleting), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+    deleteButton.addTarget(
+      self, action: #selector(stopDeleting),
+      for: [.touchUpInside, .touchUpOutside, .touchDragExit, .touchCancel]
+    )
     tabBar.addSubview(deleteButton)
 
     tabBar.addSubview(categoryStrip)
+    categoryStrip.isAccessibilityElement = false
     categoryStrip.onSelectIndex = { [weak self] index, isScrub in
       self?.selectSection(index, animated: !isScrub, haptic: isScrub)
     }
@@ -691,7 +755,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     tabSelectionPill.isUserInteractionEnabled = false
     categoryStrip.addSubview(tabSelectionPill)
 
-    // Filled glyphs in Apple's order, with older stand-ins so iOS 15+ never shows an empty tab.
+    // Filled glyphs in Apple's order, with fallback names for older symbol sets.
     let symbols: [[String]] = [
       ["clock.fill", "clock"],
       ["face.smiling.inverse", "face.smiling"],
@@ -704,16 +768,16 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
       ["flag.fill", "flag"],
     ]
     for (section, names) in symbols.enumerated() {
-      let button = CategoryTabButton(type: .system)
+      let button = CategoryTabButton(type: .custom)
       button.setImage(EmojiPanelView.symbol(names, pointSize: 14, weight: .medium), for: .normal)
       button.tag = section
-      button.isUserInteractionEnabled = false
       button.isAccessibilityElement = true
       button.onActivate = { [weak self] in self?.selectSection(section, animated: true, haptic: false) }
       categoryStrip.addSubview(button)
       tabButtons.append(button)
     }
     categoryStrip.itemCount = tabButtons.count
+    categoryStrip.accessibilityElements = tabButtons
     updateTabs(animated: false)
   }
 
@@ -722,7 +786,9 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   ) -> UIImage? {
     let configuration = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
     for name in names {
-      if let image = UIImage(systemName: name, withConfiguration: configuration) { return image }
+      if let image = UIImage(systemName: name, withConfiguration: configuration) {
+        return image.withRenderingMode(.alwaysTemplate)
+      }
     }
     return nil
   }
@@ -731,10 +797,17 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     for button in tabButtons {
       let isSelected = button.tag == selectedSection
       let hasItems = itemCount(in: button.tag) > 0
-      button.tintColor = isSelected ? Look.activeTabTint : Look.inactiveTabTint
-      button.alpha = hasItems ? 1 : 0.42
-      button.accessibilityTraits = isSelected ? [.button, .selected] : .button
-      button.isEnabled = hasItems || isSearching
+      let isEnabled = hasItems || isSearching
+      button.isEnabled = isEnabled
+      if !hasItems {
+        button.tintColor = Look.disabledTabTint
+      } else {
+        button.tintColor = isSelected ? Look.activeTabTint : Look.inactiveTabTint
+      }
+      var traits: UIAccessibilityTraits = .button
+      if isSelected { traits.insert(.selected) }
+      if !isEnabled { traits.insert(.notEnabled) }
+      button.accessibilityTraits = traits
     }
     updateSectionHeader(animated: animated)
     positionSelectionPill(animated: animated)
@@ -744,7 +817,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     guard tabButtons.indices.contains(selectedSection) else { return }
     let target = tabButtons[selectedSection].frame
     guard target.width > 0, target.height > 0 else { return }
-    let side = min(30, max(24, min(target.width, target.height - 4)))
+    let side = min(30, min(target.width, max(0, target.height - 4)))
     let pillFrame = CGRect(
       x: target.midX - side / 2,
       y: target.midY - side / 2,
@@ -758,6 +831,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     if animated, tabSelectionPill.frame.width > 0 {
       UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .curveEaseOut], animations: apply)
     } else {
+      tabSelectionPill.layer.removeAllAnimations()
       apply()
     }
   }
@@ -766,6 +840,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     for button in tabButtons {
       button.accessibilityLabel = sectionTitle(for: button.tag)
     }
+    cancelSearchButton.accessibilityLabel = text("Cancel", "Abbrechen", "Cancelar", "Annuler")
     lettersButton.accessibilityLabel = text("Letters", "Buchstaben", "Letras", "Lettres")
     deleteButton.accessibilityLabel = text("Delete", "Löschen", "Eliminar", "Supprimer")
     emptyLabel.text = text("No Emoji Found", "Keine Emojis gefunden", "No se han encontrado emojis", "Aucun emoji trouvé")
@@ -834,8 +909,16 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     searchField.frame = CGRect(x: sideInset, y: searchTop, width: max(0, bounds.width - sideInset * 2), height: fieldHeight)
     searchField.layer.cornerRadius = fieldHeight / 2
     searchIcon.frame = CGRect(x: 11, y: 0, width: 20, height: fieldHeight)
-    cancelSearchButton.frame = CGRect(x: searchField.bounds.width - 38, y: 0, width: 36, height: fieldHeight)
-    searchLabel.font = .systemFont(ofSize: isCompactHeight ? 15 : 16)
+    cancelSearchButton.frame = CGRect(
+      x: searchField.frame.maxX - 38,
+      y: searchField.frame.minY,
+      width: 36,
+      height: fieldHeight
+    )
+    let searchFontSize: CGFloat = isCompactHeight ? 15 : 16
+    if searchLabel.font.pointSize != searchFontSize {
+      searchLabel.font = .systemFont(ofSize: searchFontSize)
+    }
     let labelX: CGFloat = 35
     let labelWidth = min(
       searchLabel.intrinsicContentSize.width,
@@ -852,7 +935,10 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     )
 
     let headerHeight: CGFloat = isSearching ? 0 : (isCompactHeight ? 18 : 22)
-    sectionHeaderLabel.font = .systemFont(ofSize: isCompactHeight ? 11.5 : 12.5, weight: .semibold)
+    let headerFontSize: CGFloat = isCompactHeight ? 11.5 : 12.5
+    if sectionHeaderLabel.font.pointSize != headerFontSize {
+      sectionHeaderLabel.font = .systemFont(ofSize: headerFontSize, weight: .semibold)
+    }
     sectionHeaderLabel.frame = CGRect(
       x: sideInset + 4,
       y: searchRowHeight,
@@ -887,8 +973,8 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   }
 }
 
-/// Category tab icon rendered inside `CategoryScrubStrip`; preserves VoiceOver activation
-/// while letting the strip own touch-and-drag scrubbing.
+/// Category tab icon rendered inside `CategoryScrubStrip`; preserves VoiceOver focus and
+/// activation while letting the strip own sighted touch-and-drag scrubbing.
 private final class CategoryTabButton: UIButton {
   var onActivate: (() -> Void)?
 
@@ -905,6 +991,11 @@ private final class CategoryScrubStrip: UIControl {
   var itemCount = 0
   var onSelectIndex: ((Int, Bool) -> Void)?
   private var lastScrubIndex: Int?
+
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    guard isUserInteractionEnabled, !isHidden, alpha >= 0.01 else { return nil }
+    return self.point(inside: point, with: event) ? self : nil
+  }
 
   private func index(for touch: UITouch) -> Int? {
     guard itemCount > 0, bounds.width > 0 else { return nil }
@@ -940,7 +1031,10 @@ private final class CategoryScrubStrip: UIControl {
 
 /// Action button in the emoji bar (ABC, Delete) with a soft pill highlight while pressed.
 private final class EmojiActionButton: UIButton {
-  var pressedBackgroundColor: UIColor?
+  var pressedBackgroundColor: UIColor? {
+    didSet { highlightPill.backgroundColor = pressedBackgroundColor }
+  }
+  var accessibilityAction: (() -> Void)?
   private let highlightPill = UIView()
 
   override init(frame: CGRect) {
@@ -953,15 +1047,26 @@ private final class EmojiActionButton: UIButton {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+  override func accessibilityActivate() -> Bool {
+    guard let accessibilityAction else { return super.accessibilityActivate() }
+    accessibilityAction()
+    return true
+  }
+
   override var isHighlighted: Bool {
     didSet {
-      highlightPill.backgroundColor = pressedBackgroundColor
+      guard isHighlighted != oldValue else { return }
       highlightPill.alpha = isHighlighted ? 1 : 0
     }
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    sendSubviewToBack(highlightPill)
+    guard bounds.width > 4, bounds.height > 8 else {
+      highlightPill.frame = .zero
+      return
+    }
     let pillHeight = min(32, max(24, bounds.height - 8))
     let pillWidth = min(42, bounds.width - 4)
     highlightPill.frame = CGRect(

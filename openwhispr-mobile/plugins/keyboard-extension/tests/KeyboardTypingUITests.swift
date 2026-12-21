@@ -72,6 +72,8 @@ private extension KeyboardViewController {
   func uiTestBackdateLastKeystroke(by seconds: TimeInterval) { lastKeystrokeAt -= seconds }
   var uiTestEngineLoaded: Bool { didLoadTypingEngine && typingEngine != nil }
   var uiTestStripShowsSuggestions: Bool { isSuggestionBarShown && !suggestionBar.isHidden }
+  var uiTestSuggestionBar: UIView { suggestionBar }
+  var uiTestReturnDisabled: Bool { isReturnKeyDisabled }
   var uiTestPillFrame: CGRect {
     // Off-window, a constraint change inside the toolbar isn't laid out until asked.
     topBar.layoutIfNeeded()
@@ -1095,7 +1097,9 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
 
   // Emoji: the key opens the panel, a pick goes into the document, search takes the keys.
   do {
-    let (keyboard, proxy, feedback) = makeTypingKeyboard()
+    let (keyboard, proxy, feedback) = makeTypingKeyboard { proxy in
+      proxy.enablesReturnKeyAutomatically = true
+    }
     let baseHeight = keyboard.touchTestKeyboardHeight
     checks.check("the bottom row has an emoji key", keyboard.uiTestEmojiKey?.isHidden == false)
     keyboard.uiTestTapEmojiKey()
@@ -1104,54 +1108,132 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     checks.check(
       "emoji panel covers the toolbar and grows portrait height",
       keyboard.touchTestToolbar.alpha == 0 && !keyboard.touchTestToolbar.isUserInteractionEnabled
+        && keyboard.touchTestToolbar.accessibilityElementsHidden
         && keyboard.touchTestHeightConstant == baseHeight + EmojiPanelView.portraitExtraHeight
     )
     if let panel = keyboard.uiTestEmojiPanel {
       let portraitMetrics = EmojiPanelView.gridMetrics(for: CGSize(width: 402, height: 176), isSearching: false)
-      let landscapeMetrics = EmojiPanelView.gridMetrics(for: CGSize(width: 852, height: 97), isSearching: false)
+      let landscapeMetrics = EmojiPanelView.gridMetrics(for: CGSize(width: 852, height: 96), isSearching: false)
+      let searchMetrics = EmojiPanelView.gridMetrics(for: CGSize(width: 402, height: 46), isSearching: true)
       checks.check(
-        "portrait emoji grid fits 4 spacious rows (\(portraitMetrics))",
-        portraitMetrics.count == 4 && portraitMetrics[2] == 4 && portraitMetrics[1] >= 42 && portraitMetrics[0] >= 50
-          && portraitMetrics[3] >= 33
+        "portrait emoji grid fits 4 spacious rows (\(String(describing: portraitMetrics)))",
+        portraitMetrics.map { $0.rows == 4 && $0.cellHeight >= 42 && $0.cellWidth >= 50 && $0.fontSize >= 33 } == true
       )
       checks.check(
-        "landscape emoji grid fits 2 spacious rows (\(landscapeMetrics))",
-        landscapeMetrics.count == 4 && landscapeMetrics[2] == 2 && landscapeMetrics[1] >= 42
+        "landscape emoji grid fits 2 spacious rows (\(String(describing: landscapeMetrics)))",
+        landscapeMetrics.map { $0.rows == 2 && $0.cellHeight >= 42 } == true
       )
+      checks.check(
+        "search emoji grid uses a single spacious row and zero size returns nil",
+        searchMetrics.map { $0.rows == 1 && $0.cellWidth >= 50 && $0.cellHeight >= 44 } == true
+          && EmojiPanelView.gridMetrics(for: .zero, isSearching: false) == nil
+      )
+      // Section selection edge cases: empty Recents ignored, valid jump fires once, duplicate ignored.
       let ticksBefore = feedback.ticks
+      panel.selectSection(0, animated: false, haptic: true)
+      checks.check("empty recents tab is ignored with no haptic", panel.selectedSection == 1 && feedback.ticks == ticksBefore)
       panel.selectSection(5, animated: false, haptic: true)
       checks.check(
-        "selecting a category updates selectedSection and fires feedback",
-        panel.selectedSection == 5 && feedback.ticks == ticksBefore + 1
+        "selecting a category updates selectedSection, header, and fires feedback once",
+        panel.selectedSection == 5 && panel.currentSectionTitle == "TRAVEL & PLACES" && feedback.ticks == ticksBefore + 1
       )
+      panel.selectSection(5, animated: false, haptic: true)
+      checks.check("re-selecting the same category fires no extra feedback", feedback.ticks == ticksBefore + 1)
+      panel.selectSection(99, animated: false, haptic: true)
+      checks.check("out-of-bounds category is ignored", panel.selectedSection == 5 && feedback.ticks == ticksBefore + 1)
+
       keyboard.emojiPanel(panel, didPick: "🍕")
       checks.check("a picked emoji is typed", proxy.documentContextBeforeInput == "🍕")
       keyboard.emojiPanelDidTapSearch(panel)
+      checks.check(
+        "return stays enabled during emoji search even on an empty auto-return field",
+        !keyboard.uiTestReturnDisabled
+      )
       keyboard.uiTestType("piz")
       checks.check(
         "search takes the letter keys, not the document",
         keyboard.uiTestEmojiSearching && panel.searchText.lowercased() == "piz" && proxy.documentContextBeforeInput == "🍕"
       )
-      keyboard.emojiPanelDidCancelSearch(panel)
+      // Tapping the emoji key while searching returns to the emoji browser.
+      keyboard.uiTestTapEmojiKey()
       checks.check(
-        "cancelling search returns to full emoji panel with toolbar hidden",
+        "tapping emoji key during search returns to full emoji browser",
         !keyboard.uiTestEmojiSearching && keyboard.uiTestEmojiShown && keyboard.touchTestToolbar.alpha == 0
           && keyboard.touchTestHeightConstant == baseHeight + EmojiPanelView.portraitExtraHeight
       )
-      keyboard.emojiPanelDidTapLetters(panel)
-      checks.check(
-        "ABC returns to the keys and restores toolbar and height",
-        !keyboard.uiTestEmojiShown && !keyboard.uiTestEmojiSearching && keyboard.touchTestToolbar.alpha == 1
-          && keyboard.touchTestToolbar.isUserInteractionEnabled && keyboard.touchTestHeightConstant == baseHeight
-      )
-      keyboard.uiTestTapEmojiKey()
+      // Re-entering search and dismissing via recording directly tears down search + restores toolbar.
+      keyboard.emojiPanelDidTapSearch(panel)
       keyboard.uiTestShowRecording()
       checks.check(
-        "recording dismisses the emoji grid and restores toolbar",
-        keyboard.touchTestCanvasShown && !keyboard.uiTestEmojiShown && panel.superview == nil
-          && keyboard.touchTestToolbar.alpha == 1
+        "recording from emoji search dismisses panel and restores toolbar and height",
+        keyboard.touchTestCanvasShown && !keyboard.uiTestEmojiShown && !keyboard.uiTestEmojiSearching
+          && panel.superview == nil && keyboard.touchTestToolbar.alpha == 1
+          && keyboard.touchTestHeightConstant == baseHeight
       )
     }
+
+    // Opening emoji from 123 and tapping ABC returns to letters.
+    let (fromNumbers, _, _) = makeTypingKeyboard()
+    fromNumbers.uiTestSwitchToNumbers()
+    fromNumbers.uiTestTapEmojiKey()
+    if let panel = fromNumbers.uiTestEmojiPanel {
+      fromNumbers.emojiPanelDidTapLetters(panel)
+      checks.check("ABC from numbers-opened emoji panel returns to letters", fromNumbers.uiTestIsLettersMode && !fromNumbers.uiTestEmojiShown)
+    }
+
+    // Switching to a numberPad field or disappearing dismisses an open emoji panel.
+    let (fieldSwitch, fieldProxy, _) = makeTypingKeyboard()
+    fieldSwitch.uiTestTapEmojiKey()
+    fieldProxy.keyboardType = .numberPad
+    fieldSwitch.touchTestTextDidChange()
+    checks.check(
+      "switching to numberPad dismisses the emoji panel and restores toolbar",
+      !fieldSwitch.uiTestEmojiShown && fieldSwitch.uiTestNumberPadShown && fieldSwitch.touchTestToolbar.alpha == 1
+    )
+
+    let (disappearBoard, _, _) = makeTypingKeyboard()
+    disappearBoard.uiTestTapEmojiKey()
+    disappearBoard.viewWillDisappear(false)
+    checks.check(
+      "viewWillDisappear dismisses the emoji panel and restores toolbar",
+      !disappearBoard.uiTestEmojiShown && disappearBoard.touchTestToolbar.alpha == 1
+    )
+
+    // Row suggestion bar style: suggestionBar hides behind emoji panel and height does not double-grow.
+    let (rowBoard, _, _) = makeTypingKeyboard(barStyle: .row)
+    let rowBaseHeight = rowBoard.uiTestContentHeight
+    rowBoard.uiTestTapEmojiKey()
+    rowBoard.view.layoutIfNeeded()
+    checks.check(
+      "row barStyle hides suggestionBar behind emoji panel without double-growing height",
+      rowBoard.uiTestSuggestionBar.alpha == 0 && !rowBoard.uiTestSuggestionBar.isUserInteractionEnabled
+        && rowBoard.uiTestSuggestionBar.accessibilityElementsHidden
+        && rowBoard.touchTestHeightConstant == rowBaseHeight
+    )
+    if let panel = rowBoard.uiTestEmojiPanel {
+      rowBoard.emojiPanelDidTapLetters(panel)
+      checks.check(
+        "closing emoji panel in row barStyle restores suggestionBar",
+        rowBoard.uiTestSuggestionBar.alpha == 1 && rowBoard.uiTestSuggestionBar.isUserInteractionEnabled
+          && !rowBoard.uiTestSuggestionBar.accessibilityElementsHidden
+      )
+    }
+
+    // Landscape browsing adds no portraitExtraHeight.
+    do {
+      let (landscapeBoard, _, _) = makeTypingKeyboard(width: 852)
+      TestEnvironment.landscape = true
+      defer { TestEnvironment.landscape = false }
+      landscapeBoard.view.setNeedsLayout()
+      landscapeBoard.view.layoutIfNeeded()
+      let landscapeBaseHeight = landscapeBoard.touchTestKeyboardHeight
+      landscapeBoard.uiTestTapEmojiKey()
+      checks.check(
+        "landscape emoji browsing adds no portraitExtraHeight",
+        landscapeBoard.touchTestIsLandscape && landscapeBoard.touchTestHeightConstant == landscapeBaseHeight
+      )
+    }
+
     let (url, _, _) = makeTypingKeyboard { $0.keyboardType = .URL }
     checks.check("URL field: no emoji key", url.uiTestEmojiKey?.isHidden == true)
   }
