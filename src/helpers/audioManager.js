@@ -5458,7 +5458,7 @@ class AudioManager {
         }
 
         if (requestsSegments) {
-          const spokenText = dropNoSpeechSegments(result);
+          const spokenText = dropNoSpeechSegments(result, { hasPrompt: formData.has("prompt") });
           if (spokenText !== result.text) {
             logger.debug(
               "Dropped no-speech segments",

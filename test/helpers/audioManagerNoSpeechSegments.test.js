@@ -70,6 +70,44 @@ const trailingHallucination = {
 
 const audio = () => new Blob(["x"], { type: "audio/webm" });
 
+const promptedHallucination = {
+  text: " Send the report. S.",
+  segments: [
+    { start: 0, end: 29.5, text: " Send the report.", no_speech_prob: 0.011, avg_logprob: -0.23 },
+    {
+      start: 30,
+      end: 30.2,
+      text: " S.",
+      no_speech_prob: 0.395,
+      avg_logprob: -1.18,
+      compression_ratio: 0.27,
+    },
+  ],
+};
+
+test("groq drops a prompted trailing hallucination", async (t) => {
+  const manager = await loadManager(t, { provider: "groq", model: "whisper-large-v3" });
+  manager.getWhisperPrompt = () => "custom dictionary";
+  const requests = mockTranscription(t, promptedHallucination);
+
+  const result = await manager.processWithOpenAIAPI(audio());
+
+  assert.equal(requests[0].fields.prompt, "custom dictionary");
+  assert.equal(result.text, "Send the report.");
+  assert.equal(result.rawText, "Send the report.");
+});
+
+test("groq keeps the same trailing segment without a prompt", async (t) => {
+  const manager = await loadManager(t, { provider: "groq", model: "whisper-large-v3" });
+  const requests = mockTranscription(t, promptedHallucination);
+
+  const result = await manager.processWithOpenAIAPI(audio());
+
+  assert.equal(requests[0].fields.prompt, undefined);
+  assert.equal(result.text, promptedHallucination.text);
+  assert.equal(result.rawText, promptedHallucination.text);
+});
+
 for (const { provider, model } of [
   { provider: "groq", model: "whisper-large-v3" },
   { provider: "groq", model: "whisper-large-v3-turbo" },
