@@ -132,6 +132,7 @@ export function StyleRuleSheet({
   const [language, setLanguage] = useState('');
   const [translationTarget, setTranslationTarget] = useState('');
   const [enabled, setEnabled] = useState(true);
+  const [overridesExpanded, setOverridesExpanded] = useState(false);
   const [focusedField, setFocusedField] = useState<'name' | 'instruction' | null>(null);
   const nameRef = useRef<TextInputInstance>(null);
   const instructionRef = useRef<TextInputInstance>(null);
@@ -151,6 +152,13 @@ export function StyleRuleSheet({
       setLanguage(initial.overrides?.language ?? '');
       setTranslationTarget(initial.overrides?.translationTarget ?? '');
       setEnabled(initial.enabled);
+      setOverridesExpanded(
+        Boolean(
+          initial.overrides?.language ||
+            initial.overrides?.translationTarget ||
+            initial.style.mode === 'default',
+        ),
+      );
     } else {
       setName('');
       setMode('custom');
@@ -159,6 +167,7 @@ export function StyleRuleSheet({
       setLanguage('');
       setTranslationTarget('');
       setEnabled(true);
+      setOverridesExpanded(false);
       const timer = setTimeout(() => nameRef.current?.focus(), 140);
       return () => clearTimeout(timer);
     }
@@ -236,6 +245,9 @@ export function StyleRuleSheet({
     if (nextMode !== 'custom') {
       Keyboard.dismiss();
     }
+    if (nextMode === 'default') {
+      setOverridesExpanded(true);
+    }
     setMode(nextMode);
   }, []);
 
@@ -261,6 +273,27 @@ export function StyleRuleSheet({
     : translationTarget === 'off'
       ? 'Force off'
       : translationLabel(translationTarget);
+
+  const overridesSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (language) parts.push(translationLabel(language));
+    if (translationTarget === 'off') {
+      parts.push('Translate: Off');
+    } else if (translationTarget) {
+      parts.push(`→ ${translationLabel(translationTarget)}`);
+    }
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }, [language, translationTarget]);
+
+  const overridesTitle = canTranslate ? 'Language & translation' : 'Dictation language';
+
+  const handleToggleOverrides = useCallback(() => {
+    safeHaptics('selection');
+    setOverridesExpanded((prev) => {
+      if (!prev) Keyboard.dismiss();
+      return !prev;
+    });
+  }, []);
 
   const handleSubmit = () => {
     if (!canSubmit) return;
@@ -504,38 +537,77 @@ export function StyleRuleSheet({
           </View>
         ) : null}
 
-        <Text className="mb-2 ml-1 mt-5 text-[11px] font-semibold uppercase tracking-wider text-secondaryLabel">
-          Overrides
-        </Text>
-        <View style={cardSurfaceStyle} className="bg-surface-primary">
+        <View style={cardSurfaceStyle} className="mt-5 bg-surface-primary">
           <View
             style={styles.continuous}
             className="overflow-hidden rounded-[16px] border border-border-default"
           >
-            <PickerRow
-              icon="globe"
-              mdIcon="Globe"
-              label="Dictation language"
-              valueLabel={languageLabel}
-              hasOverride={Boolean(language)}
-              actions={languageActions}
-              onSelect={handleSelectLanguage}
-            />
-            {canTranslate ? (
+            <Pressable
+              testID="style-rule-overrides-toggle"
+              accessibilityRole="button"
+              accessibilityState={{ expanded: overridesExpanded }}
+              accessibilityLabel={`${overridesTitle}, ${overridesSummary ?? 'optional'}`}
+              onPress={handleToggleOverrides}
+              className="flex-row items-center justify-between px-4 py-3.5 active:bg-tertiarySystemFill"
+            >
+              <View className="flex-row items-center gap-3">
+                <View className="h-5 w-5 items-center justify-center">
+                  <SystemIcon
+                    name="globe"
+                    mdName="Globe"
+                    size={18}
+                    color={overridesSummary ? 'brandSolid' : 'secondaryLabel'}
+                  />
+                </View>
+                <Text className="text-[15px] font-medium text-label">{overridesTitle}</Text>
+              </View>
+              <View className="max-w-[170px] flex-row items-center gap-1.5">
+                <Text
+                  numberOfLines={1}
+                  className={`shrink text-[14px] ${
+                    overridesSummary ? 'font-medium text-brand-text' : 'text-tertiaryLabel'
+                  }`}
+                >
+                  {overridesSummary ?? 'Optional'}
+                </Text>
+                <SystemIcon
+                  name={overridesExpanded ? 'chevron.up' : 'chevron.down'}
+                  mdName={overridesExpanded ? 'ChevronUp' : 'ChevronDown'}
+                  size={12}
+                  color="tertiaryLabel"
+                />
+              </View>
+            </Pressable>
+
+            {overridesExpanded ? (
               <>
-                <View
-                  className="ml-12 bg-border-default"
-                  style={{ height: StyleSheet.hairlineWidth }}
-                />
+                <View className="bg-border-default" style={{ height: StyleSheet.hairlineWidth }} />
                 <PickerRow
-                  icon="character.bubble"
-                  mdIcon="Languages"
-                  label="Translate to"
-                  valueLabel={translationDisplayLabel}
-                  hasOverride={Boolean(translationTarget)}
-                  actions={translationActions}
-                  onSelect={handleSelectTranslation}
+                  icon="globe"
+                  mdIcon="Globe"
+                  label="Dictation language"
+                  valueLabel={languageLabel}
+                  hasOverride={Boolean(language)}
+                  actions={languageActions}
+                  onSelect={handleSelectLanguage}
                 />
+                {canTranslate ? (
+                  <>
+                    <View
+                      className="ml-12 bg-border-default"
+                      style={{ height: StyleSheet.hairlineWidth }}
+                    />
+                    <PickerRow
+                      icon="character.bubble"
+                      mdIcon="Languages"
+                      label="Translate to"
+                      valueLabel={translationDisplayLabel}
+                      hasOverride={Boolean(translationTarget)}
+                      actions={translationActions}
+                      onSelect={handleSelectTranslation}
+                    />
+                  </>
+                ) : null}
               </>
             ) : null}
           </View>
