@@ -80,7 +80,9 @@ export function LiveTranscriptPanel({
     handleTouchMove,
     handleTouchEnd,
   } = useStickToBottom<HTMLDivElement>(text, { resetToTop: !text, paused: editorOpen });
-  const { copied, copy: handleCopy } = useCopyFeedback(text, { resetMs: COPIED_RESET_MS });
+  // While correcting, Copy takes what is in the editor, not the old preview.
+  const copyText = editorOpen ? draft : text;
+  const { copied, copy: handleCopy } = useCopyFeedback(copyText, { resetMs: COPIED_RESET_MS });
   const shouldShimmer =
     Boolean(text) &&
     !editorOpen &&
@@ -195,15 +197,17 @@ export function LiveTranscriptPanel({
           <button
             type="button"
             onClick={() => void handleCopy()}
-            disabled={!controlsVisible || !text.trim()}
+            disabled={!controlsVisible || !copyText.trim()}
             tabIndex={controlsVisible ? 0 : -1}
             className="inline-flex size-9 items-center justify-center rounded-full border border-default/35 bg-surface-secondary text-secondary shadow-[var(--shadow-card)] transition-colors hover:border-default/60 hover:text-primary disabled:pointer-events-none disabled:opacity-35"
             aria-label={copied ? t("transcriptionPreview.copied") : t("transcriptionPreview.copy")}
           >
             {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
           </button>
+          {/* A collapsed editor could not be reopened; Discard closes it. */}
           <button
             type="button"
+            hidden={editorOpen}
             onClick={onCollapse}
             disabled={!controlsVisible}
             tabIndex={controlsVisible ? 0 : -1}

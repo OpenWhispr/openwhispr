@@ -20,6 +20,12 @@ export const liveTranscriptEdit = {
     if (state.active) return;
     setState({ active: true, finalText: null, draft: "" });
   },
+  // The transcript has arrived and is being prepared (snippets can take a
+  // while), so the edit is not an orphan even though recording is over.
+  expectResult() {
+    if (!state.active || state.finalText !== null || state.pending) return;
+    setState({ ...state, pending: true });
+  },
   // Called by the audio hook with the finished transcript. Resolves with the
   // text to paste, or null when the user discarded it.
   awaitEdit(finalText) {

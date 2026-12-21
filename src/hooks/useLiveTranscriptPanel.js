@@ -20,6 +20,7 @@ const LIVE_TRANSCRIPT_SHELL_GROW_MS = 180;
 const LIVE_TRANSCRIPT_CLOSE_UNMOUNT_MS = 320;
 const LIVE_TRANSCRIPT_FINAL_HIDE_MS = 4000;
 const LIVE_EDIT_ORPHAN_MS = 1500;
+const LIVE_EDIT_PENDING_ORPHAN_MS = 30000;
 
 /**
  * Owns the live transcript panel: its open/close/entrance choreography, the
@@ -340,9 +341,12 @@ export function useLiveTranscriptPanel({
   // stopped) would keep the pill focused and the shortcut bound to "paste".
   useEffect(() => {
     if (!edit.active || edit.finalText !== null || isRecording || isProcessing) return;
-    const timer = setTimeout(() => liveTranscriptEdit.cancel(), LIVE_EDIT_ORPHAN_MS);
+    const timer = setTimeout(
+      () => liveTranscriptEdit.cancel(),
+      edit.pending ? LIVE_EDIT_PENDING_ORPHAN_MS : LIVE_EDIT_ORPHAN_MS
+    );
     return () => clearTimeout(timer);
-  }, [edit.active, edit.finalText, isRecording, isProcessing]);
+  }, [edit.active, edit.finalText, edit.pending, isRecording, isProcessing]);
 
   // Errors replace the live transcript surface, so unmount it immediately
   // and suppress late preview events until the next recording begins.
