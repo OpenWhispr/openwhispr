@@ -3,7 +3,8 @@ import Foundation
 // Writes a meeting's 16 kHz mono PCM16 to a WAV file while it records. The
 // header is kept close to the truth (every 5 s of audio and at finish), so a
 // file left by a killed app plays up to its last patch and repairRecording can
-// fix the rest from the file's size.
+// fix the rest from the file's size. Each patch also syncs the file to disk,
+// so a phone that loses power keeps all but the last few seconds.
 //
 // Threads: init runs on the caller's thread; append only enqueues, so it is
 // safe on the audio render thread; every file operation after init runs on `queue`;
@@ -82,6 +83,9 @@ final class MeetingRecordingWriter {
           bytesSinceHeaderPatch = 0
           try Self.writeSizes(to: handle, dataBytes: Self.clampedDataBytes(dataBytes))
           try handle.seekToEnd()
+          // Off the render thread (this is the writer's queue), and 160 KB at
+          // a time, so the sync never holds up capture.
+          try handle.synchronize()
         }
       } catch {
         failOnQueue()

@@ -7,6 +7,7 @@ import { notesRepository } from '@/data';
 import { calendarEventKeyFromNote } from '@/lib/calendar/upcomingMeetings';
 import { activeMeetingNoteId } from '@/lib/notes/activeMeeting';
 import { discardEmptyRecording } from '@/lib/notes/wavRange';
+import { sweepStaleRecorderFiles } from '@/lib/recorderFileSweep';
 import { isCaptureLeaseHeld } from '@/lib/captureLease';
 import { canTransition } from '@/lib/diarization/transcriptionStatus';
 import { tryParseNoteTimestamp } from '@/lib/parseNoteTimestamp';
@@ -816,6 +817,8 @@ export function startMeetingRecoveryOnce(): void {
     // Without it, a return to the app still resumes the work.
     reportRecoveryError(error);
   }
+  // Recorder files a killed app left in Caches; nothing reads them again.
+  sweepStaleRecorderFiles().catch(reportRecoveryError);
   // A recording found again can make its meeting resumable, so this runs first.
   const repaired: Promise<number[]> = directory
     ? repairMeetingRecordings(createMeetingRecordingRepairDeps(directory, notesRepository)).catch(

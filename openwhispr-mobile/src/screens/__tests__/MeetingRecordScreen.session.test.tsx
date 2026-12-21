@@ -41,6 +41,16 @@ const mockRecording = {
 jest.mock('@/hooks/useAudioRecording', () => ({
   useAudioRecording: () => mockRecording,
 }));
+// Off, so these tests keep exercising the expo-audio recorder mocked above.
+jest.mock('@/hooks/useLocalMeetingRecorder', () => ({
+  useLocalMeetingRecorder: () => ({
+    available: false,
+    healthRecorder: null,
+    start: jest.fn(),
+    stop: jest.fn(),
+    cancel: jest.fn(),
+  }),
+}));
 
 const mockUtterances = [{ text: 'We ship on Friday', startMs: 0, endMs: 1200 }];
 const mockCloud = {
@@ -189,9 +199,12 @@ beforeEach(() => {
 });
 
 describe('MeetingRecordScreen with the real session', () => {
-  it('leaving the screen keeps the cloud meeting running, and coming back shows it', () => {
+  it('leaving the screen keeps the cloud meeting running, and coming back shows it', async () => {
     render(<App />);
-    fireEvent.press(screen.getByTestId('speaker-count-submit'));
+    // The start first reads the phone's free storage.
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+    });
 
     expect(session.phase).toBe('cloud-recording');
     expect(mockNotesState.createMeetingNote).toHaveBeenCalledTimes(1);

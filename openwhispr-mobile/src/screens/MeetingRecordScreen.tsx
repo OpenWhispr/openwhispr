@@ -23,7 +23,12 @@ import type { GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { canRunCloudMeeting } from '@/lib/accountAccess';
-import { alertMeetingStartFailed } from '@/lib/alerts';
+import {
+  alertMeetingStartFailed,
+  alertMeetingStorageFull,
+  alertMeetingStorageLow,
+} from '@/lib/alerts';
+import { checkMeetingStorage } from '@/lib/notes/meetingStorage';
 import { MEETING_NOTE_UNAVAILABLE } from '@/lib/notes/meetingNote';
 import {
   buildCalendarMeetingContext,
@@ -308,6 +313,14 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
     ) && !(noteIdForCheck != null && getNoteById?.(noteIdForCheck)?.isPrivate === 1);
 
   const begin = async (expected: number | undefined): Promise<void> => {
+    // Both paths write the meeting to a file; one that fills the disk mid-meeting loses the rest.
+    const storage = await checkMeetingStorage();
+    if (!mountedRef.current) return;
+    if (storage.level === 'full') {
+      alertMeetingStorageFull();
+      return;
+    }
+    if (storage.level === 'low') alertMeetingStorageLow(storage.minutes);
     if (useGoogleCalendarStore.getState().accountRevision !== revision) return;
     // A meeting already running is shown instead of the prompt; never start a second one.
     if (sessionRef.current.phase !== 'idle') return;

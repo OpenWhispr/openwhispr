@@ -26,6 +26,11 @@ export interface CaptureStateEvent {
 export interface StartOptions {
   /** file:// URI to record 16 kHz mono WAV into. */
   recordingUri?: string;
+  /**
+   * false records to `recordingUri` only: no `pcm-frame` events are sent, and a file that can't
+   * be opened rejects `start`, since nothing else would keep the audio. Defaults to true.
+   */
+  streamFrames?: boolean;
 }
 
 type LivePCMStreamingEvents = {
@@ -64,7 +69,9 @@ export const LivePCMStreaming = {
    *
    * With `recordingUri`, also records the audio to that WAV file. A file that
    * can't be opened or written never fails capture: `recording-failed` fires
-   * once and streaming carries on.
+   * once and streaming carries on. With `streamFrames: false` the file is the
+   * only output: one that can't be opened rejects, and `recording-failed`
+   * means nothing more is being kept.
    */
   async start(sampleRate: number = DEFAULT_SAMPLE_RATE, options?: StartOptions): Promise<void> {
     if (!NativeModule) {

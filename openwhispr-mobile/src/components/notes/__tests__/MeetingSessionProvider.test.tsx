@@ -59,6 +59,29 @@ jest.mock('@/hooks/useAudioRecording', () => ({
   },
 }));
 
+const mockLocalRecorder = {
+  available: false,
+  healthRecorder: {
+    isRecording: true,
+    getStatus: () => ({ isRecording: true }),
+    pause: jest.fn(),
+    record: jest.fn(),
+  },
+  start: jest.fn(),
+  stop: jest.fn(),
+  cancel: jest.fn(),
+};
+let mockLocalRecorderOptions: { onRecordingFailed: () => void } = {
+  onRecordingFailed: () => undefined,
+};
+
+jest.mock('@/hooks/useLocalMeetingRecorder', () => ({
+  useLocalMeetingRecorder: (options: { onRecordingFailed: () => void }) => {
+    mockLocalRecorderOptions = options;
+    return mockLocalRecorder;
+  },
+}));
+
 const mockCloud = {
   status: 'live',
   error: null as string | null,
@@ -102,7 +125,10 @@ jest.mock('@/lib/meetingCaptureTelemetry', () => ({
   reportMeetingFinished: jest.fn(),
 }));
 
-jest.mock('@/lib/alerts', () => ({ alertMeetingStartFailed: jest.fn() }));
+jest.mock('@/lib/alerts', () => ({
+  alertMeetingStartFailed: jest.fn(),
+  alertMeetingRecordingStopped: jest.fn(),
+}));
 
 jest.mock('@/lib/permissions', () => ({ showMicPermissionAlert: jest.fn() }));
 
@@ -229,6 +255,10 @@ beforeEach(() => {
   mockRecording.startRecording.mockResolvedValue(undefined);
   mockRecording.stopRecordingRaw.mockResolvedValue('file:///tmp/recording.wav');
   mockRecording.cancelRecording.mockResolvedValue(undefined);
+  mockLocalRecorder.available = false;
+  mockLocalRecorder.start.mockResolvedValue(undefined);
+  mockLocalRecorder.stop.mockResolvedValue(undefined);
+  mockLocalRecorder.cancel.mockResolvedValue(undefined);
   mockCopyAsync.mockResolvedValue(undefined);
   mockDeleteAsync.mockResolvedValue(undefined);
   mockStoredNote = null;
@@ -1618,6 +1648,128 @@ describe('MeetingSessionProvider', () => {
       });
       expect(mockCloud.stop).not.toHaveBeenCalled();
       expect(session.phase).toBe('cloud-recording');
+    });
+  });
+
+  describe('an on-device meeting recorded by the capture module', () => {
+    const MANAGED_URI = 'file:///docs/meeting-audio/42.wav';
+
+    beforeEach(() => {
+      mockLocalRecorder.available = true;
+    });
+
+    it('creates the note first and records straight into its managed file', async () => {
+      const order: string[] = [];
+      mockState.createMeetingNote.mockImplementation(() => {
+        order.push('note');
+        return meetingNote(42);
+      });
+      mockLocalRecorder.start.mockImplementation(async () => {
+        order.push('recorder');
+      });
+      renderProvider();
+      await act(async () => {
+        expect(await session.startLocal(input)).toBe(true);
+      });
+      expect(order).toEqual(['note', 'recorder']);
+      expect(mockLocalRecorder.start).toHaveBeenCalledWith(MANAGED_URI);
+      expect(mockRecording.startRecording).not.toHaveBeenCalled();
+      expect(session.phase).toBe('recording');
+      expect(session.noteId).toBe(42);
+    });
+
+    it('transcribes the managed file at Stop without copying it', async () => {
+      renderProvider();
+      await act(async () => {
+        await session.startLocal(input);
+      });
+      await act(async () => {
+        await session.stop();
+      });
+      expect(mockLocalRecorder.stop).toHaveBeenCalledTimes(1);
+      expect(mockRecording.stopRecordingRaw).not.toHaveBeenCalled();
+      expect(mockCopyAsync).not.toHaveBeenCalled();
+      expect(mockDeleteAsync).not.toHaveBeenCalled();
+      expect(mockState.runMeetingPipeline).toHaveBeenCalledWith(
+        42,
+        MANAGED_URI,
+        3,
+        expect.anything(),
+      );
+      expect(session.finishedNoteId).toBe(42);
+      expect(session.phase).toBe('idle');
+    });
+
+    it('deletes the new note and says why when the microphone is refused', async () => {
+      mockLocalRecorder.start.mockRejectedValue(
+        Object.assign(new Error('denied'), { code: 'MIC_PERMISSION_DENIED' }),
+      );
+      renderProvider();
+      await act(async () => {
+        expect(await session.startLocal(input)).toBe(false);
+      });
+      expect(mockState.deleteNote).toHaveBeenCalledWith(42);
+      expect(mockDeleteAsync).toHaveBeenCalledWith(MANAGED_URI, { idempotent: true });
+      expect(jest.requireMock('@/lib/permissions').showMicPermissionAlert).toHaveBeenCalled();
+      expect(session.phase).toBe('idle');
+      expect(session.starting).toBe(false);
+    });
+
+    it('puts a note made beforehand back to unrecorded when the start fails', async () => {
+      mockState.beginMeetingInNote.mockReturnValue(meetingNote(42));
+      mockLocalRecorder.start.mockRejectedValue(
+        Object.assign(new Error('Session activation failed'), { code: 'MIC_UNAVAILABLE' }),
+      );
+      renderProvider();
+      await act(async () => {
+        expect(await session.startLocal({ ...input, noteId: 42 })).toBe(false);
+      });
+      expect(mockState.deleteNote).not.toHaveBeenCalled();
+      expect(mockState.transitionStatus).toHaveBeenCalledWith(42, 'idle');
+      expect(jest.requireMock('@/lib/alerts').alertMeetingStartFailed).toHaveBeenCalledWith(
+        "Can't record during a call. End the call, then try again.",
+      );
+    });
+
+    it('treats a file with no audio at Stop as an empty capture', async () => {
+      mockGetInfoAsync.mockResolvedValue({ exists: false });
+      mockStoredNote = { id: 42, title: 'Meeting', content: '' };
+      renderProvider();
+      await act(async () => {
+        await session.startLocal(input);
+      });
+      await act(async () => {
+        await session.stop();
+      });
+      expect(mockState.runMeetingPipeline).not.toHaveBeenCalled();
+      expect(session.phase).toBe('idle');
+    });
+
+    it('ends the meeting with what was recorded when the file stops taking audio', async () => {
+      renderProvider();
+      await act(async () => {
+        await session.startLocal(input);
+      });
+      await act(async () => {
+        mockLocalRecorderOptions.onRecordingFailed();
+      });
+      expect(jest.requireMock('@/lib/alerts').alertMeetingRecordingStopped).toHaveBeenCalled();
+      expect(mockLocalRecorder.stop).toHaveBeenCalledTimes(1);
+      expect(mockState.runMeetingPipeline).toHaveBeenCalledWith(
+        42,
+        MANAGED_URI,
+        3,
+        expect.anything(),
+      );
+    });
+
+    it('ignores a late file failure once the meeting is over', async () => {
+      renderProvider();
+      await act(async () => {
+        mockLocalRecorderOptions.onRecordingFailed();
+      });
+      expect(jest.requireMock('@/lib/alerts').alertMeetingRecordingStopped).not.toHaveBeenCalled();
+      expect(mockLocalRecorder.stop).not.toHaveBeenCalled();
     });
   });
 });
