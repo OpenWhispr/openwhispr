@@ -33,19 +33,18 @@ Expo SDK 55 · React 19 · expo-router (NativeTabs) · NativeWind · Zustand · 
 
 ## Platform and plan parity
 
-The mobile app is MIT-licensed. Local transcription and BYOK are free; OpenWhispr Cloud has a free weekly allowance and paid plans. Some features are iOS-only today:
+The mobile app is MIT-licensed. Local transcription and BYOK are free; OpenWhispr Cloud has a free weekly allowance and paid plans. Both platforms cover the same ground with different native pieces:
 
-| Capability                                                           | iOS | Android                             |
-| -------------------------------------------------------------------- | --- | ----------------------------------- |
-| OpenWhispr Cloud (free allowance, then paid)                         | Yes | Yes                                 |
-| On-device Whisper transcription (whisper.rn)                         | Yes | Yes                                 |
-| On-device Parakeet transcription                                     | Yes | No (the native module is iOS-only)  |
-| Bring Your Own Key provider setup                                    | Yes | No (iOS-first rollout)              |
-| On-device text cleanup, note actions, note chat (Apple Intelligence) | Yes | No (Apple Intelligence is iOS-only) |
-| System-wide dictation keyboard                                       | Yes | No (use the in-app Record tab)      |
-| Google Calendar integration                                          | Yes | No (hidden on Android)              |
+| Capability                                   | iOS                                    | Android                                                       |
+| -------------------------------------------- | -------------------------------------- | ------------------------------------------------------------- |
+| OpenWhispr Cloud (free allowance, then paid) | Yes                                    | Yes                                                           |
+| On-device transcription                      | Yes (Whisper, Parakeet)                | Yes (Ribbon 1, Parakeet, Moonshine)                           |
+| Bring Your Own Key provider setup            | Yes (OpenAI, Groq, OpenRouter, Custom) | Yes (the same, plus Gemini, Deepgram, AssemblyAI, ElevenLabs) |
+| On-device text cleanup                       | Yes (Apple Intelligence)               | Yes (downloaded OpenWhispr Text Edit or Qwen models)          |
+| System-wide dictation                        | Yes (keyboard extension)               | Yes (floating bubble)                                         |
+| Google Calendar integration                  | Yes                                    | Yes                                                           |
 
-On Android, text workflows that need a local model have no on-device engine yet; they use OpenWhispr Cloud. A fully free Android setup is therefore limited to local transcription plus Cloud calls within the free allowance. Use iOS with On-Device and a downloaded local model if you need free local text processing; BYOK with a hosted provider still sends text to that provider.
+On Android, the floating bubble needs the **Display over other apps** permission and the OpenWhispr Accessibility service, which inserts dictated text into the focused field. A fully free setup works on both platforms: on-device transcription with on-device text cleanup, or BYOK, where your provider bills you.
 
 ## Quick start
 
@@ -85,7 +84,7 @@ Enter a provider API key and save. No OpenWhispr account or Pro subscription is 
 
 For an OpenAI-compatible server, choose **Custom** and enter its base URL and model ID. Credentials are optional. Public servers require HTTPS; private-network HTTP is validated in both the app and the native transport. On an iPhone, `localhost` means that iPhone, not your computer. Use the server's LAN address and allow Local Network access when prompted. If access fails, check **Settings → Privacy & Security → Local Network**, the server binding, firewall, and address. Platform ATS restrictions may still require HTTPS for LAN IP or Tailscale hosts.
 
-Bring Your Own Key runs remote inference. Privacy settings and organization policy still apply. Changing settings does not change a job's captured route, and failed cleanup preserves the original transcript. The iOS-first rollout does not enable provider setup on Android.
+Bring Your Own Key runs remote inference. Privacy settings and organization policy still apply. Changing settings does not change a job's captured route, and failed cleanup preserves the original transcript. This section describes the iOS screens. Android has its own provider setup under **Settings → Models**.
 
 A developer build that only uses your own keys needs no OpenWhispr production credentials; the `.env.local` copied during setup works as is. Native modules require a development build rather than Expo Go. Configure your own signing identifiers as described in [CONTRIBUTING.md](./CONTRIBUTING.md). Provider keys belong in the app's secure credential fields, never in `EXPO_PUBLIC_` variables.
 
