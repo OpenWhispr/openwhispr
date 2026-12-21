@@ -27,6 +27,14 @@ describe('classifyMeetingStorage', () => {
     expect(classifyMeetingStorage(MIN_FREE_BYTES - 1)).toEqual({ level: 'full' });
   });
 
+  it('is full when not even a minute fits above the floor', () => {
+    expect(classifyMeetingStorage(MIN_FREE_BYTES + 1_000_000)).toEqual({ level: 'full' });
+    expect(classifyMeetingStorage(MIN_FREE_BYTES + 1_920_000)).toEqual({
+      level: 'low',
+      minutes: 1,
+    });
+  });
+
   it('never blocks on a reading that is not a number', () => {
     expect(classifyMeetingStorage(Number.NaN)).toEqual({ level: 'ok' });
   });

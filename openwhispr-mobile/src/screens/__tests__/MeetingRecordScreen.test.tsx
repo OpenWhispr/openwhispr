@@ -494,6 +494,49 @@ describe('MeetingRecordScreen', () => {
     }
   });
 
+  it('says nothing about storage for a meeting another gate refuses', async () => {
+    mockStorage = { level: 'low', minutes: 12 };
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockNotesState.isLocalAsrModelReady.mockResolvedValueOnce(false);
+    mockNotesState.missingMeetingAsrModel.mockResolvedValueOnce('openwhispr-ribbon-1');
+    try {
+      render(<MeetingRecordScreen />);
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      await flush();
+      await flush();
+      mockRegisteredGate?.feature?.();
+      await flush();
+      await flush();
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(alert).toHaveBeenCalledWith(
+        'Speech model needed',
+        expect.any(String),
+        expect.any(Array),
+      );
+    } finally {
+      mockStorage = { level: 'ok' };
+      alert.mockRestore();
+    }
+  });
+
+  it('asks about storage once when Start is tapped twice', async () => {
+    mockStorage = { level: 'low', minutes: 12 };
+    mockCloudMeeting = true;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    try {
+      render(<MeetingRecordScreen />);
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      await flush();
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(mockSession.startCloud).toHaveBeenCalledTimes(1);
+    } finally {
+      mockStorage = { level: 'ok' };
+      mockCloudMeeting = false;
+      alert.mockRestore();
+    }
+  });
+
   it('warns how much fits and still starts when storage is low', async () => {
     mockStorage = { level: 'low', minutes: 12 };
     mockCloudMeeting = true;

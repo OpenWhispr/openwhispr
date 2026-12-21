@@ -295,12 +295,36 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
           context: selectedMeetingContext,
         };
 
+  // Both paths write the meeting to a file, and one that fills the disk mid-meeting loses the
+  // rest. Asked right before the start, so a meeting another gate refuses never hears about
+  // storage; false also when the screen or the account went away during the read, and for a
+  // second tap while the first is still reading.
+  const checkingStorageRef = useRef(false);
+  const hasRoomToRecord = async (): Promise<boolean> => {
+    if (checkingStorageRef.current) return false;
+    checkingStorageRef.current = true;
+    const storage = await checkMeetingStorage().finally(() => {
+      checkingStorageRef.current = false;
+    });
+    if (
+      !mountedRef.current ||
+      useGoogleCalendarStore.getState().accountRevision !== revision ||
+      sessionRef.current.phase !== 'idle'
+    ) {
+      return false;
+    }
+    if (storage.level === 'full') {
+      alertMeetingStorageFull();
+      return false;
+    }
+    if (storage.level === 'low') alertMeetingStorageLow(storage.minutes);
+    return true;
+  };
+
   // Once the session holds the meeting its phase is shown, so the screen's own phase goes back to
   // the prompt: that is what shows if the meeting fails to start or ends without a note.
   const startLocalMeeting = async (input: MeetingStartInput): Promise<void> => {
-    if (!mountedRef.current || useGoogleCalendarStore.getState().accountRevision !== revision)
-      return;
-    await sessionRef.current.startLocal(input);
+    if (await hasRoomToRecord()) await sessionRef.current.startLocal(input);
     if (mountedRef.current) setLocalPhase('prompt');
   };
 
@@ -313,14 +337,6 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
     ) && !(noteIdForCheck != null && getNoteById?.(noteIdForCheck)?.isPrivate === 1);
 
   const begin = async (expected: number | undefined): Promise<void> => {
-    // Both paths write the meeting to a file; one that fills the disk mid-meeting loses the rest.
-    const storage = await checkMeetingStorage();
-    if (!mountedRef.current) return;
-    if (storage.level === 'full') {
-      alertMeetingStorageFull();
-      return;
-    }
-    if (storage.level === 'low') alertMeetingStorageLow(storage.minutes);
     if (useGoogleCalendarStore.getState().accountRevision !== revision) return;
     // A meeting already running is shown instead of the prompt; never start a second one.
     if (sessionRef.current.phase !== 'idle') return;
@@ -342,7 +358,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
     // Cloud realtime path (signed in + not private): stream live captions instead of the
     // on-device whisper + diarizer pipeline, skipping the on-device model gates below.
     if (isCloudMeeting(target?.id)) {
-      sessionRef.current.startCloud(input);
+      if (await hasRoomToRecord()) sessionRef.current.startCloud(input);
       return;
     }
     // Don't walk the user through record → transcribe only to fail: gate on platform support and a

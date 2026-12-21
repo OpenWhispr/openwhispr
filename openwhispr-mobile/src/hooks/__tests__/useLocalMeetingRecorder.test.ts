@@ -83,6 +83,27 @@ describe('useLocalMeetingRecorder', () => {
     await expect(recorder.start(URI)).resolves.toBeUndefined();
   });
 
+  it('keeps an interruption that arrives while the start is settling', async () => {
+    mockStart.mockImplementation(async () => {
+      mockCaptureListener?.({ state: 'interrupted', reason: 'interruption' });
+    });
+    const recorder = renderRecorder();
+    await recorder.start(URI);
+    expect(recorder.healthRecorder.isRecording).toBe(false);
+  });
+
+  it('refuses the start when the file fails before it settles', async () => {
+    mockStart.mockImplementation(async () => {
+      mockFailedListener?.();
+    });
+    const recorder = renderRecorder();
+    await expect(recorder.start(URI)).rejects.toThrow('recording file stopped');
+    expect(mockStop).toHaveBeenCalledTimes(1);
+    expect(mockRelease).toHaveBeenCalledWith('meeting-local');
+    expect(mockDelete).toHaveBeenCalledWith(URI, { idempotent: true });
+    expect(onRecordingFailed).not.toHaveBeenCalled();
+  });
+
   it('stop keeps the file and releases the lease, once', async () => {
     const recorder = renderRecorder();
     await recorder.start(URI);

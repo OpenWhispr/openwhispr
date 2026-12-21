@@ -38,7 +38,7 @@ interface Subscription {
  * module restarts capture itself after a call or a route change, so nothing here resumes it.
  */
 export function useLocalMeetingRecorder(options: {
-  /** The file stopped taking audio mid-meeting (a full disk); what it holds so far is intact. */
+  /** The file stopped taking audio mid-meeting (usually a full disk); what it holds is intact. */
   onRecordingFailed: () => void;
 }): LocalMeetingRecorder {
   const onRecordingFailedRef = useRef(options.onRecordingFailed);
@@ -79,27 +79,34 @@ export function useLocalMeetingRecorder(options: {
       record: () => undefined,
     },
     start: async (recordingUri) => {
-      if (recordingUriRef.current != null) throw new Error('A meeting is already recording');
+      if (subscriptionsRef.current.length > 0) throw new Error('A meeting is already recording');
+      let failedWhileStarting = false;
+      // Capturing until an event says otherwise: one can arrive before the start resolves.
+      capturingRef.current = true;
       subscriptionsRef.current = [
         addCaptureStateListener(({ state }) => {
           capturingRef.current = state === 'capturing';
         }),
         addRecordingFailedListener(() => {
-          if (recordingUriRef.current == null) return;
           capturingRef.current = false;
-          onRecordingFailedRef.current();
+          if (recordingUriRef.current == null) failedWhileStarting = true;
+          else onRecordingFailedRef.current();
         }),
       ];
       // Parks the keyboard's warm microphone and refuses in-app dictation for the meeting.
       await acquireCaptureLease('meeting-local');
       try {
         await LivePCMStreaming.start(UNUSED_STREAM_RATE, { recordingUri, streamFrames: false });
+        // The file can fail on its first write, before anything here could end the meeting.
+        if (failedWhileStarting) {
+          await LivePCMStreaming.stop();
+          throw new Error('The recording file stopped while the meeting was starting');
+        }
       } catch (error) {
         release();
         await FileSystem.deleteAsync(recordingUri, { idempotent: true }).catch(() => undefined);
         throw error;
       }
-      capturingRef.current = true;
       recordingUriRef.current = recordingUri;
     },
     stop,

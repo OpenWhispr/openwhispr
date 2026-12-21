@@ -29,7 +29,10 @@ describe('sweepStaleRecorderFiles', () => {
     mockReadDirectory.mockResolvedValue([OLD, FRESH, 'transcript-audio', 'recording-notes.txt']);
     await expect(sweepStaleRecorderFiles(NOW_MS)).resolves.toBe(1);
     expect(mockDelete).toHaveBeenCalledTimes(1);
-    expect(mockDelete).toHaveBeenCalledWith(`file:///caches/${OLD}`, { idempotent: true });
+    expect(mockReadDirectory).toHaveBeenCalledWith('file:///caches/ExpoAudio/');
+    expect(mockDelete).toHaveBeenCalledWith(`file:///caches/ExpoAudio/${OLD}`, {
+      idempotent: true,
+    });
   });
 
   it('carries on past a file it cannot read', async () => {
@@ -37,10 +40,12 @@ describe('sweepStaleRecorderFiles', () => {
     mockReadDirectory.mockResolvedValue([OLD, other]);
     mockGetInfo.mockRejectedValueOnce(new Error('unreadable'));
     await expect(sweepStaleRecorderFiles(NOW_MS)).resolves.toBe(1);
-    expect(mockDelete).toHaveBeenCalledWith(`file:///caches/${other}`, { idempotent: true });
+    expect(mockDelete).toHaveBeenCalledWith(`file:///caches/ExpoAudio/${other}`, {
+      idempotent: true,
+    });
   });
 
-  it('never throws when Caches cannot be listed', async () => {
+  it('never throws when the folder does not exist yet', async () => {
     mockReadDirectory.mockRejectedValue(new Error('denied'));
     await expect(sweepStaleRecorderFiles(NOW_MS)).resolves.toBe(0);
   });

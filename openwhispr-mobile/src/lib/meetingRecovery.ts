@@ -818,7 +818,8 @@ export function startMeetingRecoveryOnce(): void {
     reportRecoveryError(error);
   }
   // Recorder files a killed app left in Caches; nothing reads them again.
-  sweepStaleRecorderFiles().catch(reportRecoveryError);
+  sweepStaleRecorderFiles();
+
   // A recording found again can make its meeting resumable, so this runs first.
   const repaired: Promise<number[]> = directory
     ? repairMeetingRecordings(createMeetingRecordingRepairDeps(directory, notesRepository)).catch(

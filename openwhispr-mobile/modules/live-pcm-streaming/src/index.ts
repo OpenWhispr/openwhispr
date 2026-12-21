@@ -24,7 +24,7 @@ export interface CaptureStateEvent {
 }
 
 export interface StartOptions {
-  /** file:// URI to record 16 kHz mono WAV into. */
+  /** file:// URI to record 16 kHz mono WAV into. Required with `streamFrames: false`. */
   recordingUri?: string;
   /**
    * false records to `recordingUri` only: no `pcm-frame` events are sent, and a file that can't
@@ -120,7 +120,8 @@ export function addCaptureStateListener(
 }
 
 /**
- * The recording file stopped (or never started); the stream is unaffected.
+ * The recording file stopped (or never started). The stream is unaffected; a capture started
+ * with `streamFrames: false` keeps nothing more.
  * Fires at most once per `start`. Attach it before calling `start`: a file
  * that can't be opened is reported before `start` resolves.
  */

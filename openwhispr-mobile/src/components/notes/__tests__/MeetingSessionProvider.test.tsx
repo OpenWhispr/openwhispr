@@ -7,7 +7,7 @@ import {
 } from '@/components/notes/MeetingSessionProvider';
 import { useLiveMeetingNoteId } from '@/components/notes/liveMeetingNote';
 import type { CloudMeetingResult } from '@/hooks/useCloudMeeting';
-import { isMeetingActive, stopActiveMeeting } from '@/lib/notes/activeMeeting';
+import { activeMeetingNoteId, isMeetingActive, stopActiveMeeting } from '@/lib/notes/activeMeeting';
 import {
   alertCloudMeetingCapture,
   alertIfPartialCapture,
@@ -1709,10 +1709,39 @@ describe('MeetingSessionProvider', () => {
         expect(await session.startLocal(input)).toBe(false);
       });
       expect(mockState.deleteNote).toHaveBeenCalledWith(42);
-      expect(mockDeleteAsync).toHaveBeenCalledWith(MANAGED_URI, { idempotent: true });
       expect(jest.requireMock('@/lib/permissions').showMicPermissionAlert).toHaveBeenCalled();
       expect(session.phase).toBe('idle');
       expect(session.starting).toBe(false);
+    });
+
+    it('holds the note while the recorder starts and lets go before deleting it', async () => {
+      let heldWhileStarting: number | null = null;
+      let heldAtDelete: number | null = 42;
+      mockLocalRecorder.start.mockImplementation(async () => {
+        heldWhileStarting = activeMeetingNoteId();
+        throw new Error('refused');
+      });
+      mockState.deleteNote.mockImplementation(() => {
+        heldAtDelete = activeMeetingNoteId();
+      });
+      renderProvider();
+      await act(async () => {
+        await session.startLocal(input);
+      });
+      expect(heldWhileStarting).toBe(42);
+      expect(heldAtDelete).toBeNull();
+      expect(activeMeetingNoteId()).toBeNull();
+    });
+
+    it('keeps a new note linked to a calendar event when the start fails', async () => {
+      mockStoredNote = { id: 42, title: 'Standup', content: '', calendarEventId: 'event-1' };
+      mockLocalRecorder.start.mockRejectedValue(new Error('refused'));
+      renderProvider();
+      await act(async () => {
+        await session.startLocal(input);
+      });
+      expect(mockState.deleteNote).not.toHaveBeenCalled();
+      expect(mockState.transitionStatus).toHaveBeenCalledWith(42, 'idle');
     });
 
     it('puts a note made beforehand back to unrecorded when the start fails', async () => {
@@ -1729,6 +1758,51 @@ describe('MeetingSessionProvider', () => {
       expect(jest.requireMock('@/lib/alerts').alertMeetingStartFailed).toHaveBeenCalledWith(
         "Can't record during a call. End the call, then try again.",
       );
+    });
+
+    it('gives a note its cloud copy back when a Private-mode start is refused', async () => {
+      const setNotePrivacy = jest.fn().mockResolvedValue(undefined);
+      Object.assign(mockState, { setNotePrivacy });
+      mockStoredNote = { id: 42, title: 'Standup', content: '', isPrivate: 0 };
+      mockState.beginMeetingInNote.mockImplementation(() => {
+        mockStoredNote = { ...mockStoredNote, isPrivate: 1 };
+        return meetingNote(42);
+      });
+      mockLocalRecorder.start.mockRejectedValue(
+        Object.assign(new Error('Session activation failed'), { code: 'MIC_UNAVAILABLE' }),
+      );
+      renderProvider();
+      await act(async () => {
+        expect(await session.startLocal({ ...input, noteId: 42 })).toBe(false);
+      });
+      expect(setNotePrivacy).toHaveBeenCalledWith(42, false);
+    });
+
+    it('leaves a note that was already private alone when the start is refused', async () => {
+      const setNotePrivacy = jest.fn().mockResolvedValue(undefined);
+      Object.assign(mockState, { setNotePrivacy });
+      mockStoredNote = { id: 42, title: 'Standup', content: '', isPrivate: 1 };
+      mockState.beginMeetingInNote.mockReturnValue(meetingNote(42));
+      mockLocalRecorder.start.mockRejectedValue(new Error('refused'));
+      renderProvider();
+      await act(async () => {
+        await session.startLocal({ ...input, noteId: 42 });
+      });
+      expect(setNotePrivacy).not.toHaveBeenCalled();
+    });
+
+    it('keeps the recording linked to the note when the recorder fails to stop', async () => {
+      mockLocalRecorder.stop.mockRejectedValue(new Error('stop failed'));
+      renderProvider();
+      await act(async () => {
+        await session.startLocal(input);
+      });
+      await act(async () => {
+        await session.stop();
+      });
+      expect(mockUpdateNoteMeta).toHaveBeenCalledWith(42, { sourceFile: MANAGED_URI });
+      expect(mockState.runMeetingPipeline).not.toHaveBeenCalled();
+      expect(session.phase).toBe('idle');
     });
 
     it('treats a file with no audio at Stop as an empty capture', async () => {
