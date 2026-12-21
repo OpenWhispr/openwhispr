@@ -11,6 +11,7 @@ const STUBBED_SURFACES = [
   "/ui/NixOsPasteInfo",
   "/ui/LanguageSelector",
   "/DeveloperSection",
+  "/import/ImportHubSection",
   "/settings/FourierPilotOption",
   "/settings/GpuDeviceSelector",
   "/settings/HelpSection",

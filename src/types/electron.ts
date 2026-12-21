@@ -2683,6 +2683,113 @@ declare global {
         fileName?: string;
         bytes?: Uint8Array;
       }>;
+      importerDetectInstalled?: () => Promise<{
+        success: boolean;
+        detected: Array<{ sourceId: string; detectedPath: string }>;
+      }>;
+      importerPreview?: (options: {
+        sourceId: string;
+        mode?: "auto" | "pick";
+        pickDirectory?: boolean;
+      }) => Promise<{
+        canceled: boolean;
+        success?: boolean;
+        needsPicker?: boolean;
+        error?: string;
+        sourceId?: string;
+        sourceLabel?: string;
+        counts?: {
+          dictionary: { total: number; samples: string[] };
+          snippets: { total: number; samples: string[] };
+          transcriptions: {
+            total: number;
+            newCount: number;
+            duplicateCount: number;
+            samples: string[];
+          };
+          notes: {
+            total: number;
+            newCount: number;
+            duplicateCount: number;
+            samples: string[];
+          };
+          appRules: { total: number; samples: string[] };
+          customTransforms: { total: number; samples: string[] };
+        };
+        rendererItems?: {
+          dictionary: string[];
+          snippets: Array<{ trigger: string; replacement: string }>;
+          appRules: Array<{
+            id: string;
+            enabled: boolean;
+            name: string;
+            match: { kind: "app" | "site"; appId?: string; appName?: string; urlHost?: string };
+            style:
+              | { mode: "inherit" }
+              | { mode: "preset"; tone: "formal" | "casual" | "very_casual" | "excited" }
+              | { mode: "custom"; instruction: string }
+              | { mode: "raw" };
+            overrides?: {
+              language?: string;
+              translationTarget?: string;
+              autoPaste?: boolean;
+              keepInClipboard?: boolean;
+            };
+          }>;
+          customTransforms: Array<{
+            id: string;
+            name: string;
+            instructions: string;
+            respectToneStyle?: boolean;
+          }>;
+        };
+        warningCount?: number;
+      }>;
+      importerCommit?: (selection?: {
+        dictionary?: boolean;
+        snippets?: boolean;
+        transcriptions?: boolean;
+        notes?: boolean;
+        appRules?: boolean;
+        customTransforms?: boolean;
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        sourceId?: string;
+        notes?: { imported: number; skipped: number };
+        transcriptions?: { imported: number; skipped: number };
+        rendererPayload?: {
+          dictionary: string[];
+          snippets: Array<{ trigger: string; replacement: string }>;
+          appRules: Array<{
+            id: string;
+            enabled: boolean;
+            name: string;
+            match: { kind: "app" | "site"; appId?: string; appName?: string; urlHost?: string };
+            style:
+              | { mode: "inherit" }
+              | { mode: "preset"; tone: "formal" | "casual" | "very_casual" | "excited" }
+              | { mode: "custom"; instruction: string }
+              | { mode: "raw" };
+            overrides?: {
+              language?: string;
+              translationTarget?: string;
+              autoPaste?: boolean;
+              keepInClipboard?: boolean;
+            };
+          }>;
+          customTransforms: Array<{
+            id: string;
+            name: string;
+            instructions: string;
+            respectToneStyle?: boolean;
+          }>;
+        };
+      }>;
+      importerCancel?: () => Promise<{ success: boolean }>;
+      onTranscriptionsChanged?: (
+        callback: (payload: { imported?: number; sourceId?: string }) => void
+      ) => () => void;
       showNoteFile?: (noteId: number) => Promise<{ success: boolean }>;
       showFolderInExplorer?: (folderId: number) => Promise<{ success: boolean }>;
 

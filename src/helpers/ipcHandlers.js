@@ -21992,6 +21992,340 @@ class IPCHandlers {
       }
     });
 
+    const clearUnifiedImportPending = () => {
+      const existing = this._unifiedImportPending;
+      if (!existing) return;
+      this._unifiedImportPending = null;
+      existing.dispose?.();
+    };
+
+    ipcMain.handle("importer-detect-installed", async () => {
+      try {
+        const { detectInstalledApps } = await import("./importers/detectInstalledApps.js");
+        return { success: true, detected: await detectInstalledApps() };
+      } catch (error) {
+        debugLogger.error(
+          "Competitor detection failed",
+          { error: error.message },
+          "competitor-import"
+        );
+        return { success: false, detected: [] };
+      }
+    });
+
+    ipcMain.handle("importer-cancel", async (event) => {
+      // Bump request counter so any slow in-flight preview (e.g. Apple Notes JXA)
+      // discards its result instead of re-installing a pending bundle after cancel.
+      this._unifiedImportRequest = (this._unifiedImportRequest || 0) + 1;
+      if (this._unifiedImportPending?.sender === event.sender) {
+        clearUnifiedImportPending();
+      }
+      return { success: true };
+    });
+
+    ipcMain.handle("importer-preview", async (event, options = {}) => {
+      const sourceId = typeof options?.sourceId === "string" ? options.sourceId : "";
+      const mode = options?.mode === "auto" ? "auto" : "pick";
+      const request = (this._unifiedImportRequest = (this._unifiedImportRequest || 0) + 1);
+      clearUnifiedImportPending();
+      const isStale = () =>
+        request !== this._unifiedImportRequest || Boolean(event.sender?.isDestroyed?.());
+
+      try {
+        const [
+          { getImportSourceMeta, isBundleEmpty },
+          { detectInstalledApps },
+          { runAutoImporter, runImporterForPaths },
+        ] = await Promise.all([
+          import("./importers/types.js"),
+          import("./importers/detectInstalledApps.js"),
+          import("./importers/registry.js"),
+        ]);
+        if (isStale()) return { canceled: true };
+
+        const meta = getImportSourceMeta(sourceId);
+        if (!meta) {
+          return { canceled: false, success: false, error: "UNSUPPORTED_SOURCE" };
+        }
+
+        let selectedPaths = [];
+        let directAutoLabel = null;
+        if (mode === "auto") {
+          if (meta.directAutoImport) {
+            directAutoLabel = meta.defaultFolderName || sourceId;
+          } else {
+            const detected = await detectInstalledApps();
+            if (isStale()) return { canceled: true };
+            const hit = detected.find((item) => item.sourceId === sourceId);
+            if (!hit) {
+              return { canceled: false, success: false, needsPicker: true, error: "NOT_DETECTED" };
+            }
+            selectedPaths = [hit.detectedPath];
+          }
+        } else {
+          const { dialog } = require("electron");
+          const parentWindow = BrowserWindow.fromWebContents(event.sender);
+          const properties = [];
+          if (meta.pickerMode === "directory" || options?.pickDirectory) {
+            properties.push("openDirectory");
+          } else if (meta.pickerMode === "fileOrDir") {
+            properties.push("openFile", "multiSelections");
+            // macOS supports selecting either files or folders in one dialog; Windows/Linux do not.
+            if (process.platform === "darwin") {
+              properties.push("openDirectory");
+            }
+          } else if (meta.pickerMode === "multiFile") {
+            properties.push("openFile", "multiSelections");
+          } else {
+            properties.push("openFile");
+          }
+
+          const filterLabel = meta.defaultFolderName || sourceId;
+          const dialogOptions = {
+            properties,
+            ...(meta.extensions.length > 0 && !properties.includes("openDirectory")
+              ? { filters: [{ name: filterLabel, extensions: meta.extensions }] }
+              : {}),
+          };
+          const result = parentWindow
+            ? await dialog.showOpenDialog(parentWindow, dialogOptions)
+            : await dialog.showOpenDialog(dialogOptions);
+          if (isStale()) return { canceled: true };
+          if (result.canceled || !result.filePaths.length) {
+            return { canceled: true };
+          }
+          selectedPaths = [...result.filePaths].sort();
+        }
+
+        let bundle;
+        try {
+          bundle =
+            mode === "auto"
+              ? await runAutoImporter(sourceId, selectedPaths[0] ?? null)
+              : await runImporterForPaths(sourceId, selectedPaths);
+        } catch (parseError) {
+          if (isStale()) return { canceled: true };
+          if (
+            mode === "auto" &&
+            (parseError?.code === "EACCES" || parseError?.code === "EPERM")
+          ) {
+            return { canceled: false, success: false, needsPicker: true, error: "ACCESS_DENIED" };
+          }
+          const knownCodes = new Set([
+            "EMPTY_FILE",
+            "FILE_TOO_LARGE",
+            "TOO_MANY_FILES",
+            "INVALID_JSON",
+            "INVALID_YAML",
+            "HEADERS_UNRECOGNIZED",
+            "NO_DATA_ROWS",
+            "UNSUPPORTED_XML",
+            "UNRECOGNIZED_FORMAT",
+            "UNSUPPORTED_SOURCE",
+          ]);
+          const code = knownCodes.has(parseError?.code) ? parseError.code : "READ_FAILED";
+          debugLogger.error(
+            "Competitor import preview failed",
+            { sourceId, error: parseError?.message },
+            "competitor-import"
+          );
+          return { canceled: false, success: false, error: code };
+        }
+
+        if (isStale()) return { canceled: true };
+        if (isBundleEmpty(bundle)) {
+          return { canceled: false, success: false, error: "EMPTY_FILE" };
+        }
+
+        const localHistoryDisabled = this._retentionSettings?.localHistoryEnabled === false;
+        const effectiveTranscriptions = localHistoryDisabled ? [] : bundle.transcriptions;
+
+        const existingNoteIds =
+          bundle.notes.length > 0
+            ? new Set(this.databaseManager.getImportedClientNoteIds(bundle.notes))
+            : new Set();
+        const freshNotes = bundle.notes.filter((n) => !existingNoteIds.has(n.clientNoteId));
+
+        const existingTxIds =
+          effectiveTranscriptions.length > 0
+            ? new Set(
+                this.databaseManager.getImportedClientTranscriptionIds(effectiveTranscriptions)
+              )
+            : new Set();
+        const freshTranscriptions = effectiveTranscriptions.filter(
+          (tx) => !existingTxIds.has(tx.clientTranscriptionId)
+        );
+
+        const sender = event.sender;
+        const onDestroyed = () => {
+          if (this._unifiedImportPending?.sender === sender) {
+            this._unifiedImportPending = null;
+          }
+        };
+        sender?.once?.("destroyed", onDestroyed);
+        this._unifiedImportPending = {
+          sourceId,
+          bundle,
+          accountId: this.databaseManager.activeAccountId ?? null,
+          sender,
+          dispose: () => sender?.removeListener?.("destroyed", onDestroyed),
+        };
+
+        return {
+          canceled: false,
+          success: true,
+          sourceId,
+          sourceLabel:
+            directAutoLabel || selectedPaths.map((p) => path.basename(p)).join(", "),
+          counts: {
+            dictionary: {
+              total: bundle.dictionary.length,
+              samples: bundle.dictionary.slice(0, 5),
+            },
+            snippets: {
+              total: bundle.snippets.length,
+              samples: bundle.snippets.slice(0, 5).map((s) => s.trigger),
+            },
+            transcriptions: {
+              total: effectiveTranscriptions.length,
+              newCount: freshTranscriptions.length,
+              duplicateCount: effectiveTranscriptions.length - freshTranscriptions.length,
+              samples: freshTranscriptions.slice(0, 3).map((tx) => tx.text.slice(0, 80)),
+            },
+            notes: {
+              total: bundle.notes.length,
+              newCount: freshNotes.length,
+              duplicateCount: bundle.notes.length - freshNotes.length,
+              samples: freshNotes.slice(0, 5).map((n) => n.title),
+            },
+            appRules: {
+              total: bundle.appRules.length,
+              samples: bundle.appRules.slice(0, 5).map((r) => r.name),
+            },
+            customTransforms: {
+              total: bundle.customTransforms.length,
+              samples: bundle.customTransforms.slice(0, 5).map((tr) => tr.name),
+            },
+          },
+          // Send lightweight keys (omit full 4KB snippet replacement bodies) for live preview dedup.
+          rendererItems: {
+            dictionary: bundle.dictionary,
+            snippets: bundle.snippets.map((s) => ({ trigger: s.trigger, replacement: "" })),
+            appRules: bundle.appRules,
+            customTransforms: bundle.customTransforms,
+          },
+          warningCount: bundle.warnings.length,
+        };
+      } catch (error) {
+        if (isStale()) return { canceled: true };
+        debugLogger.error(
+          "Competitor import preview failed",
+          { sourceId, error: error.message },
+          "competitor-import"
+        );
+        return { canceled: false, success: false, error: "READ_FAILED" };
+      }
+    });
+
+    ipcMain.handle("importer-commit", async (event, selection = {}) => {
+      const pending = this._unifiedImportPending;
+      if (!pending || pending.sender !== event.sender) {
+        return { success: false, error: "NO_PENDING_IMPORT" };
+      }
+      clearUnifiedImportPending();
+
+      const currentAccountId = this.databaseManager.activeAccountId ?? null;
+      if (pending.accountId !== currentAccountId) {
+        return { success: false, error: "ACCOUNT_CHANGED" };
+      }
+
+      const { bundle, sourceId } = pending;
+      const include = (key) => selection?.[key] !== false;
+      const localHistoryDisabled = this._retentionSettings?.localHistoryEnabled === false;
+
+      try {
+        let notesResult = { imported: 0, skipped: 0, errors: [] };
+        if (include("notes") && bundle.notes.length > 0) {
+          notesResult = this.databaseManager.importNotes(bundle.notes, {
+            folderName: bundle.folderName || "Imported",
+          });
+          if (notesResult.errors?.length > 0) {
+            debugLogger.warn(
+              "Some notes failed during competitor import",
+              { sourceId, errorCount: notesResult.errors.length },
+              "competitor-import"
+            );
+          }
+          if (notesResult.imported > 0) {
+            setImmediate(() => {
+              try {
+                this.notifyVectorChanges();
+                if (this.noteFiles?.enabled) {
+                  this.noteFiles.rebuild().catch((rebuildError) => {
+                    debugLogger.error(
+                      "Note file rebuild failed after competitor import",
+                      { sourceId, error: rebuildError.message },
+                      "competitor-import"
+                    );
+                  });
+                }
+              } catch (sideEffectError) {
+                debugLogger.error(
+                  "Competitor import side effects failed",
+                  { sourceId, error: sideEffectError.message },
+                  "competitor-import"
+                );
+              }
+            });
+          }
+        }
+
+        let txResult = { imported: 0, skipped: 0, errors: [] };
+        if (!localHistoryDisabled && include("transcriptions") && bundle.transcriptions.length > 0) {
+          txResult = this.databaseManager.importTranscriptions(bundle.transcriptions);
+          if (txResult.errors?.length > 0) {
+            debugLogger.warn(
+              "Some transcriptions failed during competitor import",
+              { sourceId, errorCount: txResult.errors.length },
+              "competitor-import"
+            );
+          }
+          if (txResult.imported > 0) {
+            setImmediate(() => {
+              try {
+                broadcastToWindows("transcriptions-changed", {
+                  imported: txResult.imported,
+                  sourceId,
+                });
+              } catch {
+                // Best-effort refresh broadcast.
+              }
+            });
+          }
+        }
+
+        return {
+          success: true,
+          sourceId,
+          notes: { imported: notesResult.imported, skipped: notesResult.skipped },
+          transcriptions: { imported: txResult.imported, skipped: txResult.skipped },
+          rendererPayload: {
+            dictionary: include("dictionary") ? bundle.dictionary : [],
+            snippets: include("snippets") ? bundle.snippets : [],
+            appRules: include("appRules") ? bundle.appRules : [],
+            customTransforms: include("customTransforms") ? bundle.customTransforms : [],
+          },
+        };
+      } catch (error) {
+        debugLogger.error(
+          "Competitor import commit failed",
+          { sourceId, error: error.message },
+          "competitor-import"
+        );
+        return { success: false, error: "IMPORT_FAILED" };
+      }
+    });
+
     ipcMain.handle("get-speaker-mappings", async (_event, noteId) => {
       return this.databaseManager.getSpeakerMappings(noteId);
     });

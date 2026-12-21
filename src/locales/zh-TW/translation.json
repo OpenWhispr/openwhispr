@@ -66,6 +66,138 @@
         "input1": "輸入 1",
         "input2": "輸入 2"
       }
+    },
+    "competitorImport": {
+      "title": "從其他應用程式匯入",
+      "description": "切換至 OpenWhispr 時，輕鬆遷移您的詞典、快捷片段、規則、聽寫紀錄或筆記。",
+      "detectedHeading": "在此電腦上偵測到",
+      "detectedBadge": "已偵測",
+      "quickImport": "從 {{source}} 匯入",
+      "autoImport": "快速匯入",
+      "chooseFile": "選擇檔案",
+      "chooseFolder": "選擇資料夾",
+      "chooseFileOrFolder": "選擇檔案或資料夾",
+      "tabs": {
+        "dictation": "聽寫與快捷鍵",
+        "notes": "筆記與會議"
+      },
+      "onboarding": {
+        "title": "從其他應用程式切換過來？",
+        "description": "一鍵匯入您儲存的詞彙、片段與設定。"
+      },
+      "entities": {
+        "dictionary": "詞典詞彙",
+        "snippets": "快捷片段",
+        "transcriptions": "聽寫紀錄",
+        "notes": "筆記與會議",
+        "appRules": "應用程式規則",
+        "customTransforms": "自訂轉換"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "Auto-detects flow.sqlite, or select exported Dictionary (.csv) or Snippets (.json)."
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "Auto-detects your Superwhisper folder (vocabulary, replacements, modes, and history)."
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "Auto-detects VoiceInk local stores, or select exported JSON/CSV files."
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "Auto-imports via the aqua CLI if installed, or pick exported dictionary/replacements (.json or .csv)."
+        },
+        "macos-text-replacements": {
+          "name": "macOS Text Replacements",
+          "howTo": "Reads Keyboard Text Replacements directly, or import a dragged .plist file."
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "Import Global Find & Replace (.json) or exported transcripts (.json, .srt, .vtt, .md)."
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "Import an exported custom word and phrase list (.txt or .xml)."
+        },
+        "gboard": {
+          "name": "Gboard Personal Dictionary",
+          "howTo": "Import PersonalDictionary.zip or dictionary.txt from Gboard settings."
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "In Notion: Settings → Export → Markdown & CSV (include subpages), then pick the .zip or folder."
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "Click Quick import to pull directly from the Notes app, or pick exported .md / .html files."
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "In Granola: Settings → Profile → Generate CSV, then pick one or more .csv files."
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "Download meetings from Fireflies as .json, .md, .docx, .csv, or .srt (or a .zip batch)."
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "Export transcripts from Otter as .txt, .docx, or .srt (or a .zip batch) with speakers and timestamps."
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "Export Google Keep from Google Takeout, then pick the .zip or extracted Keep folder."
+        },
+        "google-docs": {
+          "name": "Google Docs & Meet",
+          "howTo": "Download Docs or Notes by Gemini as .md or .docx (or Google Takeout Drive .zip)."
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Markdown Folder",
+          "howTo": "Import an Obsidian vault, Apple Notes Markdown export, or any folder of .md files."
+        },
+        "generic": {
+          "name": "CSV, JSON, or YAML (Other apps)",
+          "howTo": "Works with Willow Voice, Raycast Snippets, Espanso YAML, TextExpander, and Fathom."
+        }
+      },
+      "preview": {
+        "title": "從 {{source}} 匯入",
+        "description": "選擇要從 {{fileName}} 匯入的項目。",
+        "nothingNew": "此匯出中的所有項目皆已存在於 OpenWhispr。",
+        "selectAtLeastOne": "請至少選擇一個匯入類別。",
+        "newCount": "新增 {{count}} 項",
+        "duplicates": "已存在 {{count}} 項",
+        "overLimit": "超過上限 {{count}} 項",
+        "warnings": "已調整或略過 {{count}} 項格式問題。",
+        "confirm": "匯入 {{count}} 項",
+        "importing": "匯入中…"
+      },
+      "done": {
+        "title": "匯入完成",
+        "summary": "已匯入：{{items}}。",
+        "nothingAdded": "未新增任何項目。"
+      },
+      "summary": {
+        "dictionary": "詞典：{{count}}",
+        "snippets": "片段：{{count}}",
+        "notes": "筆記：{{count}}",
+        "transcriptions": "聽寫：{{count}}",
+        "appRules": "規則：{{count}}",
+        "customTransforms": "轉換：{{count}}"
+      },
+      "error": {
+        "title": "匯入失敗",
+        "EMPTY_FILE": "找不到可匯入的項目。",
+        "FILE_TOO_LARGE": "所選檔案或壓縮檔過大。",
+        "TOO_MANY_FILES": "所選資料夾或壓縮檔包含過多檔案。",
+        "UNRECOGNIZED_FORMAT": "無法辨識所選應用程式的檔案格式。",
+        "NO_DATA_ROWS": "檔案僅有標題列，沒有資料列。",
+        "ACCOUNT_CHANGED": "使用中的帳號已變更，請重新預覽。",
+        "generic": "無法讀取所選檔案或資料夾，請檢查權限後重試。"
+      }
     }
   },
   "tray": {
@@ -4977,7 +5109,8 @@
       "expandEditor": "展開編輯器",
       "collapseEditor": "收合編輯器",
       "writeTab": "編輯",
-      "previewTab": "預覽"
+      "previewTab": "預覽",
+      "importMenu": "匯入"
     },
     "emptyTitle": "將詞語加入字典",
     "emptyDescription": "新增希望{{agentName}}始終辨識正確的詞：名字、工具、縮寫。",

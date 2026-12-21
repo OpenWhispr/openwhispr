@@ -66,6 +66,138 @@
         "input1": "Entrada 1",
         "input2": "Entrada 2"
       }
+    },
+    "competitorImport": {
+      "title": "Importar de outro app",
+      "description": "Traga seu dicionário, snippets, regras, histórico de ditado ou notas ao migrar para o OpenWhispr.",
+      "detectedHeading": "Detectado neste computador",
+      "detectedBadge": "Detectado",
+      "quickImport": "Importar do {{source}}",
+      "autoImport": "Importação rápida",
+      "chooseFile": "Escolher arquivo",
+      "chooseFolder": "Escolher pasta",
+      "chooseFileOrFolder": "Escolher arquivo ou pasta",
+      "tabs": {
+        "dictation": "Ditado e atalhos",
+        "notes": "Notas e reuniões"
+      },
+      "onboarding": {
+        "title": "Migrando de outro app?",
+        "description": "Traga suas palavras, snippets e ajustes em um clique."
+      },
+      "entities": {
+        "dictionary": "Palavras do dicionário",
+        "snippets": "Snippets",
+        "transcriptions": "Histórico de ditado",
+        "notes": "Notas e reuniões",
+        "appRules": "Regras de apps",
+        "customTransforms": "Transformações"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "Auto-detects flow.sqlite, or select exported Dictionary (.csv) or Snippets (.json)."
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "Auto-detects your Superwhisper folder (vocabulary, replacements, modes, and history)."
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "Auto-detects VoiceInk local stores, or select exported JSON/CSV files."
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "Auto-imports via the aqua CLI if installed, or pick exported dictionary/replacements (.json or .csv)."
+        },
+        "macos-text-replacements": {
+          "name": "macOS Text Replacements",
+          "howTo": "Reads Keyboard Text Replacements directly, or import a dragged .plist file."
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "Import Global Find & Replace (.json) or exported transcripts (.json, .srt, .vtt, .md)."
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "Import an exported custom word and phrase list (.txt or .xml)."
+        },
+        "gboard": {
+          "name": "Gboard Personal Dictionary",
+          "howTo": "Import PersonalDictionary.zip or dictionary.txt from Gboard settings."
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "In Notion: Settings → Export → Markdown & CSV (include subpages), then pick the .zip or folder."
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "Click Quick import to pull directly from the Notes app, or pick exported .md / .html files."
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "In Granola: Settings → Profile → Generate CSV, then pick one or more .csv files."
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "Download meetings from Fireflies as .json, .md, .docx, .csv, or .srt (or a .zip batch)."
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "Export transcripts from Otter as .txt, .docx, or .srt (or a .zip batch) with speakers and timestamps."
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "Export Google Keep from Google Takeout, then pick the .zip or extracted Keep folder."
+        },
+        "google-docs": {
+          "name": "Google Docs & Meet",
+          "howTo": "Download Docs or Notes by Gemini as .md or .docx (or Google Takeout Drive .zip)."
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Markdown Folder",
+          "howTo": "Import an Obsidian vault, Apple Notes Markdown export, or any folder of .md files."
+        },
+        "generic": {
+          "name": "CSV, JSON, or YAML (Other apps)",
+          "howTo": "Works with Willow Voice, Raycast Snippets, Espanso YAML, TextExpander, and Fathom."
+        }
+      },
+      "preview": {
+        "title": "Importar de {{source}}",
+        "description": "Selecione o que importar de {{fileName}}.",
+        "nothingNew": "Tudo nesta exportação já está no OpenWhispr.",
+        "selectAtLeastOne": "Selecione pelo menos uma categoria para importar.",
+        "newCount": "{{count}} novos",
+        "duplicates": "{{count}} já presentes",
+        "overLimit": "{{count}} acima do limite",
+        "warnings": "{{count}} avisos de formatação ajustados ou ignorados.",
+        "confirm": "Importar {{count}}",
+        "importing": "Importando…"
+      },
+      "done": {
+        "title": "Importação concluída",
+        "summary": "Importado: {{items}}.",
+        "nothingAdded": "Nenhum novo item foi adicionado."
+      },
+      "summary": {
+        "dictionary": "Dicionário: {{count}}",
+        "snippets": "Snippets: {{count}}",
+        "notes": "Notas: {{count}}",
+        "transcriptions": "Ditados: {{count}}",
+        "appRules": "Regras: {{count}}",
+        "customTransforms": "Transformações: {{count}}"
+      },
+      "error": {
+        "title": "Falha na importação",
+        "EMPTY_FILE": "Nenhum item importável encontrado.",
+        "FILE_TOO_LARGE": "O arquivo ou pacote selecionado é grande demais.",
+        "TOO_MANY_FILES": "A pasta ou pacote contém arquivos demais.",
+        "UNRECOGNIZED_FORMAT": "Formato de arquivo não reconhecido para este app.",
+        "NO_DATA_ROWS": "O arquivo possui cabeçalhos, mas nenhuma linha de dados.",
+        "ACCOUNT_CHANGED": "A conta ativa mudou antes do fim. Visualize novamente.",
+        "generic": "Não foi possível ler o arquivo ou pasta selecionada."
+      }
     }
   },
   "tray": {
@@ -4987,7 +5119,8 @@
       "expandEditor": "Expandir editor",
       "collapseEditor": "Recolher editor",
       "writeTab": "Escrever",
-      "previewTab": "Prévia"
+      "previewTab": "Prévia",
+      "importMenu": "Importar"
     },
     "emptyTitle": "Adicione palavras ao seu dicionário",
     "emptyDescription": "Adicione palavras que {{agentName}} deve sempre acertar: nomes, ferramentas, siglas.",

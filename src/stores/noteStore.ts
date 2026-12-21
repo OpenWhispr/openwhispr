@@ -971,6 +971,16 @@ export async function initializeNotesTree(): Promise<void> {
   }
 }
 
+/**
+ * Invalidate cached per-container note lists after a bulk DB import and reload
+ * the tree once so newly imported notes appear immediately even inside folders
+ * that were already opened earlier in the session.
+ */
+export async function reloadNotesAfterImport() {
+  useNoteStore.setState({ notesByContainer: {} });
+  return initializeNotesTree();
+}
+
 export async function initializeNotes(
   noteType?: string | null,
   limit = DEFAULT_LIMIT,
