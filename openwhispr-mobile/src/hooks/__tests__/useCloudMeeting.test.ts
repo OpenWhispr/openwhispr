@@ -897,4 +897,30 @@ describe('useCloudMeeting', () => {
       expect.any(Object),
     );
   });
+
+  it("checks a short fragment's script against the spoken languages when no single one is set", async () => {
+    const deliver = async (spokenLanguages?: string[]): Promise<string[]> => {
+      const hook = renderHook(() =>
+        useCloudMeeting({ enabled: true, keyterms: [], spokenLanguages }),
+      );
+      await goLive();
+      const fake = latest();
+      act(() => {
+        for (const [itemId, text] of [
+          ['item-speech', 'We agreed on the launch date.'],
+          ['item-blip', 'Да.'],
+        ]) {
+          const heard: RealtimeUtterance = { itemId, text, startMs: 0, endMs: 500 };
+          fake.delivered.push(heard);
+          fake.callbacks.onUtterance?.(heard);
+        }
+      });
+      const texts = hook.result.current.utterances.map((u) => u.text);
+      hook.unmount();
+      return texts;
+    };
+
+    expect(await deliver(['en', 'es'])).toEqual(['We agreed on the launch date.']);
+    expect(await deliver()).toEqual(['We agreed on the launch date.', 'Да.']);
+  });
 });

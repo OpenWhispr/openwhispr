@@ -38,7 +38,10 @@ import { discardEmptyRecording, WAV_HEADER_BYTES } from '@/lib/notes/wavRange';
 import { showMicPermissionAlert } from '@/lib/permissions';
 import { Sentry } from '@/lib/sentry';
 import { excludeMeetingFileFromBackup, meetingRecordingUri } from '@/lib/transcriptAudio';
-import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
+import {
+  getPreferredTranscriptionLanguage,
+  getPreferredTranscriptionLanguages,
+} from '@/lib/transcriptionLanguage';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNotesStore } from '@/store/useNotesStore';
 import { isAccountLink } from '@/sync/syncIdentity';
@@ -191,6 +194,7 @@ export function MeetingSessionProvider({
     // Readable while the meeting is finished; dropped once the session is idle again.
     retained: phase !== 'idle',
     language: getPreferredTranscriptionLanguage(),
+    spokenLanguages: getPreferredTranscriptionLanguages(),
     // The note exists before the session starts, so the recording has its own path from the start.
     recordingUri: noteId != null ? meetingRecordingUri(noteId) : undefined,
     onUtterance: (utterance, index, capturedMs) => {

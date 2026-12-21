@@ -89,6 +89,7 @@ export function useCloudMeeting({
   enabled,
   retained = true,
   language,
+  spokenLanguages,
   keyterms,
   recordingUri,
   onUtterance,
@@ -101,6 +102,8 @@ export function useCloudMeeting({
    */
   retained?: boolean;
   language?: string;
+  /** The user's languages, which the hallucination guard goes by when no single one is set. */
+  spokenLanguages?: readonly string[];
   keyterms?: string[];
   /** Where the capture module also writes the meeting's audio; none means no recording. */
   recordingUri?: string;
@@ -257,7 +260,11 @@ export function useCloudMeeting({
         dictionaryTerms = undefined;
       }
     }
-    const hallucinationGuard = createMeetingHallucinationGuard({ language, dictionaryTerms });
+    const hallucinationGuard = createMeetingHallucinationGuard({
+      language,
+      spokenLanguages,
+      dictionaryTerms,
+    });
     const start = startRealtimeMeetingWs(
       {
         language,
@@ -380,7 +387,7 @@ export function useCloudMeeting({
       void sessionRef.current?.stop();
       sessionRef.current = null;
     };
-    // Start once when enabled; language is captured at start and never re-triggers.
+    // Start once when enabled; the languages are captured at start and never re-trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled]);
 

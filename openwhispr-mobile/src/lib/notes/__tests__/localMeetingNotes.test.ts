@@ -38,6 +38,7 @@ jest.mock('@/lib/localReasoning', () => ({
 
 import {
   generateLocalMeetingNotes,
+  mergeStructuredMeetingNotes,
   renderStructuredMeetingNotesToMarkdown,
 } from '../localMeetingNotes';
 import { AppleLLM } from '@/lib/appleLLM';
@@ -289,7 +290,7 @@ describe('local meeting notes', () => {
     // The default instructions leave a chunk of about 2,000 tokens, whatever the context.
     [2896, 700, 2000],
     [6992, 700, 2000],
-    // Long raw notes repeat in every chunk, so they don't take the transcript's room.
+    // Long raw notes or instructions don't take the transcript's room.
     [6992, 1600, 2900],
     // The input budget still caps a chunk.
     [2896, 2000, 2896],
@@ -341,5 +342,183 @@ describe('local meeting notes', () => {
       .filter((prompt) => !prompt.includes('Merge these'));
     expect(mapPrompts).toHaveLength(4);
     expect(mapPrompts.flatMap(wordsIn)).toEqual(words);
+  });
+
+  // Each chunk reports the action items it heard, so one raised early and confirmed later repeats.
+  it('merges duplicate action items by normalized text', () => {
+    const withItems = (actionItems: { text: string; owner: string | null }[]) => ({
+      ...partialNotes(''),
+      actionItems,
+    });
+
+    expect(
+      mergeStructuredMeetingNotes([
+        withItems([
+          { text: 'Send the revised proposal.', owner: null },
+          { text: 'Book the venue', owner: 'Alice' },
+        ]),
+        withItems([
+          { text: '  send the  revised proposal ', owner: 'Dana' },
+          { text: 'Book the venue!', owner: 'Bob' },
+          { text: 'Send the revised budget', owner: null },
+        ]),
+      ]).actionItems,
+    ).toEqual([
+      { text: 'Send the revised proposal.', owner: 'Dana' },
+      { text: 'Book the venue', owner: 'Alice' },
+      { text: 'Send the revised budget', owner: null },
+    ]);
+  });
+
+  describe('chunked runs', () => {
+    const onePerChunk = async ({ prompt }: { prompt: string }): Promise<boolean> =>
+      prompt.includes('Merge these') || (prompt.match(/Line \d+/g) ?? []).length <= 1;
+    const mapPrompts = (): string[] =>
+      mockGenerateMeetingNotes.mock.calls
+        .map(([request]) => request.prompt as string)
+        .filter((prompt) => !prompt.includes('Merge these'));
+
+    it("sends the user's raw notes with the first chunk only", async () => {
+      mockGetNoteById.mockReturnValue({ ...meetingNote, content: 'Renewal is due in March.' });
+      mockGetSegments.mockReturnValue(segmentsOf(3));
+      mockFitsBudget.mockImplementation(onePerChunk);
+      mockGenerateMeetingNotes.mockResolvedValue(partialNotes('Notes'));
+
+      await generateLocalMeetingNotes(7);
+
+      const prompts = mapPrompts();
+      expect(prompts).toHaveLength(3);
+      expect(prompts[0]).toContain(
+        'Raw notes captured during the meeting:\nRenewal is due in March.',
+      );
+      expect(prompts[1]).not.toContain('Renewal is due in March.');
+      expect(prompts[2]).not.toContain('Renewal is due in March.');
+    });
+
+    it('keeps the raw notes with the first half when the first chunk is halved', async () => {
+      mockGetNoteById.mockReturnValue({ ...meetingNote, content: 'Renewal is due in March.' });
+      mockGetSegments.mockReturnValue(segmentsOf(2));
+      mockGenerateMeetingNotes
+        .mockRejectedValueOnce(outputLimit())
+        .mockResolvedValue(partialNotes('Notes'));
+
+      await generateLocalMeetingNotes(7);
+
+      const [whole, firstHalf, secondHalf] = mapPrompts();
+      expect(whole).toContain('Renewal is due in March.');
+      expect(firstHalf).toContain('Renewal is due in March.');
+      expect(secondHalf).not.toContain('Renewal is due in March.');
+    });
+
+    it('measures later chunks without the raw notes', async () => {
+      mockGetNoteById.mockReturnValue({ ...meetingNote, content: 'Renewal is due in March.' });
+      mockGetSegments.mockReturnValue(segmentsOf(2));
+      mockGetInputBudget.mockReturnValue(6992);
+      mockCountInputTokens.mockImplementation(async ({ prompt }: { prompt: string }) =>
+        prompt.includes('Renewal') ? 1000 : 700,
+      );
+      mockFitsBudget.mockImplementation(onePerChunk);
+      mockGenerateMeetingNotes.mockResolvedValue(partialNotes('Notes'));
+
+      await generateLocalMeetingNotes(7);
+
+      const chunkBudgets = mockFitsBudget.mock.calls
+        .map(([request]) => request as { prompt: string; budget: number })
+        .filter(({ prompt }) => prompt.includes('Line'))
+        .map(({ prompt, budget }) => [prompt.includes('Renewal'), budget]);
+      expect(chunkBudgets).toEqual([
+        [true, 2300],
+        [true, 2300],
+        [false, 2000],
+      ]);
+    });
+
+    it('leaves a chunk with nothing to summarize out of the notes', async () => {
+      mockGetSegments.mockReturnValue(segmentsOf(2));
+      mockFitsBudget.mockImplementation(onePerChunk);
+      mockGenerateMeetingNotes
+        .mockResolvedValueOnce(partialNotes('NOTHING_TO_SUMMARIZE'))
+        .mockResolvedValueOnce(partialNotes('The team agreed to ship Friday.', ['Ship Friday.']));
+
+      const markdown = await generateLocalMeetingNotes(7);
+
+      expect(mockGenerateMeetingNotes).toHaveBeenCalledTimes(2);
+      expect(mockGenerateMeetingNotes.mock.calls[1][0].prompt).not.toContain(
+        'Previous chunk summary',
+      );
+      expect(markdown).toBe('The team agreed to ship Friday.\n\n## Decisions Made\n- Ship Friday.');
+    });
+
+    it('answers with the marker when no chunk had anything to summarize', async () => {
+      mockGetSegments.mockReturnValue(segmentsOf(2));
+      mockFitsBudget.mockImplementation(onePerChunk);
+      mockGenerateMeetingNotes.mockResolvedValue(partialNotes('**NOTHING_TO_SUMMARIZE**'));
+
+      await expect(generateLocalMeetingNotes(7)).resolves.toBe('NOTHING_TO_SUMMARIZE');
+      expect(mockGenerateMeetingNotes).toHaveBeenCalledTimes(2);
+    });
+
+    it('merges by hand when the merge answers that there is nothing to summarize', async () => {
+      mockGetSegments.mockReturnValue(segmentsOf(2));
+      mockFitsBudget.mockImplementation(onePerChunk);
+      mockGenerateMeetingNotes
+        .mockResolvedValueOnce(partialNotes('First chunk.', ['Ship Friday.']))
+        .mockResolvedValueOnce(partialNotes('Second chunk.', ['Alice owns QA.']))
+        .mockResolvedValueOnce(partialNotes('NOTHING_TO_SUMMARIZE'));
+
+      const markdown = await generateLocalMeetingNotes(7);
+
+      expect(markdown).toContain('First chunk. Second chunk.');
+      expect(markdown).toContain('- Ship Friday.\n- Alice owns QA.');
+    });
+  });
+
+  describe('dictionary', () => {
+    const tiers = [['Piha'], ['Gizmo'], []];
+    const instructionsSent = (): string =>
+      mockGenerateMeetingNotes.mock.calls[0][0].instructions as string;
+
+    beforeEach(() => {
+      mockGenerateMeetingNotes.mockResolvedValue(partialNotes('Notes'));
+    });
+
+    it('adds the personal and shared words to the instructions', async () => {
+      await generateLocalMeetingNotes(7, { dictionaryTiers: tiers });
+
+      expect(instructionsSent()).toContain(
+        'Custom Dictionary (use these exact spellings when they appear in the text): Piha',
+      );
+      expect(instructionsSent()).toContain('Shared team dictionary');
+      expect(instructionsSent()).toContain('"Gizmo"');
+      // The words ride only while a full chunk of transcript still fits beside them.
+      expect(mockFitsBudget).toHaveBeenCalledWith(
+        expect.objectContaining({ prompt: '', budget: 2896 - 1300 }),
+      );
+    });
+
+    it('drops the shared words, then every word, rather than squeeze the transcript', async () => {
+      mockFitsBudget.mockImplementation(
+        async ({ instructions, prompt }: { instructions: string; prompt: string }) =>
+          prompt !== '' || !instructions.includes('Shared team dictionary'),
+      );
+      await generateLocalMeetingNotes(7, { dictionaryTiers: tiers });
+      expect(instructionsSent()).toContain('Custom Dictionary');
+      expect(instructionsSent()).not.toContain('Shared team dictionary');
+
+      mockGenerateMeetingNotes.mockClear();
+      mockFitsBudget.mockImplementation(
+        async ({ instructions, prompt }: { instructions: string; prompt: string }) =>
+          prompt !== '' || !instructions.includes('Dictionary'),
+      );
+      await generateLocalMeetingNotes(7, { dictionaryTiers: tiers });
+      expect(instructionsSent()).not.toContain('Dictionary');
+    });
+
+    it('asks nothing about the dictionary when there is none', async () => {
+      await generateLocalMeetingNotes(7);
+
+      expect(instructionsSent()).not.toContain('Dictionary');
+      expect(mockFitsBudget).not.toHaveBeenCalledWith(expect.objectContaining({ prompt: '' }));
+    });
   });
 });

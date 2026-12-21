@@ -1,4 +1,4 @@
-import type { Diarizer } from '@/lib/diarization/diarizer';
+import { speakerCapFor, type Diarizer } from '@/lib/diarization/diarizer';
 import { assertTransition } from '@/lib/diarization/transcriptionStatus';
 import {
   whisperSegmentsToWords,
@@ -7,15 +7,16 @@ import {
 } from '@/lib/diarization/diarizationBridge';
 import { mergeWordsWithSpeakers } from '@/lib/diarization/mergeSegments';
 import { applyProvisional } from '@/lib/diarization/speakerState';
+import { evaluateMeetingTranscript } from '@/lib/notes/meetingHallucinationFilter';
 import type { TranscriptionResponse, TranscriptionStatus } from '@/types';
 import type { NewSegment, NewSpeaker, Speaker } from '@/data/types';
 
 /**
- * Tuned blip-absorption threshold passed to mergeWordsWithSpeakers for meeting transcriptions.
- * Absorbs speaker blips shorter than this duration into the preceding segment.
+ * A speaker heard for less than this between two stretches of one other speaker is taken as
+ * that speaker (desktop's limit for an isolated flip). Replies and the last segment are kept.
  * Caller can override via ProcessMeetingInput.minSegmentMs.
  */
-export const DEFAULT_MIN_SEGMENT_MS = 1500;
+export const DEFAULT_MIN_SEGMENT_MS = 800;
 
 export interface DiarizationDeps {
   transcribe: (
@@ -70,6 +71,8 @@ export interface ProcessMeetingInput {
   expectedSpeakerCount?: number;
   modelName?: string;
   language?: string;
+  /** The languages spoken in the meeting, for the hallucination filter. Empty or absent = unknown. */
+  languages?: readonly string[];
   minSegmentMs?: number;
   /** Skip speaker separation (e.g. local call import when diarizer model is not downloaded). */
   skipDiarization?: boolean;
@@ -198,13 +201,27 @@ function buildUndiarizedSegments(
   return grouped;
 }
 
+// On-device engines report no log-probabilities and the recording has no level trace here, so
+// this is the filter's phrase, repetition and script checks only.
+const withoutHallucinations = (
+  segments: NewSegment[],
+  languages: readonly string[],
+): NewSegment[] =>
+  segments.flatMap((segment) => {
+    const decision = evaluateMeetingTranscript(segment.text ?? '', { languages });
+    return decision.action === 'drop' ? [] : [{ ...segment, text: decision.text }];
+  });
+
+const NO_SPEECH_MESSAGE = 'No speech was detected in this recording.';
+
 export const processMeeting = async (
   input: ProcessMeetingInput,
   deps: DiarizationDeps,
 ): Promise<ProcessMeetingResult> => {
   const { noteId, wavUri } = input;
-  const countHint = input.expectedSpeakerCount ?? 0;
+  const speakerCap = speakerCapFor(input.expectedSpeakerCount);
   const minSegmentMs = input.minSegmentMs ?? DEFAULT_MIN_SEGMENT_MS;
+  const languages = input.languages ?? [];
 
   // Seed from the note's REAL current status (handles re-diarize from a terminal state), and assert
   // every transition so an illegal jump throws.
@@ -240,14 +257,15 @@ export const processMeeting = async (
         transcription.segmentGranularity,
       );
       const fallbackText = transcription.text?.trim();
-      const segments: NewSegment[] =
+      const transcribed: NewSegment[] =
         timedSegments.length > 0
           ? timedSegments
           : fallbackText
             ? [{ noteId, text: fallbackText, startMs: 0, endMs: 0, speakerLabel: null }]
             : [];
+      const segments = withoutHallucinations(transcribed, languages);
       if (segments.length === 0) {
-        throw new Error('No speech was detected in this recording.');
+        throw new Error(NO_SPEECH_MESSAGE);
       }
       deps.repo.replaceSegments(noteId, segments);
       advance('done');
@@ -264,7 +282,7 @@ export const processMeeting = async (
     }
 
     advance('diarizing');
-    const diarization = await deps.diarizer.diarize(wavUri, countHint);
+    const diarization = await deps.diarizer.diarize(wavUri, speakerCap);
     if (input.shouldAbort?.()) {
       return { speakerEmbeddingsByLabel: {} };
     }
@@ -278,18 +296,24 @@ export const processMeeting = async (
 
     const merged = mergeWordsWithSpeakers(words, turns, { minSegmentMs });
 
-    const segments: NewSegment[] = merged.map((seg) => ({
-      noteId,
-      text: seg.text,
-      startMs: seg.startMs,
-      endMs: seg.endMs,
-      speakerLabel: seg.speakerLabel,
-    }));
+    const segments = withoutHallucinations(
+      merged.map((seg) => ({
+        noteId,
+        text: seg.text,
+        startMs: seg.startMs,
+        endMs: seg.endMs,
+        speakerLabel: seg.speakerLabel,
+      })),
+      languages,
+    );
+    if (segments.length === 0) {
+      throw new Error(NO_SPEECH_MESSAGE);
+    }
     deps.repo.replaceSegments(noteId, segments);
 
     insertNewSpeakers(
       noteId,
-      merged.map((s) => s.speakerLabel),
+      segments.flatMap((segment) => (segment.speakerLabel ? [segment.speakerLabel] : [])),
       deps.repo,
     );
 

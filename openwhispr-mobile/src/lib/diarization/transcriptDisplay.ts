@@ -92,6 +92,14 @@ const continuesUnlabeledBlock = (previous: TranscriptBlock, segment: Segment): b
   segment.startMs - previous.endMs < UNLABELED_BLOCK_GAP_MS &&
   segment.startMs - previous.startMs < UNLABELED_BLOCK_MAX_MS;
 
+// One person talking for minutes would otherwise be a single block under its first timestamp.
+export const SPEAKER_BLOCK_GAP_MS = 60_000;
+export const SPEAKER_BLOCK_MAX_MS = 90_000;
+
+const continuesSpeakerBlock = (previous: TranscriptBlock, segment: Segment): boolean =>
+  segment.startMs - previous.endMs < SPEAKER_BLOCK_GAP_MS &&
+  segment.startMs - previous.startMs < SPEAKER_BLOCK_MAX_MS;
+
 export const groupTranscriptSegments = (
   segments: Segment[],
   speakers: Speaker[],
@@ -113,7 +121,7 @@ export const groupTranscriptSegments = (
 
     const previous = blocks[blocks.length - 1];
     const joinsPrevious = entry
-      ? previous?.speakerName === speakerName
+      ? previous?.speakerName === speakerName && continuesSpeakerBlock(previous, segment)
       : previous?.speakerId === null && continuesUnlabeledBlock(previous, segment);
     if (previous && joinsPrevious) {
       previous.text = joinText(previous.text, text);

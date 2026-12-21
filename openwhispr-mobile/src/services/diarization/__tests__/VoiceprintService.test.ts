@@ -565,6 +565,44 @@ describe('identifyNoteSpeakers', () => {
     ]);
   });
 
+  it('names only the closer of two speakers that match one profile and suggests it to the other', () => {
+    const { deps, calls } = makeIdentificationDeps({
+      speakers: [
+        speaker({ id: 100, speakerLabel: 'speaker_0' }),
+        speaker({ id: 101, speakerLabel: 'speaker_1', sortOrder: 1 }),
+      ],
+    });
+
+    // Both clear the auto-label threshold; speaker_1 is the closer voice.
+    const result = identifyNoteSpeakers(7, { speaker_0: [0.9, 0.436], speaker_1: [1, 0] }, deps);
+
+    expect(result.decisions).toEqual([
+      { speakerId: 100, speakerLabel: 'speaker_0', decision: 'suggest', profileId: 10 },
+      { speakerId: 101, speakerLabel: 'speaker_1', decision: 'auto', profileId: 10 },
+    ]);
+    expect(calls.updateSpeaker).toEqual([
+      [100, expect.objectContaining({ speakerStatus: 'suggested', profileId: 10 })],
+      [101, expect.objectContaining({ speakerStatus: 'confirmed', profileId: 10 })],
+    ]);
+  });
+
+  it('names both speakers when each matches a profile of its own', () => {
+    const { deps } = makeIdentificationDeps({
+      profiles: [profile(), profile({ id: 11, displayName: 'Bob', isOwner: 0, embedding: [0, 1] })],
+      speakers: [
+        speaker({ id: 100, speakerLabel: 'speaker_0' }),
+        speaker({ id: 101, speakerLabel: 'speaker_1', sortOrder: 1 }),
+      ],
+    });
+
+    const result = identifyNoteSpeakers(7, { speaker_0: [1, 0], speaker_1: [0, 1] }, deps);
+
+    expect(result.decisions.map((decision) => [decision.profileId, decision.decision])).toEqual([
+      [10, 'auto'],
+      [11, 'auto'],
+    ]);
+  });
+
   it('creates a suggestion for a mid-confidence profile match', () => {
     const { deps, calls } = makeIdentificationDeps();
 

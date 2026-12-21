@@ -169,6 +169,7 @@ jest.mock('@/lib/sentry', () => ({
 
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguage: () => 'en',
+  getPreferredTranscriptionLanguages: () => ['en'],
 }));
 
 const mockAccountLinks = new Set<string>();

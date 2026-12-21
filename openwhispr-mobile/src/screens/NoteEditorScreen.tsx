@@ -109,7 +109,6 @@ import {
 } from '@/lib/alerts';
 import { randomUUID } from '@/lib/uuid';
 import { buildMeetingNotesInput, transcriptHasSpeakerLabels } from '@/lib/notes/meetingNotesInput';
-import { isDefaultGenerateNotesAction } from '@/lib/notes/generateNotesPrompt';
 import { isRegenerableNoteTitle } from '@/lib/notes/regenerableNoteTitle';
 import {
   getCalendarSpeakerLabelSuggestions,
@@ -592,6 +591,8 @@ export default function NoteEditorScreen({
   const lastEnhancementInputHashRef = useRef('');
   const usesSegmentTranscriptRef = useRef(usesSegmentTranscript);
   usesSegmentTranscriptRef.current = usesSegmentTranscript;
+  const transcriptSegmentsRef = useRef(transcriptSegments);
+  transcriptSegmentsRef.current = transcriptSegments;
   const hasSpeakerLabelsRef = useRef(hasSpeakerLabels);
   hasSpeakerLabelsRef.current = hasSpeakerLabels;
   // Desktop used to store an uploaded file's flat transcript as the note body. It now
@@ -771,7 +772,13 @@ export default function NoteEditorScreen({
     const pending = pendingEnhancedRef.current;
     if (!pending) return;
     pendingEnhancedRef.current = null;
-    updateNote(pending.noteId, { enhancedContent: pending.text });
+    updateNote(
+      pending.noteId,
+      // Notes the user emptied are not a run that found nothing to summarize.
+      pending.text.trim()
+        ? { enhancedContent: pending.text }
+        : { enhancedContent: pending.text, enhancedAtContentHash: null },
+    );
   }, [updateNote]);
   const flushEnhancedSaveRef = useRef(flushEnhancedSave);
   flushEnhancedSaveRef.current = flushEnhancedSave;
@@ -868,6 +875,17 @@ export default function NoteEditorScreen({
     [noteId, updateNote],
   );
 
+  const handleNothingToSummarize = useCallback(() => {
+    // The hash without notes is how the note records it; notes the user already has are kept.
+    if (!getNoteById(noteId)?.enhancedContent?.trim()) {
+      updateNote(noteId, { enhancedAtContentHash: lastEnhancementInputHashRef.current });
+    }
+    Alert.alert(
+      'Nothing to summarize',
+      'This note has only greetings or filler, so no notes were written.',
+    );
+  }, [getNoteById, noteId, updateNote]);
+
   const handleEnhanceError = useCallback((message: string, error: unknown) => {
     if (handleAccountRequiredError(error, 'AI actions', { cloudOnly: true })) return;
     Alert.alert('Action failed', message);
@@ -875,6 +893,7 @@ export default function NoteEditorScreen({
 
   const { state: processingState, runAction } = useActionProcessing({
     onSuccess: handleEnhanceSuccess,
+    onNothingToSummarize: handleNothingToSummarize,
     onError: handleEnhanceError,
   });
 
@@ -1145,22 +1164,43 @@ export default function NoteEditorScreen({
       // Save a queued edit now: it must not land on top of the new notes later, and it must
       // survive an action that fails.
       flushEnhancedSave();
-      const inputText =
-        usesSegmentTranscriptRef.current && isDefaultGenerateNotesAction(action)
-          ? generatedMeetingInputRef.current
-          : actionInputRef.current;
+      // Every action on a transcript reads it with the calendar context and without names for
+      // unlabeled speakers, as the meeting prompt expects.
+      const inputText = usesSegmentTranscriptRef.current
+        ? generatedMeetingInputRef.current
+        : actionInputRef.current;
       lastEnhancementInputHashRef.current = makeContentHash(inputText);
+      const isMeetingTranscript = usesSegmentTranscriptRef.current && note?.noteType === 'meeting';
+      // On-device notes are written from the saved note, so the raw notes are saved first.
+      if (isMeetingTranscript) flushDraft();
       runAction(action, inputText, {
         inputKind: usesSegmentTranscriptRef.current ? 'meeting-transcript' : 'plain-note',
         hasSpeakerLabels: hasSpeakerLabelsRef.current,
         dictionaryTiers: buildDictationHintTiers(false),
+        meeting: isMeetingTranscript
+          ? {
+              noteId,
+              transcriptText: transcriptSegmentsRef.current
+                .map((segment) => segment.text)
+                .join(' '),
+              rawNotes: contentRef.current,
+            }
+          : undefined,
         routing: {
           isPrivateNote: note?.isPrivate === 1,
           ...routing,
         },
       });
     },
-    [flushEnhancedSave, note?.isPrivate, processingState, runAction],
+    [
+      flushDraft,
+      flushEnhancedSave,
+      note?.isPrivate,
+      note?.noteType,
+      noteId,
+      processingState,
+      runAction,
+    ],
   );
 
   const runActionWithRouting = useCallback(
@@ -1533,17 +1573,18 @@ export default function NoteEditorScreen({
   const bodyTabs = getNoteBodyTabs(bodyTabInput);
   const bodyView = resolveNoteBodyView(viewMode, bodyTabInput);
   const actionInputHash = makeContentHash(actionInputText);
-  const generatedMeetingInputHash =
-    usesSegmentTranscript && note?.calendarEventId
-      ? makeContentHash(generatedMeetingInputText)
-      : actionInputHash;
-  // The note row stores the input hash, not the action id. Accept either hash so
-  // custom actions (plain input) and default generated meeting notes (calendar context input)
-  // both avoid false stale markers without depending on the async action store.
-  const isStale =
-    hasEnhanced &&
-    note?.enhancedAtContentHash !== actionInputHash &&
-    note?.enhancedAtContentHash !== generatedMeetingInputHash;
+  const generatedMeetingInputHash = usesSegmentTranscript
+    ? makeContentHash(generatedMeetingInputText)
+    : actionInputHash;
+  // The note row stores the input hash, not the action id. Accept either hash so notes generated
+  // from the plain input (older builds' custom actions) and from the meeting input both avoid
+  // false stale markers without depending on the async action store.
+  const enhancedFromCurrentInput =
+    note?.enhancedAtContentHash === actionInputHash ||
+    note?.enhancedAtContentHash === generatedMeetingInputHash;
+  const isStale = hasEnhanced && !enhancedFromCurrentInput;
+  // A notes run that found only greetings or filler saves the hash and no notes.
+  const hasNothingToSummarize = !hasEnhancedTab && enhancedFromCurrentInput;
   const isEnhancing = processingState === 'processing';
 
   // iOS only presents a modal above another when it is rendered inside it, so these follow the
@@ -1713,6 +1754,15 @@ export default function NoteEditorScreen({
                 dotTestID: tab === 'enhanced' ? 'enhanced-stale-indicator' : undefined,
               }))}
             />
+          ) : null}
+
+          {hasNothingToSummarize ? (
+            <Text
+              testID="nothing-to-summarize-notice"
+              className="mb-3 text-[13px] text-secondaryLabel"
+            >
+              Nothing to summarize: this note has only greetings or filler.
+            </Text>
           ) : null}
 
           {isRecording && currentText ? (

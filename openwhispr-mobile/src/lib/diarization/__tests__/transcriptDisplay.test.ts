@@ -236,8 +236,8 @@ describe('groupTranscriptSegments unlabeled blocks', () => {
     expect(UNLABELED_BLOCK_MAX_MS).toBe(60_000);
   });
 
-  it('still merges consecutive segments of a labeled speaker', () => {
-    const segments = Array.from({ length: 13 }, (_, index) =>
+  it('merges consecutive segments of a labeled speaker across pauses under a minute', () => {
+    const segments = Array.from({ length: 4 }, (_, index) =>
       segment({
         id: index + 1,
         startMs: index * 20_000,
@@ -248,6 +248,30 @@ describe('groupTranscriptSegments unlabeled blocks', () => {
     );
     const blocks = groupTranscriptSegments(segments, [speaker({})]);
     expect(blocks).toHaveLength(1);
+    expect(blocks[0].text).toBe('s0 s1 s2 s3');
+  });
+
+  it('starts a new block for the same speaker once one has run for 90 s', () => {
+    const segments = Array.from({ length: 13 }, (_, index) =>
+      segment({
+        id: index + 1,
+        startMs: index * 20_000,
+        endMs: (index + 1) * 20_000,
+        text: `s${index}`,
+        speakerLabel: 'SPEAKER_00',
+      }),
+    );
+    const blocks = groupTranscriptSegments(segments, [speaker({})]);
+    expect(blocks.map((block) => block.timestamp)).toEqual(['0:00', '1:40', '3:20']);
+    expect(new Set(blocks.map((block) => block.speakerName)).size).toBe(1);
+  });
+
+  it('starts a new block for the same speaker after a 60 s gap', () => {
+    const at = (id: number, startMs: number): Segment =>
+      segment({ id, startMs, endMs: startMs + 1000, text: `s${id}`, speakerLabel: 'SPEAKER_00' });
+
+    expect(groupTranscriptSegments([at(1, 0), at(2, 60_999)], [speaker({})])).toHaveLength(1);
+    expect(groupTranscriptSegments([at(1, 0), at(2, 61_000)], [speaker({})])).toHaveLength(2);
   });
 
   it('keeps unlabeled segments with identical fallback timings in one block', () => {

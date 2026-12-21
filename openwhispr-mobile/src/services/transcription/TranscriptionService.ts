@@ -23,18 +23,16 @@ import {
 } from '../../lib/dictationHints';
 import {
   MAX_SHARED_KEYTERMS,
-  PROMPT_HEAD_TERMS,
-  WHISPER_PROMPT_CHARS,
   cloudDictationPrompt,
   dictionaryPromptLength,
   dictionaryPromptLimit,
   dictionaryReachesTranscriptionModel,
   formatDictionaryPrompt,
-  promptLimitKeepingPersonal,
+  localWhisperPrompt,
   sharedDictionaryPromptChars,
 } from '../../lib/transcriptionPromptCap';
 import { BackgroundUploader } from '../../../modules/background-uploader/src';
-import { AudioTools } from '../../../modules/audio-tools/src';
+import { AudioTools, type ChunkBounds } from '../../../modules/audio-tools/src';
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../../modules/app-group-storage/src';
 import { CLEANUP_TIMEOUT_MS } from '../../lib/cleanupTranscript';
 import { withRetry } from '../../lib/retry';
@@ -651,25 +649,11 @@ export class TranscriptionService {
           if (code === 'AUDIO_DISK_FULL_ERROR') {
             throw oggSplitError;
           }
-          const { chunks } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
-          return this.transcribeChunked(
-            chunks,
-            'audio/wav',
-            parameters,
-            sessionCookie,
-            CLOUD_CHUNK_SECONDS,
-          );
+          return this.transcribeWavChunks(audioUri, parameters, sessionCookie);
         }
       }
       if (plan === 'wav') {
-        const { chunks } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
-        return this.transcribeChunked(
-          chunks,
-          'audio/wav',
-          parameters,
-          sessionCookie,
-          CLOUD_CHUNK_SECONDS,
-        );
+        return this.transcribeWavChunks(audioUri, parameters, sessionCookie);
       }
     }
 
@@ -818,7 +802,7 @@ export class TranscriptionService {
       originalText: originalText || undefined,
       duration: 0,
       provider: 'cloud',
-      ...(segments ? { segments } : {}),
+      ...(segments ? { segments, segmentGranularity: 'utterance' as const } : {}),
       endpoint: endpointPath,
       cleanupApplied,
       fusedCleanup: options.fusedCleanup || false,
@@ -865,6 +849,28 @@ export class TranscriptionService {
     );
   }
 
+  private static async transcribeWavChunks(
+    audioUri: string,
+    parameters: Record<string, string>,
+    sessionCookie: string,
+  ): Promise<TranscriptionResponse> {
+    const { chunks, bounds } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
+    return this.transcribeChunked(
+      chunks,
+      'audio/wav',
+      parameters,
+      sessionCookie,
+      // The splitter cuts in pauses, so a chunk starts where it reports. One that reports
+      // nothing cut every CLOUD_CHUNK_SECONDS.
+      bounds?.length === chunks.length
+        ? bounds
+        : chunks.map((_, index) => ({
+            startMs: index * CLOUD_CHUNK_SECONDS * 1000,
+            durationMs: CLOUD_CHUNK_SECONDS * 1000,
+          })),
+    );
+  }
+
   // Uploads chunks with bounded concurrency, preserves order, and owns their
   // cleanup (deleted even on failure). On the first failure, workers stop
   // picking up new chunks so a quota (429) failure can't keep spending backend
@@ -875,7 +881,7 @@ export class TranscriptionService {
     chunkMimeType: string,
     parameters: Record<string, string>,
     sessionCookie: string,
-    chunkSeconds: number | null,
+    chunkBounds: ChunkBounds[] | null,
   ): Promise<TranscriptionResponse> {
     try {
       const texts: string[] = new Array(chunkUris.length);
@@ -927,12 +933,15 @@ export class TranscriptionService {
       // A wholly silent recording reports no speech as a single upload does, so callers
       // show their no-speech state rather than saving an empty transcript.
       if (!text && heardNoSpeech) throw new Error('No speech detected');
-      if (chunkSeconds === null) return { text, duration: 0, provider: 'cloud' };
+      if (chunkBounds === null) return { text, duration: 0, provider: 'cloud' };
       // Per-chunk times let a meeting place this text on its recording's clock. When
       // the server returned phrase-level segments, shift them by the chunk offset.
       const segments: WhisperSegment[] = [];
+      // False once any chunk's text had to be timed as the whole chunk.
+      let phraseTimed = true;
       texts.forEach((chunkText, index) => {
-        const offsetCs = index * chunkSeconds * 100;
+        const { startMs, durationMs } = chunkBounds[index];
+        const offsetCs = Math.round(startMs / 10);
         const subSegments = chunkSegments[index];
         if (subSegments && subSegments.length > 0) {
           for (const seg of subSegments) {
@@ -945,13 +954,20 @@ export class TranscriptionService {
           return;
         }
         if (!chunkText.trim()) return;
+        phraseTimed = false;
         segments.push({
           text: chunkText,
           t0: offsetCs,
-          t1: (index + 1) * chunkSeconds * 100,
+          t1: Math.round((startMs + durationMs) / 10),
         });
       });
-      return { text, duration: 0, provider: 'cloud', segments };
+      return {
+        text,
+        duration: 0,
+        provider: 'cloud',
+        segments,
+        ...(phraseTimed && segments.length > 0 ? { segmentGranularity: 'utterance' as const } : {}),
+      };
     } finally {
       await AudioTools.cleanup(chunkUris);
     }
@@ -1006,18 +1022,7 @@ export class TranscriptionService {
     // Dictionary words + (dictation-only) snippet triggers as the Whisper initial
     // prompt, so on-device/private transcription recognizes them too. (Parakeet has
     // no prompt input; the facade drops it on that branch.)
-    // Shared words fill at most the decoder window, within the same caps as
-    // OpenWhispr Cloud (as on desktop); personal words are never cut.
-    const promptTiers = buildDictationHintTiers(isDictationContext(requestContext));
-    const prompt = formatDictionaryPrompt(
-      promptTiers,
-      promptLimitKeepingPersonal(promptTiers, WHISPER_PROMPT_CHARS),
-      {
-        sharedChars: sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS),
-        sharedWords: MAX_SHARED_KEYTERMS,
-        totalTerms: PROMPT_HEAD_TERMS,
-      },
-    );
+    const prompt = localWhisperPrompt(buildDictationHintTiers(isDictationContext(requestContext)));
     const { getPickedLocalModel } =
       require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
     const response = await LocalTranscriptionService.transcribe(audioUri, {

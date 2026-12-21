@@ -4,9 +4,12 @@ import { useConfigStore } from '@/store/useConfigStore';
 import { generateNoteTitle } from '@/utils/generateTitle';
 import {
   buildActionSystemPrompt,
+  hasTooLittleToSummarize,
   isDefaultGenerateNotesAction,
+  isNothingToSummarizeReply,
   type GenerateNotesInputKind,
 } from '@/lib/notes/generateNotesPrompt';
+import { getLocalReasoningReadiness } from '@/lib/localReasoning';
 import { fitDictionaryOnDevice } from '@/lib/onDeviceDictionary';
 import { splitLlmDictionary, type LlmDictionary } from '@/lib/snippets';
 import type { Action } from '@/data';
@@ -20,16 +23,28 @@ export interface RunActionOptions {
   /** Dictionary hints by tier (buildDictationHintTiers): personal, space, workspace. */
   dictionaryTiers?: string[][];
   routing?: ReasoningRoutingOptions;
+  /**
+   * The meeting whose saved transcript the input was built from. Its default notes are written a
+   * chunk at a time when they run on this iPhone, and aren't asked for at all when the transcript
+   * is too short to summarize.
+   */
+  meeting?: { noteId: number; transcriptText: string; rawNotes: string };
 }
 
 interface UseActionProcessingOptions {
   onSuccess: (enhancedContent: string, prompt: string, generatedTitle?: string) => void;
+  /** The material had nothing to summarize, so nothing was written. */
+  onNothingToSummarize: () => void;
   // The raw error rides along so callers can branch on a server code
   // (ACCOUNT_REQUIRED) rather than pattern-matching the message.
   onError: (message: string, error: unknown) => void;
 }
 
-export function useActionProcessing({ onSuccess, onError }: UseActionProcessingOptions) {
+export function useActionProcessing({
+  onSuccess,
+  onNothingToSummarize,
+  onError,
+}: UseActionProcessingOptions) {
   const [state, setState] = useState<ProcessingState>('idle');
   const [actionName, setActionName] = useState('');
   const processingRef = useRef(false);
@@ -44,47 +59,90 @@ export function useActionProcessing({ onSuccess, onError }: UseActionProcessingO
       setActionName(action.name);
       setState('processing');
 
+      const finishWithNothingToSummarize = (): void => {
+        setState('idle');
+        onNothingToSummarize();
+      };
+
       try {
+        const defaultMeetingNotes = isDefaultGenerateNotesAction(action)
+          ? options.meeting
+          : undefined;
+        if (defaultMeetingNotes && hasTooLittleToSummarize(defaultMeetingNotes)) {
+          finishWithNothingToSummarize();
+          return;
+        }
+
         const buildPrompt = ({ personal, shared }: LlmDictionary): string =>
           buildActionSystemPrompt({
             actionPrompt: action.prompt,
             inputKind: options.inputKind ?? 'plain-note',
             hasSpeakerLabels: options.hasSpeakerLabels,
-            isDefaultGenerateNotesAction: isDefaultGenerateNotesAction(action),
             customDictionary: personal,
             sharedDictionary: shared,
           });
         const tiers = options.dictionaryTiers ?? [];
         const placement = { inferenceScope: 'notes' as const, routing: options.routing };
         // On this iPhone the prompt has to fit Apple Intelligence's context with the note.
-        const dictionary = resolveReasoningPlacement(placement).localRequired
-          ? await fitDictionaryOnDevice(tiers, (candidate) => ({
-              instructions: buildPrompt(candidate),
-              prompt: noteContent,
-            }))
-          : splitLlmDictionary(tiers);
+        const { localRequired } = resolveReasoningPlacement(placement);
+        const generate = async (): Promise<string> => {
+          const dictionary = localRequired
+            ? await fitDictionaryOnDevice(tiers, (candidate) => ({
+                instructions: buildPrompt(candidate),
+                prompt: noteContent,
+              }))
+            : splitLlmDictionary(tiers);
+          if (cancelledRef.current) return '';
+          const result = await ReasoningService.processText({
+            ...placement,
+            text: noteContent,
+            systemPrompt: buildPrompt(dictionary),
+            temperature: 0.3,
+          });
+          return result.text;
+        };
+        // A whole meeting rarely fits the on-device context in one request, so its default notes
+        // take the chunked path the automatic run uses.
+        const generateOnDevice = async (noteId: number): Promise<string> => {
+          // Loaded here so the hook doesn't pull the notes repository into every screen's tests.
+          const { generateLocalMeetingNotes } =
+            require('@/lib/notes/localMeetingNotes') as typeof import('@/lib/notes/localMeetingNotes');
+          try {
+            return await generateLocalMeetingNotes(noteId, {
+              actionPrompt: action.prompt,
+              dictionaryTiers: tiers,
+            });
+          } catch (error) {
+            if (options.routing?.allowCloudFallback !== true) throw error;
+            return generate();
+          }
+        };
+        const text =
+          defaultMeetingNotes &&
+          localRequired &&
+          (await getLocalReasoningReadiness()).status === 'ready'
+            ? await generateOnDevice(defaultMeetingNotes.noteId)
+            : await generate();
         if (cancelledRef.current) return;
-        const systemPrompt = buildPrompt(dictionary);
+
+        if (isNothingToSummarizeReply(text)) {
+          finishWithNothingToSummarize();
+          return;
+        }
+        // A blank reply must not replace the notes the user has.
+        if (!text.trim()) throw new Error('The model returned no text. Please try again.');
+
         const cfg = useConfigStore.getState().config;
-
-        const result = await ReasoningService.processText({
-          ...placement,
-          text: noteContent,
-          systemPrompt,
-          temperature: 0.3,
-        });
-
-        if (cancelledRef.current) return;
 
         let generatedTitle: string | undefined;
         if (cfg?.autoGenerateNoteTitle ?? true) {
-          const title = await generateNoteTitle(result.text, options.routing);
+          const title = await generateNoteTitle(text, options.routing);
           if (cancelledRef.current) return;
           if (title) generatedTitle = title;
         }
 
         setState('success');
-        onSuccess(result.text, action.prompt, generatedTitle);
+        onSuccess(text, action.prompt, generatedTitle);
 
         setTimeout(() => {
           setState('idle');
@@ -97,7 +155,7 @@ export function useActionProcessing({ onSuccess, onError }: UseActionProcessingO
         processingRef.current = false;
       }
     },
-    [onSuccess, onError],
+    [onSuccess, onNothingToSummarize, onError],
   );
 
   const cancel = useCallback(() => {

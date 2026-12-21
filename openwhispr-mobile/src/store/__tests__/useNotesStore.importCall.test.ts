@@ -86,6 +86,9 @@ const mockNotesById = new Map<number, Record<string, unknown>>();
 const mockSegmentsByNoteId = new Map<number, Array<Record<string, unknown>>>();
 let mockNextNoteId = 40;
 
+jest.mock('@/lib/dictationHints', () => ({
+  buildDictationHintTiers: jest.fn(() => [[], [], []]),
+}));
 jest.mock('@/data', () => ({
   notesRepository: {
     getPrivateFolders: jest.fn(() => [
@@ -309,7 +312,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     expect(useNotesStore.getState().transcribeMeetingRecording).not.toHaveBeenCalled();
   });
 
-  it('runs the on-device diarized pipeline with 2 speakers in Private mode when models are ready', async () => {
+  it('runs the on-device diarized pipeline with an automatic speaker count in Private mode when models are ready', async () => {
     mockProcessingModeState.activeMode = 'private';
 
     const note = await useNotesStore.getState().importAudioIntoMeetingNote({
@@ -323,7 +326,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     expect(useNotesStore.getState().runMeetingPipeline).toHaveBeenCalledWith(
       40,
       'file:///app/documents/meeting-40.wav',
-      2,
+      undefined,
       expect.objectContaining({ keepNamedTitle: true, skipDiarization: false }),
     );
   });
@@ -342,7 +345,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     expect(useNotesStore.getState().runMeetingPipeline).toHaveBeenCalledWith(
       40,
       'file:///app/documents/meeting-40.wav',
-      2,
+      undefined,
       expect.objectContaining({ keepNamedTitle: true, skipDiarization: true }),
     );
   });
@@ -407,7 +410,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     expect(useNotesStore.getState().runMeetingPipeline).toHaveBeenCalledWith(
       41,
       'file:///app/documents/meeting-41.wav',
-      2,
+      undefined,
       expect.objectContaining({ keepNamedTitle: true, skipDiarization: false }),
     );
   });
@@ -691,7 +694,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     expect(useNotesStore.getState().runMeetingPipeline).toHaveBeenCalledWith(
       note.id,
       'file:///app/documents/meeting-40.wav',
-      2,
+      undefined,
       expect.objectContaining({
         keepNamedTitle: true,
         skipDiarization: true,

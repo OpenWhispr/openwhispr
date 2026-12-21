@@ -643,9 +643,26 @@ export const identifyNoteSpeakers = (
 
   const { onlyProfileId } = options;
 
+  // One profile names one speaker: when two of the note's speakers match it, the closer voice
+  // takes the name and the other is only offered it.
+  const namedLabelByProfile = new Map<number, string>();
+  for (const { speakerLabel } of speakers) {
+    const match = matchesByLabel[speakerLabel];
+    if (match?.decision !== 'auto' || match.profileId === null) continue;
+    const namedLabel = namedLabelByProfile.get(match.profileId);
+    if (namedLabel === undefined || match.score > matchesByLabel[namedLabel].score) {
+      namedLabelByProfile.set(match.profileId, speakerLabel);
+    }
+  }
+
   speakers.forEach((speaker) => {
-    const match = matchesByLabel[speaker.speakerLabel];
-    if (!match) return;
+    const found = matchesByLabel[speaker.speakerLabel];
+    if (!found) return;
+    const sharesProfile =
+      found.decision === 'auto' &&
+      found.profileId !== null &&
+      namedLabelByProfile.get(found.profileId) !== speaker.speakerLabel;
+    const match: VoiceprintMatch = sharesProfile ? { ...found, decision: 'suggest' } : found;
     if (
       onlyProfileId !== undefined &&
       (match.profileId !== onlyProfileId ||

@@ -309,6 +309,11 @@ export interface WhisperSegment {
   text: string;
   t0: number;
   t1: number;
+  /**
+   * Set on per-token segments (local Whisper with word timestamps): false for a token that
+   * continues the word before it. Absent on segments that are whole words or utterances.
+   */
+  startsWord?: boolean;
 }
 
 // Auth types

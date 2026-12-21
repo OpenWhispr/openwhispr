@@ -160,7 +160,7 @@ describe('declared audio purpose', (): void => {
 });
 
 describe('chunked transcription timing', (): void => {
-  it('returns one timed segment per chunk and skips empty chunks', async (): Promise<void> => {
+  it('returns one timed segment per chunk and skips empty chunks, on the fixed grid when the splitter reports no bounds', async (): Promise<void> => {
     jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
       exists: true,
       isDirectory: false,
@@ -197,6 +197,60 @@ describe('chunked transcription timing', (): void => {
     expect(result.segments).toEqual([
       { text: 'First part.', t0: 0, t1: 12_000 },
       { text: 'Last part.', t0: 24_000, t1: 36_000 },
+    ]);
+  });
+
+  it("places each chunk's text and phrases at the start the splitter reports", async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///recording.wav',
+      size: 8 * 1024 * 1024,
+      modificationTime: 0,
+    });
+    jest.mocked(AudioTools.splitToChunks).mockResolvedValue({
+      chunks: ['file:///c0.wav', 'file:///c1.wav', 'file:///c2.wav'],
+      durationMs: 300_000,
+      bounds: [
+        { startMs: 0, durationMs: 113_100 },
+        { startMs: 113_100, durationMs: 118_400 },
+        { startMs: 231_500, durationMs: 68_500 },
+      ],
+    });
+    const bodyByChunk: Record<string, unknown> = {
+      'file:///c0.wav': { text: 'First part.' },
+      'file:///c1.wav': {
+        text: 'Second part. Third part.',
+        segments: [
+          { text: 'Second part.', start: 1, end: 3 },
+          { text: 'Third part.', start: 60, end: 62.5 },
+        ],
+      },
+      'file:///c2.wav': { text: 'Last part.' },
+    };
+    jest.mocked(FileSystem.uploadAsync).mockImplementation(
+      async (_url, fileUri) =>
+        ({
+          status: 200,
+          body: JSON.stringify(bodyByChunk[fileUri]),
+          headers: {},
+          mimeType: null,
+        }) as Awaited<ReturnType<typeof FileSystem.uploadAsync>>,
+    );
+
+    const result = await TranscriptionService.transcribe({
+      audioUri: 'file:///recording.wav',
+      provider: 'cloud',
+      requestContext: 'keyboard',
+    });
+
+    // One chunk came back without phrases, so the whole is not phrase-timed.
+    expect(result.segmentGranularity).toBeUndefined();
+    expect(result.segments).toEqual([
+      { text: 'First part.', t0: 0, t1: 11_310 },
+      { text: 'Second part.', t0: 11_410, t1: 11_610 },
+      { text: 'Third part.', t0: 17_310, t1: 17_560 },
+      { text: 'Last part.', t0: 23_150, t1: 30_000 },
     ]);
   });
 

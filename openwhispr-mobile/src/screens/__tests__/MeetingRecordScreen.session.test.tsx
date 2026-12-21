@@ -96,7 +96,10 @@ jest.mock('@/lib/transcriptAudio', () => ({
 jest.mock('@/lib/sentry', () => ({
   Sentry: { captureException: jest.fn(), captureMessage: jest.fn() },
 }));
-jest.mock('@/lib/transcriptionLanguage', () => ({ getPreferredTranscriptionLanguage: () => 'en' }));
+jest.mock('@/lib/transcriptionLanguage', () => ({
+  getPreferredTranscriptionLanguage: () => 'en',
+  getPreferredTranscriptionLanguages: () => ['en'],
+}));
 // The permission alert's modal pulls in the icon set, which this suite does not render.
 jest.mock('@/lib/permissions', () => ({ showMicPermissionAlert: jest.fn() }));
 

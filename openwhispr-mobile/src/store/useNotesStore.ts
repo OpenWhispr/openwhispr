@@ -24,7 +24,7 @@ import type { Note, Folder, NoteUpdate, Space } from '@/data';
 import type { ConflictedNote, NewSegment, Segment, Speaker, SpeakerProfile } from '@/data/types';
 import type { CalendarParticipant } from '@/data/calendarTypes';
 import type { LocalModelKey } from '@/lib/localModelCatalog';
-import type { Diarizer } from '@/lib/diarization/diarizer';
+import { speakerCapFor, type Diarizer } from '@/lib/diarization/diarizer';
 import {
   captureMeetingAccount,
   meetingAccountFenceFor,
@@ -47,7 +47,11 @@ import {
   pickPrivateMeetingsFolder,
   type PrivateWorkspace,
 } from '@/lib/privateWorkspaces';
-import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
+import {
+  getPreferredTranscriptionLanguage,
+  getPreferredTranscriptionLanguages,
+} from '@/lib/transcriptionLanguage';
+import { localWhisperPrompt } from '@/lib/transcriptionPromptCap';
 import type { TranscriptionStatus } from '@/types';
 import type { RealtimeUtterance } from '@/services/transcription/realtimeEvents';
 import type { CloudMeetingResult } from '@/hooks/useCloudMeeting';
@@ -68,8 +72,12 @@ import {
 import { SpeakerProfileOwnerAlreadyExistsError } from '@/data/local/notesRepository';
 import {
   buildActionSystemPrompt,
+  hasTooLittleToSummarize,
   isDefaultGenerateNotesAction,
+  isNothingToSummarizeReply,
 } from '@/lib/notes/generateNotesPrompt';
+import { buildDictationHintTiers } from '@/lib/dictationHints';
+import { splitLlmDictionary } from '@/lib/snippets';
 import { buildMeetingNotesInput, transcriptHasSpeakerLabels } from '@/lib/notes/meetingNotesInput';
 import {
   inSpokenOrder,
@@ -422,6 +430,22 @@ const autoGenerateMeetingNotes = async (
   const contentHash = makeContentHash(generationInput);
   if (!generationInput.trim() || note.enhancedAtContentHash === contentHash) return;
 
+  // The hash without notes records that this material had nothing to summarize: the editor says
+  // so, and a later pass over the same material doesn't ask again.
+  const recordNothingToSummarize = () => {
+    if (notesRepository.getNoteById(noteId)?.enhancedContent?.trim()) return;
+    notesRepository.updateNote(noteId, { enhancedAtContentHash: contentHash });
+  };
+  if (
+    hasTooLittleToSummarize({
+      transcriptText: segments.map((segment) => segment.text).join(' '),
+      rawNotes: note.content,
+    })
+  ) {
+    recordNothingToSummarize();
+    return;
+  }
+
   const routing = { isPrivateNote: note.isPrivate === 1 };
   // Another account's credentials never carry this transcript to the cloud.
   const canUseCloud = fence.isCurrent() && canUseCloudForMeetingNote(note);
@@ -432,14 +456,21 @@ const autoGenerateMeetingNotes = async (
     notesMode === 'local'
       ? (await getLocalReasoningReadiness()).status === 'ready'
       : (notesMode !== 'providers' || !canUseCloud) && (await shouldUseLocalReasoning(routing));
+  const dictionaryTiers = buildDictationHintTiers(false);
+  const dictionary = splitLlmDictionary(dictionaryTiers);
   const systemPrompt = buildActionSystemPrompt({
     actionPrompt: action.prompt,
     inputKind: 'meeting-transcript',
-    isDefaultGenerateNotesAction: isDefaultGenerateNotesAction(action),
     hasSpeakerLabels: hasLabeledSpeakers,
+    customDictionary: dictionary.personal,
+    sharedDictionary: dictionary.shared,
   });
 
   const writeGeneratedText = (generatedText: string) => {
+    if (isNothingToSummarizeReply(generatedText)) {
+      recordNothingToSummarize();
+      return;
+    }
     // The user may have run an action or written notes while these were generated.
     if (!generatedText.trim() || notesRepository.getNoteById(noteId)?.enhancedContent?.trim()) {
       return;
@@ -500,7 +531,7 @@ const autoGenerateMeetingNotes = async (
   }
 
   const generatedText = canUseLocal
-    ? await generateLocalMeetingNotes(noteId, { actionPrompt: action.prompt })
+    ? await generateLocalMeetingNotes(noteId, { actionPrompt: action.prompt, dictionaryTiers })
     : (
         await ReasoningService.processText({
           inferenceScope: 'notes',
@@ -1432,7 +1463,6 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       const note = get().insertMeetingNote(
         {
           title,
-          expectedSpeakerCount: 2,
           diarizationEnabled: canDiarize,
           folderId: input.folderId,
           spaceId: input.spaceId,
@@ -1512,7 +1542,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         pipelineStarted = true;
         meetingBackfillsInFlight.add(note.id);
         get()
-          .runMeetingPipeline(note.id, destUri, 2, {
+          .runMeetingPipeline(note.id, destUri, undefined, {
             fence,
             keepNamedTitle: true,
             skipDiarization: !canDiarize,
@@ -1638,6 +1668,8 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     return enqueueLocalMeetingPipeline(async () => {
       if (options.abortIfDeleted && !isLiveNote(noteId)) return;
       try {
+        // Whisper's initial prompt; the facade drops it for Parakeet, which takes none.
+        const dictionaryPrompt = localWhisperPrompt(buildDictationHintTiers(false));
         const result = await processMeeting(
           // The facade picks the engine + best downloaded model from the user's language
           // selection, same routing as the dictation path.
@@ -1646,6 +1678,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
             wavUri,
             expectedSpeakerCount,
             language: getPreferredTranscriptionLanguage(),
+            languages: getPreferredTranscriptionLanguages(),
             ...(options.skipDiarization ? { skipDiarization: true } : {}),
             ...(options.abortIfDeleted ? { shouldAbort: () => !isLiveNote(noteId) } : {}),
           },
@@ -1655,6 +1688,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
                 language: opts.language,
                 wordTimestamps: opts.wordTimestamps,
                 ...(opts.segmentTimestamps ? { segmentTimestamps: true } : {}),
+                ...(dictionaryPrompt ? { prompt: dictionaryPrompt } : {}),
               }),
             diarizer: diarizerAfterModelDownload(getDiarizer()),
             repo: {
@@ -1997,12 +2031,13 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         get().transitionStatus(noteId, 'transcribing'); // failed -> transcribing (Retry)
       }
       let segments: CloudMeetingSegment[];
+      let utteranceTimed: boolean;
       try {
         if (!fence.isCurrent()) throw new Error('The account changed before the upload.');
-        segments = await transcribeRecordingToSegments(
+        ({ segments, utteranceTimed } = await transcribeRecordingToSegments(
           recordingUri,
           getPreferredTranscriptionLanguage(),
-        );
+        ));
       } catch (error) {
         Sentry.captureMessage('meeting-post-pass-whole-file-failed', {
           level: 'warning',
@@ -2024,7 +2059,13 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       // The whole recording is in the transcript, so nothing it owes is left: a mark that it
       // waited for the connection goes even if deleting the recording below fails.
       await clearPendingBackfill(noteId);
-      // No speaker pass: each segment is a two-minute chunk holding several speakers.
+      // While the recording is still on disk: the diarizer reads it. Text the server timed only
+      // as a whole chunk holds several speakers a row, and saved live text was labelled when it
+      // was heard, so neither is labelled here.
+      await get().labelMeetingSpeakers(noteId, {
+        utteranceTimed: utteranceTimed && segments.length > 0,
+        fence,
+      });
       get().transitionStatus(noteId, 'done');
       if (transcript.some((segment) => segment.text?.trim())) {
         logTranscriptionCompleted({ source: 'meeting', provider: 'cloud' });
@@ -2084,16 +2125,24 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       // The native engine streams the file from disk; the recording never enters JS memory.
       const diarization = await loadDiarizer().diarize(
         recordingUri,
-        note.expectedSpeakerCount ?? 0,
+        speakerCapFor(note.expectedSpeakerCount),
       );
       // Deleting the note removed its segments; writing would bring them back.
       if (!isLiveNote(noteId)) return false;
       // Read again: the segments are the user's text and may have changed while it ran.
       const current = savedAsNew(noteId, notesRepository.getSegments(noteId));
-      const assigned = assignSpeakersToSegments(current, diarizationToTurns(diarization));
-      const segments = current.map((saved, index) => (isKept(saved) ? saved : assigned[index]));
-      const newlyAssignedLabels = segments.flatMap((segment, index) =>
-        !isKept(current[index]) && segment.speakerLabel ? [segment.speakerLabel] : [],
+      const turns = diarizationToTurns(diarization);
+      const labelledRows = current.map((saved) =>
+        isKept(saved) ? null : assignSpeakersToSegments([saved], turns),
+      );
+      const relabelled = labelledRows.flatMap((rows, index) => rows ?? [current[index]]);
+      // An utterance two speakers share came back as a row for each: number the rows again.
+      const segments =
+        relabelled.length === current.length
+          ? relabelled
+          : relabelled.map((segment, sortOrder) => ({ ...segment, sortOrder }));
+      const newlyAssignedLabels = labelledRows.flatMap((rows) =>
+        (rows ?? []).flatMap((row) => (row.speakerLabel ? [row.speakerLabel] : [])),
       );
       if (newlyAssignedLabels.length === 0) return false;
       const labels = segments.flatMap((segment) =>
