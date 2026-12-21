@@ -1095,11 +1095,35 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
 
   // Emoji: the key opens the panel, a pick goes into the document, search takes the keys.
   do {
-    let (keyboard, proxy, _) = makeTypingKeyboard()
+    let (keyboard, proxy, feedback) = makeTypingKeyboard()
+    let baseHeight = keyboard.touchTestKeyboardHeight
     checks.check("the bottom row has an emoji key", keyboard.uiTestEmojiKey?.isHidden == false)
     keyboard.uiTestTapEmojiKey()
+    keyboard.view.layoutIfNeeded()
     checks.check("the emoji key opens the panel", keyboard.uiTestEmojiShown)
+    checks.check(
+      "emoji panel covers the toolbar and grows portrait height",
+      keyboard.touchTestToolbar.alpha == 0 && !keyboard.touchTestToolbar.isUserInteractionEnabled
+        && keyboard.touchTestHeightConstant == baseHeight + EmojiPanelView.portraitExtraHeight
+    )
     if let panel = keyboard.uiTestEmojiPanel {
+      let portraitMetrics = EmojiPanelView.gridMetrics(for: CGSize(width: 402, height: 176), isSearching: false)
+      let landscapeMetrics = EmojiPanelView.gridMetrics(for: CGSize(width: 852, height: 97), isSearching: false)
+      checks.check(
+        "portrait emoji grid fits 4 spacious rows (\(portraitMetrics))",
+        portraitMetrics.count == 4 && portraitMetrics[2] == 4 && portraitMetrics[1] >= 42 && portraitMetrics[0] >= 50
+          && portraitMetrics[3] >= 33
+      )
+      checks.check(
+        "landscape emoji grid fits 2 spacious rows (\(landscapeMetrics))",
+        landscapeMetrics.count == 4 && landscapeMetrics[2] == 2 && landscapeMetrics[1] >= 42
+      )
+      let ticksBefore = feedback.ticks
+      panel.selectSection(5, animated: false, haptic: true)
+      checks.check(
+        "selecting a category updates selectedSection and fires feedback",
+        panel.selectedSection == 5 && feedback.ticks == ticksBefore + 1
+      )
       keyboard.emojiPanel(panel, didPick: "🍕")
       checks.check("a picked emoji is typed", proxy.documentContextBeforeInput == "🍕")
       keyboard.emojiPanelDidTapSearch(panel)
@@ -1109,11 +1133,24 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
         keyboard.uiTestEmojiSearching && panel.searchText.lowercased() == "piz" && proxy.documentContextBeforeInput == "🍕"
       )
       keyboard.emojiPanelDidCancelSearch(panel)
+      checks.check(
+        "cancelling search returns to full emoji panel with toolbar hidden",
+        !keyboard.uiTestEmojiSearching && keyboard.uiTestEmojiShown && keyboard.touchTestToolbar.alpha == 0
+          && keyboard.touchTestHeightConstant == baseHeight + EmojiPanelView.portraitExtraHeight
+      )
       keyboard.emojiPanelDidTapLetters(panel)
-      checks.check("ABC returns to the keys", !keyboard.uiTestEmojiShown && !keyboard.uiTestEmojiSearching)
+      checks.check(
+        "ABC returns to the keys and restores toolbar and height",
+        !keyboard.uiTestEmojiShown && !keyboard.uiTestEmojiSearching && keyboard.touchTestToolbar.alpha == 1
+          && keyboard.touchTestToolbar.isUserInteractionEnabled && keyboard.touchTestHeightConstant == baseHeight
+      )
       keyboard.uiTestTapEmojiKey()
       keyboard.uiTestShowRecording()
-      checks.check("recording dismisses the emoji grid", keyboard.touchTestCanvasShown && !keyboard.uiTestEmojiShown && panel.superview == nil)
+      checks.check(
+        "recording dismisses the emoji grid and restores toolbar",
+        keyboard.touchTestCanvasShown && !keyboard.uiTestEmojiShown && panel.superview == nil
+          && keyboard.touchTestToolbar.alpha == 1
+      )
     }
     let (url, _, _) = makeTypingKeyboard { $0.keyboardType = .URL }
     checks.check("URL field: no emoji key", url.uiTestEmojiKey?.isHidden == true)

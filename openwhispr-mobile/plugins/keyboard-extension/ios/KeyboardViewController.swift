@@ -1517,7 +1517,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // The keys keep their height at the bottom; the card above them takes the extra.
     let showsCardHeight = isAgentReviewShown || isAgentActionInFlight
     let keyboardHeight = contentHeight + (showsCardHeight ? Metrics.agentReviewExtraHeight : 0)
-      + emojiSearchExtraHeight
+      + emojiExtraHeight
 
     if let keyboardHeightConstraint {
       keyboardHeightConstraint.constant = keyboardHeight
@@ -4228,11 +4228,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return emojiCatalog
   }
 
-  /// While the emoji search is open the keyboard is taller by what the search strip needs
-  /// beyond the toolbar it covers; the keys keep their height at the bottom.
-  private var emojiSearchExtraHeight: CGFloat {
-    guard isEmojiSearching else { return 0 }
-    return max(0, EmojiPanelView.searchHeight - (contentHeight - keyboardRowsHeight - metrics.bottomPadding))
+  /// Extra keyboard height while the emoji panel or search strip is open.
+  /// While searching, the keyboard grows by what the search strip needs beyond the toolbar;
+  /// while browsing emoji in portrait on phones, it grows slightly to fit four spacious rows
+  /// beneath the search bar and sticky category headers, matching native iOS.
+  private var emojiExtraHeight: CGFloat {
+    if isEmojiSearching {
+      return max(0, EmojiPanelView.searchHeight - (contentHeight - keyboardRowsHeight - metrics.bottomPadding))
+    }
+    if isEmojiPanelShown, metrics != .landscape, metrics != .tablet {
+      return EmojiPanelView.portraitExtraHeight
+    }
+    return 0
   }
 
   private var keyboardRowsHeight: CGFloat { 4 * metrics.keyHeight + 3 * metrics.rowGap }
@@ -4252,13 +4259,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     keyPopup.hide()
     isEmojiPanelShown = true
     view.addSubview(panel)
-    layoutEmojiPanel()
+    topBar.alpha = 0
+    topBar.isUserInteractionEnabled = false
     keyboardRowsStack.alpha = 0
     keyboardRowsStack.isUserInteractionEnabled = false
+    layoutEmojiPanel()
+    applyKeyboardHeight()
     panel.reloadRecents()
   }
 
-  /// The panel covers the key rows; while searching it is a strip above them, over the toolbar.
+  /// While browsing, the panel takes over the full keyboard surface; while searching, it is
+  /// a strip above the letter keys.
   private func layoutEmojiPanel() {
     guard let panel = emojiPanel, panel.superview != nil else { return }
     NSLayoutConstraint.deactivate(emojiPanelConstraints)
@@ -4273,7 +4284,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       emojiPanelConstraints = [
         panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
         panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        panel.topAnchor.constraint(equalTo: keyboardRowsStack.topAnchor),
+        panel.topAnchor.constraint(equalTo: view.topAnchor),
         panel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
       ]
     }
@@ -4282,11 +4293,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func hideEmojiPanel() {
     guard isEmojiPanelShown else { return }
-    if isEmojiSearching { endEmojiSearch() }
+    if isEmojiSearching {
+      isEmojiSearching = false
+      emojiPanel?.endSearch()
+    }
     isEmojiPanelShown = false
     emojiPanel?.removeFromSuperview()
+    topBar.alpha = 1
+    topBar.isUserInteractionEnabled = true
     keyboardRowsStack.alpha = 1
     keyboardRowsStack.isUserInteractionEnabled = true
+    applyKeyboardHeight()
     refreshAfterEdit()
   }
 
@@ -4294,7 +4311,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard isEmojiPanelShown, !isEmojiSearching, let panel = emojiPanel else { return }
     isEmojiSearching = true
     panel.beginSearch()
-    // The letter keys come back to type the query; the toolbar steps aside for the strip.
+    // The letter keys come back to type the query; the toolbar stays hidden behind the strip.
     keyboardRowsStack.alpha = 1
     keyboardRowsStack.isUserInteractionEnabled = true
     topBar.alpha = 0
@@ -4309,8 +4326,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard isEmojiSearching, let panel = emojiPanel else { return }
     isEmojiSearching = false
     panel.endSearch()
-    topBar.alpha = 1
-    topBar.isUserInteractionEnabled = true
+    topBar.alpha = 0
+    topBar.isUserInteractionEnabled = false
     keyboardRowsStack.alpha = 0
     keyboardRowsStack.isUserInteractionEnabled = false
     layoutEmojiPanel()
@@ -8207,4 +8224,8 @@ extension KeyboardViewController: EmojiPanelDelegate {
   func emojiPanelDidTapSearch(_ panel: EmojiPanelView) { beginEmojiSearch() }
 
   func emojiPanelDidCancelSearch(_ panel: EmojiPanelView) { endEmojiSearch() }
+
+  func emojiPanelDidTriggerFeedback(_ panel: EmojiPanelView) {
+    if typingSettings.hapticsEnabled { keyFeedback.tick() }
+  }
 }
