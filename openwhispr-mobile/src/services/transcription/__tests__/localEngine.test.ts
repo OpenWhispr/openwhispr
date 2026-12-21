@@ -223,3 +223,48 @@ describe('selectLocalEngine with a picked model', () => {
     });
   });
 });
+
+describe('Parakeet 110M', () => {
+  const only110m = (overrides: Partial<LocalEngineAvailability> = {}): LocalEngineAvailability =>
+    all({
+      ribbon1Downloaded: false,
+      parakeetV2Downloaded: false,
+      parakeetV3Downloaded: false,
+      parakeet110mDownloaded: true,
+      whisperDownloaded: false,
+      ...overrides,
+    });
+
+  it('covers English only and takes no auto-detect', () => {
+    expect(localModelCoversLanguages('parakeet-110m', ['en-US', 'en'])).toBe(true);
+    expect(localModelCoversLanguages('parakeet-110m', ['en', 'fr'])).toBe(false);
+    expect(localModelTakesPick('parakeet-110m', [])).toBe(false);
+  });
+
+  it('runs English when it is the only model installed', () => {
+    expect(selectLocalEngine(['en'], only110m())).toEqual({ engine: 'parakeet', version: '110m' });
+  });
+
+  it('yields to the larger models in automatic mode', () => {
+    expect(selectLocalEngine(['en'], all({ parakeet110mDownloaded: true }))).toEqual({
+      engine: 'parakeet',
+      version: 'ribbon-1',
+    });
+  });
+
+  it('runs when picked, and falls back once it is deleted', () => {
+    expect(
+      selectLocalEngine(['en'], all({ parakeet110mDownloaded: true }), 'parakeet-110m'),
+    ).toEqual({ engine: 'parakeet', version: '110m' });
+    expect(selectLocalEngine(['en'], all(), 'parakeet-110m')).toEqual({
+      engine: 'parakeet',
+      version: 'ribbon-1',
+    });
+  });
+
+  it('leaves languages it cannot cover to Whisper base', () => {
+    expect(selectLocalEngine(['fr'], only110m({ whisperDownloaded: true }))).toEqual({
+      engine: 'whisper',
+    });
+  });
+});

@@ -41,7 +41,9 @@ function hasCoveringLocalModel(
     ((!!availability.ribbon1Downloaded &&
       localModelCoversLanguages('openwhispr-ribbon-1', languages)) ||
       (availability.parakeetV3Downloaded && localModelCoversLanguages('parakeet-v3', languages)) ||
-      (availability.parakeetV2Downloaded && localModelCoversLanguages('parakeet-v2', languages)))
+      (availability.parakeetV2Downloaded && localModelCoversLanguages('parakeet-v2', languages)) ||
+      (!!availability.parakeet110mDownloaded &&
+        localModelCoversLanguages('parakeet-110m', languages)))
   );
 }
 

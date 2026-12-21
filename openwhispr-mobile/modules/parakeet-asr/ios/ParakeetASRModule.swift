@@ -84,12 +84,20 @@ public class ParakeetASRModule: Module {
         ]
       }
 
-      let v = slot.asrModelVersion
-      let repo: Repo = (v == .v3) ? .parakeetV3 : .parakeetV2
-      let bundles: Set<String> =
-        (v == .v3)
-        ? ModelNames.ASR.requiredModelsV3(precision: Self.encoderPrecision)
-        : ModelNames.ASR.requiredModels
+      let repo: Repo
+      let bundles: Set<String>
+      switch slot.asrModelVersion {
+      case .v3:
+        repo = .parakeetV3
+        bundles = ModelNames.ASR.requiredModelsV3(precision: Self.encoderPrecision)
+      case .tdtCtc110m:
+        // The 110M model fuses the encoder into Preprocessor.mlmodelc, so it has no Encoder bundle.
+        repo = .parakeetTdtCtc110m
+        bundles = ModelNames.ASR.requiredModelsFused
+      default:
+        repo = .parakeetV2
+        bundles = ModelNames.ASR.requiredModels
+      }
       return [
         "kind": "hf-tree",
         "repo": repo.remotePath,
@@ -403,7 +411,8 @@ public class ParakeetASRModule: Module {
             sampler = PeakSampler()
             sampler?.start()
           }
-          var state = TdtDecoderState.make()
+          // The decoder state's shape follows the model: two LSTM layers, one for the 110M.
+          var state = TdtDecoderState.make(decoderLayers: slot.asrModelVersion.decoderLayers)
           // Unknown codes fall back to nil (auto language ID).
           let language: Language? =
             slot.supportsLanguageHint ? options.language.flatMap { Language(rawValue: $0) } : nil
@@ -479,7 +488,7 @@ public class ParakeetASRModule: Module {
       throw NSError(
         domain: "ParakeetASR", code: 2,
         userInfo: [
-          NSLocalizedDescriptionKey: "Unknown model version '\(s)' (expected v2, v3, or ribbon-1)"
+          NSLocalizedDescriptionKey: "Unknown model version '\(s)' (expected v2, v3, ribbon-1, or 110m)"
         ])
     }
     return slot
@@ -497,6 +506,13 @@ public class ParakeetASRModule: Module {
   }
 
   private static func loadModelsOffline(from dir: URL, slot: SpeechModelSlot) throws -> AsrModels {
+    func loadBundle(_ name: String, units: MLComputeUnits) throws -> MLModel {
+      let config = AsrModels.defaultConfiguration()
+      config.computeUnits = units
+      return try MLModel(contentsOf: dir.appendingPathComponent(name), configuration: config)
+    }
+    let vocabularyURL = dir.appendingPathComponent(ModelNames.ASR.vocabularyFile)
+
     let encoderFile: String
     let jointFile: String
     switch slot {
@@ -509,19 +525,25 @@ public class ParakeetASRModule: Module {
     case .ribbon1:
       encoderFile = ModelNames.ASR.encoderFile
       jointFile = ModelNames.ASR.jointV3File
-    }
-
-    func loadBundle(_ name: String, units: MLComputeUnits) throws -> MLModel {
-      let config = AsrModels.defaultConfiguration()
-      config.computeUnits = units
-      return try MLModel(contentsOf: dir.appendingPathComponent(name), configuration: config)
+    case .tdtCtc110m:
+      // Preprocessor.mlmodelc holds the conformer encoder too, so it runs on the Neural Engine
+      // (where FluidAudio's own loader places it) and there is no separate encoder.
+      return AsrModels(
+        encoder: nil,
+        preprocessor: try loadBundle(ModelNames.ASR.preprocessorFile, units: .cpuAndNeuralEngine),
+        decoder: try loadBundle(ModelNames.ASR.decoderFile, units: .cpuAndNeuralEngine),
+        joint: try loadBundle(ModelNames.ASR.jointFile, units: .cpuAndNeuralEngine),
+        configuration: AsrModels.defaultConfiguration(),
+        vocabulary: try loadVocabulary(vocabularyURL),
+        version: slot.asrModelVersion
+      )
     }
 
     let preprocessor = try loadBundle(ModelNames.ASR.preprocessorFile, units: .cpuOnly)
     let encoder = try loadBundle(encoderFile, units: .cpuAndNeuralEngine)
     let decoder = try loadBundle(ModelNames.ASR.decoderFile, units: .cpuAndNeuralEngine)
     let joint = try loadBundle(jointFile, units: .cpuAndNeuralEngine)
-    let vocabulary = try loadVocabulary(dir.appendingPathComponent(ModelNames.ASR.vocabularyFile))
+    let vocabulary = try loadVocabulary(vocabularyURL)
 
     return AsrModels(
       encoder: encoder,

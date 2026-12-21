@@ -15,6 +15,7 @@ describe('localModelLanguages', () => {
 
   it('lists only English for Parakeet v2', () => {
     expect(labels('parakeet-v2')).toEqual(['English (UK)', 'English (US)']);
+    expect(labels('parakeet-110m')).toEqual(['English (UK)', 'English (US)']);
   });
 
   it('lists every language the app offers for Whisper base, without Auto-detect', () => {
