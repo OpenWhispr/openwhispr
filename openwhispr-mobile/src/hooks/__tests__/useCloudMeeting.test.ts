@@ -426,6 +426,43 @@ describe('useCloudMeeting', () => {
     expect(result.current.startFailure).toBeNull();
   });
 
+  it.each([true, false])(
+    'reports a stream the plan limit ended once, whether or not capture goes on (%s)',
+    async (capturing) => {
+      const onPlanLimitReached = jest.fn();
+      renderHook(() => useCloudMeeting({ enabled: true, onPlanLimitReached }));
+      const fake = latest();
+      await goLive(fake);
+
+      act(() => {
+        fake.callbacks.onStreamEnded?.({
+          error: Object.assign(new Error('Limit'), { status: 429, code: 'MEETING_LIMIT_REACHED' }),
+          capturing,
+          refusedStart: false,
+        });
+      });
+
+      expect(onPlanLimitReached).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('does not report the plan limit for any other end', async () => {
+    const onPlanLimitReached = jest.fn();
+    renderHook(() => useCloudMeeting({ enabled: true, onPlanLimitReached }));
+    const fake = latest();
+    await goLive(fake);
+
+    act(() => {
+      fake.callbacks.onStreamEnded?.({
+        error: Object.assign(new Error('Weekly word limit reached'), { status: 429 }),
+        capturing: true,
+        refusedStart: false,
+      });
+    });
+
+    expect(onPlanLimitReached).not.toHaveBeenCalled();
+  });
+
   it('a meeting the org refused before any token is a start failure', async () => {
     const { result } = setup(true, 'file:///docs/meeting-7.wav');
     const fake = latest();

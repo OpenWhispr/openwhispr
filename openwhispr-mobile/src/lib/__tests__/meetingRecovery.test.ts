@@ -1440,3 +1440,80 @@ describe('launch recovery and the foreground resume', () => {
     expect(isFinishingLaunchRecovery(82)).toBe(false);
   });
 });
+
+describe('recoverOrphanedMeetings with a summary the last process never finished', () => {
+  const doneNote = (id: number, summaryStatus: string | null): Note =>
+    note({ id, transcriptionStatus: 'done', sourceFile: null, summaryStatus });
+
+  it.each(['pending', 'running'])(
+    'runs the summary of a done meeting left %s again, once the app is active',
+    async (summaryStatus) => {
+      const { deps, calls } = makeDeps([doneNote(31, summaryStatus)]);
+      (deps.waitUntilActive as jest.Mock).mockImplementation(async () => {
+        calls.push('active');
+      });
+
+      await recoverOrphanedMeetings(deps);
+
+      expect(calls).toEqual(['active', 'finish:31']);
+      expect(deps.markFailed).not.toHaveBeenCalled();
+      expect(deps.resume).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([null, 'failed', 'unknown'])(
+    'leaves a done meeting whose summary status is %s alone',
+    async (summaryStatus) => {
+      const { deps } = makeDeps([doneNote(32, summaryStatus)]);
+
+      await recoverOrphanedMeetings(deps);
+
+      expect(deps.finishNotes).not.toHaveBeenCalled();
+      expect(deps.waitUntilActive).not.toHaveBeenCalled();
+    },
+  );
+
+  it('leaves a note that is not a done meeting alone, whatever its mark', async () => {
+    const { deps } = makeDeps([
+      note({ id: 33, noteType: 'personal', transcriptionStatus: 'done', summaryStatus: 'running' }),
+      note({ id: 34, transcriptionStatus: 'failed', sourceFile: null, summaryStatus: 'running' }),
+    ]);
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(deps.finishNotes).not.toHaveBeenCalled();
+  });
+
+  it('finishes an orphan with a kept transcript once, not again for its mark', async () => {
+    const { deps } = makeDeps([
+      note({
+        id: 35,
+        transcriptionStatus: 'recording',
+        sourceFile: null,
+        summaryStatus: 'running',
+      }),
+    ]);
+    (deps.hasTranscript as jest.Mock).mockReturnValue(true);
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(deps.finishNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a summary that throws and goes on to the next note and the owed audio', async () => {
+    const { deps, calls } = makeDeps([
+      doneNote(36, 'running'),
+      doneNote(37, 'pending'),
+      note({ id: 38, transcriptionStatus: 'done' }),
+    ]);
+    const failure = new Error('summary failed');
+    (deps.finishNotes as jest.Mock).mockRejectedValueOnce(failure);
+    (deps.listPendingBackfills as jest.Mock).mockResolvedValue([38]);
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(deps.reportError).toHaveBeenCalledWith(failure, 36);
+    expect(calls).toEqual(expect.arrayContaining(['finish:37', 'backfill:38']));
+    expect(calls.indexOf('finish:37')).toBeLessThan(calls.indexOf('backfill:38'));
+  });
+});

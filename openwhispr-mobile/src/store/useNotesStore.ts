@@ -30,6 +30,7 @@ import {
   meetingAccountFenceFor,
   type MeetingAccountFence,
 } from '@/lib/notes/meetingAccountFence';
+import type { SummaryStatus } from '@/lib/notes/summaryStatus';
 import { activeMeetingNoteId, isMeetingActive } from '@/lib/notes/activeMeeting';
 import { alertMeetingNoteNotDeletable } from '@/lib/alerts';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -603,9 +604,7 @@ const finalizeMeetingNoteContent = async (
       }
     }
   }
-  await autoGenerateMeetingNotes(noteId, fence).catch((error) => {
-    Sentry.captureException(error, { tags: { feature: 'meeting-auto-notes' } });
-  });
+  await autoGenerateMeetingNotes(noteId, fence);
 };
 
 const isLiveNote = (noteId: number): boolean => {
@@ -780,6 +779,61 @@ const enqueueLocalMeetingPipeline = <T>(work: () => Promise<T>): Promise<T> => {
   return next;
 };
 
+// One summary pass per note at a time: Stop, a resumed backfill, launch recovery and the note's
+// Retry can all reach the same note.
+const meetingSummariesInFlight = new Map<number, Promise<void>>();
+
+const setMeetingSummaryStatus = (noteId: number, status: SummaryStatus | null): void => {
+  notesRepository.setSummaryStatus(noteId, status);
+  useNotesStore.getState().loadNotes();
+};
+
+/**
+ * The title and AI summary of a meeting whose transcript is done. The note is marked pending
+ * before this returns, so a caller that doesn't wait leaves a note that says its summary is on
+ * the way, and a kill from here on leaves a mark launch recovery starts again from. Never
+ * rejects: a failure is recorded on the note, which offers Retry.
+ */
+const startMeetingSummary = (
+  noteId: number,
+  fence: MeetingAccountFence,
+  {
+    keepNamedTitle = false,
+    serialized = false,
+  }: {
+    keepNamedTitle?: boolean;
+    /** Waits its turn behind on-device pipelines: an on-device summary must not share memory with ASR. */
+    serialized?: boolean;
+  } = {},
+): Promise<void> => {
+  const inFlight = meetingSummariesInFlight.get(noteId);
+  if (inFlight) return inFlight;
+  const note = notesRepository.getNoteById(noteId);
+  if (!note || note.deletedAt || note.noteType !== 'meeting') return Promise.resolve();
+  setMeetingSummaryStatus(noteId, 'pending');
+  const run = async (): Promise<void> => {
+    try {
+      if (!isLiveNote(noteId)) return;
+      setMeetingSummaryStatus(noteId, 'running');
+      await finalizeMeetingNoteContent(noteId, fence, { keepNamedTitle });
+      setMeetingSummaryStatus(noteId, null);
+    } catch (error) {
+      Sentry.captureException(error, { tags: { feature: 'meeting-auto-notes' } });
+      try {
+        setMeetingSummaryStatus(noteId, 'failed');
+      } catch (statusError) {
+        Sentry.captureException(statusError, { tags: { feature: 'meeting-auto-notes' } });
+      }
+    } finally {
+      meetingSummariesInFlight.delete(noteId);
+    }
+  };
+  // Never settled in this turn, so the entry below is in place before `run` can remove it.
+  const settled = serialized ? enqueueLocalMeetingPipeline(run) : Promise.resolve().then(run);
+  meetingSummariesInFlight.set(noteId, settled);
+  return settled;
+};
+
 export type MeetingRetryOutcome =
   /** The transcription ran (a failure throws instead). */
   | 'transcribed'
@@ -858,6 +912,12 @@ interface NotesStore {
   /** Adopt the server's copy; clears the conflict banner. Callers must re-read the note afterward
    * (e.g. via getNoteById) to refresh any locally-held draft — this only updates the repository. */
   resolveConflictUseServer: (noteId: number) => void;
+  /** Parks an unsaved draft against the copy a pull just stored. False when there was nothing to
+   * park, and the draft saves as usual. */
+  parkDraftConflict: (noteId: number, draft: { title?: string; content?: string }) => boolean;
+  /** Save the local version as a new note and adopt the server's copy on this one. Returns the
+   * new note's id, or null when nothing was done. Callers re-read the note as for Use server. */
+  resolveConflictKeepBoth: (noteId: number) => number | null;
   createMeetingNote: (context?: number | CreateMeetingNoteContext) => Note;
   /** Imports an audio recording (e.g. an iOS Phone call recording) into a new meeting note and starts post-call transcription + summary. */
   importAudioIntoMeetingNote: (input: ImportCallAudioInput) => Promise<Note>;
@@ -968,10 +1028,16 @@ interface NotesStore {
   /** recording or transcribing or diarizing → done, keeping the segments already saved. */
   keepCloudMeetingTranscript: (noteId: number) => void;
   /**
-   * Title (while still a placeholder) and AI summary (while it has none) for a recovered meeting.
-   * Its backfill resume may already have written both.
+   * Title (while still a placeholder) and AI summary (while it has none) for a recovered meeting,
+   * or for one whose summary pass a kill cut off. Its backfill resume may already have written
+   * both. Never rejects.
    */
   finishRecoveredMeetingNotes: (noteId: number) => Promise<void>;
+  /**
+   * Runs a done meeting's title and summary pass again, after one that failed. Resolves when the
+   * pass settles, or with the pass already running for the note. Never rejects.
+   */
+  retryMeetingSummary: (noteId: number) => Promise<void>;
   isDiarizerAvailable: () => Promise<boolean>;
   isDiarizerModelReady: () => Promise<boolean>;
   isLocalAsrModelReady: () => Promise<boolean>;
@@ -1298,6 +1364,18 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   resolveConflictUseServer: (noteId) => {
     notesRepository.resolveConflictUseServer(noteId);
     get().loadNotes();
+  },
+
+  parkDraftConflict: (noteId, draft) => {
+    const parked = notesRepository.parkDraftConflict(noteId, draft);
+    if (parked) get().loadNotes();
+    return parked;
+  },
+
+  resolveConflictKeepBoth: (noteId) => {
+    const copyId = notesRepository.resolveConflictKeepBoth(noteId);
+    get().loadNotes();
+    return copyId;
   },
 
   deleteFolderSafe: (id) => {
@@ -1733,11 +1811,12 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         if (options.skipDiarization) {
           await releaseLocalAsrBestEffort();
         }
-        await finalizeMeetingNoteContent(
-          noteId,
-          fence,
-          options.keepNamedTitle ? { keepNamedTitle: true } : undefined,
-        );
+        // Not waited for: the transcript is done, and the title and summary follow behind every
+        // pipeline already queued.
+        void startMeetingSummary(noteId, fence, {
+          keepNamedTitle: options.keepNamedTitle,
+          serialized: true,
+        });
       } finally {
         get().loadNotes();
       }
@@ -1922,7 +2001,8 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
           extra: { failedPieces: owed.length, failedMs: windowsMs(owed) },
         });
       }
-      await finalizeMeetingNoteContent(noteId, fence);
+      // Not waited for: Stop returns with the transcript, and the note shows its summary status.
+      void startMeetingSummary(noteId, fence);
       const stillOwedMs = isLiveNote(noteId) ? windowsMs(owed) : 0;
       if (stillOwedMs > 0 && !owedSaved) return { owedMs: 0, unsavedOwedMs: stillOwedMs };
       return { owedMs: stillOwedMs };
@@ -2018,13 +2098,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     // A meeting stopped offline was titled and summarised from what was heard before the
     // outage, if at all. Outside the guard: this reads no audio and can take minutes on-device,
     // so it never holds up this note's next run.
-    try {
-      await finalizeMeetingNoteContent(noteId, fence, { keepNamedTitle: true });
-    } catch (error) {
-      Sentry.captureException(error, { tags: { feature: 'meeting-auto-notes' } });
-    } finally {
-      get().loadNotes();
-    }
+    await startMeetingSummary(noteId, fence, { keepNamedTitle: true });
   },
 
   transcribeMeetingRecording: async (noteId, options = {}) => {
@@ -2082,11 +2156,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         logTranscriptionCompleted({ source: 'meeting', provider: 'cloud' });
       }
       await get().discardMeetingRecording(noteId);
-      await finalizeMeetingNoteContent(
-        noteId,
-        fence,
-        options.keepNamedTitle ? { keepNamedTitle: true } : undefined,
-      );
+      void startMeetingSummary(noteId, fence, { keepNamedTitle: options.keepNamedTitle });
     } finally {
       get().loadNotes();
     }
@@ -2284,14 +2354,12 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     );
   },
 
-  finishRecoveredMeetingNotes: async (noteId) => {
-    try {
-      // A title the resume already generated, or one the user typed since, is kept.
-      await finalizeMeetingNoteContent(noteId, captureMeetingAccount(), { keepNamedTitle: true });
-    } finally {
-      get().loadNotes();
-    }
-  },
+  // A title the resume already generated, or one the user typed since, is kept.
+  finishRecoveredMeetingNotes: (noteId) =>
+    startMeetingSummary(noteId, captureMeetingAccount(), { keepNamedTitle: true }),
+
+  retryMeetingSummary: (noteId) =>
+    startMeetingSummary(noteId, captureMeetingAccount(), { keepNamedTitle: true }),
 
   isDiarizerAvailable: async () => loadDiarizer().isAvailable(),
 

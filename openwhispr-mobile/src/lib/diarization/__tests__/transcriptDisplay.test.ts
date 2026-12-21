@@ -410,3 +410,62 @@ describe('untimed lines', () => {
     expect(exported).toBe('No time here.\n\n[1:05] Ana: Timed.');
   });
 });
+
+describe('untimed lines as shown', () => {
+  const line = 'x'.repeat(99);
+  const untimed = (count: number, speakerLabel: string | null): Segment[] =>
+    Array.from({ length: count }, (_, index) =>
+      segment({
+        id: index + 1,
+        sortOrder: index,
+        startMs: 0,
+        endMs: 0,
+        untimed: 1,
+        text: line,
+        speakerLabel,
+      }),
+    );
+  const speakers = [speaker({ displayName: 'Ana' })];
+
+  it.each([
+    ['one speaker', 'SPEAKER_00'],
+    ['no speaker', null],
+  ])('breaks a long run from %s into paragraph-sized blocks', (_label, speakerLabel) => {
+    const blocks = groupTranscriptSegmentsForDisplay(untimed(20, speakerLabel), speakers);
+
+    expect(blocks.length).toBeGreaterThan(1);
+    expect(blocks.map((block) => block.segmentIds.length)).toEqual([6, 6, 6, 2]);
+    expect(blocks.every((block) => block.timestamp === null)).toBe(true);
+    expect(blocks.flatMap((block) => block.segmentIds)).toEqual(
+      Array.from({ length: 20 }, (_, index) => index + 1),
+    );
+  });
+
+  it('keeps a few short untimed lines of one speaker together', () => {
+    const segments = untimed(3, 'SPEAKER_00').map((row) => ({ ...row, text: 'Short line.' }));
+    expect(groupTranscriptSegmentsForDisplay(segments, speakers)).toHaveLength(1);
+  });
+
+  it('starts a new block where timed lines follow untimed ones, so the time shows', () => {
+    const segments = [
+      ...untimed(1, 'SPEAKER_00'),
+      segment({
+        id: 50,
+        sortOrder: 5,
+        startMs: 0,
+        endMs: 900,
+        text: 'Timed.',
+        speakerLabel: 'SPEAKER_00',
+      }),
+    ];
+
+    const blocks = groupTranscriptSegmentsForDisplay(segments, speakers);
+
+    expect(blocks.map((block) => block.timestamp)).toEqual([null, '0:00']);
+  });
+
+  it('leaves the export and hash grouping as one block per speaker run', () => {
+    expect(groupTranscriptSegments(untimed(20, 'SPEAKER_00'), speakers)).toHaveLength(1);
+    expect(groupTranscriptSegments(untimed(20, null), speakers)).toHaveLength(1);
+  });
+});

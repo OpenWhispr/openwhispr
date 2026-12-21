@@ -708,3 +708,220 @@ describe('LocalNotesRepository — server copies clear a push rejection', () => 
     expect(repo.isNotePushRejected(local.id)).toBe(false);
   });
 });
+
+describe('LocalNotesRepository.resolveConflictKeepBoth', () => {
+  const parked = () => {
+    const { repo, db } = createMemoryRepository();
+    const local = repo.createNote('My local edit', 'my content');
+    db.update(notes)
+      .set({
+        clientNoteId: 'client-1',
+        remoteId: 'srv-1',
+        cloudUpdatedAt: '2026-08-24T09:00:00.000Z',
+        enhancedContent: 'my summary',
+      })
+      .where(eq(notes.id, local.id))
+      .run();
+    repo.parkNoteConflict(
+      local.id,
+      remoteNote({
+        id: 'srv-1',
+        title: 'Server title',
+        content: 'Server content',
+        updated_at: '2026-08-24T12:00:00.000Z',
+      }),
+    );
+    return { repo, db, local };
+  };
+
+  it('saves the local version as a new note and leaves the server version on the original', () => {
+    const { repo, db, local } = parked();
+
+    const copyId = repo.resolveConflictKeepBoth(local.id)!;
+
+    expect(noteRow(db, local.id)).toMatchObject({
+      title: 'Server title',
+      content: 'Server content',
+      remoteId: 'srv-1',
+      conflictServerNote: null,
+      pendingSync: 0,
+    });
+    expect(noteRow(db, copyId)).toMatchObject({
+      title: 'My local edit',
+      content: 'my content',
+      enhancedContent: 'my summary',
+      folderId: local.folderId,
+      spaceId: local.spaceId,
+      conflictServerNote: null,
+    });
+    expect(repo.getAllNotes()).toHaveLength(2);
+  });
+
+  it('gives the copy its own cloud identity, so it is created rather than pushed as the original', () => {
+    const { repo, db, local } = parked();
+
+    const copy = noteRow(db, repo.resolveConflictKeepBoth(local.id)!);
+
+    expect(copy.remoteId).toBeNull();
+    expect(copy.cloudUpdatedAt).toBeNull();
+    expect(copy.clientNoteId).toEqual(expect.any(String));
+    expect(copy.clientNoteId).not.toBe('client-1');
+    expect(copy.pendingSync).toBe(1);
+    // Only the copy is waiting to go up; the original now matches the server.
+    expect(repo.getPendingNotes().map((note) => note.id)).toEqual([copy.id]);
+  });
+
+  it('copies the transcript and its speakers, without the recording', () => {
+    const { repo, db, local } = parked();
+    db.update(notes)
+      .set({ noteType: 'meeting', transcriptionStatus: 'done', sourceFile: 'file:///meeting.wav' })
+      .where(eq(notes.id, local.id))
+      .run();
+    repo.replaceSegments(local.id, [
+      { noteId: local.id, startMs: 0, endMs: 1000, text: 'Hello.', speakerLabel: 'speaker_0' },
+      { noteId: local.id, startMs: 1000, endMs: 2000, text: 'Hi.', speakerLabel: 'speaker_1' },
+    ]);
+    repo.upsertSpeakers(local.id, [
+      { noteId: local.id, speakerLabel: 'speaker_0', displayName: 'Ana' },
+      { noteId: local.id, speakerLabel: 'speaker_1' },
+    ]);
+
+    const copyId = repo.resolveConflictKeepBoth(local.id)!;
+
+    expect(repo.getSegments(copyId).map((s) => [s.text, s.speakerLabel, s.remoteId])).toEqual([
+      ['Hello.', 'speaker_0', null],
+      ['Hi.', 'speaker_1', null],
+    ]);
+    expect(repo.getSpeakers(copyId).map((s) => [s.speakerLabel, s.displayName])).toEqual([
+      ['speaker_0', 'Ana'],
+      ['speaker_1', null],
+    ]);
+    expect(noteRow(db, copyId)).toMatchObject({
+      noteType: 'meeting',
+      transcriptionStatus: 'done',
+      sourceFile: null,
+    });
+  });
+
+  it('keeps the local version when the server copy is a deletion', () => {
+    const { repo, db, local } = parked();
+    repo.parkNoteConflict(
+      local.id,
+      remoteNote({ id: 'srv-1', deleted_at: '2026-08-24T13:00:00.000Z' }),
+    );
+
+    const copyId = repo.resolveConflictKeepBoth(local.id)!;
+
+    expect(repo.getNoteById(local.id)).toBeNull();
+    expect(noteRow(db, copyId)).toMatchObject({ title: 'My local edit', content: 'my content' });
+  });
+
+  it.each([
+    [
+      'is not parked',
+      (db: TestDb, id: number) =>
+        db.update(notes).set({ conflictServerNote: null }).where(eq(notes.id, id)).run(),
+    ],
+    [
+      'has an unreadable server copy',
+      (db: TestDb, id: number) =>
+        db.update(notes).set({ conflictServerNote: '{not json' }).where(eq(notes.id, id)).run(),
+    ],
+    [
+      'is still being transcribed',
+      (db: TestDb, id: number) =>
+        db.update(notes).set({ transcriptionStatus: 'transcribing' }).where(eq(notes.id, id)).run(),
+    ],
+  ])('does nothing to a note that %s', (_label, arrange) => {
+    const { repo, db, local } = parked();
+    arrange(db, local.id);
+    const before = noteRow(db, local.id);
+
+    expect(repo.resolveConflictKeepBoth(local.id)).toBeNull();
+
+    expect(noteRow(db, local.id)).toEqual(before);
+    expect(repo.getAllNotes()).toHaveLength(1);
+  });
+});
+
+describe('LocalNotesRepository.parkDraftConflict', () => {
+  const pulled = () => {
+    const { repo, db } = createMemoryRepository();
+    repo.applyRemoteNote(
+      remoteNote({
+        id: 'srv-1',
+        client_note_id: 'client-1',
+        title: 'Server title',
+        content: 'Edited on desktop.',
+        enhanced_content: 'Server summary',
+        updated_at: '2026-08-24T12:00:00.000Z',
+      }),
+      noFolder,
+    );
+    const local = repo.getAllNotes()[0];
+    return { repo, db, local };
+  };
+
+  it('saves the draft as the local version and parks the pulled copy beside it', () => {
+    const { repo, db, local } = pulled();
+
+    expect(repo.parkDraftConflict(local.id, { content: 'Typed here.' })).toBe(true);
+
+    const row = noteRow(db, local.id);
+    expect(row).toMatchObject({ title: 'Server title', content: 'Typed here.', pendingSync: 1 });
+    expect(repo.listConflictedNotes()).toEqual([
+      expect.objectContaining({
+        id: local.id,
+        conflictServerNote: expect.objectContaining({
+          id: 'srv-1',
+          title: 'Server title',
+          content: 'Edited on desktop.',
+          updated_at: '2026-08-24T12:00:00.000Z',
+        }),
+      }),
+    ]);
+    // Parked, so the draft is not pushed over the server's edit.
+    expect(repo.getPendingNotes()).toEqual([]);
+  });
+
+  it('gives the pulled copy back whole when the server copy is chosen', () => {
+    const { repo, db, local } = pulled();
+    const before = noteRow(db, local.id);
+    repo.parkDraftConflict(local.id, { title: 'My title', content: 'Typed here.' });
+
+    repo.resolveConflictUseServer(local.id);
+
+    expect(noteRow(db, local.id)).toEqual(before);
+  });
+
+  it('pushes the draft against the pulled version when mine is kept', () => {
+    const { repo, db, local } = pulled();
+    repo.parkDraftConflict(local.id, { content: 'Typed here.' });
+
+    repo.resolveConflictKeepMine(local.id);
+
+    expect(noteRow(db, local.id)).toMatchObject({
+      content: 'Typed here.',
+      cloudUpdatedAt: '2026-08-24T12:00:00.000Z',
+      conflictServerNote: null,
+      pendingSync: 1,
+    });
+    expect(repo.getPendingNotes().map((note) => note.id)).toEqual([local.id]);
+  });
+
+  it.each([
+    ['has a local change waiting', { pendingSync: 1 }],
+    ['was never synced', { remoteId: null, cloudUpdatedAt: null }],
+    ['is private', { isPrivate: 1 }],
+    ['is deleted', { deletedAt: '2026-08-24 13:00:00' }],
+    ['is already parked', { conflictServerNote: '{}' }],
+  ])('leaves a note that %s alone', (_label, state) => {
+    const { repo, db, local } = pulled();
+    db.update(notes).set(state).where(eq(notes.id, local.id)).run();
+    const before = noteRow(db, local.id);
+
+    expect(repo.parkDraftConflict(local.id, { content: 'Typed here.' })).toBe(false);
+
+    expect(noteRow(db, local.id)).toEqual(before);
+  });
+});

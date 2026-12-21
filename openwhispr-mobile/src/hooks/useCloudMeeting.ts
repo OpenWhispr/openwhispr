@@ -16,6 +16,7 @@ import {
   type MeetingStartFailure,
 } from '@/lib/notes/meetingCapture';
 import { reportCaptureInterrupted, reportSessionEnded } from '@/lib/meetingCaptureTelemetry';
+import { isMeetingLimitError } from '@/lib/notes/meetingLimit';
 import { WAV_HEADER_BYTES } from '@/lib/notes/wavRange';
 import { createMeetingHallucinationGuard } from '@/lib/notes/meetingHallucinationFilter';
 
@@ -93,6 +94,7 @@ export function useCloudMeeting({
   keyterms,
   recordingUri,
   onUtterance,
+  onPlanLimitReached,
 }: {
   enabled: boolean;
   /**
@@ -108,6 +110,8 @@ export function useCloudMeeting({
   /** Where the capture module also writes the meeting's audio; none means no recording. */
   recordingUri?: string;
   onUtterance?: (utterance: RealtimeUtterance, index: number, capturedMs: number) => void;
+  /** The live stream ended because the plan's monthly meeting hours are used up. */
+  onPlanLimitReached?: () => void;
 }): CloudMeeting {
   const [initial] = useState(() => initialCloudMeetingSession(Date.now()));
   const [started, setStarted] = useState(initial.started);
@@ -194,6 +198,8 @@ export function useCloudMeeting({
   const connectedRef = useRef(true);
   const onUtteranceRef = useRef(onUtterance);
   onUtteranceRef.current = onUtterance;
+  const onPlanLimitReachedRef = useRef(onPlanLimitReached);
+  onPlanLimitReachedRef.current = onPlanLimitReached;
   const droppedItemIdsRef = useRef<Set<string>>(new Set());
   const trimmedTextsRef = useRef<Map<string, string>>(new Map());
 
@@ -318,6 +324,7 @@ export function useCloudMeeting({
         },
         onStreamEnded: ({ error: endError, capturing: keepsRecording, refusedStart }) => {
           if (!isLive()) return;
+          if (isMeetingLimitError(endError)) onPlanLimitReachedRef.current?.();
           // The org refused the meeting before any token: refused like a start the mic refused.
           if (refusedStart) {
             failStart(endError);

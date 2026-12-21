@@ -100,10 +100,27 @@ const continuesSpeakerBlock = (previous: TranscriptBlock, segment: Segment): boo
   segment.startMs - previous.endMs < SPEAKER_BLOCK_GAP_MS &&
   segment.startMs - previous.startMs < SPEAKER_BLOCK_MAX_MS;
 
+// Untimed lines all sit at 0, so by the clock a whole transcript of them is one moment and
+// would merge into a single block per speaker. They are shown in blocks of about a paragraph.
+export const UNTIMED_BLOCK_MAX_CHARS = 600;
+
+type ContinuesBlock = (previous: TranscriptBlock, segment: Segment) => boolean;
+
+const shownTogether =
+  (continuesTimed: ContinuesBlock): ContinuesBlock =>
+  (previous, segment) => {
+    const untimed = !!segment.untimed;
+    if (untimed !== (previous.timestamp === null)) return false;
+    return untimed
+      ? previous.text.length + normalizedText(segment.text).length < UNTIMED_BLOCK_MAX_CHARS
+      : continuesTimed(previous, segment);
+  };
+
 const groupSegments = (
   segments: Segment[],
   speakers: Speaker[],
-  continuesSpeaker: (previous: TranscriptBlock, segment: Segment) => boolean,
+  continuesSpeaker: ContinuesBlock,
+  continuesUnlabeled: ContinuesBlock,
 ): TranscriptBlock[] => {
   const speakerEntries = speakers.map((speaker, index) => ({
     speaker,
@@ -123,7 +140,7 @@ const groupSegments = (
     const previous = blocks[blocks.length - 1];
     const joinsPrevious = entry
       ? previous?.speakerName === speakerName && continuesSpeaker(previous, segment)
-      : previous?.speakerId === null && continuesUnlabeledBlock(previous, segment);
+      : previous?.speakerId === null && continuesUnlabeled(previous, segment);
     if (previous && joinsPrevious) {
       previous.text = joinText(previous.text, text);
       previous.endMs = Math.max(previous.endMs, segment.endMs);
@@ -156,13 +173,22 @@ const groupSegments = (
 export const groupTranscriptSegments = (
   segments: Segment[],
   speakers: Speaker[],
-): TranscriptBlock[] => groupSegments(segments, speakers, () => true);
+): TranscriptBlock[] => groupSegments(segments, speakers, () => true, continuesUnlabeledBlock);
 
-/** The transcript as shown: a speaker's block also ends after a 60 s pause or at 90 s. */
+/**
+ * The transcript as shown: a speaker's block also ends after a 60 s pause or at 90 s, and lines
+ * with no time are grouped by length instead.
+ */
 export const groupTranscriptSegmentsForDisplay = (
   segments: Segment[],
   speakers: Speaker[],
-): TranscriptBlock[] => groupSegments(segments, speakers, continuesSpeakerBlock);
+): TranscriptBlock[] =>
+  groupSegments(
+    segments,
+    speakers,
+    shownTogether(continuesSpeakerBlock),
+    shownTogether(continuesUnlabeledBlock),
+  );
 
 export const formatTranscriptForExport = (input: FormatTranscriptInput): string => {
   const blocks =

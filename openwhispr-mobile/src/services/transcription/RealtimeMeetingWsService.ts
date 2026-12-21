@@ -21,6 +21,7 @@ import * as Network from 'expo-network';
 import { api } from '@/lib/apiClient';
 import { acquireCaptureLease, releaseCaptureLease } from '@/lib/captureLease';
 import { withRetry, createApiRetryStrategy } from '@/lib/retry';
+import { isMeetingLimitError } from '@/lib/notes/meetingLimit';
 import { randomUUID } from '@/lib/uuid';
 import {
   LivePCMStreaming,
@@ -360,6 +361,9 @@ export async function startRealtimeMeetingWs(
   const shouldPropagateGeminiTokenError = (error: unknown): boolean => {
     if (opts.provider === 'gemini') return true;
     if (transcriptionPolicyErrorFromApiError(error)) return true;
+    // The plan's hours are spent whichever provider is asked, and a second token request would
+    // answer with another provider's wording.
+    if (isMeetingLimitError(error)) return true;
     const status = (error as { status?: unknown } | null)?.status;
     return status === 401 || status === 429;
   };

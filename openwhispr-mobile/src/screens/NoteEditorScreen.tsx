@@ -44,6 +44,7 @@ import {
   resolveNoteBodyView,
   type NoteBodyView,
 } from '@/lib/notes/noteBodyTabs';
+import { parseSummaryStatus } from '@/lib/notes/summaryStatus';
 import { NoteShareSheet } from '@/components/notes/NoteShareSheet';
 import { NoteActionsMenu } from '@/components/notes/NoteActionsMenu';
 import { ConflictBanner } from '@/components/notes/ConflictBanner';
@@ -103,6 +104,7 @@ import { ChatEmptyAnswerError, toChatErrorMessage } from '@/lib/chat/chatErrorMe
 import { providerDisplayName } from '@/lib/mobileProviders';
 import { promptLocalReasoningFallback } from '@/lib/localReasoningFallback';
 import {
+  alertConflictCopySaved,
   alertMeetingWaitingForConnection,
   confirmCloudOnce,
   confirmDestructive,
@@ -218,11 +220,15 @@ export default function NoteEditorScreen({
   });
 
   const { palette } = useThemePalette();
-  const { notes, updateNote, deleteNote, getNoteById } = useNotesStore();
+  const notes = useNotesStore((s) => s.notes);
+  const updateNote = useNotesStore((s) => s.updateNote);
+  const deleteNote = useNotesStore((s) => s.deleteNote);
+  const getNoteById = useNotesStore((s) => s.getNoteById);
   const transcriptRevision = useNotesStore((s) => s.transcriptRevision);
   const getNoteSegments = useNotesStore((s) => s.getNoteSegments);
   const getNoteSpeakers = useNotesStore((s) => s.getNoteSpeakers);
   const retryMeetingTranscription = useNotesStore((s) => s.retryMeetingTranscription);
+  const retryMeetingSummary = useNotesStore((s) => s.retryMeetingSummary);
   const isMeetingAwaitingConnection = useNotesStore((s) => s.isMeetingAwaitingConnection);
   const renameSpeaker = useNotesStore((s) => s.renameSpeaker);
   const mergeSpeakers = useNotesStore((s) => s.mergeSpeakers);
@@ -230,6 +236,8 @@ export default function NoteEditorScreen({
   const rejectSpeakerSuggestion = useNotesStore((s) => s.rejectSpeakerSuggestion);
   const getConflictedNote = useNotesStore((s) => s.getConflictedNote);
   const resolveConflictKeepMine = useNotesStore((s) => s.resolveConflictKeepMine);
+  const resolveConflictKeepBoth = useNotesStore((s) => s.resolveConflictKeepBoth);
+  const parkDraftConflict = useNotesStore((s) => s.parkDraftConflict);
   const resolveConflictUseServer = useNotesStore((s) => s.resolveConflictUseServer);
   const privateFolders = useNotesStore((s) => s.folders);
   const getAllPrivateFolders = useNotesStore((s) => s.getAllPrivateFolders);
@@ -394,6 +402,28 @@ export default function NoteEditorScreen({
       contentRef.current = note.content;
       originalContentRef.current = note.content;
       learnedBaselineRef.current = note.content;
+    }
+    // A pull replaced text you have changed and not saved. Saving the draft now would overwrite
+    // that edit unseen, so both are kept and the banner asks which to use.
+    const titleDraft = titleRef.current !== originalTitleRef.current;
+    const contentDraft = contentRef.current !== originalContentRef.current;
+    const titleOverwritten =
+      titleDraft && note.title !== originalTitleRef.current && note.title !== titleRef.current;
+    const contentOverwritten =
+      contentDraft &&
+      note.content !== originalContentRef.current &&
+      note.content !== contentRef.current;
+    if (
+      (titleOverwritten || contentOverwritten) &&
+      parkDraftConflict(note.id, {
+        ...(titleDraft ? { title: titleRef.current } : {}),
+        ...(contentDraft ? { content: contentRef.current } : {}),
+      })
+    ) {
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+      originalTitleRef.current = titleRef.current;
+      originalContentRef.current = contentRef.current;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note?.title, note?.content]);
@@ -662,6 +692,10 @@ export default function NoteEditorScreen({
   const hasEnhanced = !!note?.enhancedContent;
   // An open editor keeps its tab, so clearing the notes to rewrite them doesn't close it.
   const hasEnhancedTab = hasEnhanced || enhancedEditing;
+  // The summary pass only starts once the transcript is done, so its status shows only then.
+  const summaryStatus =
+    !hasEnhancedTab && transcriptStatus === 'done' ? parseSummaryStatus(note?.summaryStatus) : null;
+  const summaryPending = summaryStatus != null;
   const bodyTabInput = useMemo(
     () => ({
       isUpload: note?.noteType === 'upload',
@@ -669,8 +703,16 @@ export default function NoteEditorScreen({
       transcriptPending,
       contentIsTranscript,
       hasEnhanced: hasEnhancedTab,
+      summaryPending,
     }),
-    [contentIsTranscript, hasEnhancedTab, note?.noteType, transcriptPending, usesSegmentTranscript],
+    [
+      contentIsTranscript,
+      hasEnhancedTab,
+      note?.noteType,
+      summaryPending,
+      transcriptPending,
+      usesSegmentTranscript,
+    ],
   );
   // A private note asks before any AI leaves this iPhone. Local Mode asks too for note chat; note
   // formatting follows its own selection there.
@@ -809,33 +851,51 @@ export default function NoteEditorScreen({
     [flushEnhancedSave],
   );
 
+  const adoptServerCopy = useCallback(
+    (resolve: () => void) => {
+      safeHaptics('selection');
+      // Unsaved local edits would land on top of the server copy the user just chose.
+      discardEnhancedSave();
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+      setEnhancedEditorRevision((revision) => revision + 1);
+      resolve();
+      // The editor's title/content state is a local draft, not derived straight from `note` on
+      // every render — refresh it explicitly now that the repository holds the server's copy.
+      const refreshed = getNoteById(noteId);
+      if (refreshed) {
+        setTitle(refreshed.title);
+        setContent(refreshed.content);
+        const end = refreshed.content.length;
+        setSelection({ start: end, end });
+        originalTitleRef.current = refreshed.title;
+        originalContentRef.current = refreshed.content;
+        learnedBaselineRef.current = refreshed.content;
+        setViewMode(
+          defaultNoteBodyView({
+            isAudioTranscript: isAudioTranscriptNote(refreshed),
+            hasEnhanced: !!refreshed.enhancedContent,
+          }),
+        );
+      }
+    },
+    [discardEnhancedSave, noteId, getNoteById],
+  );
+
   const handleUseServerCopy = useCallback(() => {
-    safeHaptics('selection');
-    // Unsaved local edits would land on top of the server copy the user just chose.
-    discardEnhancedSave();
-    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    saveTimeoutRef.current = null;
-    setEnhancedEditorRevision((revision) => revision + 1);
-    resolveConflictUseServer(noteId);
-    // The editor's title/content state is a local draft, not derived straight from `note` on
-    // every render — refresh it explicitly now that the repository holds the server's copy.
-    const refreshed = getNoteById(noteId);
-    if (refreshed) {
-      setTitle(refreshed.title);
-      setContent(refreshed.content);
-      const end = refreshed.content.length;
-      setSelection({ start: end, end });
-      originalTitleRef.current = refreshed.title;
-      originalContentRef.current = refreshed.content;
-      learnedBaselineRef.current = refreshed.content;
-      setViewMode(
-        defaultNoteBodyView({
-          isAudioTranscript: isAudioTranscriptNote(refreshed),
-          hasEnhanced: !!refreshed.enhancedContent,
-        }),
-      );
-    }
-  }, [discardEnhancedSave, noteId, resolveConflictUseServer, getNoteById]);
+    adoptServerCopy(() => resolveConflictUseServer(noteId));
+  }, [adoptServerCopy, noteId, resolveConflictUseServer]);
+
+  const handleKeepBoth = useCallback(() => {
+    // The copy is made from the saved note, so what is on screen is saved first.
+    flushDraft();
+    flushEnhancedSave();
+    let copyId: number | null = null;
+    adoptServerCopy(() => {
+      copyId = resolveConflictKeepBoth(noteId);
+    });
+    if (copyId != null) alertConflictCopySaved();
+  }, [adoptServerCopy, flushDraft, flushEnhancedSave, noteId, resolveConflictKeepBoth]);
 
   // Leaving the note flushes an unfinished edit to the generated notes; it carries its own id.
   useEffect(() => () => flushEnhancedSaveRef.current(), [noteId]);
@@ -1480,6 +1540,11 @@ export default function NoteEditorScreen({
     }
   }, [isRetryingTranscript, note, retryMeetingTranscription]);
 
+  const handleRetrySummary = useCallback(() => {
+    safeHaptics('medium');
+    void retryMeetingSummary(noteId);
+  }, [noteId, retryMeetingSummary]);
+
   const handleSpeakerPress = useCallback((block: TranscriptBlock) => {
     if (block.speakerId == null) return;
     setActiveSpeakerId(block.speakerId);
@@ -1721,9 +1786,21 @@ export default function NoteEditorScreen({
 
           {conflict && !isTranscriptInProgress ? (
             <ConflictBanner
+              mine={{ editedAt: note?.updatedAt ?? null, title, content }}
+              server={
+                conflict.conflictServerNote
+                  ? {
+                      editedAt: conflict.conflictServerNote.updated_at,
+                      title: conflict.conflictServerNote.title,
+                      content: conflict.conflictServerNote.content,
+                      deleted: conflict.conflictServerNote.deleted_at != null,
+                    }
+                  : null
+              }
               canUseServerCopy={conflict.conflictServerNote != null}
               onKeepMine={handleKeepMine}
               onUseServer={handleUseServerCopy}
+              onKeepBoth={handleKeepBoth}
             />
           ) : null}
 
@@ -1771,7 +1848,32 @@ export default function NoteEditorScreen({
           ) : null}
 
           <View className="relative">
-            {bodyView === 'enhanced' ? (
+            {bodyView === 'enhanced' && summaryStatus === 'failed' ? (
+              <View testID="summary-failed" className="min-h-[180px] justify-center">
+                <Text className="text-[15px] font-medium text-label">Summary failed</Text>
+                <Text className="mt-1 text-[14px] leading-5 text-secondaryLabel">
+                  The summary for this meeting could not be written. Your transcript is saved.
+                </Text>
+                <Pressable
+                  testID="summary-retry"
+                  accessibilityRole="button"
+                  onPress={handleRetrySummary}
+                  className="relative mt-4 h-11 flex-row items-center justify-center self-start overflow-hidden rounded-full bg-brand px-5 active:opacity-85"
+                >
+                  <GradientGlassSurface />
+                  <SystemIcon name="arrow.clockwise" mdName="RotateCcw" size={15} color="#FFFFFF" />
+                  <Text className="ml-2 text-[14px] font-semibold text-white">Retry summary</Text>
+                </Pressable>
+              </View>
+            ) : bodyView === 'enhanced' && summaryStatus != null ? (
+              <View
+                testID="summary-in-progress"
+                className="min-h-[180px] flex-row items-center justify-center gap-2"
+              >
+                <ActivityIndicator size="small" color={palette.textTertiary} />
+                <Text className="text-[15px] text-secondaryLabel">Writing summary…</Text>
+              </View>
+            ) : bodyView === 'enhanced' ? (
               <EditableMarkdown
                 key={`${noteId}-${enhancedEditorRevision}`}
                 content={note?.enhancedContent ?? ''}

@@ -399,6 +399,7 @@ export function runMigrations(): void {
   addColumnIfMissing('notes', 'push_attempts', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing('notes', 'push_retry_at', 'TEXT');
   addColumnIfMissing('notes', 'recording_started_at', 'INTEGER');
+  addColumnIfMissing('notes', 'summary_status', 'TEXT');
   addColumnIfMissing('transcript_segments', 'untimed', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing('dictionary_entries', 'shared_at', 'TEXT');
   addColumnIfMissing('dictionary_entries', 'shared_at_cleared', 'INTEGER NOT NULL DEFAULT 0');

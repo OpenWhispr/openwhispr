@@ -1,11 +1,12 @@
 import { useRef } from 'react';
 import type React from 'react';
-import { Alert, View } from 'react-native';
+import { View } from 'react-native';
 import { router, useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RecordingCapsule } from '@/components/ui/RecordingCapsule';
 import { TAB_BAR_CLEARANCE, isTabBarHidden } from '@/components/ui/tabBarClearance';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
+import { confirmEndMeeting } from '@/lib/alerts';
 import { meetingBarState } from '@/lib/notes/meetingCapture';
 import { Sentry } from '@/lib/sentry';
 import { safeHaptics } from '@/lib/utils';
@@ -75,26 +76,18 @@ export function MeetingInProgressBar(): React.JSX.Element | null {
 
   const confirmStop = (): void => {
     if (stoppingRef.current) return;
-    safeHaptics('warning');
-    Alert.alert('End meeting?', undefined, [
-      { text: 'Keep recording', style: 'cancel' },
-      {
-        text: 'End meeting',
-        style: 'destructive',
-        onPress: () => {
-          if (stoppingRef.current) return;
-          stoppingRef.current = true;
-          session
-            .stop()
-            .catch((error: unknown): void => {
-              Sentry.captureException(error);
-            })
-            .finally(() => {
-              stoppingRef.current = false;
-            });
-        },
-      },
-    ]);
+    confirmEndMeeting(() => {
+      if (stoppingRef.current) return;
+      stoppingRef.current = true;
+      session
+        .stop()
+        .catch((error: unknown): void => {
+          Sentry.captureException(error);
+        })
+        .finally(() => {
+          stoppingRef.current = false;
+        });
+    });
   };
 
   return (

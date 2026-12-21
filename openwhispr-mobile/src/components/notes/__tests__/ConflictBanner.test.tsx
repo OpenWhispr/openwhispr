@@ -4,45 +4,62 @@ import { ConflictBanner } from '../ConflictBanner';
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 
+const renderBanner = (props: Partial<React.ComponentProps<typeof ConflictBanner>> = {}) =>
+  render(
+    <ConflictBanner
+      mine={{ editedAt: null, title: 'Mine', content: 'My text' }}
+      server={{ editedAt: null, title: 'Theirs', content: 'Their text' }}
+      canUseServerCopy
+      onKeepMine={jest.fn()}
+      onUseServer={jest.fn()}
+      onKeepBoth={jest.fn()}
+      {...props}
+    />,
+  );
+
 describe('ConflictBanner', () => {
-  it('renders the conflict message and both actions when a server copy is available', () => {
-    const { getByText, getByTestId } = render(
-      <ConflictBanner canUseServerCopy onKeepMine={jest.fn()} onUseServer={jest.fn()} />,
-    );
+  it('renders the conflict message, both versions and all three actions', () => {
+    const { getByText, getByTestId } = renderBanner();
 
     expect(getByText('This note was edited on another device.')).toBeTruthy();
+    expect(getByText('My text')).toBeTruthy();
+    expect(getByText('Their text')).toBeTruthy();
     expect(getByTestId('conflict-banner-keep-mine')).toBeTruthy();
     expect(getByTestId('conflict-banner-use-server')).toBeTruthy();
+    expect(getByTestId('conflict-banner-keep-both')).toBeTruthy();
   });
 
-  it('hides "Use server copy" when the parked payload failed to parse', () => {
-    const { queryByTestId, getByTestId } = render(
-      <ConflictBanner canUseServerCopy={false} onKeepMine={jest.fn()} onUseServer={jest.fn()} />,
-    );
+  it('falls back to the title, then says there is no text', () => {
+    const { getByText } = renderBanner({
+      mine: { editedAt: null, title: 'Only a title', content: '  ' },
+      server: { editedAt: null, title: null, content: '' },
+    });
+
+    expect(getByText('Only a title')).toBeTruthy();
+    expect(getByText('No text')).toBeTruthy();
+  });
+
+  it('hides the server version and the actions that need it when the payload failed to parse', () => {
+    const { queryByTestId, getByTestId } = renderBanner({ server: null, canUseServerCopy: false });
 
     expect(getByTestId('conflict-banner-keep-mine')).toBeTruthy();
+    expect(queryByTestId('conflict-banner-server')).toBeNull();
     expect(queryByTestId('conflict-banner-use-server')).toBeNull();
+    expect(queryByTestId('conflict-banner-keep-both')).toBeNull();
   });
 
-  it('calls onKeepMine when Keep mine is tapped', () => {
-    const onKeepMine = jest.fn();
-    const { getByTestId } = render(
-      <ConflictBanner canUseServerCopy onKeepMine={onKeepMine} onUseServer={jest.fn()} />,
-    );
+  it.each([
+    ['conflict-banner-keep-mine', 'onKeepMine'],
+    ['conflict-banner-use-server', 'onUseServer'],
+    ['conflict-banner-keep-both', 'onKeepBoth'],
+  ] as const)('%s calls only %s', (testID, handler) => {
+    const handlers = { onKeepMine: jest.fn(), onUseServer: jest.fn(), onKeepBoth: jest.fn() };
+    const { getByTestId } = renderBanner(handlers);
 
-    fireEvent.press(getByTestId('conflict-banner-keep-mine'));
+    fireEvent.press(getByTestId(testID));
 
-    expect(onKeepMine).toHaveBeenCalledTimes(1);
-  });
-
-  it('calls onUseServer when Use server copy is tapped', () => {
-    const onUseServer = jest.fn();
-    const { getByTestId } = render(
-      <ConflictBanner canUseServerCopy onKeepMine={jest.fn()} onUseServer={onUseServer} />,
-    );
-
-    fireEvent.press(getByTestId('conflict-banner-use-server'));
-
-    expect(onUseServer).toHaveBeenCalledTimes(1);
+    for (const [name, mock] of Object.entries(handlers)) {
+      expect(mock).toHaveBeenCalledTimes(name === handler ? 1 : 0);
+    }
   });
 });

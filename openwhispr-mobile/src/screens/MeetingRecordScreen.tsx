@@ -27,6 +27,7 @@ import {
   alertMeetingStartFailed,
   alertMeetingStorageFull,
   alertMeetingStorageLow,
+  confirmEndMeeting,
 } from '@/lib/alerts';
 import { checkMeetingStorage } from '@/lib/notes/meetingStorage';
 import { MEETING_NOTE_UNAVAILABLE } from '@/lib/notes/meetingNote';
@@ -48,6 +49,15 @@ import { modelDownloadHref } from '@/lib/modelDownloadLink';
 
 // What the screen walks through before a meeting exists; once one does, the session's phase wins.
 type PreStartPhase = 'prompt' | 'unsupported' | 'needs-model' | 'downloading';
+// The summary is written once the note is open, where the note shows its own progress.
+const LOCAL_PIPELINE_STAGES: Partial<Record<string, { title: string; detail: string }>> = {
+  transcribing: {
+    title: 'Transcribing…',
+    detail: 'Turning the recording into text on this device',
+  },
+  diarizing: { title: 'Identifying speakers…', detail: 'Working out who said what' },
+};
+
 type Phase = PreStartPhase | 'starting' | Exclude<MeetingSessionPhase, 'idle'>;
 
 /**
@@ -64,6 +74,11 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
   // Callbacks that resolve later (a download, the paywall) must start with the current session.
   const sessionRef = useRef<MeetingSession>(session);
   sessionRef.current = session;
+  const confirmStop = useCallback((): void => {
+    confirmEndMeeting(() => {
+      sessionRef.current.stop().catch(Sentry.captureException);
+    });
+  }, []);
   const [localPhase, setLocalPhase] = useState<PreStartPhase>('prompt');
   const [count, setCount] = useState<number | undefined>(undefined);
   const [calendarEvents, setCalendarEvents] = useState<GoogleCalendarEvent[]>([]);
@@ -129,6 +144,13 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
   // A meeting note made from Coming up records into itself, with its own meeting's title and
   // attendees. A stale route must never silently start a different meeting.
   const getNoteById = useNotesStore((s) => s.getNoteById);
+  // The on-device pipeline moves the note through its statuses while this screen waits.
+  const processingNoteId = session.noteId ?? session.finishedNoteId;
+  const processingStatus = useNotesStore((s) =>
+    processingNoteId == null
+      ? null
+      : (s.notes.find((note) => note.id === processingNoteId)?.transcriptionStatus ?? null),
+  );
   const targetNote = useMemo(() => {
     const id = params.noteId ? Number(params.noteId) : NaN;
     if (!Number.isFinite(id) || !getNoteById) return null;
@@ -551,14 +573,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
             />
           </View>
           <View style={{ paddingBottom: footerBottomPadding }}>
-            <Button
-              testID="meeting-stop"
-              variant="destructive"
-              size="lg"
-              onPress={() => {
-                session.stop().catch(Sentry.captureException);
-              }}
-            >
+            <Button testID="meeting-stop" variant="destructive" size="lg" onPress={confirmStop}>
               Stop
             </Button>
           </View>
@@ -580,9 +595,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
         onChangeRawNotes={session.setRawNotes}
         utterances={session.cloud.utterances}
         partialText={session.cloud.partialText}
-        onStop={() => {
-          session.stop().catch(Sentry.captureException);
-        }}
+        onStop={confirmStop}
       />
     );
   }
@@ -597,19 +610,23 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
   }
 
   // phase === 'processing' | 'downloading'
+  const localStage =
+    session.path === 'local' ? LOCAL_PIPELINE_STAGES[processingStatus ?? ''] : null;
   return (
     <View className="flex-1 items-center justify-center gap-7 bg-systemBackground px-6">
       <ProcessingWaveform color={BRAND} size={48} />
       <View className="items-center gap-1.5">
-        <Text className="text-lg font-semibold text-label">
-          {phase === 'downloading' ? 'Downloading model…' : 'Preparing meeting notes…'}
+        <Text testID="meeting-processing-stage" className="text-lg font-semibold text-label">
+          {phase === 'downloading'
+            ? 'Downloading model…'
+            : (localStage?.title ?? 'Preparing meeting notes…')}
         </Text>
         <Text className="text-[13px] text-tertiaryLabel">
           {phase === 'downloading'
             ? 'One-time ~100 MB · then fully on-device'
             : session.path === 'cloud'
               ? 'Finishing the transcript…'
-              : 'Transcribing · separating voices · finalizing note'}
+              : (localStage?.detail ?? 'Transcribing · separating voices · finalizing note')}
         </Text>
       </View>
     </View>

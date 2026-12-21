@@ -11,6 +11,7 @@ import { sweepStaleRecorderFiles } from '@/lib/recorderFileSweep';
 import { isCaptureLeaseHeld } from '@/lib/captureLease';
 import { canTransition } from '@/lib/diarization/transcriptionStatus';
 import { tryParseNoteTimestamp } from '@/lib/parseNoteTimestamp';
+import { isSummaryInProgress } from '@/lib/notes/summaryStatus';
 import { Sentry } from '@/lib/sentry';
 import {
   clearPendingBackfill,
@@ -74,7 +75,10 @@ export interface MeetingRecoveryDeps {
   hasTranscript(noteId: number): boolean;
   /** Reopens the note as done with its saved segments. Synchronous so a short background launch still lands it. */
   keepTranscript(noteId: number): void;
-  /** Title and AI summary for a note whose transcript was kept. */
+  /**
+   * Title and AI summary for a note whose transcript was kept, or whose summary pass the last
+   * process never finished.
+   */
   finishNotes(noteId: number): Promise<void>;
   /** Fixes the header of a recording cut off by a kill; false when it is missing or unusable. */
   repairRecording(uri: string): Promise<boolean>;
@@ -438,6 +442,7 @@ async function recoverOrphan(
  *   that still owes audio from its recording gets it transcribed when online, as does a meeting
  *   whose whole recording waits for the connection (killed mid-upload included).
  * - Any other done meeting's recording is deleted: a processed meeting keeps no audio.
+ * - A done meeting whose title and summary pass was cut off gets it run again.
  *
  * Safe to run twice; one note's failure never stops the others.
  */
@@ -467,6 +472,25 @@ export async function recoverOrphanedMeetings(deps: MeetingRecoveryDeps): Promis
       await attempt(deps, note.id, () => recoverOrphan(note, pendingBackfills, backfills, deps));
     } finally {
       notesInLaunchRecovery.delete(note.id);
+    }
+  }
+
+  // Read at launch, so these marks are the last process's: a summary Stop left on its way when
+  // the app died. Their transcripts are done, so nothing here needs the recording. One that
+  // failed keeps its Retry.
+  const orphanIds = new Set(orphans.map((note) => note.id));
+  const unfinishedSummaries = notes.filter(
+    (note) =>
+      note.noteType === 'meeting' &&
+      note.transcriptionStatus === 'done' &&
+      isSummaryInProgress(note.summaryStatus) &&
+      !orphanIds.has(note.id),
+  );
+  if (unfinishedSummaries.length > 0) {
+    // An on-device summary started in the background would be suspended.
+    await deps.waitUntilActive();
+    for (const note of unfinishedSummaries) {
+      await attempt(deps, note.id, () => deps.finishNotes(note.id));
     }
   }
 

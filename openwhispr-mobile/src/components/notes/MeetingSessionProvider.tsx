@@ -15,6 +15,7 @@ import { useMeetingLiveActivity, type MeetingActivityPhase } from '@/hooks/useMe
 import { useMeetingRecorderHealth } from '@/hooks/useMeetingRecorderHealth';
 import type { buildCalendarMeetingContext } from '@/lib/calendar/meetingContext';
 import { alertMeetingRecordingStopped, alertMeetingStartFailed } from '@/lib/alerts';
+import { alertMeetingLimitReached } from '@/lib/notes/meetingLimit';
 import { MEETING_NOTE_UNAVAILABLE } from '@/lib/notes/meetingNote';
 import { canTransition } from '@/lib/diarization/transcriptionStatus';
 import {
@@ -202,6 +203,10 @@ export function MeetingSessionProvider({
       if (currentNoteId != null) {
         appendCloudMeetingUtterance(currentNoteId, utterance, index, capturedMs);
       }
+    },
+    onPlanLimitReached: () => {
+      // Another account's plan is never described to this one.
+      if (accountFenceRef.current?.isCurrent() ?? true) alertMeetingLimitReached();
     },
   });
 

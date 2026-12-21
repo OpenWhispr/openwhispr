@@ -377,8 +377,17 @@ describe('runMigrations — spaces', () => {
       runMigrations();
 
       expect(
-        raw.prepare('SELECT push_attempts, push_retry_at, recording_started_at FROM notes').get(),
-      ).toEqual({ push_attempts: 0, push_retry_at: null, recording_started_at: null });
+        raw
+          .prepare(
+            'SELECT push_attempts, push_retry_at, recording_started_at, summary_status FROM notes',
+          )
+          .get(),
+      ).toEqual({
+        push_attempts: 0,
+        push_retry_at: null,
+        recording_started_at: null,
+        summary_status: null,
+      });
       expect(columnsOf('transcript_segments')).toContain('untimed');
     });
 
@@ -387,7 +396,12 @@ describe('runMigrations — spaces', () => {
       runMigrations();
 
       expect(columnsOf('notes')).toEqual(
-        expect.arrayContaining(['push_attempts', 'push_retry_at', 'recording_started_at']),
+        expect.arrayContaining([
+          'push_attempts',
+          'push_retry_at',
+          'recording_started_at',
+          'summary_status',
+        ]),
       );
       expect(columnsOf('transcript_segments')).toContain('untimed');
     });
