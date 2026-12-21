@@ -23,7 +23,8 @@ import {
 import { safeHaptics } from '@/lib/utils';
 import { alertMeetingNoteNotDeletable, confirmDestructive } from '@/lib/alerts';
 import type { Note } from '@/data';
-import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
+import { useThemePalette } from '@/hooks/useThemePalette';
 
 function Highlighted({
   text,
@@ -60,14 +61,18 @@ function FilterChip({
   selected: boolean;
   onPress: () => void;
 }) {
+  const { isDark } = useThemePalette();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={({ pressed }) => [selected ? null : CARD_SHADOW, { opacity: pressed ? 0.7 : 1 }]}
+      style={({ pressed }) => [
+        selected || isDark ? null : CARD_SHADOW,
+        { borderCurve: 'continuous', opacity: pressed ? 0.7 : 1 },
+      ]}
       className={`h-8 justify-center rounded-full px-3.5 ${
-        selected ? 'bg-[#111113]' : 'bg-secondarySystemGroupedBackground'
+        selected ? 'bg-brand' : 'border border-border-default bg-surface-primary'
       }`}
     >
       <Text className={`text-[13px] font-semibold ${selected ? 'text-white' : 'text-label'}`}>
@@ -140,6 +145,7 @@ function ResultRow({
  * once; chips narrow the results to meetings, other notes, or the folder search was opened from.
  */
 export default function NoteSearchScreen() {
+  const { isDark } = useThemePalette();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ folderId?: string }>();
   const folderId = params.folderId ? Number(params.folderId) : null;
@@ -256,24 +262,32 @@ export default function NoteSearchScreen() {
                 {group.label}
               </Text>
               <View
-                style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-                className="mx-4 overflow-hidden rounded-2xl bg-secondarySystemGroupedBackground"
+                style={[
+                  { borderRadius: CARD_RADIUS, borderCurve: 'continuous' },
+                  !isDark && CARD_SHADOW,
+                ]}
+                className="mx-4 bg-surface-primary"
               >
-                {group.notes.map((note, i) => (
-                  <View key={note.id}>
-                    {i > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
-                    <ResultRow
-                      note={note}
-                      group={group.key}
-                      query={query}
-                      folderName={
-                        note.folderId != null ? folderNames.get(note.folderId) : undefined
-                      }
-                      onDelete={(restoreRow) => handleDeleteNote(note.id, restoreRow)}
-                      onMove={() => move.open(note.id)}
-                    />
-                  </View>
-                ))}
+                <View
+                  style={{ borderCurve: 'continuous' }}
+                  className="overflow-hidden rounded-[16px] border border-border-default"
+                >
+                  {group.notes.map((note, i) => (
+                    <View key={note.id}>
+                      {i > 0 ? <View className="ml-4 h-px bg-border-default" /> : null}
+                      <ResultRow
+                        note={note}
+                        group={group.key}
+                        query={query}
+                        folderName={
+                          note.folderId != null ? folderNames.get(note.folderId) : undefined
+                        }
+                        onDelete={(restoreRow) => handleDeleteNote(note.id, restoreRow)}
+                        onMove={() => move.open(note.id)}
+                      />
+                    </View>
+                  ))}
+                </View>
               </View>
             </View>
           ))

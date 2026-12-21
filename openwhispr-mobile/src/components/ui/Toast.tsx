@@ -1,8 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import { AccessibilityInfo, Animated, StyleSheet } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { Image } from 'expo-image';
-import { BRAND, iosColor } from '@/config/colors';
+import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
+import { useThemePalette } from '@/hooks/useThemePalette';
 
 export type ToastType = 'success' | 'error' | 'info';
 
@@ -16,6 +16,7 @@ interface ToastProps {
 }
 
 export function Toast({ message, visible, type = 'info', topOffset = 24, showId }: ToastProps) {
+  const { palette, isDark } = useThemePalette();
   const opacity = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(-20)).current;
 
@@ -42,21 +43,31 @@ export function Toast({ message, visible, type = 'info', topOffset = 24, showId 
 
   const icon =
     type === 'success'
-      ? 'sf:checkmark.circle.fill'
+      ? 'checkmark.circle.fill'
       : type === 'error'
-        ? 'sf:xmark.circle.fill'
-        : 'sf:info.circle.fill';
-
-  const iconColor =
-    type === 'success' ? iosColor('systemGreen') : type === 'error' ? iosColor('systemRed') : BRAND;
+        ? 'xmark.circle.fill'
+        : 'info.circle.fill';
+  const mdIcon: LucideIconName =
+    type === 'success' ? 'CheckCircle2' : type === 'error' ? 'XCircle' : 'Info';
+  const iconColor = type === 'success' ? 'greenSolid' : type === 'error' ? 'redSolid' : 'brand';
 
   return (
     <Animated.View
-      style={[styles.container, { top: topOffset, opacity, transform: [{ translateY }] }]}
+      style={[
+        styles.container,
+        {
+          top: topOffset,
+          opacity,
+          transform: [{ translateY }],
+          backgroundColor: palette.surfacePrimary,
+          borderColor: palette.borderDefault,
+          ...(isDark ? styles.darkShadow : styles.lightShadow),
+        },
+      ]}
       pointerEvents="none"
     >
-      <Image source={icon} style={{ width: 16, height: 16 }} tintColor={iconColor} />
-      <Text style={styles.text}>{message}</Text>
+      <SystemIcon name={icon} mdName={mdIcon} size={16} color={iconColor} />
+      <Text style={[styles.text, { color: palette.textPrimary }]}>{message}</Text>
     </Animated.View>
   );
 }
@@ -69,20 +80,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 11,
-    backgroundColor: iosColor('systemBackground'),
-    borderRadius: 12,
+    paddingVertical: 10,
+    borderRadius: 999,
     borderCurve: 'continuous',
     borderWidth: 1,
-    borderColor: iosColor('separator'),
     gap: 8,
-    boxShadow: '0px 4px 20px rgba(0, 0, 0, 0.12)',
     zIndex: 999,
+  },
+  lightShadow: {
+    boxShadow: '0px 6px 20px rgba(0, 0, 0, 0.10)',
+  },
+  darkShadow: {
+    boxShadow: '0px 8px 24px rgba(0, 0, 0, 0.45)',
   },
   text: {
     flexShrink: 1,
     fontSize: 14,
     fontWeight: '500',
-    color: iosColor('label'),
   },
 });

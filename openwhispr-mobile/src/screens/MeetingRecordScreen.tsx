@@ -16,7 +16,8 @@ import {
   type MeetingStartInput,
 } from '@/components/notes/MeetingSessionProvider';
 import { SpeakerCountPrompt } from '@/components/notes/SpeakerCountPrompt';
-import { BRAND, iosColor } from '@/config/colors';
+import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { calendarRepository } from '@/data/calendarRepository';
 import type { GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
@@ -99,6 +100,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
         ? 'starting'
         : localPhase;
 
+  const { palette } = useThemePalette();
   const navigation = useNavigation();
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();
@@ -513,7 +515,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
               value={session.rawNotes}
               onChangeText={session.setRawNotes}
               placeholder="Jot decisions, follow-ups, or context while recording..."
-              placeholderTextColor={iosColor('tertiaryLabel')}
+              placeholderTextColor={palette.textTertiary}
               multiline
               textAlignVertical="top"
               className="flex-1 text-[16px] leading-6 text-label"

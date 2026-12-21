@@ -23,7 +23,6 @@ import { openExternal, openMail } from '@/lib/openExternal';
 import { getAppStorefrontCountryCode, showAppStoreManageSubscriptions } from '@/lib/revenuecat';
 import { confirmAccountDeletion, confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
-import { iosColor } from '@/config/colors';
 import { getAccountDisplay } from '@/lib/accountDisplay';
 import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
@@ -32,13 +31,9 @@ import { getAffiliateClientConfig } from '@/lib/affiliateLink';
 import { loadAffiliateOffer, type AffiliateOffer } from '@/lib/affiliateOffer';
 import { AccountCreatorLink, type CreatorOfferResult } from '@/components/AccountCreatorLink';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
-import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { useCardSurfaceStyle } from '@/components/ui/cardShadow';
 import { LaptopWaveIcon } from '@/components/features/desktopLink/LaptopWaveIcon';
 
-// The desktop row stands apart from settings rows: a card edged with the app's soft shadow.
-const DESKTOP_ROW_STYLE = { ...CARD_SHADOW, borderCurve: 'continuous' } as const;
-
-const MUTED_ICON_BG = iosColor('systemGray2');
 const SHOW_GOOGLE_CALENDAR_INTEGRATION = Platform.OS === 'ios';
 const APP_STORE_SUBSCRIPTIONS_URL = 'itms-apps://apps.apple.com/account/subscriptions';
 const SUPPORT_EMAIL = 'support@openwhispr.com';
@@ -126,6 +121,7 @@ async function openGrantedBillingManagement(usage: UsageInfo): Promise<void> {
 }
 
 export default function AccountScreen() {
+  const cardSurfaceStyle = useCardSurfaceStyle();
   const params = useLocalSearchParams<{ superwallPlacement?: string }>();
   const { user, sessionCookie, isGuest, signOut, deleteAccount } = useAuthStore();
   // An anonymous onboarding session: Sign Out would revoke it (and the notes
@@ -294,36 +290,34 @@ export default function AccountScreen() {
         {(user || isGuest) && (
           <Pressable
             onPress={() => router.push('/(account)/profile')}
-            className="active:opacity-70"
+            accessibilityRole="button"
+            accessibilityLabel={`${accountName}, ${accountSubtitle}`}
+            style={({ pressed }) => [cardSurfaceStyle, { opacity: pressed ? 0.85 : 1 }]}
+            className="mx-4 mb-4 flex-row items-center gap-3 p-3.5"
           >
-            <View
-              style={{ borderCurve: 'continuous' }}
-              className="mx-4 mb-5 flex-row items-center gap-3 rounded-[14px] p-3.5"
-            >
-              <View className="h-11 w-11 items-center justify-center overflow-hidden rounded-full bg-brand">
-                <GradientGlassSurface shape="circle" />
-                <Text className="text-[17px] font-semibold text-white tracking-tight">
-                  {isGuest ? 'G' : initials}
-                </Text>
-              </View>
-              <View className="flex-1">
-                <View className="flex-row items-center gap-2">
-                  <Text numberOfLines={1} className="shrink text-[17px] font-semibold text-label">
-                    {accountName}
-                  </Text>
-                  {user ? <PlanBadge usage={usage} /> : null}
-                </View>
-                <Text numberOfLines={1} className="mt-0.5 text-sm text-secondaryLabel">
-                  {accountSubtitle}
-                </Text>
-              </View>
-              <SystemIcon
-                name="chevron.right"
-                mdName="ChevronRight"
-                size={13}
-                color="tertiaryLabel"
-              />
+            <View className="h-11 w-11 items-center justify-center overflow-hidden rounded-full bg-brand">
+              <GradientGlassSurface shape="circle" />
+              <Text className="text-[17px] font-semibold tracking-tight text-white">
+                {isGuest ? 'G' : initials}
+              </Text>
             </View>
+            <View className="flex-1">
+              <View className="flex-row items-center gap-2">
+                <Text numberOfLines={1} className="shrink text-[17px] font-semibold text-label">
+                  {accountName}
+                </Text>
+                {user ? <PlanBadge usage={usage} /> : null}
+              </View>
+              <Text numberOfLines={1} className="mt-0.5 text-sm text-secondaryLabel">
+                {accountSubtitle}
+              </Text>
+            </View>
+            <SystemIcon
+              name="chevron.right"
+              mdName="ChevronRight"
+              size={13}
+              color="tertiaryLabel"
+            />
           </Pressable>
         )}
 
@@ -335,8 +329,8 @@ export default function AccountScreen() {
             safeHaptics('selection');
             router.push('/(account)/desktop');
           }}
-          style={({ pressed }) => [DESKTOP_ROW_STYLE, { opacity: pressed ? 0.85 : 1 }]}
-          className="mx-4 mb-5 flex-row items-center gap-3.5 rounded-[18px] bg-secondarySystemGroupedBackground p-3.5"
+          style={({ pressed }) => [cardSurfaceStyle, { opacity: pressed ? 0.85 : 1 }]}
+          className="mx-4 mb-5 flex-row items-center gap-3.5 p-3.5"
         >
           <View className="h-[46px] w-[46px] items-center justify-center">
             <LaptopWaveIcon size={42} />
@@ -448,11 +442,11 @@ export default function AccountScreen() {
 
         <SettingsSection title="Onboarding">
           <SettingsRow
+            iconStyle="line"
             icon="arrow.counterclockwise"
             mdIcon="RotateCcw"
-            iconBg={MUTED_ICON_BG}
             title="Reset onboarding"
-            subtitle="Replays the welcome flow on next launch"
+            description="Replays the welcome flow on next launch"
             onPress={() => {
               confirmDestructive(
                 'Reset onboarding?',
@@ -471,9 +465,9 @@ export default function AccountScreen() {
         {__DEV__ ? (
           <SettingsSection title="Developer">
             <SettingsRow
+              iconStyle="line"
               icon="hammer"
               mdIcon="Hammer"
-              iconBg={MUTED_ICON_BG}
               title="Meeting debug"
               description="Short session rotation and speaker pass timing"
               onPress={() => router.push('/(account)/meeting-debug')}
@@ -515,7 +509,7 @@ export default function AccountScreen() {
           />
         </SettingsSection>
 
-        <SettingsSection borderless>
+        <SettingsSection>
           {isAnonymous ? (
             <SettingsRow
               iconStyle="line"
@@ -536,10 +530,7 @@ export default function AccountScreen() {
               showChevron={false}
             />
           )}
-        </SettingsSection>
-
-        {user && !isAnonymous ? (
-          <SettingsSection borderless>
+          {user && !isAnonymous ? (
             <SettingsRow
               iconStyle="line"
               icon="trash"
@@ -549,8 +540,8 @@ export default function AccountScreen() {
               onPress={() => confirmAccountDeletion(deleteAccount)}
               showChevron={false}
             />
-          </SettingsSection>
-        ) : null}
+          ) : null}
+        </SettingsSection>
       </SettingsScreen>
     </View>
   );

@@ -1,3 +1,5 @@
+@import './src/styles/theme-tokens.generated.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

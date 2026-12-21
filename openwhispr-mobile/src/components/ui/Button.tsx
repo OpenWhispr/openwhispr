@@ -3,6 +3,7 @@ import { Pressable, ActivityIndicator, type ViewStyle } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { GradientGlassSurface } from './GradientGlassSurface';
 
 const buttonVariants = cva(
@@ -12,8 +13,8 @@ const buttonVariants = cva(
       variant: {
         default: 'bg-primary',
         destructive: 'bg-destructive',
-        outline: 'border-2 border-border bg-transparent',
-        secondary: 'bg-secondary',
+        outline: 'border border-border-default bg-surface-primary',
+        secondary: 'border border-border-default bg-surface-tertiary',
         ghost: 'bg-transparent',
         link: 'bg-transparent underline-offset-4',
       },
@@ -84,8 +85,15 @@ export function Button({
   style,
   ...props
 }: ButtonProps) {
+  const { palette } = useThemePalette();
   const isDisabled = disabled || loading;
   const isGradient = (variant ?? 'default') === 'default';
+  const spinnerColor =
+    variant === 'link'
+      ? palette.brandText
+      : variant === 'outline' || variant === 'ghost' || variant === 'secondary'
+        ? palette.textPrimary
+        : palette.textOnSolid;
 
   return (
     <Pressable
@@ -100,10 +108,7 @@ export function Button({
     >
       {isGradient ? <GradientGlassSurface /> : null}
       {loading ? (
-        <ActivityIndicator
-          size="small"
-          color={variant === 'outline' || variant === 'ghost' ? '#000' : '#fff'}
-        />
+        <ActivityIndicator size="small" color={spinnerColor} />
       ) : (
         <Text className={cn(textVariants({ variant, size }))}>{children}</Text>
       )}

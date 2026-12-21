@@ -4,11 +4,10 @@ import { Glass } from './Glass';
 import { SystemIcon } from './SystemIcon';
 import { AccountAvatarButton } from './AccountAvatarButton';
 import { Text } from './Text';
-import { BRAND } from '@/config/colors';
+import { LIGHT_TOKENS } from '@/config/themeTokens.generated';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { safeHaptics } from '@/lib/utils';
 import { LiveActivity } from '../../../modules/live-activity/src';
-
-const TRACK_OFF = '#E3E0DE';
 
 type DictationModeControlProps = {
   onModeChange?: (enabled: boolean) => void;
@@ -24,6 +23,7 @@ function DictationPowerToggle({
   value: boolean;
   onToggle: (next: boolean) => void;
 }) {
+  const { palette } = useThemePalette();
   return (
     <Pressable
       onPress={() => {
@@ -34,15 +34,23 @@ function DictationPowerToggle({
       accessibilityState={{ checked: value }}
       accessibilityLabel="Dictation mode"
       className="flex-row items-center rounded-full active:opacity-80"
-      style={[styles.powerToggle, { backgroundColor: value ? BRAND : TRACK_OFF }]}
+      style={[
+        styles.powerToggle,
+        { backgroundColor: value ? palette.brandSolid : palette.surfaceTertiary },
+      ]}
     >
       {value ? (
         <Text numberOfLines={1} className="ml-2 mr-1 text-xs font-bold text-white">
           On
         </Text>
       ) : null}
-      <View style={styles.powerKnob}>
-        <SystemIcon name="power" mdName="Power" size={15} color={value ? 'brand' : '#8E8E93'} />
+      <View style={[styles.powerKnob, { backgroundColor: palette.textOnSolid }]}>
+        <SystemIcon
+          name="power"
+          mdName="Power"
+          size={15}
+          color={value ? 'brand' : LIGHT_TOKENS.textSecondary}
+        />
       </View>
       {!value ? (
         <Text numberOfLines={1} className="ml-1 mr-2 text-xs font-bold text-secondaryLabel">
@@ -109,7 +117,6 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#fff',
     alignItems: 'center',
     justifyContent: 'center',
   },

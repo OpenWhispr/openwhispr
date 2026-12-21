@@ -3,7 +3,9 @@ import { Pressable, StyleSheet, TextInput, View, type TextInputInstance } from '
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { RecordingBars } from '@/components/features/WaveformVisualizer';
-import { BRAND_GRADIENT, CHAT_COLORS, iosColor } from '@/config/colors';
+import { BRAND } from '@/config/colors';
+import { getChatColorsForScheme, useThemePalette } from '@/hooks/useThemePalette';
+import { AppFont } from '@/lib/fonts';
 import { useAudioWaveform } from '@/hooks/useAudioWaveform';
 import {
   ChatGradientButton,
@@ -84,7 +86,7 @@ function ListeningField({
           <RecordingBars
             isRecording
             edgeToEdge
-            color={BRAND_GRADIENT[1]}
+            color={BRAND}
             height={18}
             numBars={numBars}
             barWidth={BAR_WIDTH}
@@ -114,6 +116,8 @@ export function ChatComposer({
   transcribing = false,
   inputRef,
 }: ChatComposerProps): React.JSX.Element {
+  const { palette, scheme } = useThemePalette();
+  const chatColors = getChatColorsForScheme(scheme);
   const hasText = value.trim().length > 0;
   // A turn the screen doesn't own still locks sending, since only one turn runs at a time. The
   // input stays editable, so the keyboard stays up through a send and the next question can be
@@ -132,7 +136,7 @@ export function ChatComposer({
 
   return (
     <View
-      className={`flex-row items-end gap-2 bg-secondarySystemGroupedBackground py-2 pr-2 ${
+      className={`flex-row items-end gap-2 border border-border-default bg-surface-primary py-1.5 pr-1.5 ${
         listening ? 'pl-2' : 'pl-4'
       }`}
       style={styles.container}
@@ -146,11 +150,12 @@ export function ChatComposer({
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor={iosColor('tertiaryLabel')}
+          placeholderTextColor={palette.textTertiary}
           editable={!disabled}
           multiline
           textAlignVertical="top"
           className={`max-h-[120px] flex-1 py-2 text-[16px] leading-[22px] text-label ${fieldHeight}`}
+          style={{ fontFamily: AppFont.regular }}
         />
       )}
       {listening ? (
@@ -160,7 +165,7 @@ export function ChatComposer({
           onPress={listening.onFinish}
           active
         >
-          <SystemIcon name="mic.fill" mdName="Mic" size={18} color={CHAT_COLORS.onGradient} />
+          <SystemIcon name="mic.fill" mdName="Mic" size={18} color={chatColors.onGradient} />
         </ChatGradientButton>
       ) : busy && onStop ? (
         <Pressable
@@ -169,13 +174,16 @@ export function ChatComposer({
           onPress={onStop}
           hitSlop={2}
           className="items-center justify-center"
-          style={styles.stop}
+          style={[styles.stop, { backgroundColor: palette.textPrimary }]}
         >
-          <View className="h-3.5 w-3.5 rounded-[4px] bg-white" />
+          <View
+            className="h-3.5 w-3.5 rounded-[4px]"
+            style={{ backgroundColor: palette.surfacePrimary }}
+          />
         </Pressable>
       ) : hasText ? (
         <ChatGradientButton label="Send" disabled={locked} onPress={onSend}>
-          <SystemIcon name="arrow.up" mdName="ArrowUp" size={18} color={CHAT_COLORS.onGradient} />
+          <SystemIcon name="arrow.up" mdName="ArrowUp" size={18} color={chatColors.onGradient} />
         </ChatGradientButton>
       ) : (
         <ChatGradientButton
@@ -183,7 +191,7 @@ export function ChatComposer({
           disabled={locked || micDisabled}
           onPress={onMicPress}
         >
-          <SystemIcon name="mic.fill" mdName="Mic" size={18} color={CHAT_COLORS.onGradient} />
+          <SystemIcon name="mic.fill" mdName="Mic" size={18} color={chatColors.onGradient} />
         </ChatGradientButton>
       )}
     </View>
@@ -192,16 +200,13 @@ export function ChatComposer({
 
 const styles = StyleSheet.create({
   container: {
-    borderRadius: 18,
+    borderRadius: 22,
     borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: CHAT_COLORS.hairline,
   },
   stop: {
     width: COMPOSER_BUTTON_SIZE,
     height: COMPOSER_BUTTON_SIZE,
     borderRadius: COMPOSER_BUTTON_RADIUS,
     borderCurve: 'continuous',
-    backgroundColor: CHAT_COLORS.darkFill,
   },
 });

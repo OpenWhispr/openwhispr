@@ -1,13 +1,8 @@
 import { ReactNode, forwardRef } from 'react';
-import {
-  View,
-  TextInput,
-  PlatformColor,
-  type TextInputProps,
-  type TextInputInstance,
-} from 'react-native';
+import { View, TextInput, type TextInputProps, type TextInputInstance } from 'react-native';
 import { Glass } from '@/components/ui/Glass';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 
 /** A round glass capsule, the height of the glass close button that sits beside it. */
@@ -38,13 +33,16 @@ export const SearchField = forwardRef<TextInputInstance, SearchFieldProps>(funct
   },
   ref,
 ) {
+  const { palette, isDark } = useThemePalette();
   return (
     <Glass
       style={{
         flex: 1,
         height: SEARCH_FIELD_HEIGHT,
         borderRadius: SEARCH_FIELD_HEIGHT / 2,
-        boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.08)',
+        borderWidth: 1,
+        borderColor: palette.borderDefault,
+        ...(isDark ? null : { boxShadow: '0px 1px 4px rgba(0, 0, 0, 0.06)' }),
       }}
     >
       <View className="flex-1 flex-row items-center gap-2 pl-4 pr-3">
@@ -54,7 +52,7 @@ export const SearchField = forwardRef<TextInputInstance, SearchFieldProps>(funct
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor={PlatformColor('secondaryLabel') as unknown as string}
+          placeholderTextColor={palette.textTertiary}
           returnKeyType={returnKeyType}
           onSubmitEditing={onSubmit}
           accessibilityLabel={accessibilityLabel}

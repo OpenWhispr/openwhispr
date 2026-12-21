@@ -15,9 +15,9 @@ import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { Glass } from '@/components/ui/Glass';
 import { TAB_BAR_CLEARANCE } from '@/components/ui/tabBarClearance';
 import { useReadableInset } from '@/components/ui/horizontalSafeArea';
+import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { safeHaptics } from '@/lib/utils';
-
-const BRAND = '#007AFF';
 
 const SIZE = 56;
 const MINI_SIZE = 44;
@@ -195,6 +195,7 @@ type MiniActionProps = {
 };
 
 function MiniAction({ action, index, progress, right, onPress }: MiniActionProps) {
+  const { palette, isDark } = useThemePalette();
   const start = index * STAGGER;
   const span = Math.max(1 - start, 0.0001);
   const bottom = BOTTOM + SIZE + 16 + index * (MINI_SIZE + MINI_GAP);
@@ -206,6 +207,8 @@ function MiniAction({ action, index, progress, right, onPress }: MiniActionProps
       transform: [{ translateY: (1 - local) * 14 }],
     };
   });
+
+  const surfaceBg = isDark ? 'rgba(38, 38, 38, 0.94)' : 'rgba(255, 255, 255, 0.94)';
 
   return (
     <Animated.View
@@ -227,14 +230,23 @@ function MiniAction({ action, index, progress, right, onPress }: MiniActionProps
         hitSlop={4}
         accessibilityRole="button"
         accessibilityLabel={action.label}
-        style={({ pressed }) => [styles.miniActionButton, { opacity: pressed ? 0.82 : 1 }]}
+        style={({ pressed }) => [
+          styles.miniActionButton,
+          { backgroundColor: surfaceBg, opacity: pressed ? 0.82 : 1 },
+        ]}
       >
-        <View pointerEvents="none" style={styles.miniActionBase} />
+        <View
+          pointerEvents="none"
+          style={[styles.miniActionBase, { backgroundColor: surfaceBg }]}
+        />
         <Glass.Interactive
           pointerEvents="none"
-          tint="light"
+          tint={isDark ? 'dark' : 'light'}
           intensity={72}
-          style={styles.miniActionGlass}
+          style={[
+            styles.miniActionGlass,
+            { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.42)' },
+          ]}
         >
           <View pointerEvents="none" style={styles.miniActionContent}>
             <Text numberOfLines={1} className="text-[13px] font-semibold text-label">
@@ -250,7 +262,10 @@ function MiniAction({ action, index, progress, right, onPress }: MiniActionProps
             </View>
           </View>
         </Glass.Interactive>
-        <View pointerEvents="none" style={styles.miniActionHighlight} />
+        <View
+          pointerEvents="none"
+          style={[styles.miniActionHighlight, { borderColor: palette.borderDefault }]}
+        />
       </Pressable>
     </Animated.View>
   );
@@ -264,7 +279,6 @@ const styles = StyleSheet.create({
     position: 'relative',
     height: MINI_SIZE,
     borderRadius: MINI_SIZE / 2,
-    backgroundColor: 'rgba(248,248,250,0.94)',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.18,
@@ -274,19 +288,16 @@ const styles = StyleSheet.create({
   miniActionBase: {
     ...StyleSheet.absoluteFill,
     borderRadius: MINI_SIZE / 2,
-    backgroundColor: 'rgba(248,248,250,0.94)',
   },
   miniActionGlass: {
     height: MINI_SIZE,
     borderRadius: MINI_SIZE / 2,
-    backgroundColor: 'rgba(255,255,255,0.42)',
     overflow: 'hidden',
   },
   miniActionHighlight: {
     ...StyleSheet.absoluteFill,
     borderRadius: MINI_SIZE / 2,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(60,60,67,0.14)',
   },
   miniActionContent: {
     height: MINI_SIZE,

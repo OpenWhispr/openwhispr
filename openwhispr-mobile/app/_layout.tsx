@@ -1,11 +1,14 @@
 import '../global.css';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, useColorScheme, type ColorSchemeName } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Stack, router, useSegments, type Href } from 'expo-router';
-import { ThemeProvider, DarkTheme, DefaultTheme } from 'expo-router/react-navigation';
+import { ThemeProvider, DarkTheme, DefaultTheme, type Theme } from 'expo-router/react-navigation';
+import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
+import { DARK_TOKENS, LIGHT_TOKENS } from '@/config/colors';
+import { applyAppearancePreference } from '@/lib/appearance';
 import { useFonts } from 'expo-font';
 import {
   SpaceGrotesk_400Regular,
@@ -86,6 +89,8 @@ function RootLayout() {
   });
 
   const colorScheme = useColorScheme();
+  const appearance = useConfigStore((state) => state.config?.appearance);
+  const configHydrated = useConfigStore((state) => state.hydrated);
   const initialize = useAuthStore((state) => state.initialize);
   const isInitialized = useAuthStore((state) => state.isInitialized);
   const user = useAuthStore((state) => state.user);
@@ -111,6 +116,11 @@ function RootLayout() {
     onHome: segments[0] === '(tabs)' && segments[1] === '(record)',
     onImportCall: segments[0] === 'import-call',
   };
+
+  useEffect(() => {
+    if (!configHydrated) return;
+    applyAppearancePreference(appearance);
+  }, [configHydrated, appearance]);
 
   useEffect(() => startCalendarAccountObserver(), []);
 
@@ -299,6 +309,7 @@ function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <OpenWhisprSuperwallProvider>
         <SafeAreaProvider>
+          <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
           {/* Above the auth and onboarding switch, so a sign-out never unmounts a meeting. */}
           <MeetingSessionProvider>
             {renderInner()}
@@ -312,6 +323,25 @@ function RootLayout() {
   );
 }
 
+function buildNavigationTheme(isDark: boolean): Theme {
+  const base = isDark ? DarkTheme : DefaultTheme;
+  const tokens = isDark ? DARK_TOKENS : LIGHT_TOKENS;
+  return {
+    ...base,
+    dark: isDark,
+    fonts: base?.fonts,
+    colors: {
+      ...base?.colors,
+      primary: tokens.brandSolid,
+      background: tokens.surfaceSecondary,
+      card: tokens.surfacePrimary,
+      text: tokens.textPrimary,
+      border: tokens.borderDefault,
+      notification: tokens.redSolid,
+    },
+  };
+}
+
 /**
  * Every screen outside the tabs keeps its content out of the side safe areas. A child of the
  * root layout, so it reads the insets from the SafeAreaProvider the layout renders.
@@ -322,8 +352,10 @@ export function RootStack({
   colorScheme: ColorSchemeName | null;
 }): React.JSX.Element {
   const contentStyle = useHorizontalSafeAreaStyle();
+  const isDark = colorScheme === 'dark';
+  const navigationTheme = useMemo(() => buildNavigationTheme(isDark), [isDark]);
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={navigationTheme}>
       <Stack screenOptions={{ headerShown: false, contentStyle }}>
         {/* Returning Home from outside the tabs replaces the root screen; suppress
             the default slide so reopening to Home doesn't animate as if navigating. */}

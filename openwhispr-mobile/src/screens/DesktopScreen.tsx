@@ -1,9 +1,10 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { DesktopIllustration } from '@/components/features/desktopLink/DesktopIllustration';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -62,6 +63,13 @@ export default function DesktopScreen() {
   const [copied, setCopied] = useState(false);
   // Set before the first await, so a second tap before the button re-renders disabled is dropped.
   const sendingRef = useRef(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const handleEmail = useCallback(async () => {
     if (sendingRef.current) return;
@@ -94,7 +102,8 @@ export default function DesktopScreen() {
       await Clipboard.setStringAsync(DESKTOP_DOWNLOAD_URL);
       safeHaptics('success');
       setCopied(true);
-      setTimeout(() => setCopied(false), COPIED_MS);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), COPIED_MS);
     } catch {
       safeHaptics('error');
     }
@@ -104,7 +113,7 @@ export default function DesktopScreen() {
   const sent = emailState.kind === 'sent';
 
   return (
-    <View className="flex-1 bg-systemGroupedBackground">
+    <View className="flex-1 bg-systemBackground">
       <ScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -143,8 +152,9 @@ export default function DesktopScreen() {
                 borderCurve: 'continuous',
                 opacity: pressed ? 0.85 : 1,
               })}
-              className="h-[54px] flex-row items-center justify-center gap-2 rounded-[16px] bg-[#111113]"
+              className="relative h-[54px] flex-row items-center justify-center gap-2 overflow-hidden rounded-full bg-brand"
             >
+              <GradientGlassSurface />
               {sending ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : sent ? (

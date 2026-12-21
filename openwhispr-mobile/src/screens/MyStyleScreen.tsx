@@ -4,6 +4,7 @@ import { useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
+import { AccountAvatarButton } from '@/components/ui/AccountAvatarButton';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { DictionaryArt, SnippetsArt, StyleArt } from '@/components/features/myStyle/MyStyleArt';
@@ -15,7 +16,7 @@ import { isMovedToSharedList } from '@/lib/sharedDictionaryHints';
 import { useConfigStore } from '@/store/useConfigStore';
 import { DEFAULT_KEYBOARD_TONE, toneLabel } from '@/lib/keyboardTone';
 import { safeHaptics } from '@/lib/utils';
-import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { useCardSurfaceStyle } from '@/components/ui/cardShadow';
 
 function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
@@ -28,6 +29,7 @@ function StyleCard({
   description,
   art,
   href,
+  accent = false,
 }: {
   testID: string;
   title: string;
@@ -35,8 +37,10 @@ function StyleCard({
   description: string;
   art: ReactNode;
   href: Href;
+  accent?: boolean;
 }) {
   const router = useRouter();
+  const cardSurfaceStyle = useCardSurfaceStyle();
   return (
     <Pressable
       testID={testID}
@@ -47,21 +51,28 @@ function StyleCard({
         safeHaptics('selection');
         router.push(href);
       }}
-      style={({ pressed }) => [
-        CARD_SHADOW,
-        { borderCurve: 'continuous', opacity: pressed ? 0.85 : 1 },
-      ]}
-      className="flex-row items-center gap-4 rounded-[22px] bg-secondarySystemGroupedBackground p-4"
+      style={({ pressed }) => [cardSurfaceStyle, { opacity: pressed ? 0.85 : 1 }]}
+      className="flex-row items-center gap-4 p-4"
     >
       <View
         style={{ borderCurve: 'continuous' }}
-        className="h-[88px] w-[88px] items-center justify-center rounded-[22px] bg-link/10"
+        className={`h-[76px] w-[76px] items-center justify-center rounded-[12px] border ${
+          accent
+            ? 'border-accent-solid/25 bg-accent-solid/10'
+            : 'border-brand-border bg-brand-surface'
+        }`}
       >
         {art}
       </View>
       <View className="min-w-0 flex-1 gap-[3px]">
-        <Text className="text-[19px] font-semibold text-label">{title}</Text>
-        {detail ? <Text className="text-[14px] font-medium text-link">{detail}</Text> : null}
+        <Text className="text-[18px] font-semibold text-label">{title}</Text>
+        {detail ? (
+          <Text
+            className={`text-[14px] font-medium ${accent ? 'text-accent-text' : 'text-brand-text'}`}
+          >
+            {detail}
+          </Text>
+        ) : null}
         <Text className="text-[14px] leading-[19px] text-secondaryLabel">{description}</Text>
       </View>
       <SystemIcon name="chevron.right" mdName="ChevronRight" size={14} color="tertiaryLabel" />
@@ -99,19 +110,25 @@ export default function MyStyleScreen() {
 
   return (
     <View className="flex-1 bg-systemBackground">
-      {/* The same centred title bar as the other tabs, fixed at the top. */}
-      <TabScreenHeader title="My Style" />
+      <TabScreenHeader
+        left={
+          <Text
+            accessibilityRole="header"
+            numberOfLines={2}
+            className="text-[14px] font-medium text-secondaryLabel"
+          >
+            Teach OpenWhispr to write like you.
+          </Text>
+        }
+        right={<AccountAvatarButton />}
+      />
       <ScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={{ paddingTop: 8, paddingBottom: insets.bottom + 120 }}
+        contentContainerStyle={{ paddingTop: 12, paddingBottom: insets.bottom + 120 }}
       >
         <View className="px-4" style={readableColumn}>
-          <Text className="px-1 text-[15px] text-secondaryLabel">
-            Teach OpenWhispr to write like you.
-          </Text>
-
-          <View className="mt-4 gap-3">
+          <View className="gap-3">
             <StyleCard
               testID="my-style-dictionary"
               title="Dictionary"
@@ -136,6 +153,7 @@ export default function MyStyleScreen() {
                 description="Choose how you sound"
                 art={<StyleArt />}
                 href="/(tabs)/(dictionary)/style"
+                accent
               />
             ) : null}
           </View>

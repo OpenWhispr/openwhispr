@@ -1,9 +1,10 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { BRAND_GRADIENT, CHAT_COLORS } from '@/config/colors';
+import { BRAND_GRADIENT } from '@/config/colors';
+import { getChatColorsForScheme, useThemePalette } from '@/hooks/useThemePalette';
 
-export const COMPOSER_BUTTON_SIZE = 40;
-export const COMPOSER_BUTTON_RADIUS = 13;
+export const COMPOSER_BUTTON_SIZE = 38;
+export const COMPOSER_BUTTON_RADIUS = COMPOSER_BUTTON_SIZE / 2;
 const RING_WIDTH = 3;
 
 interface ChatGradientButtonProps {
@@ -22,6 +23,8 @@ export function ChatGradientButton({
   active = false,
   children,
 }: ChatGradientButtonProps): React.JSX.Element {
+  const { scheme } = useThemePalette();
+  const chatColors = getChatColorsForScheme(scheme);
   return (
     <Pressable
       accessibilityRole="button"
@@ -33,11 +36,16 @@ export function ChatGradientButton({
       style={disabled ? styles.disabled : undefined}
     >
       {/* Drawn outside the button, so the ring doesn't move it. */}
-      {active ? <View pointerEvents="none" style={styles.ring} /> : null}
+      {active ? (
+        <View
+          pointerEvents="none"
+          style={[styles.ring, { borderColor: chatColors.listeningRing }]}
+        />
+      ) : null}
       <LinearGradient
         colors={BRAND_GRADIENT}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
         style={styles.fill}
       >
         {children}
@@ -65,6 +73,5 @@ const styles = StyleSheet.create({
     borderRadius: COMPOSER_BUTTON_RADIUS + RING_WIDTH,
     borderCurve: 'continuous',
     borderWidth: RING_WIDTH,
-    borderColor: CHAT_COLORS.listeningRing,
   },
 });

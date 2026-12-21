@@ -9,12 +9,13 @@ import { useConfigToggle } from '@/hooks/useConfigToggle';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { getDictationAgentName, isDictationAgentEnabled } from '@/lib/dictationAgent';
 import { safeHaptics } from '@/lib/utils';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 
 const DEFAULT_AGENT_NAME = 'OpenWhispr';
 
 export function DictationAgentScreen(): React.JSX.Element {
+  const { palette } = useThemePalette();
   const config = useConfigStore((state) => state.config);
   const updateConfig = useConfigStore((state) => state.updateConfig);
   const activeMode = useProcessingModeStore((state) => state.activeMode);
@@ -101,7 +102,7 @@ export function DictationAgentScreen(): React.JSX.Element {
               onBlur={commitName}
               onSubmitEditing={commitName}
               placeholder={DEFAULT_AGENT_NAME}
-              placeholderTextColor={iosColor('tertiaryLabel')}
+              placeholderTextColor={palette.textTertiary}
               autoCapitalize="words"
               autoCorrect={false}
               returnKeyType="done"

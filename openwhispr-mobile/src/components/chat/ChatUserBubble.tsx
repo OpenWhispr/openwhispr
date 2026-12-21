@@ -12,8 +12,8 @@ export function ChatUserBubble({ text }: ChatUserBubbleProps): React.JSX.Element
     <View className="max-w-[84%] self-end overflow-hidden" style={styles.bubble}>
       <LinearGradient
         colors={BRAND_GRADIENT}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
         style={styles.padding}
       >
         <Text className="text-[16px] leading-[22px] text-white" selectable>

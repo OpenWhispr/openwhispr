@@ -1,28 +1,30 @@
 import React from 'react';
-import { PlatformColor, type ColorValue } from 'react-native';
 import { Image } from 'expo-image';
 import * as LucideIcons from 'lucide-react-native';
-import { BRAND } from '@/config/colors';
+import { resolveTokenColor, useThemePalette } from '@/hooks/useThemePalette';
 
 const IS_IOS = process.env.EXPO_OS === 'ios';
 
-const TOKEN_COLORS = {
-  label: 'label',
-  secondaryLabel: 'secondaryLabel',
-  tertiaryLabel: 'tertiaryLabel',
-  quaternaryLabel: 'quaternaryLabel',
-  link: 'link',
-  separator: 'separator',
-  systemRed: 'systemRed',
-  systemGreen: 'systemGreen',
-  systemBlue: 'systemBlue',
-} as const;
-
-const LITERAL_COLORS = {
-  brand: BRAND,
-} as const;
-
-export type SystemIconColor = keyof typeof TOKEN_COLORS | keyof typeof LITERAL_COLORS | string;
+export type SystemIconColor =
+  | 'label'
+  | 'secondaryLabel'
+  | 'tertiaryLabel'
+  | 'quaternaryLabel'
+  | 'systemBackground'
+  | 'link'
+  | 'separator'
+  | 'brand'
+  | 'systemRed'
+  | 'systemGreen'
+  | 'systemBlue'
+  | 'systemOrange'
+  | 'systemPurple'
+  | 'accentSolid'
+  | 'brandText'
+  | 'greenSolid'
+  | 'redSolid'
+  | 'amberSolid'
+  | string;
 export type LucideIconName = keyof typeof LucideIcons;
 
 type SystemIconProps = {
@@ -32,24 +34,12 @@ type SystemIconProps = {
   color?: SystemIconColor;
 };
 
-function resolveColor(color?: SystemIconColor): ColorValue | undefined {
-  if (!color) return undefined;
-  if (color in TOKEN_COLORS) return PlatformColor(TOKEN_COLORS[color as keyof typeof TOKEN_COLORS]);
-  if (color in LITERAL_COLORS) return LITERAL_COLORS[color as keyof typeof LITERAL_COLORS];
-  return color;
-}
-
 export function SystemIcon({ name, mdName, size = 18, color = 'label' }: SystemIconProps) {
-  const tint = resolveColor(color);
+  const { palette, scheme } = useThemePalette();
+  const tint = color ? (resolveTokenColor(color, scheme) ?? color) : undefined;
 
   if (IS_IOS) {
-    return (
-      <Image
-        source={`sf:${name}`}
-        style={{ width: size, height: size }}
-        tintColor={tint as string | undefined}
-      />
-    );
+    return <Image source={`sf:${name}`} style={{ width: size, height: size }} tintColor={tint} />;
   }
 
   if (!mdName) {
@@ -61,5 +51,5 @@ export function SystemIcon({ name, mdName, size = 18, color = 'label' }: SystemI
     size?: number;
     color?: string;
   }>;
-  return <LucideIcon size={size} color={(tint as string | undefined) ?? '#000'} />;
+  return <LucideIcon size={size} color={tint ?? palette.textPrimary} />;
 }
