@@ -116,9 +116,13 @@ extension TypingTests {
     _ = gesture.began(at: origin, time: 0)
     check("trackpad: commitPendingSpace types a pending space", gesture.commitPendingSpace() == .typeSpace)
     check("trackpad: moving after rollover does nothing", gesture.moved(to: CGPoint(x: 105, y: 20), time: hold + 0.1) == .none && !gesture.isTracking)
-    check("trackpad: cancelling after rollover does nothing", gesture.cancelled() == .none)
-    check("trackpad: lifting after rollover does not type a second space", gesture.ended(at: origin, time: 0.1) == .none)
     check("trackpad: hold timer after rollover does not start trackpad", gesture.holdTimerFired(time: hold) == .none)
+    check("trackpad: lifting after rollover does not type a second space", gesture.ended(at: origin, time: 0.1) == .none)
+
+    gesture = TrackpadGesture()
+    _ = gesture.began(at: origin, time: 0)
+    _ = gesture.commitPendingSpace()
+    check("trackpad: cancelling after rollover does nothing", gesture.cancelled() == .none)
 
     gesture = TrackpadGesture()
     _ = gesture.began(at: origin, time: 0)

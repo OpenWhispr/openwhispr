@@ -285,6 +285,62 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       "short field emptied to '' does not over-delete from lagging proxy (delta=\(shortProxy.deletes - beforeEmptyChunk))",
       shortBoard.uiTestSessionTail == "" && shortProxy.deletes == beforeEmptyChunk + 1
     )
+
+    // Multi-paragraph field: resync starting with "\n" marks tailTruncated so draining the
+    // current paragraph falls back to the proxy's previous paragraph.
+    let (multiBoard, multiProxy, _) = makeTypingKeyboard()
+    multiProxy.documentContextBeforeInput = "\nHi"
+    multiBoard.uiTestBackdateLastKeystroke(by: 0.5)
+    multiBoard.touchTestTextDidChange()
+    multiBoard.touchTestTapDelete()
+    multiBoard.touchTestTapDelete()
+    multiBoard.touchTestTapDelete()
+    multiProxy.documentContextBeforeInput = "Prior word"
+    let deletesBeforeFallback = multiProxy.deletes
+    multiBoard.touchTestDeleteWordChunk()
+    checks.check(
+      "multi-paragraph drained tail falls back to host proxy for word-chunk delete (delta=\(multiProxy.deletes - deletesBeforeFallback))",
+      multiProxy.deletes == deletesBeforeFallback + 4
+    )
+
+    // Chat Send clears the field within 0.40s: deferred fieldSyncTimer resync restores Shift ON.
+    let (chatBoard, chatProxy, _) = makeTypingKeyboard()
+    chatBoard.uiTestType("Hello")
+    let shiftAfterType = chatBoard.touchTestShift
+    chatProxy.documentContextBeforeInput = ""
+    chatProxy.hasText = false
+    chatBoard.touchTestTextDidChange()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.48))
+    checks.check(
+      "chat send clearing field within settle window restores Shift after deferred resync (before=\(shiftAfterType), after=\(chatBoard.touchTestShift), tail=\(chatBoard.uiTestSessionTail ?? "nil"))",
+      !shiftAfterType && chatBoard.touchTestShift && chatBoard.uiTestSessionTail == ""
+    )
+
+    // Double-space period and smart quotes read live session.tail even when host proxy lags.
+    let (liveBoard, liveProxy, _) = makeTypingKeyboard()
+    liveBoard.uiTestType("Hello ")
+    liveProxy.documentContextBeforeInput = "Hello" // lagging proxy missing the trailing space
+    let openingQuote = liveBoard.touchTestQuote("\"")
+    liveBoard.uiTestType(" ")
+    checks.check(
+      "smart quotes and double-space period use live session buffer over lagging proxy (quote=\(openingQuote ?? "nil"), tail=\(liveBoard.uiTestSessionTail ?? "nil"))",
+      openingQuote == "\u{201C}" && liveBoard.uiTestSessionTail == "Hello. "
+    )
+
+    // Trackpad crossing a paragraph boundary (trackpadLeftKnownText) resyncs from proxy on end.
+    let (tpBoard, tpProxy, _) = makeTypingKeyboard()
+    tpBoard.uiTestType("Hi")
+    let tpStart = CGPoint(x: 200, y: 250)
+    tpBoard.uiTestTrackpad { $0.began(at: tpStart, time: 0) }
+    tpBoard.uiTestTrackpad { $0.holdTimerFired(time: TrackpadGesture.holdThreshold) }
+    tpBoard.uiTestTrackpad { $0.moved(to: CGPoint(x: 200 - 27, y: 250), time: TrackpadGesture.holdThreshold + 0.1) }
+    tpBoard.uiTestTrackpad { $0.moved(to: CGPoint(x: 200 - 45, y: 250), time: TrackpadGesture.holdThreshold + 0.2) }
+    tpProxy.documentContextBeforeInput = "Previous paragraph"
+    tpBoard.uiTestTrackpad { $0.ended(at: CGPoint(x: 155, y: 250), time: TrackpadGesture.holdThreshold + 0.3) }
+    checks.check(
+      "trackpad crossing paragraph boundary resyncs session tail on end (\(tpBoard.uiTestSessionTail ?? "nil"))",
+      tpBoard.uiTestSessionTail == "Previous paragraph"
+    )
   }
 
   // "Other" language: the keyboard has no word list for it, so it leaves the text alone.
@@ -451,12 +507,46 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     } else {
       checks.check("Hel offers a word (got \(keyboard.uiTestSuggestions.map(\.text)))", false)
     }
-    let (emojiKeyboard, _, _) = makeTypingKeyboard()
+    let (emojiKeyboard, emojiProxy, _) = makeTypingKeyboard()
     emojiKeyboard.uiTestType("Pizza")
     checks.check(
       "a word with an emoji offers it (\(emojiKeyboard.uiTestSuggestions.map(\.text)))",
       emojiKeyboard.uiTestSuggestions.contains { $0.kind == .emoji && $0.text == "🍕" }
     )
+    // Picking an emoji suggestion while Space is pending commits the space first ("Pizza 🍕").
+    if let emojiIdx = emojiKeyboard.uiTestSuggestions.firstIndex(where: { $0.kind == .emoji && $0.text == "🍕" }) {
+      emojiKeyboard.touchTestStartPendingSpaceWithTimer()
+      emojiKeyboard.uiTestPick(emojiIdx)
+      checks.check(
+        "picking emoji suggestion with pending space keeps the word and space (\(emojiProxy.documentContextBeforeInput ?? "nil"))",
+        emojiProxy.documentContextBeforeInput == "Pizza 🍕" && !emojiKeyboard.touchTestHasTrackpadTimer
+      )
+    }
+    // Picking a suggestion while text is selected returns early without mutating rollover state.
+    let (selBoard, selProxy, _) = makeTypingKeyboard()
+    selBoard.uiTestType("Hel")
+    selBoard.touchTestStartPendingSpaceWithTimer()
+    selProxy.selectedText = "world"
+    if !selBoard.uiTestSuggestions.isEmpty {
+      selBoard.uiTestPick(0)
+      checks.check(
+        "suggestion pick with non-empty selection does not discard pending space (\(selProxy.documentContextBeforeInput ?? "nil"), timer=\(selBoard.touchTestHasTrackpadTimer))",
+        selProxy.documentContextBeforeInput == "Hel" && selBoard.touchTestHasTrackpadTimer
+      )
+    }
+    selBoard.viewWillDisappear(false)
+    let (selLetterBoard, selLetterProxy, _) = makeTypingKeyboard()
+    selLetterBoard.uiTestType("He")
+    selLetterBoard.touchTestPressLetter(15)
+    selLetterProxy.selectedText = "world"
+    if !selLetterBoard.uiTestSuggestions.isEmpty {
+      selLetterBoard.uiTestPick(0)
+      checks.check(
+        "suggestion pick with non-empty selection does not commit held letter (\(selLetterProxy.documentContextBeforeInput ?? "nil"), held=\(selLetterBoard.touchTestHeldLetterCount))",
+        selLetterProxy.documentContextBeforeInput == "He" && selLetterBoard.touchTestHeldLetterCount == 1
+      )
+    }
+    selLetterBoard.viewWillDisappear(false)
   }
 
   // Row style: the bar has its own row; the keyboard is taller and the pill never shrinks.

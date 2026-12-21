@@ -371,8 +371,8 @@ private extension KeyboardViewController {
   func touchTestTapLetter(_ index: Int) { handleCharacterKeyTapped(characterButtons[index]) }
   /// A finger going down on a letter key, then its lift (inside) or its loss (outside, cancelled).
   func touchTestPressLetter(_ index: Int) { handleCharacterKeyDown(characterButtons[index]) }
-  func touchTestLiftLetter(_ index: Int) {
-    handleCharacterKeyTapped(characterButtons[index])
+  func touchTestLiftLetter(_ index: Int, with event: UIEvent? = nil) {
+    handleCharacterKeyTapped(characterButtons[index], forEvent: event)
     handleCharacterKeyReleased(characterButtons[index])
   }
   func touchTestLoseLetter(_ index: Int) { handleCharacterKeyReleased(characterButtons[index]) }
@@ -381,6 +381,14 @@ private extension KeyboardViewController {
   func touchTestLetterActions(for event: UIControl.Event) -> [String] {
     characterButtons.first?.actions(forTarget: self, forControlEvent: event) ?? []
   }
+  func touchTestShiftActions(for event: UIControl.Event) -> [String] {
+    shiftButton?.actions(forTarget: self, forControlEvent: event) ?? []
+  }
+  func touchTestPressShift() { if let key = shiftButton { handleShiftDown(key) } }
+  func touchTestLiftShift(with event: UIEvent? = nil) {
+    handleShiftTapped(shiftButton, forEvent: event)
+  }
+  func touchTestReleaseShiftOutside() { if let key = shiftButton { handleShiftReleased(key) } }
   private var touchTestDeleteKey: KeyButton? {
     func find(_ view: UIView) -> KeyButton? {
       if let key = view as? KeyButton, key.accessibilityLabel == "delete" { return key }
@@ -411,11 +419,14 @@ private extension KeyboardViewController {
     stopDeleteRepeating()
     deleteRepeatCount = count
     performRepeatingDelete()
-    let remaining = deleteRepeatTimer.map { $0.fireDate.timeIntervalSinceNow }
+    let interval = deleteRepeatTimer != nil ? lastDeleteRepeatInterval : nil
     stopDeleteRepeating()
-    return remaining
+    return interval
   }
+  var touchTestHasDeleteRepeatTimer: Bool { deleteRepeatTimer != nil }
+  var touchTestHasSuggestionRestTimer: Bool { suggestionRestTimer != nil }
   func touchTestTapShift() { handleShiftTapped() }
+  func touchTestTapPage() { handlePageKeyTapped() }
   private func touchTestNumberKey(_ output: String) -> KeyButton? {
     func find(_ view: UIView) -> KeyButton? {
       if let key = view as? KeyButton, key.output == output { return key }
@@ -427,6 +438,11 @@ private extension KeyboardViewController {
   func touchTestPressNumberKey(_ output: String) {
     if let key = touchTestNumberKey(output) { handleCharacterKeyDown(key) }
   }
+  func touchTestLiftNumberKey(_ output: String, with event: UIEvent? = nil) {
+    guard let key = touchTestNumberKey(output) else { return }
+    handleCharacterKeyTapped(key, forEvent: event)
+    handleCharacterKeyReleased(key)
+  }
   func touchTestTapNumberKey(_ output: String) {
     guard let key = touchTestNumberKey(output) else { return }
     handleCharacterKeyDown(key)
@@ -437,8 +453,7 @@ private extension KeyboardViewController {
   var touchTestIsTrackpadTracking: Bool { trackpadGesture.isTracking }
   func touchTestStartPendingSpaceWithTimer() {
     commitHeldLetters()
-    trackpadHoldTimer?.invalidate()
-    trackpadHoldTimer = nil
+    stopTrackpadHoldTimer()
     applyTrackpad(trackpadGesture.began(at: CGPoint(x: 200, y: 250), time: 0))
     let timer = Timer(timeInterval: TrackpadGesture.holdThreshold, repeats: false) { [weak self] _ in
       guard let self else { return }
@@ -449,6 +464,7 @@ private extension KeyboardViewController {
   }
   var touchTestHasTrackpadTimer: Bool { trackpadHoldTimer != nil }
   func touchTestPressReturn() { if let key = returnButton { handleOtherKeyDown(key) } }
+  func touchTestLiftReturn(with event: UIEvent? = nil) { handleReturnTapped(returnButton, forEvent: event) }
   func touchTestSetFeedback(_ feedback: KeyFeedbackGenerating) { keyFeedback = feedback }
   /// The letter's long press starting, as the accent row would open.
   func touchTestAccentHoldBegins(_ index: Int) {
@@ -457,7 +473,7 @@ private extension KeyboardViewController {
   }
   var touchTestAccentRowOpen: Bool { accentKey != nil }
   func touchTestTapReturn() { handleReturnTapped() }
-  func touchTestTapDelete() { handleBackspaceTapped(touchTestDeleteKey) }
+  func touchTestTapDelete(with event: UIEvent? = nil) { handleBackspaceTapped(touchTestDeleteKey, forEvent: event) }
   func touchTestTapMode() { handleModeKeyTapped() }
   func touchTestQuote(_ character: String) -> String? { smartQuoteSubstitution(for: character) }
   func touchTestUseDirect(_ direct: DirectDictationControlling) {
@@ -1191,19 +1207,27 @@ private enum KeyboardTouchTests {
     board.touchTestPressLetter(15)
     checks.check("rollover: a letter showing its accent row isn't typed by the next key (\(proxy.inserted))", proxy.inserted.isEmpty)
 
-    // Verify real UIControl & gesture wiring on Backspace and letter keys.
+    // Verify real UIControl & gesture wiring on Backspace, Shift, and letter keys.
     (board, proxy) = keyboard()
     checks.check(
       "wiring: backspace routes touchDown/touchUpInside/cancel and 0.42s long-press",
       board.touchTestDeleteActions(for: .touchDown) == ["handleBackspaceDown:"]
-        && board.touchTestDeleteActions(for: .touchUpInside) == ["handleBackspaceTapped:"]
+        && board.touchTestDeleteActions(for: .touchUpInside) == ["handleBackspaceTapped:forEvent:"]
         && board.touchTestDeleteActions(for: .touchUpOutside) == ["handleBackspaceReleased:"]
         && board.touchTestDeleteActions(for: .touchCancel) == ["handleBackspaceReleased:"]
         && board.touchTestDeleteLongPressDuration == 0.42
     )
     checks.check(
+      "wiring: shift routes touchDown/touchUpInside/cancel for chording",
+      board.touchTestShiftActions(for: .touchDown) == ["handleShiftDown:"]
+        && board.touchTestShiftActions(for: .touchUpInside) == ["handleShiftTapped:forEvent:"]
+        && board.touchTestShiftActions(for: .touchUpOutside) == ["handleShiftReleased:"]
+        && board.touchTestShiftActions(for: .touchCancel) == ["handleShiftReleased:"]
+    )
+    checks.check(
       "wiring: character keys separate dragExit/dragEnter from terminal release",
-      board.touchTestLetterActions(for: .touchDragExit) == ["handleCharacterKeyDragExit:"]
+      board.touchTestLetterActions(for: .touchUpInside) == ["handleCharacterKeyTapped:forEvent:", "handleCharacterKeyReleased:"]
+        && board.touchTestLetterActions(for: .touchDragExit) == ["handleCharacterKeyDragExit:"]
         && board.touchTestLetterActions(for: .touchDragEnter) == ["handleCharacterKeyDragEnter:"]
         && board.touchTestLetterActions(for: .touchUpOutside) == ["handleCharacterKeyReleased:"]
     )
@@ -1265,42 +1289,131 @@ private enum KeyboardTouchTests {
     proxy.documentContextBeforeInput = "Hello"
     board.viewWillAppear(false)
     board.touchTestStartPendingSpaceWithTimer()
-    board.touchTestTapShift()
+    board.touchTestPressShift()
     board.touchTestPressLetter(15)
-    board.touchTestLiftLetter(15)
+    board.touchTestLiftShift(with: TestTouchEvent())
+    board.touchTestLiftLetter(15, with: TestTouchEvent())
     board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: 0.08) }
     checks.check(
       "rollover: space-to-shift keeps shift on for the next word (\(proxy.documentContextBeforeInput ?? "nil"))",
       proxy.documentContextBeforeInput == "Hello H"
     )
 
-    // Rolling from Space into a digit on 123 after typing a symbol returns cleanly to letters without staging the hidden digit.
+    // Chording Shift + letter mid-sentence capitalises the chorded letter, not the one after it.
+    // QWERTY indexes: w 1, o 8.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "hello "
+    board.viewWillAppear(false)
+    let chordTouch = TestTouchEvent()
+    board.touchTestPressShift()
+    board.touchTestPressLetter(1)
+    board.touchTestLiftShift(with: chordTouch)
+    board.touchTestLiftLetter(1, with: chordTouch)
+    board.touchTestPressLetter(8)
+    board.touchTestLiftLetter(8, with: chordTouch)
+    checks.check(
+      "rollover: shift+letter chording capitalises the held letter (\(proxy.documentContextBeforeInput ?? "nil"))",
+      proxy.documentContextBeforeInput == "hello Wo"
+    )
+
+    // Rolling from Space into a digit on 123 after typing a symbol returns cleanly to letters
+    // without staging or typing the hidden digit on physical touch-up.
     (board, proxy) = keyboard()
     proxy.tracksText = true
     board.touchTestTapMode()
     board.touchTestTapNumberKey("5")
     board.touchTestStartPendingSpaceWithTimer()
     board.touchTestPressNumberKey("6")
+    board.touchTestLiftNumberKey("6", with: TestTouchEvent())
     checks.check(
-      "rollover: space-to-symbol returning to letters does not stage hidden symbol (letters=\(board.uiTestIsLettersMode), held=\(board.touchTestHeldLetterCount), text=\(proxy.documentContextBeforeInput ?? "nil"))",
+      "rollover: space-to-symbol returning to letters does not stage or type hidden symbol (letters=\(board.uiTestIsLettersMode), held=\(board.touchTestHeldLetterCount), text=\(proxy.documentContextBeforeInput ?? "nil"))",
       board.uiTestIsLettersMode && board.touchTestHeldLetterCount == 0 && proxy.documentContextBeforeInput == "5 "
     )
 
-    // Active trackpad mode blocks stray second-finger key touches.
+    // Rolling from Space or apostrophe into ABC or #+= on 123 does not double-flip layoutMode.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    board.touchTestTapMode()
+    board.touchTestTapNumberKey("5")
+    board.touchTestStartPendingSpaceWithTimer()
+    board.touchTestTapMode()
+    checks.check(
+      "rollover: space-to-ABC on 123 stays on letters without flipping back (letters=\(board.uiTestIsLettersMode), text=\(proxy.documentContextBeforeInput ?? "nil"))",
+      board.uiTestIsLettersMode && proxy.documentContextBeforeInput == "5 "
+    )
+    board.touchTestTapMode()
+    board.touchTestTapNumberKey("5")
+    board.touchTestStartPendingSpaceWithTimer()
+    board.touchTestTapPage()
+    checks.check(
+      "rollover: space-to-#+= on 123 stays on letters without flipping back (letters=\(board.uiTestIsLettersMode), text=\(proxy.documentContextBeforeInput ?? "nil"))",
+      board.uiTestIsLettersMode && proxy.documentContextBeforeInput == "5 5 "
+    )
+    board.touchTestTapMode()
+    board.touchTestPressNumberKey("'")
+    board.touchTestTapMode()
+    checks.check(
+      "rollover: apostrophe-to-ABC on 123 stays on letters without flipping back (letters=\(board.uiTestIsLettersMode))",
+      board.uiTestIsLettersMode && (proxy.documentContextBeforeInput?.hasSuffix("\u{2018}") == true || proxy.documentContextBeforeInput?.hasSuffix("'") == true)
+    )
+
+    // Active trackpad mode blocks stray second-finger key touches, accent holds, and prevents
+    // suppressed physical touches from firing on lift after trackpad ends.
     (board, proxy) = keyboard()
     proxy.tracksText = true
     proxy.documentContextBeforeInput = "Hello"
-    board.uiTestTrackpad { $0.began(at: CGPoint(x: 200, y: 250), time: 0) }
+    board.viewWillAppear(false)
+    board.touchTestStartPendingSpaceWithTimer()
+    let hadPendingTimer = board.touchTestHasTrackpadTimer
     board.uiTestTrackpad { $0.holdTimerFired(time: TrackpadGesture.holdThreshold) }
+    let physicalTouch = TestTouchEvent()
     board.touchTestPressDelete()
     board.touchTestPressLetter(15)
-    board.touchTestLiftLetter(15)
+    board.touchTestPressShift()
+    board.touchTestPressReturn()
+    board.touchTestAccentHoldBegins(2)
     checks.check(
-      "trackpad: active tracking ignores stray backspace and letter touches (\(proxy.documentContextBeforeInput ?? "nil"))",
+      "trackpad: active tracking ignores stray backspace, letter, shift, return, and accent hold (\(proxy.documentContextBeforeInput ?? "nil"))",
       board.touchTestIsTrackpadTracking && proxy.documentContextBeforeInput == "Hello" && proxy.deletes == 0
+        && !board.touchTestAccentRowOpen && !board.touchTestShift
     )
+    // Ending trackpad and lifting those suppressed physical touches must not fire VoiceOver fallback.
+    board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: TrackpadGesture.holdThreshold + 0.1) }
+    board.touchTestLiftLetter(15, with: physicalTouch)
+    board.touchTestTapDelete(with: physicalTouch)
+    board.touchTestLiftShift(with: physicalTouch)
+    board.touchTestLiftReturn(with: physicalTouch)
+    checks.check(
+      "trackpad: lifting suppressed physical touches after trackpad end does not fire keys (\(proxy.documentContextBeforeInput ?? "nil"), deletes=\(proxy.deletes), shift=\(board.touchTestShift))",
+      proxy.documentContextBeforeInput == "Hello" && proxy.deletes == 0 && !board.touchTestShift
+    )
+
+    // Trackpad beginning stops any active backspace repeat and hides an open accent popup.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Hello"
+    board.touchTestPressLetter(2)
+    board.touchTestAccentHoldBegins(2)
+    board.touchTestDeleteLongPress(.began)
+    let repeatRunningBefore = board.touchTestHasDeleteRepeatTimer && board.touchTestDeleteIsLongPressed && board.touchTestAccentRowOpen
+    board.touchTestStartPendingSpaceWithTimer()
+    board.uiTestTrackpad { $0.holdTimerFired(time: TrackpadGesture.holdThreshold) }
+    let deletesBeforeEnd = proxy.deletes
+    board.touchTestDeleteLongPress(.ended)
+    checks.check(
+      "trackpad: beginning stops active repeat delete and hides accent popup",
+      repeatRunningBefore && !board.touchTestHasDeleteRepeatTimer && !board.touchTestDeleteIsLongPressed
+        && !board.touchTestAccentRowOpen && proxy.deletes == deletesBeforeEnd
+    )
+
+    // viewWillDisappear cancels pending timer and active trackpad without resurrecting suggestionRestTimer.
     board.viewWillDisappear(false)
-    checks.check("viewWillDisappear cancels active trackpad", !board.touchTestIsTrackpadTracking && !board.touchTestHasTrackpadTimer)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    checks.check(
+      "viewWillDisappear cancels trackpad and timer without scheduling off-screen suggestion timer",
+      hadPendingTimer && !board.touchTestIsTrackpadTracking && !board.touchTestHasTrackpadTimer && !board.touchTestHasSuggestionRestTimer
+    )
 
     // Drag-exit behavior:
     // 1. Committed key dragged out and lifted inside must not double-type.
@@ -1343,18 +1456,26 @@ private enum KeyboardTouchTests {
         && longPressed && !board.touchTestDeleteIsLongPressed
     )
 
-    // Repeat delete pauses at word-leading space (even on tick 17→18) and keeps 0.06s in hidden fields.
+    // Repeat delete schedules deterministic intervals: 0.10s ramp, 0.06s fast, 0.22s word-boundary
+    // pause (even on tick 17→18), 0.18s word-chunk, and 0.06s fallback in hidden fields.
     (board, proxy) = keyboard()
     proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Hello"
+    let rampInterval = board.touchTestRunRepeatDeleteTick(atCount: 1)
+    proxy.documentContextBeforeInput = "Hello"
+    let fastInterval = board.touchTestRunRepeatDeleteTick(atCount: 6)
     proxy.documentContextBeforeInput = "Hello a"
-    let boundaryPause = board.touchTestRunRepeatDeleteTick(atCount: 1) ?? 0
+    let boundaryPause = board.touchTestRunRepeatDeleteTick(atCount: 1)
     proxy.documentContextBeforeInput = "Hello a"
-    let tick17Pause = board.touchTestRunRepeatDeleteTick(atCount: 17) ?? 0
+    let tick17Pause = board.touchTestRunRepeatDeleteTick(atCount: 17)
+    proxy.documentContextBeforeInput = "Hello world"
+    let chunkInterval = board.touchTestRunRepeatDeleteTick(atCount: 18)
     proxy.documentContextBeforeInput = nil
-    let hiddenTick18 = board.touchTestRunRepeatDeleteTick(atCount: 18) ?? 0
+    let hiddenTick18 = board.touchTestRunRepeatDeleteTick(atCount: 18)
     checks.check(
-      "backspace repeat: pauses at word-leading space (t1=\(boundaryPause), t17=\(tick17Pause)) and stays fast in hidden fields (t18=\(hiddenTick18))",
-      boundaryPause > 0.19 && tick17Pause > 0.19 && hiddenTick18 < 0.09
+      "backspace repeat: exact intervals ramp=\(String(describing: rampInterval)), fast=\(String(describing: fastInterval)), pause1=\(String(describing: boundaryPause)), pause17=\(String(describing: tick17Pause)), chunk=\(String(describing: chunkInterval)), hidden=\(String(describing: hiddenTick18))",
+      rampInterval == 0.10 && fastInterval == 0.06 && boundaryPause == 0.22
+        && tick17Pause == 0.22 && chunkInterval == 0.18 && hiddenTick18 == 0.06
     )
 
     // Feedback (click and haptic) comes when a key is touched, as on Apple's keyboard: never
@@ -1382,12 +1503,24 @@ private enum KeyboardTouchTests {
     checks.check("feedback: delete with no touch (VoiceOver) still taps and deletes (\(feedback.taps))", feedback.taps == 6 && proxy.deletes == 2)
     let emptyField = TestTextProxy()
     emptyField.enablesReturnKeyAutomatically = true
+    emptyField.tracksText = true
     TestEnvironment.proxy = emptyField
     let greyed = KeyboardViewController.makeLaidOutKeyboard(width: 402)
     let greyedFeedback = CountingKeyFeedback()
     greyed.touchTestSetFeedback(greyedFeedback)
     greyed.touchTestPressReturn()
     checks.check("feedback: a greyed return key gives none", greyedFeedback.taps == 0 && greyedFeedback.clicks == 0)
+    // Rolling a held first character directly into Return on an auto-enabled field commits the
+    // character first so Return enables in time and submits.
+    let rolloverReturnTouch = TestTouchEvent()
+    greyed.touchTestPressLetter(15)
+    greyed.touchTestPressReturn()
+    greyed.touchTestLiftReturn(with: rolloverReturnTouch)
+    greyed.touchTestLiftLetter(15, with: rolloverReturnTouch)
+    checks.check(
+      "rollover: 1-char rollover into Return on auto-enabled field types both (\(emptyField.documentContextBeforeInput ?? "nil"))",
+      emptyField.documentContextBeforeInput == "H\n"
+    )
   }
 
   /// iOS holds back touches near the screen's edges while it checks for a system gesture;
@@ -2748,4 +2881,15 @@ final class TestLongPress: UILongPressGestureRecognizer {
     get { forcedState }
     set { forcedState = newValue }
   }
+}
+
+/// A physical-touch event whose `allTouches` is non-empty, distinguishing finger lifts from
+/// touch-free VoiceOver/Switch Control activations.
+final class TestTouchEvent: UIEvent {
+  private let syntheticTouches: Set<UITouch>
+  init(touches: Set<UITouch> = [UITouch()]) {
+    syntheticTouches = touches
+    super.init()
+  }
+  override var allTouches: Set<UITouch>? { syntheticTouches }
 }

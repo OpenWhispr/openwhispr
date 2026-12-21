@@ -555,7 +555,7 @@ final class TypingSession {
     // The host can return the entire paragraph even though we kept only its trailing text.
     if tail.count >= Self.tailLimit, before.suffix(Self.tailLimit) == tail.suffix(Self.tailLimit) { return }
     reset()
-    tailTruncated = before.count > TypingSession.tailLimit
+    tailTruncated = before.count > TypingSession.tailLimit || before.first?.isNewline == true
     tail = String(before.suffix(TypingSession.tailLimit))
     tailPoints = [CGPoint?](repeating: nil, count: tail.count)
   }

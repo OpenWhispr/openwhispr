@@ -134,20 +134,34 @@ extension TypingTests {
       splitSession.replacements = ["omw": "On my way!"]
       var replDoc = BenchDocument()
       for ch in "omw " { replDoc.apply(splitSession.insert(String(ch))) }
-      if let replUndo = splitSession.backspace() { replDoc.apply(replUndo) }
-      check("backspace still undoes multi-word text replacements (\(replDoc.text))", replDoc.text == "omw ")
+      let expandedRepl = replDoc.text
+      let replUndo = splitSession.backspace()
+      if let replUndo { replDoc.apply(replUndo) }
+      check(
+        "backspace still undoes multi-word text replacements (\(expandedRepl) → \(replDoc.text))",
+        expandedRepl == "On my way! " && replUndo != nil && replDoc.text == "omw "
+      )
       // "." + letter domain reversion still works for missed-space splits ("withthis.com").
       splitSession.reset()
       var domainDoc = BenchDocument()
-      for ch in "withthis.com " { domainDoc.apply(splitSession.insert(String(ch))) }
-      check("missed-space split before full stop still reverts on following letter (\(domainDoc.text))", domainDoc.text == "withthis.com ")
-      // tailTruncated tracks whether `tail` was trimmed from a long document.
+      for ch in "withthis." { domainDoc.apply(splitSession.insert(String(ch))) }
+      let splitBeforeDotLetter = domainDoc.text
+      for ch in "com " { domainDoc.apply(splitSession.insert(String(ch))) }
+      check(
+        "missed-space split before full stop still reverts on following letter (\(splitBeforeDotLetter) → \(domainDoc.text))",
+        splitBeforeDotLetter == "with this." && domainDoc.text == "withthis.com "
+      )
+      // tailTruncated tracks whether `tail` was trimmed from a long or multi-paragraph document.
       splitSession.resync(before: "Short text")
       check("short resync leaves tailTruncated false", !splitSession.tailTruncated)
+      splitSession.resync(before: "\nSecond paragraph")
+      check("newline-prefixed resync sets tailTruncated true", splitSession.tailTruncated)
       splitSession.resync(before: String(repeating: "a", count: 300))
       check("long resync sets tailTruncated true", splitSession.tailTruncated)
       splitSession.reset()
       check("reset clears tailTruncated", !splitSession.tailTruncated)
+      for _ in 0..<485 { _ = splitSession.insert("a") }
+      check("inserting past 2x tailLimit trims tail and sets tailTruncated true", splitSession.tailTruncated)
     }
     // A letter straight after the full stop: an address or abbreviation, not a sentence end.
     check("a correction before a full stop is undone when a letter follows", typed("I asked i.e. him ") .hasPrefix("I asked i.e."))
