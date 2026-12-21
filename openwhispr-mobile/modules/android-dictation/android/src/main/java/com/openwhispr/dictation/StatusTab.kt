@@ -1,6 +1,5 @@
 package com.openwhispr.dictation
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
@@ -52,13 +51,95 @@ private class TabGlyph(context: Context) : View(context) {
   }
 }
 
-/** What a status tab says: its words, and at most one brand-blue action. */
+/** Concentric 32 dp circular icon badge at the trailing end of the 40 dp status tab (16 dp + 4 dp = 20 dp). */
+private class TabActionBadge(context: Context) : FrameLayout(context) {
+  private val glyph = TabActionGlyph(context)
+  var icon: TabActionIcon
+    get() = glyph.icon
+    set(value) { glyph.icon = value }
+
+  init {
+    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    clipChildren = false; clipToPadding = false
+    BubbleColors.themed(this) {
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(BubbleColors.brandTint)
+      }
+    }
+    addView(glyph, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+  }
+
+  /** Crisp ease-out settle on the inner glyph while the 32 dp concentric circle stays steady. */
+  fun pop() = glyph.pop()
+}
+
+private class TabActionGlyph(context: Context) : View(context) {
+  private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+  }
+  private val backSheet = Path()
+  private val checkPath = Path()
+  var icon: TabActionIcon = TabActionIcon.COPY
+    set(value) { if (field != value) { field = value; invalidate() } }
+
+  init {
+    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    BubbleColors.themed(this) { stroke.color = BubbleColors.brand }
+  }
+
+  fun pop() {
+    animate().cancel()
+    if (BubbleMotion.reduced(context)) { scaleX = 1f; scaleY = 1f; alpha = 1f; return }
+    scaleX = 0.92f; scaleY = 0.92f; alpha = 0f
+    animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).setInterpolator(BubbleMotion.easeOut).start()
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    val w = width.toFloat(); val h = height.toFloat()
+    // 15 dp glyph inside the 32 dp circle, drawn on a 24-unit grid to match the Lucide strokes.
+    val glyphSize = minOf(w, h) * 15f / 32f
+    val ox = (w - glyphSize) / 2f; val oy = (h - glyphSize) / 2f
+    val u = glyphSize / 24f
+    when (icon) {
+      TabActionIcon.COPY -> {
+        stroke.strokeWidth = 1.85f * u
+        val cr = 2.4f * u
+        canvas.drawRoundRect(ox + 9f * u, oy + 9f * u, ox + 20f * u, oy + 20f * u, cr, cr, stroke)
+        backSheet.reset()
+        backSheet.moveTo(ox + 5f * u, oy + 15f * u)
+        backSheet.lineTo(ox + 4.4f * u, oy + 15f * u)
+        backSheet.cubicTo(ox + 3.63f * u, oy + 15f * u, ox + 3f * u, oy + 14.37f * u, ox + 3f * u, oy + 13.6f * u)
+        backSheet.lineTo(ox + 3f * u, oy + 4.4f * u)
+        backSheet.cubicTo(ox + 3f * u, oy + 3.63f * u, ox + 3.63f * u, oy + 3f * u, ox + 4.4f * u, oy + 3f * u)
+        backSheet.lineTo(ox + 13.6f * u, oy + 3f * u)
+        backSheet.cubicTo(ox + 14.37f * u, oy + 3f * u, ox + 15f * u, oy + 3.63f * u, ox + 15f * u, oy + 4.4f * u)
+        backSheet.lineTo(ox + 15f * u, oy + 5f * u)
+        canvas.drawPath(backSheet, stroke)
+      }
+      TabActionIcon.COPIED_CHECK -> {
+        stroke.strokeWidth = 2.1f * u
+        checkPath.reset()
+        checkPath.moveTo(ox + 5.5f * u, oy + 12.5f * u)
+        checkPath.lineTo(ox + 10f * u, oy + 17f * u)
+        checkPath.lineTo(ox + 18.5f * u, oy + 7.5f * u)
+        canvas.drawPath(checkPath, stroke)
+      }
+    }
+  }
+}
+
+/** What a status tab says: its words, and at most one brand-blue action (text or concentric icon badge). */
 data class TabMessage(
   val label: CharSequence,
   val action: CharSequence? = null,
   val onAction: (() -> Unit)? = null,
-  /** Tapping the words themselves (Saved opens the text from either). */
+  /** Tapping the words themselves (Saved copies the text from either). */
   val onLabel: (() -> Unit)? = null,
+  /** Concentric 32 dp icon badge in place of a text action (Saved's Copy icon and Copied's ✓). */
+  val actionIcon: TabActionIcon? = null,
+  /** Spoken name for [actionIcon], announced with [label] by TalkBack. */
+  val actionDescription: CharSequence? = null,
   /** Whether it leaves by itself after [holdMs]; "Still writing…" stays until the words land. */
   val leaves: Boolean = true,
   /** Grey words, for a settled state such as the Dictionary's "Won't learn “Synty”" after Undo. */
@@ -75,7 +156,7 @@ data class TabMessage(
  * The status tab beside the bubble (Variant 1, V1/Status tab): its own small white pill with the
  * glass edge, 40 dp tall at every bubble size, 8 dp from the bubble's edge, mirrored when docked left.
  * It slides 16 dp toward the middle of the screen and fades in (240 ms ease-out, a light tick), stays
- * 4 s (longer while a finger is on it), then slides back and fades (200 ms ease-in). It never touches
+ * 4 s (longer while a finger is on it), then slides back and fades (180 ms ease-out). It never touches
  * or resizes the bubble, and never takes focus.
  *
  * Shared by the dictation messages and the Dictionary's "Learned" tab: both call [show] with the
@@ -87,16 +168,19 @@ class StatusTab(private val context: Context, private val windows: OverlayWindow
   private var pill: LinearLayout? = null
   private var label: TextView? = null
   private var action: TextView? = null
+  private var badge: TabActionBadge? = null
   private val params = overlayParams()
   private var anchor = Rect()
   private var dockRight = true
   private var touching = false
+  private var pressedScale = false
   private var shownAt = 0L
   private var releasedAt: Long? = null
   private var message: TabMessage? = null
   private var onGone: (() -> Unit)? = null
-  /** Leaving by itself (4 s untouched) is the only way [onGone] runs; an action or [hide] doesn't. */
-  private val leave = Runnable { val gone = onGone; hide(); gone?.invoke() }
+  private var pendingRemoved: (() -> Unit)? = null
+  /** Leaving by itself (untouched) is the only way [onGone] runs, once the 180 ms exit finishes; an action or [hide] doesn't. */
+  private val leave = Runnable { val gone = onGone; hide(onRemoved = gone) }
 
   /** Size & look's see-through, which the bubble's status follows too. */
   var opacity = 1f
@@ -111,20 +195,28 @@ class StatusTab(private val context: Context, private val windows: OverlayWindow
 
   /**
    * Slides the tab out beside [bubble] (screen coordinates of the bubble's visible circle). A tab
-   * already out changes its words in place. [gone] runs only if it leaves by itself.
+   * already out changes its words in place; an exiting tab reverses cleanly from its current frame.
+   * [gone] runs only if it leaves by itself.
    */
   fun show(next: TabMessage, bubble: Rect, right: Boolean, gone: (() -> Unit)? = null) {
-    val replacing = message != null && window?.isAttachedToWindow == true
+    handler.removeCallbacks(leave)
+    pendingRemoved = null
+    val previousIcon = message?.actionIcon
+    val wasShowing = message != null
+    val attached = window?.isAttachedToWindow == true
+    if (attached && !wasShowing) {
+      pill?.animate()?.withEndAction(null)?.cancel()
+    }
     message = next; onGone = gone; anchor = Rect(bubble); dockRight = right
-    if (!replacing) build()
-    apply(next)
+    if (!attached) build()
+    apply(next, wasShowing && attached && previousIcon != null && next.actionIcon != null && previousIcon != next.actionIcon)
     place()
     // Added only once it knows where it goes, so its first frame is already beside the bubble.
-    if (!replacing) window?.let { windows.addView(it, params) }
+    if (!attached) window?.let { windows.addView(it, params) }
     shownAt = SystemClock.uptimeMillis(); releasedAt = null
     schedule()
-    pill?.announceForAccessibility(listOfNotNull(next.label, next.action).joinToString(" · "))
-    if (!replacing) slideIn()
+    pill?.announceForAccessibility(listOfNotNull(next.label, next.action ?: next.actionDescription).joinToString(" · "))
+    if (!wasShowing) slideIn(retarget = attached)
   }
 
   /** Follows the bubble when it moves or shrinks. */
@@ -135,23 +227,72 @@ class StatusTab(private val context: Context, private val windows: OverlayWindow
   }
 
   /** Slides the tab back and removes its window. */
-  fun hide(animate: Boolean = true) {
+  fun hide(animate: Boolean = true, onRemoved: (() -> Unit)? = null) {
     handler.removeCallbacks(leave)
+    pendingRemoved = onRemoved
     val view = window ?: return
     val content = pill
-    message = null; onGone = null
-    val remove = { runCatching { windows.removeView(view) }; if (window === view) { window = null; pill = null; label = null; action = null } }
-    if (!animate || content == null || !view.isAttachedToWindow) remove()
-    else content.animate().translationX(slideFrom()).alpha(0f).setDuration(200).setInterpolator(BubbleMotion.easeIn)
-      .withEndAction(remove).start()
+    val alreadyExiting = message == null
+    message = null; onGone = null; touching = false
+    if (pressedScale || (content != null && (content.scaleX != 1f || content.scaleY != 1f))) {
+      pressedScale = false
+      if (!alreadyExiting) content?.animate()?.cancel()
+      content?.scaleX = 1f; content?.scaleY = 1f
+    }
+    content?.apply { setOnClickListener(null); isClickable = false; isFocusable = false }
+    label?.apply { setOnClickListener(null); isClickable = false }
+    action?.apply { setOnClickListener(null); isClickable = false }
+    val remove = {
+      if (message == null) {
+        val after = pendingRemoved; pendingRemoved = null
+        runCatching { windows.removeView(view) }
+        if (window === view) { window = null; pill = null; label = null; action = null; badge = null }
+        after?.invoke()
+      }
+    }
+    if (!animate || content == null || !view.isAttachedToWindow || BubbleMotion.reduced(context)) {
+      content?.animate()?.withEndAction(null)?.cancel()
+      remove()
+    } else if (!alreadyExiting) {
+      content.animate().translationX(slideFrom()).alpha(0f).setDuration(180).setInterpolator(BubbleMotion.easeOut)
+        .withEndAction(remove).start()
+    }
   }
 
   private fun slideFrom() = if (dockRight) dp(16f) else -dp(16f)
 
-  @SuppressLint("ClickableViewAccessibility")
   private fun build() {
     val holder = FrameLayout(context).apply { setPadding(room, room, room, room); clipToPadding = false; clipChildren = false; alpha = opacity }
-    val content = LinearLayout(context).apply {
+    val content = object : LinearLayout(context) {
+      // Tracks a finger across the pill and any clickable child, and gives whole-pill button press feedback.
+      override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (message == null) return false
+        when (event.actionMasked) {
+          MotionEvent.ACTION_DOWN -> {
+            touching = true; handler.removeCallbacks(leave)
+            if (isClickable && !BubbleMotion.reduced(context)) {
+              pressedScale = true
+              animate().scaleX(0.97f).scaleY(0.97f).setDuration(140).setInterpolator(BubbleMotion.easeOut).start()
+            }
+          }
+          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            touching = false; releasedAt = SystemClock.uptimeMillis()
+            if (pressedScale || scaleX != 1f || scaleY != 1f) {
+              pressedScale = false
+              animate().scaleX(1f).scaleY(1f).setDuration(110).setInterpolator(BubbleMotion.easeOut).start()
+            }
+          }
+        }
+        super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) schedule()
+        return true
+      }
+
+      override fun onDetachedFromWindow() {
+        touching = false; pressedScale = false
+        super.onDetachedFromWindow()
+      }
+    }.apply {
       orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
       BubbleColors.themed(this) {
         background = GradientDrawable().apply {
@@ -159,23 +300,17 @@ class StatusTab(private val context: Context, private val windows: OverlayWindow
         }
       }
       elevation = dp(3f)
-      setPadding(dp(12f).toInt(), 0, dp(14f).toInt(), 0)
-      // A finger on the tab keeps it out; it starts counting again when the finger lifts.
-      setOnTouchListener { _, event ->
-        when (event.actionMasked) {
-          MotionEvent.ACTION_DOWN -> { touching = true; handler.removeCallbacks(leave) }
-          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { touching = false; releasedAt = SystemClock.uptimeMillis(); schedule() }
-        }
-        false
-      }
+      setPaddingRelative(dp(12f).toInt(), 0, dp(14f).toInt(), 0)
     }
     content.addView(TabGlyph(context), LinearLayout.LayoutParams(dp(14f).toInt(), dp(14f).toInt()))
     val words = text { if (message?.muted == true) BubbleColors.secondary else BubbleColors.ink }
     content.addView(words, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT).apply { marginStart = dp(8f).toInt() })
     val button = text { BubbleColors.brand }
     content.addView(button, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT).apply { marginStart = dp(8f).toInt() })
+    val iconBadge = TabActionBadge(context)
+    content.addView(iconBadge, LinearLayout.LayoutParams(dp(32f).toInt(), dp(32f).toInt()).apply { marginStart = dp(10f).toInt() })
     holder.addView(content, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, dp(40f).toInt()))
-    window = holder; pill = content; label = words; action = button
+    window = holder; pill = content; label = words; action = button; badge = iconBadge
     // Once laid out (and whenever new words change its width), place it again from its real width.
     content.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
       if (right - left != oldRight - oldLeft && message != null) place()
@@ -189,28 +324,67 @@ class StatusTab(private val context: Context, private val windows: OverlayWindow
     maxWidth = dp(200f).toInt()
   }
 
-  private fun apply(next: TabMessage) {
+  private fun apply(next: TabMessage, popBadge: Boolean = false) {
+    val iconMode = next.actionIcon != null
+    val wholePillClickable = iconMode && next.onAction != null
     pill?.let { content ->
       val icon = next.glyph?.invoke(context) ?: TabGlyph(context)
       content.removeViewAt(0)
       content.addView(icon, 0, LinearLayout.LayoutParams(dp(14f).toInt(), dp(14f).toInt()))
       icon.visibility = if (next.plain) View.GONE else View.VISIBLE
-      content.setPadding(dp(if (next.plain) 14f else 12f).toInt(), 0, dp(14f).toInt(), 0)
+      // Concentric 4 dp trailing inset around the 32 dp circular icon badge (16 dp + 4 dp = 20 dp).
+      val endPad = if (iconMode) 4f else 14f
+      content.setPaddingRelative(dp(if (next.plain) 14f else 12f).toInt(), 0, dp(endPad).toInt(), 0)
+      content.setOnClickListener(if (wholePillClickable) View.OnClickListener { next.onAction?.invoke() } else null)
+      content.isClickable = wholePillClickable
+      content.isFocusable = wholePillClickable
+      if (!wholePillClickable && (pressedScale || content.scaleX != 1f || content.scaleY != 1f)) {
+        pressedScale = false
+        if (BubbleMotion.reduced(context)) { content.scaleX = 1f; content.scaleY = 1f }
+        else content.animate().scaleX(1f).scaleY(1f).setDuration(110).setInterpolator(BubbleMotion.easeOut).start()
+      }
+      content.contentDescription = when {
+        wholePillClickable -> listOfNotNull(next.label, next.actionDescription).joinToString(", ")
+        iconMode -> next.label
+        else -> null
+      }
+    }
+    var actionWidth = 0
+    action?.apply {
+      text = if (iconMode) "" else next.action ?: ""
+      visibility = if (iconMode || next.action == null) View.GONE else View.VISIBLE
+      val actionActs = !iconMode && next.onAction != null
+      setOnClickListener(if (actionActs) View.OnClickListener { next.onAction?.invoke() } else null)
+      isClickable = actionActs
+      // A tab action is a 40 dp target, not just its words.
+      val pad = dp(6f).toInt(); setPaddingRelative(pad, 0, pad, 0)
+      if (visibility == View.VISIBLE) {
+        measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        actionWidth = measuredWidth
+      }
+    }
+    val screenW = context.resources.displayMetrics.widthPixels
+    val availableForLabel = when {
+      iconMode -> (screenW - anchor.width() - dp(96f).toInt()).coerceAtLeast(dp(96f).toInt())
+      actionWidth > 0 -> minOf(dp(200f).toInt(), (screenW - anchor.width() - actionWidth - dp(62f).toInt()).coerceAtLeast(dp(84f).toInt()))
+      else -> minOf(dp(220f).toInt(), (screenW - anchor.width() - dp(56f).toInt()).coerceAtLeast(dp(96f).toInt()))
     }
     label?.apply {
       (layoutParams as? LinearLayout.LayoutParams)?.marginStart = if (next.plain) 0 else dp(8f).toInt()
+      maxWidth = availableForLabel
       setTextColor(if (next.muted) BubbleColors.secondary else BubbleColors.ink)
       text = next.label
-      isClickable = next.onLabel != null
-      setOnClickListener(next.onLabel?.let { run -> View.OnClickListener { run() } })
+      val labelActs = !wholePillClickable && next.onLabel != null
+      setOnClickListener(if (labelActs) View.OnClickListener { next.onLabel?.invoke() } else null)
+      isClickable = labelActs
+      importantForAccessibility = if (iconMode) View.IMPORTANT_FOR_ACCESSIBILITY_NO else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     }
-    action?.apply {
-      text = next.action ?: ""
-      visibility = if (next.action == null) View.GONE else View.VISIBLE
-      isClickable = next.onAction != null
-      setOnClickListener(next.onAction?.let { run -> View.OnClickListener { run() } })
-      // A tab action is a 40 dp target, not just its words.
-      val pad = dp(6f).toInt(); setPadding(pad, 0, pad, 0)
+    badge?.apply {
+      visibility = if (iconMode) View.VISIBLE else View.GONE
+      if (next.actionIcon != null) {
+        icon = next.actionIcon
+        if (popBadge) pop()
+      }
     }
   }
 
@@ -231,10 +405,16 @@ class StatusTab(private val context: Context, private val windows: OverlayWindow
     if (view.isAttachedToWindow) runCatching { windows.updateViewLayout(view, params) }
   }
 
-  private fun slideIn() {
+  private fun slideIn(retarget: Boolean = false) {
     val content = pill ?: return
-    content.translationX = slideFrom(); content.alpha = 0f
-    content.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(BubbleMotion.easeOut).start()
+    if (BubbleMotion.reduced(context)) {
+      content.translationX = 0f; content.alpha = 1f
+    } else {
+      if (!retarget) {
+        content.translationX = slideFrom(); content.alpha = 0f
+      }
+      content.animate().translationX(0f).alpha(1f).setDuration(if (retarget) 200 else 240).setInterpolator(BubbleMotion.easeOut).start()
+    }
     content.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
   }
 

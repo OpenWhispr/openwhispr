@@ -23,6 +23,7 @@
   <string name="ow_status_still_writing">仍在撰寫…</string>
   <string name="ow_status_saved">已儲存</string>
   <string name="ow_status_open">開啟</string>
+  <string name="ow_status_copy">複製</string>
   <string name="ow_status_no_speech">沒聽清楚</string>
   <string name="ow_status_offline">沒有網路</string>
   <string name="ow_status_retry">重試</string>

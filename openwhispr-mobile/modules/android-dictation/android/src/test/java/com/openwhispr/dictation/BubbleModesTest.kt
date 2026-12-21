@@ -148,4 +148,11 @@ class BubbleModesTest {
     assertFalse(BubbleMenuPolicy.holdsKeyboardLoss(wasTyping = true, typing = true, sinceThemeSwitchMs = 900))
     assertFalse(BubbleMenuPolicy.holdsKeyboardLoss(wasTyping = false, typing = false, sinceThemeSwitchMs = 900))
   }
+
+  @Test fun `saved text offers in-place copy when non-empty and settles after a brief copied confirmation`() {
+    assertTrue(BubbleMenuPolicy.savedCanCopy("Rollout is green."))
+    assertFalse(BubbleMenuPolicy.savedCanCopy(""))
+    assertFalse(BubbleMenuPolicy.savedCanCopy(null))
+    assertEquals(1200L, BubbleMenuPolicy.COPIED_CONFIRM_HOLD_MS)
+  }
 }
