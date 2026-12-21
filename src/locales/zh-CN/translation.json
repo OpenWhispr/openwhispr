@@ -66,6 +66,138 @@
         "input1": "输入 1",
         "input2": "输入 2"
       }
+    },
+    "competitorImport": {
+      "title": "从其他应用导入",
+      "description": "切换到 OpenWhispr 时，一键迁移您的词典、快捷短语、规则、听写历史或笔记。",
+      "detectedHeading": "在此电脑上检测到",
+      "detectedBadge": "已检测",
+      "quickImport": "从 {{source}} 导入",
+      "autoImport": "快速导入",
+      "chooseFile": "选择文件",
+      "chooseFolder": "选择文件夹",
+      "chooseFileOrFolder": "选择文件或文件夹",
+      "tabs": {
+        "dictation": "听写与快捷方式",
+        "notes": "笔记与会议"
+      },
+      "entities": {
+        "dictionary": "词典词汇",
+        "snippets": "快捷短语",
+        "transcriptions": "听写历史",
+        "notes": "笔记与会议",
+        "appRules": "应用规则",
+        "customTransforms": "自定义转换"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "自动检测 flow.sqlite，或选择导出的词典 (.csv) 或快捷短语 (.json)。"
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "自动检测 Superwhisper 文件夹（词典、替换规则、模式和历史记录）。"
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "自动检测 VoiceInk 本地数据库，或选择导出的 JSON/CSV 文件。"
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "已安装 aqua CLI 时自动导入，或选择导出的词典/替换文件 (.json 或 .csv)。"
+        },
+        "macos-text-replacements": {
+          "name": "macOS 文本替换",
+          "howTo": "直接读取系统键盘文本替换，或导入拖出的 .plist 文件。"
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "导入全局查找与替换 (.json) 或导出的转录文件 (.json、.srt、.vtt、.md)。"
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "导入导出的自定义词汇和短语列表 (.txt 或 .xml)。"
+        },
+        "gboard": {
+          "name": "Gboard 个人词典",
+          "howTo": "导入从 Gboard 设置导出的 PersonalDictionary.zip 或 dictionary.txt。"
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "在 Notion 中前往：设置 → 导出 → Markdown & CSV（包含子页面），然后选择 .zip 或文件夹。"
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "点击“快速导入”直接从 Apple 备忘录读取，或选择导出的 .md / .html 文件。"
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "在 Granola 中前往：设置 → 个人资料 → 生成 CSV，然后选择一个或多个 .csv 文件。"
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "从 Fireflies 下载 .json、.md、.docx、.csv 或 .srt 格式的会议记录（或 .zip 压缩包）。"
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "从 Otter 导出包含说话人和时间戳的 .txt、.docx 或 .srt 转录文件（或 .zip 压缩包）。"
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "通过 Google Takeout 导出 Google Keep，然后选择 .zip 或解压后的 Keep 文件夹。"
+        },
+        "google-docs": {
+          "name": "Google 文档与 Meet",
+          "howTo": "将 Google 文档或 Gemini 会议纪要下载为 .md 或 .docx（或 Google Takeout Drive .zip）。"
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Markdown 文件夹",
+          "howTo": "导入 Obsidian 仓库、Markdown 导出文件夹或任意包含 .md 文件的目录。"
+        },
+        "generic": {
+          "name": "CSV、JSON 或 YAML（其他应用）",
+          "howTo": "支持 Willow Voice、Raycast Snippets、Espanso YAML、TextExpander 和 Fathom。"
+        }
+      },
+      "preview": {
+        "title": "从 {{source}} 导入",
+        "description": "选择要从 {{fileName}} 导入的内容。",
+        "nothingNew": "此导出中的所有内容均已存在于 OpenWhispr 中。",
+        "selectAtLeastOne": "请至少选择一个导入类别。",
+        "newCount": "新增 {{count}} 项",
+        "duplicates": "已存在 {{count}} 项",
+        "overLimit": "超出上限 {{count}} 项",
+        "confirm": "导入 {{count}} 项",
+        "importing": "正在导入…",
+        "allOverLimit": "所有新项目均已超出当前的存储上限。",
+        "warnings_other": "已调整或跳过 {{count}} 条格式警告。",
+        "warnings_one": "已调整或跳过 {{count}} 条格式警告。"
+      },
+      "done": {
+        "title": "导入完成",
+        "summary": "已导入：{{items}}。",
+        "nothingAdded": "未添加新项目。"
+      },
+      "summary": {
+        "dictionary": "词典：{{count}}",
+        "snippets": "短语：{{count}}",
+        "notes": "笔记：{{count}}",
+        "transcriptions": "听写：{{count}}",
+        "appRules": "规则：{{count}}",
+        "customTransforms": "转换：{{count}}"
+      },
+      "error": {
+        "title": "导入失败",
+        "EMPTY_FILE": "未找到可导入的项目。",
+        "FILE_TOO_LARGE": "所选文件或压缩包过大。",
+        "TOO_MANY_FILES": "所选文件夹或压缩包包含的文件过多。",
+        "UNRECOGNIZED_FORMAT": "无法识别所选应用的文件格式。",
+        "NO_DATA_ROWS": "文件仅包含表头，没有数据行。",
+        "ACCOUNT_CHANGED": "活动账号已更改，请重新预览。",
+        "generic": "无法读取导入数据。请检查权限后重试。",
+        "ACCESS_DENIED": "OpenWhispr 没有自动读取此应用的权限。请在系统设置中授权，或手动选择导出的文件。",
+        "LOCAL_HISTORY_DISABLED": "此导出文件仅包含听写历史记录，而“隐私与数据”中当前已关闭本地历史记录。"
+      }
     }
   },
   "tray": {
@@ -4995,7 +5127,8 @@
       "expandEditor": "展开编辑器",
       "collapseEditor": "收起编辑器",
       "writeTab": "编辑",
-      "previewTab": "预览"
+      "previewTab": "预览",
+      "importMenu": "导入"
     },
     "emptyTitle": "向词典添加词语",
     "emptyDescription": "添加希望{{agentName}}始终识别正确的词：名字、工具、缩写。",

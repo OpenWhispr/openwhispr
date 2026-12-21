@@ -12,6 +12,7 @@ let mockSharedWordsLower = new Set<string>();
 
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
+jest.mock('@/components/ui/AccountAvatarButton', () => ({ AccountAvatarButton: () => null }));
 jest.mock('@/components/features/myStyle/MyStyleArt', () => ({
   DictionaryArt: () => null,
   SnippetsArt: () => null,
@@ -61,7 +62,7 @@ it('loads both lists and hides their counts until they are read', () => {
   expect(mockLoadDictionary).toHaveBeenCalledTimes(1);
   expect(mockLoadSnippets).toHaveBeenCalledTimes(1);
   expect(screen.queryByText(/words?$/)).toBeNull();
-  expect(screen.getByText('Default')).toBeTruthy();
+  expect(screen.getByText('Balanced')).toBeTruthy();
 });
 
 it('shows each count and the chosen tone', () => {

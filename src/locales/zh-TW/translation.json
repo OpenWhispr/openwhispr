@@ -66,6 +66,138 @@
         "input1": "輸入 1",
         "input2": "輸入 2"
       }
+    },
+    "competitorImport": {
+      "title": "從其他應用程式匯入",
+      "description": "切換至 OpenWhispr 時，輕鬆遷移您的詞典、快捷片段、規則、聽寫紀錄或筆記。",
+      "detectedHeading": "在此電腦上偵測到",
+      "detectedBadge": "已偵測",
+      "quickImport": "從 {{source}} 匯入",
+      "autoImport": "快速匯入",
+      "chooseFile": "選擇檔案",
+      "chooseFolder": "選擇資料夾",
+      "chooseFileOrFolder": "選擇檔案或資料夾",
+      "tabs": {
+        "dictation": "聽寫與快捷鍵",
+        "notes": "筆記與會議"
+      },
+      "entities": {
+        "dictionary": "詞典詞彙",
+        "snippets": "快捷片段",
+        "transcriptions": "聽寫紀錄",
+        "notes": "筆記與會議",
+        "appRules": "應用程式規則",
+        "customTransforms": "自訂轉換"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "自動偵測 flow.sqlite，或選擇匯出的詞典 (.csv) 或片段 (.json)。"
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "自動偵測 Superwhisper 資料夾（詞彙、取代項目、模式與紀錄）。"
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "自動偵測 VoiceInk 本機資料庫，或選擇匯出的 JSON/CSV 檔案。"
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "已安裝 aqua CLI 時自動匯入，或選擇匯出的詞典／取代檔案 (.json 或 .csv)。"
+        },
+        "macos-text-replacements": {
+          "name": "macOS 文字取代",
+          "howTo": "直接讀取系統鍵盤文字取代，或匯入拖出的 .plist 檔案。"
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "匯入全域尋找與取代 (.json) 或匯出的逐字稿 (.json、.srt、.vtt、.md)。"
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "匯入匯出的自訂詞彙與片語清單 (.txt 或 .xml)。"
+        },
+        "gboard": {
+          "name": "Gboard 個人字典",
+          "howTo": "匯入從 Gboard 設定匯出的 PersonalDictionary.zip 或 dictionary.txt。"
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "在 Notion 中前往：設定 → 匯出 → Markdown & CSV（包含子頁面），再選擇 .zip 或資料夾。"
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "按一下「快速匯入」直接從 Apple 備忘錄讀取，或選擇匯出的 .md / .html 檔案。"
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "在 Granola 中前往：設定 → 個人檔案 → 產生 CSV，再選擇一或多個 .csv 檔案。"
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "從 Fireflies 下載 .json、.md、.docx、.csv 或 .srt 格式的會議紀錄（或 .zip 壓縮檔）。"
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "從 Otter 匯出含講者與時間戳記的 .txt、.docx 或 .srt 逐字稿（或 .zip 壓縮檔）。"
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "透過 Google Takeout 匯出 Google Keep，再選擇 .zip 或解壓縮後的 Keep 資料夾。"
+        },
+        "google-docs": {
+          "name": "Google 文件與 Meet",
+          "howTo": "將 Google 文件或 Gemini 會議筆記下載為 .md 或 .docx（或 Google Takeout Drive .zip）。"
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Markdown 資料夾",
+          "howTo": "匯入 Obsidian 儲存庫、Markdown 匯出資料夾或任何包含 .md 檔案的資料夾。"
+        },
+        "generic": {
+          "name": "CSV、JSON 或 YAML（其他應用程式）",
+          "howTo": "支援 Willow Voice、Raycast Snippets、Espanso YAML、TextExpander 與 Fathom。"
+        }
+      },
+      "preview": {
+        "title": "從 {{source}} 匯入",
+        "description": "選擇要從 {{fileName}} 匯入的項目。",
+        "nothingNew": "此匯出中的所有項目皆已存在於 OpenWhispr。",
+        "selectAtLeastOne": "請至少選擇一個匯入類別。",
+        "newCount": "新增 {{count}} 項",
+        "duplicates": "已存在 {{count}} 項",
+        "overLimit": "超過上限 {{count}} 項",
+        "confirm": "匯入 {{count}} 項",
+        "importing": "匯入中…",
+        "allOverLimit": "所有新項目皆已超出目前的儲存上限。",
+        "warnings_other": "已調整或略過 {{count}} 筆格式警告。",
+        "warnings_one": "已調整或略過 {{count}} 筆格式警告。"
+      },
+      "done": {
+        "title": "匯入完成",
+        "summary": "已匯入：{{items}}。",
+        "nothingAdded": "未新增任何項目。"
+      },
+      "summary": {
+        "dictionary": "詞典：{{count}}",
+        "snippets": "片段：{{count}}",
+        "notes": "筆記：{{count}}",
+        "transcriptions": "聽寫：{{count}}",
+        "appRules": "規則：{{count}}",
+        "customTransforms": "轉換：{{count}}"
+      },
+      "error": {
+        "title": "匯入失敗",
+        "EMPTY_FILE": "找不到可匯入的項目。",
+        "FILE_TOO_LARGE": "所選檔案或壓縮檔過大。",
+        "TOO_MANY_FILES": "所選資料夾或壓縮檔包含過多檔案。",
+        "UNRECOGNIZED_FORMAT": "無法辨識所選應用程式的檔案格式。",
+        "NO_DATA_ROWS": "檔案僅有標題列，沒有資料列。",
+        "ACCOUNT_CHANGED": "使用中的帳號已變更，請重新預覽。",
+        "generic": "無法讀取匯入資料。請檢查權限後再試一次。",
+        "ACCESS_DENIED": "OpenWhispr 沒有自動讀取此應用程式的權限。請在系統設定中授權，或手動選擇匯出的檔案。",
+        "LOCAL_HISTORY_DISABLED": "此匯出檔僅包含聽寫紀錄，而「隱私與資料」中目前已停用本機紀錄。"
+      }
     }
   },
   "tray": {
@@ -4995,7 +5127,8 @@
       "expandEditor": "展開編輯器",
       "collapseEditor": "收合編輯器",
       "writeTab": "編輯",
-      "previewTab": "預覽"
+      "previewTab": "預覽",
+      "importMenu": "匯入"
     },
     "emptyTitle": "將詞語加入字典",
     "emptyDescription": "新增希望{{agentName}}始終辨識正確的詞：名字、工具、縮寫。",

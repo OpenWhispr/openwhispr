@@ -1,11 +1,22 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  Easing,
+  PanResponder,
+  Pressable,
+  StyleSheet,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Text } from '@/components/ui/Text';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
 import { SettingsRow, SettingsSection } from '@/components/ui/SettingsSection';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 import { StyleRuleSheet } from '@/components/features/StyleRuleSheet';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { SPRING_INDICATOR, SPRING_SNAPPY, useReducedMotionFlag } from '@/hooks/useMotion';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useCustomPromptsStore } from '@/store/useCustomPromptsStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
@@ -16,7 +27,6 @@ import {
   isStyleRuleApplicable,
   normalizeStyleRules,
   summarizeStyleRule,
-  type KeyboardStyleRule,
 } from '@/lib/keyboardStyleRules';
 import {
   reconcileKeyboardToneFromAppGroup,
@@ -24,12 +34,29 @@ import {
   setActiveKeyboardStyleRule,
   setKeyboardTone,
 } from '@/lib/keyboardToneSync';
+import { translationLabel } from '@/lib/keyboardTranslation';
 import { resolveCustomPrompt } from '@/config/prompts/registry';
 import { safeHaptics } from '@/lib/utils';
-import type { KeyboardTone } from '@/types';
+import type { KeyboardStyleRule, KeyboardTone } from '@/types';
 
-// One sentence as dictated, and how each tone's cleanup writes it. Shown on My Style's Style
-// screen so a tone can be judged before it's picked.
+// Ordered along a natural formality-to-energy spectrum for the stepped slider.
+const SLIDER_TONE_ORDER: readonly KeyboardTone[] = [
+  'formal',
+  'default',
+  'casual',
+  'very_casual',
+  'excited',
+];
+
+const SHORT_SLIDER_LABELS: Record<KeyboardTone, string> = {
+  formal: 'Formal',
+  default: 'Balanced',
+  casual: 'Casual',
+  very_casual: 'Very\nCasual',
+  excited: 'Excited',
+};
+
+// One sentence as dictated, and how each tone's cleanup writes it.
 const PREVIEW_SPOKEN = "hey can we move the design sync to thursday i'll send the agenda tonight";
 const PREVIEW_WRITTEN: Record<KeyboardTone, string> = {
   default: "Hey, can we move the design sync to Thursday? I'll send the agenda tonight.",
@@ -40,56 +67,157 @@ const PREVIEW_WRITTEN: Record<KeyboardTone, string> = {
   excited: "Hey! Can we move the design sync to Thursday? I'll send the agenda tonight!",
 };
 
-function StylePreview({
+const THUMB_SIZE = 26;
+const TRACK_HEIGHT = 6;
+const TICK_SIZE = 6;
+
+const TONE_BY_VALUE = new Map(KEYBOARD_TONES.map((t) => [t.value, t]));
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function ruleOverridePills(rule: KeyboardStyleRule): string[] {
+  const pills: string[] = [];
+  if (rule.overrides?.language) {
+    pills.push(
+      rule.overrides.language === 'auto'
+        ? 'Spoken: Auto'
+        : `Spoken: ${translationLabel(rule.overrides.language)}`,
+    );
+  }
+  if (rule.overrides?.translationTarget === 'off') {
+    pills.push('Translate: Off');
+  } else if (rule.overrides?.translationTarget) {
+    pills.push(`Translate → ${translationLabel(rule.overrides.translationTarget)}`);
+  }
+  return pills;
+}
+
+function previewTextForStyle(tone: KeyboardTone, activeRule: KeyboardStyleRule | null): string {
+  if (!activeRule) return PREVIEW_WRITTEN[tone];
+  switch (activeRule.style.mode) {
+    case 'raw':
+      return PREVIEW_SPOKEN;
+    case 'preset':
+      return PREVIEW_WRITTEN[activeRule.style.tone];
+    case 'custom':
+      return `Custom style: "${activeRule.style.instruction}"`;
+    default:
+      return PREVIEW_WRITTEN.default;
+  }
+}
+
+function TonePreviewCard({
   tone,
   activeRule,
 }: {
   tone: KeyboardTone;
   activeRule: KeyboardStyleRule | null;
 }) {
-  const writtenLabel = activeRule ? activeRule.name : 'OpenWhispr writes';
-  const writtenText = activeRule
-    ? activeRule.style.mode === 'raw'
-      ? PREVIEW_SPOKEN
-      : activeRule.style.mode === 'preset'
-        ? PREVIEW_WRITTEN[activeRule.style.tone]
-        : activeRule.style.mode === 'custom'
-          ? `Follows your rule: “${activeRule.style.instruction}”`
-          : PREVIEW_WRITTEN.default
-    : PREVIEW_WRITTEN[tone];
-  const overrideSummary = activeRule?.overrides ? summarizeStyleRule(activeRule) : null;
+  const { isDark } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
+  const toneInfo = TONE_BY_VALUE.get(tone);
+  const morph = useRef(new Animated.Value(1)).current;
+  const previewKey = activeRule ? `rule:${activeRule.id}:${activeRule.style.mode}` : `tone:${tone}`;
+  const prevKey = useRef(previewKey);
+
+  useEffect(() => {
+    if (prevKey.current === previewKey) return;
+    prevKey.current = previewKey;
+    if (reducedMotion) {
+      morph.setValue(1);
+      return;
+    }
+    morph.setValue(0);
+    Animated.timing(morph, {
+      toValue: 1,
+      duration: 170,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [morph, previewKey, reducedMotion]);
+
+  const writtenStyle = {
+    opacity: morph.interpolate({ inputRange: [0, 1], outputRange: [0.25, 1] }),
+    transform: [
+      {
+        translateY: morph.interpolate({ inputRange: [0, 1], outputRange: [4, 0] }),
+      },
+    ],
+  };
+
+  const badgeLabel = activeRule ? activeRule.name : (toneInfo?.label ?? 'Balanced');
+  const previewText = previewTextForStyle(tone, activeRule);
+  const overridePills = activeRule ? ruleOverridePills(activeRule) : [];
+  const isCustomInstruction = activeRule?.style.mode === 'custom';
 
   return (
-    <View className="mx-4 mb-4" style={styles.continuous}>
+    <View
+      style={[{ borderRadius: CARD_RADIUS, borderCurve: 'continuous' }, !isDark && CARD_SHADOW]}
+      className="mx-4 mb-4 bg-surface-primary"
+    >
       <View
-        style={styles.continuous}
-        className="gap-3 rounded-[14px] border border-separator bg-secondarySystemGroupedBackground px-4 py-3.5"
+        style={{ borderCurve: 'continuous' }}
+        className="overflow-hidden rounded-[16px] border border-border-default px-4 py-4"
       >
-        <View className="gap-1">
-          <Text className="text-[12px] font-semibold uppercase tracking-wider text-tertiaryLabel">
+        <View className="gap-1.5">
+          <Text className="text-[11px] font-semibold uppercase tracking-wider text-tertiaryLabel">
             You say
           </Text>
-          <Text className="text-[15px] leading-5 text-secondaryLabel">{PREVIEW_SPOKEN}</Text>
+          <Text className="text-[15px] leading-[21px] text-secondaryLabel">
+            &ldquo;{PREVIEW_SPOKEN}&rdquo;
+          </Text>
         </View>
-        <View className="h-px bg-separator" />
-        <View className="gap-1">
-          <Text className="text-[12px] font-semibold uppercase tracking-wider text-link">
-            {writtenLabel}
-          </Text>
-          <Text
-            testID="tone-preview-written"
-            numberOfLines={activeRule?.style.mode === 'custom' ? 3 : undefined}
-            className="text-[15px] leading-5 text-label"
-          >
-            {writtenText}
-          </Text>
-          {overrideSummary ? (
-            <Text
-              testID="tone-preview-overrides"
-              className="mt-0.5 text-[12px] text-secondaryLabel"
-            >
-              {overrideSummary}
+
+        <View className="my-3.5 bg-border-default" style={{ height: StyleSheet.hairlineWidth }} />
+
+        <View className="gap-2">
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="text-[11px] font-semibold uppercase tracking-wider text-brand-text">
+              {activeRule?.style.mode === 'raw' ? 'OpenWhispr inserts raw' : 'OpenWhispr writes'}
             </Text>
+            <View
+              style={{ borderCurve: 'continuous' }}
+              className={`max-w-[58%] rounded-full border px-2.5 py-0.5 ${
+                activeRule
+                  ? 'border-accent-solid/25 bg-accent-solid/10'
+                  : 'border-brand-border bg-brand-surface'
+              }`}
+            >
+              <Text
+                numberOfLines={1}
+                className={`text-[11px] font-semibold ${
+                  activeRule ? 'text-accent-text' : 'text-brand-text'
+                }`}
+              >
+                {badgeLabel}
+              </Text>
+            </View>
+          </View>
+          <Animated.View style={[styles.previewTextWrap, writtenStyle]}>
+            <Text
+              testID="tone-preview-written"
+              numberOfLines={isCustomInstruction ? 3 : undefined}
+              className={`text-[16px] font-medium leading-[23px] ${
+                isCustomInstruction ? 'italic text-secondaryLabel' : 'text-label'
+              }`}
+            >
+              {previewText}
+            </Text>
+          </Animated.View>
+          {overridePills.length > 0 ? (
+            <View className="mt-0.5 flex-row flex-wrap gap-1.5">
+              {overridePills.map((pill) => (
+                <View
+                  key={pill}
+                  style={{ borderCurve: 'continuous' }}
+                  className="rounded-full border border-border-default bg-surface-secondary px-2.5 py-0.5"
+                >
+                  <Text className="text-[11px] font-medium text-secondaryLabel">{pill}</Text>
+                </View>
+              ))}
+            </View>
           ) : null}
         </View>
       </View>
@@ -97,8 +225,309 @@ function StylePreview({
   );
 }
 
-/** The style & custom rules screen: Account → Keyboard → Tone & Style, and My Style → Style. */
-export function KeyboardToneSettings({ showPreview = false }: { showPreview?: boolean }) {
+function ToneSliderCard({
+  activeTone,
+  overriddenByRuleName,
+  onPreviewChange,
+  onCommit,
+  onDraggingChange,
+}: {
+  activeTone: KeyboardTone;
+  overriddenByRuleName: string | null;
+  onPreviewChange: (tone: KeyboardTone) => void;
+  onCommit: (tone: KeyboardTone) => void;
+  onDraggingChange: (dragging: boolean) => void;
+}) {
+  const { palette, isDark } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
+  const [trackWidth, setTrackWidth] = useState(0);
+
+  const count = SLIDER_TONE_ORDER.length;
+  const maxIndex = count - 1;
+  const activeIndex = Math.max(0, SLIDER_TONE_ORDER.indexOf(activeTone));
+  const activeInfo = TONE_BY_VALUE.get(activeTone) ?? KEYBOARD_TONES[0];
+  const dimmedByRule = Boolean(overriddenByRuleName);
+
+  // Progress runs 0..1 across the track so both the fill bar and thumb move on the native driver.
+  const progress = useRef(new Animated.Value(activeIndex / maxIndex)).current;
+  const thumbScale = useRef(new Animated.Value(1)).current;
+  const draggingRef = useRef(false);
+  const trackWidthRef = useRef(0);
+  const startXRef = useRef(0);
+  const dragStartIndexRef = useRef(activeIndex);
+  const lastIndexRef = useRef(activeIndex);
+  const onPreviewRef = useRef(onPreviewChange);
+  const onCommitRef = useRef(onCommit);
+  const onDraggingRef = useRef(onDraggingChange);
+
+  onPreviewRef.current = onPreviewChange;
+  onCommitRef.current = onCommit;
+  onDraggingRef.current = onDraggingChange;
+  trackWidthRef.current = trackWidth;
+
+  useEffect(() => {
+    lastIndexRef.current = activeIndex;
+    if (draggingRef.current) return;
+    const toValue = activeIndex / maxIndex;
+    if (reducedMotion) {
+      progress.setValue(toValue);
+      return;
+    }
+    Animated.spring(progress, {
+      toValue,
+      ...SPRING_INDICATOR,
+    }).start();
+  }, [activeIndex, maxIndex, progress, reducedMotion]);
+
+  const setDragging = useCallback(
+    (next: boolean) => {
+      draggingRef.current = next;
+      onDraggingRef.current(next);
+      if (reducedMotion) {
+        thumbScale.setValue(1);
+        return;
+      }
+      Animated.spring(thumbScale, {
+        toValue: next ? 1.14 : 1,
+        ...SPRING_SNAPPY,
+      }).start();
+    },
+    [reducedMotion, thumbScale],
+  );
+
+  const snapAndCommit = useCallback(
+    (index: number) => {
+      const clampedIndex = clamp(index, 0, maxIndex);
+      const tone = SLIDER_TONE_ORDER[clampedIndex];
+      const toValue = clampedIndex / maxIndex;
+      if (reducedMotion) {
+        progress.setValue(toValue);
+      } else {
+        Animated.spring(progress, {
+          toValue,
+          ...SPRING_INDICATOR,
+        }).start();
+      }
+      onCommitRef.current(tone);
+    },
+    [maxIndex, progress, reducedMotion],
+  );
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 4,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: (evt) => {
+          const width = trackWidthRef.current;
+          if (width <= 0) return;
+          dragStartIndexRef.current = lastIndexRef.current;
+          setDragging(true);
+          const x = clamp(evt.nativeEvent.locationX - THUMB_SIZE / 2, 0, width);
+          startXRef.current = x;
+          const ratio = x / width;
+          progress.setValue(ratio);
+          const nextIndex = clamp(Math.round(ratio * maxIndex), 0, maxIndex);
+          if (nextIndex !== lastIndexRef.current) {
+            lastIndexRef.current = nextIndex;
+            safeHaptics('selection');
+            onPreviewRef.current(SLIDER_TONE_ORDER[nextIndex]);
+          }
+        },
+        onPanResponderMove: (_, gesture) => {
+          const width = trackWidthRef.current;
+          if (!draggingRef.current || width <= 0) return;
+          const x = clamp(startXRef.current + gesture.dx, 0, width);
+          const ratio = x / width;
+          progress.setValue(ratio);
+          const nextIndex = clamp(Math.round(ratio * maxIndex), 0, maxIndex);
+          if (nextIndex !== lastIndexRef.current) {
+            lastIndexRef.current = nextIndex;
+            safeHaptics('selection');
+            onPreviewRef.current(SLIDER_TONE_ORDER[nextIndex]);
+          }
+        },
+        onPanResponderRelease: () => {
+          if (!draggingRef.current) return;
+          setDragging(false);
+          snapAndCommit(lastIndexRef.current);
+        },
+        onPanResponderTerminate: () => {
+          if (!draggingRef.current) return;
+          setDragging(false);
+          const originalIndex = dragStartIndexRef.current;
+          lastIndexRef.current = originalIndex;
+          const toValue = originalIndex / maxIndex;
+          if (reducedMotion) {
+            progress.setValue(toValue);
+          } else {
+            Animated.spring(progress, {
+              toValue,
+              ...SPRING_INDICATOR,
+            }).start();
+          }
+          onPreviewRef.current(SLIDER_TONE_ORDER[originalIndex]);
+        },
+      }),
+    [maxIndex, progress, reducedMotion, setDragging, snapAndCommit],
+  );
+
+  const handleTrackLayout = (event: LayoutChangeEvent) => {
+    const nextWidth = event.nativeEvent.layout.width;
+    if (nextWidth > 0 && nextWidth !== trackWidth) {
+      setTrackWidth(nextWidth);
+    }
+  };
+
+  const handleStopPress = (index: number) => {
+    const tone = SLIDER_TONE_ORDER[index];
+    if (index !== lastIndexRef.current || dimmedByRule) {
+      safeHaptics('selection');
+    }
+    lastIndexRef.current = index;
+    onPreviewChange(tone);
+    snapAndCommit(index);
+  };
+
+  const thumbTranslateX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, trackWidth],
+  });
+
+  const fillTranslateX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-trackWidth / 2, 0],
+  });
+
+  return (
+    <View
+      style={[{ borderRadius: CARD_RADIUS, borderCurve: 'continuous' }, !isDark && CARD_SHADOW]}
+      className="mx-4 mb-5 bg-surface-primary"
+    >
+      <View
+        style={{ borderCurve: 'continuous' }}
+        className="rounded-[16px] border border-border-default px-4 pb-3.5 pt-4"
+      >
+        <View className="mb-4 flex-row items-start justify-between gap-2">
+          <View className="min-w-0 flex-1">
+            <Text className="text-[18px] font-semibold text-label">{activeInfo.label}</Text>
+            <Text className="mt-0.5 text-[13px] text-secondaryLabel">
+              {overriddenByRuleName
+                ? `Overridden by ${overriddenByRuleName} — tap or drag to switch back`
+                : activeInfo.description}
+            </Text>
+          </View>
+        </View>
+
+        <View
+          testID="tone-slider"
+          accessible
+          accessibilityRole="adjustable"
+          accessibilityLabel="Tone"
+          accessibilityValue={{
+            text: activeInfo.label,
+            min: 0,
+            max: maxIndex,
+            now: activeIndex,
+          }}
+          accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+          onAccessibilityAction={(event) => {
+            if (event.nativeEvent.actionName === 'increment' && activeIndex < maxIndex) {
+              handleStopPress(activeIndex + 1);
+            } else if (event.nativeEvent.actionName === 'decrement' && activeIndex > 0) {
+              handleStopPress(activeIndex - 1);
+            }
+          }}
+          style={[styles.sliderTouchArea, dimmedByRule && styles.sliderMuted]}
+          {...panResponder.panHandlers}
+        >
+          <View onLayout={handleTrackLayout} pointerEvents="none" style={styles.trackContainer}>
+            <View style={[styles.track, { backgroundColor: palette.surfaceTertiary }]}>
+              {trackWidth > 0 ? (
+                <Animated.View
+                  style={[
+                    styles.trackFill,
+                    {
+                      width: trackWidth,
+                      backgroundColor: palette.brandSolid,
+                      transform: [{ translateX: fillTranslateX }, { scaleX: progress }],
+                    },
+                  ]}
+                />
+              ) : null}
+            </View>
+
+            {trackWidth > 0
+              ? SLIDER_TONE_ORDER.map((tone, index) => {
+                  const inset = TRACK_HEIGHT / 2;
+                  const usable = Math.max(0, trackWidth - inset * 2);
+                  const left = inset + (index / maxIndex) * usable - TICK_SIZE / 2;
+                  const passed = index <= activeIndex;
+                  return (
+                    <View
+                      key={tone}
+                      style={[
+                        styles.tick,
+                        {
+                          left,
+                          backgroundColor: passed ? palette.surfacePrimary : palette.textTertiary,
+                          opacity: passed ? 0.65 : 0.45,
+                        },
+                      ]}
+                    />
+                  );
+                })
+              : null}
+
+            {trackWidth > 0 ? (
+              <Animated.View
+                style={[
+                  styles.thumb,
+                  {
+                    backgroundColor: '#FFFFFF',
+                    borderColor: palette.brandSolid,
+                    transform: [{ translateX: thumbTranslateX }, { scale: thumbScale }],
+                  },
+                ]}
+              />
+            ) : null}
+          </View>
+        </View>
+
+        <View className="mt-1 flex-row items-start justify-between">
+          {SLIDER_TONE_ORDER.map((tone, index) => {
+            const isSelected = !dimmedByRule && index === activeIndex;
+            const info = TONE_BY_VALUE.get(tone);
+            return (
+              <Pressable
+                key={tone}
+                testID={`tone-stop-${tone}`}
+                onPress={() => handleStopPress(index)}
+                accessibilityRole="button"
+                accessibilityLabel={info?.label ?? tone}
+                accessibilityState={{ selected: isSelected }}
+                hitSlop={6}
+                className="flex-1 items-center py-1 active:opacity-70"
+              >
+                <Text
+                  className={`text-center text-[11px] leading-[14px] ${
+                    isSelected ? 'font-semibold text-brand-text' : 'font-medium text-tertiaryLabel'
+                  }`}
+                >
+                  {SHORT_SLIDER_LABELS[tone]}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** The tone & custom style picker: Account → Keyboard → Style, and My Style → Style. */
+export function KeyboardToneSettings({ showPreview = true }: { showPreview?: boolean }) {
   const config = useConfigStore((state) => state.config);
   const activeMode = useProcessingModeStore((state) => state.activeMode);
   const [sheetVisible, setSheetVisible] = useState(false);
@@ -110,7 +539,7 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
     }, []),
   );
 
-  const selectedTone: KeyboardTone = config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
+  const savedTone: KeyboardTone = config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
   const rules = useMemo(
     () => normalizeStyleRules(config?.keyboardStyleRules),
     [config?.keyboardStyleRules],
@@ -119,6 +548,21 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
     () => findActiveStyleRule(rules, config?.activeKeyboardStyleRuleId),
     [rules, config?.activeKeyboardStyleRuleId],
   );
+
+  const [previewTone, setPreviewTone] = useState<KeyboardTone>(savedTone);
+  const [dragging, setDragging] = useState(false);
+  const prevSavedToneRef = useRef<KeyboardTone>(savedTone);
+
+  // Only mirror external config updates when savedTone itself changes, so
+  // releasing a drag never snaps previewTone back while saveConfig is in flight.
+  useEffect(() => {
+    if (prevSavedToneRef.current === savedTone) return;
+    prevSavedToneRef.current = savedTone;
+    if (!dragging) {
+      setPreviewTone(savedTone);
+    }
+  }, [dragging, savedTone]);
+
   const cleanupOnDevice = config?.inference?.cleanup?.mode === 'local';
   const applicable = !cleanupOnDevice && isToneApplicable(activeMode, config?.cleanupEnabled);
   const hasCustomPrompt = useCustomPromptsStore(
@@ -148,12 +592,12 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
     [rules, editingRule?.id],
   );
 
-  const onSelectTone = useCallback((tone: KeyboardTone): void => {
-    safeHaptics('selection');
+  const handleCommitTone = useCallback((tone: KeyboardTone): void => {
+    setPreviewTone(tone);
     setKeyboardTone(tone);
   }, []);
 
-  const onSelectRule = useCallback((rule: KeyboardStyleRule): void => {
+  const handleSelectRule = useCallback((rule: KeyboardStyleRule): void => {
     safeHaptics('selection');
     if (!rule.enabled) {
       setEditingRule(rule);
@@ -164,11 +608,10 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
   }, []);
 
   const openNewRule = useCallback((): void => {
-    if (atRuleLimit) return;
     safeHaptics('selection');
     setEditingRule(null);
     setSheetVisible(true);
-  }, [atRuleLimit]);
+  }, []);
 
   const openEditRule = useCallback((rule: KeyboardStyleRule): void => {
     safeHaptics('selection');
@@ -197,25 +640,21 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
     [rules, activeRule?.id],
   );
 
+  // While dragging the slider, preview the tone live even if a custom rule was active.
+  const displayedRule = dragging ? null : activeRule;
+
   return (
     <View className="flex-1 bg-systemBackground">
-      <SettingsScreen>
-        <View className="mx-4 mb-2 px-4">
-          <Text className="text-[13px] text-secondaryLabel">
-            Steers how your keyboard dictations sound and behave. Switch between tones and custom
-            rules anytime from the keyboard menu.
-          </Text>
-        </View>
+      <SettingsScreen scrollEnabled={!dragging}>
+        {showPreview ? <TonePreviewCard tone={previewTone} activeRule={displayedRule} /> : null}
 
-        {showPreview ? <StylePreview tone={selectedTone} activeRule={activeRule} /> : null}
-
-        {notice ? (
-          <View className="mx-4 mb-3" style={styles.continuous}>
-            <View className="rounded-[14px] border border-separator bg-secondarySystemGroupedBackground px-4 py-3">
-              <Text className="text-[13px] text-secondaryLabel">{notice}</Text>
-            </View>
-          </View>
-        ) : null}
+        <ToneSliderCard
+          activeTone={previewTone}
+          overriddenByRuleName={displayedRule?.name ?? null}
+          onPreviewChange={setPreviewTone}
+          onCommit={handleCommitTone}
+          onDraggingChange={setDragging}
+        />
 
         <SettingsSection title="Custom Rules">
           {rules.map((rule) => {
@@ -228,25 +667,27 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
             return (
               <View
                 key={rule.id}
-                className={`min-h-[50px] flex-row items-center pl-4 pr-2 ${rule.enabled ? '' : 'opacity-60'}`}
+                className={`min-h-[54px] flex-row items-center pl-4 pr-2 ${
+                  selected ? 'bg-brand/10' : ''
+                } ${rule.enabled ? '' : 'opacity-60'}`}
               >
                 <Pressable
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
                   accessibilityLabel={`${rule.name}, ${summary}`}
-                  onPress={() => onSelectRule(rule)}
-                  className="flex-1 flex-row items-center py-2.5 pr-2 active:opacity-70"
+                  onPress={() => handleSelectRule(rule)}
+                  className="flex-1 flex-row items-center gap-3.5 py-3 pr-2 active:opacity-70"
                 >
-                  <View className="mr-3 w-[22px] items-center justify-center">
+                  <View className="h-6 w-6 items-center justify-center">
                     <SystemIcon
                       name={rule.style.mode === 'raw' ? 'text.quote' : 'slider.horizontal.3'}
                       mdName={rule.style.mode === 'raw' ? 'Quote' : 'SlidersHorizontal'}
                       size={20}
-                      color="secondaryLabel"
+                      color={selected ? 'brandSolid' : 'secondaryLabel'}
                     />
                   </View>
-                  <View className="min-w-0 flex-1 pr-2">
-                    <Text className="text-[17px] leading-[22px] text-label" numberOfLines={1}>
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-[16px] font-medium text-label" numberOfLines={1}>
                       {rule.name}
                     </Text>
                     <Text className="mt-0.5 text-[13px] text-secondaryLabel" numberOfLines={2}>
@@ -254,7 +695,12 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
                     </Text>
                   </View>
                   {selected ? (
-                    <SystemIcon name="checkmark" mdName="Check" size={18} color="systemBlue" />
+                    <SystemIcon
+                      name="checkmark.circle.fill"
+                      mdName="CheckCircle2"
+                      size={20}
+                      color="brandSolid"
+                    />
                   ) : null}
                 </Pressable>
                 <Pressable
@@ -265,7 +711,7 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
                   style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
                   className="h-11 w-11 items-center justify-center"
                 >
-                  <SystemIcon name="pencil" mdName="Pencil" size={17} color="secondaryLabel" />
+                  <SystemIcon name="pencil" mdName="Pencil" size={16} color="secondaryLabel" />
                 </Pressable>
               </View>
             );
@@ -279,44 +725,32 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
               description={
                 rules.length === 0
                   ? 'Custom instructions, raw dictation, or language overrides'
-                  : undefined
+                  : 'Create another preset for the keyboard menu'
               }
               onPress={openNewRule}
               showChevron={false}
             />
           ) : null}
         </SettingsSection>
-        <View className="mx-4 -mt-3 mb-4 px-4">
-          <Text className="text-[12px] text-secondaryLabel">
-            {atRuleLimit
-              ? `You can save up to ${MAX_STYLE_RULES} custom rules.`
-              : 'Reusable styles with custom writing instructions, raw mode, or language and translation overrides.'}
-          </Text>
-        </View>
 
-        <SettingsSection title="Tone">
-          {KEYBOARD_TONES.map((tone) => {
-            const selected = activeRule === null && selectedTone === tone.value;
-            return (
-              <SettingsRow
-                key={tone.value}
-                iconStyle="line"
-                icon="textformat"
-                mdIcon="Type"
-                title={tone.label}
-                description={tone.description}
-                onPress={() => onSelectTone(tone.value)}
-                selected={selected}
-                rightElement={
-                  selected ? (
-                    <SystemIcon name="checkmark" mdName="Check" size={18} color="systemBlue" />
-                  ) : undefined
-                }
-                showChevron={false}
-              />
-            );
-          })}
-        </SettingsSection>
+        {notice ? (
+          <View className="mx-4 mb-3">
+            <View
+              style={{ borderCurve: 'continuous' }}
+              className="flex-row items-start gap-2.5 rounded-[14px] border border-amber-border bg-amber-surface px-3.5 py-3"
+            >
+              <View className="mt-0.5">
+                <SystemIcon name="info.circle" mdName="Info" size={15} color="amberSolid" />
+              </View>
+              <Text className="flex-1 text-[13px] leading-[18px] text-amber-text">{notice}</Text>
+            </View>
+          </View>
+        ) : null}
+
+        <Text className="mx-5 mt-1 text-[12.5px] leading-[18px] text-tertiaryLabel">
+          Applies to keyboard dictation only — switch between built-in tones and custom rules
+          anytime from the keyboard menu.
+        </Text>
       </SettingsScreen>
 
       <StyleRuleSheet
@@ -332,11 +766,50 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
 }
 
 export default function KeyboardToneScreen() {
-  return <KeyboardToneSettings />;
+  return <KeyboardToneSettings showPreview />;
 }
 
 const styles = StyleSheet.create({
-  continuous: {
-    borderCurve: 'continuous',
+  previewTextWrap: {
+    minHeight: 46,
+  },
+  sliderTouchArea: {
+    height: 44,
+    justifyContent: 'center',
+    paddingHorizontal: THUMB_SIZE / 2,
+  },
+  sliderMuted: {
+    opacity: 0.55,
+  },
+  trackContainer: {
+    height: TRACK_HEIGHT,
+    justifyContent: 'center',
+  },
+  track: {
+    height: TRACK_HEIGHT,
+    borderRadius: TRACK_HEIGHT / 2,
+    overflow: 'hidden',
+  },
+  trackFill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    borderRadius: TRACK_HEIGHT / 2,
+  },
+  tick: {
+    position: 'absolute',
+    width: TICK_SIZE,
+    height: TICK_SIZE,
+    borderRadius: TICK_SIZE / 2,
+  },
+  thumb: {
+    position: 'absolute',
+    left: -THUMB_SIZE / 2,
+    width: THUMB_SIZE,
+    height: THUMB_SIZE,
+    borderRadius: THUMB_SIZE / 2,
+    borderWidth: 2,
+    boxShadow: '0px 2px 6px rgba(0, 0, 0, 0.22)',
   },
 });

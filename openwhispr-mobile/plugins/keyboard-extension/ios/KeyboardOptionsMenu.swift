@@ -30,7 +30,7 @@ enum KeyboardOptionsMenu {
   static let maxRecents = 3
 
   static let toneItems: [(value: String, title: String)] = [
-    ("default", "Default"),
+    ("default", "Balanced"),
     ("formal", "Formal"),
     ("casual", "Casual"),
     ("very_casual", "Very Casual"),
@@ -59,8 +59,8 @@ enum KeyboardOptionsMenu {
 
     var activeLabel: String {
       if let effectiveActiveRule { return effectiveActiveRule.name }
-      if toneLocked { return "Default" }
-      return KeyboardOptionsMenu.toneItems.first { $0.value == activeTone }?.title ?? "Default"
+      if toneLocked { return "Balanced" }
+      return KeyboardOptionsMenu.toneItems.first { $0.value == activeTone }?.title ?? "Balanced"
     }
   }
 

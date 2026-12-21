@@ -1,4 +1,5 @@
 import React from 'react';
+import { AccessibilityInfo } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import type { KeyboardStyleRule } from '@/types';
 
@@ -134,13 +135,68 @@ beforeEach(() => {
     defaultMode: 'cloud',
     cleanupEnabled: true,
     keyboardTone: 'default',
-    keyboardStyleRules: [slackRule],
-    activeKeyboardStyleRuleId: 'rule-slack',
+    keyboardStyleRules: [],
+    activeKeyboardStyleRuleId: null,
   };
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+  jest
+    .spyOn(AccessibilityInfo, 'addEventListener')
+    .mockReturnValue({ remove: jest.fn() } as unknown as ReturnType<
+      typeof AccessibilityInfo.addEventListener
+    >);
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('KeyboardToneSettings tone slider', () => {
+  it('updates the live OpenWhispr writes preview and saves tone when a slider stop is tapped', () => {
+    const { getByTestId } = render(<KeyboardToneSettings showPreview />);
+
+    expect(getByTestId('tone-preview-written').props.children).toBe(
+      "Hey, can we move the design sync to Thursday? I'll send the agenda tonight.",
+    );
+
+    fireEvent.press(getByTestId('tone-stop-very_casual'));
+
+    expect(getByTestId('tone-preview-written').props.children).toBe(
+      "hey can we push design sync to thursday? i'll send the agenda tonight",
+    );
+    expect(mockSetKeyboardTone).toHaveBeenCalledWith('very_casual');
+
+    fireEvent.press(getByTestId('tone-stop-formal'));
+
+    expect(getByTestId('tone-preview-written').props.children).toBe(
+      'Hello, would it be possible to move the design sync to Thursday? I will send the agenda this evening.',
+    );
+    expect(mockSetKeyboardTone).toHaveBeenCalledWith('formal');
+  });
+
+  it('supports VoiceOver adjustable increment/decrement actions on the slider', () => {
+    const { getByTestId } = render(<KeyboardToneSettings showPreview />);
+    const slider = getByTestId('tone-slider');
+
+    fireEvent(slider, 'accessibilityAction', { nativeEvent: { actionName: 'increment' } });
+    expect(mockSetKeyboardTone).toHaveBeenLastCalledWith('casual');
+
+    fireEvent(slider, 'accessibilityAction', { nativeEvent: { actionName: 'decrement' } });
+    expect(mockSetKeyboardTone).toHaveBeenLastCalledWith('default');
+  });
 });
 
 describe('KeyboardToneSettings with custom rules', () => {
-  it('renders custom rules, shows custom rule preview, and allows activating a built-in tone', () => {
+  beforeEach(() => {
+    mockConfig = {
+      defaultMode: 'cloud',
+      cleanupEnabled: true,
+      keyboardTone: 'default',
+      keyboardStyleRules: [slackRule],
+      activeKeyboardStyleRuleId: 'rule-slack',
+    };
+  });
+
+  it('renders custom rules, shows custom rule preview, and allows activating a built-in tone via slider', () => {
     render(<KeyboardToneSettings showPreview />);
 
     expect(screen.getByText('Custom Rules')).toBeTruthy();
@@ -148,8 +204,9 @@ describe('KeyboardToneSettings with custom rules', () => {
     expect(screen.getByTestId('tone-preview-written').props.children).toContain(
       'Be brief and punchy',
     );
+    expect(screen.getByText('Translate → Spanish')).toBeTruthy();
 
-    fireEvent.press(screen.getByText('Casual'));
+    fireEvent.press(screen.getByTestId('tone-stop-casual'));
     expect(mockSetKeyboardTone).toHaveBeenCalledWith('casual');
   });
 

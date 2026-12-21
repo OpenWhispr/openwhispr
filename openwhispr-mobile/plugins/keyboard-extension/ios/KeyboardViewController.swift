@@ -51,14 +51,14 @@ private enum Palette {
   // glyph shows through Apple's dark one by at most 3). No shadow.
   static let popupBackground = dynamic(light: .white, dark: UIColor(white: 80 / 255, alpha: 1))
 
-  // Brand blue and the warning amber read well on both appearances, so they
-  // stay fixed.
-  static let accent = UIColor(red: 0.03, green: 0.52, blue: 1.00, alpha: 1.0)
-  static let issue = UIColor(red: 1.00, green: 0.62, blue: 0.04, alpha: 1.0)
+  // OpenWhispr brand blue (#4577E9, brand/solid in design/tokens/colors.json) and
+  // warning amber read well on both appearances, so they stay fixed.
+  static let accent = UIColor(red: 0.271, green: 0.467, blue: 0.914, alpha: 1.0)
+  static let issue = UIColor(red: 0.851, green: 0.467, blue: 0.024, alpha: 1.0)
 
-  // Ink for the persistent "Turn on Full Access" pill (#1C1300 on issue amber
-  // = 5.6:1, passes AA). White on the same amber is 2.1:1 and fails. The
-  // transient amber states keep white ink — a 1.2s flash is not something a
+  // Ink for the persistent "Turn on Full Access" pill (#1C1300 on issue amber #D97706
+  // = 5.8:1, passes AA). White on the same amber is 3.2:1 and fails AA for body text.
+  // The transient amber states keep white ink — a 1.2s flash is not something a
   // low-vision user has to read, a permanent notice is.
   static let issueInk = UIColor(red: 0.110, green: 0.075, blue: 0.000, alpha: 1.0)
 
@@ -66,10 +66,10 @@ private enum Palette {
   // cancel button while cleanup runs. Fixed across appearances like accent.
   static let cleanupAccent = UIColor(red: 0.424, green: 0.314, blue: 0.914, alpha: 1.0)
 
-  // App-icon blue gradient (deep cobalt → navy, #2457D6 → #0E3690), sampled
-  // from the OpenWhispr app icon. Used for the "Activate" button.
-  static let brandGradientStart = UIColor(red: 0.141, green: 0.341, blue: 0.839, alpha: 1.0)
-  static let brandGradientEnd = UIColor(red: 0.055, green: 0.212, blue: 0.565, alpha: 1.0)
+  // Desktop Brand Glass blue gradient (#5588F0 → #3466E2), matching the main app
+  // and desktop primary buttons. Used for the "Activate" dictation button.
+  static let brandGradientStart = UIColor(red: 0.333, green: 0.533, blue: 0.941, alpha: 1.0)
+  static let brandGradientEnd = UIColor(red: 0.204, green: 0.400, blue: 0.886, alpha: 1.0)
 }
 
 /// Apple's iOS 26 keycap type, measured at 3x on the iPhone 17 Pro: capitals and digits
@@ -1524,10 +1524,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func applyKeyboardHeight() {
-    // The keys keep their height at the bottom; the card above them takes the extra.
-    let showsCardHeight = isAgentReviewShown || isAgentActionInFlight
-    let keyboardHeight = contentHeight + (showsCardHeight ? Metrics.agentReviewExtraHeight : 0)
-      + emojiSearchExtraHeight
+    // The keys keep their height at the bottom; the taller overlay above them takes the extra.
+    let cardExtra: CGFloat = (isAgentReviewShown || isAgentActionInFlight) ? Metrics.agentReviewExtraHeight : 0
+    let keyboardHeight = contentHeight + max(cardExtra, emojiExtraHeight)
 
     if let keyboardHeightConstraint {
       keyboardHeightConstraint.constant = keyboardHeight
@@ -1670,15 +1669,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isKeyboardOnScreen = false
     didDisappear = true
     logRecordMarker("viewWillDisappear")
-    keyPopup.hide()
-    accentPopup.hide()
-    accentKey = nil
-    clearTouchTrackingState()
+    resetKeyInteractionState()
+    hideEmojiPanel()
     directKeyboardWillDisappear()
     // The process owns direct drafts. Never show a controller's cached text on reappearance.
     if isDirectReview { hideAgentReviewCard() }
-    cancelDeleteLongPress()
-    teardownTrackpad()
     suggestionRestTimer?.invalidate()
     suggestionRestTimer = nil
     fieldSyncTimer?.invalidate()
@@ -2695,6 +2690,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func showFullAccessPanel(animated: Bool) {
     guard !isFullAccessPanelShown else { return }
+    hideEmojiPanel()
     setupFullAccessPanelIfNeeded()
     fullAccessPanel.isUserInteractionEnabled = true
     view.bringSubviewToFront(fullAccessPanel)
@@ -3477,6 +3473,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     applyRootPadding()
     applyPillCompactness()
+    if isEmojiPanelShown { syncEmojiChromeVisibility() }
     rootHeightConstraint?.constant = contentHeight
     if isViewLoaded { view.setNeedsLayout() }
   }
@@ -4353,7 +4350,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard !trackpadGesture.isTracking else { return }
     commitPendingRollover()
     playKeyClick()
-    showEmojiPanel()
+    if isEmojiSearching {
+      endEmojiSearch()
+    } else {
+      showEmojiPanel()
+    }
   }
 
   private func loadedEmojiCatalog() -> EmojiCatalog? {
@@ -4368,14 +4369,52 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return emojiCatalog
   }
 
-  /// While the emoji search is open the keyboard is taller by what the search strip needs
-  /// beyond the toolbar it covers; the keys keep their height at the bottom.
-  private var emojiSearchExtraHeight: CGFloat {
-    guard isEmojiSearching else { return 0 }
-    return max(0, EmojiPanelView.searchHeight - (contentHeight - keyboardRowsHeight - metrics.bottomPadding))
+  /// Extra keyboard height while the emoji panel or search strip is open.
+  /// While searching, the keyboard grows by what the search strip needs beyond the toolbar;
+  /// while browsing emoji in portrait on phones, it grows slightly to fit four spacious rows
+  /// beneath the search bar and section header, matching native iOS (unless the suggestion
+  /// row already adds that space to `contentHeight`).
+  private var emojiExtraHeight: CGFloat {
+    if isEmojiSearching {
+      return max(0, EmojiPanelView.searchHeight - (contentHeight - keyboardRowsHeight - metrics.bottomPadding))
+    }
+    if isEmojiPanelShown, metrics != .landscape, metrics != .tablet {
+      return max(0, EmojiPanelView.portraitExtraHeight - (showsSuggestionRow ? Metrics.suggestionRowHeight : 0))
+    }
+    return 0
   }
 
   private var keyboardRowsHeight: CGFloat { 4 * metrics.keyHeight + 3 * metrics.rowGap }
+
+  /// Tears down any in-flight key touch state (repeating delete, swipe, popups, trackpad)
+  /// before hiding or dismissing the key rows so background timers or swipes never fire into
+  /// the document.
+  private func resetKeyInteractionState() {
+    keyPopup.hide()
+    accentPopup.hide()
+    accentKey = nil
+    swipeRecognizer.isEnabled = false
+    swipeRecognizer.isEnabled = true
+    swipeTrail.show([], color: Palette.accent)
+    clearTouchTrackingState()
+    cancelDeleteLongPress()
+    teardownTrackpad()
+  }
+
+  private func syncEmojiChromeVisibility() {
+    let hidesTopChrome = isEmojiPanelShown
+    topBar.alpha = hidesTopChrome ? 0 : 1
+    topBar.isUserInteractionEnabled = !hidesTopChrome
+    topBar.accessibilityElementsHidden = hidesTopChrome
+    suggestionBar.alpha = hidesTopChrome ? 0 : 1
+    suggestionBar.isUserInteractionEnabled = !hidesTopChrome
+    suggestionBar.accessibilityElementsHidden = hidesTopChrome
+
+    let hidesKeys = isEmojiPanelShown && !isEmojiSearching
+    keyboardRowsStack.alpha = hidesKeys ? 0 : 1
+    keyboardRowsStack.isUserInteractionEnabled = !hidesKeys
+    keyboardRowsStack.accessibilityElementsHidden = hidesKeys
+  }
 
   private func showEmojiPanel() {
     guard !isEmojiPanelShown, let catalog = loadedEmojiCatalog(), let preferences = emojiPreferences else { return }
@@ -4389,16 +4428,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       panel.translatesAutoresizingMaskIntoConstraints = false
       emojiPanel = panel
     }
-    keyPopup.hide()
+    resetKeyInteractionState()
     isEmojiPanelShown = true
     view.addSubview(panel)
+    syncEmojiChromeVisibility()
     layoutEmojiPanel()
-    keyboardRowsStack.alpha = 0
-    keyboardRowsStack.isUserInteractionEnabled = false
-    panel.reloadRecents()
+    applyKeyboardHeight()
+    // Off-window (headless tests) didMoveToWindow() did not run; on-window it already reloaded.
+    if panel.window == nil { panel.reloadRecents() }
   }
 
-  /// The panel covers the key rows; while searching it is a strip above them, over the toolbar.
+  /// While browsing, the panel takes over the full keyboard surface; while searching, it is
+  /// a strip above the letter keys.
   private func layoutEmojiPanel() {
     guard let panel = emojiPanel, panel.superview != nil else { return }
     NSLayoutConstraint.deactivate(emojiPanelConstraints)
@@ -4413,7 +4454,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       emojiPanelConstraints = [
         panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
         panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        panel.topAnchor.constraint(equalTo: keyboardRowsStack.topAnchor),
+        panel.topAnchor.constraint(equalTo: view.topAnchor),
         panel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
       ]
     }
@@ -4422,24 +4463,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func hideEmojiPanel() {
     guard isEmojiPanelShown else { return }
-    if isEmojiSearching { endEmojiSearch() }
+    if isEmojiSearching {
+      resetKeyInteractionState()
+      isEmojiSearching = false
+      emojiPanel?.endSearch()
+    }
     isEmojiPanelShown = false
     emojiPanel?.removeFromSuperview()
-    keyboardRowsStack.alpha = 1
-    keyboardRowsStack.isUserInteractionEnabled = true
-    refreshAfterEdit()
+    syncEmojiChromeVisibility()
+    applyKeyboardHeight()
+    if !didDisappear { refreshAfterEdit() }
   }
 
   private func beginEmojiSearch() {
     guard isEmojiPanelShown, !isEmojiSearching, let panel = emojiPanel else { return }
     isEmojiSearching = true
     panel.beginSearch()
-    // The letter keys come back to type the query; the toolbar steps aside for the strip.
-    keyboardRowsStack.alpha = 1
-    keyboardRowsStack.isUserInteractionEnabled = true
-    topBar.alpha = 0
-    topBar.isUserInteractionEnabled = false
+    syncEmojiChromeVisibility()
     if layoutMode != .letters { returnToLetters() }
+    refreshReturnKey()
     layoutEmojiPanel()
     applyKeyboardHeight()
     view.setNeedsLayout()
@@ -4447,12 +4489,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func endEmojiSearch() {
     guard isEmojiSearching, let panel = emojiPanel else { return }
+    resetKeyInteractionState()
     isEmojiSearching = false
     panel.endSearch()
-    topBar.alpha = 1
-    topBar.isUserInteractionEnabled = true
-    keyboardRowsStack.alpha = 0
-    keyboardRowsStack.isUserInteractionEnabled = false
+    syncEmojiChromeVisibility()
+    refreshReturnKey()
     layoutEmojiPanel()
     applyKeyboardHeight()
     view.setNeedsLayout()
@@ -4760,7 +4801,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
+  /// Keyboard types that never expose an emoji key on any page.
+  private var fieldDisallowsEmoji: Bool {
+    if wantsNumberPad { return true }
+    switch textDocumentProxy.keyboardType {
+    case .URL?, .emailAddress?, .webSearch?: return true
+    default: return false
+    }
+  }
+
   private func refreshFieldAwareKeys() {
+    if isEmojiPanelShown, fieldDisallowsEmoji {
+      hideEmojiPanel()
+    }
     if wantsNumberPad != isNumberPadShown
       || (isNumberPadShown && builtNumberPadType != textDocumentProxy.keyboardType)
     {
@@ -4773,10 +4826,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private var isReturnKeyDisabled: Bool {
+    // During emoji search, Return dismisses search even when the host document is empty.
+    if isEmojiSearching { return false }
     // A field that hides its text can't show it's empty, so its return key stays usable.
     // Check live `currentContextBeforeCursor` too so a rollover/rapid tap into Return sees text
     // already typed even before the host proxy updates `hasText`.
-    textDocumentProxy.enablesReturnKeyAutomatically == true
+    return textDocumentProxy.enablesReturnKeyAutomatically == true
       && !textDocumentProxy.hasText
       && currentContextBeforeCursor?.isEmpty != false
       && !fieldHidesItsText
@@ -8397,10 +8452,15 @@ extension KeyboardViewController: EmojiPanelDelegate {
 
   func emojiPanelDidTapLetters(_ panel: EmojiPanelView) {
     playKeyClick()
+    if layoutMode != .letters { returnToLetters() }
     hideEmojiPanel()
   }
 
   func emojiPanelDidTapSearch(_ panel: EmojiPanelView) { beginEmojiSearch() }
 
   func emojiPanelDidCancelSearch(_ panel: EmojiPanelView) { endEmojiSearch() }
+
+  func emojiPanelDidTriggerFeedback(_ panel: EmojiPanelView) {
+    if typingSettings.hapticsEnabled { keyFeedback.tick() }
+  }
 }

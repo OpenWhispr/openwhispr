@@ -26,10 +26,10 @@ const SHEET_TOP_PEEK = 8;
 const BUTTON_KEYBOARD_GAP = 10;
 
 const SUBMIT_SHADOW: ViewStyle = {
-  shadowColor: '#2457D6',
-  shadowOpacity: 0.35,
-  shadowRadius: 14,
-  shadowOffset: { width: 0, height: 8 },
+  shadowColor: '#3466E2',
+  shadowOpacity: 0.3,
+  shadowRadius: 12,
+  shadowOffset: { width: 0, height: 6 },
   elevation: 4,
 };
 
@@ -168,7 +168,7 @@ export function FormSheet({
                 { borderCurve: 'continuous', opacity: pressed && canSubmit ? 0.9 : 1 },
               ]}
               className={`relative h-[52px] flex-row items-center justify-center gap-2 rounded-full ${
-                canSubmit ? 'bg-link' : 'bg-quaternarySystemFill'
+                canSubmit ? 'bg-brand' : 'bg-quaternarySystemFill'
               }`}
             >
               {canSubmit ? <GradientGlassSurface /> : null}

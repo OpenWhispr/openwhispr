@@ -11,7 +11,8 @@ import type { GoogleCalendar, GoogleCalendarAccount } from '@/data/calendarTypes
 import { confirmDestructive } from '@/lib/alerts';
 import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import { cn, getErrorMessage, safeHaptics } from '@/lib/utils';
-import { BRAND, iosColor } from '@/config/colors';
+import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import {
   getGoogleCalendarClientId,
   getGoogleCalendarRedirectUri,
@@ -89,6 +90,7 @@ function ActionButton({
   destructive = false,
   fullWidth = false,
 }: ActionButtonProps) {
+  const { palette } = useThemePalette();
   const isDisabled = disabled || loading;
   return (
     <Pressable
@@ -109,7 +111,10 @@ function ActionButton({
       )}
     >
       {loading ? (
-        <ActivityIndicator size="small" color={destructive ? iosColor('systemRed') : BRAND} />
+        <ActivityIndicator
+          size="small"
+          color={destructive ? palette.redSolid : palette.brandSolid}
+        />
       ) : (
         <SystemIcon
           name={icon}

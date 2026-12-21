@@ -10,9 +10,11 @@ import {
 import { MenuView, type MenuAction } from '@react-native-menu/menu';
 import { Text } from '@/components/ui/Text';
 import { FormSheet } from '@/components/ui/FormSheet';
+import { SegmentedControl, type SegmentedControlOption } from '@/components/ui/SegmentedControl';
 import { SettingsSwitch } from '@/components/ui/SettingsSwitch';
-import { SystemIcon } from '@/components/ui/SystemIcon';
-import { iosColor } from '@/config/colors';
+import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import registry from '@/config/languageRegistry.json';
 import { confirmDestructive } from '@/lib/alerts';
 import { AppFont } from '@/lib/fonts';
@@ -27,23 +29,23 @@ import {
   type StyleRuleOverrides,
   type StyleRuleStyle,
 } from '@/lib/keyboardStyleRules';
-import { toneLabel } from '@/lib/keyboardTone';
+import { KEYBOARD_TONES, toneLabel } from '@/lib/keyboardTone';
 import { translationLabel } from '@/lib/keyboardTranslation';
 import { keyboardCanTranslate } from '@/lib/keyboardTranslationSync';
 import { safeHaptics } from '@/lib/utils';
 
-const LABEL_COLOR = iosColor('label');
-const PLACEHOLDER_COLOR = iosColor('tertiaryLabel');
 const GLOBAL_DEFAULT = '__default__';
 
 type StyleMode = StyleRuleStyle['mode'];
 
-const STYLE_MODES: { id: StyleMode; label: string }[] = [
-  { id: 'custom', label: 'Custom' },
-  { id: 'preset', label: 'Tone' },
-  { id: 'raw', label: 'Raw' },
-  { id: 'default', label: 'Default' },
+const STYLE_MODE_OPTIONS: readonly SegmentedControlOption<StyleMode>[] = [
+  { value: 'custom', label: 'Custom', testID: 'style-mode-custom' },
+  { value: 'preset', label: 'Tone', testID: 'style-mode-preset' },
+  { value: 'raw', label: 'Raw', testID: 'style-mode-raw' },
+  { value: 'default', label: 'Default', testID: 'style-mode-default' },
 ];
+
+const TONE_DESCRIPTION_BY_VALUE = new Map(KEYBOARD_TONES.map((t) => [t.value, t.description]));
 
 type Props = {
   visible: boolean;
@@ -55,13 +57,19 @@ type Props = {
 };
 
 const PickerRow = memo(function PickerRow({
+  icon,
+  mdIcon,
   label,
   valueLabel,
+  hasOverride,
   actions,
   onSelect,
 }: {
+  icon: string;
+  mdIcon: LucideIconName;
   label: string;
   valueLabel: string;
+  hasOverride: boolean;
   actions: MenuAction[];
   onSelect: (id: string) => void;
 }): React.ReactElement {
@@ -79,17 +87,27 @@ const PickerRow = memo(function PickerRow({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${valueLabel}`}
-        className="flex-row items-center justify-between py-2.5"
+        className="flex-row items-center justify-between px-4 py-3.5 active:bg-tertiarySystemFill"
       >
-        <Text className="text-[15px] text-label">{label}</Text>
-        <View className="max-w-[200px] flex-row items-center gap-1.5">
-          <Text numberOfLines={1} className="shrink text-[15px] text-secondaryLabel">
+        <View className="flex-row items-center gap-3">
+          <View className="h-5 w-5 items-center justify-center">
+            <SystemIcon name={icon} mdName={mdIcon} size={18} color="secondaryLabel" />
+          </View>
+          <Text className="text-[15px] font-medium text-label">{label}</Text>
+        </View>
+        <View className="max-w-[180px] flex-row items-center gap-1.5">
+          <Text
+            numberOfLines={1}
+            className={`shrink text-[15px] ${
+              hasOverride ? 'font-medium text-brand-text' : 'text-secondaryLabel'
+            }`}
+          >
             {valueLabel}
           </Text>
           <SystemIcon
             name="chevron.up.chevron.down"
             mdName="ChevronsUpDown"
-            size={13}
+            size={12}
             color="tertiaryLabel"
           />
         </View>
@@ -106,6 +124,7 @@ export function StyleRuleSheet({
   onSubmit,
   onDelete,
 }: Props) {
+  const { palette, isDark } = useThemePalette();
   const [name, setName] = useState('');
   const [mode, setMode] = useState<StyleMode>('custom');
   const [presetTone, setPresetTone] = useState<PresetStyleTone>('formal');
@@ -113,13 +132,17 @@ export function StyleRuleSheet({
   const [language, setLanguage] = useState('');
   const [translationTarget, setTranslationTarget] = useState('');
   const [enabled, setEnabled] = useState(true);
+  const [focusedField, setFocusedField] = useState<'name' | 'instruction' | null>(null);
   const nameRef = useRef<TextInputInstance>(null);
   const instructionRef = useRef<TextInputInstance>(null);
   const isEditing = Boolean(initial);
   const canTranslate = keyboardCanTranslate();
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      setFocusedField(null);
+      return;
+    }
     if (initial) {
       setName(initial.name);
       setMode(initial.style.mode);
@@ -136,7 +159,7 @@ export function StyleRuleSheet({
       setLanguage('');
       setTranslationTarget('');
       setEnabled(true);
-      const timer = setTimeout(() => nameRef.current?.focus(), 120);
+      const timer = setTimeout(() => nameRef.current?.focus(), 140);
       return () => clearTimeout(timer);
     }
   }, [visible, initial]);
@@ -208,6 +231,14 @@ export function StyleRuleSheet({
     [translationTarget],
   );
 
+  const handleSelectMode = useCallback((nextMode: StyleMode) => {
+    safeHaptics('selection');
+    if (nextMode !== 'custom') {
+      Keyboard.dismiss();
+    }
+    setMode(nextMode);
+  }, []);
+
   const handleSelectLanguage = useCallback((value: string) => {
     setLanguage(value === GLOBAL_DEFAULT ? '' : value);
   }, []);
@@ -257,6 +288,23 @@ export function StyleRuleSheet({
         }
       : undefined;
 
+  const cardSurfaceStyle = useMemo(
+    () => [
+      { borderRadius: CARD_RADIUS, borderCurve: 'continuous' as const },
+      !isDark && CARD_SHADOW,
+    ],
+    [isDark],
+  );
+
+  const nameBorderColor = isDuplicate
+    ? palette.redSolid
+    : focusedField === 'name'
+      ? palette.borderFocus
+      : palette.borderDefault;
+
+  const instructionBorderColor =
+    focusedField === 'instruction' ? palette.borderFocus : palette.borderDefault;
+
   return (
     <FormSheet
       visible={visible}
@@ -268,190 +316,271 @@ export function StyleRuleSheet({
       onSubmit={handleSubmit}
       destructiveAction={destructiveAction}
     >
-      <Text className="mb-2 ml-1 text-[12px] font-semibold uppercase tracking-wider text-secondaryLabel">
-        Name
-      </Text>
-      <View style={styles.continuous} className="rounded-xl bg-tertiarySystemFill px-3.5 py-3">
-        <TextInput
-          ref={nameRef}
-          accessibilityLabel="Rule name"
-          value={name}
-          onChangeText={setName}
-          placeholder="e.g. Slack Concise, Client Email (ES)"
-          placeholderTextColor={PLACEHOLDER_COLOR}
-          maxLength={MAX_STYLE_RULE_NAME_LENGTH}
-          returnKeyType={mode === 'custom' ? 'next' : 'done'}
-          onSubmitEditing={handleNameSubmit}
-          style={styles.input}
-        />
-      </View>
-
-      <Text className="mb-2 ml-1 mt-5 text-[12px] font-semibold uppercase tracking-wider text-secondaryLabel">
-        Writing style
-      </Text>
-      <View className="flex-row gap-2">
-        {STYLE_MODES.map((option) => {
-          const active = mode === option.id;
-          return (
+      <View className="pb-6">
+        <Text className="mb-2 ml-1 text-[11px] font-semibold uppercase tracking-wider text-secondaryLabel">
+          Name
+        </Text>
+        <View
+          style={[styles.inputShell, { borderColor: nameBorderColor }]}
+          className="flex-row items-center rounded-[12px] border bg-surface-primary px-3.5"
+        >
+          <TextInput
+            ref={nameRef}
+            accessibilityLabel="Rule name"
+            value={name}
+            onChangeText={setName}
+            onFocus={() => setFocusedField('name')}
+            onBlur={() => setFocusedField((curr) => (curr === 'name' ? null : curr))}
+            placeholder="e.g. Slack Concise, Client Email (ES)"
+            placeholderTextColor={palette.textTertiary}
+            selectionColor={palette.brandSolid}
+            maxLength={MAX_STYLE_RULE_NAME_LENGTH}
+            returnKeyType={mode === 'custom' ? 'next' : 'done'}
+            onSubmitEditing={handleNameSubmit}
+            style={[styles.input, styles.singleLineInput, { color: palette.textPrimary }]}
+          />
+          {name.length > 0 ? (
             <Pressable
-              key={option.id}
               accessibilityRole="button"
-              accessibilityState={{ selected: active }}
+              accessibilityLabel="Clear rule name"
               onPress={() => {
-                safeHaptics('selection');
-                setMode(option.id);
+                setName('');
+                nameRef.current?.focus();
               }}
-              style={styles.continuous}
-              className={`flex-1 items-center rounded-xl border py-2.5 ${
-                active
-                  ? 'border-link bg-link/15'
-                  : 'border-separator bg-secondarySystemGroupedBackground'
-              }`}
+              hitSlop={8}
+              className="ml-2 active:opacity-60"
             >
-              <Text className={`text-[13px] font-semibold ${active ? 'text-link' : 'text-label'}`}>
-                {option.label}
-              </Text>
+              <SystemIcon
+                name="xmark.circle.fill"
+                mdName="XCircle"
+                size={16}
+                color="tertiaryLabel"
+              />
             </Pressable>
-          );
-        })}
-      </View>
+          ) : null}
+        </View>
 
-      {mode === 'custom' ? (
-        <View className="mt-3">
-          <View style={styles.continuous} className="rounded-xl bg-tertiarySystemFill px-3.5 py-3">
-            <TextInput
-              ref={instructionRef}
-              accessibilityLabel="Custom style instructions"
-              value={instruction}
-              onChangeText={setInstruction}
-              placeholder="Describe how OpenWhispr should write your dictation…"
-              placeholderTextColor={PLACEHOLDER_COLOR}
-              maxLength={MAX_CUSTOM_STYLE_LENGTH}
-              multiline
-              style={[styles.input, styles.multiline]}
-            />
-          </View>
-          <View className="mt-2 flex-row items-start justify-between gap-2">
-            <View className="flex-1 flex-row flex-wrap gap-1.5">
-              {STYLE_RULE_EXAMPLES.map((example) => (
-                <Pressable
-                  key={example.label}
-                  accessibilityRole="button"
-                  accessibilityHint={`Replaces instructions with ${example.label.toLowerCase()} style`}
-                  onPress={() => {
-                    safeHaptics('selection');
-                    setInstruction(example.instruction);
-                  }}
-                  style={styles.continuous}
-                  className="rounded-full bg-secondarySystemGroupedBackground px-2.5 py-1"
-                >
-                  <Text className="text-[12px] font-medium text-secondaryLabel">
-                    {example.label}
-                  </Text>
-                </Pressable>
-              ))}
+        <Text className="mb-2 ml-1 mt-5 text-[11px] font-semibold uppercase tracking-wider text-secondaryLabel">
+          Writing style
+        </Text>
+        <SegmentedControl
+          options={STYLE_MODE_OPTIONS}
+          value={mode}
+          onChange={handleSelectMode}
+          size="sm"
+        />
+
+        {mode === 'custom' ? (
+          <View className="mt-4">
+            <View className="mb-2 flex-row items-center justify-between px-1">
+              <Text className="text-[11px] font-semibold uppercase tracking-wider text-secondaryLabel">
+                Instructions
+              </Text>
+              <Text className="text-[11px] font-medium text-tertiaryLabel">
+                {instruction.length}/{MAX_CUSTOM_STYLE_LENGTH}
+              </Text>
             </View>
-            <Text className="pt-1 text-[12px] text-tertiaryLabel">
-              {instruction.length}/{MAX_CUSTOM_STYLE_LENGTH}
+            <View
+              style={[styles.inputShell, { borderColor: instructionBorderColor }]}
+              className="rounded-[12px] border bg-surface-primary px-3.5 py-3"
+            >
+              <TextInput
+                ref={instructionRef}
+                accessibilityLabel="Custom style instructions"
+                value={instruction}
+                onChangeText={setInstruction}
+                onFocus={() => setFocusedField('instruction')}
+                onBlur={() => setFocusedField((curr) => (curr === 'instruction' ? null : curr))}
+                placeholder="Describe how OpenWhispr should write your dictation…"
+                placeholderTextColor={palette.textTertiary}
+                selectionColor={palette.brandSolid}
+                maxLength={MAX_CUSTOM_STYLE_LENGTH}
+                multiline
+                style={[styles.input, styles.multiline, { color: palette.textPrimary }]}
+              />
+            </View>
+
+            <Text className="mb-2 ml-1 mt-3 text-[11px] font-medium text-tertiaryLabel">
+              Quick starters
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              {STYLE_RULE_EXAMPLES.map((example) => {
+                const active = trimmedInstruction === example.instruction;
+                return (
+                  <Pressable
+                    key={example.label}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityHint={`Replaces instructions with ${example.label.toLowerCase()} style`}
+                    onPress={() => {
+                      safeHaptics('selection');
+                      setInstruction(example.instruction);
+                    }}
+                    style={styles.continuous}
+                    className={`rounded-full border px-3 py-1.5 active:opacity-75 ${
+                      active
+                        ? 'border-brand-border bg-brand-surface'
+                        : 'border-border-default bg-surface-primary'
+                    }`}
+                  >
+                    <Text
+                      className={`text-[12.5px] font-medium ${
+                        active ? 'text-brand-text' : 'text-secondaryLabel'
+                      }`}
+                    >
+                      {example.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {mode === 'preset' ? (
+          <View className="mt-3.5">
+            <View className="flex-row flex-wrap gap-2">
+              {PRESET_STYLE_TONES.map((tone) => {
+                const selected = presetTone === tone;
+                return (
+                  <Pressable
+                    key={tone}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      safeHaptics('selection');
+                      setPresetTone(tone);
+                    }}
+                    style={styles.continuous}
+                    className={`rounded-full border px-3.5 py-2 active:opacity-75 ${
+                      selected
+                        ? 'border-brand-border bg-brand-surface'
+                        : 'border-border-default bg-surface-primary'
+                    }`}
+                  >
+                    <Text
+                      className={`text-[13.5px] font-semibold ${
+                        selected ? 'text-brand-text' : 'text-label'
+                      }`}
+                    >
+                      {toneLabel(tone)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text className="ml-1 mt-2.5 text-[12.5px] leading-[18px] text-secondaryLabel">
+              {TONE_DESCRIPTION_BY_VALUE.get(presetTone) ?? ''}
             </Text>
           </View>
-        </View>
-      ) : null}
+        ) : null}
 
-      {mode === 'preset' ? (
-        <View className="mt-3 flex-row flex-wrap gap-2">
-          {PRESET_STYLE_TONES.map((tone) => {
-            const selected = presetTone === tone;
-            return (
-              <Pressable
-                key={tone}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                onPress={() => {
-                  safeHaptics('selection');
-                  setPresetTone(tone);
-                }}
-                style={styles.continuous}
-                className={`rounded-xl border px-3.5 py-2 ${
-                  selected
-                    ? 'border-link bg-link/15'
-                    : 'border-separator bg-secondarySystemGroupedBackground'
-                }`}
-              >
-                <Text
-                  className={`text-[14px] font-medium ${selected ? 'text-link' : 'text-label'}`}
-                >
-                  {toneLabel(tone)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
+        {mode === 'raw' ? (
+          <View
+            style={styles.continuous}
+            className="mt-3.5 flex-row items-start gap-2.5 rounded-[12px] border border-border-default bg-surface-primary px-3.5 py-3"
+          >
+            <View className="mt-0.5">
+              <SystemIcon name="info.circle" mdName="Info" size={15} color="secondaryLabel" />
+            </View>
+            <Text className="flex-1 text-[13px] leading-[18px] text-secondaryLabel">
+              Inserts the raw transcript with no AI cleanup. Snippets and translation still apply if
+              enabled.
+            </Text>
+          </View>
+        ) : null}
 
-      {mode === 'raw' ? (
-        <Text className="mt-2.5 px-1 text-[13px] text-secondaryLabel">
-          Inserts the raw transcript with no AI cleanup. Snippets and translation still apply if
-          enabled.
+        {mode === 'default' ? (
+          <View
+            style={styles.continuous}
+            className="mt-3.5 flex-row items-start gap-2.5 rounded-[12px] border border-border-default bg-surface-primary px-3.5 py-3"
+          >
+            <View className="mt-0.5">
+              <SystemIcon name="info.circle" mdName="Info" size={15} color="secondaryLabel" />
+            </View>
+            <Text className="flex-1 text-[13px] leading-[18px] text-secondaryLabel">
+              Uses standard cleanup with the language or translation overrides below.
+            </Text>
+          </View>
+        ) : null}
+
+        <Text className="mb-2 ml-1 mt-5 text-[11px] font-semibold uppercase tracking-wider text-secondaryLabel">
+          Overrides
         </Text>
-      ) : null}
-
-      {mode === 'default' ? (
-        <Text className="mt-2.5 px-1 text-[13px] text-secondaryLabel">
-          Uses standard cleanup with the language or translation overrides below.
-        </Text>
-      ) : null}
-
-      <Text className="mb-2 ml-1 mt-5 text-[12px] font-semibold uppercase tracking-wider text-secondaryLabel">
-        Overrides
-      </Text>
-      <View
-        style={styles.continuous}
-        className="rounded-xl bg-secondarySystemGroupedBackground px-3.5"
-      >
-        <PickerRow
-          label="Dictation language"
-          valueLabel={languageLabel}
-          actions={languageActions}
-          onSelect={handleSelectLanguage}
-        />
-        {canTranslate ? (
-          <>
-            <View className="h-px bg-separator" />
+        <View style={cardSurfaceStyle} className="bg-surface-primary">
+          <View
+            style={styles.continuous}
+            className="overflow-hidden rounded-[16px] border border-border-default"
+          >
             <PickerRow
-              label="Translate to"
-              valueLabel={translationDisplayLabel}
-              actions={translationActions}
-              onSelect={handleSelectTranslation}
+              icon="globe"
+              mdIcon="Globe"
+              label="Dictation language"
+              valueLabel={languageLabel}
+              hasOverride={Boolean(language)}
+              actions={languageActions}
+              onSelect={handleSelectLanguage}
             />
-          </>
+            {canTranslate ? (
+              <>
+                <View
+                  className="ml-12 bg-border-default"
+                  style={{ height: StyleSheet.hairlineWidth }}
+                />
+                <PickerRow
+                  icon="character.bubble"
+                  mdIcon="Languages"
+                  label="Translate to"
+                  valueLabel={translationDisplayLabel}
+                  hasOverride={Boolean(translationTarget)}
+                  actions={translationActions}
+                  onSelect={handleSelectTranslation}
+                />
+              </>
+            ) : null}
+          </View>
+        </View>
+
+        {isEditing ? (
+          <View style={cardSurfaceStyle} className="mt-4 bg-surface-primary">
+            <View
+              style={styles.continuous}
+              className="flex-row items-center justify-between rounded-[16px] border border-border-default px-4 py-3"
+            >
+              <View className="flex-1 pr-3">
+                <Text className="text-[15px] font-medium text-label">Show in keyboard menu</Text>
+                <Text className="mt-0.5 text-[12.5px] leading-[17px] text-secondaryLabel">
+                  Disabled rules stay saved here without cluttering the keyboard.
+                </Text>
+              </View>
+              <SettingsSwitch
+                accessibilityLabel="Show in keyboard menu"
+                value={enabled}
+                onValueChange={setEnabled}
+              />
+            </View>
+          </View>
+        ) : null}
+
+        {validationError ? (
+          <View
+            style={styles.continuous}
+            className="mt-4 flex-row items-start gap-2 rounded-[12px] border border-red-border bg-red-surface px-3.5 py-2.5"
+          >
+            <View className="mt-0.5">
+              <SystemIcon
+                name="exclamationmark.circle"
+                mdName="AlertCircle"
+                size={15}
+                color="redSolid"
+              />
+            </View>
+            <Text className="flex-1 text-[13px] leading-[18px] text-red-text">
+              {validationError}
+            </Text>
+          </View>
         ) : null}
       </View>
-
-      {isEditing ? (
-        <View
-          style={styles.continuous}
-          className="mt-4 flex-row items-center justify-between rounded-xl bg-secondarySystemGroupedBackground px-3.5 py-2.5"
-        >
-          <View className="flex-1 pr-3">
-            <Text className="text-[15px] text-label">Show in keyboard menu</Text>
-            <Text className="text-[12px] text-secondaryLabel">
-              Disabled rules stay saved here without cluttering the keyboard.
-            </Text>
-          </View>
-          <SettingsSwitch
-            accessibilityLabel="Show in keyboard menu"
-            value={enabled}
-            onValueChange={setEnabled}
-          />
-        </View>
-      ) : null}
-
-      {validationError ? (
-        <Text className="mt-3 px-1 text-[12px] text-systemRed">{validationError}</Text>
-      ) : null}
-
-      <View className="h-4" />
     </FormSheet>
   );
 }
@@ -460,14 +589,22 @@ const styles = StyleSheet.create({
   continuous: {
     borderCurve: 'continuous',
   },
+  inputShell: {
+    borderCurve: 'continuous',
+  },
   input: {
-    color: LABEL_COLOR,
     fontFamily: AppFont.regular,
     fontSize: 15,
+    lineHeight: 21,
     fontWeight: '400',
   },
+  singleLineInput: {
+    flex: 1,
+    minHeight: 46,
+    paddingVertical: 11,
+  },
   multiline: {
-    minHeight: 82,
+    minHeight: 96,
     textAlignVertical: 'top',
   },
 });

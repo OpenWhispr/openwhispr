@@ -96,7 +96,7 @@ enum KeyboardOptionsMenuTests {
     )
     expect(lockedCustomSection.activeRule?.id, "r1", "stored rule retained on locked section")
     expect(lockedCustomSection.effectiveActiveRule, nil, "custom rule inactive when tone locked")
-    expect(lockedCustomSection.activeLabel, "Default", "locked custom rule shows Default label")
+    expect(lockedCustomSection.activeLabel, "Balanced", "locked custom rule shows Balanced label")
     expect(lockedCustomSection.toneLocked, true, "locked when tone inapplicable")
 
     let lockedRawSection = KeyboardOptionsMenu.styleSection(

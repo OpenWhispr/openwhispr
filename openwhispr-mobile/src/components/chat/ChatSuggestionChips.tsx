@@ -1,13 +1,47 @@
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useReadableInset } from '@/components/ui/horizontalSafeArea';
-import { CHAT_COLORS } from '@/config/colors';
+import { usePressScale } from '@/hooks/useMotion';
 import type { ChatSuggestion } from '@/lib/chat/chatSuggestions';
 
 interface ChatSuggestionChipsProps {
   suggestions: ChatSuggestion[];
   onPress: (suggestion: ChatSuggestion) => void;
   disabled: boolean;
+}
+
+function SuggestionChip({
+  suggestion,
+  disabled,
+  onPress,
+}: {
+  suggestion: ChatSuggestion;
+  disabled: boolean;
+  onPress: (suggestion: ChatSuggestion) => void;
+}): React.JSX.Element {
+  const { scaleStyle, handlePressIn, handlePressOut } = usePressScale({
+    pressedScale: 0.96,
+    disabled,
+  });
+  return (
+    <Animated.View style={scaleStyle}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={() => onPress(suggestion)}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        hitSlop={2}
+        className="min-h-[40px] justify-center border border-border-default bg-surface-primary px-3.5 active:opacity-80"
+        style={[styles.chip, disabled && styles.disabled]}
+      >
+        <Text numberOfLines={1} className="text-[15px] text-label" style={styles.label}>
+          {suggestion.label}
+        </Text>
+      </Pressable>
+    </Animated.View>
+  );
 }
 
 /**
@@ -22,20 +56,12 @@ export function ChatSuggestionChips({
 }: ChatSuggestionChipsProps): React.JSX.Element {
   const wide = useReadableInset() > 0;
   const chips = suggestions.map((suggestion) => (
-    <Pressable
+    <SuggestionChip
       key={suggestion.label}
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
+      suggestion={suggestion}
       disabled={disabled}
-      onPress={() => onPress(suggestion)}
-      hitSlop={2}
-      className="min-h-[40px] justify-center bg-secondarySystemGroupedBackground px-3.5 active:opacity-70"
-      style={[styles.chip, disabled && styles.disabled]}
-    >
-      <Text numberOfLines={1} className="text-[15px] text-label" style={styles.label}>
-        {suggestion.label}
-      </Text>
-    </Pressable>
+      onPress={onPress}
+    />
   ));
 
   if (wide) {
@@ -65,8 +91,6 @@ const styles = StyleSheet.create({
   chip: {
     borderRadius: 12,
     borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: CHAT_COLORS.hairline,
   },
   // A long meeting name is cut short rather than filling the row.
   label: { maxWidth: 260 },
