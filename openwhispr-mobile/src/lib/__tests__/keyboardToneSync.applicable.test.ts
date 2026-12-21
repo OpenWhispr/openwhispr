@@ -21,6 +21,10 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     KEYBOARD_RECORDING_TONE: 'keyboard_recording_tone',
     KEYBOARD_RECORDING_TONE_JOB_ID: 'keyboard_recording_tone_job_id',
     KEYBOARD_TONE_APPLICABLE: 'keyboard_tone_applicable',
+    KEYBOARD_STYLE_RULES: 'keyboard_style_rules',
+    KEYBOARD_ACTIVE_STYLE_RULE_ID: 'keyboard_active_style_rule_id',
+    KEYBOARD_RECORDING_STYLE_RULE: 'keyboard_recording_style_rule',
+    KEYBOARD_RECORDING_STYLE_RULE_JOB_ID: 'keyboard_recording_style_rule_job_id',
   },
 }));
 
@@ -76,5 +80,34 @@ describe('reconcileKeyboardToneFromAppGroup', () => {
     await reconcileKeyboardToneFromAppGroup();
 
     expect(useConfigStore.getState().config?.keyboardTone).toBe('excited');
+  });
+
+  it('reconciles a keyboard-selected custom rule id and clears stale ids', async () => {
+    useConfigStore.setState({
+      config: {
+        defaultMode: 'cloud',
+        keyboardTone: 'default',
+        keyboardStyleRules: [
+          {
+            id: 'rule-1',
+            name: 'Brief',
+            enabled: true,
+            style: { mode: 'custom', instruction: 'Be brief' },
+          },
+        ],
+        activeKeyboardStyleRuleId: null,
+      } as any,
+      isLoading: false,
+    });
+    store.keyboard_dictation_tone = 'default';
+    store.keyboard_active_style_rule_id = 'rule-1';
+
+    await reconcileKeyboardToneFromAppGroup();
+    expect(useConfigStore.getState().config?.activeKeyboardStyleRuleId).toBe('rule-1');
+
+    store.keyboard_active_style_rule_id = 'deleted-rule';
+    await reconcileKeyboardToneFromAppGroup();
+    expect(useConfigStore.getState().config?.activeKeyboardStyleRuleId).toBeNull();
+    expect(store.keyboard_active_style_rule_id).toBeUndefined();
   });
 });

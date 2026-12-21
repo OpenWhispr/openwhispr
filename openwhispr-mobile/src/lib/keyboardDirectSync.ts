@@ -3,7 +3,7 @@ import {
   localModelKeyForParakeetVersion,
   type LocalEngineChoice,
 } from '@/services/transcription/localEngine';
-import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
+import { DEFAULT_CLEANUP_PROMPT, DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
 import { capDictionaryForLocalGguf } from '@/lib/localCleanupCatalog';
 import { composerPromptParts, type ComposerPromptParts } from '@/services/agent/composerPrompt';
 import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
@@ -49,7 +49,13 @@ export interface KeyboardDirectConfig {
   apiBaseUrl: string;
   appVersion: string | null;
   language: string | null;
-  cleanup: { enabled: boolean; language: string | null; toneApplies: boolean };
+  cleanup: {
+    enabled: boolean;
+    language: string | null;
+    toneApplies: boolean;
+    /** Present when the user has custom-instruction style rules, so the keyboard can call /api/reason directly. */
+    customStyleTemplate?: string;
+  };
   /**
    * Set when the keyboard may run Apple Intelligence (`FoundationModels`) cleanup on device.
    * `required: false` for Local Mode default prompt (falls back to raw if unavailable on device);
@@ -97,6 +103,8 @@ export interface KeyboardDirectInputs {
   cleanupLanguage?: string | null;
   /** Dictation assistant name substituted into `{{agentName}}` in cleanup prompts. */
   cleanupAgentName?: string;
+  /** True when any enabled keyboard style rule uses a custom instruction. */
+  hasCustomStyleRules?: boolean;
   /** True when the installed iOS native keyboard extension supports Apple Intelligence cleanup. */
   supportsAppleCleanup?: boolean;
   /** True when the user has Apple Intelligence local reasoning enabled on iOS. */
@@ -277,6 +285,14 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
       enabled: serverCleanupEnabled,
       language: inputs.language,
       toneApplies: local || appleCleanup ? false : inputs.toneApplies,
+      ...(enabled && serverCleanupEnabled && inputs.hasCustomStyleRules
+        ? {
+            customStyleTemplate: DEFAULT_CLEANUP_PROMPT.replace(
+              /\{\{agentName\}\}/g,
+              (): string => inputs.cleanupAgentName?.trim() ?? '',
+            ),
+          }
+        : {}),
     },
     appleCleanup,
     dictionary: enabled ? inputs.dictionary : { personal: [], shared: [], prompt: '' },

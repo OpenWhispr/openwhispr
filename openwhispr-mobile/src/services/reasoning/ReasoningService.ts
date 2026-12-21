@@ -1,5 +1,7 @@
 import type { ReasoningRequest, ReasoningResponse, ReasoningRoutingOptions } from '../../types';
 import type { InferenceSelection } from '@/lib/mobileProviders';
+import { DEFAULT_CLEANUP_PROMPT } from '@/config/prompts/registry';
+import { appendCustomStyleToTemplate } from '@/lib/keyboardStyleRules';
 import { buildProviderPrompt, stripThinkingTags } from './buildProviderPrompt';
 import { api } from '../../lib/apiClient';
 import { buildChatOverNotePayload, type ChatOverNoteRequest } from '../../lib/notes/chatOverNote';
@@ -50,6 +52,8 @@ interface CallApiOptions {
   customDictionary?: string[];
   sharedDictionary?: string[];
   tone?: string;
+  customStyle?: string;
+  fromStyleRule?: boolean;
   agentName?: string;
   purpose?: 'translation';
   signal?: AbortSignal;
@@ -127,10 +131,20 @@ export class ReasoningService {
       if (options.sharedDictionary && options.sharedDictionary.length > 0) {
         body.sharedDictionary = options.sharedDictionary;
       }
-      if (options.tone && options.tone !== 'default') {
+      const trimmedCustomStyle = options.customStyle?.trim();
+      if (trimmedCustomStyle) {
+        // Layer custom style onto the default cleanup template, matching desktop
+        // resolveCloudCleanupTonePayload; the API still substitutes {{agentName}} and appends
+        // language and dictionary.
+        body.customPrompt = appendCustomStyleToTemplate(DEFAULT_CLEANUP_PROMPT, trimmedCustomStyle);
+      } else if (options.fromStyleRule && options.tone && options.tone !== 'default') {
         body.tone = options.tone;
+      } else {
+        if (options.tone && options.tone !== 'default') {
+          body.tone = options.tone;
+        }
+        if (options.customPrompt) body.customPrompt = options.customPrompt;
       }
-      if (options.customPrompt) body.customPrompt = options.customPrompt;
     }
 
     if (options.agentName) {
@@ -187,6 +201,8 @@ export class ReasoningService {
       signal,
       timeoutMs,
       tone,
+      customStyle,
+      fromStyleRule,
       agentName,
       purpose,
       routing,
@@ -323,6 +339,8 @@ export class ReasoningService {
       signal,
       timeoutMs,
       tone,
+      customStyle,
+      fromStyleRule,
       agentName,
       purpose,
     });

@@ -70,7 +70,7 @@ export default function AccountLayout() {
       />
       <Stack.Screen
         name="keyboard-tone"
-        options={{ title: 'Keyboard Tone', headerLargeTitle: false }}
+        options={{ title: 'Tone & Style', headerLargeTitle: false }}
       />
       <Stack.Screen
         name="keyboard-translation"

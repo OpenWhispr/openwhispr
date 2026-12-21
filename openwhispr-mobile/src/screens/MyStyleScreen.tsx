@@ -13,7 +13,7 @@ import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
 import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
 import { isMovedToSharedList } from '@/lib/sharedDictionaryHints';
 import { useConfigStore } from '@/store/useConfigStore';
-import { DEFAULT_KEYBOARD_TONE, toneLabel } from '@/lib/keyboardTone';
+import { activeStyleLabel } from '@/lib/keyboardStyleRules';
 import { safeHaptics } from '@/lib/utils';
 import { CARD_SHADOW } from '@/components/ui/cardShadow';
 
@@ -88,7 +88,8 @@ export default function MyStyleScreen() {
   const snippetCount = useSnippetsStore((s) => s.entries.length);
   const snippetsLoaded = useSnippetsStore((s) => s.isLoaded);
   const loadSnippets = useSnippetsStore((s) => s.load);
-  const tone = useConfigStore((s) => s.config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE);
+  const config = useConfigStore((s) => s.config);
+  const styleDetail = activeStyleLabel(config);
 
   useEffect(() => {
     if (!dictionaryLoaded) loadDictionary();
@@ -132,7 +133,7 @@ export default function MyStyleScreen() {
               <StyleCard
                 testID="my-style-style"
                 title="Style"
-                detail={toneLabel(tone)}
+                detail={styleDetail}
                 description="Choose how you sound"
                 art={<StyleArt />}
                 href="/(tabs)/(dictionary)/style"

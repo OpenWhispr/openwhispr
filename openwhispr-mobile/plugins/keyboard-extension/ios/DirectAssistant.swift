@@ -62,7 +62,8 @@ enum DirectAssistantRequests {
   /// REWRITE TARGET and FIELD CONTEXT blocks, the tone's sentence, the suffix. The same text
   /// `buildComposerSystemPrompt` builds in the app.
   static func systemPrompt(
-    _ assistant: DirectDictationConfig.Assistant, tone: String?, field: DirectAssistantField
+    _ assistant: DirectDictationConfig.Assistant, tone: String?, customStyle: String? = nil,
+    field: DirectAssistantField
   ) -> String {
     let selectedText = trimmed(field.selectedText)
     let contextBefore = trimmed(field.contextBefore)
@@ -84,7 +85,10 @@ enum DirectAssistantRequests {
       if !contextAfter.isEmpty { lines.append("After cursor: \(contextAfter)") }
       parts.append(lines.joined(separator: "\n"))
     }
-    if let tone {
+    let trimmedCustomStyle = trimmed(customStyle)
+    if !trimmedCustomStyle.isEmpty {
+      parts.append(DirectStyleRule.formatComposerSentence(trimmedCustomStyle, isRewrite: isRewrite))
+    } else if let tone {
       let sentence = isRewrite ? (assistant.rewriteTones[tone] ?? assistant.tones[tone]) : assistant.tones[tone]
       if let sentence, !sentence.isEmpty { parts.append(sentence) }
     }

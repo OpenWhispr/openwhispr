@@ -181,6 +181,7 @@ final class DirectDictationRuntime {
       readConfigJSON: { defaults?.string(forKey: "keyboard_direct_config") },
       readCookie: { userId in KeyboardCredentialStore.readCookie(accessGroup: appGroupId, userId: userId) },
       readTone: { defaults?.string(forKey: "keyboard_dictation_tone") ?? "default" },
+      readStyleRule: { directDictationStyleRule() },
       readTranslation: { directDictationTranslation() },
       readRoutePortTypes: { Self.routePortTypes() },
       encode: { pcm, m4a, gain in try DirectAudioEncoder.encodeAAC(pcmURL: pcm, m4aURL: m4a, gain: gain) },

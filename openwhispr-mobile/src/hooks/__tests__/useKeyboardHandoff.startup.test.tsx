@@ -133,6 +133,8 @@ jest.mock('@/lib/keyboardToneSync', () => ({
   startKeyboardToneSync: () => () => undefined,
   snapshotKeyboardTone: jest.fn(),
   readKeyboardToneSnapshot: jest.fn(() => null),
+  snapshotKeyboardStyleRule: jest.fn(() => null),
+  readKeyboardStyleRuleSnapshot: jest.fn(() => null),
 }));
 const mockSnapshotKeyboardTranslation = jest.fn((..._args: unknown[]) => null);
 // The translation sync reads the dictionary store through the direct-dictation inputs, which

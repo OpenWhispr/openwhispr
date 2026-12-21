@@ -2,6 +2,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { AppState } from 'react-native';
 import { requiresRealAccount } from '@/lib/accountAccess';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
+import { findActiveStyleRule } from '@/lib/keyboardStyleRules';
 import { translationFailureReason } from '@/lib/keyboardTranslation';
 import { countSpokenWords } from '@/lib/wordCount';
 import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
@@ -11,7 +12,7 @@ import {
   type AddTranscriptInput,
   type FailedTranscriptInput,
 } from '@/store/useTranscriptStore';
-import type { KeyboardTone, TranscriptionProvider } from '@/types';
+import type { KeyboardStyleRule, KeyboardTone, TranscriptionProvider } from '@/types';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
 
 /** The keyboard's folder in the App Group container (DirectDictationStore.folderName). */
@@ -41,6 +42,7 @@ interface DirectDictationRecord {
   completedAtMs?: number | null;
   durationMs?: number;
   tone?: string;
+  styleRuleId?: string | null;
   text?: string | null;
   originalText?: string | null;
   cleanupApplied?: boolean | null;
@@ -79,6 +81,8 @@ export interface OutboxDeps {
   }) => void;
   /** Wraps a raw 16 kHz take in a WAV file beside it; false when it couldn't. */
   wrapPcmAsWav: (pcmName: string, wavName: string) => Promise<boolean>;
+  /** Looks up an enabled custom style rule by id for failed-take retry; optional in tests. */
+  resolveStyleRule?: (ruleId: string) => KeyboardStyleRule | null;
 }
 
 export interface OutboxResult {
@@ -234,6 +238,9 @@ export async function drainKeyboardDirectOutbox(
         ...(provider === 'local' ? { localOnly: true } : {}),
         requestContext: 'keyboard',
         keyboardTone: (record.tone ?? 'default') as KeyboardTone,
+        ...(record.styleRuleId && deps.resolveStyleRule
+          ? { keyboardStyleRule: deps.resolveStyleRule(record.styleRuleId) ?? undefined }
+          : {}),
         // Nothing was translated yet: the target it was recorded with, so a retry translates it.
         // A Local take never has one (translating is a network request), so even a record that
         // claims a target retries on the device without it.
@@ -311,6 +318,11 @@ function defaultOutboxDeps(): OutboxDeps {
       return path
         ? AppGroupStorage.wrapPcmAsWav(`${path}/${pcmName}`, `${path}/${wavName}`)
         : false;
+    },
+    resolveStyleRule: (ruleId) => {
+      const { useConfigStore } =
+        require('@/store/useConfigStore') as typeof import('@/store/useConfigStore');
+      return findActiveStyleRule(useConfigStore.getState().config?.keyboardStyleRules, ruleId);
     },
     recordCompleted: ({ captureId, words, occurredAt, provider }) =>
       recordDictationCompleted({

@@ -55,6 +55,7 @@ export type FailedTranscriptInput = {
   cleanupUnavailable?: string;
   requestContext?: Transcript['requestContext'];
   keyboardTone?: KeyboardTone;
+  keyboardStyleRule?: Transcript['keyboardStyleRule'];
   // The translation target the dictation was recorded with, so a retry translates it too.
   translationTarget?: string;
   jobId?: string;
@@ -538,6 +539,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           errorMessage: transcript.errorMessage,
           requestContext: transcript.requestContext,
           keyboardTone: transcript.keyboardTone,
+          ...(transcript.keyboardStyleRule
+            ? { keyboardStyleRule: transcript.keyboardStyleRule }
+            : {}),
           translationTarget: transcript.translationTarget,
           jobId: transcript.jobId,
           ...(transcript.clientTranscriptionId
@@ -654,6 +658,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           // History holds dictations and uploads only; meetings are notes.
           purpose: scope,
           keyboardTone: current.requestContext === 'keyboard' ? current.keyboardTone : undefined,
+          keyboardStyleRule:
+            current.requestContext === 'keyboard' ? current.keyboardStyleRule : undefined,
           // A keyboard Local take never translates: the take must not leave this iPhone.
           translationTarget:
             current.requestContext === 'keyboard' && !current.localOnly

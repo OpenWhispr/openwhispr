@@ -373,7 +373,17 @@ export async function generateForJob(
   config: AgentJobConfig,
 ): Promise<void> {
   const { setKeyboardStatus, agentRoute } = config;
-  const { jobId, sessionId, kind, tone, selectedText, contextBefore, contextAfter } = job;
+  const {
+    jobId,
+    sessionId,
+    kind,
+    tone,
+    customStyle,
+    language: jobLanguage,
+    selectedText,
+    contextBefore,
+    contextAfter,
+  } = job;
 
   let session: AgentSession;
   if (kind === 'compose') {
@@ -400,11 +410,12 @@ export async function generateForJob(
 
   const systemPrompt = buildComposerSystemPrompt({
     tone,
+    customStyle,
     ...resolveDictionary(),
     contextBefore,
     contextAfter,
     selectedText: selectedText ?? session.selectedText,
-    language: resolveLanguage(),
+    language: jobLanguage ?? resolveLanguage(),
   });
 
   await runGeneration({

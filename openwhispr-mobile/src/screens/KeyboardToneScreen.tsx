@@ -1,14 +1,29 @@
-import React, { useCallback } from 'react';
-import { View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Pressable, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { Text } from '@/components/ui/Text';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
 import { SettingsRow, SettingsSection } from '@/components/ui/SettingsSection';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { StyleRuleSheet } from '@/components/features/StyleRuleSheet';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useCustomPromptsStore } from '@/store/useCustomPromptsStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { KEYBOARD_TONES, DEFAULT_KEYBOARD_TONE, isToneApplicable } from '@/lib/keyboardTone';
-import { setKeyboardTone } from '@/lib/keyboardToneSync';
+import {
+  MAX_STYLE_RULES,
+  findActiveStyleRule,
+  isStyleRuleApplicable,
+  normalizeStyleRules,
+  summarizeStyleRule,
+  type KeyboardStyleRule,
+} from '@/lib/keyboardStyleRules';
+import {
+  reconcileKeyboardToneFromAppGroup,
+  saveKeyboardStyleRules,
+  setActiveKeyboardStyleRule,
+  setKeyboardTone,
+} from '@/lib/keyboardToneSync';
 import { resolveCustomPrompt } from '@/config/prompts/registry';
 import { safeHaptics } from '@/lib/utils';
 import type { KeyboardTone } from '@/types';
@@ -25,7 +40,24 @@ const PREVIEW_WRITTEN: Record<KeyboardTone, string> = {
   excited: "Hey! Can we move the design sync to Thursday? I'll send the agenda tonight!",
 };
 
-function TonePreview({ tone }: { tone: KeyboardTone }) {
+function StylePreview({
+  tone,
+  activeRule,
+}: {
+  tone: KeyboardTone;
+  activeRule: KeyboardStyleRule | null;
+}) {
+  const writtenLabel = activeRule ? activeRule.name : 'OpenWhispr writes';
+  const writtenText = activeRule
+    ? activeRule.style.mode === 'raw'
+      ? PREVIEW_SPOKEN
+      : activeRule.style.mode === 'preset'
+        ? PREVIEW_WRITTEN[activeRule.style.tone]
+        : activeRule.style.mode === 'custom'
+          ? `Follows your rule: “${activeRule.style.instruction}”`
+          : PREVIEW_WRITTEN.default
+    : PREVIEW_WRITTEN[tone];
+
   return (
     <View className="mx-4 mb-4" style={{ borderCurve: 'continuous' }}>
       <View
@@ -41,10 +73,10 @@ function TonePreview({ tone }: { tone: KeyboardTone }) {
         <View className="h-px bg-separator" />
         <View className="gap-1">
           <Text className="text-[12px] font-semibold uppercase tracking-wider text-link">
-            OpenWhispr writes
+            {writtenLabel}
           </Text>
           <Text testID="tone-preview-written" className="text-[15px] leading-5 text-label">
-            {PREVIEW_WRITTEN[tone]}
+            {writtenText}
           </Text>
         </View>
       </View>
@@ -52,38 +84,115 @@ function TonePreview({ tone }: { tone: KeyboardTone }) {
   );
 }
 
-/** The tone picker: Account → Keyboard → Keyboard Tone, and My Style → Style with a preview. */
+/** The style & custom rules screen: Account → Keyboard → Tone & Style, and My Style → Style. */
 export function KeyboardToneSettings({ showPreview = false }: { showPreview?: boolean }) {
   const config = useConfigStore((state) => state.config);
   const activeMode = useProcessingModeStore((state) => state.activeMode);
+  const [sheetVisible, setSheetVisible] = useState(false);
+  const [editingRule, setEditingRule] = useState<KeyboardStyleRule | null>(null);
 
-  const selected: KeyboardTone = config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
+  useFocusEffect(
+    useCallback(() => {
+      reconcileKeyboardToneFromAppGroup().catch(() => {});
+    }, []),
+  );
+
+  const selectedTone: KeyboardTone = config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
+  const rules = useMemo(
+    () => normalizeStyleRules(config?.keyboardStyleRules),
+    [config?.keyboardStyleRules],
+  );
+  const activeRule = useMemo(
+    () => findActiveStyleRule(rules, config?.activeKeyboardStyleRuleId),
+    [rules, config?.activeKeyboardStyleRuleId],
+  );
   const applicable = isToneApplicable(activeMode, config?.cleanupEnabled);
   const hasCustomPrompt = useCustomPromptsStore(
     (state) => resolveCustomPrompt(state.customPrompts.cleanup) !== undefined,
   );
+  const activeRuleNeedsCleanup =
+    activeRule !== null && !isStyleRuleApplicable(activeRule, activeMode, config?.cleanupEnabled);
+
   const notice = !applicable
-    ? 'Tone requires Cloud mode with Text Cleanup turned on. Your choice is saved.'
+    ? activeRuleNeedsCleanup
+      ? 'Custom styles and tones require Cloud or Bring Your Own Key with Text Cleanup turned on. Raw rules and language overrides still apply.'
+      : 'Tones and custom styles require Cloud or Bring Your Own Key with Text Cleanup turned on. Your choice is saved.'
     : hasCustomPrompt
-      ? "You're using a custom cleanup prompt, so tone isn't applied to your dictations. Your choice is saved and will apply if you reset the prompt to the default."
+      ? rules.length > 0
+        ? "You're using a custom cleanup prompt, so built-in tones don't apply. Explicit custom rules still override it."
+        : "You're using a custom cleanup prompt, so tone isn't applied to your dictations. Your choice is saved and will apply if you reset the prompt to the default."
       : null;
 
-  const onSelect = useCallback((tone: KeyboardTone): void => {
+  const atRuleLimit = rules.length >= MAX_STYLE_RULES;
+
+  const existingNames = useMemo(
+    () =>
+      rules
+        .filter((rule) => rule.id !== editingRule?.id)
+        .map((rule) => rule.name.trim().toLowerCase()),
+    [rules, editingRule?.id],
+  );
+
+  const onSelectTone = useCallback((tone: KeyboardTone): void => {
     safeHaptics('selection');
     setKeyboardTone(tone);
   }, []);
+
+  const onSelectRule = useCallback((rule: KeyboardStyleRule): void => {
+    safeHaptics('selection');
+    if (!rule.enabled) {
+      setEditingRule(rule);
+      setSheetVisible(true);
+      return;
+    }
+    setActiveKeyboardStyleRule(rule.id);
+  }, []);
+
+  const openNewRule = useCallback((): void => {
+    if (atRuleLimit) return;
+    safeHaptics('selection');
+    setEditingRule(null);
+    setSheetVisible(true);
+  }, [atRuleLimit]);
+
+  const openEditRule = useCallback((rule: KeyboardStyleRule): void => {
+    safeHaptics('selection');
+    setEditingRule(rule);
+    setSheetVisible(true);
+  }, []);
+
+  const handleSaveRule = useCallback(
+    (nextRule: KeyboardStyleRule): void => {
+      const exists = rules.some((rule) => rule.id === nextRule.id);
+      const updated = exists
+        ? rules.map((rule) => (rule.id === nextRule.id ? nextRule : rule))
+        : [nextRule, ...rules];
+      const nextActiveId = !exists && nextRule.enabled ? nextRule.id : undefined;
+      saveKeyboardStyleRules(updated, nextActiveId);
+    },
+    [rules],
+  );
+
+  const handleDeleteRule = useCallback(
+    (ruleId: string): void => {
+      const updated = rules.filter((rule) => rule.id !== ruleId);
+      const nextActiveId = activeRule?.id === ruleId ? null : undefined;
+      saveKeyboardStyleRules(updated, nextActiveId);
+    },
+    [rules, activeRule?.id],
+  );
 
   return (
     <View className="flex-1 bg-systemBackground">
       <SettingsScreen>
         <View className="mx-4 mb-2 px-4">
           <Text className="text-[13px] text-secondaryLabel">
-            Steers the wording of your keyboard dictations. Applies to keyboard dictation only, not
-            personal recordings, uploaded files, or meetings.
+            Steers how your keyboard dictations sound and behave. Switch between tones and custom
+            rules anytime from the keyboard menu.
           </Text>
         </View>
 
-        {showPreview ? <TonePreview tone={selected} /> : null}
+        {showPreview ? <StylePreview tone={selectedTone} activeRule={activeRule} /> : null}
 
         {notice ? (
           <View className="mx-4 mb-3" style={{ borderCurve: 'continuous' }}>
@@ -93,27 +202,100 @@ export function KeyboardToneSettings({ showPreview = false }: { showPreview?: bo
           </View>
         ) : null}
 
-        <SettingsSection title="Tone">
-          {KEYBOARD_TONES.map((tone) => (
+        <SettingsSection title="Custom Rules">
+          {rules.map((rule) => {
+            const selected = activeRule?.id === rule.id;
+            const summary = rule.enabled
+              ? summarizeStyleRule(rule)
+              : `Off · ${summarizeStyleRule(rule)}`;
+            return (
+              <SettingsRow
+                key={rule.id}
+                iconStyle="line"
+                icon={rule.style.mode === 'raw' ? 'text.quote' : 'slider.horizontal.3'}
+                mdIcon={rule.style.mode === 'raw' ? 'Quote' : 'SlidersHorizontal'}
+                title={rule.name}
+                description={summary}
+                onPress={() => onSelectRule(rule)}
+                selected={selected}
+                showChevron={false}
+                rightElement={
+                  <View className="flex-row items-center gap-3">
+                    {selected ? (
+                      <SystemIcon name="checkmark" mdName="Check" size={18} color="systemBlue" />
+                    ) : null}
+                    <Pressable
+                      testID={`edit-style-rule-${rule.id}`}
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Edit ${rule.name}`}
+                      onPress={() => openEditRule(rule)}
+                      style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+                    >
+                      <SystemIcon name="pencil" mdName="Pencil" size={16} color="secondaryLabel" />
+                    </Pressable>
+                  </View>
+                }
+              />
+            );
+          })}
+          {!atRuleLimit ? (
             <SettingsRow
-              key={tone.value}
               iconStyle="line"
-              icon="textformat"
-              mdIcon="Type"
-              title={tone.label}
-              description={tone.description}
-              onPress={() => onSelect(tone.value)}
-              selected={selected === tone.value}
-              rightElement={
-                selected === tone.value ? (
-                  <SystemIcon name="checkmark" mdName="Check" size={18} color="systemBlue" />
-                ) : undefined
+              icon="plus.circle"
+              mdIcon="PlusCircle"
+              title="Add Custom Rule"
+              description={
+                rules.length === 0
+                  ? 'Custom instructions, raw dictation, or language overrides'
+                  : undefined
               }
+              onPress={openNewRule}
               showChevron={false}
             />
-          ))}
+          ) : null}
+        </SettingsSection>
+        <View className="mx-4 -mt-3 mb-4 px-4">
+          <Text className="text-[12px] text-secondaryLabel">
+            {atRuleLimit
+              ? `You can save up to ${MAX_STYLE_RULES} custom rules.`
+              : 'Reusable styles with custom writing instructions, raw mode, or language and translation overrides.'}
+          </Text>
+        </View>
+
+        <SettingsSection title="Tone">
+          {KEYBOARD_TONES.map((tone) => {
+            const selected = activeRule === null && selectedTone === tone.value;
+            return (
+              <SettingsRow
+                key={tone.value}
+                iconStyle="line"
+                icon="textformat"
+                mdIcon="Type"
+                title={tone.label}
+                description={tone.description}
+                onPress={() => onSelectTone(tone.value)}
+                selected={selected}
+                rightElement={
+                  selected ? (
+                    <SystemIcon name="checkmark" mdName="Check" size={18} color="systemBlue" />
+                  ) : undefined
+                }
+                showChevron={false}
+              />
+            );
+          })}
         </SettingsSection>
       </SettingsScreen>
+
+      <StyleRuleSheet
+        visible={sheetVisible}
+        onClose={() => setSheetVisible(false)}
+        initial={editingRule}
+        existingNames={existingNames}
+        onSubmit={handleSaveRule}
+        onDelete={handleDeleteRule}
+      />
     </View>
   );
 }

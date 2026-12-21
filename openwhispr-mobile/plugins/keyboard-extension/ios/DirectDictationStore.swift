@@ -13,6 +13,8 @@ struct DirectDictationRecord: Codable, Equatable {
   var completedAtMs: Int64?
   var durationMs: Int
   var tone: String
+  /// Custom style rule id active when the dictation started, if any.
+  var styleRuleId: String? = nil
   var text: String?
   var originalText: String?
   var cleanupApplied: Bool?
@@ -70,12 +72,12 @@ final class DirectDictationStore {
   /// Written before recording starts, so audio on disk always has an owner.
   func begin(
     jobId: String, userId: String, documentID: UUID, tone: String, engine: String,
-    translationTarget: String?, translationLabel: String?
+    translationTarget: String?, translationLabel: String?, styleRuleId: String? = nil
   ) throws {
     try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
     try write(DirectDictationRecord(
       jobId: jobId, status: .pending, userId: userId, documentID: documentID, startedAtMs: now(), completedAtMs: nil,
-      durationMs: 0, tone: tone, text: nil, originalText: nil, cleanupApplied: nil,
+      durationMs: 0, tone: tone, styleRuleId: styleRuleId, text: nil, originalText: nil, cleanupApplied: nil,
       engine: engine, translationTarget: translationTarget, translationLabel: translationLabel,
       translatedTo: nil, translationFailed: nil
     ))

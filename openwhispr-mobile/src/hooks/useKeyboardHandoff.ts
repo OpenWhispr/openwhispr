@@ -22,7 +22,13 @@ import {
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
 import { prewarmLocalCleanup } from '@/lib/prewarmLocalCleanup';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
-import { snapshotKeyboardTone, readKeyboardToneSnapshot } from '@/lib/keyboardToneSync';
+import {
+  snapshotKeyboardTone,
+  readKeyboardToneSnapshot,
+  snapshotKeyboardStyleRule,
+  readKeyboardStyleRuleSnapshot,
+} from '@/lib/keyboardToneSync';
+import { applyStyleRuleToRequest } from '@/lib/keyboardStyleRules';
 import {
   snapshotKeyboardTranslation,
   readKeyboardTranslationSnapshot,
@@ -460,6 +466,7 @@ export function useKeyboardHandoff(
                 requestContext: 'keyboard',
                 jobId: providerJobId,
                 keyboardTone: readKeyboardToneSnapshot(providerJobId),
+                keyboardStyleRule: readKeyboardStyleRuleSnapshot(providerJobId) ?? undefined,
                 translationTarget: readKeyboardTranslationSnapshot(providerJobId) ?? undefined,
                 errorMessage:
                   'The provider upload was interrupted. Retry uses the original provider.',
@@ -511,7 +518,17 @@ export function useKeyboardHandoff(
         } catch {
           recoveredRoute = undefined;
         }
-        const translationTarget = readKeyboardTranslationSnapshot(rawJobId);
+        const rawRule = readKeyboardStyleRuleSnapshot(rawJobId);
+        const rawStyle = applyStyleRuleToRequest(
+          {
+            language: getPreferredTranscriptionLanguage(),
+            keyboardTone: readKeyboardToneSnapshot(rawJobId),
+            translationTarget: readKeyboardTranslationSnapshot(rawJobId) ?? undefined,
+            localOnly: recoveredRoute?.provider === 'local',
+          },
+          rawRule,
+        );
+        const translationTarget = rawStyle.translationTarget ?? null;
         // The server already cleaned this text (fused cleanup); the native uploader kept it in the
         // orphan slot only so its translation runs here.
         const alreadyCleaned =
@@ -527,7 +544,10 @@ export function useKeyboardHandoff(
           }
         }
         const cleaned =
-          alreadyCleaned || !recoveredRoute || recoveredRoute.provider === 'local'
+          alreadyCleaned ||
+          rawStyle.skipCleanup ||
+          !recoveredRoute ||
+          recoveredRoute.provider === 'local'
             ? rawText
             : await cleanupTranscript(rawText, {
                 inferenceRoute: recoveredRoute.cleanupRoute,
@@ -536,7 +556,10 @@ export function useKeyboardHandoff(
                 onSkipped: (reason): void => {
                   cleanupWarning = reason;
                 },
-                tone: readKeyboardToneSnapshot(rawJobId),
+                tone: rawStyle.keyboardTone,
+                customStyle: rawStyle.customStyle,
+                fromStyleRule: rawStyle.fromStyleRule,
+                language: rawStyle.cleanupLanguage,
                 includeSnippetTriggers: true,
                 context: 'keyboard',
               });
@@ -550,7 +573,7 @@ export function useKeyboardHandoff(
           recoveredRoute &&
           recoveredRoute.provider !== 'local' &&
           translationTarget &&
-          shouldTranslate(getPreferredTranscriptionLanguage(), translationTarget) &&
+          shouldTranslate(rawStyle.language, translationTarget) &&
           !isCancelRequested() &&
           expanded.trim()
         ) {
@@ -733,6 +756,7 @@ export function useKeyboardHandoff(
       setCurrentJobId(jobId);
       begin(jobId);
       snapshotKeyboardTone(jobId);
+      snapshotKeyboardStyleRule(jobId);
       snapshotKeyboardTranslation(jobId, accountForJob());
       try {
         snapshotKeyboardInferenceRoute(jobId);
@@ -912,6 +936,7 @@ export function useKeyboardHandoff(
         const provider = jobRoute.provider;
         const transcriptId = jobId;
         const keyboardTone = readKeyboardToneSnapshot(jobId);
+        const keyboardStyleRule = readKeyboardStyleRuleSnapshot(jobId) ?? undefined;
         const translationTarget = readKeyboardTranslationSnapshot(jobId) ?? undefined;
         let retainedAudioUrl: string | null = null;
 
@@ -1041,6 +1066,7 @@ export function useKeyboardHandoff(
               cleanupUnavailable: jobRoute.cleanupUnavailable,
               requestContext: 'keyboard',
               keyboardTone,
+              keyboardStyleRule,
               translationTarget,
               jobId,
               errorMessage: toFriendlyTranscriptionErrorMessage(error),
@@ -1116,6 +1142,7 @@ export function useKeyboardHandoff(
               requestContext: 'keyboard',
               purpose: 'dictation',
               keyboardTone,
+              keyboardStyleRule,
               translationTarget,
             },
             {
@@ -1248,6 +1275,7 @@ export function useKeyboardHandoff(
             cleanupWarning: processed.transcription.cleanupWarning,
             requestContext: 'keyboard',
             keyboardTone,
+            keyboardStyleRule,
             translatedTo: processed.translatedTo,
             jobId,
           }).catch((error: unknown) => {
@@ -1319,6 +1347,7 @@ export function useKeyboardHandoff(
       if (bgJobId) {
         captureDictationForJob(bgJobId);
         snapshotKeyboardTone(bgJobId);
+        snapshotKeyboardStyleRule(bgJobId);
         snapshotKeyboardTranslation(bgJobId, accountForJob());
         // Mirror the tone snapshot: capture a pending agent request for this
         // job. No-op (null) when none is pending; idempotent per jobId.

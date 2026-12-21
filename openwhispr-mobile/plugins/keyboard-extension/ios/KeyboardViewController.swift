@@ -1136,6 +1136,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   // the in-flight transcription. Hidden in every other state.
   private let processingCancelButton = UIButton(type: .system)
   private let optionsButton = KeyButton(type: .system)
+  private let optionsIndicatorDot: UIView = {
+    let dot = UIView()
+    dot.translatesAutoresizingMaskIntoConstraints = false
+    dot.backgroundColor = Palette.accent
+    dot.layer.cornerRadius = 3.5
+    dot.isUserInteractionEnabled = false
+    dot.isHidden = true
+    return dot
+  }()
   // SwiftUI's opener, handed over by the dictation Link: the only way an extension opens its app.
   private var openURLAction: OpenURLAction?
   private let keyboardRowsStack = KeyboardRowsStack()
@@ -1184,6 +1193,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// for its place), not a take in progress, so suggestions may take its place while typing.
   private var isPillIdle = false
   private var pillTitle = ""
+  private var pillRuleTag: String?
   private var pillCenterConstraint: NSLayoutConstraint?
   private var pillCompactConstraints: [NSLayoutConstraint] = []
   private var pillMinWidthConstraint: NSLayoutConstraint?
@@ -2860,6 +2870,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     optionsButton.setTitleColor(.label, for: .normal)
     optionsButton.setTitleColor(.label, for: .highlighted)
     optionsButton.showsMenuAsPrimaryAction = true
+    optionsButton.addSubview(optionsIndicatorDot)
+    NSLayoutConstraint.activate([
+      optionsIndicatorDot.widthAnchor.constraint(equalToConstant: 7),
+      optionsIndicatorDot.heightAnchor.constraint(equalToConstant: 7),
+      optionsIndicatorDot.topAnchor.constraint(equalTo: optionsButton.topAnchor, constant: 2),
+      optionsIndicatorDot.trailingAnchor.constraint(equalTo: optionsButton.trailingAnchor, constant: -2),
+    ])
     refreshOptionsButton()
 
     // Agent entry button, mirroring the options button on the trailing edge. A press
@@ -3352,7 +3369,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func applyPillCompactness() {
     let compact = isSuggestionBarShown && typingSettings.barStyle == .strip
     if var config = recordButton.configuration {
-      config.title = compact ? nil : pillTitle
+      if compact {
+        config.attributedTitle = nil
+        config.title = nil
+      } else if let tag = pillRuleTag {
+        config.title = nil
+        config.attributedTitle = restingPillAttributedTitle(title: pillTitle, ruleTag: tag)
+      } else {
+        config.attributedTitle = nil
+        config.title = pillTitle
+      }
       config.imagePadding = compact ? 0 : 7
       config.contentInsets = compact
         ? NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
@@ -3372,11 +3398,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshPillTouchReservation()
   }
 
+  private func restingPillAttributedTitle(title: String, ruleTag: String) -> AttributedString {
+    var result = AttributedString(title)
+    result.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
+    var suffix = AttributedString(" \u{00B7} \(ruleTag)")
+    suffix.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+    suffix.foregroundColor = (recordButton.configuration?.baseForegroundColor ?? .white).withAlphaComponent(0.75)
+    result.append(suffix)
+    return result
+  }
+
   private func fullPillWidth() -> CGFloat {
     let font = UIFont.systemFont(ofSize: 16, weight: .semibold)
-    let title = ceil((pillTitle as NSString).size(withAttributes: [.font: font]).width)
+    var titleWidth = ceil((pillTitle as NSString).size(withAttributes: [.font: font]).width)
+    if let tag = pillRuleTag {
+      let tagFont = UIFont.systemFont(ofSize: 13, weight: .medium)
+      titleWidth += ceil((" \u{00B7} \(tag)" as NSString).size(withAttributes: [.font: tagFont]).width)
+    }
     let image = recordButton.configuration?.image.map { ceil($0.size.width) + 7 } ?? 0
-    return Metrics.pillLeadingInset + image + title + 18
+    return Metrics.pillLeadingInset + image + titleWidth + 18
   }
 
   /// The compact pill's target reaches 4pt into the gap above row 1; the rows give that
@@ -3503,7 +3543,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       optionsButton.menu = nil
       optionsButton.isUserInteractionEnabled = false
       optionsButton.alpha = 0.4
-      showOptionsBadge(for: nil, languages: [])
+      showOptionsBadge(for: nil, languages: [], styleIndicator: false)
       return
     }
     // Built each time it opens: the app (or this keyboard in another app) can change the
@@ -3516,8 +3556,22 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     optionsButton.isUserInteractionEnabled = true
     // Keyboard Settings and Default/Off are always usable, so the button never dims here.
     optionsButton.alpha = 1.0
-    let translation = KeyboardHandoffProvider.shared.translationSection()
-    showOptionsBadge(for: translation.selected, languages: translation.all)
+    let provider = KeyboardHandoffProvider.shared
+    let translation = provider.translationSection()
+    let style = provider.styleSection()
+    let effective = KeyboardOptionsMenu.effectiveTranslation(
+      storedTarget: translation.selected,
+      activeRule: style.activeRule,
+      languages: translation.all,
+      applicable: !translation.locked
+    )
+    showOptionsBadge(
+      for: effective?.code,
+      languages: translation.all,
+      styleIndicator: KeyboardOptionsMenu.hasActiveStyleIndicator(
+        activeRule: style.activeRule, tone: style.activeTone, toneApplicable: !style.toneLocked
+      )
+    )
   }
 
   /// The options menu's rows, read from the App Group as the menu opens. The badge follows
@@ -3525,35 +3579,83 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func makeOptionsMenuElements() -> [UIMenuElement] {
     let provider = KeyboardHandoffProvider.shared
     let translation = provider.translationSection()
-    showOptionsBadge(for: translation.selected, languages: translation.all)
+    let style = provider.styleSection()
+    let effective = KeyboardOptionsMenu.effectiveTranslation(
+      storedTarget: translation.selected,
+      activeRule: style.activeRule,
+      languages: translation.all,
+      applicable: !translation.locked
+    )
+    showOptionsBadge(
+      for: effective?.code,
+      languages: translation.all,
+      styleIndicator: KeyboardOptionsMenu.hasActiveStyleIndicator(
+        activeRule: style.activeRule, tone: style.activeTone, toneApplicable: !style.toneLocked
+      )
+    )
     let settings = UIAction(title: "Keyboard Settings…") { [weak self] _ in
       self?.openKeyboardSettings()
     }
-    return [makeToneMenu(provider), makeTranslateMenu(translation), settings]
+    return [makeStyleMenu(style), makeTranslateMenu(translation), settings]
   }
 
-  private func makeToneMenu(_ provider: KeyboardHandoffProvider) -> UIMenu {
-    let current = provider.currentTone()
-    let applicable = provider.isToneApplicable()
+  private func makeStyleMenu(_ section: KeyboardOptionsMenu.StyleSection) -> UIMenu {
+    let lockImage = section.toneLocked ? UIImage(systemName: "lock.fill") : nil
+    var children: [UIMenuElement] = []
+
+    if !section.rules.isEmpty {
+      let ruleActions: [UIAction] = section.rules.map { rule in
+        let locked = section.toneLocked && rule.requiresCleanupTone
+        let action = UIAction(
+          title: rule.name,
+          subtitle: rule.subtitle.isEmpty ? nil : rule.subtitle,
+          image: locked ? lockImage : nil,
+          state: section.activeRule?.id == rule.id ? .on : .off
+        ) { [weak self] _ in
+          KeyboardHandoffProvider.shared.setActiveStyleRule(rule.id)
+          self?.styleSelectionDidChange()
+        }
+        if locked { action.attributes = [.disabled] }
+        return action
+      }
+      children.append(UIMenu(title: "Custom Rules", options: .displayInline, children: ruleActions))
+    }
 
     // When tone isn't applicable (private mode, or cleanup off) the styled tones
     // live behind Cloud. Lock every tone but Default so it reads as gated rather
     // than broken, and say why in the submenu's title.
-    let lockImage = applicable ? nil : UIImage(systemName: "lock.fill")
-    let actions: [UIAction] = Self.toneMenuItems.map { item in
-      let locked = !applicable && item.value != "default"
+    let toneActions: [UIAction] = Self.toneMenuItems.map { item in
+      let locked = section.toneLocked && item.value != "default"
       let action = UIAction(
         title: item.title,
         image: locked ? lockImage : nil,
-        state: item.value == current ? .on : .off
+        state: (section.activeRule == nil && item.value == section.activeTone) ? .on : .off
       ) { [weak self] _ in
         KeyboardHandoffProvider.shared.setTone(item.value)
-        self?.refreshOptionsButton()
+        self?.styleSelectionDidChange()
       }
       if locked { action.attributes = [.disabled] }
       return action
     }
-    return UIMenu(title: applicable ? "Tone" : "Tones are off in Local Mode", children: actions)
+    children.append(UIMenu(options: .displayInline, children: toneActions))
+
+    let manageAction = UIAction(title: "Manage Styles…") { [weak self] _ in
+      self?.openKeyboardSettings(screen: "style")
+    }
+    children.append(UIMenu(options: .displayInline, children: [manageAction]))
+
+    let title = section.toneLocked && section.rules.isEmpty ? "Tones are off in Local Mode" : "Style"
+    if #available(iOS 16.0, *) {
+      return UIMenu(title: title, subtitle: section.activeLabel, children: children)
+    }
+    return UIMenu(title: title, children: children)
+  }
+
+  /// Selecting a style rule or tone can change the pill tag, translation badge, and direct path
+  /// eligibility, so refresh both the options button and the resting pill.
+  private func styleSelectionDidChange() {
+    refreshOptionsButton()
+    if isRecordButtonAtRest { refreshRecordButton() }
   }
 
   private func makeTranslateMenu(_ section: KeyboardOptionsMenu.TranslateSection) -> UIMenu {
@@ -3604,7 +3706,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// A translation target replaces the icon with its badge ("ES"), so the button says what
   /// dictation will do before the user speaks. Off goes back to the icon.
-  private func showOptionsBadge(for target: String?, languages: [TranslationLanguage]) {
+  private func showOptionsBadge(
+    for target: String?, languages: [TranslationLanguage], styleIndicator: Bool = false
+  ) {
+    optionsIndicatorDot.isHidden = !styleIndicator
     if let badge = KeyboardOptionsMenu.badge(for: target) {
       optionsButton.setImage(nil, for: .normal)
       optionsButton.setTitle(badge, for: .normal)
@@ -3617,8 +3722,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
-  private func openKeyboardSettings() {
-    guard let url = URL(string: "\(Self.appUrlScheme)://keyboard-settings") else { return }
+  private func openKeyboardSettings(screen: String? = nil) {
+    let query = screen.map { "?screen=\($0)" } ?? ""
+    guard let url = URL(string: "\(Self.appUrlScheme)://keyboard-settings\(query)") else { return }
     guard let openURLAction else {
       logRecordMarker("openKeyboardSettings.noOpener")
       showOpenAppToChangeSettings()
@@ -5776,6 +5882,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     recordButton.configuration = config
     pillTitle = title
+    pillRuleTag =
+      (title == "Tap to speak" && hasFullAccess)
+      ? KeyboardOptionsMenu.restingPillRuleTag(for: KeyboardHandoffProvider.shared.activeStyleRule())
+      : nil
     isPillIdle = title == "Tap to speak" || title == "Insert dictation"
     applyPillCompactness()
     updateSuggestionBarVisibility()
@@ -7401,10 +7511,27 @@ private struct AgentResult {
 /// `readTranslation`): the effective target and its English label, nil when either is missing.
 func directDictationTranslation() -> (code: String, label: String)? {
   let provider = KeyboardHandoffProvider.shared
-  guard let code = provider.translationTarget(),
-    let label = provider.translationLanguages().first(where: { $0.code == code })?.label
-  else { return nil }
-  return (code: code, label: label)
+  let translation = provider.translationSection()
+  return KeyboardOptionsMenu.effectiveTranslation(
+    storedTarget: translation.selected,
+    activeRule: provider.activeStyleRule(),
+    languages: translation.all,
+    applicable: !translation.locked
+  )
+}
+
+/// Active custom style rule for `DirectDictationRuntime`'s `readStyleRule`.
+func directDictationStyleRule() -> DirectStyleRule? {
+  guard let rule = KeyboardHandoffProvider.shared.activeStyleRule() else { return nil }
+  return DirectStyleRule(
+    id: rule.id,
+    mode: rule.mode,
+    tone: rule.tone,
+    customStyle: rule.customStyle,
+    language: rule.language,
+    translationTarget: rule.translationTarget,
+    translationLabel: rule.translationLabel
+  )
 }
 
 private struct KeyboardHandoffProvider {
@@ -7460,6 +7587,8 @@ private struct KeyboardHandoffProvider {
   private let transcriptionStatusUpdatedAtMsKey = "keyboard_transcription_status_updated_at_ms"
   private let dictationToneKey = "keyboard_dictation_tone"
   private let toneApplicableKey = "keyboard_tone_applicable"
+  private let styleRulesKey = "keyboard_style_rules"
+  private let activeStyleRuleIdKey = "keyboard_active_style_rule_id"
   // Translation: the app writes the language list and whether translation is available; the
   // target is shared (Off is the key's absence); only the keyboard writes its recents.
   private let translationTargetKey = "keyboard_translation_target"
@@ -7603,7 +7732,40 @@ private struct KeyboardHandoffProvider {
     guard Self.toneValues.contains(tone),
           let defaults = UserDefaults(suiteName: appGroupId) else { return }
     defaults.set(tone, forKey: dictationToneKey)
+    defaults.removeObject(forKey: activeStyleRuleIdKey)
     defaults.synchronize()
+  }
+
+  func styleRules() -> [KeyboardStyleRuleItem] {
+    KeyboardOptionsMenu.decodeStyleRules(UserDefaults(suiteName: appGroupId)?.string(forKey: styleRulesKey))
+  }
+
+  func activeStyleRule() -> KeyboardStyleRuleItem? {
+    let defaults = UserDefaults(suiteName: appGroupId)
+    return KeyboardOptionsMenu.activeStyleRule(
+      storedRuleId: defaults?.string(forKey: activeStyleRuleIdKey),
+      rules: styleRules()
+    )
+  }
+
+  func setActiveStyleRule(_ ruleId: String?) {
+    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    if let ruleId, !ruleId.isEmpty {
+      defaults.set(ruleId, forKey: activeStyleRuleIdKey)
+    } else {
+      defaults.removeObject(forKey: activeStyleRuleIdKey)
+    }
+    defaults.synchronize()
+  }
+
+  func styleSection() -> KeyboardOptionsMenu.StyleSection {
+    let defaults = UserDefaults(suiteName: appGroupId)
+    return KeyboardOptionsMenu.styleSection(
+      storedRuleId: defaults?.string(forKey: activeStyleRuleIdKey),
+      storedTone: currentTone(),
+      rules: styleRules(),
+      toneApplicable: isToneApplicable()
+    )
   }
 
   func isToneApplicable() -> Bool {

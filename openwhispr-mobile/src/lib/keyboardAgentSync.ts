@@ -1,6 +1,7 @@
 import { AppState } from 'react-native';
 import type { KeyboardTone } from '@/types';
 import { DEFAULT_KEYBOARD_TONE } from '@/lib/keyboardTone';
+import { findActiveStyleRule } from '@/lib/keyboardStyleRules';
 import { cloudAccessFor, voiceAssistantCanRun } from '@/lib/aiWorkflows';
 import { getDictationAgentName, isDictationAgentEnabled } from '@/lib/dictationAgent';
 import { useConfigStore } from '@/store/useConfigStore';
@@ -42,6 +43,8 @@ export interface KeyboardAgentJob {
   contextBefore?: string;
   contextAfter?: string;
   tone: KeyboardTone;
+  customStyle?: string;
+  language?: string;
   requestedAtMs: number;
 }
 
@@ -150,13 +153,27 @@ export function snapshotKeyboardAgentRequest(jobId: string): KeyboardAgentJob | 
   const kind: KeyboardAgentJob['kind'] =
     request.kind === 'follow_up' && !hasSession ? 'compose' : request.kind;
 
-  const tone = useConfigStore.getState().config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
+  const config = useConfigStore.getState().config;
+  const activeRuleId =
+    AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_ACTIVE_STYLE_RULE_ID) ??
+    config?.activeKeyboardStyleRuleId;
+  const activeRule = findActiveStyleRule(config?.keyboardStyleRules, activeRuleId);
+  const tone: KeyboardTone = activeRule
+    ? activeRule.style.mode === 'preset'
+      ? activeRule.style.tone
+      : DEFAULT_KEYBOARD_TONE
+    : (config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE);
+  const customStyle =
+    activeRule?.style.mode === 'custom' ? activeRule.style.instruction : undefined;
+  const ruleLanguage = activeRule?.overrides?.language;
 
   const job: KeyboardAgentJob = {
     jobId,
     sessionId,
     kind,
     tone,
+    ...(customStyle ? { customStyle } : {}),
+    ...(ruleLanguage && ruleLanguage !== 'auto' ? { language: ruleLanguage } : {}),
     requestedAtMs: request.requestedAtMs,
     ...(request.selectedText !== undefined && { selectedText: request.selectedText }),
     ...(request.contextBefore !== undefined && { contextBefore: request.contextBefore }),

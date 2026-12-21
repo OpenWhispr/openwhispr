@@ -17,6 +17,9 @@ struct DirectDictationConfig: Equatable {
     let enabled: Bool
     let language: String?
     let toneApplies: Bool
+    /// Default cleanup template (with `{{agentName}}` filled), used when a custom style rule runs
+    /// `/api/reason` directly from the keyboard.
+    var customStyleTemplate: String? = nil
   }
 
   /// On-device Apple Intelligence cleanup instructions computed by the app. When `required` is
@@ -100,7 +103,8 @@ struct DirectDictationConfig: Equatable {
       cleanup: Cleanup(
         enabled: raw.cleanup?.enabled ?? false,
         language: nonEmpty(raw.cleanup?.language),
-        toneApplies: raw.cleanup?.toneApplies ?? false
+        toneApplies: raw.cleanup?.toneApplies ?? false,
+        customStyleTemplate: nonEmpty(raw.cleanup?.customStyleTemplate)
       ),
       appleCleanup: decodeAppleCleanup(raw),
       dictionary: Dictionary(
@@ -180,6 +184,7 @@ struct DirectDictationConfig: Equatable {
       let enabled: Bool?
       let language: String?
       let toneApplies: Bool?
+      let customStyleTemplate: String?
     }
 
     struct RawAppleCleanup: Decodable {
@@ -237,5 +242,47 @@ struct DirectDictationConfig: Equatable {
     let translation: RawTranslation?
     let assistant: RawAssistant?
     let pauseOtherAudio: Bool?
+  }
+}
+
+/// Active custom style rule captured at take start for direct in-keyboard dictation.
+struct DirectStyleRule: Equatable {
+  let id: String
+  /// "default" | "preset" | "custom" | "raw"
+  let mode: String
+  var tone: String? = nil
+  var customStyle: String? = nil
+  var language: String? = nil
+  /// "off" disables translation; a language code overrides the translation target.
+  var translationTarget: String? = nil
+  var translationLabel: String? = nil
+
+  // Mirrors `src/lib/keyboardStyleRules.ts` and desktop `src/config/prompts/toneStyle.ts`.
+  static let priorityInstruction =
+    "This style overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies."
+
+  static func formatInstruction(_ instruction: String) -> String {
+    let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+    let sentence = endsWithSentencePunctuation(trimmed) ? trimmed : "\(trimmed)."
+    return "Apply this style: \(sentence) Restyle only; do not add or remove information."
+  }
+
+  static func formatCleanupBlock(_ instruction: String) -> String {
+    "\(formatInstruction(instruction)) \(priorityInstruction)"
+  }
+
+  static func formatComposerSentence(_ instruction: String, isRewrite: Bool) -> String {
+    let base = formatInstruction(instruction)
+    if isRewrite {
+      return "\(base) Apply this style to the full rewritten text without shortening or omitting any content."
+    }
+    return "\(base) In this composition context, the style governs voice, formatting, and wording only — structural additions required by the instructions above (greetings, sign-offs, placeholders) still apply."
+  }
+
+  private static func endsWithSentencePunctuation(_ text: String) -> Bool {
+    guard let last = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'\u{201D}\u{2019}\u{00BB})]")).last else {
+      return false
+    }
+    return ".!?\u{3002}\u{FF01}\u{FF1F}\u{061F}\u{0964}\u{2026}:;".contains(last)
   }
 }
