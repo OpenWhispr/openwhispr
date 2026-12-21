@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "Sprache",
-      "sectionDescription": "Oberflächen- und Transkriptionssprache unabhängig einstellen",
       "uiLabel": "Sprache der Oberfläche",
       "uiDescription": "Wählen Sie die Sprache für die OpenWhispr-Oberfläche",
       "transcriptionLabel": "Transkriptionssprache",
-      "transcriptionDescription": "Wählen Sie die Sprache, die Sie sprechen, für genauere Transkription",
+      "transcriptionDescription": "Sprache, die Sie beim Diktieren und Aufnehmen von Notizen sprechen, oder automatisch erkennen",
       "englishVariantLabel": "Englische Rechtschreibung (Diktat)",
       "englishVariantDescription": "Wenn Englisch erkannt wird, britische oder amerikanische Rechtschreibung für diktierte Transkripte verwenden.",
       "englishVariantAsTranscribed": "Wie transkribiert belassen",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "Wenn Chinesisch erkannt wird, diktierte Transkripte in vereinfachte oder traditionelle Zeichen umwandeln. Gesprochenes Chinesisch klingt gleich; Whisper liefert nur eine Schrift.",
       "chineseScriptAsTranscribed": "Wie transkribiert belassen",
       "chineseScriptSimplified": "Vereinfacht (简体)",
-      "chineseScriptTraditional": "Traditionell (繁體)"
+      "chineseScriptTraditional": "Traditionell (繁體)",
+      "regionalTitle": "Regionale Schreibweise & Schrift (Diktat)",
+      "regionalDefault": "Standard (wie transkribiert)"
     },
     "noteFiles": {
       "title": "Notizen als Dateien speichern",
@@ -1752,7 +1752,8 @@
         "60": "1 Minute",
         "900": "15 Minuten"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} ist nicht verbunden"
   },
   "pasteToolsInfo": {
     "checking": "Systemfähigkeiten werden geprüft...",
@@ -1880,7 +1881,7 @@
         "description": "API-Schlüssel des Workspace"
       },
       "general": {
-        "description": "Darstellung, Töne & Start",
+        "description": "Darstellung, Diktat, Audio & Benachrichtigungen",
         "label": "Einstellungen"
       },
       "hotkeys": {
@@ -2881,22 +2882,18 @@
       "appearance": {
         "auto": "Auto",
         "dark": "Dunkel",
-        "description": "Steuern Sie das Erscheinungsbild von OpenWhispr",
         "light": "Hell",
         "theme": "Design",
-        "themeDescription": "Wählen Sie zwischen Hell, Dunkel oder Systemstandard",
-        "title": "Darstellung"
+        "themeDescription": "Wählen Sie zwischen Hell, Dunkel oder Systemstandard"
       },
       "floatingIcon": {
-        "autoHide": "Automatisch ausblenden bei Inaktivität",
-        "autoHideDescription": "Symbol ausblenden, bis Sie mit dem Diktieren beginnen",
-        "startPosition": "Startposition",
-        "startPositionDescription": "Wo das Sprachrekorder-Panel auf dem Bildschirm erscheint",
+        "autoHide": "Diktatleiste automatisch ausblenden",
+        "autoHideDescription": "Diktatleiste ausgeblendet lassen, bis Sie mit dem Diktieren beginnen",
+        "startPosition": "Position der Diktatleiste",
+        "startPositionDescription": "Wo die Diktatleiste auf dem Bildschirm erscheint",
         "bottomRight": "Unten rechts",
         "center": "Unten Mitte",
-        "bottomLeft": "Unten links",
-        "description": "Steuern Sie, wann das Diktat-Symbol auf Ihrem Bildschirm sichtbar ist",
-        "title": "Schwebendes Symbol"
+        "bottomLeft": "Unten links"
       },
       "hotkey": {
         "activationMode": "Aktivierungsmodus",
@@ -2929,33 +2926,26 @@
         "title": "Sprachassistent-Tastenkürzel",
         "description": "Sprechen Sie eine Anfrage und der Assistent antwortet in seinem eigenen Fenster, mit Ihren Notizen, Ihrem Kalender und Web-Tools. Vorher markierter Text geht als Kontext mit."
       },
-      "microphone": {
-        "description": "Wählen Sie das Eingabegerät für das Diktat",
-        "title": "Mikrofon"
-      },
       "soundEffects": {
         "dictationSounds": "Diktat-Signaltöne",
         "dictationSoundsDescription": "Ton abspielen, wenn die Aufnahme startet und stoppt",
         "pauseMedia": "Medien pausieren",
-        "pauseMediaDescription": "Musik beim Starten der Diktat automatisch pausieren",
-        "title": "Soundeffekte"
+        "pauseMediaDescription": "Musik beim Starten der Diktat automatisch pausieren"
       },
       "notifications": {
         "title": "Benachrichtigungen",
         "description": "Legen Sie fest, welche Benachrichtigungen OpenWhispr anzeigen darf",
-        "disableAll": "Alle Benachrichtigungen deaktivieren",
-        "disableAllDescription": "Alles stummschalten außer Fehlermeldungen",
         "meetingDetection": "Meeting-Erkennung",
         "meetingDetectionDescription": "Benachrichtigen, wenn ein Meeting erkannt wird, um die Aufnahme zu starten",
         "ignoredApps": "Ignorierte Apps",
-        "ignoredAppsDescription": "Die Meeting-Erkennung fragt nicht nach, wenn diese Apps das Mikrofon nutzen",
         "stopIgnoringApp": "Nicht mehr ignorieren",
         "calendarReminders": "Kalendererinnerungen",
-        "calendarRemindersDescription": "Benachrichtigen, wenn ein geplantes Meeting bald beginnt"
+        "calendarRemindersDescription": "Benachrichtigen, wenn ein geplantes Meeting bald beginnt",
+        "allowAll": "Benachrichtigungen erlauben",
+        "allowAllDescription": "Desktop-Benachrichtigungen für Meetings und Kalendererinnerungen anzeigen",
+        "allowAllMutedDescription": "Alle Benachrichtigungen außer kritischen Fehlern sind stummgeschaltet"
       },
       "clipboard": {
-        "title": "Zwischenablage",
-        "autoPaste": "Automatisches Einfügen",
         "autoPasteDescription": "Transkribierten Text nach dem Diktieren automatisch in die aktive App einfügen",
         "keepInClipboard": "Transkription in der Zwischenablage behalten",
         "keepInClipboardDescription": "Diktierten Text in der Zwischenablage behalten, damit Sie ihn bei Bedarf manuell einfügen können"
@@ -2963,8 +2953,6 @@
       "startup": {
         "launchAtLogin": "Beim Anmelden starten",
         "launchAtLoginDescription": "OpenWhispr bei der Anmeldung im Hintergrund starten",
-        "title": "Autostart",
-        "description": "Steuern Sie das Verhalten von OpenWhispr beim Start",
         "startMinimized": "Minimiert starten",
         "startMinimizedDescription": "Starten, ohne das Einstellungsfenster anzuzeigen",
         "needsApproval": {
@@ -3120,6 +3108,37 @@
         "title": "Tastenkürzel für Umformulierungen",
         "description": "Aktive Tastenkürzel für deine Umformulierungen.",
         "manage": "In Umformulierungen verwalten"
+      },
+      "app": {
+        "title": "Darstellung & Start",
+        "description": "Design, Oberflächensprache und Startverhalten von OpenWhispr"
+      },
+      "dictation": {
+        "title": "Diktat",
+        "description": "Gesprochene Sprache, Textausgabe und Diktatleiste",
+        "afterDictation": "Nach dem Diktieren",
+        "modePaste": "Am Cursor einfügen",
+        "modeCopy": "In Zwischenablage kopieren",
+        "modeHistory": "Nur im Verlauf",
+        "afterDictationCopyDescription": "Transkribierten Text zum manuellen Einfügen in die Zwischenablage kopieren",
+        "afterDictationHistoryDescription": "Im Diktatverlauf speichern, ohne einzufügen oder die Zwischenablage zu ändern",
+        "fixInPermissions": "In Berechtigungen beheben",
+        "openPermissions": "Berechtigungen öffnen",
+        "openDictionary": "Wörterbuch öffnen",
+        "autoLearnRequiresPaste": "Nur aktiv, wenn „Nach dem Diktieren“ auf „Am Cursor einfügen“ steht.",
+        "pasteNeedsAccessibility": "Für automatisches Einfügen ist die Bedienungshilfen-Berechtigung erforderlich.",
+        "pasteNeedsWtype": "Für automatisches Einfügen auf diesem Wayland-Desktop ist wtype erforderlich.",
+        "pasteNeedsWlCopy": "Für automatisches Einfügen auf diesem Wayland-Desktop ist wl-clipboard (wl-copy) erforderlich.",
+        "pasteNeedsWayland": "Für automatisches Einfügen unter Wayland ist eine zusätzliche Einrichtung erforderlich.",
+        "pasteNeedsNixOs": "Für automatisches Einfügen unter NixOS ist eine ydotool- und /dev/uinput-Konfiguration erforderlich.",
+        "pasteNeedsX11": "Für automatisches Einfügen unter Linux ist xdotool erforderlich.",
+        "historyDisabledWarning": "Die Datenaufbewahrung ist deaktiviert, daher werden Diktate nicht im Verlauf gespeichert.",
+        "historyLockedByOrg": "Der lokale Diktatverlauf wurde von Ihrer Organisation deaktiviert, daher werden Diktate nicht gespeichert.",
+        "openPrivacyData": "Datenschutz & Daten öffnen"
+      },
+      "audio": {
+        "title": "Audio",
+        "description": "Mikrofoneingang, Diktattöne und Medienwiedergabe"
       }
     },
     "permissions": {
@@ -3183,7 +3202,8 @@
       "lastSynced": "Zuletzt synchronisiert {{time}}",
       "minutesAgo": "vor {{count}} Min.",
       "saveDiscarded": "Verworfene Diktate speichern",
-      "saveDiscardedDescription": "Wenn Sie ein Diktat mit Escape abbrechen, bleibt das Audio im Verlauf, damit Sie es wiederherstellen können. Erfordert aktive Daten- und Audio-Aufbewahrung."
+      "saveDiscardedDescription": "Wenn Sie ein Diktat mit Escape abbrechen, bleibt das Audio im Verlauf, damit Sie es wiederherstellen können. Erfordert aktive Daten- und Audio-Aufbewahrung.",
+      "audioRetentionDuration": "Audio aufbewahren für"
     },
     "prompts": {
       "description": "Den einheitlichen System-Prompt anzeigen, anpassen und testen, der Textbereinigung und Anweisungserkennung steuert",

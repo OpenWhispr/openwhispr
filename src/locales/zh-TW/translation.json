@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "語言",
-      "sectionDescription": "分別設定介面語言和轉錄語言",
       "uiLabel": "介面語言",
       "uiDescription": "選擇 OpenWhispr 介面使用的語言",
       "transcriptionLabel": "轉錄語言",
-      "transcriptionDescription": "選擇你說話的語言，以提高轉錄準確度",
+      "transcriptionDescription": "選擇您在聽寫與筆記錄音時使用的語言，或自動偵測",
       "englishVariantLabel": "英語拼寫（語音輸入）",
       "englishVariantDescription": "偵測到英語時，對語音輸入的轉錄結果使用英式英語或美式英語拼寫。",
       "englishVariantAsTranscribed": "保持轉錄原樣",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "偵測到中文時，將語音輸入的轉錄結果轉換為簡體或繁體。口語聽起來一樣；Whisper 只會輸出一種字形。",
       "chineseScriptAsTranscribed": "保持轉錄原樣",
       "chineseScriptSimplified": "簡體",
-      "chineseScriptTraditional": "繁體"
+      "chineseScriptTraditional": "繁體",
+      "regionalTitle": "區域拼寫與字體（聽寫）",
+      "regionalDefault": "預設（依轉錄結果）"
     },
     "noteFiles": {
       "title": "將筆記儲存為檔案",
@@ -1658,7 +1658,8 @@
         "60": "1 分鐘",
         "900": "15 分鐘"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} 未連線"
   },
   "pasteToolsInfo": {
     "checking": "正在檢查系統功能...",
@@ -1786,7 +1787,7 @@
         "description": "工作區 API 金鑰"
       },
       "general": {
-        "description": "外觀、音效與啟動",
+        "description": "外觀、聽寫、音訊與通知",
         "label": "偏好設定"
       },
       "hotkeys": {
@@ -2109,19 +2110,15 @@
       "appearance": {
         "auto": "自動",
         "dark": "深色",
-        "description": "控制 OpenWhispr 的外觀",
         "light": "淺色",
         "theme": "主題",
-        "themeDescription": "選擇淺色、深色或跟隨系統",
-        "title": "外觀"
+        "themeDescription": "選擇淺色、深色或跟隨系統"
       },
       "floatingIcon": {
-        "autoHide": "閒置時自動隱藏",
-        "autoHideDescription": "在開始語音輸入前保持圖示隱藏",
-        "description": "控制語音輸入圖示在畫面上的顯示時機",
-        "title": "浮動圖示",
-        "startPosition": "起始位置",
-        "startPositionDescription": "語音錄製面板在螢幕上的顯示位置",
+        "autoHide": "自動隱藏聽寫面板",
+        "autoHideDescription": "在開始聽寫前保持聽寫面板隱藏",
+        "startPosition": "聽寫面板位置",
+        "startPositionDescription": "聽寫面板在螢幕上的顯示位置",
         "bottomRight": "右下角",
         "center": "底部置中",
         "bottomLeft": "左下角"
@@ -2157,33 +2154,26 @@
         "title": "語音助理快捷鍵",
         "description": "說出請求，助理會在自己的視窗中回答，並使用你的筆記、行事曆和網頁工具。事先選取的文字會作為上下文一併送出。"
       },
-      "microphone": {
-        "description": "選擇用於語音輸入的輸入裝置",
-        "title": "麥克風"
-      },
       "soundEffects": {
         "dictationSounds": "語音輸入音效",
         "dictationSoundsDescription": "錄音開始和結束時播放提示音",
         "pauseMedia": "暫停媒體",
-        "pauseMediaDescription": "開始聽寫時自動暫停音樂",
-        "title": "音效"
+        "pauseMediaDescription": "開始聽寫時自動暫停音樂"
       },
       "notifications": {
         "title": "通知",
         "description": "設定 OpenWhispr 可以顯示哪些通知",
-        "disableAll": "停用所有通知",
-        "disableAllDescription": "靜音除錯誤訊息外的所有內容",
         "meetingDetection": "會議偵測",
         "meetingDetectionDescription": "偵測到會議時通知您以便開始錄音",
         "ignoredApps": "已忽略的應用程式",
-        "ignoredAppsDescription": "這些應用程式使用麥克風時，會議偵測不會提示",
         "stopIgnoringApp": "取消忽略",
         "calendarReminders": "行事曆提醒",
-        "calendarRemindersDescription": "預定會議即將開始時通知您"
+        "calendarRemindersDescription": "預定會議即將開始時通知您",
+        "allowAll": "允許通知",
+        "allowAllDescription": "顯示會議偵測與行事曆提醒的桌面通知",
+        "allowAllMutedDescription": "除嚴重錯誤外，所有通知均已靜音"
       },
       "clipboard": {
-        "title": "剪貼簿",
-        "autoPaste": "自動貼上",
         "autoPasteDescription": "聽寫結束後自動將轉錄文字貼上到目前使用中的應用程式",
         "keepInClipboard": "將轉錄內容保留在剪貼簿",
         "keepInClipboardDescription": "將語音輸入的文字保留在剪貼簿中，以便在需要時手動貼上"
@@ -2191,8 +2181,6 @@
       "startup": {
         "launchAtLogin": "登入時啟動",
         "launchAtLoginDescription": "登入時在背景啟動 OpenWhispr",
-        "title": "啟動",
-        "description": "控制 OpenWhispr 啟動時的行為",
         "startMinimized": "啟動時最小化",
         "startMinimizedDescription": "啟動時不顯示控制面板視窗",
         "needsApproval": {
@@ -2348,6 +2336,37 @@
         "title": "改寫快捷鍵",
         "description": "為改寫指派的作用中快捷鍵。",
         "manage": "在改寫中管理"
+      },
+      "app": {
+        "title": "外觀與啟動",
+        "description": "主題、介面語言與 OpenWhispr 的啟動行為"
+      },
+      "dictation": {
+        "title": "聽寫",
+        "description": "口說語言、文字輸出方式與聽寫面板",
+        "afterDictation": "聽寫完成後",
+        "modePaste": "貼上至游標處",
+        "modeCopy": "複製到剪貼簿",
+        "modeHistory": "僅儲存至歷史記錄",
+        "afterDictationCopyDescription": "將轉錄文字複製到剪貼簿以便手動貼上",
+        "afterDictationHistoryDescription": "僅儲存到聽寫歷史記錄，不貼上也不變更剪貼簿",
+        "fixInPermissions": "前往權限修正",
+        "openPermissions": "開啟權限",
+        "openDictionary": "開啟詞典",
+        "autoLearnRequiresPaste": "僅在「聽寫完成後」設為「貼上至游標處」時生效。",
+        "pasteNeedsAccessibility": "自動貼上需要輔助使用權限。",
+        "pasteNeedsWtype": "在此 Wayland 桌面上自動貼上需要安裝 wtype。",
+        "pasteNeedsWlCopy": "在此 Wayland 桌面上自動貼上需要安裝 wl-clipboard (wl-copy)。",
+        "pasteNeedsWayland": "在 Wayland 上自動貼上需要額外設定。",
+        "pasteNeedsNixOs": "在 NixOS 上自動貼上需要設定 ydotool 與 /dev/uinput。",
+        "pasteNeedsX11": "在 Linux 上自動貼上需要安裝 xdotool。",
+        "historyDisabledWarning": "資料保留已關閉，因此聽寫內容不會儲存到歷史記錄。",
+        "historyLockedByOrg": "您的組織已關閉本機聽寫歷史記錄，因此聽寫內容不會被儲存。",
+        "openPrivacyData": "開啟隱私與資料"
+      },
+      "audio": {
+        "title": "音訊",
+        "description": "麥克風輸入、聽寫提示音與媒體播放控制"
       }
     },
     "permissions": {
@@ -2411,7 +2430,8 @@
       "clearHistoryAudio": "清除音訊",
       "clearAllAudioConfirm": "刪除所有已儲存的音訊檔案？此操作無法復原。",
       "saveDiscarded": "儲存已捨棄的聽寫",
-      "saveDiscardedDescription": "當你以 Escape 取消聽寫時，將其音訊保留在歷史記錄中以便復原。需要開啟資料與音訊保留。"
+      "saveDiscardedDescription": "當你以 Escape 取消聽寫時，將其音訊保留在歷史記錄中以便復原。需要開啟資料與音訊保留。",
+      "audioRetentionDuration": "音訊保留期間"
     },
     "prompts": {
       "description": "檢視、自訂和測試用於文字整理和指令偵測的統一系統提示詞",

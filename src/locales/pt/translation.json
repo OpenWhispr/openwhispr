@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "Idioma",
-      "sectionDescription": "Defina separadamente os idiomas da interface e da transcrição",
       "uiLabel": "Idioma da interface",
       "uiDescription": "Escolha o idioma usado na interface do OpenWhispr",
       "transcriptionLabel": "Idioma de transcrição",
-      "transcriptionDescription": "Escolha o idioma que você fala para maior precisão",
+      "transcriptionDescription": "Idioma falado para ditado e gravação de notas, ou detecção automática",
       "englishVariantLabel": "Ortografia em inglês (ditado)",
       "englishVariantDescription": "Quando o inglês for detectado, usar a ortografia do inglês britânico ou americano nas transcrições ditadas.",
       "englishVariantAsTranscribed": "Manter como transcrito",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "Quando o chinês for detectado, converter as transcrições ditadas para caracteres simplificados ou tradicionais. O chinês falado soa igual; o Whisper só retorna uma escrita.",
       "chineseScriptAsTranscribed": "Manter como transcrito",
       "chineseScriptSimplified": "Simplificado (简体)",
-      "chineseScriptTraditional": "Tradicional (繁體)"
+      "chineseScriptTraditional": "Tradicional (繁體)",
+      "regionalTitle": "Ortografia e escrita regional (ditado)",
+      "regionalDefault": "Padrão (como transcrito)"
     },
     "noteFiles": {
       "title": "Salvar notas como arquivos",
@@ -1622,7 +1622,8 @@
         "60": "1 minuto",
         "900": "15 minutos"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} não está conectado"
   },
   "pasteToolsInfo": {
     "checking": "Verificando capacidades do sistema...",
@@ -1750,7 +1751,7 @@
         "description": "Chaves de API do espaço de trabalho"
       },
       "general": {
-        "description": "Aparência, sons e inicialização",
+        "description": "Aparência, ditado, áudio e notificações",
         "label": "Preferências"
       },
       "hotkeys": {
@@ -2073,19 +2074,15 @@
       "appearance": {
         "auto": "Auto",
         "dark": "Escuro",
-        "description": "Controle a aparência do OpenWhispr",
         "light": "Claro",
         "theme": "Tema",
-        "themeDescription": "Escolha claro, escuro ou acompanhe o sistema",
-        "title": "Aparência"
+        "themeDescription": "Escolha claro, escuro ou acompanhe o sistema"
       },
       "floatingIcon": {
-        "autoHide": "Ocultar automaticamente quando ocioso",
-        "autoHideDescription": "Mantenha o ícone oculto até iniciar o ditado",
-        "description": "Controle quando o ícone de ditado fica visível na tela",
-        "title": "Ícone flutuante",
-        "startPosition": "Posição inicial",
-        "startPositionDescription": "Onde o painel de gravação de voz aparece na tela",
+        "autoHide": "Ocultar automaticamente o painel de ditado",
+        "autoHideDescription": "Manter o painel de ditado oculto até você começar a ditar",
+        "startPosition": "Posição do painel de ditado",
+        "startPositionDescription": "Onde o painel de ditado aparece na tela",
         "bottomRight": "Inferior direito",
         "center": "Inferior central",
         "bottomLeft": "Inferior esquerdo"
@@ -2121,33 +2118,26 @@
         "title": "Atalho do assistente de voz",
         "description": "Diga um pedido e o assistente responde na própria janela, usando suas notas, calendário e ferramentas web. O texto que você destacar antes vai junto como contexto."
       },
-      "microphone": {
-        "description": "Selecione qual dispositivo de entrada usar para ditado",
-        "title": "Microfone"
-      },
       "soundEffects": {
         "dictationSounds": "Sons de ditado",
         "dictationSoundsDescription": "Tocar um som ao iniciar e parar a gravação",
         "pauseMedia": "Pausar mídia",
-        "pauseMediaDescription": "Pausar a música automaticamente ao iniciar o ditado",
-        "title": "Efeitos sonoros"
+        "pauseMediaDescription": "Pausar a música automaticamente ao iniciar o ditado"
       },
       "notifications": {
         "title": "Notificações",
         "description": "Controle quais notificações o OpenWhispr pode mostrar",
-        "disableAll": "Desativar todas as notificações",
-        "disableAllDescription": "Silenciar tudo exceto mensagens de erro",
         "meetingDetection": "Detecção de reuniões",
         "meetingDetectionDescription": "Notificar quando uma reunião for detectada para iniciar a gravação",
         "ignoredApps": "Apps ignorados",
-        "ignoredAppsDescription": "A detecção de reuniões não avisa quando estes apps usam o microfone",
         "stopIgnoringApp": "Parar de ignorar",
         "calendarReminders": "Lembretes do calendário",
-        "calendarRemindersDescription": "Notificar quando uma reunião agendada está prestes a começar"
+        "calendarRemindersDescription": "Notificar quando uma reunião agendada está prestes a começar",
+        "allowAll": "Permitir notificações",
+        "allowAllDescription": "Mostrar notificações na área de trabalho para reuniões e lembretes do calendário",
+        "allowAllMutedDescription": "Todas as notificações estão silenciadas, exceto erros críticos"
       },
       "clipboard": {
-        "title": "Área de transferência",
-        "autoPaste": "Colagem automática",
         "autoPasteDescription": "Colar automaticamente o texto transcrito no aplicativo ativo ao finalizar o ditado",
         "keepInClipboard": "Manter transcrição na área de transferência",
         "keepInClipboardDescription": "Manter o texto ditado na área de transferência para poder colar manualmente se necessário"
@@ -2155,8 +2145,6 @@
       "startup": {
         "launchAtLogin": "Iniciar ao fazer login",
         "launchAtLoginDescription": "Iniciar o OpenWhispr em segundo plano ao fazer login",
-        "title": "Inicialização",
-        "description": "Controle o comportamento do OpenWhispr ao iniciar",
         "startMinimized": "Iniciar minimizado",
         "startMinimizedDescription": "Iniciar sem mostrar a janela do painel de controle",
         "needsApproval": {
@@ -2312,6 +2300,37 @@
         "title": "Atalhos de reescritas",
         "description": "Atalhos ativos atribuídos às suas reescritas.",
         "manage": "Gerenciar em Reescritas"
+      },
+      "app": {
+        "title": "Aparência e inicialização",
+        "description": "Tema, idioma da interface e comportamento ao iniciar o OpenWhispr"
+      },
+      "dictation": {
+        "title": "Ditado",
+        "description": "Idioma falado, destino das transcrições e painel de ditado",
+        "afterDictation": "Após o ditado",
+        "modePaste": "Colar no cursor",
+        "modeCopy": "Copiar para a área de transferência",
+        "modeHistory": "Apenas histórico",
+        "afterDictationCopyDescription": "Copia o texto transcrito para a área de transferência para colar manualmente",
+        "afterDictationHistoryDescription": "Salva no histórico de ditado sem colar nem alterar a área de transferência",
+        "fixInPermissions": "Corrigir em Permissões",
+        "openPermissions": "Abrir Permissões",
+        "openDictionary": "Abrir dicionário",
+        "autoLearnRequiresPaste": "Ativo apenas quando «Após o ditado» estiver em «Colar no cursor».",
+        "pasteNeedsAccessibility": "A permissão de Acessibilidade é necessária para colar automaticamente.",
+        "pasteNeedsWtype": "A colagem automática neste ambiente Wayland requer o wtype.",
+        "pasteNeedsWlCopy": "A colagem automática neste ambiente Wayland requer wl-clipboard (wl-copy).",
+        "pasteNeedsWayland": "A colagem automática no Wayland requer configuração adicional.",
+        "pasteNeedsNixOs": "A colagem automática no NixOS requer configuração de ydotool e /dev/uinput.",
+        "pasteNeedsX11": "A colagem automática no Linux requer o xdotool.",
+        "historyDisabledWarning": "A retenção de dados está desativada, portanto os ditados não serão salvos no histórico.",
+        "historyLockedByOrg": "O histórico local de ditado foi desativado pela sua organização, portanto os ditados não serão salvos.",
+        "openPrivacyData": "Abrir Privacidade e dados"
+      },
+      "audio": {
+        "title": "Áudio",
+        "description": "Entrada de microfone, sons de ditado e reprodução de mídia"
       }
     },
     "permissions": {
@@ -2375,7 +2394,8 @@
       "clearHistoryAudio": "Excluir áudio",
       "clearAllAudioConfirm": "Excluir todos os arquivos de áudio armazenados? Esta ação não pode ser desfeita.",
       "saveDiscarded": "Salvar ditados descartados",
-      "saveDiscardedDescription": "Quando você cancela um ditado com Escape, mantém o áudio no histórico para poder recuperá-lo. Requer a retenção de dados e áudio ativada."
+      "saveDiscardedDescription": "Quando você cancela um ditado com Escape, mantém o áudio no histórico para poder recuperá-lo. Requer a retenção de dados e áudio ativada.",
+      "audioRetentionDuration": "Manter áudio por"
     },
     "prompts": {
       "description": "Visualize, personalize e teste o prompt de sistema unificado que alimenta a limpeza de texto e a detecção de instruções",

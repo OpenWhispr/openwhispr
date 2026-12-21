@@ -1693,6 +1693,25 @@ export interface ParakeetDiagnosticsResult {
   models: string[];
 }
 
+export interface YdotoolStatus {
+  isLinux: boolean;
+  isWayland: boolean;
+  hasYdotool: boolean;
+  hasYdotoold: boolean;
+  hasWtype: boolean;
+  hasWlCopy: boolean;
+  daemonRunning: boolean;
+  hasService: boolean;
+  hasUinput: boolean;
+  hasUdevRule: boolean;
+  hasGroup: boolean;
+  isNixOS: boolean;
+  isKde: boolean;
+  isWlroots: boolean;
+  isCosmic: boolean;
+  requiresWlCopy: boolean;
+}
+
 export interface PasteToolsResult {
   platform: "darwin" | "win32" | "linux";
   available: boolean;
@@ -3212,24 +3231,7 @@ declare global {
       getHyprlandConfigStatus?: () => Promise<{ canWrite: boolean; path: string } | null>;
 
       // Wayland paste diagnostics
-      getYdotoolStatus?: () => Promise<{
-        isLinux: boolean;
-        isWayland: boolean;
-        hasYdotool: boolean;
-        hasYdotoold: boolean;
-        hasWtype: boolean;
-        hasWlCopy: boolean;
-        daemonRunning: boolean;
-        hasService: boolean;
-        hasUinput: boolean;
-        hasUdevRule: boolean;
-        hasGroup: boolean;
-        isNixOS: boolean;
-        isKde: boolean;
-        isWlroots: boolean;
-        isCosmic: boolean;
-        requiresWlCopy: boolean;
-      }>;
+      getYdotoolStatus?: () => Promise<YdotoolStatus>;
 
       // Globe key listener for hotkey capture (macOS only)
       onGlobeKeyPressed?: (callback: () => void) => () => void;

@@ -688,7 +688,7 @@ export default function ControlPanel({
       if (isAccessibilitySkipped()) return;
       const migration = await window.electronAPI?.getPostMigrationState?.();
       if (migration?.justMigrated) return;
-      openSettings("privacyData");
+      openSettings("privacyData", "permissions");
       toast({
         title: t("controlPanel.accessibilityMissing.title"),
         description: t("controlPanel.accessibilityMissing.description"),
