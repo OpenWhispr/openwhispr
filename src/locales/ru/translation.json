@@ -66,6 +66,140 @@
         "input1": "Вход 1",
         "input2": "Вход 2"
       }
+    },
+    "competitorImport": {
+      "title": "Импорт из другого приложения",
+      "description": "Перенесите словарь, сниппеты, правила, историю диктовки или заметки при переходе на OpenWhispr.",
+      "detectedHeading": "Обнаружено на этом компьютере",
+      "detectedBadge": "Найдено",
+      "quickImport": "Импорт из {{source}}",
+      "autoImport": "Быстрый импорт",
+      "chooseFile": "Выбрать файл",
+      "chooseFolder": "Выбрать папку",
+      "chooseFileOrFolder": "Выбрать файл или папку",
+      "tabs": {
+        "dictation": "Диктовка и команды",
+        "notes": "Заметки и встречи"
+      },
+      "entities": {
+        "dictionary": "Слова словаря",
+        "snippets": "Сниппеты",
+        "transcriptions": "История диктовки",
+        "notes": "Заметки и встречи",
+        "appRules": "Правила приложений",
+        "customTransforms": "Преобразования"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "Автоматически находит flow.sqlite или позволяет выбрать экспортированный словарь (.csv) или сниппеты (.json)."
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "Автоматически находит папку Superwhisper (словарь, замены, режимы и историю)."
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "Автоматически находит локальные базы VoiceInk или позволяет выбрать файлы JSON/CSV."
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "Импортирует через CLI aqua (если установлен) или из экспортированных файлов (.json или .csv)."
+        },
+        "macos-text-replacements": {
+          "name": "Замены текста macOS",
+          "howTo": "Читает замены текста клавиатуры напрямую или импортирует файл .plist."
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "Импортируйте «Найти и заменить» (.json) или экспортированные расшифровки (.json, .srt, .vtt, .md)."
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "Импортируйте экспортированный список пользовательских слов и фраз (.txt или .xml)."
+        },
+        "gboard": {
+          "name": "Личный словарь Gboard",
+          "howTo": "Импортируйте PersonalDictionary.zip или dictionary.txt из настроек Gboard."
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "В Notion: Настройки → Экспорт → Markdown & CSV (включая вложенные страницы), затем выберите .zip или папку."
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "Нажмите «Быстрый импорт» для прямого импорта из Apple Заметок или выберите файлы .md / .html."
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "В Granola: Настройки → Профиль → Создать CSV, затем выберите один или несколько файлов .csv."
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "Скачайте встречи из Fireflies в формате .json, .md, .docx, .csv или .srt (или архив .zip)."
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "Экспортируйте расшифровки из Otter в .txt, .docx или .srt (или .zip) со спикерами и таймкодами."
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "Экспортируйте Google Keep через Google Takeout и выберите архив .zip или распакованную папку."
+        },
+        "google-docs": {
+          "name": "Google Документы и Meet",
+          "howTo": "Скачайте документы или заметки Gemini в .md или .docx (либо архив Drive из Google Takeout)."
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Папка Markdown",
+          "howTo": "Импортируйте хранилище Obsidian, экспорт Markdown или любую папку с файлами .md."
+        },
+        "generic": {
+          "name": "CSV, JSON или YAML (Другие приложения)",
+          "howTo": "Подходит для Willow Voice, Raycast Snippets, Espanso YAML, TextExpander и Fathom."
+        }
+      },
+      "preview": {
+        "title": "Импорт из {{source}}",
+        "description": "Выберите, что импортировать из {{fileName}}.",
+        "nothingNew": "Все данные из этого экспорта уже есть в OpenWhispr.",
+        "selectAtLeastOne": "Выберите хотя бы одну категорию для импорта.",
+        "newCount": "Новых: {{count}}",
+        "duplicates": "Уже есть: {{count}}",
+        "overLimit": "Сверх лимита: {{count}}",
+        "confirm": "Импортировать ({{count}})",
+        "importing": "Импорт…",
+        "allOverLimit": "Все новые элементы превышают текущие лимиты хранилища.",
+        "warnings_one": "{{count}} предупреждение форматирования было скорректировано или пропущено.",
+        "warnings_few": "{{count}} предупреждения форматирования были скорректированы или пропущены.",
+        "warnings_many": "{{count}} предупреждений форматирования были скорректированы или пропущены.",
+        "warnings_other": "{{count}} предупреждений форматирования были скорректированы или пропущены."
+      },
+      "done": {
+        "title": "Импорт завершён",
+        "summary": "Импортировано: {{items}}.",
+        "nothingAdded": "Новые элементы не добавлены."
+      },
+      "summary": {
+        "dictionary": "Словарь: {{count}}",
+        "snippets": "Сниппеты: {{count}}",
+        "notes": "Заметки: {{count}}",
+        "transcriptions": "Диктовки: {{count}}",
+        "appRules": "Правила: {{count}}",
+        "customTransforms": "Преобразования: {{count}}"
+      },
+      "error": {
+        "title": "Ошибка импорта",
+        "EMPTY_FILE": "Не найдено данных для импорта.",
+        "FILE_TOO_LARGE": "Выбранный файл или архив слишком велик.",
+        "TOO_MANY_FILES": "Выбранный архив или папка содержит слишком много файлов.",
+        "UNRECOGNIZED_FORMAT": "Формат файла не распознан для выбранного приложения.",
+        "NO_DATA_ROWS": "В файле нет строк с данными.",
+        "ACCOUNT_CHANGED": "Активный аккаунт изменился. Повторите предпросмотр.",
+        "generic": "Не удалось прочитать данные импорта. Проверьте разрешения и повторите попытку.",
+        "ACCESS_DENIED": "У OpenWhispr нет разрешения на автоматическое чтение этого приложения. Предоставьте доступ в Системных настройках или выберите экспортированный файл вручную.",
+        "LOCAL_HISTORY_DISABLED": "Этот экспорт содержит только историю диктовки, которая отключена в разделе «Конфиденциальность и данные»."
+      }
     }
   },
   "tray": {
@@ -5117,7 +5251,8 @@
       "expandEditor": "Развернуть редактор",
       "collapseEditor": "Свернуть редактор",
       "writeTab": "Текст",
-      "previewTab": "Предпросмотр"
+      "previewTab": "Предпросмотр",
+      "importMenu": "Импорт"
     },
     "emptyTitle": "Добавьте слова в словарь",
     "emptyDescription": "Добавьте слова, которые {{agentName}} всегда должен распознавать: имена, инструменты, аббревиатуры.",

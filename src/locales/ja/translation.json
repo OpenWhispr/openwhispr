@@ -66,6 +66,138 @@
         "input1": "入力 1",
         "input2": "入力 2"
       }
+    },
+    "competitorImport": {
+      "title": "他のアプリからインポート",
+      "description": "OpenWhispr への移行時に、辞書、スニペット、ルール、音声入力履歴、ノートを取り込みます。",
+      "detectedHeading": "このコンピュータで検出されました",
+      "detectedBadge": "検出済み",
+      "quickImport": "{{source}} からインポート",
+      "autoImport": "クイックインポート",
+      "chooseFile": "ファイルを選択",
+      "chooseFolder": "フォルダを選択",
+      "chooseFileOrFolder": "ファイルまたはフォルダを選択",
+      "tabs": {
+        "dictation": "音声入力とショートカット",
+        "notes": "ノートと会議"
+      },
+      "entities": {
+        "dictionary": "辞書の単語",
+        "snippets": "スニペット",
+        "transcriptions": "音声入力履歴",
+        "notes": "ノートと会議",
+        "appRules": "アプリルール",
+        "customTransforms": "カスタム変換"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "flow.sqlite を自動検出するか、エクスポートした辞書 (.csv) またはスニペット (.json) を選択します。"
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "Superwhisper フォルダ（単語、置換、モード、履歴）を自動検出します。"
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "VoiceInk のローカルストアを自動検出するか、エクスポートした JSON/CSV ファイルを選択します。"
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "aqua CLI から自動インポートするか、エクスポートした辞書・置換ファイル (.json / .csv) を選択します。"
+        },
+        "macos-text-replacements": {
+          "name": "macOS ユーザ辞書（テキスト置換）",
+          "howTo": "キーボードのテキスト置換を直接読み取るか、書き出した .plist ファイルをインポートします。"
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "Global Find & Replace (.json) または書き出した文字起こし (.json, .srt, .vtt, .md) をインポートします。"
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "エクスポートしたカスタム単語・フレーズリスト (.txt または .xml) をインポートします。"
+        },
+        "gboard": {
+          "name": "Gboard 単語リスト",
+          "howTo": "Gboard 設定からエクスポートした PersonalDictionary.zip または dictionary.txt をインポートします。"
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "Notion で「設定 → エクスポート → Markdown & CSV（サブページを含む）」を選び、.zip またはフォルダを指定します。"
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "「クイックインポート」で Apple メモから直接取り込むか、書き出した .md / .html ファイルを選択します。"
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "Granola で「Settings → Profile → Generate CSV」を実行し、1 つ以上の .csv ファイルを選択します。"
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "Fireflies から会議データを .json / .md / .docx / .csv / .srt（または .zip）でダウンロードして選択します。"
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "Otter から話者・タイムスタンプ付きの .txt / .docx / .srt（または .zip）を書き出して選択します。"
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "Google Takeout から Google Keep をエクスポートし、.zip または展開したフォルダを選択します。"
+        },
+        "google-docs": {
+          "name": "Google ドキュメント & Meet",
+          "howTo": "Google ドキュメントや Gemini メモを .md / .docx でダウンロード（または Google Takeout の Drive .zip）します。"
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Markdown フォルダ",
+          "howTo": "Obsidian Vault、Markdown エクスポート、または任意の .md フォルダをインポートします。"
+        },
+        "generic": {
+          "name": "CSV・JSON・YAML（その他のアプリ）",
+          "howTo": "Willow Voice、Raycast Snippets、Espanso YAML、TextExpander、Fathom に対応しています。"
+        }
+      },
+      "preview": {
+        "title": "{{source}} からインポート",
+        "description": "{{fileName}} からインポートする項目を選択してください。",
+        "nothingNew": "このエクスポート内の項目はすべて OpenWhispr に登録済みです。",
+        "selectAtLeastOne": "インポートするカテゴリを 1 つ以上選択してください。",
+        "newCount": "新規 {{count}} 件",
+        "duplicates": "登録済み {{count}} 件",
+        "overLimit": "上限超過 {{count}} 件",
+        "confirm": "{{count}} 件をインポート",
+        "importing": "インポート中…",
+        "allOverLimit": "新しい項目はすべて現在の保存上限を超えています。",
+        "warnings_other": "{{count}}件の書式警告が調整またはスキップされました。",
+        "warnings_one": "{{count}}件の書式警告が調整またはスキップされました。"
+      },
+      "done": {
+        "title": "インポート完了",
+        "summary": "インポート済み: {{items}}。",
+        "nothingAdded": "新しい項目は追加されませんでした。"
+      },
+      "summary": {
+        "dictionary": "辞書: {{count}}",
+        "snippets": "スニペット: {{count}}",
+        "notes": "ノート: {{count}}",
+        "transcriptions": "履歴: {{count}}",
+        "appRules": "ルール: {{count}}",
+        "customTransforms": "変換: {{count}}"
+      },
+      "error": {
+        "title": "インポート失敗",
+        "EMPTY_FILE": "インポート可能な項目が見つかりませんでした。",
+        "FILE_TOO_LARGE": "選択したファイルまたはアーカイブが大きすぎます。",
+        "TOO_MANY_FILES": "フォルダまたはアーカイブ内のファイル数が多すぎます。",
+        "UNRECOGNIZED_FORMAT": "選択したアプリのファイル形式として認識できませんでした。",
+        "NO_DATA_ROWS": "データ行が含まれていません。",
+        "ACCOUNT_CHANGED": "インポート中にアカウントが切り替わりました。もう一度お試しください。",
+        "generic": "インポートデータを読み取れませんでした。権限を確認してもう一度お試しください。",
+        "ACCESS_DENIED": "このアプリを自動で読み取る権限がありません。システム設定で権限を許可するか、エクスポートしたファイルを手動で選択してください。",
+        "LOCAL_HISTORY_DISABLED": "このエクスポートにはディクテーション履歴のみが含まれていますが、プライバシーとデータ設定で現在無効になっています。"
+      }
     }
   },
   "tray": {
@@ -4923,7 +5055,8 @@
       "expandEditor": "エディターを拡大",
       "collapseEditor": "エディターを縮小",
       "writeTab": "編集",
-      "previewTab": "プレビュー"
+      "previewTab": "プレビュー",
+      "importMenu": "インポート"
     },
     "emptyTitle": "辞書に単語を追加しましょう",
     "emptyDescription": "{{agentName}}に正しく認識してほしい言葉を追加しましょう。名前、ツール、略語など。",

@@ -411,6 +411,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   granolaImportPickAndPreview: () => ipcRenderer.invoke("granola-import-pick-and-preview"),
   granolaImportRun: () => ipcRenderer.invoke("granola-import-run"),
   dragonImportPickFile: () => ipcRenderer.invoke("dragon-import-pick-file"),
+  importerDetectInstalled: () => ipcRenderer.invoke("importer-detect-installed"),
+  importerPreview: (options) => ipcRenderer.invoke("importer-preview", options),
+  importerCommit: (selection) => ipcRenderer.invoke("importer-commit", selection),
+  importerCancel: () => ipcRenderer.invoke("importer-cancel"),
+  onTranscriptionsChanged: registerListener(
+    "transcriptions-changed",
+    (callback) => (_event, payload) => callback(payload)
+  ),
   showNoteFile: (noteId) => ipcRenderer.invoke("show-note-file", noteId),
   showFolderInExplorer: (folderId) => ipcRenderer.invoke("show-folder-in-explorer", folderId),
 

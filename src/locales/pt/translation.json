@@ -66,6 +66,138 @@
         "input1": "Entrada 1",
         "input2": "Entrada 2"
       }
+    },
+    "competitorImport": {
+      "title": "Importar de outro app",
+      "description": "Traga seu dicionário, snippets, regras, histórico de ditado ou notas ao migrar para o OpenWhispr.",
+      "detectedHeading": "Detectado neste computador",
+      "detectedBadge": "Detectado",
+      "quickImport": "Importar do {{source}}",
+      "autoImport": "Importação rápida",
+      "chooseFile": "Escolher arquivo",
+      "chooseFolder": "Escolher pasta",
+      "chooseFileOrFolder": "Escolher arquivo ou pasta",
+      "tabs": {
+        "dictation": "Ditado e atalhos",
+        "notes": "Notas e reuniões"
+      },
+      "entities": {
+        "dictionary": "Palavras do dicionário",
+        "snippets": "Snippets",
+        "transcriptions": "Histórico de ditado",
+        "notes": "Notas e reuniões",
+        "appRules": "Regras de apps",
+        "customTransforms": "Transformações"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "Detecta flow.sqlite automaticamente ou selecione Dicionário (.csv) ou Snippets (.json) exportados."
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "Detecta automaticamente a pasta do Superwhisper (vocabulário, substituições, modos e histórico)."
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "Detecta bancos locais do VoiceInk automaticamente ou escolha arquivos JSON/CSV exportados."
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "Importa automaticamente pela CLI aqua ou escolha dicionário/substituições exportados (.json ou .csv)."
+        },
+        "macos-text-replacements": {
+          "name": "Substituições de texto do macOS",
+          "howTo": "Lê diretamente as substituições de texto do teclado ou importa um arquivo .plist."
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "Importe Localizar e substituir global (.json) ou transcrições exportadas (.json, .srt, .vtt, .md)."
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "Importe uma lista personalizada de palavras e frases exportada (.txt ou .xml)."
+        },
+        "gboard": {
+          "name": "Dicionário pessoal do Gboard",
+          "howTo": "Importe PersonalDictionary.zip ou dictionary.txt nas configurações do Gboard."
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "No Notion: Configurações → Exportar → Markdown e CSV (incluir subpáginas) e escolha o .zip ou a pasta."
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "Clique em Importação rápida para trazer direto do Notas da Apple ou escolha arquivos .md / .html."
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "No Granola: Configurações → Perfil → Gerar CSV e selecione um ou mais arquivos .csv."
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "Baixe reuniões do Fireflies em .json, .md, .docx, .csv ou .srt (ou um pacote .zip)."
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "Exporte transcrições do Otter em .txt, .docx ou .srt (ou .zip) com falantes e marcações de tempo."
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "Exporte o Google Keep pelo Google Takeout e selecione o .zip ou a pasta extraída."
+        },
+        "google-docs": {
+          "name": "Google Docs e Meet",
+          "howTo": "Baixe Docs ou Notas do Gemini em .md ou .docx (ou o .zip do Drive no Google Takeout)."
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Pasta Markdown",
+          "howTo": "Importe um cofre do Obsidian, exportações em Markdown ou qualquer pasta de arquivos .md."
+        },
+        "generic": {
+          "name": "CSV, JSON ou YAML (Outros apps)",
+          "howTo": "Funciona com Willow Voice, Raycast Snippets, Espanso YAML, TextExpander e Fathom."
+        }
+      },
+      "preview": {
+        "title": "Importar de {{source}}",
+        "description": "Selecione o que importar de {{fileName}}.",
+        "nothingNew": "Tudo nesta exportação já está no OpenWhispr.",
+        "selectAtLeastOne": "Selecione pelo menos uma categoria para importar.",
+        "newCount": "{{count}} novos",
+        "duplicates": "{{count}} já presentes",
+        "overLimit": "{{count}} acima do limite",
+        "confirm": "Importar {{count}}",
+        "importing": "Importando…",
+        "allOverLimit": "Todos os novos itens excedem os limites de armazenamento atuais.",
+        "warnings_one": "{{count}} aviso de formatação foi ajustado ou ignorado.",
+        "warnings_other": "{{count}} avisos de formatação foram ajustados ou ignorados."
+      },
+      "done": {
+        "title": "Importação concluída",
+        "summary": "Importado: {{items}}.",
+        "nothingAdded": "Nenhum novo item foi adicionado."
+      },
+      "summary": {
+        "dictionary": "Dicionário: {{count}}",
+        "snippets": "Snippets: {{count}}",
+        "notes": "Notas: {{count}}",
+        "transcriptions": "Ditados: {{count}}",
+        "appRules": "Regras: {{count}}",
+        "customTransforms": "Transformações: {{count}}"
+      },
+      "error": {
+        "title": "Falha na importação",
+        "EMPTY_FILE": "Nenhum item importável foi encontrado.",
+        "FILE_TOO_LARGE": "O arquivo ou pacote selecionado é grande demais.",
+        "TOO_MANY_FILES": "A pasta ou pacote contém arquivos demais.",
+        "UNRECOGNIZED_FORMAT": "Formato de arquivo não reconhecido para este app.",
+        "NO_DATA_ROWS": "O arquivo possui cabeçalhos, mas nenhuma linha de dados.",
+        "ACCOUNT_CHANGED": "A conta ativa mudou antes do fim. Visualize novamente.",
+        "generic": "Não foi possível ler os dados de importação. Verifique as permissões e tente novamente.",
+        "ACCESS_DENIED": "O OpenWhispr não tem permissão para ler este app automaticamente. Conceda acesso nos Ajustes do Sistema ou escolha um arquivo exportado manualmente.",
+        "LOCAL_HISTORY_DISABLED": "Esta exportação contém apenas histórico de ditado, que está desativado em Privacidade e dados."
+      }
     }
   },
   "tray": {
@@ -5005,7 +5137,8 @@
       "expandEditor": "Expandir editor",
       "collapseEditor": "Recolher editor",
       "writeTab": "Escrever",
-      "previewTab": "Prévia"
+      "previewTab": "Prévia",
+      "importMenu": "Importar"
     },
     "emptyTitle": "Adicione palavras ao seu dicionário",
     "emptyDescription": "Adicione palavras que {{agentName}} deve sempre acertar: nomes, ferramentas, siglas.",

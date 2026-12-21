@@ -66,6 +66,140 @@
         "input1": "Вхід 1",
         "input2": "Вхід 2"
       }
+    },
+    "competitorImport": {
+      "title": "Імпорт з іншого застосунку",
+      "description": "Перенесіть словник, сніпети, правила, історію диктування або нотатки під час переходу на OpenWhispr.",
+      "detectedHeading": "Виявлено на цьому комп’ютері",
+      "detectedBadge": "Виявлено",
+      "quickImport": "Імпорт із {{source}}",
+      "autoImport": "Швидкий імпорт",
+      "chooseFile": "Вибрати файл",
+      "chooseFolder": "Вибрати папку",
+      "chooseFileOrFolder": "Вибрати файл або папку",
+      "tabs": {
+        "dictation": "Диктування та скорочення",
+        "notes": "Нотатки та зустрічі"
+      },
+      "entities": {
+        "dictionary": "Слова словника",
+        "snippets": "Сніпети",
+        "transcriptions": "Історія диктування",
+        "notes": "Нотатки та зустрічі",
+        "appRules": "Правила застосунків",
+        "customTransforms": "Перетворення"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "Автоматично знаходить flow.sqlite або дозволяє вибрати експортований словник (.csv) чи сніпети (.json)."
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "Автоматично знаходить папку Superwhisper (словник, заміни, режими та історію)."
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "Автоматично знаходить локальні бази VoiceInk або дозволяє вибрати експортовані файли JSON/CSV."
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "Імпортує автоматично через CLI aqua або з експортованих файлів (.json чи .csv)."
+        },
+        "macos-text-replacements": {
+          "name": "Заміни тексту macOS",
+          "howTo": "Зчитує заміни тексту клавіатури напряму або імпортує файл .plist."
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "Імпортуйте глобальні заміни (.json) або експортовані транскрипти (.json, .srt, .vtt, .md)."
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "Імпортуйте експортований список власних слів і фраз (.txt або .xml)."
+        },
+        "gboard": {
+          "name": "Особистий словник Gboard",
+          "howTo": "Імпортуйте PersonalDictionary.zip або dictionary.txt із налаштувань Gboard."
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "У Notion: Налаштування → Експорт → Markdown і CSV (включно з підсторінками), потім виберіть .zip або папку."
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "Натисніть «Швидкий імпорт» для прямого імпорту з Apple Нотаток або виберіть файли .md / .html."
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "У Granola: Налаштування → Профіль → Створити CSV, потім виберіть один або кілька файлів .csv."
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "Завантажте зустрічі з Fireflies у форматі .json, .md, .docx, .csv або .srt (чи архів .zip)."
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "Експортуйте транскрипти з Otter у .txt, .docx або .srt (чи .zip) зі спікерами й таймкодами."
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "Експортуйте Google Keep через Google Takeout і виберіть архів .zip або розпаковану папку."
+        },
+        "google-docs": {
+          "name": "Google Документи та Meet",
+          "howTo": "Завантажте Документи або нотатки Gemini у .md чи .docx (або архів Drive із Google Takeout)."
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Папка Markdown",
+          "howTo": "Імпортуйте сховище Obsidian, експорт Markdown або будь-яку папку з файлами .md."
+        },
+        "generic": {
+          "name": "CSV, JSON або YAML (Інші програми)",
+          "howTo": "Працює з Willow Voice, Raycast Snippets, Espanso YAML, TextExpander та Fathom."
+        }
+      },
+      "preview": {
+        "title": "Імпорт із {{source}}",
+        "description": "Виберіть, що імпортувати з {{fileName}}.",
+        "nothingNew": "Усі елементи з цього експорту вже є в OpenWhispr.",
+        "selectAtLeastOne": "Виберіть принаймні одну категорію для імпорту.",
+        "newCount": "Нових: {{count}}",
+        "duplicates": "Уже є: {{count}}",
+        "overLimit": "Понад ліміт: {{count}}",
+        "confirm": "Імпортувати ({{count}})",
+        "importing": "Імпорт…",
+        "allOverLimit": "Усі нові елементи перевищують поточні ліміти сховища.",
+        "warnings_one": "{{count}} попередження форматування було скориговано або пропущено.",
+        "warnings_few": "{{count}} попередження форматування були скориговані або пропущені.",
+        "warnings_many": "{{count}} попереджень форматування були скориговані або пропущені.",
+        "warnings_other": "{{count}} попереджень форматування були скориговані або пропущені."
+      },
+      "done": {
+        "title": "Імпорт завершено",
+        "summary": "Імпортовано: {{items}}.",
+        "nothingAdded": "Нових елементів не додано."
+      },
+      "summary": {
+        "dictionary": "Словник: {{count}}",
+        "snippets": "Сніпети: {{count}}",
+        "notes": "Нотатки: {{count}}",
+        "transcriptions": "Диктування: {{count}}",
+        "appRules": "Правила: {{count}}",
+        "customTransforms": "Перетворення: {{count}}"
+      },
+      "error": {
+        "title": "Помилка імпорту",
+        "EMPTY_FILE": "Не знайдено елементів для імпорту.",
+        "FILE_TOO_LARGE": "Вибраний файл або архів занадто великий.",
+        "TOO_MANY_FILES": "Архів або папка містить забагато файлів.",
+        "UNRECOGNIZED_FORMAT": "Формат файлу не розпізнано для вибраного застосунку.",
+        "NO_DATA_ROWS": "У файлі немає рядків даних.",
+        "ACCOUNT_CHANGED": "Активний обліковий запис змінився. Спробуйте ще раз.",
+        "generic": "Не вдалося прочитати дані імпорту. Перевірте дозволи та спробуйте ще раз.",
+        "ACCESS_DENIED": "OpenWhispr не має дозволу на автоматичне читання цієї програми. Надайте доступ у Системних параметрах або виберіть експортований файл вручну.",
+        "LOCAL_HISTORY_DISABLED": "Цей експорт містить лише історію диктування, яку зараз вимкнено в розділі «Конфіденційність і дані»."
+      }
     }
   },
   "tray": {
@@ -5786,7 +5920,8 @@
       "expandEditor": "Розгорнути редактор",
       "collapseEditor": "Згорнути редактор",
       "writeTab": "Текст",
-      "previewTab": "Перегляд"
+      "previewTab": "Перегляд",
+      "importMenu": "Імпорт"
     },
     "emptyTitle": "Додайте слова до словника",
     "emptyDescription": "Додайте слова, які {{agentName}} має завжди правильно розпізнавати: імена, назви інструментів, абревіатури.",
