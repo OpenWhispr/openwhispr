@@ -13,8 +13,10 @@ export type KeyboardTone = 'default' | 'formal' | 'casual' | 'very_casual' | 'ex
 export type KeyboardTypingLanguage = 'en' | 'de' | 'es' | 'fr' | 'fr_CH' | 'other';
 export type KeyboardTypingLayout = 'qwerty' | 'qwertz' | 'qwertz_no_umlauts' | 'azerty';
 export type InferenceMode = 'openwhispr' | 'local' | 'providers';
+export type AppearancePreference = 'system' | 'light' | 'dark';
 
 export interface UserConfig {
+  appearance?: AppearancePreference;
   inference?: Partial<Record<InferenceScope, InferenceSelection>>;
   rememberedInference?: Partial<Record<InferenceScope, Record<string, InferenceSelection>>>;
   // Workflows set automatically, by Local Mode holding them on this iPhone or a dictation change

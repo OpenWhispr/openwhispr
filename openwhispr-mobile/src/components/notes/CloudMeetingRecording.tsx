@@ -6,7 +6,7 @@ import { useHeaderHeight } from 'expo-router/react-navigation';
 import { Text } from '@/components/ui/Text';
 import { Button } from '@/components/ui/Button';
 import { readableColumn } from '@/components/ui/readableColumn';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { MeetingTabs, type MeetingTab } from './MeetingTabs';
 import { LiveTranscriptList } from './LiveTranscriptList';
@@ -68,6 +68,7 @@ export function CloudMeetingRecording({
   partialText,
   onStop,
 }: CloudMeetingRecordingProps): React.JSX.Element {
+  const { palette } = useThemePalette();
   const insets = useSafeAreaInsets();
   // The meeting-record route uses a transparent (glass) header, so content renders
   // behind it from y=0 — offset below it or the status bar overlaps the timer card.
@@ -146,7 +147,7 @@ export function CloudMeetingRecording({
                 value={rawNotes}
                 onChangeText={onChangeRawNotes}
                 placeholder="Jot decisions, follow-ups, or context while recording..."
-                placeholderTextColor={iosColor('tertiaryLabel')}
+                placeholderTextColor={palette.textTertiary}
                 multiline
                 textAlignVertical="top"
                 className="flex-1 text-[16px] leading-6 text-label"

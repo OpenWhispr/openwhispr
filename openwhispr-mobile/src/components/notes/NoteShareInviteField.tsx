@@ -7,7 +7,7 @@ import type {
   NoteAccessState,
   NoteShareInvitation,
 } from '@/data/remote/noteSharingTypes';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 import { isValidEmail } from '@/lib/utils';
 import { isGroupPrincipal } from '@/lib/notes/noteShareAccess';
@@ -15,7 +15,6 @@ import { GroupedList } from './GroupedList';
 import { NOTES_ROW_CONTENT_INSET } from './tokens';
 import { PRINCIPAL_LABEL, PrincipalAvatar, RowIcon } from './NoteSharePrincipal';
 
-const PLACEHOLDER_COLOR = iosColor('tertiaryLabel');
 const INPUT_STYLE: TextStyle = { fontFamily: AppFont.regular };
 
 interface NoteShareInviteFieldProps {
@@ -42,6 +41,7 @@ export function NoteShareInviteField({
   busy,
   onAddPrincipal,
 }: NoteShareInviteFieldProps) {
+  const { palette } = useThemePalette();
   const [suggestions, setSuggestions] = useState<AccessPrincipalSuggestion[]>([]);
   const [searchError, setSearchError] = useState(false);
   const searchable = Boolean(remoteId && access?.can_manage_access && onAddPrincipal);
@@ -102,7 +102,7 @@ export function NoteShareInviteField({
         className="py-1 text-[15px] text-label"
         style={INPUT_STYLE}
         placeholder={placeholder}
-        placeholderTextColor={PLACEHOLDER_COLOR}
+        placeholderTextColor={palette.textTertiary}
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete="email"

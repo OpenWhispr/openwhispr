@@ -27,7 +27,7 @@ function HeaderBackButton() {
       }}
       style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
     >
-      <SystemIcon name="chevron.left" mdName="ChevronLeft" size={22} color="brand" />
+      <SystemIcon name="chevron.left" mdName="ChevronLeft" size={20} color="label" />
     </Pressable>
   );
 }

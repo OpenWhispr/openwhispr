@@ -51,14 +51,14 @@ private enum Palette {
   // glyph shows through Apple's dark one by at most 3). No shadow.
   static let popupBackground = dynamic(light: .white, dark: UIColor(white: 80 / 255, alpha: 1))
 
-  // Brand blue and the warning amber read well on both appearances, so they
-  // stay fixed.
-  static let accent = UIColor(red: 0.03, green: 0.52, blue: 1.00, alpha: 1.0)
-  static let issue = UIColor(red: 1.00, green: 0.62, blue: 0.04, alpha: 1.0)
+  // OpenWhispr brand blue (#4577E9, brand/solid in design/tokens/colors.json) and
+  // warning amber read well on both appearances, so they stay fixed.
+  static let accent = UIColor(red: 0.271, green: 0.467, blue: 0.914, alpha: 1.0)
+  static let issue = UIColor(red: 0.851, green: 0.467, blue: 0.024, alpha: 1.0)
 
-  // Ink for the persistent "Turn on Full Access" pill (#1C1300 on issue amber
-  // = 5.6:1, passes AA). White on the same amber is 2.1:1 and fails. The
-  // transient amber states keep white ink — a 1.2s flash is not something a
+  // Ink for the persistent "Turn on Full Access" pill (#1C1300 on issue amber #D97706
+  // = 5.8:1, passes AA). White on the same amber is 3.2:1 and fails AA for body text.
+  // The transient amber states keep white ink — a 1.2s flash is not something a
   // low-vision user has to read, a permanent notice is.
   static let issueInk = UIColor(red: 0.110, green: 0.075, blue: 0.000, alpha: 1.0)
 
@@ -66,10 +66,10 @@ private enum Palette {
   // cancel button while cleanup runs. Fixed across appearances like accent.
   static let cleanupAccent = UIColor(red: 0.424, green: 0.314, blue: 0.914, alpha: 1.0)
 
-  // App-icon blue gradient (deep cobalt → navy, #2457D6 → #0E3690), sampled
-  // from the OpenWhispr app icon. Used for the "Activate" button.
-  static let brandGradientStart = UIColor(red: 0.141, green: 0.341, blue: 0.839, alpha: 1.0)
-  static let brandGradientEnd = UIColor(red: 0.055, green: 0.212, blue: 0.565, alpha: 1.0)
+  // Desktop Brand Glass blue gradient (#5588F0 → #3466E2), matching the main app
+  // and desktop primary buttons. Used for the "Activate" dictation button.
+  static let brandGradientStart = UIColor(red: 0.333, green: 0.533, blue: 0.941, alpha: 1.0)
+  static let brandGradientEnd = UIColor(red: 0.204, green: 0.400, blue: 0.886, alpha: 1.0)
 }
 
 /// Apple's iOS 26 keycap type, measured at 3x on the iPhone 17 Pro: capitals and digits
@@ -3481,7 +3481,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private static let toneMenuItems: [(value: String, title: String)] = [
-    ("default", "Default"),
+    ("default", "Balanced"),
     ("formal", "Formal"),
     ("casual", "Casual"),
     ("very_casual", "Very Casual"),

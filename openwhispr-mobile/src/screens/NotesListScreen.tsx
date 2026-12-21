@@ -201,7 +201,7 @@ export default function NotesListScreen() {
     if (spaceId != null) {
       actions.push({
         id: 'folder',
-        label: 'New Folder',
+        label: 'New folder',
         icon: 'folder.badge.plus',
         mdIcon: 'FolderPlus',
       });
