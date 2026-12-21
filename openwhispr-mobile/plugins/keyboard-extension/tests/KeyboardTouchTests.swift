@@ -511,7 +511,10 @@ private extension KeyboardViewController {
   }
   func touchTestRefreshPill() { refreshRecordButton() }
   func touchTestSetHostIsOwnApp(_ value: Bool) { hostIsOwnApp = value }
-  var touchTestPillTitle: String? { recordButton.configuration?.title }
+  var touchTestPillTitle: String? {
+    recordButton.configuration?.title
+      ?? recordButton.configuration?.attributedTitle.map { String($0.characters) }
+  }
   var touchTestPillOpensApp: Bool { pillOpensApp }
   var touchTestPillActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchUpInside) ?? [] }
   var touchTestPillTouchDownActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchDown) ?? [] }
@@ -580,7 +583,7 @@ private extension KeyboardViewController {
   /// What the Translate menu's Off and language actions run.
   func touchTestSelectTranslation(_ code: String?) {
     KeyboardHandoffProvider.shared.setTranslationTarget(code)
-    translationTargetDidChange()
+    optionsSelectionDidChange()
   }
   /// The opener the dictation Link hands over; nil before its view has appeared.
   func touchTestSetOpener(_ opener: OpenURLAction?) { openURLAction = opener }
@@ -1867,11 +1870,13 @@ private func checkOptionsButton(_ checks: inout TouchChecks) {
     button.menu?.children.count == 1 && button.menu?.children.first is UIDeferredMenuElement
   )
   let elements = keyboard.touchTestOptionsMenuElements()
+  let typingSubmenus = (elements.count > 2 ? (elements[2] as? UIMenu)?.children : nil) ?? []
   checks.check(
-    "options menu: Tone, Translate to, Keyboard Settings… (got \(elements.map(\.title)))",
-    elements.count == 3 && elements[0] is UIMenu
+    "options menu: Style, Translate to, Language & Keyboard Layout, Keyboard Settings… (got \(elements.map(\.title)))",
+    elements.count == 4 && elements[0] is UIMenu
       && (elements[1] as? UIMenu)?.title == "Translate to"
-      && (elements[2] as? UIAction)?.title == "Keyboard Settings…"
+      && typingSubmenus.map(\.title) == ["Language", "Keyboard Layout"]
+      && (elements[3] as? UIAction)?.title == "Keyboard Settings…"
   )
   func translateRows() -> [UIMenuElement] {
     let opened = keyboard.touchTestOptionsMenuElements()

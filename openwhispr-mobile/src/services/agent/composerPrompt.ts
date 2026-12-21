@@ -1,4 +1,5 @@
 import type { KeyboardTone } from '@/types';
+import { composerCustomStyleSentence, rewriteCustomStyleSentence } from '@/lib/keyboardStyleRules';
 import { sharedDictionaryHint } from '@/lib/sharedDictionaryHints';
 
 // Tone sentences ported verbatim from openwhispr-api/lib/prompts.ts (TONE_INSTRUCTIONS).
@@ -122,6 +123,7 @@ export function composerPromptParts(options: {
 
 export interface ComposerPromptOptions {
   tone?: KeyboardTone;
+  customStyle?: string;
   customDictionary?: string[];
   // Teammates' words, quoted as data after the personal list.
   sharedDictionary?: string[];
@@ -148,7 +150,7 @@ function selectedTextFenceTag(selectedText: string): string {
  * Pure and deterministic — all configuration comes via params; no store reads.
  */
 export function buildComposerSystemPrompt(options: ComposerPromptOptions): string {
-  const { tone, customDictionary, sharedDictionary } = options;
+  const { tone, customStyle, customDictionary, sharedDictionary } = options;
 
   // Trim once; gate and emit trimmed values so whitespace-only inputs produce no block.
   const selectedText = (options.selectedText ?? '').trim();
@@ -177,8 +179,10 @@ export function buildComposerSystemPrompt(options: ComposerPromptOptions): strin
     parts.push(contextLines.join('\n'));
   }
 
-  const toneSentence = selectedText ? rewriteToneSentence(tone) : composerToneSentence(tone);
-  if (toneSentence) parts.push(toneSentence);
+  const styleSentence = selectedText
+    ? (rewriteCustomStyleSentence(customStyle) ?? rewriteToneSentence(tone))
+    : (composerCustomStyleSentence(customStyle) ?? composerToneSentence(tone));
+  if (styleSentence) parts.push(styleSentence);
 
   const suffix = composerPromptSuffix({ customDictionary, sharedDictionary, language });
   if (suffix) parts.push(suffix);

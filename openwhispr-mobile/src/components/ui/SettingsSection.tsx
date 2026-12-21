@@ -90,7 +90,11 @@ export function SettingsRow({
           </View>
         )}
 
-        <View className="flex-1">
+        <View
+          className={
+            subtitle && !rightElement && !description ? 'min-w-0 max-w-[55%] shrink' : 'flex-1'
+          }
+        >
           <Text
             numberOfLines={1}
             className={`${destructive ? 'text-[17px] text-systemRed' : 'text-[17px] text-label'} ${dimmed}`}
@@ -108,7 +112,14 @@ export function SettingsRow({
         </View>
 
         {subtitle && !rightElement ? (
-          <Text numberOfLines={1} className="text-[15px] text-secondaryLabel">
+          <Text
+            numberOfLines={1}
+            className={
+              description
+                ? 'max-w-[45%] shrink text-[15px] text-secondaryLabel'
+                : 'min-w-0 flex-1 text-right text-[15px] text-secondaryLabel'
+            }
+          >
             {subtitle}
           </Text>
         ) : null}
