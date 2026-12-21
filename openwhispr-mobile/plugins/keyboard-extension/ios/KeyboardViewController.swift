@@ -4246,12 +4246,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private var keyboardRowsHeight: CGFloat { 4 * metrics.keyHeight + 3 * metrics.rowGap }
 
-  /// Tears down any in-flight key touch state (repeating delete, popups, trackpad) before
-  /// hiding or dismissing the key rows so background timers never fire into the document.
+  /// Tears down any in-flight key touch state (repeating delete, swipe, popups, trackpad)
+  /// before hiding or dismissing the key rows so background timers or swipes never fire into
+  /// the document.
   private func resetKeyInteractionState() {
     keyPopup.hide()
     accentPopup.hide()
     accentKey = nil
+    swipeRecognizer.isEnabled = false
+    swipeRecognizer.isEnabled = true
+    swipeTrail.show([], color: Palette.accent)
     clearTouchTrackingState()
     cancelDeleteLongPress()
     teardownTrackpad()
@@ -4327,9 +4331,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isEmojiPanelShown = false
     emojiPanel?.removeFromSuperview()
     syncEmojiChromeVisibility()
-    refreshReturnKey()
     applyKeyboardHeight()
-    refreshAfterEdit()
+    if !didDisappear { refreshAfterEdit() }
   }
 
   private func beginEmojiSearch() {
@@ -4658,10 +4661,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
+  /// Keyboard types that never expose an emoji key on any page.
+  private var fieldDisallowsEmoji: Bool {
+    if wantsNumberPad { return true }
+    switch textDocumentProxy.keyboardType {
+    case .URL?, .emailAddress?, .webSearch?: return true
+    default: return false
+    }
+  }
+
   private func refreshFieldAwareKeys() {
-    if isEmojiPanelShown,
-      wantsNumberPad || !BottomRowLayout.forKeyboardType(textDocumentProxy.keyboardType, letters: true).shortcuts.isEmpty
-    {
+    if isEmojiPanelShown, fieldDisallowsEmoji {
       hideEmojiPanel()
     }
     if wantsNumberPad != isNumberPadShown

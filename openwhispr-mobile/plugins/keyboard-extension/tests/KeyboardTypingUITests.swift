@@ -74,6 +74,8 @@ private extension KeyboardViewController {
   var uiTestStripShowsSuggestions: Bool { isSuggestionBarShown && !suggestionBar.isHidden }
   var uiTestSuggestionBar: UIView { suggestionBar }
   var uiTestReturnDisabled: Bool { isReturnKeyDisabled }
+  func uiTestTapReturn() { handleReturnTapped(touchTestReturn) }
+  func uiTestShowFullAccessPanel() { showFullAccessPanel(animated: false) }
   var uiTestPillFrame: CGRect {
     // Off-window, a constraint change inside the toolbar isn't laid out until asked.
     topBar.layoutIfNeeded()
@@ -1142,19 +1144,58 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       panel.selectSection(99, animated: false, haptic: true)
       checks.check("out-of-bounds category is ignored", panel.selectedSection == 5 && feedback.ticks == ticksBefore + 1)
 
-      keyboard.emojiPanel(panel, didPick: "🍕")
-      checks.check("a picked emoji is typed", proxy.documentContextBeforeInput == "🍕")
+      // Auto-return field is still EMPTY here: verify Return is disabled before search,
+      // enabled during search, dismisses search without inserting "\n", and re-disables after.
+      checks.check("auto-return field starts with return disabled while empty", keyboard.uiTestReturnDisabled)
       keyboard.emojiPanelDidTapSearch(panel)
       checks.check(
-        "return stays enabled during emoji search even on an empty auto-return field",
-        !keyboard.uiTestReturnDisabled
+        "return enables during emoji search on an empty auto-return field",
+        !keyboard.uiTestReturnDisabled && !keyboard.touchTestReturn.accessibilityTraits.contains(.notEnabled)
       )
       keyboard.uiTestType("piz")
       checks.check(
         "search takes the letter keys, not the document",
-        keyboard.uiTestEmojiSearching && panel.searchText.lowercased() == "piz" && proxy.documentContextBeforeInput == "🍕"
+        keyboard.uiTestEmojiSearching && panel.searchText.lowercased() == "piz" && proxy.documentContextBeforeInput == ""
       )
+      keyboard.uiTestTapReturn()
+      checks.check(
+        "return during emoji search exits search without inserting newline and resets header/tab",
+        !keyboard.uiTestEmojiSearching && keyboard.uiTestEmojiShown && proxy.documentContextBeforeInput == ""
+          && keyboard.uiTestReturnDisabled && panel.selectedSection == 1 && panel.currentSectionTitle == "SMILEYS & PEOPLE"
+      )
+
+      // VoiceOver accessibility checks: cancel button is a sibling of searchField (not trapped inside),
+      // category tabs activate enabled sections and reject disabled Recents, delete activates cleanly.
+      let cancelButton = panel.subviews.compactMap { $0 as? UIButton }.first { $0.accessibilityLabel == "Cancel" }
+      checks.check(
+        "cancel search button is a direct sibling of searchField with accessibilityLabel",
+        cancelButton != nil && cancelButton?.superview === panel
+      )
+      if let strip = panel.subviews.flatMap(\.subviews).first(where: { ($0.accessibilityElements?.count ?? 0) == 9 }),
+        let tabs = strip.accessibilityElements as? [UIButton]
+      {
+        checks.check(
+          "VoiceOver category tabs reject empty Recents and activate Animals",
+          !tabs[0].accessibilityActivate() && tabs[0].accessibilityTraits.contains(.notEnabled)
+            && tabs[2].accessibilityActivate() && panel.selectedSection == 2
+        )
+      } else {
+        checks.check("category strip exposes 9 VoiceOver tab elements", false)
+      }
+
+      keyboard.emojiPanel(panel, didPick: "🍕")
+      checks.check("a picked emoji is typed", proxy.documentContextBeforeInput == "🍕")
+      if let deleteBtn = panel.subviews.flatMap(\.subviews).compactMap({ $0 as? UIButton })
+        .first(where: { $0.accessibilityLabel == "Delete" })
+      {
+        checks.check(
+          "VoiceOver activation on emoji delete removes backward",
+          deleteBtn.accessibilityActivate() && proxy.documentContextBeforeInput == ""
+        )
+      }
+
       // Tapping the emoji key while searching returns to the emoji browser.
+      keyboard.emojiPanelDidTapSearch(panel)
       keyboard.uiTestTapEmojiKey()
       checks.check(
         "tapping emoji key during search returns to full emoji browser",
@@ -1172,6 +1213,15 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       )
     }
 
+    // Haptics disabled: category scrubbing triggers zero feedback ticks.
+    let (quietBoard, _, quietFeedback) = makeTypingKeyboard(haptics: false)
+    quietBoard.uiTestTapEmojiKey()
+    if let quietPanel = quietBoard.uiTestEmojiPanel {
+      let before = quietFeedback.ticks
+      quietPanel.selectSection(4, animated: false, haptic: true)
+      checks.check("haptics disabled fires no feedback on category selection", quietPanel.selectedSection == 4 && quietFeedback.ticks == before)
+    }
+
     // Opening emoji from 123 and tapping ABC returns to letters.
     let (fromNumbers, _, _) = makeTypingKeyboard()
     fromNumbers.uiTestSwitchToNumbers()
@@ -1181,7 +1231,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       checks.check("ABC from numbers-opened emoji panel returns to letters", fromNumbers.uiTestIsLettersMode && !fromNumbers.uiTestEmojiShown)
     }
 
-    // Switching to a numberPad field or disappearing dismisses an open emoji panel.
+    // Switching to numberPad or URL dismisses emoji; twitter keeps it open; full-access panel & disappear dismiss it.
     let (fieldSwitch, fieldProxy, _) = makeTypingKeyboard()
     fieldSwitch.uiTestTapEmojiKey()
     fieldProxy.keyboardType = .numberPad
@@ -1191,6 +1241,23 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       !fieldSwitch.uiTestEmojiShown && fieldSwitch.uiTestNumberPadShown && fieldSwitch.touchTestToolbar.alpha == 1
     )
 
+    let (urlSwitch, urlProxy, _) = makeTypingKeyboard()
+    urlSwitch.uiTestTapEmojiKey()
+    urlProxy.keyboardType = .URL
+    urlSwitch.touchTestTextDidChange()
+    checks.check("switching to URL dismisses the emoji panel", !urlSwitch.uiTestEmojiShown && urlSwitch.touchTestToolbar.alpha == 1)
+
+    let (twitterBoard, _, _) = makeTypingKeyboard { $0.keyboardType = .twitter }
+    twitterBoard.uiTestSwitchToNumbers()
+    twitterBoard.uiTestTapEmojiKey()
+    twitterBoard.touchTestTextDidChange()
+    checks.check("twitter field keeps emoji panel open across textDidChange", twitterBoard.uiTestEmojiShown)
+
+    let (fullAccessBoard, _, _) = makeTypingKeyboard()
+    fullAccessBoard.uiTestTapEmojiKey()
+    fullAccessBoard.uiTestShowFullAccessPanel()
+    checks.check("showing full access panel dismisses the emoji panel", !fullAccessBoard.uiTestEmojiShown)
+
     let (disappearBoard, _, _) = makeTypingKeyboard()
     disappearBoard.uiTestTapEmojiKey()
     disappearBoard.viewWillDisappear(false)
@@ -1199,7 +1266,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       !disappearBoard.uiTestEmojiShown && disappearBoard.touchTestToolbar.alpha == 1
     )
 
-    // Row suggestion bar style: suggestionBar hides behind emoji panel and height does not double-grow.
+    // Row suggestion bar style: suggestionBar hides behind emoji panel (browsing and search) without double-growing height.
     let (rowBoard, _, _) = makeTypingKeyboard(barStyle: .row)
     let rowBaseHeight = rowBoard.uiTestContentHeight
     rowBoard.uiTestTapEmojiKey()
@@ -1211,6 +1278,12 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
         && rowBoard.touchTestHeightConstant == rowBaseHeight
     )
     if let panel = rowBoard.uiTestEmojiPanel {
+      rowBoard.emojiPanelDidTapSearch(panel)
+      checks.check(
+        "row barStyle keeps suggestionBar hidden during emoji search without double-growing height",
+        rowBoard.uiTestSuggestionBar.alpha == 0 && rowBoard.touchTestRows.alpha == 1
+          && rowBoard.touchTestHeightConstant == rowBaseHeight
+      )
       rowBoard.emojiPanelDidTapLetters(panel)
       checks.check(
         "closing emoji panel in row barStyle restores suggestionBar",

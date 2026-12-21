@@ -183,7 +183,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
   deinit {
-    stopDeleting()
+    deleteTimer?.invalidate()
   }
 
   // MARK: Search
@@ -223,8 +223,9 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     recents = preferences.recents.filter(catalog.canDraw)
     if recents.isEmpty, selectedSection == 0, !isSearching {
       selectedSection = 1
-    } else if !recents.isEmpty, !hadRecents, selectedSection == 1, !isSearching {
-      // First recent recorded since opening on Smileys at scroll 0: Recents now sits at x = 0.
+    } else if !recents.isEmpty, !hadRecents, !isContentReady, selectedSection == 1, !isSearching {
+      // Before the page loads, scroll is guaranteed 0 so newly populated Recents sits at x = 0.
+      // Once loaded, JS `recents(html)` reports the visible section at the real scroll offset.
       selectedSection = 0
     }
     hadRecents = !recents.isEmpty
@@ -317,8 +318,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   private func cell(_ emoji: Emoji) -> String {
     var shown = emoji.string
     if let tone = preferences.skinTone(for: emoji), catalog.canDraw(tone) { shown = tone }
-    let hasDrawableTones = emoji.hasSkinTones && !catalog.variants(of: emoji).isEmpty
-    let tones = hasDrawableTones ? " b=\"\(EmojiPanelView.escaped(emoji.string))\"" : ""
+    let tones = emoji.hasSkinTones ? " b=\"\(EmojiPanelView.escaped(emoji.string))\"" : ""
     let name = EmojiPanelView.escaped(catalog.name(of: emoji, language: language))
     return "<button class=emoji type=button aria-label=\"\(name)\"\(tones)>\(EmojiPanelView.escaped(shown))</button>"
   }
@@ -327,8 +327,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
   /// changing it.
   private func recentCell(_ string: String) -> String {
     let base = catalog.emoji(matching: string)
-    let hasDrawableTones = base.map { $0.hasSkinTones && !catalog.variants(of: $0).isEmpty } ?? false
-    let tones = hasDrawableTones ? " b=\"\(EmojiPanelView.escaped(base?.string ?? ""))\"" : ""
+    let tones = base?.hasSkinTones == true ? " b=\"\(EmojiPanelView.escaped(base?.string ?? ""))\"" : ""
     let name = EmojiPanelView.escaped(base.map { catalog.name(of: $0, language: language) } ?? string)
     return "<button class=emoji type=button r aria-label=\"\(name)\"\(tones)>\(EmojiPanelView.escaped(string))</button>"
   }
@@ -407,14 +406,24 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
 
   private func pageLoaded() {
     isContentReady = true
-    updatePageMetrics()
-    showRecents()
-    run("mode", isSearching)
-    if isSearching {
-      showStrip()
-    } else if selectedSection > (recents.isEmpty ? 1 : 0), itemCount(in: selectedSection) > 0 {
-      run("go", selectedSection)
-    }
+    let metrics = webView.flatMap { EmojiPanelView.gridMetrics(for: $0.bounds.size, isSearching: isSearching) }
+    pageMetrics = metrics
+    let recentsHTML = recents.map(recentCell).joined()
+    let stripHTML = isSearching
+      ? (searchText.isEmpty ? recentsHTML : results.map(cell).joined())
+      : ""
+    let targetSection = (!isSearching && itemCount(in: selectedSection) > 0) ? selectedSection : -1
+    run(
+      "hydrate",
+      metrics?.cellWidth ?? 50,
+      metrics?.cellHeight ?? 43,
+      metrics?.rows ?? 4,
+      metrics?.fontSize ?? 34,
+      recentsHTML,
+      isSearching,
+      stripHTML,
+      targetSection
+    )
   }
 
   fileprivate func handle(_ body: Any) {
@@ -616,13 +625,27 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
       if(a&&!document.body.className)window.scrollTo(Math.max(0,a.offsetLeft-pad),0);
       report()}
     function recents(html){
+      closeTones();
       locked=false;
-      var prevW=secs[0].offsetWidth;
+      var prevLeft=secs.length>1?secs[1].offsetLeft:0;
       secs[0].classList.toggle('empty',!html);
       secs[0].innerHTML=html;
-      var nextW=secs[0].offsetWidth;
-      if(window.scrollX>0&&nextW!==prevW)window.scrollTo(Math.max(0,window.scrollX+(nextW-prevW)),0);
+      var nextLeft=secs.length>1?secs[1].offsetLeft:0;
+      if(window.scrollX>0&&nextLeft!==prevLeft)window.scrollTo(Math.max(0,window.scrollX+(nextLeft-prevLeft)),0);
       report()}
+    function hydrate(w,h,rows,fs,recentsHtml,searching,stripHtml,target){
+      var st=document.documentElement.style;
+      cw=w;ch=h;
+      st.setProperty('--cw',w+'px');st.setProperty('--ch',h+'px');
+      st.setProperty('--rows',rows);st.setProperty('--fs',fs+'px');
+      closeTones();
+      secs[0].classList.toggle('empty',!recentsHtml);
+      secs[0].innerHTML=recentsHtml;
+      document.body.className=searching?'q':'';
+      if(searching){locked=false;cur=-1;strip.innerHTML=stripHtml;window.scrollTo(0,0);return}
+      if(target>=0&&secs[target]&&!secs[target].classList.contains('empty')&&secs[target].offsetWidth){
+        go(target);return}
+      locked=false;cur=-1;window.scrollTo(0,0);report()}
     function mode(searching){closeTones();locked=false;document.body.className=searching?'q':'';window.scrollTo(0,0);cur=-1;report()}
     function results(html){closeTones();strip.innerHTML=html;window.scrollTo(0,0)}
     function go(i){
@@ -769,7 +792,9 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     ]
     for (section, names) in symbols.enumerated() {
       let button = CategoryTabButton(type: .custom)
-      button.setImage(EmojiPanelView.symbol(names, pointSize: 14, weight: .medium), for: .normal)
+      let image = EmojiPanelView.symbol(names, pointSize: 14, weight: .medium)
+      button.setImage(image, for: .normal)
+      button.setImage(image, for: .disabled)
       button.tag = section
       button.isAccessibilityElement = true
       button.onActivate = { [weak self] in self?.selectSection(section, animated: true, haptic: false) }
@@ -797,8 +822,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     for button in tabButtons {
       let isSelected = button.tag == selectedSection
       let hasItems = itemCount(in: button.tag) > 0
-      let isEnabled = hasItems || isSearching
-      button.isEnabled = isEnabled
+      button.isEnabled = hasItems
       if !hasItems {
         button.tintColor = Look.disabledTabTint
       } else {
@@ -806,7 +830,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
       }
       var traits: UIAccessibilityTraits = .button
       if isSelected { traits.insert(.selected) }
-      if !isEnabled { traits.insert(.notEnabled) }
+      if !hasItems { traits.insert(.notEnabled) }
       button.accessibilityTraits = traits
     }
     updateSectionHeader(animated: animated)
@@ -883,6 +907,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     guard window != nil else {
       stopDeleting()
       updateCaretAnimation()
+      run("closeTones")
       return
     }
     reloadRecents()
@@ -910,7 +935,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     searchField.layer.cornerRadius = fieldHeight / 2
     searchIcon.frame = CGRect(x: 11, y: 0, width: 20, height: fieldHeight)
     cancelSearchButton.frame = CGRect(
-      x: searchField.frame.maxX - 38,
+      x: max(searchField.frame.minX, searchField.frame.maxX - 38),
       y: searchField.frame.minY,
       width: 36,
       height: fieldHeight
