@@ -453,6 +453,7 @@ describe('drainKeyboardDirectOutbox', () => {
         text: 'send it to my email',
         originalText: 'send it to my email',
         provider: 'local',
+        localOnly: true,
         requestContext: 'keyboard',
         keyboardTone: 'formal',
         duration: 4,

@@ -1,17 +1,31 @@
 import { Sentry } from '@/lib/sentry';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
 
-export type CaptureLeaseOwner = 'meeting-cloud' | 'meeting-local';
+export type CaptureLeaseOwner =
+  | 'meeting-cloud'
+  | 'meeting-local'
+  | 'in-app-dictation'
+  | `in-app-dictation:${string}`;
 
-// Every meeting capture acquires and releases through this file, once each, so this is what is
-// recording right now. The release follows the native stop, or a failed start. The local
-// recorder's hook also releases on unmount, possibly with the recorder still running; that is
-// harmless only because its provider sits at the app root and unmounts with the app.
+// Every meeting and in-app capture acquires and releases through this file, once each, so the
+// native keyboard warm mic stays parked and its 10-minute idle timer cannot deactivate the shared
+// audio session underneath an active recorder. Each in-app dictation hook passes a per-instance
+// owner so releasing one cannot prematurely drop another's lease.
 const heldOwners = new Set<CaptureLeaseOwner>();
 
 /** True while a meeting capture holds the lease. */
 export function isCaptureLeaseHeld(): boolean {
-  return heldOwners.size > 0;
+  return heldOwners.has('meeting-cloud') || heldOwners.has('meeting-local');
+}
+
+/** True while an in-app dictation capture holds the lease. */
+export function isDictationLeaseHeld(): boolean {
+  for (const owner of heldOwners) {
+    if (owner === 'in-app-dictation' || owner.startsWith('in-app-dictation:')) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Never rejects: a failed acquire is reported to Sentry and capture goes ahead. */

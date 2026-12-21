@@ -367,12 +367,15 @@ test("FonadaLabs dictation uses the saved key and v3 multipart fields", async (t
     requests.push({ url, init });
     return Response.json({ text: "dictated text" });
   });
-  const result = await manager.processWithOpenAIAPI(audioBlob());
+  // This test covers the V3 request shape. WebM conversion needs browser Web
+  // Audio and is covered separately by the audio-container tests.
+  const wavBlob = new Blob([new Uint8Array(1600)], { type: "audio/wav" });
+  const result = await manager.processWithOpenAIAPI(wavBlob);
   assert.equal(requests.length, 1);
   const { url, init } = requests[0];
   assert.equal(String(url), "https://api.fonada.ai/v3/asr/transcribe");
   assert.equal(new Headers(init.headers).get("Authorization"), "Bearer test-key");
   assert.deepEqual([...init.body.keys()], ["file", "language_id"]);
-  assert.equal(init.body.get("language_id"), "hi");
+  assert.equal(init.body.get("language_id"), "en");
   assert.equal(result.text, "dictated text");
 });

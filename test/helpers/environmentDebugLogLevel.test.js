@@ -19,6 +19,7 @@ const ENV_KEYS = [
   "PANEL_START_POSITION",
   "BEDROCK_REGION",
   "SELF_HOSTED_STT_HEADERS",
+  "WHISPER_UNLOAD_WHEN_IDLE",
   "INJECTED_BY_TEST",
 ];
 
@@ -224,6 +225,17 @@ test("settings toggles store only the values their getters accept", async (t) =>
   assert.equal(saved.START_MINIMIZED, "true");
   assert.equal(saved.FLOATING_ICON_AUTO_HIDE, "true");
   assert.equal(saved.PANEL_START_POSITION, "center");
+});
+
+test("unloading Whisper when idle survives a settings save and the next launch", async (t) => {
+  const { EnvironmentManager, envPath } = setup(t);
+  process.env.WHISPER_UNLOAD_WHEN_IDLE = "true";
+  await new EnvironmentManager().saveAllKeysToEnvFile();
+  assert.equal(parseDotenv(fs.readFileSync(envPath, "utf8")).WHISPER_UNLOAD_WHEN_IDLE, "true");
+
+  delete process.env.WHISPER_UNLOAD_WHEN_IDLE;
+  new EnvironmentManager();
+  assert.equal(process.env.WHISPER_UNLOAD_WHEN_IDLE, "true");
 });
 
 test("main.js normalizes floating-icon-auto-hide-changed and panel-start-position-changed", () => {

@@ -1344,6 +1344,8 @@ class ClipboardManager {
           });
           resolve({
             method,
+            // The target never took the text: it has nowhere to paste (a PDF, a web page).
+            notRead: read.then((verdict) => verdict === "PASTE_NOT_READ"),
             restoreComplete: read.then((verdict) => {
               debugLogger.debug(
                 "Fast paste finished",

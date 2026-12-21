@@ -43,12 +43,8 @@ const MOCKS = {
   "./NotesStructureIntroDialog": `export default () => null;`,
   "./ActionManagerDialog": `export default () => null;`,
   "./AddNotesToFolderDialog": `export default () => null;`,
-  "./NotesOnboarding": `export default () => null;`,
   "/hooks/useActionProcessing": `
     export const useActionProcessing = () => ({ state: "idle", actionName: null, runAction() {} });
-  `,
-  "/hooks/useNotesOnboarding": `
-    export const useNotesOnboarding = () => ({ isComplete: true, complete() {} });
   `,
   "/hooks/useTeamSpacesCapability": `export const useTeamSpacesCapability = () => false;`,
   "/useAuth": `export const useAuth = () => ({ isLoaded: true, isSignedIn: false, user: null });`,
@@ -93,6 +89,7 @@ const RECORDING_STORE = `
     diarizationSessionId: null,
     sessionDiarizationEnabled: true,
     sessionExpectedCount: 2,
+    sessionSharedMic: false,
     userTouchedStepper: false,
     transcript: "",
   }));
@@ -101,7 +98,7 @@ const RECORDING_STORE = `
   export const startRecording = async () => true;
   export const stopRecording = async () => ({ stopped: false });
   export const lockSpeaker = () => {};
-  export const setSessionDiarizationEnabled = () => {};
+  export const setSessionSharedMic = () => {};
   export const setSessionExpectedCount = () => {};
   export const markRecordingNoteDeletedByUser = (id) => {
     globalThis.__recordingDeletes.push(["marked", id]);

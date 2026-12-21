@@ -375,7 +375,7 @@ const createOpenSettingsTool = (
   scope: NonNullable<InteractionToolOptions["inferenceScope"]>
 ): ToolDefinition => ({
   name: "open_settings",
-  description: `Show the user a button that opens the settings or integrations page where they can view or fix something, and wait until they say they're done. Targets: llms (AI models), speechToText, hotkeys, privacyData (permissions and data), dictionary, snippets, integrations.connectors, integrations.calendars, integrations.skills.`,
+  description: `Show the user a button that opens the settings or integrations page where they can view or fix something, and wait until they say they're done. Targets: llms (AI models), speechToText, hotkeys, privacyData (permissions and data), dictionary, snippets, transforms, integrations.connectors, integrations.calendars, integrations.skills.`,
   parameters: {
     type: "object",
     properties: {

@@ -112,7 +112,7 @@ async function setup(t) {
       "/ui/dialog": `export const ConfirmDialog = () => null;`,
       "/hooks/useDialogs": `const noop = () => {}; const dialogs = {confirmDialog: {open: false}, showConfirmDialog: noop, hideConfirmDialog: noop}; export const useDialogs = () => dialogs;`,
       "/ui/useToast": `const value = {toast() {}}; export const useToast = () => value;`,
-      "/hooks/usePolicy": `const policy = {status: "unmanaged", policy: null}; export const usePolicySnapshot = () => policy; export const useAssemblyAiDictationCleanup = () => false; export const useByokTranscriptionModelAllowed = () => () => true;`,
+      "/hooks/usePolicy": `const policy = {status: "unmanaged", policy: null}; export const usePolicySnapshot = () => policy; export const useAssemblyAiDictationCleanup = () => false; export const useGeminiSmartModeAllowed = () => true; export const useByokTranscriptionModelAllowed = () => () => true;`,
       "/i18n": `export const normalizeUiLanguage = value => value || "en"; export default {language: "en", changeLanguage: async () => {}};`,
       "/stores/settingsStore": `export * from "/stores/settingsStore.ts";`,
     },
@@ -558,4 +558,152 @@ test("non-Settings callers poll independently and StrictMode cleans obsolete rea
   await h.close();
   await React.act(async () => pending.at(-1).resolve({ gpuAccelerated: false }));
   assert.equal(h.intervals.size, 0);
+});
+
+test("#3822: LLM GPU badge shows Windows block warning when Vulkan falls back to CPU with 0xC0E90002", async (t) => {
+  const h = await setup(t);
+  h.api.getPlatform = () => "win32";
+  h.api.getLlamaVulkanStatus = async () => ({ downloaded: true });
+  h.api.llamaServerStatus = async () => ({
+    running: true,
+    backend: "cpu",
+    gpuAccelerated: false,
+    gpuFailed: true,
+    gpuFailReason: "exit code 0xC0E90002",
+  });
+
+  await h.render(React.createElement(h.Selector, h.llmProps));
+  assert.match(h.container.textContent, /gpu\.activationFailed/);
+  assert.match(h.container.textContent, /gpu\.reasoningActivationFailedDescription/);
+  assert.match(h.container.textContent, /exit code 0xC0E90002/);
+  assert.match(h.container.textContent, /gpu\.blockedByWindows/);
+  assert.doesNotMatch(h.container.textContent, /gpu\.ready/);
+});
+
+test("#3822: LLM GPU badge shows failure reason without Windows block hint on non-Windows", async (t) => {
+  const h = await setup(t);
+  h.api.getPlatform = () => "linux";
+  h.api.getLlamaVulkanStatus = async () => ({ downloaded: true });
+  h.api.llamaServerStatus = async () => ({
+    running: true,
+    backend: "cpu",
+    gpuAccelerated: false,
+    gpuFailed: true,
+    gpuFailReason: "exit code 0xC0E90002",
+  });
+
+  await h.render(React.createElement(h.Selector, h.llmProps));
+  assert.match(h.container.textContent, /gpu\.activationFailed/);
+  assert.match(h.container.textContent, /exit code 0xC0E90002/);
+  assert.doesNotMatch(h.container.textContent, /gpu\.blockedByWindows/);
+  assert.doesNotMatch(h.container.textContent, /gpu\.ready/);
+});
+
+test("#3822: Retry shows activating during stopServer, stays activating while restarting, settles on failure, and surfaces reset errors", async (t) => {
+  const h = await setup(t);
+  h.api.getPlatform = () => "win32";
+  h.api.getLlamaVulkanStatus = async () => ({ downloaded: true });
+  let statusReply = {
+    running: true,
+    backend: "cpu",
+    gpuAccelerated: false,
+    gpuFailed: true,
+    gpuFailReason: "exit code 0xC0E90002",
+  };
+  h.api.llamaServerStatus = async () => statusReply;
+  const reset = deferred();
+  h.api.llamaGpuReset = () => reset.promise;
+
+  await h.render(React.createElement(h.Selector, h.llmProps));
+  assert.match(h.container.textContent, /gpu\.activationFailed/);
+
+  let retryPromise;
+  await React.act(async () => {
+    retryPromise = globalThis.__gpuActions["gpu.retryActivation"]();
+  });
+  // While llamaGpuReset() is still awaiting stopServer(), UI shows activating (never flashing ready)
+  assert.match(h.container.textContent, /gpu\.activating/);
+  assert.doesNotMatch(h.container.textContent, /gpu\.ready/);
+
+  statusReply = {
+    running: false,
+    backend: null,
+    gpuAccelerated: false,
+    gpuFailed: false,
+    gpuFailReason: null,
+  };
+  await React.act(async () => {
+    reset.resolve({ success: true, willRestart: true });
+    await retryPromise;
+  });
+  assert.match(
+    h.container.textContent,
+    /gpu\.activating/,
+    "Retry stays activating even though vulkanStatus.downloaded is already true"
+  );
+  assert.doesNotMatch(h.container.textContent, /gpu\.ready/);
+
+  // Restart hits Code Integrity again: 1s activation poll settles back to the warning
+  statusReply = {
+    running: true,
+    backend: "cpu",
+    gpuAccelerated: false,
+    gpuFailed: true,
+    gpuFailReason: "exit code 0xC0E90002",
+  };
+  await h.tick(1000);
+  assert.match(h.container.textContent, /gpu\.activationFailed/);
+  assert.match(h.container.textContent, /gpu\.blockedByWindows/);
+  assert.doesNotMatch(h.container.textContent, /gpu\.activating/);
+
+  // A failed llamaGpuReset surfaces the error instead of landing silently in ready
+  h.api.llamaGpuReset = async () => ({ success: false, error: "reset failed" });
+  await React.act(async () => {
+    await globalThis.__gpuActions["gpu.retryActivation"]();
+  });
+  assert.match(h.container.textContent, /reset failed/);
+  assert.doesNotMatch(h.container.textContent, /gpu\.ready/);
+});
+
+test("#3822: locked Remove keeps folder path across polls and needsUpdate prompts re-download even when banner dismissed", async (t) => {
+  const h = await setup(t);
+  h.api.getPlatform = () => "win32";
+  globalThis.localStorage.setItem("llamaVulkanBannerDismissed", "true");
+  let vulkanReply = { downloaded: true, needsUpdate: false };
+  h.api.getLlamaVulkanStatus = async () => vulkanReply;
+  h.api.llamaServerStatus = async () => ({
+    running: true,
+    backend: "cpu",
+    gpuAccelerated: false,
+    gpuFailed: true,
+    gpuFailReason: "exit code 0xC0E90002",
+  });
+  const lockedDir = "C:\\Users\\test\\AppData\\Roaming\\open-whispr\\bin\\llama-vulkan";
+  h.api.deleteLlamaVulkanBinary = async () => {
+    vulkanReply = { downloaded: false, needsUpdate: false };
+    return {
+      success: false,
+      deletedCount: 0,
+      error: "EBUSY",
+      path: lockedDir,
+    };
+  };
+
+  await h.render(React.createElement(h.Selector, h.llmProps));
+  await React.act(async () => {
+    await globalThis.__gpuActions["gpu.remove"]();
+  });
+  assert.match(h.container.textContent, /gpu\.removeFailed/);
+  assert.ok(h.container.textContent.includes(lockedDir));
+
+  // Subsequent 5s poll seeing LLAMA_VULKAN_ENABLED=false keeps the manual-delete folder visible
+  await h.tick(5000);
+  assert.match(h.container.textContent, /gpu\.removeFailed/);
+  assert.ok(h.container.textContent.includes(lockedDir));
+
+  // Pre-signed pack missing MSVC runtime shows Re-download card even when dismissed
+  vulkanReply = { downloaded: false, needsUpdate: true };
+  await h.tick(5000);
+  assert.match(h.container.textContent, /gpu\.redownloadNeeded/);
+  assert.match(h.container.textContent, /gpu\.redownloadButton/);
 });

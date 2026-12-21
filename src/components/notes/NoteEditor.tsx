@@ -269,9 +269,10 @@ interface NoteEditorProps {
   ) => { speakerId: string; startTime?: number; endTime?: number } | null;
   sessionDiarizationEnabled?: boolean;
   sessionExpectedCount?: number;
+  sessionSharedMic?: boolean;
   userTouchedStepper?: boolean;
   liveSpeakerDetectionActive?: boolean;
-  onSetSessionDiarizationEnabled?: (enabled: boolean) => void;
+  onSetSessionSharedMic?: (sharedMic: boolean) => void;
   onSetSessionExpectedCount?: (count: number) => void;
   folderName?: string | null;
   /** The linked event's stored row; undefined while it is being looked up. */
@@ -311,9 +312,10 @@ export default function NoteEditor({
   onLiveSegmentLock,
   sessionDiarizationEnabled,
   sessionExpectedCount,
+  sessionSharedMic,
   userTouchedStepper,
   liveSpeakerDetectionActive,
-  onSetSessionDiarizationEnabled,
+  onSetSessionSharedMic,
   onSetSessionExpectedCount,
   folderName,
   linkedEvent,
@@ -335,8 +337,7 @@ export default function NoteEditor({
   const recordingChoiceRefusal = useTranscriptionChoiceRefusal("meeting");
   // Recordings and uploads store speech in transcript. Open it when the note
   // body is empty so a completed recording does not appear blank.
-  const opensOnTranscript =
-    !!note.transcript && !note.content.trim();
+  const opensOnTranscript = !!note.transcript && !note.content.trim();
   const defaultViewMode: MeetingViewMode = enhancement
     ? "enhanced"
     : opensOnTranscript
@@ -2540,9 +2541,10 @@ export default function NoteEditor({
                   isDiarizing={isDiarizing}
                   sessionDiarizationEnabled={sessionDiarizationEnabled}
                   sessionExpectedCount={sessionExpectedCount}
+                  sessionSharedMic={sessionSharedMic}
                   userTouchedStepper={userTouchedStepper}
                   liveSpeakerDetectionActive={liveSpeakerDetectionActive}
-                  onSetSessionDiarizationEnabled={onSetSessionDiarizationEnabled}
+                  onSetSessionSharedMic={onSetSessionSharedMic}
                   onSetSessionExpectedCount={onSetSessionExpectedCount}
                   onMapSpeaker={handleMapSpeaker}
                   onAssignSegment={handleAssignSegment}
@@ -2561,9 +2563,10 @@ export default function NoteEditor({
                   isDiarizing={isDiarizing}
                   sessionDiarizationEnabled={sessionDiarizationEnabled}
                   sessionExpectedCount={sessionExpectedCount}
+                  sessionSharedMic={sessionSharedMic}
                   userTouchedStepper={userTouchedStepper}
                   liveSpeakerDetectionActive={liveSpeakerDetectionActive}
-                  onSetSessionDiarizationEnabled={onSetSessionDiarizationEnabled}
+                  onSetSessionSharedMic={onSetSessionSharedMic}
                   onSetSessionExpectedCount={onSetSessionExpectedCount}
                   onMapSpeaker={handleMapSpeaker}
                   onRenameRosterEntry={handleRenameRosterEntry}

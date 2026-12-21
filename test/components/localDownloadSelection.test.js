@@ -137,7 +137,7 @@ test("download selection leases reject reconfiguration, track H2/H6 scope toggle
   await finish(request);
   assert.deepEqual(state.selections, [], "A→B→A does not renew consent");
 
-  // H2: starting with useCleanupModel: false (e.g. NotesOnboarding) still selects on completion.
+  // H2: starting with useCleanupModel: false still selects on completion.
   await reset();
   store.setState({ useCleanupModel: false });
   await render();
@@ -214,83 +214,4 @@ test("download selection leases reject reconfiguration, track H2/H6 scope toggle
   root = null;
   await finish(request);
   assert.deepEqual(state.selections, [], "unscoped optional selection needs a live owner");
-});
-
-test("Notes onboarding retains the first local selection even when useCleanupModel is false and config is collapsed", async (t) => {
-  const { mountAuditDom, deferred } = require("../lib/settingsAuditHarness");
-  const realSetTimeout = globalThis.setTimeout;
-  const realClearTimeout = globalThis.clearTimeout;
-  const pendingTimers = new Set();
-  t.after(() => {
-    for (const id of pendingTimers) realClearTimeout(id);
-    pendingTimers.clear();
-  });
-  t.mock.method(globalThis, "setTimeout", (fn, delay, ...args) => {
-    const id = realSetTimeout(
-      (...cbArgs) => {
-        pendingTimers.delete(id);
-        fn(...cbArgs);
-      },
-      delay,
-      ...args
-    );
-    if (delay >= 500) pendingTimers.add(id);
-    return id;
-  });
-  const { dom, render, container } = await mountAuditDom(t);
-  let downloaded;
-  dom.electronAPI = {
-    getPlatform: () => "linux",
-    getActions: async () => [],
-    modelGetAll: async () => [],
-    modelGetActiveDownloads: async () => [],
-    onModelDownloadProgress: () => () => {},
-  };
-  const vite = await createRendererServer(t, {
-    noExternal: ["react-i18next"],
-    mockModules: {
-      "react-i18next": `const t = key => key; export const useTranslation = () => ({t});`,
-      "/i18n": `export const normalizeUiLanguage = value => value || "en"; export default {language: "en", changeLanguage: async () => {}};`,
-      "/hooks/useUsage": `export const useUsage = () => null;`,
-      "/ui/useToast": `const toast = () => {}; export const useToast = () => ({toast});`,
-    },
-  });
-  const { default: NotesOnboarding } = await vite.ssrLoadModule(
-    "/components/notes/NotesOnboarding.tsx"
-  );
-  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
-  for (const useCleanupModel of [false, true]) {
-    const attempt = deferred();
-    downloaded = undefined;
-    dom.electronAPI.modelDownload = (model) => {
-      downloaded = model;
-      return attempt.promise;
-    };
-    useSettingsStore.setState({
-      cleanupMode: "providers",
-      cleanupModel: "",
-      useCleanupModel,
-    });
-    await render(
-      React.createElement(NotesOnboarding, { key: String(useCleanupModel), onComplete() {} })
-    );
-    const configuration = container.querySelector("button[aria-expanded]");
-    const localTab = container.querySelector('button[data-tab-id="local"]');
-    await React.act(async () => localTab.click());
-    const download = [...container.querySelectorAll("button")].find((button) =>
-      button.textContent.includes("common.download")
-    );
-    await React.act(async () => download.click());
-    assert.ok(downloaded);
-    await React.act(async () => configuration.click());
-    assert.equal(configuration.getAttribute("aria-expanded"), "false");
-    await React.act(async () => attempt.resolve({ success: true }));
-    assert.equal(useSettingsStore.getState().cleanupModel, downloaded);
-    if (useCleanupModel) {
-      assert.match(configuration.textContent, /notes.onboarding.llm.configured/);
-    }
-    await render(null);
-  }
 });

@@ -69,6 +69,7 @@ jest.mock('@/components/notes/NoteRow', () => ({ NoteRow: () => null }));
 jest.mock('@/components/notes/SectionHeader', () => ({ SectionHeader: () => null }));
 jest.mock('@/components/notes/MoveToFolderSheet', () => ({ MoveToFolderSheet: () => null }));
 jest.mock('@/components/notes/NewFolderSheet', () => ({ NewFolderSheet: () => null }));
+jest.mock('@/components/notes/ImportCallSheet', () => ({ ImportCallSheet: () => null }));
 jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => null }));
 jest.mock('@/lib/utils', () => ({ safeHaptics: jest.fn() }));
 jest.mock('@/lib/alerts', () => ({ confirmDestructive: jest.fn() }));

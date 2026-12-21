@@ -58,18 +58,21 @@ enum DirectAssistantRequests {
     "Revise your latest version: \(instruction)"
   }
 
-  /// Joins, with blank lines: the prefix, the REWRITE TARGET and FIELD CONTEXT blocks, the
-  /// tone's sentence, the suffix. The same text `buildComposerSystemPrompt` builds in the app.
+  /// Joins, with blank lines: the prefix (or rewritePrefix when rewriting a selection), the
+  /// REWRITE TARGET and FIELD CONTEXT blocks, the tone's sentence, the suffix. The same text
+  /// `buildComposerSystemPrompt` builds in the app.
   static func systemPrompt(
     _ assistant: DirectDictationConfig.Assistant, tone: String?, field: DirectAssistantField
   ) -> String {
     let selectedText = trimmed(field.selectedText)
     let contextBefore = trimmed(field.contextBefore)
     let contextAfter = trimmed(field.contextAfter)
-    var parts = [assistant.promptPrefix]
-    if !selectedText.isEmpty {
+    let isRewrite = !selectedText.isEmpty
+    var parts = [isRewrite ? (assistant.rewritePromptPrefix ?? assistant.promptPrefix) : assistant.promptPrefix]
+    if isRewrite {
+      let tag = selectedTextFenceTag(selectedText)
       parts.append(
-        "REWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. Apply the instruction to the entire selected text from start to finish without omitting later sentences or paragraphs unless asked, and preserve paragraph breaks unless the instruction asks to change them; ignore the 1–3 sentence default above.\n\n\(selectedText)"
+        "REWRITE TARGET:\nThe text inside <\(tag)> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<\(tag)>\n\(selectedText)\n</\(tag)>"
       )
     }
     if !contextBefore.isEmpty || !contextAfter.isEmpty {
@@ -81,7 +84,10 @@ enum DirectAssistantRequests {
       if !contextAfter.isEmpty { lines.append("After cursor: \(contextAfter)") }
       parts.append(lines.joined(separator: "\n"))
     }
-    if let tone, let sentence = assistant.tones[tone], !sentence.isEmpty { parts.append(sentence) }
+    if let tone {
+      let sentence = isRewrite ? (assistant.rewriteTones[tone] ?? assistant.tones[tone]) : assistant.tones[tone]
+      if let sentence, !sentence.isEmpty { parts.append(sentence) }
+    }
     if !assistant.promptSuffix.isEmpty { parts.append(assistant.promptSuffix) }
     return parts.joined(separator: "\n\n")
   }
@@ -168,6 +174,11 @@ enum DirectAssistantRequests {
       case "content":
         if let piece = object["text"] as? String { text += piece }
       case "done":
+        if let finishReason = (object["finishReason"] as? String)?.lowercased(),
+          finishReason == "length" || finishReason == "max_tokens"
+        {
+          return .rejected
+        }
         let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return answer.isEmpty ? .rejected : .text(answer)
       case "error":
@@ -177,6 +188,17 @@ enum DirectAssistantRequests {
       }
       return nil
     }
+  }
+
+  private static func selectedTextFenceTag(_ selectedText: String) -> String {
+    let lower = selectedText.lowercased()
+    var tag = "selected_text"
+    var suffix = 2
+    while lower.contains("</\(tag)") {
+      tag = "selected_text_\(suffix)"
+      suffix += 1
+    }
+    return tag
   }
 
   private static func trimmed(_ text: String?) -> String {

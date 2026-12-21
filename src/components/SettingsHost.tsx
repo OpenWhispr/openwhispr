@@ -83,7 +83,13 @@ export function SettingsHost({
         const { openUpgradePrompt, setSettingsOpen } = navigation.getState();
         openUpgradePrompt?.();
         setSettingsOpen(false);
-      } else if (request.section === "dictionary" || request.section === "snippets") {
+      } else if (
+        // Dictionary, Snippets, and Rewrites are standalone sidebar views;
+        // "toneStyle" stays in Settings (and also has its own sidebar nav item).
+        request.section === "dictionary" ||
+        request.section === "snippets" ||
+        request.section === "transforms"
+      ) {
         const { openVocabulary, setSettingsOpen } = navigation.getState();
         openVocabulary?.(request.section);
         setSettingsOpen(false);

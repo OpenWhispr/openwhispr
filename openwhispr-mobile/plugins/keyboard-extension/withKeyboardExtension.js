@@ -6,11 +6,23 @@ const {
 const fs = require('fs');
 const path = require('path');
 const xcode = require('xcode');
-const plist = require('@expo/plist').default;
 const {
   deriveAppGroupId,
   resolveOpenWhisprEnvironment,
 } = require('../../config/openwhispr-environments');
+const {
+  setApplicationGroup,
+  readPlist,
+  writePlist,
+  getBuildConfigurationIdsForTarget,
+  applyBuildSettingsToTarget,
+  resolveDevelopmentTeamId,
+  ensureEmbeddedExtension,
+  ensureTargetDependency,
+  findGroupFileReferenceUuid,
+  findBuildFileUuidForFileRef,
+  findTargetUuidByName,
+} = require('../ios-extension/xcodeExtensionHelpers');
 const { VENDOR_RELATIVE_PATH } = require('../../scripts/ensure-patched-fluidaudio');
 
 const EXTENSION_NAME = 'OpenWhisprKeyboard';
@@ -43,8 +55,10 @@ const EXTENSION_FILES = [
   { name: 'DirectDictationAudio.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectDictationConfig.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectLocalTranscription.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'DirectAppleCleanup.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'MeetingCaptureLease.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyboardParakeetTranscriber.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'KeyboardAppleCleanupRunner.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyGeometry.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'TypingLexicon.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'Autocorrector.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
@@ -120,21 +134,8 @@ function resolveKeyboardEnvironment(cfg) {
   };
 }
 
-function setApplicationGroup(entitlements, appGroupId) {
-  const key = 'com.apple.security.application-groups';
-  entitlements[key] = [appGroupId];
-}
-
 function unique(values) {
   return [...new Set(values.filter(Boolean))];
-}
-
-function readPlist(filePath) {
-  return plist.parse(fs.readFileSync(filePath, 'utf8'));
-}
-
-function writePlist(filePath, value) {
-  fs.writeFileSync(filePath, plist.build(value));
 }
 
 function writeExtensionSupportFiles(platformProjectRoot, environment) {
@@ -166,130 +167,6 @@ function writeExtensionSupportFiles(platformProjectRoot, environment) {
   const entitlements = readPlist(path.join(pluginSourceDir, 'OpenWhisprKeyboard.entitlements'));
   setApplicationGroup(entitlements, environment.appGroupId);
   writePlist(path.join(extensionDir, `${EXTENSION_NAME}.entitlements`), entitlements);
-}
-
-function getBuildConfigurationIdsForTarget(xcodeProject, targetUuid) {
-  const nativeTargets = xcodeProject.pbxNativeTargetSection();
-  const target = nativeTargets?.[targetUuid];
-  if (!target?.buildConfigurationList) {
-    return [];
-  }
-
-  const configLists = xcodeProject.pbxXCConfigurationList();
-  const configList = configLists?.[target.buildConfigurationList];
-  if (!configList?.buildConfigurations) {
-    return [];
-  }
-
-  return configList.buildConfigurations.map((item) => item?.value).filter(Boolean);
-}
-
-function applyBuildSettingsToTarget(xcodeProject, targetUuid, buildSettings) {
-  const buildConfigurationIds = getBuildConfigurationIdsForTarget(xcodeProject, targetUuid);
-  const configurations = xcodeProject.pbxXCBuildConfigurationSection();
-
-  for (const configId of buildConfigurationIds) {
-    const configuration = configurations[configId];
-    if (!configuration?.buildSettings) {
-      continue;
-    }
-    Object.assign(configuration.buildSettings, buildSettings);
-  }
-}
-
-function getFirstDefinedTeamId(xcodeProject, targetUuid) {
-  const buildConfigurationIds = getBuildConfigurationIdsForTarget(xcodeProject, targetUuid);
-  const configurations = xcodeProject.pbxXCBuildConfigurationSection();
-
-  for (const configId of buildConfigurationIds) {
-    const teamId = configurations?.[configId]?.buildSettings?.DEVELOPMENT_TEAM;
-    if (typeof teamId === 'string' && teamId.trim()) {
-      return teamId.replace(/"/g, '').trim();
-    }
-  }
-
-  return null;
-}
-
-function resolveDevelopmentTeamId(cfg, xcodeProject) {
-  const configuredTeamId = cfg.ios?.appleTeamId;
-  if (configuredTeamId) {
-    return configuredTeamId;
-  }
-
-  const mainTarget = xcodeProject.getFirstTarget();
-  if (mainTarget?.uuid) {
-    const mainTargetTeamId = getFirstDefinedTeamId(xcodeProject, mainTarget.uuid);
-    if (mainTargetTeamId) {
-      return mainTargetTeamId;
-    }
-  }
-
-  return process.env.APPLE_TEAM_ID || process.env.EXPO_APPLE_TEAM_ID || null;
-}
-
-function hasEmbeddedExtension(xcodeProject, hostTargetUuid, extensionProductRefUuid) {
-  const nativeTargets = xcodeProject.pbxNativeTargetSection();
-  const hostTarget = nativeTargets?.[hostTargetUuid];
-  if (!hostTarget?.buildPhases) {
-    return false;
-  }
-
-  const copyFilesPhases = xcodeProject.hash.project.objects.PBXCopyFilesBuildPhase || {};
-  const buildFiles = xcodeProject.hash.project.objects.PBXBuildFile || {};
-
-  for (const buildPhaseRef of hostTarget.buildPhases) {
-    const phase = copyFilesPhases[buildPhaseRef.value];
-    if (!phase || String(phase.dstSubfolderSpec) !== '13') {
-      continue;
-    }
-
-    for (const fileRef of phase.files || []) {
-      const buildFile = buildFiles[fileRef.value];
-      if (extensionProductRefUuid && buildFile?.fileRef === extensionProductRefUuid) {
-        return true;
-      }
-
-      if (
-        !extensionProductRefUuid &&
-        typeof fileRef.comment === 'string' &&
-        fileRef.comment.includes(`${EXTENSION_NAME}.appex`)
-      ) {
-        return true;
-      }
-    }
-  }
-
-  return false;
-}
-
-// Looks only inside the extension's own group, so an app file that happens to share a
-// name is never mistaken for (and moved into) the keyboard target.
-function findGroupFileReferenceUuid(xcodeProject, groupKey, basename) {
-  const fileRefs = xcodeProject.pbxFileReferenceSection();
-  const children = xcodeProject.getPBXGroupByKey(groupKey)?.children || [];
-  const child = children.find((entry) => {
-    const ref = fileRefs[entry?.value];
-    return [ref?.path, ref?.name].some(
-      (value) => typeof value === 'string' && value.replace(/"/g, '') === basename,
-    );
-  });
-  return child?.value ?? null;
-}
-
-function findBuildFileUuidForFileRef(xcodeProject, fileRefUuid) {
-  const buildFiles = xcodeProject.hash.project.objects.PBXBuildFile || {};
-  for (const [uuid, entry] of Object.entries(buildFiles)) {
-    if (uuid.endsWith('_comment')) {
-      continue;
-    }
-
-    if (entry?.fileRef === fileRefUuid) {
-      return uuid;
-    }
-  }
-
-  return null;
 }
 
 function ensureBuildFile(xcodeProject, fileRefUuid, fileName, phase) {
@@ -341,22 +218,6 @@ function ensurePhaseMembershipForTarget(xcodeProject, targetUuid, buildFileUuid,
       other.files = other.files.filter((entry) => entry?.value !== buildFileUuid);
     }
   }
-}
-
-function findTargetUuidByName(xcodeProject, targetName) {
-  const nativeTargets = xcodeProject.pbxNativeTargetSection();
-  for (const [uuid, target] of Object.entries(nativeTargets)) {
-    if (uuid.endsWith('_comment')) {
-      continue;
-    }
-
-    const normalizedName = typeof target?.name === 'string' ? target.name.replace(/"/g, '') : '';
-    if (normalizedName === targetName) {
-      return uuid;
-    }
-  }
-
-  return null;
 }
 
 function ensureBuildPhaseExists(xcodeProject, targetUuid, phase) {
@@ -679,8 +540,8 @@ function withKeyboardExtension(config) {
       TARGETED_DEVICE_FAMILY: '"1,2"',
       // FluidAudio's minimum.
       IPHONEOS_DEPLOYMENT_TARGET: '17.0',
-      // FastClusterWrapper is C++.
-      OTHER_LDFLAGS: '"$(inherited) -lc++"',
+      // FastClusterWrapper is C++; FoundationModels is iOS 26+ so weak-link for iOS 17–18.
+      OTHER_LDFLAGS: '"$(inherited) -lc++ -weak_framework FoundationModels"',
       OTHER_SWIFT_FLAGS: `"$(inherited) ${FLUIDAUDIO_SWIFT_FLAGS}"`,
       // Marks the real keyboard target, so KeyboardParakeetTranscriber.swift fails the build when
       // FluidAudio isn't linked; the swiftc test harnesses compile the same sources without it.
@@ -701,16 +562,11 @@ function withKeyboardExtension(config) {
 
     applyBuildSettingsToTarget(xcodeProject, targetKey, buildSettings);
 
-    // Ensure the extension gets embedded in the host app.
+    // Ensure the extension gets embedded in the host app (consolidating any duplicate embed phases).
     const mainTarget = xcodeProject.getFirstTarget();
-    if (mainTarget && !hasEmbeddedExtension(xcodeProject, mainTarget.uuid, productRefUuid)) {
-      xcodeProject.addBuildPhase(
-        [`${EXTENSION_NAME}.appex`],
-        'PBXCopyFilesBuildPhase',
-        'Embed App Extensions',
-        mainTarget.uuid,
-        'app_extension',
-      );
+    if (mainTarget) {
+      ensureTargetDependency(xcodeProject, mainTarget.uuid, targetKey);
+      ensureEmbeddedExtension(xcodeProject, mainTarget.uuid, EXTENSION_NAME, productRefUuid);
     }
 
     if (existingTargetUuid) {

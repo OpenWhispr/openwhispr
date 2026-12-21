@@ -1,5 +1,9 @@
 const { downsample24kTo16k, pcm16ToWav } = require("../utils/audioUtils");
-const { computeChunkStats, MEETING_MIC_SILENCE_RMS, MEETING_MIC_SILENCE_PEAK } = require("./meetingMicGate");
+const {
+  computeChunkStats,
+  MEETING_MIC_SILENCE_RMS,
+  MEETING_MIC_SILENCE_PEAK,
+} = require("./meetingMicGate");
 
 // Meeting tracks deliver mono signed PCM at 24 kHz. Keep 300 ms of pre-roll.
 // FonadaLabs is a batch endpoint, so Note Recording accumulates a larger window
@@ -103,14 +107,19 @@ class FonadaMeeting {
         if (!response.ok) throw new Error(`FonadaLabs HTTP ${response.status}`);
         const { text } = await response.json();
         if (typeof text !== "string") throw new Error("Invalid FonadaLabs transcript");
-        if (!text.trim()) throw new Error("FonadaLabs returned no transcript for the recorded audio.");
+        if (!text.trim())
+          throw new Error("FonadaLabs returned no transcript for the recorded audio.");
         if (this.abort.signal.aborted) return;
         this.completedSegments.push(text.trim());
         this.onFinalTranscript?.(text.trim(), start, start + pcm.length / BYTES_PER_MS);
       })
       .catch((error) => {
         if (this.abort.signal.aborted) return;
-        this.onDiagnostics?.({ stage: "upload_failed", source: this.streamLabel, error: error.message });
+        this.onDiagnostics?.({
+          stage: "upload_failed",
+          source: this.streamLabel,
+          error: error.message,
+        });
         this.partial = true;
         this.onError?.(error);
       })

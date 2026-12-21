@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
-const { normalizeUiLanguage } = require("../../src/helpers/i18nMain");
+const { i18nMain, normalizeUiLanguage, SUPPORTED_UI_LANGUAGES } = require("../../src/helpers/i18nMain");
 
 describe("normalizeUiLanguage", () => {
   it("keeps exact supported tags, including underscore zh_CN / zh_TW", () => {
@@ -9,6 +9,9 @@ describe("normalizeUiLanguage", () => {
     assert.equal(normalizeUiLanguage("zh_TW"), "zh-TW");
     assert.equal(normalizeUiLanguage("en-US"), "en");
     assert.equal(normalizeUiLanguage("pt-BR"), "pt");
+    assert.equal(normalizeUiLanguage("uk"), "uk");
+    assert.equal(normalizeUiLanguage("uk-UA"), "uk");
+    assert.equal(normalizeUiLanguage("uk_UA"), "uk");
   });
 
   it("maps Chinese script and region tags onto zh-CN / zh-TW", () => {
@@ -24,5 +27,18 @@ describe("normalizeUiLanguage", () => {
   it("falls back to English for unknown languages", () => {
     assert.equal(normalizeUiLanguage("ko-KR"), "en");
     assert.equal(normalizeUiLanguage(""), "en");
+  });
+});
+
+describe("Ukrainian main-process bundle", () => {
+  it("registers uk and resolves localized menu, window, hotkey, and prompt strings", () => {
+    assert.ok(SUPPORTED_UI_LANGUAGES.includes("uk"));
+    assert.equal(i18nMain.t("menu.edit", { lng: "uk" }), "Редагування");
+    assert.equal(i18nMain.t("window.unavailable", { lng: "uk" }), "Вікно недоступне");
+    assert.equal(
+      i18nMain.t("hotkey.updatedVia", { lng: "uk", hotkey: "F8", backend: "GNOME" }),
+      "Комбінацію клавіш змінено на F8 (через GNOME)"
+    );
+    assert.match(i18nMain.t("cleanupPrompt", { lng: "uk", ns: "prompts" }), /слова-паразити/);
   });
 });

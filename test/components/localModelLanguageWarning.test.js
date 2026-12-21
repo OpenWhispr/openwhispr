@@ -48,7 +48,7 @@ async function mountPicker(
       "react-i18next": `export const useTranslation = () => globalThis.__langWarnI18n;`,
       "/i18n": `export const normalizeUiLanguage = value => value || "en"; export default { language: "en", changeLanguage: async () => {} };`,
       "/stores/settingsStore": `export * from "/stores/settingsStore.ts";`,
-      "/hooks/usePolicy": `export const usePolicySnapshot = () => ({ status: "unmanaged" }); export const useAssemblyAiDictationCleanup = () => false; export const useByokTranscriptionModelAllowed = () => () => true;`,
+      "/hooks/usePolicy": `export const usePolicySnapshot = () => ({ status: "unmanaged" }); export const useAssemblyAiDictationCleanup = () => false; export const useGeminiSmartModeAllowed = () => true; export const useByokTranscriptionModelAllowed = () => () => true;`,
       "/stores/policyRules": `export * from "/stores/policyRules.ts"; export const isLocalModelAllowedByPolicy = (_policy, _scope, modelId) => globalThis.__langWarnPolicyAllowed(modelId);`,
       "/hooks/useModelDownload": `export const LOCAL_MODELS_CHANGED_EVENT = "openwhispr-local-models-changed"; export const useModelDownload = () => ({ downloads: {}, downloadModel() {}, confirmDeleteModel() {}, deleteModel() {}, cancelDownload() {}, isDownloadingModel: () => false, isCancellingModel: () => false });`,
       "/hooks/useDialogs": `export const useDialogs = () => ({ confirmDialog: {}, showConfirmDialog() {}, hideConfirmDialog() {} });`,

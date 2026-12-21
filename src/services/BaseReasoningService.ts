@@ -1,6 +1,7 @@
 import { getCleanupSystemPrompt } from "../config/prompts";
 import { getSettings } from "../stores/settingsStore";
 import { resolveCleanupLanguage, type ChineseScriptTarget } from "../utils/chineseScript";
+import type { EnglishVariantTarget } from "../utils/englishSpelling";
 import { getLlmDictionaryWords } from "../utils/snippets";
 import type { InferenceScope } from "../config/inferenceScopes";
 import type { DictationToneStyle } from "../config/toneStyle";
@@ -29,7 +30,10 @@ export interface ReasoningConfig {
   textOnlySystemPrompt?: string;
   language?: string;
   cleanupScript?: ChineseScriptTarget;
+  cleanupEnglishVariant?: EnglishVariantTarget;
   requireCompleteOutput?: boolean;
+  /** The reply may quote the user's own <think> tags, so strip only a block it opens with. */
+  keepQuotedThinking?: boolean;
   /** Bundled local server only; callers must validate the decoded response. */
   responseFormat?: { type: "json_object"; schema: Record<string, unknown> };
   /**
@@ -73,7 +77,8 @@ export abstract class BaseReasoningService {
       this.getUiLanguage(),
       config.toneStyle,
       config.cleanupScript,
-      config.cleanupPrompt
+      config.cleanupPrompt,
+      config.cleanupEnglishVariant
     );
   }
 
