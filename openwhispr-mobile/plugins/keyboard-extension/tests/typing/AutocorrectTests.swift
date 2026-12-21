@@ -151,17 +151,26 @@ extension TypingTests {
         "missed-space split before full stop still reverts on following letter (\(splitBeforeDotLetter) → \(domainDoc.text))",
         splitBeforeDotLetter == "with this." && domainDoc.text == "withthis.com "
       )
-      // tailTruncated tracks whether `tail` was trimmed from a long or multi-paragraph document.
+      // tailTruncated tracks whether `tail` was trimmed from a long or multi-paragraph document
+      // and clears once the host confirms the buffer is short/empty.
       splitSession.resync(before: "Short text")
       check("short resync leaves tailTruncated false", !splitSession.tailTruncated)
       splitSession.resync(before: "\nSecond paragraph")
       check("newline-prefixed resync sets tailTruncated true", splitSession.tailTruncated)
+      splitSession.noteDeletedBackward(17)
+      splitSession.resync(before: "")
+      check("resync confirming drained empty buffer clears tailTruncated", !splitSession.tailTruncated)
       splitSession.resync(before: String(repeating: "a", count: 300))
       check("long resync sets tailTruncated true", splitSession.tailTruncated)
       splitSession.reset()
       check("reset clears tailTruncated", !splitSession.tailTruncated)
       for _ in 0..<485 { _ = splitSession.insert("a") }
       check("inserting past 2x tailLimit trims tail and sets tailTruncated true", splitSession.tailTruncated)
+      splitSession.noteDeletedBackward(240)
+      splitSession.resync(before: "", preservingTruncation: true)
+      check("resync with preservingTruncation keeps tailTruncated true", splitSession.tailTruncated)
+      splitSession.resync(before: "")
+      check("subsequent host resync clears tailTruncated", !splitSession.tailTruncated)
     }
     // A letter straight after the full stop: an address or abbreviation, not a sentence end.
     check("a correction before a full stop is undone when a letter follows", typed("I asked i.e. him ") .hasPrefix("I asked i.e."))

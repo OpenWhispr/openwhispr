@@ -68,6 +68,7 @@ private extension KeyboardViewController {
   }
   var uiTestFieldPolicy: TypingFieldPolicy? { typingEngine?.session.policy }
   var uiTestSessionTail: String? { typingEngine?.session.tail }
+  var uiTestSessionTailTruncated: Bool { typingEngine?.session.tailTruncated == true }
   func uiTestBackdateLastKeystroke(by seconds: TimeInterval) { lastKeystrokeAt -= seconds }
   var uiTestEngineLoaded: Bool { didLoadTypingEngine && typingEngine != nil }
   var uiTestStripShowsSuggestions: Bool { isSuggestionBarShown && !suggestionBar.isHidden }
@@ -89,6 +90,7 @@ private extension KeyboardViewController {
   var uiTestGeometry: KeyGeometry? { laidOutKeyGeometry() }
   var uiTestTypingGeometry: KeyGeometry? { typingEngine?.corrector.geometry }
   func uiTestPick(_ index: Int) { handleSuggestionPicked(suggestionBar.suggestions[index]) }
+  func uiTestPickSuggestion(_ suggestion: Suggestion) { handleSuggestionPicked(suggestion) }
   func uiTestTapEmojiKey() { handleEmojiKeyTapped() }
   var uiTestSpaceKey: UIButton? { spaceButton }
   func uiTestShowRecording() { showRecordingCanvas() }
@@ -302,21 +304,82 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       "multi-paragraph drained tail falls back to host proxy for word-chunk delete (delta=\(multiProxy.deletes - deletesBeforeFallback))",
       multiProxy.deletes == deletesBeforeFallback + 4
     )
+    multiBoard.viewWillDisappear(false)
+    shortBoard.viewWillDisappear(false)
+    keyboard.viewWillDisappear(false)
+  }
 
-    // Chat Send clears the field within 0.40s: deferred fieldSyncTimer resync restores Shift ON.
+  // Chat Send clear, lagging delete-to-empty, lagging host reactivation, deferred settle,
+  // live-session punctuation/quotes, trackpad paragraph boundary, and off-screen teardown.
+  do {
+    // 1. Chat Send clears the field immediately (0ms) for an already-reporting host without waiting 0.40s.
     let (chatBoard, chatProxy, _) = makeTypingKeyboard()
     chatBoard.uiTestType("Hello")
     let shiftAfterType = chatBoard.touchTestShift
     chatProxy.documentContextBeforeInput = ""
     chatProxy.hasText = false
     chatBoard.touchTestTextDidChange()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.48))
+    let shiftImmediatelyAfterSend = chatBoard.touchTestShift
+    let tailImmediatelyAfterSend = chatBoard.uiTestSessionTail
+    // Tap letter keys directly (without uiTestType overriding Shift) to verify auto-Shift applies.
+    _ = chatBoard.uiTestTapLetterKey("o")
+    _ = chatBoard.uiTestTapLetterKey("k")
     checks.check(
-      "chat send clearing field within settle window restores Shift after deferred resync (before=\(shiftAfterType), after=\(chatBoard.touchTestShift), tail=\(chatBoard.uiTestSessionTail ?? "nil"))",
-      !shiftAfterType && chatBoard.touchTestShift && chatBoard.uiTestSessionTail == ""
+      "chat send clearing field immediately resets tail and restores Shift (before=\(shiftAfterType), immediateShift=\(shiftImmediatelyAfterSend), immediateTail=\(tailImmediatelyAfterSend ?? "nil"), next=\(chatProxy.documentContextBeforeInput ?? "nil"))",
+      !shiftAfterType && shiftImmediatelyAfterSend && tailImmediatelyAfterSend == "" && chatProxy.documentContextBeforeInput == "Ok"
     )
+    chatBoard.viewWillDisappear(false)
 
-    // Double-space period and smart quotes read live session.tail even when host proxy lags.
+    // 2. Lagging empty report right after keyboard deleted to empty and retyped must NOT rewind tail.
+    let (delBoard, delProxy, _) = makeTypingKeyboard()
+    delBoard.uiTestType("a")
+    delBoard.touchTestTapDelete() // deletes to "" -> stamps lastDeletedToEmptyAt
+    delBoard.touchTestTapLetter(15) // types "H"
+    delProxy.documentContextBeforeInput = ""
+    delProxy.hasText = false
+    delBoard.touchTestTextDidChange()
+    checks.check(
+      "lagging empty textDidChange after delete-to-empty + retype does not rewind tail (\(delBoard.uiTestSessionTail ?? "nil"), shift=\(delBoard.touchTestShift))",
+      delBoard.uiTestSessionTail == "H" && !delBoard.touchTestShift
+    )
+    delBoard.viewWillDisappear(false)
+
+    // 3. Lagging host on a fresh empty field: policy temporarily flips to .none after first letter,
+    //    then reactivates within 0.40s on first textDidChange -> must resync immediately so Shift stays OFF.
+    let (lagBoard, lagProxy, _) = makeTypingKeyboard { proxy in
+      proxy.tracksText = false
+      proxy.hasText = false
+      proxy.documentContextBeforeInput = nil
+      proxy.documentContextAfterInput = nil
+    }
+    lagBoard.touchTestTapLetter(15) // inserts "H", lagging host still nil -> policy becomes .none
+    let policyAfterLag = lagBoard.uiTestFieldPolicy
+    lagProxy.hasText = true
+    lagProxy.documentContextBeforeInput = "H"
+    lagBoard.touchTestTextDidChange() // within 0.40s -> reactivated from .none
+    checks.check(
+      "lagging host reactivation from .none resyncs immediately and keeps Shift OFF (policy=\(String(describing: policyAfterLag)), tail=\(lagBoard.uiTestSessionTail ?? "nil"), shift=\(lagBoard.touchTestShift))",
+      policyAfterLag == TypingFieldPolicy.none && lagBoard.uiTestSessionTail == "H" && !lagBoard.touchTestShift
+    )
+    lagBoard.viewWillDisappear(false)
+
+    // 4. Deferred fieldSyncTimer restores Shift when host edits text to sentence end within 0.40s.
+    let (deferBoard, deferProxy, _) = makeTypingKeyboard()
+    deferBoard.uiTestType("Hello")
+    deferProxy.documentContextBeforeInput = "Hello. "
+    deferBoard.touchTestTextDidChange()
+    let shiftBeforeSettle = deferBoard.touchTestShift
+    let deadline = Date().addingTimeInterval(0.9)
+    while !deferBoard.touchTestShift && Date() < deadline {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+    checks.check(
+      "deferred fieldSyncTimer restores Shift once settle window elapses (before=\(shiftBeforeSettle), after=\(deferBoard.touchTestShift), tail=\(deferBoard.uiTestSessionTail ?? "nil"))",
+      !shiftBeforeSettle && deferBoard.touchTestShift && deferBoard.uiTestSessionTail == "Hello. "
+    )
+    deferBoard.viewWillDisappear(false)
+
+    // 5. Double-space period and smart quotes read live session.tail even when host proxy lags.
     let (liveBoard, liveProxy, _) = makeTypingKeyboard()
     liveBoard.uiTestType("Hello ")
     liveProxy.documentContextBeforeInput = "Hello" // lagging proxy missing the trailing space
@@ -326,8 +389,10 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       "smart quotes and double-space period use live session buffer over lagging proxy (quote=\(openingQuote ?? "nil"), tail=\(liveBoard.uiTestSessionTail ?? "nil"))",
       openingQuote == "\u{201C}" && liveBoard.uiTestSessionTail == "Hello. "
     )
+    liveBoard.viewWillDisappear(false)
 
-    // Trackpad crossing a paragraph boundary (trackpadLeftKnownText) resyncs from proxy on end.
+    // 6. Trackpad crossing a paragraph boundary resyncs from proxy on end, and dragging to the
+    //    start of paragraph 2 preserves tailTruncated.
     let (tpBoard, tpProxy, _) = makeTypingKeyboard()
     tpBoard.uiTestType("Hi")
     let tpStart = CGPoint(x: 200, y: 250)
@@ -340,6 +405,34 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     checks.check(
       "trackpad crossing paragraph boundary resyncs session tail on end (\(tpBoard.uiTestSessionTail ?? "nil"))",
       tpBoard.uiTestSessionTail == "Previous paragraph"
+    )
+    tpProxy.documentContextBeforeInput = "\nHi"
+    tpBoard.uiTestBackdateLastKeystroke(by: 0.5)
+    tpBoard.touchTestTextDidChange()
+    tpBoard.uiTestTrackpad { $0.began(at: tpStart, time: 1) }
+    tpBoard.uiTestTrackpad { $0.holdTimerFired(time: 1 + TrackpadGesture.holdThreshold) }
+    tpBoard.uiTestTrackpad { $0.moved(to: CGPoint(x: 200 - 27, y: 250), time: 1 + TrackpadGesture.holdThreshold + 0.1) }
+    tpBoard.uiTestTrackpad { $0.ended(at: CGPoint(x: 173, y: 250), time: 1 + TrackpadGesture.holdThreshold + 0.2) }
+    checks.check(
+      "trackpad dragging to paragraph-2 start preserves tailTruncated (tail=\(tpBoard.uiTestSessionTail ?? "nil"), truncated=\(tpBoard.uiTestSessionTailTruncated))",
+      tpBoard.uiTestSessionTail == "" && tpBoard.uiTestSessionTailTruncated
+    )
+    tpBoard.viewWillDisappear(false)
+
+    // 7. Off-screen viewWillDisappear with loaded typing engine and active trackpad does not
+    //    resurrect suggestionRestTimer on the next run-loop turn.
+    let (disappearBoard, _, _) = makeTypingKeyboard()
+    disappearBoard.uiTestType("Hello ")
+    let hadSuggestionTimer = disappearBoard.touchTestHasSuggestionRestTimer
+    disappearBoard.touchTestStartPendingSpaceWithTimer()
+    let hadTrackpadTimer = disappearBoard.touchTestHasTrackpadTimer
+    disappearBoard.uiTestTrackpad { $0.holdTimerFired(time: TrackpadGesture.holdThreshold) }
+    disappearBoard.viewWillDisappear(false)
+    disappearBoard.uiTestPump()
+    checks.check(
+      "viewWillDisappear with loaded engine cancels trackpad and does not resurrect suggestionRestTimer (beforeSug=\(hadSuggestionTimer), beforeTp=\(hadTrackpadTimer))",
+      hadSuggestionTimer && hadTrackpadTimer && !disappearBoard.touchTestHasTrackpadTimer
+        && !disappearBoard.touchTestIsTrackpadTracking && !disappearBoard.touchTestHasSuggestionRestTimer
     )
   }
 
@@ -518,13 +611,45 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       emojiKeyboard.touchTestStartPendingSpaceWithTimer()
       emojiKeyboard.uiTestPick(emojiIdx)
       checks.check(
-        "picking emoji suggestion with pending space keeps the word and space (\(emojiProxy.documentContextBeforeInput ?? "nil"))",
+        "picking emoji suggestion mid-word with pending space keeps word and space (\(emojiProxy.documentContextBeforeInput ?? "nil"))",
         emojiProxy.documentContextBeforeInput == "Pizza 🍕" && !emojiKeyboard.touchTestHasTrackpadTimer
       )
     }
+    // Next-word emoji pick when composing is already empty ("Pizza ") with pending Space must NOT
+    // trigger double-space period ("Pizza. 🍕").
+    let (nextEmojiBoard, nextEmojiProxy, _) = makeTypingKeyboard()
+    nextEmojiBoard.uiTestType("Pizza ")
+    nextEmojiBoard.touchTestStartPendingSpaceWithTimer()
+    nextEmojiBoard.uiTestPickSuggestion(Suggestion(text: "🍕", kind: .emoji))
+    checks.check(
+      "picking next-word emoji with pending space does not trigger double-space period (\(nextEmojiProxy.documentContextBeforeInput ?? "nil"))",
+      nextEmojiProxy.documentContextBeforeInput == "Pizza 🍕" && !nextEmojiBoard.touchTestHasTrackpadTimer
+    )
+    nextEmojiBoard.viewWillDisappear(false)
+    // Apostrophe-ending .typed and composing elision suggestions with pending Space discard the
+    // pending space instead of inserting a leading space first.
+    let (typedAposBoard, typedAposProxy, _) = makeTypingKeyboard()
+    typedAposBoard.typeTextForTest("rock'")
+    typedAposBoard.touchTestStartPendingSpaceWithTimer()
+    typedAposBoard.uiTestPickSuggestion(Suggestion(text: "rock'", kind: .typed))
+    checks.check(
+      "picking apostrophe-ending .typed suggestion with pending space inserts one space (\(typedAposProxy.documentContextBeforeInput ?? "nil"))",
+      typedAposProxy.documentContextBeforeInput == "rock' " && !typedAposBoard.touchTestHasTrackpadTimer
+    )
+    typedAposBoard.viewWillDisappear(false)
+    let (elisionBoard, elisionProxy, _) = makeTypingKeyboard(language: .french)
+    elisionBoard.uiTestType("l")
+    elisionBoard.touchTestStartPendingSpaceWithTimer()
+    elisionBoard.uiTestPickSuggestion(Suggestion(text: "l'", kind: .word))
+    checks.check(
+      "picking composing French elision with pending space replaces instead of duplicating (\(elisionProxy.documentContextBeforeInput ?? "nil"))",
+      elisionProxy.documentContextBeforeInput == "l'" && !elisionBoard.touchTestHasTrackpadTimer
+    )
+    elisionBoard.viewWillDisappear(false)
     // Picking a suggestion while text is selected returns early without mutating rollover state.
     let (selBoard, selProxy, _) = makeTypingKeyboard()
     selBoard.uiTestType("Hel")
+    checks.check("selection guard setup: Hel has suggestions", !selBoard.uiTestSuggestions.isEmpty)
     selBoard.touchTestStartPendingSpaceWithTimer()
     selProxy.selectedText = "world"
     if !selBoard.uiTestSuggestions.isEmpty {
@@ -537,6 +662,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     selBoard.viewWillDisappear(false)
     let (selLetterBoard, selLetterProxy, _) = makeTypingKeyboard()
     selLetterBoard.uiTestType("He")
+    checks.check("selection guard setup: He has suggestions", !selLetterBoard.uiTestSuggestions.isEmpty)
     selLetterBoard.touchTestPressLetter(15)
     selLetterProxy.selectedText = "world"
     if !selLetterBoard.uiTestSuggestions.isEmpty {

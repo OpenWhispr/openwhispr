@@ -550,12 +550,21 @@ final class TypingSession {
 
   /// The host moved the cursor or changed the text. `before` is the text it reports before
   /// the cursor; nil when it reports none.
-  func resync(before: String?) {
-    guard policy != .none, let before, before != tail else { return }
+  func resync(before: String?, preservingTruncation: Bool = false) {
+    guard policy != .none, let before else { return }
+    if before == tail {
+      if !preservingTruncation, before.count < Self.tailLimit, before.first?.isNewline != true {
+        tailTruncated = false
+      }
+      return
+    }
     // The host can return the entire paragraph even though we kept only its trailing text.
     if tail.count >= Self.tailLimit, before.suffix(Self.tailLimit) == tail.suffix(Self.tailLimit) { return }
+    let wasTruncated = tailTruncated
     reset()
-    tailTruncated = before.count > TypingSession.tailLimit || before.first?.isNewline == true
+    tailTruncated = before.count > TypingSession.tailLimit
+      || before.first?.isNewline == true
+      || (preservingTruncation && wasTruncated)
     tail = String(before.suffix(TypingSession.tailLimit))
     tailPoints = [CGPoint?](repeating: nil, count: tail.count)
   }

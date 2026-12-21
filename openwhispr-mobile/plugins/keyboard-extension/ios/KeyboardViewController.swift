@@ -250,7 +250,13 @@ private final class KeyboardRowsStack: UIStackView {
     return expanded.contains(point)
   }
 
+  /// True while the space-bar trackpad owns the keyboard: UIKit only calls `hitTest` for new
+  /// `.began` touches, so returning `nil` blocks stray touches (and their highlights, menus,
+  /// and long-press recognizers) at the root without interrupting the active space-bar touch.
+  var suppressesNewTouches = false
+
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    guard !suppressesNewTouches else { return nil }
     guard let defaultTarget = super.hitTest(point, with: event) else { return nil }
 
     var nearest: KeyButton?
@@ -1315,6 +1321,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var lastDeleteRepeatInterval: TimeInterval?
   private var isDeleteLongPressActive = false
   private weak var activeDeleteLongPressButton: KeyButton?
+  /// Timestamp when the keyboard itself deleted the buffer to empty, distinguishing a lagging
+  /// empty-field report after delete-to-empty from an explicit host clear (e.g. chat Send).
+  private var lastDeletedToEmptyAt: CFTimeInterval = 0
   private var issueResetTimer: Timer?
   private var recordingPollTimer: Timer?
   private var waitForTranscriptTimer: Timer?
@@ -1658,6 +1667,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     keysPlayedOnTouch.removeAll()
     backspacesDeletedOnDown.removeAll()
     shiftsHandledOnDown.removeAll()
+    modeButtonDownMode = nil
+    returnDisabledOnDown = false
     directKeyboardWillDisappear()
     // The process owns direct drafts. Never show a controller's cached text on reappearance.
     if isDirectReview { hideAgentReviewCard() }
@@ -1686,6 +1697,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   deinit {
     stopDeleteRepeating()
     stopTrackpadHoldTimer()
+    suggestionRestTimer?.invalidate()
+    fieldSyncTimer?.invalidate()
     issueResetTimer?.invalidate()
     waitForTranscriptTimer?.invalidate()
     waitForAgentResultTimer?.invalidate()
@@ -1813,6 +1826,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var backspacesDeletedOnDown = Set<ObjectIdentifier>()
   /// Shift keys whose touch-down already toggled shift, so lifting doesn't toggle again.
   private var shiftsHandledOnDown = Set<ObjectIdentifier>()
+  /// Layout mode active when `modeButton` (`123`/`ABC`) went down, preventing double-flips when
+  /// a pending Space or apostrophe already returned to letters before `modeButton` lifts.
+  private var modeButtonDownMode: KeyboardLayoutMode?
+  /// Return key was transiently disabled on touch-down (e.g. lagging host `hasText`); if it
+  /// enables before touch-up, lifting should still submit instead of being dropped.
+  private var returnDisabledOnDown = false
 
   /// A key other than a letter or delete went down (return, a shortcut).
   @objc private func handleOtherKeyDown(_ sender: KeyButton) {
@@ -1820,23 +1839,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     commitPendingRollover()
     // A greyed return key does nothing, as on Apple's keyboard. Checked after rollover so a
     // single held character into Return enables the key in time on empty auto-enabled fields.
-    if sender === returnButton && isReturnKeyDisabled { return }
+    if sender === returnButton && isReturnKeyDisabled {
+      returnDisabledOnDown = true
+      return
+    }
+    if sender === returnButton { returnDisabledOnDown = false }
     keysPlayedOnTouch.insert(ObjectIdentifier(sender))
     playKeyClick()
   }
 
   @objc private func handleOtherKeyReleased(_ sender: KeyButton) {
     keysPlayedOnTouch.remove(ObjectIdentifier(sender))
-  }
-
-  /// Returns true when the tap should proceed, playing feedback only for touch-free (VoiceOver)
-  /// activations. A physical touch whose touch-down was suppressed (trackpad, disabled return)
-  /// is rejected so lifting the finger does not fire it.
-  private func consumeOtherKeyTap(_ sender: KeyButton?, event: UIEvent?) -> Bool {
-    if let sender, keysPlayedOnTouch.remove(ObjectIdentifier(sender)) != nil { return true }
-    guard event?.allTouches?.isEmpty != false else { return false }
-    playKeyClick()
-    return true
+    if sender === returnButton { returnDisabledOnDown = false }
   }
 
   private func performSingleBackspace() {
@@ -1882,8 +1896,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleShiftTapped(_ sender: KeyButton? = nil, forEvent event: UIEvent? = nil) {
-    guard !trackpadGesture.isTracking else { return }
-    if let sender, shiftsHandledOnDown.remove(ObjectIdentifier(sender)) != nil { return }
+    let handledOnDown = sender.map { shiftsHandledOnDown.remove(ObjectIdentifier($0)) != nil } ?? false
+    guard !trackpadGesture.isTracking, !handledOnDown else { return }
     guard event?.allTouches?.isEmpty != false else { return }
     commitPendingRollover()
     performShiftTap()
@@ -1896,9 +1910,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleBackspaceTapped(_ sender: KeyButton? = nil, forEvent event: UIEvent? = nil) {
-    guard !trackpadGesture.isTracking else { return }
-    if let sender, backspacesDeletedOnDown.remove(ObjectIdentifier(sender)) != nil { return }
+    let deletedOnDown = sender.map { backspacesDeletedOnDown.remove(ObjectIdentifier($0)) != nil } ?? false
+    guard !trackpadGesture.isTracking, !deletedOnDown else { return }
     guard event?.allTouches?.isEmpty != false else { return }
+    commitPendingRollover()
     performSingleBackspace()
   }
 
@@ -1929,9 +1944,29 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
-  /// Bottom row 123/ABC: letters ⇄ numbers.
-  @objc private func handleModeKeyTapped() {
+  @objc private func handleModeKeyDown(_ sender: KeyButton) {
     guard !trackpadGesture.isTracking else { return }
+    let previousMode = layoutMode
+    commitPendingRollover()
+    // If committing a pending Space or apostrophe already returned from 123/#+= to letters,
+    // leave `modeButtonDownMode` nil so lifting this finger doesn't flip back to 123.
+    modeButtonDownMode = layoutMode == previousMode ? previousMode : nil
+  }
+
+  @objc private func handleModeKeyReleased(_ sender: KeyButton) {
+    modeButtonDownMode = nil
+  }
+
+  /// Bottom row 123/ABC: letters ⇄ numbers.
+  @objc private func handleModeKeyTapped(_ sender: KeyButton? = nil, forEvent event: UIEvent? = nil) {
+    let downMode = modeButtonDownMode
+    modeButtonDownMode = nil
+    guard !trackpadGesture.isTracking else { return }
+    if let downMode {
+      guard layoutMode == downMode else { return }
+    } else {
+      guard event?.allTouches?.isEmpty != false else { return }
+    }
     let previousMode = layoutMode
     commitPendingRollover()
     guard layoutMode == previousMode else { return }
@@ -1977,8 +2012,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleShortcutTapped(_ sender: KeyButton, forEvent event: UIEvent? = nil) {
+    let playedOnDown = keysPlayedOnTouch.remove(ObjectIdentifier(sender)) != nil
     guard !trackpadGesture.isTracking, let output = sender.output else { return }
-    guard consumeOtherKeyTap(sender, event: event) else { return }
+    if !playedOnDown {
+      guard event?.allTouches?.isEmpty != false else { return }
+      playKeyClick()
+    }
     typeText(output)
     syncShiftWithContextIfNeeded()
     refreshAfterEdit()
@@ -2047,10 +2086,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleReturnTapped(_ sender: KeyButton? = nil, forEvent event: UIEvent? = nil) {
+    let playedOnDown = sender.map { keysPlayedOnTouch.remove(ObjectIdentifier($0)) != nil } ?? false
+    let wasDisabledOnDown = returnDisabledOnDown
+    returnDisabledOnDown = false
     guard !trackpadGesture.isTracking else { return }
     // Greyed: Apple's does nothing. Asked fresh, as hasText may have changed since the redraw.
     guard !isReturnKeyDisabled else { return }
-    guard consumeOtherKeyTap(sender, event: event) else { return }
+    if !playedOnDown {
+      // Allow touch-free (VoiceOver) taps and physical taps whose host `hasText` caught up after
+      // rollover while Return was transiently disabled; reject touches suppressed by trackpad.
+      guard wasDisabledOnDown || event?.allTouches?.isEmpty != false else { return }
+      playKeyClick()
+    }
     typeText("\n")
     syncShiftWithContextIfNeeded()
     refreshAfterEdit()
@@ -2960,12 +3007,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     lastKeystrokeAt = CACurrentMediaTime()
     let session = typing
-    if let session, replaceSelection(with: "", session: session) { return }
+    if let session, replaceSelection(with: "", session: session) {
+      if session.tail.isEmpty { lastDeletedToEmptyAt = lastKeystrokeAt }
+      return
+    }
     if let edit = session?.backspace() {
       performEdit(edit)
     } else {
       textDocumentProxy.deleteBackward()
     }
+    if session?.tail.isEmpty == true { lastDeletedToEmptyAt = lastKeystrokeAt }
   }
 
   // MARK: - Typing help
@@ -3151,6 +3202,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
     let policy = fieldPolicy
+    let reactivated = session.policy == .none && policy != .none
     if session.policy != policy {
       session.policy = policy
       scheduleSuggestionRefresh()
@@ -3158,11 +3210,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let after = proxy.documentContextAfterInput
     let moved = after != typingContextAfter || proxy.selectedText?.isEmpty == false
     typingContextAfter = after
+    let now = CACurrentMediaTime()
+    // An already-reporting host explicitly reporting an empty field (e.g. chat Send/Clear) is a
+    // real reset rather than a lagging echo of typing — unless the keyboard itself just deleted
+    // the buffer to empty within the settle window.
+    let clearedByHost = !proxy.hasText
+      && (proxy.documentContextBeforeInput ?? "").isEmpty
+      && reportingDocument == currentDocumentID
+      && !session.tail.isEmpty
+      && now - lastDeletedToEmptyAt >= Metrics.fieldReportSettleDelay
     // Hosts report the keyboard's own typing back late, sometimes several keys late. While
     // keys are coming in, the session's own record of the text is the right one and a stale
     // report would only wind it back, so reports wait until typing pauses.
-    let sinceKey = CACurrentMediaTime() - lastKeystrokeAt
-    guard moved || sinceKey >= Metrics.fieldReportSettleDelay else {
+    let sinceKey = now - lastKeystrokeAt
+    guard reactivated || moved || clearedByHost || sinceKey >= Metrics.fieldReportSettleDelay else {
       fieldSyncTimer?.invalidate()
       let timer = Timer(timeInterval: Metrics.fieldReportSettleDelay - sinceKey + 0.02, repeats: false) { [weak self] _ in
         self?.syncTypingSessionWithField()
@@ -3350,16 +3411,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       let session = typing, session.policy.suggests,
       textDocumentProxy.selectedText?.isEmpty != false
     else { return }
-    // Suggestions that add their own trailing space supersede an overlapping pending space;
-    // emoji picks and apostrophe-ending elisions do not, so commit the pending space first.
-    let addsTrailingSpace =
-      suggestion.kind != .emoji && suggestion.text.last.map { $0 != "'" && $0 != "\u{2019}" } == true
-    if addsTrailingSpace {
-      if trackpadGesture.commitPendingSpace() != .none {
-        stopTrackpadHoldTimer()
-      }
-    } else {
+    // When tapping an emoji suggestion mid-word while Space is pending ("Pizza" + Space + 🍕),
+    // commit the space first so the emoji appends after the word instead of replacing it.
+    // All other picks either replace the composing word/swipe or append after an existing space,
+    // so an overlapping pending space is discarded rather than double-inserted.
+    if suggestion.kind == .emoji && !session.composing.isEmpty {
       commitPendingSpace()
+    } else if trackpadGesture.commitPendingSpace() != .none {
+      stopTrackpadHoldTimer()
     }
     commitHeldLetters()
     playKeyClick()
@@ -3738,6 +3797,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func commitSwipe(path: [CGPoint]) {
+    guard !trackpadGesture.isTracking else { return }
     guard let engine = loadedTypingEngine(), let decoder = swipeDecoder else { return }
     let session = engine.session
     let context = isEmojiSearching ? nil : session.nextLetterContext()
@@ -3826,14 +3886,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       guard !trackpadGesture.isTracking else { return }
       beginAccentHold(on: key, letter: letter)
     case .changed:
+      guard accentKey === key else { return }
       accentPopup.select(at: gesture.location(in: accentPopup))
     case .ended:
+      guard accentKey === key else { return }
       let picked = accentPopup.selected
-      let wasActive = accentKey === key
       accentPopup.hide()
       accentKey = nil
-      if wasActive, !trackpadGesture.isTracking, let picked { typeAccent(picked) }
+      if !trackpadGesture.isTracking, let picked { typeAccent(picked) }
     case .cancelled, .failed:
+      guard accentKey === key else { return }
       accentPopup.hide()
       accentKey = nil
     default:
@@ -3897,6 +3959,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// (safe during teardown in `viewWillDisappear` and `rebuildKeyboard`).
   private func teardownTrackpad() {
     stopTrackpadHoldTimer()
+    keyboardRowsStack.suppressesNewTouches = false
     if trackpadGesture.cancelled() == .ended {
       setKeyLabelsFaded(false)
     }
@@ -3949,7 +4012,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // The touch played the feedback as it began.
       handleSpaceTapped(playsFeedback: false)
     case .began:
+      keyboardRowsStack.suppressesNewTouches = true
       cancelDeleteLongPress()
+      swipeRecognizer.isEnabled = false
+      swipeRecognizer.isEnabled = true
+      swipeTrail.show([], color: Palette.accent)
+      heldLetters.removeAll()
+      keysPlayedOnTouch.removeAll()
+      backspacesDeletedOnDown.removeAll()
+      shiftsHandledOnDown.removeAll()
+      modeButtonDownMode = nil
+      returnDisabledOnDown = false
       keyPopup.hide()
       accentPopup.hide()
       accentKey = nil
@@ -3981,12 +4054,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       }
       if offset != 0 { textDocumentProxy.adjustTextPosition(byCharacterOffset: offset) }
     case .ended:
+      keyboardRowsStack.suppressesNewTouches = false
       setKeyLabelsFaded(false)
       // The host reports the new cursor late; the drag's own model says where it is unless
       // the drag crossed a paragraph boundary into text the model hasn't seen yet.
       if didLoadTypingEngine {
         if let cursor = trackpadCursor, !trackpadLeftKnownText {
-          typingEngine?.session.resync(before: cursor.before)
+          typingEngine?.session.resync(before: cursor.before, preservingTruncation: cursor.isAtStart)
         } else if let before = textDocumentProxy.documentContextBeforeInput {
           typingEngine?.session.resync(before: before)
         } else {
@@ -4357,6 +4431,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     keysPlayedOnTouch.removeAll()
     backspacesDeletedOnDown.removeAll()
     shiftsHandledOnDown.removeAll()
+    modeButtonDownMode = nil
+    returnDisabledOnDown = false
     for stack in [keyboardRowsStack, lettersRowsStack, numbersRowsStack, symbolsRowsStack, numberPadStack] {
       stack.arrangedSubviews.forEach { view in
         stack.removeArrangedSubview(view)
@@ -4542,7 +4618,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private var isReturnKeyDisabled: Bool {
     // A field that hides its text can't show it's empty, so its return key stays usable.
-    textDocumentProxy.enablesReturnKeyAutomatically == true && !textDocumentProxy.hasText && !fieldHidesItsText
+    // Check live `currentContextBeforeCursor` too so a rollover/rapid tap into Return sees text
+    // already typed even before the host proxy updates `hasText`.
+    textDocumentProxy.enablesReturnKeyAutomatically == true
+      && !textDocumentProxy.hasText
+      && currentContextBeforeCursor?.isEmpty != false
+      && !fieldHidesItsText
   }
 
   private func refreshReturnKey() {
@@ -4768,7 +4849,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     bottomRow = row
 
     let modeButton = makeKeyButton(display: layoutMode == .letters ? "123" : "ABC", role: .utility)
-    modeButton.addTarget(self, action: #selector(handleModeKeyTapped), for: .touchUpInside)
+    modeButton.addTarget(self, action: #selector(handleModeKeyTapped(_:forEvent:)), for: .touchUpInside)
+    modeButton.addTarget(self, action: #selector(handleModeKeyDown(_:)), for: .touchDown)
+    modeButton.addTarget(self, action: #selector(handleModeKeyReleased(_:)), for: [.touchUpOutside, .touchCancel])
     self.modeButton = modeButton
 
     // After 123, as Apple's; with it showing, 123 and the globe share one 123 width.
@@ -5029,6 +5112,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         textDocumentProxy.deleteBackward()
         typing?.noteDeletedBackward()
       }
+      if typingEngine?.session.tail.isEmpty == true { lastDeletedToEmptyAt = lastKeystrokeAt }
     }
     deleteRepeatCount += 1
     scheduleNextDeleteRepeat(pauseAtWordBoundary: pauseAtWordBoundary, didDeleteWordChunk: didDeleteWordChunk)
