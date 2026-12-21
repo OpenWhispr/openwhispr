@@ -361,6 +361,9 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
       setSuggestionSheetVisible(false);
       setActiveSpeakerId(null);
       setEnhancedEditing(false);
+      setNotesEditing(false);
+      setNotesFocused(false);
+      setSummaryFocused(false);
       setShareVisible(false);
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [noteId]);
@@ -1657,7 +1660,10 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
                     selection={selection}
                     onSelectionChange={(e) => setSelection(e.nativeEvent.selection)}
                     autoFocus={notesEditing}
-                    onFocus={() => setNotesFocused(true)}
+                    onFocus={() => {
+                      setNotesEditing(true);
+                      setNotesFocused(true);
+                    }}
                     onBlur={() => {
                       setNotesFocused(false);
                       setNotesEditing(false);
