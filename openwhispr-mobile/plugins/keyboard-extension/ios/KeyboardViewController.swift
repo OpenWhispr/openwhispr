@@ -531,6 +531,8 @@ private final class PillBackgroundView: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     gradientLayer.frame = bounds
     gradientLayer.cornerRadius = layer.cornerRadius
 
@@ -546,6 +548,7 @@ private final class PillBackgroundView: UIView {
     highlightLayer.cornerRadius = layer.cornerRadius
 
     layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+    CATransaction.commit()
   }
 
   func setStyle(_ style: Style) {
@@ -890,7 +893,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private enum Metrics {
-    // The toolbar: options, the centred dictation pill, agent.
+    // The toolbar: options and agent on the leading side, the trailing-pinned dictation pill.
     static let dictationButtonSize: CGFloat = 40
     /// The pill as a mic button beside the suggestions: a 44pt target.
     static let compactPillWidth: CGFloat = 44
@@ -937,8 +940,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     /// Some hosts draw glass above the keyboard. Reserve space inside the view in every host.
     let topPadding: CGFloat
     let stripGapBelow: CGFloat
-    /// The toolbar's side inset, from the keyboard's edge: options and agent sit this far in, plus
-    /// their own 8pt. The bar itself starts at sideMargin, so the strip reaches past it.
+    /// The toolbar's side inset, from the keyboard's edge: leading buttons and the trailing pill
+    /// sit this far in, plus their own 8pt. The bar itself starts at sideMargin, so the strip reaches past it.
     var stripSideInset: CGFloat
     let sideMargin: CGFloat
     let keyGap: CGFloat
@@ -1122,8 +1125,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var metrics: KeyboardMetrics = .regular
 
   private let rootStack = UIStackView()
-  // The toolbar: options, the centred dictation pill, agent. The strip guide is the
-  // pill-high strip at the top of the band, where the buttons centre.
+  // The toolbar: options and agent on the leading side, the trailing-pinned dictation pill.
+  // The strip guide is the pill-high strip at the top of the band, where the buttons centre.
   private let topBar = ToolbarView()
   private let stripGuide = UILayoutGuide()
   private var stripTopConstraint: NSLayoutConstraint?
@@ -1132,9 +1135,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private let recordButton = UIButton(type: .system)
   private let recordButtonBackground = PillBackgroundView()
   private let processingDots = ProcessingDotsView()
-  // Sits beside the processing pill ("Transcribing"/"Cleaning up") to abandon
-  // the in-flight transcription. Hidden in every other state.
+  // Sits on the leading side of the processing pill ("Transcribing"/"Cleaning up"/"Writing"
+  // or held dictation) to abandon it. Hidden in every other state and while compacted.
   private let processingCancelButton = UIButton(type: .system)
+  private var wantsProcessingCancel = false
   private let optionsButton = KeyButton(type: .system)
   // SwiftUI's opener, handed over by the dictation Link: the only way an extension opens its app.
   private var openURLAction: OpenURLAction?
@@ -1184,9 +1188,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// for its place), not a take in progress, so suggestions may take its place while typing.
   private var isPillIdle = false
   private var pillTitle = ""
-  private var pillCenterConstraint: NSLayoutConstraint?
-  private var pillCompactConstraints: [NSLayoutConstraint] = []
+  private var pillCompactWidthConstraint: NSLayoutConstraint?
   private var pillMinWidthConstraint: NSLayoutConstraint?
+  private var recordLeadingWithAgentConstraint: NSLayoutConstraint?
+  private var recordLeadingWithoutAgentConstraint: NSLayoutConstraint?
+  private var suggestionLeadingWithAgentConstraint: NSLayoutConstraint?
+  private var suggestionLeadingWithoutAgentConstraint: NSLayoutConstraint?
   private var suggestionStripConstraints: [NSLayoutConstraint] = []
   private var suggestionRowConstraints: [NSLayoutConstraint] = []
   private var emojiButton: KeyButton?
@@ -2792,8 +2799,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
-  /// The toolbar: the options menu on the left, the dictation pill centred, the agent wand on
-  /// the right.
+  /// The toolbar: the options menu and agent wand on the leading side, and the dictation pill
+  /// pinned to the trailing edge so its tap target stays stationary when suggestions appear.
   private func setupTopBar() {
     topBar.translatesAutoresizingMaskIntoConstraints = false
     topBar.addLayoutGuide(stripGuide)
@@ -2833,9 +2840,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       processingDots.heightAnchor.constraint(equalToConstant: ProcessingDotsView.preferredSize.height),
     ])
 
-    // X to cancel an in-flight transcription, pinned just past the pill's
-    // trailing edge; shown only in the "Transcribing"/"Cleaning up" states
-    // (see showLongRunningRecordState).
+    // X to cancel an in-flight transcription, pinned just ahead of the pill's
+    // leading edge; shown only in cancellable states (e.g. Transcribing/Cleaning up/Writing).
     configureIconButton(
       processingCancelButton,
       systemImage: "xmark",
@@ -2858,7 +2864,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     optionsButton.showsMenuAsPrimaryAction = true
     refreshOptionsButton()
 
-    // Agent entry button, mirroring the options button on the trailing edge. A press
+    // Agent entry button, sitting to the trailing side of the options button. A press
     // gesture (not a tap target) so it can write the request before the Link
     // overlay fires the handoff — the same coordination the record button uses.
     configureToolbarButton(
@@ -2882,8 +2888,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     stripTopConstraint = stripTop
     stripLeadingConstraint = stripLeading
     stripTrailingConstraint = stripTrailing
-    // The pill is centred in the strip and sizes itself to its content, capped so a
-    // long label can't overflow the strip.
+    // The pill is pinned to the trailing edge in every state and sizes itself to its content
+    // at rest, capped by its leading clearance so a long label can't overlap the left buttons.
     NSLayoutConstraint.activate([
       stripGuide.heightAnchor.constraint(equalToConstant: Metrics.dictationButtonSize),
       stripTop,
@@ -2896,14 +2902,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       optionsButton.widthAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
       optionsButton.heightAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
 
-      agentButton.trailingAnchor.constraint(equalTo: stripGuide.trailingAnchor, constant: -Metrics.toolbarButtonInset),
+      agentButton.leadingAnchor.constraint(equalTo: optionsButton.trailingAnchor, constant: Metrics.toolbarButtonInset),
       agentButton.centerYAnchor.constraint(equalTo: stripGuide.centerYAnchor),
       agentButton.widthAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
       agentButton.heightAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
 
+      recordButton.trailingAnchor.constraint(equalTo: stripGuide.trailingAnchor, constant: -Metrics.toolbarButtonInset),
       recordButton.centerYAnchor.constraint(equalTo: stripGuide.centerYAnchor),
       recordButton.heightAnchor.constraint(equalToConstant: Metrics.dictationButtonSize),
-      recordButton.widthAnchor.constraint(lessThanOrEqualTo: stripGuide.widthAnchor, constant: -16),
 
       // Background tracks the button's frame exactly.
       recordButtonBackground.leadingAnchor.constraint(equalTo: recordButton.leadingAnchor),
@@ -2911,27 +2917,33 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       recordButtonBackground.topAnchor.constraint(equalTo: recordButton.topAnchor),
       recordButtonBackground.bottomAnchor.constraint(equalTo: recordButton.bottomAnchor),
 
-      processingCancelButton.leadingAnchor.constraint(equalTo: recordButton.trailingAnchor, constant: 8),
+      processingCancelButton.trailingAnchor.constraint(
+        equalTo: recordButton.leadingAnchor,
+        constant: -Metrics.toolbarButtonInset
+      ),
       processingCancelButton.centerYAnchor.constraint(equalTo: recordButton.centerYAnchor),
       processingCancelButton.widthAnchor.constraint(equalToConstant: Metrics.processingCancelSize),
       processingCancelButton.heightAnchor.constraint(equalToConstant: Metrics.processingCancelSize),
     ])
 
-    let pillCenter = recordButton.centerXAnchor.constraint(equalTo: stripGuide.centerXAnchor)
-    pillCenter.isActive = true
-    pillCenterConstraint = pillCenter
     let pillMinWidth = recordButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
-    // Below the cap on the pill's width, which a very long title must still respect.
+    // Below the leading clearance cap, which a very long title must still respect.
     pillMinWidth.priority = .defaultHigh
     pillMinWidth.isActive = true
     pillMinWidthConstraint = pillMinWidth
-    pillCompactConstraints = [
-      recordButton.widthAnchor.constraint(equalToConstant: Metrics.compactPillWidth),
-      recordButton.trailingAnchor.constraint(
-        equalTo: stripGuide.trailingAnchor,
-        constant: -(2 * Metrics.toolbarButtonInset + Metrics.toolbarButtonSize)
-      ),
-    ]
+    pillCompactWidthConstraint = recordButton.widthAnchor.constraint(equalToConstant: Metrics.compactPillWidth)
+    let recordLeadingWithAgent = recordButton.leadingAnchor.constraint(
+      greaterThanOrEqualTo: agentButton.trailingAnchor,
+      constant: Metrics.toolbarButtonInset
+    )
+    recordLeadingWithAgent.priority = UILayoutPriority(999)
+    recordLeadingWithAgentConstraint = recordLeadingWithAgent
+    let recordLeadingWithoutAgent = recordButton.leadingAnchor.constraint(
+      greaterThanOrEqualTo: optionsButton.trailingAnchor,
+      constant: Metrics.toolbarButtonInset
+    )
+    recordLeadingWithoutAgent.priority = UILayoutPriority(999)
+    recordLeadingWithoutAgentConstraint = recordLeadingWithoutAgent
 
     setupAgentLink()
     refreshAgentButton()
@@ -3343,10 +3355,60 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     applyPillCompactness()
   }
 
-  /// Beside the suggestions the pill is a mic button: icon only, 44pt wide, next to the
-  /// assistant button. Its taps and states are the pill's own.
+  private var isStripCompact: Bool {
+    isSuggestionBarShown && typingSettings.barStyle == .strip
+  }
+
+  private func setProcessingCancelVisible(_ visible: Bool) {
+    wantsProcessingCancel = visible
+    syncProcessingCancelVisibility()
+  }
+
+  private func syncProcessingCancelVisibility() {
+    let shouldHide = !wantsProcessingCancel || isStripCompact
+    guard processingCancelButton.isHidden != shouldHide else { return }
+    processingCancelButton.isHidden = shouldHide
+    syncToolbarLeadingConstraints()
+  }
+
+  /// Keeps the suggestion bar and pill leading clearance aligned with whether the agent button
+  /// and processing cancel button are currently visible.
+  private func syncToolbarLeadingConstraints() {
+    let showAgent = !agentButton.isHidden
+    let recordClearance = processingCancelButton.isHidden
+      ? Metrics.toolbarButtonInset
+      : Metrics.toolbarButtonInset + Metrics.processingCancelSize + Metrics.toolbarButtonInset
+
+    var changed = false
+    func setActive(_ constraint: NSLayoutConstraint?, _ active: Bool) {
+      guard let constraint, constraint.isActive != active else { return }
+      constraint.isActive = active
+      changed = true
+    }
+    for constraint in [recordLeadingWithAgentConstraint, recordLeadingWithoutAgentConstraint] {
+      if let constraint, constraint.constant != recordClearance {
+        constraint.constant = recordClearance
+        changed = true
+      }
+    }
+    if showAgent {
+      setActive(recordLeadingWithoutAgentConstraint, false)
+      setActive(recordLeadingWithAgentConstraint, true)
+      setActive(suggestionLeadingWithoutAgentConstraint, false)
+      setActive(suggestionLeadingWithAgentConstraint, true)
+    } else {
+      setActive(recordLeadingWithAgentConstraint, false)
+      setActive(recordLeadingWithoutAgentConstraint, true)
+      setActive(suggestionLeadingWithAgentConstraint, false)
+      setActive(suggestionLeadingWithoutAgentConstraint, true)
+    }
+    if changed { topBar.setNeedsLayout() }
+  }
+
+  /// Beside the suggestions the pill collapses in place at the trailing edge to a 44pt icon
+  /// button. Its taps and states remain the pill's own.
   private func applyPillCompactness() {
-    let compact = isSuggestionBarShown && typingSettings.barStyle == .strip
+    let compact = isStripCompact
     if var config = recordButton.configuration {
       config.title = compact ? nil : pillTitle
       config.imagePadding = compact ? 0 : 7
@@ -3358,13 +3420,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // The full pill is sized by its content, and on a phone it sometimes kept the round
     // button's width with its title back. A floor from the title's own size holds it open.
     pillMinWidthConstraint?.constant = compact ? 0 : fullPillWidth()
-    pillCenterConstraint?.isActive = !compact
-    pillCompactConstraints.forEach { $0.isActive = compact }
+    pillCompactWidthConstraint?.isActive = compact
+    syncProcessingCancelVisibility()
     topBar.setNeedsLayout()
     topBar.touchOutsetTarget = compact ? recordButton : nil
     // Laid out now, in both directions: left to the next pass, the pill kept its old frame
     // for a while (its full title squeezed into the round button on the way back).
-    topBar.layoutIfNeeded()
+    if topBar.bounds.width > 0 { topBar.layoutIfNeeded() }
     refreshPillTouchReservation()
   }
 
@@ -3382,7 +3444,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       keyboardRowsStack.excludedRegion = nil
       return
     }
-    topBar.layoutIfNeeded()
+    if rootStack.bounds.width > 0 { rootStack.layoutIfNeeded() }
     let pill = recordButton.convert(recordButton.bounds, to: keyboardRowsStack)
     keyboardRowsStack.excludedRegion = CGRect(
       x: pill.minX, y: pill.maxY, width: pill.width, height: Metrics.compactPillTouchOutset
@@ -3397,23 +3459,36 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func applySuggestionBarStyle() {
     NSLayoutConstraint.deactivate(suggestionStripConstraints + suggestionRowConstraints)
+    suggestionLeadingWithAgentConstraint?.isActive = false
+    suggestionLeadingWithoutAgentConstraint?.isActive = false
+    suggestionLeadingWithAgentConstraint = nil
+    suggestionLeadingWithoutAgentConstraint = nil
     suggestionBar.removeFromSuperview()
     isSuggestionBarShown = false
     switch typingSettings.barStyle {
     case .strip:
       topBar.addSubview(suggestionBar)
       suggestionBar.isHidden = true
+      suggestionLeadingWithAgentConstraint = suggestionBar.leadingAnchor.constraint(
+        equalTo: agentButton.trailingAnchor,
+        constant: 6
+      )
+      suggestionLeadingWithoutAgentConstraint = suggestionBar.leadingAnchor.constraint(
+        equalTo: optionsButton.trailingAnchor,
+        constant: 6
+      )
       let trailing = suggestionBar.trailingAnchor.constraint(
         equalTo: stripGuide.trailingAnchor,
-        constant: -(2 * Metrics.toolbarButtonInset + Metrics.toolbarButtonSize + Metrics.compactPillWidth + 6)
+        constant: -(Metrics.toolbarButtonInset + Metrics.compactPillWidth + 6)
       )
+      trailing.priority = UILayoutPriority(999)
       suggestionStripConstraints = [
-        suggestionBar.leadingAnchor.constraint(equalTo: optionsButton.trailingAnchor, constant: 6),
         trailing,
         suggestionBar.topAnchor.constraint(equalTo: stripGuide.topAnchor),
         suggestionBar.bottomAnchor.constraint(equalTo: stripGuide.bottomAnchor),
       ]
       NSLayoutConstraint.activate(suggestionStripConstraints)
+      syncToolbarLeadingConstraints()
     case .row:
       guard typingSettings.suggestionsEnabled else { break }
       suggestionBar.isHidden = false
@@ -3596,7 +3671,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var isRecordButtonAtRest: Bool {
     !isDirectTakeActive && !isRemoteRecordingActive && !isDarwinStartPending
       && !isAgentRecordingActive && !isAgentGenerating && !isAgentReviewShown
-      && issueResetTimer == nil && waitForTranscriptTimer == nil && processingCancelButton.isHidden
+      && issueResetTimer == nil && waitForTranscriptTimer == nil && !wantsProcessingCancel
   }
 
   /// A translation target replaces the icon with its badge ("ES"), so the button says what
@@ -3674,6 +3749,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       agentDrawnDirect = false
       agentDrawnHadDocumentID = false
       agentButton.isHidden = true
+      syncToolbarLeadingConstraints()
       agentLinkHosting?.view.isUserInteractionEnabled = false
       return
     }
@@ -3684,6 +3760,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let provider = KeyboardHandoffProvider.shared
     let enabled = provider.isAgentEnabled()
     agentButton.isHidden = !enabled
+    syncToolbarLeadingConstraints()
     // The SwiftUI Link handles the tap independently of our gesture recognizer.
     agentButton.isUserInteractionEnabled = !isDirectTakeActive
     guard enabled, !isDirectTakeActive else {
@@ -4555,7 +4632,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func applyRootPadding() {
-    // When the toolbar is first, its bounds must include the side buttons' expanded targets.
+    // When the toolbar is first, its bounds must include the toolbar buttons' expanded targets.
     let suggestionsFirst = typingSettings.barStyle == .row
     stripTopConstraint?.constant = suggestionsFirst ? 0 : metrics.topPadding
     rootStack.directionalLayoutMargins = NSDirectionalEdgeInsets(
@@ -5408,7 +5485,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       agentRecordingHeaderText = nil
       agentRecordingHint = nil
       agentActionMinUpdatedAtMs = nil
-      processingCancelButton.isHidden = true
+      setProcessingCancelVisible(false)
       KeyboardHandoffProvider.shared.clearAgentRequest()
       KeyboardHandoffProvider.shared.clearTranscriptionStatus()
       if isAgentActionInFlight, !agentReviewVersions.isEmpty {
@@ -5599,8 +5676,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       direct.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
       recordButton.addTarget(self, action: #selector(handleInsertHeldTapped), for: .touchUpInside)
-      applyRecordButtonStyle(title: "Insert dictation", systemImage: "text.insert", solidBackground: Palette.accent)
-      processingCancelButton.isHidden = false
+      applyRecordButtonStyle(
+        title: "Insert dictation",
+        systemImage: "text.insert",
+        solidBackground: Palette.accent,
+        showsProcessingCancel: true
+      )
       resetVoiceMeterBars()
       refreshAgentButton()
       logRecordMarker("refreshRecordButton.heldDictation")
@@ -5758,15 +5839,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     loadedDirectDictation?.cancelPreparedCapture()
     dictationLinkHosting?.view.isUserInteractionEnabled = false
     // Cleanup uses the desktop accent purple to match the widget; the other
-    // long-running states stay on the brand blue.
+    // long-running states stay on the brand blue. "Inserting" is too brief and
+    // effect-less to cancel; only the waiting states offer the X.
     applyRecordButtonStyle(
       title: title,
       systemImage: "ellipsis",
-      solidBackground: title == "Cleaning up" ? Palette.cleanupAccent : Palette.accent
+      solidBackground: title == "Cleaning up" ? Palette.cleanupAccent : Palette.accent,
+      showsProcessingCancel: title == "Transcribing" || title == "Cleaning up"
     )
-    // "Inserting" is too brief and effect-less to cancel; only the waiting
-    // states offer the X.
-    processingCancelButton.isHidden = !(title == "Transcribing" || title == "Cleaning up")
   }
 
   private func showIssueState(title: String, opensApp: Bool = false) {
@@ -5800,7 +5880,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Full Access state needs dark ink for contrast on amber.
     foreground: UIColor = .white,
     // "Tap to speak" hands off to the app instead of recording here.
-    opensApp: Bool = false
+    opensApp: Bool = false,
+    // Shows the leading cancel X (hidden automatically while compacted beside suggestions).
+    showsProcessingCancel: Bool = false
   ) {
     pillOpensApp = opensApp
     // The "ellipsis" states (Processing/Starting/Stopping) use the animated dots
@@ -5812,6 +5894,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // background view behind the content provides it.
     var config = UIButton.Configuration.plain()
     config.title = title
+    config.titleLineBreakMode = .byTruncatingTail
     if useDots {
       config.image = CachedImages.processingDotsSpacer
     } else if let image {
@@ -5832,8 +5915,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     recordButton.configuration = config
     pillTitle = title
     isPillIdle = title == "Tap to speak" || title == "Insert dictation"
-    applyPillCompactness()
+    wantsProcessingCancel = showsProcessingCancel
+    let wasSuggestionBarShown = isSuggestionBarShown
     updateSuggestionBarVisibility()
+    if isSuggestionBarShown == wasSuggestionBarShown {
+      applyPillCompactness()
+    }
 
     // Transient/issue states pass a solid
     // colour; everything else (incl. "Tap to speak") uses the adaptive pill.
@@ -5855,10 +5942,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       processingDots.stopAnimating()
       processingDots.isHidden = true
     }
-
-    // Cancel is only valid mid-transcription; every other style hides it. The
-    // cancellable states re-show it after this call (showLongRunningRecordState).
-    processingCancelButton.isHidden = true
 
     recordButton.accessibilityLabel = title
     switch title {
@@ -6585,7 +6668,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .failed(let failure):
       hideRecordingCanvas()
       resetVoiceMeterBars()
-      processingCancelButton.isHidden = true
+      setProcessingCancelVisible(false)
       if isDirectAssistantTurn {
         endDirectAssistantTurn(failure: failure)
       } else {
@@ -6595,7 +6678,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       }
     case .idle:
       resetVoiceMeterBars()
-      processingCancelButton.isHidden = true
+      setProcessingCancelVisible(false)
       // The assistant's card just went up (its result arrives before the state): it owns the
       // screen, and hiding the canvas would bring the keys back over it.
       if isAgentReviewShown, !isDirectAssistantTurn { return }
@@ -6664,7 +6747,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     directAssistantHint = nil
     agentRecordingHeaderText = nil
     agentRecordingHint = nil
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
   }
 
   private func dismissDirectAssistantIfPresent() {
@@ -6965,9 +7048,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     applyRecordButtonStyle(
       title: "Writing",
       systemImage: "ellipsis",
-      solidBackground: Palette.cleanupAccent
+      solidBackground: Palette.cleanupAccent,
+      showsProcessingCancel: true
     )
-    processingCancelButton.isHidden = false
   }
 
   /// Belt-and-suspenders poll (Darwin delivery of agent_ready/agent_error isn't
@@ -7061,7 +7144,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isAgentGenerating = false
     isAgentActionInFlight = false
     agentActionMinUpdatedAtMs = nil
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
     dismissDirectAssistantIfPresent()
     showAgentReviewCard(result)
   }
@@ -7074,7 +7157,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     stopWaitingForAgentResult()
     isAgentGenerating = false
     agentActionMinUpdatedAtMs = nil
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
     KeyboardHandoffProvider.shared.clearTranscriptionStatus()
     KeyboardHandoffProvider.shared.clearAgentRequest()
     // session_expired means the session TTL lapsed — retrying the same session
@@ -7106,7 +7189,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     stopWaitingForAgentResult()
     isAgentGenerating = false
     agentActionMinUpdatedAtMs = nil
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
     KeyboardHandoffProvider.shared.clearTranscriptionStatus()
     KeyboardHandoffProvider.shared.clearAgentRequest()
     if isAgentActionInFlight, !agentReviewVersions.isEmpty {
@@ -7158,7 +7241,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Reset any lingering transient state on the (now hidden) record button.
     issueResetTimer?.invalidate()
     issueResetTimer = nil
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
 
     agentReviewCanvas.isUserInteractionEnabled = true
     UIView.animate(withDuration: 0.18, delay: 0, options: .curveEaseOut, animations: {
@@ -7237,7 +7320,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     applyKeyboardHeight()
     displayActiveAgentVersion()
     refreshAgentReviewControls()
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
     agentReviewCanvas.isUserInteractionEnabled = true
     UIView.animate(withDuration: 0.18, delay: 0, options: .curveEaseOut, animations: {
       self.agentReviewCanvas.alpha = 1
