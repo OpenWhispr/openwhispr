@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { execFile } = require("child_process");
+const { execFile, spawnSync } = require("child_process");
 const { Notification, shell } = require("electron");
 const debugLogger = require("./debugLogger");
 const { i18nMain } = require("./i18nMain");
@@ -45,34 +45,52 @@ function resolveNewChatShortcut(target, platform = process.platform) {
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const hardenedWindowsDirs = new Set();
+
+function windowsProgramDataSuffix() {
+  if (!process.env.USERNAME) return "";
+  const identity = `${process.env.USERDOMAIN || ""}\\${process.env.USERNAME}`;
+  const hash = crypto
+    .createHash("sha256")
+    .update(identity.toLowerCase())
+    .digest("hex")
+    .slice(0, 12);
+  return `-${hash}`;
+}
+
 // The user's own temp dir first. On Windows it sits under the profile, whose name may
 // hold a space, so the safe temp dir is the second choice for a path a CLI must read.
 function annotateTempDirs() {
-  return [...new Set([getUserTempDir(), getSafeTempDir()])].map((dir) =>
-    path.join(dir, ANNOTATE_TEMP_SUBDIR)
-  );
+  const userDir = getUserTempDir();
+  const safeDir = getSafeTempDir();
+  const dirs = [path.join(userDir, ANNOTATE_TEMP_SUBDIR)];
+  if (safeDir !== userDir) {
+    const suffix = process.platform === "win32" ? windowsProgramDataSuffix() : "";
+    dirs.push(path.join(safeDir, `openwhispr-annotate${suffix}`));
+  }
+  return [...new Set(dirs)];
 }
 
 function getAnnotateTempDir({ spaceFree = false } = {}) {
   const dir = annotateTempDirs().find((candidate) => !spaceFree || !/\s/.test(candidate));
   if (dir) {
-    const existed = fs.existsSync(dir);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     // On Windows, falling back from %TEMP% to ProgramData inherits Users:(RX);
-    // restrict the directory ACL to the current user so shared accounts cannot read PNGs.
+    // synchronously lock the per-user dir ACL to the current user + SYSTEM before writing PNGs.
     if (
-      !existed &&
       process.platform === "win32" &&
-      dir !== path.join(getUserTempDir(), ANNOTATE_TEMP_SUBDIR)
+      dir !== path.join(getUserTempDir(), ANNOTATE_TEMP_SUBDIR) &&
+      !hardenedWindowsDirs.has(dir)
     ) {
       const user = process.env.USERNAME;
       if (user) {
-        execFile(
+        const principal = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${user}` : user;
+        const res = spawnSync(
           "icacls",
-          [dir, "/inheritance:r", "/grant:r", `${user}:(OI)(CI)F`],
-          { timeout: 2000, windowsHide: true },
-          () => {}
+          [dir, "/inheritance:r", "/grant:r", `${principal}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F"],
+          { timeout: 2000, windowsHide: true }
         );
+        if (res.status === 0) hardenedWindowsDirs.add(dir);
       }
     }
   }
@@ -271,9 +289,8 @@ async function deliverAnnotation({
       const tempDir = getAnnotateTempDir({ spaceFree: isTerminalDelivery });
       filePath = tempDir ? saveAnnotationPng(pngBuffer, { dir: tempDir }) : null;
     } catch (error) {
-      if (isTerminalDelivery) throw error;
       debugLogger.warn(
-        "Failed to persist annotation temp PNG; continuing without file path",
+        "Failed to persist annotation temp PNG; falling back without file path",
         { error: error.message },
         "annotate"
       );
@@ -390,6 +407,7 @@ async function deliverAnnotation({
       } else if (followUpText) {
         await lastPaste?.restoreComplete;
         await delay(SPLIT_PASTE_SETTLE_MS);
+        terminalFallbackText = followUpText;
         lastPaste = await clipboardManager.pasteText(followUpText, pasteOptions);
         verdict = lastPaste?.readVerdict ? await lastPaste.readVerdict : null;
         pasteNotRead = verdict === "PASTE_NOT_READ";

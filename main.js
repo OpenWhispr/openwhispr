@@ -1942,23 +1942,39 @@ async function startApp() {
     } catch {}
   });
 
-  const heldStartupPolicy = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
-  const annotateBlockedAtStartup =
-    !heldStartupPolicy ||
-    heldStartupPolicy.status === "loading" ||
-    heldStartupPolicy.status === "error" ||
-    isOrgScreenContextBlocked(heldStartupPolicy);
-  const savedAnnotateKey = environmentManager.getAnnotateKey?.() || "";
-  if (
-    savedAnnotateKey &&
-    !annotateBlockedAtStartup &&
-    screenContextCapture.getAccessResult().supported
-  ) {
+  const restoreAnnotateHotkey = async () => {
+    const heldStartupPolicy = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+    const annotateBlockedAtStartup =
+      !heldStartupPolicy ||
+      heldStartupPolicy.status === "loading" ||
+      heldStartupPolicy.status === "error" ||
+      isOrgScreenContextBlocked(heldStartupPolicy);
+    const savedAnnotateKey = environmentManager.getAnnotateKey?.() || "";
+    if (
+      !savedAnnotateKey ||
+      annotateBlockedAtStartup ||
+      !screenContextCapture.getAccessResult().supported ||
+      hotkeyManager.getSlotHotkeys("annotate").length > 0
+    ) {
+      return;
+    }
     const result = await hotkeyManager.registerSlot(
       "annotate",
       savedAnnotateKey,
       annotateHotkeyCallback
     );
+    const postPolicy = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+    if (
+      result.success &&
+      (!postPolicy ||
+        postPolicy.status === "loading" ||
+        postPolicy.status === "error" ||
+        isOrgScreenContextBlocked(postPolicy))
+    ) {
+      await hotkeyManager.unregisterSlot("annotate");
+      windowManager.setAnnotateContentProtection?.(false);
+      return;
+    }
     if (!result.success) {
       debugLogger.warn("Failed to restore annotate hotkey", { hotkey: savedAnnotateKey }, "hotkey");
     } else {
@@ -1966,7 +1982,10 @@ async function startApp() {
       windowManager.annotateWindow.prewarm();
     }
     hotkeyManager.notifyRestoreFailures(savedAnnotateKey, result);
-  }
+  };
+  await (hotkeyManager.runExclusive
+    ? hotkeyManager.runExclusive(restoreAnnotateHotkey)
+    : restoreAnnotateHotkey());
 
   // Dynamic transform hotkeys (built-in Polish, Prompt Engineer, and custom transforms)
   const defaultTransformLabel = (transformId) => {

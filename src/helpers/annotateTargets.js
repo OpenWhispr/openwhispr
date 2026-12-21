@@ -856,9 +856,20 @@ function cliCommandName(cmdline) {
     const direct = matchCliToken(arg);
     if (direct) return direct;
     // Handle a space-containing script path (e.g. "/Users/Jane Doe/.nvm/.../bin/codex")
-    if (arg.startsWith("/")) {
+    // when arg is not already a complete script path.
+    const rawArg = arg.replace(/^["']|["']$/g, "");
+    const looksLikeCompleteScript =
+      /\.[cm]?[jt]s$/i.test(rawArg) || (rawArg.startsWith("/") && fs.existsSync(rawArg));
+    if (rawArg.startsWith("/") && !looksLikeCompleteScript) {
       for (let j = i + 1; j < argv.length; j++) {
-        if (argv[j].startsWith("-") || argv[j].startsWith("/")) break;
+        if (
+          argv[j].startsWith("-") ||
+          argv[j].startsWith("/") ||
+          argv[j].startsWith("./") ||
+          argv[j].startsWith("../")
+        ) {
+          break;
+        }
         if (argv[j].includes("/")) {
           const matched = matchCliToken(argv[j]);
           if (matched) return matched;

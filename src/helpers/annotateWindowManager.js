@@ -692,7 +692,7 @@ class AnnotateWindowManager {
 
     const session = this.activeSession;
     if (!session || payload?.sessionId !== session.id) {
-      if (!session) this._endSession();
+      if (!session && !this.opening) this._hide();
       return { success: false, error: "stale_session" };
     }
 

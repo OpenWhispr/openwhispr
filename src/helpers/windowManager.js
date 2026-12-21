@@ -1207,7 +1207,7 @@ class WindowManager {
     if (this.hotkeyManager.isInListeningMode()) return false;
     if (this.isDictationActive()) return false;
     if (this.macCompoundPushState?.active || this.winPushState?.active) return false;
-    if (this.annotateWindow?.isOpen?.() || this.annotateWindow?.isOpening?.()) return false;
+    if (this.annotateWindow?.isOpen?.() || this.annotateWindow?.opening) return false;
     if (this.agentWindow?.blocksSelectionTransforms()) return false;
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return false;
     return true;

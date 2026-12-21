@@ -130,11 +130,11 @@ export function AttachedScreenLightbox({
       aria-modal="true"
       aria-label={title}
       onClick={onClose}
-      className="fixed inset-2 z-50 flex items-center justify-center rounded-3xl bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-2 z-50 flex items-center justify-center overflow-hidden rounded-3xl bg-black/75 p-4 backdrop-blur-sm"
     >
       <div
         onClick={(event) => event.stopPropagation()}
-        className="relative flex max-h-[calc(100vh-16px)] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-2xl border border-default bg-surface-primary shadow-2xl"
+        className="relative flex max-h-full max-w-full flex-col overflow-hidden rounded-2xl border border-default bg-surface-primary shadow-2xl"
       >
         <div className="flex items-center justify-between gap-3 border-b border-default/60 px-3 py-2">
           <div className="min-w-0">

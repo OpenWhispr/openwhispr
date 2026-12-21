@@ -556,6 +556,8 @@ test("cliCommandName ignores absolute-path arguments and isTerminalWindow avoids
   assert.equal(cliCommandName("/usr/bin/vim docs/claude.js"), null);
   assert.equal(cliCommandName("/bin/cat ./gemini"), null);
   assert.equal(cliCommandName("/usr/bin/less notes/codex"), null);
+  assert.equal(cliCommandName("node /Users/alice/server.js docs/claude.js"), null);
+  assert.equal(cliCommandName("node /app/test.js ./codex"), null);
 
   // Edge non-profile site titles and mid-title browser names never falsely match AI web agents.
   const falseBrowserTargets = matchAgentTargets([

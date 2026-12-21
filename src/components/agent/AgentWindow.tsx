@@ -1071,7 +1071,7 @@ export default function AgentWindow() {
     // An answer stopped on its way to the caret stays in the pill.
     if (caretDeliveryRef.current && replyId) expandedRepliesRef.current.add(replyId);
     cancelCaretDelivery();
-    if (selectionEditRef.current) dropTake();
+    if (selectionEditRef.current) dropTake({ clearChat: false });
     else cancelTurn();
   }, [cancelCaretDelivery, cancelTurn, dropTake, replyId]);
   useEffect(() => {

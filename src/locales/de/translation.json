@@ -3277,7 +3277,7 @@
         "title": "Bildschirmanmerkung-Tastenkürzel",
         "description": "Kreisen Sie beim Sprechen etwas auf dem Bildschirm ein und senden Sie die markierte Aufnahme direkt an Ihren KI-Agenten",
         "enableLabel": "Bildschirmanmerkungen aktivieren",
-        "enableDescription": "Frieren Sie den Bildschirm per Hotkey ein, kreisen Sie beim Diktieren UI-Elemente ein und senden Sie alles direkt an Claude, ChatGPT, Gemini, Antigravity, Cursor oder Grok",
+        "enableDescription": "Frieren Sie den Bildschirm per Tastenkürzel ein, kreisen Sie beim Diktieren UI-Elemente ein und senden Sie alles direkt an Claude, ChatGPT, Gemini, Antigravity, Cursor oder Grok",
         "policyBlocked": "Bildschirmanmerkungen sind durch die Richtlinie Ihrer Organisation deaktiviert.",
         "permissionTitle": "Berechtigung zur Bildschirmaufnahme erforderlich",
         "permissionDescription": "Erlauben Sie die Bildschirmaufnahme in den Systemeinstellungen, damit OpenWhispr den Bildschirm erfassen kann, den Sie markieren.",

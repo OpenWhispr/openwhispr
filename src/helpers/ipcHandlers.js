@@ -2251,13 +2251,15 @@ class IPCHandlers {
     this.windowManager.annotateWindow?.destroy();
     this.windowManager.setAnnotateContentProtection?.(false);
     const hotkeyManager = this.windowManager.hotkeyManager;
-    if (hotkeyManager?.getSlotHotkeys?.("annotate")?.length > 0) {
-      void runHotkeyExclusive(hotkeyManager, async () => {
+    if (!hotkeyManager) return;
+    void runHotkeyExclusive(hotkeyManager, async () => {
+      this.windowManager.setAnnotateContentProtection?.(false);
+      if (hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0) {
         await hotkeyManager.unregisterSlot("annotate");
         this.windowManager.reconcileNativeKeyListeners?.();
         this._notifyHotkeyChanged?.("");
-      }).catch(() => {});
-    }
+      }
+    }).catch(() => {});
   }
 
   _restoreAnnotateForPolicy() {
@@ -2268,25 +2270,31 @@ class IPCHandlers {
       !savedKey ||
       !hotkeyManager ||
       !annotateCallback ||
-      hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0 ||
       !screenContextCapture.getAccessResult().supported
     ) {
       return;
     }
-    void runHotkeyExclusive(hotkeyManager, async () => {
+    const isBlockedNow = () => {
       const current = this.effectivePolicyManager?.getCurrent?.();
-      if (
+      return (
         !current ||
         current.status === "loading" ||
         current.status === "error" ||
         isScreenContextBlocked(current)
-      ) {
-        return;
-      }
+      );
+    };
+    void runHotkeyExclusive(hotkeyManager, async () => {
+      if (isBlockedNow()) return;
       if (hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0) return;
       const result = await hotkeyManager.registerSlot("annotate", savedKey, annotateCallback, {
         atomic: true,
       });
+      if (result?.success && isBlockedNow()) {
+        await hotkeyManager.unregisterSlot("annotate");
+        this.windowManager.setAnnotateContentProtection?.(false);
+        this.windowManager.reconcileNativeKeyListeners?.();
+        return;
+      }
       this.windowManager.reconcileNativeKeyListeners?.();
       if (result?.success) {
         this.windowManager.setAnnotateContentProtection?.(true);

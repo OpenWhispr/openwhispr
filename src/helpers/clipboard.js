@@ -3010,11 +3010,14 @@ Would you like to open System Settings now?`;
 
     if (platform === "win32") {
       const nativeBin = this.resolveWindowsAnnotateBinary();
-      if (
-        nativeBin &&
-        (await this._runKeystroke(nativeBin, ["--press-enter"], { windowsHide: true }))
-      ) {
-        return true;
+      if (nativeBin) {
+        const status = await this._runKeystroke(nativeBin, ["--press-enter"], {
+          windowsHide: true,
+          returnDetails: true,
+        });
+        if (status.ok) return true;
+        if (status.timedOut) return false;
+        if (!(await confirmTarget?.())) return false;
       }
       return this._runKeystroke(
         "powershell.exe",

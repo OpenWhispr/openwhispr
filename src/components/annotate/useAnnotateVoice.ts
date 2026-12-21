@@ -57,7 +57,7 @@ export function useAnnotateVoice() {
 
   const report = useCallback((state: "idle" | "recording" | "transcribing") => {
     const attempt = attemptRef.current;
-    if (!attempt) return;
+    if (!attempt || (attempt.abandoned && state !== "idle")) return;
     if (state === "idle") {
       attemptRef.current = null;
       setTeardownTick((n) => n + 1);

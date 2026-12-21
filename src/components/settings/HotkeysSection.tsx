@@ -540,14 +540,14 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
       <div>
         <div className="mb-3">
           <div className="flex items-center gap-2">
-            <h3 className="text-[13px] font-semibold text-foreground tracking-tight">
+            <h3 className="text-xs font-semibold text-primary tracking-tight">
               {t("settingsPage.general.annotateHotkey.title")}
             </h3>
             <Badge variant="secondary" className="shrink-0 text-[10px] uppercase tracking-wide">
               {t("common.beta")}
             </Badge>
           </div>
-          <p className="text-[12px] text-muted-foreground mt-0.5 leading-relaxed">
+          <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">
             {t("settingsPage.general.annotateHotkey.description")}
           </p>
         </div>
@@ -613,7 +613,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
                 <button
                   type="button"
                   aria-expanded={annotateAdvancedOpen}
-                  aria-controls={annotateAdvancedPanelId}
+                  aria-controls={annotateAdvancedOpen ? annotateAdvancedPanelId : undefined}
                   onClick={() => setAnnotateAdvancedOpen((open) => !open)}
                   className="flex w-full items-center gap-2 text-start text-xs text-secondary transition-colors hover:text-primary"
                 >
@@ -634,7 +634,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
               {annotateAdvancedOpen && (
                 <div
                   id={annotateAdvancedPanelId}
-                  className="divide-y divide-border/40 dark:divide-border-subtle/40"
+                  className="divide-y divide-default/60 dark:divide-default/50"
                 >
                   <SettingsPanelRow className="flex items-center justify-between gap-3">
                     <span className="text-xs text-secondary/80">
