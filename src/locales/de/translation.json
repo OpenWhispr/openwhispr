@@ -2926,7 +2926,6 @@
         "title": "Sprachassistent-Tastenkürzel",
         "description": "Sprechen Sie eine Anfrage und der Assistent antwortet in seinem eigenen Fenster, mit Ihren Notizen, Ihrem Kalender und Web-Tools. Vorher markierter Text geht als Kontext mit."
       },
-      "microphone": {},
       "soundEffects": {
         "dictationSounds": "Diktat-Signaltöne",
         "dictationSoundsDescription": "Ton abspielen, wenn die Aufnahme startet und stoppt",
@@ -2947,7 +2946,6 @@
         "allowAllMutedDescription": "Alle Benachrichtigungen außer kritischen Fehlern sind stummgeschaltet"
       },
       "clipboard": {
-        "autoPaste": "Automatisches Einfügen",
         "autoPasteDescription": "Transkribierten Text nach dem Diktieren automatisch in die aktive App einfügen",
         "keepInClipboard": "Transkription in der Zwischenablage behalten",
         "keepInClipboardDescription": "Diktierten Text in der Zwischenablage behalten, damit Sie ihn bei Bedarf manuell einfügen können"

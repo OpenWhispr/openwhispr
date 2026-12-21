@@ -2118,7 +2118,6 @@
         "title": "Atalho do assistente de voz",
         "description": "Diga um pedido e o assistente responde na própria janela, usando suas notas, calendário e ferramentas web. O texto que você destacar antes vai junto como contexto."
       },
-      "microphone": {},
       "soundEffects": {
         "dictationSounds": "Sons de ditado",
         "dictationSoundsDescription": "Tocar um som ao iniciar e parar a gravação",
@@ -2139,7 +2138,6 @@
         "allowAllMutedDescription": "Todas as notificações estão silenciadas, exceto erros críticos"
       },
       "clipboard": {
-        "autoPaste": "Colagem automática",
         "autoPasteDescription": "Colar automaticamente o texto transcrito no aplicativo ativo ao finalizar o ditado",
         "keepInClipboard": "Manter transcrição na área de transferência",
         "keepInClipboardDescription": "Manter o texto ditado na área de transferência para poder colar manualmente se necessário"

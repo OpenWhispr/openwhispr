@@ -6119,7 +6119,6 @@
         "title": "اختصار المساعد الصوتي",
         "description": "انطق طلبًا وسيجيب المساعد في نافذته الخاصة مستخدمًا ملاحظاتك وتقويمك وأدوات الويب. يُرسل النص الذي تحدده مسبقًا معه كسياق."
       },
-      "microphone": {},
       "soundEffects": {
         "dictationSounds": "أصوات الإملاء",
         "dictationSoundsDescription": "تشغيل نغمة عند بدء التسجيل وإيقافه",
@@ -6140,7 +6139,6 @@
         "allowAllMutedDescription": "تم كتم جميع الإشعارات باستثناء الأخطاء الحرجة"
       },
       "clipboard": {
-        "autoPaste": "لصق تلقائي",
         "autoPasteDescription": "لصق النص المفرَّغ تلقائيًا في التطبيق النشط عند انتهاء الإملاء",
         "keepInClipboard": "الاحتفاظ بالنص المفرَّغ في الحافظة",
         "keepInClipboardDescription": "احتفظ بالنص المُملى في الحافظة حتى تتمكن من لصقه يدويًا إذا لزم الأمر"
@@ -6315,7 +6313,7 @@
         "modePaste": "لصق عند المؤشر",
         "modeCopy": "نسخ إلى الحافظة",
         "modeHistory": "السجل فقط",
-        "afterDictationCopyDescription": "نسخ النص المكتوب إلى الحافظة للصقه يدويًا",
+        "afterDictationCopyDescription": "نسخ النص المفرَّغ إلى الحافظة للصقه يدويًا",
         "afterDictationHistoryDescription": "الحفظ في سجل الإملاء دون اللصق أو تغيير الحافظة",
         "fixInPermissions": "الإصلاح في الأذونات",
         "openPermissions": "فتح الأذونات",

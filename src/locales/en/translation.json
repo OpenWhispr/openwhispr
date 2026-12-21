@@ -2926,7 +2926,6 @@
         "title": "Voice Assistant Shortcut",
         "description": "Speak a request and the assistant answers in its own window, using your notes, calendar, and web tools. Text you highlight first goes with it as context."
       },
-      "microphone": {},
       "soundEffects": {
         "dictationSounds": "Dictation sounds",
         "dictationSoundsDescription": "Play a tone when recording starts and stops",
@@ -2947,7 +2946,6 @@
         "allowAllMutedDescription": "All notifications are silenced except critical errors"
       },
       "clipboard": {
-        "autoPaste": "Automatic pasting",
         "autoPasteDescription": "Automatically paste transcribed text into the active app when dictation finishes",
         "keepInClipboard": "Keep transcription in clipboard",
         "keepInClipboardDescription": "Keep dictated text in your clipboard so you can paste it manually if needed"

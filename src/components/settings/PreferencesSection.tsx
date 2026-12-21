@@ -496,7 +496,10 @@ export default function PreferencesSection({
               </div>
 
               {pasteReadinessWarning && (
-                <div className="rounded-md border border-amber-solid/30 bg-amber-solid/8 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div
+                  role="status"
+                  className="rounded-md border border-amber-solid/30 bg-amber-solid/8 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
                   <span className="text-primary">{pasteReadinessWarning}</span>
                   <button
                     type="button"
@@ -509,7 +512,10 @@ export default function PreferencesSection({
               )}
 
               {afterDictationMode === "history" && !effectiveDataRetentionEnabled && (
-                <div className="rounded-md border border-amber-solid/30 bg-amber-solid/8 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div
+                  role="status"
+                  className="rounded-md border border-amber-solid/30 bg-amber-solid/8 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
                   <span className="text-primary">
                     {historyLockedByPolicy
                       ? t("settingsPage.general.dictation.historyLockedByOrg")
@@ -596,10 +602,15 @@ export default function PreferencesSection({
           </SettingsPanelRow>
 
           <SettingsPanelRow>
-            <SettingsRow
-              label={t("settingsPage.general.floatingIcon.startPosition")}
-              description={t("settingsPage.general.floatingIcon.startPositionDescription")}
-            >
+            <div className="space-y-2.5">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-primary">
+                  {t("settingsPage.general.floatingIcon.startPosition")}
+                </p>
+                <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">
+                  {t("settingsPage.general.floatingIcon.startPositionDescription")}
+                </p>
+              </div>
               <div
                 dir="ltr"
                 className={SEGMENTED_CONTAINER_CLASS}
@@ -636,7 +647,7 @@ export default function PreferencesSection({
                   );
                 })}
               </div>
-            </SettingsRow>
+            </div>
           </SettingsPanelRow>
         </SettingsPanel>
       </div>

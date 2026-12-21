@@ -11,7 +11,7 @@ async function loadModules(t) {
     mockModules: {
       "react-i18next": `const t = (key) => key; export const useTranslation = () => ({ t });`,
       "/ui/LanguageSelector": `export default function LanguageSelector() { return null; }`,
-      "/ui/MicrophoneSettings": `export default function MicrophoneSettings({ children }) { return children ?? null; }`,
+      "/ui/MicrophoneSettings": `export default function MicrophoneSettings() { return null; }`,
     },
   });
   const prefs = await vite.ssrLoadModule("/components/settings/PreferencesSection.tsx");
@@ -145,6 +145,7 @@ test("After dictation maps bijectively onto autoPasteEnabled + keepTranscription
   );
   await React.act(async () => historyButton.click());
   assert.deepEqual([autoPaste, keepClipboard], [false, false]);
+  await rerender();
 
   // Switch back to Paste at cursor -> autoPaste=true, keepClipboard=false
   const pasteButton = [...container.querySelectorAll("button")].find((b) =>

@@ -48,8 +48,10 @@ function CodeBlock({ code, copyLabel }: { code: string; copyLabel: string }) {
         {code}
       </pre>
       <button
+        type="button"
         onClick={() => navigator.clipboard.writeText(code).catch(() => {})}
-        className="shrink-0 p-1.5 rounded-md hover:bg-surface-secondary transition-colors text-secondary hover:text-primary"
+        className="shrink-0 p-1.5 rounded-md hover:bg-surface-secondary transition-colors text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/60"
+        aria-label={copyLabel}
         title={copyLabel}
       >
         <Copy className="w-3.5 h-3.5" />
@@ -122,8 +124,9 @@ export default function NixOsPasteInfo({ status, onRecheck }: NixOsPasteInfoProp
       </p>
 
       <button
+        type="button"
         onClick={onRecheck}
-        className="flex items-center gap-1.5 text-xs text-secondary hover:text-primary transition-colors"
+        className="flex items-center gap-1.5 text-xs text-secondary hover:text-primary transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/60"
       >
         <RotateCw className="w-3 h-3" />
         {t("settingsPage.general.waylandPaste.recheck", { defaultValue: "Re-check" })}

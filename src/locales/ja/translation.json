@@ -2154,7 +2154,6 @@
         "title": "音声アシスタントショートカット",
         "description": "リクエストを話すと、アシスタントがノート・カレンダー・ウェブツールを使って専用のウィンドウで答えます。先に選択したテキストはコンテキストとして一緒に送られます。"
       },
-      "microphone": {},
       "soundEffects": {
         "dictationSounds": "ディクテーション音",
         "dictationSoundsDescription": "録音の開始・停止時に効果音を再生",
@@ -2175,7 +2174,6 @@
         "allowAllMutedDescription": "重大なエラー以外のすべての通知をミュート中"
       },
       "clipboard": {
-        "autoPaste": "自動貼り付け",
         "autoPasteDescription": "ディクテーション完了後、文字起こしテキストをアクティブなアプリに自動的に貼り付けます",
         "keepInClipboard": "文字起こしをクリップボードに保持",
         "keepInClipboardDescription": "必要に応じて手動で貼り付けできるよう、音声入力テキストをクリップボードに保持します"

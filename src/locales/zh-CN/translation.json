@@ -2154,7 +2154,6 @@
         "title": "语音助手快捷键",
         "description": "说出请求，助手会在自己的窗口中回答，并使用你的笔记、日历和网页工具。事先选中的文本会作为上下文一并发送。"
       },
-      "microphone": {},
       "soundEffects": {
         "dictationSounds": "听写音效",
         "dictationSoundsDescription": "在录音开始和停止时播放提示音",
@@ -2175,7 +2174,6 @@
         "allowAllMutedDescription": "除严重错误外，已静音所有通知"
       },
       "clipboard": {
-        "autoPaste": "自动粘贴",
         "autoPasteDescription": "听写结束后自动将转录文本粘贴到当前活动的应用中",
         "keepInClipboard": "将转录内容保留在剪贴板",
         "keepInClipboardDescription": "将听写文本保留在剪贴板中，以便在需要时手动粘贴"

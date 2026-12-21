@@ -2206,7 +2206,6 @@
         "title": "Atajo del asistente de voz",
         "description": "Di una solicitud y el asistente responde en su propia ventana, usando tus notas, calendario y herramientas web. El texto que resaltes antes se envía con ella como contexto."
       },
-      "microphone": {},
       "soundEffects": {
         "dictationSounds": "Sonidos de dictado",
         "dictationSoundsDescription": "Reproduce un tono al iniciar y detener la grabación",
@@ -2227,7 +2226,6 @@
         "allowAllMutedDescription": "Todas las notificaciones están silenciadas excepto los errores críticos"
       },
       "clipboard": {
-        "autoPaste": "Pegado automático",
         "autoPasteDescription": "Pegar automáticamente el texto transcrito en la aplicación activa al finalizar el dictado",
         "keepInClipboard": "Mantener transcripción en el portapapeles",
         "keepInClipboardDescription": "Mantener el texto dictado en el portapapeles para poder pegarlo manualmente si es necesario"

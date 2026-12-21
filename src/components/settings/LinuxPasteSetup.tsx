@@ -59,7 +59,9 @@ export default function LinuxPasteSetup({
   // On Wayland, render the unified Wayland diagnostics instead of PasteToolsInfo
   // so GNOME/KDE users never see conflicting "Clipboard Mode only" vs. ydotoold boxes.
   if (ydotoolStatus?.isLinux && ydotoolStatus.isWayland) {
-    if (ydotoolStatus.isNixOS) {
+    const allOk = isWaylandPasteReady(ydotoolStatus, pasteToolsInfo);
+
+    if (!allOk && ydotoolStatus.isNixOS) {
       return (
         <div className="mt-5">
           <div className="mb-3">
@@ -134,7 +136,7 @@ export default function LinuxPasteSetup({
         key: "hasYdotoold",
         label: "ydotoold",
         ok: ydotoolStatus.hasYdotoold,
-        required: !ydotoolStatus.isWlroots,
+        required: ydotoolRequired,
         desc: t("settingsPage.general.waylandPaste.ydotooldDesc", {
           defaultValue: "Daemon for ydotool (separate package on Ubuntu/Pop!_OS)",
         }),
@@ -162,7 +164,7 @@ export default function LinuxPasteSetup({
         key: "hasUinput",
         label: "/dev/uinput",
         ok: ydotoolStatus.hasUinput,
-        required: !ydotoolStatus.isWlroots,
+        required: ydotoolRequired,
         desc: t("settingsPage.general.waylandPaste.uinputDesc", {
           defaultValue: "Kernel input device access",
         }),
@@ -360,12 +362,12 @@ EOF`,
       },
     ];
 
-    if (wlCopyRequired || ydotoolStatus.isKde) {
+    if (wlCopyRequired) {
       checks.push({
         key: "hasWlCopy",
         label: "wl-copy",
         ok: ydotoolStatus.hasWlCopy,
-        required: wlCopyRequired,
+        required: true,
         desc: t("settingsPage.general.waylandPaste.wlCopyDesc"),
         steps: [
           {
@@ -380,8 +382,8 @@ EOF`,
       });
     }
 
-    const allOk = isWaylandPasteReady(ydotoolStatus, pasteToolsInfo);
-    const activeGuide = checks.find((c) => c.key === ydotoolGuideKey);
+    const visibleChecks = checks.filter((c) => c.required);
+    const activeGuide = visibleChecks.find((c) => c.key === ydotoolGuideKey);
 
     return (
       <div className="mt-5">
@@ -426,7 +428,7 @@ EOF`,
           <>
             <div className="rounded-xl border border-default overflow-hidden">
               <div className="divide-y divide-default">
-                {checks.map((item) => (
+                {visibleChecks.map((item) => (
                   <div key={item.key} className="px-4 py-3">
                     <div className="flex items-center gap-2.5">
                       {item.ok ? (
@@ -443,7 +445,7 @@ EOF`,
                         <button
                           type="button"
                           onClick={() => setYdotoolGuideKey(item.key)}
-                          className="shrink-0 flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-default hover:bg-surface-secondary transition-colors text-primary"
+                          className="shrink-0 flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-default hover:bg-surface-secondary transition-colors text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/60"
                         >
                           <BookOpen className="w-3 h-3" />
                           {t("settingsPage.general.waylandPaste.guide.open", {
@@ -459,7 +461,7 @@ EOF`,
             <button
               type="button"
               onClick={onRefreshYdotool}
-              className="flex items-center gap-1.5 mt-3 text-xs text-secondary hover:text-primary transition-colors"
+              className="flex items-center gap-1.5 mt-3 text-xs text-secondary hover:text-primary transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/60"
             >
               <RotateCw className="w-3 h-3" />
               {t("settingsPage.general.waylandPaste.recheck", {

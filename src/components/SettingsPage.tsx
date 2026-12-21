@@ -1120,8 +1120,7 @@ export default function SettingsPage({
   const scrolledSubTabRef = useRef<string | null>(null);
   const linuxDiagnosticsSettled =
     getCachedPlatform() !== "linux" ||
-    ydotoolStatus !== null ||
-    permissionsHook.pasteToolsInfo !== null;
+    ((ydotoolStatus !== null || ydotoolError) && permissionsHook.pasteToolsInfo !== null);
   useEffect(() => {
     if (activeSection !== "privacyData") {
       scrolledSubTabRef.current = null;
@@ -1140,7 +1139,9 @@ export default function SettingsPage({
       if (scrolledSubTabRef.current === "dataRetention") return;
       scrolledSubTabRef.current = "dataRetention";
       dataRetentionSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      return;
     }
+    scrolledSubTabRef.current = null;
   }, [activeSection, initialSubTab, linuxDiagnosticsSettled]);
 
   const { theme, setTheme } = useTheme();
@@ -2675,7 +2676,10 @@ export default function SettingsPage({
                 platform={platform}
                 ydotoolStatus={ydotoolStatus}
                 ydotoolError={ydotoolError}
-                onRefreshYdotool={() => void refreshYdotoolStatus()}
+                onRefreshYdotool={() => {
+                  void refreshYdotoolStatus();
+                  void checkPasteToolsAvailability?.();
+                }}
                 pasteToolsInfo={permissionsHook.pasteToolsInfo}
                 isCheckingPasteTools={permissionsHook.isCheckingPasteTools}
                 onCheckPasteTools={permissionsHook.checkPasteToolsAvailability}
