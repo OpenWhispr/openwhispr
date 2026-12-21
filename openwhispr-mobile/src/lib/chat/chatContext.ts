@@ -636,7 +636,11 @@ const formatCalendarDay = (day: Date, now: Date): string => {
 };
 
 const formatCalendarLine = ({ event, day, start, end }: CalendarEntry, now: Date): string => {
-  const summary = withoutFenceTags(event.summary ?? '').trim() || 'Untitled meeting';
+  // On one line: a summary with a line break of its own would read as further entries.
+  const summary =
+    withoutFenceTags(event.summary ?? '')
+      .replace(/\s+/g, ' ')
+      .trim() || 'Untitled meeting';
   if (event.allDay) return `- ${summary} · ${formatCalendarDay(day, now)} · all day`;
 
   const dayLabel = isSameLocalDay(day, now) ? '' : `${formatCalendarDay(day, now)} `;
@@ -847,7 +851,8 @@ const formatNotesSection = (
       included = `${truncateChatText(body, remaining - NOTE_CUT_MARKER.length).trimEnd()}${NOTE_CUT_MARKER}`;
     }
 
-    const title = note.title.trim() || 'Untitled';
+    // On one line: a title with a line break of its own would read as another note's heading.
+    const title = note.title.replace(/\s+/g, ' ').trim() || 'Untitled';
     blocks.push(
       `### ${withoutFenceTags(title)}${formatNoteDate(note, period !== undefined)}\n${included}`,
     );
@@ -876,6 +881,8 @@ export interface UserContextInput {
   now: Date;
   /** The search terms of the request the notes were found for. */
   terms: string[];
+  /** Set when the notes are a period's, found by when they were made and not by a topic. */
+  period?: ChatNotesPeriod;
   transcripts?: ReadonlyMap<number, string>;
   noteCharBudget: number;
   noteCharCap: number;
@@ -883,7 +890,7 @@ export interface UserContextInput {
 }
 
 /**
- * The user's calendar for the next 48 hours and the notes found for a request, as text for a
+ * The user's calendar for the next 7 days and the notes found for a request, as text for a
  * prompt that isn't the chat's own (the keyboard's assistant). Fenced as the chat's sections are,
  * so the prompt can call what is inside <calendar> and <notes> data. Null when there is neither a
  * readable calendar nor a note to send.
@@ -896,7 +903,7 @@ export const formatUserContext = (input: UserContextInput): string | null => {
     input.noteCharCap,
     transcripts,
     terms,
-    undefined,
+    input.period,
     false,
     '',
   );
@@ -905,7 +912,7 @@ export const formatUserContext = (input: UserContextInput): string | null => {
   return [
     `NOW:\n${formatChatNow(now)}`,
     hasCalendar
-      ? `CALENDAR (next 48 hours):\n${formatCalendarSection(calendar, now, 48, input.calendarCharBudget)}`
+      ? `CALENDAR (next 7 days):\n${formatCalendarSection(calendar, now, 7 * 24, input.calendarCharBudget)}`
       : '',
     sources.length > 0 ? section : '',
   ]

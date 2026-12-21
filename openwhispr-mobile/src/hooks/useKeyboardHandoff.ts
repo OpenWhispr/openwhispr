@@ -807,6 +807,7 @@ export function useKeyboardHandoff(
       }
       handleAgentAction(action, {
         setKeyboardStatus: (status, detail) => setKeyboardStatus(status as KeyboardStatus, detail),
+        user: accountForJob(),
       }).catch((error) => {
         console.error('[keyboard-handoff] agent action failed:', error);
         setKeyboardStatus('agent_error', error instanceof Error ? error.message : 'agent_error');
@@ -1006,6 +1007,7 @@ export function useKeyboardHandoff(
               setKeyboardStatus: (status, detail) =>
                 setKeyboardStatus(status as KeyboardStatus, detail),
               agentRoute: jobRoute.agentRoute,
+              user: accountForJob(),
             });
             if (readKeyboardAgentJob(jobId)) clearKeyboardAgentJob();
             cleanup({ resetStatus: false });

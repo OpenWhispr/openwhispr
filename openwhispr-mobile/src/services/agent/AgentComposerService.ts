@@ -3,6 +3,7 @@ import { ApiError } from '@/lib/apiClient';
 import { buildLlmDictionary } from '@/lib/dictationHints';
 import { isAccountRequiredError } from '@/lib/accountRequiredError';
 import { useConfigStore } from '@/store/useConfigStore';
+import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import {
   readKeyboardAgentJob,
   writeKeyboardAgentResult,
@@ -71,7 +72,8 @@ export interface AgentSession {
   dispositions?: ComposerDisposition[];
   /**
    * Whether the session's replies say what they are (a draft or an answer). Set when it starts and
-   * kept, so every version is asked for and read the same way.
+   * kept, so a session started without it (onboarding's, one saved by an earlier build) never
+   * has a reply read for a first line it wasn't asked for.
    */
   answers?: boolean;
   /**
@@ -95,28 +97,7 @@ export interface AgentSession {
  * Serialized session shape (no AbortController). Persisted so keyboard
  * regenerate survives an app kill; rehydrated lazily on access.
  */
-export interface PersistedAgentSession {
-  inferenceRoute?: InferenceSelection;
-  sessionId: string;
-  selectedText?: string;
-  messages: AgentMessage[];
-  versions: string[];
-  /** What each version is, in step with `versions`. Sessions saved before answers have none. */
-  dispositions?: ComposerDisposition[];
-  /**
-   * Whether the session's replies say what they are (a draft or an answer). Set when it starts and
-   * kept, so every version is asked for and read the same way.
-   */
-  answers?: boolean;
-  /**
-   * The calendar and notes looked up for the instruction the session started with. Later versions
-   * are written from the same block, so they don't disagree about the facts, for as long as it may
-   * still be sent (currentUserContext).
-   */
-  userContext?: ComposerContext;
-  lastActivityAtMs: number;
-  latestRequestId: string | null;
-}
+export type PersistedAgentSession = Omit<AgentSession, 'inFlightController'>;
 
 export interface AgentAction {
   type: 'regenerate';
@@ -137,6 +118,11 @@ export interface AgentComposerConfig {
    * Mirrors the `setKeyboardStatus` closure in useKeyboardHandoff.
    */
   setKeyboardStatus: (status: string, detail?: string) => void;
+  /**
+   * The account the request runs under. The caller knows it before sign-in is restored on a cold
+   * launch, when the auth store still reads as signed out.
+   */
+  user: AuthUser | null;
 }
 
 /** A keyboard job carries the agent route snapshotted when its recording started. */
@@ -290,51 +276,27 @@ function resolveLanguage(): string | undefined {
   return languages[0];
 }
 
-// Required lazily: the auth store imports this module.
-function currentUser(): AuthUser | null {
-  const { useAuthStore } = require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
-  return useAuthStore.getState().user;
-}
-
 /** Whether a session's requests may carry the user's notes and calendar right now. */
-function mayUseNotes(session: AgentSession): boolean {
-  const { useProcessingModeStore } =
-    require('@/store/useProcessingModeStore') as typeof import('@/store/useProcessingModeStore');
+function mayUseNotes(session: AgentSession, user: AuthUser | null): boolean {
   return dictationAgentUsesNotes(
     useConfigStore.getState().config,
     useProcessingModeStore.getState().activeMode,
-    currentUser(),
+    user,
     session.inferenceRoute,
   );
 }
 
-/** The user's calendar and notes for the instruction a session starts with, when it may read them. */
-function lookupUserContext(session: AgentSession, instruction: string): ComposerContext | null {
-  if (!mayUseNotes(session)) return null;
-  // The calendar store is filled by the screens that show it, which a launch from the keyboard
-  // may not have opened. Its load reads this phone's copy before it first yields, so the accounts
-  // are there for the lookup; nothing here waits, which keeps a request's start in one step for
-  // the supersede rule.
-  const { useGoogleCalendarStore } =
-    require('@/store/useGoogleCalendarStore') as typeof import('@/store/useGoogleCalendarStore');
-  if (useGoogleCalendarStore.getState().accounts.length === 0) {
-    useGoogleCalendarStore
-      .getState()
-      .load()
-      .catch(() => undefined);
-  }
-  return lookupComposerContext(instruction);
-}
-
 /**
- * The session's USER CONTEXT for a later request. It is dropped for good once it may no longer
- * be sent: the switch, Chat or the mode changed since, or a note it quotes was deleted, made
- * private or left with its team.
+ * The session's USER CONTEXT for a request after its first. It is dropped for good once it may no
+ * longer be sent: the switch, Chat or the mode changed since, or a note it quotes was deleted,
+ * made private or left with its team.
  */
-function currentUserContext(session: AgentSession): string | undefined {
+function currentUserContext(session: AgentSession, user: AuthUser | null): string | undefined {
   const context = session.userContext;
   if (!context) return undefined;
-  if (mayUseNotes(session) && composerContextNotesReadable(context.noteIds)) return context.text;
+  if (mayUseNotes(session, user) && composerContextNotesReadable(context.noteIds)) {
+    return context.text;
+  }
   session.userContext = undefined;
   return undefined;
 }
@@ -450,14 +412,21 @@ async function runGeneration(params: {
   const { disposition, text } = readsDisposition
     ? readComposerDisposition(generatedText)
     : { disposition: 'draft' as const, text: generatedText };
+  // Only the first line came back: there is nothing to show, and the word is not a draft.
+  if (readsDisposition && !text) {
+    setKeyboardStatus('agent_error', 'empty_reply');
+    return;
+  }
   const versions = [...session.versions, text].slice(-MAX_SESSION_VERSIONS);
   // Sessions saved before answers existed hold drafts only.
   const earlier = session.dispositions ?? session.versions.map((): ComposerDisposition => 'draft');
   const dispositions = [...earlier, disposition].slice(-MAX_SESSION_VERSIONS);
   if (!commit(versions, dispositions)) return;
 
-  // The reply is kept as the model wrote it, first line included, so later turns follow its shape.
-  session.messages = [...messages, { role: 'assistant', content: generatedText }];
+  // The reply is kept in the shape the prompt asks for, whatever the model wrote around the first
+  // line, so later turns follow it.
+  const reply = readsDisposition ? `${disposition.toUpperCase()}\n${text}` : generatedText;
+  session.messages = [...messages, { role: 'assistant', content: reply }];
   session.versions = versions;
   session.dispositions = dispositions;
   session.lastActivityAtMs = Date.now();
@@ -483,7 +452,7 @@ export async function generateForJob(
   instruction: string,
   config: AgentJobConfig,
 ): Promise<void> {
-  const { setKeyboardStatus, agentRoute } = config;
+  const { setKeyboardStatus, agentRoute, user } = config;
   const { jobId, sessionId, kind, tone, selectedText, contextBefore, contextAfter } = job;
 
   let session: AgentSession;
@@ -496,7 +465,7 @@ export async function generateForJob(
     sessions.get(sessionId)?.inFlightController?.abort();
     session = createSession(sessionId, agentRoute, selectedText);
     // Onboarding's anonymous try is scripted around a draft to insert, so it gets no answers.
-    session.answers = !session.selectedText && !currentUser()?.isAnonymous;
+    session.answers = !session.selectedText && !user?.isAnonymous;
   } else {
     const existing = getSession(sessionId);
     if (!existing) {
@@ -511,11 +480,21 @@ export async function generateForJob(
       ? { role: 'user', content: `Revise your latest version: ${instruction}` }
       : { role: 'user', content: instruction };
 
-  if (kind === 'compose' && !session.selectedText) {
-    session.userContext = lookupUserContext(session, instruction) ?? undefined;
+  let userContext: string | undefined;
+  if (kind === 'compose') {
+    // Looked up for a request written from scratch, where the assistant may read them.
+    const found =
+      !session.selectedText && mayUseNotes(session, user)
+        ? lookupComposerContext(instruction)
+        : null;
+    session.userContext = found ?? undefined;
+    userContext = found?.text;
+  } else {
+    userContext = currentUserContext(session, user);
   }
 
-  const rewrittenText = selectedText ?? session.selectedText;
+  // The job's selection as the prompt reads it: only whitespace is no selection.
+  const rewrittenText = (selectedText ?? session.selectedText)?.trim();
   const systemPrompt = buildComposerSystemPrompt({
     tone,
     ...resolveDictionary(),
@@ -523,7 +502,7 @@ export async function generateForJob(
     contextAfter,
     selectedText: rewrittenText,
     language: resolveLanguage(),
-    userContext: currentUserContext(session),
+    userContext,
     allowAnswers: session.answers,
   });
 
@@ -555,7 +534,8 @@ export async function generateForJob(
 
 /**
  * Handles a one-shot keyboard action (regenerate). Appends an imperative asking
- * for a different version, streams under the session's system prompt params,
+ * for a different version (of an answer: the same facts in different words),
+ * streams under the session's system prompt params,
  * pushes a new version, and writes the result with `jobId = action.requestId`
  * and the original sessionId (the keyboard keys acceptance on updatedAtMs).
  *
@@ -566,7 +546,7 @@ export async function handleAgentAction(
   action: AgentAction,
   config: AgentComposerConfig,
 ): Promise<void> {
-  const { setKeyboardStatus } = config;
+  const { setKeyboardStatus, user } = config;
   const { sessionId, requestId } = action;
 
   const session = getSession(sessionId);
@@ -584,7 +564,7 @@ export async function handleAgentAction(
     ...resolveDictionary(),
     selectedText: session.selectedText,
     language: resolveLanguage(),
-    userContext: currentUserContext(session),
+    userContext: currentUserContext(session, user),
     allowAnswers: session.answers,
   });
 

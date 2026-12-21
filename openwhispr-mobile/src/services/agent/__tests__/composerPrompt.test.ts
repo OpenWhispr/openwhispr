@@ -317,7 +317,7 @@ describe('composer prompt shared dictionary', () => {
 
 describe('user context block', () => {
   const userContext =
-    'NOW:\nThursday\n\nCALENDAR (next 48 hours):\n<calendar>\n- Standup · 2:00 PM–2:30 PM\n</calendar>';
+    'NOW:\nThursday\n\nCALENDAR (next 7 days):\n<calendar>\n- Standup · 2:00 PM–2:30 PM\n</calendar>';
 
   it('adds the block after the field context and before the tone, marked as data', () => {
     const prompt = buildComposerSystemPrompt({
@@ -405,6 +405,11 @@ describe('readComposerDisposition', () => {
     ['ANSWER.\nAt 2 PM.', 'answer', 'At 2 PM.'],
     ['ANSWER: At 2 PM.', 'answer', 'At 2 PM.'],
     ['DRAFT: Hey Sam, see you at 2!', 'draft', 'Hey Sam, see you at 2!'],
+    ['**ANSWER:** At 2 PM.', 'answer', 'At 2 PM.'],
+    ['ANSWER - At 2 PM.', 'answer', 'At 2 PM.'],
+    ['DRAFT —\nSee you at 2!', 'draft', 'See you at 2!'],
+    ['[ANSWER]\nAt 2 PM.', 'answer', 'At 2 PM.'],
+    ['> DRAFT\nSee you at 2!', 'draft', 'See you at 2!'],
     ['\uFEFFANSWER\nAt 2 PM.', 'answer', 'At 2 PM.'],
   ])('reads %j', (reply, disposition, text) => {
     expect(readComposerDisposition(reply)).toEqual({ disposition, text });
@@ -415,11 +420,16 @@ describe('readComposerDisposition', () => {
     ['a draft that opens with the word', 'Answer the phone when Sam calls.'],
     ['the word in a sentence', 'ANSWER me by Friday please.'],
     ['the word in another language', 'ENTWURF\nBis um 2!'],
+    // Not in capitals with text on the line: the message itself may open this way.
+    ['a message that opens "Answer:"', 'Answer: yes, Friday works.'],
+    ['a message that opens "Draft:"', 'Draft: v2 attached, let me know.'],
+    ['a message that opens with the word and a dash', 'Draft - v2 is attached.'],
   ])('takes %s as a draft of the whole reply', (_label, reply) => {
     expect(readComposerDisposition(reply)).toEqual({ disposition: 'draft', text: reply });
   });
 
-  it('takes a reply that is only the line as a draft of it', () => {
-    expect(readComposerDisposition('ANSWER\n')).toEqual({ disposition: 'draft', text: 'ANSWER' });
+  it('finds no text in a reply that is only the line', () => {
+    expect(readComposerDisposition('ANSWER\n')).toEqual({ disposition: 'answer', text: '' });
+    expect(readComposerDisposition('DRAFT')).toEqual({ disposition: 'draft', text: '' });
   });
 });

@@ -1695,7 +1695,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // wait when the app is still transcribing.
     waitForTranscriptTimer = nil
     waitForAgentResultTimer?.invalidate()
-    agentReviewNoteResetTimer?.invalidate()
+    // A card that outlives the keyboard being hidden (an answer just copied, to paste elsewhere)
+    // comes back with its capsule, not the note whose timer stops here.
+    clearAgentReviewNote()
     stopRecordingPoll()
     stopHandoffObservers()
   }
@@ -7244,6 +7246,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
+  /// Ends a transient note at once, putting the "Ask for changes" capsule back in its slot.
+  private func clearAgentReviewNote() {
+    agentReviewNoteResetTimer?.invalidate()
+    agentReviewHeaderLabel.isHidden = true
+    agentReviewFollowUpButton.isHidden = false
+  }
+
   /// Shows the card on the given result, adopting its versions and (newest)
   /// active index. Seeds the local pager/session state the middle controls act on.
   private func showAgentReviewCard(_ result: AgentResult, direct: Bool = false) {
@@ -7255,11 +7264,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     agentReviewAnswers = result.dispositions.map { $0 == "answer" }
     agentReviewActiveIndex = result.activeIndex
     agentReviewSessionId = result.sessionId
-    // Clear any transient note left over from a prior session so the capsule (not
-    // a stale header note) shows on a fresh card.
-    agentReviewNoteResetTimer?.invalidate()
-    agentReviewHeaderLabel.isHidden = true
-    agentReviewFollowUpButton.isHidden = false
+    // The capsule (not a stale header note) shows on a fresh card.
+    clearAgentReviewNote()
     displayActiveAgentVersion()
     refreshAgentReviewControls()
     // Reset any lingering transient state on the (now hidden) record button.
@@ -7350,9 +7356,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     applyKeyboardHeight()
     // A note flashed just before the card was hidden never reset itself (its timer only acts on a
     // shown card), so the capsule comes back here.
-    agentReviewNoteResetTimer?.invalidate()
-    agentReviewHeaderLabel.isHidden = true
-    agentReviewFollowUpButton.isHidden = false
+    clearAgentReviewNote()
     displayActiveAgentVersion()
     refreshAgentReviewControls()
     setProcessingCancelVisible(false)

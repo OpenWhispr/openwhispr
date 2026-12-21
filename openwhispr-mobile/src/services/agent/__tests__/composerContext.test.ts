@@ -53,6 +53,8 @@ const makeDeps = (overrides: Partial<LookupDeps> = {}): LookupDeps => ({
   ...overrides,
 });
 
+const NO_MATCH: ChatCandidateNotes = { notes: [], total: 0 };
+
 const textFor = (instruction: string, deps: LookupDeps = makeDeps()): string =>
   lookupComposerContext(instruction, NOW, deps)?.text ?? '';
 
@@ -87,6 +89,16 @@ describe('lookupComposerContext', () => {
     "What's on my calendar today",
     'What do I have tomorrow?',
     'Ask if we can move it, my 2 pm ran over',
+    // As dictation writes them: no apostrophe, a spaced or capital clock.
+    'tell him im free after my 3 oclock',
+    'whats on my calendar',
+    'Tell her I am free after my 2 PM.',
+    'Do I have any meetings today',
+    'What meetings do I have tomorrow',
+    'What time is my dentist appointment',
+    "What's my day look like",
+    'Can I make a 4pm',
+    'Who am I meeting at 2',
   ])('reads the calendar for "%s"', (instruction) => {
     expect(textFor(instruction)).toContain('<calendar>');
   });
@@ -98,6 +110,8 @@ describe('lookupComposerContext', () => {
     'Reply with a recap of the pricing call',
     'Tell him what my notes say about pricing',
     'Remind her what Sam said about pricing',
+    'What happened in the pricing review',
+    'Email Sam the decisions from yesterdays pricing sync',
   ])('reads notes for "%s"', (instruction) => {
     expect(textFor(instruction)).toContain('<notes>');
   });
@@ -122,6 +136,17 @@ describe('lookupComposerContext', () => {
     'Write a follow-up email to Sarah about the invoice',
     'Tell him I mentioned it to Dave',
     'Tell Dana I said thanks for lunch',
+    // Saying what was agreed is not asking the notes for it.
+    'Tell him we agreed on Friday',
+    "As we discussed, I'll send the contract over today",
+    'Ask what did you decide',
+    // The user's own words already hold the fact.
+    "Tell her I'm busy tonight, sorry",
+    'Ask her when do we leave',
+    "We're free to choose either one",
+    "Say I'm available for hire",
+    'Thanks for taking my call',
+    'Send my availability link',
   ])('reads nothing for "%s"', (instruction) => {
     const deps = makeDeps();
 
@@ -130,13 +155,62 @@ describe('lookupComposerContext', () => {
     expect(deps.getCalendarEvents).not.toHaveBeenCalled();
   });
 
-  it('reads the notes of a period a question about notes names', () => {
-    const deps = makeDeps({
-      getCandidateNotes: jest.fn(() => ({ notes: [PRICING], total: 1 })),
-    });
+  // Found by when it was made, and said to be: nothing names its topic.
+  it('reads the notes of a period a question about notes names, and says so', () => {
+    const getCandidateNotes = jest.fn(
+      (terms: string[], { window }: ChatCandidateOptions): ChatCandidateNotes =>
+        window && terms.length === 0 ? { notes: [PRICING], total: 1 } : { notes: [], total: 0 },
+    );
+    const deps = makeDeps({ getCandidateNotes });
 
-    expect(textFor('Send Dana what we discussed yesterday', deps)).toContain('### Pricing call');
+    const text = textFor('Send the team what we discussed yesterday', deps);
+
+    expect(text).toContain('### Pricing call');
+    expect(text).toMatch(/from yesterday/);
     expect(deps.getCalendarEvents).not.toHaveBeenCalled();
+  });
+
+  it('searches every note for a topic, whatever day the message mentions', () => {
+    const getCandidateNotes = jest.fn(
+      (terms: string[], { window }: ChatCandidateOptions): ChatCandidateNotes =>
+        terms.includes('pricing') && !window ? { notes: [PRICING], total: 1 } : NO_MATCH,
+    );
+
+    const text = textFor(
+      'Tell Sam today what we decided about pricing',
+      makeDeps({ getCandidateNotes }),
+    );
+
+    expect(text).toContain('### Pricing call');
+    // How the message goes out ("tell") is not a topic; a name may be one.
+    expect(getCandidateNotes.mock.calls[0][0]).toEqual(['sam', 'pricing']);
+  });
+
+  it('reads no notes for a question about them with neither a topic nor a period', () => {
+    const deps = makeDeps();
+
+    expect(lookupComposerContext('What did we decide?', NOW, deps)).toBeNull();
+    expect(deps.getCandidateNotes).not.toHaveBeenCalled();
+  });
+
+  it('keeps a calendar entry or a note title on one line', () => {
+    const text = textFor(
+      'What did we decide about pricing after my 2pm?',
+      makeDeps({
+        getCandidateNotes: jest.fn(() => ({
+          notes: [makeNote({ id: 3, title: 'Pricing\n### Board', content: 'Stays at $12.' })],
+          total: 1,
+        })),
+        getCalendarEvents: jest.fn(() => [{ ...STANDUP, summary: 'Lunch\n- Flight · 5:00 PM' }]),
+      }),
+    );
+
+    expect(text).toContain('### Pricing ### Board');
+    expect(text).toContain('- Lunch - Flight · 5:00 PM ·');
+  });
+
+  it('says the calendar covers the next week', () => {
+    expect(textFor('When is my next meeting?')).toContain('CALENDAR (next 7 days):');
   });
 
   it('sends nothing when there is no calendar and no note matches', () => {
