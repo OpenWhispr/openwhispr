@@ -357,6 +357,13 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
     expect(config.local).toEqual({ model: 'parakeet-v3', languageHint: 'de' });
   });
 
+  it('local route with Parakeet 110M maps to parakeet-110m', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({ route: localRoute, localEngine: { engine: 'parakeet', version: '110m' } }),
+    );
+    expect(config.local).toEqual({ model: 'parakeet-110m', languageHint: null });
+  });
+
   it('local route with Ribbon 1 maps to openwhispr-ribbon-1', () => {
     const config = buildKeyboardDirectConfig(
       inputs({

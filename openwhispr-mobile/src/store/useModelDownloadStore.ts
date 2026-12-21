@@ -128,12 +128,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         [key]: { status: 'completed', progress: 1, error: undefined },
       },
     }));
-    if (
-      key === 'openwhispr-ribbon-1' ||
-      key === 'parakeet-v2' ||
-      key === 'parakeet-v3' ||
-      key === 'parakeet-110m'
-    ) {
+    if (!isLocalCleanupModelKey(key) && parakeetVersionForLocalModelKey(key) !== null) {
       // A completed fast local speech download answers the "faster model available" nudge. The
       // nudge honours the dismissal only while an installed model covers the user's languages.
       useConfigStore

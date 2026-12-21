@@ -20,10 +20,10 @@ struct ParakeetTranscribeOptions: Record {
 // Verified against patched FluidAudio 0.18.5 (scripts/ensure-patched-fluidaudio.js):
 //   - Offline MLModel loading: never calls FluidAudio's download-on-failure loader.
 //   - Ribbon 1 loads as v3 with an 8,198-token vocabulary, so its blank ID follows the
-//     vocabulary; the patch keeps it. Parakeet v2 and v3 keep FluidAudio's own blank ID.
+//     vocabulary; the patch keeps it. Parakeet v2, v3 and the 110M keep FluidAudio's own blank ID.
 //   - Weights live in the App Group (SharedSpeechModels) so the iOS keyboard extension shares them.
 public class ParakeetASRModule: Module {
-  // int8 is the only precision we ship (applies to v3 only; v2 ignores it). One constant so a
+  // int8 is the only precision we ship (applies to v3 only; v2 and the 110M ignore it). One constant so a
   // future int4 experiment is a one-line change across modelSpec/exists/load.
   private static let encoderPrecision: ParakeetEncoderPrecision = .int8
 

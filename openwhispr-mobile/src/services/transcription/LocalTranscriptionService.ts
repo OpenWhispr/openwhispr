@@ -71,7 +71,9 @@ export class LocalTranscriptionService {
             LocalParakeetService.isModelDownloaded('ribbon-1'),
             LocalParakeetService.isModelDownloaded('v2'),
             LocalParakeetService.isModelDownloaded('v3'),
-            LocalParakeetService.isModelDownloaded('110m'),
+            // A native build from before the 110M slot rejects the version; the other models
+            // must stay usable there.
+            LocalParakeetService.isModelDownloaded('110m').catch(() => false),
           ])
         : [false, false, false, false];
 

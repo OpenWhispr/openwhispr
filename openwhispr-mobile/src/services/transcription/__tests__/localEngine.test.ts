@@ -252,6 +252,21 @@ describe('Parakeet 110M', () => {
     });
   });
 
+  it('yields to Parakeet v2 and v3, and runs ahead of Whisper, for English', () => {
+    expect(selectLocalEngine(['en'], only110m({ parakeetV2Downloaded: true }))).toEqual({
+      engine: 'parakeet',
+      version: 'v2',
+    });
+    expect(selectLocalEngine(['en'], only110m({ parakeetV3Downloaded: true }))).toEqual({
+      engine: 'parakeet',
+      version: 'v3',
+    });
+    expect(selectLocalEngine(['en'], only110m({ whisperDownloaded: true }))).toEqual({
+      engine: 'parakeet',
+      version: '110m',
+    });
+  });
+
   it('runs when picked, and falls back once it is deleted', () => {
     expect(
       selectLocalEngine(['en'], all({ parakeet110mDownloaded: true }), 'parakeet-110m'),

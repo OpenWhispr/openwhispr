@@ -203,7 +203,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
       log?(String(format: "transcription refused: available %.0f MB", Self.mb(memory.available)))
       return Self.failLater(.noRoom, completion)
     }
-    // v2 is English only and takes no hint; v3 and Ribbon 1 use it to keep tokens in the language's script.
+    // v2 and the 110M are English only and take no hint; v3 and Ribbon 1 use it to keep tokens in the language's script.
     let supportsLanguageHint = model == .parakeetV3 || model == .ribbon1
     let language = supportsLanguageHint ? DirectLocalLanguage.code(from: languageHint).flatMap { Language(rawValue: $0) } : nil
     // The decoder state's shape follows the model: two LSTM layers, one for the 110M.
@@ -445,7 +445,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     )
   }
 
-  /// The 0.6B vocabularies map token id strings to tokens.
+  /// The vocabularies map token id strings to tokens.
   nonisolated private static func loadVocabulary(_ url: URL) throws -> [Int: String] {
     guard let entries = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: String] else {
       throw CocoaError(.fileReadCorruptFile)
