@@ -180,11 +180,15 @@ export function useCompetitorImport(options?: {
         }
 
         if (!mountedRef.current) {
-          void window.electronAPI?.importerCancel?.();
+          if (result && !result.canceled && result.success) {
+            void window.electronAPI?.importerCancel?.();
+          }
           return;
         }
         if (listsOwnerRef.current !== ownerAtStart) {
-          void window.electronAPI?.importerCancel?.();
+          if (result && !result.canceled && result.success) {
+            void window.electronAPI?.importerCancel?.();
+          }
           setState({ phase: "idle" });
           return;
         }

@@ -595,9 +595,11 @@ export async function parseFirefliesEntries(entries) {
           ? parsed.transcripts
           : Array.isArray(parsed?.meetings)
             ? parsed.meetings
-            : parsed?.data?.transcript
-              ? [parsed.data.transcript]
-              : [parsed];
+            : Array.isArray(parsed?.data?.transcripts)
+              ? parsed.data.transcripts
+              : parsed?.data?.transcript
+                ? [parsed.data.transcript]
+                : [parsed];
 
       for (const meeting of list) {
         const note = parseFirefliesMeetingObject(meeting, fileBase, seenIds);

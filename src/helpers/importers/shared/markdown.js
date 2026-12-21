@@ -111,7 +111,11 @@ export function htmlToMarkdown(html) {
     })
     .replace(/<a(?:\s[^>]*)?\shref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href, label) => {
       const cleanLabel = stripHtmlTags(label).trim();
-      return cleanLabel ? `[${cleanLabel}](${href})` : "";
+      if (!cleanLabel) return "";
+      const safeHref = href.trim();
+      const isSafeScheme =
+        /^(?:https?:|mailto:|#)/i.test(safeHref) || !/^[a-z][a-z0-9+.-]*:/i.test(safeHref);
+      return isSafeScheme ? `[${cleanLabel}](${safeHref})` : cleanLabel;
     })
     .replace(/<(strong|b)(?:\s[^>]*)?>([^<]*(?:<(?!\/\1>)[^<]*)*)<\/\1>/gi, "**$2**")
     .replace(/<(em|i)(?:\s[^>]*)?>([^<]*(?:<(?!\/\1>)[^<]*)*)<\/\1>/gi, "*$2*")
@@ -286,10 +290,10 @@ export function parseSrtOrVtt(rawText, anchorMs = Date.now()) {
     let cueText = rawCue;
     const vttVoice = rawCue.match(VTT_VOICE_TAG_RE);
     if (vttVoice) {
-      speakerName = vttVoice[1].trim();
-      cueText = stripHtmlTags(vttVoice[2]).trim();
+      speakerName = decodeHtmlEntities(vttVoice[1]).trim();
+      cueText = decodeHtmlEntities(stripHtmlTags(vttVoice[2])).trim();
     } else {
-      cueText = stripHtmlTags(rawCue).trim();
+      cueText = decodeHtmlEntities(stripHtmlTags(rawCue)).trim();
       const speakerMatch = cueText.match(/^([^:\n]{1,40}):\s+(\S.*)$/);
       if (speakerMatch && isPlausibleSpeakerLabel(speakerMatch[1])) {
         speakerName = speakerMatch[1].trim();

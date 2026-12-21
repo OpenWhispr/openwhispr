@@ -221,7 +221,9 @@ export async function parseGoogleDocsEntries(entries) {
   return bundle;
 }
 
-const GBOARD_LOCALE_RE = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})+$/;
+// Case-sensitive BCP-47 region/script tags (e.g. `en-US`, `zh-Hans`, `pt-BR`) so
+// lowercase hyphenated shortcuts like `co-op` or `ad-hoc` are never mistaken for locales.
+const GBOARD_LOCALE_RE = /^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|\d{3}))$/;
 
 /**
  * Parse Gboard Personal Dictionary export (`PersonalDictionary.zip` -> `dictionary.txt`).
@@ -249,11 +251,9 @@ export function parseGboardDictionaryText(text) {
       const col0IsLocale = GBOARD_LOCALE_RE.test(col0);
       const col2IsLocale = GBOARD_LOCALE_RE.test(col2);
       if (col2IsLocale && !col0IsLocale) {
-        // Real Gboard v1 format: shortcut\tword\tlocale
         shortcut = col0;
         word = col1;
       } else if (col0IsLocale && !col2IsLocale) {
-        // Legacy format: locale\tword\tshortcut
         word = col1;
         shortcut = col2;
       } else if (hasGboardHeader) {

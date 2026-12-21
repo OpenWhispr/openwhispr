@@ -675,7 +675,18 @@ export function parseGenericFile(
         .replace(/[^a-z0-9]/g, "")
     );
 
+    const isSnippetHeader =
+      headers.length >= 2 &&
+      ["trigger", "shortcut", "abbreviation", "keyword", "from", "find", "name"].includes(
+        headers[0]
+      ) &&
+      ["replacement", "expansion", "phrase", "text", "to", "replace", "content"].includes(
+        headers[1]
+      );
+
+    // Prefer 2-column snippet tables (e.g. `name,content`) before classifying as notes.
     const hasNoteHeaders =
+      !(headers.length === 2 && isSnippetHeader) &&
       headers.some((h) => ["summary", "content", "notes", "transcript", "body"].includes(h)) &&
       headers.some((h) => ["title", "name", "meeting", "meetingtitle", "date"].includes(h));
 
@@ -720,14 +731,6 @@ export function parseGenericFile(
       return bundle;
     }
 
-    const isSnippetHeader =
-      headers.length >= 2 &&
-      ["trigger", "shortcut", "abbreviation", "keyword", "from", "find", "name"].includes(
-        headers[0]
-      ) &&
-      ["replacement", "expansion", "phrase", "text", "to", "replace", "content"].includes(
-        headers[1]
-      );
     const isDictionaryHeader =
       !isSnippetHeader && ["word", "words", "term", "vocabulary"].includes(headers[0]);
     const startRow = isSnippetHeader || isDictionaryHeader ? 1 : 0;

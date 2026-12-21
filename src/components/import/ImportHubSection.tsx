@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Loader2, Sparkles } from "../icons";
 import { Button } from "../ui/button";
 import { SectionHeader, SettingsPanel, SettingsPanelRow, SettingsRow } from "../ui/SettingsSection";
-import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { getCachedPlatform } from "../../utils/platform";
 import { IMPORT_SOURCES, type ImportSourceCategory } from "../../helpers/importers/types";
 import ImportPreviewDialog from "./ImportPreviewDialog";
@@ -119,101 +119,104 @@ export default function ImportHubSection({
             {t("settings.competitorImport.tabs.notes")}
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value={category} className="mt-4">
+          <SettingsPanel>
+            {visibleSources.map((source) => {
+              const isDetected = detectedSet.has(source.id);
+              const hasDirectAuto =
+                "directAutoImport" in source && source.directAutoImport === true;
+              const canAutoImport = isDetected || hasDirectAuto;
+              const isFileOrDir = source.pickerMode === "fileOrDir";
+              const showDualDesktopPickers = isFileOrDir && !isMac;
+
+              return (
+                <SettingsPanelRow key={source.id}>
+                  <SettingsRow
+                    label={t(`settings.competitorImport.sources.${source.id}.name`)}
+                    description={
+                      isDetected ? (
+                        <>
+                          <span className="me-1.5 inline-flex h-4 items-center rounded-full bg-surface-secondary px-1.5 align-middle text-[10px] font-medium text-primary/80">
+                            {t("settings.competitorImport.detectedBadge")}
+                          </span>
+                          {t(`settings.competitorImport.sources.${source.id}.howTo`)}
+                        </>
+                      ) : (
+                        t(`settings.competitorImport.sources.${source.id}.howTo`)
+                      )
+                    }
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {canAutoImport && (
+                        <Button
+                          variant="default"
+                          size="sm"
+                          className="h-7 gap-1.5 text-xs"
+                          disabled={picking !== null}
+                          onClick={() => void startImport(source.id, "auto")}
+                        >
+                          {isBusyButton(source.id, "auto") && (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          )}
+                          <span>{t("settings.competitorImport.autoImport")}</span>
+                        </Button>
+                      )}
+                      {showDualDesktopPickers ? (
+                        <>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1.5 text-xs"
+                            disabled={picking !== null}
+                            onClick={() => void startImport(source.id, "pick", true)}
+                          >
+                            {isBusyButton(source.id, "pick", true) && (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            )}
+                            <span>{t("settings.competitorImport.chooseFolder")}</span>
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1.5 text-xs"
+                            disabled={picking !== null}
+                            onClick={() => void startImport(source.id, "pick", false)}
+                          >
+                            {isBusyButton(source.id, "pick", false) && (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            )}
+                            <span>{t("settings.competitorImport.chooseFile")}</span>
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 gap-1.5 text-xs"
+                          disabled={picking !== null}
+                          onClick={() => void startImport(source.id, "pick", false)}
+                        >
+                          {isBusyButton(source.id, "pick", false) && (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          )}
+                          <span>
+                            {source.pickerMode === "directory"
+                              ? t("settings.competitorImport.chooseFolder")
+                              : isFileOrDir
+                                ? t("settings.competitorImport.chooseFileOrFolder")
+                                : t("settings.competitorImport.chooseFile")}
+                          </span>
+                        </Button>
+                      )}
+                    </div>
+                  </SettingsRow>
+                </SettingsPanelRow>
+              );
+            })}
+          </SettingsPanel>
+        </TabsContent>
       </Tabs>
-
-      <SettingsPanel>
-        {visibleSources.map((source) => {
-          const isDetected = detectedSet.has(source.id);
-          const hasDirectAuto = "directAutoImport" in source && source.directAutoImport === true;
-          const canAutoImport = isDetected || hasDirectAuto;
-          const isFileOrDir = source.pickerMode === "fileOrDir";
-          const showDualDesktopPickers = isFileOrDir && !isMac;
-
-          return (
-            <SettingsPanelRow key={source.id}>
-              <SettingsRow
-                label={t(`settings.competitorImport.sources.${source.id}.name`)}
-                description={
-                  isDetected ? (
-                    <>
-                      <span className="me-1.5 inline-flex h-4 items-center rounded-full bg-surface-secondary px-1.5 align-middle text-[10px] font-medium text-primary/80">
-                        {t("settings.competitorImport.detectedBadge")}
-                      </span>
-                      {t(`settings.competitorImport.sources.${source.id}.howTo`)}
-                    </>
-                  ) : (
-                    t(`settings.competitorImport.sources.${source.id}.howTo`)
-                  )
-                }
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {canAutoImport && (
-                    <Button
-                      variant="default"
-                      size="sm"
-                      className="h-7 gap-1.5 text-xs"
-                      disabled={picking !== null}
-                      onClick={() => void startImport(source.id, "auto")}
-                    >
-                      {isBusyButton(source.id, "auto") && (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      )}
-                      <span>{t("settings.competitorImport.autoImport")}</span>
-                    </Button>
-                  )}
-                  {showDualDesktopPickers ? (
-                    <>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 gap-1.5 text-xs"
-                        disabled={picking !== null}
-                        onClick={() => void startImport(source.id, "pick", true)}
-                      >
-                        {isBusyButton(source.id, "pick", true) && (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        )}
-                        <span>{t("settings.competitorImport.chooseFolder")}</span>
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 gap-1.5 text-xs"
-                        disabled={picking !== null}
-                        onClick={() => void startImport(source.id, "pick", false)}
-                      >
-                        {isBusyButton(source.id, "pick", false) && (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        )}
-                        <span>{t("settings.competitorImport.chooseFile")}</span>
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 gap-1.5 text-xs"
-                      disabled={picking !== null}
-                      onClick={() => void startImport(source.id, "pick", false)}
-                    >
-                      {isBusyButton(source.id, "pick", false) && (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      )}
-                      <span>
-                        {source.pickerMode === "directory"
-                          ? t("settings.competitorImport.chooseFolder")
-                          : isFileOrDir
-                            ? t("settings.competitorImport.chooseFileOrFolder")
-                            : t("settings.competitorImport.chooseFile")}
-                      </span>
-                    </Button>
-                  )}
-                </div>
-              </SettingsRow>
-            </SettingsPanelRow>
-          );
-        })}
-      </SettingsPanel>
 
       <ImportPreviewDialog
         state={state}

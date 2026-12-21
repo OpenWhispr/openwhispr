@@ -96,9 +96,6 @@ export async function getCompetitorCandidatePaths({
       path.join(homeDir, ".local", "bin", "aqua"),
       path.join(homeDir, ".aqua", "bin", "aqua")
     );
-    for (const dir of pathDirs) {
-      candidates["aqua-voice"].push(path.join(dir, aquaExe));
-    }
     candidates["wispr-flow"].push(
       path.join(homeDir, "Library", "Application Support", "Wispr Flow", "flow.sqlite")
     );
@@ -135,6 +132,10 @@ export async function getCompetitorCandidatePaths({
       path.join(homeDir, ".config", "superwhisper"),
       path.join(homeDir, "superwhisper")
     );
+  }
+
+  for (const dir of pathDirs) {
+    candidates["aqua-voice"].push(path.join(dir, aquaExe));
   }
 
   return candidates;

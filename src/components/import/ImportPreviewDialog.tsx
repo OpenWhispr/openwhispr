@@ -192,7 +192,7 @@ export default function ImportPreviewDialog({
                   aria-hidden="true"
                   className={
                     checked
-                      ? "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded bg-brand-solid text-white"
+                      ? "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded bg-brand-solid text-on-solid"
                       : "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border border-default bg-surface-primary"
                   }
                 >
@@ -222,7 +222,7 @@ export default function ImportPreviewDialog({
                     </span>
                   )}
                   {row.samples.length > 0 && (
-                    <span className="mt-1 block truncate text-[11px] text-secondary/70">
+                    <span dir="auto" className="mt-1 block truncate text-[11px] text-secondary/70">
                       {row.samples.join(", ")}
                     </span>
                   )}

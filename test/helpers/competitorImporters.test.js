@@ -1020,4 +1020,41 @@ test("PR audit regression fixes: Gboard v1 columns, explicit ms durations, Notio
   );
   const mwSegs = JSON.parse(mw.notes[0].transcript);
   assert.ok(mwSegs[1].timestamp > mwSegs[0].timestamp);
+
+  // 9. Windows Aqua Voice PATH detection works when Aqua Voice is installed.
+  const { detectInstalledApps } =
+    await import("../../src/helpers/importers/detectInstalledApps.js");
+  const winDetected = await detectInstalledApps({
+    platform: "win32",
+    homeDir: "C:\\Users\\demo",
+    env: {
+      LOCALAPPDATA: "C:\\Users\\demo\\AppData\\Local",
+      PATH: "C:\\Tools\\bin;C:\\Windows\\System32",
+    },
+    existsSync: (p) => p.endsWith("Aqua Voice") || p.toLowerCase().endsWith("aqua.exe"),
+    statSync: () => ({ isFile: () => true }),
+  });
+  assert.ok(winDetected.some((d) => d.sourceId === "aqua-voice"));
+
+  // 10. Gboard v1 hyphenated shortcuts with 2-letter or empty locale keep shortcut in col0.
+  const gboardHyphen = parseGboardDictionaryText(
+    "# Gboard Dictionary version:1\nco-op\tcooperative\ten\nad-hoc\tad hoc meeting\t\n"
+  );
+  assert.deepEqual(gboardHyphen.snippets, [
+    { trigger: "co-op", replacement: "cooperative" },
+    { trigger: "ad-hoc", replacement: "ad hoc meeting" },
+  ]);
+
+  // 11. Generic 2-column `name,content` CSV maps to snippets rather than notes.
+  const genSnipCsv = parseGenericFile("snippets.csv", "name,content\nsig,Best regards\n");
+  assert.equal(genSnipCsv.snippets.length, 1);
+  assert.equal(genSnipCsv.notes.length, 0);
+
+  // 12. htmlToMarkdown strips javascript: links and parseSrtOrVtt decodes HTML entities.
+  const { parseSrtOrVtt } = await import("../../src/helpers/importers/shared/markdown.js");
+  assert.equal(htmlToMarkdown('<a href="javascript:alert(1)">Click</a>').markdown, "Click");
+  const vttSegs = parseSrtOrVtt(
+    "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Alice>R&amp;D &lt;team&gt;</v>\n"
+  );
+  assert.equal(vttSegs[0].text, "R&D <team>");
 });

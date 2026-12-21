@@ -977,9 +977,11 @@ export async function initializeNotesTree(): Promise<void> {
  * that were already opened earlier in the session.
  */
 export async function reloadNotesAfterImport() {
+  const accountGen = accountGeneration;
   invalidateKeyedLoadGenerations(containerLoadGenerations);
   containerLoadsInFlight.clear();
   const [spaces, folders] = await Promise.all([loadSpaces(), loadFolders()]);
+  if (accountGen !== accountGeneration) return;
   const validKeys = new Set<string>([
     ...spaces.map((s) => spaceContainerKey(s.id)),
     ...folders.map((f) => folderContainerKey(f.id)),
