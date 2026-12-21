@@ -1838,11 +1838,13 @@ private func checkOptionsButton(_ checks: inout TouchChecks) {
     button.menu?.children.count == 1 && button.menu?.children.first is UIDeferredMenuElement
   )
   let elements = keyboard.touchTestOptionsMenuElements()
+  let typingSubmenus = (elements.count > 2 ? (elements[2] as? UIMenu)?.children : nil) ?? []
   checks.check(
-    "options menu: Tone, Translate to, Keyboard Settings… (got \(elements.map(\.title)))",
-    elements.count == 3 && elements[0] is UIMenu
+    "options menu: Style, Translate to, Language & Keyboard Layout, Keyboard Settings… (got \(elements.map(\.title)))",
+    elements.count == 4 && elements[0] is UIMenu
       && (elements[1] as? UIMenu)?.title == "Translate to"
-      && (elements[2] as? UIAction)?.title == "Keyboard Settings…"
+      && typingSubmenus.map(\.title) == ["Language", "Keyboard Layout"]
+      && (elements[3] as? UIAction)?.title == "Keyboard Settings…"
   )
   func translateRows() -> [UIMenuElement] {
     let opened = keyboard.touchTestOptionsMenuElements()

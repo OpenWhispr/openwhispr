@@ -3600,9 +3600,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let settings = UIAction(title: "Keyboard Settings…") { [weak self] _ in
       self?.openKeyboardSettings()
     }
+    reloadTypingSettings()
+    let typingGroup = UIMenu(
+      options: .displayInline,
+      children: [makeTypingLanguageSubmenu(), makeTypingLayoutSubmenu()]
+    )
     return [
       makeStyleMenu(style),
       makeTranslateMenu(translation, activeRule: style.effectiveActiveRule ?? style.activeRule),
+      typingGroup,
       settings,
     ]
   }
@@ -4271,15 +4277,30 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return button
   }
 
-  func typingLanguageMenu() -> UIMenu {
+  private var activeTypingLanguageTitle: String {
+    if typingSettings.swissFrenchKeys { return "Français (Suisse)" }
+    if !typingSettings.typingHelpEnabled { return "Other" }
+    switch typingSettings.language {
+    case .english: return "English"
+    case .german: return "Deutsch"
+    case .spanish: return "Español"
+    case .french: return "Français"
+    }
+  }
+
+  private var activeTypingLayoutTitle: String {
+    switch typingSettings.layout {
+    case .qwerty: return "QWERTY"
+    case .qwertz: return "QWERTZ"
+    case .qwertzWithoutUmlauts: return "QWERTZ (no umlaut keys)"
+    case .azerty: return "AZERTY"
+    }
+  }
+
+  private func makeTypingLanguageActions() -> [UIAction] {
     let languages: [(TypingLanguage, String)] = [
       (.english, "English"), (.german, "Deutsch"), (.spanish, "Español"), (.french, "Français"),
     ]
-    var layouts: [(KeyLayoutKind, String)] = [(.qwerty, "QWERTY"), (.qwertz, "QWERTZ"), (.azerty, "AZERTY")]
-    // Only German has umlaut keys to leave out.
-    if typingSettings.language == .german || typingSettings.layout == .qwertzWithoutUmlauts {
-      layouts.insert((.qwertzWithoutUmlauts, "QWERTZ (no umlaut keys)"), at: 2)
-    }
     let hasHelp = typingSettings.typingHelpEnabled
     var languageActions = languages.map { language, title in
       UIAction(title: title, state: hasHelp && language == typingSettings.language ? .on : .off) { [weak self] _ in
@@ -4297,11 +4318,50 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         self?.pickOtherTypingLanguage()
       }
     )
-    let layoutActions = layouts.map { layout, title in
+    return languageActions
+  }
+
+  private func makeTypingLayoutActions() -> [UIAction] {
+    var layouts: [(KeyLayoutKind, String)] = [(.qwerty, "QWERTY"), (.qwertz, "QWERTZ"), (.azerty, "AZERTY")]
+    // Only German has umlaut keys to leave out.
+    if typingSettings.language == .german || typingSettings.layout == .qwertzWithoutUmlauts {
+      layouts.insert((.qwertzWithoutUmlauts, "QWERTZ (no umlaut keys)"), at: 2)
+    }
+    return layouts.map { layout, title in
       UIAction(title: title, state: layout == typingSettings.layout ? .on : .off) { [weak self] _ in
         self?.pickKeyLayout(layout)
       }
     }
+  }
+
+  private func makeTypingLanguageSubmenu() -> UIMenu {
+    let icon = UIImage(systemName: "globe")
+    if #available(iOS 16.0, *) {
+      return UIMenu(
+        title: "Language",
+        subtitle: activeTypingLanguageTitle,
+        image: icon,
+        children: makeTypingLanguageActions()
+      )
+    }
+    return UIMenu(title: "Language", image: icon, children: makeTypingLanguageActions())
+  }
+
+  private func makeTypingLayoutSubmenu() -> UIMenu {
+    let icon = UIImage(systemName: "keyboard")
+    if #available(iOS 16.0, *) {
+      return UIMenu(
+        title: "Keyboard Layout",
+        subtitle: activeTypingLayoutTitle,
+        image: icon,
+        children: makeTypingLayoutActions()
+      )
+    }
+    return UIMenu(title: "Keyboard Layout", image: icon, children: makeTypingLayoutActions())
+  }
+
+  func typingLanguageMenu() -> UIMenu {
+    let hasHelp = typingSettings.typingHelpEnabled
     let aids: [(String, String, Bool)] = [
       ("Swipe typing", TypingSettings.swipeKey, typingSettings.swipeEnabled),
       ("Smart key targets", TypingSettings.smartTargetsKey, typingSettings.smartTargetsEnabled),
@@ -4313,8 +4373,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       }
     }
     return UIMenu(title: "Typing", options: .displayInline, children: [
-      UIMenu(title: "", options: .displayInline, children: languageActions),
-      UIMenu(title: "", options: .displayInline, children: layoutActions),
+      UIMenu(title: "", options: .displayInline, children: makeTypingLanguageActions()),
+      UIMenu(title: "", options: .displayInline, children: makeTypingLayoutActions()),
       // The switches have nothing to switch without typing help.
       UIMenu(title: "", options: .displayInline, children: hasHelp ? aidActions : []),
     ])
