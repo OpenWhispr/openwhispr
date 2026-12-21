@@ -4736,7 +4736,9 @@
     "createMenu": {
       "note": "Note",
       "assistantChat": "Assistant chat",
-      "chooseType": "Choose what to create"
+      "chooseType": "Choose what to create",
+      "createFailed": "Couldn't create note",
+      "createFailedDescription": "OpenWhispr couldn't save the new note. Please try again."
     },
     "editor": {
       "untitled": "Untitled",
@@ -4948,6 +4950,7 @@
     },
     "upload": {
       "title": "Upload Audio",
+      "fonadaLanguage": "Transcription language",
       "using": "Using {{model}}",
       "dropOrBrowse": "Drop an audio or video file, or click to browse",
       "supportedFormats": "MP3, WAV, M4A, MP4, MOV and most other audio or video formats",
@@ -5872,6 +5875,8 @@
       "cancelProcessing": "Cancel processing"
     },
     "commandMenu": {
+      "pauseMic": "Pause microphone",
+      "resumeMic": "Resume microphone",
       "stopListening": "Stop listening",
       "startListening": "Start listening",
       "hideForNow": "Hide for now",

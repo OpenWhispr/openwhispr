@@ -56,6 +56,8 @@ async function transcribeOpenRouterChunks({
   onProgress,
   signal,
   segmentSeconds = OPENROUTER_CHUNK_SECONDS,
+  audioBitrate = PIECE_BITRATE,
+  minimumIntervalMs = 0,
   retryDelayMs = chunkRetryDelayMs,
   attemptTimeoutMs = CLOUD_UPLOAD_TIMEOUT_MS,
 }) {
@@ -66,7 +68,7 @@ async function transcribeOpenRouterChunks({
     onProgress?.({ stage: "splitting", chunksTotal: 0, chunksCompleted: 0 });
     const { chunkPaths, chunkOffsets, durationSeconds } = await split(inputPath, chunkDir, {
       segmentDuration: segmentSeconds,
-      audioBitrate: PIECE_BITRATE,
+      audioBitrate,
       audioOnly: true,
       snapToSilence: true,
       signal,
@@ -114,6 +116,7 @@ async function transcribeOpenRouterChunks({
       // No piece starts once the upload is cancelled, even over a transport
       // that has not yet noticed the signal.
       signal?.throwIfAborted();
+      if (index > 0 && minimumIntervalMs > 0) await abortableSleep(minimumIntervalMs, signal);
       try {
         const { text } = await transcribeWithRetries(pieces[index]);
         // ElevenLabs Scribe answers a silent piece with "[pause]" instead of nothing.

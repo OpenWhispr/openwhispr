@@ -137,6 +137,7 @@ const DEFAULT_CLOUD_TRANSCRIPTION_PROVIDER = "openai";
 
 export const TRANSCRIPTION_POLICY_PROVIDER_IDS = [
   ...modelRegistryData.transcriptionProviders.map((provider) => provider.id),
+  "fonadalabs",
   "custom",
 ] as const;
 
@@ -166,7 +167,7 @@ const MEETING_TRANSCRIPTION_POLICY_CATALOG = {
     .filter(
       (provider) =>
         MEETING_STREAMING_PROVIDER_IDS.includes(provider.id) &&
-        provider.models.some((model) => model.streaming)
+        (provider.id === "fonadalabs" || provider.models.some((model) => model.streaming))
     )
     .map((provider) => provider.id),
 };
@@ -1574,6 +1575,7 @@ export interface SettingsState
   setGroqApiKey: (key: string) => void;
   setXaiApiKey: (key: string) => void;
   setMistralApiKey: (key: string) => void;
+  setFonadalabsApiKey: (key: string) => void;
   setSarvamApiKey: (key: string) => void;
   setOpenrouterApiKey: (key: string) => void;
   setCortiClientId: (key: string) => void;
@@ -1841,6 +1843,7 @@ function debouncedPersistToEnv() {
 }
 
 const SECRET_IPC_SAVERS = {
+  fonadalabsApiKey: "saveFonadalabsKey",
   openai: "saveOpenAIKey",
   anthropic: "saveAnthropicKey",
   gemini: "saveGeminiKey",
@@ -1924,6 +1927,7 @@ const STALE_SECRET_LOCALSTORAGE_KEYS = [
   "groqApiKey",
   "xaiApiKey",
   "mistralApiKey",
+  "fonadalabsApiKey",
   "sarvamApiKey",
   "openrouterApiKey",
   "cortiClientId",
@@ -1996,6 +2000,7 @@ function writeSecret(storeKey: string, saver: SecretProvider, value: unknown, sa
 }
 
 registerSecretGetter("selfHostedSttHeaders", "selfHostedSttHeaders");
+registerSecretGetter("fonadalabsApiKey", "fonadalabsApiKey");
 
 export const MAX_TRANSLATION_TARGETS = 5;
 
@@ -2060,6 +2065,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   groqApiKey: "",
   xaiApiKey: "",
   mistralApiKey: "",
+  fonadalabsApiKey: "",
   sarvamApiKey: "",
   openrouterApiKey: "",
   cortiClientId: "",
@@ -2762,6 +2768,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     setStringSetting(SARVAM_MODE_KEYS[context], resolveSarvamMode(mode)),
   setSarvamApiKey: createSecretSetter("sarvamApiKey", "sarvam"),
   setMistralApiKey: createSecretSetter("mistralApiKey", "mistral"),
+  setFonadalabsApiKey: createSecretSetter("fonadalabsApiKey", "fonadalabsApiKey"),
   setOpenrouterApiKey: createSecretSetter("openrouterApiKey", "openrouter"),
   setCortiClientId: createSecretSetter("cortiClientId", "cortiClientId"),
   setCortiClientSecret: createSecretSetter("cortiClientSecret", "cortiClientSecret"),
@@ -3290,6 +3297,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (keys.groqApiKey !== undefined) s.setGroqApiKey(keys.groqApiKey);
     if (keys.xaiApiKey !== undefined) s.setXaiApiKey(keys.xaiApiKey);
     if (keys.mistralApiKey !== undefined) s.setMistralApiKey(keys.mistralApiKey);
+    if (keys.fonadalabsApiKey !== undefined) s.setFonadalabsApiKey(keys.fonadalabsApiKey);
     if (keys.sarvamApiKey !== undefined) s.setSarvamApiKey(keys.sarvamApiKey);
     if (keys.openrouterApiKey !== undefined) s.setOpenrouterApiKey(keys.openrouterApiKey);
     if (keys.cortiClientId !== undefined) s.setCortiClientId(keys.cortiClientId);
@@ -4576,6 +4584,7 @@ export async function initializeSettings(): Promise<void> {
         groq,
         xai,
         mistral,
+        fonadalabs,
         sarvam,
         openrouter,
         cortiClientId,
@@ -4607,6 +4616,7 @@ export async function initializeSettings(): Promise<void> {
         window.electronAPI.getGroqKey?.(),
         window.electronAPI.getXaiKey?.(),
         window.electronAPI.getMistralKey?.(),
+        window.electronAPI.getFonadalabsKey?.(),
         window.electronAPI.getSarvamKey?.(),
         window.electronAPI.getOpenrouterKey?.(),
         window.electronAPI.getCortiClientId?.(),
@@ -4642,6 +4652,7 @@ export async function initializeSettings(): Promise<void> {
         groqApiKey: groq || "",
         xaiApiKey: xai || "",
         mistralApiKey: mistral || "",
+        fonadalabsApiKey: fonadalabs || "",
         sarvamApiKey: sarvam || "",
         openrouterApiKey: openrouter || "",
         cortiClientId: cortiClientId || "",

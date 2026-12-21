@@ -16,6 +16,7 @@ export const MEETING_STREAMING_PROVIDER_IDS = [
   "corti",
   "tinfoil",
   "zoom",
+  "fonadalabs",
   "sarvam",
   "elevenlabs",
 ];

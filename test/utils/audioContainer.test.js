@@ -3,12 +3,15 @@ const assert = require("node:assert/strict");
 
 // The .ts import is stripped by tsx, which `npm test` loads via --import.
 
-const load = () => import("../../src/utils/audioContainer.ts");
+const load = async () => {
+  const module = await import("../../src/utils/audioContainer.ts");
+  return module.default ?? module;
+};
 
 const readAscii = (view, offset, length) =>
   Array.from({ length }, (_, i) => String.fromCharCode(view.getUint8(offset + i))).join("");
 
-test("only the custom provider re-encodes, and only for containers a WAV/MP3/FLAC backend refuses", async () => {
+test("Custom and FonadaLabs re-encode unsupported containers to WAV", async () => {
   const { needsWavConversion } = await load();
 
   assert.equal(needsWavConversion("custom", "audio/webm;codecs=opus"), true);
@@ -24,6 +27,8 @@ test("only the custom provider re-encodes, and only for containers a WAV/MP3/FLA
   assert.equal(needsWavConversion("custom", "audio/x-wav"), false);
   assert.equal(needsWavConversion("custom", "audio/mpeg"), false);
   assert.equal(needsWavConversion("custom", "audio/flac"), false);
+  assert.equal(needsWavConversion("fonadalabs", "audio/webm;codecs=opus"), true);
+  assert.equal(needsWavConversion("fonadalabs", "audio/wav"), false);
 
   // Built-in providers accept Opus today; leaving them alone keeps uploads small.
   for (const provider of ["openai", "groq", "mistral", "xai", "gemini", "corti", "tinfoil"]) {

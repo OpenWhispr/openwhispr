@@ -1757,6 +1757,11 @@ export const useAudioRecording = (toast, options = {}) => {
     partialTranscript,
     startRecording: performStartRecording,
     stopRecording: performStopRecording,
+    toggleDictationMic: () => {
+      const track = audioManagerRef.current?.mediaRecorder?.stream?.getAudioTracks()[0];
+      if (track) track.enabled = !track.enabled;
+      return track?.enabled === false;
+    },
     cancelRecording,
     cancelProcessing,
     toggleListening,

@@ -333,10 +333,10 @@ export default function NoteEditor({
   );
   const recordingRefusal = meetingRecordingRefusal(usePolicySnapshot());
   const recordingChoiceRefusal = useTranscriptionChoiceRefusal("meeting");
-  // An upload's transcription lives in its transcript, so until the user writes
-  // notes it opens there rather than on an empty "Your notes".
+  // Recordings and uploads store speech in transcript. Open it when the note
+  // body is empty so a completed recording does not appear blank.
   const opensOnTranscript =
-    note.note_type === "upload" && !!note.transcript && !note.content.trim();
+    !!note.transcript && !note.content.trim();
   const defaultViewMode: MeetingViewMode = enhancement
     ? "enhanced"
     : opensOnTranscript
@@ -399,6 +399,7 @@ export default function NoteEditor({
     dismissConnectionStartFailure();
     clearPendingSummaryForNote(note.id);
     markNoteEdited(note.id);
+    setSelectedViewMode("transcript");
     onStartRecording();
   };
   const handleRetryConnection = (): void => {

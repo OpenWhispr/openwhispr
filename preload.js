@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 // inlined here; keep them in sync with the BYOK_API_KEYS manifest in
 // src/config/secretKeys.js (the main process derives its plumbing from that).
 const BYOK_KEY_BRIDGES = [
+  { base: "fonadalabs", get: "getFonadalabsKey", save: "saveFonadalabsKey" },
   { base: "openai", get: "getOpenAIKey", save: "saveOpenAIKey" },
   { base: "anthropic", get: "getAnthropicKey", save: "saveAnthropicKey" },
   { base: "gemini", get: "getGeminiKey", save: "saveGeminiKey" },

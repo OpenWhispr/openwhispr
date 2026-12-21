@@ -12385,6 +12385,10 @@ class IPCHandlers {
     };
 
     const attachMeetingStreamingHandlers = (streaming, win, source) => {
+      if (meetingConnectionOptions?.provider === "fonadalabs-realtime") {
+        streaming.onDiagnostics = (details) =>
+          debugLogger.info("FonadaLabs note recording", details);
+      }
       // Deepgram's audio range can begin before its first spoken word.
       const timestampIsSpeechStart = !(streaming instanceof DeepgramStreaming);
       const send = (channel, data) => {
@@ -18868,6 +18872,7 @@ class IPCHandlers {
               }
               const url = new URL(route.endpoint);
               const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined;
+              const isFonadaLabs = route.provider === "fonadalabs";
               const { text, warning, failedChunks, totalChunks } = await transcribeOpenRouterChunks(
                 {
                   inputPath: sourcePath,
@@ -18877,7 +18882,12 @@ class IPCHandlers {
                       fs.readFileSync(chunkPath),
                       path.basename(chunkPath),
                       "audio/mpeg",
-                      { model: route.model }
+                      isFonadaLabs
+                        ? {
+                            language_id:
+                              route.language && route.language !== "auto" ? route.language : "hi",
+                          }
+                        : { model: route.model }
                     );
                     const data = await postMultipart(url, body, boundary, headers, {
                       signal: attemptSignal,
@@ -18902,6 +18912,11 @@ class IPCHandlers {
                   onProgress: (payload) =>
                     event.sender.send("upload-transcription-progress", payload),
                   signal,
+                  ...(isFonadaLabs && {
+                    segmentSeconds: 240,
+                    audioBitrate: "64k",
+                    minimumIntervalMs: 6500,
+                  }),
                 }
               );
               return {
@@ -19113,6 +19128,27 @@ class IPCHandlers {
             const audioBuffer = fs.readFileSync(realByok);
             const contentType = providerContentType(realByok);
             const fileName = path.basename(realByok);
+
+            if (route.provider === "fonadalabs") {
+              const { body, boundary } = buildMultipartBody(audioBuffer, fileName, contentType, {
+                language_id: route.language && route.language !== "auto" ? route.language : "hi",
+              });
+              const data = await postMultipart(
+                new URL("https://api.fonada.ai/v3/asr/transcribe"),
+                body,
+                boundary,
+                { Authorization: `Bearer ${apiKey}` },
+                { signal }
+              );
+              if (data.statusCode !== 200) {
+                throw providerHttpError({
+                  ...providerErrorContext,
+                  status: data.statusCode,
+                  body: data.data,
+                });
+              }
+              return { success: true, text: data.data?.text || "" };
+            }
 
             // mistral/xai have no OpenAI-compatible endpoint — talk to them
             // directly; everything else consumes the route endpoint as-is.

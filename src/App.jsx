@@ -176,6 +176,13 @@ export default function App() {
     }
   }, [setWindowInteractivity]);
 
+  const fonadaDictation = useSettingsStore(
+    (s) =>
+      !s.useLocalWhisper &&
+      s.cloudTranscriptionMode === "byok" &&
+      s.cloudTranscriptionProvider === "fonadalabs"
+  );
+  const [micPaused, setMicPaused] = useState(false);
   const recording = useAudioRecording(toast, {
     onToggle: handleDictationToggle,
     onDemoEvent: publishOnboardingDemoEvent,
@@ -196,6 +203,9 @@ export default function App() {
     cancelProcessing,
     getAudioLevel,
   } = recording;
+  useEffect(() => {
+    if (!isRecording) setMicPaused(false);
+  }, [isRecording]);
   const isVisuallyProcessing = isProcessing || isPreparing || isStopping;
 
   const liveTranscript = useLiveTranscriptPanel({
@@ -628,6 +638,12 @@ export default function App() {
           />
           {!panelMounted && isCommandMenuOpen && (
             <PillCommandMenu
+              micPaused={micPaused}
+              onToggleMic={
+                fonadaDictation && isRecording
+                  ? () => setMicPaused(recording.toggleDictationMic())
+                  : undefined
+              }
               buttonRef={buttonRef}
               align={voicePillPopoverAlign}
               isRecording={isRecording}

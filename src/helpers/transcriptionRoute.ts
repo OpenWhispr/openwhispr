@@ -102,7 +102,7 @@ export function uploadsInChunks(route: TranscriptionRoute): boolean {
   return (
     route.transport === "http-batch" &&
     route.provider !== "self-hosted" &&
-    isOpenRouterEndpoint(route.endpoint)
+    (route.provider === "fonadalabs" || isOpenRouterEndpoint(route.endpoint))
   );
 }
 
@@ -214,7 +214,7 @@ export type TranscriptionRoute =
     }
   | {
       transport: "http-batch";
-      provider: "self-hosted" | "custom" | "openai" | "groq" | "openrouter";
+      provider: "self-hosted" | "custom" | "openai" | "groq" | "openrouter" | "fonadalabs";
       endpoint: string;
       model: string | null;
       auth: { scheme: "bearer" | "azure-api-key" | "none"; keyRef: string | null };
@@ -385,6 +385,7 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
   if (provider === "assemblyai") return "universal-3-6-pro";
   if (provider === "openrouter") return "mistralai/voxtral-mini-transcribe-3-0";
   if (provider === "zoom") return ZOOM_SCRIBE_DEFAULT_MODEL;
+  if (provider === "fonadalabs") return "kapture_v3_1";
   return "gpt-transcribe";
 }
 
@@ -519,6 +520,18 @@ export function resolveTranscriptionRoute({
   const provider = s.cloudTranscriptionProvider || "openai";
   const model = resolveByokModel(provider, request?.model ?? s.cloudTranscriptionModel);
   const language = getProviderLanguageHint(provider, requestedLanguage);
+
+  if (provider === "fonadalabs") {
+    return {
+      transport: "http-batch",
+      provider,
+      endpoint: "https://api.fonada.ai/v3/asr/transcribe",
+      model: "kapture_v3_1",
+      language: language || "auto",
+      sizeCapBytes: BYOK_FILE_SIZE_LIMIT,
+      auth: { scheme: "bearer", keyRef: "fonadalabs" },
+    };
+  }
 
   if (provider === "tinfoil" || provider === "mistral" || provider === "xai") {
     return {

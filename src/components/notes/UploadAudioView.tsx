@@ -84,6 +84,7 @@ import { MAX_SPEAKER_COUNT } from "../../constants/speakerDetection.json";
 import BatchQueueView from "./BatchQueueView";
 import { generateNoteTitle } from "../../utils/generateTitle";
 import { getBaseLanguageCode } from "../../utils/languageSupport";
+import languageRegistry from "../../config/languageRegistry.json";
 import {
   isAudioFeatureAllowed,
   isAudioFeatureDenied,
@@ -114,6 +115,19 @@ const CLOUD_FREE_MAX_FILE_SIZE = 25 * 1024 * 1024; // 25 MB — free plan cloud 
 const CLOUD_PRO_MAX_FILE_SIZE = 500 * 1024 * 1024; // 500 MB — pro plan cloud limit
 
 const MAX_BATCH_URLS = 50;
+const FONADA_UPLOAD_LANGUAGES = new Set([
+  "bn",
+  "en",
+  "gu",
+  "hi",
+  "kn",
+  "ml",
+  "mr",
+  "or",
+  "pa",
+  "ta",
+  "te",
+]);
 
 // Every action on this page: the brand pill for the next step, a ghost pill beside it.
 const PRIMARY_ACTION_CLASS = "rounded-full px-5 font-medium";
@@ -308,6 +322,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       groqApiKey: settings.groqApiKey,
       xaiApiKey: settings.xaiApiKey,
       mistralApiKey: settings.mistralApiKey,
+      fonadalabsApiKey: settings.fonadalabsApiKey,
       sarvamApiKey: settings.sarvamApiKey,
       geminiApiKey: settings.geminiApiKey,
       tinfoilApiKey: settings.tinfoilApiKey,
@@ -325,6 +340,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     groqApiKey,
     xaiApiKey,
     mistralApiKey,
+    fonadalabsApiKey,
     sarvamApiKey,
     geminiApiKey,
     tinfoilApiKey,
@@ -374,6 +390,14 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   const cortiEnvironment = useSettingsStore((s) => s.cortiEnvironment);
   const cortiTenant = useSettingsStore((s) => s.cortiTenant);
   const preferredLanguage = useSettingsStore((s) => s.preferredLanguage);
+  const [fonadaUploadLanguage, setFonadaUploadLanguage] = useState(() => {
+    const saved = localStorage.getItem("fonadaUploadLanguage");
+    return saved && saved !== "auto" ? saved : "hi";
+  });
+  const isFonadaUpload = !useLocalWhisper && cloudTranscriptionProvider === "fonadalabs";
+  useEffect(() => {
+    localStorage.setItem("fonadaUploadLanguage", fonadaUploadLanguage);
+  }, [fonadaUploadLanguage]);
   const enterpriseSetupMode = useSettingsStore((s) => s.enterpriseSetupMode);
   const managedNoteFormatting = useManagedScopeResolution("noteFormatting", enterpriseSetupMode);
   const noteFormatting = useSettingsStore(
@@ -548,6 +572,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
                 groqApiKey,
                 xaiApiKey,
                 mistralApiKey,
+                fonadalabsApiKey,
                 sarvamApiKey,
                 geminiApiKey,
                 tinfoilApiKey,
@@ -609,6 +634,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     groqApiKey,
     xaiApiKey,
     mistralApiKey,
+    fonadalabsApiKey,
     sarvamApiKey,
     geminiApiKey,
     tinfoilApiKey,
@@ -669,7 +695,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     cloudTranscriptionBaseUrl: cloudTranscriptionBaseUrl || "",
     cloudTranscriptionModel,
     // Empty = auto-detect; the resolver supplies a default where one is required.
-    language: getBaseLanguageCode(preferredLanguage) || "",
+    language: isFonadaUpload ? fonadaUploadLanguage : getBaseLanguageCode(preferredLanguage) || "",
     cortiEnvironment,
     cortiTenant,
     transcriptionMode,
@@ -1211,6 +1237,33 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
               disabled={!uploadFeatureAllowed}
               describedBy={uploadRestrictionDescription}
             />
+
+            {isFonadaUpload && (
+              <div className="mt-4 flex items-center justify-center gap-3">
+                <label htmlFor="fonada-upload-language" className="text-sm text-secondary">
+                  {t("notes.upload.fonadaLanguage")}
+                </label>
+                <Select
+                  value={fonadaUploadLanguage}
+                  onValueChange={setFonadaUploadLanguage}
+                  disabled={!uploadFeatureAllowed}
+                >
+                  <SelectTrigger id="fonada-upload-language" className="w-56">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="en">English (en)</SelectItem>
+                    {languageRegistry.languages
+                      .filter((language) => FONADA_UPLOAD_LANGUAGES.has(language.code))
+                      .map((language) => (
+                        <SelectItem key={language.code} value={language.code}>
+                          {language.label} ({language.code})
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <div className="my-5 flex items-center gap-3">
               <div className="h-px flex-1 bg-border-default/70" />

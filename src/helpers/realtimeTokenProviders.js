@@ -245,6 +245,14 @@ const REALTIME_TOKEN_PROVIDERS = {
     return duplicate(streams, apiKey);
   },
 
+  "fonadalabs-realtime": async ({ environmentManager }, options, streams) => {
+    if (options.mode !== "byok") throw new Error("FonadaLabs requires a personal API key");
+    const key = environmentManager.getFonadalabsKey()?.trim();
+    if (!key)
+      throw Object.assign(new Error("Add a FonadaLabs key in Settings."), { code: "NO_API" });
+    return duplicate(streams, key);
+  },
+
   "sarvam-realtime": async ({ environmentManager }, options, streams) => {
     if (options.mode !== "byok") throw new Error("Sarvam AI requires a personal API key");
     const apiKey = environmentManager.getSarvamKey();

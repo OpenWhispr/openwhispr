@@ -492,7 +492,19 @@ export function getUploadTranscriptionProviders(): TranscriptionProviderData[] {
 // Streaming providers note recording can actually run (see
 // meetingTranscriptionRouting.MEETING_STREAMING_PROVIDER_IDS).
 export function getMeetingStreamingTranscriptionProviders(): TranscriptionProviderData[] {
-  return filterMeetingStreamingProviders(getStreamingTranscriptionProviders());
+  // Kapture emits completed utterances through a local meeting adapter.
+  return filterMeetingStreamingProviders(
+    modelRegistry
+      .getTranscriptionProviders()
+      .map((p) => ({
+        ...p,
+        models:
+          p.id === "fonadalabs"
+            ? p.models
+            : transcriptionModelsForContext(p.id, p.models, "meeting"),
+      }))
+      .filter((p) => p.models.length)
+  );
 }
 
 export function getTranscriptionProvider(

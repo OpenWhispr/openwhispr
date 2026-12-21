@@ -181,6 +181,8 @@ function providerCredential(provider: string, store: ReturnType<typeof useSettin
       return { value: store.groqApiKey, set: store.setGroqApiKey };
     case "xai":
       return { value: store.xaiApiKey, set: store.setXaiApiKey };
+    case "fonadalabs":
+      return { value: store.fonadalabsApiKey, set: store.setFonadalabsApiKey };
     case "sarvam":
       return { value: store.sarvamApiKey, set: store.setSarvamApiKey };
     case "mistral":

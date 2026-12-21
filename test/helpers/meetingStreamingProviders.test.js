@@ -256,7 +256,7 @@ test("connection identity follows key saves exactly when the token comes from a 
         },
         options
       );
-      if (provider === "sarvam-realtime" && mode !== "byok") {
+      if (["sarvam-realtime", "fonadalabs-realtime"].includes(provider) && mode !== "byok") {
         await assert.rejects(token, /personal API key/);
       } else {
         await token;

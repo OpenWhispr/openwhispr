@@ -109,6 +109,7 @@ import {
 } from "../helpers/meetingRecordingSession";
 import { getMeetingNoteRecordingArgs } from "../helpers/meetingRecordingNote";
 import { persistFinalTranscriptAroundStop } from "../helpers/meetingTranscriptPersistence";
+import { updateNoteInStore } from "./noteStore";
 
 export interface TranscriptSegment {
   id: string;
@@ -3457,6 +3458,11 @@ export async function stopRecording(
             return;
           }
           const result = await window.electronAPI?.updateNote?.(recordingNoteId, { transcript });
+          if (result?.success && result.note) {
+            // Main also broadcasts note-updated, but the recording view should
+            // show the final transcript as soon as this write resolves.
+            updateNoteInStore(result.note);
+          }
           if (result && !result.success) {
             if (recordingNoteDeletedByUser) {
               await keepTranscriptOfDeletedNote(recordingNoteId, transcript);

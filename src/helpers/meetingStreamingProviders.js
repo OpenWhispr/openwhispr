@@ -19,6 +19,7 @@ const STREAMING_CLIENT_BY_PROVIDER = {
   "elevenlabs-realtime": ElevenLabsStreaming,
   "tinfoil-realtime": TinfoilRealtimeStreaming,
   "zoom-realtime": ZoomScribeStreaming,
+  "fonadalabs-realtime": require("./fonadaMeeting"),
   "sarvam-realtime": SarvamMeetingStreaming,
 };
 

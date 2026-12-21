@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 interface PillCommandMenuProps {
   buttonRef: React.RefObject<HTMLDivElement | null>;
   align: "left" | "right" | "center";
+  micPaused?: boolean;
+  onToggleMic?: () => void;
   isRecording: boolean;
   agentAllowed: boolean;
   meetingAllowed: boolean;
@@ -24,6 +26,8 @@ interface PillCommandMenuProps {
 export function PillCommandMenu({
   buttonRef,
   align,
+  micPaused,
+  onToggleMic,
   isRecording,
   agentAllowed,
   meetingAllowed,
@@ -79,6 +83,14 @@ export function PillCommandMenu({
       >
         {isRecording ? t("app.commandMenu.stopListening") : t("app.commandMenu.startListening")}
       </button>
+      {onToggleMic && (
+        <button
+          className="w-full px-3 py-2 text-start text-sm font-medium hover:bg-surface-secondary"
+          onClick={onToggleMic}
+        >
+          {micPaused ? t("app.commandMenu.resumeMic") : t("app.commandMenu.pauseMic")}
+        </button>
+      )}
       {/* Opening the Agent panel mid-recording would strand the capture with no
           surface (a translation recording becomes invisible AND un-stoppable:
           its hotkey is blocked while the panel is open and Escape belongs to the
