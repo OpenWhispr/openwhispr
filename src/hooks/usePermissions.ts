@@ -9,6 +9,7 @@ export interface UsePermissionsReturn {
   // State
   micPermissionGranted: boolean;
   accessibilityPermissionGranted: boolean;
+  accessibilityChecked: boolean;
   micPermissionError: string | null;
   pasteToolsInfo: PasteToolsResult | null;
   isCheckingPasteTools: boolean;
@@ -120,6 +121,9 @@ export const usePermissions = (
     "accessibilityPermissionGranted",
     false
   );
+  const [accessibilityChecked, setAccessibilityChecked] = useState(
+    () => getPlatform() !== "darwin"
+  );
   const [pasteToolsInfo, setPasteToolsInfo] = useState<PasteToolsResult | null>(null);
   const [isCheckingPasteTools, setIsCheckingPasteTools] = useState(false);
   const [accessibilityTroubleshooting, setAccessibilityTroubleshooting] = useState(false);
@@ -146,6 +150,7 @@ export const usePermissions = (
         const granted = await window.electronAPI?.checkAccessibilityPermission?.(true);
         if (request !== accessibilityRequest.current || granted === undefined) return;
         setAccessibilityPermissionGranted(granted);
+        setAccessibilityChecked(true);
         if (granted) {
           setAccessibilityTroubleshooting(false);
           accessibilityPollCount.current = 0;
@@ -363,6 +368,7 @@ export const usePermissions = (
   return {
     micPermissionGranted,
     accessibilityPermissionGranted,
+    accessibilityChecked,
     micPermissionError,
     pasteToolsInfo,
     isCheckingPasteTools,

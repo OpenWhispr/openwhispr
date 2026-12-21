@@ -6,7 +6,7 @@
       "uiLabel": "Sprache der Oberfläche",
       "uiDescription": "Wählen Sie die Sprache für die OpenWhispr-Oberfläche",
       "transcriptionLabel": "Transkriptionssprache",
-      "transcriptionDescription": "Wählen Sie die Sprache, die Sie sprechen, für genauere Transkription",
+      "transcriptionDescription": "Sprache, die Sie beim Diktieren und Aufnehmen von Notizen sprechen, oder automatisch erkennen",
       "englishVariantLabel": "Englische Rechtschreibung (Diktat)",
       "englishVariantDescription": "Wenn Englisch erkannt wird, britische oder amerikanische Rechtschreibung für diktierte Transkripte verwenden.",
       "englishVariantAsTranscribed": "Wie transkribiert belassen",
@@ -16,7 +16,9 @@
       "chineseScriptDescription": "Wenn Chinesisch erkannt wird, diktierte Transkripte in vereinfachte oder traditionelle Zeichen umwandeln. Gesprochenes Chinesisch klingt gleich; Whisper liefert nur eine Schrift.",
       "chineseScriptAsTranscribed": "Wie transkribiert belassen",
       "chineseScriptSimplified": "Vereinfacht (简体)",
-      "chineseScriptTraditional": "Traditionell (繁體)"
+      "chineseScriptTraditional": "Traditionell (繁體)",
+      "regionalTitle": "Regionale Schreibweise & Schrift (Diktat)",
+      "regionalDefault": "Standard (wie transkribiert)"
     },
     "noteFiles": {
       "title": "Notizen als Dateien speichern",
@@ -1752,7 +1754,8 @@
         "60": "1 Minute",
         "900": "15 Minuten"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} ist nicht verbunden"
   },
   "pasteToolsInfo": {
     "checking": "Systemfähigkeiten werden geprüft...",
@@ -1880,7 +1883,7 @@
         "description": "API-Schlüssel des Workspace"
       },
       "general": {
-        "description": "Darstellung, Töne & Start",
+        "description": "Darstellung, Diktat, Audio & Benachrichtigungen",
         "label": "Einstellungen"
       },
       "hotkeys": {
@@ -2888,10 +2891,10 @@
         "title": "Darstellung"
       },
       "floatingIcon": {
-        "autoHide": "Automatisch ausblenden bei Inaktivität",
-        "autoHideDescription": "Symbol ausblenden, bis Sie mit dem Diktieren beginnen",
-        "startPosition": "Startposition",
-        "startPositionDescription": "Wo das Sprachrekorder-Panel auf dem Bildschirm erscheint",
+        "autoHide": "Diktatleiste automatisch ausblenden",
+        "autoHideDescription": "Diktatleiste ausgeblendet lassen, bis Sie mit dem Diktieren beginnen",
+        "startPosition": "Position der Diktatleiste",
+        "startPositionDescription": "Wo die Diktatleiste auf dem Bildschirm erscheint",
         "bottomRight": "Unten rechts",
         "center": "Unten Mitte",
         "bottomLeft": "Unten links",
@@ -2951,7 +2954,10 @@
         "ignoredAppsDescription": "Die Meeting-Erkennung fragt nicht nach, wenn diese Apps das Mikrofon nutzen",
         "stopIgnoringApp": "Nicht mehr ignorieren",
         "calendarReminders": "Kalendererinnerungen",
-        "calendarRemindersDescription": "Benachrichtigen, wenn ein geplantes Meeting bald beginnt"
+        "calendarRemindersDescription": "Benachrichtigen, wenn ein geplantes Meeting bald beginnt",
+        "allowAll": "Benachrichtigungen erlauben",
+        "allowAllDescription": "Desktop-Benachrichtigungen für Meetings und Kalendererinnerungen anzeigen",
+        "allowAllMutedDescription": "Alle Benachrichtigungen außer kritischen Fehlern sind stummgeschaltet"
       },
       "clipboard": {
         "title": "Zwischenablage",
@@ -3120,6 +3126,37 @@
         "title": "Tastenkürzel für Umformulierungen",
         "description": "Aktive Tastenkürzel für Umformulierungen unter Schreiben.",
         "manage": "In Schreiben verwalten"
+      },
+      "app": {
+        "title": "Darstellung & Start",
+        "description": "Design, Oberflächensprache und Startverhalten von OpenWhispr"
+      },
+      "dictation": {
+        "title": "Diktat",
+        "description": "Gesprochene Sprache, Textausgabe und Diktatleiste",
+        "afterDictation": "Nach dem Diktieren",
+        "modePaste": "Am Cursor einfügen",
+        "modeCopy": "In Zwischenablage kopieren",
+        "modeHistory": "Nur im Verlauf",
+        "afterDictationCopyDescription": "Transkribierten Text zum manuellen Einfügen in die Zwischenablage kopieren",
+        "afterDictationHistoryDescription": "Im Diktatverlauf speichern, ohne einzufügen oder die Zwischenablage zu ändern",
+        "fixInPermissions": "In Berechtigungen beheben",
+        "openPermissions": "Berechtigungen öffnen",
+        "openDictionary": "Wörterbuch öffnen",
+        "autoLearnRequiresPaste": "Nur aktiv, wenn „Nach dem Diktieren“ auf „Am Cursor einfügen“ steht.",
+        "pasteNeedsAccessibility": "Für automatisches Einfügen ist die Bedienungshilfen-Berechtigung erforderlich.",
+        "pasteNeedsWtype": "Für automatisches Einfügen auf diesem Wayland-Desktop ist wtype erforderlich.",
+        "pasteNeedsWlCopy": "Für automatisches Einfügen auf diesem Wayland-Desktop ist wl-clipboard (wl-copy) erforderlich.",
+        "pasteNeedsWayland": "Für automatisches Einfügen unter Wayland ist eine zusätzliche Einrichtung erforderlich.",
+        "pasteNeedsNixOs": "Für automatisches Einfügen unter NixOS ist eine ydotool- und /dev/uinput-Konfiguration erforderlich.",
+        "pasteNeedsX11": "Für automatisches Einfügen unter Linux ist xdotool erforderlich.",
+        "historyDisabledWarning": "Die Datenspeicherung ist deaktiviert, daher werden Diktate nicht im Verlauf gespeichert.",
+        "historyLockedByOrg": "Der lokale Diktatverlauf wurde von Ihrer Organisation deaktiviert, daher werden Diktate nicht gespeichert.",
+        "openPrivacyData": "Datenschutz & Daten öffnen"
+      },
+      "audio": {
+        "title": "Audio",
+        "description": "Mikrofoneingang, Diktattöne und Medienwiedergabe"
       }
     },
     "permissions": {
@@ -3183,7 +3220,8 @@
       "lastSynced": "Zuletzt synchronisiert {{time}}",
       "minutesAgo": "vor {{count}} Min.",
       "saveDiscarded": "Verworfene Diktate speichern",
-      "saveDiscardedDescription": "Wenn Sie ein Diktat mit Escape abbrechen, bleibt das Audio im Verlauf, damit Sie es wiederherstellen können. Erfordert aktive Daten- und Audio-Aufbewahrung."
+      "saveDiscardedDescription": "Wenn Sie ein Diktat mit Escape abbrechen, bleibt das Audio im Verlauf, damit Sie es wiederherstellen können. Erfordert aktive Daten- und Audio-Aufbewahrung.",
+      "audioRetentionDuration": "Audio aufbewahren für"
     },
     "prompts": {
       "description": "Den einheitlichen System-Prompt anzeigen, anpassen und testen, der Textbereinigung und Anweisungserkennung steuert",

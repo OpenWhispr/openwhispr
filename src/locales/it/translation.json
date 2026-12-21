@@ -6,7 +6,7 @@
       "uiLabel": "Lingua dell'interfaccia",
       "uiDescription": "Scegli la lingua usata nell'interfaccia di OpenWhispr",
       "transcriptionLabel": "Lingua di trascrizione",
-      "transcriptionDescription": "Scegli la lingua che parli per una trascrizione più accurata",
+      "transcriptionDescription": "Lingua parlata per dettatura e registrazione note, o rilevamento automatico",
       "englishVariantLabel": "Ortografia inglese (dettatura)",
       "englishVariantDescription": "Quando viene rilevato l'inglese, usa l'ortografia inglese britannica o americana per le trascrizioni dettate.",
       "englishVariantAsTranscribed": "Mantieni come trascritto",
@@ -16,7 +16,9 @@
       "chineseScriptDescription": "Quando viene rilevato il cinese, converte le trascrizioni dettate in caratteri semplificati o tradizionali. Il cinese parlato suona uguale; Whisper restituisce una sola scrittura.",
       "chineseScriptAsTranscribed": "Mantieni come trascritto",
       "chineseScriptSimplified": "Semplificato (简体)",
-      "chineseScriptTraditional": "Tradizionale (繁體)"
+      "chineseScriptTraditional": "Tradizionale (繁體)",
+      "regionalTitle": "Ortografia e scrittura regionale (dettatura)",
+      "regionalDefault": "Predefinito (come trascritto)"
     },
     "noteFiles": {
       "title": "Salva note come file",
@@ -1658,7 +1660,8 @@
         "60": "1 minuto",
         "900": "15 minuti"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} non è connesso"
   },
   "pasteToolsInfo": {
     "checking": "Verifica delle funzionalità di sistema...",
@@ -1786,7 +1789,7 @@
         "description": "Chiavi API dell'area di lavoro"
       },
       "general": {
-        "description": "Aspetto, suoni e avvio",
+        "description": "Aspetto, dettatura, audio e notifiche",
         "label": "Preferenze"
       },
       "hotkeys": {
@@ -2116,12 +2119,12 @@
         "title": "Aspetto"
       },
       "floatingIcon": {
-        "autoHide": "Nascondi automaticamente quando inattivo",
-        "autoHideDescription": "Mantieni l'icona nascosta finché non inizi a dettare",
+        "autoHide": "Nascondi automaticamente il pannello di dettatura",
+        "autoHideDescription": "Mantieni nascosto il pannello di dettatura finché non inizi a dettare",
         "description": "Controlla quando l'icona di dettatura è visibile sullo schermo",
         "title": "Icona flottante",
-        "startPosition": "Posizione iniziale",
-        "startPositionDescription": "Dove appare il pannello di registrazione vocale sullo schermo",
+        "startPosition": "Posizione del pannello di dettatura",
+        "startPositionDescription": "Dove appare il pannello di dettatura sullo schermo",
         "bottomRight": "In basso a destra",
         "center": "In basso al centro",
         "bottomLeft": "In basso a sinistra"
@@ -2179,7 +2182,10 @@
         "ignoredAppsDescription": "Il rilevamento delle riunioni non avvisa quando queste app usano il microfono",
         "stopIgnoringApp": "Non ignorare più",
         "calendarReminders": "Promemoria calendario",
-        "calendarRemindersDescription": "Avvisa quando una riunione programmata sta per iniziare"
+        "calendarRemindersDescription": "Avvisa quando una riunione programmata sta per iniziare",
+        "allowAll": "Consenti notifiche",
+        "allowAllDescription": "Mostra notifiche desktop per riunioni e promemoria del calendario",
+        "allowAllMutedDescription": "Tutte le notifiche sono silenziate tranne gli errori critici"
       },
       "clipboard": {
         "title": "Appunti",
@@ -2348,6 +2354,37 @@
         "title": "Scorciatoie riscritture",
         "description": "Scorciatoie attive assegnate alle riscritture in Scrittura.",
         "manage": "Gestisci in Scrittura"
+      },
+      "app": {
+        "title": "Aspetto e avvio",
+        "description": "Tema, lingua dell’interfaccia e comportamento all’avvio di OpenWhispr"
+      },
+      "dictation": {
+        "title": "Dettatura",
+        "description": "Lingua parlata, inserimento delle trascrizioni e pannello di dettatura",
+        "afterDictation": "Dopo la dettatura",
+        "modePaste": "Incolla al cursore",
+        "modeCopy": "Copia negli appunti",
+        "modeHistory": "Solo cronologia",
+        "afterDictationCopyDescription": "Copia il testo trascritto negli appunti per incollarlo manualmente",
+        "afterDictationHistoryDescription": "Salva nella cronologia senza incollare né modificare gli appunti",
+        "fixInPermissions": "Correggi in Permessi",
+        "openPermissions": "Apri Permessi",
+        "openDictionary": "Apri dizionario",
+        "autoLearnRequiresPaste": "Attivo solo quando «Dopo la dettatura» è impostato su «Incolla al cursore».",
+        "pasteNeedsAccessibility": "Per l’incollaggio automatico è richiesta l’autorizzazione di Accessibilità.",
+        "pasteNeedsWtype": "L’incollaggio automatico su questo desktop Wayland richiede wtype.",
+        "pasteNeedsWlCopy": "L’incollaggio automatico su questo desktop Wayland richiede wl-clipboard (wl-copy).",
+        "pasteNeedsWayland": "L’incollaggio automatico su Wayland richiede configurazioni aggiuntive.",
+        "pasteNeedsNixOs": "L’incollaggio automatico su NixOS richiede la configurazione di ydotool e /dev/uinput.",
+        "pasteNeedsX11": "L’incollaggio automatico su Linux richiede xdotool.",
+        "historyDisabledWarning": "La conservazione dei dati è disattivata, quindi le dettature non verranno salvate nella cronologia.",
+        "historyLockedByOrg": "La cronologia locale delle dettature è disattivata dalla tua organizzazione, quindi le dettature non verranno salvate.",
+        "openPrivacyData": "Apri Privacy e dati"
+      },
+      "audio": {
+        "title": "Audio",
+        "description": "Microfono, segnali acustici di dettatura e riproduzione multimediale"
       }
     },
     "permissions": {
@@ -2411,7 +2448,8 @@
       "clearHistoryAudio": "Elimina audio",
       "clearAllAudioConfirm": "Eliminare tutti i file audio salvati? Questa azione è irreversibile.",
       "saveDiscarded": "Salva le dettature scartate",
-      "saveDiscardedDescription": "Quando annulli una dettatura con Escape, conserva l'audio nella cronologia per poterla recuperare. Richiede la conservazione di dati e audio attiva."
+      "saveDiscardedDescription": "Quando annulli una dettatura con Escape, conserva l'audio nella cronologia per poterla recuperare. Richiede la conservazione di dati e audio attiva.",
+      "audioRetentionDuration": "Conserva audio per"
     },
     "prompts": {
       "description": "Visualizza, personalizza e testa il prompt di sistema unificato che gestisce la correzione del testo e il rilevamento delle istruzioni",

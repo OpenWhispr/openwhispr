@@ -6,7 +6,7 @@
       "uiLabel": "Idioma de la interfaz",
       "uiDescription": "Elige el idioma usado en la interfaz de OpenWhispr",
       "transcriptionLabel": "Idioma de transcripción",
-      "transcriptionDescription": "Elige el idioma que hablas para mejorar la precisión",
+      "transcriptionDescription": "Idioma que hablas para dictado y grabación de notas, o detección automática",
       "englishVariantLabel": "Ortografía en inglés (dictado)",
       "englishVariantDescription": "Cuando se detecte inglés, usar la ortografía del inglés británico o estadounidense en las transcripciones dictadas.",
       "englishVariantAsTranscribed": "Mantener como se transcribió",
@@ -16,7 +16,9 @@
       "chineseScriptDescription": "Cuando se detecte chino, convierte las transcripciones dictadas a caracteres simplificados o tradicionales. El chino hablado suena igual; Whisper solo devuelve una escritura.",
       "chineseScriptAsTranscribed": "Mantener como se transcribió",
       "chineseScriptSimplified": "Simplificado (简体)",
-      "chineseScriptTraditional": "Tradicional (繁體)"
+      "chineseScriptTraditional": "Tradicional (繁體)",
+      "regionalTitle": "Ortografía y escritura regional (dictado)",
+      "regionalDefault": "Predeterminado (tal como se transcribe)"
     },
     "noteFiles": {
       "title": "Guardar notas como archivos",
@@ -1710,7 +1712,8 @@
         "60": "1 minuto",
         "900": "15 minutos"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} no está conectado"
   },
   "pasteToolsInfo": {
     "checking": "Verificando capacidades del sistema...",
@@ -1838,7 +1841,7 @@
         "description": "Claves API del espacio de trabajo"
       },
       "general": {
-        "description": "Apariencia, sonidos e inicio",
+        "description": "Apariencia, dictado, audio y notificaciones",
         "label": "Preferencias"
       },
       "hotkeys": {
@@ -2168,12 +2171,12 @@
         "title": "Apariencia"
       },
       "floatingIcon": {
-        "autoHide": "Ocultar automáticamente cuando está inactivo",
-        "autoHideDescription": "Mantén el ícono oculto hasta que comiences a dictar",
+        "autoHide": "Ocultar automáticamente el panel de dictado",
+        "autoHideDescription": "Mantener el panel de dictado oculto hasta que empieces a dictar",
         "description": "Controla cuándo es visible el ícono de dictado en tu pantalla",
         "title": "Ícono flotante",
-        "startPosition": "Posición inicial",
-        "startPositionDescription": "Dónde aparece el panel de grabación de voz en la pantalla",
+        "startPosition": "Posición del panel de dictado",
+        "startPositionDescription": "Dónde aparece el panel de dictado en la pantalla",
         "bottomRight": "Inferior derecha",
         "center": "Inferior centro",
         "bottomLeft": "Inferior izquierda"
@@ -2231,7 +2234,10 @@
         "ignoredAppsDescription": "La detección de reuniones no avisa cuando estas apps usan el micrófono",
         "stopIgnoringApp": "Dejar de ignorar",
         "calendarReminders": "Recordatorios del calendario",
-        "calendarRemindersDescription": "Notificar cuando una reunión programada está a punto de comenzar"
+        "calendarRemindersDescription": "Notificar cuando una reunión programada está a punto de comenzar",
+        "allowAll": "Permitir notificaciones",
+        "allowAllDescription": "Mostrar notificaciones de escritorio para reuniones y recordatorios de calendario",
+        "allowAllMutedDescription": "Todas las notificaciones están silenciadas excepto los errores críticos"
       },
       "clipboard": {
         "title": "Portapapeles",
@@ -2400,6 +2406,37 @@
         "title": "Atajos de reescrituras",
         "description": "Atajos activos asignados a reescrituras en Escritura.",
         "manage": "Gestionar en Escritura"
+      },
+      "app": {
+        "title": "Apariencia e inicio",
+        "description": "Tema, idioma de la interfaz y comportamiento al iniciar OpenWhispr"
+      },
+      "dictation": {
+        "title": "Dictado",
+        "description": "Idioma hablado, entrega de transcripciones y panel de dictado",
+        "afterDictation": "Después de dictar",
+        "modePaste": "Pegar en el cursor",
+        "modeCopy": "Copiar al portapapeles",
+        "modeHistory": "Solo historial",
+        "afterDictationCopyDescription": "Copia el texto transcrito al portapapeles para pegarlo manualmente",
+        "afterDictationHistoryDescription": "Guarda en el historial de dictado sin pegar ni modificar el portapapeles",
+        "fixInPermissions": "Corregir en Permisos",
+        "openPermissions": "Abrir Permisos",
+        "openDictionary": "Abrir diccionario",
+        "autoLearnRequiresPaste": "Solo activo cuando «Después de dictar» está en «Pegar en el cursor».",
+        "pasteNeedsAccessibility": "Se requiere el permiso de Accesibilidad para el pegado automático.",
+        "pasteNeedsWtype": "El pegado automático en este escritorio Wayland requiere wtype.",
+        "pasteNeedsWlCopy": "El pegado automático en este escritorio Wayland requiere wl-clipboard (wl-copy).",
+        "pasteNeedsWayland": "El pegado automático en Wayland requiere configuración adicional.",
+        "pasteNeedsNixOs": "El pegado automático en NixOS requiere configurar ydotool y /dev/uinput.",
+        "pasteNeedsX11": "El pegado automático en Linux requiere xdotool.",
+        "historyDisabledWarning": "La retención de datos está desactivada, por lo que los dictados no se guardarán en el historial.",
+        "historyLockedByOrg": "Tu organización desactivó el historial local de dictado, por lo que los dictados no se guardarán.",
+        "openPrivacyData": "Abrir Privacidad y datos"
+      },
+      "audio": {
+        "title": "Audio",
+        "description": "Micrófono, tonos de dictado y reproducción multimedia"
       }
     },
     "permissions": {
@@ -2463,7 +2500,8 @@
       "audioStorageHistoryFiles": "{{count}} archivos en este historial, {{size}}",
       "audioStorageHistoryEmpty": "No hay archivos de audio en este historial",
       "clearHistoryAudio": "Eliminar audio",
-      "clearAllAudioConfirm": "¿Eliminar todos los archivos de audio almacenados? Esta acción no se puede deshacer."
+      "clearAllAudioConfirm": "¿Eliminar todos los archivos de audio almacenados? Esta acción no se puede deshacer.",
+      "audioRetentionDuration": "Conservar audio durante"
     },
     "prompts": {
       "description": "Visualiza, personaliza y prueba el prompt de sistema unificado que impulsa la corrección de texto y la detección de instrucciones",

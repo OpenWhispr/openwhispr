@@ -96,6 +96,8 @@ import { getSherpaHotwordsScore, MAX_SHERPA_HOTWORDS } from "../utils/sherpaHotw
 import { getParakeetModelInfo } from "../models/ModelRegistry";
 import { workspaceCan } from "../lib/capabilities";
 import { usePolicySnapshot } from "../hooks/usePolicy";
+import { useOptionalAutoLearnCorrections } from "../hooks/autoLearnContext";
+import { Toggle } from "./ui/toggle";
 import { useManagedScopeResolution } from "../stores/enterpriseIdentityStore";
 import { isOpenRouterEndpoint, resolveTranscriptionRoute } from "../helpers/transcriptionRoute";
 import { MAX_CUSTOM_TRANSFORMS } from "../helpers/transforms";
@@ -302,6 +304,8 @@ function DictionaryPage({
   const bulkImportChosen = useRef(false);
   const bulkTextareaRef = useRef<HTMLTextAreaElement>(null);
 
+  const autoLearn = useOptionalAutoLearnCorrections();
+  const autoPasteEnabled = useSettingsStore((s) => s.autoPasteEnabled ?? true);
   const scrollRef = useRef<HTMLDivElement>(null);
   const getScrollElement = useCallback((): HTMLElement | null => scrollRef.current, []);
 
@@ -1172,6 +1176,33 @@ function DictionaryPage({
                         : undefined
                     }
                   />
+                )}
+
+                {/* ─── Auto-learn from corrections (Personal dictionary only) ─── */}
+                {openList === "personal" && autoLearn && (
+                  <div
+                    className={cn(
+                      "flex items-center justify-between gap-4 rounded-lg border border-default/70 bg-surface-primary/50 px-4 py-2.5",
+                      !autoPasteEnabled && "opacity-60"
+                    )}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-medium text-primary">
+                        {t("settingsPage.dictionary.autoLearnTitle")}
+                      </p>
+                      <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">
+                        {autoPasteEnabled
+                          ? t("settingsPage.dictionary.autoLearnDescription")
+                          : t("settingsPage.general.dictation.autoLearnRequiresPaste")}
+                      </p>
+                    </div>
+                    <Toggle
+                      ariaLabel={t("settingsPage.dictionary.autoLearnTitle")}
+                      checked={autoLearn.autoLearnCorrections}
+                      disabled={!autoPasteEnabled}
+                      onChange={autoLearn.setAutoLearnCorrections}
+                    />
+                  </div>
                 )}
               </>
             )}

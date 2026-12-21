@@ -6,7 +6,7 @@
       "uiLabel": "インターフェース言語",
       "uiDescription": "OpenWhispr のインターフェースで使用する言語を選択",
       "transcriptionLabel": "文字起こし言語",
-      "transcriptionDescription": "より正確な文字起こしのために話す言語を選択",
+      "transcriptionDescription": "音声入力やノート録音で話す言語を選択（または自動検出）",
       "englishVariantLabel": "英語のスペル（ディクテーション）",
       "englishVariantDescription": "英語が検出されたとき、ディクテーションの文字起こしにイギリス英語またはアメリカ英語のスペルを使用します。",
       "englishVariantAsTranscribed": "文字起こしのまま",
@@ -16,7 +16,9 @@
       "chineseScriptDescription": "中国語が検出されたとき、ディクテーションの文字起こしを簡体字または繁体字に変換します。話し言葉は同じでも、Whisperはどちらか一方の字体だけを返します。",
       "chineseScriptAsTranscribed": "文字起こしのまま",
       "chineseScriptSimplified": "簡体字 (简体)",
-      "chineseScriptTraditional": "繁体字 (繁體)"
+      "chineseScriptTraditional": "繁体字 (繁體)",
+      "regionalTitle": "地域の表記と文字種（音声入力）",
+      "regionalDefault": "デフォルト（文字起こし通り）"
     },
     "noteFiles": {
       "title": "ノートをファイルとして保存",
@@ -1658,7 +1660,8 @@
         "60": "1分",
         "900": "15分"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} は接続されていません"
   },
   "pasteToolsInfo": {
     "checking": "システム機能を確認中...",
@@ -1786,7 +1789,7 @@
         "description": "ワークスペースの API キー"
       },
       "general": {
-        "description": "外観、サウンド、起動設定",
+        "description": "外観・音声入力・オーディオ・通知",
         "label": "環境設定"
       },
       "hotkeys": {
@@ -2116,12 +2119,12 @@
         "title": "外観"
       },
       "floatingIcon": {
-        "autoHide": "使用していないときに自動で非表示",
-        "autoHideDescription": "ディクテーション開始までアイコンを非表示にする",
+        "autoHide": "ディクテーションパネルを自動的に隠す",
+        "autoHideDescription": "音声入力を開始するまでディクテーションパネルを非表示にします",
         "description": "画面上のディクテーションアイコンの表示を制御",
         "title": "フローティングアイコン",
-        "startPosition": "開始位置",
-        "startPositionDescription": "音声レコーダーパネルが画面上に表示される位置",
+        "startPosition": "ディクテーションパネルの位置",
+        "startPositionDescription": "ディクテーションパネルを画面上に表示する位置",
         "bottomRight": "右下",
         "center": "下中央",
         "bottomLeft": "左下"
@@ -2179,7 +2182,10 @@
         "ignoredAppsDescription": "これらのアプリがマイクを使っても会議の確認を表示しません",
         "stopIgnoringApp": "無視をやめる",
         "calendarReminders": "カレンダーリマインダー",
-        "calendarRemindersDescription": "予定された会議がまもなく始まるときに通知する"
+        "calendarRemindersDescription": "予定された会議がまもなく始まるときに通知する",
+        "allowAll": "通知を許可",
+        "allowAllDescription": "会議検出やカレンダーリマインダーのデスクトップ通知を表示",
+        "allowAllMutedDescription": "重大なエラー以外のすべての通知をミュート中"
       },
       "clipboard": {
         "title": "クリップボード",
@@ -2348,6 +2354,37 @@
         "title": "リライトのショートカット",
         "description": "「ライティング」でリライトに割り当てられているショートカット。",
         "manage": "ライティングで管理"
+      },
+      "app": {
+        "title": "外観と起動",
+        "description": "テーマ、表示言語、OpenWhisprの起動時の動作"
+      },
+      "dictation": {
+        "title": "音声入力",
+        "description": "音声言語、文字起こしの出力方法、ディクテーションパネル",
+        "afterDictation": "音声入力の後",
+        "modePaste": "カーソルに貼り付け",
+        "modeCopy": "クリップボードにコピー",
+        "modeHistory": "履歴のみ",
+        "afterDictationCopyDescription": "文字起こし結果をクリップボードにコピーして手動で貼り付けます",
+        "afterDictationHistoryDescription": "貼り付けやクリップボードの変更を行わず履歴のみに保存します",
+        "fixInPermissions": "権限で設定する",
+        "openPermissions": "権限を開く",
+        "openDictionary": "辞書を開く",
+        "autoLearnRequiresPaste": "「音声入力の後」が「カーソルに貼り付け」の場合のみ有効です。",
+        "pasteNeedsAccessibility": "自動貼り付けにはアクセシビリティ権限が必要です。",
+        "pasteNeedsWtype": "このWayland環境での自動貼り付けには wtype が必要です。",
+        "pasteNeedsWlCopy": "このWayland環境での自動貼り付けには wl-clipboard (wl-copy) が必要です。",
+        "pasteNeedsWayland": "Waylandでの自動貼り付けには追加の設定が必要です。",
+        "pasteNeedsNixOs": "NixOSでの自動貼り付けには ydotool と /dev/uinput の設定が必要です。",
+        "pasteNeedsX11": "Linuxでの自動貼り付けには xdotool が必要です。",
+        "historyDisabledWarning": "データ保持がオフになっているため、音声入力は履歴に保存されません。",
+        "historyLockedByOrg": "組織によってローカルの音声入力履歴がオフになっているため、保存されません。",
+        "openPrivacyData": "プライバシーとデータを開く"
+      },
+      "audio": {
+        "title": "オーディオ",
+        "description": "マイク入力、効果音、メディア再生の制御"
       }
     },
     "permissions": {
@@ -2411,7 +2448,8 @@
       "clearHistoryAudio": "音声を削除",
       "clearAllAudioConfirm": "保存されたすべての音声ファイルを削除しますか？この操作は元に戻せません。",
       "saveDiscarded": "破棄したディクテーションを保存",
-      "saveDiscardedDescription": "Escape でディクテーションをキャンセルしたとき、音声を履歴に残して後で復元できるようにします。データと音声の保持を有効にする必要があります。"
+      "saveDiscardedDescription": "Escape でディクテーションをキャンセルしたとき、音声を履歴に残して後で復元できるようにします。データと音声の保持を有効にする必要があります。",
+      "audioRetentionDuration": "音声の保存期間"
     },
     "prompts": {
       "description": "テキスト補正と指示検出を行う統合システムプロンプトの表示、カスタマイズ、テスト",
