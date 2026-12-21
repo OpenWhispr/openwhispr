@@ -1060,7 +1060,7 @@ class WindowManager {
   // Click-to-edit on the live transcript: the pill takes keyboard focus while
   // the user corrects the text, and gives it up before the paste. The paste
   // target captured when recording began is left alone meanwhile.
-  setLiveEditActive(active) {
+  setLiveEditActive(active, restoreTarget = false) {
     const win = this.mainWindow;
     this._liveEditActive = active;
     if (!win || win.isDestroyed()) return { success: false };
@@ -1074,6 +1074,15 @@ class WindowManager {
       if (process.platform !== "darwin") win.blur();
       if (process.platform !== "linux") win.setFocusable(false);
       this.setMainWindowInteractivity(this._mainWindowInteractive);
+      // blur() hands the keyboard to the next window down, which can be this
+      // app's own control panel. A discarded edit pastes nothing, so nothing
+      // else brings the dictation target back in front.
+      if (restoreTarget && process.platform === "win32") {
+        void this.selectionManager
+          ?.getWinTarget?.()
+          .then((target) => target && this.selectionManager.restoreWinTarget(target))
+          .catch(() => {});
+      }
     }
     return { success: true };
   }

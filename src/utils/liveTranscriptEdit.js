@@ -37,7 +37,9 @@ export const liveTranscriptEdit = {
     resolveEdit = null;
     const wasActive = state.active;
     setState({ active: false, finalText: null, draft: "" });
-    if (wasActive) window.electronAPI?.setLiveEditFocus?.(false);
+    // A paste brings its own target forward; without one the app the user
+    // was dictating into has to be given the keyboard back.
+    if (wasActive) window.electronAPI?.setLiveEditFocus?.(false, result === null);
     resolve?.(result);
   },
   commit() {
