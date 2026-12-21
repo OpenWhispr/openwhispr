@@ -133,6 +133,10 @@ jest.mock('@/lib/alerts', () => ({
 jest.mock('@/lib/permissions', () => ({ showMicPermissionAlert: jest.fn() }));
 
 const mockUpdateNoteMeta = jest.fn();
+// The start also writes the note's recording time; only the write that links the audio fails.
+const failLinkingRecording = (_noteId: number, updates: { sourceFile?: string }): void => {
+  if (updates.sourceFile !== undefined) throw new Error('database locked');
+};
 let mockStoredNote: Record<string, unknown> | null = null;
 let mockStoredSegments: unknown[] = [];
 jest.mock('@/data', () => ({
@@ -243,6 +247,7 @@ const meetingNote = (id: number, content = ''): MockNote => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockUpdateNoteMeta.mockReset();
   setMockUser(null);
   mockState.notes = [];
   mockState.createMeetingNote.mockImplementation(() => {
@@ -313,6 +318,34 @@ describe('MeetingSessionProvider', () => {
     expect(session.noteId).toBe(42);
     expect(session.expectedSpeakerCount).toBe(3);
     expect(mockCloudEnabled).toBe(true);
+  });
+
+  it('records when capture started on the note, for the times its transcript syncs with', () => {
+    const before = Date.now();
+    renderProvider();
+    act(() => {
+      session.startCloud(input);
+    });
+    const stamps = mockUpdateNoteMeta.mock.calls.filter(
+      ([, updates]) => updates.recordingStartedAt !== undefined,
+    );
+    expect(stamps).toHaveLength(1);
+    expect(stamps[0][0]).toBe(42);
+    expect(stamps[0][1].recordingStartedAt).toBeGreaterThanOrEqual(before);
+    expect(stamps[0][1].recordingStartedAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('a start still goes ahead when the capture time cannot be saved', () => {
+    mockUpdateNoteMeta.mockImplementation(() => {
+      throw new Error('database locked');
+    });
+    renderProvider();
+    let started = false;
+    act(() => {
+      started = session.startCloud(input);
+    });
+    expect(started).toBe(true);
+    expect(session.phase).toBe('cloud-recording');
   });
 
   it('startLocal creates the note only after the recorder starts', async () => {
@@ -640,15 +673,16 @@ describe('MeetingSessionProvider', () => {
     await act(async () => {
       await session.stop();
     });
-    expect(mockUpdateNoteMeta).not.toHaveBeenCalled();
+    expect(mockUpdateNoteMeta).not.toHaveBeenCalledWith(
+      42,
+      expect.objectContaining({ sourceFile: expect.anything() }),
+    );
     expect(mockState.transitionStatus).toHaveBeenCalledWith(42, 'failed');
     expect(session.phase).toBe('idle');
   });
 
   it('after a failed finish a new meeting can start', async () => {
-    mockUpdateNoteMeta.mockImplementationOnce(() => {
-      throw new Error('database locked');
-    });
+    mockUpdateNoteMeta.mockImplementation(failLinkingRecording);
     renderProvider();
     act(() => {
       session.startCloud(input);
@@ -666,9 +700,7 @@ describe('MeetingSessionProvider', () => {
   });
 
   it('a failure mark that throws still returns the session to idle', async () => {
-    mockUpdateNoteMeta.mockImplementationOnce(() => {
-      throw new Error('database locked');
-    });
+    mockUpdateNoteMeta.mockImplementation(failLinkingRecording);
     mockState.transitionStatus.mockImplementationOnce(() => {
       throw new Error('database locked');
     });

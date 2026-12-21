@@ -28,6 +28,7 @@ jest.mock('@/data', () => ({
     hardDeleteNote: jest.fn(),
     markNotePushed: jest.fn(),
     markNoteTerminal: jest.fn(),
+    recordNotePushFailure: jest.fn(),
     parkNoteConflict: jest.fn(),
     clearNoteRemoteId: jest.fn(),
     hasDirtyTranscript: jest.fn(),
@@ -94,6 +95,9 @@ const note = (overrides: Partial<Note> = {}): Note =>
     deletedAt: null,
     pendingSync: 1,
     isPrivate: 0,
+    pushAttempts: 0,
+    pushRetryAt: null,
+    recordingStartedAt: null,
     createdAt: '2026-06-26T09:00:00.000Z',
     updatedAt: '2026-06-26T10:00:00.000Z',
     ...overrides,
@@ -120,7 +124,7 @@ describe('pushNotes calendar context', () => {
       ],
       refused: [{ client_note_id: 'refused', code: 'write_refused' }],
     });
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
     expect(mockNotesRepository.markNotePushed).toHaveBeenCalledTimes(1);
     expect(mockNotesRepository.markNoteTerminal).not.toHaveBeenCalled();
   });
@@ -221,7 +225,7 @@ describe('pushNotes calendar context', () => {
       created: [{ id: 'remote-note-3', client_note_id: 'client-note-3' }],
     });
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     // Only the note whose folder is on the server goes up, filed in it.
     expect(mockBatchCreateNotes).toHaveBeenCalledWith([
@@ -363,7 +367,7 @@ describe('pushNotes transcript', () => {
   });
 
   it('sends serialized transcript on update when local segments are dirty', async () => {
-    const segments = [segment({})];
+    const segments = [segment({ startMs: 2000, endMs: 5000 })];
     const speakers = [speaker({})];
     mockNotesRepository.hasDirtyTranscript.mockReturnValue(true);
     mockNotesRepository.getSegments.mockReturnValue(segments);
@@ -374,7 +378,16 @@ describe('pushNotes transcript', () => {
 
     await pushNotes();
 
-    const expectedRaw = serializeSegmentsForSync(segments, speakers);
+    // The note has no recording start, so its lines are timed from when it was created.
+    const expectedRaw = serializeSegmentsForSync(
+      segments,
+      speakers,
+      null,
+      Date.parse('2026-06-26T09:00:00.000Z'),
+    );
+    expect(JSON.parse(expectedRaw)[0].timestamp).toBe(
+      Date.parse('2026-06-26T09:00:00.000Z') + 2000,
+    );
     expect(mockUpdateNoteRemote).toHaveBeenCalledWith(
       'remote-note-1',
       expect.objectContaining({ transcript: expectedRaw }),
@@ -432,7 +445,7 @@ describe('pushNotes terminal error classification', () => {
     ]);
     mockBatchCreateNotes.mockRejectedValue(new ApiError('Payload rejected', 400));
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockNotesRepository.markNoteTerminal).toHaveBeenCalledWith(1);
     expect(mockNotesRepository.markNoteTerminal).toHaveBeenCalledWith(2);
@@ -449,7 +462,7 @@ describe('pushNotes terminal error classification', () => {
     ]);
     mockUpdateNoteRemote.mockRejectedValue(new ApiError('Payload rejected', 400));
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockNotesRepository.markNoteTerminal).toHaveBeenCalledWith(1);
     expect(mockNotesRepository.clearNoteRemoteId).not.toHaveBeenCalled();
@@ -465,7 +478,7 @@ describe('pushNotes terminal error classification', () => {
     ]);
     mockUpdateNoteRemote.mockRejectedValue(new ApiError('Not found', 404));
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockNotesRepository.clearNoteRemoteId).toHaveBeenCalledWith(1);
     expect(mockNotesRepository.markNoteTerminal).not.toHaveBeenCalled();
@@ -482,7 +495,7 @@ describe('pushNotes terminal error classification', () => {
     ]);
     mockBatchCreateNotes.mockRejectedValue(new ApiError('Conflict', 409));
 
-    await expect(pushNotes()).rejects.toThrow('pushNotes: 1 operation(s) failed');
+    await expect(pushNotes()).resolves.toEqual({ failed: 1, deferred: 0 });
 
     expect(mockNotesRepository.markNoteTerminal).not.toHaveBeenCalled();
     expect(mockNotesRepository.clearNoteRemoteId).not.toHaveBeenCalled();
@@ -498,7 +511,7 @@ describe('pushNotes terminal error classification', () => {
     ]);
     mockUpdateNoteRemote.mockRejectedValue(new ApiError('Server error', 500));
 
-    await expect(pushNotes()).rejects.toThrow('pushNotes: 1 operation(s) failed');
+    await expect(pushNotes()).resolves.toEqual({ failed: 1, deferred: 0 });
 
     expect(mockNotesRepository.markNoteTerminal).not.toHaveBeenCalled();
     expect(mockNotesRepository.clearNoteRemoteId).not.toHaveBeenCalled();
@@ -630,7 +643,7 @@ describe('pushNotes base_updated_at / 409 note_version_conflict (Task 5)', () =>
       new ApiError('Note was edited elsewhere', 409, 'note_version_conflict', { note: serverNote }),
     );
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockNotesRepository.parkNoteConflict).toHaveBeenCalledWith(1, serverNote);
     expect(mockNotesRepository.markNoteTerminal).not.toHaveBeenCalled();
@@ -647,7 +660,7 @@ describe('pushNotes base_updated_at / 409 note_version_conflict (Task 5)', () =>
     ]);
     mockUpdateNoteRemote.mockRejectedValue(new ApiError('Conflict', 409));
 
-    await expect(pushNotes()).rejects.toThrow('pushNotes: 1 operation(s) failed');
+    await expect(pushNotes()).resolves.toEqual({ failed: 1, deferred: 0 });
 
     expect(mockNotesRepository.parkNoteConflict).not.toHaveBeenCalled();
     expect(mockNotesRepository.markNoteTerminal).not.toHaveBeenCalled();
@@ -665,7 +678,7 @@ describe('pushNotes base_updated_at / 409 note_version_conflict (Task 5)', () =>
       new ApiError('Note was edited elsewhere', 409, 'note_version_conflict'),
     );
 
-    await expect(pushNotes()).rejects.toThrow('pushNotes: 1 operation(s) failed');
+    await expect(pushNotes()).resolves.toEqual({ failed: 1, deferred: 0 });
 
     expect(mockNotesRepository.parkNoteConflict).not.toHaveBeenCalled();
   });
@@ -712,7 +725,7 @@ describe('pushNotes create batching (PUSH_BATCH_SIZE)', () => {
       }),
     );
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockBatchCreateNotes).toHaveBeenCalledTimes(2);
     expect(mockBatchCreateNotes.mock.calls[0][0]).toHaveLength(50);
@@ -734,43 +747,151 @@ describe('pushNotes create batching (PUSH_BATCH_SIZE)', () => {
     );
   });
 
-  it('a 400 on the first chunk marks only that chunk terminal; the next chunk still runs and succeeds', async () => {
+  // The server answers a batch with one 400 for the whole body, whichever row it refused.
+  const rejectRequestsCarrying = (badClientNoteId: string): void => {
+    mockBatchCreateNotes.mockImplementation(async (items: { client_note_id: string }[]) => {
+      if (items.some((i) => i.client_note_id === badClientNoteId)) {
+        throw new ApiError('Payload rejected', 400);
+      }
+      return { created: items.map((i) => serverRowFor(Number(i.client_note_id.split('-')[2]))) };
+    });
+  };
+
+  it('a 400 for one bad row gives up on that row alone; every other row in its chunk and the next chunk syncs', async () => {
     mockNotesRepository.getPendingNotes.mockReturnValue(manyCreates(60));
-    mockBatchCreateNotes
-      .mockRejectedValueOnce(new ApiError('Payload rejected', 400))
-      .mockImplementationOnce(async (items: { client_note_id: string }[]) => ({
-        created: items.map((i) => serverRowFor(Number(i.client_note_id.split('-')[2]))),
-      }));
+    rejectRequestsCarrying('client-note-17');
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
-    expect(mockBatchCreateNotes).toHaveBeenCalledTimes(2);
-
-    // Chunk 1 (localIds 1-50): terminal, pendingSync cleared, nothing marked pushed.
-    expect(mockNotesRepository.markNoteTerminal).toHaveBeenCalledTimes(50);
-    for (let id = 1; id <= 50; id += 1) {
-      expect(mockNotesRepository.markNoteTerminal).toHaveBeenCalledWith(id);
-    }
-    expect(mockAddBreadcrumb).toHaveBeenCalledWith(
-      expect.objectContaining({ category: 'sync', level: 'warning' }),
-    );
-
-    // Chunk 2 (localIds 51-60): unaffected by chunk 1's failure, pushed normally.
-    expect(mockNotesRepository.markNotePushed).toHaveBeenCalledTimes(10);
-    for (let id = 51; id <= 60; id += 1) {
+    expect(mockNotesRepository.markNoteTerminal).toHaveBeenCalledTimes(1);
+    expect(mockNotesRepository.markNoteTerminal).toHaveBeenCalledWith(17);
+    expect(mockNotesRepository.markNotePushed).toHaveBeenCalledTimes(59);
+    for (let id = 1; id <= 60; id += 1) {
+      if (id === 17) continue;
       expect(mockNotesRepository.markNotePushed).toHaveBeenCalledWith(
-        expect.objectContaining({ id: id }),
+        expect.objectContaining({ id }),
         `remote-note-${id}`,
         expect.any(String),
         expect.any(String),
       );
     }
-
-    // The 400'd chunk must not count toward the retryable-failure total.
+    // A refused row is settled, not waiting on a retry.
+    expect(mockNotesRepository.recordNotePushFailure).not.toHaveBeenCalled();
     expect(mockCaptureException).not.toHaveBeenCalledWith(
       expect.any(ApiError),
       expect.objectContaining({ tags: { sync: 'pushNotes.create' } }),
     );
+  });
+
+  it('narrows a 400 down by halves, never sending more than about 2·log2(50) extra requests', async () => {
+    mockNotesRepository.getPendingNotes.mockReturnValue(manyCreates(50));
+    rejectRequestsCarrying('client-note-50');
+
+    await pushNotes();
+
+    // 1 request for the chunk, then two per halving: 50 → 25 → 13 → 7 → 4 → 2 → 1.
+    expect(mockBatchCreateNotes.mock.calls.length).toBeLessThanOrEqual(13);
+    expect(mockBatchCreateNotes.mock.calls.at(-1)?.[0]).toEqual([
+      expect.objectContaining({ client_note_id: 'client-note-50' }),
+    ]);
+  });
+
+  it('a 5xx while narrowing a 400 keeps that half queued instead of giving up on it', async () => {
+    mockNotesRepository.getPendingNotes.mockReturnValue(manyCreates(4));
+    mockBatchCreateNotes
+      .mockRejectedValueOnce(new ApiError('Payload rejected', 400))
+      .mockRejectedValueOnce(new ApiError('Server error', 500))
+      .mockImplementationOnce(async (items: { client_note_id: string }[]) => ({
+        created: items.map((i) => serverRowFor(Number(i.client_note_id.split('-')[2]))),
+      }));
+
+    await expect(pushNotes()).resolves.toEqual({ failed: 2, deferred: 0 });
+
+    expect(mockNotesRepository.markNoteTerminal).not.toHaveBeenCalled();
+    expect(mockNotesRepository.recordNotePushFailure).toHaveBeenCalledTimes(2);
+    expect(mockNotesRepository.recordNotePushFailure).toHaveBeenCalledWith(1, expect.any(String));
+    expect(mockNotesRepository.recordNotePushFailure).toHaveBeenCalledWith(2, expect.any(String));
+    expect(mockNotesRepository.markNotePushed).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('pushNotes per-note retry', () => {
+  const NOW = Date.parse('2026-09-01T12:00:00.000Z');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers({ now: NOW });
+    mockNotesRepository.getFolders.mockReturnValue([]);
+    mockNotesRepository.hasDirtyTranscript.mockReturnValue(false);
+    mockUpdateNoteRemote.mockResolvedValue({ id: 'remote-1', updated_at: 'now' });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('holds a failed note back for a minute, doubling per failure up to an hour', async () => {
+    mockUpdateNoteRemote.mockRejectedValue(new ApiError('Server error', 500));
+    const waits: number[] = [];
+    for (const attempts of [0, 1, 2, 5, 6, 20]) {
+      mockNotesRepository.recordNotePushFailure.mockClear();
+      mockNotesRepository.getPendingNotes.mockReturnValue([
+        note({ id: 1, remoteId: 'remote-1', pushAttempts: attempts }),
+      ]);
+      await pushNotes();
+      expect(mockNotesRepository.recordNotePushFailure).toHaveBeenCalledTimes(1);
+      const [localId, retryAt] = mockNotesRepository.recordNotePushFailure.mock.calls[0];
+      expect(localId).toBe(1);
+      waits.push(Date.parse(retryAt) - NOW);
+    }
+
+    const minute = 60_000;
+    expect(waits).toEqual([minute, 2 * minute, 4 * minute, 32 * minute, 60 * minute, 60 * minute]);
+  });
+
+  it('leaves out a note whose wait is not over, sends the ones that are due, and reports both', async () => {
+    mockNotesRepository.getPendingNotes.mockReturnValue([
+      note({ id: 1, remoteId: 'remote-1', pushRetryAt: new Date(NOW + 1000).toISOString() }),
+      note({ id: 2, remoteId: 'remote-2', pushRetryAt: new Date(NOW - 1000).toISOString() }),
+      note({ id: 3, remoteId: 'remote-3' }),
+      note({
+        id: 4,
+        remoteId: 'remote-4',
+        deletedAt: '2026-09-01T11:00:00.000Z',
+        pushRetryAt: new Date(NOW + 1000).toISOString(),
+      }),
+    ]);
+
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 2 });
+
+    expect(mockUpdateNoteRemote.mock.calls.map(([remoteId]) => remoteId)).toEqual([
+      'remote-2',
+      'remote-3',
+    ]);
+    expect(mockDeleteNote).not.toHaveBeenCalled();
+  });
+
+  it('holds back a failed delete too, keeping the note for the next try', async () => {
+    mockNotesRepository.getPendingNotes.mockReturnValue([
+      note({ id: 4, remoteId: 'remote-4', deletedAt: '2026-09-01T11:00:00.000Z' }),
+    ]);
+    mockDeleteNote.mockRejectedValue(new ApiError('Server error', 500));
+
+    await expect(pushNotes()).resolves.toEqual({ failed: 1, deferred: 0 });
+
+    expect(mockNotesRepository.hardDeleteNote).not.toHaveBeenCalled();
+    expect(mockNotesRepository.recordNotePushFailure).toHaveBeenCalledWith(
+      4,
+      new Date(NOW + 60_000).toISOString(),
+    );
+  });
+
+  it('a note that syncs is not held back', async () => {
+    mockNotesRepository.getPendingNotes.mockReturnValue([note({ id: 1, remoteId: 'remote-1' })]);
+
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
+
+    expect(mockNotesRepository.recordNotePushFailure).not.toHaveBeenCalled();
   });
 });
 
@@ -783,7 +904,7 @@ describe('pushNotes POLICY_CLOUD_BACKUP_BLOCKED propagation', () => {
     mockNotesRepository.getSpeakers.mockReturnValue([]);
   });
 
-  it('rethrows a create 403+POLICY_CLOUD_BACKUP_BLOCKED as-is (not wrapped in "operation(s) failed"), marks nothing terminal or pushed', async () => {
+  it('rethrows a create 403+POLICY_CLOUD_BACKUP_BLOCKED as-is (not counted as a failed note), marks nothing terminal or pushed', async () => {
     mockNotesRepository.getPendingNotes.mockReturnValue([
       note({ id: 1, remoteId: null, clientNoteId: 'client-note-1', folderId: null }),
     ]);
@@ -992,7 +1113,7 @@ describe('pushNotes scope fields (Task 8)', () => {
       note({ id: 2, remoteId: 'remote-note-2', folderId: null, spaceId: 999 }),
     ]);
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockBatchCreateNotes).not.toHaveBeenCalled();
     expect(mockUpdateNoteRemote).not.toHaveBeenCalled();
@@ -1009,7 +1130,7 @@ describe('pushNotes scope fields (Task 8)', () => {
       note({ id: 2, remoteId: 'remote-note-2', folderId: null, spaceId: TEAM_SPACE_SKELETON.id }),
     ]);
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockBatchCreateNotes).not.toHaveBeenCalled();
     expect(mockUpdateNoteRemote).not.toHaveBeenCalled();
@@ -1032,7 +1153,7 @@ describe('pushNotes scope fields (Task 8)', () => {
       }),
     ]);
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockNotesRepository.hardDeleteNote).toHaveBeenCalledWith(1);
   });
@@ -1081,7 +1202,7 @@ describe('pushNotes code-aware error recovery (Task 8)', () => {
         new ApiError('Space gone', STATUS_FOR_CODE[code], code),
       );
 
-      await expect(pushNotes()).resolves.toBeUndefined();
+      await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
       expect(mockNotesRepository.forkNoteToPrivate).toHaveBeenCalledWith(1);
       expect(mockNotesRepository.markNoteTerminal).not.toHaveBeenCalled();
@@ -1114,7 +1235,7 @@ describe('pushNotes code-aware error recovery (Task 8)', () => {
     ]);
     mockBatchCreateNotes.mockRejectedValue(new ApiError('Space gone', STATUS_FOR_CODE[code], code));
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockNotesRepository.forkNoteToPrivate).toHaveBeenCalledWith(1);
     expect(mockNotesRepository.forkNoteToPrivate).toHaveBeenCalledWith(2);
@@ -1143,7 +1264,7 @@ describe('pushNotes code-aware error recovery (Task 8)', () => {
         })),
       }));
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockBatchCreateNotes).toHaveBeenCalledTimes(2);
     expect(mockNotesRepository.forkNoteToPrivate).toHaveBeenCalledTimes(50);
@@ -1163,7 +1284,7 @@ describe('pushNotes code-aware error recovery (Task 8)', () => {
     ]);
     mockUpdateNoteRemote.mockRejectedValue(new ApiError('Space gone', 410, 'space_archived'));
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockNotesRepository.markNoteTerminal).toHaveBeenCalledWith(1);
     expect(mockNotesRepository.forkNoteToPrivate).not.toHaveBeenCalled();
@@ -1182,7 +1303,7 @@ describe('pushNotes code-aware error recovery (Task 8)', () => {
     ]);
     mockUpdateNoteRemote.mockRejectedValue(new ApiError('Space gone', 403, 'team_access_revoked'));
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockNotesRepository.forkNoteToPrivate).toHaveBeenCalledWith(1);
     expect(mockNotesRepository.markNoteTerminal).not.toHaveBeenCalled();
@@ -1196,7 +1317,7 @@ describe('pushNotes code-aware error recovery (Task 8)', () => {
       ]);
       mockUpdateNoteRemote.mockRejectedValue(new ApiError('Not allowed', 403, code));
 
-      await expect(pushNotes()).resolves.toBeUndefined();
+      await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
       expect(mockNotesRepository.dropNotePushAttempt).toHaveBeenCalledWith(1);
       expect(mockNotesRepository.forkNoteToPrivate).not.toHaveBeenCalled();
@@ -1226,7 +1347,7 @@ describe('pushNotes code-aware error recovery (Task 8)', () => {
     ]);
     mockBatchCreateNotes.mockRejectedValue(new ApiError('Not allowed', 403, 'note_access_denied'));
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockNotesRepository.dropNotePushAttempt).toHaveBeenCalledWith(1);
     expect(mockNotesRepository.dropNotePushAttempt).toHaveBeenCalledWith(2);
@@ -1239,7 +1360,7 @@ describe('pushNotes code-aware error recovery (Task 8)', () => {
     ]);
     mockUpdateNoteRemote.mockRejectedValue(new ApiError('Forbidden', 403));
 
-    await expect(pushNotes()).rejects.toThrow('pushNotes: 1 operation(s) failed');
+    await expect(pushNotes()).resolves.toEqual({ failed: 1, deferred: 0 });
 
     expect(mockNotesRepository.forkNoteToPrivate).not.toHaveBeenCalled();
     expect(mockNotesRepository.dropNotePushAttempt).not.toHaveBeenCalled();
@@ -1262,7 +1383,7 @@ describe('pushNotes code-aware error recovery (Task 8)', () => {
       }),
     );
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockNotesRepository.parkNoteConflict).toHaveBeenCalledTimes(1);
     expect(mockNotesRepository.forkNoteToPrivate).not.toHaveBeenCalled();
@@ -1329,7 +1450,7 @@ describe('pushNotes scope-grouped create batching (Task 8 fix round)', () => {
       pendingCreate(5, TEAM_SPACE.id),
     ]);
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     expect(mockBatchCreateNotes).toHaveBeenCalledTimes(3);
     const calls = mockBatchCreateNotes.mock.calls.map((c) => c[0] as CreateItem[]);
@@ -1348,7 +1469,7 @@ describe('pushNotes scope-grouped create batching (Task 8 fix round)', () => {
       pendingCreate(52, PRIVATE_SPACE.id),
     ]);
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     const calls = mockBatchCreateNotes.mock.calls.map((c) => c[0] as CreateItem[]);
     expect(calls.map((call) => call.length)).toEqual([50, 1, 1]);
@@ -1373,7 +1494,7 @@ describe('pushNotes scope-grouped create batching (Task 8 fix round)', () => {
       return createdFor(items);
     });
 
-    await expect(pushNotes()).resolves.toBeUndefined();
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
 
     // Only space A's rows are re-homed.
     expect(mockNotesRepository.forkNoteToPrivate).toHaveBeenCalledTimes(2);
@@ -1408,7 +1529,7 @@ describe('pushNotes scope-grouped create batching (Task 8 fix round)', () => {
     });
 
     // Retryable → the pass reports the failure instead of settling the row.
-    await expect(pushNotes()).rejects.toThrow('pushNotes: 1 operation(s) failed');
+    await expect(pushNotes()).resolves.toEqual({ failed: 1, deferred: 0 });
 
     expect(mockNotesRepository.forkNoteToPrivate).not.toHaveBeenCalled();
     expect(mockNotesRepository.markNoteTerminal).not.toHaveBeenCalled();

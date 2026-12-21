@@ -237,6 +237,12 @@ export class SyncedNotesRepository implements NotesRepository {
   markNoteTerminal(localId: number): void {
     this.local.markNoteTerminal(localId);
   }
+  recordNotePushFailure(localId: number, retryAt: string): void {
+    this.local.recordNotePushFailure(localId, retryAt);
+  }
+  clearNotePushRetryTimes(): void {
+    this.local.clearNotePushRetryTimes();
+  }
   dropNotePushAttempt(localId: number): void {
     this.local.dropNotePushAttempt(localId);
   }

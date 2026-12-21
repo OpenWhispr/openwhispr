@@ -56,6 +56,7 @@ export type MeetingNoteUpdate = Partial<
     | 'expectedSpeakerCount'
     | 'sourceFile'
     | 'audioDurationSeconds'
+    | 'recordingStartedAt'
   >
 >;
 export type MeetingCalendarContextUpdate = Partial<Pick<Note, 'calendarEventId' | 'participants'>>;
@@ -352,6 +353,10 @@ export interface NotesRepository {
   ): void;
   /** Clears pendingSync with no other changes — used when a push was permanently rejected (e.g. HTTP 400) and retrying would never succeed. */
   markNoteTerminal(localId: number): void;
+  /** Counts a push failure that may pass, and holds the note out of the push queue until `retryAt` (an ISO time). */
+  recordNotePushFailure(localId: number, retryAt: string): void;
+  /** Lets every note waiting on a failed push go with the next pass; the failure counts stay. */
+  clearNotePushRetryTimes(): void;
   /**
    * Abandons the local push attempt for a row the server refused on permission
    * grounds (note_access_denied / note_scope_change_denied): clears pendingSync

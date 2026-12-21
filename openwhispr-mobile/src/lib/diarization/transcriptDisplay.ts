@@ -9,7 +9,8 @@ export interface TranscriptBlock {
   speakerStatus: Speaker['speakerStatus'] | null;
   startMs: number;
   endMs: number;
-  timestamp: string;
+  /** Null when the block's first line carries no time, so no time is shown for it. */
+  timestamp: string | null;
   text: string;
   segmentIds: number[];
 }
@@ -130,7 +131,7 @@ export const groupTranscriptSegments = (
       speakerStatus: entry?.speaker.speakerStatus ?? null,
       startMs: segment.startMs,
       endMs: segment.endMs,
-      timestamp: formatTranscriptTimestamp(segment.startMs),
+      timestamp: segment.untimed ? null : formatTranscriptTimestamp(segment.startMs),
       text,
       segmentIds: [segment.id],
     });
@@ -153,7 +154,8 @@ export const formatTranscriptForExport = (input: FormatTranscriptInput): string 
     .map((block) => {
       const speakerPrefix =
         input.suppressUnlabeledSpeakerNames && !block.hasSpeaker ? '' : `${block.speakerName}: `;
-      return `[${block.timestamp}] ${speakerPrefix}${block.text}`;
+      const timePrefix = block.timestamp === null ? '' : `[${block.timestamp}] `;
+      return `${timePrefix}${speakerPrefix}${block.text}`;
     });
 
   if (!title) return lines.join('\n\n');

@@ -317,3 +317,32 @@ describe('groupTranscriptSegments unlabeled blocks', () => {
     ]);
   });
 });
+
+describe('untimed lines', () => {
+  const segments = [
+    segment({ id: 1, sortOrder: 0, text: 'No time here.', untimed: 1 }),
+    segment({
+      id: 2,
+      sortOrder: 1,
+      text: 'Timed.',
+      startMs: 65_000,
+      endMs: 66_000,
+      speakerLabel: 'SPEAKER_00',
+    }),
+  ];
+  const speakers = [speaker({ displayName: 'Ana' })];
+
+  it('gives a block that starts with an untimed line no time instead of 0:00', () => {
+    const blocks = groupTranscriptSegments(segments, speakers);
+    expect(blocks.map((block) => block.timestamp)).toEqual([null, '1:05']);
+  });
+
+  it('exports an untimed line without a time prefix', () => {
+    const exported = formatTranscriptForExport({
+      segments,
+      speakers,
+      suppressUnlabeledSpeakerNames: true,
+    });
+    expect(exported).toBe('No time here.\n\n[1:05] Ana: Timed.');
+  });
+});

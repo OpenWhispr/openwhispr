@@ -396,6 +396,28 @@ export function runMigrations(): void {
   addColumnIfMissing('notes', 'cloud_updated_at', 'TEXT');
   addColumnIfMissing('notes', 'conflict_server_note', 'TEXT');
   addColumnIfMissing('notes', 'left_team', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('notes', 'push_attempts', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('notes', 'push_retry_at', 'TEXT');
+  const needsTranscriptRepush = !columnExists('notes', 'recording_started_at');
+  addColumnIfMissing('notes', 'recording_started_at', 'INTEGER');
+  addColumnIfMissing('transcript_segments', 'untimed', 'INTEGER NOT NULL DEFAULT 0');
+  // Builds before this column uploaded a line with no speaker as the user's microphone, and no
+  // line with a time. Such a note still holds its unlabelled lines here, so its transcript is
+  // queued once more and the cloud copy is rewritten.
+  if (needsTranscriptRepush)
+    rawDb.runSync(
+      `UPDATE transcript_segments SET pending_sync = 1
+       WHERE deleted_at IS NULL AND note_id IN (
+         SELECT n.id FROM notes n
+         WHERE n.remote_id IS NOT NULL AND n.deleted_at IS NULL AND n.is_private = 0
+           AND n.conflict_server_note IS NULL AND n.transcript LIKE '%"source":"mic"%'
+           AND n.transcript NOT LIKE '%"timestamp":%'
+           AND EXISTS (
+             SELECT 1 FROM transcript_segments s
+             WHERE s.note_id = n.id AND s.speaker_label IS NULL AND s.deleted_at IS NULL
+           )
+       )`,
+    );
   addColumnIfMissing('dictionary_entries', 'shared_at', 'TEXT');
   addColumnIfMissing('dictionary_entries', 'shared_at_cleared', 'INTEGER NOT NULL DEFAULT 0');
   // Coming up leaves out Focus time, Out of office and free blocks. Rows synced before these were

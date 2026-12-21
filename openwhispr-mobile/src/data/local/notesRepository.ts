@@ -16,7 +16,11 @@ import {
   type SQLWrapper,
 } from 'drizzle-orm';
 import * as FileSystem from 'expo-file-system/legacy';
-import { parseRemoteTranscript, serializeSegmentsForSync } from '@/lib/notes/remoteTranscript';
+import {
+  parseRemoteTranscript,
+  recordingStartMsOf,
+  serializeSegmentsForSync,
+} from '@/lib/notes/remoteTranscript';
 import { randomUUID } from '@/lib/uuid';
 import { isFolderAwaitingUpload } from '@/lib/notes/folderUpload';
 import { LATIN_WORD_TERM, NUMBER_TERM, WHOLE_WORD_TERM } from '@/lib/chat/chatTerms';
@@ -144,6 +148,18 @@ const NOTE_PUSH_ACK_FIELDS: ReadonlyArray<keyof Note> = [
 ];
 
 const pushRejectedKey = (localId: number): string => `note.pushRejected.${localId}`;
+
+// A row that stops waiting on a failed push (accepted, or given up on) starts its next wait over.
+const NO_PUSH_RETRY = { pushAttempts: 0, pushRetryAt: null } as const;
+
+// A long meeting has thousands of segments; one statement per row made saving it slow.
+const SEGMENT_INSERT_BATCH = 200;
+
+function inBatches<T>(rows: T[], size: number): T[][] {
+  const batches: T[][] = [];
+  for (let i = 0; i < rows.length; i += size) batches.push(rows.slice(i, i + size));
+  return batches;
+}
 
 // What a word starts after: whitespace, punctuation, and the brackets, quotes (an elided "l’équipe"
 // too), slashes, dashes, tags and Markdown marks that open one. A LIKE per character skims the
@@ -1423,8 +1439,15 @@ export class LocalNotesRepository implements NotesRepository {
       .update(notes)
       .set(
         unchanged
-          ? { remoteId, pendingSync: 0, updatedAt: serverUpdatedAt, cloudUpdatedAt, ...createdAt }
-          : { remoteId, cloudUpdatedAt, ...createdAt },
+          ? {
+              remoteId,
+              pendingSync: 0,
+              updatedAt: serverUpdatedAt,
+              cloudUpdatedAt,
+              ...createdAt,
+              ...NO_PUSH_RETRY,
+            }
+          : { remoteId, cloudUpdatedAt, ...createdAt, ...NO_PUSH_RETRY },
       )
       .where(eq(notes.id, pushed.id))
       .run();
@@ -1440,8 +1463,27 @@ export class LocalNotesRepository implements NotesRepository {
         .values({ key: pushRejectedKey(localId), value: '1' })
         .onConflictDoUpdate({ target: syncState.key, set: { value: '1' } })
         .run();
-      tx.update(notes).set({ pendingSync: 0 }).where(eq(notes.id, localId)).run();
+      tx.update(notes)
+        .set({ pendingSync: 0, ...NO_PUSH_RETRY })
+        .where(eq(notes.id, localId))
+        .run();
     });
+  }
+
+  recordNotePushFailure(localId: number, retryAt: string): void {
+    this.database
+      .update(notes)
+      .set({ pushAttempts: sql`${notes.pushAttempts} + 1`, pushRetryAt: retryAt })
+      .where(eq(notes.id, localId))
+      .run();
+  }
+
+  clearNotePushRetryTimes(): void {
+    this.database
+      .update(notes)
+      .set({ pushRetryAt: null })
+      .where(isNotNull(notes.pushRetryAt))
+      .run();
   }
 
   dropNotePushAttempt(localId: number): void {
@@ -1456,7 +1498,7 @@ export class LocalNotesRepository implements NotesRepository {
         .onConflictDoUpdate({ target: syncState.key, set: { value: '1' } })
         .run();
       tx.update(notes)
-        .set({ pendingSync: 0, cloudUpdatedAt: null })
+        .set({ pendingSync: 0, cloudUpdatedAt: null, ...NO_PUSH_RETRY })
         .where(eq(notes.id, localId))
         .run();
     });
@@ -1653,6 +1695,7 @@ export class LocalNotesRepository implements NotesRepository {
         ownerUserId: null,
         updatedByUserId: null,
         pendingSync: 1,
+        ...NO_PUSH_RETRY,
       })
       .run();
     for (const table of [folders, transcriptSegments, speakers, dictionaryEntries, snippets]) {
@@ -1711,11 +1754,15 @@ export class LocalNotesRepository implements NotesRepository {
   replaceSegments(noteId: number, segments: NewSegment[]): void {
     this.database.transaction((tx) => {
       tx.delete(transcriptSegments).where(eq(transcriptSegments.noteId, noteId)).run();
-      segments.forEach((seg, index) => {
-        tx.insert(transcriptSegments)
-          .values({ ...seg, noteId, sortOrder: seg.sortOrder ?? index, pendingSync: 1 })
-          .run();
-      });
+      const rows = segments.map((seg, index) => ({
+        ...seg,
+        noteId,
+        sortOrder: seg.sortOrder ?? index,
+        pendingSync: 1,
+      }));
+      for (const batch of inBatches(rows, SEGMENT_INSERT_BATCH)) {
+        tx.insert(transcriptSegments).values(batch).run();
+      }
     });
     this.markNoteTranscriptDirty(noteId);
   }
@@ -1726,11 +1773,15 @@ export class LocalNotesRepository implements NotesRepository {
   // replaceSegments does that.
   appendSegments(noteId: number, segments: NewSegment[]): void {
     this.database.transaction((tx) => {
-      segments.forEach((seg, index) => {
-        tx.insert(transcriptSegments)
-          .values({ ...seg, noteId, sortOrder: seg.sortOrder ?? index, pendingSync: 0 })
-          .run();
-      });
+      const rows = segments.map((seg, index) => ({
+        ...seg,
+        noteId,
+        sortOrder: seg.sortOrder ?? index,
+        pendingSync: 0,
+      }));
+      for (const batch of inBatches(rows, SEGMENT_INSERT_BATCH)) {
+        tx.insert(transcriptSegments).values(batch).run();
+      }
     });
   }
 
@@ -1786,11 +1837,15 @@ export class LocalNotesRepository implements NotesRepository {
             })
             .run();
         });
-        parsed.segments.forEach((segment, index) => {
-          tx.insert(transcriptSegments)
-            .values({ ...segment, noteId, sortOrder: segment.sortOrder ?? index, pendingSync: 0 })
-            .run();
-        });
+        const rows = parsed.segments.map((segment, index) => ({
+          ...segment,
+          noteId,
+          sortOrder: segment.sortOrder ?? index,
+          pendingSync: 0,
+        }));
+        for (const batch of inBatches(rows, SEGMENT_INSERT_BATCH)) {
+          tx.insert(transcriptSegments).values(batch).run();
+        }
       }
       tx.update(notes).set({ transcript: raw }).where(eq(notes.id, noteId)).run();
     });
@@ -1829,10 +1884,12 @@ export class LocalNotesRepository implements NotesRepository {
     // transcript. IDs alone are insufficient (a speaker rename keeps its ID),
     // so only acknowledge the snapshot when the current wire representation is
     // still identical. Otherwise keep the parent queued for the next sync.
+    const note = this.getNoteById(noteId);
     const currentRaw = serializeSegmentsForSync(
       this.getSegments(noteId),
       this.getSpeakers(noteId),
-      this.getNoteById(noteId)?.transcript,
+      note?.transcript,
+      note ? recordingStartMsOf(note) : null,
     );
     if (currentRaw !== raw) {
       this.markNoteTranscriptDirty(noteId);

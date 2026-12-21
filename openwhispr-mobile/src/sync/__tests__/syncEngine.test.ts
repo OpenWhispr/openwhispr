@@ -48,6 +48,7 @@ jest.mock('@/store/useConfigStore', () => ({
 }));
 
 const mockLoadVoiceProfiles = jest.fn();
+const mockLoadNotes = jest.fn();
 const mockSetNotesState = jest.fn();
 jest.mock('@/store/useNotesStore', () => ({
   useNotesStore: {
@@ -55,9 +56,18 @@ jest.mock('@/store/useNotesStore', () => ({
     getState: () => ({
       loadFolders: jest.fn(),
       loadSpaces: jest.fn(),
-      loadNotes: jest.fn(),
+      loadNotes: mockLoadNotes,
       loadVoiceProfiles: mockLoadVoiceProfiles,
     }),
+  },
+}));
+
+type NetworkListener = (state: { isConnected?: boolean }) => void;
+const mockNetworkListeners: NetworkListener[] = [];
+jest.mock('expo-network', () => ({
+  addNetworkStateListener: (listener: NetworkListener) => {
+    mockNetworkListeners.push(listener);
+    return { remove: jest.fn() };
   },
 }));
 
@@ -70,6 +80,7 @@ jest.mock('@/data', () => ({
     clearSyncState: jest.fn(),
     wipeAllSyncableData: jest.fn(),
     dropRemoteIdsForAccountLink: jest.fn(),
+    clearNotePushRetryTimes: jest.fn(),
   },
 }));
 
@@ -168,11 +179,17 @@ jest.mock('../initialBackfill', () => ({
   runInitialBackfillIfNeeded: (...args: unknown[]) => mockRunInitialBackfillIfNeeded(...args),
 }));
 
-import { requestSync, subscribeSyncCompletion } from '../syncEngine';
+import { AppState, type AppStateStatus } from 'react-native';
+import {
+  initSyncTriggers,
+  requestSync,
+  subscribeSyncCompletion,
+  teardownSyncTriggers,
+} from '../syncEngine';
 import { pushPrivateNoteDeletes } from '../privateNoteDeletion';
 import { useSyncStore } from '../useSyncStore';
 import { ApiError } from '@/lib/apiClient';
-import { SyncStalledError } from '../syncContext';
+import { NotesNotSyncedError, SyncStalledError } from '../syncContext';
 import { notesRepository } from '@/data';
 import * as Sentry from '@sentry/react-native';
 
@@ -197,7 +214,7 @@ beforeEach(() => {
   mockPullNotes.mockResolvedValue(undefined);
   mockPullNotesTeam.mockResolvedValue(undefined);
   mockPushFolders.mockResolvedValue(undefined);
-  mockPushNotes.mockResolvedValue(undefined);
+  mockPushNotes.mockResolvedValue({ failed: 0, deferred: 0 });
   mockPullDictionary.mockResolvedValue(undefined);
   mockPushDictionary.mockResolvedValue(undefined);
   mockPullSnippets.mockResolvedValue(undefined);
@@ -1150,5 +1167,284 @@ describe('personal transcriptions pass', () => {
     await flush();
 
     expect(mockResetTranscriptsForAccountSwitch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('notes push isolation', () => {
+  it('carries on to dictionary, snippets and history when notes could not sync, and says how many', async () => {
+    useSyncStore.setState({ lastSyncAt: '2026-08-01T00:00:00.000Z' });
+    mockPushNotes.mockResolvedValue({ failed: 2, deferred: 0 });
+
+    requestSync('manual');
+    await flush();
+
+    expect(mockPushDictionary).toHaveBeenCalledTimes(1);
+    expect(mockPushSnippets).toHaveBeenCalledTimes(1);
+    expect(mockPushTranscriptions).toHaveBeenCalledTimes(1);
+    const state = useSyncStore.getState();
+    expect(state.status).toBe('error');
+    expect(state.lastError).toBeInstanceOf(NotesNotSyncedError);
+    expect(state.lastError?.message).toBe("2 notes couldn't sync");
+    // Not a completed sync, so the last-synced time stays where it was.
+    expect(state.lastSyncAt).toBe('2026-08-01T00:00:00.000Z');
+    // Each failed note was already reported by the push itself.
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it('words a single failed note in the singular', async () => {
+    mockPushNotes.mockResolvedValue({ failed: 1, deferred: 0 });
+
+    requestSync('manual');
+    await flush();
+
+    expect(useSyncStore.getState().lastError?.message).toBe("1 note couldn't sync");
+  });
+
+  it('carries on when the notes push itself crashes, and keeps that error', async () => {
+    const crash = new ApiError('Server error', 500);
+    mockPushNotes.mockRejectedValue(crash);
+
+    requestSync('manual');
+    await flush();
+
+    expect(mockPushDictionary).toHaveBeenCalledTimes(1);
+    expect(mockPushSnippets).toHaveBeenCalledTimes(1);
+    expect(mockPushTranscriptions).toHaveBeenCalledTimes(1);
+    expect(useSyncStore.getState().lastError).toBe(crash);
+    expect(Sentry.captureException).toHaveBeenCalledWith(crash, {
+      tags: { sync: 'notes-push' },
+    });
+  });
+
+  it('keeps saying so while notes wait out an earlier failure, rather than reading as synced', async () => {
+    mockPushNotes.mockResolvedValue({ failed: 1, deferred: 2 });
+
+    requestSync('sign-in');
+    await flush();
+
+    const state = useSyncStore.getState();
+    expect(state.status).toBe('error');
+    expect(state.lastError?.message).toBe("3 notes couldn't sync");
+    expect(state.lastSyncAt).toBeNull();
+  });
+
+  it('a policy block from the notes push still stops the run before the dictionary', async () => {
+    mockPushNotes.mockRejectedValue(new ApiError('blocked', 403, 'POLICY_CLOUD_BACKUP_BLOCKED'));
+
+    requestSync('manual');
+    await flush();
+
+    expect(mockPushDictionary).not.toHaveBeenCalled();
+    expect(useSyncStore.getState().policyBlocked).toBe(true);
+  });
+});
+
+describe('store reload after a run', () => {
+  it('shows what was pulled even when a later pass fails the run', async () => {
+    mockPushFolders.mockRejectedValue(new ApiError('Server error', 500));
+
+    requestSync('manual');
+    await flush();
+
+    expect(useSyncStore.getState().status).toBe('error');
+    expect(mockLoadNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the pages a pull applied before it failed', async () => {
+    mockPullNotes.mockRejectedValue(new ApiError('Server error', 500));
+
+    requestSync('manual');
+    await flush();
+
+    expect(mockLoadNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloads once after a run that finishes', async () => {
+    requestSync('manual');
+    await flush();
+
+    expect(mockLoadNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reload when the account changed mid-run', async () => {
+    mockPullNotes.mockImplementationOnce(async () => {
+      mockAuthState.user = { id: 'other-account' };
+    });
+
+    requestSync('manual');
+    await flush();
+
+    expect(mockLoadNotes).not.toHaveBeenCalled();
+  });
+
+  it('does not reload when the run stopped before any pull', async () => {
+    mockSyncSpaces.mockRejectedValue(new ApiError('Server error', 500));
+
+    requestSync('manual');
+    await flush();
+
+    expect(mockLoadNotes).not.toHaveBeenCalled();
+  });
+
+  it('a reload that throws is reported and the next run still starts', async () => {
+    mockLoadNotes.mockImplementationOnce(() => {
+      throw new Error('store broke');
+    });
+
+    requestSync('manual');
+    await flush();
+    requestSync('manual');
+    await flush();
+
+    expect(Sentry.captureException).toHaveBeenCalledWith(expect.any(Error), {
+      tags: { sync: 'reloadStores' },
+    });
+    expect(mockPushNotes).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('notes waiting on a failed push', () => {
+  const mockRepo = notesRepository as jest.Mocked<typeof notesRepository>;
+
+  it('a sync the user asked for sends them now', async () => {
+    requestSync('manual');
+    await flush();
+
+    expect(mockRepo.clearNotePushRetryTimes).toHaveBeenCalledTimes(1);
+    expect(mockRepo.clearNotePushRetryTimes.mock.invocationCallOrder[0]).toBeLessThan(
+      mockPushNotes.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('a sync the app started on its own leaves them waiting', async () => {
+    requestSync('sign-in');
+    await flush();
+
+    expect(mockPushNotes).toHaveBeenCalledTimes(1);
+    expect(mockRepo.clearNotePushRetryTimes).not.toHaveBeenCalled();
+  });
+
+  it('a signed-out user clears nothing', async () => {
+    mockAuthState.user = null;
+
+    requestSync('manual');
+    await flush();
+
+    expect(mockRepo.clearNotePushRetryTimes).not.toHaveBeenCalled();
+  });
+});
+
+describe('sync triggers', () => {
+  const mockRepo = notesRepository as jest.Mocked<typeof notesRepository>;
+  let appStateListener: (state: AppStateStatus) => void = () => {};
+  const originalAppState = AppState.currentState;
+  const setAppState = (state: typeof AppState.currentState): void => {
+    Object.defineProperty(AppState, 'currentState', { value: state, configurable: true });
+  };
+
+  beforeEach(() => {
+    mockNetworkListeners.length = 0;
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      appStateListener = listener as (state: AppStateStatus) => void;
+      return { remove: jest.fn() } as unknown as ReturnType<typeof AppState.addEventListener>;
+    });
+    setAppState('active');
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+    initSyncTriggers();
+  });
+
+  afterEach(() => {
+    teardownSyncTriggers();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+    setAppState(originalAppState);
+  });
+
+  const setConnected = (isConnected: boolean): void => {
+    mockNetworkListeners.forEach((listener) => listener({ isConnected }));
+  };
+
+  it('syncs when the connection comes back, sending the notes that were waiting', async () => {
+    setConnected(false);
+    await flush();
+    expect(mockPushNotes).not.toHaveBeenCalled();
+
+    setConnected(true);
+    await flush();
+
+    expect(mockRepo.clearNotePushRetryTimes).toHaveBeenCalledTimes(1);
+    expect(mockPushNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not sync on a connection report that follows no outage', async () => {
+    setConnected(true);
+    setConnected(true);
+    await flush();
+
+    expect(mockPushNotes).not.toHaveBeenCalled();
+  });
+
+  it('tries again by itself after an errored run, waiting longer each time, until one succeeds', async () => {
+    mockPushNotes.mockResolvedValue({ failed: 1, deferred: 0 });
+    requestSync('manual');
+    await flush();
+    expect(mockPushNotes).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(59_000);
+    await flush();
+    expect(mockPushNotes).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(1_000);
+    await flush();
+    expect(mockPushNotes).toHaveBeenCalledTimes(2);
+
+    // The second failure in a row waits two minutes.
+    jest.advanceTimersByTime(119_000);
+    await flush();
+    expect(mockPushNotes).toHaveBeenCalledTimes(2);
+    mockPushNotes.mockResolvedValue({ failed: 0, deferred: 0 });
+    jest.advanceTimersByTime(1_000);
+    await flush();
+    expect(mockPushNotes).toHaveBeenCalledTimes(3);
+    expect(useSyncStore.getState().status).toBe('idle');
+
+    jest.advanceTimersByTime(60 * 60_000);
+    await flush();
+    expect(mockPushNotes).toHaveBeenCalledTimes(3);
+  });
+
+  it('the retry does not jump the queue of notes still waiting', async () => {
+    mockPushNotes.mockResolvedValue({ failed: 1, deferred: 0 });
+    requestSync('sign-in');
+    await flush();
+
+    jest.advanceTimersByTime(60_000);
+    await flush();
+
+    expect(mockPushNotes).toHaveBeenCalledTimes(2);
+    expect(mockRepo.clearNotePushRetryTimes).not.toHaveBeenCalled();
+  });
+
+  it('drops the retry when the app leaves the foreground', async () => {
+    mockPushNotes.mockResolvedValue({ failed: 1, deferred: 0 });
+    requestSync('manual');
+    await flush();
+
+    appStateListener('background');
+    jest.advanceTimersByTime(60 * 60_000);
+    await flush();
+
+    expect(mockPushNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('schedules no retry for a run that errors in the background', async () => {
+    setAppState('background');
+    mockPushNotes.mockResolvedValue({ failed: 1, deferred: 0 });
+    requestSync('manual');
+    await flush();
+
+    jest.advanceTimersByTime(60 * 60_000);
+    await flush();
+
+    expect(mockPushNotes).toHaveBeenCalledTimes(1);
   });
 });

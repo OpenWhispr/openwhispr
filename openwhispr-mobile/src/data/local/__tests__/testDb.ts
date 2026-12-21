@@ -41,6 +41,9 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       cloud_updated_at TEXT,
       conflict_server_note TEXT,
       left_team INTEGER NOT NULL DEFAULT 0,
+      push_attempts INTEGER NOT NULL DEFAULT 0,
+      push_retry_at TEXT,
+      recording_started_at INTEGER,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
@@ -153,6 +156,7 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       end_ms INTEGER NOT NULL,
       text TEXT NOT NULL DEFAULT '',
       speaker_label TEXT,
+      untimed INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
       client_id TEXT,
       remote_id TEXT,
