@@ -53,7 +53,6 @@ async function mountDictionary(t) {
         }
         export const initReactI18next = { type: "3rdParty", init() {} };
       `,
-      "/SnippetsView": "export default function SnippetsView() { return null; }",
       "/ui/useToast": "export function useToast() { return { toast() {} }; }",
       "/utils/agentName":
         "export function getAgentName() { return 'Nova'; } export function useAgentName() { return { agentName: 'Nova' }; }",

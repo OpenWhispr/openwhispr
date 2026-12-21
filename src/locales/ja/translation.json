@@ -2346,8 +2346,8 @@
       },
       "transformHotkeys": {
         "title": "リライトのショートカット",
-        "description": "「ライティング」でリライトに割り当てられているショートカット。",
-        "manage": "ライティングで管理"
+        "description": "リライトに割り当てられているショートカット。",
+        "manage": "リライトで管理"
       }
     },
     "permissions": {
@@ -4831,8 +4831,6 @@
     "editWord": "{{word}} を編集",
     "wordsReady_one": "{{count}} 個の単語が準備完了",
     "noMatches": "一致なし — Enter キーで「{{word}}」を追加",
-    "tabDictionary": "辞書",
-    "tabSnippets": "スニペット",
     "snippets": {
       "title": "スニペット",
       "edit": "{{trigger}}を編集",
@@ -5323,7 +5321,10 @@
     "chat": "チャット",
     "collapse": "サイドバーを折りたたむ",
     "expand": "サイドバーを展開",
-    "writing": "ライティング"
+    "dictionary": "辞書",
+    "snippets": "スニペット",
+    "toneStyle": "トーンとスタイル",
+    "transforms": "リライト"
   },
   "chat": {
     "answering": "回答中…",
@@ -8002,12 +8003,6 @@
       "strangerInTokyo": "東京の誰か",
       "yourNeighbor": "お隣さん",
       "anotherGhost": "ゴースト"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "リライト",
-      "toneStyle": "トーンとスタイル"
     }
   },
   "transforms": {

@@ -99,24 +99,7 @@ const MOCKS = {
       createElement("button", { ...props, onClick: onSelect, "data-menu-item": "" }, children);
     export const DropdownMenuSeparator = () => null;
   `,
-  // Radix Tabs and Dialog measure styles this DOM doesn't implement.
-  "/ui/tabs": `
-    import { createElement } from "react";
-    const Pass = ({ children }) => createElement("div", null, children);
-    export const Tabs = ({ children, value, onValueChange, dir = "ltr" }) => {
-      globalThis.__tabs = { value, onValueChange };
-      return createElement("div", { dir, "data-dictionary-tabs": "" }, children);
-    };
-    export const TabsList = Pass;
-    export const TabsTrigger = ({ children, value }) =>
-      createElement(
-        "button",
-        { "data-tab": value, onClick: () => globalThis.__tabs.onValueChange(value) },
-        children
-      );
-    export const TabsContent = ({ children, value }) =>
-      value === globalThis.__tabs?.value ? createElement("div", null, children) : null;
-  `,
+  // Radix Dialog measures styles this DOM doesn't implement.
   "/ui/dialog": `
     import { createElement } from "react";
     export const ConfirmDialog = ({ open, title, description, onConfirm, onOpenChange, confirmText, cancelText, confirmDisabled }) =>
@@ -151,9 +134,6 @@ const MOCKS = {
   `,
   "/ui/useToast": `
     export const useToast = () => ({ toast: (props) => { globalThis.__toasts.push(props); return "id"; } });
-  `,
-  "/SnippetsView": `
-    export default function SnippetsView() { return null; }
   `,
   "/DictionaryEmptyIllustration": `
     export default function DictionaryEmptyIllustration() { return null; }
@@ -202,7 +182,6 @@ function setState(t, { initialStorage = {}, shared = {}, settings = {} } = {}) {
       globalThis.__listsOwner.writes.push(listsOwner);
     },
     snippets: [],
-    customTransforms: [],
     ...settings,
   };
   globalThis.__listsOwner = { revision: 0, listeners: new Set(), writes: [] };
@@ -239,7 +218,6 @@ function setState(t, { initialStorage = {}, shared = {}, settings = {} } = {}) {
       "__settings",
       "__workspace",
       "__shared",
-      "__tabs",
       "__signedIn",
       "__userId",
       "__shareProps",
@@ -1538,14 +1516,21 @@ test("a refused rename closes when focus leaves; a failed save keeps its text", 
   assert.equal(calls.filter(([name]) => name === "editSharedWord").length, 2);
 });
 
-test("View words opens the Dictionary tab and the asked-for list", async (t) => {
+test("View words opens the asked-for list and clears any active search", async (t) => {
   const { container, rerender } = await renderView(t);
-  await click(byAttribute(container, "data-tab", "snippets"));
-  assert.equal(addInput(container), null, "the Snippets tab is open");
+  await click(byAttribute(container, "aria-label", "dictionary.shared.toolbar.search"));
+  const searchInput = findElement(
+    container,
+    (node) =>
+      node.tagName === "INPUT" &&
+      node.getAttribute("aria-label") === "dictionary.shared.toolbar.search"
+  );
+  await type(searchInput, "foo");
+  assert.equal(searchInput.value, "foo");
 
   globalThis.__shared.requestedList = "allShared";
   await rerender();
-  assert.ok(addInput(container), "the Dictionary tab is open again");
+  assert.equal(searchInput.value, "");
   assert.equal(pickerEntry(container, "allShared").getAttribute("aria-current"), "true");
 });
 
@@ -2387,7 +2372,7 @@ for (const scopeChange of ["account", "workspace", "sign-out"]) {
   });
 }
 
-test("the dictionary follows Arabic direction through its tab container", async (t) => {
+test("the dictionary follows Arabic direction through its view container", async (t) => {
   const { container } = await renderView(t, {
     mockModules: {
       "react-i18next": `
@@ -2396,6 +2381,6 @@ test("the dictionary follows Arabic direction through its tab container", async 
       `,
     },
   });
-  assert.equal(byAttribute(container, "data-dictionary-tabs").getAttribute("dir"), "rtl");
+  assert.equal(byAttribute(container, "data-dictionary-view").getAttribute("dir"), "rtl");
   assert.equal(addInput(container).getAttribute("dir"), "auto");
 });

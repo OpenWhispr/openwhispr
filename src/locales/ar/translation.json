@@ -2365,8 +2365,6 @@
     "exportFailed": "فشل التصدير",
     "editWord": "تعديل {{word}}",
     "noMatches": "لا توجد تطابقات — اضغط على Enter لإضافة \"{{word}}\"",
-    "tabDictionary": "القاموس",
-    "tabSnippets": "المقتطفات",
     "snippets": {
       "title": "المقتطفات",
       "edit": "تعديل {{trigger}}",
@@ -6312,8 +6310,8 @@
       },
       "transformHotkeys": {
         "title": "اختصارات إعادة الصياغة",
-        "description": "الاختصارات النشطة المعيّنة لإعادة الصياغة في الكتابة.",
-        "manage": "الإدارة في الكتابة"
+        "description": "الاختصارات النشطة المعيّنة لإعادة الصياغة.",
+        "manage": "الإدارة في إعادة الصياغة"
       }
     },
     "permissions": {
@@ -7645,7 +7643,10 @@
     "collapse": "طي الشريط الجانبي",
     "expand": "توسيع الشريط الجانبي",
     "insights": "الإحصاءات",
-    "writing": "الكتابة"
+    "dictionary": "القاموس",
+    "snippets": "المقتطفات",
+    "toneStyle": "النبرة والأسلوب",
+    "transforms": "إعادة الصياغة"
   },
   "insights": {
     "title": "الإحصاءات",
@@ -8588,12 +8589,6 @@
       "strangerInTokyo": "في طوكيو",
       "yourNeighbor": "جارك",
       "anotherGhost": "شبح آخر"
-    }
-  },
-  "writing": {
-    "tabs": {
-      "transforms": "إعادة الصياغة",
-      "toneStyle": "النبرة والأسلوب"
     }
   },
   "transforms": {
