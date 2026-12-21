@@ -1,8 +1,9 @@
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, Linking, View } from 'react-native';
+import { Alert, AppState, Linking, View } from 'react-native';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { Text } from '@/components/ui/Text';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
 import { getExpoAudioModule } from '@/utils/expoAudio';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
@@ -13,8 +14,9 @@ type PermissionState = 'checking' | 'undetermined' | 'granted' | 'denied' | 'una
 type RecordingPermissionStatus = { granted: boolean; canAskAgain: boolean };
 
 export function MicrophoneStep() {
-  const { goNext, progress } = useOnboardingStep('microphone');
+  const { goNext, goBack, progress } = useOnboardingStep('microphone');
   const setPermissionGranted = useOnboardingStore((s) => s.setPermissionGranted);
+  const replaying = useOnboardingStore((s) => s.replaying);
   const [state, setState] = useState<PermissionState>('checking');
   const [requesting, setRequesting] = useState(false);
   const [advanceError, setAdvanceError] = useState<string | null>(null);
@@ -43,12 +45,16 @@ export function MicrophoneStep() {
   const applyStatus = useCallback(
     async (status: RecordingPermissionStatus) => {
       if (status.granted) {
+        if (replaying) {
+          setState('granted');
+          return;
+        }
         await advance();
         return;
       }
       setState(status.canAskAgain ? 'undetermined' : 'denied');
     },
-    [advance],
+    [advance, replaying],
   );
 
   // Initial permission check on mount.
@@ -138,6 +144,7 @@ export function MicrophoneStep() {
     return (
       <OnboardingShell
         progress={progress}
+        onBack={goBack}
         title="Microphone is ready"
         subtitle={advanceError}
         ctaLabel="Retry"
@@ -148,17 +155,26 @@ export function MicrophoneStep() {
     );
   }
 
+  // Keep the background quiet while the instant mount check runs so auto-skipping never flashes.
   if (state === 'checking') {
+    return <View className="flex-1 bg-systemBackground" />;
+  }
+
+  if (state === 'granted') {
     return (
       <OnboardingShell
         progress={progress}
-        title="Checking permissions…"
+        onBack={goBack}
+        title="Microphone is already on."
+        titleAccent="already on"
+        subtitle="OpenWhispr already has microphone access. Continue to the next step."
         ctaLabel="Continue"
-        ctaDisabled
-        onCta={handleSkip}
+        onCta={advance}
       >
         <View className="flex-1 items-center justify-center">
-          <ActivityIndicator />
+          <View className="h-28 w-28 items-center justify-center rounded-3xl border border-separator bg-secondarySystemGroupedBackground">
+            <SystemIcon name="mic.fill" mdName="Mic" size={48} color="systemGreen" />
+          </View>
         </View>
       </OnboardingShell>
     );
@@ -168,6 +184,7 @@ export function MicrophoneStep() {
     return (
       <OnboardingShell
         progress={progress}
+        onBack={goBack}
         title="Microphone is blocked"
         titleAccent="blocked"
         subtitle="Open Settings to grant OpenWhispr access to your microphone."
@@ -189,6 +206,7 @@ export function MicrophoneStep() {
     return (
       <OnboardingShell
         progress={progress}
+        onBack={goBack}
         title="Microphone unavailable"
         subtitle="Audio recording isn't available in this build. You can continue setup."
         ctaLabel="Continue"
@@ -202,16 +220,23 @@ export function MicrophoneStep() {
   return (
     <OnboardingShell
       progress={progress}
+      onBack={goBack}
       title="Allow microphone access"
       titleAccent="microphone"
-      subtitle="Microphone access lets OpenWhispr convert your speech into text."
+      subtitle="Needed so OpenWhispr can convert your speech into text in any app and record meeting notes."
       ctaLabel="Continue"
       ctaLoading={requesting}
       onCta={handleAllow}
     >
-      <View className="flex-1 items-center justify-center">
-        <View className="h-28 w-28 items-center justify-center rounded-2xl bg-secondarySystemGroupedBackground">
+      <View className="flex-1 items-center justify-center gap-5">
+        <View className="h-28 w-28 items-center justify-center rounded-3xl border border-separator bg-secondarySystemGroupedBackground">
           <SystemIcon name="mic.fill" mdName="Mic" size={48} color="brand" />
+        </View>
+        <View className="flex-row items-center gap-1.5 rounded-full bg-quaternarySystemFill px-3.5 py-2">
+          <SystemIcon name="lock.fill" mdName="Lock" size={13} color="systemGreen" />
+          <Text className="text-[13px] font-medium text-secondaryLabel">
+            Only listens while you actively record
+          </Text>
         </View>
       </View>
     </OnboardingShell>

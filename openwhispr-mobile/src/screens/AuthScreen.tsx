@@ -256,7 +256,7 @@ export default function AuthScreen({
             {onClose ? (
               <Pressable
                 onPress={onClose}
-                style={styles.closeButton}
+                style={[styles.closeButton, { top: insets.top + 12 }]}
                 accessibilityRole="button"
                 accessibilityLabel="Close sign in"
                 hitSlop={8}

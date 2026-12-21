@@ -1,6 +1,6 @@
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Linking, type AppStateStatus, View } from 'react-native';
+import { Alert, AppState, Linking, ScrollView, type AppStateStatus, View } from 'react-native';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { AnimatedKeyboardPreview } from '@/components/onboarding/AnimatedKeyboardPreview';
 import { FullAccessReasons } from '@/components/onboarding/FullAccessReasons';
@@ -12,21 +12,21 @@ import { describeOnboardingError } from '@/lib/onboardingErrors';
 
 const STEPS = [
   'Tap Keyboards',
-  'Enable OpenWhispr',
-  'Allow Full Access',
-  'Tap Allow on the popup',
-  'Come back into the app',
+  'Turn on OpenWhispr and Allow Full Access',
+  'Tap Allow on the popup, then come back',
 ];
 
 export function KeyboardIntroStep() {
-  const { goNext, progress } = useOnboardingStep('keyboard-intro');
+  const { goNext, goBack, progress } = useOnboardingStep('keyboard-intro');
   const setKeyboardInstalled = useOnboardingStore((s) => s.setKeyboardInstalled);
+  const skipKeyboardSetup = useOnboardingStore((s) => s.skipKeyboardSetup);
   const replaying = useOnboardingStore((s) => s.replaying);
   const [installedOnArrival] = useState(() => isKeyboardInstalled());
   const [openedSettings, setOpenedSettings] = useState(false);
   const [hasReturned, setHasReturned] = useState(false);
   const [settingsLaunchPending, setSettingsLaunchPending] = useState(false);
   const leftAppRef = useRef(false);
+  const openedSettingsRef = useRef(false);
   const settingsLaunchInFlightRef = useRef(false);
   const skipCheckRef = useRef(false);
   const advancingRef = useRef(false);
@@ -94,7 +94,7 @@ export function KeyboardIntroStep() {
           attempts += 1;
           if (attempts >= maxAttempts) {
             stopPolling();
-            setHasReturned(true);
+            if (openedSettingsRef.current) setHasReturned(true);
           }
           return false;
         };
@@ -113,6 +113,7 @@ export function KeyboardIntroStep() {
   const openSettings = useCallback(async () => {
     if (settingsLaunchInFlightRef.current) return;
     settingsLaunchInFlightRef.current = true;
+    openedSettingsRef.current = true;
     setSettingsLaunchPending(true);
     setOpenedSettings(true);
     setHasReturned(false);
@@ -125,6 +126,11 @@ export function KeyboardIntroStep() {
       settingsLaunchInFlightRef.current = false;
     }
   }, []);
+
+  const handleSkip = useCallback(async () => {
+    stopPipTutorial();
+    await skipKeyboardSetup('keyboard-intro');
+  }, [skipKeyboardSetup, stopPipTutorial]);
 
   const content =
     replaying && installedOnArrival && !openedSettings
@@ -151,7 +157,7 @@ export function KeyboardIntroStep() {
         : {
             title: 'Use OpenWhispr in any app.',
             titleAccent: 'any app',
-            subtitle: 'Follow these steps in Settings. We’ll be here when you come back.',
+            subtitle: 'Turn on the keyboard in Settings — a floating guide will walk you through.',
             ctaLabel: 'Open Settings',
             onCta: openSettings,
           };
@@ -160,19 +166,20 @@ export function KeyboardIntroStep() {
     <OnboardingShell
       {...content}
       progress={progress}
+      onBack={goBack}
+      onSkip={handleSkip}
+      skipLabel="Set up later"
       ctaDisabled={settingsLaunchPending}
       ctaLoading={settingsLaunchPending}
     >
-      <View className="flex-1 justify-center gap-4">
-        {openedSettings ? (
-          <InstructionOverlay title="Steps to activate" steps={STEPS} />
-        ) : (
-          <>
-            <AnimatedKeyboardPreview />
-            <FullAccessReasons />
-          </>
-        )}
-      </View>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerClassName="flex-grow justify-center gap-3.5 pb-2"
+      >
+        <AnimatedKeyboardPreview />
+        <InstructionOverlay title="Steps to activate" steps={STEPS} />
+        <FullAccessReasons />
+      </ScrollView>
     </OnboardingShell>
   );
 }

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import {
+  ActivityIndicator,
   Keyboard,
-  PlatformColor,
+  Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -19,253 +20,440 @@ import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { useOnboardingPracticeMode } from '@/hooks/useOnboardingPracticeMode';
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
-import { BRAND } from '@/config/colors';
+import { BRAND, iosColor } from '@/config/colors';
 import { AppFont } from '@/lib/fonts';
-import { hideKeyboardAgentHints, readKeyboardAgentDraft } from '@/lib/keyboardAgentSync';
+import { isDictationAgentEnabled } from '@/lib/dictationAgent';
+import { enableOnboardingAgentTry, hideKeyboardAgentHints } from '@/lib/keyboardAgentSync';
 import { safeHaptics } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
-import { hasRealAccountHistory } from '@/sync/syncIdentity';
+import { useConfigStore } from '@/store/useConfigStore';
+import { useOnboardingStore } from '@/store/useOnboardingStore';
 import { addKeyboardStatusChangedListener } from '../../../../modules/app-group-storage/src';
-import { DEFAULT_FOLLOW_UP, draftPlaceholders, fillInInstruction } from './voiceAgentFollowUp';
 
-type Phase = 'start' | 'asking' | 'first-draft' | 'refined' | 'done';
+type InteractivePhase = 'idle' | 'listening' | 'draft' | 'casual' | 'inserted';
+type LivePhase = 'start' | 'asking' | 'ready' | 'done';
 
-// What users say in the live try, and what the example shows when the live try can't run. The agent
-// brackets every fact it isn't given (the landlord's name, the user's), and the follow-up names the
-// ones the draft actually has.
-const REQUEST = 'Write a message to my landlord asking if I can pay rent two days late.';
-const EXAMPLE_DRAFT =
-  'Hi, would it be okay if I paid this month’s rent two days late? Thanks for understanding.';
-const INSERT = 'Tap ✓ to insert it.';
+const LIVE_PROMPT = 'Tell Sam I’m running 10 minutes late.';
+const DRAFT_DEFAULT = 'Hey Sam, I’m running about 10 minutes late — see you soon!';
+const DRAFT_CASUAL = 'Hey Sam! Running ~10 mins behind, be right there!';
+const SIM_DRAFT_DELAY_MS = 900;
 
-// The field is focused on arrival, so the first instruction points straight at the keyboard's agent
-// button, drawn with the same glyph the keyboard uses.
-const INSTRUCTIONS: Record<Exclude<Phase, 'first-draft' | 'refined'>, ReactNode> = {
-  start: (
-    <>
-      Tap the <SystemIcon name="wand.and.stars" mdName="WandSparkles" size={17} color="label" />{' '}
-      button on your keyboard.
-    </>
-  ),
-  asking: `Say: “${REQUEST}”`,
-  done: 'That’s your voice assistant.',
-};
-
-// After a draft, the instruction names the placeholders it still has.
-function draftInstruction(refined: boolean, placeholders: string[]): string {
-  if (placeholders.length) return fillInInstruction(placeholders, refined);
-  return refined ? INSERT : DEFAULT_FOLLOW_UP;
-}
-
-// Errors a retry can't clear: the server wants an account (the free tries are used up, the guest
-// word quota is spent, or the server has no live try yet; only an account clears it) or the weekly
-// word limit is reached (only its reset clears it).
 const FINAL_ERROR_NOTES: Record<string, string> = {
-  account_required: 'The live try isn’t available. Sign in at the end to use the voice assistant.',
-  usage_limit:
-    'You’ve reached the weekly word limit. Try the voice assistant again once it resets.',
+  account_required: 'The live try isn’t available right now. Sign in shortly to use it in any app.',
+  usage_limit: 'You’ve reached the weekly word limit. Try the voice assistant once it resets.',
 };
 
 export function VoiceAgentStep(): ReactElement {
   const { goNext, goBack, progress } = useOnboardingStep('voice-agent');
-  const { localSelected } = useOnboardingPracticeMode();
+  const [mode, setMode] = useState<'interactive' | 'live'>('interactive');
+  // Only override active processing mode to Cloud when the user opts into the live try.
+  const { localSelected } = useOnboardingPracticeMode(mode === 'live');
   const user = useAuthStore((state) => state.user);
-  const isGuest = useAuthStore((state) => state.isGuest);
-  // As on the dictation step: a guest, or a device with account history, never gets a session here.
-  const [noHistory] = useState(() => !hasRealAccountHistory());
+  const config = useConfigStore((state) => state.config);
+  const keyboardSkipped = useOnboardingStore((state) => state.keyboardSkipped);
+  const agentEnabled = isDictationAgentEnabled(config ?? { defaultMode: 'cloud' });
+  const canTryLive = !keyboardSkipped && !localSelected && !!user && agentEnabled;
+
+  if (mode === 'live' && canTryLive) {
+    return (
+      <LiveVoiceAgentView
+        progress={progress}
+        onBack={() => {
+          Keyboard.dismiss();
+          setMode('interactive');
+        }}
+        onContinue={goNext}
+        onSwitchToPreview={() => {
+          Keyboard.dismiss();
+          setMode('interactive');
+        }}
+      />
+    );
+  }
+
+  return (
+    <InteractiveVoiceAgentView
+      progress={progress}
+      onBack={goBack}
+      onContinue={goNext}
+      onTryLive={canTryLive ? () => setMode('live') : undefined}
+    />
+  );
+}
+
+/**
+ * Interactive 2-tap keyboard replica: teaches the Mic vs. Wand distinction, exact wand
+ * location (top-right toolbar), Draft Card, and tone tweaking without back-to-back voice fatigue
+ * or failure modes in quiet/offline/local environments.
+ */
+function InteractiveVoiceAgentView({
+  progress,
+  onBack,
+  onContinue,
+  onTryLive,
+}: {
+  progress: ReturnType<typeof useOnboardingStep>['progress'];
+  onBack: () => Promise<void>;
+  onContinue: () => Promise<void>;
+  onTryLive?: () => void;
+}): ReactElement {
+  const [phase, setPhase] = useState<InteractivePhase>('idle');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleWandTap = (): void => {
+    if (phase === 'listening') return;
+    safeHaptics('light');
+    setPhase('listening');
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      safeHaptics('light');
+      setPhase('draft');
+    }, SIM_DRAFT_DELAY_MS);
+  };
+
+  const handleToggleCasual = (): void => {
+    safeHaptics('selection');
+    setPhase((current) => (current === 'casual' ? 'draft' : 'casual'));
+  };
+
+  const handleInsert = (): void => {
+    safeHaptics('success');
+    setPhase('inserted');
+  };
+
+  const isListening = phase === 'listening';
+  const isDraft = phase === 'draft' || phase === 'casual';
+  const isInserted = phase === 'inserted';
+  const draftCopy = phase === 'casual' ? DRAFT_CASUAL : DRAFT_DEFAULT;
+
+  return (
+    <OnboardingShell
+      progress={progress}
+      onBack={onBack}
+      onSkip={onContinue}
+      title="Meet your voice assistant."
+      titleAccent="voice assistant"
+      subtitle="Two buttons on your keyboard — two superpowers."
+      ctaLabel={isInserted ? 'Got it · Continue' : 'Continue'}
+      onCta={onContinue}
+      secondaryCtaLabel={onTryLive ? 'Try it live with your voice instead' : undefined}
+      onSecondaryCta={onTryLive}
+    >
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="gap-3.5 pb-4">
+        {/* 1-Glance Mic vs Wand mental model */}
+        <View className="flex-row gap-2.5">
+          <View className="flex-1 rounded-2xl border border-separator bg-secondarySystemGroupedBackground px-3.5 py-2.5">
+            <View className="flex-row items-center gap-1.5">
+              <SystemIcon name="mic.fill" mdName="Mic" size={14} color="brand" />
+              <Text className="text-[13px] font-semibold text-primary">Mic</Text>
+            </View>
+            <Text className="mt-1 text-[12px] leading-[16px] text-secondaryLabel">
+              Types exactly what you say
+            </Text>
+          </View>
+          <View className="flex-1 rounded-2xl border border-primary/40 bg-primary/5 px-3.5 py-2.5">
+            <View className="flex-row items-center gap-1.5">
+              <SystemIcon name="wand.and.stars" mdName="WandSparkles" size={14} color="brand" />
+              <Text className="text-[13px] font-semibold text-primary">Wand</Text>
+            </View>
+            <Text className="mt-1 text-[12px] leading-[16px] text-label">
+              Writes or rewrites what you ask
+            </Text>
+          </View>
+        </View>
+
+        {/* Interactive Message + Keyboard Replica Stage */}
+        <View className="overflow-hidden rounded-2xl border border-separator bg-secondarySystemGroupedBackground">
+          <View className="border-b border-separator px-4 py-3.5">
+            <View className="mb-1.5 flex-row items-center justify-between">
+              <Text className="text-[11px] font-bold uppercase tracking-wider text-tertiaryLabel">
+                To: Sam
+              </Text>
+              {isInserted ? (
+                <View className="flex-row items-center gap-1">
+                  <SystemIcon
+                    name="checkmark.circle.fill"
+                    mdName="CheckCircle2"
+                    size={13}
+                    color="systemGreen"
+                  />
+                  <Text className="text-[12px] font-semibold text-systemGreen">Inserted</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text
+              accessibilityLiveRegion="polite"
+              className={`min-h-[44px] text-[15px] leading-[21px] ${
+                isInserted
+                  ? 'font-medium text-label'
+                  : isListening
+                    ? 'text-primary'
+                    : 'text-tertiaryLabel'
+              }`}
+            >
+              {isInserted
+                ? draftCopy
+                : isListening
+                  ? `“${LIVE_PROMPT}”`
+                  : 'Tap the wand button below to see it draft a reply…'}
+            </Text>
+          </View>
+
+          <View className="bg-secondarySystemBackground p-3.5">
+            {isDraft ? (
+              <View className="gap-3 rounded-xl border border-separator bg-secondarySystemGroupedBackground p-3.5">
+                <View className="flex-row items-center justify-between">
+                  <View className="flex-row items-center gap-1.5">
+                    <SystemIcon name="sparkles" mdName="Sparkles" size={14} color="brand" />
+                    <Text className="text-[12px] font-semibold text-primary">
+                      {phase === 'casual' ? 'Assistant Draft · Casual' : 'Assistant Draft'}
+                    </Text>
+                  </View>
+                  <Text className="text-[11px] text-tertiaryLabel">Tap ✓ to insert</Text>
+                </View>
+                <Text className="text-[14px] leading-[20px] text-label">{draftCopy}</Text>
+                <View className="flex-row items-center gap-2 pt-0.5">
+                  <Pressable
+                    onPress={handleToggleCasual}
+                    accessibilityRole="button"
+                    className="flex-1 flex-row items-center justify-center gap-1.5 rounded-full bg-quaternarySystemFill px-3 py-2 active:opacity-75"
+                  >
+                    <SystemIcon name="sparkles" mdName="Sparkles" size={13} color="label" />
+                    <Text className="text-[13px] font-semibold text-label">
+                      {phase === 'casual' ? 'Original tone' : 'Make more casual'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={handleInsert}
+                    accessibilityRole="button"
+                    accessibilityLabel="Insert draft"
+                    className="flex-row items-center justify-center gap-1 rounded-full bg-primary px-4 py-2 active:opacity-80"
+                  >
+                    <SystemIcon name="checkmark" mdName="Check" size={14} color="#FFFFFF" />
+                    <Text className="text-[13px] font-semibold text-white">Insert</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <View className="gap-3">
+                <View className="flex-row items-center justify-between">
+                  <View className="rounded-full bg-secondarySystemGroupedBackground px-2.5 py-1">
+                    <Text className="text-[11px] font-semibold text-secondaryLabel">EN</Text>
+                  </View>
+                  <Text className="text-[12px] font-medium text-secondaryLabel">
+                    {isListening
+                      ? 'Drafting your message…'
+                      : isInserted
+                        ? 'Tap the wand anytime in any app'
+                        : '1. Tap the wand (top-right)'}
+                  </Text>
+                  <Pressable
+                    onPress={handleWandTap}
+                    disabled={isListening}
+                    accessibilityRole="button"
+                    accessibilityLabel="Try the voice assistant wand"
+                    accessibilityState={{ busy: isListening, disabled: isListening }}
+                    className="h-10 w-10 items-center justify-center rounded-full bg-primary active:opacity-80"
+                  >
+                    <SystemIcon
+                      name="wand.and.stars"
+                      mdName="WandSparkles"
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                  </Pressable>
+                </View>
+
+                <View className="h-12 items-center justify-center">
+                  {isListening ? (
+                    <ActivityIndicator color={BRAND} />
+                  ) : (
+                    <View className="h-10 w-24 items-center justify-center rounded-full bg-primary/25">
+                      <SystemIcon name="mic.fill" mdName="Mic" size={16} color="brand" />
+                    </View>
+                  )}
+                </View>
+              </View>
+            )}
+          </View>
+        </View>
+      </ScrollView>
+    </OnboardingShell>
+  );
+}
+
+/**
+ * Single-turn live try (Option B): short zero-placeholder prompt, no forced second-turn loop,
+ * and unlocks the wand in App Group storage *before* focusing the input so the keyboard never
+ * reads a stale dimmed state on appearance.
+ */
+function LiveVoiceAgentView({
+  progress,
+  onBack,
+  onContinue,
+  onSwitchToPreview,
+}: {
+  progress: ReturnType<typeof useOnboardingStep>['progress'];
+  onBack: () => void;
+  onContinue: () => Promise<void>;
+  onSwitchToPreview: () => void;
+}): ReactElement {
   const input = useRef<TextInputInstance>(null);
-  const draftsReady = useRef(0);
-  const lastDraftAt = useRef<string | undefined>(undefined);
-  // Once a draft is inserted the step is finished, so a later agent error (another regenerate, a
-  // refused try) must not take it away.
+  const draftArrived = useRef(false);
   const inserted = useRef(false);
-  const [phase, setPhase] = useState<Phase>('start');
+  const [phase, setPhase] = useState<LivePhase>('start');
   const [value, setValue] = useState('');
-  const [placeholders, setPlaceholders] = useState<string[]>([]);
   const [agentError, setAgentError] = useState<string | null>(null);
-  // A failed refinement leaves the earlier draft on the keyboard's card, so the field stays up for
-  // inserting it.
-  const hasDraft = phase === 'first-draft' || phase === 'refined';
-  const liveAvailable = !localSelected && !!user && (!agentError || hasDraft);
-  const errorIsFinal = !!agentError && agentError in FINAL_ERROR_NOTES;
   const pulse = useSharedValue(0);
   const pulseStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 + pulse.value * 0.04 }] }));
   const flashStyle = useAnimatedStyle(() => ({ opacity: pulse.value * 0.18 }));
 
-  const draftText = hasDraft ? draftInstruction(phase === 'refined', placeholders) : null;
+  useEffect(() => {
+    // Write App Group mirror keys first, then focus so the keyboard extension sees wand=applicable.
+    const restoreAgent = enableOnboardingAgentTry();
+    const restoreHints = hideKeyboardAgentHints();
+    const focusTimer = setTimeout(() => input.current?.focus(), 60);
+    return () => {
+      clearTimeout(focusTimer);
+      restoreAgent();
+      restoreHints();
+    };
+  }, []);
 
-  // Eyes are on the keyboard during the try, so each new instruction pulses the card and taps the
-  // phone to draw them back up. A new draft can change it without changing the phase.
   useEffect(() => {
     if (phase === 'start') return;
     pulse.value = withSequence(withTiming(1, { duration: 160 }), withTiming(0, { duration: 700 }));
     safeHaptics(phase === 'done' ? 'success' : 'light');
-  }, [phase, draftText, pulse]);
-
-  // The card says what to dictate, so the keyboard's own example instruction would contradict it.
-  useEffect(() => hideKeyboardAgentHints(), []);
+  }, [phase, pulse]);
 
   useEffect(() => {
     const subscription = addKeyboardStatusChangedListener((event) => {
       if (event.status === 'recording') {
         setPhase((current) => (current === 'start' ? 'asking' : current));
+        setAgentError(null);
       } else if (event.status === 'agent_ready') {
-        // The native module emits each status directly and again from its own Darwin notification;
-        // both copies carry the same updatedAtMs.
-        if (event.updatedAtMs && event.updatedAtMs === lastDraftAt.current) return;
-        lastDraftAt.current = event.updatedAtMs;
-        draftsReady.current += 1;
-        setPlaceholders(draftPlaceholders(readKeyboardAgentDraft() ?? ''));
-        const next: Phase = draftsReady.current >= 2 ? 'refined' : 'first-draft';
-        setPhase((current) => (current === 'done' ? current : next));
+        draftArrived.current = true;
+        setPhase((current) => (current === 'done' ? current : 'ready'));
         setAgentError(null);
       } else if (event.status === 'agent_error') {
         if (inserted.current) return;
         setAgentError(event.error || 'agent_error');
-        if (draftsReady.current === 0) Keyboard.dismiss();
+        if (!draftArrived.current) Keyboard.dismiss();
       }
     });
     return () => subscription?.remove();
   }, []);
 
-  const retry = (): void => {
-    draftsReady.current = 0;
+  const retryLive = (): void => {
+    draftArrived.current = false;
     setAgentError(null);
     setPhase('start');
     setValue('');
     input.current?.focus();
   };
 
+  const errorIsFinal = !!agentError && agentError in FINAL_ERROR_NOTES;
   const errorNote = agentError
     ? (FINAL_ERROR_NOTES[agentError] ??
-      (hasDraft
-        ? 'The change didn’t go through. You can still insert this draft.'
-        : 'The voice assistant couldn’t finish. Try again or skip for now.'))
+      'The voice assistant couldn’t finish. Try again or return to the quick preview.')
     : null;
-  const fallbackNote = localSelected
-    ? 'The voice assistant uses Cloud. Here’s an example instead.'
-    : !user
-      ? !isGuest && noHistory
-        ? 'The voice assistant needs a connection. Here’s an example instead.'
-        : 'The voice assistant needs an account. Here’s an example instead.'
-      : errorNote;
 
   return (
     <OnboardingShell
-      title="Meet your voice assistant."
-      titleAccent="voice assistant"
-      subtitle="Say what you need, and it writes it for you in any app."
       progress={progress}
-      onBack={goBack}
-      onSkip={goNext}
+      onBack={onBack}
+      onSkip={onContinue}
+      title="Try your voice assistant."
+      titleAccent="voice assistant"
+      subtitle="Say what you want written — it drafts it for you in any app."
       ctaLabel="Continue"
-      onCta={goNext}
-      secondaryCtaLabel={agentError && !errorIsFinal ? 'Retry' : undefined}
-      onSecondaryCta={retry}
+      onCta={onContinue}
+      secondaryCtaLabel={agentError && !errorIsFinal ? 'Try again' : 'Back to quick preview'}
+      onSecondaryCta={agentError && !errorIsFinal ? retryLive : onSwitchToPreview}
     >
       <ScrollView
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         contentContainerClassName="gap-4 pb-4"
       >
-        {liveAvailable ? (
-          <>
-            <Animated.View
-              style={pulseStyle}
-              className="flex-row items-center gap-3 overflow-hidden rounded-2xl bg-primary/5 p-4"
-            >
-              <Animated.View
-                pointerEvents="none"
-                style={[StyleSheet.absoluteFill, { backgroundColor: BRAND }, flashStyle]}
-              />
-              <SystemIcon
-                name={phase === 'done' ? 'checkmark.circle.fill' : 'sparkles'}
-                mdName={phase === 'done' ? 'CheckCircle2' : 'Sparkles'}
-                size={20}
-                color="brand"
-              />
-              <Text
-                accessibilityLiveRegion="polite"
-                accessibilityLabel={
-                  phase === 'start' && !agentError
-                    ? 'Tap the voice assistant button, the wand, on your keyboard.'
-                    : undefined
-                }
-                className="flex-1 text-[16px] leading-[22px] text-label"
-              >
-                {/* A failed change leaves the earlier draft on the keyboard's card, ready to insert. */}
-                {agentError ? INSERT : hasDraft ? draftText : INSTRUCTIONS[phase]}
-              </Text>
-            </Animated.View>
-            {errorNote ? (
-              <Text
-                accessibilityRole="alert"
-                className={`text-[14px] leading-[20px] ${
-                  errorIsFinal ? 'text-secondaryLabel' : 'text-systemRed'
-                }`}
-              >
-                {errorNote}
-              </Text>
-            ) : null}
-            <View className="rounded-2xl border border-separator bg-secondarySystemGroupedBackground px-4 pb-4 pt-3">
-              <Text className="mb-2 text-[11px] font-bold uppercase tracking-wider text-tertiaryLabel">
-                To: Landlord
-              </Text>
-              <TextInput
-                ref={input}
-                accessibilityLabel="Your message"
-                value={value}
-                onChangeText={(text) => {
-                  setValue(text);
-                  // Only an inserted agent draft finishes the try; plain dictation into the field
-                  // doesn't count.
-                  if (text.trim() && draftsReady.current > 0 && phase !== 'done') {
-                    inserted.current = true;
-                    setPhase('done');
-                    setAgentError(null);
-                    Keyboard.dismiss();
-                  }
-                }}
-                autoFocus
-                multiline
-                placeholder="Your draft appears here"
-                placeholderTextColor="#9CA3AF"
-                style={styles.messageInput}
-                textAlignVertical="top"
-                autoCorrect={false}
-              />
-            </View>
-          </>
-        ) : (
-          <>
-            <Text
-              accessibilityRole={agentError ? 'alert' : undefined}
-              className={`text-[14px] leading-[20px] ${
-                agentError && !errorIsFinal ? 'text-systemRed' : 'text-secondaryLabel'
-              }`}
-            >
-              {fallbackNote}
-            </Text>
-            <View className="rounded-2xl border border-separator bg-secondarySystemGroupedBackground p-4">
-              <View className="flex-row items-center gap-2">
-                <SystemIcon name="mic.fill" mdName="Mic" size={18} color="brand" />
-                <Text className="text-[13px] font-semibold text-secondaryLabel">
-                  Example request
-                </Text>
-              </View>
-              <Text className="mt-3 text-[17px] leading-[24px] text-label">“{REQUEST}”</Text>
-            </View>
-            <View className="rounded-2xl bg-primary/5 p-4">
-              <View className="flex-row items-center gap-2">
-                <SystemIcon name="sparkles" mdName="Sparkles" size={18} color="brand" />
-                <Text className="text-[13px] font-semibold text-secondaryLabel">
-                  Example response
-                </Text>
-              </View>
-              <Text className="mt-3 text-[17px] leading-[24px] text-label">{EXAMPLE_DRAFT}</Text>
-            </View>
-          </>
-        )}
+        <Animated.View
+          style={pulseStyle}
+          className="flex-row items-center gap-3 overflow-hidden rounded-2xl bg-primary/5 p-4"
+        >
+          <Animated.View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: BRAND }, flashStyle]}
+          />
+          <SystemIcon
+            name={
+              phase === 'done'
+                ? 'checkmark.circle.fill'
+                : phase === 'start'
+                  ? 'wand.and.stars'
+                  : 'sparkles'
+            }
+            mdName={
+              phase === 'done' ? 'CheckCircle2' : phase === 'start' ? 'WandSparkles' : 'Sparkles'
+            }
+            size={20}
+            color="brand"
+          />
+          <Text
+            accessibilityLiveRegion="polite"
+            className="flex-1 text-[15px] leading-[21px] text-label"
+          >
+            {phase === 'done'
+              ? 'That’s your voice assistant.'
+              : phase === 'ready'
+                ? 'Like it? Tap ✓ to insert — or tap Ask for changes to tweak it.'
+                : phase === 'asking'
+                  ? `Say: “${LIVE_PROMPT}”`
+                  : `Tap the wand button on the right of your keyboard and say: “${LIVE_PROMPT}”`}
+          </Text>
+        </Animated.View>
+
+        {errorNote ? (
+          <Text
+            accessibilityRole="alert"
+            className={`text-[14px] leading-[20px] ${
+              errorIsFinal ? 'text-secondaryLabel' : 'text-systemRed'
+            }`}
+          >
+            {errorNote}
+          </Text>
+        ) : null}
+
+        <View className="rounded-2xl border border-separator bg-secondarySystemGroupedBackground px-4 pb-4 pt-3">
+          <Text className="mb-2 text-[11px] font-bold uppercase tracking-wider text-tertiaryLabel">
+            To: Sam
+          </Text>
+          <TextInput
+            ref={input}
+            accessibilityLabel="Your message"
+            value={value}
+            onChangeText={(text) => {
+              setValue(text);
+              if (text.trim() && draftArrived.current && phase !== 'done') {
+                inserted.current = true;
+                setPhase('done');
+                setAgentError(null);
+                Keyboard.dismiss();
+              }
+            }}
+            multiline
+            placeholder="Your drafted message appears here"
+            placeholderTextColor={iosColor('tertiaryLabel')}
+            style={[styles.messageInput, { color: iosColor('label') }]}
+            textAlignVertical="top"
+            autoCorrect={false}
+          />
+        </View>
       </ScrollView>
     </OnboardingShell>
   );
@@ -273,8 +461,7 @@ export function VoiceAgentStep(): ReactElement {
 
 const styles = StyleSheet.create({
   messageInput: {
-    minHeight: 120,
-    color: PlatformColor('label') as unknown as string,
+    minHeight: 110,
     fontFamily: AppFont.regular,
     fontSize: 16,
     fontWeight: '400',

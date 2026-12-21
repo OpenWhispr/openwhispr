@@ -1,14 +1,20 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Pressable, View } from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import { router } from 'expo-router';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { iosColor } from '@/config/colors';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
-import { useModelDownloadStore } from '@/store/useModelDownloadStore';
+import {
+  useModelDownloadStore,
+  type DownloadableModelKey,
+  type ModelDownloadEntry,
+} from '@/store/useModelDownloadStore';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import { detectPreferredLanguages } from '@/lib/deviceLanguages';
+import { isLocalCleanupModelKey } from '@/lib/localCleanupCatalog';
 import { getParakeetNudge, type ParakeetNudge } from '@/lib/parakeetNudges';
 import { LANGUAGES } from '@/lib/languages';
 import { safeHaptics } from '@/lib/utils';
@@ -33,8 +39,18 @@ export function ParakeetNudgeBanner() {
   const config = useConfigStore((s) => s.config);
   const updateConfig = useConfigStore((s) => s.updateConfig);
   const activeMode = useProcessingModeStore((s) => s.activeMode);
+  const downloads = useModelDownloadStore((s) => s.downloads);
+  const startDownload = useModelDownloadStore((s) => s.startDownload);
   const downloadCompletedCount = useModelDownloadStore((s) => s.completedCount);
   const [nudge, setNudge] = useState<ParakeetNudge | null>(null);
+
+  const activeSpeechDownload = (
+    Object.entries(downloads) as [DownloadableModelKey, ModelDownloadEntry][]
+  ).find(
+    ([key, entry]) =>
+      !isLocalCleanupModelKey(key) &&
+      (entry.status === 'downloading' || entry.status === 'preparing' || entry.status === 'error'),
+  );
 
   useEffect(() => {
     if (!config) {
@@ -83,6 +99,77 @@ export function ParakeetNudgeBanner() {
         : modelDownloadHref('speech'),
     );
   }, [nudge]);
+
+  // Show live background download progress (or retryable failure) instead of contradicting it
+  // with "On-device model needed" while a Local Mode model is transferring.
+  if (activeSpeechDownload) {
+    const [modelKey, entry] = activeSpeechDownload;
+    const preparing = entry.status === 'preparing';
+    const failed = entry.status === 'error';
+    const percent = Math.round(entry.progress * 100);
+    return (
+      <View
+        className="mb-4 gap-3 rounded-xl border border-separator bg-secondarySystemGroupedBackground p-4"
+        style={{ borderCurve: 'continuous' }}
+        testID="parakeet-download-progress-banner"
+      >
+        <View className="flex-row items-center gap-3">
+          <View className="h-9 w-9 items-center justify-center rounded-lg bg-tertiarySystemFill">
+            {preparing ? (
+              <ActivityIndicator size="small" color={iosColor('secondaryLabel')} />
+            ) : (
+              <SystemIcon
+                name={failed ? 'exclamationmark.triangle.fill' : 'arrow.down.circle.fill'}
+                mdName={failed ? 'AlertTriangle' : 'Download'}
+                size={20}
+                color={failed ? 'systemRed' : 'brand'}
+              />
+            )}
+          </View>
+          <View className="min-w-0 flex-1">
+            <Text className="text-[15px] font-semibold text-label">
+              {failed
+                ? 'On-device model download failed'
+                : preparing
+                  ? 'Preparing on-device model…'
+                  : 'Downloading on-device model…'}
+            </Text>
+            <Text className="mt-0.5 text-[13px] text-secondaryLabel">
+              {failed
+                ? entry.error || 'Check your connection and try again.'
+                : preparing
+                  ? 'Finishing one-time device setup.'
+                  : `${percent}% complete`}
+            </Text>
+          </View>
+          {failed ? (
+            <Pressable
+              onPress={() => {
+                safeHaptics('selection');
+                void startDownload(modelKey);
+              }}
+              accessibilityRole="button"
+              className="rounded-lg bg-primary/10 px-3 py-1.5 active:opacity-70"
+            >
+              <Text className="text-[13px] font-semibold text-primary">Retry</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        {!failed ? (
+          <View
+            accessibilityRole="progressbar"
+            accessibilityValue={{ min: 0, max: 100, now: preparing ? 100 : percent }}
+            className="h-1.5 overflow-hidden rounded-full bg-quaternarySystemFill"
+          >
+            <View
+              className="h-full rounded-full bg-primary"
+              style={{ width: `${preparing ? 100 : Math.max(percent, 6)}%` }}
+            />
+          </View>
+        ) : null}
+      </View>
+    );
+  }
 
   if (!nudge) return null;
 

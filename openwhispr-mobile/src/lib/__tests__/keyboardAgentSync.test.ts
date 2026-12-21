@@ -8,6 +8,7 @@ import {
   consumeKeyboardAgentAction,
   isKeyboardAgentCancelled,
   hideKeyboardAgentHints,
+  enableOnboardingAgentTry,
 } from '@/lib/keyboardAgentSync';
 import type { KeyboardAgentJob, KeyboardAgentResult } from '@/lib/keyboardAgentSync';
 import { useConfigStore } from '@/store/useConfigStore';
@@ -116,6 +117,24 @@ describe('startKeyboardAgentSync mirror keys', () => {
 
     const stop = startKeyboardAgentSync();
     expect(store.keyboard_agent_applicable).toBe('1');
+    stop();
+  });
+
+  it('temporarily enables applicable=1 for an anonymous user during onboarding live try', () => {
+    mockAuthStore.setState({ user: { id: 'anon', isAnonymous: true } });
+    useConfigStore.setState({
+      config: { defaultMode: 'cloud', dictationAgentEnabled: true } as any,
+    });
+    useProcessingModeStore.setState({ activeMode: 'cloud' });
+
+    const stop = startKeyboardAgentSync();
+    expect(store.keyboard_agent_applicable).toBe('0');
+
+    const restore = enableOnboardingAgentTry();
+    expect(store.keyboard_agent_applicable).toBe('1');
+
+    restore();
+    expect(store.keyboard_agent_applicable).toBe('0');
     stop();
   });
 
