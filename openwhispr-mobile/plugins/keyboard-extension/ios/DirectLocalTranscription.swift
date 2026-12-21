@@ -6,6 +6,7 @@ enum DirectLocalModel: String, Equatable {
   case ribbon1 = "openwhispr-ribbon-1"
   case parakeetV2 = "parakeet-v2"
   case parakeetV3 = "parakeet-v3"
+  case parakeet110m = "parakeet-110m"
 
   /// The 25 European languages supported by Parakeet v3 and OpenWhispr Ribbon 1
   /// (mirrors `PARAKEET_V3_LANGUAGES` in `src/services/transcription/localEngine.ts`).
@@ -34,6 +35,7 @@ enum DirectLocalModel: String, Equatable {
     case .ribbon1: return "openwhispr-ribbon-1"
     case .parakeetV2: return "parakeet-tdt-0.6b-v2"
     case .parakeetV3: return "parakeet-tdt-0.6b-v3"
+    case .parakeet110m: return "parakeet-tdt-ctc-110m"
     }
   }
 }

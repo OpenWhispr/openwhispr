@@ -35,8 +35,10 @@ const KINDS: Record<
       "github_comment",
       "salesforce_export_conversation",
       "salesforce_update_fields",
+      "send_capture_to_app",
     ],
-    did: wentOut,
+    did: (call) =>
+      wentOut(call) || (call.name === "send_capture_to_app" && resultStatus(call) === "pasted"),
   },
   // "Emailed" names its channel: a Slack message never backs it.
   email: { verbs: "emailed", tools: ["email_draft"], did: wentOut },
@@ -309,7 +311,8 @@ function argumentText(call: ToolCallInfo): string[] {
 
 // An earlier result backs a report that names someone only if it went there.
 function wentTo(call: ToolCallInfo, destination: string | null): boolean {
-  const label = call.metadata && !Array.isArray(call.metadata) ? call.metadata.destination : null;
+  const meta = call.metadata && !Array.isArray(call.metadata) ? call.metadata : null;
+  const label = meta ? (meta.destination ?? meta.target ?? null) : null;
   if (!destination || typeof label !== "string") return true;
   const [named, sent] = [destination.toLowerCase(), label.toLowerCase()];
   return sent.includes(named) || named.includes(sent);

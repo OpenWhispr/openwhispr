@@ -396,7 +396,8 @@
     "deviceLocalOnly": "Cet appareil utilise uniquement le traitement local. Les fonctions cloud sont indisponibles, même pour les comptes déjà connectés.",
     "deviceSignInRequired": "Votre organisation exige une connexion sur cet appareil.",
     "devicePolicyInvalid": "La politique de l’appareil est illisible ou invalide. Contactez votre administrateur. OpenWhispr reste inutilisable jusqu’à sa correction.",
-    "deviceWorkspaceUnavailable": "Cet appareil exige un traitement local, mais la politique de l’espace de travail du compte enregistré est indisponible. Déconnectez-vous pour continuer sans ce compte ou contactez votre administrateur."
+    "deviceWorkspaceUnavailable": "Cet appareil exige un traitement local, mais la politique de l’espace de travail du compte enregistré est indisponible. Déconnectez-vous pour continuer sans ce compte ou contactez votre administrateur.",
+    "beta": "Bêta"
   },
   "onboarding": {
     "rehaul": {
@@ -3277,6 +3278,41 @@
       "audio": {
         "title": "Audio",
         "description": "Entrée microphone, signaux sonores de dictée et lecture multimédia"
+      },
+      "annotateHotkey": {
+        "title": "Raccourci d’annotation d’écran",
+        "description": "Entourez n'importe quel élément à l'écran tout en parlant et envoyez la capture annotée directement à votre agent IA",
+        "enableLabel": "Activer l'annotation d'écran",
+        "enableDescription": "Figez l'écran avec le raccourci, entourez des éléments de l'interface en dictant et envoyez le tout directement à Claude, ChatGPT, Gemini, Antigravity, Cursor ou Grok",
+        "policyBlocked": "L’annotation d’écran est désactivée par la politique de votre organisation.",
+        "permissionTitle": "Autorisation d'enregistrement de l'écran requise",
+        "permissionDescription": "Autorisez l'enregistrement de l'écran dans Réglages Système pour qu'OpenWhispr puisse capturer l'écran que vous annotez.",
+        "permissionRelaunch": "Autorisation accordée : relancez OpenWhispr pour que macOS applique l'accès à l'enregistrement de l'écran.",
+        "permissionButton": "Autoriser l'accès",
+        "advancedOptions": "Options avancées",
+        "defaultTargetLabel": "Agent IA par défaut :",
+        "targetLastUsed": "Dernier agent utilisé",
+        "targetPrevious": "App précédente",
+        "targetClipboard": "Copier uniquement",
+        "cropModeLabel": "Cadrage de l'export :",
+        "cropModeFull": "Plein écran",
+        "cropModeRegion": "Recadrer autour des annotations",
+        "autoSubmitLabel": "Envoyer automatiquement après le collage",
+        "autoSubmitDescription": "Appuie automatiquement sur Enter après avoir collé la capture et la transcription dans votre agent",
+        "newChatLabel": "Démarrer un nouveau chat",
+        "newChatDescription": "Ouvre une nouvelle conversation avant de coller dans les apps compatibles (Claude Desktop, ChatGPT Desktop)",
+        "saveCapturesLabel": "Enregistrer les captures pour les agents IA",
+        "saveCapturesDescription": "Conserve en local les captures annotées et brutes en pleine résolution pour que les agents puissent les examiner et zoomer via le pont CLI d'OpenWhispr",
+        "retentionLabel": "Conserver les captures enregistrées :",
+        "retention7Days": "7 jours",
+        "retention30Days": "30 jours",
+        "retention90Days": "90 jours",
+        "retentionManual": "Jusqu'à suppression",
+        "savedCount": "Enregistrées en local : {{count}}",
+        "deleteAllCaptures": "Supprimer toutes les captures",
+        "deleteAllConfirmTitle": "Supprimer toutes les captures enregistrées ?",
+        "deleteAllConfirmDescription": "Toutes les captures enregistrées seront supprimées de cet appareil. Cette action est irréversible.",
+        "deleteAllFailed": "Impossible de supprimer les captures enregistrées"
       }
     },
     "permissions": {
@@ -6247,7 +6283,8 @@
       "delete_skillName": "Supprimer la compétence",
       "delete_skillStatus": "Suppression de la compétence…",
       "manageFolderName": "Gérer le dossier",
-      "manageFolderStatus": "Mise à jour des dossiers"
+      "manageFolderStatus": "Mise à jour des dossiers",
+      "send_capture_to_appStatus": "Envoi vers l’application…"
     },
     "turn": {
       "reasoning": "Raisonnement",
@@ -6414,7 +6451,8 @@
       "close": "Fermer",
       "regenerate": "Régénérer",
       "readAloud": "Lire à voix haute",
-      "stopReading": "Arrêter la lecture"
+      "stopReading": "Arrêter la lecture",
+      "selectScreenRegion": "Sélectionner une zone d’écran"
     },
     "notices": {
       "nothingHeard": "Je n'ai rien entendu",
@@ -6422,7 +6460,9 @@
       "micUnavailable": "Micro inaccessible",
       "regenerateFailed": "Impossible de régénérer la réponse",
       "dictationActive": "La dictée utilise le micro",
-      "answerAgain": "Répondez de nouveau à cette question"
+      "answerAgain": "Répondez de nouveau à cette question",
+      "screenRecordingRequired": "Autorisez l’enregistrement d’écran pour sélectionner une zone",
+      "screenRecordingRelaunch": "Relancez OpenWhispr pour activer la sélection d’écran"
     },
     "composer": {
       "placeholder": "Dictez ou tapez votre question…",
@@ -6462,7 +6502,16 @@
       "steps_one": "{{count}} étape",
       "steps_other": "{{count}} étapes"
     },
-    "waitingForAnswer": "En attente de réponse"
+    "waitingForAnswer": "En attente de réponse",
+    "attachedScreen": {
+      "region": "Zone d’écran",
+      "fullScreen": "Plein écran",
+      "cleanCrop": "Recadrage net",
+      "annotated": "Annotée",
+      "preview": "Aperçu de la capture jointe",
+      "edit": "Resélectionner la zone d’écran",
+      "remove": "Retirer la capture jointe"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Votre organisation a désactivé l’accès à l’API et à MCP.",
@@ -8270,5 +8319,87 @@
       "title": "Aucune réécriture pour le moment",
       "description": "Créez votre propre instruction de réécriture ou partez d’un modèle ci-dessous."
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "Marquez ce que vous voulez montrer en parlant · Enter pour envoyer · Esc pour annuler",
+      "notePlaceholder": "Ajoutez une note supplémentaire à envoyer avec votre capture…",
+      "muteMic": "Couper le micro (M)",
+      "unmuteMic": "Activer le micro (M)",
+      "muted": "Coupé",
+      "cropRegion": "Recadrer autour des annotations (C)",
+      "cropFull": "Plein écran avec annotations (C)",
+      "toggleNote": "Ajouter une note écrite",
+      "undo": "Annuler le tracé ({{shortcut}})",
+      "clear": "Effacer les tracés",
+      "sending": "Envoi…",
+      "sendTo": "Envoyer à {{target}}",
+      "send": "Envoyer",
+      "lastUsedFor": "Dernière utilisation pour {{context}} : {{target}}",
+      "streamingUnsupported": "La capture vocale n'est pas disponible avec un fournisseur en streaming uniquement : saisissez plutôt une note",
+      "cropShort": "Recadré",
+      "fullShort": "Plein",
+      "newChatToggle": "Démarrer un nouveau chat avant de coller (N)",
+      "newChatShort": "Nouveau chat",
+      "cancel": "Annuler (Esc)",
+      "tools": {
+        "circle": "Cercle (D)",
+        "box": "Rectangle (R)",
+        "arrow": "Flèche (A)"
+      },
+      "moreTargets": "Plus",
+      "attachHint": "Faites glisser pour sélectionner une zone · Entrée pour joindre · Échap pour annuler",
+      "attach": "Joindre",
+      "attaching": "Ajout…",
+      "attachFullScreen": "Joindre le plein écran",
+      "annotateToggle": "Annoter",
+      "fullScreenAction": "Plein écran",
+      "cropRegionAction": "Recadrer la zone",
+      "assistantListening": "Écoute en cours…"
+    },
+    "targets": {
+      "previousApp": "App précédente",
+      "previousShort": "Précédente",
+      "previousSublabel": "App précédente",
+      "previousTerminalSublabel": "Précédente · Terminal",
+      "terminalSublabel": "Terminal · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Web · {{app}}",
+      "desktopIde": "IDE de bureau",
+      "desktopApp": "App de bureau",
+      "openUrl": "Ouvrir {{url}}",
+      "notRunning": "Non lancée · Copier l’image",
+      "copyOnly": "Copier uniquement",
+      "copyShort": "Copier",
+      "copySublabel": "Enregistrer le PNG et copier dans le presse-papiers",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "Terminal",
+      "fallbackBrowser": "Navigateur",
+      "assistant": "Assistant OpenWhispr",
+      "assistantShort": "Assistant",
+      "assistantSublabel": "Assistant vocal intégré"
+    },
+    "errors": {
+      "unsupportedPlatform": "L'annotation d'écran n'est pas encore disponible sous Wayland",
+      "sendFailed": "Impossible d'envoyer la capture. Réessayez."
+    },
+    "notifications": {
+      "copiedTitle": "Capture copiée",
+      "copiedBody": "Appuyez sur {{pasteKey}} pour coller votre capture annotée.",
+      "copiedSavedBody": "Appuyez sur {{pasteKey}} pour coller votre capture (enregistrée dans {{fileName}}).",
+      "openedTitle": "{{target}} ouvert",
+      "openedBody": "Capture annotée copiée. Appuyez sur {{pasteKey}} pour la coller.",
+      "copiedForTitle": "Copié pour {{target}}",
+      "pasteUnavailableBody": "Collage automatique indisponible. Appuyez sur {{pasteKey}} pour coller manuellement.",
+      "pasteNotReadBody": "Cliquez dans la zone de saisie de {{target}} et appuyez sur {{pasteKey}}.",
+      "pasteFailedBody": "Le collage automatique a échoué. Appuyez sur {{pasteKey}} pour coller votre capture.",
+      "activationFailedBody": "Impossible de passer à {{target}}. Appuyez sur {{pasteKey}} pour y coller votre capture.",
+      "textCopiedTitle": "Message copié",
+      "textCopiedBody": "Appuyez sur {{pasteKey}} dans n’importe quelle application pour coller votre message.",
+      "textOpenedBody": "Message copié dans le presse-papiers. Appuyez sur {{pasteKey}} dans {{target}} pour le coller.",
+      "textActivationFailedBody": "Impossible d’afficher {{target}} au premier plan. Appuyez sur {{pasteKey}} dedans pour coller votre message.",
+      "textPasteFailedBody": "Le message est dans le presse-papiers. Appuyez sur {{pasteKey}} pour le coller."
+    },
+    "assistantDefaultPrompt": "Regarde cette capture d’écran."
   }
 }

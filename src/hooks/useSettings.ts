@@ -212,6 +212,9 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   const audioRetentionDays = useSettingsStore((settings) => settings.audioRetentionDays);
   const transcriptRetentionDays = useSettingsStore((settings) => settings.transcriptRetentionDays);
   const dataRetentionEnabled = useSettingsStore((settings) => settings.dataRetentionEnabled);
+  const annotateCaptureRetentionDays = useSettingsStore(
+    (settings) => settings.annotateCaptureRetentionDays
+  );
   const enforcedAudioRetentionDays = usePolicyStore((policyState) =>
     effectiveAudioRetentionDays(policyState, audioRetentionDays)
   );
@@ -229,12 +232,14 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       transcriptRetentionDays,
       dataRetentionEnabled: enforcedDataRetentionEnabled,
       localHistoryPolicyResolved,
+      annotateCaptureRetentionDays,
     });
   }, [
     enforcedAudioRetentionDays,
     transcriptRetentionDays,
     enforcedDataRetentionEnabled,
     localHistoryPolicyResolved,
+    annotateCaptureRetentionDays,
   ]);
 
   // Sync startup pre-warming preferences to main process. Every window sends

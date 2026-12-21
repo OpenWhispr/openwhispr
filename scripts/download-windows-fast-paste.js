@@ -29,16 +29,25 @@ const VERSION_OVERRIDE = process.env.WINDOWS_FAST_PASTE_VERSION || null;
 
 const BIN_DIR = path.join(__dirname, "..", "resources", "bin");
 
-function supportsSelectionCopy(binaryPath) {
+function readCapabilities(binaryPath) {
   try {
     const result = spawnSync(binaryPath, ["--capabilities"], {
       stdio: "pipe",
       windowsHide: true,
     });
-    return result.status === 0 && result.stdout.toString().includes("selection-copy-v1");
+    return result.status === 0 ? result.stdout.toString() : "";
   } catch {
-    return false;
+    return "";
   }
+}
+
+function supportsSelectionCopy(binaryPath) {
+  return readCapabilities(binaryPath).includes("selection-copy-v1");
+}
+
+function supportsCurrentCapabilities(binaryPath) {
+  const caps = readCapabilities(binaryPath);
+  return caps.includes("selection-copy-v1") && caps.includes("annotate-v1");
 }
 
 function discardIncompatibleBinary(outputPath, reason) {
@@ -58,15 +67,23 @@ async function main() {
   const outputPath = path.join(BIN_DIR, BINARY_NAME);
 
   if (fs.existsSync(outputPath) && !forceDownload) {
-    if (supportsSelectionCopy(outputPath)) {
-      console.log("[windows-fast-paste] Already exists and supports selection copy");
+    if (supportsCurrentCapabilities(outputPath)) {
+      console.log(
+        "[windows-fast-paste] Already exists and supports selection-copy-v1 & annotate-v1"
+      );
       console.log(`  ${outputPath}`);
       return;
     }
-    discardIncompatibleBinary(
-      outputPath,
-      "Discarded existing binary without selection-copy-v1 support; re-downloading"
-    );
+    if (!supportsSelectionCopy(outputPath)) {
+      discardIncompatibleBinary(
+        outputPath,
+        "Discarded existing binary lacking selection-copy-v1 support; re-downloading"
+      );
+    } else {
+      console.warn(
+        "[windows-fast-paste] Existing binary lacks annotate-v1; attempting download while keeping existing binary as fallback"
+      );
+    }
   }
 
   if (VERSION_OVERRIDE) {
@@ -111,14 +128,16 @@ async function main() {
 
     const binaryPath = path.join(extractDir, BINARY_NAME);
     if (fs.existsSync(binaryPath)) {
+      setExecutable(binaryPath);
+      if (!supportsSelectionCopy(binaryPath)) {
+        throw new Error("Downloaded binary does not support selection-copy-v1");
+      }
       fs.copyFileSync(binaryPath, outputPath);
       setExecutable(outputPath);
-      if (!supportsSelectionCopy(outputPath)) {
-        discardIncompatibleBinary(
-          outputPath,
-          "Downloaded binary lacks selection-copy-v1 support and will not be packaged"
+      if (!supportsCurrentCapabilities(outputPath)) {
+        console.warn(
+          "[windows-fast-paste] Downloaded binary lacks annotate-v1; screen annotation will fall back to PowerShell until a newer release is published"
         );
-        throw new Error("Downloaded binary does not support selection-copy-v1");
       }
       console.log(`  Extracted to: ${BINARY_NAME}`);
     } else {

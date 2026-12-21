@@ -396,7 +396,8 @@
     "deviceLocalOnly": "このデバイスではローカル処理のみを使用します。以前ログインしたアカウントでもクラウド機能は利用できません。",
     "deviceSignInRequired": "組織により、このデバイスではログインが必要です。",
     "devicePolicyInvalid": "デバイスポリシーを読み取れないか、無効です。管理者にお問い合わせください。修正されるまで OpenWhispr は使用できません。",
-    "deviceWorkspaceUnavailable": "このデバイスではローカル処理が必要ですが、保存されたアカウントのワークスペースポリシーを取得できません。ログアウトしてそのアカウントを使わずに続行するか、管理者にお問い合わせください。"
+    "deviceWorkspaceUnavailable": "このデバイスではローカル処理が必要ですが、保存されたアカウントのワークスペースポリシーを取得できません。ログアウトしてそのアカウントを使わずに続行するか、管理者にお問い合わせください。",
+    "beta": "ベータ"
   },
   "onboarding": {
     "rehaul": {
@@ -2499,6 +2500,41 @@
       "audio": {
         "title": "オーディオ",
         "description": "マイク入力、効果音、メディア再生の制御"
+      },
+      "annotateHotkey": {
+        "title": "画面注釈ショートカット",
+        "description": "話しながら画面上の気になる箇所を丸で囲み、注釈付きのキャプチャをAIエージェントに直接送信します",
+        "enableLabel": "画面注釈を有効にする",
+        "enableDescription": "ショートカットで画面を固定し、ディクテーションしながら UI 要素を丸で囲んで、Claude、ChatGPT、Gemini、Antigravity、Cursor、Grok に直接送信します",
+        "policyBlocked": "画面の注釈は組織のポリシーにより無効になっています。",
+        "permissionTitle": "画面収録の権限が必要です",
+        "permissionDescription": "OpenWhispr が注釈対象の画面をキャプチャできるよう、システム設定で画面収録へのアクセスを許可してください。",
+        "permissionRelaunch": "権限が許可されました。macOS に画面収録へのアクセスを反映させるため、OpenWhispr を再起動してください。",
+        "permissionButton": "アクセスを許可",
+        "advancedOptions": "詳細設定",
+        "defaultTargetLabel": "デフォルトのAIエージェント:",
+        "targetLastUsed": "最後に使用したエージェント",
+        "targetPrevious": "直前のアプリ",
+        "targetClipboard": "コピーのみ",
+        "cropModeLabel": "書き出し範囲:",
+        "cropModeFull": "画面全体",
+        "cropModeRegion": "注釈の周囲を切り抜き",
+        "autoSubmitLabel": "貼り付け後に自動送信",
+        "autoSubmitDescription": "スクリーンショットと文字起こしをエージェントに貼り付けたあと、自動的に Enter を押します",
+        "newChatLabel": "新しいチャットを開始",
+        "newChatDescription": "対応アプリ（Claude Desktop、ChatGPT Desktop）で貼り付ける前に新しい会話を開きます",
+        "saveCapturesLabel": "AIエージェント用にキャプチャを保存",
+        "saveCapturesDescription": "注釈付きと元のスクリーンショットをフル解像度でローカルに保存し、エージェントが OpenWhispr CLI ブリッジ経由で確認・拡大できるようにします",
+        "retentionLabel": "保存したキャプチャの保持期間:",
+        "retention7Days": "7 日間",
+        "retention30Days": "30 日間",
+        "retention90Days": "90 日間",
+        "retentionManual": "削除するまで",
+        "savedCount": "ローカルに保存済み: {{count}} 件",
+        "deleteAllCaptures": "すべてのキャプチャを削除",
+        "deleteAllConfirmTitle": "保存したキャプチャをすべて削除しますか？",
+        "deleteAllConfirmDescription": "保存したスクリーンショットがすべてこのデバイスから削除されます。この操作は取り消せません。",
+        "deleteAllFailed": "保存したキャプチャを削除できませんでした"
       }
     },
     "permissions": {
@@ -5847,7 +5883,8 @@
       "delete_skillName": "スキルを削除",
       "delete_skillStatus": "スキルを削除中…",
       "manageFolderName": "フォルダを管理",
-      "manageFolderStatus": "フォルダを更新中"
+      "manageFolderStatus": "フォルダを更新中",
+      "send_capture_to_appStatus": "アプリに送信中…"
     },
     "turn": {
       "reasoning": "推論",
@@ -6014,7 +6051,8 @@
       "close": "閉じる",
       "regenerate": "再生成",
       "readAloud": "読み上げ",
-      "stopReading": "読み上げを停止"
+      "stopReading": "読み上げを停止",
+      "selectScreenRegion": "画面の領域を選択"
     },
     "notices": {
       "nothingHeard": "聞き取れませんでした",
@@ -6022,7 +6060,9 @@
       "micUnavailable": "マイクを開けませんでした",
       "regenerateFailed": "回答を再生成できませんでした",
       "dictationActive": "音声入力がマイクを使用中です",
-      "answerAgain": "この質問にもう一度答えてください"
+      "answerAgain": "この質問にもう一度答えてください",
+      "screenRecordingRequired": "画面領域を選択するには画面収録を許可してください",
+      "screenRecordingRelaunch": "画面選択を有効にするにはOpenWhisprを再起動してください"
     },
     "composer": {
       "placeholder": "質問を話すか入力してください…",
@@ -6062,7 +6102,16 @@
       "steps_one": "{{count}}ステップ",
       "steps_other": "{{count}}ステップ"
     },
-    "waitingForAnswer": "回答を待っています"
+    "waitingForAnswer": "回答を待っています",
+    "attachedScreen": {
+      "region": "画面の領域",
+      "fullScreen": "画面全体",
+      "cleanCrop": "切り抜き",
+      "annotated": "注釈付き",
+      "preview": "添付スクリーンショットをプレビュー",
+      "edit": "画面の領域を再選択",
+      "remove": "添付スクリーンショットを削除"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "組織により API と MCP へのアクセスが無効になっています。",
@@ -8240,5 +8289,87 @@
       "title": "リライトはまだありません",
       "description": "独自の書き換えプロンプトを作成するか、下のテンプレートから始めましょう。"
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "話しながら見せたい箇所をマーク · Enter で送信 · Esc でキャンセル",
+      "notePlaceholder": "スクリーンショットと一緒に送る追加メモを入力…",
+      "muteMic": "マイクをミュート (M)",
+      "unmuteMic": "マイクを開始 (M)",
+      "muted": "ミュート中",
+      "cropRegion": "注釈の周囲を切り抜き (C)",
+      "cropFull": "注釈付きの画面全体 (C)",
+      "toggleNote": "入力メモを追加",
+      "undo": "元に戻す ({{shortcut}})",
+      "clear": "描画を消去",
+      "sending": "送信中…",
+      "sendTo": "{{target}} に送信",
+      "send": "送信",
+      "lastUsedFor": "{{context}} で前回使用: {{target}}",
+      "streamingUnsupported": "ストリーミング専用プロバイダーでは音声入力を利用できません。代わりにメモを入力してください",
+      "cropShort": "切り抜き",
+      "fullShort": "全体",
+      "newChatToggle": "貼り付ける前に新しいチャットを開始 (N)",
+      "newChatShort": "新規チャット",
+      "cancel": "キャンセル (Esc)",
+      "tools": {
+        "circle": "丸 (D)",
+        "box": "四角 (R)",
+        "arrow": "矢印 (A)"
+      },
+      "moreTargets": "その他",
+      "attachHint": "ドラッグして領域を選択 · Enterで添付 · Escでキャンセル",
+      "attach": "添付",
+      "attaching": "添付中…",
+      "attachFullScreen": "画面全体を添付",
+      "annotateToggle": "注釈",
+      "fullScreenAction": "画面全体",
+      "cropRegionAction": "領域を切り抜き",
+      "assistantListening": "聞き取り中…"
+    },
+    "targets": {
+      "previousApp": "直前のアプリ",
+      "previousShort": "直前",
+      "previousSublabel": "直前のアプリ",
+      "previousTerminalSublabel": "直前 · ターミナル",
+      "terminalSublabel": "ターミナル · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Web · {{app}}",
+      "desktopIde": "デスクトップ IDE",
+      "desktopApp": "デスクトップアプリ",
+      "openUrl": "{{url}} を開く",
+      "notRunning": "未起動 · 画像をコピー",
+      "copyOnly": "コピーのみ",
+      "copyShort": "コピー",
+      "copySublabel": "PNG を保存してクリップボードにコピー",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "ターミナル",
+      "fallbackBrowser": "ブラウザ",
+      "assistant": "OpenWhisprアシスタント",
+      "assistantShort": "アシスタント",
+      "assistantSublabel": "内蔵音声アシスタント"
+    },
+    "errors": {
+      "unsupportedPlatform": "画面注釈は Wayland ではまだ利用できません",
+      "sendFailed": "キャプチャを送信できませんでした。もう一度お試しください。"
+    },
+    "notifications": {
+      "copiedTitle": "スクリーンショットをコピーしました",
+      "copiedBody": "{{pasteKey}} を押して、注釈付きスクリーンショットを貼り付けます。",
+      "copiedSavedBody": "{{pasteKey}} を押してスクリーンショットを貼り付けます（{{fileName}} に保存済み）。",
+      "openedTitle": "{{target}} を開きました",
+      "openedBody": "注釈付きスクリーンショットをコピーしました。{{pasteKey}} を押して貼り付けます。",
+      "copiedForTitle": "{{target}} 用にコピーしました",
+      "pasteUnavailableBody": "自動貼り付けは利用できません。{{pasteKey}} を押して手動で貼り付けてください。",
+      "pasteNotReadBody": "{{target}}のチャット入力欄をクリックして{{pasteKey}}を押してください。",
+      "pasteFailedBody": "自動貼り付けに失敗しました。{{pasteKey}} を押してスクリーンショットを貼り付けてください。",
+      "activationFailedBody": "{{target}} に切り替えられませんでした。{{pasteKey}} を押してそこにスクリーンショットを貼り付けてください。",
+      "textCopiedTitle": "メッセージをコピーしました",
+      "textCopiedBody": "任意のアプリで {{pasteKey}} を押してメッセージを貼り付けてください。",
+      "textOpenedBody": "メッセージをクリップボードにコピーしました。{{target}} で {{pasteKey}} を押して貼り付けてください。",
+      "textActivationFailedBody": "{{target}} を最前面に表示できませんでした。そこで {{pasteKey}} を押してメッセージを貼り付けてください。",
+      "textPasteFailedBody": "メッセージはクリップボードにあります。{{pasteKey}} を押して貼り付けてください。"
+    },
+    "assistantDefaultPrompt": "このスクリーンショットを見てください。"
   }
 }

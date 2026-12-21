@@ -1,8 +1,9 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { CornerDownLeft, Mic, Square, X } from "../icons";
+import { CornerDownLeft, Mic, SelectRegion, Square, X } from "../icons";
 import { cn } from "../lib/utils";
 import { ICON_BUTTON } from "../chat/interactions/cardStyles";
+import { useAgentWindowDrag } from "./useAgentWindowDrag";
 
 interface AgentComposerProps {
   draft: string;
@@ -18,6 +19,13 @@ interface AgentComposerProps {
   /** In the modal the composer carries Close and Mic; above the pill they are the pill's. */
   onClose?: () => void;
   onMic?: () => void;
+  /** Opens clean-crop screen region selection for this request. */
+  onSelectRegion?: () => void;
+  regionDisabled?: boolean;
+  /** True when a manual screen region is attached so Send works even with an empty draft. */
+  hasAttachment?: boolean;
+  /** Called on Backspace with an empty draft to clear the pending screen attachment. */
+  onBackspaceEmpty?: () => void;
   /** A take is still transcribing, or a reply is running. */
   micDisabled: boolean;
   /** Voice input is unavailable with this transcription provider. */
@@ -26,6 +34,9 @@ interface AgentComposerProps {
   focused: boolean;
   /** Rides above the text (the selected context it will be sent with). */
   header?: ReactNode;
+  /** Floating typing layout: allows moving the assistant window by dragging the panel chrome. */
+  draggable?: boolean;
+  style?: CSSProperties;
   className?: string;
 }
 
@@ -40,15 +51,22 @@ export function AgentComposer({
   onStop,
   onClose,
   onMic,
+  onSelectRegion,
+  regionDisabled = false,
+  hasAttachment = false,
+  onBackspaceEmpty,
   micDisabled,
   micUnavailableHint,
   focused,
   header,
+  draggable = false,
+  style,
   className,
 }: AgentComposerProps) {
   const { t } = useTranslation();
+  const dragHandlers = useAgentWindowDrag();
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const canSend = (answering || !busy) && draft.trim().length > 0;
+  const canSend = (answering || !busy) && (draft.trim().length > 0 || hasAttachment);
 
   useEffect(() => {
     if (!focused) return;
@@ -68,10 +86,13 @@ export function AgentComposer({
 
   return (
     <div
+      style={style}
       className={cn(
         "flex flex-col rounded-[22px] border border-default bg-surface-secondary px-3 pt-3 pb-2 shadow-[var(--shadow-card)]",
+        draggable && "cursor-grab active:cursor-grabbing",
         className
       )}
+      {...(draggable ? dragHandlers : undefined)}
     >
       {header}
       {/* As tall as the draft, up to six lines, then it scrolls; never under one line. */}
@@ -85,11 +106,21 @@ export function AgentComposer({
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
             submit();
+          } else if (
+            event.key === "Backspace" &&
+            !event.repeat &&
+            !draft &&
+            hasAttachment &&
+            onBackspaceEmpty &&
+            !event.nativeEvent.isComposing
+          ) {
+            event.preventDefault();
+            onBackspaceEmpty();
           }
         }}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="input-inline field-sizing-content max-h-36 min-h-6 flex-1 resize-none border-0 bg-transparent px-1 text-base leading-6 text-primary caret-brand-solid outline-none placeholder:text-secondary/70"
+        className="input-inline field-sizing-content max-h-36 min-h-6 flex-1 cursor-text resize-none border-0 bg-transparent px-1 text-base leading-6 text-primary caret-brand-solid outline-none placeholder:text-secondary/70"
       />
       {micUnavailableHint && (
         <p className="px-1 pb-1 text-[11px] text-secondary">{micUnavailableHint}</p>
@@ -104,6 +135,18 @@ export function AgentComposer({
             className={ICON_BUTTON}
           >
             <X size={16} />
+          </button>
+        )}
+        {onSelectRegion && (
+          <button
+            type="button"
+            onClick={onSelectRegion}
+            disabled={regionDisabled}
+            aria-label={t("agentWindow.actions.selectScreenRegion")}
+            title={t("agentWindow.actions.selectScreenRegion")}
+            className={ICON_BUTTON}
+          >
+            <SelectRegion size={16} />
           </button>
         )}
         <div className="ms-auto flex items-center gap-2">

@@ -396,7 +396,8 @@
     "deviceLocalOnly": "Este dispositivo solo usa procesamiento local. Las funciones en la nube no están disponibles, tampoco para cuentas que ya habían iniciado sesión.",
     "deviceSignInRequired": "Tu organización exige iniciar sesión en este dispositivo.",
     "devicePolicyInvalid": "No se pudo leer la política del dispositivo o no es válida. Contacta con tu administrador. OpenWhispr no se puede usar hasta que se corrija la política.",
-    "deviceWorkspaceUnavailable": "Este dispositivo requiere procesamiento local, pero la política del espacio de trabajo de la cuenta guardada no está disponible. Cierra sesión para continuar sin esa cuenta o contacta con tu administrador."
+    "deviceWorkspaceUnavailable": "Este dispositivo requiere procesamiento local, pero la política del espacio de trabajo de la cuenta guardada no está disponible. Cierra sesión para continuar sin esa cuenta o contacta con tu administrador.",
+    "beta": "Beta"
   },
   "onboarding": {
     "rehaul": {
@@ -2551,6 +2552,41 @@
       "audio": {
         "title": "Audio",
         "description": "Micrófono, tonos de dictado y reproducción multimedia"
+      },
+      "annotateHotkey": {
+        "title": "Atajo de anotación de pantalla",
+        "description": "Rodea cualquier cosa en pantalla mientras hablas y envía la captura anotada directamente a tu agente de IA",
+        "enableLabel": "Activar la anotación de pantalla",
+        "enableDescription": "Congela la pantalla con el atajo, rodea elementos de la interfaz mientras dictas y envíalo directamente a Claude, ChatGPT, Gemini, Antigravity, Cursor o Grok",
+        "policyBlocked": "La anotación de pantalla está desactivada por la política de tu organización.",
+        "permissionTitle": "Se requiere permiso de grabación de pantalla",
+        "permissionDescription": "Concede acceso a la grabación de pantalla en Ajustes del Sistema para que OpenWhispr pueda capturar la pantalla que anotas.",
+        "permissionRelaunch": "Permiso concedido: reinicia OpenWhispr para que macOS aplique el acceso a la grabación de pantalla.",
+        "permissionButton": "Conceder acceso",
+        "advancedOptions": "Opciones avanzadas",
+        "defaultTargetLabel": "Agente de IA predeterminado:",
+        "targetLastUsed": "Último agente usado",
+        "targetPrevious": "App anterior",
+        "targetClipboard": "Solo copiar",
+        "cropModeLabel": "Encuadre de exportación:",
+        "cropModeFull": "Pantalla completa",
+        "cropModeRegion": "Recortar alrededor de las anotaciones",
+        "autoSubmitLabel": "Enviar automáticamente tras pegar",
+        "autoSubmitDescription": "Pulsa Enter automáticamente tras pegar la captura y la transcripción en tu agente",
+        "newChatLabel": "Iniciar un nuevo chat",
+        "newChatDescription": "Abre una conversación nueva antes de pegar en aplicaciones compatibles (Claude Desktop, ChatGPT Desktop)",
+        "saveCapturesLabel": "Guardar capturas para los agentes de IA",
+        "saveCapturesDescription": "Conserva en local las capturas anotadas y originales a resolución completa para que los agentes puedan inspeccionarlas y ampliarlas mediante el puente CLI de OpenWhispr",
+        "retentionLabel": "Conservar las capturas guardadas:",
+        "retention7Days": "7 días",
+        "retention30Days": "30 días",
+        "retention90Days": "90 días",
+        "retentionManual": "Hasta que se eliminen",
+        "savedCount": "Guardadas en local: {{count}}",
+        "deleteAllCaptures": "Eliminar todas las capturas",
+        "deleteAllConfirmTitle": "¿Eliminar todas las capturas guardadas?",
+        "deleteAllConfirmDescription": "Se eliminarán de este dispositivo todas las capturas guardadas. Esta acción no se puede deshacer.",
+        "deleteAllFailed": "No se pudieron eliminar las capturas guardadas"
       }
     },
     "permissions": {
@@ -5923,7 +5959,8 @@
       "delete_skillName": "Eliminar habilidad",
       "delete_skillStatus": "Eliminando habilidad…",
       "manageFolderName": "Gestionar carpeta",
-      "manageFolderStatus": "Actualizando carpetas"
+      "manageFolderStatus": "Actualizando carpetas",
+      "send_capture_to_appStatus": "Enviando a la aplicación…"
     },
     "turn": {
       "reasoning": "Razonamiento",
@@ -6090,7 +6127,8 @@
       "close": "Cerrar",
       "regenerate": "Regenerar",
       "readAloud": "Leer en voz alta",
-      "stopReading": "Dejar de leer"
+      "stopReading": "Dejar de leer",
+      "selectScreenRegion": "Seleccionar región de pantalla"
     },
     "notices": {
       "nothingHeard": "No te he entendido",
@@ -6098,7 +6136,9 @@
       "micUnavailable": "No se pudo abrir el micrófono",
       "regenerateFailed": "No se pudo regenerar la respuesta",
       "dictationActive": "El dictado está usando el micrófono",
-      "answerAgain": "Vuelve a responder esta pregunta"
+      "answerAgain": "Vuelve a responder esta pregunta",
+      "screenRecordingRequired": "Permite la grabación de pantalla para seleccionar una región",
+      "screenRecordingRelaunch": "Reinicia OpenWhispr para activar la selección de pantalla"
     },
     "composer": {
       "placeholder": "Dicta o escribe tu pregunta…",
@@ -6138,7 +6178,16 @@
       "steps_one": "{{count}} paso",
       "steps_other": "{{count}} pasos"
     },
-    "waitingForAnswer": "Esperando respuesta"
+    "waitingForAnswer": "Esperando respuesta",
+    "attachedScreen": {
+      "region": "Región de pantalla",
+      "fullScreen": "Pantalla completa",
+      "cleanCrop": "Recorte limpio",
+      "annotated": "Anotada",
+      "preview": "Previsualizar captura adjunta",
+      "edit": "Volver a seleccionar región",
+      "remove": "Quitar captura adjunta"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Tu organización ha desactivado el acceso a la API y a MCP.",
@@ -8264,5 +8313,87 @@
       "title": "Aún no hay reescrituras",
       "description": "Crea tu propio prompt de reescritura o empieza desde una plantilla."
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "Marca lo que quieras mostrar mientras hablas · Enter para enviar · Esc para cancelar",
+      "notePlaceholder": "Añade una nota adicional para enviar con tu captura…",
+      "muteMic": "Silenciar micrófono (M)",
+      "unmuteMic": "Activar micrófono (M)",
+      "muted": "Silenciado",
+      "cropRegion": "Recortar alrededor de las anotaciones (C)",
+      "cropFull": "Pantalla completa con anotaciones (C)",
+      "toggleNote": "Añadir nota escrita",
+      "undo": "Deshacer ({{shortcut}})",
+      "clear": "Borrar dibujos",
+      "sending": "Enviando…",
+      "sendTo": "Enviar a {{target}}",
+      "send": "Enviar",
+      "lastUsedFor": "Último uso con {{context}}: {{target}}",
+      "streamingUnsupported": "La captura de voz no está disponible con un proveedor solo de streaming: escribe una nota",
+      "cropShort": "Recorte",
+      "fullShort": "Completa",
+      "newChatToggle": "Iniciar un nuevo chat antes de pegar (N)",
+      "newChatShort": "Nuevo chat",
+      "cancel": "Cancelar (Esc)",
+      "tools": {
+        "circle": "Círculo (D)",
+        "box": "Rectángulo (R)",
+        "arrow": "Flecha (A)"
+      },
+      "moreTargets": "Más",
+      "attachHint": "Arrastra para seleccionar una región · Enter para adjuntar · Esc para cancelar",
+      "attach": "Adjuntar",
+      "attaching": "Adjuntando…",
+      "attachFullScreen": "Adjuntar pantalla completa",
+      "annotateToggle": "Anotar",
+      "fullScreenAction": "Pantalla completa",
+      "cropRegionAction": "Recortar región",
+      "assistantListening": "Escuchando…"
+    },
+    "targets": {
+      "previousApp": "App anterior",
+      "previousShort": "Anterior",
+      "previousSublabel": "App anterior",
+      "previousTerminalSublabel": "Anterior · Terminal",
+      "terminalSublabel": "Terminal · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Web · {{app}}",
+      "desktopIde": "IDE de escritorio",
+      "desktopApp": "App de escritorio",
+      "openUrl": "Abrir {{url}}",
+      "notRunning": "No está en ejecución · Copiar imagen",
+      "copyOnly": "Solo copiar",
+      "copyShort": "Copiar",
+      "copySublabel": "Guardar PNG y copiar al portapapeles",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "Terminal",
+      "fallbackBrowser": "Navegador",
+      "assistant": "Asistente de OpenWhispr",
+      "assistantShort": "Asistente",
+      "assistantSublabel": "Asistente de voz integrado"
+    },
+    "errors": {
+      "unsupportedPlatform": "La anotación de pantalla aún no está disponible en Wayland",
+      "sendFailed": "No se pudo enviar la captura. Inténtalo de nuevo."
+    },
+    "notifications": {
+      "copiedTitle": "Captura copiada",
+      "copiedBody": "Pulsa {{pasteKey}} para pegar tu captura anotada.",
+      "copiedSavedBody": "Pulsa {{pasteKey}} para pegar tu captura (guardada en {{fileName}}).",
+      "openedTitle": "{{target}} abierto",
+      "openedBody": "Captura anotada copiada. Pulsa {{pasteKey}} para pegarla.",
+      "copiedForTitle": "Copiado para {{target}}",
+      "pasteUnavailableBody": "El pegado automático no está disponible. Pulsa {{pasteKey}} para pegar manualmente.",
+      "pasteNotReadBody": "Haz clic en el cuadro de chat en {{target}} y pulsa {{pasteKey}}.",
+      "pasteFailedBody": "El pegado automático falló. Pulsa {{pasteKey}} para pegar tu captura.",
+      "activationFailedBody": "No se pudo cambiar a {{target}}. Pulsa {{pasteKey}} para pegar tu captura allí.",
+      "textCopiedTitle": "Mensaje copiado",
+      "textCopiedBody": "Pulsa {{pasteKey}} en cualquier aplicación para pegar tu mensaje.",
+      "textOpenedBody": "Mensaje copiado al portapapeles. Pulsa {{pasteKey}} en {{target}} para pegarlo.",
+      "textActivationFailedBody": "No se pudo traer {{target}} al frente. Pulsa {{pasteKey}} allí para pegar tu mensaje.",
+      "textPasteFailedBody": "El mensaje está en tu portapapeles. Pulsa {{pasteKey}} para pegarlo."
+    },
+    "assistantDefaultPrompt": "Mira esta captura de pantalla."
   }
 }

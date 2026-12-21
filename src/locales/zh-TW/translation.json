@@ -396,7 +396,8 @@
     "deviceLocalOnly": "此裝置僅使用本機處理。雲端功能無法使用，先前登入過的帳戶亦然。",
     "deviceSignInRequired": "你的組織要求在此裝置上登入。",
     "devicePolicyInvalid": "無法讀取裝置原則，或原則無效。請聯絡管理員。原則修正前，無法使用 OpenWhispr。",
-    "deviceWorkspaceUnavailable": "此裝置要求本機處理，但已儲存帳戶的工作區原則無法使用。請登出以不使用該帳戶繼續，或聯絡管理員。"
+    "deviceWorkspaceUnavailable": "此裝置要求本機處理，但已儲存帳戶的工作區原則無法使用。請登出以不使用該帳戶繼續，或聯絡管理員。",
+    "beta": "測試版"
   },
   "onboarding": {
     "rehaul": {
@@ -2499,6 +2500,41 @@
       "audio": {
         "title": "音訊",
         "description": "麥克風輸入、聽寫提示音與媒體播放控制"
+      },
+      "annotateHotkey": {
+        "title": "螢幕標註快捷鍵",
+        "description": "邊說邊圈出螢幕上的任何內容，並將帶標註的擷取畫面直接傳送給你的 AI 代理",
+        "enableLabel": "啟用螢幕標註",
+        "enableDescription": "透過快捷鍵凍結螢幕，邊聽寫邊圈出介面元素，並直接傳送到 Claude、ChatGPT、Gemini、Antigravity、Cursor 或 Grok",
+        "policyBlocked": "螢幕標註已由您的組織原則停用。",
+        "permissionTitle": "需要螢幕錄製權限",
+        "permissionDescription": "請在系統設定中授予螢幕錄製權限，讓 OpenWhispr 能擷取你要標註的螢幕。",
+        "permissionRelaunch": "權限已授予——請重新啟動 OpenWhispr，讓 macOS 套用螢幕錄製權限。",
+        "permissionButton": "授予權限",
+        "advancedOptions": "進階選項",
+        "defaultTargetLabel": "預設 AI 代理：",
+        "targetLastUsed": "上次使用的代理",
+        "targetPrevious": "上一個 App",
+        "targetClipboard": "僅複製",
+        "cropModeLabel": "匯出範圍：",
+        "cropModeFull": "整個螢幕",
+        "cropModeRegion": "圍繞標註區域裁切",
+        "autoSubmitLabel": "貼上後自動傳送",
+        "autoSubmitDescription": "將擷取畫面與轉寫文字貼到代理後自動按下 Enter",
+        "newChatLabel": "開啟新對話",
+        "newChatDescription": "在支援的應用程式（Claude Desktop、ChatGPT Desktop）中貼上前自動開啟新對話",
+        "saveCapturesLabel": "為 AI 代理儲存擷取畫面",
+        "saveCapturesDescription": "在本機保留完整解析度的標註擷取畫面與原始擷取畫面，讓代理可透過 OpenWhispr CLI 橋接檢視與放大",
+        "retentionLabel": "保留已儲存的擷取畫面：",
+        "retention7Days": "7 天",
+        "retention30Days": "30 天",
+        "retention90Days": "90 天",
+        "retentionManual": "直到刪除",
+        "savedCount": "本機已儲存 {{count}} 張",
+        "deleteAllCaptures": "刪除所有擷取畫面",
+        "deleteAllConfirmTitle": "刪除所有已儲存的擷取畫面？",
+        "deleteAllConfirmDescription": "所有已儲存的擷取畫面都會從此裝置移除，且無法復原。",
+        "deleteAllFailed": "無法刪除已儲存的擷取畫面"
       }
     },
     "permissions": {
@@ -5847,7 +5883,8 @@
       "delete_skillName": "刪除技能",
       "delete_skillStatus": "正在刪除技能…",
       "manageFolderName": "管理資料夾",
-      "manageFolderStatus": "正在更新資料夾"
+      "manageFolderStatus": "正在更新資料夾",
+      "send_capture_to_appStatus": "正在傳送到應用程式…"
     },
     "turn": {
       "reasoning": "推理過程",
@@ -6014,7 +6051,8 @@
       "close": "關閉",
       "regenerate": "重新產生",
       "readAloud": "朗讀",
-      "stopReading": "停止朗讀"
+      "stopReading": "停止朗讀",
+      "selectScreenRegion": "選取螢幕區域"
     },
     "notices": {
       "nothingHeard": "沒有聽清楚",
@@ -6022,7 +6060,9 @@
       "micUnavailable": "無法開啟麥克風",
       "regenerateFailed": "無法重新產生回答",
       "dictationActive": "聽寫正在使用麥克風",
-      "answerAgain": "請重新回答這個問題"
+      "answerAgain": "請重新回答這個問題",
+      "screenRecordingRequired": "請允許螢幕錄製權限以選取螢幕區域",
+      "screenRecordingRelaunch": "請重新啟動 OpenWhispr 以啟用螢幕區域選取"
     },
     "composer": {
       "placeholder": "說出或輸入你的問題…",
@@ -6062,7 +6102,16 @@
       "steps_one": "{{count}} 個步驟",
       "steps_other": "{{count}} 個步驟"
     },
-    "waitingForAnswer": "等待回答"
+    "waitingForAnswer": "等待回答",
+    "attachedScreen": {
+      "region": "螢幕區域",
+      "fullScreen": "全螢幕",
+      "cleanCrop": "純淨裁切",
+      "annotated": "已標註",
+      "preview": "預覽已附加截圖",
+      "edit": "重新選取螢幕區域",
+      "remove": "移除已附加截圖"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "您的組織已關閉 API 和 MCP 的存取權限。",
@@ -8240,5 +8289,87 @@
       "title": "尚無改寫",
       "description": "建立你自己的改寫提示詞，或從下方範本開始。"
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "邊說邊標出想展示的內容 · Enter 傳送 · Esc 取消",
+      "notePlaceholder": "新增隨擷取畫面傳送的補充備註…",
+      "muteMic": "將麥克風靜音 (M)",
+      "unmuteMic": "開啟麥克風 (M)",
+      "muted": "已靜音",
+      "cropRegion": "圍繞標註區域裁切 (C)",
+      "cropFull": "含標註的整個螢幕 (C)",
+      "toggleNote": "新增文字備註",
+      "undo": "復原 ({{shortcut}})",
+      "clear": "清除標註",
+      "sending": "正在傳送…",
+      "sendTo": "傳送到 {{target}}",
+      "send": "傳送",
+      "lastUsedFor": "上次用於 {{context}}：{{target}}",
+      "streamingUnsupported": "僅支援串流的服務供應商無法使用語音輸入——請改為輸入備註",
+      "cropShort": "裁切",
+      "fullShort": "全螢幕",
+      "newChatToggle": "貼上前開啟新對話 (N)",
+      "newChatShort": "新對話",
+      "cancel": "取消 (Esc)",
+      "tools": {
+        "circle": "圈選 (D)",
+        "box": "方框 (R)",
+        "arrow": "箭頭 (A)"
+      },
+      "moreTargets": "更多",
+      "attachHint": "拖曳選取區域 · 按 Enter 附加 · 按 Esc 取消",
+      "attach": "附加",
+      "attaching": "正在附加…",
+      "attachFullScreen": "附加全螢幕",
+      "annotateToggle": "標註",
+      "fullScreenAction": "全螢幕",
+      "cropRegionAction": "裁切區域",
+      "assistantListening": "正在聆聽…"
+    },
+    "targets": {
+      "previousApp": "上一個 App",
+      "previousShort": "上一個",
+      "previousSublabel": "上一個 App",
+      "previousTerminalSublabel": "上一個 · 終端機",
+      "terminalSublabel": "終端機 · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "網頁 · {{app}}",
+      "desktopIde": "桌面 IDE",
+      "desktopApp": "桌面 App",
+      "openUrl": "開啟 {{url}}",
+      "notRunning": "未執行 · 複製圖片",
+      "copyOnly": "僅複製",
+      "copyShort": "複製",
+      "copySublabel": "儲存 PNG 並複製到剪貼簿",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "終端機",
+      "fallbackBrowser": "瀏覽器",
+      "assistant": "OpenWhispr 助理",
+      "assistantShort": "助理",
+      "assistantSublabel": "內建語音助理"
+    },
+    "errors": {
+      "unsupportedPlatform": "螢幕標註尚不支援 Wayland",
+      "sendFailed": "無法傳送擷取畫面，請再試一次。"
+    },
+    "notifications": {
+      "copiedTitle": "截圖已複製",
+      "copiedBody": "按 {{pasteKey}} 貼上帶標註的截圖。",
+      "copiedSavedBody": "按 {{pasteKey}} 貼上截圖（已儲存至 {{fileName}}）。",
+      "openedTitle": "已開啟 {{target}}",
+      "openedBody": "帶標註的截圖已複製。按 {{pasteKey}} 貼上。",
+      "copiedForTitle": "已為 {{target}} 複製",
+      "pasteUnavailableBody": "無法自動貼上。請按 {{pasteKey}} 手動貼上。",
+      "pasteNotReadBody": "請點擊 {{target}} 中的聊天輸入框，然後按 {{pasteKey}}。",
+      "pasteFailedBody": "自動貼上失敗。請按 {{pasteKey}} 貼上截圖。",
+      "activationFailedBody": "無法切換至 {{target}}。請按 {{pasteKey}} 在該處貼上截圖。",
+      "textCopiedTitle": "訊息已複製",
+      "textCopiedBody": "在任意應用程式中按 {{pasteKey}} 即可貼上訊息。",
+      "textOpenedBody": "訊息已複製到剪貼簿。在 {{target}} 中按 {{pasteKey}} 即可貼上。",
+      "textActivationFailedBody": "無法將 {{target}} 置於最前。請在其中按 {{pasteKey}} 貼上訊息。",
+      "textPasteFailedBody": "訊息已在剪貼簿中。按 {{pasteKey}} 即可貼上。"
+    },
+    "assistantDefaultPrompt": "請查看這張截圖。"
   }
 }

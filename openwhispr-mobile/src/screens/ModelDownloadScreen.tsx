@@ -60,6 +60,7 @@ function partialDownloadMessage(key: DownloadableModelKey, staged: number): stri
   const reused =
     key === 'parakeet-v2' ||
     key === 'parakeet-v3' ||
+    key === 'parakeet-110m' ||
     (key === 'openwhispr-ribbon-1' && staged >= RIBBON_1_ZIP_BYTES);
   return reused
     ? `${formatBytes(staged)} saved from an earlier attempt will be reused.`
@@ -818,10 +819,11 @@ export default function ModelDownloadScreen() {
     const readId = ++stagedReadIdRef.current;
     try {
       const checkCleanupStaged = LocalCleanupModelService.isAvailable();
-      const [ribbon1, v2, v3, ...cleanupStaged] = await Promise.all([
+      const [ribbon1, v2, v3, p110m, ...cleanupStaged] = await Promise.all([
         LocalParakeetService.stagedDownloadBytes('ribbon-1'),
         LocalParakeetService.stagedDownloadBytes('v2'),
         LocalParakeetService.stagedDownloadBytes('v3'),
+        LocalParakeetService.stagedDownloadBytes('110m'),
         ...(checkCleanupStaged
           ? LOCAL_CLEANUP_MODEL_KEYS.map((key) => LocalCleanupModelService.stagedDownloadBytes(key))
           : []),
@@ -831,6 +833,7 @@ export default function ModelDownloadScreen() {
         'openwhispr-ribbon-1': ribbon1,
         'parakeet-v2': v2,
         'parakeet-v3': v3,
+        'parakeet-110m': p110m,
       };
       if (checkCleanupStaged) {
         LOCAL_CLEANUP_MODEL_KEYS.forEach((key, index) => {

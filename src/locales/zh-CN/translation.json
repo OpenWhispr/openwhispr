@@ -396,7 +396,8 @@
     "deviceLocalOnly": "此设备仅使用本地处理。云端功能不可用，已登录过的账户也不例外。",
     "deviceSignInRequired": "你的组织要求在此设备上登录。",
     "devicePolicyInvalid": "无法读取设备策略，或策略无效。请联系管理员。策略修正前，无法使用 OpenWhispr。",
-    "deviceWorkspaceUnavailable": "此设备要求本地处理，但已保存账户的工作区策略不可用。请退出登录以不使用该账户继续，或联系管理员。"
+    "deviceWorkspaceUnavailable": "此设备要求本地处理，但已保存账户的工作区策略不可用。请退出登录以不使用该账户继续，或联系管理员。",
+    "beta": "测试版"
   },
   "onboarding": {
     "rehaul": {
@@ -2499,6 +2500,41 @@
       "audio": {
         "title": "音频",
         "description": "麦克风输入、听写提示音和媒体播放控制"
+      },
+      "annotateHotkey": {
+        "title": "屏幕标注快捷键",
+        "description": "边说边圈出屏幕上的任意内容，并将带标注的截图直接发送给你的 AI 智能体",
+        "enableLabel": "启用屏幕标注",
+        "enableDescription": "通过快捷键冻结屏幕，边听写边圈出界面元素，并直接发送到 Claude、ChatGPT、Gemini、Antigravity、Cursor 或 Grok",
+        "policyBlocked": "屏幕标注已被您的组织策略禁用。",
+        "permissionTitle": "需要屏幕录制权限",
+        "permissionDescription": "请在系统设置中授予屏幕录制权限，以便 OpenWhispr 截取你要标注的屏幕。",
+        "permissionRelaunch": "权限已授予——请重新启动 OpenWhispr，让 macOS 应用屏幕录制权限。",
+        "permissionButton": "授予权限",
+        "advancedOptions": "高级选项",
+        "defaultTargetLabel": "默认 AI 智能体：",
+        "targetLastUsed": "上次使用的智能体",
+        "targetPrevious": "上一个应用",
+        "targetClipboard": "仅复制",
+        "cropModeLabel": "导出范围：",
+        "cropModeFull": "整个屏幕",
+        "cropModeRegion": "围绕标注区域裁剪",
+        "autoSubmitLabel": "粘贴后自动发送",
+        "autoSubmitDescription": "将截图和转写文本粘贴到智能体后自动按下 Enter",
+        "newChatLabel": "新建对话",
+        "newChatDescription": "在支持的应用（Claude Desktop、ChatGPT Desktop）中粘贴前自动开启新对话",
+        "saveCapturesLabel": "为 AI 智能体保存截图",
+        "saveCapturesDescription": "在本地保留全分辨率的标注截图和原始截图，以便智能体通过 OpenWhispr CLI 桥接查看和放大",
+        "retentionLabel": "保留已保存的截图：",
+        "retention7Days": "7 天",
+        "retention30Days": "30 天",
+        "retention90Days": "90 天",
+        "retentionManual": "直到删除",
+        "savedCount": "本地已保存 {{count}} 张",
+        "deleteAllCaptures": "删除所有截图",
+        "deleteAllConfirmTitle": "删除所有已保存的截图？",
+        "deleteAllConfirmDescription": "所有已保存的截图都将从此设备移除，且无法撤销。",
+        "deleteAllFailed": "无法删除已保存的截图"
       }
     },
     "permissions": {
@@ -5847,7 +5883,8 @@
       "delete_skillName": "删除技能",
       "delete_skillStatus": "正在删除技能…",
       "manageFolderName": "管理文件夹",
-      "manageFolderStatus": "正在更新文件夹"
+      "manageFolderStatus": "正在更新文件夹",
+      "send_capture_to_appStatus": "正在发送到应用…"
     },
     "turn": {
       "reasoning": "推理过程",
@@ -6014,7 +6051,8 @@
       "close": "关闭",
       "regenerate": "重新生成",
       "readAloud": "朗读",
-      "stopReading": "停止朗读"
+      "stopReading": "停止朗读",
+      "selectScreenRegion": "选择屏幕区域"
     },
     "notices": {
       "nothingHeard": "没有听清",
@@ -6022,7 +6060,9 @@
       "micUnavailable": "无法打开麦克风",
       "regenerateFailed": "无法重新生成回答",
       "dictationActive": "听写正在使用麦克风",
-      "answerAgain": "请重新回答这个问题"
+      "answerAgain": "请重新回答这个问题",
+      "screenRecordingRequired": "请允许屏幕录制权限以选择屏幕区域",
+      "screenRecordingRelaunch": "请重启 OpenWhispr 以启用屏幕区域选择"
     },
     "composer": {
       "placeholder": "说出或输入你的问题…",
@@ -6062,7 +6102,16 @@
       "steps_one": "{{count}} 个步骤",
       "steps_other": "{{count}} 个步骤"
     },
-    "waitingForAnswer": "等待回答"
+    "waitingForAnswer": "等待回答",
+    "attachedScreen": {
+      "region": "屏幕区域",
+      "fullScreen": "全屏",
+      "cleanCrop": "纯净裁剪",
+      "annotated": "已标注",
+      "preview": "预览已附加截图",
+      "edit": "重新选择屏幕区域",
+      "remove": "移除已附加截图"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "您的组织已关闭 API 和 MCP 访问权限。",
@@ -8240,5 +8289,87 @@
       "title": "暂无改写",
       "description": "创建你自己的改写提示词，或从下方模板开始。"
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "边说边标出想展示的内容 · Enter 发送 · Esc 取消",
+      "notePlaceholder": "添加随截图发送的补充备注…",
+      "muteMic": "静音麦克风 (M)",
+      "unmuteMic": "开启麦克风 (M)",
+      "muted": "已静音",
+      "cropRegion": "围绕标注区域裁剪 (C)",
+      "cropFull": "带标注的整个屏幕 (C)",
+      "toggleNote": "添加文字备注",
+      "undo": "撤销 ({{shortcut}})",
+      "clear": "清除标注",
+      "sending": "正在发送…",
+      "sendTo": "发送到 {{target}}",
+      "send": "发送",
+      "lastUsedFor": "上次用于 {{context}}：{{target}}",
+      "streamingUnsupported": "仅支持流式传输的服务商无法使用语音输入——请改为输入备注",
+      "cropShort": "裁剪",
+      "fullShort": "全屏",
+      "newChatToggle": "粘贴前新建对话 (N)",
+      "newChatShort": "新对话",
+      "cancel": "取消 (Esc)",
+      "tools": {
+        "circle": "圈选 (D)",
+        "box": "方框 (R)",
+        "arrow": "箭头 (A)"
+      },
+      "moreTargets": "更多",
+      "attachHint": "拖动选择区域 · 按 Enter 附加 · 按 Esc 取消",
+      "attach": "附加",
+      "attaching": "正在附加…",
+      "attachFullScreen": "附加全屏",
+      "annotateToggle": "标注",
+      "fullScreenAction": "全屏",
+      "cropRegionAction": "裁剪区域",
+      "assistantListening": "正在聆听…"
+    },
+    "targets": {
+      "previousApp": "上一个应用",
+      "previousShort": "上一个",
+      "previousSublabel": "上一个应用",
+      "previousTerminalSublabel": "上一个 · 终端",
+      "terminalSublabel": "终端 · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "网页 · {{app}}",
+      "desktopIde": "桌面 IDE",
+      "desktopApp": "桌面应用",
+      "openUrl": "打开 {{url}}",
+      "notRunning": "未运行 · 复制图片",
+      "copyOnly": "仅复制",
+      "copyShort": "复制",
+      "copySublabel": "保存 PNG 并复制到剪贴板",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "终端",
+      "fallbackBrowser": "浏览器",
+      "assistant": "OpenWhispr 助手",
+      "assistantShort": "助手",
+      "assistantSublabel": "内置语音助手"
+    },
+    "errors": {
+      "unsupportedPlatform": "屏幕标注暂不支持 Wayland",
+      "sendFailed": "无法发送截图，请重试。"
+    },
+    "notifications": {
+      "copiedTitle": "截图已复制",
+      "copiedBody": "按 {{pasteKey}} 粘贴带标注的截图。",
+      "copiedSavedBody": "按 {{pasteKey}} 粘贴截图（已保存到 {{fileName}}）。",
+      "openedTitle": "已打开 {{target}}",
+      "openedBody": "带标注的截图已复制。按 {{pasteKey}} 粘贴。",
+      "copiedForTitle": "已为 {{target}} 复制",
+      "pasteUnavailableBody": "无法自动粘贴。请按 {{pasteKey}} 手动粘贴。",
+      "pasteNotReadBody": "请点击 {{target}} 中的聊天输入框，然后按 {{pasteKey}}。",
+      "pasteFailedBody": "自动粘贴失败。请按 {{pasteKey}} 粘贴截图。",
+      "activationFailedBody": "无法切换到 {{target}}。请按 {{pasteKey}} 在那里粘贴截图。",
+      "textCopiedTitle": "消息已复制",
+      "textCopiedBody": "在任意应用中按 {{pasteKey}} 即可粘贴消息。",
+      "textOpenedBody": "消息已复制到剪贴板。在 {{target}} 中按 {{pasteKey}} 即可粘贴。",
+      "textActivationFailedBody": "无法将 {{target}} 置顶。请在其中按 {{pasteKey}} 粘贴消息。",
+      "textPasteFailedBody": "消息已在剪贴板中。按 {{pasteKey}} 即可粘贴。"
+    },
+    "assistantDefaultPrompt": "请查看这张截图。"
   }
 }

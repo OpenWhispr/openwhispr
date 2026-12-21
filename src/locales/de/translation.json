@@ -396,7 +396,8 @@
     "deviceLocalOnly": "Dieses Gerät verarbeitet Daten nur lokal. Cloud-Funktionen sind auch für zuvor angemeldete Konten nicht verfügbar.",
     "deviceSignInRequired": "Ihre Organisation verlangt die Anmeldung auf diesem Gerät.",
     "devicePolicyInvalid": "Die Geräterichtlinie konnte nicht gelesen werden oder ist ungültig. Wenden Sie sich an die Administration. OpenWhispr bleibt bis zur Korrektur gesperrt.",
-    "deviceWorkspaceUnavailable": "Dieses Gerät verlangt lokale Verarbeitung, aber die Arbeitsbereichsrichtlinie des gespeicherten Kontos ist nicht verfügbar. Melden Sie sich ab, um ohne dieses Konto fortzufahren, oder wenden Sie sich an die Administration."
+    "deviceWorkspaceUnavailable": "Dieses Gerät verlangt lokale Verarbeitung, aber die Arbeitsbereichsrichtlinie des gespeicherten Kontos ist nicht verfügbar. Melden Sie sich ab, um ohne dieses Konto fortzufahren, oder wenden Sie sich an die Administration.",
+    "beta": "Beta"
   },
   "onboarding": {
     "rehaul": {
@@ -3271,6 +3272,41 @@
       "audio": {
         "title": "Audio",
         "description": "Mikrofoneingang, Diktattöne und Medienwiedergabe"
+      },
+      "annotateHotkey": {
+        "title": "Bildschirmanmerkung-Tastenkürzel",
+        "description": "Kreisen Sie beim Sprechen etwas auf dem Bildschirm ein und senden Sie die markierte Aufnahme direkt an Ihren KI-Agenten",
+        "enableLabel": "Bildschirmanmerkungen aktivieren",
+        "enableDescription": "Frieren Sie den Bildschirm per Tastenkürzel ein, kreisen Sie beim Diktieren UI-Elemente ein und senden Sie alles direkt an Claude, ChatGPT, Gemini, Antigravity, Cursor oder Grok",
+        "policyBlocked": "Bildschirmanmerkungen sind durch die Richtlinie Ihrer Organisation deaktiviert.",
+        "permissionTitle": "Berechtigung zur Bildschirmaufnahme erforderlich",
+        "permissionDescription": "Erlauben Sie die Bildschirmaufnahme in den Systemeinstellungen, damit OpenWhispr den Bildschirm erfassen kann, den Sie markieren.",
+        "permissionRelaunch": "Berechtigung erteilt – starten Sie OpenWhispr neu, damit macOS den Zugriff auf die Bildschirmaufnahme anwendet.",
+        "permissionButton": "Zugriff gewähren",
+        "advancedOptions": "Erweiterte Optionen",
+        "defaultTargetLabel": "Standard-KI-Agent:",
+        "targetLastUsed": "Zuletzt verwendeter Agent",
+        "targetPrevious": "Vorherige App",
+        "targetClipboard": "Nur kopieren",
+        "cropModeLabel": "Bildausschnitt beim Export:",
+        "cropModeFull": "Ganzer Bildschirm",
+        "cropModeRegion": "Um Markierungen zuschneiden",
+        "autoSubmitLabel": "Nach dem Einfügen automatisch senden",
+        "autoSubmitDescription": "Drückt automatisch Enter, nachdem Screenshot und Transkript in Ihren Agenten eingefügt wurden",
+        "newChatLabel": "Neuen Chat starten",
+        "newChatDescription": "Öffnet vor dem Einfügen eine neue Unterhaltung in unterstützten Apps (Claude Desktop, ChatGPT Desktop)",
+        "saveCapturesLabel": "Aufnahmen für KI-Agenten speichern",
+        "saveCapturesDescription": "Bewahrt markierte und unbearbeitete Screenshots in voller Auflösung lokal auf, damit Agenten sie über die OpenWhispr-CLI-Bridge prüfen und vergrößern können",
+        "retentionLabel": "Gespeicherte Aufnahmen aufbewahren:",
+        "retention7Days": "7 Tage",
+        "retention30Days": "30 Tage",
+        "retention90Days": "90 Tage",
+        "retentionManual": "Bis zum Löschen",
+        "savedCount": "Lokal gespeichert: {{count}}",
+        "deleteAllCaptures": "Alle Aufnahmen löschen",
+        "deleteAllConfirmTitle": "Alle gespeicherten Aufnahmen löschen?",
+        "deleteAllConfirmDescription": "Alle gespeicherten Screenshots werden von diesem Gerät entfernt. Dies kann nicht rückgängig gemacht werden.",
+        "deleteAllFailed": "Die gespeicherten Aufnahmen konnten nicht gelöscht werden"
       }
     },
     "permissions": {
@@ -6217,7 +6253,8 @@
       "delete_skillName": "Skill löschen",
       "delete_skillStatus": "Skill wird gelöscht…",
       "manageFolderName": "Ordner verwalten",
-      "manageFolderStatus": "Ordner werden aktualisiert"
+      "manageFolderStatus": "Ordner werden aktualisiert",
+      "send_capture_to_appStatus": "Wird an App gesendet…"
     },
     "turn": {
       "reasoning": "Gedankengang",
@@ -6384,7 +6421,8 @@
       "close": "Schließen",
       "regenerate": "Neu generieren",
       "readAloud": "Vorlesen",
-      "stopReading": "Vorlesen beenden"
+      "stopReading": "Vorlesen beenden",
+      "selectScreenRegion": "Bildschirmbereich auswählen"
     },
     "notices": {
       "nothingHeard": "Nichts verstanden",
@@ -6392,7 +6430,9 @@
       "micUnavailable": "Mikrofon nicht verfügbar",
       "regenerateFailed": "Antwort konnte nicht neu generiert werden",
       "dictationActive": "Das Diktat nutzt das Mikrofon",
-      "answerAgain": "Diese Frage erneut beantworten"
+      "answerAgain": "Diese Frage erneut beantworten",
+      "screenRecordingRequired": "Bildschirmaufnahme erlauben, um einen Bereich auszuwählen",
+      "screenRecordingRelaunch": "OpenWhispr neu starten, um die Bildschirm-Auswahl zu aktivieren"
     },
     "composer": {
       "placeholder": "Frage diktieren oder eintippen…",
@@ -6432,7 +6472,16 @@
       "steps_one": "{{count}} Schritt",
       "steps_other": "{{count}} Schritte"
     },
-    "waitingForAnswer": "Warte auf Antwort"
+    "waitingForAnswer": "Warte auf Antwort",
+    "attachedScreen": {
+      "region": "Bildschirmbereich",
+      "fullScreen": "Vollbild",
+      "cleanCrop": "Ausschnitt",
+      "annotated": "Markiert",
+      "preview": "Angehängten Screenshot anzeigen",
+      "edit": "Bildschirmbereich neu auswählen",
+      "remove": "Angehängten Screenshot entfernen"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Ihre Organisation hat den Zugriff auf die API und MCP deaktiviert.",
@@ -8240,5 +8289,87 @@
       "title": "Noch keine Umformulierungen",
       "description": "Erstelle deinen eigenen Umschreibungs-Prompt oder starte mit einer Vorlage."
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "Markieren Sie beim Sprechen, was Sie zeigen möchten · Enter zum Senden · Esc zum Abbrechen",
+      "notePlaceholder": "Zusätzliche Notiz zum Screenshot hinzufügen…",
+      "muteMic": "Mikrofon stummschalten (M)",
+      "unmuteMic": "Mikrofon einschalten (M)",
+      "muted": "Stumm",
+      "cropRegion": "Um Markierungen zuschneiden (C)",
+      "cropFull": "Ganzer Bildschirm mit Markierungen (C)",
+      "toggleNote": "Getippte Notiz hinzufügen",
+      "undo": "Rückgängig ({{shortcut}})",
+      "clear": "Zeichnungen löschen",
+      "sending": "Wird gesendet…",
+      "sendTo": "An {{target}} senden",
+      "send": "Senden",
+      "lastUsedFor": "Zuletzt für {{context}} verwendet: {{target}}",
+      "streamingUnsupported": "Sprachaufnahme ist mit einem reinen Streaming-Anbieter nicht verfügbar – tippen Sie stattdessen eine Notiz",
+      "cropShort": "Ausschnitt",
+      "fullShort": "Ganz",
+      "newChatToggle": "Vor dem Einfügen neuen Chat starten (N)",
+      "newChatShort": "Neuer Chat",
+      "cancel": "Abbrechen (Esc)",
+      "tools": {
+        "circle": "Kreis (D)",
+        "box": "Rechteck (R)",
+        "arrow": "Pfeil (A)"
+      },
+      "moreTargets": "Mehr",
+      "attachHint": "Ziehen, um einen Bereich auszuwählen · Enter zum Anhängen · Esc zum Abbrechen",
+      "attach": "Anhängen",
+      "attaching": "Wird angehängt…",
+      "attachFullScreen": "Vollbild anhängen",
+      "annotateToggle": "Markieren",
+      "fullScreenAction": "Vollbild",
+      "cropRegionAction": "Bereich zuschneiden",
+      "assistantListening": "Hört zu…"
+    },
+    "targets": {
+      "previousApp": "Vorherige App",
+      "previousShort": "Vorherige",
+      "previousSublabel": "Vorherige App",
+      "previousTerminalSublabel": "Vorherige · Terminal",
+      "terminalSublabel": "Terminal · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Web · {{app}}",
+      "desktopIde": "Desktop-IDE",
+      "desktopApp": "Desktop-App",
+      "openUrl": "{{url}} öffnen",
+      "notRunning": "Nicht gestartet · Bild kopieren",
+      "copyOnly": "Nur kopieren",
+      "copyShort": "Kopieren",
+      "copySublabel": "PNG speichern und in die Zwischenablage kopieren",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "Terminal",
+      "fallbackBrowser": "Browser",
+      "assistant": "OpenWhispr-Assistent",
+      "assistantShort": "Assistent",
+      "assistantSublabel": "Integrierter Sprachassistent"
+    },
+    "errors": {
+      "unsupportedPlatform": "Bildschirmanmerkungen sind unter Wayland noch nicht verfügbar",
+      "sendFailed": "Die Aufnahme konnte nicht gesendet werden. Versuchen Sie es erneut."
+    },
+    "notifications": {
+      "copiedTitle": "Screenshot kopiert",
+      "copiedBody": "Drücken Sie {{pasteKey}}, um Ihren annotierten Screenshot einzufügen.",
+      "copiedSavedBody": "Drücken Sie {{pasteKey}}, um Ihren Screenshot einzufügen (gespeichert unter {{fileName}}).",
+      "openedTitle": "{{target}} geöffnet",
+      "openedBody": "Annotierter Screenshot kopiert. Drücken Sie {{pasteKey}} zum Einfügen.",
+      "copiedForTitle": "Für {{target}} kopiert",
+      "pasteUnavailableBody": "Automatisches Einfügen nicht verfügbar. Drücken Sie {{pasteKey}}, um manuell einzufügen.",
+      "pasteNotReadBody": "Klicke in das Chat-Eingabefeld in {{target}} und drücke {{pasteKey}}.",
+      "pasteFailedBody": "Automatisches Einfügen fehlgeschlagen. Drücken Sie {{pasteKey}}, um Ihren Screenshot einzufügen.",
+      "activationFailedBody": "Wechsel zu {{target}} nicht möglich. Drücken Sie {{pasteKey}}, um Ihren Screenshot dort einzufügen.",
+      "textCopiedTitle": "Nachricht kopiert",
+      "textCopiedBody": "Drücke {{pasteKey}} in einer beliebigen App, um deine Nachricht einzufügen.",
+      "textOpenedBody": "Nachricht in die Zwischenablage kopiert. Drücke {{pasteKey}} in {{target}} zum Einfügen.",
+      "textActivationFailedBody": "{{target}} konnte nicht in den Vordergrund geholt werden. Drücke dort {{pasteKey}}, um deine Nachricht einzufügen.",
+      "textPasteFailedBody": "Nachricht liegt in der Zwischenablage. Drücke {{pasteKey}} zum Einfügen."
+    },
+    "assistantDefaultPrompt": "Schau dir diesen Screenshot an."
   }
 }

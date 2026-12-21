@@ -69,7 +69,7 @@ import { AgentModal, type AgentModalGlow } from "./AgentModal";
 import { AgentMessageList } from "./AgentMessages";
 import { ToolCallCard } from "../chat/ChatMessage";
 import { SkillChip } from "../chat/SkillChip";
-import { SelectedContextBlock } from "./AgentContext";
+import { AttachedScreenChip, AttachedScreenLightbox, SelectedContextBlock } from "./AgentContext";
 
 // How long a spoken request waits for the press-time selection and screenshot.
 const PRESS_CAPTURE_WAIT_MS = 3000;
@@ -220,11 +220,69 @@ export default function AgentWindow() {
     setState(stateRef.current);
   }, []);
   const agentAllowed = usePolicyStore(isAgentAllowed);
+  const screenContextAllowed = usePolicyStore(isScreenContextAllowed);
   const policyStatus = usePolicyStore((policy) => policy.status);
   const policyResolved =
     policyStatus === "idle" || policyStatus === "managed" || policyStatus === "unmanaged";
   // An i18n key explaining why the assistant can't run, shown in the modal.
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [screenCaptureSupported, setScreenCaptureSupported] = useState(true);
+  const [selectingRegion, setSelectingRegion] = useState(false);
+  const selectingRegionRef = useRef(false);
+  selectingRegionRef.current = selectingRegion;
+  const [previewAttachmentOpen, setPreviewAttachmentOpen] = useState(false);
+  const previewAttachmentOpenRef = useRef(false);
+  previewAttachmentOpenRef.current = previewAttachmentOpen;
+  const lastCaptureIdRef = useRef<string | null>(null);
+  const activeTurnCaptureIdRef = useRef<string | null>(null);
+  const activeTurnAttachedCaptureRef = useRef(false);
+
+  useEffect(() => {
+    if (!state.attachment?.manual || state.layout !== "modal" || !state.visible) {
+      setPreviewAttachmentOpen(false);
+    }
+  }, [state.attachment, state.layout, state.visible]);
+
+  useEffect(() => {
+    if (screenContextAllowed) return;
+    if (stateRef.current.attachment || lastCaptureIdRef.current || activeTurnCaptureIdRef.current) {
+      lastCaptureIdRef.current = null;
+      activeTurnCaptureIdRef.current = null;
+      activeTurnAttachedCaptureRef.current = false;
+      dispatch({ type: "setAttachment", attachment: null });
+      void window.electronAPI?.annotateClearAttachedCapture?.().catch(() => {});
+    }
+  }, [dispatch, screenContextAllowed]);
+
+  useEffect(() => {
+    let active = true;
+    void window.electronAPI
+      ?.checkScreenRecordingAccess?.()
+      .then((access) => {
+        if (active && access) setScreenCaptureSupported(access.supported !== false);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const canSelectRegion =
+    agentAllowed && screenContextAllowed && screenCaptureSupported && !refusal;
+  const getActiveCaptureId = useCallback(
+    () =>
+      chatBusyRef.current
+        ? activeTurnCaptureIdRef.current
+        : (stateRef.current.attachment?.captureId ?? lastCaptureIdRef.current),
+    []
+  );
+  const hasCurrentTurnCapture = useCallback(
+    () =>
+      chatBusyRef.current
+        ? activeTurnAttachedCaptureRef.current
+        : Boolean(stateRef.current.attachment?.captureId),
+    []
+  );
 
   // The sandboxed window can't resolve a session; policy follows main's account.
   useEffect(() => mirrorActiveAccountScope(), []);
@@ -233,7 +291,11 @@ export default function AgentWindow() {
     () => dispatch({ type: "notice", notice: "agentWindow.notices.regenerateFailed" }),
     [dispatch]
   );
-  const chat = useAgentChat({ onRegenerateFailed });
+  const chat = useAgentChat({
+    onRegenerateFailed,
+    getActiveCaptureId,
+    hasCurrentTurnCapture,
+  });
   const {
     busy: chatBusy,
     cancel: cancelTurn,
@@ -379,6 +441,7 @@ export default function AgentWindow() {
   const keyboardWanted =
     state.layout !== "pill" &&
     (state.input === "keyboard" ||
+      previewAttachmentOpen ||
       ((state.layout === "modal" || standalone) && (cardClicked || awaitsTypedAnswer(messages))));
   const surfaceFocus = keyboardWanted && !movedAway;
 
@@ -502,6 +565,22 @@ export default function AgentWindow() {
         });
         return;
       }
+      if (attachment?.captureId) {
+        lastCaptureIdRef.current = attachment.captureId;
+        activeTurnCaptureIdRef.current = attachment.captureId;
+        activeTurnAttachedCaptureRef.current = true;
+      } else if (attachment) {
+        // A fresh automatic full-screen capture supersedes an older turn's manual capture.
+        if (lastCaptureIdRef.current || activeTurnCaptureIdRef.current) {
+          void window.electronAPI?.annotateClearAttachedCapture?.().catch(() => {});
+        }
+        lastCaptureIdRef.current = null;
+        activeTurnCaptureIdRef.current = null;
+        activeTurnAttachedCaptureRef.current = false;
+      } else {
+        activeTurnCaptureIdRef.current = lastCaptureIdRef.current;
+        activeTurnAttachedCaptureRef.current = false;
+      }
       busyRef.current = true;
       // Main points this request's Slack posts at the latest press's window.
       if (!extras?.continues) window.electronAPI?.agentWindowRequestStarted?.();
@@ -523,7 +602,12 @@ export default function AgentWindow() {
         }
         dispatch({ type: "notice", notice: "chat.sendNotStarted" });
       };
-      const caretSessionId = extras?.caretSessionId;
+      // Explicit screenshot Q&A must stay in the assistant rather than pasting
+      // into a background field captured before the prompt was spoken.
+      if (attachment?.manual && extras?.caretSessionId) {
+        void window.electronAPI?.cancelSelectionEdit?.(extras.caretSessionId).catch(() => {});
+      }
+      const caretSessionId = attachment?.manual ? undefined : extras?.caretSessionId;
       caretDeliveryRef.current = caretSessionId ?? null;
       // An answer that only read is typed into the field the take was spoken
       // over; one that asked or acted, or that a newer take overtook, stays here.
@@ -699,6 +783,16 @@ export default function AgentWindow() {
             return;
           }
         }
+        if (
+          lastCaptureIdRef.current ||
+          activeTurnCaptureIdRef.current ||
+          stateRef.current.attachment?.captureId
+        ) {
+          lastCaptureIdRef.current = null;
+          activeTurnCaptureIdRef.current = null;
+          activeTurnAttachedCaptureRef.current = false;
+          void window.electronAPI?.annotateClearAttachedCapture?.().catch(() => {});
+        }
         dispatch({ type: "setContext", context: null });
         dispatch({ type: "setAttachment", attachment: null });
       } catch {
@@ -741,6 +835,10 @@ export default function AgentWindow() {
     },
   });
   const listening = voice.status === "recording" || voice.opening;
+  const listeningRef = useRef(listening);
+  listeningRef.current = listening;
+  const voiceStopRef = useRef(voice.stop);
+  voiceStopRef.current = voice.stop;
   const transcribing = voice.status === "transcribing";
   // While a turn runs, Mic only answers the card it waits on.
   const micBlocked = (busy && (!replyCard || editingSelection)) || transcribing;
@@ -763,15 +861,30 @@ export default function AgentWindow() {
   });
   const { cancel: cancelNudge } = nudge;
 
+  const pillAttachmentHeight =
+    state.layout === "pill" && state.attachment?.manual && !selectingRegion ? 54 : 0;
+  const typingExtraHeight =
+    state.layout === "typing"
+      ? Math.min(112, (state.attachment?.manual ? 56 : 0) + (state.selectedContext ? 56 : 0))
+      : 0;
   const surface = useAgentSurface({
     visible: state.visible,
     layout: state.layout,
     focus: surfaceFocus,
-    ...(standalone ? { contentHeight: cardHeight } : {}),
-    // Only the pill that reads "Waiting for answer", or a notice, needs the wider window.
+    ...(standalone
+      ? { contentHeight: cardHeight }
+      : pillAttachmentHeight > 0
+        ? { contentHeight: pillAttachmentHeight }
+        : typingExtraHeight > 0
+          ? { contentHeight: typingExtraHeight }
+          : {}),
+    // Only the pill that reads "Waiting for answer", a notice, or the listening
+    // pill with the screen-region button needs the wider window.
     wide:
       state.layout === "pill" &&
-      (state.notice !== null || (pendingCard !== null && !listening && !transcribing)),
+      (state.notice !== null ||
+        (listening && canSelectRegion && !selectingRegion) ||
+        (pendingCard !== null && !listening && !transcribing)),
   });
 
   // Another app's selection and a screenshot, read at the press, ride with
@@ -783,12 +896,18 @@ export default function AgentWindow() {
       editTargetRef.current = card;
       cancelCaretDelivery();
       if (external) dispatch({ type: "setContext", context: null });
-      dispatch({ type: "setAttachment", attachment: null });
+      // An explicit user-attached region always supersedes automatic full-screen
+      // capture for this turn — never wipe it or double-capture the full desktop.
+      const hasManualAttachment = Boolean(stateRef.current.attachment?.manual);
+      if (!hasManualAttachment) {
+        dispatch({ type: "setAttachment", attachment: null });
+      }
       const selection = Promise.resolve(
         external
           ? window.electronAPI?.captureSelectedText?.({
               // Only an answer that can be pasted needs the writable-field probe.
-              probeEditable: getSettings().autoPasteEnabled,
+              // Skip probing when a manual screenshot is already attached so Q&A stays in-assistant.
+              probeEditable: getSettings().autoPasteEnabled && !hasManualAttachment,
             })
           : null
       )
@@ -821,8 +940,11 @@ export default function AgentWindow() {
               }
             }
           } else if (capture?.status === "editable") {
-            if (isCurrent()) caretRef.current = { press, sessionId: capture.sessionId };
-            else void window.electronAPI?.cancelSelectionEdit?.(capture.sessionId).catch(() => {});
+            if (isCurrent() && !stateRef.current.attachment?.manual) {
+              caretRef.current = { press, sessionId: capture.sessionId };
+            } else {
+              void window.electronAPI?.cancelSelectionEdit?.(capture.sessionId).catch(() => {});
+            }
           } else if (
             isCurrent() &&
             capture &&
@@ -844,9 +966,13 @@ export default function AgentWindow() {
               notice: "hooks.audioRecording.selectionEditing.unavailable",
             });
         });
-      const screenshot = captureRequestScreen().then((attachment) => {
-        if (isCurrent() && attachment) dispatch({ type: "setAttachment", attachment });
-      });
+      const screenshot = hasManualAttachment
+        ? Promise.resolve()
+        : captureRequestScreen().then((attachment) => {
+            if (isCurrent() && attachment && !stateRef.current.attachment?.manual) {
+              dispatch({ type: "setAttachment", attachment });
+            }
+          });
       pressCaptureRef.current = Promise.all([selection, screenshot]);
     },
     [cancelCaretDelivery, dispatch]
@@ -913,26 +1039,48 @@ export default function AgentWindow() {
   );
 
   const { cancel: cancelTake } = voice;
-  // The take belongs to the chat it was spoken in: opening another drops it.
-  const dropTake = useCallback(() => {
-    cancelCaretDelivery();
-    selectionEditRef.current?.abort();
-    selectionEditRef.current = null;
-    editTargetRef.current = null;
-    setEditingSelection(false);
-    busyRef.current = chatBusyRef.current;
-    droppedTakeRef.current = takeRef.current;
-    pressRef.current += 1;
-    pressCaptureRef.current = null;
+  const clearChatCapture = useCallback(() => {
+    if (
+      lastCaptureIdRef.current ||
+      activeTurnCaptureIdRef.current ||
+      stateRef.current.attachment?.captureId
+    ) {
+      lastCaptureIdRef.current = null;
+      activeTurnCaptureIdRef.current = null;
+      activeTurnAttachedCaptureRef.current = false;
+      void window.electronAPI?.annotateClearAttachedCapture?.().catch(() => {});
+    }
     dispatch({ type: "setAttachment", attachment: null });
-    dispatch({ type: "setContext", context: null });
-    cancelTake();
-  }, [cancelCaretDelivery, cancelTake, dispatch]);
+  }, [dispatch]);
+
+  // The take belongs to the chat it was spoken in: opening another drops it.
+  // Cancelling a voice take via Esc keeps manually attached regions and stashed chat captures.
+  const dropTake = useCallback(
+    ({ clearChat = true }: { clearChat?: boolean } = {}) => {
+      cancelCaretDelivery();
+      selectionEditRef.current?.abort();
+      selectionEditRef.current = null;
+      editTargetRef.current = null;
+      setEditingSelection(false);
+      busyRef.current = chatBusyRef.current;
+      droppedTakeRef.current = takeRef.current;
+      pressRef.current += 1;
+      pressCaptureRef.current = null;
+      if (clearChat) {
+        clearChatCapture();
+      } else if (!stateRef.current.attachment?.manual) {
+        dispatch({ type: "setAttachment", attachment: null });
+      }
+      dispatch({ type: "setContext", context: null });
+      cancelTake();
+    },
+    [cancelCaretDelivery, cancelTake, clearChatCapture, dispatch]
+  );
   const stopRequest = useCallback(() => {
     // An answer stopped on its way to the caret stays in the pill.
     if (caretDeliveryRef.current && replyId) expandedRepliesRef.current.add(replyId);
     cancelCaretDelivery();
-    if (selectionEditRef.current) dropTake();
+    if (selectionEditRef.current) dropTake({ clearChat: false });
     else cancelTurn();
   }, [cancelCaretDelivery, cancelTurn, dropTake, replyId]);
   useEffect(() => {
@@ -1017,12 +1165,19 @@ export default function AgentWindow() {
   );
 
   const handleEscape = useCallback(() => {
+    // While the screen-region overlay is open, Esc belongs to the overlay and
+    // must not cancel an active voice take via the global cancel hotkey.
+    if (selectingRegionRef.current) return;
+    if (previewAttachmentOpenRef.current) {
+      setPreviewAttachmentOpen(false);
+      return;
+    }
     if (selectionEditRef.current) {
-      dropTake();
+      dropTake({ clearChat: false });
       return;
     }
     if (listening || transcribing) {
-      dropTake();
+      dropTake({ clearChat: false });
       if (openedByTakeRef.current && stateRef.current.layout === "pill") void close();
       return;
     }
@@ -1214,12 +1369,73 @@ export default function AgentWindow() {
     [readAloud.available, readAloud.speakingId, readAloud.toggle]
   );
 
+  const removeManualAttachment = useCallback(() => {
+    const captureId = stateRef.current.attachment?.captureId ?? null;
+    if (captureId && lastCaptureIdRef.current === captureId) {
+      lastCaptureIdRef.current = null;
+    }
+    dispatch({ type: "setAttachment", attachment: null });
+    if (captureId) {
+      void window.electronAPI?.annotateClearAttachedCapture?.(captureId).catch(() => {});
+    }
+  }, [dispatch]);
+
+  const openAttachmentPreview = useCallback(() => {
+    if (selectingRegionRef.current || !stateRef.current.attachment?.manual) return;
+    setPreviewAttachmentOpen(true);
+    if (stateRef.current.layout !== "modal") {
+      openedByTakeRef.current = false;
+      nudge.cancel();
+      dispatch({ type: "expand" });
+    }
+  }, [dispatch, nudge]);
+
+  const handleSelectRegion = useCallback(async () => {
+    if (refuseIfRestricted() || !canSelectRegion || selectingRegionRef.current || busy) return;
+    // Keep any active voice recording running uninterrupted while the user
+    // selects a screen region; Annotate's assistant-attach mode never touches the mic.
+    openedByTakeRef.current = false;
+    nudge.cancel();
+    selectingRegionRef.current = true;
+    setSelectingRegion(true);
+    try {
+      const result = await window.electronAPI?.annotateOpenForAssistant?.();
+      if (!stateRef.current.visible) return;
+      if (result?.success && result.attachment) {
+        // Explicit screenshot Q&A should stay in the assistant instead of pasting
+        // into an external field captured before the crop started.
+        cancelCaretDelivery();
+        if (!busyRef.current) {
+          lastCaptureIdRef.current = result.attachment.captureId;
+        }
+        dispatch({ type: "setAttachment", attachment: result.attachment });
+        // Pressing the Voice Assistant hotkey while cropping confirms the region
+        // and submits the in-flight voice recording in one seamless step.
+        if (result.submitVoice && listeningRef.current) {
+          voiceStopRef.current("submit");
+        }
+      } else if (result?.error === "needs_relaunch") {
+        dispatch({ type: "notice", notice: "agentWindow.notices.screenRecordingRelaunch" });
+      } else if (result?.error === "permission_required") {
+        dispatch({ type: "notice", notice: "agentWindow.notices.screenRecordingRequired" });
+      }
+    } finally {
+      selectingRegionRef.current = false;
+      setSelectingRegion(false);
+    }
+  }, [busy, canSelectRegion, cancelCaretDelivery, dispatch, nudge, refuseIfRestricted]);
+
   const handlePillAction = (button: AgentPillButton) => {
+    // While the full-screen crop overlay is open, the elevated pill only allows Close.
+    if (selectingRegionRef.current && button !== "close") return;
     switch (button) {
       case "expand":
         openedByTakeRef.current = false;
         nudge.cancel();
         dispatch({ type: "expand" });
+        return;
+      case "region":
+        void handleSelectRegion();
         return;
       case "mic":
         void startListening();
@@ -1292,9 +1508,23 @@ export default function AgentWindow() {
       />
     );
 
+  const pendingAttachment = (compact: boolean) =>
+    state.attachment?.manual ? (
+      <AttachedScreenChip
+        attachment={state.attachment}
+        onEdit={canSelectRegion && !busy ? () => void handleSelectRegion() : undefined}
+        onRemove={removeManualAttachment}
+        onRequestPreview={openAttachmentPreview}
+        compact={compact}
+      />
+    ) : null;
+
   const pill = (placement: "compact" | "typing" | "modal") => (
     <AgentPill
-      controls={resolveAgentPillControls(placement, pillStatus(placement))}
+      controls={resolveAgentPillControls(placement, pillStatus(placement), {
+        canSelectRegion,
+        selectingRegion,
+      })}
       recording={voice.status === "recording"}
       readLevel={voice.readLevel}
       notice={placement === "typing" ? null : notice}
@@ -1306,6 +1536,7 @@ export default function AgentWindow() {
       }
       micUnavailableHint={micHint}
       micDisabled={micBlocked}
+      regionDisabled={selectingRegion || busy}
       expandCue={placement === "compact" && nudge.cue}
       inModal={placement === "modal"}
       onAction={handlePillAction}
@@ -1336,13 +1567,19 @@ export default function AgentWindow() {
   const composer = (inModal: boolean) => {
     const card = cardFor(inModal);
     const answering = card?.interaction === "questions" && card.key !== draftHeldCard;
+    const hasManualAttachment = Boolean(state.attachment?.manual);
     return (
       <AgentComposer
         draft={state.draft}
         onDraftChange={(draft) => dispatch({ type: "setDraft", draft })}
-        onSubmit={(text) =>
-          card && answering ? answerQuestion(card.key, text) : submit(text, true)
-        }
+        onSubmit={(text) => {
+          const finalText =
+            text.trim() ||
+            (!answering && hasManualAttachment ? t("annotate.assistantDefaultPrompt") : "");
+          if (!finalText) return;
+          if (card && answering) answerQuestion(card.key, finalText);
+          else submit(finalText, true);
+        }}
         placeholder={
           answering
             ? t("agentWindow.composer.answerPlaceholder")
@@ -1358,11 +1595,17 @@ export default function AgentWindow() {
         onStop={editingSelection || offersStop ? stopRequest : undefined}
         onClose={inModal ? () => void close() : undefined}
         onMic={inModal ? () => void startListening() : undefined}
+        onSelectRegion={canSelectRegion ? () => void handleSelectRegion() : undefined}
+        regionDisabled={selectingRegion || busy}
+        hasAttachment={hasManualAttachment && !answering}
+        onBackspaceEmpty={hasManualAttachment && !answering ? removeManualAttachment : undefined}
         micDisabled={micBlocked}
         micUnavailableHint={micHint}
         focused={
           surface.shown &&
           keyboardWanted &&
+          !selectingRegion &&
+          !previewAttachmentOpen &&
           (card?.interaction !== "apiKey" || state.draft.trim() !== "")
         }
         header={
@@ -1372,10 +1615,17 @@ export default function AgentWindow() {
                 <SkillChip name={chat.pickedSkill.displayName} onRemove={chat.removePickedSkill} />
               </div>
             )}
+            {!inModal && state.attachment?.manual ? (
+              <div className="pb-2">{pendingAttachment(true)}</div>
+            ) : null}
             {!inModal && state.selectedContext ? (
               <div className="pb-2">{pendingContext(true)}</div>
             ) : null}
           </>
+        }
+        draggable={!inModal}
+        style={
+          !inModal && typingExtraHeight > 0 ? { height: `${145 + typingExtraHeight}px` } : undefined
         }
         className={inModal ? "min-h-21" : "agent-panel h-[145px] w-[510px]"}
       />
@@ -1423,6 +1673,9 @@ export default function AgentWindow() {
               <div className="flex flex-col items-center gap-2">
                 {state.input === "keyboard" && notice && (
                   <p className="self-start px-1 text-xs text-secondary">{notice}</p>
+                )}
+                {state.attachment?.manual && (
+                  <div className="w-full">{pendingAttachment(false)}</div>
                 )}
                 {state.selectedContext && <div className="w-full">{pendingContext(false)}</div>}
                 {state.input === "keyboard" ? (
@@ -1472,8 +1725,28 @@ export default function AgentWindow() {
             </div>
             {pill("compact")}
           </>
+        ) : state.attachment?.manual && !selectingRegion ? (
+          <div className="flex flex-col items-center gap-2">
+            <div className="w-[280px] shrink-0">
+              <AttachedScreenChip
+                attachment={state.attachment}
+                onEdit={canSelectRegion && !busy ? () => void handleSelectRegion() : undefined}
+                onRemove={removeManualAttachment}
+                onRequestPreview={openAttachmentPreview}
+                compact
+                className="agent-panel border border-default shadow-[var(--shadow-card)]"
+              />
+            </div>
+            {pill("compact")}
+          </div>
         ) : (
           pill("compact")
+        )}
+        {previewAttachmentOpen && state.attachment?.manual && state.layout === "modal" && (
+          <AttachedScreenLightbox
+            attachment={state.attachment}
+            onClose={() => setPreviewAttachmentOpen(false)}
+          />
         )}
       </div>
       {/* The assistant edits notes from here; its Undo shows once this window has focus. */}

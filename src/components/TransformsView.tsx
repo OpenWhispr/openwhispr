@@ -36,9 +36,12 @@ import { CARD_SURFACE_CLASS } from "./ui/surfaces";
 import { cn } from "./lib/utils";
 import { useDialogs } from "../hooks/useDialogs";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
+import { useScreenRecordingPermission } from "../hooks/useScreenRecordingPermission";
 import { useToast } from "./ui/useToast";
 import { hasEnabledAppRules } from "../config/toneStyle";
 import { useSettingsStore } from "../stores/settingsStore";
+import { usePolicyStore } from "../stores/policyStore";
+import { isScreenContextAllowed } from "../stores/policyRules";
 import { useTransformModelIssue } from "../hooks/useTransformModelIssue";
 import {
   MAX_CUSTOM_TRANSFORMS,
@@ -106,6 +109,8 @@ export default function TransformsView({
     meetingKey,
     voiceAgentKey,
     translationKey,
+    annotateEnabled,
+    annotateKey,
     customTransforms,
     transformHotkeys,
     followsToneStyle,
@@ -120,6 +125,8 @@ export default function TransformsView({
       meetingKey: s.meetingKey,
       voiceAgentKey: s.voiceAgentKey,
       translationKey: s.translationKey,
+      annotateEnabled: s.annotateEnabled,
+      annotateKey: s.annotateKey,
       customTransforms: s.customTransforms,
       transformHotkeys: s.transformHotkeys,
       followsToneStyle: s.toneStyleEnabled || hasEnabledAppRules(s.appDictationRules),
@@ -142,7 +149,10 @@ export default function TransformsView({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState({ id: "", name: "" });
   const savingRef = useRef(false);
+  const screenContextAllowed = usePolicyStore(isScreenContextAllowed);
+  const { supported: annotateScreenSupported } = useScreenRecordingPermission();
   const showWaylandManualSetup = getCachedPlatform() === "linux" && waylandXWaylandOnly;
+  const annotateActive = annotateEnabled && screenContextAllowed && annotateScreenSupported;
   // With cleanup off, Settings shows the model while a shortcut (or Wayland D-Bus
   // compositor binding) can invoke a transform.
   const hasShortcut = Object.keys(transformHotkeys).length > 0;
@@ -190,6 +200,7 @@ export default function TransformsView({
         "settingsPage.general.meetingHotkey.title": meetingKey,
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.translationHotkey.title": translationKey,
+        "settingsPage.general.annotateHotkey.title": annotateActive ? annotateKey : "",
       },
       t,
       otherTransformSlots
