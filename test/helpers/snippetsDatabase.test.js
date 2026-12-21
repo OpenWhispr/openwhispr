@@ -24,18 +24,24 @@ Module._load = function patchedLoad(request, parent, isMain) {
 process.env.NODE_ENV = "test";
 
 const DatabaseManager = require("../../src/helpers/database.js");
-const { skipOrFail } = require("./harness/db.js");
+const { skipOrFail, claimPostgresSchema, postgresConfigured } = require("./harness/db.js");
 
 function createDb(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-snippets-db-"));
-  try {
-    const BetterSqlite = require("better-sqlite3");
-    const probe = new BetterSqlite(path.join(userDataDir, "probe.db"));
-    probe.close();
-    fs.rmSync(path.join(userDataDir, "probe.db"), { force: true });
-  } catch (error) {
-    skipOrFail(t, error);
-    return null;
+  // Postgres has no native binding to probe, and each database needs a
+  // schema of its own; see test/helpers/harness/db.js.
+  if (postgresConfigured()) {
+    claimPostgresSchema();
+  } else {
+    try {
+      const BetterSqlite = require("better-sqlite3");
+      const probe = new BetterSqlite(path.join(userDataDir, "probe.db"));
+      probe.close();
+      fs.rmSync(path.join(userDataDir, "probe.db"), { force: true });
+    } catch (error) {
+      skipOrFail(t, error);
+      return null;
+    }
   }
 
   try {

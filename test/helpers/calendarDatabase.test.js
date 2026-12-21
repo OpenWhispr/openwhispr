@@ -24,6 +24,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
 process.env.NODE_ENV = "test";
 
 const DatabaseManager = require("../../src/helpers/database.js");
+const { claimPostgresSchema, postgresConfigured } = require("./harness/db.js");
 
 function isNativeBindingUnavailable(error) {
   const message = String(error?.message || error);
@@ -93,6 +94,9 @@ function withStoredEventCalendars(db) {
 
 function createDb(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-calendar-db-"));
+  // Each Postgres database needs a schema of its own;
+  // see test/helpers/harness/db.js.
+  if (postgresConfigured()) claimPostgresSchema();
   try {
     return withStoredEventCalendars(withCalendarLogins(new DatabaseManager()));
   } catch (error) {

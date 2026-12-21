@@ -1,0 +1,419 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const {
+  splitStatements,
+  tokenize,
+  translateStatement,
+} = require("../../src/helpers/db/sqliteDialect.js");
+const {
+  describeDdl,
+  translateCreateTable,
+  translateCreateTrigger,
+  translateDdlStatement,
+} = require("../../src/helpers/db/sqliteDdl.js");
+
+const context = () => ({ ftsTables: new Map(), triggerTables: new Map() });
+
+test("placeholders become numbered Postgres parameters", () => {
+  const { text, paramCount } = translateStatement("SELECT * FROM t WHERE a = ? AND b = ?");
+  assert.equal(text, "SELECT * FROM t WHERE a = $1 AND b = $2");
+  assert.equal(paramCount, 2);
+});
+
+test("named parameters keep their order and reuse one placeholder", () => {
+  const { text, paramNames } = translateStatement(
+    "UPDATE skills SET enabled = @enabled WHERE name = @name AND enabled IS NOT @enabled"
+  );
+  assert.deepEqual(paramNames, ["enabled", "name"]);
+  assert.match(text, /enabled = \$1/);
+  assert.match(text, /name = \$2/);
+  assert.match(text, /enabled IS DISTINCT FROM \$1/);
+});
+
+test("string literals are left alone", () => {
+  const { text } = translateStatement(
+    "SELECT datetime('now') AS t FROM x WHERE note = 'ask ? about datetime(now)'"
+  );
+  assert.match(text, /ow_datetime\('now'\)/);
+  assert.match(text, /'ask \? about datetime\(now\)'/);
+  assert.equal(translateStatement(text).paramCount >= 0, true);
+});
+
+test("IS compares NULLs as equal, IS NOT NULL stays as written", () => {
+  assert.match(translateStatement("SELECT 1 WHERE a IS ?").text, /IS NOT DISTINCT FROM \$1/);
+  assert.match(translateStatement("SELECT 1 WHERE a IS NOT ?").text, /IS DISTINCT FROM \$1/);
+  assert.match(translateStatement("SELECT 1 WHERE a IS NOT NULL").text, /a IS NOT NULL/);
+  assert.match(translateStatement("SELECT 1 WHERE a IS NULL").text, /a IS NULL/);
+});
+
+test("max and min translate by arity", () => {
+  const { text } = translateStatement("SELECT max(a), max(a, b), min(a, b, c) FROM t");
+  assert.match(text, /max\(a\)/);
+  assert.match(text, /GREATEST\(a, b\)/);
+  assert.match(text, /LEAST\(a, b, c\)/);
+});
+
+test("sum over a comparison keeps SQLite's 0/1 arithmetic", () => {
+  const { text } = translateStatement("SELECT SUM(sync_status IS NOT 'synced') FROM notes");
+  assert.match(text, /SUM\(ow_num\(sync_status IS DISTINCT FROM 'synced'\)\)/);
+});
+
+test("a camel-cased alias survives Postgres's identifier folding", () => {
+  const { text } = translateStatement("SELECT SUM(x) AS spokenDurationMs FROM t");
+  assert.match(text, /AS "spokenDurationMs"/);
+});
+
+test("LIKE becomes ILIKE, matching SQLite's case-insensitive default", () => {
+  assert.match(translateStatement("SELECT 1 WHERE title LIKE ?").text, /title ILIKE \$1/);
+});
+
+test("json_each casts the compared column to the element type", () => {
+  const { text } = translateStatement(
+    "SELECT 1 FROM notes n WHERE n.space_id IN (SELECT value FROM json_each(?))"
+  );
+  assert.match(text, /CAST\(n\.space_id AS text\) IN \(SELECT value FROM ow_json_each\(\$1\)\)/);
+});
+
+test("INSERT OR IGNORE and INSERT OR REPLACE report what they need", () => {
+  const ignore = translateStatement("INSERT OR IGNORE INTO folders (name) VALUES (?)");
+  assert.equal(ignore.insertAction, "ignore");
+  assert.equal(ignore.insertTable, "folders");
+  assert.match(ignore.text, /^INSERT INTO folders/);
+
+  const replace = translateStatement(
+    "INSERT OR REPLACE INTO speaker_mappings (note_id, speaker_id, profile_id) VALUES (?, ?, ?)"
+  );
+  assert.equal(replace.insertAction, "replace");
+  assert.deepEqual(replace.insertColumns, ["note_id", "speaker_id", "profile_id"]);
+});
+
+test("an fts5 MATCH becomes a tsvector match ranked the same way", () => {
+  const { text } = translateStatement(
+    "SELECT n.* FROM notes n JOIN notes_fts ON notes_fts.rowid = n.id " +
+      "WHERE notes_fts MATCH ? ORDER BY notes_fts.rank LIMIT ?"
+  );
+  assert.match(text, /notes_fts\.tsv @@ ow_fts_query\(\$1\)/);
+  assert.match(text, /ORDER BY ts_rank\(notes_fts\.tsv, ow_fts_query\(\$1\)\) DESC/);
+  assert.match(text, /LIMIT \$2/);
+});
+
+test("a trigger body is one statement, semicolons and all", () => {
+  const script = `
+    CREATE TABLE a (id INTEGER PRIMARY KEY);
+    CREATE TRIGGER t AFTER INSERT ON a BEGIN
+      INSERT INTO b (x) VALUES (new.id);
+      UPDATE c SET y = 1;
+    END;
+    CREATE INDEX i ON a(id);
+  `;
+  const statements = splitStatements(script);
+  assert.equal(statements.length, 3);
+  assert.match(statements[1], /BEGIN[\s\S]*END$/);
+});
+
+test("column types map to Postgres, and DATETIME stays text", () => {
+  const [created] = translateCreateTable(
+    `CREATE TABLE IF NOT EXISTS t (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       body TEXT NOT NULL,
+       embedding BLOB,
+       score REAL,
+       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+     )`
+  );
+  assert.match(created, /"id" bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY/);
+  assert.match(created, /"body" text NOT NULL/);
+  assert.match(created, /"embedding" bytea/);
+  assert.match(created, /"score" double precision/);
+  assert.match(created, /"created_at" text DEFAULT ow_now\(\)/);
+});
+
+test("a table constraint keeps its spacing", () => {
+  const [created] = translateCreateTable("CREATE TABLE t (a INTEGER, b TEXT, PRIMARY KEY (a, b))");
+  assert.match(created, /PRIMARY KEY \(a, b\)/);
+});
+
+test("a trigger becomes a function plus the trigger that calls it", () => {
+  const statements = translateCreateTrigger(
+    `CREATE TRIGGER IF NOT EXISTS vec AFTER UPDATE OF title, deleted_at ON notes
+     WHEN OLD.title IS NOT NEW.title
+     BEGIN
+       INSERT INTO pending (note_id) VALUES (NEW.id);
+     END`,
+    context()
+  );
+  assert.equal(statements.length, 4);
+  assert.match(statements[0], /CREATE OR REPLACE FUNCTION "vec_ow_fn"\(\) RETURNS trigger/);
+  assert.match(statements[0], /IF OLD\.title IS DISTINCT FROM NEW\.title THEN/);
+  assert.match(statements[0], /RETURN NULL;/);
+  assert.match(statements[2], /AFTER UPDATE OF "title", "deleted_at" ON "notes" FOR EACH ROW/);
+  assert.match(statements[3], /ENABLE ALWAYS TRIGGER "vec"/);
+});
+
+test("a BEFORE DELETE trigger lets the delete through", () => {
+  const [fn] = translateCreateTrigger(
+    "CREATE TRIGGER t BEFORE DELETE ON notes BEGIN UPDATE c SET x = 1; END",
+    context()
+  );
+  assert.match(fn, /RETURN OLD;/);
+});
+
+test("an fts5 virtual table becomes a table with a generated tsvector", () => {
+  const ctx = context();
+  const statements = translateDdlStatement(
+    "CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(title, content, content='notes')",
+    ctx
+  );
+  assert.deepEqual(ctx.ftsTables.get("notes_fts"), ["title", "content"]);
+  assert.match(statements[0], /"tsv" tsvector GENERATED ALWAYS AS \(ow_fts_vector/);
+  assert.match(statements[1], /USING GIN \("tsv"\)/);
+  // The fts5 option, not a column.
+  assert.doesNotMatch(statements[0], /"content='notes'"/);
+});
+
+test("the fts5 delete command becomes a DELETE", () => {
+  const ctx = context();
+  translateDdlStatement("CREATE VIRTUAL TABLE notes_fts USING fts5(title)", ctx);
+  const [fn] = translateCreateTrigger(
+    "CREATE TRIGGER d AFTER DELETE ON notes BEGIN " +
+      "INSERT INTO notes_fts(notes_fts, rowid, title) VALUES ('delete', old.id, old.title); END",
+    ctx
+  );
+  assert.match(fn, /DELETE FROM "notes_fts" WHERE "rowid" = old\.id/);
+});
+
+test("describeDdl names the object a statement touches", () => {
+  assert.deepEqual(describeDdl("CREATE TABLE IF NOT EXISTS folders (id INTEGER)"), {
+    action: "create",
+    type: "table",
+    name: "folders",
+    tblName: "folders",
+  });
+  assert.deepEqual(describeDdl("CREATE INDEX i ON folders(name)"), {
+    action: "create",
+    type: "index",
+    name: "i",
+    tblName: "folders",
+  });
+  assert.deepEqual(describeDdl("ALTER TABLE notes RENAME TO notes_old"), {
+    action: "rename",
+    type: "table",
+    name: "notes",
+    newName: "notes_old",
+  });
+  assert.equal(describeDdl("ALTER TABLE notes ADD COLUMN x TEXT").action, "addColumn");
+  assert.equal(describeDdl("DROP TABLE IF EXISTS notes").action, "drop");
+});
+
+test("the tokenizer separates quoting styles", () => {
+  const tokens = tokenize(`SELECT "a b", 'it''s', [c], \`d\` FROM t`);
+  const kinds = tokens.filter((token) => token.type !== "ws").map((token) => token.type);
+  assert.deepEqual(kinds.slice(0, 8), [
+    "word",
+    "qident",
+    "punct",
+    "string",
+    "punct",
+    "qident",
+    "punct",
+    "qident",
+  ]);
+  assert.equal(tokens.find((token) => token.value === '"c"').type, "qident");
+});
+
+test("coalesce against an empty string compares as text", () => {
+  // SQLite reads a missing number as '' here; Postgres unifies the argument
+  // types first and would refuse the mix.
+  const { text } = translateStatement(
+    "SELECT 1 WHERE coalesce(OLD.folder_id, '') IS NOT coalesce(NEW.folder_id, '')"
+  );
+  assert.match(text, /coalesce\(CAST\(OLD\.folder_id AS text\), ''\)/);
+  assert.match(text, /IS DISTINCT FROM/);
+  // Numeric defaults are left alone.
+  assert.match(translateStatement("SELECT coalesce(ms, 0) FROM t").text, /coalesce\(ms, 0\)/);
+});
+
+test("substr keeps SQLite's negative offsets", () => {
+  const { text } = translateStatement("SELECT substr(trim(timestamp), -6, 1) FROM t");
+  assert.match(text, /ow_substr\(btrim\(timestamp\), -6, 1\)/);
+});
+
+test("a JSON path operator becomes an extraction", () => {
+  const { text } = translateStatement(
+    "SELECT attendee.value ->> '$.email' AS email FROM json_each(x) AS attendee " +
+      "WHERE attendee.value ->> '$.resource' = 1"
+  );
+  assert.match(text, /ow_json_extract\(attendee\.value, '\$\.email'\) AS email/);
+  // The extraction returns text, so the number it is compared with becomes one.
+  assert.match(text, /ow_json_extract\(attendee\.value, '\$\.resource'\) = '1'/);
+});
+
+test("a CASE mixing a flag with a condition settles on one type", () => {
+  const mixed = translateStatement(
+    "SELECT 1 WHERE CASE WHEN kind = 'object' THEN json_type(v, '$.text') = 'text' ELSE 0 END"
+  ).text;
+  assert.match(mixed, /ELSE false END/);
+  // A CASE whose branches are both flags stays numeric.
+  const flags = translateStatement("SELECT CASE WHEN a THEN 1 ELSE 0 END AS f FROM t").text;
+  assert.match(flags, /THEN 1 ELSE 0 END/);
+});
+
+test("a parameter used only for a null check is given a type", () => {
+  const { text } = translateStatement("SELECT 1 FROM t WHERE (? IS NULL OR t.id <= ?)");
+  assert.match(text, /\$1::text IS NULL/);
+  assert.match(text, /t\.id <= \$2/);
+});
+
+test("an upsert names the row it reads back", () => {
+  const { qualifyConflictUpdate } = require("../../src/helpers/db/sqliteDialect.js");
+  const qualified = qualifyConflictUpdate(
+    "INSERT INTO skills (name, enabled) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET " +
+      "enabled = COALESCE($2, enabled), sync_status = CASE WHEN enabled IS DISTINCT FROM $2 " +
+      "THEN 'pending' ELSE sync_status END",
+    "skills",
+    ["name", "enabled", "sync_status"]
+  );
+  // Assignment targets stay bare; the values read from the stored row do not.
+  assert.match(qualified, /SET enabled = COALESCE\(\$2, "skills"\.enabled\)/);
+  assert.match(qualified, /sync_status = CASE WHEN "skills"\.enabled IS DISTINCT FROM/);
+  assert.match(qualified, /ELSE "skills"\.sync_status END/);
+});
+
+test("identity triggers are marked to fire while foreign keys are off", () => {
+  const statements = translateCreateTable(
+    "CREATE TABLE folders_new (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)"
+  );
+  const joined = statements.join("\n");
+  assert.match(joined, /ow_fill_identity\('id'\)/);
+  assert.match(joined, /ow_bump_identity\('id'\)/);
+  // PRAGMA foreign_keys = OFF silences ordinary triggers in Postgres.
+  assert.equal((joined.match(/ENABLE ALWAYS TRIGGER/g) || []).length, 2);
+});
+
+test("a line comment cannot swallow the rest of a statement", () => {
+  const { text } = translateStatement(`
+    INSERT INTO t (a, b) VALUES (?, ?)
+    ON CONFLICT(a) DO UPDATE SET
+      -- the cloud has no note column
+      b = excluded.b
+  `);
+  // Whitespace collapses to one line, so a surviving comment would hide the
+  // assignment behind it.
+  assert.match(text, /DO UPDATE SET b = excluded\.b$/);
+});
+
+test("a grouped query may still select a column it did not group by", () => {
+  const { text } = translateStatement(
+    "SELECT c.id, n.title AS note_title, COUNT(m.id) AS message_count " +
+      "FROM conversations c LEFT JOIN messages m ON m.c = c.id LEFT JOIN notes n ON n.id = c.note_id " +
+      "GROUP BY c.id ORDER BY datetime(c.updated_at) DESC"
+  );
+  assert.match(text, /ow_any_value\(n\.title\) AS note_title/);
+  assert.match(text, /COUNT\(m\.id\) AS message_count/);
+  // The grouping key itself is left alone.
+  assert.match(text, /SELECT c\.id,/);
+});
+
+test("wrapping a bare column keeps the name it would have had", () => {
+  const { text } = translateStatement("SELECT c.id, n.title FROM c JOIN n ON 1 GROUP BY c.id");
+  assert.match(text, /ow_any_value\(n\.title\) AS "title"/);
+});
+
+test("DISTINCT goes when the query already groups", () => {
+  const grouped = translateStatement(
+    "SELECT DISTINCT c.id FROM c GROUP BY c.id ORDER BY datetime(c.updated_at)"
+  ).text;
+  assert.doesNotMatch(grouped, /DISTINCT/);
+  // On its own, DISTINCT means what it says.
+  assert.match(
+    translateStatement("SELECT DISTINCT name FROM folders").text,
+    /SELECT DISTINCT name/
+  );
+});
+
+test("a literal WHEN condition becomes the truth value it stood for", () => {
+  const { text } = translateStatement(
+    "UPDATE notes SET content = CASE WHEN 0 THEN content ELSE excluded.content END"
+  );
+  assert.match(text, /CASE WHEN false THEN content/);
+});
+
+test("a literal standing in for a condition becomes a truth value", () => {
+  // Scope builders emit "1" when there is nothing to narrow.
+  assert.match(
+    translateStatement("SELECT * FROM snippets WHERE deleted_at IS NULL AND 1 LIMIT 1").text,
+    /AND true LIMIT 1/
+  );
+  assert.match(translateStatement("SELECT 1 FROM t WHERE 1").text, /WHERE true/);
+  // Numbers that are values, not conditions, are left alone.
+  const values = translateStatement("SELECT * FROM t WHERE a = 1 AND b IN (1, 2) LIMIT 1").text;
+  assert.match(values, /a = 1 AND b IN \(1, 2\) LIMIT 1/);
+});
+
+test("UPDATE OR IGNORE reports the table and what it sets", () => {
+  const update = translateStatement(
+    "UPDATE OR IGNORE speaker_mappings SET note_id = ? WHERE note_id = ?"
+  );
+  assert.equal(update.updateAction, "ignore");
+  assert.equal(update.updateTable, "speaker_mappings");
+  assert.equal(update.updateHasWhere, true);
+  assert.deepEqual(update.updateAssignments, [{ column: "note_id", expression: "$1" }]);
+  assert.match(update.text, /^UPDATE speaker_mappings SET note_id = \$1 WHERE note_id = \$2$/);
+});
+
+test("an expression lifted into a subquery keeps naming the row it came from", () => {
+  const { qualifyColumns } = require("../../src/helpers/db/sqliteDialect.js");
+  assert.equal(
+    qualifyColumns("coalesce(client_id, $1)", "actions", ["client_id", "sort_order"]),
+    'coalesce("actions".client_id, $1)'
+  );
+});
+
+test("a placeholder beside an empty string keeps its binding", () => {
+  // Wrapping the placeholder in a cast would hide it from the parameter pass,
+  // and it would silently bind nothing.
+  const { text, paramCount, paramNames } = translateStatement(
+    "SELECT * FROM custom_dictionary WHERE id != ? AND COALESCE(account_id, '') = COALESCE(?, '')"
+  );
+  assert.equal(paramCount, 2);
+  assert.equal(paramNames, null);
+  assert.match(text, /coalesce\(CAST\(account_id AS text\), ''\) = coalesce\(\$2, ''\)/);
+});
+
+test("a flag column used as a WHEN condition is compared", () => {
+  const flag = translateStatement(
+    "SELECT CASE WHEN is_all_day THEN date(start_time) ELSE start_time END AS s FROM calendar_events"
+  ).text;
+  assert.match(flag, /CASE WHEN \(is_all_day\) <> 0 THEN/);
+  // A condition is already one.
+  assert.match(
+    translateStatement("SELECT CASE WHEN a = 1 THEN 1 ELSE 0 END FROM t").text,
+    /WHEN a = 1/
+  );
+  // A simple CASE compares values, not conditions.
+  assert.match(
+    translateStatement("SELECT CASE kind WHEN 'private' THEN 1 ELSE 0 END FROM spaces").text,
+    /CASE kind WHEN 'private' THEN 1 ELSE 0 END/
+  );
+});
+
+test("a condition that an earlier rewrite widened is still a condition", () => {
+  // `IS NOT` has become `IS DISTINCT FROM` by the time the CASE is read.
+  const { text } = translateStatement(
+    "UPDATE skills SET sync_status = CASE WHEN enabled IS NOT @enabled THEN 'pending' " +
+      "ELSE sync_status END WHERE name = @name"
+  );
+  assert.match(text, /CASE WHEN enabled IS DISTINCT FROM \$1 THEN/);
+  assert.doesNotMatch(text, /<> 0/);
+});
+
+test("NOT IN casts the column, not the NOT", () => {
+  const { text } = translateStatement(
+    "DELETE FROM shared_dictionary_entries WHERE workspace_id NOT IN (SELECT value FROM json_each(?))"
+  );
+  assert.match(
+    text,
+    /CAST\(workspace_id AS text\) NOT IN \(SELECT value FROM ow_json_each\(\$1\)\)/
+  );
+});

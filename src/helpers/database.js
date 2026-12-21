@@ -1,6 +1,6 @@
 const { CALENDAR_LOOKBACK_MS } = require("./calendarCacheWindow");
 const { CALENDAR_SCHEMA, migrateCalendarCache } = require("./calendarCacheSchema");
-const Database = require("better-sqlite3");
+const { openDatabase } = require("./db");
 const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const {
   NOTE_TEXT_FIELDS,
@@ -1396,9 +1396,12 @@ class DatabaseManager {
       const dbFileName =
         process.env.NODE_ENV === "development" ? "transcriptions-dev.db" : "transcriptions.db";
 
-      const dbPath = path.join(app.getPath("userData"), dbFileName);
+      const userDataPath = app.getPath("userData");
+      const dbPath = path.join(userDataPath, dbFileName);
 
-      this.db = new Database(dbPath);
+      // SQLite unless this install is configured for Postgres; see
+      // src/helpers/db/config.js.
+      this.db = openDatabase({ filePath: dbPath, role: "main", userDataPath });
       this._registerKeyFolding();
       this.db.function("mobile_google_event_id", { deterministic: true }, mobileGoogleEventId);
       this.db.pragma("journal_mode = WAL");

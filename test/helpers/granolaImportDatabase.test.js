@@ -24,6 +24,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
 process.env.NODE_ENV = "test";
 
 const DatabaseManager = require("../../src/helpers/database.js");
+const { claimPostgresSchema, postgresConfigured } = require("./harness/db.js");
 const loadGranolaImport = () => import("../../src/helpers/granolaImport.js");
 
 function isNativeBindingUnavailable(error) {
@@ -36,6 +37,9 @@ function isNativeBindingUnavailable(error) {
 
 function createDb(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-granola-db-"));
+  // Each Postgres database needs a schema of its own;
+  // see test/helpers/harness/db.js.
+  if (postgresConfigured()) claimPostgresSchema();
   try {
     return new DatabaseManager();
   } catch (error) {
