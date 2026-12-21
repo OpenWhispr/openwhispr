@@ -201,8 +201,8 @@ export function StyleRuleSheet({
       ? mode === 'custom'
         ? 'Add writing instructions or pick a quick starter to save.'
         : canTranslate
-          ? 'Pick a language or translation override below, or choose another style mode.'
-          : 'Pick a dictation language override below, or choose another style mode.'
+          ? 'Pick a language or translation override above, or choose another style mode.'
+          : 'Pick a dictation language override above, or choose another style mode.'
       : null;
 
   const languageActions = useMemo<MenuAction[]>(

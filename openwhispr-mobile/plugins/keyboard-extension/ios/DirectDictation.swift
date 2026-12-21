@@ -193,7 +193,6 @@ final class DirectDictation {
     let sessionId: String
     let owner: AssistantOwner
     var selectedText: String? = nil
-    var tone: String? = nil
     var customStyle: String? = nil
     var messages: [DirectAssistantMessage]
     var versions: [String]
@@ -1604,7 +1603,6 @@ final class DirectDictation {
         state = .failed(.sessionExpired)
         return
       }
-      session.tone = assistantTone
       session.customStyle = assistantCustomStyle
       // As the app: a change keeps the tone/style and any rewrite target while dropping cursor context.
       generate(
@@ -1619,7 +1617,7 @@ final class DirectDictation {
     }
     let session = AssistantSession(
       sessionId: deps.makeJobId(), owner: owner, selectedText: take.field.selectedText,
-      tone: assistantTone, customStyle: assistantCustomStyle,
+      customStyle: assistantCustomStyle,
       messages: [], versions: [],
       lastActivityAtMs: deps.store.now()
     )

@@ -122,6 +122,18 @@ enum KeyboardOptionsMenuTests {
     )
     expect(manualFallback?.code, "fr", "without rule falls back to manual translation")
 
+    // When a custom rule is locked (tone inapplicable), effectiveActiveRule is nil so translation
+    // stays under the user's manual Translate control instead of locking to the inactive rule.
+    let lockedCustomTranslation = KeyboardOptionsMenu.effectiveTranslation(
+      storedTarget: "fr", activeRule: lockedCustomSection.effectiveActiveRule, languages: langs, applicable: true
+    )
+    expect(lockedCustomTranslation?.code, "fr", "locked custom rule does not override manual translation")
+
+    let lockedRawTranslation = KeyboardOptionsMenu.effectiveTranslation(
+      storedTarget: "fr", activeRule: lockedRawSection.effectiveActiveRule, languages: langs, applicable: true
+    )
+    expect(lockedRawTranslation?.code, nil, "raw rule force-off still applies when tone is locked")
+
     // Style indicator dot
     expect(
       KeyboardOptionsMenu.hasActiveStyleIndicator(activeRule: rules[0], tone: "default", toneApplicable: true),

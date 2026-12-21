@@ -26,8 +26,8 @@ function coerceTone(value: string | null | undefined): KeyboardTone {
 
 export function readConfiguredStyleRules(): KeyboardStyleRule[] {
   if (pendingSavedRules) return pendingSavedRules;
-  const fromConfig = useConfigStore.getState().config?.keyboardStyleRules;
-  if (Array.isArray(fromConfig)) return normalizeStyleRules(fromConfig);
+  const config = useConfigStore.getState().config;
+  if (config) return normalizeStyleRules(config.keyboardStyleRules);
   // Cold launch before config hydration: fall back to the last rules mirrored into App Group.
   return parseAppGroupStyleRuleItems(AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_STYLE_RULES));
 }
@@ -86,7 +86,9 @@ export function readKeyboardStyleRuleSnapshot(
 }
 
 function writeAppGroupDictationTone(): void {
-  const tone = useConfigStore.getState().config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
+  const config = useConfigStore.getState().config;
+  if (!config) return;
+  const tone = config.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
   AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_DICTATION_TONE, tone);
 }
 
@@ -195,6 +197,19 @@ function writeAppGroupToneState(): void {
   writeAppGroupApplicable();
 }
 
+function finishPendingWrite(savedRules?: KeyboardStyleRule[]): void {
+  pendingWriteCount = Math.max(0, pendingWriteCount - 1);
+  if (savedRules && pendingSavedRules === savedRules) {
+    pendingSavedRules = null;
+  }
+  if (pendingWriteCount === 0) {
+    pendingActiveRuleId = undefined;
+    // Re-mirror persisted config once all optimistic writes settle so a rejected persistence
+    // or interleaved write never leaves stale values in App Group.
+    writeAppGroupToneState();
+  }
+}
+
 // Shared picker setter for built-in tones: clears any active custom rule and writes the App Group
 // keys immediately so the keyboard reflects the choice without waiting on async config persistence.
 export function setKeyboardTone(tone: KeyboardTone): void {
@@ -206,10 +221,7 @@ export function setKeyboardTone(tone: KeyboardTone): void {
     .getState()
     .updateConfig({ keyboardTone: tone, activeKeyboardStyleRuleId: null })
     .catch(() => {})
-    .finally(() => {
-      pendingWriteCount = Math.max(0, pendingWriteCount - 1);
-      if (pendingWriteCount === 0) pendingActiveRuleId = undefined;
-    });
+    .finally(() => finishPendingWrite());
 }
 
 // Activates a custom style rule (or clears it when null) immediately in App Group and config.
@@ -227,10 +239,7 @@ export function setActiveKeyboardStyleRule(ruleId: string | null): void {
     .getState()
     .updateConfig({ activeKeyboardStyleRuleId: nextId })
     .catch(() => {})
-    .finally(() => {
-      pendingWriteCount = Math.max(0, pendingWriteCount - 1);
-      if (pendingWriteCount === 0) pendingActiveRuleId = undefined;
-    });
+    .finally(() => finishPendingWrite());
 }
 
 // Saves the custom style rules list (and optional next active rule id), mirroring to App Group.
@@ -267,11 +276,7 @@ export function saveKeyboardStyleRules(
       activeKeyboardStyleRuleId: resolvedActive,
     })
     .catch(() => {})
-    .finally(() => {
-      pendingWriteCount = Math.max(0, pendingWriteCount - 1);
-      if (pendingSavedRules === normalized) pendingSavedRules = null;
-      if (pendingWriteCount === 0) pendingActiveRuleId = undefined;
-    });
+    .finally(() => finishPendingWrite(normalized));
 }
 
 export function startKeyboardToneSync(): () => void {

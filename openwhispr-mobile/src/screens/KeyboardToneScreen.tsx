@@ -568,6 +568,7 @@ export function KeyboardToneSettings({ showPreview = true }: { showPreview?: boo
 
   const [previewTone, setPreviewTone] = useState<KeyboardTone>(savedTone);
   const [dragging, setDragging] = useState(false);
+  const [suppressedRuleId, setSuppressedRuleId] = useState<string | null>(null);
   const prevSavedToneRef = useRef<KeyboardTone>(savedTone);
 
   // Only mirror external config updates when savedTone itself changes, so
@@ -579,6 +580,13 @@ export function KeyboardToneSettings({ showPreview = true }: { showPreview?: boo
       setPreviewTone(savedTone);
     }
   }, [dragging, savedTone]);
+
+  // Clear the optimistic rule suppression once config catches up (activeRule cleared or changed).
+  useEffect(() => {
+    if (suppressedRuleId && activeRule?.id !== suppressedRuleId) {
+      setSuppressedRuleId(null);
+    }
+  }, [activeRule?.id, suppressedRuleId]);
 
   const cleanupOnDevice = config?.inference?.cleanup?.mode === 'local';
   const applicable = !cleanupOnDevice && isToneApplicable(activeMode, config?.cleanupEnabled);
@@ -609,10 +617,14 @@ export function KeyboardToneSettings({ showPreview = true }: { showPreview?: boo
     [rules, editingRule?.id],
   );
 
-  const handleCommitTone = useCallback((tone: KeyboardTone): void => {
-    setPreviewTone(tone);
-    setKeyboardTone(tone);
-  }, []);
+  const handleCommitTone = useCallback(
+    (tone: KeyboardTone): void => {
+      setSuppressedRuleId(activeRule?.id ?? null);
+      setPreviewTone(tone);
+      setKeyboardTone(tone);
+    },
+    [activeRule?.id],
+  );
 
   const handleSelectRule = useCallback((rule: KeyboardStyleRule): void => {
     safeHaptics('selection');
@@ -621,6 +633,7 @@ export function KeyboardToneSettings({ showPreview = true }: { showPreview?: boo
       setSheetVisible(true);
       return;
     }
+    setSuppressedRuleId(null);
     setActiveKeyboardStyleRule(rule.id);
   }, []);
 
@@ -657,8 +670,10 @@ export function KeyboardToneSettings({ showPreview = true }: { showPreview?: boo
     [rules, activeRule?.id],
   );
 
-  // While dragging the slider, preview the tone live even if a custom rule was active.
-  const displayedRule = dragging ? null : activeRule;
+  // While dragging or awaiting tone commit persistence, hide the overridden rule so releasing
+  // the slider never flashes the previous custom rule back in for a frame.
+  const effectiveActiveRule = activeRule && activeRule.id !== suppressedRuleId ? activeRule : null;
+  const displayedRule = dragging ? null : effectiveActiveRule;
 
   return (
     <View className="flex-1 bg-systemBackground">
@@ -675,7 +690,7 @@ export function KeyboardToneSettings({ showPreview = true }: { showPreview?: boo
 
         <SettingsSection title="Custom Rules">
           {rules.map((rule) => {
-            const selected = activeRule?.id === rule.id;
+            const selected = effectiveActiveRule?.id === rule.id;
             const summary = rule.enabled
               ? summarizeStyleRule(rule)
               : `Off · ${summarizeStyleRule(rule)}`;

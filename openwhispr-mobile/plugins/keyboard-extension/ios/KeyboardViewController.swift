@@ -3562,9 +3562,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     style: KeyboardOptionsMenu.StyleSection,
     translation: KeyboardOptionsMenu.TranslateSection
   ) {
+    let effectiveRule = style.effectiveActiveRule
     let effective = KeyboardOptionsMenu.effectiveTranslation(
       storedTarget: translation.selected,
-      activeRule: style.activeRule,
+      activeRule: effectiveRule,
       languages: translation.all,
       applicable: !translation.locked
     )
@@ -3572,7 +3573,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       activeRule: style.activeRule, tone: style.activeTone, toneApplicable: !style.toneLocked
     )
     let activeStyleName: String?
-    if let rule = style.effectiveActiveRule {
+    if let rule = effectiveRule {
       activeStyleName = rule.name
     } else if !style.toneLocked && style.activeTone != "default" {
       activeStyleName = style.activeLabel
@@ -3609,7 +3610,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
     return [
       makeStyleMenu(style),
-      makeTranslateMenu(translation, activeRule: style.activeRule),
+      makeTranslateMenu(translation, activeRule: style.effectiveActiveRule),
       typingGroup,
       settings,
     ]
@@ -3755,15 +3756,24 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     optionsButton.accessibilityValue = a11yParts.isEmpty ? nil : a11yParts.joined(separator: ", ")
   }
 
-  private func currentRestingPillRuleTag() -> String? {
+  private func currentRestingPillRule() -> (tag: String, fullName: String)? {
     guard hasFullAccess else { return nil }
-    let provider = KeyboardHandoffProvider.shared
+    let style = KeyboardHandoffProvider.shared.styleSection()
+    guard let rule = style.effectiveActiveRule else { return nil }
     let maxLen = (view.bounds.width > 0 && view.bounds.width < 390) ? 10 : 14
-    return KeyboardOptionsMenu.restingPillRuleTag(
-      for: provider.activeStyleRule(),
-      toneApplicable: provider.isToneApplicable(),
-      maxLength: maxLen
-    )
+    guard
+      let tag = KeyboardOptionsMenu.restingPillRuleTag(
+        for: rule,
+        toneApplicable: !style.toneLocked,
+        maxLength: maxLen
+      )
+    else { return nil }
+    let fullName = rule.name.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (tag: tag, fullName: fullName.isEmpty ? tag : fullName)
+  }
+
+  private func currentRestingPillRuleTag() -> String? {
+    currentRestingPillRule()?.tag
   }
 
   private func openKeyboardSettings(screen: String? = nil) {
@@ -6050,7 +6060,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     recordButton.configuration = config
     pillTitle = title
-    pillRuleTag = (title == "Tap to speak") ? currentRestingPillRuleTag() : nil
+    let restingRule = (title == "Tap to speak") ? currentRestingPillRule() : nil
+    pillRuleTag = restingRule?.tag
     isPillIdle = title == "Tap to speak" || title == "Insert dictation"
     applyPillCompactness()
     updateSuggestionBarVisibility()
@@ -6080,7 +6091,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // cancellable states re-show it after this call (showLongRunningRecordState).
     processingCancelButton.isHidden = true
 
-    recordButton.accessibilityLabel = pillRuleTag.map { "\(title), \($0)" } ?? title
+    recordButton.accessibilityLabel = restingRule.map { "\(title), \($0.fullName)" } ?? title
     switch title {
     case _ where opensApp:
       recordButton.accessibilityHint = "Opens OpenWhispr to dictate"
@@ -7677,9 +7688,10 @@ private struct AgentResult {
 func directDictationTranslation() -> (code: String, label: String)? {
   let provider = KeyboardHandoffProvider.shared
   let translation = provider.translationSection()
+  let style = provider.styleSection()
   return KeyboardOptionsMenu.effectiveTranslation(
     storedTarget: translation.selected,
-    activeRule: provider.activeStyleRule(),
+    activeRule: style.effectiveActiveRule,
     languages: translation.all,
     applicable: !translation.locked
   )
@@ -7687,7 +7699,9 @@ func directDictationTranslation() -> (code: String, label: String)? {
 
 /// Active custom style rule for `DirectDictationRuntime`'s `readStyleRule`.
 func directDictationStyleRule() -> DirectStyleRule? {
-  guard let rule = KeyboardHandoffProvider.shared.activeStyleRule() else { return nil }
+  guard let rule = KeyboardHandoffProvider.shared.styleSection().effectiveActiveRule else {
+    return nil
+  }
   return DirectStyleRule(
     id: rule.id,
     mode: rule.mode,

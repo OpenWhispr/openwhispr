@@ -24,7 +24,7 @@ enum DirectLocalModel: String, Equatable {
       let base = DirectLocalLanguage.code(from: trimmed)
     else { return false }
     switch self {
-    case .parakeetV2: return base == "en"
+    case .parakeetV2, .parakeet110m: return base == "en"
     case .parakeetV3, .ribbon1: return Self.parakeetV3Languages.contains(base)
     }
   }

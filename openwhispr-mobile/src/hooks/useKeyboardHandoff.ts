@@ -537,7 +537,7 @@ export function useKeyboardHandoff(
           AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID) ===
             rawJobId;
         if (!recoveredRoute) {
-          if (!alreadyCleaned) {
+          if (!alreadyCleaned && !rawStyle.skipCleanup) {
             cleanupWarning =
               'The original cleanup route is unavailable. Your raw transcript is saved.';
           } else if (translationTarget) {
