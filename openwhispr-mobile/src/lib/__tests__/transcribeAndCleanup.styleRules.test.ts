@@ -216,7 +216,7 @@ describe('transcribeAndCleanup with custom style rules', () => {
     );
   });
 
-  it('never runs rule-requested translation on local provider or for guest users', async () => {
+  it('never runs translation for localOnly retries or guest users, while preserving Local Mode translation', async () => {
     const translateRule: KeyboardStyleRule = {
       id: 'r-tr',
       name: 'Always Spanish',
@@ -225,9 +225,11 @@ describe('transcribeAndCleanup with custom style rules', () => {
       overrides: { translationTarget: 'es' },
     };
 
+    // Failed direct-keyboard local retries (localOnly: true) must never translate.
     await transcribeAndCleanup({
       audioUri: 'file:///a.m4a',
       provider: 'local',
+      localOnly: true,
       cleanupRoute: { mode: 'local', scope: 'cleanup' },
       language: 'en',
       requestContext: 'keyboard',
@@ -235,6 +237,22 @@ describe('transcribeAndCleanup with custom style rules', () => {
     });
     expect(mockTranslateTranscript).not.toHaveBeenCalled();
 
+    // Normal Local Mode handoffs with an applicable cleanup route still translate.
+    await transcribeAndCleanup({
+      audioUri: 'file:///a.m4a',
+      provider: 'local',
+      cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+      language: 'en',
+      requestContext: 'keyboard',
+      keyboardStyleRule: translateRule,
+    });
+    expect(mockTranslateTranscript).toHaveBeenCalledWith(
+      'raw transcript Best, Alex',
+      expect.objectContaining({ target: 'es' }),
+    );
+    mockTranslateTranscript.mockClear();
+
+    // Guest users must not run rule-requested translation.
     mockUser = { id: 'guest-1', isAnonymous: true };
     await transcribeAndCleanup({
       audioUri: 'file:///a.m4a',

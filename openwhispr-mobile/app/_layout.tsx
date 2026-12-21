@@ -369,6 +369,8 @@ export function RootStack({
             contentStyle: undefined,
             animation: 'slide_from_right',
             gestureEnabled: true,
+            // Prevents iOS 26+ full-screen pop from hijacking horizontal Tone slider drags when
+            // keyboard-tone is opened directly as the root of (account); left-edge swipe still works.
             fullScreenGestureEnabled: false,
           }}
         />

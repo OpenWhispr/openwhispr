@@ -2870,8 +2870,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     NSLayoutConstraint.activate([
       optionsIndicatorDot.widthAnchor.constraint(equalToConstant: 7),
       optionsIndicatorDot.heightAnchor.constraint(equalToConstant: 7),
-      optionsIndicatorDot.topAnchor.constraint(equalTo: optionsButton.topAnchor, constant: 3),
-      optionsIndicatorDot.trailingAnchor.constraint(equalTo: optionsButton.trailingAnchor, constant: -3),
+      optionsIndicatorDot.topAnchor.constraint(equalTo: optionsButton.topAnchor, constant: 4),
+      optionsIndicatorDot.trailingAnchor.constraint(equalTo: optionsButton.trailingAnchor, constant: -4),
     ])
     refreshOptionsButton()
 
@@ -3555,21 +3555,36 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Keyboard Settings and Default/Off are always usable, so the button never dims here.
     optionsButton.alpha = 1.0
     let provider = KeyboardHandoffProvider.shared
-    let translation = provider.translationSection()
-    let style = provider.styleSection()
+    syncOptionsBadge(style: provider.styleSection(), translation: provider.translationSection())
+  }
+
+  private func syncOptionsBadge(
+    style: KeyboardOptionsMenu.StyleSection,
+    translation: KeyboardOptionsMenu.TranslateSection
+  ) {
     let effective = KeyboardOptionsMenu.effectiveTranslation(
       storedTarget: translation.selected,
       activeRule: style.activeRule,
       languages: translation.all,
       applicable: !translation.locked
     )
+    let styleIndicator = KeyboardOptionsMenu.hasActiveStyleIndicator(
+      activeRule: style.activeRule, tone: style.activeTone, toneApplicable: !style.toneLocked
+    )
+    let activeStyleName: String?
+    if let rule = style.effectiveActiveRule {
+      activeStyleName = rule.name
+    } else if !style.toneLocked && style.activeTone != "default" {
+      activeStyleName = style.activeLabel
+    } else {
+      activeStyleName = nil
+    }
     showOptionsBadge(
       for: effective?.code,
+      labelOverride: effective?.label,
       languages: translation.all,
-      styleIndicator: KeyboardOptionsMenu.hasActiveStyleIndicator(
-        activeRule: style.activeRule, tone: style.activeTone, toneApplicable: !style.toneLocked
-      ),
-      activeStyleName: style.effectiveActiveRule?.name
+      styleIndicator: styleIndicator,
+      activeStyleName: activeStyleName
     )
   }
 
@@ -3579,20 +3594,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let provider = KeyboardHandoffProvider.shared
     let translation = provider.translationSection()
     let style = provider.styleSection()
-    let effective = KeyboardOptionsMenu.effectiveTranslation(
-      storedTarget: translation.selected,
-      activeRule: style.activeRule,
-      languages: translation.all,
-      applicable: !translation.locked
-    )
-    showOptionsBadge(
-      for: effective?.code,
-      languages: translation.all,
-      styleIndicator: KeyboardOptionsMenu.hasActiveStyleIndicator(
-        activeRule: style.activeRule, tone: style.activeTone, toneApplicable: !style.toneLocked
-      ),
-      activeStyleName: style.effectiveActiveRule?.name
-    )
+    syncOptionsBadge(style: style, translation: translation)
     let latestTag = currentRestingPillRuleTag()
     if isRecordButtonAtRest && latestTag != pillRuleTag {
       refreshRecordButton()
@@ -3607,7 +3609,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
     return [
       makeStyleMenu(style),
-      makeTranslateMenu(translation, activeRule: style.effectiveActiveRule ?? style.activeRule),
+      makeTranslateMenu(translation, activeRule: style.activeRule),
       typingGroup,
       settings,
     ]
@@ -3615,6 +3617,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func makeStyleMenu(_ section: KeyboardOptionsMenu.StyleSection) -> UIMenu {
     let lockImage = section.toneLocked ? UIImage(systemName: "lock.fill") : nil
+    let effectiveRule = section.effectiveActiveRule
     var children: [UIMenuElement] = []
 
     if !section.rules.isEmpty {
@@ -3624,7 +3627,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
           title: rule.name,
           subtitle: rule.subtitle.isEmpty ? nil : rule.subtitle,
           image: locked ? lockImage : nil,
-          state: section.activeRule?.id == rule.id ? .on : .off
+          state: effectiveRule?.id == rule.id ? .on : .off
         ) { [weak self] _ in
           KeyboardHandoffProvider.shared.setActiveStyleRule(rule.id)
           self?.optionsSelectionDidChange()
@@ -3636,14 +3639,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     // When tone isn't applicable (private mode, or cleanup off) the styled tones
-    // live behind Cloud. Lock every tone but Default so it reads as gated rather
+    // live behind Cloud. Lock every tone but Balanced so it reads as gated rather
     // than broken, and say why in the submenu's title.
     let toneActions: [UIAction] = KeyboardOptionsMenu.toneItems.map { item in
       let locked = section.toneLocked && item.value != "default"
+      let isSelectedTone =
+        effectiveRule == nil
+        && (section.toneLocked ? item.value == "default" : item.value == section.activeTone)
       let action = UIAction(
         title: item.title,
         image: locked ? lockImage : nil,
-        state: (section.activeRule == nil && item.value == section.activeTone) ? .on : .off
+        state: isSelectedTone ? .on : .off
       ) { [weak self] _ in
         KeyboardHandoffProvider.shared.setTone(item.value)
         self?.optionsSelectionDidChange()
@@ -3681,7 +3687,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       ruleOverride == "off"
       ? nil
       : (ruleOverride != nil && !section.locked ? ruleOverride : section.selected)
-    let overriddenByRule = ruleOverride != nil
+    let overriddenByRule = !section.locked && ruleOverride != nil
     let disableManual = section.locked || overriddenByRule
 
     // Off stays enabled when locked (unless an active rule controls translation).
@@ -3727,6 +3733,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// dictation will do before the user speaks. Off goes back to the icon.
   private func showOptionsBadge(
     for target: String?,
+    labelOverride: String? = nil,
     languages: [TranslationLanguage],
     styleIndicator: Bool = false,
     activeStyleName: String? = nil
@@ -3739,7 +3746,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if let badge = KeyboardOptionsMenu.badge(for: target) {
       optionsButton.setImage(nil, for: .normal)
       optionsButton.setTitle(badge, for: .normal)
-      let label = languages.first { $0.code == target }?.label ?? badge
+      let label = labelOverride ?? languages.first { $0.code == target }?.label ?? badge
       a11yParts.append("Translating to \(label)")
     } else {
       optionsButton.setTitle(nil, for: .normal)
@@ -4806,6 +4813,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // The keys were built against an estimated width (the screen's, before the first
       // layout); their touch targets reach a key's width across the gaps.
       refreshKeyTouchOutsets()
+    }
+    if metricsChanged || widthChanged {
+      if isRecordButtonAtRest {
+        let nextTag = currentRestingPillRuleTag()
+        if nextTag != pillRuleTag {
+          refreshRecordButton()
+        }
+      }
+      applyPillCompactness()
     }
   }
 

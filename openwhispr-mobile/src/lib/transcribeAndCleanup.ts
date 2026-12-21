@@ -152,7 +152,7 @@ function effectiveRequestWithStyleRule(request: TranscriptionRequest): {
       language: request.language,
       keyboardTone: request.keyboardTone,
       translationTarget: request.translationTarget,
-      localOnly: Boolean(request.localOnly || request.provider === 'local'),
+      localOnly: Boolean(request.localOnly),
     },
     request.keyboardStyleRule,
   );
@@ -478,7 +478,7 @@ async function applyTranslation(
 ): Promise<DictationProcessingResult> {
   const target = request.translationTarget;
   if (request.requestContext !== 'keyboard' || !target) return result;
-  if (request.localOnly || request.provider === 'local') return result;
+  if (request.localOnly) return result;
   if (
     ruleRequestedTranslation &&
     !isTranslationApplicable({

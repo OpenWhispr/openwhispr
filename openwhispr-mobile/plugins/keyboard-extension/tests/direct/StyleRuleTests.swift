@@ -146,5 +146,22 @@ extension DirectDictationTests {
     )
     let reloaded = store.record(jobId: "j-persist")
     expect(reloaded?.styleRule, customRule, "record round-trips styleRule from disk")
+
+    // 11. Whitespace-only customStyle normalizes to nil and missing template keeps fused cleanup
+    let blankCustomRule = DirectStyleRule(id: "r-blank", mode: "custom", customStyle: "   \n  ")
+    expect(blankCustomRule.normalizedCustomStyle, nil, "whitespace-only customStyle normalizes to nil")
+
+    let noTemplateJSON = configJSON.replacingOccurrences(
+      of: #""customStyleTemplate": "Clean up transcript for OpenWhispr.""#,
+      with: #""customStyleTemplate": null"#
+    )
+    if let noTemplateConfig = DirectDictationConfig.decode(noTemplateJSON) {
+      let noTemplateContext = DirectRequestContext(
+        config: noTemplateConfig, jobId: "j-notpl", tone: "default", cookie: "s=1",
+        translationTarget: nil, translationLabel: nil, styleRule: customRule
+      )
+      let noTemplateFields = DirectDictationRequests.transcribeFields(noTemplateContext)
+      expect(noTemplateFields.contains { $0.name == "cleanup" }, true, "missing template keeps fused cleanup enabled")
+    }
   }
 }

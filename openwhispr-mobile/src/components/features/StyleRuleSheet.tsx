@@ -87,15 +87,17 @@ const PickerRow = memo(function PickerRow({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${valueLabel}`}
-        className="flex-row items-center justify-between px-4 py-3.5 active:bg-tertiarySystemFill"
+        className="flex-row items-center justify-between gap-3 px-4 py-3.5 active:bg-tertiarySystemFill"
       >
-        <View className="flex-row items-center gap-3">
+        <View className="shrink-0 flex-row items-center gap-3">
           <View className="h-5 w-5 items-center justify-center">
             <SystemIcon name={icon} mdName={mdIcon} size={18} color="secondaryLabel" />
           </View>
-          <Text className="text-[15px] font-medium text-label">{label}</Text>
+          <Text numberOfLines={1} className="text-[15px] font-medium text-label">
+            {label}
+          </Text>
         </View>
-        <View className="max-w-[180px] flex-row items-center gap-1.5">
+        <View className="min-w-0 flex-1 flex-row items-center justify-end gap-1.5">
           <Text
             numberOfLines={1}
             className={`shrink text-[15px] ${
@@ -193,13 +195,15 @@ export function StyleRuleSheet({
   const hasEffect = styleRuleHasEffect(draftStyle, draftOverrides);
   const canSubmit = trimmedName.length > 0 && !isDuplicate && hasEffect;
 
-  const validationError = isDuplicate
-    ? 'A style rule with that name already exists.'
-    : mode === 'custom' && trimmedName.length > 0 && trimmedInstruction.length === 0
-      ? 'Add writing instructions or choose another style mode.'
-      : mode === 'default' && trimmedName.length > 0 && !draftOverrides
-        ? 'Pick a language or translation override, or choose another style mode.'
-        : null;
+  const duplicateNameError = isDuplicate ? 'A style rule with that name already exists.' : null;
+  const missingEffectHint =
+    !isDuplicate && trimmedName.length > 0 && !hasEffect
+      ? mode === 'custom'
+        ? 'Add writing instructions or pick a quick starter to save.'
+        : canTranslate
+          ? 'Pick a language or translation override below, or choose another style mode.'
+          : 'Pick a dictation language override below, or choose another style mode.'
+      : null;
 
   const languageActions = useMemo<MenuAction[]>(
     () => [
@@ -392,6 +396,21 @@ export function StyleRuleSheet({
             </Pressable>
           ) : null}
         </View>
+        {duplicateNameError ? (
+          <View
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            className="mt-1.5 flex-row items-center gap-1.5 px-1"
+          >
+            <SystemIcon
+              name="exclamationmark.circle"
+              mdName="AlertCircle"
+              size={13}
+              color="redSolid"
+            />
+            <Text className="flex-1 text-[12.5px] text-red-text">{duplicateNameError}</Text>
+          </View>
+        ) : null}
 
         <Text className="mb-2 ml-1 mt-5 text-[11px] font-semibold uppercase tracking-wider text-secondaryLabel">
           Writing style
@@ -532,7 +551,9 @@ export function StyleRuleSheet({
               <SystemIcon name="info.circle" mdName="Info" size={15} color="secondaryLabel" />
             </View>
             <Text className="flex-1 text-[13px] leading-[18px] text-secondaryLabel">
-              Uses standard cleanup with the language or translation overrides below.
+              {canTranslate
+                ? 'Uses standard cleanup with the language or translation overrides below.'
+                : 'Uses standard cleanup with the dictation language override below.'}
             </Text>
           </View>
         ) : null}
@@ -548,9 +569,9 @@ export function StyleRuleSheet({
               accessibilityState={{ expanded: overridesExpanded }}
               accessibilityLabel={`${overridesTitle}, ${overridesSummary ?? 'optional'}`}
               onPress={handleToggleOverrides}
-              className="flex-row items-center justify-between px-4 py-3.5 active:bg-tertiarySystemFill"
+              className="flex-row items-center justify-between gap-3 px-4 py-3.5 active:bg-tertiarySystemFill"
             >
-              <View className="flex-row items-center gap-3">
+              <View className="shrink-0 flex-row items-center gap-3">
                 <View className="h-5 w-5 items-center justify-center">
                   <SystemIcon
                     name="globe"
@@ -559,9 +580,11 @@ export function StyleRuleSheet({
                     color={overridesSummary ? 'brandSolid' : 'secondaryLabel'}
                   />
                 </View>
-                <Text className="text-[15px] font-medium text-label">{overridesTitle}</Text>
+                <Text numberOfLines={1} className="text-[15px] font-medium text-label">
+                  {overridesTitle}
+                </Text>
               </View>
-              <View className="max-w-[170px] flex-row items-center gap-1.5">
+              <View className="min-w-0 flex-1 flex-row items-center justify-end gap-1.5">
                 <Text
                   numberOfLines={1}
                   className={`shrink text-[14px] ${
@@ -634,23 +657,10 @@ export function StyleRuleSheet({
           </View>
         ) : null}
 
-        {validationError ? (
-          <View
-            style={styles.continuous}
-            className="mt-4 flex-row items-start gap-2 rounded-[12px] border border-red-border bg-red-surface px-3.5 py-2.5"
-          >
-            <View className="mt-0.5">
-              <SystemIcon
-                name="exclamationmark.circle"
-                mdName="AlertCircle"
-                size={15}
-                color="redSolid"
-              />
-            </View>
-            <Text className="flex-1 text-[13px] leading-[18px] text-red-text">
-              {validationError}
-            </Text>
-          </View>
+        {missingEffectHint ? (
+          <Text className="mt-3 px-1 text-[12.5px] leading-[18px] text-secondaryLabel">
+            {missingEffectHint}
+          </Text>
         ) : null}
       </View>
     </FormSheet>
@@ -667,7 +677,6 @@ const styles = StyleSheet.create({
   input: {
     fontFamily: AppFont.regular,
     fontSize: 15,
-    lineHeight: 21,
     fontWeight: '400',
   },
   singleLineInput: {
@@ -677,6 +686,7 @@ const styles = StyleSheet.create({
   },
   multiline: {
     minHeight: 96,
+    lineHeight: 21,
     textAlignVertical: 'top',
   },
 });

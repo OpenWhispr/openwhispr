@@ -36,11 +36,7 @@ struct DirectRequestContext: Equatable {
   var skipsCleanup: Bool { styleRule?.mode == "raw" }
 
   var effectiveCustomStyle: String? {
-    guard styleRule?.mode == "custom",
-      let text = styleRule?.customStyle?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !text.isEmpty
-    else { return nil }
-    return text
+    styleRule?.normalizedCustomStyle
   }
 }
 
@@ -95,7 +91,10 @@ enum DirectDictationRequests {
     ]
     if let language = context.effectiveLanguage { fields.append(("language", language)) }
     if !config.dictionary.prompt.isEmpty { fields.append(("prompt", config.dictionary.prompt)) }
-    let usesCustomStyleReason = config.cleanup.toneApplies && context.effectiveCustomStyle != nil
+    let usesCustomStyleReason =
+      config.cleanup.toneApplies
+      && context.effectiveCustomStyle != nil
+      && config.cleanup.customStyleTemplate != nil
     guard config.cleanup.enabled, !context.isAssistantInstruction, !context.skipsCleanup,
       !usesCustomStyleReason
     else { return fields }

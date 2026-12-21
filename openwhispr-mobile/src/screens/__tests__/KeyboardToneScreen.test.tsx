@@ -11,8 +11,18 @@ const mockReconcile = jest.fn(async () => {});
 let mockConfig: Record<string, unknown> | null = null;
 let mockActiveMode = 'cloud';
 
+type MockPanCallbacks = {
+  onStart?: (event: { x: number }) => void;
+  onUpdate?: (event: { x: number }) => void;
+  onEnd?: (event: { x: number }, success: boolean) => void;
+  onFinalize?: () => void;
+};
+let latestPanCallbacks: MockPanCallbacks = {};
+
 jest.mock('react-native-gesture-handler', () => {
-  const makeGesture = () => {
+  const makePan = () => {
+    const callbacks: MockPanCallbacks = {};
+    latestPanCallbacks = callbacks;
     const gesture: Record<string, unknown> = {};
     for (const method of [
       'activeOffsetX',
@@ -20,20 +30,39 @@ jest.mock('react-native-gesture-handler', () => {
       'shouldCancelWhenOutside',
       'maxDistance',
       'runOnJS',
-      'onStart',
-      'onUpdate',
-      'onEnd',
-      'onFinalize',
     ]) {
+      gesture[method] = () => gesture;
+    }
+    gesture.onStart = (fn: MockPanCallbacks['onStart']) => {
+      callbacks.onStart = fn;
+      return gesture;
+    };
+    gesture.onUpdate = (fn: MockPanCallbacks['onUpdate']) => {
+      callbacks.onUpdate = fn;
+      return gesture;
+    };
+    gesture.onEnd = (fn: MockPanCallbacks['onEnd']) => {
+      callbacks.onEnd = fn;
+      return gesture;
+    };
+    gesture.onFinalize = (fn: MockPanCallbacks['onFinalize']) => {
+      callbacks.onFinalize = fn;
+      return gesture;
+    };
+    return gesture;
+  };
+  const makeTap = () => {
+    const gesture: Record<string, unknown> = {};
+    for (const method of ['maxDistance', 'runOnJS', 'onEnd']) {
       gesture[method] = () => gesture;
     }
     return gesture;
   };
   return {
     Gesture: {
-      Pan: makeGesture,
-      Tap: makeGesture,
-      Race: () => makeGesture(),
+      Pan: makePan,
+      Tap: makeTap,
+      Race: () => makeTap(),
     },
     GestureDetector: ({ children }: { children: React.ReactNode }) => children,
   };
@@ -209,6 +238,34 @@ describe('KeyboardToneSettings tone slider', () => {
 
     fireEvent(slider, 'accessibilityAction', { nativeEvent: { actionName: 'decrement' } });
     expect(mockSetKeyboardTone).toHaveBeenLastCalledWith('default');
+  });
+
+  it('reverts preview without committing when a slider pan gesture is cancelled', () => {
+    const { getByTestId } = render(<KeyboardToneSettings showPreview />);
+    const slider = getByTestId('tone-slider');
+    // Trigger onLayout on the track container inside the slider so trackWidth > 0.
+    const trackContainer = slider.children[0] as unknown as {
+      props: { onLayout: (e: { nativeEvent: { layout: { width: number } } }) => void };
+    };
+    fireEvent(trackContainer as never, 'layout', { nativeEvent: { layout: { width: 200 } } });
+
+    const { act } = require('@testing-library/react-native');
+    act(() => {
+      latestPanCallbacks.onStart?.({ x: 113 });
+      latestPanCallbacks.onUpdate?.({ x: 213 }); // excited stop
+    });
+    expect(getByTestId('tone-preview-written').props.children).toContain('!');
+
+    // Cancelled pan fires onEnd(..., false) followed by onFinalize().
+    act(() => {
+      latestPanCallbacks.onEnd?.({ x: 213 }, false);
+      latestPanCallbacks.onFinalize?.();
+    });
+
+    expect(mockSetKeyboardTone).not.toHaveBeenCalled();
+    expect(getByTestId('tone-preview-written').props.children).toBe(
+      "Hey, can we move the design sync to Thursday? I'll send the agenda tonight.",
+    );
   });
 });
 

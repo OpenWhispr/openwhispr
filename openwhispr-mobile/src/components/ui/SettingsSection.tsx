@@ -108,7 +108,7 @@ export function SettingsRow({
         </View>
 
         {subtitle && !rightElement ? (
-          <Text numberOfLines={1} className="text-[15px] text-secondaryLabel">
+          <Text numberOfLines={1} className="max-w-[45%] shrink text-[15px] text-secondaryLabel">
             {subtitle}
           </Text>
         ) : null}

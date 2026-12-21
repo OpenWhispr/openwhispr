@@ -1,7 +1,8 @@
 import { AppState } from 'react-native';
 import type { KeyboardTone } from '@/types';
 import { DEFAULT_KEYBOARD_TONE, KEYBOARD_TONES } from '@/lib/keyboardTone';
-import { findActiveStyleRule, parseAppGroupStyleRuleItems } from '@/lib/keyboardStyleRules';
+import { findActiveStyleRule } from '@/lib/keyboardStyleRules';
+import { readConfiguredStyleRules } from '@/lib/keyboardToneSync';
 import { cloudAccessFor, voiceAssistantCanRun } from '@/lib/aiWorkflows';
 import { getDictationAgentName, isDictationAgentEnabled } from '@/lib/dictationAgent';
 import { useConfigStore } from '@/store/useConfigStore';
@@ -158,9 +159,7 @@ export function snapshotKeyboardAgentRequest(jobId: string): KeyboardAgentJob | 
   const appGroupRuleId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_ACTIVE_STYLE_RULE_ID);
   const appGroupTone = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_DICTATION_TONE);
   const validTones = new Set<string>(KEYBOARD_TONES.map((t) => t.value));
-  const rules = Array.isArray(config?.keyboardStyleRules)
-    ? config.keyboardStyleRules
-    : parseAppGroupStyleRuleItems(AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_STYLE_RULES));
+  const rules = readConfiguredStyleRules();
   // If the keyboard wrote a built-in tone and cleared KEYBOARD_ACTIVE_STYLE_RULE_ID, do not
   // resurrect a stale activeKeyboardStyleRuleId from config before reconciliation runs.
   const effectiveRuleId =

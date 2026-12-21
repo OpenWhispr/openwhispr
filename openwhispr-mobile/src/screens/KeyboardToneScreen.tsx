@@ -118,8 +118,12 @@ function TonePreviewCard({
   const { isDark } = useThemePalette();
   const reducedMotion = useReducedMotionFlag();
   const toneInfo = TONE_BY_VALUE.get(tone);
+  const badgeLabel = activeRule ? activeRule.name : (toneInfo?.label ?? 'Balanced');
+  const previewText = previewTextForStyle(tone, activeRule);
+  const overridePills = activeRule ? ruleOverridePills(activeRule) : [];
+  const isCustomInstruction = activeRule?.style.mode === 'custom';
   const morph = useRef(new Animated.Value(1)).current;
-  const previewKey = activeRule ? `rule:${activeRule.id}:${activeRule.style.mode}` : `tone:${tone}`;
+  const previewKey = activeRule ? `rule:${activeRule.id}:${previewText}` : `tone:${tone}`;
   const prevKey = useRef(previewKey);
 
   useEffect(() => {
@@ -146,11 +150,6 @@ function TonePreviewCard({
       },
     ],
   };
-
-  const badgeLabel = activeRule ? activeRule.name : (toneInfo?.label ?? 'Balanced');
-  const previewText = previewTextForStyle(tone, activeRule);
-  const overridePills = activeRule ? ruleOverridePills(activeRule) : [];
-  const isCustomInstruction = activeRule?.style.mode === 'custom';
 
   return (
     <View
@@ -179,7 +178,7 @@ function TonePreviewCard({
             </Text>
             <View
               style={{ borderCurve: 'continuous' }}
-              className={`max-w-[58%] rounded-full border px-2.5 py-0.5 ${
+              className={`max-w-[55%] shrink rounded-full border px-2.5 py-0.5 ${
                 activeRule
                   ? 'border-accent-solid/25 bg-accent-solid/10'
                   : 'border-brand-border bg-brand-surface'
@@ -252,7 +251,7 @@ function ToneSliderCard({
   const progress = useRef(new Animated.Value(activeIndex / maxIndex)).current;
   const thumbScale = useRef(new Animated.Value(1)).current;
   const draggingRef = useRef(false);
-  const committedRef = useRef(false);
+  const dimmedByRuleRef = useRef(dimmedByRule);
   const trackWidthRef = useRef(0);
   const dragStartIndexRef = useRef(activeIndex);
   const lastIndexRef = useRef(activeIndex);
@@ -260,14 +259,15 @@ function ToneSliderCard({
   const onCommitRef = useRef(onCommit);
   const onDraggingRef = useRef(onDraggingChange);
 
+  dimmedByRuleRef.current = dimmedByRule;
   onPreviewRef.current = onPreviewChange;
   onCommitRef.current = onCommit;
   onDraggingRef.current = onDraggingChange;
   trackWidthRef.current = trackWidth;
 
   useEffect(() => {
-    lastIndexRef.current = activeIndex;
     if (draggingRef.current) return;
+    lastIndexRef.current = activeIndex;
     const toValue = activeIndex / maxIndex;
     if (reducedMotion) {
       progress.setValue(toValue);
@@ -329,14 +329,13 @@ function ToneSliderCard({
     };
 
     const pan = Gesture.Pan()
-      .activeOffsetX([-3, 3])
-      .failOffsetY([-20, 20])
+      .activeOffsetX([-8, 8])
+      .failOffsetY([-10, 10])
       .shouldCancelWhenOutside(false)
       .runOnJS(true)
       .onStart((event) => {
         if (trackWidthRef.current <= 0) return;
         dragStartIndexRef.current = lastIndexRef.current;
-        committedRef.current = false;
         setDragging(true);
         updateFromX(event.x);
       })
@@ -344,16 +343,14 @@ function ToneSliderCard({
         if (!draggingRef.current) return;
         updateFromX(event.x);
       })
-      .onEnd(() => {
-        if (!draggingRef.current) return;
-        committedRef.current = true;
+      .onEnd((_event, success) => {
+        if (!success || !draggingRef.current) return;
         setDragging(false);
         snapAndCommit(lastIndexRef.current);
       })
       .onFinalize(() => {
         if (!draggingRef.current) return;
         setDragging(false);
-        if (committedRef.current) return;
         const originalIndex = dragStartIndexRef.current;
         lastIndexRef.current = originalIndex;
         const toValue = originalIndex / maxIndex;
@@ -376,7 +373,7 @@ function ToneSliderCard({
         if (!success || width <= 0) return;
         const x = clamp(event.x - THUMB_SIZE / 2, 0, width);
         const nextIndex = clamp(Math.round((x / width) * maxIndex), 0, maxIndex);
-        if (nextIndex !== lastIndexRef.current) {
+        if (nextIndex !== lastIndexRef.current || dimmedByRuleRef.current) {
           safeHaptics('selection');
         }
         lastIndexRef.current = nextIndex;
@@ -440,6 +437,11 @@ function ToneSliderCard({
             accessible
             accessibilityRole="adjustable"
             accessibilityLabel="Tone"
+            accessibilityHint={
+              overriddenByRuleName
+                ? `Currently overridden by ${overriddenByRuleName}. Adjust to switch back to a built-in tone.`
+                : undefined
+            }
             accessibilityValue={{
               text: activeInfo.label,
               min: 0,
@@ -485,7 +487,7 @@ function ToneSliderCard({
                           styles.tick,
                           {
                             left,
-                            backgroundColor: passed ? palette.surfacePrimary : palette.textTertiary,
+                            backgroundColor: passed ? palette.textOnSolid : palette.textTertiary,
                             opacity: passed ? 0.65 : 0.45,
                           },
                         ]}

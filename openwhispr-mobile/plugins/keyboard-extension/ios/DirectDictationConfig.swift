@@ -264,6 +264,13 @@ struct DirectStyleRule: Codable, Equatable {
     return raw
   }
 
+  var normalizedCustomStyle: String? {
+    guard mode == "custom",
+      let raw = customStyle?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty
+    else { return nil }
+    return raw
+  }
+
   /// Base ISO-639-1 code for STT engines (strips regional subtags like "en-US" → "en").
   func resolvedSttLanguage(fallback: String?) -> String? {
     guard let override = normalizedLanguageOverride else { return fallback }

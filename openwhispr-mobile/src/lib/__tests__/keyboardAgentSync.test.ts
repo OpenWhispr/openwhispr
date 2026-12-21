@@ -731,11 +731,12 @@ describe('snapshotKeyboardAgentRequest style rule resolution', () => {
     delete store.keyboard_active_style_rule_id;
     store.keyboard_dictation_tone = 'formal';
     store.keyboard_agent_request = JSON.stringify({
-      mode: 'compose',
+      kind: 'compose',
       requestedAtMs: Date.now(),
     });
 
     const job = snapshotKeyboardAgentRequest('job-agent-1');
+    expect(job?.kind).toBe('compose');
     expect(job?.tone).toBe('formal');
     expect(job?.customStyle).toBeUndefined();
     expect(job?.language).toBeUndefined();
@@ -756,11 +757,12 @@ describe('snapshotKeyboardAgentRequest style rule resolution', () => {
     store.keyboard_active_style_rule_id = 'rule-auto';
     store.keyboard_dictation_tone = 'formal';
     store.keyboard_agent_request = JSON.stringify({
-      mode: 'compose',
+      kind: 'compose',
       requestedAtMs: Date.now(),
     });
 
     const job = snapshotKeyboardAgentRequest('job-agent-2');
+    expect(job?.kind).toBe('compose');
     expect(job?.tone).toBe('default');
     expect(job?.customStyle).toBe('Reply in 3 bullets');
     expect(job?.language).toBeNull();

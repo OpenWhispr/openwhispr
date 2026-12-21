@@ -117,6 +117,7 @@ it('skips keyboard-only options on Android', () => {
     expect(screen.getByTestId('my-style-dictionary')).toBeTruthy();
     expect(screen.getByTestId('my-style-snippets')).toBeTruthy();
     expect(screen.queryByTestId('my-style-style')).toBeNull();
+    expect(mockReconcileKeyboardToneFromAppGroup).not.toHaveBeenCalled();
   } finally {
     jest.restoreAllMocks();
   }

@@ -12,18 +12,32 @@ jest.mock('@/components/ui/FormSheet', () => ({
   FormSheet: ({
     visible,
     title,
+    submitLabel,
+    canSubmit,
+    onSubmit,
     children,
   }: {
     visible: boolean;
     title: string;
+    submitLabel: string;
+    canSubmit: boolean;
+    onSubmit: () => void;
     children: React.ReactNode;
   }) => {
     if (!visible) return null;
-    const { Text, View } = require('react-native');
+    const { Pressable, Text, View } = require('react-native');
     return (
       <View>
         <Text>{title}</Text>
         {children}
+        <Pressable
+          testID="form-sheet-submit"
+          disabled={!canSubmit}
+          accessibilityState={{ disabled: !canSubmit }}
+          onPress={onSubmit}
+        >
+          <Text>{submitLabel}</Text>
+        </Pressable>
       </View>
     );
   },
@@ -100,5 +114,38 @@ describe('StyleRuleSheet collapsible overrides', () => {
     expect(screen.getByText('Dictation language')).toBeTruthy();
     expect(screen.getByText('Translate to')).toBeTruthy();
     expect(screen.getByText('Spanish · → English (US)')).toBeTruthy();
+  });
+
+  it('shows inline duplicate-name alert, disables submit, and saves valid rules with quick starters', () => {
+    const onSubmit = jest.fn();
+    const onClose = jest.fn();
+    render(
+      <StyleRuleSheet
+        visible
+        onClose={onClose}
+        existingNames={['slack concise']}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const nameInput = screen.getByLabelText('Rule name');
+    fireEvent.changeText(nameInput, 'Slack Concise');
+    expect(screen.getByText('A style rule with that name already exists.')).toBeTruthy();
+    expect(screen.getByTestId('form-sheet-submit').props.accessibilityState.disabled).toBe(true);
+
+    fireEvent.changeText(nameInput, 'Quick Notes');
+    expect(screen.queryByText('A style rule with that name already exists.')).toBeNull();
+    fireEvent.press(screen.getByText('Bullet points'));
+    expect(screen.getByTestId('form-sheet-submit').props.accessibilityState.disabled).toBe(false);
+
+    fireEvent.press(screen.getByTestId('form-sheet-submit'));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Quick Notes',
+        enabled: true,
+        style: expect.objectContaining({ mode: 'custom' }),
+      }),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

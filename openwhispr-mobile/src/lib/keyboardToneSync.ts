@@ -14,10 +14,11 @@ import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage
 
 const VALID = new Set<string>(KEYBOARD_TONES.map((tone) => tone.value));
 
-// Tracks the latest rules passed to `saveKeyboardStyleRules` until the async `updateConfig`
-// commits them to `useConfigStore`, preventing a synchronous `setActiveKeyboardStyleRule` race
-// without falling back to stale App Group entries after a deletion.
+// Tracks in-flight local writes until their async `updateConfig` commits to `useConfigStore`,
+// preventing rapid sequential toggles or foreground reconciliations from clobbering them.
 let pendingSavedRules: KeyboardStyleRule[] | null = null;
+let pendingActiveRuleId: string | null | undefined;
+let pendingWriteCount = 0;
 
 function coerceTone(value: string | null | undefined): KeyboardTone {
   return value && VALID.has(value) ? (value as KeyboardTone) : DEFAULT_KEYBOARD_TONE;
@@ -122,11 +123,11 @@ let reconcilingCount = 0;
 // mirrored out instead.
 export async function reconcileKeyboardToneFromAppGroup(): Promise<void> {
   const config = useConfigStore.getState().config;
-  if (!config) return;
+  if (!config || pendingWriteCount > 0) return;
 
   reconcilingCount += 1;
   try {
-    const rules = normalizeStyleRules(config.keyboardStyleRules);
+    const rules = readConfiguredStyleRules();
     const rawTone = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_DICTATION_TONE);
     const rawRuleId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_ACTIVE_STYLE_RULE_ID);
 
@@ -171,7 +172,7 @@ export async function reconcileKeyboardToneFromAppGroup(): Promise<void> {
     }
   } finally {
     reconcilingCount = Math.max(0, reconcilingCount - 1);
-    if (reconcilingCount === 0) {
+    if (reconcilingCount === 0 && pendingWriteCount === 0) {
       writeAppGroupDictationTone();
       writeAppGroupStyleRules();
     }
@@ -187,7 +188,7 @@ function writeAppGroupApplicable(): void {
 }
 
 function writeAppGroupToneState(): void {
-  if (reconcilingCount === 0) {
+  if (reconcilingCount === 0 && pendingWriteCount === 0) {
     writeAppGroupDictationTone();
     writeAppGroupStyleRules();
   }
@@ -197,18 +198,26 @@ function writeAppGroupToneState(): void {
 // Shared picker setter for built-in tones: clears any active custom rule and writes the App Group
 // keys immediately so the keyboard reflects the choice without waiting on async config persistence.
 export function setKeyboardTone(tone: KeyboardTone): void {
+  pendingActiveRuleId = null;
+  pendingWriteCount += 1;
   AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_DICTATION_TONE, tone);
   AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ACTIVE_STYLE_RULE_ID);
   useConfigStore
     .getState()
     .updateConfig({ keyboardTone: tone, activeKeyboardStyleRuleId: null })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      pendingWriteCount = Math.max(0, pendingWriteCount - 1);
+      if (pendingWriteCount === 0) pendingActiveRuleId = undefined;
+    });
 }
 
 // Activates a custom style rule (or clears it when null) immediately in App Group and config.
 export function setActiveKeyboardStyleRule(ruleId: string | null): void {
   const activeRule = findActiveStyleRule(readConfiguredStyleRules(), ruleId);
   const nextId = activeRule?.id ?? null;
+  pendingActiveRuleId = nextId;
+  pendingWriteCount += 1;
   if (nextId) {
     AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_ACTIVE_STYLE_RULE_ID, nextId);
   } else {
@@ -217,7 +226,11 @@ export function setActiveKeyboardStyleRule(ruleId: string | null): void {
   useConfigStore
     .getState()
     .updateConfig({ activeKeyboardStyleRuleId: nextId })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      pendingWriteCount = Math.max(0, pendingWriteCount - 1);
+      if (pendingWriteCount === 0) pendingActiveRuleId = undefined;
+    });
 }
 
 // Saves the custom style rules list (and optional next active rule id), mirroring to App Group.
@@ -230,8 +243,12 @@ export function saveKeyboardStyleRules(
   const candidateActiveId =
     nextActiveRuleId !== undefined
       ? nextActiveRuleId
-      : (useConfigStore.getState().config?.activeKeyboardStyleRuleId ?? null);
+      : pendingActiveRuleId !== undefined
+        ? pendingActiveRuleId
+        : (useConfigStore.getState().config?.activeKeyboardStyleRuleId ?? null);
   const resolvedActive = findActiveStyleRule(normalized, candidateActiveId)?.id ?? null;
+  pendingActiveRuleId = resolvedActive;
+  pendingWriteCount += 1;
 
   AppGroupStorage.setItem(
     APP_GROUP_KEYS.KEYBOARD_STYLE_RULES,
@@ -251,7 +268,9 @@ export function saveKeyboardStyleRules(
     })
     .catch(() => {})
     .finally(() => {
+      pendingWriteCount = Math.max(0, pendingWriteCount - 1);
       if (pendingSavedRules === normalized) pendingSavedRules = null;
+      if (pendingWriteCount === 0) pendingActiveRuleId = undefined;
     });
 }
 

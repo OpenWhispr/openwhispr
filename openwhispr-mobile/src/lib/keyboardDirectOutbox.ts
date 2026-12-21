@@ -5,7 +5,6 @@ import { captureDictationContext, recordDictationCompleted } from '@/lib/product
 import {
   findActiveStyleRule,
   normalizeStyleRule,
-  parseAppGroupStyleRuleItems,
   PRESET_STYLE_TONES,
   type PresetStyleTone,
 } from '@/lib/keyboardStyleRules';
@@ -19,7 +18,7 @@ import {
   type FailedTranscriptInput,
 } from '@/store/useTranscriptStore';
 import type { KeyboardStyleRule, KeyboardTone, TranscriptionProvider } from '@/types';
-import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage/src';
+import { AppGroupStorage } from '../../modules/app-group-storage/src';
 
 /** The keyboard's folder in the App Group container (DirectDictationStore.folderName). */
 export const KEYBOARD_DIRECT_FOLDER = 'direct-dictations';
@@ -273,6 +272,7 @@ export async function drainKeyboardDirectOutbox(
     const failedSpokenDurationMs =
       normalizeSpokenDurationMs(record.durationMs) ??
       normalizeSpokenDurationMs(audio.duration ? audio.duration * 1000 : undefined);
+    const keyboardStyleRule = styleRuleFromRecord(record, deps.resolveStyleRule);
     await deps.addFailedTranscript(
       {
         id: record.jobId,
@@ -291,9 +291,7 @@ export async function drainKeyboardDirectOutbox(
           record.styleRule || record.styleRuleId
             ? 'default'
             : ((record.tone ?? 'default') as KeyboardTone),
-        ...(styleRuleFromRecord(record, deps.resolveStyleRule)
-          ? { keyboardStyleRule: styleRuleFromRecord(record, deps.resolveStyleRule) }
-          : {}),
+        ...(keyboardStyleRule ? { keyboardStyleRule } : {}),
         // Nothing was translated yet: the target it was recorded with, so a retry translates it.
         // A Local take never has one (translating is a network request), so even a record that
         // claims a target retries on the device without it.
@@ -373,13 +371,9 @@ function defaultOutboxDeps(): OutboxDeps {
         : false;
     },
     resolveStyleRule: (ruleId) => {
-      const { useConfigStore } =
-        require('@/store/useConfigStore') as typeof import('@/store/useConfigStore');
-      const fromConfig = useConfigStore.getState().config?.keyboardStyleRules;
-      const rules = Array.isArray(fromConfig)
-        ? fromConfig
-        : parseAppGroupStyleRuleItems(AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_STYLE_RULES));
-      return findActiveStyleRule(rules, ruleId);
+      const { readConfiguredStyleRules } =
+        require('@/lib/keyboardToneSync') as typeof import('@/lib/keyboardToneSync');
+      return findActiveStyleRule(readConfiguredStyleRules(), ruleId);
     },
     recordCompleted: ({ captureId, words, occurredAt, provider }) =>
       recordDictationCompleted({

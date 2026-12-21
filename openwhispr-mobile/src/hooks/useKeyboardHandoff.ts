@@ -34,6 +34,7 @@ import {
   readKeyboardTranslationSnapshot,
 } from '@/lib/keyboardTranslationSync';
 import {
+  isTranslationApplicable,
   shouldTranslate,
   translationFailureReason,
   withTranslationWarning,
@@ -576,11 +577,27 @@ export function useKeyboardHandoff(
         // Same translation step transcribeAndCleanup applies, on the same route as cleanup above.
         let finalText = expanded;
         let translatedTo: string | undefined;
+        const ruleRequestedTranslation = Boolean(
+          rawRule?.overrides?.translationTarget && rawRule.overrides.translationTarget !== 'off',
+        );
+        const authUser = useAuthStore.getState().user;
+        const ruleTranslationAllowed =
+          !ruleRequestedTranslation ||
+          isTranslationApplicable({
+            mode: recoveredRoute?.cleanupRoute?.mode ?? null,
+            cleanupUnavailable: Boolean(recoveredRoute?.cleanupUnavailable),
+            guest: !authUser || Boolean(authUser.isAnonymous),
+          });
+        const orphanSourceLanguage =
+          rawStyle.cleanupLanguage === null
+            ? undefined
+            : (rawStyle.cleanupLanguage ?? rawStyle.language);
         if (
           recoveredRoute &&
           recoveredRoute.provider !== 'local' &&
           translationTarget &&
-          shouldTranslate(rawStyle.language, translationTarget) &&
+          ruleTranslationAllowed &&
+          shouldTranslate(orphanSourceLanguage, translationTarget) &&
           !isCancelRequested() &&
           expanded.trim()
         ) {

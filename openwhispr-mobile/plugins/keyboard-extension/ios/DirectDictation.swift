@@ -193,6 +193,8 @@ final class DirectDictation {
     let sessionId: String
     let owner: AssistantOwner
     var selectedText: String? = nil
+    var tone: String? = nil
+    var customStyle: String? = nil
     var messages: [DirectAssistantMessage]
     var versions: [String]
     var lastActivityAtMs: Int64
@@ -423,7 +425,8 @@ final class DirectDictation {
       ))
       recordEngine = DirectDictationRecord.cloudEngine
     case let .local(model, languageHint):
-      let effectiveHint = styleRule?.resolvedSttLanguage(fallback: languageHint) ?? languageHint
+      let effectiveHint =
+        styleRule.map { $0.resolvedSttLanguage(fallback: languageHint) } ?? languageHint
       engine = .local(model: model, languageHint: effectiveHint)
       recordEngine = model.rawValue
     }
@@ -1254,9 +1257,7 @@ final class DirectDictation {
       effectiveTone = current.tone
     }
     let customStyle =
-      (current.config.cleanup.toneApplies && current.styleRule?.mode == "custom")
-      ? current.styleRule?.customStyle
-      : nil
+      current.config.cleanup.toneApplies ? current.styleRule?.normalizedCustomStyle : nil
     let instructions = DirectAppleCleanup.buildInstructions(
       base: spec.instructions,
       tone: effectiveTone,
@@ -1531,11 +1532,12 @@ final class DirectDictation {
       config: config, jobId: deps.makeJobId(), tone: "default", cookie: cookie, translationTarget: nil,
       translationLabel: nil, isAssistantInstruction: true
     )
-    // As the app: another version keeps any rewrite target without the tone or cursor context.
+    // As the app: another version keeps any custom style and rewrite target while dropping built-in tone and cursor context.
     generate(
       session: session, userMessage: .user(DirectAssistantRequests.regenerateInstruction),
       systemPrompt: DirectAssistantRequests.systemPrompt(
-        assistant, tone: nil, field: DirectAssistantField(selectedText: session.selectedText)
+        assistant, tone: nil, customStyle: session.customStyle,
+        field: DirectAssistantField(selectedText: session.selectedText)
       ),
       context: context
     )
@@ -1547,6 +1549,11 @@ final class DirectDictation {
     guard !assistantNeedsSetup, let (config, cookie) = cloudContext(forCapture: forCapture),
       let assistant = config.assistant
     else { return nil }
+    // The snapshot bakes the global output language into `assistant.promptPrefix`; hand off to the
+    // app when a style rule explicitly overrides language so the composer prompt matches it.
+    if forCapture, deps.readStyleRule()?.normalizedLanguageOverride != nil {
+      return nil
+    }
     return (config, cookie, assistant)
   }
 
@@ -1589,14 +1596,16 @@ final class DirectDictation {
     } else {
       assistantTone = context.tone == "default" ? nil : context.tone
     }
-    let assistantCustomStyle = context.styleRule?.mode == "custom" ? context.styleRule?.customStyle : nil
+    let assistantCustomStyle = context.styleRule?.normalizedCustomStyle
     let owner = AssistantOwner(context.config, context.cookie)
     if let sessionId = take.followUpOf {
-      guard let session = liveSession(sessionId, owner: owner) else {
+      guard var session = liveSession(sessionId, owner: owner) else {
         rememberHiddenAssistantFailure(.sessionExpired, context: context)
         state = .failed(.sessionExpired)
         return
       }
+      session.tone = assistantTone
+      session.customStyle = assistantCustomStyle
       // As the app: a change keeps the tone/style and any rewrite target while dropping cursor context.
       generate(
         session: session, userMessage: .user(DirectAssistantRequests.followUpInstruction(instruction)),
@@ -1609,7 +1618,9 @@ final class DirectDictation {
       return
     }
     let session = AssistantSession(
-      sessionId: deps.makeJobId(), owner: owner, selectedText: take.field.selectedText, messages: [], versions: [],
+      sessionId: deps.makeJobId(), owner: owner, selectedText: take.field.selectedText,
+      tone: assistantTone, customStyle: assistantCustomStyle,
+      messages: [], versions: [],
       lastActivityAtMs: deps.store.now()
     )
     generate(
@@ -1825,7 +1836,7 @@ final class DirectDictation {
     let isLocal: Bool
     if case .local = eligible { isLocal = true } else { isLocal = false }
     let effectiveSourceLanguage =
-      styleRule?.resolvedCleanupLanguage(fallback: config.language) ?? config.language
+      styleRule.map { $0.resolvedCleanupLanguage(fallback: config.language) } ?? config.language
     // Local Parakeet/Ribbon models only cover specific languages; hand off to the app when a
     // rule overrides to an unsupported language or "auto".
     if case let .local(model, _) = eligible,
@@ -1835,10 +1846,10 @@ final class DirectDictation {
       return nil
     }
     // Apple Intelligence cleanup instructions have the global language baked in; hand off if a
-    // style rule overrides the language so the app builds matching instructions.
+    // non-raw style rule overrides the language so the app builds matching instructions.
     if config.appleCleanup != nil,
-      let override = styleRule?.normalizedLanguageOverride,
-      override != config.cleanup.language
+      styleRule?.mode != "raw",
+      styleRule?.normalizedLanguageOverride != nil
     {
       return nil
     }
