@@ -339,11 +339,19 @@ function reportSharedDictionaryLoadError(err: unknown): void {
   Sentry.captureException(err, { tags: { sync: 'shared-dictionary-load' } });
 }
 
+const RETRIES_WAITING_NOTES: ReadonlySet<SyncReason> = new Set([
+  'manual',
+  'network',
+  'sign-in',
+  'foreground',
+]);
+
 async function runSyncNow(reason: SyncReason): Promise<void> {
   const auth = useAuthStore.getState();
   if (!auth.user || auth.isGuest) return;
-  // The user asked, or the connection is back: notes waiting out a failed push go now.
-  if (reason === 'manual' || reason === 'network') notesRepository.clearNotePushRetryTimes();
+  // The user asked or came back, or the connection or the session is back: notes waiting out a
+  // failed push go now.
+  if (RETRIES_WAITING_NOTES.has(reason)) notesRepository.clearNotePushRetryTimes();
   if (inFlight) {
     if (!pendingTrigger || QUEUE_PRIORITY[reason] > QUEUE_PRIORITY[pendingTrigger]) {
       pendingTrigger = reason;

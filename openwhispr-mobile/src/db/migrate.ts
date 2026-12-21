@@ -410,7 +410,9 @@ export function runMigrations(): void {
        WHERE deleted_at IS NULL AND note_id IN (
          SELECT n.id FROM notes n
          WHERE n.remote_id IS NOT NULL AND n.deleted_at IS NULL AND n.is_private = 0
-           AND n.conflict_server_note IS NULL AND n.transcript LIKE '%"source":"mic"%'
+           AND n.conflict_server_note IS NULL
+           AND COALESCE(n.transcription_status, 'idle') IN ('idle', 'done')
+           AND n.transcript LIKE '%"source":"mic"%'
            AND n.transcript NOT LIKE '%"timestamp":%'
            AND EXISTS (
              SELECT 1 FROM transcript_segments s
@@ -460,6 +462,12 @@ export function runMigrations(): void {
   );
   tryAlter('CREATE INDEX IF NOT EXISTS idx_segments_note ON transcript_segments(note_id)');
   tryAlter('CREATE INDEX IF NOT EXISTS idx_speakers_note ON speakers(note_id)');
+  // Each note's transcript as one text, for search. Trigrams let a LIKE find any part of a word,
+  // as search already does in titles and text, and detail=none keeps the index a fraction of the
+  // text's size. Not tryAlter: without this table every transcript write would fail.
+  rawDb.execSync(
+    "CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(transcript_text, tokenize='trigram', detail=none)",
+  );
   tryAlter(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_speaker_profiles_owner ON speaker_profiles(is_owner) WHERE is_owner = 1',
   );

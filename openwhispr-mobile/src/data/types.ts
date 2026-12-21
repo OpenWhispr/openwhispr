@@ -42,6 +42,11 @@ export type NoteUpdate = Partial<
     | 'enhancedAtContentHash'
   >
 >;
+/** A note search found, with the part of its transcript around the match when that holds one. */
+export interface NoteSearchResult {
+  note: Note;
+  transcriptExcerpt: string | null;
+}
 export type ActionUpdate = Partial<Pick<Action, 'name' | 'description' | 'prompt'>>;
 
 // Meeting/diarization columns NoteUpdate cannot reach. These remain local-only; selected calendar
@@ -248,7 +253,16 @@ export interface NotesRepository {
    * content into any team space, team content only within its own workspace.
    */
   moveNoteToSpace(noteId: number, spaceId: number): void;
-  searchNotes(query: string, folderId?: number): Note[];
+  /**
+   * Live notes whose title, text, AI summary or transcript holds the query as written (ASCII case
+   * aside), newest first; with a folder, only that folder's.
+   */
+  searchNotes(query: string, folderId?: number): NoteSearchResult[];
+  /**
+   * Adds up to `limit` notes whose transcripts search can't see yet to its index, and returns how
+   * many it added. Fewer than `limit` means none are left.
+   */
+  indexTranscriptsForSearch(limit: number): number;
   /**
    * Notes for answering a chat question: a term matches title, content, AI summary or transcript,
    * and a term held by fewer of the notes searched weighs more. Only notes scoring at least half

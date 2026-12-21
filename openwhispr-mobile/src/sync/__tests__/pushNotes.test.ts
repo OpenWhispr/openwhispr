@@ -849,6 +849,20 @@ describe('pushNotes per-note retry', () => {
     expect(waits).toEqual([minute, 2 * minute, 4 * minute, 32 * minute, 60 * minute, 60 * minute]);
   });
 
+  it('sends a note whose wait is longer than any backoff, stored while the clock was wrong', async () => {
+    mockNotesRepository.getPendingNotes.mockReturnValue([
+      note({
+        id: 1,
+        remoteId: 'remote-1',
+        pushRetryAt: new Date(NOW + 2 * 60 * 60_000).toISOString(),
+      }),
+    ]);
+
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
+
+    expect(mockUpdateNoteRemote).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves out a note whose wait is not over, sends the ones that are due, and reports both', async () => {
     mockNotesRepository.getPendingNotes.mockReturnValue([
       note({ id: 1, remoteId: 'remote-1', pushRetryAt: new Date(NOW + 1000).toISOString() }),

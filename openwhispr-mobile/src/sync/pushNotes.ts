@@ -14,7 +14,7 @@ import { createPushScopeResolver, createTeamSpaceFilter } from './pushScope';
 import { getPrivateWorkspacePlacement } from './teamSpacesCapability';
 import { resetTeamCursors } from './teamCursors';
 import { forgetNoteCreateAttempts, recordNoteCreateAttempts } from './noteCreateAttempts';
-import { retryDelayMs } from './retryBackoff';
+import { MAX_RETRY_MS, retryDelayMs } from './retryBackoff';
 import type { Note, RemoteNote } from '@/data';
 
 // The server rejects POST /api/notes/batch-create bodies over 50 notes (zod
@@ -241,8 +241,11 @@ function deferRetry(rows: Pick<PushedNoteRow, 'localId' | 'pushed'>[]): void {
   }
 }
 
+// A wait longer than the longest backoff was stored while the clock was wrong, so it is due.
 function isAwaitingRetry(n: Note, now: number): boolean {
-  return n.pushRetryAt != null && Date.parse(n.pushRetryAt) > now;
+  if (n.pushRetryAt == null) return false;
+  const retryAt = Date.parse(n.pushRetryAt);
+  return retryAt > now && retryAt <= now + MAX_RETRY_MS;
 }
 
 export interface PushNotesResult {
@@ -513,8 +516,7 @@ export async function pushNotes(
         });
         action = { type: 'retry' };
       }
-      // batch-create is all-or-nothing and the response carries no per-row
-      // detail, so a 400 does not say which row the server refused. Halving the
+      // A 400 refuses the whole chunk without saying which row caused it. Halving the
       // chunk until the refusal lands on a single row gives up on that row
       // alone and lets the rest of the chunk through.
       if (action.type === 'terminal' && chunk.length > 1) {

@@ -1316,9 +1316,22 @@ describe('notes waiting on a failed push', () => {
     );
   });
 
-  it('a sync the app started on its own leaves them waiting', async () => {
+  it('signing back in sends them now', async () => {
     requestSync('sign-in');
     await flush();
+
+    expect(mockRepo.clearNotePushRetryTimes).toHaveBeenCalledTimes(1);
+  });
+
+  it('a sync the app started on its own leaves them waiting', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+    try {
+      requestSync('after-write');
+      jest.advanceTimersByTime(1500);
+      await flush();
+    } finally {
+      jest.useRealTimers();
+    }
 
     expect(mockPushNotes).toHaveBeenCalledTimes(1);
     expect(mockRepo.clearNotePushRetryTimes).not.toHaveBeenCalled();
@@ -1414,7 +1427,8 @@ describe('sync triggers', () => {
 
   it('the retry does not jump the queue of notes still waiting', async () => {
     mockPushNotes.mockResolvedValue({ failed: 1, deferred: 0 });
-    requestSync('sign-in');
+    requestSync('after-write');
+    jest.advanceTimersByTime(1500);
     await flush();
 
     jest.advanceTimersByTime(60_000);

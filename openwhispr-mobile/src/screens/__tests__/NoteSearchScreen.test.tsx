@@ -99,10 +99,12 @@ const notes = [
   },
   { id: 2, title: 'Roadmap ideas', content: '', noteType: 'personal', folderId: 7, updatedAt: now },
 ];
+const results = (found: object[], transcriptExcerpt: string | null = null) =>
+  found.map((note) => ({ note, transcriptExcerpt }));
 
 beforeEach(() => {
   mockParams = {};
-  mockSearchNotes.mockReset().mockReturnValue(notes);
+  mockSearchNotes.mockReset().mockReturnValue(results(notes));
   mockPush.mockReset();
   mockDeleteNote.mockReset();
   mockOpenMove.mockReset();
@@ -156,6 +158,45 @@ it('says when nothing matches', () => {
   expect(screen.getByText('No results for "zebra"')).toBeTruthy();
 });
 
+it('shows the matching part of a transcript and says where it is from', () => {
+  mockSearchNotes.mockReturnValue(
+    results([notes[0]], 'to the offsite.\nThen Priya raised the Zanzibar contract and nobody'),
+  );
+  render(<NoteSearchScreen />);
+  search('zanzibar');
+  const row = screen.getByText(/^Meeting · /);
+  expect(row).toHaveTextContent(/ · Transcript · “.*Priya raised the Zanzibar contract/);
+  expect(screen.getByText('Zanzibar')).toBeTruthy();
+});
+
+it('names the AI summary when the match is there, and nothing for the note’s own text', () => {
+  mockSearchNotes.mockReturnValue(
+    results([
+      { ...notes[0], enhancedContent: '## Decisions\n- Renew the Zanzibar contract' },
+      { ...notes[1], content: 'Ask about the Zanzibar contract.' },
+    ]),
+  );
+  render(<NoteSearchScreen />);
+  search('zanzibar');
+  expect(screen.getByText(/^Meeting · /)).toHaveTextContent(
+    / · Enhanced · “Decisions Renew the Zanzibar contract”$/,
+  );
+  expect(screen.getByText(/^Ideas · /)).toHaveTextContent(
+    /^Ideas · [^·]+ · “Ask about the Zanzibar contract.”$/,
+  );
+});
+
+it('prefers the note’s own text to its transcript when both match', () => {
+  mockSearchNotes.mockReturnValue(
+    results([{ ...notes[0], content: 'Zanzibar follow-up' }], 'the Zanzibar contract'),
+  );
+  render(<NoteSearchScreen />);
+  search('zanzibar');
+  expect(screen.getByText(/^Meeting · /)).toHaveTextContent(
+    /^Meeting · [^·]+ · “Zanzibar follow-up”$/,
+  );
+});
+
 it('opens a result', () => {
   render(<NoteSearchScreen />);
   search('roadmap');
@@ -169,12 +210,12 @@ it('reads the results again when a note changes under an open result', () => {
   expect(screen.getByText('Roadmap review')).toBeTruthy();
 
   // Renamed in the editor opened from the result: the rename no longer matches.
-  mockSearchNotes.mockReturnValue([notes[1]]);
+  mockSearchNotes.mockReturnValue(results([notes[1]]));
   act(() => useNotesStore.setState({ notes: [] }));
   expect(screen.queryByText('Roadmap review')).toBeNull();
   expect(screen.getByText('Roadmap ideas')).toBeTruthy();
 
-  mockSearchNotes.mockReturnValue([{ ...notes[1], title: 'Roadmap ideas v2' }]);
+  mockSearchNotes.mockReturnValue(results([{ ...notes[1], title: 'Roadmap ideas v2' }]));
   act(() => useNotesStore.setState({ notes: [] }));
   expect(screen.getByText('Roadmap ideas v2')).toBeTruthy();
 });

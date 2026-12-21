@@ -239,6 +239,9 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       updated_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE VIRTUAL TABLE notes_fts
+      USING fts5(transcript_text, tokenize='trigram', detail=none);
+
     CREATE UNIQUE INDEX idx_speaker_profiles_owner
       ON speaker_profiles(is_owner)
       WHERE is_owner = 1;

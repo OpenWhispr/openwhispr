@@ -467,4 +467,40 @@ describe('runMigrations — spaces', () => {
       expect(queuedNoteIds()).toEqual([]);
     });
   });
+
+  describe('transcript search index', () => {
+    const indexedIds = (pattern: string): number[] =>
+      (
+        raw.prepare('SELECT rowid FROM notes_fts WHERE transcript_text LIKE ?').all(pattern) as {
+          rowid: number;
+        }[]
+      ).map((row) => row.rowid);
+
+    it('exists after a fresh install and after an upgrade, empty', () => {
+      const { runMigrations } = loadMigrate();
+      runMigrations();
+      expect(raw.prepare('SELECT count(*) AS rows FROM notes_fts').get()).toEqual({ rows: 0 });
+      raw.close();
+
+      raw = new Database(':memory:');
+      createLegacyNotesAndFolders();
+      raw.exec("INSERT INTO notes (title, content) VALUES ('Old', 'body')");
+      jest.resetModules();
+      loadMigrate().runMigrations();
+      expect(raw.prepare('SELECT count(*) AS rows FROM notes_fts').get()).toEqual({ rows: 0 });
+    });
+
+    it('keeps what it holds on a later launch, and finds text inside a word', () => {
+      const { runMigrations } = loadMigrate();
+      runMigrations();
+      raw.exec(
+        "INSERT INTO notes_fts (rowid, transcript_text) VALUES (7, 'The JavaScript rewrite')",
+      );
+
+      runMigrations();
+
+      expect(indexedIds('%script re%')).toEqual([7]);
+      expect(indexedIds('%typescript%')).toEqual([]);
+    });
+  });
 });
