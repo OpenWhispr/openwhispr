@@ -81,8 +81,14 @@ private extension KeyboardViewController {
     topBar.layoutIfNeeded()
     return recordButton.convert(recordButton.bounds, to: view)
   }
-  var uiTestOptionsFrame: CGRect { optionsButton.convert(optionsButton.bounds, to: view) }
-  var uiTestBarFrame: CGRect { suggestionBar.convert(suggestionBar.bounds, to: view) }
+  var uiTestOptionsFrame: CGRect {
+    topBar.layoutIfNeeded()
+    return optionsButton.convert(optionsButton.bounds, to: view)
+  }
+  var uiTestBarFrame: CGRect {
+    (suggestionBar.superview ?? view).layoutIfNeeded()
+    return suggestionBar.convert(suggestionBar.bounds, to: view)
+  }
   var uiTestLetterRows: [[Character]] { letterRows }
   var uiTestEmojiKey: KeyButton? { emojiButton }
   var uiTestEmojiShown: Bool { isEmojiPanelShown }
@@ -603,11 +609,24 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     checks.check("typing shows suggestions", keyboard.uiTestStripShowsSuggestions && !keyboard.uiTestSuggestions.isEmpty)
     let pill = keyboard.uiTestPillFrame
     checks.check("dictation stays a 44pt-wide target beside the suggestions ", abs(pill.width - 44) < 0.5 && pill.width < restPill.width)
+    checks.check(
+      "dictation pill trailing edge stays stationary when suggestions appear (rest=\(restPill.maxX), compact=\(pill.maxX))",
+      abs(pill.maxX - restPill.maxX) < 0.5
+    )
     let bar = keyboard.uiTestBarFrame
     checks.check(
       "suggestions sit between the options button and the mic button",
       bar.minX >= keyboard.uiTestOptionsFrame.maxX && bar.maxX <= pill.minX
     )
+    if let excluded = keyboard.touchTestExcludedRegion {
+      let excludedInRoot = keyboard.touchTestRows.convert(excluded, to: keyboard.view)
+      checks.check(
+        "compact pill excludedRegion tracks trailing pill frame",
+        abs(excludedInRoot.minX - pill.minX) < 0.5 && abs(excludedInRoot.maxX - pill.maxX) < 0.5
+      )
+    } else {
+      checks.check("compact pill sets excludedRegion on keyboardRowsStack", false)
+    }
     // The pill's target reaches 4pt below the strip: 44pt tall.
     let below = CGPoint(x: pill.midX, y: pill.maxY + 3)
     let hit = keyboard.view.hitTest(below, with: nil)
@@ -704,10 +723,263 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     checks.check("suggestion row keeps the same top padding as the dictation pill",
                  rowTop > 0 && abs(rowTop - strip.uiTestPillFrame.minY) < 0.5)
     let restPill = row.uiTestPillFrame
+    checks.check(
+      "row style keeps the dictation pill pinned to the trailing edge",
+      abs(restPill.maxX - strip.uiTestPillFrame.maxX) < 0.5
+    )
     row.uiTestType("Hel")
     row.view.layoutIfNeeded()
     checks.check("row style keeps the full pill while typing", abs(row.uiTestPillFrame.width - restPill.width) < 0.5)
     checks.check("row style shows suggestions", !row.uiTestSuggestions.isEmpty)
+  }
+
+  // Trailing-pinned toolbar geometry: agent on the leading side, zero trailing jump, space
+  // reclamation when agent is hidden, leading processingCancelButton inside stripGuide (with
+  // hit-testing), width capping at 375pt and 320pt, landscape rotation while compact, and
+  // Full Access off layout.
+  do {
+    if let sharedDefaults = KeyboardHandoffProvider.shared.sharedDefaults() {
+      let keys = ["keyboard_agent_enabled", "keyboard_agent_applicable", "keyboard_translation_target"]
+      let saved = keys.map { sharedDefaults.object(forKey: $0) }
+      let savedDirectOwner = KeyboardViewController.touchTestDirectOwner
+      defer {
+        for (key, value) in zip(keys, saved) {
+          if let value { sharedDefaults.set(value, forKey: key) }
+          else { sharedDefaults.removeObject(forKey: key) }
+        }
+        KeyboardViewController.touchTestDirectOwner = savedDirectOwner
+        TestEnvironment.reset()
+      }
+      sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+      sharedDefaults.set("1", forKey: "keyboard_agent_applicable")
+
+      func rounding(for keyboard: KeyboardViewController) -> CGFloat {
+        0.5 / max(keyboard.view.contentScaleFactor, 1) + 0.01
+      }
+
+      func checkLeadingCancel(
+        _ label: String,
+        keyboard: KeyboardViewController,
+        strip: CGRect,
+        leftClearanceEdge: CGFloat,
+        expectedPillMaxX: CGFloat
+      ) {
+        let eps = rounding(for: keyboard)
+        let pill = keyboard.uiTestPillFrame
+        let cancel = keyboard.touchTestProcessingCancelFrame
+        let hit = keyboard.view.hitTest(CGPoint(x: cancel.midX, y: cancel.midY), with: nil)
+        checks.check(
+          "\(label): cancel X sits leading of pill, inside stripGuide, clears left buttons, and takes taps (shown=\(keyboard.touchTestProcessingCancelShown), cancel=\(cancel), pill=\(pill), strip=\(strip), left=\(leftClearanceEdge))",
+          keyboard.touchTestProcessingCancelShown
+            && cancel.maxX <= pill.minX - 8 + eps
+            && cancel.minX >= strip.minX - eps
+            && cancel.maxX <= strip.maxX + eps
+            && cancel.minX >= leftClearanceEdge + 8 - eps
+            && abs(pill.maxX - expectedPillMaxX) <= eps
+            && hit === keyboard.touchTestProcessingCancelButton
+        )
+      }
+
+      // 1. 375pt portrait: agent placement, zero trailing jump, space reclamation, truncation, cancel X.
+      do {
+        let (keyboard, _, _) = makeTypingKeyboard(width: 375)
+        defer { keyboard.viewWillDisappear(false) }
+        let eps = rounding(for: keyboard)
+        let strip = keyboard.touchTestStripGuideFrame
+        let options = keyboard.uiTestOptionsFrame
+        let agent = keyboard.touchTestAgentFrame
+        let restPill = keyboard.uiTestPillFrame
+        checks.check(
+          "375pt toolbar: agent sits to trailing side of options and clears resting pill (hidden=\(keyboard.touchTestAgentButton.isHidden), options=\(options), agent=\(agent), pill=\(restPill), strip=\(strip))",
+          !keyboard.touchTestAgentButton.isHidden
+            && agent.minX >= options.maxX + 8 - eps
+            && restPill.minX >= agent.maxX + 8 - eps
+            && abs(strip.maxX - restPill.maxX - 8) <= eps
+            && keyboard.touchTestPillTitleLineBreakMode == .byTruncatingTail
+        )
+
+        keyboard.uiTestType("Hel")
+        let compactPill = keyboard.uiTestPillFrame
+        let barWithAgent = keyboard.uiTestBarFrame
+        checks.check(
+          "375pt toolbar with agent: pill trailing edge stays stationary and suggestions sit after agent (rest=\(restPill), compact=\(compactPill), bar=\(barWithAgent), agent=\(agent))",
+          abs(compactPill.maxX - restPill.maxX) <= eps
+            && abs(compactPill.width - 44) <= eps
+            && barWithAgent.minX >= agent.maxX + 6 - eps
+            && barWithAgent.maxX <= compactPill.minX - 6 + eps
+        )
+
+        sharedDefaults.removeObject(forKey: "keyboard_agent_enabled")
+        keyboard.touchTestRefreshAgentButton()
+        let barWithoutAgent = keyboard.uiTestBarFrame
+        let compactPillNoAgent = keyboard.uiTestPillFrame
+        checks.check(
+          "375pt toolbar without agent: suggestions reclaim agent space while pill stays stationary (hidden=\(keyboard.touchTestAgentButton.isHidden), barWith=\(barWithAgent), barWithout=\(barWithoutAgent), options=\(options), pill=\(compactPillNoAgent))",
+          keyboard.touchTestAgentButton.isHidden
+            && barWithoutAgent.minX >= options.maxX + 6 - eps
+            && barWithoutAgent.minX < barWithAgent.minX - 30
+            && abs(barWithoutAgent.maxX - barWithAgent.maxX) <= eps
+            && abs(compactPillNoAgent.maxX - restPill.maxX) <= eps
+        )
+
+        sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+        keyboard.touchTestRefreshAgentButton()
+        keyboard.touchTestApplyPillTitle("Tap to speak · Formal Business Writing Rule")
+        let cappedWithAgent = keyboard.uiTestPillFrame
+        checks.check(
+          "375pt long rule title: clears options+agent and keeps trailing edge (pill=\(cappedWithAgent), agent=\(agent), rest=\(restPill))",
+          cappedWithAgent.minX >= agent.maxX + 8 - eps
+            && abs(cappedWithAgent.maxX - restPill.maxX) <= eps
+            && keyboard.touchTestPillTitleLineBreakMode == .byTruncatingTail
+        )
+        sharedDefaults.removeObject(forKey: "keyboard_agent_enabled")
+        keyboard.touchTestRefreshAgentButton()
+        let cappedWithoutAgent = keyboard.uiTestPillFrame
+        checks.check(
+          "375pt long rule title without agent: reclaims room while clearing options (with=\(cappedWithAgent), without=\(cappedWithoutAgent), options=\(options))",
+          cappedWithoutAgent.minX >= options.maxX + 8 - eps
+            && cappedWithoutAgent.minX < cappedWithAgent.minX - 30
+            && abs(cappedWithoutAgent.maxX - restPill.maxX) <= eps
+        )
+
+        sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+        keyboard.touchTestRefreshAgentButton()
+        for stateTitle in ["Transcribing", "Cleaning up"] {
+          keyboard.touchTestShowLongRunning(title: stateTitle)
+          checkLeadingCancel("375pt \(stateTitle)", keyboard: keyboard, strip: strip, leftClearanceEdge: agent.maxX, expectedPillMaxX: restPill.maxX)
+        }
+        keyboard.touchTestShowAgentWriting()
+        checkLeadingCancel("375pt Writing", keyboard: keyboard, strip: strip, leftClearanceEdge: agent.maxX, expectedPillMaxX: restPill.maxX)
+      }
+
+      // 2. 320pt narrowest width (floating iPad / Display Zoom): exercises the 46pt cancel clamp
+      //    boundary with "Insert dictation" and verifies compact suggestions still fit cleanly.
+      do {
+        sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+        let (narrowBoard, _, _) = makeTypingKeyboard(width: 320)
+        defer { narrowBoard.viewWillDisappear(false) }
+        let eps = rounding(for: narrowBoard)
+        let strip = narrowBoard.touchTestStripGuideFrame
+        let agent = narrowBoard.touchTestAgentFrame
+        let restPill = narrowBoard.uiTestPillFrame
+
+        narrowBoard.uiTestType("Hel")
+        let compactPill = narrowBoard.uiTestPillFrame
+        let bar = narrowBoard.uiTestBarFrame
+        checks.check(
+          "320pt narrow toolbar: compact suggestions fit with positive width and stationary pill (bar=\(bar), pill=\(compactPill), agent=\(agent))",
+          abs(compactPill.maxX - restPill.maxX) <= eps
+            && bar.minX >= agent.maxX + 6 - eps
+            && bar.maxX <= compactPill.minX - 6 + eps
+            && bar.width >= 150
+        )
+
+        let direct = FakeDirectDictation()
+        narrowBoard.touchTestUseDirect(direct)
+        direct.hasHeldDictation = true
+        // End typing so held dictation renders at rest and clamps against agent + cancel X (46pt).
+        narrowBoard.uiTestType(" ")
+        narrowBoard.uiTestBackdateLastKeystroke(by: 4)
+        narrowBoard.touchTestRefreshPill()
+        narrowBoard.touchTestUpdateSuggestionBarVisibility()
+        checkLeadingCancel("320pt Insert dictation clamp", keyboard: narrowBoard, strip: strip, leftClearanceEdge: agent.maxX, expectedPillMaxX: restPill.maxX)
+        direct.hasHeldDictation = false
+      }
+
+      // 3. Held dictation at rest -> compact while typing -> translation change does not clobber
+      //    -> real .strip rest-timer return restores cancel X and clears excludedRegion.
+      do {
+        sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+        let (heldBoard, _, _) = makeTypingKeyboard(width: 375)
+        defer { heldBoard.viewWillDisappear(false) }
+        let eps = rounding(for: heldBoard)
+        let strip = heldBoard.touchTestStripGuideFrame
+        let agent = heldBoard.touchTestAgentFrame
+        let heldRestPill = heldBoard.uiTestPillFrame
+        let direct = FakeDirectDictation()
+        heldBoard.touchTestUseDirect(direct)
+        direct.hasHeldDictation = true
+        heldBoard.touchTestRefreshPill()
+        checkLeadingCancel("375pt held dictation at rest", keyboard: heldBoard, strip: strip, leftClearanceEdge: agent.maxX, expectedPillMaxX: heldRestPill.maxX)
+
+        heldBoard.uiTestType("Hel ")
+        checks.check(
+          "375pt held dictation while typing: cancel X hides so suggestions stay unobstructed",
+          heldBoard.uiTestStripShowsSuggestions
+            && !heldBoard.touchTestProcessingCancelShown
+            && abs(heldBoard.uiTestPillFrame.maxX - heldRestPill.maxX) <= eps
+        )
+
+        // Changing translation while held dictation is compacted must not clobber it (isRecordButtonAtRest == false).
+        heldBoard.touchTestSelectTranslation("es")
+        heldBoard.uiTestBackdateLastKeystroke(by: 4)
+        heldBoard.touchTestUpdateSuggestionBarVisibility()
+        checks.check(
+          "375pt held dictation returning via strip rest timer: keeps Insert dictation, clears excludedRegion, restores cancel X",
+          !heldBoard.uiTestStripShowsSuggestions
+            && heldBoard.touchTestPillTitle == "Insert dictation"
+            && heldBoard.touchTestExcludedRegion == nil
+            && heldBoard.touchTestPillTitleLineBreakMode == .byTruncatingTail
+        )
+        checkLeadingCancel("375pt held dictation after rest timer", keyboard: heldBoard, strip: strip, leftClearanceEdge: agent.maxX, expectedPillMaxX: heldRestPill.maxX)
+        direct.hasHeldDictation = false
+      }
+
+      // 4. Portrait -> landscape rotation while compact updates excludedRegion and hit-testing.
+      do {
+        sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+        let (rotBoard, _, _) = makeTypingKeyboard(width: 402)
+        defer {
+          TestEnvironment.landscape = false
+          rotBoard.viewWillDisappear(false)
+        }
+        rotBoard.uiTestType("Hel")
+        TestEnvironment.landscape = true
+        let landscapeHeight = rotBoard.touchTestKeyboardHeight
+        rotBoard.view.frame = CGRect(x: 0, y: 0, width: 852, height: landscapeHeight)
+        rotBoard.view.setNeedsLayout()
+        rotBoard.view.layoutIfNeeded()
+        let eps = rounding(for: rotBoard)
+        let pill = rotBoard.uiTestPillFrame
+        let excludedInRoot = rotBoard.touchTestExcludedRegion.map { rotBoard.touchTestRows.convert($0, to: rotBoard.view) }
+        let belowHit = rotBoard.view.hitTest(CGPoint(x: pill.midX, y: pill.maxY + 3), with: nil)
+        checks.check(
+          "portrait -> landscape while compact: excludedRegion tracks new trailing pill and outset still hits pill (pill=\(pill), excluded=\(String(describing: excludedInRoot)))",
+          excludedInRoot != nil
+            && abs(excludedInRoot!.minX - pill.minX) <= eps
+            && abs(excludedInRoot!.maxX - pill.maxX) <= eps
+            && belowHit != nil && !(belowHit is KeyButton) && belowHit !== rotBoard.view
+        )
+        let strip = rotBoard.touchTestStripGuideFrame
+        let agent = rotBoard.touchTestAgentFrame
+        rotBoard.touchTestShowLongRunning(title: "Transcribing")
+        checkLeadingCancel("852pt landscape Transcribing", keyboard: rotBoard, strip: strip, leftClearanceEdge: agent.maxX, expectedPillMaxX: pill.maxX)
+      }
+
+      // 5. Full Access off on 320pt: agent is hidden and amber pill clears options cleanly.
+      do {
+        sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+        TestEnvironment.fullAccess = false
+        let noAccessBoard = KeyboardViewController.makeLaidOutKeyboard(width: 320)
+        defer {
+          TestEnvironment.fullAccess = true
+          noAccessBoard.viewWillDisappear(false)
+        }
+        let eps = rounding(for: noAccessBoard)
+        let strip = noAccessBoard.touchTestStripGuideFrame
+        let options = noAccessBoard.uiTestOptionsFrame
+        let pill = noAccessBoard.uiTestPillFrame
+        checks.check(
+          "320pt Full Access off: agent hidden, Turn on Full Access pinned trailing and clears options (pill=\(pill), options=\(options), strip=\(strip))",
+          noAccessBoard.touchTestAgentButton.isHidden
+            && noAccessBoard.touchTestPillTitle == "Turn on Full Access"
+            && pill.minX >= options.maxX + 8 - eps
+            && abs(strip.maxX - pill.maxX - 8) <= eps
+        )
+      }
+    } else {
+      checks.check("toolbar geometry: App Group suite opens", false)
+    }
   }
 
   // Word suggestions off: no strip, the pill keeps its place, autocorrect still works.
