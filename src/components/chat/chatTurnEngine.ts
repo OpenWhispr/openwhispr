@@ -101,6 +101,7 @@ import {
 } from "../../services/tools/lookAtScreenTool";
 import { createDesktopActionTool } from "../../services/tools/desktopActionTool";
 import { createOpenDesktopTargetTool } from "../../services/tools/openDesktopTargetTool";
+import { getCachedPlatform } from "../../utils/platform";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
 import { adaptToolsForVoice } from "../../services/voice/voiceToolPolicy";
 import type { SpokenLanguage } from "../../services/voice/types";
@@ -969,7 +970,9 @@ export function createChatTurnEngine(
               inferenceScope,
             }
           : undefined;
-        const hasDesktopActionBridge = Boolean(window.electronAPI?.desktopAgent?.executeStep);
+        const hasDesktopActionBridge = Boolean(
+          window.electronAPI?.desktopAgent?.runPlan || window.electronAPI?.desktopAgent?.executeStep
+        );
         const desktopControlActive =
           inferenceScope === "dictationAgent" &&
           isDesktopControlAllowed(policy) &&
@@ -1106,14 +1109,30 @@ export function createChatTurnEngine(
               isAllowed: () => isDesktopControlAllowed(usePolicyStore.getState()),
             })
           );
-          if (
-            useDesktopModeStore.getState().mode !== "assist" &&
-            window.electronAPI?.desktopAgent?.executeStep
-          ) {
+          if (useDesktopModeStore.getState().mode !== "assist" && hasDesktopActionBridge) {
+            const canAttachVision =
+              !isCloudAgent &&
+              providerSupportsImages(llmConfig.provider) &&
+              (Boolean(getCloudModel(llmConfig.model, llmConfig.provider)?.supportsVision) ||
+                visionModelSet);
             registry.register(
               createDesktopActionTool({
                 isAllowed: () => isDesktopControlAllowed(usePolicyStore.getState()),
+                canSendScreenImage: () => isScreenContextAllowed(usePolicyStore.getState()),
+                canAttachVisionImage: canAttachVision,
                 userPrompt: userText,
+                connectedIds: connectors?.readyConnectorIds ?? [],
+                calendarConnected,
+                isMac: getCachedPlatform() === "darwin",
+                describeCrop: isCloudAgent
+                  ? (question, jpegBase64, sig) =>
+                      ReasoningService.askAboutScreen(
+                        question,
+                        { data: jpegBase64, mediaType: "image/jpeg" },
+                        LOOK_AT_SCREEN_PROMPT,
+                        sig
+                      )
+                  : undefined,
               })
             );
           }
@@ -1128,7 +1147,9 @@ export function createChatTurnEngine(
 
       // Named in the prompt so the model says how to turn a capability on
       // instead of claiming it can't; built for this send.
-      const hasDesktopActionBridge = Boolean(window.electronAPI?.desktopAgent?.executeStep);
+      const hasDesktopActionBridge = Boolean(
+        window.electronAPI?.desktopAgent?.runPlan || window.electronAPI?.desktopAgent?.executeStep
+      );
       const desktopModeActiveForUnavailable =
         inferenceScope === "dictationAgent" &&
         isDesktopControlAllowed(policy) &&

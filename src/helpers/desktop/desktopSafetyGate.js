@@ -996,6 +996,13 @@ class DesktopSafetyGate {
       });
     }
 
+    if (this.mode === "assist" && isActionStep(step) && step.type !== "open") {
+      return makeVerdict("deny", "Assist mode only permits explicit open actions", {
+        category: "policy",
+        riskScore: 1,
+      });
+    }
+
     if (step.type === "scroll") {
       return makeVerdict("allow");
     }
@@ -1228,8 +1235,24 @@ class DesktopSafetyGate {
    * Phase 2 (Ordered Commit): Re-checks stateful rolling input buffer in strict execution
    * order and advances buffer/modifier state when `executeLive` is true.
    */
-  async commitStep(step, speculativeVerdict = null, { executeLive = true, context = {} } = {}) {
+  async commitStep(
+    step,
+    speculativeVerdict = null,
+    { executeLive = true, advanceState = true, context = {} } = {}
+  ) {
     let verdict = speculativeVerdict || (await this.assessStep(step, context));
+
+    if (verdict.decision === "allow" && step.type === "key") {
+      const modifiersSet = new Set([
+        ...this._heldModifiers,
+        ...(Array.isArray(context.heldModifiers) ? context.heldModifiers : []),
+        ...(Array.isArray(step.modifiers) ? step.modifiers : []),
+      ]);
+      const chordVerdict = this._checkKeyChordPolicy(step.key, modifiersSet);
+      if (chordVerdict) {
+        verdict = chordVerdict;
+      }
+    }
 
     // Re-verify stateful command buffer in order in case preceding `type` steps mutated it.
     if (
@@ -1252,10 +1275,14 @@ class DesktopSafetyGate {
       }
     }
 
-    if (verdict.decision === "allow" && executeLive) {
+    if (verdict.decision === "allow" && executeLive && advanceState) {
       this._advanceState(step);
     }
     return verdict;
+  }
+
+  advanceStepState(step) {
+    this._advanceState(step);
   }
 
   _advanceState(step) {

@@ -2,11 +2,14 @@ const { execFile } = require("child_process");
 const { BrowserWindow, ipcMain: electronIpcMain, screen: electronScreen } = require("electron");
 const { isAnnotationStep, parseDesktopStep, resolveStepElement } = require("./actionSchema");
 const { DesktopAppLauncher } = require("./appLauncher");
+const { DecisionService } = require("./decisionService");
 const {
-  DesktopApprovalLedger,
-  DesktopExecutor,
-  summarizeDesktopStep,
-} = require("./desktopExecutor");
+  DesktopActionRunner,
+  detectConnectorFirstRoute,
+  isStepLiveExecution,
+  showPreviewPointerForStep,
+} = require("./desktopActionRunner");
+const { DesktopApprovalLedger, DesktopExecutor } = require("./desktopExecutor");
 const { DesktopObserver } = require("./desktopObserver");
 const { desktopPolicyRefusal } = require("./desktopPolicy");
 const { DesktopSafetyGate, RollingInputBuffer } = require("./desktopSafetyGate");
@@ -156,8 +159,8 @@ async function listRunningUserApps({
     .slice(0, 25);
 }
 
-function isLiveExecutionMode(mode) {
-  return mode === "assist" || mode === "background" || mode === "control";
+function isLiveExecutionMode(mode, step = null) {
+  return isStepLiveExecution(mode, step);
 }
 
 function readLiveScreenFallback(screenApi = electronScreen) {
@@ -211,6 +214,9 @@ function registerDesktopAgentIpc({
   executor = null,
   approvalLedger = null,
   guideOverlayManager = null,
+  decisionService: injectedDecisionService = null,
+  actionRunner: injectedActionRunner = null,
+  completeJson = null,
   warmCatalogOnStart = Boolean(process.versions.electron),
   autoStartObserver = warmCatalogOnStart,
   executeStep = null,
@@ -230,15 +236,20 @@ function registerDesktopAgentIpc({
       killswitch,
       now,
     });
+  let guideOverlay = null;
   const broadcastToWindows = (channel, payload) => {
     const windows =
       typeof BrowserWindowClass?.getAllWindows === "function"
         ? BrowserWindowClass.getAllWindows()
         : [];
     for (const win of windows) {
-      if (win && !win.isDestroyed?.() && win.webContents && !win.webContents.isDestroyed?.()) {
-        win.webContents.send(channel, payload);
+      if (!win || win.isDestroyed?.() || !win.webContents || win.webContents.isDestroyed?.()) {
+        continue;
       }
+      if (guideOverlay?.isOverlaySender?.({ sender: win.webContents })) {
+        continue;
+      }
+      win.webContents.send(channel, payload);
     }
   };
 
@@ -251,7 +262,7 @@ function registerDesktopAgentIpc({
       onExpired: (payload) => broadcastToWindows("desktop-agent:approval-resolved", payload),
       now,
     });
-  const guideOverlay =
+  guideOverlay =
     guideOverlayManager ||
     new GuideOverlayManager({
       BrowserWindowClass,
@@ -261,6 +272,23 @@ function registerDesktopAgentIpc({
   if (desktopPolicyRefusal(getPolicySnapshot()) === "policy_blocked") {
     guideOverlay.setMode("assist", { scopedApp: null });
   }
+  const decisionService = injectedDecisionService || new DecisionService({ completeJson, now });
+  const actionRunner =
+    injectedActionRunner ||
+    new DesktopActionRunner({
+      observer: desktopObserver,
+      executor: desktopExecutor,
+      launcher,
+      guideOverlay,
+      approvals,
+      killswitch,
+      decisionService,
+      inputBuffer,
+      heldModifiers,
+      onApprovalRequested: (pendingApproval) =>
+        broadcastToWindows("desktop-agent:approval-requested", pendingApproval),
+      now,
+    });
   const activeGates = new Set();
   let windowActive = true;
 
@@ -284,6 +312,7 @@ function registerDesktopAgentIpc({
     inputBuffer.reset();
     heldModifiers.clear();
     approvals.clearAll();
+    actionRunner.abortActiveBatches();
     for (const gate of activeGates) {
       gate.resetState();
     }
@@ -581,7 +610,6 @@ function registerDesktopAgentIpc({
 
     const platform = resolveDesktopPlatform(request?.platform);
     const mode = request?.mode || guideOverlay.mode || "control";
-    const live = isLiveExecutionMode(mode);
     const latestElements = desktopObserver.elements.latest();
     const elementMap = latestElements?.byId || null;
 
@@ -598,6 +626,7 @@ function registerDesktopAgentIpc({
     }
 
     const step = parsed.step;
+    const live = isLiveExecutionMode(mode, step);
     const targetElement = resolveStepElement(step, elementMap);
     const focusedElement =
       latestElements?.focusedElementId && elementMap
@@ -605,7 +634,19 @@ function registerDesktopAgentIpc({
         : null;
 
     const startGen = killswitch.generation;
-    const gate = new DesktopSafetyGate({ mode, platform, inputBuffer, heldModifiers });
+    const gate = new DesktopSafetyGate({
+      mode,
+      platform,
+      inputBuffer,
+      heldModifiers,
+      riskEvaluator: decisionService.completeJson
+        ? decisionService.createSafetyGateEvaluator({
+            userPrompt: request?.userPrompt || "",
+            activeApp: latestElements?.frontmostApp || "",
+            windowTitle: latestElements?.windowTitle || "",
+          })
+        : null,
+    });
     activeGates.add(gate);
     try {
       const assessed = await gate.assessStep(step, {
@@ -665,19 +706,12 @@ function registerDesktopAgentIpc({
           viewport: request?.viewport || null,
         });
         if (mode === "preview" && previewRes.ok) {
-          const anchorElId = step.elementId ?? step.from?.elementId;
-          const anchorX = step.x ?? step.from?.x;
-          const anchorY = step.y ?? step.from?.y;
-          if (anchorElId !== undefined || (anchorX !== undefined && anchorY !== undefined)) {
-            await guideOverlay.showPointer({
-              elementId: anchorElId,
-              x: anchorX,
-              y: anchorY,
-              label: summarizeDesktopStep(step, targetElement),
-              mode: "preview",
-              viewport: request?.viewport || null,
-            });
-          }
+          await showPreviewPointerForStep(
+            guideOverlay,
+            step,
+            targetElement,
+            request?.viewport || null
+          );
         }
         return { ...previewRes, verdict };
       }
@@ -742,7 +776,100 @@ function registerDesktopAgentIpc({
       return { ok: false, reason: "unauthorized" };
     }
     approvals.clearAll();
+    actionRunner.abortActiveBatches();
     return desktopExecutor.abortActiveExecution(request?.reason || "aborted");
+  });
+
+  registerChannel("desktop-agent:inspect-region", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    const policyRefusal = enforceActivePolicyOrReset();
+    if (policyRefusal) {
+      return { ok: false, reason: policyRefusal };
+    }
+    if (
+      !desktopObserver.frames.latest() &&
+      !desktopObserver.framesHeld &&
+      desktopObserver.client.isAvailable()
+    ) {
+      await desktopObserver
+        .getObservation({ scopedApp: guideOverlay.scopedApp || null })
+        .catch(() => null);
+    }
+    return actionRunner.inspectRegion(request?.rect, {
+      unit: request?.unit || "frame",
+    });
+  });
+
+  registerChannel("desktop-agent:run-plan", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, status: "unauthorized", reason: "unauthorized", executedSteps: [] };
+    }
+    const policyRefusal = enforceActivePolicyOrReset();
+    if (policyRefusal) {
+      return { ok: false, status: "policy_blocked", reason: policyRefusal, executedSteps: [] };
+    }
+    if (killswitch.stopped) {
+      return {
+        ok: false,
+        status: "stopped",
+        reason: "killswitch_active",
+        executedSteps: [],
+      };
+    }
+
+    const mode = request?.mode || guideOverlay.mode || "control";
+    if (!VALID_MODES.has(mode)) {
+      return { ok: false, status: "invalid_mode", reason: "invalid_mode", executedSteps: [] };
+    }
+    if (mode === "assist") {
+      return {
+        ok: false,
+        status: "assist_mode_active",
+        reason: "assist_mode_active",
+        executedSteps: [],
+      };
+    }
+    const hasExplicitSteps =
+      (typeof request?.stepsNdjson === "string" && request.stepsNdjson.trim().length > 0) ||
+      (Array.isArray(request?.steps) && request.steps.length > 0);
+    if (!hasExplicitSteps) {
+      const connectorRoute = detectConnectorFirstRoute(request?.goal || "", {
+        connectedIds: request?.connectedIds || [],
+        calendarConnected: Boolean(request?.calendarConnected),
+        mode,
+      });
+      if (connectorRoute.preferConnector) {
+        return {
+          ok: true,
+          status: "prefer_connector",
+          connectorId: connectorRoute.connectorId,
+          summary: connectorRoute.reason,
+          executedSteps: [],
+          verdicts: [],
+        };
+      }
+    }
+
+    const streamSource =
+      typeof request?.stepsNdjson === "string"
+        ? request.stepsNdjson
+        : Array.isArray(request?.steps)
+          ? request.steps
+          : "";
+
+    return actionRunner.runStreamedBatch({
+      streamSource,
+      goal: request?.goal || "",
+      mode,
+      platform: request?.platform,
+      unit: request?.unit || "frame",
+      scopedApp: request?.scopedApp ?? guideOverlay.scopedApp ?? null,
+      sttMs: typeof request?.sttMs === "number" ? request.sttMs : null,
+      truncated: Boolean(request?.truncated),
+      maxSteps: typeof request?.maxSteps === "number" ? request.maxSteps : undefined,
+    });
   });
 
   registerChannel("desktop-agent:open-target", async (event, request = {}) => {
@@ -766,13 +893,13 @@ function registerDesktopAgentIpc({
 
     const platform = resolveDesktopPlatform(request?.platform);
     const mode = request?.mode || guideOverlay.mode || "control";
-    const live = isLiveExecutionMode(mode);
 
     const parsed = parseDesktopStep({ type: "open", target: targetText }, { platform });
     if (!parsed?.ok) {
       return { ok: false, reason: "invalid_target", error: parsed?.error };
     }
 
+    const live = isLiveExecutionMode(mode, parsed.step);
     const startGen = killswitch.generation;
     const gate = new DesktopSafetyGate({ mode, platform, inputBuffer, heldModifiers });
     activeGates.add(gate);
@@ -962,7 +1089,6 @@ function registerDesktopAgentIpc({
       throw err;
     }
 
-    const live = isLiveExecutionMode(mode);
     const gate = new DesktopSafetyGate({
       mode,
       platform,
@@ -1006,6 +1132,7 @@ function registerDesktopAgentIpc({
         }
 
         const step = parsed.step;
+        const live = isLiveExecutionMode(mode, step);
         steps.push(step);
 
         const elementMap = latestElSnap?.byId || null;
@@ -1057,14 +1184,7 @@ function registerDesktopAgentIpc({
             }
             resolvedTarget = previewRes.target || null;
           } else if (mode === "preview" && (step.x !== undefined || step.elementId !== undefined)) {
-            await guideOverlay.showPointer({
-              elementId: step.elementId,
-              x: step.x,
-              y: step.y,
-              label: summarizeDesktopStep(step),
-              mode: "preview",
-              viewport,
-            });
+            await showPreviewPointerForStep(guideOverlay, step, targetElement, viewport);
           }
           executionReason = "preview";
           if (step.type === "scroll") {
@@ -1121,6 +1241,8 @@ function registerDesktopAgentIpc({
     heldModifiers.clear();
     scrollRepeat.clear();
     approvals.clearAll("session_reset");
+    actionRunner.abortActiveBatches();
+    decisionService.clearCache();
     const defaultMode =
       desktopPolicyRefusal(getPolicySnapshot()) === "policy_blocked" ? "assist" : "control";
     const resetState = guideOverlay.setMode(defaultMode, { scopedApp: null });
@@ -1138,6 +1260,8 @@ function registerDesktopAgentIpc({
     heldModifiers.clear();
     killswitch.removeAllListeners();
     approvals.clearAll("disposed");
+    actionRunner.abortActiveBatches();
+    decisionService.clearCache();
     desktopExecutor.destroy?.();
     guideOverlay.dispose();
     desktopExecutor.removeAllListeners();
@@ -1160,6 +1284,8 @@ function registerDesktopAgentIpc({
     executor: desktopExecutor,
     approvals,
     guideOverlay,
+    decisionService,
+    actionRunner,
     attachGlobeKeyManager,
     attachWindowsKeyManager,
     resetSession,

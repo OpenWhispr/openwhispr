@@ -436,6 +436,15 @@ class DesktopObserver extends EventEmitter {
       scopedPid: msg.scopedPid || null,
       elementSnapshotId: msg.elementSnapshotId || latestElements?.snapshotId || null,
       holdGeneration: this.holdGeneration,
+      changedTiles: Array.isArray(msg.changedTiles) ? msg.changedTiles : [],
+      lumaGrid:
+        msg.lumaGrid && Array.isArray(msg.lumaGrid.samples)
+          ? {
+              cols: msg.lumaGrid.cols || 16,
+              rows: msg.lumaGrid.rows || 10,
+              samples: msg.lumaGrid.samples,
+            }
+          : null,
       suppressedBusyChurn: busyEval.suppressed,
       busyTiles: busyEval.busyTiles,
     });

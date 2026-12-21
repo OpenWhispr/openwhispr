@@ -650,9 +650,11 @@ function parseDesktopPlan(ndjsonText, options = {}) {
 module.exports = {
   ACTION_TYPES,
   ANNOTATION_TYPES,
+  INTERACTIVE_ELEMENT_ACTIONS,
   MAX_ACTIVE_ANNOTATIONS,
   containsCredentialPrompt,
   sanitizeOverlayText,
+  scaleCoord,
   projectStepToFrame,
   parseDesktopStep,
   parseDesktopPlan,

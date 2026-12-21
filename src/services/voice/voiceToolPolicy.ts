@@ -14,6 +14,16 @@ const GUARDED_WRITES = new Set([
 // A failed write changed nothing, so one retry can't duplicate anything; a
 // second failure ends it so a failing tool can't loop.
 const MAX_RUNS_AFTER_FAILURE = 2;
+const DESKTOP_READ_ONLY_ACTIONS = new Set(["observe", "inspect", "list_routines"]);
+
+function isReadOnlyDesktopCall(toolName: string, args: unknown): boolean {
+  if (toolName !== "desktop_action") return false;
+  const action =
+    args && typeof args === "object" && "action" in args
+      ? (args as { action?: unknown }).action
+      : undefined;
+  return typeof action === "string" && DESKTOP_READ_ONLY_ACTIONS.has(action);
+}
 // The harness plays scripted turns into a real profile, so no write may change it.
 // The model reads it as done: told that nothing changed, it retried with new wording.
 const DRY_RUN_RESULT: ToolResult = {
@@ -60,6 +70,9 @@ function guardRepeats(tool: ToolDefinition): ToolDefinition {
   return {
     ...tool,
     execute: async (args, context) => {
+      if (isReadOnlyDesktopCall(tool.name, args)) {
+        return tool.execute(args, context);
+      }
       const key = stableKey(args);
       let earlier = calls.get(key);
       if (!earlier) return run(key, () => tool.execute(args, context), 1);
@@ -113,13 +126,21 @@ export function adaptToolsForVoice(
   for (const original of registry.getAll()) {
     let tool = original;
     if (!tool.readOnly && dryRunWrites) {
-      tool = { ...tool, execute: async () => DRY_RUN_RESULT };
+      const inner = tool;
+      tool = {
+        ...inner,
+        execute: async (args, context) =>
+          isReadOnlyDesktopCall(inner.name, args) ? inner.execute(args, context) : DRY_RUN_RESULT,
+      };
     }
     if (!tool.readOnly && onWriteRun) {
       const write = tool;
       tool = {
         ...write,
         execute: async (args, context) => {
+          if (isReadOnlyDesktopCall(write.name, args)) {
+            return write.execute(args, context);
+          }
           let ok = false;
           try {
             const result = await write.execute(args, context);

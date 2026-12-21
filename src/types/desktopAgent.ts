@@ -348,6 +348,8 @@ export interface DesktopObservedFrame {
   scopedPid?: number | null;
   elementSnapshotId?: string | null;
   holdGeneration: number;
+  changedTiles?: number[];
+  lumaGrid?: { cols: number; rows: number; samples: number[] } | null;
   suppressedBusyChurn?: boolean;
   busyTiles?: number[];
 }
@@ -397,10 +399,76 @@ export interface DesktopSetModeRequest {
   scopedApp?: string | null;
 }
 
+export interface DesktopPlanTelemetry {
+  captureMs: number;
+  sttMs: number | null;
+  firstStepMs: number | null;
+  safetyCheckMs: number;
+  executionMs: number;
+  endToEndMs: number;
+}
+
+export interface DesktopInspectRegionRequest {
+  rect: DesktopRect;
+  unit?: CoordinateUnit;
+}
+
+export interface DesktopInspectRegionResult {
+  ok: boolean;
+  held?: boolean;
+  reason?: string;
+  frameId?: string;
+  holdGeneration?: number;
+  width?: number;
+  height?: number;
+  cropRect?: DesktopRect;
+  jpegBase64?: string;
+}
+
+export interface DesktopRunPlanRequest {
+  stepsNdjson?: string;
+  steps?: Array<DesktopStep | Record<string, unknown>>;
+  goal?: string;
+  mode?: DesktopControlMode;
+  unit?: CoordinateUnit;
+  scopedApp?: string | null;
+  connectedIds?: string[];
+  calendarConnected?: boolean;
+  sttMs?: number | null;
+  truncated?: boolean;
+  maxSteps?: number;
+  platform?: DesktopPlatform;
+}
+
+export interface DesktopAfterActionState {
+  activeApp: string | null;
+  windowTitle: string | null;
+  focusedElementId: number | null;
+  elementCount: number;
+  elementSummary: string;
+}
+
+export interface DesktopRunPlanResult {
+  ok: boolean;
+  status: string;
+  reason?: string;
+  summary?: string;
+  doneSummary?: string;
+  connectorId?: string | null;
+  inspectCrop?: DesktopInspectRegionResult & { reason?: string };
+  pendingApproval?: DesktopPendingApproval;
+  afterAction?: DesktopAfterActionState;
+  executedSteps: DesktopStep[];
+  verdicts?: StepSafetyVerdict[];
+  telemetry?: DesktopPlanTelemetry;
+}
+
 export interface DesktopAgentBridge {
   evaluateInstant: (request: InstantEvaluateRequest) => Promise<InstantEvaluateResult>;
   openTarget: (request: OpenDesktopTargetRequest) => Promise<OpenDesktopTargetResult>;
   executeStep: (request: DesktopExecuteStepRequest) => Promise<DesktopExecuteStepResult>;
+  runPlan: (request: DesktopRunPlanRequest) => Promise<DesktopRunPlanResult>;
+  inspectRegion: (request: DesktopInspectRegionRequest) => Promise<DesktopInspectRegionResult>;
   confirmApproval: (
     request: DesktopApprovalConfirmRequest
   ) => Promise<DesktopApprovalConfirmResult>;
@@ -457,3 +525,12 @@ export interface DesktopAgentBridge {
     callback: (snapshot: import("../utils/guideHitTest").GuideOverlaySnapshot) => void
   ) => () => void;
 }
+
+export type DesktopGuideOverlayBridge = Pick<
+  DesktopAgentBridge,
+  | "getGuideState"
+  | "setGuideInteractive"
+  | "dismissGuideAnnotation"
+  | "clearGuide"
+  | "onGuideOverlayState"
+>;
