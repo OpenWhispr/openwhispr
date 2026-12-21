@@ -4,7 +4,10 @@ import {
   parseCsv,
   parseTranscriptToSegments,
 } from "./importers/shared/csv.js";
-import { deterministicUuid as namespacedUuid, shortHash } from "./importers/shared/deterministicId.js";
+import {
+  deterministicUuid as namespacedUuid,
+  shortHash,
+} from "./importers/shared/deterministicId.js";
 
 export { normalizeDate, parseCsv, parseTranscriptToSegments };
 

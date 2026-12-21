@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { createEmptyImportBundle } from "../types.js";
 import {
   durationToMs,
+  isPlausibleSpeakerLabel,
   normalizeDate,
   parseAttendees,
   parseCsv,
@@ -81,11 +82,17 @@ for (const folder of Notes.folders()) {
   for (let i = 0; i < ids.length; i++) {
     if (locked[i]) continue;
     const rawBody = String(bodies[i] || "").replace(/<img\\b[^>]*>/gi, "");
+    let createdAt = null;
+    try {
+      if (dates[i] && typeof dates[i].toISOString === "function") {
+        createdAt = dates[i].toISOString();
+      }
+    } catch (_) {}
     out.push({
       id: String(ids[i] || ""),
       title: String(names[i] || ""),
       body: rawBody,
-      createdAt: dates[i] ? dates[i].toISOString() : null,
+      createdAt,
       folderName
     });
   }
@@ -285,14 +292,14 @@ export function parseAquaVoiceText(fileName, text) {
       }
       if (!item || typeof item !== "object") continue;
 
-      if (item.from !== undefined && item.to !== undefined) {
-        const trigger = String(item.from ?? "").trim();
-        const replacement = String(item.to ?? "").trim();
+      const snippetTrigger =
+        item.from ?? item.trigger ?? item.spoken ?? item.find ?? item.original ?? item.shortcut;
+      const snippetReplacement =
+        item.to ?? item.replacement ?? item.written ?? item.replace ?? item.expansion;
+      if (snippetTrigger !== undefined && snippetReplacement !== undefined) {
+        const trigger = String(snippetTrigger ?? "").trim();
+        const replacement = String(snippetReplacement ?? "").trim();
         if (trigger && replacement) rawSnippets.push({ trigger, replacement });
-        continue;
-      }
-      if (item.trigger !== undefined && item.replacement !== undefined) {
-        rawSnippets.push({ trigger: item.trigger, replacement: item.replacement });
         continue;
       }
       if (item.word !== undefined || item.term !== undefined) {
@@ -310,16 +317,22 @@ export function parseAquaVoiceText(fileName, text) {
         const timestamp = normalizeDate(
           item.timestamp ?? item.created_at ?? item.createdAt ?? null
         );
-        const key = String(item.id ?? shortHash(`${timestamp ?? ""}|${cleaned}`));
+        const itemId = String(item.id ?? "").trim();
+        const key = itemId || shortHash(`${timestamp ?? ""}|${cleaned}`);
         const clientTranscriptionId = deterministicUuid("openwhispr-aqua-voice-tx", key);
         if (seenTx.has(clientTranscriptionId)) continue;
         seenTx.add(clientTranscriptionId);
+
+        const audioDurationMs =
+          item.duration_ms != null || item.durationMs != null
+            ? durationToMs(item.duration_ms ?? item.durationMs, "ms")
+            : durationToMs(item.duration);
 
         bundle.transcriptions.push({
           clientTranscriptionId,
           text: cleaned,
           rawText: raw && raw !== cleaned ? raw : null,
-          audioDurationMs: durationToMs(item.duration ?? item.duration_ms),
+          audioDurationMs,
           provider: "import:aqua-voice",
           model: item.model ? String(item.model) : null,
           timestamp,
@@ -362,22 +375,38 @@ export function parseAquaVoiceText(fileName, text) {
 
 export async function importAquaVoiceCli(cliPath) {
   const bundles = [];
-  const commands = [
-    ["dict", "export"],
-    ["replacements", "export"],
-    ["history", "list", "--json"],
+  const commandGroups = [
+    [
+      ["dict", "export", "--format", "json"],
+      ["dict", "export"],
+    ],
+    [
+      ["replacements", "export", "--format", "json"],
+      ["replacements", "export"],
+    ],
+    [["history", "list", "--json"]],
   ];
 
-  for (const args of commands) {
-    try {
-      const { stdout } = await execFileAsync(cliPath, args, {
-        maxBuffer: 25 * 1024 * 1024,
-        timeout: 10_000,
-      });
-      if (!stdout.trim()) continue;
-      bundles.push(parseAquaVoiceText(`${args[0]}.json`, stdout));
-    } catch {
-      // Unauthenticated or unsupported subcommand — skip cleanly.
+  for (const variants of commandGroups) {
+    for (const args of variants) {
+      try {
+        const { stdout } = await execFileAsync(cliPath, args, {
+          maxBuffer: 25 * 1024 * 1024,
+          timeout: 10_000,
+        });
+        const trimmed = stdout.trim();
+        if (!trimmed) continue;
+        const looksJson = trimmed.startsWith("{") || trimmed.startsWith("[");
+        const pseudoName = looksJson
+          ? `${args[0]}.json`
+          : trimmed.includes(",")
+            ? `${args[0]}.csv`
+            : `${args[0]}.txt`;
+        bundles.push(parseAquaVoiceText(pseudoName, trimmed));
+        break;
+      } catch {
+        // Try next flag variant or skip unauthenticated/unsupported subcommand cleanly.
+      }
     }
   }
 
@@ -429,7 +458,14 @@ function formatFirefliesSummary(meeting) {
   const overview = String(summary.overview ?? summary.short_summary ?? "").trim();
   if (overview) sections.push(`## Summary\n\n${overview}`);
 
-  const bullets = String(summary.shorthand_bullet ?? summary.bullet_gist ?? "").trim();
+  const rawBullets = summary.shorthand_bullet ?? summary.bullet_gist;
+  const bullets = Array.isArray(rawBullets)
+    ? rawBullets
+        .map((b) => String(b ?? "").trim())
+        .filter(Boolean)
+        .map((b) => (b.startsWith("-") ? b : `- ${b}`))
+        .join("\n")
+    : String(rawBullets ?? "").trim();
   if (bullets && bullets !== overview) sections.push(`## Key Points\n\n${bullets}`);
 
   const actionItems = Array.isArray(summary.action_items)
@@ -499,14 +535,26 @@ function parseFirefliesMeetingObject(meeting, fallbackTitle, seenIds) {
       }));
   }
   if (participants.length === 0 && meeting.participants) {
-    participants = Array.isArray(meeting.participants)
-      ? parseAttendees(meeting.participants.join(","))
-      : parseAttendees(meeting.participants);
+    if (Array.isArray(meeting.participants)) {
+      const normalized = meeting.participants
+        .map((p) => {
+          if (typeof p === "string") return p;
+          if (p && typeof p === "object") {
+            const name = String(p.displayName ?? p.name ?? "").trim();
+            const email = String(p.email ?? "").trim();
+            return name && email ? `${name} <${email}>` : email || name;
+          }
+          return "";
+        })
+        .filter(Boolean);
+      participants = parseAttendees(normalized.join(","));
+    } else {
+      participants = parseAttendees(meeting.participants);
+    }
   }
 
-  const key = String(
-    meeting.id ?? shortHash(`${title}|${createdAt ?? ""}|${content.slice(0, 120)}`)
-  );
+  const meetingId = String(meeting.id ?? "").trim();
+  const key = meetingId || shortHash(`${title}|${createdAt ?? ""}|${content.slice(0, 120)}`);
   const clientNoteId = deterministicUuid("openwhispr-fireflies", key);
   if (seenIds.has(clientNoteId)) return null;
   seenIds.add(clientNoteId);
@@ -564,11 +612,34 @@ export async function parseFirefliesEntries(entries) {
           .toLowerCase()
           .replace(/[^a-z0-9]/g, "")
       );
+      const titleIdx = headers.findIndex((h) =>
+        ["title", "meeting", "meetingtitle", "name"].includes(h)
+      );
+      const summaryIdx = headers.findIndex((h) => ["summary", "overview", "notes"].includes(h));
+      const dateIdx = headers.findIndex((h) =>
+        ["date", "datestring", "createdat", "created"].includes(h)
+      );
       const speakerIdx = headers.findIndex((h) => ["speaker", "speakername"].includes(h));
       const textIdx = headers.findIndex((h) => ["text", "sentence", "transcript"].includes(h));
       const startIdx = headers.findIndex((h) => ["starttime", "start", "timestamp"].includes(h));
 
-      if (textIdx >= 0) {
+      // Multi-meeting summary/transcript CSV (one meeting per row) vs single-meeting sentence CSV.
+      if (titleIdx >= 0 && speakerIdx === -1 && (summaryIdx >= 0 || textIdx >= 0)) {
+        for (let i = 1; i < rows.length; i += 1) {
+          const row = rows[i];
+          const note = parseFirefliesMeetingObject(
+            {
+              title: (row[titleIdx] ?? "").trim() || `${fileBase} (${i})`,
+              date: dateIdx >= 0 ? row[dateIdx] : null,
+              summary: summaryIdx >= 0 ? row[summaryIdx] : "",
+              transcript: textIdx >= 0 ? row[textIdx] : "",
+            },
+            fileBase,
+            seenIds
+          );
+          if (note) bundle.notes.push(note);
+        }
+      } else if (textIdx >= 0) {
         const anchorMs = Date.now();
         const segments = [];
         for (let i = 1; i < rows.length; i += 1) {
@@ -611,6 +682,7 @@ export async function parseFirefliesEntries(entries) {
         sourceId: "fireflies",
         folderName: "Fireflies",
         fileName: path.posix.basename(rel),
+        sourceKey: rel,
         rawText: buf.toString("utf8"),
       });
       if (note && !seenIds.has(note.clientNoteId)) {
@@ -676,18 +748,24 @@ export async function importFirefliesPaths(selectedPaths) {
 
 // ─── 4. Otter.ai (TXT speaker+timestamp, DOCX, MD, SRT, VTT, ZIP) ───────────
 
-// Matches "Speaker Name  0:05" and single-space "Speaker Name 0:05" (1-4 word speaker label).
-const OTTER_SPEAKER_HEADER_RE = /^([^\n\r]{1,60}?)(?:\s+|\t)(\d{1,2}:\d{2}(?::\d{2})?)$/;
+// Matches "Speaker Name  0:05" (canonical 2+ spaces/tab) and single-space "Speaker Name 0:05".
+const OTTER_SPEAKER_HEADER_RE = /^([^\n\r]{1,60}?)([ \t]+)(\d{1,2}:\d{2}(?::\d{2})?)$/;
 const OTTER_FOOTER_RE = /^\s*Transcribed by https?:\/\/otter\.ai\s*$/gim;
 
 function matchOtterSpeakerHeader(trimmed) {
   const match = trimmed.match(OTTER_SPEAKER_HEADER_RE);
   if (!match) return null;
   const speakerName = match[1].trim();
-  if (!speakerName || speakerName.split(/\s+/).length > 4) return null;
-  // Avoid matching prose ending in a clock time like "Meeting starts at 10:00".
-  if (/\b(?:at|by|until|from|to|around|before|after)$/i.test(speakerName)) return null;
-  const offsetMs = parseClockTimeMs(match[2]);
+  if (!isPlausibleSpeakerLabel(speakerName)) return null;
+  // Avoid matching prose or headings ending in a clock time like "Meeting starts at 10:00" or "Kickoff call 10:00".
+  if (
+    /\b(?:at|by|until|from|to|around|before|after|call|meeting|session|standup|sync)$/i.test(
+      speakerName
+    )
+  ) {
+    return null;
+  }
+  const offsetMs = parseClockTimeMs(match[3]);
   if (offsetMs === null) return null;
   return { speakerName, offsetMs };
 }
@@ -778,6 +856,7 @@ export async function parseOtterEntries(entries) {
         sourceId: "otter",
         folderName: "Otter",
         fileName: `${title}${ext}`,
+        sourceKey: rel,
         rawText: buf.toString("utf8"),
       });
       if (note && !seenIds.has(note.clientNoteId)) {

@@ -148,6 +148,8 @@ export function readDirectoryEntries(
     maxBytes = MAX_ZIP_UNCOMPRESSED_BYTES,
     maxEntries = MAX_ZIP_ENTRIES,
     filter = null,
+    dirFilter = null,
+    sortDirection = "asc",
     truncateOnMaxEntries = false,
     state = { totalBytes: 0, totalEntries: 0 },
   } = {}
@@ -169,7 +171,9 @@ export function readDirectoryEntries(
       return;
     }
 
-    items.sort((a, b) => a.name.localeCompare(b.name));
+    items.sort((a, b) =>
+      sortDirection === "desc" ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)
+    );
     for (const item of items) {
       if (truncated) return;
       if (item.name === ".DS_Store" || item.name === "__MACOSX" || item.name === ".git") continue;
@@ -178,6 +182,7 @@ export function readDirectoryEntries(
       const fullPath = path.join(currentDir, item.name);
 
       if (item.isDirectory()) {
+        if (dirFilter && !dirFilter(rel)) continue;
         walk(fullPath, rel);
         continue;
       }
@@ -196,13 +201,25 @@ export function readDirectoryEntries(
         });
       }
 
-      const stat = fs.statSync(fullPath);
+      let stat;
+      try {
+        stat = fs.statSync(fullPath);
+      } catch {
+        warnings.push({ code: "FILE_UNREADABLE", detail: rel });
+        continue;
+      }
       if (state.totalBytes + stat.size > maxBytes) {
         throw Object.assign(new Error("Directory exceeds maximum import size"), {
           code: "FILE_TOO_LARGE",
         });
       }
-      const buffer = fs.readFileSync(fullPath);
+      let buffer;
+      try {
+        buffer = fs.readFileSync(fullPath);
+      } catch {
+        warnings.push({ code: "FILE_UNREADABLE", detail: rel });
+        continue;
+      }
       state.totalBytes += buffer.length;
       if (state.totalBytes > maxBytes) {
         throw Object.assign(new Error("Directory exceeds maximum import size"), {

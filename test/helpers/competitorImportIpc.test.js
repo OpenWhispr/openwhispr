@@ -97,7 +97,7 @@ test.before(() => {
   target = {
     _unifiedImportPending: null,
     _unifiedImportRequest: 0,
-    _retentionSettings: { localHistoryEnabled: true },
+    _retentionSettings: { dataRetentionEnabled: true },
     databaseManager: {
       activeAccountId: "acct-1",
       getImportedClientNoteIds: () => [],
@@ -125,7 +125,7 @@ test.after(() => {
 
 test("unified importer preview & commit enforces sender ownership and respects entity toggles", async () => {
   target.databaseManager.activeAccountId = "acct-1";
-  target._retentionSettings.localHistoryEnabled = true;
+  target._retentionSettings.dataRetentionEnabled = true;
   dialogResult = { canceled: false, filePaths: [swDir] };
 
   const sender = { once: () => {}, removeListener: () => {} };
@@ -185,9 +185,9 @@ test("importer-commit rejects when activeAccountId changes between preview and c
   assert.equal(commit.error, "ACCOUNT_CHANGED");
 });
 
-test("localHistoryEnabled=false policy suppresses transcriptions in preview and commit", async () => {
+test("dataRetentionEnabled=false policy suppresses transcriptions in preview and commit", async () => {
   target.databaseManager.activeAccountId = "acct-1";
-  target._retentionSettings.localHistoryEnabled = false;
+  target._retentionSettings.dataRetentionEnabled = false;
   const sender = { once: () => {}, removeListener: () => {} };
   const preview = await handlers.get("importer-preview")(
     { sender },
@@ -203,7 +203,24 @@ test("localHistoryEnabled=false policy suppresses transcriptions in preview and 
   );
   assert.equal(commit.success, true);
   assert.equal(committedTxRows.length, 0);
-  target._retentionSettings.localHistoryEnabled = true;
+
+  // A history-only bundle under dataRetentionEnabled=false returns LOCAL_HISTORY_DISABLED instead of an empty preview.
+  const txOnlyDir = path.join(importDir, "sw-tx-only");
+  fs.mkdirSync(path.join(txOnlyDir, "recordings", "rec-only"), { recursive: true });
+  fs.writeFileSync(
+    path.join(txOnlyDir, "recordings", "rec-only", "meta.json"),
+    JSON.stringify({ llmResult: "Only history here.", datetime: "2026-09-01T12:00:00Z" })
+  );
+  dialogResult = { canceled: false, filePaths: [txOnlyDir] };
+  const suppressed = await handlers.get("importer-preview")(
+    { sender },
+    { sourceId: "superwhisper", mode: "pick" }
+  );
+  assert.equal(suppressed.success, false);
+  assert.equal(suppressed.error, "LOCAL_HISTORY_DISABLED");
+
+  dialogResult = { canceled: false, filePaths: [swDir] };
+  target._retentionSettings.dataRetentionEnabled = true;
 });
 
 test("pickDirectory=true passes only openDirectory cleanly without combining openFile", async () => {

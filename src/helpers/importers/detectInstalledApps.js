@@ -83,11 +83,11 @@ export async function getCompetitorCandidatePaths({
   };
 
   const pathDelimiter = platform === "win32" ? ";" : ":";
-  const pathDirs = getEnvPathValue(env).split(pathDelimiter).map(unquotePathEntry).filter(Boolean);
+  const pathDirs = getEnvPathValue(env)
+    .split(pathDelimiter)
+    .map(unquotePathEntry)
+    .filter((dir) => dir && !/aquaproj-aqua/i.test(dir));
   const aquaExe = platform === "win32" ? "aqua.exe" : "aqua";
-  for (const dir of pathDirs) {
-    candidates["aqua-voice"].push(path.join(dir, aquaExe));
-  }
 
   if (platform === "darwin") {
     candidates["aqua-voice"].push(
@@ -96,6 +96,9 @@ export async function getCompetitorCandidatePaths({
       path.join(homeDir, ".local", "bin", "aqua"),
       path.join(homeDir, ".aqua", "bin", "aqua")
     );
+    for (const dir of pathDirs) {
+      candidates["aqua-voice"].push(path.join(dir, aquaExe));
+    }
     candidates["wispr-flow"].push(
       path.join(homeDir, "Library", "Application Support", "Wispr Flow", "flow.sqlite")
     );

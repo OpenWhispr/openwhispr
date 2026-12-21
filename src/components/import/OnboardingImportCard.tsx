@@ -7,9 +7,12 @@ import { useCompetitorImport } from "./useCompetitorImport";
 
 /**
  * Compact, non-blocking switcher prompt shown during onboarding only when a
- * supported competitor (Wispr Flow, Superwhisper, VoiceInk, Aqua Voice, or
- * macOS Text Replacements) is detected locally. Renders nothing for non-switchers.
+ * third-party dictation competitor (Wispr Flow, Superwhisper, VoiceInk, or
+ * Aqua Voice) is detected locally. Excludes built-in macOS Text Replacements so
+ * non-switchers on macOS are not prompted.
  */
+const ONBOARDING_EXCLUDED_SOURCES = new Set(["macos-text-replacements"]);
+
 export default function OnboardingImportCard(): React.ReactElement | null {
   const { t } = useTranslation();
   const [detectedIds, setDetectedIds] = useState<string[]>([]);
@@ -31,7 +34,11 @@ export default function OnboardingImportCard(): React.ReactElement | null {
       ?.importerDetectInstalled?.()
       .then((res) => {
         if (!cancelled && res?.success && Array.isArray(res.detected)) {
-          setDetectedIds(res.detected.map((entry) => entry.sourceId));
+          setDetectedIds(
+            res.detected
+              .map((entry) => entry.sourceId)
+              .filter((id) => !ONBOARDING_EXCLUDED_SOURCES.has(id))
+          );
         }
       })
       .catch(() => {});
@@ -73,7 +80,7 @@ export default function OnboardingImportCard(): React.ReactElement | null {
               {busy ? (
                 <Loader2 className="size-3 animate-spin" />
               ) : done ? (
-                <Check className="size-3 text-emerald-600" />
+                <Check className="size-3 text-green" />
               ) : null}
               <span>
                 {t("settings.competitorImport.quickImport", {
@@ -86,7 +93,11 @@ export default function OnboardingImportCard(): React.ReactElement | null {
           );
         })}
       </div>
-      {errorMessage && <p className="mt-1.5 text-[11px] text-red">{errorMessage}</p>}
+      {errorMessage && (
+        <p role="alert" className="mt-1.5 text-[11px] text-red">
+          {errorMessage}
+        </p>
+      )}
       <ImportPreviewDialog
         state={state}
         rendererPlan={rendererPlan}
@@ -94,6 +105,7 @@ export default function OnboardingImportCard(): React.ReactElement | null {
         onConfirm={() => void confirmImport()}
         onClose={closeDialog}
         contentClassName="z-[70]"
+        overlayClassName="z-[70]"
       />
     </div>
   );

@@ -906,11 +906,7 @@ function SnippetsEditor({
                   {t("dictionary.snippets.new")}
                 </Button>
                 {renderImportDropdown(
-                  <Button
-                    variant="outline"
-                    disabled={importPicking}
-                    className="px-4 font-normal"
-                  >
+                  <Button variant="outline" disabled={importPicking} className="px-4 font-normal">
                     {importPicking ? (
                       <Loader2 size={15} className="animate-spin" />
                     ) : (

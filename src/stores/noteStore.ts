@@ -977,8 +977,29 @@ export async function initializeNotesTree(): Promise<void> {
  * that were already opened earlier in the session.
  */
 export async function reloadNotesAfterImport() {
-  useNoteStore.setState({ notesByContainer: {} });
-  return initializeNotesTree();
+  invalidateKeyedLoadGenerations(containerLoadGenerations);
+  containerLoadsInFlight.clear();
+  const [spaces, folders] = await Promise.all([loadSpaces(), loadFolders()]);
+  const validKeys = new Set<string>([
+    ...spaces.map((s) => spaceContainerKey(s.id)),
+    ...folders.map((f) => folderContainerKey(f.id)),
+  ]);
+  const state = useNoteStore.getState();
+  const keysToReload = new Set<string>();
+  if (state.activeContext) {
+    const activeKey = contextContainerKey(state.activeContext);
+    if (validKeys.has(activeKey)) keysToReload.add(activeKey);
+  }
+  for (const key of state.expandedContainers) {
+    if (validKeys.has(key)) keysToReload.add(key);
+  }
+  for (const key of Object.keys(state.notesByContainer)) {
+    if (validKeys.has(key)) keysToReload.add(key);
+  }
+  if (keysToReload.size === 0) {
+    return initializeNotesTree();
+  }
+  await Promise.all([...keysToReload].map((key) => loadContainerNotes(key)));
 }
 
 export async function initializeNotes(

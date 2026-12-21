@@ -908,3 +908,116 @@ test("Review regression suite: htmlToMarkdown, deletedAt, BLOB ZID, Keep ts=0, O
   assert.match(obsRes.notes[0].content, /if \[\[ \$a \|\| \$b \]\];/);
   assert.match(obsRes.notes[0].content, /See the guide\./);
 });
+
+test("PR audit regression fixes: Gboard v1 columns, explicit ms durations, Notion H1+_all.csv, Fireflies arrays/CSV, Otter preamble, HTML svg, Espanso multi-triggers", async () => {
+  const { durationToMs } = await import("../../src/helpers/importers/shared/csv.js");
+  const { htmlToMarkdown } = await import("../../src/helpers/importers/shared/markdown.js");
+  const { parseGboardDictionaryText } =
+    await import("../../src/helpers/importers/sources/googleImport.js");
+  const { parseNotionEntries } =
+    await import("../../src/helpers/importers/sources/notionImport.js");
+  const { parseAquaVoiceText, parseFirefliesEntries, parseOtterTxt } =
+    await import("../../src/helpers/importers/sources/additionalImporters.js");
+  const { parseGenericFile, parseMacWhisperFile } =
+    await import("../../src/helpers/importers/sources/companionImporters.js");
+
+  // 1. Gboard v1 format: shortcut\tword\tlocale
+  const gboard = parseGboardDictionaryText(
+    "# Gboard Dictionary version:1\nbtw\tby the way\ten-US\n\tKubernetes\ten-US\nsig\tBest regards\ten-GB\n"
+  );
+  assert.deepEqual(gboard.dictionary, ["by the way", "Kubernetes", "Best regards"]);
+  assert.deepEqual(gboard.snippets, [
+    { trigger: "btw", replacement: "by the way" },
+    { trigger: "sig", replacement: "Best regards" },
+  ]);
+
+  // 2. Explicit millisecond duration never multiplied by 1000.
+  assert.equal(durationToMs(4500, "ms"), 4500);
+  const aqua = parseAquaVoiceText(
+    "history.json",
+    JSON.stringify([{ id: "", text: "Short clip", duration_ms: 3200 }])
+  );
+  assert.equal(aqua.transcriptions[0].audioDurationMs, 3200);
+
+  // 3. Notion prefers H1 title, _all.csv over filtered view CSV, and preserves non-wrapper top folders.
+  const notion = parseNotionEntries(
+    new Map([
+      [
+        "Work/Meetings abcdef1234567890abcdef1234567890.csv",
+        Buffer.from("Name,Date\nOld,2025-01-01\n"),
+      ],
+      [
+        "Work/Meetings abcdef1234567890abcdef1234567890_all.csv",
+        Buffer.from("Name,Date,Attendees\nQ4: Roadmap / Launch?,2026-08-12,Alice <a@ex.com>\n"),
+      ],
+      [
+        "Work/Meetings/Q4 Roadmap Launch 11111111111111111111111111111111.md",
+        Buffer.from("# Q4: Roadmap / Launch?\n\nNotes body."),
+      ],
+    ])
+  );
+  assert.equal(notion.notes.length, 1);
+  assert.equal(notion.notes[0].title, "Q4: Roadmap / Launch?");
+  assert.equal(notion.notes[0].subfolderName, "Work / Meetings");
+  assert.equal(notion.notes[0].createdAt, "2026-08-12 00:00:00");
+  assert.equal(JSON.parse(notion.notes[0].participants)[0].email, "a@ex.com");
+
+  // 4. Fireflies array bullets, object participants, and multi-meeting CSV.
+  const ff = await parseFirefliesEntries(
+    new Map([
+      [
+        "call.json",
+        Buffer.from(
+          JSON.stringify({
+            id: "",
+            title: "Design Review",
+            participants: [{ name: "Bob", email: "bob@example.com" }],
+            summary: { overview: "Summary", bullet_gist: ["Point A", "Point B"] },
+          })
+        ),
+      ],
+      [
+        "batch.csv",
+        Buffer.from(
+          "Title,Date,Summary,Transcript\nStandup 1,2026-05-01,Shipped v1,Chad: Ready.\nStandup 2,2026-05-02,Shipped v2,Alex: Live.\n"
+        ),
+      ],
+    ])
+  );
+  assert.equal(ff.notes.length, 3);
+  const design = ff.notes.find((n) => n.title === "Design Review");
+  assert.match(design.content, /- Point A\n- Point B/);
+  assert.equal(JSON.parse(design.participants)[0].email, "bob@example.com");
+
+  // 5. Otter preamble with clock-like headings doesn't split into bogus speakers.
+  const otter = parseOtterTxt("Kickoff call 10:00\nDuration 05:00\n\nAlice  0:02\nHello team.");
+  assert.equal(otter.segments.length, 1);
+  assert.equal(otter.segments[0].speakerName, "Alice");
+  assert.match(otter.content, /Kickoff call 10:00/);
+
+  // 6. htmlToMarkdown strips <svg> contents and empty image-only links.
+  const md = htmlToMarkdown(
+    '<p>Hello</p><svg><title>Icon</title><text>Leak</text></svg><a href="https://ex.com"><img src="x.png"/></a>'
+  );
+  assert.equal(md.markdown, "Hello");
+
+  // 7. Espanso YAML expands all triggers in `triggers` array.
+  const espanso = parseGenericFile(
+    "base.yml",
+    'matches:\n  - triggers: [":hi", ":hello"]\n    replace: "Hello there!"\n'
+  );
+  assert.equal(espanso.snippets.length, 2);
+
+  // 8. MacWhisper JSON with null start uses index fallback instead of 0.
+  const mw = parseMacWhisperFile(
+    "call.json",
+    JSON.stringify({
+      segments: [
+        { start: null, text: "First" },
+        { start: null, text: "Second" },
+      ],
+    })
+  );
+  const mwSegs = JSON.parse(mw.notes[0].transcript);
+  assert.ok(mwSegs[1].timestamp > mwSegs[0].timestamp);
+});

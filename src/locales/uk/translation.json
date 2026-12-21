@@ -96,71 +96,71 @@
       "sources": {
         "wispr-flow": {
           "name": "Wispr Flow",
-          "howTo": "Auto-detects flow.sqlite, or select exported Dictionary (.csv) or Snippets (.json)."
+          "howTo": "Автоматично знаходить flow.sqlite або дозволяє вибрати експортований словник (.csv) чи сніпети (.json)."
         },
         "superwhisper": {
           "name": "Superwhisper",
-          "howTo": "Auto-detects your Superwhisper folder (vocabulary, replacements, modes, and history)."
+          "howTo": "Автоматично знаходить папку Superwhisper (словник, заміни, режими та історію)."
         },
         "voiceink": {
           "name": "VoiceInk",
-          "howTo": "Auto-detects VoiceInk local stores, or select exported JSON/CSV files."
+          "howTo": "Автоматично знаходить локальні бази VoiceInk або дозволяє вибрати експортовані файли JSON/CSV."
         },
         "aqua-voice": {
           "name": "Aqua Voice",
-          "howTo": "Auto-imports via the aqua CLI if installed, or pick exported dictionary/replacements (.json or .csv)."
+          "howTo": "Імпортує автоматично через CLI aqua або з експортованих файлів (.json чи .csv)."
         },
         "macos-text-replacements": {
-          "name": "macOS Text Replacements",
-          "howTo": "Reads Keyboard Text Replacements directly, or import a dragged .plist file."
+          "name": "Заміни тексту macOS",
+          "howTo": "Зчитує заміни тексту клавіатури напряму або імпортує файл .plist."
         },
         "macwhisper": {
           "name": "MacWhisper",
-          "howTo": "Import Global Find & Replace (.json) or exported transcripts (.json, .srt, .vtt, .md)."
+          "howTo": "Імпортуйте глобальні заміни (.json) або експортовані транскрипти (.json, .srt, .vtt, .md)."
         },
         "dragon": {
           "name": "Dragon NaturallySpeaking",
-          "howTo": "Import an exported custom word and phrase list (.txt or .xml)."
+          "howTo": "Імпортуйте експортований список власних слів і фраз (.txt або .xml)."
         },
         "gboard": {
-          "name": "Gboard Personal Dictionary",
-          "howTo": "Import PersonalDictionary.zip or dictionary.txt from Gboard settings."
+          "name": "Особистий словник Gboard",
+          "howTo": "Імпортуйте PersonalDictionary.zip або dictionary.txt із налаштувань Gboard."
         },
         "notion": {
           "name": "Notion",
-          "howTo": "In Notion: Settings → Export → Markdown & CSV (include subpages), then pick the .zip or folder."
+          "howTo": "У Notion: Налаштування → Експорт → Markdown і CSV (включно з підсторінками), потім виберіть .zip або папку."
         },
         "apple-notes": {
           "name": "Apple Notes",
-          "howTo": "Click Quick import to pull directly from the Notes app, or pick exported .md / .html files."
+          "howTo": "Натисніть «Швидкий імпорт» для прямого імпорту з Apple Нотаток або виберіть файли .md / .html."
         },
         "granola": {
           "name": "Granola",
-          "howTo": "In Granola: Settings → Profile → Generate CSV, then pick one or more .csv files."
+          "howTo": "У Granola: Налаштування → Профіль → Створити CSV, потім виберіть один або кілька файлів .csv."
         },
         "fireflies": {
           "name": "Fireflies.ai",
-          "howTo": "Download meetings from Fireflies as .json, .md, .docx, .csv, or .srt (or a .zip batch)."
+          "howTo": "Завантажте зустрічі з Fireflies у форматі .json, .md, .docx, .csv або .srt (чи архів .zip)."
         },
         "otter": {
           "name": "Otter.ai",
-          "howTo": "Export transcripts from Otter as .txt, .docx, or .srt (or a .zip batch) with speakers and timestamps."
+          "howTo": "Експортуйте транскрипти з Otter у .txt, .docx або .srt (чи .zip) зі спікерами й таймкодами."
         },
         "google-keep": {
           "name": "Google Keep",
-          "howTo": "Export Google Keep from Google Takeout, then pick the .zip or extracted Keep folder."
+          "howTo": "Експортуйте Google Keep через Google Takeout і виберіть архів .zip або розпаковану папку."
         },
         "google-docs": {
-          "name": "Google Docs & Meet",
-          "howTo": "Download Docs or Notes by Gemini as .md or .docx (or Google Takeout Drive .zip)."
+          "name": "Google Документи та Meet",
+          "howTo": "Завантажте Документи або нотатки Gemini у .md чи .docx (або архів Drive із Google Takeout)."
         },
         "markdown-folder": {
-          "name": "Obsidian / Markdown Folder",
-          "howTo": "Import an Obsidian vault, Apple Notes Markdown export, or any folder of .md files."
+          "name": "Obsidian / Папка Markdown",
+          "howTo": "Імпортуйте сховище Obsidian, експорт Markdown або будь-яку папку з файлами .md."
         },
         "generic": {
-          "name": "CSV, JSON, or YAML (Other apps)",
-          "howTo": "Works with Willow Voice, Raycast Snippets, Espanso YAML, TextExpander, and Fathom."
+          "name": "CSV, JSON або YAML (Інші програми)",
+          "howTo": "Працює з Willow Voice, Raycast Snippets, Espanso YAML, TextExpander та Fathom."
         }
       },
       "preview": {
@@ -171,9 +171,13 @@
         "newCount": "Нових: {{count}}",
         "duplicates": "Уже є: {{count}}",
         "overLimit": "Понад ліміт: {{count}}",
-        "warnings": "Попереджень форматування: {{count}} (виправлено або пропущено).",
         "confirm": "Імпортувати ({{count}})",
-        "importing": "Імпорт…"
+        "importing": "Імпорт…",
+        "allOverLimit": "Усі нові елементи перевищують поточні ліміти сховища.",
+        "warnings_one": "{{count}} попередження форматування було скориговано або пропущено.",
+        "warnings_few": "{{count}} попередження форматування були скориговані або пропущені.",
+        "warnings_many": "{{count}} попереджень форматування були скориговані або пропущені.",
+        "warnings_other": "{{count}} попереджень форматування були скориговані або пропущені."
       },
       "done": {
         "title": "Імпорт завершено",
@@ -196,7 +200,9 @@
         "UNRECOGNIZED_FORMAT": "Формат файлу не розпізнано для вибраного застосунку.",
         "NO_DATA_ROWS": "У файлі немає рядків даних.",
         "ACCOUNT_CHANGED": "Активний обліковий запис змінився. Спробуйте ще раз.",
-        "generic": "Не вдалося прочитати вибраний файл або папку."
+        "generic": "Не вдалося прочитати дані імпорту. Перевірте дозволи та спробуйте ще раз.",
+        "ACCESS_DENIED": "OpenWhispr не має дозволу на автоматичне читання цієї програми. Надайте доступ у Системних параметрах або виберіть експортований файл вручну.",
+        "LOCAL_HISTORY_DISABLED": "Цей експорт містить лише історію диктування, яку зараз вимкнено в розділі «Конфіденційність і дані»."
       }
     }
   },

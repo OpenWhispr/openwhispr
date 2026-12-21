@@ -237,6 +237,7 @@ export function parseVoiceInkSqlite(db, schema) {
 export async function importVoiceInkPaths(selectedPaths) {
   const bundles = [];
 
+  const warnings = [];
   for (const target of selectedPaths) {
     const stat = fs.statSync(target);
     const storeFiles = stat.isDirectory()
@@ -250,9 +251,14 @@ export async function importVoiceInkPaths(selectedPaths) {
     for (const filePath of storeFiles) {
       const ext = path.extname(filePath).toLowerCase();
       if (ext === ".store" || ext === ".sqlite" || ext === ".sqlite3" || ext === ".db") {
-        bundles.push(
-          await withSqliteSnapshot(filePath, (db, schema) => parseVoiceInkSqlite(db, schema))
-        );
+        try {
+          bundles.push(
+            await withSqliteSnapshot(filePath, (db, schema) => parseVoiceInkSqlite(db, schema))
+          );
+        } catch (err) {
+          if (storeFiles.length === 1) throw err;
+          warnings.push({ code: "SQLITE_SKIPPED", detail: path.basename(filePath) });
+        }
       } else if (ext === ".json" || ext === ".csv") {
         if (fs.statSync(filePath).size > MAX_ZIP_UNCOMPRESSED_BYTES) {
           throw Object.assign(new Error("File too large"), { code: "FILE_TOO_LARGE" });
@@ -264,12 +270,14 @@ export async function importVoiceInkPaths(selectedPaths) {
     }
   }
 
-  return mergeImportBundles("voiceink", bundles, "VoiceInk");
+  const merged = mergeImportBundles("voiceink", bundles, "VoiceInk");
+  merged.warnings.push(...warnings);
+  return merged;
 }
 
 // ─── 3. MacWhisper (Global Find & Replace JSON + Transcript JSON/SRT/VTT/MD) ──
 
-export function parseMacWhisperFile(fileName, text) {
+export function parseMacWhisperFile(fileName, text, sourceKey = fileName) {
   const bundle = createEmptyImportBundle("macwhisper", { folderName: "MacWhisper" });
   const ext = path.extname(fileName).toLowerCase();
 
@@ -291,23 +299,28 @@ export function parseMacWhisperFile(fileName, text) {
       const segments = Array.isArray(parsed.segments)
         ? parsed.segments
             .filter((s) => s && typeof s.text === "string" && s.text.trim())
-            .map((s, idx) => ({
-              text: s.text.trim(),
-              source: "system",
-              timestamp:
-                anchorMs +
-                (Number.isFinite(Number(s.start)) ? Math.round(Number(s.start) * 1000) : idx),
-              ...(Number.isFinite(Number(s.end)) && Number(s.end) > Number(s.start)
-                ? { endTimestamp: anchorMs + Math.round(Number(s.end) * 1000) }
-                : {}),
-              ...(s.speaker
-                ? {
-                    speakerName: String(s.speaker).trim(),
-                    speakerLocked: true,
-                    speakerLockSource: "user",
-                  }
-                : {}),
-            }))
+            .map((s, idx) => {
+              const hasStart =
+                s.start != null && s.start !== "" && Number.isFinite(Number(s.start));
+              const hasEnd = s.end != null && s.end !== "" && Number.isFinite(Number(s.end));
+              const startSec = hasStart ? Number(s.start) : null;
+              const endSec = hasEnd ? Number(s.end) : null;
+              return {
+                text: s.text.trim(),
+                source: "system",
+                timestamp: anchorMs + (startSec != null ? Math.round(startSec * 1000) : idx),
+                ...(endSec != null && startSec != null && endSec > startSec
+                  ? { endTimestamp: anchorMs + Math.round(endSec * 1000) }
+                  : {}),
+                ...(s.speaker
+                  ? {
+                      speakerName: String(s.speaker).trim(),
+                      speakerLocked: true,
+                      speakerLockSource: "user",
+                    }
+                  : {}),
+              };
+            })
         : [];
       const content =
         String(parsed.text ?? "").trim() ||
@@ -316,7 +329,7 @@ export function parseMacWhisperFile(fileName, text) {
           .join("\n\n");
       if (content) {
         const title = path.basename(fileName, ext).trim() || "MacWhisper Transcript";
-        const key = shortHash(`${fileName}|${content.slice(0, 120)}`);
+        const key = shortHash(`${sourceKey}|${content.slice(0, 120)}`);
         bundle.notes.push({
           clientNoteId: deterministicUuid("openwhispr-macwhisper", key),
           sourceFile: `macwhisper:${key}`,
@@ -361,6 +374,7 @@ export function parseMacWhisperFile(fileName, text) {
       sourceId: "macwhisper",
       folderName: "MacWhisper",
       fileName,
+      sourceKey,
       rawText: text,
     });
     if (note) bundle.notes.push(note);
@@ -376,7 +390,7 @@ export async function importMacWhisperFiles(selectedPaths) {
   });
   const bundles = [];
   for (const [rel, buf] of entries.entries()) {
-    bundles.push(parseMacWhisperFile(path.posix.basename(rel), buf.toString("utf8")));
+    bundles.push(parseMacWhisperFile(path.posix.basename(rel), buf.toString("utf8"), rel));
   }
   const merged = mergeImportBundles("macwhisper", bundles, "MacWhisper");
   merged.warnings.push(...warnings);
@@ -500,12 +514,18 @@ export function parseGenericFile(
       : Array.isArray(parsed)
         ? parsed
         : [];
-    const rawSnippets = matches
-      .filter((m) => m && typeof m === "object")
-      .map((m) => ({
-        trigger: m.trigger ?? m.triggers?.[0] ?? "",
-        replacement: m.replace ?? m.replacement ?? "",
-      }));
+    const rawSnippets = [];
+    for (const m of matches) {
+      if (!m || typeof m !== "object") continue;
+      const replacement = m.replace ?? m.replacement ?? "";
+      if (Array.isArray(m.triggers) && m.triggers.length > 0) {
+        for (const trigger of m.triggers) {
+          rawSnippets.push({ trigger: trigger ?? "", replacement });
+        }
+      } else {
+        rawSnippets.push({ trigger: m.trigger ?? "", replacement });
+      }
+    }
     bundle.snippets = sanitizeSnippets(rawSnippets).snippets;
     return bundle;
   }
@@ -571,9 +591,8 @@ export function parseGenericFile(
           const createdAt = normalizeDate(item.date ?? item.created_at ?? item.dateString ?? null);
           const anchorMs = createdAt ? Date.parse(`${createdAt.replace(" ", "T")}Z`) : 0;
           const segments = parseTranscriptToSegments(rawTranscript, anchorMs);
-          const key = String(
-            item.id ?? shortHash(`${title}|${createdAt ?? ""}|${content.slice(0, 80)}`)
-          );
+          const itemId = String(item.id ?? "").trim();
+          const key = itemId || shortHash(`${title}|${createdAt ?? ""}|${content.slice(0, 80)}`);
           bundle.notes.push({
             clientNoteId: deterministicUuid(`openwhispr-${sourceId}`, key),
             sourceFile: `${sourceId}:${key}`,

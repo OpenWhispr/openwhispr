@@ -125,7 +125,9 @@ export function parseWisprFlowSqlite(db, schema) {
           clientTranscriptionId,
           text,
           rawText: asr && asr !== text ? asr : null,
-          audioDurationMs: durCol ? durationToMs(row[durCol]) : null,
+          audioDurationMs: durCol
+            ? durationToMs(row[durCol], /ms$/i.test(durCol) ? "ms" : "auto")
+            : null,
           provider: "import:wispr-flow",
           model: modelCol && row[modelCol] ? String(row[modelCol]).trim() : null,
           timestamp,

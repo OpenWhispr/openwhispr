@@ -96,71 +96,71 @@
       "sources": {
         "wispr-flow": {
           "name": "Wispr Flow",
-          "howTo": "Auto-detects flow.sqlite, or select exported Dictionary (.csv) or Snippets (.json)."
+          "howTo": "自動偵測 flow.sqlite，或選擇匯出的詞典 (.csv) 或片段 (.json)。"
         },
         "superwhisper": {
           "name": "Superwhisper",
-          "howTo": "Auto-detects your Superwhisper folder (vocabulary, replacements, modes, and history)."
+          "howTo": "自動偵測 Superwhisper 資料夾（詞彙、取代項目、模式與紀錄）。"
         },
         "voiceink": {
           "name": "VoiceInk",
-          "howTo": "Auto-detects VoiceInk local stores, or select exported JSON/CSV files."
+          "howTo": "自動偵測 VoiceInk 本機資料庫，或選擇匯出的 JSON/CSV 檔案。"
         },
         "aqua-voice": {
           "name": "Aqua Voice",
-          "howTo": "Auto-imports via the aqua CLI if installed, or pick exported dictionary/replacements (.json or .csv)."
+          "howTo": "已安裝 aqua CLI 時自動匯入，或選擇匯出的詞典／取代檔案 (.json 或 .csv)。"
         },
         "macos-text-replacements": {
-          "name": "macOS Text Replacements",
-          "howTo": "Reads Keyboard Text Replacements directly, or import a dragged .plist file."
+          "name": "macOS 文字取代",
+          "howTo": "直接讀取系統鍵盤文字取代，或匯入拖出的 .plist 檔案。"
         },
         "macwhisper": {
           "name": "MacWhisper",
-          "howTo": "Import Global Find & Replace (.json) or exported transcripts (.json, .srt, .vtt, .md)."
+          "howTo": "匯入全域尋找與取代 (.json) 或匯出的逐字稿 (.json、.srt、.vtt、.md)。"
         },
         "dragon": {
           "name": "Dragon NaturallySpeaking",
-          "howTo": "Import an exported custom word and phrase list (.txt or .xml)."
+          "howTo": "匯入匯出的自訂詞彙與片語清單 (.txt 或 .xml)。"
         },
         "gboard": {
-          "name": "Gboard Personal Dictionary",
-          "howTo": "Import PersonalDictionary.zip or dictionary.txt from Gboard settings."
+          "name": "Gboard 個人字典",
+          "howTo": "匯入從 Gboard 設定匯出的 PersonalDictionary.zip 或 dictionary.txt。"
         },
         "notion": {
           "name": "Notion",
-          "howTo": "In Notion: Settings → Export → Markdown & CSV (include subpages), then pick the .zip or folder."
+          "howTo": "在 Notion 中前往：設定 → 匯出 → Markdown & CSV（包含子頁面），再選擇 .zip 或資料夾。"
         },
         "apple-notes": {
           "name": "Apple Notes",
-          "howTo": "Click Quick import to pull directly from the Notes app, or pick exported .md / .html files."
+          "howTo": "按一下「快速匯入」直接從 Apple 備忘錄讀取，或選擇匯出的 .md / .html 檔案。"
         },
         "granola": {
           "name": "Granola",
-          "howTo": "In Granola: Settings → Profile → Generate CSV, then pick one or more .csv files."
+          "howTo": "在 Granola 中前往：設定 → 個人檔案 → 產生 CSV，再選擇一或多個 .csv 檔案。"
         },
         "fireflies": {
           "name": "Fireflies.ai",
-          "howTo": "Download meetings from Fireflies as .json, .md, .docx, .csv, or .srt (or a .zip batch)."
+          "howTo": "從 Fireflies 下載 .json、.md、.docx、.csv 或 .srt 格式的會議紀錄（或 .zip 壓縮檔）。"
         },
         "otter": {
           "name": "Otter.ai",
-          "howTo": "Export transcripts from Otter as .txt, .docx, or .srt (or a .zip batch) with speakers and timestamps."
+          "howTo": "從 Otter 匯出含講者與時間戳記的 .txt、.docx 或 .srt 逐字稿（或 .zip 壓縮檔）。"
         },
         "google-keep": {
           "name": "Google Keep",
-          "howTo": "Export Google Keep from Google Takeout, then pick the .zip or extracted Keep folder."
+          "howTo": "透過 Google Takeout 匯出 Google Keep，再選擇 .zip 或解壓縮後的 Keep 資料夾。"
         },
         "google-docs": {
-          "name": "Google Docs & Meet",
-          "howTo": "Download Docs or Notes by Gemini as .md or .docx (or Google Takeout Drive .zip)."
+          "name": "Google 文件與 Meet",
+          "howTo": "將 Google 文件或 Gemini 會議筆記下載為 .md 或 .docx（或 Google Takeout Drive .zip）。"
         },
         "markdown-folder": {
-          "name": "Obsidian / Markdown Folder",
-          "howTo": "Import an Obsidian vault, Apple Notes Markdown export, or any folder of .md files."
+          "name": "Obsidian / Markdown 資料夾",
+          "howTo": "匯入 Obsidian 儲存庫、Markdown 匯出資料夾或任何包含 .md 檔案的資料夾。"
         },
         "generic": {
-          "name": "CSV, JSON, or YAML (Other apps)",
-          "howTo": "Works with Willow Voice, Raycast Snippets, Espanso YAML, TextExpander, and Fathom."
+          "name": "CSV、JSON 或 YAML（其他應用程式）",
+          "howTo": "支援 Willow Voice、Raycast Snippets、Espanso YAML、TextExpander 與 Fathom。"
         }
       },
       "preview": {
@@ -171,9 +171,11 @@
         "newCount": "新增 {{count}} 項",
         "duplicates": "已存在 {{count}} 項",
         "overLimit": "超過上限 {{count}} 項",
-        "warnings": "已調整或略過 {{count}} 項格式問題。",
         "confirm": "匯入 {{count}} 項",
-        "importing": "匯入中…"
+        "importing": "匯入中…",
+        "allOverLimit": "所有新項目皆已超出目前的儲存上限。",
+        "warnings_other": "已調整或略過 {{count}} 筆格式警告。",
+        "warnings_one": "已調整或略過 {{count}} 筆格式警告。"
       },
       "done": {
         "title": "匯入完成",
@@ -196,7 +198,9 @@
         "UNRECOGNIZED_FORMAT": "無法辨識所選應用程式的檔案格式。",
         "NO_DATA_ROWS": "檔案僅有標題列，沒有資料列。",
         "ACCOUNT_CHANGED": "使用中的帳號已變更，請重新預覽。",
-        "generic": "無法讀取所選檔案或資料夾，請檢查權限後重試。"
+        "generic": "無法讀取匯入資料。請檢查權限後再試一次。",
+        "ACCESS_DENIED": "OpenWhispr 沒有自動讀取此應用程式的權限。請在系統設定中授權，或手動選擇匯出的檔案。",
+        "LOCAL_HISTORY_DISABLED": "此匯出檔僅包含聽寫紀錄，而「隱私與資料」中目前已停用本機紀錄。"
       }
     }
   },

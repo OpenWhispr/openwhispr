@@ -171,9 +171,11 @@
         "newCount": "{{count}} new",
         "duplicates": "{{count}} already present",
         "overLimit": "{{count}} over limit",
-        "warnings": "{{count}} formatting warnings were adjusted or skipped.",
         "confirm": "Import {{count}}",
-        "importing": "Importing…"
+        "importing": "Importing…",
+        "allOverLimit": "All new items exceed your current storage limits.",
+        "warnings_one": "{{count}} formatting warning was adjusted or skipped.",
+        "warnings_other": "{{count}} formatting warnings were adjusted or skipped."
       },
       "done": {
         "title": "Import complete",
@@ -190,13 +192,15 @@
       },
       "error": {
         "title": "Import failed",
-        "EMPTY_FILE": "No importable items were found in the selected file or folder.",
+        "EMPTY_FILE": "No importable items were found.",
         "FILE_TOO_LARGE": "The selected file or archive is too large to import.",
         "TOO_MANY_FILES": "The selected archive or folder contains too many files.",
         "UNRECOGNIZED_FORMAT": "This file format was not recognized for the chosen app.",
         "NO_DATA_ROWS": "The file has headers but no data rows.",
         "ACCOUNT_CHANGED": "Your active account changed before the import finished. Please preview again.",
-        "generic": "Could not read the selected file or folder. Check permissions and try again."
+        "generic": "Could not read the import data. Check permissions and try again.",
+        "ACCESS_DENIED": "OpenWhispr doesn't have permission to read this app automatically. Grant access in System Settings or choose an exported file manually.",
+        "LOCAL_HISTORY_DISABLED": "This export only contains dictation history, which is currently disabled in Privacy & Data."
       }
     }
   },

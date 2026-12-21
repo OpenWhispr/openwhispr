@@ -1,5 +1,5 @@
 import { load as loadYaml } from "js-yaml";
-import { parseTranscriptToSegments, stripBom } from "./csv.js";
+import { isPlausibleSpeakerLabel, parseTranscriptToSegments, stripBom } from "./csv.js";
 import { deterministicUuid, shortHash } from "./deterministicId.js";
 import { readZipEntries } from "./zip.js";
 
@@ -68,10 +68,29 @@ export function parseMarkdownDocument(rawText) {
   return { frontmatter, titleFromHeading, body: text.trim() };
 }
 
+const BLOCK_ELEMENT_RE = /<(script|style|noscript|svg|object)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi;
+const VOID_ELEMENT_RE = /<(?:img|link|meta|input|source|embed|object|svg)\b[^>]*\/?>/gi;
+const ANY_HTML_TAG_RE = /<[^>]*>/g;
+
+function stripPatternIteratively(value, pattern) {
+  let out = String(value ?? "");
+  let prev;
+  do {
+    prev = out;
+    out = out.replace(pattern, "");
+  } while (out !== prev);
+  return out;
+}
+
+function stripHtmlTags(value) {
+  return stripPatternIteratively(value, ANY_HTML_TAG_RE).replace(/[<>]/g, "");
+}
+
 /**
  * Lightweight zero-dependency HTML -> Markdown conversion for Apple Notes,
- * Google Keep, and Google Docs HTML exports. Strips void/media tags first and
- * anchors tag names so `<img>`/`<blockquote>`/`<link>` never match `<i>`/`<b>`/`<li>`.
+ * Google Keep, and Google Docs HTML exports. Strips block/void media tags
+ * iteratively and anchors tag names so `<img>`/`<blockquote>`/`<link>` never
+ * match `<i>`/`<b>`/`<li>`.
  */
 export function htmlToMarkdown(html) {
   const src = stripBom(html);
@@ -81,25 +100,25 @@ export function htmlToMarkdown(html) {
   const bodyMatch = src.match(/<body(?:\s[^>]*)?>([\s\S]*?)<\/body>/i);
   let out = bodyMatch ? bodyMatch[1] : src;
 
-  // Strip non-text / void tags before inline formatting so tag prefixes never collide.
+  // Strip non-text / void tags iteratively before inline formatting so tag prefixes never collide.
+  out = stripPatternIteratively(out, BLOCK_ELEMENT_RE);
+  out = stripPatternIteratively(out, VOID_ELEMENT_RE);
   out = out
-    .replace(/<(script|style|noscript)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi, "")
-    .replace(/<(?:img|link|meta|input|source|embed|object|svg)\b[^>]*\/?>/gi, "")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<hr\s*\/?>/gi, "\n---\n")
     .replace(/<h([1-6])(?:\s[^>]*)?>([\s\S]*?)<\/h\1>/gi, (_m, level, inner) => {
       return `\n${"#".repeat(Number(level))} ${inner.trim()}\n\n`;
     })
-    .replace(
-      /<a(?:\s[^>]*)?\shref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
-      (_m, href, label) => `[${label.trim()}](${href})`
-    )
+    .replace(/<a(?:\s[^>]*)?\shref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href, label) => {
+      const cleanLabel = stripHtmlTags(label).trim();
+      return cleanLabel ? `[${cleanLabel}](${href})` : "";
+    })
     .replace(/<(strong|b)(?:\s[^>]*)?>([^<]*(?:<(?!\/\1>)[^<]*)*)<\/\1>/gi, "**$2**")
     .replace(/<(em|i)(?:\s[^>]*)?>([^<]*(?:<(?!\/\1>)[^<]*)*)<\/\1>/gi, "*$2*")
     .replace(/<code(?:\s[^>]*)?>([^<]*(?:<(?!\/code>)[^<]*)*)<\/code>/gi, "`$1`")
     .replace(/<li(?:\s[^>]*)?>([\s\S]*?)<\/li>/gi, (_m, inner) => `- ${inner.trim()}\n`)
-    .replace(/<\/(p|div|section|article|blockquote|ul|ol|tr)>/gi, "\n\n")
-    .replace(/<[^>]+>/g, "");
+    .replace(/<\/(p|div|section|article|blockquote|ul|ol|tr)>/gi, "\n\n");
+  out = stripHtmlTags(out);
 
   const markdown = decodeHtmlEntities(out)
     .replace(/\r\n?/g, "\n")
@@ -132,7 +151,8 @@ export async function extractDocxToMarkdown(buffer) {
     const isListItem = /<w:numPr\b/.test(para);
 
     const textParts = [];
-    const tokenRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:br\b[^>]*\/>/g;
+    // Exclude self-closing <w:t/> so raw OOXML between tokens is never consumed.
+    const tokenRe = /<w:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:br\b[^>]*\/>/g;
     let token;
     while ((token = tokenRe.exec(para)) !== null) {
       if (token[1] !== undefined) {
@@ -229,7 +249,7 @@ export function parseClockTimeMs(raw) {
 
 const CUE_TIME_RE =
   /^(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3})/;
-const VTT_VOICE_TAG_RE = /^<v(?:\.[^>\s]+)*\s+([^>]+)>([\s\S]*?)(?:<\/v>)?$/i;
+const VTT_VOICE_TAG_RE = /^<v(?:\.[^>.\s]+)*[ \t]+([^>]+)>([\s\S]*?)(?:<\/v>)?$/i;
 
 /**
  * Parse `.srt` or `.vtt` caption files into OpenWhispr `notes.transcript` segments
@@ -267,11 +287,11 @@ export function parseSrtOrVtt(rawText, anchorMs = Date.now()) {
     const vttVoice = rawCue.match(VTT_VOICE_TAG_RE);
     if (vttVoice) {
       speakerName = vttVoice[1].trim();
-      cueText = vttVoice[2].replace(/<[^>]+>/g, "").trim();
+      cueText = stripHtmlTags(vttVoice[2]).trim();
     } else {
-      cueText = rawCue.replace(/<[^>]+>/g, "").trim();
+      cueText = stripHtmlTags(rawCue).trim();
       const speakerMatch = cueText.match(/^([^:\n]{1,40}):\s+(\S.*)$/);
-      if (speakerMatch && speakerMatch[1].trim().split(/\s+/).length <= 4) {
+      if (speakerMatch && isPlausibleSpeakerLabel(speakerMatch[1])) {
         speakerName = speakerMatch[1].trim();
         cueText = speakerMatch[2].trim();
       }
@@ -300,14 +320,14 @@ export function parseSrtOrVtt(rawText, anchorMs = Date.now()) {
 /**
  * Shared builder for `.srt`/`.vtt` transcript files into a meeting note row.
  */
-export function buildTranscriptNoteRow({ sourceId, folderName, fileName, rawText }) {
+export function buildTranscriptNoteRow({ sourceId, folderName, fileName, sourceKey, rawText }) {
   const segments = parseSrtOrVtt(rawText, Date.now());
   if (segments.length === 0) return null;
   const title = fileName.replace(/\.(srt|vtt)$/i, "").trim() || "Transcript";
   const content = segments
     .map((s) => (s.speakerName ? `**${s.speakerName}:** ${s.text}` : s.text))
     .join("\n\n");
-  const key = shortHash(`${fileName}|${content.slice(0, 120)}`);
+  const key = shortHash(`${sourceKey || fileName}|${content.slice(0, 120)}`);
   return {
     clientNoteId: deterministicUuid(`openwhispr-${sourceId}`, key),
     sourceFile: `${sourceId}:${key}`,

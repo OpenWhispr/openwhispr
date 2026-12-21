@@ -254,11 +254,19 @@ export function parseSuperwhisperEntries(entries) {
     const timestamp = normalizeDate(meta.datetime ?? meta.createdAt ?? meta.timestamp ?? null);
     const model = String(meta.modelName ?? meta.voiceModel ?? meta.model ?? "").trim() || null;
 
+    const rawDur = meta.durationMs ?? meta.duration_ms ?? meta.duration ?? meta.audioDuration;
+    const durUnit =
+      meta.durationMs != null || meta.duration_ms != null
+        ? "ms"
+        : typeof rawDur === "number" && Number.isInteger(rawDur) && rawDur >= 100
+          ? "ms"
+          : "auto";
+
     bundle.transcriptions.push({
       clientTranscriptionId,
       text,
       rawText: rawCandidate && rawCandidate !== text ? rawCandidate : null,
-      audioDurationMs: durationToMs(meta.duration ?? meta.audioDuration),
+      audioDurationMs: durationToMs(rawDur, durUnit),
       provider: "import:superwhisper",
       model,
       timestamp,
@@ -290,12 +298,15 @@ export function parseSuperwhisperEntries(entries) {
  */
 export function importSuperwhisperFolder(folderPath) {
   const { entries: configEntries, warnings: configWarnings } = readDirectoryEntries(folderPath, {
+    dirFilter: (rel) => !/(^|\/)(recordings|models)$/i.test(rel),
     filter: (rel) => rel.toLowerCase().endsWith(".json") && !/(^|\/)recordings\//i.test(rel),
   });
   const { entries: recordingEntries, warnings: recordingWarnings } = readDirectoryEntries(
     folderPath,
     {
+      dirFilter: (rel) => /(^|\/)recordings(\/[^/]+)?$/i.test(rel),
       filter: (rel) => /(^|\/)recordings\/[^/]+\/meta\.json$/i.test(rel),
+      sortDirection: "desc",
       truncateOnMaxEntries: true,
     }
   );

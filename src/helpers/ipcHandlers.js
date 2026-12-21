@@ -1192,6 +1192,8 @@ class IPCHandlers {
     this._retentionSettingsSynced = false;
     this._granolaImportPending = null;
     this._granolaImportRequest = 0;
+    this._unifiedImportPending = null;
+    this._unifiedImportRequest = 0;
     this._analyticsHistoryBackfillPromise = null;
     this.speakerDiarizationEnabled = true;
     // Default for the saved process-detection toggle. The engine keeps both detectors
@@ -22105,11 +22107,8 @@ class IPCHandlers {
               : await runImporterForPaths(sourceId, selectedPaths);
         } catch (parseError) {
           if (isStale()) return { canceled: true };
-          if (
-            mode === "auto" &&
-            (parseError?.code === "EACCES" || parseError?.code === "EPERM")
-          ) {
-            return { canceled: false, success: false, needsPicker: true, error: "ACCESS_DENIED" };
+          if (mode === "auto" && (parseError?.code === "EACCES" || parseError?.code === "EPERM")) {
+            return { canceled: false, success: false, error: "ACCESS_DENIED" };
           }
           const knownCodes = new Set([
             "EMPTY_FILE",
@@ -22133,12 +22132,16 @@ class IPCHandlers {
         }
 
         if (isStale()) return { canceled: true };
-        if (isBundleEmpty(bundle)) {
+        const localHistoryDisabled = this._retentionSettings?.dataRetentionEnabled === false;
+        const effectiveTranscriptions = localHistoryDisabled ? [] : bundle.transcriptions;
+
+        const effectiveBundle = { ...bundle, transcriptions: effectiveTranscriptions };
+        if (isBundleEmpty(effectiveBundle)) {
+          if (localHistoryDisabled && bundle.transcriptions.length > 0) {
+            return { canceled: false, success: false, error: "LOCAL_HISTORY_DISABLED" };
+          }
           return { canceled: false, success: false, error: "EMPTY_FILE" };
         }
-
-        const localHistoryDisabled = this._retentionSettings?.localHistoryEnabled === false;
-        const effectiveTranscriptions = localHistoryDisabled ? [] : bundle.transcriptions;
 
         const existingNoteIds =
           bundle.notes.length > 0
@@ -22171,12 +22174,20 @@ class IPCHandlers {
           dispose: () => sender?.removeListener?.("destroyed", onDestroyed),
         };
 
+        const formattedSourceLabel =
+          directAutoLabel ||
+          (selectedPaths.length > 3
+            ? `${selectedPaths
+                .slice(0, 2)
+                .map((p) => path.basename(p))
+                .join(", ")} (+${selectedPaths.length - 2})`
+            : selectedPaths.map((p) => path.basename(p)).join(", "));
+
         return {
           canceled: false,
           success: true,
           sourceId,
-          sourceLabel:
-            directAutoLabel || selectedPaths.map((p) => path.basename(p)).join(", "),
+          sourceLabel: formattedSourceLabel,
           counts: {
             dictionary: {
               total: bundle.dictionary.length,
@@ -22241,7 +22252,7 @@ class IPCHandlers {
 
       const { bundle, sourceId } = pending;
       const include = (key) => selection?.[key] !== false;
-      const localHistoryDisabled = this._retentionSettings?.localHistoryEnabled === false;
+      const localHistoryDisabled = this._retentionSettings?.dataRetentionEnabled === false;
 
       try {
         let notesResult = { imported: 0, skipped: 0, errors: [] };
@@ -22281,7 +22292,11 @@ class IPCHandlers {
         }
 
         let txResult = { imported: 0, skipped: 0, errors: [] };
-        if (!localHistoryDisabled && include("transcriptions") && bundle.transcriptions.length > 0) {
+        if (
+          !localHistoryDisabled &&
+          include("transcriptions") &&
+          bundle.transcriptions.length > 0
+        ) {
           txResult = this.databaseManager.importTranscriptions(bundle.transcriptions);
           if (txResult.errors?.length > 0) {
             debugLogger.warn(

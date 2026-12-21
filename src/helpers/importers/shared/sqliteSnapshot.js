@@ -26,7 +26,31 @@ export function sqliteIdToString(value) {
  * immediately enforce `PRAGMA query_only = ON`, invoke `callback(db, schema)`,
  * and clean up unconditionally. Never locks or mutates the competitor's live DB.
  */
+// Above 512 MB (e.g. multi-GB Wispr Flow DBs with raw WAV BLOBs), open read-only
+// directly instead of copying gigabytes into os.tmpdir().
+const MAX_SQLITE_SNAPSHOT_COPY_BYTES = 512 * 1024 * 1024;
+
 export async function withSqliteSnapshot(dbFilePath, callback) {
+  const Database = require("better-sqlite3");
+  const stat = await fsp.stat(dbFilePath);
+
+  if (stat.size > MAX_SQLITE_SNAPSHOT_COPY_BYTES) {
+    let db = null;
+    try {
+      db = new Database(dbFilePath, { readonly: true, fileMustExist: true });
+      db.pragma("query_only = ON");
+      db.pragma("busy_timeout = 2000");
+      const schema = inspectSqliteSchema(db);
+      return await callback(db, schema);
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // Best-effort close.
+      }
+    }
+  }
+
   const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), "openwhispr-import-sqlite-"));
   const baseName = path.basename(dbFilePath);
   const snapshotPath = path.join(tempDir, baseName);
@@ -43,7 +67,6 @@ export async function withSqliteSnapshot(dbFilePath, callback) {
       }
     }
 
-    const Database = require("better-sqlite3");
     // Open disposable temp copy without readonly so SQLite can recover -wal and rebuild -shm.
     db = new Database(snapshotPath, { fileMustExist: true });
     db.pragma("query_only = ON");

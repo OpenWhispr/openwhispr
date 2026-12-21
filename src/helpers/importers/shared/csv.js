@@ -14,10 +14,12 @@ export function parseJsonText(text) {
   return JSON.parse(stripBom(text));
 }
 
-export function durationToMs(raw) {
+export function durationToMs(raw, unit = "auto") {
   if (raw == null || raw === "") return null;
   const num = Number(raw);
   if (!Number.isFinite(num) || num <= 0) return null;
+  if (unit === "ms") return Math.round(num);
+  if (unit === "s") return Math.round(num * 1000);
   // Seconds vs already-milliseconds (> 6 hours in seconds -> treat as ms).
   return num > 21_600 ? Math.round(num) : Math.round(num * 1000);
 }
@@ -163,6 +165,17 @@ const TRAILING_BRACKET_SPEAKER_RE =
 const SPEAKER_LINE_RATIO = 0.6;
 const SPEAKER_NAME_MAX_WORDS = 4;
 
+const NON_SPEAKER_LABEL_RE =
+  /^(?:https?|ftp|mailto|note|notes|tip|warning|caution|important|summary|todo|action\s+items?|step\s+\d+|duration|date|time|subject|topic|agenda|status|update|link|url|file|source|example|output|input)$/i;
+
+export function isPlausibleSpeakerLabel(label) {
+  const speakerName = String(label ?? "").trim();
+  if (!speakerName || speakerName.split(/\s+/).length > SPEAKER_NAME_MAX_WORDS) return false;
+  if (/^\d{1,2}(:\d{2})?$/.test(speakerName)) return false;
+  if (NON_SPEAKER_LABEL_RE.test(speakerName)) return false;
+  return true;
+}
+
 const matchSpeakerLine = (line) => {
   const match =
     line.match(BRACKET_TIMESTAMP_SPEAKER_RE) ||
@@ -170,9 +183,7 @@ const matchSpeakerLine = (line) => {
     line.match(SPEAKER_LINE_RE);
   if (!match) return null;
   const speakerName = match[1].trim();
-  if (!speakerName || speakerName.split(/\s+/).length > SPEAKER_NAME_MAX_WORDS) return null;
-  // Avoid mistaking URLs ("https://...") or time strings ("12:30: ...") for speakers.
-  if (/^\d{1,2}(:\d{2})?$/.test(speakerName)) return null;
+  if (!isPlausibleSpeakerLabel(speakerName)) return null;
   return { speakerName, text: match[2].trim() };
 };
 

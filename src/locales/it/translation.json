@@ -96,71 +96,71 @@
       "sources": {
         "wispr-flow": {
           "name": "Wispr Flow",
-          "howTo": "Auto-detects flow.sqlite, or select exported Dictionary (.csv) or Snippets (.json)."
+          "howTo": "Rileva automaticamente flow.sqlite oppure seleziona Dizionario (.csv) o Snippet (.json) esportati."
         },
         "superwhisper": {
           "name": "Superwhisper",
-          "howTo": "Auto-detects your Superwhisper folder (vocabulary, replacements, modes, and history)."
+          "howTo": "Rileva automaticamente la cartella Superwhisper (vocabolario, sostituzioni, modalità e cronologia)."
         },
         "voiceink": {
           "name": "VoiceInk",
-          "howTo": "Auto-detects VoiceInk local stores, or select exported JSON/CSV files."
+          "howTo": "Rileva automaticamente gli archivi locali VoiceInk o scegli file JSON/CSV esportati."
         },
         "aqua-voice": {
           "name": "Aqua Voice",
-          "howTo": "Auto-imports via the aqua CLI if installed, or pick exported dictionary/replacements (.json or .csv)."
+          "howTo": "Importa automaticamente tramite la CLI aqua o scegli dizionario/sostituzioni esportati (.json o .csv)."
         },
         "macos-text-replacements": {
-          "name": "macOS Text Replacements",
-          "howTo": "Reads Keyboard Text Replacements directly, or import a dragged .plist file."
+          "name": "Sostituzioni testo macOS",
+          "howTo": "Legge direttamente le sostituzioni testo della tastiera o importa un file .plist."
         },
         "macwhisper": {
           "name": "MacWhisper",
-          "howTo": "Import Global Find & Replace (.json) or exported transcripts (.json, .srt, .vtt, .md)."
+          "howTo": "Importa Trova e sostituisci globale (.json) o trascrizioni esportate (.json, .srt, .vtt, .md)."
         },
         "dragon": {
           "name": "Dragon NaturallySpeaking",
-          "howTo": "Import an exported custom word and phrase list (.txt or .xml)."
+          "howTo": "Importa un elenco personalizzato di parole e frasi esportato (.txt o .xml)."
         },
         "gboard": {
-          "name": "Gboard Personal Dictionary",
-          "howTo": "Import PersonalDictionary.zip or dictionary.txt from Gboard settings."
+          "name": "Dizionario personale Gboard",
+          "howTo": "Importa PersonalDictionary.zip o dictionary.txt dalle impostazioni di Gboard."
         },
         "notion": {
           "name": "Notion",
-          "howTo": "In Notion: Settings → Export → Markdown & CSV (include subpages), then pick the .zip or folder."
+          "howTo": "In Notion: Impostazioni → Esporta → Markdown e CSV (includi sottopagine), poi seleziona il .zip o la cartella."
         },
         "apple-notes": {
           "name": "Apple Notes",
-          "howTo": "Click Quick import to pull directly from the Notes app, or pick exported .md / .html files."
+          "howTo": "Fai clic su Importazione rapida per importare da Note di Apple o scegli file .md / .html esportati."
         },
         "granola": {
           "name": "Granola",
-          "howTo": "In Granola: Settings → Profile → Generate CSV, then pick one or more .csv files."
+          "howTo": "In Granola: Impostazioni → Profilo → Genera CSV, poi seleziona uno o più file .csv."
         },
         "fireflies": {
           "name": "Fireflies.ai",
-          "howTo": "Download meetings from Fireflies as .json, .md, .docx, .csv, or .srt (or a .zip batch)."
+          "howTo": "Scarica le riunioni da Fireflies in .json, .md, .docx, .csv o .srt (oppure un archivio .zip)."
         },
         "otter": {
           "name": "Otter.ai",
-          "howTo": "Export transcripts from Otter as .txt, .docx, or .srt (or a .zip batch) with speakers and timestamps."
+          "howTo": "Esporta le trascrizioni da Otter in .txt, .docx o .srt (o .zip) con relatori e timestamp."
         },
         "google-keep": {
           "name": "Google Keep",
-          "howTo": "Export Google Keep from Google Takeout, then pick the .zip or extracted Keep folder."
+          "howTo": "Esporta Google Keep da Google Takeout, poi seleziona il .zip o la cartella estratta."
         },
         "google-docs": {
-          "name": "Google Docs & Meet",
-          "howTo": "Download Docs or Notes by Gemini as .md or .docx (or Google Takeout Drive .zip)."
+          "name": "Google Docs e Meet",
+          "howTo": "Scarica Docs o Note di Gemini come .md o .docx (oppure lo .zip Drive di Google Takeout)."
         },
         "markdown-folder": {
-          "name": "Obsidian / Markdown Folder",
-          "howTo": "Import an Obsidian vault, Apple Notes Markdown export, or any folder of .md files."
+          "name": "Obsidian / Cartella Markdown",
+          "howTo": "Importa un vault Obsidian, un'esportazione Markdown o qualsiasi cartella di file .md."
         },
         "generic": {
-          "name": "CSV, JSON, or YAML (Other apps)",
-          "howTo": "Works with Willow Voice, Raycast Snippets, Espanso YAML, TextExpander, and Fathom."
+          "name": "CSV, JSON o YAML (Altre app)",
+          "howTo": "Funziona con Willow Voice, Raycast Snippets, Espanso YAML, TextExpander e Fathom."
         }
       },
       "preview": {
@@ -171,9 +171,11 @@
         "newCount": "{{count}} nuovi",
         "duplicates": "{{count}} già presenti",
         "overLimit": "{{count}} oltre il limite",
-        "warnings": "{{count}} avvisi di formattazione corretti o saltati.",
         "confirm": "Importa {{count}}",
-        "importing": "Importazione…"
+        "importing": "Importazione…",
+        "allOverLimit": "Tutti i nuovi elementi superano i limiti di archiviazione attuali.",
+        "warnings_one": "{{count}} avviso di formattazione è stato adattato o saltato.",
+        "warnings_other": "{{count}} avvisi di formattazione sono stati adattati o saltati."
       },
       "done": {
         "title": "Importazione completata",
@@ -196,7 +198,9 @@
         "UNRECOGNIZED_FORMAT": "Formato file non riconosciuto per l’app scelta.",
         "NO_DATA_ROWS": "Il file contiene solo intestazioni.",
         "ACCOUNT_CHANGED": "L’account attivo è cambiato. Riprova l’anteprima.",
-        "generic": "Impossibile leggere il file o la cartella selezionata."
+        "generic": "Impossibile leggere i dati di importazione. Controlla i permessi e riprova.",
+        "ACCESS_DENIED": "OpenWhispr non ha il permesso di leggere automaticamente questa app. Concedi l'accesso nelle Impostazioni di Sistema o scegli manualmente un file esportato.",
+        "LOCAL_HISTORY_DISABLED": "Questa esportazione contiene solo la cronologia di dettatura, al momento disattivata in Privacy e dati."
       }
     }
   },

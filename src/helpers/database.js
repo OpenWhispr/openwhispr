@@ -6052,7 +6052,30 @@ class DatabaseManager {
                  AND ${folderScope.sql}`
             )
             .get(cleanName, spaceId, ...folderScope.params);
-          resolvedId = existing?.id ?? this.createFolder(cleanName, spaceId)?.folder?.id ?? null;
+          resolvedId = existing?.id ?? null;
+          if (resolvedId == null) {
+            const created = this.createFolder(cleanName, spaceId);
+            if (created?.success && created.folder?.id != null) {
+              resolvedId = created.folder.id;
+            } else {
+              // Name collision with an existing subfolder in the same space: namespace root.
+              const fallbackName = Array.from(`${cleanName} (Imported)`)
+                .slice(0, 100)
+                .join("")
+                .trim();
+              const existingFallback = this.db
+                .prepare(
+                  `SELECT id FROM folders
+                   WHERE name = ? AND space_id = ? AND parent_folder_id IS NULL AND deleted_at IS NULL
+                     AND ${folderScope.sql}`
+                )
+                .get(fallbackName, spaceId, ...folderScope.params);
+              resolvedId =
+                existingFallback?.id ??
+                this.createFolder(fallbackName, spaceId)?.folder?.id ??
+                null;
+            }
+          }
         } catch (folderError) {
           debugLogger.error(
             "Import folder resolution failed; importing without a folder",
@@ -6105,7 +6128,7 @@ class DatabaseManager {
               resolvedId = created.folder.id;
             } else {
               // Name collision with another folder or reserved name: namespace under root.
-              const prefixed = `${rootName} - ${subName}`.slice(0, 100).trim();
+              const prefixed = Array.from(`${rootName} - ${subName}`).slice(0, 100).join("").trim();
               const existingPrefixed = this.db
                 .prepare(
                   `SELECT id FROM folders
@@ -6245,7 +6268,7 @@ class DatabaseManager {
                 ? row.provider
                 : "import:external";
             const normalizedTs = row.timestamp
-              ? toDbTimestamp(row.timestamp)?.replace(/(?:\.000)?Z$/, "") ?? null
+              ? (toDbTimestamp(row.timestamp)?.replace(/(?:\.000)?Z$/, "") ?? null)
               : null;
             const result = insert.run(
               row.clientTranscriptionId,
@@ -6287,13 +6310,12 @@ class DatabaseManager {
       for (let i = 0; i < ids.length; i += 500) {
         const chunk = ids.slice(i, i + 500);
         const placeholders = chunk.map(() => "?").join(",");
-        for (const value of this.db
+        for (const row of this.db
           .prepare(
             `SELECT client_transcription_id FROM transcriptions WHERE client_transcription_id IN (${placeholders})`
           )
-          .pluck()
           .all(...chunk)) {
-          stored.add(value);
+          stored.add(row.client_transcription_id);
         }
       }
       return ids.filter((id) => stored.has(id));
@@ -6313,11 +6335,10 @@ class DatabaseManager {
     for (let i = 0; i < values.length; i += 500) {
       const chunk = values.slice(i, i + 500);
       const placeholders = chunk.map(() => "?").join(",");
-      for (const value of this.db
+      for (const row of this.db
         .prepare(`SELECT ${column} FROM notes WHERE ${column} IN (${placeholders})`)
-        .pluck()
         .all(...chunk)) {
-        stored.add(value);
+        stored.add(row[column]);
       }
     }
     return stored;

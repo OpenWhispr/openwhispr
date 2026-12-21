@@ -22,6 +22,7 @@ interface ImportPreviewDialogProps {
   onClose: () => void;
   /** Optional z-index override (e.g. `z-[70]` above onboarding window chrome). */
   contentClassName?: string;
+  overlayClassName?: string;
 }
 
 interface EntityRowInfo {
@@ -39,6 +40,7 @@ export default function ImportPreviewDialog({
   onConfirm,
   onClose,
   contentClassName,
+  overlayClassName,
 }: ImportPreviewDialogProps): React.ReactElement {
   const { t } = useTranslation();
 
@@ -147,6 +149,7 @@ export default function ImportPreviewDialog({
     }
 
     const totalAvailableNew = rows.reduce((sum, row) => sum + row.newCount, 0);
+    const totalOverLimit = rows.reduce((sum, row) => sum + row.overLimitCount, 0);
     const totalSelectedNew = rows.reduce(
       (sum, row) => sum + (selection[row.key] ? row.newCount : 0),
       0
@@ -154,7 +157,9 @@ export default function ImportPreviewDialog({
 
     const descriptionText =
       totalAvailableNew === 0
-        ? t("settings.competitorImport.preview.nothingNew")
+        ? totalOverLimit > 0
+          ? t("settings.competitorImport.preview.allOverLimit")
+          : t("settings.competitorImport.preview.nothingNew")
         : totalSelectedNew === 0
           ? t("settings.competitorImport.preview.selectAtLeastOne")
           : t("settings.competitorImport.preview.description", {
@@ -163,15 +168,17 @@ export default function ImportPreviewDialog({
 
     body = (
       <>
-        <DialogHeader>
-          <DialogTitle>
+        <DialogHeader className="min-w-0 pe-8">
+          <DialogTitle className="break-words">
             {t("settings.competitorImport.preview.title", {
               source: t(`settings.competitorImport.sources.${preview.sourceId}.name`, {
                 defaultValue: preview.sourceId,
               }),
             })}
           </DialogTitle>
-          <DialogDescription>{descriptionText}</DialogDescription>
+          <DialogDescription className="line-clamp-2 break-words">
+            {descriptionText}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="max-h-[55vh] space-y-2 overflow-y-auto py-1">
@@ -185,7 +192,7 @@ export default function ImportPreviewDialog({
                 aria-checked={checked}
                 disabled={importing || row.newCount === 0}
                 onClick={() => onToggleEntity(row.key)}
-                className="flex w-full items-start gap-2.5 rounded-lg border border-default/70 bg-surface-secondary/35 px-3 py-2 text-start transition-colors hover:bg-surface-secondary/60 disabled:cursor-default disabled:opacity-60"
+                className="flex w-full items-start gap-2.5 rounded-lg border border-default/70 bg-surface-secondary/35 px-3 py-2 text-start transition-colors hover:bg-surface-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default disabled:opacity-60"
               >
                 <span
                   aria-hidden="true"
@@ -282,6 +289,7 @@ export default function ImportPreviewDialog({
         onPointerDownOutside={(event) => {
           if (importing) event.preventDefault();
         }}
+        overlayClassName={overlayClassName}
         className={cn("sm:max-w-md", contentClassName)}
       >
         {body}

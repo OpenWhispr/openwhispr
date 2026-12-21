@@ -96,71 +96,71 @@
       "sources": {
         "wispr-flow": {
           "name": "Wispr Flow",
-          "howTo": "Auto-detects flow.sqlite, or select exported Dictionary (.csv) or Snippets (.json)."
+          "howTo": "flow.sqlite を自動検出するか、エクスポートした辞書 (.csv) またはスニペット (.json) を選択します。"
         },
         "superwhisper": {
           "name": "Superwhisper",
-          "howTo": "Auto-detects your Superwhisper folder (vocabulary, replacements, modes, and history)."
+          "howTo": "Superwhisper フォルダ（単語、置換、モード、履歴）を自動検出します。"
         },
         "voiceink": {
           "name": "VoiceInk",
-          "howTo": "Auto-detects VoiceInk local stores, or select exported JSON/CSV files."
+          "howTo": "VoiceInk のローカルストアを自動検出するか、エクスポートした JSON/CSV ファイルを選択します。"
         },
         "aqua-voice": {
           "name": "Aqua Voice",
-          "howTo": "Auto-imports via the aqua CLI if installed, or pick exported dictionary/replacements (.json or .csv)."
+          "howTo": "aqua CLI から自動インポートするか、エクスポートした辞書・置換ファイル (.json / .csv) を選択します。"
         },
         "macos-text-replacements": {
-          "name": "macOS Text Replacements",
-          "howTo": "Reads Keyboard Text Replacements directly, or import a dragged .plist file."
+          "name": "macOS ユーザ辞書（テキスト置換）",
+          "howTo": "キーボードのテキスト置換を直接読み取るか、書き出した .plist ファイルをインポートします。"
         },
         "macwhisper": {
           "name": "MacWhisper",
-          "howTo": "Import Global Find & Replace (.json) or exported transcripts (.json, .srt, .vtt, .md)."
+          "howTo": "Global Find & Replace (.json) または書き出した文字起こし (.json, .srt, .vtt, .md) をインポートします。"
         },
         "dragon": {
           "name": "Dragon NaturallySpeaking",
-          "howTo": "Import an exported custom word and phrase list (.txt or .xml)."
+          "howTo": "エクスポートしたカスタム単語・フレーズリスト (.txt または .xml) をインポートします。"
         },
         "gboard": {
-          "name": "Gboard Personal Dictionary",
-          "howTo": "Import PersonalDictionary.zip or dictionary.txt from Gboard settings."
+          "name": "Gboard 単語リスト",
+          "howTo": "Gboard 設定からエクスポートした PersonalDictionary.zip または dictionary.txt をインポートします。"
         },
         "notion": {
           "name": "Notion",
-          "howTo": "In Notion: Settings → Export → Markdown & CSV (include subpages), then pick the .zip or folder."
+          "howTo": "Notion で「設定 → エクスポート → Markdown & CSV（サブページを含む）」を選び、.zip またはフォルダを指定します。"
         },
         "apple-notes": {
           "name": "Apple Notes",
-          "howTo": "Click Quick import to pull directly from the Notes app, or pick exported .md / .html files."
+          "howTo": "「クイックインポート」で Apple メモから直接取り込むか、書き出した .md / .html ファイルを選択します。"
         },
         "granola": {
           "name": "Granola",
-          "howTo": "In Granola: Settings → Profile → Generate CSV, then pick one or more .csv files."
+          "howTo": "Granola で「Settings → Profile → Generate CSV」を実行し、1 つ以上の .csv ファイルを選択します。"
         },
         "fireflies": {
           "name": "Fireflies.ai",
-          "howTo": "Download meetings from Fireflies as .json, .md, .docx, .csv, or .srt (or a .zip batch)."
+          "howTo": "Fireflies から会議データを .json / .md / .docx / .csv / .srt（または .zip）でダウンロードして選択します。"
         },
         "otter": {
           "name": "Otter.ai",
-          "howTo": "Export transcripts from Otter as .txt, .docx, or .srt (or a .zip batch) with speakers and timestamps."
+          "howTo": "Otter から話者・タイムスタンプ付きの .txt / .docx / .srt（または .zip）を書き出して選択します。"
         },
         "google-keep": {
           "name": "Google Keep",
-          "howTo": "Export Google Keep from Google Takeout, then pick the .zip or extracted Keep folder."
+          "howTo": "Google Takeout から Google Keep をエクスポートし、.zip または展開したフォルダを選択します。"
         },
         "google-docs": {
-          "name": "Google Docs & Meet",
-          "howTo": "Download Docs or Notes by Gemini as .md or .docx (or Google Takeout Drive .zip)."
+          "name": "Google ドキュメント & Meet",
+          "howTo": "Google ドキュメントや Gemini メモを .md / .docx でダウンロード（または Google Takeout の Drive .zip）します。"
         },
         "markdown-folder": {
-          "name": "Obsidian / Markdown Folder",
-          "howTo": "Import an Obsidian vault, Apple Notes Markdown export, or any folder of .md files."
+          "name": "Obsidian / Markdown フォルダ",
+          "howTo": "Obsidian Vault、Markdown エクスポート、または任意の .md フォルダをインポートします。"
         },
         "generic": {
-          "name": "CSV, JSON, or YAML (Other apps)",
-          "howTo": "Works with Willow Voice, Raycast Snippets, Espanso YAML, TextExpander, and Fathom."
+          "name": "CSV・JSON・YAML（その他のアプリ）",
+          "howTo": "Willow Voice、Raycast Snippets、Espanso YAML、TextExpander、Fathom に対応しています。"
         }
       },
       "preview": {
@@ -171,9 +171,11 @@
         "newCount": "新規 {{count}} 件",
         "duplicates": "登録済み {{count}} 件",
         "overLimit": "上限超過 {{count}} 件",
-        "warnings": "{{count}} 件の形式エラーを調整またはスキップしました。",
         "confirm": "{{count}} 件をインポート",
-        "importing": "インポート中…"
+        "importing": "インポート中…",
+        "allOverLimit": "新しい項目はすべて現在の保存上限を超えています。",
+        "warnings_other": "{{count}}件の書式警告が調整またはスキップされました。",
+        "warnings_one": "{{count}}件の書式警告が調整またはスキップされました。"
       },
       "done": {
         "title": "インポート完了",
@@ -196,7 +198,9 @@
         "UNRECOGNIZED_FORMAT": "選択したアプリのファイル形式として認識できませんでした。",
         "NO_DATA_ROWS": "データ行が含まれていません。",
         "ACCOUNT_CHANGED": "インポート中にアカウントが切り替わりました。もう一度お試しください。",
-        "generic": "選択したファイルまたはフォルダを読み取れませんでした。"
+        "generic": "インポートデータを読み取れませんでした。権限を確認してもう一度お試しください。",
+        "ACCESS_DENIED": "このアプリを自動で読み取る権限がありません。システム設定で権限を許可するか、エクスポートしたファイルを手動で選択してください。",
+        "LOCAL_HISTORY_DISABLED": "このエクスポートにはディクテーション履歴のみが含まれていますが、プライバシーとデータ設定で現在無効になっています。"
       }
     }
   },

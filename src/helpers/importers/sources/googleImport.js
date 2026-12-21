@@ -221,25 +221,61 @@ export async function parseGoogleDocsEntries(entries) {
   return bundle;
 }
 
+const GBOARD_LOCALE_RE = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})+$/;
+
 /**
- * Parse Gboard Personal Dictionary export (`PersonalDictionary.zip` -> `dictionary.txt`,
- * tab-separated `locale\tword\tshortcut`).
+ * Parse Gboard Personal Dictionary export (`PersonalDictionary.zip` -> `dictionary.txt`).
+ * Real Gboard v1 exports use `shortcut\tword\tlocale`; legacy/third-party TSVs may
+ * use `locale\tword\tshortcut`. Detects column order automatically from BCP-47 locale tags.
  */
 export function parseGboardDictionaryText(text) {
   const bundle = createEmptyImportBundle("gboard", { folderName: "Imported" });
   const rawWords = [];
   const rawSnippets = [];
+  const src = stripBom(text);
+  const hasGboardHeader = /^#\s*Gboard Dictionary\b/im.test(src);
 
-  for (const rawLine of stripBom(text).split(/\r?\n/)) {
+  for (const rawLine of src.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
     const parts = rawLine.split("\t");
     const col0 = (parts[0] ?? "").trim();
     const col1 = (parts[1] ?? "").trim();
     const col2 = (parts[2] ?? "").trim();
-    // Gboard TSV format is `locale\tword\tshortcut`; if col1 is empty (e.g. `word\t`), keep col0.
-    const word = col1 || col0;
-    const shortcut = col1 ? col2 : "";
+
+    let word = "";
+    let shortcut = "";
+    if (parts.length >= 3) {
+      const col0IsLocale = GBOARD_LOCALE_RE.test(col0);
+      const col2IsLocale = GBOARD_LOCALE_RE.test(col2);
+      if (col2IsLocale && !col0IsLocale) {
+        // Real Gboard v1 format: shortcut\tword\tlocale
+        shortcut = col0;
+        word = col1;
+      } else if (col0IsLocale && !col2IsLocale) {
+        // Legacy format: locale\tword\tshortcut
+        word = col1;
+        shortcut = col2;
+      } else if (hasGboardHeader) {
+        shortcut = col0;
+        word = col1;
+      } else {
+        word = col1 || col0;
+        shortcut = col1 ? col2 : "";
+      }
+    } else if (parts.length === 2) {
+      if (GBOARD_LOCALE_RE.test(col0)) {
+        word = col1;
+      } else if (GBOARD_LOCALE_RE.test(col1)) {
+        word = col0;
+      } else {
+        shortcut = col0;
+        word = col1;
+      }
+    } else {
+      word = col0;
+    }
+
     if (!word) continue;
     rawWords.push(word);
     if (shortcut && shortcut.toLowerCase() !== word.toLowerCase()) {

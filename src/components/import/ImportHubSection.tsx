@@ -134,14 +134,16 @@ export default function ImportHubSection({
               <SettingsRow
                 label={t(`settings.competitorImport.sources.${source.id}.name`)}
                 description={
-                  <span className="inline-flex flex-wrap items-center gap-1.5">
-                    {isDetected && (
-                      <span className="inline-flex h-4 items-center rounded-full bg-surface-secondary px-1.5 text-[10px] font-medium text-primary/80">
+                  isDetected ? (
+                    <>
+                      <span className="me-1.5 inline-flex h-4 items-center rounded-full bg-surface-secondary px-1.5 align-middle text-[10px] font-medium text-primary/80">
                         {t("settings.competitorImport.detectedBadge")}
                       </span>
-                    )}
-                    <span>{t(`settings.competitorImport.sources.${source.id}.howTo`)}</span>
-                  </span>
+                      {t(`settings.competitorImport.sources.${source.id}.howTo`)}
+                    </>
+                  ) : (
+                    t(`settings.competitorImport.sources.${source.id}.howTo`)
+                  )
                 }
               >
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -149,15 +151,14 @@ export default function ImportHubSection({
                     <Button
                       variant="default"
                       size="sm"
-                      className="h-7 text-xs"
+                      className="h-7 gap-1.5 text-xs"
                       disabled={picking !== null}
                       onClick={() => void startImport(source.id, "auto")}
                     >
-                      {isBusyButton(source.id, "auto") ? (
+                      {isBusyButton(source.id, "auto") && (
                         <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        t("settings.competitorImport.autoImport")
                       )}
+                      <span>{t("settings.competitorImport.autoImport")}</span>
                     </Button>
                   )}
                   {showDualDesktopPickers ? (
@@ -165,47 +166,46 @@ export default function ImportHubSection({
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-7 text-xs"
+                        className="h-7 gap-1.5 text-xs"
                         disabled={picking !== null}
                         onClick={() => void startImport(source.id, "pick", true)}
                       >
-                        {isBusyButton(source.id, "pick", true) ? (
+                        {isBusyButton(source.id, "pick", true) && (
                           <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          t("settings.competitorImport.chooseFolder")
                         )}
+                        <span>{t("settings.competitorImport.chooseFolder")}</span>
                       </Button>
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-7 text-xs"
+                        className="h-7 gap-1.5 text-xs"
                         disabled={picking !== null}
                         onClick={() => void startImport(source.id, "pick", false)}
                       >
-                        {isBusyButton(source.id, "pick", false) ? (
+                        {isBusyButton(source.id, "pick", false) && (
                           <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          t("settings.competitorImport.chooseFile")
                         )}
+                        <span>{t("settings.competitorImport.chooseFile")}</span>
                       </Button>
                     </>
                   ) : (
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-7 text-xs"
+                      className="h-7 gap-1.5 text-xs"
                       disabled={picking !== null}
                       onClick={() => void startImport(source.id, "pick", false)}
                     >
-                      {isBusyButton(source.id, "pick", false) ? (
+                      {isBusyButton(source.id, "pick", false) && (
                         <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : source.pickerMode === "directory" ? (
-                        t("settings.competitorImport.chooseFolder")
-                      ) : isFileOrDir ? (
-                        t("settings.competitorImport.chooseFileOrFolder")
-                      ) : (
-                        t("settings.competitorImport.chooseFile")
                       )}
+                      <span>
+                        {source.pickerMode === "directory"
+                          ? t("settings.competitorImport.chooseFolder")
+                          : isFileOrDir
+                            ? t("settings.competitorImport.chooseFileOrFolder")
+                            : t("settings.competitorImport.chooseFile")}
+                      </span>
                     </Button>
                   )}
                 </div>

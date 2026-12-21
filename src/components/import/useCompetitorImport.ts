@@ -76,6 +76,10 @@ function errorKeyForCode(code?: string): string {
       return "settings.competitorImport.error.NO_DATA_ROWS";
     case "ACCOUNT_CHANGED":
       return "settings.competitorImport.error.ACCOUNT_CHANGED";
+    case "ACCESS_DENIED":
+      return "settings.competitorImport.error.ACCESS_DENIED";
+    case "LOCAL_HISTORY_DISABLED":
+      return "settings.competitorImport.error.LOCAL_HISTORY_DISABLED";
     default:
       return "settings.competitorImport.error.generic";
   }
@@ -105,9 +109,13 @@ export function useCompetitorImport(options?: {
       snippets: s.snippets,
       appDictationRules: s.appDictationRules,
       customTransforms: s.customTransforms,
+      dataRetentionEnabled: s.dataRetentionEnabled,
     }))
   );
-  const localHistoryAllowed = effectiveLocalHistoryEnabled(policyState, true);
+  const localHistoryAllowed = effectiveLocalHistoryEnabled(
+    policyState,
+    storeSlices.dataRetentionEnabled
+  );
 
   const [state, setState] = useState<CompetitorImportState>({ phase: "idle" });
 
@@ -157,9 +165,13 @@ export function useCompetitorImport(options?: {
           pickDirectory,
         });
 
-        // Graceful macOS TCC / missing auto-detect fallback to native file/folder picker.
+        // Graceful missing auto-detect fallback to native file/folder picker.
         if (result && !result.canceled && !result.success && result.needsPicker) {
-          if (!mountedRef.current || listsOwnerRef.current !== ownerAtStart) return;
+          if (!mountedRef.current) return;
+          if (listsOwnerRef.current !== ownerAtStart) {
+            setState({ phase: "idle" });
+            return;
+          }
           result = await window.electronAPI?.importerPreview?.({
             sourceId,
             mode: "pick",
@@ -192,6 +204,24 @@ export function useCompetitorImport(options?: {
               ...result.counts,
               transcriptions: { total: 0, newCount: 0, duplicateCount: 0, samples: [] },
             };
+
+        const remainingTotal =
+          counts.dictionary.total +
+          counts.snippets.total +
+          counts.notes.total +
+          counts.transcriptions.total +
+          counts.appRules.total +
+          counts.customTransforms.total;
+        if (remainingTotal === 0) {
+          void window.electronAPI?.importerCancel?.();
+          setState({ phase: "idle" });
+          reportError(
+            !localHistoryAllowed && result.counts.transcriptions.total > 0
+              ? "LOCAL_HISTORY_DISABLED"
+              : "EMPTY_FILE"
+          );
+          return;
+        }
 
         const preview: ImportPreviewData = {
           sourceId: result.sourceId ?? sourceId,

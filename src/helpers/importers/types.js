@@ -235,7 +235,6 @@ export const IMPORT_SOURCES = Object.freeze([
     category: "notes",
     supportsAutoDetect: false,
     pickerMode: "fileOrDir",
-    preferFolderOnDesktop: true,
     extensions: ["md", "markdown", "txt"],
     defaultFolderName: "Markdown",
     entities: ["notes"],

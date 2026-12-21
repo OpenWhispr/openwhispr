@@ -9,7 +9,7 @@ import { loadSelectedEntries } from "../shared/zip.js";
 // Notion appends a space + 32-hex-char page/database ID to exported files and folders.
 const NOTION_ID_SUFFIX_RE = /\s+([0-9a-f]{32})$/i;
 const NOTION_MD_LINK_ID_RE = /%20[0-9a-f]{32}(\.md)?/gi;
-const NOTION_WRAPPER_SEGMENT_RE = /^Export(?:Block)?-[0-9a-f-]+(?:-Part-\d+)?$/i;
+const NOTION_WRAPPER_SEGMENT_RE = /^Export(?:Block)?-[a-z0-9-]+$/i;
 
 /**
  * Strip Notion's trailing 32-hex-char ID from a filename or folder segment,
@@ -51,10 +51,10 @@ function buildDatabaseCsvMetadata(entries) {
   for (const [rel, buf] of entries.entries()) {
     const lower = rel.toLowerCase();
     if (!lower.endsWith(".csv")) continue;
-    // Skip "_all.csv" summary duplicates when the companion primary CSV exists.
-    if (lower.endsWith("_all.csv")) {
-      const primary = rel.replace(/_all\.csv$/i, ".csv");
-      if (entries.has(primary)) continue;
+    // Prefer "_all.csv" (unfiltered full database rows/properties) over the default view CSV.
+    if (!lower.endsWith("_all.csv")) {
+      const fullCsv = rel.replace(/\.csv$/i, "_all.csv");
+      if (entries.has(fullCsv)) continue;
     }
 
     const { rows } = parseCsv(buf.toString("utf8"));
@@ -122,7 +122,11 @@ export function parseNotionEntries(entries) {
 
   const allPaths = [...entries.keys()];
   const firstSegments = new Set(allPaths.map((p) => p.split("/")[0]));
-  const hasWrapperRoot = firstSegments.size === 1 && allPaths.every((p) => p.includes("/"));
+  const singleRoot = firstSegments.size === 1 ? [...firstSegments][0] : "";
+  const hasWrapperRoot =
+    firstSegments.size === 1 &&
+    allPaths.every((p) => p.includes("/")) &&
+    (NOTION_WRAPPER_SEGMENT_RE.test(singleRoot) || NOTION_ID_SUFFIX_RE.test(singleRoot));
 
   for (const [rel, buf] of entries.entries()) {
     if (!/\.(md|markdown)$/i.test(rel)) continue;
@@ -142,11 +146,15 @@ export function parseNotionEntries(entries) {
     const { cleanName, notionId } = stripNotionId(fileName);
     const title =
       (typeof frontmatter.title === "string" && frontmatter.title.trim()) ||
-      cleanName ||
       titleFromHeading ||
+      cleanName ||
       "Untitled";
 
-    const dbMeta = lookupDatabaseMetadata(csvMeta, rel, title);
+    const dbMeta =
+      lookupDatabaseMetadata(csvMeta, rel, title) ||
+      (cleanName && cleanName.toLowerCase() !== title.toLowerCase()
+        ? lookupDatabaseMetadata(csvMeta, rel, cleanName)
+        : null);
     const createdAt =
       normalizeDate(
         frontmatter.created ??

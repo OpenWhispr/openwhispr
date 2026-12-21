@@ -107,10 +107,7 @@ import { useUsage } from "../hooks/useUsage";
 import { cn } from "./lib/utils";
 import { GRADIENT_CIRCLE } from "./ui/gradientCircle";
 import WhisperVadSettings from "./settings/WhisperVadSettings";
-import {
-  startMigration,
-  useMigration,
-} from "../stores/noteStore.js";
+import { startMigration, useMigration } from "../stores/noteStore.js";
 import ImportHubSection from "./import/ImportHubSection";
 import { syncService } from "../services/SyncService.js";
 import { formatBytes } from "../utils/formatBytes";
