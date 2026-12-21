@@ -279,8 +279,8 @@ export default function TransformsView({
 
   return (
     <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-5 space-y-5")}>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
           <h2 className="text-base font-normal! tracking-normal! text-primary">
             {t("transforms.title")}
           </h2>

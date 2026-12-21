@@ -887,7 +887,7 @@ function DictionaryPage({
         onShare={shareRequested}
       />
 
-      <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex items-center px-6 pt-5")}>
+      <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex shrink-0 items-center px-6 pt-5")}>
         <DictionaryToolbar
           listPicker={
             pickerShown ? (

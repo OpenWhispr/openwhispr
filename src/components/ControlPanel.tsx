@@ -104,7 +104,7 @@ import ControlPanelTopBar from "./ControlPanelTopBar";
 import {
   useControlPanelNavItems,
   type ControlPanelView,
-  type WritingView,
+  type VocabularyView,
 } from "./controlPanelNav";
 import {
   DEFAULT_INTEGRATIONS_SECTION,
@@ -214,6 +214,10 @@ export default function ControlPanel({
   const [showSearch, setShowSearch] = useState(false);
   const showDiscarded = useShowDiscarded();
   const [activeView, setActiveView] = useState<ControlPanelView>("home");
+  const mainScrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
+  }, [activeView]);
   // The chat keeps its turns running behind other views; one that waits on the user marks Chat.
   const chatNeedsAttention = useChatNeedsAttention();
   useModalGate("invitation", invitationToken !== null);
@@ -383,6 +387,8 @@ export default function ControlPanel({
   }, [createNote]);
   const showDictionary = useCallback(() => {
     settingsNavigation.getState().setSettingsOpen(false);
+    setShowSearch(false);
+    setShowReferrals(false);
     setActiveView("dictionary");
   }, [settingsNavigation]);
   const policyActionsAllowed = usePolicyStore((state) => isPolicyActionAllowed(state));
@@ -729,7 +735,9 @@ export default function ControlPanel({
     setIntegrationsSection(section as IntegrationsSection);
     setActiveView("integrations");
   }, []);
-  const openVocabulary = useCallback((view: WritingView) => {
+  const openVocabulary = useCallback((view: VocabularyView) => {
+    setShowSearch(false);
+    setShowReferrals(false);
     setActiveView(view);
   }, []);
   // The dictation panel's Upgrade: the limit dialog, whether or not it showed this session.
@@ -1549,7 +1557,7 @@ export default function ControlPanel({
                 </div>
               }
             />
-            <div className="scrollbar-hidden flex-1 overflow-y-auto">
+            <div ref={mainScrollRef} className="scrollbar-hidden flex-1 overflow-y-auto">
               {updateRequiredByOrg && (
                 <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 mb-3")}>
                   <div className="rounded-lg border border-amber bg-amber-surface p-3">

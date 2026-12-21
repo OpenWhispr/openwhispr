@@ -182,7 +182,6 @@ function setState(t, { initialStorage = {}, shared = {}, settings = {} } = {}) {
       globalThis.__listsOwner.writes.push(listsOwner);
     },
     snippets: [],
-    customTransforms: [],
     ...settings,
   };
   globalThis.__listsOwner = { revision: 0, listeners: new Set(), writes: [] };

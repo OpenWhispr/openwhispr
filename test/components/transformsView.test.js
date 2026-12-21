@@ -27,10 +27,6 @@ async function mount(t, { settings = {}, electronAPI = {} } = {}) {
   });
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-transforms-view-",
-    mockModules: {
-      // The real auth client still uses the window a second after the page unmounts.
-      "/useAuth": "export const useAuth = () => ({ isSignedIn: false, user: null });",
-    },
   });
   const { default: TransformsView } = await vite.ssrLoadModule("/components/TransformsView.tsx");
   const { ToastContext } = await vite.ssrLoadModule("/components/ui/useToast.ts");
@@ -70,6 +66,7 @@ async function mount(t, { settings = {}, electronAPI = {} } = {}) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   return {
+    all,
     button,
     toasts,
     store: useSettingsStore,
@@ -128,6 +125,11 @@ test("every New rewrite click opens an empty editor", async (t) => {
 
 test("the editor offers no templates, and text typed over the empty page's one is the user's", async (t) => {
   const h = await mount(t, { settings: { customTransforms: [] } });
+  assert.equal(
+    h.all("button").filter((el) => el.textContent.trim() === copy.newTransform).length,
+    1,
+    "empty state shows a single New rewrite CTA without a duplicate header button"
+  );
   await h.click(copy.newTransform);
   assert.equal(h.button(copy.presets.concise.name, h.dialog()), undefined);
   await h.click("Cancel", h.dialog());
@@ -188,9 +190,11 @@ test("at the limit the page says why nothing can be added", async (t) => {
   const customTransforms = Array.from({ length: 50 }, (_, index) => custom(`custom_${index}`));
   const h = await mount(t, { settings: { customTransforms } });
   assert.ok(h.text().includes(limit));
+  assert.equal(h.button(copy.newTransform), undefined, "header button hides at cap");
   assert.equal(h.text().includes(copy.newTransformDescription), false);
   await h.set({ customTransforms: customTransforms.slice(1) });
   assert.equal(h.text().includes(limit), false);
+  assert.ok(h.button(copy.newTransform), "header button returns below cap");
   assert.ok(h.text().includes(copy.newTransformDescription));
 });
 

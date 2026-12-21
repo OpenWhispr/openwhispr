@@ -724,18 +724,14 @@ function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElem
   };
 
   const handleRemove = (removed: string) => {
-    setSnippets(
-      snippets.filter((s) => s.trigger !== removed),
-      listsOwner
-    );
+    const next = snippets.filter((s) => s.trigger !== removed);
+    setSnippets(next, listsOwner);
+    if (next.length === 0) setSearch("");
   };
 
   return (
     <div
-      className={cn(
-        PAGE_CONTENT_WIDTH_CLASS,
-        "@container/dictionary flex flex-col gap-3 px-6 py-5"
-      )}
+      className={cn(PAGE_CONTENT_WIDTH_CLASS, "@container/snippets flex flex-col gap-3 px-6 py-5")}
     >
       <SnippetEditorDialog
         open={editorState.open}

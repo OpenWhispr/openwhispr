@@ -15,10 +15,17 @@ import {
 import { isAgentAllowed, isPolicyActionAllowed } from "../stores/policyRules";
 import { usePolicyStore } from "../stores/policyStore";
 
-export type WritingView = "dictionary" | "snippets" | "toneStyle" | "transforms";
+export type VocabularyView = "dictionary" | "snippets" | "transforms";
 
 export type ControlPanelView =
-  "home" | "insights" | "chat" | "personal-notes" | "upload" | WritingView | "integrations";
+  | "home"
+  | "insights"
+  | "chat"
+  | "personal-notes"
+  | "upload"
+  | VocabularyView
+  | "toneStyle"
+  | "integrations";
 
 export interface ControlPanelNavItem {
   id: ControlPanelView;

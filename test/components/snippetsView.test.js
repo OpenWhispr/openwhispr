@@ -354,3 +354,49 @@ test("reopening Edit mode after closing from Preview starts in Write mode", asyn
     "reopened Edit dialog is in Write mode, not stale Preview"
   );
 });
+
+test("standalone Snippets toolbar filters snippets and clears search when the last snippet is removed", async (t) => {
+  globalThis.__mockSnippets = [
+    { trigger: "recap", replacement: "Daily recap" },
+    { trigger: "signoff", replacement: "Thanks, Alex" },
+  ];
+  t.after(() => {
+    globalThis.__mockSnippets = [];
+  });
+
+  const container = doc().createElement("div");
+  doc().body.appendChild(container);
+  const root = createRoot(container);
+  t.after(async () => {
+    await ui.act(() => root.unmount());
+    container.remove();
+  });
+
+  await ui.act(() => root.render(h(SnippetsView)));
+  const searchButton = doc().querySelector('button[aria-label="Search snippets"]');
+  assert.ok(searchButton, "toolbar renders when snippets exist");
+
+  await ui.click(searchButton);
+  const searchInput = doc().querySelector('input[aria-label="Search snippets"]');
+  await ui.act(() => {
+    const setter = Object.getOwnPropertyDescriptor(
+      happyWindow.HTMLInputElement.prototype,
+      "value"
+    ).set;
+    setter.call(searchInput, "recap");
+    searchInput.dispatchEvent(new happyWindow.Event("input", { bubbles: true }));
+  });
+  assert.ok(doc().body.textContent.includes("Daily recap"));
+  assert.equal(doc().body.textContent.includes("Thanks, Alex"), false);
+
+  // Removing the last snippet clears stale search so a newly added snippet isn't hidden.
+  globalThis.__mockSnippets = [{ trigger: "recap", replacement: "Daily recap" }];
+  await ui.act(() => root.render(h(SnippetsView)));
+  await ui.click(doc().querySelector('button[aria-label="Remove recap"]'));
+  globalThis.__mockSnippets = [{ trigger: "signoff", replacement: "Thanks, Alex" }];
+  await ui.act(() => root.render(h(SnippetsView)));
+  assert.ok(
+    doc().body.textContent.includes("Thanks, Alex"),
+    "new snippet is visible without stale search filtering it out"
+  );
+});
