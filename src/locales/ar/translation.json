@@ -3416,41 +3416,6 @@
       "holdDescription": "استمر في الضغط أثناء التحدث",
       "holdHotkey": "اضغط باستمرار على {{hotkey}}"
     },
-    "useCase": {
-      "title": "كيف ستستخدم LocalWhispr؟",
-      "titleLineOne": "كيف ستستخدم",
-      "titleLineTwo": "LocalWhispr؟",
-      "description": "اختر كل ما ينطبق. سنقوم بتخصيص إعدادك.",
-      "noteLabel": "هل هناك أي شيء آخر تود أن نعرفه؟",
-      "notePlaceholder": "أخبرنا كيف تخطط لاستخدام LocalWhispr (اختياري)",
-      "proceedToSetup": "متابعة الإعداد",
-      "options": {
-        "dictation": {
-          "title": "الكتابة بشكل أسرع",
-          "description": "تحدث بدلًا من الكتابة في أي تطبيق."
-        },
-        "meetings": {
-          "title": "ملاحظات الاجتماعات",
-          "description": "سجّل الاجتماعات وفرّغها ولخّصها."
-        },
-        "healthcare": {
-          "title": "التوثيق السريري",
-          "description": "إنشاء ملاحظات المرضى وملاحظات الجلسات والتقارير."
-        },
-        "translation": {
-          "title": "الترجمة أثناء التحدث",
-          "description": "تحدث بلغة واكتب بلغة أخرى."
-        },
-        "ai": {
-          "title": "تحدث إلى الذكاء الاصطناعي الخاص بك",
-          "description": "استخدم صوتك مع ChatGPT وClaude وأدوات الذكاء الاصطناعي الأخرى."
-        },
-        "upload": {
-          "title": "تفريغ الملفات الصوتية",
-          "description": "ارفع الملفات الصوتية لتفريغها."
-        }
-      }
-    },
     "permissionGuide": {
       "label": "دليل الأذونات",
       "return": "العودة إلى الإعداد",

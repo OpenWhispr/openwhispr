@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import UseCaseStep from "./onboarding/UseCaseStep";
-import { hasUseCaseIntent } from "./onboarding/useCases";
 import OnboardingShell, { OnboardingStepHeader } from "./onboarding/OnboardingShell";
 import CompactPermissionsStep from "./onboarding/CompactPermissionsStep";
 import LanguageSelectionStep from "./onboarding/LanguageSelectionStep";
@@ -102,8 +100,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       dictationKey: state.dictationKey,
       voiceAgentKey: state.voiceAgentKey,
       activationMode: state.activationMode,
-      onboardingUseCases: state.onboardingUseCases,
-      onboardingUseCaseNote: state.onboardingUseCaseNote,
       spokenLanguages: state.spokenLanguages,
       gcalAccounts: state.gcalAccounts,
       mcalAccounts: state.mcalAccounts,
@@ -112,8 +108,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       setDictationKey: state.setDictationKey,
       setVoiceAgentKey: state.setVoiceAgentKey,
       setActivationMode: state.setActivationMode,
-      setOnboardingUseCases: state.setOnboardingUseCases,
-      setOnboardingUseCaseNote: state.setOnboardingUseCaseNote,
       setSpokenLanguages: state.setSpokenLanguages,
       setPreferredLanguage: state.setPreferredLanguage,
       setEnglishVariantPreference: state.setEnglishVariantPreference,
@@ -720,8 +714,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         return areRequiredPermissionsMet(permissions.micPermissionGranted);
       case "languages":
         return settings.spokenLanguages.length > 0;
-      case "use-cases":
-        return hasUseCaseIntent(settings.onboardingUseCases, settings.onboardingUseCaseNote);
       case "dictation-hotkey":
         return dictationHotkeyConfirmed;
       case "dictation-demo":
@@ -775,18 +767,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
               searchPlaceholder={t("languageSelector.searchPlaceholder")}
               noResultsLabel={t("languageSelector.noLanguagesFound")}
               selectedLabel={t("onboarding.rehaul.languages.title")}
-            />
-          </div>
-        );
-
-      case "use-cases":
-        return (
-          <div className="h-full w-full pt-1">
-            <UseCaseStep
-              useCases={settings.onboardingUseCases}
-              onUseCasesChange={settings.setOnboardingUseCases}
-              note={settings.onboardingUseCaseNote}
-              onNoteChange={settings.setOnboardingUseCaseNote}
             />
           </div>
         );
@@ -1120,11 +1100,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         // Demos are optional practice, and calendar connections on Notes are
         // optional setup. Both advance through the same persisted route.
         onSkip={showsSkip ? () => void continueFromCurrentStep() : undefined}
-        continueLabel={
-          currentStepId === "use-cases"
-            ? t("onboarding.useCase.proceedToSetup")
-            : t("common.continue")
-        }
+        continueLabel={t("common.continue")}
         skipLabel={t("common.skip")}
         continueDisabled={!canContinue}
         continueLoading={isFinishing || isRegistering}

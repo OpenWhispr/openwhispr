@@ -440,7 +440,6 @@ const BOOLEAN_SETTINGS = new Set([
 const ARRAY_SETTINGS = new Set([
   "customDictionary",
   "snippets",
-  "onboardingUseCases",
   "spokenLanguages",
   "translationTargets",
 ]);
@@ -1382,8 +1381,6 @@ export interface SettingsState
   translationKey: string;
   setTranslationKey: (key: string) => Promise<HotkeyRegistrationResult>;
   setMeetingHotkeyLayoutMode: (mode: "side-panel" | "full-width") => void;
-  setOnboardingUseCases: (useCases: string[]) => void;
-  setOnboardingUseCaseNote: (note: string) => void;
   setSpokenLanguages: (languages: string[]) => void;
   setActivationMode: (mode: "tap" | "push") => void;
 
@@ -1840,8 +1837,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   meetingKey: readString("meetingKey", ""),
   voiceAgentKey: readString("voiceAgentKey", ""),
   translationKey: readString("translationKey", ""),
-  onboardingUseCases: readStringArray("onboardingUseCases", []),
-  onboardingUseCaseNote: readString("onboardingUseCaseNote", ""),
   spokenLanguages: readStringArray("spokenLanguages", []),
   meetingHotkeyLayoutMode: (readString("meetingHotkeyLayoutMode", "full-width") === "side-panel"
     ? "side-panel"
@@ -2512,13 +2507,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (isBrowser) localStorage.setItem("meetingHotkeyLayoutMode", mode);
     set({ meetingHotkeyLayoutMode: mode });
   },
-
-  setOnboardingUseCases: (useCases: string[]) => {
-    if (isBrowser) localStorage.setItem("onboardingUseCases", JSON.stringify(useCases));
-    set({ onboardingUseCases: useCases });
-  },
-
-  setOnboardingUseCaseNote: createStringSetter("onboardingUseCaseNote"),
 
   setSpokenLanguages: (languages: string[]) => {
     if (isBrowser) localStorage.setItem("spokenLanguages", JSON.stringify(languages));

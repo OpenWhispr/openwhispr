@@ -501,41 +501,6 @@
       "holdDescription": "按住時說話",
       "holdHotkey": "按住 {{hotkey}}"
     },
-    "useCase": {
-      "title": "你會如何使用 LocalWhispr？",
-      "titleLineOne": "你會如何使用",
-      "titleLineTwo": "LocalWhispr？",
-      "description": "選擇所有適用項目，我們會據此為你量身設定。",
-      "noteLabel": "還有什麼想告訴我們的嗎？",
-      "notePlaceholder": "告訴我們你打算如何使用 LocalWhispr（選填）",
-      "proceedToSetup": "繼續設定",
-      "options": {
-        "dictation": {
-          "title": "更快地寫作",
-          "description": "在任何應用程式中用說話代替打字。"
-        },
-        "meetings": {
-          "title": "會議筆記",
-          "description": "錄製、轉寫並總結會議。"
-        },
-        "healthcare": {
-          "title": "臨床紀錄",
-          "description": "建立病歷、諮商紀錄和報告。"
-        },
-        "translation": {
-          "title": "邊說邊翻譯",
-          "description": "說一種語言，寫出另一種。"
-        },
-        "ai": {
-          "title": "與你的 AI 對話",
-          "description": "用語音使用 ChatGPT、Claude 等 AI 工具。"
-        },
-        "upload": {
-          "title": "轉寫音訊檔案",
-          "description": "上傳音訊檔案進行轉寫。"
-        }
-      }
-    },
     "permissionGuide": {
       "label": "權限引導",
       "return": "返回初始設定",

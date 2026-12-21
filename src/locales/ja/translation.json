@@ -501,41 +501,6 @@
       "holdDescription": "押しながら話す",
       "holdHotkey": "{{hotkey}} を押し続ける"
     },
-    "useCase": {
-      "title": "LocalWhispr をどのように使いますか？",
-      "titleLineOne": "LocalWhisprを",
-      "titleLineTwo": "どう使いますか？",
-      "description": "当てはまるものをすべて選んでください。それに合わせてセットアップします。",
-      "noteLabel": "他に伝えておきたいことはありますか？",
-      "notePlaceholder": "LocalWhispr の使い方を教えてください（任意）",
-      "proceedToSetup": "設定に進む",
-      "options": {
-        "dictation": {
-          "title": "より速く書く",
-          "description": "タイピングの代わりに、どのアプリでも話して入力。"
-        },
-        "meetings": {
-          "title": "会議メモ",
-          "description": "会議を録音・文字起こし・要約します。"
-        },
-        "healthcare": {
-          "title": "臨床記録",
-          "description": "患者メモ、セッション記録、レポートを作成します。"
-        },
-        "translation": {
-          "title": "話しながら翻訳",
-          "description": "ある言語で話して、別の言語で書き出します。"
-        },
-        "ai": {
-          "title": "AI と話す",
-          "description": "ChatGPT や Claude などの AI ツールを声で使えます。"
-        },
-        "upload": {
-          "title": "音声ファイルを文字起こし",
-          "description": "音声ファイルをアップロードして文字起こしします。"
-        }
-      }
-    },
     "permissionGuide": {
       "label": "権限ガイド",
       "return": "初期設定に戻る",

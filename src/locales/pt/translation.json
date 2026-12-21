@@ -495,41 +495,6 @@
       "holdDescription": "Segure enquanto fala",
       "holdHotkey": "Segure {{hotkey}}"
     },
-    "useCase": {
-      "title": "Como você vai usar o LocalWhispr?",
-      "titleLineOne": "Como você usará",
-      "titleLineTwo": "o LocalWhispr?",
-      "description": "Escolha todas as opções que se aplicam. Vamos adaptar sua configuração.",
-      "noteLabel": "Algo mais que gostaria de nos contar?",
-      "notePlaceholder": "Conte como você pretende usar o LocalWhispr (opcional)",
-      "proceedToSetup": "Continuar a configuração",
-      "options": {
-        "dictation": {
-          "title": "Escreva mais rápido",
-          "description": "Fale em vez de digitar, em qualquer aplicativo."
-        },
-        "meetings": {
-          "title": "Notas de reuniões",
-          "description": "Grave, transcreva e resuma reuniões."
-        },
-        "healthcare": {
-          "title": "Documentação clínica",
-          "description": "Crie notas de pacientes, notas de sessão e relatórios."
-        },
-        "translation": {
-          "title": "Traduza enquanto fala",
-          "description": "Fale um idioma e escreva em outro."
-        },
-        "ai": {
-          "title": "Fale com sua IA",
-          "description": "Use sua voz com o ChatGPT, o Claude e outras ferramentas de IA."
-        },
-        "upload": {
-          "title": "Transcreva arquivos de áudio",
-          "description": "Envie arquivos de áudio para transcrição."
-        }
-      }
-    },
     "permissionGuide": {
       "label": "Guia de permissões",
       "return": "Voltar à configuração",

@@ -501,41 +501,6 @@
       "holdDescription": "Hold while speaking",
       "holdHotkey": "Hold {{hotkey}}"
     },
-    "useCase": {
-      "title": "How will you use LocalWhispr?",
-      "titleLineOne": "How will you",
-      "titleLineTwo": "use LocalWhispr?",
-      "description": "Choose all that apply. We’ll tailor your setup.",
-      "noteLabel": "Anything else you'd like us to know?",
-      "notePlaceholder": "Tell us how you plan to use LocalWhispr (Optional)",
-      "proceedToSetup": "Proceed to setup",
-      "options": {
-        "dictation": {
-          "title": "Write faster",
-          "description": "Speak instead of typing in any app."
-        },
-        "meetings": {
-          "title": "Meeting notes",
-          "description": "Record, transcribe, and summarize meetings."
-        },
-        "healthcare": {
-          "title": "Clinical documentation",
-          "description": "Create patient notes, session notes, and reports."
-        },
-        "translation": {
-          "title": "Translate as you speak",
-          "description": "Speak one language and write in another."
-        },
-        "ai": {
-          "title": "Talk to your AI",
-          "description": "Use your voice with ChatGPT, Claude, and other AI tools."
-        },
-        "upload": {
-          "title": "Transcribe audio files",
-          "description": "Upload audio files for transcription."
-        }
-      }
-    },
     "permissionGuide": {
       "label": "Permission guide",
       "return": "Return to onboarding",

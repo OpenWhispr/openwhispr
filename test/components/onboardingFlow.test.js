@@ -9,7 +9,6 @@ test("the flow includes the complete guided setup", async () => {
   assert.deepEqual(getOnboardingRoute({ setupMode: null }), [
     "permissions",
     "languages",
-    "use-cases",
     "dictation-hotkey",
     "dictation-demo",
     "notes",
@@ -80,7 +79,6 @@ test("each step asks for its window size, local setup a taller one", async () =>
   assert.equal(getOnboardingWindowMode("local-setup"), "local-setup");
   for (const id of [
     "languages",
-    "use-cases",
     "dictation-hotkey",
     "dictation-demo",
     "notes",
@@ -348,6 +346,8 @@ test("an off-route step clamps to its neighbour, not the end of the route", asyn
   const route = getOnboardingRoute({ setupMode: null });
   assert.equal(route.includes("activation-mode"), false);
   assert.equal(reconcileStepWithRoute("activation-mode", route), "dictation-hotkey");
+  assert.equal(route.includes("use-cases"), false);
+  assert.equal(reconcileStepWithRoute("use-cases", route), "languages");
   assert.equal(reconcileStepWithRoute("assistant-hotkey", route), "assistant-hotkey");
 });
 
@@ -364,7 +364,7 @@ test("progress counts every step the user is shown, once each", async () => {
   const route = getOnboardingRoute({ setupMode: null });
 
   // The compact steps render in a frame with no footer, so they carry no row and
-  // must not inflate the total — landing on languages is "1 of 8", not "2 of 9".
+  // must not inflate the total — landing on languages is "1 of 7", not "2 of 8".
   assert.equal(getOnboardingProgress("permissions", route), null);
 
   const counted = route.filter((stepId) => getOnboardingProgress(stepId, route) !== null);
@@ -372,8 +372,8 @@ test("progress counts every step the user is shown, once each", async () => {
     counted.map((stepId) => getOnboardingProgress(stepId, route).index),
     counted.map((_, index) => index)
   );
-  assert.deepEqual(getOnboardingProgress("languages", route), { index: 0, total: 8 });
-  assert.deepEqual(getOnboardingProgress("setup-choice", route), { index: 7, total: 8 });
+  assert.deepEqual(getOnboardingProgress("languages", route), { index: 0, total: 7 });
+  assert.deepEqual(getOnboardingProgress("setup-choice", route), { index: 6, total: 7 });
 });
 
 test("progress total tracks the conditional parts of the route", async () => {
@@ -382,8 +382,8 @@ test("progress total tracks the conditional parts of the route", async () => {
   // Picking BYOK appends the provider pair, so the row grows by two at that
   // moment and the last provider step is what fills it.
   const byok = getOnboardingRoute({ setupMode: "byok" });
-  assert.deepEqual(getOnboardingProgress("setup-choice", byok), { index: 7, total: 10 });
-  assert.deepEqual(getOnboardingProgress("byok-assistant", byok), { index: 9, total: 10 });
+  assert.deepEqual(getOnboardingProgress("setup-choice", byok), { index: 6, total: 9 });
+  assert.deepEqual(getOnboardingProgress("byok-assistant", byok), { index: 8, total: 9 });
 
   // An off-route step has no position to report.
   assert.equal(getOnboardingProgress("local-setup", byok), null);

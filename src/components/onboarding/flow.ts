@@ -79,7 +79,6 @@ export interface OnboardingRouteContext {
 const BASE_ROUTE: OnboardingStepId[] = [
   "permissions",
   "languages",
-  "use-cases",
   "dictation-hotkey",
   "dictation-demo",
   "notes",

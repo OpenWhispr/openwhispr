@@ -501,41 +501,6 @@
       "holdDescription": "Gedrückt halten beim Sprechen",
       "holdHotkey": "{{hotkey}} gedrückt halten"
     },
-    "useCase": {
-      "title": "Wie wirst du LocalWhispr nutzen?",
-      "titleLineOne": "Wie wirst du",
-      "titleLineTwo": "LocalWhispr nutzen?",
-      "description": "Wähle alles Zutreffende aus. Wir passen die Einrichtung darauf an.",
-      "noteLabel": "Möchtest du uns noch etwas mitteilen?",
-      "notePlaceholder": "Erzähl uns, wie du LocalWhispr nutzen möchtest (optional)",
-      "proceedToSetup": "Mit der Einrichtung fortfahren",
-      "options": {
-        "dictation": {
-          "title": "Schreib schneller",
-          "description": "Sprich statt zu tippen — in jeder App."
-        },
-        "meetings": {
-          "title": "Meeting-Notizen",
-          "description": "Meetings aufnehmen, transkribieren und zusammenfassen."
-        },
-        "healthcare": {
-          "title": "Klinische Dokumentation",
-          "description": "Erstelle Patientennotizen, Sitzungsnotizen und Berichte."
-        },
-        "translation": {
-          "title": "Übersetze beim Sprechen",
-          "description": "Sprich eine Sprache und schreibe in einer anderen."
-        },
-        "ai": {
-          "title": "Sprich mit deiner KI",
-          "description": "Nutze deine Stimme mit ChatGPT, Claude und anderen KI-Tools."
-        },
-        "upload": {
-          "title": "Audiodateien transkribieren",
-          "description": "Lade Audiodateien zur Transkription hoch."
-        }
-      }
-    },
     "permissionGuide": {
       "label": "Berechtigungsassistent",
       "return": "Zurück zur Einrichtung",
