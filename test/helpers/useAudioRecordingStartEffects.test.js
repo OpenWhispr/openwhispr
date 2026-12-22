@@ -196,7 +196,8 @@ async function mountHook(t, route = MANAGED_HOSTED_STT, options) {
   });
   const { useAudioRecording } = await vite.ssrLoadModule("/hooks/useAudioRecording.js");
 
-  const hook = { useSettingsStore };
+  const { default: i18n } = await vite.ssrLoadModule("/i18n.ts");
+  const hook = { useSettingsStore, i18n };
   function Harness() {
     // A stable identity: the hook rebuilds its AudioManager when the toast changes.
     const [toast, setToast] = React.useState(() => () => {});
@@ -522,6 +523,53 @@ for (const [name, route] of [
   });
 }
 
+for (const [name, route] of [
+  ["batch", { streaming: false, mode: "openwhispr" }],
+  ["streaming", MANAGED_GEMINI],
+]) {
+  test(`a UI language change preserves ${name} capture and its pending transcript`, async (t) => {
+    const hook = await mountHook(t, route);
+    hook.useSettingsStore.setState({ autoPasteEnabled: true });
+    const saved = [];
+    const pasted = [];
+    let manager;
+    globalThis.__startOnStart = (active) => {
+      manager = active;
+      active.report({ ...RECORDING, isStreaming: route.streaming });
+      active.finishStart(true);
+    };
+    await React.act(async () => hook.api.startRecording());
+    manager.saveTranscription = async (text) => {
+      saved.push(text);
+      return true;
+    };
+    manager.safePaste = async (text) => {
+      pasted.push(text);
+      return { pasted: true };
+    };
+    manager[route.streaming ? "stopStreamingRecording" : "stopRecording"] = () => {
+      manager.report({ ...IDLE, isProcessing: true });
+      return true;
+    };
+
+    await React.act(async () => hook.i18n.changeLanguage("fr"));
+    assert.equal(hook.api.isRecording, true);
+    assert.equal(hook.api.isStreaming, route.streaming);
+    assert.deepEqual(globalThis.__startEvents, STARTED);
+
+    await React.act(async () => hook.api.stopRecording());
+    await React.act(async () => hook.i18n.changeLanguage("en"));
+    assert.equal(hook.api.isProcessing, true);
+    await React.act(async () => {
+      await manager.callbacks.onTranscriptionComplete({ success: true, text: "Both halves" });
+      manager.report(IDLE);
+    });
+    assert.deepEqual(saved, ["Both halves"]);
+    assert.deepEqual(pasted, saved);
+    assert.equal(hook.api.isProcessing, false);
+  });
+}
+
 test("a manager rebuilt mid-recording releases Escape and media, and the next start acts again", async (t) => {
   const hook = await mountHook(t);
   globalThis.__startOnStart = (manager) => {
@@ -533,7 +581,7 @@ test("a manager rebuilt mid-recording releases Escape and media, and the next st
   });
   globalThis.__startEvents.length = 0;
 
-  // cleanup() ends the recording without a report, as a language change does.
+  // cleanup() ends the recording without a report.
   await React.act(async () => hook.rebuildManager());
   assert.equal(hook.api.isRecording, false);
   assert.equal(hook.api.isStreaming, false);

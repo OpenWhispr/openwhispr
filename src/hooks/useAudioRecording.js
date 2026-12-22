@@ -7,7 +7,7 @@ import {
   subscribeInferenceRouteChange,
   useEnterpriseIdentityStore,
 } from "../stores/enterpriseIdentityStore";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { hasEnabledAppRules, toMainProcessRuleMatchers } from "../config/toneStyle";
 import AudioManager from "../helpers/audioManager";
@@ -167,7 +167,14 @@ async function readCloudLimit() {
 }
 
 export const useAudioRecording = (toast, options = {}) => {
-  const { t } = useTranslation();
+  // A new translator must not tear down a live mic or detach a pending transcript.
+  const { t: translate } = useTranslation();
+  const translateRef = useRef(translate);
+  useLayoutEffect(() => {
+    translateRef.current = translate;
+  }, [translate]);
+  const t = useCallback((...args) => translateRef.current(...args), []);
+
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   // The audio manager settles processing before the transcript is pasted; the
@@ -186,7 +193,7 @@ export const useAudioRecording = (toast, options = {}) => {
   const audioManagerRef = useRef(null);
   const startLockRef = useRef(false);
   // The transform reading the selection or waiting for its rewrite:
-  // `{ name, attempt, controller, sessionId }`.
+  // `{ getName, attempt, controller, sessionId }`.
   const activeTransformRef = useRef(null);
   // The agent window holds the microphone while it records. Starts from the
   // pill or its menu never pass main's hotkey guard, so they check this.
@@ -1601,7 +1608,7 @@ export const useAudioRecording = (toast, options = {}) => {
       const transform = activeTransformRef.current;
       if (!cancelTransform()) return;
       toast({
-        title: t("transforms.errors.didntRunTitle", { name: transform.name }),
+        title: t("transforms.errors.didntRunTitle", { name: transform.getName() }),
         description: t("transforms.errors.workspaceChanged"),
         variant: "destructive",
       });
@@ -1791,9 +1798,8 @@ export const useAudioRecording = (toast, options = {}) => {
         return;
       }
 
-      const name = getTransformDisplayName(transformId, settings.customTransforms, t);
       const run = {
-        name,
+        getName: () => getTransformDisplayName(transformId, settings.customTransforms, t),
         attempt: reserveRecording(),
         controller: new AbortController(),
         sessionId: null,
@@ -1825,7 +1831,7 @@ export const useAudioRecording = (toast, options = {}) => {
               ? "captureFailed"
               : TRANSFORM_CAPTURE_KEYS[kind];
           showDictationError({
-            title: t("transforms.errors.didntRunTitle", { name }),
+            title: t("transforms.errors.didntRunTitle", { name: run.getName() }),
             description: t(`transforms.errors.${copyKey}`, { max: maxCharacters }),
             code: needsAccessibility ? "ACCESSIBILITY_PERMISSION_REQUIRED" : undefined,
             retryable: false,
@@ -1860,7 +1866,7 @@ export const useAudioRecording = (toast, options = {}) => {
           return;
         }
         showDictationError({
-          ...describeTransformError(error, name, t),
+          ...describeTransformError(error, run.getName(), t),
           retryable: false,
           offerTranscript: false,
         });
