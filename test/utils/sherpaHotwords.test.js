@@ -4,8 +4,9 @@ const assert = require("node:assert/strict");
 const load = () => import("../../src/utils/sherpaHotwords.js");
 
 test("only measured models get a hotword score", async () => {
-  const { getSherpaHotwordsScore } = await load();
+  const { getSherpaHotwordsScore, supportsLocalParakeetHotwords } = await load();
   assert.equal(getSherpaHotwordsScore("orukeet-v0.1.0"), 2);
+  assert.equal(getSherpaHotwordsScore("openwhispr-ribbon-1"), 2);
   for (const model of [
     "parakeet-tdt-0.6b-v3",
     "parakeet-unified-en-0.6b",
@@ -17,6 +18,13 @@ test("only measured models get a hotword score", async () => {
   ]) {
     assert.equal(getSherpaHotwordsScore(model), null, model);
   }
+
+  assert.equal(supportsLocalParakeetHotwords("openwhispr-ribbon-1", { coreMl: false }), true);
+  assert.equal(supportsLocalParakeetHotwords("orukeet-v0.1.0", { coreMl: false }), true);
+  assert.equal(supportsLocalParakeetHotwords("parakeet-tdt-0.6b-v3", { coreMl: false }), false);
+  assert.equal(supportsLocalParakeetHotwords("parakeet-tdt-0.6b-v3", { coreMl: true }), true);
+  assert.equal(supportsLocalParakeetHotwords("parakeet-unified-en-0.6b", { coreMl: true }), false);
+  assert.equal(supportsLocalParakeetHotwords("parakeet-tdt-110m-en", { coreMl: true }), false);
 });
 
 test("hotwords keep dictionary order and split entries holding commas or lines", async () => {

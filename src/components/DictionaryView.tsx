@@ -76,7 +76,7 @@ import {
   WHISPER_DECODER_PROMPT_CHARS,
   dictionaryReachesTranscriptionModel,
 } from "../utils/dictionaryPromptCap";
-import { getSherpaHotwordsScore, MAX_SHERPA_HOTWORDS } from "../utils/sherpaHotwords";
+import { MAX_SHERPA_HOTWORDS, supportsLocalParakeetHotwords } from "../utils/sherpaHotwords";
 import { getParakeetModelInfo } from "../models/ModelRegistry";
 import { workspaceCan } from "../lib/capabilities";
 import { usePolicySnapshot } from "../hooks/usePolicy";
@@ -361,10 +361,11 @@ function DictionaryPage({
   let localSherpaNotice: string | null = null;
   if (personalDictation && localSherpaModel) {
     const model = getParakeetModelInfo(localSherpaModel)?.name ?? localSherpaModel;
-    localSherpaNotice =
-      getSherpaHotwordsScore(localSherpaModel) === null
-        ? t("dictionary.localModelIgnoredNotice", { model })
-        : t("dictionary.localModelHotwordsLimitNotice", { model, limit: MAX_SHERPA_HOTWORDS });
+    const systemInfo = window.electronAPI?.getSystemInfo?.();
+    const isAppleSilicon = systemInfo?.platform === "darwin" && systemInfo?.arch === "arm64";
+    localSherpaNotice = supportsLocalParakeetHotwords(localSherpaModel, { coreMl: isAppleSilicon })
+      ? t("dictionary.localModelHotwordsLimitNotice", { model, limit: MAX_SHERPA_HOTWORDS })
+      : t("dictionary.localModelIgnoredNotice", { model });
   }
 
   // Same membership rule as agentNameDictionaryChanges: a stored spelling that

@@ -547,3 +547,41 @@ test("ParakeetCoreMlServer switches between running CoreML models without self-a
   ]);
   assert.equal(server.ready, true);
 });
+
+test("ParakeetCoreMlServer encodes per-request hotwords in X-Hotwords base64 UTF-8 JSON header", async () => {
+  const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+  const seenHotwordsHeaders = [];
+
+  const stub = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      seenHotwordsHeaders.push(req.headers["x-hotwords"] ?? null);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ text: "Note generation ok", processingMs: 15 }));
+    });
+  });
+  await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+  const { port } = stub.address();
+
+  try {
+    const server = new ParakeetCoreMlServer();
+    server.port = port;
+    server.ready = true;
+
+    await server.transcribe(Buffer.alloc(16000 * 4), 16000, { language: "en" });
+    await server.transcribe(Buffer.alloc(16000 * 4), 16000, { language: "en", hotwords: [] });
+    await server.transcribe(Buffer.alloc(16000 * 4), 16000, {
+      language: "en",
+      hotwords: ["Note Generation", "François Kowalski"],
+    });
+
+    assert.equal(seenHotwordsHeaders[0], null);
+    assert.equal(seenHotwordsHeaders[1], null);
+    assert.deepEqual(JSON.parse(Buffer.from(seenHotwordsHeaders[2], "base64").toString("utf8")), [
+      "Note Generation",
+      "François Kowalski",
+    ]);
+  } finally {
+    stub.close();
+  }
+});

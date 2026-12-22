@@ -12,7 +12,10 @@ const {
   listRunnableLocalModels,
 } = require("../models/registryData.js");
 const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
-const { transcribeWithDictionary } = require("./localWhisperDictionary");
+const {
+  buildLocalWhisperDictionaryPrompt,
+  transcribeWithDictionary,
+} = require("./localWhisperDictionary");
 const { HostedSttStreaming, MANAGED_STREAM_OPTIONS } = require("./hostedSttStreaming");
 const { connectHostedSttSession, relayCleanupUsage } = require("./hostedSttSession");
 const {
@@ -44,7 +47,10 @@ const debugLogger = require("./debugLogger");
 const { ANALYTICS_HISTORY_BACKFILL_VERSION } = require("./analytics");
 const { PARAKEET_UNSUPPORTED_OS_CODE } = require("./parakeetCapability");
 const { getModelType, isCohereModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
-const { resolveMeetingLocalModel } = require("./meetingTranscriptionRouting");
+const {
+  extractMeetingTitleKeyterms,
+  resolveMeetingLocalModel,
+} = require("./meetingTranscriptionRouting");
 const { bufferToFloat32, normalizeEmbedding } = require("./speakerEmbeddings");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { registerVoiceConversationIpc } = require("./voiceConversationIpc");
@@ -349,6 +355,16 @@ const {
 const CortiStreaming = require("./cortiStreaming");
 const ElevenLabsStreaming = require("./elevenLabsStreaming");
 const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
+
+function buildRealtimeKeytermsPrompt(provider, model, keyterms) {
+  if (provider !== "openai-realtime" && provider !== "tinfoil-realtime") {
+    return undefined;
+  }
+  if (OpenAIRealtimeStreaming.isLiveTranscribe?.(model)) return undefined;
+  if (!Array.isArray(keyterms) || keyterms.length === 0) return undefined;
+  const formatted = keyterms.filter(Boolean).slice(0, 100).join(", ").slice(0, 2000);
+  return formatted || undefined;
+}
 const { isOpenAiLiveTranscribeModel } = require("../models/appTranscriptionProviders.js");
 const { isByokLiveCaptureStream } = require("./transcriptionFallback.js");
 const {
@@ -2254,6 +2270,25 @@ class IPCHandlers {
 
   _getDictionaryHotwords() {
     return this._getDictionaryTiers().flat();
+  }
+
+  _getNoteMeetingContextTerms(noteId) {
+    if (!noteId) return [];
+    const attendees =
+      typeof this._getNoteNonSelfParticipants === "function"
+        ? extractAttendeeNames(this._getNoteNonSelfParticipants(noteId))
+        : [];
+    const note = this.databaseManager?.getNote?.(noteId);
+    const titleTerms = extractMeetingTitleKeyterms(note?.title);
+    const seen = new Set();
+    const out = [];
+    for (const term of [...attendees, ...titleTerms]) {
+      const key = dictionaryWordKey(term);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(term);
+    }
+    return out;
   }
 
   _clearDictionaryHotwordHints() {
@@ -13566,10 +13601,15 @@ class IPCHandlers {
             includeLogprobs: options.provider === "openai-realtime",
             enableContextPruning: options.provider === "openai-realtime",
             prompt:
-              options.provider === "openai-realtime" &&
+              (options.provider === "openai-realtime" ||
+                options.provider === "tinfoil-realtime" ||
+                options.provider === "enterprise-realtime") &&
+              (typeof isOpenAiLiveTranscribeModel === "undefined" ||
+                !isOpenAiLiveTranscribeModel(options.model)) &&
               Array.isArray(options.keyterms) &&
               options.keyterms.length > 0
-                ? options.keyterms.slice(0, 100).join(", ").slice(0, 2000)
+                ? options.keyterms.filter(Boolean).slice(0, 100).join(", ").slice(0, 2000) ||
+                  undefined
                 : undefined,
             ...(await retryOnSyncedGeneration(() =>
               enterpriseMeetingConnectOptions(tokenEvent, options)
@@ -14046,10 +14086,14 @@ class IPCHandlers {
         includeLogprobs: options.provider === "openai-realtime",
         enableContextPruning: options.provider === "openai-realtime",
         prompt:
-          options.provider === "openai-realtime" &&
+          (options.provider === "openai-realtime" ||
+            options.provider === "tinfoil-realtime" ||
+            options.provider === "enterprise-realtime") &&
+          (typeof isOpenAiLiveTranscribeModel === "undefined" ||
+            !isOpenAiLiveTranscribeModel(options.model)) &&
           Array.isArray(options.keyterms) &&
           options.keyterms.length > 0
-            ? options.keyterms.slice(0, 100).join(", ").slice(0, 2000)
+            ? options.keyterms.filter(Boolean).slice(0, 100).join(", ").slice(0, 2000) || undefined
             : undefined,
         ...(await enterpriseMeetingConnectOptions(event, options)),
       };
@@ -15561,7 +15605,34 @@ class IPCHandlers {
       }
 
       const transcribeChunk = async () => {
+        const meetingContextTerms =
+          typeof meetingNoteId !== "undefined" &&
+          meetingNoteId &&
+          typeof this._getNoteMeetingContextTerms === "function"
+            ? this._getNoteMeetingContextTerms(meetingNoteId)
+            : typeof meetingNoteId !== "undefined" &&
+                meetingNoteId &&
+                typeof this._getNoteNonSelfParticipants === "function" &&
+                typeof extractAttendeeNames === "function"
+              ? extractAttendeeNames(this._getNoteNonSelfParticipants(meetingNoteId))
+              : [];
         if (selfHosted) {
+          let selfHostedPrompt;
+          let selfHostedDictionaryWords;
+          if (
+            typeof buildLocalWhisperDictionaryPrompt === "function" &&
+            typeof this._getDictionaryTiers === "function"
+          ) {
+            const [personal = [], space = [], workspace = []] = this._getDictionaryTiers();
+            const dictionaryTiers =
+              meetingContextTerms.length > 0
+                ? [personal, meetingContextTerms, space, workspace]
+                : [personal, space, workspace];
+            selfHostedPrompt = await buildLocalWhisperDictionaryPrompt(dictionaryTiers);
+            if (selfHostedPrompt) {
+              selfHostedDictionaryWords = dictionaryTiers.flat();
+            }
+          }
           const slices = slicePcm16kBuffers(pcm16k);
           const parts = [];
           for (const slice of slices) {
@@ -15575,6 +15646,15 @@ class IPCHandlers {
               request: selfHostedRequest("meeting", selfHosted.route),
               fetchImpl: proxyFetch,
               signal: selfHosted.abort.signal,
+              ...(selfHostedPrompt
+                ? {
+                    prompt: selfHostedPrompt,
+                    dictionaryWords: selfHostedDictionaryWords,
+                    promptUnsupportedRoutes:
+                      selfHosted.promptUnsupportedRoutes ??
+                      (selfHosted.promptUnsupportedRoutes = new Set()),
+                  }
+                : {}),
             });
             if (sliceResult?.text) parts.push(sliceResult.text);
           }
@@ -15585,6 +15665,7 @@ class IPCHandlers {
           return this.parakeetManager.transcribeLocalParakeet(wav, {
             model: meetingLocalModel,
             language: meetingLocalLanguage,
+            ...(meetingContextTerms.length > 0 ? { hotwords: meetingContextTerms } : {}),
           });
         }
         const whisperOptions = {
@@ -15602,16 +15683,9 @@ class IPCHandlers {
           typeof this._getDictionaryTiers === "function"
         ) {
           const [personal = [], space = [], workspace = []] = this._getDictionaryTiers();
-          const attendeeNames =
-            typeof this._getNoteNonSelfParticipants === "function" &&
-            typeof extractAttendeeNames === "function" &&
-            typeof meetingNoteId !== "undefined" &&
-            meetingNoteId
-              ? extractAttendeeNames(this._getNoteNonSelfParticipants(meetingNoteId))
-              : [];
           const dictionaryTiers =
-            attendeeNames.length > 0
-              ? [personal, attendeeNames, space, workspace]
+            meetingContextTerms.length > 0
+              ? [personal, meetingContextTerms, space, workspace]
               : [personal, space, workspace];
           return transcribeWithDictionary(
             this.whisperManager,
@@ -16622,6 +16696,15 @@ class IPCHandlers {
       const provider = options.provider || "openai-realtime";
       const readsSavedKey = options.mode === "byok" || provider === "tinfoil-realtime";
       const model = dictationSessionModel(provider, options);
+      const pinsKeyterms =
+        (provider === "openai-realtime" &&
+          (options.mode !== "byok" || !OpenAIRealtimeStreaming.isLiveTranscribe?.(model))) ||
+        provider === "tinfoil-realtime" ||
+        provider === "zoom-realtime";
+      const keytermsKey =
+        pinsKeyterms && Array.isArray(options.keyterms) && options.keyterms.length > 0
+          ? options.keyterms.filter(Boolean)
+          : null;
       return JSON.stringify([
         provider,
         options.mode,
@@ -16635,6 +16718,7 @@ class IPCHandlers {
           : null,
         // Zoom Scribe's session.update pins the language at connect time.
         provider === "zoom-realtime" ? options.language || null : null,
+        keytermsKey,
       ]);
     };
 
@@ -16763,9 +16847,12 @@ class IPCHandlers {
             ...(provider === "openai-realtime"
               ? {
                   // Cloud sessions are configured server-side when the secret is minted;
-                  // the server also owns the managed model, so only the language is sent.
+                  // the server also owns the managed model, so only language + keyterms are sent.
                   language:
                     OpenAIRealtimeStreaming.normalizeLanguage(options.language, model) ?? undefined,
+                  ...(Array.isArray(options.keyterms) && options.keyterms.length > 0
+                    ? { keyterms: options.keyterms }
+                    : {}),
                 }
               : {}),
           };
@@ -16787,19 +16874,29 @@ class IPCHandlers {
             });
           } else if (provider === "tinfoil-realtime") {
             const tinfoilModel = options.model || TINFOIL_REALTIME_MODEL;
+            const tinfoilPrompt = buildRealtimeKeytermsPrompt(
+              "tinfoil-realtime",
+              tinfoilModel,
+              options.keyterms
+            );
             await streaming.connect({
               apiKey,
               model: tinfoilModel,
+              ...(tinfoilPrompt ? { prompt: tinfoilPrompt } : {}),
               // The capture worklet emits 16kHz PCM; declare the true rate.
               inputRate: 16000,
               createSocket: (signal) =>
                 createTinfoilRealtimeSocket({ model: tinfoilModel, apiKey, signal }),
             });
           } else {
+            const openAiPrompt = !isCloud
+              ? buildRealtimeKeytermsPrompt(provider, model, options.keyterms)
+              : undefined;
             await streaming.connect({
               apiKey,
               model,
               language: options.language,
+              ...(openAiPrompt ? { prompt: openAiPrompt } : {}),
               // OpenAI rejects rates below 24kHz; the 16kHz capture is upsampled instead.
               captureRate: 16000,
               preconfigured: isCloud,
@@ -17152,13 +17249,17 @@ class IPCHandlers {
             const tiers =
               typeof this._getDictionaryTiers === "function" ? this._getDictionaryTiers() : [];
             const [personal = [], space = [], workspace = []] = Array.isArray(tiers) ? tiers : [];
-            const attendeeNames =
-              options.noteId &&
-              typeof this._getNoteNonSelfParticipants === "function" &&
-              typeof extractAttendeeNames === "function"
-                ? extractAttendeeNames(this._getNoteNonSelfParticipants(options.noteId))
-                : [];
-            const merged = [...personal, ...attendeeNames, ...space, ...workspace].filter(Boolean);
+            const meetingContextTerms =
+              options.noteId && typeof this._getNoteMeetingContextTerms === "function"
+                ? this._getNoteMeetingContextTerms(options.noteId)
+                : options.noteId &&
+                    typeof this._getNoteNonSelfParticipants === "function" &&
+                    typeof extractAttendeeNames === "function"
+                  ? extractAttendeeNames(this._getNoteNonSelfParticipants(options.noteId))
+                  : [];
+            const merged = [...personal, ...meetingContextTerms, ...space, ...workspace].filter(
+              Boolean
+            );
             return merged.length > 0 ? merged : undefined;
           };
           this._meetingHallucinationGuard.reset({

@@ -843,10 +843,12 @@ export default function ControlPanel({
       const prewarming = !useMeetingRecordingStore.getState().isRecording;
       let prepareGen: number | null = null;
       if (prewarming) {
+        const note = getNoteFromStore(data.noteId);
         const attendeeNames = extractAttendeeKeytermNames(
-          getNoteFromStore(data.noteId)?.participants ?? data.event?.attendees
+          note?.participants ?? data.event?.attendees
         );
-        prepareGen = prepareTranscription(attendeeNames)?.generation ?? null;
+        const noteTitle = note?.title || data.event?.title || null;
+        prepareGen = prepareTranscription(attendeeNames, noteTitle)?.generation ?? null;
       }
       closeOverlays();
       setActiveView("personal-notes");

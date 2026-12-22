@@ -107,11 +107,38 @@ class ParakeetServerManager {
     this.dictionaryProvider = provider;
   }
 
-  _hotwordsFor(modelName) {
+  _mergeHotwords(extraHotwords = []) {
+    const dict = this.dictionaryProvider();
+    const extra = Array.isArray(extraHotwords) ? extraHotwords : [];
+    if (extra.length === 0) return buildSherpaHotwords(dict);
+    const canonicalByKey = new Map();
+    for (const entry of dict) {
+      for (const term of String(entry).split(/[,\r\n]+/)) {
+        const cleaned = term.trim().replace(/\s+/g, " ");
+        const key = cleaned.toLowerCase();
+        if (cleaned && !canonicalByKey.has(key)) canonicalByKey.set(key, cleaned);
+      }
+    }
+    const prioritizedExtra = extra.map((term) => {
+      const cleaned = String(term ?? "")
+        .trim()
+        .replace(/\s+/g, " ");
+      return canonicalByKey.get(cleaned.toLowerCase()) ?? term;
+    });
+    return buildSherpaHotwords([...prioritizedExtra, ...dict]);
+  }
+
+  _hotwordsFor(modelName, extraHotwords = []) {
     const score = getSherpaHotwordsScore(modelName);
     if (score === null) return null;
-    const words = buildSherpaHotwords(this.dictionaryProvider());
+    const words = this._mergeHotwords(extraHotwords);
     return words.length > 0 ? { score, words } : null;
+  }
+
+  _coreMlHotwordsFor(modelName, extraHotwords = []) {
+    if (getCoreMlModelSpec(modelName)?.version !== "v3") return undefined;
+    const words = this._mergeHotwords(extraHotwords);
+    return words.length > 0 ? words : undefined;
   }
 
   // Reloads a running server with the current dictionary in the background, so
@@ -142,6 +169,7 @@ class ParakeetServerManager {
           });
         });
     }, HOTWORDS_REFRESH_DELAY_MS);
+    this.hotwordsRefreshTimer.unref?.();
   }
 
   // Reloads a running CoreML server in the background once idle after an in-place
@@ -250,7 +278,13 @@ class ParakeetServerManager {
 
   async _policyAllowedTranscribe(audioBuffer, options = {}) {
     // Aborting stops scheduling further segments — the in-flight one finishes server-side.
-    const { modelName = "parakeet-tdt-0.6b-v3", language, signal, onProgress } = options;
+    const {
+      modelName = "parakeet-tdt-0.6b-v3",
+      language,
+      signal,
+      onProgress,
+      hotwords: extraHotwords,
+    } = options;
     let effectiveSignal = signal;
     const throwIfAborted = () => {
       if (effectiveSignal?.aborted) throw createAbortError("Parakeet transcription cancelled");
@@ -316,7 +350,7 @@ class ParakeetServerManager {
           modelDir,
           runtime,
           resolveModelLanguage(modelName, language),
-          this._hotwordsFor(modelName),
+          this._hotwordsFor(modelName, extraHotwords),
           { transcription: releaseTranscription }
         );
       }
@@ -344,8 +378,16 @@ class ParakeetServerManager {
               ? COHERE_MAX_SEGMENT_SECONDS
               : MAX_SEGMENT_SECONDS;
       const segments = splitAtPauses(samples, { sampleRate: SAMPLE_RATE, maxSegmentSeconds });
-      const transcribeOpts =
-        useCoreMl || useCohereOnnx
+      const coreMlHotwords = useCoreMl
+        ? this._coreMlHotwordsFor(modelName, extraHotwords)
+        : undefined;
+      const transcribeOpts = useCoreMl
+        ? {
+            signal: effectiveSignal,
+            language,
+            ...(coreMlHotwords ? { hotwords: coreMlHotwords } : {}),
+          }
+        : useCohereOnnx
           ? { signal: effectiveSignal, language }
           : { signal: effectiveSignal };
 
@@ -454,6 +496,15 @@ class ParakeetServerManager {
       };
     } finally {
       releaseTranscription();
+      if (
+        !useCoreMl &&
+        !useCohereOnnx &&
+        Array.isArray(extraHotwords) &&
+        extraHotwords.length > 0 &&
+        getSherpaHotwordsScore(modelName) !== null
+      ) {
+        this.refreshHotwordsSoon();
+      }
     }
   }
 

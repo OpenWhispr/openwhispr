@@ -895,3 +895,93 @@ test("live self-hosted meeting loop attributes dual channels, skips silence, ded
   assert.deepEqual(policyHarness.policyStops, ["policy"]);
   assert.equal(policyHarness.api.state().meetingLocalMode, false);
 });
+
+test("transcribeSelfHostedMeetingChunk sends dictionary prompt, caches unsupported-prompt routes on 422, and strips prompt echoes", async () => {
+  const wav = pcm16ToWav(toInt16Buffer(makeSine({ durationMs: 300, sampleRate: 16000 })));
+  const route = {
+    endpoint: "http://127.0.0.1:8104/v1/audio/transcriptions",
+    model: "whisper-large-v3",
+    language: "en",
+  };
+  const request = { headers: {}, redirect: "error" };
+
+  // 1) Prompt sent in multipart form, pure prompt echo discarded, single spoken term kept, trailing echo stripped
+  const seenPrompts = [];
+  const echoTexts = [
+    "OpenWhispr, Note Generation, Qdrant",
+    "OpenWhispr",
+    "We shipped the fix today. OpenWhispr, Note Generation, Qdrant",
+  ];
+  for (const responseText of echoTexts) {
+    const res = await transcribeSelfHostedMeetingChunk({
+      wavBuffer: wav,
+      route,
+      request,
+      prompt: "OpenWhispr, Note Generation, Qdrant",
+      dictionaryWords: ["OpenWhispr", "Note Generation", "Qdrant"],
+      fetchImpl: async (_url, init) => {
+        seenPrompts.push(init.body.get("prompt"));
+        return new Response(JSON.stringify({ text: responseText }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+    if (responseText === echoTexts[0]) assert.equal(res.text, "");
+    if (responseText === echoTexts[1]) assert.equal(res.text, "OpenWhispr");
+    if (responseText === echoTexts[2]) assert.equal(res.text, "We shipped the fix today.");
+  }
+  assert.deepEqual(seenPrompts, [
+    "OpenWhispr, Note Generation, Qdrant",
+    "OpenWhispr, Note Generation, Qdrant",
+    "OpenWhispr, Note Generation, Qdrant",
+  ]);
+
+  // 2) Strict server rejecting `prompt` with 422 retries once without `prompt` and memoizes the route
+  const promptUnsupportedRoutes = new Set();
+  const attemptPrompts = [];
+  const firstFallback = await transcribeSelfHostedMeetingChunk({
+    wavBuffer: wav,
+    route,
+    request,
+    prompt: "OpenWhispr, Note Generation",
+    dictionaryWords: ["OpenWhispr", "Note Generation"],
+    promptUnsupportedRoutes,
+    fetchImpl: async (_url, init) => {
+      const p = init.body.get("prompt");
+      attemptPrompts.push(p);
+      if (p !== null) {
+        return new Response(
+          JSON.stringify({
+            detail: [{ loc: ["body", "prompt"], msg: "Extra inputs not permitted" }],
+          }),
+          { status: 422, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({ text: "Clean fallback transcript" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  assert.equal(firstFallback.text, "Clean fallback transcript");
+  assert.deepEqual(attemptPrompts, ["OpenWhispr, Note Generation", null]);
+
+  // Next chunk on the memoized route skips `prompt` immediately on the first request
+  await transcribeSelfHostedMeetingChunk({
+    wavBuffer: wav,
+    route,
+    request,
+    prompt: "OpenWhispr, Note Generation",
+    dictionaryWords: ["OpenWhispr", "Note Generation"],
+    promptUnsupportedRoutes,
+    fetchImpl: async (_url, init) => {
+      attemptPrompts.push(init.body.get("prompt"));
+      return new Response(JSON.stringify({ text: "Second chunk" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  assert.deepEqual(attemptPrompts, ["OpenWhispr, Note Generation", null, null]);
+});

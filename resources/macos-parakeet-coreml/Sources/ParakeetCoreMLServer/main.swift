@@ -102,6 +102,7 @@ private enum LoadedBackend {
 // Serializes CoreML/ANE inference safely across concurrent HTTP connections.
 private actor TranscriberEngine {
     private let backend: LoadedBackend
+    private var lastVocabularyKey: String = ""
     nonisolated let healthBody: Data
 
     init(backend: LoadedBackend, versionLabel: String) {
@@ -115,7 +116,12 @@ private actor TranscriberEngine {
             (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{\"status\":\"ok\"}".utf8)
     }
 
-    func transcribe(pcmData: Data, languageHint: String?) async throws -> Data {
+    func transcribe(
+        pcmData: Data,
+        languageHint: String?,
+        hotwordsHeader: String?,
+        hotwordsBoost: Float?
+    ) async throws -> Data {
         let sampleCount = pcmData.count / MemoryLayout<Float>.size
         guard sampleCount > 0 else {
             let obj: [String: Any] = ["text": "", "processingMs": 0]
@@ -132,6 +138,14 @@ private actor TranscriberEngine {
         var tokenTimingsPayload: [[String: Any]]? = nil
         switch backend {
         case .tdt(let manager, let version, let supportsLanguageFilter):
+            if supportsLanguageFilter {
+                let vocabKey = "\(hotwordsBoost.map { String($0) } ?? "")|\(hotwordsHeader ?? "")"
+                if vocabKey != lastVocabularyKey {
+                    let terms = parseHotwordTerms(header: hotwordsHeader, boost: hotwordsBoost)
+                    await manager.setCustomVocabulary(terms)
+                    lastVocabularyKey = vocabKey
+                }
+            }
             var state = TdtDecoderState.make()
             let language: Language? = (version == .v3 && supportsLanguageFilter)
                 ? languageHint.flatMap { Language(rawValue: $0) }
@@ -302,11 +316,42 @@ private func loadLocalAsrModels(
     return (asrModels, jointName == "JointDecisionv3")
 }
 
+private func camelCaseSpacedAlias(_ text: String) -> String? {
+    var out = ""
+    var prevLower = false
+    var inserted = false
+    for ch in text {
+        if prevLower && ch.isUppercase {
+            out.append(" ")
+            inserted = true
+        }
+        out.append(ch)
+        prevLower = ch.isLowercase
+    }
+    return inserted ? out : nil
+}
+
+private func parseHotwordTerms(header: String?, boost: Float?) -> [CustomVocabularyTerm] {
+    guard let header, !header.isEmpty,
+        let data = Data(base64Encoded: header),
+        let words = (try? JSONSerialization.jsonObject(with: data)) as? [String]
+    else {
+        return []
+    }
+    return words.prefix(100).compactMap { raw in
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let aliases = camelCaseSpacedAlias(trimmed).map { [$0] }
+        return CustomVocabularyTerm(text: trimmed, weight: boost, aliases: aliases)
+    }
+}
+
 // Minimal HTTP/1.1 loopback parser (handles Content-Length requests cleanly).
 private struct HttpRequest {
     let method: String
     let path: String
     let query: [String: String]
+    let headers: [String: String]
     let body: Data
 }
 
@@ -376,11 +421,13 @@ private func readHttpRequest(fd: Int32) -> HttpRequest? {
     }
 
     var contentLength = 0
+    var headers: [String: String] = [:]
     for line in lines.dropFirst() {
         if let colon = line.firstIndex(of: ":") {
             let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            headers[key] = val
             if key == "content-length" {
-                let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                 contentLength = Int(val) ?? 0
             }
         }
@@ -399,7 +446,7 @@ private func readHttpRequest(fd: Int32) -> HttpRequest? {
         body = body.prefix(contentLength)
     }
 
-    return HttpRequest(method: method, path: pathPart, query: queryMap, body: body)
+    return HttpRequest(method: method, path: pathPart, query: queryMap, headers: headers, body: body)
 }
 
 private func writeAll(fd: Int32, data: Data) {
@@ -498,7 +545,14 @@ private func runAcceptLoop(listenFd: Int32, engine: TranscriberEngine) {
                     defer { close(clientFd) }
                     do {
                         let lang = req.query["language"]
-                        let body = try await engine.transcribe(pcmData: req.body, languageHint: lang)
+                        let hotwordsHeader = req.headers["x-hotwords"]
+                        let hotwordsBoost = req.headers["x-hotwords-boost"].flatMap { Float($0) }
+                        let body = try await engine.transcribe(
+                            pcmData: req.body,
+                            languageHint: lang,
+                            hotwordsHeader: hotwordsHeader,
+                            hotwordsBoost: hotwordsBoost
+                        )
                         sendJsonResponse(fd: clientFd, statusCode: 200, statusText: "OK", body: body)
                     } catch {
                         let errObj = ["error": error.localizedDescription]
