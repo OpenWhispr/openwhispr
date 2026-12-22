@@ -6572,7 +6572,29 @@
       "remove": "Remove attached screenshot"
     },
     "openedTarget": "Opened {{target}}.",
-    "completedInstantAction": "Done."
+    "completedInstantAction": "Done.",
+    "desktopPausedForUser": "Paused for your input",
+    "desktopApproval": {
+      "title": "Confirm desktop action",
+      "titleWithApp": "Confirm action in {{app}}",
+      "approve": "Approve",
+      "running": "Running action…",
+      "approved": "Action approved",
+      "cancelled": "Action cancelled",
+      "failed": "Action could not be completed",
+      "expiresIn": "Expires in {{seconds}}s",
+      "openAccessibilitySettings": "Open Accessibility Settings",
+      "reasons": {
+        "waitThenRetry": "Wait a moment, then click Approve again.",
+        "physicalClickRequired": "Click Approve directly with your mouse or trackpad.",
+        "expired": "Approval expired. Ask again to retry.",
+        "accessibilityRequired": "Accessibility permission is required to perform this action.",
+        "secureFieldActive": "Blocked because a password or secure input field became active.",
+        "targetChanged": "The target control on screen changed before the action could run.",
+        "manualInput": "Paused because manual input was detected.",
+        "emergencyStopped": "Stopped by emergency stop."
+      }
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Your organization has turned off API and MCP access.",

@@ -6202,7 +6202,29 @@
       "remove": "移除已附加截圖"
     },
     "openedTarget": "已開啟 {{target}}。",
-    "completedInstantAction": "已完成。"
+    "completedInstantAction": "已完成。",
+    "desktopPausedForUser": "已因您的操作暫停",
+    "desktopApproval": {
+      "title": "確認桌面操作",
+      "titleWithApp": "確認在 {{app}} 中的操作",
+      "approve": "核准",
+      "running": "正在執行操作…",
+      "approved": "已核准操作",
+      "cancelled": "已取消操作",
+      "failed": "無法完成操作",
+      "expiresIn": "{{seconds}} 秒後過期",
+      "openAccessibilitySettings": "打開輔助使用設定",
+      "reasons": {
+        "waitThenRetry": "請稍候片刻，然後再次點擊「核准」。",
+        "physicalClickRequired": "請使用滑鼠或觸控式軌跡板直接點擊「核准」。",
+        "expired": "核准已過期，請重新發起請求。",
+        "accessibilityRequired": "執行此動作需要輔助使用權限。",
+        "secureFieldActive": "因密碼或安全輸入欄位處於作用中狀態而已攔截。",
+        "targetChanged": "畫面上的目標控制項在執行前已變更。",
+        "manualInput": "偵測到手動輸入，已暫停。",
+        "emergencyStopped": "已透過緊急停止中斷。"
+      }
+    }
   },
   "integrations": {
     "apiAccessDisabled": "您的組織已關閉 API 和 MCP 的存取權限。",

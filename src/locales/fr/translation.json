@@ -6602,7 +6602,29 @@
       "remove": "Retirer la capture jointe"
     },
     "openedTarget": "{{target}} ouvert.",
-    "completedInstantAction": "Terminé."
+    "completedInstantAction": "Terminé.",
+    "desktopPausedForUser": "Mis en pause pour votre saisie",
+    "desktopApproval": {
+      "title": "Confirmer l’action sur le bureau",
+      "titleWithApp": "Confirmer l’action dans {{app}}",
+      "approve": "Approuver",
+      "running": "Exécution de l’action…",
+      "approved": "Action approuvée",
+      "cancelled": "Action annulée",
+      "failed": "L’action n’a pas pu être effectuée",
+      "expiresIn": "Expire dans {{seconds}} s",
+      "openAccessibilitySettings": "Ouvrir les réglages d’Accessibilité",
+      "reasons": {
+        "waitThenRetry": "Patientez un instant, puis cliquez à nouveau sur Approuver.",
+        "physicalClickRequired": "Cliquez directement sur Approuver avec votre souris ou pavé tactile.",
+        "expired": "L’approbation a expiré. Redemandez pour réessayer.",
+        "accessibilityRequired": "L’autorisation Accessibilité est requise pour effectuer cette action.",
+        "secureFieldActive": "Bloqué car un champ de mot de passe ou de saisie sécurisée est actif.",
+        "targetChanged": "L’élément ciblé à l’écran a changé avant l’exécution de l’action.",
+        "manualInput": "Mis en pause suite à une action manuelle.",
+        "emergencyStopped": "Interrompu par l’arrêt d’urgence."
+      }
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Votre organisation a désactivé l’accès à l’API et à MCP.",

@@ -46,6 +46,14 @@ import {
 } from "../../config/toneStyle";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
 import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
+import {
+  cancelDesktopApproval,
+  clearDesktopApprovals,
+  settleDesktopApproval,
+  upsertDesktopApproval,
+  useDesktopApprovalStore,
+} from "../../stores/desktopApprovalStore";
+import { DesktopApprovalCard } from "../chat/DesktopApprovalCard";
 import { INTERACTION_TOOL_NAMES } from "../../services/tools/interactionTools";
 import { captureScreenNow } from "../../services/tools/lookAtScreenTool";
 import type { ChatImageAttachment, Message } from "../chat/types";
@@ -453,10 +461,20 @@ export default function AgentWindow() {
     }
     return null;
   }, [approvals, shown]);
+  const standalone = state.layout === "standalone";
+  const activeDesktopApproval = useDesktopApprovalStore((s) =>
+    s.activeApprovalId ? (s.entries[s.activeApprovalId] ?? null) : null
+  );
+  const desktopApprovalPending =
+    activeDesktopApproval !== null &&
+    (activeDesktopApproval.state === "pending" || activeDesktopApproval.state === "confirming");
+  const activeDesktopApprovalRef = useRef(activeDesktopApproval);
+  activeDesktopApprovalRef.current = activeDesktopApproval;
   const cardSending = sendingCard !== null;
-  const cardHolds = pendingCard !== null || cardSending;
+  const cardHolds = pendingCard !== null || cardSending || desktopApprovalPending;
   const offersStop =
     !cardSending &&
+    !desktopApprovalPending &&
     (pendingCard === null ||
       (pendingCard.interaction !== null && CARDS_WITHOUT_DISMISS.has(pendingCard.interaction)));
   // Read when a spoken command arrives, so it can be kept from answering.
@@ -469,7 +487,6 @@ export default function AgentWindow() {
   const replyTakeRef = useRef<ReplyTake | null>(null);
   const cardFrameRef = useRef<HTMLDivElement>(null);
   const [cardHeight, setCardHeight] = useState(0);
-  const standalone = state.layout === "standalone";
   // Measured before paint, so the window is sized for the card it opens to.
   useLayoutEffect(() => {
     const frame = cardFrameRef.current;
@@ -479,7 +496,7 @@ export default function AgentWindow() {
     const observer = new ResizeObserver(measure);
     observer.observe(frame);
     return () => observer.disconnect();
-  }, [standalone]);
+  }, [standalone, pendingCard?.id, activeDesktopApproval?.approvalId]);
 
   // A click in the modal or on a standalone card after a spoken request may be
   // into a card's field.
@@ -517,7 +534,8 @@ export default function AgentWindow() {
     (state.input === "keyboard" ||
       Boolean(state.call?.settings) ||
       previewAttachmentOpen ||
-      ((state.layout === "modal" || standalone) && (cardClicked || awaitsTypedAnswer(messages))));
+      ((state.layout === "modal" || standalone) &&
+        (cardClicked || awaitsTypedAnswer(messages) || activeDesktopApproval !== null)));
   const surfaceFocus = keyboardWanted && !movedAway;
 
   // A card that arrives while compact shows above the pill if it asks
@@ -531,7 +549,18 @@ export default function AgentWindow() {
   }, [state.draft]);
   useEffect(() => {
     if (!pendingCard) {
-      if (standalone) dispatch({ type: "cardSettled" });
+      if (activeDesktopApproval) {
+        const approvalKey = `desktop:${activeDesktopApproval.approvalId}`;
+        if (!shownCardsRef.current.has(approvalKey)) {
+          shownCardsRef.current.add(approvalKey);
+          const moves =
+            stateRef.current.input === "keyboard" && stateRef.current.layout !== "modal";
+          if (moves) moveOnItsOwn({ type: "showCard", asks: true });
+          else dispatch({ type: "showCard", asks: true });
+        }
+        return;
+      }
+      if (standalone && !stateRef.current.call) dispatch({ type: "cardSettled" });
       return;
     }
     const asks = pendingCard.interaction !== null;
@@ -547,7 +576,7 @@ export default function AgentWindow() {
     const moves = stateRef.current.input === "keyboard" && stateRef.current.layout !== "modal";
     if (moves) moveOnItsOwn({ type: "showCard", asks });
     else dispatch({ type: "showCard", asks });
-  }, [dispatch, moveOnItsOwn, pendingCard, standalone]);
+  }, [activeDesktopApproval, dispatch, moveOnItsOwn, pendingCard, standalone]);
 
   // Outside a call, a reply opens the modal once it has something to show: text, an error, or
   // a step that is doing more than asking the user (D2). A spoken request that
@@ -569,7 +598,7 @@ export default function AgentWindow() {
       )
     );
   const expandedRepliesRef = useRef(new Set<string>());
-  const cardWaits = pendingCard !== null;
+  const cardWaits = pendingCard !== null || activeDesktopApproval !== null;
   useEffect(() => {
     if (cardWaits) cancelCaretDelivery();
   }, [cancelCaretDelivery, cardWaits]);
@@ -1146,7 +1175,15 @@ export default function AgentWindow() {
     // added to what is already picked or typed on the card.
     answersCard: (text) => {
       const card = pendingCardRef.current;
-      if (card?.interaction !== "questions") return false;
+      if (!card) {
+        const pendingDesktop = activeDesktopApprovalRef.current;
+        if (pendingDesktop?.state === "pending" && spokenCardReply(text) === "no") {
+          void cancelDesktopApproval(pendingDesktop.approvalId);
+          return true;
+        }
+        return false;
+      }
+      if (card.interaction !== "questions") return false;
       if (useAgentInteractionStore.getState().entries[card.key]?.state !== "pending") return false;
       // The card moved on while the user spoke (a pick on it, or another card in
       // its place): the words were for the one before, so the one on screen is asked again.
@@ -1183,7 +1220,11 @@ export default function AgentWindow() {
     },
     onTranscriptionFailed: () =>
       dispatch({ type: "notice", notice: "agentWindow.notices.transcriptionFailed" }),
-    isBusy: () => busyRef.current || pendingCardRef.current !== null,
+    isBusy: () =>
+      busyRef.current ||
+      pendingCardRef.current !== null ||
+      activeDesktopApprovalRef.current?.state === "pending" ||
+      activeDesktopApprovalRef.current?.state === "confirming",
   });
   const voiceCallRef = useRef(voiceCall);
   voiceCallRef.current = voiceCall;
@@ -1211,8 +1252,13 @@ export default function AgentWindow() {
     pendingEntry?.payload.kind === "questions"
       ? pendingEntry.payload.questions[pendingEntry.step]
       : undefined;
-  const cardAnnouncement = pendingCard ? `${pendingCard.id}:${pendingQuestion?.id ?? ""}` : null;
+  const cardAnnouncement = pendingCard
+    ? `${pendingCard.id}:${pendingQuestion?.id ?? ""}`
+    : desktopApprovalPending && activeDesktopApproval
+      ? `desktop:${activeDesktopApproval.approvalId}`
+      : null;
   const cardAwaitsSend = pendingCard?.interaction === null && pendingCard.key in approvals;
+  const cardAwaitsApprove = Boolean(!pendingCard && desktopApprovalPending);
   const announcedCardRef = useRef<string | null>(null);
   const { announce: announceCard, stopQuestionSpeech } = voiceCall;
   useEffect(() => {
@@ -1224,11 +1270,16 @@ export default function AgentWindow() {
     stopQuestionSpeech?.();
     announcedCardRef.current = cardAnnouncement;
     if (!cardAnnouncement) return;
-    announceCard({ question: pendingQuestion, awaitsSend: cardAwaitsSend });
+    announceCard({
+      question: pendingQuestion,
+      awaitsSend: cardAwaitsSend,
+      awaitsApprove: cardAwaitsApprove,
+    });
   }, [
     announceCard,
     callActive,
     cardAnnouncement,
+    cardAwaitsApprove,
     cardAwaitsSend,
     pendingQuestion,
     stopQuestionSpeech,
@@ -1259,7 +1310,11 @@ export default function AgentWindow() {
   const [callEnter, setCallEnter] = useState<number | null>(null);
   const callPanelTimerRef = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(callPanelTimerRef.current), []);
-  const callCardHidden = callCard !== null && callCard.id === hiddenCallCard;
+  const desktopCardId = activeDesktopApproval
+    ? `desktop:${activeDesktopApproval.approvalId}`
+    : null;
+  const activeCompactCardId = pendingCard?.id ?? desktopCardId ?? callCard?.id ?? null;
+  const callCardHidden = activeCompactCardId !== null && activeCompactCardId === hiddenCallCard;
 
   // The compact call shows what is above its pill (its settings, why it
   // couldn't start, a card), sized before paint so the pill never jumps.
@@ -1267,14 +1322,26 @@ export default function AgentWindow() {
   useLayoutEffect(() => {
     const call = state.call;
     if (!call || call.stopped || state.layout === "modal") return;
-    const standaloneWanted = call.settings || callFailed || (callCard !== null && !callCardHidden);
+    const standaloneWanted =
+      call.settings ||
+      callFailed ||
+      ((callCard !== null || activeDesktopApproval !== null) && !callCardHidden);
     if (standaloneWanted !== (state.layout === "standalone")) {
       const action: AgentWindowAction = { type: "callCompact", standalone: standaloneWanted };
       // A card arriving while the user works in another app must not steal OS focus.
       if (standaloneWanted && !call.settings && !callFailed) moveOnItsOwn(action);
       else dispatch(action);
     }
-  }, [callCard, callCardHidden, callFailed, dispatch, moveOnItsOwn, state.call, state.layout]);
+  }, [
+    activeDesktopApproval,
+    callCard,
+    callCardHidden,
+    callFailed,
+    dispatch,
+    moveOnItsOwn,
+    state.call,
+    state.layout,
+  ]);
 
   // Call on a take still listening drops what it heard: the call starts once
   // the take lets go of the microphone, reading the caret itself at each turn.
@@ -1464,7 +1531,7 @@ export default function AgentWindow() {
       !state.call &&
       (state.notice !== null ||
         (listening && canSelectRegion && !selectingRegion) ||
-        (pendingCard !== null && !listening && !transcribing)),
+        ((pendingCard !== null || desktopApprovalPending) && !listening && !transcribing)),
   });
   // Main lets clicks through the empty part of a call's window (macOS): it hears whether
   // the pointer is over what the window shows, checked again once a new layout is on screen.
@@ -1734,6 +1801,10 @@ export default function AgentWindow() {
   // the chat. It starts before the hide, so a command that reaches the window
   // meanwhile goes to the new chat, though the window still ends hidden.
   const close = useCallback(async () => {
+    clearDesktopApprovals();
+    void window.electronAPI?.desktopAgent
+      ?.abortExecution?.({ reason: "window_closed" })
+      .catch(() => {});
     cancelVoiceModelDownload();
     void endVoiceCall();
     newChat();
@@ -1861,17 +1932,26 @@ export default function AgentWindow() {
   ]);
 
   const handleEmergencyStop = useCallback(() => {
+    clearDesktopApprovals();
     stopCallReply();
     if (chatBusyRef.current) cancelTurn();
     if (selectionEditRef.current || listening || transcribing) dropTake();
     cancelCaretDelivery();
   }, [cancelCaretDelivery, cancelTurn, dropTake, listening, stopCallReply, transcribing]);
 
+  const handleHumanTakeover = useCallback(() => {
+    stopCallReply();
+    if (chatBusyRef.current) cancelTurn();
+    cancelCaretDelivery();
+    dispatch({ type: "notice", notice: "agentWindow.desktopPausedForUser" });
+  }, [cancelCaretDelivery, cancelTurn, dispatch, stopCallReply]);
+
   // Main's messages, read through a ref so each listener is registered once.
   const handlersRef = useRef({
     hotkey: handleHotkey,
     escape: handleEscape,
     emergencyStop: handleEmergencyStop,
+    humanTakeover: handleHumanTakeover,
     open: (_layout: AgentWindowLayout) => {},
     command: (_command: AgentWindowCommand) => {},
     dismiss: () => {},
@@ -1880,6 +1960,7 @@ export default function AgentWindow() {
     hotkey: handleHotkey,
     escape: handleEscape,
     emergencyStop: handleEmergencyStop,
+    humanTakeover: handleHumanTakeover,
     open: (layout) => {
       if (refuseIfRestricted()) return;
       setRefusal(null);
@@ -1916,6 +1997,10 @@ export default function AgentWindow() {
       });
     },
     dismiss: () => {
+      clearDesktopApprovals();
+      void window.electronAPI?.desktopAgent
+        ?.abortExecution?.({ reason: "window_dismissed" })
+        .catch(() => {});
       cancelVoiceModelDownload();
       void endVoiceCall();
       newChat();
@@ -1944,6 +2029,11 @@ export default function AgentWindow() {
       api?.onAgentWindowDismiss?.(() => handlersRef.current.dismiss()),
       api?.onCancelHotkeyPressed?.(() => handlersRef.current.escape()),
       api?.desktopAgent?.onEmergencyStop?.(() => handlersRef.current.emergencyStop()),
+      api?.desktopAgent?.onHumanTakeover?.(() => handlersRef.current.humanTakeover()),
+      api?.desktopAgent?.onApprovalRequested?.((approval) => upsertDesktopApproval(approval)),
+      api?.desktopAgent?.onApprovalResolved?.((ev) =>
+        settleDesktopApproval(ev.approvalId, ev.status, ev.reason)
+      ),
     ];
     // Registered first, so nothing main sends once it hears this is missed.
     api?.agentWindowReady?.();
@@ -2160,7 +2250,8 @@ export default function AgentWindow() {
         ? "transcribing"
         : editingSelection
           ? "thinking"
-          : pendingCard && (placement !== "modal" || pendingCard.interaction !== null)
+          : (pendingCard && (placement !== "modal" || pendingCard.interaction !== null)) ||
+              (desktopApprovalPending && placement !== "modal")
             ? "waiting"
             : cardHolds
               ? "idle"
@@ -2355,7 +2446,7 @@ export default function AgentWindow() {
           ? "sendingEmail"
           : sendingCard?.preview.verbKey === "slackPost"
             ? "sendingMessage"
-            : pendingCard
+            : pendingCard || desktopApprovalPending
               ? "waiting"
               : voiceCall.speaking
                 ? "speaking"
@@ -2375,8 +2466,9 @@ export default function AgentWindow() {
   // Minimized over a waiting card, a call keeps that card behind its pill.
   const collapse = () => {
     window.clearTimeout(callPanelTimerRef.current);
-    if (state.call && pendingCard) setHiddenCallCard(pendingCard.id);
-    dispatch({ type: "collapse", pending: Boolean(pendingCard) });
+    const hiddenId = pendingCard?.id ?? desktopCardId;
+    if (state.call && hiddenId) setHiddenCallCard(hiddenId);
+    dispatch({ type: "collapse", pending: Boolean(pendingCard || desktopApprovalPending) });
   };
   const collapseRef = useRef(collapse);
   collapseRef.current = collapse;
@@ -2423,7 +2515,9 @@ export default function AgentWindow() {
       onMic={() => void voiceCall.setMicMuted(!voiceCall.micMuted)}
       onEnd={endCall}
       // Over a waiting or sending card, Stop silences only its read-out: the card and its turn stay.
-      onStopReply={pendingCard || cardSending ? voiceCall.stopSpeech : stopCallReply}
+      onStopReply={
+        pendingCard || cardSending || desktopApprovalPending ? voiceCall.stopSpeech : stopCallReply
+      }
       onLeave={leaveCall}
       onShowCard={!inModal && callCardHidden ? () => setHiddenCallCard(null) : undefined}
       // Only the transcript's window has room below the call's pill; elsewhere it grows in place.
@@ -2485,9 +2579,13 @@ export default function AgentWindow() {
             footer={
               state.call ? (
                 <div className="relative flex flex-col items-center">
-                  {callAbovePill && (
+                  {(callAbovePill || activeDesktopApproval) && (
                     <div className="absolute inset-x-0 bottom-full z-20 mb-3 flex justify-center">
-                      {callAbovePill}
+                      {callAbovePill ?? (
+                        <div className="w-[420px] max-w-full">
+                          <DesktopApprovalCard entry={activeDesktopApproval!} />
+                        </div>
+                      )}
                     </div>
                   )}
                   {/* Shrinking, the pill already wears its compact look. */}
@@ -2497,6 +2595,11 @@ export default function AgentWindow() {
                 <div className="flex flex-col items-center gap-2">
                   {state.input === "keyboard" && notice && (
                     <p className="self-start px-1 text-xs text-secondary">{notice}</p>
+                  )}
+                  {activeDesktopApproval && (
+                    <div className="w-full">
+                      <DesktopApprovalCard entry={activeDesktopApproval} />
+                    </div>
                   )}
                   {state.attachment?.manual && (
                     <div className="w-full">{pendingAttachment(false)}</div>
@@ -2530,6 +2633,11 @@ export default function AgentWindow() {
           </AgentModal>
         ) : state.layout === "typing" ? (
           <>
+            {activeDesktopApproval && (
+              <div className="w-[420px] max-w-full">
+                <DesktopApprovalCard entry={activeDesktopApproval} />
+              </div>
+            )}
             {/* A command held while a card waits brings this back; typing here
                 stops the timed opening. */}
             <div onKeyDown={nudge.cancel}>{composer(false)}</div>
@@ -2559,11 +2667,20 @@ export default function AgentWindow() {
                   )}
                 >
                   {callAbovePill ??
-                    (callCard && (
+                    (pendingCard ? (
+                      <CallCardContext.Provider value="compact">
+                        <ToolCallCard
+                          messageId={pendingCard.messageId}
+                          toolCall={pendingCard.toolCall}
+                        />
+                      </CallCardContext.Provider>
+                    ) : activeDesktopApproval ? (
+                      <DesktopApprovalCard entry={activeDesktopApproval} frameless />
+                    ) : callCard ? (
                       <CallCardContext.Provider value="compact">
                         <ToolCallCard messageId={callCard.messageId} toolCall={callCard.toolCall} />
                       </CallCardContext.Provider>
-                    ))}
+                    ) : null)}
                 </div>
               </div>
             )}
@@ -2584,6 +2701,16 @@ export default function AgentWindow() {
               className="agent-chat-scroll flex max-h-[400px] w-[420px] shrink-0 flex-col overflow-y-auto rounded-2xl border border-default/50 shadow-[var(--shadow-card)] [&>*>*]:my-0"
             >
               <ToolCallCard messageId={pendingCard.messageId} toolCall={pendingCard.toolCall} />
+            </div>
+            {pill("compact")}
+          </>
+        ) : standalone && activeDesktopApproval ? (
+          <>
+            <div
+              ref={cardFrameRef}
+              className="flex max-h-[400px] w-[420px] shrink-0 flex-col overflow-y-auto rounded-2xl border border-default/50 shadow-[var(--shadow-card)]"
+            >
+              <DesktopApprovalCard entry={activeDesktopApproval} frameless />
             </div>
             {pill("compact")}
           </>

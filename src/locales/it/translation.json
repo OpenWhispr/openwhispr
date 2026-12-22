@@ -6226,7 +6226,29 @@
       "remove": "Rimuovi screenshot allegato"
     },
     "openedTarget": "Aperto {{target}}.",
-    "completedInstantAction": "Fatto."
+    "completedInstantAction": "Fatto.",
+    "desktopPausedForUser": "In pausa per il tuo intervento",
+    "desktopApproval": {
+      "title": "Conferma azione sul desktop",
+      "titleWithApp": "Conferma azione in {{app}}",
+      "approve": "Approva",
+      "running": "Esecuzione azione…",
+      "approved": "Azione approvata",
+      "cancelled": "Azione annullata",
+      "failed": "Impossibile completare l’azione",
+      "expiresIn": "Scade tra {{seconds}} s",
+      "openAccessibilitySettings": "Apri impostazioni Accessibilità",
+      "reasons": {
+        "waitThenRetry": "Attendi un istante, poi fai di nuovo clic su Approva.",
+        "physicalClickRequired": "Fai clic su Approva direttamente con il mouse o il trackpad.",
+        "expired": "Approvazione scaduta. Chiedi di nuovo per riprovare.",
+        "accessibilityRequired": "È necessaria l’autorizzazione Accessibilità per eseguire questa azione.",
+        "secureFieldActive": "Bloccato perché è diventato attivo un campo password o di input sicuro.",
+        "targetChanged": "Il controllo sullo schermo è cambiato prima dell’esecuzione.",
+        "manualInput": "In pausa perché è stato rilevato un input manuale.",
+        "emergencyStopped": "Interrotto dall’arresto di emergenza."
+      }
+    }
   },
   "integrations": {
     "apiAccessDisabled": "La tua organizzazione ha disattivato l’accesso all’API e a MCP.",

@@ -667,6 +667,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   desktopAgent: {
     evaluateInstant: (request) => ipcRenderer.invoke("desktop-agent:evaluate-instant", request),
     openTarget: (request) => ipcRenderer.invoke("desktop-agent:open-target", request),
+    executeStep: (request) => ipcRenderer.invoke("desktop-agent:execute-step", request),
+    confirmApproval: (request) => ipcRenderer.invoke("desktop-agent:confirm-approval", request),
+    cancelApproval: (request) => ipcRenderer.invoke("desktop-agent:cancel-approval", request),
+    waitForApproval: (request) => ipcRenderer.invoke("desktop-agent:wait-for-approval", request),
+    abortExecution: (request) => ipcRenderer.invoke("desktop-agent:abort-execution", request),
     startObserver: (options) => ipcRenderer.invoke("desktop-agent:start-observer", options),
     stopObserver: () => ipcRenderer.invoke("desktop-agent:stop-observer"),
     getObservation: (options) => ipcRenderer.invoke("desktop-agent:get-observation", options),
@@ -675,6 +680,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
     resetKillswitch: () => ipcRenderer.invoke("desktop-agent:reset-killswitch"),
     onEmergencyStop: registerListener(
       "desktop-agent:emergency-stop",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onHumanTakeover: registerListener(
+      "desktop-agent:human-takeover",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onApprovalRequested: registerListener(
+      "desktop-agent:approval-requested",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onApprovalResolved: registerListener(
+      "desktop-agent:approval-resolved",
       (callback) => (_event, payload) => callback(payload)
     ),
   },

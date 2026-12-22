@@ -17,6 +17,8 @@ interface VoiceLines {
   onScreen: string;
   /** Spoken when an answer card waits on Send, which speech never presses. */
   onScreenToSend: string;
+  /** Spoken when a high-risk desktop action waits on a physical click on Approve. */
+  onScreenToApprove: string;
 }
 
 const LINES: Record<SpokenLanguage, VoiceLines> = {
@@ -30,6 +32,7 @@ const LINES: Record<SpokenLanguage, VoiceLines> = {
     moreInChat: "The rest is in the chat.",
     onScreen: "It's on your screen.",
     onScreenToSend: "It's on your screen. Review it, then press Send.",
+    onScreenToApprove: "It's on your screen. Review it, then click Approve.",
   },
   hi: {
     fillers: {
@@ -41,6 +44,7 @@ const LINES: Record<SpokenLanguage, VoiceLines> = {
     moreInChat: "बाकी जवाब चैट में है।",
     onScreen: "यह आपकी स्क्रीन पर है।",
     onScreenToSend: "यह आपकी स्क्रीन पर है। देखकर सेंड दबाइए।",
+    onScreenToApprove: "यह आपकी स्क्रीन पर है। देखकर अप्रूव दबाइए।",
   },
   es: {
     fillers: {
@@ -52,6 +56,7 @@ const LINES: Record<SpokenLanguage, VoiceLines> = {
     moreInChat: "El resto está en el chat.",
     onScreen: "Está en tu pantalla.",
     onScreenToSend: "Está en tu pantalla. Revísalo y haz clic en Enviar.",
+    onScreenToApprove: "Está en tu pantalla. Revísalo y haz clic en Aprobar.",
   },
   fr: {
     fillers: {
@@ -63,6 +68,7 @@ const LINES: Record<SpokenLanguage, VoiceLines> = {
     moreInChat: "La suite est dans le chat.",
     onScreen: "C'est à l'écran.",
     onScreenToSend: "C'est à l'écran. Vérifiez-le, puis cliquez sur Envoyer.",
+    onScreenToApprove: "C'est à l'écran. Vérifiez-le, puis cliquez sur Approuver.",
   },
   de: {
     fillers: {
@@ -74,6 +80,7 @@ const LINES: Record<SpokenLanguage, VoiceLines> = {
     moreInChat: "Der Rest steht im Chat.",
     onScreen: "Es ist auf deinem Bildschirm.",
     onScreenToSend: "Es ist auf deinem Bildschirm. Prüf es und klick dann auf Senden.",
+    onScreenToApprove: "Es ist auf deinem Bildschirm. Prüf es und klick dann auf Genehmigen.",
   },
 };
 
@@ -84,8 +91,8 @@ export const isSpokenLanguage = (value: string): value is SpokenLanguage =>
 
 /** Every line a call may say while it works, so a session can prepare their audio. */
 export function preparedLines(language: SpokenLanguage): string[] {
-  const { fillers, moreInChat, onScreen, onScreenToSend } = LINES[language];
-  return [...Object.values(fillers), moreInChat, onScreen, onScreenToSend];
+  const { fillers, moreInChat, onScreen, onScreenToSend, onScreenToApprove } = LINES[language];
+  return [...Object.values(fillers), moreInChat, onScreen, onScreenToSend, onScreenToApprove];
 }
 
 /** What to say while these tools run, so the wait isn't silent. */
@@ -101,8 +108,16 @@ export function toolFiller(toolNames: readonly string[], language: SpokenLanguag
 
 export const moreInChatLine = (language: SpokenLanguage): string => LINES[language].moreInChat;
 
-export const onScreenLine = (language: SpokenLanguage, awaitsSend = false): string =>
-  awaitsSend ? LINES[language].onScreenToSend : LINES[language].onScreen;
+export const onScreenLine = (
+  language: SpokenLanguage,
+  options: boolean | { awaitsSend?: boolean; awaitsApprove?: boolean } = false
+): string => {
+  const awaitsSend = typeof options === "boolean" ? options : Boolean(options.awaitsSend);
+  const awaitsApprove = typeof options === "object" && Boolean(options.awaitsApprove);
+  if (awaitsApprove) return LINES[language].onScreenToApprove;
+  if (awaitsSend) return LINES[language].onScreenToSend;
+  return LINES[language].onScreen;
+};
 
 export function openedTargetLine(target: string, language: SpokenLanguage): string {
   switch (language) {

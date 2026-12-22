@@ -6202,7 +6202,29 @@
       "remove": "添付スクリーンショットを削除"
     },
     "openedTarget": "{{target}}を開きました。",
-    "completedInstantAction": "完了しました。"
+    "completedInstantAction": "完了しました。",
+    "desktopPausedForUser": "操作を検出したため一時停止しました",
+    "desktopApproval": {
+      "title": "デスクトップ操作の確認",
+      "titleWithApp": "{{app}}での操作を確認",
+      "approve": "承認",
+      "running": "操作を実行中…",
+      "approved": "操作を承認しました",
+      "cancelled": "操作をキャンセルしました",
+      "failed": "操作を完了できませんでした",
+      "expiresIn": "残り {{seconds}} 秒",
+      "openAccessibilitySettings": "アクセシビリティ設定を開く",
+      "reasons": {
+        "waitThenRetry": "少し待ってから、もう一度「承認」をクリックしてください。",
+        "physicalClickRequired": "マウスまたはトラックパッドで直接「承認」をクリックしてください。",
+        "expired": "承認の有効期限が切れました。もう一度リクエストしてください。",
+        "accessibilityRequired": "この操作を実行するにはアクセシビリティ権限が必要です。",
+        "secureFieldActive": "パスワードまたは保護された入力欄がアクティブになったためブロックされました。",
+        "targetChanged": "実行前に画面上の対象コントロールが変化しました。",
+        "manualInput": "手動入力が検出されたため一時停止しました。",
+        "emergencyStopped": "緊急停止により中断されました。"
+      }
+    }
   },
   "integrations": {
     "apiAccessDisabled": "組織により API と MCP へのアクセスが無効になっています。",

@@ -3484,7 +3484,29 @@
       "remove": "إزالة لقطة الشاشة المرفقة"
     },
     "openedTarget": "تم فتح {{target}}.",
-    "completedInstantAction": "تم."
+    "completedInstantAction": "تم.",
+    "desktopPausedForUser": "تم الإيقاف المؤقت لإدخالك",
+    "desktopApproval": {
+      "title": "تأكيد إجراء سطح المكتب",
+      "titleWithApp": "تأكيد الإجراء في {{app}}",
+      "approve": "موافقة",
+      "running": "جارٍ تنفيذ الإجراء…",
+      "approved": "تمت الموافقة على الإجراء",
+      "cancelled": "تم إلغاء الإجراء",
+      "failed": "تعذر إكمال الإجراء",
+      "expiresIn": "تنتهي خلال {{seconds}} ث",
+      "openAccessibilitySettings": "فتح إعدادات تسهيلات الاستخدام",
+      "reasons": {
+        "waitThenRetry": "انتظر لحظة ثم انقر على موافقة مرة أخرى.",
+        "physicalClickRequired": "انقر على موافقة مباشرة باستخدام الفأرة أو لوحة التعقب.",
+        "expired": "انتهت صلاحية الموافقة. اطلب مرة أخرى لإعادة المحاولة.",
+        "accessibilityRequired": "يلزم إذن تسهيلات الاستخدام لتنفيذ هذا الإجراء.",
+        "secureFieldActive": "تم الحظر لأن حقل كلمة مرور أو إدخال آمن أصبح نشطاً.",
+        "targetChanged": "تغيّر العنصر المستهدف على الشاشة قبل تنفيذ الإجراء.",
+        "manualInput": "تم الإيقاف المؤقت لاكتشاف إدخال يدوي.",
+        "emergencyStopped": "تم الإيقاف بواسطة الإيقاف الطارئ."
+      }
+    }
   },
   "noteEditor": {
     "saved": "تم الحفظ",

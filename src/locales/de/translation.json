@@ -6572,7 +6572,29 @@
       "remove": "Angehängten Screenshot entfernen"
     },
     "openedTarget": "{{target}} geöffnet.",
-    "completedInstantAction": "Erledigt."
+    "completedInstantAction": "Erledigt.",
+    "desktopPausedForUser": "Für deine Eingabe pausiert",
+    "desktopApproval": {
+      "title": "Desktop-Aktion bestätigen",
+      "titleWithApp": "Aktion in {{app}} bestätigen",
+      "approve": "Genehmigen",
+      "running": "Aktion wird ausgeführt…",
+      "approved": "Aktion genehmigt",
+      "cancelled": "Aktion abgebrochen",
+      "failed": "Aktion konnte nicht abgeschlossen werden",
+      "expiresIn": "Läuft ab in {{seconds}} s",
+      "openAccessibilitySettings": "Bedienungshilfen öffnen",
+      "reasons": {
+        "waitThenRetry": "Warte kurz und klicke dann erneut auf Genehmigen.",
+        "physicalClickRequired": "Klicke direkt mit Maus oder Trackpad auf Genehmigen.",
+        "expired": "Genehmigung abgelaufen. Bitte erneut anfragen.",
+        "accessibilityRequired": "Für diese Aktion ist die Berechtigung für Bedienungshilfen erforderlich.",
+        "secureFieldActive": "Blockiert, da ein Passwort- oder sicheres Eingabefeld aktiv wurde.",
+        "targetChanged": "Das Zielelement auf dem Bildschirm hat sich vor der Ausführung geändert.",
+        "manualInput": "Pausiert, da eine manuelle Eingabe erkannt wurde.",
+        "emergencyStopped": "Durch Not-Stopp beendet."
+      }
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Ihre Organisation hat den Zugriff auf die API und MCP deaktiviert.",

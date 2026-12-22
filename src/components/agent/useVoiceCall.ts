@@ -708,15 +708,17 @@ export function useVoiceCall({
     ({
       question,
       awaitsSend = false,
+      awaitsApprove = false,
     }: {
       question?: InteractionQuestion;
       awaitsSend?: boolean;
+      awaitsApprove?: boolean;
     }) => {
       if (!utteranceRef.current) return;
       askingRef.current = Boolean(question);
       const language = spokenLanguageFor(answerRef.current);
       if (!question) {
-        speakChunk(onScreenLine(language, awaitsSend));
+        speakChunk(onScreenLine(language, { awaitsSend, awaitsApprove }));
         return;
       }
       const lines = createSpeechChunker();

@@ -10,6 +10,9 @@ import ImageIO
 @preconcurrency import ScreenCaptureKit
 
 private let PROTOCOL_VERSION = "desktop-agent-v1"
+private let SYNTHETIC_EVENT_TAG: Int64 = 0x4F574650
+private let ESCAPE_KEY_CODE: CGKeyCode = 53
+private let TAKEOVER_MOVE_THRESHOLD_PT: CGFloat = 14.0
 private let LUMA_COLS = 16
 private let LUMA_ROWS = 10
 private let TILE_COLS = 4
@@ -161,6 +164,8 @@ struct AccessibilitySnapshotResult {
     let windowTitle: String?
     let focusedElementId: Int?
     let elements: [[String: Any]]
+    let liveElementsById: [Int: AXUIElement]
+    let liveScreenRectsById: [Int: CGRect]
     let passwordScreenRects: [CGRect]
     let holdReason: String?
 }
@@ -432,6 +437,8 @@ func collectAccessibilitySnapshot(
             windowTitle: nil,
             focusedElementId: nil,
             elements: [],
+            liveElementsById: [:],
+            liveScreenRectsById: [:],
             passwordScreenRects: [],
             holdReason: secureInputOn ? "secure_input" : nil
         )
@@ -450,6 +457,8 @@ func collectAccessibilitySnapshot(
             windowTitle: nil,
             focusedElementId: nil,
             elements: [],
+            liveElementsById: [:],
+            liveScreenRectsById: [:],
             passwordScreenRects: [],
             holdReason: "secure_input"
         )
@@ -463,6 +472,8 @@ func collectAccessibilitySnapshot(
             windowTitle: nil,
             focusedElementId: nil,
             elements: [],
+            liveElementsById: [:],
+            liveScreenRectsById: [:],
             passwordScreenRects: [],
             holdReason: secureInputOn ? "secure_input" : nil
         )
@@ -496,6 +507,8 @@ func collectAccessibilitySnapshot(
                 windowTitle: nil,
                 focusedElementId: nil,
                 elements: [],
+                liveElementsById: [:],
+                liveScreenRectsById: [:],
                 passwordScreenRects: [],
                 holdReason: "secure_input"
             )
@@ -534,7 +547,7 @@ func collectAccessibilitySnapshot(
     }
 
     var visited = 0
-    var rawCandidates: [(priority: Int, role: String, subrole: String?, name: String, desc: String, placeholder: String, value: String, container: String, dialog: String, layer: String, enabled: Bool, isFocused: Bool, frameRect: CGRect)] = []
+    var rawCandidates: [(priority: Int, axElement: AXUIElement, role: String, subrole: String?, name: String, desc: String, placeholder: String, value: String, container: String, dialog: String, layer: String, enabled: Bool, isFocused: Bool, frameRect: CGRect, screenRect: CGRect)] = []
 
     func walk(
         _ node: AXUIElement,
@@ -621,6 +634,7 @@ func collectAccessibilitySnapshot(
                 let priority = isFocused ? 0 : (nextLayer != "window" ? 1 : 2)
                 rawCandidates.append((
                     priority: priority,
+                    axElement: node,
                     role: role,
                     subrole: subrole,
                     name: primaryName,
@@ -632,7 +646,8 @@ func collectAccessibilitySnapshot(
                     layer: nextLayer,
                     enabled: enabled,
                     isFocused: isFocused,
-                    frameRect: fRect
+                    frameRect: fRect,
+                    screenRect: sRect
                 ))
             }
         }
@@ -680,20 +695,31 @@ func collectAccessibilitySnapshot(
     }
 
     var serializedElements: [[String: Any]] = []
+    var liveElementsById: [Int: AXUIElement] = [:]
+    var liveScreenRectsById: [Int: CGRect] = [:]
     var focusedId: Int?
     for (idx, item) in rawCandidates.prefix(MAX_EMITTED_ELEMENTS).enumerated() {
         let elId = idx + 1
         if item.isFocused { focusedId = elId }
+        liveElementsById[elId] = item.axElement
+        liveScreenRectsById[elId] = item.screenRect
         var dict: [String: Any] = [
             "id": elId,
             "role": item.role,
             "enabled": item.enabled,
+            "focused": item.isFocused,
             "layer": item.layer,
             "bounds": [
                 "x": Int(item.frameRect.origin.x.rounded()),
                 "y": Int(item.frameRect.origin.y.rounded()),
                 "width": Int(item.frameRect.size.width.rounded()),
                 "height": Int(item.frameRect.size.height.rounded()),
+            ],
+            "screenBounds": [
+                "x": Int(item.screenRect.origin.x.rounded()),
+                "y": Int(item.screenRect.origin.y.rounded()),
+                "width": Int(item.screenRect.size.width.rounded()),
+                "height": Int(item.screenRect.size.height.rounded()),
             ],
         ]
         if let sub = item.subrole { dict["subrole"] = sub }
@@ -713,6 +739,8 @@ func collectAccessibilitySnapshot(
         windowTitle: windowTitle,
         focusedElementId: focusedId,
         elements: serializedElements,
+        liveElementsById: liveElementsById,
+        liveScreenRectsById: liveScreenRectsById,
         passwordScreenRects: passwordRects,
         holdReason: nil
     )
@@ -831,7 +859,1312 @@ func computeChangedTiles(previousLuma: [Int]?, currentLuma: [Int], threshold: In
     return changedSet.sorted()
 }
 
-// MARK: - Daemon Session (ScreenCaptureKit + Snapshot + AX)
+// MARK: - Keyboard Layout Translation (UCKeyTranslate), Passive CGEventTap & Action Executor
+
+private let STATIC_MAC_KEYCODES: [String: CGKeyCode] = [
+    "enter": 36,
+    "return": 36,
+    "tab": 48,
+    "space": 49,
+    "backspace": 51,
+    "delete": 117,
+    "forwarddelete": 117,
+    "escape": 53,
+    "esc": 53,
+    "meta": 55,
+    "shift": 56,
+    "capslock": 57,
+    "alt": 58,
+    "ctrl": 59,
+    "fn": 63,
+    "volumeup": 72,
+    "volumedown": 73,
+    "mute": 74,
+    "f1": 122,
+    "f2": 120,
+    "f3": 99,
+    "f4": 118,
+    "f5": 96,
+    "f6": 97,
+    "f7": 98,
+    "f8": 100,
+    "f9": 101,
+    "f10": 109,
+    "f11": 103,
+    "f12": 111,
+    "home": 115,
+    "insert": 114,
+    "pageup": 116,
+    "end": 119,
+    "pagedown": 121,
+    "left": 123,
+    "right": 124,
+    "down": 125,
+    "up": 126,
+]
+
+private let US_ANSI_CHAR_FALLBACK: [Character: (CGKeyCode, Bool)] = [
+    "a": (0, false), "s": (1, false), "d": (2, false), "f": (3, false), "h": (4, false),
+    "g": (5, false), "z": (6, false), "x": (7, false), "c": (8, false), "v": (9, false),
+    "b": (11, false), "q": (12, false), "w": (13, false), "e": (14, false), "r": (15, false),
+    "y": (16, false), "t": (17, false), "1": (18, false), "2": (19, false), "3": (20, false),
+    "4": (21, false), "6": (22, false), "5": (23, false), "=": (24, false), "9": (25, false),
+    "7": (26, false), "-": (27, false), "8": (28, false), "0": (29, false), "]": (30, false),
+    "o": (31, false), "u": (32, false), "[": (33, false), "i": (34, false), "p": (35, false),
+    "l": (37, false), "j": (38, false), "'": (39, false), "k": (40, false), ";": (41, false),
+    "\\": (42, false), ",": (43, false), "/": (44, false), "n": (45, false), "m": (46, false),
+    ".": (47, false), "`": (50, false), "+": (24, true),
+]
+
+private func translateCharacterOnMainThread(
+    _ targetChar: Character,
+    hasCommandModifier: Bool
+) -> (keyCode: CGKeyCode, needsShift: Bool)? {
+    let candidates: [TISInputSource] = [
+        TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+        TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+    ].compactMap { $0 }
+
+    let kbdType = UInt32(LMGetKbdType())
+    let targetStr = String(targetChar)
+    let targetLower = targetStr.lowercased()
+    let cmdBits: UInt32 = hasCommandModifier ? UInt32((cmdKey >> 8) & 0xFF) : 0
+
+    for sourceRef in candidates {
+        guard let rawLayoutPtr = TISGetInputSourceProperty(sourceRef, kTISPropertyUnicodeKeyLayoutData) else {
+            continue
+        }
+        let layoutData = unsafeBitCast(rawLayoutPtr, to: CFData.self)
+        guard let bytePtr = CFDataGetBytePtr(layoutData) else { continue }
+        let keyboardLayout = UnsafeRawPointer(bytePtr).assumingMemoryBound(to: UCKeyboardLayout.self)
+
+        let planes: [(UInt32, Bool)] = hasCommandModifier
+            ? [(cmdBits, false), (0, false), (UInt32((shiftKey >> 8) & 0xFF), true)]
+            : [(0, false), (UInt32((shiftKey >> 8) & 0xFF), true)]
+
+        for (modifierKeyState, shiftPass) in planes {
+            for code in UInt16(0)..<UInt16(128) {
+                var deadKeyState: UInt32 = 0
+                var chars = [UniChar](repeating: 0, count: 4)
+                var actualLength: Int = 0
+                let status = UCKeyTranslate(
+                    keyboardLayout,
+                    code,
+                    UInt16(kUCKeyActionDisplay),
+                    modifierKeyState,
+                    kbdType,
+                    OptionBits(kUCKeyTranslateNoDeadKeysBit),
+                    &deadKeyState,
+                    chars.count,
+                    &actualLength,
+                    &chars
+                )
+                if status == noErr && actualLength > 0 {
+                    let produced = String(utf16CodeUnits: chars, count: actualLength)
+                    if produced == targetStr || (!shiftPass && produced.lowercased() == targetLower) {
+                        return (CGKeyCode(code), shiftPass)
+                    }
+                }
+            }
+        }
+    }
+    return US_ANSI_CHAR_FALLBACK[targetChar]
+}
+
+func translateCharacterViaCurrentLayout(
+    _ targetChar: Character,
+    hasCommandModifier: Bool = false
+) -> (keyCode: CGKeyCode, needsShift: Bool)? {
+    if Thread.isMainThread {
+        return translateCharacterOnMainThread(targetChar, hasCommandModifier: hasCommandModifier)
+    }
+    return DispatchQueue.main.sync {
+        translateCharacterOnMainThread(targetChar, hasCommandModifier: hasCommandModifier)
+    }
+}
+
+func resolveMacKey(_ rawKey: String, hasCommandModifier: Bool = false) -> (keyCode: CGKeyCode, needsShift: Bool)? {
+    let normalized = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if let special = STATIC_MAC_KEYCODES[normalized] {
+        return (special, false)
+    }
+    if normalized.count == 1, let ch = normalized.first {
+        return translateCharacterViaCurrentLayout(ch, hasCommandModifier: hasCommandModifier)
+    }
+    return nil
+}
+
+func cgEventFlagsForModifiers(_ modifiers: [String], includeImplicitShift: Bool = false) -> CGEventFlags {
+    var flags: CGEventFlags = []
+    if includeImplicitShift {
+        flags.insert(.maskShift)
+    }
+    for mod in modifiers {
+        switch mod.lowercased() {
+        case "meta", "cmd", "command":
+            flags.insert(.maskCommand)
+        case "ctrl", "control":
+            flags.insert(.maskControl)
+        case "alt", "opt", "option":
+            flags.insert(.maskAlternate)
+        case "shift":
+            flags.insert(.maskShift)
+        case "fn":
+            flags.insert(.maskSecondaryFn)
+        default:
+            break
+        }
+    }
+    return flags
+}
+
+func modifierFlagForKeyCode(_ keyCode: CGKeyCode) -> CGEventFlags? {
+    switch keyCode {
+    case 54, 55:
+        return .maskCommand
+    case 56, 60:
+        return .maskShift
+    case 57:
+        return .maskAlphaShift
+    case 58, 61:
+        return .maskAlternate
+    case 59, 62:
+        return .maskControl
+    case 63:
+        return .maskSecondaryFn
+    default:
+        return nil
+    }
+}
+
+func stampSyntheticEvent(_ event: CGEvent) {
+    event.setIntegerValueField(.eventSourceUserData, value: SYNTHETIC_EVENT_TAG)
+}
+
+final class PassiveInputMonitor: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tapPort: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+    private var controlStepDepth: Int = 0
+    private var takeoverArmed = false
+    private var takeoverEmittedForCurrentStep = false
+    private var lastSyntheticCursor: CGPoint?
+    private var lastEscapeTime: TimeInterval = 0
+    private var abortReasonValue: String?
+
+    private func installOnMainLocked() {
+        if tapPort != nil { return }
+        guard AXIsProcessTrusted() else { return }
+
+        let eventMask: CGEventMask =
+            (1 << CGEventType.keyDown.rawValue) |
+            (1 << CGEventType.leftMouseDown.rawValue) |
+            (1 << CGEventType.rightMouseDown.rawValue) |
+            (1 << CGEventType.otherMouseDown.rawValue) |
+            (1 << CGEventType.mouseMoved.rawValue) |
+            (1 << CGEventType.leftMouseDragged.rawValue) |
+            (1 << CGEventType.rightMouseDragged.rawValue) |
+            (1 << CGEventType.scrollWheel.rawValue)
+
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .listenOnly,
+            eventsOfInterest: eventMask,
+            callback: { _, type, event, userInfo in
+                guard let userInfo = userInfo else {
+                    return Unmanaged.passUnretained(event)
+                }
+                let monitor = Unmanaged<PassiveInputMonitor>.fromOpaque(userInfo).takeUnretainedValue()
+                monitor.handleTappedEvent(type: type, event: event)
+                return Unmanaged.passUnretained(event)
+            },
+            userInfo: selfPtr
+        ) else {
+            return
+        }
+
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        self.tapPort = tap
+        self.runLoopSource = source
+        if let source = source {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+        }
+    }
+
+    func installIfTrusted() {
+        let alreadyInstalled: Bool = {
+            lock.lock()
+            defer { lock.unlock() }
+            return tapPort != nil
+        }()
+        if alreadyInstalled { return }
+        let block = {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.installOnMainLocked()
+        }
+        if Thread.isMainThread {
+            block()
+        } else {
+            DispatchQueue.main.sync(execute: block)
+        }
+    }
+
+    func teardown() {
+        let cleanup = {
+            self.lock.lock()
+            let port = self.tapPort
+            let source = self.runLoopSource
+            self.tapPort = nil
+            self.runLoopSource = nil
+            self.lock.unlock()
+
+            if let port = port {
+                CGEvent.tapEnable(tap: port, enable: false)
+            }
+            if let source = source {
+                CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            }
+            if let port = port {
+                CFMachPortInvalidate(port)
+            }
+        }
+        if Thread.isMainThread {
+            cleanup()
+        } else {
+            DispatchQueue.main.async(execute: cleanup)
+        }
+    }
+
+    func setTakeoverArmed(_ armed: Bool) {
+        if armed {
+            installIfTrusted()
+        }
+        let liveCursor = armed ? CGEvent(source: nil)?.location : nil
+        lock.lock()
+        takeoverArmed = armed
+        if armed {
+            takeoverEmittedForCurrentStep = false
+            abortReasonValue = nil
+            if let loc = liveCursor {
+                lastSyntheticCursor = loc
+            }
+        }
+        lock.unlock()
+    }
+
+    func beginControlStep() {
+        installIfTrusted()
+        let liveCursor = CGEvent(source: nil)?.location
+        lock.lock()
+        controlStepDepth += 1
+        takeoverEmittedForCurrentStep = false
+        abortReasonValue = nil
+        if let loc = liveCursor {
+            lastSyntheticCursor = loc
+        }
+        lock.unlock()
+    }
+
+    func endControlStep() {
+        lock.lock()
+        controlStepDepth = max(0, controlStepDepth - 1)
+        if controlStepDepth == 0 {
+            takeoverEmittedForCurrentStep = false
+        }
+        lock.unlock()
+    }
+
+    func recordSyntheticCursor(_ point: CGPoint) {
+        lock.lock()
+        lastSyntheticCursor = point
+        lock.unlock()
+    }
+
+    func requestAbort(reason: String) {
+        lock.lock()
+        abortReasonValue = reason
+        lock.unlock()
+    }
+
+    func currentAbortReason() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return abortReasonValue
+    }
+
+    private func handleTappedEvent(type: CGEventType, event: CGEvent) {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            lock.lock()
+            let port = tapPort
+            lock.unlock()
+            if let port = port {
+                CGEvent.tapEnable(tap: port, enable: true)
+            }
+            return
+        }
+
+        // Ignore OpenWhispr's own synthetic CGEvents
+        if event.getIntegerValueField(.eventSourceUserData) == SYNTHETIC_EVENT_TAG {
+            return
+        }
+
+        if type == .keyDown {
+            let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+            let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            let hasDisqualifyingMods = !event.flags.intersection([.maskCommand, .maskAlternate, .maskControl]).isEmpty
+            if keyCode == ESCAPE_KEY_CODE && !isRepeat && !hasDisqualifyingMods {
+                let nowTs = ProcessInfo.processInfo.systemUptime
+                lock.lock()
+                let delta = nowTs - lastEscapeTime
+                if delta < 0.05 && lastEscapeTime > 0 {
+                    lock.unlock()
+                    return
+                }
+                let isDouble = delta >= 0.05 && delta <= 1.0
+                lastEscapeTime = nowTs
+                if isDouble {
+                    abortReasonValue = "emergency_stopped"
+                }
+                lock.unlock()
+                writeJsonLine(["type": "user_event", "kind": "escape_down"])
+                if isDouble { return }
+            }
+        }
+
+        var takeoverDetail: String?
+        lock.lock()
+        let active = (controlStepDepth > 0 || takeoverArmed) && !takeoverEmittedForCurrentStep
+        let synCursor = lastSyntheticCursor
+        if active {
+            switch type {
+            case .keyDown:
+                takeoverDetail = "key_down"
+            case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+                takeoverDetail = "mouse_button"
+            case .scrollWheel:
+                takeoverDetail = "scroll"
+            case .mouseMoved, .leftMouseDragged, .rightMouseDragged:
+                if let syn = synCursor {
+                    let loc = event.location
+                    if hypot(loc.x - syn.x, loc.y - syn.y) >= TAKEOVER_MOVE_THRESHOLD_PT {
+                        takeoverDetail = "mouse_move"
+                    }
+                }
+            default:
+                break
+            }
+            if takeoverDetail != nil {
+                takeoverEmittedForCurrentStep = true
+                if controlStepDepth == 0 {
+                    takeoverArmed = false
+                }
+                abortReasonValue = "human_takeover"
+            }
+        }
+        lock.unlock()
+
+        if let detail = takeoverDetail {
+            writeJsonLine([
+                "type": "user_event",
+                "kind": "human_takeover",
+                "detail": detail,
+            ])
+        }
+    }
+}
+
+final class MacActionExecutor: @unchecked Sendable {
+    private let monitor: PassiveInputMonitor
+    private let stateLock = NSLock()
+    private var heldKeys = Set<CGKeyCode>()
+    private var activeDragRelease: (() -> Void)?
+
+    init(monitor: PassiveInputMonitor) {
+        self.monitor = monitor
+    }
+
+    func abortAndRelease(reason: String) {
+        monitor.requestAbort(reason: reason)
+        stateLock.lock()
+        let dragRelease = activeDragRelease
+        activeDragRelease = nil
+        let keysToRelease = Array(heldKeys)
+        heldKeys.removeAll()
+        stateLock.unlock()
+
+        dragRelease?()
+        if let src = CGEventSource(stateID: .hidSystemState) {
+            for code in keysToRelease {
+                if let upEv = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) {
+                    if modifierFlagForKeyCode(code) != nil {
+                        upEv.type = .flagsChanged
+                        upEv.flags = []
+                    }
+                    stampSyntheticEvent(upEv)
+                    upEv.post(tap: .cghidEventTap)
+                }
+            }
+        }
+    }
+
+    private func mapFramePointToScreen(
+        x: Double,
+        y: Double,
+        frameWidth: Int,
+        frameHeight: Int,
+        displayOrigin: CGPoint,
+        displaySizePt: CGSize
+    ) -> CGPoint {
+        let fw = max(1.0, Double(frameWidth))
+        let fh = max(1.0, Double(frameHeight))
+        let sx = Double(displayOrigin.x) + (x / fw) * Double(displaySizePt.width)
+        let sy = Double(displayOrigin.y) + (y / fh) * Double(displaySizePt.height)
+        return CGPoint(x: sx, y: sy)
+    }
+
+    private func resolveTargetScreenPoint(
+        dict: [String: Any],
+        resolvedInfo: [String: Any]?,
+        liveRects: [Int: CGRect],
+        frameWidth: Int,
+        frameHeight: Int,
+        displayOrigin: CGPoint,
+        displaySizePt: CGSize
+    ) -> CGPoint? {
+        if let elId = dict["elementId"] as? Int {
+            if let liveRc = liveRects[elId] {
+                return CGPoint(x: liveRc.midX, y: liveRc.midY)
+            }
+            if let sb = resolvedInfo?["screenBounds"] as? [String: Any],
+               let x = sb["x"] as? Double ?? (sb["x"] as? Int).map(Double.init),
+               let y = sb["y"] as? Double ?? (sb["y"] as? Int).map(Double.init),
+               let w = sb["width"] as? Double ?? (sb["width"] as? Int).map(Double.init),
+               let h = sb["height"] as? Double ?? (sb["height"] as? Int).map(Double.init) {
+                return CGPoint(x: x + w / 2.0, y: y + h / 2.0)
+            }
+            if let fb = resolvedInfo?["bounds"] as? [String: Any],
+               let x = fb["x"] as? Double ?? (fb["x"] as? Int).map(Double.init),
+               let y = fb["y"] as? Double ?? (fb["y"] as? Int).map(Double.init),
+               let w = fb["width"] as? Double ?? (fb["width"] as? Int).map(Double.init),
+               let h = fb["height"] as? Double ?? (fb["height"] as? Int).map(Double.init) {
+                return mapFramePointToScreen(
+                    x: x + w / 2.0,
+                    y: y + h / 2.0,
+                    frameWidth: frameWidth,
+                    frameHeight: frameHeight,
+                    displayOrigin: displayOrigin,
+                    displaySizePt: displaySizePt
+                )
+            }
+            return nil
+        }
+
+        let xVal = dict["x"] as? Double ?? (dict["x"] as? Int).map(Double.init)
+        let yVal = dict["y"] as? Double ?? (dict["y"] as? Int).map(Double.init)
+        if let x = xVal, let y = yVal {
+            return mapFramePointToScreen(
+                x: x,
+                y: y,
+                frameWidth: frameWidth,
+                frameHeight: frameHeight,
+                displayOrigin: displayOrigin,
+                displaySizePt: displaySizePt
+            )
+        }
+        return nil
+    }
+
+    private func verifyLiveElementIdentity(axEl: AXUIElement, expected: [String: Any]?) -> Bool {
+        guard let expected = expected else { return true }
+        if let expRole = expected["role"] as? String, !expRole.isEmpty {
+            let liveRole = axString(axEl, kAXRoleAttribute as String) ?? ""
+            if !liveRole.isEmpty && liveRole != expRole {
+                return false
+            }
+        }
+        if let expName = expected["name"] as? String, !expName.isEmpty {
+            let liveRole = axString(axEl, kAXRoleAttribute as String) ?? ""
+            let liveTitle = axString(axEl, kAXTitleAttribute as String) ?? ""
+            let liveDesc = axString(axEl, kAXDescriptionAttribute as String) ?? ""
+            var livePrimary = !liveTitle.isEmpty ? liveTitle : liveDesc
+            if livePrimary.isEmpty && CHILD_LABEL_FALLBACK_ROLES.contains(liveRole) {
+                livePrimary = axFallbackChildText(axEl)
+            }
+            if !livePrimary.isEmpty && livePrimary != expName {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func ensureTargetAppActiveForControl(
+        targetPid: pid_t?,
+        excludedPids: Set<pid_t>
+    ) -> pid_t? {
+        let currentFront = queryRawLiveFrontmostApplication(excludedPids: excludedPids)
+        var desiredApp: NSRunningApplication?
+        if let pid = targetPid,
+           pid > 0,
+           !excludedPids.contains(pid),
+           let candidate = NSRunningApplication(processIdentifier: pid),
+           !candidate.isTerminated,
+           !isOwnOpenWhisprApp(candidate, excludedPids: excludedPids) {
+            desiredApp = candidate
+        } else if let front = currentFront, !isOwnOpenWhisprApp(front, excludedPids: excludedPids) {
+            return front.processIdentifier
+        } else {
+            desiredApp = resolveActiveTargetApplication(explicitTarget: nil, excludedPids: excludedPids)
+        }
+
+        guard let app = desiredApp else {
+            return currentFront?.processIdentifier
+        }
+        let desiredPid = app.processIdentifier
+        if currentFront?.processIdentifier == desiredPid {
+            return desiredPid
+        }
+        if currentFront.map({ isOwnOpenWhisprApp($0, excludedPids: excludedPids) }) ?? true {
+            _ = app.activate(options: [.activateIgnoringOtherApps])
+            for _ in 0..<8 {
+                if queryRawLiveFrontmostApplication(excludedPids: excludedPids)?.processIdentifier == desiredPid {
+                    break
+                }
+                usleep(20_000)
+            }
+        }
+        return queryRawLiveFrontmostApplication(excludedPids: excludedPids)?.processIdentifier ?? desiredPid
+    }
+
+    func execute(
+        envelope: [String: Any],
+        targetPid: pid_t?,
+        excludedPids: Set<pid_t> = [],
+        liveAxElements: [Int: AXUIElement],
+        liveScreenRects: [Int: CGRect],
+        displayOrigin: CGPoint,
+        displaySizePt: CGSize
+    ) -> [String: Any] {
+        guard AXIsProcessTrusted() else {
+            return ["ok": false, "reason": "accessibility_permission_required"]
+        }
+        guard let step = envelope["step"] as? [String: Any],
+              let stepType = step["type"] as? String else {
+            return ["ok": false, "reason": "invalid_step"]
+        }
+
+        let mode = (envelope["mode"] as? String) ?? "control"
+        let frameWidth = (envelope["frameWidth"] as? Int) ?? 1280
+        let frameHeight = (envelope["frameHeight"] as? Int) ?? 800
+        let resolvedEl = envelope["resolvedElement"] as? [String: Any]
+        let resolvedFrom = envelope["resolvedFrom"] as? [String: Any]
+        let resolvedTo = envelope["resolvedTo"] as? [String: Any]
+
+        if let elId = step["elementId"] as? Int,
+           let liveEl = liveAxElements[elId],
+           !verifyLiveElementIdentity(axEl: liveEl, expected: resolvedEl) {
+            return ["ok": false, "reason": "element_identity_changed"]
+        }
+        if stepType == "drag" {
+            if let fromDict = step["from"] as? [String: Any],
+               let fromId = fromDict["elementId"] as? Int,
+               let liveFrom = liveAxElements[fromId],
+               !verifyLiveElementIdentity(axEl: liveFrom, expected: resolvedFrom) {
+                return ["ok": false, "reason": "element_identity_changed"]
+            }
+            if let toDict = step["to"] as? [String: Any],
+               let toId = toDict["elementId"] as? Int,
+               let liveTo = liveAxElements[toId],
+               !verifyLiveElementIdentity(axEl: liveTo, expected: resolvedTo) {
+                return ["ok": false, "reason": "element_identity_changed"]
+            }
+        }
+
+        if mode == "background" {
+            let resolvedBgPid =
+                targetPid ??
+                resolveActiveTargetApplication(explicitTarget: nil, excludedPids: excludedPids)?.processIdentifier
+            return executeBackground(
+                step: step,
+                stepType: stepType,
+                targetPid: resolvedBgPid,
+                liveAxElements: liveAxElements,
+                liveScreenRects: liveScreenRects,
+                resolvedEl: resolvedEl,
+                frameWidth: frameWidth,
+                frameHeight: frameHeight,
+                displayOrigin: displayOrigin,
+                displaySizePt: displaySizePt
+            )
+        }
+
+        return executeControl(
+            step: step,
+            stepType: stepType,
+            targetPid: targetPid,
+            excludedPids: excludedPids,
+            liveAxElements: liveAxElements,
+            liveScreenRects: liveScreenRects,
+            resolvedEl: resolvedEl,
+            resolvedFrom: resolvedFrom,
+            resolvedTo: resolvedTo,
+            frameWidth: frameWidth,
+            frameHeight: frameHeight,
+            displayOrigin: displayOrigin,
+            displaySizePt: displaySizePt
+        )
+    }
+
+    private func lookupBackgroundElement(
+        step: [String: Any],
+        targetPid: pid_t,
+        liveAxElements: [Int: AXUIElement],
+        screenPoint: CGPoint?
+    ) -> AXUIElement? {
+        if let elId = step["elementId"] as? Int, let cached = liveAxElements[elId] {
+            return cached
+        }
+        if let pt = screenPoint {
+            var hitRef: AXUIElement?
+            let sys = AXUIElementCreateSystemWide()
+            if AXUIElementCopyElementAtPosition(sys, Float(pt.x), Float(pt.y), &hitRef) == .success,
+               let hit = hitRef {
+                var hitPid: pid_t = 0
+                AXUIElementGetPid(hit, &hitPid)
+                if hitPid == targetPid {
+                    return hit
+                }
+            }
+        }
+        return nil
+    }
+
+    private func executeBackground(
+        step: [String: Any],
+        stepType: String,
+        targetPid: pid_t?,
+        liveAxElements: [Int: AXUIElement],
+        liveScreenRects: [Int: CGRect],
+        resolvedEl: [String: Any]?,
+        frameWidth: Int,
+        frameHeight: Int,
+        displayOrigin: CGPoint,
+        displaySizePt: CGSize
+    ) -> [String: Any] {
+        guard let pid = targetPid, pid > 0 else {
+            return ["ok": false, "reason": "target_process_unavailable"]
+        }
+
+        switch stepType {
+        case "drag":
+            return ["ok": false, "reason": "drag_requires_control_mode"]
+
+        case "click", "doubleClick":
+            let button = (step["button"] as? String) ?? "left"
+            let pt = resolveTargetScreenPoint(
+                dict: step,
+                resolvedInfo: resolvedEl,
+                liveRects: liveScreenRects,
+                frameWidth: frameWidth,
+                frameHeight: frameHeight,
+                displayOrigin: displayOrigin,
+                displaySizePt: displaySizePt
+            )
+            if let axEl = lookupBackgroundElement(step: step, targetPid: pid, liveAxElements: liveAxElements, screenPoint: pt) {
+                let actionName = (button == "right") ? (kAXShowMenuAction as String) : (kAXPressAction as String)
+                let err = AXUIElementPerformAction(axEl, actionName as CFString)
+                if err == .success {
+                    if stepType == "doubleClick" {
+                        _ = AXUIElementPerformAction(axEl, actionName as CFString)
+                    }
+                    return ["ok": true, "mechanism": "ax_action"]
+                }
+                if AXUIElementSetAttributeValue(axEl, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
+                    return ["ok": true, "mechanism": "ax_focus"]
+                }
+            }
+
+            guard let targetPt = pt, let src = CGEventSource(stateID: .hidSystemState) else {
+                return ["ok": false, "reason": "target_point_unresolved"]
+            }
+            let downType: CGEventType = (button == "right") ? .rightMouseDown : (button == "middle" ? .otherMouseDown : .leftMouseDown)
+            let upType: CGEventType = (button == "right") ? .rightMouseUp : (button == "middle" ? .otherMouseUp : .leftMouseUp)
+            let mouseBtn: CGMouseButton = (button == "right") ? .right : (button == "middle" ? .center : .left)
+            let mods = (step["modifiers"] as? [String]) ?? []
+            let flags = cgEventFlagsForModifiers(mods)
+
+            let clicks = (stepType == "doubleClick") ? 2 : 1
+            for clickIdx in 1...clicks {
+                guard let down = CGEvent(mouseEventSource: src, mouseType: downType, mouseCursorPosition: targetPt, mouseButton: mouseBtn),
+                      let up = CGEvent(mouseEventSource: src, mouseType: upType, mouseCursorPosition: targetPt, mouseButton: mouseBtn) else {
+                    return ["ok": false, "reason": "cgevent_create_failed"]
+                }
+                down.setIntegerValueField(.mouseEventClickState, value: Int64(clickIdx))
+                up.setIntegerValueField(.mouseEventClickState, value: Int64(clickIdx))
+                if !flags.isEmpty {
+                    down.flags = flags
+                    up.flags = flags
+                }
+                stampSyntheticEvent(down)
+                stampSyntheticEvent(up)
+                down.postToPid(pid)
+                up.postToPid(pid)
+            }
+            return ["ok": true, "mechanism": "post_to_pid"]
+
+        case "type":
+            if IsSecureEventInputEnabled() {
+                return ["ok": false, "held": true, "reason": "secure_input"]
+            }
+            guard let text = step["text"] as? String, !text.isEmpty else {
+                return ["ok": false, "reason": "empty_text"]
+            }
+            let submit = (step["submit"] as? Bool) ?? false
+            let appEl = AXUIElementCreateApplication(pid)
+
+            var targetEl: AXUIElement?
+            if let elId = step["elementId"] as? Int {
+                targetEl = liveAxElements[elId]
+            }
+            if targetEl == nil {
+                var fRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &fRef) == .success,
+                   let fVal = fRef,
+                   CFGetTypeID(fVal) == AXUIElementGetTypeID() {
+                    targetEl = (fVal as! AXUIElement)
+                }
+            }
+
+            if let axEl = targetEl {
+                let role = axString(axEl, kAXRoleAttribute as String) ?? ""
+                let subrole = axString(axEl, kAXSubroleAttribute as String)
+                let roleDesc = axString(axEl, kAXRoleDescriptionAttribute as String)
+                if isPasswordAxElement(role: role, subrole: subrole, roleDesc: roleDesc) {
+                    return ["ok": false, "reason": "password_field_blocked"]
+                }
+
+                _ = AXUIElementSetAttributeValue(axEl, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+
+                var insertedViaAx = false
+                if AXUIElementSetAttributeValue(axEl, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success {
+                    insertedViaAx = true
+                } else if AXUIElementSetAttributeValue(axEl, kAXValueAttribute as CFString, text as CFTypeRef) == .success {
+                    // Poll up to 200 ms for value settle
+                    for _ in 0..<10 {
+                        if let current = axString(axEl, kAXValueAttribute as String), current.contains(text.prefix(16)) {
+                            insertedViaAx = true
+                            break
+                        }
+                        usleep(20_000)
+                    }
+                }
+
+                if insertedViaAx {
+                    if submit {
+                        _ = postKeyToPid(pid: pid, keyCode: 36, flags: [])
+                    }
+                    return ["ok": true, "mechanism": "ax_value"]
+                }
+            }
+
+            guard postUnicodeTextToPid(pid: pid, text: text) else {
+                return ["ok": false, "reason": "unicode_post_failed"]
+            }
+            if submit {
+                _ = postKeyToPid(pid: pid, keyCode: 36, flags: [])
+            }
+            return ["ok": true, "mechanism": "post_to_pid_unicode"]
+
+        case "key":
+            if IsSecureEventInputEnabled() {
+                return ["ok": false, "held": true, "reason": "secure_input"]
+            }
+            let mods = (step["modifiers"] as? [String]) ?? []
+            let hasCmd = mods.contains { ["meta", "cmd", "command"].contains($0.lowercased()) }
+            guard let keyName = step["key"] as? String,
+                  let mapped = resolveMacKey(keyName, hasCommandModifier: hasCmd) else {
+                return ["ok": false, "reason": "unsupported_key"]
+            }
+            let phase = (step["phase"] as? String) ?? "tap"
+            let flags = cgEventFlagsForModifiers(mods, includeImplicitShift: mapped.needsShift)
+            guard postKeyToPid(pid: pid, keyCode: mapped.keyCode, flags: flags, phase: phase) else {
+                return ["ok": false, "reason": "key_post_failed"]
+            }
+            return ["ok": true, "mechanism": "post_to_pid"]
+
+        case "scroll":
+            let deltaX = (step["deltaX"] as? Int) ?? 0
+            let deltaY = (step["deltaY"] as? Int) ?? 0
+            guard let src = CGEventSource(stateID: .hidSystemState),
+                  let ev = CGEvent(
+                      scrollWheelEvent2Source: src,
+                      units: .pixel,
+                      wheelCount: 2,
+                      wheel1: Int32(-deltaY),
+                      wheel2: Int32(-deltaX),
+                      wheel3: 0
+                  ) else {
+                return ["ok": false, "reason": "scroll_create_failed"]
+            }
+            stampSyntheticEvent(ev)
+            ev.postToPid(pid)
+            return ["ok": true, "mechanism": "post_to_pid"]
+
+        default:
+            return ["ok": false, "reason": "unsupported_step_type"]
+        }
+    }
+
+    private func postKeyToPid(pid: pid_t, keyCode: CGKeyCode, flags: CGEventFlags, phase: String = "tap") -> Bool {
+        guard let src = CGEventSource(stateID: .hidSystemState) else { return false }
+        let modFlag = modifierFlagForKeyCode(keyCode)
+        if phase == "down" || phase == "tap" {
+            guard let down = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: true) else {
+                return false
+            }
+            if let modFlag = modFlag {
+                down.type = .flagsChanged
+                down.flags = flags.union(modFlag)
+            } else {
+                down.flags = flags
+            }
+            stampSyntheticEvent(down)
+            down.postToPid(pid)
+        }
+        if phase == "up" || phase == "tap" {
+            guard let up = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: false) else {
+                return false
+            }
+            if let modFlag = modFlag {
+                up.type = .flagsChanged
+                up.flags = flags.subtracting(modFlag)
+            } else {
+                up.flags = flags
+            }
+            stampSyntheticEvent(up)
+            up.postToPid(pid)
+        }
+        return true
+    }
+
+    private static func chunkUtf16OnCharacterBoundaries(_ text: String, maxUnits: Int = 20) -> [[UniChar]] {
+        var chunks: [[UniChar]] = []
+        var current: [UniChar] = []
+        for ch in text {
+            let chUnits = Array(String(ch).utf16)
+            if !current.isEmpty && current.count + chUnits.count > maxUnits {
+                chunks.append(current)
+                current = []
+            }
+            current.append(contentsOf: chUnits)
+        }
+        if !current.isEmpty {
+            chunks.append(current)
+        }
+        return chunks
+    }
+
+    private func postUnicodeTextToPid(pid: pid_t, text: String) -> Bool {
+        guard let src = CGEventSource(stateID: .hidSystemState) else { return false }
+        for var slice in Self.chunkUtf16OnCharacterBoundaries(text) {
+            guard let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else {
+                return false
+            }
+            down.flags = []
+            up.flags = []
+            down.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
+            up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
+            stampSyntheticEvent(down)
+            stampSyntheticEvent(up)
+            down.postToPid(pid)
+            up.postToPid(pid)
+        }
+        return true
+    }
+
+    private func executeControl(
+        step: [String: Any],
+        stepType: String,
+        targetPid: pid_t?,
+        excludedPids: Set<pid_t>,
+        liveAxElements: [Int: AXUIElement],
+        liveScreenRects: [Int: CGRect],
+        resolvedEl: [String: Any]?,
+        resolvedFrom: [String: Any]?,
+        resolvedTo: [String: Any]?,
+        frameWidth: Int,
+        frameHeight: Int,
+        displayOrigin: CGPoint,
+        displaySizePt: CGSize
+    ) -> [String: Any] {
+        let activeFgPid = ensureTargetAppActiveForControl(
+            targetPid: targetPid,
+            excludedPids: excludedPids
+        )
+        monitor.beginControlStep()
+        defer { monitor.endControlStep() }
+
+        guard let src = CGEventSource(stateID: .hidSystemState) else {
+            return ["ok": false, "reason": "event_source_unavailable"]
+        }
+
+        switch stepType {
+        case "click", "doubleClick":
+            guard let pt = resolveTargetScreenPoint(
+                dict: step,
+                resolvedInfo: resolvedEl,
+                liveRects: liveScreenRects,
+                frameWidth: frameWidth,
+                frameHeight: frameHeight,
+                displayOrigin: displayOrigin,
+                displaySizePt: displaySizePt
+            ) else {
+                return ["ok": false, "reason": "target_point_unresolved"]
+            }
+
+            let button = (step["button"] as? String) ?? "left"
+            let downType: CGEventType = (button == "right") ? .rightMouseDown : (button == "middle" ? .otherMouseDown : .leftMouseDown)
+            let upType: CGEventType = (button == "right") ? .rightMouseUp : (button == "middle" ? .otherMouseUp : .leftMouseUp)
+            let mouseBtn: CGMouseButton = (button == "right") ? .right : (button == "middle" ? .center : .left)
+            let mods = (step["modifiers"] as? [String]) ?? []
+            let flags = cgEventFlagsForModifiers(mods)
+
+            monitor.recordSyntheticCursor(pt)
+            if let move = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
+                stampSyntheticEvent(move)
+                move.post(tap: .cghidEventTap)
+            }
+            usleep(6_000)
+
+            if let abort = monitor.currentAbortReason() {
+                return ["ok": false, "reason": abort]
+            }
+
+            let clicks = (stepType == "doubleClick") ? 2 : 1
+            for clickIdx in 1...clicks {
+                guard let down = CGEvent(mouseEventSource: src, mouseType: downType, mouseCursorPosition: pt, mouseButton: mouseBtn),
+                      let up = CGEvent(mouseEventSource: src, mouseType: upType, mouseCursorPosition: pt, mouseButton: mouseBtn) else {
+                    return ["ok": false, "reason": "cgevent_create_failed"]
+                }
+                down.setIntegerValueField(.mouseEventClickState, value: Int64(clickIdx))
+                up.setIntegerValueField(.mouseEventClickState, value: Int64(clickIdx))
+                if !flags.isEmpty {
+                    down.flags = flags
+                    up.flags = flags
+                }
+                stampSyntheticEvent(down)
+                stampSyntheticEvent(up)
+                down.post(tap: .cghidEventTap)
+                usleep(10_000)
+                up.post(tap: .cghidEventTap)
+                if clickIdx < clicks {
+                    usleep(25_000)
+                }
+            }
+            return ["ok": true, "mechanism": "cgevent_hid"]
+
+        case "drag":
+            guard let fromDict = step["from"] as? [String: Any],
+                  let toDict = step["to"] as? [String: Any],
+                  let fromPt = resolveTargetScreenPoint(
+                      dict: fromDict,
+                      resolvedInfo: resolvedFrom,
+                      liveRects: liveScreenRects,
+                      frameWidth: frameWidth,
+                      frameHeight: frameHeight,
+                      displayOrigin: displayOrigin,
+                      displaySizePt: displaySizePt
+                  ),
+                  let toPt = resolveTargetScreenPoint(
+                      dict: toDict,
+                      resolvedInfo: resolvedTo,
+                      liveRects: liveScreenRects,
+                      frameWidth: frameWidth,
+                      frameHeight: frameHeight,
+                      displayOrigin: displayOrigin,
+                      displaySizePt: displaySizePt
+                  ) else {
+                return ["ok": false, "reason": "drag_endpoints_unresolved"]
+            }
+
+            let button = (step["button"] as? String) ?? "left"
+            let downType: CGEventType = (button == "right") ? .rightMouseDown : (button == "middle" ? .otherMouseDown : .leftMouseDown)
+            let dragType: CGEventType = (button == "right") ? .rightMouseDragged : (button == "middle" ? .otherMouseDragged : .leftMouseDragged)
+            let upType: CGEventType = (button == "right") ? .rightMouseUp : (button == "middle" ? .otherMouseUp : .leftMouseUp)
+            let mouseBtn: CGMouseButton = (button == "right") ? .right : (button == "middle" ? .center : .left)
+
+            monitor.recordSyntheticCursor(fromPt)
+            if let move = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: fromPt, mouseButton: .left) {
+                stampSyntheticEvent(move)
+                move.post(tap: .cghidEventTap)
+            }
+            usleep(10_000)
+
+            if let abort = monitor.currentAbortReason() {
+                return ["ok": false, "reason": abort]
+            }
+
+            guard let down = CGEvent(mouseEventSource: src, mouseType: downType, mouseCursorPosition: fromPt, mouseButton: mouseBtn) else {
+                return ["ok": false, "reason": "cgevent_create_failed"]
+            }
+            stampSyntheticEvent(down)
+            down.post(tap: .cghidEventTap)
+
+            var currentPos = fromPt
+            var released = false
+            let releaseButton = {
+                if released { return }
+                released = true
+                if let upSrc = CGEventSource(stateID: .hidSystemState),
+                   let up = CGEvent(mouseEventSource: upSrc, mouseType: upType, mouseCursorPosition: currentPos, mouseButton: mouseBtn) {
+                    stampSyntheticEvent(up)
+                    up.post(tap: .cghidEventTap)
+                }
+            }
+
+            stateLock.lock()
+            activeDragRelease = releaseButton
+            stateLock.unlock()
+
+            defer {
+                stateLock.lock()
+                activeDragRelease = nil
+                stateLock.unlock()
+                releaseButton()
+            }
+
+            let segments = 12
+            for seg in 1...segments {
+                if let abort = monitor.currentAbortReason() {
+                    return ["ok": false, "reason": abort]
+                }
+                let t = CGFloat(seg) / CGFloat(segments)
+                currentPos = CGPoint(
+                    x: fromPt.x + (toPt.x - fromPt.x) * t,
+                    y: fromPt.y + (toPt.y - fromPt.y) * t
+                )
+                monitor.recordSyntheticCursor(currentPos)
+                if let dragEv = CGEvent(mouseEventSource: src, mouseType: dragType, mouseCursorPosition: currentPos, mouseButton: mouseBtn) {
+                    stampSyntheticEvent(dragEv)
+                    dragEv.post(tap: .cghidEventTap)
+                }
+                usleep(10_000)
+            }
+
+            releaseButton()
+            return ["ok": true, "mechanism": "cgevent_hid"]
+
+        case "type":
+            if IsSecureEventInputEnabled() {
+                return ["ok": false, "held": true, "reason": "secure_input"]
+            }
+            guard let text = step["text"] as? String, !text.isEmpty else {
+                return ["ok": false, "reason": "empty_text"]
+            }
+
+            if let elId = step["elementId"] as? Int {
+                if let axEl = liveAxElements[elId] {
+                    let role = axString(axEl, kAXRoleAttribute as String) ?? ""
+                    let subrole = axString(axEl, kAXSubroleAttribute as String)
+                    let roleDesc = axString(axEl, kAXRoleDescriptionAttribute as String)
+                    if isPasswordAxElement(role: role, subrole: subrole, roleDesc: roleDesc) {
+                        return ["ok": false, "reason": "password_field_blocked"]
+                    }
+                    _ = AXUIElementSetAttributeValue(axEl, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                }
+                if let focusPt = resolveTargetScreenPoint(
+                    dict: step,
+                    resolvedInfo: resolvedEl,
+                    liveRects: liveScreenRects,
+                    frameWidth: frameWidth,
+                    frameHeight: frameHeight,
+                    displayOrigin: displayOrigin,
+                    displaySizePt: displaySizePt
+                ) {
+                    monitor.recordSyntheticCursor(focusPt)
+                    if let mv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: focusPt, mouseButton: .left),
+                       let dn = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: focusPt, mouseButton: .left),
+                       let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: focusPt, mouseButton: .left) {
+                        dn.setIntegerValueField(.mouseEventClickState, value: 1)
+                        up.setIntegerValueField(.mouseEventClickState, value: 1)
+                        stampSyntheticEvent(mv)
+                        stampSyntheticEvent(dn)
+                        stampSyntheticEvent(up)
+                        mv.post(tap: .cghidEventTap)
+                        dn.post(tap: .cghidEventTap)
+                        up.post(tap: .cghidEventTap)
+                        usleep(45_000)
+                    }
+                }
+            } else if let fgPid = activeFgPid ?? queryRawLiveFrontmostApplication(excludedPids: excludedPids)?.processIdentifier {
+                let appEl = AXUIElementCreateApplication(fgPid)
+                var fRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &fRef) == .success,
+                   let fVal = fRef,
+                   CFGetTypeID(fVal) == AXUIElementGetTypeID() {
+                    let fEl = fVal as! AXUIElement
+                    let role = axString(fEl, kAXRoleAttribute as String) ?? ""
+                    let subrole = axString(fEl, kAXSubroleAttribute as String)
+                    let roleDesc = axString(fEl, kAXRoleDescriptionAttribute as String)
+                    if isPasswordAxElement(role: role, subrole: subrole, roleDesc: roleDesc) {
+                        return ["ok": false, "reason": "password_field_blocked"]
+                    }
+                }
+            }
+
+            let perCharacter = text.count <= 24
+            let chunks = Self.chunkUtf16OnCharacterBoundaries(text, maxUnits: perCharacter ? 1 : 20)
+            for (chunkIdx, var slice) in chunks.enumerated() {
+                if let abort = monitor.currentAbortReason() {
+                    return ["ok": false, "reason": abort]
+                }
+                if IsSecureEventInputEnabled() {
+                    return ["ok": false, "held": true, "reason": "secure_input"]
+                }
+                guard let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else {
+                    return ["ok": false, "reason": "cgevent_create_failed"]
+                }
+                down.flags = []
+                up.flags = []
+                down.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
+                up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
+                stampSyntheticEvent(down)
+                stampSyntheticEvent(up)
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
+                if chunkIdx + 1 < chunks.count {
+                    usleep(perCharacter ? 4_000 : 8_000)
+                }
+            }
+
+            if (step["submit"] as? Bool) == true {
+                usleep(35_000)
+                if let abort = monitor.currentAbortReason() {
+                    return ["ok": false, "reason": abort]
+                }
+                if let dn = CGEvent(keyboardEventSource: src, virtualKey: 36, keyDown: true),
+                   let up = CGEvent(keyboardEventSource: src, virtualKey: 36, keyDown: false) {
+                    dn.flags = []
+                    up.flags = []
+                    stampSyntheticEvent(dn)
+                    stampSyntheticEvent(up)
+                    dn.post(tap: .cghidEventTap)
+                    usleep(8_000)
+                    up.post(tap: .cghidEventTap)
+                }
+            }
+
+            return ["ok": true, "mechanism": "cgevent_unicode"]
+
+        case "key":
+            if IsSecureEventInputEnabled() {
+                return ["ok": false, "held": true, "reason": "secure_input"]
+            }
+            let mods = (step["modifiers"] as? [String]) ?? []
+            let hasCmd = mods.contains { ["meta", "cmd", "command"].contains($0.lowercased()) }
+            guard let keyName = step["key"] as? String,
+                  let mapped = resolveMacKey(keyName, hasCommandModifier: hasCmd) else {
+                return ["ok": false, "reason": "unsupported_key"]
+            }
+            let phase = (step["phase"] as? String) ?? "tap"
+            let flags = cgEventFlagsForModifiers(mods, includeImplicitShift: mapped.needsShift)
+            let modFlag = modifierFlagForKeyCode(mapped.keyCode)
+
+            if phase == "down" || phase == "tap" {
+                guard let down = CGEvent(keyboardEventSource: src, virtualKey: mapped.keyCode, keyDown: true) else {
+                    return ["ok": false, "reason": "cgevent_create_failed"]
+                }
+                if let modFlag = modFlag {
+                    down.type = .flagsChanged
+                    down.flags = flags.union(modFlag)
+                } else {
+                    down.flags = flags
+                }
+                stampSyntheticEvent(down)
+                if phase == "down" {
+                    stateLock.lock()
+                    heldKeys.insert(mapped.keyCode)
+                    stateLock.unlock()
+                }
+                down.post(tap: .cghidEventTap)
+            }
+
+            if phase == "tap" {
+                usleep(8_000)
+            }
+
+            if phase == "up" || phase == "tap" {
+                guard let up = CGEvent(keyboardEventSource: src, virtualKey: mapped.keyCode, keyDown: false) else {
+                    return ["ok": false, "reason": "cgevent_create_failed"]
+                }
+                if let modFlag = modFlag {
+                    up.type = .flagsChanged
+                    up.flags = flags.subtracting(modFlag)
+                } else {
+                    up.flags = flags
+                }
+                stampSyntheticEvent(up)
+                stateLock.lock()
+                heldKeys.remove(mapped.keyCode)
+                stateLock.unlock()
+                up.post(tap: .cghidEventTap)
+            }
+            let hasShortcutModifier = mods.contains {
+                ["meta", "cmd", "command", "ctrl", "control", "alt", "option"].contains($0.lowercased())
+            }
+            if phase == "tap" && hasShortcutModifier {
+                usleep(240_000)
+            }
+
+            return ["ok": true, "mechanism": "cgevent_hid"]
+
+        case "scroll":
+            if step["elementId"] != nil || step["x"] != nil {
+                if let anchorPt = resolveTargetScreenPoint(
+                    dict: step,
+                    resolvedInfo: resolvedEl,
+                    liveRects: liveScreenRects,
+                    frameWidth: frameWidth,
+                    frameHeight: frameHeight,
+                    displayOrigin: displayOrigin,
+                    displaySizePt: displaySizePt
+                ) {
+                    monitor.recordSyntheticCursor(anchorPt)
+                    if let mv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: anchorPt, mouseButton: .left) {
+                        stampSyntheticEvent(mv)
+                        mv.post(tap: .cghidEventTap)
+                        usleep(6_000)
+                    }
+                }
+            }
+            let deltaX = (step["deltaX"] as? Int) ?? 0
+            let deltaY = (step["deltaY"] as? Int) ?? 0
+            guard let ev = CGEvent(
+                scrollWheelEvent2Source: src,
+                units: .pixel,
+                wheelCount: 2,
+                wheel1: Int32(-deltaY),
+                wheel2: Int32(-deltaX),
+                wheel3: 0
+            ) else {
+                return ["ok": false, "reason": "scroll_create_failed"]
+            }
+            stampSyntheticEvent(ev)
+            ev.post(tap: .cghidEventTap)
+            return ["ok": true, "mechanism": "cgevent_hid"]
+
+        default:
+            return ["ok": false, "reason": "unsupported_step_type"]
+        }
+    }
+}
+
+// MARK: - Daemon Session (ScreenCaptureKit + Snapshot + AX + Executor)
 
 private final class OneShotStreamSink: NSObject, SCStreamOutput, @unchecked Sendable {
     private let lock = NSLock()
@@ -955,9 +2288,15 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     private let parentPid: pid_t
     private let ledger = ManualAccessibilityLedger()
+    private let inputMonitor = PassiveInputMonitor()
+    private let actionExecutor: MacActionExecutor
     private let captureQueue = DispatchQueue(label: "com.openwhispr.desktop-agent.capture")
     private let axQueue = DispatchQueue(label: "com.openwhispr.desktop-agent.ax", qos: .userInitiated)
+    private let execQueue = DispatchQueue(label: "com.openwhispr.desktop-agent.exec", qos: .userInitiated)
     private let stateLock = NSLock()
+    private var latestAxElementsById: [Int: AXUIElement] = [:]
+    private var latestScreenRectsById: [Int: CGRect] = [:]
+    private var latestFrontmostPid: pid_t?
     private var stream: SCStream?
     private var streamGeneration: UInt64 = 0
     private var didShutdown = false
@@ -976,6 +2315,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     init(parentPid: pid_t) {
         self.parentPid = parentPid
+        self.actionExecutor = MacActionExecutor(monitor: inputMonitor)
         let mainId = CGMainDisplayID()
         let mainBounds = CGDisplayBounds(mainId)
         self.activeDisplayId = mainId
@@ -986,6 +2326,9 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             : CGSize(width: 1440, height: 900)
         super.init()
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
+        DispatchQueue.main.async { [weak self] in
+            self?.inputMonitor.installIfTrusted()
+        }
     }
 
     private func snapshotConfig() -> ConfigSnapshot {
@@ -1017,6 +2360,9 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
         activeStream = stream
         stream = nil
         stateLock.unlock()
+
+        actionExecutor.abortAndRelease(reason: "shutdown")
+        inputMonitor.teardown()
 
         if let s = activeStream {
             let sema = DispatchSemaphore(value: 0)
@@ -1098,6 +2444,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
         else if let fInt = dict["fps"] as? Int { fps = max(0.0, min(8.0, Double(fInt))) }
         if let edge = dict["maxEdge"] as? Int, edge >= 320, edge <= 2560 { maxEdge = edge }
         if let inc = dict["includeElements"] as? Bool { includeElements = inc }
+        let takeoverArmedUpdate = dict["takeoverArmed"] as? Bool
         if dict.keys.contains("scopedApp") {
             let nextScope = (dict["scopedApp"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let normalizedScope = (nextScope?.isEmpty == false) ? nextScope : nil
@@ -1106,11 +2453,17 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                 pinnedScopedPid = nil
                 pinnedScopedStartKey = nil
                 previousLuma = nil
+                latestAxElementsById.removeAll()
+                latestScreenRectsById.removeAll()
             }
         }
         streamGeneration &+= 1
         myGen = streamGeneration
         stateLock.unlock()
+
+        if let armed = takeoverArmedUpdate {
+            inputMonitor.setTakeoverArmed(armed)
+        }
 
         Task {
             let result = await restartStreamIfNeeded(expectedGen: myGen)
@@ -1430,6 +2783,9 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             }
 
             self.stateLock.lock()
+            self.latestAxElementsById = snap.liveElementsById
+            self.latestScreenRectsById = snap.liveScreenRectsById
+            self.latestFrontmostPid = snap.frontmostPid
             self.elementCounter += 1
             let elCounter = self.elementCounter
             self.stateLock.unlock()
@@ -1525,6 +2881,12 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             return (nil, hold)
         }
 
+        stateLock.lock()
+        latestAxElementsById = axSnap.liveElementsById
+        latestScreenRectsById = axSnap.liveScreenRectsById
+        latestFrontmostPid = axSnap.frontmostPid
+        stateLock.unlock()
+
         let maskedFrameRects: [CGRect] = axSnap.passwordScreenRects.compactMap { sRect in
             mapScreenRectToFrame(
                 sRect,
@@ -1618,6 +2980,93 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
 
         return (dict, nil)
     }
+    func executeStepCommand(envelope: [String: Any], reqId: String) {
+        execQueue.async { [weak self] in
+            guard let self = self else { return }
+            let cfg = self.snapshotConfig()
+            let rawEnvelopeScope = (envelope["scopedApp"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let requestedScope = (rawEnvelopeScope?.isEmpty == false) ? rawEnvelopeScope : cfg.scopedAppName
+            let mode = (envelope["mode"] as? String) ?? "control"
+
+            let ownPids: Set<pid_t> = [getpid(), self.parentPid]
+            var scopedTargetPid: pid_t?
+            if let scope = requestedScope {
+                guard let running = self.resolveScopedRunningApp(scope) else {
+                    writeJsonLine(["ok": false, "reqId": reqId, "reason": "scoped_app_not_running"])
+                    return
+                }
+                let pid = running.processIdentifier
+                if let pinnedPid = cfg.pinnedScopedPid, pinnedPid == pid,
+                   let pinnedKey = cfg.pinnedScopedStartKey,
+                   processStartTimeKey(pid: pid) != pinnedKey {
+                    writeJsonLine(["ok": false, "reqId": reqId, "held": true, "reason": "scoped_pid_reused"])
+                    return
+                }
+                if mode != "background" {
+                    if let frontApp = queryRawLiveFrontmostApplication(excludedPids: ownPids),
+                       frontApp.processIdentifier != pid,
+                       isOwnOpenWhisprApp(frontApp, excludedPids: ownPids) {
+                        _ = running.activate(options: [.activateIgnoringOtherApps])
+                        for _ in 0..<8 {
+                            if queryRawLiveFrontmostApplication(excludedPids: ownPids)?.processIdentifier == pid { break }
+                            usleep(20_000)
+                        }
+                    }
+                    let frontPid = queryRawLiveFrontmostApplication(excludedPids: ownPids)?.processIdentifier
+                    if frontPid != pid {
+                        writeJsonLine(["ok": false, "reqId": reqId, "reason": "scoped_app_not_frontmost"])
+                        return
+                    }
+                }
+                scopedTargetPid = pid
+            }
+
+            self.stateLock.lock()
+            let axMap = self.latestAxElementsById
+            let rectMap = self.latestScreenRectsById
+            let fallbackPid = self.latestFrontmostPid
+            var dispOrigin = self.activeDisplayOrigin
+            var dispSize = self.activeDisplaySizePt
+            self.stateLock.unlock()
+
+            if let mb = envelope["monitorBounds"] as? [String: Any],
+               let bx = mb["x"] as? Double ?? (mb["x"] as? Int).map(Double.init),
+               let by = mb["y"] as? Double ?? (mb["y"] as? Int).map(Double.init),
+               let bw = mb["width"] as? Double ?? (mb["width"] as? Int).map(Double.init),
+               let bh = mb["height"] as? Double ?? (mb["height"] as? Int).map(Double.init),
+               bw > 0, bh > 0 {
+                dispOrigin = CGPoint(x: bx, y: by)
+                dispSize = CGSize(width: bw, height: bh)
+            } else if let reqDispId = (envelope["displayId"] as? Int).map(UInt32.init) ?? (envelope["displayId"] as? UInt32),
+                      reqDispId > 0 {
+                let bounds = CGDisplayBounds(reqDispId)
+                if bounds.size.width > 0 && bounds.size.height > 0 {
+                    dispOrigin = bounds.origin
+                    dispSize = bounds.size
+                }
+            }
+
+            let targetPid = (requestedScope != nil) ? scopedTargetPid : fallbackPid
+            var res = self.actionExecutor.execute(
+                envelope: envelope,
+                targetPid: targetPid,
+                excludedPids: ownPids,
+                liveAxElements: axMap,
+                liveScreenRects: rectMap,
+                displayOrigin: dispOrigin,
+                displaySizePt: dispSize
+            )
+            res["reqId"] = reqId
+            writeJsonLine(res)
+        }
+    }
+
+    func abortExecutionCommand(reason: String, reqId: String?) {
+        actionExecutor.abortAndRelease(reason: reason)
+        if let reqId = reqId {
+            writeJsonLine(["ok": true, "reqId": reqId])
+        }
+    }
 }
 
 private extension CGFloat {
@@ -1708,6 +3157,24 @@ func runSelfTest() -> Never {
     }
     passed += 1
 
+    // 5. UCKeyTranslate key mapping & 0x4F574650 synthetic CGEvent tagging
+    guard let enterMap = resolveMacKey("enter"), enterMap.keyCode == 36,
+          let escMap = resolveMacKey("escape"), escMap.keyCode == 53,
+          let insertMap = resolveMacKey("insert"), insertMap.keyCode == 114,
+          modifierFlagForKeyCode(56) == .maskShift,
+          resolveMacKey("a") != nil,
+          let evSrc = CGEventSource(stateID: .privateState),
+          let syntheticEv = CGEvent(keyboardEventSource: evSrc, virtualKey: 36, keyDown: true) else {
+        writeJsonLine(["ok": false, "failedTest": "key_map_or_event_init"])
+        exit(1)
+    }
+    stampSyntheticEvent(syntheticEv)
+    guard syntheticEv.getIntegerValueField(.eventSourceUserData) == SYNTHETIC_EVENT_TAG else {
+        writeJsonLine(["ok": false, "failedTest": "synthetic_event_tag"])
+        exit(1)
+    }
+    passed += 1
+
     writeJsonLine([
         "ok": true,
         "protocol": PROTOCOL_VERSION,
@@ -1730,7 +3197,15 @@ if modeArg == "--capabilities" {
     writeJsonLine([
         "protocol": PROTOCOL_VERSION,
         "platform": "macos",
-        "features": ["screen_capture", "password_mask", "ax_elements", "scoped_app"],
+        "features": [
+            "screen_capture",
+            "password_mask",
+            "ax_elements",
+            "scoped_app",
+            "background_exec",
+            "control_exec",
+            "takeover_tap",
+        ],
     ])
     exit(0)
 }
@@ -1819,6 +3294,13 @@ if modeArg == "--daemon" {
                 if let reqId = reqId {
                     daemon.collectElementsOnly(reqId: reqId)
                 }
+            case "execute_step":
+                if let reqId = reqId {
+                    daemon.executeStepCommand(envelope: json, reqId: reqId)
+                }
+            case "abort_execution":
+                let reason = (json["reason"] as? String) ?? "aborted"
+                daemon.abortExecutionCommand(reason: reason, reqId: reqId)
             case "shutdown":
                 daemon.shutdown()
                 if let reqId = reqId {

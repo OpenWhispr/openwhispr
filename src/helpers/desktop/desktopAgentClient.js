@@ -399,6 +399,17 @@ class DesktopAgentClient extends EventEmitter {
     return this.request("collect_elements", options);
   }
 
+  executeStep(payload = {}, timeoutMs = 12_000) {
+    return this.request("execute_step", payload, timeoutMs);
+  }
+
+  abortExecution(reason = "aborted") {
+    if (!this.isRunning) {
+      return Promise.resolve({ ok: true, skipped: true });
+    }
+    return this.request("abort_execution", { reason }, 1500);
+  }
+
   async stop() {
     this._stopping = true;
     this._desiredConfig = null;

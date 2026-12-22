@@ -22,9 +22,11 @@ export interface DesktopUiElement {
   value?: string;
   containerName?: string;
   dialogText?: string;
-  layer?: "menu" | "popover" | "sheet" | "dialog" | "window";
+  layer?: "menu" | "popover" | "sheet" | "dialog" | "overlay" | "window";
   enabled?: boolean;
+  focused?: boolean;
   bounds?: DesktopRect;
+  screenBounds?: DesktopRect;
 }
 
 export type DesktopUiElementMap =
@@ -190,6 +192,7 @@ export interface DesktopViewportFrame {
   width: number;
   height: number;
   displayId?: number | string;
+  monitorBounds?: DesktopRect | null;
   cropRegion?: [number, number, number, number];
 }
 
@@ -237,6 +240,71 @@ export interface OpenDesktopTargetResult {
   verdict?: StepSafetyVerdict;
 }
 
+export interface DesktopPendingApproval {
+  approvalId: string;
+  step: DesktopStep;
+  verdict: StepSafetyVerdict;
+  mode: DesktopControlMode;
+  appName?: string | null;
+  summary: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface DesktopExecuteStepRequest {
+  step: DesktopStep | Record<string, unknown> | string;
+  mode?: DesktopControlMode;
+  unit?: CoordinateUnit;
+  scopedApp?: string | null;
+  activeBundleId?: string | null;
+  userPrompt?: string;
+  holdGeneration?: number | null;
+  viewport?: DesktopViewportFrame | null;
+  platform?: DesktopPlatform;
+}
+
+export interface DesktopExecuteStepResult {
+  ok: boolean;
+  preview?: boolean;
+  held?: boolean;
+  reason?: string;
+  error?: string;
+  mechanism?: string;
+  target?: ResolvedOpenTarget;
+  candidates?: string[];
+  verdict?: StepSafetyVerdict;
+  pendingApproval?: DesktopPendingApproval;
+  resolvedElement?: DesktopUiElement | null;
+  resolvedFrom?: DesktopUiElement | null;
+  resolvedTo?: DesktopUiElement | null;
+}
+
+export interface DesktopApprovalConfirmRequest {
+  approvalId: string;
+  isTrusted: boolean;
+}
+
+export interface DesktopApprovalConfirmResult {
+  ok: boolean;
+  approved?: boolean;
+  approvalId?: string;
+  held?: boolean;
+  mechanism?: string;
+  target?: ResolvedOpenTarget;
+  reason?: string;
+}
+
+export interface DesktopApprovalResolvedEvent {
+  approvalId: string;
+  status: "approved" | "cancelled" | "failed";
+  reason?: string | null;
+}
+
+export interface DesktopHumanTakeoverEvent {
+  detail: string;
+  at: number;
+}
+
 export type InstantEvaluateResult =
   | { matched: false; isStop: boolean }
   | {
@@ -249,6 +317,7 @@ export type InstantEvaluateResult =
       verdicts: StepSafetyVerdict[];
       executed: boolean;
       resolvedTarget?: ResolvedOpenTarget;
+      pendingApproval?: DesktopPendingApproval;
       executionReason?: string;
     };
 
@@ -308,6 +377,20 @@ export interface KillswitchTriggerEvent {
 export interface DesktopAgentBridge {
   evaluateInstant: (request: InstantEvaluateRequest) => Promise<InstantEvaluateResult>;
   openTarget: (request: OpenDesktopTargetRequest) => Promise<OpenDesktopTargetResult>;
+  executeStep: (request: DesktopExecuteStepRequest) => Promise<DesktopExecuteStepResult>;
+  confirmApproval: (
+    request: DesktopApprovalConfirmRequest
+  ) => Promise<DesktopApprovalConfirmResult>;
+  cancelApproval: (request: {
+    approvalId: string;
+  }) => Promise<{ ok: boolean; cancelled?: boolean; approvalId?: string; reason?: string }>;
+  waitForApproval?: (request: { approvalId: string; timeoutMs?: number }) => Promise<{
+    approvalId: string;
+    status: "approved" | "cancelled" | "failed";
+    ok: boolean;
+    reason?: string | null;
+  }>;
+  abortExecution: (request?: { reason?: string }) => Promise<{ ok: boolean; reason?: string }>;
   startObserver: (
     options?: DesktopObserverStartOptions
   ) => Promise<{ ok: boolean; reason?: string }>;
@@ -317,4 +400,7 @@ export interface DesktopAgentBridge {
   getKillswitchState: () => Promise<{ stopped: boolean; reason: string | null }>;
   resetKillswitch: () => Promise<{ stopped: boolean }>;
   onEmergencyStop: (callback: (event: KillswitchTriggerEvent) => void) => () => void;
+  onHumanTakeover: (callback: (event: DesktopHumanTakeoverEvent) => void) => () => void;
+  onApprovalRequested: (callback: (approval: DesktopPendingApproval) => void) => () => void;
+  onApprovalResolved: (callback: (event: DesktopApprovalResolvedEvent) => void) => () => void;
 }

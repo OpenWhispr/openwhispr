@@ -6842,7 +6842,29 @@
     },
     "backToLatest": "До останніх",
     "openedTarget": "Відкрито {{target}}.",
-    "completedInstantAction": "Готово."
+    "completedInstantAction": "Готово.",
+    "desktopPausedForUser": "Призупинено для вашої дії",
+    "desktopApproval": {
+      "title": "Підтвердьте дію на комп’ютері",
+      "titleWithApp": "Підтвердьте дію в {{app}}",
+      "approve": "Схвалити",
+      "running": "Виконання дії…",
+      "approved": "Дію схвалено",
+      "cancelled": "Дію скасовано",
+      "failed": "Не вдалося виконати дію",
+      "expiresIn": "Спливає через {{seconds}} с",
+      "openAccessibilitySettings": "Відкрити параметри Доступності",
+      "reasons": {
+        "waitThenRetry": "Зачекайте мить, а потім знову натисніть «Схвалити».",
+        "physicalClickRequired": "Натисніть «Схвалити» безпосередньо мишею або трекпадом.",
+        "expired": "Час підтвердження минув. Повторіть запит.",
+        "accessibilityRequired": "Для виконання цієї дії потрібен дозвіл Доступності.",
+        "secureFieldActive": "Заблоковано, оскільки активне поле пароля або захищеного введення.",
+        "targetChanged": "Елемент керування на екрані змінився до виконання дії.",
+        "manualInput": "Призупинено через виявлення ручного введення.",
+        "emergencyStopped": "Зупинено аварійною зупинкою."
+      }
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Ваша організація вимкнула доступ до API та MCP.",

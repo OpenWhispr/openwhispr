@@ -6278,7 +6278,29 @@
       "remove": "Quitar captura adjunta"
     },
     "openedTarget": "Se abrió {{target}}.",
-    "completedInstantAction": "Listo."
+    "completedInstantAction": "Listo.",
+    "desktopPausedForUser": "Pausado por tu intervención",
+    "desktopApproval": {
+      "title": "Confirmar acción de escritorio",
+      "titleWithApp": "Confirmar acción en {{app}}",
+      "approve": "Aprobar",
+      "running": "Ejecutando acción…",
+      "approved": "Acción aprobada",
+      "cancelled": "Acción cancelada",
+      "failed": "No se pudo completar la acción",
+      "expiresIn": "Caduca en {{seconds}} s",
+      "openAccessibilitySettings": "Abrir ajustes de Accesibilidad",
+      "reasons": {
+        "waitThenRetry": "Espera un momento y vuelve a hacer clic en Aprobar.",
+        "physicalClickRequired": "Haz clic en Aprobar directamente con el ratón o trackpad.",
+        "expired": "La aprobación ha caducado. Vuelve a pedirlo para reintentar.",
+        "accessibilityRequired": "Se requiere permiso de Accesibilidad para realizar esta acción.",
+        "secureFieldActive": "Bloqueado porque se activó un campo de contraseña o entrada segura.",
+        "targetChanged": "El control en pantalla cambió antes de ejecutar la acción.",
+        "manualInput": "Pausado porque se detectó entrada manual.",
+        "emergencyStopped": "Detenido por parada de emergencia."
+      }
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Tu organización ha desactivado el acceso a la API y a MCP.",
