@@ -300,6 +300,13 @@ jobs:
           node --import tsx --test --test-name-pattern="current-user-only ACL"
           test/helpers/parakeetWsStartup.test.js
 
+      - name: Verify the install folder's sandbox permission repair
+        # Runs the real icacls grant the installer and the startup Repair button apply (#2555).
+        shell: powershell
+        run: >-
+          node --import tsx --test --test-name-pattern="grants ALL RESTRICTED APPLICATION PACKAGES"
+          test/helpers/windowsSandboxStartup.test.js
+
       - name: Verify the Windows offboarding script
         # Runs in Windows PowerShell 5.1, as MDM tools do, against the runner's own profiles folder.
         shell: powershell

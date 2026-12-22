@@ -175,7 +175,11 @@ import {
 } from "./dictationAgentInference";
 import { providerSupportsImages } from "../services/ai/inferenceProviders";
 import { resolveDictationTranslationInference } from "./dictationTranslationInference";
-import { resolvePrompt, appendScreenContextSuffix } from "../config/prompts";
+import {
+  resolvePrompt,
+  appendScreenContextSuffix,
+  hasEffectiveCustomCleanupPrompt,
+} from "../config/prompts";
 import {
   appRuleSttLanguages,
   applyAppRuleOverrides,
@@ -220,9 +224,13 @@ import {
   usesTranscriptionKeywords,
 } from "../utils/dictionaryKeywords.js";
 import {
+  dictionaryWordKey,
   getDictionaryHintTiers,
   getEffectiveDictionaryWords,
+  matchedSnippetTriggers,
+  hasOnlyGroundedSnippetExpansions,
   preservesSnippetExpansions,
+  standaloneSnippetTrigger,
   getPersonalDictionaryWords,
   getKeytermDictionaryWords,
   limitBatchKeyterms,
@@ -430,13 +438,49 @@ function analyticsSyncEnabled(settings = getSettings()) {
   );
 }
 
+function buildCloudCleanupDictionary(settings, rawText) {
+  const fields = getCloudLlmDictionaryFields(settings);
+  const matchedTriggers = matchedSnippetTriggers(rawText, settings?.snippets);
+  if (matchedTriggers.length === 0) return fields;
+  const seen = new Set(
+    [...fields.customDictionary, ...(fields.sharedDictionary ?? [])].map(dictionaryWordKey)
+  );
+  const additions = matchedTriggers.filter((word) => {
+    const key = dictionaryWordKey(word);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return additions.length > 0
+    ? { ...fields, customDictionary: [...fields.customDictionary, ...additions] }
+    : fields;
+}
+
+function cloudDictionaryValidationLists(cloudDictionary, skip = false) {
+  if (skip || !cloudDictionary) return undefined;
+  const lists = [];
+  if (
+    Array.isArray(cloudDictionary.customDictionary) &&
+    cloudDictionary.customDictionary.length >= 2
+  ) {
+    lists.push(cloudDictionary.customDictionary);
+  }
+  if (
+    Array.isArray(cloudDictionary.sharedDictionary) &&
+    cloudDictionary.sharedDictionary.length >= 2
+  ) {
+    lists.push(cloudDictionary.sharedDictionary);
+  }
+  return lists.length > 0 ? lists : undefined;
+}
+
 // Shared by the agent route and its text-only retry, which needs the prompt
 // without the screen-context suffix.
 function dictationAgentPrompt(settings, agentName) {
   return resolvePrompt("dictationAgent", {
     agentName,
     language: settings.preferredLanguage,
-    customDictionary: getLlmDictionaryWords(settings, { includeTriggers: true }),
+    customDictionary: getLlmDictionaryWords(settings, { includeTriggers: false }),
     uiLanguage: settings.uiLanguage,
   });
 }
@@ -532,7 +576,7 @@ function resolveReasoningRoute(
         systemPrompt: resolvePrompt("translate", {
           agentName,
           targetLanguageLabel: getLanguageLabel(settings.translationTargetLanguage),
-          customDictionary: getLlmDictionaryWords(settings, { includeTriggers: true }),
+          customDictionary: getLlmDictionaryWords(settings, { includeTriggers: false }),
           uiLanguage: settings.uiLanguage,
         }),
       },
@@ -911,6 +955,7 @@ class AudioManager {
     this.cachedApiKeyProvider = null;
     this._micWarmedAt = 0;
     this._startInProgress = false;
+    this._disposed = false;
     this._micOpenReported = false;
     this.preparedMicCapture = new PreparedMicCapture({
       dispose: (prepared) => this._disposePrepared(prepared),
@@ -1069,14 +1114,17 @@ class AudioManager {
             reason === "devicechange" || reason === "devicechange-ended",
             true
           );
+          this._throwIfDisposed();
           return await navigator.mediaDevices.getUserMedia(constraints);
         } catch (error) {
+          if (this._disposed) throw error;
           logger.debug(
             "Preferred mic unavailable during recovery, falling back to default",
             { error: error.message },
             "audio"
           );
           const fallback = await this.getAudioConstraints(true, false, true);
+          this._throwIfDisposed();
           return navigator.mediaDevices.getUserMedia(fallback);
         }
       },
@@ -1798,7 +1846,7 @@ class AudioManager {
     // Preparing opens the device, so it answers to the same policy as the
     // recording it anticipates — otherwise a blocked user's key-down would
     // still light the mic and buffer pre-roll.
-    if (!this.isRecordingAllowedByPolicy()) return null;
+    if (this._disposed || !this.isRecordingAllowedByPolicy()) return null;
     // A start already awaiting the mic open leaves isRecording false for as long
     // as that open takes, so without this guard a second prepare would open the
     // device again and buffer a pre-roll no recording ever answers.
@@ -1931,17 +1979,25 @@ class AudioManager {
     this.micStreamHold.touch();
   }
 
+  // A late open must never repopulate a discarded manager's warm mic hold.
+  _throwIfDisposed(stream) {
+    if (!this._disposed) return;
+    stream?.getTracks().forEach((track) => track.stop());
+    throw new DOMException("Capture cancelled", "AbortError");
+  }
+
   async _acquireCaptureStream(constraints) {
+    this._throwIfDisposed();
     const key = this._constraintsKey(constraints);
     const held = this.micStreamHold.acquireClone(key);
     if (held) {
       this._stampMicWarm();
       return held;
     }
-    const stream = await this.acquireHealthyMicStream(
-      await navigator.mediaDevices.getUserMedia(constraints),
-      constraints
-    );
+    const rawStream = await navigator.mediaDevices.getUserMedia(constraints);
+    this._throwIfDisposed(rawStream);
+    const stream = await this.acquireHealthyMicStream(rawStream, constraints);
+    this._throwIfDisposed(stream);
     this._stampMicWarm();
     return this.micStreamHold.adoptAndClone(stream, key);
   }
@@ -1961,6 +2017,7 @@ class AudioManager {
     if (isMicWarm(this._micWarmedAt, Date.now())) return;
     try {
       const constraints = await this.getAudioConstraints();
+      if (this._disposed) return;
       const streamPromise = navigator.mediaDevices.getUserMedia(constraints);
       streamPromise
         .then((stream) => {
@@ -1994,16 +2051,21 @@ class AudioManager {
     let fallbackMicUnusable = false;
     // Keep verifying after a rejection too, otherwise a muted default records silence unnoticed.
     const verifyMic = pinnedMicDeviceId !== null || this.rejectedMicDeviceId !== null;
+    const retryConstraints = async (forceDefault = false) => {
+      const next = await this.getAudioConstraints(forceDefault);
+      this._throwIfDisposed();
+      return next;
+    };
     const stream = await reacquireIfDead(
       rawStream,
       () => {
         this.cachedMicDeviceId = null;
-        return this.getAudioConstraints();
+        return retryConstraints();
       },
       logger,
       verifyMic
         ? {
-            getConstraints: () => this.getAudioConstraints(true),
+            getConstraints: () => retryConstraints(true),
             onDeviceRejected: () => {
               if (pinnedMicDeviceId) this.rejectedMicDeviceId = pinnedMicDeviceId;
             },
@@ -2031,6 +2093,7 @@ class AudioManager {
     let prepared = null;
     let preparedAdopted = false;
     let freshTap = null;
+    if (this._disposed) return false;
     this._startInProgress = true;
     try {
       if (!this.isRecordingAllowedByPolicy()) {
@@ -2062,7 +2125,7 @@ class AudioManager {
       // Without a prepared capture the tap starts here, before the mic opens.
       freshTap = prepared ? null : this._startPcmTap();
       const micStream = prepared?.stream ?? (await this._acquireCaptureStream(constraints));
-      if (!sameOwner()) {
+      if (this._disposed || !sameOwner()) {
         if (prepared) this._disposePrepared(prepared);
         else {
           freshTap?.close();
@@ -2184,6 +2247,9 @@ class AudioManager {
           this._previewAudioContext = new AudioContext({ sampleRate: 16000 });
           this._previewSource = this._previewAudioContext.createMediaStreamSource(micStream);
           await this._previewAudioContext.audioWorklet.addModule(this.getWorkletBlobUrl());
+          // The recorder's stop event can lag behind cleanup. Never restart
+          // preview or mic recovery on its already released stream.
+          if (this._disposed) return false;
           if (!sameOwner()) {
             this.cancelRecording();
             return false;
@@ -2220,13 +2286,13 @@ class AudioManager {
           });
           this._streamingCommitActive = streamingCommit;
         } catch (e) {
+          if (this._disposed) return false;
           logger.warn("Preview worklet setup failed", { error: e.message }, "audio");
         }
       }
 
       await this.beginMicRecovery(micStream);
-
-      return true;
+      return !this._disposed;
     } catch (error) {
       this._cancelActivationCapture(this._takeActivationCapture());
       // A prepared value the recording never adopted still owns a live stream
@@ -3864,7 +3930,7 @@ class AudioManager {
             )
           : withToneSentence(config.systemPrompt),
         dictionary: isLocalSelection
-          ? getLlmDictionaryWords(settings, { includeTriggers: true })
+          ? getLlmDictionaryWords(settings, { includeTriggers: false })
           : [],
         toneSentence: isLocalSelection ? toneSentence : "",
       });
@@ -4048,13 +4114,15 @@ class AudioManager {
           settings.uiLanguage || "en",
           context
         );
+        const skipCustomCleanupGuards = usesSavedPrompt || Boolean(toneStyle?.customStyle?.trim());
+        const cloudDictionary = buildCloudCleanupDictionary(settings, currentText);
         const reasonResult = await withSessionRefresh(async () => {
           throwIfRecordingCancelled(wasCancelled);
           const res = await window.electronAPI.cloudReason(currentText, {
             agentName,
             promptMode: "cleanup",
             purpose: "cleanup",
-            ...getCloudLlmDictionaryFields(settings),
+            ...cloudDictionary,
             customPrompt,
             ...toneFields,
             ...context,
@@ -4068,19 +4136,35 @@ class AudioManager {
           }
           return res;
         });
-        if (!usesSavedPrompt && hasTextContent(reasonResult.text)) {
-          assertValidCleanupOutput(currentText, reasonResult.text);
+        if (!reasonResult.success || !hasTextContent(reasonResult.text)) return null;
+        if (!usesSavedPrompt) {
+          assertValidCleanupOutput(currentText, reasonResult.text, {
+            dictionaryLists: cloudDictionaryValidationLists(
+              cloudDictionary,
+              skipCustomCleanupGuards || Boolean(context.cleanupScript)
+            ),
+          });
         }
-        if (context.cleanupScript && reasonResult.cleanupApplied === true) markScriptHandled();
-        return reasonResult.success && reasonResult.text ? reasonResult.text : null;
+        const finalized = this.finalizeCleanedTranscript(currentText, reasonResult.text, settings, {
+          skipSnippetGuard: skipCustomCleanupGuards,
+        });
+        if (
+          context.cleanupScript &&
+          reasonResult.cleanupApplied === true &&
+          finalized === reasonResult.text
+        ) {
+          markScriptHandled();
+        }
+        return finalized;
       }
       const cleanupModel = cleanup.model;
       if (cleanupModel) {
-        return this.processWithReasoningModel(
+        return this._runModelCleanup(
           currentText,
           cleanupModel,
           agentName,
           { ...route.cleanupConfig, toneStyle },
+          settings,
           { wasCancelled, onScriptHandled: markScriptHandled }
         );
       }
@@ -4187,6 +4271,66 @@ class AudioManager {
     if (failure?.setupKey) this._shownCleanupSetupKey = failure.setupKey;
   }
 
+  isStandaloneSnippetDictation(text, settings) {
+    return standaloneSnippetTrigger(text, settings?.snippets) !== null;
+  }
+
+  finalizeCleanedTranscript(rawText, cleanedText, settings, { skipSnippetGuard = false } = {}) {
+    if (!hasTextContent(cleanedText)) return rawText;
+    if (
+      !skipSnippetGuard &&
+      !hasOnlyGroundedSnippetExpansions(rawText, cleanedText, settings?.snippets)
+    ) {
+      logger.logReasoning("CLEANUP_SNIPPET_FALLBACK", {
+        rawLength: rawText.length,
+        cleanedLength: cleanedText.length,
+      });
+      this.pendingCleanupFailure = {
+        message: "AI cleanup inserted an unspoken snippet trigger. Your original text was kept.",
+        messageKey: "hooks.audioRecording.errorDescriptions.cleanupUnexpectedSnippet",
+      };
+      return rawText;
+    }
+    return cleanedText;
+  }
+
+  async _runModelCleanup(
+    rawText,
+    model,
+    agentName,
+    baseConfig,
+    settings,
+    { wasCancelled, onScriptHandled } = {}
+  ) {
+    let cleanupScriptHandled = false;
+    const matchedTriggers = matchedSnippetTriggers(rawText, settings?.snippets);
+    const cleanupModelConfig = {
+      ...baseConfig,
+      ...(matchedTriggers.length > 0 ? { extraDictionaryWords: matchedTriggers } : {}),
+    };
+    const reasoned = await this.processWithReasoningModel(
+      rawText,
+      model,
+      agentName,
+      cleanupModelConfig,
+      {
+        wasCancelled,
+        onScriptHandled: () => {
+          cleanupScriptHandled = true;
+        },
+      }
+    );
+    const skipSnippetGuard = hasEffectiveCustomCleanupPrompt(
+      cleanupModelConfig,
+      settings?.customPrompts?.cleanup
+    );
+    const finalized = this.finalizeCleanedTranscript(rawText, reasoned, settings, {
+      skipSnippetGuard,
+    });
+    if (cleanupScriptHandled && finalized === reasoned) onScriptHandled?.();
+    return finalized;
+  }
+
   async processTranscription(text, source, wasCancelled = neverCancelled, options = {}) {
     try {
       let scriptHandled = false;
@@ -4264,6 +4408,16 @@ class AudioManager {
       this.voiceAgentRequested
     );
     onEffectiveContext?.({ settings, translationRequested: effectiveTranslationRequested });
+    if (
+      !this.voiceAgentRequested &&
+      !effectiveTranslationRequested &&
+      this.isStandaloneSnippetDictation(normalizedText, settings)
+    ) {
+      logger.logReasoning("REASONING_SKIPPED", {
+        reason: "Standalone snippet trigger",
+      });
+      return normalizedText;
+    }
     const cleanupProvider = settings.cleanupProvider || "auto";
     const cleanupReachable = !!settings.useCleanupModel && (!!cleanupModel || isCloud);
     const agentName =
@@ -4290,6 +4444,8 @@ class AudioManager {
         this.pendingCleanupFailure = cleanupFailureFromError(error);
         return normalizedText;
       }
+      // Stricter than finalizeCleanedTranscript: the provider is never told the
+      // spoken triggers, so a rewrite that drops or reorders one keeps the raw text.
       if (!preservesSnippetExpansions(normalizedText, providerCleanedText, settings.snippets)) {
         return normalizedText;
       }
@@ -4400,9 +4556,15 @@ class AudioManager {
         }
 
         const targetModel = route.kind === "agent" ? route.model : cleanupModel;
+        const matchedTriggers =
+          route.kind === "cleanup" ? matchedSnippetTriggers(normalizedText, settings.snippets) : [];
         const reasoningConfig =
           route.kind === "cleanup"
-            ? { ...route.config, toneStyle: await this.consumeToneStyle(normalizedText) }
+            ? {
+                ...route.config,
+                toneStyle: await this.consumeToneStyle(normalizedText),
+                ...(matchedTriggers.length > 0 ? { extraDictionaryWords: matchedTriggers } : {}),
+              }
             : route.config;
 
         logger.logReasoning("SENDING_TO_REASONING", {
@@ -4413,6 +4575,7 @@ class AudioManager {
           disableThinking: reasoningConfig?.disableThinking,
         });
 
+        let cleanupScriptHandled = false;
         const result =
           route.kind === "agent"
             ? await this.processAgentCommand(
@@ -4430,7 +4593,12 @@ class AudioManager {
                 targetModel,
                 agentName,
                 reasoningConfig,
-                { wasCancelled, onScriptHandled }
+                {
+                  wasCancelled,
+                  onScriptHandled: () => {
+                    cleanupScriptHandled = true;
+                  },
+                }
               );
 
         logger.logReasoning("REASONING_SUCCESS", {
@@ -4438,6 +4606,18 @@ class AudioManager {
           resultPreview: result.substring(0, 100) + (result.length > 100 ? "..." : ""),
           processingTime: new Date().toISOString(),
         });
+
+        if (route.kind === "cleanup") {
+          const skipSnippetGuard = hasEffectiveCustomCleanupPrompt(
+            reasoningConfig,
+            settings.customPrompts?.cleanup
+          );
+          const finalized = this.finalizeCleanedTranscript(normalizedText, result, settings, {
+            skipSnippetGuard,
+          });
+          if (cleanupScriptHandled && finalized === result) onScriptHandled?.();
+          return finalized;
+        }
 
         // A blank reply must not wipe the dictation — keep the transcript (#1616).
         return hasTextContent(result) ? result : normalizedText;
@@ -4738,11 +4918,17 @@ class AudioManager {
       ) {
         this.notifyTranslationFallback("unreachable");
       }
-      this._noteCleanupRoute(effectiveSettings, route, { skipCleanup });
+      const skipForStandaloneSnippet =
+        !this.voiceAgentRequested &&
+        !effectiveTranslationRequested &&
+        this.isStandaloneSnippetDictation(processedText, effectiveSettings);
+      if (!skipForStandaloneSnippet) {
+        this._noteCleanupRoute(effectiveSettings, route, { skipCleanup });
+      }
       // A cancelled upload can still resolve after the next dictation started;
       // reading the tone then would take that dictation's app.
       const toneStyle =
-        route.kind === "cleanup" && !wasCancelled()
+        route.kind === "cleanup" && !skipForStandaloneSnippet && !wasCancelled()
           ? await this.consumeToneStyle(processedText)
           : null;
 
@@ -4759,6 +4945,10 @@ class AudioManager {
             wasCancelled
           );
           if (hasTextContent(reasoned)) processedText = reasoned;
+        } else if (skipForStandaloneSnippet) {
+          logger.logReasoning("REASONING_SKIPPED", {
+            reason: "Standalone snippet trigger",
+          });
         } else if (route.kind === "cleanup" && isCloudCleanup) {
           const context = this.getEffectiveCleanupLanguageContext(
             effectiveSettings,
@@ -4770,13 +4960,14 @@ class AudioManager {
             effectiveSettings.uiLanguage || "en",
             context
           );
+          const cloudDictionary = buildCloudCleanupDictionary(effectiveSettings, processedText);
           const reasonResult = await withSessionRefresh(async () => {
             throwIfRecordingCancelled(wasCancelled);
             const res = await window.electronAPI.cloudReason(processedText, {
               agentName,
               promptMode: "cleanup",
               purpose: "cleanup",
-              ...getCloudLlmDictionaryFields(effectiveSettings),
+              ...cloudDictionary,
               customPrompt,
               ...toneFields,
               ...context,
@@ -4804,18 +4995,37 @@ class AudioManager {
 
           // Cloud cleanup can return success with empty text; keep the raw transcription instead of wiping it.
           if (reasonResult.success && hasTextContent(reasonResult.text)) {
-            if (!usesSavedPrompt) assertValidCleanupOutput(processedText, reasonResult.text);
-            processedText = reasonResult.text;
-            scriptHandled = !!context.cleanupScript && reasonResult.cleanupApplied === true;
+            const skipCustomCleanupGuards =
+              usesSavedPrompt || Boolean(toneStyle?.customStyle?.trim());
+            if (!usesSavedPrompt) {
+              assertValidCleanupOutput(processedText, reasonResult.text, {
+                dictionaryLists: cloudDictionaryValidationLists(
+                  cloudDictionary,
+                  skipCustomCleanupGuards || Boolean(context.cleanupScript)
+                ),
+              });
+            }
+            const finalized = this.finalizeCleanedTranscript(
+              processedText,
+              reasonResult.text,
+              effectiveSettings,
+              { skipSnippetGuard: skipCustomCleanupGuards }
+            );
+            scriptHandled =
+              !!context.cleanupScript &&
+              reasonResult.cleanupApplied === true &&
+              finalized === reasonResult.text;
+            processedText = finalized;
           }
         } else if (route.kind === "cleanup") {
           const effectiveModel = getEffectiveCleanupModel();
           if (effectiveModel) {
-            const reasoned = await this.processWithReasoningModel(
+            processedText = await this._runModelCleanup(
               processedText,
               effectiveModel,
               agentName,
               { ...route.config, toneStyle },
+              effectiveSettings,
               {
                 wasCancelled,
                 onScriptHandled: () => {
@@ -4823,7 +5033,6 @@ class AudioManager {
                 },
               }
             );
-            if (hasTextContent(reasoned)) processedText = reasoned;
           }
         } else if (route.kind === "translation") {
           const chainResult = await this.runTranslationChain({
@@ -6277,6 +6486,7 @@ class AudioManager {
   }
 
   async warmupStreamingConnection({ isSignedIn: isSignedInOverride, warmMic = true } = {}) {
+    if (this._disposed) return false;
     if (!this.isRecordingAllowedByPolicy()) {
       logger.debug("Streaming warmup skipped by workspace policy", {}, "streaming");
       return false;
@@ -6328,6 +6538,7 @@ class AudioManager {
         }),
       ]);
 
+      if (this._disposed) return false;
       if (wsResult.success) {
         if (
           providerName === "gemini" &&
@@ -6358,6 +6569,7 @@ class AudioManager {
         // Warm up the OS audio driver by briefly acquiring the mic, then
         // releasing. TTL-gated: drivers go cold again after idle, so this must
         // re-fire once the warm window lapses (#845).
+        if (this._disposed) return false;
         if (warmMic) await this._warmMicDriverIfCold("streaming");
 
         this.warmupFailureStreak = 0;
@@ -6416,6 +6628,7 @@ class AudioManager {
       );
       this._discardPersistentAudioContext();
     }
+    this._throwIfDisposed();
     const created = new AudioContext({ sampleRate: STREAMING_PCM_SAMPLE_RATE });
     this.persistentAudioContext = created;
     this.workletModuleLoaded = false;
@@ -6590,12 +6803,12 @@ class AudioManager {
     forceDefaultMic = false,
     sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES)
   ) {
-    let acquiredStream = null;
     let usedPreparedCapture = false;
     let sessionId = null;
     let providerName = null;
     let streamingPreviewOpened = false;
     let startWasCancelled = () => false;
+    if (this._disposed) return false;
     this._startInProgress = true;
     try {
       if (!this.isRecordingAllowedByPolicy()) {
@@ -6635,7 +6848,8 @@ class AudioManager {
       this._activeStreamingConfig = { ...this.sttConfig };
       const ownsSession = () => this._activeStreamingSessionId === sessionId && sameOwner();
       const cancellationGeneration = this._streamingCancellationGeneration;
-      startWasCancelled = () => cancellationGeneration !== this._streamingCancellationGeneration;
+      startWasCancelled = () =>
+        this._disposed || cancellationGeneration !== this._streamingCancellationGeneration;
       const captureSettings = getSettings();
       const isLiveCapture = isByokLiveCaptureStream({
         providerName,
@@ -6693,6 +6907,12 @@ class AudioManager {
       // (the streaming transcript comes from the PCM worklet, not these chunks).
       discardPreRoll(prepared);
       usedPreparedCapture = !!prepared;
+      // A cancelled preparation resolves to null. Do not open a replacement mic.
+      if (startWasCancelled()) {
+        this._disposePrepared(prepared);
+        this._settleStreamingStart();
+        return false;
+      }
       const constraints =
         prepared?.constraints ?? (await this.getAudioConstraints(forceDefaultMic));
       const tConstraints = performance.now();
@@ -6700,18 +6920,15 @@ class AudioManager {
       // 1. Get mic stream (can take 10-15s on a cold driver — unless a prepared
       //    capture or a held master stream already opened the device).
       const stream = prepared?.stream ?? (await this._acquireCaptureStream(constraints));
-      acquiredStream = stream;
       const tMedia = performance.now();
-      if (!sameOwner()) throw new DOMException("Transcription cancelled", "AbortError");
-
-      if (assemblyAiAudioQueue) {
-        // Give an early stop ownership of the mic before worklet setup awaits.
-        this.streamingStream = stream;
-        if (startWasCancelled()) {
-          this._settleStreamingStart();
-          return false;
-        }
+      if (startWasCancelled() || !sameOwner()) {
+        stream.getTracks().forEach((track) => track.stop());
+        this._markCaptureStreamReleased();
+        throw new DOMException("Transcription cancelled", "AbortError");
       }
+
+      // Cleanup must be able to release the mic while context or worklet setup awaits.
+      this.streamingStream = stream;
 
       const audioTrack = stream.getAudioTracks()[0];
 
@@ -6739,13 +6956,12 @@ class AudioManager {
 
       // 2. Set up the audio pipeline to capture while the provider connects.
       const audioContext = await this.getOrCreateAudioContext();
-      if (assemblyAiAudioQueue && startWasCancelled()) {
+      if (startWasCancelled()) {
         this._settleStreamingStart();
         return false;
       }
       this.streamingAudioContext = audioContext;
       this.streamingSource = audioContext.createMediaStreamSource(stream);
-      this.streamingStream = stream;
 
       // Level source for the live waveform: the batch path reads the
       // speech-gate analyser, which never attaches to streaming recordings.
@@ -6758,7 +6974,7 @@ class AudioManager {
         this.workletModuleLoaded = true;
       }
 
-      if (assemblyAiAudioQueue && startWasCancelled()) {
+      if (startWasCancelled()) {
         this._settleStreamingStart();
         return false;
       }
@@ -7130,23 +7346,13 @@ class AudioManager {
         window.electronAPI?.hideDictationPreview?.();
       }
 
-      // A stream the pipeline never took ownership of would leak the device
-      // (and, when prepared, keep the mic indicator lit) — release it here.
-      if (acquiredStream && this.streamingStream !== acquiredStream) {
-        acquiredStream.getTracks().forEach((track) => track.stop());
-        this._markCaptureStreamReleased();
-      }
-
-      if (startWasCancelled()) {
-        // The cancel ran before this start created its spool, and this path
-        // skips cleanupStreaming.
-        this._takeRecordingSpool()?.finish();
-        return false;
-      }
+      if (startWasCancelled()) return false;
 
       if (!sameOwner()) {
-        await this.cancelStreamingRecording();
-        this._endStreamingSession(sessionId);
+        // Start has settled, so cancellation alone would skip a mic acquired
+        // before the worklet could start streaming.
+        if (this.isStreaming) await this.cancelStreamingRecording();
+        else await this.cleanupStreaming();
         return false;
       }
       if (isStaleDeviceError(error) && !forceDefaultMic && !stopRequested) {
@@ -8026,12 +8232,16 @@ class AudioManager {
           providerLlmAllowed: canUseGeminiSmartCleanup(),
           hasAppRuleStyle,
         });
-      if (!geminiSmartStandsIn) {
+      const skipForStandaloneSnippet =
+        !this.voiceAgentRequested &&
+        !effectiveTranslationRequested &&
+        this.isStandaloneSnippetDictation(finalText, effectiveStSettings);
+      if (!geminiSmartStandsIn && !skipForStandaloneSnippet) {
         this._noteCleanupRoute(effectiveStSettings, route, { skipCleanup });
       }
       const isCloudCleanup = isCloudCleanupMode();
       const toneStyle =
-        !geminiSmartStandsIn && route.kind === "cleanup"
+        !geminiSmartStandsIn && !skipForStandaloneSnippet && route.kind === "cleanup"
           ? await this.consumeToneStyle(finalText)
           : null;
 
@@ -8055,6 +8265,10 @@ class AudioManager {
             { reasoningDurationMs: Math.round(performance.now() - reasoningStart) },
             "streaming"
           );
+        } else if (skipForStandaloneSnippet) {
+          logger.logReasoning("REASONING_SKIPPED", {
+            reason: "Standalone snippet trigger",
+          });
         } else if (route.kind === "cleanup" && isCloudCleanup) {
           const context = this.getEffectiveCleanupLanguageContext(
             effectiveStSettings,
@@ -8075,6 +8289,11 @@ class AudioManager {
               { messageKey: "app.toasts.cleanupFailed.title" }
             );
           }
+          const skipCustomCleanupGuards =
+            usesSavedPrompt || Boolean(toneStyle?.customStyle?.trim());
+          const spokenTriggersInFinal = skipCustomCleanupGuards
+            ? []
+            : matchedSnippetTriggers(finalText, effectiveStSettings.snippets);
           combinedCleanup =
             matchedRule?.style.mode !== "custom" &&
             pipelineFinal?.cleanupStatus === "complete" &&
@@ -8084,7 +8303,16 @@ class AudioManager {
               JSON.stringify(this._activePipelineOptions) &&
             typeof pipelineFinal.cleanupText === "string" &&
             hasTextContent(pipelineFinal.cleanupText) &&
-            (usesSavedPrompt || isPlausibleCombinedCleanup(finalText, pipelineFinal.cleanupText));
+            (usesSavedPrompt || isPlausibleCombinedCleanup(finalText, pipelineFinal.cleanupText)) &&
+            (spokenTriggersInFinal.length === 0 ||
+              preservesSnippetExpansions(
+                finalText,
+                pipelineFinal.cleanupText,
+                effectiveStSettings.snippets
+              ));
+          const cloudDictionary = combinedCleanup
+            ? pipelineFinal.cleanupOptions
+            : buildCloudCleanupDictionary(effectiveStSettings, finalText);
           const reasonResult = combinedCleanup
             ? { success: true, text: pipelineFinal.cleanupText, model: hostedSttCleanup?.model }
             : await withSessionRefresh(async () => {
@@ -8093,7 +8321,7 @@ class AudioManager {
                   agentName,
                   promptMode: "cleanup",
                   purpose: "cleanup",
-                  ...getCloudLlmDictionaryFields(effectiveStSettings),
+                  ...cloudDictionary,
                   customPrompt,
                   ...toneFields,
                   ...context,
@@ -8119,10 +8347,25 @@ class AudioManager {
 
           usedCloudReasoning = !combinedCleanup;
           if (reasonResult.success && hasTextContent(reasonResult.text)) {
-            if (!usesSavedPrompt) assertValidCleanupOutput(finalText, reasonResult.text);
-            finalText = reasonResult.text;
+            if (!usesSavedPrompt) {
+              assertValidCleanupOutput(finalText, reasonResult.text, {
+                dictionaryLists: cloudDictionaryValidationLists(
+                  cloudDictionary,
+                  skipCustomCleanupGuards || Boolean(context.cleanupScript)
+                ),
+              });
+            }
+            const finalized = this.finalizeCleanedTranscript(
+              finalText,
+              reasonResult.text,
+              effectiveStSettings,
+              { skipSnippetGuard: skipCustomCleanupGuards }
+            );
             scriptHandled =
-              !!context.cleanupScript && (combinedCleanup || reasonResult.cleanupApplied === true);
+              !!context.cleanupScript &&
+              (combinedCleanup || reasonResult.cleanupApplied === true) &&
+              finalized === reasonResult.text;
+            finalText = finalized;
           }
 
           logger.info(
@@ -8136,11 +8379,12 @@ class AudioManager {
         } else if (route.kind === "cleanup") {
           const effectiveModel = getEffectiveCleanupModel();
           if (effectiveModel) {
-            const reasoned = await this.processWithReasoningModel(
+            finalText = await this._runModelCleanup(
               finalText,
               effectiveModel,
               agentName,
               { ...route.config, toneStyle },
+              effectiveStSettings,
               {
                 wasCancelled,
                 onScriptHandled: () => {
@@ -8148,7 +8392,6 @@ class AudioManager {
                 },
               }
             );
-            if (hasTextContent(reasoned)) finalText = reasoned;
             logger.info(
               "Streaming BYOK reasoning complete",
               { reasoningDurationMs: Math.round(performance.now() - reasoningStart) },
@@ -8633,6 +8876,8 @@ class AudioManager {
   }
 
   cleanup() {
+    this._disposed = true;
+    this._cancelActivationCapture(this._takeActivationCapture());
     // Read before cleanupStreaming ends the session below.
     const streamingProvider = this.getStreamingProvider(this.getActiveStreamingProviderName());
     this.micRecovery.stop();
@@ -8642,8 +8887,11 @@ class AudioManager {
     this.micStreamHold.drop();
     this.lastAudioBlob = null;
     this.lastAudioMetadata = null;
-    if (this.isStreaming) {
+    if (this.isStreaming || this.streamingStartInProgress) {
+      this.isRecording = false;
+      if (this.streamingStartInProgress) this.isProcessing = false;
       this.cleanupStreaming();
+      window.electronAPI?.dismissDictationPreview?.()?.catch(() => {});
     }
     const recorder = this.mediaRecorder;
     if (recorder?.state === "recording") {
@@ -8652,10 +8900,10 @@ class AudioManager {
     // onstop may run after the owner unmounts and releases its reservation.
     recorder?.stream?.getTracks().forEach((track) => track.stop());
     this._discardPersistentAudioContext();
-    if (this.workletBlobUrl) {
-      URL.revokeObjectURL(this.workletBlobUrl);
-      this.workletBlobUrl = null;
-    }
+    // Never revoke the worklet URL: getPcmStreamingWorkletUrl() caches one URL
+    // that every manager in this window shares, as do the PCM tap and voice-draft
+    // streaming, so revoking it fails each later addModule on a new context.
+    this.workletBlobUrl = null;
     try {
       const disconnect = streamingProvider?.abort ?? streamingProvider?.stop;
       disconnect?.()?.catch(() => {});

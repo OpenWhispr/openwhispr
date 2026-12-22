@@ -45,7 +45,7 @@ export default function CalendarConnectionsStep() {
       icon: microsoftCalendarIcon,
       title: t("onboarding.rehaul.notes.connectors.microsoftTitle"),
       description: t("onboarding.rehaul.notes.connectors.microsoftDescription"),
-      connected: store.mcalAccounts.length > 0,
+      connected: store.mcalAccounts.some((account) => !account.needsReconnect),
     },
     ...(isMac
       ? [

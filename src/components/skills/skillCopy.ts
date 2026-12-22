@@ -12,10 +12,10 @@ export const MAX_SKILL_BYTES = 25 * 1024 * 1024;
 
 /** The starter skills shipped in src/helpers/skills/recommended, by folder name. */
 export const RECOMMENDED_SKILL_IDS = [
+  "meeting-decisions",
   "action-items-to-linear",
   "meeting-summary-to-slack",
   "one-on-one-prep",
-  "meeting-decisions",
 ] as const;
 
 const WRITE_ERROR_REASONS: Partial<Record<SkillWriteError | "exists", string>> = {

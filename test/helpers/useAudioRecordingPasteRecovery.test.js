@@ -23,7 +23,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-async function mount(t) {
+async function mount(t, osVersion) {
   let root;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -39,6 +39,8 @@ async function mount(t) {
   const { window } = installBrowserGlobals(t, {
     window: {
       electronAPI: {
+        getPlatform: () => "darwin",
+        getSystemInfo: () => ({ osVersion }),
         onToggleDictation: noopDispose,
         onToggleVoiceAgent: noopDispose,
         onToggleTranslation: noopDispose,
@@ -366,8 +368,8 @@ test("completed batch and streaming dictations are saved when automatic paste is
   assert.equal(h.manager.saves, 2);
 });
 
-async function clipboardFallback(t) {
-  const h = await mount(t);
+async function clipboardFallback(t, osVersion) {
+  const h = await mount(t, osVersion);
   globalThis.window.localStorage.setItem("accessibilitySkipped", "true");
   h.settings.setState({ autoPasteEnabled: true });
   h.manager.safePaste = async (_text, options) => {
@@ -380,6 +382,25 @@ async function clipboardFallback(t) {
     );
   return h;
 }
+
+test("macOS 27.3 paste recovery points to app control even when Settings fails to open", async (t) => {
+  const h = await clipboardFallback(t, "27.3");
+  await h.complete();
+  const copied = h.toasts.at(-1);
+  assert.match(copied.description, /Cmd\+V/);
+  assert.match(copied.description, /System & App Protection Override/);
+  assert.doesNotMatch(copied.description, /Accessibility/);
+
+  await h.error();
+  const denied = h.toasts.at(-1);
+  assert.match(denied.description, /System & App Protection Override/);
+  h.api.openAccessibilitySettings = async () => ({ success: false });
+  await denied.actions[0].onClick();
+  const failure = h.toasts.at(-1);
+  assert.match(failure.description, /Couldn’t open settings/);
+  assert.match(failure.description, /System & App Protection Override/);
+  assert.doesNotMatch(failure.description, /Accessibility/);
+});
 
 test("skipped Accessibility reports copied, not pasted after batch and streaming dictation", async (t) => {
   const h = await clipboardFallback(t);

@@ -10,6 +10,17 @@ const MICROSOFT_TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.
 const CALENDAR_SCOPE =
   "openid profile email offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Calendars.Read";
 
+// Refresh errors that only a new sign-in resolves, such as an expired or revoked
+// login, a Conditional Access rule, or missing consent/scope. Anything else may
+// succeed on a retry.
+const OAUTH_LOGIN_GONE = new Set([
+  "invalid_grant",
+  "interaction_required",
+  "consent_required",
+  "login_required",
+  "invalid_scope",
+]);
+
 function decodeIdToken(idToken) {
   if (!idToken) return null;
   try {
@@ -31,7 +42,7 @@ class MicrosoftCalendarOAuth {
 
   // The login belongs to the account signed in when the connect started; one
   // that finishes after a sign-out or account switch is dropped unsaved.
-  startOAuthFlow({ signal } = {}) {
+  startOAuthFlow({ signal, loginHint } = {}) {
     const accountId = this.databaseManager.activeAccountId ?? null;
     if (!this.getClientId()) {
       // Fail fast instead of opening the browser on a client_id=undefined URL
@@ -42,18 +53,23 @@ class MicrosoftCalendarOAuth {
       signal,
       errorParam: "mcal_error",
       buildAuthUrl: (redirectUri, state, codeChallenge) => {
+        const hint = typeof loginHint === "string" ? loginHint.trim() : "";
         const params = new URLSearchParams({
           client_id: this.getClientId(),
           redirect_uri: redirectUri,
           response_type: "code",
           scope: CALENDAR_SCOPE,
-          // Without this, SSO silently re-links the signed-in account when
-          // the user tries to add another one.
-          prompt: "select_account",
           state,
           code_challenge: codeChallenge,
           code_challenge_method: "S256",
         });
+        if (hint) {
+          params.set("login_hint", hint);
+        } else {
+          // Without this, SSO silently re-links the signed-in account when
+          // the user tries to add another one.
+          params.set("prompt", "select_account");
+        }
         return `${MICROSOFT_AUTH_URL}?${params.toString()}`;
       },
       handleCallback: async (code, redirectUri, codeVerifier) => {
@@ -119,12 +135,12 @@ class MicrosoftCalendarOAuth {
     return this._httpsPost(MICROSOFT_TOKEN_URL, body);
   }
 
-  async getValidAccessToken(accountEmail) {
+  async getValidAccessToken(accountEmail, { forceRefresh = false } = {}) {
     const tokens = this.databaseManager.getMicrosoftTokensByEmail(accountEmail);
     if (!tokens) throw new Error(`No Microsoft tokens found for ${accountEmail}`);
 
     const fiveMinutes = 5 * 60 * 1000;
-    if (tokens.expires_at - fiveMinutes >= Date.now()) {
+    if (!forceRefresh && tokens.expires_at - fiveMinutes >= Date.now()) {
       return tokens.access_token;
     }
 
@@ -143,9 +159,24 @@ class MicrosoftCalendarOAuth {
   }
 
   async _refreshAndSaveTokens(tokens) {
+    if (!tokens.refresh_token) {
+      const err = new Error("Token refresh failed: missing refresh token");
+      err.needsReconnect = true;
+      throw err;
+    }
     const refreshed = await this.refreshAccessToken(tokens.refresh_token);
+    if (!refreshed || typeof refreshed !== "object") {
+      throw new Error("Token refresh failed: invalid response");
+    }
     if (refreshed.error) {
-      throw new Error(`Token refresh failed: ${refreshed.error_description || refreshed.error}`);
+      const err = new Error(
+        `Token refresh failed: ${refreshed.error_description || refreshed.error}`
+      );
+      err.needsReconnect = OAUTH_LOGIN_GONE.has(refreshed.error);
+      throw err;
+    }
+    if (!refreshed.access_token) {
+      throw new Error("Token refresh failed: missing access token");
     }
 
     // Persist the rotated refresh token or the old one stops working within 24h.

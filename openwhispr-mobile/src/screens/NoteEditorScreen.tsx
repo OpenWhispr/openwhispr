@@ -81,6 +81,8 @@ import { AppFont } from '@/lib/fonts';
 import { makeContentHash, safeHaptics } from '@/lib/utils';
 import { isManagedMeetingAudioUri } from '@/lib/transcriptAudio';
 import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import {
   cloudModeRequiresAccount,
   handleAccountRequiredError,
@@ -159,9 +161,9 @@ function OpenMeetingButton({ onPress }: { onPress: () => void }): React.JSX.Elem
       accessibilityRole="button"
       onPress={onPress}
       hitSlop={8}
-      className="rounded-full bg-link/10 px-3 py-1.5"
+      className="rounded-full border border-brand-border bg-brand-surface px-3 py-1.5"
     >
-      <Text className="text-[13px] font-medium text-link">Open meeting</Text>
+      <Text className="text-[13px] font-medium text-brand-text">Open meeting</Text>
     </Pressable>
   );
 }
@@ -211,6 +213,7 @@ export default function NoteEditorScreen({
     onMeetingScreen: false,
   });
 
+  const { palette } = useThemePalette();
   const { notes, updateNote, deleteNote, getNoteById } = useNotesStore();
   const transcriptRevision = useNotesStore((s) => s.transcriptRevision);
   const getNoteSegments = useNotesStore((s) => s.getNoteSegments);
@@ -1644,7 +1647,7 @@ export default function NoteEditorScreen({
             value={title}
             onChangeText={handleTitleChange}
             placeholder="Title"
-            placeholderTextColor="rgba(0,0,0,0.2)"
+            placeholderTextColor={palette.textTertiary}
             multiline
             className="mb-3 text-3xl font-bold leading-9 text-label"
             style={{ fontFamily: AppFont.bold }}
@@ -1692,50 +1695,30 @@ export default function NoteEditorScreen({
           ) : null}
 
           {bodyTabs.length > 1 ? (
-            <View
-              className="mb-4 flex-row bg-tertiarySystemFill p-0.5"
-              style={{ borderRadius: 12, borderCurve: 'continuous' }}
-            >
-              {bodyTabs.map((tab) => {
-                const active = bodyView === tab;
-                return (
-                  <Pressable
-                    key={tab}
-                    testID={`note-tab-${tab}`}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                    onPress={() => {
-                      safeHaptics('selection');
-                      setViewMode(tab);
-                    }}
-                    className={
-                      'flex-1 flex-row items-center justify-center gap-1 py-1.5 ' +
-                      (active ? 'bg-brand' : 'bg-transparent')
-                    }
-                    style={{ borderRadius: 10, borderCurve: 'continuous' }}
-                  >
-                    <Text
-                      className={
-                        'text-[13px] font-medium ' + (active ? 'text-white' : 'text-secondaryLabel')
-                      }
-                    >
-                      {getNoteBodyTabLabel(tab, bodyTabInput)}
-                    </Text>
-                    {tab === 'enhanced' && isStale ? (
-                      <View
-                        testID="enhanced-stale-indicator"
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: '#FF9500' }}
-                      />
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </View>
+            <SegmentedControl
+              size="sm"
+              itemAccessibilityRole="tab"
+              className="mb-4"
+              value={bodyView}
+              onChange={(tab) => {
+                safeHaptics('selection');
+                setViewMode(tab);
+              }}
+              options={bodyTabs.map((tab) => ({
+                value: tab,
+                label: getNoteBodyTabLabel(tab, bodyTabInput),
+                testID: `note-tab-${tab}`,
+                liveDot: tab === 'enhanced' && isStale,
+                dotColor: 'amber',
+                dotTestID: tab === 'enhanced' ? 'enhanced-stale-indicator' : undefined,
+              }))}
+            />
           ) : null}
 
           {isRecording && currentText ? (
-            <Text className="mb-2 text-[15px] italic text-link/60">{currentText}</Text>
+            <Text className="mb-2 text-[15px] italic text-brand-text opacity-70">
+              {currentText}
+            </Text>
           ) : null}
 
           <View className="relative">
@@ -1774,7 +1757,7 @@ export default function NoteEditorScreen({
                         ? 'Add your own notes…'
                         : 'Type or dictate…'
                   }
-                  placeholderTextColor="rgba(0,0,0,0.2)"
+                  placeholderTextColor={palette.textTertiary}
                   multiline
                   // The recording screen still writes these notes until the recording stops.
                   editable={!isEnhancing && transcriptStatus !== 'recording'}
@@ -1813,8 +1796,9 @@ export default function NoteEditorScreen({
                   <Pressable
                     onPress={handleRetryTranscript}
                     disabled={isRetryingTranscript}
-                    className="mt-4 h-11 flex-row items-center justify-center rounded-full bg-brand px-5 active:opacity-85 disabled:opacity-50"
+                    className="relative mt-4 h-11 flex-row items-center justify-center overflow-hidden rounded-full bg-brand px-5 active:opacity-85 disabled:opacity-50"
                   >
+                    <GradientGlassSurface />
                     {isRetryingTranscript ? (
                       <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (

@@ -61,7 +61,10 @@ export function useChatMessageSender({
     async (text: string, options?: SendToAIOptions) => {
       const version = persistence.getSessionVersion?.();
       const sameRoute = captureInferenceOwner(inferenceScope);
-      const isCurrent = () => version === persistence.getSessionVersion?.() && sameRoute();
+      const isCurrent = () =>
+        version === persistence.getSessionVersion?.() &&
+        sameRoute() &&
+        options?.voice?.isCurrent?.() !== false;
       let submitted = false;
       const accepted = await submissionLockRef.current!.run(async () => {
         onSendingChange?.(true);

@@ -1,4 +1,15 @@
-import { createHash } from "node:crypto";
+import {
+  normalizeDate,
+  parseAttendees,
+  parseCsv,
+  parseTranscriptToSegments,
+} from "./importers/shared/csv.js";
+import {
+  deterministicUuid as namespacedUuid,
+  shortHash,
+} from "./importers/shared/deterministicId.js";
+
+export { normalizeDate, parseCsv, parseTranscriptToSegments };
 
 /**
  * Granola CSV import parsing. Pure module: no fs, no Electron.
@@ -9,65 +20,6 @@ import { createHash } from "node:crypto";
  * and tolerant: unknown columns are ignored, the transcript column is optional,
  * and per-row problems produce warnings instead of aborting the import.
  */
-
-/**
- * RFC-4180 CSV tokenizer. Handles quoted fields with embedded commas/newlines,
- * doubled-quote escapes, CRLF and LF endings, and a leading UTF-8 BOM.
- * An unclosed quote at EOF is recovered (rest of input becomes the field).
- *
- * @param {string} text
- * @returns {{ rows: string[][], warnings: Array<{ code: string }> }}
- */
-export function parseCsv(text) {
-  const warnings = [];
-  let src = String(text ?? "");
-  if (src.charCodeAt(0) === 0xfeff) src = src.slice(1);
-
-  const rows = [];
-  let row = [];
-  let field = "";
-  let inQuotes = false;
-
-  const pushField = () => {
-    row.push(field);
-    field = "";
-  };
-  const pushRow = () => {
-    pushField();
-    rows.push(row);
-    row = [];
-  };
-
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (src[i + 1] === '"') {
-          field += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += ch;
-      }
-    } else if (ch === '"' && field === "") {
-      inQuotes = true;
-    } else if (ch === ",") {
-      pushField();
-    } else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && src[i + 1] === "\n") i++;
-      pushRow();
-    } else {
-      field += ch;
-    }
-  }
-
-  if (inQuotes) warnings.push({ code: "MALFORMED_QUOTE_RECOVERED" });
-  if (field !== "" || row.length > 0) pushRow();
-
-  return { rows, warnings };
-}
 
 // Reconciled against a real 2026-08-24 export: document_id, user_email,
 // document_title, workspace_name, document_created, summary, notes, transcript.
@@ -132,127 +84,6 @@ export function mapHeaders(headerRow) {
   return { mapping, unknown, warnings };
 }
 
-const pad2 = (value) => String(value).padStart(2, "0");
-
-const formatSqliteUtc = (date) =>
-  `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())} ` +
-  `${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())}:${pad2(date.getUTCSeconds())}`;
-
-const ISO_DATE_RE =
-  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?)?$/;
-const US_DATE_RE =
-  /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:,?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i;
-
-/**
- * Normalize a CSV date cell to SQLite's `"YYYY-MM-DD HH:MM:SS"` UTC format
- * (matching CURRENT_TIMESTAMP rows so imported notes sort correctly), or null
- * when the value can't be parsed. Timezone-less values are treated as UTC for
- * determinism; slash dates are read month-first (Granola is US-based) unless
- * the month would be impossible.
- *
- * @param {unknown} value
- * @returns {string | null}
- */
-export function normalizeDate(value) {
-  const raw = String(value ?? "").trim();
-  if (!raw) return null;
-
-  if (/^\d{10,13}$/.test(raw)) {
-    const num = Number(raw);
-    return formatSqliteUtc(new Date(raw.length >= 13 ? num : num * 1000));
-  }
-
-  let match = raw.match(ISO_DATE_RE);
-  if (match) {
-    const [, year, month, day, hour = "00", minute = "00", second = "00", tz] = match;
-    if (tz && tz !== "Z") {
-      const date = new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}${tz}`);
-      return Number.isNaN(date.getTime()) ? null : formatSqliteUtc(date);
-    }
-    return formatSqliteUtc(new Date(Date.UTC(+year, +month - 1, +day, +hour, +minute, +second)));
-  }
-
-  match = raw.match(US_DATE_RE);
-  if (match) {
-    const [, monthRaw, dayRaw, year, hourRaw = "0", minuteRaw = "0", secondRaw = "0", ampm] = match;
-    let month = +monthRaw;
-    let day = +dayRaw;
-    if (month > 12 && day <= 12) [month, day] = [day, month];
-    if (month > 12 || day > 31) return null;
-    let hour = +hourRaw;
-    if (ampm?.toUpperCase() === "PM" && hour < 12) hour += 12;
-    if (ampm?.toUpperCase() === "AM" && hour === 12) hour = 0;
-    return formatSqliteUtc(new Date(Date.UTC(+year, month - 1, day, hour, +minuteRaw, +secondRaw)));
-  }
-
-  const parsed = new Date(raw);
-  return Number.isNaN(parsed.getTime()) ? null : formatSqliteUtc(parsed);
-}
-
-const SPEAKER_LINE_RE = /^([^:\n]{1,60}):\s+(\S.*)$/;
-const SPEAKER_LINE_RATIO = 0.6;
-const SPEAKER_NAME_MAX_WORDS = 4;
-
-const matchSpeakerLine = (line) => {
-  const match = line.match(SPEAKER_LINE_RE);
-  if (!match) return null;
-  const speakerName = match[1].trim();
-  if (speakerName.split(/\s+/).length > SPEAKER_NAME_MAX_WORDS) return null;
-  return { speakerName, text: match[2].trim() };
-};
-
-/**
- * Convert a transcript cell into `notes.transcript` segments. When most lines
- * look like "Speaker: text" (and at least two distinct speakers appear), each
- * line becomes its own segment with the name locked as a user-provided mapping
- * so diarization never fights it; otherwise each paragraph becomes its own
- * unlabeled segment.
- * Timestamps are epoch-ms anchored at the note's creation time, +1ms per
- * segment to preserve order (the app rebases relative offsets on export).
- *
- * @param {unknown} text
- * @param {number} anchorMs
- * @returns {Array<object>}
- */
-export function parseTranscriptToSegments(text, anchorMs) {
-  const trimmed = String(text ?? "").trim();
-  if (!trimmed) return [];
-
-  const lines = trimmed
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const parsedLines = lines.map(matchSpeakerLine);
-  const speakerLines = parsedLines.filter(Boolean);
-  const distinctSpeakers = new Set(speakerLines.map((line) => line.speakerName));
-
-  const useSpeakerMode =
-    speakerLines.length / lines.length >= SPEAKER_LINE_RATIO && distinctSpeakers.size >= 2;
-  if (!useSpeakerMode) {
-    return lines.map((line, i) => ({ text: line, source: "system", timestamp: anchorMs + i }));
-  }
-
-  const segments = [];
-  lines.forEach((line, i) => {
-    const parsed = parsedLines[i];
-    if (parsed) {
-      segments.push({
-        text: parsed.text,
-        source: "system",
-        timestamp: anchorMs + segments.length,
-        speakerName: parsed.speakerName,
-        speakerLocked: true,
-        speakerLockSource: "user",
-      });
-    } else if (segments.length > 0) {
-      segments[segments.length - 1].text += `\n${line}`;
-    } else {
-      segments.push({ text: line, source: "system", timestamp: anchorMs });
-    }
-  });
-  return segments;
-}
-
 /**
  * Deterministic RFC-4122-shaped UUID from a stable key, so re-running the same
  * import maps to the same `client_note_id` and the UNIQUE index makes the
@@ -262,14 +93,8 @@ export function parseTranscriptToSegments(text, anchorMs) {
  * @returns {string}
  */
 export function deterministicUuid(key) {
-  const hex = createHash("sha256").update(`openwhispr-granola:${key}`).digest("hex");
-  const withVersion = `4${hex.slice(13, 16)}`;
-  const variantNibble = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
-  const withVariant = `${variantNibble}${hex.slice(17, 20)}`;
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${withVersion}-${withVariant}-${hex.slice(20, 32)}`;
+  return namespacedUuid("openwhispr-granola", key);
 }
-
-const shortHash = (value) => createHash("sha256").update(value).digest("hex").slice(0, 16);
 
 /**
  * Allocate stable note keys across every CSV file in one Granola import.
@@ -302,23 +127,6 @@ export function createGranolaNoteKeyAllocator() {
     return shortHash(JSON.stringify(["v2", title, rawDate, occurrence]));
   };
 }
-
-const NAME_EMAIL_RE = /^(.*?)\s*<([^<>\s]+@[^<>\s]+)>$/;
-const BARE_EMAIL_RE = /^\S+@\S+\.\S+$/;
-
-// Consumers of notes.participants require an email (e.g. SpeakerPicker reads
-// p.email unguarded), so name-only tokens are dropped rather than emitted.
-const parseAttendees = (cell) =>
-  String(cell ?? "")
-    .split(/[,;\n]/)
-    .map((token) => token.trim())
-    .filter(Boolean)
-    .flatMap((token) => {
-      const named = token.match(NAME_EMAIL_RE);
-      if (named) return [{ displayName: named[1] || named[2], email: named[2] }];
-      if (BARE_EMAIL_RE.test(token)) return [{ displayName: token, email: token }];
-      return [];
-    });
 
 /**
  * Parse a Granola CSV export into insert-ready note rows.
