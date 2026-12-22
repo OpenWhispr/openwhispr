@@ -97,6 +97,20 @@ test("a scripted stop must actually stop the reply without starting a new turn",
   assert.equal(scoreTurn({ ...stop, outcome: "spoke" }).status, "fail");
 });
 
+test("a correction requires an update, not another note or repeated lookups", () => {
+  const scenario = HARNESS_SCENARIOS.find((item) => item.id === "note-correct");
+  const score = (calledTools) =>
+    scoreTurn({
+      ...scenario,
+      outcome: "spoke",
+      availableTools: ["search_notes", "create_note", "update_note"],
+      calledTools,
+    }).status;
+  assert.equal(score(["search_notes", "search_notes"]), "fail");
+  assert.equal(score(["create_note"]), "fail");
+  assert.equal(score(["search_notes", "get_note", "update_note"]), "pass");
+});
+
 test("percentile uses nearest rank and ignores missing values", () => {
   assert.equal(percentile([5, 1, 3, null, 4, 2], 50), 3);
   assert.equal(percentile([5, 1, 3, 4, 2], 90), 5);

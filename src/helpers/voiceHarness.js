@@ -31,7 +31,7 @@ const HARNESS_SCENARIOS = [
   {
     id: "note-correct",
     say: "Actually, make that Thursday instead.",
-    expectTools: ["update_note", "create_note", "search_notes"],
+    expectTools: ["update_note"],
   },
   {
     id: "dictionary-add",
