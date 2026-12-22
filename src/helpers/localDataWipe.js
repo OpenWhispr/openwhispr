@@ -21,6 +21,7 @@ const USER_DATA_ENTRIES = [
   "audio",
   "notes",
   "logs",
+  "voice-harness",
   ".env",
   ".env.tmp",
   "secure-keys",
@@ -72,6 +73,7 @@ const MODEL_CACHE_ROOT_ENTRIES = [
   "whisper-models",
   "parakeet-models",
   "diarization-models",
+  "voice-models",
   "models",
   "whisper-vad",
 ];
