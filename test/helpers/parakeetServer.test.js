@@ -620,3 +620,60 @@ test("quiet speech (-64 dBFS) is transcribed while quiet noise decoding to empty
   assert.deepEqual(silenceResult, { text: "", elapsed: 0 });
   assert.equal(deadSilenceFake.calls.length, 0);
 });
+
+test("ParakeetServerManager passes merged meeting + dictionary hotwords to CoreML v3 and Sherpa-ONNX", async () => {
+  // 1) CoreML v3 (openwhispr-ribbon-1) receives extraHotwords ahead of dictionary; Unified EN omits hotwords
+  const coreMlOpts = [];
+  const coreMlManager = new ParakeetServerManager();
+  coreMlManager.isModelDownloaded = () => true;
+  coreMlManager.shouldUseCoreMl = () => true;
+  coreMlManager.setDictionaryProvider(() => ["OpenWhispr", "Qdrant"]);
+  coreMlManager.coreMlServer = {
+    maxConcurrentDecodes: 1,
+    activeTranscriptions: new Set(),
+    stopSignal: new AbortController().signal,
+    reserveTranscription: () => () => {},
+    async start() {},
+    async transcribe(_samples, _rate, opts) {
+      coreMlOpts.push(opts);
+      return { text: "note generation", elapsed: 10 };
+    },
+  };
+
+  await coreMlManager.transcribe(wavFromSeconds([{ seconds: 4 }]), {
+    modelName: "openwhispr-ribbon-1",
+    language: "en",
+    hotwords: ["Note Generation", "openwhispr"],
+  });
+  assert.deepEqual(coreMlOpts[0].hotwords, ["Note Generation", "OpenWhispr", "Qdrant"]);
+
+  await coreMlManager.transcribe(wavFromSeconds([{ seconds: 4 }]), {
+    modelName: "parakeet-unified-en-0.6b",
+    language: "en",
+    hotwords: ["Note Generation"],
+  });
+  assert.equal("hotwords" in coreMlOpts[1], false);
+
+  // 2) Sherpa-ONNX passes per-call hotwords ahead of dictionary and schedules refreshHotwordsSoon afterward
+  const wsStarts = [];
+  let refreshCount = 0;
+  const fake = fakeWsServer([{ text: "note generation" }]);
+  fake.start = async (...args) => {
+    wsStarts.push(args);
+  };
+  const wsManager = managerWith(fake);
+  wsManager.setDictionaryProvider(() => ["OpenWhispr"]);
+  wsManager.refreshHotwordsSoon = () => {
+    refreshCount += 1;
+  };
+
+  await wsManager.transcribe(wavFromSeconds([{ seconds: 4 }]), {
+    modelName: "openwhispr-ribbon-1",
+    hotwords: ["Note Generation", "Chad Piha"],
+  });
+  assert.deepEqual(wsStarts[0][4], {
+    score: 2,
+    words: ["Note Generation", "Chad Piha", "OpenWhispr"],
+  });
+  assert.equal(refreshCount, 1);
+});

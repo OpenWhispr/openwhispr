@@ -1596,3 +1596,36 @@ test("R1-H1: ipcHandlers restores pending meeting admission on MEETING_GEMINI_DI
     /const restorePending =\s*result\?\.code === "MEETING_GEMINI_DISABLED" \|\|\s*result\?\.code === "MEETING_GEMINI_UNAVAILABLE";\s*this\._meetingAdmission\.end\(sessionId, \{ restorePending \}\);/
   );
 });
+
+test("meeting reconnect builds keyterms prompt for openai-realtime, tinfoil-realtime, and enterprise-realtime, skipping gpt-live-transcribe", async () => {
+  const connectedPrompts = [];
+  class Client {
+    async connect(opts) {
+      connectedPrompts.push({ provider: opts.mode, prompt: opts.prompt });
+      this.isConnected = true;
+    }
+    async disconnect() {}
+  }
+
+  for (const [provider, model, expectedPrompt] of [
+    ["openai-realtime", "gpt-4o-mini-transcribe", "OpenWhispr, Note Generation"],
+    ["tinfoil-realtime", "voxtral-mini-4b-realtime", "OpenWhispr, Note Generation"],
+    ["enterprise-realtime", "gpt-4o-transcribe", "OpenWhispr, Note Generation"],
+    ["openai-realtime", "gpt-live-transcribe", undefined],
+  ]) {
+    connectedPrompts.length = 0;
+    const { reconnect } = reconnectHarness(
+      Client,
+      {
+        provider,
+        model,
+        mode: provider === "enterprise-realtime" ? "managed" : "byok",
+        language: "en",
+        keyterms: ["OpenWhispr", "Note Generation"],
+      },
+      { isOpenAiLiveTranscribeModel }
+    );
+    assert.equal(await reconnect(), true, provider);
+    assert.equal(connectedPrompts[0].prompt, expectedPrompt, `${provider}:${model}`);
+  }
+});

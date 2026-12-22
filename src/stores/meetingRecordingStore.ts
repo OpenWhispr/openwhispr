@@ -274,7 +274,8 @@ const MAX_MEETING_KEYTERMS = 100;
 
 const getMeetingTranscriptionOptions = (
   cloudForThisRecording = false,
-  attendeeNames?: readonly string[]
+  attendeeNames?: readonly string[],
+  meetingTitle?: string | null
 ) => {
   const { accountId, authGeneration } = usePolicyStore.getState();
   const workspaceId = useWorkspaceStore.getState().activeWorkspaceId;
@@ -288,7 +289,18 @@ const getMeetingTranscriptionOptions = (
       code: managed.code,
       messageKey: managed.messageKey,
     });
-  if (managed?.kind === "managed")
+  const state = getSettings();
+  const personalCount = getPersonalDictionaryWords(state).filter(Boolean).length;
+  if (managed?.kind === "managed") {
+    const managedKeyterms = mergeMeetingKeyterms(
+      getKeytermDictionaryWords(state).filter(Boolean),
+      attendeeNames,
+      {
+        personalCount,
+        cap: MAX_MEETING_KEYTERMS,
+        meetingTitle,
+      }
+    );
     return {
       provider: "enterprise-realtime",
       mode: "enterprise",
@@ -297,11 +309,12 @@ const getMeetingTranscriptionOptions = (
       enterpriseIdentity,
       language: getProviderLanguageHint(
         managed.provider,
-        getBaseLanguageCode(getSettings().preferredLanguage)
+        getBaseLanguageCode(state.preferredLanguage)
       ),
-      spokenLanguages: getSettings().spokenLanguages,
+      spokenLanguages: state.spokenLanguages,
+      keyterms: managedKeyterms.length > 0 ? managedKeyterms : undefined,
     };
-  const state = getSettings();
+  }
   const resolved = selectResolvedMeetingTranscription(state);
   const language = getBaseLanguageCode(state.preferredLanguage);
   const isSarvam =
@@ -311,10 +324,10 @@ const getMeetingTranscriptionOptions = (
   const baseKeyterms = (
     isSarvam ? getEffectiveDictionaryWords(state) : getKeytermDictionaryWords(state)
   ).filter(Boolean);
-  const personalCount = getPersonalDictionaryWords(state).filter(Boolean).length;
   const keyterms = mergeMeetingKeyterms(baseKeyterms, attendeeNames, {
     personalCount,
     cap: isSarvam ? Infinity : MAX_MEETING_KEYTERMS,
+    meetingTitle,
   });
 
   return {
@@ -877,7 +890,7 @@ async function resolveReadyMeetingStart(
   const { args } = pending;
   await ensureCloudMeetingProvidersLoaded(false);
   if (!operation.isCurrent()) return null;
-  const options = getMeetingTranscriptionOptions(false, args.attendeeNames);
+  const options = getMeetingTranscriptionOptions(false, args.attendeeNames, args.noteTitle);
   const start = { args, options };
   if (options.provider !== "local" || !("localProvider" in options)) return start;
 
@@ -920,7 +933,11 @@ async function resolveReadyMeetingStart(
     await ensureCloudMeetingProvidersLoaded(true);
     if (!operation.isCurrent()) return null;
   }
-  const confirmed = getMeetingTranscriptionOptions(cloud, nextArgs.attendeeNames);
+  const confirmed = getMeetingTranscriptionOptions(
+    cloud,
+    nextArgs.attendeeNames,
+    nextArgs.noteTitle
+  );
   if (cloud ? confirmed.mode !== "openwhispr" : confirmed.provider !== "local") return null;
   return {
     options: confirmed,
@@ -1440,7 +1457,8 @@ export type PrepareTranscriptionResult = Promise<number | null> & {
 };
 
 export function prepareTranscription(
-  attendeeNames?: readonly string[]
+  attendeeNames?: readonly string[],
+  noteTitle?: string | null
 ): PrepareTranscriptionResult {
   const noop = (): PrepareTranscriptionResult =>
     Object.assign(Promise.resolve(null), { generation: null });
@@ -1456,7 +1474,9 @@ export function prepareTranscription(
   )
     return noop();
 
-  const initialOptionsKey = JSON.stringify(getMeetingTranscriptionOptions(false, attendeeNames));
+  const initialOptionsKey = JSON.stringify(
+    getMeetingTranscriptionOptions(false, attendeeNames, noteTitle)
+  );
   if (
     isPrepared &&
     preparedOptionsKey === initialOptionsKey &&
@@ -1494,7 +1514,7 @@ export function prepareTranscription(
       if (generation !== prepareGeneration) return requestGen;
       if (isRecordingFlag || isStoppingFlag) return requestGen;
 
-      const options = getMeetingTranscriptionOptions(false, attendeeNames);
+      const options = getMeetingTranscriptionOptions(false, attendeeNames, noteTitle);
       preparedOptionsKey = JSON.stringify(options);
       logger.info("Meeting transcription preparing (pre-warming WebSockets)...", {}, "meeting");
       const result = await window.electronAPI?.meetingTranscriptionPrepare?.({
@@ -2035,7 +2055,7 @@ async function startRecordingAttempt(
         const isCurrent = (): boolean => startOperation.isCurrent() && pending.args === requested;
         const confirmedCloud =
           recoveredCloud && canUseMeetingRecoveryCloud()
-            ? getMeetingTranscriptionOptions(true)
+            ? getMeetingTranscriptionOptions(true, requested.attendeeNames, requested.noteTitle)
             : null;
         const resolved = recoveredCloud
           ? confirmedCloud?.mode === "openwhispr"
@@ -2462,7 +2482,11 @@ async function startRecordingAttempt(
               providers: currentProviders.filter((p) => p.id !== "gemini"),
             });
           }
-          const fallbackOptions = getMeetingTranscriptionOptions(true, args.attendeeNames);
+          const fallbackOptions = getMeetingTranscriptionOptions(
+            true,
+            args.attendeeNames,
+            args.noteTitle
+          );
           if (fallbackOptions.provider !== "gemini-realtime") {
             fallbackStartAttempted = true;
             const fallbackSharedMic = useMeetingRecordingStore.getState().sessionSharedMic;

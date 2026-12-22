@@ -453,6 +453,7 @@ class ParakeetManager {
       language: options.language,
       signal: options.signal,
       onProgress: options.onProgress,
+      hotwords: options.hotwords,
     });
     const elapsed = Date.now() - startTime;
 

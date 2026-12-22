@@ -818,3 +818,40 @@ test("elevenlabs-realtime skips warmup socket creation and runs scoped per liveC
     finalStatus: "completed",
   });
 });
+
+test("dictation realtime forwards keyterms to Cloud token minting, BYOK OpenAI/Tinfoil prompts, and warm-socket invalidation", async (t) => {
+  const s = scenario(t);
+
+  // 1) Cloud OpenAI dictation forwards keyterms in token request and redials warm socket when keyterms change
+  await s.invoke(
+    "dictation-realtime-warmup",
+    byok({ mode: "openwhispr", keyterms: ["OpenWhispr"] })
+  );
+  assert.deepEqual(calls.tokens[0].options.keyterms, ["OpenWhispr"]);
+  assert.equal("prompt" in calls.connects[0].options, false);
+
+  await s.invoke(
+    "dictation-realtime-start",
+    byok({ mode: "openwhispr", keyterms: ["OpenWhispr", "Note Generation"] })
+  );
+  assert.equal(calls.connects.length, 2, "warm socket redials when dictionary keyterms change");
+  assert.deepEqual(calls.tokens[1].options.keyterms, ["OpenWhispr", "Note Generation"]);
+  await s.invoke("dictation-realtime-stop");
+
+  // 2) BYOK OpenAI (gpt-4o-mini-transcribe) and Tinfoil receive formatted prompt; gpt-live-transcribe omits prompt
+  calls.connects.length = 0;
+  await s.invoke("dictation-realtime-start", byok({ keyterms: ["OpenWhispr", "Note Generation"] }));
+  assert.equal(calls.connects[0].options.prompt, "OpenWhispr, Note Generation");
+  await s.invoke("dictation-realtime-stop");
+
+  await s.invoke(
+    "dictation-realtime-start",
+    byok({ provider: "tinfoil-realtime", keyterms: ["OpenWhispr", "Qdrant"] })
+  );
+  assert.equal(calls.connects[1].options.prompt, "OpenWhispr, Qdrant");
+  await s.invoke("dictation-realtime-stop");
+
+  await s.invoke("dictation-realtime-start", liveTranscribe("live-no-prompt"));
+  assert.equal("prompt" in calls.connects[2].options, false);
+  await s.invoke("dictation-realtime-abort", "live-no-prompt");
+});

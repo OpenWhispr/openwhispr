@@ -387,7 +387,7 @@ class ParakeetCoreMlServer {
     }
   }
 
-  async transcribe(float32Samples, _sampleRate = 16000, { signal, language } = {}) {
+  async transcribe(float32Samples, _sampleRate = 16000, { signal, language, hotwords } = {}) {
     if (!this.ready || !this.port) {
       throw new Error("parakeet CoreML server is not ready");
     }
@@ -403,6 +403,10 @@ class ParakeetCoreMlServer {
     const timeoutMs = computeTranscriptionTimeoutMs(audioSeconds);
 
     const query = language ? `?language=${encodeURIComponent(language)}` : "";
+    const hotwordsHeader =
+      Array.isArray(hotwords) && hotwords.length > 0
+        ? Buffer.from(JSON.stringify(hotwords), "utf8").toString("base64")
+        : null;
     const startedAt = Date.now();
 
     return new Promise((resolve, reject) => {
@@ -426,6 +430,7 @@ class ParakeetCoreMlServer {
           headers: {
             "Content-Type": "application/octet-stream",
             "Content-Length": pcmBuffer.length,
+            ...(hotwordsHeader ? { "X-Hotwords": hotwordsHeader } : {}),
           },
         },
         (res) => {

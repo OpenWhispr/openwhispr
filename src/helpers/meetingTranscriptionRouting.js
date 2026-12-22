@@ -1,7 +1,197 @@
 import { normalizeBaseUrl } from "../config/constants.ts";
+import { isTermLikeSharedWord } from "../utils/dictionaryTermShape.js";
 import { resolveSarvamMode, sarvamKeyterms } from "../utils/sarvam.js";
 import { getProviderLanguageHint } from "../utils/languageSupport.ts";
 import { isSecureHttpEndpoint, withHttpsScheme } from "../utils/urlUtils.ts";
+
+const MAX_MEETING_TITLE_KEYTERMS = 12;
+const DISALLOWED_RAW_TITLE_CHARS = /(?![\u200C\u200D])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}`]/u;
+const TITLE_SEGMENT_SPLIT_RE =
+  /\s*(?:[|/,;\uFF0C\u3001\u060C\uFF1B\u3002()[\]<>•·]|[:\uFF1A—–+&]|\s[-–—]\s)\s*/u;
+const TITLE_CONNECTOR_SPLIT_RE =
+  /\s+\b(?:with|between|and|vs\.?|versus|for|about|regarding)\b\s+/iu;
+const TITLE_NOISE_TOKEN_RE =
+  /https?:\/\/\S+|\S+@\S+|\b(?:1[:\-]1|1-on-1|one-on-one)\b|\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{1,2}(?::\d{2})\s*(?:am|pm)?\b|\b\d{1,2}\s*(?:am|pm)\b/giu;
+const TITLE_EDGE_PUNCTUATION_RE = /^['"“”‘’#*~_.\-–—?!\s]+|['"“”‘’#*~_.\-–—?!\s]+$/gu;
+const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const TWO_LETTERS_RE = /\p{L}.*\p{L}/u;
+
+const EDGE_BOILERPLATE_WORDS = new Set([
+  "a",
+  "an",
+  "at",
+  "bi-weekly",
+  "biweekly",
+  "by",
+  "call",
+  "calls",
+  "catch-up",
+  "catchup",
+  "chat",
+  "check-in",
+  "checkin",
+  "daily",
+  "external",
+  "from",
+  "fw",
+  "fwd",
+  "huddle",
+  "in",
+  "internal",
+  "meeting",
+  "meetings",
+  "monthly",
+  "of",
+  "on",
+  "quarterly",
+  "quick",
+  "re",
+  "recurring",
+  "regular",
+  "short",
+  "stand-up",
+  "standup",
+  "sync",
+  "the",
+  "to",
+  "touch-base",
+  "touchbase",
+  "weekly",
+]);
+
+// Covers every UI locale's untitled note/event defaults plus generic standalone labels.
+const GENERIC_STANDALONE_TITLES = new Set([
+  "all hands",
+  "all-hands",
+  "call",
+  "chat",
+  "chat sem título",
+  "chat senza titolo",
+  "chat sin título",
+  "conversation sans titre",
+  "debrief",
+  "discussion",
+  "evento sem título",
+  "evento senza titolo",
+  "evento sin título",
+  "événement sans titre",
+  "follow up",
+  "follow-up",
+  "followup",
+  "interview",
+  "intro",
+  "introduction",
+  "kick-off",
+  "kickoff",
+  "meeting",
+  "meetings",
+  "new note",
+  "nota sem título",
+  "nota senza titolo",
+  "nota sin título",
+  "note",
+  "note sans titre",
+  "notes",
+  "office hours",
+  "ohne titel",
+  "planning",
+  "prep",
+  "retro",
+  "retrospective",
+  "review",
+  "sans titre",
+  "sem título",
+  "senza titolo",
+  "session",
+  "sin título",
+  "status",
+  "sync",
+  "team",
+  "town hall",
+  "unbenannt",
+  "unbenannte notiz",
+  "unbenannter chat",
+  "unbenanntes ereignis",
+  "untitled",
+  "untitled chat",
+  "untitled event",
+  "untitled meeting",
+  "untitled note",
+  "update",
+  "updates",
+  "без названия",
+  "без назви",
+  "заметка без названия",
+  "нотатка без назви",
+  "подія без назви",
+  "чат без названия",
+  "чат без назви",
+  "بدون عنوان",
+  "بلا عنوان",
+  "حدث بدون عنوان",
+  "محادثة بلا عنوان",
+  "ملاحظة بدون عنوان",
+  "无标题",
+  "无标题事件",
+  "无标题笔记",
+  "未命名",
+  "未命名对话",
+  "未命名對話",
+  "未命名筆記",
+  "無標題",
+  "無標題事件",
+  "無標題筆記",
+  "無題",
+  "無題のイベント",
+  "無題のチャット",
+  "無題のノート",
+  "제목 없는 노트",
+]);
+
+function cleanTitleCandidate(rawSegment) {
+  const withoutNoise = rawSegment
+    .replace(TITLE_NOISE_TOKEN_RE, " ")
+    .replace(TITLE_EDGE_PUNCTUATION_RE, "")
+    .trim();
+  if (!withoutNoise) return "";
+  const tokens = withoutNoise.split(/\s+/u);
+  while (tokens.length > 0 && EDGE_BOILERPLATE_WORDS.has(tokens[0].toLowerCase())) {
+    tokens.shift();
+  }
+  while (tokens.length > 0 && EDGE_BOILERPLATE_WORDS.has(tokens.at(-1).toLowerCase())) {
+    tokens.pop();
+  }
+  const candidate = tokens.join(" ").replace(TITLE_EDGE_PUNCTUATION_RE, "").trim();
+  if (!candidate) return "";
+  if (GENERIC_STANDALONE_TITLES.has(candidate.toLowerCase())) return "";
+  if (!TWO_LETTERS_RE.test(candidate) && !CJK_CHAR_RE.test(candidate)) return "";
+  if (!isTermLikeSharedWord(candidate)) return "";
+  return candidate;
+}
+
+export function extractMeetingTitleKeyterms(title) {
+  if (typeof title !== "string") return [];
+  if (DISALLOWED_RAW_TITLE_CHARS.test(title)) return [];
+  const trimmed = title.trim();
+  if (!trimmed || GENERIC_STANDALONE_TITLES.has(trimmed.toLowerCase())) return [];
+
+  const normalized = trimmed.replace(TITLE_NOISE_TOKEN_RE, " ");
+  const seen = new Set();
+  const terms = [];
+  for (const segment of normalized.split(TITLE_SEGMENT_SPLIT_RE)) {
+    if (!segment) continue;
+    for (const part of segment.split(TITLE_CONNECTOR_SPLIT_RE)) {
+      const cleaned = cleanTitleCandidate(part);
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      terms.push(cleaned);
+      if (terms.length >= MAX_MEETING_TITLE_KEYTERMS) return terms;
+    }
+  }
+  return terms;
+}
 
 // Note recording only offers providers the main process will actually run:
 // meeting prepare/start check ALLOWED_MEETING_PROVIDERS (derived from the
@@ -32,7 +222,7 @@ const DEFAULT_MANAGED_PROVIDER = {
 export function mergeMeetingKeyterms(
   keyterms,
   attendeeNames,
-  { personalCount = null, cap = Infinity } = {}
+  { personalCount = null, cap = Infinity, meetingTitle = undefined } = {}
 ) {
   const baseList = Array.isArray(keyterms) ? keyterms : [];
   const validAttendees = Array.isArray(attendeeNames)
@@ -40,13 +230,15 @@ export function mergeMeetingKeyterms(
         .map((raw) => (typeof raw === "string" ? raw.trim() : ""))
         .filter((name) => name.length > 0 && !name.includes("@"))
     : [];
+  const titleTerms = extractMeetingTitleKeyterms(meetingTitle);
+  const meetingTerms = [...validAttendees, ...titleTerms];
 
   if (cap <= 0) return [];
 
   if (personalCount === null) {
     const seen = new Set();
     const merged = [];
-    for (const list of [baseList, validAttendees]) {
+    for (const list of [baseList, meetingTerms]) {
       for (const raw of list) {
         const term = typeof raw === "string" ? raw.trim() : "";
         if (!term) continue;
@@ -76,21 +268,23 @@ export function mergeMeetingKeyterms(
 
   const splitAt = Math.max(0, personalCount);
   const personal = dedupeTerms(baseList.slice(0, splitAt));
-  const uniqueAttendees = dedupeTerms(validAttendees);
-  const attendees = Number.isFinite(cap) ? uniqueAttendees.slice(0, cap) : uniqueAttendees;
+  const uniqueMeetingTerms = dedupeTerms(meetingTerms);
+  const keptMeetingTerms = Number.isFinite(cap)
+    ? uniqueMeetingTerms.slice(0, cap)
+    : uniqueMeetingTerms;
 
-  const attendeeKeys = new Set(attendees.map((name) => name.toLowerCase()));
-  let nonAttendeePersonalSlots = Number.isFinite(cap)
-    ? Math.max(0, cap - attendees.length)
+  const meetingTermKeys = new Set(keptMeetingTerms.map((term) => term.toLowerCase()));
+  let nonMeetingPersonalSlots = Number.isFinite(cap)
+    ? Math.max(0, cap - keptMeetingTerms.length)
     : Infinity;
   const keptPersonal = [];
   for (let i = personal.length - 1; i >= 0; i--) {
     const word = personal[i];
-    if (attendeeKeys.has(word.toLowerCase())) {
+    if (meetingTermKeys.has(word.toLowerCase())) {
       keptPersonal.push(word);
-    } else if (nonAttendeePersonalSlots > 0) {
+    } else if (nonMeetingPersonalSlots > 0) {
       keptPersonal.push(word);
-      nonAttendeePersonalSlots -= 1;
+      nonMeetingPersonalSlots -= 1;
     }
   }
   keptPersonal.reverse();
@@ -106,7 +300,7 @@ export function mergeMeetingKeyterms(
     result.push(word);
   };
   for (const word of keptPersonal) pushUnique(word);
-  for (const name of attendees) pushUnique(name);
+  for (const term of keptMeetingTerms) pushUnique(term);
   for (const word of baseList.slice(splitAt)) {
     if (result.length >= cap) break;
     pushUnique(word);
@@ -136,7 +330,14 @@ export function resolveMeetingLocalModel({
   return whisperModel || "base";
 }
 
-const BYOK_KEYTERM_PROVIDER_IDS = new Set(["deepgram", "assemblyai", "zoom", "openai", "gemini"]);
+const BYOK_KEYTERM_PROVIDER_IDS = new Set([
+  "deepgram",
+  "assemblyai",
+  "zoom",
+  "openai",
+  "gemini",
+  "tinfoil",
+]);
 
 export function resolveMeetingTranscriptionOptions({
   transcriptionMode,
@@ -156,10 +357,12 @@ export function resolveMeetingTranscriptionOptions({
   cortiTenant,
   keyterms,
   attendeeNames = undefined,
+  meetingTitle = undefined,
 }) {
-  const mergedKeyterms = attendeeNames?.length
-    ? mergeMeetingKeyterms(keyterms, attendeeNames)
-    : keyterms;
+  const mergedKeyterms =
+    attendeeNames?.length || meetingTitle
+      ? mergeMeetingKeyterms(keyterms, attendeeNames, { meetingTitle })
+      : keyterms;
 
   if (transcriptionMode === "local") {
     return {

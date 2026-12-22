@@ -186,6 +186,20 @@ function textFromBody(raw, contentType) {
   }
 }
 
+let capModulePromise = null;
+let echoModulePromise = null;
+const getCapModule = () => (capModulePromise ??= import("../utils/dictionaryPromptCap.js"));
+const getEchoModule = () => (echoModulePromise ??= import("../utils/dictionaryEchoFilter.js"));
+
+function buildChunkFormData(wavBuffer, route, prompt) {
+  const formData = new FormData();
+  formData.append("file", new Blob([wavBuffer], { type: "audio/wav" }), "audio.wav");
+  if (route.model) formData.append("model", route.model);
+  if (route.language) formData.append("language", route.language);
+  if (prompt) formData.append("prompt", prompt);
+  return formData;
+}
+
 /**
  * POSTs one 16 kHz mono WAV meeting chunk to the route's endpoint.
  * @param {{
@@ -195,6 +209,9 @@ function textFromBody(raw, contentType) {
  *   fetchImpl?: typeof fetch,
  *   signal?: AbortSignal,
  *   timeoutMs?: number,
+ *   prompt?: string | null,
+ *   dictionaryWords?: string[],
+ *   promptUnsupportedRoutes?: Set<string>,
  * }} options
  * @returns {Promise<{ success: true, text: string }>}
  */
@@ -205,44 +222,104 @@ export async function transcribeSelfHostedMeetingChunk({
   fetchImpl = fetch,
   signal,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  prompt,
+  dictionaryWords,
+  promptUnsupportedRoutes,
 }) {
-  const formData = new FormData();
-  formData.append("file", new Blob([wavBuffer], { type: "audio/wav" }), "audio.wav");
-  if (route.model) formData.append("model", route.model);
-  if (route.language) formData.append("language", route.language);
-
-  const timeout = AbortSignal.timeout(timeoutMs);
-  const context = { ...ERROR_CONTEXT, model: route.model || undefined };
-  let response;
-  try {
-    response = await fetchImpl(route.endpoint, {
-      method: "POST",
-      headers: request.headers,
-      redirect: request.redirect,
-      body: formData,
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
-  } catch (error) {
-    // Some fetch implementations reject a timed-out signal with a plain AbortError.
-    if (timeout.aborted && !signal?.aborted) {
-      throw Object.assign(providerError(PROVIDER_ERROR_CODES.TIMEOUT, context), { cause: error });
+  const trimmedPrompt = typeof prompt === "string" ? prompt.trim() : "";
+  const routeKey = `${route.endpoint}\0${route.model ?? ""}`;
+  let sentPrompt = null;
+  if (trimmedPrompt && !promptUnsupportedRoutes?.has(routeKey)) {
+    const {
+      dictionaryPromptLength,
+      dictionaryPromptLimit,
+      dictionaryReachesTranscriptionModel,
+      formatDictionaryPrompt,
+    } = await getCapModule();
+    if (dictionaryReachesTranscriptionModel(route.endpoint, { model: route.model || "" })) {
+      const limit = dictionaryPromptLimit({ endpoint: route.endpoint, model: route.model || "" });
+      const measure = dictionaryPromptLength({ endpoint: route.endpoint });
+      if (measure(trimmedPrompt) <= limit) {
+        sentPrompt = trimmedPrompt;
+      } else {
+        const terms = trimmedPrompt
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean);
+        sentPrompt = formatDictionaryPrompt([terms], limit, { measure }) || null;
+      }
     }
-    // A stop's own abort is a cancellation, which asProviderError passes through.
-    throw asProviderError(error, context);
   }
 
+  const context = { ...ERROR_CONTEXT, model: route.model || undefined };
+  const postOnce = async (activePrompt) => {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    try {
+      return await fetchImpl(route.endpoint, {
+        method: "POST",
+        headers: request.headers,
+        redirect: request.redirect,
+        body: buildChunkFormData(wavBuffer, route, activePrompt),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+    } catch (error) {
+      // Some fetch implementations reject a timed-out signal with a plain AbortError.
+      if (timeout.aborted && !signal?.aborted) {
+        throw Object.assign(providerError(PROVIDER_ERROR_CODES.TIMEOUT, context), { cause: error });
+      }
+      // A stop's own abort is a cancellation, which asProviderError passes through.
+      throw asProviderError(error, context);
+    }
+  };
+
+  let response = await postOnce(sentPrompt);
   if (!response.ok) {
-    // The body stays in technicalDetails (redacted); the message is a sentence.
     const body = await response.text().catch(() => "");
-    throw providerHttpError({
-      ...context,
-      status: response.status,
-      body,
-      headers: response.headers,
-    });
+    if (sentPrompt) {
+      const { isUnsupportedPromptError } = await getCapModule();
+      if (isUnsupportedPromptError(response.status, body)) {
+        promptUnsupportedRoutes?.add(routeKey);
+        sentPrompt = null;
+        response = await postOnce(null);
+        if (!response.ok) {
+          const retryBody = await response.text().catch(() => "");
+          throw providerHttpError({
+            ...context,
+            status: response.status,
+            body: retryBody,
+            headers: response.headers,
+          });
+        }
+      } else {
+        throw providerHttpError({
+          ...context,
+          status: response.status,
+          body,
+          headers: response.headers,
+        });
+      }
+    } else {
+      // The body stays in technicalDetails (redacted); the message is a sentence.
+      throw providerHttpError({
+        ...context,
+        status: response.status,
+        body,
+        headers: response.headers,
+      });
+    }
   }
 
   const raw = await response.text().catch(() => "");
   const contentType = response.headers?.get?.("content-type") || "";
-  return { success: true, text: textFromBody(raw, contentType) };
+  let text = textFromBody(raw, contentType);
+  if (sentPrompt && text) {
+    const { isSingleKeytermUtterance, matchesDictionaryPrompt, stripTrailingDictionaryEcho } =
+      await getEchoModule();
+    const words = Array.isArray(dictionaryWords) ? dictionaryWords : [];
+    if (matchesDictionaryPrompt(text, sentPrompt) && !isSingleKeytermUtterance(text, words)) {
+      return { success: true, text: "" };
+    }
+    text = stripTrailingDictionaryEcho(text, sentPrompt, words);
+  }
+  return { success: true, text };
 }
