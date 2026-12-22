@@ -853,7 +853,12 @@ test("offline questions use matching snippets without sending the clock as evide
     { id: 8, space_id: 1, title: "Lighthouse", content: "The door is blue." },
     { id: 9, space_id: 1, title: "Warehouse", content: "The roof is red." },
     { id: 10, space_id: 2, title: "Lighthouse", content: "The roof is green." },
-    { id: 11, space_id: 1, title: "Spring Forum", content: "The opening speaker is Sam." },
+    {
+      id: 11,
+      space_id: 1,
+      title: "Spring Forum",
+      content: "The opening speaker is Sam. The annual picnic has a closing speaker called Mo.",
+    },
     {
       id: 12,
       space_id: 1,
@@ -925,7 +930,7 @@ test("offline questions use matching snippets without sending the clock as evide
   assert.doesNotMatch(prompts.at(-1), /roof|apples|purple/);
   await send("In my notes, who is the opening speaker at the Spring Forum?");
   assert.match(prompts.at(-1), /speaker is Sam/);
-  assert.doesNotMatch(prompts.at(-1), /door|roof|purple/);
+  assert.doesNotMatch(prompts.at(-1), /door|roof|purple|called Mo/);
   for (const question of [
     "In my notes, when was the lighthouse built?",
     "In my notes, what is the picnic for?",
@@ -1493,6 +1498,9 @@ test("a spoken title lookup and correction reuse one verified local note without
       { voice },
     ],
     ["Change the title of the song.", { voice }],
+    ["Append that title to the summary.", { voice }],
+    ["Rename that note to Budget and append coffee to its content.", { voice }],
+    ["Add a line to its body, then append blue to that title.", { voice }],
     [edit, { voice: { ...voice, interrupts: true } }],
     [edit, { voice, plainTextResponse: true }],
   ]) {

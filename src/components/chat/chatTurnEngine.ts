@@ -117,6 +117,7 @@ import { useDesktopModeStore } from "../../stores/desktopModeStore";
 import {
   directVoiceNoteQuery,
   isDirectNoteTool,
+  isDirectTitleEdit,
   previousVoiceNoteId,
   selectSpokenNoteExcerpts,
 } from "../../services/voice/voiceNotes";
@@ -1395,9 +1396,7 @@ export function createChatTurnEngine(
           ? directVoiceNoteQuery(userText)
           : undefined;
       const initialTitleReadId =
-        hostedConversation &&
-        priorNoteId !== undefined &&
-        /\b(?:that|this) (?:note['’]s )?title\b|\brename (?:that|this) note\b/i.test(userText)
+        hostedConversation && priorNoteId !== undefined && isDirectTitleEdit(userText)
           ? priorNoteId
           : undefined;
       const skipAutomaticRag =

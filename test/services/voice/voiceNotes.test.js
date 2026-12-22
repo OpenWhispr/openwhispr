@@ -27,6 +27,21 @@ test("a shared note title can supply the subject while the evidence stays with i
   assert.deepEqual(selectSpokenNoteExcerpts("summer forum", [note]), [note]);
 });
 
+test("a title cannot supply the owner of a detail explicitly assigned to someone else", async () => {
+  const { selectSpokenNoteExcerpts } = await import("../../../src/services/voice/voiceNotes.ts");
+  const note = { id: 1, title: "Lighthouse", content: "The warehouse has a red roof." };
+  assert.deepEqual(selectSpokenNoteExcerpts("lighthouse roof", [note]), []);
+  assert.deepEqual(selectSpokenNoteExcerpts("warehouse roof", [note]), [note]);
+  for (const content of [
+    "It has a red roof.",
+    "The lighthouse has a red roof.",
+    "The roof has tiles.",
+  ]) {
+    const match = { ...note, content };
+    assert.deepEqual(selectSpokenNoteExcerpts("lighthouse roof", [match]), [match]);
+  }
+});
+
 test("keep dependent facts and corrections in the evidence for a spoken subject", async () => {
   const { selectSpokenNoteExcerpts } = await import("../../../src/services/voice/voiceNotes.ts");
   const note = {

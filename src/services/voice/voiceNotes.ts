@@ -9,7 +9,7 @@ const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]
 
 // A small model can combine unrelated facts even within one note. Require
 // the subject words missing from its title to occur in the same sentence.
-function matchingPassages(content: string, required: string[]): string {
+function matchingPassages(content: string, required: string[], title: Set<string>): string {
   const matches: string[] = [];
   let matched = false;
   for (const line of content.split(/[\r\n]+|;\s+/)) {
@@ -24,7 +24,14 @@ function matchingPassages(content: string, required: string[]): string {
         matched &&
         /^(?:it|its|they|their|he|she|but|however|actually|correction)\b/i.test(sentence);
       const terms = new Set(words(sentence));
-      matched = continuation || required.every((word) => terms.has(word));
+      const missing = required.filter((word) => !terms.has(word));
+      matched = continuation || missing.length === 0;
+      if (!matched && missing.every((word) => title.has(word))) {
+        // A note about one building may say "The warehouse has a red roof."
+        // Only fill gaps from the title if the sentence doesn't name another owner.
+        const owner = /^(?:the|an?) (.+?) (?:has|had|owns|includes)\b/i.exec(sentence);
+        matched = !owner || words(owner[1]).some((word) => required.includes(word));
+      }
       if (matched) matches.push(sentence);
     }
   }
@@ -38,10 +45,9 @@ export function selectSpokenNoteExcerpts(
   const required = words(subject.replace(/['’]s\b/gi, ""));
   return excerpts.flatMap((excerpt) => {
     const title = new Set(words(excerpt.title));
-    const remaining = required.filter((word) => !title.has(word));
-    if (!remaining.length) return [excerpt];
+    if (required.every((word) => title.has(word))) return [excerpt];
     if (required.length === 1) return words(excerpt.content).includes(required[0]) ? [excerpt] : [];
-    const content = matchingPassages(excerpt.content, remaining);
+    const content = matchingPassages(excerpt.content, required, title);
     return content ? [{ ...excerpt, content }] : [];
   });
 }
@@ -52,6 +58,15 @@ const NOTE_CORRECTION =
   /\b(?:add|append|change|update|edit|rename|rewrite|correct|replace|remove)\b[^.!?]*?\b(?:that|this|its|the) (?:note|title|summary)\b/iu;
 const DIRECT_CORRECTION =
   /^(?:actually,? |please )?(?:make that|(?:change|move|rename|update) (?:it|that) to)\b/iu;
+
+// Only pre-read a title when it is the sole destination of the edit.
+export function isDirectTitleEdit(text: string): boolean {
+  const request = text.trim().replace(/[.!?](?: keep everything else unchanged[.!?]?)?$/i, "");
+  if (/\b(?:and|or|then|body|content|summary|transcript)\b|[.,;:!?&]/i.test(request)) return false;
+  return /^(?:please )?(?:(?:add|append) .+ to (?:the end of )?(?:this|that) (?:note['’]s )?title|rename (?:this|that) note to .+)$/i.test(
+    request
+  );
+}
 
 export async function previousVoiceNoteId(
   text: string,
