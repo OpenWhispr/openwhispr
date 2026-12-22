@@ -204,3 +204,25 @@ test("a muted track ending after cleanup cannot reopen the microphone", async (t
   assert.equal(track.stop.mock.callCount(), 1);
   assert.deepEqual(events, []);
 });
+
+for (const device of ["preferred", "fallback"]) {
+  test(`cleanup during a ${device} mic lookup prevents recovery from reopening it`, async (t) => {
+    const { create } = await load(t);
+    const manager = create();
+    await manager.micRecovery.start(await navigator.mediaDevices.getUserMedia());
+    const open = t.mock.method(navigator.mediaDevices, "getUserMedia");
+    const lookup = deferred();
+    const constraints = deferred();
+    manager.getAudioConstraints = async (forceDefault) => {
+      if (device === "fallback" && !forceDefault) throw new Error("Device removed");
+      lookup.resolve();
+      return constraints.promise;
+    };
+    const recovery = manager.micRecovery.recover("devicechange");
+    await lookup.promise;
+    manager.cleanup();
+    constraints.resolve({ audio: true });
+    await recovery;
+    assert.equal(open.mock.callCount(), 0);
+  });
+}

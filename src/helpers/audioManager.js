@@ -1114,14 +1114,17 @@ class AudioManager {
             reason === "devicechange" || reason === "devicechange-ended",
             true
           );
+          this._throwIfDisposed();
           return await navigator.mediaDevices.getUserMedia(constraints);
         } catch (error) {
+          if (this._disposed) throw error;
           logger.debug(
             "Preferred mic unavailable during recovery, falling back to default",
             { error: error.message },
             "audio"
           );
           const fallback = await this.getAudioConstraints(true, false, true);
+          this._throwIfDisposed();
           return navigator.mediaDevices.getUserMedia(fallback);
         }
       },
@@ -2244,6 +2247,9 @@ class AudioManager {
           this._previewAudioContext = new AudioContext({ sampleRate: 16000 });
           this._previewSource = this._previewAudioContext.createMediaStreamSource(micStream);
           await this._previewAudioContext.audioWorklet.addModule(this.getWorkletBlobUrl());
+          // The recorder's stop event can lag behind cleanup. Never restart
+          // preview or mic recovery on its already released stream.
+          if (this._disposed) return false;
           if (!sameOwner()) {
             this.cancelRecording();
             return false;
@@ -2280,13 +2286,13 @@ class AudioManager {
           });
           this._streamingCommitActive = streamingCommit;
         } catch (e) {
+          if (this._disposed) return false;
           logger.warn("Preview worklet setup failed", { error: e.message }, "audio");
         }
       }
 
       await this.beginMicRecovery(micStream);
-
-      return true;
+      return !this._disposed;
     } catch (error) {
       this._cancelActivationCapture(this._takeActivationCapture());
       // A prepared value the recording never adopted still owns a live stream
