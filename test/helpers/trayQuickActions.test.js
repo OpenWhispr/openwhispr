@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
+const { EventEmitter } = require("node:events");
 
 const originalLoad = Module._load;
 Module._load = function loadTrayWithStubs(request, parent, isMain) {
@@ -65,4 +66,28 @@ test("the tray's meeting item is disabled while the org refuses meeting recordin
   assert.equal(meetingItem(null).enabled, true);
   assert.equal(meetingItem({ code: "POLICY_MEETING_RECORDING_DISABLED" }).enabled, false);
   assert.equal(meetingItem({ code: "POLICY_UNRESOLVABLE" }).enabled, false);
+});
+
+test("closing the control panel refreshes the tray action label", () => {
+  const tray = createTrayManager([]);
+  const panel = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false,
+    isVisible: () => true,
+    isMinimized: () => false,
+  });
+  const labels = [];
+  tray.updateTrayMenu = () => {
+    const item = tray
+      .buildContextMenuTemplate()
+      .find(({ label }) => label === "tray.openControlPanel" || label === "tray.hideControlPanel");
+    labels.push(item.label);
+  };
+
+  tray.windowManager.controlPanelWindow = panel;
+  tray.setWindows(null, panel);
+  tray.windowManager.controlPanelWindow = null;
+  panel.isDestroyed = () => true;
+  panel.emit("closed");
+
+  assert.deepEqual(labels, ["tray.hideControlPanel", "tray.openControlPanel"]);
 });
