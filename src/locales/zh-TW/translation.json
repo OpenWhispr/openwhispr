@@ -1324,6 +1324,8 @@
         "providerKeyMissing": "尚未為您的轉錄服務商設定 API 金鑰。請在「設定 → 語音轉文字」中新增。",
         "cleanupTruncated": "AI 模型的輸出長度達到上限，未能完成聽寫清理。",
         "cleanupDuplicated": "AI 清理重複了轉錄內容。已保留原始文字。",
+        "cleanupDictionaryLeak": "AI 清理插入了無關的詞典詞條。已保留原始文字。",
+        "cleanupUnexpectedSnippet": "AI 清理插入了未說出的片段觸發詞。已保留原始文字。",
         "cleanupEmptyReply": "AI 模型傳回空白回應，沒有產生清理後的文字。",
         "micPermissionDenied": "請在系統設定中授予麥克風權限，然後再試一次。",
         "micNotFound": "未偵測到麥克風。請連接麥克風後再試一次。",
@@ -3973,8 +3975,10 @@
         "openai_gpt_4_1_mini": "較小的 GPT-4.1 模型",
         "anthropic_claude_fable_5_1": "Mythos 等級旗艦模型，1M 上下文",
         "anthropic_claude_fable_5": "上一代 Mythos 級旗艦模型",
-        "anthropic_claude_opus_5_5": "最新 Opus 模型，適合複雜推理，1M 上下文",
-        "anthropic_claude_sonnet_5_5": "最新 Sonnet：快速強大，適合日常工作，1M 上下文",
+        "anthropic_claude_opus_5_6": "最新 Opus 模型，適合複雜推理，1M 上下文",
+        "anthropic_claude_opus_5_5": "Opus 模型，適合複雜推理，1M 上下文",
+        "anthropic_claude_sonnet_5_6": "最新 Sonnet：快速強大，適合日常工作，1M 上下文",
+        "anthropic_claude_sonnet_5_5": "快速強大，適合日常工作，1M 上下文",
         "anthropic_claude_haiku_5_5": "速度最快、成本最低的 Claude 模型，1M 上下文",
         "anthropic_claude_sonnet_5": "快速且強大的助理模型，成本更低",
         "anthropic_claude_sonnet_4_6": "均衡表現",
@@ -4017,7 +4021,8 @@
         "tinfoil_kimi_k3": "私密的 Moonshot 旗艦模型，原生推理與視覺能力，256K 上下文",
         "tinfoil_kimi_k3_1_pro": "適用於長週期程式設計與代理工作的私密 Moonshot 旗艦，1M 上下文",
         "tinfoil_deepseek_v4_1_flash": "私密的快速 DeepSeek 模型，可選推理，1M 上下文",
-        "openai_gpt_6_2_astra": "OpenAI 最強大的程式設計、電腦操作與研究模型，1M 上下文",
+        "openai_gpt_6_3_astra": "最新 Astra 模型，適合複雜程式設計、視覺設計與研究，1M 上下文",
+        "openai_gpt_6_2_astra": "Astra 模型，適合程式設計、電腦操作與研究，1M 上下文",
         "openai_gpt_6_2_sol": "以更低成本提供接近 Astra 的對話與代理能力，1M 上下文",
         "openai_gpt_6_1_terra": "兼顧能力、速度與成本的 GPT-6.1 模型，1M 上下文",
         "anthropic_claude_fable_5_2": "Anthropic 最強模型，Mythos 等級，1M 上下文",
@@ -5341,7 +5346,8 @@
         "delete_other": "已為所有人刪除 {{applied}}/{{total}} 個詞語，{{count}} 個未刪除。"
       },
       "hiddenWord": "已對你隱藏「{{word}}」",
-      "stillIn": "「{{word}}」仍在 {{list}} 中"
+      "stillIn": "「{{word}}」仍在 {{list}} 中",
+      "alreadyIncludedAgent": "語音助理已內建此詞"
     }
   },
   "insights": {
@@ -5633,6 +5639,10 @@
         "description": "提問,看看其他人是怎麼使用 OpenWhispr 的。",
         "action": "加入 Discord"
       }
+    },
+    "exploreGuide": {
+      "title": "探索 OpenWhispr",
+      "description": "重新開啟入門指南，看看還有哪些功能尚未試過。"
     }
   },
   "postMigration": {
@@ -5740,7 +5750,7 @@
       "title": "螢幕內容",
       "description": "在語音助理指令中附上目前螢幕的截圖。",
       "enable": "分享螢幕內容",
-      "enableDescription": "語音助理開始錄音時，擷取游標所在的顯示器。絕不儲存，也不寫入記錄。",
+      "enableDescription": "語音助理開始錄音時，或助理需要查看螢幕時，擷取游標所在的顯示器。絕不儲存，也不寫入記錄。",
       "unsupported": "Linux Wayland 不支援螢幕擷取。",
       "visionModel": "獨立的視覺模型",
       "visionModelDescription": "將附有截圖的指令改由另一個支援影像的模型處理。",
@@ -5841,6 +5851,8 @@
       "request_accessStatus": "正在請求存取...",
       "look_at_screenName": "查看螢幕",
       "look_at_screenStatus": "正在查看你的螢幕...",
+      "look_at_screenSuccess": "已讀取螢幕。",
+      "look_at_screenFailed": "無法讀取螢幕。",
       "request_api_keyName": "API 金鑰",
       "request_api_keyStatus": "正在請求 API 金鑰...",
       "open_settingsName": "設定",
@@ -6103,6 +6115,82 @@
       "steps_other": "{{count}} 個步驟"
     },
     "waitingForAnswer": "等待回答",
+    "call": {
+      "status": {
+        "starting": "正在啟動語音…",
+        "listening": "正在聆聽",
+        "working": "處理中",
+        "speaking": "正在說話",
+        "micOff": "麥克風已關閉",
+        "waiting": "等待操作",
+        "sendingEmail": "正在傳送郵件",
+        "sendingMessage": "正在傳送訊息",
+        "stopped": "已停止"
+      },
+      "actions": {
+        "start": "開始 Voice Agent",
+        "settings": "設定",
+        "micOff": "關閉麥克風",
+        "micOn": "開啟麥克風",
+        "end": "結束通話",
+        "stopReply": "停止說話",
+        "backToText": "返回輸入",
+        "showCard": "顯示待處理內容"
+      },
+      "settings": {
+        "title": "設定",
+        "close": "關閉設定",
+        "voice": "聲音",
+        "speed": "語速",
+        "language": "語言",
+        "voices": {
+          "helios": "Helios",
+          "aurora": "Aurora"
+        },
+        "male": "男聲",
+        "female": "女聲",
+        "slower": "更慢",
+        "faster": "更快",
+        "speedValue": "{{value}}x",
+        "autoDetect": "自動偵測",
+        "searchLanguages": "搜尋語言",
+        "noLanguages": "找不到語言",
+        "languageUnavailable": "這台電腦上沒有能辨識{{language}}的語音模型",
+        "needsSpeechModel": "需要語音模型",
+        "voiceLicense": "語音使用 Supertonic 3，遵循 OpenRAIL-M 授權條款。",
+        "viewLicense": "檢視授權條款"
+      },
+      "setup": {
+        "download": "下載",
+        "openSettings": "開啟設定",
+        "changeLanguage": "變更語言",
+        "retry": "重試",
+        "cancel": "取消",
+        "downloading": "正在下載… {{percent}}%",
+        "downloadFailed": "無法下載語音模型。請檢查網路連線後再試一次。",
+        "reasons": {
+          "voice-models-missing": "語音通話需要在這台電腦上下載 {{size}} MB 的語音模型。",
+          "speech-model-missing": "語音通話需要本機語音模型才能聽到你說話。請在設定中下載一個。",
+          "language-model-missing": "這台電腦上沒有能辨識通話語言（{{language}}）的語音模型。請在設定中下載，或選擇其他語言。",
+          "auto-model-missing": "自動偵測需要能自行辨識語言的語音模型，而這台電腦上的模型做不到。請選擇一種語言，或在設定中下載模型。",
+          "language-unsupported": "此語言尚不支援通話。",
+          "brain-not-downloaded": "語音助理的模型尚未下載。",
+          "brain-sign-in-required": "請登入以使用 OpenWhispr Cloud 接聽通話，或選擇其他模型。",
+          "brain-key-missing": "請為語音助理的模型新增 API 金鑰。",
+          "meeting-recording": "正在錄製會議。會議結束後即可開始通話。",
+          "mic-busy": "聽寫正在使用麥克風。",
+          "mic-denied": "OpenWhispr 無法使用麥克風。請在設定中允許。",
+          "start-failed": "無法開始通話。"
+        }
+      },
+      "notices": {
+        "endedForMeeting": "因會議已結束",
+        "workerStopped": "語音已停止運作",
+        "endedIdle": "因無人說話已結束",
+        "micLost": "麥克風已斷線"
+      }
+    },
+    "backToLatest": "回到最新",
     "attachedScreen": {
       "region": "螢幕區域",
       "fullScreen": "全螢幕",
@@ -6419,7 +6507,13 @@
         "subjectTooLong": "主旨不能超過 {{max}} 個字元。",
         "bodyTooLong": "郵件內文過長，無法透過 Gmail 傳送。請縮短後再傳送。",
         "unknown": "無法確認是否已傳送，請檢查「寄件備份」資料夾。",
-        "fromLabel": "寄件者"
+        "fromLabel": "寄件者",
+        "title": "郵件",
+        "copyAll": "全部複製",
+        "copyRecipients": "複製收件者",
+        "copyCc": "複製副本",
+        "copySubject": "複製主旨",
+        "copyBody": "複製內文"
       },
       "github": {
         "notes": {
@@ -6469,9 +6563,13 @@
       },
       "sentEarlier": "你之前已在此對話中嘗試過。再次傳送前，請先確認是否已完成。",
       "slack": {
+        "workspaceLabel": "工作區",
         "channelLabel": "頻道",
         "asLabel": "身分",
         "destination": "{{workspace}} · {{destination}}",
+        "findChannel": "尋找頻道",
+        "noChannels": "找不到頻道",
+        "channelsUnavailable": "無法載入你的頻道。",
         "notes": {
           "replyInThread": "在 {{started, datetime(dateStyle: medium; timeStyle: short)}} 開始的討論串中回覆"
         },
@@ -7208,7 +7306,7 @@
     "systemAudioRequired": "需要系統音訊權限來錄製其他參與者的音訊。",
     "openSettings": "打開系統設定",
     "connectCalendar": "連接您的日曆",
-    "connectCalendarDescription": "無需離開 OpenWhispr 即可查看並加入您的會議。",
+    "connectCalendarDescription": "直接從首頁加入會議，並依與會者姓名自動標註發言者。",
     "finishInBrowser": "請在瀏覽器中完成連結…"
   },
   "notesView": {
@@ -8213,7 +8311,6 @@
     "configureModel": "選擇模型",
     "usesToneStyle": "套用語氣與風格",
     "shortcutLabel": "快捷鍵",
-    "noShortcut": "無快捷鍵",
     "newTransform": "新增改寫",
     "newTransformDescription": "建立可重複使用的自訂改寫提示詞並指派快捷鍵。",
     "editAction": "編輯 {{name}}",
@@ -8288,6 +8385,171 @@
     "empty": {
       "title": "尚無改寫",
       "description": "建立你自己的改寫提示詞，或從下方範本開始。"
+    },
+    "addShortcut": "新增快捷鍵"
+  },
+  "finishSetup": {
+    "title": "探索 OpenWhispr",
+    "progressCount": "{{done}} / {{total}}",
+    "skip": "略過此步驟",
+    "dismissGuide": "隱藏指南",
+    "allCompleteTitle": "全部探索完成！",
+    "allCompleteBody": "本指南中的所有功能皆已完成，你可以隨時從側邊欄隱藏「探索 OpenWhispr」。",
+    "allCompleteAction": "完成並隱藏",
+    "steps": {
+      "calendar": {
+        "navLabel": "會議與自動標註講者",
+        "title": "檢視會議並自動標註講者姓名",
+        "description": "連結行事曆即可從首頁加入通話，並在筆記中自動標出誰說了什麼。",
+        "connectedNotice": "行事曆已連結——首頁已啟用即將到來的會議與自動發言者標註。"
+      },
+      "toneStyle": {
+        "navLabel": "在任何場合都自然表達",
+        "title": "無論在哪裡書寫都自然合宜",
+        "description": "聊天保持輕鬆、郵件自動更正式，也能為特定應用程式和網站建立專屬規則。",
+        "exampleAppRule": "特定應用程式與網站",
+        "exampleAppRuleBadge": "自訂",
+        "action": "開啟語氣與風格",
+        "tableWhere": "使用情境",
+        "tableStyle": "風格",
+        "exampleEmailSample": "「Sarah 您好，我將晚到五分鐘，稍後見。」",
+        "exampleAppRuleSample": "為單一應用程式或網站自訂指令、語言或僅複製。",
+        "examplePersonalSample": "「我晚 5 分鐘到喔，馬上來」",
+        "exampleWorkSample": "「我會晚 5 分鐘到，馬上就來！」"
+      },
+      "dictionary": {
+        "navLabel": "記住人名與術語",
+        "title": "教它記住人名和專業術語",
+        "description": "加入人名、縮寫與專業術語，讓 OpenWhispr 每次都依你的寫法準確輸出。",
+        "exampleBefore": "Open Whisper",
+        "cleanupTip": "提示：開啟聽寫清理後，字典效果最佳。",
+        "cleanupTipAction": "設定清理",
+        "action": "開啟字典"
+      },
+      "snippets": {
+        "navLabel": "告別重複輸入",
+        "title": "不必再一再重複同樣的話",
+        "description": "說出簡短詞語，OpenWhispr 就會貼上完整內容——連結、簽名檔或常用的範本。",
+        "exampleTriggerLabel": "當你說出",
+        "exampleOutput": "貼上你的專屬推薦連結（還能獲得一個月免費）",
+        "exampleOutputSignoff": "祝好，[你的名字]",
+        "action": "開啟片段"
+      },
+      "translation": {
+        "navLabel": "邊說邊翻譯",
+        "title": "邊說邊翻譯",
+        "description": "用一種語言說，直接貼出另一種語言。選好目標語言並設定快捷鍵，需要時隨時使用。",
+        "targetLabel": "目標語言",
+        "targetDescription": "使用翻譯快捷鍵時貼上的語言。",
+        "enableAction": "啟用翻譯",
+        "savedAction": "已啟用翻譯",
+        "moreOptions": "所有翻譯設定",
+        "enabledToast": "已啟用即時聽寫翻譯",
+        "shortcutHint": "請在上方設定翻譯快捷鍵以完成此步驟。"
+      },
+      "transforms": {
+        "navLabel": "一鍵修改選取文字",
+        "title": "一個快捷鍵修好任何文字",
+        "description": "在任何應用程式中選取文字並按下快捷鍵，就能潤飾精簡或執行你的自訂指令。",
+        "action": "開啟改寫"
+      },
+      "screenContext": {
+        "navLabel": "詢問螢幕上的內容",
+        "title": "直接詢問螢幕上顯示的內容",
+        "description": "呼叫內建助理時讓它看見目前畫面，不必複製貼上就能直接提問或回覆。OpenWhispr 只會在你觸發助理時擷取一次畫面，絕不會將圖片存入磁碟或歷史紀錄。",
+        "action": "啟用螢幕內容",
+        "enabledLabel": "已啟用螢幕內容",
+        "enabledToast": "已為語音助理啟用螢幕內容",
+        "disableAction": "關閉",
+        "disabledToast": "已關閉螢幕內容感知",
+        "annotateTitle": "在螢幕上圈選並傳送",
+        "annotateDescription": "按下快捷鍵，邊說邊圈出螢幕內容，直接傳給你的 AI 工具。",
+        "annotateShortcutLabel": "螢幕標註快捷鍵",
+        "annotateMoreOptions": "所有標註設定"
+      },
+      "skills": {
+        "navLabel": "教助理固定流程",
+        "title": "教助理處理可重複的任務",
+        "description": "儲存逐步指令讓內建助理隨時套用——例如每次都以相同格式撰寫會議追蹤或整理結論。",
+        "action": "開啟代理技能"
+      }
+    },
+    "prereq": {
+      "neededSrLabel": "需要設定",
+      "cleanupOffTitle": "聽寫清理未開啟",
+      "cleanupOffBody": "開啟聽寫清理後，語氣與風格及應用程式規則才能生效。",
+      "turnOnCleanup": "開啟聽寫清理",
+      "cleanupEnabledToast": "已開啟聽寫清理",
+      "agentOffTitle": "語音助理未開啟",
+      "agentOffBody": "開啟語音助理以使用代理技能與螢幕內容。",
+      "turnOnAgent": "開啟語音助理",
+      "agentEnabledToast": "已開啟語音助理",
+      "managedErrorTitle": "組織 AI 路由無法使用",
+      "managedErrorBody": "無法載入組織管理的 AI 模型。請檢查語言模型設定或聯絡管理員。",
+      "needsVisionTitle": "需要支援視覺的模型",
+      "needsVisionBody": "螢幕內容需要能辨識圖片的模型。請切換至 OpenWhispr Cloud，或在語言模型設定中設定支援視覺的供應商。",
+      "needsVisionBodyNoCloud": "螢幕內容需要支援視覺的供應商，請在語言模型設定中進行設定。",
+      "missingCleanupModelTitle": "下載清理模型",
+      "missingCleanupModelBody": "請為這台電腦下載建議的本機清理模型，或切換至 OpenWhispr Cloud。",
+      "missingAssistantModelTitle": "下載助理模型",
+      "missingAssistantModelBody": "這項功能需要通用語言模型。請為這台電腦下載建議的本機模型，或切換至 OpenWhispr Cloud。",
+      "cleanupOnlyTitle": "需要通用語言模型",
+      "cleanupOnlyBody": "你目前的本機模型僅能處理聽寫清理。請下載建議的通用模型，或切換至 OpenWhispr Cloud。",
+      "activateDownloaded": "使用 {{model}}",
+      "downloadRecommended": "下載 {{model}} ({{size}})",
+      "downloadingModel": "正在下載 {{model}}…",
+      "useCloud": "使用 OpenWhispr Cloud",
+      "openModelSettings": "開啟語言模型設定",
+      "modelReadyToast": "模型已就緒並啟用",
+      "switchedToCloudToast": "AI 處理已切換至 OpenWhispr Cloud",
+      "machineTooSmallTitle": "此電腦無法執行該本機模型",
+      "machineTooSmallBody": "{{model}} 所需記憶體超過此電腦可用容量。請改用 OpenWhispr Cloud 或連接 API 金鑰。",
+      "machineTooSmallBodyNoCloud": "{{model}} 所需記憶體超過此電腦可用容量。請在語言模型設定中選擇其他模型。",
+      "machineTooSlowTitle": "此本機模型在這台電腦上執行過慢",
+      "machineTooSlowBody": "{{model}} 對這台電腦負載過高，無法流暢執行。請改用 OpenWhispr Cloud 或連接 API 金鑰。",
+      "machineTooSlowBodyNoCloud": "{{model}} 對這台電腦負載過高，無法流暢執行。請在語言模型設定中選擇其他模型。",
+      "signInTitle": "登入以使用 OpenWhispr Cloud",
+      "signInBody": "你的 AI 設定為 OpenWhispr Cloud。請先登入，或選擇本機模型或 API 模型。",
+      "signInAction": "開啟個人資料設定",
+      "configureModelTitle": "設定 AI 模型",
+      "configureModelBody": "請在語言模型設定中選擇雲端、API 金鑰或本機模型以使用此功能。",
+      "cleanupOnlyBodyNoCloud": "你目前的本機模型僅能處理聽寫清理。請為這台電腦下載建議的通用模型。",
+      "missingCleanupModelBodyNoCloud": "請為這台電腦下載建議的本機清理模型。",
+      "missingAssistantModelBodyNoCloud": "這項功能需要通用語言模型。請為這台電腦下載建議的本機模型。"
+    },
+    "coach": {
+      "nextStep": "下一步",
+      "allDone": "全部完成",
+      "toneStyle": {
+        "prompt": "在上方開啟語氣與風格，或新增一條應用程式/網站規則。",
+        "done": "語氣與風格已儲存，隨時可在此調整。"
+      },
+      "dictionary": {
+        "prompt": "試著在上方輸入你的名字或公司名稱，然後點擊新增。",
+        "done": "詞彙已新增！隨時可在字典中管理。",
+        "promptWithName": "試著在上方輸入你的名字（「{{name}}」），然後點擊新增。"
+      },
+      "snippets": {
+        "prompt": "點擊上方「建立片段」，再選擇預設範本或自行撰寫。",
+        "done": "片段已儲存！隨時可在此管理語音片段。"
+      },
+      "transforms": {
+        "prompt": "點選上方任一改寫的「新增快捷鍵」，錄製快捷鍵後儲存。",
+        "done": "快捷鍵已儲存！隨時可在此管理改寫。",
+        "promptWayland": "在上方建立自訂改寫，再於你的合成器中綁定對應指令。"
+      },
+      "skills": {
+        "prompt": "在上方加入一個推薦技能，搭配語音助理使用。",
+        "done": "技能已安裝！快在語音助理或聊天中試用看看。"
+      },
+      "hideTip": "隱藏提示"
+    },
+    "undo": "復原",
+    "dismissedToastTitle": "已隱藏指南",
+    "dismissedToastDescription": "你隨時可以在「說明」中重新開啟「探索 OpenWhispr」。",
+    "status": {
+      "done": "已完成",
+      "skipped": "已略過"
     }
   },
   "annotate": {

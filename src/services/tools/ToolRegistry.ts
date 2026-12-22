@@ -15,6 +15,8 @@ export interface CompletedActionOutcome {
   status: "sent" | "unknown" | "draft_opened";
   url?: string;
   reference?: string;
+  destination?: string;
+  chosenOnCard?: boolean;
 }
 
 /**

@@ -25,7 +25,8 @@ export type ControlPanelView =
   | "upload"
   | VocabularyView
   | "toneStyle"
-  | "integrations";
+  | "integrations"
+  | "finish-setup";
 
 export interface ControlPanelNavItem {
   id: ControlPanelView;

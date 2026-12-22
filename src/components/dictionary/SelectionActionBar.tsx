@@ -23,15 +23,17 @@ interface SelectionActionBarProps {
   // While a Hide for me is in flight, so a second click doesn't send it again.
   hideBusy?: boolean;
   onDeleteForEveryone?: () => void;
+  // Shifts the bar upward while the Explore OpenWhispr coach bar is shown below.
+  lifted?: boolean;
   // The bottom padding the list needs while the bar floats over it: the bar
   // plus 8px on each side, so it never covers the last row.
   onClearanceChange?: (clearance: number) => void;
 }
 
 const QUIET_BUTTON_CLASS =
-  "rounded-[5px] px-1 text-[11px] text-surface-primary/70 transition-colors enabled:hover:text-surface-primary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface-primary/40";
+  "rounded-[5px] px-1.5 py-0.5 text-[11px] text-secondary transition-colors enabled:hover:bg-state-hover enabled:hover:text-primary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30";
 const SOLID_BUTTON_CLASS =
-  "flex h-6 items-center gap-1 rounded-md bg-surface-primary px-2.5 text-[11px] font-medium transition-colors hover:bg-surface-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface-primary/40";
+  "flex h-6 items-center gap-1 rounded-md px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/40 focus-visible:ring-offset-1";
 
 function QuietButton({
   onClick,
@@ -71,6 +73,7 @@ export function SelectionActionBar({
   onHide,
   hideBusy = false,
   onDeleteForEveryone,
+  lifted = false,
   onClearanceChange,
 }: SelectionActionBarProps): ReactElement {
   const { t } = useTranslation();
@@ -95,7 +98,10 @@ export function SelectionActionBar({
       // Pulled up across the column's 12px gap so it floats inside the list's
       // clearance, 8px above the list's bottom edge.
       style={{ marginTop: -(height + 20) }}
-      className="sticky bottom-3 z-20 flex min-h-10 w-[min(100%,40rem)] flex-wrap items-center justify-between gap-x-3 gap-y-1 self-center rounded-lg bg-text-primary py-1.5 ps-3 pe-2 text-surface-primary shadow-lg animate-in fade-in-0 slide-in-from-bottom-2"
+      className={cn(
+        "sticky z-20 flex min-h-10 w-[min(100%,40rem)] flex-wrap items-center justify-between gap-x-3 gap-y-1 self-center rounded-xl border border-default bg-surface-primary py-1.5 ps-3.5 pe-2 text-primary shadow-lg dark:border-hover dark:bg-surface-secondary animate-in fade-in-0 slide-in-from-bottom-2",
+        lifted ? "bottom-20" : "bottom-3"
+      )}
     >
       <span className="flex min-w-0 items-center gap-1.5 text-[11px]">
         <span aria-live="polite" className="shrink-0 font-medium tabular-nums">
@@ -103,7 +109,7 @@ export function SelectionActionBar({
         </span>
         {!allShownSelected && total > 0 && (
           <>
-            <span aria-hidden="true" className="text-surface-primary/40">
+            <span aria-hidden="true" className="text-secondary/50">
               ·
             </span>
             <span className="truncate">
@@ -114,14 +120,19 @@ export function SelectionActionBar({
           </>
         )}
       </span>
-      <span className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1">
+      <span className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
         {onHide && (
           <QuietButton onClick={onHide} disabled={hideBusy}>
             {t("dictionary.shared.actions.hide")}
           </QuietButton>
         )}
         {onDelete && (
-          <QuietButton onClick={onDelete}>{t("dictionary.shared.actions.delete")}</QuietButton>
+          <QuietButton
+            onClick={onDelete}
+            className="text-red enabled:hover:bg-red-surface enabled:hover:text-red"
+          >
+            {t("dictionary.shared.actions.delete")}
+          </QuietButton>
         )}
         {onShare && (
           <button
@@ -129,7 +140,10 @@ export function SelectionActionBar({
             aria-haspopup="dialog"
             aria-expanded={shareOpen}
             onClick={(event) => onShare(event.currentTarget)}
-            className={cn(SOLID_BUTTON_CLASS, "text-primary")}
+            className={cn(
+              SOLID_BUTTON_CLASS,
+              "bg-brand-solid text-on-solid hover:bg-brand-solid/90"
+            )}
           >
             {t("dictionary.shared.selection.shareWith")}
             <ChevronDown size={11} />
@@ -139,7 +153,10 @@ export function SelectionActionBar({
           <button
             type="button"
             onClick={onDeleteForEveryone}
-            className={cn(SOLID_BUTTON_CLASS, "text-red")}
+            className={cn(
+              SOLID_BUTTON_CLASS,
+              "border border-red bg-red-surface text-red hover:border-red-solid hover:bg-red-solid hover:text-on-solid"
+            )}
           >
             {t("dictionary.shared.actions.deleteForEveryone")}
           </button>

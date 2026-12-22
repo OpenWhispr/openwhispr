@@ -317,6 +317,30 @@ private extension KeyboardViewController {
     showAgentReviewCard(AgentResult(versions: ["Hi"], activeIndex: 0, sessionId: "s", jobId: "j", updatedAtMs: nil))
   }
   func touchTestRegenerate() { enterAgentRegenerating(minUpdatedAtMs: 0) }
+  /// The answer card: Copy as the main action with Insert beside the pager, per version, and
+  /// the capsule back after a note that was still up when the card was hidden.
+  func checkAnswerCard(_ checks: inout TouchChecks) {
+    showAgentReviewCard(AgentResult(
+      versions: ["At 2 PM.", "My next meeting is at 2."], activeIndex: 0, sessionId: "s", jobId: "j",
+      updatedAtMs: nil, dispositions: ["answer", "draft"]))
+    checks.check("answer card: main action copies, insert sits in the bottom bar",
+      agentReviewInsertButton.accessibilityLabel == "Copy" && !agentReviewAnswerInsertButton.isHidden)
+    selectAgentVersion(1)
+    checks.check("answer card: a draft version keeps insert as the main action",
+      agentReviewInsertButton.accessibilityLabel == "Insert" && agentReviewAnswerInsertButton.isHidden)
+    selectAgentVersion(0)
+    flashAgentReviewNote("Copied")
+    enterAgentRegenerating(minUpdatedAtMs: 0)
+    stopWaitingForAgentResult()
+    restoreAgentReviewCard()
+    checks.check("answer card: a note up when the card was hidden is gone when it returns",
+      agentReviewHeaderLabel.isHidden && !agentReviewFollowUpButton.isHidden
+        && agentReviewInsertButton.accessibilityLabel == "Copy")
+    showAgentReviewCard(AgentResult(versions: ["Hi"], activeIndex: 0, sessionId: "s", jobId: "j", updatedAtMs: nil))
+    checks.check("answer card: a later card without dispositions is a draft",
+      agentReviewInsertButton.accessibilityLabel == "Insert" && agentReviewAnswerInsertButton.isHidden)
+    hideAgentReviewCard()
+  }
   func checkRegenerateResume(_ checks: inout TouchChecks) {
     guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
       checks.check("regenerate: the App Group suite opens", false)
@@ -2786,6 +2810,7 @@ private extension KeyboardViewController {
     checks.check("app review card: not clobbered by direct result",
       keyboard.isAgentReviewShown && !keyboard.isDirectReview && keyboard.agentReviewTextView.text == "Hi")
     keyboard.handleAgentReviewDismissTapped()
+    keyboard.checkAnswerCard(&checks)
 
     direct.assistantResult = result
     direct.onAssistantResult?(result)

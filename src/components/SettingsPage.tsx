@@ -611,6 +611,7 @@ export default function SettingsPage({
   const registryVersion = useRegistryVersion();
   const navigationSection = useStore(navigation, (state) => state.section ?? "general");
   const openVocabulary = useStore(navigation, (state) => state.openVocabulary);
+  const openExploreGuide = useStore(navigation, (state) => state.openExploreGuide) ?? undefined;
   const activeSection = shownSection ?? navigationSection;
   // Stable children still isolate hidden panels from unrelated page renders.
   const speechPanels = useMemo(
@@ -1960,7 +1961,7 @@ export default function SettingsPage({
         return <WorkspaceDeveloperSection />;
 
       case "help":
-        return <HelpSection />;
+        return <HelpSection onOpenExploreGuide={openExploreGuide} />;
 
       case "toneStyle":
         return (

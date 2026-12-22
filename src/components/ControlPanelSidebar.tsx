@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useStore } from "zustand";
-import { Gift, Lock, Settings, ShieldCheck, HelpCircle, Star, X, Zap } from "./icons";
+import { Gift, Lock, Settings, ShieldCheck, HelpCircle, Sparkles, Star, X, Zap } from "./icons";
 import logoIcon from "../assets/icon.png";
 import githubMark from "../assets/icons/github.svg";
 import { useTranslation } from "react-i18next";
@@ -42,6 +42,11 @@ interface ControlPanelSidebarProps {
   joinableCount?: number;
   actionableJoinableCount?: number;
   onOpenJoinWorkspaces?: () => void;
+  finishSetup?: {
+    resolvedCount: number;
+    totalCount: number;
+    hasOpened: boolean;
+  };
 }
 
 export default function ControlPanelSidebar({
@@ -61,6 +66,7 @@ export default function ControlPanelSidebar({
   joinableCount = 0,
   actionableJoinableCount = 0,
   onOpenJoinWorkspaces,
+  finishSetup,
 }: ControlPanelSidebarProps) {
   const { t } = useTranslation();
   // Subscribed here, not in ControlPanel, so opening Settings re-renders only the sidebar.
@@ -137,6 +143,70 @@ export default function ControlPanelSidebar({
               </button>
             );
           })}
+
+          {finishSetup && finishSetup.totalCount > 0 && (
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => onViewChange("finish-setup")}
+                aria-current={activeView === "finish-setup" ? "page" : undefined}
+                className={cn(
+                  "group flex w-full flex-col gap-1.5 rounded-xl border px-2.5 py-2 text-start outline-none transition-colors duration-150",
+                  "focus-visible:ring-1 focus-visible:ring-brand-solid/40",
+                  activeView === "finish-setup"
+                    ? "border-transparent bg-brand-solid/10 text-primary dark:bg-brand-solid/14"
+                    : finishSetup.hasOpened
+                      ? "border-transparent bg-transparent text-primary/90 hover:bg-text-primary/4 active:bg-text-primary/6"
+                      : "border-brand-solid/30 bg-brand-solid/12 text-brand hover:bg-brand-solid/18 dark:border-brand-solid/35 dark:bg-brand-solid/16 dark:hover:bg-brand-solid/22"
+                )}
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Sparkles
+                    size={14}
+                    aria-hidden="true"
+                    className={cn(
+                      "shrink-0 transition-colors duration-150",
+                      activeView === "finish-setup" || !finishSetup.hasOpened
+                        ? "text-brand-solid"
+                        : "text-primary/70 group-hover:text-primary/90 dark:text-primary/65 dark:group-hover:text-primary/85"
+                    )}
+                  />
+                  <span
+                    className={cn(
+                      "text-xs leading-snug transition-colors duration-150",
+                      activeView === "finish-setup" || !finishSetup.hasOpened
+                        ? "font-medium text-primary"
+                        : "font-normal text-primary/90 group-hover:text-primary dark:text-primary/85"
+                    )}
+                  >
+                    {t("finishSetup.title")}
+                  </span>
+                </span>
+                <span className="sr-only">
+                  {t("finishSetup.progressCount", {
+                    done: finishSetup.resolvedCount,
+                    total: finishSetup.totalCount,
+                  })}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "block h-1 w-full overflow-hidden rounded-full",
+                    activeView === "finish-setup" || !finishSetup.hasOpened
+                      ? "bg-brand-solid/20"
+                      : "bg-surface-tertiary"
+                  )}
+                >
+                  <span
+                    className="block h-full rounded-full bg-brand-solid transition-all duration-300"
+                    style={{
+                      width: `${Math.round((finishSetup.resolvedCount / finishSetup.totalCount) * 100)}%`,
+                    }}
+                  />
+                </span>
+              </button>
+            </div>
+          )}
         </nav>
 
         <div className="flex-1" />

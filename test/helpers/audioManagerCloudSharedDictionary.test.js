@@ -6,7 +6,7 @@ const RAW = "um so can you uh send me the report by friday";
 const CLEAN = "Can you send me the report by Friday?";
 
 // Every /api/reason cleanup the dictation pipeline sends carries personal words
-// and snippet triggers in customDictionary as before, and teammates' words in
+// (without snippet triggers) in customDictionary, and teammates' words in
 // sharedDictionary, left out when there are none.
 test("Cloud cleanup sends shared words in sharedDictionary on every dictation route", async (t) => {
   const { window } = installBrowserGlobals(t, { window: { dispatchEvent() {} } });
@@ -109,13 +109,13 @@ test("Cloud cleanup sends shared words in sharedDictionary on every dictation ro
       requests.length = 0;
       await runRoute(route);
       assert.equal(requests.length, 1);
-      assert.deepEqual(requests[0].customDictionary, ["Piha", "my sig"]);
+      assert.deepEqual(requests[0].customDictionary, ["Piha"]);
       assert.deepEqual(requests[0].sharedDictionary, ["Kube", "Acme"]);
 
       useSettingsStore.setState({ ...base, sharedDictionaryHints: { space: [], workspace: [] } });
       requests.length = 0;
       await runRoute(route);
-      assert.deepEqual(requests[0].customDictionary, ["Piha", "my sig"]);
+      assert.deepEqual(requests[0].customDictionary, ["Piha"]);
       assert.equal(Object.hasOwn(requests[0], "sharedDictionary"), false);
     });
   }

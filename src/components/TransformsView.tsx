@@ -34,6 +34,7 @@ import {
 import { PAGE_CONTENT_WIDTH_CLASS } from "./ui/pageWidth";
 import { CARD_SURFACE_CLASS } from "./ui/surfaces";
 import { cn } from "./lib/utils";
+import GuidedTapBeacon from "./finishSetup/GuidedTapBeacon";
 import { useDialogs } from "../hooks/useDialogs";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
 import { useScreenRecordingPermission } from "../hooks/useScreenRecordingPermission";
@@ -60,6 +61,8 @@ import { getCachedPlatform } from "../utils/platform";
 
 interface TransformsViewProps {
   onOpenCleanupSettings: () => void;
+  /** Highlights the Add shortcut action when arriving from Explore OpenWhispr. */
+  guided?: boolean;
 }
 
 interface TransformDraft {
@@ -99,6 +102,7 @@ const keepNextFocus = ({ relatedTarget }: FocusEvent<HTMLDivElement>) => {
 
 export default function TransformsView({
   onOpenCleanupSettings,
+  guided = false,
 }: TransformsViewProps): ReactElement {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -157,6 +161,7 @@ export default function TransformsView({
   // compositor binding) can invoke a transform.
   const hasShortcut = Object.keys(transformHotkeys).length > 0;
   const hasTransformAccess = hasShortcut || (showWaylandManualSetup && customTransforms.length > 0);
+  const guidedNeedsCompletion = guided && !hasTransformAccess;
   const atTransformCap = customTransforms.length >= MAX_CUSTOM_TRANSFORMS;
 
   const presetName = (preset: (typeof TRANSFORM_PRESETS)[number]) =>
@@ -286,6 +291,8 @@ export default function TransformsView({
   };
 
   const isBusy = committingId !== null;
+  const canSaveEditor =
+    !isBusy && editor.name.trim().length > 0 && editor.instructions.trim().length > 0;
   const instructionsLength = editor.instructions.length;
 
   return (
@@ -368,16 +375,20 @@ export default function TransformsView({
               {t("transforms.editor.templatesLabel")}
             </p>
             <div className="flex flex-wrap justify-center gap-1.5">
-              {TRANSFORM_PRESETS.map((preset) => (
+              {TRANSFORM_PRESETS.map((preset, index) => (
                 <Button
                   key={preset.id}
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-7 rounded-full px-3 text-xs font-normal"
+                  className={cn(
+                    "relative h-7 rounded-full px-3 text-xs font-normal",
+                    guidedNeedsCompletion && index === 0 && "border-brand-solid/70"
+                  )}
                   onClick={() => openEditor(draftFromPreset(preset))}
                 >
                   {presetName(preset)}
+                  {guidedNeedsCompletion && index === 0 && <GuidedTapBeacon />}
                 </Button>
               ))}
             </div>
@@ -385,88 +396,116 @@ export default function TransformsView({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-          {cards.map(({ item, name, description, respectToneStyle }) => {
-            const hotkey = transformHotkeys[item.id] || "";
-            return (
-              <div
-                key={item.id}
-                className={cn(
-                  CARD_SURFACE_CLASS,
-                  "flex flex-col justify-between gap-4 rounded-xl p-4 shadow-sm"
-                )}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Wand2 size={14} className="shrink-0 text-brand-solid" />
-                      <h3
-                        dir="auto"
-                        className="min-w-0 truncate text-[14px] font-medium! tracking-normal! text-primary"
-                      >
-                        {name}
-                      </h3>
+          {(() => {
+            const firstWithoutShortcutIndex = cards.findIndex(
+              (entry) => !(transformHotkeys[entry.item.id] || "")
+            );
+            const guidedCardIndex = firstWithoutShortcutIndex >= 0 ? firstWithoutShortcutIndex : 0;
+            return cards.map(({ item, name, description, respectToneStyle }, index) => {
+              const hotkey = transformHotkeys[item.id] || "";
+              const openThisEditor = () =>
+                openEditor({
+                  id: item.id,
+                  isNew: false,
+                  name,
+                  instructions: item.instructions,
+                  respectToneStyle,
+                  hotkey,
+                  presetId: item.presetId,
+                });
+              const highlightAddShortcut = guidedNeedsCompletion && index === guidedCardIndex;
+              return (
+                <div
+                  key={item.id}
+                  className={cn(
+                    CARD_SURFACE_CLASS,
+                    "flex flex-col justify-between gap-4 rounded-xl p-4 shadow-sm"
+                  )}
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Wand2 size={14} className="shrink-0 text-brand-solid" />
+                        <h3
+                          dir="auto"
+                          className="min-w-0 truncate text-[14px] font-medium! tracking-normal! text-primary"
+                        >
+                          {name}
+                        </h3>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          aria-label={t("transforms.editAction", { name })}
+                          onClick={openThisEditor}
+                          className="grid size-6 place-items-center rounded-md text-primary/45 transition-colors hover:bg-text-primary/5 hover:text-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          aria-label={t("transforms.deleteAction", { name })}
+                          onClick={() => {
+                            setDeleteTarget({ id: item.id, name });
+                            setDeleteOpen(true);
+                          }}
+                          className="grid size-6 place-items-center rounded-md text-primary/45 transition-colors hover:bg-red-solid/10 hover:text-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-0.5">
+
+                    <p
+                      dir="auto"
+                      className="line-clamp-3 text-xs leading-relaxed text-secondary whitespace-pre-wrap break-words"
+                    >
+                      {description}
+                    </p>
+                  </div>
+
+                  <div className="flex min-h-6 items-center justify-between gap-3 text-[11px] text-secondary">
+                    {hotkey ? (
                       <button
                         type="button"
                         disabled={isBusy}
                         aria-label={t("transforms.editAction", { name })}
-                        onClick={() =>
-                          openEditor({
-                            id: item.id,
-                            isNew: false,
-                            name,
-                            instructions: item.instructions,
-                            respectToneStyle,
-                            hotkey,
-                            presetId: item.presetId,
-                          })
-                        }
-                        className="grid size-6 place-items-center rounded-md text-primary/45 transition-colors hover:bg-text-primary/5 hover:text-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50"
+                        onClick={openThisEditor}
+                        className="truncate rounded-md border border-default bg-surface-secondary px-2 py-0.5 font-sans transition-colors hover:border-brand-solid/40 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50"
                       >
-                        <Pencil size={13} />
+                        <kbd dir="ltr" className="font-sans">
+                          {formatHotkeyListLabel(hotkey)}
+                        </kbd>
                       </button>
+                    ) : !showWaylandManualSetup ? (
                       <button
                         type="button"
                         disabled={isBusy}
-                        aria-label={t("transforms.deleteAction", { name })}
-                        onClick={() => {
-                          setDeleteTarget({ id: item.id, name });
-                          setDeleteOpen(true);
-                        }}
-                        className="grid size-6 place-items-center rounded-md text-primary/45 transition-colors hover:bg-red-solid/10 hover:text-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50"
+                        onClick={openThisEditor}
+                        className={cn(
+                          "relative inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50",
+                          highlightAddShortcut
+                            ? "border-brand-solid/70 bg-brand-solid/10 text-brand"
+                            : "border-default/80 bg-surface-secondary/70 text-secondary hover:border-brand-solid/40 hover:text-primary"
+                        )}
                       >
-                        <Trash2 size={13} />
+                        <Plus size={11} aria-hidden="true" />
+                        {t("transforms.addShortcut")}
+                        {highlightAddShortcut && <GuidedTapBeacon />}
                       </button>
-                    </div>
+                    ) : (
+                      <span />
+                    )}
+                    {respectToneStyle && followsToneStyle && (
+                      <span className="truncate">{t("transforms.usesToneStyle")}</span>
+                    )}
                   </div>
-
-                  <p
-                    dir="auto"
-                    className="line-clamp-3 text-xs leading-relaxed text-secondary whitespace-pre-wrap break-words"
-                  >
-                    {description}
-                  </p>
                 </div>
-
-                <div className="flex min-h-5 items-center justify-between gap-3 text-[11px] text-secondary">
-                  {hotkey ? (
-                    <kbd
-                      dir="ltr"
-                      className="truncate rounded-md border border-default bg-surface-secondary px-2 py-0.5 font-sans"
-                    >
-                      {formatHotkeyListLabel(hotkey)}
-                    </kbd>
-                  ) : (
-                    <span>{!showWaylandManualSetup && t("transforms.noShortcut")}</span>
-                  )}
-                  {respectToneStyle && followsToneStyle && (
-                    <span className="truncate">{t("transforms.usesToneStyle")}</span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+              );
+            });
+          })()}
 
           {!atTransformCap && (
             <button
@@ -532,7 +571,7 @@ export default function TransformsView({
                 <Input
                   id="transform-name"
                   dir="auto"
-                  autoFocus
+                  autoFocus={editor.isNew}
                   maxLength={MAX_TRANSFORM_NAME_LENGTH}
                   value={editor.name}
                   onChange={(e) =>
@@ -586,15 +625,20 @@ export default function TransformsView({
                 <span className="block text-xs font-medium text-secondary dark:text-primary">
                   {t("transforms.shortcutLabel")}
                 </span>
-                <HotkeyListInput
-                  ariaLabel={t("transforms.shortcutLabel")}
-                  value={editor.hotkey}
-                  onChange={(hotkey) => setEditor((draft) => ({ ...draft, hotkey }))}
-                  onClear={() => setEditor((draft) => ({ ...draft, hotkey: "" }))}
-                  validate={validateHotkey}
-                  disabled={isBusy}
-                  maxHotkeys={1}
-                />
+                <div className="relative rounded-lg">
+                  <HotkeyListInput
+                    ariaLabel={t("transforms.shortcutLabel")}
+                    value={editor.hotkey}
+                    onChange={(hotkey) => setEditor((draft) => ({ ...draft, hotkey }))}
+                    onClear={() => setEditor((draft) => ({ ...draft, hotkey: "" }))}
+                    validate={validateHotkey}
+                    disabled={isBusy}
+                    maxHotkeys={1}
+                  />
+                  {guidedNeedsCompletion && !showWaylandManualSetup && !editor.hotkey.trim() && (
+                    <GuidedTapBeacon />
+                  )}
+                </div>
                 {showWaylandManualSetup && (
                   <CopyableCommand command={buildTransformBindCommand(editor.id)} />
                 )}
@@ -621,7 +665,7 @@ export default function TransformsView({
               </div>
             </div>
 
-            <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 border-t border-default/60 bg-surface-secondary/40 px-6 py-3.5">
+            <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 border-t border-default/60 bg-surface-secondary/40 px-6 py-4">
               <Button
                 type="button"
                 variant="ghost"
@@ -631,12 +675,13 @@ export default function TransformsView({
               >
                 {t("common.cancel")}
               </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={isBusy || !editor.name.trim() || !editor.instructions.trim()}
-              >
+              <Button type="submit" size="sm" disabled={!canSaveEditor} className="relative">
                 {t(editor.isNew ? "common.create" : "common.save")}
+                {guidedNeedsCompletion &&
+                  canSaveEditor &&
+                  (showWaylandManualSetup || editor.hotkey.trim().length > 0) && (
+                    <GuidedTapBeacon />
+                  )}
               </Button>
             </DialogFooter>
           </form>

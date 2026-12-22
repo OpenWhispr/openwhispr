@@ -12,6 +12,8 @@ import { API_ENDPOINTS, TOKEN_LIMITS, buildApiUrl, ensureV1Suffix } from "../con
 import { resolveRetiredCloudModel } from "../config/retiredCloudModelPolicy.js";
 import logger from "../utils/logger";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
+import { getCleanupPromptProfile } from "../config/cleanupPromptProfiles";
+import { getCleanupValidationDictionaryLists } from "../utils/snippets";
 import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
 import { getSettings, isCloudCleanupMode, waitForSecretPublication } from "../stores/settingsStore";
 import {
@@ -704,6 +706,30 @@ class ReasoningService extends BaseReasoningService {
       throw new Error(`Unsupported reasoning provider: ${providerId}`);
     }
 
+    const localProfile =
+      !managed.isManaged && providerId === "local"
+        ? getCleanupPromptProfile(trimmedModel, {
+            ...dispatchConfig,
+            hasCustomCleanupPrompt: hasEffectiveCustomCleanupPrompt(
+              dispatchConfig,
+              settings.customPrompts.cleanup
+            ),
+          })
+        : null;
+    // Skip dictionary-run validation when the prompt didn't carry dictionary
+    // suffixes (e.g. S1-mini) or when Chinese script conversion intentionally
+    // rewrites Simplified <-> Traditional codepoints across the transcript.
+    const profileSkipsDictionary =
+      Boolean(localProfile && !localProfile.appendsCleanupSuffixes) &&
+      !dispatchConfig.toneStyle?.fromAppRule;
+    const cleanupDictionaryLists =
+      validateCleanup && !dispatchConfig.cleanupScript && !profileSkipsDictionary
+        ? getCleanupValidationDictionaryLists(
+            this.getCustomDictionary(dispatchConfig.extraDictionaryWords),
+            settings
+          )
+        : undefined;
+
     const startTime = Date.now();
     const requestId = dispatchConfig.requestId ?? crypto.randomUUID();
     const release = requestSignal(requestId) ? () => {} : trackRequest(requestId);
@@ -726,7 +752,9 @@ class ReasoningService extends BaseReasoningService {
       });
       assertStillAllowed();
       if (isRequestCancelled(requestId)) throw requestCancelledError();
-      if (validateCleanup) assertValidCleanupOutput(text, result);
+      if (validateCleanup) {
+        assertValidCleanupOutput(text, result, { dictionaryLists: cleanupDictionaryLists });
+      }
       if (dispatchConfig.cleanupScript && cleanupApplied && result.trim()) onScriptHandled?.();
 
       logger.logReasoning("PROVIDER_SUCCESS", {
@@ -1145,6 +1173,8 @@ class ReasoningService extends BaseReasoningService {
       systemPrompt: string;
       /** Images tools attach mid-turn; read before every step. */
       stepImages?: readonly ChatImageAttachment[];
+      /** Rechecked before each step so mid-turn opt-out or policy revocation stops resending images. */
+      allowStepImages?: () => boolean;
       /** Whether a final answer claims an action no tool call in its turn did. */
       isUnbackedClaim?: (text: string) => boolean;
     },
@@ -1384,7 +1414,7 @@ class ReasoningService extends BaseReasoningService {
           prepareStep: ({ messages }) => ({
             messages: withStepImages(
               keepTranscriptHistory ? messages : compactTranscriptHistory(messages),
-              config.stepImages,
+              config.allowStepImages?.() === false ? undefined : config.stepImages,
               imagesShownAt
             ),
           }),
@@ -1733,6 +1763,60 @@ class ReasoningService extends BaseReasoningService {
     })();
 
     return { stream: generator, wasCancelled: () => cancelled };
+  }
+
+  /** One Cloud request about a screenshot, with no tools: the vision chain's answer as text. */
+  async askAboutScreen(
+    question: string,
+    screenContext: { data: string; mediaType: string },
+    systemPrompt: string,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const { controller, release } = this.createStreamOperation(signal);
+    try {
+      const { stream } = this.streamFromIPC(
+        [{ role: "user", content: question }],
+        { systemPrompt, screenContext },
+        controller.signal
+      );
+      let answer = "";
+      for await (const ev of stream) if (ev.type === "content") answer += ev.text as string;
+      return answer;
+    } finally {
+      release();
+    }
+  }
+
+  async askAboutScreenWithModel(
+    question: string,
+    screenContext: { data: string; mediaType: string },
+    systemPrompt: string,
+    model: string,
+    config: ReasoningConfig,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const messages = [
+      { role: "system", content: systemPrompt },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: question },
+          { type: "image", image: screenContext.data, mediaType: screenContext.mediaType },
+        ],
+      },
+    ];
+    let answer = "";
+    for await (const chunk of this.processTextStreamingAI(
+      messages,
+      model,
+      config.provider || "",
+      { ...config, systemPrompt },
+      undefined,
+      signal
+    )) {
+      if (chunk.type === "content") answer += chunk.text;
+    }
+    return answer;
   }
 
   async *processTextStreamingCloud(
