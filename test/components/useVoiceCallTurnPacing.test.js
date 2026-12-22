@@ -196,6 +196,10 @@ test("useVoiceCall enforces post-tool filler grace, recovers cleanly from coughs
   const { happyWindow, audioStats } = installHappyDomAndWebAudio(t);
   const { createRoot } = require("react-dom/client");
   const { useVoiceCall } = require("../../src/components/agent/useVoiceCall.ts");
+  const turnTimings = [];
+  t.mock.method(require("../../src/utils/logger").default, "info", (message, data) => {
+    if (message === "Voice call turn") turnTimings.push(data);
+  });
 
   const listeners = new Set();
   const emitVoiceEvent = (event) => {
@@ -430,6 +434,9 @@ test("useVoiceCall enforces post-tool filler grace, recovers cleanly from coughs
   });
   await actWait(TEST_FILLER_GRACE_MS + 30);
   assert.deepEqual(spokenTexts, ["46."], "fast tool answer skipped filler");
+  const fast = turnTimings.at(-1);
+  assert.ok(Number.isFinite(fast.userStopToFirstTextMs));
+  assert.ok(fast.userStopToFirstTextMs <= fast.userStopToFirstAudioMs);
   spokenTexts.length = 0;
 
   // 5. A single long-running tool call speaks the initial filler after grace, and then
@@ -459,6 +466,9 @@ test("useVoiceCall enforces post-tool filler grace, recovers cleanly from coughs
   });
   await actWait(40);
   assert.deepEqual(spokenTexts, ["On it.", "Almost there.", "Report finished."]);
+  const slow = turnTimings.at(-1);
+  assert.ok(Number.isFinite(slow.firstTextToFirstChunkMs) && slow.firstTextToFirstChunkMs >= 0);
+  assert.ok(slow.userStopToFirstTextMs > slow.userStopToFirstAudioMs, "filler preceded model text");
 
   // 6. Streaming answer tokens before sentence completion immediately cancels stillWorkingTimer
   //    so "Almost there." never cuts in front of an already-streaming first sentence.

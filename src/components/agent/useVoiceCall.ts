@@ -115,6 +115,7 @@ interface TurnMetrics {
   sttMs: number;
   transcriptAt: number;
   firstTextAt?: number;
+  firstReplyChunkAt?: number;
   firstChunkSentAt?: number;
   firstAudioAt?: number;
   /** First chunk only: waiting in the worker's TTS queue, then generating to first audio. */
@@ -322,22 +323,25 @@ export function useVoiceCall({
       const turn = turnRef.current;
       if (!turn) return;
       turnRef.current = null;
+      // A tool filler can be heard long before the first model text arrives.
+      const fromUserStop = (at?: number) =>
+        turn.endpoint && at !== undefined
+          ? turn.endpoint.endpointMs + Math.round(at - turn.endedAt)
+          : null;
       const metrics = {
         speechMs: turn.speechMs,
         sttMs: turn.sttMs,
         transcriptToFirstTextMs: since(turn.transcriptAt, turn.firstTextAt),
         firstTextToFirstChunkMs: turn.firstTextAt
-          ? since(turn.firstTextAt, turn.firstChunkSentAt)
+          ? since(turn.firstTextAt, turn.firstReplyChunkAt)
           : null,
         firstChunkToFirstAudioMs: turn.firstChunkSentAt
           ? since(turn.firstChunkSentAt, turn.firstAudioAt)
           : null,
         speechEndToFirstAudioMs: since(turn.endedAt, turn.firstAudioAt),
         // Adds the end-of-turn wait, which speechEndToFirstAudioMs starts after.
-        userStopToFirstAudioMs:
-          turn.endpoint && turn.firstAudioAt !== undefined
-            ? turn.endpoint.endpointMs + Math.round(turn.firstAudioAt - turn.endedAt)
-            : null,
+        userStopToFirstAudioMs: fromUserStop(turn.firstAudioAt),
+        userStopToFirstTextMs: fromUserStop(turn.firstTextAt),
         endpointMs: turn.endpoint?.endpointMs ?? null,
         ttsQueueWaitMs: turn.ttsQueueWaitMs ?? null,
         ttsGenerateMs: turn.ttsGenerateMs ?? null,
@@ -479,6 +483,7 @@ export function useVoiceCall({
         clearTurnTimers();
         // A line that introduces a list ("Here are four tips:") doesn't count: its items do.
         if (!chunk.endsWith(":")) replyChunksRef.current += 1;
+        if (turnRef.current) turnRef.current.firstReplyChunkAt ??= Date.now();
         speakChunk(chunk);
       } else {
         cutShortRef.current = true;

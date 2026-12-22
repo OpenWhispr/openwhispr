@@ -146,13 +146,19 @@ test("summary counts pass/fail/skip and reports latency percentiles", () => {
 test("summary includes the full wait the user feels: turn-end detection plus first audio", () => {
   const summary = summarizeHarness([
     result({
-      metrics: { speechEndToFirstAudioMs: 1000, endpointMs: 260, userStopToFirstAudioMs: 1260 },
+      metrics: {
+        speechEndToFirstAudioMs: 1000,
+        endpointMs: 260,
+        userStopToFirstAudioMs: 1260,
+        userStopToFirstTextMs: 3900,
+      },
     }),
     result({
       metrics: { speechEndToFirstAudioMs: 2000, endpointMs: 1200, userStopToFirstAudioMs: 3200 },
     }),
   ]);
   assert.equal(summary.userStop.p50, 1260);
+  assert.deepEqual(summary.userStopToText, { p50: 3900, p90: 3900, n: 1 });
   assert.equal(summary.endpoint.p90, 1200);
 });
 

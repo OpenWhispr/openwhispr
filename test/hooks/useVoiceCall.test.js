@@ -585,13 +585,34 @@ test("talking over a reply pauses it; noise lets it go on; words stop it and its
   assert.equal(calls.dropped, 0, "a cough doesn't cancel the reply");
 
   await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 0 }));
-  await say("stop, that's enough");
+  await say("Tell me a joke instead.");
   assert.equal(calls.dropped, 1, "words interrupt it for real");
   assert.equal(calls.player.at(-1), "flush");
-  assert.equal(lastTurn().text, "stop, that's enough");
+  assert.equal(lastTurn().text, "Tell me a joke instead.");
+  assert.equal(lastTurn().joinedRequest, null);
   // The old reply's late text is never spoken.
   await act(() => story.speech.onText("The end. "));
   assert.deepEqual(spokenTexts(calls), ["Once upon a time."]);
+});
+
+test("a spoken stop ends playback without submitting a new question, then listening resumes", async (t) => {
+  const { calls, act, events, startListening, say, hear, lastTurn } = await mountVoiceCall(t);
+  await startListening();
+  for (const stop of ["stop, that's enough", "Stop, that's enough, thanks."]) {
+    await say("Tell me a long story.");
+    const story = lastTurn();
+    await act(() => story.speech.onText("Once upon a time. "));
+    await hear();
+    await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 0 }));
+    await say(stop);
+    assert.equal(calls.player.at(-1), "flush");
+    assert.equal(story.isCurrent(), false);
+    assert.equal(lastTurn(), story, "the stop did not create a turn");
+  }
+  assert.equal(calls.dropped, 2);
+  await say("What is the capital of Australia?");
+  assert.equal(lastTurn().text, "What is the capital of Australia?");
+  assert.equal(lastTurn().joinedRequest, null);
 });
 
 test("words said before any of the reply was heard go on with the request they follow", async (t) => {
