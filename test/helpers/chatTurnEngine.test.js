@@ -729,6 +729,96 @@ test("standalone assistant calculations skip library retrieval but note question
     { id: "u2", role: "user", content: "Now add eleven to that number." },
   ]);
   assert.match(requests.at(-1), /Fifty-six/);
+
+  const spoken = [];
+  const voice = {
+    replyLanguage: "en",
+    speech: { onText: (text) => spoken.push(text), onEnd() {} },
+  };
+  const first = { id: "v1", role: "user", content: "What is ninety divided by fifteen?" };
+  const follow = { id: "v2", role: "user", content: "Now add eleven to that number." };
+  const count = requests.length;
+  const delivered = [];
+  await fixture.engine.send(first.content, [first], {
+    voice,
+    plainTextResponse: true,
+    onComplete: (result) => delivered.push(result.onlyRead),
+  });
+  assert.deepEqual(delivered, [true]);
+  const prior = fixture.messages().at(-1);
+  await fixture.engine.send(follow.content, [first, prior, follow], { voice });
+  assert.deepEqual(spoken, ["The answer is 6.", "The answer is 17."]);
+  assert.equal(requests.length, count);
+  await fixture.engine.send(follow.content, [first, prior, follow], { voice });
+  assert.equal(requests.length, count + 1, "a stale number must go through the model");
+});
+
+test("offline voice asks for a missing spelling and answers the correction without stale context", async (t) => {
+  const searches = [];
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent" },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async (query) => {
+        searches.push(query);
+        return [];
+      },
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+  });
+  const prompts = [];
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
+    prompts.push(messages.slice(1).map((message) => message.content));
+    yield { type: "content", text: "Model answer" };
+  });
+  const history = [
+    { id: "u1", role: "user", content: "What is our release called?" },
+    { id: "a1", role: "assistant", content: "Project Mira." },
+  ];
+  const spoken = [];
+  async function ask(text, replyLanguage = "en") {
+    history.push({ id: crypto.randomUUID(), role: "user", content: text });
+    await fixture.engine.send(text, history, {
+      voice: { replyLanguage, speech: { onText: (line) => spoken.push(line), onEnd() {} } },
+    });
+    history.push(fixture.messages().at(-1));
+  }
+
+  await ask("Explain what Raji means in one sentence.");
+  assert.match(spoken.at(-1), /spell it/);
+  assert.equal(prompts.length, 0);
+  await ask("R. A. G.");
+  assert.deepEqual(prompts.at(-1), ["What does RAG mean in one sentence?"]);
+  assert.equal(history.at(-2).content, "R. A. G.");
+  await ask("What does API stand for?");
+  assert.deepEqual(prompts.at(-1), ["What does API stand for?"]);
+  await ask("Define inertia.");
+  assert.deepEqual(prompts.at(-1), ["Define inertia."]);
+  assert.deepEqual(searches, []);
+
+  for (const question of [
+    "What does Mira mean?",
+    "What does that mean?",
+    "What does API mean in my notes?",
+    "What does Java mean in programming?",
+  ]) {
+    await ask(question);
+    assert.equal(searches.at(-1), question);
+    assert.ok(prompts.at(-1).includes("Project Mira."));
+  }
+  await ask("What does Zyrk mean?", "es");
+  assert.equal(spoken.at(-1), "Model answer");
+  await ask("What does Pavo mean?");
+  assert.match(spoken.at(-1), /spell it/);
+  await ask("I meant the constellation.");
+  assert.match(prompts.at(-1).join(" "), /Pavo/);
 });
 
 test("a tool-free call gives specific limits without speaking or pasting guesses", async (t) => {
@@ -783,6 +873,11 @@ test("a tool-free call gives specific limits without speaking or pasting guesses
     ["What's on my calendar tomorrow?", /calendar/i],
     ["When am I free on Thursday afternoon?", /calendar/i],
     ["What is my next meeting?", /calendar/i],
+    ["What time is my next appointment tomorrow?", /calendar/i],
+    ["Could you tell me when my next meeting is?", /calendar/i],
+    ["Do I have any events today?", /calendar/i],
+    ["What emails have I received today?", /email/i],
+    ["Can you check my inbox?", /email/i],
     ["Find my notes about quarterly revenue.", /matching note/i],
     ["Make a note to call the dentist on Friday.", /notes/i],
     ["Actually, make that Thursday instead.", /notes/i],
@@ -792,9 +887,11 @@ test("a tool-free call gives specific limits without speaking or pasting guesses
     ["Copy hello to my clipboard.", /clipboard/i],
     ["Read back my standup snippet.", /snippet/i],
     ["readback my standup snippet", /snippet/i],
+    ["Red back my standup snippet.", /snippet/i],
     ["What's the latest news on Artemis?", /web/i],
     ["What's the weather in Tokyo right now?", /web/i],
     ["What’s the weather like in Berlin?", /web/i],
+    ["Can you tell me what the weather is like in Tokyo?", /web/i],
     ["What's the weather in my city?", /web/i],
     ["What's in the news today?", /web/i],
     ["What is the current stock price of Apple?", /web/i],
@@ -814,12 +911,15 @@ test("a tool-free call gives specific limits without speaking or pasting guesses
     "Am I free to quote this?",
     "What is the weather usually like in summer?",
     "What is the latest news in my notes?",
+    "What is the latest news in my meeting notes?",
+    "What emails did I get according to the transcript?",
+    "Read my email draft out loud.",
     "How do I connect my calendar?",
     "What is the capital of Australia?",
   ]) {
     await speak(text, /Model answer/);
   }
-  assert.equal(requests.length, 12);
+  assert.equal(requests.length, 15);
   await speak("Find my notes about the meeting.", /Model answer/);
   assert.match(requests.at(-1), /NOTE_EVIDENCE/);
 
@@ -1047,6 +1147,82 @@ test("BYOK chat sends desktop crops only to the selected Cloud vision service an
   ]);
   assert.deepEqual(uploads, ["CROP_IMAGE"]);
   assert.deepEqual(attached, []);
+});
+
+test("a direct hosted voice search replaces pre-turn retrieval only for self-contained lookups", async (t) => {
+  const retrievals = [];
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", allowInteractions: true },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async (query) => {
+        retrievals.push(query);
+        return [];
+      },
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+  });
+  const queries = [];
+  let response = "Answer";
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
+    queries.push(config.initialNoteQuery);
+    yield { type: "content", text: response };
+    yield { type: "done", finishReason: "stop" };
+  });
+  const voice = { replyLanguage: "en", speech: { onText() {}, onEnd() {} } };
+  const send = async (content, options = { voice }) => {
+    await fixture.engine.send(
+      content,
+      [{ id: crypto.randomUUID(), role: "user", content }],
+      options
+    );
+    return queries.at(-1);
+  };
+  assert.equal(await send("Find my notes about Spring planning."), "Spring planning");
+  assert.equal(await send("Show me a note titled Field Work."), "Field Work");
+  const delivered = [];
+  const caret = {
+    voice,
+    plainTextResponse: true,
+    onComplete: (result) => delivered.push([result.onlyRead, result.content]),
+  };
+  response = "__OPENWHISPR_CARET_QUESTION__Which quarter?";
+  await send("Find my notes about forecasts.", caret);
+  response = "__OPENWHISPR_CARET_ANSWER__Spring forecast";
+  await send("Find my notes about forecasts.", caret);
+  assert.deepEqual(delivered, [
+    [false, "Which quarter?"],
+    [true, "Spring forecast"],
+  ]);
+  response = "Answer";
+  assert.equal(
+    await send(
+      "Find one note with the word testing in its title. Tell me just the matching title."
+    ),
+    "testing"
+  );
+  assert.deepEqual(retrievals, []);
+  for (const text of [
+    "Find my notes about that.",
+    "Find my notes about planning in my work folder.",
+    "Find my notes about sales and rename them.",
+    "Find my notes about sales. Only look in Private.",
+    "Show my notes from last week.",
+  ]) {
+    assert.equal(await send(text), undefined);
+    assert.equal(retrievals.at(-1), text);
+  }
+  assert.equal(await send("Find my notes about flowers.", {}), undefined);
+  assert.equal(
+    await send("Find my notes about flowers.", { voice: { ...voice, interrupts: true } }),
+    undefined
+  );
 });
 
 test("a spoken title lookup and correction reuse one verified local note without replaying its text", async (t) => {

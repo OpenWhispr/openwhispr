@@ -10,6 +10,8 @@ test("spoken lookups have a stopping point and a model without tools must not gu
   assert.match(connected, /If nothing matches/);
   const offline = getSpokenReplyRule("en", false, false);
   assert.match(offline, /Never guess calendar events/);
+  assert.match(offline, /spelling or context/);
+  assert.doesNotMatch(offline, /Flow installer|OT Scraper/);
   assert.doesNotMatch(offline, /call it in this same response/);
 });
 

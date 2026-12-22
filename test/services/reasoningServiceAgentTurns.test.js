@@ -699,6 +699,97 @@ test("the cloud loop keeps a step's text for the next step and flags a throwing 
   assert.deepEqual(chunks.at(-1), { type: "done", finishReason: "stop" });
 });
 
+test("a direct voice lookup sends the scoped result on the first hosted request", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const tools = [{ name: "search_notes", description: "Search", parameters: {} }];
+  const messages = [{ role: "user", content: "Find my notes about spring planning." }];
+  for (const overrides of [
+    {},
+    { voice: false },
+    { tools: [] },
+    { screenContext: { data: "x", mediaType: "image/png" } },
+  ]) {
+    const calls = [];
+    const before = bridge.startCalls.length;
+    const output = collect(
+      reasoningService.processTextStreamingCloud(messages, {
+        systemPrompt: "Answer.",
+        voice: true,
+        tools,
+        initialNoteQuery: "spring planning",
+        ...overrides,
+        executeToolCall: async (name, args, id) => {
+          calls.push({ name, args: JSON.parse(args), id });
+          return { data: '[{"id":3,"title":"Planning"}]', displayText: "Found one." };
+        },
+      })
+    );
+    await settle();
+    const sent = bridge.startCalls.at(-1)[1];
+    bridge.step([{ type: "content", text: "Planning" }]);
+    const chunks = await output;
+    assert.equal(bridge.startCalls.length, before + 1);
+    if (Object.keys(overrides).length) {
+      assert.deepEqual(calls, []);
+      assert.deepEqual(sent, messages);
+      continue;
+    }
+    assert.deepEqual(
+      chunks.map((c) => c.type),
+      ["tool_calls", "tool_result", "content", "done"]
+    );
+    const id = chunks[0].calls[0].id;
+    assert.deepEqual(calls, [{ name: "search_notes", args: { query: "spring planning" }, id }]);
+    assert.equal(sent.at(-1).role, "tool");
+    assert.equal(sent.at(-1).content[0].toolCallId, id);
+    assert.match(sent.at(-1).content[0].output.value, /Planning/);
+  }
+});
+
+test("a direct spoken lookup can refine once without opening a card or acting on note text", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const calls = [];
+  const output = collect(
+    reasoningService.processTextStreamingCloud(
+      [{ role: "user", content: "Find notes about sales." }],
+      {
+        systemPrompt: "Answer.",
+        voice: true,
+        initialNoteQuery: "sales",
+        tools: ["search_notes", "get_note", "ask_user", "update_note"].map((name) => ({
+          name,
+          description: name,
+          parameters: {},
+        })),
+        executeToolCall: async (name) => {
+          calls.push(name);
+          return { data: JSON.stringify([{ id: calls.length }]), displayText: "Found" };
+        },
+      }
+    )
+  );
+  await settle();
+  assert.deepEqual(
+    bridge.startCalls.at(-1)[2].tools.map((tool) => tool.name),
+    ["search_notes", "get_note"]
+  );
+  bridge.step(
+    ["ask_user", "update_note", "search_notes"].map((name) => ({
+      type: "tool_call",
+      id: name,
+      name,
+      arguments: '{"query":"revenue"}',
+    }))
+  );
+  await settle();
+  assert.equal(bridge.startCalls.at(-1)[2].tools, undefined);
+  bridge.step([{ type: "content", text: "I couldn't identify a clear match." }]);
+  assert.equal((await output).at(-1).finishReason, "stop");
+  assert.deepEqual(calls, ["search_notes", "search_notes"]);
+});
+
 test("stalled voice lookups stop offering search and list but keep read and edit tools", async (t) => {
   const bridge = cloudBridge();
   const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
@@ -725,8 +816,13 @@ test("stalled voice lookups stop offering search and list but keep read and edit
         await settle();
         bridge.step([{ type: "tool_call", id: `c${calls.length}`, name, arguments: "{}" }]);
       };
-      if (rows.length) await step("search_notes");
       await step("list_notes");
+      await settle();
+      const afterFirst = bridge.startCalls.at(-1)[2];
+      assert.deepEqual(afterFirst.tools, tools);
+      if (voice && rows.length) assert.match(afterFirst.systemPrompt, /titles and previews/);
+      else assert.equal(afterFirst.systemPrompt, "Answer.");
+      if (rows.length) await step("search_notes");
       await step("search_notes");
       await settle();
       const options = bridge.startCalls.at(-1)[2];
@@ -743,6 +839,191 @@ test("stalled voice lookups stop offering search and list but keep read and edit
       assert.deepEqual(calls.slice(-2), ["get_note", "update_note"]);
     }
   }
+});
+
+test("voice search evaluates a batch as a whole and stops on repeated identities", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const tools = [{ name: "search_notes", description: "Search", parameters: {} }];
+  const first = { id: 1, title: "Revenue" };
+  const cloud = { title: "Forecast", space: "Sales", date: "2026-02-01" };
+  const matches = {
+    revenue: [first],
+    forecast: [cloud],
+    projections: [first],
+    budget: [first],
+    quarterly: [{ ...cloud, score: 0.7 }, first],
+  };
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "Compare the notes." }], {
+      systemPrompt: "Answer.",
+      tools,
+      voice: true,
+      executeToolCall: async (_, __, id) => ({
+        data: JSON.stringify(matches[id]),
+        displayText: "Found",
+      }),
+    })
+  );
+  for (const batch of [
+    ["revenue"],
+    ["budget"],
+    ["forecast", "projections"],
+    ["quarterly"],
+    ["revenue"],
+  ]) {
+    await settle();
+    assert.deepEqual(bridge.startCalls.at(-1)[2].tools, tools);
+    bridge.step(
+      batch.map((query) => ({
+        type: "tool_call",
+        id: query,
+        name: "search_notes",
+        arguments: JSON.stringify({ query }),
+      }))
+    );
+  }
+  await settle();
+  assert.equal(bridge.startCalls.length, 6);
+  assert.deepEqual(bridge.startCalls.at(-1)[2].tools, []);
+  bridge.step([{ type: "content", text: "Two matches." }]);
+  assert.equal((await output).at(-1).finishReason, "stop");
+});
+
+test("only voice overlaps distinct reads, once per scope, with ordered cards and write barriers", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const tools = ["search_notes", "get_note", "update_note"].map((name) => ({
+    name,
+    description: name,
+    parameters: {},
+  }));
+  const calls = [
+    ["a", "search_notes", { query: "budget", space: "Sales" }],
+    ["duplicate", "search_notes", { space: "Sales", query: "budget" }],
+    ["b", "search_notes", { query: "budget", space: "Ops" }],
+    ["c", "get_note", { id: 7 }],
+    ["page", "get_note", { id: 7, transcript_offset: 500 }],
+    ["edit", "update_note", { id: 7, title: "New budget" }],
+    ["verify", "get_note", { id: 7 }],
+  ];
+  for (const voice of [true, false]) {
+    const started = [];
+    const release = {};
+    const output = collect(
+      reasoningService.processTextStreamingCloud([{ role: "user", content: "Edit my note" }], {
+        systemPrompt: "Answer.",
+        tools,
+        voice,
+        executeToolCall: async (_, __, id) => {
+          started.push(id);
+          await new Promise((resolve) => (release[id] = resolve));
+          return { data: "[]", displayText: id };
+        },
+      })
+    );
+    await settle();
+    bridge.step(
+      calls.map(([id, name, args]) => ({
+        type: "tool_call",
+        id,
+        name,
+        arguments: JSON.stringify(args),
+      }))
+    );
+    await settle();
+    const expected = calls.map(([id]) => id).filter((id) => !voice || id !== "duplicate");
+    if (voice) {
+      assert.deepEqual(started, ["a", "b"]);
+      release.b();
+      await settle();
+      release.a();
+      await settle();
+      assert.deepEqual(started, ["a", "b", "c", "page"]);
+      release.c();
+      await settle();
+      assert.equal(started.at(-1), "page");
+      release.page();
+      await settle();
+      assert.equal(started.at(-1), "edit");
+      release.edit();
+      await settle();
+      release.verify();
+    } else {
+      for (const [i, id] of expected.entries()) {
+        assert.deepEqual(started, expected.slice(0, i + 1));
+        release[id]();
+        await settle();
+      }
+    }
+    await settle();
+    bridge.step([{ type: "content", text: "Done." }]);
+    const chunks = await output;
+    assert.deepEqual(started, expected);
+    assert.deepEqual(
+      chunks.flatMap((chunk) => chunk.calls?.map((call) => call.id) ?? []),
+      expected
+    );
+    assert.deepEqual(
+      chunks.filter((chunk) => chunk.type === "tool_result").map((chunk) => chunk.callId),
+      expected
+    );
+    assert.deepEqual(
+      bridge.startCalls
+        .at(-1)[1]
+        .filter((message) => message.role === "tool")
+        .map((message) => message.content[0].toolCallId),
+      expected
+    );
+  }
+});
+
+test("stopping concurrent voice reads prevents queued reads, edits and another request", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const controller = new AbortController();
+  const reads = Promise.withResolvers();
+  const started = [];
+  const output = collect(
+    reasoningService.processTextStreamingCloud(
+      [{ role: "user", content: "Edit my notes" }],
+      {
+        systemPrompt: "Answer.",
+        voice: true,
+        tools: ["get_note", "update_note"].map((name) => ({
+          name,
+          description: name,
+          parameters: {},
+        })),
+        executeToolCall: async (_, __, id) => {
+          started.push(id);
+          await reads.promise;
+          return { data: "[]", displayText: id };
+        },
+      },
+      controller.signal
+    )
+  );
+  await settle();
+  bridge.step(
+    ["get_note", "get_note", "get_note", "update_note"].map((name, index) => ({
+      type: "tool_call",
+      name,
+      id: String(index),
+      arguments: JSON.stringify({ id: index + 1 }),
+    }))
+  );
+  await settle();
+  controller.abort();
+  reads.resolve();
+  const chunks = await output;
+  assert.deepEqual(started, ["0", "1"]);
+  assert.equal(bridge.startCalls.length, 1);
+  assert.equal(
+    chunks.some((chunk) => chunk.type === "tool_result"),
+    false
+  );
+  assert.deepEqual(chunks.at(-1), { type: "done", finishReason: "abort" });
 });
 
 test("a provider repeating a withdrawn search cannot run it and gets one tool-free answer", async (t) => {

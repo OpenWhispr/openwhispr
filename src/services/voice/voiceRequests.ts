@@ -1,30 +1,53 @@
-// Only complete, self-contained calculations. A reference such as "in my notes"
-// or "add eleven to that number" needs the usual context.
-const UNITS = "one|two|three|four|five|six|seven|eight|nine";
-const TEENS = "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen";
-const TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety";
-const NUMBER = String.raw`(?:\d+(?:[.,]\d+)?|zero|${UNITS}|${TEENS}|(?:${TENS})(?:[ -](?:${UNITS}))?)`;
-const CALCULATION = new RegExp(
-  String.raw`^(?:(?:what(?: is|['’]s)|calculate|how much is)\s+)?${NUMBER}\s*(?:[+×÷*/−]|-(?![a-z])|plus|minus|times|divided by|multiplied by)\s*${NUMBER}(?:,?\s+please)?[?.!]?$`,
-  "iu"
-);
+const NOTE_WRITE_LIMIT = "This model can't save or edit notes. Nothing was changed.";
+const DIRECT_REQUEST = /^(?:(?:can|could|would) you )?(?:please,? )?/i;
+const SPELLING_REQUEST = "I may have misheard that term. Could you spell it or tell me the topic?";
 
-export function isStandaloneCalculation(text: string): boolean {
-  const request = text.trim();
-  // A compact answer like 12/4 or 3-2 can be a date or a score.
-  return !/^\d+[-/]\d+[?.!]?$/.test(request) && CALCULATION.test(request);
+// A small model can invent a meaning for a misheard name. Let the speaker
+// supply the letters. Keep both transcripts intact in the conversation.
+export function standaloneVoiceDefinition(
+  text: string,
+  messages: readonly { content: string }[],
+  dictionary: readonly string[],
+  allowSpellingReply = false
+): { question?: string; reply?: string } | undefined {
+  const request = text
+    .trim()
+    .replace(DIRECT_REQUEST, "")
+    .replace(/[.?!]+$/, "");
+  if (allowSpellingReply && messages.at(-2)?.content === SPELLING_REQUEST) {
+    const letters = request.replace(/^(?:i mean|i meant|it is|it['’]s|spelled),? /i, "");
+    if (
+      /^[a-z](?:[., -]+[a-z]){1,7}$/i.test(letters) ||
+      (/^[A-Z]{2,8}$/.test(letters) && !/^(?:NO|YES|OK|STOP)$/.test(letters))
+    ) {
+      const acronym = letters.replace(/[., -]/g, "").toUpperCase();
+      const brief = / in one sentence[.?!]*$/i.test(messages.at(-3)?.content.trim() ?? "");
+      return { question: `What does ${acronym} mean${brief ? " in one sentence" : ""}?` };
+    }
+  }
+  const term =
+    /^(?:what does ([a-z]+) (?:mean|stand for)|explain what ([a-z]+) means|define ([a-z]+))(?: in one sentence)?$/i
+      .exec(request)
+      ?.slice(1)
+      .find(Boolean);
+  if (!term || /^(?:that|this|it|they|he|she|you|i|we|these|those)$/i.test(term)) return;
+  const mentioned = new RegExp(String.raw`\b${term}\b`, "i");
+  if (
+    dictionary.some((word) => mentioned.test(word)) ||
+    messages.some((message, i) => i < messages.length - 1 && mentioned.test(message.content))
+  )
+    return;
+  return /^[A-Z][a-z]{1,4}$/.test(term) ? { reply: SPELLING_REQUEST } : { question: text };
 }
 
-const NOTE_WRITE_LIMIT = "This model can't save or edit notes. Nothing was changed.";
-const DIRECT_REQUEST = /^(?:(?:can|could|would) you )?(?:please,? )?/;
 const WEATHER =
-  /^(?:(?:today's|current|local) )?(?:weather|(?:weather )?forecast|temperature)(?: like)?(?: (?:in|for|at|today|tomorrow|right now|this|outside|tonight|around)\b|$)/;
+  /^(?:(?:today's|current|local) )?(?:weather|(?:weather )?forecast|temperature)(?: (?:is )?like)?(?: (?:in|for|at|today|tomorrow|right now|this|outside|tonight|around)\b|$)/;
 const NEWS =
   /^(?:(?:latest|breaking|today's|current) (?:\w+ )?news(?: (?:from|on|in|for|about|today|right now|this|headlines)\b|$)|(?:in|on) the news\b|news (?:today|headlines)\b|top headlines\b)/;
 const LIVE_DATA =
   /^(?:current|latest|live|today's) (?:stock |market )?(?:price|prices|score|scores|exchange rate)\b/;
 const CALENDAR =
-  /^(?:(?:what|when)(?:'s| is) my next (?:meeting|appointment|event)$|what(?:'s| is) on my (?:calendar|schedule)|(?:show|check|read|list)(?: me)? my (?:calendar|schedule|meetings)|when am i (?:free|available)|am i (?:free|available)(?! to\b)|do i have (?:any )?meetings?)\b/;
+  /^(?:(?:what(?: time)?|when)(?:'s| is) my next (?:meeting|appointment|event)(?: today| tomorrow)?$|(?:what time|when) my next (?:meeting|appointment|event) is$|what(?:'s| is) on my (?:calendar|schedule)|(?:show|check|read|list)(?: me)? my (?:calendar|schedule|meetings)|when am i (?:free|available)|am i (?:free|available)(?! to\b)|do i have (?:any )?(?:meetings?|appointments?|events?))\b/;
 
 export function isNoteLookup(text: string): boolean {
   return /^(?:find|search|list|show|look up)(?: me)? (?:in |for )?my notes?\b/.test(
@@ -63,13 +86,27 @@ export function toolFreeVoiceReply(text: string, previousReply?: string): string
   if (/^copy .+ to (?:my |the )?clipboard\b/.test(request)) {
     return "This model can't copy text to your clipboard.";
   }
-  if (/^(?:read|show|find|play)(?: ?back)? (?:me )?my (?:.+ )?snippets?\b/.test(request)) {
+  if (
+    /^(?:red back|(?:read|show|find|play)(?: ?back)?) (?:me )?my (?:.+ )?snippets?\b/.test(request)
+  ) {
     return "This model can't look up your saved snippets.";
   }
-  if (/\b(?:my notes|this note|transcript|on (?:my |the )?screen|according to)\b/.test(request))
+  if (
+    /\b(?:(?:my|our|the|this) (?:\w+ )?notes?|transcript|on (?:my |the )?screen|according to)\b/.test(
+      request
+    )
+  )
     return;
-  if (CALENDAR.test(request)) {
+  const query = request.replace(/^tell me (?=what|when|how)/, "");
+  if (CALENDAR.test(query)) {
     return "This model can't check your calendar.";
+  }
+  if (
+    /^(?:(?:check|read|show|search|list)(?: me)? my (?:inbox|(?:new |unread |latest )?emails?)$|what(?:'s| is) in my inbox\b|what emails? (?:have i received|did i get)\b|do i have (?:any )?(?:new |unread )?emails?$)/.test(
+      query
+    )
+  ) {
+    return "This model can't check your email.";
   }
   if (/^(?:search (?:the )?(?:web|internet)|look .+ up online)\b/.test(request)) {
     return "This model can't search the web.";
@@ -80,7 +117,7 @@ export function toolFreeVoiceReply(text: string, previousReply?: string): string
     )
   )
     return;
-  const topic = request
+  const topic = query
     .replace(/^(?:what(?:'s| is| are)?|how(?:'s| is)|tell me|give me|show me|check|get|find) /, "")
     .replace(/^the /, "");
   if (

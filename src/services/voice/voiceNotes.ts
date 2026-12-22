@@ -1,6 +1,6 @@
 import type { Message } from "../../components/chat/types";
 import type { NoteScope } from "../tools/noteScope";
-import type { VoiceHarnessNotes } from "./voiceToolPolicy";
+import { voiceToolKey, type VoiceHarnessNotes } from "./voiceToolPolicy";
 import { withoutAttendeesFence } from "../../utils/noteAttendees";
 
 // A spoken correction can refer to the preceding result even when the assistant
@@ -23,8 +23,7 @@ export async function previousVoiceNoteId(
   )
     return;
   const calls = previous.toolCalls?.filter(
-    (call) =>
-      isNoteLookupTool(call.name) || ["create_note", "update_note", "get_note"].includes(call.name)
+    (call) => isVoiceNoteRead(call.name) || ["create_note", "update_note"].includes(call.name)
   );
   if (!calls?.length) return;
   let candidate: Record<string, unknown> | undefined;
@@ -56,26 +55,90 @@ export function isNoteLookupTool(name: string): boolean {
   return name === "search_notes" || name === "list_notes";
 }
 
-// Compare note identities, not query spelling, result order, or relevance scores.
-// Two searches without a single new hit still allow a rephrased query after a miss.
-export function trackVoiceNoteLookups() {
-  const seen = new Set<string>();
-  let stagnant = 0;
-  return (data: string): boolean => {
-    const before = seen.size;
-    try {
-      const value = JSON.parse(data);
-      const notes = Array.isArray(value) ? value : value?.notes;
-      if (Array.isArray(notes)) {
+// Only start an unfiltered search for a self-contained topic or title.
+// Leave filters, references and compound requests to the model.
+export function directVoiceNoteQuery(text: string): string | undefined {
+  const request = text
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(
+      /[.!?] (?:tell|give|show|read) me (?:just |only )?the (?:matching )?titles?[.!?]?$/iu,
+      ""
+    );
+  const prefix =
+    /^(?:please )?(?:find|show|search for|look up)(?: me)? (?:(?:my|a|one|the) )?notes? /iu;
+  if (!prefix.test(request)) return;
+  const subject = request.replace(prefix, "").replace(/[.!?]$/, "");
+  const topic =
+    /^(?:about|on|titled|called|named) (.+)$/iu.exec(subject)?.[1] ??
+    /^with (?:the words? )?(.+) in (?:the|its) title$/iu.exec(subject)?.[1];
+  if (!topic) return;
+  if (
+    !/^[\p{L}\p{N}][\p{L}\p{N}’'-]*(?: [\p{L}\p{N}’'-]+){0,6}$/u.test(topic) ||
+    /\b(?:and|or|then|from|in|except|only|without|before|after|since|this|that|those|these|it|them|yesterday|today|last|my|our|folder|space|screen)\b/iu.test(
+      topic
+    )
+  )
+    return;
+  return topic;
+}
+
+export function isVoiceNoteRead(name: string): boolean {
+  return isNoteLookupTool(name) || name === "get_note";
+}
+
+export function isDirectNoteTool(tool: { name: string }): boolean {
+  return tool.name === "search_notes" || tool.name === "get_note";
+}
+
+export function noteReadKey(name: string, args: string): string {
+  try {
+    return voiceToolKey([name, JSON.parse(args)]);
+  } catch {
+    return JSON.stringify([name, args]);
+  }
+}
+
+export class VoiceNoteLookups {
+  private readonly seen = new Set<string>();
+  private stagnant = 0;
+
+  get closed(): boolean {
+    return this.stagnant >= 2;
+  }
+
+  // The model sees a whole batch at once. A repeated hit alongside a new source
+  // is progress, even when the repeated hit arrived last.
+  finishStep(results: string[]): void {
+    if (!results.length) return;
+    const before = this.seen.size;
+    for (const data of results) {
+      try {
+        const value = JSON.parse(data);
+        const notes = Array.isArray(value) ? value : value?.notes;
+        if (!Array.isArray(notes)) continue;
         for (const note of notes) {
-          // Cloud-only hits lack local IDs.
-          seen.add(JSON.stringify(note.id ?? [note.space, note.title, note.date]));
+          // Cloud-only hits lack local IDs. Ignore rank and changing scores.
+          this.seen.add(JSON.stringify(note.id ?? [note.space, note.title, note.date]));
         }
+      } catch {
+        // A failed lookup returns a display message rather than JSON.
       }
-    } catch {
-      // A failed lookup returns a display message rather than JSON.
     }
-    stagnant = seen.size === before ? stagnant + 1 : 0;
-    return stagnant >= 2;
-  };
+    this.stagnant = this.seen.size === before ? this.stagnant + 1 : 0;
+  }
+
+  prompt(systemPrompt: string): string {
+    if (this.closed)
+      return (
+        systemPrompt +
+        "\n\nRepeated lookups returned no new notes. Use the matches already found if they clearly answer the request. Otherwise say you couldn't identify the note and invite a distinguishing detail in your spoken reply. Do not open a question card to report a miss, guess, or create a replacement."
+      );
+    if (this.seen.size)
+      return (
+        systemPrompt +
+        "\n\nFor a request to find notes, answer now from clearly matching titles and previews. Only read a note for missing details or before editing. Search again only for a distinct missing source or to refine a miss. If several sources need reading, request them together."
+      );
+    return systemPrompt;
+  }
 }

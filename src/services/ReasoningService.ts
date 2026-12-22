@@ -30,7 +30,13 @@ import {
 } from "../helpers/llmRequestTimeout.js";
 import { streamText, stepCountIs, type LanguageModel } from "ai";
 import { compactTranscriptHistory } from "./ai/transcriptHistory";
-import { isNoteLookupTool, trackVoiceNoteLookups } from "./voice/voiceNotes";
+import {
+  isNoteLookupTool,
+  isDirectNoteTool,
+  isVoiceNoteRead,
+  noteReadKey,
+  VoiceNoteLookups,
+} from "./voice/voiceNotes";
 import { getAIModel } from "./ai/providers";
 import { localServerFetch, startLocalServer } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
@@ -1807,6 +1813,7 @@ class ReasoningService extends BaseReasoningService {
     config: {
       systemPrompt: string;
       voice?: boolean;
+      initialNoteQuery?: string;
       tools?: Array<{ name: string; description: string; parameters: Record<string, unknown> }>;
       executeToolCall?: (
         name: string,
@@ -1837,18 +1844,25 @@ class ReasoningService extends BaseReasoningService {
       let claimRetried = false;
       let screenContext = config.screenContext;
       let systemPrompt = config.systemPrompt;
-      let searchStalled = config.voice ? trackVoiceNoteLookups() : null;
-      let lookupsClosed = false;
+      let lookups = config.voice ? new VoiceNoteLookups() : undefined;
+      const directQuery =
+        lookups &&
+        !screenContext &&
+        config.executeToolCall &&
+        config.tools?.some((tool) => tool.name === "search_notes")
+          ? config.initialNoteQuery
+          : undefined;
       const currentPrompt = () =>
-        lookupsClosed
+        directQuery
           ? systemPrompt +
-            "\n\nRepeated lookups returned no new notes. Use the matches already found if they clearly answer the request. Otherwise say you couldn't identify the note and invite a distinguishing detail in your spoken reply. Do not open a question card to report a miss, guess, or create a replacement."
-          : systemPrompt;
+            "\n\nThis is a quick note lookup. Report only clear matches. If none match, say so and ask for a distinguishing detail in your spoken reply. Do not open a question card."
+          : (lookups?.prompt(systemPrompt) ?? systemPrompt);
 
       for (let step = 0; step < maxSteps; step++) {
         if (operationWasCancelled()) return;
         currentMessages = compactTranscriptHistory(currentMessages, latestStepStart);
         const pendingToolCalls: Array<{ id: string; name: string; arguments: string }> = [];
+        const pendingReads = lookups ? new Set<string>() : undefined;
         let refusedLookup = false;
         let stepText = "";
         let finishReason = "unknown";
@@ -1857,12 +1871,30 @@ class ReasoningService extends BaseReasoningService {
         // of what is shown, saved and synced.
         let channelFilter = createStreamingChannelFilter();
 
-        // A rejected optional image must not lose the command. Retry only before
-        // the first visible output or tool call; later retries could replay an action.
-        const tools = lookupsClosed
-          ? config.tools?.filter((tool) => !isNoteLookupTool(tool.name))
-          : config.tools;
-        while (true) {
+        // A simple find request needs at most one refinement or a closer read.
+        // A question card would leave a hands-free caller waiting in silence.
+        const tools = directQuery
+          ? step < 2
+            ? config.tools?.filter(isDirectNoteTool)
+            : undefined
+          : lookups?.closed
+            ? config.tools?.filter((tool) => !isNoteLookupTool(tool.name))
+            : config.tools;
+        // A direct spoken lookup already has a query. Run it through the same
+        // scoped tool, history and cancellation path as a model-requested read.
+        if (step === 0 && directQuery) {
+          const call = {
+            id: crypto.randomUUID(),
+            name: "search_notes",
+            arguments: JSON.stringify({ query: directQuery }),
+          };
+          pendingToolCalls.push(call);
+          yield { type: "tool_calls", calls: [call] };
+          finishReason = "tool-calls";
+        }
+        // Retry a rejected optional image only before the first visible output
+        // or tool call. A later retry could replay an action.
+        while (!pendingToolCalls.length) {
           const ipcStream = this.streamFromIPC(
             currentMessages,
             { systemPrompt: currentPrompt(), tools, screenContext },
@@ -1878,10 +1910,26 @@ class ReasoningService extends BaseReasoningService {
                 stepText += text;
                 yield { type: "content", text };
               } else if (ev.type === "tool_call") {
-                if (lookupsClosed && isNoteLookupTool(ev.name as string)) {
+                const call = {
+                  id: ev.id as string,
+                  name: ev.name as string,
+                  arguments: ev.arguments as string,
+                };
+                if (
+                  directQuery
+                    ? !tools?.some((tool) => tool.name === call.name)
+                    : lookups?.closed && isNoteLookupTool(call.name)
+                ) {
                   refusedLookup = true;
                   continue;
                 }
+                // Collapse duplicates before creating cards or persisting calls.
+                // A write or clarification between reads can change the result.
+                if (pendingReads && isVoiceNoteRead(call.name)) {
+                  const key = noteReadKey(call.name, call.arguments);
+                  if (pendingReads.has(key)) continue;
+                  pendingReads.add(key);
+                } else pendingReads?.clear();
                 // Flush any buffered prefix before the tool card anchors its textOffset.
                 const trailing = channelFilter.finish();
                 if (trailing) {
@@ -1889,11 +1937,6 @@ class ReasoningService extends BaseReasoningService {
                   yield { type: "content", text: trailing };
                 }
                 emittedOutput = true;
-                const call = {
-                  id: ev.id as string,
-                  name: ev.name as string,
-                  arguments: ev.arguments as string,
-                };
                 pendingToolCalls.push(call);
                 yield { type: "tool_calls", calls: [call] };
               } else if (ev.type === "done") {
@@ -1941,7 +1984,8 @@ class ReasoningService extends BaseReasoningService {
         // A provider can repeat a call even after we stop offering it. Finish
         // with the same tool-free answer used when the turn hits its step cap.
         if (refusedLookup && !pendingToolCalls.length) break;
-        if (pendingToolCalls.length === 0 || !config.executeToolCall) {
+        const executeToolCall = config.executeToolCall;
+        if (pendingToolCalls.length === 0 || !executeToolCall) {
           if (config.isUnbackedClaim?.(stepText)) {
             const retry = !claimRetried && step < maxSteps - 1;
             yield { type: "unbacked_claim", retry };
@@ -1965,15 +2009,33 @@ class ReasoningService extends BaseReasoningService {
         if (stepText.trim()) {
           currentMessages = [...currentMessages, { role: "assistant", content: stepText }];
         }
-        for (const call of pendingToolCalls) {
-          if (operationWasCancelled()) return;
-          let toolResult: ToolExecutionResult;
+        const execute = async (
+          call: (typeof pendingToolCalls)[number]
+        ): Promise<ToolExecutionResult> => {
           try {
-            toolResult = await config.executeToolCall(call.name, call.arguments, call.id);
+            return await executeToolCall(call.name, call.arguments, call.id);
           } catch (error) {
             const errMsg = `Error: ${(error as Error).message}`;
-            toolResult = { data: errMsg, displayText: errMsg, isError: true };
+            return { data: errMsg, displayText: errMsg, isError: true };
           }
+        };
+        const lookupResults: string[] = [];
+        let nextRead: Promise<ToolExecutionResult> | undefined;
+        for (const [index, call] of pendingToolCalls.entries()) {
+          if (operationWasCancelled()) return;
+          // Overlap at most two consecutive voice reads. Keep model and card
+          // order, and never start an action or read across one prematurely.
+          const result = nextRead ?? execute(call);
+          const next = pendingToolCalls[index + 1];
+          nextRead =
+            lookups &&
+            next &&
+            isVoiceNoteRead(call.name) &&
+            isVoiceNoteRead(next.name) &&
+            !operationWasCancelled()
+              ? execute(next)
+              : undefined;
+          const toolResult = await result;
           if (operationWasCancelled()) {
             yield { type: "done", finishReason: "abort" };
             return;
@@ -1986,17 +2048,17 @@ class ReasoningService extends BaseReasoningService {
             ...(toolResult.metadata ? { metadata: toolResult.metadata } : {}),
             ...(toolResult.isError ? { isError: true } : {}),
           };
-          if (searchStalled && isNoteLookupTool(call.name)) {
-            lookupsClosed = searchStalled(toolResult.data);
+          if (lookups && isNoteLookupTool(call.name)) {
+            lookupResults.push(toolResult.data);
           } else if (
-            searchStalled &&
+            lookups &&
             call.name === "ask_user" &&
             !Array.isArray(toolResult.metadata) &&
             toolResult.metadata?.status === "answered"
           ) {
             // A real clarification can supply the missing title or disambiguate an earlier hit.
-            searchStalled = trackVoiceNoteLookups();
-            lookupsClosed = false;
+            lookups = new VoiceNoteLookups();
+            lookupResults.length = 0;
           }
 
           currentMessages = [
@@ -2025,6 +2087,7 @@ class ReasoningService extends BaseReasoningService {
             },
           ];
         }
+        lookups?.finishStep(lookupResults);
       }
 
       if (operationWasCancelled()) return;

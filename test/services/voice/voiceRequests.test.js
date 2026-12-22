@@ -1,0 +1,70 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+test("a bare short name can ask for context without guessing a different word", async () => {
+  const { standaloneVoiceDefinition } =
+    await import("../../../src/services/voice/voiceRequests.ts");
+  for (const question of [
+    "Explain what Raji means in one sentence.",
+    "What does Pavo mean?",
+    "Could you please define Zyrk?",
+  ]) {
+    const { reply } = standaloneVoiceDefinition(question, [{ content: question }], []);
+    assert.match(reply, /spell it or tell me the topic/);
+  }
+  for (const question of ["Define rain.", "What does NASA stand for?", "What does iOS mean?"]) {
+    assert.deepEqual(standaloneVoiceDefinition(question, [{ content: question }], []), {
+      question,
+    });
+  }
+});
+
+test("use only the user's explicit spelling in a verified clarification turn", async () => {
+  const { standaloneVoiceDefinition } =
+    await import("../../../src/services/voice/voiceRequests.ts");
+  const request = { content: "What does Zyrk mean?" };
+  const { reply } = standaloneVoiceDefinition(request.content, [request], []);
+  for (const [text, expected] of [
+    ["I mean R A G.", "RAG"],
+    ["I mean RAG.", "RAG"],
+    ["It's T-L-S.", "TLS"],
+    ["I meant, a. p. i.", "API"],
+    ["HTTP", "HTTP"],
+  ]) {
+    const messages = [request, { content: reply }, { content: text }];
+    assert.deepEqual(standaloneVoiceDefinition(text, messages, [], true), {
+      question: `What does ${expected} mean?`,
+    });
+    assert.equal(standaloneVoiceDefinition(text, messages, []), undefined);
+    assert.equal(
+      standaloneVoiceDefinition(text, [{ content: "Hello." }, { content: text }], [], true),
+      undefined
+    );
+  }
+  for (const text of ["NO", "OK", "I mean ice.", "It's a book.", "R A G in AI."]) {
+    assert.equal(
+      standaloneVoiceDefinition(text, [request, { content: reply }, { content: text }], [], true),
+      undefined
+    );
+  }
+});
+
+test("contextual terms stay with the user's history and notes", async () => {
+  const { standaloneVoiceDefinition } =
+    await import("../../../src/services/voice/voiceRequests.ts");
+  const request = { content: "What does Mira mean?" };
+  assert.equal(standaloneVoiceDefinition(request.content, [request], ["Mira"]), undefined);
+  assert.equal(
+    standaloneVoiceDefinition(request.content, [{ content: "Project MIRA" }, request], []),
+    undefined
+  );
+  for (const content of [
+    "What does it mean?",
+    "What does this mean?",
+    "Define that.",
+    "What does Mira mean in astronomy?",
+    "What does Mira mean in my project notes?",
+  ]) {
+    assert.equal(standaloneVoiceDefinition(content, [{ content }], []), undefined);
+  }
+});

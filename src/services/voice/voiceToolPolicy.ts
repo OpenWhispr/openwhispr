@@ -52,7 +52,7 @@ function compactWebResults(result: ToolResult): ToolResult {
   };
 }
 
-const stableKey = (value: unknown): string =>
+export const voiceToolKey = (value: unknown): string =>
   JSON.stringify(value, (_key, field) =>
     field && typeof field === "object" && !Array.isArray(field)
       ? Object.fromEntries(Object.entries(field).sort(([a], [b]) => a.localeCompare(b)))
@@ -83,7 +83,7 @@ function guardRepeats(tool: ToolDefinition): ToolDefinition {
       if (isReadOnlyDesktopCall(tool.name, args)) {
         return tool.execute(args, context);
       }
-      const key = stableKey(args);
+      const key = voiceToolKey(args);
       let earlier = calls.get(key);
       if (!earlier) return run(key, () => tool.execute(args, context), 1);
       let first: ToolResult;

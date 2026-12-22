@@ -113,11 +113,19 @@ import {
 } from "../../services/tools/openDesktopTargetTool";
 import { getCachedPlatform } from "../../utils/platform";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
-import { previousVoiceNoteId } from "../../services/voice/voiceNotes";
+import {
+  directVoiceNoteQuery,
+  isDirectNoteTool,
+  previousVoiceNoteId,
+} from "../../services/voice/voiceNotes";
 import { adaptToolsForVoice, type VoiceHarnessNotes } from "../../services/voice/voiceToolPolicy";
 import {
-  isNoteLookup,
   isStandaloneCalculation,
+  voiceArithmeticReply,
+} from "../../services/voice/voiceArithmetic";
+import {
+  isNoteLookup,
+  standaloneVoiceDefinition,
   toolFreeVoiceReply,
 } from "../../services/voice/voiceRequests";
 import type { SpokenLanguage } from "../../services/voice/types";
@@ -1315,25 +1323,42 @@ export function createChatTurnEngine(
         !NOTE_OR_MEETING_VOICE_RE.test(userText);
       const standaloneCalculation =
         inferenceScope === "dictationAgent" && isStandaloneCalculation(userText);
-      const toolFreeVoice =
+      const standaloneVoice =
         options?.voice &&
-        (!options.voice.replyLanguage || options.voice.replyLanguage === "en") &&
-        !supportsTools &&
         !options.selectedContext &&
         !requestedAttachment &&
         !groundingNote &&
         !turnOptions.noteContext &&
         !skillBlocks.length;
-      let toolFreeReply = toolFreeVoice
-        ? toolFreeVoiceReply(userText, allMessages.at(-2)?.content)
-        : undefined;
+      const toolFreeVoice =
+        standaloneVoice &&
+        !supportsTools &&
+        (!options.voice.replyLanguage || options.voice.replyLanguage === "en");
+      const directVoiceRequest =
+        standaloneVoice && !options.requestText && !options.voice.interrupts;
       const previous = allMessages.at(-2);
-      const priorNoteId =
+      const followsVoiceReply = Boolean(
         options?.voice &&
         lastVoiceReply &&
         previous?.id === lastVoiceReply.id &&
         previous.turn?.finishedAt === lastVoiceReply.finishedAt &&
-        options.conversationId === lastVoiceReply.conversationId &&
+        options.conversationId === lastVoiceReply.conversationId
+      );
+      const dictionary = getLlmDictionaryWords(settings, { includeTriggers: false });
+      const simpleVoiceRequest = directVoiceRequest && toolFreeVoice && !scope;
+      const definition = simpleVoiceRequest
+        ? standaloneVoiceDefinition(userText, allMessages, dictionary, followsVoiceReply)
+        : undefined;
+      const arithmetic = simpleVoiceRequest
+        ? voiceArithmeticReply(userText, followsVoiceReply ? previous?.content : undefined)
+        : undefined;
+      const standaloneRequest = standaloneCalculation || Boolean(definition);
+      let toolFreeReply = toolFreeVoice
+        ? (arithmetic ?? definition?.reply ?? toolFreeVoiceReply(userText, previous?.content))
+        : undefined;
+      const priorNoteId =
+        options?.voice &&
+        followsVoiceReply &&
         !scope &&
         !groundingNote &&
         !turnOptions.noteContext &&
@@ -1348,12 +1373,17 @@ export function createChatTurnEngine(
               options.voice.dryRunWrites ? options.voice.dryRunNotes : undefined
             )
           : undefined;
+      const initialNoteQuery =
+        directVoiceRequest && isCloudAgent && registry?.get("search_notes")
+          ? directVoiceNoteQuery(userText)
+          : undefined;
       const skipAutomaticRag =
+        Boolean(initialNoteQuery) ||
         (voiceTitleLookup && Boolean(registry?.get("search_notes"))) ||
         priorNoteId !== undefined ||
         Boolean(groundingNote) ||
         Boolean(toolFreeReply) ||
-        standaloneCalculation ||
+        standaloneRequest ||
         isDesktopVoiceCommand ||
         (inferenceScope === "dictationAgent" &&
           Boolean(requestedAttachment) &&
@@ -1398,12 +1428,16 @@ export function createChatTurnEngine(
           : !isCloudAgent && (isLocalProvider || isLanAgent || isCustomAgent)
             ? "text"
             : "parts";
-      const offeredTools = registry?.getAll();
+      const offeredTools = initialNoteQuery
+        ? registry?.getAll().filter(isDirectNoteTool)
+        : registry?.getAll();
       speech?.onToolsOffered?.(
         offeredTools?.filter((tool) => !tool.connectionRequired).map((tool) => tool.name) ?? []
       );
       const requireCaretDisposition = Boolean(
-        options?.plainTextResponse && !registry?.get("ask_user")
+        options?.plainTextResponse &&
+        !arithmetic &&
+        !offeredTools?.some((tool) => tool.name === "ask_user")
       );
       // The user's dictionary rides on every conversation so replies use their
       // jargon — same suffix the dictation prompts carry.
@@ -1422,7 +1456,7 @@ export function createChatTurnEngine(
             : undefined,
           skillContent: skillBlocks.length > 0,
         }),
-        getLlmDictionaryWords(settings, { includeTriggers: false }),
+        dictionary,
         settings.uiLanguage
       );
       if (options?.voice) {
@@ -1432,7 +1466,7 @@ export function createChatTurnEngine(
       // A whole-note action asks with its own text in place of the saved
       // request; swapped before the history is built, so a note the history
       // opens the request with (sends it left out) stays.
-      const requestText = options?.requestText;
+      const requestText = options?.requestText ?? definition?.question;
       // A spoken request leaves out those left with no reply, saved empty or none
       // (End, Stop, a stop word): read beside it, one was answered as if asked
       // again. The one it talked over stays, as it may be this request's start;
@@ -1441,7 +1475,7 @@ export function createChatTurnEngine(
       const talkedOver = options?.voice?.interrupts
         ? roles.lastIndexOf("user", roles.length - 2)
         : -1;
-      const asked = standaloneCalculation
+      const asked = standaloneRequest
         ? allMessages.slice(-1)
         : options?.voice
           ? allMessages.filter(
@@ -1489,14 +1523,15 @@ export function createChatTurnEngine(
         priorNoteId === undefined
           ? ""
           : `\nThe preceding reply referred to note ID ${priorNoteId}. For a correction to that note, read it with get_note first to verify the target, then use update_note. Do not create a replacement.`;
-      transformLastUserMessage(history, (message) =>
-        typeof message.content === "string"
-          ? {
-              ...message,
-              content: `${message.content}\n\n${buildMessageContext(libraryContext || undefined)}${noteReference}`,
-            }
-          : message
-      );
+      if (!definition)
+        transformLastUserMessage(history, (message) =>
+          typeof message.content === "string"
+            ? {
+                ...message,
+                content: `${message.content}\n\n${buildMessageContext(libraryContext || undefined)}${noteReference}`,
+              }
+            : message
+        );
 
       // Subsequent steps resend the prompt and may contain prior screen results.
       // Cancel at revocation, including during provider setup and retries.
@@ -1957,6 +1992,7 @@ export function createChatTurnEngine(
             {
               systemPrompt,
               voice: Boolean(speech),
+              initialNoteQuery,
               tools: offeredTools?.map((t) => ({
                 name: t.name,
                 description: t.description,
@@ -2134,7 +2170,8 @@ export function createChatTurnEngine(
             ? {
                 id: assistantId,
                 conversationId: options?.conversationId,
-                finishedAt: turn.finishedAt,
+                // Non-interactive calls keep the reply ID without turn metadata.
+                finishedAt: allowInteractions ? turn.finishedAt : undefined,
               }
             : undefined;
         flushContentNow();
@@ -2152,7 +2189,7 @@ export function createChatTurnEngine(
             // A rendered answer (a Salesforce briefing) is Markdown with
             // citations, made to be read here, never typed into another app.
             onlyRead:
-              !toolFreeReply &&
+              (!toolFreeReply || Boolean(arithmetic)) &&
               renderedAnswers.size === 0 &&
               !stepLimitReached &&
               !unbackedClaim &&
