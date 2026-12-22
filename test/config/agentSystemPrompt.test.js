@@ -8,6 +8,9 @@ test("spoken lookups have a stopping point and a model without tools must not gu
   const connected = getSpokenReplyRule("en", false, true);
   assert.match(connected, /at most one different query/);
   assert.match(connected, /If nothing matches/);
+  assert.match(connected, /stable public facts/);
+  assert.match(connected, /current information/);
+  assert.match(connected, /When web search is available/);
   const offline = getSpokenReplyRule("en", false, false);
   assert.match(offline, /Never guess calendar events/);
   assert.match(offline, /spelling or context/);

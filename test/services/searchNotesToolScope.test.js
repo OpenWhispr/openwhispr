@@ -519,6 +519,9 @@ test("get_note refuses another workspace's private note and reads the open note"
   const own = await getNote.execute({ id: OWN_PRIVATE.id });
   assert.equal(own.success, true);
   assert.equal(own.data.title, OWN_PRIVATE.title);
+  const title = await getNote.execute({ id: OWN_PRIVATE.id, title_only: true });
+  assert.deepEqual(title.data, { id: OWN_PRIVATE.id, title: OWN_PRIVATE.title });
+  assert.equal((await getNote.execute({ id: OTHER_PRIVATE.id, title_only: true })).success, false);
 
   // A note's own chat reads its note wherever it is: its text is already the chat's subject.
   const openNoteChat = createGetNoteTool({ spaceIds: SCOPE, openNoteId: OTHER_PRIVATE.id });

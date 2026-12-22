@@ -854,6 +854,12 @@ test("offline questions use matching snippets without sending the clock as evide
     { id: 9, space_id: 1, title: "Warehouse", content: "The roof is red." },
     { id: 10, space_id: 2, title: "Lighthouse", content: "The roof is green." },
     { id: 11, space_id: 1, title: "Spring Forum", content: "The opening speaker is Sam." },
+    {
+      id: 12,
+      space_id: 1,
+      title: "Maintenance",
+      content: "The lighthouse door is blue. The warehouse roof is red.",
+    },
   ];
   const fixture = await setup(t, {
     options: { inferenceScope: "dictationAgent" },
@@ -1279,6 +1285,52 @@ test("BYOK chat sends desktop crops only to the selected Cloud vision service an
   assert.deepEqual(attached, []);
 });
 
+test("hosted voice calculates exact English integers locally, leaving other requests to the model", async (t) => {
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", allowInteractions: true },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async () => [],
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+  });
+  let calls = 0;
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* () {
+    calls++;
+    yield { type: "content", text: "Model reply" };
+    yield { type: "done", finishReason: "stop" };
+  });
+  const heard = [];
+  const voice = { replyLanguage: "en", speech: { onText: (text) => heard.push(text), onEnd() {} } };
+  const first = { id: "u1", role: "user", content: "What is seven times eight?" };
+  const follow = { id: "u2", role: "user", content: "Add eleven to that result." };
+  await fixture.engine.send(first.content, [first], { voice });
+  const previous = fixture.messages().at(-1);
+  await fixture.engine.send(follow.content, [first, previous, follow], { voice });
+  assert.deepEqual(heard, ["The answer is 56.", "The answer is 67."]);
+  assert.equal(calls, 0);
+  await fixture.engine.send(follow.content, [first, previous, follow], { voice });
+  await fixture.engine.send(first.content, [first], { voice: { ...voice, replyLanguage: "es" } });
+  await fixture.engine.send(first.content, [first], { voice: { ...voice, interrupts: true } });
+  await fixture.engine.send(first.content, [first], { voice, plainTextResponse: true });
+  assert.equal(calls, 4);
+  const auto = { ...voice, replyLanguage: null };
+  await fixture.engine.send(first.content, [first], { voice: auto });
+  await fixture.engine.send(follow.content, [first, fixture.messages().at(-1), follow], {
+    voice: auto,
+  });
+  assert.deepEqual(heard.slice(-2), ["The answer is 56.", "The answer is 67."]);
+  assert.equal(calls, 4);
+  await fixture.engine.send("7 × 8", [{ ...first, content: "7 × 8" }], { voice: auto });
+  assert.equal(calls, 5, "a numeric expression alone cannot identify the spoken language");
+});
+
 test("a direct hosted voice search replaces pre-turn retrieval only for self-contained lookups", async (t) => {
   const retrievals = [];
   const fixture = await setup(t, {
@@ -1300,8 +1352,10 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
   });
   const queries = [];
   let response = "Answer";
+  let speakTitle;
   t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
     queries.push(config.initialNoteQuery);
+    speakTitle = config.speakMatchingTitle;
     yield { type: "content", text: response };
     yield { type: "done", finishReason: "stop" };
   });
@@ -1316,6 +1370,7 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
   };
   assert.equal(await send("Find my notes about Spring planning."), "Spring planning");
   assert.equal(await send("Show me a note titled Field Work."), "Field Work");
+  assert.equal(speakTitle, false);
   for (const query of [
     "Search my notes for the exact title Purple Zebra under a Yellow Moon.",
     "Find a note titled Purple Zebra under a Yellow Moon. If there is no matching title, just say so.",
@@ -1344,6 +1399,9 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
     ),
     "testing"
   );
+  assert.equal(speakTitle, true);
+  await send("Find one note with testing in the title. Tell me just the matching title.", caret);
+  assert.equal(speakTitle, false);
   for (const text of [
     "Search my notes for the exact title Forecast in my work folder.",
     "Find a note titled Forecast. If there is no matching title, create one.",
@@ -1397,7 +1455,7 @@ test("a spoken title lookup and correction reuse one verified local note without
   const requests = [];
   let nextCall;
   t.mock.method(fixture.service, "processTextStreamingCloud", async function* (messages, config) {
-    requests.push({ messages, voice: config.voice });
+    requests.push({ messages, voice: config.voice, titleId: config.initialTitleReadId });
     if (nextCall) {
       const call = nextCall;
       nextCall = undefined;
@@ -1428,6 +1486,20 @@ test("a spoken title lookup and correction reuse one verified local note without
   assert.doesNotMatch(correction, /Testing plan|PRIVATE_BODY/);
   assert.deepEqual(reads.splice(0), [12]);
   assert.equal(requests.at(-1).voice, true);
+  assert.equal(requests.at(-1).titleId, 12);
+  for (const [request, options] of [
+    [
+      "Add the words blue bicycle to the end of that note's title. Keep everything else unchanged.",
+      { voice },
+    ],
+    ["Change the title of the song.", { voice }],
+    [edit, { voice: { ...voice, interrupts: true } }],
+    [edit, { voice, plainTextResponse: true }],
+  ]) {
+    await send(request, await lookup(), options);
+    assert.equal(requests.at(-1).titleId, request.startsWith("Add the words") ? 12 : undefined);
+  }
+  reads.length = 0;
   assert.doesNotMatch(await send("Add eleven to that number.", await lookup()), /note ID 12/);
   assert.doesNotMatch(
     await send(edit, { ...(await lookup()), id: "another-window" }),
@@ -1438,6 +1510,7 @@ test("a spoken title lookup and correction reuse one verified local note without
   const ambiguous = await lookup();
   ambiguous.toolCalls[0].metadata.push({ id: 14, title: "Another result" });
   assert.doesNotMatch(await send(edit, ambiguous), /note ID 12/);
+  assert.equal(requests.at(-1).titleId, undefined);
   // list_notes returns model-facing JSON without stored metadata. A single
   // search hit is no longer a unique target after a list of unknown size.
   const listed = await lookup();

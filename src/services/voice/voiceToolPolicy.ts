@@ -153,7 +153,10 @@ function harnessNoteResult(
   const id = name === "create_note" ? 900_000_001 + notes.size : Number(args.id);
   const prior = notes.get(id);
   if (name !== "create_note" && !prior) return;
-  if (name === "get_note") return { ...DRY_RUN_RESULT, data: { ...prior, dryRun: true } };
+  if (name === "get_note") {
+    const data = args.title_only === true ? { id, title: prior?.title } : prior;
+    return { ...DRY_RUN_RESULT, data: { ...data, dryRun: true } };
+  }
   const note = {
     id,
     title: typeof args.title === "string" ? args.title : (prior?.title ?? ""),

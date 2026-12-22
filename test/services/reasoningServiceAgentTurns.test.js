@@ -747,6 +747,102 @@ test("a direct voice lookup sends the scoped result on the first hosted request"
   }
 });
 
+test("only a unique matching spoken title can skip hosted inference after the scoped search", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const note = { id: 12, title: "Field testing", content: "Private" };
+  for (const [metadata, overrides, direct] of [
+    [[note], {}, true],
+    [[note], { speakMatchingTitle: false }, false],
+    [[note], { isUnbackedClaim: (text) => text === note.title }, false],
+    [[note, note], {}, false],
+    [[{ title: "Retesting" }], {}, false],
+    [[{ title: "Testing\nPrivate" }], {}, false],
+    [[], {}, false],
+  ]) {
+    const before = bridge.startCalls.length;
+    const output = collect(
+      reasoningService.processTextStreamingCloud(
+        [{ role: "user", content: "Tell me just the matching title." }],
+        {
+          systemPrompt: "Answer.",
+          voice: true,
+          initialNoteQuery: "testing",
+          speakMatchingTitle: true,
+          tools: [{ name: "search_notes", description: "Search", parameters: {} }],
+          executeToolCall: async () => ({
+            data: JSON.stringify(metadata),
+            metadata,
+            displayText: "Searched.",
+          }),
+          ...overrides,
+        }
+      )
+    );
+    await settle();
+    assert.equal(bridge.startCalls.length - before, direct ? 0 : 1);
+    if (!direct) bridge.step([{ type: "content", text: "Model" }]);
+    const chunks = await output;
+    assert.deepEqual(
+      chunks.map((c) => c.type),
+      ["tool_calls", "tool_result", "content", "done"]
+    );
+    assert.equal(chunks[2].text, direct ? note.title : "Model");
+  }
+});
+
+test("a verified spoken rename reads only the title before the first hosted step and keeps write approval tools", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const tools = ["get_note", "update_note"].map((name) => ({
+    name,
+    description: name,
+    parameters: {},
+  }));
+  for (const overrides of [
+    {},
+    { voice: false },
+    { tools: [] },
+    { screenContext: { data: "x", mediaType: "image/png" } },
+  ]) {
+    const calls = [];
+    const output = collect(
+      reasoningService.processTextStreamingCloud(
+        [{ role: "user", content: "Rename that note to Spring." }],
+        {
+          systemPrompt: "Answer.",
+          voice: true,
+          initialTitleReadId: 12,
+          tools,
+          ...overrides,
+          executeToolCall: async (name, args) => {
+            calls.push([name, JSON.parse(args)]);
+            return { data: '{"id":12,"title":"Testing"}', displayText: "Read title." };
+          },
+        }
+      )
+    );
+    await settle();
+    const [, sent, options] = bridge.startCalls.at(-1);
+    bridge.step([{ type: "content", text: "Testing" }]);
+    const chunks = await output;
+    if (Object.keys(overrides).length) {
+      assert.deepEqual(calls, []);
+      continue;
+    }
+    assert.deepEqual(calls, [["get_note", { id: 12, title_only: true }]]);
+    assert.equal(sent.at(-1).role, "tool");
+    assert.deepEqual(
+      options.tools.map((t) => t.name),
+      ["get_note", "update_note"]
+    );
+    assert.deepEqual(
+      chunks.map((c) => c.type),
+      ["tool_calls", "tool_result", "content", "done"]
+    );
+  }
+});
+
 test("a direct spoken lookup can refine once without opening a card or acting on note text", async (t) => {
   const bridge = cloudBridge();
   const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });

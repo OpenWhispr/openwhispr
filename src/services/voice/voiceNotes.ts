@@ -1,20 +1,48 @@
+import { findSentenceBoundaries } from "../../helpers/sentenceBoundaries.js";
 import type { Message } from "../../components/chat/types";
 import type { NoteScope } from "../tools/noteScope";
 import { voiceToolKey, type VoiceHarnessNotes } from "./voiceToolPolicy";
 import { withoutAttendeesFence } from "../../utils/noteAttendees";
 import type { NoteItem } from "../../types/electron";
 
-// A tiny model can combine facts across matches ("warehouse roof" and
-// "lighthouse door" become "lighthouse roof"). Keep the subject together.
+const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+// A small model can combine unrelated facts even within one note. Require
+// the subject words missing from its title to occur in the same sentence.
+function matchingPassages(content: string, required: string[]): string {
+  const matches: string[] = [];
+  let matched = false;
+  for (const line of content.split(/[\r\n]+|;\s+/)) {
+    let start = 0;
+    for (const end of [...findSentenceBoundaries(line), line.length]) {
+      const sentence = line.slice(start, end).trim();
+      start = end;
+      if (!sentence) continue;
+      // Preserve a correction ("It is now blue.") after a match, but never
+      // use a second sentence to complete a partial subject.
+      const continuation =
+        matched &&
+        /^(?:it|its|they|their|he|she|but|however|actually|correction)\b/i.test(sentence);
+      const terms = new Set(words(sentence));
+      matched = continuation || required.every((word) => terms.has(word));
+      if (matched) matches.push(sentence);
+    }
+  }
+  return matches.join("\n");
+}
+
 export function selectSpokenNoteExcerpts(
   subject: string,
   excerpts: Pick<NoteItem, "id" | "title" | "content">[]
 ) {
-  const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const required = words(subject.replace(/['’]s\b/gi, ""));
-  return excerpts.filter(({ title, content }) => {
-    const terms = new Set(words(title + " " + content));
-    return required.every((word) => terms.has(word));
+  return excerpts.flatMap((excerpt) => {
+    const title = new Set(words(excerpt.title));
+    const remaining = required.filter((word) => !title.has(word));
+    if (!remaining.length) return [excerpt];
+    if (required.length === 1) return words(excerpt.content).includes(required[0]) ? [excerpt] : [];
+    const content = matchingPassages(excerpt.content, remaining);
+    return content ? [{ ...excerpt, content }] : [];
   });
 }
 
@@ -104,6 +132,16 @@ export function directVoiceNoteQuery(text: string): string | undefined {
 
 export function isVoiceNoteRead(name: string): boolean {
   return isNoteLookupTool(name) || name === "get_note";
+}
+
+// A semantic hit can match only the body. Read a title verbatim only when
+// the caller specifically asked for it and the title itself matches.
+export function singleMatchingTitle(query: string, metadata: unknown): string | undefined {
+  if (!Array.isArray(metadata) || metadata.length !== 1) return;
+  const title = metadata[0]?.title;
+  if (typeof title !== "string" || !/^[\p{L}\p{N}][\p{L}\p{N} '’.-]{0,99}$/u.test(title)) return;
+  const phrase = words(query).join(" ");
+  if (phrase && (" " + words(title).join(" ") + " ").includes(" " + phrase + " ")) return title;
 }
 
 export function isDirectNoteTool(tool: { name: string }): boolean {

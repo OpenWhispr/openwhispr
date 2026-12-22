@@ -400,7 +400,7 @@ const SPOKEN_LANGUAGE_NAMES: Record<SpokenLanguage, string> = {
 // The tool line comes first: brevity alone made a local model answer from
 // memory instead of using its tools (2/10 tool use in #2349's harness, 9/10 with it).
 const SPOKEN_TOOL_RULE =
-  "When a tool could help, call it in this same response. Never just say you will check. For a quick note or snippet lookup, search once, then try at most one different query if needed. Open only clear matches. If nothing matches, say so briefly. Avoid ask_user for missing results, simple yes/no or retry questions.";
+  "For familiar, stable public facts such as a country's capital or a common word's meaning, answer directly without web_search. Apply this to follow-ups too. When web search is available, use it for current information about public topics, uncertain public facts or explicit requests for web searches and sources. When a tool is needed, call it in this same response. Never just say you will check. For a quick note or snippet lookup, search once, then try at most one different query if needed. Open only clear matches. If nothing matches, say so briefly. Avoid ask_user for missing results, simple yes/no or retry questions.";
 const SPOKEN_REPLY_RULE =
   "Answer in one or two short sentences unless the user asks for more. When asked to do something, say first what you did, or that you couldn't and why. When you just typed or edited text on screen, confirm briefly without reading back the entire typed text verbatim unless asked.";
 // Left out when the reply is also typed at the user's caret: there it is the text itself.

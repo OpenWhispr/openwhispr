@@ -53,6 +53,7 @@ test("numeric follow-ups require a preceding answer with a single value", async 
     assert.equal(voiceArithmeticReply(next, previous), undefined);
   }
   const sum = voiceArithmeticReply(next, first);
+  assert.equal(voiceArithmeticReply("Add eleven to that result.", first), sum);
   assert.equal(sum, "The answer is 17.");
   const difference = voiceArithmeticReply("Subtract twenty-one from the result.", sum);
   assert.equal(difference, "The answer is minus 4.");

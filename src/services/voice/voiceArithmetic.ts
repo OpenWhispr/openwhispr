@@ -12,7 +12,7 @@ const CALCULATION = new RegExp(
   "u"
 );
 const FOLLOW_UP = new RegExp(
-  String.raw`^(?:now,? )?(?:add (${NUMBER}) to|subtract (${NUMBER}) from) (?:that(?: number)?|it|the result)${END}`,
+  String.raw`^(?:now,? )?(?:add (${NUMBER}) to|subtract (${NUMBER}) from) (?:that(?: number| result)?|it|the result)${END}`,
   "u"
 );
 const PREVIOUS_ANSWER = /^The answer is (minus )?(\d+)\.$/;
@@ -79,7 +79,7 @@ function answer(a: number, operator: string, b: number): string | undefined {
   return `The answer is ${result < 0 ? "minus " : ""}${Math.abs(result)}.`;
 }
 
-// Small tool-free models can miscalculate even with a correct transcript.
+// Exact integer results avoid both model arithmetic errors and a hosted round trip.
 export function voiceArithmeticReply(text: string, previousReply?: string): string | undefined {
   const match = calculation(text);
   if (match) return answer(integer(match[1]), match[2], integer(match[3]));

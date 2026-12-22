@@ -193,9 +193,11 @@ export function voiceNoteSubject(text: string): string | undefined {
     .replace(/[.!?]+$/, "")
     .replace(TRAILING_NOTES, "");
   const subject =
-    /\b(?:(?:what|which|how) \w+ (?:is|are)|(?:what|which) (?:is|was|are|were) (?:the )?\w+ of|how much \w+(?: \w+){0,3} for) (?:the|our|my) (.+)$/i.exec(
+    /\b(?:(?:what|which|how) \w+ (?:is|are|was|were)|(?:what|which) (?:is|was|are|were) (?:the )?\w+ of|how much \w+(?: \w+){0,3} for) (?:the|our|my) (.+)$/i.exec(
       request
-    )?.[1] ?? /\bwho (?:is|was) the (\w+ \w+ (?:of|at) the .+)$/i.exec(request)?.[1];
+    )?.[1] ??
+    /\bhow much (?:does|did|do|will) (?:the|our|my) (.+) cost$/i.exec(request)?.[1] ??
+    /\bwho (?:is|was) the (\w+ \w+ (?:of|at) the .+)$/i.exec(request)?.[1];
   if (!subject) return;
   const name = subject.replace(/ (?:of|at) the /i, " ");
   if (
@@ -219,7 +221,7 @@ export function isVoiceNoteQuestion(text: string): boolean {
   )
     return false;
   return (
-    /^(?:according to|in|from) (?:my|our|the) (?:\w+ ){0,3}notes?,? (?:what|when|which|who|where|how|did|does|is|are)\b/.test(
+    /^(?:according to|in|from) (?:my|our|the) (?:\w+ ){0,3}notes?[,.:—]? (?:what|when|which|who|where|how|did|does|is|are)\b/.test(
       request
     ) ||
     /^(?:what|when|which|who|where|how)\b.*\b(?:my|our|the) (?:\w+ ){0,3}notes? (?:say|mention|list|show)\b/.test(

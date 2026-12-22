@@ -202,3 +202,25 @@ test("contextual terms stay with the user's history and notes", async () => {
     assert.equal(standaloneVoiceDefinition(content, [{ content }], []), undefined);
   }
 });
+
+test("punctuation in a transcript does not hide a direct question about note evidence", async () => {
+  const { isVoiceNoteQuestion, voiceNoteSubject } =
+    await import("../../../src/services/voice/voiceRequests.ts");
+  for (const text of [
+    "According to my notes. What color is the library door?",
+    "From the notes: What colour was the library door?",
+    "How much did the library door cost in my notes?",
+    "In my notes, how much does the library door cost?",
+  ]) {
+    assert.equal(isVoiceNoteQuestion(text), true, text);
+    assert.equal(voiceNoteSubject(text), "library door", text);
+  }
+  for (const text of [
+    "How much did the library door cost?",
+    "According to my notes. What is on the agenda today?",
+    "How much did the door and windows cost in my notes?",
+    "In my notes. Please check the calendar.",
+  ]) {
+    assert.equal(isVoiceNoteQuestion(text), false, text);
+  }
+});

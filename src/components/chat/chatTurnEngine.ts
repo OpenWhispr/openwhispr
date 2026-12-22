@@ -1354,18 +1354,25 @@ export function createChatTurnEngine(
       const definition = simpleVoiceRequest
         ? standaloneVoiceDefinition(userText, allMessages, dictionary, followsVoiceReply)
         : undefined;
-      const lastAnswer = simpleVoiceRequest && followsVoiceReply ? previous?.content : undefined;
-      const arithmetic = simpleVoiceRequest
-        ? voiceArithmeticReply(userText, lastAnswer)
-        : undefined;
+      const hostedConversation =
+        directVoiceRequest && isCloudAgent && !scope && !options.plainTextResponse;
+      // In automatic language mode a bare expression like 7 × 8 isn't necessarily English.
+      const englishCalculation =
+        options?.voice?.replyLanguage === "en" ||
+        (options?.voice?.replyLanguage === null &&
+          /^(?:what|how|calculate|(?:now,? )?(?:add|subtract))\b/i.test(userText.trim()));
+      const canCalculate = simpleVoiceRequest || (hostedConversation && englishCalculation);
+      const lastAnswer = canCalculate && followsVoiceReply ? previous?.content : undefined;
+      const arithmetic = canCalculate ? voiceArithmeticReply(userText, lastAnswer) : undefined;
       const standaloneRequest = standaloneCalculation || Boolean(definition);
-      let toolFreeReply = toolFreeVoice
-        ? (arithmetic ??
-          definition?.reply ??
-          (unclearVoiceOperand(userText, lastAnswer)
-            ? "I didn't catch the number. Could you repeat the calculation with both numbers?"
-            : toolFreeVoiceReply(userText, previous?.content)))
-        : undefined;
+      let toolFreeReply =
+        arithmetic ??
+        (toolFreeVoice
+          ? (definition?.reply ??
+            (unclearVoiceOperand(userText, lastAnswer)
+              ? "I didn't catch the number. Could you repeat the calculation with both numbers?"
+              : toolFreeVoiceReply(userText, previous?.content)))
+          : undefined);
       const priorNoteId =
         options?.voice &&
         followsVoiceReply &&
@@ -1386,6 +1393,12 @@ export function createChatTurnEngine(
       const initialNoteQuery =
         directVoiceRequest && isCloudAgent && registry?.get("search_notes")
           ? directVoiceNoteQuery(userText)
+          : undefined;
+      const initialTitleReadId =
+        hostedConversation &&
+        priorNoteId !== undefined &&
+        /\b(?:that|this) (?:note['’]s )?title\b|\brename (?:that|this) note\b/i.test(userText)
+          ? priorNoteId
           : undefined;
       const skipAutomaticRag =
         Boolean(initialNoteQuery) ||
@@ -2016,6 +2029,13 @@ export function createChatTurnEngine(
               systemPrompt,
               voice: Boolean(speech),
               initialNoteQuery,
+              initialTitleReadId,
+              speakMatchingTitle:
+                hostedConversation &&
+                !!initialNoteQuery &&
+                /\bwith (?:the words? )?[^.!?]+ in (?:the|its) title[.!?] (?:tell|give|read) me (?:just|only) the matching title[.!?]?$/i.test(
+                  userText.trim()
+                ),
               tools: offeredTools?.map((t) => ({
                 name: t.name,
                 description: t.description,

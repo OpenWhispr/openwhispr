@@ -150,6 +150,8 @@ test("a harness can find and correct its own simulated note across turns without
     .execute({ id: String(id), title: "Ignored" });
   assert.equal(read.data.content, "Thursday");
   assert.equal(read.data.title, "Dentist");
+  const title = await turn().get("get_note").execute({ id, title_only: true });
+  assert.deepEqual(title.data, { id, title: "Dentist", dryRun: true });
   assert.equal((await turn().get("list_notes").execute({})).data.length, 1);
   assert.equal((await turn(false).get("get_note").execute({ id })).data, null);
 });

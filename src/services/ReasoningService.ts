@@ -35,6 +35,7 @@ import {
   isDirectNoteTool,
   isVoiceNoteRead,
   noteReadKey,
+  singleMatchingTitle,
   VoiceNoteLookups,
 } from "./voice/voiceNotes";
 import { getAIModel } from "./ai/providers";
@@ -1814,6 +1815,8 @@ class ReasoningService extends BaseReasoningService {
       systemPrompt: string;
       voice?: boolean;
       initialNoteQuery?: string;
+      initialTitleReadId?: number;
+      speakMatchingTitle?: boolean;
       tools?: Array<{ name: string; description: string; parameters: Record<string, unknown> }>;
       executeToolCall?: (
         name: string,
@@ -1845,13 +1848,13 @@ class ReasoningService extends BaseReasoningService {
       let screenContext = config.screenContext;
       let systemPrompt = config.systemPrompt;
       let lookups = config.voice ? new VoiceNoteLookups() : undefined;
-      const directQuery =
+      const canRead = (name: string) =>
         lookups &&
         !screenContext &&
         config.executeToolCall &&
-        config.tools?.some((tool) => tool.name === "search_notes")
-          ? config.initialNoteQuery
-          : undefined;
+        config.tools?.some((tool) => tool.name === name);
+      const directQuery = canRead("search_notes") ? config.initialNoteQuery : undefined;
+      const titleId = canRead("get_note") ? config.initialTitleReadId : undefined;
       const currentPrompt = () =>
         directQuery
           ? systemPrompt +
@@ -1880,13 +1883,15 @@ class ReasoningService extends BaseReasoningService {
           : lookups?.closed
             ? config.tools?.filter((tool) => !isNoteLookupTool(tool.name))
             : config.tools;
-        // A direct spoken lookup already has a query. Run it through the same
-        // scoped tool, history and cancellation path as a model-requested read.
-        if (step === 0 && directQuery) {
+        // A direct lookup or verified title edit already has a target. Use the
+        // same scoped tool, history and cancellation path as a model-requested read.
+        if (step === 0 && (directQuery || titleId)) {
           const call = {
             id: crypto.randomUUID(),
-            name: "search_notes",
-            arguments: JSON.stringify({ query: directQuery }),
+            name: directQuery ? "search_notes" : "get_note",
+            arguments: JSON.stringify(
+              directQuery ? { query: directQuery } : { id: titleId, title_only: true }
+            ),
           };
           pendingToolCalls.push(call);
           yield { type: "tool_calls", calls: [call] };
@@ -2049,6 +2054,15 @@ class ReasoningService extends BaseReasoningService {
             ...(toolResult.isError ? { isError: true } : {}),
           };
           if (lookups && isNoteLookupTool(call.name)) {
+            if (step === 0 && directQuery && config.speakMatchingTitle && !toolResult.isError) {
+              if (operationWasCancelled()) return;
+              const title = singleMatchingTitle(directQuery, toolResult.metadata);
+              if (title && !config.isUnbackedClaim?.(title)) {
+                yield { type: "content", text: title };
+                yield { type: "done", finishReason: "stop" };
+                return;
+              }
+            }
             lookupResults.push(toolResult.data);
           } else if (
             lookups &&
