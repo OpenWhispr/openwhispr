@@ -624,6 +624,33 @@ test("recreating the Windows dictation window after startup failure keeps the sa
   assert.deepEqual(writes, []);
 });
 
+test("Windows startup failure drops listener-only voiceAgent shortcuts, keeps globalShortcut alternates working, and avoids duplicate toasts", async () => {
+  const f = fixture(null, "Control+Super", true, "win32");
+  const writes = [];
+  const voiceAgentTriggered = [];
+  f.env.DICTATION_KEY = "Control+Super";
+  f.manager._persistHotkeyToEnvFile = (hotkey) => writes.push(hotkey);
+  await f.manager.registerSlot("voiceAgent", "RightControl,Control+Shift+Space", (key) => {
+    voiceAgentTriggered.push(key);
+  });
+  await f.manager.registerSlot("translation", "Control+Alt", () => {});
+  await f.manager.initializeHotkey(f.window, () => {});
+  f.notifications.length = 0;
+
+  await triggerWindowsListenerStartupFailure(f, writes);
+
+  assert.deepEqual(Array.from(f.manager.getSlotHotkeys("voiceAgent")), ["Control+Shift+Space"]);
+  assert.deepEqual(Array.from(f.manager.getSlotHotkeys("translation")), []);
+  f.globalShortcuts.get("Control+Shift+Space")();
+  assert.deepEqual(voiceAgentTriggered, ["Control+Shift+Space"]);
+  assert.deepEqual(
+    f.notifications.filter(([event]) => event === "hotkey-registration-failed"),
+    [],
+    "consolidated keyListenerBlocked notice covers dropped listener-only slots without stacked generic toasts"
+  );
+  assert.deepEqual(writes, []);
+});
+
 // Runs main.js's native listener setup on Linux and reports `key` as one the
 // evdev listener refused, the way LinuxKeyManager does when it exits 2.
 async function refuseLinuxListenerKey(f, key, { duringStartupProbe = false } = {}) {

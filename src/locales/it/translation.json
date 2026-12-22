@@ -5825,7 +5825,10 @@
     "prompt": {
       "title": "Prompt dell'assistente",
       "description": "Il prompt di sistema usato per le modifiche dirette dell’assistente vocale. Ripristina il valore predefinito integrato."
-    }
+    },
+    "shortcutMissingTitle": "Nessuna scorciatoia impostata",
+    "shortcutMissingDescription": "Imposta una scorciatoia per attivare l’assistente vocale da qualsiasi app.",
+    "shortcutMissingAction": "Imposta scorciatoia"
   },
   "agentMode": {
     "settings": {

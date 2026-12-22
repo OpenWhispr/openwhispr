@@ -2994,7 +2994,10 @@
     "prompt": {
       "title": "مطالبة المساعد",
       "description": "موجه النظام المستخدم لتعديلات المساعد الصوتي المضمّنة. يعود تلقائياً إلى الإعداد الافتراضي المدمج."
-    }
+    },
+    "shortcutMissingTitle": "لم يتم تعيين اختصار",
+    "shortcutMissingDescription": "عيّن اختصارًا للمساعد الصوتي لتشغيله من أي تطبيق.",
+    "shortcutMissingAction": "تعيين اختصار"
   },
   "agentMode": {
     "settings": {

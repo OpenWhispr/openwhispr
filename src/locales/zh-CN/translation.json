@@ -5801,7 +5801,10 @@
     "prompt": {
       "title": "助手提示词",
       "description": "用于语音助手内联编辑的系统提示词。留空时使用内置默认值。"
-    }
+    },
+    "shortcutMissingTitle": "未设置快捷键",
+    "shortcutMissingDescription": "设置语音助手快捷键，以便在任意应用中触发。",
+    "shortcutMissingAction": "设置快捷键"
   },
   "agentMode": {
     "settings": {

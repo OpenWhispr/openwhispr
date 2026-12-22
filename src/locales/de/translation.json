@@ -6171,7 +6171,10 @@
     "prompt": {
       "title": "Assistent-Prompt",
       "description": "Der System-Prompt für direkte Bearbeitungen des Sprachassistenten. Fällt auf den integrierten Standard zurück."
-    }
+    },
+    "shortcutMissingTitle": "Kein Tastenkürzel festgelegt",
+    "shortcutMissingDescription": "Legen Sie ein Tastenkürzel fest, um den Sprachassistenten in jeder App zu starten.",
+    "shortcutMissingAction": "Tastenkürzel festlegen"
   },
   "agentMode": {
     "settings": {

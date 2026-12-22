@@ -5831,7 +5831,10 @@
     "prompt": {
       "title": "Prompt do assistente",
       "description": "O prompt do sistema usado nas edições diretas do assistente de voz. Volta para o padrão integrado."
-    }
+    },
+    "shortcutMissingTitle": "Nenhum atalho definido",
+    "shortcutMissingDescription": "Defina um atalho para acionar o assistente de voz de qualquer aplicativo.",
+    "shortcutMissingAction": "Definir atalho"
   },
   "agentMode": {
     "settings": {

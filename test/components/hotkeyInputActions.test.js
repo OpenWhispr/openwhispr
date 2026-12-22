@@ -51,8 +51,7 @@ test("hotkey inputs keep native listeners, validation, capture variants and roll
   const { HotkeyInput } = await vite.ssrLoadModule("/components/ui/HotkeyInput.tsx");
   const container = dom.document.createElement("div");
   dom.document.body.appendChild(container);
-  // One non-darwin run covers linux/win32: identical chords, no Meta/Alt, no autoFocus; darwin keeps its GLOBE tail.
-  for (const platform of ["linux", "darwin"]) {
+  for (const platform of ["win32", "linux", "darwin"]) {
     await t.test(`${platform}`, async () => {
       globalThis.__capturePlatform = platform;
       const values = [];
@@ -85,6 +84,39 @@ test("hotkey inputs keep native listeners, validation, capture variants and roll
       await focus();
       await key("keydown", { key: "F8", code: "F8", ctrlKey: true, shiftKey: true });
       assert.equal(values.at(-1), "Control+Shift+F8");
+      await focus();
+      await key("keydown", { key: "a", code: "KeyQ", ctrlKey: true, shiftKey: true });
+      assert.equal(values.at(-1), "Control+Shift+A");
+      await focus();
+      await key("keydown", { key: ",", code: "KeyM", ctrlKey: true });
+      assert.equal(values.at(-1), "Control+,");
+      if (platform === "win32") {
+        // Holding AltGr on Windows sends synthetic ControlLeft + AltRight (AltGraph) plus repeats.
+        await focus();
+        await key("keydown", { key: "Control", code: "ControlLeft", ctrlKey: true });
+        await key("keydown", { key: "AltGraph", code: "AltRight", ctrlKey: true, altKey: true });
+        await key("keydown", {
+          key: "Control",
+          code: "ControlLeft",
+          ctrlKey: true,
+          altKey: true,
+          repeat: true,
+        });
+        await key("keyup", { key: "Control", code: "ControlLeft" });
+        assert.equal(values.at(-1), "RightAlt");
+        // Releasing AltRight first also captures RightAlt.
+        await focus();
+        await key("keydown", { key: "Control", code: "ControlLeft", ctrlKey: true });
+        await key("keydown", { key: "AltGraph", code: "AltRight", ctrlKey: true, altKey: true });
+        await key("keyup", { key: "AltGraph", code: "AltRight" });
+        assert.equal(values.at(-1), "RightAlt");
+      } else if (platform === "linux") {
+        // Standalone AltGr on Linux (no synthetic ControlLeft) captures RightAlt.
+        await focus();
+        await key("keydown", { key: "AltGraph", code: "AltRight", altKey: false });
+        await key("keyup", { key: "AltGraph", code: "AltRight" });
+        assert.equal(values.at(-1), "RightAlt");
+      }
       await focus();
       await key("keydown", { key: "Super", code: "MetaLeft", metaKey: false });
       await key("keydown", { key: "<", code: "IntlBackslash", metaKey: false });

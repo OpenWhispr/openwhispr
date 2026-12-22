@@ -5801,7 +5801,10 @@
     "prompt": {
       "title": "アシスタントプロンプト",
       "description": "音声アシスタントのインライン編集に使用されるシステムプロンプトです。未設定の場合は組み込みのデフォルトが使用されます。"
-    }
+    },
+    "shortcutMissingTitle": "ショートカット未設定",
+    "shortcutMissingDescription": "どのアプリからでも音声アシスタントを起動できるよう、ショートカットを設定してください。",
+    "shortcutMissingAction": "ショートカットを設定"
   },
   "agentMode": {
     "settings": {

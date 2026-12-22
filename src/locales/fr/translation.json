@@ -6201,7 +6201,10 @@
     "prompt": {
       "title": "Invite de l'assistant",
       "description": "Le prompt système utilisé pour les modifications directes de l’assistant vocal. Revient à la valeur par défaut intégrée."
-    }
+    },
+    "shortcutMissingTitle": "Aucun raccourci défini",
+    "shortcutMissingDescription": "Définissez un raccourci pour déclencher l’assistant vocal depuis n’importe quelle application.",
+    "shortcutMissingAction": "Définir un raccourci"
   },
   "agentMode": {
     "settings": {

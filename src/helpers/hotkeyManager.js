@@ -843,6 +843,29 @@ class HotkeyManager extends EventEmitter {
     return slot.hotkeys.join(",") || null;
   }
 
+  // Drop listener-only bindings from non-dictation slots when Windows blocks
+  // the key listener, keeping any globalShortcut alternates without overwriting
+  // saved settings. The consolidated listenerBlocked notice covers the session.
+  dropUnavailableWindowsListenerSlots() {
+    const dropped = [];
+    for (const [slotName, slot] of this.slots) {
+      if (slotName === "dictation" || slotName === "cancel") continue;
+      const hotkeys = slot.hotkeys || [];
+      const accelerators = slot.accelerators || [];
+      const unavailableHotkeys = hotkeys.filter((_hotkey, index) => !accelerators[index]);
+      if (unavailableHotkeys.length === 0) continue;
+
+      slot.hotkeys = hotkeys.filter((_hotkey, index) => Boolean(accelerators[index]));
+      slot.accelerators = accelerators.filter(Boolean);
+      dropped.push({ slotName, hotkeys: unavailableHotkeys });
+      debugLogger.warn(
+        `[HotkeyManager] Dropped Windows listener-only shortcuts for slot "${slotName}"`,
+        { dropped: unavailableHotkeys, remaining: slot.hotkeys }
+      );
+    }
+    return dropped;
+  }
+
   async setActivationMode(mode) {
     const nextMode = mode === "push" ? "push" : "tap";
     const previousMode = this.activationMode === "push" ? "push" : "tap";

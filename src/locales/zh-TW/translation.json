@@ -5801,7 +5801,10 @@
     "prompt": {
       "title": "助理提示詞",
       "description": "用於語音助理內嵌編輯的系統提示詞。留空時會回復為內建預設值。"
-    }
+    },
+    "shortcutMissingTitle": "尚未設定快捷鍵",
+    "shortcutMissingDescription": "設定語音助理快捷鍵，以便在任何應用程式中觸發。",
+    "shortcutMissingAction": "設定快捷鍵"
   },
   "agentMode": {
     "settings": {

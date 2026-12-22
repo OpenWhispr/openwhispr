@@ -6171,7 +6171,10 @@
     "prompt": {
       "title": "Assistant prompt",
       "description": "The system prompt used for inline voice assistant edits. Falls back to the built-in default."
-    }
+    },
+    "shortcutMissingTitle": "No shortcut set",
+    "shortcutMissingDescription": "Set a voice assistant shortcut to trigger it from any app.",
+    "shortcutMissingAction": "Set shortcut"
   },
   "agentMode": {
     "settings": {

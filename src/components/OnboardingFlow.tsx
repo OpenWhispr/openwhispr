@@ -658,9 +658,19 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       setDictationHotkey(fallback);
       setRecommendedDictationHotkey(fallback);
     });
+    const unsubscribeWindowsBlocked = window.electronAPI?.onWindowsPushToTalkUnavailable?.(
+      (data) => {
+        if (data?.reason !== "startup_failed" && data?.reason !== "binary_not_found") return;
+        const fallback = parseHotkeyList(data.hotkey)[0];
+        if (!fallback) return;
+        setRecommendedDictationHotkey(fallback);
+        setDictationHotkey((current) => (current === getDefaultHotkey() ? fallback : current));
+      }
+    );
     return () => {
       cancelled = true;
       unsubscribe?.();
+      unsubscribeWindowsBlocked?.();
     };
   }, []);
 
