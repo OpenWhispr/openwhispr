@@ -150,21 +150,24 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-it('does not keep polling after detecting the keyboard on Settings return', async () => {
+it('shows a Keyboard enabled confirmation before advancing on Settings return and stops polling', async () => {
   jest.useFakeTimers();
   let onState: ((state: 'background' | 'active') => void) | undefined;
   jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
     onState = listener;
     return { remove: jest.fn() };
   });
-  render(<KeyboardIntroStep />);
+  const screen = render(<KeyboardIntroStep />);
   act(() => onState?.('background'));
   mockIsInstalled.mockReturnValue(true);
   await act(async () => {
     onState?.('active');
   });
+  expect(screen.getByText('Keyboard enabled')).toBeTruthy();
+  expect(mockNext).not.toHaveBeenCalled();
+
   await act(async () => {
-    jest.advanceTimersByTime(1200);
+    jest.advanceTimersByTime(1000);
   });
   expect(mockNext).toHaveBeenCalledTimes(1);
   expect(mockNext).toHaveBeenCalledWith('keyboard-intro');
@@ -176,22 +179,43 @@ it('lets the user defer keyboard setup via Set up later', async () => {
   await waitFor(() => expect(mockSkipKeyboard).toHaveBeenCalledWith('keyboard-intro'));
 });
 
-it('skips the keyboard step when the keyboard is already on', async () => {
+it('pauses briefly then confirms and auto-advances when the keyboard is already enabled', async () => {
+  jest.useFakeTimers();
   mockIsInstalled.mockReturnValue(true);
-  render(<KeyboardIntroStep />);
-  await waitFor(() => expect(mockNext).toHaveBeenCalledWith('keyboard-intro'));
+  const screen = render(<KeyboardIntroStep />);
+
+  expect(screen.queryByText('Keyboard enabled')).toBeNull();
+  expect(mockNext).not.toHaveBeenCalled();
+
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+  });
+  expect(screen.getByText('Keyboard enabled')).toBeTruthy();
+  expect(mockNext).not.toHaveBeenCalled();
+
+  await act(async () => {
+    jest.advanceTimersByTime(900);
+  });
+  expect(mockNext).toHaveBeenCalledWith('keyboard-intro');
+  expect(mockKeyboardInstalled).toHaveBeenCalledWith(true);
 });
 
-it('shows the keyboard step on a replay even when the keyboard is already on', async () => {
+it('uses the same brief confirmation and auto-advance on a replay when the keyboard is enabled', async () => {
+  jest.useFakeTimers();
   mockReplaying = true;
   mockIsInstalled.mockReturnValue(true);
   const screen = render(<KeyboardIntroStep />);
 
-  expect(screen.getByText('The keyboard is already on.')).toBeTruthy();
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+  });
+  expect(screen.getByText('Keyboard enabled')).toBeTruthy();
   expect(mockNext).not.toHaveBeenCalled();
 
-  fireEvent.press(screen.getByText('Continue'));
-  await waitFor(() => expect(mockNext).toHaveBeenCalledWith('keyboard-intro'));
+  await act(async () => {
+    jest.advanceTimersByTime(900);
+  });
+  expect(mockNext).toHaveBeenCalledWith('keyboard-intro');
   expect(mockKeyboardInstalled).toHaveBeenCalledWith(true);
 });
 
@@ -266,13 +290,26 @@ it('opens help with a Skip for now escape hatch and restores keyboard focus on c
 });
 
 it('allows a granted microphone step to retry a failed progress save', async () => {
+  jest.useFakeTimers();
   mockNext.mockRejectedValueOnce(
     new Error("Calling the 'setValueWithKeyAsync' function has failed"),
   );
   const screen = render(<MicrophoneStep />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+  });
+  expect(screen.getByText('Microphone enabled')).toBeTruthy();
+  await act(async () => {
+    jest.advanceTimersByTime(900);
+  });
   expect(await screen.findByText('Could not save progress.')).toBeTruthy();
-  fireEvent.press(screen.getByText('Retry'));
-  await waitFor(() => expect(mockNext).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    fireEvent.press(screen.getByText('Retry'));
+  });
+  expect(mockNext).toHaveBeenCalledTimes(2);
 });
 
 it('shows a retryable error when Welcome Get Started cannot save progress', async () => {
@@ -302,7 +339,7 @@ it('explains a failed continue from the blocked-microphone alert', async () => {
   expect(alert).toHaveBeenLastCalledWith('Could not continue', 'Could not save progress.');
 });
 
-it('shows a brief Microphone on confirmation beat after granting permission interactively', async () => {
+it('shows a brief Microphone enabled confirmation beat after granting permission interactively', async () => {
   jest.useFakeTimers();
   mockMicPermission.mockResolvedValue({ granted: false, canAskAgain: true });
   mockRequestMicPermission.mockResolvedValue({ granted: true, canAskAgain: true });
@@ -314,11 +351,11 @@ it('shows a brief Microphone on confirmation beat after granting permission inte
     fireEvent.press(screen.getByText('Continue'));
   });
 
-  expect(screen.getAllByText('Microphone on').length).toBeGreaterThan(0);
+  expect(screen.getByText('Microphone enabled')).toBeTruthy();
   expect(mockNext).not.toHaveBeenCalled();
 
   await act(async () => {
-    jest.advanceTimersByTime(500);
+    jest.advanceTimersByTime(900);
   });
 
   expect(mockNext).toHaveBeenCalledWith('microphone');

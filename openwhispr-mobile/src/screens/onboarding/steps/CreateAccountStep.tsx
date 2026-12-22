@@ -2,9 +2,7 @@ import { useOnboardingStep } from '@/hooks/useOnboardingStep';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Linking,
-  Platform,
   Pressable,
   ScrollView,
   TextInput,
@@ -229,208 +227,201 @@ export function CreateAccountStep(): ReactElement {
       }
       footerNote={legalFooter}
     >
-      <KeyboardAvoidingView
-        className="flex-1"
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 96 : 0}
+      <ScrollView
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerClassName="flex-grow justify-center gap-3 pb-4"
       >
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerClassName="flex-grow justify-center gap-3 pb-4"
-        >
-          {!emailMode ? (
-            <>
-              {isAppleAvailable ? (
-                <Pressable
-                  onPress={() => {
-                    if (isLoading) return;
-                    safeHaptics('light');
-                    void signInWithApple();
-                  }}
-                  disabled={isLoading}
-                  accessibilityRole="button"
-                  accessibilityLabel="Continue with Apple"
-                  className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full bg-label active:opacity-80"
-                  style={isLoading ? { opacity: 0.5 } : undefined}
-                >
-                  {loadingProvider === 'apple' ? (
-                    <ActivityIndicator size="small" color={appleFg} />
-                  ) : (
-                    <>
-                      <SystemIcon name="apple.logo" mdName="Apple" size={18} color={appleFg} />
-                      <Text className="text-[16px] font-semibold" style={{ color: appleFg }}>
-                        Continue with Apple
-                      </Text>
-                    </>
-                  )}
-                </Pressable>
-              ) : null}
-
+        {!emailMode ? (
+          <>
+            {isAppleAvailable ? (
               <Pressable
                 onPress={() => {
                   if (isLoading) return;
                   safeHaptics('light');
-                  void signInWithGoogle();
+                  void signInWithApple();
                 }}
                 disabled={isLoading}
                 accessibilityRole="button"
-                accessibilityLabel="Continue with Google"
-                className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full border border-separator bg-secondarySystemGroupedBackground active:opacity-80"
+                accessibilityLabel="Continue with Apple"
+                className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full bg-label active:opacity-80"
                 style={isLoading ? { opacity: 0.5 } : undefined}
               >
-                {loadingProvider === 'google' ? (
-                  <ActivityIndicator size="small" color={iosColor('label')} />
+                {loadingProvider === 'apple' ? (
+                  <ActivityIndicator size="small" color={appleFg} />
                 ) : (
                   <>
-                    <GoogleMark size={18} />
-                    <Text className="text-[16px] font-semibold text-label">
-                      Continue with Google
+                    <SystemIcon name="apple.logo" mdName="Apple" size={18} color={appleFg} />
+                    <Text className="text-[16px] font-semibold" style={{ color: appleFg }}>
+                      Continue with Apple
                     </Text>
                   </>
                 )}
               </Pressable>
+            ) : null}
 
-              <Pressable
-                onPress={() => {
-                  if (isLoading) return;
-                  safeHaptics('light');
-                  void signInWithMicrosoft();
-                }}
-                disabled={isLoading}
-                accessibilityRole="button"
-                accessibilityLabel="Continue with Microsoft"
-                className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full border border-separator bg-secondarySystemGroupedBackground active:opacity-80"
-                style={isLoading ? { opacity: 0.5 } : undefined}
-              >
-                {loadingProvider === 'microsoft' ? (
-                  <ActivityIndicator size="small" color={iosColor('label')} />
-                ) : (
-                  <>
-                    <MicrosoftMark size={18} />
-                    <Text className="text-[16px] font-semibold text-label">
-                      Continue with Microsoft
-                    </Text>
-                  </>
-                )}
-              </Pressable>
+            <Pressable
+              onPress={() => {
+                if (isLoading) return;
+                safeHaptics('light');
+                void signInWithGoogle();
+              }}
+              disabled={isLoading}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Google"
+              className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full border border-separator bg-secondarySystemGroupedBackground active:opacity-80"
+              style={isLoading ? { opacity: 0.5 } : undefined}
+            >
+              {loadingProvider === 'google' ? (
+                <ActivityIndicator size="small" color={iosColor('label')} />
+              ) : (
+                <>
+                  <GoogleMark size={18} />
+                  <Text className="text-[16px] font-semibold text-label">Continue with Google</Text>
+                </>
+              )}
+            </Pressable>
 
-              <View className="flex-row items-center gap-3 py-1">
-                <View className="h-px flex-1 bg-separator" />
-                <Text className="text-[11px] font-semibold uppercase tracking-wider text-tertiaryLabel">
-                  or
-                </Text>
-                <View className="h-px flex-1 bg-separator" />
-              </View>
+            <Pressable
+              onPress={() => {
+                if (isLoading) return;
+                safeHaptics('light');
+                void signInWithMicrosoft();
+              }}
+              disabled={isLoading}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Microsoft"
+              className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full border border-separator bg-secondarySystemGroupedBackground active:opacity-80"
+              style={isLoading ? { opacity: 0.5 } : undefined}
+            >
+              {loadingProvider === 'microsoft' ? (
+                <ActivityIndicator size="small" color={iosColor('label')} />
+              ) : (
+                <>
+                  <MicrosoftMark size={18} />
+                  <Text className="text-[16px] font-semibold text-label">
+                    Continue with Microsoft
+                  </Text>
+                </>
+              )}
+            </Pressable>
 
-              <View className="flex-row gap-2">
-                <TextInput
-                  value={email}
-                  onChangeText={(text) => {
-                    setEmail(text);
-                    if (validationError) setValidationError(null);
-                    if (authError) clearError();
-                  }}
-                  placeholder="Email address"
-                  placeholderTextColor={iosColor('tertiaryLabel')}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoComplete="email"
-                  returnKeyType="next"
-                  onSubmitEditing={() => void handleEmailContinue()}
-                  accessibilityLabel="Email address"
-                  className="h-12 flex-1 rounded-xl border border-separator bg-secondarySystemGroupedBackground px-4 text-[15px] text-label"
-                  style={{ fontFamily: AppFont.regular }}
-                />
-                <Pressable
-                  onPress={() => void handleEmailContinue()}
-                  disabled={!email.trim() || isCheckingEmail}
-                  accessibilityRole="button"
-                  accessibilityLabel="Continue with email"
-                  className="h-12 items-center justify-center rounded-xl bg-primary/10 px-4 active:opacity-75"
-                  style={!email.trim() || isCheckingEmail ? { opacity: 0.45 } : undefined}
-                >
-                  {isCheckingEmail ? (
-                    <ActivityIndicator size="small" color={BRAND} />
-                  ) : (
-                    <Text className="text-[15px] font-semibold text-primary">Next</Text>
-                  )}
-                </Pressable>
-              </View>
-            </>
-          ) : (
-            <>
-              {emailMode === 'signup' ? (
-                <TextInput
-                  ref={nameRef}
-                  value={name}
-                  onChangeText={setName}
-                  placeholder="Full name (optional)"
-                  placeholderTextColor={iosColor('tertiaryLabel')}
-                  autoCapitalize="words"
-                  autoCorrect={false}
-                  autoComplete="name"
-                  returnKeyType="next"
-                  onSubmitEditing={() => passwordRef.current?.focus()}
-                  accessibilityLabel="Full name"
-                  className="h-12 rounded-xl border border-separator bg-secondarySystemGroupedBackground px-4 text-[15px] text-label"
-                  style={{ fontFamily: AppFont.regular }}
-                />
-              ) : null}
+            <View className="flex-row items-center gap-3 py-1">
+              <View className="h-px flex-1 bg-separator" />
+              <Text className="text-[11px] font-semibold uppercase tracking-wider text-tertiaryLabel">
+                or
+              </Text>
+              <View className="h-px flex-1 bg-separator" />
+            </View>
+
+            <View className="flex-row gap-2">
               <TextInput
-                ref={passwordRef}
-                value={password}
+                value={email}
                 onChangeText={(text) => {
-                  setPassword(text);
+                  setEmail(text);
+                  if (validationError) setValidationError(null);
                   if (authError) clearError();
                 }}
-                placeholder={emailMode === 'signup' ? 'Create password (8+ chars)' : 'Password'}
+                placeholder="Email address"
                 placeholderTextColor={iosColor('tertiaryLabel')}
-                secureTextEntry
+                keyboardType="email-address"
                 autoCapitalize="none"
                 autoCorrect={false}
-                autoComplete={emailMode === 'signup' ? 'new-password' : 'current-password'}
-                returnKeyType="done"
-                onSubmitEditing={() => void handleEmailSubmit()}
-                accessibilityLabel="Password"
+                autoComplete="email"
+                returnKeyType="next"
+                onSubmitEditing={() => void handleEmailContinue()}
+                accessibilityLabel="Email address"
+                className="h-12 flex-1 rounded-xl border border-separator bg-secondarySystemGroupedBackground px-4 text-[15px] text-label"
+                style={{ fontFamily: AppFont.regular }}
+              />
+              <Pressable
+                onPress={() => void handleEmailContinue()}
+                disabled={!email.trim() || isCheckingEmail}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with email"
+                className="h-12 items-center justify-center rounded-xl bg-primary/10 px-4 active:opacity-75"
+                style={!email.trim() || isCheckingEmail ? { opacity: 0.45 } : undefined}
+              >
+                {isCheckingEmail ? (
+                  <ActivityIndicator size="small" color={BRAND} />
+                ) : (
+                  <Text className="text-[15px] font-semibold text-primary">Next</Text>
+                )}
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <>
+            {emailMode === 'signup' ? (
+              <TextInput
+                ref={nameRef}
+                value={name}
+                onChangeText={setName}
+                placeholder="Full name (optional)"
+                placeholderTextColor={iosColor('tertiaryLabel')}
+                autoCapitalize="words"
+                autoCorrect={false}
+                autoComplete="name"
+                returnKeyType="next"
+                onSubmitEditing={() => passwordRef.current?.focus()}
+                accessibilityLabel="Full name"
                 className="h-12 rounded-xl border border-separator bg-secondarySystemGroupedBackground px-4 text-[15px] text-label"
                 style={{ fontFamily: AppFont.regular }}
               />
-              <Button
-                onPress={() => void handleEmailSubmit()}
-                disabled={!password || isLoading}
-                loading={isLoading}
-                size="lg"
-              >
-                {emailMode === 'signin' ? 'Sign In' : 'Create Account'}
-              </Button>
-              <Pressable
-                onPress={() => {
-                  setEmailMode((prev) => (prev === 'signin' ? 'signup' : 'signin'));
-                  setPassword('');
-                  setValidationError(null);
-                  clearError();
-                }}
-                accessibilityRole="button"
-                className="items-center py-2"
-              >
-                <Text className="text-[14px] font-medium text-secondaryLabel">
-                  {emailMode === 'signin'
-                    ? "Don't have an account? Sign up"
-                    : 'Already have an account? Sign in'}
-                </Text>
-              </Pressable>
-            </>
-          )}
+            ) : null}
+            <TextInput
+              ref={passwordRef}
+              value={password}
+              onChangeText={(text) => {
+                setPassword(text);
+                if (authError) clearError();
+              }}
+              placeholder={emailMode === 'signup' ? 'Create password (8+ chars)' : 'Password'}
+              placeholderTextColor={iosColor('tertiaryLabel')}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete={emailMode === 'signup' ? 'new-password' : 'current-password'}
+              returnKeyType="done"
+              onSubmitEditing={() => void handleEmailSubmit()}
+              accessibilityLabel="Password"
+              className="h-12 rounded-xl border border-separator bg-secondarySystemGroupedBackground px-4 text-[15px] text-label"
+              style={{ fontFamily: AppFont.regular }}
+            />
+            <Button
+              onPress={() => void handleEmailSubmit()}
+              disabled={!password || isLoading}
+              loading={isLoading}
+              size="lg"
+            >
+              {emailMode === 'signin' ? 'Sign In' : 'Create Account'}
+            </Button>
+            <Pressable
+              onPress={() => {
+                setEmailMode((prev) => (prev === 'signin' ? 'signup' : 'signin'));
+                setPassword('');
+                setValidationError(null);
+                clearError();
+              }}
+              accessibilityRole="button"
+              className="items-center py-2"
+            >
+              <Text className="text-[14px] font-medium text-secondaryLabel">
+                {emailMode === 'signin'
+                  ? "Don't have an account? Sign up"
+                  : 'Already have an account? Sign in'}
+              </Text>
+            </Pressable>
+          </>
+        )}
 
-          {shownError ? (
-            <Text accessibilityRole="alert" className="text-[14px] text-systemRed">
-              {shownError}
-            </Text>
-          ) : null}
-        </ScrollView>
-      </KeyboardAvoidingView>
+        {shownError ? (
+          <Text accessibilityRole="alert" className="text-[14px] text-systemRed">
+            {shownError}
+          </Text>
+        ) : null}
+      </ScrollView>
     </OnboardingShell>
   );
 }

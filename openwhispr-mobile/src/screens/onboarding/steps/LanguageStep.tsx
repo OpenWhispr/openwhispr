@@ -217,8 +217,9 @@ export function LanguageStep(): ReactElement {
       ctaLabel={ctaLabel}
       onCta={handleContinue}
     >
-      <View className="flex-1">
-        <View className="mb-3">
+      <View className="flex-1 pb-2">
+        <View className="mb-3 h-11 flex-row items-center gap-2 rounded-xl border border-separator bg-secondarySystemGroupedBackground px-3.5">
+          <SystemIcon name="magnifyingglass" mdName="Search" size={15} color="tertiaryLabel" />
           <TextInput
             value={query}
             onChangeText={setQuery}
@@ -226,60 +227,77 @@ export function LanguageStep(): ReactElement {
             placeholderTextColor={iosColor('tertiaryLabel')}
             autoCorrect={false}
             autoCapitalize="none"
-            className="h-11 rounded-xl border border-separator bg-secondarySystemGroupedBackground px-4 text-[15px] text-label"
+            className="flex-1 text-[15px] text-label"
             style={{ fontFamily: AppFont.regular }}
           />
+          {query.length > 0 ? (
+            <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search">
+              <SystemIcon
+                name="xmark.circle.fill"
+                mdName="XCircle"
+                size={16}
+                color="tertiaryLabel"
+              />
+            </Pressable>
+          ) : null}
         </View>
 
-        <FlatList
-          data={filtered}
-          keyExtractor={(item) => item.code}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 12 }}
-          ItemSeparatorComponent={ListSeparator}
-          ListEmptyComponent={
-            <Text className="mt-10 text-center text-[15px] text-tertiaryLabel">
-              No languages match “{query}”.
-            </Text>
-          }
-          renderItem={({ item }) => {
-            const isSelected = selectedSet.has(item.code);
-            const isSoleSelection = isSelected && selected.length <= 1;
-            return (
-              <Pressable
-                onPress={() => toggleLanguage(item.code)}
-                disabled={isSoleSelection}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: isSelected, disabled: isSoleSelection }}
-                accessibilityLabel={item.label}
-                className={`flex-row items-center rounded-2xl border bg-secondarySystemGroupedBackground px-4 py-3 active:opacity-80 ${
-                  isSelected ? 'border-primary' : 'border-separator'
-                }`}
-                style={isSoleSelection ? { opacity: 0.78 } : undefined}
-              >
-                <Text className="text-[24px]">{item.flag}</Text>
-                <Text className="ml-3 flex-1 text-[16px] font-semibold text-label">
-                  {item.label}
-                  {item.native !== item.label ? (
-                    <Text className="text-secondaryLabel"> ({item.native})</Text>
-                  ) : null}
-                </Text>
-                <SystemIcon
-                  name={isSelected ? 'checkmark.circle.fill' : 'circle'}
-                  mdName={isSelected ? 'CheckCircle2' : 'Circle'}
-                  size={22}
-                  color={isSelected ? 'brand' : 'tertiaryLabel'}
-                />
-              </Pressable>
-            );
-          }}
-        />
+        <View className="flex-1 overflow-hidden rounded-2xl border border-separator bg-secondarySystemGroupedBackground">
+          <FlatList
+            data={filtered}
+            keyExtractor={(item) => item.code}
+            automaticallyAdjustKeyboardInsets
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
+            showsVerticalScrollIndicator={false}
+            ItemSeparatorComponent={ListSeparator}
+            ListEmptyComponent={
+              <Text className="px-6 py-10 text-center text-[15px] text-tertiaryLabel">
+                No languages match “{query}”.
+              </Text>
+            }
+            renderItem={({ item }) => {
+              const isSelected = selectedSet.has(item.code);
+              const isSoleSelection = isSelected && selected.length <= 1;
+              return (
+                <Pressable
+                  onPress={() => toggleLanguage(item.code)}
+                  disabled={isSoleSelection}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: isSelected, disabled: isSoleSelection }}
+                  accessibilityLabel={item.label}
+                  className={`flex-row items-center px-4 py-3 ${
+                    isSelected
+                      ? 'bg-primary/10 active:bg-primary/15'
+                      : 'active:bg-tertiarySystemFill'
+                  }`}
+                >
+                  <Text className="text-[22px]">{item.flag}</Text>
+                  <Text
+                    className="ml-3 flex-1 text-[16px] font-medium text-label"
+                    numberOfLines={1}
+                  >
+                    {item.label}
+                    {item.native !== item.label ? (
+                      <Text className="text-secondaryLabel"> ({item.native})</Text>
+                    ) : null}
+                  </Text>
+                  <SystemIcon
+                    name={isSelected ? 'checkmark.circle.fill' : 'circle'}
+                    mdName={isSelected ? 'CheckCircle2' : 'Circle'}
+                    size={21}
+                    color={isSelected ? 'brand' : 'tertiaryLabel'}
+                  />
+                </Pressable>
+              );
+            }}
+          />
+        </View>
       </View>
     </OnboardingShell>
   );
 }
 
 function ListSeparator() {
-  return <View className="h-2.5" />;
+  return <View className="ml-14 h-px bg-separator" />;
 }

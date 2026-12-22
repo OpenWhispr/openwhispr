@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -110,19 +110,38 @@ export function OnboardingShell({
   }, [progressAnim, progressRatio, reducedMotion]);
 
   // Subtle entrance glide on step content while keeping the top header anchored.
-  const enterAnim = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+  // Use direct Animated.Values + memoized styles so re-renders (e.g. layout or list
+  // interactions) never recreate native-driven interpolations at their initial opacity.
+  const enterOpacity = useRef(new Animated.Value(reducedMotion ? 1 : 0.25)).current;
+  const enterTranslateY = useRef(new Animated.Value(reducedMotion ? 0 : 10)).current;
   useEffect(() => {
     if (reducedMotion) {
-      enterAnim.setValue(1);
+      enterOpacity.setValue(1);
+      enterTranslateY.setValue(0);
       return;
     }
-    Animated.timing(enterAnim, {
-      toValue: 1,
-      duration: 240,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [enterAnim, reducedMotion]);
+    const animation = Animated.parallel([
+      Animated.timing(enterOpacity, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(enterTranslateY, {
+        toValue: 0,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    animation.start(({ finished }) => {
+      if (finished) {
+        enterOpacity.setValue(1);
+        enterTranslateY.setValue(0);
+      }
+    });
+    return () => animation.stop();
+  }, [enterOpacity, enterTranslateY, reducedMotion]);
 
   const handleTrackLayout = (event: LayoutChangeEvent): void => {
     const width = event.nativeEvent.layout.width;
@@ -131,19 +150,35 @@ export function OnboardingShell({
     }
   };
 
-  const fillTranslateX = progressAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-trackWidth / 2, 0],
-  });
-
-  const contentAnimatedStyle = {
-    opacity: enterAnim.interpolate({ inputRange: [0, 1], outputRange: [0.25, 1] }),
-    transform: [
+  const progressFillStyle = useMemo(
+    () => [
+      styles.progressFill,
       {
-        translateY: enterAnim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }),
+        width: trackWidth,
+        transform: [
+          {
+            translateX: progressAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [-trackWidth / 2, 0],
+            }),
+          },
+          { scaleX: progressAnim },
+        ],
       },
     ],
-  };
+    [progressAnim, trackWidth],
+  );
+
+  const contentAnimatedStyle = useMemo(
+    () => [
+      styles.content,
+      {
+        opacity: enterOpacity,
+        transform: [{ translateY: enterTranslateY }],
+      },
+    ],
+    [enterOpacity, enterTranslateY],
+  );
 
   const run = async (actionName: OnboardingAction): Promise<void> => {
     if (inFlight.current) return;
@@ -202,13 +237,7 @@ export function OnboardingShell({
                 {trackWidth > 0 ? (
                   <Animated.View
                     className="h-full rounded-full bg-primary"
-                    style={[
-                      styles.progressFill,
-                      {
-                        width: trackWidth,
-                        transform: [{ translateX: fillTranslateX }, { scaleX: progressAnim }],
-                      },
-                    ]}
+                    style={progressFillStyle}
                   />
                 ) : (
                   <View
@@ -247,7 +276,7 @@ export function OnboardingShell({
           ) : null}
         </View>
 
-        <Animated.View className="flex-1 px-6 pt-6" style={contentAnimatedStyle}>
+        <Animated.View style={contentAnimatedStyle}>
           {titleNode ?? (
             <Text
               accessibilityRole="header"
@@ -339,6 +368,11 @@ export function OnboardingShell({
 }
 
 const styles = StyleSheet.create({
+  content: {
+    flex: 1,
+    paddingHorizontal: 24,
+    paddingTop: 24,
+  },
   progressFill: {
     position: 'absolute',
     left: 0,
