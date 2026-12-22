@@ -1632,7 +1632,7 @@
     "systemAudioRequired": "System Audio permission is needed to capture other participants' audio.",
     "openSettings": "Open System Settings",
     "connectCalendar": "Connect your calendar",
-    "connectCalendarDescription": "See your meetings and join them without leaving OpenWhispr.",
+    "connectCalendarDescription": "Join meetings from Home and automatically label speakers by attendee name.",
     "finishInBrowser": "Finish connecting in your browser…"
   },
   "cleanupPrompt": "Cleanup",
@@ -5930,7 +5930,8 @@
         "delete_other": "Deleted {{applied}} of {{total}} words for everyone. {{count}} weren't deleted."
       },
       "hiddenWord": "Hid \"{{word}}\" for you",
-      "stillIn": "\"{{word}}\" is still in {{list}}"
+      "stillIn": "\"{{word}}\" is still in {{list}}",
+      "alreadyIncludedAgent": "Built in for Voice Assistant"
     }
   },
   "help": {
@@ -6003,6 +6004,10 @@
         "description": "Ask questions and see how other people use OpenWhispr.",
         "action": "Join Discord"
       }
+    },
+    "exploreGuide": {
+      "title": "Explore OpenWhispr",
+      "description": "Reopen the setup guide to check features you haven't tried yet."
     }
   },
   "postMigration": {
@@ -8213,7 +8218,6 @@
     "configureModel": "Choose model",
     "usesToneStyle": "Uses Tone & Style",
     "shortcutLabel": "Shortcut",
-    "noShortcut": "No shortcut",
     "newTransform": "New rewrite",
     "newTransformDescription": "Create your own reusable rewrite prompt and assign a shortcut.",
     "editAction": "Edit {{name}}",
@@ -8288,6 +8292,171 @@
     "empty": {
       "title": "No rewrites yet",
       "description": "Create your own rewrite prompt or start from a template below."
+    },
+    "addShortcut": "Add shortcut"
+  },
+  "finishSetup": {
+    "title": "Explore OpenWhispr",
+    "progressCount": "{{done}} of {{total}}",
+    "skip": "Skip step",
+    "dismissGuide": "Dismiss guide",
+    "allCompleteTitle": "You've explored it all!",
+    "allCompleteBody": "Every feature in this guide is covered. You can hide Explore OpenWhispr from the sidebar whenever you're ready.",
+    "allCompleteAction": "Done & hide from sidebar",
+    "steps": {
+      "calendar": {
+        "navLabel": "Meetings & speaker names",
+        "title": "See your meetings and name speakers automatically",
+        "description": "Connect your calendar to join calls from Home and label who said what in your notes.",
+        "connectedNotice": "Calendar connected — upcoming meetings and automatic speaker labeling are active on Home."
+      },
+      "toneStyle": {
+        "navLabel": "Sound natural everywhere",
+        "title": "Sound natural everywhere you write",
+        "description": "Keep messages casual in chat, polish emails automatically, or set your own rules for specific apps and websites.",
+        "exampleAppRule": "Specific apps & sites",
+        "exampleAppRuleBadge": "Custom",
+        "action": "Open Tone & Style",
+        "tableWhere": "Where you dictate",
+        "tableStyle": "Style",
+        "exampleEmailSample": "“Hi Sarah, I'm running five minutes behind. See you shortly.”",
+        "exampleAppRuleSample": "Custom instructions, language, or copy-only per app or site.",
+        "examplePersonalSample": "“hey running 5 mins late, see u soon”",
+        "exampleWorkSample": "“Running 5 mins late — see you soon!”"
+      },
+      "dictionary": {
+        "navLabel": "Teach it names & jargon",
+        "title": "Teach it names and jargon",
+        "description": "Add people's names, acronyms, and specialty terms so OpenWhispr spells them your way every time.",
+        "exampleBefore": "Open Whisper",
+        "cleanupTip": "Tip: Dictionary works best with Dictation Cleanup turned on.",
+        "cleanupTipAction": "Set up Cleanup",
+        "action": "Open Dictionary"
+      },
+      "snippets": {
+        "navLabel": "Stop repeating yourself",
+        "title": "Stop repeating yourself",
+        "description": "Say a short phrase and OpenWhispr pastes the full text — a link, a sign-off, or a template you type all day.",
+        "exampleTriggerLabel": "When you say",
+        "exampleOutput": "Pastes your personal referral link (and earns a free month)",
+        "exampleOutputSignoff": "Best, [your name]",
+        "action": "Open Snippets"
+      },
+      "translation": {
+        "navLabel": "Translate as you speak",
+        "title": "Translate as you speak",
+        "description": "Speak in one language and paste in another. Pick your target language and set a shortcut to use whenever you need it.",
+        "targetLabel": "Target language",
+        "targetDescription": "Language pasted when you use your translation shortcut.",
+        "enableAction": "Enable translation",
+        "savedAction": "Translation enabled",
+        "moreOptions": "All translation settings",
+        "enabledToast": "Live dictation translation enabled",
+        "shortcutHint": "Add a Translation shortcut above to finish this step."
+      },
+      "transforms": {
+        "navLabel": "Fix text with a shortcut",
+        "title": "Fix any text with one shortcut",
+        "description": "Select rough text in any app and press a key to tighten it up, turn it into a clear prompt, or run your own instruction.",
+        "action": "Open Rewrites"
+      },
+      "screenContext": {
+        "navLabel": "Ask about your screen",
+        "title": "Ask about what's on your screen",
+        "description": "Let the built-in assistant see your active screen when you call it, so you can ask about or reply to what you're looking at without copying and pasting. OpenWhispr only captures your screen when you trigger the assistant and never saves the image to disk or history.",
+        "action": "Enable Screen Context",
+        "enabledLabel": "Screen Context enabled",
+        "enabledToast": "Screen Context enabled for Voice Assistant",
+        "disableAction": "Turn off",
+        "disabledToast": "Screen Context turned off",
+        "annotateTitle": "Draw on your screen and send",
+        "annotateDescription": "Press a shortcut, circle anything on screen while speaking, and send it straight to your AI tool.",
+        "annotateShortcutLabel": "Screen capture shortcut",
+        "annotateMoreOptions": "All capture settings"
+      },
+      "skills": {
+        "navLabel": "Teach repeatable tasks",
+        "title": "Teach the assistant a repeatable task",
+        "description": "Save step-by-step instructions the built-in assistant can reuse on demand — like drafting a meeting follow-up or pulling out decisions the same way every time.",
+        "action": "Open Agent Skills"
+      }
+    },
+    "prereq": {
+      "neededSrLabel": "Setup required",
+      "cleanupOffTitle": "Dictation Cleanup is off",
+      "cleanupOffBody": "Turn on Dictation Cleanup so Tone & Style and per-app rules can shape your dictated text.",
+      "turnOnCleanup": "Turn on Dictation Cleanup",
+      "cleanupEnabledToast": "Dictation Cleanup turned on",
+      "agentOffTitle": "Voice Assistant is off",
+      "agentOffBody": "Turn on the Voice Assistant to use Agent Skills and Screen Context.",
+      "turnOnAgent": "Turn on Voice Assistant",
+      "agentEnabledToast": "Voice Assistant turned on",
+      "managedErrorTitle": "Organization AI route unavailable",
+      "managedErrorBody": "Your organization's managed AI model could not be loaded. Check Language Model settings or contact your administrator.",
+      "needsVisionTitle": "Needs a vision-capable model",
+      "needsVisionBody": "Screen Context needs a model that can read images. Switch to OpenWhispr Cloud or configure a vision-capable provider in Language Model settings.",
+      "needsVisionBodyNoCloud": "Screen Context needs a vision-capable provider. Configure one in Language Model settings.",
+      "missingCleanupModelTitle": "Download a cleanup model",
+      "missingCleanupModelBody": "Download the recommended local cleanup model for your computer or switch to OpenWhispr Cloud.",
+      "missingAssistantModelTitle": "Download an assistant model",
+      "missingAssistantModelBody": "This feature needs a general-purpose language model. Download the recommended local model for your computer or switch to OpenWhispr Cloud.",
+      "cleanupOnlyTitle": "Needs a general-purpose model",
+      "cleanupOnlyBody": "Your current local cleanup model only handles dictation cleanup. Download the recommended general-purpose model or switch to OpenWhispr Cloud.",
+      "activateDownloaded": "Use {{model}}",
+      "downloadRecommended": "Download {{model}} ({{size}})",
+      "downloadingModel": "Downloading {{model}}…",
+      "useCloud": "Use OpenWhispr Cloud",
+      "openModelSettings": "Open Language Model settings",
+      "modelReadyToast": "Model ready and activated",
+      "switchedToCloudToast": "Switched AI processing to OpenWhispr Cloud",
+      "machineTooSmallTitle": "Local model not available on this computer",
+      "machineTooSmallBody": "{{model}} needs more memory than this computer has available. Use OpenWhispr Cloud or connect an API key instead.",
+      "machineTooSmallBodyNoCloud": "{{model}} needs more memory than this computer has available. Choose a different model in Language Model settings.",
+      "machineTooSlowTitle": "Local model is too slow on this computer",
+      "machineTooSlowBody": "{{model}} is too heavy to run smoothly on this computer. Use OpenWhispr Cloud or connect an API key instead.",
+      "machineTooSlowBodyNoCloud": "{{model}} is too heavy to run smoothly on this computer. Choose a different model in Language Model settings.",
+      "signInTitle": "Sign in to use OpenWhispr Cloud",
+      "signInBody": "Your AI settings are set to OpenWhispr Cloud. Sign in to activate this feature, or choose a local or API model.",
+      "signInAction": "Open Profile settings",
+      "configureModelTitle": "Configure an AI model",
+      "configureModelBody": "Choose a Cloud, API key, or local model in Language Model settings to use this feature.",
+      "cleanupOnlyBodyNoCloud": "Your current local cleanup model only handles dictation cleanup. Download the recommended general-purpose model for your computer.",
+      "missingCleanupModelBodyNoCloud": "Download the recommended local cleanup model for your computer.",
+      "missingAssistantModelBodyNoCloud": "This feature needs a general-purpose language model. Download the recommended local model for your computer."
+    },
+    "coach": {
+      "nextStep": "Next step",
+      "allDone": "All done",
+      "toneStyle": {
+        "prompt": "Turn on Tone & Style or add an app/website rule above.",
+        "done": "Tone & Style saved — edit tones and app rules here anytime."
+      },
+      "dictionary": {
+        "prompt": "Try typing your name or company above and click Add.",
+        "done": "Word added! Manage your custom words here in Dictionary anytime.",
+        "promptWithName": "Try typing your name (“{{name}}”) above and click Add."
+      },
+      "snippets": {
+        "prompt": "Click New snippet above, then pick a starter preset or write your own.",
+        "done": "Snippet saved! Manage your voice snippets here anytime."
+      },
+      "transforms": {
+        "prompt": "Click Add shortcut on a rewrite above, record a shortcut, and save.",
+        "done": "Rewrite shortcut saved! Add or edit Rewrites here anytime.",
+        "promptWayland": "Create a custom rewrite above, then bind its command in your compositor."
+      },
+      "skills": {
+        "prompt": "Add a recommended skill above to use it with your Voice Assistant.",
+        "done": "Skill installed! Try calling it from Voice Assistant or Chat."
+      },
+      "hideTip": "Hide tip"
+    },
+    "undo": "Undo",
+    "dismissedToastTitle": "Guide hidden",
+    "dismissedToastDescription": "You can reopen Explore OpenWhispr anytime under Get help.",
+    "status": {
+      "done": "Completed",
+      "skipped": "Skipped"
     }
   },
   "annotate": {

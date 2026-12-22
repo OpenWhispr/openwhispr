@@ -5341,7 +5341,8 @@
         "delete_other": "已為所有人刪除 {{applied}}/{{total}} 個詞語，{{count}} 個未刪除。"
       },
       "hiddenWord": "已對你隱藏「{{word}}」",
-      "stillIn": "「{{word}}」仍在 {{list}} 中"
+      "stillIn": "「{{word}}」仍在 {{list}} 中",
+      "alreadyIncludedAgent": "語音助理已內建此詞"
     }
   },
   "insights": {
@@ -5633,6 +5634,10 @@
         "description": "提問,看看其他人是怎麼使用 OpenWhispr 的。",
         "action": "加入 Discord"
       }
+    },
+    "exploreGuide": {
+      "title": "探索 OpenWhispr",
+      "description": "重新開啟入門指南，看看還有哪些功能尚未試過。"
     }
   },
   "postMigration": {
@@ -7208,7 +7213,7 @@
     "systemAudioRequired": "需要系統音訊權限來錄製其他參與者的音訊。",
     "openSettings": "打開系統設定",
     "connectCalendar": "連接您的日曆",
-    "connectCalendarDescription": "無需離開 OpenWhispr 即可查看並加入您的會議。",
+    "connectCalendarDescription": "直接從首頁加入會議，並依與會者姓名自動標註發言者。",
     "finishInBrowser": "請在瀏覽器中完成連結…"
   },
   "notesView": {
@@ -8213,7 +8218,6 @@
     "configureModel": "選擇模型",
     "usesToneStyle": "套用語氣與風格",
     "shortcutLabel": "快捷鍵",
-    "noShortcut": "無快捷鍵",
     "newTransform": "新增改寫",
     "newTransformDescription": "建立可重複使用的自訂改寫提示詞並指派快捷鍵。",
     "editAction": "編輯 {{name}}",
@@ -8288,6 +8292,171 @@
     "empty": {
       "title": "尚無改寫",
       "description": "建立你自己的改寫提示詞，或從下方範本開始。"
+    },
+    "addShortcut": "新增快捷鍵"
+  },
+  "finishSetup": {
+    "title": "探索 OpenWhispr",
+    "progressCount": "{{done}} / {{total}}",
+    "skip": "略過此步驟",
+    "dismissGuide": "隱藏指南",
+    "allCompleteTitle": "全部探索完成！",
+    "allCompleteBody": "本指南中的所有功能皆已完成，你可以隨時從側邊欄隱藏「探索 OpenWhispr」。",
+    "allCompleteAction": "完成並隱藏",
+    "steps": {
+      "calendar": {
+        "navLabel": "會議與自動標註講者",
+        "title": "檢視會議並自動標註講者姓名",
+        "description": "連結行事曆即可從首頁加入通話，並在筆記中自動標出誰說了什麼。",
+        "connectedNotice": "行事曆已連結——首頁已啟用即將到來的會議與自動發言者標註。"
+      },
+      "toneStyle": {
+        "navLabel": "在任何場合都自然表達",
+        "title": "無論在哪裡書寫都自然合宜",
+        "description": "聊天保持輕鬆、郵件自動更正式，也能為特定應用程式和網站建立專屬規則。",
+        "exampleAppRule": "特定應用程式與網站",
+        "exampleAppRuleBadge": "自訂",
+        "action": "開啟語氣與風格",
+        "tableWhere": "使用情境",
+        "tableStyle": "風格",
+        "exampleEmailSample": "「Sarah 您好，我將晚到五分鐘，稍後見。」",
+        "exampleAppRuleSample": "為單一應用程式或網站自訂指令、語言或僅複製。",
+        "examplePersonalSample": "「我晚 5 分鐘到喔，馬上來」",
+        "exampleWorkSample": "「我會晚 5 分鐘到，馬上就來！」"
+      },
+      "dictionary": {
+        "navLabel": "記住人名與術語",
+        "title": "教它記住人名和專業術語",
+        "description": "加入人名、縮寫與專業術語，讓 OpenWhispr 每次都依你的寫法準確輸出。",
+        "exampleBefore": "Open Whisper",
+        "cleanupTip": "提示：開啟聽寫清理後，字典效果最佳。",
+        "cleanupTipAction": "設定清理",
+        "action": "開啟字典"
+      },
+      "snippets": {
+        "navLabel": "告別重複輸入",
+        "title": "不必再一再重複同樣的話",
+        "description": "說出簡短詞語，OpenWhispr 就會貼上完整內容——連結、簽名檔或常用的範本。",
+        "exampleTriggerLabel": "當你說出",
+        "exampleOutput": "貼上你的專屬推薦連結（還能獲得一個月免費）",
+        "exampleOutputSignoff": "祝好，[你的名字]",
+        "action": "開啟片段"
+      },
+      "translation": {
+        "navLabel": "邊說邊翻譯",
+        "title": "邊說邊翻譯",
+        "description": "用一種語言說，直接貼出另一種語言。選好目標語言並設定快捷鍵，需要時隨時使用。",
+        "targetLabel": "目標語言",
+        "targetDescription": "使用翻譯快捷鍵時貼上的語言。",
+        "enableAction": "啟用翻譯",
+        "savedAction": "已啟用翻譯",
+        "moreOptions": "所有翻譯設定",
+        "enabledToast": "已啟用即時聽寫翻譯",
+        "shortcutHint": "請在上方設定翻譯快捷鍵以完成此步驟。"
+      },
+      "transforms": {
+        "navLabel": "一鍵修改選取文字",
+        "title": "一個快捷鍵修好任何文字",
+        "description": "在任何應用程式中選取文字並按下快捷鍵，就能潤飾精簡或執行你的自訂指令。",
+        "action": "開啟改寫"
+      },
+      "screenContext": {
+        "navLabel": "詢問螢幕上的內容",
+        "title": "直接詢問螢幕上顯示的內容",
+        "description": "呼叫內建助理時讓它看見目前畫面，不必複製貼上就能直接提問或回覆。OpenWhispr 只會在你觸發助理時擷取一次畫面，絕不會將圖片存入磁碟或歷史紀錄。",
+        "action": "啟用螢幕內容",
+        "enabledLabel": "已啟用螢幕內容",
+        "enabledToast": "已為語音助理啟用螢幕內容",
+        "disableAction": "關閉",
+        "disabledToast": "已關閉螢幕內容感知",
+        "annotateTitle": "在螢幕上圈選並傳送",
+        "annotateDescription": "按下快捷鍵，邊說邊圈出螢幕內容，直接傳給你的 AI 工具。",
+        "annotateShortcutLabel": "螢幕標註快捷鍵",
+        "annotateMoreOptions": "所有標註設定"
+      },
+      "skills": {
+        "navLabel": "教助理固定流程",
+        "title": "教助理處理可重複的任務",
+        "description": "儲存逐步指令讓內建助理隨時套用——例如每次都以相同格式撰寫會議追蹤或整理結論。",
+        "action": "開啟代理技能"
+      }
+    },
+    "prereq": {
+      "neededSrLabel": "需要設定",
+      "cleanupOffTitle": "聽寫清理未開啟",
+      "cleanupOffBody": "開啟聽寫清理後，語氣與風格及應用程式規則才能生效。",
+      "turnOnCleanup": "開啟聽寫清理",
+      "cleanupEnabledToast": "已開啟聽寫清理",
+      "agentOffTitle": "語音助理未開啟",
+      "agentOffBody": "開啟語音助理以使用代理技能與螢幕內容。",
+      "turnOnAgent": "開啟語音助理",
+      "agentEnabledToast": "已開啟語音助理",
+      "managedErrorTitle": "組織 AI 路由無法使用",
+      "managedErrorBody": "無法載入組織管理的 AI 模型。請檢查語言模型設定或聯絡管理員。",
+      "needsVisionTitle": "需要支援視覺的模型",
+      "needsVisionBody": "螢幕內容需要能辨識圖片的模型。請切換至 OpenWhispr Cloud，或在語言模型設定中設定支援視覺的供應商。",
+      "needsVisionBodyNoCloud": "螢幕內容需要支援視覺的供應商，請在語言模型設定中進行設定。",
+      "missingCleanupModelTitle": "下載清理模型",
+      "missingCleanupModelBody": "請為這台電腦下載建議的本機清理模型，或切換至 OpenWhispr Cloud。",
+      "missingAssistantModelTitle": "下載助理模型",
+      "missingAssistantModelBody": "這項功能需要通用語言模型。請為這台電腦下載建議的本機模型，或切換至 OpenWhispr Cloud。",
+      "cleanupOnlyTitle": "需要通用語言模型",
+      "cleanupOnlyBody": "你目前的本機模型僅能處理聽寫清理。請下載建議的通用模型，或切換至 OpenWhispr Cloud。",
+      "activateDownloaded": "使用 {{model}}",
+      "downloadRecommended": "下載 {{model}} ({{size}})",
+      "downloadingModel": "正在下載 {{model}}…",
+      "useCloud": "使用 OpenWhispr Cloud",
+      "openModelSettings": "開啟語言模型設定",
+      "modelReadyToast": "模型已就緒並啟用",
+      "switchedToCloudToast": "AI 處理已切換至 OpenWhispr Cloud",
+      "machineTooSmallTitle": "此電腦無法執行該本機模型",
+      "machineTooSmallBody": "{{model}} 所需記憶體超過此電腦可用容量。請改用 OpenWhispr Cloud 或連接 API 金鑰。",
+      "machineTooSmallBodyNoCloud": "{{model}} 所需記憶體超過此電腦可用容量。請在語言模型設定中選擇其他模型。",
+      "machineTooSlowTitle": "此本機模型在這台電腦上執行過慢",
+      "machineTooSlowBody": "{{model}} 對這台電腦負載過高，無法流暢執行。請改用 OpenWhispr Cloud 或連接 API 金鑰。",
+      "machineTooSlowBodyNoCloud": "{{model}} 對這台電腦負載過高，無法流暢執行。請在語言模型設定中選擇其他模型。",
+      "signInTitle": "登入以使用 OpenWhispr Cloud",
+      "signInBody": "你的 AI 設定為 OpenWhispr Cloud。請先登入，或選擇本機模型或 API 模型。",
+      "signInAction": "開啟個人資料設定",
+      "configureModelTitle": "設定 AI 模型",
+      "configureModelBody": "請在語言模型設定中選擇雲端、API 金鑰或本機模型以使用此功能。",
+      "cleanupOnlyBodyNoCloud": "你目前的本機模型僅能處理聽寫清理。請為這台電腦下載建議的通用模型。",
+      "missingCleanupModelBodyNoCloud": "請為這台電腦下載建議的本機清理模型。",
+      "missingAssistantModelBodyNoCloud": "這項功能需要通用語言模型。請為這台電腦下載建議的本機模型。"
+    },
+    "coach": {
+      "nextStep": "下一步",
+      "allDone": "全部完成",
+      "toneStyle": {
+        "prompt": "在上方開啟語氣與風格，或新增一條應用程式/網站規則。",
+        "done": "語氣與風格已儲存，隨時可在此調整。"
+      },
+      "dictionary": {
+        "prompt": "試著在上方輸入你的名字或公司名稱，然後點擊新增。",
+        "done": "詞彙已新增！隨時可在字典中管理。",
+        "promptWithName": "試著在上方輸入你的名字（「{{name}}」），然後點擊新增。"
+      },
+      "snippets": {
+        "prompt": "點擊上方「建立片段」，再選擇預設範本或自行撰寫。",
+        "done": "片段已儲存！隨時可在此管理語音片段。"
+      },
+      "transforms": {
+        "prompt": "點選上方任一改寫的「新增快捷鍵」，錄製快捷鍵後儲存。",
+        "done": "快捷鍵已儲存！隨時可在此管理改寫。",
+        "promptWayland": "在上方建立自訂改寫，再於你的合成器中綁定對應指令。"
+      },
+      "skills": {
+        "prompt": "在上方加入一個推薦技能，搭配語音助理使用。",
+        "done": "技能已安裝！快在語音助理或聊天中試用看看。"
+      },
+      "hideTip": "隱藏提示"
+    },
+    "undo": "復原",
+    "dismissedToastTitle": "已隱藏指南",
+    "dismissedToastDescription": "你隨時可以在「說明」中重新開啟「探索 OpenWhispr」。",
+    "status": {
+      "done": "已完成",
+      "skipped": "已略過"
     }
   },
   "annotate": {

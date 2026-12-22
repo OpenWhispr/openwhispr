@@ -1632,7 +1632,7 @@
     "systemAudioRequired": "L'autorisation Audio Système est nécessaire pour capturer l'audio des autres participants.",
     "openSettings": "Ouvrir les Réglages Système",
     "connectCalendar": "Connectez votre calendrier",
-    "connectCalendarDescription": "Consultez vos réunions et rejoignez-les sans quitter OpenWhispr.",
+    "connectCalendarDescription": "Rejoignez vos réunions depuis l'accueil et identifiez automatiquement les intervenants par leur nom.",
     "finishInBrowser": "Terminez la connexion dans votre navigateur…"
   },
   "cleanupPrompt": "Correction",
@@ -5960,7 +5960,8 @@
         "delete_other": "{{applied}} mots sur {{total}} supprimés pour tous. {{count}} n'ont pas été supprimés."
       },
       "hiddenWord": "« {{word}} » masqué pour vous",
-      "stillIn": "« {{word}} » est toujours dans {{list}}"
+      "stillIn": "« {{word}} » est toujours dans {{list}}",
+      "alreadyIncludedAgent": "Déjà inclus pour l'assistant vocal"
     }
   },
   "help": {
@@ -6033,6 +6034,10 @@
         "description": "Posez vos questions et voyez comment les autres utilisent OpenWhispr.",
         "action": "Rejoindre Discord"
       }
+    },
+    "exploreGuide": {
+      "title": "Découvrir OpenWhispr",
+      "description": "Rouvrez le guide de prise en main pour découvrir les fonctionnalités non essayées."
     }
   },
   "postMigration": {
@@ -8243,7 +8248,6 @@
     "configureModel": "Choisir un modèle",
     "usesToneStyle": "Utilise Ton et style",
     "shortcutLabel": "Raccourci",
-    "noShortcut": "Aucun raccourci",
     "newTransform": "Nouvelle réécriture",
     "newTransformDescription": "Créez vos propres instructions de réécriture avec un raccourci.",
     "editAction": "Modifier {{name}}",
@@ -8318,6 +8322,171 @@
     "empty": {
       "title": "Aucune réécriture pour le moment",
       "description": "Créez votre propre instruction de réécriture ou partez d’un modèle ci-dessous."
+    },
+    "addShortcut": "Ajouter un raccourci"
+  },
+  "finishSetup": {
+    "title": "Découvrir OpenWhispr",
+    "progressCount": "{{done}} sur {{total}}",
+    "skip": "Passer cette étape",
+    "dismissGuide": "Masquer le guide",
+    "allCompleteTitle": "Vous avez tout exploré !",
+    "allCompleteBody": "Toutes les étapes de ce guide sont terminées. Vous pouvez masquer Découvrir OpenWhispr de la barre latérale.",
+    "allCompleteAction": "Terminer et masquer",
+    "steps": {
+      "calendar": {
+        "navLabel": "Réunions et intervenants",
+        "title": "Voyez vos réunions et identifiez automatiquement les intervenants",
+        "description": "Connectez votre calendrier pour rejoindre vos appels depuis l'Accueil et savoir qui a dit quoi dans vos notes.",
+        "connectedNotice": "Calendrier connecté — vos prochaines réunions et l'identification automatique des intervenants sont actives."
+      },
+      "toneStyle": {
+        "navLabel": "Un ton naturel partout",
+        "title": "Gardez un ton naturel partout où vous écrivez",
+        "description": "Restez décontracté dans le chat, soignez vos e-mails automatiquement ou définissez vos propres règles par app ou site.",
+        "exampleAppRule": "Apps et sites spécifiques",
+        "exampleAppRuleBadge": "Personnalisé",
+        "action": "Ouvrir Ton et style",
+        "tableWhere": "Où vous dictez",
+        "tableStyle": "Style",
+        "exampleEmailSample": "« Bonjour Sarah, j'aurai cinq minutes de retard. À tout de suite. »",
+        "exampleAppRuleSample": "Consignes sur mesure, langue ou copie seule par app ou site.",
+        "examplePersonalSample": "« salut j'arrive avec 5 min de retard, à tout de suite »",
+        "exampleWorkSample": "« J'aurai 5 minutes de retard — à tout de suite ! »"
+      },
+      "dictionary": {
+        "navLabel": "Noms propres et jargon",
+        "title": "Apprenez-lui vos noms et votre jargon",
+        "description": "Ajoutez vos noms propres, sigles et termes métier pour qu'OpenWhispr les orthographie toujours comme vous le souhaitez.",
+        "exampleBefore": "Open Whisper",
+        "cleanupTip": "Astuce : le dictionnaire fonctionne mieux avec le Nettoyage de la dictée activé.",
+        "cleanupTipAction": "Configurer le nettoyage",
+        "action": "Ouvrir le Dictionnaire"
+      },
+      "snippets": {
+        "navLabel": "Ne vous répétez plus",
+        "title": "Arrêtez de vous répéter",
+        "description": "Prononcez une phrase courte et OpenWhispr colle le texte complet : un lien, une signature ou un modèle récurrent.",
+        "exampleTriggerLabel": "Quand vous dites",
+        "exampleOutput": "Colle votre lien de parrainage personnel (et offre un mois gratuit)",
+        "exampleOutputSignoff": "Cordialement, [votre nom]",
+        "action": "Ouvrir Snippets"
+      },
+      "translation": {
+        "navLabel": "Traduisez en parlant",
+        "title": "Traduisez en parlant",
+        "description": "Parlez dans une langue, collez dans une autre. Choisissez la langue cible et associez un raccourci à utiliser à la demande.",
+        "targetLabel": "Langue cible",
+        "targetDescription": "Langue collée lorsque vous utilisez votre raccourci de traduction.",
+        "enableAction": "Activer la traduction",
+        "savedAction": "Traduction activée",
+        "moreOptions": "Tous les réglages de traduction",
+        "enabledToast": "Traduction en direct activée",
+        "shortcutHint": "Ajoutez un raccourci de traduction ci-dessus pour terminer cette étape."
+      },
+      "transforms": {
+        "navLabel": "Corrigez d'un raccourci",
+        "title": "Corrigez n'importe quel texte d'un raccourci",
+        "description": "Sélectionnez un texte dans n'importe quelle app et appuyez sur une touche pour le reformuler ou appliquer votre propre consigne.",
+        "action": "Ouvrir Réécritures"
+      },
+      "screenContext": {
+        "navLabel": "Questionnez votre écran",
+        "title": "Posez des questions sur votre écran",
+        "description": "Permettez à l'assistant intégré de voir votre écran actif quand vous l'appelez, sans copier-coller. OpenWhispr capture l'écran uniquement au déclenchement de l'assistant et n'enregistre jamais l'image sur le disque ni dans l'historique.",
+        "action": "Activer le contexte d'écran",
+        "enabledLabel": "Contexte d'écran activé",
+        "enabledToast": "Contexte d'écran activé pour l'assistant vocal",
+        "disableAction": "Désactiver",
+        "disabledToast": "Contexte d'écran désactivé",
+        "annotateTitle": "Entourez sur votre écran et envoyez",
+        "annotateDescription": "Appuyez sur un raccourci, entourez ce que vous montrez à la voix et envoyez-le directement à votre outil IA.",
+        "annotateShortcutLabel": "Raccourci de capture d'écran",
+        "annotateMoreOptions": "Tous les réglages de capture"
+      },
+      "skills": {
+        "navLabel": "Tâches reproductibles",
+        "title": "Apprenez une tâche reproductible à l'assistant",
+        "description": "Enregistrez des instructions étape par étape que l'assistant intégré peut réutiliser à la demande — par exemple rédiger un compte-rendu toujours de la même façon.",
+        "action": "Ouvrir les compétences"
+      }
+    },
+    "prereq": {
+      "neededSrLabel": "Configuration requise",
+      "cleanupOffTitle": "Le Nettoyage de la dictée est désactivé",
+      "cleanupOffBody": "Activez le Nettoyage de la dictée pour que Ton et style et les règles par app puissent adapter votre texte.",
+      "turnOnCleanup": "Activer le Nettoyage de la dictée",
+      "cleanupEnabledToast": "Nettoyage de la dictée activé",
+      "agentOffTitle": "L'assistant vocal est désactivé",
+      "agentOffBody": "Activez l'assistant vocal pour utiliser les compétences et le contexte d'écran.",
+      "turnOnAgent": "Activer l'assistant vocal",
+      "agentEnabledToast": "Assistant vocal activé",
+      "managedErrorTitle": "Route IA de l'organisation indisponible",
+      "managedErrorBody": "Le modèle IA géré par votre organisation n'a pas pu être chargé. Vérifiez les réglages Modèle de langage ou contactez votre administrateur.",
+      "needsVisionTitle": "Nécessite un modèle compatible vision",
+      "needsVisionBody": "Le contexte d'écran requiert un modèle capable d'analyser des images. Passez à OpenWhispr Cloud ou configurez un fournisseur vision dans Modèle de langage.",
+      "needsVisionBodyNoCloud": "Le contexte d'écran requiert un fournisseur compatible vision. Configurez-le dans les réglages Modèle de langage.",
+      "missingCleanupModelTitle": "Télécharger un modèle de nettoyage",
+      "missingCleanupModelBody": "Téléchargez le modèle local de nettoyage recommandé pour votre ordinateur ou passez à OpenWhispr Cloud.",
+      "missingAssistantModelTitle": "Télécharger un modèle d'assistant",
+      "missingAssistantModelBody": "Cette fonctionnalité nécessite un modèle de langage polyvalent. Téléchargez le modèle local recommandé pour votre ordinateur ou passez à OpenWhispr Cloud.",
+      "cleanupOnlyTitle": "Modèle polyvalent requis",
+      "cleanupOnlyBody": "Votre modèle local actuel ne gère que le nettoyage de dictée. Téléchargez le modèle polyvalent recommandé ou passez à OpenWhispr Cloud.",
+      "activateDownloaded": "Utiliser {{model}}",
+      "downloadRecommended": "Télécharger {{model}} ({{size}})",
+      "downloadingModel": "Téléchargement de {{model}}…",
+      "useCloud": "Utiliser OpenWhispr Cloud",
+      "openModelSettings": "Ouvrir les réglages Modèle de langage",
+      "modelReadyToast": "Modèle prêt et activé",
+      "switchedToCloudToast": "Traitement IA basculé vers OpenWhispr Cloud",
+      "machineTooSmallTitle": "Modèle local indisponible sur cet ordinateur",
+      "machineTooSmallBody": "{{model}} nécessite plus de mémoire que disponible sur cet ordinateur. Utilisez OpenWhispr Cloud ou une clé API.",
+      "machineTooSmallBodyNoCloud": "{{model}} nécessite plus de mémoire que disponible sur cet ordinateur. Choisissez un autre modèle dans Modèle de langage.",
+      "machineTooSlowTitle": "Modèle local trop lent sur cet ordinateur",
+      "machineTooSlowBody": "{{model}} est trop lourd pour fonctionner de façon fluide ici. Utilisez OpenWhispr Cloud ou une clé API.",
+      "machineTooSlowBodyNoCloud": "{{model}} est trop lourd pour fonctionner de façon fluide ici. Choisissez un autre modèle dans Modèle de langage.",
+      "signInTitle": "Connectez-vous pour utiliser OpenWhispr Cloud",
+      "signInBody": "Vos réglages IA utilisent OpenWhispr Cloud. Connectez-vous ou choisissez un modèle local ou API.",
+      "signInAction": "Ouvrir les réglages Profil",
+      "configureModelTitle": "Configurer un modèle d'IA",
+      "configureModelBody": "Choisissez un modèle Cloud, API ou local dans les réglages Modèle de langage pour utiliser cette fonction.",
+      "cleanupOnlyBodyNoCloud": "Votre modèle local actuel ne gère que le nettoyage de dictée. Téléchargez le modèle polyvalent recommandé pour votre ordinateur.",
+      "missingCleanupModelBodyNoCloud": "Téléchargez le modèle local de nettoyage recommandé pour votre ordinateur.",
+      "missingAssistantModelBodyNoCloud": "Cette fonctionnalité nécessite un modèle de langage polyvalent. Téléchargez le modèle local recommandé pour votre ordinateur."
+    },
+    "coach": {
+      "nextStep": "Étape suivante",
+      "allDone": "Terminé",
+      "toneStyle": {
+        "prompt": "Activez Ton et style ou ajoutez une règle d'app/site ci-dessus.",
+        "done": "Ton et style enregistré — modifiable ici à tout moment."
+      },
+      "dictionary": {
+        "prompt": "Essayez de saisir votre nom ou entreprise ci-dessus puis cliquez sur Ajouter.",
+        "done": "Mot ajouté ! Gérez votre dictionnaire ici à tout moment.",
+        "promptWithName": "Essayez de saisir votre nom (« {{name}} ») ci-dessus puis cliquez sur Ajouter."
+      },
+      "snippets": {
+        "prompt": "Cliquez sur Nouveau snippet ci-dessus, puis choisissez un modèle ou créez le vôtre.",
+        "done": "Snippet enregistré ! Gérez vos snippets vocaux ici à tout moment."
+      },
+      "transforms": {
+        "prompt": "Cliquez sur Ajouter un raccourci sur une réécriture ci-dessus, enregistrez un raccourci et enregistrez.",
+        "done": "Raccourci enregistré ! Gérez vos réécritures ici à tout moment.",
+        "promptWayland": "Créez une réécriture personnalisée ci-dessus, puis associez sa commande dans votre compositeur."
+      },
+      "skills": {
+        "prompt": "Ajoutez une compétence recommandée ci-dessus pour votre assistant vocal.",
+        "done": "Compétence installée ! Essayez-la dans l'assistant vocal ou le Chat."
+      },
+      "hideTip": "Masquer le conseil"
+    },
+    "undo": "Annuler",
+    "dismissedToastTitle": "Guide masqué",
+    "dismissedToastDescription": "Vous pouvez rouvrir Découvrir OpenWhispr à tout moment dans Aide.",
+    "status": {
+      "done": "Terminé",
+      "skipped": "Ignoré"
     }
   },
   "annotate": {

@@ -1,4 +1,4 @@
-import React, { Suspense, useState, useEffect, useRef, useCallback } from "react";
+import React, { Suspense, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "zustand";
@@ -16,6 +16,7 @@ import { useDialogs } from "../hooks/useDialogs";
 import { useSignOut } from "../hooks/useSignOut";
 import { useHotkey } from "../hooks/useHotkey";
 import { useToast } from "./ui/useToast";
+import { useHasOpenDialog } from "./ui/useDismissGuard";
 import { useUpdater } from "../hooks/useUpdater";
 import { updatePolicyMessageKey } from "../utils/updatePolicyMessage";
 import { recordingRecorderName } from "../utils/noteRecorder";
@@ -173,6 +174,9 @@ import {
 import type { SkillChatRequest, SkillChatStart, SkillOpenRequest } from "../types/skills";
 import type { SourceNote } from "./chat/useSourceNote";
 import type { MeetingStartSource } from "../types/electron";
+import { useFinishSetup } from "../hooks/useFinishSetup";
+import FinishSetupCoachBar from "./finishSetup/FinishSetupCoachBar";
+import type { FinishSetupStepId } from "./finishSetup/finishSetupState";
 
 const platform = getCachedPlatform();
 
@@ -187,6 +191,7 @@ const TransformsView = React.lazy(() => import("./TransformsView"));
 const ToneStyleSection = React.lazy(() => import("./settings/ToneStyleSection"));
 const UploadAudioView = React.lazy(() => import("./notes/UploadAudioView"));
 const IntegrationsView = React.lazy(() => import("./IntegrationsView"));
+const FinishSetupView = React.lazy(() => import("./finishSetup/FinishSetupView"));
 const ChatView = React.lazy(() => import("./chat/ChatView"));
 const CommandSearch = React.lazy(() => import("./CommandSearch"));
 
@@ -236,6 +241,160 @@ export default function ControlPanel({
     setIntegrationsSection("calendars");
     setActiveView("integrations");
   }, []);
+  const { toast } = useToast();
+  const { isSignedIn, isOfflineAccount, isLoaded: authLoaded, user } = useAuth();
+  const finishSetupAccountScope = user?.id ?? "guest";
+  const hasOpenDialog = useHasOpenDialog();
+  const finishSetup = useFinishSetup({ pauseAutoRetire: activeView === "finish-setup" });
+  const {
+    setGuidedStepId,
+    markOpened: markFinishSetupOpened,
+    retirePermanently: retireFinishSetup,
+    reopenGuide: reopenFinishSetup,
+    getNextPending: getNextFinishSetupPending,
+  } = finishSetup;
+  const [finishSetupFocusStep, setFinishSetupFocusStep] = useState<FinishSetupStepId | null>(null);
+  const [mutedGuidedStepId, setMutedGuidedStepId] = useState<FinishSetupStepId | null>(null);
+  const clearFinishSetupFocusStep = useCallback(() => setFinishSetupFocusStep(null), []);
+
+  const accountScopeRef = useRef(finishSetupAccountScope);
+  accountScopeRef.current = finishSetupAccountScope;
+  const reopenFinishSetupRef = useRef(reopenFinishSetup);
+  reopenFinishSetupRef.current = reopenFinishSetup;
+
+  useEffect(() => {
+    setMutedGuidedStepId(null);
+  }, [finishSetupAccountScope]);
+
+  useEffect(() => {
+    if (finishSetup.isRetired && activeView === "finish-setup") {
+      setActiveView("home");
+    }
+  }, [finishSetup.isRetired, activeView]);
+
+  useEffect(() => {
+    if (activeView === "finish-setup" && !finishSetup.isRetired && !finishSetup.hasOpened) {
+      markFinishSetupOpened();
+    }
+  }, [activeView, finishSetup.isRetired, finishSetup.hasOpened, markFinishSetupOpened]);
+
+  const handleSelectControlPanelView = useCallback(
+    (nextView: ControlPanelView) => {
+      if (nextView === "finish-setup") {
+        setGuidedStepId(null);
+        setMutedGuidedStepId(null);
+      }
+      setActiveView(nextView);
+    },
+    [setGuidedStepId]
+  );
+
+  const handleNavigateGuidedStep = useCallback(
+    (
+      stepId: FinishSetupStepId,
+      targetView: Exclude<ControlPanelView, "finish-setup">,
+      section?: IntegrationsSection
+    ) => {
+      setMutedGuidedStepId(null);
+      setGuidedStepId(stepId);
+      if (targetView === "integrations" && section) {
+        setIntegrationsSection(section);
+      }
+      setActiveView(targetView);
+    },
+    [setGuidedStepId]
+  );
+
+  const handleReturnToFinishSetup = useCallback(() => {
+    if (finishSetup.guidedStepId) {
+      setFinishSetupFocusStep(finishSetup.guidedStepId);
+    }
+    setGuidedStepId(null);
+    setMutedGuidedStepId(null);
+    setActiveView("finish-setup");
+  }, [finishSetup.guidedStepId, setGuidedStepId]);
+
+  const advanceAfterGuidedStep = useCallback(
+    (completedStepId: FinishSetupStepId | null) => {
+      setGuidedStepId(null);
+      setMutedGuidedStepId(null);
+      const next = completedStepId ? getNextFinishSetupPending(completedStepId) : null;
+      if (next && !finishSetup.isRetired) {
+        setFinishSetupFocusStep(next);
+        setActiveView("finish-setup");
+      } else {
+        if (finishSetup.allResolved) {
+          retireFinishSetup();
+        }
+        setActiveView("home");
+      }
+    },
+    [
+      setGuidedStepId,
+      getNextFinishSetupPending,
+      finishSetup.isRetired,
+      finishSetup.allResolved,
+      retireFinishSetup,
+    ]
+  );
+  const advanceAfterGuidedStepRef = useRef(advanceAfterGuidedStep);
+  advanceAfterGuidedStepRef.current = advanceAfterGuidedStep;
+
+  const handleNextStepFromCoach = useCallback(() => {
+    advanceAfterGuidedStep(finishSetup.guidedStepId);
+  }, [advanceAfterGuidedStep, finishSetup.guidedStepId]);
+
+  const handleHideCoachTip = useCallback(() => {
+    const current = finishSetup.guidedStepId;
+    if (current && finishSetup.statuses[current] !== "done") {
+      setMutedGuidedStepId(current);
+    }
+    setGuidedStepId(null);
+  }, [finishSetup.guidedStepId, finishSetup.statuses, setGuidedStepId]);
+
+  const handleDismissFinishSetup = useCallback(
+    (options?: { undoable?: boolean }) => {
+      const dismissedScope = accountScopeRef.current;
+      setMutedGuidedStepId(null);
+      retireFinishSetup();
+      setActiveView("home");
+      if (options?.undoable) {
+        toast({
+          title: t("finishSetup.dismissedToastTitle"),
+          description: t("finishSetup.dismissedToastDescription"),
+          duration: 6000,
+          actions: [
+            {
+              label: t("finishSetup.undo"),
+              onClick: () => {
+                if (accountScopeRef.current !== dismissedScope) return;
+                reopenFinishSetupRef.current();
+                setActiveView("finish-setup");
+              },
+            },
+          ],
+        });
+      }
+    },
+    [retireFinishSetup, t, toast]
+  );
+
+  const finishSetupSidebarProp = useMemo(
+    () =>
+      finishSetup.isRetired || finishSetup.totalCount === 0
+        ? undefined
+        : {
+            resolvedCount: finishSetup.resolvedCount,
+            totalCount: finishSetup.totalCount,
+            hasOpened: finishSetup.hasOpened,
+          },
+    [
+      finishSetup.isRetired,
+      finishSetup.resolvedCount,
+      finishSetup.totalCount,
+      finishSetup.hasOpened,
+    ]
+  );
   const navItems = useControlPanelNavItems();
   const {
     collapsed: sidebarCollapsed,
@@ -250,6 +409,83 @@ export default function ControlPanel({
   const activeNoteId = useActiveNoteId();
   const isSidePanelLayout =
     isMeetingMode || (isNarrowWindow && activeView === "personal-notes" && activeNoteId != null);
+
+  // Scope the floating Finish Setup coach bar strictly to the guided step's target view/tab.
+  const guidedStepSpec = useMemo(
+    () =>
+      finishSetup.guidedStepId
+        ? (finishSetup.visibleSteps.find((step) => step.id === finishSetup.guidedStepId) ?? null)
+        : null,
+    [finishSetup.guidedStepId, finishSetup.visibleSteps]
+  );
+  const guidedStepOnTargetScreen =
+    Boolean(guidedStepSpec) &&
+    !isSidePanelLayout &&
+    activeView === guidedStepSpec?.targetView &&
+    (!guidedStepSpec?.integrationsSection ||
+      integrationsSection === guidedStepSpec.integrationsSection);
+  const showFinishSetupCoachBar =
+    Boolean(finishSetup.guidedStepId) &&
+    !finishSetup.isRetired &&
+    guidedStepOnTargetScreen &&
+    !hasOpenDialog;
+
+  useEffect(() => {
+    if (finishSetup.guidedStepId && (!guidedStepOnTargetScreen || finishSetup.isRetired)) {
+      setGuidedStepId(null);
+    }
+  }, [finishSetup.guidedStepId, finishSetup.isRetired, guidedStepOnTargetScreen, setGuidedStepId]);
+
+  // If the user hid the floating tip, still confirm completion with a toast once they finish the step on that screen.
+  const mutedStepSpec = useMemo(
+    () =>
+      mutedGuidedStepId
+        ? (finishSetup.visibleSteps.find((step) => step.id === mutedGuidedStepId) ?? null)
+        : null,
+    [mutedGuidedStepId, finishSetup.visibleSteps]
+  );
+  const mutedStepOnTargetScreen =
+    Boolean(mutedStepSpec) &&
+    !isSidePanelLayout &&
+    activeView === mutedStepSpec?.targetView &&
+    (!mutedStepSpec?.integrationsSection ||
+      integrationsSection === mutedStepSpec.integrationsSection);
+
+  useEffect(() => {
+    if (!mutedGuidedStepId) return;
+    if (finishSetup.isRetired || !mutedStepOnTargetScreen) {
+      setMutedGuidedStepId(null);
+      return;
+    }
+    if (finishSetup.statuses[mutedGuidedStepId] === "done") {
+      const completedId = mutedGuidedStepId;
+      const completedScope = accountScopeRef.current;
+      const hasNext = getNextFinishSetupPending(completedId) !== null;
+      setMutedGuidedStepId(null);
+      toast({
+        title: t(`finishSetup.coach.${completedId}.done`),
+        variant: "success",
+        duration: 6000,
+        actions: [
+          {
+            label: hasNext ? t("finishSetup.coach.nextStep") : t("finishSetup.coach.allDone"),
+            onClick: () => {
+              if (accountScopeRef.current !== completedScope) return;
+              advanceAfterGuidedStepRef.current(completedId);
+            },
+          },
+        ],
+      });
+    }
+  }, [
+    mutedGuidedStepId,
+    mutedStepOnTargetScreen,
+    finishSetup.isRetired,
+    finishSetup.statuses,
+    getNextFinishSetupPending,
+    t,
+    toast,
+  ]);
   const recordingNoteId = useMeetingRecordingStore((s) => s.recordingNoteId);
   const recordingFolderId = useMeetingRecordingStore((s) => s.recordingFolderId);
   const [meetingRecordingRequest, setMeetingRecordingRequest] = useState<{
@@ -265,9 +501,7 @@ export default function ControlPanel({
   const [openSkillRequest, setOpenSkillRequest] = useState<SkillOpenRequest | null>(null);
   const updateReadyToastShown = useRef(false);
   const { hotkey } = useHotkey();
-  const { toast } = useToast();
   const useCleanupModel = useSettingsStore((settings) => settings.useCleanupModel);
-  const { isSignedIn, isOfflineAccount, isLoaded: authLoaded, user } = useAuth();
   const canAutoStartMeeting = useMeetingAutoTranscriptionCheck({
     isLoaded: authLoaded,
     isSignedIn,
@@ -745,12 +979,20 @@ export default function ControlPanel({
     hasShownUpgradePrompt.current = true;
     setShowUpgradePrompt(true);
   }, []);
+  const openExploreGuide = useCallback(() => {
+    settingsNavigation.getState().setSettingsOpen(false);
+    reopenFinishSetup();
+    setGuidedStepId(null);
+    setMutedGuidedStepId(null);
+    setActiveView("finish-setup");
+  }, [settingsNavigation, reopenFinishSetup, setGuidedStepId]);
   useEffect(() => {
     settingsNavigation.setState({
       openTeamspace,
       openIntegrations,
       openVocabulary,
       openUpgradePrompt,
+      openExploreGuide: finishSetup.totalCount > 0 ? openExploreGuide : null,
     });
     return () =>
       settingsNavigation.setState({
@@ -758,8 +1000,17 @@ export default function ControlPanel({
         openIntegrations: null,
         openVocabulary: null,
         openUpgradePrompt: null,
+        openExploreGuide: null,
       });
-  }, [settingsNavigation, openTeamspace, openIntegrations, openVocabulary, openUpgradePrompt]);
+  }, [
+    settingsNavigation,
+    openTeamspace,
+    openIntegrations,
+    openVocabulary,
+    openUpgradePrompt,
+    openExploreGuide,
+    finishSetup.totalCount,
+  ]);
   const openNoteInNotes = useCallback(
     (noteId: number, folderId: number | null, spaceId?: number | null) => {
       if (folderId != null) setActiveFolderId(folderId);
@@ -1488,7 +1739,8 @@ export default function ControlPanel({
           <ControlPanelSidebar
             activeView={activeView}
             chatNeedsAttention={activeView !== "chat" && chatNeedsAttention}
-            onViewChange={setActiveView}
+            onViewChange={handleSelectControlPanelView}
+            finishSetup={finishSetupSidebarProp}
             onOpenSettings={() => openSettings()}
             onOpenHelp={() => openSettings("help")}
             onOpenReferrals={() => setShowReferrals(true)}
@@ -1526,9 +1778,13 @@ export default function ControlPanel({
           />
         </div>
         <main className="flex-1 flex flex-col overflow-hidden p-2">
-          <div className="flex min-h-0 flex-1 flex-col overflow-clip rounded-(--radius-shell) border border-default bg-surface-primary">
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-clip rounded-(--radius-shell) border border-default bg-surface-primary">
             <ControlPanelTopBar
-              title={navItems.find((item) => item.id === activeView)?.label ?? ""}
+              title={
+                activeView === "finish-setup"
+                  ? t("finishSetup.title")
+                  : (navItems.find((item) => item.id === activeView)?.label ?? "")
+              }
               sidebarCollapsed={sidebarCollapsed}
               onToggleSidebar={toggleSidebar}
               onToggleMouseEnter={sidebarCollapsed ? showSidebarPeek : undefined}
@@ -1557,7 +1813,16 @@ export default function ControlPanel({
                 </div>
               }
             />
-            <div ref={mainScrollRef} className="scrollbar-hidden flex-1 overflow-y-auto">
+            <div
+              ref={mainScrollRef}
+              className={cn(
+                "scrollbar-hidden flex-1 overflow-y-auto",
+                showFinishSetupCoachBar &&
+                  activeView !== "integrations" &&
+                  activeView !== "dictionary" &&
+                  "pb-20"
+              )}
+            >
               {updateRequiredByOrg && (
                 <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 mb-3")}>
                   <div className="rounded-lg border border-amber bg-amber-surface p-3">
@@ -1672,12 +1937,15 @@ export default function ControlPanel({
               )}
               {activeView === "dictionary" && (
                 <Suspense fallback={null}>
-                  <DictionaryView onUpgrade={() => openSettings("plansBilling")} />
+                  <DictionaryView
+                    onUpgrade={() => openSettings("plansBilling")}
+                    guided={finishSetup.guidedStepId === "dictionary"}
+                  />
                 </Suspense>
               )}
               {activeView === "snippets" && (
                 <Suspense fallback={null}>
-                  <SnippetsView />
+                  <SnippetsView guided={finishSetup.guidedStepId === "snippets"} />
                 </Suspense>
               )}
               {activeView === "toneStyle" && (
@@ -1693,6 +1961,7 @@ export default function ControlPanel({
                 <Suspense fallback={null}>
                   <TransformsView
                     onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
+                    guided={finishSetup.guidedStepId === "transforms"}
                   />
                 </Suspense>
               )}
@@ -1718,10 +1987,43 @@ export default function ControlPanel({
                     onStartSkillChat={agentAllowedByPolicy ? startSkillChat : undefined}
                     openSkillRequest={openSkillRequest}
                     onOpenSkillRequestHandled={handleOpenSkillRequestHandled}
+                    guidedSkills={finishSetup.guidedStepId === "skills"}
+                  />
+                </Suspense>
+              )}
+              {activeView === "finish-setup" && !finishSetup.isRetired && (
+                <Suspense fallback={null}>
+                  <FinishSetupView
+                    visibleSteps={finishSetup.visibleSteps}
+                    statuses={finishSetup.statuses}
+                    resolvedCount={finishSetup.resolvedCount}
+                    totalCount={finishSetup.totalCount}
+                    allResolved={finishSetup.allResolved}
+                    screenPermission={finishSetup.screenPermission}
+                    hotkeyModeInfo={finishSetup.hotkeyModeInfo}
+                    initialStepId={finishSetupFocusStep}
+                    onInitialStepHandled={clearFinishSetupFocusStep}
+                    onSkipStep={finishSetup.skipStep}
+                    onDismissGuide={() => handleDismissFinishSetup({ undoable: true })}
+                    onCompleteGuide={() => handleDismissFinishSetup({ undoable: false })}
+                    onNavigateGuidedStep={handleNavigateGuidedStep}
+                    onOpenSettings={openSettings}
                   />
                 </Suspense>
               )}
             </div>
+            {showFinishSetupCoachBar && finishSetup.guidedStepId && (
+              <FinishSetupCoachBar
+                stepId={finishSetup.guidedStepId}
+                isDone={finishSetup.statuses[finishSetup.guidedStepId] === "done"}
+                hasNextStep={finishSetup.getNextPending(finishSetup.guidedStepId) !== null}
+                userName={user?.name}
+                waylandXWaylandOnly={finishSetup.hotkeyModeInfo.waylandXWaylandOnly}
+                onReturnToGuide={handleReturnToFinishSetup}
+                onNextStep={handleNextStepFromCoach}
+                onDismiss={handleHideCoachTip}
+              />
+            )}
           </div>
         </main>
       </div>

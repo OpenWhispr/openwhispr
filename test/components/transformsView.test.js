@@ -207,7 +207,7 @@ test("a compositor OpenWhispr can't bind in gets each transform's own command", 
     },
   });
   assert.equal(h.text().includes("--toggle-dictation"), false);
-  assert.equal(h.text().includes(copy.noShortcut), false, "it may be bound in the compositor");
+  assert.equal(h.text().includes(copy.addShortcut), false, "it may be bound in the compositor");
   for (const id of ["custom_1", "custom_2"]) {
     await h.click(`Edit Mine ${id}`);
     assert.ok(h.commands().some((command) => command.endsWith(`RunTransform string:${id}`)));
@@ -238,8 +238,12 @@ test("a card only shows its shortcut, which is changed in the editor and kept on
     },
   });
   assert.equal(h.shortcutLabels().length, 1);
-  assert.ok(h.text().includes(copy.noShortcut), "Prompt Engineer has none yet");
+  assert.ok(h.button(copy.addShortcut), "Prompt Engineer offers Add shortcut button");
   assert.equal(h.text().includes("Click to set shortcut"), false);
+
+  await h.click(copy.addShortcut);
+  assert.ok(h.dialog(), "clicking Add shortcut opens the transform editor");
+  await h.click("Cancel", h.dialog());
 
   await h.click("Edit Polish");
   await h.focus(h.shortcutField());
