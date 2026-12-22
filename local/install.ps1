@@ -40,7 +40,7 @@ function Install-Setup([string]$Setup) {
     if ($p.ExitCode -ne 0) { return $false }
     $path = Get-AppPath
     if (-not $path) { return $false }
-    Start-Process $path
+    Start-Process explorer.exe "`"$path`""   # detached, so closing the terminal leaves it open
     Start-Sleep -Seconds 20
     [bool](Get-App)
 }
