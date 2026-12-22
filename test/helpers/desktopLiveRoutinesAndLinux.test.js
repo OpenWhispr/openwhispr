@@ -1119,7 +1119,7 @@ test("Live uses the delivered scope and element snapshot and discards cancelled 
   await transport.disconnect();
 });
 
-function liveDesktop(t) {
+function liveDesktop(t, { isMeetingRecording } = {}) {
   const { DesktopObserver } = require("../../src/helpers/desktop/desktopObserver");
   const handlers = new Map();
   const sender = Object.assign(new EventEmitter(), { id: 101, send: () => {} });
@@ -1186,6 +1186,7 @@ function liveDesktop(t) {
     observer: new DesktopObserver({ client, now }),
     now,
     getGeminiApiKey: () => "fixture",
+    isMeetingRecording,
     warmCatalogOnStart: false,
     autoStartObserver: true,
   });
@@ -1234,6 +1235,56 @@ function liveDesktop(t) {
     confirm,
   };
 }
+
+test("Live refuses a recording meeting before connecting and recovers when it ends", async (t) => {
+  let recording = true;
+  const { invoke, live, connect } = liveDesktop(t, { isMeetingRecording: () => recording });
+  const opening = invoke("start-live-session", { mode: "control" });
+  assert.equal(live.ws, null);
+  assert.equal((await opening).reason, "meeting-recording");
+  recording = false;
+  await connect();
+  assert.equal(live.connected, true);
+});
+
+test("a meeting starting during Live setup cancels the handshake without fallback", async (t) => {
+  let recording = false;
+  const { invoke, agent, socket } = liveDesktop(t, { isMeetingRecording: () => recording });
+  const opening = invoke("start-live-session", { mode: "control" });
+  socket.open();
+  recording = true;
+  agent.endLiveSessionForMeeting();
+  socket.receiveJson({ setupComplete: {} });
+  assert.equal((await opening).reason, "meeting-recording");
+  assert.equal(socket.closed, true);
+});
+
+test("a meeting stops Live audio and video and cancels pending approvals", async (t) => {
+  let recording = false;
+  const { agent, connect, sender, socket, calls, feed, invoke, cards, confirm, writes } =
+    liveDesktop(t, { isMeetingRecording: () => recording });
+  const events = [];
+  sender.send = (channel, data) => events.push([channel, data]);
+  await connect();
+  socket.receiveJson(calls({ type: "key", key: "Enter" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(cards.length, 1);
+  const sent = socket.sent.length;
+  recording = true;
+  agent.endLiveSessionForMeeting();
+  assert.equal(socket.closed, true);
+  assert.ok(
+    events.some(
+      ([name, data]) =>
+        name === "desktop-agent:live-event" && data.type === "close" && data.reason === "meeting"
+    )
+  );
+  feed();
+  assert.equal((await invoke("send-live-audio", { pcmBase64: "AA==" })).ok, false);
+  assert.equal(socket.sent.length, sent);
+  assert.equal((await confirm()).ok, false);
+  assert.deepEqual(writes, []);
+});
 
 test("Live binds its owner before setup and rejects setup after renderer destruction", async (t) => {
   const { invoke, sender, socket, client, feed } = liveDesktop(t);

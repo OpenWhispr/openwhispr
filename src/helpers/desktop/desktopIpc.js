@@ -220,6 +220,7 @@ function registerDesktopAgentIpc({
   getPolicySnapshot = () => ({ success: true, status: "unmanaged", managed: false, policy: null }),
   canStreamScreen = () => true,
   canUseLive = () => true,
+  isMeetingRecording = () => false,
   getAccountScope = undefined,
   getGeminiApiKey = () => null,
   listApps = listRunningUserApps,
@@ -317,7 +318,8 @@ function registerDesktopAgentIpc({
     guideOverlay.mode !== "assist" &&
     canStreamScreen() &&
     !desktopPolicyRefusal(getPolicySnapshot());
-  const canStreamLive = () => canObserve() && canUseLive() && !killswitch.stopped;
+  const canStreamLive = () =>
+    !isMeetingRecording() && canObserve() && canUseLive() && !killswitch.stopped;
   let modeRevision = 0;
   const matchesMode = ({ mode, scopedApp, modeRevision: requestedRevision }) =>
     (requestedRevision == null || requestedRevision === modeRevision) &&
@@ -439,13 +441,20 @@ function registerDesktopAgentIpc({
     }
   };
 
-  const forceDisconnectLiveTransport = () => {
+  const forceDisconnectLiveTransport = (reason = "") => {
     activeLiveSessionId += 1;
-    if (liveSessionSender) emitLiveEvent({ type: "close" });
+    if (liveSessionSender) emitLiveEvent({ type: "close", code: 1000, reason });
     liveSessionSender = null;
     if (liveTransport.ws || liveTransport.connected) {
       liveTransport.disconnect().catch(() => {});
     }
+  };
+
+  const endLiveSessionForMeeting = () => {
+    if (!liveSessionSender) return;
+    forceDisconnectLiveTransport("meeting");
+    void abortWork("meeting");
+    if (!windowActive && !guideOverlay.budget.size) void desktopObserver.stop().catch(() => {});
   };
 
   liveTransport.on("audio", (payload) => emitLiveEvent({ type: "audio", ...payload }));
@@ -1291,6 +1300,7 @@ function registerDesktopAgentIpc({
     }
 
     const scopedApp = guideOverlay.scopedApp || request?.scopedApp || null;
+    if (isMeetingRecording()) return { ok: false, reason: "meeting-recording" };
     if (!canStreamLive()) return { ok: false, reason: "live_disabled" };
     if (
       mode !== guideOverlay.mode ||
@@ -1325,7 +1335,10 @@ function registerDesktopAgentIpc({
       ) {
         if (activeLiveSessionId === sessionId) liveSessionSender = null;
         if (!liveSessionSender) await liveTransport.disconnect().catch(() => {});
-        return { ok: false, reason: "session_cancelled" };
+        return {
+          ok: false,
+          reason: isMeetingRecording() ? "meeting-recording" : "session_cancelled",
+        };
       }
 
       void syncObserver();
@@ -1339,6 +1352,7 @@ function registerDesktopAgentIpc({
       };
     } catch (err) {
       if (activeLiveSessionId === sessionId) liveSessionSender = null;
+      if (isMeetingRecording()) return { ok: false, reason: "meeting-recording" };
       if (activeLiveSessionId !== sessionId || !canStreamLive()) {
         return { ok: false, reason: "session_cancelled" };
       }
@@ -1858,6 +1872,7 @@ function registerDesktopAgentIpc({
     attachGlobeKeyManager,
     attachWindowsKeyManager,
     refreshScreenConsent,
+    endLiveSessionForMeeting,
     resetSession,
     dispose,
   };

@@ -18,6 +18,7 @@ function installMicGlobals(t, { getUserMedia, addModule } = {}) {
   const makeTrack = () => {
     const listeners = new Map();
     return {
+      readyState: "live",
       stopped: false,
       stop() {
         this.stopped = true;
@@ -151,6 +152,28 @@ test("startMicStream downmixes explicitly to mono, keeps AGC off, and cleans up 
   assert.equal(env.streams[0].tracks[0].stopped, true);
   assert.equal(env.contexts[0].closed, true);
 });
+
+for (const loss of ["ended", "removed"]) {
+  test(`startup cleans up when the microphone track is ${loss} during worklet loading`, async (t) => {
+    const { startMicStream } = await load();
+    const env = installMicGlobals(t, {
+      addModule: async () => {
+        const stream = env.streams[0];
+        if (loss === "removed") {
+          stream.getAudioTracks = () => [];
+        } else {
+          const track = stream.tracks[0];
+          track.readyState = "ended";
+          track.emit("ended");
+        }
+      },
+    });
+    await assert.rejects(startMicStream({ onFrame() {} }), /Microphone unavailable/);
+    assert.equal(env.streams[0].tracks[0].stopped, true);
+    assert.equal(env.contexts[0].closed, true);
+    assert.equal(env.getRevoked(), 1);
+  });
+}
 
 test("a disconnect error during stop still releases the microphone and audio context", async (t) => {
   const { startMicStream } = await load();

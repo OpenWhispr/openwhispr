@@ -87,7 +87,7 @@ interface UseVoiceCallOptions {
    * What the user said answers the question card a turn waits on: true when it
    * did, and that turn's reply goes on being spoken as it resumes.
    */
-  answersCard: (text: string) => boolean;
+  answersCard: (text: string, explicitStop: boolean) => boolean;
   /** The user started speaking (not in the harness): a turn may follow. */
   onSpeechStart: () => void;
   /** A finished spoken turn that starts a request. */
@@ -956,7 +956,9 @@ export function useVoiceCall({
     playerRef.current?.flush();
     setSpeaking(false);
     if (previous) void api?.cancelSpeech(previous).catch(() => {});
-  }, [api, clearTurnTimers, holdForSpeech]);
+    // Flushing before the first audio arrives fires no player idle event.
+    finishUtteranceIfDrained();
+  }, [api, clearTurnTimers, finishUtteranceIfDrained, holdForSpeech]);
 
   /** Stops an ongoing question read-out if the user answered or dismissed the card directly. */
   const stopQuestionSpeech = useCallback(() => {
@@ -1020,13 +1022,6 @@ export function useVoiceCall({
           releaseHold();
           return;
         }
-        // The harness's scripted lines are separate requests, never answers to a card.
-        if (!harnessRef.current && callbacksRef.current.answersCard(event.text)) {
-          // The question needn't be heard out; its turn goes on speaking as it resumes.
-          askingRef.current = false;
-          stopSpeech();
-          return;
-        }
         const stoppedAt = spokenStopAtRef.current;
         if (
           stoppedAt !== null &&
@@ -1034,9 +1029,21 @@ export function useVoiceCall({
           event.endedAt - stoppedAt <= STOP_TAIL_MS &&
           STOP_TAIL.test(event.text.trim())
         ) {
+          releaseHold();
           return;
         }
+        // "No" and "Cancel" can be valid choices. An explicit stop silences the
+        // read-out without putting the command or its trailing words in the answer.
+        const explicitStop =
+          /\b(?:stop|enough)\b/iu.test(event.text) && interruptionKind(event.text) === "stop";
         spokenStopAtRef.current = null;
+        // The harness's scripted lines are separate requests, never answers to a card.
+        if (!harnessRef.current && callbacksRef.current.answersCard(event.text, explicitStop)) {
+          if (explicitStop) spokenStopAtRef.current = event.endedAt;
+          askingRef.current = false;
+          stopSpeech();
+          return;
+        }
         const { voiceCallLanguage, uiLanguage } = getSettings();
         const getDanglingLangOption = () =>
           voiceCallLanguage !== "auto"
@@ -1062,7 +1069,7 @@ export function useVoiceCall({
             ? danglingInterruptionKind(priorTurn.transcript, event.text)
             : interruptionKind(event.text);
           if (kind === "stop") {
-            if (/\b(?:stop|enough)\b/iu.test(event.text)) spokenStopAtRef.current = event.endedAt;
+            if (explicitStop) spokenStopAtRef.current = event.endedAt;
             dropAnswer("stopped");
             return;
           }
@@ -1322,7 +1329,7 @@ export function useVoiceCall({
                 setSpeaking(false);
                 callbacksRef.current.onReplyDropped("live_interruption");
               } else if (ev.type === "close" || ev.type === "error") {
-                endOnItsOwn("worker");
+                endOnItsOwn(ev.type === "close" && ev.reason === "meeting" ? "meeting" : "worker");
               }
             });
             liveUnsubRef.current = localLiveUnsub;
@@ -1347,7 +1354,11 @@ export function useVoiceCall({
           // A cancellation or policy refusal must never open a different microphone session.
           if (!api || liveRes?.reason !== "live_connect_failed") {
             releaseVoiceState();
-            return refuse({ ready: false, reason: "start-failed" });
+            return refuse({
+              ready: false,
+              reason:
+                liveRes?.reason === "meeting-recording" ? "meeting-recording" : "start-failed",
+            });
           }
           logger.warn(
             "Live multimodal desktop session unavailable; falling back to local voice call",

@@ -227,7 +227,7 @@ async function mountVoiceCall(t, { settings = {}, voiceState = true } = {}) {
   const hook = { current: null };
   function Harness() {
     hook.current = useVoiceCall({
-      answersCard: (text) => state.answersCard(text),
+      answersCard: (text, explicitStop) => state.answersCard(text, explicitStop),
       onSpeechStart: () => {
         calls.speechStarts += 1;
       },
@@ -760,6 +760,45 @@ test("words that answer a waiting question go to the card, and its turn goes on 
   assert.equal(calls.dropped, 0);
   await act(() => turn.speech.onText("Say what you mean. "));
   assert.equal(spokenTexts(calls).at(-1), "Say what you mean.");
+});
+
+test("a stop over a question suppresses its split tail but releases the hold for the answer", async (t) => {
+  const { calls, state, act, startListening, say, lastTurn } = await mountVoiceCall(t);
+  await startListening();
+  await say("Plan it", 100);
+  const turn = lastTurn();
+  await act(() => turn.speech.onText("What day? "));
+  const replies = [];
+  state.answersCard = (text, stop) => {
+    replies.push([text, stop]);
+    return true;
+  };
+  await say("Please stop.", 2000);
+  await say("Thanks.", 2700);
+  await say("Friday", 3000);
+  assert.deepEqual(replies, [
+    ["Please stop.", true],
+    ["Friday", false],
+  ]);
+  assert.equal(calls.dropped, 0);
+  await act(() => turn.speech.onText("Friday it is. "));
+  assert.equal(spokenTexts(calls).at(-1), "Friday it is.");
+});
+
+test("stopping a finished approval announcement before its audio starts frees the next turn", async (t) => {
+  const { state, act, startListening, say, lastTurn, pending } = await mountVoiceCall(t);
+  await startListening();
+  state.holdSpeak = true;
+  await say("Open Terminal.", 100);
+  const turn = lastTurn();
+  await act(() => turn.speech.onText("Please approve this on screen. "));
+  await act(() => turn.speech.onEnd("complete"));
+  state.answersCard = (_text, stop) => stop;
+  await say("Please stop.", 750);
+  await act(() => pending.speak.at(-1).resolve({}));
+  assert.equal(turn.isCurrent(), false);
+  await say("Weather?", 3000);
+  assert.equal(lastTurn().text, "Weather?");
 });
 
 test("Stop ends only the reply: the call keeps listening", async (t) => {

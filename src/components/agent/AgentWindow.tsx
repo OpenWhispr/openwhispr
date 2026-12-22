@@ -1443,11 +1443,14 @@ export default function AgentWindow() {
   const voiceCall = useVoiceCall({
     // Said while a question waits, the words answer it as the composer's do,
     // added to what is already picked or typed on the card.
-    answersCard: (text) => {
+    answersCard: (text, explicitStop) => {
       const card = pendingCardRef.current;
       if (!card) {
         const pendingDesktop = activeDesktopApprovalRef.current;
-        if (pendingDesktop?.state === "pending" && spokenCardReply(text) === "no") {
+        if (
+          pendingDesktop?.state === "pending" &&
+          (explicitStop || spokenCardReply(text) === "no")
+        ) {
           void cancelDesktopApproval(pendingDesktop.approvalId);
           return true;
         }
@@ -1455,6 +1458,7 @@ export default function AgentWindow() {
       }
       if (card.interaction !== "questions") return false;
       if (useAgentInteractionStore.getState().entries[card.key]?.state !== "pending") return false;
+      if (explicitStop) return true;
       // The card moved on while the user spoke (a pick on it, or another card in
       // its place): the words were for the one before, so the one on screen is asked again.
       // Words that started before any question card appeared belong to barge-in, not the new card.

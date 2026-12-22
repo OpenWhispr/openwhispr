@@ -97,6 +97,11 @@ export async function startMicStream({
     } finally {
       URL.revokeObjectURL(url);
     }
+    // The track can end while the worklet loads, before the listener is attached.
+    const [track] = stream.getAudioTracks();
+    if (!track || track.readyState === "ended") {
+      throw new Error("Microphone unavailable during call startup");
+    }
     const source = context.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(context, "voice-conversation-frames", {
       channelCount: 1,
@@ -108,13 +113,12 @@ export async function startMicStream({
     analyser.fftSize = 512;
     source.connect(analyser);
     const levelBuffer: { current: Float32Array<ArrayBuffer> | null } = { current: null };
-    const [track] = stream.getAudioTracks();
     const handleEnded = () => onEnded?.();
-    track?.addEventListener("ended", handleEnded);
+    track.addEventListener("ended", handleEnded);
 
     return {
       async stop() {
-        track?.removeEventListener("ended", handleEnded);
+        track.removeEventListener("ended", handleEnded);
         node.port.onmessage = null;
         try {
           source.disconnect();

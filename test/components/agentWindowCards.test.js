@@ -2435,6 +2435,25 @@ test("a call's words for a question the card moved past ask the one on screen ag
   assert.deepEqual(draft(), { owner: "Sam" });
 });
 
+test("a spoken stop silences a question without submitting it or losing the next answer", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.chat({ busy: true, messages: [user, reply([askUser])] });
+  const results = await view.ask("c1", TEXT_QUESTION);
+  await view.settle();
+  const { options } = globalThis.__call;
+  await React.act(async () => options.onSpeechStart());
+  await React.act(async () => {
+    assert.equal(options.answersCard("Please stop.", true), true);
+  });
+  assert.deepEqual(results, []);
+  await React.act(async () => options.onSpeechStart());
+  await React.act(async () => options.answersCard("No", false));
+  await view.settle();
+  assert.deepEqual(results, [{ status: "answered", answers: { deadline: "No" } }]);
+});
+
 test("a call's answers spoken back to back answer a question stack in turn", async (t) => {
   const view = await mountWindow(t);
   await React.act(async () => view.main.handlers.open({ layout: "typing" }));

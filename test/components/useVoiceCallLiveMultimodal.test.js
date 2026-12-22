@@ -218,6 +218,7 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
   const sentLiveChunks = [];
   const stoppedSessions = [];
   const liveListeners = new Set();
+  const ended = [];
   let replyDroppedCount = 0;
   let liveSessionResult = { ok: true, sessionId: 41, connected: true, mode: "control" };
   let localVoiceStarted = 0;
@@ -261,7 +262,7 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
       onReplyDropped: () => {
         replyDroppedCount += 1;
       },
-      onEnded: () => {},
+      onEnded: (reason) => ended.push(reason),
       onTranscriptionFailed: () => {},
       isBusy: () => false,
     });
@@ -429,13 +430,32 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
   assert.equal(localVoiceStarted, 1);
   assert.equal(latestHook.session, "off");
 
-  for (const reason of ["live_disabled", "session_cancelled", "mode_changed"]) {
+  liveSessionResult = { ok: true, sessionId: 94, connected: true, mode: "control" };
+  await act(async () => {
+    assert.equal(await latestHook.start({ liveMultimodal: { mode: "control" } }), true);
+  });
+  await act(async () => {
+    for (const cb of liveListeners) cb({ type: "close", code: 1000, reason: "meeting" });
+  });
+  assert.deepEqual(ended, ["meeting"]);
+  assert.equal(latestHook.session, "off");
+  assert.equal(liveListeners.size, 0);
+  assert.equal(stoppedSessions.at(-1), 94);
+  assert.equal(audioStats.closedInteractiveContexts, audioStats.createdInteractiveContexts);
+
+  for (const reason of [
+    "live_disabled",
+    "session_cancelled",
+    "mode_changed",
+    "meeting-recording",
+  ]) {
     liveSessionResult = { ok: false, reason };
     await act(async () => {
       assert.equal(await latestHook.start({ liveMultimodal: { mode: "control" } }), false);
     });
     assert.equal(latestHook.liveRequest, null);
     assert.equal(localVoiceStarted, 1, reason);
+    if (reason === "meeting-recording") assert.equal(latestHook.failure.reason, reason);
   }
 });
 

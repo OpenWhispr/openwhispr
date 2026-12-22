@@ -2717,16 +2717,17 @@ class IPCHandlers {
 
   setupHandlers() {
     let meetingTranscriptionStartInProgress = false;
+    // A meeting still starting holds the mic as one recording does.
+    const isMeetingRecording = () =>
+      meetingTranscriptionStartInProgress ||
+      Boolean(this.meetingDetectionEngine?.isRecordingMeeting());
 
     this.voiceConversation = registerVoiceConversationIpc({
       parakeetManager: this.parakeetManager,
       whisperManager: this.whisperManager,
       isFromCallWindow: (event) => isFromWindow(event, this.windowManager.agentWindow?.window),
       warmSemanticSearch: () => this.getSemanticSearch?.()?.warmUp(),
-      // A meeting still starting holds the mic as one recording does.
-      isMeetingRecording: () =>
-        meetingTranscriptionStartInProgress ||
-        Boolean(this.meetingDetectionEngine?.isRecordingMeeting()),
+      isMeetingRecording,
     });
 
     let screenContextEnabled = false;
@@ -2741,6 +2742,7 @@ class IPCHandlers {
         isFromWindow(event, this.windowManager?.mainWindow),
       getPolicySnapshot: () => this.effectivePolicyManager?.getCurrent?.(),
       canStreamScreen,
+      isMeetingRecording,
       canUseLive: () => {
         const snapshot = this.effectivePolicyManager.getCurrent();
         return (
@@ -17111,6 +17113,7 @@ class IPCHandlers {
 
       if (typeof clearMeetingPreparedIdleTimer === "function") clearMeetingPreparedIdleTimer();
       meetingTranscriptionStartInProgress = true;
+      this.desktopAgent?.endLiveSessionForMeeting();
       let selfHostedRoute = null;
       if (options.provider === "local" || options.provider === "self-hosted") {
         try {
