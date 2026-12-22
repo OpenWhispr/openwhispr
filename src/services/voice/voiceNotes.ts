@@ -79,12 +79,14 @@ export function directVoiceNoteQuery(text: string): string | undefined {
     .replace(
       /[.!?] (?:tell|give|show|read) me (?:just |only )?the (?:matching )?titles?[.!?]?$/iu,
       ""
-    );
+    )
+    .replace(/[.!?] if there is no matching title,? (?:just )?(?:say ){1,2}so[.!?]?$/iu, "");
   const prefix =
-    /^(?:please )?(?:find|show|search for|look up)(?: me)? (?:(?:my|a|one|the) )?notes? /iu;
+    /^(?:please )?(?:find|show|search(?: for)?|look up)(?: me)? (?:(?:my|a|one|the) )?notes? /iu;
   if (!prefix.test(request)) return;
   const subject = request.replace(prefix, "").replace(/[.!?]$/, "");
   const topic =
+    /^(?:for|with) the exact title (.+)$/iu.exec(subject)?.[1] ??
     /^(?:about|on|titled|called|named) (.+)$/iu.exec(subject)?.[1] ??
     /^with (?:the words? )?(.+) in (?:the|its) title$/iu.exec(subject)?.[1];
   if (!topic) return;

@@ -1316,6 +1316,13 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
   };
   assert.equal(await send("Find my notes about Spring planning."), "Spring planning");
   assert.equal(await send("Show me a note titled Field Work."), "Field Work");
+  for (const query of [
+    "Search my notes for the exact title Purple Zebra under a Yellow Moon.",
+    "Find a note titled Purple Zebra under a Yellow Moon. If there is no matching title, just say so.",
+    "Find a note titled Purple Zebra under a Yellow Moon. If there is no matching title, just say say so.",
+  ]) {
+    assert.equal(await send(query), "Purple Zebra under a Yellow Moon");
+  }
   const delivered = [];
   const caret = {
     voice,
@@ -1337,6 +1344,12 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
     ),
     "testing"
   );
+  for (const text of [
+    "Search my notes for the exact title Forecast in my work folder.",
+    "Find a note titled Forecast. If there is no matching title, create one.",
+  ]) {
+    assert.equal(await send(text), undefined);
+  }
   assert.deepEqual(retrievals, []);
   for (const text of [
     "Find my notes about that.",
