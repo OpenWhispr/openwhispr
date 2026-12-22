@@ -689,7 +689,10 @@ export default function AgentWindow() {
       }
       busyRef.current = true;
       // Main points this request's Slack posts at the latest press's window.
-      if (!extras?.continues) window.electronAPI?.agentWindowRequestStarted?.();
+      if (!extras?.continues) {
+        window.electronAPI?.agentWindowRequestStarted?.();
+        void window.electronAPI?.desktopAgent?.resetKillswitch?.().catch(() => {});
+      }
       stopReading();
       openedByTakeRef.current = false;
       const press = pressRef.current;
@@ -984,6 +987,9 @@ export default function AgentWindow() {
       const press = pressRef.current;
       // Main points this request's Slack posts at the window it was spoken over.
       window.electronAPI?.agentWindowRequestStarted?.();
+      if (!joinedRequest) {
+        void window.electronAPI?.desktopAgent?.resetKillswitch?.().catch(() => {});
+      }
       dispatch({
         type: "submitted",
         typed: false,
@@ -1690,6 +1696,7 @@ export default function AgentWindow() {
   );
 
   const handleEscape = useCallback(() => {
+    void window.electronAPI?.desktopAgent?.reportEscape?.().catch(() => {});
     // While the screen-region overlay is open, Esc belongs to the overlay and
     // must not cancel an active voice take via the global cancel hotkey.
     if (selectingRegionRef.current) return;
@@ -1750,10 +1757,18 @@ export default function AgentWindow() {
     transcribing,
   ]);
 
+  const handleEmergencyStop = useCallback(() => {
+    stopCallReply();
+    if (chatBusyRef.current) cancelTurn();
+    if (selectionEditRef.current || listening || transcribing) dropTake();
+    cancelCaretDelivery();
+  }, [cancelCaretDelivery, cancelTurn, dropTake, listening, stopCallReply, transcribing]);
+
   // Main's messages, read through a ref so each listener is registered once.
   const handlersRef = useRef({
     hotkey: handleHotkey,
     escape: handleEscape,
+    emergencyStop: handleEmergencyStop,
     open: (_layout: AgentWindowLayout) => {},
     command: (_command: AgentWindowCommand) => {},
     dismiss: () => {},
@@ -1761,6 +1776,7 @@ export default function AgentWindow() {
   handlersRef.current = {
     hotkey: handleHotkey,
     escape: handleEscape,
+    emergencyStop: handleEmergencyStop,
     open: (layout) => {
       if (refuseIfRestricted()) return;
       setRefusal(null);
@@ -1824,6 +1840,7 @@ export default function AgentWindow() {
       }),
       api?.onAgentWindowDismiss?.(() => handlersRef.current.dismiss()),
       api?.onCancelHotkeyPressed?.(() => handlersRef.current.escape()),
+      api?.desktopAgent?.onEmergencyStop?.(() => handlersRef.current.emergencyStop()),
     ];
     // Registered first, so nothing main sends once it hears this is missed.
     api?.agentWindowReady?.();

@@ -403,7 +403,7 @@ function registerVoiceConversationIpc({
     if (!Array.isArray(request.texts)) return { queued: 0 };
     const lines = request.texts.filter((text) => typeof text === "string" && text.length <= 200);
     return voiceWorker.request("prepare-speech", {
-      texts: lines.slice(0, 10),
+      texts: lines.slice(0, 16),
       profile: toSpeechProfile(request.profile),
     });
   });

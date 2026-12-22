@@ -16,6 +16,7 @@ const isLowercase = (char: string | undefined): boolean =>
 export function toSpeakableText(text: string): string {
   return (
     text
+      .replace(/\u2011/g, "-")
       .replace(/^\s*([-*_])\1{2,}\s*$/gm, "")
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
       // A bare URL is read as its host, the same in every language: never a login, port or query.
@@ -28,7 +29,7 @@ export function toSpeakableText(text: string): string {
       // A heading is structure, not something to say.
       .replace(/^\s{0,3}#{1,6}\s.*$/gm, "")
       .replace(/^\s*>\s?/gm, "")
-      .replace(/^\s*(?:[-+•]|\d+[.)])\s+/gm, "")
+      .replace(/^\s*(?:[-+•–]|\d+[.)])\s+/gm, "")
       // "Settings → Profile" is read as a pause between the two.
       .replace(/\s*(?:→|⟶|➔|⇒|->|=>)\s*/g, ", ")
       .replace(/\s+/g, " ")

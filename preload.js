@@ -664,6 +664,17 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ),
   },
 
+  desktopAgent: {
+    evaluateInstant: (request) => ipcRenderer.invoke("desktop-agent:evaluate-instant", request),
+    reportEscape: () => ipcRenderer.invoke("desktop-agent:report-escape"),
+    getKillswitchState: () => ipcRenderer.invoke("desktop-agent:get-killswitch-state"),
+    resetKillswitch: () => ipcRenderer.invoke("desktop-agent:reset-killswitch"),
+    onEmergencyStop: registerListener(
+      "desktop-agent:emergency-stop",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+  },
+
   // Local Parakeet (NVIDIA) functions
   transcribeLocalParakeet: (audioBlob, options) =>
     ipcRenderer.invoke("transcribe-local-parakeet", audioBlob, options),

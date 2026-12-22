@@ -3280,6 +3280,7 @@ declare global {
       };
 
       takeLocalDataWipeNotice: () => Promise<"workspace-removal" | null>;
+      desktopAgent?: import("./desktopAgent").DesktopAgentBridge;
 
       // Parakeet operations (NVIDIA via sherpa-onnx)
       transcribeLocalParakeet: (

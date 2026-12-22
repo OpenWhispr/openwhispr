@@ -895,6 +895,7 @@ function initializeDeferredManagers() {
     // Lets the listener put the user's macOS Globe action back after a crash.
     preferenceStatePath: path.join(app.getPath("userData"), "globe-preference-state.json"),
   });
+  ipcHandlers?.attachGlobeKeyManager?.(globeKeyManager);
 
   if (process.platform === "darwin") {
     globeKeyManager.on("error", (error) => {

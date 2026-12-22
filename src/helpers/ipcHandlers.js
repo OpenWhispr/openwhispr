@@ -92,6 +92,7 @@ const {
   requiresParticipantNotification,
 } = require("./meetingRecordingPolicy");
 const { createEffectivePolicyManager } = require("./effectivePolicyManager");
+const { registerDesktopAgentIpc } = require("./desktop/desktopIpc");
 const { devicePolicyNetworkAllowed } = require("./devicePolicyNetwork");
 const {
   policyRefusalKey,
@@ -2709,6 +2710,10 @@ class IPCHandlers {
     if (snapshot.success && !snapshot.localOnly) this._startRemoteProductWork();
   }
 
+  attachGlobeKeyManager(globeKeyManager) {
+    this.desktopAgent?.attachGlobeKeyManager?.(globeKeyManager);
+  }
+
   setupHandlers() {
     let meetingTranscriptionStartInProgress = false;
 
@@ -2721,6 +2726,15 @@ class IPCHandlers {
       isMeetingRecording: () =>
         meetingTranscriptionStartInProgress ||
         Boolean(this.meetingDetectionEngine?.isRecordingMeeting()),
+    });
+
+    this.desktopAgent = registerDesktopAgentIpc({
+      isAllowedSender: (event) =>
+        isFromWindow(event, this.windowManager?.agentWindow?.window) ||
+        isFromWindow(event, this.windowManager?.controlPanelWindow) ||
+        isFromWindow(event, this.windowManager?.mainWindow),
+      getPolicySnapshot: () => this.effectivePolicyManager?.getCurrent?.(),
+      windowsKeyManager: this.windowsKeyManager,
     });
 
     ipcMain.handle("settings-document-id", (event) =>
