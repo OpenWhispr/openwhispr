@@ -1402,6 +1402,7 @@
         "wlCopyFailed": "OpenWhispr hat die Änderung erstellt, aber wl-copy konnte sie nicht für Wayland-Apps kopieren, daher wurde sie nicht angewendet."
       },
       "pastePermission": {
+        "appControlCopied": "Drücke {{shortcut}}, um den kopierten Text einzufügen. Erlaube OpenWhispr für automatisches Einfügen den Zugriff unter „System & App Protection Override“.",
         "title": "Automatisches Einfügen erlauben",
         "description": "Aktiviere OpenWhispr unter Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen.",
         "settingsFailed": "Die Einstellungen konnten nicht geöffnet werden. Öffne Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen und aktiviere OpenWhispr.",
@@ -3349,6 +3350,9 @@
     },
     "permissions": {
       "accessibilityDescription": "Erforderlich, damit automatisches Einfügen nach der Transkription funktioniert",
+      "appControlTitle": "Auto-Einfügen",
+      "appControlHint": "Klicke zuerst auf „{{grantAccess}}“. Klicke unter „Datenschutz & Sicherheit“ → „System & App Protection Override“ auf + und wähle OpenWhispr unter „Recently Requested“. Wähle nach Möglichkeit nur die benötigten Apps aus. Bei aktiviertem automatischem Einfügen kannst du ohne diese Freigabe mit ⌘V einfügen.",
+      "appControlReview": "Prüfe unter „Datenschutz & Sicherheit“ → „System & App Protection Override“, ob OpenWhispr die App steuern darf, in die du einfügen möchtest.",
       "accessibilityTitle": "Bedienungshilfen",
       "description": "Systemberechtigungen testen und verwalten, die OpenWhispr für den ordnungsgemäßen Betrieb benötigt",
       "microphoneDescription": "Nimmt Ihre Stimme für Diktat und Transkription auf",

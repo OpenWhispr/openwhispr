@@ -1402,6 +1402,7 @@
         "wlCopyFailed": "OpenWhispr generó la edición, pero wl-copy no pudo copiarla para las apps de Wayland, así que no se aplicó."
       },
       "pastePermission": {
+        "appControlCopied": "Pulsa {{shortcut}} para pegar el texto copiado. Para el pegado automático, autoriza OpenWhispr en System & App Protection Override.",
         "title": "Permitir el pegado automático",
         "description": "Activa OpenWhispr en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad.",
         "settingsFailed": "No se pudieron abrir los ajustes. Abre Ajustes del Sistema → Privacidad y seguridad → Accesibilidad y activa OpenWhispr.",
@@ -2629,6 +2630,9 @@
     },
     "permissions": {
       "accessibilityDescription": "Necesario para que el pegado automático funcione tras la transcripción",
+      "appControlTitle": "Pegado automático",
+      "appControlHint": "Haz clic primero en «{{grantAccess}}». En Privacidad y seguridad → System & App Protection Override, haz clic en + y selecciona OpenWhispr en Recently Requested. Si puedes, elige solo las apps que necesites. Con el pegado automático activado, puedes pegar con ⌘V aunque no concedas este permiso.",
+      "appControlReview": "En Privacidad y seguridad → System & App Protection Override, comprueba que OpenWhispr pueda controlar la app en la que quieres pegar el texto.",
       "accessibilityTitle": "Accesibilidad",
       "description": "Prueba y administra los permisos del sistema necesarios para que OpenWhispr funcione correctamente",
       "microphoneDescription": "Captura tu voz para dictado y transcripción",

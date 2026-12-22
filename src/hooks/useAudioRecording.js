@@ -30,6 +30,7 @@ import {
   dismissPastePermissionNotice,
 } from "../utils/permissions";
 import { getCachedPlatform } from "../utils/platform";
+import { usesAppControlPicker } from "../utils/macAppControl";
 import { UPGRADE_PROMPT_TARGET } from "../helpers/settingsTargets.js";
 import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
 import { FOURIER_PREFERENCE_PREFIX } from "../helpers/fourierPilotSelection";
@@ -771,13 +772,20 @@ export const useAudioRecording = (toast, options = {}) => {
             },
           });
         }
+        const appControl = usesAppControlPicker();
+        const settingsFailure = appControl
+          ? t("hooks.audioRecording.errorActions.soundSettingsFailed")
+          : t("hooks.audioRecording.pastePermission.settingsFailed");
+        const guidance = appControl
+          ? clipboardFallback
+            ? t("hooks.audioRecording.pastePermission.appControlCopied", { shortcut: "Cmd+V" })
+            : t("onboarding.permissionGuide.selectApp")
+          : description;
         toast({
           title,
           description: [
-            settingsLaunchFailed
-              ? t("hooks.audioRecording.pastePermission.settingsFailed")
-              : description,
-            clipboardFallback && settingsLaunchFailed ? description : "",
+            settingsLaunchFailed ? settingsFailure : "",
+            !settingsLaunchFailed || clipboardFallback || appControl ? guidance : "",
             transcript.trim() && !clipboardFallback
               ? t("hooks.audioRecording.pastePermission.manualPaste", { shortcut: "Cmd+V" })
               : "",

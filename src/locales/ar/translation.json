@@ -120,6 +120,7 @@
         "descriptionClipboardFailed": "كان مفتاح تعديل (مثل Ctrl أو Shift) لا يزال مضغوطًا، لذلك لم يتم لصق النص، ولم يمكن نسخه إلى الحافظة أيضًا."
       },
       "pastePermission": {
+        "appControlCopied": "اضغط على {{shortcut}} للصق النص المنسوخ. للصق التلقائي، امنح OpenWhispr الإذن ضمن System & App Protection Override.",
         "title": "السماح باللصق التلقائي",
         "description": "فعّل OpenWhispr في إعدادات النظام ← الخصوصية والأمن ← تسهيلات الاستخدام.",
         "settingsFailed": "تعذّر فتح الإعدادات. افتح إعدادات النظام ← الخصوصية والأمن ← تسهيلات الاستخدام وفعّل OpenWhispr.",
@@ -6479,6 +6480,9 @@
     },
     "permissions": {
       "accessibilityDescription": "مطلوب لعمل اللصق التلقائي بعد التفريغ",
+      "appControlTitle": "لصق تلقائي",
+      "appControlHint": "انقر أولًا على «{{grantAccess}}». في «الخصوصية والأمن» ← System & App Protection Override، انقر على + واختر OpenWhispr ضمن Recently Requested. إذا كان الخيار متاحًا، فاختر التطبيقات التي تحتاجها فقط. عند تشغيل اللصق التلقائي، يمكنك اللصق باستخدام ⌘V حتى إذا لم تمنح هذا الإذن.",
+      "appControlReview": "في «الخصوصية والأمن» ← System & App Protection Override، تأكد من أن OpenWhispr يستطيع التحكم في التطبيق الذي تريد لصق النص فيه.",
       "accessibilityTitle": "تسهيلات الاستخدام",
       "description": "اختبار وإدارة أذونات النظام المطلوبة لعمل OpenWhispr بشكل صحيح",
       "microphoneDescription": "يلتقط صوتك للإملاء والتفريغ",

@@ -1402,6 +1402,7 @@
         "wlCopyFailed": "OpenWhispr generated the edit, but wl-copy couldn't copy it for Wayland apps, so it wasn't applied."
       },
       "pastePermission": {
+        "appControlCopied": "Press {{shortcut}} to paste the copied text. For auto-paste, allow OpenWhispr in System & App Protection Override.",
         "title": "Allow automatic pasting",
         "description": "Enable OpenWhispr in System Settings → Privacy & Security → Accessibility.",
         "settingsFailed": "Couldn't open Settings. Open System Settings → Privacy & Security → Accessibility and enable OpenWhispr.",
@@ -3349,6 +3350,9 @@
     },
     "permissions": {
       "accessibilityDescription": "Required for auto-paste to work after transcription",
+      "appControlTitle": "Auto-paste",
+      "appControlHint": "Click {{grantAccess}} first. In Privacy & Security → System & App Protection Override, click + and select OpenWhispr under Recently Requested. If offered, choose only the apps you need. With auto-paste on, you can still paste with ⌘V if you skip this permission.",
+      "appControlReview": "In Privacy & Security → System & App Protection Override, check that OpenWhispr can control the app you want to paste into.",
       "accessibilityTitle": "Accessibility",
       "description": "Test and manage system permissions required for OpenWhispr to function correctly",
       "microphoneDescription": "Captures your voice for dictation and transcription",

@@ -1402,6 +1402,7 @@
         "wlCopyFailed": "OpenWhispr 已生成编辑，但 wl-copy 无法为 Wayland 应用复制它，因此未应用。"
       },
       "pastePermission": {
+        "appControlCopied": "按 {{shortcut}} 粘贴已拷贝的文本。如需自动粘贴，请在“System & App Protection Override”中授权 OpenWhispr。",
         "title": "允许自动粘贴",
         "description": "请在系统设置 → 隐私与安全性 → 辅助功能中启用 OpenWhispr。",
         "settingsFailed": "无法打开设置。请打开系统设置 → 隐私与安全性 → 辅助功能，并启用 OpenWhispr。",
@@ -2577,6 +2578,9 @@
     },
     "permissions": {
       "accessibilityDescription": "转录后自动粘贴需要此权限",
+      "appControlTitle": "自动粘贴",
+      "appControlHint": "请先点按“{{grantAccess}}”。在“隐私与安全性”→“System & App Protection Override”中点按 +，然后在“Recently Requested”下选择 OpenWhispr。如果可以选择，请仅允许访问所需的 App。启用自动粘贴后，即使不授予此权限，也可以用 ⌘V 粘贴。",
+      "appControlReview": "请在“隐私与安全性”→“System & App Protection Override”中确认 OpenWhispr 有权控制要粘贴到的 App。",
       "accessibilityTitle": "辅助功能",
       "description": "测试和管理 OpenWhispr 正常运行所需的系统权限",
       "microphoneDescription": "录制您的声音用于听写和转录",
