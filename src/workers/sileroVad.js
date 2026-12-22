@@ -9,6 +9,7 @@ const NEGATIVE_THRESHOLD_MARGIN = 0.15;
 const INITIAL_BUFFER_SAMPLES = SAMPLE_RATE * 60;
 // Relative to the caller's recent sustained RMS so low-gain mics work too.
 const ONSET_LEVEL_RATIO = 0.1;
+const PEAK_LEVEL_RATIO = 2.5; // About 8 dB above typical voiced frames.
 const LEVEL_HALF_LIFE_SECONDS = 30;
 
 /** Samples addressed by their position in the stream, dropped from the front once used. */
@@ -85,7 +86,7 @@ function createVoiceActivityDetector({ config, readProbability, resetModel = () 
   let onsetSamples = 0;
   let silenceSamples = 0;
   let speechLevel = 0;
-  let previousLevel = 0;
+  let foregroundSamples = 0;
   let foregroundOnset = false;
   // A reset while a window is being read drops whatever that read finds.
   let generation = 0;
@@ -94,20 +95,25 @@ function createVoiceActivityDetector({ config, readProbability, resetModel = () 
     let energy = 0;
     for (const sample of window) energy += sample * sample;
     const level = Math.sqrt(energy / windowSize);
-    // A single pop shouldn't promote a distant voice.
-    const sustained = Math.min(level, previousLevel);
-    previousLevel = level;
     speechLevel *= levelDecay;
 
     // Count the first window too: five 32 ms windows meet a 150 ms minimum.
     if (start === -1) {
       onsetSamples = probability > threshold ? onsetSamples + windowSize : 0;
+      // A brief impact over distant speech shouldn't inherit its onset time.
+      // Require a full speech minimum for peaks, two windows at ordinary levels.
+      foregroundSamples =
+        onsetSamples && level >= speechLevel * ONSET_LEVEL_RATIO
+          ? foregroundSamples + windowSize
+          : 0;
+      const required = level > speechLevel * PEAK_LEVEL_RATIO ? minSpeechSamples : 2 * windowSize;
       if (!onsetSamples) foregroundOnset = false;
-      else if (continuing || sustained >= speechLevel * ONSET_LEVEL_RATIO) foregroundOnset = true;
+      else if (continuing || !speechLevel || foregroundSamples >= required) foregroundOnset = true;
       buffer.pop(Math.max(0, buffer.size - lookBack));
       if (onsetSamples >= minSpeechSamples && foregroundOnset) {
         start = buffer.head;
         onsetSamples = 0;
+        foregroundSamples = 0;
         foregroundOnset = false;
       }
       return;
@@ -127,14 +133,13 @@ function createVoiceActivityDetector({ config, readProbability, resetModel = () 
     const required = longTurn ? toSamples(LONG_TURN_MIN_SILENCE_SECONDS) : minSilenceSamples;
     if (silenceSamples - windowSize < required) return;
 
-    // Learn from the upper range of a voiced segment. A brief peak at the
-    // microphone would otherwise suppress normal replies for many seconds.
+    // A burst can fill the upper fifth of a short utterance. Limit its effect
+    // on the next reply relative to the median of the voiced frames.
     if (voicedLevels.length >= 5) {
       voicedLevels.sort((a, b) => a - b);
-      speechLevel = Math.max(
-        speechLevel,
-        voicedLevels[Math.floor((voicedLevels.length - 1) * 0.8)]
-      );
+      const median = voicedLevels[Math.floor((voicedLevels.length - 1) * 0.5)];
+      const upper = voicedLevels[Math.floor((voicedLevels.length - 1) * 0.8)];
+      speechLevel = Math.max(speechLevel, Math.min(upper, median * PEAK_LEVEL_RATIO));
     }
     voicedLevels.length = 0;
     const end = buffer.tail - required;
@@ -180,7 +185,7 @@ function createVoiceActivityDetector({ config, readProbability, resetModel = () 
       silenceSamples = 0;
       speechLevel = 0;
       voicedLevels.length = 0;
-      previousLevel = 0;
+      foregroundSamples = 0;
       foregroundOnset = false;
     },
   };

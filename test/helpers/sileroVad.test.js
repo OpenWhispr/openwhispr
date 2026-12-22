@@ -59,9 +59,25 @@ test("distant speech and a single pop cannot start a turn after foreground speec
   assert.equal(detector.isDetected(), true);
 });
 
+test("a brief loud burst over distant speech can't supply the foreground onset", async () => {
+  const { detector, play } = twoVoices();
+  await play(0.02, 16);
+  await play(0, 8);
+  detector.pop();
+  await play(0.0005, 12);
+  await play(0.4, 4);
+  await play(0.0005, 12);
+  assert.equal(detector.isDetected(), false);
+  assert.equal(detector.hasPendingSpeech(), false);
+
+  // A sustained louder speaker still gets through at the usual minimum.
+  await play(0.15, 5);
+  assert.equal(detector.isDetected(), true);
+});
+
 test("a loud peak during speech does not suppress the next reply", async () => {
   const { detector, play } = twoVoices();
-  for (const windows of [2, 4]) {
+  for (const windows of [2, 4, 8, 10]) {
     detector.reset();
     await play(0.02, 12);
     await play(0.4, windows);
