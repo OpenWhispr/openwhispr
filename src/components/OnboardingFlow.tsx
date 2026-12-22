@@ -24,7 +24,6 @@ import { usePermissions } from "../hooks/usePermissions";
 import { useClipboard } from "../hooks/useClipboard";
 import { useScreenRecordingPermission } from "../hooks/useScreenRecordingPermission";
 import { useSystemAudioPermission } from "../hooks/useSystemAudioPermission";
-import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useHotkeyRegistration } from "../hooks/useHotkeyRegistration";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
 import { useWorkspace } from "../hooks/useWorkspace";
@@ -54,8 +53,8 @@ import { validateHotkeyForSlot, type LabeledHotkeySlot } from "../utils/hotkeyVa
 import { buildTransformConflictSlots } from "../helpers/transforms";
 import { getPlatform } from "../utils/platform";
 import {
-  ACCESSIBILITY_SKIPPED_KEY,
   areRequiredPermissionsMet,
+  reconcileAccessibilitySkippedOnContinue,
   supportsOnboardingScreenContext,
 } from "../utils/permissions";
 import { cloudPost } from "../services/cloudApi";
@@ -227,7 +226,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     title: string;
     description: string;
   } | null>(null);
-  const [, setAccessibilitySkipped] = useLocalStorage(ACCESSIBILITY_SKIPPED_KEY, false);
 
   const updateResumeFlag = useCallback(
     (
@@ -915,9 +913,13 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     showFatalError(null);
     if (setupDecisionPending) return;
     if (currentStepId === "permissions") {
-      if (platform === "darwin" && !permissions.accessibilityPermissionGranted) {
-        setAccessibilitySkipped(true);
-      }
+      await reconcileAccessibilitySkippedOnContinue({
+        platform,
+        accessibilityChecked: permissions.accessibilityChecked,
+        accessibilityPermissionGranted: permissions.accessibilityPermissionGranted,
+        checkAccessibilityPermission: window.electronAPI?.checkAccessibilityPermission,
+        setAccessibilityPermissionGranted: permissions.setAccessibilityPermissionGranted,
+      });
     } else if (currentStepId === "languages") {
       settings.setPreferredLanguage(
         settings.spokenLanguages.length === 1 ? settings.spokenLanguages[0] : "auto"
@@ -999,12 +1001,13 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     dictationHotkey,
     finalizeOnboarding,
     goTo,
+    permissions.accessibilityChecked,
     permissions.accessibilityPermissionGranted,
+    permissions.setAccessibilityPermissionGranted,
     platform,
     registerHotkey,
     route,
     session.setupMode,
-    setAccessibilitySkipped,
     setDictationHotkeyConfirmed,
     settings,
     showFatalError,
