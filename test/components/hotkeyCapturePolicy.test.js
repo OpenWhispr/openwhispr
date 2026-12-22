@@ -103,11 +103,10 @@ test("Windows punctuation names are the ones windows-key-listener.c binds to tha
 
   for (const [name, keyCode] of Object.entries(virtualKeys)) {
     const key = resolve({ code: "", key: "", keyCode });
-    const escaped = key.replace("\\", "\\\\");
     assert.ok(
       listener
         .split("\n")
-        .some((line) => line.includes(`return ${name};`) && line.includes(`"${escaped}"`)),
+        .some((line) => line.includes(`return ${name};`) && line.includes(JSON.stringify(key))),
       `${key} is ${name}`
     );
   }

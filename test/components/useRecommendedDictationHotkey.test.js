@@ -6,6 +6,8 @@ const { mountAuditDom } = require("../lib/settingsAuditHarness");
 
 async function mountHook(t, { platform, saved, effective, active }) {
   const { dom, render } = await mountAuditDom(t);
+  globalThis.__hotkeyPlatform = platform;
+  t.after(() => delete globalThis.__hotkeyPlatform);
   const listeners = {};
   const subscribe = (name) => (callback) => {
     listeners[name] = callback;
@@ -20,7 +22,7 @@ async function mountHook(t, { platform, saved, effective, active }) {
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-recommended-hotkey-",
     mockModules: {
-      "/utils/platform": `export const getPlatform = () => ${JSON.stringify(platform)}; export const getCachedPlatform = getPlatform;`,
+      "/utils/platform": `export const getPlatform = () => globalThis.__hotkeyPlatform; export const getCachedPlatform = getPlatform;`,
       "/utils/logger": `export default { warn() {} };`,
     },
   });
