@@ -200,7 +200,8 @@ class AgentWindowManager {
   // The window goes away without the renderer asking (onboarding took the
   // screen, Alt+F4, Cmd+W): it drops its take and turn, starts a new chat, and hides.
   dismiss() {
-    if (!this.window) return;
+    // The control panel also closes on quit, after desktop IPC has been disposed.
+    if (!this.window || this.windowManager.isQuitting) return;
     this._send("agent-window-dismiss");
     this._hide();
   }
