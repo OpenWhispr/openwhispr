@@ -204,6 +204,15 @@ test("cleanup rejects mid-sentence dictionary prompt-copy leaks", async () => {
     ["We should check OpenWhispr; Parakeet soon.", ["OpenWhispr", "Parakeet"]],
     ["We should check C++, C# soon.", ["C++", "C#"]],
     ["We should check C++, Rust soon.", ["C++", "Rust"]],
+    ["We should check @alice, @bob soon.", ["@alice", "@bob"]],
+    ["We should check #general, #random soon.", ["#general", "#random"]],
+    ["We should check /review, /ship soon.", ["/review", "/ship"]],
+    ["We should check $NVDA, $AAPL soon.", ["$NVDA", "$AAPL"]],
+    ["We should check Dr. Smith, Mr. Jones soon.", ["Dr. Smith", "Mr. Jones"]],
+    ["We should check AT&T, R&D soon.", ["AT&T", "R&D"]],
+    ["We should check U.S.A., U.K. soon.", ["U.S.A.", "U.K."]],
+    ["We should check foo–bar, baz–qux soon.", ["foo–bar", "baz–qux"]],
+    ["We should check **Kubernetes**, **PostgreSQL** soon.", ["Kubernetes", "PostgreSQL"]],
     ["我们应该检查超微、英伟达显卡。", ["超微", "英伟达"]],
   ]) {
     assert.throws(
@@ -264,6 +273,8 @@ test("cleanup allows legitimate consecutive dictionary terms, phonetic repairs, 
     ["send my cafe, resume, and notes", "Send my Café, Résumé, and notes.", ["Café", "Résumé"]],
     ["visit Friedrich Strasse, Zurich", "Visit Friedrich Straße, Zürich.", ["Straße", "Zürich"]],
     ["使用超微处理器和英伟达显卡", "使用超微、英伟达显卡。", ["超微", "英伟达"]],
+    ["I write C plus plus, C sharp, and Rust", "I write C++, C#, and Rust.", ["C++", "C#", "Rust"]],
+    ["STRAẞE, MAẞE", "Straße, Maße", ["Straße", "Maße"]],
     // Multi-word dictionary entry must not match across sentence boundaries.
     ["leave it open. saw, code it", "Leave it open. Source, code it.", ["Open Source", "Code"]],
   ]) {

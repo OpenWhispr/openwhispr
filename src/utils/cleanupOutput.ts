@@ -1,11 +1,18 @@
 import logger from "./logger";
-import { createLexicalMatcher, foldCapitalIDot, SHARED_WORD_SEGMENTER } from "./snippets";
+import {
+  createLexicalMatcher,
+  foldCapitalIDot,
+  SHARED_WORD_SEGMENTER,
+  type LexicalMatcher,
+} from "./snippets";
 
 const cleanupLabel =
   /^(?:Cleaned transcript:|\*\*Cleaned transcript:\*\*|\*\*Cleaned transcript\*\*:)$/i;
-const LIST_SEPARATOR_GAP = /^[\s"'“”‘’`[\]()]*[,、，،;][\s"'“”‘’`[\]()]*$/u;
-const INTERNAL_TOKEN_GAP = /^[\s\-/'’]*$/u;
+const LIST_SEPARATOR_GAP = /^[\s*"'“”‘’`[\]()]*[,、，،;][\s*"'“”‘’`[\]()]*$/u;
+const DEFAULT_INTERNAL_TOKEN_GAP = /^[\s\-/'’]*$/u;
+const LEADING_TOKEN_SIGIL = /^[@/#$]$/;
 const TRAILING_TOKEN_SIGILS = /^[+#]+/;
+const WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
 
 export interface CleanupValidationOptions {
   /**
@@ -37,8 +44,19 @@ function indexedTokens(text: string): IndexedToken[] {
   const result: IndexedToken[] = [];
   for (const segment of SHARED_WORD_SEGMENTER.segment(text)) {
     if (!segment.isWordLike) continue;
+    let start = segment.index;
     let end = segment.index + segment.segment.length;
     let rawSeg = segment.segment;
+    // Keep leading sigils (@alice, #general, /review, $NVDA) attached when not
+    // preceded by a word character so they stay distinct and don't break gaps.
+    if (
+      start > 0 &&
+      LEADING_TOKEN_SIGIL.test(text[start - 1]) &&
+      (start === 1 || !WORD_CHAR_RE.test(text[start - 2]))
+    ) {
+      rawSeg = text[start - 1] + rawSeg;
+      start -= 1;
+    }
     // Keep trailing language/tech sigils (C++, C#, F#) attached to their token
     // so they stay distinct and don't break list-separator detection.
     const trailing = TRAILING_TOKEN_SIGILS.exec(text.slice(end));
@@ -48,9 +66,16 @@ function indexedTokens(text: string): IndexedToken[] {
     }
     const token = foldCapitalIDot(rawSeg.normalize("NFKC")).toLowerCase().replace(/['’]/gu, "");
     if (!token) continue;
-    result.push({ token, start: segment.index, end });
+    result.push({ token, start, end });
   }
   return result;
+}
+
+// Normalizes the separator between adjacent tokens inside a multi-token entry
+// so punctuated entries ("Dr. Smith", "AT&T", "U.S.A.", "foo–bar") match their
+// own punctuation without allowing plain entries ("Open Source") to cross `. `.
+function normalizeInternalGap(gap: string): string {
+  return gap.replace(/\s+/gu, " ").trim();
 }
 
 // Rejects prompt-copy hallucinations where the cleanup model copies a
@@ -68,11 +93,12 @@ function containsUngroundedDictionaryRun(
   const outTokens = indexedTokens(output);
   if (outTokens.length < 2) return false;
 
-  const rawMatcher = createLexicalMatcher(rawText);
+  let rawMatcher: LexicalMatcher | null = null;
   const groundedCache = new Map<string, boolean>();
   const isGrounded = (entry: string): boolean => {
     const cached = groundedCache.get(entry);
     if (cached !== undefined) return cached;
+    rawMatcher ??= createLexicalMatcher(rawText);
     const result = rawMatcher.hasMatch(entry);
     groundedCache.set(entry, result);
     return result;
@@ -80,11 +106,17 @@ function containsUngroundedDictionaryRun(
 
   for (const list of dictionaryLists) {
     if (!Array.isArray(list) || list.length < 2) continue;
-    const entries: Array<{ raw: string; tokens: string[] }> = [];
+    const entries: Array<{
+      raw: string;
+      tokens: string[];
+      internalGaps: string[];
+      trailingPunct: string;
+    }> = [];
     for (const item of list) {
       if (typeof item !== "string") continue;
-      const tokens = indexedTokens(item).map((t) => t.token);
-      if (tokens.length === 0) continue;
+      const itemTokens = indexedTokens(item);
+      if (itemTokens.length === 0) continue;
+      const tokens = itemTokens.map((t) => t.token);
       const prev = entries[entries.length - 1];
       if (
         prev &&
@@ -93,7 +125,14 @@ function containsUngroundedDictionaryRun(
       ) {
         continue;
       }
-      entries.push({ raw: item, tokens });
+      const internalGaps: string[] = [];
+      for (let i = 1; i < itemTokens.length; i++) {
+        internalGaps.push(
+          normalizeInternalGap(item.slice(itemTokens[i - 1].end, itemTokens[i].start))
+        );
+      }
+      const trailingPunct = item.slice(itemTokens[itemTokens.length - 1].end).trim();
+      entries.push({ raw: item, tokens, internalGaps, trailingPunct });
     }
     if (entries.length < 2) continue;
 
@@ -105,13 +144,22 @@ function containsUngroundedDictionaryRun(
       else byFirstToken.set(first, [i]);
     }
 
-    const matchesAt = (pos: number, entryTokens: string[]): boolean => {
-      if (pos + entryTokens.length > outTokens.length) return false;
-      for (let i = 0; i < entryTokens.length; i++) {
-        if (outTokens[pos + i].token !== entryTokens[i]) return false;
+    const matchesAt = (
+      pos: number,
+      entry: { tokens: string[]; internalGaps: string[] }
+    ): boolean => {
+      if (pos + entry.tokens.length > outTokens.length) return false;
+      for (let i = 0; i < entry.tokens.length; i++) {
+        if (outTokens[pos + i].token !== entry.tokens[i]) return false;
         if (i > 0) {
           const internalGap = output.slice(outTokens[pos + i - 1].end, outTokens[pos + i].start);
-          if (!INTERNAL_TOKEN_GAP.test(internalGap)) return false;
+          const expectedGap = entry.internalGaps[i - 1];
+          if (
+            !DEFAULT_INTERNAL_TOKEN_GAP.test(internalGap) &&
+            (!expectedGap || normalizeInternalGap(internalGap) !== expectedGap)
+          ) {
+            return false;
+          }
         }
       }
       return true;
@@ -124,7 +172,7 @@ function containsUngroundedDictionaryRun(
       for (const startEntry of candidates) {
         const key = `${pos}:${startEntry}`;
         if (visitedStart.has(key)) continue;
-        if (!matchesAt(pos, entries[startEntry].tokens)) continue;
+        if (!matchesAt(pos, entries[startEntry])) continue;
 
         let cursor = pos + entries[startEntry].tokens.length;
         let endEntry = startEntry;
@@ -132,9 +180,13 @@ function containsUngroundedDictionaryRun(
         while (endEntry + 1 < entries.length) {
           const next = entries[endEntry + 1];
           if (cursor >= outTokens.length) break;
-          const gap = output.slice(outTokens[cursor - 1].end, outTokens[cursor].start);
+          let gap = output.slice(outTokens[cursor - 1].end, outTokens[cursor].start);
+          const trailingPunct = entries[endEntry].trailingPunct;
+          if (trailingPunct && gap.startsWith(trailingPunct)) {
+            gap = gap.slice(trailingPunct.length);
+          }
           if (!LIST_SEPARATOR_GAP.test(gap)) break;
-          if (!matchesAt(cursor, next.tokens)) break;
+          if (!matchesAt(cursor, next)) break;
           matchedPositions.push([cursor, endEntry + 1]);
           cursor += next.tokens.length;
           endEntry++;

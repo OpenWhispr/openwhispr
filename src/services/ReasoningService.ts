@@ -20,6 +20,7 @@ import {
   CLAIM_CHECK_NOTE,
   STEP_LIMIT_NOTE,
   hasEffectiveCustomCleanupPrompt,
+  hasSavedCustomCleanupPrompt,
   wrapCleanupTranscript,
 } from "../config/prompts";
 import { stripLeadingThinking, stripThinkingTags } from "../helpers/stripThinking.js";
@@ -642,7 +643,7 @@ class ReasoningService extends BaseReasoningService {
       config.inferenceScope === "dictationCleanup" &&
       !config.systemPrompt &&
       !config.requiresAgent &&
-      !hasEffectiveCustomCleanupPrompt(config, settings.customPrompts.cleanup);
+      !hasSavedCustomCleanupPrompt(config, settings.customPrompts.cleanup);
     const isImplicitCleanup =
       config.provider === undefined && config.baseUrl === undefined && config.lanUrl === undefined;
     const implicitProvider =
@@ -696,10 +697,13 @@ class ReasoningService extends BaseReasoningService {
     }
 
     const localProfile =
-      providerId === "local"
+      !managed.isManaged && providerId === "local"
         ? getCleanupPromptProfile(trimmedModel, {
             ...dispatchConfig,
-            hasCustomCleanupPrompt: !validateCleanup,
+            hasCustomCleanupPrompt: hasEffectiveCustomCleanupPrompt(
+              dispatchConfig,
+              settings.customPrompts.cleanup
+            ),
           })
         : null;
     // Skip dictionary-run validation when the prompt didn't carry dictionary

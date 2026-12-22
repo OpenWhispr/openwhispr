@@ -621,11 +621,25 @@ test("hasPlausibleLexicalMatch distinguishes STT spelling repairs from unrelated
   assert.equal(hasPlausibleLexicalMatch("so a quick update", "SOTA"), false);
   assert.equal(hasPlausibleLexicalMatch("search open or installed websites", "PR"), false);
   assert.equal(hasPlausibleLexicalMatch("review this pr please", "PR"), true);
-  // Sigil-prefixed/suffixed terms cannot ground against plain words without the sigil.
+  // Sigil-prefixed/suffixed terms cannot ground against plain words without the sigil,
+  // nor inside unrelated URLs/emails.
   assert.equal(hasPlausibleLexicalMatch("please review this", "/review"), false);
   assert.equal(hasPlausibleLexicalMatch("tell me about this", "@me"), false);
   assert.equal(hasPlausibleLexicalMatch("option c is fine", "C++"), false);
   assert.equal(hasPlausibleLexicalMatch("we use c++ here", "C++"), true);
+  assert.equal(hasPlausibleLexicalMatch("we write c plus plus and c sharp", "C++"), true);
+  assert.equal(hasPlausibleLexicalMatch("we write c plus plus and c sharp", "C#"), true);
+  assert.equal(hasPlausibleLexicalMatch("send to email@alice.com", "@alice"), false);
+  assert.equal(
+    hasPlausibleLexicalMatch("visit https://x.com/code-quality", "/code-quality"),
+    false
+  );
+  assert.equal(hasPlausibleLexicalMatch("STRAẞE", "Straße"), true);
+
+  // Non-Latin scripts keep dakuten/handakuten and Hangul syllable boundaries intact.
+  assert.equal(hasPlausibleLexicalMatch("ははが来ました", "ぱぱ"), false);
+  assert.equal(hasPlausibleLexicalMatch("한국에 갔어요", "하"), false);
+  assert.equal(hasPlausibleLexicalMatch("한국", "한군"), false);
 });
 
 test("matchedSnippetTriggers returns distinct matched triggers in order", () => {
@@ -754,6 +768,57 @@ test("preservesOrGroundsSnippetExpansions protects spoken triggers and blocks ha
   // Unrelated longer Turkish word cannot ground shorter trigger.
   assert.equal(
     preservesOrGroundsSnippetExpansions("um so imzalar are ready", "Imza is ready.", snippets),
+    false
+  );
+
+  // CJK/Hangul: single occurrence cannot ground duplicated copies, while out-of-order
+  // distinct spoken terms both ground cleanly.
+  assert.equal(
+    preservesOrGroundsSnippetExpansions("東京で会いましょう", "東京、東京 で会いましょう", [
+      { trigger: "東京", replacement: "TOKYO_EXP" },
+    ]),
+    false
+  );
+  assert.equal(
+    preservesOrGroundsSnippetExpansions("서울에서 부산으로 갑니다", "부산, 서울 갑니다", [
+      { trigger: "서울", replacement: "S" },
+      { trigger: "부산", replacement: "B" },
+    ]),
+    true
+  );
+
+  // Trigger upgrade must be strictly longer (no same-word-count swaps) and consume
+  // surrounding words so they cannot ground an extra hallucinated trigger.
+  assert.equal(
+    preservesOrGroundsSnippetExpansions("papa", "papá", [
+      { trigger: "papa", replacement: "POTATO" },
+      { trigger: "papá", replacement: "DAD" },
+    ]),
+    false
+  );
+  assert.equal(
+    preservesOrGroundsSnippetExpansions(
+      "please do open whisper review today",
+      "Please do OpenWhispr review and OpenWhispr today",
+      [
+        { trigger: "review", replacement: "REV" },
+        { trigger: "OpenWhispr review", replacement: "OW_REV" },
+        { trigger: "OpenWhispr", replacement: "OW" },
+      ]
+    ),
+    false
+  );
+  assert.equal(
+    preservesOrGroundsSnippetExpansions(
+      "review open whisper then sign off",
+      "review OpenWhispr then OpenWhispr then sign off",
+      [
+        { trigger: "review", replacement: "REV" },
+        { trigger: "review OpenWhispr", replacement: "REV_OW" },
+        { trigger: "OpenWhispr", replacement: "OW" },
+        { trigger: "sign off", replacement: "SIG" },
+      ]
+    ),
     false
   );
 });

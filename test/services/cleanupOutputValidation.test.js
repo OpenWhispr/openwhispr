@@ -579,6 +579,24 @@ test("cleanup validates completed provider output using the request's prompt set
         messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
       }
     );
+    // Per-app customStyle still layers onto built-in cleanup, so dictionary-leak validation stays active.
+    await assert.rejects(
+      service.processText(raw, "openwhispr-text-edit-2b-v1-q4_k_m", null, {
+        provider: "local",
+        inferenceScope: "dictationCleanup",
+        toneStyle: {
+          enabled: true,
+          tone: "direct",
+          structure: "sentences",
+          customStyle: "Keep it crisp.",
+          fromAppRule: true,
+        },
+      }),
+      {
+        code: "CLEANUP_OUTPUT_INVALID",
+        messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+      }
+    );
     await assert.rejects(
       service.processText(raw, "", null, {
         provider: "openwhispr",

@@ -178,7 +178,7 @@ import { resolveDictationTranslationInference } from "./dictationTranslationInfe
 import {
   resolvePrompt,
   appendScreenContextSuffix,
-  hasEffectiveCustomCleanupPrompt,
+  hasSavedCustomCleanupPrompt,
 } from "../config/prompts";
 import {
   appRuleSttLanguages,
@@ -441,7 +441,9 @@ function buildCloudCleanupDictionary(settings, rawText) {
   const fields = getCloudLlmDictionaryFields(settings);
   const matchedTriggers = matchedSnippetTriggers(rawText, settings?.snippets);
   if (matchedTriggers.length === 0) return fields;
-  const seen = new Set(fields.customDictionary.map(dictionaryWordKey));
+  const seen = new Set(
+    [...fields.customDictionary, ...(fields.sharedDictionary ?? [])].map(dictionaryWordKey)
+  );
   const additions = matchedTriggers.filter((word) => {
     const key = dictionaryWordKey(word);
     if (!key || seen.has(key)) return false;
@@ -4131,7 +4133,7 @@ class AudioManager {
           toneStyle,
           ...(matchedTriggers.length > 0 ? { extraDictionaryWords: matchedTriggers } : {}),
         };
-        cleanupUsedCustomPrompt = hasEffectiveCustomCleanupPrompt(
+        cleanupUsedCustomPrompt = hasSavedCustomCleanupPrompt(
           modelConfig,
           settings.customPrompts?.cleanup
         );
@@ -4549,7 +4551,7 @@ class AudioManager {
         });
 
         if (route.kind === "cleanup") {
-          const skipSnippetGuard = hasEffectiveCustomCleanupPrompt(
+          const skipSnippetGuard = hasSavedCustomCleanupPrompt(
             reasoningConfig,
             settings.customPrompts?.cleanup
           );
@@ -4860,7 +4862,8 @@ class AudioManager {
         this.notifyTranslationFallback("unreachable");
       }
       const skipForStandaloneSnippet =
-        route.kind === "cleanup" &&
+        !this.voiceAgentRequested &&
+        !effectiveTranslationRequested &&
         this.isStandaloneSnippetDictation(processedText, effectiveSettings);
       if (!skipForStandaloneSnippet) {
         this._noteCleanupRoute(effectiveSettings, route, { skipCleanup });
@@ -4980,7 +4983,7 @@ class AudioManager {
                 },
               }
             );
-            const skipSnippetGuard = hasEffectiveCustomCleanupPrompt(
+            const skipSnippetGuard = hasSavedCustomCleanupPrompt(
               cleanupModelConfig,
               effectiveSettings.customPrompts?.cleanup
             );
@@ -8195,7 +8198,8 @@ class AudioManager {
           hasAppRuleStyle,
         });
       const skipForStandaloneSnippet =
-        route.kind === "cleanup" &&
+        !this.voiceAgentRequested &&
+        !effectiveTranslationRequested &&
         this.isStandaloneSnippetDictation(finalText, effectiveStSettings);
       if (!geminiSmartStandsIn && !skipForStandaloneSnippet) {
         this._noteCleanupRoute(effectiveStSettings, route, { skipCleanup });
@@ -8250,6 +8254,9 @@ class AudioManager {
               { messageKey: "app.toasts.cleanupFailed.title" }
             );
           }
+          const spokenTriggersInFinal = usesSavedPrompt
+            ? []
+            : matchedSnippetTriggers(finalText, effectiveStSettings.snippets);
           combinedCleanup =
             matchedRule?.style.mode !== "custom" &&
             pipelineFinal?.cleanupStatus === "complete" &&
@@ -8259,7 +8266,13 @@ class AudioManager {
               JSON.stringify(this._activePipelineOptions) &&
             typeof pipelineFinal.cleanupText === "string" &&
             hasTextContent(pipelineFinal.cleanupText) &&
-            (usesSavedPrompt || isPlausibleCombinedCleanup(finalText, pipelineFinal.cleanupText));
+            (usesSavedPrompt || isPlausibleCombinedCleanup(finalText, pipelineFinal.cleanupText)) &&
+            (spokenTriggersInFinal.length === 0 ||
+              preservesOrGroundsSnippetExpansions(
+                finalText,
+                pipelineFinal.cleanupText,
+                effectiveStSettings.snippets
+              ));
           const cloudDictionary = combinedCleanup
             ? pipelineFinal.cleanupOptions
             : buildCloudCleanupDictionary(effectiveStSettings, finalText);
@@ -8348,7 +8361,7 @@ class AudioManager {
                 },
               }
             );
-            const skipSnippetGuard = hasEffectiveCustomCleanupPrompt(
+            const skipSnippetGuard = hasSavedCustomCleanupPrompt(
               cleanupModelConfig,
               effectiveStSettings.customPrompts?.cleanup
             );

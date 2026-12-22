@@ -346,19 +346,23 @@ export function expandSnippets(
 
 export const SHARED_WORD_SEGMENTER = new Intl.Segmenter("und", { granularity: "word" });
 const CJK_OR_HANGUL_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const LATIN_WITH_MARKS_RE = /[\p{Script=Latin}\p{M}]+/gu;
 const COMBINING_MARKS_RE = /\p{M}+/gu;
 const LEADING_SIGIL_RE = /^([@/#$])/;
 const TRAILING_SIGIL_RE = /([+#]+)$/;
+const WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
 const MAX_FUZZY_TARGET_CHARS = 64;
 const levenshteinRow = new Int32Array(MAX_FUZZY_TARGET_CHARS + 1);
 
+// Strips Latin diacritics and folds Turkish İ/ı and German ß/ẞ without
+// decomposing Japanese dakuten/handakuten, Korean Hangul syllables, or
+// Indic/Thai dependent vowel signs.
 function foldLexicalText(text: string): string {
   return foldCapitalIDot(text.normalize("NFKC"))
+    .toLowerCase()
     .replace(/ı/g, "i")
     .replace(/ß/g, "ss")
-    .normalize("NFKD")
-    .replace(COMBINING_MARKS_RE, "")
-    .toLowerCase();
+    .replace(LATIN_WITH_MARKS_RE, (run) => run.normalize("NFD").replace(COMBINING_MARKS_RE, ""));
 }
 
 function lexicalWords(text: string): string[] {
@@ -395,18 +399,58 @@ function boundedLevenshtein(a: string, b: string, maxEdits: number): number {
   return levenshteinRow[a.length];
 }
 
-function hasExplicitSigilMatch(foldedSource: string, trimmedTarget: string): boolean {
-  const leading = LEADING_SIGIL_RE.exec(trimmedTarget);
-  const trailing = TRAILING_SIGIL_RE.exec(trimmedTarget);
-  if (!leading && !trailing) return true;
-  return foldedSource.includes(foldLexicalText(trimmedTarget));
+function findUnconsumedBoundedLiteral(
+  foldedSource: string,
+  needle: string,
+  sigilConsumed: Uint8Array,
+  markConsumed: boolean,
+  hasLeadingSigil: boolean,
+  hasTrailingSigil: boolean
+): boolean {
+  if (!needle) return false;
+  let from = 0;
+  while (from <= foldedSource.length - needle.length) {
+    const idx = foldedSource.indexOf(needle, from);
+    if (idx === -1) return false;
+    from = idx + 1;
+    const end = idx + needle.length;
+    if (hasLeadingSigil && idx > 0 && WORD_CHAR_RE.test(foldedSource[idx - 1])) continue;
+    if (hasTrailingSigil && end < foldedSource.length) {
+      const nextCh = foldedSource[end];
+      if (WORD_CHAR_RE.test(nextCh) || nextCh === "+" || nextCh === "#") continue;
+    }
+    if (markConsumed) {
+      let overlap = false;
+      for (let i = idx; i < end; i++) {
+        if (sigilConsumed[i]) {
+          overlap = true;
+          break;
+        }
+      }
+      if (overlap) continue;
+      for (let i = idx; i < end; i++) sigilConsumed[i] = 1;
+    }
+    return true;
+  }
+  return false;
+}
+
+function spokenSigilExpansion(trimmedTarget: string): string | null {
+  if (trimmedTarget.endsWith("++")) {
+    const base = trimmedTarget.slice(0, -2).trim();
+    if (base) return `${base} plus plus`;
+  } else if (trimmedTarget.endsWith("#")) {
+    const base = trimmedTarget.slice(0, -1).trim();
+    if (base) return `${base} sharp`;
+  }
+  return null;
 }
 
 export interface LexicalMatcher {
   /** Whether `targetPhrase` has a verbatim or close STT-spelling match in the source text. */
   hasMatch(targetPhrase: string): boolean;
   /**
-   * Like `hasMatch`, but marks the matched word span as consumed so repeated
+   * Like `hasMatch`, but marks the matched span as consumed so repeated
    * hallucinations cannot double-ground against the same spoken span.
    */
   consumeMatch(targetPhrase: string): boolean;
@@ -419,28 +463,86 @@ export interface LexicalMatcher {
 export function createLexicalMatcher(sourceText: string): LexicalMatcher {
   const foldedSource = foldLexicalText(sourceText);
   const sourceWords = lexicalWords(sourceText);
+  const wordStarts = new Int32Array(sourceWords.length);
+  const wordEnds = new Int32Array(sourceWords.length);
+  let totalCompactChars = 0;
+  for (let i = 0; i < sourceWords.length; i++) {
+    wordStarts[i] = totalCompactChars;
+    totalCompactChars += sourceWords[i].length;
+    wordEnds[i] = totalCompactChars;
+  }
   const sourceCompact = sourceWords.join("");
-  const consumed = new Uint8Array(sourceWords.length);
-  let compactConsumedFrom = 0;
+  const compactConsumed = new Uint8Array(sourceCompact.length);
+  const sigilConsumed = new Uint8Array(foldedSource.length);
+
+  const isCompactRangeConsumed = (start: number, end: number): boolean => {
+    for (let i = start; i < end; i++) {
+      if (compactConsumed[i]) return true;
+    }
+    return false;
+  };
+
+  const markCompactRangeConsumed = (start: number, end: number): void => {
+    for (let i = start; i < end; i++) compactConsumed[i] = 1;
+  };
 
   const findAndOptionallyConsume = (targetPhrase: string, markConsumed: boolean): boolean => {
     const trimmed = targetPhrase.trim();
     if (!trimmed || !foldedSource) return false;
-    if (!hasExplicitSigilMatch(foldedSource, trimmed)) return false;
 
+    const leadingSigil = LEADING_SIGIL_RE.test(trimmed);
+    const trailingSigil = TRAILING_SIGIL_RE.test(trimmed);
     const targetWords = lexicalWords(trimmed);
     const targetJoined = targetWords.join("");
+
+    // Pure-symbol terms (e.g. "###", "👍") or sigil-attached terms ("@alice",
+    // "/review", "C++", "C#") require an explicit bounded literal match (or
+    // standard spoken expansion like "c plus plus" / "c sharp").
     if (!targetJoined) {
-      return foldedSource.includes(foldLexicalText(trimmed));
+      return findUnconsumedBoundedLiteral(
+        foldedSource,
+        foldLexicalText(trimmed),
+        sigilConsumed,
+        markConsumed,
+        false,
+        false
+      );
     }
+    if (leadingSigil || trailingSigil) {
+      if (
+        findUnconsumedBoundedLiteral(
+          foldedSource,
+          foldLexicalText(trimmed),
+          sigilConsumed,
+          markConsumed,
+          leadingSigil,
+          trailingSigil
+        )
+      ) {
+        return true;
+      }
+      const spokenForm = spokenSigilExpansion(trimmed);
+      if (spokenForm) {
+        return findAndOptionallyConsume(spokenForm, markConsumed);
+      }
+      return false;
+    }
+
     if (sourceWords.length === 0) return false;
 
     // CJK/Hangul scripts have no spaces and Intl.Segmenter("und") can split
     // compounds or attached Korean particles differently from the target term.
+    // Scan from 0 against `compactConsumed` so out-of-order matches work and
+    // consumed spans can never be re-matched by the word loop below.
     if (CJK_OR_HANGUL_RE.test(targetJoined)) {
-      const idx = sourceCompact.indexOf(targetJoined, markConsumed ? compactConsumedFrom : 0);
-      if (idx !== -1) {
-        if (markConsumed) compactConsumedFrom = idx + targetJoined.length;
+      let from = 0;
+      while (from <= sourceCompact.length - targetJoined.length) {
+        const idx = sourceCompact.indexOf(targetJoined, from);
+        if (idx === -1) break;
+        from = idx + 1;
+        const end = idx + targetJoined.length;
+        if (markConsumed && isCompactRangeConsumed(idx, end)) continue;
+        if (markConsumed) markCompactRangeConsumed(idx, end);
         return true;
       }
     }
@@ -452,14 +554,17 @@ export function createLexicalMatcher(sourceText: string): LexicalMatcher {
         : targetWords.length + 2
     );
     const fuzzyMinWindow = Math.max(1, targetWords.length - 1);
-    const allowFuzzy = targetJoined.length >= 5 && targetJoined.length <= MAX_FUZZY_TARGET_CHARS;
+    const allowFuzzy =
+      !CJK_OR_HANGUL_RE.test(targetJoined) &&
+      targetJoined.length >= 5 &&
+      targetJoined.length <= MAX_FUZZY_TARGET_CHARS;
 
     for (let start = 0; start < sourceWords.length; start++) {
-      if (markConsumed && consumed[start]) continue;
+      if (markConsumed && isCompactRangeConsumed(wordStarts[start], wordEnds[start])) continue;
       let joined = "";
       const endLimit = Math.min(sourceWords.length, start + maxWindow);
       for (let end = start; end < endLimit; end++) {
-        if (markConsumed && consumed[end]) break;
+        if (markConsumed && isCompactRangeConsumed(wordStarts[end], wordEnds[end])) break;
         joined += sourceWords[end];
         const windowLen = end - start + 1;
         const isExact =
@@ -468,9 +573,7 @@ export function createLexicalMatcher(sourceText: string): LexicalMatcher {
             windowLen === targetWords.length &&
             joined === `${targetJoined}s`);
         if (isExact) {
-          if (markConsumed) {
-            for (let k = start; k <= end; k++) consumed[k] = 1;
-          }
+          if (markConsumed) markCompactRangeConsumed(wordStarts[start], wordEnds[end]);
           return true;
         }
         if (!allowFuzzy || windowLen < fuzzyMinWindow) continue;
@@ -479,9 +582,7 @@ export function createLexicalMatcher(sourceText: string): LexicalMatcher {
         const maxEdits = Math.floor(minLen * 0.25);
         if (maxEdits < 1 || Math.abs(joined.length - targetJoined.length) > maxEdits) continue;
         if (boundedLevenshtein(joined, targetJoined, maxEdits) <= maxEdits) {
-          if (markConsumed) {
-            for (let k = start; k <= end; k++) consumed[k] = 1;
-          }
+          if (markConsumed) markCompactRangeConsumed(wordStarts[start], wordEnds[end]);
           return true;
         }
       }
@@ -512,7 +613,7 @@ function collectSnippetMatches(
   text: string,
   matcher: SnippetMatcher
 ): { normalized: string; items: MatchedSnippetOccurrence[] } {
-  const normalized = text.normalize("NFC");
+  const normalized = (typeof text === "string" ? text : "").normalize("NFC");
   const items: MatchedSnippetOccurrence[] = [];
   for (const found of normalized.matchAll(matcher.regex)) {
     const replacement = resolveReplacement(found[0], matcher.replacements);
@@ -565,14 +666,19 @@ export function preservesSnippetExpansions(
   );
 }
 
-function containsWholeWords(haystack: string, needle: string): boolean {
+function findStrictWholeWordSubsequence(
+  haystack: string,
+  needle: string
+): { hWords: string[]; start: number; length: number } | null {
   const hWords = lexicalWords(haystack);
   const nWords = lexicalWords(needle);
-  if (nWords.length === 0 || nWords.length > hWords.length) return false;
+  if (nWords.length === 0 || nWords.length >= hWords.length) return null;
   for (let i = 0; i <= hWords.length - nWords.length; i++) {
-    if (nWords.every((w, j) => hWords[i + j] === w)) return true;
+    if (nWords.every((w, j) => hWords[i + j] === w)) {
+      return { hWords, start: i, length: nWords.length };
+    }
   }
-  return false;
+  return null;
 }
 
 /**
@@ -596,6 +702,11 @@ export function preservesOrGroundsSnippetExpansions(
 
   let originalIndex = 0;
   const consumedOriginalIndexes = new Set<number>();
+  const upgradedExtraWords: Array<{
+    originalIdx: number;
+    leftExtra: string;
+    rightExtra: string;
+  }> = [];
   const newlyIntroduced: string[] = [];
 
   for (const item of candidate.items) {
@@ -608,13 +719,14 @@ export function preservesOrGroundsSnippetExpansions(
       continue;
     }
 
-    // Allow a shorter matched trigger (e.g. "review") to upgrade to a longer
-    // overlapping trigger (e.g. "OpenWhispr review") when the surrounding
+    // Allow a shorter matched trigger (e.g. "review") to upgrade to a strictly
+    // longer overlapping trigger (e.g. "OpenWhispr review") when the surrounding
     // spoken context lexically grounds the full longer trigger.
-    if (
-      originalIndex < original.items.length &&
-      containsWholeWords(item.match, original.items[originalIndex].match)
-    ) {
+    const upgradeSubseq =
+      originalIndex < original.items.length
+        ? findStrictWholeWordSubsequence(item.match, original.items[originalIndex].match)
+        : null;
+    if (upgradeSubseq) {
       const leftBound = originalIndex > 0 ? original.items[originalIndex - 1].end : 0;
       const rightBound =
         originalIndex + 1 < original.items.length
@@ -622,6 +734,13 @@ export function preservesOrGroundsSnippetExpansions(
           : original.normalized.length;
       const windowText = original.normalized.slice(leftBound, rightBound);
       if (hasPlausibleLexicalMatch(windowText, item.match)) {
+        const leftExtra = upgradeSubseq.hWords.slice(0, upgradeSubseq.start).join(" ");
+        const rightExtra = upgradeSubseq.hWords
+          .slice(upgradeSubseq.start + upgradeSubseq.length)
+          .join(" ");
+        if (leftExtra || rightExtra) {
+          upgradedExtraWords.push({ originalIdx: originalIndex, leftExtra, rightExtra });
+        }
         consumedOriginalIndexes.add(originalIndex);
         originalIndex++;
         continue;
@@ -638,15 +757,33 @@ export function preservesOrGroundsSnippetExpansions(
   // opposite sides of a removed trigger cannot concatenate, and consume each
   // matched span so one misheard phrase cannot ground multiple copies.
   const segmentMatchers: LexicalMatcher[] = [];
+  const leftSegByOriginalIdx = new Map<number, LexicalMatcher>();
+  const rightSegByOriginalIdx = new Map<number, LexicalMatcher>();
   let cursor = 0;
+  let prevConsumedIdx: number | null = null;
   for (let i = 0; i < original.items.length; i++) {
     if (!consumedOriginalIndexes.has(i)) continue;
     const seg = original.normalized.slice(cursor, original.items[i].start);
-    if (seg.trim()) segmentMatchers.push(createLexicalMatcher(seg));
+    if (seg.trim()) {
+      const segMatcher = createLexicalMatcher(seg);
+      segmentMatchers.push(segMatcher);
+      leftSegByOriginalIdx.set(i, segMatcher);
+      if (prevConsumedIdx !== null) rightSegByOriginalIdx.set(prevConsumedIdx, segMatcher);
+    }
     cursor = original.items[i].end;
+    prevConsumedIdx = i;
   }
   const tail = original.normalized.slice(cursor);
-  if (tail.trim()) segmentMatchers.push(createLexicalMatcher(tail));
+  if (tail.trim()) {
+    const tailMatcher = createLexicalMatcher(tail);
+    segmentMatchers.push(tailMatcher);
+    if (prevConsumedIdx !== null) rightSegByOriginalIdx.set(prevConsumedIdx, tailMatcher);
+  }
+
+  for (const { originalIdx, leftExtra, rightExtra } of upgradedExtraWords) {
+    if (leftExtra) leftSegByOriginalIdx.get(originalIdx)?.consumeMatch(leftExtra);
+    if (rightExtra) rightSegByOriginalIdx.get(originalIdx)?.consumeMatch(rightExtra);
+  }
 
   return newlyIntroduced.every((trigger) =>
     segmentMatchers.some((segMatcher) => segMatcher.consumeMatch(trigger))
@@ -843,15 +980,22 @@ export function getLlmDictionaryWords(
 /**
  * Splits a dictionary word list into the user's own personal words and the
  * teammates' words it carries, so a prompt can quote the shared ones as data.
- * A word in both counts as personal, as dedupe does.
+ * Only shared words within the LLM prompt cap classify as shared, so an
+ * on-demand spoken trigger matching a cap-excluded shared word stays personal
+ * and never breaches the shared-word cap.
  */
 export function splitSharedDictionaryWords(
   words: readonly string[],
   settings?: DictionaryHintSettings | null
 ): { personal: string[]; shared: string[] } {
-  const [personalTier, space, workspace] = effectiveTiers(settings);
+  const tiers = effectiveTiers(settings);
+  const personalTier = tiers[0];
+  const capped = withSharedCapped(tiers, {
+    words: MAX_SHARED_WORDS_IN_LLM_PROMPTS,
+    chars: MAX_SHARED_CHARS_IN_LLM_PROMPTS,
+  });
   const personalKeys = new Set(personalTier.map(dictionaryWordKey));
-  const sharedKeys = new Set([...space, ...workspace].map(dictionaryWordKey));
+  const sharedKeys = new Set(capped.slice(personalTier.length).map(dictionaryWordKey));
   const personal: string[] = [];
   const shared: string[] = [];
   for (const word of words) {

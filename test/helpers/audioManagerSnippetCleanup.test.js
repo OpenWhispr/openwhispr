@@ -308,4 +308,74 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
       assert.equal(result.text, raw);
     }
   );
+
+  await t.test(
+    "streaming combinedCleanup falls back to /api/reason with trigger hint when it drops a spoken trigger",
+    async () => {
+      useSettingsStore.setState({
+        isSignedIn: true,
+        useCleanupModel: true,
+        cleanupMode: "openwhispr",
+        cleanupCloudMode: "openwhispr",
+        customPrompts: { cleanup: "" },
+        preferredLanguage: "en",
+        customDictionary: ["OpenWhispr"],
+        snippets: [...snippets, { trigger: "Kube", replacement: "kubectl get pods" }],
+        sharedDictionaryHints: { space: ["Kube"], workspace: [] },
+      });
+
+      const raw = "um please run kube and add my sig before lunch";
+      let completedResult = null;
+      const reasonRequests = [];
+      window.electronAPI.cloudReason = async (_text, config) => {
+        reasonRequests.push(config);
+        return { success: true, text: "Please run Kube and add my sig before lunch." };
+      };
+      const manager = createManager({
+        _streamingMeteredByCloud: true,
+        streamingFinalText: raw,
+        streamingCleanupFns: [],
+        micRecovery: { stop() {} },
+        finishStreamingFallbackSegment: async () => {},
+        mergeRecordedSegments: async () => null,
+        awaitStreamingTextSettled: async () => {},
+        getStreamingProviderName: () => "hosted-stt",
+        shouldUseStreaming: () => false,
+        onTranscriptionComplete: (res) => {
+          completedResult = res;
+        },
+      });
+      const snapshotOptions = {
+        agentName: "OpenWhispr",
+        customDictionary: ["OpenWhispr"],
+        sharedDictionary: ["Kube"],
+        customPrompt: undefined,
+        ...manager.getEffectiveCleanupLanguageContext(useSettingsStore.getState(), "en"),
+        locale: "en",
+      };
+      manager._activePipelineOptions = snapshotOptions;
+      manager.getStreamingProvider = () => ({
+        finalizeAcknowledged: true,
+        finalize: async () => ({
+          success: true,
+          text: raw,
+          cleanupStatus: "complete",
+          cleanupOptions: snapshotOptions,
+          // Combined cleanup rewrote "my sig" -> "my signature" because triggers weren't in start snapshot.
+          cleanupText: "Please run Kube and add my signature before lunch.",
+        }),
+        stop: async () => ({ success: true }),
+      });
+      window.electronAPI.cloudStreamingUsage = async () => ({ success: true });
+
+      await manager._finalizeStreamingRecording(null);
+      await new Promise(setImmediate);
+
+      assert.equal(reasonRequests.length, 1);
+      // "my sig" added on-demand; "Kube" NOT duplicated into customDictionary since it's already in sharedDictionary.
+      assert.deepEqual(reasonRequests[0].customDictionary, ["OpenWhispr", "my sig"]);
+      assert.deepEqual(reasonRequests[0].sharedDictionary, ["Kube"]);
+      assert.equal(completedResult?.text, "Please run Kube and add my sig before lunch.");
+    }
+  );
 });
