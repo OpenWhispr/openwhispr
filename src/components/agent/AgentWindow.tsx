@@ -74,6 +74,12 @@ import { usePointerOverContent } from "./usePointerOverContent";
 import { useAgentVoice, type AgentVoiceIntent } from "./useAgentVoice";
 import { useAgentChat } from "./useAgentChat";
 import { useVoiceCall, type VoiceCallEndReason, type VoiceCallTurn } from "./useVoiceCall";
+import {
+  detectSpokenLanguage,
+  isSpokenLanguage,
+  openedTargetLine,
+  type SpokenLanguage,
+} from "../../services/voice/voiceLines";
 import { VoicePill, type VoiceCallStatus } from "./VoicePill";
 import { VoiceCallSettings } from "./VoiceCallSettings";
 import { VoiceCallSetupCard } from "./VoiceCallSetupCard";
@@ -390,6 +396,8 @@ export default function AgentWindow() {
   sendRef.current = chat.send;
   const sendJoinedRef = useRef(chat.sendJoined);
   sendJoinedRef.current = chat.sendJoined;
+  const recordInstantTurnRef = useRef(chat.recordInstantTurn);
+  recordInstantTurnRef.current = chat.recordInstantTurn;
   const readAloud = useReadAloud(i18n.language);
   const { stop: stopReading } = readAloud;
 
@@ -719,6 +727,38 @@ export default function AgentWindow() {
       const caretSessionId = attachment?.manual ? undefined : extras?.caretSessionId;
       caretDeliveryRef.current = caretSessionId ?? null;
       void (async () => {
+        if (
+          !typed &&
+          !selectedContext &&
+          !attachment &&
+          !caretSessionId &&
+          !extras?.continues &&
+          window.electronAPI?.desktopAgent?.evaluateInstant
+        ) {
+          const instant = await window.electronAPI.desktopAgent
+            .evaluateInstant({ text, mode: "assist" })
+            .catch(() => null);
+          if (instant?.matched && instant.action.kind === "open" && instant.executed) {
+            const targetLabel = instant.resolvedTarget?.displayName || instant.action.target;
+            const replyText = t("agentWindow.openedTarget", { target: targetLabel });
+            dispatch({
+              type: "submitted",
+              typed,
+              draft: current.draft,
+              selectedContext: current.selectedContext,
+              attachment: current.attachment,
+            });
+            const saved = await recordInstantTurnRef.current(text, replyText, {
+              onAssistantId: (assistantId) => {
+                if (stateRef.current.layout !== "modal") {
+                  expandedRepliesRef.current.add(assistantId);
+                }
+              },
+            });
+            busyRef.current = chatBusyRef.current;
+            return saved;
+          }
+        }
         dispatch({
           type: "submitted",
           typed,
@@ -738,7 +778,7 @@ export default function AgentWindow() {
         if (!sent) restoreUnsent();
       }, restoreUnsent);
     },
-    [cancelCaretDelivery, deliverToCaret, dispatch, refuseIfRestricted, stopReading]
+    [cancelCaretDelivery, deliverToCaret, dispatch, refuseIfRestricted, stopReading, t]
   );
 
   const handleTranscript = useCallback(
@@ -990,6 +1030,61 @@ export default function AgentWindow() {
       if (!joinedRequest) {
         void window.electronAPI?.desktopAgent?.resetKillswitch?.().catch(() => {});
       }
+
+      if (
+        !current.selectedContext &&
+        !current.attachment &&
+        !joinedRequest &&
+        window.electronAPI?.desktopAgent?.evaluateInstant
+      ) {
+        const instant = await window.electronAPI.desktopAgent
+          .evaluateInstant({
+            text,
+            mode: dryRunWrites ? "preview" : "assist",
+          })
+          .catch(() => null);
+        const latest = stateRef.current;
+        if (!isCurrent() || !latest.call || latest.call.stopped) {
+          releaseCapture(caretSessionId);
+          caretDeliveryRef.current = null;
+          speech.onEnd("stopped");
+          return;
+        }
+        const instantOpened =
+          instant?.matched &&
+          instant.action.kind === "open" &&
+          (instant.executed ||
+            (dryRunWrites &&
+              instant.executionReason === "preview" &&
+              Boolean(instant.resolvedTarget)));
+        if (instantOpened) {
+          releaseCapture(caretSessionId);
+          caretDeliveryRef.current = null;
+          const targetLabel = instant.resolvedTarget?.displayName || instant.action.target;
+          const uiBase = i18n.language.split("-")[0];
+          const spokenLang: SpokenLanguage =
+            replyLanguage ??
+            detectSpokenLanguage(text) ??
+            (isSpokenLanguage(uiBase) ? uiBase : "en");
+          const spokenReply = openedTargetLine(targetLabel, spokenLang);
+          dispatch({
+            type: "submitted",
+            typed: false,
+            draft: current.draft,
+            selectedContext: current.selectedContext,
+            attachment: current.attachment,
+          });
+          const saved = await recordInstantTurnRef.current(text, spokenReply);
+          if (!saved) {
+            speech.onEnd(isCurrent() ? "refused" : "stopped");
+            return;
+          }
+          speech.onWriteRun?.("open_desktop_target", true);
+          speech.onText(spokenReply);
+          speech.onEnd("complete");
+          return;
+        }
+      }
       dispatch({
         type: "submitted",
         typed: false,
@@ -1035,7 +1130,15 @@ export default function AgentWindow() {
         speech.onEnd("error");
       }
     },
-    [cancelCaretDelivery, cancelTurn, chatSettled, deliverToCaret, dispatch, refuseIfRestricted]
+    [
+      cancelCaretDelivery,
+      cancelTurn,
+      chatSettled,
+      deliverToCaret,
+      dispatch,
+      i18n.language,
+      refuseIfRestricted,
+    ]
   );
 
   const voiceCall = useVoiceCall({

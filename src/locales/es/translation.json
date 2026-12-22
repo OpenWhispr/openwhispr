@@ -5971,7 +5971,9 @@
       "delete_skillStatus": "Eliminando habilidad…",
       "manageFolderName": "Gestionar carpeta",
       "manageFolderStatus": "Actualizando carpetas",
-      "send_capture_to_appStatus": "Enviando a la aplicación…"
+      "send_capture_to_appStatus": "Enviando a la aplicación…",
+      "open_desktop_targetName": "Abrir aplicación o enlace",
+      "open_desktop_targetStatus": "Abriendo en tu equipo..."
     },
     "turn": {
       "reasoning": "Razonamiento",
@@ -6274,7 +6276,9 @@
       "preview": "Previsualizar captura adjunta",
       "edit": "Volver a seleccionar región",
       "remove": "Quitar captura adjunta"
-    }
+    },
+    "openedTarget": "Se abrió {{target}}.",
+    "completedInstantAction": "Listo."
   },
   "integrations": {
     "apiAccessDisabled": "Tu organización ha desactivado el acceso a la API y a MCP.",

@@ -59,6 +59,11 @@ const MOCKS = {
           globalThis.__chat.sent.push(text);
           return true;
         },
+        recordInstantTurn: async (userText, assistantText, options) => {
+          options?.onAssistantId?.("instant-msg-1");
+          globalThis.__chat.instantTurns?.push({ userText, assistantText });
+          return true;
+        },
       };
     }
   `,

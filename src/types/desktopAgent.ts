@@ -205,6 +205,38 @@ export interface InstantEvaluateRequest {
   platform?: DesktopPlatform;
 }
 
+export interface ResolvedOpenTarget {
+  kind: "app" | "folder" | "url" | "draft";
+  displayName: string;
+  path?: string | null;
+  shortcutPath?: string | null;
+  bundleId?: string | null;
+  aumid?: string | null;
+  url?: string;
+  browserAppPath?: string;
+  source?: string;
+  pid?: number;
+}
+
+export interface OpenDesktopTargetRequest {
+  target: string;
+  mode?: DesktopControlMode;
+  scopedApp?: string | null;
+  userPrompt?: string;
+  platform?: DesktopPlatform;
+}
+
+export interface OpenDesktopTargetResult {
+  ok: boolean;
+  preview?: boolean;
+  reason?: string;
+  error?: string;
+  message?: string;
+  candidates?: string[];
+  target?: ResolvedOpenTarget;
+  verdict?: StepSafetyVerdict;
+}
+
 export type InstantEvaluateResult =
   | { matched: false; isStop: boolean }
   | {
@@ -216,6 +248,7 @@ export type InstantEvaluateResult =
       steps: DesktopActionStep[];
       verdicts: StepSafetyVerdict[];
       executed: boolean;
+      resolvedTarget?: ResolvedOpenTarget;
       executionReason?: string;
     };
 
@@ -227,6 +260,7 @@ export interface KillswitchTriggerEvent {
 
 export interface DesktopAgentBridge {
   evaluateInstant: (request: InstantEvaluateRequest) => Promise<InstantEvaluateResult>;
+  openTarget: (request: OpenDesktopTargetRequest) => Promise<OpenDesktopTargetResult>;
   reportEscape: () => Promise<{ triggered: boolean; stopped: boolean }>;
   getKillswitchState: () => Promise<{ stopped: boolean; reason: string | null }>;
   resetKillswitch: () => Promise<{ stopped: boolean }>;

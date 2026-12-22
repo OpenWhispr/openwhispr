@@ -1,5 +1,6 @@
 const { BrowserWindow, ipcMain: electronIpcMain, screen: electronScreen } = require("electron");
 const { parseDesktopStep } = require("./actionSchema");
+const { DesktopAppLauncher } = require("./appLauncher");
 const { desktopPolicyRefusal } = require("./desktopPolicy");
 const { DesktopSafetyGate, RollingInputBuffer } = require("./desktopSafetyGate");
 const {
@@ -58,6 +59,8 @@ function registerDesktopAgentIpc({
   getPolicySnapshot = () => ({ success: true, status: "unmanaged", managed: false, policy: null }),
   globeKeyManager = null,
   windowsKeyManager = null,
+  appLauncher = null,
+  warmCatalogOnStart = Boolean(process.versions.electron),
   executeStep = null,
   now = () => Date.now(),
 } = {}) {
@@ -65,7 +68,12 @@ function registerDesktopAgentIpc({
   const scrollRepeat = new ScrollRepeatState();
   const inputBuffer = new RollingInputBuffer();
   const heldModifiers = new Set();
+  const launcher = appLauncher || new DesktopAppLauncher();
   const activeGates = new Set();
+
+  if (warmCatalogOnStart) {
+    launcher.warmUp().catch(() => {});
+  }
 
   const broadcastEmergencyStop = (payload) => {
     inputBuffer.reset();
@@ -118,6 +126,9 @@ function registerDesktopAgentIpc({
   if (globeKeyManager) attachGlobeKeyManager(globeKeyManager);
   if (windowsKeyManager) attachWindowsKeyManager(windowsKeyManager);
 
+  const runOpenTargetStep = (targetText, { mode, platform, scopedApp }) =>
+    launcher.openTarget(targetText, { mode, platform, scopedApp });
+
   const registeredChannels = [];
   const registerChannel = (channel, handler) => {
     registeredChannels.push(channel);
@@ -145,6 +156,68 @@ function registerDesktopAgentIpc({
       heldModifiers.clear();
     }
     return { stopped: false };
+  });
+
+  registerChannel("desktop-agent:open-target", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+
+    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    if (policyRefusal) {
+      return { ok: false, reason: policyRefusal };
+    }
+
+    if (killswitch.stopped) {
+      return { ok: false, reason: "killswitch_active" };
+    }
+
+    const targetText = typeof request?.target === "string" ? request.target.trim() : "";
+    if (!targetText) {
+      return { ok: false, reason: "invalid_target" };
+    }
+
+    const platform = resolveDesktopPlatform(request?.platform);
+    const mode = request?.mode || "assist";
+    const live = isLiveExecutionMode(mode);
+
+    const parsed = parseDesktopStep({ type: "open", target: targetText }, { platform });
+    if (!parsed?.ok) {
+      return { ok: false, reason: "invalid_target", error: parsed?.error };
+    }
+
+    const startGen = killswitch.generation;
+    const gate = new DesktopSafetyGate({ mode, platform, inputBuffer, heldModifiers });
+    activeGates.add(gate);
+    try {
+      const assessed = await gate.assessStep(parsed.step, {
+        userPrompt: request?.userPrompt || "",
+      });
+      const verdict = await gate.commitStep(parsed.step, assessed, { executeLive: live });
+      if (verdict.decision !== "allow") {
+        return {
+          ok: false,
+          reason: verdict.decision === "confirm" ? "confirmation_required" : "denied",
+          verdict,
+        };
+      }
+      if (killswitch.stopped || killswitch.generation !== startGen) {
+        return { ok: false, reason: "killswitch_active", verdict };
+      }
+
+      const openRes = await runOpenTargetStep(parsed.step.target, {
+        mode,
+        platform,
+        scopedApp: request?.scopedApp || null,
+      });
+
+      return {
+        ...openRes,
+        verdict,
+      };
+    } finally {
+      activeGates.delete(gate);
+    }
   });
 
   registerChannel("desktop-agent:evaluate-instant", async (event, request = {}) => {
@@ -256,6 +329,7 @@ function registerDesktopAgentIpc({
 
     const steps = [];
     const verdicts = [];
+    let resolvedTarget = null;
     let allExecuted = true;
     let executionReason;
 
@@ -304,6 +378,18 @@ function registerDesktopAgentIpc({
 
         if (!live) {
           allExecuted = false;
+          if (step.type === "open" && mode === "preview") {
+            const previewRes = await runOpenTargetStep(step.target, {
+              mode: "preview",
+              platform,
+              scopedApp: request?.scopedApp || null,
+            });
+            if (!previewRes?.ok) {
+              executionReason = previewRes?.reason || "target_not_found";
+              break;
+            }
+            resolvedTarget = previewRes.target || null;
+          }
           executionReason = "preview";
           if (step.type === "scroll") {
             scrollRepeat.record(step.deltaX, step.deltaY, currentNow);
@@ -323,17 +409,28 @@ function registerDesktopAgentIpc({
           };
         }
 
-        if (typeof executeStep !== "function") {
+        let execResult;
+        if (typeof executeStep === "function") {
+          execResult = await executeStep(step, { mode, platform, request, launcher });
+        } else if (step.type === "open") {
+          execResult = await runOpenTargetStep(step.target, {
+            mode,
+            platform,
+            scopedApp: request?.scopedApp || null,
+          });
+        } else {
           allExecuted = false;
           executionReason = "executor_unavailable";
           break;
         }
 
-        const execResult = await executeStep(step, { mode, platform, request });
         if (!execResult?.ok) {
           allExecuted = false;
           executionReason = execResult?.reason || "execution_failed";
           break;
+        }
+        if (execResult.target) {
+          resolvedTarget = execResult.target;
         }
         if (step.type === "scroll") {
           scrollRepeat.record(step.deltaX, step.deltaY, currentNow);
@@ -350,6 +447,7 @@ function registerDesktopAgentIpc({
       steps,
       verdicts,
       executed: allExecuted && steps.length > 0,
+      ...(resolvedTarget ? { resolvedTarget } : {}),
       ...(executionReason ? { executionReason } : {}),
     };
   });
@@ -371,6 +469,7 @@ function registerDesktopAgentIpc({
     scrollRepeat,
     inputBuffer,
     heldModifiers,
+    launcher,
     attachGlobeKeyManager,
     attachWindowsKeyManager,
     dispose,

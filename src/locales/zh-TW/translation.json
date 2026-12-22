@@ -5895,7 +5895,9 @@
       "delete_skillStatus": "正在刪除技能…",
       "manageFolderName": "管理資料夾",
       "manageFolderStatus": "正在更新資料夾",
-      "send_capture_to_appStatus": "正在傳送到應用程式…"
+      "send_capture_to_appStatus": "正在傳送到應用程式…",
+      "open_desktop_targetName": "開啟應用程式或連結",
+      "open_desktop_targetStatus": "正在電腦上開啟..."
     },
     "turn": {
       "reasoning": "推理過程",
@@ -6198,7 +6200,9 @@
       "preview": "預覽已附加截圖",
       "edit": "重新選取螢幕區域",
       "remove": "移除已附加截圖"
-    }
+    },
+    "openedTarget": "已開啟 {{target}}。",
+    "completedInstantAction": "已完成。"
   },
   "integrations": {
     "apiAccessDisabled": "您的組織已關閉 API 和 MCP 的存取權限。",

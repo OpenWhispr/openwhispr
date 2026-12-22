@@ -4,7 +4,12 @@ const VOICE_WEB_RESULTS = 3;
 const VOICE_WEB_TEXT_CHARS = 240;
 // Local writes a small model was seen repeating within one spoken turn. Sends
 // to other people have their own duplicate guard (action keys).
-const GUARDED_WRITES = new Set(["create_note", "update_note", "update_dictionary"]);
+const GUARDED_WRITES = new Set([
+  "create_note",
+  "update_note",
+  "update_dictionary",
+  "open_desktop_target",
+]);
 // A failed write changed nothing, so one retry can't duplicate anything; a
 // second failure ends it so a failing tool can't loop.
 const MAX_RUNS_AFTER_FAILURE = 2;

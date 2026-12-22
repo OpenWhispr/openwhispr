@@ -3125,7 +3125,9 @@
       "delete_skillStatus": "جارٍ حذف المهارة…",
       "manageFolderName": "إدارة المجلد",
       "manageFolderStatus": "جارٍ تحديث المجلدات",
-      "send_capture_to_appStatus": "جارٍ الإرسال إلى التطبيق…"
+      "send_capture_to_appStatus": "جارٍ الإرسال إلى التطبيق…",
+      "open_desktop_targetName": "فتح تطبيق أو رابط",
+      "open_desktop_targetStatus": "جارٍ الفتح على جهازك..."
     },
     "turn": {
       "reasoning": "الاستدلال",
@@ -3480,7 +3482,9 @@
       "preview": "معاينة لقطة الشاشة المرفقة",
       "edit": "إعادة تحديد منطقة الشاشة",
       "remove": "إزالة لقطة الشاشة المرفقة"
-    }
+    },
+    "openedTarget": "تم فتح {{target}}.",
+    "completedInstantAction": "تم."
   },
   "noteEditor": {
     "saved": "تم الحفظ",

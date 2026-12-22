@@ -313,6 +313,28 @@ function verifyWindowsFastPaste(binDir) {
   }
 }
 
+function verifyWindowsAppLauncher(binDir) {
+  const helperPath = path.join(binDir, "windows-app-launcher.exe");
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(
+      `afterPack: missing ${helperPath} — run npm run compile:win-app-launcher on Windows; Store/UWP and Start Menu app launching would be degraded`
+    );
+  }
+}
+
+function verifyMacDesktopHelper(binDir, binaryName, expectedArch, compileCmd) {
+  const { verifyBinaryArch } = require("./lib/build-macos-swift-binary");
+  const helperPath = path.join(binDir, binaryName);
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(`afterPack: missing ${helperPath} — run ${compileCmd} before packaging macOS`);
+  }
+  if (expectedArch && !verifyBinaryArch(helperPath, expectedArch)) {
+    throw new Error(
+      `afterPack: ${helperPath} does not match target macOS arch "${expectedArch}" — rebuild with TARGET_ARCH=${expectedArch} ${compileCmd}`
+    );
+  }
+}
+
 // whisper-server's ggml_backend_load_all() loads every ggml library in its own
 // folder. llama.cpp's, built against another ggml version, abort it at startup
 // on Windows (1.12.1), so they belong in bin/llama (download-llama-server.js).
@@ -383,7 +405,18 @@ function verifyUnpackedBinaries(context) {
     verifyWindowsOnnxRuntimePrivatized(binDir);
     verifyWindowsKeyListener(binDir);
     verifyWindowsFastPaste(binDir);
+    verifyWindowsAppLauncher(binDir);
     verifyWindowsLlamaRuntime(binDir);
+  }
+
+  if (context.electronPlatformName === "darwin") {
+    const binDir = path.join(resolveResourcesDir(context), "bin");
+    verifyMacDesktopHelper(
+      binDir,
+      "macos-app-launcher",
+      Arch[context.arch],
+      "npm run compile:app-launcher"
+    );
   }
 
   console.log("  afterPack: verified unpacked bundled binaries");
@@ -487,6 +520,8 @@ exports.default = async function (context) {
 exports.verifyWindowsOnnxRuntimePrivatized = verifyWindowsOnnxRuntimePrivatized;
 exports.verifyWindowsKeyListener = verifyWindowsKeyListener;
 exports.verifyWindowsFastPaste = verifyWindowsFastPaste;
+exports.verifyWindowsAppLauncher = verifyWindowsAppLauncher;
+exports.verifyMacDesktopHelper = verifyMacDesktopHelper;
 exports.requiredOrtBindings = requiredOrtBindings;
 exports.prepareVoiceDependencies = prepareVoiceDependencies;
 exports.verifyNoGgmlBesideWhisperServer = verifyNoGgmlBesideWhisperServer;

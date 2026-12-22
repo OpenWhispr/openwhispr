@@ -6509,7 +6509,9 @@
       "manageFolderStatus": "Оновлення папок",
       "send_capture_to_appStatus": "Надсилання до застосунку…",
       "look_at_screenSuccess": "Екран переглянуто.",
-      "look_at_screenFailed": "Не вдалося переглянути екран."
+      "look_at_screenFailed": "Не вдалося переглянути екран.",
+      "open_desktop_targetName": "Відкрити застосунок або посилання",
+      "open_desktop_targetStatus": "Відкриття на вашому комп’ютері..."
     },
     "turn": {
       "reasoning": "Міркування",
@@ -6838,7 +6840,9 @@
         "micLost": "Мікрофон від’єднано"
       }
     },
-    "backToLatest": "До останніх"
+    "backToLatest": "До останніх",
+    "openedTarget": "Відкрито {{target}}.",
+    "completedInstantAction": "Готово."
   },
   "integrations": {
     "apiAccessDisabled": "Ваша організація вимкнула доступ до API та MCP.",

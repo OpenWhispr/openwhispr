@@ -104,6 +104,21 @@ export const moreInChatLine = (language: SpokenLanguage): string => LINES[langua
 export const onScreenLine = (language: SpokenLanguage, awaitsSend = false): string =>
   awaitsSend ? LINES[language].onScreenToSend : LINES[language].onScreen;
 
+export function openedTargetLine(target: string, language: SpokenLanguage): string {
+  switch (language) {
+    case "hi":
+      return `${target} खोल दिया है।`;
+    case "es":
+      return `He abierto ${target}.`;
+    case "fr":
+      return `J'ai ouvert ${target}.`;
+    case "de":
+      return `Ich habe ${target} geöffnet.`;
+    default:
+      return `Opened ${target}.`;
+  }
+}
+
 // A choice question reads out this many options at most; more are left to the screen.
 const MAX_SPOKEN_OPTIONS = 4;
 

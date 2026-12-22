@@ -6265,7 +6265,9 @@
       "delete_skillStatus": "Skill wird gelöscht…",
       "manageFolderName": "Ordner verwalten",
       "manageFolderStatus": "Ordner werden aktualisiert",
-      "send_capture_to_appStatus": "Wird an App gesendet…"
+      "send_capture_to_appStatus": "Wird an App gesendet…",
+      "open_desktop_targetName": "App oder Link öffnen",
+      "open_desktop_targetStatus": "Wird auf deinem Computer geöffnet..."
     },
     "turn": {
       "reasoning": "Gedankengang",
@@ -6568,7 +6570,9 @@
       "preview": "Angehängten Screenshot anzeigen",
       "edit": "Bildschirmbereich neu auswählen",
       "remove": "Angehängten Screenshot entfernen"
-    }
+    },
+    "openedTarget": "{{target}} geöffnet.",
+    "completedInstantAction": "Erledigt."
   },
   "integrations": {
     "apiAccessDisabled": "Ihre Organisation hat den Zugriff auf die API und MCP deaktiviert.",

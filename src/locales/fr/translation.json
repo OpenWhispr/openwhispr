@@ -6295,7 +6295,9 @@
       "delete_skillStatus": "Suppression de la compétence…",
       "manageFolderName": "Gérer le dossier",
       "manageFolderStatus": "Mise à jour des dossiers",
-      "send_capture_to_appStatus": "Envoi vers l’application…"
+      "send_capture_to_appStatus": "Envoi vers l’application…",
+      "open_desktop_targetName": "Ouvrir une application ou un lien",
+      "open_desktop_targetStatus": "Ouverture sur votre ordinateur..."
     },
     "turn": {
       "reasoning": "Raisonnement",
@@ -6598,7 +6600,9 @@
       "preview": "Aperçu de la capture jointe",
       "edit": "Resélectionner la zone d’écran",
       "remove": "Retirer la capture jointe"
-    }
+    },
+    "openedTarget": "{{target}} ouvert.",
+    "completedInstantAction": "Terminé."
   },
   "integrations": {
     "apiAccessDisabled": "Votre organisation a désactivé l’accès à l’API et à MCP.",

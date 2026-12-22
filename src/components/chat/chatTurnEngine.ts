@@ -33,6 +33,7 @@ import {
   isAgentAllowed,
   isConnectorsAllowed,
   isConnectorsBlockedByOrg,
+  isDesktopControlAllowed,
   isHostedProcessingAllowed,
   isLlmSelectionAllowed,
   isScreenContextAllowed,
@@ -97,6 +98,7 @@ import {
   LOOK_AT_SCREEN_PROMPT,
   LOOK_AT_SCREEN_TOOL,
 } from "../../services/tools/lookAtScreenTool";
+import { createOpenDesktopTargetTool } from "../../services/tools/openDesktopTargetTool";
 import { adaptToolsForVoice } from "../../services/voice/voiceToolPolicy";
 import type { SpokenLanguage } from "../../services/voice/types";
 import type { SharedDictionaryWord } from "../../services/tools/dictionaryTool";
@@ -1073,6 +1075,18 @@ export function createChatTurnEngine(
                         signal
                       )
                   : undefined,
+            })
+          );
+        }
+        if (
+          inferenceScope === "dictationAgent" &&
+          supportsTools &&
+          isDesktopControlAllowed(policy) &&
+          window.electronAPI?.desktopAgent?.openTarget
+        ) {
+          registry.register(
+            createOpenDesktopTargetTool({
+              isAllowed: () => isDesktopControlAllowed(usePolicyStore.getState()),
             })
           );
         }

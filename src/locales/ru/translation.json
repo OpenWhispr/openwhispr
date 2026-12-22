@@ -6077,7 +6077,9 @@
       "delete_skillStatus": "Удаление навыка…",
       "manageFolderName": "Управление папкой",
       "manageFolderStatus": "Обновление папок",
-      "send_capture_to_appStatus": "Отправка в приложение…"
+      "send_capture_to_appStatus": "Отправка в приложение…",
+      "open_desktop_targetName": "Открыть приложение или ссылку",
+      "open_desktop_targetStatus": "Открываю на компьютере..."
     },
     "turn": {
       "reasoning": "Рассуждение",
@@ -6406,7 +6408,9 @@
       "preview": "Предпросмотр прикреплённого снимка",
       "edit": "Выбрать область заново",
       "remove": "Удалить прикреплённый снимок"
-    }
+    },
+    "openedTarget": "Открыто: {{target}}.",
+    "completedInstantAction": "Готово."
   },
   "integrations": {
     "apiAccessDisabled": "Ваша организация отключила доступ к API и MCP.",

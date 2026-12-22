@@ -5919,7 +5919,9 @@
       "delete_skillStatus": "Eliminazione skill…",
       "manageFolderName": "Gestisci cartella",
       "manageFolderStatus": "Aggiornamento cartelle",
-      "send_capture_to_appStatus": "Invio all’app…"
+      "send_capture_to_appStatus": "Invio all’app…",
+      "open_desktop_targetName": "Apri app o link",
+      "open_desktop_targetStatus": "Apertura sul computer..."
     },
     "turn": {
       "reasoning": "Ragionamento",
@@ -6222,7 +6224,9 @@
       "preview": "Anteprima screenshot allegato",
       "edit": "Riseleziona area dello schermo",
       "remove": "Rimuovi screenshot allegato"
-    }
+    },
+    "openedTarget": "Aperto {{target}}.",
+    "completedInstantAction": "Fatto."
   },
   "integrations": {
     "apiAccessDisabled": "La tua organizzazione ha disattivato l’accesso all’API e a MCP.",

@@ -371,6 +371,13 @@ jobs:
           if not exist resources\bin mkdir resources\bin
           cl /O2 /nologo resources\windows-system-audio-helper.c /Fe:resources\bin\windows-system-audio-helper.exe ole32.lib
 
+      - name: Compile windows-app-launcher.exe
+        shell: cmd
+        run: |
+          if not exist resources\bin mkdir resources\bin
+          cl /O2 /MT /nologo resources\windows-app-launcher.c /Fe:resources\bin\windows-app-launcher.exe ole32.lib oleaut32.lib shell32.lib shlwapi.lib advapi32.lib user32.lib uuid.lib
+          resources\bin\windows-app-launcher.exe --capabilities
+
       - name: Cache Electron & electron-builder
         uses: actions/cache@v6
         with:
@@ -460,7 +467,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: resources/bin
-          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift', 'scripts/build-macos-meeting-chat.js', 'resources/macos-meeting-chat.swift') }}
+          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift', 'scripts/build-macos-meeting-chat.js', 'resources/macos-meeting-chat.swift', 'scripts/build-macos-app-launcher.js', 'resources/macos-app-launcher.swift') }}
           restore-keys: macos-${{ matrix.arch }}-bin-
 
       - name: Cache parakeet-coreml binary & Swift build
@@ -489,6 +496,9 @@ jobs:
 
       - name: Compile macos-audio-tap binary
         run: npm run compile:audio-tap -- --arch ${{ matrix.arch }}
+
+      - name: Compile macos-app-launcher binary
+        run: npm run compile:app-launcher -- --arch ${{ matrix.arch }}
 
       - name: Compile parakeet-coreml binary
         run: npm run compile:parakeet-coreml -- --arch ${{ matrix.arch }}
@@ -585,7 +595,7 @@ jobs:
       - name: Verify packaged macOS native binaries
         run: |
           APP_PATH=$(ls -d dist/mac*/OpenWhispr.app | head -n1)
-          for bin in macos-audio-tap macos-globe-listener macos-fast-paste macos-mic-listener macos-calendar-listener macos-text-monitor macos-meeting-chat macos-window-bounds macos-media-remote macos-managed-policy; do
+          for bin in macos-audio-tap macos-globe-listener macos-fast-paste macos-mic-listener macos-calendar-listener macos-text-monitor macos-meeting-chat macos-window-bounds macos-media-remote macos-managed-policy macos-app-launcher; do
             test -x "$APP_PATH/Contents/Resources/bin/$bin" || { echo "Missing in bundle: $bin"; exit 1; }
           done
           if [ "${{ matrix.arch }}" = "arm64" ]; then

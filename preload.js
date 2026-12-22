@@ -666,6 +666,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   desktopAgent: {
     evaluateInstant: (request) => ipcRenderer.invoke("desktop-agent:evaluate-instant", request),
+    openTarget: (request) => ipcRenderer.invoke("desktop-agent:open-target", request),
     reportEscape: () => ipcRenderer.invoke("desktop-agent:report-escape"),
     getKillswitchState: () => ipcRenderer.invoke("desktop-agent:get-killswitch-state"),
     resetKillswitch: () => ipcRenderer.invoke("desktop-agent:reset-killswitch"),
