@@ -204,6 +204,29 @@ describe('buildKeyboardDirectConfig', () => {
       ).toBeNull();
     });
 
+    it('carries the calendar context only with an assistant the keyboard runs', () => {
+      const context = {
+        heading: 'USER CONTEXT:',
+        cue: 'my calendar',
+        skipCue: 'ask',
+        events: [],
+        until: 'Thu, Dec 31',
+        atMs: 1,
+      };
+      expect(
+        buildKeyboardDirectConfig(inputs({ assistant: { ...onCloud, context } })).assistant
+          ?.context,
+      ).toEqual(context);
+      expect(
+        buildKeyboardDirectConfig(inputs({ assistant: onCloud })).assistant,
+      ).not.toHaveProperty('context');
+      expect(
+        buildKeyboardDirectConfig(
+          inputs({ settingEnabled: false, assistant: { ...onCloud, context } }),
+        ).assistant,
+      ).toBeNull();
+    });
+
     it('keeps the handoff for a Local snapshot, which never reaches the network', () => {
       const config = buildKeyboardDirectConfig(
         inputs({

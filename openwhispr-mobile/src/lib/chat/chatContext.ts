@@ -629,6 +629,18 @@ export const isInChatCalendarWindow = (
   windowHours = 48,
 ): boolean => toCalendarEntry(event, now, now.getTime() + windowHours * 60 * 60 * 1000) !== null;
 
+// The meetings on the user's schedule up to windowEnd, soonest first. A declined invite isn't one.
+const calendarEntries = (
+  calendar: GoogleCalendarEvent[],
+  now: Date,
+  windowEnd: number,
+): CalendarEntry[] =>
+  calendar
+    .filter((event) => !isDeclinedByUser(event))
+    .map((event) => toCalendarEntry(event, now, windowEnd))
+    .filter((entry): entry is CalendarEntry => entry !== null)
+    .sort((a, b) => a.sortTime - b.sortTime);
+
 const formatCalendarDay = (day: Date, now: Date): string => {
   if (isSameLocalDay(day, now)) return 'Today';
   if (isSameLocalDay(day, shiftLocalDay(now, 1))) return 'Tomorrow';
@@ -657,26 +669,20 @@ const formatCalendarSection = (
   if (calendar === 'unavailable') return 'Calendar unavailable right now.';
 
   const windowEnd = now.getTime() + windowHours * 60 * 60 * 1000;
-  // A declined invite isn't on the user's schedule.
-  const lines = calendar
-    .filter((event) => !isDeclinedByUser(event))
-    .map((event) => toCalendarEntry(event, now, windowEnd))
-    .filter((entry): entry is CalendarEntry => entry !== null)
-    .sort((a, b) => a.sortTime - b.sortTime)
-    .map((entry) =>
-      formatCalendarLine(
-        {
-          ...entry,
-          event: {
-            ...entry.event,
-            summary: Number.isFinite(charBudget)
-              ? truncateChatText(entry.event.summary ?? '', 160)
-              : entry.event.summary,
-          },
+  const lines = calendarEntries(calendar, now, windowEnd).map((entry) =>
+    formatCalendarLine(
+      {
+        ...entry,
+        event: {
+          ...entry.event,
+          summary: Number.isFinite(charBudget)
+            ? truncateChatText(entry.event.summary ?? '', 160)
+            : entry.event.summary,
         },
-        now,
-      ),
-    );
+      },
+      now,
+    ),
+  );
 
   if (lines.length === 0)
     return `No meetings in the next ${windowHours === 48 ? '48 hours' : '7 days'}.`;
@@ -692,6 +698,55 @@ const formatCalendarSection = (
       `[${lines.length - included.length} more events omitted to fit context; this is not the full schedule.]`,
     );
   return fenced('calendar', included.join('\n'));
+};
+
+const formatDigestDay = (day: Date): string =>
+  day.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+
+export interface CalendarDigest {
+  /** One line per meeting, soonest first, with the instant it ends so a reader can drop it. */
+  events: { line: string; endMs: number }[];
+  /** The last day the digest covers, as its lines write a day. */
+  until: string;
+}
+
+/**
+ * The calendar for the coming hours as lines that still read true later: each names its date
+ * ("Thu, Dec 24"), never "Today", since the keyboard reads them up to a day after they were
+ * written. Declined invites are left out and the lines are cut to the budget, as the chat's
+ * calendar section is.
+ */
+export const formatCalendarDigest = (
+  calendar: GoogleCalendarEvent[],
+  now: Date,
+  windowHours: number,
+  charBudget: number,
+): CalendarDigest => {
+  const windowEnd = now.getTime() + windowHours * 60 * 60 * 1000;
+  const entries = calendarEntries(calendar, now, windowEnd);
+
+  const events: CalendarDigest['events'] = [];
+  let remaining = charBudget;
+  for (const { event, day, start, end } of entries) {
+    const summary =
+      withoutFenceTags(truncateChatText(event.summary ?? '', 160))
+        .replace(/\s+/g, ' ')
+        .trim() || 'Untitled meeting';
+    const line = event.allDay
+      ? `- ${summary} · ${formatDigestDay(day)} · all day`
+      : `- ${summary} · ${formatDigestDay(day)} · ${formatChatTime(start)}–${formatChatTime(end)}`;
+    if (line.length + 1 > remaining) break;
+    // An all-day event ends with its last day, at the local midnight after it.
+    events.push({ line, endMs: (event.allDay ? utcDateAsLocalDay(end) : end).getTime() });
+    remaining -= line.length + 1;
+  }
+  if (events.length < entries.length) {
+    events.push({
+      line: `[${entries.length - events.length} more events omitted to fit context; this is not the full schedule.]`,
+      endMs: windowEnd,
+    });
+  }
+  return { events, until: formatDigestDay(new Date(windowEnd)) };
 };
 
 const formatNoteText = (note: Note): string => {

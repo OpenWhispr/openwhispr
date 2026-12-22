@@ -6,6 +6,7 @@ import {
 import { DEFAULT_CLEANUP_PROMPT, DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
 import { capDictionaryForLocalGguf } from '@/lib/localCleanupCatalog';
 import { composerPromptParts, type ComposerPromptParts } from '@/services/agent/composerPrompt';
+import type { KeyboardCalendarContext } from '@/services/agent/composerContext';
 import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
 import {
   gatherKeyboardDirectInputs,
@@ -36,6 +37,9 @@ export interface KeyboardAppleCleanupConfig {
   customPrompt?: boolean;
   tones?: Record<string, string>;
 }
+
+/** The user's calendar as the keyboard may send it, and when the app last read it. */
+export type KeyboardAssistantContext = KeyboardCalendarContext & { atMs: number };
 
 /**
  * What the keyboard reads from the App Group (`keyboard_direct_config`) to dictate without the
@@ -74,8 +78,9 @@ export interface KeyboardDirectConfig {
   /**
    * Set when the keyboard may run the voice assistant itself: it transcribes the spoken
    * instruction and calls /api/agent/stream with these prompt parts. Null keeps the handoff.
+   * `context` is there only while the assistant may read the user's calendar.
    */
-  assistant: { prompt: ComposerPromptParts } | null;
+  assistant: { prompt: ComposerPromptParts; context?: KeyboardAssistantContext } | null;
   /**
    * The keyboard records while other audio plays, pausing it for the take, instead of handing
    * off to the app (which plays along with it).
@@ -136,6 +141,8 @@ export interface KeyboardDirectInputs {
     onCloud: boolean;
     dictionary: { personal: string[]; shared: string[] };
     language: string | null;
+    /** The user's calendar for the keyboard's own requests; absent when it may not be read. */
+    context?: KeyboardAssistantContext | null;
   };
 }
 
@@ -309,6 +316,7 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
             sharedDictionary: inputs.assistant.dictionary.shared,
             language: inputs.assistant.language ?? undefined,
           }),
+          ...(inputs.assistant.context && { context: inputs.assistant.context }),
         }
       : null,
     pauseOtherAudio: enabled && inputs.pauseOtherAudio,

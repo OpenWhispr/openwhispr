@@ -58,12 +58,47 @@ enum DirectAssistantRequests {
     "Revise your latest version: \(instruction)"
   }
 
+  /// A calendar the app read longer ago than this is left out: it may have changed since.
+  static let contextMaxAgeMs: Int64 = 24 * 60 * 60 * 1000
+
+  /// The USER CONTEXT block for an instruction about the user's own time, as the app attaches
+  /// it (`lookupComposerContext`): nil for a rewrite, for an instruction that asks about nothing
+  /// of theirs or puts its question to someone else, and for a calendar too old to trust.
+  /// Meetings that have ended since the app read them are dropped.
+  static func userContext(
+    _ context: DirectDictationConfig.Assistant.Context?, instruction: String, field: DirectAssistantField,
+    nowMs: Int64, timeZone: TimeZone = .current
+  ) -> String? {
+    guard let context, trimmed(field.selectedText).isEmpty,
+      nowMs - context.atMs <= contextMaxAgeMs,
+      matches(context.cue, instruction), !matches(context.skipCue, instruction)
+    else { return nil }
+    let lines = context.events.filter { $0.endMs > nowMs }.map(\.line)
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = timeZone
+    formatter.dateFormat = "EEEE, MMMM d, yyyy 'at' h:mm a"
+    let now = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000))
+    let calendar = lines.isEmpty ? "No meetings listed." : lines.joined(separator: "\n")
+    return [
+      context.heading,
+      "NOW:\n\(now)",
+      "CALENDAR (through \(context.until)):\n<calendar>\n\(calendar)\n</calendar>",
+    ].joined(separator: "\n\n")
+  }
+
+  // The app's pattern, written for JavaScript; one that doesn't compile here matches nothing.
+  private static func matches(_ pattern: String, _ text: String) -> Bool {
+    guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return false }
+    return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+  }
+
   /// Joins, with blank lines: the prefix (or rewritePrefix when rewriting a selection), the
-  /// REWRITE TARGET and FIELD CONTEXT blocks, the tone's sentence, the suffix. The same text
-  /// `buildComposerSystemPrompt` builds in the app.
+  /// REWRITE TARGET and FIELD CONTEXT blocks, the USER CONTEXT block, the tone's sentence, the
+  /// suffix. The same text `buildComposerSystemPrompt` builds in the app.
   static func systemPrompt(
     _ assistant: DirectDictationConfig.Assistant, tone: String?, customStyle: String? = nil,
-    field: DirectAssistantField
+    field: DirectAssistantField, userContext: String? = nil
   ) -> String {
     let selectedText = trimmed(field.selectedText)
     let contextBefore = trimmed(field.contextBefore)
@@ -85,6 +120,7 @@ enum DirectAssistantRequests {
       if !contextAfter.isEmpty { lines.append("After cursor: \(contextAfter)") }
       parts.append(lines.joined(separator: "\n"))
     }
+    if !isRewrite, let userContext, !userContext.isEmpty { parts.append(userContext) }
     let trimmedCustomStyle = trimmed(customStyle)
     if !trimmedCustomStyle.isEmpty {
       parts.append(DirectStyleRule.formatComposerSentence(trimmedCustomStyle, isRewrite: isRewrite))

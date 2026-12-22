@@ -64,6 +64,27 @@ struct DirectDictationConfig: Equatable {
     let tones: [String: String]
     /// Tone id to its selection-rewrite sentence; empty on older snapshots (falls back to `tones`).
     var rewriteTones: [String: String] = [:]
+    /// The user's calendar, while the app lets the assistant read it; nil otherwise.
+    var context: Context? = nil
+
+    /// The coming week's meetings as the app last read them (`buildKeyboardCalendarContext`).
+    struct Context: Equatable {
+      struct Event: Equatable {
+        let line: String
+        let endMs: Int64
+      }
+
+      /// The rules for using what follows, as the app's own requests state them.
+      let heading: String
+      /// The app's patterns for an instruction about the user's own time, and for a question it
+      /// puts to someone else, which gets no calendar.
+      let cue: String
+      let skipCue: String
+      let events: [Event]
+      /// The last day covered, as the lines write a day ("Tue, Dec 29").
+      let until: String
+      let atMs: Int64
+    }
   }
 
   let userId: String
@@ -145,7 +166,24 @@ struct DirectDictationConfig: Equatable {
       rewritePromptPrefix: nonEmpty(prompt.rewritePrefix),
       promptSuffix: prompt.suffix ?? "",
       tones: prompt.tones ?? [:],
-      rewriteTones: (prompt.rewriteTones ?? [:]).filter { !$0.value.isEmpty }
+      rewriteTones: (prompt.rewriteTones ?? [:]).filter { !$0.value.isEmpty },
+      context: decodeContext(raw.assistant?.context)
+    )
+  }
+
+  // All of it or none: a calendar without its rules, or with no time, is never sent.
+  private static func decodeContext(_ raw: Raw.RawAssistant.RawContext?) -> Assistant.Context? {
+    guard let raw, let heading = nonEmpty(raw.heading), let cue = nonEmpty(raw.cue),
+      let skipCue = nonEmpty(raw.skipCue), let until = nonEmpty(raw.until), let atMs = raw.atMs,
+      let events = raw.events
+    else { return nil }
+    return Assistant.Context(
+      heading: heading, cue: cue, skipCue: skipCue,
+      events: events.compactMap { event in
+        guard let line = nonEmpty(event.line), let endMs = event.endMs else { return nil }
+        return Assistant.Context.Event(line: line, endMs: Int64(endMs))
+      },
+      until: until, atMs: Int64(atMs)
     )
   }
 
@@ -224,7 +262,22 @@ struct DirectDictationConfig: Equatable {
         let rewriteTones: [String: String]?
       }
 
+      struct RawContext: Decodable {
+        struct RawEvent: Decodable {
+          let line: String?
+          let endMs: Double?
+        }
+
+        let heading: String?
+        let cue: String?
+        let skipCue: String?
+        let events: [RawEvent]?
+        let until: String?
+        let atMs: Double?
+      }
+
       let prompt: RawPrompt?
+      let context: RawContext?
     }
 
     let version: Int?

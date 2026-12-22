@@ -194,6 +194,9 @@ final class DirectDictation {
     let owner: AssistantOwner
     var selectedText: String? = nil
     var customStyle: String? = nil
+    /// The calendar block the session started with. Later versions are written from the same
+    /// one, for as long as the app still lets the assistant read the calendar.
+    var userContext: String? = nil
     var messages: [DirectAssistantMessage]
     var versions: [String]
     var lastActivityAtMs: Int64
@@ -1524,7 +1527,8 @@ final class DirectDictation {
     }
     if assistantNeedsSignIn { return .signInAgain }
     guard job == nil, generation == nil, let (config, cookie, assistant) = assistContext(forCapture: false) else { return .tryAgain }
-    guard let session = liveSession(sessionId, owner: AssistantOwner(config, cookie)) else { return .sessionExpired }
+    guard var session = liveSession(sessionId, owner: AssistantOwner(config, cookie)) else { return .sessionExpired }
+    if assistant.context == nil { session.userContext = nil }
     pendingAssistantFailure = nil
     deps.capture.cancelPrewarm()
     let context = DirectRequestContext(
@@ -1536,7 +1540,7 @@ final class DirectDictation {
       session: session, userMessage: .user(DirectAssistantRequests.regenerateInstruction),
       systemPrompt: DirectAssistantRequests.systemPrompt(
         assistant, tone: nil, customStyle: session.customStyle,
-        field: DirectAssistantField(selectedText: session.selectedText)
+        field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext
       ),
       context: context
     )
@@ -1604,12 +1608,13 @@ final class DirectDictation {
         return
       }
       session.customStyle = assistantCustomStyle
+      if assistant.context == nil { session.userContext = nil }
       // As the app: a change keeps the tone/style and any rewrite target while dropping cursor context.
       generate(
         session: session, userMessage: .user(DirectAssistantRequests.followUpInstruction(instruction)),
         systemPrompt: DirectAssistantRequests.systemPrompt(
           assistant, tone: assistantTone, customStyle: assistantCustomStyle,
-          field: DirectAssistantField(selectedText: session.selectedText)
+          field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext
         ),
         context: context
       )
@@ -1618,13 +1623,17 @@ final class DirectDictation {
     let session = AssistantSession(
       sessionId: deps.makeJobId(), owner: owner, selectedText: take.field.selectedText,
       customStyle: assistantCustomStyle,
+      userContext: DirectAssistantRequests.userContext(
+        assistant.context, instruction: instruction, field: take.field, nowMs: deps.store.now()
+      ),
       messages: [], versions: [],
       lastActivityAtMs: deps.store.now()
     )
     generate(
       session: session, userMessage: .user(instruction),
       systemPrompt: DirectAssistantRequests.systemPrompt(
-        assistant, tone: assistantTone, customStyle: assistantCustomStyle, field: take.field
+        assistant, tone: assistantTone, customStyle: assistantCustomStyle, field: take.field,
+        userContext: session.userContext
       ),
       context: context
     )

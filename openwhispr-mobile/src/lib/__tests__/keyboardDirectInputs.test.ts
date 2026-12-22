@@ -83,6 +83,17 @@ jest.mock('@/lib/inferenceRouting', () => ({
   })),
 }));
 
+jest.mock('@/store/useGoogleCalendarStore', () => {
+  const { create } = jest.requireActual('zustand');
+  return { useGoogleCalendarStore: create(() => ({ accounts: [] })) };
+});
+
+const mockCalendarContext = jest.fn();
+jest.mock('@/services/agent/composerContext', () => ({
+  ...jest.requireActual('@/services/agent/composerContext'),
+  buildKeyboardCalendarContext: (now: Date) => mockCalendarContext(now),
+}));
+
 jest.mock('@/lib/keyboardLocalEngine', () => ({
   readKeyboardLocalEngine: jest.fn(() => null),
   refreshKeyboardLocalEngine: jest.fn(),
@@ -103,6 +114,7 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
   };
 
   beforeEach(() => {
+    mockCalendarContext.mockReset().mockReturnValue(null);
     useAuthStore.setState({ user: baseUser, sessionCookie: 'session=abc' });
     useProcessingModeStore.setState({ activeMode: 'cloud' });
     useConfigStore.setState({ config: baseConfig });
@@ -128,8 +140,70 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       onCloud: true,
       dictionary: { personal: ['Kubernetes'], shared: ['Gizmo'] },
       language: 'en',
+      context: null,
     });
     expect(gathered.dictionary.personal).toContain('my email');
+  });
+
+  describe('calendar context', () => {
+    const CALENDAR = {
+      heading: 'USER CONTEXT:',
+      cue: 'my calendar',
+      skipCue: 'ask',
+      events: [{ line: '- Standup · Thu, Dec 24 · 2:00 PM–2:30 PM', endMs: 2 }],
+      until: 'Thu, Dec 31',
+    };
+
+    afterEach(() => jest.useRealTimers());
+
+    it('carries the calendar where the assistant may read it', () => {
+      jest.useFakeTimers().setSystemTime(1_000_000);
+      mockCalendarContext.mockReturnValue(CALENDAR);
+
+      expect(gatherKeyboardDirectInputs().assistant.context).toEqual({
+        ...CALENDAR,
+        atMs: 1_000_000,
+      });
+    });
+
+    it.each([
+      [
+        'the switch is off',
+        () => useConfigStore.setState({ config: { ...baseConfig, dictationAgentUseNotes: false } }),
+      ],
+      [
+        'Chat is off',
+        () => useConfigStore.setState({ config: { ...baseConfig, noteChatEnabled: false } }),
+      ],
+      [
+        'the assistant is not on Cloud',
+        () => useAuthStore.setState({ user: { ...baseUser, isAnonymous: true } }),
+      ],
+    ])('reads no calendar when %s', (_label, arrange) => {
+      mockCalendarContext.mockReturnValue(CALENDAR);
+      arrange();
+
+      expect(gatherKeyboardDirectInputs().assistant.context).toBeNull();
+      expect(mockCalendarContext).not.toHaveBeenCalled();
+    });
+
+    // The snapshot is written whenever its JSON changes, so an unchanged calendar keeps its time.
+    it('keeps the time of an unchanged calendar for an hour, and takes a new one when it changes', () => {
+      jest.useFakeTimers().setSystemTime(5_000_000);
+      mockCalendarContext.mockReturnValue(CALENDAR);
+      const first = gatherKeyboardDirectInputs().assistant.context;
+
+      jest.setSystemTime(5_000_000 + 59 * 60 * 1000);
+      expect(gatherKeyboardDirectInputs().assistant.context).toEqual(first);
+
+      mockCalendarContext.mockReturnValue({ ...CALENDAR, events: [] });
+      expect(gatherKeyboardDirectInputs().assistant.context?.atMs).toBe(5_000_000 + 59 * 60 * 1000);
+
+      jest.setSystemTime(5_000_000 + 3 * 60 * 60 * 1000);
+      expect(gatherKeyboardDirectInputs().assistant.context?.atMs).toBe(
+        5_000_000 + 3 * 60 * 60 * 1000,
+      );
+    });
   });
 
   it('disables Cloud assistant for guests, switched-off agent, Providers mode, and provider-key agent routes', () => {
@@ -138,6 +212,7 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       onCloud: false,
       dictionary: { personal: [], shared: [] },
       language: 'en',
+      context: null,
     });
 
     useAuthStore.setState({ user: baseUser });
