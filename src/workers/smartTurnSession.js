@@ -8,9 +8,11 @@ const {
   SMART_TURN_FRAMES,
 } = require("../helpers/smartTurnFeatures");
 
+const { clampWasmThreads } = require("./voiceOrt");
+
 async function createSmartTurnSession({ model, numThreads = 4 }) {
   const ort = require("onnxruntime-web");
-  ort.env.wasm.numThreads = numThreads;
+  ort.env.wasm.numThreads = clampWasmThreads(numThreads);
   const session = await ort.InferenceSession.create(model, {
     executionProviders: ["wasm"],
     graphOptimizationLevel: "all",

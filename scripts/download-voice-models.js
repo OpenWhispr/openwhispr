@@ -17,8 +17,14 @@ downloadVoiceModels({
     // interrupted run never leaves a partial model that reads as ready.
     downloadFile: async (url, dest) => {
       console.log(`[voice-models] downloading ${path.basename(url)}`);
-      await scriptDownloadFile(url, `${dest}.tmp`);
-      fs.renameSync(`${dest}.tmp`, dest);
+      const tempPath = `${dest}.tmp`;
+      try {
+        await scriptDownloadFile(url, tempPath);
+        fs.renameSync(tempPath, dest);
+      } catch (error) {
+        fs.rmSync(tempPath, { force: true });
+        throw error;
+      }
     },
   },
 })

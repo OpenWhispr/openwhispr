@@ -75,7 +75,10 @@ class VoiceWorkerClient extends EventEmitter {
         throw new Error("voice worker stopped during spawn");
       }
       const { port1, port2 } = new MessageChannelMain();
-      port1.on("message", (event) => this._onMessage(event.data));
+      port1.on("message", (event) => {
+        if (port1 !== this.port) return;
+        this._onMessage(event.data);
+      });
       port1.start();
       child.postMessage("init", [port2]);
       child.on("exit", (code) => this._onExit(child, code));
@@ -158,7 +161,11 @@ class VoiceWorkerClient extends EventEmitter {
   /** Fire-and-forget message; dropped when the worker is not running. */
   notify(method, payload) {
     if (!this.port) return;
-    this.port.postMessage({ id: 0, method, payload });
+    try {
+      this.port.postMessage({ id: 0, method, payload });
+    } catch {
+      // Worker closed between check and send.
+    }
   }
 
   async stop() {

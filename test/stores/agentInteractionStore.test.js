@@ -690,11 +690,12 @@ test("words said in a call add to the options picked and the text begun on the c
 
   // A single choice has one answer: the words replace a pick.
   store.updateInteractionDraft(key, { goal: "balanced" });
-  store.answerWithText(key, "Speed, then cost", { append: true });
+  assert.equal(store.answerWithText(key, "Speed, then cost", { append: true }), true);
   store.updateInteractionDraft(key, { ...entry().draft, include: ["research", "wireframes"] });
-  store.answerWithText(key, "Add design as well.", { append: true });
+  assert.equal(store.answerWithText(key, "Add design as well.", { append: true }), true);
   store.updateInteractionDraft(key, { ...entry().draft, notes: "Due" });
-  store.answerWithText(key, "Friday", { append: true });
+  assert.equal(store.answerWithText(key, "Friday", { append: true }), true);
+  assert.equal(store.answerWithText(key, "after settle", { append: true }), false);
   assert.deepEqual(await pending, {
     status: "answered",
     answers: {

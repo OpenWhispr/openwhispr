@@ -18,6 +18,7 @@ const { BYOK_API_KEYS } = require("../config/secretKeys");
 const { createDownloadSignal } = require("./downloadUtils");
 const { getRunnableSpeechModel, listRunnableLocalModels } = require("../models/registryData.js");
 const { getParakeetCapability } = require("./parakeetCapability");
+const { getModelRuntime } = require("./parakeetModelInfo");
 
 const WORKER_IDLE_STOP_MS = 5 * 60 * 1000;
 const VOICE_LICENSE_FILE = path.join("assets", "licenses", "supertonic-3-LICENSE.txt");
@@ -75,9 +76,12 @@ function registerVoiceConversationIpc({
         modelType: model.modelType,
       })),
       preferredParakeet,
-      // Below macOS 15.5 sherpa-onnx refuses every decode, so a model on disk can't hear.
+      // Below macOS 15.5 sherpa-onnx refuses every decode, and some models (such as
+      // Cohere ONNX on Intel Macs) lack a runnable runtime even when files exist on disk.
       isParakeetDownloaded: (name) =>
-        getParakeetCapability().supported && usable(parakeetManager, name),
+        getParakeetCapability().supported &&
+        (parakeetManager.serverManager?.isAvailable?.(getModelRuntime(name), name) ?? true) &&
+        usable(parakeetManager, name),
       whisperModels: [preferredWhisper, ...WHISPER_PREFERENCE].filter(
         (name) => Boolean(name) && Boolean(getRunnableSpeechModel("whisperModels", name))
       ),
@@ -193,12 +197,18 @@ function registerVoiceConversationIpc({
     configuredKey = null;
     configuring = null;
     if (!session) return;
+    const endedSessionId = session.id;
     // Mic frames would otherwise go nowhere while the renderer keeps listening.
     endSession();
     // Exit code 0 is our own shutdown (app quit), not a crash worth a notice, unless we
     // killed a hung worker: a kill can report 0 too (it always does on Windows).
     if (code !== 0 || killedForTimeout) {
-      send({ type: "error", stage: "worker", message: `voice worker exited (${code})` });
+      send({
+        type: "error",
+        stage: "worker",
+        sessionId: endedSessionId,
+        message: `voice worker exited (${code})`,
+      });
     }
   });
 
@@ -529,8 +539,9 @@ function registerVoiceConversationIpc({
     // A meeting recording takes the mic, and the assistant would answer the meeting.
     endSessionForMeeting() {
       if (!session) return;
+      const endedSessionId = session.id;
       endSession();
-      send({ type: "ended", reason: "meeting" });
+      send({ type: "ended", reason: "meeting", sessionId: endedSessionId });
     },
   };
 }

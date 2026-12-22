@@ -95,7 +95,10 @@ export async function startMicStream({
   try {
     await context.audioWorklet.addModule(url);
     source = context.createMediaStreamSource(stream);
-    node = new AudioWorkletNode(context, "voice-conversation-frames");
+    node = new AudioWorkletNode(context, "voice-conversation-frames", {
+      channelCount: 1,
+      channelCountMode: "explicit",
+    });
   } catch (error) {
     await release();
     throw error;

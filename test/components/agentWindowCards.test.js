@@ -2137,7 +2137,7 @@ async function callTurn(view, text, turn = {}) {
       dryRunWrites: false,
       joinedRequest: null,
       isCurrent: () => true,
-      heard: Promise.resolve(),
+      heard: Promise.resolve(true),
       ...turn,
     })
   );
@@ -2315,9 +2315,39 @@ test("a call types its answer only once its reply is heard", async (t) => {
   );
   await view.settle();
   assert.deepEqual(pastes, [], "held for the user's speech, the request may yet go on");
-  await React.act(async () => hear());
+  await React.act(async () => hear(true));
   await view.settle();
   assert.deepEqual(pastes, [["caret-1", "Thanks!"]]);
+});
+
+test("a call whose synthesis produces no audio never pastes into the focused field", async (t) => {
+  const view = await mountWindow(t);
+  const pastes = [];
+  const cancelled = [];
+  Object.assign(view.happyWindow.electronAPI, {
+    captureSelectedText: async () => ({ status: "editable", sessionId: "caret-silent" }),
+    pasteAtCapturedTarget: async (...args) => {
+      pastes.push(args);
+      return { success: true };
+    },
+    cancelSelectionEdit: async (id) => {
+      cancelled.push(id);
+    },
+  });
+  let hear;
+  await callTurn(view, "Write a thank-you note", {
+    heard: new Promise((resolve) => {
+      hear = resolve;
+    }),
+  });
+  const { onComplete } = globalThis.__chat.sentOptions[0];
+  await React.act(async () =>
+    onComplete({ assistantId: "a1", content: "Thanks!", onlyRead: true })
+  );
+  await React.act(async () => hear(false));
+  await view.settle();
+  assert.deepEqual(pastes, []);
+  assert.ok(cancelled.includes("caret-silent"));
 });
 
 for (const [kind, joinedRequest] of [
@@ -2343,7 +2373,7 @@ for (const [kind, joinedRequest] of [
         dryRunWrites: false,
         joinedRequest,
         isCurrent: () => true,
-        heard: Promise.resolve(),
+        heard: Promise.resolve(true),
       })
     );
     await view.settle();
@@ -3258,4 +3288,30 @@ test("minimizing a stopped call leaves the stopped call instead of stranding a d
   await view.settle();
   assert.doesNotMatch(view.host.textContent, /Back to typing/);
   assert.equal(view.layout(), "typing");
+});
+
+test("pointerdown on VoicePill does not dismiss compact VoiceCallSettings before click lands", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "pill" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  await React.act(async () => view.button("Settings").click());
+  await view.settle();
+  assert.ok(view.host.querySelector('[role="dialog"]'), "settings dialog opens");
+
+  // Pressing down on End call on the pill must keep settings mounted until click runs.
+  const endButton = view.button("End call");
+  await React.act(async () => {
+    endButton.dispatchEvent(new view.happyWindow.PointerEvent("pointerdown", { bubbles: true }));
+  });
+  assert.ok(view.host.querySelector('[role="dialog"]'), "settings stay open through pointerdown");
+});
+
+test("a refused spoken turn in a call surfaces a notice instead of vanishing silently", async (t) => {
+  const view = await mountWindow(t);
+  globalThis.__chat.sendResult = false;
+  const ended = await callTurn(view, "Do something while another window owns the chat");
+  assert.deepEqual(ended, ["refused"]);
+  assert.match(view.host.textContent, /wasn't sent/i);
 });

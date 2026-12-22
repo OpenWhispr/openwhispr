@@ -368,3 +368,28 @@ test("defaultDeps extractTarBz2 bridges createDownloadSignal.onAbort to systemTa
   await assert.rejects(downloading, /Download cancelled/);
   assert.equal(signal.onAbort, prevAbort, "previous onAbort handler is restored on cleanup");
 });
+
+test("downloadVoiceModels retries transient EBUSY on rename and sweeps stale scratch files", async (t) => {
+  const dir = tempDir(t);
+  // Seed a stale scratch archive from an earlier crashed download.
+  fs.writeFileSync(path.join(dir, "silero_vad.onnx.download.tmp"), "stale");
+  let renameAttempts = 0;
+  const origRenameSync = fs.renameSync;
+  fs.renameSync = function patchedRename(from, to) {
+    if (String(from).endsWith("silero_vad.onnx.download") && renameAttempts === 0) {
+      renameAttempts += 1;
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    }
+    return origRenameSync.call(fs, from, to);
+  };
+  t.after(() => {
+    fs.renameSync = origRenameSync;
+  });
+
+  const { deps } = fakeDeps(dir);
+  await downloadVoiceModels({ modelsDir: dir, deps });
+
+  assert.equal(renameAttempts, 1, "transient EBUSY was retried");
+  assert.equal(fs.existsSync(path.join(dir, "silero_vad.onnx.download.tmp")), false);
+  assert.equal(getVoiceModelStatus(dir).ready, true);
+});

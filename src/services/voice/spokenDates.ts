@@ -99,8 +99,10 @@ export function spellOutDates(text: string, language: SpokenLanguage): string {
         ) {
           return match;
         }
-        // The period stays only where it also ends the text.
-        return ABBREVIATIONS[abbreviation] + (period && !after.trim() ? "." : "");
+        // Keep the period when it ends the text or a sentence (before a capitalized non-date word).
+        const endsSentence =
+          !after.trim() || (/^\s+[A-Z]/.test(after) && !DATE_FOLLOWS.test(after));
+        return ABBREVIATIONS[abbreviation] + (period && endsSentence ? "." : "");
       }
     );
 }

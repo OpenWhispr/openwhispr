@@ -17,7 +17,11 @@ import {
   useSettingsStore,
 } from "../../stores/settingsStore";
 import { resolveAgentAccessRefusal } from "../../helpers/agentAccessPolicy";
-import { resolveDictationAgentInference } from "../../helpers/dictationAgentInference";
+import {
+  resolveChatStreamingInference,
+  resolveDictationAgentInference,
+} from "../../helpers/dictationAgentInference";
+import { providerSupportsImages } from "../../services/ai/inferenceProviders";
 import {
   CARDS_WITHOUT_DISMISS,
   answerWithText,
@@ -204,9 +208,16 @@ function replyToCard(card: PendingCard, text: string, take: ReplyTake): boolean 
 }
 
 async function captureRequestScreen(): Promise<ChatImageAttachment | null> {
-  if (!getSettings().voiceAgentScreenContext || !isScreenContextAllowed(usePolicyStore.getState()))
+  const settings = getSettings();
+  if (!settings.voiceAgentScreenContext || !isScreenContextAllowed(usePolicyStore.getState()))
     return null;
-  return captureScreenNow(isCloudDictationAgentMode() ? { preuploadCloud: true } : undefined);
+  const { config, attachScreenContext } = resolveChatStreamingInference(settings, {
+    inferenceScope: "dictationAgent",
+    hasScreenContext: true,
+    isProviderImageWired: providerSupportsImages,
+  });
+  const preuploadCloud = attachScreenContext && config.mode === "openwhispr";
+  return captureScreenNow(preuploadCloud ? { preuploadCloud: true } : undefined);
 }
 
 const releaseCapture = (sessionId: string | null | undefined) => {
@@ -321,6 +332,16 @@ export default function AgentWindow() {
     [approvals, interactions, noteApprovals, shown, skillApprovals]
   );
   const pendingCard = pendingCards[0] ?? null;
+  // Any open secret card—including a parallel or restored card—pauses voice call transcription.
+  const hasSecretCard = useMemo(
+    () =>
+      findPendingCards(shown, interactions, approvals, {
+        includeRestored: true,
+        skillApprovals,
+        noteApprovals,
+      }).some((card) => card.interaction === "apiKey"),
+    [approvals, interactions, noteApprovals, shown, skillApprovals]
+  );
   // What the composer answers: a restored question too, though nothing waits on it.
   const answerableCard = useMemo(
     () =>
@@ -604,6 +625,7 @@ export default function AgentWindow() {
           type: "submitted",
           typed,
           draft: current.draft,
+          preserveDraft: Boolean(extras?.continues),
           selectedContext: current.selectedContext,
           attachment: current.attachment,
         });
@@ -867,9 +889,12 @@ export default function AgentWindow() {
             ? {
                 plainTextResponse: true,
                 // Not awaited: the turn ends, and its last sentence is spoken, while the answer is typed.
-                // Typed once the reply is heard: never the first half of a request a pause cut.
+                // Typed once playback actually starts: never on a silent failure or cut-short first half.
                 onComplete: (result) =>
-                  void heard.then(() => deliverToCaret(caretSessionId, press, false)(result)),
+                  void heard.then((played) => {
+                    if (played) deliverToCaret(caretSessionId, press, false)(result);
+                    else if (caretDeliveryRef.current === caretSessionId) cancelCaretDelivery();
+                  }),
               }
             : {}),
           voice: {
@@ -885,7 +910,11 @@ export default function AgentWindow() {
           ? sendJoinedRef.current(joinedRequest, options)
           : sendRef.current(text, options));
         // Never sent: the engine never heard of it, so it never ends it.
-        if (!sent) speech.onEnd(isCurrent() ? "refused" : "stopped");
+        if (!sent) {
+          const stillCurrent = isCurrent();
+          speech.onEnd(stillCurrent ? "refused" : "stopped");
+          if (stillCurrent) dispatch({ type: "notice", notice: "chat.sendNotStarted" });
+        }
       } catch {
         speech.onEnd("error");
       }
@@ -899,6 +928,7 @@ export default function AgentWindow() {
     answersCard: (text) => {
       const card = pendingCardRef.current;
       if (card?.interaction !== "questions") return false;
+      if (useAgentInteractionStore.getState().entries[card.key]?.state !== "pending") return false;
       // The card moved on while the user spoke (a pick on it, or another card in
       // its place): the words were for the one before, so the one on screen is asked again.
       // Words that started before any question card appeared belong to barge-in, not the new card.
@@ -908,7 +938,8 @@ export default function AgentWindow() {
         dispatch({ type: "notice", notice: "agentWindow.notices.answerAgain" });
         return true;
       }
-      answerWithText(card.key, text, { append: true });
+      const applied = answerWithText(card.key, text, { append: true });
+      if (!applied) return false;
       // Moved on by this answer, not by the user: words already on their way go to the next question.
       if (spokenTo) callQuestionRef.current = { key: card.key, step: questionStep(card.key) };
       return true;
@@ -950,8 +981,8 @@ export default function AgentWindow() {
 
   // A card asking for a key: nothing said meanwhile is transcribed.
   useEffect(() => {
-    holdCallInput(pendingCard?.interaction === "apiKey");
-  }, [holdCallInput, pendingCard]);
+    holdCallInput(hasSecretCard);
+  }, [callSession, hasSecretCard, holdCallInput]);
 
   // A call says what the card its reply waits on asks: each question of a
   // stack aloud, as it comes up, and of any other card that it is on screen
@@ -964,12 +995,25 @@ export default function AgentWindow() {
   const cardAnnouncement = pendingCard ? `${pendingCard.id}:${pendingQuestion?.id ?? ""}` : null;
   const cardAwaitsSend = pendingCard?.interaction === null && pendingCard.key in approvals;
   const announcedCardRef = useRef<string | null>(null);
-  const { announce: announceCard } = voiceCall;
+  const { announce: announceCard, stopQuestionSpeech } = voiceCall;
   useEffect(() => {
-    if (!callActive || !cardAnnouncement || announcedCardRef.current === cardAnnouncement) return;
+    if (!callActive) {
+      announcedCardRef.current = null;
+      return;
+    }
+    if (announcedCardRef.current === cardAnnouncement) return;
+    stopQuestionSpeech?.();
     announcedCardRef.current = cardAnnouncement;
+    if (!cardAnnouncement) return;
     announceCard({ question: pendingQuestion, awaitsSend: cardAwaitsSend });
-  }, [announceCard, callActive, cardAnnouncement, cardAwaitsSend, pendingQuestion]);
+  }, [
+    announceCard,
+    callActive,
+    cardAnnouncement,
+    cardAwaitsSend,
+    pendingQuestion,
+    stopQuestionSpeech,
+  ]);
 
   // An answer card sent from the compact call stays above its pill through
   // Sending… and what came of it, as in the transcript, until the next turn
@@ -1185,6 +1229,7 @@ export default function AgentWindow() {
     // Only the pill that reads "Waiting for answer", or a notice, needs the wider window.
     wide:
       state.layout === "pill" &&
+      !state.call &&
       (state.notice !== null || (pendingCard !== null && !listening && !transcribing)),
   });
   // Main lets clicks through the empty part of a call's window (macOS): it hears whether
@@ -1671,9 +1716,10 @@ export default function AgentWindow() {
     (message: Message) => {
       if (refuseIfRestricted()) return;
       stopReading();
+      stopCallReply();
       regenerateReply(message);
     },
-    [refuseIfRestricted, regenerateReply, stopReading]
+    [refuseIfRestricted, regenerateReply, stopCallReply, stopReading]
   );
 
   const followUp = useCallback(
@@ -1683,8 +1729,9 @@ export default function AgentWindow() {
   );
 
   const continueTurn = useCallback(() => {
+    stopCallReply();
     submit(t("agentMode.turn.continueMessage"), true, { continues: true });
-  }, [submit, t]);
+  }, [stopCallReply, submit, t]);
 
   const switchChat = useCallback(
     (id: number) => {
@@ -1965,7 +2012,9 @@ export default function AgentWindow() {
       status={callStatus}
       notice={(callActive && callSession === "active") || state.call?.stopped ? notice : null}
       readLevel={voiceCall.readLevel}
-      waveformActive={callSession === "active" && (!voiceCall.micMuted || voiceCall.speaking)}
+      waveformActive={
+        callSession === "active" && ((!voiceCall.micMuted && !hasSecretCard) || voiceCall.speaking)
+      }
       micMuted={voiceCall.micMuted}
       sessionControl={voiceCall.speaking ? "stopReply" : "end"}
       settingsOpen={Boolean(state.call?.settings)}
@@ -2068,7 +2117,7 @@ export default function AgentWindow() {
               )
             }
           >
-            <CallCardContext.Provider value={state.call ? "transcript" : null}>
+            <CallCardContext.Provider value={callActive ? "transcript" : null}>
               <AgentMessageList
                 key={openedChat}
                 messages={refusal ? [] : shown}

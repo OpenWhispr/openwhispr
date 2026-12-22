@@ -20,7 +20,12 @@ export function normalizeVoiceCallLanguage(value: unknown): VoiceCallLanguage {
 /** A speed the stepper offers: a 0.25× step between 0.5× and 2×. */
 export function normalizeVoiceCallSpeed(value: unknown): number {
   const { min, max, step } = VOICE_CALL_SPEED;
-  const speed = Number(value);
+  const speed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : NaN;
   if (!Number.isFinite(speed)) return VOICE_CALL_SPEED.default;
   return Math.min(max, Math.max(min, Math.round(speed / step) * step));
 }

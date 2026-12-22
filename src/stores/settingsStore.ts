@@ -2507,8 +2507,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
 
   setVoiceAgentScreenContext: createBooleanSetter("voiceAgentScreenContext"),
   setVoiceCallVoice: createStringSetter("voiceCallVoice"),
-  setVoiceCallSpeed: (value: number) =>
-    createNumberSetter("voiceCallSpeed")(normalizeVoiceCallSpeed(value)),
+  setVoiceCallSpeed: (value: number) => {
+    const speed = normalizeVoiceCallSpeed(value);
+    if (isBrowser) localStorage.setItem("voiceCallSpeed", String(speed));
+    useSettingsStore.setState({ voiceCallSpeed: speed });
+  },
   setVoiceCallLanguage: createStringSetter("voiceCallLanguage"),
   setEmailDraftTarget: createStringSetter("emailDraftTarget"),
   setDefaultSummaryTemplateId: createStringSetter("defaultSummaryTemplateId"),

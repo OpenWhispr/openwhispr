@@ -326,10 +326,10 @@ export function commitQuestion(key: string, step: number): void {
  * With `append` (words said in a call), it goes after what a text or multiple
  * choice question already holds: the text begun on the card, the options picked.
  */
-export function answerWithText(key: string, text: string, { append = false } = {}): void {
+export function answerWithText(key: string, text: string, { append = false } = {}): boolean {
   const card = pendingQuestions(key);
   const said = text.trim();
-  if (!card || !said) return;
+  if (!card || !said) return false;
   const { entry, questions } = card;
   const question = questions[entry.step];
   const held =
@@ -348,6 +348,7 @@ export function answerWithText(key: string, text: string, { append = false } = {
     patchEntry(key, { draft, typedAnswers: { ...entry.typedAnswers, [question.id]: answer } });
   }
   commitQuestion(key, entry.step);
+  return true;
 }
 
 export function cancelInteraction(key: string): void {

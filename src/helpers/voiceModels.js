@@ -147,6 +147,22 @@ function removeBestEffort(target, logger) {
 // in place: a crash mid-write would leave every file present and one truncated
 // (reported ready, then the worker fails), and a status check during
 // extraction could see it ready early. Extract beside the target, verify, then
+const RENAME_RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const RENAME_MAX_ATTEMPTS = 8;
+const RENAME_RETRY_DELAY_MS = 50;
+
+async function renameWithRetry(from, to) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (error) {
+      if (!RENAME_RETRY_CODES.has(error?.code) || attempt >= RENAME_MAX_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_DELAY_MS));
+    }
+  }
+}
+
 // swap the whole directory in with one rename.
 async function extractArchiveModel(
   model,
@@ -171,22 +187,31 @@ async function extractArchiveModel(
     const targetDir = path.join(modelsDir, model.target);
     if (fs.existsSync(targetDir)) {
       // An incomplete earlier copy; moved into staging so the cleanup drops it.
-      fs.renameSync(targetDir, path.join(stagingDir, "previous"));
+      await renameWithRetry(targetDir, path.join(stagingDir, "previous"));
     }
-    fs.renameSync(path.join(stagingDir, model.target), targetDir);
+    await renameWithRetry(path.join(stagingDir, model.target), targetDir);
   } finally {
     removeBestEffort(stagingDir, logger);
   }
 }
 
-// A crash skips the cleanup above, so clear staging whose process is gone.
-// Staging owned by a live process (a second instance, or the dev download
-// script beside the app) may still be mid-extraction.
+// A crash skips the cleanup above, so clear staging whose process is gone, plus
+// leftover download/archive scratch files from interrupted runs.
 function removeStaleStaging(modelsDir, logger) {
   const prefixes = VOICE_MODELS.filter((model) => model.archive).map(stagingPrefix);
+  const scratchFiles = new Set(
+    VOICE_MODELS.flatMap((model) =>
+      model.archive
+        ? [`${model.target}.tar.bz2`, `${model.target}.tar.bz2.tmp`]
+        : [`${model.target}.download`, `${model.target}.download.tmp`]
+    )
+  );
   for (const name of fs.readdirSync(modelsDir)) {
     const prefix = prefixes.find((candidate) => name.startsWith(candidate));
-    if (prefix && !isProcessAlive(Number.parseInt(name.slice(prefix.length), 10))) {
+    if (
+      (prefix && !isProcessAlive(Number.parseInt(name.slice(prefix.length), 10))) ||
+      scratchFiles.has(name)
+    ) {
       removeBestEffort(path.join(modelsDir, name), logger);
     }
   }
@@ -231,7 +256,7 @@ async function downloadVoiceModels({
       if (model.archive) {
         await extractArchiveModel(model, dest, modelsDir, { extractTarBz2, signal, logger });
       } else {
-        fs.renameSync(dest, path.join(modelsDir, model.target));
+        await renameWithRetry(dest, path.join(modelsDir, model.target));
       }
     } finally {
       removeBestEffort(dest, logger);

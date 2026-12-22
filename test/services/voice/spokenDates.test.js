@@ -15,6 +15,7 @@ test("an English reply's short month and weekday names are said in full", async 
   assert.equal(said("Lunch is Thu, Jan 8 at noon."), "Lunch is Thursday, January 8 at noon.");
   assert.equal(said("Your flight is on Dec 24th."), "Your flight is on December 24th.");
   assert.equal(said("You're free all of Nov."), "You're free all of November.");
+  assert.equal(said("It's in Nov. Let's check."), "It's in November. Let's check.");
 });
 
 test("a name or word that is also a date abbreviation is spelled out only beside a date", async () => {

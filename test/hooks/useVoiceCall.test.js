@@ -651,8 +651,8 @@ test("a reply held for the user's speech isn't heard until it plays again", asyn
   await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 200 }));
   await say("Write a thank-you note to my team", 100);
   let heard = false;
-  void lastTurn().heard.then(() => {
-    heard = true;
+  void lastTurn().heard.then((played) => {
+    heard = played;
   });
   await act(() => lastTurn().speech.onText("Thanks for everything, team. "));
   await hear();
@@ -670,8 +670,8 @@ test("a reply a joined request replaced is never heard", async (t) => {
   await say("Write a thank-you note", 100);
   const half = lastTurn();
   let halfHeard = false;
-  void half.heard.then(() => {
-    halfHeard = true;
+  void half.heard.then((played) => {
+    halfHeard = played;
   });
   await act(() => half.speech.onText("Thanks for everything. "));
   await hear();
@@ -680,8 +680,8 @@ test("a reply a joined request replaced is never heard", async (t) => {
   const whole = lastTurn();
   assert.equal(whole.joinedRequest, "Write a thank-you note to my team.");
   let wholeHeard = false;
-  void whole.heard.then(() => {
-    wholeHeard = true;
+  void whole.heard.then((played) => {
+    wholeHeard = played;
   });
   await act(() => whole.speech.onText("Thank you, team. "));
   await hear();
@@ -765,13 +765,15 @@ test("a card asking for a secret pauses input without turning the microphone off
 test("a worker crash, a meeting or a long quiet ends the call and says why", async (t) => {
   const { hook, calls, act, events, startListening } = await mountVoiceCall(t);
   await startListening();
-  await act(() => events.emit({ type: "error", stage: "worker", message: "exited (134)" }));
+  await act(() =>
+    events.emit({ type: "error", stage: "worker", sessionId: 7, message: "exited (134)" })
+  );
   assert.equal(hook.current.session, "off");
   assert.equal(calls.micStops, 1);
   assert.equal(calls.voiceStates.at(-1)[0], "idle");
 
   await startListening();
-  await act(() => events.emit({ type: "ended", reason: "meeting" }));
+  await act(() => events.emit({ type: "ended", reason: "meeting", sessionId: 7 }));
   assert.deepEqual(calls.ended, ["worker", "meeting"]);
 });
 
@@ -1204,8 +1206,8 @@ test("a reply with nothing to hear waits while the user is talking, so their wor
   await say("Write a haiku about", 100);
   const first = lastTurn();
   let heard = false;
-  void first.heard.then(() => {
-    heard = true;
+  void first.heard.then((played) => {
+    heard = played;
   });
   await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 200 }));
   // Its speech produced no audio (synthesis failed), and the turn ended.
@@ -1218,24 +1220,27 @@ test("a reply with nothing to hear waits while the user is talking, so their wor
   assert.equal(heard, false, "a replaced reply is never typed at the cursor");
 });
 
-test("a silent reply held for a noise finishes once the noise is heard as one", async (t) => {
-  const { act, events, startListening, say, lastTurn } = await mountVoiceCall(t);
+test("a silent reply held for a noise finishes without authorizing auto-paste", async (t) => {
+  const { calls, act, events, startListening, say, lastTurn } = await mountVoiceCall(t);
   await startListening();
   await say("Write a haiku", 100);
   const first = lastTurn();
-  let heard = false;
-  void first.heard.then(() => {
-    heard = true;
+  let heardResult = null;
+  void first.heard.then((played) => {
+    heardResult = played;
   });
   await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 200 }));
   await act(() => first.speech.onText("Leaves drift down. "));
   await act(() => first.speech.onEnd("complete"));
+  assert.equal(heardResult, null, "still held until the user's speech settles");
 
   await say("Ha.", 300);
-  assert.equal(heard, true);
+  assert.equal(heardResult, false, "zero audio played, so auto-paste is not authorized");
+  await say("Thanks.", 400);
+  assert.equal(calls.turns.length, 2, "the silent turn finished cleanly");
 });
 
-test("a reply cut off mid-synthesis doesn't keep the next turn from finishing", async (t) => {
+test("a reply cut off mid-synthesis doesn't block the next turn even while old synthesis drains", async (t) => {
   const { calls, pending, state, act, events, startListening, say, lastTurn } =
     await mountVoiceCall(t);
   await startListening();
@@ -1245,19 +1250,25 @@ test("a reply cut off mid-synthesis doesn't keep the next turn from finishing", 
   await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 200 }));
   await say("what time is it in Tokyo", 300);
   const second = lastTurn();
-  let heard = false;
-  void second.heard.then(() => {
-    heard = true;
+  let secondHeard = null;
+  void second.heard.then((played) => {
+    secondHeard = played;
   });
   // The next turn fails before it says anything, while the first reply still synthesizes.
   await act(() => second.speech.onEnd("error"));
+  assert.equal(
+    secondHeard,
+    false,
+    "the failed turn settles immediately without waiting on stale TTS"
+  );
+  // Even BEFORE the old synthesis settles, the next spoken word starts a fresh turn
+  // (neither dropped as a backchannel nor joined onto the failed turn).
+  await say("Thanks.", 400);
+  assert.equal(calls.turns.length, 3);
+  assert.equal(lastTurn().joinedRequest, null);
   await act(() => {
     for (const next of pending.speak) next.resolve();
   });
-
-  assert.equal(heard, true, "the failed turn finished once the old speech settled");
-  await say("Thanks.", 400);
-  assert.equal(calls.turns.length, 3, "a word said next is a request, not talk over a reply");
 });
 
 test("end clears a setup failure even when no call session is active", async (t) => {
@@ -1384,4 +1395,80 @@ test("a failed start awaiting stop teardown never clobbers a call started immedi
   await act(() => resolveStop?.());
   assert.equal(hook.current.session, "active");
   assert.equal(hook.current.failure, null);
+});
+
+test("a pre-reply tool filler in Auto mode does not lock a non-English answer to English", async (t) => {
+  const { calls, act, startListening, say, lastTurn } = await mountVoiceCall(t, {
+    settings: { voiceCallLanguage: "auto", uiLanguage: "en" },
+  });
+  await startListening();
+  await say("Agenda", 100);
+  const turn = lastTurn();
+
+  await act(() => turn.speech.onToolCalls(["search_calendar"]));
+  assert.equal(calls.spoken.at(-1).profile.language, "en");
+
+  await act(() => turn.speech.onText("Tienes dos reuniones hoy por la tarde. "));
+  assert.equal(calls.spoken.at(-1).profile.language, "es");
+});
+
+test("stale worker/meeting events and stale setLanguage failures from Call 1 cannot touch Call 2", async (t) => {
+  let rejectLang;
+  const { hook, calls, pending, state, act, events, begin, openMic, startListening } =
+    await mountVoiceCall(t, { settings: { voiceCallLanguage: "en" } });
+  await startListening();
+  state.languageHeard = () => new Promise((resolve) => (rejectLang = resolve));
+
+  // Switch language during Call 1 (session 7), then end Call 1 and start Call 2 (session 8).
+  await act(() => globalThis.__voiceCall.setLanguage("hi"));
+  await act(() => hook.current.end());
+  state.languageHeard = () => true;
+  await begin();
+  await act(() => pending.readiness.at(-1).resolve({ ready: true }));
+  await act(() => pending.start.at(-1).resolve({ sessionId: 8, sampleRate: 44100 }));
+  await act(() => pending.mic.at(-1).resolve(openMic()));
+  assert.equal(hook.current.session, "active");
+
+  // Call 1's refused setLanguage resolves after Call 2 started — must not revert Call 2's setting.
+  await act(() => rejectLang(false));
+  assert.equal(globalThis.__voiceCall.settings.voiceCallLanguage, "hi");
+
+  // Late worker crash and meeting ended events from Call 1 (session 7) must not kill Call 2 (session 8).
+  await act(() =>
+    events.emit({ type: "error", stage: "worker", sessionId: 7, message: "exited (1)" })
+  );
+  await act(() => events.emit({ type: "ended", reason: "meeting", sessionId: 7 }));
+  assert.equal(hook.current.session, "active");
+  assert.deepEqual(calls.ended, []);
+});
+
+test("input held for a secret card persists across call start so pauseInput runs once sessionId arrives", async (t) => {
+  const { hook, calls, pending, act, begin, openMic } = await mountVoiceCall(t);
+  await act(() => hook.current.setInputHeld(true));
+  await begin();
+  await act(() => pending.readiness[0].resolve({ ready: true }));
+  await act(() => pending.start[0].resolve({ sessionId: 7, sampleRate: 44100 }));
+  await act(() => pending.mic[0].resolve(openMic()));
+
+  assert.deepEqual(calls.paused.at(-1), [7, true]);
+});
+
+test("stopQuestionSpeech silences an active question read-out without disturbing normal replies", async (t) => {
+  const { hook, calls, act, startListening, say, lastTurn } = await mountVoiceCall(t);
+  await startListening();
+  await say("schedule something", 100);
+  await act(() =>
+    hook.current.announce({
+      question: { id: "q1", kind: "text", prompt: "What day?" },
+    })
+  );
+  const cancelledBefore = calls.cancelledSpeech.length;
+  await act(() => hook.current.stopQuestionSpeech());
+  assert.equal(calls.cancelledSpeech.length, cancelledBefore + 1);
+
+  // Normal reply text clears askingRef, so stopQuestionSpeech is a no-op during normal speech.
+  await act(() => lastTurn().speech.onText("Booked for tomorrow. "));
+  const cancelledAfterReply = calls.cancelledSpeech.length;
+  await act(() => hook.current.stopQuestionSpeech());
+  assert.equal(calls.cancelledSpeech.length, cancelledAfterReply);
 });

@@ -60,7 +60,12 @@ function buildVoiceWorkerConfig({ modelPaths }) {
  * change never splices two voices or rates into one answer.
  */
 function toSpeechProfile({ voice, speed, language } = {}) {
-  const rate = Number(speed);
+  const rate =
+    typeof speed === "number"
+      ? speed
+      : typeof speed === "string" && speed.trim() !== ""
+        ? Number(speed)
+        : NaN;
   const steps = Number.isFinite(rate) ? Math.round(rate / SPEECH_RATE.step) * SPEECH_RATE.step : 1;
   return {
     sid: VOICE_SPEAKER_IDS[voice] ?? VOICE_SPEAKER_IDS[DEFAULT_VOICE],
@@ -99,8 +104,13 @@ function resolveCallRecognizer(
     return {
       engine: "parakeet",
       model: parakeet.id,
-      // Cohere starts its server for one language; the others detect it.
-      language: parakeet.modelType === "cohere-transcribe" ? language : undefined,
+      // Cohere v1 starts its server for one language; Cohere v2 supports auto but
+      // benefits from the explicit language prompt when a fixed language is selected.
+      language:
+        parakeet.modelType === "cohere-transcribe" ||
+        (parakeet.modelType === "cohere-transcribe-v2" && language !== "auto")
+          ? language
+          : undefined,
     };
   }
   if (language === "auto") return null;

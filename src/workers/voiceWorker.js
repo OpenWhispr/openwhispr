@@ -370,6 +370,17 @@ if (!process.parentPort) {
   process.exit(1);
 }
 
+process.on("uncaughtException", (error) => {
+  log("error", "uncaught exception", { error: error?.stack || error?.message || String(error) });
+  process.exit(1);
+});
+
+process.on("unhandledRejection", (reason) => {
+  log("error", "unhandled rejection", {
+    error: reason instanceof Error ? reason.stack || reason.message : String(reason),
+  });
+});
+
 process.parentPort.once("message", ({ ports }) => {
   port = ports[0];
   port.on("message", (event) => {

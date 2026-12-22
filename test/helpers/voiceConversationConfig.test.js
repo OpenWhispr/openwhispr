@@ -133,6 +133,37 @@ test("a speech profile maps the voice to its speaker and keeps rate and language
     lang: "en",
   });
   assert.deepEqual(toSpeechProfile({ speed: "fast" }), { sid: 5, speed: 1, lang: "en" });
+  assert.deepEqual(toSpeechProfile({ speed: "" }), { sid: 5, speed: 1, lang: "en" });
+  assert.deepEqual(toSpeechProfile({ speed: null }), { sid: 5, speed: 1, lang: "en" });
+});
+
+test("cohere-transcribe-v2 receives explicit language when a fixed language is selected", () => {
+  const models = [
+    {
+      id: "cohere-transcribe-2.0",
+      modelType: "cohere-transcribe-v2",
+      supportedLanguages: ["en", "es", "fr", "de"],
+    },
+  ];
+  const fixed = resolveCallRecognizer("es", {
+    parakeetModels: models,
+    isParakeetDownloaded: () => true,
+    whisperModels: [],
+    isWhisperDownloaded: () => false,
+  });
+  assert.deepEqual(fixed, { engine: "parakeet", model: "cohere-transcribe-2.0", language: "es" });
+
+  const auto = resolveCallRecognizer("auto", {
+    parakeetModels: models,
+    isParakeetDownloaded: () => true,
+    whisperModels: [],
+    isWhisperDownloaded: () => false,
+  });
+  assert.deepEqual(auto, {
+    engine: "parakeet",
+    model: "cohere-transcribe-2.0",
+    language: undefined,
+  });
 });
 
 test("the worker's endpointer commits a Smart Turn endpoint only above 0.8", () => {

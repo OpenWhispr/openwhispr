@@ -402,12 +402,18 @@ export function AgentMessageList({
     if (!node) return;
     const measure = () => {
       viewportHeightRef.current = node.clientHeight;
+      if (backToLatest) {
+        setAwayFromBottom(
+          node.scrollHeight - node.scrollTop - node.clientHeight > AWAY_FROM_BOTTOM_PX
+        );
+      }
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
+    if (node.firstElementChild) observer.observe(node.firstElementChild);
     return () => observer.disconnect();
-  }, [scrollRef]);
+  }, [backToLatest, scrollRef]);
 
   useEffect(() => {
     const update = () => setSelection(readSelection(scrollRef.current));

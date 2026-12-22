@@ -109,7 +109,7 @@ function LanguagePicker({ menuRef }: { menuRef: Ref<HTMLDivElement> }) {
         side="top"
         sideOffset={MENU_OFFSET}
         collisionPadding={8}
-        className="max-h-[var(--radix-popover-content-available-height)] w-[220px] min-w-0 overflow-y-auto rounded-xl p-1.5"
+        className="max-h-[var(--radix-popover-content-available-height)] w-[220px] min-w-0 overflow-y-auto rounded-xl p-1.5 agent:dark:bg-surface-secondary"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
         <label className="mb-1 flex h-8 items-center gap-2 rounded-lg bg-text-primary/4 px-2.5 text-secondary">
@@ -204,7 +204,11 @@ export function VoiceCallSettings({ onClose }: { onClose: () => void }) {
       const target = event.target as HTMLElement | null;
       if (!target) return;
       if (panelRef.current?.contains(target)) return;
-      if (target.closest("[data-radix-popper-content-wrapper], [data-voice-settings-trigger]"))
+      if (
+        target.closest(
+          "[data-radix-popper-content-wrapper], [data-voice-settings-trigger], [data-voice-pill]"
+        )
+      )
         return;
       onCloseRef.current();
     };

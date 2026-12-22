@@ -441,6 +441,27 @@ test("a call starts in the chat on screen and ends back where it came from", asy
   assert.equal(state.call, null);
   assert.equal(`${state.layout}/${state.input}`, "modal/keyboard");
   assert.equal(state.draft, "Unsent words");
+
+  // Starting from modal, minimizing, and ending returns to typing/keyboard (never pill/keyboard).
+  state = agentWindowReducer(modal, { type: "startCall" });
+  state = agentWindowReducer(state, { type: "callSettings", open: true });
+  state = agentWindowReducer(state, { type: "collapse", pending: false });
+  state = agentWindowReducer(state, { type: "expand" });
+  assert.equal(state.call.settings, false, "expanding closes compact call settings");
+  state = agentWindowReducer(state, { type: "collapse", pending: false });
+  state = agentWindowReducer(state, { type: "endCall" });
+  assert.equal(`${state.layout}/${state.input}`, "typing/keyboard");
+
+  // Continue preserves an unsent draft waiting in the composer.
+  const continued = agentWindowReducer(typing, {
+    type: "submitted",
+    typed: true,
+    draft: "Unsent words",
+    preserveDraft: true,
+    selectedContext: null,
+    attachment: null,
+  });
+  assert.equal(continued.draft, "Unsent words");
 });
 
 test("the compact call shows what is above its pill; cards never reroute it", async () => {

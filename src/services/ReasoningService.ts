@@ -1736,6 +1736,38 @@ class ReasoningService extends BaseReasoningService {
     }
   }
 
+  async askAboutScreenWithModel(
+    question: string,
+    screenContext: { data: string; mediaType: string },
+    systemPrompt: string,
+    model: string,
+    config: ReasoningConfig,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const messages = [
+      { role: "system", content: systemPrompt },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: question },
+          { type: "image", image: screenContext.data, mediaType: screenContext.mediaType },
+        ],
+      },
+    ];
+    let answer = "";
+    for await (const chunk of this.processTextStreamingAI(
+      messages,
+      model,
+      config.provider || "",
+      { ...config, systemPrompt },
+      undefined,
+      signal
+    )) {
+      if (chunk.type === "content") answer += chunk.text;
+    }
+    return answer;
+  }
+
   async *processTextStreamingCloud(
     messages: Array<{ role: string; content: string | Array<unknown> }>,
     config: {

@@ -54,10 +54,10 @@ export interface VoiceCallTurn {
   /** False once the turn was dropped (talked over, stopped, the call ended): don't send it. */
   isCurrent: () => boolean;
   /**
-   * Settles once some of the reply was heard, or it ended with nothing to hear: from
-   * then on nothing said is joined onto this request. A reply dropped first never settles it.
+   * Resolves true once playback of the reply actually starts, or false if the reply
+   * finished or was dropped without ever playing audio (e.g. TTS failed or barge-in).
    */
-  heard: Promise<void>;
+  heard: Promise<boolean>;
 }
 
 interface UseVoiceCallOptions {
@@ -176,8 +176,8 @@ export function useVoiceCall({
   const speechIdRef = useRef<string | null>(null);
   // Whether any of the reply being worked on was heard yet.
   const replyHeardRef = useRef(false);
-  // Settles the latest turn's `heard`.
-  const resolveHeardRef = useRef(() => {});
+  // Settles the latest turn's `heard` (true once playback begins, false if it ends unheard).
+  const resolveHeardRef = useRef<(played: boolean) => void>(() => {});
   // When the user last started speaking, on main's clock (as a transcript's endedAt).
   const lastSpeechStartAtRef = useRef(0);
   const profileRef = useRef<VoiceSpeechProfile | null>(null);
@@ -323,7 +323,10 @@ export function useVoiceCall({
     if (heldForSpeechRef.current && !replyHeardRef.current) return;
     utteranceRef.current = null;
     speechIdRef.current = null;
-    resolveHeardRef.current();
+    pendingSpeaksRef.current = 0;
+    const resolveHeard = resolveHeardRef.current;
+    resolveHeardRef.current = () => {};
+    resolveHeard(replyHeardRef.current);
     if (heldForSpeechRef.current) {
       holdForSpeech(false);
       playerRef.current?.resume();
@@ -333,11 +336,13 @@ export function useVoiceCall({
   }, [holdForSpeech, logTurn]);
 
   const speakChunk = useCallback(
-    (text: string) => {
+    (text: string, { lockProfile = true }: { lockProfile?: boolean } = {}) => {
       const speechId = speechIdRef.current;
       if (!utteranceRef.current || !speechId || !api) return;
-      // The first chunk fixes the voice, rate and language for the whole answer.
-      profileRef.current ??= speechProfile(spokenLanguageFor(text));
+      // The first reply chunk fixes the voice, rate and language for the whole answer.
+      // Pre-reply tool fillers in Auto mode avoid locking before the model's real text arrives.
+      const profile = profileRef.current ?? speechProfile(spokenLanguageFor(text));
+      if (lockProfile && !profileRef.current) profileRef.current = profile;
       const turn = turnRef.current;
       if (turn) {
         turn.firstChunkSentAt ??= Date.now();
@@ -350,8 +355,8 @@ export function useVoiceCall({
       void api
         .speak({
           utteranceId: speechId,
-          text: spellOutDates(text, profileRef.current.language),
-          profile: profileRef.current,
+          text: spellOutDates(text, profile.language),
+          profile,
         })
         .then((result) => {
           if (chunkIndex === 0 && turn && turnRef.current === turn) {
@@ -363,8 +368,8 @@ export function useVoiceCall({
           logger.warn("Voice call TTS failed", { error: error.message }, "voice-call");
         })
         .finally(() => {
-          pendingSpeaksRef.current -= 1;
-          // Also for an earlier reply's chunk: the current reply may have been waiting on it.
+          if (speechIdRef.current !== speechId) return;
+          pendingSpeaksRef.current = Math.max(0, pendingSpeaksRef.current - 1);
           if (pendingSpeaksRef.current === 0 && !playerRef.current?.isPlaying()) setSpeaking(false);
           finishUtteranceIfDrained();
         });
@@ -408,6 +413,10 @@ export function useVoiceCall({
       const speechId = speechIdRef.current ?? utteranceId;
       utteranceRef.current = null;
       speechIdRef.current = null;
+      pendingSpeaksRef.current = 0;
+      const resolveHeard = resolveHeardRef.current;
+      resolveHeardRef.current = () => {};
+      resolveHeard(false);
       holdForSpeech(false);
       heldChunksRef.current = null;
       chunker.reset();
@@ -465,7 +474,9 @@ export function useVoiceCall({
           const pending = chunker.flush();
           for (const chunk of pending) offerChunk(chunk);
           if (pending.length === 0 && chunkIndexRef.current === 0 && !heldChunksRef.current) {
-            speakChunk(toolFiller(toolNames, spokenLanguageFor(answerRef.current)));
+            speakChunk(toolFiller(toolNames, spokenLanguageFor(answerRef.current)), {
+              lockProfile: getSettings().voiceCallLanguage !== "auto",
+            });
           }
         },
         onEnd: (outcome) => {
@@ -504,7 +515,9 @@ export function useVoiceCall({
     playerRef.current?.resume();
     if (playerRef.current?.isPlaying()) {
       replyHeardRef.current = true;
-      resolveHeardRef.current();
+      const resolveHeard = resolveHeardRef.current;
+      resolveHeardRef.current = () => {};
+      resolveHeard(true);
     }
     finishUtteranceIfDrained();
   }, [finishUtteranceIfDrained, holdForSpeech]);
@@ -548,7 +561,6 @@ export function useVoiceCall({
     releaseVoiceState();
     harnessRef.current = false;
     micMutedRef.current = false;
-    inputHeldRef.current = false;
     setMicMutedState(false);
     setSpeaking(false);
     setSession("off");
@@ -673,11 +685,19 @@ export function useVoiceCall({
   const stopSpeech = useCallback(() => {
     const previous = speechIdRef.current;
     if (utteranceRef.current) speechIdRef.current = crypto.randomUUID();
+    pendingSpeaksRef.current = 0;
     holdForSpeech(false);
     playerRef.current?.flush();
     setSpeaking(false);
     if (previous) void api?.cancelSpeech(previous).catch(() => {});
   }, [api, holdForSpeech]);
+
+  /** Stops an ongoing question read-out if the user answered or dismissed the card directly. */
+  const stopQuestionSpeech = useCallback(() => {
+    if (!askingRef.current) return;
+    askingRef.current = false;
+    stopSpeech();
+  }, [stopSpeech]);
 
   /**
    * Says what the card the reply waits on asks (a question and its options), or
@@ -759,8 +779,9 @@ export function useVoiceCall({
         const utteranceId = crypto.randomUUID();
         utteranceRef.current = utteranceId;
         speechIdRef.current = utteranceId;
+        pendingSpeaksRef.current = 0;
         replyHeardRef.current = false;
-        const heard = new Promise<void>((resolve) => {
+        const heard = new Promise<boolean>((resolve) => {
           resolveHeardRef.current = resolve;
         });
         // The user is talking again already: the reply waits on what they say.
@@ -814,7 +835,9 @@ export function useVoiceCall({
         }
         if (!heldForSpeechRef.current) {
           replyHeardRef.current = true;
-          resolveHeardRef.current();
+          const resolveHeard = resolveHeardRef.current;
+          resolveHeardRef.current = () => {};
+          resolveHeard(true);
         }
         playerRef.current?.enqueue(event.samples);
       } else if (event.type === "error") {
@@ -885,9 +908,14 @@ export function useVoiceCall({
       try {
         // The call holds the mic like a take does, so dictation can't start under it.
         const admitted = await window.electronAPI?.agentWindowSetVoiceState?.("recording", attempt);
-        if (admitted === true) attemptRef.current = attempt;
-        if (isStale()) return abandon();
+        if (isStale()) {
+          if (admitted === true) {
+            void window.electronAPI?.agentWindowSetVoiceState?.("idle", attempt).catch(() => {});
+          }
+          return abandon();
+        }
         if (admitted !== true) return refuse({ ready: false, reason: "mic-busy" });
+        attemptRef.current = attempt;
 
         const settings = getSettings();
         const language = harness ? "en" : settings.voiceCallLanguage;
@@ -918,6 +946,25 @@ export function useVoiceCall({
         sessionId = info.sessionId;
         if (isStale()) return abandon();
         sessionIdRef.current = sessionId;
+        if (inputHeldRef.current) pauseInput(true);
+        const latestSettings = getSettings();
+        if (!harness && latestSettings.voiceCallLanguage !== language) {
+          const targetLanguage = latestSettings.voiceCallLanguage;
+          void api
+            .setLanguage(sessionId, {
+              language: targetLanguage,
+              ...recognizerPreferences(latestSettings),
+            })
+            .then((switched) => {
+              if (switched !== false || !activeRef.current || sessionIdRef.current !== sessionId) {
+                return;
+              }
+              if (getSettings().voiceCallLanguage !== targetLanguage) return;
+              revertedLanguageRef.current = language;
+              useSettingsStore.getState().setVoiceCallLanguage(language);
+            })
+            .catch(() => {});
+        }
         // end() closes this player if it lands while the mic is opening.
         playerRef.current = createPcmPlayer({
           // Supertonic synthesizes at 44.1 kHz.
@@ -996,7 +1043,15 @@ export function useVoiceCall({
         return refused;
       }
     },
-    [api, endOnItsOwn, finishUtteranceIfDrained, openMic, prepareLines, releaseVoiceState]
+    [
+      api,
+      endOnItsOwn,
+      finishUtteranceIfDrained,
+      openMic,
+      pauseInput,
+      prepareLines,
+      releaseVoiceState,
+    ]
   );
 
   // A different voice, rate or language makes every prepared line stale; the
@@ -1018,7 +1073,13 @@ export function useVoiceCall({
               .then((switched) => {
                 // No downloaded model hears it after all: unless another was picked
                 // meanwhile, the setting goes back to the language the call still hears.
-                if (switched !== false || !activeRef.current) return;
+                if (
+                  switched !== false ||
+                  !activeRef.current ||
+                  sessionIdRef.current !== sessionId
+                ) {
+                  return;
+                }
                 logger.warn("Voice call language not switched", { language }, "voice-call");
                 if (getSettings().voiceCallLanguage !== language) return;
                 revertedLanguageRef.current = previous.voiceCallLanguage;
@@ -1076,6 +1137,7 @@ export function useVoiceCall({
       end,
       stopReply,
       stopSpeech,
+      stopQuestionSpeech,
       announce,
       setMicMuted,
       setInputHeld,
@@ -1095,6 +1157,7 @@ export function useVoiceCall({
       start,
       stopReply,
       stopSpeech,
+      stopQuestionSpeech,
     ]
   );
 }

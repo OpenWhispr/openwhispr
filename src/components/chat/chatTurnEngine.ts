@@ -15,6 +15,7 @@ import {
 } from "../../models/ModelRegistry";
 import { providerSupportsImages } from "../../services/ai/inferenceProviders";
 import { getSettings, selectCalendarConnected, useSettingsStore } from "../../stores/settingsStore";
+import type { InferenceMode } from "../../types/electron";
 import {
   resolveChatStreamingInference,
   resolveDictationAgentVisionInference,
@@ -873,24 +874,41 @@ export function createChatTurnEngine(
           ? currentOpenNote
           : undefined;
       const policy = usePolicyStore.getState();
-      // A separate vision model takes the agent's screenshots; a look (or an access card)
-      // would hand the screen to this turn's model instead, so with one set the turn
-      // doesn't look, nor ask in place of looking.
-      const visionModelSet =
-        llmConfig.scope === "dictationAgent" &&
-        resolveDictationAgentVisionInference(settings, { isSignedIn: !!settings.isSignedIn })
-          .active;
+      // A separate vision model takes the agent's screenshots, so on-demand looks route
+      // through it (never the chat model or Cloud unless Cloud is the chosen vision target).
+      const visionOverride =
+        llmConfig.scope === "dictationAgent"
+          ? resolveDictationAgentVisionInference(settings, { isSignedIn: !!settings.isSignedIn })
+          : null;
+      const visionModelSet = Boolean(visionOverride?.active);
+      const visionOverrideIsCloud = visionModelSet && visionOverride?.mode === "openwhispr";
+      const visionOverrideCanSee =
+        visionModelSet &&
+        (visionOverrideIsCloud
+          ? !!settings.isSignedIn &&
+            isLlmSelectionAllowed(policy, {
+              mode: "openwhispr",
+              provider: "openwhispr",
+              model: "",
+            })
+          : providerSupportsImages(visionOverride?.config.provider) &&
+            isLlmSelectionAllowed(policy, {
+              mode: visionOverride!.mode as InferenceMode,
+              provider: visionOverride!.config.provider,
+              model: visionOverride!.model,
+            }));
       // A request that already carries a screenshot (taken at the press) has no need to look.
       const lookAtScreen =
         screenOnRequest &&
         supportsTools &&
         !requestedAttachment &&
-        !visionModelSet &&
         settings.voiceAgentScreenContext &&
         isScreenContextAllowed(policy) &&
-        (isCloudAgent ||
-          (providerSupportsImages(llmConfig.provider) &&
-            !!getCloudModel(llmConfig.model, llmConfig.provider)?.supportsVision));
+        (visionModelSet
+          ? visionOverrideCanSee
+          : isCloudAgent ||
+            (providerSupportsImages(llmConfig.provider) &&
+              !!getCloudModel(llmConfig.model, llmConfig.provider)?.supportsVision));
       const calendarConnected = selectCalendarConnected(settings);
       const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
       // Policy rules already gate hosted web search (including Anthropic-only
@@ -1010,15 +1028,33 @@ export function createChatTurnEngine(
                 const screen = await captureScreenNow({ atCursor: true });
                 return allowed() ? screen : null;
               },
-              describe: isCloudAgent
-                ? (question, screen, signal) =>
-                    ReasoningService.askAboutScreen(
-                      question,
-                      { data: screen.image, mediaType: screen.mediaType },
-                      LOOK_AT_SCREEN_PROMPT,
-                      signal
-                    )
-                : undefined,
+              describe: visionModelSet
+                ? visionOverrideIsCloud
+                  ? (question, screen, signal) =>
+                      ReasoningService.askAboutScreen(
+                        question,
+                        { data: screen.image, mediaType: screen.mediaType },
+                        LOOK_AT_SCREEN_PROMPT,
+                        signal
+                      )
+                  : (question, screen, signal) =>
+                      ReasoningService.askAboutScreenWithModel(
+                        question,
+                        { data: screen.image, mediaType: screen.mediaType },
+                        LOOK_AT_SCREEN_PROMPT,
+                        visionOverride!.model,
+                        visionOverride!.config,
+                        signal
+                      )
+                : isCloudAgent
+                  ? (question, screen, signal) =>
+                      ReasoningService.askAboutScreen(
+                        question,
+                        { data: screen.image, mediaType: screen.mediaType },
+                        LOOK_AT_SCREEN_PROMPT,
+                        signal
+                      )
+                  : undefined,
             })
           );
         }

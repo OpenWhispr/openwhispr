@@ -2589,11 +2589,14 @@ const LOOKING_SETTINGS = {
   voiceAgentScreenContext: true,
 };
 
-test("with a separate vision model set, a turn doesn't look at the screen with its own model", async (t) => {
+test("with a separate vision model set, look_at_screen routes to the vision model instead of Cloud or the chat model", async (t) => {
   const cloud = await renderChatStreaming(t, LOOKING_AGENT, { settings: LOOKING_SETTINGS });
   await cloud.captured.sendToAI("What's on my screen?", []);
   assert.equal(cloud.offeredTools[0].includes("look_at_screen"), true);
 
+  // Separate BYOK vision model over Cloud chat: look_at_screen is offered and routes to Gemini, never Cloud.
+  const visionCalls = [];
+  const cloudLooks = [];
   const withVision = await renderChatStreaming(t, LOOKING_AGENT, {
     settings: {
       ...LOOKING_SETTINGS,
@@ -2602,12 +2605,50 @@ test("with a separate vision model set, a turn doesn't look at the screen with i
       dictationAgentVisionProvider: "gemini",
       dictationAgentVisionModel: "gemini-3.6-flash",
     },
+    electronAPI: {
+      captureScreenContext: async () => ({ data: "IMG_DATA", mediaType: "image/jpeg" }),
+    },
   });
+  t.mock.method(withVision.reasoningService, "askAboutScreen", async (...args) => {
+    cloudLooks.push(args);
+    return "wrong cloud path";
+  });
+  t.mock.method(
+    withVision.reasoningService,
+    "askAboutScreenWithModel",
+    async (question, screen, _prompt, model, config) => {
+      visionCalls.push({ question, screen, model, provider: config.provider });
+      return "Terminal is open.";
+    }
+  );
+  let offeredWithVision = [];
+  withVision.reasoningService.processTextStreamingCloud.mock.mockImplementation(
+    (_messages, config) =>
+      (async function* () {
+        offeredWithVision = (config.tools ?? []).map((tool) => tool.name);
+        await config.executeToolCall(
+          "look_at_screen",
+          JSON.stringify({ question: "What app?" }),
+          "c1"
+        );
+        yield { type: "content", text: "You have Terminal open." };
+        yield { type: "done", finishReason: "stop" };
+      })()
+  );
   await withVision.captured.sendToAI("What's on my screen?", []);
-  assert.equal(withVision.offeredTools[0].includes("look_at_screen"), false);
+  assert.equal(offeredWithVision.includes("look_at_screen"), true);
+  assert.equal(
+    cloudLooks.length,
+    0,
+    "screenshot must never go to Cloud when separate BYOK vision is set"
+  );
+  assert.equal(visionCalls.length, 1);
+  assert.equal(visionCalls[0].provider, "gemini");
+  assert.equal(visionCalls[0].model, "gemini-3.6-flash");
+  assert.equal(visionCalls[0].screen.data, "IMG_DATA");
 
-  // On the user's own key, the access card would hand the screen to that model just the same.
-  const byok = await renderChatStreaming(
+  // If the separate vision model provider cannot see images, neither look_at_screen nor request_access is offered.
+  const nonImageVision = await renderChatStreaming(
     t,
     { ...LOOKING_AGENT, allowInteractions: true },
     {
@@ -2619,22 +2660,24 @@ test("with a separate vision model set, a turn doesn't look at the screen with i
         dictationAgentModel: "gpt-5-mini",
         useDictationAgentVisionModel: true,
         dictationAgentVisionMode: "providers",
-        dictationAgentVisionProvider: "gemini",
-        dictationAgentVisionModel: "gemini-3.6-flash",
+        dictationAgentVisionProvider: "groq",
+        dictationAgentVisionModel: "llama-3.3-70b-versatile",
       },
     }
   );
-  await byok.captured.sendToAI("What's on my screen?", []);
+  await nonImageVision.captured.sendToAI("What's on my screen?", []);
   assert.deepEqual(
-    byok.offeredTools[0].filter((name) => name === "look_at_screen" || name === "request_access"),
+    nonImageVision.offeredTools[0].filter(
+      (name) => name === "look_at_screen" || name === "request_access"
+    ),
     []
   );
 
   // Screen context off: the access card is offered as it always was.
-  const { useSettingsStore } = await byok.vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { useSettingsStore } = await nonImageVision.vite.ssrLoadModule("/stores/settingsStore.ts");
   useSettingsStore.setState({ voiceAgentScreenContext: false });
-  await byok.captured.sendToAI("What's on my screen?", []);
-  assert.equal(byok.offeredTools[1].includes("request_access"), true);
+  await nonImageVision.captured.sendToAI("What's on my screen?", []);
+  assert.equal(nonImageVision.offeredTools[1].includes("request_access"), true);
 });
 
 test("a look checks screen context again when it runs, and captures the cursor's display", async (t) => {

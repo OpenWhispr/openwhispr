@@ -69,6 +69,7 @@ export type AgentWindowAction =
       type: "submitted";
       typed: boolean;
       draft: string;
+      preserveDraft?: boolean;
       selectedContext: AgentSelectionContext | null;
       attachment: ChatImageAttachment | null;
     }
@@ -122,7 +123,11 @@ export function agentWindowReducer(
         notice: null,
       };
     case "expand":
-      return { ...state, layout: "modal" };
+      return {
+        ...state,
+        layout: "modal",
+        call: state.call ? { ...state.call, settings: false } : null,
+      };
     case "collapse":
       // A call's compact layout follows what shows above its pill (callCompact).
       // Minimizing a stopped call leaves the stopped call rather than stranding a dead pill.
@@ -184,7 +189,8 @@ export function agentWindowReducer(
       return {
         ...state,
         layout: action.typed ? "modal" : state.layout,
-        draft: action.typed && state.draft === action.draft ? "" : state.draft,
+        draft:
+          action.typed && !action.preserveDraft && state.draft === action.draft ? "" : state.draft,
         selectedContext:
           state.selectedContext === action.selectedContext ? null : state.selectedContext,
         attachment: state.attachment === action.attachment ? null : state.attachment,
@@ -228,7 +234,7 @@ export function agentWindowReducer(
         ...state,
         call: null,
         input,
-        layout: layout === "typing" ? "typing" : "pill",
+        layout: layout === "pill" ? "pill" : compactLayout(input),
       };
     }
     case "leaveCall":
@@ -239,7 +245,10 @@ export function agentWindowReducer(
             ...state,
             call: null,
             input: state.call.returnTo.input,
-            layout: state.call.returnTo.layout === "typing" ? "typing" : "pill",
+            layout:
+              state.call.returnTo.layout === "pill"
+                ? "pill"
+                : compactLayout(state.call.returnTo.input),
           };
     case "callSettings":
       return state.call ? { ...state, call: { ...state.call, settings: action.open } } : state;

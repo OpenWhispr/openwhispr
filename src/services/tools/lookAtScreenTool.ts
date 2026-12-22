@@ -19,12 +19,15 @@ export async function captureScreenNow(options?: {
   atCursor?: boolean;
   preuploadCloud?: boolean;
 }): Promise<ChatImageAttachment | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const image = await Promise.race([
       options !== undefined
         ? window.electronAPI?.captureScreenContext?.(options)
         : window.electronAPI?.captureScreenContext?.(),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), SCREEN_CAPTURE_WAIT_MS)),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), SCREEN_CAPTURE_WAIT_MS);
+      }),
     ]);
     return image
       ? {
@@ -35,6 +38,8 @@ export async function captureScreenNow(options?: {
       : null;
   } catch {
     return null;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 

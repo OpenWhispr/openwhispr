@@ -43,6 +43,10 @@ function useWorkingDots(active: boolean): number {
   const [dots, setDots] = useState(0);
   useEffect(() => {
     if (!active) return undefined;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setDots(WORKING_DOTS);
+      return () => setDots(0);
+    }
     const timer = setInterval(
       () => setDots((current) => (current + 1) % (WORKING_DOTS + 1)),
       WORKING_DOT_MS
@@ -174,7 +178,7 @@ export function VoicePill({
           aria-live="polite"
           title={glow ? undefined : label}
           className={cn(
-            "relative max-w-[150px] truncate text-[13px] text-primary/90",
+            "relative max-w-[138px] truncate text-[13px] text-primary/90",
             starting && "agent-shimmer-text",
             glow && "sr-only"
           )}

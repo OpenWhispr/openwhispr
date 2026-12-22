@@ -137,6 +137,7 @@ const downloadedParakeet = new Set(["parakeet-tdt-0.6b-v3", "parakeet-unified-en
 const downloadedWhisper = new Set(["base"]);
 // Models the organization's local-model policy refuses.
 const blockedModels = new Set();
+const unavailableParakeetModels = new Set();
 const localModelPolicy = {
   failure: (_scope, name) => (blockedModels.has(name) ? { code: "POLICY_MODEL_BLOCKED" } : null),
   resolve: async () => {},
@@ -145,6 +146,9 @@ let callWindow = null;
 const voiceConversation = registerVoiceConversationIpc({
   parakeetManager: {
     localModelPolicy,
+    serverManager: {
+      isAvailable: (_runtime, modelName) => !unavailableParakeetModels.has(modelName),
+    },
     isModelDownloaded: (name) => downloadedParakeet.has(name),
     startServer: async (model) => void startedServers.push(model),
     transcribeLocalParakeet: (_wav, options) =>
@@ -505,7 +509,10 @@ test("a meeting recording that starts ends the voice session and tells the rende
   voiceConversation.endSessionForMeeting();
 
   assert.equal(hearsMic(webContents), false);
-  assert.deepEqual(sentOfType(webContents, "ended"), [{ type: "ended", reason: "meeting" }]);
+  const ended = sentOfType(webContents, "ended");
+  assert.equal(ended.length, 1);
+  assert.equal(ended[0].reason, "meeting");
+  assert.equal(typeof ended[0].sessionId, "number");
   // With no session running it does nothing.
   voiceConversation.endSessionForMeeting();
   assert.equal(sentOfType(webContents, "ended").length, 1);
@@ -931,4 +938,33 @@ test("harness-enabled allows only the call window in unpackaged builds and refus
       for (const fn of fns) voiceWorker.on(name, fn);
     }
   }
+});
+
+test("recognizer selection skips a downloaded Parakeet model whose runtime is unavailable on this platform", async () => {
+  unavailableParakeetModels.add("parakeet-tdt-0.6b-v3");
+  unavailableParakeetModels.add("parakeet-unified-en-0.6b");
+  try {
+    const webContents = fakeRenderer();
+    const starting = start(webContents, {
+      language: "en",
+      preferredParakeet: "parakeet-tdt-0.6b-v3",
+      preferredWhisper: "base",
+    });
+    await settle();
+    voiceWorker.configure?.resolve();
+    const res = await starting;
+    assert.equal(startedServers.at(-1), "whisper:base");
+    await stop(res.sessionId);
+  } finally {
+    unavailableParakeetModels.clear();
+  }
+});
+
+test("a worker crash event carries the ended sessionId", async () => {
+  const webContents = await startSession();
+  voiceWorker.emit("exit", { code: 1, killedForTimeout: false });
+  const errors = sentOfType(webContents, "error");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].stage, "worker");
+  assert.equal(typeof errors[0].sessionId, "number");
 });
