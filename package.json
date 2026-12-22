@@ -197,7 +197,7 @@
     "agent-base": "^7.1.4",
     "ai": "^6.0.116",
     "better-auth": "1.7.31",
-    "better-sqlite3": "12.11.1",
+    "better-sqlite3": "13.2.0",
     "builder-util-runtime": "^9.7.0",
     "canvas-confetti": "^1.9.4",
     "class-variance-authority": "^0.7.1",
