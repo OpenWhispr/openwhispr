@@ -82,6 +82,9 @@ export interface UserConfig {
   noteChatEnabled?: boolean;
   dictationAgentName?: string;
   dictationAgentShareContext?: boolean;
+  // The voice assistant may look up the user's notes and calendar for what it writes. Unset is on;
+  // read it through dictationAgentUsesNotes, which also says where it can't apply.
+  dictationAgentUseNotes?: boolean;
 }
 
 export function inferenceToProcessingMode(mode: InferenceMode): ProcessingMode {

@@ -465,6 +465,51 @@ describe('clearKeyboardAgentJob', () => {
 // ─── writeKeyboardAgentResult ─────────────────────────────────────────────────
 
 describe('writeKeyboardAgentResult', () => {
+  const readStored = (): KeyboardAgentResult =>
+    JSON.parse(store.keyboard_agent_result) as KeyboardAgentResult;
+
+  it('writes what each version is, cut where the versions are', () => {
+    writeKeyboardAgentResult({
+      sessionId: 'sess-1',
+      jobId: 'job-1',
+      versions: ['v1', 'v2', 'v3', 'v4', 'v5', 'v6'],
+      dispositions: ['answer', 'draft', 'draft', 'draft', 'draft', 'answer'],
+      activeIndex: 5,
+    });
+
+    expect(readStored().versions).toEqual(['v2', 'v3', 'v4', 'v5', 'v6']);
+    expect(readStored().dispositions).toEqual(['draft', 'draft', 'draft', 'draft', 'answer']);
+  });
+
+  it('drops them with the versions the payload cap drops', () => {
+    writeKeyboardAgentResult({
+      sessionId: 'sess-1',
+      jobId: 'job-1',
+      versions: ['a'.repeat(12_000), 'b'.repeat(12_000), 'c'.repeat(12_000), 'short'],
+      dispositions: ['answer', 'draft', 'draft', 'answer'],
+      activeIndex: 3,
+    });
+
+    expect(readStored().dispositions).toHaveLength(readStored().versions.length);
+    expect(readStored().dispositions?.at(-1)).toBe('answer');
+    expect(readStored().versions.at(-1)).toBe('short');
+  });
+
+  it.each([
+    ['none are given', undefined],
+    ['they do not line up with the versions', ['answer' as const]],
+  ])('writes none when %s, so every version is a draft', (_label, dispositions) => {
+    writeKeyboardAgentResult({
+      sessionId: 'sess-1',
+      jobId: 'job-1',
+      versions: ['v1', 'v2'],
+      dispositions,
+      activeIndex: 1,
+    });
+
+    expect(readStored()).not.toHaveProperty('dispositions');
+  });
+
   it('writes a result with versions and stamps updatedAtMs', () => {
     const before = Date.now();
     writeKeyboardAgentResult({

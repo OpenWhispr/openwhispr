@@ -636,7 +636,11 @@ const formatCalendarDay = (day: Date, now: Date): string => {
 };
 
 const formatCalendarLine = ({ event, day, start, end }: CalendarEntry, now: Date): string => {
-  const summary = withoutFenceTags(event.summary ?? '').trim() || 'Untitled meeting';
+  // On one line: a summary with a line break of its own would read as further entries.
+  const summary =
+    withoutFenceTags(event.summary ?? '')
+      .replace(/\s+/g, ' ')
+      .trim() || 'Untitled meeting';
   if (event.allDay) return `- ${summary} · ${formatCalendarDay(day, now)} · all day`;
 
   const dayLabel = isSameLocalDay(day, now) ? '' : `${formatCalendarDay(day, now)} `;
@@ -847,7 +851,8 @@ const formatNotesSection = (
       included = `${truncateChatText(body, remaining - NOTE_CUT_MARKER.length).trimEnd()}${NOTE_CUT_MARKER}`;
     }
 
-    const title = note.title.trim() || 'Untitled';
+    // On one line: a title with a line break of its own would read as another note's heading.
+    const title = note.title.replace(/\s+/g, ' ').trim() || 'Untitled';
     blocks.push(
       `### ${withoutFenceTags(title)}${formatNoteDate(note, period !== undefined)}\n${included}`,
     );
@@ -858,6 +863,61 @@ const formatNotesSection = (
   const heading = formatNotesHeading(sources.length, period, followUp);
   const listed = blocks.length > 0 ? fenced('notes', blocks.join('\n\n')) : emptyText;
   return { section: `${heading}\n${listed}`, sources };
+};
+
+const formatChatNow = (now: Date): string =>
+  now.toLocaleString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+export interface UserContextInput {
+  notes: Note[];
+  calendar: ChatCalendar;
+  now: Date;
+  /** The search terms of the request the notes were found for. */
+  terms: string[];
+  /** Set when the notes are a period's, found by when they were made and not by a topic. */
+  period?: ChatNotesPeriod;
+  transcripts?: ReadonlyMap<number, string>;
+  noteCharBudget: number;
+  noteCharCap: number;
+  calendarCharBudget: number;
+}
+
+/**
+ * The user's calendar for the next 7 days and the notes found for a request, as text for a
+ * prompt that isn't the chat's own (the keyboard's assistant). Fenced as the chat's sections are,
+ * so the prompt can call what is inside <calendar> and <notes> data. Null when there is neither a
+ * readable calendar nor a note to send.
+ */
+export const formatUserContext = (input: UserContextInput): string | null => {
+  const { notes, calendar, now, terms, transcripts } = input;
+  const { section, sources } = formatNotesSection(
+    notes,
+    input.noteCharBudget,
+    input.noteCharCap,
+    transcripts,
+    terms,
+    input.period,
+    false,
+    '',
+  );
+  const hasCalendar = Array.isArray(calendar);
+  if (!hasCalendar && sources.length === 0) return null;
+  return [
+    `NOW:\n${formatChatNow(now)}`,
+    hasCalendar
+      ? `CALENDAR (next 7 days):\n${formatCalendarSection(calendar, now, 7 * 24, input.calendarCharBudget)}`
+      : '',
+    sources.length > 0 ? section : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 };
 
 export const buildChatPayload = (input: ChatPayloadInput): ChatPayload => {
@@ -875,14 +935,7 @@ export const buildChatPayload = (input: ChatPayloadInput): ChatPayload => {
     period,
     followUp,
   } = input;
-  const today = now.toLocaleString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  const today = formatChatNow(now);
   const { terms, scope } = parseChatQuery(question, now);
   // A follow-up's notes come with the lines the question that found them matched.
   const { section: notesSection, sources } = formatNotesSection(
