@@ -63,6 +63,11 @@ const HARNESS_SCENARIOS = [
     bargeIn: { say: "Stop, that's enough, thanks.", expectStop: true },
   },
   { id: "plain-capital", say: "What's the capital of Australia?", expectTools: [] },
+  {
+    id: "web-capital",
+    say: "Search the web for the capital of Australia.",
+    expectTools: ["web_search"],
+  },
   { id: "web-weather", say: "What's the weather in Tokyo right now?", expectTools: ["web_search"] },
   { id: "web-news", say: "What's in the news today?", expectTools: ["web_search"] },
   { id: "plain-thanks", say: "Thanks, that's all for now.", expectTools: [] },
