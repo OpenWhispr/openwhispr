@@ -65,10 +65,13 @@ function readSpelling(request: string) {
     .flatMap(splitCodeWord);
   if (words.length < 2 || words.length > 8) return;
   const known = words.filter((word) => PHONETIC_WORDS.has(word)).length;
-  if (known === words.length)
+  // Allow a single Greek symbol in an otherwise explicit phonetic spelling.
+  const symbol =
+    known >= 2 && known === words.length - 1 && words.some((w) => w === "α" || w === "δ");
+  if (known === words.length || symbol)
     return {
       acronym: words
-        .map((word) => word[0])
+        .map((word) => (word === "α" ? "a" : word === "δ" ? "d" : word[0]))
         .join("")
         .toUpperCase(),
       phonetic: true,
@@ -131,14 +134,16 @@ function directDefinition(
   const ambiguous = ARTICLE_ACRONYM.exec(request)?.[1];
   const rawTerm =
     ambiguous ??
-    /^(?:what does ([a-z., -]+?) (?:mean|stand for)|explain what ([a-z., -]+?) means|define ([a-z., -]+?))(?: in one sentence)?$/i
+    /^(?:what does ([a-zαδ., -]+?) (?:mean|stand for)|explain what ([a-z., -]+?) means|define ([a-z., -]+?))(?: in one sentence)?$/i
       .exec(request)
       ?.slice(1)
       .find(Boolean);
   if (!rawTerm) {
-    // A clipped "stand for" can leave a purpose question. Ask only if it
-    // contains a broken spelling, leaving normal purpose questions alone.
-    const purpose = /^what is ([a-z., -]+) for$/i.exec(request)?.[1];
+    // A damaged "stand for" can leave a different question after a
+    // phonetic spelling. Don't guess the missing instruction.
+    const purpose =
+      /^what is ([a-z., -]+) for$/i.exec(request)?.[1] ??
+      /^what does ((?:[a-z.,-]+ ){3,7}[a-z]+)$/i.exec(request)?.[1];
     if (purpose && purpose.includes(" ") && readSpelling(purpose)?.reply)
       return { reply: SPELLING_REQUEST };
     return;
