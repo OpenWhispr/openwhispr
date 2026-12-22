@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const {
   PROVIDER_ERROR_CODES,
   asProviderError,
@@ -251,7 +252,10 @@ class ElevenLabsStreaming {
         this.rejectPending(providerError(C.TIMEOUT, ERROR_CONTEXT));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      const ws = new WebSocket(url, { headers: { "xi-api-key": apiKey } });
+      const ws = new WebSocket(
+        url,
+        withSystemProxyAgent(url, { headers: { "xi-api-key": apiKey } })
+      );
       this.ws = ws;
       this.attachSocketHandlers(ws);
     });

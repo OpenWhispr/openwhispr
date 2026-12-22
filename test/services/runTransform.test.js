@@ -15,7 +15,12 @@ const OPENAI = {
 async function mount(t, settings = {}) {
   const cancelled = [];
   installBrowserGlobals(t, {
-    window: { electronAPI: { cancelLocalReasoning: async (id) => cancelled.push(id) } },
+    window: {
+      electronAPI: {
+        cancelLocalReasoning: async (id) => cancelled.push(id),
+        cancelCloudReason: (id) => cancelled.push(id),
+      },
+    },
   });
   const vite = await createRendererServer(t, { cachePrefix: "openwhispr-run-transform-" });
   const { runTransformOnText } = await vite.ssrLoadModule("/services/runTransform.ts");
@@ -92,6 +97,26 @@ test("a cancelled transform ends its request and discards a late reply", async (
   });
   await assert.rejects(h.run({ signal: controller.signal }), { name: "AbortError" });
   assert.deepEqual(h.cancelled, [h.requests[0].config.requestId]);
+});
+
+test("a cancelled Cloud transform ends that request once, after the longer Cloud wait", async (t) => {
+  const h = await mount(t, {
+    cleanupMode: "openwhispr",
+    cleanupCloudMode: "openwhispr",
+    isSignedIn: true,
+  });
+  h.useRealService();
+  const controller = new AbortController();
+  let options;
+  globalThis.window.electronAPI.cloudReason = async (_text, opts) => {
+    options = opts;
+    controller.abort();
+    return { success: false, error: "Cancelled", code: "REASON_CANCELLED" };
+  };
+  await assert.rejects(h.run({ signal: controller.signal }));
+  assert.deepEqual(h.cancelled, [options.requestId]);
+  assert.equal(options.purpose, "cleanup");
+  assert.equal(options.timeoutSeconds, 100);
 });
 
 test("a policy that allows no model refuses the run before anything is sent", async (t) => {

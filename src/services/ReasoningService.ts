@@ -771,6 +771,8 @@ class ReasoningService extends BaseReasoningService {
         model: trimmedModel,
         error: (error as Error).message,
       });
+      // A policy restriction cancels the request; report it rather than a cancellation.
+      assertStillAllowed();
       throw error;
     } finally {
       unsubscribe();

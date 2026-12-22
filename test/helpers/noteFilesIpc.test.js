@@ -1998,6 +1998,13 @@ for (const timing of ["before", "after"]) {
         await target.refreshEffectivePolicy();
         init.signal.throwIfAborted();
       }
+      // The account is gone once the server says so, even if the connection then drops.
+      if (url.endsWith("/api/auth/delete-account"))
+        return new Response(
+          new ReadableStream({
+            start: (body) => body.error(new Error("net::ERR_CONNECTION_RESET")),
+          })
+        );
       return Response.json({ success: true });
     });
     const remote = await invoke("cloud-api-request", {
