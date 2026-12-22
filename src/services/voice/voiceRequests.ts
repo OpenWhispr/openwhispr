@@ -1,6 +1,7 @@
 const NOTE_WRITE_LIMIT = "This model can't save or edit notes. Nothing was changed.";
 const DIRECT_REQUEST = /^(?:(?:can|could|would) you )?(?:please,? )?/i;
 const SPELLING_REQUEST = "I may have misheard that term. Could you spell it or tell me the topic?";
+const TOPIC_REQUEST = "I heard only two letters. Could you repeat the term or give me the topic?";
 
 // A small model can invent a meaning for a misheard name. Let the speaker
 // supply the letters. Keep both transcripts intact in the conversation.
@@ -14,18 +15,24 @@ export function standaloneVoiceDefinition(
     .trim()
     .replace(DIRECT_REQUEST, "")
     .replace(/[.?!]+$/, "");
-  if (allowSpellingReply && messages.at(-2)?.content === SPELLING_REQUEST) {
+  const previous = messages.at(-2)?.content;
+  if (allowSpellingReply && (previous === SPELLING_REQUEST || previous === TOPIC_REQUEST)) {
     const letters = request.replace(/^(?:i mean|i meant|it is|it['’]s|spelled),? /i, "");
     if (
       /^[a-z](?:[., -]+[a-z]){1,7}$/i.test(letters) ||
       (/^[A-Z]{2,8}$/.test(letters) && !/^(?:NO|YES|OK|STOP)$/.test(letters))
     ) {
       const acronym = letters.replace(/[., -]/g, "").toUpperCase();
-      const brief = / in one sentence[.?!]*$/i.test(messages.at(-3)?.content.trim() ?? "");
+      if (acronym.length === 2 && previous === SPELLING_REQUEST) return { reply: TOPIC_REQUEST };
+      const original = messages.at(previous === TOPIC_REQUEST ? -5 : -3);
+      const brief = / in one sentence[.?!]*$/i.test(original?.content.trim() ?? "");
       return { question: `What does ${acronym} mean${brief ? " in one sentence" : ""}?` };
     }
   }
+  // The first letter of an acronym can be heard as an article ("a PI").
+  const ambiguous = /^[Ww]hat does an? ([A-Z]{2,4}) (?:mean|stand for)$/.exec(request)?.[1];
   const term =
+    ambiguous ??
     /^(?:what does ([a-z]+) (?:mean|stand for)|explain what ([a-z]+) means|define ([a-z]+))(?: in one sentence)?$/i
       .exec(request)
       ?.slice(1)
@@ -37,7 +44,9 @@ export function standaloneVoiceDefinition(
     messages.some((message, i) => i < messages.length - 1 && mentioned.test(message.content))
   )
     return;
-  return /^[A-Z][a-z]{1,4}$/.test(term) ? { reply: SPELLING_REQUEST } : { question: text };
+  return ambiguous || /^[A-Z][a-z]{1,4}$/.test(term)
+    ? { reply: SPELLING_REQUEST }
+    : { question: text };
 }
 
 const WEATHER =

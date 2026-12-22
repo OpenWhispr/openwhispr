@@ -749,6 +749,19 @@ test("standalone assistant calculations skip library retrieval but note question
   await fixture.engine.send(follow.content, [first, prior, follow], { voice });
   assert.deepEqual(spoken, ["The answer is 6.", "The answer is 17."]);
   assert.equal(requests.length, count);
+  const garbled = { id: "v3", role: "user", content: "Now add a live into that number." };
+  await fixture.engine.send(
+    garbled.content,
+    [first, prior, follow, fixture.messages().at(-1), garbled],
+    {
+      voice,
+      plainTextResponse: true,
+      onComplete: (result) => delivered.push(result.onlyRead),
+    }
+  );
+  assert.match(spoken.at(-1), /repeat the calculation/);
+  assert.deepEqual(delivered, [true, false]);
+  assert.equal(requests.length, count);
   await fixture.engine.send(follow.content, [first, prior, follow], { voice });
   assert.equal(requests.length, count + 1, "a stale number must go through the model");
 });

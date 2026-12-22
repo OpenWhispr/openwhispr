@@ -15,6 +15,19 @@ const FOLLOW_UP = new RegExp(
   String.raw`^(?:now,? )?(?:add (${NUMBER}) to|subtract (${NUMBER}) from) (?:that(?: number)?|it|the result)${END}`,
   "u"
 );
+const PREVIOUS_ANSWER = /^The answer is (minus )?(\d+)\.$/;
+
+// Recognition can turn a spoken operand into a noun phrase. Only ask again
+// when it follows a calculation and explicitly refers back to that number.
+export function unclearVoiceOperand(text: string, previousReply?: string): boolean {
+  return (
+    !!previousReply &&
+    PREVIOUS_ANSWER.test(previousReply) &&
+    /^(?:now,? )?(?:add|subtract) an? (?!half|quarter|dozen|hundred|thousand|million|billion)[a-z]+ (?:into|to|from) that number[?.!]?$/i.test(
+      text.trim()
+    )
+  );
+}
 
 function calculation(text: string) {
   const request = text.trim();
@@ -72,7 +85,7 @@ export function voiceArithmeticReply(text: string, previousReply?: string): stri
   if (match) return answer(integer(match[1]), match[2], integer(match[3]));
 
   // Never pull a number out of an unrelated reply with dates, prices or IDs.
-  const previous = previousReply?.match(/^The answer is (minus )?(\d+)\.$/);
+  const previous = previousReply?.match(PREVIOUS_ANSWER);
   if (!previous) return;
   const follow = FOLLOW_UP.exec(text.trim().toLowerCase());
   if (!follow) return;

@@ -28,6 +28,22 @@ test("local voice computes exact whole numbers from speech and digit transcripts
   }
 });
 
+test("a misheard operand after a number asks for clarification without guessing", async () => {
+  const { unclearVoiceOperand } = await load();
+  const previous = "The answer is 56.";
+  for (const text of ["Now add a live into that number.", "Add a living to that number."]) {
+    assert.equal(unclearVoiceOperand(text, previous), true);
+    assert.equal(unclearVoiceOperand(text, "Room 56."), false);
+    assert.equal(unclearVoiceOperand(text), false);
+  }
+  for (const text of [
+    "Add a hundred to that number.",
+    "Add a note to my calendar.",
+    "Subtract a half from that number.",
+  ])
+    assert.equal(unclearVoiceOperand(text, previous), false);
+});
+
 test("numeric follow-ups require a preceding answer with a single value", async () => {
   const { voiceArithmeticReply, isStandaloneCalculation } = await load();
   const first = voiceArithmeticReply("How much is ninety divided by fifteen?");

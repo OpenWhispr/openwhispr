@@ -7,6 +7,7 @@ test("a bare short name can ask for context without guessing a different word", 
   for (const question of [
     "Explain what Raji means in one sentence.",
     "What does Pavo mean?",
+    "What does a PI stand for?",
     "Could you please define Zyrk?",
   ]) {
     const { reply } = standaloneVoiceDefinition(question, [{ content: question }], []);
@@ -49,11 +50,36 @@ test("use only the user's explicit spelling in a verified clarification turn", a
   }
 });
 
+test("a clipped spelling gets a chance to recover without assuming the missing letter", async () => {
+  const { standaloneVoiceDefinition } =
+    await import("../../../src/services/voice/voiceRequests.ts");
+  const messages = [];
+  const ask = (content) => {
+    messages.push({ content });
+    const result = standaloneVoiceDefinition(content, messages, [], true);
+    if (result.reply) messages.push({ content: result.reply });
+    return result;
+  };
+  assert.match(ask("Explain what Raji means in one sentence.").reply, /spell it/);
+  assert.match(ask("I mean, RA").reply, /two letters/);
+  assert.equal(ask("R. A. G.").question, "What does RAG mean in one sentence?");
+  messages.pop();
+  assert.equal(ask("RA").question, "What does RA mean in one sentence?");
+});
+
 test("contextual terms stay with the user's history and notes", async () => {
   const { standaloneVoiceDefinition } =
     await import("../../../src/services/voice/voiceRequests.ts");
   const request = { content: "What does Mira mean?" };
   assert.equal(standaloneVoiceDefinition(request.content, [request], ["Mira"]), undefined);
+  assert.equal(
+    standaloneVoiceDefinition(
+      "What does a PI stand for?",
+      [{ content: "Ask your PI." }, { content: "What does a PI stand for?" }],
+      []
+    ),
+    undefined
+  );
   assert.equal(
     standaloneVoiceDefinition(request.content, [{ content: "Project MIRA" }, request], []),
     undefined

@@ -121,6 +121,7 @@ import {
 import { adaptToolsForVoice, type VoiceHarnessNotes } from "../../services/voice/voiceToolPolicy";
 import {
   isStandaloneCalculation,
+  unclearVoiceOperand,
   voiceArithmeticReply,
 } from "../../services/voice/voiceArithmetic";
 import {
@@ -1349,12 +1350,17 @@ export function createChatTurnEngine(
       const definition = simpleVoiceRequest
         ? standaloneVoiceDefinition(userText, allMessages, dictionary, followsVoiceReply)
         : undefined;
+      const lastAnswer = simpleVoiceRequest && followsVoiceReply ? previous?.content : undefined;
       const arithmetic = simpleVoiceRequest
-        ? voiceArithmeticReply(userText, followsVoiceReply ? previous?.content : undefined)
+        ? voiceArithmeticReply(userText, lastAnswer)
         : undefined;
       const standaloneRequest = standaloneCalculation || Boolean(definition);
       let toolFreeReply = toolFreeVoice
-        ? (arithmetic ?? definition?.reply ?? toolFreeVoiceReply(userText, previous?.content))
+        ? (arithmetic ??
+          definition?.reply ??
+          (unclearVoiceOperand(userText, lastAnswer)
+            ? "I didn't catch the number. Could you repeat the calculation with both numbers?"
+            : toolFreeVoiceReply(userText, previous?.content)))
         : undefined;
       const priorNoteId =
         options?.voice &&
