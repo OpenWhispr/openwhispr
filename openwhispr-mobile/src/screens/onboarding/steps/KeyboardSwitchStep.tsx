@@ -338,6 +338,14 @@ function InPlaceDictationView({
     status === 'recording' || status === 'transcribing' || status === 'cleaning' || isTranscribing;
   const hasDictated = Boolean(value.trim());
 
+  // If an earlier anonymous session mint hadn't completed yet (e.g., transient network),
+  // retry automatically on arrival so fresh users get live dictation instead of the static fallback.
+  useEffect(() => {
+    if (!localSelected && !user && sessionPossible) {
+      void ensureSession();
+    }
+  }, [ensureSession, localSelected, sessionPossible, user]);
+
   // Reinforce focus after State 4A's hidden input unmounts so the keyboard stays open cleanly.
   useEffect(() => {
     if (!liveAvailable) return;

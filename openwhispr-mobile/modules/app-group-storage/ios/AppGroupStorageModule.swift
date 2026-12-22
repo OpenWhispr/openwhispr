@@ -276,6 +276,19 @@ public class AppGroupStorageModule: Module {
       return modes.compactMap { $0.primaryLanguage }
     }
 
+    // Checks iOS's AppleKeyboards list for THIS build's exact keyboard extension
+    // bundle identifier (e.g. com.gizmolabs.openwhispr.keyboard or .preview.keyboard),
+    // avoiding false positives from other multilingual ("mul") keyboards such as
+    // Wispr Flow, Raycast, Function, or another OpenWhispr build on the same device.
+    Function("isKeyboardExtensionEnabled") { () -> Bool in
+      CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+      let keyboardBundleId = "\(self.appBundleId).keyboard"
+      guard let keyboards = UserDefaults.standard.object(forKey: "AppleKeyboards") as? [String] else {
+        return false
+      }
+      return keyboards.contains(keyboardBundleId)
+    }
+
     AsyncFunction("returnToPreviousApp") { (promise: Promise) in
       self.logMarker("returnToPreviousApp.invoked")
       let invokedAt = Date()

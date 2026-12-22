@@ -55,8 +55,16 @@ export function VoiceAgentStep(): ReactElement {
   const { localSelected } = useOnboardingPracticeMode(!keyboardSkipped);
   const user = useAuthStore((state) => state.user);
   const isGuest = useAuthStore((state) => state.isGuest);
+  const ensureSession = useAuthStore((state) => state.ensureAnonymousSession);
   const config = useConfigStore((state) => state.config);
   const [noHistory] = useState(() => !hasRealAccountHistory());
+  const sessionPossible = !isGuest && noHistory;
+
+  useEffect(() => {
+    if (!keyboardSkipped && !localSelected && !user && sessionPossible) {
+      void ensureSession();
+    }
+  }, [ensureSession, keyboardSkipped, localSelected, sessionPossible, user]);
 
   const input = useRef<TextInputInstance>(null);
   const draftArrived = useRef(false);
