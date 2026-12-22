@@ -8,6 +8,7 @@ test("a bare short name can ask for context without guessing a different word", 
     "Explain what Raji means in one sentence.",
     "What does Pavo mean?",
     "What does a PI stand for?",
+    "What does a p stand for?",
     "Could you please define Zyrk?",
   ]) {
     const { reply } = standaloneVoiceDefinition(question, [{ content: question }], []);
@@ -18,6 +19,55 @@ test("a bare short name can ask for context without guessing a different word", 
       question,
     });
   }
+});
+
+test("a direct definition joins separated letters without treating an article as a letter", async () => {
+  const { standaloneVoiceDefinition } =
+    await import("../../../src/services/voice/voiceRequests.ts");
+  for (const [content, question] of [
+    ["What does A P I stand for?", "What does API stand for?"],
+    ["What does A I stand for?", "What does AI stand for?"],
+    ["What does Alpha Papa India stand for?", "What does API stand for?"],
+    ["What does Sierra Hotel Echo stand for?", "What does SHE stand for?"],
+    ["What does Y O U mean?", "What does YOU mean?"],
+    ["What does t d mean?", "What does TD mean?"],
+    ["Explain what R. A. G. means in one sentence.", "Explain what RAG means in one sentence."],
+    ["Please define T-L-S.", "Please define TLS."],
+  ]) {
+    assert.deepEqual(standaloneVoiceDefinition(content, [{ content }], []), { question });
+  }
+  const content = "What does a PI stand for in one sentence?";
+  assert.match(standaloneVoiceDefinition(content, [{ content }], []).reply, /spell it/);
+  const request = "What does R A G mean?";
+  assert.equal(standaloneVoiceDefinition(request, [{ content: request }], ["RAG"]), undefined);
+});
+
+test("a phonetic correction can follow an answered standalone definition", async () => {
+  const { standaloneVoiceDefinition } =
+    await import("../../../src/services/voice/voiceRequests.ts");
+  const question = "Explain what raji means in one sentence.";
+  const correction = "I mean Romeo, Alpha, Golf.";
+  const answer = (content = question, text = correction, verified = true, dictionary = []) =>
+    standaloneVoiceDefinition(
+      text,
+      [{ content }, { content: "Model answer" }, { content: text }],
+      dictionary,
+      verified
+    );
+  assert.deepEqual(answer(), { question: "What does RAG mean in one sentence?" });
+  for (const text of ["I mean DNS.", "I meant D N S."]) {
+    assert.deepEqual(answer("What does DMS stand for?", text), {
+      question: "What does DNS stand for?",
+    });
+  }
+  assert.equal(answer(question, "I mean it."), undefined);
+  assert.equal(answer(question, "I mean RG."), undefined);
+  assert.equal(answer(question, correction, false), undefined);
+  assert.equal(answer(question, correction, true, ["Raji"]), undefined);
+  assert.equal(answer(question, "Romeo Alpha Golf."), undefined);
+  assert.equal(answer("Define it."), undefined);
+  assert.equal(answer("What does raji mean in my notes?"), undefined);
+  assert.equal(answer("Who is Romeo?"), undefined);
 });
 
 test("use only the user's explicit spelling in a verified clarification turn", async () => {
@@ -31,6 +81,10 @@ test("use only the user's explicit spelling in a verified clarification turn", a
     ["It's T-L-S.", "TLS"],
     ["I meant, a. p. i.", "API"],
     ["HTTP", "HTTP"],
+    ["I mean Romeo, Alpha, Golf.", "RAG"],
+    ["Papa India", "PI"],
+    ["X-ray Mike Lima", "XML"],
+    ["A as in apple, P as in Paul, and I as in ice", "API"],
   ]) {
     const messages = [request, { content: reply }, { content: text }];
     assert.deepEqual(standaloneVoiceDefinition(text, messages, [], true), {
@@ -42,7 +96,14 @@ test("use only the user's explicit spelling in a verified clarification turn", a
       undefined
     );
   }
-  for (const text of ["NO", "OK", "I mean ice.", "It's a book.", "R A G in AI."]) {
+  for (const text of [
+    "NO",
+    "OK",
+    "I mean ice.",
+    "It's a book.",
+    "R A G in AI.",
+    "Hotel in India.",
+  ]) {
     assert.equal(
       standaloneVoiceDefinition(text, [request, { content: reply }, { content: text }], [], true),
       undefined
@@ -65,6 +126,26 @@ test("a clipped spelling gets a chance to recover without assuming the missing l
   assert.equal(ask("R. A. G.").question, "What does RAG mean in one sentence?");
   messages.pop();
   assert.equal(ask("RA").question, "What does RA mean in one sentence?");
+});
+
+test("inconsistent retries cannot turn a clipped spelling into a product or a guessed term", async () => {
+  const { standaloneVoiceDefinition } =
+    await import("../../../src/services/voice/voiceRequests.ts");
+  const messages = [];
+  const ask = (content) => {
+    messages.push({ content });
+    const result = standaloneVoiceDefinition(content, messages, [], true);
+    if (result.reply) messages.push({ content: result.reply });
+    return result;
+  };
+  assert.match(ask("What does a PI stand for in one sentence?").reply, /spell it/);
+  assert.match(ask("PI").reply, /two letters/);
+  for (const retry of ["PI", "RA", "R8.", "Also Papa India.", "A as in apple, P as in bob."]) {
+    assert.match(ask(retry).reply, /one word per letter/);
+  }
+  assert.deepEqual(ask("I mean Alpha Papa India."), {
+    question: "What does API stand for in one sentence?",
+  });
 });
 
 test("contextual terms stay with the user's history and notes", async () => {

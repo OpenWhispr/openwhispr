@@ -118,6 +118,7 @@ import {
   directVoiceNoteQuery,
   isDirectNoteTool,
   previousVoiceNoteId,
+  selectSpokenNoteExcerpts,
 } from "../../services/voice/voiceNotes";
 import { adaptToolsForVoice, type VoiceHarnessNotes } from "../../services/voice/voiceToolPolicy";
 import {
@@ -130,6 +131,7 @@ import {
   isVoiceNoteQuestion,
   standaloneVoiceDefinition,
   toolFreeVoiceReply,
+  voiceNoteSubject,
 } from "../../services/voice/voiceRequests";
 import type { SpokenLanguage } from "../../services/voice/types";
 import type { SharedDictionaryWord } from "../../services/tools/dictionaryTool";
@@ -268,13 +270,13 @@ async function buildNoteAttendeesContext(
 
 // Notes from the turn's scope only (the same spaces its tools read), within the container when
 // the chat has one.
-async function buildRAGContext(
+async function getRAGExcerpts(
   userText: string,
   scopeSpaceIds: number[],
   scope: ContainerScope | undefined,
   protectNotes: (notes: ReadonlyArray<Pick<NoteItem, "id" | "space_id">>) => Promise<void>
-): Promise<string> {
-  if (!window.electronAPI?.semanticSearchNotes) return "";
+): Promise<Pick<NoteItem, "id" | "title" | "content">[]> {
+  if (!window.electronAPI?.semanticSearchNotes) return [];
   try {
     const results = await window.electronAPI.semanticSearchNotes(
       userText,
@@ -283,7 +285,7 @@ async function buildRAGContext(
       scope?.folderId ?? null,
       scopeSpaceIds
     );
-    if (!results || results.length === 0) return "";
+    if (!results || results.length === 0) return [];
 
     const snippets = await Promise.all(
       results.map(async (r: { id: number; title: string; score?: number }) => {
@@ -296,14 +298,14 @@ async function buildRAGContext(
         ]
           .filter(Boolean)
           .join("\n\n");
-        return JSON.stringify({ id: note.id, title: note.title, content });
+        return { id: note.id, title: note.title, content };
       })
     );
 
-    return snippets.filter(Boolean).join("\n\n");
+    return snippets.filter((snippet) => snippet !== null);
   } catch (error) {
     if (error instanceof ConversationPrivacyError) throw error;
-    return "";
+    return [];
   }
 }
 
@@ -1396,8 +1398,8 @@ export function createChatTurnEngine(
         (inferenceScope === "dictationAgent" &&
           Boolean(requestedAttachment) &&
           Boolean(registry?.get("search_notes")));
-      const [ragContext, attendeesContext] = await Promise.all([
-        skipAutomaticRag ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
+      const [excerpts, attendeesContext] = await Promise.all([
+        skipAutomaticRag ? [] : getRAGExcerpts(userText, scopeSpaceIds, scope, protectNotes),
         connectorsOffered
           ? buildNoteAttendeesContext(turnOptions.noteMeeting, draftsSendFromGmail)
           : "",
@@ -1406,8 +1408,13 @@ export function createChatTurnEngine(
       // A tool-free model can still answer from matching local snippets.
       const spokenNoteQuestion =
         simpleVoiceRequest && !options.plainTextResponse && isVoiceNoteQuestion(userText);
+      const noteSubject = spokenNoteQuestion ? voiceNoteSubject(userText) : undefined;
+      const evidence = noteSubject ? selectSpokenNoteExcerpts(noteSubject, excerpts) : excerpts;
+      const ragContext = evidence.map((excerpt) => JSON.stringify(excerpt)).join("\n\n");
       if (toolFreeVoice && !ragContext && (isNoteLookup(userText) || spokenNoteQuestion)) {
-        toolFreeReply = "I couldn't find a matching note in the available context.";
+        toolFreeReply = excerpts.length
+          ? "I couldn't verify that detail in the matching notes."
+          : "I couldn't find a matching note in the available context.";
       }
       // A transcript too long for the model is read through get_note, except
       // by whole-note actions, which work from the complete source.
@@ -1485,16 +1492,19 @@ export function createChatTurnEngine(
       const talkedOver = options?.voice?.interrupts
         ? roles.lastIndexOf("user", roles.length - 2)
         : -1;
-      const asked = standaloneRequest
-        ? allMessages.slice(-1)
-        : options?.voice
-          ? allMessages.filter(
-              (message, i) =>
-                message.role !== "user" ||
-                i === talkedOver ||
-                !(stoppedBeforeReply(allMessages[i + 1]) || allMessages[i + 1]?.role === "user")
-            )
-          : allMessages;
+      // A named subject can be answered from its excerpts alone. Earlier
+      // replies about related subjects can supply a convincing wrong answer.
+      const asked =
+        standaloneRequest || noteSubject?.includes(" ")
+          ? allMessages.slice(-1)
+          : options?.voice
+            ? allMessages.filter(
+                (message, i) =>
+                  message.role !== "user" ||
+                  i === talkedOver ||
+                  !(stoppedBeforeReply(allMessages[i + 1]) || allMessages[i + 1]?.role === "user")
+              )
+            : allMessages;
       const requestIndex = asked.map((message) => message.role).lastIndexOf("user");
       const history: HistoryMessage[] = toHistoryMessages(
         requestText

@@ -2,6 +2,21 @@ import type { Message } from "../../components/chat/types";
 import type { NoteScope } from "../tools/noteScope";
 import { voiceToolKey, type VoiceHarnessNotes } from "./voiceToolPolicy";
 import { withoutAttendeesFence } from "../../utils/noteAttendees";
+import type { NoteItem } from "../../types/electron";
+
+// A tiny model can combine facts across matches ("warehouse roof" and
+// "lighthouse door" become "lighthouse roof"). Keep the subject together.
+export function selectSpokenNoteExcerpts(
+  subject: string,
+  excerpts: Pick<NoteItem, "id" | "title" | "content">[]
+) {
+  const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const required = words(subject.replace(/['’]s\b/gi, ""));
+  return excerpts.filter(({ title, content }) => {
+    const terms = new Set(words(title + " " + content));
+    return required.every((word) => terms.has(word));
+  });
+}
 
 // A spoken correction can refer to the preceding result even when the assistant
 // only said "Done". The history deliberately omits note bodies and search results.

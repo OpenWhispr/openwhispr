@@ -814,6 +814,19 @@ test("offline voice asks for a missing spelling and answers the correction witho
   assert.deepEqual(prompts.at(-1), ["What does API stand for?"]);
   await ask("Define inertia.");
   assert.deepEqual(prompts.at(-1), ["Define inertia."]);
+  const beforeRetries = prompts.length;
+  await ask("What does a PI stand for?");
+  assert.match(spoken.at(-1), /spell it/);
+  await ask("I mean PI.");
+  assert.match(spoken.at(-1), /two letters/);
+  await ask("R8.");
+  assert.match(spoken.at(-1), /one word per letter/);
+  await ask("Also Papa India.");
+  assert.match(spoken.at(-1), /one word per letter/);
+  assert.equal(prompts.length, beforeRetries);
+  await ask("Alpha Papa India.");
+  assert.deepEqual(prompts.at(-1), ["What does API stand for?"]);
+  assert.equal(history.at(-2).content, "Alpha Papa India.");
   assert.deepEqual(searches, []);
 
   for (const question of [
@@ -835,14 +848,20 @@ test("offline voice asks for a missing spelling and answers the correction witho
 });
 
 test("offline questions use matching snippets without sending the clock as evidence", async (t) => {
-  const note = { id: 7, space_id: 1, title: "Picnic", content: "Bring apples." };
+  const notes = [
+    { id: 7, space_id: 1, title: "Picnic", content: "Bring apples." },
+    { id: 8, space_id: 1, title: "Lighthouse", content: "The door is blue." },
+    { id: 9, space_id: 1, title: "Warehouse", content: "The roof is red." },
+    { id: 10, space_id: 2, title: "Lighthouse", content: "The roof is green." },
+    { id: 11, space_id: 1, title: "Spring Forum", content: "The opening speaker is Sam." },
+  ];
   const fixture = await setup(t, {
     options: { inferenceScope: "dictationAgent" },
     electronAPI: {
       getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
       getPrivateSpaceId: async () => 1,
-      semanticSearchNotes: async (query) => (query.includes("missing") ? [] : [note]),
-      getNote: async () => note,
+      semanticSearchNotes: async (query) => (query.includes("missing") ? [] : notes),
+      getNote: async (id) => notes.find((note) => note.id === id),
     },
   });
   const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
@@ -854,14 +873,22 @@ test("offline questions use matching snippets without sending the clock as evide
   });
   const prompts = [];
   t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
-    prompts.push(messages.at(-1).content);
+    prompts.push(messages.map((message) => message.content).join("\n"));
     yield { type: "content", text: "Model answer" };
   });
-  const voice = { replyLanguage: "en", speech: { onText() {}, onEnd() {} } };
+  const spoken = [];
+  const voice = {
+    replyLanguage: "en",
+    speech: { onText: (text) => spoken.push(text), onEnd() {} },
+  };
   const send = async (content, options = { voice }) => {
     await fixture.engine.send(
       content,
-      [{ id: crypto.randomUUID(), role: "user", content }],
+      [
+        { id: "previous", role: "user", content: "What color is the house?" },
+        { id: "reply", role: "assistant", content: "The house is purple." },
+        { id: crypto.randomUUID(), role: "user", content },
+      ],
       options
     );
     return fixture.messages().at(-1).content;
@@ -875,7 +902,39 @@ test("offline questions use matching snippets without sending the clock as evide
     assert.doesNotMatch(prompts.at(-1), /get_note|Current local date/);
   }
   assert.match(await send("In my notes, what is missing?"), /matching note/);
+  for (const question of [
+    "In my notes, what is the color of the lighthouse roof?",
+    "What color is the roof of the lighthouse in my notes?",
+    "According to my notes, what color is the lighthouse's roof?",
+    "From my notes, how much did we pay for the picnic shelter?",
+    "In my notes, who is the closing speaker at the Spring Forum?",
+  ]) {
+    const reply = await send(question);
+    assert.match(reply, /couldn't verify/, question);
+    assert.equal(spoken.at(-1), reply);
+  }
   assert.equal(prompts.length, 2);
+  await send("In my notes, what color is the lighthouse door?");
+  assert.match(prompts.at(-1), /door is blue/);
+  assert.doesNotMatch(prompts.at(-1), /roof|apples|purple/);
+  await send("In my notes, who is the opening speaker at the Spring Forum?");
+  assert.match(prompts.at(-1), /speaker is Sam/);
+  assert.doesNotMatch(prompts.at(-1), /door|roof|purple/);
+  for (const question of [
+    "In my notes, when was the lighthouse built?",
+    "In my notes, what is the picnic for?",
+    "In my notes, what color are the door and roof?",
+    "In my notes, who is responsible for the budget?",
+    "In my notes, where do we go for the first time?",
+    "According to my notes, what day is the train leaving?",
+    "In my notes, how much is the house worth?",
+  ]) {
+    assert.equal(await send(question), "Model answer");
+    assert.match(prompts.at(-1), /door is blue/);
+    assert.match(prompts.at(-1), /roof is red/);
+    assert.match(prompts.at(-1), /purple/);
+    assert.doesNotMatch(prompts.at(-1), /green/);
+  }
   const question = "In my notes, when is the picnic?";
   for (const [text, options] of [
     [question, {}],
@@ -955,6 +1014,9 @@ test("a tool-free call gives specific limits without speaking or pasting guesses
     ["Read back my standup snippet.", /snippet/i],
     ["readback my standup snippet", /snippet/i],
     ["Red back my standup snippet.", /snippet/i],
+    ["RID back my standup snippet.", /snippet/i],
+    ["What does my standup snippet say?", /snippet/i],
+    ["What's in my saved snippets?", /snippet/i],
     ["What's the latest news on Artemis?", /web/i],
     ["What's the weather in Tokyo right now?", /web/i],
     ["What’s the weather like in Berlin?", /web/i],
@@ -981,12 +1043,13 @@ test("a tool-free call gives specific limits without speaking or pasting guesses
     "What is the latest news in my meeting notes?",
     "What emails did I get according to the transcript?",
     "Read my email draft out loud.",
+    "What does my snippet say about the meeting in my notes?",
     "How do I connect my calendar?",
     "What is the capital of Australia?",
   ]) {
     await speak(text, /Model answer/);
   }
-  assert.equal(requests.length, 15);
+  assert.equal(requests.length, 16);
   await speak("Find my notes about the meeting.", /Model answer/);
   assert.match(requests.at(-1), /NOTE_EVIDENCE/);
 

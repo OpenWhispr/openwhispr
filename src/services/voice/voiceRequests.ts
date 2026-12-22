@@ -1,7 +1,63 @@
 const NOTE_WRITE_LIMIT = "This model can't save or edit notes. Nothing was changed.";
 const DIRECT_REQUEST = /^(?:(?:can|could|would) you )?(?:please,? )?/i;
-const SPELLING_REQUEST = "I may have misheard that term. Could you spell it or tell me the topic?";
-const TOPIC_REQUEST = "I heard only two letters. Could you repeat the term or give me the topic?";
+const SPELLING_REQUEST =
+  "Could you spell it or tell me the topic? You can use words like Alpha Bravo Charlie.";
+const TWO_LETTERS = "I heard only two letters. Could you repeat them or spell with words?";
+const UNCLEAR_SPELLING =
+  "I'm still unsure. Could you say one word per letter, like Alpha Bravo Charlie?";
+const SPELLING_PROMPTS = new Set([SPELLING_REQUEST, TWO_LETTERS, UNCLEAR_SPELLING]);
+const PHONETIC_WORDS = new Set(
+  "alpha alfa bravo charlie delta echo foxtrot golf hotel india juliet juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey whisky xray yankee zulu".split(
+    " "
+  )
+);
+const ARTICLE_ACRONYM =
+  /^[Ww]hat does an? ([A-Z]{2,4}|[a-zA-Z]) (?:mean|stand for)(?: in one sentence)?$/;
+const STAND_FOR = / stand for(?: in one sentence)?$/i;
+
+function separatedLetters(text: string): string | undefined {
+  if (/^[a-z](?:[., -]+[a-z]){1,7}\.?$/i.test(text))
+    return text.replace(/[., -]/g, "").toUpperCase();
+}
+
+function definitionRequest(text: string): string {
+  return text
+    .trim()
+    .replace(DIRECT_REQUEST, "")
+    .replace(/[.?!]+$/, "");
+}
+
+function readSpelling(request: string) {
+  const text = request.replace(/^(?:i mean|i meant|it is|it['’]s|spelled),? /i, "");
+  if (/^(?:[a-z][. -]?\d|\d[. -]?[a-z])$/i.test(text)) return { reply: UNCLEAR_SPELLING };
+  if (/^[A-Z]{2,8}$/.test(text) && !/^(?:NO|YES|OK|STOP)$/.test(text))
+    return { acronym: text, compact: true };
+  const letters = separatedLetters(text);
+  if (letters) return { acronym: letters };
+
+  // "A as in apple" must agree on the letter. Never fill gaps from partial words.
+  if (/^[a-z],? as in /i.test(text)) {
+    const initials = text.replace(/\b([a-z]),? as in \1[a-z]+\b/gi, "$1").replace(/ and /gi, " ");
+    const acronym = separatedLetters(initials);
+    return acronym ? { acronym, phonetic: true } : { reply: UNCLEAR_SPELLING };
+  }
+  const words = text
+    .toLowerCase()
+    .replace(/\bx[ -]ray\b/g, "xray")
+    .split(/[., -]+/);
+  if (words.length < 2 || words.length > 8) return;
+  const known = words.filter((word) => PHONETIC_WORDS.has(word)).length;
+  if (known === words.length)
+    return {
+      acronym: words
+        .map((word) => word[0])
+        .join("")
+        .toUpperCase(),
+      phonetic: true,
+    };
+  if (known >= 2 && known === words.length - 1 && !/\b(?:in|of|for|on|at|about)\b/i.test(text))
+    return { reply: UNCLEAR_SPELLING };
+}
 
 // A small model can invent a meaning for a misheard name. Let the speaker
 // supply the letters. Keep both transcripts intact in the conversation.
@@ -11,33 +67,63 @@ export function standaloneVoiceDefinition(
   dictionary: readonly string[],
   allowSpellingReply = false
 ): { question?: string; reply?: string } | undefined {
-  const request = text
-    .trim()
-    .replace(DIRECT_REQUEST, "")
-    .replace(/[.?!]+$/, "");
+  const request = definitionRequest(text);
   const previous = messages.at(-2)?.content;
-  if (allowSpellingReply && (previous === SPELLING_REQUEST || previous === TOPIC_REQUEST)) {
-    const letters = request.replace(/^(?:i mean|i meant|it is|it['’]s|spelled),? /i, "");
-    if (
-      /^[a-z](?:[., -]+[a-z]){1,7}$/i.test(letters) ||
-      (/^[A-Z]{2,8}$/.test(letters) && !/^(?:NO|YES|OK|STOP)$/.test(letters))
-    ) {
-      const acronym = letters.replace(/[., -]/g, "").toUpperCase();
-      if (acronym.length === 2 && previous === SPELLING_REQUEST) return { reply: TOPIC_REQUEST };
-      const original = messages.at(previous === TOPIC_REQUEST ? -5 : -3);
-      const brief = / in one sentence[.?!]*$/i.test(original?.content.trim() ?? "");
-      return { question: `What does ${acronym} mean${brief ? " in one sentence" : ""}?` };
+  const prompted = previous && SPELLING_PROMPTS.has(previous);
+  if (allowSpellingReply && (prompted || /^i meant?,? /i.test(request))) {
+    const spelling = readSpelling(request);
+    if (prompted && spelling?.reply) return spelling;
+    if (spelling?.acronym) {
+      const { acronym, phonetic, compact } = spelling;
+      // Retries may be clipped differently. Retain the question across consecutive prompts.
+      let index = messages.length - 3;
+      if (index < 0) return;
+      if (
+        !prompted &&
+        ((!phonetic && acronym.length < 3) ||
+          !directDefinition(messages[index].content, messages.slice(0, -2), dictionary)?.question)
+      )
+        return;
+      while (index >= 2 && SPELLING_PROMPTS.has(messages[index - 1].content)) index -= 2;
+      const original = definitionRequest(messages[index].content);
+      if (acronym.length === 2 && !phonetic) {
+        if (previous === SPELLING_REQUEST) return { reply: TWO_LETTERS };
+        const lastTry = readSpelling(definitionRequest(messages.at(-3)?.content ?? ""));
+        if (acronym !== lastTry?.acronym || (ARTICLE_ACRONYM.test(original) && compact))
+          return { reply: UNCLEAR_SPELLING };
+      }
+      const meaning = STAND_FOR.test(original) ? "stand for" : "mean";
+      const brief = / in one sentence$/i.test(original);
+      return { question: `What does ${acronym} ${meaning}${brief ? " in one sentence" : ""}?` };
     }
   }
+  return directDefinition(text, messages, dictionary);
+}
+
+function directDefinition(
+  text: string,
+  messages: readonly { content: string }[],
+  dictionary: readonly string[]
+): { question?: string; reply?: string } | undefined {
+  const request = definitionRequest(text);
   // The first letter of an acronym can be heard as an article ("a PI").
-  const ambiguous = /^[Ww]hat does an? ([A-Z]{2,4}) (?:mean|stand for)$/.exec(request)?.[1];
-  const term =
+  const ambiguous = ARTICLE_ACRONYM.exec(request)?.[1];
+  const rawTerm =
     ambiguous ??
-    /^(?:what does ([a-z]+) (?:mean|stand for)|explain what ([a-z]+) means|define ([a-z]+))(?: in one sentence)?$/i
+    /^(?:what does ([a-z., -]+?) (?:mean|stand for)|explain what ([a-z., -]+?) means|define ([a-z., -]+?))(?: in one sentence)?$/i
       .exec(request)
       ?.slice(1)
       .find(Boolean);
-  if (!term || /^(?:that|this|it|they|he|she|you|i|we|these|those)$/i.test(term)) return;
+  if (!rawTerm) return;
+  const spelling = STAND_FOR.test(request) ? readSpelling(rawTerm) : undefined;
+  if (spelling?.reply) return { reply: SPELLING_REQUEST };
+  const acronym = spelling?.phonetic ? spelling.acronym : separatedLetters(rawTerm);
+  const term = acronym ?? rawTerm;
+  if (
+    !/^[a-z]+$/i.test(term) ||
+    (!ambiguous && !acronym && /^(?:that|this|it|they|he|she|you|i|we|these|those)$/i.test(term))
+  )
+    return;
   const mentioned = new RegExp(String.raw`\b${term}\b`, "i");
   if (
     dictionary.some((word) => mentioned.test(word)) ||
@@ -46,7 +132,7 @@ export function standaloneVoiceDefinition(
     return;
   return ambiguous || /^[A-Z][a-z]{1,4}$/.test(term)
     ? { reply: SPELLING_REQUEST }
-    : { question: text };
+    : { question: acronym ? text.replace(" " + rawTerm, " " + acronym) : text };
 }
 
 const WEATHER =
@@ -64,8 +150,36 @@ export function isNoteLookup(text: string): boolean {
   );
 }
 
+const TRAILING_NOTES = /,? (?:according to|in|from) (?:my|our|the) (?:\w+ ){0,3}notes?$/i;
+
+// Limit exact matching to direct attribute questions with a short, explicit
+// subject. Comparisons, references and complex clauses keep semantic matches.
+export function voiceNoteSubject(text: string): string | undefined {
+  const request = text
+    .trim()
+    .replace(/[.!?]+$/, "")
+    .replace(TRAILING_NOTES, "");
+  const subject =
+    /\b(?:(?:what|which|how) \w+ (?:is|are)|(?:what|which) (?:is|was|are|were) (?:the )?\w+ of|how much \w+(?: \w+){0,3} for) (?:the|our|my) (.+)$/i.exec(
+      request
+    )?.[1] ?? /\bwho (?:is|was) the (\w+ \w+ (?:of|at) the .+)$/i.exec(request)?.[1];
+  if (!subject) return;
+  const name = subject.replace(/ (?:of|at) the /i, " ");
+  if (
+    /^[\p{L}\p{N}’'-]+(?: [\p{L}\p{N}’'-]+){0,3}$/u.test(name) &&
+    !/\b(?:and|or|of|with|in|on|at|for|to|that|other|again|please|notes?|worth|due)\b| \w{3,}(?:ing|ed)$/i.test(
+      name
+    )
+  )
+    return name;
+}
+
 export function isVoiceNoteQuestion(text: string): boolean {
-  const request = text.trim().toLowerCase().replace(DIRECT_REQUEST, "");
+  const request = text
+    .trim()
+    .toLowerCase()
+    .replace(DIRECT_REQUEST, "")
+    .replace(/[.!?]+$/, "");
   // Relative dates need the clock in the usual message context.
   if (
     /\b(?:now|today|tonight|tomorrow|yesterday|ago|last|next|this|current|latest)\b/.test(request)
@@ -77,7 +191,8 @@ export function isVoiceNoteQuestion(text: string): boolean {
     ) ||
     /^(?:what|when|which|who|where|how)\b.*\b(?:my|our|the) (?:\w+ ){0,3}notes? (?:say|mention|list|show)\b/.test(
       request
-    )
+    ) ||
+    (TRAILING_NOTES.test(request) && Boolean(voiceNoteSubject(request)))
   );
 }
 
@@ -113,7 +228,10 @@ export function toolFreeVoiceReply(text: string, previousReply?: string): string
     return "This model can't copy text to your clipboard.";
   }
   if (
-    /^(?:red back|(?:read|show|find|play)(?: ?back)?) (?:me )?my (?:.+ )?snippets?\b/.test(request)
+    /^(?:r[ei]d back|(?:read|show|find|play)(?: ?back)?) (?:me )?my (?:.+ )?snippets?\b/.test(
+      request
+    ) ||
+    /^what(?: does my (?:.+ )?snippet say|(?:'s| is) in my (?:.+ )?snippets?)$/.test(request)
   ) {
     return "This model can't look up your saved snippets.";
   }
