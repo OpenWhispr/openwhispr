@@ -7,7 +7,13 @@ import { createSpeechChunker } from "../../services/voice/speechChunker";
 import { spellOutDates } from "../../services/voice/spokenDates";
 import { playCallEndCue, playCallStartCue } from "../../utils/dictationCues";
 import { createPcmPlayer, type PcmPlayer } from "../../services/voice/pcmPlayer";
+import {
+  float32FramesToPcm16Base64,
+  parseLiveAudioSampleRate,
+  pcm16Base64ToFloat32,
+} from "../../services/voice/desktopLiveCallAdapter";
 import { startMicStream, type MicStream } from "../../services/voice/micStream";
+import type { DesktopLiveSessionStartRequest } from "../../types/desktopAgent";
 import {
   DANGLING_CLAUSE_HOLD_MS,
   FILLER_GRACE_MS,
@@ -234,6 +240,12 @@ export function useVoiceCall({
   const askingRef = useRef(false);
   const heardLanguageRef = useRef<SpokenLanguage | null>(null);
   const harnessRef = useRef(false);
+  const liveMultimodalActiveRef = useRef(false);
+  const liveSessionIdRef = useRef<number | null>(null);
+  const liveServerTurnOpenRef = useRef(false);
+  const liveMuteCurrentTurnRef = useRef(false);
+  const liveUnsubRef = useRef<(() => void) | null>(null);
+  const livePendingFramesRef = useRef<Float32Array[]>([]);
   const lastActivityRef = useRef(0);
   const sessionTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const turnRef = useRef<TurnMetrics | null>(null);
@@ -478,6 +490,7 @@ export function useVoiceCall({
   const dropAnswer = useCallback(
     (outcome: "barge-in" | "stopped") => {
       clearTurnTimers();
+      const wasPlaying = Boolean(playerRef.current?.isPlaying());
       const utteranceId = utteranceRef.current;
       const speechId = speechIdRef.current ?? utteranceId;
       utteranceRef.current = null;
@@ -491,6 +504,13 @@ export function useVoiceCall({
       chunker.reset();
       playerRef.current?.flush();
       setSpeaking(false);
+      if (liveMultimodalActiveRef.current) {
+        if (liveServerTurnOpenRef.current) {
+          liveMuteCurrentTurnRef.current = true;
+        }
+        if (wasPlaying) callbacksRef.current.onReplyDropped();
+        return;
+      }
       if (!utteranceId) return;
       if (speechId) void api?.cancelSpeech(speechId).catch(() => {});
       if (!responseDoneRef.current) callbacksRef.current.onReplyDropped();
@@ -752,6 +772,15 @@ export function useVoiceCall({
     // teardown so an immediate Call, Mic, or Hotkey press isn't blocked by
     // AudioContext.close() or main IPC stop().
     releaseVoiceState();
+    const wasLiveMultimodal = liveMultimodalActiveRef.current;
+    const endedLiveSessionId = liveSessionIdRef.current;
+    liveMultimodalActiveRef.current = false;
+    liveSessionIdRef.current = null;
+    liveServerTurnOpenRef.current = false;
+    liveMuteCurrentTurnRef.current = false;
+    livePendingFramesRef.current = [];
+    liveUnsubRef.current?.();
+    liveUnsubRef.current = null;
     harnessRef.current = false;
     micMutedRef.current = false;
     setMicMutedState(false);
@@ -760,7 +789,11 @@ export function useVoiceCall({
     await Promise.all([
       micStopped,
       player?.close().catch(() => {}),
-      api?.stop(endedSessionId).catch(() => {}),
+      wasLiveMultimodal
+        ? window.electronAPI?.desktopAgent
+            ?.stopLiveSession?.({ sessionId: endedLiveSessionId })
+            .catch(() => {})
+        : api?.stop(endedSessionId).catch(() => {}),
     ]);
     logger.info("Voice call ended", {}, "voice-call");
   }, [api, dropAnswer, notifySpeechIdle, releaseMic, releaseVoiceState]);
@@ -790,7 +823,23 @@ export function useVoiceCall({
             logger.info("Voice call mic check", { peak: peak.toFixed(4) }, "voice-call");
           }
         }
-        if (!inputHeldRef.current) api?.sendMic(frame);
+        if (!inputHeldRef.current && !micMutedRef.current) {
+          if (liveMultimodalActiveRef.current) {
+            livePendingFramesRef.current.push(new Float32Array(frame));
+            if (livePendingFramesRef.current.length >= 2) {
+              const batch = livePendingFramesRef.current;
+              livePendingFramesRef.current = [];
+              void window.electronAPI?.desktopAgent
+                ?.sendLiveAudio?.({
+                  pcmBase64: float32FramesToPcm16Base64(batch),
+                  sampleRate: 16000,
+                })
+                .catch(() => {});
+            }
+          } else {
+            api?.sendMic(frame);
+          }
+        }
       },
       onEnded: () => {
         if (activeRef.current && micRef.current === mic) endOnItsOwn("mic-lost");
@@ -815,6 +864,7 @@ export function useVoiceCall({
       setMicMutedState(muted);
       pauseInput(muted || inputHeldRef.current);
       if (muted) {
+        livePendingFramesRef.current = [];
         // No words can follow to decide a reply paused for the user's speech.
         releaseHold();
         await releaseMic();
@@ -822,6 +872,7 @@ export function useVoiceCall({
       }
       if (harnessRef.current) return;
       const sessionId = sessionIdRef.current;
+      const callGeneration = startGenerationRef.current;
       const attempt = ++micReopenAttemptRef.current;
       try {
         const mic = await openMic();
@@ -829,6 +880,7 @@ export function useVoiceCall({
         // unmute attempt superseded this one.
         if (
           !activeRef.current ||
+          startGenerationRef.current !== callGeneration ||
           sessionIdRef.current !== sessionId ||
           micReopenAttemptRef.current !== attempt ||
           micMutedRef.current ||
@@ -847,6 +899,7 @@ export function useVoiceCall({
         // Only the latest unmute attempt of the call that asked, still unmuted with no mic.
         if (
           activeRef.current &&
+          startGenerationRef.current === callGeneration &&
           sessionIdRef.current === sessionId &&
           micReopenAttemptRef.current === attempt &&
           !micMutedRef.current &&
@@ -865,7 +918,10 @@ export function useVoiceCall({
       if (inputHeldRef.current === held) return;
       inputHeldRef.current = held;
       if (!activeRef.current) return;
-      if (held) releaseHold();
+      if (held) {
+        livePendingFramesRef.current = [];
+        releaseHold();
+      }
       pauseInput(held || micMutedRef.current);
     },
     [pauseInput, releaseHold]
@@ -880,6 +936,9 @@ export function useVoiceCall({
     const previous = speechIdRef.current;
     if (utteranceRef.current) speechIdRef.current = crypto.randomUUID();
     pendingSpeaksRef.current = 0;
+    if (liveMultimodalActiveRef.current && liveServerTurnOpenRef.current) {
+      liveMuteCurrentTurnRef.current = true;
+    }
     holdForSpeech(false);
     playerRef.current?.flush();
     setSpeaking(false);
@@ -1118,8 +1177,17 @@ export function useVoiceCall({
 
   /** Resolves true once the call listens; false when it was refused or cancelled. */
   const start = useCallback(
-    async ({ harness = false }: { harness?: boolean } = {}): Promise<boolean> => {
-      if (activeRef.current || !api) return false;
+    async ({
+      harness = false,
+      liveMultimodal,
+    }: {
+      harness?: boolean;
+      liveMultimodal?: DesktopLiveSessionStartRequest;
+    } = {}): Promise<boolean> => {
+      const desktopApi = window.electronAPI?.desktopAgent;
+      if (activeRef.current || (!liveMultimodal && !api) || (liveMultimodal && !desktopApi)) {
+        return false;
+      }
       activeRef.current = true;
       lastSpeechStartAtRef.current = 0;
       // end() can land during any await below; it has already reset state, so a
@@ -1127,12 +1195,42 @@ export function useVoiceCall({
       const generation = ++startGenerationRef.current;
       const isStale = () => startGenerationRef.current !== generation;
       let sessionId: number | null = null;
+      let sessionAssigned = false;
+      let liveSessionId: number | null = null;
+      let liveOpened = false;
+      let liveAssigned = false;
+      let localLiveUnsub: (() => void) | null = null;
+      let createdPlayer: PcmPlayer | null = null;
+      let playerAssigned = false;
       let mic: MicStream | null = null;
       const attempt = `call-${crypto.randomUUID()}`;
       const abandon = async () => {
+        localLiveUnsub?.();
+        localLiveUnsub = null;
+        if (!isStale()) {
+          liveUnsubRef.current = null;
+          liveMultimodalActiveRef.current = false;
+          liveSessionIdRef.current = null;
+          liveServerTurnOpenRef.current = false;
+          liveMuteCurrentTurnRef.current = false;
+          livePendingFramesRef.current = [];
+        }
+        const shouldClosePlayer =
+          Boolean(createdPlayer) && (!playerAssigned || playerRef.current === createdPlayer);
+        if (createdPlayer && playerRef.current === createdPlayer) {
+          playerRef.current = null;
+        }
         await mic?.stop().catch(() => {});
-        // Ends only the session this start opened, never a newer one.
-        if (sessionId !== null) await api.stop(sessionId).catch(() => {});
+        if (shouldClosePlayer) {
+          await createdPlayer?.close().catch(() => {});
+        }
+        // Ends only a session that end() hasn't already taken from the refs.
+        if (liveOpened && !liveAssigned) {
+          await desktopApi?.stopLiveSession?.({ sessionId: liveSessionId }).catch(() => {});
+        }
+        if (sessionId !== null && !sessionAssigned) {
+          await api?.stop(sessionId).catch(() => {});
+        }
         if (attemptRef.current === attempt) releaseVoiceState();
         return false;
       };
@@ -1160,11 +1258,84 @@ export function useVoiceCall({
 
         const settings = getSettings();
         const language = harness ? "en" : settings.voiceCallLanguage;
+
+        if (liveMultimodal && desktopApi) {
+          const liveRes = await desktopApi.startLiveSession(liveMultimodal).catch(() => null);
+          liveOpened = Boolean(liveRes?.ok);
+          liveSessionId = typeof liveRes?.sessionId === "number" ? liveRes.sessionId : null;
+          if (isStale()) return abandon();
+          if (liveRes?.ok) {
+            liveMultimodalActiveRef.current = true;
+            liveSessionIdRef.current = liveSessionId;
+            liveAssigned = true;
+            liveServerTurnOpenRef.current = false;
+            liveMuteCurrentTurnRef.current = false;
+            livePendingFramesRef.current = [];
+            createdPlayer = createPcmPlayer({
+              sampleRate: parseLiveAudioSampleRate(),
+              onStart: () => setSpeaking(true),
+              onIdle: () => setSpeaking(false),
+            });
+            playerRef.current = createdPlayer;
+            playerAssigned = true;
+            localLiveUnsub = desktopApi.onLiveEvent((ev) => {
+              if (!activeRef.current || startGenerationRef.current !== generation) return;
+              lastActivityRef.current = Date.now();
+              if (ev.type === "audio" && ev.pcmBase64) {
+                liveServerTurnOpenRef.current = true;
+                if (!liveMuteCurrentTurnRef.current) {
+                  playerRef.current?.enqueue(
+                    pcm16Base64ToFloat32(ev.pcmBase64),
+                    parseLiveAudioSampleRate(ev.mimeType)
+                  );
+                }
+              } else if (ev.type === "turn_complete") {
+                liveServerTurnOpenRef.current = false;
+                liveMuteCurrentTurnRef.current = false;
+              } else if (ev.type === "interrupted") {
+                liveServerTurnOpenRef.current = false;
+                liveMuteCurrentTurnRef.current = false;
+                playerRef.current?.flush();
+                setSpeaking(false);
+                callbacksRef.current.onReplyDropped();
+              } else if (ev.type === "close" || ev.type === "error") {
+                endOnItsOwn("worker");
+              }
+            });
+            liveUnsubRef.current = localLiveUnsub;
+            mic = harness ? null : await openMic();
+            if (isStale()) return abandon();
+            micRef.current = mic;
+            setSession("active");
+            startCuePlayedRef.current = true;
+            void playCallStartCue();
+            lastActivityRef.current = Date.now();
+            sessionTimerRef.current = setInterval(() => {
+              const busy = Boolean(playerRef.current?.isPlaying()) || callbacksRef.current.isBusy();
+              if (busy) lastActivityRef.current = Date.now();
+              else if (Date.now() - lastActivityRef.current >= IDLE_STOP_MS) {
+                endOnItsOwn("idle");
+              }
+            }, SESSION_TICK_MS);
+            return true;
+          }
+          if (!api) {
+            releaseVoiceState();
+            return refuse({ ready: false, reason: "start-failed" });
+          }
+          logger.warn(
+            "Live multimodal desktop session unavailable; falling back to local voice call",
+            { reason: liveRes?.reason ?? "live_connect_failed" },
+            "voice-call"
+          );
+        }
+
+        const localApi = api!;
         const { config: brainConfig } = resolveChatStreamingInference(settings, {
           inferenceScope: "dictationAgent",
         });
         const recognizer = recognizerPreferences(settings);
-        const readiness = await api.getReadiness({
+        const readiness = await localApi.getReadiness({
           language,
           ...recognizer,
           brain: {
@@ -1179,8 +1350,7 @@ export function useVoiceCall({
           releaseVoiceState();
           return refuse(readiness);
         }
-
-        const info = await api.start({
+        const info = await localApi.start({
           language,
           ...recognizer,
           brainModel: brainConfig.model || undefined,
@@ -1188,11 +1358,12 @@ export function useVoiceCall({
         sessionId = info.sessionId;
         if (isStale()) return abandon();
         sessionIdRef.current = sessionId;
+        sessionAssigned = true;
         if (inputHeldRef.current) pauseInput(true);
         const latestSettings = getSettings();
         if (!harness && latestSettings.voiceCallLanguage !== language) {
           const targetLanguage = latestSettings.voiceCallLanguage;
-          void api
+          void localApi
             .setLanguage(sessionId, {
               language: targetLanguage,
               ...recognizerPreferences(latestSettings),
@@ -1208,7 +1379,7 @@ export function useVoiceCall({
             .catch(() => {});
         }
         // end() closes this player if it lands while the mic is opening.
-        playerRef.current = createPcmPlayer({
+        createdPlayer = createPcmPlayer({
           // Supertonic synthesizes at 44.1 kHz.
           sampleRate: info.sampleRate || 44100,
           onStart: () => setSpeaking(true),
@@ -1218,6 +1389,8 @@ export function useVoiceCall({
             finishUtteranceIfDrained();
           },
         });
+        playerRef.current = createdPlayer;
+        playerAssigned = true;
         // The harness plays synthesized speech into the VAD instead of the mic.
         mic = harness ? null : await openMic();
         if (isStale()) return abandon();
@@ -1237,7 +1410,7 @@ export function useVoiceCall({
             inferenceScope: "dictationAgent",
           });
           if (config.mode === "local" && config.model) {
-            void api.keepModelWarm(config.model).catch(() => {});
+            void api?.keepModelWarm(config.model).catch(() => {});
           }
         };
         keepWarm();
@@ -1266,9 +1439,11 @@ export function useVoiceCall({
           { error: failed?.message || String(error), name: failed?.name },
           "voice-call"
         );
-        const player = playerRef.current;
+        const player = createdPlayer ?? playerRef.current;
         sessionIdRef.current = null;
-        playerRef.current = null;
+        if (!createdPlayer || playerRef.current === createdPlayer) {
+          playerRef.current = null;
+        }
         releaseVoiceState();
         const refused = refuse({
           ready: false,
@@ -1280,7 +1455,18 @@ export function useVoiceCall({
                 : "start-failed",
         });
         await mic?.stop().catch(() => {});
-        if (sessionId !== null) await api.stop(sessionId).catch(() => {});
+        localLiveUnsub?.();
+        localLiveUnsub = null;
+        liveUnsubRef.current = null;
+        liveMultimodalActiveRef.current = false;
+        liveSessionIdRef.current = null;
+        liveServerTurnOpenRef.current = false;
+        liveMuteCurrentTurnRef.current = false;
+        livePendingFramesRef.current = [];
+        if (liveOpened) {
+          await desktopApi?.stopLiveSession?.({ sessionId: liveSessionId }).catch(() => {});
+        }
+        if (sessionId !== null) await api?.stop(sessionId).catch(() => {});
         await player?.close().catch(() => {});
         return refused;
       }
@@ -1301,7 +1487,7 @@ export function useVoiceCall({
   useEffect(
     () =>
       useSettingsStore.subscribe((settings, previous) => {
-        if (!activeRef.current) return;
+        if (!activeRef.current || liveMultimodalActiveRef.current) return;
         if (settings.voiceCallLanguage !== previous.voiceCallLanguage) {
           // The next turn is heard by a model that knows the new language.
           const sessionId = sessionIdRef.current;

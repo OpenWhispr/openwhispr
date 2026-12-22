@@ -6656,7 +6656,10 @@
       "clearScope": "Effacer l’application cible",
       "permissionsRequired": "Autorisations requises pour le mode {{mode}} :",
       "grantAccessibility": "Activer Accessibilité",
-      "grantScreenRecording": "Activer Enregistrement de l’écran"
+      "grantScreenRecording": "Activer Enregistrement de l’écran",
+      "savedRoutinesSection": "Routines enregistrées",
+      "runRoutine": "Exécuter {{name}}",
+      "deleteRoutine": "Supprimer {{name}}"
     },
     "desktopGuide": {
       "clearAll": "Effacer le guide",

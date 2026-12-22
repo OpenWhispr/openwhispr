@@ -6626,7 +6626,10 @@
       "clearScope": "Ziel-App aufheben",
       "permissionsRequired": "Berechtigungen für Modus {{mode}} erforderlich:",
       "grantAccessibility": "Bedienungshilfen aktivieren",
-      "grantScreenRecording": "Bildschirmaufnahme aktivieren"
+      "grantScreenRecording": "Bildschirmaufnahme aktivieren",
+      "savedRoutinesSection": "Gespeicherte Routinen",
+      "runRoutine": "{{name}} ausführen",
+      "deleteRoutine": "{{name}} löschen"
     },
     "desktopGuide": {
       "clearAll": "Anleitung löschen",

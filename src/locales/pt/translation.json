@@ -6286,7 +6286,10 @@
       "clearScope": "Limpar aplicativo de destino",
       "permissionsRequired": "Permissões necessárias para o modo {{mode}}:",
       "grantAccessibility": "Ativar Acessibilidade",
-      "grantScreenRecording": "Ativar Gravação de Tela"
+      "grantScreenRecording": "Ativar Gravação de Tela",
+      "savedRoutinesSection": "Rotinas salvas",
+      "runRoutine": "Executar {{name}}",
+      "deleteRoutine": "Excluir {{name}}"
     },
     "desktopGuide": {
       "clearAll": "Limpar guia",

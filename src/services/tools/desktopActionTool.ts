@@ -1,10 +1,114 @@
 import { detectConnectorFirstRoute } from "../../helpers/desktop/connectorRoute.js";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
-import type { DesktopControlMode, DesktopRect } from "../../types/desktopAgent";
+import type {
+  DesktopAgentBridge,
+  DesktopControlMode,
+  DesktopRect,
+  DesktopRunPlanResult,
+} from "../../types/desktopAgent";
 import type { ToolDefinition, ToolResult } from "./ToolRegistry";
 
 export const DESKTOP_ACTION_TOOL = "desktop_action";
 const MAX_STEPS_PER_CALL = 8;
+
+type ToolExecuteContext = Parameters<ToolDefinition["execute"]>[1];
+
+async function awaitPendingPlanApproval({
+  api,
+  planRes,
+  mode,
+  scopedApp = null,
+  context,
+  extraData = {},
+  waitingDisplayText,
+  approvedDisplayText,
+}: {
+  api: DesktopAgentBridge;
+  planRes: DesktopRunPlanResult;
+  mode: DesktopControlMode;
+  scopedApp?: string | null;
+  context?: ToolExecuteContext;
+  extraData?: Record<string, unknown>;
+  waitingDisplayText: string;
+  approvedDisplayText?: (completedSteps: number) => string;
+}): Promise<ToolResult> {
+  context?.onApprovalRequested?.();
+  const approvalId = planRes.pendingApproval?.approvalId;
+  if (approvalId && api.waitForApproval) {
+    const onApprovalAbort = () => {
+      void api.cancelApproval?.({ approvalId }).catch(() => {});
+    };
+    context?.signal?.addEventListener("abort", onApprovalAbort, { once: true });
+    try {
+      const resolved = await api.waitForApproval({ approvalId });
+      if (resolved?.status === "approved" && resolved.ok) {
+        const count = (planRes.executedSteps?.length ?? 0) + 1;
+        const postApproveObs = await api
+          .getObservation?.({ forceFresh: true, scopedApp })
+          .catch(() => null);
+        const afterAction = postApproveObs?.ok
+          ? {
+              activeApp: postApproveObs.frontmostApp || null,
+              windowTitle: postApproveObs.windowTitle || null,
+              focusedElementId: postApproveObs.focusedElementId ?? null,
+              elementCount: postApproveObs.elements?.length ?? 0,
+              elementSummary: postApproveObs.elementSummary || "",
+            }
+          : undefined;
+        return {
+          success: true,
+          data: {
+            mode,
+            ...extraData,
+            approved: true,
+            completedSteps: count,
+            ...(afterAction ? { afterAction } : {}),
+            telemetry: planRes.telemetry ?? null,
+          },
+          displayText: approvedDisplayText
+            ? approvedDisplayText(count)
+            : `Completed ${count} desktop step${count === 1 ? "" : "s"} after approval.`,
+        };
+      }
+      if (resolved?.status === "cancelled") {
+        return {
+          success: false,
+          data: {
+            mode,
+            ...extraData,
+            cancelled: true,
+            reason: "user_cancelled",
+            completedSteps: planRes.executedSteps?.length ?? 0,
+          },
+          displayText: "Desktop action cancelled by user.",
+        };
+      }
+      return {
+        success: false,
+        data: {
+          mode,
+          ...extraData,
+          reason: resolved?.reason || "approval_failed",
+          completedSteps: planRes.executedSteps?.length ?? 0,
+        },
+        displayText: `Desktop action stopped (${resolved?.reason || "approval_failed"}).`,
+      };
+    } finally {
+      context?.signal?.removeEventListener("abort", onApprovalAbort);
+    }
+  }
+  return {
+    success: true,
+    data: {
+      mode,
+      ...extraData,
+      pendingConfirmation: true,
+      completedSteps: planRes.executedSteps?.length ?? 0,
+      telemetry: planRes.telemetry ?? null,
+    },
+    displayText: waitingDisplayText,
+  };
+}
 
 function modeInstruction(
   mode: DesktopControlMode,
@@ -67,15 +171,23 @@ export function createDesktopActionTool({
   return {
     name: DESKTOP_ACTION_TOOL,
     description:
-      "Inspect the active desktop window's Accessibility/UI Automation element tree, zoom into a cropped UI region, or execute structured desktop actions and visual Guide annotations in the user's selected desktop control mode.",
+      "Inspect the active desktop window's Accessibility/UI Automation element tree, zoom into a cropped UI region, execute structured desktop actions and visual Guide annotations, or manage repeatable saved desktop routines.",
     parameters: {
       type: "object",
       properties: {
         action: {
           type: "string",
-          enum: ["observe", "inspect", "act"],
+          enum: [
+            "observe",
+            "inspect",
+            "act",
+            "list_routines",
+            "save_routine",
+            "replay_routine",
+            "delete_routine",
+          ],
           description:
-            "'observe' captures the current foreground or scoped app's UI element list; 'inspect' zooms into a frame rectangle {x,y,width,height} for small icons/toolbars; 'act' runs 1-8 structured desktop action or Guide annotation steps.",
+            "'observe' captures the current foreground or scoped app's UI element list; 'inspect' zooms into a frame rectangle {x,y,width,height} for small icons/toolbars; 'act' runs 1-8 structured desktop action or Guide annotation steps; 'list_routines', 'save_routine', 'replay_routine', and 'delete_routine' manage privacy-filtered repeatable desktop routines.",
         },
         forceFresh: {
           type: "boolean",
@@ -100,10 +212,110 @@ export function createDesktopActionTool({
         steps: {
           type: "array",
           description:
-            "Ordered steps when action is 'act'. Each step is an object with type in ['click','doubleClick','drag','type','key','scroll','open','wait','ring','box','arrow','callout','clearAnnotations'] and fields such as elementId, x, y, text, submit, key, modifiers, deltaX, deltaY, label, or persist.",
+            "Ordered steps when action is 'act' or 'save_routine'. Always call action='observe' first (or use numeric #id entries from open_desktop_target.observation) before passing elementId.",
           items: {
             type: "object",
+            properties: {
+              type: {
+                type: "string",
+                enum: [
+                  "click",
+                  "doubleClick",
+                  "drag",
+                  "type",
+                  "key",
+                  "scroll",
+                  "open",
+                  "wait",
+                  "ring",
+                  "box",
+                  "arrow",
+                  "callout",
+                  "clearAnnotations",
+                ],
+              },
+              elementId: {
+                type: "integer",
+                description:
+                  "Positive integer UI element ID from a prior observe or open_desktop_target observation (e.g. 3). Never pass a string name or label.",
+              },
+              x: { type: "number" },
+              y: { type: "number" },
+              button: { type: "string", enum: ["left", "right", "middle"] },
+              text: {
+                type: "string",
+                description: "Text to type (for 'type') or callout body (for 'callout').",
+              },
+              submit: {
+                type: "boolean",
+                description:
+                  "Boolean true/false for 'type': when true, presses Enter after typing to submit a search or field.",
+              },
+              key: {
+                type: "string",
+                description:
+                  "Key name for 'key' step (e.g. 'enter', 'escape', 'tab', 'n', 'k', 'up', 'down').",
+              },
+              modifiers: {
+                type: "array",
+                items: {
+                  type: "string",
+                  enum: ["meta", "ctrl", "alt", "shift"],
+                },
+              },
+              phase: { type: "string", enum: ["tap", "down", "up"] },
+              deltaX: { type: "number" },
+              deltaY: { type: "number" },
+              target: { type: "string" },
+              durationMs: { type: "number" },
+              from: {
+                type: "object",
+                properties: {
+                  elementId: { type: "integer" },
+                  x: { type: "number" },
+                  y: { type: "number" },
+                },
+              },
+              to: {
+                type: "object",
+                properties: {
+                  elementId: { type: "integer" },
+                  x: { type: "number" },
+                  y: { type: "number" },
+                },
+              },
+              rect: {
+                type: "object",
+                properties: {
+                  x: { type: "number" },
+                  y: { type: "number" },
+                  width: { type: "number" },
+                  height: { type: "number" },
+                },
+              },
+              radius: { type: "number" },
+              id: { type: "string" },
+              label: { type: "string" },
+              color: { type: "string" },
+              persist: { type: "boolean" },
+            },
+            required: ["type"],
           },
+        },
+        routineName: {
+          type: "string",
+          description:
+            "Routine name or ID when action is 'save_routine', 'replay_routine', or 'delete_routine'.",
+        },
+        routineDescription: {
+          type: "string",
+          description: "Optional description when action is 'save_routine'.",
+        },
+        routineParameters: {
+          type: "object",
+          description:
+            "Parameter key-value map for '{{param}}' placeholders when action is 'replay_routine'.",
+          additionalProperties: { type: "string" },
         },
       },
       required: ["action"],
@@ -291,6 +503,193 @@ export function createDesktopActionTool({
         };
       }
 
+      if (args?.action === "list_routines") {
+        if (!api.listRoutines) {
+          return {
+            success: false,
+            data: { reason: "unavailable" },
+            displayText: "Saved routines are unavailable in this environment.",
+          };
+        }
+        const listed = await api.listRoutines();
+        if (!listed?.ok) {
+          return {
+            success: false,
+            data: { reason: listed?.reason || "list_failed" },
+            displayText: `Could not list routines (${listed?.reason || "list_failed"}).`,
+          };
+        }
+        return {
+          success: true,
+          data: {
+            routines: listed.routines.map((r) => ({
+              id: r.id,
+              name: r.name,
+              description: r.description,
+              scopedApp: r.scopedApp,
+              parameters: r.parameters,
+              stepCount: r.steps.length,
+            })),
+          },
+          displayText: `Found ${listed.routines.length} saved desktop routine${listed.routines.length === 1 ? "" : "s"}.`,
+        };
+      }
+
+      if (args?.action === "save_routine") {
+        if (!api.saveRoutine) {
+          return {
+            success: false,
+            data: { reason: "unavailable" },
+            displayText: "Saved routines are unavailable in this environment.",
+          };
+        }
+        const saved = await api.saveRoutine({
+          name: typeof args?.routineName === "string" ? args.routineName : "",
+          description: typeof args?.routineDescription === "string" ? args.routineDescription : "",
+          scopedApp,
+          steps: Array.isArray(args?.steps) ? (args.steps as Array<Record<string, unknown>>) : [],
+        });
+        if (!saved?.ok || !saved.routine) {
+          const reason = saved?.reason || "save_failed";
+          return {
+            success: false,
+            data: { reason },
+            displayText:
+              reason === "secret_step_refused"
+                ? "Refused to save routine because it contained password or secret input."
+                : `Could not save desktop routine (${reason}).`,
+          };
+        }
+        return {
+          success: true,
+          data: {
+            id: saved.routine.id,
+            name: saved.routine.name,
+            parameters: saved.routine.parameters,
+            stepCount: saved.routine.steps.length,
+          },
+          displayText: `Saved desktop routine "${saved.routine.name}".`,
+        };
+      }
+
+      if (args?.action === "delete_routine") {
+        if (!api.deleteRoutine) {
+          return {
+            success: false,
+            data: { reason: "unavailable" },
+            displayText: "Saved routines are unavailable in this environment.",
+          };
+        }
+        const target = typeof args?.routineName === "string" ? args.routineName.trim() : "";
+        if (!target) {
+          return {
+            success: false,
+            data: { reason: "invalid_routine_id" },
+            displayText: "Provide routineName (name or ID) when action is 'delete_routine'.",
+          };
+        }
+        let targetId = target;
+        let displayName = target;
+        if (api.listRoutines) {
+          const listed = await api.listRoutines().catch(() => null);
+          const folded = target.replace(/\s+/g, " ").toLowerCase();
+          const matched = listed?.routines?.find(
+            (r) => r.id === target || r.name.trim().replace(/\s+/g, " ").toLowerCase() === folded
+          );
+          if (matched) {
+            targetId = matched.id;
+            displayName = matched.name;
+          }
+        }
+        const deleted = await api.deleteRoutine({ id: targetId });
+        if (!deleted?.ok || !deleted.deleted) {
+          return {
+            success: false,
+            data: { reason: deleted?.reason || "routine_not_found" },
+            displayText: `Could not delete desktop routine "${displayName}".`,
+          };
+        }
+        return {
+          success: true,
+          data: { id: targetId, name: displayName, deleted: true },
+          displayText: `Deleted desktop routine "${displayName}".`,
+        };
+      }
+
+      if (args?.action === "replay_routine") {
+        if (!api.replayRoutine) {
+          return {
+            success: false,
+            data: { reason: "unavailable" },
+            displayText: "Saved routines are unavailable in this environment.",
+          };
+        }
+        const normalizedParams: Record<string, string> = {};
+        if (
+          args?.routineParameters &&
+          typeof args.routineParameters === "object" &&
+          !Array.isArray(args.routineParameters)
+        ) {
+          for (const [k, v] of Object.entries(args.routineParameters as Record<string, unknown>)) {
+            if (typeof v === "string") {
+              normalizedParams[k] = v;
+            } else if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") {
+              normalizedParams[k] = String(v);
+            }
+          }
+        }
+
+        await api.resetKillswitch?.().catch(() => null);
+        const onAbort = () => {
+          void api.abortExecution?.({ reason: "turn_cancelled" }).catch(() => {});
+        };
+        context?.signal?.addEventListener("abort", onAbort, { once: true });
+        try {
+          const replayRes = await api.replayRoutine({
+            idOrName: typeof args?.routineName === "string" ? args.routineName : "",
+            parameters: normalizedParams,
+            mode,
+            ...(scopedApp ? { scopedApp } : {}),
+          });
+          if (replayRes.status === "confirmation_required") {
+            return await awaitPendingPlanApproval({
+              api,
+              planRes: replayRes,
+              mode,
+              scopedApp,
+              context,
+              extraData: {
+                routineId: replayRes.routineId,
+                routineName: replayRes.routineName,
+              },
+              waitingDisplayText: `Waiting for user confirmation while replaying "${replayRes.routineName || "routine"}".`,
+              approvedDisplayText: () =>
+                `Completed desktop routine "${replayRes.routineName || args?.routineName}" after approval.`,
+            });
+          }
+          if (!replayRes.ok) {
+            const reason = replayRes.reason || replayRes.status || "replay_failed";
+            return {
+              success: false,
+              data: { reason, parameter: replayRes.parameter },
+              displayText: `Desktop routine stopped (${reason}).`,
+            };
+          }
+          return {
+            success: true,
+            data: {
+              mode,
+              routineId: replayRes.routineId,
+              routineName: replayRes.routineName,
+              completedSteps: replayRes.executedSteps?.length ?? 0,
+            },
+            displayText: `Completed desktop routine "${replayRes.routineName || args?.routineName}".`,
+          };
+        } finally {
+          context?.signal?.removeEventListener("abort", onAbort);
+        }
+      }
+
       const fullSteps = Array.isArray(args?.steps) ? args.steps : [];
       const rawSteps = fullSteps.slice(0, MAX_STEPS_PER_CALL);
       const truncatedSteps = Math.max(0, fullSteps.length - rawSteps.length);
@@ -319,78 +718,16 @@ export function createDesktopActionTool({
         });
 
         if (planRes.status === "confirmation_required") {
-          context?.onApprovalRequested?.();
-          const approvalId = planRes.pendingApproval?.approvalId;
-          if (approvalId && api.waitForApproval) {
-            const onApprovalAbort = () => {
-              void api.cancelApproval?.({ approvalId }).catch(() => {});
-            };
-            context?.signal?.addEventListener("abort", onApprovalAbort, { once: true });
-            try {
-              const resolved = await api.waitForApproval({ approvalId });
-              if (resolved?.status === "approved" && resolved.ok) {
-                const count = (planRes.executedSteps?.length ?? 0) + 1;
-                const postApproveObs = await api
-                  .getObservation({ forceFresh: true, scopedApp })
-                  .catch(() => null);
-                const afterAction = postApproveObs?.ok
-                  ? {
-                      activeApp: postApproveObs.frontmostApp || null,
-                      windowTitle: postApproveObs.windowTitle || null,
-                      focusedElementId: postApproveObs.focusedElementId ?? null,
-                      elementCount: postApproveObs.elements?.length ?? 0,
-                      elementSummary: postApproveObs.elementSummary || "",
-                    }
-                  : undefined;
-                return {
-                  success: true,
-                  data: {
-                    mode,
-                    approved: true,
-                    completedSteps: count,
-                    ...(truncatedSteps > 0 ? { truncatedSteps } : {}),
-                    ...(afterAction ? { afterAction } : {}),
-                    telemetry: planRes.telemetry ?? null,
-                  },
-                  displayText: `Completed ${count} desktop step${count === 1 ? "" : "s"} after approval.`,
-                };
-              }
-              if (resolved?.status === "cancelled") {
-                return {
-                  success: false,
-                  data: {
-                    mode,
-                    cancelled: true,
-                    reason: "user_cancelled",
-                    completedSteps: planRes.executedSteps?.length ?? 0,
-                  },
-                  displayText: "Desktop action cancelled by user.",
-                };
-              }
-              return {
-                success: false,
-                data: {
-                  mode,
-                  reason: resolved?.reason || "approval_failed",
-                  completedSteps: planRes.executedSteps?.length ?? 0,
-                },
-                displayText: `Desktop action stopped (${resolved?.reason || "approval_failed"}).`,
-              };
-            } finally {
-              context?.signal?.removeEventListener("abort", onApprovalAbort);
-            }
-          }
-          return {
-            success: true,
-            data: {
-              mode,
-              pendingConfirmation: true,
-              completedSteps: planRes.executedSteps?.length ?? 0,
-              ...(truncatedSteps > 0 ? { truncatedSteps } : {}),
-              telemetry: planRes.telemetry ?? null,
-            },
-            displayText: "Waiting for user confirmation before running sensitive desktop step.",
-          };
+          return await awaitPendingPlanApproval({
+            api,
+            planRes,
+            mode,
+            scopedApp,
+            context,
+            extraData: truncatedSteps > 0 ? { truncatedSteps } : {},
+            waitingDisplayText:
+              "Waiting for user confirmation before running sensitive desktop step.",
+          });
         }
 
         if (planRes.status === "inspect_requested") {

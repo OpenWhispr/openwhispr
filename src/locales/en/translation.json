@@ -6626,7 +6626,10 @@
       "clearScope": "Clear target app",
       "permissionsRequired": "Permissions needed for {{mode}} mode:",
       "grantAccessibility": "Enable Accessibility",
-      "grantScreenRecording": "Enable Screen Recording"
+      "grantScreenRecording": "Enable Screen Recording",
+      "savedRoutinesSection": "Saved routines",
+      "runRoutine": "Run {{name}}",
+      "deleteRoutine": "Delete {{name}}"
     },
     "desktopGuide": {
       "clearAll": "Clear guide",

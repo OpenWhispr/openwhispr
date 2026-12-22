@@ -6280,7 +6280,10 @@
       "clearScope": "Rimuovi app di destinazione",
       "permissionsRequired": "Autorizzazioni richieste per la modalità {{mode}}:",
       "grantAccessibility": "Attiva Accessibilità",
-      "grantScreenRecording": "Attiva Registrazione schermo"
+      "grantScreenRecording": "Attiva Registrazione schermo",
+      "savedRoutinesSection": "Routine salvate",
+      "runRoutine": "Esegui {{name}}",
+      "deleteRoutine": "Elimina {{name}}"
     },
     "desktopGuide": {
       "clearAll": "Cancella guida",

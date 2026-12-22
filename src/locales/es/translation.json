@@ -6332,7 +6332,10 @@
       "clearScope": "Quitar aplicación fijada",
       "permissionsRequired": "Permisos necesarios para el modo {{mode}}:",
       "grantAccessibility": "Activar Accesibilidad",
-      "grantScreenRecording": "Activar Grabación de pantalla"
+      "grantScreenRecording": "Activar Grabación de pantalla",
+      "savedRoutinesSection": "Rutinas guardadas",
+      "runRoutine": "Ejecutar {{name}}",
+      "deleteRoutine": "Eliminar {{name}}"
     },
     "desktopGuide": {
       "clearAll": "Borrar guía",

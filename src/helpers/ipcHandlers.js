@@ -2736,6 +2736,14 @@ class IPCHandlers {
         isFromWindow(event, this.windowManager?.mainWindow),
       getPolicySnapshot: () => this.effectivePolicyManager?.getCurrent?.(),
       canStreamScreen: () => !isScreenContextBlocked(this.effectivePolicyManager?.getCurrent?.()),
+      getAccountScope: () =>
+        accountScopeBinding.resolveActiveAccountScope({
+          ...tokenStore.getState(),
+          binding: accountScopeBinding.read(),
+        })?.accountId ??
+        this.databaseManager?.activeAccountId ??
+        null,
+      getGeminiApiKey: () => this.environmentManager?.getGeminiKey?.() || null,
       windowsKeyManager: this.windowsKeyManager,
     });
 
@@ -5005,6 +5013,15 @@ class IPCHandlers {
             }
           } catch {}
           this.metaActivation?.purge(accountId);
+          try {
+            this.desktopAgent?.deleteAccountRoutines?.(accountId, {
+              erasingDevice: options?.erasingDevice === true,
+            });
+          } catch (error) {
+            debugLogger.warn("Desktop routines account cleanup failed", {
+              error: error.message,
+            });
+          }
           this.notifyVectorChanges();
           for (const noteId of result.deletedNoteIds) {
             this._asyncMirrorDelete(noteId, snapshots);
@@ -7324,6 +7341,15 @@ class IPCHandlers {
           fs.rmSync(activationPath + suffix, { force: true });
       } catch (e) {
         errors.push(`Activation data cleanup: ${e.message}`);
+      }
+      try {
+        this.desktopAgent?.resetSession?.();
+        this.desktopAgent?.closeRoutinesStore?.();
+        const routinesPath = path.join(app.getPath("userData"), "desktop-routines.db");
+        for (const suffix of ["", "-wal", "-shm"])
+          fs.rmSync(routinesPath + suffix, { force: true });
+      } catch (e) {
+        errors.push(`Desktop routines cleanup: ${e.message}`);
       }
       try {
         this.productEvents?.dispose();

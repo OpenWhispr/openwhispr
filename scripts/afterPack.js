@@ -344,6 +344,15 @@ function verifyMacDesktopHelper(binDir, binaryName, expectedArch, compileCmd) {
   }
 }
 
+function verifyLinuxDesktopAgent(binDir) {
+  const helperPath = path.join(binDir, "linux-desktop-agent");
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(
+      `afterPack: missing ${helperPath} — run npm run compile:linux-desktop-agent on Linux; Linux desktop observation and actions would be unavailable`
+    );
+  }
+}
+
 // whisper-server's ggml_backend_load_all() loads every ggml library in its own
 // folder. llama.cpp's, built against another ggml version, abort it at startup
 // on Windows (1.12.1), so they belong in bin/llama (download-llama-server.js).
@@ -417,6 +426,9 @@ function verifyUnpackedBinaries(context) {
     verifyWindowsAppLauncher(binDir);
     verifyWindowsDesktopAgent(binDir);
     verifyWindowsLlamaRuntime(binDir);
+  } else if (context.electronPlatformName === "linux" && process.env.CI) {
+    const binDir = path.join(resolveResourcesDir(context), "bin");
+    verifyLinuxDesktopAgent(binDir);
   }
 
   if (context.electronPlatformName === "darwin") {
@@ -540,6 +552,7 @@ exports.verifyWindowsFastPaste = verifyWindowsFastPaste;
 exports.verifyWindowsAppLauncher = verifyWindowsAppLauncher;
 exports.verifyWindowsDesktopAgent = verifyWindowsDesktopAgent;
 exports.verifyMacDesktopHelper = verifyMacDesktopHelper;
+exports.verifyLinuxDesktopAgent = verifyLinuxDesktopAgent;
 exports.requiredOrtBindings = requiredOrtBindings;
 exports.prepareVoiceDependencies = prepareVoiceDependencies;
 exports.verifyNoGgmlBesideWhisperServer = verifyNoGgmlBesideWhisperServer;

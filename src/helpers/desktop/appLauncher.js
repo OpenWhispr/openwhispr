@@ -1,4 +1,5 @@
 const path = require("path");
+const { LinuxAppCatalog } = require("./appCatalogLinux");
 const { MacAppCatalog } = require("./appCatalogMac");
 const { WinAppCatalog } = require("./appCatalogWin");
 const { isKnownBrowserApp } = require("./instantCommands");
@@ -54,12 +55,14 @@ class DesktopAppLauncher {
   constructor({
     macCatalog = null,
     winCatalog = null,
+    linuxCatalog = null,
     openExternal = undefined,
     defaultPlatform = undefined,
   } = {}) {
     this.defaultPlatform = defaultPlatform;
     this.macCatalog = macCatalog || new MacAppCatalog();
     this.winCatalog = winCatalog || new WinAppCatalog();
+    this.linuxCatalog = linuxCatalog || new LinuxAppCatalog();
     this.openExternal = openExternal === undefined ? getDefaultOpenExternal() : openExternal;
   }
 
@@ -70,6 +73,9 @@ class DesktopAppLauncher {
     }
     if (resolvedPlatform === "windows") {
       return this.winCatalog.warmUp();
+    }
+    if (resolvedPlatform === "linux") {
+      return this.linuxCatalog.warmUp();
     }
     return Promise.resolve([]);
   }
@@ -126,6 +132,17 @@ class DesktopAppLauncher {
             return { ok: false, reason: "off_scoped_app" };
           }
           browserAppPath = browserRes.target.path;
+        } else if (resolvedPlatform === "linux") {
+          const browserRes = await this.linuxCatalog.resolveTarget(scopedApp);
+          if (
+            !browserRes.ok ||
+            browserRes.target.kind !== "app" ||
+            !Array.isArray(browserRes.target.argv) ||
+            browserRes.target.argv.length === 0
+          ) {
+            return { ok: false, reason: "off_scoped_app" };
+          }
+          browserAppPath = browserRes.target.argv[0];
         } else {
           return { ok: false, reason: "off_scoped_app" };
         }
@@ -149,6 +166,8 @@ class DesktopAppLauncher {
       resolved = await this.macCatalog.resolveTarget(cleaned);
     } else if (resolvedPlatform === "windows") {
       resolved = await this.winCatalog.resolveTarget(cleaned);
+    } else if (resolvedPlatform === "linux") {
+      resolved = await this.linuxCatalog.resolveTarget(cleaned);
     } else {
       return { ok: false, reason: "platform_not_supported" };
     }
@@ -204,6 +223,13 @@ class DesktopAppLauncher {
       if (resolvedPlatform === "windows" && target.browserAppPath) {
         return this.winCatalog._spawnDetached(target.browserAppPath, [target.url], target);
       }
+      if (resolvedPlatform === "linux" && target.browserAppPath) {
+        return this.linuxCatalog.launchTarget({
+          ...target,
+          kind: "app",
+          argv: [target.browserAppPath, target.url],
+        });
+      }
       if (scopedApp) {
         return { ok: false, reason: "off_scoped_app" };
       }
@@ -225,6 +251,9 @@ class DesktopAppLauncher {
     }
     if (resolvedPlatform === "windows") {
       return this.winCatalog.launchTarget(target, { mode });
+    }
+    if (resolvedPlatform === "linux") {
+      return this.linuxCatalog.launchTarget(target, { mode });
     }
 
     return { ok: false, reason: "platform_not_supported" };

@@ -3538,7 +3538,10 @@
       "clearScope": "إلغاء تحديد التطبيق",
       "permissionsRequired": "الأذونات المطلوبة لوضع {{mode}}:",
       "grantAccessibility": "تفعيل تسهيلات الاستخدام",
-      "grantScreenRecording": "تفعيل تسجيل الشاشة"
+      "grantScreenRecording": "تفعيل تسجيل الشاشة",
+      "savedRoutinesSection": "الإجراءات المحفوظة",
+      "runRoutine": "تشغيل {{name}}",
+      "deleteRoutine": "حذف {{name}}"
     },
     "desktopGuide": {
       "clearAll": "مسح الإرشاد",

@@ -1,5 +1,12 @@
 const { execFile } = require("child_process");
-const { BrowserWindow, ipcMain: electronIpcMain, screen: electronScreen } = require("electron");
+const fs = require("fs");
+const path = require("path");
+const {
+  app: electronApp,
+  BrowserWindow,
+  ipcMain: electronIpcMain,
+  screen: electronScreen,
+} = require("electron");
 const { isAnnotationStep, parseDesktopStep, resolveStepElement } = require("./actionSchema");
 const { DesktopAppLauncher } = require("./appLauncher");
 const { DecisionService } = require("./decisionService");
@@ -12,6 +19,7 @@ const {
 const { DesktopApprovalLedger, DesktopExecutor } = require("./desktopExecutor");
 const { DesktopObserver } = require("./desktopObserver");
 const { desktopPolicyRefusal } = require("./desktopPolicy");
+const { DesktopRoutinesStore } = require("./desktopRoutinesStore");
 const { DesktopSafetyGate, RollingInputBuffer } = require("./desktopSafetyGate");
 const { GuideOverlayManager, VALID_MODES } = require("./guideOverlayManager");
 const {
@@ -24,6 +32,7 @@ const {
 } = require("./instantCommands");
 const { resolveDesktopPlatform } = require("./keys");
 const { KillswitchMonitor } = require("./killswitchMonitor");
+const { MultimodalLiveDesktopTransport } = require("./multimodalLiveTransport");
 
 const DEFAULT_VIEWPORT_WIDTH = 1280;
 const DEFAULT_VIEWPORT_HEIGHT = 800;
@@ -206,6 +215,8 @@ function registerDesktopAgentIpc({
   isAllowedSender = () => true,
   getPolicySnapshot = () => ({ success: true, status: "unmanaged", managed: false, policy: null }),
   canStreamScreen = () => true,
+  getAccountScope = undefined,
+  getGeminiApiKey = () => null,
   listApps = listRunningUserApps,
   globeKeyManager = null,
   windowsKeyManager = null,
@@ -216,6 +227,10 @@ function registerDesktopAgentIpc({
   guideOverlayManager = null,
   decisionService: injectedDecisionService = null,
   actionRunner: injectedActionRunner = null,
+  routinesStore: injectedRoutinesStore = null,
+  routinesDbPath = null,
+  liveTransport: injectedLiveTransport = null,
+  allowLoopbackLiveGateway = false,
   completeJson = null,
   warmCatalogOnStart = Boolean(process.versions.electron),
   autoStartObserver = warmCatalogOnStart,
@@ -298,13 +313,121 @@ function registerDesktopAgentIpc({
     launcher.warmUp().catch(() => {});
   }
 
+  let routinesStore = injectedRoutinesStore;
+  const resolveRoutinesDbPath = () => {
+    if (routinesDbPath) return routinesDbPath;
+    try {
+      const userData =
+        typeof electronApp?.getPath === "function" ? electronApp.getPath("userData") : null;
+      return userData ? path.join(userData, "desktop-routines.db") : ":memory:";
+    } catch {
+      return ":memory:";
+    }
+  };
+  const getRoutinesStore = () => {
+    if (!routinesStore) {
+      routinesStore = new DesktopRoutinesStore({ dbPath: resolveRoutinesDbPath(), now });
+    }
+    return routinesStore;
+  };
+  const closeRoutinesStore = () => {
+    if (routinesStore && !injectedRoutinesStore) {
+      routinesStore.close();
+      routinesStore = null;
+    }
+  };
+  const deleteAccountRoutines = (accountId, opts = {}) => {
+    if (routinesStore) {
+      return routinesStore.deleteAccountData(accountId, opts);
+    }
+    const dbPath = resolveRoutinesDbPath();
+    if (dbPath === ":memory:" || !fs.existsSync(dbPath)) {
+      return { deletedCount: 0 };
+    }
+    const tempStore = new DesktopRoutinesStore({ dbPath, now });
+    try {
+      return tempStore.deleteAccountData(accountId, opts);
+    } finally {
+      tempStore.close();
+    }
+  };
+
+  const resolveRoutineAccountId = (request) => {
+    if (typeof getAccountScope === "function") {
+      const rawScope = getAccountScope();
+      const scopeId =
+        typeof rawScope === "string"
+          ? rawScope
+          : rawScope && typeof rawScope === "object" && typeof rawScope.accountId === "string"
+            ? rawScope.accountId
+            : null;
+      return scopeId && scopeId.trim() ? scopeId.trim() : null;
+    }
+    return typeof request?.accountId === "string" && request.accountId.trim()
+      ? request.accountId.trim()
+      : null;
+  };
+
+  const liveTransport =
+    injectedLiveTransport ||
+    new MultimodalLiveDesktopTransport({
+      observer: desktopObserver,
+      actionRunner,
+      allowLoopbackGateway: Boolean(allowLoopbackLiveGateway),
+      now,
+    });
+
+  let activeLiveSessionId = 0;
+  let liveSessionSender = null;
+  let detachLiveSenderDestroy = null;
+
+  const clearLiveSenderBinding = () => {
+    detachLiveSenderDestroy?.();
+    detachLiveSenderDestroy = null;
+    liveSessionSender = null;
+  };
+
+  const emitLiveEvent = (payload) => {
+    if (liveSessionSender && !liveSessionSender.isDestroyed?.()) {
+      liveSessionSender.send("desktop-agent:live-event", payload);
+      return;
+    }
+    broadcastToWindows("desktop-agent:live-event", payload);
+  };
+
+  const forceDisconnectLiveTransport = () => {
+    activeLiveSessionId += 1;
+    clearLiveSenderBinding();
+    if (liveTransport.ws || liveTransport.connected) {
+      liveTransport.disconnect().catch(() => {});
+    }
+  };
+
+  liveTransport.on("audio", (payload) => emitLiveEvent({ type: "audio", ...payload }));
+  liveTransport.on("text", (text) => emitLiveEvent({ type: "text", text }));
+  liveTransport.on("interrupted", () => emitLiveEvent({ type: "interrupted" }));
+  liveTransport.on("turn_complete", () => emitLiveEvent({ type: "turn_complete" }));
+  liveTransport.on("close", (payload) => {
+    clearLiveSenderBinding();
+    emitLiveEvent({ type: "close", ...payload });
+  });
+  liveTransport.on("error", (err) =>
+    emitLiveEvent({
+      type: "error",
+      message: err instanceof Error ? err.message : String(err),
+    })
+  );
+
   const enforceActivePolicyOrReset = () => {
     const refusal = desktopPolicyRefusal(getPolicySnapshot());
-    if (refusal && guideOverlay.mode !== "assist") {
-      const resetState = guideOverlay.setMode("assist", { scopedApp: null });
-      approvals.clearAll("policy_revoked");
-      desktopObserver.stop().catch(() => {});
-      broadcastToWindows("desktop-agent:mode-changed", resetState);
+    if (refusal) {
+      forceDisconnectLiveTransport();
+      if (refusal === "policy_blocked" && guideOverlay.mode !== "assist") {
+        const resetState = guideOverlay.setMode("assist", { scopedApp: null });
+        approvals.clearAll("policy_revoked");
+        desktopObserver.stop().catch(() => {});
+        broadcastToWindows("desktop-agent:mode-changed", resetState);
+      }
     }
     return refusal;
   };
@@ -312,6 +435,7 @@ function registerDesktopAgentIpc({
     inputBuffer.reset();
     heldModifiers.clear();
     approvals.clearAll();
+    forceDisconnectLiveTransport();
     actionRunner.abortActiveBatches();
     for (const gate of activeGates) {
       gate.resetState();
@@ -443,21 +567,37 @@ function registerDesktopAgentIpc({
     });
     if (nextState.mode === "assist") {
       approvals.clearAll("mode_assist");
+      forceDisconnectLiveTransport();
       if (desktopObserver.client.isRunning) {
         await desktopObserver.stop().catch(() => {});
       }
-    } else if (windowActive && autoStartObserver && desktopObserver.client.isAvailable()) {
-      if (!desktopObserver.client.isRunning) {
-        void desktopObserver
-          .start({
-            fps: desiredObserverFps(),
-            maxEdge: 1280,
-            scopedApp: nextState.scopedApp,
-            takeoverArmed: false,
-          })
-          .catch(() => {});
-      } else {
-        void desktopObserver
+    } else {
+      liveTransport.updateModeState?.(nextState.mode, nextState.scopedApp);
+      if (
+        (windowActive || liveTransport.connected) &&
+        autoStartObserver &&
+        desktopObserver.client.isAvailable()
+      ) {
+        if (!desktopObserver.client.isRunning) {
+          void desktopObserver
+            .start({
+              fps: desiredObserverFps(),
+              maxEdge: 1280,
+              scopedApp: nextState.scopedApp,
+              takeoverArmed: false,
+            })
+            .catch(() => {});
+        } else {
+          void desktopObserver
+            .configure({
+              fps: desiredObserverFps(),
+              scopedApp: nextState.scopedApp,
+              takeoverArmed: false,
+            })
+            .catch(() => {});
+        }
+      } else if (desktopObserver.client.isRunning) {
+        await desktopObserver
           .configure({
             fps: desiredObserverFps(),
             scopedApp: nextState.scopedApp,
@@ -465,14 +605,6 @@ function registerDesktopAgentIpc({
           })
           .catch(() => {});
       }
-    } else if (desktopObserver.client.isRunning) {
-      await desktopObserver
-        .configure({
-          fps: desiredObserverFps(),
-          scopedApp: nextState.scopedApp,
-          takeoverArmed: false,
-        })
-        .catch(() => {});
     }
     broadcastToWindows("desktop-agent:mode-changed", nextState);
     return { ok: true, ...nextState };
@@ -495,7 +627,11 @@ function registerDesktopAgentIpc({
     windowActive = Boolean(request?.active);
     if (!windowActive) {
       guideOverlay.hidePointer();
-      if (desktopObserver.client.isRunning && guideOverlay.budget.size === 0) {
+      if (
+        desktopObserver.client.isRunning &&
+        guideOverlay.budget.size === 0 &&
+        !liveTransport.connected
+      ) {
         await desktopObserver.stop().catch(() => {});
       }
       return { ok: true, active: false, streaming: desktopObserver.client.isRunning };
@@ -872,6 +1008,319 @@ function registerDesktopAgentIpc({
     });
   });
 
+  registerChannel("desktop-agent:list-routines", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized", routines: [] };
+    }
+    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    if (policyRefusal) {
+      return { ok: false, reason: policyRefusal, routines: [] };
+    }
+    try {
+      return {
+        ok: true,
+        routines: getRoutinesStore().listRoutines({
+          accountId: resolveRoutineAccountId(request),
+        }),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        reason: "routine_storage_error",
+        error: err instanceof Error ? err.message : String(err),
+        routines: [],
+      };
+    }
+  });
+
+  registerChannel("desktop-agent:save-routine", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    const policyRefusal = enforceActivePolicyOrReset();
+    if (policyRefusal) {
+      return { ok: false, reason: policyRefusal };
+    }
+    if (desktopObserver.framesHeld) {
+      return { ok: false, reason: "secret_step_refused" };
+    }
+    const latestElements = desktopObserver.elements.latest();
+    const elementMap = latestElements?.byId || null;
+    const focusedElement =
+      latestElements?.focusedElementId && elementMap
+        ? elementMap.get(latestElements.focusedElementId) || null
+        : null;
+    const rawSteps = Array.isArray(request?.steps) ? request.steps : request?.steps;
+    const enrichedSteps = Array.isArray(rawSteps)
+      ? rawSteps.map((entry) => {
+          if (!entry || typeof entry !== "object") return entry;
+          const rawStep = entry.step && typeof entry.step === "object" ? entry.step : entry;
+          const rawMeta = entry.meta && typeof entry.meta === "object" ? { ...entry.meta } : {};
+          if (elementMap && rawStep && typeof rawStep === "object") {
+            if (!rawMeta.targetElement && typeof rawStep.elementId === "number") {
+              rawMeta.targetElement = elementMap.get(rawStep.elementId) || null;
+            }
+            if (!rawMeta.resolvedFrom && typeof rawStep.from?.elementId === "number") {
+              rawMeta.resolvedFrom = elementMap.get(rawStep.from.elementId) || null;
+            }
+            if (!rawMeta.resolvedTo && typeof rawStep.to?.elementId === "number") {
+              rawMeta.resolvedTo = elementMap.get(rawStep.to.elementId) || null;
+            }
+            if (
+              !rawMeta.focusedElement &&
+              focusedElement &&
+              rawStep.type === "type" &&
+              rawStep.elementId === undefined
+            ) {
+              rawMeta.focusedElement = focusedElement;
+            }
+          }
+          return { step: rawStep, meta: rawMeta };
+        })
+      : rawSteps;
+
+    try {
+      return getRoutinesStore().saveRoutine({
+        id: request?.id,
+        accountId: resolveRoutineAccountId(request),
+        name: request?.name,
+        description: request?.description || "",
+        scopedApp: request?.scopedApp ?? null,
+        platform: request?.platform,
+        steps: enrichedSteps,
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        reason: "routine_storage_error",
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  registerChannel("desktop-agent:delete-routine", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    if (policyRefusal) {
+      return { ok: false, reason: policyRefusal };
+    }
+    try {
+      return getRoutinesStore().deleteRoutine(request?.id, {
+        accountId: resolveRoutineAccountId(request),
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        reason: "routine_storage_error",
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  registerChannel("desktop-agent:replay-routine", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, status: "unauthorized", reason: "unauthorized", executedSteps: [] };
+    }
+    const policyRefusal = enforceActivePolicyOrReset();
+    if (policyRefusal) {
+      return {
+        ok: false,
+        status: "policy_blocked",
+        reason: policyRefusal,
+        executedSteps: [],
+      };
+    }
+    if (killswitch.stopped) {
+      return {
+        ok: false,
+        status: "stopped",
+        reason: "killswitch_active",
+        executedSteps: [],
+      };
+    }
+    const mode = request?.mode || guideOverlay.mode || "control";
+    if (!VALID_MODES.has(mode)) {
+      return { ok: false, status: "invalid_mode", reason: "invalid_mode", executedSteps: [] };
+    }
+    if (mode === "assist") {
+      return {
+        ok: false,
+        status: "assist_mode_active",
+        reason: "assist_mode_active",
+        executedSteps: [],
+      };
+    }
+    try {
+      return await getRoutinesStore().replayRoutine(request?.idOrName, {
+        actionRunner,
+        parameters: request?.parameters || {},
+        mode,
+        accountId: resolveRoutineAccountId(request),
+        scopedApp: request?.scopedApp ?? guideOverlay.scopedApp ?? null,
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        status: "routine_storage_error",
+        reason: "routine_storage_error",
+        error: err instanceof Error ? err.message : String(err),
+        executedSteps: [],
+      };
+    }
+  });
+
+  registerChannel("desktop-agent:start-live-session", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    const policyRefusal = enforceActivePolicyOrReset();
+    if (policyRefusal) {
+      return { ok: false, reason: policyRefusal };
+    }
+    if (killswitch.stopped) {
+      return { ok: false, reason: "killswitch_active" };
+    }
+    const mode = request?.mode || guideOverlay.mode || "control";
+    if (!VALID_MODES.has(mode)) {
+      return { ok: false, reason: "invalid_mode" };
+    }
+    if (mode === "assist") {
+      return { ok: false, reason: "assist_mode_active" };
+    }
+
+    const scopedApp = request?.scopedApp ?? guideOverlay.scopedApp ?? null;
+    const startKillGen = killswitch.generation;
+    const sessionId = ++activeLiveSessionId;
+    const resolvedApiKey =
+      (typeof request?.apiKey === "string" && request.apiKey.trim()) ||
+      (typeof getGeminiApiKey === "function" ? getGeminiApiKey() : null) ||
+      undefined;
+
+    try {
+      await liveTransport.connect({
+        apiKey: resolvedApiKey,
+        accessToken: request?.accessToken,
+        gatewayUrl: request?.gatewayUrl,
+        protocols: request?.protocols,
+        model: request?.model,
+        mode,
+        platform: request?.platform,
+        scopedApp,
+        voiceName: request?.voiceName,
+      });
+
+      if (
+        killswitch.stopped ||
+        killswitch.generation !== startKillGen ||
+        activeLiveSessionId !== sessionId ||
+        desktopPolicyRefusal(getPolicySnapshot())
+      ) {
+        await liveTransport.disconnect().catch(() => {});
+        return { ok: false, reason: "session_cancelled" };
+      }
+
+      clearLiveSenderBinding();
+      const sender = event?.sender || null;
+      liveSessionSender = sender;
+      if (sender && typeof sender.once === "function") {
+        const onDestroyed = () => {
+          if (activeLiveSessionId === sessionId) {
+            forceDisconnectLiveTransport();
+          }
+        };
+        sender.once("destroyed", onDestroyed);
+        detachLiveSenderDestroy = () => {
+          sender.removeListener?.("destroyed", onDestroyed);
+        };
+      }
+
+      if (
+        autoStartObserver &&
+        desktopObserver.client.isAvailable() &&
+        !desktopObserver.client.isRunning
+      ) {
+        void desktopObserver
+          .start({
+            fps: desiredObserverFps(),
+            maxEdge: 1280,
+            scopedApp,
+            takeoverArmed: false,
+          })
+          .catch(() => {});
+      }
+
+      return {
+        ok: true,
+        sessionId,
+        connected: liveTransport.connected,
+        mode: liveTransport.mode,
+        scopedApp: liveTransport.scopedApp,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        reason: "live_connect_failed",
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  registerChannel("desktop-agent:stop-live-session", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    if (
+      typeof request?.sessionId === "number" &&
+      request.sessionId > 0 &&
+      request.sessionId !== activeLiveSessionId
+    ) {
+      return { ok: true, ignoredStaleSession: true };
+    }
+    activeLiveSessionId += 1;
+    clearLiveSenderBinding();
+    return liveTransport.disconnect();
+  });
+
+  registerChannel("desktop-agent:send-live-audio", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    const policyRefusal = enforceActivePolicyOrReset();
+    if (policyRefusal) {
+      return { ok: false, reason: policyRefusal };
+    }
+    if (killswitch.stopped || !liveTransport.connected) {
+      return { ok: false, reason: killswitch.stopped ? "killswitch_active" : "not_connected" };
+    }
+    const pcmBuf =
+      typeof request?.pcmBase64 === "string" && request.pcmBase64
+        ? Buffer.from(request.pcmBase64, "base64")
+        : null;
+    if (!pcmBuf || pcmBuf.length === 0) {
+      return { ok: false, reason: "empty_audio" };
+    }
+    const sampleRate = typeof request?.sampleRate === "number" ? request.sampleRate : 16000;
+    const sent = liveTransport.sendAudioPcm16(pcmBuf, sampleRate);
+    return {
+      ok: sent,
+      rotationDue: liveTransport.isSessionRotationDue,
+    };
+  });
+
+  registerChannel("desktop-agent:get-live-session-state", async (event) => {
+    if (!isAllowedSender(event)) {
+      return { connected: false, rotationDue: false };
+    }
+    return {
+      connected: liveTransport.connected,
+      rotationDue: liveTransport.isSessionRotationDue,
+      mode: liveTransport.mode,
+      scopedApp: liveTransport.scopedApp,
+    };
+  });
+
   registerChannel("desktop-agent:open-target", async (event, request = {}) => {
     if (!isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
@@ -1241,6 +1690,8 @@ function registerDesktopAgentIpc({
     heldModifiers.clear();
     scrollRepeat.clear();
     approvals.clearAll("session_reset");
+    forceDisconnectLiveTransport();
+    closeRoutinesStore();
     actionRunner.abortActiveBatches();
     decisionService.clearCache();
     const defaultMode =
@@ -1260,6 +1711,9 @@ function registerDesktopAgentIpc({
     heldModifiers.clear();
     killswitch.removeAllListeners();
     approvals.clearAll("disposed");
+    liveTransport.removeAllListeners();
+    forceDisconnectLiveTransport();
+    closeRoutinesStore();
     actionRunner.abortActiveBatches();
     decisionService.clearCache();
     desktopExecutor.destroy?.();
@@ -1286,6 +1740,10 @@ function registerDesktopAgentIpc({
     guideOverlay,
     decisionService,
     actionRunner,
+    liveTransport,
+    getRoutinesStore,
+    closeRoutinesStore,
+    deleteAccountRoutines,
     attachGlobeKeyManager,
     attachWindowsKeyManager,
     resetSession,

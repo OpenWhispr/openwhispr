@@ -6256,7 +6256,10 @@
       "clearScope": "対象アプリの固定を解除",
       "permissionsRequired": "{{mode}} モードに必要な権限:",
       "grantAccessibility": "アクセシビリティを許可",
-      "grantScreenRecording": "画面収録を許可"
+      "grantScreenRecording": "画面収録を許可",
+      "savedRoutinesSection": "保存済みルーチン",
+      "runRoutine": "{{name}} を実行",
+      "deleteRoutine": "{{name}} を削除"
     },
     "desktopGuide": {
       "clearAll": "ガイドを消去",

@@ -181,7 +181,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: resources/bin
-          key: linux-x64-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js') }}
+          key: linux-x64-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'scripts/build-linux-*.js', 'resources/linux-*.c') }}
           restore-keys: linux-x64-bin-
 
       - name: Download whisper.cpp binaries
@@ -224,7 +224,7 @@ jobs:
       - name: Install Linux build and packaging dependencies
         run: |
           sudo apt-get update
-          PACKAGES="libx11-dev libxtst-dev libatspi2.0-dev libglib2.0-dev libpipewire-0.3-dev pkg-config libgtk-3-0 libnss3 libasound2"
+          PACKAGES="libx11-dev libxext-dev libxtst-dev libxi-dev libatspi2.0-dev libgdk-pixbuf-2.0-dev libglib2.0-dev libpipewire-0.3-dev pkg-config libgtk-3-0 libnss3 libasound2"
           if [ "${{ matrix.needs_rpm }}" = "1" ]; then
             PACKAGES="rpm $PACKAGES"
           fi
@@ -275,6 +275,12 @@ jobs:
           npm run compile:linux-system-audio
           # supportsNativeCapture reflects compile-time PipeWire linkage, so this passes on CI runners with no PipeWire daemon (where "ok" is false).
           resources/bin/linux-system-audio-helper probe | grep '"supportsNativeCapture":true'
+
+      - name: Verify Linux desktop agent build
+        run: |
+          npm run compile:linux-desktop-agent
+          resources/bin/linux-desktop-agent --capabilities | grep '"xinput2_hook"'
+          resources/bin/linux-desktop-agent --selftest | grep '"ok":true'
 
       - name: Build Application (${{ matrix.name }})
         run: npm run build:linux -- ${{ matrix.targets }} --publish never

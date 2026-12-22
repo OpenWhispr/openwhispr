@@ -140,6 +140,7 @@
         "macos-media-remote",
         "MediaRemoteAdapter.framework/**",
         "linux-fast-paste",
+        "linux-desktop-agent",
         "linux-system-audio-helper",
         "linux-text-monitor",
         "linux-key-listener*",
@@ -241,7 +242,7 @@
   "deb": {
     "afterInstall": "resources/linux/after-install.sh",
     "afterRemove": "resources/linux/after-remove.sh",
-    "depends": ["libpipewire-0.3-0"],
+    "depends": ["libpipewire-0.3-0", "libxtst6"],
     "fpm": [
       "--deb-recommends",
       "ydotool",
@@ -271,6 +272,8 @@
       "Recommends: dbus-tools",
       "--rpm-tag",
       "Requires: libpipewire-0.3.so.0()(64bit)",
+      "--rpm-tag",
+      "Requires: libXtst.so.6()(64bit)",
       "--rpm-tag",
       "Suggests: xdotool",
       "--rpm-tag",

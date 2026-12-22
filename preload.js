@@ -697,6 +697,14 @@ const fullElectronApi = {
     executeStep: (request) => ipcRenderer.invoke("desktop-agent:execute-step", request),
     runPlan: (request) => ipcRenderer.invoke("desktop-agent:run-plan", request),
     inspectRegion: (request) => ipcRenderer.invoke("desktop-agent:inspect-region", request),
+    listRoutines: (request) => ipcRenderer.invoke("desktop-agent:list-routines", request),
+    saveRoutine: (request) => ipcRenderer.invoke("desktop-agent:save-routine", request),
+    deleteRoutine: (request) => ipcRenderer.invoke("desktop-agent:delete-routine", request),
+    replayRoutine: (request) => ipcRenderer.invoke("desktop-agent:replay-routine", request),
+    startLiveSession: (request) => ipcRenderer.invoke("desktop-agent:start-live-session", request),
+    stopLiveSession: (request) => ipcRenderer.invoke("desktop-agent:stop-live-session", request),
+    sendLiveAudio: (request) => ipcRenderer.invoke("desktop-agent:send-live-audio", request),
+    getLiveSessionState: () => ipcRenderer.invoke("desktop-agent:get-live-session-state"),
     confirmApproval: (request) => ipcRenderer.invoke("desktop-agent:confirm-approval", request),
     cancelApproval: (request) => ipcRenderer.invoke("desktop-agent:cancel-approval", request),
     waitForApproval: (request) => ipcRenderer.invoke("desktop-agent:wait-for-approval", request),
@@ -739,6 +747,10 @@ const fullElectronApi = {
     ),
     onGuideOverlayState: registerListener(
       "desktop-agent:guide-overlay-state",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onLiveEvent: registerListener(
+      "desktop-agent:live-event",
       (callback) => (_event, payload) => callback(payload)
     ),
   },

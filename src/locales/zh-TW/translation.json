@@ -6256,7 +6256,10 @@
       "clearScope": "清除目標應用程式",
       "permissionsRequired": "{{mode}} 模式需要以下權限：",
       "grantAccessibility": "開啟輔助使用",
-      "grantScreenRecording": "開啟螢幕錄製"
+      "grantScreenRecording": "開啟螢幕錄製",
+      "savedRoutinesSection": "已儲存流程",
+      "runRoutine": "執行 {{name}}",
+      "deleteRoutine": "刪除 {{name}}"
     },
     "desktopGuide": {
       "clearAll": "清除引導",

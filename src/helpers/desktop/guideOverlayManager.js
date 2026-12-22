@@ -163,7 +163,7 @@ class GuideOverlayManager {
           y: Math.round(latestFrame.monitorBounds.y + latestFrame.monitorBounds.height / 2),
         };
         if (
-          process.platform === "win32" &&
+          (process.platform === "win32" || process.platform === "linux") &&
           typeof this.screenApi?.screenToDipPoint === "function"
         ) {
           centerPt = this.screenApi.screenToDipPoint(centerPt);
@@ -201,7 +201,7 @@ class GuideOverlayManager {
     const scale = display.scaleFactor || 1;
 
     if (el.screenBounds) {
-      if (process.platform === "win32") {
+      if (process.platform === "win32" || process.platform === "linux") {
         if (typeof this.screenApi?.screenToDipRect === "function") {
           const dip = this.screenApi.screenToDipRect(this.window || null, el.screenBounds);
           return {

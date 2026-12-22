@@ -6896,7 +6896,10 @@
       "clearScope": "Скинути цільовий застосунок",
       "permissionsRequired": "Дозволи, потрібні для режиму «{{mode}}»:",
       "grantAccessibility": "Увімкнути Доступність",
-      "grantScreenRecording": "Увімкнути запис екрана"
+      "grantScreenRecording": "Увімкнути запис екрана",
+      "savedRoutinesSection": "Збережені сценарії",
+      "runRoutine": "Запустити {{name}}",
+      "deleteRoutine": "Видалити {{name}}"
     },
     "desktopGuide": {
       "clearAll": "Очистити підказку",

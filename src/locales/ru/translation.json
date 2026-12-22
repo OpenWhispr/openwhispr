@@ -6464,7 +6464,10 @@
       "clearScope": "Сбросить привязку",
       "permissionsRequired": "Для режима «{{mode}}» требуются разрешения:",
       "grantAccessibility": "Включить Универсальный доступ",
-      "grantScreenRecording": "Включить Запись экрана"
+      "grantScreenRecording": "Включить Запись экрана",
+      "savedRoutinesSection": "Сохранённые сценарии",
+      "runRoutine": "Запустить {{name}}",
+      "deleteRoutine": "Удалить {{name}}"
     },
     "desktopGuide": {
       "clearAll": "Очистить подсказки",

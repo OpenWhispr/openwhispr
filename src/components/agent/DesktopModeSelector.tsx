@@ -10,7 +10,10 @@ import {
   Lock,
   Monitor,
   MousePointerClick,
+  Play,
   Sparkles,
+  Trash2,
+  Zap,
 } from "../icons";
 import { cn } from "../lib/utils";
 import {
@@ -21,7 +24,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
-import type { DesktopControlMode } from "../../types/desktopAgent";
+import type { DesktopControlMode, DesktopSavedRoutine } from "../../types/desktopAgent";
 import {
   DESKTOP_CONTROL_MODES,
   hydrateDesktopMode,
@@ -65,6 +68,7 @@ export function DesktopModeSelector(): ReactElement {
   const hydrated = useDesktopModeStore((s) => s.hydrated);
   const [open, setOpen] = useState(false);
   const [runningApps, setRunningApps] = useState<RunningAppOption[]>([]);
+  const [savedRoutines, setSavedRoutines] = useState<DesktopSavedRoutine[]>([]);
   const [missingAccessibility, setMissingAccessibility] = useState(false);
   const [missingScreenRecording, setMissingScreenRecording] = useState(false);
   const reqRef = useRef(0);
@@ -82,6 +86,7 @@ export function DesktopModeSelector(): ReactElement {
         reqRef.current += 1;
         setOpen(false);
         setRunningApps([]);
+        setSavedRoutines([]);
       }),
     []
   );
@@ -119,6 +124,15 @@ export function DesktopModeSelector(): ReactElement {
         if (reqId === reqRef.current && Array.isArray(res?.apps)) {
           setRunningApps(res.apps);
         }
+      }
+
+      if (targetMode !== "assist" && api?.desktopAgent?.listRoutines) {
+        const routinesRes = await api.desktopAgent.listRoutines().catch(() => null);
+        if (reqId === reqRef.current && Array.isArray(routinesRes?.routines)) {
+          setSavedRoutines(routinesRes.routines);
+        }
+      } else if (reqId === reqRef.current && targetMode === "assist") {
+        setSavedRoutines([]);
       }
     },
     [isMac]
@@ -291,6 +305,99 @@ export function DesktopModeSelector(): ReactElement {
                 </DropdownMenuItem>
               );
             })}
+          </>
+        )}
+
+        {mode !== "assist" && savedRoutines.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="flex items-center gap-1.5 text-xs text-secondary">
+              <Zap size={11} className="shrink-0" />
+              <span>{t("agentWindow.desktopModes.savedRoutinesSection")}</span>
+            </DropdownMenuLabel>
+            <div className="flex flex-col gap-0.5 px-1 pb-1" data-desktop-saved-routines="true">
+              {savedRoutines.slice(0, 6).map((routine) => {
+                const canDirectRun = (routine.parameters?.length ?? 0) === 0;
+                return (
+                  <div
+                    key={routine.id}
+                    data-desktop-routine-item={routine.id}
+                    className="flex items-center justify-between gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-surface-secondary"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1">
+                        <span dir="auto" className="truncate font-medium text-primary">
+                          {routine.name}
+                        </span>
+                        {routine.scopedApp && (
+                          <span className="shrink-0 text-[10px] text-secondary">
+                            · {routine.scopedApp}
+                          </span>
+                        )}
+                      </div>
+                      {!canDirectRun && (
+                        <span className="block truncate text-[10px] text-secondary">
+                          {routine.parameters.map((p) => `{{${p}}}`).join(", ")}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {canDirectRun && (
+                        <button
+                          type="button"
+                          data-run-routine={routine.id}
+                          aria-label={t("agentWindow.desktopModes.runRoutine", {
+                            name: routine.name,
+                          })}
+                          title={t("agentWindow.desktopModes.runRoutine", { name: routine.name })}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpen(false);
+                            const desktopApi = window.electronAPI?.desktopAgent;
+                            void desktopApi
+                              ?.resetKillswitch?.()
+                              .catch(() => null)
+                              .then(() =>
+                                desktopApi?.replayRoutine?.({
+                                  idOrName: routine.id,
+                                  mode,
+                                  ...(scopedApp ? { scopedApp } : {}),
+                                })
+                              )
+                              .catch(() => null);
+                          }}
+                          className="flex h-6 w-6 items-center justify-center rounded text-secondary transition-colors hover:bg-surface-primary hover:text-primary"
+                        >
+                          <Play size={11} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-delete-routine={routine.id}
+                        aria-label={t("agentWindow.desktopModes.deleteRoutine", {
+                          name: routine.name,
+                        })}
+                        title={t("agentWindow.desktopModes.deleteRoutine", { name: routine.name })}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void window.electronAPI?.desktopAgent
+                            ?.deleteRoutine?.({ id: routine.id })
+                            .then((res) => {
+                              if (res?.ok) {
+                                setSavedRoutines((prev) => prev.filter((r) => r.id !== routine.id));
+                              }
+                            })
+                            .catch(() => null);
+                        }}
+                        className="flex h-6 w-6 items-center justify-center rounded text-secondary transition-colors hover:bg-surface-primary hover:text-danger"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </>
         )}
       </DropdownMenuContent>

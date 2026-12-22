@@ -463,12 +463,110 @@ export interface DesktopRunPlanResult {
   telemetry?: DesktopPlanTelemetry;
 }
 
+export interface DesktopSavedRoutine {
+  id: string;
+  accountId: string | null;
+  name: string;
+  description: string;
+  scopedApp: string | null;
+  platform: DesktopPlatform;
+  parameters: string[];
+  steps: DesktopStep[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DesktopSaveRoutineRequest {
+  id?: string | null;
+  accountId?: string | null;
+  name: string;
+  description?: string;
+  scopedApp?: string | null;
+  platform?: DesktopPlatform;
+  steps: Array<DesktopStep | Record<string, unknown>>;
+}
+
+export interface DesktopSaveRoutineResult {
+  ok: boolean;
+  reason?: string;
+  stepIndex?: number;
+  error?: string;
+  routine?: DesktopSavedRoutine | null;
+}
+
+export interface DesktopReplayRoutineRequest {
+  idOrName: string;
+  parameters?: Record<string, string | number | boolean>;
+  mode?: DesktopControlMode;
+  accountId?: string | null;
+  scopedApp?: string | null;
+}
+
+export interface DesktopReplayRoutineResult extends DesktopRunPlanResult {
+  routineId?: string;
+  routineName?: string;
+  parameter?: string;
+}
+
+export interface DesktopLiveSessionStartRequest {
+  apiKey?: string;
+  accessToken?: string;
+  gatewayUrl?: string;
+  protocols?: string | string[];
+  model?: string;
+  mode?: DesktopControlMode;
+  platform?: DesktopPlatform;
+  scopedApp?: string | null;
+  voiceName?: string;
+}
+
+export interface DesktopLiveSessionState {
+  connected: boolean;
+  rotationDue: boolean;
+  mode?: DesktopControlMode;
+  scopedApp?: string | null;
+}
+
+export type DesktopLiveEvent =
+  | { type: "audio"; mimeType: string; pcmBase64: string }
+  | { type: "text"; text: string }
+  | { type: "interrupted" }
+  | { type: "turn_complete" }
+  | { type: "close"; code: number; reason: string }
+  | { type: "error"; message: string };
+
 export interface DesktopAgentBridge {
   evaluateInstant: (request: InstantEvaluateRequest) => Promise<InstantEvaluateResult>;
   openTarget: (request: OpenDesktopTargetRequest) => Promise<OpenDesktopTargetResult>;
   executeStep: (request: DesktopExecuteStepRequest) => Promise<DesktopExecuteStepResult>;
   runPlan: (request: DesktopRunPlanRequest) => Promise<DesktopRunPlanResult>;
   inspectRegion: (request: DesktopInspectRegionRequest) => Promise<DesktopInspectRegionResult>;
+  listRoutines: (request?: {
+    accountId?: string | null;
+  }) => Promise<{ ok: boolean; reason?: string; routines: DesktopSavedRoutine[] }>;
+  saveRoutine: (request: DesktopSaveRoutineRequest) => Promise<DesktopSaveRoutineResult>;
+  deleteRoutine: (request: {
+    id: string;
+    accountId?: string | null;
+  }) => Promise<{ ok: boolean; deleted?: boolean; reason?: string }>;
+  replayRoutine: (request: DesktopReplayRoutineRequest) => Promise<DesktopReplayRoutineResult>;
+  startLiveSession: (request: DesktopLiveSessionStartRequest) => Promise<{
+    ok: boolean;
+    sessionId?: number;
+    connected?: boolean;
+    mode?: DesktopControlMode;
+    scopedApp?: string | null;
+    reason?: string;
+    error?: string;
+  }>;
+  stopLiveSession: (request?: {
+    sessionId?: number | null;
+  }) => Promise<{ ok: boolean; ignoredStaleSession?: boolean; reason?: string }>;
+  sendLiveAudio: (request: {
+    pcmBase64: string;
+    sampleRate?: number;
+  }) => Promise<{ ok: boolean; rotationDue?: boolean; reason?: string }>;
+  getLiveSessionState: () => Promise<DesktopLiveSessionState>;
   confirmApproval: (
     request: DesktopApprovalConfirmRequest
   ) => Promise<DesktopApprovalConfirmResult>;
@@ -524,6 +622,7 @@ export interface DesktopAgentBridge {
   onGuideOverlayState: (
     callback: (snapshot: import("../utils/guideHitTest").GuideOverlaySnapshot) => void
   ) => () => void;
+  onLiveEvent: (callback: (event: DesktopLiveEvent) => void) => () => void;
 }
 
 export type DesktopGuideOverlayBridge = Pick<
