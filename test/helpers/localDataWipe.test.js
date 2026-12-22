@@ -956,8 +956,10 @@ test(
     seed(path.join(dataDir, "audit/keep.jsonl"), "{}\n");
     seed(path.join(dataDir, "local-data-wipe.json"), '{"token":"t1"}');
     seed(path.join(dataDir, "installed-models.json"), "[]");
+    seed(path.join(dataDir, "voice-harness/report.json"), "{}");
     seed(path.join(cacheDir, "qdrant-data/idx"), "idx");
     seed(path.join(cacheDir, "whisper-models/m.bin"), "model");
+    seed(path.join(cacheDir, "voice-models/silero_vad.onnx"), "model");
     seed(path.join(home, ".openwhispr/cli-bridge.json"), "{}");
     seed(path.join(home, ".openwhispr/cli-config.json"), '{"apiKey":"k"}');
     seed(path.join(home, "Library/Keychains/login.keychain-db"), "fake-kc");
@@ -974,8 +976,10 @@ test(
     assert.equal(exists(dataDir, "audit/keep.jsonl"), true);
     assert.equal(exists(dataDir, "local-data-wipe.json"), true);
     assert.equal(exists(dataDir, "installed-models.json"), true);
+    assert.equal(exists(dataDir, "voice-harness"), false);
     assert.equal(exists(cacheDir, "qdrant-data"), false);
     assert.equal(exists(cacheDir, "whisper-models/m.bin"), true);
+    assert.equal(exists(cacheDir, "voice-models/silero_vad.onnx"), true);
     assert.equal(exists(home, ".openwhispr/cli-bridge.json"), false);
     assert.equal(exists(home, ".openwhispr/cli-config.json"), false);
     assert.deepEqual(fs.readdirSync(tmp), ["other-app.tmp"]);
@@ -986,6 +990,7 @@ test(
     assert.equal(run(["--include-models", home]).status, 0);
     assert.equal(exists(dataDir, "installed-models.json"), false);
     assert.equal(exists(cacheDir, "whisper-models"), false);
+    assert.equal(exists(cacheDir, "voice-models"), false);
     assert.equal(exists(dataDir, "audit/keep.jsonl"), true);
 
     // Re-running on an already-clean home prints no "Cleaned" line.
