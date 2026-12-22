@@ -67,7 +67,11 @@ export const STYLE_RULE_EXAMPLES: readonly { label: string; instruction: string 
 
 // Mirrors desktop `src/config/prompts/toneStyle.ts` so custom styles produce the same cleanup output.
 export const CUSTOM_STYLE_PRIORITY_INSTRUCTION =
-  "This style overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies.";
+  'This style overrides any instruction to keep the speaker\'s tone, voice, style, wording, formality or form of address, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent, and keeps each "you" form (such as du/Sie) as spoken unless this style asks for another. Every other cleanup rule still applies.';
+
+// Mirrors desktop's KEEP_CUSTOM_STYLE_ADDRESS, for composing and rewriting.
+export const KEEP_CUSTOM_STYLE_ADDRESS =
+  'Keep each "you" form already in the text (such as du/Sie) as it is unless the instruction or this style asks for another; a style that asks for one overrides any instruction to keep it.';
 
 function asSentence(instruction: string): string {
   const text = instruction.trim();
@@ -91,13 +95,13 @@ export function appendCustomStyleToTemplate(template: string, instruction: strin
 export function composerCustomStyleSentence(instruction: string | undefined): string | null {
   const trimmed = instruction?.trim();
   if (!trimmed) return null;
-  return `${formatCustomStyleInstruction(trimmed)} In this composition context, the style governs voice, formatting, and wording only — structural additions required by the instructions above (greetings, sign-offs, placeholders) still apply.`;
+  return `${formatCustomStyleInstruction(trimmed)} In this composition context, the style governs voice, formatting, and wording only — structural additions required by the instructions above (greetings, sign-offs, placeholders) still apply. ${KEEP_CUSTOM_STYLE_ADDRESS}`;
 }
 
 export function rewriteCustomStyleSentence(instruction: string | undefined): string | null {
   const trimmed = instruction?.trim();
   if (!trimmed) return null;
-  return `${formatCustomStyleInstruction(trimmed)} Apply this style to the full rewritten text without shortening or omitting any content.`;
+  return `${formatCustomStyleInstruction(trimmed)} Apply this style to the full rewritten text without shortening or omitting any content. ${KEEP_CUSTOM_STYLE_ADDRESS}`;
 }
 
 function normalizeRuleStyle(raw: unknown): StyleRuleStyle {

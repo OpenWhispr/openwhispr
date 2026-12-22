@@ -4024,6 +4024,8 @@ declare global {
       cloudReason?: (
         text: string,
         opts: {
+          requestId?: string;
+          timeoutSeconds?: number;
           model?: string;
           agentName?: string;
           customDictionary?: string[];
@@ -4043,23 +4045,20 @@ declare global {
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
           HostedSttTelemetry
-      ) => Promise<{
-        success: boolean;
-        text?: string;
-        model?: string;
-        provider?: string;
-        promptMode?: string;
-        matchType?: string;
-        screenContextApplied?: boolean;
-        /** Managed cleanup can return the raw transcript after an empty model reply. */
-        cleanupApplied?: boolean;
-        error?: string;
-        code?: string;
-        status?: number;
-        messageKey?: string;
-        messageParams?: Record<string, string | number>;
-      }>;
-      cancelCloudReason?: () => void;
+      ) => Promise<
+        {
+          success: boolean;
+          text?: string;
+          model?: string;
+          provider?: string;
+          promptMode?: string;
+          matchType?: string;
+          screenContextApplied?: boolean;
+          /** Managed cleanup can return the raw transcript after an empty model reply. */
+          cleanupApplied?: boolean;
+        } & Partial<IpcErrorFields>
+      >;
+      cancelCloudReason?: (requestId?: string) => void;
       cloudStreamingUsage?: (
         text: string,
         audioDurationSeconds: number,
@@ -5101,10 +5100,14 @@ declare global {
       onGcalEventsSynced?: (callback: (data: any) => void) => () => void;
 
       // Microsoft Calendar
-      mcalStartOAuth?: (requestId?: string) => Promise<{
+      mcalStartOAuth?: (
+        requestId?: string,
+        options?: { loginHint?: string }
+      ) => Promise<{
         success: boolean;
         email?: string;
         tenantId?: string | null;
+        needsReconnect?: boolean;
         error?: string;
       }>;
       mcalDisconnect?: (email?: string) => Promise<{ success: boolean; error?: string }>;
@@ -5115,7 +5118,9 @@ declare global {
         failed?: boolean;
       }>;
       mcalSetPrimaryOnly?: (value: boolean) => Promise<{ success: boolean; error?: string }>;
-      onMcalConnectionChanged?: (callback: (data: any) => void) => () => void;
+      onMcalConnectionChanged?: (
+        callback: (data: { accounts: MicrosoftCalendarAccount[] }) => void
+      ) => () => void;
       onMcalEventsSynced?: (callback: (data: any) => void) => () => void;
 
       // Apple Calendar (macOS EventKit)

@@ -250,6 +250,42 @@
       "title": "Errore di avvio di OpenWhispr",
       "message": "Impossibile avviare l'applicazione:\n\n{{error}}\n\nSegnala questo problema."
     },
+    "sandboxError": {
+      "title": "Impossibile avviare OpenWhispr",
+      "message": "Windows ha arrestato i processi in sandbox di OpenWhispr, quindi non è stato possibile aprirne la finestra.",
+      "cause": "Di solito significa che alla cartella di OpenWhispr manca un'autorizzazione necessaria alle app Windows in sandbox.",
+      "repairHint": "La riparazione aggiunge questa autorizzazione alla cartella e riavvia OpenWhispr.",
+      "reinstallHint": "La reinstallazione di OpenWhispr aggiunge questa autorizzazione.",
+      "programFilesHint": "OpenWhispr è installato in Program Files, dove l'autorizzazione necessaria alle app Windows in sandbox è già presente, quindi è stato qualcos'altro ad arrestare i processi in sandbox di OpenWhispr. La pagina di assistenza spiega cosa controllare e come segnalare il problema.",
+      "codeIntegrityHint": "Smart App Control o un criterio di App Control ha bloccato parte di OpenWhispr.",
+      "processes": "Processi arrestati:",
+      "processLine": "{{process}}: {{reason}}, codice di uscita {{exitCode}}",
+      "noProcesses": "Nessun processo ha indicato il motivo dell'arresto.",
+      "error": "Errore: {{error}}",
+      "logPath": "Dettagli salvati in {{path}}",
+      "afterRepair": {
+        "message": "OpenWhispr non si avvia ancora dopo la riparazione delle autorizzazioni.",
+        "detail": "L'autorizzazione è stata aggiunta alla cartella, ma Windows continua ad arrestare i processi in sandbox di OpenWhispr. La pagina di assistenza spiega cos'altro controllare e come segnalare il problema."
+      },
+      "repairFailed": {
+        "message": "OpenWhispr non è riuscito a riparare le autorizzazioni della cartella.",
+        "detail": "Esegui questo comando nel Prompt dei comandi, come amministratore se OpenWhispr è installato per tutti gli utenti, poi avvia di nuovo OpenWhispr:",
+        "reinstall": "Anche la reinstallazione di OpenWhispr aggiunge questa autorizzazione.",
+        "reason": "Motivo: {{reason}}",
+        "reasons": {
+          "timedOut": "icacls non è terminato in tempo.",
+          "couldNotRun": "Impossibile eseguire icacls ({{code}}).",
+          "accessDenied": "Windows ha negato l'accesso alla cartella.",
+          "exitCode": "icacls si è arrestato con codice di uscita {{exitCode}}."
+        }
+      },
+      "buttons": {
+        "repair": "Ripara autorizzazioni e riavvia",
+        "help": "Ottieni aiuto",
+        "copyCommand": "Copia comando",
+        "quit": "Esci"
+      }
+    },
     "globeHotkey": {
       "title": "Scorciatoia Globe non disponibile",
       "message": "OpenWhispr non è riuscito ad attivare la scorciatoia del tasto Globe.",
@@ -1366,6 +1402,7 @@
         "wlCopyFailed": "OpenWhispr ha generato la modifica, ma wl-copy non è riuscito a copiarla per le app Wayland, quindi non è stata applicata."
       },
       "pastePermission": {
+        "appControlCopied": "Premi {{shortcut}} per incollare il testo copiato. Per l’incolla automatico, autorizza OpenWhispr in System & App Protection Override.",
         "title": "Consenti di incollare automaticamente",
         "description": "Abilita OpenWhispr in Impostazioni di Sistema → Privacy e sicurezza → Accessibilità.",
         "settingsFailed": "Impossibile aprire le impostazioni. Apri Impostazioni di Sistema → Privacy e sicurezza → Accessibilità e abilita OpenWhispr.",
@@ -1762,7 +1799,8 @@
     "remove": "Rimuovi scorciatoia",
     "addAnother": "Aggiungi un'altra scorciatoia",
     "duplicate": "Già aggiunto",
-    "singleModifierNeedsRightSide": "{{key}} da sola non può essere una scorciatoia. Premi {{alternative}} oppure aggiungi un secondo tasto."
+    "singleModifierNeedsRightSide": "{{key}} da sola non può essere una scorciatoia. Premi {{alternative}} oppure aggiungi un secondo tasto.",
+    "altGrNeedsNoOtherKey": "AltGr non può essere combinato con un altro tasto. Usa AltGr da solo o un altro tasto modificatore."
   },
   "languageSelector": {
     "noLanguagesFound": "Nessuna lingua trovata",
@@ -2541,6 +2579,9 @@
     },
     "permissions": {
       "accessibilityDescription": "Necessario per l'incollaggio automatico dopo la trascrizione",
+      "appControlTitle": "Incolla automatico",
+      "appControlHint": "Fai prima clic su «{{grantAccess}}». In Privacy e sicurezza → System & App Protection Override, fai clic su + e scegli OpenWhispr in Recently Requested. Se possibile, scegli solo le app necessarie. Se l’incolla automatico è attivo, puoi incollare con ⌘V anche senza questa autorizzazione.",
+      "appControlReview": "In Privacy e sicurezza → System & App Protection Override, verifica che OpenWhispr possa controllare l’app in cui vuoi incollare il testo.",
       "accessibilityTitle": "Accessibilità",
       "description": "Testa e gestisci i permessi di sistema necessari per il corretto funzionamento di OpenWhispr",
       "microphoneDescription": "Cattura la tua voce per la dettatura e la trascrizione",
@@ -5785,7 +5826,10 @@
     "prompt": {
       "title": "Prompt dell'assistente",
       "description": "Il prompt di sistema usato per le modifiche dirette dell’assistente vocale. Ripristina il valore predefinito integrato."
-    }
+    },
+    "shortcutMissingTitle": "Nessuna scorciatoia impostata",
+    "shortcutMissingDescription": "Imposta una scorciatoia per attivare l’assistente vocale da qualsiasi app.",
+    "shortcutMissingAction": "Imposta scorciatoia"
   },
   "agentMode": {
     "settings": {
@@ -6328,6 +6372,8 @@
       "addAnother": "Aggiungi un altro calendario",
       "primaryOnly": "Sincronizza solo il calendario principale",
       "primaryOnlyDescription": "Ignora gli eventi dei calendari condivisi con te.",
+      "reconnect": "Riconnetti",
+      "needsReconnect": "Microsoft Calendar deve essere ricollegato.",
       "disconnect": "Disconnetti",
       "disconnectConfirm": "Disconnettere {{email}}?",
       "disconnectDescription": "Le note delle riunioni non saranno più registrate da questo calendario.",
@@ -7961,6 +8007,7 @@
     "timeout": "{{provider}} ha impiegato troppo tempo a rispondere.",
     "unreachable": "Impossibile contattare {{provider}}. Controlla la tua connessione.",
     "noResponse": "Nessuna risposta da {{provider}}. Controlla la tua chiave API e la connessione.",
+    "proxyFailed": "Il proxy di sistema ha rifiutato la connessione. Controlla le impostazioni del proxy.",
     "unknown": "{{provider}} ha restituito un errore imprevisto.",
     "keyMissing": "Nessuna chiave API impostata per {{provider}}. Aggiungila in Impostazioni → Modello linguistico.",
     "credentialChanged": "La tua chiave API di {{provider}} è cambiata prima che la trascrizione finisse. Riprova per usare la nuova chiave.",

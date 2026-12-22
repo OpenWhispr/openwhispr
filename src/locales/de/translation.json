@@ -250,6 +250,42 @@
       "title": "OpenWhispr-Startfehler",
       "message": "Die Anwendung konnte nicht gestartet werden:\n\n{{error}}\n\nBitte melden Sie dieses Problem."
     },
+    "sandboxError": {
+      "title": "OpenWhispr kann nicht starten",
+      "message": "Windows hat die Sandbox-Prozesse von OpenWhispr beendet, daher konnte das Fenster nicht geöffnet werden.",
+      "cause": "Meist fehlt dem OpenWhispr-Ordner eine Berechtigung, die Windows für Apps in einer Sandbox benötigt.",
+      "repairHint": "Die Reparatur fügt dem Ordner diese Berechtigung hinzu und startet OpenWhispr neu.",
+      "reinstallHint": "Eine Neuinstallation von OpenWhispr fügt diese Berechtigung hinzu.",
+      "programFilesHint": "OpenWhispr ist im Ordner Program Files installiert. Dort ist die Berechtigung, die Windows für Apps in einer Sandbox benötigt, bereits vorhanden, also hat etwas anderes die Sandbox-Prozesse von OpenWhispr beendet. Auf der Hilfeseite erfahren Sie, was Sie prüfen können und wie Sie das Problem melden.",
+      "codeIntegrityHint": "Die intelligente App-Steuerung oder eine App-Control-Richtlinie hat einen Teil von OpenWhispr blockiert.",
+      "processes": "Beendete Prozesse:",
+      "processLine": "{{process}}: {{reason}}, Exitcode {{exitCode}}",
+      "noProcesses": "Kein Prozess hat gemeldet, warum er beendet wurde.",
+      "error": "Fehler: {{error}}",
+      "logPath": "Details wurden in {{path}} gespeichert",
+      "afterRepair": {
+        "message": "OpenWhispr kann auch nach der Reparatur der Berechtigungen nicht starten.",
+        "detail": "Die Ordnerberechtigung wurde hinzugefügt, aber Windows hat die Sandbox-Prozesse von OpenWhispr weiterhin beendet. Auf der Hilfeseite erfahren Sie, was Sie noch prüfen können und wie Sie das Problem melden."
+      },
+      "repairFailed": {
+        "message": "OpenWhispr konnte die Ordnerberechtigungen nicht reparieren.",
+        "detail": "Führen Sie diesen Befehl in der Eingabeaufforderung aus, als Administrator, wenn OpenWhispr für alle Benutzer installiert ist, und starten Sie OpenWhispr dann erneut:",
+        "reinstall": "Eine Neuinstallation von OpenWhispr fügt diese Berechtigung ebenfalls hinzu.",
+        "reason": "Grund: {{reason}}",
+        "reasons": {
+          "timedOut": "icacls wurde nicht rechtzeitig beendet.",
+          "couldNotRun": "icacls konnte nicht ausgeführt werden ({{code}}).",
+          "accessDenied": "Windows hat den Zugriff auf den Ordner verweigert.",
+          "exitCode": "icacls wurde mit Exitcode {{exitCode}} beendet."
+        }
+      },
+      "buttons": {
+        "repair": "Berechtigungen reparieren und neu starten",
+        "help": "Hilfe",
+        "copyCommand": "Befehl kopieren",
+        "quit": "Beenden"
+      }
+    },
     "globeHotkey": {
       "title": "Globe-Tastenkürzel nicht verfügbar",
       "message": "OpenWhispr konnte das Globe-Tastenkürzel nicht aktivieren.",
@@ -1366,6 +1402,7 @@
         "wlCopyFailed": "OpenWhispr hat die Änderung erstellt, aber wl-copy konnte sie nicht für Wayland-Apps kopieren, daher wurde sie nicht angewendet."
       },
       "pastePermission": {
+        "appControlCopied": "Drücke {{shortcut}}, um den kopierten Text einzufügen. Erlaube OpenWhispr für automatisches Einfügen den Zugriff unter „System & App Protection Override“.",
         "title": "Automatisches Einfügen erlauben",
         "description": "Aktiviere OpenWhispr unter Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen.",
         "settingsFailed": "Die Einstellungen konnten nicht geöffnet werden. Öffne Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen und aktiviere OpenWhispr.",
@@ -1856,7 +1893,8 @@
     "remove": "Tastenkürzel entfernen",
     "addAnother": "Weiteres Tastenkürzel hinzufügen",
     "duplicate": "Bereits hinzugefügt",
-    "singleModifierNeedsRightSide": "{{key}} allein kann kein Kürzel sein. Drücke stattdessen {{alternative}} oder füge eine zweite Taste hinzu."
+    "singleModifierNeedsRightSide": "{{key}} allein kann kein Kürzel sein. Drücke stattdessen {{alternative}} oder füge eine zweite Taste hinzu.",
+    "altGrNeedsNoOtherKey": "AltGr lässt sich nicht mit einer anderen Taste kombinieren. Verwende AltGr allein oder eine andere Zusatztaste."
   },
   "languageSelector": {
     "noLanguagesFound": "Keine Sprachen gefunden",
@@ -3313,6 +3351,9 @@
     },
     "permissions": {
       "accessibilityDescription": "Erforderlich, damit automatisches Einfügen nach der Transkription funktioniert",
+      "appControlTitle": "Auto-Einfügen",
+      "appControlHint": "Klicke zuerst auf „{{grantAccess}}“. Klicke unter „Datenschutz & Sicherheit“ → „System & App Protection Override“ auf + und wähle OpenWhispr unter „Recently Requested“. Wähle nach Möglichkeit nur die benötigten Apps aus. Bei aktiviertem automatischem Einfügen kannst du ohne diese Freigabe mit ⌘V einfügen.",
+      "appControlReview": "Prüfe unter „Datenschutz & Sicherheit“ → „System & App Protection Override“, ob OpenWhispr die App steuern darf, in die du einfügen möchtest.",
       "accessibilityTitle": "Bedienungshilfen",
       "description": "Systemberechtigungen testen und verwalten, die OpenWhispr für den ordnungsgemäßen Betrieb benötigt",
       "microphoneDescription": "Nimmt Ihre Stimme für Diktat und Transkription auf",
@@ -6131,7 +6172,10 @@
     "prompt": {
       "title": "Assistent-Prompt",
       "description": "Der System-Prompt für direkte Bearbeitungen des Sprachassistenten. Fällt auf den integrierten Standard zurück."
-    }
+    },
+    "shortcutMissingTitle": "Kein Tastenkürzel festgelegt",
+    "shortcutMissingDescription": "Legen Sie ein Tastenkürzel fest, um den Sprachassistenten in jeder App zu starten.",
+    "shortcutMissingAction": "Tastenkürzel festlegen"
   },
   "agentMode": {
     "settings": {
@@ -6674,6 +6718,8 @@
       "addAnother": "Weiteren Kalender hinzufügen",
       "primaryOnly": "Nur Hauptkalender synchronisieren",
       "primaryOnlyDescription": "Termine aus mit dir geteilten Kalendern ignorieren.",
+      "reconnect": "Erneut verbinden",
+      "needsReconnect": "Microsoft Calendar muss erneut verbunden werden.",
       "disconnect": "Trennen",
       "disconnectConfirm": "{{email}} trennen?",
       "disconnectDescription": "Besprechungsnotizen werden von diesem Kalender nicht mehr aufgezeichnet.",
@@ -7937,6 +7983,7 @@
     "timeout": "{{provider}} hat zu lange zum Antworten gebraucht.",
     "unreachable": "{{provider}} konnte nicht erreicht werden. Überprüfen Sie Ihre Verbindung.",
     "noResponse": "Keine Antwort von {{provider}} erhalten. Überprüfen Sie Ihren API-Schlüssel und Ihre Verbindung.",
+    "proxyFailed": "Der System-Proxy hat die Verbindung abgelehnt. Überprüfen Sie Ihre Proxy-Einstellungen.",
     "unknown": "{{provider}} hat einen unerwarteten Fehler zurückgegeben.",
     "keyMissing": "Für {{provider}} ist kein API-Schlüssel hinterlegt. Fügen Sie ihn unter Einstellungen → Sprachmodell hinzu.",
     "credentialChanged": "Dein {{provider}}-API-Schlüssel hat sich geändert, bevor die Transkription abgeschlossen war. Versuche es erneut, um den neuen Schlüssel zu verwenden.",
@@ -8018,7 +8065,7 @@
       },
       "email": {
         "to": "An Sarah",
-        "formal": "Hallo Sarah,\n\nvielen Dank für Ihre Zeit heute. Das neue Angebot sende ich Ihnen bis Donnerstag. Melden Sie sich gern bei Fragen.\n\nMit freundlichen Grüßen",
+        "formal": "Hallo Sarah,\n\nvielen Dank für deine Zeit heute. Das aktualisierte Angebot sende ich dir bis Donnerstag. Melde dich gern bei Fragen.\n\nViele Grüße",
         "casual": "Hallo Sarah,\n\ndanke für heute. Ich schicke dir das überarbeitete Angebot bis Donnerstag, sag Bescheid, wenn du vorher noch was brauchst.\n\nDanke",
         "excited": "Hallo Sarah,\n\nvielen Dank für deine Zeit heute! Das neue Angebot schicke ich dir bis Donnerstag. Sag Bescheid, wenn du vorher noch was brauchst!\n\nDanke"
       },

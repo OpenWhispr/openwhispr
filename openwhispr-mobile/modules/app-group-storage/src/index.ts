@@ -17,6 +17,7 @@ interface AppGroupStorageModule {
   analyzeSpeechActivity(fileUri: string): Promise<SpeechActivityAnalysis>;
   convertRecordingToWav(fileUri: string): Promise<RecordingConversionResult>;
   getActiveInputModes(): string[];
+  isKeyboardExtensionEnabled?(): boolean | null;
   returnToPreviousApp(): Promise<unknown>;
   openHostApp(): Promise<unknown>;
   startNativeRecording(): boolean;
@@ -170,6 +171,20 @@ export const AppGroupStorage = {
       return NativeModule.getActiveInputModes();
     } catch {
       return [];
+    }
+  },
+
+  /**
+   * Returns whether THIS app build's exact keyboard extension bundle ID is
+   * enabled in iOS Settings (via AppleKeyboards). Returns null on non-iOS
+   * platforms or older native builds without this function so JS can fall back.
+   */
+  isKeyboardExtensionEnabled(): boolean | null {
+    if (!NativeModule || typeof NativeModule.isKeyboardExtensionEnabled !== 'function') return null;
+    try {
+      return NativeModule.isKeyboardExtensionEnabled() ?? null;
+    } catch {
+      return null;
     }
   },
 

@@ -12,9 +12,19 @@ export function useOnboardingStep(step: OnboardingStepId): {
 } {
   const next = useOnboardingStore((state) => state.goNext);
   const back = useOnboardingStore((state) => state.goBack);
+  const selectedMode = useOnboardingStore((state) => state.selectedMode);
+  const returningUser = useOnboardingStore((state) => state.returningUser);
+  const keyboardSkipped = useOnboardingStore((state) => state.keyboardSkipped);
+  const paywallHandled = useOnboardingStore((state) => state.paywallHandled);
+
   return {
     goNext: useCallback(() => next(step), [next, step]),
     goBack: useCallback(() => back(step), [back, step]),
-    progress: getStepProgress(step),
+    progress: getStepProgress(step, {
+      mode: selectedMode,
+      returningUser,
+      keyboardSkipped,
+      paywallHandled,
+    }),
   };
 }

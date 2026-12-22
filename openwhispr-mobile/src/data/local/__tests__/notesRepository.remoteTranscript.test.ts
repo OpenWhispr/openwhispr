@@ -4,7 +4,7 @@ jest.mock('expo-file-system/legacy', () => ({
 }));
 import { eq } from 'drizzle-orm';
 import { notes, speakers, transcriptSegments } from '@/db/schema';
-import { serializeSegmentsForSync } from '@/lib/notes/remoteTranscript';
+import { recordingStartMsOf, serializeSegmentsForSync } from '@/lib/notes/remoteTranscript';
 import { buildMergeTargetPatch, buildRenameSpeakerPatch } from '@/lib/diarization/speakerEdits';
 import type { RemoteNote } from '@/data/types';
 import { createMemoryRepository, type TestDb } from './testDb';
@@ -190,11 +190,17 @@ describe('LocalNotesRepository.markTranscriptPushed', () => {
     const { repo, db } = createMemoryRepository();
     const note = createMeeting(db);
     repo.replaceSegments(note.id, [
-      { noteId: note.id, text: 'a', startMs: 0, endMs: 0, sortOrder: 0 },
-      { noteId: note.id, text: 'b', startMs: 0, endMs: 0, sortOrder: 1 },
+      { noteId: note.id, text: 'a', startMs: 0, endMs: 900, sortOrder: 0 },
+      { noteId: note.id, text: 'b', startMs: 1000, endMs: 1900, sortOrder: 1 },
     ]);
     const seg = repo.getSegments(note.id);
-    const raw = serializeSegmentsForSync(seg, repo.getSpeakers(note.id));
+    const raw = serializeSegmentsForSync(
+      seg,
+      repo.getSpeakers(note.id),
+      null,
+      recordingStartMsOf(note),
+    );
+    expect(JSON.parse(raw)[1].timestamp).toBe(recordingStartMsOf(note)! + 1000);
 
     // Only clear the first segment; simulate the second landing after serialization.
     repo.markTranscriptPushed(note.id, raw, [seg[0].id], []);
@@ -608,5 +614,62 @@ describe('desktop speaker edits across transcript roundtrips', () => {
       displayName: 'Alicia',
       speakerLocked: 1,
     });
+  });
+});
+
+describe('transcript timing across sync', () => {
+  const START = Date.parse('2026-09-01T12:00:00.000Z');
+
+  it('keeps a pulled line with no timestamp marked untimed, in its place', () => {
+    const { repo, db } = createMemoryRepository();
+    const note = createMeeting(db);
+
+    repo.applyRemoteTranscript(
+      note.id,
+      JSON.stringify([
+        { text: 'timed', timestamp: 1000, endTimestamp: 1400 },
+        { text: 'untimed' },
+        { text: 'later', timestamp: 3000 },
+      ]),
+    );
+
+    expect(
+      repo.getSegments(note.id).map((s) => [s.text, s.untimed, s.startMs, s.endMs, s.speakerLabel]),
+    ).toEqual([
+      ['timed', 0, 0, 400, null],
+      ['untimed', 1, 0, 2000, null],
+      ['later', 0, 2000, 2000, null],
+    ]);
+    expect(repo.getSpeakers(note.id)).toEqual([]);
+  });
+
+  it('a transcript recorded here is acknowledged against times counted from when capture started', () => {
+    const { repo, db } = createMemoryRepository();
+    const note = createMeeting(db, { recordingStartedAt: START });
+    repo.replaceSegments(note.id, [
+      { noteId: note.id, text: 'a', startMs: 2000, endMs: 2900, sortOrder: 0 },
+    ]);
+    const seg = repo.getSegments(note.id);
+    const raw = serializeSegmentsForSync(
+      seg,
+      [],
+      null,
+      recordingStartMsOf(repo.getNoteById(note.id)!),
+    );
+    expect(JSON.parse(raw)).toEqual([
+      {
+        text: 'a',
+        timestamp: START + 2000,
+        endTimestamp: START + 2900,
+        recordingStartTimestamp: START,
+      },
+    ]);
+
+    repo.markTranscriptPushed(note.id, raw, [seg[0].id], []);
+
+    expect(repo.hasDirtyTranscript(note.id)).toBe(false);
+    // What went up reads back as the same lines.
+    repo.applyRemoteTranscript(note.id, raw);
+    expect(repo.getSegments(note.id)[0]).toMatchObject({ startMs: 2000, endMs: 2900, untimed: 0 });
   });
 });

@@ -116,6 +116,7 @@ import {
 import { usePolicyModeOptions, usePolicySnapshot } from "../hooks/usePolicy";
 import { requestSignIn } from "../utils/requestSignIn";
 import { canManageSystemAudioInApp } from "../utils/systemAudioAccess";
+import { usesAppControlPicker } from "../utils/macAppControl";
 import WorkspaceGeneralSection from "./settings/WorkspaceGeneralSection";
 import WorkspacePeopleSection from "./settings/WorkspacePeopleSection";
 import WorkspaceTeamspacesSection from "./settings/WorkspaceTeamspacesSection";
@@ -977,6 +978,7 @@ export default function SettingsPage({
   const [linuxPttAvailable, setLinuxPttAvailable] = useState(true);
 
   const platform = getCachedPlatform();
+  const appControl = activeSection === "privacyData" && usesAppControlPicker();
 
   const [modelListUpdates, setModelListUpdates] = useState(true);
   // The toggle shows the default until the saved value is read, so it stays off limits until then.
@@ -2402,11 +2404,22 @@ export default function SettingsPage({
                     {platform === "darwin" && (
                       <PermissionCard
                         icon={Shield}
-                        title={t("settingsPage.permissions.accessibilityTitle")}
+                        title={
+                          appControl
+                            ? t("settingsPage.permissions.appControlTitle")
+                            : t("settingsPage.permissions.accessibilityTitle")
+                        }
                         description={t("settingsPage.permissions.accessibilityDescription")}
                         granted={permissionsHook.accessibilityPermissionGranted}
                         onRequest={permissionsHook.requestAccessibilityPermission}
                         buttonText={t("settingsPage.permissions.grantAccess")}
+                        hint={
+                          appControl
+                            ? t("settingsPage.permissions.appControlHint", {
+                                grantAccess: t("settingsPage.permissions.grantAccess"),
+                              })
+                            : undefined
+                        }
                       />
                     )}
                     {canManageSystemAudioInApp(systemAudio) && (
@@ -2453,18 +2466,30 @@ export default function SettingsPage({
                   <SettingsPanel>
                     <SettingsPanelRow>
                       <SettingsRow
-                        label={t("settingsPage.permissions.resetAccessibility.label")}
-                        description={t(
-                          "settingsPage.permissions.resetAccessibility.rowDescription"
-                        )}
+                        label={
+                          appControl
+                            ? t("settingsPage.permissions.appControlTitle")
+                            : t("settingsPage.permissions.resetAccessibility.label")
+                        }
+                        description={
+                          appControl
+                            ? t("settingsPage.permissions.appControlReview")
+                            : t("settingsPage.permissions.resetAccessibility.rowDescription")
+                        }
                       >
                         <Button
-                          onClick={resetAccessibilityPermissions}
+                          onClick={
+                            appControl
+                              ? permissionsHook.openAccessibilitySettings
+                              : resetAccessibilityPermissions
+                          }
                           variant="ghost"
                           size="sm"
                           className="text-primary/70 hover:text-primary"
                         >
-                          {t("settingsPage.permissions.troubleshoot")}
+                          {appControl
+                            ? t("onboarding.permissions.openSystemSettings")
+                            : t("settingsPage.permissions.troubleshoot")}
                         </Button>
                       </SettingsRow>
                     </SettingsPanelRow>

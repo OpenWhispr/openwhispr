@@ -42,6 +42,30 @@ export function alertMeetingStartFailed(message: string): void {
   Alert.alert("Recording didn't start", message);
 }
 
+// The recording file stopped taking audio mid-meeting, which ends an on-device meeting: the
+// file is all it keeps.
+export function alertMeetingRecordingStopped(): void {
+  Alert.alert(
+    'Recording stopped',
+    "The recording couldn't be saved any further. Check your phone's free storage. What was recorded so far is being transcribed.",
+  );
+}
+
+// The phone has almost no room left for a recording.
+export function alertMeetingStorageFull(): void {
+  Alert.alert(
+    'Not enough storage',
+    'Your phone is almost out of storage. Free up some space, then try again.',
+  );
+}
+
+export function alertMeetingStorageLow(minutes: number): void {
+  Alert.alert(
+    'Storage is almost full',
+    `About ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} of recording will fit. Free up space to record longer.`,
+  );
+}
+
 // Retry found no connection: nothing was uploaded, and the note now says it is waiting, so the
 // user isn't left watching an upload that could only time out.
 export function alertMeetingWaitingForConnection(): void {

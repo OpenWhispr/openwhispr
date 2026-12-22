@@ -1,113 +1,35 @@
-import { useOnboardingStep } from '@/hooks/useOnboardingStep';
-import { useCallback, useMemo, useState } from 'react';
-import { FlatList, Modal, Pressable, TextInput, View } from 'react-native';
+import { useCallback, useMemo, useState, type ReactElement } from 'react';
+import { FlatList, Pressable, TextInput, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { useOnboardingStep } from '@/hooks/useOnboardingStep';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { detectPreferredLanguages } from '@/lib/deviceLanguages';
 import { AppFont } from '@/lib/fonts';
 import { saveOnboardingConfig } from '@/lib/onboardingMode';
+import { safeHaptics } from '@/lib/utils';
 import { useConfigStore } from '@/store/useConfigStore';
-import { detectPreferredLanguages } from '@/lib/deviceLanguages';
-// TODO: extract this registry into a shared @openwhispr/language-registry package
-// so the desktop and mobile apps can't drift. Currently this file is a snapshot
-// copy of openwhispr/src/config/languageRegistry.json — re-copy after desktop
-// adds new Whisper languages until the shared package exists.
 import registry from '@/config/languageRegistry.json';
 
 interface RegistryEntry {
   code: string;
   label: string;
+  flag?: string;
   whisper?: boolean;
 }
 
-interface SupportedLanguage {
+export interface SupportedLanguage {
   code: string;
   label: string;
   native: string;
   flag: string;
 }
 
-// Map of ISO 639-1 language codes → ISO 3166-1 alpha-2 country codes for flag
-// rendering. Picks a representative country when a language spans many
-// (Arabic→SA, Spanish→ES). Falls back to a globe emoji for codes not listed.
-// Must be declared before WHISPER_LANGUAGES so flagFor() can read it at
-// module init time.
-const LANGUAGE_TO_COUNTRY: Record<string, string> = {
-  af: 'ZA',
-  ar: 'SA',
-  hy: 'AM',
-  az: 'AZ',
-  eu: 'ES',
-  be: 'BY',
-  bs: 'BA',
-  bg: 'BG',
-  ca: 'ES',
-  hr: 'HR',
-  cs: 'CZ',
-  da: 'DK',
-  nl: 'NL',
-  en: 'US',
-  et: 'EE',
-  fi: 'FI',
-  fr: 'FR',
-  gl: 'ES',
-  de: 'DE',
-  el: 'GR',
-  he: 'IL',
-  hi: 'IN',
-  hu: 'HU',
-  is: 'IS',
-  id: 'ID',
-  it: 'IT',
-  ja: 'JP',
-  kn: 'IN',
-  kk: 'KZ',
-  ko: 'KR',
-  lv: 'LV',
-  lt: 'LT',
-  mk: 'MK',
-  ms: 'MY',
-  mr: 'IN',
-  mi: 'NZ',
-  ne: 'NP',
-  no: 'NO',
-  fa: 'IR',
-  pl: 'PL',
-  pt: 'PT',
-  ro: 'RO',
-  ru: 'RU',
-  sr: 'RS',
-  sk: 'SK',
-  sl: 'SI',
-  es: 'ES',
-  sw: 'KE',
-  sv: 'SE',
-  tl: 'PH',
-  ta: 'IN',
-  th: 'TH',
-  tr: 'TR',
-  uk: 'UA',
-  ur: 'PK',
-  vi: 'VN',
-  cy: 'GB',
-  zh: 'CN',
+// Preferred regional default when normalizing bare base codes (e.g. legacy `'en'` → `'en-US'`).
+const DEFAULT_REGIONAL_CODE: Record<string, string> = {
+  en: 'en-US',
 };
-
-function countryToFlag(country: string): string {
-  return country
-    .toUpperCase()
-    .replace(/./g, (c) => String.fromCodePoint(0x1f1e6 + c.charCodeAt(0) - 65));
-}
-
-function flagFor(code: string): string {
-  if (code.includes('-')) {
-    const region = code.split('-')[1];
-    if (region && region.length === 2) return countryToFlag(region);
-  }
-  const country = LANGUAGE_TO_COUNTRY[code.toLowerCase()];
-  return country ? countryToFlag(country) : '🌐';
-}
 
 function resolveNativeName(code: string, fallback: string): string {
   try {
@@ -119,219 +41,192 @@ function resolveNativeName(code: string, fallback: string): string {
   }
 }
 
-const WHISPER_LANGUAGES: SupportedLanguage[] = (registry.languages as RegistryEntry[])
+export const WHISPER_LANGUAGES: SupportedLanguage[] = (registry.languages as RegistryEntry[])
   .filter((entry) => entry.whisper)
   .map((entry) => ({
     code: entry.code,
     label: entry.label,
     native: resolveNativeName(entry.code, entry.label),
-    flag: flagFor(entry.code),
+    flag: entry.flag || '🌐',
   }))
   .sort((a, b) => a.label.localeCompare(b.label));
 
 const LANGUAGE_BY_CODE = new Map(WHISPER_LANGUAGES.map((l) => [l.code, l]));
 
-export function LanguageStep() {
-  const { goNext, progress, goBack } = useOnboardingStep('language');
-  const savedLanguages = useConfigStore((s) => s.config?.languages);
-
-  const detectedCodes = useMemo(detectPreferredLanguages, []);
-  const [selected, setSelected] = useState<string[]>(() => savedLanguages ?? detectedCodes);
-  const [sheetVisible, setSheetVisible] = useState(false);
-
-  const selectedLanguages = useMemo(
-    () =>
-      selected.map((code) => LANGUAGE_BY_CODE.get(code)).filter((l): l is SupportedLanguage => !!l),
-    [selected],
+function resolveSupportedCode(code: string): string | null {
+  if (LANGUAGE_BY_CODE.has(code)) return code;
+  const base = code.split('-')[0].toLowerCase();
+  if (LANGUAGE_BY_CODE.has(base)) return base;
+  const regional = DEFAULT_REGIONAL_CODE[base];
+  if (regional && LANGUAGE_BY_CODE.has(regional)) return regional;
+  const prefix = `${base}-`;
+  return (
+    WHISPER_LANGUAGES.find((entry) => entry.code.toLowerCase().startsWith(prefix))?.code ?? null
   );
+}
 
-  const remove = useCallback((code: string) => {
-    setSelected((prev) => prev.filter((c) => c !== code));
-  }, []);
+/**
+ * Normalizes legacy/fallback codes (e.g. `'en'` → `'en-US'`), deduplicates, and guarantees at
+ * least one supported code so checkmarks and removal always match registry entries.
+ */
+export function normalizeLanguageCodes(codes: string[]): string[] {
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const code of codes) {
+    const resolved = resolveSupportedCode(code);
+    if (resolved && !seen.has(resolved)) {
+      seen.add(resolved);
+      normalized.push(resolved);
+    }
+  }
+  return normalized.length > 0 ? normalized : ['en-US'];
+}
 
-  const add = useCallback((code: string) => {
-    setSelected((prev) => (prev.includes(code) ? prev : [...prev, code]));
-    setSheetVisible(false);
+export function LanguageStep(): ReactElement {
+  const { goNext, goBack, progress } = useOnboardingStep('language');
+  const { palette } = useThemePalette();
+  const savedLanguages = useConfigStore((s) => s.config?.languages);
+  const detectedCodes = useMemo(detectPreferredLanguages, []);
+
+  const [selected, setSelected] = useState<string[]>(() =>
+    normalizeLanguageCodes(
+      savedLanguages && savedLanguages.length > 0 ? savedLanguages : detectedCodes,
+    ),
+  );
+  // Snapshot initial selection on mount so toggling rows doesn't teleport them mid-tap.
+  const [pinnedSet] = useState<Set<string>>(() => new Set(selected));
+  const [query, setQuery] = useState('');
+
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+
+  const filtered = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    const list = term
+      ? WHISPER_LANGUAGES.filter(
+          (l) => l.label.toLowerCase().includes(term) || l.native.toLowerCase().includes(term),
+        )
+      : WHISPER_LANGUAGES;
+    return [...list].sort((a, b) => {
+      const aPinned = pinnedSet.has(a.code) ? 0 : 1;
+      const bPinned = pinnedSet.has(b.code) ? 0 : 1;
+      return aPinned - bPinned;
+    });
+  }, [pinnedSet, query]);
+
+  const toggleLanguage = useCallback((code: string) => {
+    setSelected((prev) => {
+      if (prev.includes(code)) {
+        if (prev.length <= 1) return prev;
+        safeHaptics('selection');
+        return prev.filter((c) => c !== code);
+      }
+      safeHaptics('selection');
+      return [...prev, code];
+    });
   }, []);
 
   const handleContinue = useCallback(async (): Promise<void> => {
     await saveOnboardingConfig({ languages: selected });
     await goNext();
-  }, [selected, goNext]);
+  }, [goNext, selected]);
 
-  const subtitle = detectedCodes.length
-    ? 'We picked these from your keyboard. Add or remove based on your preference.'
-    : 'Pick the languages you want OpenWhispr to recognize.';
-
-  return (
-    <>
-      <OnboardingShell
-        progress={progress}
-        onBack={goBack}
-        title="Choose your languages"
-        titleAccent="languages"
-        subtitle={subtitle}
-        ctaLabel="Continue"
-        ctaDisabled={selected.length === 0}
-        onCta={handleContinue}
-        secondaryCtaLabel="Add a language"
-        onSecondaryCta={() => setSheetVisible(true)}
-        secondaryCtaVariant="card"
-      >
-        {selectedLanguages.length === 0 ? (
-          <View className="flex-1 items-center justify-center">
-            <Text className="px-6 text-center text-[15px] text-tertiaryLabel">
-              No languages selected. Tap "Add a language" to get started.
-            </Text>
-          </View>
-        ) : (
-          <FlatList
-            data={selectedLanguages}
-            keyExtractor={(item) => item.code}
-            showsVerticalScrollIndicator={false}
-            ItemSeparatorComponent={ListSeparator}
-            renderItem={({ item }) => (
-              <SelectedLanguageCard language={item} onRemove={() => remove(item.code)} />
-            )}
-          />
-        )}
-      </OnboardingShell>
-
-      <AddLanguageSheet
-        visible={sheetVisible}
-        excludeCodes={selected}
-        onPick={add}
-        onClose={() => setSheetVisible(false)}
-      />
-    </>
-  );
-}
-
-function ListSeparator() {
-  return <View className="h-3" />;
-}
-
-function SelectedLanguageCard({
-  language,
-  onRemove,
-}: {
-  language: SupportedLanguage;
-  onRemove: () => void;
-}) {
-  return (
-    <View className="flex-row items-center rounded-2xl border border-separator bg-secondarySystemGroupedBackground px-4 py-3">
-      <Text className="text-[28px]">{language.flag}</Text>
-      <Text className="ml-3 flex-1 text-[16px] font-semibold text-label">
-        {language.label}
-        {language.native !== language.label ? (
-          <Text className="text-secondaryLabel"> ({language.native})</Text>
-        ) : null}
-      </Text>
-      <Pressable
-        onPress={onRemove}
-        hitSlop={12}
-        accessibilityRole="button"
-        accessibilityLabel={`Remove ${language.label}`}
-        className="active:opacity-60"
-      >
-        <SystemIcon name="xmark" mdName="X" size={18} color="tertiaryLabel" />
-      </Pressable>
-    </View>
-  );
-}
-
-function AddLanguageSheet({
-  visible,
-  excludeCodes,
-  onPick,
-  onClose,
-}: {
-  visible: boolean;
-  excludeCodes: string[];
-  onPick: (code: string) => void;
-  onClose: () => void;
-}) {
-  const insets = useSafeAreaInsets();
-  const [query, setQuery] = useState('');
-
-  const excludeSet = useMemo(() => new Set(excludeCodes), [excludeCodes]);
-  const available = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    const filtered = WHISPER_LANGUAGES.filter((l) => !excludeSet.has(l.code));
-    if (!term) return filtered;
-    return filtered.filter(
-      (l) => l.label.toLowerCase().includes(term) || l.native.toLowerCase().includes(term),
-    );
-  }, [excludeSet, query]);
+  const ctaLabel =
+    selected.length === 1
+      ? `Continue in ${LANGUAGE_BY_CODE.get(selected[0])?.label ?? 'English'}`
+      : `Continue with ${selected.length} languages`;
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      presentationStyle="pageSheet"
-      onRequestClose={onClose}
-      onDismiss={() => setQuery('')}
+    <OnboardingShell
+      progress={progress}
+      onBack={goBack}
+      title="Choose your languages"
+      titleAccent="languages"
+      subtitle="We pre-selected your device language. Add others anytime or change them later in Settings."
+      ctaLabel={ctaLabel}
+      onCta={handleContinue}
     >
-      <SafeAreaView edges={['left', 'right']} className="flex-1 bg-systemBackground">
-        <View className="flex-row items-center justify-between px-6 pb-4 pt-8">
-          <Text accessibilityRole="header" className="text-[22px] font-bold text-label">
-            Add a language
-          </Text>
-          <Pressable
-            onPress={onClose}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Cancel"
-            style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
-          >
-            <Text className="text-[17px] font-medium text-link">Cancel</Text>
-          </Pressable>
-        </View>
-
-        <View className="px-6 pb-4">
+      <View className="flex-1 pb-2">
+        <View className="mb-3 h-11 flex-row items-center gap-2 rounded-xl border border-separator bg-secondarySystemGroupedBackground px-3.5">
+          <SystemIcon name="magnifyingglass" mdName="Search" size={15} color="tertiaryLabel" />
           <TextInput
             value={query}
             onChangeText={setQuery}
             placeholder={`Search ${WHISPER_LANGUAGES.length} languages`}
-            placeholderTextColor="#9CA3AF"
+            placeholderTextColor={palette.textTertiary}
             autoCorrect={false}
             autoCapitalize="none"
-            className="h-11 rounded-lg bg-secondarySystemGroupedBackground px-4 text-[15px] text-label"
+            className="flex-1 text-[15px] text-label"
             style={{ fontFamily: AppFont.regular }}
           />
+          {query.length > 0 ? (
+            <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search">
+              <SystemIcon
+                name="xmark.circle.fill"
+                mdName="XCircle"
+                size={16}
+                color="tertiaryLabel"
+              />
+            </Pressable>
+          ) : null}
         </View>
 
-        <FlatList
-          data={available}
-          keyExtractor={(item) => item.code}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: insets.bottom + 24 }}
-          ItemSeparatorComponent={ListSeparator}
-          ListEmptyComponent={
-            <Text className="mt-12 text-center text-[15px] text-tertiaryLabel">
-              No languages match "{query}".
-            </Text>
-          }
-          renderItem={({ item }) => (
-            <Pressable
-              onPress={() => onPick(item.code)}
-              accessibilityRole="button"
-              accessibilityLabel={`Add ${item.label}`}
-              className="flex-row items-center rounded-2xl border border-separator bg-secondarySystemGroupedBackground px-4 py-3 active:opacity-80"
-            >
-              <Text className="text-[28px]">{item.flag}</Text>
-              <Text className="ml-3 flex-1 text-[16px] font-semibold text-label">
-                {item.label}
-                {item.native !== item.label ? (
-                  <Text className="text-secondaryLabel"> ({item.native})</Text>
-                ) : null}
+        <View className="flex-1 overflow-hidden rounded-2xl border border-separator bg-secondarySystemGroupedBackground">
+          <FlatList
+            data={filtered}
+            keyExtractor={(item) => item.code}
+            automaticallyAdjustKeyboardInsets
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
+            showsVerticalScrollIndicator={false}
+            ItemSeparatorComponent={ListSeparator}
+            ListEmptyComponent={
+              <Text className="px-6 py-10 text-center text-[15px] text-tertiaryLabel">
+                No languages match “{query}”.
               </Text>
-              <SystemIcon name="plus" mdName="Plus" size={18} color="brand" />
-            </Pressable>
-          )}
-        />
-      </SafeAreaView>
-    </Modal>
+            }
+            renderItem={({ item }) => {
+              const isSelected = selectedSet.has(item.code);
+              const isSoleSelection = isSelected && selected.length <= 1;
+              return (
+                <Pressable
+                  onPress={() => toggleLanguage(item.code)}
+                  disabled={isSoleSelection}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: isSelected, disabled: isSoleSelection }}
+                  accessibilityLabel={item.label}
+                  className={`flex-row items-center px-4 py-3 ${
+                    isSelected
+                      ? 'bg-primary/10 active:bg-primary/15'
+                      : 'active:bg-tertiarySystemFill'
+                  }`}
+                >
+                  <Text className="text-[22px]">{item.flag}</Text>
+                  <Text
+                    className="ml-3 flex-1 text-[16px] font-medium text-label"
+                    numberOfLines={1}
+                  >
+                    {item.label}
+                    {item.native.toLowerCase() !==
+                    item.label.replace(/\s*\(.*\)$/, '').toLowerCase() ? (
+                      <Text className="text-secondaryLabel"> ({item.native})</Text>
+                    ) : null}
+                  </Text>
+                  <SystemIcon
+                    name={isSelected ? 'checkmark.circle.fill' : 'circle'}
+                    mdName={isSelected ? 'CheckCircle2' : 'Circle'}
+                    size={21}
+                    color={isSelected ? 'brand' : 'tertiaryLabel'}
+                  />
+                </Pressable>
+              );
+            }}
+          />
+        </View>
+      </View>
+    </OnboardingShell>
   );
+}
+
+function ListSeparator() {
+  return <View className="ml-14 h-px bg-separator" />;
 }

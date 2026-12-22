@@ -66,3 +66,9 @@ test("each microphone error code has its own translated title", async () => {
     "hooks.permissions.titles.microphoneUnavailable"
   );
 });
+
+test("a worklet DOMException with a numeric code keeps the streaming error title", async () => {
+  const { getRecordingErrorTitle } = await load();
+  const { code } = new DOMException("Unable to load a worklet", "AbortError");
+  assert.equal(getRecordingErrorTitle({ title: "Streaming Error", code }, t), "Streaming Error");
+});

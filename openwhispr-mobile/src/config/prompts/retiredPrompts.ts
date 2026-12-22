@@ -78,13 +78,37 @@ export const RETIRED_DEFAULT_PROMPT_HASHES: ReadonlySet<string> = new Set([
   '88aa19874565e2c0621485640b71d45ab89f6f8237f178dd71d44c4b0c92941f',
   //  9888ch 1e3ed5d3 promptData.json UNIFIED_SYSTEM_PROMPT
   'c667ef52a6ae19354cd5f93f06dca6372df09e8a87ecd81179e65f45e7543081',
+  //  1036ch 73a1d1af zh-TW cleanupPrompt
+  '9b586c6141f09263fdf9d06973b9bb9579fc325b2b6f906a0a7804f9418824be',
+  //  1056ch 73a1d1af zh-CN cleanupPrompt
+  'c38d3f454a576f6d5c3a22294215283cfc04da7b370d7bdb7e1b123d6e89f055',
+  //  1434ch 73a1d1af ja cleanupPrompt
+  'fd8903a8ae80ab6baca57217b7505777378e4a2f7b15f31274deb4b52fcb0b8d',
+  //  1434ch 73a1d1af pt cleanupPrompt
+  '2de91bc76da3682dc819297616966d1e90ba511ca8fcb5232691710e712da619',
+  //  1538ch 73a1d1af it cleanupPrompt
+  'cdc5472ffa032e9cb508fa8e25acb7f64d29840e0a248e7d97d90f6f6b9fc6f0',
+  //  1608ch 73a1d1af de cleanupPrompt
+  '89452bfcce253803ae9fd9b0e9fc3f50afbf9c8d89706ad92dfc48d1e29ec4af',
+  //  1701ch 73a1d1af fr cleanupPrompt
+  '8e97d2a98decbba356733bfdd7fb4aff2ec157eab177ad4fd06003cecc32aa56',
+  //  1764ch 73a1d1af es cleanupPrompt
+  '3a977c7d5435d799873a1003d68924b08a51d720386fe8cc9ac16304607df56d',
+  //  2135ch 73a1d1af ar cleanupPrompt
+  '6f62d1802de5e49a38bb0a3dbb6bb18afd2b1cd6a9306519b05507014efcd41f',
+  //  2227ch 73a1d1af en cleanupPrompt
+  '58ed65fbc679a7bac1483ef850c51ac7932a02d17fab9ca688f4d11f6aa9b7e6',
+  //  2370ch 73a1d1af uk cleanupPrompt
+  '550525e79c12aaa9a847458fc2fcdec8c2f2b2f226b3a7649a8772806d473dbb',
+  //  3389ch 73a1d1af ru cleanupPrompt
+  'caa4cb470101df0f494a2e323548aabe4bcc28318938ade7487f7d1507f6eb8e',
 ]);
 
 // Hashes of the defaults currently shipped on mobile. Not used by the sweep;
 // the registry test compares these against the shipped defaults so a prompt
 // change cannot land without updating the retired set.
 export const CURRENT_DEFAULT_PROMPT_HASHES: Partial<Record<PromptKind, string>> = {
-  cleanup: '58ed65fbc679a7bac1483ef850c51ac7932a02d17fab9ca688f4d11f6aa9b7e6',
+  cleanup: 'd11806c0a0ad17af8a9d87700b803af5225421983dc327c6f7d153aa86e22e60',
   translate: '2acf77e82671cfb27f56210461369cca96da52d68597dd825bb5f3cf7fd4cd47',
 };
 

@@ -250,6 +250,42 @@
       "title": "Erro de inicialização do OpenWhispr",
       "message": "Falha ao iniciar o aplicativo:\n\n{{error}}\n\nPor favor, reporte este problema."
     },
+    "sandboxError": {
+      "title": "Não foi possível iniciar o OpenWhispr",
+      "message": "O Windows interrompeu os processos em sandbox do OpenWhispr, então a janela não pôde ser aberta.",
+      "cause": "Isso geralmente significa que falta na pasta do OpenWhispr uma permissão de que os apps em sandbox do Windows precisam.",
+      "repairHint": "O reparo adiciona essa permissão à pasta e reinicia o OpenWhispr.",
+      "reinstallHint": "Reinstalar o OpenWhispr adiciona essa permissão.",
+      "programFilesHint": "O OpenWhispr está instalado em Program Files, que já dá aos apps em sandbox do Windows a permissão de que precisam, então foi outra coisa que os interrompeu. A página de ajuda explica o que verificar e como reportar o problema.",
+      "codeIntegrityHint": "O Controle Inteligente de Aplicativos ou uma política do App Control bloqueou parte do OpenWhispr.",
+      "processes": "Processos interrompidos:",
+      "processLine": "{{process}}: {{reason}}, código de saída {{exitCode}}",
+      "noProcesses": "Nenhum processo informou por que foi interrompido.",
+      "error": "Erro: {{error}}",
+      "logPath": "Os detalhes foram salvos em {{path}}",
+      "afterRepair": {
+        "message": "O OpenWhispr ainda não consegue iniciar após o reparo das permissões.",
+        "detail": "A permissão da pasta foi adicionada, mas o Windows ainda interrompeu os processos em sandbox do OpenWhispr. A página de ajuda explica o que mais verificar e como reportar o problema."
+      },
+      "repairFailed": {
+        "message": "O OpenWhispr não conseguiu reparar as permissões da pasta.",
+        "detail": "Execute este comando no Prompt de Comando, como administrador se o OpenWhispr estiver instalado para todos os usuários, e inicie o OpenWhispr novamente:",
+        "reinstall": "Reinstalar o OpenWhispr também adiciona essa permissão.",
+        "reason": "Motivo: {{reason}}",
+        "reasons": {
+          "timedOut": "O icacls não terminou a tempo.",
+          "couldNotRun": "Não foi possível executar o icacls ({{code}}).",
+          "accessDenied": "O Windows negou o acesso à pasta.",
+          "exitCode": "O icacls foi encerrado com o código de saída {{exitCode}}."
+        }
+      },
+      "buttons": {
+        "repair": "Reparar permissões e reiniciar",
+        "help": "Obter ajuda",
+        "copyCommand": "Copiar comando",
+        "quit": "Sair"
+      }
+    },
     "globeHotkey": {
       "title": "Atalho Globe indisponível",
       "message": "OpenWhispr não conseguiu ativar o atalho da tecla Globe.",
@@ -1330,6 +1366,7 @@
         "wlCopyFailed": "O OpenWhispr gerou a edição, mas o wl-copy não conseguiu copiá-la para os apps Wayland, por isso ela não foi aplicada."
       },
       "pastePermission": {
+        "appControlCopied": "Pressione {{shortcut}} para colar o texto copiado. Para usar a colagem automática, autorize o OpenWhispr em System & App Protection Override.",
         "title": "Permitir colagem automática",
         "description": "Ative o OpenWhispr em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade.",
         "settingsFailed": "Não foi possível abrir os ajustes. Abra Ajustes do Sistema → Privacidade e Segurança → Acessibilidade e ative o OpenWhispr.",
@@ -1726,7 +1763,8 @@
     "remove": "Remover atalho",
     "addAnother": "Adicionar outro atalho",
     "duplicate": "Já adicionado",
-    "singleModifierNeedsRightSide": "{{key}} sozinha não pode ser um atalho. Pressione {{alternative}} ou adicione uma segunda tecla."
+    "singleModifierNeedsRightSide": "{{key}} sozinha não pode ser um atalho. Pressione {{alternative}} ou adicione uma segunda tecla.",
+    "altGrNeedsNoOtherKey": "AltGr não pode ser combinada com outra tecla. Use AltGr sozinha ou outra tecla modificadora."
   },
   "languageSelector": {
     "noLanguagesFound": "Nenhum idioma encontrado",
@@ -2505,6 +2543,9 @@
     },
     "permissions": {
       "accessibilityDescription": "Necessário para colagem automática após a transcrição",
+      "appControlTitle": "Colagem automática",
+      "appControlHint": "Primeiro, clique em “{{grantAccess}}”. Em Privacidade e Segurança → System & App Protection Override, clique em + e selecione o OpenWhispr em Recently Requested. Se possível, escolha apenas os apps necessários. Com a colagem automática ativada, você pode colar com ⌘V mesmo sem essa permissão.",
+      "appControlReview": "Em Privacidade e Segurança → System & App Protection Override, verifique se o OpenWhispr pode controlar o app em que você quer colar o texto.",
       "accessibilityTitle": "Acessibilidade",
       "description": "Teste e gerencie as permissões do sistema necessárias para o OpenWhispr funcionar corretamente",
       "microphoneDescription": "Captura a sua voz para ditado e transcrição",
@@ -5791,7 +5832,10 @@
     "prompt": {
       "title": "Prompt do assistente",
       "description": "O prompt do sistema usado nas edições diretas do assistente de voz. Volta para o padrão integrado."
-    }
+    },
+    "shortcutMissingTitle": "Nenhum atalho definido",
+    "shortcutMissingDescription": "Defina um atalho para acionar o assistente de voz de qualquer aplicativo.",
+    "shortcutMissingAction": "Definir atalho"
   },
   "agentMode": {
     "settings": {
@@ -6334,6 +6378,8 @@
       "addAnother": "Adicionar outro calendário",
       "primaryOnly": "Sincronizar apenas o calendário principal",
       "primaryOnlyDescription": "Ignorar eventos de calendários compartilhados com você.",
+      "reconnect": "Reconectar",
+      "needsReconnect": "O Microsoft Calendar precisa ser reconectado.",
       "disconnect": "Desconectar",
       "disconnectConfirm": "Desconectar {{email}}?",
       "disconnectDescription": "As notas de reunião não serão mais gravadas deste calendário.",
@@ -7967,6 +8013,7 @@
     "timeout": "{{provider}} demorou demais para responder.",
     "unreachable": "Não foi possível conectar-se a {{provider}}. Verifique sua conexão.",
     "noResponse": "Não foi possível obter uma resposta de {{provider}}. Verifique sua chave de API e sua conexão.",
+    "proxyFailed": "O proxy do sistema recusou a conexão. Verifique as configurações de proxy.",
     "unknown": "{{provider}} retornou um erro inesperado.",
     "keyMissing": "Nenhuma chave de API definida para {{provider}}. Adicione-a em Configurações → Modelo de linguagem.",
     "credentialChanged": "Sua chave da API da {{provider}} mudou antes de a transcrição terminar. Tente novamente para usar a nova chave.",

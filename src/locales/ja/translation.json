@@ -250,6 +250,42 @@
       "title": "OpenWhispr 起動エラー",
       "message": "アプリケーションの起動に失敗しました:\n\n{{error}}\n\nこの問題を報告してください。"
     },
+    "sandboxError": {
+      "title": "OpenWhispr を起動できません",
+      "message": "Windows が OpenWhispr のサンドボックス化されたプロセスを停止したため、ウィンドウを開けませんでした。",
+      "cause": "通常は、Windows のサンドボックス化されたアプリに必要な権限が OpenWhispr のフォルダーにないことが原因です。",
+      "repairHint": "修復すると、この権限をフォルダーに追加して OpenWhispr を再起動します。",
+      "reinstallHint": "OpenWhispr を再インストールすると、この権限が追加されます。",
+      "programFilesHint": "OpenWhispr がインストールされている Program Files には、Windows のサンドボックス化されたアプリに必要な権限がすでにあるため、プロセスは別の原因で停止しました。確認すべき点と報告方法については、ヘルプページをご覧ください。",
+      "codeIntegrityHint": "スマート アプリ コントロールまたは App Control ポリシーが OpenWhispr の一部をブロックしました。",
+      "processes": "停止したプロセス:",
+      "processLine": "{{process}}: {{reason}}、終了コード {{exitCode}}",
+      "noProcesses": "停止の理由を報告したプロセスはありません。",
+      "error": "エラー: {{error}}",
+      "logPath": "詳細は {{path}} に保存されました",
+      "afterRepair": {
+        "message": "権限を修復しても OpenWhispr を起動できません。",
+        "detail": "フォルダーの権限は追加されましたが、Windows は引き続き OpenWhispr のサンドボックス化されたプロセスを停止しています。ほかに確認すべき点と報告方法については、ヘルプページをご覧ください。"
+      },
+      "repairFailed": {
+        "message": "OpenWhispr はフォルダーの権限を修復できませんでした。",
+        "detail": "コマンド プロンプトで次のコマンドを実行してから、OpenWhispr を再度起動してください。OpenWhispr がすべてのユーザー向けにインストールされている場合は、管理者として実行してください:",
+        "reinstall": "OpenWhispr を再インストールしても、この権限が追加されます。",
+        "reason": "理由: {{reason}}",
+        "reasons": {
+          "timedOut": "icacls が時間内に完了しませんでした。",
+          "couldNotRun": "icacls を実行できませんでした（{{code}}）。",
+          "accessDenied": "Windows がフォルダーへのアクセスを拒否しました。",
+          "exitCode": "icacls が終了コード {{exitCode}} で停止しました。"
+        }
+      },
+      "buttons": {
+        "repair": "権限を修復して再起動",
+        "help": "ヘルプを見る",
+        "copyCommand": "コマンドをコピー",
+        "quit": "終了"
+      }
+    },
     "globeHotkey": {
       "title": "Globe ショートカットが使用できません",
       "message": "OpenWhispr は Globe キーのショートカットを有効にできませんでした。",
@@ -1366,6 +1402,7 @@
         "wlCopyFailed": "OpenWhispr は編集を生成しましたが、wl-copy が Wayland アプリ向けにコピーできなかったため、適用されませんでした。"
       },
       "pastePermission": {
+        "appControlCopied": "{{shortcut}} でコピーしたテキストを貼り付けます。自動貼り付けを使うには「System & App Protection Override」で OpenWhispr を許可してください。",
         "title": "自動貼り付けを許可",
         "description": "システム設定 → プライバシーとセキュリティ → アクセシビリティでOpenWhisprを有効にしてください。",
         "settingsFailed": "設定を開けませんでした。システム設定 → プライバシーとセキュリティ → アクセシビリティを開き、OpenWhisprを有効にしてください。",
@@ -1762,7 +1799,8 @@
     "remove": "ショートカットを削除",
     "addAnother": "ショートカットをもう1つ追加",
     "duplicate": "すでに追加されています",
-    "singleModifierNeedsRightSide": "{{key}} だけではショートカットにできません。{{alternative}} を押すか、2つ目のキーを追加してください。"
+    "singleModifierNeedsRightSide": "{{key}} だけではショートカットにできません。{{alternative}} を押すか、2つ目のキーを追加してください。",
+    "altGrNeedsNoOtherKey": "AltGr は他のキーと組み合わせられません。AltGr だけを使うか、別の修飾キーを使ってください。"
   },
   "languageSelector": {
     "noLanguagesFound": "言語が見つかりません",
@@ -2541,6 +2579,9 @@
     },
     "permissions": {
       "accessibilityDescription": "文字起こし後の自動貼り付けに必要",
+      "appControlTitle": "自動貼り付け",
+      "appControlHint": "まず「{{grantAccess}}」をクリックします。「プライバシーとセキュリティ」→「System & App Protection Override」で「＋」をクリックし、「Recently Requested」から OpenWhispr を選択します。選択できる場合は必要なアプリだけを許可してください。自動貼り付けがオンの場合、この許可がなくても ⌘V で貼り付けられます。",
+      "appControlReview": "「プライバシーとセキュリティ」→「System & App Protection Override」で、貼り付け先のアプリを OpenWhispr が操作できるか確認してください。",
       "accessibilityTitle": "アクセシビリティ",
       "description": "OpenWhispr の正常動作に必要なシステム権限をテスト・管理",
       "microphoneDescription": "ディクテーションと文字起こしのためにあなたの声を録音します",
@@ -5761,7 +5802,10 @@
     "prompt": {
       "title": "アシスタントプロンプト",
       "description": "音声アシスタントのインライン編集に使用されるシステムプロンプトです。未設定の場合は組み込みのデフォルトが使用されます。"
-    }
+    },
+    "shortcutMissingTitle": "ショートカット未設定",
+    "shortcutMissingDescription": "どのアプリからでも音声アシスタントを起動できるよう、ショートカットを設定してください。",
+    "shortcutMissingAction": "ショートカットを設定"
   },
   "agentMode": {
     "settings": {
@@ -6304,6 +6348,8 @@
       "addAnother": "別のカレンダーを追加",
       "primaryOnly": "メインカレンダーのみ同期",
       "primaryOnlyDescription": "共有されたカレンダーの予定は無視します。",
+      "reconnect": "再接続",
+      "needsReconnect": "Microsoft カレンダーを再接続する必要があります。",
       "disconnect": "切断",
       "disconnectConfirm": "{{email}} を切断しますか？",
       "disconnectDescription": "このカレンダーからの会議メモは記録されなくなります。",
@@ -7937,6 +7983,7 @@
     "timeout": "{{provider}} からの応答に時間がかかりすぎました。",
     "unreachable": "{{provider}} に接続できませんでした。接続を確認してください。",
     "noResponse": "{{provider}} から応答がありませんでした。APIキーと接続を確認してください。",
+    "proxyFailed": "システムのプロキシが接続を拒否しました。プロキシの設定を確認してください。",
     "unknown": "{{provider}} から予期しないエラーが返されました。",
     "keyMissing": "{{provider}} のAPIキーが設定されていません。設定 → 言語モデル から追加してください。",
     "credentialChanged": "文字起こしが完了する前に {{provider}} の API キーが変更されました。新しいキーで再試行してください。",

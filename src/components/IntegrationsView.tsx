@@ -71,7 +71,7 @@ export default function IntegrationsView({
     (state) =>
       [
         state.gcalAccounts.length > 0,
-        state.mcalAccounts.length > 0,
+        state.mcalAccounts.some((account) => !account.needsReconnect),
         isMac && state.appleCalendarConnected,
       ].filter(Boolean).length
   );

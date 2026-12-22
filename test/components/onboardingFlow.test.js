@@ -54,6 +54,8 @@ test("onboarding permission checks use the resolved macOS feature gate", () => {
       "macAccessibilityChecksEnabled: shouldInitializeMacAccessibilityFeatures(currentStepId)"
     )
   );
+  assert.match(source, /reconcileAccessibilitySkippedOnContinue\(\{/);
+  assert.doesNotMatch(source, /useLocalStorage\(\s*ACCESSIBILITY_SKIPPED_KEY/);
 });
 
 test("no onboarding route hands an older build's pending pick to the tray", () => {

@@ -1528,6 +1528,7 @@ test("merging keeps the newest clean copy and moves chats and speakers onto it",
     )
     .run(older, "speaker-2", Buffer.from([1]));
 
+  db.db.close();
   db.initDatabase();
 
   assert.deepEqual(

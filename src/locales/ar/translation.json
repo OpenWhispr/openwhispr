@@ -120,6 +120,7 @@
         "descriptionClipboardFailed": "كان مفتاح تعديل (مثل Ctrl أو Shift) لا يزال مضغوطًا، لذلك لم يتم لصق النص، ولم يمكن نسخه إلى الحافظة أيضًا."
       },
       "pastePermission": {
+        "appControlCopied": "اضغط على {{shortcut}} للصق النص المنسوخ. للصق التلقائي، امنح OpenWhispr الإذن ضمن System & App Protection Override.",
         "title": "السماح باللصق التلقائي",
         "description": "فعّل OpenWhispr في إعدادات النظام ← الخصوصية والأمن ← تسهيلات الاستخدام.",
         "settingsFailed": "تعذّر فتح الإعدادات. افتح إعدادات النظام ← الخصوصية والأمن ← تسهيلات الاستخدام وفعّل OpenWhispr.",
@@ -822,6 +823,8 @@
       "addAnother": "إضافة تقويم آخر",
       "primaryOnly": "مزامنة التقويم الأساسي فقط",
       "primaryOnlyDescription": "تجاهل الأحداث من التقاويم المشتركة معك.",
+      "reconnect": "إعادة الربط",
+      "needsReconnect": "يلزم إعادة ربط تقويم Microsoft.",
       "disconnect": "قطع الاتصال",
       "disconnectConfirm": "هل تريد قطع اتصال {{email}}؟",
       "disconnectDescription": "لن يتم تسجيل ملاحظات الاجتماع من هذا التقويم بعد الآن.",
@@ -2991,7 +2994,10 @@
     "prompt": {
       "title": "مطالبة المساعد",
       "description": "موجه النظام المستخدم لتعديلات المساعد الصوتي المضمّنة. يعود تلقائياً إلى الإعداد الافتراضي المدمج."
-    }
+    },
+    "shortcutMissingTitle": "لم يتم تعيين اختصار",
+    "shortcutMissingDescription": "عيّن اختصارًا للمساعد الصوتي لتشغيله من أي تطبيق.",
+    "shortcutMissingAction": "تعيين اختصار"
   },
   "agentMode": {
     "settings": {
@@ -6551,6 +6557,9 @@
     },
     "permissions": {
       "accessibilityDescription": "مطلوب لعمل اللصق التلقائي بعد التفريغ",
+      "appControlTitle": "لصق تلقائي",
+      "appControlHint": "انقر أولًا على «{{grantAccess}}». في «الخصوصية والأمن» ← System & App Protection Override، انقر على + واختر OpenWhispr ضمن Recently Requested. إذا كان الخيار متاحًا، فاختر التطبيقات التي تحتاجها فقط. عند تشغيل اللصق التلقائي، يمكنك اللصق باستخدام ⌘V حتى إذا لم تمنح هذا الإذن.",
+      "appControlReview": "في «الخصوصية والأمن» ← System & App Protection Override، تأكد من أن OpenWhispr يستطيع التحكم في التطبيق الذي تريد لصق النص فيه.",
       "accessibilityTitle": "تسهيلات الاستخدام",
       "description": "اختبار وإدارة أذونات النظام المطلوبة لعمل OpenWhispr بشكل صحيح",
       "microphoneDescription": "يلتقط صوتك للإملاء والتفريغ",
@@ -7521,6 +7530,42 @@
       "title": "خطأ في بدء تشغيل OpenWhispr",
       "message": "فشل في بدء تشغيل التطبيق:\n\n{{error}}\n\nيرجى الإبلاغ عن هذه المشكلة."
     },
+    "sandboxError": {
+      "title": "تعذر بدء تشغيل OpenWhispr",
+      "message": "أوقف Windows عمليات OpenWhispr المعزولة، لذا تعذر فتح نافذته.",
+      "cause": "يعني هذا عادةً أن مجلد OpenWhispr يفتقد إذنًا تحتاجه تطبيقات Windows المعزولة.",
+      "repairHint": "يضيف الإصلاح هذا الإذن إلى المجلد ويعيد تشغيل OpenWhispr.",
+      "reinstallHint": "تؤدي إعادة تثبيت OpenWhispr إلى إضافة هذا الإذن.",
+      "programFilesHint": "OpenWhispr مثبت في مجلد Program Files، الذي يمنح بالفعل تطبيقات Windows المعزولة الإذن الذي تحتاجه، لذا فإن شيئًا آخر هو ما أوقفها. توضح صفحة المساعدة ما يمكن التحقق منه وكيفية الإبلاغ عن المشكلة.",
+      "codeIntegrityHint": "حظر التحكم الذكي في التطبيقات أو سياسة App Control جزءًا من OpenWhispr.",
+      "processes": "العمليات التي توقفت:",
+      "processLine": "{{process}}: {{reason}}، رمز الخروج {{exitCode}}",
+      "noProcesses": "لم تُبلغ أي عملية عن سبب توقفها.",
+      "error": "خطأ: {{error}}",
+      "logPath": "حُفظت التفاصيل في {{path}}",
+      "afterRepair": {
+        "message": "لا يزال يتعذر بدء تشغيل OpenWhispr بعد إصلاح الأذونات.",
+        "detail": "أُضيف إذن المجلد، لكن Windows لا يزال يوقف عمليات OpenWhispr المعزولة. توضح صفحة المساعدة ما يمكن التحقق منه أيضًا وكيفية الإبلاغ عن المشكلة."
+      },
+      "repairFailed": {
+        "message": "تعذر على OpenWhispr إصلاح أذونات المجلد.",
+        "detail": "شغّل هذا الأمر في موجه الأوامر، كمسؤول إذا كان OpenWhispr مثبتًا لجميع المستخدمين، ثم شغّل OpenWhispr مرة أخرى:",
+        "reinstall": "تؤدي إعادة تثبيت OpenWhispr أيضًا إلى إضافة هذا الإذن.",
+        "reason": "السبب: {{reason}}",
+        "reasons": {
+          "timedOut": "لم يكتمل icacls في الوقت المحدد.",
+          "couldNotRun": "تعذر تشغيل icacls ({{code}}).",
+          "accessDenied": "رفض Windows الوصول إلى المجلد.",
+          "exitCode": "توقف icacls برمز الخروج {{exitCode}}."
+        }
+      },
+      "buttons": {
+        "repair": "إصلاح الأذونات وإعادة التشغيل",
+        "help": "الحصول على المساعدة",
+        "copyCommand": "نسخ الأمر",
+        "quit": "إنهاء"
+      }
+    },
     "globeHotkey": {
       "title": "اختصار Globe غير متوفر",
       "message": "لم يتمكن OpenWhispr من تفعيل اختصار مفتاح Globe.",
@@ -7855,7 +7900,8 @@
     "remove": "إزالة الاختصار",
     "addAnother": "إضافة اختصار آخر",
     "duplicate": "تمت إضافته بالفعل",
-    "singleModifierNeedsRightSide": "لا يمكن أن يكون {{key}} بمفرده اختصارًا. اضغط على {{alternative}} بدلًا من ذلك، أو أضف مفتاحًا ثانيًا."
+    "singleModifierNeedsRightSide": "لا يمكن أن يكون {{key}} بمفرده اختصارًا. اضغط على {{alternative}} بدلًا من ذلك، أو أضف مفتاحًا ثانيًا.",
+    "altGrNeedsNoOtherKey": "لا يمكن دمج AltGr مع مفتاح آخر. استخدم AltGr بمفرده أو مفتاح تعديل مختلفًا."
   },
   "languageSelector": {
     "noLanguagesFound": "لم يتم العثور على لغات",
@@ -8527,6 +8573,7 @@
     "timeout": "استغرق {{provider}} وقتًا طويلاً للاستجابة.",
     "unreachable": "تعذّر الوصول إلى {{provider}}. تحقق من اتصالك.",
     "noResponse": "تعذّر الحصول على رد من {{provider}}. تحقق من مفتاح API واتصالك.",
+    "proxyFailed": "رفض وكيل النظام (البروكسي) الاتصال. تحقّق من إعدادات الوكيل.",
     "unknown": "أعاد {{provider}} خطأ غير متوقع.",
     "keyMissing": "لا يوجد مفتاح API مضبوط لـ {{provider}}. أضفه في الإعدادات ← النموذج اللغوي.",
     "credentialChanged": "تغيّر مفتاح واجهة برمجة التطبيقات لخدمة {{provider}} قبل انتهاء النسخ. أعد المحاولة لاستخدام المفتاح الجديد.",

@@ -250,6 +250,42 @@
       "title": "OpenWhispr 启动错误",
       "message": "应用启动失败：\n\n{{error}}\n\n请反馈此问题。"
     },
+    "sandboxError": {
+      "title": "OpenWhispr 无法启动",
+      "message": "Windows 终止了 OpenWhispr 的沙盒进程，因此无法打开其窗口。",
+      "cause": "这通常是因为 OpenWhispr 文件夹缺少 Windows 沙盒应用所需的权限。",
+      "repairHint": "修复会为该文件夹添加此权限并重启 OpenWhispr。",
+      "reinstallHint": "重新安装 OpenWhispr 会添加此权限。",
+      "programFilesHint": "OpenWhispr 安装在 Program Files 中，该文件夹已具备 Windows 沙盒应用所需的权限，因此这些进程是因其他原因被终止的。帮助页面说明了需要检查哪些内容，以及如何反馈此问题。",
+      "codeIntegrityHint": "智能应用控制或 App Control 策略阻止了 OpenWhispr 的部分组件。",
+      "processes": "已停止的进程：",
+      "processLine": "{{process}}：{{reason}}，退出代码 {{exitCode}}",
+      "noProcesses": "没有进程报告停止原因。",
+      "error": "错误：{{error}}",
+      "logPath": "详细信息已保存到 {{path}}",
+      "afterRepair": {
+        "message": "修复权限后 OpenWhispr 仍无法启动。",
+        "detail": "已添加文件夹权限，但 Windows 仍终止了 OpenWhispr 的沙盒进程。帮助页面说明了还需检查哪些内容，以及如何反馈此问题。"
+      },
+      "repairFailed": {
+        "message": "OpenWhispr 无法修复文件夹权限。",
+        "detail": "请在命令提示符中运行以下命令（如果 OpenWhispr 为所有用户安装，请以管理员身份运行），然后重新启动 OpenWhispr：",
+        "reinstall": "重新安装 OpenWhispr 也会添加此权限。",
+        "reason": "原因：{{reason}}",
+        "reasons": {
+          "timedOut": "icacls 未能及时完成。",
+          "couldNotRun": "icacls 无法运行（{{code}}）。",
+          "accessDenied": "Windows 拒绝访问该文件夹。",
+          "exitCode": "icacls 已停止，退出代码 {{exitCode}}。"
+        }
+      },
+      "buttons": {
+        "repair": "修复权限并重启",
+        "help": "获取帮助",
+        "copyCommand": "复制命令",
+        "quit": "退出"
+      }
+    },
     "globeHotkey": {
       "title": "Globe 快捷键不可用",
       "message": "OpenWhispr 无法激活 Globe 键快捷键。",
@@ -1366,6 +1402,7 @@
         "wlCopyFailed": "OpenWhispr 已生成编辑，但 wl-copy 无法为 Wayland 应用复制它，因此未应用。"
       },
       "pastePermission": {
+        "appControlCopied": "按 {{shortcut}} 粘贴已拷贝的文本。如需自动粘贴，请在“System & App Protection Override”中授权 OpenWhispr。",
         "title": "允许自动粘贴",
         "description": "请在系统设置 → 隐私与安全性 → 辅助功能中启用 OpenWhispr。",
         "settingsFailed": "无法打开设置。请打开系统设置 → 隐私与安全性 → 辅助功能，并启用 OpenWhispr。",
@@ -1762,7 +1799,8 @@
     "remove": "移除快捷键",
     "addAnother": "添加其他快捷键",
     "duplicate": "已添加",
-    "singleModifierNeedsRightSide": "{{key}} 单独不能作为快捷键。请按 {{alternative}}，或再加一个按键。"
+    "singleModifierNeedsRightSide": "{{key}} 单独不能作为快捷键。请按 {{alternative}}，或再加一个按键。",
+    "altGrNeedsNoOtherKey": "AltGr 不能与其他按键组合。请单独使用 AltGr，或改用其他修饰键。"
   },
   "languageSelector": {
     "noLanguagesFound": "未找到匹配的语言",
@@ -2541,6 +2579,9 @@
     },
     "permissions": {
       "accessibilityDescription": "转录后自动粘贴需要此权限",
+      "appControlTitle": "自动粘贴",
+      "appControlHint": "请先点按“{{grantAccess}}”。在“隐私与安全性”→“System & App Protection Override”中点按 +，然后在“Recently Requested”下选择 OpenWhispr。如果可以选择，请仅允许访问所需的 App。启用自动粘贴后，即使不授予此权限，也可以用 ⌘V 粘贴。",
+      "appControlReview": "请在“隐私与安全性”→“System & App Protection Override”中确认 OpenWhispr 有权控制要粘贴到的 App。",
       "accessibilityTitle": "辅助功能",
       "description": "测试和管理 OpenWhispr 正常运行所需的系统权限",
       "microphoneDescription": "录制您的声音用于听写和转录",
@@ -5761,7 +5802,10 @@
     "prompt": {
       "title": "助手提示词",
       "description": "用于语音助手内联编辑的系统提示词。留空时使用内置默认值。"
-    }
+    },
+    "shortcutMissingTitle": "未设置快捷键",
+    "shortcutMissingDescription": "设置语音助手快捷键，以便在任意应用中触发。",
+    "shortcutMissingAction": "设置快捷键"
   },
   "agentMode": {
     "settings": {
@@ -6304,6 +6348,8 @@
       "addAnother": "添加其他日历",
       "primaryOnly": "仅同步主日历",
       "primaryOnlyDescription": "忽略他人共享给你的日历事件。",
+      "reconnect": "重新连接",
+      "needsReconnect": "需要重新连接 Microsoft 日历。",
       "disconnect": "断开",
       "disconnectConfirm": "断开 {{email}}？",
       "disconnectDescription": "将不再从此日历记录会议笔记。",
@@ -7937,6 +7983,7 @@
     "timeout": "{{provider}} 响应超时。",
     "unreachable": "无法连接到 {{provider}}。请检查你的网络连接。",
     "noResponse": "未能收到 {{provider}} 的响应。请检查你的 API 密钥和网络连接。",
+    "proxyFailed": "系统代理拒绝了连接。请检查代理设置。",
     "unknown": "{{provider}} 返回了一个意外错误。",
     "keyMissing": "尚未为 {{provider}} 设置 API 密钥。请在“设置 → 语言模型”中添加。",
     "credentialChanged": "转写完成前，{{provider}} API 密钥已更改。请重试以使用新密钥。",
@@ -8018,7 +8065,7 @@
       },
       "email": {
         "to": "收件人：莎拉",
-        "formal": "莎拉，您好：\n\n感谢您今天抽出时间。我会在周四前发送更新后的方案。在此之前如有任何需要，请随时告诉我。\n\n此致\n敬礼",
+        "formal": "莎拉，你好：\n\n感谢你今天抽出时间。我会在周四前发送更新后的方案。在此之前如有任何需要，请随时告诉我。\n\n此致\n敬礼",
         "casual": "莎拉，你好：\n\n今天谢谢啦。周四前我把更新后的方案发你，之前有什么需要跟我说。\n\n谢谢",
         "excited": "莎拉，你好：\n\n非常感谢你今天抽空！周四前我会把更新后的方案发给你。之前有任何需要都可以告诉我！\n\n谢谢"
       },

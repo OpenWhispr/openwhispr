@@ -250,6 +250,42 @@
       "title": "Erreur de démarrage OpenWhispr",
       "message": "Échec du démarrage de l'application :\n\n{{error}}\n\nVeuillez signaler ce problème."
     },
+    "sandboxError": {
+      "title": "OpenWhispr ne peut pas démarrer",
+      "message": "Windows a arrêté les processus en bac à sable d'OpenWhispr, sa fenêtre n'a donc pas pu s'ouvrir.",
+      "cause": "Cela signifie généralement qu'il manque au dossier d'OpenWhispr une autorisation dont les applications en bac à sable de Windows ont besoin.",
+      "repairHint": "Réparer ajoute cette autorisation au dossier et redémarre OpenWhispr.",
+      "reinstallHint": "Réinstaller OpenWhispr ajoute cette autorisation.",
+      "programFilesHint": "OpenWhispr est installé dans Program Files, qui donne déjà aux applications en bac à sable de Windows l'autorisation dont elles ont besoin. C'est donc autre chose qui a arrêté les processus en bac à sable d'OpenWhispr. La page d'aide explique ce qu'il faut vérifier et comment signaler le problème.",
+      "codeIntegrityHint": "Le Contrôle intelligent des applications ou une politique App Control a bloqué une partie d'OpenWhispr.",
+      "processes": "Processus arrêtés :",
+      "processLine": "{{process}} : {{reason}}, code de sortie {{exitCode}}",
+      "noProcesses": "Aucun processus n'a indiqué la raison de son arrêt.",
+      "error": "Erreur : {{error}}",
+      "logPath": "Les détails ont été enregistrés dans {{path}}",
+      "afterRepair": {
+        "message": "OpenWhispr ne peut toujours pas démarrer après la réparation des autorisations.",
+        "detail": "L'autorisation a été ajoutée au dossier, mais Windows arrête toujours les processus en bac à sable d'OpenWhispr. La page d'aide explique ce qu'il faut vérifier d'autre et comment signaler le problème."
+      },
+      "repairFailed": {
+        "message": "OpenWhispr n'a pas pu réparer les autorisations du dossier.",
+        "detail": "Exécutez cette commande dans l'Invite de commandes, en tant qu'administrateur si OpenWhispr est installé pour tous les utilisateurs, puis redémarrez OpenWhispr :",
+        "reinstall": "Réinstaller OpenWhispr ajoute aussi cette autorisation.",
+        "reason": "Raison : {{reason}}",
+        "reasons": {
+          "timedOut": "icacls ne s'est pas terminé à temps.",
+          "couldNotRun": "icacls n'a pas pu s'exécuter ({{code}}).",
+          "accessDenied": "Windows a refusé l'accès au dossier.",
+          "exitCode": "icacls s'est arrêté avec le code de sortie {{exitCode}}."
+        }
+      },
+      "buttons": {
+        "repair": "Réparer les autorisations et redémarrer",
+        "help": "Obtenir de l'aide",
+        "copyCommand": "Copier la commande",
+        "quit": "Quitter"
+      }
+    },
     "globeHotkey": {
       "title": "Raccourci Globe indisponible",
       "message": "OpenWhispr n'a pas pu activer le raccourci de la touche Globe.",
@@ -1366,6 +1402,7 @@
         "wlCopyFailed": "OpenWhispr a généré la modification, mais wl-copy n'a pas pu la copier pour les applications Wayland, elle n'a donc pas été appliquée."
       },
       "pastePermission": {
+        "appControlCopied": "Appuyez sur {{shortcut}} pour coller le texte copié. Pour le collage automatique, autorisez OpenWhispr dans System & App Protection Override.",
         "title": "Autoriser le collage automatique",
         "description": "Activez OpenWhispr dans Réglages Système → Confidentialité et sécurité → Accessibilité.",
         "settingsFailed": "Impossible d’ouvrir les réglages. Ouvrez Réglages Système → Confidentialité et sécurité → Accessibilité et activez OpenWhispr.",
@@ -1856,7 +1893,8 @@
     "remove": "Supprimer le raccourci",
     "addAnother": "Ajouter un autre raccourci",
     "duplicate": "Déjà ajouté",
-    "singleModifierNeedsRightSide": "{{key}} seule ne peut pas être un raccourci. Appuyez plutôt sur {{alternative}}, ou ajoutez une deuxième touche."
+    "singleModifierNeedsRightSide": "{{key}} seule ne peut pas être un raccourci. Appuyez plutôt sur {{alternative}}, ou ajoutez une deuxième touche.",
+    "altGrNeedsNoOtherKey": "AltGr ne peut pas être combinée avec une autre touche. Utilisez AltGr seule, ou une autre touche de modification."
   },
   "languageSelector": {
     "noLanguagesFound": "Aucune langue trouvée",
@@ -3319,6 +3357,9 @@
     },
     "permissions": {
       "accessibilityDescription": "Requis pour que le collage automatique fonctionne après la transcription",
+      "appControlTitle": "Collage automatique",
+      "appControlHint": "Cliquez d’abord sur « {{grantAccess}} ». Dans Confidentialité et sécurité → System & App Protection Override, cliquez sur + et choisissez OpenWhispr sous Recently Requested. Si possible, sélectionnez uniquement les apps nécessaires. Si le collage automatique est activé, vous pouvez coller avec ⌘V même sans cette autorisation.",
+      "appControlReview": "Dans Confidentialité et sécurité → System & App Protection Override, vérifiez qu’OpenWhispr peut contrôler l’app dans laquelle vous souhaitez coller le texte.",
       "accessibilityTitle": "Accessibilité",
       "description": "Testez et gérez les permissions système requises pour le bon fonctionnement d'OpenWhispr",
       "microphoneDescription": "Capture votre voix pour la dictée et la transcription",
@@ -6161,7 +6202,10 @@
     "prompt": {
       "title": "Invite de l'assistant",
       "description": "Le prompt système utilisé pour les modifications directes de l’assistant vocal. Revient à la valeur par défaut intégrée."
-    }
+    },
+    "shortcutMissingTitle": "Aucun raccourci défini",
+    "shortcutMissingDescription": "Définissez un raccourci pour déclencher l’assistant vocal depuis n’importe quelle application.",
+    "shortcutMissingAction": "Définir un raccourci"
   },
   "agentMode": {
     "settings": {
@@ -6704,6 +6748,8 @@
       "addAnother": "Ajouter un autre calendrier",
       "primaryOnly": "Synchroniser uniquement le calendrier principal",
       "primaryOnlyDescription": "Ignorer les événements des calendriers partagés avec vous.",
+      "reconnect": "Reconnecter",
+      "needsReconnect": "Microsoft Calendar doit être reconnecté.",
       "disconnect": "Déconnecter",
       "disconnectConfirm": "Déconnecter {{email}} ?",
       "disconnectDescription": "Les notes de réunion ne seront plus enregistrées depuis ce calendrier.",
@@ -7967,6 +8013,7 @@
     "timeout": "{{provider}} a pris trop de temps à répondre.",
     "unreachable": "Impossible de contacter {{provider}}. Vérifiez votre connexion.",
     "noResponse": "Aucune réponse de {{provider}}. Vérifiez votre clé API et votre connexion.",
+    "proxyFailed": "Le proxy de votre système a refusé la connexion. Vérifiez vos paramètres de proxy.",
     "unknown": "{{provider}} a renvoyé une erreur inattendue.",
     "keyMissing": "Aucune clé API n’est définie pour {{provider}}. Ajoutez-la dans Réglages → Modèle de langage.",
     "credentialChanged": "Votre clé API {{provider}} a changé avant la fin de la transcription. Réessayez pour utiliser la nouvelle clé.",
@@ -8048,7 +8095,7 @@
       },
       "email": {
         "to": "À Sarah",
-        "formal": "Bonjour Sarah,\n\nMerci pour votre temps aujourd'hui. Je vous enverrai la proposition révisée d'ici jeudi. N'hésitez pas à me solliciter d'ici là.\n\nBien cordialement",
+        "formal": "Bonjour Sarah,\n\nMerci pour ton temps aujourd'hui. Je t'enverrai la proposition révisée d'ici jeudi. N'hésite pas à me contacter d'ici là si tu as besoin de quoi que ce soit.\n\nBien cordialement",
         "casual": "Bonjour Sarah,\n\nMerci pour aujourd'hui. Je t'envoie la proposition mise à jour d'ici jeudi, dis-moi si tu as besoin de quelque chose avant.\n\nMerci",
         "excited": "Bonjour Sarah,\n\nMerci beaucoup pour aujourd'hui ! Je t'envoie la proposition révisée d'ici jeudi. Dis-moi si tu as besoin de quelque chose !\n\nMerci"
       },
