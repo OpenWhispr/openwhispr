@@ -164,6 +164,12 @@ jest.mock('@/store/useProcessingModeStore', () => ({
 let mockCloudMeeting = false;
 jest.mock('@/lib/accountAccess', () => ({ canRunCloudMeeting: () => mockCloudMeeting }));
 jest.mock('@/lib/sentry', () => ({ Sentry: { captureException: jest.fn() } }));
+let mockStorage: { level: 'ok' } | { level: 'low'; minutes: number } | { level: 'full' } = {
+  level: 'ok',
+};
+jest.mock('@/lib/notes/meetingStorage', () => ({
+  checkMeetingStorage: () => Promise.resolve(mockStorage),
+}));
 jest.mock('@/lib/superwall', () => ({
   SUPERWALL_PLACEMENTS: { meetingRecordStart: 'meeting_record_start' },
 }));
@@ -468,6 +474,87 @@ describe('MeetingRecordScreen', () => {
     });
 
     expect(mockSession.startLocal).not.toHaveBeenCalled();
+  });
+
+  it('refuses to start a meeting the phone has no room to record', async () => {
+    mockStorage = { level: 'full' };
+    mockCloudMeeting = true;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    try {
+      render(<MeetingRecordScreen />);
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      await flush();
+      expect(alert).toHaveBeenCalledWith('Not enough storage', expect.any(String));
+      expect(mockSession.startCloud).not.toHaveBeenCalled();
+      expect(mockSession.startLocal).not.toHaveBeenCalled();
+    } finally {
+      mockStorage = { level: 'ok' };
+      mockCloudMeeting = false;
+      alert.mockRestore();
+    }
+  });
+
+  it('says nothing about storage for a meeting another gate refuses', async () => {
+    mockStorage = { level: 'low', minutes: 12 };
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockNotesState.isLocalAsrModelReady.mockResolvedValueOnce(false);
+    mockNotesState.missingMeetingAsrModel.mockResolvedValueOnce('openwhispr-ribbon-1');
+    try {
+      render(<MeetingRecordScreen />);
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      await flush();
+      await flush();
+      mockRegisteredGate?.feature?.();
+      await flush();
+      await flush();
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(alert).toHaveBeenCalledWith(
+        'Speech model needed',
+        expect.any(String),
+        expect.any(Array),
+      );
+    } finally {
+      mockStorage = { level: 'ok' };
+      alert.mockRestore();
+    }
+  });
+
+  it('asks about storage once when Start is tapped twice', async () => {
+    mockStorage = { level: 'low', minutes: 12 };
+    mockCloudMeeting = true;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    try {
+      render(<MeetingRecordScreen />);
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      await flush();
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(mockSession.startCloud).toHaveBeenCalledTimes(1);
+    } finally {
+      mockStorage = { level: 'ok' };
+      mockCloudMeeting = false;
+      alert.mockRestore();
+    }
+  });
+
+  it('warns how much fits and still starts when storage is low', async () => {
+    mockStorage = { level: 'low', minutes: 12 };
+    mockCloudMeeting = true;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    try {
+      render(<MeetingRecordScreen />);
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      await flush();
+      expect(alert).toHaveBeenCalledWith(
+        'Storage is almost full',
+        expect.stringContaining('About 12 minutes'),
+      );
+      expect(mockSession.startCloud).toHaveBeenCalledTimes(1);
+    } finally {
+      mockStorage = { level: 'ok' };
+      mockCloudMeeting = false;
+      alert.mockRestore();
+    }
   });
 
   it('does not start when the paywall lets the meeting through after unmount', async () => {
