@@ -2474,6 +2474,23 @@ test("a lone word over the question read-out asks for a repeat before a free-tex
   assert.deepEqual(results, [{ status: "answered", answers: { deadline: "Friday" } }]);
 });
 
+test("a short answer started while the stop is still transcribing follows a paused question", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.chat({ busy: true, messages: [user, reply([askUser])] });
+  const results = await view.ask("c1", TEXT_QUESTION);
+  await view.settle();
+  const { options } = globalThis.__call;
+  // A paused player still has audio queued when the second segment starts.
+  await React.act(async () => options.onSpeechStart(true));
+  await React.act(async () => options.onSpeechStart(true));
+  await React.act(async () => options.answersCard("Please stop.", true));
+  await React.act(async () => options.answersCard("Friday.", false));
+  await view.settle();
+  assert.deepEqual(results, [{ status: "answered", answers: { deadline: "Friday." } }]);
+});
+
 test("an explicit option can be spoken over a question read-out", async (t) => {
   const view = await mountWindow(t);
   await React.act(async () => view.main.handlers.open({ layout: "typing" }));

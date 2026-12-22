@@ -244,8 +244,6 @@ export const FILLER_GRACE_MS = 250;
 // Delay after the initial tool filler before speaking a one-time progress line on long waits.
 export const STILL_WORKING_FILLER_MS = 5500;
 
-// Backchannels a recognizer writes as two words ("Uh-huh.", "Mm-hmm"): one sound.
-const TWO_WORD_BACKCHANNELS = new Set(["uh-huh", "mm-hmm"]);
 const VOCAL_BACKCHANNELS = new Set([
   "uh",
   "um",
@@ -262,14 +260,18 @@ const VOCAL_BACKCHANNELS = new Set([
   "oh",
 ]);
 
+// Count numbers in requests like "add 11" without splitting decimals into two words.
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+
+function interruptionWords(text: string) {
+  return Array.from(segmenter.segment(text.normalize("NFC").toLowerCase()))
+    .filter(({ isWordLike }) => isWordLike)
+    .map(({ segment }) => segment);
+}
+
 /** Pure vocalization or laugh ("uh", "mm-hmm", "ha") rather than a content word or button label. */
 export function isVocalBackchannel(text: string): boolean {
-  const words =
-    text
-      .normalize("NFC")
-      .toLowerCase()
-      .match(/[\p{L}\p{M}'’]+/gu) ?? [];
-  return words.length > 0 && words.length <= 2 && VOCAL_BACKCHANNELS.has(words.join("-"));
+  return VOCAL_BACKCHANNELS.has(interruptionWords(text).join("-"));
 }
 
 /**
@@ -278,12 +280,8 @@ export function isVocalBackchannel(text: string): boolean {
  */
 export function interruptionKind(text: string): "ignore" | "stop" | "request" {
   if (isVoiceStopCommand(text)) return "stop";
-  const words =
-    text
-      .normalize("NFC")
-      .toLowerCase()
-      .match(/[\p{L}\p{M}'’]+/gu) ?? [];
-  if (TWO_WORD_BACKCHANNELS.has(words.join("-"))) return "ignore";
+  const words = interruptionWords(text);
+  if (VOCAL_BACKCHANNELS.has(words.join("-"))) return "ignore";
   if (words.length >= 2) return "request";
   return words.length === 1 && STOP_WORDS.has(words[0]) ? "stop" : "ignore";
 }

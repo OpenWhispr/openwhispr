@@ -1,3 +1,4 @@
+import { isVocalBackchannel } from "../services/voice/voiceLines.ts";
 import type { InteractionQuestion } from "../types/agentInteractions";
 
 // Words as Intl.Segmenter splits a lowercased reply, one string per language.
@@ -101,9 +102,11 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 /** Echo cancellation can leave a lone word when the user talks over a question.
  * Ask for a repeat unless it clearly answers the card. */
 export function ambiguousOverlappingAnswer(text: string, question: InteractionQuestion): boolean {
-  let words = 0;
-  for (const { isWordLike } of segmenter.segment(text)) {
-    if (isWordLike && ++words > 1) return false;
+  if (!isVocalBackchannel(text)) {
+    let words = 0;
+    for (const { isWordLike } of segmenter.segment(text)) {
+      if (isWordLike && ++words > 1) return false;
+    }
   }
   if (spokenCardReply(text)) return false;
   // Hindi is a call language. Recognize its answers here without expanding

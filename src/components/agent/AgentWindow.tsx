@@ -1465,11 +1465,16 @@ export default function AgentWindow() {
       if (card.interaction !== "questions") return false;
       const entry = useAgentInteractionStore.getState().entries[card.key];
       if (entry?.state !== "pending" || entry.payload.kind !== "questions") return false;
+      const spokenTo = callQuestionRef.current;
+      // Only this first segment could overlap the read-out. Playback paused
+      // when it began, even if the next answer started before it decoded.
+      if (spokenTo && spokenTo !== "none" && spokenTo.overQuestion) {
+        callQuestionRef.current = { ...spokenTo, overQuestion: false };
+      }
       if (explicitStop) return true;
       // The card moved on while the user spoke (a pick on it, or another card in
       // its place): the words were for the one before, so the one on screen is asked again.
       // Words that started before any question card appeared belong to barge-in, not the new card.
-      const spokenTo = callQuestionRef.current;
       if (spokenTo === "none") return false;
       if (
         spokenTo &&

@@ -68,59 +68,53 @@ function createVoiceActivityDetector({ config, readProbability, resetModel = () 
   const { windowSize } = config;
   const toSamples = (seconds) => Math.round(SAMPLE_RATE * seconds);
   const minSpeechSamples = toSamples(config.minSpeechDuration);
+  const minSilenceSamples = toSamples(config.minSilenceDuration);
   const maxUtteranceSamples = toSamples(config.maxSpeechDuration);
+  const threshold = Math.fround(config.threshold);
+  const lookBack = windowSize + minSpeechSamples;
   const buffer = createSampleBuffer();
   const segments = [];
 
-  let minSilenceSamples = toSamples(config.minSilenceDuration);
-  let threshold = Math.fround(config.threshold);
   let pending = new Float32Array(0);
   let start = -1;
-  let triggered = false;
-  let currentSample = 0;
-  let tempStart = 0;
-  let tempEnd = 0;
+  let onsetSamples = 0;
+  let silenceSamples = 0;
   // A reset while a window is being read drops whatever that read finds.
   let generation = 0;
 
-  function isSpeechWindow(probability) {
-    currentSample += windowSize;
-    const aboveThreshold = probability > threshold;
-    if (aboveThreshold && tempEnd !== 0) tempEnd = 0;
-    if (aboveThreshold && tempStart === 0) {
-      tempStart = currentSample;
-      return false;
+  function processWindow(probability) {
+    // Count the first window too: five 32 ms windows meet a 150 ms minimum.
+    if (start === -1) {
+      onsetSamples = probability > threshold ? onsetSamples + windowSize : 0;
+      buffer.pop(Math.max(0, buffer.size - lookBack));
+      if (onsetSamples >= minSpeechSamples) {
+        start = buffer.head;
+        onsetSamples = 0;
+      }
+      return;
     }
-    if (aboveThreshold && !triggered) {
-      if (currentSample - tempStart < minSpeechSamples) return false;
-      triggered = true;
-      return true;
+
+    const longTurn = buffer.size > maxUtteranceSamples;
+    const releaseThreshold =
+      (longTurn ? LONG_TURN_THRESHOLD : threshold) - NEGATIVE_THRESHOLD_MARGIN;
+    if (probability > Math.max(releaseThreshold, 0.01)) {
+      silenceSamples = 0;
+      return;
     }
-    if (probability < threshold && !triggered) {
-      tempStart = 0;
-      tempEnd = 0;
-      return false;
-    }
-    if (triggered && probability > Math.max(threshold - NEGATIVE_THRESHOLD_MARGIN, 0.01)) {
-      return true;
-    }
-    if (probability < threshold && triggered) {
-      if (tempEnd === 0) tempEnd = currentSample;
-      if (currentSample - tempEnd < minSilenceSamples) return true;
-      tempStart = 0;
-      tempEnd = 0;
-      triggered = false;
-    }
-    return false;
+    silenceSamples += windowSize;
+    // Keep the first quiet window with the word. Measuring the pause from
+    // its start instead can send Smart Turn a clipped clause too early.
+    const required = longTurn ? toSamples(LONG_TURN_MIN_SILENCE_SECONDS) : minSilenceSamples;
+    if (silenceSamples - windowSize < required) return;
+
+    const end = buffer.tail - required;
+    segments.push({ start, samples: buffer.get(start, end - start) });
+    buffer.pop(end - buffer.head);
+    start = -1;
+    silenceSamples = 0;
   }
 
   async function acceptWaveform(samples) {
-    const longTurn = buffer.size > maxUtteranceSamples;
-    minSilenceSamples = toSamples(
-      longTurn ? LONG_TURN_MIN_SILENCE_SECONDS : config.minSilenceDuration
-    );
-    threshold = Math.fround(longTurn ? LONG_TURN_THRESHOLD : config.threshold);
-
     const joined = new Float32Array(pending.length + samples.length);
     joined.set(pending);
     joined.set(samples, pending.length);
@@ -129,33 +123,19 @@ function createVoiceActivityDetector({ config, readProbability, resetModel = () 
     if (windows === 0) return;
 
     const startedIn = generation;
-    let speech = false;
     for (let index = 0; index < windows; index += 1) {
       const window = joined.slice(index * windowSize, (index + 1) * windowSize);
       buffer.push(window);
       const probability = await readProbability(window);
       if (startedIn !== generation) return;
-      speech = isSpeechWindow(probability) || speech;
+      processWindow(probability);
     }
-
-    const lookBack = 2 * windowSize + minSpeechSamples;
-    if (speech) {
-      if (start === -1) start = Math.max(buffer.tail - lookBack, buffer.head);
-      return;
-    }
-    if (start !== -1 && buffer.size > 0) {
-      const end = Math.max(buffer.tail - minSilenceSamples, start);
-      segments.push({ start, samples: buffer.get(start, end - start) });
-      buffer.pop(end - buffer.head);
-    }
-    if (start === -1) buffer.pop(Math.max(0, buffer.tail - lookBack - buffer.head));
-    start = -1;
   }
 
   return {
     acceptWaveform,
     isDetected: () => start !== -1,
-    hasPendingSpeech: () => tempStart !== 0 && !triggered,
+    hasPendingSpeech: () => onsetSamples > 0,
     isEmpty: () => segments.length === 0,
     front: () => segments[0],
     pop: () => void segments.shift(),
@@ -166,10 +146,8 @@ function createVoiceActivityDetector({ config, readProbability, resetModel = () 
       resetModel();
       pending = new Float32Array(0);
       start = -1;
-      triggered = false;
-      currentSample = 0;
-      tempStart = 0;
-      tempEnd = 0;
+      onsetSamples = 0;
+      silenceSamples = 0;
     },
   };
 }

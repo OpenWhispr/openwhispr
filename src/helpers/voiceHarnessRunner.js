@@ -119,6 +119,7 @@ async function runVoiceHarness({ voiceWorker, conversationEvents, getSession, se
     return null;
   }
   const session = getSession();
+  const startedAt = new Date().toISOString();
   debugLogger.info("voice harness: session started, synthesizing scenarios");
   await delay(WARM_UP_MS);
 
@@ -181,6 +182,7 @@ async function runVoiceHarness({ voiceWorker, conversationEvents, getSession, se
       const interrupted = await report;
       results.push(
         toResult(scenario, interrupted, {
+          expectBargeIn: true,
           expectStop: scenario.bargeIn.expectStop,
           bargeInMs: flush ? flush.at - speechStartedAt : null,
         })
@@ -196,8 +198,9 @@ async function runVoiceHarness({ voiceWorker, conversationEvents, getSession, se
     machine: os.cpus()?.[0]?.model || os.arch(),
     memoryGb: Math.round(os.totalmem() / 1024 ** 3),
     brain: session.brainModel || "unknown",
+    recognizer: session.recognizer?.model || "unknown",
     tts: "supertonic",
-    startedAt: new Date().toISOString(),
+    startedAt,
   };
   const dir = path.join(app.getPath("userData"), "voice-harness");
   fs.mkdirSync(dir, { recursive: true });

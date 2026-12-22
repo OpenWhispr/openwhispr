@@ -633,6 +633,39 @@ test("a split stop ignores only its immediate trailing words", async (t) => {
   assert.equal(lastTurn().text, "Thanks.");
 });
 
+test("a repeated stop or a combined stop tail doesn't start a turn or swallow the next task", async (t) => {
+  const { calls, startListening, say, lastTurn } = await mountVoiceCall(t);
+  await startListening();
+  await say("Tell me a story.", 100);
+  await say("Stop.", 2000);
+  await say("Please.", 2300);
+  await say("Stop!", 2600);
+  await say("That's enough, thanks.", 3000);
+  assert.equal(calls.turns.length, 1);
+  await say("Stop the timer, please.", 3400);
+  assert.equal(lastTurn().text, "Stop the timer, please.");
+});
+
+test("late noise and acknowledgments leave playback paused for newer speech", async (t) => {
+  const { calls, act, events, startListening, say, hear, lastTurn } = await mountVoiceCall(t);
+  await startListening();
+  await say("Tell me a story.", 100);
+  await act(() => lastTurn().speech.onText("Once upon a time. "));
+  await hear();
+  for (const at of [200, 400, 600, 800]) {
+    await act(() => events.emit({ type: "speech-start", sessionId: 7, at }));
+  }
+  await say("", 300);
+  await say("Okay.", 500);
+  await act(() =>
+    events.emit({ type: "error", stage: "stt", sessionId: 7, message: "truncated", endedAt: 700 })
+  );
+  assert.equal(calls.transcriptionFailures, 1);
+  assert.deepEqual(calls.player, ["pause"]);
+  await say("Stop.", 900);
+  assert.deepEqual(calls.player, ["pause", "flush"]);
+});
+
 test("words said before any of the reply was heard go on with the request they follow", async (t) => {
   const { calls, act, events, startListening, say, lastTurn } = await mountVoiceCall(t);
   await startListening();
@@ -775,7 +808,8 @@ test("a stop over a question suppresses its split tail but releases the hold for
     return true;
   };
   await say("Please stop.", 2000);
-  await say("Thanks.", 2700);
+  await say("Thanks.", 2300);
+  await say("That’s enough, thank you.", 2700);
   await say("Friday", 3000);
   assert.deepEqual(replies, [
     ["Please stop.", true],
@@ -797,6 +831,7 @@ test("a question distinguishes spoken stop commands from No and Cancel in each c
   };
   const stops = [
     "Stop!",
+    "Stop, stop!",
     "You stop.",
     "Can you please stop?",
     "Basta.",
@@ -1052,11 +1087,25 @@ test("a reply paused for the user's speech goes on when nothing can be heard", a
 
   await act(() => hook.current.setMicMuted(true));
   assert.deepEqual(calls.player.slice(-1), ["resume"], "microphone off");
+  await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 100 }));
+  await say("Stop.", 200);
+  assert.equal(calls.dropped, 0, "late recognition doesn't interrupt while muted");
 
   await act(() => void hook.current.setMicMuted(false));
   await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 0 }));
   await act(() => hook.current.setInputHeld(true));
   assert.deepEqual(calls.player.slice(-1), ["resume"], "a card asking for a secret");
+  await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 300 }));
+  await say("Private words", 400);
+  await act(() =>
+    events.emit({ type: "error", sessionId: 7, stage: "stt", message: "decode failed" })
+  );
+  assert.equal(calls.speechStarts, 2);
+  assert.equal(calls.turns.length, 1);
+  assert.equal(calls.transcriptionFailures, 0);
+  await act(() => hook.current.setInputHeld(false));
+  await say("Stop.", 500);
+  assert.equal(calls.dropped, 1);
 });
 
 test("what an earlier session heard never becomes a turn of this one", async (t) => {

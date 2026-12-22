@@ -147,7 +147,7 @@ const SESSION_TICK_MS = 10_000;
 const KEEP_WARM_TICKS = 6;
 // A pause in "Stop. That's enough. Thanks." can produce three transcripts.
 const STOP_TAIL_MS = 1500;
-const STOP_TAIL = /^(?:(?:that['’]?s|that is) enough|thanks|thank you|fine)[.!?,…\s]*$/iu;
+const STOP_TAIL = /^(?:please|thanks|thank you|fine)[.!?,…\s]*$/iu;
 
 const since = (from: number, to: number | undefined) =>
   to === undefined ? null : Math.round(to - from);
@@ -871,6 +871,10 @@ export function useVoiceCall({
 
   const pauseInput = useCallback(
     (paused: boolean) => {
+      if (paused) {
+        lastSpeechStartAtRef.current = 0;
+        spokenStopAtRef.current = null;
+      }
       const sessionId = sessionIdRef.current;
       if (sessionId !== null) void api?.pauseInput(sessionId, paused).catch(() => {});
     },
@@ -1011,7 +1015,18 @@ export function useVoiceCall({
       if (!activeRef.current) return;
       // A late event of an earlier session (End, then Call again) is not this call's.
       if ("sessionId" in event && event.sessionId !== sessionIdRef.current) return;
+      // Mic input already in flight when the user muted or a secret card opened.
+      if (
+        (micMutedRef.current || inputHeldRef.current) &&
+        (event.type === "speech-start" ||
+          event.type === "transcript" ||
+          (event.type === "error" && event.stage === "stt"))
+      )
+        return;
       if (event.type !== "error") lastActivityRef.current = Date.now();
+      // Recognition can trail the microphone. An earlier acknowledgment or
+      // decoding failure mustn't resume playback over speech already in progress.
+      const speakingAgain = "endedAt" in event && lastSpeechStartAtRef.current > event.endedAt;
       if (event.type === "speech-start") {
         lastSpeechStartAtRef.current = event.at;
         if (pendingFillerRef.current?.timer) {
@@ -1031,22 +1046,22 @@ export function useVoiceCall({
         }
       } else if (event.type === "transcript") {
         if (!event.text) {
-          releaseHold();
-          return;
-        }
-        const stoppedAt = spokenStopAtRef.current;
-        if (
-          stoppedAt !== null &&
-          event.endedAt >= stoppedAt &&
-          event.endedAt - stoppedAt <= STOP_TAIL_MS &&
-          STOP_TAIL.test(event.text.trim())
-        ) {
-          releaseHold();
+          if (!speakingAgain) releaseHold();
           return;
         }
         // "No" and "Cancel" can be valid choices. An explicit stop silences the
         // read-out without putting the command or its trailing words in the answer.
         const explicitStop = isVoiceStopCommand(event.text, { cancelIsAnswer: true });
+        const stoppedAt = spokenStopAtRef.current;
+        if (
+          stoppedAt !== null &&
+          event.endedAt >= stoppedAt &&
+          event.endedAt - stoppedAt <= STOP_TAIL_MS &&
+          (explicitStop || STOP_TAIL.test(event.text.trim()))
+        ) {
+          if (!speakingAgain) releaseHold();
+          return;
+        }
         spokenStopAtRef.current = null;
         // The harness's scripted lines are separate requests, never answers to a card.
         if (!harnessRef.current && callbacksRef.current.answersCard(event.text, explicitStop)) {
@@ -1085,7 +1100,7 @@ export function useVoiceCall({
             return;
           }
           if (kind === "ignore") {
-            releaseHold();
+            if (!speakingAgain) releaseHold();
             return;
           }
           if (
@@ -1112,7 +1127,7 @@ export function useVoiceCall({
           resolveHeardRef.current = resolve;
         });
         // The user is talking again already: the reply waits on what they say.
-        if (lastSpeechStartAtRef.current > event.endedAt) {
+        if (speakingAgain) {
           holdForSpeech(true);
           playerRef.current?.pause();
         }
@@ -1185,7 +1200,7 @@ export function useVoiceCall({
           endOnItsOwn("worker");
         } else {
           // That speech never becomes a turn, so an answer it paused carries on.
-          releaseHold();
+          if (!speakingAgain) releaseHold();
           callbacksRef.current.onTranscriptionFailed();
         }
       } else if (event.type === "ended") {

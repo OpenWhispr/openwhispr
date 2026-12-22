@@ -15,7 +15,7 @@ test.before(async () => {
 
 test("a single word during question playback needs a repeat unless it is a clear choice", () => {
   const question = { kind: "text", id: "q", prompt: "Which one?" };
-  for (const word of ["Sam.", "Glow", "Hmm.", "…", "हाँ?", "शुक्रवार।"]) {
+  for (const word of ["Sam.", "Glow", "Hmm.", "Mm-hmm.", "Uh huh", "…", "हाँ?", "शुक्रवार।"]) {
     assert.equal(ambiguousOverlappingAnswer(word, question), true, word);
   }
   for (const answer of [
@@ -34,6 +34,13 @@ test("a single word during question playback needs a repeat unless it is a clear
   const choice = { ...question, kind: "single", options: [{ id: "1", label: "Blue" }] };
   assert.equal(ambiguousOverlappingAnswer("blue.", choice), false);
   assert.equal(ambiguousOverlappingAnswer("Glow.", choice), true);
+  assert.equal(
+    ambiguousOverlappingAnswer("Uh-huh.", {
+      ...choice,
+      options: [{ id: "1", label: "Uh-huh" }],
+    }),
+    false
+  );
 });
 
 const cases = (expected, replies) => {

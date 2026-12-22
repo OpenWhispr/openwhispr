@@ -40,6 +40,9 @@ const STOP_UTTERANCES = new Set([
   "बंद करो",
 ]);
 const CANCEL_UTTERANCES = new Set(["cancel", "cancela", "annulla"]);
+// A recognizer can group repeated commands into one segment. Only collapse
+// exact repetitions of a complete short phrase, before or after removing "please".
+const REPEATED_PHRASE = /^(\S+(?: \S+){0,2}?)(?: \1)+$/u;
 
 /**
  * @param {unknown} rawText
@@ -59,9 +62,11 @@ export function isVoiceStopCommand(rawText, { cancelIsAnswer = false } = {}) {
 
   // Match the entire command so "stop the timer, thanks" remains a task.
   const command = cleaned
+    .replace(/\bthat(?:’s|s| is) enough\b/gu, "that's enough")
+    .replace(REPEATED_PHRASE, "$1")
     .replace(/^please /u, "")
     .replace(/^(?:(?:can|could|would|will) )?you (?:please )?(?=stop\b)/u, "")
     .replace(/ (?:please|thanks|thank you)$/u, "")
-    .replace(/\bthat(?:’s|s| is) enough$/u, "that's enough");
+    .replace(REPEATED_PHRASE, "$1");
   return STOP_UTTERANCES.has(command) || (!cancelIsAnswer && CANCEL_UTTERANCES.has(command));
 }

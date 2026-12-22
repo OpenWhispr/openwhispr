@@ -30,10 +30,67 @@ async function feed(detector, windows) {
 const repeat = (value, count) => new Array(count).fill(value);
 
 test("a burst shorter than the minimum speech time is not speech", async () => {
-  const detector = scripted([...repeat(0, 10), ...repeat(0.9, 3), ...repeat(0, 20)]);
-  await feed(detector, 33);
+  const detector = scripted([...repeat(0, 10), ...repeat(0.9, 4), ...repeat(0, 20)]);
+  await feed(detector, 34);
   assert.equal(detector.isDetected(), false);
   assert.equal(detector.isEmpty(), true);
+});
+
+test("five 32 ms windows confirm a short word without trimming its ending", async () => {
+  const detector = scripted([...repeat(0.9, 5), ...repeat(0, 8)]);
+  await feed(detector, 4);
+  assert.equal(detector.isDetected(), false);
+  await feed(detector, 1);
+  assert.equal(detector.isDetected(), true);
+  await feed(detector, 7);
+  assert.equal(detector.isDetected(), true);
+  await feed(detector, 1);
+  assert.equal(detector.isDetected(), false);
+  assert.equal(detector.front().start, 0);
+  assert.ok(detector.front().samples.length >= 6 * WINDOW);
+});
+
+test("quiet windows separated by ongoing speech do not count as one pause", async () => {
+  const detector = scripted([
+    ...repeat(0.9, 10),
+    ...repeat(0, 4),
+    // Above the speech release threshold, below the onset threshold.
+    ...repeat(0.4, 4),
+    ...repeat(0, 4),
+    ...repeat(0.9, 10),
+    ...repeat(0, 10),
+  ]);
+  await feed(detector, 22);
+  assert.equal(detector.isDetected(), true);
+  assert.equal(detector.isEmpty(), true);
+  await feed(detector, 20);
+  assert.ok(detector.front().samples.length >= 32 * WINDOW);
+});
+
+test("segment boundaries and samples are independent of input chunk size", async () => {
+  const probabilities = [
+    ...repeat(0, 12),
+    ...repeat(0.9, 10),
+    ...repeat(0, 10),
+    ...repeat(0.9, 10),
+    ...repeat(0, 10),
+  ];
+  const audio = Float32Array.from({ length: probabilities.length * WINDOW }, (_, index) => index);
+  async function segments(chunkSize) {
+    const detector = scripted(probabilities);
+    for (let index = 0; index < audio.length; index += chunkSize) {
+      await detector.acceptWaveform(audio.subarray(index, index + chunkSize));
+    }
+    const result = [];
+    while (!detector.isEmpty()) {
+      result.push(detector.front());
+      detector.pop();
+    }
+    return result;
+  }
+  const expected = await segments(WINDOW);
+  assert.equal(expected.length, 2);
+  assert.deepEqual(await segments(WINDOW * 3 + 20), expected);
 });
 
 test("a potential speech onset clears on noise, reset or confirmation", async () => {
