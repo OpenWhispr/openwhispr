@@ -694,17 +694,15 @@ test("web_link round-trips through upsertCalendarEvents", (t) => {
 // SQLite reads local dates through libc, which follows process.env.TZ, so a
 // non-UTC zone exercises what CI (TZ=UTC) would otherwise hide.
 function useTimeZone(t, zone) {
-  if (process.platform === "win32") {
-    t.skip("only JavaScript follows process.env.TZ on Windows; SQLite keeps the system zone");
-    return false;
-  }
+  // On Windows only JavaScript follows process.env.TZ and SQLite keeps the system zone, so these
+  // tests run in that one there.
+  if (process.platform === "win32") return;
   const original = process.env.TZ;
   process.env.TZ = zone;
   t.after(() => {
     if (original === undefined) delete process.env.TZ;
     else process.env.TZ = original;
   });
-  return true;
 }
 
 // The Apple helper writes an all-day start as local midnight in UTC form.
@@ -712,7 +710,7 @@ const appleAllDayInstant = (year, month, day) =>
   new Date(year, month, day).toISOString().replace(".000Z", "Z");
 
 test("an all-day event and its Calendar.app copy collapse outside UTC", (t) => {
-  if (!useTimeZone(t, "America/Los_Angeles")) return;
+  useTimeZone(t, "America/Los_Angeles");
   const db = createDb(t);
   if (!db) return;
   insertCalendar(db, "google", "google-calendar");
@@ -749,7 +747,7 @@ test("an all-day event and its Calendar.app copy collapse outside UTC", (t) => {
 });
 
 test("a declined all-day event keeps its Calendar.app copy out outside UTC", (t) => {
-  if (!useTimeZone(t, "Asia/Kolkata")) return;
+  useTimeZone(t, "Asia/Kolkata");
   const db = createDb(t);
   if (!db) return;
   insertCalendar(db, "google", "google-calendar");
@@ -775,7 +773,7 @@ test("a declined all-day event keeps its Calendar.app copy out outside UTC", (t)
 });
 
 test("all-day mirrors pair whichever end EventKit reports, and a longer namesake stays", (t) => {
-  if (!useTimeZone(t, "America/Los_Angeles")) return;
+  useTimeZone(t, "America/Los_Angeles");
   const db = createDb(t);
   if (!db) return;
   insertCalendar(db, "google", "google-calendar");

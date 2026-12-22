@@ -5,6 +5,7 @@ const os = require("os");
 const path = require("path");
 
 const LlamaServerManager = require("../../src/helpers/llamaServer.js");
+const { setResourcesPath } = require("./harness/resourcesPath");
 
 const platformArch = `${process.platform}-${process.arch}`;
 const ext = process.platform === "win32" ? ".exe" : "";
@@ -20,14 +21,8 @@ function withResources(t, files) {
     fs.mkdirSync(path.dirname(path.join(resourcesPath, file)), { recursive: true });
     fs.writeFileSync(path.join(resourcesPath, file), "");
   }
-  const previous = Object.getOwnPropertyDescriptor(process, "resourcesPath");
-  // Electron makes this property read-only, so assigning to it does nothing there.
-  Object.defineProperty(process, "resourcesPath", { value: resourcesPath, configurable: true });
-  t.after(() => {
-    if (previous) Object.defineProperty(process, "resourcesPath", previous);
-    else delete process.resourcesPath;
-    fs.rmSync(resourcesPath, { recursive: true, force: true });
-  });
+  setResourcesPath(t, resourcesPath);
+  t.after(() => fs.rmSync(resourcesPath, { recursive: true, force: true }));
   return resourcesPath;
 }
 

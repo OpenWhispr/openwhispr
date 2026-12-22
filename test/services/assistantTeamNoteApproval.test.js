@@ -1,9 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const Module = require("node:module");
+const { createDb } = require("../helpers/harness/db.js");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
 const ACCOUNT = "account-a";
@@ -17,43 +14,11 @@ const TEAM_SPACE = {
   updated_at: "2026-01-01T00:00:00.000Z",
 };
 
-// database.js is loaded once and keeps the app it was given, so each test points it at its own
-// profile through this.
-let profileDirectory = null;
-
-function openDatabase(t) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ow-team-note-approval-"));
-  profileDirectory = directory;
-  const originalLoad = Module._load;
-  let database;
-  try {
-    Module._load = function (request, parent, isMain) {
-      if (request === "electron")
-        return {
-          app: {
-            getPath: () => profileDirectory,
-            getAppPath: () => process.cwd(),
-            isReady: () => false,
-          },
-        };
-      return originalLoad.call(this, request, parent, isMain);
-    };
-    const DatabaseManager = require("../../src/helpers/database.js");
-    database = new DatabaseManager();
-  } finally {
-    Module._load = originalLoad;
-  }
-  t.after(() => {
-    database.db.close();
-    fs.rmSync(directory, { recursive: true, force: true });
-  });
-  return database;
-}
-
 // Real SQLite, the real note tools and the real card store; only Electron, the sync push and the
 // chat turn's context are stood in for.
 async function setup(t) {
-  const database = openDatabase(t);
+  const database = createDb(t);
+  if (!database) return null;
   database.setActiveAccountId(ACCOUNT);
   const privateId = database.getPrivateSpaceId();
   const team = database.upsertSpaceFromCloud(TEAM_SPACE);
@@ -125,7 +90,9 @@ async function setup(t) {
 }
 
 test("a note shared on another device needs approval before the editor ever opens", async (t) => {
-  const { database, privateId, pushes, tools, approvals, context, nextCard } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { database, privateId, pushes, tools, approvals, context, nextCard } = rig;
   const note = database.upsertNoteFromCloud(
     {
       id: "cloud-note",
@@ -206,7 +173,9 @@ for (const [label, reply, asks] of [
   ],
 ]) {
   test(`${label} on a backed-up Private note ${asks ? "asks first" : "saves without a card"}`, async (t) => {
-    const { database, privateId, tools, context, nextCard, approvals, pushes } = await setup(t);
+    const rig = await setup(t);
+    if (!rig) return;
+    const { database, privateId, tools, context, nextCard, approvals, pushes } = rig;
     const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
     database.updateNoteCloudId(note.id, "cloud-plan");
     globalThis.window.electronAPI.cloudApiRequest = async ({ path }) => reply(path);
@@ -231,7 +200,9 @@ for (const [label, reply, asks] of [
 }
 
 test("a revoked remote share never opts an unshared note into sync", async (t) => {
-  const { database, privateId, tools, context, nextCard, approvals, pushes } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { database, privateId, tools, context, nextCard, approvals, pushes } = rig;
   const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
   database.updateNoteCloudId(note.id, "cloud-plan");
   let visibility = "link";
@@ -251,7 +222,9 @@ test("a revoked remote share never opts an unshared note into sync", async (t) =
 });
 
 test("a share during private folder creation refuses the edit and reports the folder", async (t) => {
-  const { database, privateId, tools, context, pushes } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { database, privateId, tools, context, pushes } = rig;
   const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
   globalThis.window.electronAPI.createFolder = async (name, spaceId) => {
     database.updateNoteShareState(note.id, { is_shared: 1 });
@@ -269,7 +242,9 @@ test("a share during private folder creation refuses the edit and reports the fo
 });
 
 test("Stop releases a stalled sharing lookup so another chat can edit the same note", async (t) => {
-  const { database, privateId, pushes, tools, approvals, context } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { database, privateId, pushes, tools, approvals, context } = rig;
   const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
   database.updateNoteCloudId(note.id, "cloud-note");
   const started = Promise.withResolvers();
@@ -310,7 +285,9 @@ test("Stop releases a stalled sharing lookup so another chat can edit the same n
 });
 
 test("Private writes are unchanged: no card, written and pushed at once", async (t) => {
-  const { tools, context, pushes, privateId, notesIn, approvals, database } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, pushes, privateId, notesIn, approvals, database } = rig;
   const registry = tools();
 
   const created = await registry
@@ -334,7 +311,9 @@ test("Private writes are unchanged: no card, written and pushed at once", async 
 });
 
 test("a teamspace note is created only after the user approves its card", async (t) => {
-  const { tools, context, pushes, team, notesIn, approvals, nextCard } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, pushes, team, notesIn, approvals, nextCard } = rig;
   const shown = nextCard();
   const running = tools()
     .get("create_note")
@@ -365,7 +344,9 @@ test("a teamspace note is created only after the user approves its card", async 
 });
 
 test("Cancel writes nothing, syncs nothing, and tells the model the user declined", async (t) => {
-  const { tools, context, pushes, team, notesIn, approvals, nextCard, database } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, pushes, team, notesIn, approvals, nextCard, database } = rig;
   const shown = nextCard();
   const running = tools()
     .get("create_note")
@@ -388,7 +369,9 @@ test("Cancel writes nothing, syncs nothing, and tells the model the user decline
 });
 
 test("a chat without cards never writes a teamspace or shared note", async (t) => {
-  const { tools, context, pushes, team, privateId, notesIn, database, approvals } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, pushes, team, privateId, notesIn, database, approvals } = rig;
   const registry = tools({ noteApprovals: false });
   const teamNote = database.saveNote("Retro", "Before", "personal", null, null, null, team.id).note;
 
@@ -421,8 +404,9 @@ test("a chat without cards never writes a teamspace or shared note", async (t) =
 
 for (const where of ["team", "shared"]) {
   test(`an edit of a ${where} note shows what changes and saves through the guarded write`, async (t) => {
-    const { tools, context, pushes, team, privateId, approvals, nextCard, database } =
-      await setup(t);
+    const rig = await setup(t);
+    if (!rig) return;
+    const { tools, context, pushes, team, privateId, approvals, nextCard, database } = rig;
     const spaceId = where === "team" ? team.id : privateId;
     const note = database.saveNote(
       "Retro",
@@ -467,7 +451,9 @@ for (const where of ["team", "shared"]) {
 }
 
 test("Save refuses a note that changed after the card was made", async (t) => {
-  const { tools, context, pushes, team, approvals, nextCard, database } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, pushes, team, approvals, nextCard, database } = rig;
   const note = database.saveNote("Retro", "Before", "personal", null, null, null, team.id).note;
   const shown = nextCard();
   const running = tools()
@@ -487,7 +473,9 @@ test("Save refuses a note that changed after the card was made", async (t) => {
 });
 
 test("Save refuses a create whose teamspace was renamed after the card was made", async (t) => {
-  const { tools, context, pushes, team, notesIn, approvals, nextCard, database } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, pushes, team, notesIn, approvals, nextCard, database } = rig;
   const shown = nextCard();
   const running = tools()
     .get("create_note")
@@ -502,7 +490,9 @@ test("Save refuses a create whose teamspace was renamed after the card was made"
 });
 
 test("a turn that ends while the card waits writes nothing", async (t) => {
-  const { tools, context, pushes, team, notesIn, approvals, nextCard } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, pushes, team, notesIn, approvals, nextCard } = rig;
   const controller = new AbortController();
   const shown = nextCard();
   const running = tools()
@@ -520,7 +510,9 @@ test("a turn that ends while the card waits writes nothing", async (t) => {
 });
 
 test("moving an unfiled note shows the new folder before Save and reports it afterward", async (t) => {
-  const { tools, context, team, approvals, nextCard, database } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, team, approvals, nextCard, database } = rig;
   const note = database.saveNote("Plan", "Ship", "personal", null, null, null, team.id).note;
   assert.equal(note.folder_id, null);
   const shown = nextCard();
@@ -538,7 +530,9 @@ test("moving an unfiled note shows the new folder before Save and reports it aft
 
 for (const tool of ["create_note", "update_note"]) {
   test(`${tool} refuses a renamed folder without recreating its old name`, async (t) => {
-    const { tools, context, pushes, team, notesIn, approvals, nextCard, database } = await setup(t);
+    const rig = await setup(t);
+    if (!rig) return;
+    const { tools, context, pushes, team, notesIn, approvals, nextCard, database } = rig;
     const note = database.saveNote("Plan", "Ship", "personal", null, null, null, team.id).note;
     const folder = database.createFolder("Plans", team.id).folder;
     const args =
@@ -564,7 +558,9 @@ for (const tool of ["create_note", "update_note"]) {
 }
 
 test("a late edit preserves the user's text and reports the approved folder already created", async (t) => {
-  const { tools, context, pushes, team, approvals, nextCard, database } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, pushes, team, approvals, nextCard, database } = rig;
   const note = database.saveNote("Plan", "Ship", "personal", null, null, null, team.id).note;
   const shown = nextCard();
   const running = tools()
@@ -587,7 +583,9 @@ test("a late edit preserves the user's text and reports the approved folder alre
 });
 
 test("Save refuses an edit after the teamspace is renamed", async (t) => {
-  const { tools, context, pushes, team, approvals, nextCard, database } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, pushes, team, approvals, nextCard, database } = rig;
   const note = database.saveNote("Plan", "Ship", "personal", null, null, null, team.id).note;
   const shown = nextCard();
   const running = tools()
@@ -603,7 +601,9 @@ test("Save refuses an edit after the teamspace is renamed", async (t) => {
 });
 
 test("concurrent edits from the same answer show the next card against the approved note", async (t) => {
-  const { tools, context, team, approvals, nextCard, database } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, team, approvals, nextCard, database } = rig;
   const note = database.saveNote("Plan", "Before", "personal", null, null, null, team.id).note;
   const tool = tools().get("update_note");
   const shown = nextCard();
@@ -624,7 +624,9 @@ test("concurrent edits from the same answer show the next card against the appro
 });
 
 test("Stop withdraws queued edits without blocking another chat's card", async (t) => {
-  const { tools, context, team, approvals, nextCard, database } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, team, approvals, nextCard, database } = rig;
   const note = database.saveNote("Plan", "Before", "personal", null, null, null, team.id).note;
   const tool = tools().get("update_note");
   const controller = new AbortController();
@@ -649,7 +651,9 @@ test("Stop withdraws queued edits without blocking another chat's card", async (
 });
 
 test("a failed private create reports the new folder without claiming a saved note", async (t) => {
-  const { tools, context, database, privateId, pushes } = await setup(t);
+  const rig = await setup(t);
+  if (!rig) return;
+  const { tools, context, database, privateId, pushes } = rig;
   t.mock.method(globalThis.window.electronAPI, "saveNote", async () => ({ success: false }));
   const result = await tools()
     .get("create_note")
@@ -681,6 +685,7 @@ async function proposeBatch({ tools, context, nextCard, team }, folder, calls) {
 
 test("sibling cards share the exact new subfolder across simultaneous and later approvals", async (t) => {
   const env = await setup(t);
+  if (!env) return;
   const { team, database, approvals, notesIn, pushes } = env;
   const parent = database.createFolder("Projects", team.id).folder;
   const existing = database.saveNote("Annual", "Plan", "personal", null, null, null, team.id).note;
@@ -707,6 +712,7 @@ test("sibling cards share the exact new subfolder across simultaneous and later 
 
 test("a new folder from another answer or a replacement with the same name is outdated", async (t) => {
   const env = await setup(t);
+  if (!env) return;
   const { team, database, approvals, notesIn, pushes } = env;
   const [first, sibling, other] = await proposeBatch(env, "Checkins", [
     { title: "Weekly" },
