@@ -29,7 +29,12 @@ import {
   getWhisperLanguageHint,
 } from "../utils/languageSupport";
 import { convertToWav, needsWavConversion } from "../utils/audioContainer";
-import { closeAudioContextQuietly, resumeAudioContextWithTimeout } from "../utils/audioContext";
+import {
+  closeAudioContextQuietly,
+  createCaptureAudioContext,
+  resumeAudioContextWithTimeout,
+  suspendAudioContextWithTimeout,
+} from "../utils/audioContext";
 import { analyserRms } from "../utils/audioLevel";
 import {
   applyChineseScript,
@@ -292,6 +297,10 @@ const RECORDING_TIMESLICE_MS = 250; // flush chunks periodically so short record
 // Failure detector only: fires when the worklet or audio graph is dead and never flushes.
 const PREVIEW_FLUSH_WATCHDOG_MS = 1000;
 const STREAMING_PCM_SAMPLE_RATE = 16000;
+// How long the persistent streaming context keeps running once nothing uses it.
+// A stop can post "stop" to the PCM worklet without awaiting its last frames,
+// and the next dictation often follows at once, so the suspend waits a moment.
+const PERSISTENT_CONTEXT_IDLE_SUSPEND_MS = 2000;
 const STREAMING_PCM_FRAME_BYTES = STREAMING_PCM_FRAME_SAMPLES * Int16Array.BYTES_PER_ELEMENT;
 const neverCancelled = () => false;
 const MIN_SPARSE_RECORDING_DURATION_SECONDS = 3;
@@ -1047,6 +1056,8 @@ class AudioManager {
     this.cachedMicDeviceId = null;
     this.rejectedMicDeviceId = null;
     this.persistentAudioContext = null;
+    this._idleSuspend = null;
+    this._idleSuspendTimer = null;
     this.workletModuleLoaded = false;
     this.workletBlobUrl = null;
     this.streamingStartInProgress = false;
@@ -2137,7 +2148,7 @@ class AudioManager {
       }
 
       try {
-        this._silenceCtx = new AudioContext();
+        this._silenceCtx = createCaptureAudioContext();
         if (this._silenceCtx.state === "suspended") {
           // Not awaited — resume() can hang when the output device is wedged.
           this._silenceCtx.resume().catch(() => {});
@@ -2225,7 +2236,7 @@ class AudioManager {
       this._streamingCommitActive = false;
       if (this._runsLocalPreview() && (showTranscriptionPreview || streamingCommit)) {
         try {
-          this._previewAudioContext = new AudioContext({ sampleRate: 16000 });
+          this._previewAudioContext = createCaptureAudioContext({ sampleRate: 16000 });
           this._previewSource = this._previewAudioContext.createMediaStreamSource(micStream);
           await this._previewAudioContext.audioWorklet.addModule(this.getWorkletBlobUrl());
           if (!sameOwner()) {
@@ -6526,13 +6537,19 @@ class AudioManager {
             wsResult.supportsLivePartials
           );
         }
-        // Pre-load AudioWorklet module so first recording is faster
+        // Pre-load AudioWorklet module so first recording is faster. A context
+        // that already has it stays suspended until a recording resumes it.
         try {
-          const audioContext = await this.getOrCreateAudioContext();
-          if (!this.workletModuleLoaded) {
-            await audioContext.audioWorklet.addModule(this.getWorkletBlobUrl());
-            this.workletModuleLoaded = true;
-            logger.debug("AudioWorklet module pre-loaded during warmup", {}, "streaming");
+          if (!this.persistentAudioContext || !this.workletModuleLoaded) {
+            const audioContext = await this.getOrCreateAudioContext();
+            if (!this.workletModuleLoaded) {
+              await audioContext.audioWorklet.addModule(this.getWorkletBlobUrl());
+              // A devicechange may have replaced the context during the load.
+              if (this.persistentAudioContext === audioContext) {
+                this.workletModuleLoaded = true;
+                logger.debug("AudioWorklet module pre-loaded during warmup", {}, "streaming");
+              }
+            }
           }
         } catch (e) {
           logger.debug(
@@ -6540,6 +6557,10 @@ class AudioManager {
             { error: e.message },
             "streaming"
           );
+        } finally {
+          // getOrCreateAudioContext resumed it and called off any pending
+          // suspend, so arm one again whether or not the load worked.
+          this._scheduleIdlePersistentAudioContextSuspend();
         }
 
         // Warm up the OS audio driver by briefly acquiring the mic, then
@@ -6581,12 +6602,62 @@ class AudioManager {
   }
 
   _discardPersistentAudioContext() {
+    this._cancelIdlePersistentAudioContextSuspend();
     closeAudioContextQuietly(this.persistentAudioContext);
     this.persistentAudioContext = null;
+    this._idleSuspend = null;
     this.workletModuleLoaded = false;
   }
 
+  // The persistent context outlives every dictation, so suspend it once no
+  // streaming session uses it: the hidden dictation window would otherwise keep
+  // rendering its capture graph between dictations. getOrCreateAudioContext
+  // resumes it, and the worklet module stays loaded across the suspend.
+  _scheduleIdlePersistentAudioContextSuspend() {
+    this._cancelIdlePersistentAudioContextSuspend();
+    if (!this.persistentAudioContext) return;
+    this._idleSuspendTimer = setTimeout(() => {
+      this._idleSuspendTimer = null;
+      this._suspendIdlePersistentAudioContext();
+    }, this.idleSuspendDelayMs ?? PERSISTENT_CONTEXT_IDLE_SUSPEND_MS);
+  }
+
+  _cancelIdlePersistentAudioContextSuspend() {
+    if (this._idleSuspendTimer) {
+      clearTimeout(this._idleSuspendTimer);
+      this._idleSuspendTimer = null;
+    }
+  }
+
+  _suspendIdlePersistentAudioContext() {
+    const context = this.persistentAudioContext;
+    if (!context || (context.state && context.state !== "running")) return;
+    // A session's graph still runs on it, or a start is about to wire one.
+    if (this.streamingAudioContext || this.streamingStartInProgress) return;
+    if (this._idleSuspend?.context === context) return;
+    const idleSuspend = { context, settled: null };
+    idleSuspend.settled = suspendAudioContextWithTimeout(context, this.idleSuspendTimeoutMs).then(
+      (suspended) => {
+        if (this._idleSuspend === idleSuspend) this._idleSuspend = null;
+        // A suspend that never lands could still land under a later session.
+        if (!suspended && this.persistentAudioContext === context) {
+          logger.warn("Recycling persistent AudioContext that did not suspend", {}, "audio");
+          this._discardPersistentAudioContext();
+        }
+        return suspended;
+      }
+    );
+    this._idleSuspend = idleSuspend;
+  }
+
   async getOrCreateAudioContext() {
+    this._cancelIdlePersistentAudioContextSuspend();
+    const idleSuspend = this._idleSuspend;
+    if (idleSuspend && idleSuspend.context === this.persistentAudioContext) {
+      // suspend() settles asynchronously. Resuming before it lands would leave
+      // the context suspended under the graph the caller is about to wire.
+      await idleSuspend.settled;
+    }
     const existing = this.persistentAudioContext;
     if (existing && existing.state !== "closed") {
       if (!existing.state || existing.state === "running") {
@@ -6603,7 +6674,7 @@ class AudioManager {
       );
       this._discardPersistentAudioContext();
     }
-    const created = new AudioContext({ sampleRate: STREAMING_PCM_SAMPLE_RATE });
+    const created = createCaptureAudioContext({ sampleRate: STREAMING_PCM_SAMPLE_RATE });
     this.persistentAudioContext = created;
     this.workletModuleLoaded = false;
     if (created.state === "suspended" || created.state === "interrupted") {
@@ -6706,6 +6777,8 @@ class AudioManager {
 
   _settleStreamingStart() {
     this.streamingStartInProgress = false;
+    // A start that ended without a session leaves the context idle.
+    this._scheduleIdlePersistentAudioContextSuspend();
     for (const resolve of this._streamingStartSettlementWaiters.splice(0)) resolve();
   }
 
@@ -7864,6 +7937,7 @@ class AudioManager {
     this.disconnectStreamingSource();
     this.streamingAnalyser = null;
     this.streamingAudioContext = null;
+    this._scheduleIdlePersistentAudioContextSuspend();
 
     // Stop fallback recorder before stopping media tracks
     await this.finishStreamingFallbackSegment();
@@ -8821,6 +8895,7 @@ class AudioManager {
     this.releaseStreamingCaptureStream();
 
     this.isStreaming = false;
+    this._scheduleIdlePersistentAudioContextSuspend();
   }
 
   cleanupStreamingListeners(sessionId = null) {

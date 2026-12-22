@@ -277,7 +277,11 @@ for (const [label, settings, resolution, previews] of [
     window.electronAPI.startDictationPreview = (options) => started.push(options.model);
     const originalAudioContext = globalThis.AudioContext;
     const originalWorkletNode = globalThis.AudioWorkletNode;
+    const contextOptions = [];
     globalThis.AudioContext = class {
+      constructor(options) {
+        contextOptions.push(options);
+      }
       createMediaStreamSource = () => ({ connect() {} });
       audioWorklet = { addModule: async () => {} };
       close = async () => {};
@@ -299,6 +303,10 @@ for (const [label, settings, resolution, previews] of [
     assert.equal(await manager.startRecording(), true);
     assert.equal(started.length, previews);
     assert.equal(manager._streamingCommitActive, settings === onlineCommit);
+    // The speech gate, and the preview when there is one, only capture: an
+    // output device would stay open under their analyser and worklet (#2270).
+    assert.equal(contextOptions.length, 1 + previews);
+    for (const options of contextOptions) assert.deepEqual(options?.sinkId, { type: "none" });
     if (previews) {
       // The capture is stereo (#472) and the worklet reads one channel, so
       // Web Audio mixes both down first, as the batch path's FFmpeg -ac 1 does.

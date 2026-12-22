@@ -1,3 +1,4 @@
+import { createCaptureAudioContext } from "../utils/audioContext";
 import { buildWav } from "../utils/wavBuilder";
 
 const SAMPLE_RATE = 16000;
@@ -28,7 +29,7 @@ export class PcmTap {
     this._node = null;
     this._source = null;
     this._flushResolve = null;
-    this._context = new AudioContext({ sampleRate: SAMPLE_RATE });
+    this._context = createCaptureAudioContext({ sampleRate: SAMPLE_RATE });
     // Not awaited: resume() can hang when the output device is wedged.
     if (this._context.state === "suspended") this._context.resume().catch(() => {});
     this._ready = this._context.audioWorklet
