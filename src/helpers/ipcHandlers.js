@@ -2729,13 +2729,26 @@ class IPCHandlers {
         Boolean(this.meetingDetectionEngine?.isRecordingMeeting()),
     });
 
+    let screenContextEnabled = false;
+    const canStreamScreen = () =>
+      screenContextEnabled &&
+      !isScreenContextBlocked(this.effectivePolicyManager.getCurrent()) &&
+      screenContextCapture.getAccessResult().supported;
     this.desktopAgent = registerDesktopAgentIpc({
       isAllowedSender: (event) =>
         isFromWindow(event, this.windowManager?.agentWindow?.window) ||
         isFromWindow(event, this.windowManager?.controlPanelWindow) ||
         isFromWindow(event, this.windowManager?.mainWindow),
       getPolicySnapshot: () => this.effectivePolicyManager?.getCurrent?.(),
-      canStreamScreen: () => !isScreenContextBlocked(this.effectivePolicyManager?.getCurrent?.()),
+      canStreamScreen,
+      canUseLive: () => {
+        const snapshot = this.effectivePolicyManager.getCurrent();
+        return (
+          snapshot.success &&
+          !snapshot.localOnly &&
+          productOperationAllowed(snapshot, app.getVersion(), "desktop-agent:start-live-session")
+        );
+      },
       getAccountScope: () =>
         accountScopeBinding.resolveActiveAccountScope({
           ...tokenStore.getState(),
@@ -7346,7 +7359,7 @@ class IPCHandlers {
         this.desktopAgent?.resetSession?.();
         this.desktopAgent?.closeRoutinesStore?.();
         const routinesPath = path.join(app.getPath("userData"), "desktop-routines.db");
-        for (const suffix of ["", "-wal", "-shm"])
+        for (const suffix of ["", "-wal", "-shm", "-journal"])
           fs.rmSync(routinesPath + suffix, { force: true });
       } catch (e) {
         errors.push(`Desktop routines cleanup: ${e.message}`);
@@ -9825,46 +9838,29 @@ class IPCHandlers {
         // A look the assistant takes mid-turn (atCursor) has no press of its own: the last
         // press's target may be on another display by now, so the cursor's display is used.
         const targetPid = options?.atCursor ? null : this.textEditMonitor?.lastTargetPid;
+        // Only Background needs the scoped helper. Ordinary captures must follow the
+        // press target or cursor, including on a second or ultrawide display.
+        const readScope = () => {
+          const scope = this.desktopAgent?.guideOverlay?.scopedApp;
+          return typeof scope === "string" && scope ? scope : null;
+        };
+        const scope = readScope();
         const capturePromise = (async () => {
-          const rawObserverScoped = this.desktopAgent?.observer?._config?.scopedApp;
-          const rawOverlayScoped = this.desktopAgent?.guideOverlay?.scopedApp;
-          const activeScopedApp =
-            typeof rawObserverScoped === "string" && rawObserverScoped
-              ? rawObserverScoped
-              : typeof rawOverlayScoped === "string" && rawOverlayScoped
-                ? rawOverlayScoped
-                : null;
-          const rawActiveMode = this.desktopAgent?.guideOverlay?.mode;
-          const activeDesktopMode = typeof rawActiveMode === "string" ? rawActiveMode : "assist";
-          const useDesktopObserver =
-            !panelBounds &&
-            activeDesktopMode !== "assist" &&
-            (this.desktopAgent?.observer?.client?.isRunning === true ||
-              Boolean(activeScopedApp) ||
-              this.desktopAgent?.observer?.isAvailable?.() === true);
-          if (useDesktopObserver) {
+          if (scope) {
+            if (!canStreamScreen()) return null;
             const obs = await this.desktopAgent.observer
               .getObservation({
-                maxAgeMs: 1200,
-                ...(activeScopedApp ? { scopedApp: activeScopedApp } : {}),
+                forceFresh: true,
+                scopedApp: scope,
               })
               .catch(() => null);
-            const hasJpeg =
-              obs?.ok === true &&
-              typeof obs.frame?.jpegBase64 === "string" &&
-              obs.frame.jpegBase64.length > 0;
-            if (obs?.held === true || activeScopedApp) {
-              if (!hasJpeg) return null;
-            }
-            if (hasJpeg) {
-              return {
-                mediaType: "image/jpeg",
-                data: obs.frame.jpegBase64,
-                ...(typeof obs.elementSummary === "string" && obs.elementSummary
-                  ? { elementSummary: obs.elementSummary }
-                  : {}),
-              };
-            }
+            if (!obs?.ok || obs.held || obs.frame?.scopedApp !== scope || !obs.frame.jpegBase64)
+              return null;
+            return {
+              mediaType: "image/jpeg",
+              data: obs.frame.jpegBase64,
+              ...(obs.elementSummary ? { elementSummary: obs.elementSummary } : {}),
+            };
           }
           const targetBounds = await Promise.resolve(
             panelBounds ??
@@ -9872,13 +9868,14 @@ class IPCHandlers {
           ).catch(() => null);
           return screenContextCapture.captureActiveDisplay(targetBounds);
         })();
-        const appContextPromise = panelBounds
-          ? Promise.resolve(null)
-          : Promise.resolve(
-              targetPid
-                ? this.textEditMonitor?.getAppContext?.(targetPid)
-                : this.selectionManager?.getTargetAppContext?.()
-            ).catch(() => null);
+        const appContextPromise =
+          panelBounds || scope
+            ? Promise.resolve(null)
+            : Promise.resolve(
+                targetPid
+                  ? this.textEditMonitor?.getAppContext?.(targetPid)
+                  : this.selectionManager?.getTargetAppContext?.()
+              ).catch(() => null);
         let snapshot;
         let timer;
         try {
@@ -9896,7 +9893,13 @@ class IPCHandlers {
           clearTimeout(timer);
         }
         const [captured, rawAppContext] = await Promise.all([capturePromise, appContextPromise]);
-        if (!captured) return null;
+        if (
+          !captured ||
+          scope !== readScope() ||
+          (scope && !canStreamScreen()) ||
+          this.desktopAgent?.observer?.framesHeld === true
+        )
+          return null;
         if (options?.preuploadCloud === true) {
           beginScreenContextPreupload?.(event, captured, snapshot);
         }
@@ -9936,6 +9939,10 @@ class IPCHandlers {
     // temporarily disabled for screen recording.
     ipcMain.handle("screen-context-set-enabled", (event, enabled) => {
       this.windowManager?.setScreenContextProtection(enabled);
+      if (screenContextEnabled !== (enabled === true)) {
+        screenContextEnabled = enabled === true;
+        this.desktopAgent?.refreshScreenConsent?.();
+      }
       return { success: true };
     });
 
@@ -10618,6 +10625,7 @@ class IPCHandlers {
         if (snapshot.status !== "loading" || !snapshot.deviceReady || snapshot.policy)
           this._audioFeaturePolicy?.update(snapshot);
         if (snapshot.success || snapshot.policy) this._meetingAdmission?.recheck();
+        this.desktopAgent?.refreshScreenConsent?.();
         if (snapshot.workspaceRequired || snapshot.authGeneration === credentialsGeneration)
           this._localModelPolicy?.update(snapshot);
         // The updater would take a verdict still loading for a failed lookup.

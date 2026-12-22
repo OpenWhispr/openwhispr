@@ -6280,6 +6280,11 @@
       "remove": "Quitar captura adjunta"
     },
     "openedTarget": "Se abrió {{target}}.",
+    "previewInstantAction": "Solo vista previa. No se hizo ningún cambio.",
+    "desktopRoutineIncomplete": "La rutina se detuvo antes de completar todos los pasos.",
+    "desktopRoutineFailed": "No se pudo ejecutar la rutina.",
+    "geminiLiveConsent": "¿Enviar el audio del micrófono, las imágenes de la pantalla y las etiquetas de los controles a Google Gemini durante esta llamada? Silenciar solo detiene el audio. Finaliza la llamada para dejar de compartir. Si Live no está disponible, se iniciará una llamada de voz normal.",
+    "startGeminiLive": "Iniciar Gemini Live",
     "completedInstantAction": "Listo.",
     "desktopPausedForUser": "Pausado por tu intervención",
     "desktopApproval": {

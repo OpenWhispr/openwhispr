@@ -13,7 +13,21 @@ const MAX_STEPS_PER_CALL = 8;
 
 type ToolExecuteContext = Parameters<ToolDefinition["execute"]>[1];
 
+function cancelled(): ToolResult {
+  return { success: false, data: { reason: "aborted" }, displayText: "Desktop action cancelled." };
+}
+
+function screenDisabled(): ToolResult {
+  return {
+    success: false,
+    data: { reason: "screen_context_disabled" },
+    displayText: "Screen context is disabled by settings or workspace policy.",
+  };
+}
+
 async function awaitPendingPlanApproval({
+  canSendScreenImage,
+  desktopSession,
   api,
   planRes,
   mode,
@@ -24,6 +38,8 @@ async function awaitPendingPlanApproval({
   approvedDisplayText,
 }: {
   api: DesktopAgentBridge;
+  canSendScreenImage: () => boolean;
+  desktopSession: { observationId?: string };
   planRes: DesktopRunPlanResult;
   mode: DesktopControlMode;
   scopedApp?: string | null;
@@ -38,23 +54,47 @@ async function awaitPendingPlanApproval({
     const onApprovalAbort = () => {
       void api.cancelApproval?.({ approvalId }).catch(() => {});
     };
+    if (context?.signal?.aborted) {
+      onApprovalAbort();
+      return cancelled();
+    }
     context?.signal?.addEventListener("abort", onApprovalAbort, { once: true });
     try {
       const resolved = await api.waitForApproval({ approvalId });
+      if (context?.signal?.aborted) return cancelled();
       if (resolved?.status === "approved" && resolved.ok) {
         const count = (planRes.executedSteps?.length ?? 0) + 1;
-        const postApproveObs = await api
-          .getObservation?.({ forceFresh: true, scopedApp })
-          .catch(() => null);
-        const afterAction = postApproveObs?.ok
-          ? {
-              activeApp: postApproveObs.frontmostApp || null,
-              windowTitle: postApproveObs.windowTitle || null,
-              focusedElementId: postApproveObs.focusedElementId ?? null,
-              elementCount: postApproveObs.elements?.length ?? 0,
-              elementSummary: postApproveObs.elementSummary || "",
-            }
-          : undefined;
+        const remainingSteps = planRes.remainingSteps ?? 0;
+        if (remainingSteps > 0) {
+          return {
+            success: false,
+            data: {
+              mode,
+              ...extraData,
+              approved: true,
+              reason: "partial_completion",
+              completedSteps: count,
+              remainingSteps,
+              firstUnexecutedStep: count + 1,
+            },
+            displayText: `Stopped after approving step ${count}. Step ${count + 1} and any later steps did not run. Observe again before continuing. Do not repeat completed steps.`,
+          };
+        }
+        const postApproveObs = canSendScreenImage()
+          ? await api.getObservation?.({ forceFresh: true, scopedApp }).catch(() => null)
+          : null;
+        if (context?.signal?.aborted) return cancelled();
+        const afterAction =
+          canSendScreenImage() && postApproveObs?.ok
+            ? {
+                activeApp: postApproveObs.frontmostApp || null,
+                windowTitle: postApproveObs.windowTitle || null,
+                focusedElementId: postApproveObs.focusedElementId ?? null,
+                elementCount: postApproveObs.elements?.length ?? 0,
+                elementSummary: postApproveObs.elementSummary || "",
+              }
+            : undefined;
+        desktopSession.observationId = afterAction ? postApproveObs?.observationId : undefined;
         return {
           success: true,
           data: {
@@ -149,6 +189,7 @@ function modeInstruction(
 
 export function createDesktopActionTool({
   isAllowed = () => true,
+  desktopSession = {},
   canSendScreenImage = () => true,
   canAttachVisionImage = true,
   userPrompt = "",
@@ -158,6 +199,7 @@ export function createDesktopActionTool({
   describeCrop,
 }: {
   isAllowed?: () => boolean;
+  desktopSession?: { observationId?: string };
   canSendScreenImage?: () => boolean;
   canAttachVisionImage?: boolean;
   userPrompt?: string;
@@ -331,13 +373,7 @@ export function createDesktopActionTool({
           displayText: "Desktop control is disabled by workspace policy.",
         };
       }
-      if (context?.signal?.aborted) {
-        return {
-          success: false,
-          data: { reason: "aborted" },
-          displayText: "Desktop action cancelled.",
-        };
-      }
+      if (context?.signal?.aborted) return cancelled();
 
       const api = window.electronAPI?.desktopAgent;
       if (!api?.runPlan || !api?.getObservation) {
@@ -359,6 +395,8 @@ export function createDesktopActionTool({
       }
 
       if (args?.action === "observe") {
+        if (!canSendScreenImage()) return screenDisabled();
+        desktopSession.observationId = undefined;
         const connectorRoute = detectConnectorFirstRoute(userPrompt, {
           connectedIds: [...connectedIds],
           calendarConnected,
@@ -371,6 +409,8 @@ export function createDesktopActionTool({
           forceFresh: Boolean(args?.forceFresh),
           scopedApp,
         });
+        if (context?.signal?.aborted) return cancelled();
+        if (!canSendScreenImage()) return screenDisabled();
         if (!obs?.ok) {
           const reason = obs?.holdReason || obs?.reason || "observation_unavailable";
           return {
@@ -422,6 +462,9 @@ export function createDesktopActionTool({
           }
         }
 
+        if (context?.signal?.aborted) return cancelled();
+        if (!canSendScreenImage()) return screenDisabled();
+        desktopSession.observationId = obs.observationId;
         return {
           success: true,
           data: headerLines.join("\n"),
@@ -432,13 +475,7 @@ export function createDesktopActionTool({
       }
 
       if (args?.action === "inspect") {
-        if (!canSendScreenImage()) {
-          return {
-            success: false,
-            data: { reason: "screen_context_disabled" },
-            displayText: "Screen context is disabled by settings or workspace policy.",
-          };
-        }
+        if (!canSendScreenImage()) return screenDisabled();
         if (!api.inspectRegion || !args?.rect || typeof args.rect !== "object") {
           return {
             success: false,
@@ -447,6 +484,8 @@ export function createDesktopActionTool({
           };
         }
         const crop = await api.inspectRegion({ rect: args.rect as DesktopRect });
+        if (context?.signal?.aborted) return cancelled();
+        if (!canSendScreenImage()) return screenDisabled();
         if (!crop?.ok) {
           return {
             success: false,
@@ -470,6 +509,8 @@ export function createDesktopActionTool({
           const description = (
             await describeCrop(q, crop.jpegBase64, context?.signal).catch(() => "")
           ).trim();
+          if (context?.signal?.aborted) return cancelled();
+          if (!canSendScreenImage()) return screenDisabled();
           if (!description) {
             return {
               success: false,
@@ -639,7 +680,8 @@ export function createDesktopActionTool({
           }
         }
 
-        await api.resetKillswitch?.().catch(() => null);
+        if (!canSendScreenImage()) return screenDisabled();
+        desktopSession.observationId = undefined;
         const onAbort = () => {
           void api.abortExecution?.({ reason: "turn_cancelled" }).catch(() => {});
         };
@@ -651,10 +693,17 @@ export function createDesktopActionTool({
             mode,
             ...(scopedApp ? { scopedApp } : {}),
           });
+          if (context?.signal?.aborted) {
+            if (replayRes.pendingApproval)
+              void api.cancelApproval?.(replayRes.pendingApproval).catch(() => {});
+            return cancelled();
+          }
           if (replayRes.status === "confirmation_required") {
             return await awaitPendingPlanApproval({
               api,
               planRes: replayRes,
+              canSendScreenImage,
+              desktopSession,
               mode,
               scopedApp,
               context,
@@ -683,7 +732,10 @@ export function createDesktopActionTool({
               routineName: replayRes.routineName,
               completedSteps: replayRes.executedSteps?.length ?? 0,
             },
-            displayText: `Completed desktop routine "${replayRes.routineName || args?.routineName}".`,
+            displayText:
+              mode === "preview"
+                ? `Previewed desktop routine "${replayRes.routineName || args?.routineName}".`
+                : `Completed desktop routine "${replayRes.routineName || args?.routineName}".`,
           };
         } finally {
           context?.signal?.removeEventListener("abort", onAbort);
@@ -701,7 +753,20 @@ export function createDesktopActionTool({
         };
       }
 
-      await api.resetKillswitch?.().catch(() => null);
+      if (!canSendScreenImage()) return screenDisabled();
+      if (
+        !desktopSession.observationId &&
+        rawSteps.some(
+          (step) =>
+            step?.elementId != null || step?.from?.elementId != null || step?.to?.elementId != null
+        )
+      ) {
+        return {
+          success: false,
+          data: { reason: "observation_required" },
+          displayText: "Observe the current window before using element IDs.",
+        };
+      }
       const onAbort = () => {
         void api.abortExecution?.({ reason: "turn_cancelled" }).catch(() => {});
       };
@@ -709,6 +774,7 @@ export function createDesktopActionTool({
 
       try {
         const planRes = await api.runPlan({
+          observationId: desktopSession.observationId,
           steps: rawSteps as Array<Record<string, unknown>>,
           goal: userPrompt,
           mode,
@@ -717,10 +783,18 @@ export function createDesktopActionTool({
           calendarConnected,
         });
 
+        desktopSession.observationId = canSendScreenImage() ? planRes.observationId : undefined;
+        if (context?.signal?.aborted) {
+          if (planRes.pendingApproval)
+            void api.cancelApproval?.(planRes.pendingApproval).catch(() => {});
+          return cancelled();
+        }
         if (planRes.status === "confirmation_required") {
           return await awaitPendingPlanApproval({
             api,
             planRes,
+            canSendScreenImage,
+            desktopSession,
             mode,
             scopedApp,
             context,
@@ -774,7 +848,12 @@ export function createDesktopActionTool({
             preview: mode === "preview",
             completedSteps: count,
             ...(truncatedSteps > 0 ? { truncatedSteps } : {}),
-            ...(planRes.afterAction ? { afterAction: planRes.afterAction } : {}),
+            ...(canSendScreenImage() && planRes.afterAction
+              ? { afterAction: planRes.afterAction }
+              : {}),
+            ...(canSendScreenImage() && planRes.verification
+              ? { verification: planRes.verification }
+              : {}),
             telemetry: planRes.telemetry ?? null,
           },
           displayText:

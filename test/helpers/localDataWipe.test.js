@@ -106,6 +106,36 @@ const launch = (overrides) =>
     ...overrides,
   });
 
+for (const reason of ["workspace-removal", "device-policy"]) {
+  test(`${reason} clears desktop routines and SQLite recovery files`, async () => {
+    const files = ["", "-wal", "-shm", "-journal"].map((suffix) =>
+      path.join(roots.userData, "desktop-routines.db" + suffix)
+    );
+    for (const file of files) seed(file, "private routine text");
+    if (reason === "workspace-removal") {
+      requestWorkspaceRemovalWipe(roots.userData, {
+        workspaceId: "ws-1",
+        removedAt: "2026-11-20T00:00:00.000Z",
+      });
+    }
+    assert.equal(
+      await launch(
+        reason === "device-policy"
+          ? {
+              readDevicePolicy: async () => ({
+                status: "valid",
+                managed: true,
+                wipeLocalDataOnLaunch: "wipe-routines",
+              }),
+            }
+          : {}
+      ),
+      true
+    );
+    for (const file of files) assert.equal(exists(file), false, file);
+  });
+}
+
 const NOTHING_LEFT = { errors: [], leftBehind: [], retryNotes: false };
 
 function readAuditLines(dir) {

@@ -563,6 +563,7 @@ class DesktopRoutinesStore {
       accountId = null,
       scopedApp = null,
       signal = null,
+      canExecute = null,
     } = {}
   ) {
     if (!actionRunner) {
@@ -608,6 +609,7 @@ class DesktopRoutinesStore {
 
     const effectiveScope = callerScope || routine.scopedApp || null;
     let replaySteps = instantiated.steps;
+    let plannedObservation = null;
     const needsElementVerification = replaySteps.some(
       (s) =>
         s.expectedRole ||
@@ -638,10 +640,13 @@ class DesktopRoutinesStore {
         };
       }
       replaySteps = verified.steps;
+      plannedObservation = { ...liveSnap, elementsById: liveSnap?.byId };
     }
 
     const batch = await actionRunner.runStreamedBatch({
       streamSource: replaySteps,
+      plannedObservation,
+      canExecute,
       goal: `Replay saved routine: ${routine.name}`,
       mode,
       platform: routine.platform,

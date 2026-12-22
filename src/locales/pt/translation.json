@@ -6234,6 +6234,11 @@
       "remove": "Remover captura anexada"
     },
     "openedTarget": "{{target}} aberto.",
+    "previewInstantAction": "Apenas prévia. Nenhuma alteração foi feita.",
+    "desktopRoutineIncomplete": "A rotina parou antes de concluir todas as etapas.",
+    "desktopRoutineFailed": "Não foi possível executar a rotina.",
+    "geminiLiveConsent": "Enviar o áudio do microfone, imagens da tela e rótulos dos controles ao Google Gemini durante esta chamada? Silenciar interrompe apenas o áudio. Encerre a chamada para parar de compartilhar. Se o Live não estiver disponível, uma chamada de voz normal será iniciada.",
+    "startGeminiLive": "Iniciar Gemini Live",
     "completedInstantAction": "Concluído.",
     "desktopPausedForUser": "Pausado para sua entrada",
     "desktopApproval": {

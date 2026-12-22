@@ -41,12 +41,14 @@ class GuideOverlayManager {
   constructor({
     BrowserWindowClass = ElectronBrowserWindow,
     screenApi = electronScreen,
+    platform = process.platform,
     observer = null,
     killswitch = null,
     loadOverlayWindow = null,
   } = {}) {
     this.BrowserWindowClass = BrowserWindowClass;
     this.screenApi = screenApi;
+    this.platform = platform;
     this.observer = observer;
     this.killswitch = killswitch;
     this.loadOverlayWindow = loadOverlayWindow;
@@ -145,7 +147,7 @@ class GuideOverlayManager {
     const latestFrame = this.observer?.frames?.latest();
     try {
       if (
-        process.platform === "darwin" &&
+        this.platform === "darwin" &&
         latestFrame?.displayId != null &&
         typeof this.screenApi?.getAllDisplays === "function"
       ) {
@@ -163,7 +165,7 @@ class GuideOverlayManager {
           y: Math.round(latestFrame.monitorBounds.y + latestFrame.monitorBounds.height / 2),
         };
         if (
-          (process.platform === "win32" || process.platform === "linux") &&
+          (this.platform === "win32" || this.platform === "linux") &&
           typeof this.screenApi?.screenToDipPoint === "function"
         ) {
           centerPt = this.screenApi.screenToDipPoint(centerPt);
@@ -201,7 +203,7 @@ class GuideOverlayManager {
     const scale = display.scaleFactor || 1;
 
     if (el.screenBounds) {
-      if (process.platform === "win32" || process.platform === "linux") {
+      if (this.platform === "win32" || this.platform === "linux") {
         if (typeof this.screenApi?.screenToDipRect === "function") {
           const dip = this.screenApi.screenToDipRect(this.window || null, el.screenBounds);
           return {

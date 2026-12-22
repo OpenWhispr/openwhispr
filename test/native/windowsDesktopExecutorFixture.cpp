@@ -284,6 +284,32 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    // Keep the sibling focused. A targeted edit must neither steal focus nor erase the draft.
+    {
+        SetWindowTextW(editHwnd, L"Start end");
+        SendMessageW(editHwnd, EM_SETSEL, 6, 6);
+        SetFocus(btnHwnd);
+        for (const char* word : {"one ", "two "}) {
+            std::string req =
+                "{\"type\":\"execute_step\",\"reqId\":\"insert\",\"mode\":\"background\",\"targetHwnd\":" +
+                std::to_string(reinterpret_cast<uintptr_t>(editHwnd)) +
+                ",\"step\":{\"type\":\"type\",\"text\":\"" + word + "\"}}";
+            if (!writeAllToPipe(stdinWrite, req) || !readLineWithMessagePump(stdoutRead, reply) ||
+                reply.find("\"ok\":true") == std::string::npos) {
+                std::fprintf(stderr, "Background insertion failed: %s\n", reply.c_str());
+                exitCode = 1;
+                goto cleanup;
+            }
+        }
+        wchar_t editBuf[128] = {};
+        GetWindowTextW(editHwnd, editBuf, 128);
+        if (std::wcscmp(editBuf, L"Start one two end") != 0 || GetFocus() != btnHwnd) {
+            std::fprintf(stderr, "Background insertion lost text or moved focus\n");
+            exitCode = 1;
+            goto cleanup;
+        }
+    }
+
     // 3. Background type into ES_PASSWORD EDIT control is refused fail-closed
     {
         std::string req =
@@ -336,7 +362,7 @@ cleanup:
     DestroyWindow(mainHwnd);
 
     if (exitCode == 0) {
-        std::printf("PASS: Windows desktop agent E2E fixture verified 4 background UIA/PostMessage checks\n");
+        std::printf("PASS: Windows desktop agent E2E fixture verified 5 background UIA/PostMessage checks\n");
     }
     return exitCode;
 }

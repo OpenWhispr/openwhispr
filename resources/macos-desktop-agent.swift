@@ -1463,23 +1463,19 @@ final class MacActionExecutor: @unchecked Sendable {
         let resolvedFrom = envelope["resolvedFrom"] as? [String: Any]
         let resolvedTo = envelope["resolvedTo"] as? [String: Any]
 
-        if let elId = step["elementId"] as? Int,
-           let liveEl = liveAxElements[elId],
-           !verifyLiveElementIdentity(axEl: liveEl, expected: resolvedEl) {
-            return ["ok": false, "reason": "element_identity_changed"]
-        }
-        if stepType == "drag" {
-            if let fromDict = step["from"] as? [String: Any],
-               let fromId = fromDict["elementId"] as? Int,
-               let liveFrom = liveAxElements[fromId],
-               !verifyLiveElementIdentity(axEl: liveFrom, expected: resolvedFrom) {
+        if let elId = step["elementId"] as? Int {
+            guard let liveEl = liveAxElements[elId],
+                  verifyLiveElementIdentity(axEl: liveEl, expected: resolvedEl) else {
                 return ["ok": false, "reason": "element_identity_changed"]
             }
-            if let toDict = step["to"] as? [String: Any],
-               let toId = toDict["elementId"] as? Int,
-               let liveTo = liveAxElements[toId],
-               !verifyLiveElementIdentity(axEl: liveTo, expected: resolvedTo) {
-                return ["ok": false, "reason": "element_identity_changed"]
+        }
+        if stepType == "drag" {
+            for (key, expected) in [("from", resolvedFrom), ("to", resolvedTo)] {
+                if let point = step[key] as? [String: Any], let id = point["elementId"] as? Int {
+                    guard let live = liveAxElements[id], verifyLiveElementIdentity(axEl: live, expected: expected) else {
+                        return ["ok": false, "reason": "element_identity_changed"]
+                    }
+                }
             }
         }
 
@@ -1648,33 +1644,26 @@ final class MacActionExecutor: @unchecked Sendable {
 
                 _ = AXUIElementSetAttributeValue(axEl, kAXFocusedAttribute as CFString, kCFBooleanTrue)
 
-                var insertedViaAx = false
                 if AXUIElementSetAttributeValue(axEl, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success {
-                    insertedViaAx = true
-                } else if AXUIElementSetAttributeValue(axEl, kAXValueAttribute as CFString, text as CFTypeRef) == .success {
-                    // Poll up to 200 ms for value settle
-                    for _ in 0..<10 {
-                        if let current = axString(axEl, kAXValueAttribute as String), current.contains(text.prefix(16)) {
-                            insertedViaAx = true
-                            break
-                        }
-                        usleep(20_000)
+                    if submit && !postKeyToPid(pid: pid, keyCode: 36, flags: []) {
+                        return ["ok": false, "reason": "submit_failed"]
                     }
+                    return ["ok": true, "mechanism": "ax_selected_text"]
                 }
 
-                if insertedViaAx {
-                    if submit {
-                        _ = postKeyToPid(pid: pid, keyCode: 36, flags: [])
-                    }
-                    return ["ok": true, "mechanism": "ax_value"]
+                // AXValue replaces the entire draft. Only type if the intended field owns focus.
+                var focused: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+                      let focused = focused, CFEqual(focused, axEl) else {
+                    return ["ok": false, "reason": "insertion_requires_control"]
                 }
             }
 
             guard postUnicodeTextToPid(pid: pid, text: text) else {
                 return ["ok": false, "reason": "unicode_post_failed"]
             }
-            if submit {
-                _ = postKeyToPid(pid: pid, keyCode: 36, flags: [])
+            if submit && !postKeyToPid(pid: pid, keyCode: 36, flags: []) {
+                return ["ok": false, "reason": "submit_failed"]
             }
             return ["ok": true, "mechanism": "post_to_pid_unicode"]
 
@@ -2299,6 +2288,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var latestFrontmostPid: pid_t?
     private var stream: SCStream?
     private var streamGeneration: UInt64 = 0
+    private var activeStreamGeneration: UInt64 = 0
     private var didShutdown = false
     private var fps: Double = 2.0
     private var maxEdge: Int = 1280
@@ -2455,6 +2445,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                 previousLuma = nil
                 latestAxElementsById.removeAll()
                 latestScreenRectsById.removeAll()
+                latestFrontmostPid = nil
             }
         }
         streamGeneration &+= 1
@@ -2478,15 +2469,10 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
     private func restartStreamIfNeeded(expectedGen: UInt64) async -> [String: Any] {
         let (existingStream, targetFps, targetMaxEdge, currentScope, abortedEarly) =
             stateLock.withLock { () -> (SCStream?, Double, Int, String?, Bool) in
-                let prev = stream
-                stream = nil
-                return (
-                    prev,
-                    fps,
-                    maxEdge,
-                    scopedAppName,
-                    didShutdown || streamGeneration != expectedGen
-                )
+                let obsolete = didShutdown || streamGeneration != expectedGen
+                let prev = obsolete ? nil : stream
+                if !obsolete { stream = nil }
+                return (prev, fps, maxEdge, scopedAppName, obsolete)
             }
 
         if let existing = existingStream {
@@ -2550,6 +2536,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                 activeDisplayOrigin = bounds.origin
                 activeDisplaySizePt = bounds.size
                 stream = newStream
+                activeStreamGeneration = expectedGen
                 return false
             }
 
@@ -2569,7 +2556,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                     Task {
                         if let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) {
                             self.captureQueue.async {
-                                self.handleCapturedCGImage(image)
+                                self.handleCapturedCGImage(image, expectedGen: expectedGen)
                             }
                         }
                     }
@@ -2622,8 +2609,11 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             }
 
             stateLock.lock()
-            if let pinnedPid = pinnedScopedPid, pinnedPid == pid,
-               let pinnedKey = pinnedScopedStartKey, pinnedKey != startKey {
+            guard scope == scopedAppName else {
+                stateLock.unlock()
+                return FilterSelection(filter: nil, scopedPid: nil, errorReason: "scope_changed")
+            }
+            if let pinnedPid = pinnedScopedPid, pinnedPid != pid || pinnedScopedStartKey != startKey {
                 stateLock.unlock()
                 return FilterSelection(filter: nil, scopedPid: nil, errorReason: "scoped_pid_reused")
             }
@@ -2672,6 +2662,10 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             }
             return cfgSnap.scopedAppName
         }()
+        guard reqScope == cfgSnap.scopedAppName else {
+            writeJsonLine(["ok": false, "reqId": reqId, "reason": "scope_changed"])
+            return
+        }
 
         Task {
             do {
@@ -2735,7 +2729,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                 let built = buildFrameEnvelope(
                     from: capturedImage,
                     forceEmitEvenIfUnchanged: true,
-                    scopeOverride: reqScope,
+                    expectedGen: cfgSnap.streamGeneration,
                     includeElementsOverride: reqIncludeElements
                 )
                 if let holdReason = built.holdReason {
@@ -2761,6 +2755,17 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             guard let self = self else { return }
             let cfg = self.snapshotConfig()
             let targetRunningApp = cfg.scopedAppName.flatMap { self.resolveScopedRunningApp($0) }
+            if cfg.scopedAppName != nil && targetRunningApp == nil {
+                writeJsonLine(["ok": false, "reqId": reqId, "held": true, "reason": "scoped_app_not_running"])
+                return
+            }
+            let startKey = targetRunningApp.flatMap { processStartTimeKey(pid: $0.processIdentifier) }
+            if let target = targetRunningApp,
+               startKey == nil || (cfg.pinnedScopedPid != nil &&
+                (target.processIdentifier != cfg.pinnedScopedPid || startKey != cfg.pinnedScopedStartKey)) {
+                writeJsonLine(["ok": false, "reqId": reqId, "held": true, "reason": "scoped_pid_reused"])
+                return
+            }
             let dispW = max(2.0, Double(cfg.displaySizePt.width))
             let dispH = max(2.0, Double(cfg.displaySizePt.height))
             let scale = min(1.0, Double(cfg.maxEdge) / max(dispW, dispH))
@@ -2782,7 +2787,19 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                 return
             }
 
+            if let target = targetRunningApp,
+               target.isTerminated || processStartTimeKey(pid: target.processIdentifier) != startKey {
+                writeJsonLine(["ok": false, "reqId": reqId, "held": true, "reason": "scoped_app_exited"])
+                return
+            }
             self.stateLock.lock()
+            guard cfg.streamGeneration == self.streamGeneration && !self.didShutdown else {
+                self.stateLock.unlock()
+                writeJsonLine(["ok": false, "reqId": reqId, "reason": "scope_changed"])
+                return
+            }
+            self.pinnedScopedPid = targetRunningApp?.processIdentifier
+            self.pinnedScopedStartKey = startKey
             self.latestAxElementsById = snap.liveElementsById
             self.latestScreenRectsById = snap.liveScreenRectsById
             self.latestFrontmostPid = snap.frontmostPid
@@ -2797,6 +2814,11 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                 "axPermissionGranted": AXIsProcessTrusted(),
                 "elements": snap.elements,
             ]
+            if let scope = cfg.scopedAppName, let target = targetRunningApp, let startKey = startKey {
+                reply["scopedApp"] = scope
+                reply["scopedPid"] = Int(target.processIdentifier)
+                reply["scopedProcessStart"] = startKey
+            }
             if let fPid = snap.frontmostPid { reply["frontmostPid"] = Int(fPid) }
             if let fApp = snap.frontmostApp { reply["frontmostApp"] = fApp }
             if let fBundle = snap.frontmostBundleId { reply["frontmostBundleId"] = fBundle }
@@ -2832,13 +2854,15 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
         CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly)
 
-        if let cgImage = cgImageOut {
-            handleCapturedCGImage(cgImage)
+        let generation = stateLock.withLock { self.stream === stream ? activeStreamGeneration : nil }
+        if let cgImage = cgImageOut, let generation = generation {
+            handleCapturedCGImage(cgImage, expectedGen: generation)
         }
     }
 
-    private func handleCapturedCGImage(_ cgImage: CGImage) {
+    private func handleCapturedCGImage(_ cgImage: CGImage, expectedGen: UInt64) {
         let cfg = snapshotConfig()
+        guard cfg.streamGeneration == expectedGen else { return }
         if cfg.scopedAppName != nil,
            let pid = cfg.pinnedScopedPid,
            let expectedKey = cfg.pinnedScopedStartKey,
@@ -2847,7 +2871,8 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             return
         }
 
-        let built = buildFrameEnvelope(from: cgImage, forceEmitEvenIfUnchanged: false)
+        let built = buildFrameEnvelope(from: cgImage, forceEmitEvenIfUnchanged: false, expectedGen: expectedGen)
+        guard snapshotConfig().streamGeneration == expectedGen else { return }
         if let holdReason = built.holdReason {
             writeJsonLine(["type": "frames_held", "reason": holdReason])
         } else if let frameDict = built.frame {
@@ -2858,13 +2883,21 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
     private func buildFrameEnvelope(
         from cgImage: CGImage,
         forceEmitEvenIfUnchanged: Bool,
-        scopeOverride: String? = nil,
+        expectedGen: UInt64,
         includeElementsOverride: Bool? = nil
     ) -> (frame: [String: Any]?, holdReason: String?) {
         let cfg = snapshotConfig()
-        let effectiveScope = scopeOverride ?? cfg.scopedAppName
+        guard cfg.streamGeneration == expectedGen else { return (nil, "scope_changed") }
+        let effectiveScope = cfg.scopedAppName
         let effectiveIncludeElements = includeElementsOverride ?? cfg.includeElements
         let targetRunningApp = effectiveScope.flatMap { resolveScopedRunningApp($0) }
+        if effectiveScope != nil {
+            guard let target = targetRunningApp, target.processIdentifier == cfg.pinnedScopedPid,
+                  let startKey = cfg.pinnedScopedStartKey,
+                  processStartTimeKey(pid: target.processIdentifier) == startKey else {
+                return (nil, "scoped_app_not_running")
+            }
+        }
 
         let axSnap = collectAccessibilitySnapshot(
             targetApp: targetRunningApp,
@@ -2881,12 +2914,6 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             return (nil, hold)
         }
 
-        stateLock.lock()
-        latestAxElementsById = axSnap.liveElementsById
-        latestScreenRectsById = axSnap.liveScreenRectsById
-        latestFrontmostPid = axSnap.frontmostPid
-        stateLock.unlock()
-
         let maskedFrameRects: [CGRect] = axSnap.passwordScreenRects.compactMap { sRect in
             mapScreenRectToFrame(
                 sRect,
@@ -2902,11 +2929,18 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
 
         stateLock.lock()
+        guard streamGeneration == expectedGen && !didShutdown else {
+            stateLock.unlock()
+            return (nil, "scope_changed")
+        }
         let changedTiles = computeChangedTiles(previousLuma: previousLuma, currentLuma: encoded.lumaSamples)
         if !forceEmitEvenIfUnchanged && previousLuma != nil && changedTiles.isEmpty {
             stateLock.unlock()
             return (nil, nil)
         }
+        latestAxElementsById = axSnap.liveElementsById
+        latestScreenRectsById = axSnap.liveScreenRectsById
+        latestFrontmostPid = axSnap.frontmostPid
         previousLuma = encoded.lumaSamples
         frameCounter += 1
         elementCounter += 1
@@ -2996,9 +3030,8 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                     return
                 }
                 let pid = running.processIdentifier
-                if let pinnedPid = cfg.pinnedScopedPid, pinnedPid == pid,
-                   let pinnedKey = cfg.pinnedScopedStartKey,
-                   processStartTimeKey(pid: pid) != pinnedKey {
+                if let pinnedPid = cfg.pinnedScopedPid,
+                   pinnedPid != pid || processStartTimeKey(pid: pid) != cfg.pinnedScopedStartKey {
                     writeJsonLine(["ok": false, "reqId": reqId, "held": true, "reason": "scoped_pid_reused"])
                     return
                 }

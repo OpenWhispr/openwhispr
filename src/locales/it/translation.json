@@ -6228,6 +6228,11 @@
       "remove": "Rimuovi screenshot allegato"
     },
     "openedTarget": "Aperto {{target}}.",
+    "previewInstantAction": "Solo anteprima. Nessuna modifica effettuata.",
+    "desktopRoutineIncomplete": "La routine si è interrotta prima del completamento di tutti i passaggi.",
+    "desktopRoutineFailed": "Impossibile eseguire la routine.",
+    "geminiLiveConsent": "Inviare a Google Gemini l’audio del microfono, le immagini dello schermo e le etichette dei controlli durante questa chiamata? Disattivare il microfono interrompe solo l’audio. Termina la chiamata per interrompere la condivisione. Se Live non è disponibile, verrà avviata una normale chiamata vocale.",
+    "startGeminiLive": "Avvia Gemini Live",
     "completedInstantAction": "Fatto.",
     "desktopPausedForUser": "In pausa per il tuo intervento",
     "desktopApproval": {

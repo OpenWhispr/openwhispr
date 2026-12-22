@@ -701,3 +701,103 @@ test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is cal
   assert.match(capturedCloudCalls[0].systemPrompt, /host="github\.com"/);
   assert.doesNotMatch(capturedCloudCalls[0].textOnlySystemPrompt, /<active_window/);
 });
+
+for (const sharing of ["off", "cloud", "override", "revoked"]) {
+  test(`desktop screen context follows consent and stays out of saved metadata (${sharing})`, async (t) => {
+    const uploads = [];
+    const results = [];
+    const obs = {
+      ok: true,
+      observationId: "editor",
+      frontmostApp: "Editor",
+      windowTitle: "PRIVATE_TITLE",
+      elementSummary: "PRIVATE_VALUE",
+      elements: [],
+      frame: { jpegBase64: "PRIVATE_IMAGE" },
+    };
+    let calls, offered;
+    const fixture = await setup(t, {
+      electronAPI: {
+        getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+        getPrivateSpaceId: async () => 1,
+        desktopAgent: {
+          openTarget: async () => ({ ok: true, observation: obs }),
+          getObservation: async () => {
+            if (sharing === "revoked")
+              useSettingsStore.setState({ voiceAgentScreenContext: false });
+            return obs;
+          },
+          runPlan: async () => ({
+            ok: true,
+            status: "completed_batch",
+            executedSteps: [],
+            afterAction: { elementSummary: obs.elementSummary },
+          }),
+        },
+      },
+      options: {
+        inferenceScope: "dictationAgent",
+        screenOnRequest: true,
+        onStreamComplete: (_id, _content, c) => {
+          calls = c;
+        },
+      },
+    });
+    const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+    useSettingsStore.setState({
+      useDictationAgent: true,
+      dictationAgentMode: "openwhispr",
+      isSignedIn: true,
+      voiceAgentScreenContext: sharing !== "off",
+      useDictationAgentVisionModel: sharing === "override",
+      dictationAgentVisionMode: "providers",
+      dictationAgentVisionProvider: "gemini",
+      dictationAgentVisionModel: "gemini-3.6-flash",
+    });
+    t.mock.method(fixture.service, "askAboutScreen", async (_q, image) => {
+      uploads.push(["cloud", image.data]);
+      return "mocked answer";
+    });
+    t.mock.method(fixture.service, "askAboutScreenWithModel", async (_q, image, _p, _m, config) => {
+      uploads.push([config.provider, image.data]);
+      return "mocked answer";
+    });
+    t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_m, opts) {
+      offered = opts.tools?.map((tool) => tool.name);
+      for (const [name, args] of [
+        ["open_desktop_target", { target: "Editor" }],
+        ["desktop_action", { action: "observe", question: "Read PRIVATE_QUERY" }],
+        ["desktop_action", { action: "act", steps: [{ type: "key", key: "tab" }] }],
+      ]) {
+        if (!offered.includes(name)) continue;
+        const id = "t" + results.length,
+          raw = JSON.stringify(args);
+        yield { type: "tool_calls", calls: [{ id, name, arguments: raw }] };
+        const result = await opts.executeToolCall(name, raw, id);
+        results.push(result);
+        yield { type: "tool_result", callId: id, ...result };
+      }
+      yield { type: "content", text: "All done" };
+    });
+    await fixture.engine.send("Help with the editor", [
+      { id: "u", role: "user", content: "Help with the editor" },
+    ]);
+    assert.equal(offered.includes("desktop_action"), sharing !== "off");
+    assert.ok(offered.includes("open_desktop_target"));
+    if (sharing === "off") assert.doesNotMatch(JSON.stringify(results), /PRIVATE_/);
+    if (sharing === "revoked") assert.doesNotMatch(JSON.stringify(results.slice(1)), /PRIVATE_/);
+    assert.deepEqual(
+      uploads,
+      sharing === "cloud"
+        ? [["cloud", "PRIVATE_IMAGE"]]
+        : sharing === "override"
+          ? [["gemini", "PRIVATE_IMAGE"]]
+          : []
+    );
+    const { replyMetadata } = await fixture.vite.ssrLoadModule(
+      "/components/chat/chatPersistence.ts"
+    );
+    assert.equal(calls.length, results.length);
+    assert.doesNotMatch(JSON.stringify(replyMetadata(calls)), /PRIVATE_/);
+  });
+}

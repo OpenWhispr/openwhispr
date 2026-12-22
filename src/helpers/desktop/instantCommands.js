@@ -1,3 +1,4 @@
+const { isVoiceStopCommand } = require("./voiceStop.mjs");
 const {
   normalizeKeyName,
   parseKeyChord,
@@ -56,48 +57,6 @@ const GENERATIVE_TYPE_OBJECT_RE =
 const COMPOUND_OPEN_CONNECTOR_RE =
   /\b(?:and|then|to|for|with|where|that|which|because|after|before|from|into)\b/i;
 
-const STOP_UTTERANCES = new Set([
-  "stop",
-  "please stop",
-  "stop now",
-  "stop it",
-  "cancel",
-  "abort",
-  "halt",
-  "enough",
-  "quiet",
-  "be quiet",
-  "arrete",
-  "arretez",
-  "tais toi",
-  "stoppe",
-  "stopp",
-  "halt an",
-  "aufhoren",
-  "para",
-  "detente",
-  "basta",
-  "cancela",
-  "fermati",
-  "annulla",
-  "pare",
-  "parar",
-  "стоп",
-  "остановись",
-  "хватит",
-  "止めて",
-  "やめて",
-  "ストップ",
-  "停止",
-  "停下",
-  "别说了",
-  "멈춰",
-  "그만",
-  "रुको",
-  "बस",
-  "बंद करो",
-]);
-
 class InstantActionError extends Error {
   constructor(code, message = code) {
     super(message);
@@ -143,22 +102,6 @@ function isKnownBrowserApp(appName) {
   if (typeof appName !== "string" || !appName.trim()) return false;
   const low = appName.trim().toLowerCase();
   return KNOWN_BROWSER_TOKENS.some((token) => low.includes(token));
-}
-
-function isVoiceStopCommand(rawText) {
-  if (typeof rawText !== "string") return false;
-  const cleaned = rawText
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[!?.،,。！？\-–—]+/gu, " ")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]+/g, "")
-    .normalize("NFC")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  if (!cleaned) return false;
-  return STOP_UTTERANCES.has(cleaned);
 }
 
 function parseStepCount(rawToken, fallback, max) {

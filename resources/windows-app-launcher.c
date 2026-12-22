@@ -136,13 +136,33 @@ static BOOL HasBlockedExtension(const wchar_t* pathStr) {
 
 static BOOL ArgumentsContainBlockedPayload(const wchar_t* argsStr) {
     if (!argsStr || !argsStr[0]) return FALSE;
-    if (wcsstr(argsStr, L"\\\\") != NULL || wcsstr(argsStr, L"//") != NULL) return TRUE;
-    for (int i = 0; BLOCKED_SCRIPT_EXTENSIONS[i] != NULL; i++) {
-        if (StrStrIW(argsStr, BLOCKED_SCRIPT_EXTENSIONS[i]) != NULL) {
-            return TRUE;
+    int count = 0;
+    wchar_t** args = CommandLineToArgvW(argsStr, &count);
+    if (!args) return TRUE;
+    BOOL blocked = FALSE;
+    for (int i = 0; i < count && !blocked; i++) {
+        const wchar_t* arg = args[i];
+        const wchar_t* url = arg;
+        if (*arg == L'-') {
+            const wchar_t* eq = wcschr(arg, L'=');
+            if (eq) url = eq + 1;
+        }
+        // Treat a web address as one argument. A .com hostname isn't a local executable.
+        if ((_wcsnicmp(url, L"https://", 8) == 0 || _wcsnicmp(url, L"http://", 7) == 0) &&
+            !wcspbrk(arg, L"\\ \t\r\n\"") && UrlIsW(url, URLIS_URL)) continue;
+        if (wcsstr(arg, L"\\\\") || wcsstr(arg, L"//")) {
+            blocked = TRUE;
+            break;
+        }
+        for (int j = 0; BLOCKED_SCRIPT_EXTENSIONS[j] != NULL; j++) {
+            if (StrStrIW(arg, BLOCKED_SCRIPT_EXTENSIONS[j])) {
+                blocked = TRUE;
+                break;
+            }
         }
     }
-    return FALSE;
+    LocalFree(args);
+    return blocked;
 }
 
 static BOOL ShortcutTargetAndArgsBlocked(const wchar_t* targetPath, const wchar_t* argsStr) {

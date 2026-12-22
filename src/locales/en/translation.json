@@ -6574,6 +6574,11 @@
       "remove": "Remove attached screenshot"
     },
     "openedTarget": "Opened {{target}}.",
+    "previewInstantAction": "Preview only. Nothing changed.",
+    "desktopRoutineIncomplete": "Routine stopped before all steps finished.",
+    "desktopRoutineFailed": "Could not run the routine.",
+    "geminiLiveConsent": "Send microphone audio, screen images and control labels to Google Gemini for this call? Muting only stops audio. End the call to stop sharing. If Live is unavailable, a regular voice call will start.",
+    "startGeminiLive": "Start Gemini Live",
     "completedInstantAction": "Done.",
     "desktopPausedForUser": "Paused for your input",
     "desktopApproval": {

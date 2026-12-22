@@ -383,3 +383,109 @@ test(
     );
   }
 );
+
+test("stop during hello detaches the old daemon even when a new session immediately starts", async () => {
+  const commands = [];
+  const client = new DesktopAgentClient({
+    binaryPath: "/mock/agent",
+    pidTracker: { write() {}, clear() {} },
+    spawnProcess: () =>
+      createMockDaemonChild({
+        onLine(msg, child) {
+          commands.push(msg);
+          child.stdout.write(JSON.stringify({ reqId: msg.reqId, ok: true }) + "\n");
+        },
+      }),
+  });
+  const opening = client.start({ fps: 2 });
+  const closing = client.stop();
+  const reopening = client.start({ fps: 0 });
+  assert.equal((await opening).reason, "stopped");
+  await closing;
+  assert.equal((await reopening).ok, true);
+  assert.equal(client.isRunning, true);
+  assert.deepEqual(
+    commands.map((msg) => msg.config.fps),
+    [0]
+  );
+  await client.stop();
+});
+
+test("Windows budgets long typing and waits for a timeout abort acknowledgement", async () => {
+  const client = new DesktopAgentClient({ platform: "windows", binaryPath: "/mock/agent" });
+  const budgets = [];
+  let confirm;
+  client._child = {};
+  client._running = true;
+  client.request = async (type, payload, timeout) => {
+    if (type === "abort_execution")
+      return new Promise((resolve) => {
+        confirm = resolve;
+      });
+    budgets.push(timeout);
+    return timeout === 1 ? { ok: false, reason: "request_timeout" } : { ok: true };
+  };
+  for (const submit of [true, false]) {
+    await client.executeStep({ step: { type: "type", text: "x".repeat(2000), submit } });
+  }
+  assert.ok(budgets.every((ms) => ms > 30000));
+  let settled = false;
+  const result = client.executeStep({ step: { type: "type", text: "hello" } }, 1).then((r) => {
+    settled = true;
+    return r;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false);
+  confirm({ ok: true });
+  assert.equal((await result).reason, "request_timeout");
+});
+
+test("Background rejects late frames and AX snapshots from a different app", async () => {
+  let complete;
+  const client = Object.assign(new EventEmitter(), {
+    isRunning: true,
+    isAvailable: () => true,
+    configure: async () => ({ ok: true }),
+    snapshot: () =>
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+    collectElements: async () => ({ ok: true, frontmostApp: "Outlook", elements: [] }),
+  });
+  const observer = new DesktopObserver({ client });
+  const pending = observer.getObservation({ forceFresh: true });
+  await observer.configure({ scopedApp: "Notepad" });
+  const frame = { jpegBase64: "private", frontmostApp: "Outlook", elements: [] };
+  client.emit("frame", frame);
+  complete({ ok: true, frame });
+  assert.equal((await pending).ok, false);
+  assert.equal(observer.frames.latest(), null);
+  assert.equal(observer.elements.latest(), null);
+  client.snapshot = async () => ({ ok: false, reason: "screen_recording_permission_required" });
+  assert.equal((await observer.getObservation()).ok, false);
+  assert.equal(observer.elements.latest(), null);
+});
+
+test("fresh safe accessibility-only results release secure input without reviving old approvals", async () => {
+  const client = Object.assign(new EventEmitter(), {
+    isRunning: true,
+    isAvailable: () => true,
+    snapshot: async () => ({ ok: false, reason: "screen_recording_permission_required" }),
+    collectElements: async () => ({ ok: false, held: true, reason: "secure_input" }),
+  });
+  const observer = new DesktopObserver({ client });
+  const before = observer.holdGeneration;
+  assert.equal((await observer.getObservation()).held, true);
+  client.collectElements = async () => ({ ok: true, elements: [], frontmostPid: 17 });
+  const fresh = await observer.getObservation();
+  assert.equal(fresh.frontmostPid, 17);
+  assert.equal(fresh.held, false);
+  assert.equal(observer.isGenerationCurrent(before), false);
+  assert.equal(observer.isGenerationCurrent(fresh.holdGeneration), true);
+  client.collectElements = async () => {
+    client.emit("frames_held", { reason: "secure_input" });
+    return { ok: true, elements: [] };
+  };
+  assert.equal((await observer.getObservation()).ok, false);
+  assert.equal(observer.framesHeld, true);
+});

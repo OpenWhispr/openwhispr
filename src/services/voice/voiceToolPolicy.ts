@@ -11,8 +11,7 @@ const GUARDED_WRITES = new Set([
   "open_desktop_target",
   "desktop_action",
 ]);
-// A failed write changed nothing, so one retry can't duplicate anything; a
-// second failure ends it so a failing tool can't loop.
+// Allow one retry for failed writes that did not already complete any steps.
 const MAX_RUNS_AFTER_FAILURE = 2;
 const DESKTOP_READ_ONLY_ACTIONS = new Set(["observe", "inspect", "list_routines"]);
 
@@ -87,6 +86,19 @@ function guardRepeats(tool: ToolDefinition): ToolDefinition {
           displayText: error.message,
         }));
       } while (calls.get(key) !== earlier);
+      // A desktop plan can stop after an approved step. Replaying the plan would
+      // issue that step again, including irreversible actions such as submitting.
+      if (
+        tool.name === "desktop_action" &&
+        !first.success &&
+        first.data &&
+        typeof first.data === "object" &&
+        "completedSteps" in first.data &&
+        typeof first.data.completedSteps === "number" &&
+        first.data.completedSteps > 0
+      ) {
+        return first;
+      }
       if (!first.success && earlier.runs < MAX_RUNS_AFTER_FAILURE) {
         return run(key, () => tool.execute(args, context), earlier.runs + 1);
       }

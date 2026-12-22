@@ -216,6 +216,7 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
   const { useVoiceCall } = require("../../src/components/agent/useVoiceCall.ts");
 
   const sentLiveChunks = [];
+  const stoppedSessions = [];
   const liveListeners = new Set();
   let replyDroppedCount = 0;
   let liveSessionResult = { ok: true, sessionId: 41, connected: true, mode: "control" };
@@ -237,7 +238,10 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
     },
     desktopAgent: {
       startLiveSession: async () => liveSessionResult,
-      stopLiveSession: async () => ({ ok: true }),
+      stopLiveSession: async ({ sessionId }) => {
+        stoppedSessions.push(sessionId);
+        return { ok: true };
+      },
       sendLiveAudio: async (payload) => {
         sentLiveChunks.push(payload);
         return { ok: true, rotationDue: false };
@@ -279,6 +283,7 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
   assert.equal(started, true);
   assert.equal(latestHook.session, "active");
 
+  assert.deepEqual(latestHook.liveRequest, { mode: "control" });
   const port = audioStats.workletPorts[audioStats.workletPorts.length - 1];
   const frameA = new Float32Array(512).fill(0.25);
   const frameB = new Float32Array(512).fill(-0.25);
@@ -291,6 +296,28 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
   });
   assert.equal(sentLiveChunks.length, 1);
   assert.equal(pcm16Base64ToFloat32(sentLiveChunks[0].pcmBase64).length, 1024);
+
+  // Muting drops a half packet. A queued callback from the old microphone
+  // must never complete a packet on the new one.
+  const staleFrame = port.onmessage;
+  await act(async () => {
+    staleFrame({ data: frameA });
+    await latestHook.setMicMuted(true);
+    staleFrame({ data: frameB });
+    await latestHook.setMicMuted(false);
+    staleFrame({ data: frameB });
+  });
+  const newPort = audioStats.workletPorts.at(-1);
+  assert.notEqual(newPort, port);
+  newPort.onmessage({ data: frameB });
+  assert.equal(sentLiveChunks.length, 1);
+  newPort.onmessage({ data: frameB });
+  assert.equal(sentLiveChunks.length, 2);
+  latestHook.setInputHeld(true);
+  newPort.onmessage({ data: frameA });
+  newPort.onmessage({ data: frameB });
+  assert.equal(sentLiveChunks.length, 2);
+  latestHook.setInputHeld(false);
 
   const serverPcm = float32FramesToPcm16Base64([new Float32Array(480).fill(0.2)]);
   await act(async () => {
@@ -353,6 +380,7 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
   });
   assert.equal(started, true);
   assert.equal(localVoiceStarted, 1);
+  assert.equal(latestHook.liveRequest, null);
   assert.equal(latestHook.session, "active");
   await act(async () => {
     await latestHook.end();
@@ -379,6 +407,36 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
     assert.equal(res, false);
   });
   assert.equal(audioStats.closedInteractiveContexts, audioStats.createdInteractiveContexts);
+
+  // Cancel a pending handshake immediately. A late success cleans up by ID,
+  // without starting a microphone or falling back to an ordinary call.
+  let connected;
+  liveSessionResult = new Promise((resolve) => {
+    connected = resolve;
+  });
+  await act(async () => {
+    startPromise = latestHook.start({ liveMultimodal: { mode: "control" } });
+  });
+  assert.ok(latestHook.liveRequest);
+  await act(async () => latestHook.end());
+  assert.equal(stoppedSessions.at(-1), null);
+  assert.equal(latestHook.liveRequest, null);
+  await act(async () => {
+    connected({ ok: true, sessionId: 91 });
+    assert.equal(await startPromise, false);
+  });
+  assert.equal(stoppedSessions.at(-1), 91);
+  assert.equal(localVoiceStarted, 1);
+  assert.equal(latestHook.session, "off");
+
+  for (const reason of ["live_disabled", "session_cancelled", "mode_changed"]) {
+    liveSessionResult = { ok: false, reason };
+    await act(async () => {
+      assert.equal(await latestHook.start({ liveMultimodal: { mode: "control" } }), false);
+    });
+    assert.equal(latestHook.liveRequest, null);
+    assert.equal(localVoiceStarted, 1, reason);
+  }
 });
 
 test("DesktopModeSelector renders Saved routines with 1-click Run and Delete actions", async (t) => {

@@ -186,6 +186,7 @@ test("DesktopModeSelector switches modes, shows macOS permission buttons, locks 
   const { createRoot } = require("react-dom/client");
 
   let setModeCalls = [];
+  const notices = [];
   let openAxCalls = 0;
   let openScreenCalls = 0;
 
@@ -207,6 +208,16 @@ test("DesktopModeSelector switches modes, shows macOS permission buttons, locks 
     },
     desktopAgent: {
       getMode: async () => ({ mode: "guide", scopedApp: null }),
+      listRoutines: async () => ({
+        ok: true,
+        routines: [{ id: "daily", name: "Daily", parameters: [] }],
+      }),
+      replayRoutine: async () => ({
+        ok: false,
+        pendingApproval: { approvalId: "confirm" },
+        remainingSteps: 1,
+      }),
+      waitForApproval: async () => ({ ok: true, status: "approved" }),
       setMode: async (req) => {
         setModeCalls.push(req);
         return { ok: true, mode: req.mode, scopedApp: req.scopedApp ?? null };
@@ -257,7 +268,11 @@ test("DesktopModeSelector switches modes, shows macOS permission buttons, locks 
   root = createRoot(host);
 
   await act(async () => {
-    root.render(React.createElement(selectorMod.DesktopModeSelector));
+    root.render(
+      React.createElement(selectorMod.DesktopModeSelector, {
+        onRoutineNotice: (notice) => notices.push(notice),
+      })
+    );
   });
   await act(async () => {});
 
@@ -318,4 +333,20 @@ test("DesktopModeSelector switches modes, shows macOS permission buttons, locks 
   assert.equal(modeStoreMod.useDesktopModeStore.getState().scopedApp, "Notes");
   assert.match(trigger.textContent, /Background · Notes/);
   assert.deepEqual(setModeCalls.at(-1), { mode: "background", scopedApp: "Notes" });
+
+  for (const key of ["desktopRoutineIncomplete", "desktopRoutineFailed"]) {
+    await act(async () => {
+      trigger.dispatchEvent(
+        new happyWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    await act(async () => {
+      happyWindow.document.body.querySelector('[data-run-routine="daily"]').click();
+    });
+    assert.equal(notices.at(-1), "agentWindow." + key);
+    happyWindow.electronAPI.desktopAgent.replayRoutine = async () => ({
+      ok: false,
+      status: "routine_storage_error",
+    });
+  }
 });

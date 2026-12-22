@@ -250,3 +250,30 @@ test("onboarding demo screen capture targets the visible onboarding panel withou
     delete target.windowManager.isOnboardingDemoActive;
   }
 });
+
+test("Control uses the press target or cursor display and never substitutes a cached frame", async () => {
+  const bounds = { x: 2000, y: 50, width: 800, height: 500 };
+  const displays = [];
+  const request = handlers.get("capture-screen-context");
+  target.windowManager.controlPanelWindow = null;
+  target.textEditMonitor = {
+    lastTargetPid: 42,
+    getTargetWindowBounds: (pid) => (pid === 42 ? bounds : null),
+  };
+  target.desktopAgent = {
+    guideOverlay: { mode: "control", scopedApp: null },
+    observer: {
+      client: { isRunning: true },
+      getObservation: async () => ({ ok: true, frame: { jpegBase64: "other-monitor" } }),
+    },
+  };
+  capture = async (display) => {
+    displays.push(display);
+    return { data: "right-monitor", mediaType: "image/jpeg" };
+  };
+  assert.equal((await request(event(sender(13)))).data, "right-monitor");
+  assert.equal((await request(event(sender(13)), { atCursor: true })).data, "right-monitor");
+  target.desktopAgent.guideOverlay = { mode: "background", scopedApp: "Notes" };
+  assert.equal(await request(event(sender(13))), null);
+  assert.deepEqual(displays, [bounds, null]);
+});

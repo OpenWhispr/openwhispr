@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AudioLines } from "../icons";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
+import type { InstantEvaluateResult } from "../../types/desktopAgent";
 import { cn } from "../lib/utils";
 import { BrandMarkIcon } from "../dictation/BrandMarkIcon";
 import AssistantNoteUndoListener from "../notes/AssistantNoteUndoListener";
@@ -13,7 +16,9 @@ import {
 import {
   isAgentAllowed,
   isDesktopControlAllowed,
+  isLlmSelectionAllowed,
   isScreenContextAllowed,
+  isTranscriptionSelectionAllowed,
 } from "../../stores/policyRules";
 import {
   getSettings,
@@ -103,6 +108,7 @@ import {
   isSpokenLanguage,
   onScreenLine,
   openedTargetLine,
+  previewInstantActionLine,
   type SpokenLanguage,
 } from "../../services/voice/voiceLines";
 import { VoicePill, type VoiceCallStatus } from "./VoicePill";
@@ -248,6 +254,17 @@ function replyToCard(card: PendingCard, text: string, take: ReplyTake): boolean 
   return true;
 }
 
+function instantOutcome(instant: Extract<InstantEvaluateResult, { matched: true }>) {
+  if (instant.executed) return "executed";
+  if (
+    instant.executionReason === "preview" &&
+    (instant.action.kind !== "open" || instant.resolvedTarget)
+  ) {
+    return "preview";
+  }
+  return null;
+}
+
 async function captureRequestScreen(): Promise<ChatImageAttachment | null> {
   const settings = getSettings();
   if (!settings.voiceAgentScreenContext || !isScreenContextAllowed(usePolicyStore.getState()))
@@ -353,6 +370,43 @@ export default function AgentWindow() {
 
   const canSelectRegion =
     agentAllowed && screenContextAllowed && screenCaptureSupported && !refusal;
+  const { mode, scopedApp, hydrated } = useDesktopModeStore();
+  const geminiAllowed = usePolicyStore((policy) => {
+    const gemini = { mode: "providers", provider: "gemini" } as const;
+    return (
+      !policy.localOnly &&
+      (policy.status === "managed" || policy.status === "unmanaged") &&
+      isLlmSelectionAllowed(policy, gemini) &&
+      isTranscriptionSelectionAllowed(policy, gemini)
+    );
+  });
+  const geminiConfigured = useSettingsStore((settings) => {
+    if (
+      !settings.voiceAgentScreenContext ||
+      !settings.geminiApiKey?.trim() ||
+      settings.useDictationAgentVisionModel ||
+      !settings.useDictationAgent ||
+      settings.dictationAgentMode !== "providers" ||
+      settings.dictationAgentProvider !== "gemini"
+    )
+      return false;
+    const { config } = resolveChatStreamingInference(settings, {
+      inferenceScope: "dictationAgent",
+    });
+    return (
+      config.scope === "dictationAgent" &&
+      config.mode === "providers" &&
+      config.provider === "gemini"
+    );
+  });
+  const liveEligible =
+    canSelectRegion &&
+    desktopControlAllowed &&
+    geminiAllowed &&
+    geminiConfigured &&
+    hydrated &&
+    mode !== "assist" &&
+    Boolean(window.electronAPI?.desktopAgent?.startLiveSession);
   const getActiveCaptureId = useCallback(
     () =>
       chatBusyRef.current
@@ -835,17 +889,16 @@ export default function AgentWindow() {
               busyRef.current = chatBusyRef.current;
               return saved;
             }
-            const handledInstant =
-              instant.executed ||
-              (instant.executionReason === "preview" &&
-                (instant.action.kind !== "open" || Boolean(instant.resolvedTarget)));
-            if (handledInstant) {
+            const outcome = instantOutcome(instant);
+            if (outcome) {
               const replyText =
-                instant.action.kind === "open"
-                  ? t("agentWindow.openedTarget", {
-                      target: instant.resolvedTarget?.displayName || instant.action.target,
-                    })
-                  : t("agentWindow.completedInstantAction");
+                outcome === "preview"
+                  ? t("agentWindow.previewInstantAction")
+                  : instant.action.kind === "open"
+                    ? t("agentWindow.openedTarget", {
+                        target: instant.resolvedTarget?.displayName || instant.action.target,
+                      })
+                    : t("agentWindow.completedInstantAction");
               dispatch({
                 type: "submitted",
                 typed,
@@ -1239,20 +1292,19 @@ export default function AgentWindow() {
             return;
           }
 
-          const handledInstant =
-            instant.executed ||
-            (instant.executionReason === "preview" &&
-              (instant.action.kind !== "open" || Boolean(instant.resolvedTarget)));
-          if (handledInstant) {
+          const outcome = instantOutcome(instant);
+          if (outcome) {
             releaseCapture(caretSessionId);
             caretDeliveryRef.current = null;
             const spokenReply =
-              instant.action.kind === "open"
-                ? openedTargetLine(
-                    instant.resolvedTarget?.displayName || instant.action.target,
-                    spokenLang
-                  )
-                : completedInstantActionLine(spokenLang);
+              outcome === "preview"
+                ? previewInstantActionLine(spokenLang)
+                : instant.action.kind === "open"
+                  ? openedTargetLine(
+                      instant.resolvedTarget?.displayName || instant.action.target,
+                      spokenLang
+                    )
+                  : completedInstantActionLine(spokenLang);
             dispatch({
               type: "submitted",
               typed: false,
@@ -1265,10 +1317,12 @@ export default function AgentWindow() {
               speech.onEnd(isCurrent() ? "refused" : "stopped");
               return;
             }
-            speech.onWriteRun?.(
-              instant.action.kind === "open" ? "open_desktop_target" : "desktop_action",
-              true
-            );
+            if (outcome === "executed") {
+              speech.onWriteRun?.(
+                instant.action.kind === "open" ? "open_desktop_target" : "desktop_action",
+                true
+              );
+            }
             speech.onText(spokenReply);
             speech.onEnd("complete");
             return;
@@ -1523,40 +1577,60 @@ export default function AgentWindow() {
   // the take lets go of the microphone, reading the caret itself at each turn.
   // What the press read (another app's selection, a screenshot) stays for its first request.
   const [callAfterTake, setCallAfterTake] = useState(false);
-  const startCall = useCallback(async () => {
-    if (refuseIfRestricted()) return;
-    if (
-      (stateRef.current.call && !stateRef.current.call.stopped) ||
-      callSession !== "off" ||
-      transcribing
-    )
-      return;
-    openedByTakeRef.current = false;
-    if (listening) {
-      pressRef.current += 1;
-      cancelCaretDelivery();
-      if (!stateRef.current.selectedContext) {
-        dispatch({ type: "setAttachment", attachment: null });
+  const offerLive =
+    liveEligible &&
+    !state.attachment?.manual &&
+    !state.selectedContext &&
+    !busy &&
+    !pendingCard &&
+    !desktopApprovalPending &&
+    !listening &&
+    !transcribing &&
+    !callActive &&
+    callSession === "off";
+  const startCall = useCallback(
+    async (live = false) => {
+      if (live && !offerLive) return;
+      if (refuseIfRestricted()) return;
+      if (
+        (stateRef.current.call && !stateRef.current.call.stopped) ||
+        callSession !== "off" ||
+        transcribing
+      )
+        return;
+      openedByTakeRef.current = false;
+      if (listening) {
+        pressRef.current += 1;
+        cancelCaretDelivery();
+        if (!stateRef.current.selectedContext) {
+          dispatch({ type: "setAttachment", attachment: null });
+        }
+        cancelTake();
+        setCallAfterTake(true);
+        return;
       }
-      cancelTake();
-      setCallAfterTake(true);
-      return;
-    }
-    stopReading();
-    setCallEnter(agentPillRef.current?.getBoundingClientRect().width || null);
-    dispatch({ type: "startCall" });
-    await voiceCall.start();
-  }, [
-    callSession,
-    cancelCaretDelivery,
-    cancelTake,
-    dispatch,
-    listening,
-    refuseIfRestricted,
-    stopReading,
-    transcribing,
-    voiceCall,
-  ]);
+      stopReading();
+      setCallEnter(agentPillRef.current?.getBoundingClientRect().width || null);
+      dispatch({ type: "startCall" });
+      // Only this explicit gesture can rearm desktop control after an emergency stop.
+      if (live) void window.electronAPI?.desktopAgent?.resetKillswitch?.().catch(() => {});
+      await voiceCall.start(live ? { liveMultimodal: { mode, scopedApp } } : undefined);
+    },
+    [
+      offerLive,
+      mode,
+      scopedApp,
+      callSession,
+      cancelCaretDelivery,
+      cancelTake,
+      dispatch,
+      listening,
+      refuseIfRestricted,
+      stopReading,
+      transcribing,
+      voiceCall,
+    ]
+  );
   useEffect(() => {
     if (!callAfterTake || listening || transcribing) return;
     setCallAfterTake(false);
@@ -1605,6 +1679,20 @@ export default function AgentWindow() {
     void endVoiceCall();
     dispatch({ type: "endCall" });
   }, [cancelCaretDelivery, cancelTurn, cancelVoiceModelDownload, dispatch, endVoiceCall]);
+
+  // Consent is for one call with the selected mode, app scope and provider only.
+  const liveRequest = voiceCall.liveRequest;
+  useEffect(() => {
+    if (
+      liveRequest &&
+      (!liveEligible ||
+        hasSecretCard ||
+        liveRequest.mode !== mode ||
+        liveRequest.scopedApp !== scopedApp)
+    ) {
+      endCall();
+    }
+  }, [endCall, hasSecretCard, liveEligible, liveRequest, mode, scopedApp]);
 
   // The organization turned the assistant off mid-call: the call ends and says
   // why. A policy still loading (a refetch) leaves it running.
@@ -2117,11 +2205,15 @@ export default function AgentWindow() {
     clearDesktopApprovals();
     void window.electronAPI?.desktopAgent?.clearGuide?.().catch(() => {});
     if (!desktopEngaged) return;
+    if (voiceCallRef.current.liveRequest) {
+      endCall();
+      return;
+    }
     stopCallReply();
     if (chatBusyRef.current) cancelTurn();
     if (selectionEditRef.current || listening || transcribing) dropTake();
     cancelCaretDelivery();
-  }, [cancelCaretDelivery, cancelTurn, dropTake, listening, stopCallReply, transcribing]);
+  }, [cancelCaretDelivery, cancelTurn, dropTake, endCall, listening, stopCallReply, transcribing]);
 
   const handleHumanTakeover = useCallback(() => {
     stopCallReply();
@@ -2680,6 +2772,7 @@ export default function AgentWindow() {
   const voicePill = (inModal: boolean) => (
     <VoicePill
       status={callStatus}
+      geminiLive={Boolean(liveRequest)}
       notice={(callActive && callSession === "active") || state.call?.stopped ? notice : null}
       readLevel={voiceCall.readLevel}
       waveformActive={
@@ -2762,7 +2855,37 @@ export default function AgentWindow() {
             onNewChat={newChat}
             onSelectChat={switchChat}
             onCollapse={minimizeCall}
-            headerExtra={desktopControlAllowed ? <DesktopModeSelector /> : undefined}
+            headerExtra={
+              desktopControlAllowed ? (
+                <>
+                  <DesktopModeSelector
+                    onRoutineNotice={(notice) => dispatch({ type: "notice", notice })}
+                  />
+                  {offerLive && (
+                    <Popover>
+                      <PopoverTrigger
+                        type="button"
+                        title="Gemini Live"
+                        aria-label="Gemini Live"
+                        className="flex size-7 shrink-0 items-center justify-center rounded-full text-secondary hover:bg-surface-secondary hover:text-primary focus-visible:ring-1 focus-visible:ring-focus"
+                      >
+                        <AudioLines size={15} />
+                      </PopoverTrigger>
+                      <PopoverContent align="end" className="w-72 space-y-3 p-3 text-sm">
+                        <p>{t("agentWindow.geminiLiveConsent")}</p>
+                        <button
+                          type="button"
+                          className="w-full rounded-md bg-brand-solid px-3 py-1.5 font-medium text-white"
+                          onClick={() => void startCall(true)}
+                        >
+                          {t("agentWindow.startGeminiLive")}
+                        </button>
+                      </PopoverContent>
+                    </Popover>
+                  )}
+                </>
+              ) : undefined
+            }
             callPanel={callPanel}
             footer={
               state.call ? (

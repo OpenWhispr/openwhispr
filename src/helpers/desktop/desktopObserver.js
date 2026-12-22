@@ -320,6 +320,7 @@ class DesktopObserver extends EventEmitter {
     this.busyGate = new BusyRegionGate();
     this.now = now;
 
+    this._scopeRevision = 0;
     this.holdGeneration = 0;
     this.framesHeld = false;
     this.holdReason = null;
@@ -357,7 +358,8 @@ class DesktopObserver extends EventEmitter {
   }
 
   _ingestElements(msg) {
-    if (!msg || !Array.isArray(msg.elements)) return null;
+    if (!msg || !Array.isArray(msg.elements) || (msg.scopedApp || null) !== this._config.scopedApp)
+      return null;
     const stored = this.elements.push({
       snapshotId: msg.snapshotId || `e-${this.now()}`,
       capturedAt: typeof msg.capturedAt === "number" ? msg.capturedAt : this.now(),
@@ -390,6 +392,8 @@ class DesktopObserver extends EventEmitter {
       return null;
     }
 
+    // The old configuration can still have frames in flight when a scope changes.
+    if ((msg.scopedApp || null) !== this._config.scopedApp) return null;
     const leakCheck = this.leakGuard.verifyFrame(msg);
     if (!leakCheck.ok) {
       this._ingestHold({ reason: leakCheck.reason });
@@ -399,6 +403,7 @@ class DesktopObserver extends EventEmitter {
 
     if (Array.isArray(msg.elements)) {
       this._ingestElements({
+        scopedApp: msg.scopedApp,
         snapshotId: msg.elementSnapshotId,
         capturedAt: msg.capturedAt,
         frontmostPid: msg.frontmostPid,
@@ -461,38 +466,36 @@ class DesktopObserver extends EventEmitter {
     return !this.framesHeld && generation === this.holdGeneration;
   }
 
-  async start(options = {}) {
+  _invalidateScope() {
+    this._scopeRevision += 1;
+    this.holdGeneration += 1;
+    this.frames.clear();
+    this.elements.clear();
+    this.busyGate.reset();
+    this.leakGuard.reset();
+  }
+
+  _updateConfig(options) {
     const nextConfig = { ...this._config, ...options };
-    if (nextConfig.scopedApp !== this._config.scopedApp) {
-      this.leakGuard.reset();
-      this.frames.clear();
-      this.elements.clear();
-    }
+    if (nextConfig.scopedApp !== this._config.scopedApp) this._invalidateScope();
     this._config = nextConfig;
-    return this.client.start(this._config);
+    return nextConfig;
+  }
+
+  async start(options = {}) {
+    return this.client.start(this._updateConfig(options));
   }
 
   async configure(options = {}) {
-    const nextConfig = { ...this._config, ...options };
-    if (nextConfig.scopedApp !== this._config.scopedApp) {
-      this.leakGuard.reset();
-      this.frames.clear();
-      this.elements.clear();
-    }
-    this._config = nextConfig;
-    return this.client.configure(this._config);
+    return this.client.configure(this._updateConfig(options));
   }
 
   async stop() {
-    const res = await this.client.stop();
+    this._invalidateScope();
     this.framesHeld = false;
     this.holdReason = null;
-    this.frames.clear();
-    this.elements.clear();
-    this._config.scopedApp = null;
-    this.busyGate.reset();
-    this.leakGuard.reset();
-    return res;
+    this._config = { ...this._config, scopedApp: null, fps: 0 };
+    return this.client.stop();
   }
 
   /**
@@ -501,8 +504,15 @@ class DesktopObserver extends EventEmitter {
    */
   async getObservation({ maxAgeMs = 1500, forceFresh = false, scopedApp = undefined } = {}) {
     if (scopedApp !== undefined && scopedApp !== this._config.scopedApp) {
-      await this.configure({ scopedApp });
+      const configured = await this.configure({ scopedApp });
+      if (!configured.ok) return configured;
+      if (this._config.scopedApp !== scopedApp) return { ok: false, reason: "scope_changed" };
     }
+
+    const revision = this._scopeRevision;
+    const generation = this.holdGeneration;
+    const stale = () => revision !== this._scopeRevision || generation !== this.holdGeneration;
+    const changed = { ok: false, reason: "observation_invalidated" };
 
     const currentNow = this.now();
     if (!forceFresh && !this.framesHeld) {
@@ -522,6 +532,7 @@ class DesktopObserver extends EventEmitter {
     if (!this.client.isRunning) {
       const started = await this.start(scopedApp !== undefined ? { scopedApp } : {});
       if (!started.ok) return started;
+      if (stale()) return changed;
     }
 
     const snapReply = await this.client.snapshot({
@@ -530,6 +541,7 @@ class DesktopObserver extends EventEmitter {
       includeElements: this._config.includeElements,
     });
 
+    if (stale()) return changed;
     if (!snapReply?.ok) {
       if (snapReply?.held) {
         this._ingestHold({ reason: snapReply.reason || "secure_input" });
@@ -545,6 +557,7 @@ class DesktopObserver extends EventEmitter {
         typeof this.client.collectElements === "function"
       ) {
         const elReply = await this.client.collectElements().catch(() => null);
+        if (stale()) return changed;
         if (elReply?.held) {
           this._ingestHold({ reason: elReply.reason || "secure_input" });
           return {
@@ -555,7 +568,11 @@ class DesktopObserver extends EventEmitter {
           };
         }
         if (elReply?.ok && Array.isArray(elReply.elements)) {
-          this._ingestElements(elReply);
+          if (!this._ingestElements(elReply)) return changed;
+          if (this.framesHeld && this.holdReason === "secure_input") {
+            this.framesHeld = false;
+            this.holdReason = null;
+          }
           return {
             ...this._formatObservationResult(null, this.elements.latest()),
             ok: true,
@@ -589,6 +606,7 @@ class DesktopObserver extends EventEmitter {
       frame: frame || null,
       elements: elementSnapshot?.elements || [],
       elementSummary: elementSnapshot ? formatElementSummary(elementSnapshot) : "",
+      frontmostPid: elementSnapshot?.frontmostPid ?? null,
       frontmostApp: elementSnapshot?.frontmostApp || null,
       frontmostBundleId: elementSnapshot?.frontmostBundleId || null,
       windowTitle: elementSnapshot?.windowTitle || null,

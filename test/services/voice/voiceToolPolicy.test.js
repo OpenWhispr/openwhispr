@@ -162,3 +162,17 @@ test("identical writes running at once share one retry of a failed first run", a
   assert.deepEqual(results[1], created);
   assert.equal(results[2].data.notRunAgain, true);
 });
+
+test("a repeated voice request never resubmits the approved part of a desktop routine", async () => {
+  const partial = {
+    success: false,
+    data: { reason: "partial_completion", completedSteps: 1, firstUnexecutedStep: 2 },
+    displayText: "Stopped after approving step 1.",
+  };
+  const { calls, tool } = countingTool("desktop_action", [partial]);
+  const desktop = registryWith(tool).get("desktop_action");
+  const request = { action: "replay_routine", routineName: "Submit and move" };
+  assert.deepEqual(await desktop.execute(request), partial);
+  assert.deepEqual(await desktop.execute(request), partial);
+  assert.equal(calls.length, 1);
+});

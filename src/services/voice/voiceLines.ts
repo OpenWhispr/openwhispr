@@ -3,6 +3,7 @@
 // isn't a UI locale, so these lines live here rather than in the locale files.
 // The Hindi lines avoid first-person verbs, which would mark the speaker's gender.
 
+import { isVoiceStopCommand } from "../../helpers/desktop/voiceStop.mjs";
 import type { InteractionQuestion } from "../../types/agentInteractions";
 import type { SpokenLanguage } from "./types";
 
@@ -15,6 +16,7 @@ interface VoiceLines {
   stillWorking: string;
   /** Spoken when an instant desktop command finishes immediately. */
   done: string;
+  preview: string;
   /** Spoken after a reply cut short for speech; the transcript has all of it. */
   moreInChat: string;
   /** Spoken when a card waits on the user that speech can't answer (a connection, a key). */
@@ -37,6 +39,7 @@ const LINES: Record<SpokenLanguage, VoiceLines> = {
     },
     stillWorking: "Almost there.",
     done: "Done.",
+    preview: "Preview only. Nothing changed.",
     moreInChat: "The rest is in the chat.",
     onScreen: "It's on your screen.",
     onScreenToSend: "It's on your screen. Review it, then press Send.",
@@ -53,6 +56,7 @@ const LINES: Record<SpokenLanguage, VoiceLines> = {
     },
     stillWorking: "बस हो रहा है।",
     done: "हो गया।",
+    preview: "सिर्फ़ पूर्वावलोकन है। कोई बदलाव नहीं हुआ।",
     moreInChat: "बाकी जवाब चैट में है।",
     onScreen: "यह आपकी स्क्रीन पर है।",
     onScreenToSend: "यह आपकी स्क्रीन पर है। देखकर सेंड दबाइए।",
@@ -69,6 +73,7 @@ const LINES: Record<SpokenLanguage, VoiceLines> = {
     },
     stillWorking: "Ya casi.",
     done: "Listo.",
+    preview: "Solo vista previa. No se hizo ningún cambio.",
     moreInChat: "El resto está en el chat.",
     onScreen: "Está en tu pantalla.",
     onScreenToSend: "Está en tu pantalla. Revísalo y haz clic en Enviar.",
@@ -85,6 +90,7 @@ const LINES: Record<SpokenLanguage, VoiceLines> = {
     },
     stillWorking: "Presque fini.",
     done: "C'est fait.",
+    preview: "Aperçu uniquement. Aucun changement effectué.",
     moreInChat: "La suite est dans le chat.",
     onScreen: "C'est à l'écran.",
     onScreenToSend: "C'est à l'écran. Vérifiez-le, puis cliquez sur Envoyer.",
@@ -101,6 +107,7 @@ const LINES: Record<SpokenLanguage, VoiceLines> = {
     },
     stillWorking: "Fast fertig.",
     done: "Erledigt.",
+    preview: "Nur Vorschau. Es wurde nichts geändert.",
     moreInChat: "Der Rest steht im Chat.",
     onScreen: "Es ist auf deinem Bildschirm.",
     onScreenToSend: "Es ist auf deinem Bildschirm. Prüf es und klick dann auf Senden.",
@@ -171,6 +178,10 @@ export function openedTargetLine(target: string, language: SpokenLanguage): stri
     default:
       return `Opened ${target}.`;
   }
+}
+
+export function previewInstantActionLine(language: SpokenLanguage): string {
+  return LINES[language]?.preview ?? LINES.en.preview;
 }
 
 export function completedInstantActionLine(language: SpokenLanguage): string {
@@ -274,6 +285,17 @@ export function interruptionKind(text: string): "ignore" | "stop" | "request" {
   if (TWO_WORD_BACKCHANNELS.has(words.join("-"))) return "ignore";
   if (words.length >= 2) return "request";
   return words.length === 1 && STOP_WORDS.has(words[0]) ? "stop" : "ignore";
+}
+
+/** During a pause, only an explicit button target can turn a stop word into an argument. */
+export function danglingInterruptionKind(previous: string, text: string) {
+  if (isVocalBackchannel(text)) return "ignore";
+  if (
+    /^\s*(?:please\s+)?(?:click|tap|press)(?:\s+on)?(?:\s+the)?[.?!…\s]*$/iu.test(previous) &&
+    /^\s*(?:cancel|no)[.?!…\s]*$/iu.test(text)
+  )
+    return "request";
+  return isVoiceStopCommand(text) || interruptionKind(text) === "stop" ? "stop" : "request";
 }
 
 const WORDS: Record<Exclude<SpokenLanguage, "hi">, ReadonlySet<string>> = {

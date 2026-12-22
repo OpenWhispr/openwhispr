@@ -61,7 +61,13 @@ interface RunningAppOption {
  * mode to a specific running app, and grant macOS Accessibility / Screen Recording
  * permissions in one click when needed.
  */
-export function DesktopModeSelector(): ReactElement {
+export function DesktopModeSelector({
+  onRoutineNotice,
+}: {
+  onRoutineNotice?: (
+    notice: "agentWindow.desktopRoutineIncomplete" | "agentWindow.desktopRoutineFailed"
+  ) => void;
+}): ReactElement {
   const { t } = useTranslation();
   const mode = useDesktopModeStore((s) => s.mode);
   const scopedApp = useDesktopModeStore((s) => s.scopedApp);
@@ -73,6 +79,33 @@ export function DesktopModeSelector(): ReactElement {
   const [missingScreenRecording, setMissingScreenRecording] = useState(false);
   const reqRef = useRef(0);
   const isMac = getCachedPlatform() === "darwin";
+
+  const replayRoutine = async (id: string) => {
+    const desktop = window.electronAPI?.desktopAgent;
+    const failed = () => onRoutineNotice?.("agentWindow.desktopRoutineFailed");
+    try {
+      // Dispatch both from this gesture. Waiting for reset before dispatching
+      // could enqueue new work after Stop or after the window closes.
+      void desktop?.resetKillswitch?.().catch(() => {});
+      const result = await desktop?.replayRoutine?.({
+        idOrName: id,
+        mode,
+        ...(scopedApp ? { scopedApp } : {}),
+      });
+      if (result?.pendingApproval) {
+        const resolution = await desktop?.waitForApproval?.({
+          approvalId: result.pendingApproval.approvalId,
+        });
+        if (resolution?.status === "cancelled") return;
+        if (!resolution?.ok) return failed();
+        if (result.remainingSteps) onRoutineNotice?.("agentWindow.desktopRoutineIncomplete");
+      } else if (!result?.ok && result?.status !== "stopped" && result?.status !== "aborted") {
+        failed();
+      }
+    } catch {
+      failed();
+    }
+  };
 
   useEffect(() => {
     if (!hydrated) {
@@ -353,18 +386,7 @@ export function DesktopModeSelector(): ReactElement {
                           onClick={(e) => {
                             e.stopPropagation();
                             setOpen(false);
-                            const desktopApi = window.electronAPI?.desktopAgent;
-                            void desktopApi
-                              ?.resetKillswitch?.()
-                              .catch(() => null)
-                              .then(() =>
-                                desktopApi?.replayRoutine?.({
-                                  idOrName: routine.id,
-                                  mode,
-                                  ...(scopedApp ? { scopedApp } : {}),
-                                })
-                              )
-                              .catch(() => null);
+                            void replayRoutine(routine.id);
                           }}
                           className="flex h-6 w-6 items-center justify-center rounded text-secondary transition-colors hover:bg-surface-primary hover:text-primary"
                         >

@@ -6574,6 +6574,11 @@
       "remove": "Angehängten Screenshot entfernen"
     },
     "openedTarget": "{{target}} geöffnet.",
+    "previewInstantAction": "Nur Vorschau. Es wurde nichts geändert.",
+    "desktopRoutineIncomplete": "Die Routine wurde angehalten, bevor alle Schritte abgeschlossen waren.",
+    "desktopRoutineFailed": "Die Routine konnte nicht ausgeführt werden.",
+    "geminiLiveConsent": "Mikrofonton, Bildschirmbilder und Beschriftungen der Bedienelemente für diesen Anruf an Google Gemini senden? Stummschalten stoppt nur den Ton. Beende den Anruf, um die Freigabe zu stoppen. Ist Live nicht verfügbar, startet ein normaler Sprachanruf.",
+    "startGeminiLive": "Gemini Live starten",
     "completedInstantAction": "Erledigt.",
     "desktopPausedForUser": "Für deine Eingabe pausiert",
     "desktopApproval": {

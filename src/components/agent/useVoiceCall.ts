@@ -18,11 +18,11 @@ import {
   DANGLING_CLAUSE_HOLD_MS,
   FILLER_GRACE_MS,
   STILL_WORKING_FILLER_MS,
+  danglingInterruptionKind,
   detectSpokenLanguage,
   interruptionKind,
   isDanglingSpokenClause,
   isSpokenLanguage,
-  isVocalBackchannel,
   moreInChatLine,
   onScreenLine,
   preparedLines,
@@ -186,6 +186,7 @@ export function useVoiceCall({
   isSilentTool,
 }: UseVoiceCallOptions) {
   const [session, setSession] = useState<VoiceCallSession>("off");
+  const [liveRequest, setLiveRequest] = useState<DesktopLiveSessionStartRequest | null>(null);
   const [micMuted, setMicMutedState] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [failure, setFailure] = useState<VoiceCallStartFailure | null>(null);
@@ -783,6 +784,7 @@ export function useVoiceCall({
     liveUnsubRef.current = null;
     harnessRef.current = false;
     micMutedRef.current = false;
+    setLiveRequest(null);
     setMicMutedState(false);
     setSpeaking(false);
     setSession("off");
@@ -815,6 +817,7 @@ export function useVoiceCall({
     const mic = await startMicStream({
       deviceId: resolution?.device?.deviceId || null,
       onFrame: (frame) => {
+        if (!activeRef.current || micRef.current !== mic) return;
         // One diagnostic line ~2 s in: frames flow and the mic isn't silent.
         if (frames < 64) {
           frames += 1;
@@ -1027,35 +1030,31 @@ export function useVoiceCall({
           // or a stop; only more than that is a new request. However, when the
           // prior turn ended mid-clause with nothing spoken or acted yet, a
           // content word or button name ("Sound.", "Cancel.", "No.") completes it.
+          const priorTurn = turnRef.current;
           const canCompleteDangling =
             !replyHeardRef.current &&
             chunkIndexRef.current === 0 &&
-            turnRef.current !== null &&
-            turnRef.current.calledTools.length === 0 &&
-            turnRef.current.ranWrites.length === 0 &&
-            isDanglingSpokenClause(turnRef.current.transcript, getDanglingLangOption());
-          if (canCompleteDangling) {
-            if (isVocalBackchannel(event.text)) {
-              releaseHold();
-              return;
-            }
-          } else {
-            const kind = interruptionKind(event.text);
-            if (kind === "stop") {
-              dropAnswer("stopped");
-              return;
-            }
-            if (kind === "ignore") {
-              releaseHold();
-              return;
-            }
+            priorTurn !== null &&
+            priorTurn.calledTools.length === 0 &&
+            priorTurn.ranWrites.length === 0 &&
+            isDanglingSpokenClause(priorTurn.transcript, getDanglingLangOption());
+          const kind = canCompleteDangling
+            ? danglingInterruptionKind(priorTurn.transcript, event.text)
+            : interruptionKind(event.text);
+          if (kind === "stop") {
+            dropAnswer("stopped");
+            return;
+          }
+          if (kind === "ignore") {
+            releaseHold();
+            return;
           }
           if (
             !replyHeardRef.current &&
-            turnRef.current?.calledTools.length === 0 &&
-            turnRef.current?.ranWrites.length === 0
+            priorTurn?.calledTools.length === 0 &&
+            priorTurn.ranWrites.length === 0
           ) {
-            const rawPrior = turnRef.current.transcript;
+            const rawPrior = priorTurn.transcript;
             const cleanPrior = canCompleteDangling
               ? rawPrior.replace(/[.。]+$/u, "").trim() || rawPrior
               : rawPrior;
@@ -1236,6 +1235,7 @@ export function useVoiceCall({
       };
       const refuse = (refusal: VoiceCallStartFailure) => {
         logger.warn("Voice call not started", { reason: refusal.reason, harness }, "voice-call");
+        setLiveRequest(null);
         setFailure(refusal);
         activeRef.current = false;
         setSession("off");
@@ -1243,6 +1243,7 @@ export function useVoiceCall({
       };
       harnessRef.current = harness;
       setFailure(null);
+      setLiveRequest(liveMultimodal ?? null);
       setSession("starting");
       try {
         // The call holds the mic like a take does, so dictation can't start under it.
@@ -1260,12 +1261,13 @@ export function useVoiceCall({
         const language = harness ? "en" : settings.voiceCallLanguage;
 
         if (liveMultimodal && desktopApi) {
+          // End must cancel even a pending handshake, before a session ID exists.
+          liveMultimodalActiveRef.current = true;
           const liveRes = await desktopApi.startLiveSession(liveMultimodal).catch(() => null);
           liveOpened = Boolean(liveRes?.ok);
           liveSessionId = typeof liveRes?.sessionId === "number" ? liveRes.sessionId : null;
           if (isStale()) return abandon();
           if (liveRes?.ok) {
-            liveMultimodalActiveRef.current = true;
             liveSessionIdRef.current = liveSessionId;
             liveAssigned = true;
             liveServerTurnOpenRef.current = false;
@@ -1319,13 +1321,16 @@ export function useVoiceCall({
             }, SESSION_TICK_MS);
             return true;
           }
-          if (!api) {
+          liveMultimodalActiveRef.current = false;
+          setLiveRequest(null);
+          // A cancellation or policy refusal must never open a different microphone session.
+          if (!api || liveRes?.reason !== "live_connect_failed") {
             releaseVoiceState();
             return refuse({ ready: false, reason: "start-failed" });
           }
           logger.warn(
             "Live multimodal desktop session unavailable; falling back to local voice call",
-            { reason: liveRes?.reason ?? "live_connect_failed" },
+            { reason: liveRes.reason },
             "voice-call"
           );
         }
@@ -1556,6 +1561,7 @@ export function useVoiceCall({
   return useMemo(
     () => ({
       session,
+      liveRequest,
       micMuted,
       speaking,
       failure,
@@ -1576,6 +1582,7 @@ export function useVoiceCall({
       end,
       failure,
       harnessAvailable,
+      liveRequest,
       micMuted,
       readLevel,
       session,

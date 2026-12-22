@@ -6204,6 +6204,11 @@
       "remove": "移除已附加截图"
     },
     "openedTarget": "已打开 {{target}}。",
+    "previewInstantAction": "仅预览。未做任何更改。",
+    "desktopRoutineIncomplete": "例程在完成所有步骤之前已停止。",
+    "desktopRoutineFailed": "无法运行例程。",
+    "geminiLiveConsent": "在本次通话中向 Google Gemini 发送麦克风音频、屏幕图像和控件标签吗？静音只会停止发送音频。结束通话即可停止共享。如果 Live 不可用，将开始普通语音通话。",
+    "startGeminiLive": "启动 Gemini Live",
     "completedInstantAction": "已完成。",
     "desktopPausedForUser": "已因您的操作暂停",
     "desktopApproval": {

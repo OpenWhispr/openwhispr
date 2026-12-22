@@ -6,8 +6,12 @@ export const OPEN_DESKTOP_TARGET_TOOL = "open_desktop_target";
 
 export function createOpenDesktopTargetTool({
   isAllowed = () => true,
+  canSendScreenImage = () => true,
+  desktopSession = {},
 }: {
   isAllowed?: () => boolean;
+  canSendScreenImage?: () => boolean;
+  desktopSession?: { observationId?: string };
 } = {}): ToolDefinition {
   return {
     name: OPEN_DESKTOP_TARGET_TOOL,
@@ -65,98 +69,124 @@ export function createOpenDesktopTargetTool({
         args?.background === true && modeState.mode !== "preview" && modeState.mode !== "guide"
           ? "background"
           : modeState.mode;
-      await api.resetKillswitch?.().catch(() => null);
-      const response = await api.openTarget({
-        target: rawTarget,
-        mode,
-        scopedApp: modeState.scopedApp,
-      });
-      if (!response?.ok) {
-        const reason = response?.reason || "launch_failed";
-        if (reason === "confirmation_required") {
-          context?.onApprovalRequested?.();
-          const approvalId = response?.pendingApproval?.approvalId;
-          if (approvalId && api.waitForApproval) {
-            const onAbort = () => {
-              void api.cancelApproval?.({ approvalId }).catch(() => {});
-            };
-            context?.signal.addEventListener("abort", onAbort, { once: true });
-            try {
-              const resolved = await api.waitForApproval({ approvalId });
-              if (resolved?.status === "approved" && resolved.ok) {
-                return {
-                  success: true,
-                  data: { opened: rawTarget, approved: true },
-                  displayText: i18n.t("agentWindow.openedTarget", {
-                    target: rawTarget,
-                    defaultValue: `Opened ${rawTarget}.`,
-                  }),
-                };
+      const cancelled = {
+        success: false,
+        data: { reason: "aborted" },
+        displayText: "Desktop launch cancelled.",
+      };
+      if (context?.signal?.aborted) return cancelled;
+      const abortLaunch = () => {
+        void api.abortExecution?.({ reason: "turn_cancelled" }).catch(() => {});
+      };
+      desktopSession.observationId = undefined;
+      context?.signal?.addEventListener("abort", abortLaunch, { once: true });
+      try {
+        const response = await api.openTarget({
+          target: rawTarget,
+          mode,
+          scopedApp: modeState.scopedApp,
+        });
+        if (context?.signal?.aborted) {
+          if (response.pendingApproval)
+            void api.cancelApproval?.(response.pendingApproval).catch(() => {});
+          return cancelled;
+        }
+        if (!response?.ok) {
+          const reason = response?.reason || "launch_failed";
+          if (reason === "confirmation_required") {
+            context?.onApprovalRequested?.();
+            const approvalId = response?.pendingApproval?.approvalId;
+            if (approvalId && api.waitForApproval) {
+              const onAbort = () => {
+                void api.cancelApproval?.({ approvalId }).catch(() => {});
+              };
+              if (context?.signal?.aborted) {
+                onAbort();
+                return cancelled;
               }
-              if (resolved?.status === "cancelled") {
+              context?.signal?.addEventListener("abort", onAbort, { once: true });
+              try {
+                const resolved = await api.waitForApproval({ approvalId });
+                if (context?.signal?.aborted) return cancelled;
+                if (resolved?.status === "approved" && resolved.ok) {
+                  return {
+                    success: true,
+                    data: { opened: rawTarget, approved: true },
+                    displayText: i18n.t("agentWindow.openedTarget", {
+                      target: rawTarget,
+                      defaultValue: `Opened ${rawTarget}.`,
+                    }),
+                  };
+                }
+                if (resolved?.status === "cancelled") {
+                  return {
+                    success: false,
+                    data: { cancelled: true, reason: "user_cancelled" },
+                    displayText: `Cancelled opening "${rawTarget}".`,
+                  };
+                }
                 return {
                   success: false,
-                  data: { cancelled: true, reason: "user_cancelled" },
-                  displayText: `Cancelled opening "${rawTarget}".`,
+                  data: { reason: resolved?.reason || "approval_failed" },
+                  displayText: `Could not open "${rawTarget}" (${resolved?.reason || "approval_failed"}).`,
                 };
+              } finally {
+                context?.signal?.removeEventListener("abort", onAbort);
               }
-              return {
-                success: false,
-                data: { reason: resolved?.reason || "approval_failed" },
-                displayText: `Could not open "${rawTarget}" (${resolved?.reason || "approval_failed"}).`,
-              };
-            } finally {
-              context?.signal.removeEventListener("abort", onAbort);
             }
+            return {
+              success: true,
+              data: { pendingConfirmation: true, target: rawTarget },
+              displayText: `Waiting for user confirmation to open "${rawTarget}".`,
+            };
           }
+          const detail =
+            reason === "target_not_found"
+              ? `Could not find an installed application or folder matching "${rawTarget}".`
+              : reason === "ambiguous_target" && response?.candidates?.length
+                ? `Multiple applications matched "${rawTarget}": ${response.candidates.join(", ")}.`
+                : reason === "launch_failed"
+                  ? `The OS failed to launch "${rawTarget}" (launch_failed). Do not retry opening it in a loop or call ask_user to retry—tell the user briefly.`
+                  : `Could not open "${rawTarget}" (${reason}).`;
           return {
-            success: true,
-            data: { pendingConfirmation: true, target: rawTarget },
-            displayText: `Waiting for user confirmation to open "${rawTarget}".`,
+            success: false,
+            data: {
+              reason,
+              ...(response?.candidates ? { candidates: response.candidates } : {}),
+            },
+            displayText: detail,
           };
         }
-        const detail =
-          reason === "target_not_found"
-            ? `Could not find an installed application or folder matching "${rawTarget}".`
-            : reason === "ambiguous_target" && response?.candidates?.length
-              ? `Multiple applications matched "${rawTarget}": ${response.candidates.join(", ")}.`
-              : reason === "launch_failed"
-                ? `The OS failed to launch "${rawTarget}" (launch_failed). Do not retry opening it in a loop or call ask_user to retry—tell the user briefly.`
-                : `Could not open "${rawTarget}" (${reason}).`;
-        return {
-          success: false,
-          data: {
-            reason,
-            ...(response?.candidates ? { candidates: response.candidates } : {}),
-          },
-          displayText: detail,
-        };
-      }
 
-      const displayName = response.target?.displayName || rawTarget;
-      if (response.preview) {
+        const displayName = response.target?.displayName || rawTarget;
+        if (response.preview) {
+          return {
+            success: true,
+            data: {
+              preview: true,
+              target: displayName,
+              kind: response.target?.kind || "app",
+            },
+            displayText: `Previewed opening ${displayName} (Preview mode — not launched).`,
+          };
+        }
+        const observation = canSendScreenImage() ? response.observation : undefined;
+        if (observation) desktopSession.observationId = response.observationId;
         return {
           success: true,
           data: {
-            preview: true,
-            target: displayName,
+            opened: displayName,
             kind: response.target?.kind || "app",
+            ...(observation ? { observation } : {}),
           },
-          displayText: `Previewed opening ${displayName} (Preview mode — not launched).`,
+          displayText: i18n.t("agentWindow.openedTarget", {
+            target: displayName,
+            defaultValue: `Opened ${displayName}.`,
+          }),
         };
+      } finally {
+        context?.signal?.removeEventListener("abort", abortLaunch);
       }
-      return {
-        success: true,
-        data: {
-          opened: displayName,
-          kind: response.target?.kind || "app",
-          ...(response.observation ? { observation: response.observation } : {}),
-        },
-        displayText: i18n.t("agentWindow.openedTarget", {
-          target: displayName,
-          defaultValue: `Opened ${displayName}.`,
-        }),
-      };
     },
   };
 }

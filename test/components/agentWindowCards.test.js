@@ -74,17 +74,18 @@ const MOCKS = {
     let session = "off";
     const set = (next) => { session = next; listeners.forEach((listener) => listener()); };
     let failure = null;
-    globalThis.__call = { starts: 0 };
+    globalThis.__call = { starts: 0, ends: 0 };
     const call = {
       readLevel: () => 0,
-      start: async () => {
+      start: async (options) => {
         globalThis.__call.starts += 1;
+        globalThis.__call.startOptions = options;
         // failWith: the call can't start, and its setup card says why.
         failure = globalThis.__call.failWith ?? null;
         set(failure ? "off" : "active");
         return !failure;
       },
-      end: async () => set("off"),
+      end: async () => { globalThis.__call.ends += 1; set("off"); },
       stopReply() {}, stopSpeech() {}, announce() {}, setMicMuted() {}, setInputHeld() {},
       clearFailure() { failure = null; },
     };
@@ -94,7 +95,7 @@ const MOCKS = {
         (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
         () => session
       );
-      return { ...call, session: current, micMuted: false, speaking: false, failure, harnessAvailable: false };
+      return { ...call, session: current, liveRequest: current === "active" ? globalThis.__call.startOptions?.liveMultimodal : null, micMuted: false, speaking: false, failure, harnessAvailable: false };
     }
   `,
   "/useAgentVoice": `
@@ -2148,6 +2149,153 @@ async function callTurn(view, text, turn = {}) {
   );
   return ended;
 }
+
+test("desktop preview from a take or a call reports no changes and records no writes", async (t) => {
+  const view = await mountWindow(t);
+  const { useDesktopModeStore } = await view.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  await React.act(async () => useDesktopModeStore.setState({ mode: "preview", hydrated: true }));
+  const requests = [];
+  view.happyWindow.electronAPI.desktopAgent = {
+    evaluateInstant: async ({ text, mode }) => {
+      requests.push({ text, mode });
+      return {
+        matched: true,
+        executed: false,
+        executionReason: "preview",
+        ...(text === "Open Calculator"
+          ? {
+              action: { kind: "open", target: "Calculator" },
+              resolvedTarget: { displayName: "Calculator" },
+            }
+          : { action: { kind: "type" } }),
+      };
+    },
+  };
+  const preview = "Preview only. Nothing changed.";
+  globalThis.__chat.instantTurns = [];
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await view.settle();
+  await React.act(async () =>
+    globalThis.__voice.callbacks.onTranscript("Open Calculator", "submit")
+  );
+  assert.deepEqual(globalThis.__chat.instantTurns, [
+    { userText: "Open Calculator", assistantText: preview },
+  ]);
+
+  const spoken = [];
+  const writes = [];
+  await callTurn(view, "Type hello", {
+    speech: {
+      onText: (text) => spoken.push(text),
+      onWriteRun: (...args) => writes.push(args),
+      onEnd: (outcome) => spoken.push(outcome),
+    },
+  });
+  assert.deepEqual(requests, [
+    { text: "Open Calculator", mode: "preview" },
+    { text: "Type hello", mode: "preview" },
+  ]);
+  assert.deepEqual(spoken, [preview, "complete"]);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(globalThis.__chat.instantTurns.at(-1), {
+    userText: "Type hello",
+    assistantText: preview,
+  });
+  assert.deepEqual(globalThis.__chat.sent, []);
+});
+
+test("Gemini Live needs per-call consent, selected BYOK, sharing and policy, and stops when revoked", async (t) => {
+  const view = await mountWindow(t);
+  const { useDesktopModeStore } = await view.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  const { usePolicyStore } = await view.vite.ssrLoadModule("/stores/policyStore.ts");
+  const { useSettingsStore } = await view.vite.ssrLoadModule("/stores/settingsStore.ts");
+  view.happyWindow.electronAPI.desktopAgent = { startLiveSession: async () => ({ ok: true }) };
+  await React.act(async () => {
+    useDesktopModeStore.setState({ mode: "control", hydrated: true });
+    usePolicyStore.setState({ status: "unmanaged" });
+    useSettingsStore.setState({ voiceAgentScreenContext: true, geminiApiKey: "test-only-key" });
+    view.main.handlers.open({ layout: "modal" });
+  });
+  // Radix uses these globals to position the popover and manage focus.
+  for (const key of [
+    "getComputedStyle",
+    "MutationObserver",
+    "NodeFilter",
+    "HTMLInputElement",
+    "CustomEvent",
+  ]) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    globalThis[key] =
+      key === "getComputedStyle"
+        ? view.happyWindow.getComputedStyle.bind(view.happyWindow)
+        : view.happyWindow[key];
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else delete globalThis[key];
+    });
+  }
+  const trigger = () => view.button("Gemini Live");
+  assert.equal(trigger(), undefined, "a stored key alone does not select Gemini");
+  await React.act(async () => {
+    useSettingsStore.setState({
+      dictationAgentProvider: "gemini",
+      dictationAgentModel: "gemini-2.5-flash",
+    });
+    useDesktopModeStore.setState({ mode: "assist" });
+  });
+  assert.equal(trigger(), undefined);
+  await React.act(async () => useDesktopModeStore.setState({ mode: "preview" }));
+  assert.ok(trigger(), "the selected Gemini agent offers a dedicated call");
+  await React.act(async () => trigger().click());
+  const dialog = view.happyWindow.document.querySelector('[role="dialog"]');
+  assert.match(
+    dialog.textContent,
+    /microphone audio, screen images and control labels to Google Gemini/
+  );
+  assert.equal(globalThis.__call.starts, 0);
+  await React.act(async () => dialog.querySelector("button").click());
+  assert.deepEqual(globalThis.__call.startOptions, {
+    liveMultimodal: { mode: "preview", scopedApp: null },
+  });
+  assert.equal(globalThis.__call.starts, 1);
+  await React.act(async () => useSettingsStore.setState({ voiceAgentScreenContext: false }));
+  assert.equal(globalThis.__call.ends, 1);
+  assert.equal(trigger(), undefined);
+  await React.act(async () => {
+    useSettingsStore.setState({ voiceAgentScreenContext: true });
+    usePolicyStore.setState({ status: "loading" });
+  });
+  assert.equal(trigger(), undefined, "unresolved policy is not consent");
+  await React.act(async () => usePolicyStore.setState({ status: "unmanaged" }));
+  assert.equal(globalThis.__call.starts, 1, "restoring sharing never reconnects");
+  const { managedPolicy } = require("../helpers/harness/policyFixtures");
+  const gemini = { allowedModes: ["providers"], allowedByokProviders: ["gemini"] };
+  const applyPolicy = (llm, transcription) =>
+    React.act(async () => {
+      const policy = managedPolicy({ llm, transcription });
+      policy.features.agentEnabled = true;
+      usePolicyStore.setState({ status: "managed", policy });
+    });
+  await applyPolicy({}, gemini);
+  assert.equal(trigger(), undefined, "the workspace must permit Gemini for inference");
+  await applyPolicy(gemini, gemini);
+  await React.act(async () => trigger().click());
+  await React.act(async () =>
+    view.happyWindow.document.querySelector('[role="dialog"] button').click()
+  );
+  assert.equal(globalThis.__call.starts, 2);
+  await applyPolicy(gemini, {});
+  assert.equal(globalThis.__call.ends, 2, "revoking audio permission stops the live call");
+  assert.equal(trigger(), undefined);
+  await React.act(async () => usePolicyStore.setState({ status: "unmanaged", policy: null }));
+  await callTurn(view, "Hello");
+  assert.equal(globalThis.__call.starts, 3);
+  assert.equal(
+    globalThis.__call.startOptions,
+    undefined,
+    "ordinary calls never reuse live consent"
+  );
+});
 
 test("Call stays off while a turn waits on a card that a take may answer", async (t) => {
   const view = await mountWindow(t);

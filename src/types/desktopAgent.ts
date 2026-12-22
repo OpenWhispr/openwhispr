@@ -237,6 +237,7 @@ export interface OpenDesktopTargetObservation {
 }
 
 export interface OpenDesktopTargetResult {
+  observationId?: string;
   ok: boolean;
   preview?: boolean;
   reason?: string;
@@ -361,6 +362,7 @@ export interface DesktopObservationRequest {
 }
 
 export interface DesktopObservationResult {
+  observationId?: string;
   ok: boolean;
   reason?: string;
   held?: boolean;
@@ -371,6 +373,7 @@ export interface DesktopObservationResult {
   elements?: DesktopUiElement[];
   elementSummary?: string;
   frontmostApp?: string | null;
+  frontmostPid?: number | null;
   frontmostBundleId?: string | null;
   windowTitle?: string | null;
   focusedElementId?: number | null;
@@ -426,6 +429,7 @@ export interface DesktopInspectRegionResult {
 }
 
 export interface DesktopRunPlanRequest {
+  observationId?: string;
   stepsNdjson?: string;
   steps?: Array<DesktopStep | Record<string, unknown>>;
   goal?: string;
@@ -449,6 +453,9 @@ export interface DesktopAfterActionState {
 }
 
 export interface DesktopRunPlanResult {
+  remainingSteps?: number;
+  verification?: { status: string; summary?: string; hint?: string; source?: string };
+  observationId?: string;
   ok: boolean;
   status: string;
   reason?: string;
@@ -509,15 +516,8 @@ export interface DesktopReplayRoutineResult extends DesktopRunPlanResult {
 }
 
 export interface DesktopLiveSessionStartRequest {
-  apiKey?: string;
-  accessToken?: string;
-  gatewayUrl?: string;
-  protocols?: string | string[];
-  model?: string;
   mode?: DesktopControlMode;
-  platform?: DesktopPlatform;
   scopedApp?: string | null;
-  voiceName?: string;
 }
 
 export interface DesktopLiveSessionState {

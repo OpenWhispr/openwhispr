@@ -187,7 +187,7 @@ class DesktopAppLauncher {
 
   async openTarget(
     rawQuery,
-    { mode = "assist", platform = this.defaultPlatform, scopedApp = null } = {}
+    { mode = "assist", platform = this.defaultPlatform, scopedApp = null, signal = null } = {}
   ) {
     if (mode === "guide") {
       return { ok: false, reason: "guide_mode_read_only" };
@@ -198,6 +198,7 @@ class DesktopAppLauncher {
       platform: resolvedPlatform,
       scopedApp,
     });
+    if (signal?.aborted) return { ok: false, reason: "aborted" };
 
     if (!resolved.ok) {
       return resolved;

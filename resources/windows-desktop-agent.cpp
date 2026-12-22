@@ -2319,7 +2319,7 @@ class WinLowLevelHookMonitor {
                 recordSyntheticCursor(curPt.x, curPt.y);
             }
             m_takeoverEmittedForStep.store(false, std::memory_order_release);
-            if (areHooksActive()) {
+            if (areHooksActive() && m_controlStepDepth.load(std::memory_order_acquire) == 0) {
                 m_abortCode.store(static_cast<int>(HookAbortCode::None), std::memory_order_release);
             }
         }
@@ -2852,7 +2852,11 @@ class WinActionExecutor {
   public:
     explicit WinActionExecutor(WinLowLevelHookMonitor &hookMonitor) : m_hook(hookMonitor) {}
 
+    // Called under the queue lock so an abort after dequeue cannot be reset by hook startup.
+    void prepareStep() { m_abortRequested.store(false, std::memory_order_release); }
+
     void abortAndRelease() {
+        m_abortRequested.store(true, std::memory_order_release);
         m_hook.requestExplicitAbort();
         DWORD activeMouseUp = 0;
         std::vector<WORD> keysToRelease;
@@ -2911,7 +2915,7 @@ class WinActionExecutor {
         double checkElId = 0;
         if (extractJsonNumber(stepJson, "elementId", checkElId) && checkElId > 0) {
             auto it = liveElements.find(static_cast<int>(checkElId));
-            if (it != liveElements.end() && it->second &&
+            if (it == liveElements.end() || !it->second ||
                 !verifyUiaElementIdentity(it->second.Get(), resolvedElJson)) {
                 return "{\"ok\":false,\"reason\":\"element_identity_changed\"}";
             }
@@ -2922,7 +2926,7 @@ class WinActionExecutor {
             if (extractJsonObjectSlice(stepJson, "from", fromCheckJson) &&
                 extractJsonNumber(fromCheckJson, "elementId", fromId) && fromId > 0) {
                 auto it = liveElements.find(static_cast<int>(fromId));
-                if (it != liveElements.end() && it->second &&
+                if (it == liveElements.end() || !it->second ||
                     !verifyUiaElementIdentity(it->second.Get(), resolvedFromJson)) {
                     return "{\"ok\":false,\"reason\":\"element_identity_changed\"}";
                 }
@@ -2930,7 +2934,7 @@ class WinActionExecutor {
             if (extractJsonObjectSlice(stepJson, "to", toCheckJson) &&
                 extractJsonNumber(toCheckJson, "elementId", toId) && toId > 0) {
                 auto it = liveElements.find(static_cast<int>(toId));
-                if (it != liveElements.end() && it->second &&
+                if (it == liveElements.end() || !it->second ||
                     !verifyUiaElementIdentity(it->second.Get(), resolvedToJson)) {
                     return "{\"ok\":false,\"reason\":\"element_identity_changed\"}";
                 }
@@ -3124,13 +3128,14 @@ class WinActionExecutor {
         DWORD expectedPid,
         bool strictPidMatch
     ) {
-        if (explicitHwnd && IsWindow(explicitHwnd)) {
+        if (explicitHwnd) {
+            if (!IsWindow(explicitHwnd)) return nullptr;
             DWORD expPid = 0;
             HWND unwrapped = unwrapVerifiedStoreCoreWindow(explicitHwnd, expPid);
             if (strictPidMatch && expectedPid != 0 && expPid != expectedPid) {
                 return nullptr;
             }
-            return resolveChildOrFocusedHwnd(unwrapped, optScreenPt, strictPidMatch ? expectedPid : 0);
+            return unwrapped;
         }
 
         if (targetEl) {
@@ -3363,45 +3368,47 @@ class WinActionExecutor {
                 if (checkCachedPasswordFailClosed(targetEl.Get(), cls)) {
                     return "{\"ok\":false,\"reason\":\"password_field_blocked\"}";
                 }
-
-                ComPtr<IUIAutomationValuePattern> valPat;
-                if (SUCCEEDED(targetEl->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&valPat))) &&
-                    valPat) {
-                    BOOL readOnly = TRUE;
-                    if (SUCCEEDED(valPat->get_CurrentIsReadOnly(&readOnly)) && readOnly == FALSE) {
-                        std::wstring wideText = utf8ToWide(textUtf8);
-                        BSTR bstr = SysAllocString(wideText.c_str());
-                        HRESULT hr = valPat->SetValue(bstr);
-                        SysFreeString(bstr);
-                        if (SUCCEEDED(hr)) {
-                            if (submit && hwnd) {
-                                PostMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 1);
-                                PostMessageW(hwnd, WM_KEYUP, VK_RETURN, (1u << 30) | (1u << 31) | 1);
-                            }
-                            return "{\"ok\":true,\"mechanism\":\"uia_value_pattern\"}";
-                        }
-                    }
-                }
-            }
-
-            if (!hwnd || !IsWindow(hwnd)) {
-                return "{\"ok\":false,\"reason\":\"target_window_unavailable\"}";
-            }
-
-            // Fail closed if UIA could not verify password status on a non-standard Win32 control
-            if (!targetEl && !isSafeWin32StandardTextControlClass(getWindowClass(hwnd))) {
-                return "{\"ok\":false,\"reason\":\"password_field_blocked\"}";
             }
 
             std::wstring wideText = utf8ToWide(textUtf8);
-            for (wchar_t ch : wideText) {
-                PostMessageW(hwnd, WM_CHAR, static_cast<WPARAM>(ch), 1);
+            if (wideText.empty()) return "{\"ok\":false,\"reason\":\"empty_text\"}";
+            if (submit && !hwnd) return "{\"ok\":false,\"reason\":\"target_window_unavailable\"}";
+
+            if (m_abortRequested.load(std::memory_order_acquire)) return "{\"ok\":false,\"reason\":\"aborted\"}";
+            if (hwnd && isSafeWin32StandardTextControlClass(getWindowClass(hwnd))) {
+                if (!IsWindowEnabled(hwnd) || (GetWindowLongPtrW(hwnd, GWL_STYLE) & ES_READONLY)) {
+                    return "{\"ok\":false,\"reason\":\"target_not_editable\"}";
+                }
+                // EM_REPLACESEL preserves the surrounding draft and the control's undo history.
+                DWORD_PTR result = 0;
+                if (!SendMessageTimeoutW(hwnd, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(wideText.c_str()),
+                                         SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 500, &result)) {
+                    return "{\"ok\":false,\"reason\":\"text_insertion_failed\"}";
+                }
+            } else {
+                // ValuePattern replaces the entire field. Only use it for an empty editor.
+                ComPtr<IUIAutomationValuePattern> valPat;
+                BOOL readOnly = TRUE;
+                if (!targetEl || FAILED(targetEl->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&valPat))) ||
+                    !valPat || FAILED(valPat->get_CurrentIsReadOnly(&readOnly)) || readOnly) {
+                    return "{\"ok\":false,\"reason\":\"target_not_editable\"}";
+                }
+                BSTR current = nullptr;
+                HRESULT hr = valPat->get_CurrentValue(&current);
+                bool empty = SUCCEEDED(hr) && current && SysStringLen(current) == 0;
+                SysFreeString(current);
+                if (!empty) return "{\"ok\":false,\"reason\":\"insertion_requires_control\"}";
+                if (m_abortRequested.load(std::memory_order_acquire)) return "{\"ok\":false,\"reason\":\"aborted\"}";
+                if (FAILED(valPat->SetValue(wideText.data()))) {
+                    return "{\"ok\":false,\"reason\":\"text_insertion_failed\"}";
+                }
             }
-            if (submit) {
-                PostMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 1);
-                PostMessageW(hwnd, WM_KEYUP, VK_RETURN, (1u << 30) | (1u << 31) | 1);
+            if (m_abortRequested.load(std::memory_order_acquire)) return "{\"ok\":false,\"reason\":\"aborted\"}";
+            if (submit && (!PostMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 1) ||
+                           !PostMessageW(hwnd, WM_KEYUP, VK_RETURN, (1u << 30) | (1u << 31) | 1))) {
+                return "{\"ok\":false,\"reason\":\"submit_failed\"}";
             }
-            return "{\"ok\":true,\"mechanism\":\"post_message_char\"}";
+            return "{\"ok\":true,\"mechanism\":\"background_insert\"}";
         }
 
         if (stepType == "key") {
@@ -3595,6 +3602,7 @@ class WinActionExecutor {
             WinLowLevelHookMonitor &hook;
             ~ControlScopeGuard() { hook.endControlStep(); }
         } scopeGuard{m_hook};
+        if (m_abortRequested.load(std::memory_order_acquire)) return "{\"ok\":false,\"reason\":\"aborted\"}";
 
         bool nullFlag = false;
 
@@ -3880,6 +3888,12 @@ class WinActionExecutor {
                 if (!abortReason.empty()) {
                     return "{\"ok\":false,\"reason\":\"" + abortReason + "\"}";
                 }
+                if (m_hook.humanInputCount() != startHookSeq || anyUnheldPhysicalModifierDown()) {
+                    return "{\"ok\":false,\"reason\":\"human_takeover\"}";
+                }
+                if (pinnedFg && GetForegroundWindow() != pinnedFg) {
+                    return "{\"ok\":false,\"reason\":\"target_window_changed\"}";
+                }
                 INPUT enterEv[2] = {
                     makeSyntheticKeyboardInput(VK_RETURN, false),
                     makeSyntheticKeyboardInput(VK_RETURN, true),
@@ -4046,6 +4060,7 @@ class WinActionExecutor {
     }
 
     WinLowLevelHookMonitor &m_hook;
+    std::atomic<bool> m_abortRequested{false};
     std::mutex m_lock;
     DWORD m_activeDragUpFlag = 0;
     std::unordered_set<WORD> m_heldVks;
@@ -4139,6 +4154,12 @@ class WinDesktopAgentDaemon {
                 std::string nextScope = scopeNull ? "" : scopeStr;
                 if (nextScope != m_scopedApp) {
                     m_scopedApp = nextScope;
+                    ++m_scopeRevision;
+                    m_latestElementsById.clear();
+                    m_latestScreenRectsById.clear();
+                    m_latestPasswordScreenRects.clear();
+                    m_latestFrontmostPid = 0;
+                    m_hasLatestMonitorBounds = false;
                     m_pinnedScopedPid = 0;
                     m_pinnedScopedStartKey.clear();
                     m_previousLuma.clear();
@@ -4194,6 +4215,10 @@ class WinDesktopAgentDaemon {
     void handleAbortExecution(const std::string &reqId) {
         drainPendingExecRequests();
         m_executor.abortAndRelease();
+        // The cancellation reply is a barrier, including a character already in flight.
+        std::unique_lock<std::mutex> lock(m_execMutex);
+        m_execCv.wait(lock, [this] { return !m_execActive; });
+        m_executor.abortAndRelease();
         if (!reqId.empty()) {
             writeRawJsonLine("{\"ok\":true,\"reqId\":\"" + jsonEscape(reqId) + "\"}");
         }
@@ -4216,11 +4241,13 @@ class WinDesktopAgentDaemon {
         int maxEdge = 1280;
         bool includeElements = true;
         std::string scopedApp;
+        uint64_t revision;
         {
             std::lock_guard<std::mutex> lock(m_stateMutex);
             maxEdge = m_maxEdge;
             includeElements = m_includeElements;
             scopedApp = m_scopedApp;
+            revision = m_scopeRevision;
         }
         double overrideEdge = 0;
         if (extractJsonNumber(json, "maxEdge", overrideEdge)) {
@@ -4236,7 +4263,12 @@ class WinDesktopAgentDaemon {
             scopedApp = scopeNull ? "" : overrideScope;
         }
 
-        CaptureOutcome outcome = captureSingleObservation(scopedApp, maxEdge, includeElements, true);
+        CaptureOutcome outcome = captureSingleObservation(scopedApp, revision, maxEdge, includeElements, true);
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        if (revision != m_scopeRevision) {
+            writeRawJsonLine("{\"ok\":false,\"reason\":\"scope_changed\",\"reqId\":\"" + jsonEscape(reqId) + "\"}");
+            return;
+        }
         if (!outcome.holdReason.empty()) {
             writeRawJsonLine(
                 "{\"ok\":false,\"reqId\":\"" + jsonEscape(reqId) +
@@ -4256,17 +4288,31 @@ class WinDesktopAgentDaemon {
         );
     }
 
+    // Caller holds m_stateMutex. A restarted application needs an explicit new scope.
+    bool pinScope(DWORD pid, const std::string &creationKey) {
+        if (!pid || creationKey.empty()) return false;
+        if (m_pinnedScopedPid) {
+            return m_pinnedScopedPid == pid && m_pinnedScopedStartKey == creationKey;
+        }
+        m_pinnedScopedPid = pid;
+        m_pinnedScopedStartKey = creationKey;
+        return true;
+    }
+
     void executeCollectElementsOnWorker(const std::string &reqId) {
         std::lock_guard<std::mutex> opLock(m_captureOpMutex);
         std::string scopedApp;
+        uint64_t revision;
         int maxEdge = 1280;
         {
             std::lock_guard<std::mutex> lock(m_stateMutex);
             scopedApp = m_scopedApp;
+            revision = m_scopeRevision;
             maxEdge = m_maxEdge;
         }
 
         DWORD scopedPid = 0;
+        ScopedResolveResult resolved;
         HWND monitorRefHwnd = GetForegroundWindow();
         if (scopedApp.empty() && monitorRefHwnd) {
             DWORD refPid = 0;
@@ -4277,11 +4323,11 @@ class WinDesktopAgentDaemon {
             }
         }
         if (!scopedApp.empty()) {
-            ScopedResolveResult resolved = resolveScopedApplicationWindows(scopedApp);
+            resolved = resolveScopedApplicationWindows(scopedApp);
             if (!resolved.ok) {
                 writeRawJsonLine(
                     "{\"ok\":false,\"reqId\":\"" + jsonEscape(reqId) +
-                    "\",\"reason\":\"" + jsonEscape(resolved.errorReason) + "\"}"
+                    "\",\"held\":true,\"reason\":\"" + jsonEscape(resolved.errorReason) + "\"}"
                 );
                 return;
             }
@@ -4310,6 +4356,16 @@ class WinDesktopAgentDaemon {
 
         {
             std::lock_guard<std::mutex> lock(m_stateMutex);
+            if (revision != m_scopeRevision) {
+                writeRawJsonLine("{\"ok\":false,\"reason\":\"scope_changed\",\"reqId\":\"" + jsonEscape(reqId) + "\"}");
+                return;
+            }
+            if (scopedPid && (!verifyProcessUnchanged(resolved.verifiedProc) ||
+                              !pinScope(scopedPid, resolved.verifiedProc.creationKey))) {
+                writeRawJsonLine("{\"ok\":false,\"held\":true,\"reason\":\"scoped_pid_reused\",\"reqId\":\"" +
+                                 jsonEscape(reqId) + "\"}");
+                return;
+            }
             m_latestElementsById = snap.liveElementsById;
             m_latestScreenRectsById = snap.liveScreenRectsById;
             m_latestPasswordScreenRects = snap.passwordScreenRects;
@@ -4335,11 +4391,21 @@ class WinDesktopAgentDaemon {
             << ",\"frontmostApp\":\"" << jsonEscape(snap.frontmostApp) << '"'
             << ",\"frontmostBundleId\":\"" << jsonEscape(snap.frontmostExe) << '"'
             << ",\"windowTitle\":\"" << jsonEscape(snap.windowTitle) << '"';
+        if (scopedPid) {
+            oss << ",\"scopedApp\":\"" << jsonEscape(scopedApp) << '"'
+                << ",\"scopedPid\":" << scopedPid
+                << ",\"scopedProcessStart\":\"" << jsonEscape(resolved.verifiedProc.creationKey) << '"';
+        }
         if (snap.focusedElementId > 0) {
             oss << ",\"focusedElementId\":" << snap.focusedElementId;
         }
         oss << ",\"elements\":" << serializeElementsArrayJson(snap.elements, monBounds, frameW, frameH)
             << '}';
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        if (revision != m_scopeRevision) {
+            writeRawJsonLine("{\"ok\":false,\"reason\":\"scope_changed\",\"reqId\":\"" + jsonEscape(reqId) + "\"}");
+            return;
+        }
         writeRawJsonLine(oss.str());
     }
 
@@ -4383,6 +4449,8 @@ class WinDesktopAgentDaemon {
                 }
                 req = std::move(m_execQueue.front());
                 m_execQueue.pop_front();
+                m_executor.prepareStep();
+                m_execActive = true;
             }
             if (m_stopping.load(std::memory_order_acquire)) {
                 if (!req.reqId.empty()) {
@@ -4390,9 +4458,14 @@ class WinDesktopAgentDaemon {
                         "{\"ok\":false,\"reason\":\"aborted\",\"reqId\":\"" + jsonEscape(req.reqId) + "\"}"
                     );
                 }
-                continue;
+            } else {
+                executeStepNow(req.json, req.reqId, execUia.Get());
             }
-            executeStepNow(req.json, req.reqId, execUia.Get());
+            {
+                std::lock_guard<std::mutex> lock(m_execMutex);
+                m_execActive = false;
+            }
+            m_execCv.notify_all();
         }
 
         execUia.Reset();
@@ -4438,6 +4511,14 @@ class WinDesktopAgentDaemon {
                 return;
             }
             targetPid = resolved.verifiedProc.pid;
+            {
+                std::lock_guard<std::mutex> lock(m_stateMutex);
+                if (scopedApp != m_scopedApp || !pinScope(targetPid, resolved.verifiedProc.creationKey)) {
+                    writeRawJsonLine("{\"ok\":false,\"held\":true,\"reason\":\"scoped_pid_reused\",\"reqId\":\"" +
+                                     jsonEscape(reqId) + "\"}");
+                    return;
+                }
+            }
             if (!resolved.windowsBottomUp.empty()) {
                 monitorRefHwnd = resolved.windowsBottomUp.back();
             }
@@ -4519,6 +4600,7 @@ class WinDesktopAgentDaemon {
             bool includeElements = true;
             bool enabled = false;
             std::string scopedApp;
+            uint64_t revision;
             {
                 std::lock_guard<std::mutex> lock(m_stateMutex);
                 fps = m_fps;
@@ -4526,11 +4608,14 @@ class WinDesktopAgentDaemon {
                 includeElements = m_includeElements;
                 enabled = m_streamingEnabled;
                 scopedApp = m_scopedApp;
+                revision = m_scopeRevision;
             }
 
             if (enabled) {
                 std::lock_guard<std::mutex> opLock(m_captureOpMutex);
-                CaptureOutcome out = captureSingleObservation(scopedApp, maxEdge, includeElements, false);
+                CaptureOutcome out = captureSingleObservation(scopedApp, revision, maxEdge, includeElements, false);
+                std::lock_guard<std::mutex> lock(m_stateMutex);
+                if (revision != m_scopeRevision || !m_streamingEnabled) continue;
                 if (!out.holdReason.empty()) {
                     writeRawJsonLine("{\"type\":\"frames_held\",\"reason\":\"" + jsonEscape(out.holdReason) + "\"}");
                 } else if (out.ok && !out.unchanged && !out.frameJson.empty()) {
@@ -4551,6 +4636,7 @@ class WinDesktopAgentDaemon {
 
     CaptureOutcome captureSingleObservation(
         const std::string &scopedApp,
+        uint64_t revision,
         int maxEdge,
         bool includeElements,
         bool forceEmitEvenIfUnchanged
@@ -4583,7 +4669,7 @@ class WinDesktopAgentDaemon {
         if (!scopedApp.empty()) {
             scopedResolved = resolveScopedApplicationWindows(scopedApp);
             if (!scopedResolved.ok) {
-                out.errorReason = scopedResolved.errorReason;
+                out.holdReason = scopedResolved.errorReason;
                 return out;
             }
             scopedPid = scopedResolved.verifiedProc.pid;
@@ -4606,13 +4692,14 @@ class WinDesktopAgentDaemon {
         if (!scopedApp.empty()) {
             {
                 std::lock_guard<std::mutex> lock(m_stateMutex);
-                if (m_pinnedScopedPid != 0 && m_pinnedScopedPid == scopedPid &&
-                    !m_pinnedScopedStartKey.empty() && m_pinnedScopedStartKey != scopedStartKey) {
+                if (revision != m_scopeRevision || scopedApp != m_scopedApp) {
+                    out.errorReason = "scope_changed";
+                    return out;
+                }
+                if (!pinScope(scopedPid, scopedStartKey)) {
                     out.holdReason = "scoped_pid_reused";
                     return out;
                 }
-                m_pinnedScopedPid = scopedPid;
-                m_pinnedScopedStartKey = scopedStartKey;
             }
 
             if (!compositeScopedWindowsOntoBlack(m_wgc, scopedResolved, monBounds, rawBgra, out.errorReason)) {
@@ -4640,14 +4727,6 @@ class WinDesktopAgentDaemon {
             return out;
         }
 
-        {
-            std::lock_guard<std::mutex> lock(m_stateMutex);
-            m_latestElementsById = uiaSnap.liveElementsById;
-            m_latestScreenRectsById = uiaSnap.liveScreenRectsById;
-            m_latestPasswordScreenRects = uiaSnap.passwordScreenRects;
-            m_latestFrontmostPid = uiaSnap.frontmostPid;
-        }
-
         if (!scopedApp.empty() && !verifyProcessUnchanged(scopedResolved.verifiedProc)) {
             out.holdReason = "scoped_pid_reused";
             return out;
@@ -4669,6 +4748,10 @@ class WinDesktopAgentDaemon {
         std::vector<int> changedTiles;
         {
             std::lock_guard<std::mutex> lock(m_stateMutex);
+            if (revision != m_scopeRevision || scopedApp != m_scopedApp) {
+                out.errorReason = "scope_changed";
+                return out;
+            }
             changedTiles = computeChangedTiles(m_previousLuma, encoded.lumaSamples);
             if (!forceEmitEvenIfUnchanged && !m_previousLuma.empty() && changedTiles.empty()) {
                 out.ok = true;
@@ -4676,6 +4759,12 @@ class WinDesktopAgentDaemon {
                 return out;
             }
             m_previousLuma = encoded.lumaSamples;
+            m_latestElementsById = uiaSnap.liveElementsById;
+            m_latestScreenRectsById = uiaSnap.liveScreenRectsById;
+            m_latestPasswordScreenRects = uiaSnap.passwordScreenRects;
+            m_latestFrontmostPid = uiaSnap.frontmostPid;
+            m_latestMonitorBounds = monBounds;
+            m_hasLatestMonitorBounds = true;
         }
 
         uint64_t fIdx = ++m_frameCounter;
@@ -4690,12 +4779,6 @@ class WinDesktopAgentDaemon {
 
         int monW = std::max<int>(1, monBounds.right - monBounds.left);
         int monH = std::max<int>(1, monBounds.bottom - monBounds.top);
-        {
-            std::lock_guard<std::mutex> lock(m_stateMutex);
-            m_latestMonitorBounds = monBounds;
-            m_hasLatestMonitorBounds = true;
-        }
-
         std::vector<PixelRect> allowedFrameRects;
         if (!scopedApp.empty()) {
             double sx = static_cast<double>(encoded.width) / static_cast<double>(monW);
@@ -4769,6 +4852,7 @@ class WinDesktopAgentDaemon {
     std::mutex m_stateMutex;
     std::mutex m_captureOpMutex;
     std::mutex m_execMutex;
+    bool m_execActive = false;
     std::condition_variable m_loopCv;
     std::condition_variable m_execCv;
     std::deque<CaptureRequest> m_captureReqQueue;
@@ -4782,6 +4866,7 @@ class WinDesktopAgentDaemon {
     int m_maxEdge = 1280;
     bool m_includeElements = true;
     std::string m_scopedApp;
+    uint64_t m_scopeRevision = 0;
     DWORD m_pinnedScopedPid = 0;
     std::string m_pinnedScopedStartKey;
     RECT m_latestMonitorBounds{0, 0, 1920, 1080};

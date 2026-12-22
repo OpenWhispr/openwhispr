@@ -179,6 +179,29 @@ test("hitTestGuideOverlay keeps ring and box interiors 100% click-through while 
   });
 });
 
+for (const [platform, x, y] of [
+  ["darwin", 430, 115],
+  ["linux", 215, 57.5],
+  ["win32", 215, 57.5],
+]) {
+  test(`Guide anchors use ${platform} native coordinate units`, () => {
+    const observer = new DesktopObserver({ platform });
+    observer._ingestElements({
+      elements: [{ id: 1, screenBounds: { x: 400, y: 100, width: 60, height: 30 } }],
+    });
+    const manager = new GuideOverlayManager({ observer, platform });
+    const center = manager._mapTargetPointToDisplay(
+      { elementId: 1 },
+      { scaleFactor: 2, bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+      1440,
+      900
+    );
+    assert.equal(center.x, x);
+    assert.equal(center.y, Math.round(y));
+    manager.dispose();
+  });
+}
+
 test("GuideOverlayManager sets contentProtection, tracks moving UI elements live, and hides on password holds or double-Escape", async () => {
   const createdWindows = [];
   const FakeBrowserWindow = createFakeOverlayBrowserWindowClass(createdWindows);
@@ -186,6 +209,7 @@ test("GuideOverlayManager sets contentProtection, tracks moving UI elements live
   const killswitch = new KillswitchMonitor();
 
   const manager = new GuideOverlayManager({
+    platform: "darwin",
     BrowserWindowClass: FakeBrowserWindow,
     screenApi: {
       getPrimaryDisplay: () => ({

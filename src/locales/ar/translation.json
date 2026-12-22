@@ -3486,6 +3486,11 @@
       "remove": "إزالة لقطة الشاشة المرفقة"
     },
     "openedTarget": "تم فتح {{target}}.",
+    "previewInstantAction": "معاينة فقط. لم يتغير شيء.",
+    "desktopRoutineIncomplete": "توقف الروتين قبل إتمام كل الخطوات.",
+    "desktopRoutineFailed": "تعذر تشغيل الروتين.",
+    "geminiLiveConsent": "هل تريد إرسال صوت الميكروفون وصور الشاشة وتسميات عناصر التحكم إلى Google Gemini أثناء هذه المكالمة؟ كتم الصوت يوقف إرسال الصوت فقط. أنهِ المكالمة لإيقاف المشاركة. إذا لم تتوفر خدمة Live، فستبدأ مكالمة صوتية عادية.",
+    "startGeminiLive": "بدء Gemini Live",
     "completedInstantAction": "تم.",
     "desktopPausedForUser": "تم الإيقاف المؤقت لإدخالك",
     "desktopApproval": {

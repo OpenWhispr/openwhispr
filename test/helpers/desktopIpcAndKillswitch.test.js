@@ -167,6 +167,7 @@ test("registerDesktopAgentIpc evaluates instant commands into JSON steps, enforc
   assert.equal(whileStopped.blockedReason, "killswitch_active");
 
   await reset(trustedEvent);
+  await handlers.get("desktop-agent:set-mode")(trustedEvent, { mode: "preview" });
   const afterReset = await evaluate(trustedEvent, { text: "zoom in", mode: "preview" });
   assert.equal(afterReset.blockedReason, undefined);
   assert.equal(afterReset.executionReason, "preview");

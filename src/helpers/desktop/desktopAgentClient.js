@@ -123,7 +123,8 @@ class DesktopAgentClient extends EventEmitter {
     }
     if (this._running && this._child) {
       if (initialConfig) {
-        await this.configure(this._desiredConfig);
+        const configured = await this.configure(this._desiredConfig);
+        if (!configured.ok) return configured;
       }
       return { ok: true, capabilities: this.capabilities };
     }
@@ -132,8 +133,11 @@ class DesktopAgentClient extends EventEmitter {
     }
 
     this._stopping = false;
-    const readyRes = await this._spawnDaemon();
+    const handshake = this._spawnDaemon();
+    const child = this._child;
+    const readyRes = await handshake;
     if (!readyRes.ok) return readyRes;
+    if (!child || child !== this._child) return { ok: false, reason: "stopped" };
 
     if (this._desiredConfig) {
       const cfgRes = await this.configure(this._desiredConfig);
@@ -145,7 +149,7 @@ class DesktopAgentClient extends EventEmitter {
   _spawnDaemon() {
     if (this._readyPromise) return this._readyPromise;
 
-    this._readyPromise = new Promise((resolve) => {
+    const ready = new Promise((resolve) => {
       let child;
       try {
         child = this.spawnProcess(
@@ -173,6 +177,7 @@ class DesktopAgentClient extends EventEmitter {
         if (!settledReady) {
           settledReady = true;
           this._readyPromise = null;
+          this._cleanupChildState(child, "handshake_timeout");
           this._terminateChild(child);
           resolve({ ok: false, reason: "handshake_timeout" });
         }
@@ -183,6 +188,7 @@ class DesktopAgentClient extends EventEmitter {
         if (settledReady) return;
         settledReady = true;
         clearTimeout(readyTimer);
+        this._cancelHandshake = null;
         this._readyPromise = null;
         if (payload.ok) {
           this._running = true;
@@ -194,6 +200,7 @@ class DesktopAgentClient extends EventEmitter {
         }
       };
 
+      this._cancelHandshake = () => completeHandshake({ ok: false, reason: "stopped" });
       child.stdout?.setEncoding("utf8");
       child.stdout?.on("data", (chunk) => {
         if (this._child !== child) return;
@@ -244,7 +251,8 @@ class DesktopAgentClient extends EventEmitter {
       });
     });
 
-    return this._readyPromise;
+    if (this._child) this._readyPromise = ready;
+    return ready;
   }
 
   _handleDaemonLine(rawLine, completeHandshake) {
@@ -304,15 +312,17 @@ class DesktopAgentClient extends EventEmitter {
   }
 
   _cleanupChildState(child, rejectReason) {
-    if (this._child === child) {
-      this._child = null;
-    }
+    if (this._child !== child) return;
+    this._child = null;
+    this._cancelHandshake = null;
     this._running = false;
     this._stdoutBuffer = "";
     if (!child || child.exitCode !== null || child.signalCode !== null) {
       this.pidTracker.clear();
     } else {
-      child.once("close", () => this.pidTracker.clear());
+      child.once("close", () => {
+        if (!this._child) this.pidTracker.clear();
+      });
     }
 
     for (const [, pending] of this._pending.entries()) {
@@ -399,8 +409,20 @@ class DesktopAgentClient extends EventEmitter {
     return this.request("collect_elements", options);
   }
 
-  executeStep(payload = {}, timeoutMs = 12_000) {
-    return this.request("execute_step", payload, timeoutMs);
+  async executeStep(payload = {}, timeoutMs) {
+    // Windows paces injected keys at 15 ms per character. Leave room for timer
+    // granularity and submission, even for the longest accepted type step.
+    const chars =
+      this.platform === "windows" && payload.step?.type === "type"
+        ? (payload.step.text?.length ?? 0)
+        : 0;
+    const child = this._child;
+    const reply = await this.request("execute_step", payload, timeoutMs ?? 12_000 + 32 * chars);
+    if (reply.reason === "request_timeout" && child && child === this._child) {
+      const aborted = await this.abortExecution("request_timeout");
+      if (!aborted.ok && child === this._child) await this.stop();
+    }
+    return reply;
   }
 
   abortExecution(reason = "aborted") {
@@ -420,11 +442,17 @@ class DesktopAgentClient extends EventEmitter {
       return { ok: true };
     }
 
+    // Detach before waiting for EOF. A late hello, frame or close belongs to this
+    // process only, even if the window is immediately reopened.
+    this._cancelHandshake?.();
+    this._cleanupChildState(child, "stopped");
     await new Promise((resolve) => {
       let done = false;
+      let forceTimer;
       const finish = () => {
         if (!done) {
           done = true;
+          clearTimeout(forceTimer);
           resolve();
         }
       };
@@ -434,7 +462,8 @@ class DesktopAgentClient extends EventEmitter {
       } catch {
         // ignore
       }
-      const forceTimer = setTimeout(() => {
+      if (done) return;
+      forceTimer = setTimeout(() => {
         try {
           child.kill("SIGTERM");
         } catch {
@@ -445,7 +474,6 @@ class DesktopAgentClient extends EventEmitter {
       forceTimer.unref?.();
     });
 
-    this._cleanupChildState(child, "stopped");
     return { ok: true };
   }
 }

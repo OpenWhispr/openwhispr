@@ -41,10 +41,7 @@ function summarizeDesktopStep(step, resolvedElement = null) {
 }
 
 function elementIdentityMatches(pinned, live) {
-  if (!pinned || !live) return true;
-  if (pinned.role && live.role && pinned.role !== live.role) return false;
-  if (pinned.name && live.name && pinned.name !== live.name) return false;
-  return true;
+  return pinned.role === live.role && (pinned.name || "") === (live.name || "");
 }
 
 /**
@@ -53,7 +50,14 @@ function elementIdentityMatches(pinned, live) {
  * human takeover interruption, and synthetic-input timestamping.
  */
 class DesktopExecutor extends EventEmitter {
-  constructor({ observer, launcher, killswitch = null, platform, now = () => Date.now() } = {}) {
+  constructor({
+    observer,
+    launcher,
+    killswitch = null,
+    platform,
+    canStreamScreen = () => true,
+    now = () => Date.now(),
+  } = {}) {
     super();
     this.observer = observer;
     this.launcher = launcher;
@@ -61,6 +65,8 @@ class DesktopExecutor extends EventEmitter {
     this.platform = resolveDesktopPlatform(platform);
     this.now = now;
 
+    this.canStreamScreen = canStreamScreen;
+    this._execution = new AbortController();
     this.lastSyntheticInputAt = 0;
     this.humanTakeoverActive = false;
     this._activeWaits = new Set();
@@ -121,6 +127,8 @@ class DesktopExecutor extends EventEmitter {
   }
 
   async abortActiveExecution(reason = "aborted") {
+    this._execution.abort();
+    this._execution = new AbortController();
     this._cancelActiveWaits(reason);
     if (this.observer?.client?.isRunning) {
       return this.observer.client.abortExecution(reason);
@@ -156,16 +164,6 @@ class DesktopExecutor extends EventEmitter {
           };
         }
         return { ok: true, element: found };
-      }
-      if (pinnedElement) {
-        if (requireEnabled && pinnedElement.enabled === false) {
-          return {
-            ok: false,
-            reason: "element_disabled",
-            elementId: pointOrStep.elementId,
-          };
-        }
-        return { ok: true, element: pinnedElement };
       }
       return {
         ok: false,
@@ -240,6 +238,7 @@ class DesktopExecutor extends EventEmitter {
         return { ok: false, reason: "launcher_unavailable" };
       }
       return this.launcher.openTarget(step.target, {
+        signal: this._execution.signal,
         mode,
         platform: resolvedPlatform,
         scopedApp,
@@ -268,6 +267,34 @@ class DesktopExecutor extends EventEmitter {
 
     if (isAnnotationStep(step)) {
       return { ok: true, annotation: step };
+    }
+
+    if (mode !== "preview") {
+      if (!this.observer?.client?.isAvailable())
+        return { ok: false, reason: "executor_unavailable" };
+      if (!this.observer.client.isRunning) {
+        const { signal } = this._execution;
+        const started = await this.observer.start({
+          scopedApp,
+          ...(!this.canStreamScreen() ? { fps: 0, includeElements: false } : {}),
+        });
+        if (!started?.ok) return { ok: false, reason: started?.reason || "daemon_start_failed" };
+        if (
+          this.killswitch?.stopped ||
+          (this.killswitch && this.killswitch.generation !== startKillswitchGen)
+        ) {
+          return { ok: false, reason: "killswitch_active" };
+        }
+        if (signal.aborted || this.humanTakeoverActive) {
+          return { ok: false, reason: "aborted" };
+        }
+        if (
+          this.observer.framesHeld ||
+          (holdGeneration != null && !this.observer.isGenerationCurrent(holdGeneration))
+        ) {
+          return { ok: false, reason: "password_hold_generation_changed" };
+        }
+      }
     }
 
     const requireEnabled =
@@ -302,24 +329,6 @@ class DesktopExecutor extends EventEmitter {
         resolvedFrom,
         resolvedTo,
       };
-    }
-
-    if (!this.observer?.client || !this.observer.client.isAvailable()) {
-      return { ok: false, reason: "executor_unavailable" };
-    }
-
-    if (!this.observer.client.isRunning) {
-      const started = await this.observer.start(scopedApp ? { scopedApp } : {});
-      if (!started?.ok) {
-        return { ok: false, reason: started?.reason || "daemon_start_failed" };
-      }
-    }
-
-    if (
-      this.killswitch?.stopped ||
-      (this.killswitch && this.killswitch.generation !== startKillswitchGen)
-    ) {
-      return { ok: false, reason: "killswitch_active" };
     }
 
     const latestFrame = this.observer.frames.latest();
@@ -361,6 +370,7 @@ class DesktopApprovalLedger {
     minDwellMs = MIN_APPROVAL_DWELL_MS,
     syntheticCooldownMs = SYNTHETIC_APPROVAL_COOLDOWN_MS,
     onExpired = null,
+    onCleared = null,
     now = () => Date.now(),
   } = {}) {
     this.executor = executor;
@@ -369,10 +379,13 @@ class DesktopApprovalLedger {
     this.ttlMs = ttlMs;
     this.minDwellMs = minDwellMs;
     this.syntheticCooldownMs = syntheticCooldownMs;
+    this.onCleared = onCleared;
     this.onExpired = typeof onExpired === "function" ? onExpired : null;
     this.now = now;
     this._pending = new Map();
     this._waiters = new Map();
+    this._resolutions = new Map();
+    this._confirming = new Set();
   }
 
   get size() {
@@ -381,7 +394,15 @@ class DesktopApprovalLedger {
 
   _notifyResolution(approvalId, resolution) {
     const set = this._waiters.get(approvalId);
-    if (!set) return;
+    if (!set) {
+      // A card can be resolved while the original IPC call is still returning.
+      // Retain only the outcome for late subscribers, never step or screen data.
+      const { status, reason, ok } = resolution;
+      this._resolutions.set(approvalId, { approvalId, status, reason, ok });
+      if (this._resolutions.size > 32)
+        this._resolutions.delete(this._resolutions.keys().next().value);
+      return;
+    }
     this._waiters.delete(approvalId);
     for (const resolve of set) {
       resolve(resolution);
@@ -433,7 +454,17 @@ class DesktopApprovalLedger {
         : (this.observer?.holdGeneration ?? 0);
 
     const summary = summarizeDesktopStep(step, resolvedElement);
+    const active = this.observer?.elements?.latest();
     const record = {
+      target:
+        step.type !== "open" && active
+          ? {
+              frontmostApp: active.frontmostApp,
+              frontmostPid: active.frontmostPid,
+              frontmostBundleId: active.frontmostBundleId,
+              windowTitle: active.windowTitle,
+            }
+          : null,
       approvalId,
       step,
       verdict,
@@ -489,7 +520,12 @@ class DesktopApprovalLedger {
     }
     const currentNow = this.now();
     this._pruneExpired(currentNow);
-    if (!this._pending.has(approvalId)) {
+    if (this._resolutions.has(approvalId)) {
+      const outcome = this._resolutions.get(approvalId);
+      this._resolutions.delete(approvalId);
+      return Promise.resolve(outcome);
+    }
+    if (!this._pending.has(approvalId) && !this._confirming.has(approvalId)) {
       return Promise.resolve({
         approvalId,
         status: "failed",
@@ -604,23 +640,42 @@ class DesktopApprovalLedger {
       return { ok: false, reason: "password_hold_generation_changed" };
     }
 
+    const active = this.observer?.elements?.latest();
+    if (
+      record.target &&
+      Object.entries(record.target).some(([key, value]) => value && active?.[key] !== value)
+    ) {
+      this._deleteEntry(approvalId);
+      this._notifyResolution(approvalId, {
+        approvalId,
+        status: "failed",
+        ok: false,
+        reason: "active_window_changed",
+      });
+      return { ok: false, reason: "active_window_changed" };
+    }
+
     // A verified physical click on Approve clears any prior manual-input pause latch.
     this.executor?.clearHumanTakeover?.();
 
     // Single-use token consumption BEFORE executing the underlying step
     this._deleteEntry(approvalId);
 
-    const execResult = await this.executor.executeStep(record.step, {
-      mode: record.mode,
-      platform: record.platform,
-      scopedApp: record.scopedApp,
-      holdGeneration: record.holdGeneration,
-      viewport: record.viewport,
-      pinnedResolvedElement: record.resolvedElement,
-      pinnedResolvedFrom: record.resolvedFrom,
-      pinnedResolvedTo: record.resolvedTo,
-    });
+    this._confirming.add(approvalId);
+    const execResult = await this.executor
+      .executeStep(record.step, {
+        mode: record.mode,
+        platform: record.platform,
+        scopedApp: record.scopedApp,
+        holdGeneration: record.holdGeneration,
+        viewport: record.viewport,
+        pinnedResolvedElement: record.resolvedElement,
+        pinnedResolvedFrom: record.resolvedFrom,
+        pinnedResolvedTo: record.resolvedTo,
+      })
+      .catch(() => ({ ok: false, reason: "execution_failed" }));
 
+    if (!this._confirming.delete(approvalId)) return { ok: false, reason: "aborted" };
     this._notifyResolution(approvalId, {
       approvalId,
       status: execResult.ok ? "approved" : "failed",
@@ -650,8 +705,11 @@ class DesktopApprovalLedger {
   }
 
   clearAll(reason = "cleared") {
-    for (const id of Array.from(this._pending.keys())) {
+    this._resolutions.clear();
+    for (const id of [...this._pending.keys(), ...this._confirming]) {
+      this._confirming.delete(id);
       this._deleteEntry(id);
+      this.onCleared?.({ approvalId: id, status: "cancelled", reason });
       this._notifyResolution(id, {
         approvalId: id,
         status: "cancelled",

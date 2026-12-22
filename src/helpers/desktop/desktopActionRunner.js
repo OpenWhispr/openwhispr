@@ -425,7 +425,12 @@ function unionChangedTilesSinceFrame(observer, plannedFrameId, latestFrame) {
  * and the observer's current live state, ignoring background busy-region churn.
  */
 function checkStepObservationStaleness(step, plannedObservation, observer) {
-  if (!observer || isAnnotationStep(step) || step.type === "wait" || step.type === "open") {
+  if (
+    !observer ||
+    step.type === "wait" ||
+    step.type === "open" ||
+    step.type === "clearAnnotations"
+  ) {
     return { stale: false };
   }
 
@@ -442,11 +447,11 @@ function checkStepObservationStaleness(step, plannedObservation, observer) {
   const liveElements = observer.elements?.latest?.();
   if (plannedObservation && liveElements) {
     if (
+      (plannedObservation.frontmostPid &&
+        plannedObservation.frontmostPid !== liveElements.frontmostPid) ||
       (plannedObservation.frontmostBundleId &&
-        liveElements.frontmostBundleId &&
         plannedObservation.frontmostBundleId !== liveElements.frontmostBundleId) ||
       (plannedObservation.frontmostApp &&
-        liveElements.frontmostApp &&
         plannedObservation.frontmostApp !== liveElements.frontmostApp)
     ) {
       return { stale: true, reason: "foreground_app_changed" };
@@ -455,50 +460,28 @@ function checkStepObservationStaleness(step, plannedObservation, observer) {
 
   const plannedFrame = plannedObservation?.frame;
   const latestFrame = observer.frames?.latest?.();
-  if (!plannedFrame || !latestFrame || plannedFrame.frameId === latestFrame.frameId) {
+  const ids = [step.elementId, step.from?.elementId, step.to?.elementId].filter(Number.isInteger);
+  if (ids.length) {
+    if (
+      plannedObservation?.windowTitle &&
+      plannedObservation.windowTitle !== liveElements?.windowTitle
+    ) {
+      return { stale: true, reason: "active_window_changed" };
+    }
+    for (const id of ids) {
+      const planned = plannedObservation?.elementsById?.get(id);
+      const live = liveElements?.byId?.get(id);
+      if (!live || (INTERACTIVE_ELEMENT_ACTIONS.has(step.type) && live.enabled === false)) {
+        return { stale: true, reason: "target_element_disappeared" };
+      }
+      if (!planned || planned.role !== live.role || (planned.name || "") !== (live.name || "")) {
+        return { stale: true, reason: "element_identity_changed" };
+      }
+    }
     return { stale: false };
   }
-
-  const requireEnabled = INTERACTIVE_ELEMENT_ACTIONS.has(step.type);
-  const checkElementContinuity = (elId) => {
-    const plannedEl = plannedObservation?.elementsById?.get?.(elId);
-    const liveEl = liveElements?.byId?.get?.(elId);
-    if (!liveEl || (requireEnabled && liveEl.enabled === false)) {
-      return { ok: false, reason: "target_element_disappeared" };
-    }
-    if (
-      plannedEl &&
-      plannedEl.role === liveEl.role &&
-      (plannedEl.name || "") === (liveEl.name || "")
-    ) {
-      return { ok: true, matched: true };
-    }
-    return { ok: true, matched: false };
-  };
-
-  if (typeof step.elementId === "number") {
-    const res = checkElementContinuity(step.elementId);
-    if (!res.ok) return { stale: true, reason: res.reason };
-    if (res.matched) return { stale: false };
-  }
-
-  if (step.type === "drag") {
-    const fromId = step.from?.elementId;
-    const toId = step.to?.elementId;
-    let bothMatched = false;
-    if (typeof fromId === "number") {
-      const r = checkElementContinuity(fromId);
-      if (!r.ok) return { stale: true, reason: r.reason };
-      bothMatched = r.matched;
-    }
-    if (typeof toId === "number") {
-      const r = checkElementContinuity(toId);
-      if (!r.ok) return { stale: true, reason: r.reason };
-      bothMatched = bothMatched && r.matched;
-    }
-    if (typeof fromId === "number" && typeof toId === "number" && bothMatched) {
-      return { stale: false };
-    }
+  if (!plannedFrame || !latestFrame || plannedFrame.frameId === latestFrame.frameId) {
+    return { stale: false };
   }
 
   const frameW = latestFrame.width || plannedFrame.width || DEFAULT_FRAME_WIDTH;
@@ -644,7 +627,7 @@ class DesktopActionRunner {
     this.cropJpeg = cropJpeg;
     this.onApprovalRequested = onApprovalRequested;
     this.now = now;
-    this._activeBatchAborts = new Set();
+    this._batches = new AbortController();
     this.activeGates = new Set();
     this._batchMutex = Promise.resolve();
   }
@@ -653,9 +636,8 @@ class DesktopActionRunner {
     for (const gate of this.activeGates) {
       gate.resetState();
     }
-    for (const ctrl of this._activeBatchAborts) {
-      ctrl.abort();
-    }
+    this._batches.abort();
+    this._batches = new AbortController();
   }
 
   inspectRegion(rawRect, { unit = "frame", frame = null } = {}) {
@@ -736,7 +718,17 @@ class DesktopActionRunner {
 
   async _dispatchStep(
     step,
-    { mode, platform, scopedApp, holdGeneration, viewport, targetElement }
+    {
+      mode,
+      platform,
+      scopedApp,
+      holdGeneration,
+      viewport,
+      targetElement,
+      resolvedFrom,
+      resolvedTo,
+      signal,
+    }
   ) {
     if (isAnnotationStep(step)) {
       if (!this.guideOverlay) {
@@ -763,7 +755,7 @@ class DesktopActionRunner {
     }
 
     if (step.type === "open" && this.launcher) {
-      return this.launcher.openTarget(step.target, { mode, platform, scopedApp });
+      return this.launcher.openTarget(step.target, { mode, platform, scopedApp, signal });
     }
     if (!this.executor) {
       return { ok: false, reason: "executor_unavailable" };
@@ -774,11 +766,18 @@ class DesktopActionRunner {
       scopedApp,
       holdGeneration,
       viewport,
+      pinnedResolvedElement: targetElement,
+      pinnedResolvedFrom: resolvedFrom,
+      pinnedResolvedTo: resolvedTo,
     });
   }
 
   async runStreamedBatch(options = {}) {
-    const runNext = () => this._runStreamedBatchImpl(options);
+    // Take the signal before waiting for earlier work so Stop also cancels queued batches.
+    const signal = options.signal
+      ? AbortSignal.any([this._batches.signal, options.signal])
+      : this._batches.signal;
+    const runNext = () => this._runStreamedBatchImpl({ ...options, signal });
     const chained = this._batchMutex.then(runNext, runNext);
     this._batchMutex = chained.then(
       () => undefined,
@@ -795,6 +794,10 @@ class DesktopActionRunner {
     unit = "frame",
     scopedApp = null,
     observation = null,
+    plannedObservation = null,
+    verify = false,
+    onAfterObservation = null,
+    canExecute = null,
     sttMs = null,
     truncated = false,
     maxSteps = DEFAULT_MAX_STEPS_PER_ROUND,
@@ -815,10 +818,10 @@ class DesktopActionRunner {
           ? this.killswitch.generation
           : 0;
     const streamAbort = new AbortController();
-    this._activeBatchAborts.add(streamAbort);
 
     const isStopped = () =>
       Boolean(
+        (canExecute && !canExecute()) ||
         signal?.aborted ||
         this.killswitch?.stopped ||
         (this.killswitch && this.killswitch.generation !== startKillGen) ||
@@ -828,6 +831,7 @@ class DesktopActionRunner {
     let armedBatchTakeover = false;
     try {
       if (
+        !isStopped() &&
         mode === "control" &&
         this.observer?.client?.isRunning &&
         typeof this.observer.configure === "function"
@@ -860,7 +864,10 @@ class DesktopActionRunner {
       let activeObs = observation;
       let captureMs = 0;
       if (!activeObs) {
-        const captured = await this._captureObservation({ scopedApp, forceFresh: false });
+        const captured = await this._captureObservation({
+          scopedApp,
+          forceFresh: Boolean(plannedObservation),
+        });
         activeObs = captured.observation;
         captureMs = captured.captureMs;
       }
@@ -1065,7 +1072,11 @@ class DesktopActionRunner {
             break;
           }
 
-          const staleness = checkStepObservationStaleness(item.step, activeObs, this.observer);
+          const staleness = checkStepObservationStaleness(
+            item.step,
+            plannedObservation || activeObs,
+            this.observer
+          );
           if (staleness.stale) {
             terminalStatus = staleness.held ? "held" : "stale_observation";
             terminalReason = staleness.reason;
@@ -1123,6 +1134,15 @@ class DesktopActionRunner {
             break;
           }
 
+          const finalCheck = checkStepObservationStaleness(item.step, activeObs, this.observer);
+          if (finalCheck.stale) {
+            terminalStatus = finalCheck.held ? "held" : "stale_observation";
+            terminalReason = finalCheck.reason;
+            streamAbort.abort();
+            break;
+          }
+          const resolvedFrom = item.step.from && resolveStepElement(item.step.from, elementsById);
+          const resolvedTo = item.step.to && resolveStepElement(item.step.to, elementsById);
           if (verdict.decision === "confirm") {
             if (this.approvals) {
               pendingApproval = this.approvals.createPending({
@@ -1134,6 +1154,8 @@ class DesktopActionRunner {
                 holdGeneration: activeObs?.holdGeneration ?? this.observer?.holdGeneration ?? 0,
                 viewport: batchViewport,
                 resolvedElement: item.targetElement,
+                resolvedFrom,
+                resolvedTo,
                 appName: activeObs?.frontmostApp || null,
               });
               this.onApprovalRequested?.(pendingApproval);
@@ -1146,12 +1168,15 @@ class DesktopActionRunner {
 
           const execStart = this.now();
           const execRes = await this._dispatchStep(item.step, {
+            signal,
             mode,
             platform: resolvedPlatform,
             scopedApp,
             holdGeneration: activeObs?.holdGeneration ?? null,
             viewport: batchViewport,
             targetElement: item.targetElement,
+            resolvedFrom,
+            resolvedTo,
           });
           executionMs += Math.max(0, this.now() - execStart);
 
@@ -1196,11 +1221,13 @@ class DesktopActionRunner {
           wakeConsumer = null;
           notify();
         }
-        signal?.removeEventListener?.("abort", onOuterAbort);
-        this.activeGates.delete(gate);
+        try {
+          await consumerPromise;
+        } finally {
+          signal?.removeEventListener?.("abort", onOuterAbort);
+          this.activeGates.delete(gate);
+        }
       }
-
-      await consumerPromise;
 
       if (this.heldModifiers.size > 0) {
         this.heldModifiers.clear();
@@ -1216,6 +1243,8 @@ class DesktopActionRunner {
       ]);
 
       let afterAction;
+      let afterObservation;
+      let observationId;
       const shouldCaptureAfter =
         executedSteps.length > 0 &&
         (terminalStatus === "completed_batch" ||
@@ -1237,11 +1266,14 @@ class DesktopActionRunner {
           );
           await new Promise((resolve) => setTimeout(resolve, needsSettle ? 320 : 140));
         }
+        if (isStopped()) return { ok: false, status: "stopped", reason: "aborted", executedSteps };
         const { observation: postObs } = await this._captureObservation({
           scopedApp,
           forceFresh: liveDaemonRunning,
         }).catch(() => ({ observation: null }));
-        if (postObs?.ok) {
+        afterObservation = postObs ?? { ok: false, reason: "observation_unavailable" };
+        if (postObs?.ok && !isStopped()) {
+          observationId = onAfterObservation?.(postObs);
           afterAction = {
             activeApp: postObs.frontmostApp || null,
             windowTitle: postObs.windowTitle || null,
@@ -1252,8 +1284,36 @@ class DesktopActionRunner {
         }
       }
 
+      const verification =
+        verify && afterObservation && !isStopped()
+          ? await this.decisionService.evaluatePlanState({
+              mode,
+              goal,
+              executedSteps,
+              beforeObservation: activeObs,
+              afterObservation,
+              signal,
+            })
+          : null;
+      if (isStopped()) {
+        return {
+          ok: false,
+          status: "stopped",
+          reason: this.executor?.humanTakeoverActive
+            ? "human_takeover"
+            : signal.aborted
+              ? "aborted"
+              : "killswitch_active",
+          executedSteps,
+        };
+      }
       return {
         ok: okStatuses.has(terminalStatus),
+        ...(verification ? { verification } : {}),
+        ...(observationId ? { observationId } : {}),
+        ...(pendingApproval && Array.isArray(streamSource)
+          ? { remainingSteps: Math.max(0, streamSource.length - executedSteps.length - 1) }
+          : {}),
         status: terminalStatus,
         ...(terminalReason ? { reason: terminalReason } : {}),
         ...(doneSummary !== null ? { doneSummary } : {}),
@@ -1279,14 +1339,22 @@ class DesktopActionRunner {
       ) {
         void this.observer.configure({ takeoverArmed: false }).catch(() => {});
       }
-      this._activeBatchAborts.delete(streamAbort);
     }
   }
 
   /**
    * Multi-round observe -> stream NDJSON -> act / inspect -> evaluate loop.
    */
-  async runTask({
+  async runTask(options = {}) {
+    // The chat model plans one batch per tool call and consumes the verification
+    // result on its next turn. Never replay an explicit plan to retry a step.
+    if (options.streamSource !== undefined) {
+      return this.runStreamedBatch({ ...options, verify: true });
+    }
+    return this._runPlanner(options);
+  }
+
+  async _runPlanner({
     goal,
     streamPlan,
     mode = "control",

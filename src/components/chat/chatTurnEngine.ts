@@ -99,8 +99,14 @@ import {
   LOOK_AT_SCREEN_PROMPT,
   LOOK_AT_SCREEN_TOOL,
 } from "../../services/tools/lookAtScreenTool";
-import { createDesktopActionTool } from "../../services/tools/desktopActionTool";
-import { createOpenDesktopTargetTool } from "../../services/tools/openDesktopTargetTool";
+import {
+  createDesktopActionTool,
+  DESKTOP_ACTION_TOOL,
+} from "../../services/tools/desktopActionTool";
+import {
+  createOpenDesktopTargetTool,
+  OPEN_DESKTOP_TARGET_TOOL,
+} from "../../services/tools/openDesktopTargetTool";
 import { getCachedPlatform } from "../../utils/platform";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
 import { adaptToolsForVoice } from "../../services/voice/voiceToolPolicy";
@@ -897,33 +903,80 @@ export function createChatTurnEngine(
           : null;
       const visionModelSet = Boolean(visionOverride?.active);
       const visionOverrideIsCloud = visionModelSet && visionOverride?.mode === "openwhispr";
-      const visionOverrideCanSee =
-        visionModelSet &&
-        (visionOverrideIsCloud
-          ? !!settings.isSignedIn &&
-            isLlmSelectionAllowed(policy, {
-              mode: "openwhispr",
-              provider: "openwhispr",
-              model: "",
-            })
-          : providerSupportsImages(visionOverride?.config.provider) &&
-            isLlmSelectionAllowed(policy, {
-              mode: visionOverride!.mode as InferenceMode,
-              provider: visionOverride!.config.provider,
-              model: visionOverride!.model,
-            }));
-      // A request that already carries a screenshot (taken at the press) has no need to look.
+      // Re-resolve the destination at delivery. A stale tool registration must not send
+      // a capture after the user switches vision providers or revokes screen access.
+      const canShareScreen = () => {
+        const current = getSettings();
+        const state = usePolicyStore.getState();
+        if (!current.voiceAgentScreenContext || !isScreenContextAllowed(state)) return false;
+        if (!visionOverride) return true;
+        const target = resolveDictationAgentVisionInference(current, {
+          isSignedIn: !!current.isSignedIn,
+        });
+        if (!target.active) return !visionModelSet;
+        return (
+          visionModelSet &&
+          target.mode === visionOverride.mode &&
+          target.model === visionOverride.model &&
+          target.config.provider === visionOverride.config.provider &&
+          target.config.baseUrl === visionOverride.config.baseUrl &&
+          (visionOverrideIsCloud
+            ? !!current.isSignedIn
+            : providerSupportsImages(target.config.provider)) &&
+          isLlmSelectionAllowed(state, {
+            mode: target.mode as InferenceMode,
+            provider: target.config.provider,
+            model: target.model,
+          })
+        );
+      };
+      const canAttachVision =
+        !visionModelSet &&
+        !isCloudAgent &&
+        providerSupportsImages(llmConfig.provider) &&
+        !!getCloudModel(llmConfig.model, llmConfig.provider)?.supportsVision;
+      const describeScreen =
+        visionModelSet || isCloudAgent
+          ? async (
+              question: string,
+              image: { data: string; mediaType: string },
+              signal?: AbortSignal
+            ) => {
+              if (!canShareScreen() || signal?.aborted) return "";
+              const answer =
+                visionOverride?.active && !visionOverrideIsCloud
+                  ? await ReasoningService.askAboutScreenWithModel(
+                      question,
+                      image,
+                      LOOK_AT_SCREEN_PROMPT,
+                      visionOverride.model,
+                      visionOverride.config,
+                      signal
+                    )
+                  : await ReasoningService.askAboutScreen(
+                      question,
+                      image,
+                      LOOK_AT_SCREEN_PROMPT,
+                      signal
+                    );
+              return canShareScreen() ? answer : "";
+            }
+          : undefined;
       const lookAtScreen =
         screenOnRequest &&
         supportsTools &&
         !requestedAttachment &&
-        settings.voiceAgentScreenContext &&
-        isScreenContextAllowed(policy) &&
-        (visionModelSet
-          ? visionOverrideCanSee
-          : isCloudAgent ||
-            (providerSupportsImages(llmConfig.provider) &&
-              !!getCloudModel(llmConfig.model, llmConfig.provider)?.supportsVision));
+        canShareScreen() &&
+        (Boolean(describeScreen) || canAttachVision);
+      const hasDesktopActionBridge = Boolean(
+        window.electronAPI?.desktopAgent?.runPlan || window.electronAPI?.desktopAgent?.executeStep
+      );
+      const desktopControlActive =
+        inferenceScope === "dictationAgent" &&
+        isDesktopControlAllowed(policy) &&
+        canShareScreen() &&
+        useDesktopModeStore.getState().mode !== "assist" &&
+        hasDesktopActionBridge;
       const calendarConnected = selectCalendarConnected(settings);
       const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
       // Policy rules already gate hosted web search (including Anthropic-only
@@ -970,14 +1023,6 @@ export function createChatTurnEngine(
               inferenceScope,
             }
           : undefined;
-        const hasDesktopActionBridge = Boolean(
-          window.electronAPI?.desktopAgent?.runPlan || window.electronAPI?.desktopAgent?.executeStep
-        );
-        const desktopControlActive =
-          inferenceScope === "dictationAgent" &&
-          isDesktopControlAllowed(policy) &&
-          useDesktopModeStore.getState().mode !== "assist" &&
-          hasDesktopActionBridge;
         const offerConnectableStubs = !desktopControlActive || CONNECT_INTENT_RE.test(userText);
         const connectors = connectorsAvailable
           ? {
@@ -1061,40 +1106,18 @@ export function createChatTurnEngine(
             createLookAtScreenTool({
               // Asked again when the tool runs: screen context can be turned off mid-turn.
               capture: async () => {
-                const allowed = () =>
-                  getSettings().voiceAgentScreenContext &&
-                  isScreenContextAllowed(usePolicyStore.getState());
-                if (!allowed()) return null;
+                if (!canShareScreen()) return null;
                 const screen = await captureScreenNow({ atCursor: true });
-                return allowed() ? screen : null;
+                return canShareScreen() ? screen : null;
               },
-              describe: visionModelSet
-                ? visionOverrideIsCloud
-                  ? (question, screen, signal) =>
-                      ReasoningService.askAboutScreen(
-                        question,
-                        { data: screen.image, mediaType: screen.mediaType },
-                        LOOK_AT_SCREEN_PROMPT,
-                        signal
-                      )
-                  : (question, screen, signal) =>
-                      ReasoningService.askAboutScreenWithModel(
-                        question,
-                        { data: screen.image, mediaType: screen.mediaType },
-                        LOOK_AT_SCREEN_PROMPT,
-                        visionOverride!.model,
-                        visionOverride!.config,
-                        signal
-                      )
-                : isCloudAgent
-                  ? (question, screen, signal) =>
-                      ReasoningService.askAboutScreen(
-                        question,
-                        { data: screen.image, mediaType: screen.mediaType },
-                        LOOK_AT_SCREEN_PROMPT,
-                        signal
-                      )
-                  : undefined,
+              describe: describeScreen
+                ? (question, screen, signal) =>
+                    describeScreen(
+                      question,
+                      { data: screen.image, mediaType: screen.mediaType },
+                      signal
+                    )
+                : undefined,
             })
           );
         }
@@ -1104,33 +1127,28 @@ export function createChatTurnEngine(
           isDesktopControlAllowed(policy) &&
           window.electronAPI?.desktopAgent?.openTarget
         ) {
-          registry.register(
-            createOpenDesktopTargetTool({
-              isAllowed: () => isDesktopControlAllowed(usePolicyStore.getState()),
-            })
-          );
-          if (useDesktopModeStore.getState().mode !== "assist" && hasDesktopActionBridge) {
-            const canAttachVision =
-              !isCloudAgent &&
-              providerSupportsImages(llmConfig.provider) &&
-              (Boolean(getCloudModel(llmConfig.model, llmConfig.provider)?.supportsVision) ||
-                visionModelSet);
+          const desktopSession: { observationId?: string } = {};
+          const desktopOptions = {
+            desktopSession,
+            isAllowed: () => isDesktopControlAllowed(usePolicyStore.getState()),
+            canSendScreenImage: canShareScreen,
+          };
+          registry.register(createOpenDesktopTargetTool(desktopOptions));
+          if (desktopControlActive) {
             registry.register(
               createDesktopActionTool({
-                isAllowed: () => isDesktopControlAllowed(usePolicyStore.getState()),
-                canSendScreenImage: () => isScreenContextAllowed(usePolicyStore.getState()),
+                ...desktopOptions,
                 canAttachVisionImage: canAttachVision,
                 userPrompt: userText,
                 connectedIds: connectors?.readyConnectorIds ?? [],
                 calendarConnected,
                 isMac: getCachedPlatform() === "darwin",
-                describeCrop: isCloudAgent
-                  ? (question, jpegBase64, sig) =>
-                      ReasoningService.askAboutScreen(
+                describeCrop: describeScreen
+                  ? (question, jpegBase64, signal) =>
+                      describeScreen(
                         question,
                         { data: jpegBase64, mediaType: "image/jpeg" },
-                        LOOK_AT_SCREEN_PROMPT,
-                        sig
+                        signal
                       )
                   : undefined,
               })
@@ -1147,16 +1165,7 @@ export function createChatTurnEngine(
 
       // Named in the prompt so the model says how to turn a capability on
       // instead of claiming it can't; built for this send.
-      const hasDesktopActionBridge = Boolean(
-        window.electronAPI?.desktopAgent?.runPlan || window.electronAPI?.desktopAgent?.executeStep
-      );
-      const desktopModeActiveForUnavailable =
-        inferenceScope === "dictationAgent" &&
-        isDesktopControlAllowed(policy) &&
-        useDesktopModeStore.getState().mode !== "assist" &&
-        hasDesktopActionBridge;
-      const showConnectableUnavailable =
-        !desktopModeActiveForUnavailable || CONNECT_INTENT_RE.test(userText);
+      const showConnectableUnavailable = !desktopControlActive || CONNECT_INTENT_RE.test(userText);
       const unavailable = resolveUnavailableCapabilities({
         supportsTools,
         isSignedIn: settings.isSignedIn,
@@ -1284,7 +1293,7 @@ export function createChatTurnEngine(
       // command already has search_notes callable on demand without blocking on
       // local embedding + Qdrant before the stream starts.
       const isDesktopVoiceCommand =
-        desktopModeActiveForUnavailable &&
+        desktopControlActive &&
         Boolean(options?.voice) &&
         DESKTOP_VOICE_ACTION_RE.test(userText) &&
         !NOTE_OR_MEETING_VOICE_RE.test(userText);
@@ -1510,9 +1519,11 @@ export function createChatTurnEngine(
       // A tool may report before the stream shows its call (it can ask the
       // user at once), so what it reports waits here for the call.
       const annotations = new Map<string, Partial<ToolCallInfo>>();
+      const isDesktopCall = (call: ToolCallInfo) =>
+        call.name === DESKTOP_ACTION_TOOL || call.name === OPEN_DESKTOP_TARGET_TOOL;
       const currentTurn = (): AssistantTurn | undefined => {
         if (!allowInteractions) return undefined;
-        if (!reasoning) return turn;
+        if (!reasoning || toolCalls.some(isDesktopCall)) return turn;
         // Saved again at every checkpoint, so a long one is cut.
         return {
           ...turn,
@@ -1523,7 +1534,22 @@ export function createChatTurnEngine(
         };
       };
       const currentToolCalls = (): ToolCallInfo[] | undefined =>
-        toolCalls.length > 0 ? toolCalls : undefined;
+        // Screen contents, window titles and typed text are transient model context.
+        // Keep just the receipt at every checkpoint, including interrupted turns.
+        toolCalls.length > 0
+          ? toolCalls.map((call) =>
+              isDesktopCall(call)
+                ? {
+                    id: call.id,
+                    name: call.name,
+                    status: call.status,
+                    arguments: "{}",
+                    startedAt: call.startedAt,
+                    textOffset: call.textOffset,
+                  }
+                : call
+            )
+          : undefined;
       const turnDetails = (): TurnDetails => ({
         turn: currentTurn(),
         ...(options?.conversationId != null ? { conversationId: options.conversationId } : {}),
@@ -1872,7 +1898,7 @@ export function createChatTurnEngine(
               stepImages,
               allowStepImages: () =>
                 isScreenContextAllowed(usePolicyStore.getState()) &&
-                (!lookAtScreen || getSettings().voiceAgentScreenContext),
+                (!(lookAtScreen || desktopControlActive) || canShareScreen()),
               isUnbackedClaim: isUnbacked,
             },
             aiTools,

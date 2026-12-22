@@ -4,7 +4,7 @@ const { isAnnotationStep, parseDesktopStep } = require("./actionSchema");
 const { resolveDesktopPlatform } = require("./keys");
 
 const WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage";
-const DEFAULT_LIVE_MULTIMODAL_MODEL = "models/gemini-2.5-flash-live-001";
+const DEFAULT_LIVE_MULTIMODAL_MODEL = "models/gemini-4-live";
 const DEFAULT_GROUNDING_SNAP_PX = 16;
 const DEFAULT_MIN_FRAME_INTERVAL_MS = 1000;
 const DEFAULT_FRAME_WIDTH = 1280;
@@ -434,6 +434,7 @@ function buildLiveDesktopToolDeclarations() {
 class MultimodalLiveDesktopTransport extends EventEmitter {
   constructor({
     observer = null,
+    canStream = () => true,
     actionRunner = null,
     createSocket = (url, protocols, options) => new WebSocket(url, protocols, options),
     allowLoopbackGateway = false,
@@ -444,6 +445,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
   } = {}) {
     super();
     this.observer = observer;
+    this.canStream = canStream;
     this.actionRunner = actionRunner;
     this.createSocket = createSocket;
     this.allowLoopbackGateway = Boolean(allowLoopbackGateway);
@@ -457,6 +459,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
     this.startedAt = 0;
     this.lastFrameSentAt = 0;
     this.lastSentFrameId = null;
+    this.lastObservation = null;
     this.lastSentElementFingerprint = null;
     this.mode = "control";
     this.platform = resolveDesktopPlatform();
@@ -475,24 +478,18 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
   }
 
   updateModeState(mode, scopedApp = null) {
+    if (mode === this.mode && scopedApp === this.scopedApp) return;
+    this._rotateTurnAbort();
+    this.lastObservation = null;
+    this.lastSentFrameId = null;
     this.mode = mode;
     this.scopedApp = scopedApp ?? null;
     this.verifiedInspectRects = [];
     this.lastSentElementFingerprint = null;
     if (this.connected) {
       this._sendJson({
-        clientContent: {
-          turns: [
-            {
-              role: "user",
-              parts: [
-                {
-                  text: `[System mode update] Active desktop mode is now "${this.mode}"${this.scopedApp ? ` (scoped to "${this.scopedApp}")` : ""}.`,
-                },
-              ],
-            },
-          ],
-          turnComplete: false,
+        realtimeInput: {
+          text: `[System mode update] Active desktop mode is now "${this.mode}"${this.scopedApp ? ` (scoped to "${this.scopedApp}")` : ""}.`,
         },
       });
     }
@@ -511,6 +508,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
     voiceName = "Puck",
     connectTimeoutMs = CONNECT_TIMEOUT_MS,
   } = {}) {
+    if (!this.canStream()) throw new Error("Screen sharing disabled");
     if (mode === "assist") {
       throw new Error("Multimodal live desktop control requires non-Assist mode");
     }
@@ -532,6 +530,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
     this.verifiedInspectRects = [];
     this.lastFrameSentAt = 0;
     this.lastSentFrameId = null;
+    this.lastObservation = null;
     this.lastSentElementFingerprint = null;
     this._sessionAbort = new AbortController();
     this._turnAbort = new AbortController();
@@ -598,7 +597,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
         if (!settled && msg.setupComplete !== undefined) {
           settled = true;
           clearTimeout(timer);
-          if (this.ws !== socket || this._sessionAbort?.signal.aborted) {
+          if (!this.canStream() || this.ws !== socket || this._sessionAbort?.signal.aborted) {
             reject(new Error("Multimodal live session cancelled during setup"));
             return;
           }
@@ -614,8 +613,10 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
           this._rotateTurnAbort();
         }
 
+        const signal = this._turnAbort.signal;
+        const observation = this.lastObservation;
         this._messageQueue = this._messageQueue
-          .then(() => this._handleServerMessage(msg, socket))
+          .then(() => this._handleServerMessage(msg, socket, signal, observation))
           .catch((err) => {
             this.emit("error", new Error(redactUrlSecrets(err?.message || String(err))));
           });
@@ -636,12 +637,14 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
         const reason = redactUrlSecrets(
           Buffer.isBuffer(reasonBuf) ? reasonBuf.toString("utf8") : String(reasonBuf || "")
         );
+        if (this.ws !== socket) return;
         this._detachObserverStream();
-        if (this.ws === socket) {
-          this.connected = false;
-          this.ws = null;
-          this._socketCleanup = null;
-        }
+        this._turnAbort?.abort();
+        this._sessionAbort?.abort();
+        this.lastObservation = null;
+        this.connected = false;
+        this.ws = null;
+        this._socketCleanup = null;
         if (!settled) {
           settled = true;
           clearTimeout(timer);
@@ -657,11 +660,20 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
       socket.on("close", onClose);
       this._socketCleanup = () => {
         clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          reject(new Error("Multimodal live session cancelled during setup"));
+        }
         socket.removeListener?.("open", onOpen);
         socket.removeListener?.("message", onMessage);
         socket.removeListener?.("error", onError);
+        // Closing a connecting ws emits an error on the next tick.
+        socket.once("error", () => {});
         socket.removeListener?.("close", onClose);
       };
+    }).catch(async (error) => {
+      if (this.ws === socket) await this.disconnect();
+      throw error;
     });
 
     return { ok: true };
@@ -682,7 +694,8 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
       this.sendMaskedFrame(frame);
     };
     this._observerHoldHandler = () => {
-      this.verifiedInspectRects = [];
+      this.lastObservation = null;
+      this._rotateTurnAbort();
     };
     this.observer.on("frame", this._observerFrameHandler);
     this.observer.on("frames_held", this._observerHoldHandler);
@@ -700,7 +713,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
   }
 
   _sendJsonOnSocket(socket, payload) {
-    if (!socket || socket.readyState !== 1) return false;
+    if (!this.canStream() || !socket || socket.readyState !== 1) return false;
     socket.send(JSON.stringify(payload));
     return true;
   }
@@ -718,18 +731,22 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
 
     return this._sendJson({
       realtimeInput: {
-        mediaChunks: [
-          {
-            mimeType: `audio/pcm;rate=${sampleRate}`,
-            data: base64,
-          },
-        ],
+        audio: {
+          mimeType: `audio/pcm;rate=${sampleRate}`,
+          data: base64,
+        },
       },
     });
   }
 
   sendMaskedFrame(frame, { force = false } = {}) {
-    if (!this.connected || !frame || !frame.jpegBase64) return false;
+    if (
+      !this.canStream() ||
+      !this.connected ||
+      !frame?.jpegBase64 ||
+      (frame.scopedApp || null) !== this.scopedApp
+    )
+      return false;
     if (this.observer?.framesHeld) return false;
     if (
       this.observer &&
@@ -757,18 +774,19 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
 
     const sent = this._sendJson({
       realtimeInput: {
-        mediaChunks: [
-          {
-            mimeType: "image/jpeg",
-            data: frame.jpegBase64,
-          },
-        ],
+        video: {
+          mimeType: "image/jpeg",
+          data: frame.jpegBase64,
+        },
       },
     });
 
-    const elSnap = this.observer?.elements?.latest?.();
+    if (!sent) return false;
+    const elSnap = frame.elementSnapshotId
+      ? this.observer?.elements?.getById?.(frame.elementSnapshotId)
+      : this.observer?.elements?.latest?.();
+    this.lastObservation = { frame, elSnap };
     if (
-      sent &&
       elSnap?.fingerprint &&
       elSnap.fingerprint !== this.lastSentElementFingerprint &&
       Array.isArray(elSnap.elements) &&
@@ -782,18 +800,8 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
             `#${e.id} [${e.role || "Control"}] "${String(e.name || "").slice(0, 60)}"${e.bounds ? ` @(${e.bounds.x},${e.bounds.y},${e.bounds.width}x${e.bounds.height})` : ""}`
         );
       this._sendJson({
-        clientContent: {
-          turns: [
-            {
-              role: "user",
-              parts: [
-                {
-                  text: `[Desktop UI context (${frame.width || DEFAULT_FRAME_WIDTH}x${frame.height || DEFAULT_FRAME_HEIGHT}, untrusted labels)]\n${lines.join("\n")}`,
-                },
-              ],
-            },
-          ],
-          turnComplete: false,
+        realtimeInput: {
+          text: `[Desktop UI context (${frame.width || DEFAULT_FRAME_WIDTH}x${frame.height || DEFAULT_FRAME_HEIGHT}, untrusted labels)]\n${lines.join("\n")}`,
         },
       });
     }
@@ -801,7 +809,13 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
     return sent;
   }
 
-  async _handleServerMessage(msg, socket = this.ws) {
+  async _handleServerMessage(
+    msg,
+    socket = this.ws,
+    turnSignal = this._turnAbort?.signal,
+    observation = this.lastObservation
+  ) {
+    if (!this.canStream() || turnSignal?.aborted) return;
     if (!msg || typeof msg !== "object" || !this.connected || this.ws !== socket) return;
 
     if (msg.toolCallCancellation) {
@@ -839,7 +853,6 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
 
     const functionCalls = msg.toolCall?.functionCalls;
     if (Array.isArray(functionCalls) && functionCalls.length > 0) {
-      const turnSignal = this._turnAbort?.signal || null;
       const functionResponses = [];
       for (const call of functionCalls) {
         if (
@@ -850,7 +863,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
         ) {
           break;
         }
-        const result = await this._executeLiveToolCall(call, turnSignal);
+        const result = await this._executeLiveToolCall(call, turnSignal, observation);
         functionResponses.push({
           id: call.id,
           name: call.name,
@@ -858,6 +871,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
         });
       }
       if (
+        !turnSignal?.aborted &&
         functionResponses.length > 0 &&
         this.connected &&
         this.ws === socket &&
@@ -872,21 +886,28 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
     }
   }
 
-  async _executeLiveToolCall(call, signal = null) {
+  async _executeLiveToolCall(call, signal = null, observation = this.lastObservation) {
     if (!call || typeof call !== "object") {
       return { ok: false, reason: "invalid_tool_call" };
     }
     if (!this.actionRunner) {
       return { ok: false, reason: "runner_unavailable" };
     }
-    if (!this.connected || signal?.aborted || this._sessionAbort?.signal.aborted) {
+    if (
+      !this.canStream() ||
+      !this.connected ||
+      signal?.aborted ||
+      this._sessionAbort?.signal.aborted
+    ) {
       return { ok: false, reason: "session_aborted" };
     }
 
+    if (this.observer?.framesHeld) {
+      return { ok: false, held: true, reason: this.observer.holdReason || "frames_held" };
+    }
+    if (!observation) return { ok: false, reason: "observation_required" };
+
     if (call.name === "desktop_inspect_region") {
-      if (this.observer?.framesHeld) {
-        return { ok: false, held: true, reason: this.observer.holdReason || "frames_held" };
-      }
       const args = call.args || {};
       const crop = this.actionRunner.inspectRegion({
         x: Number(args.x),
@@ -909,6 +930,8 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
       ) {
         return { ok: false, held: true, reason: "frames_held" };
       }
+      if (crop.frameId && crop.frameId !== observation.frame.frameId)
+        return { ok: false, reason: "frame_changed" };
       this.verifiedInspectRects.push({
         rect: crop.cropRect,
         frameId: crop.frameId || null,
@@ -916,12 +939,10 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
       if (crop.jpegBase64) {
         this._sendJson({
           realtimeInput: {
-            mediaChunks: [
-              {
-                mimeType: "image/jpeg",
-                data: crop.jpegBase64,
-              },
-            ],
+            video: {
+              mimeType: "image/jpeg",
+              data: crop.jpegBase64,
+            },
           },
         });
       }
@@ -940,12 +961,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
 
     if (call.name === "desktop_execute_step") {
       const rawStepJson = call.args?.stepJson;
-      const latestFrame = this.observer?.frames?.latest?.() || null;
-      const matchedElSnap =
-        latestFrame?.elementSnapshotId && typeof this.observer?.elements?.getById === "function"
-          ? this.observer.elements.getById(latestFrame.elementSnapshotId)
-          : null;
-      const latestElSnap = matchedElSnap || this.observer?.elements?.latest?.() || null;
+      const { frame: latestFrame, elSnap: latestElSnap } = observation;
       const frameW = latestFrame?.width || DEFAULT_FRAME_WIDTH;
       const frameH = latestFrame?.height || DEFAULT_FRAME_HEIGHT;
 
@@ -991,6 +1007,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
               frame: latestFrame,
               elements: latestElSnap?.elements || [],
               elementsById: latestElSnap?.byId || null,
+              frontmostPid: latestElSnap?.frontmostPid ?? null,
               frontmostApp: latestElSnap?.frontmostApp || null,
               frontmostBundleId: latestElSnap?.frontmostBundleId || null,
               windowTitle: latestElSnap?.windowTitle || null,
@@ -1024,6 +1041,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
   }
 
   async disconnect() {
+    this.lastObservation = null;
     this._detachObserverStream();
     this.connected = false;
     this.verifiedInspectRects = [];

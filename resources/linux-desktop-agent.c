@@ -64,13 +64,11 @@
 #define MAX_PASSWORD_RECTS 48
 #define PASSWORD_PAD_PX 4
 #define TAKEOVER_MOVE_PX 14
-#define SYNTHETIC_GRACE_MS 60
 #define MAX_STDIN_LINE_BYTES 131072
 #define MAX_HELD_KEYCODES 16
 
 static volatile sig_atomic_t g_running = 1;
 static volatile int g_last_x11_error = 0;
-static bool g_in_control_step = false;
 static unsigned int g_held_mouse_btn = 0;
 static pid_t g_parent_pid = 0;
 
@@ -905,7 +903,7 @@ static Window find_topmost_non_own_x11_window(
                 XWindowAttributes attr;
                 if (!XGetWindowAttributes(dpy, candidate, &attr) ||
                     attr.map_state != IsViewable ||
-                    attr.c_class != InputOutput ||
+                    attr.class != InputOutput ||
                     attr.width <= 40 || attr.height <= 40) {
                     continue;
                 }
@@ -1552,7 +1550,7 @@ static bool capture_scoped_or_root_rgb(
         XWindowAttributes attr;
         if (!XGetWindowAttributes(dpy, tree_wins[i], &attr) ||
             attr.map_state != IsViewable ||
-            attr.c_class != InputOutput ||
+            attr.class != InputOutput ||
             attr.width <= 1 || attr.height <= 1) {
             continue;
         }
@@ -1761,7 +1759,109 @@ static KeyCode find_unused_scratch_keycode(Display *dpy) {
     return 0;
 }
 
-static void type_utf8_via_xtest(Display *dpy, const char *text, int64_t *last_synthetic_at) {
+#ifdef HAVE_XINPUT2
+static int xi_opcode = -1;
+static KeyCode esc_keycode = 0;
+static int xtest_device_ids[8];
+static int xtest_device_count = 0;
+
+typedef enum { INPUT_IGNORE, INPUT_ESCAPE, INPUT_KEY, INPUT_BUTTON, INPUT_MOVE } PhysicalInput;
+
+static PhysicalInput classify_input(const XIRawEvent *raw, bool monitor_takeover) {
+    static double dx, dy;
+    if (!monitor_takeover) dx = dy = 0;
+    if (!raw) return INPUT_IGNORE;
+    for (int d = 0; d < xtest_device_count; ++d) {
+        if (raw->deviceid == xtest_device_ids[d] || raw->sourceid == xtest_device_ids[d]) return INPUT_IGNORE;
+    }
+    if (raw->evtype == XI_RawKeyPress && esc_keycode && raw->detail == (int)esc_keycode) return INPUT_ESCAPE;
+    if (!monitor_takeover) return INPUT_IGNORE;
+    if (raw->evtype == XI_RawKeyPress) return INPUT_KEY;
+    if (raw->evtype == XI_RawButtonPress) return INPUT_BUTTON;
+    if (raw->evtype == XI_RawMotion && raw->valuators.mask_len > 0 && raw->raw_values) {
+        const double *values = raw->raw_values;
+        if (XIMaskIsSet(raw->valuators.mask, 0)) dx += *values++;
+        if (XIMaskIsSet(raw->valuators.mask, 1)) dy += *values;
+        if (dx * dx + dy * dy >= TAKEOVER_MOVE_PX * TAKEOVER_MOVE_PX) {
+            dx = dy = 0;
+            return INPUT_MOVE;
+        }
+    }
+    return INPUT_IGNORE;
+}
+#endif
+
+/* Drain during execution as well as between commands. XTEST source IDs identify
+ * our input without suppressing physical events arriving at the same time. */
+static bool drain_input(Display *dpy, bool monitor_takeover) {
+    bool interrupted = false;
+    (void)monitor_takeover;
+    while (dpy && XPending(dpy) > 0) {
+        XEvent ev;
+        XNextEvent(dpy, &ev);
+#ifdef HAVE_XINPUT2
+        if (xi_opcode < 0 || ev.xcookie.type != GenericEvent || ev.xcookie.extension != xi_opcode ||
+            !XGetEventData(dpy, &ev.xcookie)) continue;
+        PhysicalInput input = classify_input((const XIRawEvent *)ev.xcookie.data, monitor_takeover);
+        XFreeEventData(dpy, &ev.xcookie);
+        if (input == INPUT_IGNORE) continue;
+        if (monitor_takeover) interrupted = true;
+        if (input == INPUT_ESCAPE) {
+            XkbStateRec state = {0};
+            if (XkbGetState(dpy, XkbUseCoreKbd, &state) != Success ||
+                !(state.mods & (ControlMask | Mod1Mask | Mod4Mask))) {
+                write_json_line("{\"type\":\"user_event\",\"kind\":\"escape_down\"}");
+                continue;
+            }
+        }
+        if (!monitor_takeover) continue;
+        if (input == INPUT_MOVE) {
+            write_json_line("{\"type\":\"user_event\",\"kind\":\"human_takeover\",\"detail\":\"mouse_move\"}");
+        } else if (input == INPUT_BUTTON) {
+            write_json_line("{\"type\":\"user_event\",\"kind\":\"human_takeover\",\"detail\":\"mouse_button\"}");
+        } else {
+            write_json_line("{\"type\":\"user_event\",\"kind\":\"human_takeover\",\"detail\":\"key_down\"}");
+        }
+#endif
+    }
+    return interrupted;
+}
+
+typedef struct {
+    char *buffer;
+    size_t *length;
+    char *next;
+} PendingCommands;
+
+/* Peek at complete commands without consuming them. The main loop still owns
+ * command order and acknowledges abort only after held input is released. */
+static bool queued_abort(PendingCommands *pending) {
+    char *nl;
+    while ((nl = strchr(pending->next, '\n'))) {
+        char type[64] = {0};
+        *nl = '\0';
+        json_get_string(pending->next, "type", type, sizeof(type), NULL);
+        *nl = '\n';
+        pending->next = nl + 1;
+        if (!strcmp(type, "abort_execution") || !strcmp(type, "shutdown")) return true;
+    }
+    return false;
+}
+
+static bool step_interrupted(Display *dpy, PendingCommands *pending) {
+    if (!g_running || drain_input(dpy, true) || queued_abort(pending)) return true;
+    struct pollfd input = {STDIN_FILENO, POLLIN, 0};
+    if (poll(&input, 1, 0) == 0) return false;
+    size_t remaining = MAX_STDIN_LINE_BYTES - *pending->length - 1;
+    if (!(input.revents & POLLIN) || !remaining) return true;
+    ssize_t nr = read(STDIN_FILENO, pending->buffer + *pending->length, remaining);
+    if (nr <= 0) return true;
+    *pending->length += (size_t)nr;
+    pending->buffer[*pending->length] = '\0';
+    return queued_abort(pending);
+}
+
+static bool type_utf8_via_xtest(Display *dpy, const char *text, PendingCommands *pending) {
     KeyCode shift_kc = XKeysymToKeycode(dpy, XK_Shift_L);
     KeyCode scratch_kc = 0;
     bool scratch_checked = false;
@@ -1769,6 +1869,7 @@ static void type_utf8_via_xtest(Display *dpy, const char *text, int64_t *last_sy
     const char *p = text;
 
     while (*p) {
+        if (step_interrupted(dpy, pending)) break;
         uint32_t cp = decode_next_utf8(&p);
         if (cp == 0 || cp == 0xFFFD) continue;
 
@@ -1800,7 +1901,6 @@ static void type_utf8_via_xtest(Display *dpy, const char *text, int64_t *last_sy
         }
 
         if (kc != 0) {
-            *last_synthetic_at = monotonic_millis();
             if (need_shift && shift_kc) XTestFakeKeyEvent(dpy, shift_kc, True, CurrentTime);
             XTestFakeKeyEvent(dpy, kc, True, CurrentTime);
             XTestFakeKeyEvent(dpy, kc, False, CurrentTime);
@@ -1816,7 +1916,7 @@ static void type_utf8_via_xtest(Display *dpy, const char *text, int64_t *last_sy
         XChangeKeyboardMapping(dpy, scratch_kc, 2, empty, 1);
     }
     XSync(dpy, False);
-    *last_synthetic_at = monotonic_millis();
+    return !*p && !step_interrupted(dpy, pending);
 }
 
 static void record_held_keycode(KeyCode held[MAX_HELD_KEYCODES], int *held_count, KeyCode kc, bool down) {
@@ -1857,6 +1957,44 @@ static void release_all_held_keycodes(Display *dpy, KeyCode held[MAX_HELD_KEYCOD
 
 static int run_selftest(void) {
     int passed = 0;
+
+    char commands[128] = "{\"type\":\"configure\"}\n{\"type\":\"abort_execution\"}";
+    size_t length = strlen(commands);
+    PendingCommands pending = {commands, &length, commands};
+    if (queued_abort(&pending)) {
+        write_json_line("{\"ok\":false,\"failedTest\":\"partial_abort\"}");
+        return 1;
+    }
+    strcat(commands, "\n");
+    if (!queued_abort(&pending) || strcmp(commands, "{\"type\":\"configure\"}\n{\"type\":\"abort_execution\"}\n")) {
+        write_json_line("{\"ok\":false,\"failedTest\":\"queued_abort\"}");
+        return 1;
+    }
+    ++passed;
+
+#ifdef HAVE_XINPUT2
+    /* Interleave two hardware Esc presses and a pointer takeover with XTEST. */
+    esc_keycode = 9;
+    xtest_device_count = 1;
+    xtest_device_ids[0] = 7;
+    XIRawEvent key = {.evtype = XI_RawKeyPress, .detail = 9, .sourceid = 8};
+    XIRawEvent synthetic = {.evtype = XI_RawKeyPress, .detail = 9, .sourceid = 7};
+    unsigned char mask = 3;
+    double delta[] = {8, 0};
+    XIRawEvent move = {.evtype = XI_RawMotion, .sourceid = 8, .raw_values = delta};
+    move.valuators.mask_len = 1;
+    move.valuators.mask = &mask;
+    if (classify_input(&key, true) != INPUT_ESCAPE ||
+        classify_input(&synthetic, true) != INPUT_IGNORE ||
+        classify_input(&key, true) != INPUT_ESCAPE ||
+        classify_input(&move, true) != INPUT_IGNORE ||
+        classify_input(&synthetic, true) != INPUT_IGNORE ||
+        classify_input(&move, true) != INPUT_MOVE) {
+        write_json_line("{\"ok\":false,\"failedTest\":\"physical_takeover\"}");
+        return 1;
+    }
+    ++passed;
+#endif
 
     /* 1. Zero-width / bidi UTF-8 format stripping without splitting multi-byte chars */
     char cleaned[128];
@@ -2241,19 +2379,7 @@ static bool resolve_point_json(
                 return true;
             }
         }
-        PixelRect fallback_rc;
-        if (parse_rect_json(resolved_obj, "screenBounds", &fallback_rc)) {
-            *out_x = fallback_rc.x + fallback_rc.width / 2;
-            *out_y = fallback_rc.y + fallback_rc.height / 2;
-            return true;
-        }
-        if (parse_rect_json(resolved_obj, "bounds", &fallback_rc)) {
-            double cx = fallback_rc.x + fallback_rc.width / 2.0;
-            double cy = fallback_rc.y + fallback_rc.height / 2.0;
-            *out_x = mon_bounds.x + (int)lround((cx / frame_w) * mon_bounds.width);
-            *out_y = mon_bounds.y + (int)lround((cy / frame_h) * mon_bounds.height);
-            return true;
-        }
+        if (identity_mismatch_out) *identity_mismatch_out = true;
         return false;
     }
     double rx = 0, ry = 0;
@@ -2276,9 +2402,7 @@ static void execute_linux_step(
     const char *scoped_starttime,
     KeyCode held_kcs[MAX_HELD_KEYCODES],
     int *held_kc_count,
-    int64_t *last_synthetic_at,
-    int *last_syn_x,
-    int *last_syn_y
+    PendingCommands *pending
 ) {
     char step[16384];
     if (!json_get_object_slice(envelope, "step", step, sizeof(step))) {
@@ -2295,7 +2419,12 @@ static void execute_linux_step(
         double dur = 100;
         json_get_number(step, "durationMs", &dur);
         int clamped = dur < 0 ? 0 : (dur > 5000 ? 5000 : (int)dur);
-        if (clamped > 0) usleep((useconds_t)clamped * 1000);
+        while (clamped > 0) {
+            if (step_interrupted(strcmp(mode, "background") == 0 ? NULL : dpy, pending)) goto interrupted;
+            int slice = clamped < 10 ? clamped : 10;
+            usleep((useconds_t)slice * 1000);
+            clamped -= slice;
+        }
         write_req_reply(req_id, true, false, false, NULL, "wait");
         return;
     }
@@ -2344,7 +2473,7 @@ static void execute_linux_step(
                 break;
             }
         }
-        if (target_el && !verify_resolved_element_identity(target_el, resolved_el_obj)) {
+        if (!target_el || !verify_resolved_element_identity(target_el, resolved_el_obj)) {
             write_req_reply(req_id, false, false, true, "target_element_changed", NULL);
             return;
         }
@@ -2388,6 +2517,7 @@ static void execute_linux_step(
     if (frame_h < 1) frame_h = 1;
 
     if (strcmp(mode, "background") == 0) {
+        if (step_interrupted(NULL, pending)) goto interrupted;
 #ifdef HAVE_ATSPI
         if ((strcmp(step_type, "click") == 0) && target_el && target_el->acc) {
             AtspiAction *act = atspi_accessible_get_action_iface(target_el->acc);
@@ -2404,21 +2534,37 @@ static void execute_linux_step(
             char text[8192] = {0};
             if (json_get_string(step, "text", text, sizeof(text), NULL) && text[0]) {
                 AtspiEditableText *edit = atspi_accessible_get_editable_text_iface(target_el->acc);
-                if (edit) {
-                    gboolean ok = atspi_editable_text_set_text_contents(edit, text, NULL);
+                AtspiText *field = atspi_accessible_get_text_iface(target_el->acc);
+                if (edit && field) {
+                    GError *error = NULL;
+                    gint selections = atspi_text_get_n_selections(field, &error);
+                    gint caret = !error && selections == 0 ? atspi_text_get_caret_offset(field, &error) : -1;
+                    gboolean ok = !error && caret >= 0 &&
+                        atspi_editable_text_insert_text(edit, caret, text, (gint)strlen(text), &error);
+                    if (ok) {
+                        atspi_text_set_caret_offset(field, caret + (gint)g_utf8_strlen(text, -1), NULL);
+                    }
+                    g_clear_error(&error);
+                    g_object_unref(field);
                     g_object_unref(edit);
                     if (ok) {
                         bool submit = false;
                         if (json_get_bool(step, "submit", &submit) && submit) {
+                            if (step_interrupted(NULL, pending)) goto interrupted;
                             AtspiAction *act = atspi_accessible_get_action_iface(target_el->acc);
-                            if (act) {
-                                atspi_action_do_action(act, 0, NULL);
-                                g_object_unref(act);
+                            gboolean submitted = act && atspi_action_do_action(act, 0, NULL);
+                            if (act) g_object_unref(act);
+                            if (!submitted) {
+                                write_req_reply(req_id, false, false, false, "submit_failed", NULL);
+                                return;
                             }
                         }
                         write_req_reply(req_id, true, false, false, NULL, "atspi_editable_text");
                         return;
                     }
+                } else {
+                    if (field) g_object_unref(field);
+                    if (edit) g_object_unref(edit);
                 }
             }
         }
@@ -2432,6 +2578,7 @@ static void execute_linux_step(
         return;
     }
 
+    if (step_interrupted(dpy, pending)) goto interrupted;
     if (effective_scoped && effective_scoped[0]) {
         pid_t active_pid = 0;
         Window active_win = get_active_x11_window(dpy, &active_pid, NULL, 0);
@@ -2468,20 +2615,10 @@ static void execute_linux_step(
         }
     }
 
-    /* Seed pointer baseline before Control action so human mouse takeover is detected reliably */
-    {
-        Window r_ret, c_ret;
-        int rx = 0, ry = 0, wx = 0, wy = 0;
-        unsigned int pmask = 0;
-        if (XQueryPointer(dpy, DefaultRootWindow(dpy), &r_ret, &c_ret, &rx, &ry, &wx, &wy, &pmask)) {
-            *last_syn_x = rx;
-            *last_syn_y = ry;
-        }
-    }
+    if (step_interrupted(dpy, pending)) goto interrupted;
 
     KeyCode mod_kcs[4];
     int mod_count = parse_step_modifier_keycodes(dpy, step, mod_kcs);
-    g_in_control_step = true;
 
     if (strcmp(step_type, "click") == 0 || strcmp(step_type, "doubleClick") == 0) {
         int tx = 0, ty = 0;
@@ -2489,7 +2626,6 @@ static void execute_linux_step(
         if (!resolve_point_json(
                 step, resolved_el_obj, snap, frame_w, frame_h, mon_bounds, &tx, &ty, &id_mismatch
             )) {
-            g_in_control_step = false;
             write_req_reply(
                 req_id,
                 false,
@@ -2505,9 +2641,6 @@ static void execute_linux_step(
         json_get_string(step, "button", btn_name, sizeof(btn_name), NULL);
         unsigned int btn = strcmp(btn_name, "right") == 0 ? 3 : (strcmp(btn_name, "middle") == 0 ? 2 : 1);
 
-        *last_synthetic_at = monotonic_millis();
-        *last_syn_x = tx;
-        *last_syn_y = ty;
         XTestFakeMotionEvent(dpy, screen, tx, ty, CurrentTime);
         press_modifiers(dpy, mod_kcs, mod_count, true);
         int clicks = strcmp(step_type, "doubleClick") == 0 ? 2 : 1;
@@ -2515,15 +2648,16 @@ static void execute_linux_step(
             if (c > 0) {
                 XSync(dpy, False);
                 usleep(35000);
-                *last_synthetic_at = monotonic_millis();
+                if (step_interrupted(dpy, pending)) {
+                    press_modifiers(dpy, mod_kcs, mod_count, false);
+                    goto interrupted;
+                }
             }
             XTestFakeButtonEvent(dpy, btn, True, CurrentTime);
             XTestFakeButtonEvent(dpy, btn, False, CurrentTime);
         }
         press_modifiers(dpy, mod_kcs, mod_count, false);
         XSync(dpy, False);
-        *last_synthetic_at = monotonic_millis();
-        g_in_control_step = false;
         write_req_reply(req_id, true, false, false, NULL, "xtest_button");
         return;
     }
@@ -2540,7 +2674,6 @@ static void execute_linux_step(
             !resolve_point_json(
                 to_obj, resolved_to_obj, snap, frame_w, frame_h, mon_bounds, &tx, &ty, &to_mismatch
             )) {
-            g_in_control_step = false;
             bool mismatch = from_mismatch || to_mismatch;
             write_req_reply(
                 req_id,
@@ -2557,20 +2690,18 @@ static void execute_linux_step(
         json_get_string(step, "button", btn_name, sizeof(btn_name), NULL);
         unsigned int btn = strcmp(btn_name, "right") == 0 ? 3 : (strcmp(btn_name, "middle") == 0 ? 2 : 1);
 
-        *last_synthetic_at = monotonic_millis();
-        *last_syn_x = fx;
-        *last_syn_y = fy;
         XTestFakeMotionEvent(dpy, screen, fx, fy, CurrentTime);
         press_modifiers(dpy, mod_kcs, mod_count, true);
         XTestFakeButtonEvent(dpy, btn, True, CurrentTime);
         g_held_mouse_btn = btn;
         XSync(dpy, False);
         for (int s = 1; s <= 8; ++s) {
+            if (step_interrupted(dpy, pending)) {
+                press_modifiers(dpy, mod_kcs, mod_count, false);
+                goto interrupted;
+            }
             int ix = fx + ((tx - fx) * s) / 8;
             int iy = fy + ((ty - fy) * s) / 8;
-            *last_synthetic_at = monotonic_millis();
-            *last_syn_x = ix;
-            *last_syn_y = iy;
             XTestFakeMotionEvent(dpy, screen, ix, iy, CurrentTime);
             XSync(dpy, False);
             usleep(6000);
@@ -2579,8 +2710,6 @@ static void execute_linux_step(
         g_held_mouse_btn = 0;
         press_modifiers(dpy, mod_kcs, mod_count, false);
         XSync(dpy, False);
-        *last_synthetic_at = monotonic_millis();
-        g_in_control_step = false;
         write_req_reply(req_id, true, false, false, NULL, "xtest_drag");
         return;
     }
@@ -2599,12 +2728,10 @@ static void execute_linux_step(
             }
         }
         if (kc == 0) {
-            g_in_control_step = false;
             write_req_reply(req_id, false, false, false, "unsupported_key", NULL);
             return;
         }
         KeyCode shift_kc = XKeysymToKeycode(dpy, XK_Shift_L);
-        *last_synthetic_at = monotonic_millis();
         if (strcmp(phase, "down") == 0) {
             press_modifiers(dpy, mod_kcs, mod_count, true);
             for (int i = 0; i < mod_count; ++i) record_held_keycode(held_kcs, held_kc_count, mod_kcs[i], true);
@@ -2624,8 +2751,6 @@ static void execute_linux_step(
             press_modifiers(dpy, mod_kcs, mod_count, false);
         }
         XSync(dpy, False);
-        *last_synthetic_at = monotonic_millis();
-        g_in_control_step = false;
         write_req_reply(req_id, true, false, false, NULL, "xtest_key");
         return;
     }
@@ -2635,15 +2760,11 @@ static void execute_linux_step(
         if (resolve_point_json(
                 step, resolved_el_obj, snap, frame_w, frame_h, mon_bounds, &sx_pt, &sy_pt, NULL
             )) {
-            *last_synthetic_at = monotonic_millis();
-            *last_syn_x = sx_pt;
-            *last_syn_y = sy_pt;
             XTestFakeMotionEvent(dpy, screen, sx_pt, sy_pt, CurrentTime);
         }
         double dy = 0, dx = 0;
         json_get_number(step, "deltaY", &dy);
         json_get_number(step, "deltaX", &dx);
-        *last_synthetic_at = monotonic_millis();
         if (fabs(dy) > 0.01) {
             unsigned int wheel_btn = dy < 0 ? 4 : 5;
             int ticks = (int)fmin(10.0, fmax(1.0, fabs(dy) / 120.0));
@@ -2661,8 +2782,6 @@ static void execute_linux_step(
             }
         }
         XSync(dpy, False);
-        *last_synthetic_at = monotonic_millis();
-        g_in_control_step = false;
         write_req_reply(req_id, true, false, false, NULL, "xtest_scroll");
         return;
     }
@@ -2670,41 +2789,38 @@ static void execute_linux_step(
     if (strcmp(step_type, "type") == 0) {
         char text[8192] = {0};
         if (!json_get_string(step, "text", text, sizeof(text), NULL) || !text[0]) {
-            g_in_control_step = false;
             write_req_reply(req_id, false, false, false, "empty_text", NULL);
             return;
         }
         if (target_el) {
             int fx = target_el->screen_rect.x + target_el->screen_rect.width / 2;
             int fy = target_el->screen_rect.y + target_el->screen_rect.height / 2;
-            *last_synthetic_at = monotonic_millis();
-            *last_syn_x = fx;
-            *last_syn_y = fy;
             XTestFakeMotionEvent(dpy, screen, fx, fy, CurrentTime);
             XTestFakeButtonEvent(dpy, 1, True, CurrentTime);
             XTestFakeButtonEvent(dpy, 1, False, CurrentTime);
             XSync(dpy, False);
             usleep(12000);
         }
-        type_utf8_via_xtest(dpy, text, last_synthetic_at);
+        if (!type_utf8_via_xtest(dpy, text, pending)) goto interrupted;
         bool submit = false;
         if (json_get_bool(step, "submit", &submit) && submit) {
             KeyCode ret_kc = XKeysymToKeycode(dpy, XK_Return);
             if (ret_kc) {
-                *last_synthetic_at = monotonic_millis();
                 XTestFakeKeyEvent(dpy, ret_kc, True, CurrentTime);
                 XTestFakeKeyEvent(dpy, ret_kc, False, CurrentTime);
                 XSync(dpy, False);
-                *last_synthetic_at = monotonic_millis();
             }
         }
-        g_in_control_step = false;
         write_req_reply(req_id, true, false, false, NULL, "xtest_type");
         return;
     }
 
-    g_in_control_step = false;
     write_req_reply(req_id, false, false, false, "unsupported_step_type", NULL);
+    return;
+
+interrupted:
+    release_all_held_keycodes(dpy, held_kcs, held_kc_count);
+    write_req_reply(req_id, false, false, true, "aborted", NULL);
 }
 
 static void capture_and_emit_linux_frame(
@@ -2838,9 +2954,16 @@ int main(int argc, char *argv[]) {
 
     const char *mode = (argc >= 2 && argv[1]) ? argv[1] : "--capabilities";
 
+    const char *wayland = getenv("WAYLAND_DISPLAY");
+    const char *xdisplay = getenv("DISPLAY");
     if (strcmp(mode, "--capabilities") == 0) {
+        if (wayland && *wayland && (!xdisplay || !*xdisplay)) {
+            printf("{\"protocol\":\"%s\",\"platform\":\"linux\",\"displayBackend\":\"x11\","
+                   "\"features\":[],\"reason\":\"wayland_display_unsupported\"}\n", PROTOCOL_VERSION);
+            return 0;
+        }
         printf(
-            "{\"protocol\":\"%s\",\"platform\":\"linux\",\"features\":["
+            "{\"protocol\":\"%s\",\"platform\":\"linux\",\"displayBackend\":\"x11\",\"features\":["
             "\"screen_capture\",\"scoped_app\",\"control_exec\""
 #ifdef HAVE_ATSPI
             ",\"password_mask\",\"atspi_elements\",\"background_exec\""
@@ -2878,8 +3001,6 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    const char *wayland = getenv("WAYLAND_DISPLAY");
-    const char *xdisplay = getenv("DISPLAY");
     Display *dpy = xdisplay && xdisplay[0] ? XOpenDisplay(NULL) : NULL;
     bool has_xtest = false;
     if (dpy) {
@@ -2889,14 +3010,11 @@ int main(int argc, char *argv[]) {
     }
 
 #ifdef HAVE_XINPUT2
-    int xi_opcode = -1;
-    KeyCode esc_keycode = 0;
-    int xtest_device_ids[8];
-    int xtest_device_count = 0;
     if (dpy) {
         int ev_base = 0, err_base = 0;
         if (XQueryExtension(dpy, "XInputExtension", &xi_opcode, &ev_base, &err_base)) {
-            int xi_maj = 2, xi_min = 0;
+            // XI 2.1 reports the originating device ID for raw events.
+            int xi_maj = 2, xi_min = 1;
             if (XIQueryVersion(dpy, &xi_maj, &xi_min) == Success && xi_maj >= 2) {
                 unsigned char mask_bytes[(XI_LASTEVENT + 7) / 8];
                 memset(mask_bytes, 0, sizeof(mask_bytes));
@@ -2944,17 +3062,12 @@ int main(int argc, char *argv[]) {
     bool has_prev_luma = false;
     uint64_t frame_seq = 0, elem_seq = 0;
     int64_t next_capture_at = monotonic_millis();
-    int64_t last_synthetic_at = 0;
-#ifdef HAVE_XINPUT2
-    int64_t last_motion_query_at = 0;
-#endif
-    int last_syn_x = -1, last_syn_y = -1;
     KeyCode held_kcs[MAX_HELD_KEYCODES];
     int held_kc_count = 0;
     LinuxSnapshot latest_snap;
     memset(&latest_snap, 0, sizeof(latest_snap));
 
-    size_t stdin_cap = 16384;
+    const size_t stdin_cap = MAX_STDIN_LINE_BYTES;
     char *stdin_buf = (char *)malloc(stdin_cap);
     size_t stdin_len = 0;
     bool discarding_oversized = false;
@@ -2997,20 +3110,9 @@ int main(int argc, char *argv[]) {
 
         /* 1. Handle stdin commands & immediate < 50 ms EOF exit */
         if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
-            if (stdin_len + 4096 >= stdin_cap) {
-                if (stdin_cap < MAX_STDIN_LINE_BYTES) {
-                    size_t next_cap = stdin_cap * 2;
-                    if (next_cap > MAX_STDIN_LINE_BYTES) next_cap = MAX_STDIN_LINE_BYTES;
-                    char *grown = (char *)realloc(stdin_buf, next_cap);
-                    if (grown) {
-                        stdin_buf = grown;
-                        stdin_cap = next_cap;
-                    }
-                }
-                if (stdin_len + 1 >= stdin_cap) {
-                    stdin_len = 0;
-                    discarding_oversized = true;
-                }
+            if (stdin_len + 1 >= stdin_cap) {
+                stdin_len = 0;
+                discarding_oversized = true;
             }
 
             ssize_t nr = read(STDIN_FILENO, stdin_buf + stdin_len, stdin_cap - 1 - stdin_len);
@@ -3086,6 +3188,7 @@ int main(int argc, char *argv[]) {
                         if (json_get_string(src, "scopedApp", sbuf, sizeof(sbuf), &snull)) {
                             const char *next_scope = snull ? "" : sbuf;
                             if (strcmp(next_scope, scoped_app) != 0) {
+                                clear_snapshot(&latest_snap);
                                 snprintf(scoped_app, sizeof(scoped_app), "%s", next_scope);
                                 scoped_pid = 0;
                                 scoped_starttime[0] = '\0';
@@ -3209,6 +3312,12 @@ int main(int argc, char *argv[]) {
                                         (long long)now_millis()
                                     );
                                     emit_elements_array_json(&latest_snap, scale, scale);
+                                    if (scoped_app[0]) {
+                                        fputs(",\"scopedApp\":\"", stdout);
+                                        json_write_escaped(stdout, scoped_app);
+                                        fprintf(stdout, "\",\"scopedPid\":%d,\"scopedProcessStart\":\"%s\"",
+                                                (int)scoped_pid, scoped_starttime);
+                                    }
                                     if (latest_snap.frontmost_pid > 0) {
                                         fprintf(stdout, ",\"frontmostPid\":%d", (int)latest_snap.frontmost_pid);
                                     }
@@ -3236,11 +3345,12 @@ int main(int argc, char *argv[]) {
                             }
                         }
                     } else if (strcmp(msg_type, "execute_step") == 0) {
+                        PendingCommands pending = {stdin_buf, &stdin_len, nl + 1};
                         execute_linux_step(
                             dpy, has_xtest, line_start, req_id, &latest_snap,
                             scoped_app, scoped_pid, scoped_starttime,
                             held_kcs, &held_kc_count,
-                            &last_synthetic_at, &last_syn_x, &last_syn_y
+                            &pending
                         );
                     } else if (strcmp(msg_type, "abort_execution") == 0) {
                         release_all_held_keycodes(dpy, held_kcs, &held_kc_count);
@@ -3269,69 +3379,7 @@ int main(int argc, char *argv[]) {
             stdin_len = rem;
         }
 
-        /* 2. Drain X11 / XInput2 events (always drain even when HAVE_XINPUT2 is disabled) */
-        while (dpy && XPending(dpy) > 0) {
-            XEvent ev;
-            XNextEvent(dpy, &ev);
-#ifdef HAVE_XINPUT2
-            if (xi_opcode >= 0 && ev.xcookie.type == GenericEvent &&
-                ev.xcookie.extension == xi_opcode && XGetEventData(dpy, &ev.xcookie)) {
-                const XIRawEvent *raw = (const XIRawEvent *)ev.xcookie.data;
-                bool is_xtest_dev = false;
-                if (raw) {
-                    for (int d = 0; d < xtest_device_count; ++d) {
-                        if (raw->deviceid == xtest_device_ids[d] ||
-                            raw->sourceid == xtest_device_ids[d]) {
-                            is_xtest_dev = true;
-                            break;
-                        }
-                    }
-                }
-                int64_t now_mono = monotonic_millis();
-                bool is_syn_window = (now_mono - last_synthetic_at) <= SYNTHETIC_GRACE_MS;
-                if (!is_xtest_dev && !is_syn_window && raw) {
-                    bool monitor_takeover = takeover_armed || g_in_control_step;
-                    if (ev.xcookie.evtype == XI_RawKeyPress) {
-                        if (esc_keycode != 0 && raw->detail == (int)esc_keycode) {
-                            XkbStateRec xkb_st;
-                            memset(&xkb_st, 0, sizeof(xkb_st));
-                            bool has_mod = false;
-                            if (XkbGetState(dpy, XkbUseCoreKbd, &xkb_st) == Success) {
-                                has_mod = (xkb_st.mods & (ControlMask | Mod1Mask | Mod4Mask)) != 0;
-                            }
-                            if (!has_mod) {
-                                write_json_line("{\"type\":\"user_event\",\"kind\":\"escape_down\"}");
-                            }
-                        } else if (monitor_takeover) {
-                            write_json_line("{\"type\":\"user_event\",\"kind\":\"human_takeover\",\"detail\":\"key_down\"}");
-                        }
-                    } else if (monitor_takeover && ev.xcookie.evtype == XI_RawButtonPress) {
-                        write_json_line("{\"type\":\"user_event\",\"kind\":\"human_takeover\",\"detail\":\"mouse_button\"}");
-                    } else if (monitor_takeover && ev.xcookie.evtype == XI_RawMotion &&
-                               (now_mono - last_motion_query_at) >= 35) {
-                        last_motion_query_at = now_mono;
-                        Window r_ret, c_ret;
-                        int rx = 0, ry = 0, wx = 0, wy = 0;
-                        unsigned int mask = 0;
-                        if (XQueryPointer(dpy, DefaultRootWindow(dpy), &r_ret, &c_ret, &rx, &ry, &wx, &wy, &mask)) {
-                            if (last_syn_x < 0) {
-                                last_syn_x = rx;
-                                last_syn_y = ry;
-                            } else {
-                                int dx = rx - last_syn_x, dy = ry - last_syn_y;
-                                if (dx * dx + dy * dy >= TAKEOVER_MOVE_PX * TAKEOVER_MOVE_PX) {
-                                    last_syn_x = rx;
-                                    last_syn_y = ry;
-                                    write_json_line("{\"type\":\"user_event\",\"kind\":\"human_takeover\",\"detail\":\"mouse_move\"}");
-                                }
-                            }
-                        }
-                    }
-                }
-                XFreeEventData(dpy, &ev.xcookie);
-            }
-#endif
-        }
+        drain_input(dpy, takeover_armed);
 
         /* 3. Periodic streaming capture tick */
         if (g_running && streaming && monotonic_millis() >= next_capture_at) {

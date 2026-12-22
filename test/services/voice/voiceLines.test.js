@@ -118,3 +118,13 @@ test("isDanglingSpokenClause flags incomplete clauses without slowing complete c
   assert.equal(isVocalBackchannel("Cancel."), false);
   assert.equal(isVocalBackchannel("Sound."), false);
 });
+
+test("stop words only complete an explicit target when they name a button", () => {
+  const { danglingInterruptionKind } = require("../../../src/services/voice/voiceLines");
+  assert.equal(danglingInterruptionKind("Click on.", "Cancel."), "request");
+  assert.equal(danglingInterruptionKind("Please tap the", "No."), "request");
+  assert.equal(danglingInterruptionKind("Click on.", "Stop."), "stop");
+  assert.equal(danglingInterruptionKind("Type click on.", "Cancel."), "stop");
+  assert.equal(danglingInterruptionKind("Type hello and.", "Abort."), "stop");
+  assert.equal(danglingInterruptionKind("Type hello and.", "Wait."), "stop");
+});

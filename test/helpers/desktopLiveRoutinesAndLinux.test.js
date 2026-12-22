@@ -735,6 +735,9 @@ test("registerDesktopAgentIpc wires routines and disconnects live sessions on do
   assert.equal(fakeLiveTransport.connected, false);
   assert.equal(disconnectCalls, 1);
 
+  const stale = await handlers.get("desktop-agent:start-live-session")(ev, { mode: "control" });
+  assert.equal(stale.ok, false);
+  await handlers.get("desktop-agent:set-mode")(ev, { mode: "control" });
   await handlers.get("desktop-agent:start-live-session")(ev, {
     gatewayUrl: "ws://127.0.0.1:9999/live",
     mode: "control",
@@ -765,6 +768,7 @@ test("registerDesktopAgentIpc wires routines and disconnects live sessions on do
 
   // Re-enable policy, start live session, and destroy renderer sender -> auto-disconnects
   policyEnabled = true;
+  await handlers.get("desktop-agent:set-mode")(ev, { mode: "control" });
   await handlers.get("desktop-agent:start-live-session")(ev, {
     gatewayUrl: "ws://127.0.0.1:9999/live",
     mode: "control",
@@ -1009,4 +1013,77 @@ test("Linux desktop agent contract: binary resolution, electron-builder filter, 
   ]) {
     assert.ok(cSource.includes(requiredToken), `Missing ${requiredToken} in linux-desktop-agent.c`);
   }
+});
+
+test("Live disconnect settles a pending handshake and drops late setup messages", async () => {
+  const socket = new FakeWebSocket();
+  const transport = new MultimodalLiveDesktopTransport({ createSocket: () => socket });
+  const connecting = transport.connect({ apiKey: "fixture" });
+  await transport.disconnect();
+  socket.open();
+  socket.receiveJson({ setupComplete: {} });
+  await assert.rejects(connecting, /cancelled/);
+  assert.equal(transport.connected, false);
+  assert.deepEqual(socket.sent, []);
+});
+
+test("Live uses the delivered scope and element snapshot and discards cancelled queued steps", async () => {
+  let allowed = true;
+  const observer = createFakeObserver({
+    elements: [{ id: 1, name: "Compose", role: "Button", enabled: true }],
+  });
+  const socket = new FakeWebSocket();
+  const executed = [];
+  const transport = new MultimodalLiveDesktopTransport({
+    observer,
+    canStream: () => allowed,
+    createSocket: () => socket,
+    actionRunner: {
+      runStreamedBatch: async ({ observation, streamSource }) => {
+        executed.push(observation.elements[0].name);
+        return { ok: true, status: "completed", executedSteps: streamSource };
+      },
+    },
+  });
+  const connecting = transport.connect({
+    apiKey: "fixture",
+    mode: "background",
+    scopedApp: "Mail",
+  });
+  socket.open();
+  socket.receiveJson({ setupComplete: {} });
+  await connecting;
+  assert.equal(transport.sendMaskedFrame(observer.frames.latest()), false);
+  assert.equal(transport.sendMaskedFrame({ ...observer.frames.latest(), scopedApp: "Mail" }), true);
+  assert.ok(socket.sent.some((msg) => msg.realtimeInput?.video?.mimeType === "image/jpeg"));
+  observer.elements.latest = () => ({ elements: [{ id: 1, name: "Folders" }] });
+  const command = {
+    toolCall: {
+      functionCalls: [
+        {
+          id: "act",
+          name: "desktop_execute_step",
+          args: { stepJson: JSON.stringify({ type: "click", elementId: 1 }) },
+        },
+      ],
+    },
+  };
+  socket.receiveJson(command);
+  await transport._messageQueue;
+  assert.deepEqual(executed, ["Compose"]);
+  socket.receiveJson(command);
+  socket.receiveJson({ toolCallCancellation: { ids: ["act"] } });
+  await transport._messageQueue;
+  allowed = false;
+  const sent = socket.sent.length;
+  assert.equal(transport.sendAudioPcm16(Buffer.from("test")), false);
+  assert.equal(
+    transport.sendMaskedFrame({ ...observer.frames.latest(), scopedApp: "Mail" }, { force: true }),
+    false
+  );
+  socket.receiveJson(command);
+  await transport._messageQueue;
+  assert.equal(socket.sent.length, sent);
+  assert.deepEqual(executed, ["Compose"]);
+  await transport.disconnect();
 });

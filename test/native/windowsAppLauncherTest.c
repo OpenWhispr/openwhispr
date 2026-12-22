@@ -32,6 +32,11 @@ int main(void) {
     EXPECT(ArgumentsContainBlockedPayload(L"-ExecutionPolicy Bypass C:\\Temp\\dropper.ps1"));
     EXPECT(ArgumentsContainBlockedPayload(L"\\\\10.0.0.1\\share\\bin.exe"));
     EXPECT(!ArgumentsContainBlockedPayload(L"--new-window https://openwhispr.com"));
+    EXPECT(!ArgumentsContainBlockedPayload(L"--app=https://openwhispr.com/notes"));
+    EXPECT(!ArgumentsContainBlockedPayload(L"--new-window \"https://openwhispr.com/notes\""));
+    EXPECT(ArgumentsContainBlockedPayload(L"--new-window https://openwhispr.com \"C:\\Temp\\bad file.cmd\""));
+    EXPECT(ArgumentsContainBlockedPayload(L"https://openwhispr.com //server/share"));
+    EXPECT(ArgumentsContainBlockedPayload(L"C:\\Tools\\program.com"));
     EXPECT(!HasBlockedExtension(L"C:\\Windows\\System32\\notepad.exe"));
     EXPECT(!HasBlockedExtension(L"C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\App.lnk"));
 
