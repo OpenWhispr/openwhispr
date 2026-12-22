@@ -60,7 +60,7 @@ describe('useOnboardingStore AppsFlyer events', () => {
   it('logs tutorial completion when leaving the voice assistant step with the setup state', async () => {
     await useOnboardingStore.getState().goNext('voice-agent');
 
-    expect(useOnboardingStore.getState().currentStep).toBe('privacy-mode');
+    expect(useOnboardingStore.getState().currentStep).toBe('language');
     expect(mockLogTutorialCompletion).toHaveBeenCalledWith({
       keyboardInstalled: true,
       microphonePermissionGranted: false,
@@ -71,7 +71,7 @@ describe('useOnboardingStore AppsFlyer events', () => {
     await useOnboardingStore.getState().goNext('voice-agent');
     await useOnboardingStore.getState().goNext('voice-agent');
 
-    expect(useOnboardingStore.getState().currentStep).toBe('privacy-mode');
+    expect(useOnboardingStore.getState().currentStep).toBe('language');
     expect(mockLogTutorialCompletion).toHaveBeenCalledTimes(1);
   });
 

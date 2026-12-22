@@ -48,8 +48,8 @@ it.each([
   ['get-started', 'welcome'],
   ['security-first', 'welcome'],
   ['dictation-email', 'keyboard-switch'],
-  ['tone', 'privacy-mode'],
-  ['language', 'privacy-mode'],
+  ['tone', 'language'],
+  ['language', 'language'],
   ['notifications', 'create-account'],
   ['keyboard-switch', 'keyboard-switch'],
 ] as const)('resumes %s at %s without replaying earlier content', async (step, expected) => {
@@ -167,10 +167,11 @@ it('finishes immediately when a returning user skips keyboard setup', async () =
 
 it('counts every post-Welcome step honestly without a false summit', () => {
   expect(getStepProgress('welcome')).toBeUndefined();
-  expect(getStepProgress('microphone', { mode: 'cloud' })).toEqual({ current: 1, total: 8 });
-  expect(getStepProgress('voice-agent', { mode: 'cloud' })).toEqual({ current: 4, total: 8 });
-  expect(getStepProgress('privacy-mode', { mode: 'cloud' })).toEqual({ current: 5, total: 8 });
-  expect(getStepProgress('paywall', { mode: 'cloud' })).toEqual({ current: 8, total: 8 });
+  expect(getStepProgress('microphone', { mode: 'cloud' })).toEqual({ current: 1, total: 9 });
+  expect(getStepProgress('voice-agent', { mode: 'cloud' })).toEqual({ current: 4, total: 9 });
+  expect(getStepProgress('language', { mode: 'cloud' })).toEqual({ current: 5, total: 9 });
+  expect(getStepProgress('privacy-mode', { mode: 'cloud' })).toEqual({ current: 6, total: 9 });
+  expect(getStepProgress('paywall', { mode: 'cloud' })).toEqual({ current: 9, total: 9 });
   expect(getStepProgress('microphone', { returningUser: true })).toEqual({ current: 1, total: 3 });
   expect(getStepProgress('keyboard-switch', { returningUser: true })).toEqual({
     current: 3,
@@ -181,10 +182,10 @@ it('counts every post-Welcome step honestly without a false summit', () => {
 it('logs tutorial completion once when leaving voice-agent', async () => {
   await useOnboardingStore.getState().goToStep('voice-agent');
   await useOnboardingStore.getState().goNext('voice-agent');
-  expect(useOnboardingStore.getState().currentStep).toBe('privacy-mode');
+  expect(useOnboardingStore.getState().currentStep).toBe('language');
   expect(logTutorialCompletion).toHaveBeenCalledTimes(1);
 
-  await useOnboardingStore.getState().goBack('privacy-mode');
+  await useOnboardingStore.getState().goBack('language');
   await useOnboardingStore.getState().goNext('voice-agent');
   expect(logTutorialCompletion).toHaveBeenCalledTimes(1);
 });
@@ -246,101 +247,99 @@ it('marks a reset setup as a replay, across a relaunch', async () => {
   });
 });
 
-  it('skips keyboard-only steps on Android and skips already-granted mic on Back', async () => {
-    jest.replaceProperty(Platform, 'OS', 'android');
-    try {
-      service.getProgress.mockResolvedValue({
-        step: 'voice-agent',
-        keyboardInstalled: false,
-        permissionsGranted: { microphone: true, notifications: false },
-      });
-      await useOnboardingStore.getState().hydrate();
-      expect(useOnboardingStore.getState().currentStep).toBe('privacy-mode');
-      await useOnboardingStore.getState().goBack('privacy-mode');
-      // Microphone is already granted, so goBack skips it to avoid a boomerang loop.
-      expect(useOnboardingStore.getState().currentStep).toBe('welcome');
-      await useOnboardingStore.getState().goNext('welcome');
-      await useOnboardingStore.getState().goNext('microphone');
-      expect(useOnboardingStore.getState().currentStep).toBe('privacy-mode');
-      expect(getStepProgress('privacy-mode', { mode: 'cloud' })).toEqual({ current: 2, total: 5 });
-      expect(logTutorialCompletion).toHaveBeenCalledTimes(1);
-    } finally {
-      jest.restoreAllMocks();
-    }
-  });
-
-  it('clears returningUser when navigating back to Welcome and keyboardSkipped on Back to keyboard-intro', async () => {
-    await useOnboardingStore.getState().startReturningUserFastTrack();
-    await useOnboardingStore.getState().goBack('microphone');
-    expect(useOnboardingStore.getState()).toMatchObject({
-      currentStep: 'welcome',
-      returningUser: false,
-    });
-
-    await useOnboardingStore.getState().goToStep('keyboard-intro');
-    await useOnboardingStore.getState().skipKeyboardSetup('keyboard-intro');
-    expect(useOnboardingStore.getState().keyboardSkipped).toBe(true);
-    await useOnboardingStore.getState().goBack('voice-agent');
-    expect(useOnboardingStore.getState()).toMatchObject({
-      currentStep: 'keyboard-intro',
-      keyboardSkipped: false,
-    });
-  });
-
-  it('migrates legacy v1/v2 paywall and create-account without skipping signup or duplicating paywall', async () => {
+it('skips keyboard-only steps on Android and skips already-granted mic on Back', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  try {
     service.getProgress.mockResolvedValue({
-      version: 2,
-      step: 'paywall',
-      keyboardInstalled: true,
+      step: 'voice-agent',
+      keyboardInstalled: false,
       permissionsGranted: { microphone: true, notifications: false },
     });
     await useOnboardingStore.getState().hydrate();
-    expect(useOnboardingStore.getState()).toMatchObject({
-      currentStep: 'create-account',
-      paywallHandled: false,
-    });
-
-    service.getProgress.mockResolvedValue({
-      version: 2,
-      step: 'create-account',
-      keyboardInstalled: true,
-      permissionsGranted: { microphone: true, notifications: false },
-    });
-    useOnboardingStore.setState(useOnboardingStore.getInitialState());
-    await useOnboardingStore.getState().hydrate();
-    expect(useOnboardingStore.getState()).toMatchObject({
-      currentStep: 'create-account',
-      paywallHandled: true,
-      tutorialCompleted: true,
-    });
-
-    service.getProgress.mockResolvedValue({
-      version: 3,
-      step: 'graduation',
-      selectedMode: 'private',
-      keyboardInstalled: true,
-      permissionsGranted: { microphone: true, notifications: false },
-    });
-    useOnboardingStore.setState(useOnboardingStore.getInitialState());
-    await useOnboardingStore.getState().hydrate();
-    expect(useOnboardingStore.getState()).toMatchObject({
-      currentStep: 'tracking-permission',
-      tutorialCompleted: true,
-    });
-  });
-
-  it('does not corrupt returning-user state or log tutorial when finish fails on skipKeyboardSetup', async () => {
-    await useOnboardingStore.getState().startReturningUserFastTrack();
+    expect(useOnboardingStore.getState().currentStep).toBe('language');
+    await useOnboardingStore.getState().goBack('language');
+    // Microphone is already granted, so goBack skips it to avoid a boomerang loop.
+    expect(useOnboardingStore.getState().currentStep).toBe('welcome');
+    await useOnboardingStore.getState().goNext('welcome');
     await useOnboardingStore.getState().goNext('microphone');
-    service.completeOnboarding.mockRejectedValueOnce(new Error('Keychain unavailable'));
+    expect(useOnboardingStore.getState().currentStep).toBe('language');
+    expect(getStepProgress('language', { mode: 'cloud' })).toEqual({ current: 2, total: 6 });
+    expect(logTutorialCompletion).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.restoreAllMocks();
+  }
+});
 
-    await expect(
-      useOnboardingStore.getState().skipKeyboardSetup('keyboard-intro'),
-    ).rejects.toThrow();
-    expect(useOnboardingStore.getState()).toMatchObject({
-      currentStep: 'keyboard-intro',
-      keyboardSkipped: false,
-      finished: false,
-    });
-    expect(logTutorialCompletion).not.toHaveBeenCalled();
+it('clears returningUser when navigating back to Welcome and keyboardSkipped on Back to keyboard-intro', async () => {
+  await useOnboardingStore.getState().startReturningUserFastTrack();
+  await useOnboardingStore.getState().goBack('microphone');
+  expect(useOnboardingStore.getState()).toMatchObject({
+    currentStep: 'welcome',
+    returningUser: false,
   });
+
+  await useOnboardingStore.getState().goToStep('keyboard-intro');
+  await useOnboardingStore.getState().skipKeyboardSetup('keyboard-intro');
+  expect(useOnboardingStore.getState().keyboardSkipped).toBe(true);
+  await useOnboardingStore.getState().goBack('voice-agent');
+  expect(useOnboardingStore.getState()).toMatchObject({
+    currentStep: 'keyboard-intro',
+    keyboardSkipped: false,
+  });
+});
+
+it('migrates legacy v1/v2 paywall and create-account without skipping signup or duplicating paywall', async () => {
+  service.getProgress.mockResolvedValue({
+    version: 2,
+    step: 'paywall',
+    keyboardInstalled: true,
+    permissionsGranted: { microphone: true, notifications: false },
+  });
+  await useOnboardingStore.getState().hydrate();
+  expect(useOnboardingStore.getState()).toMatchObject({
+    currentStep: 'create-account',
+    paywallHandled: false,
+  });
+
+  service.getProgress.mockResolvedValue({
+    version: 2,
+    step: 'create-account',
+    keyboardInstalled: true,
+    permissionsGranted: { microphone: true, notifications: false },
+  });
+  useOnboardingStore.setState(useOnboardingStore.getInitialState());
+  await useOnboardingStore.getState().hydrate();
+  expect(useOnboardingStore.getState()).toMatchObject({
+    currentStep: 'create-account',
+    paywallHandled: true,
+    tutorialCompleted: true,
+  });
+
+  service.getProgress.mockResolvedValue({
+    version: 3,
+    step: 'graduation',
+    selectedMode: 'private',
+    keyboardInstalled: true,
+    permissionsGranted: { microphone: true, notifications: false },
+  });
+  useOnboardingStore.setState(useOnboardingStore.getInitialState());
+  await useOnboardingStore.getState().hydrate();
+  expect(useOnboardingStore.getState()).toMatchObject({
+    currentStep: 'tracking-permission',
+    tutorialCompleted: true,
+  });
+});
+
+it('does not corrupt returning-user state or log tutorial when finish fails on skipKeyboardSetup', async () => {
+  await useOnboardingStore.getState().startReturningUserFastTrack();
+  await useOnboardingStore.getState().goNext('microphone');
+  service.completeOnboarding.mockRejectedValueOnce(new Error('Keychain unavailable'));
+
+  await expect(useOnboardingStore.getState().skipKeyboardSetup('keyboard-intro')).rejects.toThrow();
+  expect(useOnboardingStore.getState()).toMatchObject({
+    currentStep: 'keyboard-intro',
+    keyboardSkipped: false,
+    finished: false,
+  });
+  expect(logTutorialCompletion).not.toHaveBeenCalled();
+});

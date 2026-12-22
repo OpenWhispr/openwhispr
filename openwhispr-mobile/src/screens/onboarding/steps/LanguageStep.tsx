@@ -1,10 +1,15 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { FlatList, Modal, Platform, Pressable, TextInput, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useCallback, useMemo, useState, type ReactElement } from 'react';
+import { FlatList, Pressable, TextInput, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
+import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { iosColor } from '@/config/colors';
+import { useOnboardingStep } from '@/hooks/useOnboardingStep';
+import { detectPreferredLanguages } from '@/lib/deviceLanguages';
 import { AppFont } from '@/lib/fonts';
+import { saveOnboardingConfig } from '@/lib/onboardingMode';
+import { safeHaptics } from '@/lib/utils';
+import { useConfigStore } from '@/store/useConfigStore';
 import registry from '@/config/languageRegistry.json';
 
 interface RegistryEntry {
@@ -21,14 +26,64 @@ export interface SupportedLanguage {
 }
 
 const LANGUAGE_TO_COUNTRY: Record<string, string> = {
-  af: 'ZA', ar: 'SA', hy: 'AM', az: 'AZ', eu: 'ES', be: 'BY', bs: 'BA', bg: 'BG',
-  ca: 'ES', hr: 'HR', cs: 'CZ', da: 'DK', nl: 'NL', en: 'US', et: 'EE', fi: 'FI',
-  fr: 'FR', gl: 'ES', de: 'DE', el: 'GR', he: 'IL', hi: 'IN', hu: 'HU', is: 'IS',
-  id: 'ID', it: 'IT', ja: 'JP', kn: 'IN', kk: 'KZ', ko: 'KR', lv: 'LV', lt: 'LT',
-  mk: 'MK', ms: 'MY', mr: 'IN', mi: 'NZ', ne: 'NP', no: 'NO', fa: 'IR', pl: 'PL',
-  pt: 'PT', ro: 'RO', ru: 'RU', sr: 'RS', sk: 'SK', sl: 'SI', es: 'ES', sw: 'KE',
-  sv: 'SE', tl: 'PH', ta: 'IN', th: 'TH', tr: 'TR', uk: 'UA', ur: 'PK', vi: 'VN',
-  cy: 'GB', zh: 'CN',
+  af: 'ZA',
+  ar: 'SA',
+  hy: 'AM',
+  az: 'AZ',
+  eu: 'ES',
+  be: 'BY',
+  bs: 'BA',
+  bg: 'BG',
+  ca: 'ES',
+  hr: 'HR',
+  cs: 'CZ',
+  da: 'DK',
+  nl: 'NL',
+  en: 'US',
+  et: 'EE',
+  fi: 'FI',
+  fr: 'FR',
+  gl: 'ES',
+  de: 'DE',
+  el: 'GR',
+  he: 'IL',
+  hi: 'IN',
+  hu: 'HU',
+  is: 'IS',
+  id: 'ID',
+  it: 'IT',
+  ja: 'JP',
+  kn: 'IN',
+  kk: 'KZ',
+  ko: 'KR',
+  lv: 'LV',
+  lt: 'LT',
+  mk: 'MK',
+  ms: 'MY',
+  mr: 'IN',
+  mi: 'NZ',
+  ne: 'NP',
+  no: 'NO',
+  fa: 'IR',
+  pl: 'PL',
+  pt: 'PT',
+  ro: 'RO',
+  ru: 'RU',
+  sr: 'RS',
+  sk: 'SK',
+  sl: 'SI',
+  es: 'ES',
+  sw: 'KE',
+  sv: 'SE',
+  tl: 'PH',
+  ta: 'IN',
+  th: 'TH',
+  tr: 'TR',
+  uk: 'UA',
+  ur: 'PK',
+  vi: 'VN',
+  cy: 'GB',
+  zh: 'CN',
 };
 
 function countryToFlag(country: string): string {
@@ -78,7 +133,9 @@ function resolveSupportedCode(code: string): string | null {
     if (LANGUAGE_BY_CODE.has(regional)) return regional;
   }
   const prefix = `${base}-`;
-  return WHISPER_LANGUAGES.find((entry) => entry.code.toLowerCase().startsWith(prefix))?.code ?? null;
+  return (
+    WHISPER_LANGUAGES.find((entry) => entry.code.toLowerCase().startsWith(prefix))?.code ?? null
+  );
 }
 
 /**
@@ -98,41 +155,21 @@ export function normalizeLanguageCodes(codes: string[]): string[] {
   return normalized.length > 0 ? normalized : ['en-US'];
 }
 
-export function formatLanguageSummary(codes: string[]): string {
-  const labels = normalizeLanguageCodes(codes)
-    .map((code) => LANGUAGE_BY_CODE.get(code)?.label)
-    .filter((label): label is string => Boolean(label));
-  return labels.length > 0 ? labels.join(', ') : 'English (US)';
-}
+export function LanguageStep(): ReactElement {
+  const { goNext, goBack, progress } = useOnboardingStep('language');
+  const savedLanguages = useConfigStore((s) => s.config?.languages);
+  const detectedCodes = useMemo(detectPreferredLanguages, []);
 
-interface LanguagesSheetProps {
-  visible: boolean;
-  selectedCodes: string[];
-  onToggle: (code: string) => void;
-  onClose: () => void;
-}
-
-export function LanguagesSheet({
-  visible,
-  selectedCodes,
-  onToggle,
-  onClose,
-}: LanguagesSheetProps): ReactElement {
-  const insets = useSafeAreaInsets();
+  const [selected, setSelected] = useState<string[]>(() =>
+    normalizeLanguageCodes(
+      savedLanguages && savedLanguages.length > 0 ? savedLanguages : detectedCodes,
+    ),
+  );
+  // Snapshot initial selection on mount so toggling rows doesn't teleport them mid-tap.
+  const [pinnedSet] = useState<Set<string>>(() => new Set(selected));
   const [query, setQuery] = useState('');
-  const selectedSet = useMemo(() => new Set(selectedCodes), [selectedCodes]);
-  // Snapshot initial selection when the sheet opens so tapping rows doesn't teleport them mid-tap.
-  const [pinnedSet, setPinnedSet] = useState<Set<string>>(() => new Set(selectedCodes));
 
-  useEffect(() => {
-    if (visible) {
-      setPinnedSet(new Set(selectedCodes));
-    } else {
-      setQuery('');
-    }
-    // Intentionally only snapshot when visibility transitions, not on every toggle.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -148,33 +185,40 @@ export function LanguagesSheet({
     });
   }, [pinnedSet, query]);
 
-  return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      presentationStyle="pageSheet"
-      onRequestClose={onClose}
-    >
-      <SafeAreaView
-        edges={Platform.OS === 'ios' ? ['left', 'right'] : ['top', 'left', 'right']}
-        className="flex-1 bg-systemBackground"
-      >
-        <View className="flex-row items-center justify-between px-6 pb-3 pt-8">
-          <Text accessibilityRole="header" className="text-[22px] font-bold text-label">
-            Spoken languages
-          </Text>
-          <Pressable
-            onPress={onClose}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Done"
-            style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
-          >
-            <Text className="text-[17px] font-semibold text-primary">Done</Text>
-          </Pressable>
-        </View>
+  const toggleLanguage = useCallback((code: string) => {
+    setSelected((prev) => {
+      if (prev.includes(code)) {
+        if (prev.length <= 1) return prev;
+        safeHaptics('selection');
+        return prev.filter((c) => c !== code);
+      }
+      safeHaptics('selection');
+      return [...prev, code];
+    });
+  }, []);
 
-        <View className="px-6 pb-4">
+  const handleContinue = useCallback(async (): Promise<void> => {
+    await saveOnboardingConfig({ languages: selected });
+    await goNext();
+  }, [goNext, selected]);
+
+  const ctaLabel =
+    selected.length === 1
+      ? `Continue in ${LANGUAGE_BY_CODE.get(selected[0])?.label ?? 'English'}`
+      : `Continue with ${selected.length} languages`;
+
+  return (
+    <OnboardingShell
+      progress={progress}
+      onBack={goBack}
+      title="Choose your languages"
+      titleAccent="languages"
+      subtitle="We pre-selected your device language. Add others anytime or change them later in Settings."
+      ctaLabel={ctaLabel}
+      onCta={handleContinue}
+    >
+      <View className="flex-1">
+        <View className="mb-3">
           <TextInput
             value={query}
             onChangeText={setQuery}
@@ -192,19 +236,19 @@ export function LanguagesSheet({
           keyExtractor={(item) => item.code}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: insets.bottom + 24 }}
+          contentContainerStyle={{ paddingBottom: 12 }}
           ItemSeparatorComponent={ListSeparator}
           ListEmptyComponent={
-            <Text className="mt-12 text-center text-[15px] text-tertiaryLabel">
+            <Text className="mt-10 text-center text-[15px] text-tertiaryLabel">
               No languages match “{query}”.
             </Text>
           }
           renderItem={({ item }) => {
             const isSelected = selectedSet.has(item.code);
-            const isSoleSelection = isSelected && selectedCodes.length <= 1;
+            const isSoleSelection = isSelected && selected.length <= 1;
             return (
               <Pressable
-                onPress={() => onToggle(item.code)}
+                onPress={() => toggleLanguage(item.code)}
                 disabled={isSoleSelection}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: isSelected, disabled: isSoleSelection }}
@@ -212,9 +256,9 @@ export function LanguagesSheet({
                 className={`flex-row items-center rounded-2xl border bg-secondarySystemGroupedBackground px-4 py-3 active:opacity-80 ${
                   isSelected ? 'border-primary' : 'border-separator'
                 }`}
-                style={isSoleSelection ? { opacity: 0.7 } : undefined}
+                style={isSoleSelection ? { opacity: 0.78 } : undefined}
               >
-                <Text className="text-[26px]">{item.flag}</Text>
+                <Text className="text-[24px]">{item.flag}</Text>
                 <Text className="ml-3 flex-1 text-[16px] font-semibold text-label">
                   {item.label}
                   {item.native !== item.label ? (
@@ -231,8 +275,8 @@ export function LanguagesSheet({
             );
           }}
         />
-      </SafeAreaView>
-    </Modal>
+      </View>
+    </OnboardingShell>
   );
 }
 

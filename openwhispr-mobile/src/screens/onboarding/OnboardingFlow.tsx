@@ -6,6 +6,7 @@ import { MicrophoneStep } from './steps/MicrophoneStep';
 import { KeyboardIntroStep } from './steps/KeyboardIntroStep';
 import { KeyboardSwitchStep } from './steps/KeyboardSwitchStep';
 import { VoiceAgentStep } from './steps/VoiceAgentStep';
+import { LanguageStep } from './steps/LanguageStep';
 import { PrivacyModeStep } from './steps/PrivacyModeStep';
 import { PrivateDownloadStep } from './steps/PrivateDownloadStep';
 import { CreateAccountStep } from './steps/CreateAccountStep';
@@ -20,6 +21,7 @@ const STEP_COMPONENTS: Record<OnboardingStepId, ComponentType> = {
   'keyboard-intro': KeyboardIntroStep,
   'keyboard-switch': KeyboardSwitchStep,
   'voice-agent': VoiceAgentStep,
+  language: LanguageStep,
   'privacy-mode': PrivacyModeStep,
   'private-download': PrivateDownloadStep,
   'create-account': CreateAccountStep,

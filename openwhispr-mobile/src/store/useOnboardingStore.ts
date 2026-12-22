@@ -17,6 +17,7 @@ export type OnboardingStepId =
   | 'keyboard-intro'
   | 'keyboard-switch'
   | 'voice-agent'
+  | 'language'
   | 'privacy-mode'
   | 'private-download'
   | 'create-account'
@@ -37,6 +38,7 @@ export const STEP_ORDER: readonly OnboardingStepId[] = [
   'welcome',
   'microphone',
   ...KEYBOARD_STEPS,
+  'language',
   'privacy-mode',
   'private-download',
   'create-account',
@@ -93,8 +95,7 @@ const LEGACY_STEP_MAP: Record<string, OnboardingStepId> = {
   'get-started': 'welcome',
   'security-first': 'welcome',
   'dictation-email': 'keyboard-switch',
-  tone: 'privacy-mode',
-  language: 'privacy-mode',
+  tone: 'language',
   notifications: 'create-account',
   graduation: 'create-account',
 };
@@ -233,7 +234,7 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
       const keyboardSkipped = progress.keyboardSkipped === true;
 
       if (!isStepAvailable(step)) {
-        step = returningUser ? 'microphone' : 'privacy-mode';
+        step = returningUser ? 'microphone' : 'language';
       }
 
       if (version < 4 && LEGACY_POST_CHOICE_STEPS.has(rawStep)) {
@@ -297,10 +298,11 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
       const next = currentIndex >= 0 ? route[currentIndex + 1] : undefined;
 
       // Legacy installs can resume past voice-agent with tutorialCompleted=false; leaving any
-      // step from voice-agent onward (or entering privacy-mode) still logs the tutorial once.
+      // step from voice-agent onward (or entering language/privacy-mode) still logs the tutorial once.
       const completesTutorial =
         !state.tutorialCompleted &&
-        (next === 'privacy-mode' ||
+        (next === 'language' ||
+          next === 'privacy-mode' ||
           STEP_ORDER.indexOf(from) >= STEP_ORDER.indexOf('voice-agent') ||
           (state.returningUser && !next));
 

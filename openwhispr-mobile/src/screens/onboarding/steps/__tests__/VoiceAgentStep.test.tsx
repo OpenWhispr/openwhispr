@@ -1,4 +1,5 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { Keyboard } from 'react-native';
 import { safeHaptics } from '@/lib/utils';
 import { VoiceAgentStep } from '../VoiceAgentStep';
 
@@ -55,7 +56,11 @@ jest.mock('@/store/useOnboardingStore', () => ({
 const mockSetActiveMode = jest.fn();
 jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: {
-    getState: () => ({ activeMode: 'private', isUserOverride: false, setActiveMode: mockSetActiveMode }),
+    getState: () => ({
+      activeMode: 'private',
+      isUserOverride: false,
+      setActiveMode: mockSetActiveMode,
+    }),
   },
 }));
 let mockAgentEnabled: boolean | undefined = true;
@@ -65,8 +70,9 @@ jest.mock('@/store/useConfigStore', () => ({
 }));
 let mockUser: { id: string } | null = { id: 'anon' };
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: (selector: (s: unknown) => unknown) => selector({ user: mockUser }),
+  useAuthStore: (selector: (s: unknown) => unknown) => selector({ user: mockUser, isGuest: false }),
 }));
+jest.mock('@/sync/syncIdentity', () => ({ hasRealAccountHistory: () => false }));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -83,61 +89,17 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-it('shows the interactive 2-tap replica by default with Mic vs Wand legend', () => {
+it('opens directly into the live keyboard try, unlocks the wand, and walks through insert', () => {
+  const dismiss = jest.spyOn(Keyboard, 'dismiss');
   const screen = render(<VoiceAgentStep />);
-  expect(screen.getByText('Meet your voice assistant.')).toBeTruthy();
-  expect(screen.getByText('Types exactly what you say')).toBeTruthy();
-  expect(screen.getByText('Writes or rewrites what you ask')).toBeTruthy();
-  expect(screen.getByLabelText('Try the voice assistant wand')).toBeTruthy();
-});
 
-it('walks through tapping the wand, toggling casual tone, and inserting the draft', () => {
-  const screen = render(<VoiceAgentStep />);
-  fireEvent.press(screen.getByLabelText('Try the voice assistant wand'));
-  expect(screen.getByText('Drafting your message…')).toBeTruthy();
-
-  act(() => {
-    jest.advanceTimersByTime(1000);
-  });
-  expect(
-    screen.getByText('Hey Sam, I’m running about 10 minutes late — see you soon!'),
-  ).toBeTruthy();
-
-  fireEvent.press(screen.getByText('Make more casual'));
-  expect(screen.getByText('Hey Sam! Running ~10 mins behind, be right there!')).toBeTruthy();
-
-  fireEvent.press(screen.getByLabelText('Insert draft'));
-  expect(screen.getByText('Inserted')).toBeTruthy();
-  expect(screen.getByText('Got it · Continue')).toBeTruthy();
-  expect(safeHaptics).toHaveBeenLastCalledWith('success');
-});
-
-it('hides the live try option when keyboard was skipped or dictation agent is disabled', () => {
-  mockKeyboardSkipped = true;
-  const screen = render(<VoiceAgentStep />);
-  expect(screen.queryByText('Try it live with your voice instead')).toBeNull();
-  expect(mockSetActiveMode).not.toHaveBeenCalled();
-
-  mockKeyboardSkipped = false;
-  mockAgentEnabled = false;
-  screen.rerender(<VoiceAgentStep />);
-  expect(screen.queryByText('Try it live with your voice instead')).toBeNull();
-});
-
-it('does not override global processing mode while in interactive preview mode', () => {
-  render(<VoiceAgentStep />);
-  expect(mockSetActiveMode).not.toHaveBeenCalled();
-});
-
-it('lets eligible users switch to the 1-turn live try and enables anonymous wand access', () => {
-  const screen = render(<VoiceAgentStep />);
-  fireEvent.press(screen.getByText('Try it live with your voice instead'));
-
+  expect(screen.getByText('Try your voice assistant.')).toBeTruthy();
   expect(mockEnableAgentTry).toHaveBeenCalledTimes(1);
   expect(mockHideHints).toHaveBeenCalledTimes(1);
-  expect(screen.getByText('Try your voice assistant.')).toBeTruthy();
 
   act(() => mockListener({ status: 'recording' }));
+  expect(screen.getByText('Say: “Tell Sam I’m running 10 minutes late.”')).toBeTruthy();
+
   act(() => mockListener({ status: 'agent_ready' }));
   expect(
     screen.getByText('Like it? Tap ✓ to insert — or tap Ask for changes to tweak it.'),
@@ -145,10 +107,39 @@ it('lets eligible users switch to the 1-turn live try and enables anonymous wand
 
   fireEvent.changeText(screen.getByLabelText('Your message'), 'Hey Sam, running 10 mins late!');
   expect(screen.getByText('That’s your voice assistant.')).toBeTruthy();
+  expect(screen.getByText('Inserted')).toBeTruthy();
+  expect(dismiss).toHaveBeenCalled();
+  expect(safeHaptics).toHaveBeenLastCalledWith('success');
 
   screen.unmount();
   expect(mockRestoreAgentTry).toHaveBeenCalledTimes(1);
   expect(mockRestoreHints).toHaveBeenCalledTimes(1);
+});
+
+it('shows the static example when keyboard setup was skipped without changing processing mode', () => {
+  mockKeyboardSkipped = true;
+  const screen = render(<VoiceAgentStep />);
+
+  expect(
+    screen.getByText(
+      'Set up the OpenWhispr keyboard anytime to use the voice assistant in any app.',
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText('OpenWhispr drafts')).toBeTruthy();
+  expect(mockEnableAgentTry).not.toHaveBeenCalled();
+  expect(mockSetActiveMode).not.toHaveBeenCalled();
+});
+
+it('offers a Retry action on transient agent errors and restores live try', () => {
+  const screen = render(<VoiceAgentStep />);
+
+  act(() => mockListener({ status: 'agent_error', error: 'network_timeout' }));
+  expect(screen.getByText('The voice assistant couldn’t finish. Try again.')).toBeTruthy();
+  expect(screen.getByText('Retry')).toBeTruthy();
+
+  fireEvent.press(screen.getByText('Retry'));
+  expect(screen.queryByText('The voice assistant couldn’t finish. Try again.')).toBeNull();
+  expect(screen.getByLabelText('Your message')).toBeTruthy();
 });
 
 it.each(['Continue', 'Skip'])('leaves the voice-agent step using %s', async (action) => {

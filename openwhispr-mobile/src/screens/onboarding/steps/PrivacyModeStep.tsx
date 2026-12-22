@@ -1,22 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
-import {
-  formatLanguageSummary,
-  LanguagesSheet,
-  normalizeLanguageCodes,
-} from '@/components/onboarding/LanguagesSheet';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { OpenWhisprMark } from '@/components/ui/OpenWhisprMark';
 import { BRAND } from '@/config/colors';
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
-import { detectPreferredLanguages } from '@/lib/deviceLanguages';
-import {
-  canRunLocalReasoning,
-  getLocalReasoningReadiness,
-} from '@/lib/localReasoning';
-import { chooseOnboardingMode, saveOnboardingConfig } from '@/lib/onboardingMode';
+import { canRunLocalReasoning, getLocalReasoningReadiness } from '@/lib/localReasoning';
+import { chooseOnboardingMode } from '@/lib/onboardingMode';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useModelDownloadStore } from '@/store/useModelDownloadStore';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
@@ -49,16 +40,7 @@ export function PrivacyModeStep(): ReactElement {
   const { goBack, progress } = useOnboardingStep('privacy-mode');
   const selectedMode = useOnboardingStore((state) => state.selectedMode);
   const cancelActiveDownloads = useModelDownloadStore((state) => state.cancelActiveDownloads);
-  const savedLanguages = useConfigStore((state) => state.config?.languages);
   const savedCleanup = useConfigStore((state) => state.config?.inference?.cleanup?.mode);
-
-  const detectedCodes = useMemo(detectPreferredLanguages, []);
-  const [languages, setLanguages] = useState<string[]>(() =>
-    normalizeLanguageCodes(
-      savedLanguages && savedLanguages.length > 0 ? savedLanguages : detectedCodes,
-    ),
-  );
-  const [langSheetVisible, setLangSheetVisible] = useState(false);
 
   // Revisiting the step keeps the earlier Local choice; otherwise Cloud is the default.
   const [choice, setChoice] = useState<ModeChoice>(
@@ -76,19 +58,8 @@ export function PrivacyModeStep(): ReactElement {
   }, []);
 
   const cleanupLine = privateCleanupLine(readiness, savedCleanup);
-  const languageSummary = useMemo(() => formatLanguageSummary(languages), [languages]);
-
-  const toggleLanguage = useCallback((code: string) => {
-    setLanguages((prev) => {
-      if (prev.includes(code)) {
-        return prev.length > 1 ? prev.filter((c) => c !== code) : prev;
-      }
-      return [...prev, code];
-    });
-  }, []);
 
   const handleContinue = async (): Promise<void> => {
-    await saveOnboardingConfig({ languages });
     if (choice === 'private') {
       await chooseOnboardingMode('private', 'privacy-mode');
       return;
@@ -101,77 +72,49 @@ export function PrivacyModeStep(): ReactElement {
   };
 
   return (
-    <>
-      <OnboardingShell
-        progress={progress}
-        onBack={goBack}
-        title="How should we transcribe?"
-        titleAccent="transcribe"
-        subtitle="Your voice stays yours. You can switch modes anytime in Settings."
-        ctaLabel={choice === 'cloud' ? 'Continue with Cloud' : 'Continue with Local Mode'}
-        onCta={handleContinue}
+    <OnboardingShell
+      progress={progress}
+      onBack={goBack}
+      title="How should we transcribe?"
+      titleAccent="transcribe"
+      subtitle="Your voice stays yours. You can switch modes anytime in Settings."
+      ctaLabel={choice === 'cloud' ? 'Continue with Cloud' : 'Continue with Local Mode'}
+      onCta={handleContinue}
+    >
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ gap: 12, paddingTop: 4, paddingBottom: 8 }}
       >
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ gap: 12, paddingTop: 4, paddingBottom: 8 }}
+        <ModeCard
+          title="OpenWhispr Cloud"
+          badge="Recommended"
+          icon={<OpenWhisprMark size={20} color={BRAND} />}
+          selected={choice === 'cloud'}
+          onSelect={() => setChoice('cloud')}
         >
-          <ModeCard
-            title="OpenWhispr Cloud"
-            badge="Recommended"
-            icon={<OpenWhisprMark size={20} color={BRAND} />}
-            selected={choice === 'cloud'}
-            onSelect={() => setChoice('cloud')}
-          >
-            <Bullet text="Zero setup · Fastest & highest accuracy" />
-            <Bullet text="Full AI cleanup, formatting & voice assistant" />
-          </ModeCard>
+          <Bullet text="Zero setup · Fastest & highest accuracy" />
+          <Bullet text="Automatic AI cleanup, formatting & voice assistant" />
+          <Bullet text="Live meeting notes, speaker labels & summaries" />
+          <Bullet text="99+ languages & cross-device sync" />
+        </ModeCard>
 
-          <ModeCard
-            title="Local Mode"
-            icon={<SystemIcon name="lock.fill" mdName="Lock" size={18} color="brand" />}
-            selected={choice === 'private'}
-            onSelect={() => setChoice('private')}
-          >
-            <Bullet text="100% on-device & works offline" />
-            {cleanupLine ? <Bullet {...cleanupLine} /> : null}
-            <Text className="mt-2 text-[12px] text-tertiaryLabel">
-              One-time download (~140–606 MB) · runs in background
-            </Text>
-          </ModeCard>
-
-          {/* Inline detected languages chip — removes a separate mandatory screen */}
-          <View className="flex-row items-center justify-between rounded-xl border border-separator bg-secondarySystemGroupedBackground px-4 py-3">
-            <View className="mr-3 flex-1 flex-row items-center gap-2.5">
-              <SystemIcon name="globe" mdName="Globe" size={18} color="brand" />
-              <View className="flex-1">
-                <Text className="text-[11px] font-semibold uppercase tracking-wider text-tertiaryLabel">
-                  Detected languages
-                </Text>
-                <Text numberOfLines={1} className="mt-0.5 text-[14px] font-medium text-label">
-                  {languageSummary}
-                </Text>
-              </View>
-            </View>
-            <Pressable
-              onPress={() => setLangSheetVisible(true)}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Edit spoken languages"
-              className="rounded-lg bg-primary/10 px-3 py-1.5 active:opacity-70"
-            >
-              <Text className="text-[13px] font-semibold text-primary">Edit</Text>
-            </Pressable>
-          </View>
-        </ScrollView>
-      </OnboardingShell>
-
-      <LanguagesSheet
-        visible={langSheetVisible}
-        selectedCodes={languages}
-        onToggle={toggleLanguage}
-        onClose={() => setLangSheetVisible(false)}
-      />
-    </>
+        <ModeCard
+          title="Local Mode"
+          icon={<SystemIcon name="lock.fill" mdName="Lock" size={18} color="brand" />}
+          selected={choice === 'private'}
+          onSelect={() => setChoice('private')}
+        >
+          <Text className="mt-1 text-[13.5px] leading-[19px] text-secondaryLabel">
+            Dictation runs on your device and never leaves it.
+          </Text>
+          <Bullet text="100% on-device & works offline" />
+          {cleanupLine ? <Bullet {...cleanupLine} /> : null}
+          <Text className="mt-2 text-[12px] text-tertiaryLabel">
+            One-time download (~140–606 MB) · runs in background
+          </Text>
+        </ModeCard>
+      </ScrollView>
+    </OnboardingShell>
   );
 }
 
