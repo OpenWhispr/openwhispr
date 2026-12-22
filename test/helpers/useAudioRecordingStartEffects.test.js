@@ -534,11 +534,13 @@ test("a manager rebuilt mid-recording releases Escape and media, and the next st
 
   // cleanup() ends the recording without a report, as a language change does.
   await React.act(async () => hook.rebuildManager());
+  assert.equal(hook.api.isRecording, false);
+  assert.equal(hook.api.isStreaming, false);
   assert.deepEqual(globalThis.__startEvents, ["unregister", "resume"]);
   globalThis.__startEvents.length = 0;
 
   await React.act(async () => {
-    await hook.api.startRecording();
+    await hook.api.toggleListening();
   });
   assert.deepEqual(globalThis.__startEvents, STARTED);
 });

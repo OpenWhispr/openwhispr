@@ -924,6 +924,7 @@ class AudioManager {
     this.cachedApiKeyProvider = null;
     this._micWarmedAt = 0;
     this._startInProgress = false;
+    this._disposed = false;
     this._micOpenReported = false;
     this.preparedMicCapture = new PreparedMicCapture({
       dispose: (prepared) => this._disposePrepared(prepared),
@@ -1811,7 +1812,7 @@ class AudioManager {
     // Preparing opens the device, so it answers to the same policy as the
     // recording it anticipates — otherwise a blocked user's key-down would
     // still light the mic and buffer pre-roll.
-    if (!this.isRecordingAllowedByPolicy()) return null;
+    if (this._disposed || !this.isRecordingAllowedByPolicy()) return null;
     // A start already awaiting the mic open leaves isRecording false for as long
     // as that open takes, so without this guard a second prepare would open the
     // device again and buffer a pre-roll no recording ever answers.
@@ -1944,17 +1945,25 @@ class AudioManager {
     this.micStreamHold.touch();
   }
 
+  // A late open must never repopulate a discarded manager's warm mic hold.
+  _throwIfDisposed(stream) {
+    if (!this._disposed) return;
+    stream?.getTracks().forEach((track) => track.stop());
+    throw new DOMException("Capture cancelled", "AbortError");
+  }
+
   async _acquireCaptureStream(constraints) {
+    this._throwIfDisposed();
     const key = this._constraintsKey(constraints);
     const held = this.micStreamHold.acquireClone(key);
     if (held) {
       this._stampMicWarm();
       return held;
     }
-    const stream = await this.acquireHealthyMicStream(
-      await navigator.mediaDevices.getUserMedia(constraints),
-      constraints
-    );
+    const rawStream = await navigator.mediaDevices.getUserMedia(constraints);
+    this._throwIfDisposed(rawStream);
+    const stream = await this.acquireHealthyMicStream(rawStream, constraints);
+    this._throwIfDisposed(stream);
     this._stampMicWarm();
     return this.micStreamHold.adoptAndClone(stream, key);
   }
@@ -1974,6 +1983,7 @@ class AudioManager {
     if (isMicWarm(this._micWarmedAt, Date.now())) return;
     try {
       const constraints = await this.getAudioConstraints();
+      if (this._disposed) return;
       const streamPromise = navigator.mediaDevices.getUserMedia(constraints);
       streamPromise
         .then((stream) => {
@@ -2044,6 +2054,7 @@ class AudioManager {
     let prepared = null;
     let preparedAdopted = false;
     let freshTap = null;
+    if (this._disposed) return false;
     this._startInProgress = true;
     try {
       if (!this.isRecordingAllowedByPolicy()) {
@@ -2075,7 +2086,7 @@ class AudioManager {
       // Without a prepared capture the tap starts here, before the mic opens.
       freshTap = prepared ? null : this._startPcmTap();
       const micStream = prepared?.stream ?? (await this._acquireCaptureStream(constraints));
-      if (!sameOwner()) {
+      if (this._disposed || !sameOwner()) {
         if (prepared) this._disposePrepared(prepared);
         else {
           freshTap?.close();
@@ -6291,6 +6302,7 @@ class AudioManager {
   }
 
   async warmupStreamingConnection({ isSignedIn: isSignedInOverride, warmMic = true } = {}) {
+    if (this._disposed) return false;
     if (!this.isRecordingAllowedByPolicy()) {
       logger.debug("Streaming warmup skipped by workspace policy", {}, "streaming");
       return false;
@@ -6342,6 +6354,7 @@ class AudioManager {
         }),
       ]);
 
+      if (this._disposed) return false;
       if (wsResult.success) {
         if (
           providerName === "gemini" &&
@@ -6372,6 +6385,7 @@ class AudioManager {
         // Warm up the OS audio driver by briefly acquiring the mic, then
         // releasing. TTL-gated: drivers go cold again after idle, so this must
         // re-fire once the warm window lapses (#845).
+        if (this._disposed) return false;
         if (warmMic) await this._warmMicDriverIfCold("streaming");
 
         this.warmupFailureStreak = 0;
@@ -6430,6 +6444,7 @@ class AudioManager {
       );
       this._discardPersistentAudioContext();
     }
+    this._throwIfDisposed();
     const created = new AudioContext({ sampleRate: STREAMING_PCM_SAMPLE_RATE });
     this.persistentAudioContext = created;
     this.workletModuleLoaded = false;
@@ -6604,12 +6619,12 @@ class AudioManager {
     forceDefaultMic = false,
     sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES)
   ) {
-    let acquiredStream = null;
     let usedPreparedCapture = false;
     let sessionId = null;
     let providerName = null;
     let streamingPreviewOpened = false;
     let startWasCancelled = () => false;
+    if (this._disposed) return false;
     this._startInProgress = true;
     try {
       if (!this.isRecordingAllowedByPolicy()) {
@@ -6649,7 +6664,8 @@ class AudioManager {
       this._activeStreamingConfig = { ...this.sttConfig };
       const ownsSession = () => this._activeStreamingSessionId === sessionId && sameOwner();
       const cancellationGeneration = this._streamingCancellationGeneration;
-      startWasCancelled = () => cancellationGeneration !== this._streamingCancellationGeneration;
+      startWasCancelled = () =>
+        this._disposed || cancellationGeneration !== this._streamingCancellationGeneration;
       const captureSettings = getSettings();
       const isLiveCapture = isByokLiveCaptureStream({
         providerName,
@@ -6707,6 +6723,12 @@ class AudioManager {
       // (the streaming transcript comes from the PCM worklet, not these chunks).
       discardPreRoll(prepared);
       usedPreparedCapture = !!prepared;
+      // A cancelled preparation resolves to null. Do not open a replacement mic.
+      if (startWasCancelled()) {
+        this._disposePrepared(prepared);
+        this._settleStreamingStart();
+        return false;
+      }
       const constraints =
         prepared?.constraints ?? (await this.getAudioConstraints(forceDefaultMic));
       const tConstraints = performance.now();
@@ -6714,18 +6736,15 @@ class AudioManager {
       // 1. Get mic stream (can take 10-15s on a cold driver — unless a prepared
       //    capture or a held master stream already opened the device).
       const stream = prepared?.stream ?? (await this._acquireCaptureStream(constraints));
-      acquiredStream = stream;
       const tMedia = performance.now();
-      if (!sameOwner()) throw new DOMException("Transcription cancelled", "AbortError");
-
-      if (assemblyAiAudioQueue) {
-        // Give an early stop ownership of the mic before worklet setup awaits.
-        this.streamingStream = stream;
-        if (startWasCancelled()) {
-          this._settleStreamingStart();
-          return false;
-        }
+      if (startWasCancelled() || !sameOwner()) {
+        stream.getTracks().forEach((track) => track.stop());
+        this._markCaptureStreamReleased();
+        throw new DOMException("Transcription cancelled", "AbortError");
       }
+
+      // Cleanup must be able to release the mic while context or worklet setup awaits.
+      this.streamingStream = stream;
 
       const audioTrack = stream.getAudioTracks()[0];
 
@@ -6753,13 +6772,12 @@ class AudioManager {
 
       // 2. Set up the audio pipeline to capture while the provider connects.
       const audioContext = await this.getOrCreateAudioContext();
-      if (assemblyAiAudioQueue && startWasCancelled()) {
+      if (startWasCancelled()) {
         this._settleStreamingStart();
         return false;
       }
       this.streamingAudioContext = audioContext;
       this.streamingSource = audioContext.createMediaStreamSource(stream);
-      this.streamingStream = stream;
 
       // Level source for the live waveform: the batch path reads the
       // speech-gate analyser, which never attaches to streaming recordings.
@@ -6772,7 +6790,7 @@ class AudioManager {
         this.workletModuleLoaded = true;
       }
 
-      if (assemblyAiAudioQueue && startWasCancelled()) {
+      if (startWasCancelled()) {
         this._settleStreamingStart();
         return false;
       }
@@ -7144,19 +7162,7 @@ class AudioManager {
         window.electronAPI?.hideDictationPreview?.();
       }
 
-      // A stream the pipeline never took ownership of would leak the device
-      // (and, when prepared, keep the mic indicator lit) — release it here.
-      if (acquiredStream && this.streamingStream !== acquiredStream) {
-        acquiredStream.getTracks().forEach((track) => track.stop());
-        this._markCaptureStreamReleased();
-      }
-
-      if (startWasCancelled()) {
-        // The cancel ran before this start created its spool, and this path
-        // skips cleanupStreaming.
-        this._takeRecordingSpool()?.finish();
-        return false;
-      }
+      if (startWasCancelled()) return false;
 
       if (!sameOwner()) {
         await this.cancelStreamingRecording();
@@ -8647,6 +8653,8 @@ class AudioManager {
   }
 
   cleanup() {
+    this._disposed = true;
+    this._cancelActivationCapture(this._takeActivationCapture());
     // Read before cleanupStreaming ends the session below.
     const streamingProvider = this.getStreamingProvider(this.getActiveStreamingProviderName());
     this.micRecovery.stop();
@@ -8656,8 +8664,10 @@ class AudioManager {
     this.micStreamHold.drop();
     this.lastAudioBlob = null;
     this.lastAudioMetadata = null;
-    if (this.isStreaming) {
+    if (this.isStreaming || this.streamingStartInProgress) {
+      this.isRecording = false;
       this.cleanupStreaming();
+      window.electronAPI?.dismissDictationPreview?.()?.catch(() => {});
     }
     const recorder = this.mediaRecorder;
     if (recorder?.state === "recording") {

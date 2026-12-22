@@ -620,6 +620,18 @@ export const useAudioRecording = (toast, options = {}) => {
   }, [endMediaPauseSession]);
 
   useEffect(() => {
+    if (audioManagerRef.current) {
+      // The previous manager shut down without a final state report.
+      setIsRecording(false);
+      setIsStreaming(false);
+      setIsProcessing(false);
+      setIsPreparing(false);
+      setIsStopping(false);
+      setIsAssistantVoice(false);
+      setMicCaptureStatus("inactive");
+      wasMicUnavailableRef.current = false;
+      setPartialTranscript("");
+    }
     audioManagerRef.current = new AudioManager();
 
     // Resolve and pin the input device now: the first hotkey press won't wait for
