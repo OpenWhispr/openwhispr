@@ -416,7 +416,7 @@
       "models": [
         {
           "name": "GPT-6.2 Astra",
-          "description": "Coding, computer use, and research, 1M context",
+          "description": "Astra model for coding, computer use, and research, 1M context",
           "descriptionKey": "models.descriptions.cloud.openai_gpt_6_2_astra",
           "id": "gpt-6.2-astra",
           "supportsVision": true,
@@ -435,7 +435,7 @@
         },
         {
           "name": "GPT-6.3 Astra",
-          "description": "Reasoning for complex coding, visual design, and research, 1M context",
+          "description": "Latest Astra model for complex coding, visual design, and research, 1M context",
           "descriptionKey": "models.descriptions.cloud.openai_gpt_6_3_astra",
           "id": "gpt-6.3-astra",
           "supportsVision": true,
