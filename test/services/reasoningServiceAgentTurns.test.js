@@ -439,6 +439,267 @@ test("allowStepImages returning false stops stepImages from being resent on late
   );
 });
 
+// Each step calls one tool, then a final step answers.
+const REPLAY_TURNS = {
+  "transcript reads": ["get_note", "get_note", "get_note", "get_note"],
+  "a shared screenshot": ["view_screen", "get_note", "view_screen", "get_note"],
+};
+
+async function replayTools(vite, stepImages) {
+  const { ToolRegistry } = await vite.ssrLoadModule("/services/tools/ToolRegistry.ts");
+  const registry = new ToolRegistry();
+  const register = (name, execute) =>
+    registry.register({
+      name,
+      description: name,
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+      readOnly: true,
+      execute: async () => ({ success: true, displayText: "", data: execute() }),
+    });
+  let page = 0;
+  register("get_note", () => ({ id: 7, transcript_only: true, transcript: `Passage ${++page}.` }));
+  register("view_screen", () => {
+    stepImages.push({
+      image: Buffer.from(`SCREEN${stepImages.length}`).toString("base64"),
+      mediaType: "image/jpeg",
+    });
+    return { status: "granted" };
+  });
+  return registry.toAISDKFormat();
+}
+
+// A stable prefix alone would also pass if a tool's evidence never arrived.
+function assertStepEvidence(messages, completedCalls) {
+  const evidence = [];
+  for (const part of messages.flatMap((message) => message.content)) {
+    if (part.type === "image" || part.type === "file") {
+      assert.equal(part.type === "image" ? part.source.media_type : part.mediaType, "image/jpeg");
+      const data = part.type === "image" ? part.source.data : part.data;
+      evidence.push(Buffer.from(data, "base64").toString());
+    } else if (part.type === "tool_result" || part.type === "tool-result") {
+      const result = part.type === "tool_result" ? JSON.parse(part.content) : part.output.value;
+      if (result.transcript) evidence.push(result.transcript);
+    }
+  }
+  let page = 0;
+  let screen = 0;
+  assert.deepEqual(
+    evidence,
+    completedCalls.map((call) => (call === "get_note" ? `Passage ${++page}.` : `SCREEN${screen++}`))
+  );
+}
+
+// Like the API, signs each step's thinking over everything sent before it, and
+// refuses a request that sends the thinking back after something else.
+function thinkingSigner() {
+  const signedOver = new Map();
+  return {
+    sign(messages) {
+      const signature = `signature-${signedOver.size}`;
+      signedOver.set(signature, JSON.stringify(messages));
+      return signature;
+    },
+    assertUnchanged(messages, signatureOf) {
+      let replayed = 0;
+      messages.forEach((message, index) => {
+        if (message.role !== "assistant") return;
+        for (const part of message.content) {
+          const signature = signatureOf(part);
+          if (!signature) continue;
+          replayed += 1;
+          assert.equal(JSON.stringify(messages.slice(0, index)), signedOver.get(signature));
+        }
+      });
+      return replayed;
+    },
+  };
+}
+
+for (const [name, calls] of Object.entries(REPLAY_TURNS)) {
+  test(`Anthropic gets its thinking back over unchanged history after ${name}`, async (t) => {
+    const { reasoningService, vite } = await loadReasoningService(t, {
+      electronAPI: { getAnthropicKey: async () => "sk-ant-test" },
+    });
+    const signer = thinkingSigner();
+    const replayed = [];
+    const original = globalThis.fetch;
+    t.after(() => (globalThis.fetch = original));
+    globalThis.fetch = async (_url, init) => {
+      const { messages, model } = JSON.parse(init.body);
+      assertStepEvidence(messages, calls.slice(0, replayed.length));
+      replayed.push(
+        signer.assertUnchanged(messages, (part) => part.type === "thinking" && part.signature)
+      );
+      const call = calls[replayed.length - 1];
+      const block = (index, content_block, delta) => [
+        { type: "content_block_start", index, content_block },
+        { type: "content_block_delta", index, delta },
+        { type: "content_block_stop", index },
+      ];
+      const events = [
+        {
+          type: "message_start",
+          message: {
+            id: `msg_${replayed.length}`,
+            type: "message",
+            role: "assistant",
+            model,
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 },
+          },
+        },
+        ...block(
+          0,
+          { type: "thinking", thinking: "", signature: "" },
+          { type: "signature_delta", signature: signer.sign(messages) }
+        ),
+        ...(call
+          ? block(
+              1,
+              { type: "tool_use", id: `toolu_${replayed.length}`, name: call, input: {} },
+              { type: "input_json_delta", partial_json: "{}" }
+            )
+          : block(1, { type: "text", text: "" }, { type: "text_delta", text: "Done." })),
+        {
+          type: "message_delta",
+          delta: { stop_reason: call ? "tool_use" : "end_turn", stop_sequence: null },
+          usage: { output_tokens: 1 },
+        },
+        { type: "message_stop" },
+      ];
+      return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+    const stepImages = [];
+    const chunks = await collect(
+      reasoningService.processTextStreamingAI(
+        [{ role: "user", content: "Find the launch code." }],
+        "claude-fable-5-2",
+        "anthropic",
+        { ...GROQ_CONFIG, stepImages },
+        await replayTools(vite, stepImages)
+      )
+    );
+    assert.deepEqual(chunks.at(-1), { type: "done", finishReason: "stop" });
+    assert.deepEqual(replayed, [0, 1, 2, 3, 4]);
+  });
+
+  test(`Bedrock gets its thinking back over unchanged history after ${name}`, async (t) => {
+    const signer = thinkingSigner();
+    const prompts = await runBedrockTurn(t, "us.anthropic.claude-fable-5-2", calls, signer);
+    prompts.forEach((prompt, step) => assertStepEvidence(prompt, calls.slice(0, step)));
+    const replayed = prompts.map((prompt) =>
+      signer.assertUnchanged(
+        prompt,
+        (part) => part.type === "reasoning" && part.providerOptions?.bedrock?.signature
+      )
+    );
+    assert.deepEqual(replayed, [0, 1, 2, 3, 4]);
+  });
+}
+
+async function runBedrockTurn(t, model, calls, signer) {
+  const prompts = [];
+  let onPart;
+  const { reasoningService, vite } = await loadReasoningService(t, {
+    electronAPI: {
+      onEnterpriseStreamPart: (listener) => ((onPart = listener), () => {}),
+      enterpriseStreamCancel: () => {},
+      enterpriseStreamStart: (payload) => {
+        const { streamId } = payload;
+        const { prompt } = payload.options;
+        const call = calls[prompts.length];
+        prompts.push(prompt);
+        const parts = [
+          { type: "stream-start", warnings: [] },
+          ...(signer
+            ? [
+                { type: "reasoning-start", id: "0" },
+                {
+                  type: "reasoning-delta",
+                  id: "0",
+                  delta: "",
+                  providerMetadata: { bedrock: { signature: signer.sign(prompt) } },
+                },
+                { type: "reasoning-end", id: "0" },
+              ]
+            : []),
+          ...(call
+            ? [
+                {
+                  type: "tool-call",
+                  toolCallId: `call_${prompts.length}`,
+                  toolName: call,
+                  input: "{}",
+                },
+              ]
+            : [
+                { type: "text-start", id: "1" },
+                { type: "text-delta", id: "1", delta: "Done." },
+                { type: "text-end", id: "1" },
+              ]),
+          {
+            type: "finish",
+            finishReason: { unified: call ? "tool-calls" : "stop", raw: undefined },
+            usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+          },
+        ];
+        queueMicrotask(() => {
+          for (const part of parts) onPart({ streamId, part });
+          onPart({ streamId, done: true });
+        });
+        return Promise.resolve({ success: true });
+      },
+    },
+  });
+  const stepImages = [];
+  const chunks = await collect(
+    reasoningService.processTextStreamingAI(
+      [{ role: "user", content: "Find the launch code." }],
+      model,
+      "bedrock",
+      { ...GROQ_CONFIG, stepImages },
+      await replayTools(vite, stepImages)
+    )
+  );
+  assert.deepEqual(chunks.at(-1), { type: "done", finishReason: "stop" });
+  return prompts;
+}
+
+for (const model of [
+  "openai.gpt-oss-120b-1:0",
+  "deepseek.v3.2",
+  "qwen.qwen3-next-80b-a3b",
+  "us.openai.gpt-5.6-luna",
+  "eu.amazon.nova-lite-v1:0",
+]) {
+  test(`Bedrock keeps only the two newest passages for ${model}`, async (t) => {
+    const prompts = await runBedrockTurn(t, model, REPLAY_TURNS["transcript reads"]);
+    const results = prompts
+      .at(-1)
+      .filter((message) => message.role === "tool")
+      .flatMap((message) => message.content)
+      .map((part) => part.output.value);
+    assert.deepEqual(
+      results.map((value) => value.transcript ?? value.transcript_omitted),
+      [true, true, "Passage 3.", "Passage 4."]
+    );
+  });
+}
+
+test("Bedrock keeps signed history for an opaque inference profile", async (t) => {
+  const signer = thinkingSigner();
+  const prompts = await runBedrockTurn(t, "team-profile", REPLAY_TURNS["transcript reads"], signer);
+  assert.equal(
+    signer.assertUnchanged(prompts.at(-1), (part) => part.providerOptions?.bedrock?.signature),
+    4
+  );
+});
+
 function cloudBridge() {
   const startCalls = [];
   const listeners = {};
