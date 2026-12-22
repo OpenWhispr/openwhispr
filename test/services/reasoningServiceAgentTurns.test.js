@@ -1008,18 +1008,29 @@ test("a direct voice lookup sends the scoped result on the first hosted request"
   }
 });
 
-test("only a unique matching spoken title can skip hosted inference after the scoped search", async (t) => {
+test("only a verified match or an explicitly requested empty result skips hosted inference", async (t) => {
   const bridge = cloudBridge();
   const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
   const note = { id: 12, title: "Field testing", content: "Private" };
   for (const [metadata, overrides, direct] of [
     [[note], {}, true],
-    [[note], { speakMatchingTitle: false }, false],
+    [[note], { titleReplyMode: undefined }, false],
     [[note], { isUnbackedClaim: (text) => text === note.title }, false],
     [[note, note], {}, false],
     [[{ title: "Retesting" }], {}, false],
     [[{ title: "Testing\nPrivate" }], {}, false],
     [[], {}, false],
+    [[], { titleReplyMode: "missing" }, true],
+    [[note], { titleReplyMode: "missing" }, false],
+    [undefined, { titleReplyMode: "missing" }, false],
+    [
+      [],
+      {
+        titleReplyMode: "missing",
+        executeToolCall: async () => ({ isError: true, metadata: [], data: "Error" }),
+      },
+      false,
+    ],
   ]) {
     const before = bridge.startCalls.length;
     const output = collect(
@@ -1029,7 +1040,7 @@ test("only a unique matching spoken title can skip hosted inference after the sc
           systemPrompt: "Answer.",
           voice: true,
           initialNoteQuery: "testing",
-          speakMatchingTitle: true,
+          titleReplyMode: "match",
           tools: [{ name: "search_notes", description: "Search", parameters: {} }],
           executeToolCall: async () => ({
             data: JSON.stringify(metadata),
@@ -1048,7 +1059,9 @@ test("only a unique matching spoken title can skip hosted inference after the sc
       chunks.map((c) => c.type),
       ["tool_calls", "tool_result", "content", "done"]
     );
-    assert.equal(chunks[2].text, direct ? note.title : "Model");
+    const expected =
+      overrides.titleReplyMode === "missing" ? "I couldn't find a matching title." : note.title;
+    assert.equal(chunks[2].text, direct ? expected : "Model");
   }
 });
 

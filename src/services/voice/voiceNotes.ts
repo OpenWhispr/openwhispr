@@ -113,6 +113,9 @@ export function isNoteLookupTool(name: string): boolean {
   return name === "search_notes" || name === "list_notes";
 }
 
+const REPORT_MISSING_TITLE =
+  /[.!?] if there is no matching title,? (?:just )?(?:say ){1,2}so[.!?]?$/iu;
+
 // Only start an unfiltered search for a self-contained topic or title.
 // Leave filters, references and compound requests to the model.
 export function directVoiceNoteQuery(text: string): string | undefined {
@@ -123,7 +126,7 @@ export function directVoiceNoteQuery(text: string): string | undefined {
       /[.!?] (?:tell|give|show|read) me (?:just |only )?the (?:matching )?titles?[.!?]?$/iu,
       ""
     )
-    .replace(/[.!?] if there is no matching title,? (?:just )?(?:say ){1,2}so[.!?]?$/iu, "")
+    .replace(REPORT_MISSING_TITLE, "")
     .replace(/[.!?]$/, "");
   const subject =
     /^(?:please )?(?:find|show|search for|look up)(?: me)? (?:(?:my|a|one|the) )?notes? (.+)$/iu.exec(
@@ -143,6 +146,18 @@ export function directVoiceNoteQuery(text: string): string | undefined {
   )
     return;
   return topic;
+}
+
+export function voiceTitleReplyMode(text: string): "match" | "missing" | undefined {
+  const request = text.trim().replace(/\s+/g, " ");
+  if (REPORT_MISSING_TITLE.test(request) || /\b(?:for|with) the exact title\b/i.test(request))
+    return "missing";
+  if (
+    /\bwith (?:the words? )?[^.!?]+ in (?:the|its) title[.!?] (?:tell|give|read) me (?:just|only) the matching title[.!?]?$/i.test(
+      request
+    )
+  )
+    return "match";
 }
 
 export function isVoiceNoteRead(name: string): boolean {

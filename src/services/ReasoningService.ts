@@ -1841,7 +1841,7 @@ class ReasoningService extends BaseReasoningService {
       voice?: boolean;
       initialNoteQuery?: string;
       initialTitleReadId?: number;
-      speakMatchingTitle?: boolean;
+      titleReplyMode?: "match" | "missing";
       tools?: Array<{ name: string; description: string; parameters: Record<string, unknown> }>;
       executeToolCall?: (
         name: string,
@@ -2079,11 +2079,17 @@ class ReasoningService extends BaseReasoningService {
             ...(toolResult.isError ? { isError: true } : {}),
           };
           if (lookups && isNoteLookupTool(call.name)) {
-            if (step === 0 && directQuery && config.speakMatchingTitle && !toolResult.isError) {
+            if (step === 0 && directQuery && config.titleReplyMode && !toolResult.isError) {
               if (operationWasCancelled()) return;
-              const title = singleMatchingTitle(directQuery, toolResult.metadata);
-              if (title && !config.isUnbackedClaim?.(title)) {
-                yield { type: "content", text: title };
+              const { metadata } = toolResult;
+              const reply =
+                config.titleReplyMode === "match"
+                  ? singleMatchingTitle(directQuery, metadata)
+                  : Array.isArray(metadata) && metadata.length === 0
+                    ? "I couldn't find a matching title."
+                    : undefined;
+              if (reply && !config.isUnbackedClaim?.(reply)) {
+                yield { type: "content", text: reply };
                 yield { type: "done", finishReason: "stop" };
                 return;
               }

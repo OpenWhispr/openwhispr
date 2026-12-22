@@ -1357,10 +1357,10 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
   });
   const queries = [];
   let response = "Answer";
-  let speakTitle;
+  let titleReplyMode;
   t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
     queries.push(config.initialNoteQuery);
-    speakTitle = config.speakMatchingTitle;
+    titleReplyMode = config.titleReplyMode;
     yield { type: "content", text: response };
     yield { type: "done", finishReason: "stop" };
   });
@@ -1375,13 +1375,16 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
   };
   assert.equal(await send("Find my notes about Spring planning."), "Spring planning");
   assert.equal(await send("Show me a note titled Field Work."), "Field Work");
-  assert.equal(speakTitle, false);
+  assert.equal(titleReplyMode, undefined);
   for (const query of [
     "Search my notes for the exact title Purple Zebra under a Yellow Moon.",
     "Find a note titled Purple Zebra under a Yellow Moon. If there is no matching title, just say so.",
     "Find a note titled Purple Zebra under a Yellow Moon. If there is no matching title, just say say so.",
   ]) {
     assert.equal(await send(query), "Purple Zebra under a Yellow Moon");
+    assert.equal(titleReplyMode, "missing");
+    await send(query, { voice: { ...voice, replyLanguage: "es" } });
+    assert.equal(titleReplyMode, undefined);
   }
   const delivered = [];
   const caret = {
@@ -1404,9 +1407,9 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
     ),
     "testing"
   );
-  assert.equal(speakTitle, true);
+  assert.equal(titleReplyMode, "match");
   await send("Find one note with testing in the title. Tell me just the matching title.", caret);
-  assert.equal(speakTitle, false);
+  assert.equal(titleReplyMode, undefined);
   for (const text of [
     "Search my notes for the exact title Forecast in my work folder.",
     "Find a note titled Forecast. If there is no matching title, create one.",

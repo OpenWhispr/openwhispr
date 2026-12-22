@@ -120,6 +120,7 @@ import {
   isDirectTitleEdit,
   previousVoiceNoteId,
   selectSpokenNoteExcerpts,
+  voiceTitleReplyMode,
 } from "../../services/voice/voiceNotes";
 import { adaptToolsForVoice, type VoiceHarnessNotes } from "../../services/voice/voiceToolPolicy";
 import {
@@ -2029,12 +2030,12 @@ export function createChatTurnEngine(
               voice: Boolean(speech),
               initialNoteQuery,
               initialTitleReadId,
-              speakMatchingTitle:
+              titleReplyMode:
                 hostedConversation &&
-                !!initialNoteQuery &&
-                /\bwith (?:the words? )?[^.!?]+ in (?:the|its) title[.!?] (?:tell|give|read) me (?:just|only) the matching title[.!?]?$/i.test(
-                  userText.trim()
-                ),
+                initialNoteQuery &&
+                (!options.voice.replyLanguage || options.voice.replyLanguage === "en")
+                  ? voiceTitleReplyMode(userText)
+                  : undefined,
               tools: offeredTools?.map((t) => ({
                 name: t.name,
                 description: t.description,
