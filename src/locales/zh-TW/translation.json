@@ -1231,6 +1231,7 @@
         "wlCopyFailed": "OpenWhispr 已產生編輯，但 wl-copy 無法為 Wayland 應用程式複製它，因此未套用。"
       },
       "pastePermission": {
+        "appControlCopied": "按下 {{shortcut}} 貼上已拷貝的文字。如需自動貼上，請在「System & App Protection Override」中授權 OpenWhispr。",
         "title": "允許自動貼上",
         "description": "請在系統設定 → 隱私權與安全性 → 輔助使用中啟用 OpenWhispr。",
         "settingsFailed": "無法開啟設定。請開啟系統設定 → 隱私權與安全性 → 輔助使用，並啟用 OpenWhispr。",
@@ -2352,7 +2353,9 @@
     },
     "permissions": {
       "accessibilityDescription": "轉錄後自動貼上文字所需的權限",
-      "appControlHint": "在 macOS 27.3 及更新版本中，自動貼上需在「隱私權與安全性」→「System & App Protection Override」中授權，而不再是「輔助使用」。OpenWhispr 需要手動加入才會出現在列表中：按一下列表下方的 +，然後在「Recently Requested」中選擇 OpenWhispr。未授權時，文字會被拷貝，你可以用 ⌘V 貼上。",
+      "appControlTitle": "自動貼上",
+      "appControlHint": "請先按一下「{{grantAccess}}」。在「隱私權與安全性」→「System & App Protection Override」中按一下 +，再從「Recently Requested」選取 OpenWhispr。若可選擇，請僅允許取用所需的 App。啟用自動貼上後，即使未授予此權限，也可以用 ⌘V 貼上。",
+      "appControlReview": "請在「隱私權與安全性」→「System & App Protection Override」中確認 OpenWhispr 有權控制要貼上文字的 App。",
       "accessibilityTitle": "輔助使用",
       "description": "測試和管理 OpenWhispr 正常運作所需的系統權限",
       "microphoneDescription": "錄製您的聲音用於聽寫和轉錄",

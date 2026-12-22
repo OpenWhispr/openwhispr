@@ -1231,6 +1231,7 @@
         "wlCopyFailed": "OpenWhispr a généré la modification, mais wl-copy n'a pas pu la copier pour les applications Wayland, elle n'a donc pas été appliquée."
       },
       "pastePermission": {
+        "appControlCopied": "Appuyez sur {{shortcut}} pour coller le texte copié. Pour le collage automatique, autorisez OpenWhispr dans System & App Protection Override.",
         "title": "Autoriser le collage automatique",
         "description": "Activez OpenWhispr dans Réglages Système → Confidentialité et sécurité → Accessibilité.",
         "settingsFailed": "Impossible d’ouvrir les réglages. Ouvrez Réglages Système → Confidentialité et sécurité → Accessibilité et activez OpenWhispr.",
@@ -3130,7 +3131,9 @@
     },
     "permissions": {
       "accessibilityDescription": "Requis pour que le collage automatique fonctionne après la transcription",
-      "appControlHint": "Sous macOS 27.3 et versions ultérieures, le collage automatique s’autorise dans Confidentialité et sécurité → System & App Protection Override, et non plus dans Accessibilité. OpenWhispr n’apparaît dans la liste qu’une fois ajouté : cliquez sur + sous la liste et choisissez OpenWhispr sous Recently Requested. Sans cette autorisation, le texte est copié et vous pouvez le coller avec ⌘V.",
+      "appControlTitle": "Collage automatique",
+      "appControlHint": "Cliquez d’abord sur « {{grantAccess}} ». Dans Confidentialité et sécurité → System & App Protection Override, cliquez sur + et choisissez OpenWhispr sous Recently Requested. Si possible, sélectionnez uniquement les apps nécessaires. Si le collage automatique est activé, vous pouvez coller avec ⌘V même sans cette autorisation.",
+      "appControlReview": "Dans Confidentialité et sécurité → System & App Protection Override, vérifiez qu’OpenWhispr peut contrôler l’app dans laquelle vous souhaitez coller le texte.",
       "accessibilityTitle": "Accessibilité",
       "description": "Testez et gérez les permissions système requises pour le bon fonctionnement d'OpenWhispr",
       "microphoneDescription": "Capture votre voix pour la dictée et la transcription",

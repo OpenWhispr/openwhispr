@@ -167,7 +167,7 @@ const SPEECH_MOCKS = {
 
 async function mountSettingsPageOwner(
   t,
-  { section = "system", extraMocks = {}, speech = false } = {}
+  { section = "system", extraMocks = {}, speech = false, permissionsApi } = {}
 ) {
   const navigatorBefore = speech ? Object.getOwnPropertyDescriptor(globalThis, "navigator") : null;
   const mounted = await mountAuditDom(t);
@@ -242,6 +242,11 @@ async function mountSettingsPageOwner(
   if (speech) {
     // The probe above replaces the stubbed picker; the real HotkeysSection mounts.
     delete mockModules["/settings/HotkeysSection"];
+  }
+  if (permissionsApi) {
+    Object.assign(mounted.dom.electronAPI, permissionsApi);
+    delete mockModules["/hooks/usePermissions"];
+    delete mockModules["/ui/PermissionCard"];
   }
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-settings-page-owner-",

@@ -1231,6 +1231,7 @@
         "wlCopyFailed": "OpenWhispr ha generato la modifica, ma wl-copy non è riuscito a copiarla per le app Wayland, quindi non è stata applicata."
       },
       "pastePermission": {
+        "appControlCopied": "Premi {{shortcut}} per incollare il testo copiato. Per l’incolla automatico, autorizza OpenWhispr in System & App Protection Override.",
         "title": "Consenti di incollare automaticamente",
         "description": "Abilita OpenWhispr in Impostazioni di Sistema → Privacy e sicurezza → Accessibilità.",
         "settingsFailed": "Impossibile aprire le impostazioni. Apri Impostazioni di Sistema → Privacy e sicurezza → Accessibilità e abilita OpenWhispr.",
@@ -2352,7 +2353,9 @@
     },
     "permissions": {
       "accessibilityDescription": "Necessario per l'incollaggio automatico dopo la trascrizione",
-      "appControlHint": "Da macOS 27.3, l’incolla automatico si autorizza in Privacy e sicurezza → System & App Protection Override, non più in Accessibilità. OpenWhispr compare nell’elenco solo dopo averlo aggiunto: fai clic su + sotto l’elenco e scegli OpenWhispr in Recently Requested. Senza questa autorizzazione, il testo viene copiato e puoi incollarlo con ⌘V.",
+      "appControlTitle": "Incolla automatico",
+      "appControlHint": "Fai prima clic su «{{grantAccess}}». In Privacy e sicurezza → System & App Protection Override, fai clic su + e scegli OpenWhispr in Recently Requested. Se possibile, scegli solo le app necessarie. Se l’incolla automatico è attivo, puoi incollare con ⌘V anche senza questa autorizzazione.",
+      "appControlReview": "In Privacy e sicurezza → System & App Protection Override, verifica che OpenWhispr possa controllare l’app in cui vuoi incollare il testo.",
       "accessibilityTitle": "Accessibilità",
       "description": "Testa e gestisci i permessi di sistema necessari per il corretto funzionamento di OpenWhispr",
       "microphoneDescription": "Cattura la tua voce per la dettatura e la trascrizione",

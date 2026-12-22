@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { PasteToolsResult } from "../types/electron";
 import { useLocalStorage } from "./useLocalStorage";
 import logger from "../utils/logger";
+import { usesAppControlPicker } from "../utils/macAppControl";
 
 export interface UsePermissionsReturn {
   // State
@@ -18,6 +19,7 @@ export interface UsePermissionsReturn {
   requestAccessibilityPermission: () => Promise<void>;
   checkPasteToolsAvailability: () => Promise<PasteToolsResult | null>;
   openMicPrivacySettings: () => Promise<void>;
+  openAccessibilitySettings: () => Promise<void>;
   openSoundInputSettings: () => Promise<void>;
   setMicPermissionGranted: (granted: boolean) => void;
   setAccessibilityPermissionGranted: (granted: boolean) => void;
@@ -162,20 +164,28 @@ export const usePermissions = (
       settingType: "microphone" | "sound" | "accessibility",
       apiMethod: () => Promise<{ success: boolean; error?: string } | undefined> | undefined
     ) => {
+      const appControl = settingType === "accessibility" && usesAppControlPicker();
       const titles = {
         microphone: t("hooks.permissions.settingsTitles.microphone"),
         sound: t("hooks.permissions.settingsTitles.sound"),
-        accessibility: t("hooks.permissions.settingsTitles.accessibility"),
+        accessibility: appControl
+          ? t("hooks.audioRecording.errorActions.soundSettingsFailed")
+          : t("hooks.permissions.settingsTitles.accessibility"),
       };
       const unableToOpenDescriptions = {
         microphone: t("hooks.permissions.settingsErrors.unableToOpenMicrophone"),
         sound: t("hooks.permissions.settingsErrors.unableToOpenSound"),
-        accessibility: t("hooks.permissions.settingsErrors.unableToOpenAccessibility"),
+        accessibility: appControl
+          ? t("settingsPage.permissions.appControlReview")
+          : t("hooks.permissions.settingsErrors.unableToOpenAccessibility"),
       };
       try {
         const result = await apiMethod?.();
-        if (result && !result.success && result.error) {
-          showAlertDialog?.({ title: titles[settingType], description: result.error });
+        if (result && !result.success && (appControl || result.error)) {
+          showAlertDialog?.({
+            title: titles[settingType],
+            description: appControl ? unableToOpenDescriptions.accessibility : result.error,
+          });
         }
       } catch (error) {
         logger.error(`Failed to open ${settingType} settings:`, error);
@@ -186,6 +196,11 @@ export const usePermissions = (
       }
     },
     [showAlertDialog, t]
+  );
+
+  const openAccessibilitySettings = useCallback(
+    () => openSystemSettings("accessibility", window.electronAPI?.openAccessibilitySettings),
+    [openSystemSettings]
   );
 
   const openMicPrivacySettings = useCallback(
@@ -290,7 +305,7 @@ export const usePermissions = (
 
       // Open System Settings directly — avoids the undismissable macOS TCC dialog
       // that isTrustedAccessibilityClient(true) would show.
-      await openSystemSettings("accessibility", window.electronAPI?.openAccessibilitySettings);
+      await openAccessibilitySettings();
       return;
     }
 
@@ -305,7 +320,7 @@ export const usePermissions = (
       await checkPasteToolsAvailability();
       if (generation === owner.current) setAccessibilityPermissionGranted(true);
     }
-  }, [openSystemSettings, checkPasteToolsAvailability, setAccessibilityPermissionGranted]);
+  }, [openAccessibilitySettings, checkPasteToolsAvailability, setAccessibilityPermissionGranted]);
 
   // Check paste tools on mount
   useEffect(() => {
@@ -333,9 +348,14 @@ export const usePermissions = (
   // to touch protected features, overriding stale localStorage values.
   useEffect(() => {
     if (getPlatform() !== "darwin" || !macAccessibilityChecksEnabled) return;
-    void checkAccessibility();
+    const refresh = () => void checkAccessibility();
+    refresh();
+    // A grant can be revoked in System Settings after polling has stopped.
+    const appControl = usesAppControlPicker();
+    if (appControl) window.addEventListener("focus", refresh);
     const requests = accessibilityRequest;
     return () => {
+      if (appControl) window.removeEventListener("focus", refresh);
       ++requests.current;
     };
   }, [macAccessibilityChecksEnabled, checkAccessibility]);
@@ -371,6 +391,7 @@ export const usePermissions = (
     requestAccessibilityPermission,
     checkPasteToolsAvailability,
     openMicPrivacySettings,
+    openAccessibilitySettings,
     openSoundInputSettings,
     setMicPermissionGranted,
     setAccessibilityPermissionGranted,

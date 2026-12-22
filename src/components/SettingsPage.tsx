@@ -1214,6 +1214,7 @@ export default function SettingsPage({
   const [linuxPttAvailable, setLinuxPttAvailable] = useState(true);
 
   const platform = getCachedPlatform();
+  const appControl = activeSection === "privacyData" && usesAppControlPicker();
 
   const [modelListUpdates, setModelListUpdates] = useState(true);
   // The toggle shows the default until the saved value is read, so it stays off limits until then.
@@ -3534,14 +3535,20 @@ EOF`,
                     {platform === "darwin" && (
                       <PermissionCard
                         icon={Shield}
-                        title={t("settingsPage.permissions.accessibilityTitle")}
+                        title={
+                          appControl
+                            ? t("settingsPage.permissions.appControlTitle")
+                            : t("settingsPage.permissions.accessibilityTitle")
+                        }
                         description={t("settingsPage.permissions.accessibilityDescription")}
                         granted={permissionsHook.accessibilityPermissionGranted}
                         onRequest={permissionsHook.requestAccessibilityPermission}
                         buttonText={t("settingsPage.permissions.grantAccess")}
                         hint={
-                          usesAppControlPicker()
-                            ? t("settingsPage.permissions.appControlHint")
+                          appControl
+                            ? t("settingsPage.permissions.appControlHint", {
+                                grantAccess: t("settingsPage.permissions.grantAccess"),
+                              })
                             : undefined
                         }
                       />
@@ -3587,18 +3594,30 @@ EOF`,
                   <SettingsPanel>
                     <SettingsPanelRow>
                       <SettingsRow
-                        label={t("settingsPage.permissions.resetAccessibility.label")}
-                        description={t(
-                          "settingsPage.permissions.resetAccessibility.rowDescription"
-                        )}
+                        label={
+                          appControl
+                            ? t("settingsPage.permissions.appControlTitle")
+                            : t("settingsPage.permissions.resetAccessibility.label")
+                        }
+                        description={
+                          appControl
+                            ? t("settingsPage.permissions.appControlReview")
+                            : t("settingsPage.permissions.resetAccessibility.rowDescription")
+                        }
                       >
                         <Button
-                          onClick={resetAccessibilityPermissions}
+                          onClick={
+                            appControl
+                              ? permissionsHook.openAccessibilitySettings
+                              : resetAccessibilityPermissions
+                          }
                           variant="ghost"
                           size="sm"
                           className="text-primary/70 hover:text-primary"
                         >
-                          {t("settingsPage.permissions.troubleshoot")}
+                          {appControl
+                            ? t("onboarding.permissions.openSystemSettings")
+                            : t("settingsPage.permissions.troubleshoot")}
                         </Button>
                       </SettingsRow>
                     </SettingsPanelRow>

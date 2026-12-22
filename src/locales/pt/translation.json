@@ -1195,6 +1195,7 @@
         "wlCopyFailed": "O OpenWhispr gerou a edição, mas o wl-copy não conseguiu copiá-la para os apps Wayland, por isso ela não foi aplicada."
       },
       "pastePermission": {
+        "appControlCopied": "Pressione {{shortcut}} para colar o texto copiado. Para usar a colagem automática, autorize o OpenWhispr em System & App Protection Override.",
         "title": "Permitir colagem automática",
         "description": "Ative o OpenWhispr em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade.",
         "settingsFailed": "Não foi possível abrir os ajustes. Abra Ajustes do Sistema → Privacidade e Segurança → Acessibilidade e ative o OpenWhispr.",
@@ -2316,7 +2317,9 @@
     },
     "permissions": {
       "accessibilityDescription": "Necessário para colagem automática após a transcrição",
-      "appControlHint": "No macOS 27.3 e posterior, a colagem automática é autorizada em Privacidade e Segurança → System & App Protection Override, e não em Acessibilidade. O OpenWhispr só aparece na lista depois de adicionado: clique em + abaixo da lista e escolha o OpenWhispr em Recently Requested. Sem essa permissão, o texto é copiado e você pode colá-lo com ⌘V.",
+      "appControlTitle": "Colagem automática",
+      "appControlHint": "Primeiro, clique em “{{grantAccess}}”. Em Privacidade e Segurança → System & App Protection Override, clique em + e selecione o OpenWhispr em Recently Requested. Se possível, escolha apenas os apps necessários. Com a colagem automática ativada, você pode colar com ⌘V mesmo sem essa permissão.",
+      "appControlReview": "Em Privacidade e Segurança → System & App Protection Override, verifique se o OpenWhispr pode controlar o app em que você quer colar o texto.",
       "accessibilityTitle": "Acessibilidade",
       "description": "Teste e gerencie as permissões do sistema necessárias para o OpenWhispr funcionar corretamente",
       "microphoneDescription": "Captura a sua voz para ditado e transcrição",

@@ -1231,6 +1231,7 @@
         "wlCopyFailed": "OpenWhispr は編集を生成しましたが、wl-copy が Wayland アプリ向けにコピーできなかったため、適用されませんでした。"
       },
       "pastePermission": {
+        "appControlCopied": "{{shortcut}} でコピーしたテキストを貼り付けます。自動貼り付けを使うには「System & App Protection Override」で OpenWhispr を許可してください。",
         "title": "自動貼り付けを許可",
         "description": "システム設定 → プライバシーとセキュリティ → アクセシビリティでOpenWhisprを有効にしてください。",
         "settingsFailed": "設定を開けませんでした。システム設定 → プライバシーとセキュリティ → アクセシビリティを開き、OpenWhisprを有効にしてください。",
@@ -2352,7 +2353,9 @@
     },
     "permissions": {
       "accessibilityDescription": "文字起こし後の自動貼り付けに必要",
-      "appControlHint": "macOS 27.3以降では、自動ペーストの許可は「アクセシビリティ」ではなく「プライバシーとセキュリティ」→「System & App Protection Override」で行います。OpenWhisprは追加するまで一覧に表示されません。一覧の下の＋をクリックし、「Recently Requested」からOpenWhisprを選択してください。許可しない場合、テキストはコピーされ、⌘Vでペーストできます。",
+      "appControlTitle": "自動貼り付け",
+      "appControlHint": "まず「{{grantAccess}}」をクリックします。「プライバシーとセキュリティ」→「System & App Protection Override」で「＋」をクリックし、「Recently Requested」から OpenWhispr を選択します。選択できる場合は必要なアプリだけを許可してください。自動貼り付けがオンの場合、この許可がなくても ⌘V で貼り付けられます。",
+      "appControlReview": "「プライバシーとセキュリティ」→「System & App Protection Override」で、貼り付け先のアプリを OpenWhispr が操作できるか確認してください。",
       "accessibilityTitle": "アクセシビリティ",
       "description": "OpenWhispr の正常動作に必要なシステム権限をテスト・管理",
       "microphoneDescription": "ディクテーションと文字起こしのためにあなたの声を録音します",

@@ -26,6 +26,7 @@ export default function PermissionsSection({
   const { t } = useTranslation();
   const platform = permissions.pasteToolsInfo?.platform;
   const isMacOS = platform === "darwin";
+  const appControl = isMacOS && usesAppControlPicker();
   const shouldShowSystemAudioPermission = canManageSystemAudioInApp(systemAudio);
 
   return (
@@ -43,15 +44,21 @@ export default function PermissionsSection({
         {isMacOS && (
           <PermissionCard
             icon={Shield}
-            title={t("onboarding.permissions.accessibilityTitle")}
+            title={
+              appControl
+                ? t("settingsPage.permissions.appControlTitle")
+                : t("onboarding.permissions.accessibilityTitle")
+            }
             description={t("onboarding.permissions.accessibilityDescription")}
             granted={permissions.accessibilityPermissionGranted}
             onRequest={permissions.requestAccessibilityPermission}
             buttonText={t("onboarding.permissions.grantAccess")}
             badge={t("onboarding.permissions.recommended")}
             hint={
-              usesAppControlPicker()
-                ? t("settingsPage.permissions.appControlHint")
+              appControl
+                ? t("settingsPage.permissions.appControlHint", {
+                    grantAccess: t("onboarding.permissions.grantAccess"),
+                  })
                 : permissions.accessibilityTroubleshooting
                   ? t("onboarding.permissions.accessibilityTroubleshooting")
                   : undefined
