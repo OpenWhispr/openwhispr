@@ -834,6 +834,60 @@ test("offline voice asks for a missing spelling and answers the correction witho
   assert.match(prompts.at(-1).join(" "), /Pavo/);
 });
 
+test("offline questions use matching snippets without sending the clock as evidence", async (t) => {
+  const note = { id: 7, space_id: 1, title: "Picnic", content: "Bring apples." };
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent" },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async (query) => (query.includes("missing") ? [] : [note]),
+      getNote: async () => note,
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+  });
+  const prompts = [];
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
+    prompts.push(messages.at(-1).content);
+    yield { type: "content", text: "Model answer" };
+  });
+  const voice = { replyLanguage: "en", speech: { onText() {}, onEnd() {} } };
+  const send = async (content, options = { voice }) => {
+    await fixture.engine.send(
+      content,
+      [{ id: crypto.randomUUID(), role: "user", content }],
+      options
+    );
+    return fixture.messages().at(-1).content;
+  };
+  for (const question of [
+    "According to my notes, what is the cost of the picnic?",
+    "What does my picnic note say?",
+  ]) {
+    await send(question);
+    assert.match(prompts.at(-1), /Bring apples\.[^]*<\/library_notes>[^]*Question:/);
+    assert.doesNotMatch(prompts.at(-1), /get_note|Current local date/);
+  }
+  assert.match(await send("In my notes, what is missing?"), /matching note/);
+  assert.equal(prompts.length, 2);
+  const question = "In my notes, when is the picnic?";
+  for (const [text, options] of [
+    [question, {}],
+    [question, { voice, plainTextResponse: true }],
+    ["In my notes, is the picnic tomorrow?"],
+    ["How do I export my notes?"],
+  ]) {
+    await send(text, options);
+    assert.match(prompts.at(-1), /Current local date/);
+  }
+});
+
 test("a tool-free call gives specific limits without speaking or pasting guesses", async (t) => {
   const note = { id: 3, space_id: 1, title: "Meeting", content: "NOTE_EVIDENCE" };
   const fixture = await setup(t, {

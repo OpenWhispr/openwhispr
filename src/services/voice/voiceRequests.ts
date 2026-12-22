@@ -64,6 +64,23 @@ export function isNoteLookup(text: string): boolean {
   );
 }
 
+export function isVoiceNoteQuestion(text: string): boolean {
+  const request = text.trim().toLowerCase().replace(DIRECT_REQUEST, "");
+  // Relative dates need the clock in the usual message context.
+  if (
+    /\b(?:now|today|tonight|tomorrow|yesterday|ago|last|next|this|current|latest)\b/.test(request)
+  )
+    return false;
+  return (
+    /^(?:according to|in|from) (?:my|our|the) (?:\w+ ){0,3}notes?,? (?:what|when|which|who|where|how|did|does|is|are)\b/.test(
+      request
+    ) ||
+    /^(?:what|when|which|who|where|how)\b.*\b(?:my|our|the) (?:\w+ ){0,3}notes? (?:say|mention|list|show)\b/.test(
+      request
+    )
+  );
+}
+
 // Small local models can claim a successful action or invent fresh information
 // even after being told they have no tools. Match direct requests only.
 export function toolFreeVoiceReply(text: string, previousReply?: string): string | undefined {

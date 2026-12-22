@@ -69,6 +69,7 @@ import {
   appendPlainTextResponseSuffix,
   appendScreenContextSuffix,
   buildMessageContext,
+  buildSpokenNoteQuestion,
   getAgentSystemPrompt,
   getSpokenReplyRule,
 } from "../../config/prompts";
@@ -126,6 +127,7 @@ import {
 } from "../../services/voice/voiceArithmetic";
 import {
   isNoteLookup,
+  isVoiceNoteQuestion,
   standaloneVoiceDefinition,
   toolFreeVoiceReply,
 } from "../../services/voice/voiceRequests";
@@ -1402,7 +1404,9 @@ export function createChatTurnEngine(
       ]);
       if (cancelled()) return;
       // A tool-free model can still answer from matching local snippets.
-      if (toolFreeVoice && !ragContext && isNoteLookup(userText)) {
+      const spokenNoteQuestion =
+        simpleVoiceRequest && !options.plainTextResponse && isVoiceNoteQuestion(userText);
+      if (toolFreeVoice && !ragContext && (isNoteLookup(userText) || spokenNoteQuestion)) {
         toolFreeReply = "I couldn't find a matching note in the available context.";
       }
       // A transcript too long for the model is read through get_note, except
@@ -1534,7 +1538,10 @@ export function createChatTurnEngine(
           typeof message.content === "string"
             ? {
                 ...message,
-                content: `${message.content}\n\n${buildMessageContext(libraryContext || undefined)}${noteReference}`,
+                content:
+                  spokenNoteQuestion && libraryContext
+                    ? buildSpokenNoteQuestion(message.content, libraryContext)
+                    : `${message.content}\n\n${buildMessageContext(libraryContext || undefined)}${noteReference}`,
               }
             : message
         );
