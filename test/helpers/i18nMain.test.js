@@ -37,7 +37,7 @@ describe("Ukrainian main-process bundle", () => {
     assert.equal(i18nMain.t("window.unavailable", { lng: "uk" }), "Вікно недоступне");
     assert.equal(
       i18nMain.t("hotkey.updatedVia", { lng: "uk", hotkey: "F8", backend: "GNOME" }),
-      "Гарячу клавішу змінено на F8 (через GNOME)"
+      "Комбінацію клавіш змінено на F8 (через GNOME)"
     );
     assert.match(i18nMain.t("cleanupPrompt", { lng: "uk", ns: "prompts" }), /слова-паразити/);
   });

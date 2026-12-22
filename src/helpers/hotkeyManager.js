@@ -22,7 +22,7 @@ const FALLBACK_HOTKEYS = ["F8", "F9", "Control+Shift+Space"];
 const DEFAULT_HOTKEY = "Control+Super";
 
 // Dictation has a dedicated native path because it also supports push-to-talk.
-const LINUX_NATIVE_TAP_SLOTS = new Set(["meeting", "voiceAgent", "translation"]);
+const LINUX_NATIVE_TAP_SLOTS = new Set(["meeting", "voiceAgent", "translation", "annotate"]);
 function isLinuxNativeTapSlot(slotName) {
   return LINUX_NATIVE_TAP_SLOTS.has(slotName) || isTransformSlot(slotName);
 }
@@ -33,6 +33,7 @@ const SLOT_LABEL_KEYS = {
   voiceAgent: "settingsPage.general.voiceAgentHotkey.title",
   translation: "settingsPage.general.translationHotkey.title",
   meeting: "settingsPage.general.meetingHotkey.title",
+  annotate: "settingsPage.general.annotateHotkey.title",
 };
 
 // KDE registration failure reasons — reuse existing i18n keys
@@ -1236,7 +1237,7 @@ class HotkeyManager extends EventEmitter {
           success: false,
           error: i18nMain.t("hotkey.errors.slotConflict", {
             slot: conflictLabel,
-            defaultValue: `This hotkey is already used for ${conflictLabel}`,
+            defaultValue: `This shortcut is already used for ${conflictLabel}.`,
           }),
           reason: "slot_conflict",
           conflictSlot: otherSlotName,
@@ -1975,7 +1976,7 @@ class HotkeyManager extends EventEmitter {
 
   async updateHotkey(hotkeyInput, callback) {
     if (!callback) {
-      throw new Error("Callback function is required for hotkey update");
+      throw new Error("Callback function is required for shortcut update");
     }
 
     try {

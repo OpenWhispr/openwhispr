@@ -3313,6 +3313,27 @@ const CLEANUP_ROUTING_STORE = `
 
 const LOCAL_CLEANUP_MODEL = "qwen3.5-4b-q4_k_m";
 
+test("streaming skips cleanup progress for a standalone snippet", async (t) => {
+  const AudioManager = await loadManagerClass(t, {
+    "/stores/settingsStore": CLEANUP_ROUTING_STORE,
+  });
+  for (const text of ["my signature.", "Please insert my signature."]) {
+    const stages = [];
+    const { published, reasonCalls } = await stopManagedDictation(AudioManager, {
+      final: { success: true, text },
+      language: "en",
+      settings: {
+        ...cleanupRoutingSettings({ cleanupMode: "openwhispr", cleanupCloudMode: "openwhispr" }),
+        snippets: [{ trigger: "my signature", replacement: "Regards" }],
+      },
+      overrides: { onCleanupStart: () => stages.push("cleanup") },
+    });
+    assert.equal(published.length, 1);
+    assert.deepEqual(stages, text === "my signature." ? [] : ["cleanup"]);
+    assert.equal(reasonCalls.length, stages.length);
+  }
+});
+
 // `expected` is where cleanup runs: "cloud" (cloudReason), "model" (the scope's
 // own model) or "raw" (no reachable cleanup, so the transcript is kept as is).
 const CLEANUP_ROUTING_CASES = [

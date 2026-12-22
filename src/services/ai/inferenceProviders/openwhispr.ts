@@ -48,7 +48,10 @@ export const openwhisprProvider: InferenceProvider = {
       if (isRequestCancelled(config.requestId)) throw requestCancelledError();
       const res = await window.electronAPI?.cloudReason?.(text, {
         agentName,
-        ...toCloudDictionaryFields(ctx.getCustomDictionary(), getSettings()),
+        ...toCloudDictionaryFields(
+          ctx.getCustomDictionary(config.extraDictionaryWords),
+          getSettings()
+        ),
         customPrompt: cloudTonePayload.customPrompt,
         systemPrompt: config.systemPrompt,
         requestPurpose: config.requiresAgent ? "agent" : undefined,

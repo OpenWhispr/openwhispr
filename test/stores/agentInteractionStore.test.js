@@ -681,3 +681,27 @@ test("Done never asks for a key the chat's model doesn't use", async () => {
     useSettingsStore.setState(previous, true);
   }
 });
+
+test("words said in a call add to the options picked and the text begun on the card", async () => {
+  const store = await loadStore();
+  const key = "m1::call-24";
+  const pending = store.requestInteraction(context("call-24").value, QUESTIONS);
+  const entry = () => store.useAgentInteractionStore.getState().entries[key];
+
+  // A single choice has one answer: the words replace a pick.
+  store.updateInteractionDraft(key, { goal: "balanced" });
+  assert.equal(store.answerWithText(key, "Speed, then cost", { append: true }), true);
+  store.updateInteractionDraft(key, { ...entry().draft, include: ["research", "wireframes"] });
+  assert.equal(store.answerWithText(key, "Add design as well.", { append: true }), true);
+  store.updateInteractionDraft(key, { ...entry().draft, notes: "Due" });
+  assert.equal(store.answerWithText(key, "Friday", { append: true }), true);
+  assert.equal(store.answerWithText(key, "after settle", { append: true }), false);
+  assert.deepEqual(await pending, {
+    status: "answered",
+    answers: {
+      goal: "Speed, then cost",
+      include: "Research, Wireframes, Add design as well.",
+      notes: "Due Friday",
+    },
+  });
+});

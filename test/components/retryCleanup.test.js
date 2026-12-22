@@ -45,9 +45,8 @@ test("cleanup retry uses the saved raw text without audio, transcription or past
       `,
     },
   });
-  const { retrySavedCleanup, canRetryCleanup } = await vite.ssrLoadModule(
-    "/components/retryCleanup.ts"
-  );
+  const { retrySavedCleanup } = await vite.ssrLoadModule("/components/retryCleanup.ts");
+  const { canRetryCleanup } = await vite.ssrLoadModule("/utils/canRetryCleanup.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   useSettingsStore.setState({ useCleanupModel: true, preferredLanguage: "en" });
   t.after(() => {

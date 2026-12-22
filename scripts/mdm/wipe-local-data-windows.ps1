@@ -22,8 +22,8 @@ $ErrorActionPreference = "Stop"
 # Kept in sync with src/helpers/localDataWipe.js (verified by tests).
 $keptUserData = @("audit", "meeting-audit-session.json", "meeting-audit-session.json.tmp", "local-data-wipe.json", "local-data-wipe.json.tmp", "globe-preference-state.json")
 $modelUserData = @("installed-models.json")
-$modelCacheRoot = @("whisper-models", "parakeet-models", "diarization-models", "models", "whisper-vad")
-$modelCache = @("whisper-models", "parakeet-models", "diarization-models", "models", "whisper-vad", "embedding-models")
+$modelCacheRoot = @("whisper-models", "parakeet-models", "diarization-models", "models", "whisper-vad", "voice-models")
+$modelCache = @("whisper-models", "parakeet-models", "diarization-models", "models", "whisper-vad", "voice-models", "embedding-models")
 $tempPrefixes = @("ow-", "openwhispr-", "whisper-input-", "whisper-output-", "parakeet-", "enterprise-buffer-", "enterprise-chunks-", "kwin-active-class-")
 
 $script:Failed = $false

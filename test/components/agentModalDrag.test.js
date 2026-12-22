@@ -112,3 +112,60 @@ for (const surface of ["header", "pill", "modal pill"]) {
     assert.equal(drags.at(-1), false);
   });
 }
+
+test("floating AgentComposer panel drags from its chrome while textarea and buttons stay interactive", async (t) => {
+  let root;
+  t.after(() => root && React.act(() => root.unmount()));
+  const dom = await installHappyDom(t);
+  const drags = [];
+  dom.electronAPI = { agentWindowSetDragging: (active) => drags.push(active) };
+  const vite = await createRendererServer(t, { cachePrefix: "openwhispr-agent-composer-drag-" });
+  const { AgentComposer } = await vite.ssrLoadModule("/components/agent/AgentComposer.tsx");
+  const { createRoot } = require("react-dom/client");
+  const host = dom.document.createElement("div");
+  dom.document.body.append(host);
+  root = createRoot(host);
+  await React.act(() =>
+    root.render(
+      React.createElement(AgentComposer, {
+        draft: "",
+        onDraftChange() {},
+        onSubmit() {},
+        placeholder: "Ask",
+        busy: false,
+        micDisabled: false,
+        focused: false,
+        draggable: true,
+      })
+    )
+  );
+  const panel = host.firstElementChild;
+  const textarea = host.querySelector("textarea");
+  panel.setPointerCapture = () => {};
+  const pointer = (target, type, x = 100, buttons = 1) =>
+    React.act(() =>
+      target.dispatchEvent(
+        new dom.PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 1,
+          button: 0,
+          buttons,
+          clientX: x,
+          clientY: 20,
+        })
+      )
+    );
+
+  // Dragging inside the textarea must never start a window drag.
+  await pointer(textarea, "pointerdown");
+  await pointer(panel, "pointermove", 130);
+  await pointer(panel, "pointerup", 130, 0);
+  assert.deepEqual(drags, []);
+
+  // Dragging the panel chrome starts and stops a window drag cleanly.
+  await pointer(panel, "pointerdown");
+  await pointer(panel, "pointermove", 130);
+  await pointer(panel, "pointerup", 130, 0);
+  assert.deepEqual(drags, [true, false]);
+});

@@ -16,13 +16,19 @@ import {
   type MeetingStartInput,
 } from '@/components/notes/MeetingSessionProvider';
 import { SpeakerCountPrompt } from '@/components/notes/SpeakerCountPrompt';
-import { BRAND, iosColor } from '@/config/colors';
+import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { calendarRepository } from '@/data/calendarRepository';
 import type { GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { canRunCloudMeeting } from '@/lib/accountAccess';
-import { alertMeetingStartFailed } from '@/lib/alerts';
+import {
+  alertMeetingStartFailed,
+  alertMeetingStorageFull,
+  alertMeetingStorageLow,
+} from '@/lib/alerts';
+import { checkMeetingStorage } from '@/lib/notes/meetingStorage';
 import { MEETING_NOTE_UNAVAILABLE } from '@/lib/notes/meetingNote';
 import {
   buildCalendarMeetingContext,
@@ -99,6 +105,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
         ? 'starting'
         : localPhase;
 
+  const { palette } = useThemePalette();
   const navigation = useNavigation();
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();
@@ -288,12 +295,36 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
           context: selectedMeetingContext,
         };
 
+  // Both paths write the meeting to a file, and one that fills the disk mid-meeting loses the
+  // rest. Asked right before the start, so a meeting another gate refuses never hears about
+  // storage; false also when the screen or the account went away during the read, and for a
+  // second tap while the first is still reading.
+  const checkingStorageRef = useRef(false);
+  const hasRoomToRecord = async (): Promise<boolean> => {
+    if (checkingStorageRef.current) return false;
+    checkingStorageRef.current = true;
+    const storage = await checkMeetingStorage().finally(() => {
+      checkingStorageRef.current = false;
+    });
+    if (
+      !mountedRef.current ||
+      useGoogleCalendarStore.getState().accountRevision !== revision ||
+      sessionRef.current.phase !== 'idle'
+    ) {
+      return false;
+    }
+    if (storage.level === 'full') {
+      alertMeetingStorageFull();
+      return false;
+    }
+    if (storage.level === 'low') alertMeetingStorageLow(storage.minutes);
+    return true;
+  };
+
   // Once the session holds the meeting its phase is shown, so the screen's own phase goes back to
   // the prompt: that is what shows if the meeting fails to start or ends without a note.
   const startLocalMeeting = async (input: MeetingStartInput): Promise<void> => {
-    if (!mountedRef.current || useGoogleCalendarStore.getState().accountRevision !== revision)
-      return;
-    await sessionRef.current.startLocal(input);
+    if (await hasRoomToRecord()) await sessionRef.current.startLocal(input);
     if (mountedRef.current) setLocalPhase('prompt');
   };
 
@@ -327,7 +358,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
     // Cloud realtime path (signed in + not private): stream live captions instead of the
     // on-device whisper + diarizer pipeline, skipping the on-device model gates below.
     if (isCloudMeeting(target?.id)) {
-      sessionRef.current.startCloud(input);
+      if (await hasRoomToRecord()) sessionRef.current.startCloud(input);
       return;
     }
     // Don't walk the user through record → transcribe only to fail: gate on platform support and a
@@ -513,7 +544,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
               value={session.rawNotes}
               onChangeText={session.setRawNotes}
               placeholder="Jot decisions, follow-ups, or context while recording..."
-              placeholderTextColor={iosColor('tertiaryLabel')}
+              placeholderTextColor={palette.textTertiary}
               multiline
               textAlignVertical="top"
               className="flex-1 text-[16px] leading-6 text-label"

@@ -32,6 +32,8 @@ function insertProfile(
 const profileRow = (db, id) => db.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(id);
 
 test("a database from an earlier build gains the version column, its rows left stale", (t) => {
+  let upgraded;
+  t.after(() => upgraded?.db.close());
   const db = createDb(t);
   if (!db) return;
   const note = db.saveNote("Meeting", "", "meeting").note;
@@ -47,8 +49,7 @@ test("a database from an earlier build gains the version column, its rows left s
     .run(note.id, "speaker_0", voice(LEGACY_DIM, 1));
   db.db.close();
 
-  const upgraded = new DatabaseManager();
-  t.after(() => upgraded.db.close());
+  upgraded = new DatabaseManager();
 
   assert.equal(profileRow(upgraded, 1).embedding_version, null);
   assert.deepEqual(upgraded.getSpeakerProfiles(true), []);

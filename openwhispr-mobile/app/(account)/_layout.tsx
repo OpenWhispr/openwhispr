@@ -27,7 +27,7 @@ function HeaderBackButton() {
       }}
       style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
     >
-      <SystemIcon name="chevron.left" mdName="ChevronLeft" size={22} color="brand" />
+      <SystemIcon name="chevron.left" mdName="ChevronLeft" size={20} color="label" />
     </Pressable>
   );
 }
@@ -70,7 +70,12 @@ export default function AccountLayout() {
       />
       <Stack.Screen
         name="keyboard-tone"
-        options={{ title: 'Keyboard Tone', headerLargeTitle: false }}
+        options={{
+          title: 'Tone & Style',
+          headerLargeTitle: false,
+          // Prevent iOS 26+ full-screen pop gesture from intercepting Tone slider drags; left-edge swipe still works.
+          fullScreenGestureEnabled: false,
+        }}
       />
       <Stack.Screen
         name="keyboard-translation"

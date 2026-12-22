@@ -342,7 +342,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       (!activeWorkspace && skipSetupChoiceForEnterprise && Boolean(enterpriseWorkspace)));
   const hasConnectedCalendar =
     settings.gcalAccounts.length > 0 ||
-    settings.mcalAccounts.length > 0 ||
+    settings.mcalAccounts.some((account) => !account.needsReconnect) ||
     (platform === "darwin" && settings.appleCalendarConnected);
   const screenContextEligible = agentAllowed && screenContextAllowed;
 

@@ -5,6 +5,7 @@ import { notesRepository } from '@/data';
 import type { Note } from '@/data/types';
 import { LiveMeetingNoteContext, MeetingOpenContext } from '@/components/notes/liveMeetingNote';
 import { useAudioRecording } from '@/hooks/useAudioRecording';
+import { useLocalMeetingRecorder } from '@/hooks/useLocalMeetingRecorder';
 import {
   useCloudMeeting,
   type CloudMeeting,
@@ -13,7 +14,7 @@ import {
 import { useMeetingLiveActivity, type MeetingActivityPhase } from '@/hooks/useMeetingLiveActivity';
 import { useMeetingRecorderHealth } from '@/hooks/useMeetingRecorderHealth';
 import type { buildCalendarMeetingContext } from '@/lib/calendar/meetingContext';
-import { alertMeetingStartFailed } from '@/lib/alerts';
+import { alertMeetingRecordingStopped, alertMeetingStartFailed } from '@/lib/alerts';
 import { MEETING_NOTE_UNAVAILABLE } from '@/lib/notes/meetingNote';
 import { canTransition } from '@/lib/diarization/transcriptionStatus';
 import {
@@ -27,6 +28,7 @@ import { captureMeetingAccount, type MeetingAccountFence } from '@/lib/notes/mee
 import {
   captureCoverage,
   isCloudMeetingCapturing,
+  meetingStartFailureFrom,
   meetingStartFailureNotice,
   type MeetingSessionPhase,
 } from '@/lib/notes/meetingCapture';
@@ -79,6 +81,8 @@ export interface MeetingSession {
 
 const MeetingSessionContext = createContext<MeetingSession | null>(null);
 
+const neverResume = (): boolean => false;
+
 /**
  * Owns the meeting recording for the whole app, so leaving the recording screen (Back, a tab
  * switch) never ends a meeting. Mounted in the root layout above the auth switch; the screen and
@@ -101,7 +105,8 @@ export function MeetingSessionProvider({
   const [rawNotes, setRawNotesState] = useState('');
   const [finishedNoteId, setFinishedNoteId] = useState<number | null>(null);
   const lastSavedRawNotesRef = useRef('');
-  // The utterance and error callbacks outlive renders; the note is created just before the phase flips.
+  // The utterance and error callbacks outlive renders. Set once the meeting's note exists, which
+  // for an on-device meeting is before its recorder has started.
   const noteIdRef = useRef<number | null>(null);
   // Written with the state, never from a render: a finish started from outside React (sign-out)
   // can run before the render that follows a start has committed.
@@ -170,6 +175,17 @@ export function MeetingSessionProvider({
     },
   });
   cancelRecordingRef.current = recording.cancelRecording;
+  // On-device meetings record with the capture module where it exists (iOS): straight into the
+  // note's managed file, so a killed app leaves a recording launch recovery can transcribe. The
+  // expo-audio recorder above stays for Android.
+  const localRecorder = useLocalMeetingRecorder({
+    onRecordingFailed: () => {
+      if (phaseRef.current !== 'recording' || noteIdRef.current == null) return;
+      // Nothing more is being kept (a full disk), so the meeting ends with what the file holds.
+      alertMeetingRecordingStopped();
+      endMeetingRef.current().catch(Sentry.captureException);
+    },
+  });
   const cloudMeeting = useCloudMeeting({
     enabled: phase === 'cloud-recording',
     // Readable while the meeting is finished; dropped once the session is idle again.
@@ -186,9 +202,10 @@ export function MeetingSessionProvider({
   });
 
   const recorderHealth = useMeetingRecorderHealth(
-    recording.audioRecorder,
+    localRecorder.available ? localRecorder.healthRecorder : recording.audioRecorder,
     phase === 'recording',
-    recording.canResumeRecording,
+    // The capture module restarts itself after an interruption.
+    localRecorder.available ? neverResume : recording.canResumeRecording,
   );
   // One capture state and clock for both recorders, read by every view, the lock screen and
   // the paused notification.
@@ -280,14 +297,111 @@ export function MeetingSessionProvider({
 
   const isIdle = (): boolean => phaseRef.current === 'idle' && !startingRef.current;
 
-  // Create the note only AFTER recording actually starts, so a denied mic permission / recorder
-  // failure doesn't leave an orphan "recording" note behind (startRecording re-throws on failure).
+  // A start that failed after its note was made, before the session took the note: a note that
+  // was there beforehand (or is linked to a calendar event) goes back to waiting for a recording,
+  // a new one is deleted, and another account's is only marked failed. The recorder has already
+  // deleted its file.
+  const releaseUnstartedNote = (id: number, existingNote: boolean, ownAccount: boolean): void => {
+    if (!ownAccount) {
+      failNoteSafely(id);
+      return;
+    }
+    try {
+      if (existingNote || notesRepository.getNoteById(id)?.calendarEventId) {
+        resetNoteToUnrecorded(id);
+      } else {
+        deleteNote(id);
+      }
+    } catch (releaseError) {
+      Sentry.captureException(releaseError, {
+        tags: { feature: 'meeting-session', operation: 'release_unstarted_note' },
+      });
+      failNoteSafely(id);
+    }
+  };
+
+  // The note comes first, as in a cloud meeting: the recording is written to the note's own path
+  // from its first second. A refused start (no microphone access, a call holding the audio
+  // session, a file that can't be created) takes the empty note back.
+  const startLocalManaged = async (
+    input: MeetingStartInput,
+    account: MeetingAccountFence,
+  ): Promise<boolean> => {
+    const context = input.context;
+    // Recording in Private mode makes a note private, which deletes its cloud copy; a start that
+    // is then refused makes it a synced note again (as a new cloud copy).
+    const madePrivate =
+      input.noteId != null && notesRepository.getNoteById(input.noteId)?.isPrivate !== 1;
+    const releaseNote = (id: number, ownAccount: boolean): void => {
+      noteIdRef.current = null;
+      releaseUnstartedNote(id, input.noteId != null, ownAccount);
+      if (ownAccount && madePrivate && notesRepository.getNoteById(id)?.isPrivate === 1) {
+        useNotesStore.getState().setNotePrivacy(id, false).catch(Sentry.captureException);
+      }
+    };
+    let note: Note;
+    try {
+      const created =
+        input.noteId != null
+          ? beginMeetingInNote(input.noteId, { expectedSpeakerCount: input.expectedSpeakerCount })
+          : createMeetingNote({
+              folderId: input.folderId,
+              spaceId: input.spaceId,
+              expectedSpeakerCount: input.expectedSpeakerCount,
+              calendarEventId: context?.calendarEventId ?? null,
+              title: context?.title ?? null,
+              participants: context?.participants ?? null,
+            });
+      if (!created) {
+        alertMeetingStartFailed(MEETING_NOTE_UNAVAILABLE);
+        return false;
+      }
+      note = created;
+    } catch (error) {
+      Sentry.captureException(error, {
+        tags: {
+          feature: 'meeting-calendar-context',
+          calendar_context_operation: 'create_meeting_note',
+          calendar_context_selected: !!context,
+        },
+      });
+      return false;
+    }
+    // Held from here, so nothing deletes the note while the microphone prompt is up.
+    noteIdRef.current = note.id;
+    try {
+      await localRecorder.start(meetingRecordingUri(note.id));
+    } catch (error) {
+      const ownAccount = account.isCurrent();
+      releaseNote(note.id, ownAccount);
+      if (ownAccount) {
+        const notice = meetingStartFailureNotice(meetingStartFailureFrom(error));
+        if (notice.kind === 'mic-permission') showMicPermissionAlert();
+        else alertMeetingStartFailed(notice.message);
+      }
+      return false;
+    }
+    if (!account.isCurrent()) {
+      await localRecorder.cancel().catch(Sentry.captureException);
+      releaseNote(note.id, false);
+      return false;
+    }
+    enterMeeting(note, input, 'local');
+    localInterruptionsRef.current = 0;
+    setPhase('recording');
+    return true;
+  };
+
+  // With the expo-audio recorder the note is created only AFTER recording actually starts, so a
+  // denied mic permission / recorder failure doesn't leave an orphan "recording" note behind
+  // (startRecording re-throws on failure).
   const startLocalInner = async (input: MeetingStartInput): Promise<boolean> => {
     if (!isIdle()) return false;
     const account = captureMeetingAccount();
     startingRef.current = true;
     setStarting(true);
     try {
+      if (localRecorder.available) return await startLocalManaged(input, account);
       try {
         await recording.startRecording();
       } catch {
@@ -524,7 +638,15 @@ export function MeetingSessionProvider({
         recorderHealth.capturedMs,
         meetingStartedAtRef.current == null ? 0 : Date.now() - meetingStartedAtRef.current,
       );
-      const uri = await recording.stopRecordingRaw();
+      // The capture module wrote the meeting to the note's own path; expo-audio to a file in
+      // Caches that is moved there below.
+      const managed = localRecorder.available;
+      if (managed) await localRecorder.stop();
+      const uri = managed
+        ? finishingNoteId != null
+          ? meetingRecordingUri(finishingNoteId)
+          : null
+        : await recording.stopRecordingRaw();
       recorderStopped = true;
       onCaptureStopped();
       if (
@@ -538,11 +660,15 @@ export function MeetingSessionProvider({
         settleIdle();
         return;
       }
-      const stableUri = `${FileSystem.documentDirectory}meeting-${finishingNoteId}.wav`;
-      await FileSystem.copyAsync({ from: uri, to: stableUri });
-      await excludeMeetingFileFromBackup(stableUri);
-      // The recorder's own file is a second copy of the meeting that nothing else deletes.
-      await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+      const stableUri = managed
+        ? uri
+        : `${FileSystem.documentDirectory}meeting-${finishingNoteId}.wav`;
+      if (!managed) {
+        await FileSystem.copyAsync({ from: uri, to: stableUri });
+        await excludeMeetingFileFromBackup(stableUri);
+        // The recorder's own file is a second copy of the meeting that nothing else deletes.
+        await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+      }
       await runMeetingPipeline(finishingNoteId, stableUri, finishingSpeakerCount, {
         fence: fence ?? undefined,
       });
@@ -560,9 +686,10 @@ export function MeetingSessionProvider({
       alertIfPartialCapture(coverage);
     } catch (error) {
       if (finishingNoteId != null) {
-        // Empty local captures already returned before copyAsync; a failure here means copying or
+        // Empty local captures already returned before this; a failure here means copying or
         // transcribing real audio failed, so never delete the note or discard audio as "empty".
-        if (recorderStopped) {
+        // The capture module's file is at the note's path even when its stop failed.
+        if (recorderStopped || localRecorder.available) {
           await linkManagedRecording(finishingNoteId, { deleteIfEmpty: false });
         }
         failNoteSafely(finishingNoteId);

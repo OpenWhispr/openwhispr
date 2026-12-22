@@ -3,6 +3,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
+import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { GoogleMark } from '@/components/ui/GoogleMark';
 import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 import { useGoogleCalendarConnect } from '@/hooks/useGoogleCalendarConnect';
@@ -54,28 +55,22 @@ export function GoogleCalendarConnectSheet({
           left: insets.left + columnInset,
           right: insets.right + columnInset,
           paddingBottom: Math.max(insets.bottom, 16) + 8,
-          borderTopLeftRadius: 30,
-          borderTopRightRadius: 30,
+          borderTopLeftRadius: 28,
+          borderTopRightRadius: 28,
           borderCurve: 'continuous',
         }}
-        className="items-center bg-secondarySystemGroupedBackground px-5 pt-2.5"
+        className="items-center bg-systemBackground px-5 pt-2.5"
       >
         <View className="h-1.5 w-9 rounded-full bg-quaternaryLabel" />
         <View className="absolute right-3.5 top-3.5">
-          <GlassIconButton onPress={onClose} accessibilityLabel="Close">
-            <SystemIcon name="xmark" mdName="X" size={13} color="label" />
+          <GlassIconButton onPress={onClose} accessibilityLabel="Close" size={30}>
+            <SystemIcon name="xmark" mdName="X" size={13} color="secondaryLabel" />
           </GlassIconButton>
         </View>
 
         <View
-          style={{
-            borderCurve: 'continuous',
-            shadowColor: '#000000',
-            shadowOpacity: 0.08,
-            shadowRadius: 14,
-            shadowOffset: { width: 0, height: 4 },
-          }}
-          className="mt-[26px] h-[72px] w-[72px] items-center justify-center rounded-[22px] bg-secondarySystemGroupedBackground"
+          style={{ borderCurve: 'continuous' }}
+          className="mt-[26px] h-[72px] w-[72px] items-center justify-center rounded-[20px] border border-border-default bg-surface-primary"
         >
           <GoogleMark size={36} />
         </View>
@@ -94,7 +89,7 @@ export function GoogleCalendarConnectSheet({
             <View key={point.text} className="flex-row items-center gap-3">
               <View
                 style={{ borderCurve: 'continuous' }}
-                className="h-9 w-9 items-center justify-center rounded-[10px] bg-link/10"
+                className="h-9 w-9 items-center justify-center rounded-[10px] border border-brand-border bg-brand-surface"
               >
                 <SystemIcon name={point.icon} mdName={point.mdIcon} size={17} color="brand" />
               </View>
@@ -110,8 +105,9 @@ export function GoogleCalendarConnectSheet({
           onPress={handleContinue}
           disabled={isConnecting}
           style={({ pressed }) => ({ borderCurve: 'continuous', opacity: pressed ? 0.85 : 1 })}
-          className="mt-[26px] h-[52px] flex-row items-center justify-center gap-2.5 self-stretch rounded-[14px] bg-[#111113]"
+          className="relative mt-[26px] h-[52px] flex-row items-center justify-center gap-2.5 self-stretch rounded-full bg-brand"
         >
+          <GradientGlassSurface />
           {isConnecting ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (

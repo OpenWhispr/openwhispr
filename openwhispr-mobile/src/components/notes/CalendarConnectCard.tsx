@@ -2,19 +2,21 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { Button } from '@/components/ui/Button';
 import { safeHaptics } from '@/lib/utils';
-import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { useCardSurfaceStyle } from '@/components/ui/cardShadow';
+import { useThemePalette } from '@/hooks/useThemePalette';
 
 /** Compact calendar page for today: the month in a red band, the day under it. */
 function CalendarTile({ now = new Date() }: { now?: Date }) {
+  const { palette } = useThemePalette();
   const month = now.toLocaleDateString(undefined, { month: 'short' }).toUpperCase();
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={styles.calendarTile}
-      className="h-9 w-8 items-center overflow-hidden rounded-[8px] bg-secondarySystemGroupedBackground"
+      style={[styles.calendarTile, { borderColor: palette.borderDefault }]}
+      className="h-9 w-8 items-center overflow-hidden rounded-[8px] bg-surface-primary"
     >
-      <View className="h-[11px] items-center justify-center self-stretch bg-systemRed px-0.5">
+      <View className="h-[11px] items-center justify-center self-stretch bg-red-solid px-0.5">
         <Text
           allowFontScaling={false}
           numberOfLines={1}
@@ -34,6 +36,7 @@ function CalendarTile({ now = new Date() }: { now?: Date }) {
 
 /** Compact action row offering to connect a calendar until one is connected. */
 export function CalendarConnectCard({ onConnect, now }: { onConnect: () => void; now?: Date }) {
+  const cardSurfaceStyle = useCardSurfaceStyle();
   const handleConnect = () => {
     safeHaptics('selection');
     onConnect();
@@ -46,11 +49,8 @@ export function CalendarConnectCard({ onConnect, now }: { onConnect: () => void;
       accessibilityLabel="Connect calendar"
       accessibilityHint="See upcoming meetings"
       onPress={handleConnect}
-      style={({ pressed }) => [
-        CARD_SHADOW,
-        { borderCurve: 'continuous', opacity: pressed ? 0.85 : 1 },
-      ]}
-      className="flex-row items-center gap-3 rounded-[16px] bg-secondarySystemGroupedBackground px-3.5 py-2.5"
+      style={({ pressed }) => [cardSurfaceStyle, { opacity: pressed ? 0.85 : 1 }]}
+      className="flex-row items-center gap-3 px-3.5 py-2.5"
     >
       <CalendarTile now={now} />
       <View className="min-w-0 flex-1">
@@ -81,6 +81,5 @@ const styles = StyleSheet.create({
   calendarTile: {
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(0, 0, 0, 0.08)',
   },
 });

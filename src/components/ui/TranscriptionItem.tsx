@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { canRetryCleanup } from "../retryCleanup";
+import { canRetryCleanup } from "../../utils/canRetryCleanup";
 import { useTranslation } from "react-i18next";
 import { Button } from "./button";
 import { Tooltip } from "./tooltip";

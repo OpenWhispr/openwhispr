@@ -1,5 +1,5 @@
 import { createStore } from "zustand/vanilla";
-import type { WritingTab } from "../components/DictionaryView";
+import type { VocabularyView } from "../components/controlPanelNav";
 import {
   LEGACY_SUB_TAB,
   SECTION_ALIASES,
@@ -91,8 +91,9 @@ interface NavigationState {
   // Views the control panel owns, registered by it while mounted.
   openTeamspace: ((localSpaceId: number) => void) | null;
   openIntegrations: ((section: string) => void) | null;
-  openVocabulary: ((tab: WritingTab) => void) | null;
+  openVocabulary: ((view: VocabularyView) => void) | null;
   openUpgradePrompt: (() => void) | null;
+  openExploreGuide: (() => void) | null;
 }
 
 // A private instance belongs to one host. Construction reads but never writes
@@ -151,6 +152,7 @@ export function createSettingsNavigationStore(
     openIntegrations: null,
     openVocabulary: null,
     openUpgradePrompt: null,
+    openExploreGuide: null,
     gpuBannerDismissed: (() => {
       try {
         return localStorage.getItem("gpuBannerDismissedUnified") === "true";

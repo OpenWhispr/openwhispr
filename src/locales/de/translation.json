@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "Sprache",
-      "sectionDescription": "Oberflächen- und Transkriptionssprache unabhängig einstellen",
       "uiLabel": "Sprache der Oberfläche",
       "uiDescription": "Wählen Sie die Sprache für die OpenWhispr-Oberfläche",
       "transcriptionLabel": "Transkriptionssprache",
-      "transcriptionDescription": "Wählen Sie die Sprache, die Sie sprechen, für genauere Transkription",
+      "transcriptionDescription": "Sprache, die Sie beim Diktieren und Aufnehmen von Notizen sprechen, oder automatisch erkennen",
       "englishVariantLabel": "Englische Rechtschreibung (Diktat)",
       "englishVariantDescription": "Wenn Englisch erkannt wird, britische oder amerikanische Rechtschreibung für diktierte Transkripte verwenden.",
       "englishVariantAsTranscribed": "Wie transkribiert belassen",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "Wenn Chinesisch erkannt wird, diktierte Transkripte in vereinfachte oder traditionelle Zeichen umwandeln. Gesprochenes Chinesisch klingt gleich; Whisper liefert nur eine Schrift.",
       "chineseScriptAsTranscribed": "Wie transkribiert belassen",
       "chineseScriptSimplified": "Vereinfacht (简体)",
-      "chineseScriptTraditional": "Traditionell (繁體)"
+      "chineseScriptTraditional": "Traditionell (繁體)",
+      "regionalTitle": "Regionale Schreibweise & Schrift (Diktat)",
+      "regionalDefault": "Standard (wie transkribiert)"
     },
     "noteFiles": {
       "title": "Notizen als Dateien speichern",
@@ -65,6 +65,138 @@
         "description": "Der Eingang des Audio-Interfaces, an dem Ihr Mikrofon angeschlossen ist. Wählen Sie Eingang 2, wenn die Notizaufnahme von einem Mikrofon am zweiten Eingang nichts hört.",
         "input1": "Eingang 1",
         "input2": "Eingang 2"
+      }
+    },
+    "competitorImport": {
+      "title": "Aus anderer App importieren",
+      "description": "Übernehmen Sie Wörterbuch, Snippets, Regeln, Diktatverlauf oder Notizen beim Wechsel zu OpenWhispr.",
+      "detectedHeading": "Auf diesem Computer erkannt",
+      "detectedBadge": "Erkannt",
+      "quickImport": "Aus {{source}} importieren",
+      "autoImport": "Schnellimport",
+      "chooseFile": "Datei wählen",
+      "chooseFolder": "Ordner wählen",
+      "chooseFileOrFolder": "Datei oder Ordner wählen",
+      "tabs": {
+        "dictation": "Diktat & Kurzbefehle",
+        "notes": "Notizen & Meetings"
+      },
+      "entities": {
+        "dictionary": "Wörterbucheinträge",
+        "snippets": "Snippets",
+        "transcriptions": "Diktatverlauf",
+        "notes": "Notizen & Meetings",
+        "appRules": "App-Regeln",
+        "customTransforms": "Transformationen"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "Erkennt flow.sqlite automatisch oder wähle exportierte Wörterbücher (.csv) bzw. Snippets (.json)."
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "Erkennt deinen Superwhisper-Ordner automatisch (Vokabular, Ersetzungen, Modi und Verlauf)."
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "Erkennt lokale VoiceInk-Datenbanken automatisch oder wähle exportierte JSON-/CSV-Dateien."
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "Importiert automatisch über die aqua-CLI oder wähle exportierte Wörterbücher/Ersetzungen (.json oder .csv)."
+        },
+        "macos-text-replacements": {
+          "name": "macOS-Textersetzungen",
+          "howTo": "Liest Tastatur-Textersetzungen direkt aus oder importiere eine exportierte .plist-Datei."
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "Importiere „Global Find & Replace“ (.json) oder exportierte Transkripte (.json, .srt, .vtt, .md)."
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "Importiere eine exportierte benutzerdefinierte Wort- und Phrasenliste (.txt oder .xml)."
+        },
+        "gboard": {
+          "name": "Gboard-Wörterbuch",
+          "howTo": "Importiere PersonalDictionary.zip oder dictionary.txt aus den Gboard-Einstellungen."
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "In Notion: Einstellungen → Exportieren → Markdown & CSV (mit Unterseiten), dann .zip oder Ordner wählen."
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "Klicke auf Schnellimport für direkten Zugriff auf Apple Notizen oder wähle exportierte .md-/.html-Dateien."
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "In Granola: Einstellungen → Profil → CSV generieren, dann eine oder mehrere .csv-Dateien wählen."
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "Lade Meetings aus Fireflies als .json, .md, .docx, .csv oder .srt (oder als .zip-Paket) herunter."
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "Exportiere Transkripte aus Otter als .txt, .docx oder .srt (oder .zip) inkl. Sprecher und Zeitstempel."
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "Exportiere Google Notizen über Google Takeout und wähle die .zip-Datei oder den entpackten Ordner."
+        },
+        "google-docs": {
+          "name": "Google Docs & Meet",
+          "howTo": "Lade Docs oder Gemini-Besprechungsnotizen als .md oder .docx (oder Google Takeout Drive-.zip) herunter."
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Markdown-Ordner",
+          "howTo": "Importiere einen Obsidian-Vault, Apple-Notizen-Markdown-Export oder einen beliebigen Ordner mit .md-Dateien."
+        },
+        "generic": {
+          "name": "CSV, JSON oder YAML (Andere Apps)",
+          "howTo": "Funktioniert mit Willow Voice, Raycast Snippets, Espanso YAML, TextExpander und Fathom."
+        }
+      },
+      "preview": {
+        "title": "Aus {{source}} importieren",
+        "description": "Wählen Sie aus, was aus {{fileName}} importiert werden soll.",
+        "nothingNew": "Alle Einträge sind bereits in OpenWhispr vorhanden.",
+        "selectAtLeastOne": "Wählen Sie mindestens eine Kategorie aus.",
+        "newCount": "{{count}} neu",
+        "duplicates": "{{count}} bereits vorhanden",
+        "overLimit": "{{count}} über dem Limit",
+        "confirm": "{{count}} importieren",
+        "importing": "Importiere…",
+        "allOverLimit": "Alle neuen Einträge überschreiten die aktuellen Speicherlimits.",
+        "warnings_one": "{{count}} Formatierungswarnung wurde angepasst oder übersprungen.",
+        "warnings_other": "{{count}} Formatierungswarnungen wurden angepasst oder übersprungen."
+      },
+      "done": {
+        "title": "Import abgeschlossen",
+        "summary": "Importiert: {{items}}.",
+        "nothingAdded": "Keine neuen Einträge hinzugefügt."
+      },
+      "summary": {
+        "dictionary": "Wörterbuch: {{count}}",
+        "snippets": "Snippets: {{count}}",
+        "notes": "Notizen: {{count}}",
+        "transcriptions": "Diktate: {{count}}",
+        "appRules": "App-Regeln: {{count}}",
+        "customTransforms": "Transformationen: {{count}}"
+      },
+      "error": {
+        "title": "Import fehlgeschlagen",
+        "EMPTY_FILE": "Keine importierbaren Einträge gefunden.",
+        "FILE_TOO_LARGE": "Die ausgewählte Datei oder das Archiv ist zu groß.",
+        "TOO_MANY_FILES": "Der Ordner oder das Archiv enthält zu viele Dateien.",
+        "UNRECOGNIZED_FORMAT": "Dateiformat für diese App nicht erkannt.",
+        "NO_DATA_ROWS": "Die Datei enthält keine Datenzeilen.",
+        "ACCOUNT_CHANGED": "Das aktive Konto hat gewechselt. Bitte erneut vorschauen.",
+        "generic": "Die Importdaten konnten nicht gelesen werden. Prüfe die Berechtigungen und versuche es erneut.",
+        "ACCESS_DENIED": "OpenWhispr hat keine Berechtigung, diese App automatisch auszulesen. Erteile den Zugriff in den Systemeinstellungen oder wähle eine exportierte Datei manuell aus.",
+        "LOCAL_HISTORY_DISABLED": "Dieser Export enthält nur Diktierverlauf, der unter Datenschutz & Daten deaktiviert ist."
       }
     }
   },
@@ -118,12 +250,48 @@
       "title": "OpenWhispr-Startfehler",
       "message": "Die Anwendung konnte nicht gestartet werden:\n\n{{error}}\n\nBitte melden Sie dieses Problem."
     },
+    "sandboxError": {
+      "title": "OpenWhispr kann nicht starten",
+      "message": "Windows hat die Sandbox-Prozesse von OpenWhispr beendet, daher konnte das Fenster nicht geöffnet werden.",
+      "cause": "Meist fehlt dem OpenWhispr-Ordner eine Berechtigung, die Windows für Apps in einer Sandbox benötigt.",
+      "repairHint": "Die Reparatur fügt dem Ordner diese Berechtigung hinzu und startet OpenWhispr neu.",
+      "reinstallHint": "Eine Neuinstallation von OpenWhispr fügt diese Berechtigung hinzu.",
+      "programFilesHint": "OpenWhispr ist im Ordner Program Files installiert. Dort ist die Berechtigung, die Windows für Apps in einer Sandbox benötigt, bereits vorhanden, also hat etwas anderes die Sandbox-Prozesse von OpenWhispr beendet. Auf der Hilfeseite erfahren Sie, was Sie prüfen können und wie Sie das Problem melden.",
+      "codeIntegrityHint": "Die intelligente App-Steuerung oder eine App-Control-Richtlinie hat einen Teil von OpenWhispr blockiert.",
+      "processes": "Beendete Prozesse:",
+      "processLine": "{{process}}: {{reason}}, Exitcode {{exitCode}}",
+      "noProcesses": "Kein Prozess hat gemeldet, warum er beendet wurde.",
+      "error": "Fehler: {{error}}",
+      "logPath": "Details wurden in {{path}} gespeichert",
+      "afterRepair": {
+        "message": "OpenWhispr kann auch nach der Reparatur der Berechtigungen nicht starten.",
+        "detail": "Die Ordnerberechtigung wurde hinzugefügt, aber Windows hat die Sandbox-Prozesse von OpenWhispr weiterhin beendet. Auf der Hilfeseite erfahren Sie, was Sie noch prüfen können und wie Sie das Problem melden."
+      },
+      "repairFailed": {
+        "message": "OpenWhispr konnte die Ordnerberechtigungen nicht reparieren.",
+        "detail": "Führen Sie diesen Befehl in der Eingabeaufforderung aus, als Administrator, wenn OpenWhispr für alle Benutzer installiert ist, und starten Sie OpenWhispr dann erneut:",
+        "reinstall": "Eine Neuinstallation von OpenWhispr fügt diese Berechtigung ebenfalls hinzu.",
+        "reason": "Grund: {{reason}}",
+        "reasons": {
+          "timedOut": "icacls wurde nicht rechtzeitig beendet.",
+          "couldNotRun": "icacls konnte nicht ausgeführt werden ({{code}}).",
+          "accessDenied": "Windows hat den Zugriff auf den Ordner verweigert.",
+          "exitCode": "icacls wurde mit Exitcode {{exitCode}} beendet."
+        }
+      },
+      "buttons": {
+        "repair": "Berechtigungen reparieren und neu starten",
+        "help": "Hilfe",
+        "copyCommand": "Befehl kopieren",
+        "quit": "Beenden"
+      }
+    },
     "globeHotkey": {
-      "title": "Globe-Hotkey nicht verfügbar",
-      "message": "OpenWhispr konnte den Globe-Hotkey nicht aktivieren.",
+      "title": "Globe-Tastenkürzel nicht verfügbar",
+      "message": "OpenWhispr konnte das Globe-Tastenkürzel nicht aktivieren.",
       "details": {
         "unknown": "Unbekannter Fehler beim Starten des Globe-Listeners.",
-        "fallback": "Der Globe-Hotkey bleibt deaktiviert; vorhandene Tastenkürzel funktionieren weiterhin.",
+        "fallback": "Das Globe-Tastenkürzel bleibt deaktiviert; vorhandene Tastenkürzel funktionieren weiterhin.",
         "devHint": "Führen Sie `npm run compile:globe` aus und bauen Sie die App neu, um die Binary neu zu erzeugen.",
         "reinstallHint": "Installieren Sie OpenWhispr neu oder kontaktieren Sie den Support, wenn das Problem bestehen bleibt."
       }
@@ -135,10 +303,10 @@
   },
   "hotkey": {
     "errors": {
-      "callbackRequired": "Eine Callback-Funktion ist für das Hotkey-Setup erforderlich",
+      "callbackRequired": "Eine Callback-Funktion ist für die Einrichtung des Tastenkürzels erforderlich",
       "globeOnlyMac": "Die Globe-Taste ist nur auf macOS verfügbar.",
       "fnCombinationUnsupported": "Die Globe/Fn-Taste kann nur allein verwendet werden.",
-      "mouseButtonOnlyMac": "Maustasten-Hotkeys werden derzeit nur auf macOS unterstützt.",
+      "mouseButtonOnlyMac": "Maustasten-Tastenkürzel werden derzeit nur auf macOS unterstützt.",
       "alreadyRegistered": "\"{{hotkey}}\" ist bereits von einer anderen Anwendung registriert.",
       "osReserved": "\"{{hotkey}}\" ist möglicherweise von Ihrer Desktop-Umgebung reserviert.",
       "keyNotInKeymap": "GNOME kann „{{hotkey}}“ mit Ihrer Tastaturbelegung nicht verwenden. Wählen Sie eine andere Taste.",
@@ -150,9 +318,9 @@
       "holdKeyNotRecognized": "Um Halten zu nutzen, wählen Sie ein anderes Tastenkürzel: Der Tasten-Listener von OpenWhispr erkennt eine Taste in \"{{hotkey}}\" nicht. Tippen funktioniert damit.",
       "registrationFailed": "\"{{hotkey}}\" konnte nicht registriert werden. Möglicherweise wird es von einer anderen Anwendung verwendet.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" benötigt den Windows-Tasten-Listener, der in dieser Installation fehlt. Wählen Sie ein Tastenkürzel mit einer normalen Taste.",
-      "updateFailedCheckFormat": "Hotkey konnte nicht auf \"{{hotkey}}\" aktualisiert werden. Prüfen Sie, ob das Format gültig ist.",
+      "updateFailedCheckFormat": "Tastenkürzel konnte nicht auf \"{{hotkey}}\" aktualisiert werden. Prüfen Sie, ob das Format gültig ist.",
       "trySuggestions": "Versuchen Sie: {{suggestions}}",
-      "slotConflict": "Diese Tastenkombination wird bereits für {{slot}} verwendet.",
+      "slotConflict": "Dieses Tastenkürzel wird bereits für {{slot}} verwendet.",
       "cosmicConfigReadOnly": "OpenWhispr konnte Ihr Tastenkürzel nicht in der COSMIC-Konfiguration speichern. Prüfen Sie, ob ~/.config/cosmic beschreibbar ist.",
       "updateFailed": "Tastenkürzel konnte nicht geändert werden: {{error}}"
     },
@@ -264,7 +432,8 @@
     "deviceLocalOnly": "Dieses Gerät verarbeitet Daten nur lokal. Cloud-Funktionen sind auch für zuvor angemeldete Konten nicht verfügbar.",
     "deviceSignInRequired": "Ihre Organisation verlangt die Anmeldung auf diesem Gerät.",
     "devicePolicyInvalid": "Die Geräterichtlinie konnte nicht gelesen werden oder ist ungültig. Wenden Sie sich an die Administration. OpenWhispr bleibt bis zur Korrektur gesperrt.",
-    "deviceWorkspaceUnavailable": "Dieses Gerät verlangt lokale Verarbeitung, aber die Arbeitsbereichsrichtlinie des gespeicherten Kontos ist nicht verfügbar. Melden Sie sich ab, um ohne dieses Konto fortzufahren, oder wenden Sie sich an die Administration."
+    "deviceWorkspaceUnavailable": "Dieses Gerät verlangt lokale Verarbeitung, aber die Arbeitsbereichsrichtlinie des gespeicherten Kontos ist nicht verfügbar. Melden Sie sich ab, um ohne dieses Konto fortzufahren, oder wenden Sie sich an die Administration.",
+    "beta": "Beta"
   },
   "onboarding": {
     "rehaul": {
@@ -606,7 +775,7 @@
       "finish": "Fertig"
     },
     "hotkey": {
-      "couldNotRegisterTitle": "Dieser Hotkey konnte nicht registriert werden",
+      "couldNotRegisterTitle": "Dieses Tastenkürzel konnte nicht registriert werden",
       "couldNotRegisterDescription": "Diese Tastenkombination wird möglicherweise bereits verwendet. Versuchen Sie eine andere."
     },
     "setup": {
@@ -617,7 +786,7 @@
     "permissions": {
       "title": "Berechtigungen",
       "microphoneTitle": "Mikrofon",
-      "microphoneDescription": "Wandelt deine Sprache in Text um. Es wird nichts aufgenommen, bis du deinen Hotkey drückst.",
+      "microphoneDescription": "Wandelt deine Sprache in Text um. Es wird nichts aufgenommen, bis du dein Tastenkürzel drückst.",
       "grant": "Erteilen",
       "grantAccess": "Zugriff gewähren",
       "accessibilityTitle": "Bedienungshilfen",
@@ -640,14 +809,14 @@
     "activation": {
       "title": "Diktat-Einrichtung",
       "description": "Legen Sie fest, wie Sie das Diktat auslösen",
-      "hotkey": "Hotkey",
+      "hotkey": "Tastenkürzel",
       "mode": "Modus",
       "tapDescription": "Drücken zum Starten/Stoppen",
       "holdDescription": "Gedrückt halten beim Sprechen",
       "test": "Test",
       "hotkeyToStartStop": "{{hotkey}} zum Starten/Stoppen",
       "holdHotkey": "{{hotkey}} gedrückt halten",
-      "textareaPlaceholder": "Hier klicken und Hotkey zum Diktieren verwenden..."
+      "textareaPlaceholder": "Hier klicken und Tastenkürzel zum Diktieren verwenden..."
     },
     "connectivity": {
       "title": "OpenWhispr Cloud ist aus diesem Netzwerk nicht erreichbar",
@@ -695,8 +864,8 @@
       "title": "Meeting-Notizen",
       "description": "Erfasse und fasse deine Meetings zusammen",
       "autoDetect": "OpenWhispr erkennt automatisch, wenn du in einem Meeting bist, und bietet an, Notizen zu starten — ohne dich wird nichts aufgenommen.",
-      "hotkeyLabel": "Meeting-Hotkey",
-      "hotkeyHint": "Optional — drücke ihn in jedem Meeting, um sofort eine Notiz zu starten."
+      "hotkeyLabel": "Meeting-Tastenkürzel",
+      "hotkeyHint": "Optional — drücke es in jedem Meeting, um sofort eine Notiz zu starten."
     },
     "finish": {
       "title": "Alles bereit",
@@ -1195,6 +1364,8 @@
         "providerKeyMissing": "Für Ihren Transkriptionsanbieter ist kein API-Schlüssel hinterlegt. Fügen Sie ihn unter Einstellungen → Spracherkennung hinzu.",
         "cleanupTruncated": "Dem KI-Modell ging der Platz aus, bevor es dein Diktat fertig bereinigt hatte.",
         "cleanupDuplicated": "Die KI-Bereinigung hat das Transkript wiederholt. Der Originaltext wurde beibehalten.",
+        "cleanupDictionaryLeak": "Die KI-Bereinigung hat unpassende Wörterbucheinträge eingefügt. Der Originaltext wurde beibehalten.",
+        "cleanupUnexpectedSnippet": "Die KI-Bereinigung hat einen nicht gesprochenen Snippet-Auslöser eingefügt. Der Originaltext wurde beibehalten.",
         "cleanupEmptyReply": "Das KI-Modell lieferte eine leere Antwort statt des bereinigten Diktats.",
         "micPermissionDenied": "Bitte erlauben Sie den Mikrofonzugriff in Ihren Systemeinstellungen und versuchen Sie es erneut.",
         "micNotFound": "Es wurde kein Mikrofon erkannt. Bitte schließen Sie ein Mikrofon an und versuchen Sie es erneut.",
@@ -1210,8 +1381,8 @@
       },
       "pushForceStopped": {
         "title": "Transkription nicht eingefügt",
-        "description": "Das Diktat wurde beendet, während die Taste noch gedrückt war, daher wurde der Text nicht eingefügt. Deine Transkription befindet sich in der Zwischenablage.",
-        "descriptionClipboardFailed": "Das Diktat wurde beendet, während die Taste noch gedrückt war. Der Text wurde nicht eingefügt und konnte auch nicht in die Zwischenablage kopiert werden."
+        "description": "Das Diktat wurde beendet, während das Tastenkürzel noch gedrückt war, daher wurde der Text nicht eingefügt. Deine Transkription befindet sich in der Zwischenablage.",
+        "descriptionClipboardFailed": "Das Diktat wurde beendet, während das Tastenkürzel noch gedrückt war. Der Text wurde nicht eingefügt und konnte auch nicht in die Zwischenablage kopiert werden."
       },
       "modifiersHeld": {
         "title": "Transkription nicht eingefügt",
@@ -1235,6 +1406,7 @@
         "wlCopyFailed": "OpenWhispr hat die Änderung erstellt, aber wl-copy konnte sie nicht für Wayland-Apps kopieren, daher wurde sie nicht angewendet."
       },
       "pastePermission": {
+        "appControlCopied": "Drücke {{shortcut}}, um den kopierten Text einzufügen. Erlaube OpenWhispr für automatisches Einfügen den Zugriff unter „System & App Protection Override“.",
         "title": "Automatisches Einfügen erlauben",
         "description": "Aktiviere OpenWhispr unter Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen.",
         "settingsFailed": "Die Einstellungen konnten nicht geöffnet werden. Öffne Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen und aktiviere OpenWhispr.",
@@ -1264,16 +1436,16 @@
     },
     "hotkeyRegistration": {
       "titles": {
-        "invalidHotkey": "Ungültiger Hotkey",
-        "notRegistered": "Hotkey nicht registriert",
-        "saved": "Hotkey gespeichert",
-        "error": "Hotkey-Fehler"
+        "invalidHotkey": "Ungültiges Tastenkürzel",
+        "notRegistered": "Tastenkürzel nicht registriert",
+        "saved": "Tastenkürzel gespeichert",
+        "error": "Tastenkürzel-Fehler"
       },
       "errors": {
-        "enterValidHotkey": "Bitte geben Sie einen gültigen Hotkey ein",
+        "enterValidHotkey": "Bitte geben Sie ein gültiges Tastenkürzel ein",
         "unsupportedShortcut": "Diese Tastenkombination wird nicht unterstützt.",
         "couldNotRegister": "Diese Taste konnte nicht registriert werden. Bitte wählen Sie eine andere.",
-        "failedToRegister": "Hotkey konnte nicht registriert werden. Bitte versuchen Sie es erneut."
+        "failedToRegister": "Tastenkürzel konnte nicht registriert werden. Bitte versuchen Sie es erneut."
       },
       "messages": {
         "nowUsing": "{{hotkey}} wird jetzt für das Diktat verwendet"
@@ -1503,7 +1675,7 @@
     "systemAudioRequired": "Die Systemaudio-Berechtigung wird benötigt, um den Ton anderer Teilnehmer aufzunehmen.",
     "openSettings": "Systemeinstellungen öffnen",
     "connectCalendar": "Kalender verbinden",
-    "connectCalendarDescription": "Sieh deine Meetings und tritt ihnen bei, ohne OpenWhispr zu verlassen.",
+    "connectCalendarDescription": "Tritt Meetings von der Startseite bei und benenne Sprecher automatisch nach Teilnehmern.",
     "finishInBrowser": "Schließe die Verbindung im Browser ab…"
   },
   "cleanupPrompt": "Textbereinigung",
@@ -1707,14 +1879,14 @@
     }
   },
   "hotkeyInput": {
-    "ariaLabel": "Drücken Sie eine Tastenkombination, um den Hotkey festzulegen",
+    "ariaLabel": "Drücken Sie eine Tastenkombination, um das Tastenkürzel festzulegen",
     "clickToChange": "Klicken zum Ändern",
     "clickToChangeLower": "klicken zum Ändern",
-    "clickToSet": "Klicken, um Hotkey festzulegen",
+    "clickToSet": "Klicken, um Tastenkürzel festzulegen",
     "fnCaptureHint": "Drücken Sie eine Taste zum Kombinieren oder loslassen für Globe",
     "fnHeldHint": "+ Taste oder loslassen für Globe",
     "globe": "Globe",
-    "hotkeyLabel": "Hotkey",
+    "hotkeyLabel": "Tastenkürzel",
     "keyHint": "+ Taste",
     "listening": "Lauscht...",
     "pressAnyKey": "Beliebige Taste drücken oder Ctrl+Shift+K",
@@ -1722,8 +1894,8 @@
     "recording": "Aufnahme",
     "tryShortcut": "Versuchen Sie Ctrl+Shift+K",
     "tryShortcutMac": "Versuchen Sie ⌘⇧K",
-    "remove": "Hotkey entfernen",
-    "addAnother": "Weiteren Hotkey hinzufügen",
+    "remove": "Tastenkürzel entfernen",
+    "addAnother": "Weiteres Tastenkürzel hinzufügen",
     "duplicate": "Bereits hinzugefügt",
     "singleModifierNeedsRightSide": "{{key}} allein kann kein Kürzel sein. Drücke stattdessen {{alternative}} oder füge eine zweite Taste hinzu."
   },
@@ -1756,7 +1928,8 @@
         "60": "1 Minute",
         "900": "15 Minuten"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} ist nicht verbunden"
   },
   "pasteToolsInfo": {
     "checking": "Systemfähigkeiten werden geprüft...",
@@ -1884,12 +2057,12 @@
         "description": "API-Schlüssel des Workspace"
       },
       "general": {
-        "description": "Darstellung, Töne & Start",
+        "description": "Darstellung, Diktat, Audio & Benachrichtigungen",
         "label": "Einstellungen"
       },
       "hotkeys": {
-        "description": "Diktat-Hotkey & Aktivierung",
-        "label": "Hotkeys"
+        "description": "Diktat-Tastenkürzel & Aktivierung",
+        "label": "Tastenkürzel"
       },
       "toneStyle": {
         "label": "Ton & Stil",
@@ -2885,22 +3058,18 @@
       "appearance": {
         "auto": "Auto",
         "dark": "Dunkel",
-        "description": "Steuern Sie das Erscheinungsbild von OpenWhispr",
         "light": "Hell",
         "theme": "Design",
-        "themeDescription": "Wählen Sie zwischen Hell, Dunkel oder Systemstandard",
-        "title": "Darstellung"
+        "themeDescription": "Wählen Sie zwischen Hell, Dunkel oder Systemstandard"
       },
       "floatingIcon": {
-        "autoHide": "Automatisch ausblenden bei Inaktivität",
-        "autoHideDescription": "Symbol ausblenden, bis Sie mit dem Diktieren beginnen",
-        "startPosition": "Startposition",
-        "startPositionDescription": "Wo das Sprachrekorder-Panel auf dem Bildschirm erscheint",
+        "autoHide": "Diktatleiste automatisch ausblenden",
+        "autoHideDescription": "Diktatleiste ausgeblendet lassen, bis Sie mit dem Diktieren beginnen",
+        "startPosition": "Position der Diktatleiste",
+        "startPositionDescription": "Wo die Diktatleiste auf dem Bildschirm erscheint",
         "bottomRight": "Unten rechts",
         "center": "Unten Mitte",
-        "bottomLeft": "Unten links",
-        "description": "Steuern Sie, wann das Diktat-Symbol auf Ihrem Bildschirm sichtbar ist",
-        "title": "Schwebendes Symbol"
+        "bottomLeft": "Unten links"
       },
       "hotkey": {
         "activationMode": "Aktivierungsmodus",
@@ -2909,7 +3078,7 @@
         "gnomeHoldSetupDescription": "Mit Zugriff auf die Tastatureingabegeräte stoppt die Aufnahme, egal welche Taste Sie zuerst loslassen.",
         "description": "Die Tastenkombination, die das Sprachdiktat startet und stoppt",
         "resetToDefault": "Auf {{hotkey}} zurücksetzen",
-        "title": "Diktat-Hotkey",
+        "title": "Diktat-Tastenkürzel",
         "linuxPttPermissionTitle": "Gedrückt halten zum Sprechen erfordert zusätzliche Einrichtung",
         "linuxPttPermissionDescription": "Führen Sie diesen Befehl aus, melden Sie sich dann von Ihrem Linux-Benutzerkonto ab und wieder an: sudo usermod -aG input $USER",
         "linuxPttSetupTitle": "Gedrückt halten zum Sprechen erfordert Einrichtung",
@@ -2923,43 +3092,36 @@
         "waylandInputGroupOption": "Oder gewähren Sie Zugriff auf Tastatureingabegeräte, damit die Tastenkürzel für Tippen und Gedrückt halten von OpenWhispr direkt funktionieren (danach ab- und wieder anmelden):"
       },
       "meetingHotkey": {
-        "title": "Meeting-Modus-Hotkey",
+        "title": "Meeting-Modus-Tastenkürzel",
         "description": "Meeting-Modus starten und das Panel an den Bildschirmrand verschieben",
-        "layoutLabel": "Beim Auslösen per Hotkey öffnen in:",
+        "layoutLabel": "Beim Auslösen per Tastenkürzel öffnen in:",
         "layoutFullWidth": "Volle Breite",
         "layoutSidePanel": "Seitenleiste"
       },
       "voiceAgentHotkey": {
-        "title": "Sprachassistent-Hotkey",
+        "title": "Sprachassistent-Tastenkürzel",
         "description": "Sprechen Sie eine Anfrage und der Assistent antwortet in seinem eigenen Fenster, mit Ihren Notizen, Ihrem Kalender und Web-Tools. Vorher markierter Text geht als Kontext mit."
-      },
-      "microphone": {
-        "description": "Wählen Sie das Eingabegerät für das Diktat",
-        "title": "Mikrofon"
       },
       "soundEffects": {
         "dictationSounds": "Diktat-Signaltöne",
         "dictationSoundsDescription": "Ton abspielen, wenn die Aufnahme startet und stoppt",
         "pauseMedia": "Medien pausieren",
-        "pauseMediaDescription": "Musik beim Starten der Diktat automatisch pausieren",
-        "title": "Soundeffekte"
+        "pauseMediaDescription": "Musik beim Starten der Diktat automatisch pausieren"
       },
       "notifications": {
         "title": "Benachrichtigungen",
         "description": "Legen Sie fest, welche Benachrichtigungen OpenWhispr anzeigen darf",
-        "disableAll": "Alle Benachrichtigungen deaktivieren",
-        "disableAllDescription": "Alles stummschalten außer Fehlermeldungen",
         "meetingDetection": "Meeting-Erkennung",
         "meetingDetectionDescription": "Benachrichtigen, wenn ein Meeting erkannt wird, um die Aufnahme zu starten",
         "ignoredApps": "Ignorierte Apps",
-        "ignoredAppsDescription": "Die Meeting-Erkennung fragt nicht nach, wenn diese Apps das Mikrofon nutzen",
         "stopIgnoringApp": "Nicht mehr ignorieren",
         "calendarReminders": "Kalendererinnerungen",
-        "calendarRemindersDescription": "Benachrichtigen, wenn ein geplantes Meeting bald beginnt"
+        "calendarRemindersDescription": "Benachrichtigen, wenn ein geplantes Meeting bald beginnt",
+        "allowAll": "Benachrichtigungen erlauben",
+        "allowAllDescription": "Desktop-Benachrichtigungen für Meetings und Kalendererinnerungen anzeigen",
+        "allowAllMutedDescription": "Alle Benachrichtigungen außer kritischen Fehlern sind stummgeschaltet"
       },
       "clipboard": {
-        "title": "Zwischenablage",
-        "autoPaste": "Automatisches Einfügen",
         "autoPasteDescription": "Transkribierten Text nach dem Diktieren automatisch in die aktive App einfügen",
         "keepInClipboard": "Transkription in der Zwischenablage behalten",
         "keepInClipboardDescription": "Diktierten Text in der Zwischenablage behalten, damit Sie ihn bei Bedarf manuell einfügen können"
@@ -2967,8 +3129,6 @@
       "startup": {
         "launchAtLogin": "Beim Anmelden starten",
         "launchAtLoginDescription": "OpenWhispr bei der Anmeldung im Hintergrund starten",
-        "title": "Autostart",
-        "description": "Steuern Sie das Verhalten von OpenWhispr beim Start",
         "startMinimized": "Minimiert starten",
         "startMinimizedDescription": "Starten, ohne das Einstellungsfenster anzuzeigen",
         "needsApproval": {
@@ -3117,17 +3277,86 @@
         "stagedBeforePolicy": "Ein Update wurde vor Anwendung dieser Richtlinie bereitgestellt und kann beim Beenden der App installiert werden. Wenden Sie sich an die IT, bevor Sie die App beenden oder neu starten."
       },
       "translationHotkey": {
-        "title": "Übersetzungs-Hotkey",
+        "title": "Übersetzungs-Tastenkürzel",
         "description": "Diktiere in beliebiger Sprache — der eingefügte Text kommt übersetzt heraus"
       },
       "transformHotkeys": {
         "title": "Tastenkürzel für Umformulierungen",
-        "description": "Aktive Tastenkürzel für Umformulierungen unter Schreiben.",
-        "manage": "In Schreiben verwalten"
+        "description": "Aktive Tastenkürzel für deine Umformulierungen.",
+        "manage": "In Umformulierungen verwalten"
+      },
+      "app": {
+        "title": "Darstellung & Start",
+        "description": "Design, Oberflächensprache und Startverhalten von OpenWhispr"
+      },
+      "dictation": {
+        "title": "Diktat",
+        "description": "Gesprochene Sprache, Textausgabe und Diktatleiste",
+        "afterDictation": "Nach dem Diktieren",
+        "modePaste": "Am Cursor einfügen",
+        "modeCopy": "In Zwischenablage kopieren",
+        "modeHistory": "Nur im Verlauf",
+        "afterDictationCopyDescription": "Transkribierten Text zum manuellen Einfügen in die Zwischenablage kopieren",
+        "afterDictationHistoryDescription": "Im Diktatverlauf speichern, ohne einzufügen oder die Zwischenablage zu ändern",
+        "fixInPermissions": "In Berechtigungen beheben",
+        "openPermissions": "Berechtigungen öffnen",
+        "openDictionary": "Wörterbuch öffnen",
+        "autoLearnRequiresPaste": "Nur aktiv, wenn „Nach dem Diktieren“ auf „Am Cursor einfügen“ steht.",
+        "pasteNeedsAccessibility": "Für automatisches Einfügen ist die Bedienungshilfen-Berechtigung erforderlich.",
+        "pasteNeedsWtype": "Für automatisches Einfügen auf diesem Wayland-Desktop ist wtype erforderlich.",
+        "pasteNeedsWlCopy": "Für automatisches Einfügen auf diesem Wayland-Desktop ist wl-clipboard (wl-copy) erforderlich.",
+        "pasteNeedsWayland": "Für automatisches Einfügen unter Wayland ist eine zusätzliche Einrichtung erforderlich.",
+        "pasteNeedsNixOs": "Für automatisches Einfügen unter NixOS ist eine ydotool- und /dev/uinput-Konfiguration erforderlich.",
+        "pasteNeedsX11": "Für automatisches Einfügen unter Linux ist xdotool erforderlich.",
+        "historyDisabledWarning": "Die Datenaufbewahrung ist deaktiviert, daher werden Diktate nicht im Verlauf gespeichert.",
+        "historyLockedByOrg": "Der lokale Diktatverlauf wurde von Ihrer Organisation deaktiviert, daher werden Diktate nicht gespeichert.",
+        "openPrivacyData": "Datenschutz & Daten öffnen"
+      },
+      "audio": {
+        "title": "Audio",
+        "description": "Mikrofoneingang, Diktattöne und Medienwiedergabe"
+      },
+      "annotateHotkey": {
+        "title": "Bildschirmanmerkung-Tastenkürzel",
+        "description": "Kreisen Sie beim Sprechen etwas auf dem Bildschirm ein und senden Sie die markierte Aufnahme direkt an Ihren KI-Agenten",
+        "enableLabel": "Bildschirmanmerkungen aktivieren",
+        "enableDescription": "Frieren Sie den Bildschirm per Tastenkürzel ein, kreisen Sie beim Diktieren UI-Elemente ein und senden Sie alles direkt an Claude, ChatGPT, Gemini, Antigravity, Cursor oder Grok",
+        "policyBlocked": "Bildschirmanmerkungen sind durch die Richtlinie Ihrer Organisation deaktiviert.",
+        "permissionTitle": "Berechtigung zur Bildschirmaufnahme erforderlich",
+        "permissionDescription": "Erlauben Sie die Bildschirmaufnahme in den Systemeinstellungen, damit OpenWhispr den Bildschirm erfassen kann, den Sie markieren.",
+        "permissionRelaunch": "Berechtigung erteilt – starten Sie OpenWhispr neu, damit macOS den Zugriff auf die Bildschirmaufnahme anwendet.",
+        "permissionButton": "Zugriff gewähren",
+        "advancedOptions": "Erweiterte Optionen",
+        "defaultTargetLabel": "Standard-KI-Agent:",
+        "targetLastUsed": "Zuletzt verwendeter Agent",
+        "targetPrevious": "Vorherige App",
+        "targetClipboard": "Nur kopieren",
+        "cropModeLabel": "Bildausschnitt beim Export:",
+        "cropModeFull": "Ganzer Bildschirm",
+        "cropModeRegion": "Um Markierungen zuschneiden",
+        "autoSubmitLabel": "Nach dem Einfügen automatisch senden",
+        "autoSubmitDescription": "Drückt automatisch Enter, nachdem Screenshot und Transkript in Ihren Agenten eingefügt wurden",
+        "newChatLabel": "Neuen Chat starten",
+        "newChatDescription": "Öffnet vor dem Einfügen eine neue Unterhaltung in unterstützten Apps (Claude Desktop, ChatGPT Desktop)",
+        "saveCapturesLabel": "Aufnahmen für KI-Agenten speichern",
+        "saveCapturesDescription": "Bewahrt markierte und unbearbeitete Screenshots in voller Auflösung lokal auf, damit Agenten sie über die OpenWhispr-CLI-Bridge prüfen und vergrößern können",
+        "retentionLabel": "Gespeicherte Aufnahmen aufbewahren:",
+        "retention7Days": "7 Tage",
+        "retention30Days": "30 Tage",
+        "retention90Days": "90 Tage",
+        "retentionManual": "Bis zum Löschen",
+        "savedCount": "Lokal gespeichert: {{count}}",
+        "deleteAllCaptures": "Alle Aufnahmen löschen",
+        "deleteAllConfirmTitle": "Alle gespeicherten Aufnahmen löschen?",
+        "deleteAllConfirmDescription": "Alle gespeicherten Screenshots werden von diesem Gerät entfernt. Dies kann nicht rückgängig gemacht werden.",
+        "deleteAllFailed": "Die gespeicherten Aufnahmen konnten nicht gelöscht werden"
       }
     },
     "permissions": {
       "accessibilityDescription": "Erforderlich, damit automatisches Einfügen nach der Transkription funktioniert",
+      "appControlTitle": "Auto-Einfügen",
+      "appControlHint": "Klicke zuerst auf „{{grantAccess}}“. Klicke unter „Datenschutz & Sicherheit“ → „System & App Protection Override“ auf + und wähle OpenWhispr unter „Recently Requested“. Wähle nach Möglichkeit nur die benötigten Apps aus. Bei aktiviertem automatischem Einfügen kannst du ohne diese Freigabe mit ⌘V einfügen.",
+      "appControlReview": "Prüfe unter „Datenschutz & Sicherheit“ → „System & App Protection Override“, ob OpenWhispr die App steuern darf, in die du einfügen möchtest.",
       "accessibilityTitle": "Bedienungshilfen",
       "description": "Systemberechtigungen testen und verwalten, die OpenWhispr für den ordnungsgemäßen Betrieb benötigt",
       "microphoneDescription": "Nimmt Ihre Stimme für Diktat und Transkription auf",
@@ -3187,7 +3416,8 @@
       "lastSynced": "Zuletzt synchronisiert {{time}}",
       "minutesAgo": "vor {{count}} Min.",
       "saveDiscarded": "Verworfene Diktate speichern",
-      "saveDiscardedDescription": "Wenn Sie ein Diktat mit Escape abbrechen, bleibt das Audio im Verlauf, damit Sie es wiederherstellen können. Erfordert aktive Daten- und Audio-Aufbewahrung."
+      "saveDiscardedDescription": "Wenn Sie ein Diktat mit Escape abbrechen, bleibt das Audio im Verlauf, damit Sie es wiederherstellen können. Erfordert aktive Daten- und Audio-Aufbewahrung.",
+      "audioRetentionDuration": "Audio aufbewahren für"
     },
     "prompts": {
       "description": "Den einheitlichen System-Prompt anzeigen, anpassen und testen, der Textbereinigung und Anweisungserkennung steuert",
@@ -3887,8 +4117,10 @@
         "openai_gpt_4_1_mini": "Kleineres GPT-4.1-Modell",
         "anthropic_claude_fable_5_1": "Flaggschiff-Modell der Mythos-Klasse, 1M Kontext",
         "anthropic_claude_fable_5": "Vorheriges Flaggschiff der Mythos-Klasse",
-        "anthropic_claude_opus_5_5": "Neuestes Opus-Modell für komplexes Reasoning, 1M Kontext",
-        "anthropic_claude_sonnet_5_5": "Neuestes Sonnet: schnell und leistungsfähig für die tägliche Arbeit, 1M Kontext",
+        "anthropic_claude_opus_5_6": "Neuestes Opus-Modell für komplexes Reasoning, 1M Kontext",
+        "anthropic_claude_opus_5_5": "Opus-Modell für komplexes Reasoning, 1M Kontext",
+        "anthropic_claude_sonnet_5_6": "Neuestes Sonnet: schnell und leistungsfähig für die tägliche Arbeit, 1M Kontext",
+        "anthropic_claude_sonnet_5_5": "Schnell und leistungsfähig für die tägliche Arbeit, 1M Kontext",
         "anthropic_claude_haiku_5_5": "Schnellstes und günstigstes Claude-Modell, 1M Kontext",
         "anthropic_claude_sonnet_5": "Schnelles, leistungsfähiges Assistentenmodell zu geringeren Kosten",
         "anthropic_claude_sonnet_4_6": "Ausgewogene Leistung",
@@ -3931,7 +4163,8 @@
         "tinfoil_kimi_k3": "Privates Moonshot-Spitzenmodell mit nativem Reasoning und Bildverständnis, 256K Kontext",
         "tinfoil_kimi_k3_1_pro": "Privates Moonshot-Flaggschiff für langfristiges Coding und Agenten, 1M Kontext",
         "tinfoil_deepseek_v4_1_flash": "Privates schnelles DeepSeek-Modell mit optionalem Reasoning, 1M Kontext",
-        "openai_gpt_6_2_astra": "OpenAIs leistungsfähigstes Modell für Coding, Computernutzung und Recherche, 1M Kontext",
+        "openai_gpt_6_3_astra": "Neuestes Astra-Modell für komplexes Coding, visuelles Design und Recherche, 1M Kontext",
+        "openai_gpt_6_2_astra": "Astra-Modell für Coding, Computernutzung und Recherche, 1M Kontext",
         "openai_gpt_6_2_sol": "Nahezu Astra-Leistung für Chat und Agenten zu geringeren Kosten, 1M Kontext",
         "openai_gpt_6_1_terra": "Ausgewogene Leistung, Geschwindigkeit und Kosten mit GPT-6.1, 1M Kontext",
         "anthropic_claude_fable_5_2": "Anthropics leistungsfähigstes Modell, Mythos-Klasse, 1M Kontext",
@@ -4199,7 +4432,10 @@
     "chat": "Chat",
     "collapse": "Seitenleiste einklappen",
     "expand": "Seitenleiste ausklappen",
-    "writing": "Schreiben"
+    "dictionary": "Wörterbuch",
+    "snippets": "Snippets",
+    "toneStyle": "Ton & Stil",
+    "transforms": "Umformulierungen"
   },
   "workspaces": {
     "defaultName": "Workspace von {{name}}",
@@ -5493,8 +5729,6 @@
     "exportFailed": "Export fehlgeschlagen",
     "editWord": "{{word}} bearbeiten",
     "noMatches": "Keine Treffer — Enter drücken, um \"{{word}}\" hinzuzufügen",
-    "tabDictionary": "Wörterbuch",
-    "tabSnippets": "Snippets",
     "snippets": {
       "title": "Snippets",
       "edit": "{{trigger}} bearbeiten",
@@ -5567,7 +5801,8 @@
       "expandEditor": "Editor vergrößern",
       "collapseEditor": "Editor verkleinern",
       "writeTab": "Schreiben",
-      "previewTab": "Vorschau"
+      "previewTab": "Vorschau",
+      "importMenu": "Importieren"
     },
     "emptyTitle": "Füge Wörter zu deinem Wörterbuch hinzu",
     "emptyDescription": "Füge Wörter hinzu, die {{agentName}} immer richtig erkennen soll: Namen, Tools, Abkürzungen.",
@@ -5744,7 +5979,8 @@
         "delete_other": "{{applied}} von {{total}} Wörtern für alle gelöscht. {{count}} wurden nicht gelöscht."
       },
       "hiddenWord": "„{{word}}“ für dich ausgeblendet",
-      "stillIn": "„{{word}}“ ist noch in {{list}}"
+      "stillIn": "„{{word}}“ ist noch in {{list}}",
+      "alreadyIncludedAgent": "Bereits für den Sprachassistenten enthalten"
     }
   },
   "help": {
@@ -5817,6 +6053,10 @@
         "description": "Stellen Sie Fragen und sehen Sie, wie andere OpenWhispr nutzen.",
         "action": "Discord beitreten"
       }
+    },
+    "exploreGuide": {
+      "title": "OpenWhispr entdecken",
+      "description": "Öffne den Einrichtungsleitfaden erneut, um noch nicht getestete Funktionen zu sehen."
     }
   },
   "postMigration": {
@@ -5865,21 +6105,21 @@
   "app": {
     "toasts": {
       "hotkeyChanged": {
-        "title": "Tastenkombination geändert",
+        "title": "Tastenkürzel geändert",
         "description": "\"{{original}}\" war nicht verfügbar. Stattdessen wird \"{{fallback}}\" verwendet. Du kannst dies in den Einstellungen ändern."
       },
       "keyListenerBlocked": {
         "title": "Tasten-Listener blockiert"
       },
       "hotkeyUnavailable": {
-        "title": "Tastenkombination nicht verfügbar",
-        "description": "Die ausgewählte Tastenkombination konnte nicht registriert werden. Bitte wähle eine andere in den Einstellungen."
+        "title": "Tastenkürzel nicht verfügbar",
+        "description": "Das ausgewählte Tastenkürzel konnte nicht registriert werden. Bitte wähle ein anderes in den Einstellungen."
       },
       "addedToDict": "{{words}} zu deinem Wörterbuch hinzugefügt",
       "undo": "Rückgängig",
       "accessibilityMissing": {
         "title": "Bedienungshilfen-Berechtigungen erforderlich",
-        "description": "OpenWhispr benötigt Bedienungshilfen-Berechtigungen, um Ihren Hotkey zu erkennen und Text einzufügen. Bitte aktivieren Sie diese in der Systemsteuerung."
+        "description": "OpenWhispr benötigt Bedienungshilfen-Berechtigungen, um Ihr Tastenkürzel zu erkennen und Text einzufügen. Bitte aktivieren Sie diese in der Systemsteuerung."
       },
       "gpuFallback": {
         "title": "GPU-Beschleunigung nicht verfügbar",
@@ -5924,7 +6164,7 @@
       "title": "Bildschirmkontext",
       "description": "Hängt einen Screenshot Ihres aktiven Bildschirms an Sprachassistent-Befehle an.",
       "enable": "Bildschirmkontext teilen",
-      "enableDescription": "Erfasst beim Start einer Sprachassistent-Aufnahme den Bildschirm, auf dem sich der Cursor befindet. Wird nie gespeichert oder protokolliert.",
+      "enableDescription": "Erfasst den Bildschirm, auf dem sich der Cursor befindet, beim Start einer Sprachassistent-Aufnahme oder wenn der Assistent auf Ihren Bildschirm schauen muss. Wird nie gespeichert oder protokolliert.",
       "unsupported": "Bildschirmaufnahme ist unter Linux Wayland nicht verfügbar.",
       "visionModel": "Separates Vision-Modell",
       "visionModelDescription": "Leitet Befehle mit Screenshot an ein anderes Modell mit Bildverständnis weiter.",
@@ -6025,6 +6265,8 @@
       "request_accessStatus": "Bitte um Zugriff...",
       "look_at_screenName": "Bildschirm ansehen",
       "look_at_screenStatus": "Bildschirm wird angesehen...",
+      "look_at_screenSuccess": "Bildschirm gelesen.",
+      "look_at_screenFailed": "Der Bildschirm konnte nicht gelesen werden.",
       "request_api_keyName": "API-Schlüssel",
       "request_api_keyStatus": "Bitte um einen API-Schlüssel...",
       "open_settingsName": "Einstellungen",
@@ -6067,7 +6309,8 @@
       "delete_skillName": "Skill löschen",
       "delete_skillStatus": "Skill wird gelöscht…",
       "manageFolderName": "Ordner verwalten",
-      "manageFolderStatus": "Ordner werden aktualisiert"
+      "manageFolderStatus": "Ordner werden aktualisiert",
+      "send_capture_to_appStatus": "Wird an App gesendet…"
     },
     "turn": {
       "reasoning": "Gedankengang",
@@ -6234,7 +6477,8 @@
       "close": "Schließen",
       "regenerate": "Neu generieren",
       "readAloud": "Vorlesen",
-      "stopReading": "Vorlesen beenden"
+      "stopReading": "Vorlesen beenden",
+      "selectScreenRegion": "Bildschirmbereich auswählen"
     },
     "notices": {
       "nothingHeard": "Nichts verstanden",
@@ -6242,7 +6486,9 @@
       "micUnavailable": "Mikrofon nicht verfügbar",
       "regenerateFailed": "Antwort konnte nicht neu generiert werden",
       "dictationActive": "Das Diktat nutzt das Mikrofon",
-      "answerAgain": "Diese Frage erneut beantworten"
+      "answerAgain": "Diese Frage erneut beantworten",
+      "screenRecordingRequired": "Bildschirmaufnahme erlauben, um einen Bereich auszuwählen",
+      "screenRecordingRelaunch": "OpenWhispr neu starten, um die Bildschirm-Auswahl zu aktivieren"
     },
     "composer": {
       "placeholder": "Frage diktieren oder eintippen…",
@@ -6282,7 +6528,92 @@
       "steps_one": "{{count}} Schritt",
       "steps_other": "{{count}} Schritte"
     },
-    "waitingForAnswer": "Warte auf Antwort"
+    "waitingForAnswer": "Warte auf Antwort",
+    "call": {
+      "status": {
+        "starting": "Anruf wird gestartet…",
+        "listening": "Hört zu",
+        "working": "Arbeitet",
+        "speaking": "Spricht",
+        "micOff": "Mikrofon aus",
+        "waiting": "Wartet auf Aktion",
+        "sendingEmail": "E-Mail wird gesendet",
+        "sendingMessage": "Nachricht wird gesendet",
+        "stopped": "Beendet"
+      },
+      "actions": {
+        "start": "Voice Agent starten",
+        "settings": "Einstellungen",
+        "micOff": "Mikrofon ausschalten",
+        "micOn": "Mikrofon einschalten",
+        "end": "Anruf beenden",
+        "stopReply": "Sprechen stoppen",
+        "backToText": "Zurück zur Eingabe",
+        "showCard": "Ausstehendes anzeigen"
+      },
+      "settings": {
+        "title": "Einstellungen",
+        "close": "Einstellungen schließen",
+        "voice": "Stimme",
+        "speed": "Tempo",
+        "language": "Sprache",
+        "voices": {
+          "helios": "Helios",
+          "aurora": "Aurora"
+        },
+        "male": "Männlich",
+        "female": "Weiblich",
+        "slower": "Langsamer",
+        "faster": "Schneller",
+        "speedValue": "{{value}}x",
+        "autoDetect": "Automatisch erkennen",
+        "searchLanguages": "Sprachen suchen",
+        "noLanguages": "Keine Sprachen gefunden",
+        "languageUnavailable": "Kein Sprachmodell auf diesem Computer versteht {{language}}",
+        "needsSpeechModel": "Benötigt ein Sprachmodell",
+        "voiceLicense": "Die Stimmen nutzen Supertonic 3 unter der OpenRAIL-M-Lizenz.",
+        "viewLicense": "Lizenz ansehen"
+      },
+      "setup": {
+        "download": "Herunterladen",
+        "openSettings": "Einstellungen öffnen",
+        "changeLanguage": "Sprache ändern",
+        "retry": "Erneut versuchen",
+        "cancel": "Abbrechen",
+        "downloading": "Wird heruntergeladen… {{percent}} %",
+        "downloadFailed": "Die Sprachmodelle konnten nicht heruntergeladen werden. Prüfe deine Verbindung und versuche es erneut.",
+        "reasons": {
+          "voice-models-missing": "Sprachanrufe brauchen {{size}} MB Sprachmodelle auf diesem Computer.",
+          "speech-model-missing": "Sprachanrufe brauchen ein lokales Sprachmodell, um dich zu hören. Lade eins in den Einstellungen herunter.",
+          "language-model-missing": "Kein Sprachmodell auf diesem Computer versteht {{language}}. Lade eins in den Einstellungen herunter oder wähle eine andere Sprache.",
+          "auto-model-missing": "Automatisch erkennen braucht ein Sprachmodell, das die Sprache selbst erkennt, und die Modelle auf diesem Computer können das nicht. Wähle eine Sprache oder lade eins in den Einstellungen herunter.",
+          "language-unsupported": "Anrufe sind in dieser Sprache noch nicht verfügbar.",
+          "brain-not-downloaded": "Das Modell des Sprachassistenten ist noch nicht heruntergeladen.",
+          "brain-sign-in-required": "Melde dich an, um Anrufe mit OpenWhispr Cloud zu beantworten, oder wähle ein anderes Modell.",
+          "brain-key-missing": "Füge einen API-Schlüssel für das Modell des Sprachassistenten hinzu.",
+          "meeting-recording": "Ein Meeting wird aufgenommen. Anrufe können starten, sobald es endet.",
+          "mic-busy": "Das Diktat verwendet das Mikrofon.",
+          "mic-denied": "OpenWhispr kann das Mikrofon nicht verwenden. Erlaube es in den Einstellungen.",
+          "start-failed": "Der Anruf konnte nicht gestartet werden."
+        }
+      },
+      "notices": {
+        "endedForMeeting": "Beendet: Meeting",
+        "workerStopped": "Stimme ausgefallen",
+        "endedIdle": "Nach Stille beendet",
+        "micLost": "Mikrofon getrennt"
+      }
+    },
+    "backToLatest": "Zum Neuesten",
+    "attachedScreen": {
+      "region": "Bildschirmbereich",
+      "fullScreen": "Vollbild",
+      "cleanCrop": "Ausschnitt",
+      "annotated": "Markiert",
+      "preview": "Angehängten Screenshot anzeigen",
+      "edit": "Bildschirmbereich neu auswählen",
+      "remove": "Angehängten Screenshot entfernen"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Ihre Organisation hat den Zugriff auf die API und MCP deaktiviert.",
@@ -6313,6 +6644,8 @@
       "addAnother": "Weiteren Kalender hinzufügen",
       "primaryOnly": "Nur Hauptkalender synchronisieren",
       "primaryOnlyDescription": "Termine aus mit dir geteilten Kalendern ignorieren.",
+      "reconnect": "Erneut verbinden",
+      "needsReconnect": "Microsoft Calendar muss erneut verbunden werden.",
       "disconnect": "Trennen",
       "disconnectConfirm": "{{email}} trennen?",
       "disconnectDescription": "Besprechungsnotizen werden von diesem Kalender nicht mehr aufgezeichnet.",
@@ -6590,7 +6923,13 @@
         "subjectTooLong": "Der Betreff darf höchstens {{max}} Zeichen lang sein.",
         "bodyTooLong": "Die Nachricht ist zu lang für Gmail. Kürze sie, um sie zu senden.",
         "unknown": "Konnte nicht bestätigt werden. Bitte den Ordner „Gesendet“ prüfen.",
-        "fromLabel": "Von"
+        "fromLabel": "Von",
+        "title": "E-Mail",
+        "copyAll": "Alles kopieren",
+        "copyRecipients": "Empfänger kopieren",
+        "copyCc": "Cc kopieren",
+        "copySubject": "Betreff kopieren",
+        "copyBody": "Nachricht kopieren"
       },
       "github": {
         "notes": {
@@ -6640,9 +6979,13 @@
       },
       "sentEarlier": "Du hast dies schon in diesem Chat versucht. Prüfe vor dem erneuten Senden, ob es geklappt hat.",
       "slack": {
+        "workspaceLabel": "Workspace",
         "channelLabel": "Kanal",
         "asLabel": "Als",
         "destination": "{{workspace}} · {{destination}}",
+        "findChannel": "Kanal suchen",
+        "noChannels": "Keine Kanäle gefunden",
+        "channelsUnavailable": "Deine Kanäle konnten nicht geladen werden.",
         "notes": {
           "replyInThread": "Antwort im Thread vom {{started, datetime(dateStyle: medium; timeStyle: short)}}"
         },
@@ -7483,20 +7826,20 @@
   },
   "dictationTranslation": {
     "title": "Diktat-Übersetzung",
-    "description": "Ein eigener Hotkey, der dein Diktat übersetzt in eine andere Sprache einfügt",
+    "description": "Ein eigenes Tastenkürzel, das dein Diktat übersetzt in eine andere Sprache einfügt",
     "enabled": "Diktat-Übersetzung aktivieren",
-    "enabledDescription": "Mit dem Übersetzungs-Hotkey gestartete Diktate werden bereinigt und dann übersetzt, bevor sie eingefügt werden",
+    "enabledDescription": "Mit dem Übersetzungs-Tastenkürzel gestartete Diktate werden bereinigt und dann übersetzt, bevor sie eingefügt werden",
     "sourceLanguage": "Gesprochene Sprache",
     "sourceLanguageDescription": "Die Sprache, in der du diktierst — Automatisch funktioniert auch bei gemischten Diktaten",
     "targetLanguage": "Übersetzen nach",
     "targetLanguageDescription": "Die Sprache des eingefügten Textes",
-    "targetLanguageMissing": "Wähle eine Zielsprache, um den Übersetzungs-Hotkey zu aktivieren",
+    "targetLanguageMissing": "Wähle eine Zielsprache, um das Übersetzungs-Tastenkürzel zu aktivieren",
     "selectLanguage": "Sprache auswählen…",
     "prompt": {
       "title": "Übersetzungs-Prompt",
       "description": "Passe an, wie das Modell dein Diktat übersetzt"
     },
-    "hotkeyHint": "Lege den Hotkey unter Einstellungen → Hotkeys → Übersetzungs-Hotkey fest",
+    "hotkeyHint": "Lege das Tastenkürzel unter Einstellungen → Tastenkürzel → Übersetzungs-Tastenkürzel fest",
     "targetsLabel": "Zielsprachen",
     "addTarget": "Sprache hinzufügen…",
     "activeTarget": "Aktive Zielsprache",
@@ -8008,19 +8351,12 @@
       "anotherGhost": "Ein Geist"
     }
   },
-  "writing": {
-    "tabs": {
-      "transforms": "Umformulierungen",
-      "toneStyle": "Ton & Stil"
-    }
-  },
   "transforms": {
     "title": "Umformulierungen",
     "description": "Markiere Text in einer beliebigen App und drücke ein Tastenkürzel, um ihn direkt mit KI umzuschreiben.",
     "configureModel": "Modell wählen",
     "usesToneStyle": "Nutzt Ton & Stil",
     "shortcutLabel": "Tastenkürzel",
-    "noShortcut": "Kein Tastenkürzel",
     "newTransform": "Neue Umformulierung",
     "newTransformDescription": "Erstelle eine eigene Umschreibungsanweisung mit Tastenkürzel.",
     "editAction": "{{name}} bearbeiten",
@@ -8095,6 +8431,253 @@
     "empty": {
       "title": "Noch keine Umformulierungen",
       "description": "Erstelle deinen eigenen Umschreibungs-Prompt oder starte mit einer Vorlage."
+    },
+    "addShortcut": "Tastenkürzel hinzufügen"
+  },
+  "finishSetup": {
+    "title": "OpenWhispr entdecken",
+    "progressCount": "{{done}} von {{total}}",
+    "skip": "Schritt überspringen",
+    "dismissGuide": "Anleitung ausblenden",
+    "allCompleteTitle": "Alles entdeckt!",
+    "allCompleteBody": "Du hast alle Funktionen in dieser Übersicht durchgesehen. Du kannst „OpenWhispr entdecken“ jederzeit aus der Seitenleiste ausblenden.",
+    "allCompleteAction": "Fertig & ausblenden",
+    "steps": {
+      "calendar": {
+        "navLabel": "Meetings & Sprechernamen",
+        "title": "Meetings sehen und Sprecher automatisch benennen",
+        "description": "Verbinde deinen Kalender, um Anrufen direkt von Start aus beizutreten und in Notizen automatisch festzuhalten, wer was gesagt hat.",
+        "connectedNotice": "Kalender verbunden — kommende Meetings und automatische Sprechererkennung sind auf der Startseite aktiv."
+      },
+      "toneStyle": {
+        "navLabel": "Überall natürlich klingen",
+        "title": "Überall natürlich klingen, wo du schreibst",
+        "description": "Halte Chats locker, formuliere E-Mails automatisch professionell oder erstelle eigene Regeln für bestimmte Apps und Websites.",
+        "exampleAppRule": "Bestimmte Apps & Websites",
+        "exampleAppRuleBadge": "Benutzerdefiniert",
+        "action": "Ton & Stil öffnen",
+        "tableWhere": "Wo du diktierst",
+        "tableStyle": "Stil",
+        "exampleEmailSample": "„Hallo Sarah, ich verspäte mich um fünf Minuten. Bis gleich.“",
+        "exampleAppRuleSample": "Eigene Anweisungen, Sprache oder Nur-Kopieren pro App oder Website.",
+        "examplePersonalSample": "„hey bin 5 min später da, bis gleich“",
+        "exampleWorkSample": "„Bin 5 Minuten später dran — bis gleich!“"
+      },
+      "dictionary": {
+        "navLabel": "Namen & Fachbegriffe",
+        "title": "Namen und Fachbegriffe beibringen",
+        "description": "Füge Namen, Abkürzungen und Fachbegriffe hinzu, damit OpenWhispr sie jedes Mal genau nach deiner Schreibweise übernimmt.",
+        "exampleBefore": "Open Whisper",
+        "cleanupTip": "Tipp: Das Wörterbuch funktioniert am besten mit aktivierter Diktat-Bereinigung.",
+        "cleanupTipAction": "Bereinigung einrichten",
+        "action": "Wörterbuch öffnen"
+      },
+      "snippets": {
+        "navLabel": "Nichts mehr wiederholen",
+        "title": "Schluss mit ständigen Wiederholungen",
+        "description": "Sprich eine kurze Phrase und OpenWhispr fügt den ganzen Text ein — einen Link, eine Grußformel oder eine häufige Vorlage.",
+        "exampleTriggerLabel": "Wenn du sagst",
+        "exampleOutput": "Fügt deinen Empfehlungslink ein (und bringt dir einen Gratismonat)",
+        "exampleOutputSignoff": "Viele Grüße, [dein Name]",
+        "action": "Snippets öffnen"
+      },
+      "translation": {
+        "navLabel": "Beim Sprechen übersetzen",
+        "title": "Beim Sprechen übersetzen",
+        "description": "Sprich in einer Sprache und füge in einer anderen ein. Wähle deine Zielsprache und lege ein Tastenkürzel fest.",
+        "targetLabel": "Zielsprache",
+        "targetDescription": "Sprache, die beim Übersetzungs-Tastenkürzel eingefügt wird.",
+        "enableAction": "Übersetzung aktivieren",
+        "savedAction": "Übersetzung aktiviert",
+        "moreOptions": "Alle Übersetzungseinstellungen",
+        "enabledToast": "Live-Übersetzung beim Diktieren aktiviert",
+        "shortcutHint": "Lege oben ein Übersetzungs-Tastenkürzel fest, um diesen Schritt abzuschließen."
+      },
+      "transforms": {
+        "navLabel": "Text per Kürzel verbessern",
+        "title": "Jeden Text mit einem Kürzel verbessern",
+        "description": "Markiere beliebigen Text in einer App und drücke eine Taste, um ihn zu straffen, klarer zu formulieren oder deine eigene Anweisung auszuführen.",
+        "action": "Umformulierungen öffnen"
+      },
+      "screenContext": {
+        "navLabel": "Fragen zum Bildschirm",
+        "title": "Fragen zu dem stellen, was auf dem Bildschirm ist",
+        "description": "Erlaube dem integrierten Assistenten, beim Aufruf deinen aktiven Bildschirm zu sehen, damit du ohne Kopieren und Einfügen nachfragen oder antworten kannst. OpenWhispr erfasst den Bildschirm nur beim Aufruf und speichert das Bild nie auf der Festplatte oder im Verlauf.",
+        "action": "Bildschirmkontext aktivieren",
+        "enabledLabel": "Bildschirmkontext aktiviert",
+        "enabledToast": "Bildschirmkontext für den Sprachassistenten aktiviert",
+        "disableAction": "Ausschalten",
+        "disabledToast": "Bildschirmkontext ausgeschaltet",
+        "annotateTitle": "Auf dem Bildschirm markieren und senden",
+        "annotateDescription": "Drücke ein Kürzel, kreise beim Sprechen etwas auf dem Bildschirm ein und sende es direkt an dein KI-Tool.",
+        "annotateShortcutLabel": "Kürzel für Bildschirmaufnahme",
+        "annotateMoreOptions": "Alle Aufnahmeeinstellungen"
+      },
+      "skills": {
+        "navLabel": "Wiederkehrende Aufgaben",
+        "title": "Dem Assistenten feste Abläufe beibringen",
+        "description": "Speichere Schritt-für-Schritt-Anleitungen, die der integrierte Assistent auf Abruf wiederholt — etwa für Meeting-Follow-ups oder Entscheidungen im immer gleichen Stil.",
+        "action": "Agent-Skills öffnen"
+      }
+    },
+    "prereq": {
+      "neededSrLabel": "Einrichtung erforderlich",
+      "cleanupOffTitle": "Diktat-Bereinigung ist aus",
+      "cleanupOffBody": "Aktiviere die Diktat-Bereinigung, damit Ton & Stil und App-Regeln deinen Text formen können.",
+      "turnOnCleanup": "Diktat-Bereinigung aktivieren",
+      "cleanupEnabledToast": "Diktat-Bereinigung aktiviert",
+      "agentOffTitle": "Sprachassistent ist aus",
+      "agentOffBody": "Aktiviere den Sprachassistenten, um Agent-Skills und Bildschirmkontext zu nutzen.",
+      "turnOnAgent": "Sprachassistent aktivieren",
+      "agentEnabledToast": "Sprachassistent aktiviert",
+      "managedErrorTitle": "KI-Route der Organisation nicht verfügbar",
+      "managedErrorBody": "Das verwaltete KI-Modell deiner Organisation konnte nicht geladen werden. Prüfe die Sprachmodell-Einstellungen oder wende dich an deinen Administrator.",
+      "needsVisionTitle": "Benötigt ein bildfähiges Modell",
+      "needsVisionBody": "Bildschirmkontext erfordert ein Modell mit Bilderkennung. Wechsle zu OpenWhispr Cloud oder richte in den Sprachmodell-Einstellungen einen bildfähigen Anbieter ein.",
+      "needsVisionBodyNoCloud": "Bildschirmkontext erfordert einen bildfähigen Anbieter. Richte ihn in den Sprachmodell-Einstellungen ein.",
+      "missingCleanupModelTitle": "Bereinigungsmodell herunterladen",
+      "missingCleanupModelBody": "Lade das empfohlene lokale Bereinigungsmodell für deinen Computer herunter oder wechsle zu OpenWhispr Cloud.",
+      "missingAssistantModelTitle": "Assistenten-Modell herunterladen",
+      "missingAssistantModelBody": "Diese Funktion benötigt ein allgemeines Sprachmodell. Lade das empfohlene lokale Modell für deinen Computer herunter oder wechsle zu OpenWhispr Cloud.",
+      "cleanupOnlyTitle": "Allgemeines Sprachmodell erforderlich",
+      "cleanupOnlyBody": "Dein aktuelles lokales Modell übernimmt nur die Diktat-Bereinigung. Lade das empfohlene allgemeine Modell herunter oder wechsle zu OpenWhispr Cloud.",
+      "activateDownloaded": "{{model}} verwenden",
+      "downloadRecommended": "{{model}} herunterladen ({{size}})",
+      "downloadingModel": "{{model}} wird heruntergeladen…",
+      "useCloud": "OpenWhispr Cloud nutzen",
+      "openModelSettings": "Sprachmodell-Einstellungen öffnen",
+      "modelReadyToast": "Modell bereit und aktiviert",
+      "switchedToCloudToast": "KI-Verarbeitung auf OpenWhispr Cloud umgestellt",
+      "machineTooSmallTitle": "Lokales Modell auf diesem Computer nicht verfügbar",
+      "machineTooSmallBody": "{{model}} benötigt mehr Arbeitsspeicher als verfügbar. Nutze stattdessen OpenWhispr Cloud oder einen API-Schlüssel.",
+      "machineTooSmallBodyNoCloud": "{{model}} benötigt mehr Arbeitsspeicher als verfügbar. Wähle in den Sprachmodell-Einstellungen ein anderes Modell.",
+      "machineTooSlowTitle": "Lokales Modell ist auf diesem Computer zu langsam",
+      "machineTooSlowBody": "{{model}} ist für diesen Computer zu anspruchsvoll. Nutze stattdessen OpenWhispr Cloud oder einen API-Schlüssel.",
+      "machineTooSlowBodyNoCloud": "{{model}} ist für diesen Computer zu anspruchsvoll. Wähle in den Sprachmodell-Einstellungen ein anderes Modell.",
+      "signInTitle": "Für OpenWhispr Cloud anmelden",
+      "signInBody": "Deine KI-Einstellungen nutzen OpenWhispr Cloud. Melde dich an oder wähle ein lokales Modell bzw. einen API-Schlüssel.",
+      "signInAction": "Profil-Einstellungen öffnen",
+      "configureModelTitle": "KI-Modell konfigurieren",
+      "configureModelBody": "Wähle in den Sprachmodell-Einstellungen ein Cloud-, API- oder lokales Modell aus.",
+      "cleanupOnlyBodyNoCloud": "Dein aktuelles lokales Modell übernimmt nur die Diktat-Bereinigung. Lade das empfohlene allgemeine Modell für deinen Computer herunter.",
+      "missingCleanupModelBodyNoCloud": "Lade das empfohlene lokale Bereinigungsmodell für deinen Computer herunter.",
+      "missingAssistantModelBodyNoCloud": "Diese Funktion benötigt ein allgemeines Sprachmodell. Lade das empfohlene lokale Modell für deinen Computer herunter."
+    },
+    "coach": {
+      "nextStep": "Nächster Schritt",
+      "allDone": "Alles erledigt",
+      "toneStyle": {
+        "prompt": "Aktiviere Ton & Stil oder füge oben eine App-/Website-Regel hinzu.",
+        "done": "Ton & Stil gespeichert — jederzeit hier anpassbar."
+      },
+      "dictionary": {
+        "prompt": "Tippe oben deinen Namen oder dein Unternehmen ein und klicke auf Hinzufügen.",
+        "done": "Wort hinzugefügt! Hier im Wörterbuch verwaltest du deine Begriffe jederzeit.",
+        "promptWithName": "Tippe oben deinen Namen („{{name}}“) ein und klicke auf Hinzufügen."
+      },
+      "snippets": {
+        "prompt": "Klicke oben auf Neues Snippet und wähle eine Vorlage oder schreibe ein eigenes.",
+        "done": "Snippet gespeichert! Hier verwaltest du deine Sprach-Snippets jederzeit."
+      },
+      "transforms": {
+        "prompt": "Klicke oben bei einer Umformulierung auf Kürzel hinzufügen, nimm ein Kürzel auf und speichere.",
+        "done": "Tastenkürzel gespeichert! Hier kannst du Umformulierungen jederzeit bearbeiten.",
+        "promptWayland": "Erstelle oben eine eigene Umformulierung und binde den Befehl in deinem Compositor ein."
+      },
+      "skills": {
+        "prompt": "Füge oben einen empfohlenen Skill für deinen Sprachassistenten hinzu.",
+        "done": "Skill installiert! Probiere ihn im Sprachassistenten oder Chat aus."
+      },
+      "hideTip": "Tipp ausblenden"
+    },
+    "undo": "Rückgängig",
+    "dismissedToastTitle": "Leitfaden ausgeblendet",
+    "dismissedToastDescription": "Du kannst „OpenWhispr entdecken“ jederzeit unter Hilfe wieder öffnen.",
+    "status": {
+      "done": "Abgeschlossen",
+      "skipped": "Übersprungen"
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "Markieren Sie beim Sprechen, was Sie zeigen möchten · Enter zum Senden · Esc zum Abbrechen",
+      "notePlaceholder": "Zusätzliche Notiz zum Screenshot hinzufügen…",
+      "muteMic": "Mikrofon stummschalten (M)",
+      "unmuteMic": "Mikrofon einschalten (M)",
+      "muted": "Stumm",
+      "cropRegion": "Um Markierungen zuschneiden (C)",
+      "cropFull": "Ganzer Bildschirm mit Markierungen (C)",
+      "toggleNote": "Getippte Notiz hinzufügen",
+      "undo": "Rückgängig ({{shortcut}})",
+      "clear": "Zeichnungen löschen",
+      "sending": "Wird gesendet…",
+      "sendTo": "An {{target}} senden",
+      "send": "Senden",
+      "lastUsedFor": "Zuletzt für {{context}} verwendet: {{target}}",
+      "streamingUnsupported": "Sprachaufnahme ist mit einem reinen Streaming-Anbieter nicht verfügbar – tippen Sie stattdessen eine Notiz",
+      "cropShort": "Ausschnitt",
+      "fullShort": "Ganz",
+      "newChatToggle": "Vor dem Einfügen neuen Chat starten (N)",
+      "newChatShort": "Neuer Chat",
+      "cancel": "Abbrechen (Esc)",
+      "tools": {
+        "circle": "Kreis (D)",
+        "box": "Rechteck (R)",
+        "arrow": "Pfeil (A)"
+      },
+      "moreTargets": "Mehr",
+      "attachHint": "Ziehen, um einen Bereich auszuwählen · Enter zum Anhängen · Esc zum Abbrechen",
+      "attach": "Anhängen",
+      "attaching": "Wird angehängt…",
+      "attachFullScreen": "Vollbild anhängen",
+      "annotateToggle": "Markieren",
+      "fullScreenAction": "Vollbild",
+      "cropRegionAction": "Bereich zuschneiden",
+      "assistantListening": "Hört zu…"
+    },
+    "targets": {
+      "previousApp": "Vorherige App",
+      "previousShort": "Vorherige",
+      "previousSublabel": "Vorherige App",
+      "previousTerminalSublabel": "Vorherige · Terminal",
+      "terminalSublabel": "Terminal · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Web · {{app}}",
+      "desktopIde": "Desktop-IDE",
+      "desktopApp": "Desktop-App",
+      "openUrl": "{{url}} öffnen",
+      "notRunning": "Nicht gestartet · Bild kopieren",
+      "copyOnly": "Nur kopieren",
+      "copyShort": "Kopieren",
+      "copySublabel": "PNG speichern und in die Zwischenablage kopieren",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "Terminal",
+      "fallbackBrowser": "Browser",
+      "assistant": "OpenWhispr-Assistent",
+      "assistantShort": "Assistent",
+      "assistantSublabel": "Integrierter Sprachassistent"
+    },
+    "errors": {
+      "unsupportedPlatform": "Bildschirmanmerkungen sind unter Wayland noch nicht verfügbar",
+      "sendFailed": "Die Aufnahme konnte nicht gesendet werden. Versuchen Sie es erneut."
+    },
+    "notifications": {
+      "copiedTitle": "Screenshot kopiert",
+      "copiedBody": "Drücken Sie {{pasteKey}}, um Ihren annotierten Screenshot einzufügen.",
+      "copiedSavedBody": "Drücken Sie {{pasteKey}}, um Ihren Screenshot einzufügen (gespeichert unter {{fileName}}).",
+      "openedTitle": "{{target}} geöffnet",
+      "openedBody": "Annotierter Screenshot kopiert. Drücken Sie {{pasteKey}} zum Einfügen.",
+      "copiedForTitle": "Für {{target}} kopiert",
+      "pasteUnavailableBody": "Automatisches Einfügen nicht verfügbar. Drücken Sie {{pasteKey}}, um manuell einzufügen.",
+      "pasteNotReadBody": "Klicke in das Chat-Eingabefeld in {{target}} und drücke {{pasteKey}}.",
+      "pasteFailedBody": "Automatisches Einfügen fehlgeschlagen. Drücken Sie {{pasteKey}}, um Ihren Screenshot einzufügen.",
+      "activationFailedBody": "Wechsel zu {{target}} nicht möglich. Drücken Sie {{pasteKey}}, um Ihren Screenshot dort einzufügen.",
+      "textCopiedTitle": "Nachricht kopiert",
+      "textCopiedBody": "Drücke {{pasteKey}} in einer beliebigen App, um deine Nachricht einzufügen.",
+      "textOpenedBody": "Nachricht in die Zwischenablage kopiert. Drücke {{pasteKey}} in {{target}} zum Einfügen.",
+      "textActivationFailedBody": "{{target}} konnte nicht in den Vordergrund geholt werden. Drücke dort {{pasteKey}}, um deine Nachricht einzufügen.",
+      "textPasteFailedBody": "Nachricht liegt in der Zwischenablage. Drücke {{pasteKey}} zum Einfügen."
+    },
+    "assistantDefaultPrompt": "Schau dir diesen Screenshot an."
   }
 }

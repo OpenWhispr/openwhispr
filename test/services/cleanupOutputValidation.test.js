@@ -551,4 +551,77 @@ test("cleanup validates completed provider output using the request's prompt set
     assert.deepEqual(writes, [[CLEAN, RAW]]);
     usePolicyStore.setState({ status: "unmanaged", policy: null });
   });
+
+  await t.test("dictionary prompt-copy leak fails cleanup across providers", async () => {
+    setCustomPrompt("");
+    useSettingsStore.setState({
+      customDictionary: ["OpenWhispr", "Parakeet", "Electron"],
+      snippets: [{ trigger: "Review this PR", replacement: "Critically review this PR." }],
+      sharedDictionaryHints: { space: ["GCP", "SOTA", "SOC2"], workspace: [] },
+    });
+    const raw = "it says you can search open or type in a URL";
+    const leakedPersonal =
+      "It says you can search OpenWhispr, Parakeet, Electron, or type in a URL.";
+    const leakedShared = "It says you can search GCP, SOTA, SOC2, or type in a URL.";
+    window.electronAPI.processLocalReasoning = async () => ({
+      success: true,
+      text: leakedPersonal,
+    });
+    window.electronAPI.cloudReason = async () => ({ success: true, text: leakedShared });
+
+    await assert.rejects(
+      service.processText(raw, "openwhispr-text-edit-2b-v1-q4_k_m", null, {
+        provider: "local",
+        inferenceScope: "dictationCleanup",
+      }),
+      {
+        code: "CLEANUP_OUTPUT_INVALID",
+        messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+      }
+    );
+    // Per-app customStyle keeps custom-output semantics (exempt from standard cleanup validation).
+    assert.equal(
+      await service.processText(raw, "openwhispr-text-edit-2b-v1-q4_k_m", null, {
+        provider: "local",
+        inferenceScope: "dictationCleanup",
+        toneStyle: {
+          appCategory: "other",
+          customStyle: "Rewrite in Spanish.",
+          fromAppRule: true,
+        },
+      }),
+      leakedPersonal
+    );
+    await assert.rejects(
+      service.processText(raw, "", null, {
+        provider: "openwhispr",
+        inferenceScope: "dictationCleanup",
+      }),
+      {
+        code: "CLEANUP_OUTPUT_INVALID",
+        messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+      }
+    );
+
+    // Chinese Simplified <-> Traditional conversion must not falsely trigger leak rejection.
+    useSettingsStore.setState({
+      customDictionary: ["軟體", "網路"],
+      sharedDictionaryHints: { space: [], workspace: [] },
+    });
+    window.electronAPI.processLocalReasoning = async () => ({
+      success: true,
+      text: "我們使用軟體、網路和資料。",
+    });
+    const converted = await service.processText(
+      "我们使用软件、网络和资料",
+      "openwhispr-text-edit-2b-v1-q4_k_m",
+      null,
+      {
+        provider: "local",
+        inferenceScope: "dictationCleanup",
+        cleanupScript: "traditional",
+      }
+    );
+    assert.equal(converted, "我們使用軟體、網路和資料。");
+  });
 });
