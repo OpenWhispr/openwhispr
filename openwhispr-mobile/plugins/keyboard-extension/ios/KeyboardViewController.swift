@@ -7458,6 +7458,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     agentReviewHeaderLabel.text = text
     agentReviewHeaderLabel.isHidden = false
     agentReviewFollowUpButton.isHidden = true
+    UIAccessibility.post(notification: .announcement, argument: text)
     agentReviewNoteResetTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
       guard let self, self.isAgentReviewShown else { return }
       self.agentReviewHeaderLabel.isHidden = true

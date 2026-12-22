@@ -147,6 +147,13 @@ describe('lookupComposerContext', () => {
     "Say I'm available for hire",
     'Thanks for taking my call',
     'Send my availability link',
+    // A question put to someone else is theirs to answer.
+    'Ask the vet when is my dog ready for pickup',
+    'Ask mom what did the doctor say',
+    'Ask when are we meeting',
+    "What's on my mind",
+    "When is my mom's birthday",
+    'Tell her I will be free of this cold by Monday',
   ])('reads nothing for "%s"', (instruction) => {
     const deps = makeDeps();
 

@@ -1395,4 +1395,20 @@ describe('answers', () => {
       expect.objectContaining({ versions: ['Sounds good!'], dispositions: ['draft'] }),
     );
   });
+  // A small on-device model gets the plain drafting prompt it had before answers.
+  it('gives a model on this phone drafts only', async () => {
+    const job = makeComposeJob();
+    mockStreamAgentText.mockResolvedValue('DRAFT of the plan is attached.');
+    mockReadKeyboardAgentJob.mockReturnValue(job);
+
+    await generateForJob(job, 'Tell Sam the draft is attached', {
+      ...makeConfig().config,
+      agentRoute: { mode: 'local', scope: 'agent' },
+    });
+
+    expect(mockStreamAgentText.mock.calls[0][0].systemPrompt).not.toContain('RESPONSE TYPE');
+    expect(mockWriteKeyboardAgentResult).toHaveBeenCalledWith(
+      expect.objectContaining({ versions: ['DRAFT of the plan is attached.'] }),
+    );
+  });
 });

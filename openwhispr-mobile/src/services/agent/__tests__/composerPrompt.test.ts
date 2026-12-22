@@ -352,6 +352,16 @@ describe('user context block', () => {
 // ---------------------------------------------------------------------------
 
 describe('answering prompt', () => {
+  it('keeps an answer free of greetings under a custom style that asks for them', () => {
+    const prompt = buildComposerSystemPrompt({
+      allowAnswers: true,
+      customStyle: 'Always sign off with "Cheers, C"',
+    });
+
+    expect(prompt).toContain('whatever a tone or style below says about them');
+    expect(prompt.indexOf('RESPONSE TYPE:')).toBeLessThan(prompt.indexOf('Cheers, C'));
+  });
+
   it('asks for a first line saying whether the reply is a draft or an answer', () => {
     const prompt = buildComposerSystemPrompt({ allowAnswers: true });
 
@@ -406,6 +416,8 @@ describe('readComposerDisposition', () => {
     ['ANSWER: At 2 PM.', 'answer', 'At 2 PM.'],
     ['DRAFT: Hey Sam, see you at 2!', 'draft', 'Hey Sam, see you at 2!'],
     ['**ANSWER:** At 2 PM.', 'answer', 'At 2 PM.'],
+    ['**Answer:** At 2 PM.', 'answer', 'At 2 PM.'],
+    ['Draft: See you at 2!', 'draft', 'See you at 2!'],
     ['ANSWER - At 2 PM.', 'answer', 'At 2 PM.'],
     ['DRAFT —\nSee you at 2!', 'draft', 'See you at 2!'],
     ['[ANSWER]\nAt 2 PM.', 'answer', 'At 2 PM.'],
@@ -420,9 +432,6 @@ describe('readComposerDisposition', () => {
     ['a draft that opens with the word', 'Answer the phone when Sam calls.'],
     ['the word in a sentence', 'ANSWER me by Friday please.'],
     ['the word in another language', 'ENTWURF\nBis um 2!'],
-    // Not in capitals with text on the line: the message itself may open this way.
-    ['a message that opens "Answer:"', 'Answer: yes, Friday works.'],
-    ['a message that opens "Draft:"', 'Draft: v2 attached, let me know.'],
     ['a message that opens with the word and a dash', 'Draft - v2 is attached.'],
   ])('takes %s as a draft of the whole reply', (_label, reply) => {
     expect(readComposerDisposition(reply)).toEqual({ disposition: 'draft', text: reply });

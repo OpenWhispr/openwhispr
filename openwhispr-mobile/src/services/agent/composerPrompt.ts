@@ -66,10 +66,12 @@ export type ComposerDisposition = 'draft' | 'answer';
 // model wraps it in ("**Draft**", "[ANSWER]", "ANSWER -").
 const DISPOSITION_OWN_LINE =
   /^\s*[*_`"'#>[(<-]*\s*(DRAFT|ANSWER)[*_`"'\])>]*[ \t]*[:.\-–—]?[*_`"']*[ \t]*(?:\r?\n|$)/i;
-// The word before the text on one line ("ANSWER: At 3."). In capitals only, as the prompt asks:
-// a draft may itself open "Answer: yes, Friday works." or "Draft: v2 attached".
-const DISPOSITION_SAME_LINE =
-  /^\s*[*_`"'#[(]*(DRAFT|ANSWER)[*_`"'\])]*(?:[ \t]*:|[ \t]+[-–—])[*_`"']*[ \t]*/;
+// The word and a colon before the text on one line, as models often write a label ("ANSWER: At
+// 3.", "**Answer:** At 3."). A reply asked to open with the word is far likelier labelling itself
+// than opening a message "Answer:".
+const DISPOSITION_LABEL = /^\s*[*_`"'#[(]*(DRAFT|ANSWER)[*_`"'\])]*[ \t]*:[*_`"']*[ \t]*/i;
+// The same with a dash, in capitals only: "Draft - v2 is attached" is a message.
+const DISPOSITION_DASHED = /^\s*[*_`"'#[(]*(DRAFT|ANSWER)[*_`"'\])]*[ \t]+[-–—][*_`"']*[ \t]*/;
 
 /**
  * Splits a reply to the answering prompt into what it is and its text. A reply without the first
@@ -80,7 +82,10 @@ export function readComposerDisposition(reply: string): {
   disposition: ComposerDisposition;
   text: string;
 } {
-  const match = DISPOSITION_OWN_LINE.exec(reply) ?? DISPOSITION_SAME_LINE.exec(reply);
+  const match =
+    DISPOSITION_OWN_LINE.exec(reply) ??
+    DISPOSITION_LABEL.exec(reply) ??
+    DISPOSITION_DASHED.exec(reply);
   if (!match) return { disposition: 'draft', text: reply.trim() };
   return {
     disposition: match[1].toUpperCase() === 'ANSWER' ? 'answer' : 'draft',

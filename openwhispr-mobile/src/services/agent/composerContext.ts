@@ -35,11 +35,11 @@ const SCHEDULE_CUE = new RegExp(
     String.raw`\bmy\s+(?:calendar|schedule|availability)\b(?!\s+(?:link|invite|url))`,
     String.raw`\bmy\s+(?:next|first|last)\s+${EVENT}\b`,
     String.raw`\b(?:after|before|until|till|between|around)\s+my\s+(?:[\w-]+\s+)?${EVENT}\b`,
-    String.raw`\b(?:when|what\s+time)(?:${APOSTROPHE}?s|\s+is|\s+does|\s+are|\s+do)\s+my\b`,
+    String.raw`\b(?:when|what\s+time)(?:${APOSTROPHE}?s|\s+is|\s+does|\s+are|\s+do)\s+my\s+(?:[\w-]+\s+){0,2}?(?:${EVENT}|${DAYPART})\b`,
     String.raw`\b(?:am\s+i|when\s+i${APOSTROPHE}?m|when\s+i\s+am|if\s+i${APOSTROPHE}?m|times?\s+i${APOSTROPHE}?m)\s+(?:still\s+|not\s+|next\s+|double\s+)?(?:free|available|busy|booked)\b`,
-    String.raw`\b(?:i${APOSTROPHE}?m|i\s+am|i${APOSTROPHE}?ll\s+be|i\s+will\s+be)\s+(?:still\s+|not\s+)?(?:free|available)\b(?!\s+(?:to\b|for\s+(?:hire|comment)|on\s+slack|in\s+\d))`,
+    String.raw`\b(?:i${APOSTROPHE}?m|i\s+am|i${APOSTROPHE}?ll\s+be|i\s+will\s+be)\s+(?:still\s+|not\s+)?(?:free|available)\b(?!\s+(?:to\b|of\b|from\b|for\s+(?:hire|comment)|on\s+slack|in\s+\d))`,
     String.raw`\bmy\s+${CLOCK}`,
-    String.raw`\bwhat(?:${APOSTROPHE}?s|\s+is|\s+do\s+i\s+have)\s+(?:next\s+)?on\s+(?:my|for\s+(?:today|tomorrow|tonight))\b`,
+    String.raw`\bwhat(?:${APOSTROPHE}?s|\s+is|\s+do\s+i\s+have)\s+(?:next\s+)?on\s+(?:my\s+(?:plate|agenda|${DAYPART})|for\s+(?:today|tomorrow|tonight))\b`,
     String.raw`\bwhat\s+(?:do\s+i\s+have|have\s+i\s+got)\s+(?:on\s+)?(?:today|tomorrow|tonight|this|next)\b`,
     String.raw`\b(?:do|will)\s+i\s+have\s+(?:anything|something|time|any\s+${EVENT}|an?\s+${EVENT})\b`,
     String.raw`\b(?:what|which|how\s+many)\s+${EVENT}\s+do\s+i\s+have\b`,
@@ -69,6 +69,10 @@ const NOTES_CUE = new RegExp(
   ].join('|'),
   'i',
 );
+// A question the message puts to someone else ("ask the vet when is my dog ready") is theirs to
+// answer, whatever cue its words match.
+const ASKED_OF_SOMEONE =
+  /\bask\s+(?:(?!if\b|whether\b|to\b|for\b|about\b)[\w'’]+\s+){0,2}?(?:what|when|who|where|which|how|will|do|did|am|is|can)/i;
 // Words that say who a message is for or how it goes out. A chat question has none; an
 // instruction usually does, and a note matching only "send" or "her" was never asked for.
 const ADDRESSING_WORDS = new Set([
@@ -190,6 +194,7 @@ export function lookupComposerContext(
   deps: LookupDeps = createComposerLookupDeps(),
 ): ComposerContext | null {
   try {
+    if (ASKED_OF_SOMEONE.test(instruction)) return null;
     const wantsNotes = NOTES_CUE.test(instruction);
     const wantsCalendar = SCHEDULE_CUE.test(instruction);
     if (!wantsNotes && !wantsCalendar) return null;

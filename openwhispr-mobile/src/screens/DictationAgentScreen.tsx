@@ -162,7 +162,7 @@ export function DictationAgentScreen(): React.JSX.Element {
             description={
               useNotesBlock
                 ? USE_NOTES_BLOCKED[useNotesBlock]
-                : 'When you ask about your schedule or something in your notes, your assistant looks up your meetings for the next week and the notes that match, and sends them with your request to the AI chosen for it. Private notes are never sent.'
+                : 'With OpenWhispr open in the background, when you ask about your schedule or something in your notes, your assistant looks up your meetings for the next week and the notes that match, and sends them with your request to the AI chosen for it. Private notes are never sent.'
             }
             rightElement={
               <SettingsSwitch

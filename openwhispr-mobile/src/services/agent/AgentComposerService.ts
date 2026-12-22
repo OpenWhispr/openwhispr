@@ -313,6 +313,8 @@ function currentUserContext(session: AgentSession, user: AuthUser | null): strin
     return context.text;
   }
   session.userContext = undefined;
+  // Saved at once: the request this is for may fail, and the text must not outlive the drop.
+  persistSessions();
   return undefined;
 }
 
@@ -495,7 +497,9 @@ export async function generateForJob(
       language: jobLanguage,
     });
     // Onboarding's anonymous try is scripted around a draft to insert, so it gets no answers.
-    session.answers = !session.selectedText && !user?.isAnonymous;
+    // Nor does a model on this phone: a small one is likelier to leave the first line's word in
+    // the text, and it is never sent notes or the calendar to answer from.
+    session.answers = !session.selectedText && !user?.isAnonymous && agentRoute.mode !== 'local';
   } else {
     const existing = getSession(sessionId);
     if (!existing) {
