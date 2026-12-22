@@ -10,6 +10,8 @@ test("a bare short name can ask for context without guessing a different word", 
     "What does a PI stand for?",
     "What does a p stand for?",
     "What is Alpha Papa Indiana for?",
+    "What does Tengolima Sierra stand for?",
+    "What does Tangolimer Sierra stand for?",
     "Could you please define Zyrk?",
   ]) {
     const { reply } = standaloneVoiceDefinition(question, [{ content: question }], []);
@@ -109,7 +111,7 @@ test("use only the user's explicit spelling in a verified clarification turn", a
     "It's a book.",
     "R A G in AI.",
     "Hotel in India.",
-    "Tangolimer Sierra.",
+    "Indian hotel.",
   ]) {
     assert.equal(
       standaloneVoiceDefinition(text, [request, { content: reply }, { content: text }], [], true),
@@ -154,6 +156,7 @@ test("inconsistent retries cannot turn a clipped spelling into a product or a gu
     "Also Papa India.",
     "I'm in Alpha Pappa India.",
     "I mean Romeo Alpha Gall.",
+    "Tangolimer Sierra.",
     "A as in apple, P as in bob.",
   ]) {
     assert.match(ask(retry).reply, /one word per letter/);

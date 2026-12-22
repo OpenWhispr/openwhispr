@@ -26,15 +26,21 @@ function definitionRequest(text: string): string {
     .replace(/[.?!]+$/, "");
 }
 
-// A recognizer may remove a pause between code words, e.g. "Tangolima".
-// Split only if both complete words are present.
+// A recognizer may join code words. Keep any unknown half so a damaged
+// spelling can prompt for clarification but never supply a guessed letter.
 function splitCodeWord(word: string): string[] {
-  for (const first of PHONETIC_WORDS) {
-    if (!word.startsWith(first)) continue;
-    const second = word.slice(first.length);
-    if (PHONETIC_WORDS.has(second)) return [first, second];
+  // Each code word has four to eight letters.
+  if (word.length < 8 || word.length > 16 || PHONETIC_WORDS.has(word)) return [word];
+  let partial: string[] | undefined;
+  for (let i = 4; i <= word.length - 4; i++) {
+    const left = word.slice(0, i);
+    const right = word.slice(i);
+    const first = PHONETIC_WORDS.has(left);
+    const second = PHONETIC_WORDS.has(right);
+    if (first && second) return [left, right];
+    if (first || second) partial = [left, right];
   }
-  return [word];
+  return partial ?? [word];
 }
 
 function readSpelling(request: string) {
