@@ -21647,9 +21647,12 @@ class IPCHandlers {
     });
 
     // Microsoft Calendar
-    handleRemoteProduct("mcal-start-oauth", (event, requestId) =>
+    handleRemoteProduct("mcal-start-oauth", (event, requestId, options) =>
       authorizeCalendar(event, requestId, (signal) =>
-        this.microsoftCalendarManager.startOAuth({ signal })
+        this.microsoftCalendarManager.startOAuth({
+          signal,
+          loginHint: typeof options?.loginHint === "string" ? options.loginHint : undefined,
+        })
       )
     );
 

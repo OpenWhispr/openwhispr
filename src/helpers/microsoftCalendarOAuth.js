@@ -11,8 +11,15 @@ const CALENDAR_SCOPE =
   "openid profile email offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Calendars.Read";
 
 // Refresh errors that only a new sign-in resolves, such as an expired or revoked
-// login or a Conditional Access rule. Anything else may succeed on a retry.
-const OAUTH_LOGIN_GONE = new Set(["invalid_grant", "interaction_required"]);
+// login, a Conditional Access rule, or missing consent/scope. Anything else may
+// succeed on a retry.
+const OAUTH_LOGIN_GONE = new Set([
+  "invalid_grant",
+  "interaction_required",
+  "consent_required",
+  "login_required",
+  "invalid_scope",
+]);
 
 function decodeIdToken(idToken) {
   if (!idToken) return null;
@@ -35,7 +42,7 @@ class MicrosoftCalendarOAuth {
 
   // The login belongs to the account signed in when the connect started; one
   // that finishes after a sign-out or account switch is dropped unsaved.
-  startOAuthFlow({ signal } = {}) {
+  startOAuthFlow({ signal, loginHint } = {}) {
     const accountId = this.databaseManager.activeAccountId ?? null;
     if (!this.getClientId()) {
       // Fail fast instead of opening the browser on a client_id=undefined URL
@@ -58,6 +65,9 @@ class MicrosoftCalendarOAuth {
           code_challenge: codeChallenge,
           code_challenge_method: "S256",
         });
+        if (typeof loginHint === "string" && loginHint.trim()) {
+          params.set("login_hint", loginHint.trim());
+        }
         return `${MICROSOFT_AUTH_URL}?${params.toString()}`;
       },
       handleCallback: async (code, redirectUri, codeVerifier) => {
@@ -123,12 +133,12 @@ class MicrosoftCalendarOAuth {
     return this._httpsPost(MICROSOFT_TOKEN_URL, body);
   }
 
-  async getValidAccessToken(accountEmail) {
+  async getValidAccessToken(accountEmail, { forceRefresh = false } = {}) {
     const tokens = this.databaseManager.getMicrosoftTokensByEmail(accountEmail);
     if (!tokens) throw new Error(`No Microsoft tokens found for ${accountEmail}`);
 
     const fiveMinutes = 5 * 60 * 1000;
-    if (tokens.expires_at - fiveMinutes >= Date.now()) {
+    if (!forceRefresh && tokens.expires_at - fiveMinutes >= Date.now()) {
       return tokens.access_token;
     }
 
@@ -147,7 +157,15 @@ class MicrosoftCalendarOAuth {
   }
 
   async _refreshAndSaveTokens(tokens) {
+    if (!tokens.refresh_token) {
+      const err = new Error("Token refresh failed: missing refresh token");
+      err.needsReconnect = true;
+      throw err;
+    }
     const refreshed = await this.refreshAccessToken(tokens.refresh_token);
+    if (!refreshed || typeof refreshed !== "object") {
+      throw new Error("Token refresh failed: invalid response");
+    }
     if (refreshed.error) {
       const err = new Error(
         `Token refresh failed: ${refreshed.error_description || refreshed.error}`

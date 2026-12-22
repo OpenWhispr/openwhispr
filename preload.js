@@ -1809,7 +1809,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   calendarGetLinkableEvents: () => ipcRenderer.invoke("calendar-get-linkable-events"),
 
   // Microsoft Calendar
-  mcalStartOAuth: (requestId) => ipcRenderer.invoke("mcal-start-oauth", requestId),
+  mcalStartOAuth: (requestId, options) =>
+    ipcRenderer.invoke("mcal-start-oauth", requestId, options),
   mcalDisconnect: (email) => ipcRenderer.invoke("mcal-disconnect", email),
   mcalGetConnectionStatus: () => ipcRenderer.invoke("mcal-get-connection-status"),
   mcalSetPrimaryOnly: (value) => ipcRenderer.invoke("mcal-set-primary-only", value),

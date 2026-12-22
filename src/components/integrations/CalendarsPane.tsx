@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, type ReactElement } from "react";
+import { useState, useEffect, useCallback, useRef, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { CalendarDays, Loader2, Mail, Plus, Unlink } from "../icons";
 import { Button } from "../ui/button";
@@ -77,10 +77,14 @@ interface CalendarAccountRowsProps {
   primaryOnly: boolean;
   onPrimaryOnlyChange: (value: boolean) => void;
   isConnecting: boolean;
+  isAddingAnother?: boolean;
+  reconnectingEmail?: string | null;
   onConnect: () => void;
+  onReconnect?: (email: string) => void;
+  onCancelConnect?: () => void;
 }
 
-export function CalendarAccountRows({
+function CalendarAccountRows({
   i18nKey,
   accounts,
   disconnectingEmail,
@@ -88,46 +92,83 @@ export function CalendarAccountRows({
   primaryOnly,
   onPrimaryOnlyChange,
   isConnecting,
+  isAddingAnother,
+  reconnectingEmail,
   onConnect,
+  onReconnect,
+  onCancelConnect,
 }: CalendarAccountRowsProps) {
   const { t } = useTranslation();
   if (accounts.length === 0) return null;
+  const showAddSpinner = isAddingAnother ?? isConnecting;
   return (
     <>
-      {accounts.map((account) => (
-        <SettingsPanelRow key={account.email}>
-          <div className="group flex items-center gap-3 ps-12">
-            <Mail className="h-3.5 w-3.5 text-secondary/70 shrink-0" />
-            <div className="flex-1 min-w-0">
-              <p className="text-xs text-secondary truncate">
-                <bdi dir="ltr">{account.email}</bdi>
-              </p>
-              {account.needsReconnect && (
-                <p className="text-xs text-red mt-0.5" dir="auto">
-                  {t(`${i18nKey}.needsReconnect`)}
+      {accounts.map((account) => {
+        const showReconnect = Boolean(account.needsReconnect && onReconnect);
+        const isReconnectingThis = reconnectingEmail === account.email;
+        return (
+          <SettingsPanelRow key={account.email}>
+            <div className="group flex items-center gap-3 ps-12">
+              <Mail className="h-3.5 w-3.5 text-secondary/70 shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="text-xs text-secondary truncate">
+                  <bdi dir="ltr">{account.email}</bdi>
                 </p>
+                {showReconnect && (
+                  <p role="status" className="text-xs text-red mt-0.5" dir="auto">
+                    {isReconnectingThis ? (
+                      <>
+                        <span className="text-secondary">{t("upcoming.finishInBrowser")}</span>
+                        {onCancelConnect && (
+                          <>
+                            {" "}
+                            <button
+                              type="button"
+                              onClick={onCancelConnect}
+                              className="cursor-pointer font-medium text-brand-solid underline-offset-2 outline-none hover:underline focus-visible:underline"
+                            >
+                              {t("common.cancel")}
+                            </button>
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      t(`${i18nKey}.needsReconnect`)
+                    )}
+                  </p>
+                )}
+              </div>
+              {showReconnect && (
+                <Button
+                  size="sm"
+                  onClick={() => onReconnect?.(account.email)}
+                  disabled={isConnecting || disconnectingEmail === account.email}
+                  aria-label={`${t(`${i18nKey}.reconnect`)} ${account.email}`}
+                  className="shrink-0"
+                >
+                  {isReconnectingThis ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    t(`${i18nKey}.reconnect`)
+                  )}
+                </Button>
               )}
+              <button
+                onClick={() => onUnlink(account.email)}
+                disabled={disconnectingEmail === account.email || isConnecting}
+                className={`${showReconnect ? "opacity-60" : "opacity-0"} group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded-md text-secondary hover:text-red hover:bg-red-solid/10 transition-all disabled:opacity-50`}
+                aria-label={t(`${i18nKey}.disconnect`)}
+              >
+                {disconnectingEmail === account.email ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Unlink className="h-3.5 w-3.5" />
+                )}
+              </button>
             </div>
-            {account.needsReconnect && (
-              <Button size="sm" onClick={onConnect} disabled={isConnecting} className="shrink-0">
-                {t(`${i18nKey}.reconnect`)}
-              </Button>
-            )}
-            <button
-              onClick={() => onUnlink(account.email)}
-              disabled={disconnectingEmail === account.email}
-              className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded-md text-secondary hover:text-red hover:bg-red-solid/10 transition-all disabled:opacity-50"
-              aria-label={t(`${i18nKey}.disconnect`)}
-            >
-              {disconnectingEmail === account.email ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Unlink className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </div>
-        </SettingsPanelRow>
-      ))}
+          </SettingsPanelRow>
+        );
+      })}
 
       <SettingsPanelRow>
         <SettingsRow
@@ -148,7 +189,7 @@ export function CalendarAccountRows({
           disabled={isConnecting}
           className="flex items-center gap-2 ps-12 text-xs text-brand-solid hover:text-brand-solid/80 transition-colors disabled:opacity-50"
         >
-          {isConnecting ? (
+          {showAddSpinner ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
             <Plus className="h-3.5 w-3.5" />
@@ -194,7 +235,9 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   const [isConnecting, setIsConnecting] = useState(false);
   const [disconnectingEmail, setDisconnectingEmail] = useState<string | null>(null);
   const [confirmDisconnectEmail, setConfirmDisconnectEmail] = useState<string | null>(null);
-  const [isMsConnecting, setIsMsConnecting] = useState(false);
+  const [msConnectingTarget, setMsConnectingTarget] = useState<string | null>(null);
+  const msConnectControllerRef = useRef<AbortController | null>(null);
+  const isMsConnecting = msConnectingTarget !== null;
   const [msDisconnectingEmail, setMsDisconnectingEmail] = useState<string | null>(null);
   const [confirmMsDisconnectEmail, setConfirmMsDisconnectEmail] = useState<string | null>(null);
   const [showPermissionDialog, setShowPermissionDialog] = useState(false);
@@ -222,10 +265,23 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
     }
   }, []);
 
-  const startMicrosoftOAuth = useCallback(async () => {
-    setIsMsConnecting(true);
+  const cancelMicrosoftConnect = useCallback(() => {
+    msConnectControllerRef.current?.abort();
+  }, []);
+
+  useEffect(() => () => msConnectControllerRef.current?.abort(), []);
+
+  const startMicrosoftOAuth = useCallback(async (target: string, loginHint?: string) => {
+    msConnectControllerRef.current?.abort();
+    const controller = new AbortController();
+    msConnectControllerRef.current = controller;
+    setMsConnectingTarget(target);
     try {
-      const result = await connectCalendar("microsoft");
+      const result = await connectCalendar(
+        "microsoft",
+        controller.signal,
+        loginHint ? { loginHint } : undefined
+      );
       if (result === "failed" || result === "microsoft_identity_conflict") {
         setOauthError({
           provider: "microsoft",
@@ -233,7 +289,10 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
         });
       }
     } finally {
-      setIsMsConnecting(false);
+      if (msConnectControllerRef.current === controller) {
+        msConnectControllerRef.current = null;
+        setMsConnectingTarget(null);
+      }
     }
   }, []);
 
@@ -268,8 +327,18 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   );
 
   const handleMicrosoftConnect = useCallback(
-    () => withSystemAudioGate(startMicrosoftOAuth),
+    () => withSystemAudioGate(() => startMicrosoftOAuth("connect")),
     [withSystemAudioGate, startMicrosoftOAuth]
+  );
+
+  const handleMicrosoftAddAnother = useCallback(
+    () => withSystemAudioGate(() => startMicrosoftOAuth("add")),
+    [withSystemAudioGate, startMicrosoftOAuth]
+  );
+
+  const handleMicrosoftReconnect = useCallback(
+    (email: string) => void startMicrosoftOAuth(`reconnect:${email}`, email),
+    [startMicrosoftOAuth]
   );
 
   const handleAppleConnect = useCallback(
@@ -381,8 +450,10 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
           icon={microsoftCalendarIcon}
           i18nKey="integrations.microsoftCalendar"
           connected={mcalAccounts.length > 0}
-          needsReconnect={mcalAccounts.every((account) => account.needsReconnect)}
-          isConnecting={isMsConnecting}
+          needsReconnect={
+            mcalAccounts.length > 0 && mcalAccounts.every((account) => account.needsReconnect)
+          }
+          isConnecting={msConnectingTarget === "connect"}
           onConnect={handleMicrosoftConnect}
         />
         <CalendarAccountRows
@@ -393,7 +464,15 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
           primaryOnly={mcalPrimaryOnly}
           onPrimaryOnlyChange={setMcalPrimaryOnly}
           isConnecting={isMsConnecting}
-          onConnect={handleMicrosoftConnect}
+          isAddingAnother={msConnectingTarget === "add"}
+          reconnectingEmail={
+            msConnectingTarget?.startsWith("reconnect:")
+              ? msConnectingTarget.slice("reconnect:".length)
+              : null
+          }
+          onConnect={handleMicrosoftAddAnother}
+          onReconnect={handleMicrosoftReconnect}
+          onCancelConnect={cancelMicrosoftConnect}
         />
 
         {isMac && (
