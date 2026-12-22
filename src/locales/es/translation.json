@@ -1851,7 +1851,8 @@
     "remove": "Eliminar atajo",
     "addAnother": "Añadir otro atajo",
     "duplicate": "Ya añadido",
-    "singleModifierNeedsRightSide": "{{key}} por sí sola no puede ser un atajo. Pulsa {{alternative}} o añade una segunda tecla."
+    "singleModifierNeedsRightSide": "{{key}} por sí sola no puede ser un atajo. Pulsa {{alternative}} o añade una segunda tecla.",
+    "altGrNeedsNoOtherKey": "AltGr no se puede combinar con otra tecla. Usa AltGr sola u otra tecla modificadora."
   },
   "languageSelector": {
     "noLanguagesFound": "No se encontraron idiomas",

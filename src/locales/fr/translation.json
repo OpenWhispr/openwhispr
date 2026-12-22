@@ -1893,7 +1893,8 @@
     "remove": "Supprimer le raccourci",
     "addAnother": "Ajouter un autre raccourci",
     "duplicate": "Déjà ajouté",
-    "singleModifierNeedsRightSide": "{{key}} seule ne peut pas être un raccourci. Appuyez plutôt sur {{alternative}}, ou ajoutez une deuxième touche."
+    "singleModifierNeedsRightSide": "{{key}} seule ne peut pas être un raccourci. Appuyez plutôt sur {{alternative}}, ou ajoutez une deuxième touche.",
+    "altGrNeedsNoOtherKey": "AltGr ne peut pas être combinée avec une autre touche. Utilisez AltGr seule, ou une autre touche de modification."
   },
   "languageSelector": {
     "noLanguagesFound": "Aucune langue trouvée",

@@ -1799,7 +1799,8 @@
     "remove": "Rimuovi scorciatoia",
     "addAnother": "Aggiungi un'altra scorciatoia",
     "duplicate": "Già aggiunto",
-    "singleModifierNeedsRightSide": "{{key}} da sola non può essere una scorciatoia. Premi {{alternative}} oppure aggiungi un secondo tasto."
+    "singleModifierNeedsRightSide": "{{key}} da sola non può essere una scorciatoia. Premi {{alternative}} oppure aggiungi un secondo tasto.",
+    "altGrNeedsNoOtherKey": "AltGr non può essere combinato con un altro tasto. Usa AltGr da solo o un altro tasto modificatore."
   },
   "languageSelector": {
     "noLanguagesFound": "Nessuna lingua trovata",

@@ -1893,7 +1893,8 @@
     "remove": "Remove shortcut",
     "addAnother": "Add another shortcut",
     "duplicate": "Already added",
-    "singleModifierNeedsRightSide": "{{key}} on its own can't be a shortcut. Press {{alternative}} instead, or add a second key."
+    "singleModifierNeedsRightSide": "{{key}} on its own can't be a shortcut. Press {{alternative}} instead, or add a second key.",
+    "altGrNeedsNoOtherKey": "AltGr can't be combined with another key. Use AltGr on its own, or a different modifier."
   },
   "languageSelector": {
     "noLanguagesFound": "No languages found",
@@ -6173,7 +6174,7 @@
       "description": "The system prompt used for inline voice assistant edits. Falls back to the built-in default."
     },
     "shortcutMissingTitle": "No shortcut set",
-    "shortcutMissingDescription": "Set a voice assistant shortcut to trigger it from any app.",
+    "shortcutMissingDescription": "Set a shortcut to open the voice assistant from any app.",
     "shortcutMissingAction": "Set shortcut"
   },
   "agentMode": {

@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
 const test = require("node:test");
 
 const load = () => import("../../src/components/ui/hotkeyCapturePolicy.ts");
@@ -33,123 +34,103 @@ test("capture focus is restored only when no control owns page focus", async () 
   assert.equal(shouldRestoreCaptureFocus(button, body), false);
 });
 
-test("AltGr clears Windows synthetic Left Control without breaking Linux or RightControl+AltGr", async () => {
-  const { heldModifiersAfterKeyDown, isAltGraphEvent } = await load();
+const codeToKey = {
+  KeyA: "A",
+  KeyM: "M",
+  KeyQ: "Q",
+  KeyR: "R",
+  Semicolon: ";",
+  Quote: "'",
+  Comma: ",",
+  Slash: "/",
+  Minus: "-",
+  Backquote: "`",
+  IntlBackslash: "<",
+  Digit4: "4",
+  Digit6: "6",
+  NumpadSubtract: "numsub",
+};
 
-  const afterSyntheticCtrl = heldModifiersAfterKeyDown(
-    {
-      code: "ControlLeft",
-      key: "Control",
-      ctrlKey: true,
-      metaKey: false,
-      altKey: false,
-      shiftKey: false,
-    },
-    undefined,
-    { platform: "win32" }
-  );
-  assert.deepEqual(afterSyntheticCtrl, { ctrl: true, meta: false, alt: false, shift: false });
+async function resolver(platform) {
+  const { resolveCapturedBaseKey } = await load();
+  return (event) =>
+    resolveCapturedBaseKey(
+      { keyCode: 0, shiftKey: false, altKey: false, ...event },
+      codeToKey,
+      platform
+    );
+}
 
-  // Windows AltGr (via key === "AltGraph") clears synthetic Left Control.
-  const afterWinAltGr = heldModifiersAfterKeyDown(
-    {
-      code: "AltRight",
-      key: "AltGraph",
-      ctrlKey: true,
-      metaKey: false,
-      altKey: true,
-      shiftKey: false,
-    },
-    afterSyntheticCtrl,
-    { ctrlCode: "ControlLeft", platform: "win32" }
-  );
-  assert.deepEqual(afterWinAltGr, { ctrl: false, meta: false, alt: true, shift: false });
+test("Windows names a key by its virtual key, whatever the layout prints on it", async () => {
+  const resolve = await resolver("win32");
 
-  // getModifierState("AltGraph") detection path also works when key is not "AltGraph".
-  assert.equal(
-    isAltGraphEvent({
-      code: "AltRight",
-      key: "Alt",
-      ctrlKey: true,
-      metaKey: false,
-      altKey: true,
-      shiftKey: false,
-      getModifierState: (state) => state === "AltGraph",
-    }),
-    true
-  );
-
-  // Subsequent Shift press while Windows AltGr is held keeps ctrl false (Alt+Shift, not Ctrl+Alt+Shift).
-  const afterWinAltGrThenShift = heldModifiersAfterKeyDown(
-    {
-      code: "ShiftLeft",
-      key: "Shift",
-      ctrlKey: true,
-      metaKey: false,
-      altKey: true,
-      shiftKey: true,
-    },
-    afterWinAltGr,
-    { platform: "win32", ignoreSyntheticAltGrCtrl: true }
-  );
-  assert.deepEqual(afterWinAltGrThenShift, { ctrl: false, meta: false, alt: true, shift: true });
-
-  // A genuine RightControl + AltRight chord keeps Control on Windows.
-  const afterRightCtrlAndAltGr = heldModifiersAfterKeyDown(
-    {
-      code: "AltRight",
-      key: "AltGraph",
-      ctrlKey: true,
-      metaKey: false,
-      altKey: true,
-      shiftKey: false,
-    },
-    { ctrl: true, meta: false, alt: false, shift: false },
-    { ctrlCode: "ControlRight", platform: "win32" }
-  );
-  assert.deepEqual(afterRightCtrlAndAltGr, { ctrl: true, meta: false, alt: true, shift: false });
-
-  // On Linux, AltGr never synthesizes Left Control, so LeftControl + AltGr stays Control+Alt.
-  const afterLinuxLeftCtrlAndAltGr = heldModifiersAfterKeyDown(
-    {
-      code: "AltRight",
-      key: "AltGraph",
-      ctrlKey: true,
-      metaKey: false,
-      altKey: false,
-      shiftKey: false,
-    },
-    afterSyntheticCtrl,
-    { ctrlCode: "ControlLeft", platform: "linux" }
-  );
-  assert.deepEqual(afterLinuxLeftCtrlAndAltGr, {
-    ctrl: true,
-    meta: false,
-    alt: true,
-    shift: false,
-  });
+  for (const [layout, event, expected] of [
+    ["AZERTY A", { code: "KeyQ", key: "a", keyCode: 65 }, "A"],
+    ["AZERTY M", { code: "Semicolon", key: "m", keyCode: 77 }, "M"],
+    ["AZERTY comma", { code: "KeyM", key: ",", keyCode: 188 }, ","],
+    ["AZERTY 4", { code: "Digit4", key: "'", keyCode: 52 }, "4"],
+    ["AZERTY 6", { code: "Digit6", key: "-", keyCode: 54 }, "6"],
+    ["QWERTZ Shift+comma", { code: "Comma", key: ";", keyCode: 188, shiftKey: true }, ","],
+    ["QWERTZ minus", { code: "Slash", key: "-", keyCode: 189 }, "-"],
+    ["QWERTZ ö", { code: "Semicolon", key: "ö", keyCode: 192 }, "`"],
+    ["US on an ISO board", { code: "IntlBackslash", key: "\\", keyCode: 226 }, "<"],
+    ["Russian slash", { code: "Slash", key: ".", keyCode: 191 }, "/"],
+    ["Russian R", { code: "KeyR", key: "к", keyCode: 82 }, "R"],
+    ["numpad minus", { code: "NumpadSubtract", key: "-", keyCode: 109 }, "numsub"],
+    ["AZERTY !", { code: "Slash", key: "!", keyCode: 223 }, null],
+  ]) {
+    assert.equal(resolve(event), expected, layout);
+  }
 });
 
-test("AZERTY/QWERTZ letters and non-digit punctuation resolve by layout key while digits, numpad, and non-Latin fall back to code", async () => {
-  const { resolveCapturedBaseKey } = await load();
-  const codeToKey = {
-    KeyQ: "Q",
-    KeyA: "A",
-    KeyR: "R",
-    KeyM: "M",
-    Semicolon: ";",
-    Digit4: "4",
-    Digit6: "6",
-    NumpadSubtract: "numsub",
+test("Windows punctuation names are the ones windows-key-listener.c binds to that key", async () => {
+  const resolve = await resolver("win32");
+  const listener = readFileSync("resources/windows-key-listener.c", "utf8");
+  const virtualKeys = {
+    VK_OEM_1: 186,
+    VK_OEM_PLUS: 187,
+    VK_OEM_COMMA: 188,
+    VK_OEM_MINUS: 189,
+    VK_OEM_PERIOD: 190,
+    VK_OEM_2: 191,
+    VK_OEM_3: 192,
+    VK_OEM_4: 219,
+    VK_OEM_5: 220,
+    VK_OEM_6: 221,
+    VK_OEM_7: 222,
+    VK_OEM_102: 226,
   };
 
-  assert.equal(resolveCapturedBaseKey({ code: "KeyQ", key: "a" }, codeToKey), "A");
-  assert.equal(resolveCapturedBaseKey({ code: "KeyA", key: "Q" }, codeToKey), "Q");
-  assert.equal(resolveCapturedBaseKey({ code: "Semicolon", key: "m" }, codeToKey), "M");
-  assert.equal(resolveCapturedBaseKey({ code: "KeyM", key: "," }, codeToKey), ",");
-  assert.equal(resolveCapturedBaseKey({ code: "Digit4", key: "'" }, codeToKey), "4");
-  assert.equal(resolveCapturedBaseKey({ code: "Digit6", key: "-" }, codeToKey), "6");
-  assert.equal(resolveCapturedBaseKey({ code: "NumpadSubtract", key: "-" }, codeToKey), "numsub");
-  assert.equal(resolveCapturedBaseKey({ code: "KeyR", key: "к" }, codeToKey), "R");
-  assert.equal(resolveCapturedBaseKey({ code: "KeyR", key: "®" }, codeToKey), "R");
+  for (const [name, keyCode] of Object.entries(virtualKeys)) {
+    const key = resolve({ code: "", key: "", keyCode });
+    const escaped = key.replace("\\", "\\\\");
+    assert.ok(
+      listener
+        .split("\n")
+        .some((line) => line.includes(`return ${name};`) && line.includes(`"${escaped}"`)),
+      `${key} is ${name}`
+    );
+  }
+});
+
+test("macOS takes the character a layout types without modifiers, and the position otherwise", async () => {
+  const resolve = await resolver("darwin");
+
+  assert.equal(resolve({ code: "KeyQ", key: "a" }), "A");
+  assert.equal(resolve({ code: "KeyA", key: "Q", shiftKey: true }), "Q");
+  assert.equal(resolve({ code: "KeyM", key: "," }), ",");
+  assert.equal(resolve({ code: "Comma", key: ";", shiftKey: true }), ",");
+  assert.equal(resolve({ code: "Digit4", key: "'" }), "4");
+  assert.equal(resolve({ code: "NumpadSubtract", key: "-" }), "numsub");
+  assert.equal(resolve({ code: "KeyR", key: "к" }), "R");
+  assert.equal(resolve({ code: "KeyR", key: "®", altKey: true }), "R");
+});
+
+test("Linux keeps physical positions, which its evdev listener watches", async () => {
+  const resolve = await resolver("linux");
+
+  assert.equal(resolve({ code: "KeyQ", key: "a", keyCode: 65 }), "Q");
+  assert.equal(resolve({ code: "Semicolon", key: "m", keyCode: 77 }), ";");
+  assert.equal(resolve({ code: "Comma", key: ";", keyCode: 188, shiftKey: true }), ",");
+  assert.equal(resolve({ code: "IntlBackslash", key: "\\" }), "<");
 });

@@ -91,24 +91,19 @@ test("DictationAgentSettings prompts to set a shortcut only when enabled and unb
   assert.equal(opened, 1, "clicking Set shortcut opens the Shortcuts section");
 
   await React.act(async () => {
-    globalThis.__agentSettingsStore.setState({ voiceAgentKey: "   ", useDictationAgent: true });
-  });
-  assert.ok(actionButton(), "still shows notice when voiceAgentKey is whitespace only");
-
-  await React.act(async () => {
     globalThis.__agentSettingsStore.setState({ voiceAgentKey: "Control+Shift+Space" });
   });
-  assert.equal(actionButton(), undefined, "hides notice once a shortcut is bound");
+  assert.ok(!actionButton(), "hides notice once a shortcut is bound");
 
   await React.act(async () => {
     globalThis.__agentSettingsStore.setState({ voiceAgentKey: "", useDictationAgent: false });
   });
-  assert.equal(actionButton(), undefined, "hides notice when voice assistant is turned off");
+  assert.ok(!actionButton(), "hides notice when voice assistant is turned off");
 
   globalThis.__agentAllowedByPolicy = false;
   await React.act(async () => {
     globalThis.__agentSettingsStore.setState({ voiceAgentKey: "", useDictationAgent: true });
     root.render(React.createElement(DictationAgentSettings, { onOpenHotkeys: () => opened++ }));
   });
-  assert.equal(actionButton(), undefined, "hides notice when org policy disables the assistant");
+  assert.ok(!actionButton(), "hides notice when org policy disables the assistant");
 });

@@ -1799,7 +1799,8 @@
     "remove": "移除快捷键",
     "addAnother": "添加其他快捷键",
     "duplicate": "已添加",
-    "singleModifierNeedsRightSide": "{{key}} 单独不能作为快捷键。请按 {{alternative}}，或再加一个按键。"
+    "singleModifierNeedsRightSide": "{{key}} 单独不能作为快捷键。请按 {{alternative}}，或再加一个按键。",
+    "altGrNeedsNoOtherKey": "AltGr 不能与其他按键组合。请单独使用 AltGr，或改用其他修饰键。"
   },
   "languageSelector": {
     "noLanguagesFound": "未找到匹配的语言",

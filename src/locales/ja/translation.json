@@ -1799,7 +1799,8 @@
     "remove": "ショートカットを削除",
     "addAnother": "ショートカットをもう1つ追加",
     "duplicate": "すでに追加されています",
-    "singleModifierNeedsRightSide": "{{key}} だけではショートカットにできません。{{alternative}} を押すか、2つ目のキーを追加してください。"
+    "singleModifierNeedsRightSide": "{{key}} だけではショートカットにできません。{{alternative}} を押すか、2つ目のキーを追加してください。",
+    "altGrNeedsNoOtherKey": "AltGr は他のキーと組み合わせられません。AltGr だけを使うか、別の修飾キーを使ってください。"
   },
   "languageSelector": {
     "noLanguagesFound": "言語が見つかりません",

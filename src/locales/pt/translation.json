@@ -1763,7 +1763,8 @@
     "remove": "Remover atalho",
     "addAnother": "Adicionar outro atalho",
     "duplicate": "Já adicionado",
-    "singleModifierNeedsRightSide": "{{key}} sozinha não pode ser um atalho. Pressione {{alternative}} ou adicione uma segunda tecla."
+    "singleModifierNeedsRightSide": "{{key}} sozinha não pode ser um atalho. Pressione {{alternative}} ou adicione uma segunda tecla.",
+    "altGrNeedsNoOtherKey": "AltGr não pode ser combinada com outra tecla. Use AltGr sozinha ou outra tecla modificadora."
   },
   "languageSelector": {
     "noLanguagesFound": "Nenhum idioma encontrado",

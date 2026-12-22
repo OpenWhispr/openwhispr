@@ -1801,7 +1801,8 @@
     "remove": "Удалить сочетание клавиш",
     "addAnother": "Добавить ещё одно сочетание клавиш",
     "duplicate": "Уже добавлено",
-    "singleModifierNeedsRightSide": "{{key}} сама по себе не может быть сочетанием. Нажмите {{alternative}} или добавьте вторую клавишу."
+    "singleModifierNeedsRightSide": "{{key}} сама по себе не может быть сочетанием. Нажмите {{alternative}} или добавьте вторую клавишу.",
+    "altGrNeedsNoOtherKey": "AltGr нельзя сочетать с другой клавишей. Используйте только AltGr или другую клавишу-модификатор."
   },
   "languageSelector": {
     "noLanguagesFound": "Языки не найдены",

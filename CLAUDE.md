@@ -109,6 +109,8 @@ OpenWhispr is an Electron-based desktop dictation application that uses whisper.
   - Named hotkey slots: `dictation`, `voiceAgent` (voice assistant — opens and listens in the agent window), `translation`, `meeting`, `annotate` (Screen Annotation, opt-in, see `annotateWindowManager.js`), and one `transform:<id>` per transform with a shortcut (`transformSlots.js`, see §23)
   - Handles platform-specific defaults (GLOBE on macOS, Control+Super on Windows/Linux)
   - Auto-fallback to F8/F9 if default hotkey is unavailable
+  - Capture (`HotkeyInput.tsx`, `resolveCapturedBaseKey` in `hotkeyCapturePolicy.ts`) names a key the way its backend looks it up: the virtual key on Windows (`keyCode`, inverse of the table in `windows-key-listener.c`), the unshifted layout character on macOS, the physical US position on Linux. AltGr alone is captured as `RightAlt`, without the Left Control Windows adds to it; AltGr plus another key is refused, since it wouldn't fire
+  - When Windows blocks the key listener at startup, dictation falls back to a Tap shortcut and every other slot drops its listener-only shortcuts for the session (`dropUnavailableWindowsListenerSlots`); saved settings stay
   - Notifies renderer via IPC when hotkey registration fails
   - Integrates with GnomeShortcutManager for GNOME Wayland support
   - Integrates with HyprlandShortcutManager for Hyprland Wayland support

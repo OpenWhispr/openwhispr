@@ -11,7 +11,6 @@ import { getPlatform, type Platform } from "../../utils/platform";
 import {
   hasMetModifierOnlyHoldThreshold,
   heldModifiersAfterKeyDown,
-  isAltGraphEvent,
   resolveCapturedBaseKey,
   shouldAcceptModifierOnlyCapture,
   shouldRestoreCaptureFocus,
@@ -228,12 +227,12 @@ function mapKeyboardEventToHotkey(e: KeyboardEvent, held?: HeldModifiers): strin
     return null;
   }
 
-  const baseKey = resolveCapturedBaseKey(e, CODE_TO_KEY);
+  const platform = getPlatform();
+  const baseKey = resolveCapturedBaseKey(e, CODE_TO_KEY, platform);
   if (!baseKey) {
     return null;
   }
 
-  const platform = getPlatform();
   const modifiers: string[] = [];
   const ctrl = e.ctrlKey || Boolean(held?.ctrl);
   const meta = e.metaKey || Boolean(held?.meta);
@@ -287,7 +286,7 @@ export function HotkeyInput({
     shift: false,
   });
   const modifierCodesRef = useRef<Partial<Record<ModifierKind, string>>>({});
-  const altGraphSyntheticCtrlRef = useRef(false);
+  const altGraphHeldRef = useRef(false);
   const platform = getPlatform();
   const isMac = platform === "darwin";
 
@@ -344,7 +343,6 @@ export function HotkeyInput({
       warningTimeoutRef.current = setTimeout(() => setValidationWarning(null), 4000);
       heldModifiersRef.current = { ctrl: false, meta: false, alt: false, shift: false };
       modifierCodesRef.current = {};
-      altGraphSyntheticCtrlRef.current = false;
       setActiveModifiers([]);
       keyDownTimeRef.current = 0;
       clearFnHeld();
@@ -371,7 +369,7 @@ export function HotkeyInput({
       onValidationError?.(null);
       heldModifiersRef.current = { ctrl: false, meta: false, alt: false, shift: false };
       modifierCodesRef.current = {};
-      altGraphSyntheticCtrlRef.current = false;
+      altGraphHeldRef.current = false;
       keyDownTimeRef.current = 0;
       onChange(hotkey);
       setIsCapturing(false);
@@ -387,8 +385,7 @@ export function HotkeyInput({
       if (disabled) return;
       e.preventDefault();
       e.stopPropagation();
-      // Ignore OS key-repeat events so holding AltGr on Windows does not
-      // re-inject synthetic ControlLeft repeats and corrupt RightAlt into Ctrl+Alt.
+      // Windows repeats AltGr's added Left Control too, which would flicker in the held keys.
       if (e.nativeEvent.repeat) return;
 
       // The user is attempting a new chord, so the previous rejection no longer
@@ -397,28 +394,21 @@ export function HotkeyInput({
 
       // Track held modifiers for modifier-only capture
       const code = e.nativeEvent.code;
-      const isWindowsAltGr =
-        platform === "win32" && isAltGraphEvent(e.nativeEvent) && code === "AltRight";
-      if (isWindowsAltGr && modifierCodesRef.current.ctrl !== "ControlRight") {
-        altGraphSyntheticCtrlRef.current = true;
-      } else if (code === "ControlRight") {
-        altGraphSyntheticCtrlRef.current = false;
+      if (e.nativeEvent.key === "AltGraph") {
+        altGraphHeldRef.current = true;
+        // Windows sends a Left Control of its own before AltGr, which the native
+        // listener ignores. A Right Control is always the user's.
+        if (platform === "win32" && modifierCodesRef.current.ctrl !== "ControlRight") {
+          heldModifiersRef.current.ctrl = false;
+          delete modifierCodesRef.current.ctrl;
+        }
       }
-      const heldNow = heldModifiersAfterKeyDown(e.nativeEvent, heldModifiersRef.current, {
-        ctrlCode: modifierCodesRef.current.ctrl,
-        platform,
-        ignoreSyntheticAltGrCtrl: altGraphSyntheticCtrlRef.current,
-      });
+      const heldNow = heldModifiersAfterKeyDown(e.nativeEvent, heldModifiersRef.current);
       heldModifiersRef.current = heldNow;
 
       // Track which specific keys are pressed (for left/right detection)
-      if (isWindowsAltGr) {
-        if (modifierCodesRef.current.ctrl !== "ControlRight") {
-          delete modifierCodesRef.current.ctrl;
-        }
-        modifierCodesRef.current.alt = "AltRight";
-      } else if (code === "ControlLeft" || code === "ControlRight") {
-        modifierCodesRef.current.ctrl = code;
+      if (code === "ControlLeft" || code === "ControlRight") {
+        if (modifierCodesRef.current.ctrl !== "ControlRight") modifierCodesRef.current.ctrl = code;
       } else if (code === "MetaLeft" || code === "MetaRight") {
         modifierCodesRef.current.meta = code;
       } else if (code === "AltLeft" || code === "AltRight") {
@@ -450,7 +440,11 @@ export function HotkeyInput({
 
       // Try to get non-modifier hotkey first
       const hotkey = mapKeyboardEventToHotkey(e.nativeEvent, heldNow);
-      if (hotkey) {
+      if (hotkey && altGraphHeldRef.current) {
+        // AltGr reaches Windows shortcuts as Ctrl+Alt and Linux ones as its own
+        // modifier, so a chord saved with it would never fire.
+        rejectCapture(t("hotkeyInput.altGrNeedsNoOtherKey"));
+      } else if (hotkey) {
         keyDownTimeRef.current = 0;
         if (fnHeldRef.current) {
           fnCapturedKeyRef.current = true;
@@ -461,13 +455,14 @@ export function HotkeyInput({
       }
       // If no base key, modifiers are held - don't finalize yet
     },
-    [disabled, isMac, platform, finalizeCapture, onValidationError]
+    [disabled, isMac, platform, finalizeCapture, rejectCapture, onValidationError, t]
   );
 
   const handleKeyUp = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (disabled) return;
       e.preventDefault();
+      if (e.nativeEvent.key === "AltGraph") altGraphHeldRef.current = false;
 
       const wasHoldingModifiers =
         heldModifiersRef.current.ctrl ||
@@ -515,7 +510,6 @@ export function HotkeyInput({
       if (!attempted && MODIFIER_CODES.has(e.nativeEvent.code)) {
         heldModifiersRef.current = { ctrl: false, meta: false, alt: false, shift: false };
         modifierCodesRef.current = {};
-        altGraphSyntheticCtrlRef.current = false;
         setActiveModifiers(fnHeldRef.current ? ["Fn"] : []);
         keyDownTimeRef.current = 0;
       }
@@ -558,7 +552,7 @@ export function HotkeyInput({
     setIsCapturing(false);
     heldModifiersRef.current = { ctrl: false, meta: false, alt: false, shift: false };
     modifierCodesRef.current = {};
-    altGraphSyntheticCtrlRef.current = false;
+    altGraphHeldRef.current = false;
     keyDownTimeRef.current = 0;
     setActiveModifiers([]);
     setValidationWarning(null);

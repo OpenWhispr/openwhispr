@@ -17,11 +17,11 @@ import PermissionCard from "../ui/PermissionCard";
 import PromptStudio from "../ui/PromptStudio";
 import InferenceConfigEditor from "./InferenceConfigEditor";
 
-interface Props {
-  onOpenHotkeys?: () => void;
+interface DictationAgentSettingsProps {
+  onOpenHotkeys: () => void;
 }
 
-export default function DictationAgentSettings({ onOpenHotkeys }: Props = {}) {
+export default function DictationAgentSettings({ onOpenHotkeys }: DictationAgentSettingsProps) {
   const { t } = useTranslation();
   const useDictationAgent = useSettingsStore((s) => s.useDictationAgent);
   const setUseDictationAgent = useSettingsStore((s) => s.setUseDictationAgent);
@@ -62,14 +62,6 @@ export default function DictationAgentSettings({ onOpenHotkeys }: Props = {}) {
     [setVoiceAgentScreenContext, isMacOS, screenGranted, requestScreenAccess]
   );
 
-  const openHotkeys = useCallback(() => {
-    if (onOpenHotkeys) {
-      onOpenHotkeys();
-    } else {
-      void window.electronAPI?.openSettingsSection?.("hotkeys");
-    }
-  }, [onOpenHotkeys]);
-
   return (
     <div className="space-y-4">
       <SettingsPanel>
@@ -88,13 +80,13 @@ export default function DictationAgentSettings({ onOpenHotkeys }: Props = {}) {
             />
           </SettingsRow>
         </SettingsPanelRow>
-        {useDictationAgent && agentAllowed && !voiceAgentKey?.trim() && (
+        {useDictationAgent && agentAllowed && !voiceAgentKey && (
           <SettingsPanelRow>
             <SettingsRow
               label={t("dictationAgent.shortcutMissingTitle")}
               description={t("dictationAgent.shortcutMissingDescription")}
             >
-              <Button type="button" variant="outline" size="sm" onClick={openHotkeys}>
+              <Button type="button" variant="outline" size="sm" onClick={onOpenHotkeys}>
                 {t("dictationAgent.shortcutMissingAction")}
               </Button>
             </SettingsRow>
