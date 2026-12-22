@@ -323,8 +323,10 @@ describe('buildKeyboardCalendarContext', () => {
         endMs: new Date(2026, 9, 22, 15, 0, 0).getTime(),
       },
     ]);
-    expect(context?.until).toBe('Thu, Oct 29');
+    // The week ends partway through Oct 29, so Oct 28 is the last day covered in full.
+    expect(context?.until).toBe('Wed, Oct 28');
     expect(context?.heading).toMatch(/^USER CONTEXT:/);
+    expect(context?.utcOffsetMinutes).toBe(-NOW.getTimezoneOffset());
   });
 
   it('leaves out declined, ended and later meetings, and keeps a title on one line', () => {
@@ -361,24 +363,47 @@ describe('buildKeyboardCalendarContext', () => {
     ]);
   });
 
-  it('ends an all-day meeting with its last day', () => {
+  // Read a day later, "Thu, Oct 22 · all day" would look like yesterday's.
+  it('writes an all-day meeting with its first and last day, ending after the last', () => {
+    const allDay = (summary: string, startAt: string, endAt: string) =>
+      event({ summary, allDay: 1, startAt, endAt });
     const context = buildKeyboardCalendarContext(
       NOW,
       makeDeps({
         getCalendarEvents: jest.fn(() => [
-          event({
-            summary: 'Offsite',
-            allDay: 1,
-            startAt: '2026-10-23T00:00:00.000Z',
-            endAt: '2026-10-24T00:00:00.000Z',
-          }),
+          allDay('Offsite', '2026-10-21T00:00:00.000Z', '2026-10-24T00:00:00.000Z'),
+          allDay('Holiday', '2026-10-23T00:00:00.000Z', '2026-10-24T00:00:00.000Z'),
         ]),
       }),
     );
 
     expect(context?.events).toEqual([
-      { line: '- Offsite · Fri, Oct 23 · all day', endMs: new Date(2026, 9, 24).getTime() },
+      {
+        line: '- Offsite · Wed, Oct 21 – Fri, Oct 23 · all day',
+        endMs: new Date(2026, 9, 24).getTime(),
+      },
+      { line: '- Holiday · Fri, Oct 23 · all day', endMs: new Date(2026, 9, 24).getTime() },
     ]);
+  });
+
+  it('says how many meetings the budget left out', () => {
+    const context = buildKeyboardCalendarContext(
+      NOW,
+      makeDeps({
+        getCalendarEvents: jest.fn(() =>
+          Array.from({ length: 60 }, (_, id) =>
+            event({ id, summary: `Meeting ${'x'.repeat(60)}` }),
+          ),
+        ),
+      }),
+    );
+
+    const lines = context!.events.map(({ line }) => line);
+    expect(lines.length).toBeLessThan(60);
+    expect(lines.at(-1)).toBe(
+      `[${61 - lines.length} more events omitted to fit context; this is not the full schedule.]`,
+    );
+    expect(lines.join('\n').length).toBeLessThanOrEqual(1_500 + lines.at(-1)!.length);
   });
 
   it('is null without a calendar to read', () => {

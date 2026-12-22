@@ -20,6 +20,36 @@ struct DirectAssistantMessage: Equatable {
 }
 
 /// The selected page survives controller replacement with the rest of the card.
+/// The user's calendar as the app last read it, from `keyboard_assistant_context`
+/// (`KeyboardAssistantContext` in `src/lib/keyboardDirectSync.ts`). Absent while the app doesn't
+/// let the assistant read the calendar.
+struct DirectAssistantContext: Decodable, Equatable {
+  struct Event: Decodable, Equatable {
+    let line: String
+    let endMs: Int64
+  }
+
+  let userId: String
+  /// The rules for using what follows, as the app's own requests state them.
+  let heading: String
+  /// The app's patterns for an instruction about the user's own time, and for a question it
+  /// puts to someone else, which gets no calendar.
+  let cue: String
+  let skipCue: String
+  /// The zone the lines' times are written in.
+  let utcOffsetMinutes: Int
+  let events: [Event]
+  /// The last day covered in full, as the lines write a day ("Tue, Dec 29").
+  let until: String
+  let atMs: Int64
+
+  /// All of it or none: a calendar missing its rules or its time is never sent.
+  static func decode(_ json: String?) -> DirectAssistantContext? {
+    guard let data = json?.data(using: .utf8) else { return nil }
+    return try? JSONDecoder().decode(DirectAssistantContext.self, from: data)
+  }
+}
+
 struct DirectAssistantResult: Equatable {
   let sessionId: String
   let versions: [String]
@@ -63,14 +93,17 @@ enum DirectAssistantRequests {
 
   /// The USER CONTEXT block for an instruction about the user's own time, as the app attaches
   /// it (`lookupComposerContext`): nil for a rewrite, for an instruction that asks about nothing
-  /// of theirs or puts its question to someone else, and for a calendar too old to trust.
+  /// of theirs or puts its question to someone else, and for a calendar that is another
+  /// account's, too old to trust, or written in another time zone than the phone is in now.
   /// Meetings that have ended since the app read them are dropped.
   static func userContext(
-    _ context: DirectDictationConfig.Assistant.Context?, instruction: String, field: DirectAssistantField,
+    _ context: DirectAssistantContext?, userId: String, instruction: String, field: DirectAssistantField,
     nowMs: Int64, timeZone: TimeZone = .current
   ) -> String? {
-    guard let context, trimmed(field.selectedText).isEmpty,
+    let date = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
+    guard let context, context.userId == userId, trimmed(field.selectedText).isEmpty,
       nowMs - context.atMs <= contextMaxAgeMs,
+      timeZone.secondsFromGMT(for: date) == context.utcOffsetMinutes * 60,
       matches(context.cue, instruction), !matches(context.skipCue, instruction)
     else { return nil }
     let lines = context.events.filter { $0.endMs > nowMs }.map(\.line)
@@ -78,7 +111,7 @@ enum DirectAssistantRequests {
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = timeZone
     formatter.dateFormat = "EEEE, MMMM d, yyyy 'at' h:mm a"
-    let now = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000))
+    let now = formatter.string(from: date)
     let calendar = lines.isEmpty ? "No meetings listed." : lines.joined(separator: "\n")
     return [
       context.heading,
@@ -88,6 +121,8 @@ enum DirectAssistantRequests {
   }
 
   // The app's pattern, written for JavaScript; one that doesn't compile here matches nothing.
+  // The two agree on unaccented text. Here a word may hold accented letters, so "Ask José when…"
+  // counts as a question put to José, which the app's pattern misses.
   private static func matches(_ pattern: String, _ text: String) -> Bool {
     guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return false }
     return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil

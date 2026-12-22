@@ -641,10 +641,13 @@ const calendarEntries = (
     .filter((entry): entry is CalendarEntry => entry !== null)
     .sort((a, b) => a.sortTime - b.sortTime);
 
+const formatDatedDay = (day: Date): string =>
+  day.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+
 const formatCalendarDay = (day: Date, now: Date): string => {
   if (isSameLocalDay(day, now)) return 'Today';
   if (isSameLocalDay(day, shiftLocalDay(now, 1))) return 'Tomorrow';
-  return day.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return formatDatedDay(day);
 };
 
 const formatCalendarLine = ({ event, day, start, end }: CalendarEntry, now: Date): string => {
@@ -700,21 +703,23 @@ const formatCalendarSection = (
   return fenced('calendar', included.join('\n'));
 };
 
-const formatDigestDay = (day: Date): string =>
-  day.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+const formatAllDayDates = (first: Date, last: Date): string =>
+  isSameLocalDay(first, last)
+    ? formatDatedDay(first)
+    : `${formatDatedDay(first)} – ${formatDatedDay(last)}`;
 
 export interface CalendarDigest {
   /** One line per meeting, soonest first, with the instant it ends so a reader can drop it. */
   events: { line: string; endMs: number }[];
-  /** The last day the digest covers, as its lines write a day. */
+  /** The last day the digest covers in full, as its lines write a day. */
   until: string;
 }
 
 /**
  * The calendar for the coming hours as lines that still read true later: each names its date
- * ("Thu, Dec 24"), never "Today", since the keyboard reads them up to a day after they were
- * written. Declined invites are left out and the lines are cut to the budget, as the chat's
- * calendar section is.
+ * ("Thu, Dec 24"), never "Today", and an all-day meeting its first and last day, since the
+ * keyboard reads them up to a day after they were written. Declined invites are left out and the
+ * lines are cut to the budget, as the chat's calendar section is.
  */
 export const formatCalendarDigest = (
   calendar: GoogleCalendarEvent[],
@@ -727,17 +732,18 @@ export const formatCalendarDigest = (
 
   const events: CalendarDigest['events'] = [];
   let remaining = charBudget;
-  for (const { event, day, start, end } of entries) {
+  for (const { event, start, end } of entries) {
     const summary =
       withoutFenceTags(truncateChatText(event.summary ?? '', 160))
         .replace(/\s+/g, ' ')
         .trim() || 'Untitled meeting';
-    const line = event.allDay
-      ? `- ${summary} · ${formatDigestDay(day)} · all day`
-      : `- ${summary} · ${formatDigestDay(day)} · ${formatChatTime(start)}–${formatChatTime(end)}`;
-    if (line.length + 1 > remaining) break;
     // An all-day event ends with its last day, at the local midnight after it.
-    events.push({ line, endMs: (event.allDay ? utcDateAsLocalDay(end) : end).getTime() });
+    const endsAt = event.allDay ? utcDateAsLocalDay(end) : end;
+    const line = event.allDay
+      ? `- ${summary} · ${formatAllDayDates(utcDateAsLocalDay(start), shiftLocalDay(endsAt, -1))} · all day`
+      : `- ${summary} · ${formatDatedDay(start)} · ${formatChatTime(start)}–${formatChatTime(end)}`;
+    if (line.length + 1 > remaining) break;
+    events.push({ line, endMs: endsAt.getTime() });
     remaining -= line.length + 1;
   }
   if (events.length < entries.length) {
@@ -746,7 +752,8 @@ export const formatCalendarDigest = (
       endMs: windowEnd,
     });
   }
-  return { events, until: formatDigestDay(new Date(windowEnd)) };
+  // The window ends partway through its last day, which is therefore not covered.
+  return { events, until: formatDatedDay(shiftLocalDay(new Date(windowEnd), -1)) };
 };
 
 const formatNoteText = (note: Note): string => {

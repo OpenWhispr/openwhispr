@@ -21,11 +21,8 @@ import { isToneApplicable } from '@/lib/keyboardTone';
 import { isTranslationApplicable } from '@/lib/keyboardTranslation';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
 import { cloudDictationPrompt } from '@/lib/transcriptionPromptCap';
-import type { KeyboardAssistantContext, KeyboardDirectInputs } from '@/lib/keyboardDirectSync';
-import {
-  buildKeyboardCalendarContext,
-  dictationAgentUsesNotes,
-} from '@/services/agent/composerContext';
+import type { KeyboardDirectInputs } from '@/lib/keyboardDirectSync';
+import { dictationAgentUsesNotes } from '@/services/agent/composerContext';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { getActiveCustomCleanupPrompt, useCustomPromptsStore } from '@/store/useCustomPromptsStore';
@@ -61,26 +58,6 @@ function overWordLimit(): boolean {
   return usage.limit > 0 && usage.wordsRemaining <= 0;
 }
 
-// How long an unchanged calendar keeps the time it was first read at. The snapshot is rebuilt on
-// every store change and written whenever its JSON differs, so a new time on each build would
-// rewrite it each time; the keyboard only needs to know the calendar isn't a day old.
-const CONTEXT_TIME_KEPT_MS = 60 * 60 * 1000;
-let lastContext: KeyboardAssistantContext | null = null;
-
-function assistantContext(now: number): KeyboardAssistantContext | null {
-  const calendar = buildKeyboardCalendarContext(new Date(now));
-  if (!calendar) {
-    lastContext = null;
-    return null;
-  }
-  const unchanged =
-    lastContext !== null &&
-    now - lastContext.atMs < CONTEXT_TIME_KEPT_MS &&
-    JSON.stringify({ ...lastContext, atMs: 0 }) === JSON.stringify({ ...calendar, atMs: 0 });
-  if (!unchanged) lastContext = { ...calendar, atMs: now };
-  return lastContext;
-}
-
 // The voice assistant's route as the app would run it: the keyboard can only send it to
 // OpenWhispr Cloud, which takes the assistant from a signed-in account only.
 function assistantInputs(
@@ -102,10 +79,7 @@ function assistantInputs(
     dictionary: { personal: words.personal, shared: words.shared },
     language: languages?.length === 1 ? languages[0] : null,
     // Where the app's own requests may read the calendar, the keyboard's may too.
-    context:
-      onCloud && dictationAgentUsesNotes(config, activeMode, user)
-        ? assistantContext(Date.now())
-        : null,
+    usesCalendar: onCloud && dictationAgentUsesNotes(config, activeMode, user),
   };
 }
 

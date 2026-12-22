@@ -355,6 +355,8 @@ export const APP_GROUP_KEYS = {
   KEYBOARD_RECORDING_TRANSLATION_JOB_ID: 'keyboard_recording_translation_job_id',
   // The direct-dictation snapshot the keyboard reads (src/lib/keyboardDirectSync.ts).
   KEYBOARD_DIRECT_CONFIG: 'keyboard_direct_config',
+  // The user's calendar for the keyboard's own assistant requests; absent when it may not be read.
+  KEYBOARD_ASSISTANT_CONTEXT: 'keyboard_assistant_context',
   BACKGROUND_SESSION_READY: 'background_session_ready',
   // Hotkey dictation: "<pid>:<ms>", stamped by markHotkeyJsReady once
   // useKeyboardHandoff's recording listeners are subscribed; the hotkey's cold

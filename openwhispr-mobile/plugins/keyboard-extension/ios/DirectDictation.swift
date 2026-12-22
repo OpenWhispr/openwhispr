@@ -82,6 +82,8 @@ struct DirectDependencies {
   var scheduler: DirectScheduler
   var store: DirectDictationStore
   var readConfigJSON: () -> String?
+  /// The user's calendar for the assistant's own requests; nil while the app withholds it.
+  var readAssistantContextJSON: () -> String? = { nil }
   /// The shared session's cookie, only when it belongs to this account.
   var readCookie: (_ userId: String) -> String?
   var readTone: () -> String
@@ -1527,8 +1529,8 @@ final class DirectDictation {
     }
     if assistantNeedsSignIn { return .signInAgain }
     guard job == nil, generation == nil, let (config, cookie, assistant) = assistContext(forCapture: false) else { return .tryAgain }
-    guard var session = liveSession(sessionId, owner: AssistantOwner(config, cookie)) else { return .sessionExpired }
-    if assistant.context == nil { session.userContext = nil }
+    guard let session = withoutWithdrawnContext(liveSession(sessionId, owner: AssistantOwner(config, cookie)))
+    else { return .sessionExpired }
     pendingAssistantFailure = nil
     deps.capture.cancelPrewarm()
     let context = DirectRequestContext(
@@ -1576,6 +1578,14 @@ final class DirectDictation {
     return session
   }
 
+  /// The session without its calendar block once the app has withdrawn the calendar, and for
+  /// good: forgotten at once, as the app does, so a request that fails doesn't bring it back.
+  private func withoutWithdrawnContext(_ session: AssistantSession?) -> AssistantSession? {
+    guard session?.userContext != nil, deps.readAssistantContextJSON() == nil else { return session }
+    assistantSession?.userContext = nil
+    return assistantSession
+  }
+
   /// The instruction was transcribed. Its audio and record go now: it is not a dictation, so it
   /// never reaches History, whatever the assistant answers.
   private func instructed(_ text: String, by current: Job) {
@@ -1602,13 +1612,12 @@ final class DirectDictation {
     let assistantCustomStyle = context.styleRule?.normalizedCustomStyle
     let owner = AssistantOwner(context.config, context.cookie)
     if let sessionId = take.followUpOf {
-      guard var session = liveSession(sessionId, owner: owner) else {
+      guard var session = withoutWithdrawnContext(liveSession(sessionId, owner: owner)) else {
         rememberHiddenAssistantFailure(.sessionExpired, context: context)
         state = .failed(.sessionExpired)
         return
       }
       session.customStyle = assistantCustomStyle
-      if assistant.context == nil { session.userContext = nil }
       // As the app: a change keeps the tone/style and any rewrite target while dropping cursor context.
       generate(
         session: session, userMessage: .user(DirectAssistantRequests.followUpInstruction(instruction)),
@@ -1624,7 +1633,8 @@ final class DirectDictation {
       sessionId: deps.makeJobId(), owner: owner, selectedText: take.field.selectedText,
       customStyle: assistantCustomStyle,
       userContext: DirectAssistantRequests.userContext(
-        assistant.context, instruction: instruction, field: take.field, nowMs: deps.store.now()
+        DirectAssistantContext.decode(deps.readAssistantContextJSON()), userId: context.config.userId,
+        instruction: instruction, field: take.field, nowMs: deps.store.now()
       ),
       messages: [], versions: [],
       lastActivityAtMs: deps.store.now()

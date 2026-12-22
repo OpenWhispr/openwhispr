@@ -234,6 +234,8 @@ export interface KeyboardCalendarContext extends CalendarDigest {
   heading: string;
   cue: string;
   skipCue: string;
+  /** The zone the lines' times are written in; the keyboard drops them in any other. */
+  utcOffsetMinutes: number;
 }
 
 /** Null when no calendar can be read. */
@@ -248,6 +250,7 @@ export function buildKeyboardCalendarContext(
       heading: USER_CONTEXT_HEADING,
       cue: SCHEDULE_CUE.source,
       skipCue: ASKED_OF_SOMEONE.source,
+      utcOffsetMinutes: -now.getTimezoneOffset(),
       ...formatCalendarDigest(calendar, now, CALENDAR_WINDOW_HOURS, CALENDAR_CHAR_BUDGET),
     };
   } catch {
