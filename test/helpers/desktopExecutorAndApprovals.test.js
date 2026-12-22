@@ -255,6 +255,23 @@ test("Hardened DesktopApprovalLedger and IPC reject untrusted, clickjacked, synt
       reply({ ok: true, reqId: msg.reqId });
       return;
     }
+    if (msg.type === "snapshot") {
+      const { elements, frontmostApp, frontmostBundleId } = observer.elements.latest();
+      reply({
+        reqId: msg.reqId,
+        ok: true,
+        frame: {
+          frameId: clock,
+          elementSnapshotId: clock,
+          jpegBase64: "jpeg",
+          elements,
+          frontmostApp,
+          frontmostBundleId,
+          windowTitle: "Test window",
+        },
+      });
+      return;
+    }
     if (msg.type === "execute_step") {
       executedSteps.push(msg.step);
       reply({ ok: true, reqId: msg.reqId });
@@ -272,6 +289,7 @@ test("Hardened DesktopApprovalLedger and IPC reject untrusted, clickjacked, synt
   await observer.start();
   observer._ingestElements({
     snapshotId: "e1",
+    windowTitle: "Test window",
     frontmostApp: "Terminal",
     frontmostBundleId: "com.apple.Terminal",
     elements: [
@@ -410,6 +428,23 @@ test("DesktopApprovalLedger clears prior humanTakeover on physical confirm, enfo
       reply({ ok: true, reqId: msg.reqId });
       return;
     }
+    if (msg.type === "snapshot") {
+      const { elements, frontmostApp, frontmostBundleId } = observer.elements.latest();
+      reply({
+        reqId: msg.reqId,
+        ok: true,
+        frame: {
+          frameId: clock,
+          elementSnapshotId: clock,
+          jpegBase64: "jpeg",
+          elements,
+          frontmostApp,
+          frontmostBundleId,
+          windowTitle: "Test window",
+        },
+      });
+      return;
+    }
     if (msg.type === "execute_step") {
       executedEnvelopes.push(msg);
       reply({ ok: true, reqId: msg.reqId, mechanism: "cgevent_hid" });
@@ -427,6 +462,7 @@ test("DesktopApprovalLedger clears prior humanTakeover on physical confirm, enfo
   await observer.start();
   observer._ingestElements({
     snapshotId: "e1",
+    windowTitle: "Test window",
     frontmostApp: "Finder",
     elements: [
       {
@@ -526,6 +562,7 @@ test("DesktopApprovalLedger clears prior humanTakeover on physical confirm, enfo
   });
   observer._ingestElements({
     snapshotId: "e2",
+    windowTitle: "Test window",
     frontmostApp: "Finder",
     elements: [
       {
@@ -649,7 +686,7 @@ test("evaluate-instant forwards live DIP viewport + monitorBounds and enforces f
 });
 
 test(
-  "Live macos-desktop-agent binary advertises executor features, passes 5 self-tests, and handles abort_execution",
+  "Live macos-desktop-agent binary advertises executor features, passes native self-tests, and handles abort_execution",
   { skip: process.platform !== "darwin" },
   async (t) => {
     const binPath = path.resolve(__dirname, "..", "..", "resources", "bin", "macos-desktop-agent");
@@ -672,7 +709,7 @@ test(
 
     const selfTest = await client.runSelfTest();
     assert.equal(selfTest.ok, true);
-    assert.equal(selfTest.testsPassed, 5);
+    assert.ok(selfTest.testsPassed >= 8);
 
     const started = await client.start();
     assert.equal(started.ok, true);

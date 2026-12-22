@@ -1124,6 +1124,7 @@ const fullElectronApi = {
     options === undefined
       ? ipcRenderer.invoke("capture-screen-context")
       : ipcRenderer.invoke("capture-screen-context", options),
+  invalidateScreenContext: () => ipcRenderer.send("screen-context-invalidate"),
   setScreenContextEnabled: (enabled) => ipcRenderer.invoke("screen-context-set-enabled", enabled),
   toggleMediaPlayback: () => ipcRenderer.invoke("toggle-media-playback"),
   pauseMediaPlayback: (sessionId) => ipcRenderer.invoke("pause-media-playback", sessionId),

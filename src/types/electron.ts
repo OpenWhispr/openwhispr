@@ -2099,6 +2099,7 @@ export interface AgentWindowCommand {
   workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
   attachment: {
+    screenRoute?: string;
     image: string;
     mediaType: string;
     captureId?: string;
@@ -3936,6 +3937,7 @@ declare global {
         atCursor?: boolean;
         preuploadCloud?: boolean;
       }) => Promise<ScreenContextImage | null>;
+      invalidateScreenContext?: () => void;
       setScreenContextEnabled?: (enabled: boolean) => Promise<{ success: boolean }>;
       toggleMediaPlayback?: () => Promise<boolean>;
       pauseMediaPlayback?: (sessionId: string) => Promise<boolean>;

@@ -1,4 +1,5 @@
 import { detectConnectorFirstRoute } from "../../helpers/desktop/connectorRoute.js";
+import i18n from "../../i18n";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
 import type {
   DesktopAgentBridge,
@@ -17,6 +18,40 @@ function cancelled(): ToolResult {
   return { success: false, data: { reason: "aborted" }, displayText: "Desktop action cancelled." };
 }
 
+function modeChanged(): ToolResult {
+  return {
+    success: false,
+    data: { reason: "mode_changed" },
+    displayText: i18n.t("agentWindow.desktopRoutineModeChanged", {
+      defaultValue: "The desktop mode or selected application changed.",
+    }),
+  };
+}
+
+function stoppedPlan(
+  plan: DesktopRunPlanResult,
+  reason: string,
+  extraData: Record<string, unknown>,
+  inserted = plan.textInserted
+): ToolResult {
+  return {
+    success: false,
+    data: {
+      ...extraData,
+      reason,
+      completedSteps: plan.executedSteps?.length ?? 0,
+      ...(inserted
+        ? { textInserted: true, note: "Text was inserted. Do not repeat the insertion." }
+        : {}),
+    },
+    displayText: inserted
+      ? i18n.t("agentWindow.desktopTextInserted", {
+          defaultValue: "Text was inserted. Check the field before trying again.",
+        })
+      : `Desktop action stopped (${reason}).`,
+  };
+}
+
 function screenDisabled(): ToolResult {
   return {
     success: false,
@@ -30,8 +65,7 @@ async function awaitPendingPlanApproval({
   desktopSession,
   api,
   planRes,
-  mode,
-  scopedApp = null,
+  desktopMode,
   context,
   extraData = {},
   waitingDisplayText,
@@ -41,13 +75,13 @@ async function awaitPendingPlanApproval({
   canSendScreenImage: () => boolean;
   desktopSession: { observationId?: string };
   planRes: DesktopRunPlanResult;
-  mode: DesktopControlMode;
-  scopedApp?: string | null;
+  desktopMode: ReturnType<typeof useDesktopModeStore.getState>;
   context?: ToolExecuteContext;
   extraData?: Record<string, unknown>;
   waitingDisplayText: string;
   approvedDisplayText?: (completedSteps: number) => string;
 }): Promise<ToolResult> {
+  const { mode, scopedApp, modeRevision } = desktopMode;
   context?.onApprovalRequested?.();
   const approvalId = planRes.pendingApproval?.approvalId;
   if (approvalId && api.waitForApproval) {
@@ -63,6 +97,23 @@ async function awaitPendingPlanApproval({
       const resolved = await api.waitForApproval({ approvalId });
       if (context?.signal?.aborted) return cancelled();
       if (resolved?.status === "approved" && resolved.ok) {
+        if (resolved.preview || mode === "preview") {
+          return {
+            success: !planRes.remainingSteps,
+            data: {
+              mode,
+              ...extraData,
+              approved: true,
+              preview: true,
+              completedSteps: 0,
+              previewedSteps: (planRes.previewedSteps?.length ?? 0) + 1,
+              remainingSteps: planRes.remainingSteps ?? 0,
+            },
+            displayText: i18n.t("agentWindow.previewInstantAction", {
+              defaultValue: "Preview only. Nothing changed.",
+            }),
+          };
+        }
         const count = (planRes.executedSteps?.length ?? 0) + 1;
         const remainingSteps = planRes.remainingSteps ?? 0;
         if (remainingSteps > 0) {
@@ -81,7 +132,9 @@ async function awaitPendingPlanApproval({
           };
         }
         const postApproveObs = canSendScreenImage()
-          ? await api.getObservation?.({ forceFresh: true, scopedApp }).catch(() => null)
+          ? await api
+              .getObservation?.({ forceFresh: true, scopedApp, modeRevision })
+              .catch(() => null)
           : null;
         if (context?.signal?.aborted) return cancelled();
         const afterAction =
@@ -123,16 +176,12 @@ async function awaitPendingPlanApproval({
           displayText: "Desktop action cancelled by user.",
         };
       }
-      return {
-        success: false,
-        data: {
-          mode,
-          ...extraData,
-          reason: resolved?.reason || "approval_failed",
-          completedSteps: planRes.executedSteps?.length ?? 0,
-        },
-        displayText: `Desktop action stopped (${resolved?.reason || "approval_failed"}).`,
-      };
+      return stoppedPlan(
+        planRes,
+        resolved?.reason || "approval_failed",
+        { mode, ...extraData },
+        resolved?.textInserted
+      );
     } finally {
       context?.signal?.removeEventListener("abort", onApprovalAbort);
     }
@@ -190,6 +239,7 @@ function modeInstruction(
 export function createDesktopActionTool({
   isAllowed = () => true,
   desktopSession = {},
+  desktopMode = useDesktopModeStore.getState(),
   canSendScreenImage = () => true,
   canAttachVisionImage = true,
   userPrompt = "",
@@ -200,6 +250,7 @@ export function createDesktopActionTool({
 }: {
   isAllowed?: () => boolean;
   desktopSession?: { observationId?: string };
+  desktopMode?: ReturnType<typeof useDesktopModeStore.getState>;
   canSendScreenImage?: () => boolean;
   canAttachVisionImage?: boolean;
   userPrompt?: string;
@@ -208,7 +259,7 @@ export function createDesktopActionTool({
   isMac?: boolean;
   describeCrop?: (question: string, jpegBase64: string, signal?: AbortSignal) => Promise<string>;
 } = {}): ToolDefinition {
-  const initialMode = useDesktopModeStore.getState().mode;
+  const { mode, scopedApp, modeRevision } = desktopMode;
 
   return {
     name: DESKTOP_ACTION_TOOL,
@@ -364,7 +415,7 @@ export function createDesktopActionTool({
       additionalProperties: false,
     },
     readOnly: false,
-    promptInstruction: modeInstruction(initialMode, isMac, connectedIds, calendarConnected),
+    promptInstruction: modeInstruction(mode, isMac, connectedIds, calendarConnected),
     async execute(args, context): Promise<ToolResult> {
       if (!isAllowed()) {
         return {
@@ -384,7 +435,7 @@ export function createDesktopActionTool({
         };
       }
 
-      const { mode, scopedApp } = useDesktopModeStore.getState();
+      if (useDesktopModeStore.getState() !== desktopMode) return modeChanged();
       if (mode === "assist") {
         return {
           success: false,
@@ -406,6 +457,7 @@ export function createDesktopActionTool({
           ? connectorRoute.connectorId
           : null;
         const obs = await api.getObservation({
+          modeRevision,
           forceFresh: Boolean(args?.forceFresh),
           scopedApp,
         });
@@ -483,7 +535,7 @@ export function createDesktopActionTool({
             displayText: "Provide a valid rect {x, y, width, height} when action is 'inspect'.",
           };
         }
-        const crop = await api.inspectRegion({ rect: args.rect as DesktopRect });
+        const crop = await api.inspectRegion({ modeRevision, rect: args.rect as DesktopRect });
         if (context?.signal?.aborted) return cancelled();
         if (!canSendScreenImage()) return screenDisabled();
         if (!crop?.ok) {
@@ -585,6 +637,8 @@ export function createDesktopActionTool({
           };
         }
         const saved = await api.saveRoutine({
+          observationId: desktopSession.observationId,
+          modeRevision,
           name: typeof args?.routineName === "string" ? args.routineName : "",
           description: typeof args?.routineDescription === "string" ? args.routineDescription : "",
           scopedApp,
@@ -642,7 +696,9 @@ export function createDesktopActionTool({
             displayName = matched.name;
           }
         }
-        const deleted = await api.deleteRoutine({ id: targetId });
+        if (context?.signal?.aborted) return cancelled();
+        if (useDesktopModeStore.getState() !== desktopMode) return modeChanged();
+        const deleted = await api.deleteRoutine({ id: targetId, modeRevision });
         if (!deleted?.ok || !deleted.deleted) {
           return {
             success: false,
@@ -688,6 +744,7 @@ export function createDesktopActionTool({
         context?.signal?.addEventListener("abort", onAbort, { once: true });
         try {
           const replayRes = await api.replayRoutine({
+            modeRevision,
             idOrName: typeof args?.routineName === "string" ? args.routineName : "",
             parameters: normalizedParams,
             mode,
@@ -704,8 +761,7 @@ export function createDesktopActionTool({
               planRes: replayRes,
               canSendScreenImage,
               desktopSession,
-              mode,
-              scopedApp,
+              desktopMode,
               context,
               extraData: {
                 routineId: replayRes.routineId,
@@ -718,21 +774,16 @@ export function createDesktopActionTool({
           }
           if (!replayRes.ok) {
             const reason = replayRes.reason || replayRes.status || "replay_failed";
-            return {
-              success: false,
-              data: {
-                reason,
-                parameter: replayRes.parameter,
-                completedSteps: replayRes.executedSteps?.length ?? 0,
-              },
-              displayText: `Desktop routine stopped (${reason}).`,
-            };
+            return stoppedPlan(replayRes, reason, { parameter: replayRes.parameter });
           }
           return {
             success: true,
             data: {
               mode,
               preview: mode === "preview",
+              ...(mode === "preview"
+                ? { previewedSteps: replayRes.previewedSteps?.length ?? 0 }
+                : {}),
               routineId: replayRes.routineId,
               routineName: replayRes.routineName,
               completedSteps: replayRes.executedSteps?.length ?? 0,
@@ -779,6 +830,7 @@ export function createDesktopActionTool({
 
       try {
         const planRes = await api.runPlan({
+          modeRevision,
           observationId: desktopSession.observationId,
           steps: rawSteps as Array<Record<string, unknown>>,
           goal: userPrompt,
@@ -800,8 +852,7 @@ export function createDesktopActionTool({
             planRes,
             canSendScreenImage,
             desktopSession,
-            mode,
-            scopedApp,
+            desktopMode,
             context,
             extraData: truncatedSteps > 0 ? { truncatedSteps } : {},
             waitingDisplayText:
@@ -827,17 +878,11 @@ export function createDesktopActionTool({
 
         if (!planRes.ok) {
           const reason = planRes.reason || planRes.status || "execution_failed";
-          return {
-            success: false,
-            data: {
-              mode,
-              status: planRes.status,
-              reason,
-              completedSteps: planRes.executedSteps?.length ?? 0,
-              telemetry: planRes.telemetry ?? null,
-            },
-            displayText: `Desktop plan stopped (${reason}).`,
-          };
+          return stoppedPlan(planRes, reason, {
+            mode,
+            status: planRes.status,
+            telemetry: planRes.telemetry ?? null,
+          });
         }
 
         const count = planRes.executedSteps?.length ?? 0;
@@ -852,6 +897,7 @@ export function createDesktopActionTool({
             status: planRes.status,
             preview: mode === "preview",
             completedSteps: count,
+            ...(mode === "preview" ? { previewedSteps: planRes.previewedSteps?.length ?? 0 } : {}),
             ...(truncatedSteps > 0 ? { truncatedSteps } : {}),
             ...(canSendScreenImage() && planRes.afterAction
               ? { afterAction: planRes.afterAction }
@@ -863,7 +909,9 @@ export function createDesktopActionTool({
           },
           displayText:
             (mode === "preview"
-              ? `Previewed ${count} desktop step${count === 1 ? "" : "s"}.`
+              ? i18n.t("agentWindow.previewInstantAction", {
+                  defaultValue: "Preview only. Nothing changed.",
+                })
               : mode === "guide"
                 ? `Highlighted ${count} Guide annotation${count === 1 ? "" : "s"}.`
                 : `Completed ${count} desktop step${count === 1 ? "" : "s"}.`) + truncNote,

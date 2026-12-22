@@ -157,6 +157,9 @@ class AgentWindowManager {
         ? {
             image: command.attachment.image,
             mediaType: command.attachment.mediaType,
+            ...(typeof command.attachment.screenRoute === "string"
+              ? { screenRoute: command.attachment.screenRoute }
+              : {}),
             ...(typeof command.attachment.captureId === "string"
               ? { captureId: command.attachment.captureId }
               : {}),

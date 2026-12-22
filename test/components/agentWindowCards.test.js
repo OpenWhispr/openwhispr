@@ -479,6 +479,9 @@ const setDraft = (view, field, text) =>
 
 test("a refused agent submission restores its draft, selected context and screenshot", async (t) => {
   const view = await mountWindow(t);
+  (await view.vite.ssrLoadModule("/stores/settingsStore.ts")).useSettingsStore.setState({
+    voiceAgentScreenContext: true,
+  });
   await view.chat({ busy: true });
   globalThis.__chat.sendResult = false;
   await React.act(async () =>
@@ -506,6 +509,9 @@ test("a refused agent submission restores its draft, selected context and screen
 
 test("a late agent refusal cannot overwrite newer draft, context or screenshot", async (t) => {
   const view = await mountWindow(t);
+  (await view.vite.ssrLoadModule("/stores/settingsStore.ts")).useSettingsStore.setState({
+    voiceAgentScreenContext: true,
+  });
   let refuse;
   globalThis.__chat.sendResult = new Promise((resolve) => {
     refuse = resolve;
@@ -2150,6 +2156,83 @@ async function callTurn(view, text, turn = {}) {
   return ended;
 }
 
+for (const dismiss of [true, false]) {
+  test(`a delayed instant action cannot fall through to chat after ${dismiss ? "dismissal" : "abort"}`, async (t) => {
+    const view = await mountWindow(t);
+    const instant = defer();
+    const requests = [];
+    view.happyWindow.electronAPI.desktopAgent = {
+      evaluateInstant: ({ text }) => {
+        requests.push(text);
+        return instant.promise;
+      },
+    };
+    await React.act(async () => view.main.handlers.hotkey({ external: true }));
+    await view.settle();
+    await React.act(async () =>
+      globalThis.__voice.callbacks.onTranscript("Open Calculator", "submit")
+    );
+    assert.deepEqual(requests, ["Open Calculator"]);
+    if (dismiss) await React.act(async () => view.main.handlers.dismiss());
+    await React.act(async () =>
+      instant.resolve(
+        dismiss
+          ? { matched: false }
+          : {
+              matched: true,
+              executed: false,
+              action: { kind: "open" },
+              executionReason: "aborted",
+            }
+      )
+    );
+    assert.deepEqual(globalThis.__chat.sent, []);
+  });
+}
+
+test("partially inserted text warns the user and never retries through chat", async (t) => {
+  const view = await mountWindow(t);
+  view.happyWindow.electronAPI.desktopAgent = {
+    evaluateInstant: async () => ({
+      matched: true,
+      executed: false,
+      action: { kind: "type" },
+      executionReason: "text_inserted_focus_lost",
+    }),
+  };
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await view.settle();
+  await React.act(async () =>
+    globalThis.__voice.callbacks.onTranscript("Type hello and submit", "submit")
+  );
+  await view.settle();
+  assert.deepEqual(globalThis.__chat.sent, []);
+  assert.match(view.host.textContent, /Text was inserted/);
+});
+
+test("dropping a voice reply aborts an active instant action and never resends it", async (t) => {
+  const view = await mountWindow(t);
+  const instant = defer();
+  const aborts = [];
+  view.happyWindow.electronAPI.desktopAgent = {
+    evaluateInstant: () => instant.promise,
+    abortExecution: async (request) => aborts.push(request),
+  };
+  const ended = await callTurn(view, "Type hello");
+  await React.act(async () => globalThis.__call.options.onReplyDropped());
+  assert.deepEqual(aborts, [{ reason: "voice_interrupted" }]);
+  await React.act(async () =>
+    instant.resolve({
+      matched: true,
+      executed: false,
+      action: { kind: "type" },
+      executionReason: "aborted",
+    })
+  );
+  assert.deepEqual(ended, ["stopped"]);
+  assert.deepEqual(globalThis.__chat.sent, []);
+});
+
 test("desktop preview from a take or a call reports no changes and records no writes", async (t) => {
   const view = await mountWindow(t);
   const { useDesktopModeStore } = await view.vite.ssrLoadModule("/stores/desktopModeStore.ts");
@@ -3468,3 +3551,43 @@ test("a refused spoken turn in a call surfaces a notice instead of vanishing sil
   assert.deepEqual(ended, ["refused"]);
   assert.match(view.host.textContent, /wasn't sent/i);
 });
+
+for (const change of ["opt out", "switch provider", "opt out during capture and restore"]) {
+  test(`automatic press context is discarded on ${change}`, async (t) => {
+    const view = await mountWindow(t);
+    const { useSettingsStore } = await view.vite.ssrLoadModule("/stores/settingsStore.ts");
+    await React.act(async () => useSettingsStore.setState({ voiceAgentScreenContext: true }));
+    const capture = defer();
+    let captured = false;
+    view.happyWindow.electronAPI.captureScreenContext = () => {
+      captured = true;
+      return capture.promise;
+    };
+    await React.act(async () => view.main.handlers.hotkey({ external: true }));
+    assert.equal(captured, true);
+    const resolve = () =>
+      capture.resolve({
+        data: "PRIVATE_IMAGE",
+        mediaType: "image/jpeg",
+        elementSummary: "PRIVATE_LABEL",
+      });
+    if (change !== "opt out during capture and restore") await React.act(async () => resolve());
+    await React.act(async () =>
+      useSettingsStore.setState(
+        change === "switch provider"
+          ? { dictationAgentProvider: "gemini", dictationAgentModel: "gemini-3.6-flash" }
+          : { voiceAgentScreenContext: false }
+      )
+    );
+    if (change === "opt out during capture and restore")
+      await React.act(async () => {
+        useSettingsStore.setState({ voiceAgentScreenContext: true });
+        resolve();
+      });
+    await React.act(async () =>
+      globalThis.__voice.callbacks.onTranscript("Please explain this", "submit")
+    );
+    assert.equal(globalThis.__chat.sentOptions.length, 1);
+    assert.equal(globalThis.__chat.sentOptions[0].attachment, undefined);
+  });
+}

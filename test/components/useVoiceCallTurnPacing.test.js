@@ -501,25 +501,26 @@ test("useVoiceCall enforces post-tool filler grace, recovers cleanly from coughs
     "All three services deployed cleanly with zero errors.",
   ]);
 
-  // Stop during the hold must cancel the prior command before it can be typed.
-  for (const stop of ["Stop.", "Please stop!", "Arrête !", "बंद करो"]) {
-    act(() => latestHook.stopReply());
-    const before = turns.length;
-    for (const text of ["Type hello and.", stop]) {
-      act(() => {
-        emitVoiceEvent({
-          type: "transcript",
-          sessionId: 88,
-          text,
-          endedAt: Date.now(),
-          speechMs: 600,
-          sttMs: 50,
-          endpoint: { reason: "smart-turn", endpointMs: 250 },
+  for (const command of ["Type hello and.", "Type hello."]) {
+    for (const stop of ["Stop.", "Please stop!", "Arrête !", "बंद करो"]) {
+      act(() => latestHook.stopReply());
+      const before = turns.length;
+      for (const text of [command, stop]) {
+        act(() => {
+          emitVoiceEvent({
+            type: "transcript",
+            sessionId: 88,
+            text,
+            endedAt: Date.now(),
+            speechMs: 600,
+            sttMs: 50,
+            endpoint: { reason: "smart-turn", endpointMs: 250 },
+          });
         });
-      });
+      }
+      assert.equal(turns.length, before + 1, stop);
+      assert.equal(turns[before].isCurrent(), false, stop);
     }
-    assert.equal(turns.length, before + 1, stop);
-    assert.equal(turns[before].isCurrent(), false, stop);
   }
 
   await act(async () => {

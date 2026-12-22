@@ -985,6 +985,7 @@ struct CollectedUiaElement {
     std::string name;
     std::string description;
     std::string placeholder;
+    std::string nativeId;
     std::string value;
     std::string container;
     std::string layer; // "overlay" | "window"
@@ -996,6 +997,7 @@ struct CollectedUiaElement {
 };
 
 struct UiaSnapshotResult {
+    bool maskingAvailable = false;
     DWORD frontmostPid = 0;
     std::string frontmostApp;
     std::string frontmostExe;
@@ -1103,7 +1105,7 @@ ComPtr<IUIAutomationCacheRequest> buildSafeUiaCacheRequest(IUIAutomation *uia, T
     req->AddProperty(UIA_IsEnabledPropertyId);
     req->AddProperty(UIA_HasKeyboardFocusPropertyId);
     req->AddProperty(UIA_IsOffscreenPropertyId);
-    req->AddProperty(UIA_IsPasswordPropertyId);
+    if (FAILED(req->AddProperty(UIA_IsPasswordPropertyId))) return nullptr;
     req->AddProperty(UIA_NativeWindowHandlePropertyId);
     req->AddProperty(UIA_ProcessIdPropertyId);
 
@@ -1111,7 +1113,7 @@ ComPtr<IUIAutomationCacheRequest> buildSafeUiaCacheRequest(IUIAutomation *uia, T
     if (SUCCEEDED(uia->get_ControlViewCondition(&controlCond)) && controlCond) {
         req->put_TreeFilter(controlCond.Get());
     }
-    req->put_TreeScope(scope);
+    if (FAILED(req->put_TreeScope(scope))) return nullptr;
     return req;
 }
 
@@ -1146,6 +1148,7 @@ std::string readSafeNonPasswordValue(IUIAutomationElement *el, CONTROLTYPEID ct)
 }
 
 struct UiaWalkContext {
+    bool incomplete = false;
     int visited = 0;
     bool unboundedPasswordDetected = false;
     std::vector<PixelRect> passwordRects;
@@ -1157,9 +1160,11 @@ void walkCachedUiaNode(
     int depth,
     const std::string &layer,
     const std::string &containerName,
-    UiaWalkContext &ctx
+    UiaWalkContext &ctx,
+    bool includeChildren = true
 ) {
     if (!node || depth > MAX_UIA_DEPTH || ctx.visited >= MAX_UIA_VISITED_NODES || ctx.unboundedPasswordDetected) {
+        ctx.incomplete = true;
         return;
     }
     ++ctx.visited;
@@ -1236,6 +1241,7 @@ void walkCachedUiaNode(
         item.role = mapControlTypeName(ct);
         item.subrole = localizedRole;
         item.name = !name.empty() ? name : autoId;
+        item.nativeId = autoId;
         item.description = helpText;
         item.placeholder = (ct == UIA_EditControlTypeId && name.empty()) ? helpText : "";
         item.value = readSafeNonPasswordValue(node, ct);
@@ -1264,15 +1270,24 @@ void walkCachedUiaNode(
         nextContainer = name;
     }
 
+    // Focus-only cache requests contain no descendants.
+    if (!includeChildren) return;
     ComPtr<IUIAutomationElementArray> children;
-    if (SUCCEEDED(node->GetCachedChildren(&children)) && children) {
+    if (FAILED(node->GetCachedChildren(&children))) {
+        ctx.incomplete = true;
+    } else if (children) {
         int childCount = 0;
-        children->get_Length(&childCount);
+        if (FAILED(children->get_Length(&childCount))) ctx.incomplete = true;
         for (int i = 0; i < childCount; ++i) {
-            if (ctx.visited >= MAX_UIA_VISITED_NODES || ctx.unboundedPasswordDetected) break;
+            if (ctx.visited >= MAX_UIA_VISITED_NODES || ctx.unboundedPasswordDetected) {
+                ctx.incomplete = true;
+                break;
+            }
             ComPtr<IUIAutomationElement> child;
             if (SUCCEEDED(children->GetElement(i, &child)) && child) {
                 walkCachedUiaNode(child.Get(), depth + 1, effectiveLayer, nextContainer, ctx);
+            } else {
+                ctx.incomplete = true;
             }
         }
     }
@@ -1439,6 +1454,7 @@ UiaSnapshotResult collectUiaSnapshot(
     }
 
     UiaWalkContext walkCtx;
+    bool focusVerified = false;
 
     // 1. Probe focused element first so focused password controls are always caught
     ComPtr<IUIAutomationCacheRequest> focusReq = buildSafeUiaCacheRequest(uia, TreeScope_Element);
@@ -1446,11 +1462,9 @@ UiaSnapshotResult collectUiaSnapshot(
         ComPtr<IUIAutomationElement> focusedEl;
         if (SUCCEEDED(uia->GetFocusedElementBuildCache(focusReq.Get(), &focusedEl)) && focusedEl) {
             int focusPid = 0;
-            bool focusInScope =
-                SUCCEEDED(focusedEl->get_CachedProcessId(&focusPid)) &&
-                (scopedTargetPid == 0 || static_cast<DWORD>(focusPid) == scopedTargetPid);
-            if (focusInScope) {
-                walkCachedUiaNode(focusedEl.Get(), 0, "overlay", "", walkCtx);
+            focusVerified = SUCCEEDED(focusedEl->get_CachedProcessId(&focusPid)) && focusPid > 0;
+            if (focusVerified && (scopedTargetPid == 0 || static_cast<DWORD>(focusPid) == scopedTargetPid)) {
+                walkCachedUiaNode(focusedEl.Get(), 0, "overlay", "", walkCtx, false);
                 if (walkCtx.unboundedPasswordDetected) {
                     res.holdReason = "unbounded_password_field";
                     return res;
@@ -1484,6 +1498,8 @@ UiaSnapshotResult collectUiaSnapshot(
                     res.holdReason = "unbounded_password_field";
                     return res;
                 }
+            } else {
+                walkCtx.incomplete = true;
             }
         }
     }
@@ -1492,6 +1508,7 @@ UiaSnapshotResult collectUiaSnapshot(
         ComPtr<IUIAutomationElement> winRoot;
         if (SUCCEEDED(uia->ElementFromHandleBuildCache(targetWalkHwnd, subtreeReq.Get(), &winRoot)) && winRoot) {
             walkCachedUiaNode(winRoot.Get(), 0, "window", res.windowTitle, walkCtx);
+            res.maskingAvailable = focusVerified && !walkCtx.incomplete && !walkCtx.unboundedPasswordDetected;
             if (walkCtx.unboundedPasswordDetected) {
                 res.holdReason = "unbounded_password_field";
                 return res;
@@ -2007,7 +2024,6 @@ ScopedResolveResult resolveScopedApplicationWindows(const std::string &queryUtf8
         HWND outerHwnd;
         DWORD effectivePid;
         DWORD hostPid;
-        std::wstring titleLower;
         std::wstring exeLower;
     };
     std::vector<EnumEntry> topToBottom;
@@ -2026,11 +2042,10 @@ ScopedResolveResult resolveScopedApplicationWindows(const std::string &queryUtf8
             unwrapVerifiedStoreCoreWindow(hwnd, effectivePid);
 
             std::wstring exeBase = toLowerWide(queryProcessBasename(effectivePid));
-            std::wstring title = toLowerWide(getWindowTitle(hwnd));
-            if (exeBase.empty() && title.empty()) return TRUE;
+            if (exeBase.empty()) return TRUE;
 
             auto *vec = reinterpret_cast<std::vector<EnumEntry> *>(lParam);
-            vec->push_back(EnumEntry{hwnd, effectivePid, hostPid, std::move(title), std::move(exeBase)});
+            vec->push_back(EnumEntry{hwnd, effectivePid, hostPid, std::move(exeBase)});
             return TRUE;
         },
         reinterpret_cast<LPARAM>(&topToBottom)
@@ -2043,15 +2058,21 @@ ScopedResolveResult resolveScopedApplicationWindows(const std::string &queryUtf8
         if (exeStem.size() > 4 && exeStem.substr(exeStem.size() - 4) == L".exe") {
             exeStem.resize(exeStem.size() - 4);
         }
-        if (exeStem == needle || e.exeLower == needle || exeStem.find(needle) != std::wstring::npos ||
-            (!e.titleLower.empty() && e.titleLower.find(needle) != std::wstring::npos)) {
-            matchedPid = e.effectivePid;
-            matchedHostPid = e.hostPid;
-            break;
+        if (exeStem != needle && e.exeLower != needle) continue;
+        if (matchedPid != 0 && matchedPid != e.effectivePid) {
+            res.errorReason = "scoped_app_ambiguous";
+            return res;
         }
+        matchedPid = e.effectivePid;
+        matchedHostPid = e.hostPid;
     }
 
     if (matchedPid == 0) {
+        res.errorReason = "scoped_app_not_running";
+        return res;
+    }
+
+    if (!openVerifiedAliveProcess(matchedPid, res.verifiedProc)) {
         res.errorReason = "scoped_app_not_running";
         return res;
     }
@@ -2065,8 +2086,8 @@ ScopedResolveResult resolveScopedApplicationWindows(const std::string &queryUtf8
         return res;
     }
 
-    if (!openVerifiedAliveProcess(matchedPid, res.verifiedProc)) {
-        res.errorReason = "scoped_app_not_running";
+    if (matchedExeLower != needle && matchedExeLower != needle + L".exe") {
+        res.errorReason = "scoped_pid_reused";
         return res;
     }
 
@@ -2121,6 +2142,13 @@ bool compositeScopedWindowsOntoBlack(
         BgraImage winImg;
         if (!engine.captureWindowWgc(hwnd, winImg) || winImg.width <= 0 || winImg.height <= 0) {
             continue;
+        }
+        // HWNDs can be recycled while Windows Graphics Capture is waiting for a frame.
+        DWORD owner = 0;
+        unwrapVerifiedStoreCoreWindow(hwnd, owner);
+        if (owner != scoped.verifiedProc.pid) {
+            errorReasonOut = "scoped_pid_reused";
+            return false;
         }
         int dstX0 = winRc.left - monBounds.left;
         int dstY0 = winRc.top - monBounds.top;
@@ -2194,6 +2222,7 @@ std::string serializeElementsArrayJson(
             << ",\"subrole\":\"" << jsonEscape(el.subrole) << '"'
             << ",\"name\":\"" << jsonEscape(el.name) << '"'
             << ",\"description\":\"" << jsonEscape(el.description) << '"'
+            << ",\"nativeId\":\"" << jsonEscape(el.nativeId) << '"'
             << ",\"placeholder\":\"" << jsonEscape(el.placeholder) << '"'
             << ",\"value\":\"" << jsonEscape(el.value) << '"'
             << ",\"containerName\":\"" << jsonEscape(el.container) << '"'
@@ -2746,26 +2775,36 @@ bool verifyUiaElementIdentity(IUIAutomationElement *el, const std::string &resol
     std::string expRole;
     if (extractJsonString(resolvedObjJson, "role", expRole, isNull) && !isNull && !expRole.empty()) {
         CONTROLTYPEID ct = UIA_CustomControlTypeId;
-        if (SUCCEEDED(el->get_CachedControlType(&ct))) {
-            std::string liveRole = mapControlTypeName(ct);
-            if (!liveRole.empty() && liveRole != expRole) {
-                return false;
-            }
-        }
+        if (FAILED(el->get_CurrentControlType(&ct)) || mapControlTypeName(ct) != expRole) return false;
+    }
+    std::string expected;
+    if (extractJsonString(resolvedObjJson, "nativeId", expected, isNull) && !isNull && !expected.empty()) {
+        BSTR id = nullptr;
+        HRESULT hr = el->get_CurrentAutomationId(&id);
+        bool matches = SUCCEEDED(hr) && bstrToCleanUtf8(id, 80) == expected;
+        SysFreeString(id);
+        if (!matches) return false;
+    }
+    if (extractJsonString(resolvedObjJson, "placeholder", expected, isNull) && !isNull && !expected.empty()) {
+        BSTR help = nullptr;
+        HRESULT hr = el->get_CurrentHelpText(&help);
+        bool matches = SUCCEEDED(hr) && bstrToCleanUtf8(help, 160) == expected;
+        SysFreeString(help);
+        if (!matches) return false;
     }
     std::string expName;
     if (extractJsonString(resolvedObjJson, "name", expName, isNull) && !isNull && !expName.empty()) {
         BSTR nameBstr = nullptr;
-        el->get_CachedName(&nameBstr);
+        el->get_CurrentName(&nameBstr);
         std::string liveName = bstrToCleanUtf8(nameBstr, 160);
         if (nameBstr) SysFreeString(nameBstr);
         if (liveName.empty()) {
             BSTR autoBstr = nullptr;
-            el->get_CachedAutomationId(&autoBstr);
+            el->get_CurrentAutomationId(&autoBstr);
             liveName = bstrToCleanUtf8(autoBstr, 80);
             if (autoBstr) SysFreeString(autoBstr);
         }
-        if (!liveName.empty() && liveName != expName) {
+        if (liveName != expName) {
             return false;
         }
     }
@@ -3038,11 +3077,16 @@ class WinActionExecutor {
         return false;
     }
 
-    static bool tryInvokeUiaCascade(IUIAutomationElement *el, std::string &usedPatternOut) {
+    bool aborted() const {
+        return m_abortRequested.load(std::memory_order_acquire);
+    }
+
+    bool tryInvokeUiaCascade(IUIAutomationElement *el, std::string &usedPatternOut) {
         if (!el) return false;
 
         ComPtr<IUIAutomationInvokePattern> invokePat;
         if (SUCCEEDED(el->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&invokePat))) && invokePat) {
+            if (aborted()) return false;
             if (SUCCEEDED(invokePat->Invoke())) {
                 usedPatternOut = "uia_invoke";
                 return true;
@@ -3051,6 +3095,7 @@ class WinActionExecutor {
 
         ComPtr<IUIAutomationTogglePattern> togglePat;
         if (SUCCEEDED(el->GetCurrentPatternAs(UIA_TogglePatternId, IID_PPV_ARGS(&togglePat))) && togglePat) {
+            if (aborted()) return false;
             if (SUCCEEDED(togglePat->Toggle())) {
                 usedPatternOut = "uia_toggle";
                 return true;
@@ -3059,6 +3104,7 @@ class WinActionExecutor {
 
         ComPtr<IUIAutomationSelectionItemPattern> selPat;
         if (SUCCEEDED(el->GetCurrentPatternAs(UIA_SelectionItemPatternId, IID_PPV_ARGS(&selPat))) && selPat) {
+            if (aborted()) return false;
             if (SUCCEEDED(selPat->Select())) {
                 usedPatternOut = "uia_select";
                 return true;
@@ -3069,6 +3115,7 @@ class WinActionExecutor {
         if (SUCCEEDED(el->GetCurrentPatternAs(UIA_ExpandCollapsePatternId, IID_PPV_ARGS(&expPat))) && expPat) {
             ExpandCollapseState state = ExpandCollapseState_Collapsed;
             expPat->get_CurrentExpandCollapseState(&state);
+            if (aborted()) return false;
             HRESULT hr = (state == ExpandCollapseState_Collapsed) ? expPat->Expand() : expPat->Collapse();
             if (SUCCEEDED(hr)) {
                 usedPatternOut = "uia_expand_collapse";
@@ -3078,6 +3125,7 @@ class WinActionExecutor {
 
         ComPtr<IUIAutomationLegacyIAccessiblePattern> legPat;
         if (SUCCEEDED(el->GetCurrentPatternAs(UIA_LegacyIAccessiblePatternId, IID_PPV_ARGS(&legPat))) && legPat) {
+            if (aborted()) return false;
             if (SUCCEEDED(legPat->DoDefaultAction())) {
                 usedPatternOut = "uia_legacy_default";
                 return true;
@@ -3249,9 +3297,11 @@ class WinActionExecutor {
 
             if (targetEl && button == "left" && stepType == "click") {
                 std::string usedPat;
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                 if (tryInvokeUiaCascade(targetEl.Get(), usedPat)) {
                     return "{\"ok\":true,\"mechanism\":\"" + usedPat + "\"}";
                 }
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
             }
 
             POINT screenPt{};
@@ -3296,6 +3346,7 @@ class WinActionExecutor {
             }
             LPARAM lParam = MAKELPARAM(clientPt.x, clientPt.y);
 
+            if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
             if (button == "right") {
                 PostMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, lParam);
                 PostMessageW(hwnd, WM_RBUTTONUP, 0, lParam);
@@ -3306,6 +3357,7 @@ class WinActionExecutor {
                 PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
                 PostMessageW(hwnd, WM_LBUTTONUP, 0, lParam);
                 if (stepType == "doubleClick") {
+                    if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                     PostMessageW(hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, lParam);
                     PostMessageW(hwnd, WM_LBUTTONUP, 0, lParam);
                 }
@@ -3374,13 +3426,14 @@ class WinActionExecutor {
             if (wideText.empty()) return "{\"ok\":false,\"reason\":\"empty_text\"}";
             if (submit && !hwnd) return "{\"ok\":false,\"reason\":\"target_window_unavailable\"}";
 
-            if (m_abortRequested.load(std::memory_order_acquire)) return "{\"ok\":false,\"reason\":\"aborted\"}";
+            if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
             if (hwnd && isSafeWin32StandardTextControlClass(getWindowClass(hwnd))) {
                 if (!IsWindowEnabled(hwnd) || (GetWindowLongPtrW(hwnd, GWL_STYLE) & ES_READONLY)) {
                     return "{\"ok\":false,\"reason\":\"target_not_editable\"}";
                 }
                 // EM_REPLACESEL preserves the surrounding draft and the control's undo history.
                 DWORD_PTR result = 0;
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                 if (!SendMessageTimeoutW(hwnd, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(wideText.c_str()),
                                          SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 500, &result)) {
                     return "{\"ok\":false,\"reason\":\"text_insertion_failed\"}";
@@ -3398,15 +3451,15 @@ class WinActionExecutor {
                 bool empty = SUCCEEDED(hr) && current && SysStringLen(current) == 0;
                 SysFreeString(current);
                 if (!empty) return "{\"ok\":false,\"reason\":\"insertion_requires_control\"}";
-                if (m_abortRequested.load(std::memory_order_acquire)) return "{\"ok\":false,\"reason\":\"aborted\"}";
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                 if (FAILED(valPat->SetValue(wideText.data()))) {
                     return "{\"ok\":false,\"reason\":\"text_insertion_failed\"}";
                 }
             }
-            if (m_abortRequested.load(std::memory_order_acquire)) return "{\"ok\":false,\"reason\":\"aborted\"}";
+            if (aborted()) return "{\"ok\":false,\"textInserted\":true,\"reason\":\"text_inserted_aborted\"}";
             if (submit && (!PostMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 1) ||
                            !PostMessageW(hwnd, WM_KEYUP, VK_RETURN, (1u << 30) | (1u << 31) | 1))) {
-                return "{\"ok\":false,\"reason\":\"submit_failed\"}";
+                return "{\"ok\":false,\"textInserted\":true,\"reason\":\"text_inserted_submit_failed\"}";
             }
             return "{\"ok\":true,\"mechanism\":\"background_insert\"}";
         }
@@ -3447,6 +3500,7 @@ class WinActionExecutor {
             std::string phase = "tap";
             extractJsonString(stepJson, "phase", phase, nullFlag);
             if (phase == "down" || phase == "tap") {
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                 PostMessageW(hwnd, WM_KEYDOWN, rk.vk, 1);
             }
             if (phase == "up" || phase == "tap") {
@@ -3492,10 +3546,12 @@ class WinActionExecutor {
             LPARAM lParam = MAKELPARAM(screenPt.x, screenPt.y);
             if (dyNum != 0) {
                 short wheelDelta = static_cast<short>(std::clamp(-dyNum, -1200.0, 1200.0));
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                 PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, wheelDelta), lParam);
             }
             if (dxNum != 0) {
                 short hDelta = static_cast<short>(std::clamp(dxNum, -1200.0, 1200.0));
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                 PostMessageW(hwnd, WM_MOUSEHWHEEL, MAKEWPARAM(0, hDelta), lParam);
             }
             return "{\"ok\":true,\"mechanism\":\"post_message_wheel\"}";
@@ -3540,6 +3596,13 @@ class WinActionExecutor {
             return "{\"ok\":false,\"reason\":\"hook_pump_error\"}";
         }
 
+        m_hook.beginControlStep();
+        struct ControlScopeGuard {
+            WinLowLevelHookMonitor &hook;
+            ~ControlScopeGuard() { hook.endControlStep(); }
+        } scopeGuard{m_hook};
+        if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
+
         HWND fgHwnd = GetForegroundWindow();
         DWORD fgPid = 0;
         DWORD fgTid = fgHwnd ? GetWindowThreadProcessId(fgHwnd, &fgPid) : 0;
@@ -3574,6 +3637,7 @@ class WinActionExecutor {
                 targetHwnd = findTopmostNonOwnWindow(excludedParentPid);
             }
             if (targetHwnd) {
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                 SetForegroundWindow(targetHwnd);
                 for (int i = 0; i < 6; ++i) {
                     HWND cur = GetForegroundWindow();
@@ -3596,13 +3660,6 @@ class WinActionExecutor {
         if (strictScopedPid && (expectedPid == 0 || effectiveFgPid != expectedPid)) {
             return "{\"ok\":false,\"reason\":\"scoped_app_not_foreground\"}";
         }
-
-        m_hook.beginControlStep();
-        struct ControlScopeGuard {
-            WinLowLevelHookMonitor &hook;
-            ~ControlScopeGuard() { hook.endControlStep(); }
-        } scopeGuard{m_hook};
-        if (m_abortRequested.load(std::memory_order_acquire)) return "{\"ok\":false,\"reason\":\"aborted\"}";
 
         bool nullFlag = false;
 
@@ -3628,6 +3685,7 @@ class WinActionExecutor {
 
             m_hook.recordSyntheticCursor(pt.x, pt.y);
             INPUT mv = makeSyntheticMouseMoveInput(pt.x, pt.y);
+            if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
             if (SendInput(1, &mv, sizeof(INPUT)) != 1) {
                 return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
             }
@@ -3641,9 +3699,10 @@ class WinActionExecutor {
             std::vector<WORD> pressedMods;
             for (WORD mvk : modVks) {
                 INPUT md = makeSyntheticKeyboardInput(mvk, false, isExtendedVirtualKey(mvk));
-                if (SendInput(1, &md, sizeof(INPUT)) != 1) {
+                if (aborted() || SendInput(1, &md, sizeof(INPUT)) != 1) {
                     rollbackPressedKeys(pressedMods);
-                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                    return aborted() ? "{\"ok\":false,\"reason\":\"aborted\"}"
+                                     : "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
                 }
                 pressedMods.push_back(mvk);
             }
@@ -3652,9 +3711,10 @@ class WinActionExecutor {
             for (int c = 0; c < clicks; ++c) {
                 INPUT dn = makeSyntheticMouseButtonInput(downFlag);
                 INPUT up = makeSyntheticMouseButtonInput(upFlag);
-                if (SendInput(1, &dn, sizeof(INPUT)) != 1) {
+                if (aborted() || SendInput(1, &dn, sizeof(INPUT)) != 1) {
                     rollbackPressedKeys(pressedMods);
-                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                    return aborted() ? "{\"ok\":false,\"reason\":\"aborted\"}"
+                                     : "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
                 }
                 Sleep(10);
                 SendInput(1, &up, sizeof(INPUT));
@@ -3689,6 +3749,7 @@ class WinActionExecutor {
 
             m_hook.recordSyntheticCursor(fromPt.x, fromPt.y);
             INPUT mvStart = makeSyntheticMouseMoveInput(fromPt.x, fromPt.y);
+            if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
             if (SendInput(1, &mvStart, sizeof(INPUT)) != 1) {
                 return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
             }
@@ -3700,6 +3761,7 @@ class WinActionExecutor {
             }
 
             INPUT dn = makeSyntheticMouseButtonInput(downFlag);
+            if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
             if (SendInput(1, &dn, sizeof(INPUT)) != 1) {
                 return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
             }
@@ -3768,7 +3830,9 @@ class WinActionExecutor {
                     INPUT mv = makeSyntheticMouseMoveInput(focusPt.x, focusPt.y);
                     INPUT dn = makeSyntheticMouseButtonInput(MOUSEEVENTF_LEFTDOWN);
                     INPUT up = makeSyntheticMouseButtonInput(MOUSEEVENTF_LEFTUP);
+                    if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                     SendInput(1, &mv, sizeof(INPUT));
+                    if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                     SendInput(1, &dn, sizeof(INPUT));
                     SendInput(1, &up, sizeof(INPUT));
                     Sleep(25);
@@ -3864,6 +3928,7 @@ class WinActionExecutor {
                         makeSyntheticUnicodeInput(w0, true),
                         makeSyntheticUnicodeInput(w1, true),
                     };
+                    if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                     if (SendInput(4, pair, sizeof(INPUT)) != 4) {
                         return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
                     }
@@ -3872,6 +3937,7 @@ class WinActionExecutor {
                         makeSyntheticUnicodeInput(w0, false),
                         makeSyntheticUnicodeInput(w0, true),
                     };
+                    if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                     if (SendInput(2, chEvents, sizeof(INPUT)) != 2) {
                         return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
                     }
@@ -3898,6 +3964,7 @@ class WinActionExecutor {
                     makeSyntheticKeyboardInput(VK_RETURN, false),
                     makeSyntheticKeyboardInput(VK_RETURN, true),
                 };
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                 if (SendInput(2, enterEv, sizeof(INPUT)) != 2) {
                     return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
                 }
@@ -3943,16 +4010,18 @@ class WinActionExecutor {
                 for (WORD mvk : modVks) {
                     if (mvk == rk.vk) continue;
                     INPUT md = makeSyntheticKeyboardInput(mvk, false, isExtendedVirtualKey(mvk));
-                    if (SendInput(1, &md, sizeof(INPUT)) != 1) {
+                    if (aborted() || SendInput(1, &md, sizeof(INPUT)) != 1) {
                         rollbackPressedKeys(newlyPressed);
-                        return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                        return aborted() ? "{\"ok\":false,\"reason\":\"aborted\"}"
+                                         : "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
                     }
                     newlyPressed.push_back(mvk);
                 }
                 INPUT dn = makeSyntheticKeyboardInput(rk.vk, false, rk.extended);
-                if (SendInput(1, &dn, sizeof(INPUT)) != 1) {
+                if (aborted() || SendInput(1, &dn, sizeof(INPUT)) != 1) {
                     rollbackPressedKeys(newlyPressed);
-                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                    return aborted() ? "{\"ok\":false,\"reason\":\"aborted\"}"
+                                     : "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
                 }
                 newlyPressed.push_back(rk.vk);
                 std::lock_guard<std::mutex> lock(m_lock);
@@ -3982,17 +4051,19 @@ class WinActionExecutor {
             std::vector<WORD> pressedVks;
             for (WORD mvk : modVks) {
                 INPUT md = makeSyntheticKeyboardInput(mvk, false, isExtendedVirtualKey(mvk));
-                if (SendInput(1, &md, sizeof(INPUT)) != 1) {
+                if (aborted() || SendInput(1, &md, sizeof(INPUT)) != 1) {
                     rollbackPressedKeys(pressedVks);
-                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                    return aborted() ? "{\"ok\":false,\"reason\":\"aborted\"}"
+                                     : "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
                 }
                 pressedVks.push_back(mvk);
             }
 
             INPUT mainDown = makeSyntheticKeyboardInput(rk.vk, false, rk.extended);
-            if (SendInput(1, &mainDown, sizeof(INPUT)) != 1) {
+            if (aborted() || SendInput(1, &mainDown, sizeof(INPUT)) != 1) {
                 rollbackPressedKeys(pressedVks);
-                return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                return aborted() ? "{\"ok\":false,\"reason\":\"aborted\"}"
+                                 : "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
             }
             pressedVks.push_back(rk.vk);
 
@@ -4006,6 +4077,7 @@ class WinActionExecutor {
             if (resolveScreenPoint(stepJson, resolvedElJson, liveRects, monBounds, frameW, frameH, anchorPt)) {
                 m_hook.recordSyntheticCursor(anchorPt.x, anchorPt.y);
                 INPUT mv = makeSyntheticMouseMoveInput(anchorPt.x, anchorPt.y);
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                 SendInput(1, &mv, sizeof(INPUT));
                 Sleep(6);
             }
@@ -4015,6 +4087,7 @@ class WinActionExecutor {
             if (dyNum != 0) {
                 DWORD wheelData = static_cast<DWORD>(static_cast<int>(std::clamp(-dyNum, -1200.0, 1200.0)));
                 INPUT wv = makeSyntheticMouseButtonInput(MOUSEEVENTF_WHEEL, wheelData);
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                 if (SendInput(1, &wv, sizeof(INPUT)) != 1) {
                     return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
                 }
@@ -4022,6 +4095,7 @@ class WinActionExecutor {
             if (dxNum != 0) {
                 DWORD hWheelData = static_cast<DWORD>(static_cast<int>(std::clamp(dxNum, -1200.0, 1200.0)));
                 INPUT wh = makeSyntheticMouseButtonInput(MOUSEEVENTF_HWHEEL, hWheelData);
+                if (aborted()) return "{\"ok\":false,\"reason\":\"aborted\"}";
                 if (SendInput(1, &wh, sizeof(INPUT)) != 1) {
                     return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
                 }
@@ -4732,6 +4806,10 @@ class WinDesktopAgentDaemon {
             return out;
         }
 
+        if (!uiaSnap.maskingAvailable) {
+            out.holdReason = "password_check_unavailable";
+            return out;
+        }
         EncodedFrameData encoded;
         if (!processAndEncodeBgraFrame(
                 m_wicFactory.Get(),
@@ -4806,6 +4884,7 @@ class WinDesktopAgentDaemon {
             << ",\"width\":" << monW << ",\"height\":" << monH << '}'
             << ",\"scaleFactor\":" << scaleFactor
             << ",\"jpegBase64\":\"" << encoded.jpegBase64 << '"'
+            << ",\"maskingAvailable\":true"
             << ",\"maskedRects\":" << serializePixelRectsJson(encoded.appliedMasks)
             << ",\"changedTiles\":" << serializeIntArrayJson(changedTiles)
             << ",\"lumaGrid\":{\"cols\":" << LUMA_COLS << ",\"rows\":" << LUMA_ROWS
@@ -4984,6 +5063,13 @@ int runSelfTest() {
     std::vector<int> changed = computeChangedTiles(encoded.lumaSamples, mutatedLuma);
     if (changed.size() != 1 || changed[0] != 0) {
         writeRawJsonLine("{\"ok\":false,\"failedTest\":\"luma_diff_tile0\"}");
+        return 1;
+    }
+    ++passed;
+
+    // Missing detection is distinct from a successful scan with zero password fields.
+    if (collectUiaSnapshot(nullptr, 0, false).maskingAvailable) {
+        writeRawJsonLine("{\"ok\":false,\"failedTest\":\"uia_unavailable_masking\"}");
         return 1;
     }
     ++passed;

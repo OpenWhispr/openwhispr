@@ -105,9 +105,10 @@ function guardRepeats(tool: ToolDefinition): ToolDefinition {
         !first.success &&
         first.data &&
         typeof first.data === "object" &&
-        "completedSteps" in first.data &&
-        typeof first.data.completedSteps === "number" &&
-        first.data.completedSteps > 0
+        (("textInserted" in first.data && first.data.textInserted === true) ||
+          ("completedSteps" in first.data &&
+            typeof first.data.completedSteps === "number" &&
+            first.data.completedSteps > 0))
       ) {
         return first;
       }

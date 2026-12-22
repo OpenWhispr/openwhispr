@@ -9785,8 +9785,18 @@ class IPCHandlers {
         ...(urlHost ? { urlHost } : {}),
       };
     };
+    const preuploadedScreenContexts = new Map();
+    let screenRoute = new AbortController();
+    const invalidateScreenContext = () => {
+      screenRoute.abort();
+      screenRoute = new AbortController();
+      preuploadedScreenContexts.clear();
+    };
+    ipcMain.on("screen-context-invalidate", invalidateScreenContext);
     let beginScreenContextPreupload = null;
     ipcMain.handle("capture-screen-context", async (event, options) => {
+      const captureRoute = screenRoute.signal;
+      if (options?.preuploadCloud && !canStreamScreen()) return null;
       // A verdict still on its way is waited for below.
       const held = this.effectivePolicyManager.getCurrent();
       if (held.status === "error" || isScreenContextBlocked(held)) return null;
@@ -9896,7 +9906,7 @@ class IPCHandlers {
         if (
           !captured ||
           scope !== readScope() ||
-          (scope && !canStreamScreen()) ||
+          ((scope || options?.preuploadCloud) && (captureRoute.aborted || !canStreamScreen())) ||
           this.desktopAgent?.observer?.framesHeld === true
         )
           return null;
@@ -9941,6 +9951,7 @@ class IPCHandlers {
       this.windowManager?.setScreenContextProtection(enabled);
       if (screenContextEnabled !== (enabled === true)) {
         screenContextEnabled = enabled === true;
+        if (!screenContextEnabled) invalidateScreenContext();
         this.desktopAgent?.refreshScreenConsent?.();
       }
       return { success: true };
@@ -10329,7 +10340,6 @@ class IPCHandlers {
     const withPolicyHeaders = (headers) =>
       withPolicyRequestHeaders(headers, app.getVersion(), this.databaseManager.activeWorkspaceId);
 
-    const preuploadedScreenContexts = new Map();
     const MAX_PREUPLOADED_SCREEN_CONTEXTS = 4;
     const PREUPLOAD_TTL_MS = 150_000;
     const PREUPLOAD_AWAIT_BUDGET_MS = 80;
@@ -10339,6 +10349,7 @@ class IPCHandlers {
       return `${accountId}:${screenContext.mediaType}:${hash}`;
     };
     beginScreenContextPreupload = (event, screenContext, snapshot) => {
+      const route = screenRoute.signal;
       const accountId = snapshot?.accountId;
       if (!accountId || snapshot?.localOnly || isScreenContextBlocked(snapshot)) return;
       const key = screenContextDigestKey(accountId, screenContext);
@@ -10362,7 +10373,7 @@ class IPCHandlers {
           const apiUrl = getApiUrl();
           if (!apiUrl) return null;
           const authHeader = await getAuthHeader(event);
-          if (!Object.keys(authHeader).length) return null;
+          if (!Object.keys(authHeader).length || route.aborted || !canStreamScreen()) return null;
           const response = await proxyFetch(`${apiUrl}/api/agent/screen-context`, {
             method: "POST",
             headers: withPolicyHeaders({
@@ -10375,7 +10386,7 @@ class IPCHandlers {
                 data: screenContext.data,
               },
             }),
-            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
+            signal: AbortSignal.any([controller.signal, route, AbortSignal.timeout(8_000)]),
           });
           if (!response.ok) return null;
           const payload = await response.json().catch(() => null);
@@ -10641,6 +10652,7 @@ class IPCHandlers {
           if (snapshot.success) this._startRemoteProductWork();
         }
         if (snapshot.status === "error" || isScreenContextBlocked(snapshot)) {
+          invalidateScreenContext();
           this._retireAnnotateForPolicy();
         } else if (snapshot.status !== "loading") {
           this._restoreAnnotateForPolicy();
@@ -18716,7 +18728,26 @@ class IPCHandlers {
       }
     });
 
+    // Authentication and preupload lookup can both outlive a change of consent.
+    // Only send the image fields, never renderer-only provenance or control labels.
+    const screenPayload = (screen, route, cachedId) => {
+      if (!screen) return {};
+      const policy = this.effectivePolicyManager.getCurrent();
+      if (
+        policy.status === "error" ||
+        isScreenContextBlocked(policy) ||
+        (screen.manual !== true && (route.aborted || !canStreamScreen()))
+      ) {
+        throw Object.assign(new Error("Screen sharing stopped"), {
+          code: "SCREEN_CONTEXT_REVOKED",
+        });
+      }
+      return cachedId
+        ? { screenContextId: cachedId }
+        : { screenContext: { mediaType: screen.mediaType, data: screen.data } };
+    };
     handleRemoteProduct("cloud-reason", async (event, text, opts = {}) => {
+      const route = screenRoute.signal;
       const sender = event.sender;
       const senderId = sender.id;
       const requestId = crypto.randomUUID();
@@ -18767,9 +18798,7 @@ class IPCHandlers {
               purpose: opts.purpose,
               cleanupScript: opts.cleanupScript,
               cleanupEnglishVariant: opts.cleanupEnglishVariant,
-              ...(usePreuploadedId
-                ? { screenContextId: usePreuploadedId }
-                : { screenContext: opts.screenContext }),
+              ...screenPayload(opts.screenContext, route, usePreuploadedId),
               tone: opts.tone,
               appCategory: opts.appCategory,
               language: opts.language,
@@ -18854,6 +18883,7 @@ class IPCHandlers {
     });
 
     ipcMain.on("cloud-agent-stream-start", async (event, requestId, messages, opts = {}) => {
+      const route = screenRoute.signal;
       if (typeof requestId !== "string" || !requestId.trim()) return;
 
       const sender = event.sender;
@@ -18916,11 +18946,7 @@ class IPCHandlers {
               messages,
               systemPrompt: opts.systemPrompt,
               tools: opts.tools,
-              ...(usePreuploadedId
-                ? { screenContextId: usePreuploadedId }
-                : opts.screenContext
-                  ? { screenContext: opts.screenContext }
-                  : {}),
+              ...screenPayload(opts.screenContext, route, usePreuploadedId),
               sessionId: this.sessionId,
               clientType: "desktop",
               appVersion: app.getVersion(),

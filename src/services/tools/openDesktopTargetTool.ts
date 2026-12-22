@@ -8,10 +8,12 @@ export function createOpenDesktopTargetTool({
   isAllowed = () => true,
   canSendScreenImage = () => true,
   desktopSession = {},
+  desktopMode = useDesktopModeStore.getState(),
 }: {
   isAllowed?: () => boolean;
   canSendScreenImage?: () => boolean;
   desktopSession?: { observationId?: string };
+  desktopMode?: ReturnType<typeof useDesktopModeStore.getState>;
 } = {}): ToolDefinition {
   return {
     name: OPEN_DESKTOP_TARGET_TOOL,
@@ -64,11 +66,19 @@ export function createOpenDesktopTargetTool({
         };
       }
 
-      const modeState = useDesktopModeStore.getState();
+      if (desktopMode !== useDesktopModeStore.getState()) {
+        return {
+          success: false,
+          data: { reason: "mode_changed" },
+          displayText: i18n.t("agentWindow.desktopRoutineModeChanged", {
+            defaultValue: "The desktop mode or selected application changed.",
+          }),
+        };
+      }
       const mode =
-        args?.background === true && modeState.mode !== "preview" && modeState.mode !== "guide"
+        args?.background === true && desktopMode.mode !== "preview" && desktopMode.mode !== "guide"
           ? "background"
-          : modeState.mode;
+          : desktopMode.mode;
       const cancelled = {
         success: false,
         data: { reason: "aborted" },
@@ -83,8 +93,9 @@ export function createOpenDesktopTargetTool({
       try {
         const response = await api.openTarget({
           target: rawTarget,
+          modeRevision: desktopMode.modeRevision,
           mode,
-          scopedApp: modeState.scopedApp,
+          scopedApp: desktopMode.scopedApp,
         });
         if (context?.signal?.aborted) {
           if (response.pendingApproval)
@@ -109,6 +120,15 @@ export function createOpenDesktopTargetTool({
                 const resolved = await api.waitForApproval({ approvalId });
                 if (context?.signal?.aborted) return cancelled;
                 if (resolved?.status === "approved" && resolved.ok) {
+                  if (resolved.preview || mode === "preview") {
+                    return {
+                      success: true,
+                      data: { target: rawTarget, approved: true, preview: true },
+                      displayText: i18n.t("agentWindow.previewInstantAction", {
+                        defaultValue: "Preview only. Nothing changed.",
+                      }),
+                    };
+                  }
                   return {
                     success: true,
                     data: { opened: rawTarget, approved: true },

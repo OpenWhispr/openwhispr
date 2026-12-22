@@ -93,7 +93,7 @@ interface UseVoiceCallOptions {
   /** A finished spoken turn that starts a request. */
   onUserTurn: (turn: VoiceCallTurn) => void;
   /** The reply being spoken was dropped (barge-in or Stop): its turn should stop too. */
-  onReplyDropped: () => void;
+  onReplyDropped: (source?: "live_interruption") => void;
   /** The call ended on its own; the caller says why. */
   onEnded: (reason: VoiceCallEndReason) => void;
   /** A spoken turn couldn't be transcribed. */
@@ -1299,7 +1299,7 @@ export function useVoiceCall({
                 liveMuteCurrentTurnRef.current = false;
                 playerRef.current?.flush();
                 setSpeaking(false);
-                callbacksRef.current.onReplyDropped();
+                callbacksRef.current.onReplyDropped("live_interruption");
               } else if (ev.type === "close" || ev.type === "error") {
                 endOnItsOwn("worker");
               }

@@ -8,7 +8,7 @@ const {
 } = require("./actionSchema");
 const { detectConnectorFirstRoute } = require("./connectorRoute.js");
 const { DecisionService } = require("./decisionService");
-const { summarizeDesktopStep } = require("./desktopExecutor");
+const { matchesUniqueElement, summarizeDesktopStep } = require("./desktopExecutor");
 const { DesktopSafetyGate, RollingInputBuffer } = require("./desktopSafetyGate");
 const { resolveDesktopPlatform } = require("./keys");
 
@@ -461,20 +461,32 @@ function checkStepObservationStaleness(step, plannedObservation, observer) {
   const plannedFrame = plannedObservation?.frame;
   const latestFrame = observer.frames?.latest?.();
   const ids = [step.elementId, step.from?.elementId, step.to?.elementId].filter(Number.isInteger);
-  if (ids.length) {
-    if (
-      plannedObservation?.windowTitle &&
-      plannedObservation.windowTitle !== liveElements?.windowTitle
-    ) {
-      return { stale: true, reason: "active_window_changed" };
+  const usesFocus = (step.type === "type" || step.type === "key") && !ids.length;
+  if (usesFocus && plannedObservation && "focusedElementId" in plannedObservation) {
+    const focusId = plannedObservation.focusedElementId ?? null;
+    if (focusId !== (liveElements?.focusedElementId ?? null)) {
+      return { stale: true, reason: "focused_element_changed" };
     }
+    if (focusId != null) ids.push(focusId);
+  }
+  if (
+    (usesFocus || ids.length) &&
+    plannedObservation?.windowTitle &&
+    plannedObservation.windowTitle !== liveElements?.windowTitle
+  ) {
+    return { stale: true, reason: "active_window_changed" };
+  }
+  if (ids.length) {
     for (const id of ids) {
       const planned = plannedObservation?.elementsById?.get(id);
       const live = liveElements?.byId?.get(id);
       if (!live || (INTERACTIVE_ELEMENT_ACTIONS.has(step.type) && live.enabled === false)) {
         return { stale: true, reason: "target_element_disappeared" };
       }
-      if (!planned || planned.role !== live.role || (planned.name || "") !== (live.name || "")) {
+      if (
+        !matchesUniqueElement(planned, id, plannedObservation?.elementsById) ||
+        !matchesUniqueElement(planned, id, liveElements.byId)
+      ) {
         return { stale: true, reason: "element_identity_changed" };
       }
     }
@@ -492,17 +504,7 @@ function checkStepObservationStaleness(step, plannedObservation, observer) {
     frameW,
     frameH
   );
-  if (targetTiles.size === 0) {
-    if (
-      (step.type === "type" || step.type === "key") &&
-      plannedObservation?.windowTitle &&
-      liveElements?.windowTitle &&
-      plannedObservation.windowTitle !== liveElements.windowTitle
-    ) {
-      return { stale: true, reason: "active_window_changed" };
-    }
-    return { stale: false };
-  }
+  if (targetTiles.size === 0) return { stale: false };
 
   const busySet = new Set(Array.isArray(latestFrame.busyTiles) ? latestFrame.busyTiles : []);
   const changedTiles =
@@ -692,20 +694,9 @@ class DesktopActionRunner {
       scopedApp,
     });
     const captureMs = Math.max(0, Math.round(this.now() - t0));
-    const matchedSnap =
-      obs?.frame?.elementSnapshotId && typeof this.observer.elements?.getById === "function"
-        ? this.observer.elements.getById(obs.frame.elementSnapshotId)
-        : null;
-    const elementsList = Array.isArray(obs?.elements) ? obs.elements : [];
-    const elementsById =
-      matchedSnap?.byId ||
-      (elementsList.length > 0
-        ? new Map(
-            elementsList
-              .filter((e) => e && Number.isInteger(e.id) && e.id > 0)
-              .map((e) => [e.id, e])
-          )
-        : this.observer.elements?.latest?.()?.byId || null);
+    // The observer returns the elements paired with this frame. The latest
+    // snapshot may already belong to another window or helper process.
+    const elementsById = new Map((obs?.elements || []).map((el) => [el.id, el]));
 
     return {
       observation: {
@@ -1002,6 +993,8 @@ class DesktopActionRunner {
       };
 
       const executedSteps = [];
+      const previewedSteps = [];
+      let textInserted = false;
       const verdicts = [];
       let pendingApproval = null;
       let inspectCrop = null;
@@ -1066,7 +1059,7 @@ class DesktopActionRunner {
             break;
           }
 
-          if (executedSteps.length >= safeMaxSteps) {
+          if (executedSteps.length + previewedSteps.length >= safeMaxSteps) {
             terminalStatus = "step_limit_reached";
             streamAbort.abort();
             break;
@@ -1157,6 +1150,7 @@ class DesktopActionRunner {
                 resolvedFrom,
                 resolvedTo,
                 appName: activeObs?.frontmostApp || null,
+                observation: activeObs,
               });
               this.onApprovalRequested?.(pendingApproval);
             }
@@ -1181,6 +1175,7 @@ class DesktopActionRunner {
           executionMs += Math.max(0, this.now() - execStart);
 
           if (!execRes?.ok) {
+            textInserted = execRes?.textInserted === true;
             terminalStatus = execRes?.held ? "held" : "execution_failed";
             terminalReason = execRes?.reason || "execution_failed";
             streamAbort.abort();
@@ -1194,7 +1189,8 @@ class DesktopActionRunner {
             focusChangedInBatch = true;
             expectedFocusedElement = item.targetElement || null;
           }
-          executedSteps.push(item.step);
+          if (mode === "preview") previewedSteps.push(item.step);
+          else executedSteps.push(item.step);
         }
       })();
 
@@ -1312,7 +1308,12 @@ class DesktopActionRunner {
         ...(verification ? { verification } : {}),
         ...(observationId ? { observationId } : {}),
         ...(pendingApproval && Array.isArray(streamSource)
-          ? { remainingSteps: Math.max(0, streamSource.length - executedSteps.length - 1) }
+          ? {
+              remainingSteps: Math.max(
+                0,
+                streamSource.length - executedSteps.length - previewedSteps.length - 1
+              ),
+            }
           : {}),
         status: terminalStatus,
         ...(terminalReason ? { reason: terminalReason } : {}),
@@ -1321,6 +1322,8 @@ class DesktopActionRunner {
         ...(pendingApproval ? { pendingApproval } : {}),
         ...(afterAction ? { afterAction } : {}),
         executedSteps,
+        ...(mode === "preview" ? { previewedSteps } : {}),
+        ...(textInserted ? { textInserted } : {}),
         verdicts,
         telemetry: {
           captureMs: Math.round(captureMs),

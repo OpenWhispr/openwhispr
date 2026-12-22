@@ -116,6 +116,7 @@ const compileArgs = [
   "-lX11",
   "-lXext",
   "-lXtst",
+  "-ldl",
   "-lm",
 ];
 

@@ -334,7 +334,25 @@ test("DesktopModeSelector switches modes, shows macOS permission buttons, locks 
   assert.match(trigger.textContent, /Background · Notes/);
   assert.deepEqual(setModeCalls.at(-1), { mode: "background", scopedApp: "Notes" });
 
-  for (const key of ["desktopRoutineIncomplete", "desktopRoutineFailed"]) {
+  await act(async () => {
+    await modeStoreMod.setDesktopControlMode("control");
+  });
+  assert.match(trigger.textContent, /Control · Notes/);
+  assert.match(trigger.title, /Notes/);
+
+  for (const [key, reason] of [
+    ["desktopRoutineIncomplete"],
+    ["desktopRoutineFailed", "routine_storage_error"],
+    ["desktopRoutineSharingDisabled", "screen_sharing_disabled"],
+    ["desktopRoutineModeChanged", "mode_changed"],
+    ["desktopPausedForUser", "killswitch_active"],
+  ]) {
+    if (reason)
+      happyWindow.electronAPI.desktopAgent.replayRoutine = async () => ({
+        ok: false,
+        status: reason === "routine_storage_error" ? reason : "stopped",
+        reason,
+      });
     await act(async () => {
       trigger.dispatchEvent(
         new happyWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true })
@@ -344,9 +362,5 @@ test("DesktopModeSelector switches modes, shows macOS permission buttons, locks 
       happyWindow.document.body.querySelector('[data-run-routine="daily"]').click();
     });
     assert.equal(notices.at(-1), "agentWindow." + key);
-    happyWindow.electronAPI.desktopAgent.replayRoutine = async () => ({
-      ok: false,
-      status: "routine_storage_error",
-    });
   }
 });

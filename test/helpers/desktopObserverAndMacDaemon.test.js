@@ -491,3 +491,142 @@ test("fresh safe accessibility-only results release secure input without revivin
   assert.equal((await observer.getObservation()).ok, false);
   assert.equal(observer.framesHeld, true);
 });
+
+test("a restarted helper cannot pair reused frame IDs with an old process's controls or approvals", async (t) => {
+  const client = Object.assign(new EventEmitter(), {
+    isRunning: true,
+    isAvailable: () => true,
+    configure: async () => ({ ok: true }),
+    stop: async () => ({ ok: true }),
+  });
+  const observer = new DesktopObserver({ client });
+  const handlers = new Map();
+  const ipc = registerDesktopAgentIpc({
+    observer,
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+    BrowserWindowClass: { getAllWindows: () => [] },
+    warmCatalogOnStart: false,
+  });
+  t.after(() => ipc.dispose());
+  await handlers.get("desktop-agent:set-window-active")({ sender: client }, { active: true });
+  await observer.configure({ scopedApp: "Notes" });
+  const frame = {
+    frameId: "f1",
+    elementSnapshotId: "e1",
+    scopedApp: "Notes",
+    scopedPid: 11,
+    scopedProcessStart: "a",
+    jpegBase64: "old",
+    frontmostPid: 11,
+    elements: [{ id: 1, name: "draft11" }],
+  };
+  client.emit("frame", frame);
+  const old = await observer.getObservation();
+  assert.match(old.elementSummary, /draft11/);
+  assert.equal(
+    observer.leakGuard.verifyFrame({ ...frame, scopedPid: 22 }).reason,
+    "scoped_pid_changed"
+  );
+  const card = ipc.approvals.createPending({
+    step: { type: "key", key: "Enter" },
+    mode: "control",
+  });
+  client.emit("exit", { code: 1 });
+  assert.equal(ipc.approvals.size, 0);
+  assert.equal((await ipc.approvals.waitForResolution(card.approvalId)).ok, false);
+  assert.equal(observer.isGenerationCurrent(old.holdGeneration), false);
+  client.emit("frame", {
+    ...frame,
+    scopedPid: 22,
+    scopedProcessStart: "b",
+    frontmostPid: 22,
+    jpegBase64: "new",
+    elements: [{ id: 1, name: "draft22" }],
+  });
+  const fresh = await observer.getObservation();
+  assert.equal(fresh.frame.jpegBase64, "new");
+  assert.equal(fresh.frontmostPid, 22);
+  assert.match(fresh.elementSummary, /draft22/);
+  assert.doesNotMatch(fresh.elementSummary, /draft11/);
+  client.emit("frame", {
+    scopedApp: "Notes",
+    scopedPid: 22,
+    frameId: "f2",
+    elementSnapshotId: "e2",
+    jpegBase64: "later",
+  });
+  assert.equal((await observer.getObservation()).elements.length, 0);
+});
+
+test("an AX-only scope switch recovers from a missing app only on a matching safe response", async () => {
+  const client = Object.assign(new EventEmitter(), {
+    isRunning: true,
+    isAvailable: () => true,
+    configure: async () => ({ ok: true }),
+    snapshot: async () => ({ ok: false, reason: "screen_recording_permission_required" }),
+    collectElements: async () => ({ ok: false, held: true, reason: "scoped_app_not_running" }),
+  });
+  const observer = new DesktopObserver({ client });
+  const held = await observer.getObservation({ scopedApp: "Notes" });
+  assert.equal(held.held, true);
+  client.collectElements = async () => ({ ok: true, scopedApp: "Notes", elements: [] });
+  assert.equal((await observer.getObservation({ scopedApp: "Mail" })).ok, false);
+  assert.equal(observer.framesHeld, true);
+  client.collectElements = async () => ({
+    ok: true,
+    scopedApp: "Mail",
+    frontmostApp: "Mail",
+    elements: [],
+  });
+  const fresh = await observer.getObservation();
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.held, false);
+  assert.equal(observer.isGenerationCurrent(held.holdGeneration), false);
+});
+
+test("an empty snapshot reply cannot validate an earlier focused window", async () => {
+  const client = Object.assign(new EventEmitter(), {
+    isRunning: true,
+    isAvailable: () => true,
+    snapshot: async () => ({ ok: true }),
+  });
+  const observer = new DesktopObserver({ client });
+  client.emit("frame", { jpegBase64: "cached", frontmostApp: "Notes", elements: [] });
+  assert.equal((await observer.getObservation()).ok, true);
+  assert.equal((await observer.getObservation({ forceFresh: true })).ok, false);
+});
+
+test("the app picker keeps the full X11 class and never uses window titles as Windows identities", async () => {
+  const { listRunningUserApps } = require("../../src/helpers/desktop/desktopIpc");
+  const linux = await listRunningUserApps({
+    platform: "linux",
+    run: async () => "0x01 0 editor.org.example.Editor host Notes\n0x02 1 app.Editor host Other",
+  });
+  assert.deepEqual(linux, [{ name: "Editor" }, { name: "org.example.Editor" }]);
+  const windows = await listRunningUserApps({
+    platform: "win32",
+    run: async () =>
+      '"chrome.exe","22","","","","","","","Notepad tips"\n"notepad.exe","11","","","","","","","Untitled"',
+  });
+  assert.deepEqual(windows, [{ name: "chrome" }, { name: "notepad" }]);
+});
+
+test("a failed Live abort stops the unresponsive helper and invalidates its observations", async () => {
+  const client = new DesktopAgentClient({
+    platform: "macos",
+    binaryPath: "/mock/helper",
+    spawnProcess: () => createMockDaemonChild(),
+    pidTracker: { write() {}, clear() {} },
+  });
+  const observer = new DesktopObserver({ client });
+  await client.start();
+  client.emit("frame", { jpegBase64: "old", elements: [] });
+  assert.ok(observer.frames.latest());
+  client.request = async (type) => {
+    assert.equal(type, "abort_execution");
+    return { ok: false, reason: "request_timeout" };
+  };
+  assert.equal((await client.abortExecution("live_interrupted")).ok, false);
+  assert.equal(client.isRunning, false);
+  assert.equal(observer.frames.latest(), null);
+});

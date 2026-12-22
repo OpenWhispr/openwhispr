@@ -277,6 +277,7 @@ export function isVocalBackchannel(text: string): boolean {
  * or a new request. A single word is never a request on its own.
  */
 export function interruptionKind(text: string): "ignore" | "stop" | "request" {
+  if (isVoiceStopCommand(text)) return "stop";
   const words =
     text
       .normalize("NFC")
@@ -295,7 +296,7 @@ export function danglingInterruptionKind(previous: string, text: string) {
     /^\s*(?:cancel|no)[.?!…\s]*$/iu.test(text)
   )
     return "request";
-  return isVoiceStopCommand(text) || interruptionKind(text) === "stop" ? "stop" : "request";
+  return interruptionKind(text) === "stop" ? "stop" : "request";
 }
 
 const WORDS: Record<Exclude<SpokenLanguage, "hi">, ReadonlySet<string>> = {

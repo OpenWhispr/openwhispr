@@ -110,7 +110,7 @@ int main(int argc, char *argv[]) {
     HWND mainHwnd = CreateWindowExW(
         0,
         wc.lpszClassName,
-        L"OpenWhispr Win32 Fixture",
+        L"OpenWhispr Win32 Fixture - MissingFixtureApp tips",
         WS_OVERLAPPEDWINDOW,
         40,
         40,
@@ -229,6 +229,19 @@ int main(int argc, char *argv[]) {
         std::fprintf(stderr, "Missing hello handshake: %s\n", reply.c_str());
         exitCode = 1;
         goto cleanup;
+    }
+
+    // A title containing the app's exact name must not pass process selection.
+    {
+        std::string req =
+            "{\"type\":\"execute_step\",\"reqId\":\"conflict\",\"mode\":\"background\","
+            "\"scopedApp\":\"MissingFixtureApp\",\"step\":{\"type\":\"click\"}}";
+        if (!writeAllToPipe(stdinWrite, req) || !readLineWithMessagePump(stdoutRead, reply) ||
+            reply.find("scoped_app_not_running") == std::string::npos) {
+            std::fprintf(stderr, "Window title matched a process name: %s\n", reply.c_str());
+            exitCode = 1;
+            goto cleanup;
+        }
     }
 
     // 1. Background click on BUTTON child HWND triggers BN_CLICKED without foreground focus steal
@@ -362,7 +375,7 @@ cleanup:
     DestroyWindow(mainHwnd);
 
     if (exitCode == 0) {
-        std::printf("PASS: Windows desktop agent E2E fixture verified 5 background UIA/PostMessage checks\n");
+        std::printf("PASS: Windows desktop agent E2E fixture verified scoped selection and background UIA/PostMessage checks\n");
     }
     return exitCode;
 }

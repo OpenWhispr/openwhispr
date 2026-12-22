@@ -225,7 +225,9 @@ class DesktopAgentClient extends EventEmitter {
 
       child.once("error", (err) => {
         if (this._child !== child) return;
+        const wasRunning = this._running;
         this._cleanupChildState(child, `spawn_error: ${err.message}`);
+        if (wasRunning) this.emit("exit", { reason: "daemon_error" });
         completeHandshake({ ok: false, reason: "spawn_failed", message: err.message });
       });
 
@@ -419,17 +421,23 @@ class DesktopAgentClient extends EventEmitter {
     const child = this._child;
     const reply = await this.request("execute_step", payload, timeoutMs ?? 12_000 + 32 * chars);
     if (reply.reason === "request_timeout" && child && child === this._child) {
-      const aborted = await this.abortExecution("request_timeout");
-      if (!aborted.ok && child === this._child) await this.stop();
+      await this.abortExecution("request_timeout");
     }
     return reply;
   }
 
-  abortExecution(reason = "aborted") {
-    if (!this.isRunning) {
-      return Promise.resolve({ ok: true, skipped: true });
+  async abortExecution(reason = "aborted") {
+    if (!this.isRunning) return { ok: true, skipped: true };
+    const child = this._child;
+    const result = await this.request("abort_execution", { reason }, 1500);
+    if (!result.ok && child === this._child) {
+      // An unacknowledged interruption must not leave a worker typing while
+      // the next turn starts. Invalidate observations before waiting for EOF.
+      const stopping = this.stop();
+      this.emit("exit", { reason: "abort_failed" });
+      await stopping;
     }
-    return this.request("abort_execution", { reason }, 1500);
+    return result;
   }
 
   async stop() {

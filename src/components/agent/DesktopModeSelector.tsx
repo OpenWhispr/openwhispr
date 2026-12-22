@@ -65,13 +65,19 @@ export function DesktopModeSelector({
   onRoutineNotice,
 }: {
   onRoutineNotice?: (
-    notice: "agentWindow.desktopRoutineIncomplete" | "agentWindow.desktopRoutineFailed"
+    notice:
+      | "agentWindow.desktopRoutineIncomplete"
+      | "agentWindow.desktopRoutineFailed"
+      | "agentWindow.desktopRoutineSharingDisabled"
+      | "agentWindow.desktopRoutineModeChanged"
+      | "agentWindow.desktopPausedForUser"
   ) => void;
 }): ReactElement {
   const { t } = useTranslation();
   const mode = useDesktopModeStore((s) => s.mode);
   const scopedApp = useDesktopModeStore((s) => s.scopedApp);
   const hydrated = useDesktopModeStore((s) => s.hydrated);
+  const modeRevision = useDesktopModeStore((s) => s.modeRevision);
   const [open, setOpen] = useState(false);
   const [runningApps, setRunningApps] = useState<RunningAppOption[]>([]);
   const [savedRoutines, setSavedRoutines] = useState<DesktopSavedRoutine[]>([]);
@@ -89,6 +95,7 @@ export function DesktopModeSelector({
       void desktop?.resetKillswitch?.().catch(() => {});
       const result = await desktop?.replayRoutine?.({
         idOrName: id,
+        modeRevision,
         mode,
         ...(scopedApp ? { scopedApp } : {}),
       });
@@ -99,7 +106,15 @@ export function DesktopModeSelector({
         if (resolution?.status === "cancelled") return;
         if (!resolution?.ok) return failed();
         if (result.remainingSteps) onRoutineNotice?.("agentWindow.desktopRoutineIncomplete");
-      } else if (!result?.ok && result?.status !== "stopped" && result?.status !== "aborted") {
+      } else if (result?.status === "stopped") {
+        if (result.reason === "screen_sharing_disabled")
+          onRoutineNotice?.("agentWindow.desktopRoutineSharingDisabled");
+        else if (result.reason === "mode_changed")
+          onRoutineNotice?.("agentWindow.desktopRoutineModeChanged");
+        else if (result.reason === "killswitch_active")
+          onRoutineNotice?.("agentWindow.desktopPausedForUser");
+        else failed();
+      } else if (!result?.ok && result?.status !== "aborted") {
         failed();
       }
     } catch {
@@ -176,12 +191,10 @@ export function DesktopModeSelector({
   }, [mode, refreshMenuContext]);
 
   const activeLabel = t(`agentWindow.desktopModes.${mode}.label`);
-  const chipLabel =
-    mode === "background" && scopedApp ? `${activeLabel} · ${scopedApp}` : activeLabel;
-  const chipTitle =
-    mode === "background" && scopedApp
-      ? `${t(`agentWindow.desktopModes.${mode}.description`)} (${t("agentWindow.desktopModes.scopedTo", { app: scopedApp })})`
-      : t(`agentWindow.desktopModes.${mode}.description`);
+  const chipLabel = scopedApp ? `${activeLabel} · ${scopedApp}` : activeLabel;
+  const chipTitle = scopedApp
+    ? `${t(`agentWindow.desktopModes.${mode}.description`)} (${t("agentWindow.desktopModes.scopedTo", { app: scopedApp })})`
+    : t(`agentWindow.desktopModes.${mode}.description`);
   const needsPermission =
     isMac && mode !== "assist" && (missingAccessibility || missingScreenRecording);
   const showTargetApps = mode === "background" || Boolean(scopedApp);
@@ -212,7 +225,7 @@ export function DesktopModeSelector({
           mode === "preview" && "border-default text-primary"
         )}
       >
-        <ModeIcon mode={mode} size={12} />
+        {scopedApp ? <Lock size={12} className="shrink-0" /> : <ModeIcon mode={mode} size={12} />}
         <span className="min-w-0 max-w-28 truncate font-medium">{chipLabel}</span>
         {needsPermission && (
           <AlertTriangle
@@ -311,7 +324,7 @@ export function DesktopModeSelector({
             </DropdownMenuLabel>
             <DropdownMenuItem
               data-desktop-scope-option=""
-              onSelect={() => void setDesktopControlMode("background", null)}
+              onSelect={() => void setDesktopControlMode(mode, null)}
               className="flex items-center justify-between gap-2 py-1.5 text-xs"
             >
               <span className="truncate text-secondary">
@@ -328,7 +341,7 @@ export function DesktopModeSelector({
                 <DropdownMenuItem
                   key={app.bundleId || app.name}
                   data-desktop-scope-option={app.name}
-                  onSelect={() => void setDesktopControlMode("background", app.name)}
+                  onSelect={() => void setDesktopControlMode(mode, app.name)}
                   className="flex items-center justify-between gap-2 py-1.5 text-xs"
                 >
                   <span dir="auto" className="truncate font-medium text-primary">
@@ -403,7 +416,7 @@ export function DesktopModeSelector({
                         onClick={(e) => {
                           e.stopPropagation();
                           void window.electronAPI?.desktopAgent
-                            ?.deleteRoutine?.({ id: routine.id })
+                            ?.deleteRoutine?.({ id: routine.id, modeRevision })
                             .then((res) => {
                               if (res?.ok) {
                                 setSavedRoutines((prev) => prev.filter((r) => r.id !== routine.id));

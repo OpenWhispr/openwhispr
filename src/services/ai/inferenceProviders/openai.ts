@@ -190,6 +190,7 @@ export const openaiProvider: InferenceProvider = {
         ? await ctx.getApiKey(isCustomProvider ? "custom" : isOpenRouter ? "openrouter" : "openai")
         : "");
 
+    if (isRequestCancelled(config.requestId)) throw requestCancelledError();
     logger.logReasoning("OPENAI_API_KEY", {
       hasApiKey: !!apiKey,
       keyLength: apiKey?.length || 0,
@@ -286,6 +287,7 @@ export const openaiProvider: InferenceProvider = {
       let modelNotFound: Error | null = null;
 
       for (const [index, { url: endpoint, type, base }] of endpointCandidates.entries()) {
+        if (isRequestCancelled(config.requestId)) throw requestCancelledError();
         const nextBase = endpointCandidates[index + 1]?.base;
         const switchesBase = nextBase !== undefined && nextBase !== base;
         const controller = new AbortController();

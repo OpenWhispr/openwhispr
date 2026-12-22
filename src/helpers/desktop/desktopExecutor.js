@@ -40,8 +40,63 @@ function summarizeDesktopStep(step, resolvedElement = null) {
   }
 }
 
-function elementIdentityMatches(pinned, live) {
-  return pinned.role === live.role && (pinned.name || "") === (live.name || "");
+const IDENTITY_FIELDS = [
+  "role",
+  "subrole",
+  "name",
+  "placeholder",
+  "description",
+  "nativeId",
+  "containerName",
+  "layer",
+];
+
+function elementIdentity(element) {
+  return Object.fromEntries(IDENTITY_FIELDS.map((key) => [key, element[key] || ""]));
+}
+
+// Numeric IDs are local to a snapshot. A duplicate label can't distinguish a reordered list.
+function matchesUniqueElement(pinned, id, elements) {
+  if (!pinned?.role || !elements?.get(id)) return false;
+  if (!pinned.name && !pinned.placeholder && !pinned.description && !pinned.nativeId) return false;
+  const matches = (el) => IDENTITY_FIELDS.every((key) => (pinned[key] || "") === (el[key] || ""));
+  if (!matches(elements.get(id))) return false;
+  for (const [otherId, el] of elements) {
+    if (otherId !== id && matches(el)) return false;
+  }
+  return true;
+}
+
+function approvalTarget(active) {
+  if (!active?.frontmostApp || !active.windowTitle) return null;
+  const focusedElementId = active.focusedElementId ?? null;
+  const elements = active.elementsById || active.byId;
+  const focused = elements?.get(focusedElementId);
+  if (focusedElementId && !matchesUniqueElement(focused, focusedElementId, elements)) return null;
+  return {
+    frontmostApp: active.frontmostApp,
+    frontmostPid: active.frontmostPid ?? null,
+    frontmostBundleId: active.frontmostBundleId ?? null,
+    windowTitle: active.windowTitle,
+    focusedElementId,
+    focused: focused ? elementIdentity(focused) : null,
+  };
+}
+
+function approvalTargetMatches(target, current, step) {
+  if (
+    !target ||
+    !current ||
+    target.frontmostApp !== current.frontmostApp ||
+    target.frontmostPid !== (current.frontmostPid ?? null) ||
+    target.frontmostBundleId !== (current.frontmostBundleId ?? null) ||
+    target.windowTitle !== current.windowTitle ||
+    target.focusedElementId !== (current.focusedElementId ?? null)
+  )
+    return false;
+  if (!target.focused) return step.type !== "key" && (step.type !== "type" || !!step.elementId);
+  const elements = current.byId || new Map(current.elements?.map((el) => [el.id, el]));
+  return matchesUniqueElement(target.focused, target.focusedElementId, elements);
 }
 
 /**
@@ -136,20 +191,18 @@ class DesktopExecutor extends EventEmitter {
     return { ok: true };
   }
 
-  _lookupElement(elementId) {
-    if (typeof elementId !== "number") return null;
-    const latest = this.observer?.elements?.latest();
-    return latest?.byId?.get(elementId) || null;
-  }
-
   _resolvePointOrElement(pointOrStep, requireEnabled = false, pinnedElement = null) {
     if (!pointOrStep || typeof pointOrStep !== "object") {
       return { ok: true, element: null };
     }
     if (typeof pointOrStep.elementId === "number") {
-      const found = this._lookupElement(pointOrStep.elementId);
+      const elements = this.observer?.elements?.latest()?.byId;
+      const found = elements?.get(pointOrStep.elementId);
       if (found) {
-        if (pinnedElement && !elementIdentityMatches(pinnedElement, found)) {
+        if (
+          pinnedElement &&
+          !matchesUniqueElement(pinnedElement, pointOrStep.elementId, elements)
+        ) {
           return {
             ok: false,
             reason: "element_identity_changed",
@@ -397,8 +450,8 @@ class DesktopApprovalLedger {
     if (!set) {
       // A card can be resolved while the original IPC call is still returning.
       // Retain only the outcome for late subscribers, never step or screen data.
-      const { status, reason, ok } = resolution;
-      this._resolutions.set(approvalId, { approvalId, status, reason, ok });
+      const { status, reason, ok, preview, textInserted } = resolution;
+      this._resolutions.set(approvalId, { approvalId, status, reason, ok, preview, textInserted });
       if (this._resolutions.size > 32)
         this._resolutions.delete(this._resolutions.keys().next().value);
       return;
@@ -443,6 +496,7 @@ class DesktopApprovalLedger {
     resolvedFrom = null,
     resolvedTo = null,
     appName = null,
+    observation = this.observer?.elements?.latest(),
   }) {
     const currentNow = this.now();
     this._pruneExpired(currentNow);
@@ -454,17 +508,8 @@ class DesktopApprovalLedger {
         : (this.observer?.holdGeneration ?? 0);
 
     const summary = summarizeDesktopStep(step, resolvedElement);
-    const active = this.observer?.elements?.latest();
     const record = {
-      target:
-        step.type !== "open" && active
-          ? {
-              frontmostApp: active.frontmostApp,
-              frontmostPid: active.frontmostPid,
-              frontmostBundleId: active.frontmostBundleId,
-              windowTitle: active.windowTitle,
-            }
-          : null,
+      target: step.type === "open" ? null : approvalTarget(observation),
       approvalId,
       step,
       verdict,
@@ -640,28 +685,35 @@ class DesktopApprovalLedger {
       return { ok: false, reason: "password_hold_generation_changed" };
     }
 
-    const active = this.observer?.elements?.latest();
-    if (
-      record.target &&
-      Object.entries(record.target).some(([key, value]) => value && active?.[key] !== value)
-    ) {
-      this._deleteEntry(approvalId);
-      this._notifyResolution(approvalId, {
-        approvalId,
-        status: "failed",
-        ok: false,
-        reason: "active_window_changed",
-      });
-      return { ok: false, reason: "active_window_changed" };
+    // Consume before the asynchronous refresh. Stop, cancellation and mode changes
+    // can revoke this confirmation while the helper is answering.
+    this._deleteEntry(approvalId);
+    this._confirming.add(approvalId);
+    this.executor?.clearHumanTakeover?.();
+    if (record.step.type !== "open" && record.mode !== "preview") {
+      const fresh =
+        record.target && this.executor.canStreamScreen?.() !== false
+          ? await this.observer
+              .getObservation?.({ forceFresh: true, scopedApp: record.scopedApp })
+              .catch(() => null)
+          : null;
+      if (!this._confirming.has(approvalId)) return { ok: false, reason: "aborted" };
+      if (
+        !fresh?.ok ||
+        fresh.held ||
+        this.executor.canStreamScreen?.() === false ||
+        this.now() >= record.expiresAt ||
+        !approvalTargetMatches(record.target, fresh, record.step) ||
+        !approvalTargetMatches(record.target, this.observer.elements.latest(), record.step)
+      ) {
+        this._confirming.delete(approvalId);
+        const reason =
+          this.now() >= record.expiresAt ? "approval_expired" : "active_window_changed";
+        this._notifyResolution(approvalId, { approvalId, status: "failed", ok: false, reason });
+        return { ok: false, reason };
+      }
     }
 
-    // A verified physical click on Approve clears any prior manual-input pause latch.
-    this.executor?.clearHumanTakeover?.();
-
-    // Single-use token consumption BEFORE executing the underlying step
-    this._deleteEntry(approvalId);
-
-    this._confirming.add(approvalId);
     const execResult = await this.executor
       .executeStep(record.step, {
         mode: record.mode,
@@ -676,23 +728,27 @@ class DesktopApprovalLedger {
       .catch(() => ({ ok: false, reason: "execution_failed" }));
 
     if (!this._confirming.delete(approvalId)) return { ok: false, reason: "aborted" };
+    const preview = record.mode === "preview" || Boolean(execResult.preview);
     this._notifyResolution(approvalId, {
       approvalId,
       status: execResult.ok ? "approved" : "failed",
       ok: Boolean(execResult.ok),
       reason: execResult.reason || null,
+      preview,
+      textInserted: execResult.textInserted,
       result: execResult,
     });
 
     return {
       ...execResult,
+      ...(preview ? { preview } : {}),
       approvalId,
       approved: true,
     };
   }
 
   cancel(approvalId) {
-    const existed = Boolean(this._deleteEntry(approvalId));
+    const existed = Boolean(this._deleteEntry(approvalId)) || this._confirming.delete(approvalId);
     if (existed) {
       this._notifyResolution(approvalId, {
         approvalId,
@@ -724,6 +780,8 @@ module.exports = {
   MIN_APPROVAL_DWELL_MS,
   SYNTHETIC_APPROVAL_COOLDOWN_MS,
   summarizeDesktopStep,
+  elementIdentity,
+  matchesUniqueElement,
   DesktopExecutor,
   DesktopApprovalLedger,
 };

@@ -3369,6 +3369,9 @@ test("screen context pre-uploads in parallel, sends screenContextId, and falls b
     return new Response("{}", { status: 200 });
   });
 
+  target.windowManager.setScreenContextProtection = () => {};
+  t.mock.method(screenContextCapture, "getAccessResult", () => ({ supported: true }));
+  await invoke("screen-context-set-enabled", true);
   const capturing = invoke("capture-screen-context", { preuploadCloud: true });
   targetReady.resolve();
   const captured = await capturing;
@@ -3418,4 +3421,26 @@ test("screen context pre-uploads in parallel, sends screenContextId, and falls b
   assert.equal(streamReqs[2].body.screenContext.data, captured.data);
   assert.equal(chunks[0][0], "cloud-agent-stream-chunk");
   assert.equal(chunks[0][1].chunk.text, "Fallback reply");
+
+  for (const change of ["provider", "consent"]) {
+    const count = requests.length;
+    const pending = invoke("capture-screen-context", { preuploadCloud: true });
+    if (change === "provider") eventHandlers.get("screen-context-invalidate")({ sender });
+    else await invoke("screen-context-set-enabled", false);
+    assert.equal(await pending, null);
+    await new Promise(setImmediate);
+    assert.equal(requests.length, count);
+  }
+  const count = requests.length;
+  await eventHandlers.get("cloud-agent-stream-start")({ sender }, "revoked", [], {
+    screenContext: captured,
+  });
+  assert.equal(requests.length, count);
+  await eventHandlers.get("cloud-agent-stream-start")({ sender }, "manual", [], {
+    screenContext: { ...captured, manual: true },
+  });
+  assert.deepEqual(requests.at(-1).body.screenContext, {
+    mediaType: captured.mediaType,
+    data: captured.data,
+  });
 });

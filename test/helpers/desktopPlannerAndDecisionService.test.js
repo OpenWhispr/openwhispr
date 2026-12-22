@@ -327,7 +327,16 @@ test("Pixel-staleness guard ignores busy-region background churn while catching 
       isAvailable: () => true,
       isRunning: true,
       on: () => {},
-      snapshot: async () => ({ ok: true, frame: null }),
+      snapshot: async () => ({
+        ok: true,
+        frame: {
+          ...observer.frames.latest(),
+          maskingAvailable: true,
+          frameId: "refresh-" + ++obsClock,
+          capturedAt: obsClock,
+          elements: [],
+        },
+      }),
     },
   });
   const baseLuma = makeFakeLuma(100);
@@ -473,10 +482,18 @@ test("registerDesktopAgentIpc run-plan + inspect-region and desktop_action tool 
       isRunning: true,
       on: () => {},
       stop: async () => ({ ok: true }),
-      snapshot: async () => ({ ok: true, frame: null }),
+      snapshot: async () => ({
+        ok: true,
+        frame: {
+          ...notesFrame,
+          frameId: "refresh-" + ++refresh,
+          elementSnapshotId: "notes-" + refresh,
+        },
+      }),
     },
   });
-  observer._ingestFrame({
+  let refresh = 0;
+  const notesFrame = {
     type: "frame",
     frameId: "f1",
     elementSnapshotId: "e1",
@@ -498,7 +515,8 @@ test("registerDesktopAgentIpc run-plan + inspect-region and desktop_action tool 
         bounds: { x: 520, y: 410, width: 110, height: 32 },
       },
     ],
-  });
+  };
+  observer._ingestFrame(notesFrame);
 
   const approvals = new DesktopApprovalLedger({
     executor: { executeStep: async () => ({ ok: true }) },

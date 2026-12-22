@@ -53,7 +53,7 @@ test("over a reply, one word is a backchannel or a stop, never a request", () =>
   assert.equal(interruptionKind("okay"), "ignore");
   assert.equal(interruptionKind("Uh-huh."), "ignore");
   assert.equal(interruptionKind("Mm-hmm"), "ignore");
-  assert.equal(interruptionKind("Tais-toi !"), "request");
+  assert.equal(interruptionKind("Tais-toi !"), "stop");
   assert.equal(interruptionKind("Stop."), "stop");
   assert.equal(interruptionKind("Arrête !"), "stop");
   assert.equal(interruptionKind("रुको"), "stop");

@@ -15,7 +15,11 @@ import {
 } from "../../models/ModelRegistry";
 import { providerSupportsImages } from "../../services/ai/inferenceProviders";
 import { getSettings, selectCalendarConnected, useSettingsStore } from "../../stores/settingsStore";
-import type { InferenceMode } from "../../types/electron";
+import {
+  agentScreenRoute,
+  currentAgentAttachment,
+  subscribeScreenRouteChange,
+} from "../../helpers/agentScreenContext";
 import {
   resolveChatStreamingInference,
   resolveDictationAgentVisionInference,
@@ -572,7 +576,9 @@ export function createChatTurnEngine(
     const speech = options?.voice?.speech;
     let speechOutcome: TurnSpeechOutcome = "stopped";
     const turnOptions = getOptions();
+    const desktopMode = useDesktopModeStore.getState();
     const routeScope = turnOptions.inferenceScope ?? "chatIntelligence";
+    const screenRoute = routeScope === "dictationAgent" ? agentScreenRoute() : null;
     const sameRoute = captureInferenceOwner(routeScope);
     const sendNumber = ++latestSend;
     const stopsAtStart = stops;
@@ -657,6 +663,7 @@ export function createChatTurnEngine(
     const offRouteChange = subscribeInferenceRouteChange(() => {
       if (current === control && !sameRoute()) cancel({ explicit: false });
     }, routeScope);
+    let offScreenChange: (() => void) | undefined;
     const isCurrent = (): boolean => current === control && ownerCurrent();
     const cancelled = (): boolean => control.controller.signal.aborted || !ownerCurrent();
     const setMessages: ChatTurnSink["setMessages"] = (update) => {
@@ -743,6 +750,7 @@ export function createChatTurnEngine(
       throw error;
     } finally {
       speech?.onEnd(speechOutcome);
+      offScreenChange?.();
       offRouteChange();
       toolScope.abort();
       flushPendingContent();
@@ -780,14 +788,17 @@ export function createChatTurnEngine(
       }
       const currentOpenNote = turnOptions.openNote;
       const settings = getSettings();
+      const eligibleAttachment = screenRoute
+        ? currentAgentAttachment(options?.attachment, screenRoute)
+        : options?.attachment;
       const { config: llmConfig, attachScreenContext } = resolveChatStreamingInference(settings, {
         inferenceScope,
-        hasScreenContext: !!options?.attachment,
+        hasScreenContext: !!eligibleAttachment,
         isProviderImageWired: providerSupportsImages,
       });
       const requestedAttachment =
         attachScreenContext && isScreenContextAllowed(usePolicyStore.getState())
-          ? (options?.attachment ?? null)
+          ? (eligibleAttachment ?? null)
           : null;
       const llmMode = llmConfig.mode || "openwhispr";
       const policyState = usePolicyStore.getState();
@@ -898,36 +909,23 @@ export function createChatTurnEngine(
       // A separate vision model takes the agent's screenshots, so on-demand looks route
       // through it (never the chat model or Cloud unless Cloud is the chosen vision target).
       const visionOverride =
-        llmConfig.scope === "dictationAgent"
+        llmConfig.scope === "dictationAgent" || llmConfig.scope === "dictationAgentVision"
           ? resolveDictationAgentVisionInference(settings, { isSignedIn: !!settings.isSignedIn })
           : null;
       const visionModelSet = Boolean(visionOverride?.active);
       const visionOverrideIsCloud = visionModelSet && visionOverride?.mode === "openwhispr";
-      // Re-resolve the destination at delivery. A stale tool registration must not send
-      // a capture after the user switches vision providers or revokes screen access.
+      // A promoted vision turn and a later crop must still have the destination
+      // selected at request time, including its custom endpoint.
       const canShareScreen = () => {
-        const current = getSettings();
-        const state = usePolicyStore.getState();
-        if (!current.voiceAgentScreenContext || !isScreenContextAllowed(state)) return false;
-        if (!visionOverride) return true;
-        const target = resolveDictationAgentVisionInference(current, {
-          isSignedIn: !!current.isSignedIn,
-        });
-        if (!target.active) return !visionModelSet;
+        if (!screenRoute?.automatic || cancelled()) return false;
+        const current = agentScreenRoute();
         return (
-          visionModelSet &&
-          target.mode === visionOverride.mode &&
-          target.model === visionOverride.model &&
-          target.config.provider === visionOverride.config.provider &&
-          target.config.baseUrl === visionOverride.config.baseUrl &&
-          (visionOverrideIsCloud
-            ? !!current.isSignedIn
-            : providerSupportsImages(target.config.provider)) &&
-          isLlmSelectionAllowed(state, {
-            mode: target.mode as InferenceMode,
-            provider: target.config.provider,
-            model: target.model,
-          })
+          current.automatic &&
+          current.key === screenRoute.key &&
+          (!visionModelSet ||
+            (visionOverrideIsCloud
+              ? !!getSettings().isSignedIn
+              : providerSupportsImages(visionOverride?.config.provider)))
         );
       };
       const canAttachVision =
@@ -975,7 +973,7 @@ export function createChatTurnEngine(
         inferenceScope === "dictationAgent" &&
         isDesktopControlAllowed(policy) &&
         canShareScreen() &&
-        useDesktopModeStore.getState().mode !== "assist" &&
+        desktopMode.mode !== "assist" &&
         hasDesktopActionBridge;
       const calendarConnected = selectCalendarConnected(settings);
       const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
@@ -1129,6 +1127,7 @@ export function createChatTurnEngine(
         ) {
           const desktopSession: { observationId?: string } = {};
           const desktopOptions = {
+            desktopMode,
             desktopSession,
             isAllowed: () => isDesktopControlAllowed(usePolicyStore.getState()),
             canSendScreenImage: canShareScreen,
@@ -1193,7 +1192,7 @@ export function createChatTurnEngine(
               desktopControl: {
                 allowed: isDesktopControlAllowed(policy),
                 blockedByOrg: isDesktopControlBlockedByOrg(policy),
-                modeOff: useDesktopModeStore.getState().mode === "assist",
+                modeOff: desktopMode.mode === "assist",
                 where: t("agentWindow.desktopModes.menuTitle"),
               },
             }
@@ -1431,15 +1430,35 @@ export function createChatTurnEngine(
           : message
       );
 
-      // A screenshot the resolver kept rides on the first request of the
-      // command it came with, so the answer needs no extra model calls: BYOK
-      // models get it as an image part, the cloud agent as a dedicated field
-      // the server vision-routes. A dropped one costs nothing but the image —
-      // the command still runs.
+      // Subsequent steps resend the prompt and may contain prior screen results.
+      // Cancel at revocation, including during provider setup and retries.
+      if (
+        screenRoute &&
+        (requestedAttachment || desktopControlActive || lookAtScreen || interactions?.screenAccess)
+      ) {
+        const invalidate = () => {
+          if (current === control) cancel({ explicit: false });
+        };
+        offScreenChange = subscribeScreenRouteChange(invalidate, {
+          manual:
+            !desktopControlActive &&
+            !lookAtScreen &&
+            (!requestedAttachment || requestedAttachment.manual),
+        });
+        if (requestedAttachment && !currentAgentAttachment(requestedAttachment, screenRoute)) {
+          invalidate();
+          return;
+        }
+      }
+      // BYOK receives an image part. Cloud routes the dedicated field to vision.
       const attachment = requestedAttachment && !isCloudAgent ? requestedAttachment : null;
       const cloudScreenContext =
         requestedAttachment && isCloudAgent
-          ? { data: requestedAttachment.image, mediaType: requestedAttachment.mediaType }
+          ? {
+              data: requestedAttachment.image,
+              mediaType: requestedAttachment.mediaType,
+              ...(!screenRoute || requestedAttachment.manual ? { manual: true } : {}),
+            }
           : null;
       let textOnlySystemPrompt = systemPrompt;
       if (requestedAttachment) {
@@ -1898,6 +1917,7 @@ export function createChatTurnEngine(
               stepImages,
               allowStepImages: () =>
                 isScreenContextAllowed(usePolicyStore.getState()) &&
+                (!screenRoute || screenRoute.key === agentScreenRoute().key) &&
                 (!(lookAtScreen || desktopControlActive) || canShareScreen()),
               isUnbackedClaim: isUnbacked,
             },

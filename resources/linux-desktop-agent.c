@@ -7,6 +7,7 @@
 
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
@@ -71,6 +72,7 @@ static volatile sig_atomic_t g_running = 1;
 static volatile int g_last_x11_error = 0;
 static unsigned int g_held_mouse_btn = 0;
 static pid_t g_parent_pid = 0;
+static bool g_input_monitor_ready = false;
 
 static void handle_signal(int sig) {
     (void)sig;
@@ -747,6 +749,7 @@ typedef struct {
     int focused_id;
     bool focused_is_password;
     bool atspi_ready;
+    bool masking_available;
     LinuxUiElement elements[MAX_ELEMENTS];
     int element_count;
     PixelRect password_rects[MAX_PASSWORD_RECTS];
@@ -1056,6 +1059,7 @@ static void walk_atspi_node(
 ) {
     if (!node || depth > MAX_WALK_DEPTH || *visited >= MAX_APP_VISITED_NODES ||
         snap->unbounded_password) {
+        snap->masking_available = false;
         return;
     }
     (*visited)++;
@@ -1063,11 +1067,13 @@ static void walk_atspi_node(
     GError *err = NULL;
     AtspiRole role = atspi_accessible_get_role(node, &err);
     if (err) {
+        snap->masking_available = false;
         g_error_free(err);
         return;
     }
 
     AtspiStateSet *states = atspi_accessible_get_state_set(node);
+    if (!states) snap->masking_available = false;
     bool is_showing = states ? atspi_state_set_contains(states, ATSPI_STATE_SHOWING) : false;
     bool is_enabled = states ? atspi_state_set_contains(states, ATSPI_STATE_ENABLED) : true;
     bool is_focused = states ? atspi_state_set_contains(states, ATSPI_STATE_FOCUSED) : false;
@@ -1090,20 +1096,9 @@ static void walk_atspi_node(
     }
 
     if (role == ATSPI_ROLE_PASSWORD_TEXT) {
-        if (is_focused) {
-            snap->focused_is_password = true;
+        if (is_focused) snap->focused_is_password = true;
+        if (is_focused || is_showing) {
             if (has_bounds && snap->password_count < MAX_PASSWORD_RECTS) {
-                snap->password_rects[snap->password_count++] = (PixelRect){
-                    rc.x - PASSWORD_PAD_PX,
-                    rc.y - PASSWORD_PAD_PX,
-                    rc.width + PASSWORD_PAD_PX * 2,
-                    rc.height + PASSWORD_PAD_PX * 2,
-                };
-            } else {
-                snap->unbounded_password = true;
-            }
-        } else if (is_showing && has_bounds) {
-            if (snap->password_count < MAX_PASSWORD_RECTS) {
                 snap->password_rects[snap->password_count++] = (PixelRect){
                     rc.x - PASSWORD_PAD_PX,
                     rc.y - PASSWORD_PAD_PX,
@@ -1166,13 +1161,23 @@ static void walk_atspi_node(
         }
     }
 
-    gint child_count = atspi_accessible_get_child_count(node, NULL);
-    for (gint i = 0; i < child_count && *visited < MAX_APP_VISITED_NODES &&
-                     !snap->unbounded_password; ++i) {
+    gint child_count = atspi_accessible_get_child_count(node, &err);
+    if (err) {
+        g_error_free(err);
+        snap->masking_available = false;
+        return;
+    }
+    for (gint i = 0; i < child_count && !snap->unbounded_password; ++i) {
+        if (*visited >= MAX_APP_VISITED_NODES) {
+            snap->masking_available = false;
+            break;
+        }
         AtspiAccessible *child = atspi_accessible_get_child_at_index(node, i, NULL);
         if (child) {
             walk_atspi_node(child, depth + 1, visited, collect_interactive, snap);
             g_object_unref(child);
+        } else {
+            snap->masking_available = false;
         }
     }
 }
@@ -1271,11 +1276,15 @@ static void collect_linux_snapshot(
     snap->atspi_ready = true;
 
     gint app_count = atspi_accessible_get_child_count(desktop, NULL);
-    bool matched_interactive_app = false;
+    bool scanned_target = false;
+    snap->masking_available = app_count > 0;
 
     for (gint i = 0; i < app_count && !snap->unbounded_password; ++i) {
         AtspiAccessible *app = atspi_accessible_get_child_at_index(desktop, i, NULL);
-        if (!app) continue;
+        if (!app) {
+            snap->masking_available = false;
+            continue;
+        }
         guint app_pid = atspi_accessible_get_process_id(app, NULL);
         bool is_own_app = (scoped_pid <= 0 && is_own_openwhispr_pid(NULL, None, (pid_t)app_pid));
         bool pid_matches = (!is_own_app && target_pid > 0 && (pid_t)app_pid == target_pid);
@@ -1288,11 +1297,11 @@ static void collect_linux_snapshot(
         if (scoped_pid <= 0 || pid_matches) {
             int visited = 0;
             walk_atspi_node(app, 0, &visited, want_elements, snap);
-            if (want_elements) matched_interactive_app = true;
+            if ((pid_matches || active_fallback) && visited > 1) scanned_target = true;
         }
         g_object_unref(app);
     }
-    (void)matched_interactive_app;
+    if (!scanned_target) snap->masking_available = false;
     g_object_unref(desktop);
 #else
     (void)include_elements;
@@ -1453,34 +1462,61 @@ static bool find_window_client_pid(Display *dpy, Window win, int depth, pid_t *p
     return found;
 }
 
-static bool window_matches_scoped_app(Display *dpy, Window win, const char *scoped_app, pid_t *pid_out) {
-    if (pid_out) *pid_out = 0;
-    if (!dpy || win == None || !scoped_app || !scoped_app[0]) return false;
+static bool window_matches_scoped_app(
+    Display *dpy, Window win, const char *scope, pid_t *pid_out, Window *client_out
+) {
+    Window client = None;
+    pid_t pid = 0;
+    if (!scope || !*scope || !find_window_client_pid(dpy, win, 0, &pid, &client) || pid <= 0) return false;
 
-    pid_t win_pid = 0;
-    Window client_win = win;
-    if (!find_window_client_pid(dpy, win, 0, &win_pid, &client_win) || win_pid <= 0) {
-        return false;
+    char comm[128] = {0}, wm_class[256] = {0};
+    read_proc_comm(pid, comm, sizeof(comm));
+    read_x11_wm_class(dpy, client, wm_class, sizeof(wm_class));
+    if (strcasecmp(comm, scope) && strcasecmp(wm_class, scope)) return false;
+    *pid_out = pid;
+    if (client_out) *client_out = client;
+    return true;
+}
+
+typedef struct {
+    Window clients[MAX_SCOPED_RECTS];
+    int count;
+} ScopedWindows;
+
+/* Share the exact same process pin across AT-SPI-only and pixel observations. */
+static const char *resolve_scoped_windows(
+    Display *dpy, const char *scope, pid_t *pid, char *start, size_t cap, ScopedWindows *windows
+) {
+    Window root, parent, *children = NULL;
+    unsigned int count = 0;
+    if (!XQueryTree(dpy, DefaultRootWindow(dpy), &root, &parent, &children, &count) || !children) {
+        return "scoped_app_not_running";
     }
-    if (pid_out) *pid_out = win_pid;
-
-    char comm[128] = {0};
-    read_proc_comm(win_pid, comm, sizeof(comm));
-    if (comm[0] && strcasestr(comm, scoped_app) != NULL) {
-        return true;
-    }
-
-    XClassHint ch = {NULL, NULL};
-    bool matched = false;
-    if (XGetClassHint(dpy, client_win, &ch)) {
-        if ((ch.res_name && strcasestr(ch.res_name, scoped_app) != NULL) ||
-            (ch.res_class && strcasestr(ch.res_class, scoped_app) != NULL)) {
-            matched = true;
+    pid_t matched = *pid;
+    const char *error = NULL;
+    for (unsigned int i = 0; i < count; ++i) {
+        Window client = None;
+        pid_t candidate = 0;
+        XWindowAttributes attr;
+        if (!window_matches_scoped_app(dpy, children[i], scope, &candidate, &client) ||
+            !XGetWindowAttributes(dpy, client, &attr) || attr.map_state != IsViewable ||
+            attr.class != InputOutput || attr.width <= 1 || attr.height <= 1) continue;
+        if (*pid && candidate != *pid) continue;
+        if (matched && candidate != matched) {
+            error = "scoped_app_ambiguous";
+            break;
         }
-        if (ch.res_name) XFree(ch.res_name);
-        if (ch.res_class) XFree(ch.res_class);
+        matched = candidate;
+        if (windows->count < MAX_SCOPED_RECTS) windows->clients[windows->count++] = client;
     }
-    return matched;
+    XFree(children);
+    if (error) return error;
+    char current[64] = {0};
+    if (!windows->count || !read_proc_starttime(matched, current, sizeof(current))) return "scoped_app_not_running";
+    if (*start && strcmp(start, current)) return "scoped_pid_reused";
+    *pid = matched;
+    snprintf(start, cap, "%s", current);
+    return NULL;
 }
 
 static bool intersect_rect(PixelRect a, PixelRect b, PixelRect *out) {
@@ -1493,10 +1529,66 @@ static bool intersect_rect(PixelRect a, PixelRect b, PixelRect *out) {
     return true;
 }
 
-/*
- * App-scoped capture over solid black with XQueryTree stacking occlusion masking
- * and /proc/<pid>/stat field 22 starttime TOCTOU verification.
- */
+/* Only read a redirected client pixmap. Root pixels and XGetImage(window)
+ * can both include pixels owned by other clients when a window is obscured. */
+typedef Pixmap (*NameWindowPixmap)(Display *, Window);
+
+static NameWindowPixmap load_window_pixmap(Display *dpy) {
+    static void *library;
+    if (!library) library = dlopen("libXcomposite.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!library) return NULL;
+    Status (*query_version)(Display *, int *, int *) = dlsym(library, "XCompositeQueryVersion");
+    int major = 0, minor = 0;
+    if (!query_version || !query_version(dpy, &major, &minor) || (major == 0 && minor < 2)) return NULL;
+    return dlsym(library, "XCompositeNameWindowPixmap");
+}
+
+static bool capture_client_pixmap(
+    Display *dpy, NameWindowPixmap name_pixmap, Window client, pid_t pid,
+    RgbImage *image, PixelRect *bounds
+) {
+    XWindowAttributes attr;
+    Window child;
+    int x, y;
+    pid_t owner = 0;
+    if (!XGetWindowAttributes(dpy, client, &attr) || attr.map_state != IsViewable ||
+        !XTranslateCoordinates(dpy, client, DefaultRootWindow(dpy), 0, 0, &x, &y, &child) ||
+        !read_x11_window_pid(dpy, client, &owner) || owner != pid) return false;
+    PixelRect rect = {x, y, attr.width, attr.height};
+    PixelRect screen = {0, 0, image->width, image->height};
+    if (!intersect_rect(rect, screen, bounds)) return true;
+
+    g_last_x11_error = 0;
+    Pixmap pixmap = name_pixmap(dpy, client);
+    XSync(dpy, False);
+    if (pixmap == None || g_last_x11_error) return false;
+    XImage *pixels = XGetImage(dpy, pixmap, bounds->x - x + attr.border_width,
+                               bounds->y - y + attr.border_width, bounds->width,
+                               bounds->height, AllPlanes, ZPixmap);
+    XFreePixmap(dpy, pixmap);
+    if (!pixels) return false;
+    XWindowAttributes after;
+    int post_x, post_y;
+    bool stable = !g_last_x11_error && read_x11_window_pid(dpy, client, &owner) && owner == pid &&
+        XGetWindowAttributes(dpy, client, &after) && after.map_state == IsViewable &&
+        attr.width == after.width && attr.height == after.height &&
+        XTranslateCoordinates(dpy, client, DefaultRootWindow(dpy), 0, 0, &post_x, &post_y, &child) &&
+        x == post_x && y == post_y;
+    if (stable) {
+        for (int row = 0; row < bounds->height; ++row) {
+            uint8_t *dst = image->rgb + ((size_t)(bounds->y + row) * image->width + bounds->x) * 3;
+            for (int col = 0; col < bounds->width; ++col) {
+                unsigned long pixel = XGetPixel(pixels, col, row);
+                *dst++ = extract_masked_channel(pixel, attr.visual->red_mask, 16);
+                *dst++ = extract_masked_channel(pixel, attr.visual->green_mask, 8);
+                *dst++ = extract_masked_channel(pixel, attr.visual->blue_mask, 0);
+            }
+        }
+    }
+    XDestroyImage(pixels);
+    return stable;
+}
+
 static bool capture_scoped_or_root_rgb(
     Display *dpy,
     const char *scoped_app,
@@ -1508,168 +1600,47 @@ static bool capture_scoped_or_root_rgb(
     int *allowed_count_out,
     const char **hold_reason_out
 ) {
-    if (hold_reason_out) *hold_reason_out = NULL;
-    if (allowed_count_out) *allowed_count_out = 0;
+    *hold_reason_out = NULL;
+    *allowed_count_out = 0;
     if (!scoped_app || !scoped_app[0]) {
         if (scoped_pid_io) *scoped_pid_io = 0;
         if (scoped_starttime_io && st_cap > 0) scoped_starttime_io[0] = '\0';
         return capture_x11_root_rgb(dpy, out_img);
     }
 
-    /* Once bound to a PID, never silently re-adopt a different PID if the process exits or recycles */
-    if (*scoped_pid_io > 0 && scoped_starttime_io[0]) {
-        char curr_st[64] = {0};
-        if (!read_proc_starttime(*scoped_pid_io, curr_st, sizeof(curr_st))) {
-            if (hold_reason_out) *hold_reason_out = "scoped_app_not_running";
+    ScopedWindows windows = {0};
+    *hold_reason_out = resolve_scoped_windows(
+        dpy, scoped_app, scoped_pid_io, scoped_starttime_io, st_cap, &windows
+    );
+    if (*hold_reason_out) return false;
+
+    NameWindowPixmap name_pixmap = load_window_pixmap(dpy);
+    if (!name_pixmap) {
+        *hold_reason_out = "scoped_capture_unavailable";
+        return false;
+    }
+    out_img->width = DisplayWidth(dpy, DefaultScreen(dpy));
+    out_img->height = DisplayHeight(dpy, DefaultScreen(dpy));
+    out_img->rgb = calloc((size_t)out_img->width * out_img->height, 3);
+    if (!out_img->rgb) return false;
+
+    for (int i = 0; i < windows.count; ++i) {
+        PixelRect bounds = {0};
+        if (!capture_client_pixmap(dpy, name_pixmap, windows.clients[i], *scoped_pid_io, out_img, &bounds)) {
+            *hold_reason_out = "scoped_capture_unavailable";
             return false;
         }
-        if (strcmp(curr_st, scoped_starttime_io) != 0) {
-            if (hold_reason_out) *hold_reason_out = "scoped_pid_reused";
-            return false;
-        }
+        if (bounds.width > 0) allowed_rects_out[(*allowed_count_out)++] = bounds;
     }
-
-    Window root = DefaultRootWindow(dpy);
-    Window r_ret = None, p_ret = None, *tree_wins = NULL;
-    unsigned int nwins = 0;
-    if (!XQueryTree(dpy, root, &r_ret, &p_ret, &tree_wins, &nwins) || !tree_wins) {
-        if (hold_reason_out) *hold_reason_out = "scoped_app_not_running";
+    if (!*allowed_count_out) {
+        *hold_reason_out = "scoped_app_not_running";
         return false;
     }
-
-    Window matched_handles[MAX_SCOPED_RECTS];
-    PixelRect pre_rects[MAX_SCOPED_RECTS];
-    int rect_count = 0;
-    PixelRect occluding_rects[64];
-    int occluding_count = 0;
-    pid_t matched_pid = *scoped_pid_io;
-    char before_st[64] = {0};
-
-    /* XQueryTree returns children in bottom-to-top stacking order */
-    for (unsigned int i = 0; i < nwins; ++i) {
-        XWindowAttributes attr;
-        if (!XGetWindowAttributes(dpy, tree_wins[i], &attr) ||
-            attr.map_state != IsViewable ||
-            attr.class != InputOutput ||
-            attr.width <= 1 || attr.height <= 1) {
-            continue;
-        }
-
-        int rx = attr.x, ry = attr.y;
-        Window child = None;
-        XTranslateCoordinates(dpy, tree_wins[i], root, 0, 0, &rx, &ry, &child);
-        PixelRect wrect = {rx, ry, attr.width, attr.height};
-
-        pid_t wpid = 0;
-        bool is_target = false;
-        if (window_matches_scoped_app(dpy, tree_wins[i], scoped_app, &wpid)) {
-            if (matched_pid <= 0) {
-                if (read_proc_starttime(wpid, before_st, sizeof(before_st))) {
-                    matched_pid = wpid;
-                    is_target = true;
-                }
-            } else if (wpid == matched_pid) {
-                if (!before_st[0]) {
-                    read_proc_starttime(matched_pid, before_st, sizeof(before_st));
-                }
-                is_target = before_st[0] != '\0';
-            }
-        }
-
-        if (is_target) {
-            if (rect_count < MAX_SCOPED_RECTS) {
-                matched_handles[rect_count] = tree_wins[i];
-                pre_rects[rect_count] = wrect;
-                ++rect_count;
-            }
-        } else if (rect_count > 0 && occluding_count < 64) {
-            /* Unscoped viewable window stacked above at least one scoped window */
-            occluding_rects[occluding_count++] = wrect;
-        }
-    }
-    XFree(tree_wins);
-
-    if (rect_count == 0 || matched_pid <= 0 || !before_st[0]) {
-        if (hold_reason_out) *hold_reason_out = "scoped_app_not_running";
+    char after[64] = {0};
+    if (!read_proc_starttime(*scoped_pid_io, after, sizeof(after)) || strcmp(after, scoped_starttime_io)) {
+        *hold_reason_out = "scoped_pid_reused";
         return false;
     }
-
-    RgbImage full = {0, 0, NULL};
-    if (!capture_x11_root_rgb(dpy, &full)) {
-        return false;
-    }
-
-    char after_st[64] = {0};
-    if (!read_proc_starttime(matched_pid, after_st, sizeof(after_st)) ||
-        strcmp(before_st, after_st) != 0 ||
-        (scoped_starttime_io[0] && strcmp(scoped_starttime_io, after_st) != 0)) {
-        free_rgb_image(&full);
-        if (hold_reason_out) *hold_reason_out = "scoped_pid_reused";
-        return false;
-    }
-
-    /* Re-verify post-capture window bounds and intersect with pre-capture bounds */
-    PixelRect verified_rects[MAX_SCOPED_RECTS];
-    int verified_count = 0;
-    for (int i = 0; i < rect_count; ++i) {
-        XWindowAttributes attr;
-        if (!XGetWindowAttributes(dpy, matched_handles[i], &attr) ||
-            attr.map_state != IsViewable) {
-            continue;
-        }
-        int rx = attr.x, ry = attr.y;
-        Window child = None;
-        XTranslateCoordinates(dpy, matched_handles[i], root, 0, 0, &rx, &ry, &child);
-        PixelRect post = {rx, ry, attr.width, attr.height};
-        PixelRect clipped;
-        if (intersect_rect(pre_rects[i], post, &clipped)) {
-            verified_rects[verified_count++] = clipped;
-        }
-    }
-
-    if (verified_count == 0) {
-        free_rgb_image(&full);
-        if (hold_reason_out) *hold_reason_out = "scoped_app_not_running";
-        return false;
-    }
-
-    *scoped_pid_io = matched_pid;
-    snprintf(scoped_starttime_io, st_cap, "%s", after_st);
-
-    out_img->width = full.width;
-    out_img->height = full.height;
-    out_img->rgb = (uint8_t *)calloc((size_t)full.width * (size_t)full.height, 3);
-    if (!out_img->rgb) {
-        free_rgb_image(&full);
-        return false;
-    }
-
-    for (int i = 0; i < verified_count; ++i) {
-        int x0 = verified_rects[i].x < 0 ? 0 : verified_rects[i].x;
-        int y0 = verified_rects[i].y < 0 ? 0 : verified_rects[i].y;
-        int x1 = verified_rects[i].x + verified_rects[i].width;
-        int y1 = verified_rects[i].y + verified_rects[i].height;
-        if (x1 > full.width) x1 = full.width;
-        if (y1 > full.height) y1 = full.height;
-        if (x1 <= x0 || y1 <= y0) continue;
-
-        size_t copy_bytes = (size_t)(x1 - x0) * 3;
-        for (int y = y0; y < y1; ++y) {
-            const uint8_t *srow = full.rgb + ((size_t)y * (size_t)full.width + (size_t)x0) * 3;
-            uint8_t *drow = out_img->rgb + ((size_t)y * (size_t)out_img->width + (size_t)x0) * 3;
-            memcpy(drow, srow, copy_bytes);
-        }
-        if (allowed_rects_out && allowed_count_out && *allowed_count_out < MAX_SCOPED_RECTS) {
-            allowed_rects_out[(*allowed_count_out)++] = (PixelRect){x0, y0, x1 - x0, y1 - y0};
-        }
-    }
-
-    /* Black out any unscoped foreground window stacked above the scoped app */
-    if (occluding_count > 0) {
-        apply_black_password_masks(out_img, occluding_rects, occluding_count, NULL);
-    }
-
-    free_rgb_image(&full);
     return true;
 }
 
@@ -1802,7 +1773,9 @@ static bool drain_input(Display *dpy, bool monitor_takeover) {
 #ifdef HAVE_XINPUT2
         if (xi_opcode < 0 || ev.xcookie.type != GenericEvent || ev.xcookie.extension != xi_opcode ||
             !XGetEventData(dpy, &ev.xcookie)) continue;
-        PhysicalInput input = classify_input((const XIRawEvent *)ev.xcookie.data, monitor_takeover);
+        const XIRawEvent *raw = ev.xcookie.data;
+        Time timestamp = raw ? raw->time : 0;
+        PhysicalInput input = classify_input(raw, monitor_takeover);
         XFreeEventData(dpy, &ev.xcookie);
         if (input == INPUT_IGNORE) continue;
         if (monitor_takeover) interrupted = true;
@@ -1810,6 +1783,9 @@ static bool drain_input(Display *dpy, bool monitor_takeover) {
             XkbStateRec state = {0};
             if (XkbGetState(dpy, XkbUseCoreKbd, &state) != Success ||
                 !(state.mods & (ControlMask | Mod1Mask | Mod4Mask))) {
+                static Time last_escape;
+                if (last_escape && (uint32_t)(timestamp - last_escape) <= 1000) interrupted = true;
+                last_escape = timestamp;
                 write_json_line("{\"type\":\"user_event\",\"kind\":\"escape_down\"}");
                 continue;
             }
@@ -1831,6 +1807,7 @@ typedef struct {
     char *buffer;
     size_t *length;
     char *next;
+    bool background;
 } PendingCommands;
 
 /* Peek at complete commands without consuming them. The main loop still owns
@@ -1849,7 +1826,7 @@ static bool queued_abort(PendingCommands *pending) {
 }
 
 static bool step_interrupted(Display *dpy, PendingCommands *pending) {
-    if (!g_running || drain_input(dpy, true) || queued_abort(pending)) return true;
+    if (!g_running || drain_input(dpy, !pending->background) || queued_abort(pending)) return true;
     struct pollfd input = {STDIN_FILENO, POLLIN, 0};
     if (poll(&input, 1, 0) == 0) return false;
     size_t remaining = MAX_STDIN_LINE_BYTES - *pending->length - 1;
@@ -1960,7 +1937,7 @@ static int run_selftest(void) {
 
     char commands[128] = "{\"type\":\"configure\"}\n{\"type\":\"abort_execution\"}";
     size_t length = strlen(commands);
-    PendingCommands pending = {commands, &length, commands};
+    PendingCommands pending = {commands, &length, commands, false};
     if (queued_abort(&pending)) {
         write_json_line("{\"ok\":false,\"failedTest\":\"partial_abort\"}");
         return 1;
@@ -2151,7 +2128,7 @@ static void emit_frame_json(
     fprintf(
         stdout,
         "{\"type\":\"frame\",\"frameId\":\"f%llu\",\"elementSnapshotId\":\"e%llu\","
-        "\"capturedAt\":%lld,\"width\":%d,\"height\":%d,\"displayId\":null,"
+        "\"capturedAt\":%lld,\"width\":%d,\"height\":%d,\"displayId\":null,\"maskingAvailable\":true,"
         "\"monitorBounds\":{\"x\":0,\"y\":0,\"width\":%d,\"height\":%d},\"scaleFactor\":1,",
         (unsigned long long)frame_seq,
         (unsigned long long)elem_seq,
@@ -2257,6 +2234,7 @@ static void write_req_reply(
     fprintf(stdout, "{\"ok\":%s", ok ? "true" : "false");
     if (held) fputs(",\"held\":true", stdout);
     if (blocked) fputs(",\"blocked\":true", stdout);
+    if (reason && !strncmp(reason, "text_inserted_", 14)) fputs(",\"textInserted\":true", stdout);
     if (reason && reason[0]) {
         fputs(",\"reason\":\"", stdout);
         json_write_escaped(stdout, reason);
@@ -2340,14 +2318,19 @@ static bool parse_rect_json(const char *obj_json, const char *key, PixelRect *ou
 
 static bool verify_resolved_element_identity(const LinuxUiElement *live_el, const char *resolved_obj) {
     if (!live_el || !resolved_obj || !resolved_obj[0]) return true;
-    char exp_role[64] = {0}, exp_name[164] = {0};
+    char exp_role[64] = {0}, exp_name[164] = {0}, exp_description[164] = {0};
+    bool description_null = false;
+    if (json_get_string(resolved_obj, "description", exp_description, sizeof(exp_description), &description_null) &&
+        !description_null && strcmp(exp_description, live_el->description) != 0) {
+        return false;
+    }
     bool role_null = false, name_null = false;
     if (json_get_string(resolved_obj, "role", exp_role, sizeof(exp_role), &role_null) &&
         !role_null && exp_role[0] && strcasecmp(exp_role, live_el->role) != 0) {
         return false;
     }
     if (json_get_string(resolved_obj, "name", exp_name, sizeof(exp_name), &name_null) &&
-        !name_null && exp_name[0] && live_el->name[0] && strcmp(exp_name, live_el->name) != 0) {
+        !name_null && strcmp(exp_name, live_el->name) != 0) {
         return false;
     }
     return true;
@@ -2391,6 +2374,48 @@ static bool resolve_point_json(
     return true;
 }
 
+#ifdef HAVE_ATSPI
+static const char *insert_background_text(
+    Display *dpy, PendingCommands *pending, AtspiAccessible *target, const char *text, bool submit
+) {
+    AtspiEditableText *edit = atspi_accessible_get_editable_text_iface(target);
+    AtspiText *field = atspi_accessible_get_text_iface(target);
+    const char *reason = "insertion_requires_control";
+    GError *error = NULL;
+    if (edit && field) {
+        gint selections = atspi_text_get_n_selections(field, &error);
+        gint caret = !error && selections == 0 ? atspi_text_get_caret_offset(field, &error) : -1;
+        if (step_interrupted(dpy, pending)) {
+            reason = "aborted";
+        } else if (!error && caret >= 0 && atspi_editable_text_insert_text(edit, caret, text, (gint)strlen(text), &error)) {
+            gint expected = caret + (gint)g_utf8_strlen(text, -1);
+            // XI2 buffers physical input while AT-SPI is blocked. Drain before every follow-up.
+            if (step_interrupted(dpy, pending)) {
+                reason = "text_inserted_aborted";
+            } else if (error || !atspi_text_set_caret_offset(field, expected, &error) || error ||
+                       atspi_text_get_caret_offset(field, &error) != expected || error) {
+                reason = "text_inserted_caret_failed";
+            } else {
+                reason = NULL;
+            }
+        }
+    }
+    g_clear_error(&error);
+    if (field) g_object_unref(field);
+    if (edit) g_object_unref(edit);
+    if (!reason && submit) {
+        AtspiAction *act = atspi_accessible_get_action_iface(target);
+        if (step_interrupted(dpy, pending)) {
+            reason = "text_inserted_aborted";
+        } else if (!act || !atspi_action_do_action(act, 0, NULL)) {
+            reason = "text_inserted_submit_failed";
+        }
+        if (act) g_object_unref(act);
+    }
+    return reason;
+}
+#endif
+
 static void execute_linux_step(
     Display *dpy,
     bool has_xtest,
@@ -2414,13 +2439,14 @@ static void execute_linux_step(
     char mode[32] = "control";
     json_get_string(step, "type", step_type, sizeof(step_type), NULL);
     json_get_string(envelope, "mode", mode, sizeof(mode), NULL);
+    pending->background = !strcmp(mode, "background");
 
     if (strcmp(step_type, "wait") == 0) {
         double dur = 100;
         json_get_number(step, "durationMs", &dur);
         int clamped = dur < 0 ? 0 : (dur > 5000 ? 5000 : (int)dur);
         while (clamped > 0) {
-            if (step_interrupted(strcmp(mode, "background") == 0 ? NULL : dpy, pending)) goto interrupted;
+            if (step_interrupted(dpy, pending)) goto interrupted;
             int slice = clamped < 10 ? clamped : 10;
             usleep((useconds_t)slice * 1000);
             clamped -= slice;
@@ -2434,6 +2460,11 @@ static void execute_linux_step(
         return;
     }
 
+    if (!g_input_monitor_ready) {
+        write_req_reply(req_id, false, true, false, "input_monitor_unavailable", NULL);
+        return;
+    }
+
     char req_scoped[128] = {0};
     bool req_scoped_null = false;
     const char *effective_scoped = default_scoped_app;
@@ -2442,17 +2473,19 @@ static void execute_linux_step(
     }
 
     /* Enforce scoped process liveness & PID starttime continuity across BOTH Background & Control */
-    if (effective_scoped && effective_scoped[0]) {
-        if (scoped_pid > 0 && scoped_starttime && scoped_starttime[0]) {
-            char curr_st[64] = {0};
-            if (!read_proc_starttime(scoped_pid, curr_st, sizeof(curr_st))) {
-                write_req_reply(req_id, false, true, false, "scoped_app_not_running", NULL);
-                return;
-            }
-            if (strcmp(curr_st, scoped_starttime) != 0) {
-                write_req_reply(req_id, false, true, false, "scoped_pid_reused", NULL);
-                return;
-            }
+    if (strcmp(default_scoped_app, effective_scoped) != 0) {
+        write_req_reply(req_id, false, true, false, "scope_changed", NULL);
+        return;
+    }
+    if (effective_scoped[0]) {
+        char curr_st[64] = {0};
+        if (scoped_pid <= 0 || !read_proc_starttime(scoped_pid, curr_st, sizeof(curr_st))) {
+            write_req_reply(req_id, false, true, false, "scoped_app_not_running", NULL);
+            return;
+        }
+        if (strcmp(curr_st, scoped_starttime) != 0 || snap->frontmost_pid != scoped_pid) {
+            write_req_reply(req_id, false, true, false, "scoped_pid_reused", NULL);
+            return;
         }
     }
 
@@ -2516,12 +2549,16 @@ static void execute_linux_step(
     if (frame_w < 1) frame_w = 1;
     if (frame_h < 1) frame_h = 1;
 
-    if (strcmp(mode, "background") == 0) {
-        if (step_interrupted(NULL, pending)) goto interrupted;
+    if (pending->background) {
+        if (step_interrupted(dpy, pending)) goto interrupted;
 #ifdef HAVE_ATSPI
         if ((strcmp(step_type, "click") == 0) && target_el && target_el->acc) {
             AtspiAction *act = atspi_accessible_get_action_iface(target_el->acc);
             if (act) {
+                if (step_interrupted(dpy, pending)) {
+                    g_object_unref(act);
+                    goto interrupted;
+                }
                 gboolean ok = atspi_action_do_action(act, 0, NULL);
                 g_object_unref(act);
                 if (ok) {
@@ -2533,39 +2570,12 @@ static void execute_linux_step(
         if ((strcmp(step_type, "type") == 0) && target_el && target_el->acc) {
             char text[8192] = {0};
             if (json_get_string(step, "text", text, sizeof(text), NULL) && text[0]) {
-                AtspiEditableText *edit = atspi_accessible_get_editable_text_iface(target_el->acc);
-                AtspiText *field = atspi_accessible_get_text_iface(target_el->acc);
-                if (edit && field) {
-                    GError *error = NULL;
-                    gint selections = atspi_text_get_n_selections(field, &error);
-                    gint caret = !error && selections == 0 ? atspi_text_get_caret_offset(field, &error) : -1;
-                    gboolean ok = !error && caret >= 0 &&
-                        atspi_editable_text_insert_text(edit, caret, text, (gint)strlen(text), &error);
-                    if (ok) {
-                        atspi_text_set_caret_offset(field, caret + (gint)g_utf8_strlen(text, -1), NULL);
-                    }
-                    g_clear_error(&error);
-                    g_object_unref(field);
-                    g_object_unref(edit);
-                    if (ok) {
-                        bool submit = false;
-                        if (json_get_bool(step, "submit", &submit) && submit) {
-                            if (step_interrupted(NULL, pending)) goto interrupted;
-                            AtspiAction *act = atspi_accessible_get_action_iface(target_el->acc);
-                            gboolean submitted = act && atspi_action_do_action(act, 0, NULL);
-                            if (act) g_object_unref(act);
-                            if (!submitted) {
-                                write_req_reply(req_id, false, false, false, "submit_failed", NULL);
-                                return;
-                            }
-                        }
-                        write_req_reply(req_id, true, false, false, NULL, "atspi_editable_text");
-                        return;
-                    }
-                } else {
-                    if (field) g_object_unref(field);
-                    if (edit) g_object_unref(edit);
-                }
+                bool submit = false;
+                json_get_bool(step, "submit", &submit);
+                const char *reason = insert_background_text(dpy, pending, target_el->acc, text, submit);
+                if (reason && !strcmp(reason, "aborted")) goto interrupted;
+                write_req_reply(req_id, !reason, false, false, reason, reason ? NULL : "atspi_editable_text");
+                return;
             }
         }
 #endif
@@ -2591,7 +2601,7 @@ static void execute_linux_step(
             }
         }
         pid_t win_pid = 0;
-        if (active_win == None || !window_matches_scoped_app(dpy, active_win, effective_scoped, &win_pid)) {
+        if (active_win == None || !window_matches_scoped_app(dpy, active_win, effective_scoped, &win_pid, NULL)) {
             write_req_reply(req_id, false, false, true, "scoped_app_not_frontmost", NULL);
             return;
         }
@@ -2805,6 +2815,7 @@ static void execute_linux_step(
         bool submit = false;
         if (json_get_bool(step, "submit", &submit) && submit) {
             KeyCode ret_kc = XKeysymToKeycode(dpy, XK_Return);
+            if (step_interrupted(dpy, pending)) goto interrupted;
             if (ret_kc) {
                 XTestFakeKeyEvent(dpy, ret_kc, True, CurrentTime);
                 XTestFakeKeyEvent(dpy, ret_kc, False, CurrentTime);
@@ -2876,22 +2887,15 @@ static void capture_and_emit_linux_frame(
     memset(&candidate, 0, sizeof(candidate));
     collect_linux_snapshot(dpy, *scoped_pid_io, include_elements, &candidate);
 
-    if (!candidate.atspi_ready) {
+    if (!candidate.atspi_ready) hold_reason = "atspi_unavailable";
+    else if (candidate.unbounded_password) hold_reason = "unbounded_password_field";
+    else if (!candidate.masking_available) hold_reason = "password_check_unavailable";
+    if (hold_reason) {
         if (is_snapshot) {
-            write_req_reply(req_id, false, true, false, "atspi_unavailable", NULL);
+            write_req_reply(req_id, false, true, false, hold_reason, NULL);
         } else {
-            write_json_line("{\"type\":\"frames_held\",\"reason\":\"atspi_unavailable\"}");
-        }
-        clear_snapshot(&candidate);
-        free_rgb_image(&raw);
-        return;
-    }
-
-    if (candidate.unbounded_password) {
-        if (is_snapshot) {
-            write_req_reply(req_id, false, true, false, "unbounded_password_field", NULL);
-        } else {
-            write_json_line("{\"type\":\"frames_held\",\"reason\":\"unbounded_password_field\"}");
+            fprintf(stdout, "{\"type\":\"frames_held\",\"reason\":\"%s\"}\n", hold_reason);
+            fflush(stdout);
         }
         clear_snapshot(&candidate);
         free_rgb_image(&raw);
@@ -2964,12 +2968,17 @@ int main(int argc, char *argv[]) {
         }
         printf(
             "{\"protocol\":\"%s\",\"platform\":\"linux\",\"displayBackend\":\"x11\",\"features\":["
-            "\"screen_capture\",\"scoped_app\",\"control_exec\""
+            "\"screen_capture\",\"scoped_app\""
 #ifdef HAVE_ATSPI
-            ",\"password_mask\",\"atspi_elements\",\"background_exec\""
+            ",\"password_mask\",\"atspi_elements\""
 #endif
 #ifdef HAVE_XINPUT2
-            ",\"xinput2_hook\""
+            ",\"xinput2_hook\",\"control_exec\""
+#ifdef HAVE_ATSPI
+            ",\"background_exec\""
+#endif
+#else
+            ",\"observe_only\""
 #endif
             "]}\n",
             PROTOCOL_VERSION
@@ -3015,14 +3024,18 @@ int main(int argc, char *argv[]) {
         if (XQueryExtension(dpy, "XInputExtension", &xi_opcode, &ev_base, &err_base)) {
             // XI 2.1 reports the originating device ID for raw events.
             int xi_maj = 2, xi_min = 1;
-            if (XIQueryVersion(dpy, &xi_maj, &xi_min) == Success && xi_maj >= 2) {
+            if (XIQueryVersion(dpy, &xi_maj, &xi_min) == Success && (xi_maj > 2 || (xi_maj == 2 && xi_min >= 1))) {
                 unsigned char mask_bytes[(XI_LASTEVENT + 7) / 8];
                 memset(mask_bytes, 0, sizeof(mask_bytes));
                 XISetMask(mask_bytes, XI_RawKeyPress);
                 XISetMask(mask_bytes, XI_RawButtonPress);
                 XISetMask(mask_bytes, XI_RawMotion);
                 XIEventMask evmask = {XIAllMasterDevices, (int)sizeof(mask_bytes), mask_bytes};
-                XISelectEvents(dpy, DefaultRootWindow(dpy), &evmask, 1);
+                g_last_x11_error = 0;
+                int selected = XISelectEvents(dpy, DefaultRootWindow(dpy), &evmask, 1);
+                XSync(dpy, False);
+                esc_keycode = XKeysymToKeycode(dpy, XK_Escape);
+                g_input_monitor_ready = selected == Success && !g_last_x11_error && esc_keycode != 0;
 
                 int ndev = 0;
                 XIDeviceInfo *devs = XIQueryDevice(dpy, XIAllDevices, &ndev);
@@ -3039,14 +3052,13 @@ int main(int argc, char *argv[]) {
                 xi_opcode = -1;
             }
         }
-        esc_keycode = XKeysymToKeycode(dpy, XK_Escape);
     }
 #endif
 
     printf(
-        "{\"type\":\"hello\",\"protocol\":\"%s\",\"platform\":\"linux\",\"pid\":%d}\n",
+        "{\"type\":\"hello\",\"protocol\":\"%s\",\"platform\":\"linux\",\"pid\":%d,\"inputMonitorReady\":%s}\n",
         PROTOCOL_VERSION,
-        (int)getpid()
+        (int)getpid(), g_input_monitor_ready ? "true" : "false"
     );
     fflush(stdout);
 
@@ -3240,40 +3252,11 @@ int main(int argc, char *argv[]) {
                                 : "display_unavailable";
                             write_req_reply(req_id, false, true, false, reason, NULL);
                         } else {
-                            bool scope_ok = true;
-                            const char *scope_err = NULL;
-                            if (scoped_app[0]) {
-                                if (scoped_pid > 0 && scoped_starttime[0]) {
-                                    char curr_st[64] = {0};
-                                    if (!read_proc_starttime(scoped_pid, curr_st, sizeof(curr_st))) {
-                                        scope_ok = false;
-                                        scope_err = "scoped_app_not_running";
-                                    } else if (strcmp(curr_st, scoped_starttime) != 0) {
-                                        scope_ok = false;
-                                        scope_err = "scoped_pid_reused";
-                                    }
-                                } else {
-                                    Window r_ret = None, p_ret = None, *tw = NULL;
-                                    unsigned int nw = 0;
-                                    if (XQueryTree(dpy, DefaultRootWindow(dpy), &r_ret, &p_ret, &tw, &nw) && tw) {
-                                        for (unsigned int wi = 0; wi < nw; ++wi) {
-                                            pid_t wpid = 0;
-                                            if (window_matches_scoped_app(dpy, tw[wi], scoped_app, &wpid) &&
-                                                wpid > 0 &&
-                                                read_proc_starttime(wpid, scoped_starttime, sizeof(scoped_starttime))) {
-                                                scoped_pid = wpid;
-                                                break;
-                                            }
-                                        }
-                                        XFree(tw);
-                                    }
-                                    if (scoped_pid <= 0) {
-                                        scope_ok = false;
-                                        scope_err = "scoped_app_not_running";
-                                    }
-                                }
-                            }
-                            if (!scope_ok) {
+                            ScopedWindows windows = {0};
+                            const char *scope_err = scoped_app[0] ? resolve_scoped_windows(
+                                dpy, scoped_app, &scoped_pid, scoped_starttime, sizeof(scoped_starttime), &windows
+                            ) : NULL;
+                            if (scope_err) {
                                 write_req_reply(req_id, false, true, false, scope_err, NULL);
                             } else {
                                 LinuxSnapshot el_snap;
@@ -3345,7 +3328,7 @@ int main(int argc, char *argv[]) {
                             }
                         }
                     } else if (strcmp(msg_type, "execute_step") == 0) {
-                        PendingCommands pending = {stdin_buf, &stdin_len, nl + 1};
+                        PendingCommands pending = {stdin_buf, &stdin_len, nl + 1, false};
                         execute_linux_step(
                             dpy, has_xtest, line_start, req_id, &latest_snap,
                             scoped_app, scoped_pid, scoped_starttime,

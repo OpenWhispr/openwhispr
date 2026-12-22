@@ -113,13 +113,23 @@ function isPasswordTargetMeta(meta) {
   );
 }
 
+const ROUTINE_TARGETS = [
+  { point: null, metaKey: "targetElement", prefix: "expected" },
+  { point: "from", metaKey: "resolvedFrom", prefix: "expectedFrom" },
+  { point: "to", metaKey: "resolvedTo", prefix: "expectedTo" },
+];
+
+function elementLabel(element) {
+  return element.name || element.placeholder || element.description || "";
+}
+
 /**
  * Privacy-first routine step filter:
  * - Refuses recording if any step was captured while frames were held for password/UAC
  * - Refuses recording if any step targets a password/credential/OTP control or contains
  *   secret tokens, query-string keys, JWTs, card numbers, private keys, or disallowed URLs
  */
-function sanitizeRoutineStepsForStorage(rawSteps, { platform = "macos" } = {}) {
+function sanitizeRoutineStepsForStorage(rawSteps, { platform } = {}) {
   if (!Array.isArray(rawSteps) || rawSteps.length === 0) {
     return { ok: false, reason: "empty_routine_steps" };
   }
@@ -197,24 +207,21 @@ function sanitizeRoutineStepsForStorage(rawSteps, { platform = "macos" } = {}) {
     }
 
     const storedStep = { ...parsed.step };
-    if (typeof storedStep.elementId === "number") {
-      const expectedRole = String(meta?.targetElement?.role || rawStep?.expectedRole || "").trim();
-      const expectedName = String(meta?.targetElement?.name || rawStep?.expectedName || "").trim();
-      if (expectedRole) storedStep.expectedRole = expectedRole;
-      if (expectedName) storedStep.expectedName = expectedName;
-    } else if (storedStep.type === "drag") {
-      if (typeof storedStep.from?.elementId === "number") {
-        const fromRole = String(meta?.resolvedFrom?.role || rawStep?.expectedFromRole || "").trim();
-        const fromName = String(meta?.resolvedFrom?.name || rawStep?.expectedFromName || "").trim();
-        if (fromRole) storedStep.expectedFromRole = fromRole;
-        if (fromName) storedStep.expectedFromName = fromName;
+    for (const { point, metaKey, prefix } of ROUTINE_TARGETS) {
+      const target = point ? storedStep[point] : storedStep;
+      if (target?.elementId == null) continue;
+      const element = meta[metaKey];
+      const label = element && elementLabel(element);
+      if (!element?.role || (!label && !element.nativeId)) {
+        return { ok: false, reason: "observation_required", stepIndex: i };
       }
-      if (typeof storedStep.to?.elementId === "number") {
-        const toRole = String(meta?.resolvedTo?.role || rawStep?.expectedToRole || "").trim();
-        const toName = String(meta?.resolvedTo?.name || rawStep?.expectedToName || "").trim();
-        if (toRole) storedStep.expectedToRole = toRole;
-        if (toName) storedStep.expectedToName = toName;
+      if (looksLikeSecretText(label) || looksLikeSecretText(element.nativeId)) {
+        return { ok: false, reason: "secret_step_refused", stepIndex: i };
       }
+      storedStep[prefix + "Role"] = element.role;
+      storedStep[prefix + "Name"] = label;
+      if (element.nativeId) storedStep[prefix + "NativeId"] = element.nativeId;
+      if (meta.appIdentity) storedStep.expectedApp = meta.appIdentity;
     }
 
     sanitizedSteps.push(storedStep);
@@ -284,96 +291,35 @@ function instantiateRoutineSteps(routine, parameterValues = {}) {
   return { ok: true, steps: instantiated };
 }
 
-function resolveVerifiedElementId(elementId, expectedRole, expectedName, liveSnap) {
-  if (typeof elementId !== "number" || (!expectedRole && !expectedName)) {
-    return { ok: true, elementId };
-  }
-  if (!liveSnap || !liveSnap.byId) {
-    return { ok: false };
-  }
-  const roleFolded = expectedRole ? String(expectedRole).trim().toLowerCase() : "";
-  const nameFolded = expectedName ? String(expectedName).trim().toLowerCase() : "";
-  const matchesIdentity = (el) => {
-    if (!el || typeof el !== "object") return false;
-    if (
-      roleFolded &&
-      String(el.role || "")
-        .trim()
-        .toLowerCase() !== roleFolded
-    )
-      return false;
-    if (
-      nameFolded &&
-      String(el.name || "")
-        .trim()
-        .toLowerCase() !== nameFolded
-    )
-      return false;
-    return true;
-  };
-
-  const direct =
-    typeof liveSnap.byId.get === "function"
-      ? liveSnap.byId.get(elementId)
-      : liveSnap.byId[elementId];
-  if (matchesIdentity(direct)) {
-    return { ok: true, elementId };
-  }
-
-  if (nameFolded && Array.isArray(liveSnap.elements)) {
-    const candidates = liveSnap.elements.filter(
-      (el) => el && el.enabled !== false && typeof el.id === "number" && matchesIdentity(el)
-    );
-    if (candidates.length === 1) {
-      return { ok: true, elementId: candidates[0].id };
-    }
-  }
-  return { ok: false };
-}
-
 function verifyOrRebindRoutineTargets(steps, liveSnap) {
   const rebound = [];
   for (let i = 0; i < steps.length; i += 1) {
-    const step = steps[i];
-    if (typeof step.elementId === "number" && (step.expectedRole || step.expectedName)) {
-      const check = resolveVerifiedElementId(
-        step.elementId,
-        step.expectedRole,
-        step.expectedName,
-        liveSnap
-      );
-      if (!check.ok) return { ok: false, stepIndex: i };
-      rebound.push({ ...step, elementId: check.elementId });
-      continue;
-    }
-    if (step.type === "drag") {
-      let nextFrom = step.from;
-      let nextTo = step.to;
+    const step = { ...steps[i] };
+    for (const { point, prefix } of ROUTINE_TARGETS) {
+      const target = point ? step[point] : step;
+      if (target?.elementId == null) continue;
+      const role = step[prefix + "Role"];
+      const label = step[prefix + "Name"];
+      const nativeId = step[prefix + "NativeId"];
+      // Old routines with only a numbered ID or role cannot be safely rebound.
       if (
-        typeof step.from?.elementId === "number" &&
-        (step.expectedFromRole || step.expectedFromName)
+        !role ||
+        (!label && !nativeId) ||
+        (step.expectedApp &&
+          step.expectedApp !== (liveSnap?.frontmostBundleId || liveSnap?.frontmostApp))
       ) {
-        const fromCheck = resolveVerifiedElementId(
-          step.from.elementId,
-          step.expectedFromRole,
-          step.expectedFromName,
-          liveSnap
-        );
-        if (!fromCheck.ok) return { ok: false, stepIndex: i };
-        nextFrom = { ...step.from, elementId: fromCheck.elementId };
+        return { ok: false, stepIndex: i };
       }
-      if (typeof step.to?.elementId === "number" && (step.expectedToRole || step.expectedToName)) {
-        const toCheck = resolveVerifiedElementId(
-          step.to.elementId,
-          step.expectedToRole,
-          step.expectedToName,
-          liveSnap
-        );
-        if (!toCheck.ok) return { ok: false, stepIndex: i };
-        nextTo = { ...step.to, elementId: toCheck.elementId };
+      const candidates = liveSnap?.elements?.filter(
+        (el) =>
+          el.role === role && elementLabel(el) === label && (!nativeId || el.nativeId === nativeId)
+      );
+      if (candidates?.length !== 1 || candidates[0].enabled === false) {
+        return { ok: false, stepIndex: i };
       }
-      rebound.push({ ...step, from: nextFrom, to: nextTo });
-      continue;
+      const elementId = candidates[0].id;
+      if (point) step[point] = { ...target, elementId };
+      else step.elementId = elementId;
     }
     rebound.push(step);
   }
@@ -417,7 +363,7 @@ class DesktopRoutinesStore {
     name,
     description = "",
     scopedApp = null,
-    platform = "macos",
+    platform,
     steps,
   } = {}) {
     if (id !== null && id !== undefined && (typeof id !== "string" || !id.trim())) {
@@ -598,6 +544,16 @@ class DesktopRoutinesStore {
       };
     }
 
+    const platform = resolveDesktopPlatform();
+    // Earlier builds normalized Delete to Backspace on every host. The original
+    // key cannot be recovered from those rows, so require saving them again.
+    if (
+      routine.platform === "macos" &&
+      platform !== "macos" &&
+      routine.steps.some((step) => step.type === "key" && step.key === "backspace")
+    ) {
+      return { ok: false, status: "stopped", reason: "routine_needs_resave", executedSteps: [] };
+    }
     const instantiated = instantiateRoutineSteps(routine, parameters);
     if (!instantiated.ok) {
       return {
@@ -611,22 +567,19 @@ class DesktopRoutinesStore {
     let replaySteps = instantiated.steps;
     let plannedObservation = null;
     const needsElementVerification = replaySteps.some(
-      (s) =>
-        s.expectedRole ||
-        s.expectedName ||
-        s.expectedFromRole ||
-        s.expectedFromName ||
-        s.expectedToRole ||
-        s.expectedToName
+      (s) => s.elementId != null || s.from?.elementId != null || s.to?.elementId != null
     );
-    if (needsElementVerification && actionRunner.observer) {
-      if (
-        !actionRunner.observer.elements?.latest?.() &&
-        typeof actionRunner.observer.getObservation === "function"
-      ) {
-        await actionRunner.observer.getObservation({ scopedApp: effectiveScope }).catch(() => null);
+    if (needsElementVerification) {
+      const fresh = await actionRunner.observer
+        ?.getObservation?.({
+          scopedApp: effectiveScope,
+          forceFresh: true,
+        })
+        .catch(() => null);
+      if (signal?.aborted || (canExecute && !canExecute())) {
+        return { ok: false, status: "stopped", reason: "aborted", executedSteps: [] };
       }
-      const liveSnap = actionRunner.observer.elements?.latest?.() || null;
+      const liveSnap = fresh?.ok && !fresh.held ? fresh : null;
       const verified = verifyOrRebindRoutineTargets(replaySteps, liveSnap);
       if (!verified.ok) {
         return {
@@ -640,7 +593,10 @@ class DesktopRoutinesStore {
         };
       }
       replaySteps = verified.steps;
-      plannedObservation = { ...liveSnap, elementsById: liveSnap?.byId };
+      plannedObservation = {
+        ...liveSnap,
+        elementsById: new Map(liveSnap.elements.map((el) => [el.id, el])),
+      };
     }
 
     const batch = await actionRunner.runStreamedBatch({
@@ -649,7 +605,7 @@ class DesktopRoutinesStore {
       canExecute,
       goal: `Replay saved routine: ${routine.name}`,
       mode,
-      platform: routine.platform,
+      platform,
       scopedApp: effectiveScope,
       maxSteps: MAX_ROUTINE_STEPS,
       signal,

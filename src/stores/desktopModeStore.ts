@@ -15,12 +15,14 @@ interface DesktopModeStoreState {
   mode: DesktopControlMode;
   scopedApp: string | null;
   hydrated: boolean;
+  modeRevision: number;
 }
 
 export const useDesktopModeStore = create<DesktopModeStoreState>(() => ({
   mode: "control",
   scopedApp: null,
   hydrated: false,
+  modeRevision: 0,
 }));
 
 export async function hydrateDesktopMode(): Promise<void> {
@@ -31,11 +33,7 @@ export async function hydrateDesktopMode(): Promise<void> {
   }
   const res = await api.getMode().catch(() => null);
   if (res && VALID_MODES.has(res.mode)) {
-    useDesktopModeStore.setState({
-      mode: res.mode,
-      scopedApp: res.scopedApp ?? null,
-      hydrated: true,
-    });
+    applyRemoteDesktopModeChange(res);
     return;
   }
   useDesktopModeStore.setState({ hydrated: true });
@@ -71,15 +69,28 @@ export async function setDesktopControlMode(
     });
     return false;
   }
+  if ("modeRevision" in res && res.modeRevision != null) applyRemoteDesktopModeChange(res);
   return true;
 }
 
 export function applyRemoteDesktopModeChange(state: {
+  modeRevision?: number;
   mode?: DesktopControlMode;
   scopedApp?: string | null;
 }): void {
   if (!state?.mode || !VALID_MODES.has(state.mode)) return;
+  const current = useDesktopModeStore.getState();
+  const modeRevision = state.modeRevision ?? current.modeRevision;
+  if (
+    modeRevision < current.modeRevision ||
+    (current.hydrated &&
+      current.mode === state.mode &&
+      current.scopedApp === (state.scopedApp ?? null) &&
+      current.modeRevision === modeRevision)
+  )
+    return;
   useDesktopModeStore.setState({
+    modeRevision,
     mode: state.mode,
     scopedApp: state.scopedApp ?? null,
     hydrated: true,

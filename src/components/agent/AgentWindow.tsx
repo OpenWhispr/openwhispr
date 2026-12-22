@@ -30,7 +30,11 @@ import {
   resolveChatStreamingInference,
   resolveDictationAgentInference,
 } from "../../helpers/dictationAgentInference";
-import { providerSupportsImages } from "../../services/ai/inferenceProviders";
+import {
+  agentScreenRoute,
+  currentAgentAttachment,
+  subscribeScreenRouteChange,
+} from "../../helpers/agentScreenContext";
 import {
   CARDS_WITHOUT_DISMISS,
   answerWithText,
@@ -265,19 +269,6 @@ function instantOutcome(instant: Extract<InstantEvaluateResult, { matched: true 
   return null;
 }
 
-async function captureRequestScreen(): Promise<ChatImageAttachment | null> {
-  const settings = getSettings();
-  if (!settings.voiceAgentScreenContext || !isScreenContextAllowed(usePolicyStore.getState()))
-    return null;
-  const { config, attachScreenContext } = resolveChatStreamingInference(settings, {
-    inferenceScope: "dictationAgent",
-    hasScreenContext: true,
-    isProviderImageWired: providerSupportsImages,
-  });
-  const preuploadCloud = attachScreenContext && config.mode === "openwhispr";
-  return captureScreenNow(preuploadCloud ? { preuploadCloud: true } : undefined);
-}
-
 const releaseCapture = (sessionId: string | null | undefined) => {
   if (sessionId) void window.electronAPI?.cancelSelectionEdit?.(sessionId).catch(() => {});
 };
@@ -458,6 +449,8 @@ export default function AgentWindow() {
   } = chat;
   const [editingSelection, setEditingSelection] = useState(false);
   const busy = chatBusy || editingSelection;
+  const conversationIdRef = useRef(conversationId);
+  conversationIdRef.current = conversationId;
   const chatBusyRef = useRef(chatBusy);
   chatBusyRef.current = chatBusy;
   const editTargetRef = useRef<SelectionEditTarget | null>(null);
@@ -472,6 +465,20 @@ export default function AgentWindow() {
   // Set once the surface exists, below: a pasted answer hides the window and keeps the chat.
   const hideKeepingChatRef = useRef<() => void>(() => {});
   const selectionEditRef = useRef<AbortController | null>(null);
+  const screenGeneration = useRef(0);
+  useEffect(
+    () =>
+      subscribeScreenRouteChange(() => {
+        screenGeneration.current++;
+        window.electronAPI?.invalidateScreenContext?.();
+        const attachment = stateRef.current.attachment;
+        if (attachment && !attachment.manual) {
+          selectionEditRef.current?.abort();
+          dispatch({ type: "setAttachment", attachment: null });
+        }
+      }),
+    [dispatch]
+  );
   useEffect(
     () => () => {
       pressRef.current += 1;
@@ -766,6 +773,18 @@ export default function AgentWindow() {
     [cancelCaretDelivery]
   );
 
+  const instantStopped = useCallback(
+    (instant: InstantEvaluateResult | null) => {
+      if (!instant?.matched) return false;
+      if (instant.executionReason?.startsWith("text_inserted_")) {
+        dispatch({ type: "notice", notice: "agentWindow.desktopTextInserted" });
+        return true;
+      }
+      return instant.executionReason === "aborted";
+    },
+    [dispatch]
+  );
+
   const submit = useCallback(
     (text: string, typed: boolean, extras?: RequestExtras) => {
       if (refuseIfRestricted()) return;
@@ -774,7 +793,7 @@ export default function AgentWindow() {
       pressCaptureRef.current = null;
       const current = stateRef.current;
       const selectedContext = extras ? extras.selectedContext : current.selectedContext;
-      const attachment = extras ? extras.attachment : current.attachment;
+      const attachment = currentAgentAttachment(extras ? extras.attachment : current.attachment);
       // A wake-word command can arrive while a reply runs; it waits rather
       // than being lost or cutting the reply off. A question waiting
       // meanwhile is answered on its card, never with the command, as with
@@ -815,8 +834,11 @@ export default function AgentWindow() {
       stopReading();
       openedByTakeRef.current = false;
       const press = pressRef.current;
+      const conversation = conversationIdRef.current;
+      const isCurrent = () =>
+        press === pressRef.current && conversation === conversationIdRef.current;
       const restoreUnsent = () => {
-        if (press !== pressRef.current) return;
+        if (!isCurrent()) return;
         cancelCaretDelivery();
         busyRef.current = false;
         const latest = stateRef.current;
@@ -825,7 +847,7 @@ export default function AgentWindow() {
             type: "held",
             text,
             context: latest.selectedContext ?? selectedContext ?? null,
-            attachment: latest.attachment ?? attachment ?? null,
+            attachment: currentAgentAttachment(latest.attachment ?? attachment),
           });
         }
         dispatch({ type: "notice", notice: "chat.sendNotStarted" });
@@ -850,10 +872,19 @@ export default function AgentWindow() {
           const instant = await window.electronAPI.desktopAgent
             .evaluateInstant({
               text,
-              mode: typed ? "assist" : modeState.mode,
+              mode: modeState.mode,
+              modeRevision: modeState.modeRevision,
               scopedApp: modeState.scopedApp,
             })
             .catch(() => null);
+          if (!isCurrent()) return true;
+          if (
+            (modeState !== useDesktopModeStore.getState() && !instant?.isStop) ||
+            instantStopped(instant)
+          ) {
+            busyRef.current = chatBusyRef.current;
+            return true;
+          }
           if (instant?.isStop) {
             void window.electronAPI.desktopAgent
               .abortExecution?.({ reason: "voice_stop" })
@@ -939,7 +970,16 @@ export default function AgentWindow() {
         if (!sent) restoreUnsent();
       }, restoreUnsent);
     },
-    [cancelCaretDelivery, cancelTurn, deliverToCaret, dispatch, refuseIfRestricted, stopReading, t]
+    [
+      cancelCaretDelivery,
+      cancelTurn,
+      deliverToCaret,
+      dispatch,
+      instantStopped,
+      refuseIfRestricted,
+      stopReading,
+      t,
+    ]
   );
 
   const handleTranscript = useCallback(
@@ -987,7 +1027,7 @@ export default function AgentWindow() {
       }
       const extras = {
         selectedContext: stateRef.current.selectedContext,
-        attachment: stateRef.current.attachment,
+        attachment: currentAgentAttachment(stateRef.current.attachment),
       };
       // As with the wake word, another app's selection goes to the chat while
       // the Voice Assistant can't edit it.
@@ -1241,11 +1281,18 @@ export default function AgentWindow() {
           .evaluateInstant({
             text: turnText,
             mode: dryRunWrites ? "preview" : modeState.mode,
+            modeRevision: modeState.modeRevision,
             scopedApp: modeState.scopedApp,
           })
           .catch(() => null);
         const latest = stateRef.current;
-        if (!isCurrent() || !latest.call || latest.call.stopped) {
+        if (
+          !isCurrent() ||
+          !latest.call ||
+          latest.call.stopped ||
+          (modeState !== useDesktopModeStore.getState() && !instant?.isStop) ||
+          instantStopped(instant)
+        ) {
           releaseCapture(caretSessionId);
           caretDeliveryRef.current = null;
           speech.onEnd("stopped");
@@ -1346,7 +1393,7 @@ export default function AgentWindow() {
       try {
         const options: SendToAIOptions = {
           ...(current.selectedContext ? { selectedContext: current.selectedContext } : {}),
-          ...(current.attachment ? { attachment: current.attachment } : {}),
+          attachment: currentAgentAttachment(current.attachment) ?? undefined,
           ...(caretSessionId
             ? {
                 plainTextResponse: true,
@@ -1388,6 +1435,7 @@ export default function AgentWindow() {
       deliverToCaret,
       dispatch,
       i18n.language,
+      instantStopped,
       refuseIfRestricted,
     ]
   );
@@ -1431,7 +1479,13 @@ export default function AgentWindow() {
       readCallCaret();
     },
     onUserTurn: (turn) => void sendSpokenTurn(turn),
-    onReplyDropped: () => {
+    onReplyDropped: (source) => {
+      // A server interruption has already aborted the native turn in main.
+      if (source !== "live_interruption") {
+        void window.electronAPI?.desktopAgent
+          ?.abortExecution?.({ reason: "voice_interrupted" })
+          .catch(() => {});
+      }
       cancelCaretDelivery();
       cancelTurn();
     },
@@ -1912,13 +1966,24 @@ export default function AgentWindow() {
               notice: "hooks.audioRecording.selectionEditing.unavailable",
             });
         });
-      const screenshot = hasManualAttachment
-        ? Promise.resolve()
-        : captureRequestScreen().then((attachment) => {
-            if (isCurrent() && attachment && !stateRef.current.attachment?.manual) {
-              dispatch({ type: "setAttachment", attachment });
-            }
-          });
+      const generation = screenGeneration.current;
+      const route = agentScreenRoute();
+      const screenshot =
+        hasManualAttachment || !route.automatic
+          ? Promise.resolve()
+          : captureScreenNow(route.preuploadCloud ? { preuploadCloud: true } : undefined).then(
+              (image) => {
+                if (
+                  !image ||
+                  !isCurrent() ||
+                  generation !== screenGeneration.current ||
+                  stateRef.current.attachment?.manual
+                )
+                  return;
+                const attachment = currentAgentAttachment({ ...image, screenRoute: route.key });
+                if (attachment) dispatch({ type: "setAttachment", attachment });
+              }
+            );
       pressCaptureRef.current = Promise.all([selection, screenshot]);
     },
     [cancelCaretDelivery, dispatch]

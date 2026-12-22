@@ -13,6 +13,7 @@ export interface DesktopRect {
 }
 
 export interface DesktopUiElement {
+  nativeId?: string;
   id: number;
   role?: string;
   subrole?: string;
@@ -197,6 +198,7 @@ export interface DesktopViewportFrame {
 }
 
 export interface InstantEvaluateRequest {
+  modeRevision?: number;
   text: string;
   mode?: DesktopControlMode;
   scopedApp?: string | null;
@@ -222,6 +224,7 @@ export interface ResolvedOpenTarget {
 }
 
 export interface OpenDesktopTargetRequest {
+  modeRevision?: number;
   target: string;
   mode?: DesktopControlMode;
   scopedApp?: string | null;
@@ -274,6 +277,7 @@ export interface DesktopExecuteStepRequest {
 }
 
 export interface DesktopExecuteStepResult {
+  textInserted?: boolean;
   ok: boolean;
   preview?: boolean;
   held?: boolean;
@@ -298,6 +302,8 @@ export interface DesktopApprovalConfirmRequest {
 }
 
 export interface DesktopApprovalConfirmResult {
+  textInserted?: boolean;
+  preview?: boolean;
   ok: boolean;
   approved?: boolean;
   approvalId?: string;
@@ -344,6 +350,7 @@ export interface DesktopObservedFrame {
   scaleFactor?: number;
   cropRegion?: [number, number, number, number] | null;
   jpegBase64: string;
+  maskingAvailable?: boolean;
   maskedRects?: DesktopRect[];
   scopedApp?: string | null;
   scopedPid?: number | null;
@@ -356,6 +363,7 @@ export interface DesktopObservedFrame {
 }
 
 export interface DesktopObservationRequest {
+  modeRevision?: number;
   maxAgeMs?: number;
   forceFresh?: boolean;
   scopedApp?: string | null;
@@ -393,6 +401,7 @@ export interface KillswitchTriggerEvent {
 }
 
 export interface DesktopModeState {
+  modeRevision?: number;
   mode: DesktopControlMode;
   scopedApp: string | null;
 }
@@ -412,6 +421,7 @@ export interface DesktopPlanTelemetry {
 }
 
 export interface DesktopInspectRegionRequest {
+  modeRevision?: number;
   rect: DesktopRect;
   unit?: CoordinateUnit;
 }
@@ -429,6 +439,7 @@ export interface DesktopInspectRegionResult {
 }
 
 export interface DesktopRunPlanRequest {
+  modeRevision?: number;
   observationId?: string;
   stepsNdjson?: string;
   steps?: Array<DesktopStep | Record<string, unknown>>;
@@ -453,6 +464,8 @@ export interface DesktopAfterActionState {
 }
 
 export interface DesktopRunPlanResult {
+  previewedSteps?: DesktopStep[];
+  textInserted?: boolean;
   remainingSteps?: number;
   verification?: { status: string; summary?: string; hint?: string; source?: string };
   observationId?: string;
@@ -484,6 +497,8 @@ export interface DesktopSavedRoutine {
 }
 
 export interface DesktopSaveRoutineRequest {
+  observationId?: string;
+  modeRevision?: number;
   id?: string | null;
   accountId?: string | null;
   name: string;
@@ -502,6 +517,7 @@ export interface DesktopSaveRoutineResult {
 }
 
 export interface DesktopReplayRoutineRequest {
+  modeRevision?: number;
   idOrName: string;
   parameters?: Record<string, string | number | boolean>;
   mode?: DesktopControlMode;
@@ -546,6 +562,7 @@ export interface DesktopAgentBridge {
   }) => Promise<{ ok: boolean; reason?: string; routines: DesktopSavedRoutine[] }>;
   saveRoutine: (request: DesktopSaveRoutineRequest) => Promise<DesktopSaveRoutineResult>;
   deleteRoutine: (request: {
+    modeRevision?: number;
     id: string;
     accountId?: string | null;
   }) => Promise<{ ok: boolean; deleted?: boolean; reason?: string }>;
@@ -576,12 +593,15 @@ export interface DesktopAgentBridge {
   waitForApproval?: (request: { approvalId: string; timeoutMs?: number }) => Promise<{
     approvalId: string;
     status: "approved" | "cancelled" | "failed";
+    preview?: boolean;
+    textInserted?: boolean;
     ok: boolean;
     reason?: string | null;
   }>;
   abortExecution: (request?: { reason?: string }) => Promise<{ ok: boolean; reason?: string }>;
   getMode: () => Promise<DesktopModeState>;
   setMode: (request: DesktopSetModeRequest) => Promise<{
+    modeRevision?: number;
     ok: boolean;
     mode?: DesktopControlMode;
     scopedApp?: string | null;

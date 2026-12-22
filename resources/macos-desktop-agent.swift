@@ -168,6 +168,7 @@ struct AccessibilitySnapshotResult {
     let liveScreenRectsById: [Int: CGRect]
     let passwordScreenRects: [CGRect]
     let holdReason: String?
+    var maskingAvailable = false
 }
 
 private let INTERACTIVE_AX_ROLES: Set<String> = [
@@ -216,9 +217,17 @@ func axBool(_ el: AXUIElement, _ attr: String, default defaultVal: Bool = true) 
     return b
 }
 
-func axChildren(_ el: AXUIElement, _ attr: String = kAXChildrenAttribute as String) -> [AXUIElement] {
+func axChildren(
+    _ el: AXUIElement,
+    _ attr: String = kAXChildrenAttribute as String,
+    onReadFailure: (() -> Void)? = nil
+) -> [AXUIElement] {
     var val: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(el, attr as CFString, &val) == .success,
+    let status = AXUIElementCopyAttributeValue(el, attr as CFString, &val)
+    if status != .success && status != .attributeUnsupported && status != .noValue {
+        onReadFailure?()
+    }
+    guard status == .success,
           let arr = val as? [AXUIElement] else {
         return []
     }
@@ -546,6 +555,7 @@ func collectAccessibilitySnapshot(
         windowTitle = axString(firstWin, kAXTitleAttribute as String)
     }
 
+    var maskingAvailable = !rootWindows.isEmpty
     var visited = 0
     var rawCandidates: [(priority: Int, axElement: AXUIElement, role: String, subrole: String?, name: String, desc: String, placeholder: String, value: String, container: String, dialog: String, layer: String, enabled: Bool, isFocused: Bool, frameRect: CGRect, screenRect: CGRect)] = []
 
@@ -556,10 +566,14 @@ func collectAccessibilitySnapshot(
         containerName: String,
         dialogText: String
     ) {
-        if visited >= MAX_AX_VISITED_NODES || depth > MAX_AX_DEPTH { return }
+        if visited >= MAX_AX_VISITED_NODES || depth > MAX_AX_DEPTH {
+            maskingAvailable = false
+            return
+        }
         visited += 1
 
         let role = axString(node, kAXRoleAttribute as String) ?? ""
+        if role.isEmpty { maskingAvailable = false }
         let subrole = axString(node, kAXSubroleAttribute as String)
         let roleDesc = axString(node, kAXRoleDescriptionAttribute as String)
 
@@ -567,6 +581,8 @@ func collectAccessibilitySnapshot(
         if isSecureFocusedField || isPasswordAxElement(role: role, subrole: subrole, roleDesc: roleDesc) {
             if let sRect = axScreenRect(node) {
                 passwordRects.append(sRect.insetBy(dx: -4, dy: -4))
+            } else {
+                maskingAvailable = false
             }
             // Never read AXValue or descend into password / secure-input fields.
             return
@@ -652,7 +668,7 @@ func collectAccessibilitySnapshot(
             }
         }
 
-        let children = axChildren(node)
+        let children = axChildren(node, onReadFailure: { maskingAvailable = false })
         // Visit transient child containers first so open menus/sheets/dialogs always win node budget
         var transientKids: [AXUIElement] = []
         var normalKids: [AXUIElement] = []
@@ -682,7 +698,7 @@ func collectAccessibilitySnapshot(
         }
     }
 
-    for win in rootWindows.prefix(4) {
+    for win in rootWindows {
         walk(win, depth: 0, layer: "window", containerName: windowTitle ?? "", dialogText: "")
     }
 
@@ -722,6 +738,9 @@ func collectAccessibilitySnapshot(
                 "height": Int(item.screenRect.size.height.rounded()),
             ],
         ]
+        if let identifier = axString(item.axElement, kAXIdentifierAttribute as String), !identifier.isEmpty {
+            dict["nativeId"] = identifier
+        }
         if let sub = item.subrole { dict["subrole"] = sub }
         if !item.name.isEmpty { dict["name"] = item.name }
         if !item.desc.isEmpty && item.desc != item.name { dict["description"] = item.desc }
@@ -742,7 +761,8 @@ func collectAccessibilitySnapshot(
         liveElementsById: liveElementsById,
         liveScreenRectsById: liveScreenRectsById,
         passwordScreenRects: passwordRects,
-        holdReason: nil
+        holdReason: nil,
+        maskingAvailable: maskingAvailable
     )
 }
 
@@ -1051,6 +1071,22 @@ final class PassiveInputMonitor: @unchecked Sendable {
     private var lastSyntheticCursor: CGPoint?
     private var lastEscapeTime: TimeInterval = 0
     private var abortReasonValue: String?
+    private var abortGeneration: UInt64 = 0
+
+    func generation() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return abortGeneration
+    }
+
+    // Called once on the serial executor before any potentially blocking lookup.
+    func beginStep(queuedAt generation: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard generation == abortGeneration else { return false }
+        abortReasonValue = nil
+        return true
+    }
 
     private func installOnMainLocked() {
         if tapPort != nil { return }
@@ -1148,7 +1184,6 @@ final class PassiveInputMonitor: @unchecked Sendable {
         takeoverArmed = armed
         if armed {
             takeoverEmittedForCurrentStep = false
-            abortReasonValue = nil
             if let loc = liveCursor {
                 lastSyntheticCursor = loc
             }
@@ -1162,7 +1197,6 @@ final class PassiveInputMonitor: @unchecked Sendable {
         lock.lock()
         controlStepDepth += 1
         takeoverEmittedForCurrentStep = false
-        abortReasonValue = nil
         if let loc = liveCursor {
             lastSyntheticCursor = loc
         }
@@ -1186,6 +1220,7 @@ final class PassiveInputMonitor: @unchecked Sendable {
 
     func requestAbort(reason: String) {
         lock.lock()
+        abortGeneration &+= 1
         abortReasonValue = reason
         lock.unlock()
     }
@@ -1227,6 +1262,7 @@ final class PassiveInputMonitor: @unchecked Sendable {
                 let isDouble = delta >= 0.05 && delta <= 1.0
                 lastEscapeTime = nowTs
                 if isDouble {
+                    abortGeneration &+= 1
                     abortReasonValue = "emergency_stopped"
                 }
                 lock.unlock()
@@ -1262,6 +1298,7 @@ final class PassiveInputMonitor: @unchecked Sendable {
                 if controlStepDepth == 0 {
                     takeoverArmed = false
                 }
+                abortGeneration &+= 1
                 abortReasonValue = "human_takeover"
             }
         }
@@ -1287,8 +1324,7 @@ final class MacActionExecutor: @unchecked Sendable {
         self.monitor = monitor
     }
 
-    func abortAndRelease(reason: String) {
-        monitor.requestAbort(reason: reason)
+    func releaseHeldInput() {
         stateLock.lock()
         let dragRelease = activeDragRelease
         activeDragRelease = nil
@@ -1380,9 +1416,13 @@ final class MacActionExecutor: @unchecked Sendable {
 
     private func verifyLiveElementIdentity(axEl: AXUIElement, expected: [String: Any]?) -> Bool {
         guard let expected = expected else { return true }
+        if let identifier = expected["nativeId"] as? String, !identifier.isEmpty,
+           axString(axEl, kAXIdentifierAttribute as String) != identifier { return false }
+        if let placeholder = expected["placeholder"] as? String, !placeholder.isEmpty,
+           axString(axEl, kAXPlaceholderValueAttribute as String) != placeholder { return false }
         if let expRole = expected["role"] as? String, !expRole.isEmpty {
             let liveRole = axString(axEl, kAXRoleAttribute as String) ?? ""
-            if !liveRole.isEmpty && liveRole != expRole {
+            if liveRole != expRole {
                 return false
             }
         }
@@ -1394,11 +1434,22 @@ final class MacActionExecutor: @unchecked Sendable {
             if livePrimary.isEmpty && CHILD_LABEL_FALLBACK_ROLES.contains(liveRole) {
                 livePrimary = axFallbackChildText(axEl)
             }
-            if !livePrimary.isEmpty && livePrimary != expName {
+            if livePrimary != expName {
                 return false
             }
         }
         return true
+    }
+
+    func activateForControl(activate: () -> Void, isActive: () -> Bool) -> Bool {
+        guard monitor.currentAbortReason() == nil else { return false }
+        activate()
+        for _ in 0..<8 {
+            guard monitor.currentAbortReason() == nil else { return false }
+            if isActive() { return monitor.currentAbortReason() == nil }
+            usleep(20_000)
+        }
+        return false
     }
 
     private func ensureTargetAppActiveForControl(
@@ -1428,15 +1479,13 @@ final class MacActionExecutor: @unchecked Sendable {
             return desiredPid
         }
         if currentFront.map({ isOwnOpenWhisprApp($0, excludedPids: excludedPids) }) ?? true {
-            _ = app.activate(options: [.activateIgnoringOtherApps])
-            for _ in 0..<8 {
-                if queryRawLiveFrontmostApplication(excludedPids: excludedPids)?.processIdentifier == desiredPid {
-                    break
-                }
-                usleep(20_000)
-            }
+            let activated = activateForControl(
+                activate: { _ = app.activate(options: [.activateIgnoringOtherApps]) },
+                isActive: { queryRawLiveFrontmostApplication(excludedPids: excludedPids)?.processIdentifier == desiredPid }
+            )
+            return activated ? desiredPid : nil
         }
-        return queryRawLiveFrontmostApplication(excludedPids: excludedPids)?.processIdentifier ?? desiredPid
+        return currentFront?.processIdentifier
     }
 
     func execute(
@@ -1571,13 +1620,16 @@ final class MacActionExecutor: @unchecked Sendable {
             )
             if let axEl = lookupBackgroundElement(step: step, targetPid: pid, liveAxElements: liveAxElements, screenPoint: pt) {
                 let actionName = (button == "right") ? (kAXShowMenuAction as String) : (kAXPressAction as String)
+                if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                 let err = AXUIElementPerformAction(axEl, actionName as CFString)
                 if err == .success {
                     if stepType == "doubleClick" {
+                        if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                         _ = AXUIElementPerformAction(axEl, actionName as CFString)
                     }
                     return ["ok": true, "mechanism": "ax_action"]
                 }
+                if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                 if AXUIElementSetAttributeValue(axEl, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
                     return ["ok": true, "mechanism": "ax_focus"]
                 }
@@ -1606,6 +1658,7 @@ final class MacActionExecutor: @unchecked Sendable {
                 }
                 stampSyntheticEvent(down)
                 stampSyntheticEvent(up)
+                if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                 down.postToPid(pid)
                 up.postToPid(pid)
             }
@@ -1642,30 +1695,28 @@ final class MacActionExecutor: @unchecked Sendable {
                     return ["ok": false, "reason": "password_field_blocked"]
                 }
 
-                _ = AXUIElementSetAttributeValue(axEl, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-
-                if AXUIElementSetAttributeValue(axEl, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success {
-                    if submit && !postKeyToPid(pid: pid, keyCode: 36, flags: []) {
-                        return ["ok": false, "reason": "submit_failed"]
-                    }
-                    return ["ok": true, "mechanism": "ax_selected_text"]
+                func ownsFocus() -> Bool {
+                    var focused: CFTypeRef?
+                    return AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focused) == .success
+                        && focused.map { CFEqual($0, axEl) } == true
                 }
 
-                // AXValue replaces the entire draft. Only type if the intended field owns focus.
-                var focused: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-                      let focused = focused, CFEqual(focused, axEl) else {
-                    return ["ok": false, "reason": "insertion_requires_control"]
+                if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
+                if !ownsFocus() {
+                    if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
+                    _ = AXUIElementSetAttributeValue(axEl, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 }
+                return insertBackgroundText(
+                    submit: submit,
+                    ownsFocus: ownsFocus,
+                    insertSelection: {
+                        AXUIElementSetAttributeValue(axEl, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success
+                    },
+                    typeText: { self.postUnicodeTextToPid(pid: pid, text: text, ownsFocus: ownsFocus) },
+                    pressReturn: { self.postKeyToPid(pid: pid, keyCode: 36, flags: []) }
+                )
             }
-
-            guard postUnicodeTextToPid(pid: pid, text: text) else {
-                return ["ok": false, "reason": "unicode_post_failed"]
-            }
-            if submit && !postKeyToPid(pid: pid, keyCode: 36, flags: []) {
-                return ["ok": false, "reason": "submit_failed"]
-            }
-            return ["ok": true, "mechanism": "post_to_pid_unicode"]
+            return ["ok": false, "reason": "insertion_requires_control"]
 
         case "key":
             if IsSecureEventInputEnabled() {
@@ -1699,12 +1750,44 @@ final class MacActionExecutor: @unchecked Sendable {
                 return ["ok": false, "reason": "scroll_create_failed"]
             }
             stampSyntheticEvent(ev)
+            if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
             ev.postToPid(pid)
             return ["ok": true, "mechanism": "post_to_pid"]
 
         default:
             return ["ok": false, "reason": "unsupported_step_type"]
         }
+    }
+
+    func insertBackgroundText(
+        submit: Bool,
+        ownsFocus: () -> Bool,
+        insertSelection: () -> Bool,
+        typeText: () -> (complete: Bool, inserted: Bool),
+        pressReturn: () -> Bool
+    ) -> [String: Any] {
+        guard ownsFocus() else { return ["ok": false, "reason": "insertion_requires_control"] }
+        if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
+        let selected = insertSelection()
+        if !selected {
+            // AXValue replaces the entire draft. Only type into the verified focused field.
+            if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
+            let result = typeText()
+            guard result.complete else {
+                return ["ok": false, "textInserted": result.inserted,
+                        "reason": monitor.currentAbortReason() ?? "unicode_post_failed"]
+            }
+        }
+        if submit {
+            let focused = ownsFocus()
+            if monitor.currentAbortReason() != nil {
+                return ["ok": false, "textInserted": true, "reason": "text_inserted_aborted"]
+            }
+            guard focused, !IsSecureEventInputEnabled(), pressReturn() else {
+                return ["ok": false, "textInserted": true, "reason": "text_inserted_submit_failed"]
+            }
+        }
+        return ["ok": true, "mechanism": selected ? "ax_selected_text" : "post_to_pid_unicode"]
     }
 
     private func postKeyToPid(pid: pid_t, keyCode: CGKeyCode, flags: CGEventFlags, phase: String = "tap") -> Bool {
@@ -1721,6 +1804,7 @@ final class MacActionExecutor: @unchecked Sendable {
                 down.flags = flags
             }
             stampSyntheticEvent(down)
+            guard monitor.currentAbortReason() == nil else { return false }
             down.postToPid(pid)
         }
         if phase == "up" || phase == "tap" {
@@ -1756,12 +1840,15 @@ final class MacActionExecutor: @unchecked Sendable {
         return chunks
     }
 
-    private func postUnicodeTextToPid(pid: pid_t, text: String) -> Bool {
-        guard let src = CGEventSource(stateID: .hidSystemState) else { return false }
+    private func postUnicodeTextToPid(
+        pid: pid_t, text: String, ownsFocus: () -> Bool
+    ) -> (complete: Bool, inserted: Bool) {
+        guard let src = CGEventSource(stateID: .hidSystemState) else { return (false, false) }
+        var inserted = false
         for var slice in Self.chunkUtf16OnCharacterBoundaries(text) {
             guard let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
                   let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else {
-                return false
+                return (false, inserted)
             }
             down.flags = []
             up.flags = []
@@ -1769,10 +1856,14 @@ final class MacActionExecutor: @unchecked Sendable {
             up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
             stampSyntheticEvent(down)
             stampSyntheticEvent(up)
+            guard ownsFocus(), !IsSecureEventInputEnabled(), monitor.currentAbortReason() == nil else {
+                return (false, inserted)
+            }
             down.postToPid(pid)
             up.postToPid(pid)
+            inserted = true
         }
-        return true
+        return (true, inserted)
     }
 
     private func executeControl(
@@ -1790,12 +1881,17 @@ final class MacActionExecutor: @unchecked Sendable {
         displayOrigin: CGPoint,
         displaySizePt: CGSize
     ) -> [String: Any] {
+        monitor.beginControlStep()
+        defer { monitor.endControlStep() }
+
         let activeFgPid = ensureTargetAppActiveForControl(
             targetPid: targetPid,
             excludedPids: excludedPids
         )
-        monitor.beginControlStep()
-        defer { monitor.endControlStep() }
+        if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
+        if let pid = targetPid, activeFgPid != pid {
+            return ["ok": false, "reason": "scoped_app_not_frontmost"]
+        }
 
         guard let src = CGEventSource(stateID: .hidSystemState) else {
             return ["ok": false, "reason": "event_source_unavailable"]
@@ -1825,6 +1921,7 @@ final class MacActionExecutor: @unchecked Sendable {
             monitor.recordSyntheticCursor(pt)
             if let move = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
                 stampSyntheticEvent(move)
+                if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                 move.post(tap: .cghidEventTap)
             }
             usleep(6_000)
@@ -1847,6 +1944,7 @@ final class MacActionExecutor: @unchecked Sendable {
                 }
                 stampSyntheticEvent(down)
                 stampSyntheticEvent(up)
+                if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                 down.post(tap: .cghidEventTap)
                 usleep(10_000)
                 up.post(tap: .cghidEventTap)
@@ -1889,6 +1987,7 @@ final class MacActionExecutor: @unchecked Sendable {
             monitor.recordSyntheticCursor(fromPt)
             if let move = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: fromPt, mouseButton: .left) {
                 stampSyntheticEvent(move)
+                if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                 move.post(tap: .cghidEventTap)
             }
             usleep(10_000)
@@ -1901,6 +2000,7 @@ final class MacActionExecutor: @unchecked Sendable {
                 return ["ok": false, "reason": "cgevent_create_failed"]
             }
             stampSyntheticEvent(down)
+            if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
             down.post(tap: .cghidEventTap)
 
             var currentPos = fromPt
@@ -1963,6 +2063,7 @@ final class MacActionExecutor: @unchecked Sendable {
                     if isPasswordAxElement(role: role, subrole: subrole, roleDesc: roleDesc) {
                         return ["ok": false, "reason": "password_field_blocked"]
                     }
+                    if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                     _ = AXUIElementSetAttributeValue(axEl, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 }
                 if let focusPt = resolveTargetScreenPoint(
@@ -1983,6 +2084,7 @@ final class MacActionExecutor: @unchecked Sendable {
                         stampSyntheticEvent(mv)
                         stampSyntheticEvent(dn)
                         stampSyntheticEvent(up)
+                        if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                         mv.post(tap: .cghidEventTap)
                         dn.post(tap: .cghidEventTap)
                         up.post(tap: .cghidEventTap)
@@ -2024,6 +2126,7 @@ final class MacActionExecutor: @unchecked Sendable {
                 up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
                 stampSyntheticEvent(down)
                 stampSyntheticEvent(up)
+                if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                 down.post(tap: .cghidEventTap)
                 up.post(tap: .cghidEventTap)
                 if chunkIdx + 1 < chunks.count {
@@ -2075,6 +2178,7 @@ final class MacActionExecutor: @unchecked Sendable {
                     down.flags = flags
                 }
                 stampSyntheticEvent(down)
+                if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                 if phase == "down" {
                     stateLock.lock()
                     heldKeys.insert(mapped.keyCode)
@@ -2126,6 +2230,7 @@ final class MacActionExecutor: @unchecked Sendable {
                     monitor.recordSyntheticCursor(anchorPt)
                     if let mv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: anchorPt, mouseButton: .left) {
                         stampSyntheticEvent(mv)
+                        if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
                         mv.post(tap: .cghidEventTap)
                         usleep(6_000)
                     }
@@ -2144,6 +2249,7 @@ final class MacActionExecutor: @unchecked Sendable {
                 return ["ok": false, "reason": "scroll_create_failed"]
             }
             stampSyntheticEvent(ev)
+            if let abort = monitor.currentAbortReason() { return ["ok": false, "reason": abort] }
             ev.post(tap: .cghidEventTap)
             return ["ok": true, "mechanism": "cgevent_hid"]
 
@@ -2351,7 +2457,8 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
         stream = nil
         stateLock.unlock()
 
-        actionExecutor.abortAndRelease(reason: "shutdown")
+        inputMonitor.requestAbort(reason: "shutdown")
+        actionExecutor.releaseHeldInput()
         inputMonitor.teardown()
 
         if let s = activeStream {
@@ -2914,6 +3021,10 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             return (nil, hold)
         }
 
+        guard axSnap.maskingAvailable, AXIsProcessTrusted() else {
+            return (nil, "password_check_unavailable")
+        }
+
         let maskedFrameRects: [CGRect] = axSnap.passwordScreenRects.compactMap { sRect in
             mapScreenRectToFrame(
                 sRect,
@@ -2980,6 +3091,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                 "height": Int(cfg.displaySizePt.height.rounded()),
             ],
             "jpegBase64": encoded.jpegBase64,
+            "maskingAvailable": true,
             "maskedRects": encoded.maskedFrameRects,
             "changedTiles": changedTiles,
             "lumaGrid": [
@@ -3015,12 +3127,16 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
         return (dict, nil)
     }
     func executeStepCommand(envelope: [String: Any], reqId: String) {
+        let generation = inputMonitor.generation()
         execQueue.async { [weak self] in
             guard let self = self else { return }
+            guard self.inputMonitor.beginStep(queuedAt: generation) else {
+                writeJsonLine(["ok": false, "reqId": reqId, "reason": "aborted"])
+                return
+            }
             let cfg = self.snapshotConfig()
             let rawEnvelopeScope = (envelope["scopedApp"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let requestedScope = (rawEnvelopeScope?.isEmpty == false) ? rawEnvelopeScope : cfg.scopedAppName
-            let mode = (envelope["mode"] as? String) ?? "control"
 
             let ownPids: Set<pid_t> = [getpid(), self.parentPid]
             var scopedTargetPid: pid_t?
@@ -3034,22 +3150,6 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                    pinnedPid != pid || processStartTimeKey(pid: pid) != cfg.pinnedScopedStartKey {
                     writeJsonLine(["ok": false, "reqId": reqId, "held": true, "reason": "scoped_pid_reused"])
                     return
-                }
-                if mode != "background" {
-                    if let frontApp = queryRawLiveFrontmostApplication(excludedPids: ownPids),
-                       frontApp.processIdentifier != pid,
-                       isOwnOpenWhisprApp(frontApp, excludedPids: ownPids) {
-                        _ = running.activate(options: [.activateIgnoringOtherApps])
-                        for _ in 0..<8 {
-                            if queryRawLiveFrontmostApplication(excludedPids: ownPids)?.processIdentifier == pid { break }
-                            usleep(20_000)
-                        }
-                    }
-                    let frontPid = queryRawLiveFrontmostApplication(excludedPids: ownPids)?.processIdentifier
-                    if frontPid != pid {
-                        writeJsonLine(["ok": false, "reqId": reqId, "reason": "scoped_app_not_frontmost"])
-                        return
-                    }
                 }
                 scopedTargetPid = pid
             }
@@ -3095,9 +3195,13 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 
     func abortExecutionCommand(reason: String, reqId: String?) {
-        actionExecutor.abortAndRelease(reason: reason)
-        if let reqId = reqId {
-            writeJsonLine(["ok": true, "reqId": reqId])
+        inputMonitor.requestAbort(reason: reason)
+        // The worker owns all input until its current step unwinds, including mouse-up.
+        execQueue.async { [self] in
+            actionExecutor.releaseHeldInput()
+            if let reqId = reqId {
+                writeJsonLine(["ok": true, "reqId": reqId])
+            }
         }
     }
 }
@@ -3111,6 +3215,67 @@ private extension CGFloat {
 
 func runSelfTest() -> Never {
     var passed = 0
+
+    let monitor = PassiveInputMonitor()
+    let executor = MacActionExecutor(monitor: monitor)
+    let queued = monitor.generation()
+    monitor.requestAbort(reason: "aborted")
+    guard !monitor.beginStep(queuedAt: queued), monitor.beginStep(queuedAt: monitor.generation()) else {
+        writeJsonLine(["ok": false, "failedTest": "queued_abort"])
+        exit(1)
+    }
+    let unverified = AccessibilitySnapshotResult(
+        frontmostPid: nil, frontmostApp: nil, frontmostBundleId: nil, windowTitle: nil,
+        focusedElementId: nil, elements: [], liveElementsById: [:], liveScreenRectsById: [:],
+        passwordScreenRects: [], holdReason: nil
+    )
+    guard !unverified.maskingAvailable else {
+        writeJsonLine(["ok": false, "failedTest": "unverified_password_scan"])
+        exit(1)
+    }
+    passed += 1
+
+    var checkedForeground = false
+    let activated = executor.activateForControl(
+        activate: { monitor.requestAbort(reason: "aborted") },
+        isActive: { checkedForeground = true; return true }
+    )
+    guard !activated, !checkedForeground, monitor.currentAbortReason() == "aborted",
+          monitor.beginStep(queuedAt: monitor.generation()) else {
+        writeJsonLine(["ok": false, "failedTest": "abort_during_activation"])
+        exit(1)
+    }
+    passed += 1
+
+    var draft = "existing"
+    var submits = 0
+    func tryInsert(focused: Bool, cancel: Bool) -> [String: Any] {
+        executor.insertBackgroundText(
+            submit: true,
+            ownsFocus: { focused && draft == "existing" },
+            insertSelection: {
+                draft += " text"
+                if cancel { monitor.requestAbort(reason: "aborted") }
+                return true
+            },
+            typeText: { (false, false) },
+            pressReturn: { submits += 1; return true }
+        )
+    }
+    guard tryInsert(focused: false, cancel: false)["ok"] as? Bool == false,
+          draft == "existing",
+          tryInsert(focused: true, cancel: false)["reason"] as? String == "text_inserted_submit_failed",
+          draft == "existing text" else {
+        writeJsonLine(["ok": false, "failedTest": "background_focus"])
+        exit(1)
+    }
+    draft = "existing"
+    guard tryInsert(focused: true, cancel: true)["reason"] as? String == "text_inserted_aborted",
+          submits == 0 else {
+        writeJsonLine(["ok": false, "failedTest": "background_submit_abort"])
+        exit(1)
+    }
+    passed += 3
 
     // 1. Format-character sanitization
     let spoofed = "Pay\u{200B}ment\u{202E} Button\u{FEFF}"

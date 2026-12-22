@@ -72,6 +72,7 @@ function createFakeObserver({ elements = [], framesHeld = false } = {}) {
   const byId = new Map(elements.map((el) => [el.id, el]));
   const latestFrame = {
     frameId: "f1",
+    maskingAvailable: true,
     width: 1280,
     height: 720,
     holdGeneration: 1,
@@ -275,13 +276,19 @@ test("MultimodalLiveDesktopTransport enforces endpoint allowlist, subprotocol va
   // Held frames and suppressed busy-churn frames are never streamed
   observer.framesHeld = true;
   assert.equal(
-    transport.sendMaskedFrame({ frameId: "f_held", jpegBase64: "abc", holdGeneration: 1 }),
+    transport.sendMaskedFrame({
+      frameId: "f_held",
+      maskingAvailable: true,
+      jpegBase64: "abc",
+      holdGeneration: 1,
+    }),
     false
   );
   observer.framesHeld = false;
   assert.equal(
     transport.sendMaskedFrame({
       frameId: "f_busy",
+      maskingAvailable: true,
       jpegBase64: "abc",
       holdGeneration: 1,
       suppressedBusyChurn: true,
@@ -290,7 +297,12 @@ test("MultimodalLiveDesktopTransport enforces endpoint allowlist, subprotocol va
   );
   clock += 1500;
   assert.equal(
-    transport.sendMaskedFrame({ frameId: "f_ok", jpegBase64: "YWJj", holdGeneration: 1 }),
+    transport.sendMaskedFrame({
+      frameId: "f_ok",
+      maskingAvailable: true,
+      jpegBase64: "YWJj",
+      holdGeneration: 1,
+    }),
     true
   );
 
@@ -301,7 +313,10 @@ test("MultimodalLiveDesktopTransport enforces endpoint allowlist, subprotocol va
         {
           id: "c1",
           name: "desktop_execute_step",
-          args: { stepJson: JSON.stringify({ type: "click", x: 900, y: 500 }) },
+          args: {
+            observationId: transport.lastObservation.observationId,
+            stepJson: JSON.stringify({ type: "click", x: 900, y: 500 }),
+          },
         },
       ],
     },
@@ -317,7 +332,13 @@ test("MultimodalLiveDesktopTransport enforces endpoint allowlist, subprotocol va
   const suggested = ungroundedReply.toolResponse.functionResponses[0].response.suggestedInspectRect;
   await transport._handleServerMessage({
     toolCall: {
-      functionCalls: [{ id: "c2", name: "desktop_inspect_region", args: suggested }],
+      functionCalls: [
+        {
+          id: "c2",
+          name: "desktop_inspect_region",
+          args: { ...suggested, observationId: transport.lastObservation.observationId },
+        },
+      ],
     },
   });
   const inspectReply = socketInstance.sent[socketInstance.sent.length - 1];
@@ -331,7 +352,10 @@ test("MultimodalLiveDesktopTransport enforces endpoint allowlist, subprotocol va
         {
           id: "c3",
           name: "desktop_execute_step",
-          args: { stepJson: JSON.stringify({ type: "click", x: 900, y: 500 }) },
+          args: {
+            observationId: transport.lastObservation.observationId,
+            stepJson: JSON.stringify({ type: "click", x: 900, y: 500 }),
+          },
         },
       ],
     },
@@ -393,7 +417,10 @@ test("DesktopRoutinesStore refuses password/held/secret steps and re-evaluates p
     description: "Types a parameterized command",
     platform: "macos",
     steps: [
-      { type: "click", elementId: 1 },
+      {
+        step: { type: "click", elementId: 1 },
+        meta: { targetElement: { id: 1, role: "AXTextArea", name: "Shell Input" } },
+      },
       { type: "type", text: "{{cmd}}", submit: true },
     ],
   });
@@ -691,6 +718,7 @@ test("registerDesktopAgentIpc wires routines and disconnects live sessions on do
   // Saving a routine targeting a password element by elementId is refused via observer enrichment
   const passwordRoutineRefused = await handlers.get("desktop-agent:save-routine")(ev, {
     name: "Login Routine",
+    observationId: (await handlers.get("desktop-agent:get-observation")(ev, {})).observationId,
     steps: [{ type: "type", elementId: 4, text: "welcome123" }],
   });
   assert.equal(passwordRoutineRefused.ok, false);
@@ -1063,7 +1091,10 @@ test("Live uses the delivered scope and element snapshot and discards cancelled 
         {
           id: "act",
           name: "desktop_execute_step",
-          args: { stepJson: JSON.stringify({ type: "click", elementId: 1 }) },
+          args: {
+            observationId: transport.lastObservation.observationId,
+            stepJson: JSON.stringify({ type: "click", elementId: 1 }),
+          },
         },
       ],
     },
@@ -1086,4 +1117,285 @@ test("Live uses the delivered scope and element snapshot and discards cancelled 
   assert.equal(socket.sent.length, sent);
   assert.deepEqual(executed, ["Compose"]);
   await transport.disconnect();
+});
+
+function liveDesktop(t) {
+  const { DesktopObserver } = require("../../src/helpers/desktop/desktopObserver");
+  const handlers = new Map();
+  const sender = Object.assign(new EventEmitter(), { id: 101, send: () => {} });
+  const invoke = (name, data) => handlers.get("desktop-agent:" + name)({ sender }, data);
+  const socket = new FakeWebSocket();
+  let clock = 10000;
+  let seq = 0;
+  const writes = [];
+  const aborts = [];
+  const cards = [];
+  const frame = (name = "Compose") => ({
+    frameId: "f" + ++seq,
+    elementSnapshotId: "e" + seq,
+    maskingAvailable: true,
+    frontmostApp: "Mail",
+    frontmostPid: 10,
+    windowTitle: "Inbox",
+    focusedElementId: 2,
+    jpegBase64: "fixture",
+    width: 800,
+    height: 600,
+    capturedAt: clock,
+    elements: [
+      { id: 1, name, role: "AXButton", enabled: true },
+      { id: 2, role: "AXTextField", name: "Message", enabled: true },
+    ],
+  });
+  const client = Object.assign(new EventEmitter(), {
+    isRunning: false,
+    isAvailable: () => true,
+    start: async () => {
+      client.isRunning = true;
+      return { ok: true };
+    },
+    stop: async () => {
+      client.isRunning = false;
+      return { ok: true };
+    },
+    configure: async () => ({ ok: true }),
+    snapshot: async () => ({ ok: true, frame: frame() }),
+    executeStep: async ({ step }) => {
+      writes.push(step);
+      return { ok: true };
+    },
+    abortExecution: async (reason) => {
+      aborts.push(reason);
+      return { ok: true };
+    },
+  });
+  const now = () => clock;
+  const agent = registerDesktopAgentIpc({
+    ipcMain: { handle: (key, fn) => handlers.set(key, fn) },
+    BrowserWindowClass: {
+      getAllWindows: () => [
+        {
+          webContents: {
+            send: (name, data) => {
+              if (name === "desktop-agent:approval-requested") cards.push(data);
+            },
+          },
+        },
+      ],
+    },
+    observer: new DesktopObserver({ client, now }),
+    now,
+    getGeminiApiKey: () => "fixture",
+    warmCatalogOnStart: false,
+    autoStartObserver: true,
+  });
+  t.after(() => agent.dispose());
+  const live = agent.liveTransport;
+  live.createSocket = () => socket;
+  const feed = (overrides = {}) => {
+    clock += 1500;
+    client.emit("frame", { ...frame(), ...overrides });
+  };
+  const connect = async (mode = "control") => {
+    await invoke("set-mode", { mode });
+    await invoke("set-window-active", { active: true });
+    const opening = invoke("start-live-session", { mode });
+    socket.open();
+    socket.receiveJson({ setupComplete: {} });
+    assert.equal((await opening).ok, true);
+    feed();
+  };
+  const calls = (...steps) => ({
+    toolCall: {
+      functionCalls: steps.map((step, i) => ({
+        id: "call" + i,
+        name: "desktop_execute_step",
+        args: { observationId: live.lastObservation.observationId, stepJson: JSON.stringify(step) },
+      })),
+    },
+  });
+  const confirm = async () => {
+    clock += 600;
+    return invoke("confirm-approval", { isTrusted: true, approvalId: cards[0].approvalId });
+  };
+  return {
+    invoke,
+    agent,
+    sender,
+    socket,
+    live,
+    client,
+    connect,
+    feed,
+    calls,
+    writes,
+    aborts,
+    cards,
+    confirm,
+  };
+}
+
+test("Live binds its owner before setup and rejects setup after renderer destruction", async (t) => {
+  const { invoke, sender, socket, client, feed } = liveDesktop(t);
+  await invoke("set-window-active", { active: true });
+  const starting = invoke("start-live-session", { mode: "control" });
+  socket.open();
+  sender.emit("destroyed");
+  socket.receiveJson({ setupComplete: {} });
+  assert.equal((await starting).reason, "session_cancelled");
+  feed();
+  assert.equal(socket.closed, true);
+  assert.equal(client.isRunning, false);
+  assert.equal(
+    socket.sent.some((m) => m.realtimeInput?.video),
+    false
+  );
+});
+
+for (const event of ["did-navigate", "render-process-gone", "inactive"]) {
+  test("Live stops streaming on " + event, async (t) => {
+    const { connect, sender, socket, client, feed, invoke } = liveDesktop(t);
+    await connect();
+    assert.equal(
+      socket.sent.some((m) => m.realtimeInput?.video),
+      true
+    );
+    if (event === "inactive") await invoke("set-window-active", { active: false });
+    else sender.emit(event);
+    const before = socket.sent.length;
+    feed();
+    assert.equal(socket.sent.length, before);
+    assert.equal(socket.closed, true);
+    assert.equal(client.isRunning, false);
+  });
+}
+
+test("capture stops after a local renderer crash or dismissal of the last inactive guide", async (t) => {
+  const { agent, sender, client, invoke } = liveDesktop(t);
+  await invoke("set-window-active", { active: true });
+  assert.equal(client.isRunning, true);
+  sender.emit("render-process-gone");
+  assert.equal(client.isRunning, false);
+  for (const channel of ["dismiss-guide-annotation", "clear-guide"]) {
+    await invoke("set-window-active", { active: true });
+    agent.guideOverlay.budget.apply({ type: "ring", id: "done", x: 42, y: 42 });
+    await invoke("set-window-active", { active: false });
+    assert.equal(client.isRunning, true);
+    await invoke(channel, { id: "done" });
+    assert.equal(agent.guideOverlay.budget.size, 0);
+    assert.equal(client.isRunning, false);
+  }
+});
+
+test("Live refuses unverified masking and missing accessibility permission", async (t) => {
+  const { connect, socket, feed, live } = liveDesktop(t);
+  await connect();
+  const before = socket.sent.length;
+  feed({ axPermissionGranted: false });
+  feed({ maskingAvailable: false });
+  feed({ maskingAvailable: undefined });
+  assert.equal(socket.sent.length, before);
+  assert.equal(live.lastObservation, null);
+  feed();
+  assert.ok(socket.sent.length > before);
+});
+
+test("a late Live command cannot retarget a recycled control ID", async (t) => {
+  const { connect, socket, feed, calls, live, writes } = liveDesktop(t);
+  await connect();
+  const request = calls({ type: "click", elementId: 1 });
+  const id = live.lastObservation.observationId;
+  assert.ok(socket.sent.some((m) => m.realtimeInput?.text?.includes("observationId=" + id)));
+  feed();
+  assert.equal(live.lastObservation.observationId, id);
+  feed({ elements: [{ id: 1, name: "Folders", role: "AXButton" }] });
+  assert.notEqual(live.lastObservation.observationId, id);
+  socket.receiveJson(request);
+  await live._messageQueue;
+  assert.equal(
+    socket.sent.at(-1).toolResponse.functionResponses[0].response.reason,
+    "observation_changed"
+  );
+  assert.deepEqual(writes, []);
+});
+
+test("Live stops at confirmation and discards sibling and queued calls after approval", async (t) => {
+  const { connect, socket, calls, live, writes, cards, confirm } = liveDesktop(t);
+  await connect();
+  const tab = { type: "key", key: "Tab" };
+  socket.receiveJson(calls({ type: "key", key: "Enter" }, tab));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(cards.length, 1);
+  socket.receiveJson(calls(tab));
+  assert.deepEqual(writes, []);
+  assert.equal((await confirm()).ok, true);
+  await live._messageQueue;
+  assert.deepEqual(
+    writes.map((step) => step.key),
+    ["enter"]
+  );
+});
+
+test("Live cancellation invalidates an outstanding physical approval", async (t) => {
+  const { connect, socket, calls, live, writes, cards, confirm } = liveDesktop(t);
+  await connect();
+  socket.receiveJson(calls({ type: "key", key: "Enter" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(cards.length, 1);
+  socket.receiveJson({ toolCallCancellation: { ids: ["call0"] } });
+  await live._messageQueue;
+  assert.equal((await confirm()).ok, false);
+  assert.deepEqual(writes, []);
+});
+
+for (const message of [
+  { serverContent: { interrupted: true } },
+  { toolCallCancellation: { ids: ["call0"] } },
+  { rendererStop: true },
+]) {
+  test("Live aborts an in-flight native step on " + Object.keys(message)[0], async (t) => {
+    const { connect, socket, calls, live, aborts, client, invoke, writes } = liveDesktop(t);
+    await connect();
+    const pending = Promise.withResolvers();
+    let started = false;
+    client.executeStep = () => {
+      if (started) writes.push("unexpected follow-up");
+      started = true;
+      return pending.promise;
+    };
+    socket.receiveJson(calls({ type: "type", text: "hello" }, { type: "key", key: "Tab" }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(started, true);
+    if (message.rendererStop) await invoke("abort-execution", { reason: "voice_interrupted" });
+    else socket.receiveJson(message);
+    assert.deepEqual(aborts, [message.rendererStop ? "voice_interrupted" : "live_interrupted"]);
+    pending.resolve({ ok: false, reason: "aborted" });
+    await live._messageQueue;
+    assert.deepEqual(writes, []);
+    assert.equal(
+      socket.sent.some((m) => m.toolResponse),
+      false
+    );
+  });
+}
+
+test("Live Preview counts only simulated steps, including approved steps", async (t) => {
+  const { connect, socket, calls, live, writes, confirm } = liveDesktop(t);
+  await connect("preview");
+  for (const step of [
+    { type: "type", text: "hello" },
+    { type: "key", key: "Enter" },
+  ]) {
+    socket.receiveJson(calls(step));
+    if (step.key) {
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal((await confirm()).ok, true);
+    }
+    await live._messageQueue;
+    const result = socket.sent.at(-1).toolResponse.functionResponses[0].response;
+    assert.equal(result.preview, true);
+    assert.equal(result.executedCount, 0);
+    assert.equal(result.previewedCount, 1);
+  }
+  assert.deepEqual(writes, []);
 });

@@ -177,6 +177,20 @@ test("a repeated voice request never resubmits the approved part of a desktop ro
   assert.equal(calls.length, 1);
 });
 
+test("voice never retries an insertion when the following submission failed", async () => {
+  const partial = {
+    success: false,
+    data: { textInserted: true, completedSteps: 0 },
+    displayText: "Draft inserted.",
+  };
+  const { calls, tool } = countingTool("desktop_action", [partial]);
+  const desktop = registryWith(tool).get("desktop_action");
+  const request = { action: "act", steps: [{ type: "type", text: "Draft", submit: true }] };
+  await desktop.execute(request);
+  assert.deepEqual(await desktop.execute(request), partial);
+  assert.equal(calls.length, 1);
+});
+
 test("desktop previews never announce a write even if the model repeats the tool call", async () => {
   for (const name of ["open_desktop_target", "desktop_action"]) {
     const result = { success: true, data: { preview: true }, displayText: "Preview only" };

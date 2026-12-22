@@ -88,7 +88,7 @@ class ElementSnapshotStore {
   }
 
   getById(snapshotId) {
-    return this._snapshots.find((s) => s.snapshotId === snapshotId) || null;
+    return this._snapshots.findLast((s) => s.snapshotId === snapshotId) || null;
   }
 
   clear() {
@@ -187,7 +187,9 @@ class ScopedFrameLeakGuard {
         ) {
           return { ok: false, reason: "scoped_pid_reused" };
         }
-      } else if (!this.pinnedProcess) {
+      } else if (this.pinnedProcess) {
+        return { ok: false, reason: "scoped_pid_changed" };
+      } else {
         this.pinProcess(frameMsg.scopedPid, frameMsg.scopedProcessStart || null);
       }
     }
@@ -341,6 +343,14 @@ class DesktopObserver extends EventEmitter {
       ["frames_held", (msg) => this._ingestHold(msg)],
       ["user_event", (msg) => this.emit("user_event", msg)],
       ["daemon_error", (msg) => this.emit("error_event", msg)],
+      [
+        "exit",
+        () => {
+          // Frame and element IDs restart at one in each native process.
+          this._invalidateScope();
+          this.emit("helper_exit");
+        },
+      ],
     ];
     for (const [ev, fn] of this._clientListeners) {
       this.client.on(ev, fn);
@@ -397,6 +407,10 @@ class DesktopObserver extends EventEmitter {
 
     // The old configuration can still have frames in flight when a scope changes.
     if ((msg.scopedApp || null) !== this._config.scopedApp) return null;
+    if (msg.maskingAvailable === false || msg.axPermissionGranted === false) {
+      this._ingestHold({ reason: "password_check_unavailable" });
+      return null;
+    }
     const leakCheck = this.leakGuard.verifyFrame(msg);
     if (!leakCheck.ok) {
       this._ingestHold({ reason: leakCheck.reason });
@@ -423,7 +437,11 @@ class DesktopObserver extends EventEmitter {
       this.holdReason = null;
     }
 
-    const latestElements = this.elements.latest();
+    const latestElements = msg.elementSnapshotId
+      ? this.elements.getById(msg.elementSnapshotId)
+      : Array.isArray(msg.elements)
+        ? this.elements.latest()
+        : null;
     const busyEval = this.busyGate.evaluate(
       msg.changedTiles,
       latestElements?.fingerprint || "empty"
@@ -439,6 +457,7 @@ class DesktopObserver extends EventEmitter {
       scaleFactor: msg.scaleFactor || 1,
       cropRegion: msg.cropRegion || null,
       jpegBase64: msg.jpegBase64,
+      maskingAvailable: msg.maskingAvailable === true,
       maskedRects: Array.isArray(msg.maskedRects) ? msg.maskedRects : [],
       scopedApp: msg.scopedApp || null,
       scopedPid: msg.scopedPid || null,
@@ -523,9 +542,9 @@ class DesktopObserver extends EventEmitter {
     if (!forceFresh && !this.framesHeld) {
       const cachedFrame = this.frames.latest();
       if (cachedFrame && currentNow - cachedFrame.capturedAt <= maxAgeMs) {
-        const snap =
-          (cachedFrame.elementSnapshotId && this.elements.getById(cachedFrame.elementSnapshotId)) ||
-          this.elements.latest();
+        const snap = cachedFrame.elementSnapshotId
+          ? this.elements.getById(cachedFrame.elementSnapshotId)
+          : null;
         return this._formatObservationResult(cachedFrame, snap);
       }
     }
@@ -574,7 +593,10 @@ class DesktopObserver extends EventEmitter {
         }
         if (elReply?.ok && Array.isArray(elReply.elements)) {
           if (!this._ingestElements(elReply)) return changed;
-          if (this.framesHeld && this.holdReason === "secure_input") {
+          if (
+            this.framesHeld &&
+            ["secure_input", "scoped_app_not_running"].includes(this.holdReason)
+          ) {
             this.framesHeld = false;
             this.holdReason = null;
           }
@@ -588,7 +610,9 @@ class DesktopObserver extends EventEmitter {
       return { ok: false, reason: snapReply?.reason || "snapshot_failed" };
     }
 
-    const frame = snapReply.frame ? this._ingestFrame(snapReply.frame) : this.frames.latest();
+    // A fresh confirmation requires the native reply's own frame. An older
+    // cached frame cannot attest to the focused window after the user clicks.
+    const frame = this._ingestFrame(snapReply.frame);
     if (!frame && this.framesHeld) {
       return {
         ok: false,
@@ -598,7 +622,7 @@ class DesktopObserver extends EventEmitter {
       };
     }
 
-    const elSnap = this.elements.latest();
+    const elSnap = frame?.elementSnapshotId ? this.elements.getById(frame.elementSnapshotId) : null;
     return this._formatObservationResult(frame, elSnap);
   }
 

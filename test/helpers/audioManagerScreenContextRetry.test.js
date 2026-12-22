@@ -319,13 +319,9 @@ test("a non-voice-agent recording clears a stale screen capture", async (t) => {
   manager.setVoiceAgentRequested(true);
   assert.equal(manager.screenContextPromise, null);
 
-  // A fresh capture set after the start (as beginScreenContextCapture does)
-  // is consumed normally.
-  manager.screenContextPromise = Promise.resolve({ mediaType: "image/jpeg", data: "fresh" });
-  assert.deepEqual(await manager.consumeScreenContext(), {
-    mediaType: "image/jpeg",
-    data: "fresh",
-  });
+  // A late promise with no originating capture route cannot reattach itself.
+  manager.screenContextPromise = stale;
+  assert.equal(await manager.consumeScreenContext(), null);
 
   // Guards the dead-code removal in getEffectiveSttLanguage.
   manager.translationRequested = false;
@@ -385,4 +381,88 @@ test("a translation cannot send the previous workspace's cleanup result", async 
     { name: "AbortError" }
   );
   assert.deepEqual(models, ["cleanup"]);
+});
+
+test("wake-word captures stay on the selected image route through transcription and selection lookup", async (t) => {
+  const { window } = installBrowserGlobals(t);
+  const vite = await createRendererServer(t);
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const AudioManager = (await vite.ssrLoadModule("/helpers/audioManager.js")).default;
+  const manager = Object.create(AudioManager.prototype);
+  manager.isProcessing = true;
+  usePolicyStore.setState({ status: "unmanaged", policy: null });
+  useSettingsStore.setState({
+    voiceAgentScreenContext: true,
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+  });
+  window.electronAPI.captureScreenContext = async () => ({
+    data: "PRIVATE",
+    mediaType: "image/jpeg",
+  });
+  manager.beginScreenContextCapture();
+  useSettingsStore.setState({ voiceAgentScreenContext: false });
+  assert.equal(await manager.consumeScreenContext(), null);
+
+  useSettingsStore.setState({ voiceAgentScreenContext: true });
+  manager.beginScreenContextCapture();
+  const captured = await manager.consumeScreenContext();
+  assert.equal(captured.data, "PRIVATE");
+  useSettingsStore.setState({
+    dictationAgentMode: "providers",
+    dictationAgentProvider: "openai",
+    dictationAgentModel: "gpt-5-mini",
+  });
+  manager._bankAssistantDirective("Explain", { rawScreenContext: captured });
+  assert.equal(manager.pendingAssistantConversation.screenContext, null);
+});
+
+test("revoking a wake-word screenshot during provider setup aborts its request and suppresses retry", async (t) => {
+  const { window } = installBrowserGlobals(t);
+  const vite = await createRendererServer(t);
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
+  t.after(() => service.destroy());
+  const AudioManager = (await vite.ssrLoadModule("/helpers/audioManager.js")).default;
+  const manager = Object.create(AudioManager.prototype);
+  usePolicyStore.setState({ status: "unmanaged", policy: null });
+  useSettingsStore.setState({
+    voiceAgentScreenContext: true,
+    useDictationAgent: true,
+    dictationAgentMode: "providers",
+    dictationAgentProvider: "openai",
+    dictationAgentModel: "gpt-5-mini",
+  });
+  window.electronAPI.captureScreenContext = async () => ({
+    data: "PRIVATE",
+    mediaType: "image/jpeg",
+  });
+  manager.beginScreenContextCapture();
+  const screenContext = await manager.consumeScreenContext();
+  const setupStarted = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const providerKey = t.mock.method(service.providerContext, "getApiKey", async () => {
+    setupStarted.resolve();
+    return release.promise;
+  });
+  const uploads = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("rejected", { status: 400 })
+  );
+  const result = manager.processWithReasoningModel("Edit", "gpt-5-mini", "Agent", {
+    provider: "openai",
+    inferenceScope: "dictationAgent",
+    systemPrompt: "Edit the selection.",
+    screenContext,
+  });
+  await setupStarted.promise;
+  useSettingsStore.setState({ voiceAgentScreenContext: false });
+  release.resolve("test-key");
+  await assert.rejects(result, /Request cancelled/);
+  assert.equal(providerKey.mock.callCount(), 1);
+  assert.equal(uploads.mock.callCount(), 0);
 });

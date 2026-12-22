@@ -9,7 +9,10 @@ const { createDesktopActionTool } = require("../../src/services/tools/desktopAct
 const {
   createOpenDesktopTargetTool,
 } = require("../../src/services/tools/openDesktopTargetTool.ts");
-const { useDesktopModeStore } = require("../../src/stores/desktopModeStore.ts");
+const {
+  applyRemoteDesktopModeChange,
+  useDesktopModeStore,
+} = require("../../src/stores/desktopModeStore.ts");
 
 function setup(t, options = {}) {
   const handlers = new Map();
@@ -24,9 +27,11 @@ function setup(t, options = {}) {
     frontmostApp: "Mail",
     frontmostPid: 12,
     windowTitle: "Inbox",
+    focusedElementId: 3,
     elements: [
       { id: 1, role: "AXButton", name: "Compose", enabled: true },
       { id: 2, role: "AXTextField", name: "Subject", enabled: true },
+      { id: 3, role: "AXTextArea", name: "Message", enabled: true },
     ],
   };
   const client = Object.assign(new EventEmitter(), {
@@ -69,7 +74,8 @@ function setup(t, options = {}) {
     routinesDbPath: ":memory:",
     observer,
     appLauncher: {
-      openTarget: async (target) => {
+      openTarget: async (target, { mode }) => {
+        if (mode === "preview") return { ok: true, preview: true };
         opened.push(target);
         return { ok: true, target: { kind: "app", displayName: target } };
       },
@@ -81,6 +87,9 @@ function setup(t, options = {}) {
   const api = {};
   for (const channel of [
     "run-plan",
+    "list-routines",
+    "delete-routine",
+    "save-routine",
     "get-observation",
     "open-target",
     "replay-routine",
@@ -93,11 +102,21 @@ function setup(t, options = {}) {
       invoke(channel, args);
   }
   globalThis.window = { electronAPI: { desktopAgent: api } };
-  useDesktopModeStore.setState({ mode: "control", scopedApp: null, hydrated: true });
+  useDesktopModeStore.setState({
+    mode: "control",
+    scopedApp: null,
+    modeRevision: 0,
+    hydrated: true,
+  });
   t.after(() => {
     agent.dispose();
     globalThis.window = previous;
-    useDesktopModeStore.setState({ mode: "control", scopedApp: null, hydrated: false });
+    useDesktopModeStore.setState({
+      mode: "control",
+      scopedApp: null,
+      modeRevision: 0,
+      hydrated: false,
+    });
   });
   const desktopSession = {};
   return {
@@ -363,6 +382,7 @@ test("approval is single-use even during dispatch, and Stop resolves the waiter 
   const { approvalId } = plan.pendingApproval;
   const confirmation = approve(approvalId);
   const waiter = invoke("wait-for-approval", { approvalId });
+  await setImmediate();
   assert.equal((await approve(approvalId)).reason, "approval_not_found");
   await invoke("abort-execution");
   assert.equal((await waiter).status, "cancelled");
@@ -417,4 +437,271 @@ test("ending a live call during setup reports cancellation if the pending handsh
   await invoke("stop-live-session");
   connection.reject(new Error("closed during setup"));
   assert.equal((await start).reason, "session_cancelled");
+});
+
+const enter = { type: "key", key: "Enter" };
+
+test("confirmation refreshes the exact application, window and focused control before dispatch", async (t) => {
+  const { invoke, approve, state, actions, snapshots, client } = setup(t);
+  const original = structuredClone(state);
+  const snapshot = client.snapshot;
+  for (const change of [
+    { focusedElementId: 2 },
+    { focusedElementId: null },
+    { elements: state.elements.map((el) => (el.id === 3 ? { ...el, name: "Other message" } : el)) },
+    { windowTitle: "New message" },
+    { frontmostApp: "Browser" },
+    { frontmostPid: 99 },
+    null,
+  ]) {
+    Object.assign(state, original);
+    await invoke("get-observation", { forceFresh: true });
+    const plan = await invoke("run-plan", { steps: [enter] });
+    const { approvalId } = plan.pendingApproval;
+    const before = snapshots();
+    if (change) Object.assign(state, change);
+    else client.snapshot = async () => ({ ok: false, reason: "unavailable" });
+    assert.equal((await approve(approvalId)).reason, "active_window_changed");
+    assert.equal((await approve(approvalId)).reason, "approval_not_found");
+    assert.equal((await invoke("wait-for-approval", { approvalId })).status, "failed");
+    if (change) assert.equal(snapshots(), before + 1);
+    client.snapshot = snapshot;
+  }
+  assert.deepEqual(actions, []);
+});
+
+test("cancelling a pending approval while its fresh observation is in flight revokes dispatch", async (t) => {
+  const { invoke, approve, client, actions } = setup(t);
+  const { pendingApproval } = await invoke("run-plan", { steps: [enter] });
+  const pending = Promise.withResolvers();
+  const snapshot = client.snapshot;
+  client.snapshot = () => pending.promise;
+  const confirmation = approve(pendingApproval.approvalId);
+  assert.equal((await invoke("cancel-approval", pendingApproval)).cancelled, true);
+  pending.resolve(await snapshot());
+  assert.equal((await confirmation).reason, "aborted");
+  assert.deepEqual(actions, []);
+});
+
+test("observed placeholder, native ID and duplicate controls protect actions and routine drag endpoints", async (t) => {
+  const { tool, state, actions, invoke, agent } = setup(t);
+  const field = state.elements[1];
+  field.name = "";
+  field.placeholder = "Subject";
+  field.nativeId = "field-1";
+  const type = { type: "type", elementId: 2, text: "Draft" };
+  for (const mutate of [
+    () => {
+      field.placeholder = "To";
+    },
+    () => {
+      field.nativeId = "field-2";
+    },
+    () => {
+      state.elements.push({ ...field, id: 4 });
+    },
+  ]) {
+    await tool.execute({ action: "observe", forceFresh: true });
+    mutate();
+    const result = await tool.execute({ action: "act", steps: [type] });
+    assert.equal(result.data.reason, "element_identity_changed");
+  }
+  state.elements.pop();
+  const save = { action: "save_routine", routineName: "Drag", steps: [drag] };
+  assert.equal((await tool.execute(save)).data.reason, "observation_required");
+  await tool.execute({ action: "observe", forceFresh: true });
+  state.elements[0].name = "Folders";
+  await agent.observer.getObservation({ forceFresh: true });
+  assert.equal((await tool.execute(save)).data.reason, "element_identity_changed");
+  await tool.execute({ action: "observe", forceFresh: true });
+  assert.equal((await tool.execute(save)).success, true);
+  for (const mutate of [
+    () => {
+      field.placeholder = "Cc";
+    },
+    () => {
+      field.placeholder = "To";
+      state.elements[0].name = "Compose";
+    },
+    () => {
+      state.elements[0].name = "Folders";
+      state.elements.push({ ...field, id: 4 });
+    },
+  ]) {
+    mutate();
+    const replay = await invoke("replay-routine", { idOrName: "Drag" });
+    assert.equal(replay.reason, "routine_target_changed");
+  }
+  assert.deepEqual(actions, []);
+  state.elements.pop();
+  state.elements[0].id = 5;
+  field.id = 6;
+  assert.equal((await invoke("replay-routine", { idOrName: "Drag" })).ok, true);
+  assert.equal(actions[0].resolvedFrom.id, 5);
+  assert.equal(actions[0].resolvedTo.id, 6);
+});
+
+test("delayed tools retain turn mode and scope through round trips and late renderer notifications", async (t) => {
+  const { invoke, actions, opened } = setup(t);
+  for (const [from, to] of [
+    [{ mode: "control" }, { mode: "preview" }],
+    [{ mode: "preview" }, { mode: "control" }],
+    [
+      { mode: "background", scopedApp: "Mail" },
+      { mode: "background", scopedApp: "Notes" },
+    ],
+  ]) {
+    applyRemoteDesktopModeChange(await invoke("set-mode", from));
+    const tool = createDesktopActionTool();
+    const open = createOpenDesktopTargetTool();
+    const changed = await invoke("set-mode", to);
+    assert.equal((await tool.execute({ action: "act", steps: [tab] })).data.reason, "mode_changed");
+    assert.equal((await open.execute({ target: "Mail" })).data.reason, "mode_changed");
+    const reverted = await invoke("set-mode", from);
+    assert.equal((await tool.execute({ action: "act", steps: [tab] })).data.reason, "mode_changed");
+    applyRemoteDesktopModeChange(changed);
+    applyRemoteDesktopModeChange(reverted);
+    assert.equal((await tool.execute({ action: "act", steps: [tab] })).data.reason, "mode_changed");
+    assert.equal((await open.execute({ target: "Mail" })).data.reason, "mode_changed");
+  }
+  assert.deepEqual(actions, []);
+  assert.deepEqual(opened, []);
+});
+
+test("a cancelled routine lookup cannot delete the matched routine", async (t) => {
+  const { tool, api } = setup(t);
+  const pending = Promise.withResolvers();
+  const controller = new AbortController();
+  api.listRoutines = () => pending.promise;
+  api.deleteRoutine = t.mock.fn();
+  const request = tool.execute(
+    { action: "delete_routine", routineName: "Example" },
+    { signal: controller.signal }
+  );
+  controller.abort();
+  pending.resolve({ ok: true, routines: [{ name: "Example", id: "1" }] });
+  assert.equal((await request).data.reason, "aborted");
+  assert.equal(api.deleteRoutine.mock.callCount(), 0);
+});
+
+test("approved preview actions, routines and launches report no writes even with a late waiter", async (t) => {
+  const { invoke, actions, opened, api, approve } = setup(t);
+  applyRemoteDesktopModeChange(await invoke("set-mode", { mode: "preview" }));
+  const tool = createDesktopActionTool();
+  const open = createOpenDesktopTargetTool();
+  await invoke("save-routine", { name: "Submit", steps: [enter] });
+  const batch = await invoke("run-plan", { steps: [tab] });
+  assert.deepEqual(batch.executedSteps, []);
+  assert.equal(batch.previewedSteps.length, 1);
+  api.waitForApproval = async ({ approvalId }) => {
+    assert.equal((await approve(approvalId)).preview, true);
+    const outcome = await invoke("wait-for-approval", { approvalId });
+    assert.equal(outcome.preview, true);
+    return outcome;
+  };
+  for (const [client, args] of [
+    [tool, { action: "act", steps: [tab, enter] }],
+    [tool, { action: "replay_routine", routineName: "Submit" }],
+    [open, { target: "Terminal" }],
+  ]) {
+    const result = await client.execute(args);
+    assert.equal(result.data.preview, true, JSON.stringify(result));
+    assert.equal(result.data.approved, true);
+    assert.equal(result.data.opened, undefined);
+    assert.match(result.displayText, /Preview only/);
+    if (client === tool) assert.equal(result.data.completedSteps, 0);
+  }
+  assert.deepEqual(actions, []);
+  assert.deepEqual(opened, []);
+});
+
+test("partial text insertion is propagated through regular and approved plans", async (t) => {
+  const { tool, api, invoke, approve, client } = setup(t);
+  client.executeStep = async () => ({
+    ok: false,
+    textInserted: true,
+    reason: "text_inserted_caret_failed",
+  });
+  api.waitForApproval = async ({ approvalId }) => {
+    await approve(approvalId);
+    return invoke("wait-for-approval", { approvalId });
+  };
+  for (const submit of [false, true]) {
+    const result = await tool.execute({
+      action: "act",
+      steps: [{ type: "type", text: "Draft", submit }],
+    });
+    assert.equal(result.success, false);
+    assert.equal(result.data.textInserted, true, JSON.stringify(result));
+    assert.match(result.displayText, /Text was inserted/);
+    assert.equal(result.data.completedSteps, 0);
+  }
+});
+
+for (const [host, platform] of [
+  ["win32", "windows"],
+  ["linux", "linux"],
+]) {
+  test(`routine save and replay normalize keys and launchers for ${platform}, including legacy defaults`, async (t) => {
+    const launch = t.mock.fn(async () => ({ ok: true }));
+    const { agent, actions, tool, invoke, approve } = setup(t, {
+      appLauncher: { openTarget: launch },
+    });
+    const store = agent.getRoutinesStore();
+    const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: host });
+    t.after(() => Object.defineProperty(process, "platform", descriptor));
+    const deleteKey = { type: "key", key: "Delete" };
+    const open = { type: "open", target: "Downloads" };
+    const saved = await tool.execute({
+      action: "save_routine",
+      routineName: "Test key",
+      steps: [deleteKey],
+    });
+    assert.equal(saved.success, true, JSON.stringify(saved));
+    const routine = store.getRoutine("Test key");
+    assert.equal(routine.platform, platform);
+    assert.equal(routine.steps[0].key, "delete");
+    const replay = await invoke("replay-routine", { idOrName: routine.id });
+    assert.equal(replay.status, "confirmation_required");
+    assert.equal((await approve(replay.pendingApproval.approvalId)).ok, true);
+    assert.equal(actions[0].step.key, "delete");
+    await tool.execute({ action: "save_routine", routineName: "Launcher", steps: [open] });
+    await invoke("replay-routine", { idOrName: "Launcher" });
+    assert.equal(launch.mock.calls[0].arguments[1].platform, platform);
+    store.saveRoutine({ name: "Legacy launcher", platform: "macos", steps: [open] });
+    await invoke("replay-routine", { idOrName: "Legacy launcher" });
+    assert.equal(launch.mock.calls[1].arguments[1].platform, platform);
+    store.saveRoutine({ name: "Legacy key", platform: "macos", steps: [deleteKey] });
+    assert.equal(
+      (await invoke("replay-routine", { idOrName: "Legacy key" })).reason,
+      "routine_needs_resave"
+    );
+    assert.equal(actions.length, 1);
+  });
+}
+
+test("implicit keystrokes and typing cannot move to a different field after observation", async (t) => {
+  const { state, tool, actions } = setup(t);
+  for (const step of [tab, { type: "type", text: "Draft" }]) {
+    await tool.execute({ action: "observe", forceFresh: true });
+    state.focusedElementId = state.focusedElementId === 2 ? 3 : 2;
+    const result = await tool.execute({ action: "act", steps: [step] });
+    assert.equal(result.data.reason, "focused_element_changed");
+  }
+  assert.deepEqual(actions, []);
+});
+
+test("a missing element snapshot cannot be replaced by an unrelated cached list", async (t) => {
+  const { agent, invoke, actions } = setup(t);
+  await invoke("get-observation", { forceFresh: true });
+  const observation = await agent.observer.getObservation();
+  agent.observer.getObservation = async () => ({
+    ...observation,
+    elements: [],
+    frame: { ...observation.frame, elementSnapshotId: "missing" },
+  });
+  const result = await invoke("run-plan", { steps: [click] });
+  assert.equal(result.ok, false, JSON.stringify(result));
+  assert.deepEqual(actions, []);
 });

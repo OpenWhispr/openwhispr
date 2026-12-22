@@ -670,7 +670,7 @@ test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is cal
     useDictationAgent: true,
     dictationAgentMode: "openwhispr",
     isSignedIn: true,
-    useScreenContext: true,
+    voiceAgentScreenContext: true,
   });
 
   const capturedCloudCalls = [];
@@ -797,8 +797,13 @@ for (const sharing of ["off", "cloud", "override", "revoked"]) {
     const { replyMetadata } = await fixture.vite.ssrLoadModule(
       "/components/chat/chatPersistence.ts"
     );
-    assert.equal(calls.length, results.length);
-    assert.doesNotMatch(JSON.stringify(replyMetadata(calls)), /PRIVATE_/);
+    if (sharing === "revoked") {
+      assert.equal(calls, undefined, "revocation stops the stream before completing the turn");
+      assert.doesNotMatch(JSON.stringify(fixture.messages()), /PRIVATE_/);
+    } else {
+      assert.equal(calls.length, results.length);
+      assert.doesNotMatch(JSON.stringify(replyMetadata(calls)), /PRIVATE_/);
+    }
   });
 }
 
@@ -865,4 +870,147 @@ test("BYOK chat sends desktop crops only to the selected Cloud vision service an
   ]);
   assert.deepEqual(uploads, ["CROP_IMAGE"]);
   assert.deepEqual(attached, []);
+});
+
+test("an opted-out automatic image, controls and title never reach a model, but a manual region does", async (t) => {
+  const fixture = await setup(t, { options: { inferenceScope: "dictationAgent" } });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    voiceAgentScreenContext: false,
+  });
+  const requests = [];
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (messages, config) {
+    requests.push({ messages, config });
+    yield { type: "content", text: "Done" };
+  });
+  const attachment = {
+    mediaType: "image/jpeg",
+    image: "SECRET_JPEG",
+    elementSummary: "SECRET_LABEL",
+    activeWindow: { windowTitle: "SECRET_TITLE" },
+  };
+  for (const manual of [false, true]) {
+    await fixture.engine.send("Help", [{ id: "u", role: "user", content: "Help" }], {
+      attachment: { ...attachment, manual },
+    });
+  }
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(JSON.stringify(requests[0]), /SECRET_/);
+  assert.equal(requests[1].config.screenContext.data, "SECRET_JPEG");
+  assert.equal(requests[1].config.screenContext.manual, true);
+});
+
+test("an initial Cloud vision attachment cannot authorize a crop after switching vision to Gemini", async (t) => {
+  const fixture = await setup(t, {
+    electronAPI: {
+      desktopAgent: {
+        openTarget: async () => ({ ok: true }),
+        getObservation: async () => ({ ok: true }),
+        runPlan: async () => ({ ok: true }),
+        inspectRegion: async () => ({ ok: true, jpegBase64: "CROP" }),
+      },
+    },
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "providers",
+    dictationAgentProvider: "openai",
+    dictationAgentModel: "gpt-5-mini",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+    useDictationAgentVisionModel: true,
+    dictationAgentVisionMode: "openwhispr",
+    dictationAgentVisionCloudMode: "openwhispr",
+  });
+  const uploads = [];
+  t.mock.method(fixture.service, "askAboutScreen", async (_q, image) => uploads.push(image));
+  let initial, result, aborted;
+  t.mock.method(
+    fixture.service,
+    "processTextStreamingCloud",
+    async function* (_messages, config, signal) {
+      initial = config.screenContext;
+      useSettingsStore.setState({
+        dictationAgentVisionMode: "providers",
+        dictationAgentVisionProvider: "gemini",
+        dictationAgentVisionModel: "gemini-3.6-flash",
+      });
+      aborted = signal.aborted;
+      result = await config.executeToolCall(
+        "desktop_action",
+        JSON.stringify({ action: "inspect", rect: { x: 0, y: 0, width: 100, height: 50 } }),
+        "inspect"
+      );
+      yield { type: "content", text: "Done" };
+    }
+  );
+  await fixture.engine.send("Read this", [{ id: "u", role: "user", content: "Read this" }], {
+    attachment: { image: "FIRST", mediaType: "image/jpeg" },
+  });
+  assert.equal(initial.data, "FIRST");
+  assert.equal(aborted, true);
+  assert.equal(result.isError, true);
+  assert.deepEqual(uploads, []);
+});
+
+test("a delayed model response cannot cross a mode change or an app round trip", async (t) => {
+  const dispatches = [];
+  const fixture = await setup(t, {
+    electronAPI: {
+      desktopAgent: {
+        openTarget: async (request) => dispatches.push(request),
+        runPlan: async (request) => dispatches.push(request),
+        getObservation: async () => ({ ok: true }),
+      },
+    },
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+  });
+  const results = [];
+  let switchMode;
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
+    await flush();
+    switchMode();
+    results.push(
+      await config.executeToolCall(
+        "desktop_action",
+        JSON.stringify({ action: "act", steps: [{ type: "key", key: "tab" }] }),
+        "act"
+      )
+    );
+    results.push(
+      await config.executeToolCall(
+        "open_desktop_target",
+        JSON.stringify({ target: "Calculator" }),
+        "open"
+      )
+    );
+    yield { type: "content", text: "Done" };
+  });
+  for (const mode of ["preview", "control", "background"]) {
+    const start = { mode, scopedApp: mode === "background" ? "Notes" : null };
+    useDesktopModeStore.setState(start);
+    switchMode = () => {
+      if (mode === "background") {
+        useDesktopModeStore.setState({ scopedApp: "Mail" });
+        useDesktopModeStore.setState(start);
+      } else useDesktopModeStore.setState({ mode: mode === "control" ? "preview" : "control" });
+    };
+    await fixture.engine.send("Press Tab", [{ id: "u", role: "user", content: "Press Tab" }]);
+  }
+  assert.equal(results.length, 6);
+  assert.ok(results.every((result) => result.isError));
+  assert.deepEqual(dispatches, []);
 });
