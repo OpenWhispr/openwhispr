@@ -147,9 +147,24 @@ test("a transform that follows Tone & Style takes the app's tone, or its rule's 
     await h.run({ transformId, target: { appCategory: "email", matchedRuleId } });
     return h.requests.at(-1).config.systemPrompt;
   };
-  assert.match(await promptFor(null), /the user's email style: upbeat/);
-  assert.match(await promptFor("preset"), /the user's email style: very casual/);
-  assert.match(await promptFor("custom"), /in this style: Talk like a pirate\./);
+  const defaultPrompt = await promptFor(null);
+  const presetPrompt = await promptFor("preset");
+  const customPrompt = await promptFor("custom");
+  assert.match(defaultPrompt, /the user's email style: upbeat/);
+  assert.match(
+    defaultPrompt,
+    /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
+  );
+  assert.match(presetPrompt, /the user's email style: very casual/);
+  assert.match(
+    presetPrompt,
+    /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
+  );
+  assert.match(customPrompt, /in this style: Talk like a pirate\./);
+  assert.match(
+    customPrompt,
+    /unless the instruction or this style asks for another; a style that asks for one overrides any instruction to keep it\./
+  );
   assert.doesNotMatch(await promptFor("raw"), /Write the result in/);
   assert.doesNotMatch(await promptFor("custom", "prompt-engineer"), /Write the result in/);
 
