@@ -90,7 +90,8 @@ function createTurnEndpointer({
       }
       if (speechLength(segments) >= maxTurnSamples) return commit("max-turn", nowSample);
       const clauseMs = segments.length === 1 ? OPENING_CLAUSE_MS : SENTENCE_MS;
-      allowContinuation = !quick && samples.length >= toSamples(clauseMs);
+      // Beyond the quick stop window a correction can pause after each letter.
+      allowContinuation = quick || samples.length >= toSamples(clauseMs);
       awaitingContinuation = false;
       awaitingRequestId = nextRequestId++;
       const turnStart = Math.max(0, segments[0].startSample - preRollSamples);
