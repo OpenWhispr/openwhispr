@@ -2307,6 +2307,24 @@ private final class OneShotStreamSink: NSObject, SCStreamOutput, @unchecked Send
     }
 }
 
+private func captureConfiguration(
+    displaySize: CGSize, width: Int, height: Int, scoped: Bool
+) -> SCStreamConfiguration {
+    let cfg = SCStreamConfiguration()
+    cfg.width = width
+    cfg.height = height
+    cfg.pixelFormat = kCVPixelFormatType_32BGRA
+    cfg.showsCursor = false
+    cfg.backgroundColor = .black
+    if scoped {
+        // An app filter can otherwise crop to the window and place its backing pixels at (0,0).
+        // AX targets, password masks and the leak guard all use display-relative coordinates.
+        cfg.sourceRect = CGRect(origin: .zero, size: displaySize)
+        cfg.destinationRect = CGRect(x: 0, y: 0, width: width, height: height)
+    }
+    return cfg
+}
+
 private func captureOneShotStreamImage(filter: SCContentFilter, configuration: SCStreamConfiguration) async -> CGImage? {
     let oneShotQueue = DispatchQueue(label: "com.openwhispr.desktop-agent.oneshot")
     let tempStream = SCStream(filter: filter, configuration: configuration, delegate: nil)
@@ -2623,12 +2641,9 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             let targetH = max(2, Int((Double(display.height) * scale).rounded()))
             let bounds = CGDisplayBounds(display.displayID)
 
-            let cfg = SCStreamConfiguration()
-            cfg.width = targetW
-            cfg.height = targetH
-            cfg.pixelFormat = kCVPixelFormatType_32BGRA
-            cfg.showsCursor = false
-            cfg.backgroundColor = .black
+            let cfg = captureConfiguration(
+                displaySize: bounds.size, width: targetW, height: targetH, scoped: currentScope != nil
+            )
             cfg.minimumFrameInterval = CMTime(seconds: 1.0 / targetFps, preferredTimescale: 600)
 
             let newStream = SCStream(filter: filter, configuration: cfg, delegate: self)
@@ -2805,12 +2820,9 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                     return (pinnedScopedPid, pinnedScopedStartKey)
                 }
 
-                let cfg = SCStreamConfiguration()
-                cfg.width = targetW
-                cfg.height = targetH
-                cfg.pixelFormat = kCVPixelFormatType_32BGRA
-                cfg.showsCursor = false
-                cfg.backgroundColor = .black
+                let cfg = captureConfiguration(
+                    displaySize: bounds.size, width: targetW, height: targetH, scoped: reqScope != nil
+                )
 
                 var cgImg: CGImage?
                 if #available(macOS 14.0, *) {
@@ -3215,6 +3227,21 @@ private extension CGFloat {
 
 func runSelfTest() -> Never {
     var passed = 0
+
+    let display = CGRect(x: -1800, y: 100, width: 1800, height: 1169)
+    let scoped = captureConfiguration(displaySize: display.size, width: 1280, height: 831, scoped: true)
+    guard scoped.sourceRect == CGRect(origin: .zero, size: display.size),
+          scoped.destinationRect == CGRect(x: 0, y: 0, width: 1280, height: 831),
+          let mapped = mapScreenRectToFrame(
+              CGRect(x: -1650, y: 837, width: 480, height: 212),
+              displayOrigin: display.origin, displaySizePt: scoped.sourceRect.size,
+              frameWidth: scoped.width, frameHeight: scoped.height
+          ),
+          mapped.contains(CGPoint(x: 200, y: 590)), !mapped.contains(CGPoint(x: 40, y: 40)) else {
+        writeJsonLine(["ok": false, "failedTest": "scoped_display_alignment"])
+        exit(1)
+    }
+    passed += 1
 
     let monitor = PassiveInputMonitor()
     let executor = MacActionExecutor(monitor: monitor)
