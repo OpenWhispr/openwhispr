@@ -4422,6 +4422,8 @@ class AudioManager {
         this.pendingCleanupFailure = cleanupFailureFromError(error);
         return normalizedText;
       }
+      // Stricter than finalizeCleanedTranscript: the provider is never told the
+      // spoken triggers, so a rewrite that drops or reorders one keeps the raw text.
       if (!preservesSnippetExpansions(normalizedText, providerCleanedText, settings.snippets)) {
         return normalizedText;
       }

@@ -688,6 +688,20 @@ test("hasOnlyGroundedSnippetExpansions allows dropped false starts/stutters and 
     true
   );
 
+  // A hesitation inside the spoken trigger still grounds the cleaned-up trigger.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "add my uh sig at the end",
+      "Add my sig at the end.",
+      snippets
+    ),
+    true
+  );
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions("I'm at the end", "I'm at the end, my sig.", snippets),
+    false
+  );
+
   // Self-corrections and stutters that drop an earlier spoken trigger pass.
   assert.equal(
     hasOnlyGroundedSnippetExpansions(

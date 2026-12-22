@@ -671,6 +671,8 @@ export function preservesSnippetExpansions(
   );
 }
 
+const HESITATION_RE = /(?<![\p{L}\p{N}'’])(?:u+[hm]+|erm?|a+h+|h+m+|mm+)(?![\p{L}\p{N}'’])[,.]?/giu;
+
 function findStrictWholeWordSubsequence(
   haystack: string,
   needle: string
@@ -779,12 +781,16 @@ export function hasOnlyGroundedSnippetExpansions(
   // Mask out all original trigger spans so words on opposite sides cannot
   // concatenate and a spoken trigger cannot ground a different replacement
   // (e.g. "papa" -> "papá") or duplicate copy.
+  // Hesitations are dropped first, so a trigger spoken around one ("my uh sig")
+  // still grounds.
   const segmentMatchers: LexicalMatcher[] = [];
   const leftSegByOriginalIdx = new Map<number, LexicalMatcher>();
   const rightSegByOriginalIdx = new Map<number, LexicalMatcher>();
   let cursor = 0;
   for (let i = 0; i < original.items.length; i++) {
-    const seg = original.normalized.slice(cursor, original.items[i].start);
+    const seg = original.normalized
+      .slice(cursor, original.items[i].start)
+      .replace(HESITATION_RE, " ");
     if (seg.trim()) {
       const segMatcher = createLexicalMatcher(seg);
       segmentMatchers.push(segMatcher);
@@ -793,7 +799,7 @@ export function hasOnlyGroundedSnippetExpansions(
     }
     cursor = original.items[i].end;
   }
-  const tail = original.normalized.slice(cursor);
+  const tail = original.normalized.slice(cursor).replace(HESITATION_RE, " ");
   if (tail.trim()) {
     const tailMatcher = createLexicalMatcher(tail);
     segmentMatchers.push(tailMatcher);

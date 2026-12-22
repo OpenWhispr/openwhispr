@@ -243,6 +243,25 @@ test("cleanup rejects mid-sentence dictionary prompt-copy leaks", async () => {
       ["Kubernetes", "PostgreSQL"],
     ],
     ["我们应该检查一下。", "我们应该检查超微、英伟达、特斯拉显卡。", ["超微", "英伟达", "特斯拉"]],
+    // The words after the leak are spoken twice, so the nearer copy must anchor it.
+    [
+      "check the open or uh installed websites and then the closed or installed websites too",
+      "Check the OpenWhispr, Parakeet, Electron, Kubernetes, Qdrant or installed websites and then the closed or installed websites too.",
+      ["OpenWhispr", "Parakeet", "Electron", "Kubernetes", "Qdrant"],
+    ],
+    // The list carries on past the entries that were spoken.
+    [
+      "we use open whisper parakeet and electron",
+      "We use OpenWhispr, Parakeet, Electron, Kubernetes, Qdrant.",
+      ["OpenWhispr", "Parakeet", "Electron", "Kubernetes", "Qdrant"],
+    ],
+    // Two entries in place of one spoken word.
+    ["check the installed websites", "Check the Slack, Jira websites.", ["Slack", "Jira"]],
+    [
+      "we should deploy this soon",
+      "We should deploy this soon.\n1. OpenWhispr\n2. Parakeet\n3. Electron",
+      ["OpenWhispr", "Parakeet", "Electron"],
+    ],
   ]) {
     assert.throws(
       () =>
@@ -318,6 +337,14 @@ test("cleanup allows legitimate consecutive dictionary terms, phonetic repairs, 
     ["STRAẞE, MAẞE", "Straße, Maße", ["Straße", "Maße"]],
     // Multi-word dictionary entry must not match across sentence boundaries.
     ["leave it open. saw, code it", "Leave it open. Source, code it.", ["Open Source", "Code"]],
+    // Known limit: entries swapped in word for word read the same as a phonetic repair.
+    [
+      "check the open or installed websites",
+      "Check the OpenWhispr, Parakeet, Qdrant websites.",
+      ["OpenWhispr", "Parakeet", "Qdrant"],
+    ],
+    // A spoken numbered list of dictionary terms.
+    ["the steps are one ana two beyorn", "The steps are:\n1. Anna\n2. Björn", ["Anna", "Björn"]],
   ]) {
     assert.doesNotThrow(
       () => assertValidCleanupOutput(raw, output, { dictionaryLists: [list] }),

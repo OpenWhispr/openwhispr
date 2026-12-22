@@ -9,7 +9,8 @@ import {
 const cleanupLabel =
   /^(?:Cleaned transcript:|\*\*Cleaned transcript:\*\*|\*\*Cleaned transcript\*\*:)$/i;
 const LIST_SEPARATOR_GAP =
-  /^(?:[\s*"'“”‘’`[\]()]*[,、，،;][\s*"'“”‘’`[\]()]*|[\t ]*\r?\n[\s*\-•"'“”‘’`[\]()]*(?:\d+[.)]\s*)?)$/u;
+  /^(?:[\s*"'“”‘’`[\]()]*[,、，،;][\s*"'“”‘’`[\]()]*|[\t ]*\r?\n[\s*\-•"'“”‘’`[\]()]*)$/u;
+const LIST_MARKER_GAP = /^[.)][\t ]*$/;
 const DEFAULT_INTERNAL_TOKEN_GAP = /^[\s\-/'’]*$/u;
 const LEADING_TOKEN_SIGIL = /^[@/#$]$/;
 const TRAILING_TOKEN_SIGILS = /^[+#]+/;
@@ -79,143 +80,135 @@ function normalizeInternalGap(gap: string): string {
   return gap.replace(/\s+/gu, " ").trim();
 }
 
-// Checks whether the anchor-aligned output slice containing a dictionary run
-// actually added words/content compared to the replaced spoken span in rawText.
-// Legitimate 1-for-1 phonetic or verbalized repairs of adjacent dictionary terms
-// ("ana beyorn cheedy" -> "Anna, Björn, Chidi", "q three, q four" -> "Q3, Q4",
-// "node dot js, next dot js" -> "Node.js, Next.js") do not grow the span, while
-// prompt-copy leaks inject net-new words/characters.
+const ALIGNMENT_CONTEXT_TOKENS = 12;
+const MAX_ALIGNMENT_CELLS = 4_000_000;
+
+// LCS lengths of a[i..] against b[j..], row-major with b.length + 1 columns.
+function lcsSuffixTable(a: readonly string[], b: readonly string[]): Uint16Array {
+  const cols = b.length + 1;
+  const table = new Uint16Array((a.length + 1) * cols);
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      table[i * cols + j] =
+        a[i] === b[j]
+          ? table[(i + 1) * cols + j + 1] + 1
+          : Math.max(table[(i + 1) * cols + j], table[i * cols + j + 1]);
+    }
+  }
+  return table;
+}
+
+// Walks one longest alignment from b[from], pairing each a token with the
+// nearest b token it can take.
+function walkAlignment(
+  a: readonly string[],
+  b: readonly string[],
+  table: Uint16Array,
+  from: number,
+  onMatch: (aIdx: number, bIdx: number) => void
+): void {
+  const cols = b.length + 1;
+  let i = 0;
+  let j = from;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      onMatch(i++, j++);
+    } else if (table[i * cols + j + 1] === table[i * cols + j]) {
+      j++;
+    } else {
+      i++;
+    }
+  }
+}
+
+// Aligns the output around a dictionary run with the raw transcript and checks
+// each stretch of the run that has no spoken counterpart against the spoken
+// words it replaced. Legitimate 1-for-1 phonetic or verbalized repairs of
+// adjacent dictionary terms ("ana beyorn cheedy" -> "Anna, Björn, Chidi",
+// "q three, q four" -> "Q3, Q4", "node dot js, next dot js" -> "Node.js, Next.js")
+// do not grow their stretch, while prompt-copy leaks add words or characters,
+// or put several entries where fewer words were spoken. A like-for-like swap
+// ("open source" -> "OpenWhispr, Parakeet") reads the same as a repair and passes.
 function hasGrowthAroundRun(
   rawTokens: readonly IndexedToken[],
   outTokens: readonly IndexedToken[],
-  runStart: number,
-  runEnd: number
+  entrySpans: ReadonlyArray<readonly [start: number, end: number]>
 ): boolean {
-  const findNearestBigram = (
-    tokA: string,
-    tokB: string,
-    minIdx: number,
-    maxIdx: number,
-    targetIdx: number
-  ): number => {
-    let best = -1;
-    let bestDist = Infinity;
-    const limit = Math.min(maxIdx, rawTokens.length - 2);
-    for (let i = Math.max(0, minIdx); i <= limit; i++) {
-      if (rawTokens[i].token === tokA && rawTokens[i + 1].token === tokB) {
-        const dist = Math.abs(i - targetIdx);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = i;
-        }
-      }
-    }
-    return best;
-  };
+  const runStart = entrySpans[0][0];
+  const runEnd = entrySpans[entrySpans.length - 1][1];
+  const winStart = Math.max(0, runStart - ALIGNMENT_CONTEXT_TOKENS);
+  const winEnd = Math.min(outTokens.length, runEnd + ALIGNMENT_CONTEXT_TOKENS);
+  const rawCount = rawTokens.length;
+  if ((winEnd - winStart + 2) * (rawCount + 1) > MAX_ALIGNMENT_CELLS) {
+    return outTokens.length >= rawCount + 2;
+  }
 
-  const findNearestToken = (
-    tok: string,
-    minIdx: number,
-    maxIdx: number,
-    targetIdx: number
-  ): number => {
-    let best = -1;
-    let bestDist = Infinity;
-    const limit = Math.min(maxIdx, rawTokens.length - 1);
-    for (let i = Math.max(0, minIdx); i <= limit; i++) {
-      if (rawTokens[i].token === tok) {
-        const dist = Math.abs(i - targetIdx);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = i;
-        }
-      }
-    }
-    return best;
-  };
+  const raw = rawTokens.map((t) => t.token);
+  const rawReversed = raw.slice().reverse();
+  const left: string[] = [];
+  for (let i = runStart - 1; i >= winStart; i--) left.push(outTokens[i].token);
+  const right: string[] = [];
+  for (let i = runStart; i < winEnd; i++) right.push(outTokens[i].token);
+  const leftTable = lcsSuffixTable(left, rawReversed);
+  const rightTable = lcsSuffixTable(right, raw);
 
-  // Locate nearest left anchor in rawTokens before runStart.
-  let outSpanStart = 0;
-  let rawSpanStart = 0;
-  if (runStart > 0 && rawTokens.length > 0) {
-    const leftLimit = Math.max(0, runStart - 12);
-    for (let l = runStart - 1; l >= leftLimit; l--) {
-      if (l > 0) {
-        const bi = findNearestBigram(
-          outTokens[l - 1].token,
-          outTokens[l].token,
-          0,
-          rawTokens.length - 2,
-          l - 1
-        );
-        if (bi !== -1) {
-          outSpanStart = l + 1;
-          rawSpanStart = bi + 2;
-          break;
-        }
-      }
-      const single = findNearestToken(outTokens[l].token, 0, rawTokens.length - 1, l);
-      if (single !== -1) {
-        outSpanStart = l + 1;
-        rawSpanStart = single + 1;
-        break;
-      }
+  // The raw position the run starts at: the latest one that keeps the most
+  // words aligned on both sides, so the words nearest the run anchor it.
+  let split = 0;
+  let best = -1;
+  for (let k = 0; k <= rawCount; k++) {
+    const total = leftTable[rawCount - k] + rightTable[k];
+    if (total >= best) {
+      best = total;
+      split = k;
     }
   }
 
-  // Locate nearest right anchor in rawTokens at or after rawSpanStart.
-  let outSpanEnd = outTokens.length;
-  let rawSpanEnd = rawTokens.length;
-  if (runEnd < outTokens.length && rawSpanStart < rawTokens.length) {
-    const rightLimit = Math.min(outTokens.length - 1, runEnd + 11);
-    const expectedRawEnd = rawSpanStart + (runEnd - outSpanStart);
-    for (let r = runEnd; r <= rightLimit; r++) {
-      if (r + 1 < outTokens.length) {
-        const bi = findNearestBigram(
-          outTokens[r].token,
-          outTokens[r + 1].token,
-          rawSpanStart,
-          rawTokens.length - 2,
-          expectedRawEnd
-        );
-        if (bi !== -1) {
-          outSpanEnd = r;
-          rawSpanEnd = bi;
-          break;
-        }
-      }
-      const single = findNearestToken(
-        outTokens[r].token,
-        rawSpanStart,
-        rawTokens.length - 1,
-        expectedRawEnd
-      );
-      if (single !== -1) {
-        outSpanEnd = r;
-        rawSpanEnd = single;
-        break;
-      }
+  const aligned = new Int32Array(winEnd - winStart).fill(-1);
+  walkAlignment(left, rawReversed, leftTable, rawCount - split, (i, j) => {
+    aligned[runStart - 1 - i - winStart] = rawCount - 1 - j;
+  });
+  walkAlignment(right, raw, rightTable, split, (i, j) => {
+    aligned[runStart + i - winStart] = j;
+  });
+
+  for (let pos = runStart; pos < runEnd; pos++) {
+    if (aligned[pos - winStart] !== -1) continue;
+    let lo = pos;
+    while (lo > winStart && aligned[lo - 1 - winStart] === -1) lo--;
+    let hi = pos;
+    while (hi < winEnd && aligned[hi - winStart] === -1) hi++;
+    const rawLo = lo > winStart ? aligned[lo - 1 - winStart] + 1 : 0;
+    const rawHi = hi < winEnd ? aligned[hi - winStart] : rawCount;
+
+    const outWords = hi - lo;
+    const rawWords = rawHi - rawLo;
+    let outChars = 0;
+    for (let i = lo; i < hi; i++) outChars += outTokens[i].token.length;
+    let rawChars = 0;
+    for (let i = rawLo; i < rawHi; i++) rawChars += rawTokens[i].token.length;
+    let entries = 0;
+    for (const [start, end] of entrySpans) {
+      if (start >= lo && end <= hi) entries++;
     }
+
+    if (
+      outWords >= rawWords + 2 ||
+      (outWords > rawWords && (outChars >= rawChars + 6 || outChars >= Math.ceil(rawChars * 2))) ||
+      (outChars >= rawChars + 12 && outChars >= Math.ceil(rawChars * 1.5)) ||
+      (entries >= 2 && entries > rawWords)
+    ) {
+      return true;
+    }
+    pos = hi;
   }
-
-  const outCount = Math.max(0, outSpanEnd - outSpanStart);
-  const rawCount = Math.max(0, rawSpanEnd - rawSpanStart);
-  let outChars = 0;
-  for (let i = outSpanStart; i < outSpanEnd; i++) outChars += outTokens[i].token.length;
-  let rawChars = 0;
-  for (let i = rawSpanStart; i < rawSpanEnd; i++) rawChars += rawTokens[i].token.length;
-
-  return (
-    outCount >= rawCount + 2 ||
-    (outCount > rawCount && (outChars >= rawChars + 6 || outChars >= Math.ceil(rawChars * 2))) ||
-    (outChars >= rawChars + 12 && outChars >= Math.ceil(rawChars * 1.5))
-  );
+  return false;
 }
 
 // Rejects prompt-copy hallucinations where the cleanup model copies a
 // consecutive list-separated run of >=2 dictionary entries in prompt order,
 // at least 2 copied entries have no plausible match in the raw transcript, and
-// the aligned span actually grew beyond the spoken words it replaced.
+// the run grew beyond the spoken words it replaced.
 function containsUngroundedDictionaryRun(
   rawText: string,
   output: string,
@@ -323,6 +316,7 @@ function containsUngroundedDictionaryRun(
           let cursor = pos + entries[startEntry].tokens.length;
           let endEntry = startEntry;
           const matchedPositions: Array<[number, number]> = [[pos, startEntry]];
+          const entrySpans: Array<[number, number]> = [[pos, cursor]];
           while (endEntry + 1 < entries.length) {
             const next = entries[endEntry + 1];
             if (cursor >= outTokens.length) break;
@@ -332,9 +326,20 @@ function containsUngroundedDictionaryRun(
               gap = gap.slice(trailingPunct.length);
             }
             if (!LIST_SEPARATOR_GAP.test(gap)) break;
-            if (!matchesAt(cursor, next)) break;
-            matchedPositions.push([cursor, endEntry + 1]);
-            cursor += next.tokens.length;
+            let at = cursor;
+            // A numbered list puts "2." between its entries.
+            if (
+              !matchesAt(at, next) &&
+              at + 1 < outTokens.length &&
+              /^\d+$/.test(outTokens[at].token) &&
+              LIST_MARKER_GAP.test(output.slice(outTokens[at].end, outTokens[at + 1].start))
+            ) {
+              at++;
+            }
+            if (!matchesAt(at, next)) break;
+            matchedPositions.push([at, endEntry + 1]);
+            cursor = at + next.tokens.length;
+            entrySpans.push([at, cursor]);
             endEntry++;
           }
 
@@ -349,7 +354,7 @@ function containsUngroundedDictionaryRun(
             }
             if (ungroundedCount >= 2) {
               rawTokensCache ??= indexedTokens(rawText);
-              if (hasGrowthAroundRun(rawTokensCache, outTokens, pos, cursor)) {
+              if (hasGrowthAroundRun(rawTokensCache, outTokens, entrySpans)) {
                 return true;
               }
             }
