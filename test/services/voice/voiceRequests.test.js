@@ -29,6 +29,7 @@ test("a direct definition joins separated letters without treating an article as
     ["What does A I stand for?", "What does AI stand for?"],
     ["What does Alpha Papa India stand for?", "What does API stand for?"],
     ["What does Tangolima Sierra stand for?", "What does TLS stand for?"],
+    ["What does X-rayMike Lima stand for?", "What does XML stand for?"],
     ["What does Alpha Pappa India stand for?", "What does API stand for?"],
     ["What does Sierra Hotel Echo stand for?", "What does SHE stand for?"],
     ["What does Y O U mean?", "What does YOU mean?"],
@@ -87,6 +88,7 @@ test("use only the user's explicit spelling in a verified clarification turn", a
     ["I mean Romeo Alphagolf.", "RAG"],
     ["Papa India", "PI"],
     ["X-ray Mike Lima", "XML"],
+    ["X as in X-ray, M as in Mike, L as in Lima.", "XML"],
     ["A as in apple, P as in Paul, and I as in ice", "API"],
   ]) {
     const messages = [request, { content: reply }, { content: text }];

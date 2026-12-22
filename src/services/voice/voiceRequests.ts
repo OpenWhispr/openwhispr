@@ -38,7 +38,9 @@ function splitCodeWord(word: string): string[] {
 }
 
 function readSpelling(request: string) {
-  const text = request.replace(/^(?:i mean|i meant|it is|it['’]s|spelled),? /i, "");
+  const text = request
+    .replace(/^(?:i mean|i meant|it is|it['’]s|spelled),? /i, "")
+    .replace(/x-ray|\bx ray\b/gi, "xray");
   if (/^(?:[a-z][. -]?\d|\d[. -]?[a-z])$/i.test(text)) return { reply: UNCLEAR_SPELLING };
   if (/^[A-Z]{2,8}$/.test(text) && !/^(?:NO|YES|OK|STOP)$/.test(text))
     return { acronym: text, compact: true };
@@ -53,7 +55,6 @@ function readSpelling(request: string) {
   }
   const words = text
     .toLowerCase()
-    .replace(/\bx[ -]ray\b/g, "xray")
     .split(/[., -]+/)
     .flatMap(splitCodeWord);
   if (words.length < 2 || words.length > 8) return;
