@@ -318,6 +318,7 @@ const DiarizationManager = require("./src/helpers/diarization");
 const TrayManager = require("./src/helpers/tray");
 const dockManager = require("./src/helpers/dockManager");
 const autoStart = require("./src/helpers/autoStart");
+const { wasLaunchedHidden } = require("./src/helpers/autoStartPolicy");
 const IPCHandlers = require("./src/helpers/ipcHandlers");
 const CliBridge = require("./src/helpers/cliBridge");
 const { createRegistryLoader } = require("./src/helpers/registryLoader");
@@ -2957,6 +2958,16 @@ if (gotSingleInstanceLock) {
       return;
     }
 
+    const url = commandLine.find((arg) => arg.startsWith(`${OAUTH_PROTOCOL}://`));
+    // A second login launch shouldn't raise a window in the running instance.
+    if (
+      !url &&
+      process.platform !== "darwin" &&
+      wasLaunchedHidden({ platform: process.platform, argv: commandLine })
+    ) {
+      return;
+    }
+
     if (isLiveWindow(windowManager.controlPanelWindow)) {
       windowManager.showControlPanel();
       if (windowManager.controlPanelWindow.webContents.isCrashed()) {
@@ -2972,8 +2983,6 @@ if (gotSingleInstanceLock) {
       windowManager.createMainWindow();
     }
 
-    // Check for OAuth protocol URL in command line arguments (Windows/Linux)
-    const url = commandLine.find((arg) => arg.startsWith(`${OAUTH_PROTOCOL}://`));
     if (url) {
       if (handleAffiliateDeepLink(url)) return;
       if (handleEnterpriseAudioLink(url)) return;
