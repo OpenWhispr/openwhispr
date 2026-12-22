@@ -6218,6 +6218,8 @@
       "addAnother": "Añadir otro calendario",
       "primaryOnly": "Sincronizar solo el calendario principal",
       "primaryOnlyDescription": "Ignorar los eventos de los calendarios compartidos contigo.",
+      "reconnect": "Reconectar",
+      "needsReconnect": "Microsoft Calendar debe reconectarse.",
       "disconnect": "Desconectar",
       "disconnectConfirm": "¿Desconectar {{email}}?",
       "disconnectDescription": "Ya no se grabarán notas de reuniones de este calendario.",

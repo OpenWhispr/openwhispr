@@ -525,3 +525,95 @@ test("Outlook hidden lists are incomplete for guests and complete for the organi
     assert.equal(manager._mapEvent({ ...invite, isOrganizer }, {}).attendees_omitted, !isOrganizer);
   }
 });
+
+function createReconnectManager() {
+  const MicrosoftCalendarManager = loadManagerModule();
+  const emails = ["expired@corp.test", "works@corp.test"];
+  const manager = new MicrosoftCalendarManager(
+    {
+      getMicrosoftAccounts: () => emails.map((email) => ({ email })),
+      getMicrosoftTokensByEmail: (email) => ({ email }),
+      getSelectedMicrosoftCalendars: () => [
+        { id: "cal-1", account_email: "expired@corp.test" },
+        { id: "cal-2", account_email: "expired@corp.test" },
+        { id: "cal-3", account_email: "works@corp.test" },
+      ],
+      saveMicrosoftCalendars: () => {},
+    },
+    { scheduleNextMeeting: () => {} }
+  );
+  manager._loadAccounts();
+  manager._refreshOwnAddresses = async () => {};
+  const broadcasts = [];
+  manager._broadcastAccountsChanged = () => broadcasts.push(manager.getAccounts());
+  return { manager, broadcasts };
+}
+
+test("a login Microsoft refuses is reported once and not retried until it is reconnected", async () => {
+  const { manager, broadcasts } = createReconnectManager();
+  const synced = [];
+  let refused = true;
+  manager._syncCalendar = async (calendar) => {
+    synced.push(calendar.id);
+    if (refused && calendar.account_email === "expired@corp.test") {
+      throw Object.assign(new Error("Token refresh failed"), { needsReconnect: true });
+    }
+  };
+
+  await manager.syncEvents();
+  await manager.syncEvents();
+
+  assert.deepEqual(synced, ["cal-1", "cal-3", "cal-3"]);
+  const accounts = [
+    { email: "expired@corp.test", needsReconnect: true },
+    { email: "works@corp.test" },
+  ];
+  assert.deepEqual(broadcasts, [accounts]);
+  assert.deepEqual(manager.getConnectionStatus(), { connected: true, accounts });
+
+  refused = false;
+  synced.length = 0;
+  manager.oauth.startOAuthFlow = async () => ({ success: true, email: "expired@corp.test" });
+  manager._apiGet = async () => ({ value: [] });
+  await manager.startOAuth();
+  manager.stop();
+
+  assert.deepEqual(synced, ["cal-1", "cal-2", "cal-3"]);
+  assert.deepEqual(manager.getAccounts(), [
+    { email: "expired@corp.test" },
+    { email: "works@corp.test" },
+  ]);
+});
+
+test("fetchCalendars flags a refused login and still loads the others", async () => {
+  const { manager, broadcasts } = createReconnectManager();
+  const requested = [];
+  manager._apiGet = async (path, email) => {
+    requested.push(email);
+    if (email === "expired@corp.test") {
+      throw Object.assign(new Error("Token refresh failed"), { needsReconnect: true });
+    }
+    return { value: [] };
+  };
+
+  await manager.fetchCalendars();
+  await manager.fetchCalendars();
+
+  assert.deepEqual(requested, ["expired@corp.test", "works@corp.test", "works@corp.test"]);
+  assert.equal(broadcasts.length, 1);
+});
+
+test("a sync error that may pass is retried and asks for nothing", async () => {
+  const { manager, broadcasts } = createReconnectManager();
+  const synced = [];
+  manager._syncCalendar = async (calendar) => {
+    synced.push(calendar.id);
+    throw new Error("API error 503");
+  };
+
+  await manager.syncEvents();
+  await manager.syncEvents();
+
+  assert.equal(synced.length, 6);
+  assert.deepEqual(broadcasts, []);
+});

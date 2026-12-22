@@ -6142,6 +6142,8 @@
       "addAnother": "別のカレンダーを追加",
       "primaryOnly": "メインカレンダーのみ同期",
       "primaryOnlyDescription": "共有されたカレンダーの予定は無視します。",
+      "reconnect": "再接続",
+      "needsReconnect": "Microsoft カレンダーを再接続する必要があります。",
       "disconnect": "切断",
       "disconnectConfirm": "{{email}} を切断しますか？",
       "disconnectDescription": "このカレンダーからの会議メモは記録されなくなります。",

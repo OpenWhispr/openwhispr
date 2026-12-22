@@ -22,11 +22,20 @@ interface ProviderRowProps {
   icon: string;
   i18nKey: string;
   connected: boolean;
+  /** No account syncs until it is reconnected; the account rows offer that. */
+  needsReconnect?: boolean;
   isConnecting: boolean;
   onConnect: () => void;
 }
 
-function ProviderRow({ icon, i18nKey, connected, isConnecting, onConnect }: ProviderRowProps) {
+function ProviderRow({
+  icon,
+  i18nKey,
+  connected,
+  needsReconnect,
+  isConnecting,
+  onConnect,
+}: ProviderRowProps) {
   const { t } = useTranslation();
   return (
     <SettingsPanelRow>
@@ -41,9 +50,11 @@ function ProviderRow({ icon, i18nKey, connected, isConnecting, onConnect }: Prov
           </p>
         </div>
         {connected ? (
-          <Badge variant="success" className="shrink-0">
-            {t(`${i18nKey}.connected`)}
-          </Badge>
+          !needsReconnect && (
+            <Badge variant="success" className="shrink-0">
+              {t(`${i18nKey}.connected`)}
+            </Badge>
+          )
         ) : (
           <Button size="sm" onClick={onConnect} disabled={isConnecting} className="shrink-0">
             {isConnecting ? (
@@ -66,10 +77,10 @@ interface CalendarAccountRowsProps {
   primaryOnly: boolean;
   onPrimaryOnlyChange: (value: boolean) => void;
   isConnecting: boolean;
-  onAddAnother: () => void;
+  onConnect: () => void;
 }
 
-function CalendarAccountRows({
+export function CalendarAccountRows({
   i18nKey,
   accounts,
   disconnectingEmail,
@@ -77,7 +88,7 @@ function CalendarAccountRows({
   primaryOnly,
   onPrimaryOnlyChange,
   isConnecting,
-  onAddAnother,
+  onConnect,
 }: CalendarAccountRowsProps) {
   const { t } = useTranslation();
   if (accounts.length === 0) return null;
@@ -87,9 +98,21 @@ function CalendarAccountRows({
         <SettingsPanelRow key={account.email}>
           <div className="group flex items-center gap-3 ps-12">
             <Mail className="h-3.5 w-3.5 text-secondary/70 shrink-0" />
-            <span className="text-xs text-secondary truncate flex-1">
-              <bdi dir="ltr">{account.email}</bdi>
-            </span>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs text-secondary truncate">
+                <bdi dir="ltr">{account.email}</bdi>
+              </p>
+              {account.needsReconnect && (
+                <p className="text-xs text-red mt-0.5" dir="auto">
+                  {t(`${i18nKey}.needsReconnect`)}
+                </p>
+              )}
+            </div>
+            {account.needsReconnect && (
+              <Button size="sm" onClick={onConnect} disabled={isConnecting} className="shrink-0">
+                {t(`${i18nKey}.reconnect`)}
+              </Button>
+            )}
             <button
               onClick={() => onUnlink(account.email)}
               disabled={disconnectingEmail === account.email}
@@ -121,7 +144,7 @@ function CalendarAccountRows({
 
       <SettingsPanelRow>
         <button
-          onClick={onAddAnother}
+          onClick={onConnect}
           disabled={isConnecting}
           className="flex items-center gap-2 ps-12 text-xs text-brand-solid hover:text-brand-solid/80 transition-colors disabled:opacity-50"
         >
@@ -351,13 +374,14 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
           primaryOnly={gcalPrimaryOnly}
           onPrimaryOnlyChange={setGcalPrimaryOnly}
           isConnecting={isConnecting}
-          onAddAnother={handleConnect}
+          onConnect={handleConnect}
         />
 
         <ProviderRow
           icon={microsoftCalendarIcon}
           i18nKey="integrations.microsoftCalendar"
           connected={mcalAccounts.length > 0}
+          needsReconnect={mcalAccounts.every((account) => account.needsReconnect)}
           isConnecting={isMsConnecting}
           onConnect={handleMicrosoftConnect}
         />
@@ -369,7 +393,7 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
           primaryOnly={mcalPrimaryOnly}
           onPrimaryOnlyChange={setMcalPrimaryOnly}
           isConnecting={isMsConnecting}
-          onAddAnother={handleMicrosoftConnect}
+          onConnect={handleMicrosoftConnect}
         />
 
         {isMac && (

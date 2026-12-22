@@ -96,3 +96,21 @@ test("a refresh with an id_token saves its tenant", async () => {
 
   assert.equal(saved[0].tenant_id, "tenant-2");
 });
+
+test("a refused refresh says whether the user has to sign in again", async () => {
+  const oauth = createOAuth([]);
+  const refreshError = async (response) => {
+    oauth.refreshAccessToken = async () => response;
+    return oauth._refreshAndSaveTokens({ id: 1, refresh_token: "old" }).catch((err) => err);
+  };
+
+  const expired = await refreshError({
+    error: "invalid_grant",
+    error_description: "AADSTS70043: The refresh token has expired",
+  });
+  assert.equal(expired.needsReconnect, true);
+  assert.equal(expired.message, "Token refresh failed: AADSTS70043: The refresh token has expired");
+
+  assert.equal((await refreshError({ error: "interaction_required" })).needsReconnect, true);
+  assert.equal((await refreshError({ error: "temporarily_unavailable" })).needsReconnect, false);
+});

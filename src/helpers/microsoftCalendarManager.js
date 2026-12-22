@@ -60,6 +60,9 @@ class MicrosoftCalendarManager {
     this.reminderScheduler = reminderScheduler;
     this.oauth = new MicrosoftCalendarOAuth(databaseManager);
     this.accounts = new Map();
+    // Logins Microsoft refused to refresh; they stop syncing until the user
+    // reconnects. Not stored: after a restart the first refresh finds out again.
+    this._needsReconnect = new Set();
     // Until settings arrive, preserve saved selections and default only new
     // calendars to primary. Pruning earlier can erase linked history.
     this.primaryOnly = null;
@@ -105,6 +108,7 @@ class MicrosoftCalendarManager {
   accountChanged() {
     this._haltSync();
     this.accounts.clear();
+    this._needsReconnect.clear();
     try {
       if (this._started) this.start();
       else this._loadAccounts();
@@ -128,6 +132,7 @@ class MicrosoftCalendarManager {
   removeAccount(email) {
     this._syncAbort.retire(email);
     this.accounts.delete(email);
+    this._needsReconnect.delete(email);
     this.databaseManager.removeMicrosoftAccount(email);
     this._broadcastAccountsChanged();
 
@@ -149,6 +154,7 @@ class MicrosoftCalendarManager {
     }
     scope.retire(result.email);
     const syncSignal = scope.forLogin(result.email);
+    this._needsReconnect.delete(result.email);
     this.addAccount(result.email);
 
     const followupSignal = signal ? AbortSignal.any([signal, syncSignal]) : syncSignal;
@@ -184,12 +190,32 @@ class MicrosoftCalendarManager {
   }
 
   getConnectionStatus() {
-    const accounts = this.databaseManager.getMicrosoftAccounts();
+    const accounts = this.getAccounts();
     return { connected: accounts.length > 0, accounts };
   }
 
   getAccounts() {
-    return this.databaseManager.getMicrosoftAccounts();
+    return this.databaseManager
+      .getMicrosoftAccounts()
+      .map((account) =>
+        this._needsReconnect.has(account.email) ? { ...account, needsReconnect: true } : account
+      );
+  }
+
+  // Returns whether the error means the login is gone, so that callers can log
+  // the first refusal and leave the account alone afterwards.
+  _flagIfLoginGone(email, err) {
+    if (!err.needsReconnect) return false;
+    if (!this._needsReconnect.has(email)) {
+      this._needsReconnect.add(email);
+      debugLogger.warn(
+        "Microsoft Calendar login needs reconnecting",
+        { email, error: err.message },
+        "mcal"
+      );
+      this._broadcastAccountsChanged();
+    }
+    return true;
   }
 
   async fetchCalendars(accountEmail = null, signal = this._syncAbort.signal) {
@@ -201,6 +227,7 @@ class MicrosoftCalendarManager {
       loginSignal: this._syncAbort.forLogin(email, signal),
     }));
     for (const { email, loginSignal } of requests) {
+      if (this._needsReconnect.has(email)) continue;
       try {
         loginSignal.throwIfAborted();
         const calendars = [];
@@ -226,6 +253,7 @@ class MicrosoftCalendarManager {
           if (emails.length === 1) throw err;
           continue;
         }
+        if (this._flagIfLoginGone(email, err)) continue;
         debugLogger.error("Error fetching calendars", { email, error: err.message }, "mcal");
       }
       try {
@@ -251,12 +279,14 @@ class MicrosoftCalendarManager {
 
     const requests = this._syncAbort.calendars(selectedCalendars, signal);
     for (const { calendar, signal: loginSignal } of requests) {
+      if (this._needsReconnect.has(calendar.account_email)) continue;
       try {
         loginSignal.throwIfAborted();
         await this._syncCalendar(calendar, loginSignal);
       } catch (err) {
         signal.throwIfAborted();
         if (loginSignal.aborted) continue;
+        if (this._flagIfLoginGone(calendar.account_email, err)) continue;
         debugLogger.error(
           "Error syncing calendar",
           { calendarId: calendar.id, error: err.message },

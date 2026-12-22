@@ -6142,6 +6142,8 @@
       "addAnother": "新增其他日曆",
       "primaryOnly": "僅同步主要日曆",
       "primaryOnlyDescription": "忽略他人分享給你的日曆事件。",
+      "reconnect": "重新連接",
+      "needsReconnect": "需要重新連接 Microsoft 日曆。",
       "disconnect": "中斷連接",
       "disconnectConfirm": "中斷 {{email}} 的連接？",
       "disconnectDescription": "將不再從此日曆記錄會議筆記。",

@@ -10,6 +10,10 @@ const MICROSOFT_TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.
 const CALENDAR_SCOPE =
   "openid profile email offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Calendars.Read";
 
+// Refresh errors that only a new sign-in resolves, such as an expired or revoked
+// login or a Conditional Access rule. Anything else may succeed on a retry.
+const OAUTH_LOGIN_GONE = new Set(["invalid_grant", "interaction_required"]);
+
 function decodeIdToken(idToken) {
   if (!idToken) return null;
   try {
@@ -145,7 +149,11 @@ class MicrosoftCalendarOAuth {
   async _refreshAndSaveTokens(tokens) {
     const refreshed = await this.refreshAccessToken(tokens.refresh_token);
     if (refreshed.error) {
-      throw new Error(`Token refresh failed: ${refreshed.error_description || refreshed.error}`);
+      const err = new Error(
+        `Token refresh failed: ${refreshed.error_description || refreshed.error}`
+      );
+      err.needsReconnect = OAUTH_LOGIN_GONE.has(refreshed.error);
+      throw err;
     }
 
     // Persist the rotated refresh token or the old one stops working within 24h.

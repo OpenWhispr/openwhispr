@@ -6350,6 +6350,8 @@
       "addAnother": "Добавить ещё один календарь",
       "primaryOnly": "Синхронизировать только основной календарь",
       "primaryOnlyDescription": "Игнорировать события из календарей, к которым вам открыли доступ.",
+      "reconnect": "Переподключить",
+      "needsReconnect": "Microsoft Calendar нужно переподключить.",
       "disconnect": "Отключить",
       "disconnectConfirm": "Отключить {{email}}?",
       "disconnectDescription": "Заметки встреч больше не будут записываться из этого календаря.",
