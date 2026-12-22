@@ -20,6 +20,8 @@ interface SkillsPaneProps {
   /** A new id goes home and opens that skill. */
   openSkillRequest?: SkillOpenRequest | null;
   onOpenSkillRequestHandled?: () => void;
+  /** Highlights the first recommended skill when arriving from Explore OpenWhispr. */
+  guided?: boolean;
 }
 
 // Keys pressed in the pop-up or a menu are theirs. Both are portalled, but React still
@@ -39,6 +41,7 @@ export function SkillsPane({
   onStartSkillChat,
   openSkillRequest = null,
   onOpenSkillRequestHandled,
+  guided = false,
 }: SkillsPaneProps): ReactElement {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -105,6 +108,7 @@ export function SkillsPane({
           title={title}
           restoreFocus={openedFrom}
           arrived={arrived}
+          guided={guided}
           onOpenSkill={openSkill}
           onManage={(from) => open("manage", from)}
           onCreate={() => open("create", "add")}

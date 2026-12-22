@@ -1634,7 +1634,7 @@
     "systemAudioRequired": "Die Systemaudio-Berechtigung wird benötigt, um den Ton anderer Teilnehmer aufzunehmen.",
     "openSettings": "Systemeinstellungen öffnen",
     "connectCalendar": "Kalender verbinden",
-    "connectCalendarDescription": "Sieh deine Meetings und tritt ihnen bei, ohne OpenWhispr zu verlassen.",
+    "connectCalendarDescription": "Tritt Meetings von der Startseite bei und benenne Sprecher automatisch nach Teilnehmern.",
     "finishInBrowser": "Schließe die Verbindung im Browser ab…"
   },
   "cleanupPrompt": "Textbereinigung",
@@ -5934,7 +5934,8 @@
         "delete_other": "{{applied}} von {{total}} Wörtern für alle gelöscht. {{count}} wurden nicht gelöscht."
       },
       "hiddenWord": "„{{word}}“ für dich ausgeblendet",
-      "stillIn": "„{{word}}“ ist noch in {{list}}"
+      "stillIn": "„{{word}}“ ist noch in {{list}}",
+      "alreadyIncludedAgent": "Bereits für den Sprachassistenten enthalten"
     }
   },
   "help": {
@@ -6007,6 +6008,10 @@
         "description": "Stellen Sie Fragen und sehen Sie, wie andere OpenWhispr nutzen.",
         "action": "Discord beitreten"
       }
+    },
+    "exploreGuide": {
+      "title": "OpenWhispr entdecken",
+      "description": "Öffne den Einrichtungsleitfaden erneut, um noch nicht getestete Funktionen zu sehen."
     }
   },
   "postMigration": {
@@ -8305,7 +8310,6 @@
     "configureModel": "Modell wählen",
     "usesToneStyle": "Nutzt Ton & Stil",
     "shortcutLabel": "Tastenkürzel",
-    "noShortcut": "Kein Tastenkürzel",
     "newTransform": "Neue Umformulierung",
     "newTransformDescription": "Erstelle eine eigene Umschreibungsanweisung mit Tastenkürzel.",
     "editAction": "{{name}} bearbeiten",
@@ -8380,6 +8384,171 @@
     "empty": {
       "title": "Noch keine Umformulierungen",
       "description": "Erstelle deinen eigenen Umschreibungs-Prompt oder starte mit einer Vorlage."
+    },
+    "addShortcut": "Tastenkürzel hinzufügen"
+  },
+  "finishSetup": {
+    "title": "OpenWhispr entdecken",
+    "progressCount": "{{done}} von {{total}}",
+    "skip": "Schritt überspringen",
+    "dismissGuide": "Anleitung ausblenden",
+    "allCompleteTitle": "Alles entdeckt!",
+    "allCompleteBody": "Du hast alle Funktionen in dieser Übersicht durchgesehen. Du kannst „OpenWhispr entdecken“ jederzeit aus der Seitenleiste ausblenden.",
+    "allCompleteAction": "Fertig & ausblenden",
+    "steps": {
+      "calendar": {
+        "navLabel": "Meetings & Sprechernamen",
+        "title": "Meetings sehen und Sprecher automatisch benennen",
+        "description": "Verbinde deinen Kalender, um Anrufen direkt von Start aus beizutreten und in Notizen automatisch festzuhalten, wer was gesagt hat.",
+        "connectedNotice": "Kalender verbunden — kommende Meetings und automatische Sprechererkennung sind auf der Startseite aktiv."
+      },
+      "toneStyle": {
+        "navLabel": "Überall natürlich klingen",
+        "title": "Überall natürlich klingen, wo du schreibst",
+        "description": "Halte Chats locker, formuliere E-Mails automatisch professionell oder erstelle eigene Regeln für bestimmte Apps und Websites.",
+        "exampleAppRule": "Bestimmte Apps & Websites",
+        "exampleAppRuleBadge": "Benutzerdefiniert",
+        "action": "Ton & Stil öffnen",
+        "tableWhere": "Wo du diktierst",
+        "tableStyle": "Stil",
+        "exampleEmailSample": "„Hallo Sarah, ich verspäte mich um fünf Minuten. Bis gleich.“",
+        "exampleAppRuleSample": "Eigene Anweisungen, Sprache oder Nur-Kopieren pro App oder Website.",
+        "examplePersonalSample": "„hey bin 5 min später da, bis gleich“",
+        "exampleWorkSample": "„Bin 5 Minuten später dran — bis gleich!“"
+      },
+      "dictionary": {
+        "navLabel": "Namen & Fachbegriffe",
+        "title": "Namen und Fachbegriffe beibringen",
+        "description": "Füge Namen, Abkürzungen und Fachbegriffe hinzu, damit OpenWhispr sie jedes Mal genau nach deiner Schreibweise übernimmt.",
+        "exampleBefore": "Open Whisper",
+        "cleanupTip": "Tipp: Das Wörterbuch funktioniert am besten mit aktivierter Diktat-Bereinigung.",
+        "cleanupTipAction": "Bereinigung einrichten",
+        "action": "Wörterbuch öffnen"
+      },
+      "snippets": {
+        "navLabel": "Nichts mehr wiederholen",
+        "title": "Schluss mit ständigen Wiederholungen",
+        "description": "Sprich eine kurze Phrase und OpenWhispr fügt den ganzen Text ein — einen Link, eine Grußformel oder eine häufige Vorlage.",
+        "exampleTriggerLabel": "Wenn du sagst",
+        "exampleOutput": "Fügt deinen Empfehlungslink ein (und bringt dir einen Gratismonat)",
+        "exampleOutputSignoff": "Viele Grüße, [dein Name]",
+        "action": "Snippets öffnen"
+      },
+      "translation": {
+        "navLabel": "Beim Sprechen übersetzen",
+        "title": "Beim Sprechen übersetzen",
+        "description": "Sprich in einer Sprache und füge in einer anderen ein. Wähle deine Zielsprache und lege ein Tastenkürzel fest.",
+        "targetLabel": "Zielsprache",
+        "targetDescription": "Sprache, die beim Übersetzungs-Tastenkürzel eingefügt wird.",
+        "enableAction": "Übersetzung aktivieren",
+        "savedAction": "Übersetzung aktiviert",
+        "moreOptions": "Alle Übersetzungseinstellungen",
+        "enabledToast": "Live-Übersetzung beim Diktieren aktiviert",
+        "shortcutHint": "Lege oben ein Übersetzungs-Tastenkürzel fest, um diesen Schritt abzuschließen."
+      },
+      "transforms": {
+        "navLabel": "Text per Kürzel verbessern",
+        "title": "Jeden Text mit einem Kürzel verbessern",
+        "description": "Markiere beliebigen Text in einer App und drücke eine Taste, um ihn zu straffen, klarer zu formulieren oder deine eigene Anweisung auszuführen.",
+        "action": "Umformulierungen öffnen"
+      },
+      "screenContext": {
+        "navLabel": "Fragen zum Bildschirm",
+        "title": "Fragen zu dem stellen, was auf dem Bildschirm ist",
+        "description": "Erlaube dem integrierten Assistenten, beim Aufruf deinen aktiven Bildschirm zu sehen, damit du ohne Kopieren und Einfügen nachfragen oder antworten kannst. OpenWhispr erfasst den Bildschirm nur beim Aufruf und speichert das Bild nie auf der Festplatte oder im Verlauf.",
+        "action": "Bildschirmkontext aktivieren",
+        "enabledLabel": "Bildschirmkontext aktiviert",
+        "enabledToast": "Bildschirmkontext für den Sprachassistenten aktiviert",
+        "disableAction": "Ausschalten",
+        "disabledToast": "Bildschirmkontext ausgeschaltet",
+        "annotateTitle": "Auf dem Bildschirm markieren und senden",
+        "annotateDescription": "Drücke ein Kürzel, kreise beim Sprechen etwas auf dem Bildschirm ein und sende es direkt an dein KI-Tool.",
+        "annotateShortcutLabel": "Kürzel für Bildschirmaufnahme",
+        "annotateMoreOptions": "Alle Aufnahmeeinstellungen"
+      },
+      "skills": {
+        "navLabel": "Wiederkehrende Aufgaben",
+        "title": "Dem Assistenten feste Abläufe beibringen",
+        "description": "Speichere Schritt-für-Schritt-Anleitungen, die der integrierte Assistent auf Abruf wiederholt — etwa für Meeting-Follow-ups oder Entscheidungen im immer gleichen Stil.",
+        "action": "Agent-Skills öffnen"
+      }
+    },
+    "prereq": {
+      "neededSrLabel": "Einrichtung erforderlich",
+      "cleanupOffTitle": "Diktat-Bereinigung ist aus",
+      "cleanupOffBody": "Aktiviere die Diktat-Bereinigung, damit Ton & Stil und App-Regeln deinen Text formen können.",
+      "turnOnCleanup": "Diktat-Bereinigung aktivieren",
+      "cleanupEnabledToast": "Diktat-Bereinigung aktiviert",
+      "agentOffTitle": "Sprachassistent ist aus",
+      "agentOffBody": "Aktiviere den Sprachassistenten, um Agent-Skills und Bildschirmkontext zu nutzen.",
+      "turnOnAgent": "Sprachassistent aktivieren",
+      "agentEnabledToast": "Sprachassistent aktiviert",
+      "managedErrorTitle": "KI-Route der Organisation nicht verfügbar",
+      "managedErrorBody": "Das verwaltete KI-Modell deiner Organisation konnte nicht geladen werden. Prüfe die Sprachmodell-Einstellungen oder wende dich an deinen Administrator.",
+      "needsVisionTitle": "Benötigt ein bildfähiges Modell",
+      "needsVisionBody": "Bildschirmkontext erfordert ein Modell mit Bilderkennung. Wechsle zu OpenWhispr Cloud oder richte in den Sprachmodell-Einstellungen einen bildfähigen Anbieter ein.",
+      "needsVisionBodyNoCloud": "Bildschirmkontext erfordert einen bildfähigen Anbieter. Richte ihn in den Sprachmodell-Einstellungen ein.",
+      "missingCleanupModelTitle": "Bereinigungsmodell herunterladen",
+      "missingCleanupModelBody": "Lade das empfohlene lokale Bereinigungsmodell für deinen Computer herunter oder wechsle zu OpenWhispr Cloud.",
+      "missingAssistantModelTitle": "Assistenten-Modell herunterladen",
+      "missingAssistantModelBody": "Diese Funktion benötigt ein allgemeines Sprachmodell. Lade das empfohlene lokale Modell für deinen Computer herunter oder wechsle zu OpenWhispr Cloud.",
+      "cleanupOnlyTitle": "Allgemeines Sprachmodell erforderlich",
+      "cleanupOnlyBody": "Dein aktuelles lokales Modell übernimmt nur die Diktat-Bereinigung. Lade das empfohlene allgemeine Modell herunter oder wechsle zu OpenWhispr Cloud.",
+      "activateDownloaded": "{{model}} verwenden",
+      "downloadRecommended": "{{model}} herunterladen ({{size}})",
+      "downloadingModel": "{{model}} wird heruntergeladen…",
+      "useCloud": "OpenWhispr Cloud nutzen",
+      "openModelSettings": "Sprachmodell-Einstellungen öffnen",
+      "modelReadyToast": "Modell bereit und aktiviert",
+      "switchedToCloudToast": "KI-Verarbeitung auf OpenWhispr Cloud umgestellt",
+      "machineTooSmallTitle": "Lokales Modell auf diesem Computer nicht verfügbar",
+      "machineTooSmallBody": "{{model}} benötigt mehr Arbeitsspeicher als verfügbar. Nutze stattdessen OpenWhispr Cloud oder einen API-Schlüssel.",
+      "machineTooSmallBodyNoCloud": "{{model}} benötigt mehr Arbeitsspeicher als verfügbar. Wähle in den Sprachmodell-Einstellungen ein anderes Modell.",
+      "machineTooSlowTitle": "Lokales Modell ist auf diesem Computer zu langsam",
+      "machineTooSlowBody": "{{model}} ist für diesen Computer zu anspruchsvoll. Nutze stattdessen OpenWhispr Cloud oder einen API-Schlüssel.",
+      "machineTooSlowBodyNoCloud": "{{model}} ist für diesen Computer zu anspruchsvoll. Wähle in den Sprachmodell-Einstellungen ein anderes Modell.",
+      "signInTitle": "Für OpenWhispr Cloud anmelden",
+      "signInBody": "Deine KI-Einstellungen nutzen OpenWhispr Cloud. Melde dich an oder wähle ein lokales Modell bzw. einen API-Schlüssel.",
+      "signInAction": "Profil-Einstellungen öffnen",
+      "configureModelTitle": "KI-Modell konfigurieren",
+      "configureModelBody": "Wähle in den Sprachmodell-Einstellungen ein Cloud-, API- oder lokales Modell aus.",
+      "cleanupOnlyBodyNoCloud": "Dein aktuelles lokales Modell übernimmt nur die Diktat-Bereinigung. Lade das empfohlene allgemeine Modell für deinen Computer herunter.",
+      "missingCleanupModelBodyNoCloud": "Lade das empfohlene lokale Bereinigungsmodell für deinen Computer herunter.",
+      "missingAssistantModelBodyNoCloud": "Diese Funktion benötigt ein allgemeines Sprachmodell. Lade das empfohlene lokale Modell für deinen Computer herunter."
+    },
+    "coach": {
+      "nextStep": "Nächster Schritt",
+      "allDone": "Alles erledigt",
+      "toneStyle": {
+        "prompt": "Aktiviere Ton & Stil oder füge oben eine App-/Website-Regel hinzu.",
+        "done": "Ton & Stil gespeichert — jederzeit hier anpassbar."
+      },
+      "dictionary": {
+        "prompt": "Tippe oben deinen Namen oder dein Unternehmen ein und klicke auf Hinzufügen.",
+        "done": "Wort hinzugefügt! Hier im Wörterbuch verwaltest du deine Begriffe jederzeit.",
+        "promptWithName": "Tippe oben deinen Namen („{{name}}“) ein und klicke auf Hinzufügen."
+      },
+      "snippets": {
+        "prompt": "Klicke oben auf Neues Snippet und wähle eine Vorlage oder schreibe ein eigenes.",
+        "done": "Snippet gespeichert! Hier verwaltest du deine Sprach-Snippets jederzeit."
+      },
+      "transforms": {
+        "prompt": "Klicke oben bei einer Umformulierung auf Kürzel hinzufügen, nimm ein Kürzel auf und speichere.",
+        "done": "Tastenkürzel gespeichert! Hier kannst du Umformulierungen jederzeit bearbeiten.",
+        "promptWayland": "Erstelle oben eine eigene Umformulierung und binde den Befehl in deinem Compositor ein."
+      },
+      "skills": {
+        "prompt": "Füge oben einen empfohlenen Skill für deinen Sprachassistenten hinzu.",
+        "done": "Skill installiert! Probiere ihn im Sprachassistenten oder Chat aus."
+      },
+      "hideTip": "Tipp ausblenden"
+    },
+    "undo": "Rückgängig",
+    "dismissedToastTitle": "Leitfaden ausgeblendet",
+    "dismissedToastDescription": "Du kannst „OpenWhispr entdecken“ jederzeit unter Hilfe wieder öffnen.",
+    "status": {
+      "done": "Abgeschlossen",
+      "skipped": "Übersprungen"
     }
   },
   "annotate": {

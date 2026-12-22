@@ -45,6 +45,7 @@ import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 import { Button } from "./ui/button";
 import { PAGE_CONTENT_WIDTH_CLASS } from "./ui/pageWidth";
 import { cn } from "./lib/utils";
+import GuidedTapBeacon from "./finishSetup/GuidedTapBeacon";
 import { CARD_SURFACE_CLASS } from "./ui/surfaces";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -308,6 +309,7 @@ interface SnippetEditorDialogProps {
   open: boolean;
   snippet: Snippet | null;
   presets: readonly SnippetPreset[];
+  guided?: boolean;
   onOpenChange: (open: boolean) => void;
   triggerExists: (trigger: string, except?: string) => boolean;
   onSave: (snippet: Snippet) => void;
@@ -335,6 +337,7 @@ function SnippetEditorDialog({
   open,
   snippet,
   presets,
+  guided = false,
   onOpenChange,
   triggerExists,
   onSave,
@@ -438,22 +441,37 @@ function SnippetEditorDialog({
               <Sparkles size={12} className="text-secondary/80" />
               {t("dictionary.snippets.presets.label")}
             </span>
-            {presets.map((preset) => {
-              const Icon = preset.icon;
-              const alreadySaved = triggerExists(preset.trigger);
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  disabled={alreadySaved}
-                  onClick={() => applyPreset(preset)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-default bg-surface-primary px-3 py-1 text-xs font-medium text-primary/90 shadow-2xs transition-colors enabled:hover:border-brand-solid/60 enabled:hover:text-primary disabled:cursor-default disabled:opacity-45"
-                >
-                  <Icon size={12} className="shrink-0 text-brand-solid" />
-                  <span>{preset.label}</span>
-                </button>
-              );
-            })}
+            {(() => {
+              const preferredPreset =
+                presets.find((item) => item.id === "referral" && !triggerExists(item.trigger)) ??
+                presets.find((item) => !triggerExists(item.trigger));
+              return presets.map((preset) => {
+                const Icon = preset.icon;
+                const alreadySaved = triggerExists(preset.trigger);
+                const highlightPreset =
+                  guided &&
+                  !trimmedTrigger &&
+                  !replacement.trim() &&
+                  !alreadySaved &&
+                  preferredPreset?.id === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={alreadySaved}
+                    onClick={() => applyPreset(preset)}
+                    className={cn(
+                      "relative inline-flex items-center gap-1.5 rounded-full border bg-surface-primary px-3 py-1 text-xs font-medium text-primary/90 shadow-2xs transition-colors enabled:hover:border-brand-solid/60 enabled:hover:text-primary disabled:cursor-default disabled:opacity-45",
+                      highlightPreset ? "border-brand-solid/70" : "border-default"
+                    )}
+                  >
+                    <Icon size={12} aria-hidden="true" className="shrink-0 text-brand-solid" />
+                    <span>{preset.label}</span>
+                    {highlightPreset && <GuidedTapBeacon />}
+                  </button>
+                );
+              });
+            })()}
           </div>
         )}
 
@@ -608,12 +626,13 @@ function SnippetEditorDialog({
             </div>
           </div>
 
-          <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 border-t border-default/60 bg-surface-secondary/40 px-6 py-3.5">
+          <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 border-t border-default/60 bg-surface-secondary/40 px-6 py-4">
             <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" size="sm" disabled={!canSave}>
+            <Button type="submit" size="sm" disabled={!canSave} className="relative">
               {isEditing ? t("common.save") : t("dictionary.snippets.create")}
+              {guided && canSave && <GuidedTapBeacon />}
             </Button>
           </DialogFooter>
         </form>
@@ -637,14 +656,25 @@ function SnippetEditorDialog({
   );
 }
 
-// Remounted when the snippets start belonging to another account, which drops
-// any open draft; a save from the old instance carries its owner and is refused.
-export default function SnippetsView(): React.ReactElement {
-  const listsOwner = useListsOwnerRevision();
-  return <SnippetsEditor key={listsOwner} listsOwner={listsOwner} />;
+interface SnippetsViewProps {
+  /** Highlights New snippet -> preset pill -> Create snippet during Explore OpenWhispr. */
+  guided?: boolean;
 }
 
-function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElement {
+// Remounted when the snippets start belonging to another account, which drops
+// any open draft; a save from the old instance carries its owner and is refused.
+export default function SnippetsView({ guided = false }: SnippetsViewProps): React.ReactElement {
+  const listsOwner = useListsOwnerRevision();
+  return <SnippetsEditor key={listsOwner} listsOwner={listsOwner} guided={guided} />;
+}
+
+function SnippetsEditor({
+  listsOwner,
+  guided = false,
+}: {
+  listsOwner: number;
+  guided?: boolean;
+}): React.ReactElement {
   const { t } = useTranslation();
   const snippets = useSettingsStore((settings) => settings.snippets);
   const setSnippets = useSettingsStore((settings) => settings.setSnippets);
@@ -715,7 +745,7 @@ function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElem
       },
     ];
     if (referralLink) {
-      items.splice(1, 0, {
+      items.unshift({
         id: "referral",
         label: t("dictionary.snippets.presets.referralLabel"),
         trigger: t("dictionary.snippets.presets.referralTrigger"),
@@ -830,6 +860,7 @@ function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElem
         open={editorState.open}
         snippet={editorState.snippet}
         presets={presets}
+        guided={guided && snippets.length === 0}
         onOpenChange={(open) => {
           if (!open) setEditorState({ open: false, snippet: null });
         }}
@@ -892,11 +923,12 @@ function SnippetsEditor({ listsOwner }: { listsOwner: number }): React.ReactElem
               </p>
               <div className="mt-6 flex flex-wrap items-center gap-2">
                 <Button
-                  className="px-5 font-normal"
+                  className="relative px-5 font-normal"
                   onClick={() => setEditorState({ open: true, snippet: null })}
                 >
                   <Plus size={16} />
                   {t("dictionary.snippets.new")}
+                  {guided && !editorState.open && <GuidedTapBeacon />}
                 </Button>
                 {renderImportDropdown(
                   <Button variant="outline" disabled={importPicking} className="px-4 font-normal">

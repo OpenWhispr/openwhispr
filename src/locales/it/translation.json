@@ -5369,7 +5369,8 @@
         "delete_other": "Eliminate per tutti {{applied}} parole su {{total}}. {{count}} non sono state eliminate."
       },
       "hiddenWord": "«{{word}}» nascosta per te",
-      "stillIn": "«{{word}}» è ancora in {{list}}"
+      "stillIn": "«{{word}}» è ancora in {{list}}",
+      "alreadyIncludedAgent": "Già incluso per l'assistente vocale"
     }
   },
   "insights": {
@@ -5661,6 +5662,10 @@
         "description": "Fai domande e scopri come usano OpenWhispr le altre persone.",
         "action": "Unisciti a Discord"
       }
+    },
+    "exploreGuide": {
+      "title": "Scopri OpenWhispr",
+      "description": "Riapri la guida introduttiva per vedere le funzioni che non hai ancora provato."
     }
   },
   "postMigration": {
@@ -7324,7 +7329,7 @@
     "systemAudioRequired": "L'autorizzazione Audio di Sistema è necessaria per catturare l'audio degli altri partecipanti.",
     "openSettings": "Apri Impostazioni di Sistema",
     "connectCalendar": "Collega il tuo calendario",
-    "connectCalendarDescription": "Vedi le tue riunioni e partecipa senza uscire da OpenWhispr.",
+    "connectCalendarDescription": "Partecipa alle riunioni dalla Home ed etichetta automaticamente chi parla usando i nomi dei partecipanti.",
     "finishInBrowser": "Completa la connessione nel browser…"
   },
   "notesView": {
@@ -8329,7 +8334,6 @@
     "configureModel": "Scegli modello",
     "usesToneStyle": "Usa Tono e stile",
     "shortcutLabel": "Scorciatoia",
-    "noShortcut": "Nessuna scorciatoia",
     "newTransform": "Nuova riscrittura",
     "newTransformDescription": "Crea le tue istruzioni di riscrittura riutilizzabili con una scorciatoia.",
     "editAction": "Modifica {{name}}",
@@ -8404,6 +8408,171 @@
     "empty": {
       "title": "Nessuna riscrittura ancora",
       "description": "Crea il tuo prompt di riscrittura o inizia da un modello qui sotto."
+    },
+    "addShortcut": "Aggiungi scorciatoia"
+  },
+  "finishSetup": {
+    "title": "Scopri OpenWhispr",
+    "progressCount": "{{done}} di {{total}}",
+    "skip": "Salta passaggio",
+    "dismissGuide": "Nascondi guida",
+    "allCompleteTitle": "Hai scoperto tutto!",
+    "allCompleteBody": "Hai completato tutti i passaggi di questa guida. Puoi nascondere Scopri OpenWhispr dalla barra laterale.",
+    "allCompleteAction": "Fine e nascondi",
+    "steps": {
+      "calendar": {
+        "navLabel": "Riunioni e nomi speaker",
+        "title": "Vedi le riunioni e assegna i nomi a chi parla automaticamente",
+        "description": "Collega il calendario per entrare nelle chiamate dalla Home e capire chi ha detto cosa nelle note.",
+        "connectedNotice": "Calendario collegato: le prossime riunioni e l'etichettatura automatica dei parlanti sono attive nella Home."
+      },
+      "toneStyle": {
+        "navLabel": "Un tono naturale ovunque",
+        "title": "Suona naturale ovunque scrivi",
+        "description": "Mantieni un tono informale in chat, rifinisci le email in automatico o imposta regole personalizzate per singole app e siti.",
+        "exampleAppRule": "App e siti specifici",
+        "exampleAppRuleBadge": "Personalizzato",
+        "action": "Apri Tono e stile",
+        "tableWhere": "Dove detti",
+        "tableStyle": "Stile",
+        "exampleEmailSample": "«Ciao Sarah, farò cinque minuti di ritardo. A tra poco.»",
+        "exampleAppRuleSample": "Istruzioni personalizzate, lingua o solo copia per app o sito.",
+        "examplePersonalSample": "«ehi arrivo 5 min tardi, a tra poco»",
+        "exampleWorkSample": "«Arrivo con 5 minuti di ritardo — a tra poco!»"
+      },
+      "dictionary": {
+        "navLabel": "Insegna nomi e gergo",
+        "title": "Insegnagli nomi e termini tecnici",
+        "description": "Aggiungi nomi propri, sigle e termini del tuo settore così OpenWhispr li scrive sempre come vuoi tu.",
+        "exampleBefore": "Open Whisper",
+        "cleanupTip": "Suggerimento: il dizionario rende al meglio con la Pulizia della dettatura attiva.",
+        "cleanupTipAction": "Configura pulizia",
+        "action": "Apri Dizionario"
+      },
+      "snippets": {
+        "navLabel": "Smetti di ripeterti",
+        "title": "Smetti di ripetere sempre le stesse cose",
+        "description": "Pronuncia una frase breve e OpenWhispr incolla l'intero testo: un link, una firma o un modello che usi spesso.",
+        "exampleTriggerLabel": "Quando dici",
+        "exampleOutput": "Incolla il tuo link di invito personale (e ottieni un mese gratis)",
+        "exampleOutputSignoff": "Un saluto, [il tuo nome]",
+        "action": "Apri Snippet"
+      },
+      "translation": {
+        "navLabel": "Traduci mentre parli",
+        "title": "Traduci mentre parli",
+        "description": "Parla in una lingua e incolla in un'altra. Scegli la lingua di destinazione e imposta una scorciatoia quando ti serve.",
+        "targetLabel": "Lingua di destinazione",
+        "targetDescription": "Lingua incollata quando usi la scorciatoia di traduzione.",
+        "enableAction": "Attiva traduzione",
+        "savedAction": "Traduzione attiva",
+        "moreOptions": "Tutte le impostazioni di traduzione",
+        "enabledToast": "Traduzione dettatura dal vivo attivata",
+        "shortcutHint": "Aggiungi qui sopra una scorciatoia di traduzione per completare il passaggio."
+      },
+      "transforms": {
+        "navLabel": "Sistema testo con un tasto",
+        "title": "Migliora qualsiasi testo con una scorciatoia",
+        "description": "Seleziona un testo in qualsiasi app e premi un tasto per rifinirlo, chiarirlo o applicare una tua istruzione.",
+        "action": "Apri Riscritture"
+      },
+      "screenContext": {
+        "navLabel": "Chiedi sullo schermo",
+        "title": "Fai domande su ciò che hai sullo schermo",
+        "description": "Consenti all'assistente integrato di vedere lo schermo attivo quando lo chiami, così non devi copiare e incollare. OpenWhispr acquisisce lo schermo solo quando attivi l'assistente e non salva mai l'immagine su disco o nella cronologia.",
+        "action": "Attiva Contesto dello schermo",
+        "enabledLabel": "Contesto dello schermo attivo",
+        "enabledToast": "Contesto dello schermo attivato per l'assistente vocale",
+        "disableAction": "Disattiva",
+        "disabledToast": "Contesto schermo disattivato",
+        "annotateTitle": "Evidenzia sullo schermo e invia",
+        "annotateDescription": "Premi una scorciatoia, cerchia qualcosa sullo schermo mentre parli e invialo direttamente al tuo strumento IA.",
+        "annotateShortcutLabel": "Scorciatoia di cattura schermo",
+        "annotateMoreOptions": "Tutte le impostazioni di cattura"
+      },
+      "skills": {
+        "navLabel": "Insegna attività ripetibili",
+        "title": "Insegna all'assistente un'attività ripetibile",
+        "description": "Salva istruzioni passo dopo passo che l'assistente integrato può riutilizzare a richiesta, come scrivere un riepilogo di riunione sempre nello stesso modo.",
+        "action": "Apri Skill agente"
+      }
+    },
+    "prereq": {
+      "neededSrLabel": "Configurazione richiesta",
+      "cleanupOffTitle": "La Pulizia della dettatura è disattivata",
+      "cleanupOffBody": "Attiva la Pulizia della dettatura affinché Tono e stile e le regole per app possano adattare il testo.",
+      "turnOnCleanup": "Attiva Pulizia della dettatura",
+      "cleanupEnabledToast": "Pulizia della dettatura attivata",
+      "agentOffTitle": "L'assistente vocale è disattivato",
+      "agentOffBody": "Attiva l'assistente vocale per usare Skill agente e Contesto dello schermo.",
+      "turnOnAgent": "Attiva assistente vocale",
+      "agentEnabledToast": "Assistente vocale attivato",
+      "managedErrorTitle": "Percorso IA dell'organizzazione non disponibile",
+      "managedErrorBody": "Impossibile caricare il modello IA gestito dalla tua organizzazione. Controlla le impostazioni Modello linguistico o contatta l'amministratore.",
+      "needsVisionTitle": "Richiede un modello con visione",
+      "needsVisionBody": "Contesto dello schermo richiede un modello in grado di leggere immagini. Passa a OpenWhispr Cloud o configura un provider con visione in Modello linguistico.",
+      "needsVisionBodyNoCloud": "Contesto dello schermo richiede un provider con visione. Configuralo nelle impostazioni Modello linguistico.",
+      "missingCleanupModelTitle": "Scarica un modello di pulizia",
+      "missingCleanupModelBody": "Scarica il modello locale di pulizia consigliato per il tuo computer o passa a OpenWhispr Cloud.",
+      "missingAssistantModelTitle": "Scarica un modello assistente",
+      "missingAssistantModelBody": "Questa funzione richiede un modello linguistico generico. Scarica il modello locale consigliato per il tuo computer o passa a OpenWhispr Cloud.",
+      "cleanupOnlyTitle": "Richiede un modello generico",
+      "cleanupOnlyBody": "Il tuo modello locale attuale gestisce solo la pulizia della dettatura. Scarica il modello generico consigliato o passa a OpenWhispr Cloud.",
+      "activateDownloaded": "Usa {{model}}",
+      "downloadRecommended": "Scarica {{model}} ({{size}})",
+      "downloadingModel": "Download di {{model}}…",
+      "useCloud": "Usa OpenWhispr Cloud",
+      "openModelSettings": "Apri impostazioni Modello linguistico",
+      "modelReadyToast": "Modello pronto e attivato",
+      "switchedToCloudToast": "Elaborazione IA passata a OpenWhispr Cloud",
+      "machineTooSmallTitle": "Modello locale non disponibile su questo computer",
+      "machineTooSmallBody": "{{model}} richiede più memoria di quella disponibile. Usa OpenWhispr Cloud o una chiave API.",
+      "machineTooSmallBodyNoCloud": "{{model}} richiede più memoria di quella disponibile. Scegli un altro modello in Modello linguistico.",
+      "machineTooSlowTitle": "Modello locale troppo lento su questo computer",
+      "machineTooSlowBody": "{{model}} è troppo pesante per funzionare in modo fluido qui. Usa OpenWhispr Cloud o una chiave API.",
+      "machineTooSlowBodyNoCloud": "{{model}} è troppo pesante per funzionare in modo fluido qui. Scegli un altro modello in Modello linguistico.",
+      "signInTitle": "Accedi per usare OpenWhispr Cloud",
+      "signInBody": "Le impostazioni IA usano OpenWhispr Cloud. Accedi o scegli un modello locale o tramite API.",
+      "signInAction": "Apri impostazioni Profilo",
+      "configureModelTitle": "Configura un modello IA",
+      "configureModelBody": "Scegli un modello Cloud, API o locale nelle impostazioni Modello linguistico per usare questa funzione.",
+      "cleanupOnlyBodyNoCloud": "Il tuo modello locale attuale gestisce solo la pulizia della dettatura. Scarica il modello generico consigliato per il tuo computer.",
+      "missingCleanupModelBodyNoCloud": "Scarica il modello locale di pulizia consigliato per il tuo computer.",
+      "missingAssistantModelBodyNoCloud": "Questa funzione richiede un modello linguistico generico. Scarica il modello locale consigliato per il tuo computer."
+    },
+    "coach": {
+      "nextStep": "Passo successivo",
+      "allDone": "Fatto",
+      "toneStyle": {
+        "prompt": "Attiva Tono e stile o aggiungi una regola per app/sito qui sopra.",
+        "done": "Tono e stile salvato — puoi modificarlo qui in qualsiasi momento."
+      },
+      "dictionary": {
+        "prompt": "Prova a scrivere il tuo nome o la tua azienda qui sopra e clicca Aggiungi.",
+        "done": "Parola aggiunta! Gestisci il dizionario qui in qualsiasi momento.",
+        "promptWithName": "Prova a scrivere il tuo nome («{{name}}») qui sopra e clicca Aggiungi."
+      },
+      "snippets": {
+        "prompt": "Clicca Nuovo snippet qui sopra, poi scegli un preset o scrivi il tuo.",
+        "done": "Snippet salvato! Gestisci i tuoi snippet vocali qui in qualsiasi momento."
+      },
+      "transforms": {
+        "prompt": "Fai clic su Aggiungi scorciatoia su una riscrittura qui sopra, registra una scorciatoia e salva.",
+        "done": "Scorciatoia salvata! Modifica o aggiungi riscritture qui in qualsiasi momento.",
+        "promptWayland": "Crea una riscrittura personalizzata qui sopra e associa il comando nel tuo compositor."
+      },
+      "skills": {
+        "prompt": "Aggiungi una skill consigliata qui sopra per l'assistente vocale.",
+        "done": "Skill installata! Provala nell'assistente vocale o in Chat."
+      },
+      "hideTip": "Nascondi suggerimento"
+    },
+    "undo": "Annulla",
+    "dismissedToastTitle": "Guida nascosta",
+    "dismissedToastDescription": "Puoi riaprire Scopri OpenWhispr in qualsiasi momento da Aiuto.",
+    "status": {
+      "done": "Completato",
+      "skipped": "Saltato"
     }
   },
   "annotate": {

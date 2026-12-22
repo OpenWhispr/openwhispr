@@ -1818,3 +1818,48 @@ a:hover {
   border-radius: 8px;
   background-color: var(--color-border-default);
 }
+
+/* Perimeter glow highlight for guided Explore OpenWhispr targets. */
+@keyframes guided-beacon-ring {
+  0% {
+    opacity: 0.95;
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-brand-solid) 75%, transparent);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--color-brand-solid) 0%, transparent);
+  }
+}
+
+@keyframes guided-beacon-border {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 14px 1px color-mix(in srgb, var(--color-brand-solid) 60%, transparent);
+  }
+  50% {
+    opacity: 0.65;
+    box-shadow: 0 0 6px 0 color-mix(in srgb, var(--color-brand-solid) 25%, transparent);
+  }
+}
+
+.guided-beacon-ring {
+  animation: guided-beacon-ring 1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.guided-beacon-border {
+  animation: guided-beacon-border 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guided-beacon-ring {
+    animation: none;
+    opacity: 0;
+  }
+  .guided-beacon-border {
+    animation: none;
+    opacity: 1;
+    box-shadow: 0 0 10px 0 color-mix(in srgb, var(--color-brand-solid) 45%, transparent);
+  }
+}

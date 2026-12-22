@@ -4,6 +4,7 @@ import { AlertTriangle, Check, Plus } from "../icons";
 import { Button } from "../ui/button";
 import { CARD_SURFACE_CLASS } from "../ui/surfaces";
 import { cn } from "../lib/utils";
+import GuidedTapBeacon from "../finishSetup/GuidedTapBeacon";
 import { useSkillsStore } from "../../stores/skillsStore";
 import type { SkillSummary } from "../../types/skills";
 import { SkillIcon } from "./SkillIcon";
@@ -97,12 +98,14 @@ interface RecommendedSkillCardProps {
   title: string;
   description: string;
   onAdd: () => void;
+  guided?: boolean;
 }
 
 export function RecommendedSkillCard({
   title,
   description,
   onAdd,
+  guided = false,
 }: RecommendedSkillCardProps): ReactElement {
   const { t } = useTranslation();
   return (
@@ -121,9 +124,10 @@ export function RecommendedSkillCard({
         size="sm"
         onClick={onAdd}
         aria-label={t("skills.pane.addRecommended", { name: title })}
-        className="size-8 px-0 shrink-0"
+        className="relative size-8 px-0 shrink-0"
       >
         <Plus className="h-3.5 w-3.5" />
+        {guided && <GuidedTapBeacon />}
       </Button>
     </div>
   );

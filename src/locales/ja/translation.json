@@ -5273,7 +5273,8 @@
         "delete_other": "{{total}} 個中 {{applied}} 個の単語を全員から削除しました。{{count}} 個は削除されませんでした。"
       },
       "hiddenWord": "「{{word}}」を自分だけ非表示にしました",
-      "stillIn": "「{{word}}」はまだ {{list}} にあります"
+      "stillIn": "「{{word}}」はまだ {{list}} にあります",
+      "alreadyIncludedAgent": "音声アシスタント用に組み込み済み"
     }
   },
   "referral": {
@@ -5637,6 +5638,10 @@
         "description": "質問したり、ほかの人の使い方を見たりできます。",
         "action": "Discord に参加"
       }
+    },
+    "exploreGuide": {
+      "title": "OpenWhispr を活用",
+      "description": "セットアップガイドをもう一度開いて、未体験の機能を確認します。"
     }
   },
   "postMigration": {
@@ -7300,7 +7305,7 @@
     "systemAudioRequired": "他の参加者の音声を録音するには、システムオーディオの権限が必要です。",
     "openSettings": "システム設定を開く",
     "connectCalendar": "カレンダーを接続",
-    "connectCalendarDescription": "OpenWhispr を離れずに会議を確認して参加できます。",
+    "connectCalendarDescription": "ホームから会議に参加し、参加者名で話者を自動ラベル付けします。",
     "finishInBrowser": "ブラウザで接続を完了してください…"
   },
   "notesView": {
@@ -8305,7 +8310,6 @@
     "configureModel": "モデルを選択",
     "usesToneStyle": "トーンとスタイルを使用",
     "shortcutLabel": "ショートカット",
-    "noShortcut": "ショートカットなし",
     "newTransform": "新しいリライト",
     "newTransformDescription": "再利用できる書き換えプロンプトを作成してショートカットを割り当てます。",
     "editAction": "{{name}} を編集",
@@ -8380,6 +8384,171 @@
     "empty": {
       "title": "リライトはまだありません",
       "description": "独自の書き換えプロンプトを作成するか、下のテンプレートから始めましょう。"
+    },
+    "addShortcut": "ショートカットを追加"
+  },
+  "finishSetup": {
+    "title": "OpenWhispr を活用",
+    "progressCount": "{{done}} / {{total}}",
+    "skip": "このステップをスキップ",
+    "dismissGuide": "ガイドを非表示",
+    "allCompleteTitle": "すべてチェック完了です",
+    "allCompleteBody": "このガイドのすべての機能を確認しました。サイドバーからいつでも非表示にできます。",
+    "allCompleteAction": "完了してサイドバーから隠す",
+    "steps": {
+      "calendar": {
+        "navLabel": "会議と話者名の自動表示",
+        "title": "会議を表示し、話者名を自動で付ける",
+        "description": "カレンダーを連携すると、ホームから会議に参加でき、メモに誰が何を話したか自動でラベル付けされます。",
+        "connectedNotice": "カレンダーを連携済みです。今後の予定と自動話者ラベル付けがホームで有効になっています。"
+      },
+      "toneStyle": {
+        "navLabel": "どこでも自然な文体で",
+        "title": "書く場所に合わせて自然な文体に",
+        "description": "チャットは気軽に、メールは丁寧に自動調整。特定のアプリやサイトごとに独自のルールも決められます。",
+        "exampleAppRule": "特定のアプリ・サイト",
+        "exampleAppRuleBadge": "カスタム",
+        "action": "トーンとスタイルを開く",
+        "tableWhere": "入力する場所",
+        "tableStyle": "スタイル",
+        "exampleEmailSample": "「サラ様、5分ほど遅れてしまいます。間もなく参ります。」",
+        "exampleAppRuleSample": "アプリやサイトごとに独自の指示・言語・コピーのみを設定。",
+        "examplePersonalSample": "「ごめん5分遅れる、すぐ行く！」",
+        "exampleWorkSample": "「5分ほど遅れます。すぐ向かいます！」"
+      },
+      "dictionary": {
+        "navLabel": "名前や専門用語を登録",
+        "title": "名前や専門用語を覚えさせる",
+        "description": "人名や略語、専門用語を登録しておくと、OpenWhispr が毎回あなたの希望どおりの表記で書き起こします。",
+        "exampleBefore": "Open Whisper",
+        "cleanupTip": "ヒント: 辞書はディクテーションのクリーンアップがオンのときに最も効果的です。",
+        "cleanupTipAction": "クリーンアップを設定",
+        "action": "辞書を開く"
+      },
+      "snippets": {
+        "navLabel": "同じ入力を繰り返さない",
+        "title": "同じ文章を何度も言わない",
+        "description": "短いひと言を話すだけで、リンクや署名、よく使う定型文をまるごと貼り付けられます。",
+        "exampleTriggerLabel": "こう話すと",
+        "exampleOutput": "紹介リンクを自動貼り付け（1か月無料を獲得）",
+        "exampleOutputSignoff": "よろしくお願いいたします。[お名前]",
+        "action": "スニペットを開く"
+      },
+      "translation": {
+        "navLabel": "話しながら翻訳",
+        "title": "話しながら翻訳する",
+        "description": "ある言語で話して別の言語で貼り付けます。翻訳先の言語を選び、必要なときに使うショートカットを設定しましょう。",
+        "targetLabel": "翻訳先の言語",
+        "targetDescription": "翻訳ショートカット使用時に貼り付ける言語。",
+        "enableAction": "翻訳を有効にする",
+        "savedAction": "翻訳は有効です",
+        "moreOptions": "すべての翻訳設定",
+        "enabledToast": "ライブ音声翻訳を有効にしました",
+        "shortcutHint": "このステップを完了するには、上で翻訳ショートカットを設定してください。"
+      },
+      "transforms": {
+        "navLabel": "ショートカットで文章修正",
+        "title": "1つのショートカットでどんな文章も整える",
+        "description": "どのアプリでもテキストを選んでキーを押すだけで、表現を整えたり、独自の指示で書き換えたりできます。",
+        "action": "リライトを開く"
+      },
+      "screenContext": {
+        "navLabel": "画面の内容について質問",
+        "title": "画面に映っていることをそのまま質問する",
+        "description": "内蔵アシスタントを呼び出したときだけ操作中の画面を見せられるため、コピー＆ペーストなしで質問や返信ができます。画面は呼び出し時にのみ取得され、ディスクや履歴には保存されません。",
+        "action": "画面コンテキストを有効にする",
+        "enabledLabel": "画面コンテキストは有効です",
+        "enabledToast": "音声アシスタントの画面コンテキストを有効にしました",
+        "disableAction": "オフにする",
+        "disabledToast": "画面コンテキストをオフにしました",
+        "annotateTitle": "画面に印を付けて送る",
+        "annotateDescription": "ショートカットを押し、話しながら画面の気になる部分を丸で囲んで、そのまま AI ツールに送れます。",
+        "annotateShortcutLabel": "画面キャプチャのショートカット",
+        "annotateMoreOptions": "キャプチャ設定をすべて見る"
+      },
+      "skills": {
+        "navLabel": "定番作業を覚えさせる",
+        "title": "アシスタントに定番の作業を覚えさせる",
+        "description": "会議のフォローアップ作成や決定事項の整理など、毎回同じ手順で頼める指示を内蔵アシスタントに保存できます。",
+        "action": "エージェントスキルを開く"
+      }
+    },
+    "prereq": {
+      "neededSrLabel": "設定が必要",
+      "cleanupOffTitle": "ディクテーションのクリーンアップがオフです",
+      "cleanupOffBody": "トーンとスタイルやアプリ別ルールを使うには、ディクテーションのクリーンアップをオンにしてください。",
+      "turnOnCleanup": "ディクテーションのクリーンアップをオンにする",
+      "cleanupEnabledToast": "ディクテーションのクリーンアップをオンにしました",
+      "agentOffTitle": "音声アシスタントがオフです",
+      "agentOffBody": "エージェントスキルと画面コンテキストを使うには、音声アシスタントをオンにしてください。",
+      "turnOnAgent": "音声アシスタントをオンにする",
+      "agentEnabledToast": "音声アシスタントをオンにしました",
+      "managedErrorTitle": "組織の AI ルートを利用できません",
+      "managedErrorBody": "組織で管理されている AI モデルを読み込めませんでした。言語モデル設定を確認するか管理者にお問い合わせください。",
+      "needsVisionTitle": "画像認識対応モデルが必要です",
+      "needsVisionBody": "画面コンテキストには画像を読み取れるモデルが必要です。OpenWhispr Cloud に切り替えるか、言語モデル設定で画像対応プロバイダーを設定してください。",
+      "needsVisionBodyNoCloud": "画面コンテキストには画像対応プロバイダーが必要です。言語モデル設定で構成してください。",
+      "missingCleanupModelTitle": "クリーンアップモデルをダウンロード",
+      "missingCleanupModelBody": "このコンピューター向けの推奨ローカル整形モデルをダウンロードするか、OpenWhispr Cloud に切り替えてください。",
+      "missingAssistantModelTitle": "アシスタントモデルをダウンロード",
+      "missingAssistantModelBody": "この機能には汎用言語モデルが必要です。このコンピューター向けの推奨ローカルモデルをダウンロードするか、OpenWhispr Cloud に切り替えてください。",
+      "cleanupOnlyTitle": "汎用言語モデルが必要です",
+      "cleanupOnlyBody": "現在のローカルモデルは音声入力の整形専用です。推奨の汎用モデルをダウンロードするか、OpenWhispr Cloud に切り替えてください。",
+      "activateDownloaded": "{{model}} を使用",
+      "downloadRecommended": "{{model}} をダウンロード ({{size}})",
+      "downloadingModel": "{{model}} をダウンロード中…",
+      "useCloud": "OpenWhispr Cloud を使用",
+      "openModelSettings": "言語モデル設定を開く",
+      "modelReadyToast": "モデルを有効にしました",
+      "switchedToCloudToast": "AI 処理を OpenWhispr Cloud に切り替えました",
+      "machineTooSmallTitle": "このコンピューターではローカルモデルを利用できません",
+      "machineTooSmallBody": "{{model}} にはこのコンピューターで利用可能なメモリ以上の容量が必要です。OpenWhispr Cloud または API キーをご利用ください。",
+      "machineTooSmallBodyNoCloud": "{{model}} には利用可能なメモリ以上の容量が必要です。言語モデル設定で別のモデルを選択してください。",
+      "machineTooSlowTitle": "このコンピューターではローカルモデルの動作が遅すぎます",
+      "machineTooSlowBody": "{{model}} はこのコンピューターでは快適に動作しません。OpenWhispr Cloud または API キーをご利用ください。",
+      "machineTooSlowBodyNoCloud": "{{model}} はこのコンピューターでは快適に動作しません。言語モデル設定で別のモデルを選択してください。",
+      "signInTitle": "OpenWhispr Cloud を利用するにはサインイン",
+      "signInBody": "AI 設定が OpenWhispr Cloud になっています。サインインするか、ローカルまたは API モデルを選択してください。",
+      "signInAction": "プロフィール設定を開く",
+      "configureModelTitle": "AI モデルを設定",
+      "configureModelBody": "この機能を使うには言語モデル設定で Cloud、API キー、またはローカルモデルを選択してください。",
+      "cleanupOnlyBodyNoCloud": "現在のローカルモデルは音声入力の整形専用です。このコンピューター向けの推奨汎用モデルをダウンロードしてください。",
+      "missingCleanupModelBodyNoCloud": "このコンピューター向けの推奨ローカル整形モデルをダウンロードしてください。",
+      "missingAssistantModelBodyNoCloud": "この機能には汎用言語モデルが必要です。このコンピューター向けの推奨ローカルモデルをダウンロードしてください。"
+    },
+    "coach": {
+      "nextStep": "次のステップ",
+      "allDone": "完了",
+      "toneStyle": {
+        "prompt": "上でトーンとスタイルをオンにするか、アプリ/サイト別ルールを追加してください。",
+        "done": "トーンとスタイルを保存しました。いつでもここで編集できます。"
+      },
+      "dictionary": {
+        "prompt": "上にお名前や会社名を入力して「追加」をクリックしてみてください。",
+        "done": "単語を追加しました。辞書でいつでも管理できます。",
+        "promptWithName": "上にお名前（「{{name}}」）を入力して「追加」をクリックしてみてください。"
+      },
+      "snippets": {
+        "prompt": "上の「新規スニペット」をクリックしてプリセットを選ぶか作成してください。",
+        "done": "スニペットを保存しました。ここでいつでも管理できます。"
+      },
+      "transforms": {
+        "prompt": "上のリライトで「ショートカットを追加」をクリックし、ショートカットを記録して保存してください。",
+        "done": "ショートカットを保存しました。リライトはいつでも編集できます。",
+        "promptWayland": "上でカスタムリライトを作成し、コンポジターでコマンドを割り当ててください。"
+      },
+      "skills": {
+        "prompt": "上のおすすめスキルを追加して音声アシスタントで使いましょう。",
+        "done": "スキルをインストールしました。音声アシスタントやチャットで試してください。"
+      },
+      "hideTip": "ヒントを隠す"
+    },
+    "undo": "元に戻す",
+    "dismissedToastTitle": "ガイドを非表示にしました",
+    "dismissedToastDescription": "「ヘルプ」からいつでも「OpenWhispr を活用」をもう一度開けます。",
+    "status": {
+      "done": "完了",
+      "skipped": "スキップ済み"
     }
   },
   "annotate": {
