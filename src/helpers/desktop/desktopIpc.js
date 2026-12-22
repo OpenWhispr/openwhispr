@@ -319,7 +319,7 @@ function registerDesktopAgentIpc({
     canStreamScreen() &&
     !desktopPolicyRefusal(getPolicySnapshot());
   const canStreamLive = () =>
-    !isMeetingRecording() && canObserve() && canUseLive() && !killswitch.stopped;
+    canObserve() && canUseLive() && !killswitch.stopped && !isMeetingRecording();
   let modeRevision = 0;
   const matchesMode = ({ mode, scopedApp, modeRevision: requestedRevision }) =>
     (requestedRevision == null || requestedRevision === modeRevision) &&

@@ -1236,6 +1236,20 @@ function liveDesktop(t, { isMeetingRecording } = {}) {
   };
 }
 
+test("refreshing consent in Assist does not require a meeting detector", async (t) => {
+  let reads = 0;
+  const { agent, invoke } = liveDesktop(t, {
+    isMeetingRecording: () => {
+      reads++;
+      return false;
+    },
+  });
+  await invoke("set-mode", { mode: "assist" });
+  reads = 0;
+  await agent.refreshScreenConsent();
+  assert.equal(reads, 0);
+});
+
 test("Live refuses a recording meeting before connecting and recovers when it ends", async (t) => {
   let recording = true;
   const { invoke, live, connect } = liveDesktop(t, { isMeetingRecording: () => recording });
