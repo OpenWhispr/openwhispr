@@ -2,6 +2,7 @@
 // macOS and Windows; on Linux it does nothing, so an XDG autostart entry stands in
 // (linuxAutostart.js). Decisions live in autoStartPolicy.js.
 
+const path = require("path");
 const { app } = require("electron");
 const linuxAutostart = require("./linuxAutostart");
 const {
@@ -12,6 +13,8 @@ const {
   getNonCanonicalUserLaunchItemNames,
   getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
+  getRelaunchOptions,
+  getRelaunchWaiter,
 } = require("./autoStartPolicy");
 
 const isLinux = () => process.platform === "linux";
@@ -92,9 +95,30 @@ function syncAutoStartEntry() {
   return true;
 }
 
+function scheduleRelaunch(protocol) {
+  const { launcherPath, args } = getRelaunchOptions({
+    argv: process.argv,
+    protocol,
+    appImagePath: process.env.APPIMAGE,
+  });
+  if (launcherPath) {
+    const waiter = getRelaunchWaiter({ launcherPath, args, pid: process.pid });
+    require("child_process")
+      .spawn(waiter.file, waiter.args, {
+        detached: true,
+        stdio: "ignore",
+        cwd: path.dirname(launcherPath), // never inside the directory being removed
+      })
+      .unref();
+  } else {
+    app.relaunch({ args });
+  }
+}
+
 module.exports = {
   getAutoStartState,
   setAutoStartEnabled,
+  scheduleRelaunch,
   wasLaunchedAtLoginHidden,
   syncAutoStartEntry,
 };

@@ -94,6 +94,7 @@ function fixture(
     "./i18nMain": { i18nMain: { t: (key) => key } },
     "./hotkeyList": require("../../src/helpers/hotkeyList"),
     "./hotkeyRepeatGate": require("../../src/helpers/hotkeyRepeatGate"),
+    "./transformSlots": require("../../src/helpers/transformSlots"),
   };
   const context = {
     module: { exports: {} },
@@ -247,6 +248,31 @@ for (const backend of ["Hyprland", "GNOME", "KDE"]) {
     // GNOME cannot bind a modifier-only key, so it falls back to F8 in Tap.
     const registered = backend === "GNOME" ? "F8" : "Control+Alt";
     assert.deepEqual(f.registrations, [{ hotkey: registered, push: false }]);
+  });
+}
+
+// Until registration reads the saved key, the dictation slot holds Control+Super
+// as a placeholder, and the other slots are restored in that window.
+for (const backend of ["KDE", "COSMIC"]) {
+  test(`${backend} startup restores another slot saved as the dictation placeholder`, async () => {
+    const f = fixture(backend, "F9");
+    f.manager.initializeCosmicShortcuts = async () => {
+      f.manager.useCosmic = true;
+      f.manager.cosmicManager = { registerKeybinding: async () => true };
+      return true;
+    };
+    await f.manager.initializeHotkey(f.window, () => {});
+
+    const restored = await f.manager.registerSlot("voiceAgent", "Control+Super", () => {});
+    assert.equal(restored.success, true);
+
+    f.timers.shift().callback();
+    await f.manager.registrationReady;
+    assert.equal(f.manager.currentHotkey, "F9");
+    assert.deepEqual(Array.from(f.manager.getSlotHotkeys("voiceAgent")), ["Control+Super"]);
+
+    const taken = await f.manager.registerSlot("transform:polish", "F9", () => {});
+    assert.equal(taken.conflictSlot, "dictation", "the real dictation key still conflicts");
   });
 }
 

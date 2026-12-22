@@ -1,5 +1,11 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import {
+  AutoLearnCorrectionsContext,
+  useAutoLearnCorrections,
+  useOptionalAutoLearnCorrections,
+  type AutoLearnCorrectionsValue,
+} from "./autoLearnContext";
 import {
   useSettingsStore,
   initializeSettings,
@@ -15,10 +21,12 @@ import { getLlmDictionaryWords, type Snippet } from "../utils/snippets";
 import { useLocalStorage } from "./useLocalStorage";
 import type {
   ChineseScriptPreference,
+  EnglishVariantPreference,
   LocalTranscriptionProvider,
   InferenceMode,
   SelfHostedType,
 } from "../types/electron";
+import type { GeminiTranscriptionMode } from "../utils/gemini.js";
 import type { SharedHintWords } from "../utils/sharedDictionaryHints";
 import {
   effectiveAudioRetentionDays,
@@ -43,8 +51,11 @@ export interface TranscriptionSettings {
   preferredLanguage: string;
   /** When transcription language is Auto, force Chinese output script. See #975. */
   chineseScriptPreference: ChineseScriptPreference;
+  /** When transcription language is Auto, prefer British or American English spelling. See #889. */
+  englishVariantPreference: EnglishVariantPreference;
   cloudTranscriptionProvider: string;
   cloudTranscriptionModel: string;
+  geminiTranscriptionMode?: GeminiTranscriptionMode;
   cloudTranscriptionBaseUrl?: string;
   cloudTranscriptionMode: string;
   transcriptionMode: InferenceMode;
@@ -142,12 +153,8 @@ export interface ChatAgentSettings {
   chatAgentCustomApiKey: string;
 }
 
-interface AutoLearnCorrectionsValue {
-  autoLearnCorrections: boolean;
-  setAutoLearnCorrections: (enabled: boolean) => void;
-}
-
-const AutoLearnCorrectionsContext = createContext<AutoLearnCorrectionsValue | null>(null);
+export { useAutoLearnCorrections, useOptionalAutoLearnCorrections };
+export type { AutoLearnCorrectionsValue };
 
 function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   const applyCustomDictionaryFromExternal = useSettingsStore(
@@ -205,6 +212,9 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   const audioRetentionDays = useSettingsStore((settings) => settings.audioRetentionDays);
   const transcriptRetentionDays = useSettingsStore((settings) => settings.transcriptRetentionDays);
   const dataRetentionEnabled = useSettingsStore((settings) => settings.dataRetentionEnabled);
+  const annotateCaptureRetentionDays = useSettingsStore(
+    (settings) => settings.annotateCaptureRetentionDays
+  );
   const enforcedAudioRetentionDays = usePolicyStore((policyState) =>
     effectiveAudioRetentionDays(policyState, audioRetentionDays)
   );
@@ -222,18 +232,23 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       transcriptRetentionDays,
       dataRetentionEnabled: enforcedDataRetentionEnabled,
       localHistoryPolicyResolved,
+      annotateCaptureRetentionDays,
     });
   }, [
     enforcedAudioRetentionDays,
     transcriptRetentionDays,
     enforcedDataRetentionEnabled,
     localHistoryPolicyResolved,
+    annotateCaptureRetentionDays,
   ]);
 
   // Sync startup pre-warming preferences to main process. Every window sends
   // policy-effective local models for all scopes before main decides to stop the shared server.
   const preferredLanguage = useSettingsStore((settings) => settings.preferredLanguage);
   const keepLocalModelLoaded = useSettingsStore((settings) => settings.keepLocalModelLoaded);
+  const unloadTranscriptionModelWhenIdle = useSettingsStore(
+    (settings) => settings.unloadTranscriptionModelWhenIdle
+  );
   const policySnapshot = usePolicySnapshot();
   const dictationSpeechPrefs = useSettingsStore(
     useShallow((state) => selectDictationSpeechPrefs(state, policySnapshot))
@@ -261,11 +276,12 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       state.useDictationTranslation && state.translationTargetLanguage?.trim()
         ? state.translationSourceLanguage
         : state.preferredLanguage;
-    const { language, cleanupScript } = getCleanupLanguageContext(
+    const { language, cleanupScript, cleanupEnglishVariant } = getCleanupLanguageContext(
       sourceLanguage,
-      state.chineseScriptPreference
+      state.chineseScriptPreference,
+      state.englishVariantPreference
     );
-    const dictionaryWords = getLlmDictionaryWords(state, { includeTriggers: true });
+    const dictionaryWords = getLlmDictionaryWords(state, { includeTriggers: false });
     const uiLanguage = state.uiLanguage || "en";
     const profile = getCleanupPromptProfile(localServerPrefs.cleanupModel, {
       inferenceScope: "dictationCleanup",
@@ -279,6 +295,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
             uiLanguage,
             toneStyle: null,
             cleanupScript,
+            cleanupEnglishVariant,
           })
         : profile.systemPrompt;
     }
@@ -288,7 +305,9 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       language,
       uiLanguage,
       null,
-      cleanupScript
+      cleanupScript,
+      undefined,
+      cleanupEnglishVariant
     );
   });
   const policySettled = isPolicySettled(policySnapshot);
@@ -313,6 +332,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
         ...localServerPrefs,
         localCleanupPrompt,
         keepLocalModelLoaded,
+        unloadTranscriptionModelWhenIdle,
         policySettled,
       })
       .catch((err) =>
@@ -328,6 +348,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
     localServerPrefs,
     localCleanupPrompt,
     keepLocalModelLoaded,
+    unloadTranscriptionModelWhenIdle,
     policySettled,
     signOuts,
   ]);
@@ -345,10 +366,4 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     { value: autoLearnCorrections },
     children
   );
-}
-
-export function useAutoLearnCorrections(): AutoLearnCorrectionsValue {
-  const value = useContext(AutoLearnCorrectionsContext);
-  if (!value) throw new Error("useAutoLearnCorrections must be used within SettingsProvider");
-  return value;
 }

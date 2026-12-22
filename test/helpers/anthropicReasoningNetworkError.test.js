@@ -10,6 +10,7 @@ const Module = require("node:module");
 // real handler closure against a stubbed Electron `net.fetch`, following the
 // pattern in test/helpers/retryTranscriptionHandler.test.js.
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
+const AgentStreamRequestRegistry = require("../../src/helpers/agentStreamRequestRegistry");
 const originalLoad = Module._load;
 
 const handlers = new Map();
@@ -79,11 +80,16 @@ function buildFakeThis() {
     environmentManager: {
       getAnthropicKey: () => "sk-ant-test-key",
     },
+    _anthropicReasoningRequests: new AgentStreamRequestRegistry(),
   };
   return new Proxy(target, {
     get: (t, prop) => (prop in t ? t[prop] : anything()),
   });
 }
+
+const EVENT = {
+  sender: { id: 1, once() {}, removeListener() {}, isDestroyed: () => false },
+};
 
 let anthropicHandler;
 test.before(() => {
@@ -106,7 +112,7 @@ test("a network failure (net::ERR_INTERNET_DISCONNECTED) resolves classified ins
     throw new Error("net::ERR_INTERNET_DISCONNECTED");
   };
 
-  const result = await anthropicHandler({ sender: {} }, "hello", "claude-sonnet-5", null, {});
+  const result = await anthropicHandler(EVENT, "hello", "claude-sonnet-5", null, {});
 
   assert.equal(result.success, false);
   assert.equal(result.code, "PROVIDER_UNREACHABLE");
@@ -122,7 +128,7 @@ test("an Anthropic HTTP failure resolves with classified IPC fields", async () =
       { status: 400, headers: { "request-id": "req_9" } }
     );
 
-  const result = await anthropicHandler({ sender: {} }, "hello", "claude-sonnet-5", null, {});
+  const result = await anthropicHandler(EVENT, "hello", "claude-sonnet-5", null, {});
 
   assert.equal(result.success, false);
   assert.equal(result.code, "PROVIDER_QUOTA_EXHAUSTED");
@@ -139,6 +145,7 @@ test("an already-classified failure (missing key) passes through unchanged", asy
     sessionId: "test-session",
     windowManager: { controlPanelWindow: null, mainWindow: null },
     environmentManager: { getAnthropicKey: () => "" },
+    _anthropicReasoningRequests: new AgentStreamRequestRegistry(),
   };
   const proxiedThis = new Proxy(noKeyThis, {
     get: (t, prop) => (prop in t ? t[prop] : anything()),
@@ -153,7 +160,7 @@ test("an already-classified failure (missing key) passes through unchanged", asy
   electronStub.ipcMain.handle = originalHandle;
 
   const handler = handlersForNoKey.get("process-anthropic-reasoning");
-  const result = await handler({ sender: {} }, "hello", "claude-sonnet-5", null, {});
+  const result = await handler(EVENT, "hello", "claude-sonnet-5", null, {});
 
   assert.equal(result.success, false);
   assert.equal(result.code, "API_KEY_MISSING");
@@ -174,7 +181,7 @@ for (const model of ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-4-5"
       );
     };
 
-    const result = await anthropicHandler({}, "a".repeat(73), model, null, {
+    const result = await anthropicHandler(EVENT, "a".repeat(73), model, null, {
       requireCompleteOutput: true,
       supportsTemperature: model === "claude-haiku-4-5",
       temperature: 0,
@@ -202,7 +209,7 @@ for (const maxTokens of [128, 8192]) {
       );
     };
 
-    const result = await anthropicHandler({}, "short dictation", "claude-sonnet-5-5", null, {
+    const result = await anthropicHandler(EVENT, "short dictation", "claude-sonnet-5-5", null, {
       maxTokens,
       requireCompleteOutput: true,
     });
@@ -220,7 +227,10 @@ for (const [model, disableThinking, expected] of [
   ["claude-sonnet-5", true, { type: "disabled" }],
   ["claude-sonnet-5-5", false, undefined],
   ["claude-haiku-5-5", undefined, undefined],
-  // Opus 5.5 rejects any way of turning thinking off.
+  // Sonnet 5.6 rejects the "between_tools" that Sonnet 5.5 takes.
+  ["claude-sonnet-5-6", true, undefined],
+  // Opus 5.5 and 5.6 reject any way of turning thinking off.
+  ["claude-opus-5-6", true, undefined],
   ["claude-opus-5-5", true, undefined],
   // Older models don't think unless asked.
   ["claude-opus-4-8", true, undefined],
@@ -233,7 +243,9 @@ for (const [model, disableThinking, expected] of [
       return Response.json({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" });
     };
 
-    const result = await anthropicHandler({}, "short dictation", model, null, { disableThinking });
+    const result = await anthropicHandler(EVENT, "short dictation", model, null, {
+      disableThinking,
+    });
 
     assert.equal(result.success, true);
     assert.equal(requestBody.max_tokens, 4096);
@@ -263,7 +275,7 @@ test("a Claude model added through the catalog brings its own thinking-off value
     return Response.json({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" });
   };
 
-  const result = await anthropicHandler({}, "short dictation", "claude-fixture", null, {
+  const result = await anthropicHandler(EVENT, "short dictation", "claude-fixture", null, {
     disableThinking: true,
   });
 
@@ -278,7 +290,7 @@ test("a <thinking> block leaked with thinking off is not returned", async () => 
       stop_reason: "end_turn",
     });
 
-  const result = await anthropicHandler({}, "short dictation", "claude-opus-5", null, {
+  const result = await anthropicHandler(EVENT, "short dictation", "claude-opus-5", null, {
     disableThinking: true,
   });
 
@@ -292,7 +304,7 @@ test("a reply that is only a leaked <thinking> block fails as an empty reply", a
       stop_reason: "end_turn",
     });
 
-  const result = await anthropicHandler({}, "short dictation", "claude-opus-5", null, {
+  const result = await anthropicHandler(EVENT, "short dictation", "claude-opus-5", null, {
     disableThinking: true,
   });
 
@@ -334,7 +346,7 @@ test("a request that never answers times out as PROVIDER_TIMEOUT", { timeout: 50
     return rejectWhenAborted(init);
   };
 
-  const result = await anthropicHandler({ sender: {} }, "hello", "claude-sonnet-5-5", null, {
+  const result = await anthropicHandler(EVENT, "hello", "claude-sonnet-5-5", null, {
     inferenceScope: "dictationCleanup",
   });
 
@@ -356,7 +368,7 @@ for (const [scope, expectedMs] of [
       return Response.json({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" });
     };
 
-    const result = await anthropicHandler({ sender: {} }, "hello", "claude-sonnet-5-5", null, {
+    const result = await anthropicHandler(EVENT, "hello", "claude-sonnet-5-5", null, {
       inferenceScope: scope,
     });
 
@@ -372,7 +384,7 @@ test("an abort before the deadline is not reported as a timeout", async (t) => {
     throw new DOMException("The operation was aborted.", "AbortError");
   };
 
-  const result = await anthropicHandler({ sender: {} }, "hello", "claude-sonnet-5-5", null, {
+  const result = await anthropicHandler(EVENT, "hello", "claude-sonnet-5-5", null, {
     inferenceScope: "dictationCleanup",
   });
 
@@ -383,13 +395,7 @@ test("an abort before the deadline is not reported as a timeout", async (t) => {
 for (const content of [[], [{ type: "thinking", thinking: "Synthetic reasoning" }]]) {
   test(`no text at max_tokens carries the notes retry code: ${JSON.stringify(content)}`, async () => {
     fetchBehavior = async () => Response.json({ content, stop_reason: "max_tokens" });
-    const result = await anthropicHandler(
-      { sender: {} },
-      "Synthetic input",
-      "claude-haiku-5-5",
-      null,
-      {}
-    );
+    const result = await anthropicHandler(EVENT, "Synthetic input", "claude-haiku-5-5", null, {});
     assert.equal(result.success, false);
     assert.equal(result.code, "OUTPUT_LIMIT_BEFORE_ANSWER");
     assert.equal(result.messageKey, "hooks.audioRecording.errorDescriptions.cleanupEmptyReply");
@@ -398,34 +404,18 @@ for (const content of [[], [{ type: "thinking", thinking: "Synthetic reasoning" 
 
 test("empty end_turn and complete-output truncation keep their non-retry contracts", async () => {
   fetchBehavior = async () => Response.json({ content: [], stop_reason: "end_turn" });
-  const empty = await anthropicHandler(
-    { sender: {} },
-    "Synthetic input",
-    "claude-haiku-5-5",
-    null,
-    {}
-  );
+  const empty = await anthropicHandler(EVENT, "Synthetic input", "claude-haiku-5-5", null, {});
   assert.equal(empty.success, false);
   assert.equal(empty.code, undefined);
   fetchBehavior = async () => Response.json(null);
-  const malformed = await anthropicHandler(
-    { sender: {} },
-    "Synthetic input",
-    "claude-haiku-5-5",
-    null,
-    {}
-  );
+  const malformed = await anthropicHandler(EVENT, "Synthetic input", "claude-haiku-5-5", null, {});
   assert.equal(malformed.success, false);
   assert.equal(malformed.code, undefined);
   assert.equal(malformed.messageKey, "hooks.audioRecording.errorDescriptions.cleanupEmptyReply");
   fetchBehavior = async () => Response.json({ content: [], stop_reason: "max_tokens" });
-  const complete = await anthropicHandler(
-    { sender: {} },
-    "Synthetic input",
-    "claude-haiku-5-5",
-    null,
-    { requireCompleteOutput: true }
-  );
+  const complete = await anthropicHandler(EVENT, "Synthetic input", "claude-haiku-5-5", null, {
+    requireCompleteOutput: true,
+  });
   assert.equal(complete.success, false);
   assert.equal(complete.code, undefined);
   assert.equal(complete.messageKey, "hooks.audioRecording.errorDescriptions.cleanupTruncated");
@@ -434,13 +424,7 @@ test("empty end_turn and complete-output truncation keep their non-retry contrac
       content: [{ type: "text", text: "partial answer" }],
       stop_reason: "max_tokens",
     });
-  const partial = await anthropicHandler(
-    { sender: {} },
-    "Synthetic input",
-    "claude-haiku-5-5",
-    null,
-    {}
-  );
+  const partial = await anthropicHandler(EVENT, "Synthetic input", "claude-haiku-5-5", null, {});
   assert.deepEqual(partial, { success: true, text: "partial answer" });
 });
 
@@ -461,9 +445,7 @@ test("the real notes consumer retries an Anthropic IPC empty-limit reply once an
     );
   };
   const { runAnthropicNoteRetry } = require("./harness/anthropicNoteRetry");
-  const result = await runAnthropicNoteRetry(t, (...args) =>
-    anthropicHandler({ sender: {} }, ...args)
-  );
+  const result = await runAnthropicNoteRetry(t, (...args) => anthropicHandler(EVENT, ...args));
   assert.equal(bodies.length, 2);
   assert.deepEqual(
     bodies.map((b) => b.max_tokens),
@@ -486,10 +468,25 @@ test("Anthropic exhausting both budgets stops after its one retry without overwr
     return Response.json({ content: [], stop_reason: "max_tokens" });
   };
   const { runAnthropicNoteRetry } = require("./harness/anthropicNoteRetry");
-  const result = await runAnthropicNoteRetry(t, (...args) =>
-    anthropicHandler({ sender: {} }, ...args)
-  );
+  const result = await runAnthropicNoteRetry(t, (...args) => anthropicHandler(EVENT, ...args));
   assert.equal(requests, 2);
   assert.deepEqual(result.updates, []);
   assert.equal(result.errors.length, 1);
+});
+
+test("requests sent without an id run side by side", { timeout: 5000 }, async () => {
+  const replies = [];
+  fetchBehavior = () => new Promise((resolve) => replies.push(resolve));
+  const send = (text) => anthropicHandler(EVENT, text, "claude-sonnet-5-5", null, {});
+  const both = [send("first"), send("second")];
+  while (replies.length < 2) await new Promise((resolve) => setImmediate(resolve));
+  for (const [index, reply] of replies.entries()) {
+    reply(
+      Response.json({ content: [{ type: "text", text: `ok ${index}` }], stop_reason: "end_turn" })
+    );
+  }
+  assert.deepEqual(
+    (await Promise.all(both)).map((result) => result.success),
+    [true, true]
+  );
 });

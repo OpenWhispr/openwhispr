@@ -69,13 +69,70 @@ protocol DirectDictationControlling: AnyObject {
 @available(iOS 26.0, *)
 @MainActor
 final class DirectDictationRuntime {
-  static let shared = DirectDictationRuntime()
+  private static var _shared: DirectDictationRuntime?
+
+  #if !OPENWHISPR_KEYBOARD_EXTENSION
+  static var containerURLResolver: (String) -> URL? = {
+    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
+  }
+
+  static func resetSharedForTesting() {
+    _shared?.capture.reset()
+    _shared = nil
+  }
+  #endif
+
+  /// Process-wide runtime. If an earlier initialization occurred before the App Group container
+  /// was accessible (`hasContainer == false`), re-initializes once the container becomes
+  /// available so a transient startup or Full-Access race cannot permanently disable direct
+  /// dictation for the lifetime of the keyboard extension process.
+  static var shared: DirectDictationRuntime {
+    if let existing = _shared {
+      if !existing.hasContainer,
+        existing.dictation.state == .idle,
+        let container = Self.resolveContainerURL()
+      {
+        existing.capture.reset()
+        let refreshed = DirectDictationRuntime(container: container)
+        refreshed.copyCallbacks(from: existing)
+        _shared = refreshed
+        if let view = existing.attachedView {
+          refreshed.attach(to: view)
+        }
+        if existing.isKeyboardVisible {
+          // Defer keyboardDidAppear() off the getter stack so resuming a pending Cloud take
+          // cannot re-enter `shared` or have its state transition overwritten by an in-progress
+          // refreshRecordButton()/refreshAgentButton() caller.
+          refreshed.isKeyboardVisible = true
+          DispatchQueue.main.async { [weak refreshed] in
+            guard let refreshed, Self._shared === refreshed, refreshed.isKeyboardVisible else { return }
+            refreshed.keyboardDidAppear()
+          }
+        } else if existing.hasObservedDisappear {
+          refreshed.keyboardWillDisappear()
+        }
+        return refreshed
+      }
+      return existing
+    }
+    let created = DirectDictationRuntime(container: Self.resolveContainerURL())
+    _shared = created
+    return created
+  }
+
+  /// Already-initialized runtime, if any. Cleanup paths use this so they never instantiate
+  /// `DirectDictationRuntime` while Full Access is off or before direct dictation is needed.
+  static var sharedIfLoaded: DirectDictationRuntime? { _shared }
 
   let dictation: DirectDictation
   private let capture = WebAudioCapture()
+  private let appleCleaner = KeyboardAppleCleanupRunner()
   private let callObserver: CXCallObserver
   private let audioResumer: AudioSessionResumer
-  private let hasContainer: Bool
+  let hasContainer: Bool
+  private weak var attachedView: UIView?
+  private var isKeyboardVisible = false
+  private var hasObservedDisappear = false
   #if canImport(FluidAudio)
   private let parakeet: KeyboardParakeetTranscriber
   /// Every model line also goes to the App Group file, which a Release build can be read from.
@@ -83,10 +140,19 @@ final class DirectDictationRuntime {
   private var localModelLogListener: ((String) -> Void)?
   #endif
 
-  private init() {
-    let appGroupId = "group.\(Self.containingAppBundleIdentifier)"
+  private static var appGroupId: String { "group.\(containingAppBundleIdentifier)" }
+
+  private static func resolveContainerURL() -> URL? {
+    #if !OPENWHISPR_KEYBOARD_EXTENSION
+    return containerURLResolver(appGroupId)
+    #else
+    return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId)
+    #endif
+  }
+
+  private init(container: URL?) {
+    let appGroupId = Self.appGroupId
     let defaults = UserDefaults(suiteName: appGroupId)
-    let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId)
     hasContainer = container != nil
     let folder = (container ?? FileManager.default.temporaryDirectory)
       .appendingPathComponent(DirectDictationStore.folderName, isDirectory: true)
@@ -113,8 +179,10 @@ final class DirectDictationRuntime {
       scheduler: MainQueueScheduler(),
       store: store,
       readConfigJSON: { defaults?.string(forKey: "keyboard_direct_config") },
+      readAssistantContextJSON: { defaults?.string(forKey: "keyboard_assistant_context") },
       readCookie: { userId in KeyboardCredentialStore.readCookie(accessGroup: appGroupId, userId: userId) },
       readTone: { defaults?.string(forKey: "keyboard_dictation_tone") ?? "default" },
+      readStyleRule: { directDictationStyleRule() },
       readTranslation: { directDictationTranslation() },
       readRoutePortTypes: { Self.routePortTypes() },
       encode: { pcm, m4a, gain in try DirectAudioEncoder.encodeAAC(pcmURL: pcm, m4aURL: m4a, gain: gain) },
@@ -122,6 +190,7 @@ final class DirectDictationRuntime {
       makeJobId: { "\(Int64(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString)" },
       makeBoundary: { "OpenWhispr-\(UUID().uuidString)" },
       localTranscriber: localTranscriber,
+      appleCleaner: appleCleaner,
       isMeetingRecording: {
         MeetingCaptureLease.isMeetingRecording(defaults: defaults, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
       },
@@ -138,6 +207,7 @@ final class DirectDictationRuntime {
       resumeOtherAudio: { audioResumer.resume() },
       cancelAudioResume: { audioResumer.invalidate() },
       isHoldingOtherAudio: { audioResumer.isHolding },
+      isAudioResumeInFlight: { audioResumer.hasPendingSessionWork },
       dropHeldOtherAudio: { audioResumer.releaseWithoutNotifying() }
     ))
     #if canImport(FluidAudio)
@@ -164,8 +234,23 @@ final class DirectDictationRuntime {
   /// Moves the hidden web view into this controller's view. The web view is only made for a
   /// keyboard that can dictate this way.
   func attach(to view: UIView) {
-    guard dictation.isEligibleIgnoringTranslation else { return }
+    attachedView = view
+    guard hasContainer, dictation.isEligibleIgnoringTranslation else { return }
     capture.attach(to: view)
+  }
+
+  private func copyCallbacks(from previous: DirectDictationRuntime) {
+    readDocumentID = previous.readDocumentID
+    readContextBefore = previous.readContextBefore
+    onHeldChange = previous.onHeldChange
+    onStateChange = previous.onStateChange
+    onLevel = previous.onLevel
+    onText = previous.onText
+    onLocalModelLog = previous.onLocalModelLog
+    onCaptureLog = previous.onCaptureLog
+    onLocalModelReadyChange = previous.onLocalModelReadyChange
+    onAssistantResult = previous.onAssistantResult
+    onAssistantFailure = previous.onAssistantFailure
   }
 
   private static func routePortTypes() -> [String] {
@@ -276,8 +361,16 @@ extension DirectDictationRuntime: DirectDictationControlling {
   func start() { dictation.start() }
   func confirm() { dictation.confirm() }
   func cancel() { dictation.cancel() }
-  func keyboardWillDisappear() { dictation.keyboardWillDisappear() }
-  func keyboardDidAppear() { dictation.keyboardDidAppear() }
+  func keyboardWillDisappear() {
+    isKeyboardVisible = false
+    hasObservedDisappear = true
+    dictation.keyboardWillDisappear()
+  }
+
+  func keyboardDidAppear() {
+    isKeyboardVisible = true
+    dictation.keyboardDidAppear()
+  }
 
   var onAssistantResult: ((DirectAssistantResult) -> Void)? {
     get { dictation.onAssistantResult }
@@ -401,6 +494,8 @@ private final class AudioSessionResumer: @unchecked Sendable {
   private var interruptedWhileHolding = false
   /// True while `resume()` is executing AVAudioSession work on `queue`.
   private var resumingOnQueue = false
+  /// Number of `releaseWithoutNotifying()` deactivations queued or executing on `queue`.
+  private var pendingDeactivations = 0
   private let queue = DispatchQueue(label: "com.gizmolabs.openwhispr.keyboard.audioResume", qos: .userInitiated)
   private var interruptionObserver: NSObjectProtocol?
 
@@ -408,6 +503,12 @@ private final class AudioSessionResumer: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return holding
+  }
+
+  var hasPendingSessionWork: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return holding || resumingOnQueue || pendingDeactivations > 0
   }
 
   init() {
@@ -431,11 +532,12 @@ private final class AudioSessionResumer: @unchecked Sendable {
   func invalidate() {
     lock.lock()
     generation += 1
-    let inFlight = resumingOnQueue
+    let inFlight = resumingOnQueue || pendingDeactivations > 0
     lock.unlock()
     if inFlight {
-      // Wait only when `resume()` is mid-flight on `queue`, so it finishes before the new take
-      // inspects `isHolding` / `isOtherAudioPlaying` or starts WebKit capture.
+      // Wait when `resume()` is mid-flight or a `releaseWithoutNotifying()` deactivation is
+      // queued/running on `queue`, so it finishes before the new take inspects `isHolding` /
+      // `isOtherAudioPlaying` or starts WebKit capture.
       queue.sync {}
     }
   }
@@ -469,23 +571,23 @@ private final class AudioSessionResumer: @unchecked Sendable {
   /// Drops a held session without telling other apps to play again (used when a resume expired
   /// across suspension or a phone call started before the resume fired).
   func releaseWithoutNotifying() {
-    let token: Int
     lock.lock()
     generation += 1
-    token = generation
     let wasHolding = holding
+    if wasHolding {
+      holding = false
+      interruptedWhileHolding = false
+      pendingDeactivations += 1
+    }
     lock.unlock()
     guard wasHolding else { return }
     queue.async { [weak self] in
       guard let self else { return }
-      self.lock.lock()
-      guard self.generation == token, self.holding else {
+      defer {
+        self.lock.lock()
+        self.pendingDeactivations -= 1
         self.lock.unlock()
-        return
       }
-      self.holding = false
-      self.interruptedWhileHolding = false
-      self.lock.unlock()
       try? AVAudioSession.sharedInstance().setActive(false)
     }
   }

@@ -19,9 +19,15 @@ const conversationTitle = (text: string) => (text.length > 50 ? `${text.slice(0,
  */
 export function useAgentChat({
   onRegenerateFailed,
+  getActiveCaptureId,
+  hasCurrentTurnCapture,
 }: {
   /** A regenerate failed before anything new; the old reply is back. */
   onRegenerateFailed: () => void;
+  /** Returns the main-process stash ID for the active manual screen capture, if any. */
+  getActiveCaptureId?: () => string | null;
+  /** True only when a manual screen capture was attached to the current turn. */
+  hasCurrentTurnCapture?: () => boolean;
 }) {
   const persistence = useChatPersistence();
   const [pickedSkill, setPickedSkill] = useState<{ name: string; displayName: string } | null>(
@@ -59,6 +65,8 @@ export function useAgentChat({
     screenOnRequest: true,
     allowNoteApprovals: true,
     skillsEnabled: true,
+    getActiveCaptureId,
+    hasCurrentTurnCapture,
     onStreamComplete: persistence.saveAssistantMessage,
     claimConversation: persistence.claimConversation,
     onTurnCheckpoint: persistence.saveAssistantMessage,

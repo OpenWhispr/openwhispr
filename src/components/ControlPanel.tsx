@@ -34,7 +34,12 @@ import {
   clearTranscriptions as clearStore,
 } from "../stores/transcriptionStore";
 import { clearInsightsCache } from "../lib/insightsCache";
-import { getSettings, useSettingsStore } from "../stores/settingsStore";
+import {
+  getEffectiveCleanupModel,
+  getSettings,
+  isCloudCleanupMode,
+  useSettingsStore,
+} from "../stores/settingsStore";
 import {
   startNewChat,
   subscribeChatAccountScope,
@@ -48,13 +53,21 @@ import { useEnsureDefaultWorkspace } from "../hooks/useWorkspace";
 import type { EnterpriseAudioTestLink } from "../types/enterpriseAudio";
 import { useMeetingAutoTranscriptionCheck } from "../hooks/usePolicy";
 import {
+  getDictionaryHintWords,
   getEffectiveDictionaryWords,
   getKeytermDictionaryWords,
   limitBatchKeyterms,
 } from "../utils/snippets";
 import { sarvamTranscriptLanguage } from "../utils/sarvam";
+import { resolveEffectiveGeminiMode } from "../utils/gemini";
 import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
+import {
+  applyAppRuleOverrides,
+  findAppRuleById,
+  hasEnabledAppRules,
+  resolveDictationToneStyle,
+} from "../config/toneStyle";
 import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
 import { useMeetingNoteSession } from "../hooks/useMeetingNoteSession";
 import {
@@ -69,6 +82,7 @@ import {
 import {
   allowsPersonalDictationCleanup,
   canUseAssemblyAiRewrite,
+  canUseGeminiSmartCleanup,
   getManagedTranscriptionResolution,
 } from "../services/managedTranscription";
 import {
@@ -87,7 +101,11 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import ControlPanelSidebar from "./ControlPanelSidebar";
 import ControlPanelTopBar from "./ControlPanelTopBar";
-import { useControlPanelNavItems, type ControlPanelView } from "./controlPanelNav";
+import {
+  useControlPanelNavItems,
+  type ControlPanelView,
+  type VocabularyView,
+} from "./controlPanelNav";
 import {
   DEFAULT_INTEGRATIONS_SECTION,
   type IntegrationsSection,
@@ -128,6 +146,11 @@ import {
   getCleanupLanguageContext,
   resolveChineseScriptTarget,
 } from "../utils/chineseScript";
+import {
+  applyEnglishSpelling,
+  resolveDetectedEnglishOutputLanguage,
+  resolveEnglishVariantTarget,
+} from "../utils/englishSpelling";
 import { getAgentName } from "../utils/agentName";
 import HistoryView from "./HistoryView";
 import BackgroundActionToastListener from "./notes/BackgroundActionToastListener";
@@ -159,6 +182,9 @@ const ReferralModal = React.lazy(() => import("./ReferralModal"));
 const PersonalNotesView = React.lazy(() => import("./notes/PersonalNotesView"));
 const InsightsView = React.lazy(() => import("./InsightsView"));
 const DictionaryView = React.lazy(() => import("./DictionaryView"));
+const SnippetsView = React.lazy(() => import("./SnippetsView"));
+const TransformsView = React.lazy(() => import("./TransformsView"));
+const ToneStyleSection = React.lazy(() => import("./settings/ToneStyleSection"));
 const UploadAudioView = React.lazy(() => import("./notes/UploadAudioView"));
 const IntegrationsView = React.lazy(() => import("./IntegrationsView"));
 const ChatView = React.lazy(() => import("./chat/ChatView"));
@@ -188,6 +214,10 @@ export default function ControlPanel({
   const [showSearch, setShowSearch] = useState(false);
   const showDiscarded = useShowDiscarded();
   const [activeView, setActiveView] = useState<ControlPanelView>("home");
+  const mainScrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
+  }, [activeView]);
   // The chat keeps its turns running behind other views; one that waits on the user marks Chat.
   const chatNeedsAttention = useChatNeedsAttention();
   useModalGate("invitation", invitationToken !== null);
@@ -202,10 +232,6 @@ export default function ControlPanel({
   const [integrationsSection, setIntegrationsSection] = useState<IntegrationsSection>(
     DEFAULT_INTEGRATIONS_SECTION
   );
-  const [vocabularyTabRequest, setVocabularyTabRequest] = useState<{
-    id: number;
-    tab: "dictionary" | "snippets";
-  } | null>(null);
   const openCalendarIntegrations = useCallback(() => {
     setIntegrationsSection("calendars");
     setActiveView("integrations");
@@ -361,6 +387,8 @@ export default function ControlPanel({
   }, [createNote]);
   const showDictionary = useCallback(() => {
     settingsNavigation.getState().setSettingsOpen(false);
+    setShowSearch(false);
+    setShowReferrals(false);
     setActiveView("dictionary");
   }, [settingsNavigation]);
   const policyActionsAllowed = usePolicyStore((state) => isPolicyActionAllowed(state));
@@ -660,7 +688,7 @@ export default function ControlPanel({
       if (isAccessibilitySkipped()) return;
       const migration = await window.electronAPI?.getPostMigrationState?.();
       if (migration?.justMigrated) return;
-      openSettings("privacyData");
+      openSettings("privacyData", "permissions");
       toast({
         title: t("controlPanel.accessibilityMissing.title"),
         description: t("controlPanel.accessibilityMissing.description"),
@@ -707,9 +735,10 @@ export default function ControlPanel({
     setIntegrationsSection(section as IntegrationsSection);
     setActiveView("integrations");
   }, []);
-  const openVocabulary = useCallback((tab: "dictionary" | "snippets") => {
-    setVocabularyTabRequest({ id: Date.now(), tab });
-    setActiveView("dictionary");
+  const openVocabulary = useCallback((view: VocabularyView) => {
+    setShowSearch(false);
+    setShowReferrals(false);
+    setActiveView(view);
   }, []);
   // The dictation panel's Upgrade: the limit dialog, whether or not it showed this session.
   const openUpgradePrompt = useCallback(() => {
@@ -866,7 +895,25 @@ export default function ControlPanel({
   const retryTranscription = useCallback(
     async (id: number, options?: { isRecover?: boolean }) => {
       try {
-        const s = getSettings();
+        const savedSettings = getSettings();
+        // The app rule the dictation ran with applies again: its language, style
+        // and translation.
+        const saved = hasEnabledAppRules(savedSettings.appDictationRules)
+          ? await window.electronAPI.getTranscriptionById?.(id)
+          : null;
+        const rule = findAppRuleById(savedSettings.appDictationRules, saved?.app_rule_id);
+        const ruleStopsTranslation = rule?.overrides?.translationTarget === "off";
+        const withRule = (settings: typeof savedSettings) =>
+          applyAppRuleOverrides(
+            settings,
+            rule,
+            saved?.route_kind === "translation" && !rule?.overrides?.translationTarget
+          ).settings;
+        const ruleToneStyle = rule
+          ? resolveDictationToneStyle(savedSettings.toneStyles, null, rule, false)
+          : null;
+        const cleansUp = useCleanupModel && rule?.style.mode !== "raw";
+        const s = withRule(savedSettings);
         const managed = getManagedTranscriptionResolution();
         if (managed?.kind === "error") {
           toast({
@@ -904,13 +951,20 @@ export default function ControlPanel({
           cloudTranscriptionModel: s.cloudTranscriptionModel,
           cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
           sarvamMode: s.sarvamMode,
+          geminiTranscriptionMode: resolveEffectiveGeminiMode(s, {
+            providerLlmAllowed: canUseGeminiSmartCleanup(),
+            cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
+            hasAppRuleStyle: Boolean(ruleToneStyle),
+          }),
           cortiEnvironment: s.cortiEnvironment,
           cortiTenant: s.cortiTenant,
           parakeetModel: s.parakeetModel,
           cohereModel: s.cohereModel,
           whisperModel: s.whisperModel,
           preferredLanguage: s.preferredLanguage,
-          translationSourceLanguage: s.translationSourceLanguage,
+          translationSourceLanguage: ruleStopsTranslation
+            ? s.preferredLanguage
+            : s.translationSourceLanguage,
           keyterms:
             s.cloudTranscriptionProvider === "sarvam"
               ? getEffectiveDictionaryWords(s)
@@ -922,8 +976,9 @@ export default function ControlPanel({
         });
         if (result.success && result.transcription) {
           const rawText = result.transcription.text;
-          const translationRequested = result.transcription.route_kind === "translation";
-          if (!sameOwner() && (translationRequested || useCleanupModel)) return;
+          const translationRequested =
+            result.transcription.route_kind === "translation" && !ruleStopsTranslation;
+          if (!sameOwner() && (translationRequested || cleansUp)) return;
           const requestedLanguage =
             (translationRequested ? s.translationSourceLanguage : s.preferredLanguage) || "auto";
           const transcriptLanguage =
@@ -955,7 +1010,7 @@ export default function ControlPanel({
                 import("../stores/settingsStore"),
               ]);
               if (!sameOwner()) return;
-              const settings = getEffectiveSettings();
+              const settings = withRule(getEffectiveSettings());
               const agentName = getAgentName();
               const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
               if (route.kind === "translation") {
@@ -984,7 +1039,12 @@ export default function ControlPanel({
                       agentName,
                       {
                         ...route.cleanupConfig,
-                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        ...getCleanupLanguageContext(
+                          transcriptLanguage,
+                          settings.chineseScriptPreference,
+                          settings.englishVariantPreference
+                        ),
+                        toneStyle: ruleToneStyle,
                       },
                       markScriptHandled
                     );
@@ -1064,7 +1124,7 @@ export default function ControlPanel({
           }
 
           // Apply AI reasoning if enabled
-          if (!handledTranslation && useCleanupModel && sameOwner()) {
+          if (!handledTranslation && cleansUp && sameOwner()) {
             try {
               const [
                 { default: ReasoningService },
@@ -1094,11 +1154,19 @@ export default function ControlPanel({
                   providerCleanupStandsIn(currentSettings, {
                     cleanupReachable: !!model || isCloud,
                     providerLlmAllowed: canUseAssemblyAiRewrite(),
+                    hasAppRuleStyle: Boolean(ruleToneStyle),
                   })
                     ? result.cleanedText.trim()
                     : "";
+                const geminiSmartStandsIn =
+                  Boolean(result.geminiSmart) &&
+                  providerCleanupStandsIn(currentSettings, {
+                    cleanupReachable: !!model || isCloud,
+                    providerLlmAllowed: canUseGeminiSmartCleanup(),
+                    hasAppRuleStyle: Boolean(ruleToneStyle),
+                  });
                 if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
-                if (providerCleanedText || model || isCloud) {
+                if (!geminiSmartStandsIn && (providerCleanedText || model || isCloud)) {
                   const reasonedText =
                     providerCleanedText ||
                     (await ReasoningService.processText(
@@ -1106,10 +1174,15 @@ export default function ControlPanel({
                       model,
                       getAgentName(),
                       {
-                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        ...getCleanupLanguageContext(
+                          transcriptLanguage,
+                          currentSettings.chineseScriptPreference,
+                          currentSettings.englishVariantPreference
+                        ),
                         disableThinking: currentSettings.cleanupDisableThinking,
                         reasoningEffort: currentSettings.cleanupReasoningEffort,
                         requireCompleteOutput: true,
+                        toneStyle: ruleToneStyle,
                       },
                       markScriptHandled
                     ));
@@ -1146,19 +1219,34 @@ export default function ControlPanel({
           // translate step moves the text into the target language, so anything else
           // still has to be scripted as the language that was dictated.
           try {
+            const latestSettings = getSettings();
             const target = resolveChineseScriptTarget(
               outputLanguage,
-              s.chineseScriptPreference,
+              latestSettings.chineseScriptPreference,
               finalTranscription.text
             );
             const scripted =
               finalTranscription.text === scriptHandledText
                 ? await applyChineseScriptAfterCleanup(finalTranscription.text, target)
                 : await applyChineseScript(finalTranscription.text, target);
-            if (scripted !== finalTranscription.text) {
+            const englishOutputLanguage = resolveDetectedEnglishOutputLanguage(
+              outputLanguage,
+              result.sttLanguage
+            );
+            const englishTarget = resolveEnglishVariantTarget(
+              englishOutputLanguage,
+              latestSettings.englishVariantPreference,
+              scripted
+            );
+            const normalized = englishTarget
+              ? applyEnglishSpelling(scripted, englishTarget, {
+                  preserveWords: getDictionaryHintWords(latestSettings),
+                })
+              : scripted;
+            if (normalized !== finalTranscription.text) {
               const updated = await window.electronAPI.updateTranscriptionText(
                 id,
-                scripted,
+                normalized,
                 rawText
               );
               if (updated.success && updated.transcription) {
@@ -1469,7 +1557,7 @@ export default function ControlPanel({
                 </div>
               }
             />
-            <div className="scrollbar-hidden flex-1 overflow-y-auto">
+            <div ref={mainScrollRef} className="scrollbar-hidden flex-1 overflow-y-auto">
               {updateRequiredByOrg && (
                 <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 mb-3")}>
                   <div className="rounded-lg border border-amber bg-amber-surface p-3">
@@ -1584,9 +1672,27 @@ export default function ControlPanel({
               )}
               {activeView === "dictionary" && (
                 <Suspense fallback={null}>
-                  <DictionaryView
-                    onUpgrade={() => openSettings("plansBilling")}
-                    requestedTab={vocabularyTabRequest}
+                  <DictionaryView onUpgrade={() => openSettings("plansBilling")} />
+                </Suspense>
+              )}
+              {activeView === "snippets" && (
+                <Suspense fallback={null}>
+                  <SnippetsView />
+                </Suspense>
+              )}
+              {activeView === "toneStyle" && (
+                <Suspense fallback={null}>
+                  <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-5")}>
+                    <ToneStyleSection
+                      onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
+                    />
+                  </div>
+                </Suspense>
+              )}
+              {activeView === "transforms" && (
+                <Suspense fallback={null}>
+                  <TransformsView
+                    onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
                   />
                 </Suspense>
               )}

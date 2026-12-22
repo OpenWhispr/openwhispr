@@ -9,13 +9,21 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { hasEnabledAppRules, toMainProcessRuleMatchers } from "../config/toneStyle";
 import AudioManager from "../helpers/audioManager";
 import logger from "../utils/logger";
 import { playStartCue, playStopCue } from "../utils/dictationCues";
 import { getSettings } from "../stores/settingsStore";
 import { expandSnippetsWithRuntimeContext } from "../utils/snippetRuntimeContext";
+import { standaloneSnippetTrigger } from "../utils/snippets";
 import { getRecordingErrorTitle, getRecordingErrorDescription } from "../utils/recordingErrors";
 import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
+import {
+  findTransformById,
+  getTransformDisplayName,
+  mapTransformCaptureFailure,
+} from "../helpers/transforms";
+import { runTransformOnText } from "../services/runTransform";
 import {
   isAccessibilitySkipped,
   isPastePermissionNoticeDismissed,
@@ -47,7 +55,8 @@ import {
 } from "../utils/transcriptionPreview";
 import { canStartDictation } from "../utils/dictationReadiness";
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
-import { subscribeAuthBoundary } from "../lib/authRequestContext";
+import { describeTransformError } from "../utils/describeTransformError";
+import { subscribeAccountBoundary, subscribeAuthBoundary } from "../lib/authRequestContext";
 
 // Maps a failed selection-replacement code to its `selectionEditing.*` toast
 // detail key; unlisted codes fall back to the generic "unavailable" message.
@@ -63,6 +72,30 @@ const SELECTION_EDIT_DETAIL_KEY_BY_CODE = {
 const WAYLAND_CLIPBOARD_REASON_KEYS = {
   "wl-copy-missing": "wlCopyMissing",
   "wl-copy-failed": "wlCopyFailed",
+};
+// `transforms.errors.*` copy for a selection a transform couldn't read.
+const TRANSFORM_CAPTURE_KEYS = {
+  empty_selection: "selectTextFirst",
+  too_large: "selectionTooLarge",
+  target_changed: "targetChanged",
+  accessibility_unavailable: "accessibilityUnavailable",
+  modifiers_held: "modifiersHeld",
+  capture_failed: "captureFailed",
+};
+// Why a finished rewrite didn't replace the selection. Retry pastes it again where
+// what held it back can clear.
+const REWRITE_NOT_PASTED = {
+  target_changed: { messageKey: "transforms.errors.targetChanged" },
+  selection_changed: { messageKey: "transforms.errors.targetChanged" },
+  modifiers_held: { messageKey: "transforms.errors.heldKeys", canRetry: true },
+  wl_copy_missing: {
+    messageKey: "hooks.audioRecording.selectionEditing.wlCopyMissing",
+    canRetry: true,
+  },
+  wl_copy_failed: {
+    messageKey: "hooks.audioRecording.selectionEditing.wlCopyFailed",
+    canRetry: true,
+  },
 };
 const DEMO_AUDIO_LEVEL_INTERVAL_MS = 80;
 const EXCLUSIVE_MODE_STEPS_DURATION_MS = 15000;
@@ -151,6 +184,9 @@ export const useAudioRecording = (toast, options = {}) => {
   const [partialTranscript, setPartialTranscript] = useState("");
   const audioManagerRef = useRef(null);
   const startLockRef = useRef(false);
+  // The transform reading the selection or waiting for its rewrite:
+  // `{ name, attempt, controller, sessionId }`.
+  const activeTransformRef = useRef(null);
   // The agent window holds the microphone while it records. Starts from the
   // pill or its menu never pass main's hotkey guard, so they check this.
   const agentRecordingRef = useRef(false);
@@ -293,6 +329,23 @@ export const useAudioRecording = (toast, options = {}) => {
     [reportLifecycle]
   );
 
+  const settleTransform = useCallback(() => {
+    const { attempt } = activeTransformRef.current;
+    activeTransformRef.current = null;
+    window.electronAPI?.unregisterCancelHotkey?.();
+    setIsProcessing(false);
+    reportLifecycle("idle", attempt);
+  }, [reportLifecycle]);
+
+  const cancelTransform = useCallback(() => {
+    const transform = activeTransformRef.current;
+    if (!transform) return false;
+    transform.controller.abort();
+    transform.attempt.abandoned = true;
+    settleTransform();
+    return true;
+  }, [settleTransform]);
+
   // Every weekly Cloud limit pill: a notice rather than a failure, offering the
   // limit dialog where the user is in place of a Retry the limit would refuse.
   const showCloudLimitPill = useCallback(
@@ -316,7 +369,7 @@ export const useAudioRecording = (toast, options = {}) => {
 
   const performStartRecording = useCallback(
     async ({ voiceAgentRequested = false, translationRequested = false } = {}) => {
-      if (startLockRef.current) return false;
+      if (startLockRef.current || activeTransformRef.current) return false;
       lastStartOptionsRef.current = { voiceAgentRequested, translationRequested };
       startLockRef.current = true;
       stopRequestedDuringStartRef.current = false;
@@ -420,9 +473,11 @@ export const useAudioRecording = (toast, options = {}) => {
           audioManagerRef.current.beginSelectionCapture();
         }
 
-        // Tone & Style names the app being dictated into while the user speaks,
-        // for cleanup and for a selection the assistant edits in place there.
-        if (getSettings().toneStyleEnabled && !translationRequested) {
+        // Tone & Style / app rules identify the focused app while the user speaks,
+        // for cleanup, per-app overrides, and in-place selection edits.
+        const toneSettings = getSettings();
+        const hasRules = hasEnabledAppRules(toneSettings.appDictationRules);
+        if ((toneSettings.toneStyleEnabled && !translationRequested) || hasRules) {
           audioManagerRef.current.beginToneStyleCapture();
         }
 
@@ -441,6 +496,12 @@ export const useAudioRecording = (toast, options = {}) => {
           }
         }
         if (!current()) return false;
+
+        if (hasRules && manager.appRuleMayChangeStart()) {
+          const remainingMs = Math.max(0, manager.toneStyleStartDeadline - performance.now());
+          await manager.resolveActiveDictationTarget(remainingMs);
+          if (!current()) return false;
+        }
 
         const usesStreaming = manager.shouldUseStreaming();
         // At the weekly limit a streaming start is refused before the user speaks,
@@ -534,6 +595,8 @@ export const useAudioRecording = (toast, options = {}) => {
           setIsPreparing(false);
           setIsAssistantVoice(false);
           manager?.cancelPreparedMicCapture?.();
+          // A start refused while another dictation runs leaves that one's app rule alone.
+          if (attempt) manager._clearDictationTargetState?.();
         }
         if (manager) reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
       }
@@ -636,6 +699,7 @@ export const useAudioRecording = (toast, options = {}) => {
       settingsLaunchFailed = false,
       clipboardFallback = false,
       onRetry,
+      retryable = true,
       settingsTarget,
       technicalDetails,
       offerTranscript = true,
@@ -744,14 +808,15 @@ export const useAudioRecording = (toast, options = {}) => {
           retrying = false;
         }
       };
-      const actions = [
-        {
+      const actions = [];
+      if (retryable || onRetry) {
+        actions.push({
           label: t("common.retry"),
           icon: "retry",
           dismissOnClick: false,
           onClick: onRetry ? retry : () => performStartRecording(lastStartOptionsRef.current),
-        },
-      ];
+        });
+      }
 
       actions.push(...providerErrorActions({ settingsTarget, technicalDetails }, t, isCurrent));
 
@@ -792,6 +857,17 @@ export const useAudioRecording = (toast, options = {}) => {
         onClose,
         actions,
       });
+    };
+
+    const whilePasting = async (attempt) => {
+      pastesInFlightRef.current += 1;
+      setIsPasting(true);
+      try {
+        return await attempt();
+      } finally {
+        pastesInFlightRef.current -= 1;
+        if (pastesInFlightRef.current === 0) setIsPasting(false);
+      }
     };
 
     // A dictation on a managed route ends when the route is left; it says so instead of vanishing.
@@ -995,6 +1071,7 @@ export const useAudioRecording = (toast, options = {}) => {
         syncStreamingPreview(text);
       },
       onStreamingCommit: () => {
+        setPartialTranscript("");
         syncStreamingPreview("");
       },
       onTranscriptionComplete: async (result, sameOwner) => {
@@ -1026,6 +1103,7 @@ export const useAudioRecording = (toast, options = {}) => {
             const persisted = await audioManagerRef.current
               .saveTranscription(result.text, result.rawText ?? result.text, {
                 clientTranscriptionId: result.clientTranscriptionId,
+                ...(result.historyRoute ? { historyRoute: result.historyRoute } : {}),
                 ...(result.analyticsOccurredAt
                   ? { analyticsOccurredAt: result.analyticsOccurredAt }
                   : {}),
@@ -1044,11 +1122,15 @@ export const useAudioRecording = (toast, options = {}) => {
           // A selection edit must replace the model's exact result. Snippet
           // expansion is a dictation convenience and can otherwise mutate a
           // legitimate replacement that happens to contain a snippet trigger.
+          let pasteExactly = false;
           if (!result.selectionEdit?.sessionId && !outlivedAccount) {
+            const { snippets, uiLanguage } = getSettings();
+            const standaloneTrigger = standaloneSnippetTrigger(result.text, snippets);
+            pasteExactly = standaloneTrigger !== null;
             result.text = await expandSnippetsWithRuntimeContext(
-              result.text,
-              getSettings().snippets,
-              getSettings().uiLanguage
+              standaloneTrigger ?? result.text,
+              snippets,
+              uiLanguage
             );
           }
 
@@ -1141,11 +1223,29 @@ export const useAudioRecording = (toast, options = {}) => {
           }
 
           const isStreaming = result.source?.includes("streaming");
-          const { autoPasteEnabled, keepTranscriptionInClipboard } = getSettings();
+          const {
+            autoPasteEnabled: globalAutoPasteEnabled,
+            keepTranscriptionInClipboard: globalKeepTranscriptionInClipboard,
+          } = getSettings();
+          const deliveryOverrides = result.selectionEdit?.sessionId
+            ? undefined
+            : result.deliveryOverrides;
+          const autoPasteEnabled =
+            typeof deliveryOverrides?.autoPaste === "boolean"
+              ? deliveryOverrides.autoPaste
+              : globalAutoPasteEnabled;
+          // Copy-only rules always write to clipboard even when global keep-in-clipboard is off.
+          const keepTranscriptionInClipboard =
+            deliveryOverrides?.autoPaste === false
+              ? true
+              : typeof deliveryOverrides?.keepInClipboard === "boolean"
+                ? deliveryOverrides.keepInClipboard
+                : globalKeepTranscriptionInClipboard;
 
           const persistencePromise = audioManagerRef.current
             .saveTranscription(result.text, result.rawText ?? result.text, {
               clientTranscriptionId: result.clientTranscriptionId,
+              ...(result.historyRoute ? { historyRoute: result.historyRoute } : {}),
               // Spread rather than set: a result with no analytics timestamp
               // must not gain the key as undefined, matching how audioManager
               // carries this field and keeping the options object exactly what
@@ -1202,17 +1302,7 @@ export const useAudioRecording = (toast, options = {}) => {
           const pasteOptions = {
             restoreClipboard: !keepTranscriptionInClipboard,
             allowClipboardFallback: isAccessibilitySkipped(),
-          };
-
-          const whilePasting = async (attempt) => {
-            pastesInFlightRef.current += 1;
-            setIsPasting(true);
-            try {
-              return await attempt();
-            } finally {
-              pastesInFlightRef.current -= 1;
-              if (pastesInFlightRef.current === 0) setIsPasting(false);
-            }
+            ...(pasteExactly ? { raw: true } : {}),
           };
 
           // A paste held back (keys still down, or no Wayland clipboard written) keeps
@@ -1468,7 +1558,21 @@ export const useAudioRecording = (toast, options = {}) => {
     const unsubscribePolicy = usePolicyStore.subscribe(() => {
       window.electronAPI.setScreenContextEnabled?.(getSettings().voiceAgentScreenContext);
     });
+    const stopTransformForNewOwner = () => {
+      const transform = activeTransformRef.current;
+      if (!cancelTransform()) return;
+      toast({
+        title: t("transforms.errors.didntRunTitle", { name: transform.name }),
+        description: t("transforms.errors.workspaceChanged"),
+        variant: "destructive",
+      });
+    };
+
     const stopIfRecordingOwnerChanged = () => {
+      if (activeTransformRef.current) {
+        if (!activeTransformRef.current.attempt.sameOwner()) stopTransformForNewOwner();
+        return;
+      }
       const attempt = recordingAttemptRef.current;
       if (!attempt || attempt.abandoned || attempt.sameOwner()) return;
       attempt.abandoned = true;
@@ -1530,6 +1634,7 @@ export const useAudioRecording = (toast, options = {}) => {
       audioManagerRef.current.invalidateSttConfig();
       loadAndWarmSttConfig({ warmMic: false });
     });
+    const unsubscribeAccountBoundary = subscribeAccountBoundary(stopTransformForNewOwner);
     const onFourierPreferenceChange = (event) => {
       if (event.newValue === "1" && event.key?.startsWith(FOURIER_PREFERENCE_PREFIX)) {
         audioManagerRef.current.invalidateSttConfig();
@@ -1541,7 +1646,7 @@ export const useAudioRecording = (toast, options = {}) => {
       voiceAgentRequested = false,
       translationRequested = false,
     } = {}) => {
-      if (!audioManagerRef.current) return;
+      if (!audioManagerRef.current || activeTransformRef.current) return;
       const currentState = audioManagerRef.current.getState();
 
       // A start still awaiting the mic open leaves isRecording false, so without
@@ -1576,13 +1681,171 @@ export const useAudioRecording = (toast, options = {}) => {
       onToggle?.();
     });
 
+    // History has no row for a rewrite, so one that can't replace its selection
+    // goes to the clipboard, or stays on the pill when that fails too.
+    const pasteRewrite = async (sessionId, rewrite) => {
+      const generation = dictationErrorGenerationRef.current;
+      const pasteOptions = {
+        restoreClipboard: getSettings().keepTranscriptionInClipboard !== true,
+      };
+      const outcome = await whilePasting(async () => {
+        try {
+          return await window.electronAPI.replaceSelectedText(sessionId, rewrite, pasteOptions);
+        } catch (error) {
+          logger.warn("Transform paste failed", { error: error?.message }, "clipboard");
+          return null;
+        }
+      });
+      if (outcome?.success) return;
+
+      let copied = false;
+      try {
+        const result = await window.electronAPI.writeClipboard(rewrite);
+        copied = result?.success === true && !result.xwaylandOnly;
+      } catch (error) {
+        logger.warn("Failed to keep a rewrite on the clipboard", { error: error?.message });
+      }
+      // A dictation or transform started meanwhile owns the pill.
+      if (generation !== dictationErrorGenerationRef.current) return;
+
+      const { messageKey, canRetry } = REWRITE_NOT_PASTED[outcome?.code] ?? {};
+      showDictationError({
+        title: t("transforms.errors.replaceFailedTitle"),
+        description: [
+          messageKey && t(messageKey),
+          copied && t("transforms.errors.copiedToClipboard"),
+          !messageKey && !copied && t("transforms.errors.replaceFailed"),
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        transcript: rewrite,
+        duration: copied ? undefined : 0,
+        retryable: false,
+        onRetry: canRetry
+          ? async () =>
+              (
+                await whilePasting(() =>
+                  audioManagerRef.current.safePaste(rewrite, { ...pasteOptions, raw: true })
+                )
+              ).pasted
+          : undefined,
+      });
+    };
+
+    const handleRunTransform = async ({ transformId }) => {
+      const state = audioManagerRef.current?.getState();
+      if (
+        startLockRef.current ||
+        activeTransformRef.current ||
+        !canStartDictation(state) ||
+        state.isPreparing
+      ) {
+        if (getSettings().floatingIconAutoHide) {
+          window.electronAPI.hideWindow?.({ onlyIfIdle: true });
+        }
+        return;
+      }
+      const settings = getSettings();
+      const transform = findTransformById(transformId, settings.customTransforms);
+      if (!transform) {
+        if (settings.floatingIconAutoHide) window.electronAPI.hideWindow?.({ onlyIfIdle: true });
+        return;
+      }
+
+      const name = getTransformDisplayName(transformId, settings.customTransforms, t);
+      const run = {
+        name,
+        attempt: reserveRecording(),
+        controller: new AbortController(),
+        sessionId: null,
+      };
+      activeTransformRef.current = run;
+      const isActive = () =>
+        activeTransformRef.current === run && !run.attempt.abandoned && run.attempt.sameOwner();
+
+      dictationErrorGenerationRef.current += 1;
+      dismissDictationError?.();
+      setIsProcessing(true);
+
+      let sessionId;
+      let rewrite;
+      try {
+        if (!(await run.attempt.admission) || !isActive()) return;
+        window.electronAPI.registerCancelHotkey?.("Escape");
+        reportLifecycle("processing", run.attempt);
+
+        const capture = await window.electronAPI.captureSelectedText();
+        run.sessionId = capture?.sessionId ?? null;
+        if (!isActive()) return;
+        if (capture?.status !== "selected") {
+          const { kind, maxCharacters } = mapTransformCaptureFailure(capture);
+          const needsAccessibility =
+            kind === "accessibility_unavailable" && getCachedPlatform() === "darwin";
+          const copyKey =
+            kind === "accessibility_unavailable" && !needsAccessibility
+              ? "captureFailed"
+              : TRANSFORM_CAPTURE_KEYS[kind];
+          showDictationError({
+            title: t("transforms.errors.didntRunTitle", { name }),
+            description: t(`transforms.errors.${copyKey}`, { max: maxCharacters }),
+            code: needsAccessibility ? "ACCESSIBILITY_PERMISSION_REQUIRED" : undefined,
+            retryable: false,
+            offerTranscript: false,
+          });
+          return;
+        }
+
+        const target =
+          transform.respectToneStyle &&
+          (settings.toneStyleEnabled || hasEnabledAppRules(settings.appDictationRules))
+            ? await window.electronAPI
+                .resolveDictationTarget(toMainProcessRuleMatchers(settings.appDictationRules))
+                .catch(() => null)
+            : null;
+        if (!isActive()) return;
+
+        rewrite = await runTransformOnText({
+          transformId,
+          selectedText: capture.text,
+          target,
+          signal: run.controller.signal,
+        });
+        if (!isActive()) return;
+        sessionId = run.sessionId;
+        run.sessionId = null;
+      } catch (error) {
+        if (!isActive()) return;
+        if (error?.code === "LIMIT_REACHED") {
+          cloudLimitSeenRef.current = true;
+          showCloudLimitPill(getRecordingErrorDescription(error, t));
+          return;
+        }
+        showDictationError({
+          ...describeTransformError(error, name, t),
+          retryable: false,
+          offerTranscript: false,
+        });
+        return;
+      } finally {
+        if (run.sessionId) void window.electronAPI.cancelSelectionEdit?.(run.sessionId);
+        // Settled before the paste, as a dictation is, so hotkeys and Escape are
+        // free again while the clipboard is being restored.
+        if (activeTransformRef.current === run) settleTransform();
+      }
+      await pasteRewrite(sessionId, rewrite);
+    };
+
+    const disposeRunTransform = window.electronAPI.onRunTransform?.((payload) => {
+      void handleRunTransform(payload);
+    });
+
     const disposeStart = window.electronAPI.onStartDictation?.(() => {
       handleStart();
       onToggle?.();
     });
 
     const disposePrepare = window.electronAPI.onPrepareDictation?.(async () => {
-      if (!audioManagerRef.current || startLockRef.current) return;
+      if (!audioManagerRef.current || startLockRef.current || activeTransformRef.current) return;
       if (!canStartDictation(audioManagerRef.current.getState())) return;
       const manager = audioManagerRef.current;
       const generation = ++preparationGenerationRef.current;
@@ -1617,6 +1880,7 @@ export const useAudioRecording = (toast, options = {}) => {
     });
 
     const disposeCancelPreparation = window.electronAPI.onCancelDictationPreparation?.(() => {
+      if (activeTransformRef.current) return;
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
       setIsPreparing(false);
@@ -1643,11 +1907,14 @@ export const useAudioRecording = (toast, options = {}) => {
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
       unsubscribePolicy();
       unsubscribeAuthBoundary();
+      unsubscribeAccountBoundary();
       window.removeEventListener("storage", onFourierPreferenceChange);
       unsubscribeRecordingOwner();
       disposeToggle?.();
       disposeVoiceAgentToggle?.();
       disposeTranslationToggle?.();
+      disposeRunTransform?.();
+      cancelTransform();
       disposeStart?.();
       disposePrepare?.();
       disposeCancelPreparation?.();
@@ -1678,6 +1945,8 @@ export const useAudioRecording = (toast, options = {}) => {
     reportLifecycle,
     reportManagerLifecycle,
     reserveRecording,
+    settleTransform,
+    cancelTransform,
     showCloudLimitPill,
     startMediaPauseSession,
     endMediaPauseSession,
@@ -1707,11 +1976,12 @@ export const useAudioRecording = (toast, options = {}) => {
   }, [endMediaPauseSession, reportManagerLifecycle]);
 
   const cancelProcessing = useCallback(() => {
+    if (cancelTransform()) return true;
     if (audioManagerRef.current) {
       return audioManagerRef.current.cancelProcessing();
     }
     return false;
-  }, []);
+  }, [cancelTransform]);
 
   const getAudioLevel = useCallback(
     () => audioManagerRef.current?.getRecordingAudioLevel() ?? null,
@@ -1759,6 +2029,7 @@ export const useAudioRecording = (toast, options = {}) => {
     stopRecording: performStopRecording,
     cancelRecording,
     cancelProcessing,
+    cancelTransform,
     toggleListening,
     getAudioLevel,
   };

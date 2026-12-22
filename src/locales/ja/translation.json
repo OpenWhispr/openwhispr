@@ -1,17 +1,22 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "言語",
-      "sectionDescription": "インターフェースと文字起こしの言語を個別に設定",
       "uiLabel": "インターフェース言語",
       "uiDescription": "OpenWhispr のインターフェースで使用する言語を選択",
       "transcriptionLabel": "文字起こし言語",
-      "transcriptionDescription": "より正確な文字起こしのために話す言語を選択",
+      "transcriptionDescription": "音声入力やノート録音で話す言語を選択（または自動検出）",
+      "englishVariantLabel": "英語のスペル（ディクテーション）",
+      "englishVariantDescription": "英語が検出されたとき、ディクテーションの文字起こしにイギリス英語またはアメリカ英語のスペルを使用します。",
+      "englishVariantAsTranscribed": "文字起こしのまま",
+      "englishVariantBritish": "イギリス英語 (UK)",
+      "englishVariantAmerican": "アメリカ英語 (US)",
       "chineseScriptLabel": "中国語の字体（ディクテーション）",
       "chineseScriptDescription": "中国語が検出されたとき、ディクテーションの文字起こしを簡体字または繁体字に変換します。話し言葉は同じでも、Whisperはどちらか一方の字体だけを返します。",
       "chineseScriptAsTranscribed": "文字起こしのまま",
       "chineseScriptSimplified": "簡体字 (简体)",
-      "chineseScriptTraditional": "繁体字 (繁體)"
+      "chineseScriptTraditional": "繁体字 (繁體)",
+      "regionalTitle": "地域の表記と文字種（音声入力）",
+      "regionalDefault": "デフォルト（文字起こし通り）"
     },
     "noteFiles": {
       "title": "ノートをファイルとして保存",
@@ -61,6 +66,138 @@
         "input1": "入力 1",
         "input2": "入力 2"
       }
+    },
+    "competitorImport": {
+      "title": "他のアプリからインポート",
+      "description": "OpenWhispr への移行時に、辞書、スニペット、ルール、音声入力履歴、ノートを取り込みます。",
+      "detectedHeading": "このコンピュータで検出されました",
+      "detectedBadge": "検出済み",
+      "quickImport": "{{source}} からインポート",
+      "autoImport": "クイックインポート",
+      "chooseFile": "ファイルを選択",
+      "chooseFolder": "フォルダを選択",
+      "chooseFileOrFolder": "ファイルまたはフォルダを選択",
+      "tabs": {
+        "dictation": "音声入力とショートカット",
+        "notes": "ノートと会議"
+      },
+      "entities": {
+        "dictionary": "辞書の単語",
+        "snippets": "スニペット",
+        "transcriptions": "音声入力履歴",
+        "notes": "ノートと会議",
+        "appRules": "アプリルール",
+        "customTransforms": "カスタム変換"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "flow.sqlite を自動検出するか、エクスポートした辞書 (.csv) またはスニペット (.json) を選択します。"
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "Superwhisper フォルダ（単語、置換、モード、履歴）を自動検出します。"
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "VoiceInk のローカルストアを自動検出するか、エクスポートした JSON/CSV ファイルを選択します。"
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "aqua CLI から自動インポートするか、エクスポートした辞書・置換ファイル (.json / .csv) を選択します。"
+        },
+        "macos-text-replacements": {
+          "name": "macOS ユーザ辞書（テキスト置換）",
+          "howTo": "キーボードのテキスト置換を直接読み取るか、書き出した .plist ファイルをインポートします。"
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "Global Find & Replace (.json) または書き出した文字起こし (.json, .srt, .vtt, .md) をインポートします。"
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "エクスポートしたカスタム単語・フレーズリスト (.txt または .xml) をインポートします。"
+        },
+        "gboard": {
+          "name": "Gboard 単語リスト",
+          "howTo": "Gboard 設定からエクスポートした PersonalDictionary.zip または dictionary.txt をインポートします。"
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "Notion で「設定 → エクスポート → Markdown & CSV（サブページを含む）」を選び、.zip またはフォルダを指定します。"
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "「クイックインポート」で Apple メモから直接取り込むか、書き出した .md / .html ファイルを選択します。"
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "Granola で「Settings → Profile → Generate CSV」を実行し、1 つ以上の .csv ファイルを選択します。"
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "Fireflies から会議データを .json / .md / .docx / .csv / .srt（または .zip）でダウンロードして選択します。"
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "Otter から話者・タイムスタンプ付きの .txt / .docx / .srt（または .zip）を書き出して選択します。"
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "Google Takeout から Google Keep をエクスポートし、.zip または展開したフォルダを選択します。"
+        },
+        "google-docs": {
+          "name": "Google ドキュメント & Meet",
+          "howTo": "Google ドキュメントや Gemini メモを .md / .docx でダウンロード（または Google Takeout の Drive .zip）します。"
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Markdown フォルダ",
+          "howTo": "Obsidian Vault、Markdown エクスポート、または任意の .md フォルダをインポートします。"
+        },
+        "generic": {
+          "name": "CSV・JSON・YAML（その他のアプリ）",
+          "howTo": "Willow Voice、Raycast Snippets、Espanso YAML、TextExpander、Fathom に対応しています。"
+        }
+      },
+      "preview": {
+        "title": "{{source}} からインポート",
+        "description": "{{fileName}} からインポートする項目を選択してください。",
+        "nothingNew": "このエクスポート内の項目はすべて OpenWhispr に登録済みです。",
+        "selectAtLeastOne": "インポートするカテゴリを 1 つ以上選択してください。",
+        "newCount": "新規 {{count}} 件",
+        "duplicates": "登録済み {{count}} 件",
+        "overLimit": "上限超過 {{count}} 件",
+        "confirm": "{{count}} 件をインポート",
+        "importing": "インポート中…",
+        "allOverLimit": "新しい項目はすべて現在の保存上限を超えています。",
+        "warnings_other": "{{count}}件の書式警告が調整またはスキップされました。",
+        "warnings_one": "{{count}}件の書式警告が調整またはスキップされました。"
+      },
+      "done": {
+        "title": "インポート完了",
+        "summary": "インポート済み: {{items}}。",
+        "nothingAdded": "新しい項目は追加されませんでした。"
+      },
+      "summary": {
+        "dictionary": "辞書: {{count}}",
+        "snippets": "スニペット: {{count}}",
+        "notes": "ノート: {{count}}",
+        "transcriptions": "履歴: {{count}}",
+        "appRules": "ルール: {{count}}",
+        "customTransforms": "変換: {{count}}"
+      },
+      "error": {
+        "title": "インポート失敗",
+        "EMPTY_FILE": "インポート可能な項目が見つかりませんでした。",
+        "FILE_TOO_LARGE": "選択したファイルまたはアーカイブが大きすぎます。",
+        "TOO_MANY_FILES": "フォルダまたはアーカイブ内のファイル数が多すぎます。",
+        "UNRECOGNIZED_FORMAT": "選択したアプリのファイル形式として認識できませんでした。",
+        "NO_DATA_ROWS": "データ行が含まれていません。",
+        "ACCOUNT_CHANGED": "インポート中にアカウントが切り替わりました。もう一度お試しください。",
+        "generic": "インポートデータを読み取れませんでした。権限を確認してもう一度お試しください。",
+        "ACCESS_DENIED": "このアプリを自動で読み取る権限がありません。システム設定で権限を許可するか、エクスポートしたファイルを手動で選択してください。",
+        "LOCAL_HISTORY_DISABLED": "このエクスポートにはディクテーション履歴のみが含まれていますが、プライバシーとデータ設定で現在無効になっています。"
+      }
     }
   },
   "tray": {
@@ -82,11 +219,15 @@
     "learnMore": "詳細を見る",
     "sendFeedback": "フィードバックを送信...",
     "file": "ファイル",
-    "closeWindow": "ウィンドウを閉じる"
+    "closeWindow": "ウィンドウを閉じる",
+    "edit": "編集",
+    "view": "表示",
+    "window": "ウィンドウ"
   },
   "window": {
     "voiceRecorderTitle": "ボイスレコーダー",
-    "controlPanelTitle": "コントロールパネル"
+    "controlPanelTitle": "コントロールパネル",
+    "unavailable": "ウィンドウを利用できません"
   },
   "dialog": {
     "openLink": {
@@ -110,22 +251,26 @@
       "message": "アプリケーションの起動に失敗しました:\n\n{{error}}\n\nこの問題を報告してください。"
     },
     "globeHotkey": {
-      "title": "Globe ホットキーが使用できません",
-      "message": "OpenWhispr は Globe キーのホットキーを有効にできませんでした。",
+      "title": "Globe ショートカットが使用できません",
+      "message": "OpenWhispr は Globe キーのショートカットを有効にできませんでした。",
       "details": {
         "unknown": "Globe リスナーの起動中に不明なエラーが発生しました。",
         "fallback": "Globe キーのショートカットは無効のままになります。既存のキーボードショートカットは引き続き使用できます。",
         "devHint": "`npm run compile:globe` を実行し、アプリを再ビルドしてリスナーバイナリを再生成してください。",
         "reinstallHint": "OpenWhispr を再インストールするか、問題が解決しない場合はサポートにお問い合わせください。"
       }
+    },
+    "localDataWipe": {
+      "title": "OpenWhispr のデータをすべて削除できませんでした",
+      "message": "組織の指示で OpenWhispr はこのデバイスからデータを削除しようとしましたが、一部を削除できなかったため、OpenWhispr を開けません。コンピュータを再起動してから、もう一度 OpenWhispr を開いてやり直してください。繰り返し起きる場合は、IT 担当者にお問い合わせください。"
     }
   },
   "hotkey": {
     "errors": {
-      "callbackRequired": "ホットキー設定にはコールバック関数が必要です",
+      "callbackRequired": "ショートカット設定にはコールバック関数が必要です",
       "globeOnlyMac": "Globe キーは macOS でのみ利用できます。",
       "fnCombinationUnsupported": "Globe/Fn キーは単独でのみ使用できます。",
-      "mouseButtonOnlyMac": "マウスボタンのホットキーは現在 macOS でのみサポートされています。",
+      "mouseButtonOnlyMac": "マウスボタンのショートカットは現在 macOS でのみサポートされています。",
       "alreadyRegistered": "\"{{hotkey}}\" は別のアプリケーションで既に登録されています。",
       "osReserved": "\"{{hotkey}}\" はデスクトップ環境で予約されている可能性があります。",
       "keyNotInKeymap": "GNOME は現在のキーボードレイアウトでは \"{{hotkey}}\" を使用できません。別のキーを選んでください。",
@@ -137,11 +282,14 @@
       "holdKeyNotRecognized": "ホールドを使うには、別のショートカットを選んでください。OpenWhispr のキーリスナーは \"{{hotkey}}\" のキーの一つを認識できません。タップならこのショートカットでも使えます。",
       "registrationFailed": "\"{{hotkey}}\" を登録できませんでした。別のアプリケーションで使用されている可能性があります。",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" には Windows のキーリスナーが必要ですが、このインストールにはありません。通常のキーを使うショートカットを選んでください。",
-      "updateFailedCheckFormat": "「{{hotkey}}」へのホットキーの更新に失敗しました。形式が正しいか確認してください。",
+      "updateFailedCheckFormat": "「{{hotkey}}」へのショートカットの更新に失敗しました。形式が正しいか確認してください。",
       "trySuggestions": "お試しください: {{suggestions}}",
-      "slotConflict": "このホットキーは既に{{slot}}で使用されています。",
-      "cosmicConfigReadOnly": "OpenWhispr は COSMIC のショートカット設定を保存できませんでした。~/.config/cosmic に書き込み権限があるか確認してください。"
-    }
+      "slotConflict": "このショートカットは既に{{slot}}で使用されています。",
+      "cosmicConfigReadOnly": "OpenWhispr は COSMIC のショートカット設定を保存できませんでした。~/.config/cosmic に書き込み権限があるか確認してください。",
+      "updateFailed": "ショートカットを更新できませんでした: {{error}}"
+    },
+    "updated": "ショートカットを {{hotkey}} に更新しました",
+    "updatedVia": "ショートカットを {{hotkey}} に更新しました（{{backend}} 経由）"
   },
   "systemSettings": {
     "microphone": "システム設定を開いてマイクの権限を設定してください。",
@@ -248,7 +396,8 @@
     "deviceLocalOnly": "このデバイスではローカル処理のみを使用します。以前ログインしたアカウントでもクラウド機能は利用できません。",
     "deviceSignInRequired": "組織により、このデバイスではログインが必要です。",
     "devicePolicyInvalid": "デバイスポリシーを読み取れないか、無効です。管理者にお問い合わせください。修正されるまで OpenWhispr は使用できません。",
-    "deviceWorkspaceUnavailable": "このデバイスではローカル処理が必要ですが、保存されたアカウントのワークスペースポリシーを取得できません。ログアウトしてそのアカウントを使わずに続行するか、管理者にお問い合わせください。"
+    "deviceWorkspaceUnavailable": "このデバイスではローカル処理が必要ですが、保存されたアカウントのワークスペースポリシーを取得できません。ログアウトしてそのアカウントを使わずに続行するか、管理者にお問い合わせください。",
+    "beta": "ベータ"
   },
   "onboarding": {
     "rehaul": {
@@ -590,7 +739,7 @@
       "finish": "完了"
     },
     "hotkey": {
-      "couldNotRegisterTitle": "ホットキーを登録できませんでした",
+      "couldNotRegisterTitle": "ショートカットを登録できませんでした",
       "couldNotRegisterDescription": "そのキーの組み合わせは既に使用されている可能性があります。別の組み合わせをお試しください。"
     },
     "setup": {
@@ -601,7 +750,7 @@
     "permissions": {
       "title": "権限",
       "microphoneTitle": "マイク",
-      "microphoneDescription": "あなたの声をテキストに変換します。ホットキーを押すまで何も録音されません。",
+      "microphoneDescription": "あなたの声をテキストに変換します。ショートカットを押すまで何も録音されません。",
       "grant": "許可",
       "grantAccess": "アクセスを許可",
       "accessibilityTitle": "アクセシビリティ",
@@ -624,14 +773,14 @@
     "activation": {
       "title": "ディクテーション設定",
       "description": "ディクテーションの起動方法を設定",
-      "hotkey": "ホットキー",
+      "hotkey": "ショートカット",
       "mode": "モード",
       "tapDescription": "押して開始/停止",
       "holdDescription": "押しながら話す",
       "test": "テスト",
       "hotkeyToStartStop": "{{hotkey}} で開始/停止",
       "holdHotkey": "{{hotkey}} を押し続ける",
-      "textareaPlaceholder": "ここをクリックしてホットキーでディクテーション..."
+      "textareaPlaceholder": "ここをクリックしてショートカットでディクテーション..."
     },
     "connectivity": {
       "title": "このネットワークから OpenWhispr Cloud に接続できません",
@@ -679,7 +828,7 @@
       "title": "会議メモ",
       "description": "会議を記録して要約します",
       "autoDetect": "OpenWhispr は会議中であることを自動的に検出し、メモの開始を提案します。あなたの操作なしに録音されることはありません。",
-      "hotkeyLabel": "会議ホットキー",
+      "hotkeyLabel": "会議ショートカット",
       "hotkeyHint": "任意 — 会議中に押すとすぐにメモを開始できます。"
     },
     "finish": {
@@ -1027,6 +1176,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "アイドル時にモデルをアンロード",
+      "help": "15分間使用されないとRAMとGPUメモリを解放し、ノートPCのGPUがスリープできるようにします。起動後や休止後の最初の文字起こしはモデルの再読み込みのため遅くなります。ローカルWhisperを使うすべての機能に適用されます。"
+    },
     "modelCard": "モデルカード",
     "deleteModel": {
       "title": "モデルを削除",
@@ -1082,6 +1235,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro には Zoom Scribe のプレミアムモデルへのアクセスが必要です。"
+    },
+    "gemini": {
+      "mode": "出力モード",
+      "verbatim": "逐語",
+      "smart": "スマート",
+      "smartDescription": "フィラーや言い直しを整え、書式まで直接仕上げるため追加の整形は不要です。言い回しが変わったり一部が省かれたりする場合があります。",
+      "cleanupTitle": "通常の音声入力の整形",
+      "cleanupDescription": "Gemini Smart が担当します。カスタム指示、トーン・スタイル、リライトを使う場合のみ別の整形モデルが動きます。"
     }
   },
   "hooks": {
@@ -1163,6 +1324,8 @@
         "providerKeyMissing": "文字起こしプロバイダーのAPIキーが設定されていません。設定 → 音声認識 から追加してください。",
         "cleanupTruncated": "AI モデルの出力が上限に達し、ディクテーションのクリーンアップが完了しませんでした。",
         "cleanupDuplicated": "AI クリーンアップが文字起こしを繰り返しました。元のテキストを保持しました。",
+        "cleanupDictionaryLeak": "AI クリーンアップが無関係な辞書用語を挿入しました。元のテキストを保持しました。",
+        "cleanupUnexpectedSnippet": "AI クリーンアップが発話していないスニペットトリガーを挿入しました。元のテキストを保持しました。",
         "cleanupEmptyReply": "AI モデルが空の応答を返したため、クリーンアップされたテキストがありません。",
         "micPermissionDenied": "システム設定でマイクへのアクセスを許可してから、もう一度お試しください。",
         "micNotFound": "マイクが検出されませんでした。マイクを接続してから、もう一度お試しください。",
@@ -1178,8 +1341,8 @@
       },
       "pushForceStopped": {
         "title": "文字起こしは貼り付けられませんでした",
-        "description": "ホットキーが押されたままディクテーションが終了したため、テキストは貼り付けられませんでした。文字起こしはクリップボードにあります。",
-        "descriptionClipboardFailed": "ホットキーが押されたままディクテーションが終了したため、テキストは貼り付けられず、クリップボードにもコピーできませんでした。"
+        "description": "ショートカットが押されたままディクテーションが終了したため、テキストは貼り付けられませんでした。文字起こしはクリップボードにあります。",
+        "descriptionClipboardFailed": "ショートカットが押されたままディクテーションが終了したため、テキストは貼り付けられず、クリップボードにもコピーできませんでした。"
       },
       "modifiersHeld": {
         "title": "文字起こしは貼り付けられませんでした",
@@ -1232,16 +1395,16 @@
     },
     "hotkeyRegistration": {
       "titles": {
-        "invalidHotkey": "無効なホットキー",
-        "notRegistered": "ホットキー未登録",
-        "saved": "ホットキーを保存しました",
-        "error": "ホットキーエラー"
+        "invalidHotkey": "無効なショートカット",
+        "notRegistered": "ショートカット未登録",
+        "saved": "ショートカットを保存しました",
+        "error": "ショートカットエラー"
       },
       "errors": {
-        "enterValidHotkey": "有効なホットキーを入力してください",
+        "enterValidHotkey": "有効なショートカットを入力してください",
         "unsupportedShortcut": "そのショートカットはサポートされていません。",
         "couldNotRegister": "このキーを登録できませんでした。別のキーを選択してください。",
-        "failedToRegister": "ホットキーの登録に失敗しました。もう一度お試しください。"
+        "failedToRegister": "ショートカットの登録に失敗しました。もう一度お試しください。"
       },
       "messages": {
         "nowUsing": "ディクテーションに {{hotkey}} を使用します"
@@ -1581,14 +1744,14 @@
     }
   },
   "hotkeyInput": {
-    "ariaLabel": "キーの組み合わせを押してホットキーを設定",
+    "ariaLabel": "キーの組み合わせを押してショートカットを設定",
     "clickToChange": "クリックして変更",
     "clickToChangeLower": "クリックして変更",
-    "clickToSet": "クリックしてホットキーを設定",
+    "clickToSet": "クリックしてショートカットを設定",
     "fnCaptureHint": "組み合わせるキーを押すか、離して Globe に設定",
     "fnHeldHint": "+ キーまたは離して Globe に設定",
     "globe": "Globe",
-    "hotkeyLabel": "ホットキー",
+    "hotkeyLabel": "ショートカット",
     "keyHint": "+ キー",
     "listening": "入力待ち...",
     "pressAnyKey": "任意のキーまたは Ctrl+Shift+K を押してください",
@@ -1596,8 +1759,8 @@
     "recording": "記録中",
     "tryShortcut": "Ctrl+Shift+K をお試しください",
     "tryShortcutMac": "⌘⇧K をお試しください",
-    "remove": "ホットキーを削除",
-    "addAnother": "ホットキーをもう1つ追加",
+    "remove": "ショートカットを削除",
+    "addAnother": "ショートカットをもう1つ追加",
     "duplicate": "すでに追加されています",
     "singleModifierNeedsRightSide": "{{key}} だけではショートカットにできません。{{alternative}} を押すか、2つ目のキーを追加してください。"
   },
@@ -1630,7 +1793,8 @@
         "60": "1分",
         "900": "15分"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} は接続されていません"
   },
   "pasteToolsInfo": {
     "checking": "システム機能を確認中...",
@@ -1758,12 +1922,12 @@
         "description": "ワークスペースの API キー"
       },
       "general": {
-        "description": "外観、サウンド、起動設定",
+        "description": "外観・音声入力・オーディオ・通知",
         "label": "環境設定"
       },
       "hotkeys": {
-        "description": "ディクテーションホットキーと起動モード",
-        "label": "ホットキー"
+        "description": "ディクテーションショートカットと起動モード",
+        "label": "ショートカット"
       },
       "toneStyle": {
         "label": "トーンとスタイル",
@@ -1960,11 +2124,11 @@
         "standard": "通常の音声入力の整形",
         "included": "音声入力モデルに含まれています。別の整形モデルは不要です。",
         "advanced": "高度な整形",
-        "summary": "カスタム指示やトーン・スタイル用に保存したプロバイダー",
-        "advancedHelp": "通常の整形は AssemblyAI が行います。カスタム指示やトーン・スタイルの適用に追加の整形が必要なときに OpenWhispr が使うプロバイダーを選択します。",
+        "summary": "カスタム指示・トーンとスタイル・リライト用に保存したプロバイダー",
+        "advancedHelp": "通常の整形は AssemblyAI が行います。カスタム指示、トーン・スタイル、またはリライトで別のクリーンアップモデルが必要なときに OpenWhispr が使うプロバイダーを選択します。",
         "saved": "保存済み",
         "modelNeeded": "ローカル整形モデルが必要です",
-        "modelHelp": "トーンやカスタム指示を適用するには、ローカルモデルを選んでダウンロードしてください。通常の整形は AssemblyAI が行います。"
+        "modelHelp": "トーン、カスタム指示、またはリライトを使うには、ローカルモデルを選んでダウンロードしてください。通常の整形は AssemblyAI が行います。"
       },
       "enableTextCleanup": "テキスト補正を有効にする",
       "enableTextCleanupDescription": "AI がフィラーワードを除去し、文法と句読点を整える",
@@ -2081,19 +2245,15 @@
       "appearance": {
         "auto": "自動",
         "dark": "ダーク",
-        "description": "OpenWhispr の外観を設定",
         "light": "ライト",
         "theme": "テーマ",
-        "themeDescription": "ライト、ダーク、またはシステムに合わせる",
-        "title": "外観"
+        "themeDescription": "ライト、ダーク、またはシステムに合わせる"
       },
       "floatingIcon": {
-        "autoHide": "使用していないときに自動で非表示",
-        "autoHideDescription": "ディクテーション開始までアイコンを非表示にする",
-        "description": "画面上のディクテーションアイコンの表示を制御",
-        "title": "フローティングアイコン",
-        "startPosition": "開始位置",
-        "startPositionDescription": "音声レコーダーパネルが画面上に表示される位置",
+        "autoHide": "ディクテーションパネルを自動的に隠す",
+        "autoHideDescription": "音声入力を開始するまでディクテーションパネルを非表示にします",
+        "startPosition": "ディクテーションパネルの位置",
+        "startPositionDescription": "ディクテーションパネルを画面上に表示する位置",
         "bottomRight": "右下",
         "center": "下中央",
         "bottomLeft": "左下"
@@ -2105,7 +2265,7 @@
         "gnomeHoldSetupDescription": "キーボード入力デバイスへのアクセス権があれば、どのキーを先に離しても録音が止まります。",
         "description": "音声ディクテーションの開始/停止に使用するキーの組み合わせ",
         "resetToDefault": "{{hotkey}}にリセット",
-        "title": "ディクテーションホットキー",
+        "title": "ディクテーションショートカット",
         "linuxPttPermissionTitle": "長押しして話すには追加の設定が必要です",
         "linuxPttPermissionDescription": "次のコマンドを実行し、Linux のユーザーアカウントからログアウトして、再度ログインしてください：sudo usermod -aG input $USER",
         "linuxPttSetupTitle": "長押しして話すには設定が必要です",
@@ -2119,43 +2279,36 @@
         "waylandInputGroupOption": "または、キーボード入力デバイスへのアクセスを許可して OpenWhispr のタップ・ホールド両方のショートカットを直接有効にします（実行後に一度ログアウトして再ログインしてください）:"
       },
       "meetingHotkey": {
-        "title": "ミーティングモードホットキー",
+        "title": "ミーティングモードショートカット",
         "description": "ミーティングモードを開始し、パネルを画面の横に配置する",
-        "layoutLabel": "ホットキーで起動したときに開く:",
+        "layoutLabel": "ショートカットで起動したときに開く:",
         "layoutFullWidth": "全幅",
         "layoutSidePanel": "サイドパネル"
       },
       "voiceAgentHotkey": {
-        "title": "音声アシスタントホットキー",
+        "title": "音声アシスタントショートカット",
         "description": "リクエストを話すと、アシスタントがノート・カレンダー・ウェブツールを使って専用のウィンドウで答えます。先に選択したテキストはコンテキストとして一緒に送られます。"
-      },
-      "microphone": {
-        "description": "ディクテーションに使用する入力デバイスを選択",
-        "title": "マイク"
       },
       "soundEffects": {
         "dictationSounds": "ディクテーション音",
         "dictationSoundsDescription": "録音の開始・停止時に効果音を再生",
         "pauseMedia": "メディアを一時停止",
-        "pauseMediaDescription": "ディクテーション開始時に音楽を自動的に一時停止",
-        "title": "サウンドエフェクト"
+        "pauseMediaDescription": "ディクテーション開始時に音楽を自動的に一時停止"
       },
       "notifications": {
         "title": "通知",
         "description": "OpenWhispr が表示できる通知を設定します",
-        "disableAll": "すべての通知を無効にする",
-        "disableAllDescription": "エラーメッセージ以外をすべて消音にする",
         "meetingDetection": "会議の検出",
         "meetingDetectionDescription": "会議が検出されたときに通知して録音を開始できるようにする",
         "ignoredApps": "無視するアプリ",
-        "ignoredAppsDescription": "これらのアプリがマイクを使っても会議の確認を表示しません",
         "stopIgnoringApp": "無視をやめる",
         "calendarReminders": "カレンダーリマインダー",
-        "calendarRemindersDescription": "予定された会議がまもなく始まるときに通知する"
+        "calendarRemindersDescription": "予定された会議がまもなく始まるときに通知する",
+        "allowAll": "通知を許可",
+        "allowAllDescription": "会議検出やカレンダーリマインダーのデスクトップ通知を表示",
+        "allowAllMutedDescription": "重大なエラー以外のすべての通知をミュート中"
       },
       "clipboard": {
-        "title": "クリップボード",
-        "autoPaste": "自動貼り付け",
         "autoPasteDescription": "ディクテーション完了後、文字起こしテキストをアクティブなアプリに自動的に貼り付けます",
         "keepInClipboard": "文字起こしをクリップボードに保持",
         "keepInClipboardDescription": "必要に応じて手動で貼り付けできるよう、音声入力テキストをクリップボードに保持します"
@@ -2163,8 +2316,6 @@
       "startup": {
         "launchAtLogin": "ログイン時に起動",
         "launchAtLoginDescription": "ログイン時に OpenWhispr をバックグラウンドで起動します",
-        "title": "起動設定",
-        "description": "OpenWhispr の起動時の動作を制御",
         "startMinimized": "最小化で起動",
         "startMinimizedDescription": "コントロールパネルウィンドウを表示せずに起動",
         "needsApproval": {
@@ -2313,8 +2464,79 @@
         "stagedBeforePolicy": "このポリシーの適用前に更新の準備が完了しており、アプリの終了時にインストールされる可能性があります。終了または再起動する前に IT 部門にお問い合わせください。"
       },
       "translationHotkey": {
-        "title": "翻訳ホットキー",
+        "title": "翻訳ショートカット",
         "description": "どの言語で話しても、貼り付けられるテキストは翻訳済みになります"
+      },
+      "transformHotkeys": {
+        "title": "リライトのショートカット",
+        "description": "リライトに割り当てられているショートカット。",
+        "manage": "リライトで管理"
+      },
+      "app": {
+        "title": "外観と起動",
+        "description": "テーマ、表示言語、OpenWhisprの起動時の動作"
+      },
+      "dictation": {
+        "title": "音声入力",
+        "description": "音声言語、文字起こしの出力方法、ディクテーションパネル",
+        "afterDictation": "音声入力の後",
+        "modePaste": "カーソルに貼り付け",
+        "modeCopy": "クリップボードにコピー",
+        "modeHistory": "履歴のみ",
+        "afterDictationCopyDescription": "文字起こし結果をクリップボードにコピーして手動で貼り付けます",
+        "afterDictationHistoryDescription": "貼り付けやクリップボードの変更を行わず履歴のみに保存します",
+        "fixInPermissions": "権限で設定する",
+        "openPermissions": "権限を開く",
+        "openDictionary": "辞書を開く",
+        "autoLearnRequiresPaste": "「音声入力の後」が「カーソルに貼り付け」の場合のみ有効です。",
+        "pasteNeedsAccessibility": "自動貼り付けにはアクセシビリティ権限が必要です。",
+        "pasteNeedsWtype": "このWayland環境での自動貼り付けには wtype が必要です。",
+        "pasteNeedsWlCopy": "このWayland環境での自動貼り付けには wl-clipboard (wl-copy) が必要です。",
+        "pasteNeedsWayland": "Waylandでの自動貼り付けには追加の設定が必要です。",
+        "pasteNeedsNixOs": "NixOSでの自動貼り付けには ydotool と /dev/uinput の設定が必要です。",
+        "pasteNeedsX11": "Linuxでの自動貼り付けには xdotool が必要です。",
+        "historyDisabledWarning": "データ保持がオフになっているため、音声入力は履歴に保存されません。",
+        "historyLockedByOrg": "組織によってローカルの音声入力履歴がオフになっているため、保存されません。",
+        "openPrivacyData": "プライバシーとデータを開く"
+      },
+      "audio": {
+        "title": "オーディオ",
+        "description": "マイク入力、効果音、メディア再生の制御"
+      },
+      "annotateHotkey": {
+        "title": "画面注釈ショートカット",
+        "description": "話しながら画面上の気になる箇所を丸で囲み、注釈付きのキャプチャをAIエージェントに直接送信します",
+        "enableLabel": "画面注釈を有効にする",
+        "enableDescription": "ショートカットで画面を固定し、ディクテーションしながら UI 要素を丸で囲んで、Claude、ChatGPT、Gemini、Antigravity、Cursor、Grok に直接送信します",
+        "policyBlocked": "画面の注釈は組織のポリシーにより無効になっています。",
+        "permissionTitle": "画面収録の権限が必要です",
+        "permissionDescription": "OpenWhispr が注釈対象の画面をキャプチャできるよう、システム設定で画面収録へのアクセスを許可してください。",
+        "permissionRelaunch": "権限が許可されました。macOS に画面収録へのアクセスを反映させるため、OpenWhispr を再起動してください。",
+        "permissionButton": "アクセスを許可",
+        "advancedOptions": "詳細設定",
+        "defaultTargetLabel": "デフォルトのAIエージェント:",
+        "targetLastUsed": "最後に使用したエージェント",
+        "targetPrevious": "直前のアプリ",
+        "targetClipboard": "コピーのみ",
+        "cropModeLabel": "書き出し範囲:",
+        "cropModeFull": "画面全体",
+        "cropModeRegion": "注釈の周囲を切り抜き",
+        "autoSubmitLabel": "貼り付け後に自動送信",
+        "autoSubmitDescription": "スクリーンショットと文字起こしをエージェントに貼り付けたあと、自動的に Enter を押します",
+        "newChatLabel": "新しいチャットを開始",
+        "newChatDescription": "対応アプリ（Claude Desktop、ChatGPT Desktop）で貼り付ける前に新しい会話を開きます",
+        "saveCapturesLabel": "AIエージェント用にキャプチャを保存",
+        "saveCapturesDescription": "注釈付きと元のスクリーンショットをフル解像度でローカルに保存し、エージェントが OpenWhispr CLI ブリッジ経由で確認・拡大できるようにします",
+        "retentionLabel": "保存したキャプチャの保持期間:",
+        "retention7Days": "7 日間",
+        "retention30Days": "30 日間",
+        "retention90Days": "90 日間",
+        "retentionManual": "削除するまで",
+        "savedCount": "ローカルに保存済み: {{count}} 件",
+        "deleteAllCaptures": "すべてのキャプチャを削除",
+        "deleteAllConfirmTitle": "保存したキャプチャをすべて削除しますか？",
+        "deleteAllConfirmDescription": "保存したスクリーンショットがすべてこのデバイスから削除されます。この操作は取り消せません。",
+        "deleteAllFailed": "保存したキャプチャを削除できませんでした"
       }
     },
     "permissions": {
@@ -2378,7 +2600,8 @@
       "clearHistoryAudio": "音声を削除",
       "clearAllAudioConfirm": "保存されたすべての音声ファイルを削除しますか？この操作は元に戻せません。",
       "saveDiscarded": "破棄したディクテーションを保存",
-      "saveDiscardedDescription": "Escape でディクテーションをキャンセルしたとき、音声を履歴に残して後で復元できるようにします。データと音声の保持を有効にする必要があります。"
+      "saveDiscardedDescription": "Escape でディクテーションをキャンセルしたとき、音声を履歴に残して後で復元できるようにします。データと音声の保持を有効にする必要があります。",
+      "audioRetentionDuration": "音声の保存期間"
     },
     "prompts": {
       "description": "テキスト補正と指示検出を行う統合システムプロンプトの表示、カスタマイズ、テスト",
@@ -3752,8 +3975,10 @@
         "openai_gpt_4_1_mini": "小型 GPT-4.1 モデル",
         "anthropic_claude_fable_5_1": "Mythos クラスのフラッグシップモデル（1M コンテキスト）",
         "anthropic_claude_fable_5": "前世代の Mythos クラスのフラッグシップ",
-        "anthropic_claude_opus_5_5": "複雑な推論向けの最新 Opus モデル、100 万トークンコンテキスト",
-        "anthropic_claude_sonnet_5_5": "最新の Sonnet：日常業務向けの高速かつ高性能なモデル、100 万トークンコンテキスト",
+        "anthropic_claude_opus_5_6": "複雑な推論向けの最新 Opus モデル、100 万トークンコンテキスト",
+        "anthropic_claude_opus_5_5": "複雑な推論向けの Opus モデル、100 万トークンコンテキスト",
+        "anthropic_claude_sonnet_5_6": "最新の Sonnet：日常業務向けの高速かつ高性能なモデル、100 万トークンコンテキスト",
+        "anthropic_claude_sonnet_5_5": "日常業務向けの高速かつ高性能なモデル、100 万トークンコンテキスト",
         "anthropic_claude_haiku_5_5": "最速かつ最も低コストな Claude モデル、100 万トークンコンテキスト",
         "anthropic_claude_sonnet_5": "低コストで高速かつ高性能なアシスタントモデル",
         "anthropic_claude_sonnet_4_6": "バランスの取れた性能",
@@ -4559,6 +4784,10 @@
         "title": "会議の音声がまだ検出されていません",
         "description": "これまでのところ、音声を拾っているのはマイクのみです。ビデオ会議中の場合は、会議の音声がこのコンピューターで再生されており、ミュートになっていないことを確認してください。対面で録音している場合は、この通知は無視してかまいません。マイクが室内の音を拾います。"
       },
+      "localTranscriptionLagging": {
+        "title": "ローカル文字起こしが遅れています",
+        "description": "音声は引き続き録音され、チャンクごとに文字起こしされますが、リアルタイムの表示が遅れる場合があります。続く場合は、次回の録音に向けて、設定でより高速なローカルモデルを選択してください。"
+      },
       "micInput2": {
         "title": "マイクが入力 2 に接続されている可能性があります",
         "description": "入力 1 は無音ですが、入力 2 で音声を検出しています。ノート録音を入力 2 に切り替えますか？",
@@ -4634,28 +4863,6 @@
       "waitingForMicrophone": "マイクを待っています",
       "micMuted": "マイクはミュート中"
     },
-    "onboarding": {
-      "llm": {
-        "title": "AI モデルを設定",
-        "description": "アクションは AI を使ってノートを変換します。言語モデルを設定して始めましょう。",
-        "configured": "AI モデルが設定されました"
-      },
-      "templates": {
-        "title": "テンプレートとアクション",
-        "description": "テンプレートでAI要約の形を決められます — 詳しい議事録から独自のセクションまで。アクションはノートに対して実行され、たとえばチャットでフォローアップメールを下書きできます。",
-        "builtInLabel": "あなたのテンプレート",
-        "createTitle": "独自のテンプレートを作成",
-        "createDescription": "必要な要約を説明してください。セクションや他のテンプレート、アクションは後から追加できます。",
-        "created": "作成しました！"
-      },
-      "getStarted": "始める",
-      "systemAudio": {
-        "title": "システム音声",
-        "description": "マイクと一緒にミーティングや他のアプリの音声をキャプチャします。",
-        "grant": "権限を許可",
-        "enabled": "有効"
-      }
-    },
     "realtimeBanner": {
       "message": "Pro でリアルタイム文字起こしが利用可能",
       "upgrade": "アップグレード"
@@ -4691,14 +4898,14 @@
       },
       "pill": {
         "identifying": "話者を識別中",
-        "notLabeled": "話者ラベルなし",
         "finalizing": "話者を確定中…",
         "justYou": "あなたのみ",
         "assumedHint": "2人と想定 — 違う場合は変更してください",
         "assumedHintAuto": "2人と想定 — それ以上は自動で検出されます",
         "speakersLabel": "話者数",
-        "labelToggle": "話者をラベル付け",
-        "toggleAria": "この録音の話者識別を切り替える",
+        "sharedMic": "共有マイク",
+        "sharedMicAria": "この録音でマイクを共有する複数の話者を識別する",
+        "sharedMicTooltip": "同じ部屋に2人以上いる場合に、録音停止後に話者を区別します",
         "incAria": "想定する話者数を増やす",
         "decAria": "想定する話者数を減らす"
       },
@@ -4769,6 +4976,16 @@
       "invite": "招待",
       "author": {
         "you": "自分"
+      },
+      "emptyShowcase": {
+        "heading": "すべてのノートでできること",
+        "customize": "カスタマイズ",
+        "templatesDescription": "AIによる要約の形式を指定できます。標準テンプレートを選ぶか、独自のセクションを定義しましょう。",
+        "browseTemplates": "テンプレートを見る",
+        "actionsDescription": "どのノートでもワンクリックでフォローアップメールの作成、タスク抽出、要約の短縮を実行できます。",
+        "browseActions": "アクションを見る",
+        "newTemplate": "新規",
+        "newAction": "新規"
       }
     },
     "assistantUndo": {
@@ -4806,8 +5023,6 @@
     "editWord": "{{word}} を編集",
     "wordsReady_one": "{{count}} 個の単語が準備完了",
     "noMatches": "一致なし — Enter キーで「{{word}}」を追加",
-    "tabDictionary": "辞書",
-    "tabSnippets": "スニペット",
     "snippets": {
       "title": "スニペット",
       "edit": "{{trigger}}を編集",
@@ -4835,7 +5050,6 @@
       "whenISay": "こう話したとき",
       "insertTextLabel": "挿入するテキスト",
       "slashHint": "/ を入力して変数を挿入",
-      "previewLabel": "ライブプレビュー",
       "variablesCount_other": "{{count}} 個の変数",
       "variables": {
         "buttonLabel": "変数",
@@ -4877,7 +5091,12 @@
       },
       "search": "スニペットを検索",
       "searchPlaceholder": "スニペットを検索…",
-      "variablesCount_one": "{{count}} 個の変数"
+      "variablesCount_one": "{{count}} 個の変数",
+      "expandEditor": "エディターを拡大",
+      "collapseEditor": "エディターを縮小",
+      "writeTab": "編集",
+      "previewTab": "プレビュー",
+      "importMenu": "インポート"
     },
     "emptyTitle": "辞書に単語を追加しましょう",
     "emptyDescription": "{{agentName}}に正しく認識してほしい言葉を追加しましょう。名前、ツール、略語など。",
@@ -5270,7 +5489,6 @@
     "home": "ホーム",
     "notes": "ノート",
     "upload": "アップロード",
-    "dictionary": "辞書",
     "referral": "1か月無料を取得",
     "settings": "設定",
     "getHelp": "ヘルプ",
@@ -5295,7 +5513,11 @@
     "accountMenu": "アカウント：{{name}}",
     "chat": "チャット",
     "collapse": "サイドバーを折りたたむ",
-    "expand": "サイドバーを展開"
+    "expand": "サイドバーを展開",
+    "dictionary": "辞書",
+    "snippets": "スニペット",
+    "toneStyle": "トーンとスタイル",
+    "transforms": "リライト"
   },
   "chat": {
     "answering": "回答中…",
@@ -5463,21 +5685,21 @@
   "app": {
     "toasts": {
       "hotkeyChanged": {
-        "title": "ホットキーが変更されました",
+        "title": "ショートカットが変更されました",
         "description": "\"{{original}}\" が使用できませんでした。代わりに \"{{fallback}}\" を使用します。設定で変更できます。"
       },
       "keyListenerBlocked": {
         "title": "キーリスナーがブロックされました"
       },
       "hotkeyUnavailable": {
-        "title": "ホットキーが使用できません",
-        "description": "選択したホットキーを登録できませんでした。設定から別のホットキーを選択してください。"
+        "title": "ショートカットが使用できません",
+        "description": "選択したショートカットを登録できませんでした。設定から別のショートカットを選択してください。"
       },
       "addedToDict": "{{words}} を辞書に追加しました",
       "undo": "元に戻す",
       "accessibilityMissing": {
         "title": "アクセシビリティの許可が必要です",
-        "description": "OpenWhispr がホットキーの検出とテキストの貼り付けを行うには、アクセシビリティの許可が必要です。コントロールパネルで有効にしてください。"
+        "description": "OpenWhispr がショートカットの検出とテキストの貼り付けを行うには、アクセシビリティの許可が必要です。コントロールパネルで有効にしてください。"
       },
       "gpuFallback": {
         "title": "GPU アクセラレーションを利用できません",
@@ -5491,6 +5713,10 @@
       "cleanupFailed": {
         "title": "クリーンアップに失敗しました",
         "description": "ディクテーションは AI クリーンアップなしで貼り付けられました。"
+      },
+      "localDataWiped": {
+        "title": "組織によってこのデバイスの OpenWhispr データが削除されました",
+        "description": "組織のワークスペースから削除されたため、OpenWhispr はこのデバイスに保存していたデータを削除し、最初からやり直しました。"
       }
     },
     "mic": {
@@ -5663,7 +5889,8 @@
       "delete_skillName": "スキルを削除",
       "delete_skillStatus": "スキルを削除中…",
       "manageFolderName": "フォルダを管理",
-      "manageFolderStatus": "フォルダを更新中"
+      "manageFolderStatus": "フォルダを更新中",
+      "send_capture_to_appStatus": "アプリに送信中…"
     },
     "turn": {
       "reasoning": "推論",
@@ -5830,7 +6057,8 @@
       "close": "閉じる",
       "regenerate": "再生成",
       "readAloud": "読み上げ",
-      "stopReading": "読み上げを停止"
+      "stopReading": "読み上げを停止",
+      "selectScreenRegion": "画面の領域を選択"
     },
     "notices": {
       "nothingHeard": "聞き取れませんでした",
@@ -5838,7 +6066,9 @@
       "micUnavailable": "マイクを開けませんでした",
       "regenerateFailed": "回答を再生成できませんでした",
       "dictationActive": "音声入力がマイクを使用中です",
-      "answerAgain": "この質問にもう一度答えてください"
+      "answerAgain": "この質問にもう一度答えてください",
+      "screenRecordingRequired": "画面領域を選択するには画面収録を許可してください",
+      "screenRecordingRelaunch": "画面選択を有効にするにはOpenWhisprを再起動してください"
     },
     "composer": {
       "placeholder": "質問を話すか入力してください…",
@@ -5954,7 +6184,16 @@
         "micLost": "マイクが切れました"
       }
     },
-    "backToLatest": "最新に戻る"
+    "backToLatest": "最新に戻る",
+    "attachedScreen": {
+      "region": "画面の領域",
+      "fullScreen": "画面全体",
+      "cleanCrop": "切り抜き",
+      "annotated": "注釈付き",
+      "preview": "添付スクリーンショットをプレビュー",
+      "edit": "画面の領域を再選択",
+      "remove": "添付スクリーンショットを削除"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "組織により API と MCP へのアクセスが無効になっています。",
@@ -7476,7 +7715,9 @@
       "failedTitle_one": "{{count}} 人のメンバーを削除できませんでした",
       "failedTitle_other": "{{count}} 人のメンバーを削除できませんでした",
       "transferDone_one": "コンテンツと Teamspace 管理者権限を {{name}} に引き継ぎました。{{count}} 人のメンバーを削除しました。",
-      "transferDone_other": "コンテンツと Teamspace 管理者権限を {{name}} に引き継ぎました。{{count}} 人のメンバーを削除しました。"
+      "transferDone_other": "コンテンツと Teamspace 管理者権限を {{name}} に引き継ぎました。{{count}} 人のメンバーを削除しました。",
+      "wipeDevices": "メンバーのデバイスから OpenWhispr のデータを消去する",
+      "wipeDevicesHint": "このワークスペースがメンバー用に管理するデバイスで次に OpenWhispr が接続すると、そのデバイス上のすべてのノート、録音、設定が削除されます。他のアカウントのデータも含まれます。"
     },
     "cancelInvitation": {
       "title": "{{email}} への招待を取り消しますか？",
@@ -7533,20 +7774,20 @@
   },
   "dictationTranslation": {
     "title": "音声入力翻訳",
-    "description": "専用ホットキーで、音声入力を別の言語に翻訳して貼り付けます",
+    "description": "専用ショートカットで、音声入力を別の言語に翻訳して貼り付けます",
     "enabled": "音声入力翻訳を有効にする",
-    "enabledDescription": "翻訳ホットキーで開始した音声入力は、整形されてから翻訳されて貼り付けられます",
+    "enabledDescription": "翻訳ショートカットで開始した音声入力は、整形されてから翻訳されて貼り付けられます",
     "sourceLanguage": "話す言語",
     "sourceLanguageDescription": "音声入力する言語。自動検出は複数言語が混在する場合にも対応します",
     "targetLanguage": "翻訳先",
     "targetLanguageDescription": "貼り付けられるテキストの言語",
-    "targetLanguageMissing": "翻訳ホットキーを有効にするには翻訳先の言語を選択してください",
+    "targetLanguageMissing": "翻訳ショートカットを有効にするには翻訳先の言語を選択してください",
     "selectLanguage": "言語を選択…",
     "prompt": {
       "title": "翻訳プロンプト",
       "description": "モデルによる音声入力の翻訳方法をカスタマイズします"
     },
-    "hotkeyHint": "ホットキーは 設定 → ホットキー → 翻訳ホットキー で設定できます",
+    "hotkeyHint": "ショートカットは 設定 → ショートカット → 翻訳ショートカット で設定できます",
     "targetsLabel": "翻訳先の言語",
     "addTarget": "言語を追加…",
     "activeTarget": "使用中の翻訳先言語",
@@ -7733,7 +7974,102 @@
       "customPrompt": "テキスト補正にカスタムプロンプトを使用しているため、これらのトーンは音声入力に反映されません。アシスタントとチャットでは引き続き使われます。",
       "turnOnCleanup": "テキスト補正をオンにする",
       "enabled": "トーンとボイスを有効化",
-      "enabledDescription": "テキスト補正、アシスタント、チャットがアプリの種類ごとにあなたのトーンを使います。オフのときは標準のトーンになります。"
+      "enabledDescription": "テキスト補正、アシスタント、チャットがアプリの種類ごとにあなたのトーンを使います。オフのときは標準のトーンになります。",
+      "customPromptWithRules": "テキスト補正にカスタムプロンプトを使用しているため、カテゴリのトーンは音声入力に反映されません。下のアプリ・Webサイト別ルールは引き続き優先されます。"
+    },
+    "rules": {
+      "title": "アプリ・Webサイト別ルール",
+      "description": "特定のアプリやWebサイトごとに、文体・言語・翻訳・貼り付け動作を上書きします。",
+      "addRule": "ルールを追加",
+      "emptyTitle": "アプリやWebサイトのルールはまだありません",
+      "emptyDescription": "CursorやTerminalなどのアプリ、またはgithub.comなどのサイトにルールを追加して、文体の変更、テキスト補正のスキップ、出力方法の変更ができます。",
+      "saved": "ルールを保存しました",
+      "deleted": "ルールを削除しました",
+      "toggleRule": "{{name}}のルールを切り替え",
+      "kind": {
+        "app": "アプリ",
+        "site": "Webサイト"
+      },
+      "summary": {
+        "customStyle": "カスタムスタイル",
+        "raw": "そのまま（補正なし）",
+        "defaultStyle": "カテゴリのトーン",
+        "translationOff": "翻訳オフ",
+        "translateTo": "{{language}}に翻訳",
+        "copyOnly": "コピーのみ",
+        "autoPaste": "自動貼り付け",
+        "keepInClipboard": "クリップボードに保持",
+        "autoLanguage": "自動検出"
+      },
+      "styleModes": {
+        "inherit": "デフォルト",
+        "inheritSub": "カテゴリ",
+        "preset": "プリセット",
+        "presetSub": "トーン",
+        "custom": "カスタム",
+        "customSub": "スタイル指示",
+        "raw": "そのまま",
+        "rawSub": "補正なし"
+      },
+      "examples": {
+        "technical": "技術向け",
+        "bullets": "箇条書き",
+        "concise": "簡潔"
+      },
+      "overrides": {
+        "title": "詳細オーバーライド",
+        "summary": "言語・翻訳・貼り付け",
+        "language": "言語",
+        "translation": "翻訳",
+        "delivery": "出力方法",
+        "deliveryDefault": "デフォルト",
+        "deliveryPaste": "貼り付け",
+        "deliveryCopyOnly": "コピーのみ",
+        "keepInClipboard": "貼り付け後もクリップボードにテキストを保持する",
+        "globalDefault": "グローバル設定",
+        "forceOff": "強制オフ",
+        "translationRunsOn": "翻訳の実行先：{{provider}}",
+        "translationUnavailable": "翻訳が設定されていないため、ここでの音声入力は元の言語のままになります。設定 → AIモデル → 翻訳 で設定してください。"
+      },
+      "dialog": {
+        "addTitle": "ルールを追加",
+        "editTitle": "ルールを編集",
+        "subtitle": "特定のアプリやWebサイト向けの文体と動作を設定します。",
+        "targetLabel": "アプリまたはWebサイト",
+        "targetPlaceholder": "アプリを検索、またはドメインを入力（例: github.com）",
+        "clearTarget": "選択をクリア",
+        "websites": "Webサイト",
+        "installed": "インストール済み",
+        "matchWebsite": "Webサイト {{host}} を対象にする",
+        "matchCustomApp": "アプリ「{{name}}」を対象にする",
+        "websiteHint": "macOSとWindowsではドメイン名、Linuxではページタイトルでブラウザタブを一致させます。",
+        "writingStyle": "文体・スタイル",
+        "customPlaceholder": "このアプリでのスタイル指示を入力（通常のテキスト補正に加えて適用されます）...",
+        "examplesLabel": "例:",
+        "rawDescription": "テキスト補正をスキップし、文字起こし結果をそのまま出力します。",
+        "saveRule": "ルールを保存",
+        "duplicateTarget": "{{name}} のルールは既に存在します。",
+        "cleanupOffHint": "テキスト補正が現在オフのため、プリセットとカスタムスタイルはオンにすると有効になります。言語・翻訳・出力設定はそのまま適用されます。",
+        "customEmptyHint": "スタイル指示を入力するか、「デフォルト」に切り替えて詳細設定のみを保存してください。",
+        "inheritNeedsOverrideHint": "スタイルを選択するか、下の詳細オーバーライドを1つ以上設定してください。",
+        "targetNeededHint": "このルールを保存するには、アプリまたはWebサイトを選択してください。",
+        "customNeededHint": "このルールを保存するには、スタイルを入力してください。",
+        "discardTitle": "保存されていない変更があります",
+        "discardDescription": "既存のルールを開くと、ここで入力した内容は破棄されます。",
+        "discard": "破棄",
+        "keepEditing": "編集を続ける"
+      },
+      "edit": "編集",
+      "undo": "元に戻す",
+      "limitReached": "ルールの最大数（{{max}}件）に達しました。追加するには既存のルールを削除してください。",
+      "examplePrompts": {
+        "technical": "簡潔な技術文書として整形してください。コード識別子、ファイルパス、CLIフラグはそのまま維持してください。",
+        "bullets": "見やすいMarkdownの箇条書きで整形し、各項目を短く具体的にしてください。",
+        "concise": "短く簡潔に、余計な言い回しや挨拶を省いてください。"
+      },
+      "cleanupOff": "テキスト補正がオフのため、ルールの文体は適用されません。言語・翻訳・出力の設定は引き続き適用されます。",
+      "customPrompt": "文体を設定したルールでは、テキスト補正のカスタムプロンプトの代わりにその文体が使われます。",
+      "customStyleLimited": "ローカルのテキスト補正モデルでは、カスタムスタイルが反映されないことがあります。プリセットのトーンを使うか、クラウドの補正モデルを選択してください。"
     }
   },
   "productHelp": {
@@ -7842,5 +8178,290 @@
     "unavailable": "リンクを確認できませんでした。もう一度お試しいただくか、入力欄を空にして続行してください。",
     "privacy": "現在のトラッキング設定ではクリエイターのリンクを利用できません。入力欄を空にして続行してください。",
     "review": "リンクを審査用に保存しました。"
+  },
+  "wrapped": {
+    "dialogTitle": "2026 OpenWhispr Wrapped",
+    "dialogDescription": "あなたの OpenWhispr 年間まとめ。",
+    "headerLabel": "OpenWhispr Wrapped",
+    "drumroll": "ドラムロール…",
+    "banner": {
+      "badge": "2026 Wrapped",
+      "title": "2026年の OpenWhispr Wrapped が届きました",
+      "cta": "2026年を開く"
+    },
+    "actions": {
+      "start": "開く",
+      "next": "次へ",
+      "back": "戻る",
+      "previous": "前のスライド",
+      "revealAnswer": "答えを見る",
+      "replay": "もう一度",
+      "copyImage": "画像をコピー",
+      "savePng": "PNGを保存",
+      "goToSlide": "スライド {{number}} へ"
+    },
+    "shareStatus": {
+      "copied": "クリップボードにコピーしました",
+      "saved": "PNGを保存しました",
+      "failed": "画像を共有できませんでした"
+    },
+    "guesses": {
+      "sourdough": "「サワードウ」",
+      "circleBack": "「後ほど確認」",
+      "synergy": "「シナジー」",
+      "literally": "「文字通り」",
+      "perMyLastEmail": "「先ほどのメール」",
+      "touchBase": "「すり合わせ」"
+    },
+    "slides": {
+      "cover": {
+        "eyebrow": "2026年まとめ",
+        "question": "あなたの2026年\nWrapped。",
+        "sub": "今年あなたが音声入力した内容をすべて集計しました。"
+      },
+      "topWord": {
+        "eyebrow": "質問 01",
+        "question": "2026年、あなたが一番多く音声入力した言葉は？",
+        "serverResultLabel": "サーバー結果",
+        "guessLabel": "適当な予想（もちろんハズレ）",
+        "unknownValue": "?????",
+        "takeGuess": "適当に予想してみる",
+        "guessAgain": "もう一度予想",
+        "answerHeadline": "本当にまったく\n分かりません。",
+        "sub": "あなたの文字起こしは一切読んでいません。Slackに「サワードウ」と囁き続けた一年だったとしても秘密のままです。"
+      },
+      "peakHour": {
+        "eyebrow": "質問 02",
+        "question": "一番カオスな音声入力の時間帯は？",
+        "chartLabel": "広告プロファイル活動ログ",
+        "answerHeadline": "午前3時14分？正午？\n関知しません。",
+        "sub": "深夜のひらめきも、送信前に消したSlackメッセージも、プロファイリングは一切していません。"
+      },
+      "aura": {
+        "eyebrow": "質問 03",
+        "question": "あなたの2026年の音声パーソナリティは？",
+        "badgeStat": "上位 0.00%",
+        "answerHeadline": "ゴースト。",
+        "sub": "性格プロファイルなし。広告ターゲティング用データなし。誰から見ても、あなたは噂のような存在です。"
+      },
+      "plotTwist": {
+        "eyebrow": "どんでん返し",
+        "question": "待って — ひとつだけ確実に分かる数字があります",
+        "bigStat": "0 KB",
+        "answerHeadline": "ゼロバイト。",
+        "sub": "2026年に販売・共有・AI学習に使われたあなたの音声、文字起こし、会議データの量です。"
+      },
+      "summary": {
+        "eyebrow": "2026 OpenWhispr Wrapped",
+        "question": "見るものは何も\nありません。文字通り。",
+        "sub": "あなただけの、プライベートな音声入力と会議メモ。"
+      },
+      "meetingTopic": {
+        "eyebrow": "質問 04",
+        "question": "会議で話した一番ヘンな話題は？",
+        "decryptCta": "クラウド復号を試す",
+        "accessDenied": "アクセス拒否・あなた専用（{{count}}回）",
+        "answerHeadline": "秘密はあなただけの\n手の中に。",
+        "sub": "思わぬ脱線も、オフレコの雑談も、大胆な意見も——会議の内容は一切読まず、会議音声も保存しません。"
+      },
+      "twin": {
+        "eyebrow": "質問 05",
+        "question": "2026年のOpenWhisprツインは誰？",
+        "answerHeadline": "文字通り、\nみんな。",
+        "sub": "皆さんのことを何ひとつ知らないので、理論上は世界中の全OpenWhisprユーザーと100%一致します。",
+        "youLabel": "あなた",
+        "matchBadge": "100% 一致",
+        "rerollCta": "別のツインを見る"
+      }
+    },
+    "shareCard": {
+      "badge": "2026 Wrapped",
+      "headlineLine1": "2026 OpenWhispr",
+      "headlineLine2": "Wrappedは空っぽ。",
+      "statWordLabel": "最多の音声入力ワード",
+      "statWordValue": "不明",
+      "statWordSub": "文字起こしは非公開",
+      "statAuraLabel": "2026 音声オーラ",
+      "statAuraValue": "ゴースト",
+      "statAuraSub": "上位0.00%のプライバシー",
+      "statCloudLabel": "販売・学習されたデータ",
+      "statCloudValue": "0 バイト",
+      "footerLeft": "OpenWhispr · プライベート音声入力＆メモ",
+      "statTwinLabel": "OpenWhisprツイン",
+      "statTwinValue": "みんな",
+      "statTwinSub": "100%一致・データ0%"
+    },
+    "twins": {
+      "everyone": "みんな",
+      "someoneOnMute": "ミュート中",
+      "strangerInTokyo": "東京の誰か",
+      "yourNeighbor": "お隣さん",
+      "anotherGhost": "ゴースト"
+    }
+  },
+  "transforms": {
+    "title": "リライト",
+    "description": "任意のアプリでテキストを選択してショートカットを押すと、その場でAIが書き換えます。",
+    "configureModel": "モデルを選択",
+    "usesToneStyle": "トーンとスタイルを使用",
+    "shortcutLabel": "ショートカット",
+    "noShortcut": "ショートカットなし",
+    "newTransform": "新しいリライト",
+    "newTransformDescription": "再利用できる書き換えプロンプトを作成してショートカットを割り当てます。",
+    "editAction": "{{name}} を編集",
+    "deleteAction": "{{name}} を削除",
+    "limitReached": "リライトの上限（{{max}} 件）に達しました。追加するには、いずれかを削除してください。",
+    "waylandBindDescription": "この Wayland デスクトップでは、XWayland ウィンドウにフォーカスがある間のみショートカットを検出できます。どのアプリでもリライトを実行するには、そのコマンドをコンポジター設定に割り当ててください。コマンドはリライトの編集画面に表示されます。",
+    "modelFootnote": "自動クリーンアップがオフでも、ディクテーションのクリーンアップモデルを使用して実行されます。",
+    "openModelSettings": "モデル設定",
+    "cleanupOffModelNotice": "ディクテーションの自動クリーンアップはオフですが、このモデルはリライトのショートカットで使用されます。",
+    "cleanupOnlyModelsNotice": "OpenWhispr Text Edit など、ディクテーションの整形専用モデルではリライトを実行できません。",
+    "editor": {
+      "createTitle": "新しいリライト",
+      "editTitle": "リライトを編集",
+      "description": "このリライトで選択したテキストをどう変えるかを記述します。",
+      "nameLabel": "名前",
+      "namePlaceholder": "例: エグゼクティブサマリー",
+      "instructionsLabel": "指示",
+      "instructionsPlaceholder": "選択したテキストを簡潔な箇条書きにまとめ、最後に具体的なアクション項目を記載してください。",
+      "respectToneStyle": "トーンとスタイルを適用",
+      "respectToneStyleDescription": "入力中のアプリに設定されたトーンとスタイルに合わせます。",
+      "templatesLabel": "テンプレートから始める"
+    },
+    "deleteDialog": {
+      "title": "「{{name}}」を削除しますか？",
+      "description": "このリライトとショートカットが削除されます。"
+    },
+    "toasts": {
+      "created": "リライト「{{name}}」を作成しました",
+      "updated": "リライト「{{name}}」を更新しました",
+      "deleted": "リライト「{{name}}」を削除しました"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} を実行できませんでした",
+      "selectTextFirst": "先にテキストを選択してから、もう一度ショートカットを押してください。",
+      "selectionTooLarge": "選択されたテキストが長すぎます（最大 {{max}} 文字）。",
+      "targetChanged": "書き換えを適用する前にフォーカスまたは選択が変更されました。",
+      "accessibilityUnavailable": "選択テキストを読み取り・置換できるよう、アクセシビリティ権限を許可してください。",
+      "modifiersHeld": "ショートカットキーを離してからリライトを実行してください。",
+      "captureFailed": "このアプリから選択テキストを読み取れませんでした。",
+      "noModel": "リライトを実行するには、設定でディクテーションのクリーンアップモデルを選択してください。",
+      "cleanupOnlyModel": "現在のディクテーションのクリーンアップモデルは、ディクテーションの整形専用です。リライトを実行するには別のモデルを選択してください。",
+      "modelNotDownloaded": "ディクテーションのクリーンアップモデルがダウンロードされていません。リライトを実行するには、設定でダウンロードするか、別のモデルを選択してください。",
+      "workspaceChanged": "完了する前にアカウントまたはワークスペースが切り替わりました。",
+      "failedTitle": "{{name}} に失敗しました",
+      "failedGeneric": "リライトを完了できませんでした。もう一度お試しください。",
+      "replaceFailedTitle": "選択テキストを置換できませんでした",
+      "heldKeys": "キーを離してから「再試行」をクリックして貼り付けてください。",
+      "copiedToClipboard": "書き換えたテキストをクリップボードにコピーしました。",
+      "replaceFailed": "選択範囲に貼り付けられませんでした。以下から結果を確認・コピーできます。",
+      "removeShortcutTitle": "ショートカットを削除できませんでした",
+      "removeShortcutFailed": "ショートカットの削除に失敗しました。もう一度お試しください。",
+      "deleteFailed": "ショートカットを削除できなかったため、このリライトを削除できませんでした。もう一度お試しください。"
+    },
+    "presets": {
+      "polish": {
+        "name": "ブラッシュアップ",
+        "description": "意図を保ちながら、表現を整え、文法・句読点を修正し、冗長な表現を取り除きます。"
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "メモや短い要望を、AIアシスタント向けの構造化された明確なプロンプトに書き換えます。"
+      },
+      "concise": {
+        "name": "簡潔にする",
+        "description": "意味を損なわずに要点だけを残して文章を短くします。"
+      },
+      "fixGrammar": {
+        "name": "文法を修正",
+        "description": "元の表現やトーンを保ったまま、誤字脱字・文法・句読点のみを修正します。"
+      }
+    },
+    "empty": {
+      "title": "リライトはまだありません",
+      "description": "独自の書き換えプロンプトを作成するか、下のテンプレートから始めましょう。"
+    }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "話しながら見せたい箇所をマーク · Enter で送信 · Esc でキャンセル",
+      "notePlaceholder": "スクリーンショットと一緒に送る追加メモを入力…",
+      "muteMic": "マイクをミュート (M)",
+      "unmuteMic": "マイクを開始 (M)",
+      "muted": "ミュート中",
+      "cropRegion": "注釈の周囲を切り抜き (C)",
+      "cropFull": "注釈付きの画面全体 (C)",
+      "toggleNote": "入力メモを追加",
+      "undo": "元に戻す ({{shortcut}})",
+      "clear": "描画を消去",
+      "sending": "送信中…",
+      "sendTo": "{{target}} に送信",
+      "send": "送信",
+      "lastUsedFor": "{{context}} で前回使用: {{target}}",
+      "streamingUnsupported": "ストリーミング専用プロバイダーでは音声入力を利用できません。代わりにメモを入力してください",
+      "cropShort": "切り抜き",
+      "fullShort": "全体",
+      "newChatToggle": "貼り付ける前に新しいチャットを開始 (N)",
+      "newChatShort": "新規チャット",
+      "cancel": "キャンセル (Esc)",
+      "tools": {
+        "circle": "丸 (D)",
+        "box": "四角 (R)",
+        "arrow": "矢印 (A)"
+      },
+      "moreTargets": "その他",
+      "attachHint": "ドラッグして領域を選択 · Enterで添付 · Escでキャンセル",
+      "attach": "添付",
+      "attaching": "添付中…",
+      "attachFullScreen": "画面全体を添付",
+      "annotateToggle": "注釈",
+      "fullScreenAction": "画面全体",
+      "cropRegionAction": "領域を切り抜き",
+      "assistantListening": "聞き取り中…"
+    },
+    "targets": {
+      "previousApp": "直前のアプリ",
+      "previousShort": "直前",
+      "previousSublabel": "直前のアプリ",
+      "previousTerminalSublabel": "直前 · ターミナル",
+      "terminalSublabel": "ターミナル · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Web · {{app}}",
+      "desktopIde": "デスクトップ IDE",
+      "desktopApp": "デスクトップアプリ",
+      "openUrl": "{{url}} を開く",
+      "notRunning": "未起動 · 画像をコピー",
+      "copyOnly": "コピーのみ",
+      "copyShort": "コピー",
+      "copySublabel": "PNG を保存してクリップボードにコピー",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "ターミナル",
+      "fallbackBrowser": "ブラウザ",
+      "assistant": "OpenWhisprアシスタント",
+      "assistantShort": "アシスタント",
+      "assistantSublabel": "内蔵音声アシスタント"
+    },
+    "errors": {
+      "unsupportedPlatform": "画面注釈は Wayland ではまだ利用できません",
+      "sendFailed": "キャプチャを送信できませんでした。もう一度お試しください。"
+    },
+    "notifications": {
+      "copiedTitle": "スクリーンショットをコピーしました",
+      "copiedBody": "{{pasteKey}} を押して、注釈付きスクリーンショットを貼り付けます。",
+      "copiedSavedBody": "{{pasteKey}} を押してスクリーンショットを貼り付けます（{{fileName}} に保存済み）。",
+      "openedTitle": "{{target}} を開きました",
+      "openedBody": "注釈付きスクリーンショットをコピーしました。{{pasteKey}} を押して貼り付けます。",
+      "copiedForTitle": "{{target}} 用にコピーしました",
+      "pasteUnavailableBody": "自動貼り付けは利用できません。{{pasteKey}} を押して手動で貼り付けてください。",
+      "pasteNotReadBody": "{{target}}のチャット入力欄をクリックして{{pasteKey}}を押してください。",
+      "pasteFailedBody": "自動貼り付けに失敗しました。{{pasteKey}} を押してスクリーンショットを貼り付けてください。",
+      "activationFailedBody": "{{target}} に切り替えられませんでした。{{pasteKey}} を押してそこにスクリーンショットを貼り付けてください。",
+      "textCopiedTitle": "メッセージをコピーしました",
+      "textCopiedBody": "任意のアプリで {{pasteKey}} を押してメッセージを貼り付けてください。",
+      "textOpenedBody": "メッセージをクリップボードにコピーしました。{{target}} で {{pasteKey}} を押して貼り付けてください。",
+      "textActivationFailedBody": "{{target}} を最前面に表示できませんでした。そこで {{pasteKey}} を押してメッセージを貼り付けてください。",
+      "textPasteFailedBody": "メッセージはクリップボードにあります。{{pasteKey}} を押して貼り付けてください。"
+    },
+    "assistantDefaultPrompt": "このスクリーンショットを見てください。"
   }
 }

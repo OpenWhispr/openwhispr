@@ -78,6 +78,8 @@
         "providerKeyMissing": "لم يتم تعيين مفتاح API لمزود التفريغ الخاص بك. أضفه في الإعدادات ← تحويل الكلام إلى نص (Speech to Text).",
         "cleanupTruncated": "نفدت مساحة الإخراج لدى نموذج الذكاء الاصطناعي قبل أن يُكمل تنقيح إملائك.",
         "cleanupDuplicated": "كرر تنقيح الذكاء الاصطناعي النص. تم الاحتفاظ بالنص الأصلي.",
+        "cleanupDictionaryLeak": "أدرج تنقيح الذكاء الاصطناعي مصطلحات غير مرتبطة من القاموس. تم الاحتفاظ بالنص الأصلي.",
+        "cleanupUnexpectedSnippet": "أدرج تنقيح الذكاء الاصطناعي محفّز مقتطف غير منطوق. تم الاحتفاظ بالنص الأصلي.",
         "cleanupEmptyReply": "أرجع نموذج الذكاء الاصطناعي ردًا فارغًا بدلًا من الإملاء المنقَّح.",
         "micPermissionDenied": "يُرجى منح إذن الميكروفون في إعدادات النظام ثم المحاولة مرة أخرى.",
         "micNotFound": "لم يتم اكتشاف أي ميكروفون. يُرجى توصيل ميكروفون والمحاولة مرة أخرى.",
@@ -109,8 +111,8 @@
       },
       "pushForceStopped": {
         "title": "لم يتم لصق النص المفرَّغ",
-        "description": "توقف الإملاء بينما كان مفتاح الاختصار لا يزال مضغوطًا، لذلك لم يتم لصق النص. نصك المفرَّغ موجود في الحافظة.",
-        "descriptionClipboardFailed": "توقف الإملاء بينما كان مفتاح الاختصار لا يزال مضغوطًا، لذلك لم يتم لصق النص، ولم يمكن نسخه إلى الحافظة أيضًا."
+        "description": "توقف الإملاء بينما كان الاختصار لا يزال مضغوطًا، لذلك لم يتم لصق النص. نصك المفرَّغ موجود في الحافظة.",
+        "descriptionClipboardFailed": "توقف الإملاء بينما كان الاختصار لا يزال مضغوطًا، لذلك لم يتم لصق النص، ولم يمكن نسخه إلى الحافظة أيضًا."
       },
       "modifiersHeld": {
         "title": "لم يتم لصق النص المفرَّغ",
@@ -360,8 +362,10 @@
         "openai_gpt_4_1_mini": "نموذج GPT-4.1 أصغر",
         "anthropic_claude_fable_5_1": "نموذج رائد من فئة Mythos، بسياق 1M",
         "anthropic_claude_fable_5": "الرائد السابق من فئة Mythos",
-        "anthropic_claude_opus_5_5": "أحدث نموذج Opus للاستنتاج المعقد، سياق 1 مليون",
-        "anthropic_claude_sonnet_5_5": "أحدث Sonnet: سريع وقادر للعمل اليومي، سياق 1 مليون",
+        "anthropic_claude_opus_5_6": "أحدث نموذج Opus للاستنتاج المعقد، سياق 1 مليون",
+        "anthropic_claude_opus_5_5": "نموذج Opus للاستنتاج المعقد، سياق 1 مليون",
+        "anthropic_claude_sonnet_5_6": "أحدث Sonnet: سريع وقادر للعمل اليومي، سياق 1 مليون",
+        "anthropic_claude_sonnet_5_5": "سريع وقادر للعمل اليومي، سياق 1 مليون",
         "anthropic_claude_haiku_5_5": "أسرع نموذج Claude وأقلّه تكلفة، سياق 1 مليون",
         "anthropic_claude_sonnet_5": "نموذج مساعد سريع وقادر بتكلفة أقل",
         "anthropic_claude_sonnet_4_6": "أداء متوازن",
@@ -2287,7 +2291,9 @@
       "transferDone_two": "تمت إعادة تعيين المحتوى وصلاحية مسؤول مساحة الفريق إلى {{name}}. تمت إزالة {{count}} من الأعضاء.",
       "transferDone_few": "تمت إعادة تعيين المحتوى وصلاحية مسؤول مساحة الفريق إلى {{name}}. تمت إزالة {{count}} من الأعضاء.",
       "transferDone_many": "تمت إعادة تعيين المحتوى وصلاحية مسؤول مساحة الفريق إلى {{name}}. تمت إزالة {{count}} من الأعضاء.",
-      "transferDone_other": "تمت إعادة تعيين المحتوى وصلاحية مسؤول مساحة الفريق إلى {{name}}. تمت إزالة {{count}} من الأعضاء."
+      "transferDone_other": "تمت إعادة تعيين المحتوى وصلاحية مسؤول مساحة الفريق إلى {{name}}. تمت إزالة {{count}} من الأعضاء.",
+      "wipeDevices": "مسح بيانات OpenWhispr من الأجهزة المعنية",
+      "wipeDevicesHint": "في المرة التالية التي يتصل فيها OpenWhispr على أحد هذه الأجهزة التي تديرها مساحة العمل هذه، سيحذف كل الملاحظات والتسجيلات والإعدادات على ذلك الجهاز، بما في ذلك بيانات الحسابات الأخرى."
     },
     "cancelInvitation": {
       "title": "هل تريد إلغاء الدعوة المرسلة إلى {{email}}؟",
@@ -2373,8 +2379,6 @@
     "exportFailed": "فشل التصدير",
     "editWord": "تعديل {{word}}",
     "noMatches": "لا توجد تطابقات — اضغط على Enter لإضافة \"{{word}}\"",
-    "tabDictionary": "القاموس",
-    "tabSnippets": "المقتطفات",
     "snippets": {
       "title": "المقتطفات",
       "edit": "تعديل {{trigger}}",
@@ -2402,7 +2406,6 @@
       "whenISay": "عندما أقول",
       "insertTextLabel": "أدرج النص",
       "slashHint": "اكتب / لإدراج متغير",
-      "previewLabel": "معاينة مباشرة",
       "variablesCount_zero": "{{count}} متغير",
       "variablesCount_one": "متغير واحد ({{count}})",
       "variablesCount_two": "متغيران ({{count}})",
@@ -2448,7 +2451,12 @@
         "quickLinkPrefix": "اطّلع على هذا:"
       },
       "search": "البحث في المقتطفات",
-      "searchPlaceholder": "ابحث في المقتطفات…"
+      "searchPlaceholder": "ابحث في المقتطفات…",
+      "expandEditor": "توسيع المحرر",
+      "collapseEditor": "تصغير المحرر",
+      "writeTab": "كتابة",
+      "previewTab": "معاينة",
+      "importMenu": "استيراد"
     },
     "emptyTitle": "أضف كلمات إلى قاموسك",
     "emptyDescription": "أضف الكلمات التي يجب أن يكتبها {{agentName}} بشكل صحيح دائمًا: الأسماء، الأدوات، الاختصارات.",
@@ -3115,7 +3123,8 @@
       "delete_skillName": "حذف المهارة",
       "delete_skillStatus": "جارٍ حذف المهارة…",
       "manageFolderName": "إدارة المجلد",
-      "manageFolderStatus": "جارٍ تحديث المجلدات"
+      "manageFolderStatus": "جارٍ تحديث المجلدات",
+      "send_capture_to_appStatus": "جارٍ الإرسال إلى التطبيق…"
     },
     "turn": {
       "reasoning": "الاستدلال",
@@ -3326,7 +3335,8 @@
       "close": "إغلاق",
       "regenerate": "إعادة الإنشاء",
       "readAloud": "قراءة بصوت عالٍ",
-      "stopReading": "إيقاف القراءة"
+      "stopReading": "إيقاف القراءة",
+      "selectScreenRegion": "تحديد منطقة من الشاشة"
     },
     "notices": {
       "nothingHeard": "لم أسمع شيئًا",
@@ -3334,7 +3344,9 @@
       "micUnavailable": "تعذّر فتح الميكروفون",
       "regenerateFailed": "تعذّرت إعادة إنشاء الإجابة",
       "dictationActive": "الإملاء يستخدم الميكروفون",
-      "answerAgain": "أجب عن هذا السؤال مرة أخرى"
+      "answerAgain": "أجب عن هذا السؤال مرة أخرى",
+      "screenRecordingRequired": "اسمح بتسجيل الشاشة لتحديد منطقة من الشاشة",
+      "screenRecordingRelaunch": "أعد تشغيل OpenWhispr لتفعيل تحديد الشاشة"
     },
     "composer": {
       "placeholder": "أملِ سؤالك أو اكتبه…",
@@ -3458,7 +3470,16 @@
         "micLost": "انقطع الميكروفون"
       }
     },
-    "backToLatest": "العودة إلى الأحدث"
+    "backToLatest": "العودة إلى الأحدث",
+    "attachedScreen": {
+      "region": "منطقة الشاشة",
+      "fullScreen": "ملء الشاشة",
+      "cleanCrop": "اقتصاص نظيف",
+      "annotated": "مُعلَّم",
+      "preview": "معاينة لقطة الشاشة المرفقة",
+      "edit": "إعادة تحديد منطقة الشاشة",
+      "remove": "إزالة لقطة الشاشة المرفقة"
+    }
   },
   "noteEditor": {
     "saved": "تم الحفظ",
@@ -3523,21 +3544,21 @@
   "app": {
     "toasts": {
       "hotkeyChanged": {
-        "title": "تم تغيير مفتاح الاختصار",
+        "title": "تم تغيير الاختصار",
         "description": "\"{{original}}\" غير متوفر. يتم استخدام \"{{fallback}}\" بدلًا منه. يمكنك تغيير هذا في الإعدادات."
       },
       "keyListenerBlocked": {
         "title": "تم حظر مستمع المفاتيح"
       },
       "hotkeyUnavailable": {
-        "title": "مفتاح الاختصار غير متوفر",
-        "description": "تعذر تسجيل مفتاح الاختصار المحدد. يرجى اختيار مفتاح مختلف في الإعدادات."
+        "title": "الاختصار غير متوفر",
+        "description": "تعذر تسجيل الاختصار المحدد. يرجى اختيار اختصار مختلف في الإعدادات."
       },
       "addedToDict": "تمت إضافة {{words}} إلى قاموسك",
       "undo": "تراجع",
       "accessibilityMissing": {
         "title": "أذونات تسهيلات الاستخدام مطلوبة",
-        "description": "يحتاج OpenWhispr إلى أذونات تسهيلات الاستخدام لاكتشاف مفتاح الاختصار الخاص بك ولصق النص. يرجى تمكينها في لوحة التحكم."
+        "description": "يحتاج OpenWhispr إلى أذونات تسهيلات الاستخدام لاكتشاف الاختصار الخاص بك ولصق النص. يرجى تمكينها في لوحة التحكم."
       },
       "gpuFallback": {
         "title": "تسريع GPU غير متوفر",
@@ -3551,6 +3572,10 @@
       "cleanupFailed": {
         "title": "فشل التنقيح",
         "description": "تم لصق الإملاء الأصلي دون تنقيح بالذكاء الاصطناعي."
+      },
+      "localDataWiped": {
+        "title": "أزالت مؤسستك بيانات OpenWhispr من هذا الجهاز",
+        "description": "تمت إزالتك من مساحة عمل مؤسستك، لذا حذف OpenWhispr ما كان يحفظه على هذا الجهاز وبدأ من جديد."
       }
     },
     "mic": {
@@ -4126,6 +4151,10 @@
         "title": "لم يتم اكتشاف صوت الاجتماع بعد",
         "description": "لم يلتقط الصوت حتى الآن سوى ميكروفونك. هل أنت في مكالمة فيديو؟ تحقق من أن صوت الاجتماع يُشغَّل على هذا الكمبيوتر وأنه غير مكتوم. هل تسجّل اجتماعًا حضوريًا؟ يمكنك تجاهل هذا — فالميكروفون يلتقط صوت الغرفة."
       },
+      "localTranscriptionLagging": {
+        "title": "التفريغ المحلي يتأخر عن الوقت الفعلي",
+        "description": "لا يزال يتم تسجيل الصوت وتفريغه على أجزاء، ولكن قد تظهر السطور المباشرة متأخرة. إذا استمر ذلك، اختر نموذجًا محليًا أسرع من الإعدادات لتسجيلك التالي."
+      },
       "micInput2": {
         "title": "قد يكون الميكروفون على المدخل 2",
         "description": "المدخل 1 صامت بينما يلتقط المدخل 2 كلامًا. هل تريد تحويل تسجيل الملاحظات إلى المدخل 2؟",
@@ -4371,28 +4400,6 @@
       "emptyEditorDescription": "اختر قالبًا من القائمة أو أنشئ قالبًا جديدًا",
       "outputHint": "يؤدي تطبيق قالب إلى إنشاء ملخص بالذكاء الاصطناعي أو استبداله باستخدام ملاحظاتك ونص التسجيل."
     },
-    "onboarding": {
-      "llm": {
-        "title": "تكوين نموذج ذكاء اصطناعي",
-        "description": "تستخدم الإجراءات الذكاء الاصطناعي لتحويل ملاحظاتك. قم بإعداد نموذج لغة للبدء.",
-        "configured": "تم تكوين نموذج الذكاء الاصطناعي"
-      },
-      "templates": {
-        "title": "القوالب والإجراءات",
-        "description": "تحدد القوالب شكل ملخصك بالذكاء الاصطناعي، من ملاحظات الاجتماعات المفصّلة إلى أقسام تحددها بنفسك. وتعمل الإجراءات على ملاحظة، مثل كتابة مسودة بريد متابعة في الدردشة.",
-        "builtInLabel": "قوالبك",
-        "createTitle": "أنشئ قالبك الخاص",
-        "createDescription": "صِف الملخص الذي تريده. يمكنك إضافة أقسام ومزيد من القوالب والإجراءات لاحقًا.",
-        "created": "تم الإنشاء!"
-      },
-      "getStarted": "البدء",
-      "systemAudio": {
-        "title": "صوت النظام",
-        "description": "التقط الصوت من الاجتماعات والتطبيقات الأخرى إلى جانب الميكروفون الخاص بك.",
-        "grant": "منح الإذن",
-        "enabled": "مُمكّن"
-      }
-    },
     "realtimeBanner": {
       "message": "التفريغ في الوقت الفعلي متاح في خطة Pro",
       "upgrade": "ترقية"
@@ -4434,14 +4441,14 @@
       },
       "pill": {
         "identifying": "التعرف على المتحدثين",
-        "notLabeled": "متحدثون غير مُسمّين",
         "finalizing": "جاري إنهاء تحديد المتحدثين…",
         "justYou": "أنت فقط",
         "assumedHint": "بافتراض 2 — قم بالتعديل إذا كان هناك المزيد",
         "assumedHintAuto": "بافتراض 2 — يُكتشف الآخرون تلقائيًا",
         "speakersLabel": "المتحدثون",
-        "labelToggle": "تسمية المتحدثين",
-        "toggleAria": "تبديل تحديد المتحدثين لهذا التسجيل",
+        "sharedMic": "ميكروفون مشترك",
+        "sharedMicAria": "تحديد عدة متحدثين يتشاركون الميكروفون لهذا التسجيل",
+        "sharedMicTooltip": "لشخصين أو أكثر في الغرفة نفسها: يفصل أصواتهم بعد إيقاف التسجيل",
         "incAria": "زيادة عدد المتحدثين المتوقع",
         "decAria": "تقليل عدد المتحدثين المتوقع"
       },
@@ -4522,6 +4529,16 @@
       "invite": "دعوة",
       "author": {
         "you": "أنت"
+      },
+      "emptyShowcase": {
+        "heading": "ما يمكنك فعله مع كل ملاحظة",
+        "customize": "تخصيص",
+        "templatesDescription": "حدّد طريقة تلخيص الذكاء الاصطناعي لملاحظاتك — اختر قالبًا جاهزًا أو أنشئ أقسامك الخاصة.",
+        "browseTemplates": "تصفح القوالب",
+        "actionsDescription": "شغّل إجراءات بنقرة واحدة على أي ملاحظة لصياغة رسائل المتابعة أو استخراج المهام أو اختصار الملخص.",
+        "browseActions": "تصفح الإجراءات",
+        "newTemplate": "جديد",
+        "newAction": "جديد"
       }
     },
     "assistantUndo": {
@@ -4891,7 +4908,7 @@
     "permissions": {
       "title": "الأذونات",
       "microphoneTitle": "الميكروفون",
-      "microphoneDescription": "يحول كلامك إلى نص. لا يتم تسجيل أي شيء حتى تضغط على اختصار لوحة المفاتيح الخاص بك.",
+      "microphoneDescription": "يحول كلامك إلى نص. لا يتم تسجيل أي شيء حتى تضغط على الاختصار الخاص بك.",
       "grant": "منح",
       "grantAccess": "منح الوصول",
       "accessibilityTitle": "تسهيلات الاستخدام",
@@ -4914,14 +4931,14 @@
     "activation": {
       "title": "إعداد الإملاء",
       "description": "قم بتكوين كيفية تشغيل الإملاء",
-      "hotkey": "اختصار لوحة المفاتيح",
+      "hotkey": "الاختصار",
       "mode": "الوضع",
       "tapDescription": "اضغط للبدء/الإيقاف",
       "holdDescription": "استمر في الضغط أثناء التحدث",
       "test": "اختبار",
       "hotkeyToStartStop": "{{hotkey}} للبدء/الإيقاف",
       "holdHotkey": "اضغط باستمرار على {{hotkey}}",
-      "textareaPlaceholder": "انقر هنا واستخدم اختصار لوحة المفاتيح الخاص بك للإملاء..."
+      "textareaPlaceholder": "انقر هنا واستخدم الاختصار الخاص بك للإملاء..."
     },
     "connectivity": {
       "title": "لا يمكننا الوصول إلى OpenWhispr Cloud من هذه الشبكة",
@@ -6041,11 +6058,11 @@
         "standard": "التنقيح القياسي للإملاء",
         "included": "مضمّن في نموذج الإملاء. لا تحتاج إلى نموذج تنقيح منفصل.",
         "advanced": "التنقيح المتقدم",
-        "summary": "المزوّد المحفوظ للتعليمات المخصصة والنبرة والأسلوب",
-        "advancedHelp": "يتولى AssemblyAI التنقيح القياسي. اختر المزوّد الذي يستخدمه OpenWhispr عندما تتطلب تعليماتك المخصصة أو النبرة والأسلوب تنقيحًا إضافيًا.",
+        "summary": "المزوّد المحفوظ للتعليمات المخصصة والنبرة والأسلوب وإعادة الصياغة",
+        "advancedHelp": "يتولى AssemblyAI التنقيح القياسي. اختر المزوّد الذي يستخدمه OpenWhispr عندما تتطلب تعليماتك المخصصة أو النبرة والأسلوب أو إعادة الصياغة نموذج تنقيح منفصلًا.",
         "saved": "محفوظ",
         "modelNeeded": "يلزم نموذج تنقيح محلي",
-        "modelHelp": "اختر نموذج تنقيح محليًا ونزّله لتطبيق النبرة أو التعليمات المخصصة. يتولى AssemblyAI التنقيح القياسي."
+        "modelHelp": "اختر نموذج تنقيح محليًا ونزّله لتطبيق النبرة أو التعليمات المخصصة أو إعادة الصياغة. يتولى AssemblyAI التنقيح القياسي."
       },
       "enableTextCleanup": "تمكين تنظيف النص",
       "enableTextCleanupDescription": "استخدم الذكاء الاصطناعي لإزالة كلمات الحشو، وإصلاح القواعد، وتنسيق علامات الترقيم",
@@ -6162,22 +6179,18 @@
       "appearance": {
         "auto": "تلقائي",
         "dark": "داكن",
-        "description": "تحكم في مظهر OpenWhispr",
         "light": "فاتح",
         "theme": "السمة",
-        "themeDescription": "اختر المظهر الفاتح أو الداكن أو مطابقة إعدادات النظام",
-        "title": "المظهر"
+        "themeDescription": "اختر المظهر الفاتح أو الداكن أو مطابقة إعدادات النظام"
       },
       "floatingIcon": {
-        "autoHide": "إخفاء تلقائي عند الخمول",
-        "autoHideDescription": "إبقاء الرمز مخفيًا حتى تبدأ في الإملاء",
-        "startPosition": "موضع البدء",
-        "startPositionDescription": "مكان ظهور لوحة مسجل الصوت على الشاشة",
+        "autoHide": "إخفاء لوحة الإملاء تلقائيًا",
+        "autoHideDescription": "إبقاء لوحة الإملاء مخفية حتى تبدأ الإملاء",
+        "startPosition": "موضع لوحة الإملاء",
+        "startPositionDescription": "المكان الذي تظهر فيه لوحة الإملاء على الشاشة",
         "bottomRight": "أسفل اليمين",
         "center": "أسفل الوسط",
-        "bottomLeft": "أسفل اليسار",
-        "description": "التحكم في وقت ظهور رمز الإملاء على شاشتك",
-        "title": "الرمز العائم"
+        "bottomLeft": "أسفل اليسار"
       },
       "hotkey": {
         "activationMode": "وضع التنشيط",
@@ -6186,7 +6199,7 @@
         "gnomeHoldSetupDescription": "مع الوصول إلى أجهزة إدخال لوحة المفاتيح، يتوقف التسجيل أيًّا كان المفتاح الذي تحرّره أولًا.",
         "description": "مجموعة المفاتيح التي تبدأ وتوقف الإملاء الصوتي",
         "resetToDefault": "إعادة التعيين إلى {{hotkey}}",
-        "title": "مفتاح اختصار الإملاء",
+        "title": "اختصار الإملاء",
         "linuxPttPermissionTitle": "يتطلب وضع «اضغط مع الاستمرار للتحدث» إعدادًا إضافيًا",
         "linuxPttPermissionDescription": "شغّل هذا الأمر، ثم سجّل الخروج من حساب مستخدم Linux الخاص بك وسجّل الدخول مجددًا: sudo usermod -aG input $USER",
         "linuxPttSetupTitle": "يتطلب وضع «اضغط مع الاستمرار للتحدث» إعدادًا",
@@ -6200,43 +6213,36 @@
         "waylandInputGroupOption": "أو امنح صلاحية الوصول إلى أجهزة إدخال لوحة المفاتيح لكي تعمل اختصارات الضغط والضغط المطوّل في OpenWhispr مباشرةً (سجّل الخروج ثم ادخل مجددًا بعد التنفيذ):"
       },
       "meetingHotkey": {
-        "title": "مفتاح اختصار وضع الاجتماع",
+        "title": "اختصار وضع الاجتماع",
         "description": "ابدأ وضع الاجتماع وقم بتثبيت اللوحة على جانب الشاشة",
-        "layoutLabel": "عند تشغيله بواسطة مفتاح الاختصار، افتح في:",
+        "layoutLabel": "عند تشغيله بواسطة الاختصار، افتح في:",
         "layoutFullWidth": "عرض كامل",
         "layoutSidePanel": "لوحة جانبية"
       },
       "voiceAgentHotkey": {
-        "title": "مفتاح اختصار المساعد الصوتي",
+        "title": "اختصار المساعد الصوتي",
         "description": "انطق طلبًا وسيجيب المساعد في نافذته الخاصة مستخدمًا ملاحظاتك وتقويمك وأدوات الويب. يُرسل النص الذي تحدده مسبقًا معه كسياق."
-      },
-      "microphone": {
-        "description": "حدد جهاز الإدخال الذي تريد استخدامه للإملاء",
-        "title": "الميكروفون"
       },
       "soundEffects": {
         "dictationSounds": "أصوات الإملاء",
         "dictationSoundsDescription": "تشغيل نغمة عند بدء التسجيل وإيقافه",
         "pauseMedia": "إيقاف مؤقت للوسائط",
-        "pauseMediaDescription": "إيقاف الموسيقى مؤقتًا تلقائيًا عند بدء الإملاء",
-        "title": "المؤثرات الصوتية"
+        "pauseMediaDescription": "إيقاف الموسيقى مؤقتًا تلقائيًا عند بدء الإملاء"
       },
       "notifications": {
         "title": "الإشعارات",
         "description": "تحكم في الإشعارات التي يمكن لـ OpenWhispr إظهارها",
-        "disableAll": "تعطيل جميع الإشعارات",
-        "disableAllDescription": "كتم كل شيء باستثناء رسائل الخطأ",
         "meetingDetection": "اكتشاف الاجتماع",
         "meetingDetectionDescription": "إعلام عند اكتشاف اجتماع حتى تتمكن من بدء التسجيل",
         "ignoredApps": "التطبيقات المتجاهلة",
-        "ignoredAppsDescription": "لا يعرض اكتشاف الاجتماعات تنبيهًا عندما تستخدم هذه التطبيقات الميكروفون",
         "stopIgnoringApp": "إيقاف التجاهل",
         "calendarReminders": "تذكيرات التقويم",
-        "calendarRemindersDescription": "إعلام عند اقتراب موعد بدء اجتماع مجدول"
+        "calendarRemindersDescription": "إعلام عند اقتراب موعد بدء اجتماع مجدول",
+        "allowAll": "السماح بالإشعارات",
+        "allowAllDescription": "عرض إشعارات سطح المكتب للاجتماعات وتذكيرات التقويم",
+        "allowAllMutedDescription": "تم كتم جميع الإشعارات باستثناء الأخطاء الحرجة"
       },
       "clipboard": {
-        "title": "الحافظة",
-        "autoPaste": "لصق تلقائي",
         "autoPasteDescription": "لصق النص المفرَّغ تلقائيًا في التطبيق النشط عند انتهاء الإملاء",
         "keepInClipboard": "الاحتفاظ بالنص المفرَّغ في الحافظة",
         "keepInClipboardDescription": "احتفظ بالنص المُملى في الحافظة حتى تتمكن من لصقه يدويًا إذا لزم الأمر"
@@ -6244,8 +6250,6 @@
       "startup": {
         "launchAtLogin": "بدء التشغيل عند تسجيل الدخول",
         "launchAtLoginDescription": "تشغيل OpenWhispr في الخلفية عند تسجيل الدخول",
-        "title": "بدء التشغيل",
-        "description": "تحكم في كيفية تصرف OpenWhispr عند تشغيله",
         "startMinimized": "البدء مصغرًا",
         "startMinimizedDescription": "التشغيل دون إظهار نافذة لوحة التحكم",
         "needsApproval": {
@@ -6394,8 +6398,79 @@
         "stagedBeforePolicy": "تم تجهيز تحديث قبل تطبيق هذه السياسة وقد يُثبَّت عند إغلاق التطبيق. تواصل مع قسم تقنية المعلومات قبل الإغلاق أو إعادة التشغيل."
       },
       "translationHotkey": {
-        "title": "مفتاح اختصار الترجمة",
+        "title": "اختصار الترجمة",
         "description": "قم بالإملاء بأي لغة — يخرج النص الملصق مترجمًا"
+      },
+      "transformHotkeys": {
+        "title": "اختصارات إعادة الصياغة",
+        "description": "الاختصارات النشطة المعيّنة لإعادة الصياغة.",
+        "manage": "الإدارة في إعادة الصياغة"
+      },
+      "app": {
+        "title": "المظهر وبدء التشغيل",
+        "description": "السمة، لغة الواجهة، وسلوك تشغيل OpenWhispr"
+      },
+      "dictation": {
+        "title": "الإملاء",
+        "description": "اللغة المنطوقة، طريقة إدراج النص، ولوحة الإملاء",
+        "afterDictation": "بعد الإملاء",
+        "modePaste": "لصق عند المؤشر",
+        "modeCopy": "نسخ إلى الحافظة",
+        "modeHistory": "السجل فقط",
+        "afterDictationCopyDescription": "نسخ النص المفرَّغ إلى الحافظة للصقه يدويًا",
+        "afterDictationHistoryDescription": "الحفظ في سجل الإملاء دون اللصق أو تغيير الحافظة",
+        "fixInPermissions": "الإصلاح في الأذونات",
+        "openPermissions": "فتح الأذونات",
+        "openDictionary": "فتح القاموس",
+        "autoLearnRequiresPaste": "يعمل فقط عند ضبط «بعد الإملاء» على «لصق عند المؤشر».",
+        "pasteNeedsAccessibility": "يلزم إذن إمكانية الوصول لتفعيل اللصق التلقائي.",
+        "pasteNeedsWtype": "يتطلب اللصق التلقائي في بيئة Wayland هذه تثبيت wtype.",
+        "pasteNeedsWlCopy": "يتطلب اللصق التلقائي في بيئة Wayland هذه تثبيت wl-clipboard (wl-copy).",
+        "pasteNeedsWayland": "يتطلب اللصق التلقائي على Wayland إعدادًا إضافيًا.",
+        "pasteNeedsNixOs": "يتطلب اللصق التلقائي على NixOS إعداد ydotool و/dev/uinput.",
+        "pasteNeedsX11": "يتطلب اللصق التلقائي على Linux تثبيت xdotool.",
+        "historyDisabledWarning": "الاحتفاظ بالبيانات متوقف، لذا لن يتم حفظ الإملاءات في السجل.",
+        "historyLockedByOrg": "تم إيقاف سجل الإملاء المحلي بواسطة مؤسستك، لذا لن يتم حفظ الإملاءات.",
+        "openPrivacyData": "فتح الخصوصية والبيانات"
+      },
+      "audio": {
+        "title": "الصوت",
+        "description": "الميكروفون، نغمات الإملاء، والتحكم في تشغيل الوسائط"
+      },
+      "annotateHotkey": {
+        "title": "اختصار التعليق على الشاشة",
+        "description": "ضع دائرة حول أي شيء على الشاشة أثناء التحدث وأرسل اللقطة المعلَّمة مباشرةً إلى وكيل الذكاء الاصطناعي لديك",
+        "enableLabel": "تفعيل التعليق على الشاشة",
+        "enableDescription": "جمِّد الشاشة بمفتاح الاختصار، وضع دوائر حول عناصر الواجهة أثناء الإملاء، وأرسلها مباشرةً إلى Claude أو ChatGPT أو Gemini أو Antigravity أو Cursor أو Grok",
+        "policyBlocked": "تم تعطيل التعليق التوضيحي على الشاشة بموجب سياسة مؤسستك.",
+        "permissionTitle": "مطلوب إذن تسجيل الشاشة",
+        "permissionDescription": "امنح إذن تسجيل الشاشة من إعدادات النظام ليتمكن OpenWhispr من التقاط الشاشة التي تعلّق عليها.",
+        "permissionRelaunch": "تم منح الإذن — أعد تشغيل OpenWhispr ليطبّق macOS إذن تسجيل الشاشة.",
+        "permissionButton": "منح الإذن",
+        "advancedOptions": "خيارات متقدمة",
+        "defaultTargetLabel": "وكيل الذكاء الاصطناعي الافتراضي:",
+        "targetLastUsed": "آخر وكيل مستخدَم",
+        "targetPrevious": "التطبيق السابق",
+        "targetClipboard": "نسخ فقط",
+        "cropModeLabel": "تأطير التصدير:",
+        "cropModeFull": "الشاشة كاملة",
+        "cropModeRegion": "اقتصاص حول التعليقات التوضيحية",
+        "autoSubmitLabel": "إرسال تلقائي بعد اللصق",
+        "autoSubmitDescription": "الضغط على Enter تلقائيًا بعد لصق لقطة الشاشة والنص المفرَّغ في وكيلك",
+        "newChatLabel": "بدء محادثة جديدة",
+        "newChatDescription": "افتح محادثة جديدة قبل اللصق في التطبيقات المدعومة (Claude Desktop، ChatGPT Desktop)",
+        "saveCapturesLabel": "حفظ اللقطات لوكلاء الذكاء الاصطناعي",
+        "saveCapturesDescription": "الاحتفاظ محليًا بلقطات الشاشة المعلَّمة والأصلية بدقتها الكاملة ليتمكن الوكلاء من فحصها وتكبيرها عبر جسر OpenWhispr CLI",
+        "retentionLabel": "الاحتفاظ باللقطات المحفوظة:",
+        "retention7Days": "7 أيام",
+        "retention30Days": "30 يومًا",
+        "retention90Days": "90 يومًا",
+        "retentionManual": "حتى حذفها",
+        "savedCount": "المحفوظة محليًا: {{count}}",
+        "deleteAllCaptures": "حذف كل اللقطات",
+        "deleteAllConfirmTitle": "هل تريد حذف كل اللقطات المحفوظة؟",
+        "deleteAllConfirmDescription": "ستُحذف كل لقطات الشاشة المحفوظة من هذا الجهاز. لا يمكن التراجع عن هذا الإجراء.",
+        "deleteAllFailed": "تعذّر حذف اللقطات المحفوظة"
       }
     },
     "permissions": {
@@ -6481,7 +6556,8 @@
       "insightsSyncRequiresHistory": "فعّل الاحتفاظ بالبيانات لتسجيل الإحصاءات قبل مزامنتها عبر أجهزتك.",
       "leaderboardDescription": "اعرض اسمك وبريدك الإلكتروني ونشاطك على لوائح المتصدرين المؤهلة لمساحة العمل ونطاق العمل. تبقى النصوص المفرَّغة خاصة.",
       "leaderboardRequiresAccount": "سجّل الدخول لإدارة المشاركة في لوائح المتصدرين.",
-      "leaderboardRequiresHistory": "فعّل الاحتفاظ بالبيانات قبل الانضمام إلى لوائح المتصدرين."
+      "leaderboardRequiresHistory": "فعّل الاحتفاظ بالبيانات قبل الانضمام إلى لوائح المتصدرين.",
+      "audioRetentionDuration": "الاحتفاظ بالصوت لمدة"
     },
     "prompts": {
       "description": "عرض وتخصيص واختبار موجه النظام الموحد الذي يشغل تنظيف النص واكتشاف التعليمات",
@@ -7141,17 +7217,22 @@
       }
     },
     "language": {
-      "sectionTitle": "اللغة",
-      "sectionDescription": "تعيين لغات الواجهة والتفريغ الصوتي بشكل مستقل",
       "uiLabel": "لغة الواجهة",
       "uiDescription": "اختر اللغة المستخدمة في واجهة OpenWhispr",
       "transcriptionLabel": "لغة التفريغ الصوتي",
-      "transcriptionDescription": "اختر اللغة التي تتحدث بها للحصول على تفريغ صوتي أكثر دقة",
+      "transcriptionDescription": "اللغة التي تتحدث بها للإملاء وتسجيل الملاحظات، أو الكشف التلقائي",
+      "englishVariantLabel": "التهجئة الإنجليزية (الإملاء)",
+      "englishVariantDescription": "عند اكتشاف اللغة الإنجليزية، استخدم قواعد الإملاء الإنجليزية البريطانية أو الأمريكية للنصوص المُملاة.",
+      "englishVariantAsTranscribed": "الإبقاء على النص كما تم تفريغه",
+      "englishVariantBritish": "الإنجليزية البريطانية (UK)",
+      "englishVariantAmerican": "الإنجليزية الأمريكية (US)",
       "chineseScriptLabel": "الكتابة الصينية (الإملاء)",
       "chineseScriptDescription": "عند اكتشاف اللغة الصينية، سيتم تحويل النص المُملى إلى أحرف مبسطة أو تقليدية. اللغة الصينية المنطوقة هي نفسها في كلتا الحالتين؛ لا يُرجع Whisper سوى نظام كتابة واحد.",
       "chineseScriptAsTranscribed": "الإبقاء على النص كما تم تفريغه",
       "chineseScriptSimplified": "مبسطة (简体)",
-      "chineseScriptTraditional": "تقليدية (繁體)"
+      "chineseScriptTraditional": "تقليدية (繁體)",
+      "regionalTitle": "التهجئة والكتابة الإقليمية (الإملاء)",
+      "regionalDefault": "الافتراضي (كما تم تفريغه)"
     },
     "noteFiles": {
       "title": "حفظ الملاحظات كملفات",
@@ -7176,6 +7257,142 @@
         "input1": "المدخل 1",
         "input2": "المدخل 2"
       }
+    },
+    "competitorImport": {
+      "title": "الاستيراد من تطبيق آخر",
+      "description": "انقل قاموسك والمقتطفات والقواعد وسجل الإملاء أو الملاحظات عند الانتقال إلى OpenWhispr.",
+      "detectedHeading": "تم اكتشافه على هذا الجهاز",
+      "detectedBadge": "مُكتشف",
+      "quickImport": "استيراد من {{source}}",
+      "autoImport": "استيراد سريع",
+      "chooseFile": "اختر ملفًا",
+      "chooseFolder": "اختر مجلدًا",
+      "chooseFileOrFolder": "اختر ملفًا أو مجلدًا",
+      "tabs": {
+        "dictation": "الإملاء والاختصارات",
+        "notes": "الملاحظات والاجتماعات"
+      },
+      "entities": {
+        "dictionary": "كلمات القاموس",
+        "snippets": "المقتطفات",
+        "transcriptions": "سجل الإملاء",
+        "notes": "الملاحظات والاجتماعات",
+        "appRules": "قواعد التطبيقات",
+        "customTransforms": "التحويلات المخصصة"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "يكتشف flow.sqlite تلقائياً، أو اختر ملف القاموس (.csv) أو المقتطفات (.json) المُصدَّر."
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "يكتشف مجلد Superwhisper تلقائياً (المفردات والاستبدالات والأوضاع والسجل)."
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "يكتشف قواعد VoiceInk المحلية تلقائياً، أو اختر ملفات JSON أو CSV المُصدَّرة."
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "يستورد تلقائياً عبر أداة aqua CLI عند تثبيتها، أو اختر ملفات القاموس والاستبدالات (.json أو .csv)."
+        },
+        "macos-text-replacements": {
+          "name": "استبدالات النص في macOS",
+          "howTo": "يقرأ استبدالات نص لوحة المفاتيح مباشرة، أو استورد ملف .plist مُصدَّراً."
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "استورد قواعد البحث والاستبدال الشاملة (.json) أو النصوص المُفرَّغة (.json، .srt، .vtt، .md)."
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "استورد قائمة الكلمات والعبارات المخصّصة المُصدَّرة (.txt أو .xml)."
+        },
+        "gboard": {
+          "name": "قاموس Gboard الشخصي",
+          "howTo": "استورد PersonalDictionary.zip أو dictionary.txt من إعدادات Gboard."
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "في Notion افتح الإعدادات ثم التصدير بصيغة Markdown وCSV مع الصفحات الفرعية، ثم اختر ملف .zip أو المجلد."
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "انقر على «استيراد سريع» للجلب مباشرة من تطبيق الملاحظات، أو اختر ملفات .md أو .html المُصدَّرة."
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "في Granola افتح الإعدادات ثم الملف الشخصي ثم إنشاء CSV، ثم اختر ملف .csv واحداً أو أكثر."
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "نزّل اجتماعات Fireflies بصيغة .json أو .md أو .docx أو .csv أو .srt (أو أرشيف .zip)."
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "صدّر النصوص من Otter بصيغة .txt أو .docx أو .srt (أو أرشيف .zip) مع أسماء المتحدثين والطوابع الزمنية."
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "صدّر Google Keep عبر Google Takeout، ثم اختر ملف .zip أو مجلد Keep بعد فك الضغط."
+        },
+        "google-docs": {
+          "name": "مستندات Google وMeet",
+          "howTo": "نزّل المستندات أو ملاحظات Gemini بصيغة .md أو .docx (أو أرشيف Drive من Google Takeout)."
+        },
+        "markdown-folder": {
+          "name": "Obsidian / مجلد Markdown",
+          "howTo": "استورد خزنة Obsidian أو تصدير Markdown أو أي مجلد يحتوي على ملفات .md."
+        },
+        "generic": {
+          "name": "CSV أو JSON أو YAML (تطبيقات أخرى)",
+          "howTo": "يعمل مع Willow Voice وRaycast Snippets وEspanso YAML وTextExpander وFathom."
+        }
+      },
+      "preview": {
+        "title": "استيراد من {{source}}",
+        "description": "اختر ما تريد استيراده من {{fileName}}.",
+        "nothingNew": "كل العناصر في هذا التصدير موجودة بالفعل في OpenWhispr.",
+        "selectAtLeastOne": "اختر فئة واحدة على الأقل للاستيراد.",
+        "newCount": "{{count}} جديد",
+        "duplicates": "{{count}} موجود مسبقًا",
+        "overLimit": "{{count}} يتجاوز الحد",
+        "confirm": "استيراد {{count}}",
+        "importing": "جارٍ الاستيراد…",
+        "allOverLimit": "تتجاوز جميع العناصر الجديدة حدود التخزين الحالية.",
+        "warnings_zero": "لم يتم تخطي أي تحذيرات تنسيق ({{count}}).",
+        "warnings_one": "تم تعديل أو تخطي تحذير تنسيق واحد ({{count}}).",
+        "warnings_two": "تم تعديل أو تخطي تحذيرَي تنسيق ({{count}}).",
+        "warnings_few": "تم تعديل أو تخطي {{count}} تحذيرات تنسيق.",
+        "warnings_many": "تم تعديل أو تخطي {{count}} تحذير تنسيق.",
+        "warnings_other": "تم تعديل أو تخطي {{count}} تحذير تنسيق."
+      },
+      "done": {
+        "title": "اكتمل الاستيراد",
+        "summary": "تم الاستيراد: {{items}}.",
+        "nothingAdded": "لم تتم إضافة عناصر جديدة."
+      },
+      "summary": {
+        "dictionary": "القاموس: {{count}}",
+        "snippets": "المقتطفات: {{count}}",
+        "notes": "الملاحظات: {{count}}",
+        "transcriptions": "الإملاءات: {{count}}",
+        "appRules": "القواعد: {{count}}",
+        "customTransforms": "التحويلات: {{count}}"
+      },
+      "error": {
+        "title": "فشل الاستيراد",
+        "EMPTY_FILE": "لم يتم العثور على عناصر قابلة للاستيراد.",
+        "FILE_TOO_LARGE": "الملف أو الأرشيف المحدد كبير جدًا.",
+        "TOO_MANY_FILES": "يحتوي المجلد أو الأرشيف على ملفات كثيرة جدًا.",
+        "UNRECOGNIZED_FORMAT": "لم يتم التعرف على تنسيق الملف للتطبيق المحدد.",
+        "NO_DATA_ROWS": "الملف يحتوي على رؤوس أعمدة فقط دون بيانات.",
+        "ACCOUNT_CHANGED": "تغيّر الحساب النشط قبل اكتمال الاستيراد. يرجى المحاولة مجددًا.",
+        "generic": "تعذّرت قراءة بيانات الاستيراد. تحقق من الأذونات وحاول مرة أخرى.",
+        "ACCESS_DENIED": "لا يملك OpenWhispr إذناً لقراءة هذا التطبيق تلقائياً. امنح الإذن في إعدادات النظام أو اختر ملفاً مُصدَّراً يدوياً.",
+        "LOCAL_HISTORY_DISABLED": "يحتوي هذا التصدير على سجل الإملاء فقط، وهو معطّل حالياً في إعدادات الخصوصية والبيانات."
+      }
     }
   },
   "tray": {
@@ -7197,11 +7414,15 @@
     "learnMore": "معرفة المزيد",
     "sendFeedback": "إرسال ملاحظات...",
     "file": "ملف",
-    "closeWindow": "إغلاق النافذة"
+    "closeWindow": "إغلاق النافذة",
+    "edit": "تحرير",
+    "view": "عرض",
+    "window": "نافذة"
   },
   "window": {
     "voiceRecorderTitle": "مسجل الصوت",
-    "controlPanelTitle": "لوحة التحكم"
+    "controlPanelTitle": "لوحة التحكم",
+    "unavailable": "النافذة غير متاحة"
   },
   "dialog": {
     "openLink": {
@@ -7225,19 +7446,23 @@
       "message": "فشل في بدء تشغيل التطبيق:\n\n{{error}}\n\nيرجى الإبلاغ عن هذه المشكلة."
     },
     "globeHotkey": {
-      "title": "مفتاح اختصار Globe غير متوفر",
-      "message": "لم يتمكن OpenWhispr من تفعيل مفتاح اختصار Globe.",
+      "title": "اختصار Globe غير متوفر",
+      "message": "لم يتمكن OpenWhispr من تفعيل اختصار مفتاح Globe.",
       "details": {
         "unknown": "حدث خطأ غير معروف أثناء بدء مستمع Globe.",
         "fallback": "سيظل اختصار مفتاح Globe معطلًا؛ ستستمر اختصارات لوحة المفاتيح الحالية في العمل.",
         "devHint": "شغّل `npm run compile:globe` وأعد بناء التطبيق لإعادة إنشاء ملف المستمع الثنائي.",
         "reinstallHint": "حاول إعادة تثبيت OpenWhispr أو اتصل بالدعم إذا استمرت المشكلة."
       }
+    },
+    "localDataWipe": {
+      "title": "تعذّر على OpenWhispr إزالة كل بياناته",
+      "message": "طلبت مؤسستك من OpenWhispr إزالة بياناته من هذا الجهاز، وتعذّر حذف بعضها، لذا لن يفتح OpenWhispr. أعد تشغيل الكمبيوتر وافتح OpenWhispr مرة أخرى للمحاولة من جديد. إذا تكرر ذلك، فتواصل مع فريق تقنية المعلومات."
     }
   },
   "hotkey": {
     "errors": {
-      "callbackRequired": "دالة الاستدعاء مطلوبة لإعداد اختصار لوحة المفاتيح",
+      "callbackRequired": "دالة الاستدعاء مطلوبة لإعداد الاختصار",
       "globeOnlyMac": "مفتاح Globe متوفر فقط على نظام macOS.",
       "fnCombinationUnsupported": "يمكن استخدام مفتاح Globe/Fn بمفرده فقط.",
       "mouseButtonOnlyMac": "اختصارات أزرار الماوس مدعومة حاليًا على نظام macOS فقط.",
@@ -7255,8 +7480,11 @@
       "updateFailedCheckFormat": "فشل تحديث الاختصار إلى \"{{hotkey}}\". تأكد من أن التنسيق صالح.",
       "trySuggestions": "جرّب: {{suggestions}}",
       "slotConflict": "هذا الاختصار مستخدم بالفعل لـ {{slot}}.",
-      "cosmicConfigReadOnly": "تعذّر على OpenWhispr حفظ الاختصار في إعدادات COSMIC. تحقّق من إمكانية الكتابة في ~/.config/cosmic."
-    }
+      "cosmicConfigReadOnly": "تعذّر على OpenWhispr حفظ الاختصار في إعدادات COSMIC. تحقّق من إمكانية الكتابة في ~/.config/cosmic.",
+      "updateFailed": "تعذر تحديث الاختصار: {{error}}"
+    },
+    "updated": "تم تحديث الاختصار إلى: {{hotkey}}",
+    "updatedVia": "تم تحديث الاختصار إلى: {{hotkey}} (عبر {{backend}})"
   },
   "systemSettings": {
     "microphone": "يرجى فتح إعدادات النظام لديك لضبط أذونات الميكروفون.",
@@ -7363,7 +7591,8 @@
     "deviceLocalOnly": "يستخدم هذا الجهاز المعالجة المحلية فقط. ميزات السحابة غير متاحة، حتى للحسابات التي سبق تسجيل الدخول إليها.",
     "deviceSignInRequired": "تطلب مؤسستك تسجيل الدخول على هذا الجهاز.",
     "devicePolicyInvalid": "تعذرت قراءة سياسة الجهاز أو أنها غير صالحة. تواصل مع المسؤول. لا يمكن استخدام OpenWhispr حتى تصحيح السياسة.",
-    "deviceWorkspaceUnavailable": "يتطلب هذا الجهاز معالجة محلية، لكن سياسة مساحة عمل الحساب المحفوظ غير متاحة. سجّل الخروج للمتابعة دون هذا الحساب، أو تواصل مع المسؤول."
+    "deviceWorkspaceUnavailable": "يتطلب هذا الجهاز معالجة محلية، لكن سياسة مساحة عمل الحساب المحفوظ غير متاحة. سجّل الخروج للمتابعة دون هذا الحساب، أو تواصل مع المسؤول.",
+    "beta": "تجريبي"
   },
   "streaming": {
     "errors": {
@@ -7379,6 +7608,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "إلغاء تحميل النموذج عند الخمول",
+      "help": "يحرر ذاكرة RAM وذاكرة GPU بعد 15 دقيقة من الخمول حتى تتمكن وحدة GPU في الحاسوب المحمول من السكون. سيكون أول تفريغ بعد التشغيل أو بعد التوقف أبطأ أثناء إعادة تحميل النموذج. ينطبق هذا على جميع الميزات التي تستخدم Whisper المحلي."
+    },
     "modelCard": "بطاقة النموذج",
     "deleteModel": {
       "title": "حذف النموذج",
@@ -7434,6 +7667,14 @@
     },
     "zoom": {
       "premiumNote": "يتطلب English Pro إمكانية الوصول إلى نماذج Zoom Scribe المميزة."
+    },
+    "gemini": {
+      "mode": "وضع الإخراج",
+      "verbatim": "حرفي",
+      "smart": "ذكي",
+      "smartDescription": "يزيل كلمات الحشو ويصحح التعديلات الفورية وينسّق النص مباشرة دون خطوة تنقيح منفصلة. قد يعيد صياغة بعض العبارات أو يحذف أجزاءً مما قلته.",
+      "cleanupTitle": "التنقيح القياسي للإملاء",
+      "cleanupDescription": "يتولاه Gemini Smart. لا يُستخدم نموذج تنقيح منفصل إلا للتعليمات المخصصة أو النبرة والأسلوب أو إعادة الصياغة."
     }
   },
   "cleanupPrompt": "التنظيف",
@@ -7527,7 +7768,7 @@
     "fnCaptureHint": "اضغط على مفتاح للدمج، أو حرره لمفتاح Globe",
     "fnHeldHint": "+ مفتاح أو حرره لمفتاح Globe",
     "globe": "Globe",
-    "hotkeyLabel": "اختصار لوحة المفاتيح",
+    "hotkeyLabel": "الاختصار",
     "keyHint": "+ مفتاح",
     "listening": "جاري الاستماع...",
     "pressAnyKey": "اضغط على أي مفتاح أو Ctrl+Shift+K",
@@ -7569,7 +7810,8 @@
         "60": "دقيقة واحدة",
         "900": "15 دقيقة"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} غير متصل"
   },
   "pasteToolsInfo": {
     "checking": "جاري التحقق من إمكانيات النظام...",
@@ -7635,12 +7877,12 @@
         "description": "مفاتيح API لمساحة العمل"
       },
       "general": {
-        "description": "المظهر والأصوات وبدء التشغيل",
+        "description": "المظهر، الإملاء، الصوت والإشعارات",
         "label": "التفضيلات"
       },
       "hotkeys": {
-        "description": "اختصارات الإملاء والتفعيل",
-        "label": "اختصارات لوحة المفاتيح"
+        "description": "اختصار الإملاء والتفعيل",
+        "label": "الاختصارات"
       },
       "toneStyle": {
         "label": "النبرة والأسلوب",
@@ -7673,7 +7915,6 @@
     "home": "الرئيسية",
     "notes": "الملاحظات",
     "upload": "رفع",
-    "dictionary": "القاموس",
     "referral": "احصل على شهر مجاني",
     "settings": "الإعدادات",
     "getHelp": "المساعدة",
@@ -7699,7 +7940,11 @@
     "chat": "الدردشة",
     "collapse": "طي الشريط الجانبي",
     "expand": "توسيع الشريط الجانبي",
-    "insights": "الإحصاءات"
+    "insights": "الإحصاءات",
+    "dictionary": "القاموس",
+    "snippets": "المقتطفات",
+    "toneStyle": "النبرة والأسلوب",
+    "transforms": "إعادة الصياغة"
   },
   "insights": {
     "title": "الإحصاءات",
@@ -8132,7 +8377,7 @@
       "title": "موجه الترجمة",
       "description": "خصص كيف يترجم النموذج الإملاء الخاص بك"
     },
-    "hotkeyHint": "قم بتعيين الاختصار من خلال الإعدادات ← اختصارات لوحة المفاتيح ← اختصار الترجمة",
+    "hotkeyHint": "قم بتعيين الاختصار من خلال الإعدادات ← الاختصارات ← اختصار الترجمة",
     "targetsLabel": "اللغات المستهدفة",
     "addTarget": "إضافة لغة...",
     "activeTarget": "اللغة المستهدفة النشطة",
@@ -8319,7 +8564,102 @@
       "customPrompt": "أنت تستخدم مطالبة تنظيف مخصصة، لذلك لا تُطبَّق هذه النبرات على إملائك. لكن المساعد والمحادثات لا يزالان يستخدمانها.",
       "turnOnCleanup": "تشغيل تنظيف النص",
       "enabled": "النبرات والأصوات مفعّلة",
-      "enabledDescription": "يستخدم تنظيف النص والمساعد والمحادثات نبرتك لكل نوع من التطبيقات. عند الإيقاف، تُستخدم النبرة القياسية."
+      "enabledDescription": "يستخدم تنظيف النص والمساعد والمحادثات نبرتك لكل نوع من التطبيقات. عند الإيقاف، تُستخدم النبرة القياسية.",
+      "customPromptWithRules": "أنت تستخدم مطالبة تنظيف مخصصة، لذلك لا تُطبَّق نبرات الفئات على إملائك. قواعد التطبيقات والمواقع أدناه لا تزال لها الأولوية."
+    },
+    "rules": {
+      "title": "قواعد التطبيقات والمواقع",
+      "description": "تخصيص أسلوب الكتابة أو اللغة أو الترجمة أو سلوك اللصق لتطبيقات ومواقع محددة.",
+      "addRule": "إضافة قاعدة",
+      "emptyTitle": "لا توجد قواعد للتطبيقات أو المواقع بعد",
+      "emptyDescription": "أضف قاعدة لتطبيقات مثل Cursor أو Terminal، أو مواقع مثل github.com، لتخصيص الأسلوب أو تخطي التنظيف أو تغيير التسليم.",
+      "saved": "تم حفظ القاعدة",
+      "deleted": "تم حذف القاعدة",
+      "toggleRule": "تبديل القاعدة لـ {{name}}",
+      "kind": {
+        "app": "تطبيق",
+        "site": "موقع"
+      },
+      "summary": {
+        "customStyle": "أسلوب مخصص",
+        "raw": "نص خام (بدون تنظيف)",
+        "defaultStyle": "نبرة الفئة",
+        "translationOff": "الترجمة متوقفة",
+        "translateTo": "الترجمة إلى {{language}}",
+        "copyOnly": "نسخ فقط",
+        "autoPaste": "لصق تلقائي",
+        "keepInClipboard": "الاحتفاظ في الحافظة",
+        "autoLanguage": "كشف تلقائي"
+      },
+      "styleModes": {
+        "inherit": "افتراضي",
+        "inheritSub": "الفئة",
+        "preset": "معد مسبقاً",
+        "presetSub": "نبرة",
+        "custom": "مخصص",
+        "customSub": "ملاحظة أسلوب",
+        "raw": "خام",
+        "rawSub": "بدون تنظيف"
+      },
+      "examples": {
+        "technical": "تقني",
+        "bullets": "نقاط",
+        "concise": "موجز"
+      },
+      "overrides": {
+        "title": "تجاوزات إضافية",
+        "summary": "اللغة والترجمة واللصق",
+        "language": "اللغة",
+        "translation": "الترجمة",
+        "delivery": "التسليم",
+        "deliveryDefault": "افتراضي",
+        "deliveryPaste": "لصق",
+        "deliveryCopyOnly": "نسخ فقط",
+        "keepInClipboard": "الاحتفاظ بالنص في الحافظة بعد اللصق",
+        "globalDefault": "الافتراضي العام",
+        "forceOff": "إيقاف إجباري",
+        "translationRunsOn": "تُنفَّذ الترجمة عبر: {{provider}}",
+        "translationUnavailable": "الترجمة غير معدّة، لذلك يبقى الإملاء هنا بلغته الأصلية. أعدّها من الإعدادات ← نماذج الذكاء الاصطناعي ← الترجمة."
+      },
+      "dialog": {
+        "addTitle": "إضافة قاعدة",
+        "editTitle": "تعديل القاعدة",
+        "subtitle": "خصص أسلوب الكتابة والسلوك لتطبيق أو موقع محدد.",
+        "targetLabel": "التطبيق أو الموقع",
+        "targetPlaceholder": "ابحث عن تطبيق أو أدخل موقعاً (مثل github.com)",
+        "clearTarget": "مسح الاختيار",
+        "websites": "المواقع",
+        "installed": "مثبت",
+        "matchWebsite": "مطابقة الموقع {{host}}",
+        "matchCustomApp": "مطابقة التطبيق \"{{name}}\"",
+        "websiteHint": "يطابق علامات تبويب المتصفح حسب النطاق على macOS وWindows وحسب عنوان الموقع على Linux.",
+        "writingStyle": "أسلوب الكتابة",
+        "customPlaceholder": "صف كيف يجب أن ينسق التنظيف النص هنا (يُطبّق فوق التنظيف القياسي)...",
+        "examplesLabel": "أمثلة:",
+        "rawDescription": "يتخطى تنظيف النص ويسلم النص المنطوق حرفياً.",
+        "saveRule": "حفظ القاعدة",
+        "duplicateTarget": "توجد بالفعل قاعدة لـ {{name}}.",
+        "cleanupOffHint": "تنظيف النص متوقف حالياً — ستعمل الأساليب المعدة مسبقاً والمخصصة عند تشغيله. تجاوزات اللغة والترجمة والتسليم لا تزال فعالة.",
+        "customEmptyHint": "أضف ملاحظة أسلوب أو انتقل إلى افتراضي لحفظ التجاوزات فقط.",
+        "inheritNeedsOverrideHint": "اختر أسلوباً أو أضف تجاوزاً أدناه لحفظ هذه القاعدة.",
+        "targetNeededHint": "اختر تطبيقاً أو موقعاً لحفظ هذه القاعدة.",
+        "customNeededHint": "صف أسلوباً لحفظ هذه القاعدة.",
+        "discardTitle": "لديك تغييرات غير محفوظة",
+        "discardDescription": "فتح القاعدة الموجودة يتجاهل ما أدخلته هنا.",
+        "discard": "تجاهل",
+        "keepEditing": "متابعة التعديل"
+      },
+      "edit": "تعديل",
+      "undo": "تراجع",
+      "limitReached": "تم بلوغ الحد الأقصى البالغ {{max}} قاعدة. احذف قاعدة حالية لإضافة أخرى.",
+      "examplePrompts": {
+        "technical": "اكتب نصاً تقنياً موجزاً. حافظ على معرفات الكود ومسارات الملفات وخيارات سطر الأوامر كما هي حرفياً.",
+        "bullets": "نسّق النص كنقاط Markdown مرتبة، مع إبقاء كل نقطة قصيرة وقابلة للتنفيذ.",
+        "concise": "مختصر ومباشر، دون حشو أو مجاملات زائدة."
+      },
+      "cleanupOff": "تنظيف النص متوقف، لذلك لا تُطبَّق أساليب الكتابة في قواعدك. أما اللغة والترجمة والتسليم فلا تزال تُطبَّق.",
+      "customPrompt": "القواعد التي لها أسلوب كتابة تستخدمه بدلاً من مطالبة التنظيف المخصصة لديك.",
+      "customStyleLimited": "قد تتجاهل نماذج تنظيف النص المحلية الأساليب المخصصة. استخدم نبرة معدة مسبقاً أو اختر نموذج تنظيف سحابياً."
     }
   },
   "productHelp": {
@@ -8428,5 +8768,290 @@
     "unavailable": "تعذر التحقق من الرابط. حاول مجددًا أو امسح الحقل للمتابعة.",
     "privacy": "روابط منشئي المحتوى غير متاحة مع إعدادات التتبع الحالية. امسح الحقل للمتابعة.",
     "review": "تم حفظ رابطك للمراجعة."
+  },
+  "wrapped": {
+    "dialogTitle": "ملخص OpenWhispr لعام 2026",
+    "dialogDescription": "ملخصك السنوي من OpenWhispr.",
+    "headerLabel": "ملخص OpenWhispr",
+    "drumroll": "لحظة ترقّب...",
+    "banner": {
+      "badge": "ملخص 2026",
+      "title": "ملخص OpenWhispr لعام 2026 جاهز",
+      "cta": "افتح ملخص 2026"
+    },
+    "actions": {
+      "start": "افتح",
+      "next": "التالي",
+      "back": "رجوع",
+      "previous": "الشريحة السابقة",
+      "revealAnswer": "اكشف الإجابة",
+      "replay": "إعادة",
+      "copyImage": "نسخ الصورة",
+      "savePng": "حفظ PNG",
+      "goToSlide": "الانتقال إلى الشريحة {{number}}"
+    },
+    "shareStatus": {
+      "copied": "تم النسخ إلى الحافظة",
+      "saved": "تم حفظ PNG",
+      "failed": "تعذّرت مشاركة الصورة"
+    },
+    "guesses": {
+      "sourdough": "\"خبز العجين المخمّر\"",
+      "circleBack": "\"نعود لاحقاً\"",
+      "synergy": "\"تآزر\"",
+      "literally": "\"حرفياً\"",
+      "perMyLastEmail": "\"حسب رسالتي\"",
+      "touchBase": "\"مزامنة سريعة\""
+    },
+    "slides": {
+      "cover": {
+        "eyebrow": "ملخص عام 2026",
+        "question": "ملخصك لعام\n2026.",
+        "sub": "قمنا بتحليل كل ما أمليته هذا العام."
+      },
+      "topWord": {
+        "eyebrow": "السؤال 01",
+        "question": "ما هي أكثر كلمة أمليتها في عام 2026؟",
+        "serverResultLabel": "نتيجة الخادم",
+        "guessLabel": "تخمين عشوائي (خطأ أيضاً)",
+        "unknownValue": "?????",
+        "takeGuess": "خمّن عشوائياً",
+        "guessAgain": "خمّن مجدداً",
+        "answerHeadline": "بصراحة، لا نملك\nأي فكرة.",
+        "sub": "نحن لا نقرأ نصوصك. ربما قضيت عام 2026 تهمس بكلمة \"خبز العجين المخمّر\" في Slack."
+      },
+      "peakHour": {
+        "eyebrow": "السؤال 02",
+        "question": "ما هي أكثر ساعة إملاء فوضوية لديك؟",
+        "chartLabel": "سجل التتبّع الإعلاني",
+        "answerHeadline": "3:14 فجراً؟ ظهراً؟\nليس من شأننا.",
+        "sub": "نحن لا نرسم ملفاً لأفكارك الليلية العبقرية ولا لرسالة Slack التي حذفتها قبل الإرسال."
+      },
+      "aura": {
+        "eyebrow": "السؤال 03",
+        "question": "ما كانت شخصيتك الصوتية في 2026؟",
+        "badgeStat": "أعلى 0.00%",
+        "answerHeadline": "الشبح.",
+        "sub": "لا ملف شخصية ولا ملفات استهداف إعلاني. بالنسبة للجميع، أنت مجرد شائعة."
+      },
+      "plotTwist": {
+        "eyebrow": "مفاجأة",
+        "question": "لحظة — هل هناك رقم واحد نعرفه حقاً؟",
+        "bigStat": "0 ك.ب",
+        "answerHeadline": "صفر بايت.",
+        "sub": "من صوتك أو نصوصك أو اجتماعاتك تم بيعها أو مشاركتها أو استخدامها لتدريب الذكاء الاصطناعي في 2026."
+      },
+      "summary": {
+        "eyebrow": "ملخصي من OpenWhispr 2026",
+        "question": "لا شيء تراه\nهنا. حرفياً.",
+        "sub": "إملاء صوتي خاص وملاحظات اجتماعات تخصّك وحدك."
+      },
+      "meetingTopic": {
+        "eyebrow": "السؤال 04",
+        "question": "ما أغرب موضوع تحدّثت عنه في اجتماع؟",
+        "decryptCta": "جرّب فك التشفير سحابياً",
+        "accessDenied": "تم رفض الوصول · لك وحدك ({{count}}×)",
+        "answerHeadline": "سرّك في أمان...\nمعك وحدك.",
+        "sub": "تشعبات غير متوقعة أو أحاديث جانبية أو آراء جريئة — نحن لا نقرأ اجتماعاتك، ولا يُخزَّن صوت الاجتماعات أبداً."
+      },
+      "twin": {
+        "eyebrow": "السؤال 05",
+        "question": "من هو توأمك في OpenWhispr لعام 2026؟",
+        "answerHeadline": "حرفياً\nالجميع.",
+        "sub": "نحن لا نعرف شيئاً عن أي منكم — لذا تقنياً، أنت تتطابق بنسبة 100% مع كل مستخدم لـ OpenWhispr على كوكب الأرض.",
+        "youLabel": "أنت",
+        "matchBadge": "تطابق 100%",
+        "rerollCta": "اكتشف توأماً آخر"
+      }
+    },
+    "shareCard": {
+      "badge": "ملخص 2026",
+      "headlineLine1": "ملخصي من OpenWhispr",
+      "headlineLine2": "2026 فارغ تماماً.",
+      "statWordLabel": "أكثر كلمة إملاءً",
+      "statWordValue": "لا نعلم",
+      "statWordSub": "النصوص تبقى خاصة",
+      "statAuraLabel": "هالتك الصوتية 2026",
+      "statAuraValue": "الشبح",
+      "statAuraSub": "أعلى 0.00% خصوصية",
+      "statCloudLabel": "بيانات مُباعة أو مُدرَّبة",
+      "statCloudValue": "0 بايت",
+      "footerLeft": "OpenWhispr · إملاء صوتي وملاحظات خاصة",
+      "statTwinLabel": "توأم OpenWhispr",
+      "statTwinValue": "الجميع",
+      "statTwinSub": "تطابق 100%، بيانات 0%"
+    },
+    "twins": {
+      "everyone": "الجميع",
+      "someoneOnMute": "على الصامت",
+      "strangerInTokyo": "في طوكيو",
+      "yourNeighbor": "جارك",
+      "anotherGhost": "شبح آخر"
+    }
+  },
+  "transforms": {
+    "title": "إعادة الصياغة",
+    "description": "حدّد النص في أي تطبيق واضغط على الاختصار لإعادة صياغته في مكانه بالذكاء الاصطناعي.",
+    "configureModel": "اختر نموذجًا",
+    "usesToneStyle": "يستخدم النبرة والأسلوب",
+    "shortcutLabel": "الاختصار",
+    "noShortcut": "بلا اختصار",
+    "newTransform": "إعادة صياغة جديدة",
+    "newTransformDescription": "أنشئ تعليمات إعادة صياغة قابلة لإعادة الاستخدام وخصص لها اختصارًا.",
+    "editAction": "تعديل {{name}}",
+    "deleteAction": "حذف {{name}}",
+    "limitReached": "وصلت إلى الحد الأقصى وهو {{max}} من عمليات إعادة الصياغة. احذف إحداها لإضافة أخرى.",
+    "waylandBindDescription": "على سطح مكتب Wayland هذا، لا يلتقط OpenWhispr الاختصارات إلا عندما تكون نافذة XWayland في موضع التركيز. لتشغيل إعادة صياغة في أي تطبيق، اربط أمرها في إعدادات مدير النوافذ. ستجد الأمر عند تعديل إعادة الصياغة.",
+    "modelFootnote": "يعمل على نموذج تنظيف الإملاء الخاص بك، حتى عند إيقاف التنظيف التلقائي للإملاء.",
+    "openModelSettings": "إعدادات النموذج",
+    "cleanupOffModelNotice": "تم إيقاف تنظيف الإملاء التلقائي، لكن هذا النموذج لا يزال يُستخدم لاختصارات إعادة الصياغة.",
+    "cleanupOnlyModelsNotice": "النماذج المخصّصة لتنظيف الإملاء فقط، مثل OpenWhispr Text Edit، لا يمكنها تشغيل إعادة الصياغة.",
+    "editor": {
+      "createTitle": "إعادة صياغة جديدة",
+      "editTitle": "تعديل إعادة الصياغة",
+      "description": "صِف كيف يجب أن تغيّر إعادة الصياغة هذه النص الذي تحدده.",
+      "nameLabel": "الاسم",
+      "namePlaceholder": "مثلًا: ملخص تنفيذي",
+      "instructionsLabel": "التعليمات",
+      "instructionsPlaceholder": "أعد صياغة النص المحدد في نقاط موجزة مع خطوات عمل واضحة في النهاية.",
+      "respectToneStyle": "تطبيق النبرة والأسلوب",
+      "respectToneStyleDescription": "يطابق إعدادات النبرة والأسلوب المخصصة للتطبيق الذي تكتب فيه.",
+      "templatesLabel": "ابدأ من قالب"
+    },
+    "deleteDialog": {
+      "title": "حذف «{{name}}»؟",
+      "description": "ستتم إزالة إعادة الصياغة هذه واختصارها."
+    },
+    "toasts": {
+      "created": "تم إنشاء إعادة الصياغة «{{name}}»",
+      "updated": "تم تحديث إعادة الصياغة «{{name}}»",
+      "deleted": "تم حذف إعادة الصياغة «{{name}}»"
+    },
+    "errors": {
+      "didntRunTitle": "لم يعمل {{name}}",
+      "selectTextFirst": "حدّد نصًا أولًا ثم اضغط على الاختصار مرة أخرى.",
+      "selectionTooLarge": "النص المحدد طويل جدًا (الحد الأقصى {{max}} حرفًا).",
+      "targetChanged": "تغيّر التركيز أو التحديد قبل تطبيق إعادة الصياغة.",
+      "accessibilityUnavailable": "امنح إذن تسهيلات الاستخدام ليتمكن OpenWhispr من قراءة النص المحدد واستبداله.",
+      "modifiersHeld": "حرّر المفاتيح المضغوطة قبل تشغيل إعادة الصياغة.",
+      "captureFailed": "تعذّرت قراءة النص المحدد من هذا التطبيق.",
+      "noModel": "اختر نموذج تنظيف الإملاء في الإعدادات لتشغيل إعادة الصياغة.",
+      "cleanupOnlyModel": "نموذج تنظيف الإملاء لديك مخصّص لتنظيف الإملاء فقط. اختر نموذجًا آخر لتشغيل إعادة الصياغة.",
+      "modelNotDownloaded": "لم يتم تنزيل نموذج تنظيف الإملاء لديك. نزّله أو اختر نموذجًا آخر في الإعدادات لتشغيل إعادة الصياغة.",
+      "workspaceChanged": "تغيّر حسابك أو مساحة عملك قبل اكتماله.",
+      "failedTitle": "فشل {{name}}",
+      "failedGeneric": "تعذّر إكمال إعادة الصياغة. يُرجى المحاولة مرة أخرى.",
+      "replaceFailedTitle": "تعذّر استبدال النص المحدد",
+      "heldKeys": "حرّر المفاتيح واضغط على إعادة المحاولة للصق النص المعاد صياغته.",
+      "copiedToClipboard": "تم نسخ النص المعاد صياغته إلى الحافظة بدلًا من ذلك.",
+      "replaceFailed": "تعذّر اللصق فوق التحديد. يمكنك عرض النتيجة ونسخها أدناه.",
+      "removeShortcutTitle": "تعذّرت إزالة الاختصار",
+      "removeShortcutFailed": "فشلت إزالة الاختصار. يُرجى المحاولة مرة أخرى.",
+      "deleteFailed": "تعذّر حذف إعادة الصياغة هذه لأن اختصارها لم يُزَل. يُرجى المحاولة مرة أخرى."
+    },
+    "presets": {
+      "polish": {
+        "name": "تحسين الصياغة",
+        "description": "حسّن الوضوح والاختصار، وصحّح القواعد وعلامات الترقيم وأزل الحشو مع الحفاظ على المعنى."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "حوّل الأفكار السريعة أو الطلبات المختصرة إلى مطالبة منظّمة وواضحة لمساعد الذكاء الاصطناعي."
+      },
+      "concise": {
+        "name": "اجعله موجزاً",
+        "description": "اختصر النص إلى نقاطه الأساسية دون فقدان المعنى."
+      },
+      "fixGrammar": {
+        "name": "تصحيح القواعد",
+        "description": "صحح الإملاء والقواعد وعلامات الترقيم مع الحفاظ على صياغتك وأسلوبك كما هما."
+      }
+    },
+    "empty": {
+      "title": "لا توجد عمليات إعادة صياغة بعد",
+      "description": "أنشئ مطالبة إعادة صياغة خاصة بك أو ابدأ من أحد القوالب أدناه."
+    }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "حدّد ما تريد إظهاره أثناء التحدث · Enter للإرسال · Esc للإلغاء",
+      "notePlaceholder": "أضف ملاحظة إضافية لإرسالها مع لقطة الشاشة…",
+      "muteMic": "كتم الميكروفون (M)",
+      "unmuteMic": "تشغيل الميكروفون (M)",
+      "muted": "مكتوم",
+      "cropRegion": "اقتصاص حول التعليقات التوضيحية (C)",
+      "cropFull": "الشاشة كاملة مع التعليقات التوضيحية (C)",
+      "toggleNote": "إضافة ملاحظة مكتوبة",
+      "undo": "تراجع ({{shortcut}})",
+      "clear": "مسح الرسومات",
+      "sending": "جارٍ الإرسال…",
+      "sendTo": "إرسال إلى {{target}}",
+      "send": "إرسال",
+      "lastUsedFor": "آخر استخدام مع {{context}}: {{target}}",
+      "streamingUnsupported": "التقاط الصوت غير متاح مع مزوّد يعمل بالبث فقط — اكتب ملاحظة بدلًا من ذلك",
+      "cropShort": "اقتصاص",
+      "fullShort": "كاملة",
+      "newChatToggle": "بدء محادثة جديدة قبل اللصق (N)",
+      "newChatShort": "محادثة جديدة",
+      "cancel": "إلغاء (Esc)",
+      "tools": {
+        "circle": "دائرة (D)",
+        "box": "مستطيل (R)",
+        "arrow": "سهم (A)"
+      },
+      "moreTargets": "المزيد",
+      "attachHint": "اسحب لتحديد منطقة · Enter للإرفاق · Esc للإلغاء",
+      "attach": "إرفاق",
+      "attaching": "جارٍ الإرفاق…",
+      "attachFullScreen": "إرفاق ملء الشاشة",
+      "annotateToggle": "توضيح",
+      "fullScreenAction": "ملء الشاشة",
+      "cropRegionAction": "اقتصاص منطقة",
+      "assistantListening": "جارٍ الاستماع…"
+    },
+    "targets": {
+      "previousApp": "التطبيق السابق",
+      "previousShort": "السابق",
+      "previousSublabel": "التطبيق السابق",
+      "previousTerminalSublabel": "السابق · الطرفية",
+      "terminalSublabel": "الطرفية · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "الويب · {{app}}",
+      "desktopIde": "IDE لسطح المكتب",
+      "desktopApp": "تطبيق سطح المكتب",
+      "openUrl": "فتح {{url}}",
+      "notRunning": "غير مشغَّل · نسخ الصورة",
+      "copyOnly": "نسخ فقط",
+      "copyShort": "نسخ",
+      "copySublabel": "حفظ PNG والنسخ إلى الحافظة",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "الطرفية",
+      "fallbackBrowser": "المتصفح",
+      "assistant": "مساعد OpenWhispr",
+      "assistantShort": "المساعد",
+      "assistantSublabel": "المساعد الصوتي المدمج"
+    },
+    "errors": {
+      "unsupportedPlatform": "التعليق على الشاشة غير متاح بعد على Wayland",
+      "sendFailed": "تعذّر إرسال اللقطة. حاول مرة أخرى."
+    },
+    "notifications": {
+      "copiedTitle": "تم نسخ لقطة الشاشة",
+      "copiedBody": "اضغط {{pasteKey}} للصق لقطة الشاشة مع التعليقات.",
+      "copiedSavedBody": "اضغط {{pasteKey}} للصق لقطة الشاشة (محفوظة في {{fileName}}).",
+      "openedTitle": "تم فتح {{target}}",
+      "openedBody": "تم نسخ لقطة الشاشة مع التعليقات. اضغط {{pasteKey}} للصقها.",
+      "copiedForTitle": "تم النسخ من أجل {{target}}",
+      "pasteUnavailableBody": "اللصق التلقائي غير متاح. اضغط {{pasteKey}} للصق يدويًا.",
+      "pasteNotReadBody": "انقر داخل مربع الدردشة في {{target}} واضغط {{pasteKey}}.",
+      "pasteFailedBody": "فشل اللصق التلقائي. اضغط {{pasteKey}} للصق لقطة الشاشة.",
+      "activationFailedBody": "تعذّر التبديل إلى {{target}}. اضغط {{pasteKey}} للصق لقطة الشاشة هناك.",
+      "textCopiedTitle": "تم نسخ الرسالة",
+      "textCopiedBody": "اضغط {{pasteKey}} في أي تطبيق للصق رسالتك.",
+      "textOpenedBody": "تم نسخ الرسالة إلى الحافظة. اضغط {{pasteKey}} داخل {{target}} للصقها.",
+      "textActivationFailedBody": "تعذّر إظهار {{target}} في المقدمة. اضغط {{pasteKey}} هناك للصق رسالتك.",
+      "textPasteFailedBody": "الرسالة موجودة في الحافظة. اضغط {{pasteKey}} للصقها."
+    },
+    "assistantDefaultPrompt": "انظر إلى لقطة الشاشة هذه."
   }
 }

@@ -13,6 +13,7 @@ const { createWin32WindowShape } = require("./win32WindowShape");
 const { openExternalUrl: openUrlInExternalBrowser } = require("./externalUrlOpener");
 const HotkeyManager = require("./hotkeyManager");
 const { isGlobeLikeHotkey } = HotkeyManager;
+const { isValidTransformId } = require("./transformSlots");
 const DragManager = require("./dragManager");
 const MainWindowPlacementCoordinator = require("./mainWindowPlacementCoordinator");
 const { plasmaWorkAreas } = require("./plasmaWorkAreas");
@@ -122,6 +123,8 @@ class WindowManager {
     this.tray = null;
     // Set by main.js: the assistant's own window (agentWindowManager.js).
     this.agentWindow = null;
+    // Set by main.js: the full-screen annotation overlay (annotateWindowManager.js).
+    this.annotateWindow = null;
     this.hotkeyManager = new HotkeyManager();
     this.dragManager = new DragManager({ startThresholdPx: DRAG_MOVE_TOLERANCE_PX });
     this._mainWindowPlacementCoordinator = new MainWindowPlacementCoordinator();
@@ -165,9 +168,11 @@ class WindowManager {
     this.mainWindow = new BrowserWindow({
       ...MAIN_WINDOW_CONFIG,
       ...position,
+      title: i18nMain.t("window.voiceRecorderTitle"),
     });
 
     this.setMainWindowInteractivity(false);
+    this._updateMainContentProtection();
     this.registerMainWindowEvents();
     this.registerExternalLinkHandlers(this.mainWindow, false);
 
@@ -190,7 +195,12 @@ class WindowManager {
             }
           }, 2000);
         } else {
-          this.showLoadFailureDialog("Dictation panel", errorCode, errorDescription, validatedURL);
+          this.showLoadFailureDialog(
+            i18nMain.t("window.voiceRecorderTitle"),
+            errorCode,
+            errorDescription,
+            validatedURL
+          );
         }
       }
     );
@@ -222,11 +232,18 @@ class WindowManager {
 
   _updateMainContentProtection() {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
-    this.mainWindow.setContentProtection(Boolean(this._screenContextProtection));
+    this.mainWindow.setContentProtection?.(
+      Boolean(this._screenContextProtection || this._annotateContentProtection)
+    );
   }
 
   setScreenContextProtection(enabled) {
     this._screenContextProtection = Boolean(enabled);
+    this._updateMainContentProtection();
+  }
+
+  setAnnotateContentProtection(enabled) {
+    this._annotateContentProtection = Boolean(enabled);
     this._updateMainContentProtection();
   }
 
@@ -452,14 +469,14 @@ class WindowManager {
 
   resizeMainWindow(sizeKey) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     return this._enqueueMainWindowMutation(() => this._performMainWindowResize(sizeKey));
   }
 
   resizeAssistantWindowToContent(surfaceHeight) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
 
     return this._enqueueMainWindowMutation(() =>
@@ -469,7 +486,7 @@ class WindowManager {
 
   resizeDictationErrorWindowToContent(surfaceHeight) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
 
     return this._enqueueMainWindowMutation(() =>
@@ -628,7 +645,7 @@ class WindowManager {
       }
       await this._prepareRendererForMainWindowResize(restored, restoreAnchor);
       if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-        return { success: false, message: "Window not available" };
+        return { success: false, message: i18nMain.t("window.unavailable") };
       }
       this._lastResizeBounds = restored;
       this._setResizedMainWindowBounds(restored);
@@ -702,7 +719,7 @@ class WindowManager {
 
     await this._prepareRendererForMainWindowResize(newBounds, position);
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     this._setResizedMainWindowBounds(newBounds);
     this._lastResizeBounds = newBounds;
@@ -802,6 +819,7 @@ class WindowManager {
 
   startMacCompoundPushToTalk(hotkey) {
     if (!this._isOnboardingInputAllowed("dictation")) return;
+    if (this._shouldBlockDictationInput()) return;
     if (this.macCompoundPushState?.active || this.isDictationProcessing()) {
       return;
     }
@@ -950,6 +968,7 @@ class WindowManager {
 
   startWindowsPushToTalk(key) {
     if (!this._isOnboardingInputAllowed("dictation")) return;
+    if (this._shouldBlockDictationInput()) return;
     if (this.winPushState?.active || this.isDictationProcessing()) {
       return;
     }
@@ -1045,9 +1064,15 @@ class WindowManager {
     }
   }
 
-  // The assistant is listening: the microphone is its until the take ends.
+  // The assistant is recording or the annotation overlay is open/opening:
+  // hold dictation off so it can't capture the mic behind the overlay.
   _shouldBlockDictationInput() {
-    return Boolean(this.agentWindow?.isRecording());
+    return Boolean(
+      this.agentWindow?.isRecording() ||
+      this.annotateWindow?.isRecording() ||
+      this.annotateWindow?.isOpen?.() ||
+      this.annotateWindow?.opening
+    );
   }
 
   _sendDictationToggle(channel, inputKind) {
@@ -1101,7 +1126,7 @@ class WindowManager {
     const nextState = normalizeDictationLifecycle(state);
     if (attempt !== undefined) {
       if (nextState === DICTATION_LIFECYCLE.PREPARING && !this._dictationAttempt) {
-        if (this.agentWindow?.isRecording()) return false;
+        if (this._shouldBlockDictationInput()) return false;
         this._dictationAttempt = attempt;
       }
       if (this._dictationAttempt !== attempt) return false;
@@ -1141,11 +1166,13 @@ class WindowManager {
     }
   }
 
-  // Talking to the assistant is the user recording too: it must not read as a
-  // meeting starting.
+  // Talking to the assistant or annotating is the user recording too: it must
+  // not read as a meeting starting.
   syncUserRecording() {
     this.meetingDetectionEngine?.setUserRecording(
-      this._isDictatingToggle || Boolean(this.agentWindow?.isRecording())
+      this._isDictatingToggle ||
+        Boolean(this.agentWindow?.isRecording()) ||
+        Boolean(this.annotateWindow?.isRecording())
     );
   }
 
@@ -1169,6 +1196,42 @@ class WindowManager {
 
   sendToggleTranslation() {
     this._sendDictationToggle("toggle-translation", "translation");
+  }
+
+  sendToggleAnnotate() {
+    void this.annotateWindow?.handleHotkey();
+  }
+
+  canRunTransform(transformId) {
+    if (!isValidTransformId(transformId)) return false;
+    if (this._onboardingActive) return false;
+    if (this.hotkeyManager.isInListeningMode()) return false;
+    if (this.isDictationActive()) return false;
+    if (this.macCompoundPushState?.active || this.winPushState?.active) return false;
+    if (this.annotateWindow?.isOpen?.() || this.annotateWindow?.opening) return false;
+    if (this.agentWindow?.blocksSelectionTransforms()) return false;
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return false;
+    return true;
+  }
+
+  async sendRunTransform(transformId) {
+    if (!this.canRunTransform(transformId)) return;
+
+    const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
+    void this.selectionManager?.captureTarget?.({ force: true });
+    const wasVisible = this.isDictationPanelVisible();
+    this.showDictationPanel({
+      reposition: true,
+      targetPidPromise,
+    });
+    if (targetPidPromise) {
+      await targetPidPromise.catch(() => {});
+    }
+    if (!this.canRunTransform(transformId)) {
+      if (!wasVisible) this.hideDictationPanel({ onlyIfIdle: true });
+      return;
+    }
+    this.mainWindow.webContents.send("run-transform", { transformId });
   }
 
   // The pill explains a refused meeting start the way it explains a refused
@@ -1501,7 +1564,7 @@ class WindowManager {
   // No pill bookkeeping: position ownership below is main-window-only.
   async startControlPanelDrag() {
     if (!this.controlPanelWindow || this.controlPanelWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     return await this.dragManager.startWindowDrag(this.controlPanelWindow);
   }
@@ -1602,7 +1665,10 @@ class WindowManager {
       return;
     }
 
-    this.controlPanelWindow = new BrowserWindow(CONTROL_PANEL_CONFIG);
+    this.controlPanelWindow = new BrowserWindow({
+      ...CONTROL_PANEL_CONFIG,
+      title: i18nMain.t("window.controlPanelTitle"),
+    });
     this._onboardingRestoreBounds = null;
     this._onboardingWindowMode = null;
     this._onboardingWindowState = null;
@@ -1678,7 +1744,12 @@ class WindowManager {
         // An aborted navigation leaves the document in place; any other failure replaced it.
         if (errorCode !== ERR_ABORTED) this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
         if (process.env.NODE_ENV !== "development") {
-          this.showLoadFailureDialog("Control panel", errorCode, errorDescription, validatedURL);
+          this.showLoadFailureDialog(
+            i18nMain.t("window.controlPanelTitle"),
+            errorCode,
+            errorDescription,
+            validatedURL
+          );
         }
         // Show it regardless: a failed load can't reach the renderer path that
         // normally does, and a hidden window leaves the failure invisible.
@@ -2098,6 +2169,7 @@ class WindowManager {
     if (!this._floatingIconAutoHide) this.showDictationPanel({ reposition: true });
     this.requestCancelShortcutApproval();
     this.agentWindow?.prewarm();
+    if (this.hotkeyManager.getSlotHotkeys("annotate").length > 0) this.annotateWindow?.prewarm();
     return true;
   }
 
@@ -2105,6 +2177,7 @@ class WindowManager {
     this.hideDictationPanel();
     this.hideTranscriptionPreview();
     this.agentWindow?.dismiss();
+    this.annotateWindow?.dismiss();
     this.dismissMeetingNotification({ flushQueued: false });
   }
 
@@ -2858,6 +2931,7 @@ class WindowManager {
 
   refreshLocalizedUi() {
     MenuManager.setupMainMenu(() => this.openSettings());
+    this.agentWindow?.refreshLocalizedUi();
 
     if (this.controlPanelWindow && !this.controlPanelWindow.isDestroyed()) {
       MenuManager.setupControlPanelMenu(this.controlPanelWindow, (section) =>

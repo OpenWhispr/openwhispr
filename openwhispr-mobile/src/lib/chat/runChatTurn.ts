@@ -1,13 +1,13 @@
-import type {
-  ChatCandidateNotes,
-  ChatCandidateOptions,
-  GoogleCalendarAccount,
-  GoogleCalendarEvent,
-  Note,
-} from '@/data';
+import type { GoogleCalendarEvent, Note } from '@/data';
+import {
+  createDefaultLookupDeps,
+  lookupCalendar,
+  lookupNotes,
+  type FoundNotes,
+  type LookupDeps,
+} from '@/lib/assistant/lookupContext';
 import type { InferenceRoute, InferenceSelection } from '@/lib/mobileProviders';
 import { isLocalContextLimitError } from '@/lib/localReasoning';
-import { canUseCalendar } from '@/lib/calendar/calendarAccountStatus';
 import { tryParseNoteTimestamp } from '@/lib/parseNoteTimestamp';
 import { abortError } from '@/services/providers/NativeProviderTransport';
 import type { ReasoningResponse, ReasoningRoutingOptions } from '@/types';
@@ -15,25 +15,16 @@ import {
   countPeriodNotes,
   formatChatTime,
   isInChatCalendarWindow,
-  lacksNoteText,
   markCitedSources,
   parseChatQuery,
-  type ChatCalendar,
   type ChatFollowUp,
-  type ChatNotesPeriod,
   type ChatPayload,
-  type ChatQuery,
-  type ChatTimeScope,
 } from './chatContext';
 import { ChatEmptyAnswerError, ChatNotesReadError } from './chatErrorMessage';
 import type { ChatMessage, ChatSource, ChatStep, ChatStepId } from './types';
 import { buildBudgetedChatPayload, resolveChatBudget } from './chatBudget';
 
-const NO_NOTES: ChatCandidateNotes = { notes: [], total: 0 };
 const CONTEXT_LIMIT_NOTE_CHAR_BUDGET = 3_000;
-// An all-day event is stored as UTC midnight to UTC midnight, so west of UTC today's ends before
-// the local day does. A day's lookback keeps it; chatContext drops the events that have ended.
-const CHAT_CALENDAR_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
 export interface ChatTurnInput {
   question: string;
@@ -58,15 +49,8 @@ export interface ChatModelRequest {
   inferenceRoute?: InferenceRoute;
 }
 
-export interface ChatTurnDeps {
-  getCandidateNotes: (terms: string[], options: ChatCandidateOptions) => ChatCandidateNotes;
-  /** The note as stored, deleted or not, or null when there is none. */
-  getNote: (noteId: number) => Note | null;
+export interface ChatTurnDeps extends LookupDeps {
   isNotePrivate: (noteId: number) => boolean;
-  /** The note's transcript, formatted for a model, or '' when it has none. */
-  getNoteTranscript: (noteId: number) => string;
-  getConnectedCalendarAccounts: () => GoogleCalendarAccount[];
-  getCalendarEvents: (accounts: GoogleCalendarAccount[], now: Date) => GoogleCalendarEvent[];
   chat: (request: ChatModelRequest) => Promise<ReasoningResponse>;
   getChatSelection: () => InferenceSelection | undefined;
 }
@@ -74,55 +58,13 @@ export interface ChatTurnDeps {
 // Required lazily, as ReasoningService does, so importing this module doesn't pull SQLite and the
 // stores into the chat store's import graph.
 export const createDefaultChatTurnDeps = (): ChatTurnDeps => ({
-  getCandidateNotes: (terms, options) => {
-    const { notesRepository } = require('@/data') as typeof import('@/data');
-    return notesRepository.getChatCandidateNotes(terms, options);
-  },
-  getNote: (noteId) => {
-    const { notesRepository } = require('@/data') as typeof import('@/data');
-    return notesRepository.getNoteById(noteId);
-  },
+  ...createDefaultLookupDeps(),
   isNotePrivate: (noteId) => {
     const { notesRepository } = require('@/data') as typeof import('@/data');
     // Missing, deleted and revoked notes are no longer eligible to supply cloud context,
     // including excerpts retained in earlier answers.
     const note = notesRepository.getNoteById(noteId);
     return note == null || note.isPrivate === 1 || !!note.deletedAt || note.leftTeam === 1;
-  },
-  getNoteTranscript: (noteId) => {
-    const { notesRepository } = require('@/data') as typeof import('@/data');
-    const segments = notesRepository.getSegments(noteId);
-    if (segments.length === 0) return '';
-    const { formatTranscriptForExport } =
-      require('@/lib/diarization/transcriptDisplay') as typeof import('@/lib/diarization/transcriptDisplay');
-    const { buildMeetingNotesInput } =
-      require('@/lib/notes/meetingNotesInput') as typeof import('@/lib/notes/meetingNotesInput');
-    // Formatted as the note's own chat sends it; the note's title already heads its block.
-    return buildMeetingNotesInput({
-      transcript: formatTranscriptForExport({
-        segments,
-        speakers: notesRepository.getSpeakers(noteId),
-      }),
-    });
-  },
-  getConnectedCalendarAccounts: () => {
-    const { useGoogleCalendarStore } =
-      require('@/store/useGoogleCalendarStore') as typeof import('@/store/useGoogleCalendarStore');
-    return useGoogleCalendarStore.getState().accounts;
-  },
-  getCalendarEvents: (accounts, now) => {
-    const { calendarRepository } = require('@/data') as typeof import('@/data');
-    const { getMeetingCalendarEventSuggestions } =
-      require('@/lib/calendar/meetingSuggestions') as typeof import('@/lib/calendar/meetingSuggestions');
-    return getMeetingCalendarEventSuggestions(
-      accounts,
-      calendarRepository,
-      now,
-      // The repository already reads the bounded seven-day cache. Limit the formatted
-      // prompt instead, so later events aren't silently lost before omissions are counted.
-      Infinity,
-      CHAT_CALENDAR_LOOKBACK_MS,
-    );
   },
   chat: (request) => {
     const { ReasoningService } =
@@ -182,27 +124,6 @@ const usedPrivateNote = (
         message.sources.some((source) => isNotePrivate(source.noteId))),
   );
 
-// A calendar that can't be read is reported as unavailable, and the notes can still answer.
-const readAccounts = (deps: ChatTurnDeps): GoogleCalendarAccount[] | null => {
-  try {
-    return deps.getConnectedCalendarAccounts();
-  } catch {
-    return null;
-  }
-};
-
-const readEvents = (
-  deps: ChatTurnDeps,
-  accounts: GoogleCalendarAccount[],
-  now: Date,
-): GoogleCalendarEvent[] | null => {
-  try {
-    return deps.getCalendarEvents(accounts, now);
-  } catch {
-    return null;
-  }
-};
-
 const describeNextEvent = (
   events: GoogleCalendarEvent[],
   now: Date,
@@ -216,17 +137,6 @@ const describeNextEvent = (
   const start = tryParseNoteTimestamp(next.startAt);
   return start ? `${summary} · ${formatChatTime(start)}` : summary;
 };
-
-interface FoundNotes {
-  /** The notes to send. */
-  notes: Note[];
-  /** How many notes match, or with a period how many it holds. */
-  total: number;
-  /** Null when the notes were searched for across every note. */
-  period: ChatNotesPeriod | null;
-  /** Set when the notes are the ones the latest answer named, read again for a follow-up. */
-  followUp?: ChatFollowUp;
-}
 
 // A follow-up naming no topic or period of its own ("Is that really in the meeting?") is about
 // the notes the latest answer named, so they're read again, with the transcript lines the
@@ -258,36 +168,6 @@ const findFollowUp = (history: ChatMessage[], now: Date): ChatFollowUp | null =>
     }
   }
   return { noteIds, terms: [] };
-};
-
-// A period's notes are all read, the ones matching the question's words first, since the words
-// that ask about a period ("What did I work on today?") rarely name what is in it. "Recently" only
-// hints at a period, so when none of its notes match, every note is searched, and its notes are
-// read only when that finds nothing either. A note is found only once `pick` keeps it, so an
-// empty match (a failed recording) decides nothing.
-const findNotes = (
-  { terms, scope }: ChatQuery,
-  find: (terms: string[], window?: ChatTimeScope) => ChatCandidateNotes,
-  pick: (notes: Note[]) => Note[],
-): FoundNotes => {
-  const searchAll = (): FoundNotes => {
-    const found = terms.length > 0 ? find(terms) : NO_NOTES;
-    return { notes: pick(found.notes), total: found.total, period: null };
-  };
-  if (!scope) return searchAll();
-
-  const matches = terms.length > 0 ? pick(find(terms, scope).notes) : [];
-  if (matches.length === 0 && scope.soft) {
-    const everywhere = searchAll();
-    if (everywhere.notes.length > 0) return everywhere;
-  }
-  const inPeriod = find([], scope);
-  const matchIds = new Set(matches.map((note) => note.id));
-  return {
-    notes: pick([...matches, ...inPeriod.notes.filter((note) => !matchIds.has(note.id))]),
-    total: inPeriod.total,
-    period: { scope, total: inPeriod.total, matched: matches.length > 0 },
-  };
 };
 
 const describeFound = ({ total, period, followUp }: FoundNotes): string => {
@@ -343,8 +223,6 @@ export async function runChatTurn(
   const budget = await resolveChatBudget(inferenceRoute, !!query.scope && query.terms.length === 0);
   throwIfAborted(signal);
   const maxNotes = budget?.maxNotes ?? 4;
-  // Spare candidates let empty recordings be skipped without losing useful matches.
-  const matchPool = maxNotes * 2;
   const calendarWindowHours =
     inferenceRoute.mode !== 'providers' &&
     /\b(?:calendar|schedule|meetings?|busy|free)\b/i.test(question) &&
@@ -352,99 +230,43 @@ export async function runChatTurn(
       ? 168
       : 48;
   const includePrivate = selection?.mode === 'local';
-  // The repository already filters private notes; this keeps them out whatever it returns.
-  const allowed = (notes: Note[]): Note[] =>
-    includePrivate ? notes : notes.filter((note) => note.isPrivate !== 1);
   const history =
     includePrivate || !readNotes(() => usedPrivateNote(input.history, deps.isNotePrivate))
       ? input.history
       : [];
 
-  const accounts = readAccounts(deps);
-  const usableAccounts = accounts ? accounts.filter(canUseCalendar) : null;
-  let calendar: ChatCalendar =
-    accounts === null || (accounts.length > 0 && usableAccounts?.length === 0)
-      ? 'unavailable'
-      : null;
-  if (usableAccounts && usableAccounts.length > 0) {
+  let readingCalendar = false;
+  const calendar = lookupCalendar(deps, now, () => {
+    readingCalendar = true;
     setStep({ id: 'calendar', status: 'active', label: 'Checking your calendar…' });
-    const events = readEvents(deps, usableAccounts, now);
-    if (events === null) {
-      calendar = 'unavailable';
-      removeStep('calendar');
-    } else {
-      calendar = events;
+  });
+  if (readingCalendar) {
+    if (Array.isArray(calendar)) {
       setStep({
         id: 'calendar',
         status: 'done',
         label: 'Checked your calendar',
-        detail: describeNextEvent(events, now, calendarWindowHours),
+        detail: describeNextEvent(calendar, now, calendarWindowHours),
       });
+    } else {
+      removeStep('calendar');
     }
     throwIfAborted(signal);
   }
 
   setStep({ id: 'search', status: 'active', label: 'Searching your notes…' });
-  // Transcripts of the notes with no text of their own, read once whether a note is sent or passed
-  // over for having nothing in it, and of the notes sent that matched in their transcript.
-  const transcripts = new Map<number, string>();
-  const transcriptMatches = new Set<number>();
-  const hasContent = (note: Note): boolean => {
-    if (!lacksNoteText(note)) return true;
-    const transcript = transcripts.get(note.id) ?? deps.getNoteTranscript(note.id);
-    transcripts.set(note.id, transcript);
-    return transcript.trim() !== '';
-  };
-  // The repository ranks by how well, and how rarely, the terms match the title, the text, the
-  // summary and the transcript, so its order stands. It stops at the notes it keeps, so no spare
-  // transcript is read.
-  const pick = (candidates: Note[]): Note[] => {
-    const picked: Note[] = [];
-    for (const note of allowed(candidates)) {
-      if (picked.length >= maxNotes) break;
-      if (hasContent(note)) picked.push(note);
-    }
-    return picked;
-  };
-  // A deleted note, or one from a team the user left, can't be read again.
-  const readAgain = (noteIds: number[]): Note[] =>
-    noteIds.flatMap((noteId) => {
-      const note = deps.getNote(noteId);
-      return note && !note.deletedAt && note.leftTeam !== 1 ? [note] : [];
-    });
-  // Only notes whose words match, or that were made in the period the question names, are sent: a
-  // question about something else gets no notes rather than unrelated ones.
-  const found = readNotes((): FoundNotes => {
-    const followUp = query.terms.length === 0 && !query.scope ? findFollowUp(history, now) : null;
-    const carried = followUp ? pick(readAgain(followUp.noteIds)) : [];
-    if (followUp && carried.length > 0) {
-      for (const note of carried) {
-        if (!transcripts.has(note.id)) transcripts.set(note.id, deps.getNoteTranscript(note.id));
-      }
-      return { notes: carried, total: carried.length, period: null, followUp };
-    }
-    const result = findNotes(
-      query,
-      (terms, window) => {
-        const candidates = deps.getCandidateNotes(terms, {
-          includePrivate,
-          limit: matchPool,
-          window,
-        });
-        candidates.transcriptMatchIds?.forEach((id) => transcriptMatches.add(id));
-        return candidates;
+  const found = readNotes(() =>
+    lookupNotes(
+      {
+        query,
+        includePrivate,
+        maxNotes,
+        followUp: query.terms.length === 0 && !query.scope ? findFollowUp(history, now) : null,
       },
-      pick,
-    );
-    // A note found through what was said in it is sent with those lines, not its summary alone.
-    for (const note of result.notes) {
-      if (transcriptMatches.has(note.id) && !transcripts.has(note.id)) {
-        transcripts.set(note.id, deps.getNoteTranscript(note.id));
-      }
-    }
-    return result;
-  });
-  const { notes } = found;
+      deps,
+    ),
+  );
+  const { notes, transcripts } = found;
   setStep({
     id: 'search',
     status: 'done',

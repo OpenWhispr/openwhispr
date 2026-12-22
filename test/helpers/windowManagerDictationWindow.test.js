@@ -86,6 +86,9 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
       isInListeningMode() {
         return false;
       }
+      getSlotHotkeys() {
+        return [];
+      }
     };
     FakeHotkeyManager.isGlobeLikeHotkey = () => false;
     return FakeHotkeyManager;
@@ -100,7 +103,9 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
         return { success: true };
       }
     };
-  if (request === "./menuManager") return {};
+  if (request === "./menuManager") {
+    return { setupMainMenu() {}, setupControlPanelMenu() {} };
+  }
   if (request === "./devServerManager")
     return {
       DEV_SERVER_PORT: 5173,
@@ -670,6 +675,70 @@ test("a tap stop press captures the app in front when none was captured", () => 
   assert.equal(monitor.captures, 1);
 });
 
+function transformManager() {
+  const monitor = fakeTargetMonitor(EDITOR_PID);
+  const { manager } = dictationManager(monitor);
+  const sent = [];
+  manager.mainWindow.webContents = { send: (...args) => sent.push(args) };
+  manager.agentWindow = { blocksSelectionTransforms: () => false, isRecording: () => false };
+  return { manager, monitor, sent };
+}
+
+test("a transform press names its transform once the app in front is captured", async () => {
+  const { manager, monitor, sent } = transformManager();
+  monitor.captureTargetPid = async () => {
+    assert.deepEqual(sent, [], "the renderer reads the selection of the captured app");
+    monitor.lastTargetPid = EDITOR_PID;
+  };
+
+  await manager.sendRunTransform("polish");
+
+  assert.equal(monitor.lastTargetPid, EDITOR_PID);
+  assert.deepEqual(sent, [["run-transform", { transformId: "polish" }]]);
+});
+
+for (const [when, block] of [
+  ["during onboarding", (manager) => (manager._onboardingActive = true)],
+  ["while a hotkey is being recorded", (m) => (m.hotkeyManager.isInListeningMode = () => true)],
+  ["during a dictation", (manager) => startRecording(manager, "attempt-1")],
+  [
+    "while the agent window needs the selection or the keyboard",
+    (manager) => (manager.agentWindow.blocksSelectionTransforms = () => true),
+  ],
+]) {
+  test(`a transform press does nothing ${when}`, async () => {
+    const { manager, monitor, sent } = transformManager();
+    block(manager);
+
+    await manager.sendRunTransform("polish");
+
+    assert.equal(monitor.captures, 0);
+    assert.deepEqual(
+      sent.filter(([channel]) => channel === "run-transform"),
+      []
+    );
+  });
+}
+
+for (const visible of [false, true]) {
+  test(`a transform dropped while the app is captured leaves a ${visible ? "visible" : "hidden"} pill as it was`, async () => {
+    const { manager, monitor, sent } = transformManager();
+    if (!visible) manager.mainWindow.hide();
+    let shownDuringCapture;
+    monitor.captureTargetPid = async () => {
+      await Promise.resolve();
+      shownDuringCapture = manager.mainWindow.isVisible();
+      manager.hotkeyManager.isInListeningMode = () => true;
+    };
+
+    await manager.sendRunTransform("polish");
+
+    assert.deepEqual(sent, []);
+    assert.equal(shownDuringCapture, true);
+    assert.equal(manager.mainWindow.isVisible(), visible);
+  });
+}
+
 // Runs main.js's macOS native hotkey handlers (Globe, right-side modifiers,
 // mouse buttons) against a real WindowManager.
 function loadMacHotkeyHandlers({ manager, monitor, hotkey }) {
@@ -774,3 +843,68 @@ for (const { hotkey, down, up } of MAC_NATIVE_HOTKEYS) {
     assert.equal(monitor.lastTargetPid, BROWSER_PID);
   });
 }
+
+test("refreshing the UI language refreshes dictation, control panel, and assistant windows", () => {
+  const manager = new WindowManager();
+  let refreshes = 0;
+  const titles = { main: null, controlPanel: null };
+  manager.agentWindow = { refreshLocalizedUi: () => refreshes++ };
+  manager.mainWindow = {
+    isDestroyed: () => false,
+    setTitle: (title) => {
+      titles.main = title;
+    },
+  };
+  manager.controlPanelWindow = {
+    isDestroyed: () => false,
+    setTitle: (title) => {
+      titles.controlPanel = title;
+    },
+  };
+  manager.refreshLocalizedUi();
+  assert.equal(refreshes, 1);
+  assert.equal(titles.main, "window.voiceRecorderTitle");
+  assert.equal(titles.controlPanel, "window.controlPanelTitle");
+});
+
+test("unavailable dictation and control panel windows return a localized message", async () => {
+  const manager = new WindowManager();
+  manager.mainWindow = null;
+  manager.controlPanelWindow = null;
+  const expected = { success: false, message: "window.unavailable" };
+  assert.deepEqual(manager.resizeMainWindow("BASE"), expected);
+  assert.deepEqual(manager.resizeAssistantWindowToContent(100), expected);
+  assert.deepEqual(manager.resizeDictationErrorWindowToContent(100), expected);
+  assert.deepEqual(await manager.startControlPanelDrag(), expected);
+});
+
+test("sendRunTransform skips during active push-to-talk hold and re-checks guards after awaiting targetPid", async () => {
+  const { manager } = makeManager({ visible: false, focused: false });
+  const sent = [];
+  manager.mainWindow.webContents = { send: (channel, payload) => sent.push([channel, payload]) };
+  manager.showDictationPanel = () => undefined;
+
+  manager.macCompoundPushState = { active: true };
+  await manager.sendRunTransform("polish");
+  assert.deepEqual(sent, []);
+  manager.macCompoundPushState = { active: false };
+
+  let resolveTargetPid;
+  manager.textEditMonitor = {
+    captureTargetPid: () =>
+      new Promise((resolve) => {
+        resolveTargetPid = resolve;
+      }),
+  };
+
+  const pending = manager.sendRunTransform("polish");
+  manager.setOnboardingActive(true);
+  resolveTargetPid(1234);
+  await pending;
+
+  assert.deepEqual(
+    sent.filter(([channel]) => channel === "run-transform"),
+    [],
+    "onboarding starting during target capture blocks run-transform"
+  );
+});

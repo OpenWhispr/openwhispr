@@ -1,6 +1,15 @@
 import { useRef, type Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { Keyboard, Maximize, Mic, Phone, Square, X, type IconComponent } from "../icons";
+import {
+  Keyboard,
+  Maximize,
+  Mic,
+  Phone,
+  SelectRegion,
+  Square,
+  X,
+  type IconComponent,
+} from "../icons";
 import { cn } from "../lib/utils";
 import { ICON_BUTTON } from "../chat/interactions/cardStyles";
 import { SoundBars } from "./SoundBars";
@@ -10,6 +19,7 @@ import { useAgentWindowDrag } from "./useAgentWindowDrag";
 
 const BUTTONS: Record<AgentPillButton, { icon: IconComponent; label: string }> = {
   expand: { icon: Maximize, label: "agentWindow.actions.expand" },
+  region: { icon: SelectRegion, label: "agentWindow.actions.selectScreenRegion" },
   call: { icon: Phone, label: "agentWindow.call.actions.start" },
   mic: { icon: Mic, label: "agentWindow.actions.speak" },
   keyboard: { icon: Keyboard, label: "agentWindow.actions.type" },
@@ -33,6 +43,8 @@ interface AgentPillProps {
   micDisabled?: boolean;
   /** A take is still transcribing, or a reply is running, even one a take may answer: Call is off. */
   callDisabled?: boolean;
+  /** Screen region picker is busy or unavailable for this turn. */
+  regionDisabled?: boolean;
   /** A card waits on the user: Expand pulses blue until the modal opens to it. */
   expandCue?: boolean;
   /** Inside the modal the pill is a shade apart from the panel it sits on. */
@@ -52,6 +64,7 @@ export function AgentPill({
   micUnavailableHint,
   micDisabled = false,
   callDisabled = false,
+  regionDisabled = false,
   expandCue = false,
   inModal = false,
   onAction,
@@ -103,6 +116,19 @@ export function AgentPill({
       {hasStatus && !controls.thinking && (
         <span className="mx-2.5 h-3.5 w-px shrink-0 bg-border-default" aria-hidden="true" />
       )}
+      {!hasStatus && !inModal && (
+        <span
+          aria-hidden="true"
+          className="ms-1 me-0.5 grid shrink-0 grid-cols-2 gap-[2.5px] opacity-35"
+        >
+          <span className="size-[2px] rounded-full bg-current" />
+          <span className="size-[2px] rounded-full bg-current" />
+          <span className="size-[2px] rounded-full bg-current" />
+          <span className="size-[2px] rounded-full bg-current" />
+          <span className="size-[2px] rounded-full bg-current" />
+          <span className="size-[2px] rounded-full bg-current" />
+        </span>
+      )}
       <div className="flex items-center gap-0.5">
         {controls.buttons.map((button) => {
           const { icon: Icon, label } = BUTTONS[button];
@@ -114,7 +140,8 @@ export function AgentPill({
               onClick={() => onAction(button)}
               disabled={
                 (button === "mic" && (micDisabled || Boolean(unavailable))) ||
-                (button === "call" && callDisabled)
+                (button === "call" && callDisabled) ||
+                (button === "region" && regionDisabled)
               }
               aria-label={t(label)}
               title={unavailable ?? t(label)}

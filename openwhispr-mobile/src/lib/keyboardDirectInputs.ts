@@ -1,10 +1,13 @@
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
+import { AppGroupStorage } from '../../modules/app-group-storage/src';
 import { API_ENDPOINTS } from '@/config/constants';
 import { requiresRealAccount } from '@/lib/accountAccess';
 import { cloudAccessFor, workflowSelection, workflowSwitchedOff } from '@/lib/aiWorkflows';
 import { getClientVersionHeader } from '@/lib/apiClient';
+import { getDictationAgentName } from '@/lib/dictationAgent';
 import { buildDictationHintTiers, buildLlmDictionary } from '@/lib/dictationHints';
 import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
+import { isAppleLocalIntelligenceEnabled } from '@/lib/localReasoning';
 import {
   readKeyboardLocalEngine,
   refreshKeyboardLocalEngine,
@@ -19,10 +22,12 @@ import { isTranslationApplicable } from '@/lib/keyboardTranslation';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
 import { cloudDictationPrompt } from '@/lib/transcriptionPromptCap';
 import type { KeyboardDirectInputs } from '@/lib/keyboardDirectSync';
+import { dictationAgentUsesNotes } from '@/services/agent/composerContext';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { getActiveCustomCleanupPrompt, useCustomPromptsStore } from '@/store/useCustomPromptsStore';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
+import { useGoogleCalendarStore } from '@/store/useGoogleCalendarStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
@@ -73,6 +78,8 @@ function assistantInputs(
     onCloud,
     dictionary: { personal: words.personal, shared: words.shared },
     language: languages?.length === 1 ? languages[0] : null,
+    // Where the app's own requests may read the calendar, the keyboard's may too.
+    usesCalendar: onCloud && dictationAgentUsesNotes(config, activeMode, user),
   };
 }
 
@@ -86,6 +93,11 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const language = getPreferredTranscriptionLanguage() ?? null;
   const route = dictationRoute();
   const guest = requiresRealAccount(user);
+  const customCleanupPromptText = getActiveCustomCleanupPrompt();
+  const preferredLanguage = config?.preferredLanguage;
+  const cleanupLanguage =
+    preferredLanguage && preferredLanguage !== 'auto' ? preferredLanguage : null;
+  const isIos = Platform.OS === 'ios';
   return {
     settingEnabled: keyboardDirectDictationEnabled(config),
     pauseOtherAudio: keyboardDirectPauseAudioEnabled(config),
@@ -93,7 +105,21 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     hasSessionCookie: Boolean(sessionCookie?.trim()),
     route,
     cleanupEnabled,
-    customCleanupPrompt: getActiveCustomCleanupPrompt() !== undefined,
+    customCleanupPrompt: customCleanupPromptText !== undefined,
+    customCleanupPromptText: isIos ? customCleanupPromptText : undefined,
+    cleanupLanguage: isIos ? cleanupLanguage : undefined,
+    cleanupAgentName: isIos
+      ? getDictationAgentName(config ?? { defaultMode: activeMode })
+      : undefined,
+    hasCustomStyleRules:
+      isIos &&
+      Boolean(
+        config?.keyboardStyleRules?.some(
+          (rule) => rule.enabled && rule.style.mode === 'custom' && rule.style.instruction.trim(),
+        ),
+      ),
+    supportsAppleCleanup: isIos && AppGroupStorage.supportsKeyboardAppleCleanup,
+    appleIntelligenceEnabled: isIos && isAppleLocalIntelligenceEnabled(config),
     // The app reads no workspace policy before it uploads a keyboard dictation; the server
     // refuses with 403, which turns the keyboard's path off until this snapshot changes.
     cloudTranscriptionAllowed: true,
@@ -140,8 +166,11 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
     useSharedDictionaryStore.subscribe(listener),
     useCustomPromptsStore.subscribe(listener),
     useUsageStore.subscribe(listener),
+    useGoogleCalendarStore.subscribe(listener),
   ];
   const appState = AppState.addEventListener('change', (state) => {
+    // Leaving the app is the last chance to leave the keyboard a current calendar.
+    if (state === 'background') listener();
     if (state !== 'active') return;
     listener();
     refreshLocalEngine();

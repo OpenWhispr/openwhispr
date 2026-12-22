@@ -20,6 +20,36 @@ struct DirectAssistantMessage: Equatable {
 }
 
 /// The selected page survives controller replacement with the rest of the card.
+/// The user's calendar as the app last read it, from `keyboard_assistant_context`
+/// (`KeyboardAssistantContext` in `src/lib/keyboardDirectSync.ts`). Absent while the app doesn't
+/// let the assistant read the calendar.
+struct DirectAssistantContext: Decodable, Equatable {
+  struct Event: Decodable, Equatable {
+    let line: String
+    let endMs: Int64
+  }
+
+  let userId: String
+  /// The rules for using what follows, as the app's own requests state them.
+  let heading: String
+  /// The app's patterns for an instruction about the user's own time, and for a question it
+  /// puts to someone else, which gets no calendar.
+  let cue: String
+  let skipCue: String
+  /// The zone the lines' times are written in.
+  let utcOffsetMinutes: Int
+  let events: [Event]
+  /// The last day covered in full, as the lines write a day ("Tue, Dec 29").
+  let until: String
+  let atMs: Int64
+
+  /// All of it or none: a calendar missing its rules or its time is never sent.
+  static func decode(_ json: String?) -> DirectAssistantContext? {
+    guard let data = json?.data(using: .utf8) else { return nil }
+    return try? JSONDecoder().decode(DirectAssistantContext.self, from: data)
+  }
+}
+
 struct DirectAssistantResult: Equatable {
   let sessionId: String
   let versions: [String]
@@ -58,18 +88,62 @@ enum DirectAssistantRequests {
     "Revise your latest version: \(instruction)"
   }
 
-  /// Joins, with blank lines: the prefix, the REWRITE TARGET and FIELD CONTEXT blocks, the
-  /// tone's sentence, the suffix. The same text `buildComposerSystemPrompt` builds in the app.
+  /// A calendar the app read longer ago than this is left out: it may have changed since.
+  static let contextMaxAgeMs: Int64 = 24 * 60 * 60 * 1000
+
+  /// The USER CONTEXT block for an instruction about the user's own time, as the app attaches
+  /// it (`lookupComposerContext`): nil for a rewrite, for an instruction that asks about nothing
+  /// of theirs or puts its question to someone else, and for a calendar that is another
+  /// account's, too old to trust, or written in another time zone than the phone is in now.
+  /// Meetings that have ended since the app read them are dropped.
+  static func userContext(
+    _ context: DirectAssistantContext?, userId: String, instruction: String, field: DirectAssistantField,
+    nowMs: Int64, timeZone: TimeZone = .current
+  ) -> String? {
+    let date = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
+    guard let context, context.userId == userId, trimmed(field.selectedText).isEmpty,
+      nowMs - context.atMs <= contextMaxAgeMs,
+      timeZone.secondsFromGMT(for: date) == context.utcOffsetMinutes * 60,
+      matches(context.cue, instruction), !matches(context.skipCue, instruction)
+    else { return nil }
+    let lines = context.events.filter { $0.endMs > nowMs }.map(\.line)
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = timeZone
+    formatter.dateFormat = "EEEE, MMMM d, yyyy 'at' h:mm a"
+    let now = formatter.string(from: date)
+    let calendar = lines.isEmpty ? "No meetings listed." : lines.joined(separator: "\n")
+    return [
+      context.heading,
+      "NOW:\n\(now)",
+      "CALENDAR (through \(context.until)):\n<calendar>\n\(calendar)\n</calendar>",
+    ].joined(separator: "\n\n")
+  }
+
+  // The app's pattern, written for JavaScript; one that doesn't compile here matches nothing.
+  // The two agree on unaccented text. Here a word may hold accented letters, so "Ask José when…"
+  // counts as a question put to José, which the app's pattern misses.
+  private static func matches(_ pattern: String, _ text: String) -> Bool {
+    guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return false }
+    return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+  }
+
+  /// Joins, with blank lines: the prefix (or rewritePrefix when rewriting a selection), the
+  /// REWRITE TARGET and FIELD CONTEXT blocks, the USER CONTEXT block, the tone's sentence, the
+  /// suffix. The same text `buildComposerSystemPrompt` builds in the app.
   static func systemPrompt(
-    _ assistant: DirectDictationConfig.Assistant, tone: String?, field: DirectAssistantField
+    _ assistant: DirectDictationConfig.Assistant, tone: String?, customStyle: String? = nil,
+    field: DirectAssistantField, userContext: String? = nil
   ) -> String {
     let selectedText = trimmed(field.selectedText)
     let contextBefore = trimmed(field.contextBefore)
     let contextAfter = trimmed(field.contextAfter)
-    var parts = [assistant.promptPrefix]
-    if !selectedText.isEmpty {
+    let isRewrite = !selectedText.isEmpty
+    var parts = [isRewrite ? (assistant.rewritePromptPrefix ?? assistant.promptPrefix) : assistant.promptPrefix]
+    if isRewrite {
+      let tag = selectedTextFenceTag(selectedText)
       parts.append(
-        "REWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. Apply the instruction to the entire selected text from start to finish without omitting later sentences or paragraphs unless asked, and preserve paragraph breaks unless the instruction asks to change them; ignore the 1–3 sentence default above.\n\n\(selectedText)"
+        "REWRITE TARGET:\nThe text inside <\(tag)> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<\(tag)>\n\(selectedText)\n</\(tag)>"
       )
     }
     if !contextBefore.isEmpty || !contextAfter.isEmpty {
@@ -81,7 +155,14 @@ enum DirectAssistantRequests {
       if !contextAfter.isEmpty { lines.append("After cursor: \(contextAfter)") }
       parts.append(lines.joined(separator: "\n"))
     }
-    if let tone, let sentence = assistant.tones[tone], !sentence.isEmpty { parts.append(sentence) }
+    if !isRewrite, let userContext, !userContext.isEmpty { parts.append(userContext) }
+    let trimmedCustomStyle = trimmed(customStyle)
+    if !trimmedCustomStyle.isEmpty {
+      parts.append(DirectStyleRule.formatComposerSentence(trimmedCustomStyle, isRewrite: isRewrite))
+    } else if let tone {
+      let sentence = isRewrite ? (assistant.rewriteTones[tone] ?? assistant.tones[tone]) : assistant.tones[tone]
+      if let sentence, !sentence.isEmpty { parts.append(sentence) }
+    }
     if !assistant.promptSuffix.isEmpty { parts.append(assistant.promptSuffix) }
     return parts.joined(separator: "\n\n")
   }
@@ -168,6 +249,11 @@ enum DirectAssistantRequests {
       case "content":
         if let piece = object["text"] as? String { text += piece }
       case "done":
+        if let finishReason = (object["finishReason"] as? String)?.lowercased(),
+          finishReason == "length" || finishReason == "max_tokens"
+        {
+          return .rejected
+        }
         let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return answer.isEmpty ? .rejected : .text(answer)
       case "error":
@@ -177,6 +263,17 @@ enum DirectAssistantRequests {
       }
       return nil
     }
+  }
+
+  private static func selectedTextFenceTag(_ selectedText: String) -> String {
+    let lower = selectedText.lowercased()
+    var tag = "selected_text"
+    var suffix = 2
+    while lower.contains("</\(tag)") {
+      tag = "selected_text_\(suffix)"
+      suffix += 1
+    }
+    return tag
   }
 
   private static func trimmed(_ text: String?) -> String {

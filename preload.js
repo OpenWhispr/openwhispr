@@ -116,6 +116,36 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "agent-recording-changed",
     (callback) => (_event, recording) => callback(recording)
   ),
+  // Full-screen screen annotation overlay (`?annotate=true`).
+  annotateWindowReady: () => ipcRenderer.send("annotate-window-ready"),
+  annotateWindowFrameReady: (sessionId) =>
+    ipcRenderer.send("annotate-window-frame-ready", sessionId),
+  annotateWindowSetVoiceState: (state, attempt) =>
+    ipcRenderer.invoke("annotate-window-voice-state", state, attempt),
+  annotateWindowCancel: () => ipcRenderer.invoke("annotate-window-cancel"),
+  annotateWindowSubmit: (payload) => ipcRenderer.invoke("annotate-window-submit", payload),
+  annotateOpenForAssistant: () => ipcRenderer.invoke("annotate-open-for-assistant"),
+  annotateClearAttachedCapture: (captureId) =>
+    ipcRenderer.invoke("annotate-clear-attached-capture", captureId),
+  annotateSendToApp: (payload) => ipcRenderer.invoke("annotate-send-to-app", payload),
+  getSavedCapturesCount: () => ipcRenderer.invoke("get-saved-captures-count"),
+  deleteAllSavedCaptures: () => ipcRenderer.invoke("delete-all-saved-captures"),
+  onSavedCapturesChanged: registerListener(
+    "saved-captures-changed",
+    (callback) => () => callback()
+  ),
+  onAnnotateWindowOpen: registerListener(
+    "annotate-window-open",
+    (callback) => (_event, payload) => callback(payload)
+  ),
+  onAnnotateWindowConfirm: registerListener(
+    "annotate-window-confirm",
+    (callback) => () => callback()
+  ),
+  onAnnotateWindowDismiss: registerListener(
+    "annotate-window-dismiss",
+    (callback) => () => callback()
+  ),
   markMacAccessibilityFeaturesReady: (expectedAccountScope) =>
     expectedAccountScope
       ? ipcRenderer.send("mac-accessibility-features-ready", expectedAccountScope)
@@ -140,10 +170,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
   showDictationPanel: () => ipcRenderer.invoke("show-dictation-panel"),
   openSettingsSection: (section) => ipcRenderer.invoke("open-settings-section", section),
   captureDictationTarget: () => ipcRenderer.invoke("capture-dictation-target"),
-  captureDictationAppCategory: () => ipcRenderer.invoke("capture-dictation-app-category"),
+  resolveDictationTarget: (matchers) => ipcRenderer.invoke("resolve-dictation-target", matchers),
+  listDictationTargetApps: () => ipcRenderer.invoke("list-dictation-target-apps"),
   onToggleDictation: registerListener("toggle-dictation", (callback) => () => callback()),
   onToggleVoiceAgent: registerListener("toggle-voice-agent", (callback) => () => callback()),
   onToggleTranslation: registerListener("toggle-translation", (callback) => () => callback()),
+  onRunTransform: registerListener(
+    "run-transform",
+    (callback) => (_event, payload) => callback(payload)
+  ),
   onMeetingStartRefused: registerListener(
     "meeting-start-refused",
     (callback) => (_event, code) => callback(code)
@@ -407,6 +442,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   granolaImportPickAndPreview: () => ipcRenderer.invoke("granola-import-pick-and-preview"),
   granolaImportRun: () => ipcRenderer.invoke("granola-import-run"),
   dragonImportPickFile: () => ipcRenderer.invoke("dragon-import-pick-file"),
+  importerDetectInstalled: () => ipcRenderer.invoke("importer-detect-installed"),
+  importerPreview: (options) => ipcRenderer.invoke("importer-preview", options),
+  importerCommit: (selection) => ipcRenderer.invoke("importer-commit", selection),
+  importerCancel: () => ipcRenderer.invoke("importer-cancel"),
+  onTranscriptionsChanged: registerListener(
+    "transcriptions-changed",
+    (callback) => (_event, payload) => callback(payload)
+  ),
   showNoteFile: (noteId) => ipcRenderer.invoke("show-note-file", noteId),
   showFolderInExplorer: (folderId) => ipcRenderer.invoke("show-folder-in-explorer", folderId),
 
@@ -577,6 +620,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // One-time "GPU pack needs re-downloading" notice
   takeGpuPackMigrationNotice: () => ipcRenderer.invoke("take-gpu-pack-migration-notice"),
+  takeLocalDataWipeNotice: () => ipcRenderer.invoke("take-local-data-wipe-notice"),
   onGpuPackMigrationNoticeReady: registerListener(
     "gpu-pack-migration-notice-ready",
     (callback) => () => callback()
@@ -886,6 +930,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Anthropic reasoning
   processAnthropicReasoning: (text, modelId, agentName, config) =>
     ipcRenderer.invoke("process-anthropic-reasoning", text, modelId, agentName, config),
+  cancelAnthropicReasoning: (...args) => ipcRenderer.send("anthropic-reasoning-cancel", ...args),
 
   // Enterprise reasoning (Bedrock, Azure, Vertex) — runs in main process so
   // Node-only SDKs (AWS/Azure/Google credential providers) can resolve.
@@ -1205,6 +1250,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-speakers-merged",
     (callback) => (_event, data) => callback(data)
   ),
+  onMeetingSpeakerNameCleared: registerListener(
+    "meeting-speaker-name-cleared",
+    (callback) => (_event, data) => callback(data)
+  ),
   onMeetingSessionSpeakerConfigUpdated: registerListener(
     "meeting-session-speaker-config-updated",
     (callback) => (_event, data) => callback(data)
@@ -1220,6 +1269,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onMeetingSystemAudioSilent: registerListener(
     "meeting-system-audio-silent",
     (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingLocalTranscriptionLagging: registerListener(
+    "meeting-local-transcription-lagging",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingLocalTranscriptionCaughtUp: registerListener(
+    "meeting-local-transcription-caught-up",
+    (callback) => () => callback()
   ),
   onMeetingSystemAudioDegraded: registerListener(
     "meeting-system-audio-degraded",
@@ -1358,6 +1415,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getVoiceAgentKey: () => ipcRenderer.invoke("get-voice-agent-key"),
   updateTranslationHotkey: (hotkey) => ipcRenderer.invoke("update-translation-hotkey", hotkey),
   getTranslationKey: () => ipcRenderer.invoke("get-translation-key"),
+  updateAnnotateHotkey: (hotkey) => ipcRenderer.invoke("update-annotate-hotkey", hotkey),
+  getAnnotateKey: () => ipcRenderer.invoke("get-annotate-key"),
+  updateTransformHotkey: (transformId, hotkey, label, options) =>
+    ipcRenderer.invoke("update-transform-hotkey", transformId, hotkey, label, options),
+  getTransformHotkeys: () => ipcRenderer.invoke("get-transform-hotkeys"),
   onPreviewText: registerListener("preview-text", (callback) => (_event, text) => callback(text)),
   onPreviewAppend: registerListener(
     "preview-append",

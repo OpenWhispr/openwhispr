@@ -1,3 +1,17 @@
+@import './src/styles/theme-tokens.generated.css';
+
+/* Mobile page canvas sits slightly deeper than desktop's #f7f7f7 in Light Mode so
+   iOS 26 Liquid Glass capsules and white cards keep crisp separation. */
+:root {
+  --rgb-canvas: 242 242 242;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --rgb-canvas: 26 26 26;
+  }
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

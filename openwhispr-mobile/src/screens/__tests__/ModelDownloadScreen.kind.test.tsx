@@ -59,6 +59,12 @@ jest.mock('@/services/reasoning/LocalCleanupModelService', () => ({
       'openwhispr-text-edit-4b-v1-q4_k_m': false,
     })),
     stagedDownloadBytes: jest.fn(async () => 0),
+    clearOrphanedStagedDownloads: jest.fn(async () => undefined),
+    getLegacyCleanupFileSizes: jest.fn(async () => ({
+      'openwhispr-text-edit-0.8b-v1-q8_0': 0,
+      'openwhispr-text-edit-2b-v1-q4_k_m': 0,
+      'openwhispr-text-edit-4b-v1-q4_k_m': 0,
+    })),
     deleteModel: jest.fn(async () => undefined),
   },
 }));
@@ -132,7 +138,8 @@ it('lists only speech models when opened from dictation with a Recommended hero 
   expect(screen.getByText('OpenWhispr Ribbon 1')).toBeTruthy();
   expect(screen.getByText('Download · 606.0 MB')).toBeTruthy();
   expect(screen.getByText('Parakeet v2')).toBeTruthy();
-  expect(screen.getAllByText('Get')).toHaveLength(3);
+  expect(screen.getByText('Parakeet 110M')).toBeTruthy();
+  expect(screen.getAllByText('Get')).toHaveLength(4);
   expect(screen.queryByText('OpenWhispr Text Edit 2B')).toBeNull();
   expect(screen.queryByText(/Neural Engine · Fastest/i)).toBeNull();
   expect(screen.queryByText('Done')).toBeNull();
@@ -221,7 +228,7 @@ it('auto-starts a non-downloaded model even if its store status is stale complet
   expect(mockStartDownload).toHaveBeenCalledWith('parakeet-v2');
 });
 
-it('does not restart a model that is already downloading and shows progress, background note, and cancel', async () => {
+it('does not restart a model that is already downloading and shows progress, download note, and cancel', async () => {
   useModelDownloadStore.setState((state) => ({
     downloads: {
       ...state.downloads,
@@ -232,7 +239,7 @@ it('does not restart a model that is already downloading and shows progress, bac
   await renderAsync(<ModelDownloadScreen />);
 
   expect(screen.getByText('Downloading · 35%')).toBeTruthy();
-  expect(screen.getByText(/of 530 MB · Continues in background/)).toBeTruthy();
+  expect(screen.getByText(/of 530 MB · Keep app open while downloading/)).toBeTruthy();
   expect(mockStartDownload).not.toHaveBeenCalled();
 
   await fireEventAsync.press(screen.getByLabelText('Cancel OpenWhispr Ribbon 1 download'));
@@ -312,7 +319,7 @@ it('shows active progress and cancel on a secondary model row', async () => {
   await renderAsync(<ModelDownloadScreen />);
 
   expect(screen.getByText('Downloading · 42%')).toBeTruthy();
-  expect(screen.getByText(/of 443 MB · Continues in background/)).toBeTruthy();
+  expect(screen.getByText(/of 443 MB · Keep app open while downloading/)).toBeTruthy();
 
   await fireEventAsync.press(screen.getByLabelText('Cancel Parakeet v2 download'));
   expect(mockCancelDownload).toHaveBeenCalledWith('parakeet-v2');
@@ -371,4 +378,138 @@ it('renders a collapsible "Which model do I need?" disclosure footer', async () 
 
   await fireEventAsync.press(toggle);
   expect(screen.queryByText(/0\.8B is the fastest and smallest/)).toBeNull();
+});
+
+describe('when GGUF cleanup is disabled', () => {
+  beforeEach(() => {
+    mockCleanup.isAvailable.mockReturnValue(false);
+  });
+
+  it('hides OpenWhispr Text Edit options and GGUF help copy in unfiltered view', async () => {
+    mockParams = {};
+    await renderAsync(<ModelDownloadScreen />);
+
+    expect(screen.queryByText(/OpenWhispr Text Edit/)).toBeNull();
+    expect(mockCleanup.clearOrphanedStagedDownloads).toHaveBeenCalled();
+    await fireEventAsync.press(screen.getByText('Which model do I need?'));
+    expect(screen.getByText(/One speech model is enough/)).toBeTruthy();
+    expect(screen.queryByText(/0\.8B is the fastest and smallest/)).toBeNull();
+    expect(mockCleanup.stagedDownloadBytes).not.toHaveBeenCalled();
+  });
+
+  it('skips cleanup disk inspection and orphan sweep on ?kind=speech', async () => {
+    mockParams = { kind: 'speech' };
+    await renderAsync(<ModelDownloadScreen />);
+
+    expect(mockCleanup.getDownloadedMap).not.toHaveBeenCalled();
+    expect(mockCleanup.getLegacyCleanupFileSizes).not.toHaveBeenCalled();
+    expect(mockCleanup.clearOrphanedStagedDownloads).not.toHaveBeenCalled();
+  });
+
+  it('shows user-facing empty copy on ?kind=cleanup when no legacy GGUFs exist', async () => {
+    mockParams = { kind: 'cleanup' };
+    await renderAsync(<ModelDownloadScreen />);
+
+    expect(screen.getByText('No unused cleanup models')).toBeTruthy();
+    expect(
+      screen.getByText('On-device text cleanup models are currently unavailable.'),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Build the app with native modules/)).toBeNull();
+  });
+
+  it('surfaces installed or truncated GGUFs under Unused Cleanup Models for deletion', async () => {
+    const truncatedBytes = 500 * 1024 * 1024;
+    mockCleanup.getLegacyCleanupFileSizes
+      .mockResolvedValueOnce({
+        'openwhispr-text-edit-0.8b-v1-q8_0': truncatedBytes,
+        'openwhispr-text-edit-2b-v1-q4_k_m': 0,
+        'openwhispr-text-edit-4b-v1-q4_k_m': 0,
+      })
+      .mockResolvedValueOnce({
+        'openwhispr-text-edit-0.8b-v1-q8_0': 0,
+        'openwhispr-text-edit-2b-v1-q4_k_m': 0,
+        'openwhispr-text-edit-4b-v1-q4_k_m': 0,
+      });
+    useModelDownloadStore.setState((state) => ({
+      downloads: {
+        ...state.downloads,
+        'openwhispr-ribbon-1': { status: 'downloading', progress: 0.4 },
+      },
+    }));
+    mockParams = { kind: 'cleanup' };
+    await renderAsync(<ModelDownloadScreen />);
+
+    expect(screen.getByText('Unused Cleanup Models')).toBeTruthy();
+    expect(screen.queryByText(/Recommended/)).toBeNull();
+    expect(screen.queryByText(/You can download another model when it finishes/)).toBeNull();
+    expect(screen.queryByText('Which model do I need?')).toBeNull();
+    expect(screen.getByText('OpenWhispr Text Edit 0.8B')).toBeTruthy();
+    expect(screen.getByText('500.0 MB')).toBeTruthy();
+    expect(screen.queryByText('OpenWhispr Text Edit 2B')).toBeNull();
+    expect(screen.queryByText('OpenWhispr Text Edit 4B')).toBeNull();
+
+    await fireEventAsync.press(screen.getByLabelText('Delete OpenWhispr Text Edit 0.8B'));
+    expect(mockCleanup.deleteModel).toHaveBeenCalledWith('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(screen.getByText('No unused cleanup models')).toBeTruthy();
+  });
+
+  it('keeps speech help copy in unfiltered view even when a legacy GGUF is installed', async () => {
+    mockCleanup.getLegacyCleanupFileSizes.mockResolvedValueOnce({
+      'openwhispr-text-edit-0.8b-v1-q8_0': 500 * 1024 * 1024,
+      'openwhispr-text-edit-2b-v1-q4_k_m': 0,
+      'openwhispr-text-edit-4b-v1-q4_k_m': 0,
+    });
+    mockParams = {};
+    await renderAsync(<ModelDownloadScreen />);
+
+    expect(screen.getByText('Unused Cleanup Models')).toBeTruthy();
+    expect(screen.queryByText('Text Cleanup · Recommended')).toBeNull();
+    await fireEventAsync.press(screen.getByText('Which model do I need?'));
+    expect(screen.getByText(/One speech model is enough/)).toBeTruthy();
+    expect(screen.queryByText(/0\.8B is the fastest and smallest/)).toBeNull();
+  });
+
+  it('hides the model picker help footer when unfiltered view only has unused legacy GGUFs', async () => {
+    mockTranscription.isAvailable.mockReturnValueOnce(false);
+    mockCleanup.getLegacyCleanupFileSizes.mockResolvedValueOnce({
+      'openwhispr-text-edit-0.8b-v1-q8_0': 500 * 1024 * 1024,
+      'openwhispr-text-edit-2b-v1-q4_k_m': 0,
+      'openwhispr-text-edit-4b-v1-q4_k_m': 0,
+    });
+    mockParams = {};
+    await renderAsync(<ModelDownloadScreen />);
+
+    expect(screen.getByText('Unused Cleanup Models')).toBeTruthy();
+    expect(screen.queryByText('Which model do I need?')).toBeNull();
+  });
+
+  it('still renders speech models if reading legacy cleanup files fails', async () => {
+    mockCleanup.getLegacyCleanupFileSizes.mockRejectedValueOnce(new Error('disk error'));
+    const alertSpy = jest.spyOn(Alert, 'alert');
+    try {
+      mockParams = {};
+      await renderAsync(<ModelDownloadScreen />);
+      expect(screen.getByText('OpenWhispr Ribbon 1')).toBeTruthy();
+      expect(alertSpy).not.toHaveBeenCalled();
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
+  it('leaves Android cleanup model downloads unaffected', async () => {
+    const { Platform } = require('react-native');
+    const originalOS = Platform.OS;
+    Platform.OS = 'android';
+    mockCleanup.isAvailable.mockReturnValue(true);
+    try {
+      mockParams = { kind: 'cleanup' };
+      await renderAsync(<ModelDownloadScreen />);
+      expect(screen.getByText('OpenWhispr Text Edit 2B')).toBeTruthy();
+      expect(screen.queryByText('Unused Cleanup Models')).toBeNull();
+      expect(mockCleanup.clearOrphanedStagedDownloads).not.toHaveBeenCalled();
+      expect(mockCleanup.getLegacyCleanupFileSizes).not.toHaveBeenCalled();
+    } finally {
+      Platform.OS = originalOS;
+    }
+  });
 });

@@ -340,7 +340,14 @@ test("Arabic defines every CLDR plural category for each counted message", () =>
 // and "many"; without them i18next returns the raw key. Checked for the
 // Dictionary page's strings, which all count words or members.
 test("the dictionary's counted strings define every plural form they need", () => {
-  const needed = { es: ["many"], fr: ["many"], it: ["many"], pt: ["many"], ru: ["few", "many"] };
+  const needed = {
+    es: ["many"],
+    fr: ["many"],
+    it: ["many"],
+    pt: ["many"],
+    ru: ["few", "many"],
+    uk: new Intl.PluralRules("uk").resolvedOptions().pluralCategories,
+  };
   const bases = [...flatten(load("en", "translation")).keys()]
     .filter((key) => key.startsWith("dictionary.") && key.endsWith("_other"))
     .map(stripPlural);
@@ -354,6 +361,53 @@ test("the dictionary's counted strings define every plural form they need", () =
     );
     assert.deepEqual(missing, [], `${lang}/translation is missing:\n${missing.join("\n")}`);
   }
+});
+
+test("Ukrainian counts resolve locally for every translated CLDR category", async () => {
+  const i18next = require("i18next");
+  const instance = i18next.createInstance();
+  await instance.init({
+    lng: "uk",
+    fallbackLng: "en",
+    resources: {
+      uk: { translation: load("uk", "translation") },
+      en: { translation: load("en", "translation") },
+    },
+    interpolation: { escapeValue: false },
+  });
+
+  const en = flatten(load("en", "translation"));
+  const uk = flatten(load("uk", "translation"));
+  const bases = [...new Set([...en.keys()].filter((key) => PLURAL_SUFFIX.test(key)).map(stripPlural))];
+  const rules = new Intl.PluralRules("uk");
+  const categories = rules.resolvedOptions().pluralCategories;
+  assert.ok(bases.length > 0);
+
+  for (const base of bases) {
+    const replacements = {};
+    for (const category of categories) {
+      const key = `${base}_${category}`;
+      const value = uk.get(key);
+      assert.equal(typeof value, "string", `Missing uk plural: ${key}`);
+      assert.ok(value.trim(), `Empty uk plural: ${key}`);
+      assert.ok(variables(value).includes("count"), `Missing count: ${key}`);
+      for (const name of variables(value)) {
+        if (name !== "count") replacements[name] = `[${name}]`;
+      }
+    }
+    for (const count of [0, 1, 2, 3, 4, 5, 11, 12, 14, 21, 24, 25, 100, 101, 1.5]) {
+      const details = instance.t(base, { ...replacements, count, returnDetails: true });
+      assert.equal(details.usedLng, "uk", `${base} count=${count}`);
+      assert.equal(details.exactUsedKey, `${base}_${rules.select(count)}`);
+      assert.ok(!details.res.includes("{{"), `Unresolved variable: ${base} count=${count}`);
+    }
+  }
+  assert.equal(instance.t("dictionary.shared.locked.wordCount", { count: 21 }), "21 слово");
+  assert.equal(instance.t("dictionary.shared.locked.wordCount", { count: 24 }), "24 слова");
+  assert.equal(instance.t("dictionary.shared.locked.wordCount", { count: 11 }), "11 слів");
+  assert.equal(instance.t("settingsPage.workspace.people.teamsCount", { count: 21 }), "21 команда");
+  assert.equal(instance.t("settingsPage.workspace.people.teamsCount", { count: 24 }), "24 команди");
+  assert.equal(instance.t("settingsPage.workspace.people.teamsCount", { count: 11 }), "11 команд");
 });
 
 test("billing summaries and seat purchases have localized copy, variables and plural forms", () => {
@@ -460,6 +514,7 @@ const OLD_TEAM_NOUN = {
   pt: /grupos?/i,
   it: /grupp[oi]/i,
   ru: /групп/i,
+  uk: /груп/i,
   "zh-CN": /群组|组/,
   "zh-TW": /群組/,
   ja: /グループ/,

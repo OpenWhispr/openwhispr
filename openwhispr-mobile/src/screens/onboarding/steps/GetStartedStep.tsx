@@ -9,7 +9,7 @@ import { readableColumn } from '@/components/ui/readableColumn';
 import { BRAND_GRADIENT } from '@/config/colors';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
 
-const DEEP_BLUE = BRAND_GRADIENT[2];
+const DEEP_BLUE = BRAND_GRADIENT[BRAND_GRADIENT.length - 1];
 
 export function GetStartedStep() {
   const { goNext } = useOnboardingStep('get-started');

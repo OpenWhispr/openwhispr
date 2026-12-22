@@ -1,7 +1,7 @@
 import type { KeyboardTone, ProcessingMode } from '@/types';
 
 export const KEYBOARD_TONES: { value: KeyboardTone; label: string; description: string }[] = [
-  { value: 'default', label: 'Default', description: 'Standard cleanup, no tone change' },
+  { value: 'default', label: 'Balanced', description: 'Clean and natural, no tone shift' },
   { value: 'formal', label: 'Formal', description: 'Professional and polished' },
   { value: 'casual', label: 'Casual', description: 'Relaxed and conversational' },
   { value: 'very_casual', label: 'Very Casual', description: 'Loose and informal' },
@@ -20,5 +20,5 @@ export function isToneApplicable(
 }
 
 export function toneLabel(value: KeyboardTone): string {
-  return KEYBOARD_TONES.find((tone) => tone.value === value)?.label ?? 'Default';
+  return KEYBOARD_TONES.find((tone) => tone.value === value)?.label ?? 'Balanced';
 }

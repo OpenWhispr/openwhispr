@@ -14,6 +14,9 @@ const MOCKS = {
   "/ui/useToast": `
     export const useToast = () => ({ toast() {} });
   `,
+  "/toneStyle/AppRuleDialog": `
+    export default ({ localCleanup }) => localCleanup ? "dialog: local cleanup" : null;
+  `,
 };
 
 const click = (element) =>
@@ -181,4 +184,100 @@ test("turning cleanup on without a usable model opens its settings", async (t) =
   await React.act(async () => click(button(container, "toneStyle.settings.turnOnCleanup")));
   assert.equal(store.getState().useCleanupModel, true);
   assert.equal(opened, 1);
+});
+
+test("app & website rules remain usable when category tones are off and enforce rule limit", async (t) => {
+  const sampleRules = [
+    {
+      id: "rule-gh",
+      enabled: true,
+      name: "github.com",
+      match: { kind: "site", urlHost: "github.com" },
+      style: { mode: "custom", instruction: "Use markdown bullets." },
+    },
+  ];
+  const { container, store } = await renderSection(t, {
+    useCleanupModel: true,
+    toneStyleEnabled: false,
+    toneStyles: DEFAULTS,
+    appDictationRules: sampleRules,
+  });
+
+  // Category tones are disabled, but Add rule and rule row controls stay enabled.
+  assert.equal(picksEnabled(container), false);
+  const addBtn = button(container, "toneStyle.rules.addRule");
+  assert.equal(isDisabled(addBtn), false);
+  assert.ok(hasText(container, "github.com"));
+
+  // With tones off, the rules say for themselves why their styles don't apply.
+  assert.equal(hasText(container, "toneStyle.rules.cleanupOff"), false);
+  await React.act(async () => store.setState({ useCleanupModel: false }));
+  assert.ok(hasText(container, "toneStyle.rules.cleanupOff"));
+  await React.act(async () =>
+    store.setState({ useCleanupModel: true, customPrompts: { cleanup: "Custom prompt" } })
+  );
+  assert.ok(hasText(container, "toneStyle.rules.customPrompt"));
+
+  // Toggling a rule persists directly to the store even with category tones off.
+  const ruleToggle = findElement(
+    container,
+    (el) => el.getAttribute?.("aria-label") === "toneStyle.rules.toggleRule"
+  );
+  assert.ok(ruleToggle, "rule toggle switch is rendered");
+  await React.act(async () => click(ruleToggle));
+  assert.equal(store.getState().appDictationRules[0].enabled, false);
+
+  // With both a global custom prompt and app rules, the section notes that app rules still win.
+  await React.act(async () => {
+    store.setState({
+      toneStyleEnabled: true,
+      customPrompts: { cleanup: "Custom prompt" },
+    });
+  });
+  assert.ok(hasText(container, "toneStyle.settings.customPromptWithRules"));
+
+  // Reaching MAX_APP_RULES disables Add rule and surfaces the limit hint.
+  const maxed = Array.from({ length: 100 }, (_, i) => ({
+    id: `r-${i}`,
+    enabled: true,
+    name: `App ${i}`,
+    match: { kind: "app", appName: `App ${i}` },
+    style: { mode: "raw" },
+  }));
+  await React.act(async () => {
+    store.setState({ appDictationRules: maxed });
+  });
+  assert.equal(isDisabled(button(container, "toneStyle.rules.addRule")), true);
+  assert.ok(hasText(container, "toneStyle.rules.limitReached"));
+});
+
+test("only the rule dialog hears that cleanup runs on a local model", async (t) => {
+  const { container, store } = await renderSection(t, {
+    useCleanupModel: true,
+    cleanupMode: "local",
+    cleanupModel: "qwen3.5-0.8b-q4_k_m",
+    toneStyleEnabled: true,
+    toneStyles: DEFAULTS,
+    appDictationRules: [
+      {
+        id: "r",
+        enabled: true,
+        name: "Mail",
+        match: { kind: "app", appName: "Mail" },
+        style: { mode: "custom", instruction: "Use bullets." },
+      },
+    ],
+  });
+  const localWith = async (settings) => {
+    await React.act(async () => store.setState(settings));
+    return container.textContent.includes("dialog: local cleanup");
+  };
+
+  assert.ok(await localWith({}));
+  assert.equal(container.textContent.includes("toneStyle.rules.customStyleLimited"), false);
+  assert.ok(await localWith({ cleanupModel: "openwhispr-text-edit-2b-v1-q4_k_m" }));
+  // A mode switch keeps the local model, which then isn't the one in use.
+  assert.equal(await localWith({ cleanupMode: "openwhispr" }), false);
+  assert.equal(await localWith({ cleanupMode: "local", useCleanupModel: false }), false);
+  assert.equal(await localWith({ useCleanupModel: true, cleanupModel: "" }), false);
 });

@@ -1,4 +1,10 @@
-import { requestProviderNative, requestProviderFileNative } from '../NativeProviderTransport';
+import {
+  isPromptUnsupportedResponse,
+  requestProviderFileNative,
+  requestProviderNative,
+} from '../NativeProviderTransport';
+import { getProviderCredentialReference } from '../ProviderCredentials';
+import { createProviderExecution } from '../ProviderExecution';
 const mockRequest = jest.fn();
 const mockCancel = jest.fn();
 jest.mock('../../../../modules/background-uploader/src', () => ({
@@ -60,4 +66,108 @@ it.each(['json', 'file'])('sends the 300 second provider timeout for %s requests
       headers: {},
     });
   expect(mockRequest).toHaveBeenCalledWith(expect.objectContaining({ timeoutSeconds: 300 }));
+});
+
+it('tracks native promptUnsupported signal on redacted 400 responses', async () => {
+  mockRequest
+    .mockResolvedValueOnce({
+      status: 400,
+      body: '',
+      url: 'https://lan.example/v1/audio/transcriptions',
+      headers: {},
+      promptUnsupported: true,
+    })
+    .mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ text: 'ok' }),
+      url: 'https://lan.example/v1/audio/transcriptions',
+      headers: { 'content-type': 'application/json' },
+      promptUnsupported: false,
+    });
+
+  const rejected = await requestProviderFileNative({
+    url: 'https://lan.example/v1/audio/transcriptions',
+    fileUri: 'file:///audio.m4a',
+    fileFieldName: 'file',
+    fileMimeType: 'audio/m4a',
+    fileName: 'audio.m4a',
+    parameters: { model: 'local-stt', prompt: 'OpenWhispr' },
+    headers: {},
+  });
+  expect(rejected.status).toBe(400);
+  expect(await rejected.text()).toBe('');
+  expect(isPromptUnsupportedResponse(rejected)).toBe(true);
+
+  const ok = await requestProviderFileNative({
+    url: 'https://lan.example/v1/audio/transcriptions',
+    fileUri: 'file:///audio.m4a',
+    fileFieldName: 'file',
+    fileMimeType: 'audio/m4a',
+    fileName: 'audio.m4a',
+    parameters: { model: 'local-stt' },
+    headers: {},
+  });
+  expect(isPromptUnsupportedResponse(ok)).toBe(false);
+});
+
+it('retries and caches custom transcriptions when native transport flags a redacted 400 prompt rejection', async () => {
+  mockRequest
+    .mockResolvedValueOnce({
+      status: 400,
+      body: '',
+      url: 'https://lan.example/v1/audio/transcriptions',
+      headers: {},
+      promptUnsupported: true,
+    })
+    .mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ text: 'native retry ok' }),
+      url: 'https://lan.example/v1/audio/transcriptions',
+      headers: { 'content-type': 'application/json' },
+      promptUnsupported: false,
+    })
+    .mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ text: 'native cached ok' }),
+      url: 'https://lan.example/v1/audio/transcriptions',
+      headers: { 'content-type': 'application/json' },
+      promptUnsupported: false,
+    });
+
+  const execution = createProviderExecution({
+    getCredential: async () => ({ apiKey: 'synthetic-key' }),
+    fileSize: async () => 1024,
+    request: requestProviderNative,
+    requestFile: requestProviderFileNative,
+  });
+  const aliasRoute = {
+    mode: 'providers' as const,
+    scope: 'dictation' as const,
+    providerId: 'custom' as const,
+    modelId: 'local-stt',
+    endpoint: 'https://lan.example/v1',
+    credentialRef: await getProviderCredentialReference('custom', 'https://lan.example/v1'),
+  };
+
+  await expect(
+    execution.transcribeWithProvider({
+      route: aliasRoute,
+      audioUri: 'file:///audio.m4a',
+      prompt: 'OpenWhispr',
+    }),
+  ).resolves.toMatchObject({ text: 'native retry ok' });
+
+  await expect(
+    execution.transcribeWithProvider({
+      route: aliasRoute,
+      audioUri: 'file:///audio.m4a',
+      prompt: 'OpenWhispr',
+    }),
+  ).resolves.toMatchObject({ text: 'native cached ok' });
+
+  expect(mockRequest.mock.calls.map(([arg]) => arg.parameters.prompt)).toEqual([
+    'OpenWhispr',
+    undefined,
+    undefined,
+  ]);
 });

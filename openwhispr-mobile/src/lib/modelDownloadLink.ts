@@ -4,6 +4,16 @@ import type { DownloadableModelKey, ModelDownloadEntry } from '@/store/useModelD
 
 export type ModelDownloadKind = 'speech' | 'cleanup';
 
+const KB = 1024;
+const MB = 1024 * KB;
+const GB = 1024 * MB;
+
+export function formatBytes(bytes: number): string {
+  if (bytes < MB) return `${(bytes / KB).toFixed(1)} KB`;
+  if (bytes < GB) return `${(bytes / MB).toFixed(1)} MB`;
+  return `${(bytes / GB).toFixed(2)} GB`;
+}
+
 const DOWNLOAD_ICON: { icon: string; mdIcon: LucideIconName } = {
   icon: 'arrow.down.circle',
   mdIcon: 'Download',

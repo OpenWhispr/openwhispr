@@ -25,6 +25,7 @@ export function assertReasoningAllowedByPolicy(
   }
   throw Object.assign(new Error(i18n.t("common.policyAiProcessingRestricted")), {
     code: "POLICY_RESTRICTED",
+    messageKey: "common.policyAiProcessingRestricted",
   });
 }
 

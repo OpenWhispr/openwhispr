@@ -160,6 +160,48 @@ test("the pill's controls follow the reference states", async () => {
     "keyboard",
     "close",
   ]);
+
+  // With canSelectRegion enabled, voice-first pills include the quiet region trigger,
+  // while typing keeps its own composer button without duplicating it on the pill.
+  assert.deepEqual(controls("compact", "idle", { canSelectRegion: true }).buttons, [
+    "expand",
+    "region",
+    "call",
+    "mic",
+    "keyboard",
+    "close",
+  ]);
+  assert.deepEqual(controls("compact", "listening", { canSelectRegion: true }).buttons, [
+    "expand",
+    "region",
+    "call",
+    "keyboard",
+    "close",
+  ]);
+  assert.deepEqual(controls("modal", "idle", { canSelectRegion: true }).buttons, [
+    "region",
+    "call",
+    "mic",
+    "keyboard",
+    "close",
+  ]);
+  assert.deepEqual(controls("typing", "idle", { canSelectRegion: true }).buttons, [
+    "expand",
+    "call",
+    "mic",
+    "close",
+  ]);
+  // While the screen-region overlay is open over the elevated recording pill,
+  // lock out layout-switching buttons so only Close remains active.
+  assert.deepEqual(
+    controls("compact", "listening", { canSelectRegion: true, selectingRegion: true }),
+    {
+      waveform: true,
+      thinking: false,
+      waiting: false,
+      buttons: ["close"],
+    }
+  );
 });
 
 test("in the modal a reply can be stopped before it has anything to show", async () => {

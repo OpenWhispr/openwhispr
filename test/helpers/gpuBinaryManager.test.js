@@ -963,3 +963,137 @@ test("getBinaryPath: logs warning with missing required libraries when binary ex
     debugLogger.warn = originalWarn;
   }
 });
+
+test("#3822: LlamaVulkanManager uses signed OpenWhispr release for Windows while keeping upstream Linux", async () => {
+  const payload = Buffer.from("signed-vulkan-win-archive");
+  const digest = sha256(payload);
+  const signedPacks = {
+    b12110: {
+      tag: "llama-vulkan-b12110",
+      assetName: "llama-b12110-bin-win-vulkan-x64-signed.zip",
+      sha256: digest,
+      size: payload.length,
+    },
+  };
+
+  const winManager = useWindowsAsset(
+    new LlamaVulkanManager({ tag: "b12110", signedWindowsPacks: signedPacks })
+  );
+  state.downloadImpl = async (_url, dest) => fs.writeFileSync(dest, payload);
+  state.extractImpl = async (_archive, destDir) => {
+    fs.writeFileSync(path.join(destDir, "llama-server.exe"), "bin");
+    fs.writeFileSync(path.join(destDir, "ggml-vulkan.dll"), "dll");
+    for (const lib of WINDOWS_MSVC_RUNTIME_LIBRARIES) {
+      fs.writeFileSync(path.join(destDir, lib), "msvc");
+    }
+  };
+
+  await winManager.download();
+  assert.deepEqual(state.fetchedUrls, [], "pinned signed pack skips GitHub API");
+  assert.equal(
+    state.downloads[0].url,
+    "https://github.com/OpenWhispr/openwhispr/releases/download/llama-vulkan-b12110/llama-b12110-bin-win-vulkan-x64-signed.zip"
+  );
+  assert.equal(winManager.isDownloaded(), true);
+  assert.equal(winManager.needsUpdate(), false);
+  assert.equal(winManager.getStatus().needsUpdate, false);
+  assert.equal(
+    LlamaVulkanManager.hasRequiredLlamaVulkanLibraries(winManager.binDir, {
+      platform: "win32",
+      tag: "b12110",
+      signedWindowsPacks: signedPacks,
+    }),
+    true
+  );
+
+  // Removing a bundled MSVC DLL simulates an older pre-signed Windows install:
+  // isDownloaded() turns false and needsUpdate() prompts re-download.
+  fs.unlinkSync(path.join(winManager.binDir, WINDOWS_MSVC_RUNTIME_LIBRARIES[0]));
+  assert.equal(winManager.isDownloaded(), false);
+  assert.equal(winManager.needsUpdate(), true);
+  assert.equal(winManager.getStatus().needsUpdate, true);
+  assert.equal(
+    LlamaVulkanManager.hasRequiredLlamaVulkanLibraries(winManager.binDir, {
+      platform: "win32",
+      tag: "b12110",
+      signedWindowsPacks: signedPacks,
+    }),
+    false
+  );
+  assert.equal(
+    LlamaVulkanManager.hasRequiredLlamaVulkanLibraries(winManager.binDir, {
+      platform: "linux",
+      tag: "b12110",
+      signedWindowsPacks: signedPacks,
+    }),
+    true
+  );
+
+  // Linux still resolves directly from upstream ggml-org/llama.cpp
+  const linuxManager = new LlamaVulkanManager({ tag: "b12110", signedWindowsPacks: signedPacks });
+  const linuxAsset = await linuxManager._resolveAsset(linuxManager._getAssetConfig());
+  assert.equal(
+    linuxAsset.asset.browser_download_url,
+    "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-ubuntu-vulkan-x64.tar.gz"
+  );
+});
+
+test("#3822: LlamaVulkanManager degrades to upstream when unpinned, fails closed on signed digest mismatch, and propagates locked delete errors", async () => {
+  // Without a signed entry for b12110, Windows falls back to the pinned upstream release
+  const unpinnedWin = useWindowsAsset(
+    new LlamaVulkanManager({ tag: "b12110", signedWindowsPacks: {} })
+  );
+  const upstreamAsset = await unpinnedWin._resolveAsset(unpinnedWin._getAssetConfig());
+  assert.equal(
+    upstreamAsset.asset.browser_download_url,
+    "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-win-vulkan-x64.zip"
+  );
+
+  // A tampered signed pack fails closed on SHA-256 verification
+  const tamperedPacks = {
+    b12110: {
+      tag: "llama-vulkan-b12110",
+      assetName: "llama-b12110-bin-win-vulkan-x64-signed.zip",
+      sha256: "0".repeat(64),
+      size: 16,
+    },
+  };
+  const tamperedWin = useWindowsAsset(
+    new LlamaVulkanManager({ tag: "b12110", signedWindowsPacks: tamperedPacks })
+  );
+  state.downloadImpl = async (_url, dest) => fs.writeFileSync(dest, Buffer.from("wrong-bytes"));
+  await assert.rejects(() => tamperedWin.download(), /integrity check failed|sha-?256|digest/i);
+
+  // Locked files during deleteBinary() surface error + binDir path instead of pretending success
+  const lockedManager = useWindowsAsset(
+    new LlamaVulkanManager({ tag: "b12110", signedWindowsPacks: {} })
+  );
+  lockedManager.delete = async () => ({
+    deletedCount: 0,
+    freedBytes: 0,
+    error: "EBUSY: resource busy or locked",
+  });
+  const deleteResult = await lockedManager.deleteBinary();
+  assert.equal(deleteResult.success, false);
+  assert.equal(deleteResult.error, "EBUSY: resource busy or locked");
+  assert.equal(deleteResult.path, lockedManager.binDir);
+});
+
+test("#3822: default LlamaVulkanManager pins the signed OpenWhispr Windows release for the current tag", async () => {
+  const defaultWin = useWindowsAsset(new LlamaVulkanManager());
+  const assetConfig = defaultWin._getAssetConfig();
+  assert.deepEqual(assetConfig.requiredLibraries, WINDOWS_MSVC_RUNTIME_LIBRARIES);
+
+  const resolved = await defaultWin._resolveAsset(assetConfig);
+  assert.deepEqual(state.fetchedUrls, [], "default pinned signed pack skips GitHub API");
+  assert.equal(
+    resolved.asset.browser_download_url,
+    "https://github.com/OpenWhispr/openwhispr/releases/download/llama-vulkan-b12110/llama-b12110-bin-win-vulkan-x64-signed.zip"
+  );
+  assert.equal(resolved.version, "llama-vulkan-b12110");
+  assert.equal(
+    defaultWin.config.expectedDigests[resolved.asset.name],
+    LlamaVulkanManager.SIGNED_WINDOWS_PACKS.b12110.sha256
+  );
+  assert.equal(resolved.asset.size, LlamaVulkanManager.SIGNED_WINDOWS_PACKS.b12110.size);
+});

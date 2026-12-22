@@ -55,6 +55,20 @@ test("Mic is off while a take is transcribing or a reply runs", async (t) => {
   assert.match(buttonFor(markup, "agentWindow.actions.speak"), /title="agentWindow.actions.speak"/);
 });
 
+test("region button renders quietly when offered and disables when busy", async (t) => {
+  const controls = {
+    waveform: false,
+    thinking: false,
+    waiting: false,
+    buttons: ["expand", "region", "mic", "keyboard", "close"],
+  };
+  const enabled = await renderPill(t, { controls });
+  assert.doesNotMatch(buttonFor(enabled, "agentWindow.actions.selectScreenRegion"), /disabled=""/);
+
+  const disabled = await renderPill(t, { controls, regionDisabled: true });
+  assert.match(buttonFor(disabled, "agentWindow.actions.selectScreenRegion"), /disabled=""/);
+});
+
 test("waiting for an answer, the pill says so and Expand can pulse blue", async (t) => {
   const waiting = {
     waveform: false,

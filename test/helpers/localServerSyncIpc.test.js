@@ -200,6 +200,38 @@ test("Keep model loaded applies before the workspace policy settles", async () =
   assert.equal(modelManager.serverManager.keepResident, false, "missing means off");
 });
 
+test("Unload transcription model when idle reaches the whisper-server and persists to env", async (t) => {
+  const whisperServer = {
+    unloadWhenIdle: null,
+    setUnloadWhenIdle(enabled) {
+      this.unloadWhenIdle = enabled;
+    },
+  };
+  const envSyncs = [];
+  const origSyncEnv = target._syncStartupEnv;
+  target._syncStartupEnv = (setVars, clearVars) => {
+    envSyncs.push({ setVars: { ...setVars }, clearVars: [...clearVars] });
+  };
+  target.whisperManager = { serverManager: whisperServer, stopServer: async () => {} };
+  t.after(() => {
+    delete target.whisperManager;
+    target._syncStartupEnv = origSyncEnv;
+  });
+
+  await sync({
+    loaded: MODEL,
+    signedIn: true,
+    policySettled: false,
+    unloadTranscriptionModelWhenIdle: true,
+  });
+  assert.equal(whisperServer.unloadWhenIdle, true);
+  assert.equal(envSyncs.at(-1).setVars.WHISPER_UNLOAD_WHEN_IDLE, "true");
+
+  await sync({ loaded: MODEL, signedIn: true, policySettled: false });
+  assert.equal(whisperServer.unloadWhenIdle, false, "missing means off");
+  assert.ok(envSyncs.at(-1).clearVars.includes("WHISPER_UNLOAD_WHEN_IDLE"));
+});
+
 test("a downloaded GPU binary requests an idle stop that preferences cannot cancel", async (t) => {
   const previousEnabled = process.env.LLAMA_VULKAN_ENABLED;
   const previousBackend = process.env.LLAMA_GPU_BACKEND;

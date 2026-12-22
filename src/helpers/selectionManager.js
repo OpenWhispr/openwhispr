@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const { execFile, spawn } = require("child_process");
 const debugLogger = require("./debugLogger");
+const { isBrowserSignature } = require("./toneAppCategories");
 const { parseWindowHandle } = require("./windowsPasteTarget");
 
 const SESSION_TTL_MS = 5 * 60 * 1000;
@@ -120,9 +121,10 @@ class SelectionManager {
     this.now = now;
     this.sessions = new Map();
     this.lastTarget = null;
-    // Window titles sit beside their target, never on it, so a capture
-    // result handed to the renderer can't carry one.
+    // Window titles and page hosts sit beside their target, never on it, so a
+    // capture result handed to the renderer can't carry one.
     this._targetTitles = new WeakMap();
+    this._targetUrlHosts = new WeakMap();
     this._captureTargetPromise = null;
     this._lastTargetCaptureAt = 0;
     this._atspiCooldownUntil = 0;
@@ -189,6 +191,13 @@ class SelectionManager {
     return this.lastTarget?.kind === "win-hwnd" ? this.lastTarget : null;
   }
 
+  async getLinuxTarget() {
+    while (this._captureTargetPromise) {
+      await this._captureTargetPromise;
+    }
+    return this.lastTarget && this.lastTarget.kind !== "win-hwnd" ? this.lastTarget : null;
+  }
+
   // Brings a captured Windows window forward and says whether it is in front now. The paste
   // helper falls back to whatever is in front when its restore fails, so a paste that may
   // only land in this window asks first. A helper without --restore-window reports the window
@@ -206,7 +215,7 @@ class SelectionManager {
   }
 
   // The dictation target as the Tone & Style classifier reads it: the app's
-  // identity, its window title and, for a macOS browser page, the URL's host.
+  // identity, its window title and, for a macOS or Windows browser page, the URL's host.
   // Titles stay in the main process; only the resulting category leaves it.
   async getTargetAppContext() {
     if (this.platform === "darwin") {
@@ -224,13 +233,29 @@ class SelectionManager {
     }
     const target = this.lastTarget;
     if (!target) return null;
-    return {
+    const context = {
       appSignature:
         target.kind === "atspi-pid"
           ? await this._readTargetNames(target.id)
           : this._targetSignature(target),
       windowTitle: this._targetTitles.get(target) ?? (await this._readWindowTitle(target)),
     };
+    if (target.kind === "win-hwnd" && isBrowserSignature(target.exeName)) {
+      const urlHost = await this._readWinUrlHost(target);
+      if (urlHost) context.urlHost = urlHost;
+    }
+    return context;
+  }
+
+  _readWinUrlHost(target) {
+    if (!this.textEditMonitor?.getWindowUrlHost) return Promise.resolve(null);
+    if (!this._targetUrlHosts.has(target)) {
+      this._targetUrlHosts.set(
+        target,
+        Promise.resolve(this.textEditMonitor.getWindowUrlHost(target.id)).catch(() => null)
+      );
+    }
+    return this._targetUrlHosts.get(target);
   }
 
   // X11 and KDE titles are read on demand rather than at capture, which also
@@ -324,6 +349,8 @@ class SelectionManager {
       }
 
       const current = await this._readCurrentSelection(session.target, { activate: true });
+      const inTerminal =
+        current.status === "selected" && (await this._isTerminalTarget(current.target));
       if (this.sessions.get(sessionId) !== session) return { success: false, code: "cancelled" };
       this.sessions.delete(sessionId);
       if (current.status === "target_changed") {
@@ -335,14 +362,18 @@ class SelectionManager {
       if (current.status !== "selected" || current.text !== session.text) {
         return { success: false, code: "selection_changed" };
       }
+      // Text pasted into a shell executes on its embedded newlines.
+      if (inTerminal) return { success: false, code: "paste_failed" };
 
+      // AutoLearn would read an AI rewrite of the last dictation as the user's corrections.
+      this.textEditMonitor?.stopMonitoring();
       try {
         const pasteResult = await this.clipboardManager._pasteText(replacement, {
           ...options,
           restoreClipboard: options.restoreClipboard !== false,
         });
         await pasteResult?.restoreComplete;
-        if (pasteResult?.pasted === false) {
+        if (pasteResult?.pasted === false || (await pasteResult?.notRead)) {
           return { success: false, code: heldBackCode("paste_failed", pasteResult) };
         }
         return { success: true };
@@ -572,11 +603,12 @@ class SelectionManager {
     }, expectedTarget);
     // The copy reports only the HWND; a same-window expectedTarget (verified by
     // _captureViaClipboard) carries the exe/class identity the terminal and
-    // line-copy checks need, so keep it on the target a caret session stores.
+    // line-copy checks need, so keep it on the target a session stores.
     const target =
       capture.target && expectedTarget
         ? { ...expectedTarget, ...capture.target }
         : capture.target || expectedTarget;
+    if (capture.status === "selected") return { ...capture, target };
     return this._markEditableCaret(capture, target, probeEditable);
   }
 
@@ -687,26 +719,7 @@ class SelectionManager {
     // Generated text pasted into a shell executes on its embedded newlines, so
     // a terminal target never becomes a caret destination — the same rule the
     // selection paths apply.
-    if (
-      target.isTerminal === true ||
-      this.clipboardManager.isTerminalSignature?.(this._targetSignature(target))
-    ) {
-      return capture;
-    }
-    // AT-SPI targets carry only a pid — nothing for the signature check above
-    // to match — so resolve the executable name before a Wayland terminal's
-    // empty prompt can read as a writable caret.
-    if (target.kind === "atspi-pid" && (await this._isTerminalPid(target.id))) return capture;
-    // macOS targets normally carry the copier's NSWorkspace app name, already
-    // matched above; only an unnamed target needs its executable resolved so a
-    // terminal cannot become a caret destination.
-    if (
-      target.kind === "mac-pid" &&
-      !this._targetSignature(target) &&
-      (await this._isTerminalPid(target.pid))
-    ) {
-      return capture;
-    }
+    if (await this._isTerminalTarget(target)) return capture;
     const pid = await this._linuxTargetPid(target);
     const verdict = await this.textEditMonitor?.isFocusedEditable?.(
       pid ? { ...target, pid } : target
@@ -738,6 +751,18 @@ class SelectionManager {
     const result = await runFile(tool, ["getwindowpid", windowId], { timeout: 500 });
     const pid = result.success ? result.stdout.trim() : "";
     return /^[1-9]\d*$/.test(pid) ? pid : null;
+  }
+
+  async _isTerminalTarget(target) {
+    const signature = this._targetSignature(target);
+    if (target.isTerminal === true || this.clipboardManager.isTerminalSignature?.(signature)) {
+      return true;
+    }
+    // An AT-SPI target carries only a pid, and a macOS one no name unless a copy
+    // reported it, so resolve the executable's name.
+    if (target.kind === "atspi-pid") return this._isTerminalPid(target.id);
+    if (target.kind === "mac-pid" && !signature) return this._isTerminalPid(target.pid);
+    return false;
   }
 
   // macOS AX and Linux AT-SPI targets carry only a pid; resolve the executable

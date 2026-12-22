@@ -31,6 +31,7 @@ interface AppGroupStorageModule {
   getAppGroupContainerPath?(): string | null;
   wrapPcmAsWav?(pcmPath: string, wavPath: string): boolean;
   supportsKeyboardDirectPauseAudio?: boolean;
+  supportsKeyboardAppleCleanup?: boolean;
 }
 
 export interface SpeechActivityAnalysis {
@@ -89,6 +90,7 @@ const NativeModuleEvents = NativeModule
 export const AppGroupStorage = {
   supportsKeyboardDirectDictation: typeof NativeModule?.setKeyboardSessionCredential === 'function',
   supportsKeyboardDirectPauseAudio: Boolean(NativeModule?.supportsKeyboardDirectPauseAudio),
+  supportsKeyboardAppleCleanup: Boolean(NativeModule?.supportsKeyboardAppleCleanup),
 
   setItem(key: string, value: string): boolean {
     if (!NativeModule) return false;
@@ -337,6 +339,12 @@ export const APP_GROUP_KEYS = {
   KEYBOARD_RECORDING_TONE: 'keyboard_recording_tone',
   KEYBOARD_RECORDING_TONE_JOB_ID: 'keyboard_recording_tone_job_id',
   KEYBOARD_TONE_APPLICABLE: 'keyboard_tone_applicable',
+  // Custom style rules: app writes enabled rules JSON; active rule id is shared with the keyboard;
+  // per-job snapshot freezes the active rule at record-start.
+  KEYBOARD_STYLE_RULES: 'keyboard_style_rules',
+  KEYBOARD_ACTIVE_STYLE_RULE_ID: 'keyboard_active_style_rule_id',
+  KEYBOARD_RECORDING_STYLE_RULE: 'keyboard_recording_style_rule',
+  KEYBOARD_RECORDING_STYLE_RULE_JOB_ID: 'keyboard_recording_style_rule_job_id',
   // Dictation translation: the chosen target (absent = Off), the languages the current route can
   // translate into (JSON), whether translation applies at all, and the per-job frozen target.
   KEYBOARD_TRANSLATION_TARGET: 'keyboard_translation_target',
@@ -347,6 +355,8 @@ export const APP_GROUP_KEYS = {
   KEYBOARD_RECORDING_TRANSLATION_JOB_ID: 'keyboard_recording_translation_job_id',
   // The direct-dictation snapshot the keyboard reads (src/lib/keyboardDirectSync.ts).
   KEYBOARD_DIRECT_CONFIG: 'keyboard_direct_config',
+  // The user's calendar for the keyboard's own assistant requests; absent when it may not be read.
+  KEYBOARD_ASSISTANT_CONTEXT: 'keyboard_assistant_context',
   BACKGROUND_SESSION_READY: 'background_session_ready',
   // Hotkey dictation: "<pid>:<ms>", stamped by markHotkeyJsReady once
   // useKeyboardHandoff's recording listeners are subscribed; the hotkey's cold

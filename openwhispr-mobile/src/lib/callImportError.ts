@@ -39,9 +39,21 @@ export function isExpectedCallImportRefusal(error: unknown): boolean {
   );
 }
 
+export function isDiskFullCallImportError(error: unknown): boolean {
+  const code = getCallImportErrorCode(error);
+  if (code === 'AUDIO_DISK_FULL_ERROR') return true;
+  // AudioToolsModule natively inspects Cocoa/POSIX/OSStatus domains and maps disk-full to
+  // AUDIO_DISK_FULL_ERROR, so transcode/chunk errors must not false-positive on user filenames.
+  if (code === 'AUDIO_TRANSCODE_ERROR' || code === 'AUDIO_CHUNK_ERROR') return false;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /\b(?:ENOSPC|SQLITE_FULL)\b|no space left|out of space|disk is full|(?:not|isn['’]t) enough space|NSFileWriteOutOfSpaceError/i.test(
+    message,
+  );
+}
+
 export function toFriendlyCallImportError(error: unknown): string {
   const code = getCallImportErrorCode(error);
-  if (code === 'AUDIO_DISK_FULL_ERROR') {
+  if (isDiskFullCallImportError(error)) {
     return 'Not enough storage space to import this call recording. Free up space and try again.';
   }
   if (code === 'AUDIO_UNSUPPORTED_OGG_CODEC') {

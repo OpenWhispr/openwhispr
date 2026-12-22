@@ -9,7 +9,7 @@ import { DeviceNoteView } from "./DeviceNoteView";
 import SpacesTree from "./SpacesTree";
 import { ContainerOverview } from "./overview/ContainerOverview";
 import NotesStructureIntroDialog from "./NotesStructureIntroDialog";
-import ActionManagerDialog from "./ActionManagerDialog";
+import ActionManagerDialog, { type ActionManagerRequest } from "./ActionManagerDialog";
 import AddNotesToFolderDialog from "./AddNotesToFolderDialog";
 import { useActionProcessing } from "../../hooks/useActionProcessing";
 import {
@@ -22,7 +22,6 @@ import { useResizableWidth } from "../../hooks/useResizableWidth";
 import type { NoteMoveTarget } from "../../hooks/useNoteDragAndDrop";
 import type {
   ActionItem,
-  ActionKind,
   MeetingStartSource,
   NoteItem,
   NoteMutationResult,
@@ -91,17 +90,15 @@ import {
   stopRecording as storeStopRecording,
   lockSpeaker,
   lockSegmentSpeaker,
-  setSessionDiarizationEnabled,
+  setSessionSharedMic,
   setSessionExpectedCount,
   markRecordingNoteDeletedByUser,
   rescueRecordingNote,
 } from "../../stores/meetingRecordingStore";
-import { useNotesOnboarding } from "../../hooks/useNotesOnboarding";
 import { startRecordingForNote, useCreateNote } from "../../hooks/useCreateNote";
 import { useTeamSpacesCapability } from "../../hooks/useTeamSpacesCapability";
 import { useAuth } from "../../hooks/useAuth";
 import { usePolicySnapshot, useTranscriptionContextAllowed } from "../../hooks/usePolicy";
-import NotesOnboarding from "./NotesOnboarding";
 import {
   folderMutationErrorDescription,
   folderPathLabel,
@@ -231,7 +228,7 @@ export default function PersonalNotesView({
   const [isSaving, setIsSaving] = useState(false);
   const [draft, setDraftState] = useState<NoteEditorDraft | null>(null);
   const draftRef = useRef<NoteEditorDraft | null>(null);
-  const [managerKind, setManagerKind] = useState<ActionKind | null>(null);
+  const [managerRequest, setManagerRequest] = useState<ActionManagerRequest | null>(null);
   const [showAddNotesDialog, setShowAddNotesDialog] = useState(false);
   const [pendingSummariesByNote, setPendingSummariesByNote] = useState<Record<number, ActionItem>>(
     {}
@@ -506,7 +503,6 @@ export default function PersonalNotesView({
   );
   const isCloudMode = noteFormatting.isCloudMode;
   const effectiveModelId = noteFormatting.modelId;
-  const { isComplete: isOnboardingComplete, complete: completeOnboarding } = useNotesOnboarding();
   const { isSignedIn, user } = useAuth();
   const teamSpacesAvailable = useTeamSpacesCapability(isSignedIn);
   const isTreeLoading = useIsTreeLoading();
@@ -522,6 +518,7 @@ export default function PersonalNotesView({
   const completedDiarization = useMeetingRecordingStore((s) => s.completedDiarization);
   const sessionDiarizationEnabled = useMeetingRecordingStore((s) => s.sessionDiarizationEnabled);
   const sessionExpectedCount = useMeetingRecordingStore((s) => s.sessionExpectedCount);
+  const sessionSharedMic = useMeetingRecordingStore((s) => s.sessionSharedMic);
   const userTouchedStepper = useMeetingRecordingStore((s) => s.userTouchedStepper);
   const liveSpeakerDetectionActive = useMeetingRecordingStore((s) => s.liveSpeakerDetectionActive);
   const meetingRecordingAllowed = useTranscriptionContextAllowed("meeting");
@@ -568,15 +565,10 @@ export default function PersonalNotesView({
 
   // Due once only the notes tree is still loading; the workspace intro waits for it from then on.
   const structureIntroDue =
-    structureIntroPending &&
-    isOnboardingComplete &&
-    isSignedIn &&
-    teamSpacesAvailable &&
-    !isSidePanelLayout;
+    structureIntroPending && isSignedIn && teamSpacesAvailable && !isSidePanelLayout;
   // Arriving via an accepted invitation reopens the structure intro even when
-  // this device has already seen it, and even before notes onboarding is done
-  // (the dialog also renders in the onboarding branch below). It opens once per
-  // invitation, when no side panel is in the way, and holds the gate until then.
+  // this device has already seen it. It opens once per invitation, when no side
+  // panel is in the way, and holds the gate until then.
   const [invitationIntroShownFor, setInvitationIntroShownFor] =
     useState<PersonalNotesViewProps["invitationEntry"]>(null);
   const invitationIntroDue =
@@ -1260,18 +1252,6 @@ export default function PersonalNotesView({
     viewNoteId,
   ]);
 
-  if (!isOnboardingComplete) {
-    return (
-      <>
-        <NotesOnboarding onComplete={completeOnboarding} />
-        <NotesStructureIntroDialog
-          open={showStructureIntro}
-          onOpenChange={handleStructureIntroOpenChange}
-        />
-      </>
-    );
-  }
-
   return (
     <div className="flex h-full">
       <div
@@ -1295,7 +1275,7 @@ export default function PersonalNotesView({
           />
           <div className="px-2 pt-2 pb-1 shrink-0 space-y-0.5">
             <button
-              onClick={() => setManagerKind("template")}
+              onClick={() => setManagerRequest({ kind: "template" })}
               className={cn(
                 "flex items-center gap-2 w-full px-2 py-1.5 rounded-md text-xs",
                 "text-primary/85 hover:text-primary hover:bg-text-primary/5",
@@ -1323,60 +1303,54 @@ export default function PersonalNotesView({
         {viewNoteId != null ? (
           <DeviceNoteView id={viewNoteId} />
         ) : editorNote ? (
-          <>
-            <NoteEditor
-              key={editorNote.id}
-              note={editorNote}
-              onTitleChange={handleTitleChange}
-              onContentChange={handleContentChange}
-              isSaving={isSaving}
-              isRecording={isActiveNoteRecording}
-              isProcessing={isActiveNoteStopping}
-              recordingAllowed={meetingRecordingAllowed}
-              onStartRecording={startRecording}
-              onStopRecording={stopRecording}
-              onExportNote={handleExportNote}
-              onExportTranscript={handleExportTranscript}
-              enhancement={
-                editorEnhancedContent
-                  ? {
-                      content: editorEnhancedContent,
-                      isStale: isEnhancementStale,
-                      onChange: handleEnhancedContentChange,
-                    }
-                  : undefined
-              }
-              onLiveSpeakerLock={lockSpeaker}
-              onLiveSegmentLock={lockSegmentSpeaker}
-              sessionDiarizationEnabled={sessionDiarizationEnabled}
-              sessionExpectedCount={sessionExpectedCount}
-              userTouchedStepper={userTouchedStepper}
-              liveSpeakerDetectionActive={liveSpeakerDetectionActive}
-              onSetSessionDiarizationEnabled={setSessionDiarizationEnabled}
-              onSetSessionExpectedCount={setSessionExpectedCount}
-              folderName={activeFolderName}
-              linkedEvent={linkedEvent}
-              folders={editorFolders}
-              onMoveToFolder={handleMoveToFolder}
-              onCreateFolderAndMove={handleCreateFolderAndMove}
-              onCancelPendingSaves={cancelPendingSaves}
-              onFlushPendingSaves={savePendingNow}
-              actionProcessingState={actionProcessingState}
-              actionName={actionName}
-              actionProgress={actionProgress}
-              onCancelAction={cancelAction}
-              onRunNoteAction={runNoteAction}
-              onManageActions={setManagerKind}
-              pendingSummaryAction={pendingSummariesByNote[editorNote.id] ?? null}
-              onQueuePendingSummary={handleQueuePendingSummary}
-              onClearPendingSummary={handleClearPendingSummary}
-            />
-            <ActionManagerDialog
-              open={managerKind !== null}
-              onOpenChange={(open) => !open && setManagerKind(null)}
-              initialKind={managerKind ?? "template"}
-            />
-          </>
+          <NoteEditor
+            key={editorNote.id}
+            note={editorNote}
+            onTitleChange={handleTitleChange}
+            onContentChange={handleContentChange}
+            isSaving={isSaving}
+            isRecording={isActiveNoteRecording}
+            isProcessing={isActiveNoteStopping}
+            recordingAllowed={meetingRecordingAllowed}
+            onStartRecording={startRecording}
+            onStopRecording={stopRecording}
+            onExportNote={handleExportNote}
+            onExportTranscript={handleExportTranscript}
+            enhancement={
+              editorEnhancedContent
+                ? {
+                    content: editorEnhancedContent,
+                    isStale: isEnhancementStale,
+                    onChange: handleEnhancedContentChange,
+                  }
+                : undefined
+            }
+            onLiveSpeakerLock={lockSpeaker}
+            onLiveSegmentLock={lockSegmentSpeaker}
+            sessionDiarizationEnabled={sessionDiarizationEnabled}
+            sessionExpectedCount={sessionExpectedCount}
+            sessionSharedMic={sessionSharedMic}
+            userTouchedStepper={userTouchedStepper}
+            liveSpeakerDetectionActive={liveSpeakerDetectionActive}
+            onSetSessionSharedMic={setSessionSharedMic}
+            onSetSessionExpectedCount={setSessionExpectedCount}
+            folderName={activeFolderName}
+            linkedEvent={linkedEvent}
+            folders={editorFolders}
+            onMoveToFolder={handleMoveToFolder}
+            onCreateFolderAndMove={handleCreateFolderAndMove}
+            onCancelPendingSaves={cancelPendingSaves}
+            onFlushPendingSaves={savePendingNow}
+            actionProcessingState={actionProcessingState}
+            actionName={actionName}
+            actionProgress={actionProgress}
+            onCancelAction={cancelAction}
+            onRunNoteAction={runNoteAction}
+            onManageActions={(kind) => setManagerRequest({ kind })}
+            pendingSummaryAction={pendingSummariesByNote[editorNote.id] ?? null}
+            onQueuePendingSummary={handleQueuePendingSummary}
+            onClearPendingSummary={handleClearPendingSummary}
+          />
         ) : activeContext && overviewSpace ? (
           <ContainerOverview
             key={
@@ -1389,6 +1363,7 @@ export default function PersonalNotesView({
             onOpenNote={setActiveNoteId}
             onNewNote={createNote}
             onAddExisting={activeFolderId != null ? () => setShowAddNotesDialog(true) : undefined}
+            onOpenActionManager={setManagerRequest}
           />
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center -mt-6">
@@ -1538,6 +1513,14 @@ export default function PersonalNotesView({
           onNotesAdded={handleNotesAdded}
         />
       )}
+
+      <ActionManagerDialog
+        open={managerRequest !== null}
+        onOpenChange={(open) => !open && setManagerRequest(null)}
+        initialKind={managerRequest?.kind ?? "template"}
+        initialActionId={managerRequest?.actionId ?? null}
+        initialCreate={managerRequest?.create ?? false}
+      />
 
       <NotesStructureIntroDialog
         open={showStructureIntro}

@@ -300,6 +300,13 @@ jobs:
           node --import tsx --test --test-name-pattern="current-user-only ACL"
           test/helpers/parakeetWsStartup.test.js
 
+      - name: Verify the Windows offboarding script
+        # Runs in Windows PowerShell 5.1, as MDM tools do, against the runner's own profiles folder.
+        shell: powershell
+        run: >-
+          node --import tsx --test --test-name-pattern="Windows MDM script"
+          test/helpers/localDataWipe.test.js
+
       - name: Verify the PowerShell zip extraction fallback
         # PowerShell 7 sets a 7.x PSModulePath, proving extractZipWindows isolates 5.1 from it.
         shell: pwsh

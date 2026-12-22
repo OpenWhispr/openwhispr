@@ -6,6 +6,7 @@ require("./src/helpers/authSessionUrl").captureShellEnv(process.env);
 // late — the flag has to come from a relaunch.
 const { shouldForceXWayland, xwaylandLaunchFlags } = require("./src/helpers/xwayland");
 const { createHotkeyRepeatGate } = require("./src/helpers/hotkeyRepeatGate");
+const { parseTransformSlot, toTransformSlot } = require("./src/helpers/transformSlots");
 const { shouldDisableGpuCompositing } = require("./src/helpers/linuxGpuCompositing");
 const {
   parseLinuxControlArgv,
@@ -336,6 +337,13 @@ const TextEditMonitor = require("./src/helpers/textEditMonitor");
 const SelectionManager = require("./src/helpers/selectionManager");
 const { PermissionGuideManager } = require("./src/helpers/permissionGuideManager");
 const { AgentWindowManager } = require("./src/helpers/agentWindowManager");
+const { AnnotateWindowManager } = require("./src/helpers/annotateWindowManager");
+const { sweepStaleAnnotationTempFiles } = require("./src/helpers/annotateDelivery");
+const screenContextCapture = require("./src/helpers/screenContextCapture");
+const {
+  isScreenContextBlocked: isOrgScreenContextBlocked,
+  isAgentBlocked: isOrgAgentBlocked,
+} = require("./src/helpers/workspacePolicyManager");
 const WhisperCudaManager = require("./src/helpers/whisperCudaManager");
 const WhisperVulkanManager = require("./src/helpers/whisperVulkanManager");
 const {
@@ -361,8 +369,13 @@ const WindowsLoopbackAudioManager = require("./src/helpers/windowsLoopbackAudioM
 const MeetingAecManager = require("./src/helpers/meetingAecManager");
 const MeetingDetectionEngine = require("./src/helpers/meetingDetectionEngine");
 const { createManagedMeetingPolicy } = require("./src/helpers/managedMeetingPolicy");
-const { createManagedDevicePolicy } = require("./src/helpers/managedDevicePolicy");
+const {
+  createManagedDevicePolicy,
+  deviceSnapshot,
+  readDeviceValues,
+} = require("./src/helpers/managedDevicePolicy");
 const { createMeetingAuditLog } = require("./src/helpers/meetingAuditLog");
+const { wipeLocalDataOnLaunch } = require("./src/helpers/localDataWipe");
 const { installManagedNetworkGuard } = require("./src/helpers/devicePolicyNetwork");
 const { applyOpenWhisprOriginHeader } = require("./src/helpers/sessionHeaders");
 const { i18nMain, changeLanguage } = require("./src/helpers/i18nMain");
@@ -385,6 +398,9 @@ let diarizationManager = null;
 let trayManager = null;
 let updateManager = null;
 let managedDevicePolicy = null;
+// Reused by managedDevicePolicy's initial snapshot so startup runs the native
+// policy reader only once.
+let launchDeviceRead = null;
 let meetingAuditLog = null;
 let globeKeyManager = null;
 let windowsKeyManager = null;
@@ -641,9 +657,11 @@ function initializeCoreManagers() {
     // deletes it, #2168) was no loss: drop its flag as a delete would, so no
     // notice names it, even after an upgrade clears the remembered failure.
     const failedBackends = WhisperManager.resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED);
+    const llamaGpuFailed = process.env.LLAMA_GPU_FAILED === "true";
     for (const { manager, enabledEnvVar, backend } of gpuPacks) {
+      const packFailed = backend ? failedBackends.includes(backend) : llamaGpuFailed;
       if (
-        failedBackends.includes(backend) &&
+        packFailed &&
         process.env[enabledEnvVar] === "true" &&
         !manager.isDownloaded() &&
         !manager.needsUpdate()
@@ -661,21 +679,28 @@ function initializeCoreManagers() {
     if (orphanedPacks.length > 0) {
       require("./src/helpers/gpuPackMigrationNotice").recordOnce(orphanedPacks);
     }
-    // A pack an older release installed that this version can't use (#2424)
+    // A pack an older release installed that this version can't use (#2424, #3822)
     // otherwise looks like a pack that was never downloaded: say so once per
     // app version, even to a user who already saw the orphan notice for it.
-    // Only whisper packs can be outdated, so only a user on local whisper
-    // (the only mode whose Settings shows the pack) is told.
+    // Only notify for packs whose engine is actually configured locally.
     const outdatedPacks = detectOutdatedGpuPacks(gpuPacks);
     if (outdatedPacks.length > 0) {
       const whisperInUse = !!process.env.LOCAL_WHISPER_MODEL;
+      const localLlmInUse = Boolean(
+        process.env.LOCAL_CLEANUP_MODEL ||
+        process.env.LOCAL_REASONING_MODEL ||
+        process.env.LOCAL_DICTATION_AGENT_MODEL
+      );
+      const relevantOutdatedPacks = outdatedPacks.filter((packName) =>
+        packName === llamaVulkanManager.config.name ? localLlmInUse : whisperInUse
+      );
       debugLogger.info("GPU packs from an older release need re-downloading", {
         packs: outdatedPacks,
-        notified: whisperInUse,
+        notified: relevantOutdatedPacks.length > 0,
       });
-      if (whisperInUse) {
+      if (relevantOutdatedPacks.length > 0) {
         require("./src/helpers/gpuPackMigrationNotice").recordOnce(
-          outdatedPacks,
+          relevantOutdatedPacks,
           `outdated-${app.getVersion()}`
         );
       }
@@ -697,7 +722,13 @@ function initializeCoreManagers() {
   );
   appleCalendarManager = new AppleCalendarManager(databaseManager, calendarReminderScheduler);
   const meetingProcessDetector = new MeetingProcessDetector();
-  managedDevicePolicy = createManagedDevicePolicy();
+  managedDevicePolicy = createManagedDevicePolicy({
+    read: () => {
+      const read = launchDeviceRead ?? readDeviceValues();
+      launchDeviceRead = null;
+      return read;
+    },
+  });
   const managedMeetingPolicy = createManagedMeetingPolicy({
     getSnapshot: () => managedDevicePolicy.getSnapshot(),
   });
@@ -759,6 +790,22 @@ function initializeCoreManagers() {
   windowManager.linuxKeyManager = linuxKeyManager;
   windowManager.permissionGuide = new PermissionGuideManager(windowManager);
   windowManager.agentWindow = new AgentWindowManager(windowManager);
+  windowManager.annotateWindow = new AnnotateWindowManager(windowManager, {
+    clipboardManager,
+    databaseManager,
+    isScreenContextBlocked: () => {
+      const held = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+      if (!held) return true;
+      return (
+        held.status === "error" || held.status === "loading" || isOrgScreenContextBlocked(held)
+      );
+    },
+    isAgentBlocked: () => {
+      const held = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+      if (!held) return true;
+      return held.status === "error" || held.status === "loading" || isOrgAgentBlocked(held);
+    },
+  });
   if (process.platform === "linux") {
     windowManager.hotkeyManager.nativeListenerProbe = (hotkey) =>
       linuxKeyManager.checkAvailability(hotkey);
@@ -771,6 +818,10 @@ function initializeCoreManagers() {
     });
     linuxDbus.setDefaultSlotCallback("voiceAgent", () => windowManager.sendToggleVoiceAgent());
     linuxDbus.setDefaultSlotCallback("translation", () => windowManager.sendToggleTranslation());
+    linuxDbus.setDefaultSlotCallback("annotate", () => windowManager.sendToggleAnnotate());
+    linuxDbus.setDefaultTransformCallback((transformId) => {
+      void windowManager.sendRunTransform(transformId);
+    });
     linuxDbus.setDefaultSlotCallback("meeting", () => {
       void windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
     });
@@ -1579,6 +1630,40 @@ async function startApp() {
   // contend for its port or storage lock.
   await reapStaleSidecars();
 
+  // Offboarding wipe (#3323) runs before logger, catalog, database, or sidecars
+  // open any file it removes, then relaunches as a fresh install. If anything
+  // cannot be removed, stay closed so the next launch retries.
+  const uiLanguage = process.env.UI_LANGUAGE || app.getLocale();
+  launchDeviceRead = readDeviceValues();
+  launchDeviceRead.catch(() => {});
+  let wiped;
+  try {
+    wiped = await wipeLocalDataOnLaunch({
+      userDataPath: app.getPath("userData"),
+      appVersion: app.getVersion(),
+      readDevicePolicy: async () => deviceSnapshot(await launchDeviceRead),
+      clearBrowserData: () =>
+        Promise.all([
+          session.defaultSession.clearStorageData(),
+          session.defaultSession.clearCache(),
+        ]),
+    });
+  } catch (error) {
+    changeLanguage(uiLanguage);
+    const details = error.errors?.length ? error.errors.join("\n") : error.message;
+    dialog.showErrorBox(
+      i18nMain.t("startup.localDataWipe.title"),
+      [i18nMain.t("startup.localDataWipe.message"), details].filter(Boolean).join("\n\n")
+    );
+    app.exit(1);
+    return;
+  }
+  if (wiped) {
+    if (process.env.NODE_ENV !== "development") autoStart.scheduleRelaunch(OAUTH_PROTOCOL);
+    app.exit(0);
+    return;
+  }
+
   // The registry loader reports cache problems before core managers exist, so the
   // logger starts first. Requiring it again in initializeCoreManagers is a no-op.
   debugLogger = require("./src/helpers/debugLogger");
@@ -1629,8 +1714,11 @@ async function startApp() {
   if (managedDevicePolicy.getSnapshot().localOnly) await effectivePolicyReady;
   await environmentManager.init();
   // After any upgrade the GPU gets one fresh attempt: clear the remembered
-  // failure before the whisper pre-warm below resolves its GPU backend.
-  resetWhisperGpuFailureOnUpgrade(environmentManager);
+  // failure before pre-warm resolves GPU backends, including the already-
+  // constructed LlamaServerManager singleton.
+  if (resetWhisperGpuFailureOnUpgrade(environmentManager)) {
+    require("./src/helpers/modelManagerBridge").default.serverManager.clearGpuFailure();
+  }
   registerSidecars();
   startAuthBridgeServer();
 
@@ -1725,6 +1813,29 @@ async function startApp() {
     ipcHandlers.dictationCleanupPrewarm.setLifecycleState(state, voiceAgentRequested);
     trayManager?.updateTrayMenu();
   };
+  windowManager.onAgentVoiceStateChanged = (state) => {
+    ipcHandlers.dictationSpeechPrewarm.setAgentVoiceState(state);
+  };
+
+  // Register transform callback factory before renderer windows mount so
+  // initializeSettings() never races startup hotkey restoration.
+  const transformCallbacks = new Map();
+  const getTransformHotkeyCallback = (transformId) => {
+    if (transformCallbacks.has(transformId)) {
+      return transformCallbacks.get(transformId);
+    }
+    const isTransformPress = createHotkeyRepeatGate();
+    const callback = () => {
+      if (!isTransformPress()) return;
+      void windowManager.sendRunTransform(transformId);
+    };
+    transformCallbacks.set(transformId, callback);
+    return callback;
+  };
+  windowManager._getTransformHotkeyCallback = getTransformHotkeyCallback;
+  windowManager._deleteTransformHotkeyCallback = (transformId) => {
+    transformCallbacks.delete(transformId);
+  };
 
   // Create windows FIRST so the user sees UI as soon as possible.
   // A login launch goes to the tray whatever the preference says: the user asked
@@ -1818,6 +1929,105 @@ async function startApp() {
     hotkeyManager.notifyRestoreFailures(savedTranslationKey, result);
   }
 
+  // Set up annotate hotkey (circle screen + dictate -> coding agent)
+  const isAnnotatePress = createHotkeyRepeatGate();
+  const annotateHotkeyCallback = () => {
+    if (!isAnnotatePress()) return;
+    windowManager.sendToggleAnnotate();
+  };
+  windowManager._annotateHotkeyCallback = annotateHotkeyCallback;
+  setImmediate(() => {
+    sweepStaleAnnotationTempFiles();
+    try {
+      const { sweepOrphanCaptureFiles } = require("./src/helpers/captureStorage");
+      sweepOrphanCaptureFiles(databaseManager?.getAllCaptureFilePaths?.() || []);
+    } catch {}
+  });
+
+  const restoreAnnotateHotkey = async () => {
+    const heldStartupPolicy = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+    const annotateBlockedAtStartup =
+      !heldStartupPolicy ||
+      heldStartupPolicy.status === "loading" ||
+      heldStartupPolicy.status === "error" ||
+      isOrgScreenContextBlocked(heldStartupPolicy);
+    const savedAnnotateKey = environmentManager.getAnnotateKey?.() || "";
+    if (
+      !savedAnnotateKey ||
+      annotateBlockedAtStartup ||
+      !screenContextCapture.getAccessResult().supported ||
+      hotkeyManager.getSlotHotkeys("annotate").length > 0
+    ) {
+      return;
+    }
+    const result = await hotkeyManager.registerSlot(
+      "annotate",
+      savedAnnotateKey,
+      annotateHotkeyCallback
+    );
+    const postPolicy = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+    if (
+      result.success &&
+      (!postPolicy ||
+        postPolicy.status === "loading" ||
+        postPolicy.status === "error" ||
+        isOrgScreenContextBlocked(postPolicy))
+    ) {
+      await hotkeyManager.unregisterSlot("annotate");
+      windowManager.setAnnotateContentProtection?.(false);
+      return;
+    }
+    if (!result.success) {
+      debugLogger.warn("Failed to restore annotate hotkey", { hotkey: savedAnnotateKey }, "hotkey");
+    } else {
+      windowManager.setAnnotateContentProtection?.(true);
+      windowManager.annotateWindow.prewarm();
+    }
+    hotkeyManager.notifyRestoreFailures(savedAnnotateKey, result);
+  };
+  await (hotkeyManager.runExclusive
+    ? hotkeyManager.runExclusive(restoreAnnotateHotkey)
+    : restoreAnnotateHotkey());
+
+  // Dynamic transform hotkeys (built-in Polish, Prompt Engineer, and custom transforms)
+  const defaultTransformLabel = (transformId) => {
+    if (transformId === "polish") {
+      return i18nMain.t("transforms.presets.polish.name", { defaultValue: "Polish" });
+    }
+    if (transformId === "prompt-engineer") {
+      return i18nMain.t("transforms.presets.promptEngineer.name", {
+        defaultValue: "Prompt Engineer",
+      });
+    }
+    return undefined;
+  };
+  const restoreTransformHotkeys = async () => {
+    const savedTransformHotkeys = environmentManager.getTransformHotkeys?.() || {};
+    for (const [transformId, savedKey] of Object.entries(savedTransformHotkeys)) {
+      if (!savedKey) continue;
+      const slotName = toTransformSlot(transformId);
+      const label = defaultTransformLabel(transformId);
+      if (hotkeyManager.slotHasHotkey(slotName, savedKey)) continue;
+      const result = await hotkeyManager.registerSlot(
+        slotName,
+        savedKey,
+        getTransformHotkeyCallback(transformId),
+        label ? { label } : undefined
+      );
+      if (!result.success) {
+        debugLogger.warn(
+          "Failed to restore transform hotkey",
+          { transformId, hotkey: savedKey },
+          "hotkey"
+        );
+      }
+      hotkeyManager.notifyRestoreFailures(savedKey, result);
+    }
+  };
+  await (hotkeyManager.runExclusive
+    ? hotkeyManager.runExclusive(restoreTransformHotkeys)
+    : restoreTransformHotkeys());
+
   // Set up meeting mode hotkey
   const isMeetingPress = createHotkeyRepeatGate();
   const meetingHotkeyCallback = () => {
@@ -1901,6 +2111,7 @@ async function startApp() {
   });
 
   // Non-blocking server pre-warming; GPU backend resolved by the manager
+  whisperManager.serverManager.setUnloadWhenIdle(process.env.WHISPER_UNLOAD_WHEN_IDLE === "true");
   const whisperSettings = {
     localTranscriptionProvider: process.env.LOCAL_TRANSCRIPTION_PROVIDER || "",
     whisperModel: process.env.LOCAL_WHISPER_MODEL,
@@ -1995,8 +2206,11 @@ async function startApp() {
       // Handle dictation if Globe/Fn is one of the dictation hotkeys
       const dictationUsesGlobe = hotkeyManager.getSlotHotkeys("dictation").some(isGlobeLikeHotkey);
       if (dictationUsesGlobe) {
-        if (mainWindowLive && windowManager.isDictationProcessing()) {
-          debugLogger?.debug("[Globe] Ignored — dictation processing");
+        if (
+          mainWindowLive &&
+          (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput())
+        ) {
+          debugLogger?.debug("[Globe] Ignored — dictation processing or aux overlay active");
         } else if (mainWindowLive) {
           const activationMode = windowManager.getActivationMode();
           if (activationMode === "push") {
@@ -2034,13 +2248,33 @@ async function startApp() {
       const translationUsesGlobe = hotkeyManager
         .getSlotHotkeys("translation")
         .some(isGlobeLikeHotkey);
+      const annotateUsesGlobe = hotkeyManager.getSlotHotkeys("annotate").some(isGlobeLikeHotkey);
+      let transformUsesGlobe = false;
+      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+        if (hotkeyManager.getSlotHotkeys(slotName).some(isGlobeLikeHotkey)) {
+          const transformId = parseTransformSlot(slotName);
+          if (transformId) {
+            transformUsesGlobe = true;
+            void windowManager.sendRunTransform(transformId);
+          }
+        }
+      }
       if (voiceAgentUsesGlobe) {
         windowManager.sendToggleVoiceAgent();
       }
       if (translationUsesGlobe) {
         windowManager.sendToggleTranslation();
       }
-      if (!voiceAgentUsesGlobe && !translationUsesGlobe && !dictationUsesGlobe) {
+      if (annotateUsesGlobe) {
+        windowManager.sendToggleAnnotate();
+      }
+      if (
+        !voiceAgentUsesGlobe &&
+        !translationUsesGlobe &&
+        !annotateUsesGlobe &&
+        !transformUsesGlobe &&
+        !dictationUsesGlobe
+      ) {
         debugLogger?.debug("[Globe] Ignored — hotkey is not GLOBE", { currentHotkey });
       }
     });
@@ -2122,10 +2356,21 @@ async function startApp() {
       if (hotkeyManager.slotHasHotkey("translation", modifier)) {
         windowManager.sendToggleTranslation();
       }
+      if (hotkeyManager.slotHasHotkey("annotate", modifier)) {
+        windowManager.sendToggleAnnotate();
+      }
+      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+        if (hotkeyManager.slotHasHotkey(slotName, modifier)) {
+          const transformId = parseTransformSlot(slotName);
+          if (transformId) void windowManager.sendRunTransform(transformId);
+        }
+      }
 
       if (!hotkeyManager.slotHasHotkey("dictation", modifier)) return;
       if (!isLiveWindow(windowManager.mainWindow)) return;
-      if (windowManager.isDictationProcessing()) return;
+      if (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput()) {
+        return;
+      }
 
       const activationMode = windowManager.getActivationMode();
       if (activationMode === "push") {
@@ -2188,10 +2433,13 @@ async function startApp() {
       }
     });
 
-    const MAC_NATIVE_HOTKEY_SLOTS = ["dictation", "voiceAgent", "translation"];
+    const MAC_NATIVE_HOTKEY_SLOTS = ["dictation", "voiceAgent", "translation", "annotate"];
     const syncMacNativeHotkeyConfiguration = () => {
       globeKeyManager.setConfiguration(
-        hotkeyManager.getMacNativeListenerConfig(MAC_NATIVE_HOTKEY_SLOTS)
+        hotkeyManager.getMacNativeListenerConfig([
+          ...MAC_NATIVE_HOTKEY_SLOTS,
+          ...(hotkeyManager.getTransformSlotNames?.() || []),
+        ])
       );
     };
 
@@ -2212,10 +2460,21 @@ async function startApp() {
       if (hotkeyManager.slotHasHotkey("translation", button)) {
         windowManager.sendToggleTranslation();
       }
+      if (hotkeyManager.slotHasHotkey("annotate", button)) {
+        windowManager.sendToggleAnnotate();
+      }
+      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+        if (hotkeyManager.slotHasHotkey(slotName, button)) {
+          const transformId = parseTransformSlot(slotName);
+          if (transformId) void windowManager.sendRunTransform(transformId);
+        }
+      }
 
       if (!hotkeyManager.slotHasHotkey("dictation", button)) return;
       if (!isLiveWindow(windowManager.mainWindow)) return;
-      if (windowManager.isDictationProcessing()) return;
+      if (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput()) {
+        return;
+      }
 
       const activationMode = windowManager.getActivationMode();
 
@@ -2365,8 +2624,18 @@ async function startApp() {
         windowManager.sendToggleTranslation();
       } else if (hotkeyManager.slotHasHotkey("meeting", key)) {
         windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
+      } else if (hotkeyManager.slotHasHotkey("annotate", key)) {
+        windowManager.sendToggleAnnotate();
       } else if (hotkeyManager.slotHasHotkey("cancel", key)) {
         hotkeyManager.slots.get("cancel")?.callback?.(key);
+      } else {
+        for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+          if (hotkeyManager.slotHasHotkey(slotName, key)) {
+            const transformId = parseTransformSlot(slotName);
+            if (transformId) void windowManager.sendRunTransform(transformId);
+            break;
+          }
+        }
       }
     };
 
@@ -2588,6 +2857,7 @@ if (gotSingleInstanceLock) {
 
       startApp().catch((error) => {
         console.error("Failed to start app:", error);
+        if (isShuttingDown) return;
         dialog.showErrorBox(
           i18nMain.t("startup.error.title"),
           i18nMain.t("startup.error.message", { error: error.message })

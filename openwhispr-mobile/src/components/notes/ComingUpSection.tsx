@@ -1,4 +1,4 @@
-import { Pressable, View } from 'react-native';
+import { Animated, Pressable, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { AttendeeStack } from '@/components/notes/AttendeeAvatars';
@@ -10,7 +10,9 @@ import {
   meetingStartsIn,
 } from '@/lib/calendar/upcomingMeetings';
 import { safeHaptics } from '@/lib/utils';
-import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { CARD_RADIUS, CARD_SHADOW, useCardSurfaceStyle } from '@/components/ui/cardShadow';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { usePressScale } from '@/hooks/useMotion';
 
 function NextMeetingCard({
   meeting,
@@ -21,52 +23,82 @@ function NextMeetingCard({
   now: Date;
   onPress: () => void;
 }) {
+  const { isDark } = useThemePalette();
+  const { scaleStyle, handlePressIn, handlePressOut } = usePressScale({ pressedScale: 0.985 });
   const { event } = meeting;
   const title = event.summary?.trim() || DEFAULT_MEETING_TITLE;
   const startsIn = meetingStartsIn(event, now);
   const range = formatMeetingTimeRange(event);
+  const attendees = meetingAttendees(event);
+  const hasNote = meeting.noteId != null;
+
   return (
-    <Pressable
-      testID="coming-up-card"
-      accessibilityRole="button"
-      accessibilityLabel={`${title}, ${startsIn}, ${range}`}
-      accessibilityHint={meeting.noteId != null ? 'Opens its note' : 'Starts a note for it'}
-      onPress={onPress}
-      style={({ pressed }) => [
-        CARD_SHADOW,
-        { borderCurve: 'continuous', opacity: pressed ? 0.85 : 1 },
-      ]}
-      className="flex-row overflow-hidden rounded-[18px] bg-secondarySystemGroupedBackground"
-    >
-      <View className="w-[3px] bg-link" />
-      <View className="min-w-0 flex-1 gap-1.5 py-3.5 pl-3.5 pr-4">
-        <Text numberOfLines={2} className="text-[17px] font-semibold text-label">
-          {title}
-        </Text>
-        <Text className="text-[14px] text-secondaryLabel">
-          <Text className="font-semibold text-link">{startsIn}</Text>
-          {` · ${range}`}
-        </Text>
-        {meetingAttendees(event).length > 0 ? (
-          <View className="pt-1">
-            <AttendeeStack participants={meetingAttendees(event)} />
+    <Animated.View style={scaleStyle}>
+      <Pressable
+        testID="coming-up-card"
+        accessibilityRole="button"
+        accessibilityLabel={`${title}, ${startsIn}, ${range}`}
+        accessibilityHint={hasNote ? 'Opens its note' : 'Starts a note for it'}
+        onPress={onPress}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        style={[{ borderRadius: CARD_RADIUS, borderCurve: 'continuous' }, !isDark && CARD_SHADOW]}
+        className="bg-surface-primary active:opacity-90"
+      >
+        <View
+          style={{ borderCurve: 'continuous' }}
+          className="overflow-hidden rounded-[16px] border border-border-default"
+        >
+          {/* Calm desktop-aligned brand/surface header band */}
+          <View className="flex-row items-center justify-between border-b border-brand-border bg-brand-surface px-4 py-2">
+            <View className="flex-row items-center gap-1.5">
+              <View className="h-1.5 w-1.5 rounded-full bg-brand-solid" />
+              <Text className="text-[12px] font-semibold text-brand-text">{startsIn}</Text>
+            </View>
+            <Text
+              className="text-[12px] font-medium text-secondaryLabel"
+              style={{ fontVariant: ['tabular-nums'] }}
+            >
+              {range}
+            </Text>
           </View>
-        ) : null}
-      </View>
-    </Pressable>
+
+          <View className="flex-row items-center gap-3 px-4 py-3.5">
+            <View className="min-w-0 flex-1 gap-1.5">
+              <Text numberOfLines={2} className="text-[16px] font-semibold text-label">
+                {title}
+              </Text>
+              <View className="flex-row items-center gap-2">
+                {attendees.length > 0 ? <AttendeeStack participants={attendees} /> : null}
+                <Text className="text-[13px] text-secondaryLabel">
+                  {hasNote ? 'Open prep notes' : 'Tap to prep notes'}
+                </Text>
+              </View>
+            </View>
+            <SystemIcon
+              name="chevron.right"
+              mdName="ChevronRight"
+              size={14}
+              color="tertiaryLabel"
+            />
+          </View>
+        </View>
+      </Pressable>
+    </Animated.View>
   );
 }
 
 /** What Coming up shows once today's meetings are over. */
 function BreakCard() {
+  const cardSurfaceStyle = useCardSurfaceStyle();
   return (
     <View
       testID="coming-up-break"
-      style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-      className="flex-row items-center gap-3.5 rounded-[18px] bg-secondarySystemGroupedBackground p-4"
+      style={cardSurfaceStyle}
+      className="flex-row items-center gap-3.5 p-4"
     >
-      <View className="h-11 w-11 items-center justify-center rounded-full bg-link/10">
-        <SystemIcon name="cup.and.saucer.fill" mdName="Coffee" size={20} color="link" />
+      <View className="h-11 w-11 items-center justify-center rounded-full border border-brand-border bg-brand-surface">
+        <SystemIcon name="cup.and.saucer.fill" mdName="Coffee" size={20} color="brand" />
       </View>
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className="text-[16px] font-semibold text-label">Time for a break</Text>
@@ -96,8 +128,10 @@ export function ComingUpSection({
   const next = meetings[0];
   return (
     <View testID="coming-up-section">
-      <View className="flex-row items-center justify-between px-4 pb-1.5 pt-5">
-        <Text className="text-[13px] uppercase tracking-wider text-secondaryLabel">Coming up</Text>
+      <View className="flex-row items-center justify-between px-2 pb-1.5 pt-4">
+        <Text className="text-[11px] font-semibold uppercase tracking-wider text-secondaryLabel">
+          Coming up
+        </Text>
         {meetings.length > 1 ? (
           <Pressable
             testID="coming-up-show-more"
@@ -109,8 +143,8 @@ export function ComingUpSection({
             }}
             className="flex-row items-center gap-0.5"
           >
-            <Text className="text-[14px] text-link">Show more</Text>
-            <SystemIcon name="chevron.right" mdName="ChevronRight" size={11} color="link" />
+            <Text className="text-[13px] font-medium text-brand-text">Show more</Text>
+            <SystemIcon name="chevron.right" mdName="ChevronRight" size={11} color="brandText" />
           </Pressable>
         ) : null}
       </View>

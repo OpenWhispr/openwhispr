@@ -6,6 +6,24 @@ class LocalReasoningService {
     this.isProcessing = false;
     this.activeRequestId = null;
     this.abortController = null;
+    this._processingDone = null;
+  }
+
+  async _waitForAbortingRequest(waitMs, signal) {
+    if (!this._processingDone || waitMs <= 0) return;
+    await new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, waitMs);
+      signal?.addEventListener("abort", finish, { once: true });
+      this._processingDone.finally(finish);
+    });
   }
 
   async isAvailable() {
@@ -25,6 +43,11 @@ class LocalReasoningService {
       hasConfig: Object.keys(config).length > 0,
     });
 
+    if (this.isProcessing && this.abortController?.signal.aborted) {
+      await this._waitForAbortingRequest(config.busyWaitMs ?? 2000, config.signal);
+      config.signal?.throwIfAborted();
+    }
+
     if (this.isProcessing) {
       // Typed so the renderer can translate it: a note summarised in parts
       // holds this bridge for minutes, and whatever arrives meanwhile (another
@@ -36,6 +59,10 @@ class LocalReasoningService {
     this.activeRequestId = config.requestId ?? null;
     const abortController = new AbortController();
     this.abortController = abortController;
+    let resolveProcessingDone;
+    this._processingDone = new Promise((resolve) => {
+      resolveProcessingDone = resolve;
+    });
     const startTime = Date.now();
 
     try {
@@ -106,6 +133,8 @@ class LocalReasoningService {
       this.isProcessing = false;
       this.activeRequestId = null;
       this.abortController = null;
+      this._processingDone = null;
+      resolveProcessingDone();
     }
   }
 

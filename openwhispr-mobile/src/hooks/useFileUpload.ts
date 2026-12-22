@@ -211,6 +211,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
             cleanupUnavailable: jobRoute.cleanupUnavailable,
             requestContext: 'file',
             jobId: transcriptId,
+            clientTranscriptionId,
             errorMessage: toFriendlyTranscriptionErrorMessage(error),
           });
         } catch (failedRowError) {
@@ -297,6 +298,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
             cleanupWarning: processedResult.transcription.cleanupWarning,
             requestContext: 'file',
             jobId: transcriptId,
+            clientTranscriptionId,
           });
 
           setCurrentText(finalText);

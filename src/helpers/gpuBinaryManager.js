@@ -159,15 +159,16 @@ class GpuBinaryManager {
   }
 
   async _resolveAsset(assetConfig) {
+    const releaseUrl = assetConfig.releaseUrl || this.config.releaseUrl;
     const pinned = resolvePinnedGithubReleaseAsset(
-      this.config.releaseUrl,
+      releaseUrl,
       assetConfig,
       this.config.expectedDigests,
       this.config.expectedSizes
     );
     if (pinned) return pinned;
 
-    const release = await fetchJson(this.config.releaseUrl, { headers: githubReleaseHeaders() });
+    const release = await fetchJson(releaseUrl, { headers: githubReleaseHeaders() });
     if (!release?.assets) throw new Error(`Could not fetch ${this.config.name} release info`);
 
     const asset = release.assets.find((a) =>

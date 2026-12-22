@@ -10,6 +10,7 @@ import { createListFoldersTool } from "./listFoldersTool";
 import { createManageFolderTool } from "./folderTools";
 import type { NoteScope } from "./noteScope";
 import { clipboardTool } from "./clipboardTool";
+import { createSendCaptureToAppTool, type ScreenHandoffDeps } from "./sendCaptureToAppTool";
 import { webSearchTool } from "./webSearchTool";
 import { calendarTool } from "./calendarTool";
 import { calendarAvailabilityTool } from "./calendarAvailabilityTool";
@@ -81,6 +82,8 @@ interface ToolRegistrySettings {
   interactions?: InteractionToolOptions;
   /** The user's skills; load_skill is offered once one is usable. */
   skills?: SkillToolDeps;
+  /** Enables sending an attached screen capture (or opening screen selection) to external coding agents. */
+  screenHandoff?: ScreenHandoffDeps;
 }
 
 export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry {
@@ -129,6 +132,9 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
   }
   registry.register(createListFoldersTool(noteScope));
   registry.register(clipboardTool);
+  if (settings.screenHandoff) {
+    registry.register(createSendCaptureToAppTool(settings.screenHandoff));
+  }
 
   if (settings.vocabulary) {
     const snippets = settings.vocabulary.getSnippets();

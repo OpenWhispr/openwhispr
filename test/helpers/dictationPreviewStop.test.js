@@ -471,3 +471,13 @@ test("update-dictation-preview ignores empty partials by default, but opens a se
   await s.invoke("complete-dictation-preview", { text: "Short cloud take" });
   assert.deepEqual(s.calls.completed, ["Short cloud take"]);
 });
+
+test("update-dictation-preview clears an active preview session when Gemini Smart sends empty text", async (t) => {
+  const s = scenario(t);
+
+  await s.invoke("update-dictation-preview", "Hello world. Delete everything");
+  assert.deepEqual(s.calls.shown, ["Hello world. Delete everything"]);
+
+  await s.invoke("update-dictation-preview", "");
+  assert.deepEqual(s.calls.shown, ["Hello world. Delete everything", ""]);
+});

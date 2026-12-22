@@ -353,16 +353,6 @@ const EyeOffMark = glyph(
   </>
 );
 
-// Settings > Tone & Style, as drawn in the design: a square with a plus and a
-// sparkle at its corner.
-const SquareSparkleMark = glyph(
-  <>
-    <path d="M14 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-7" />
-    <path d="M12 9.5v5M9.5 12h5" />
-    <path d="M19 2.5v5M16.5 5h5" />
-  </>
-);
-
 // The chat's Fork action (Lucide's git-fork shape).
 const GitForkMark = glyph(
   <>
@@ -479,6 +469,25 @@ const ChevronsUpDownMark = glyph(
   </>
 );
 
+// Tone & Style icon (Lucide's palette shape, 24px grid, 2px stroke).
+const PaletteMark = glyph(
+  <>
+    <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
+    <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" />
+    <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" />
+    <circle cx="6.5" cy="12.5" r=".5" fill="currentColor" />
+    <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z" />
+  </>
+);
+
+// Voice Assistant screen-region selector: classic crop frame, clearly distinct from Maximize.
+const SelectRegionMark = glyph(
+  <>
+    <path d="M6 2.5v13.5a2 2 0 0 0 2 2h13.5" />
+    <path d="M18 21.5V8a2 2 0 0 0-2-2H2.5" />
+  </>
+);
+
 export const ChevronsUpDown = createIcon("chevrons-up-down", ChevronsUpDownMark);
 export const Circle = createIcon("circle", CircleMark);
 export const ArrowUp = createIcon("arrow-up", ArrowUpMark);
@@ -498,6 +507,7 @@ export const MessageCircleQuestion = createIcon(
 export const MicOff = createIcon("mic-off", MicOffMark);
 export const Minimize = createIcon("minimize", MinimizeMark);
 export const Office = createIcon("office", OfficeMark);
+export const Palette = createIcon("palette", PaletteMark);
 export const Italic = createIcon("italic", ItalicMark);
 export const Lightbulb = createIcon("lightbulb", LightbulbMark);
 export const List = createIcon("list", ListMark);
@@ -505,10 +515,10 @@ export const ListChecks = createIcon("list-checks", ListChecksMark);
 export const ListEnd = createIcon("list-end", ListEndMark);
 export const ListOrdered = createIcon("list-ordered", ListOrderedMark);
 export const Quote = createIcon("quote", QuoteMark);
+export const SelectRegion = createIcon("select-region", SelectRegionMark);
 export const SkillStack = createIcon("skill-stack", SkillStackMark);
 export const Strikethrough = createIcon("strikethrough", StrikethroughMark);
 export const Table = createIcon("table", TableMark);
-export const SquareSparkle = createIcon("square-sparkle", SquareSparkleMark);
 export const AlignCenter = createIcon("align-center", AlignCenterMark);
 export const AlignJustify = createIcon("align-justify", AlignJustifyMark);
 export const AlignRight = createIcon("align-right", AlignRightMark);

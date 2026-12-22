@@ -34,6 +34,7 @@ const FAILURE_KEYS = [
   "WHISPER_GPU_FAILED_REASON_CUDA",
   "WHISPER_GPU_FAILED_REASON_VULKAN",
 ];
+const ALL_FAILURE_KEYS = [...FAILURE_KEYS, "LLAMA_GPU_FAILED", "LLAMA_GPU_FAILED_REASON"];
 
 function makeEnvManager() {
   const manager = { removals: [] };
@@ -44,7 +45,7 @@ function makeEnvManager() {
 }
 
 function clearFailureKeys() {
-  for (const key of FAILURE_KEYS) delete process.env[key];
+  for (const key of ALL_FAILURE_KEYS) delete process.env[key];
 }
 
 test.beforeEach(() => {
@@ -218,5 +219,27 @@ test("a saved reason survives a full .env rewrite and reads back unchanged", asy
     assert.equal(saved.WHISPER_GPU_FAILED, "cuda,vulkan");
     assert.equal(saved.WHISPER_GPU_FAILED_REASON_CUDA, KERNEL_IMAGE);
     assert.equal(saved.WHISPER_GPU_FAILED_REASON_VULKAN, DEVICE_LOST);
+  });
+});
+
+test("#3822: an upgrade clears remembered llama Vulkan GPU failures and reasons too", async () => {
+  await withRealEnvironmentManager(async (envManager, envPath) => {
+    process.env.LLAMA_GPU_FAILED = "true";
+    process.env.LLAMA_GPU_FAILED_REASON = "exit code 0xC0E90002";
+    await envManager.saveAllKeysToEnvFile();
+
+    const savedBefore = parseDotenv(fs.readFileSync(envPath, "utf8"));
+    assert.equal(savedBefore.LLAMA_GPU_FAILED, "true");
+    assert.equal(savedBefore.LLAMA_GPU_FAILED_REASON, "exit code 0xC0E90002");
+
+    const removals = trackRemovals(envManager);
+    assert.equal(resetWhisperGpuFailureOnUpgrade(envManager), true);
+    assert.equal(process.env.LLAMA_GPU_FAILED, undefined);
+    assert.equal(process.env.LLAMA_GPU_FAILED_REASON, undefined);
+    await removals.last;
+
+    const savedAfter = parseDotenv(fs.readFileSync(envPath, "utf8"));
+    assert.equal(savedAfter.LLAMA_GPU_FAILED, undefined);
+    assert.equal(savedAfter.LLAMA_GPU_FAILED_REASON, undefined);
   });
 });
