@@ -1875,6 +1875,7 @@
     }
   },
   "hotkeyInput": {
+    "linuxPrintScreenWarning": "PrintScreen may also take a screenshot. To prevent this, disable the screenshot shortcut in your desktop settings.",
     "ariaLabel": "Press a key combination to set shortcut",
     "clickToChange": "Click to change",
     "clickToChangeLower": "click to change",

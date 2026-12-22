@@ -673,6 +673,12 @@ export function HotkeyInput({
   }
 
   // Hero variant: large centered key display for onboarding
+  const screenshotWarning = !isCapturing && platform === "linux" && value === "PrintScreen" && (
+    <p role="note" className="mt-2 text-xs text-secondary">
+      {t("hotkeyInput.linuxPrintScreenWarning")}
+    </p>
+  );
+
   if (variant === "hero") {
     return (
       <div
@@ -776,6 +782,7 @@ export function HotkeyInput({
             <span className="text-sm font-medium">{t("hotkeyInput.clickToSet")}</span>
           </div>
         )}
+        {screenshotWarning}
         {clearButton && <span className="absolute top-2.5 end-2.5">{clearButton}</span>}
       </div>
     );
@@ -895,6 +902,7 @@ export function HotkeyInput({
             <span className="text-sm font-medium">{t("hotkeyInput.clickToSet")}</span>
           </div>
         )}
+        {screenshotWarning}
       </div>
     </div>
   );

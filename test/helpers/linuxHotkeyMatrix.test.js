@@ -480,3 +480,48 @@ test("ISO IntlBackslash (<) maps cleanly across KDE, GNOME, COSMIC, Hyprland, an
   );
   assert.deepEqual(afterIntlBackslash, { ctrl: false, meta: true, alt: false, shift: false });
 });
+
+test("Linux X11 bare PrintScreen requires an available native listener and never uses globalShortcut", async () => {
+  await withPlatformAndEnv("linux", { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" }, async () => {
+    const { HotkeyManager, registered, restore } = loadFreshHotkeyManager();
+    try {
+      const missingProbeMgr = new HotkeyManager();
+      missingProbeMgr.isInitialized = true;
+      missingProbeMgr.nativeListenerProbe = null;
+
+      const missingRes = missingProbeMgr.setupShortcuts("PrintScreen", () => {}, "dictation");
+      assert.equal(missingRes.success, false);
+      assert.equal(registered.size, 0, "must not register PrintScreen via globalShortcut");
+
+      const deniedProbeMgr = new HotkeyManager();
+      deniedProbeMgr.isInitialized = true;
+      deniedProbeMgr.nativeListenerProbe = () => ({
+        available: false,
+        reason: "input_access_denied",
+      });
+
+      const deniedRes = deniedProbeMgr.setupShortcuts("PrintScreen", () => {}, "dictation");
+      assert.equal(deniedRes.success, false);
+      assert.equal(deniedRes.reason, "input_access_denied");
+      assert.equal(registered.size, 0, "must not register PrintScreen via globalShortcut");
+
+      const availableMgr = new HotkeyManager();
+      availableMgr.isInitialized = true;
+      availableMgr.nativeListenerProbe = () => ({ available: true });
+
+      const okRes = availableMgr.setupShortcuts("PrintScreen", () => {}, "dictation");
+      assert.equal(okRes.success, true);
+      assert.equal(registered.size, 0, "must not register PrintScreen via globalShortcut on X11");
+      assert.deepEqual(availableMgr.slots.get("dictation").accelerators, [null]);
+      assert.deepEqual(availableMgr.getNativeListenerKeys("tap"), ["PrintScreen"]);
+      assert.deepEqual(availableMgr.getNativeListenerKeys("push"), ["PrintScreen"]);
+
+      const chord = availableMgr.setupShortcuts("Control+PrintScreen", () => {}, "dictation");
+      assert.equal(chord.success, true);
+      assert.equal(registered.size, 0);
+      assert.deepEqual(availableMgr.getNativeListenerKeys("tap"), ["Control+PrintScreen"]);
+    } finally {
+      restore();
+    }
+  });
+});
