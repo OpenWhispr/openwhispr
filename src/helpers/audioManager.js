@@ -2017,16 +2017,21 @@ class AudioManager {
     let fallbackMicUnusable = false;
     // Keep verifying after a rejection too, otherwise a muted default records silence unnoticed.
     const verifyMic = pinnedMicDeviceId !== null || this.rejectedMicDeviceId !== null;
+    const retryConstraints = async (forceDefault = false) => {
+      const next = await this.getAudioConstraints(forceDefault);
+      this._throwIfDisposed();
+      return next;
+    };
     const stream = await reacquireIfDead(
       rawStream,
       () => {
         this.cachedMicDeviceId = null;
-        return this.getAudioConstraints();
+        return retryConstraints();
       },
       logger,
       verifyMic
         ? {
-            getConstraints: () => this.getAudioConstraints(true),
+            getConstraints: () => retryConstraints(true),
             onDeviceRejected: () => {
               if (pinnedMicDeviceId) this.rejectedMicDeviceId = pinnedMicDeviceId;
             },
@@ -7165,8 +7170,10 @@ class AudioManager {
       if (startWasCancelled()) return false;
 
       if (!sameOwner()) {
-        await this.cancelStreamingRecording();
-        this._endStreamingSession(sessionId);
+        // Start has settled, so cancellation alone would skip a mic acquired
+        // before the worklet could start streaming.
+        if (this.isStreaming) await this.cancelStreamingRecording();
+        else await this.cleanupStreaming();
         return false;
       }
       if (isStaleDeviceError(error) && !forceDefaultMic && !stopRequested) {
@@ -8666,6 +8673,7 @@ class AudioManager {
     this.lastAudioMetadata = null;
     if (this.isStreaming || this.streamingStartInProgress) {
       this.isRecording = false;
+      if (this.streamingStartInProgress) this.isProcessing = false;
       this.cleanupStreaming();
       window.electronAPI?.dismissDictationPreview?.()?.catch(() => {});
     }

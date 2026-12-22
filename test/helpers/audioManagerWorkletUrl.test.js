@@ -142,3 +142,65 @@ test("a warmup that finishes after cleanup cannot reopen the audio context or mi
   assert.equal(manager.persistentAudioContext, null);
   assert.equal(open.mock.callCount(), 0);
 });
+
+test("losing the workspace during failed setup releases the mic and fallback recorder", async (t) => {
+  const { create, events } = await load(t);
+  const manager = create();
+  const stream = await navigator.mediaDevices.getUserMedia();
+  const stop = t.mock.method(stream.getTracks()[0], "stop");
+  const recorder = { state: "recording", stop: t.mock.fn() };
+  manager.startStreamingFallbackRecorder = () => {
+    manager.streamingFallbackRecorder = recorder;
+  };
+  let sameWorkspace = true;
+  manager.getOrCreateAudioContext = async () => {
+    sameWorkspace = false;
+    throw new DOMException("Device unavailable", "NotSupportedError");
+  };
+
+  assert.equal(await manager.startStreamingRecording(false, () => sameWorkspace), false);
+  assert.equal(stop.mock.callCount(), 1);
+  assert.equal(recorder.stop.mock.callCount(), 1);
+  assert.equal(manager.streamingStream, null);
+  assert.deepEqual(events, []);
+  manager.cleanup();
+});
+
+test("cleanup after release during a pending connection clears the processing state", async (t) => {
+  const { create, api } = await load(t);
+  const manager = create();
+  const connecting = deferred();
+  const connected = deferred();
+  api.geminiStreamingStart = () => {
+    connecting.resolve();
+    return connected.promise;
+  };
+  const starting = manager.startStreamingRecording();
+  await connecting.promise;
+  await manager.stopStreamingRecording();
+  assert.equal(manager.getState().isProcessing, true);
+  manager.cleanup();
+  connected.resolve({ success: false, error: "cancelled" });
+  assert.equal(await starting, false);
+  assert.equal(manager.getState().isProcessing, false);
+});
+
+test("a muted track ending after cleanup cannot reopen the microphone", async (t) => {
+  const { create, events } = await load(t);
+  const manager = create();
+  const track = Object.assign(new EventTarget(), {
+    muted: true,
+    readyState: "live",
+    stop: t.mock.fn(),
+  });
+  const stream = { getAudioTracks: () => [track], getTracks: () => [track] };
+  const open = t.mock.method(navigator.mediaDevices, "getUserMedia", async () => stream);
+  const starting = manager.startStreamingRecording();
+  await new Promise((resolve) => setImmediate(resolve));
+  manager.cleanup();
+  track.dispatchEvent(new Event("ended"));
+  assert.equal(await starting, false);
+  assert.equal(open.mock.callCount(), 1);
+  assert.equal(track.stop.mock.callCount(), 1);
+  assert.deepEqual(events, []);
+});

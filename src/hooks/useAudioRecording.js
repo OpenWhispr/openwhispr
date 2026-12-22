@@ -47,7 +47,7 @@ import {
   buildLiveTranscriptionPreview,
   shouldShowStreamingPreview,
 } from "../utils/transcriptionPreview";
-import { canStartDictation } from "../utils/dictationReadiness";
+import { canStartDictation as isManagerReady } from "../utils/dictationReadiness";
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
 import { subscribeAuthBoundary } from "../lib/authRequestContext";
 
@@ -316,6 +316,13 @@ export const useAudioRecording = (toast, options = {}) => {
     [t, toast]
   );
 
+  // A replacement manager is idle even if its predecessor is still stopping
+  // the shared provider. Apply the same guard to warmup, preparation and start.
+  const canStartDictation = useCallback(
+    (state) => !stopLockRef.current && isManagerReady(state),
+    []
+  );
+
   const performStartRecording = useCallback(
     async ({ voiceAgentRequested = false, translationRequested = false } = {}) => {
       if (startLockRef.current) return false;
@@ -547,19 +554,30 @@ export const useAudioRecording = (toast, options = {}) => {
           // A start refused while another dictation runs leaves that one's app rule alone.
           if (attempt) manager._clearDictationTargetState?.();
         }
-        if (manager) reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
+        if (manager && !stopLockRef.current)
+          reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
       }
     },
     [
       t,
       toast,
       dismissDictationError,
+      canStartDictation,
       reserveRecording,
       reportManagerLifecycle,
       showCloudLimitPill,
       startMediaPauseSession,
       endMediaPauseSession,
     ]
+  );
+
+  const finishStop = useCallback(
+    (attempt) => {
+      stopLockRef.current = false;
+      setIsStopping(false);
+      if (attempt?.abandoned) reportLifecycle("idle", attempt);
+    },
+    [reportLifecycle]
   );
 
   const performStopRecording = useCallback(async () => {
@@ -587,6 +605,7 @@ export const useAudioRecording = (toast, options = {}) => {
       return true;
     }
     if (stopLockRef.current) return false;
+    const attempt = recordingAttemptRef.current;
     stopLockRef.current = true;
     try {
       if (!audioManagerRef.current) return false;
@@ -614,10 +633,9 @@ export const useAudioRecording = (toast, options = {}) => {
 
       return didStop;
     } finally {
-      stopLockRef.current = false;
-      setIsStopping(false);
+      finishStop(attempt);
     }
-  }, [endMediaPauseSession]);
+  }, [endMediaPauseSession, finishStop]);
 
   useEffect(() => {
     if (audioManagerRef.current) {
@@ -626,7 +644,8 @@ export const useAudioRecording = (toast, options = {}) => {
       setIsStreaming(false);
       setIsProcessing(false);
       setIsPreparing(false);
-      setIsStopping(false);
+      // A previous stop can still be finalizing on the shared provider.
+      setIsStopping(stopLockRef.current);
       setIsAssistantVoice(false);
       setMicCaptureStatus("inactive");
       wasMicUnavailableRef.current = false;
@@ -1709,19 +1728,32 @@ export const useAudioRecording = (toast, options = {}) => {
       }
       endMediaPauseSession();
       if (audioManagerRef.current) {
-        audioManagerRef.current.cleanup();
-        if (!startLockRef.current && !audioManagerRef.current.getState().isPreparing) {
+        const manager = audioManagerRef.current;
+        manager.cleanup();
+        if (stopLockRef.current) return;
+        // Releasing during connection defers the stop to AudioManager, outside
+        // performStopRecording. Keep its reservation until that stop settles.
+        if (manager._streamingStopPromise) {
+          const attempt = recordingAttemptRef.current;
+          stopLockRef.current = true;
+          const release = () => finishStop(attempt);
+          manager._streamingStopPromise.then(release, release);
+          return;
+        }
+        if (!startLockRef.current && !manager.getState().isPreparing) {
           reportLifecycle("idle");
         } else {
-          reportManagerLifecycle(audioManagerRef.current);
+          reportManagerLifecycle(manager);
         }
       }
     };
   }, [
     toast,
     onToggle,
+    canStartDictation,
     performStartRecording,
     performStopRecording,
+    finishStop,
     dismissDictationError,
     onDictationError,
     reportLifecycle,

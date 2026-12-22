@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const React = require("react");
 const { createRoot } = require("react-dom/client");
+const { deferred } = require("./harness/deferred");
 const {
   createRendererServer,
   installBrowserGlobals,
@@ -572,3 +573,47 @@ test("streaming commits update the live preview immediately when a turn finalize
   });
   assert.deepEqual(globalThis.__previewUpdates, ["First turn settled."]);
 });
+
+for (const mode of ["direct", "deferred"]) {
+  test(`a rebuilt manager waits for a ${mode} stop before accepting a new dictation`, async (t) => {
+    const hook = await mountHook(t, MANAGED_GEMINI);
+    let activeManager;
+    globalThis.__startOnStart = (manager) => {
+      activeManager = manager;
+      manager.report(RECORDING);
+      manager.finishStart(true);
+    };
+    await React.act(async () => hook.api.toggleListening());
+    const first = activeManager;
+    const finished = deferred();
+    let stopping;
+    await React.act(async () => {
+      if (mode === "direct") {
+        first.stopStreamingRecording = () => finished.promise;
+        stopping = hook.api.stopRecording();
+      } else {
+        // A release during connection is finalized by the manager after start returns.
+        first._streamingStopPromise = finished.promise;
+        stopping = finished.promise;
+      }
+      first.report({ ...IDLE, isProcessing: true });
+      hook.rebuildManager();
+    });
+
+    assert.equal(hook.api.isStopping, true);
+    await React.act(async () => {
+      assert.equal(await hook.api.startRecording(), false);
+    });
+    assert.equal(activeManager, first);
+    await React.act(async () => {
+      finished.resolve(true);
+      await stopping;
+    });
+    assert.equal(hook.api.isStopping, false);
+    await React.act(async () => hook.api.toggleListening());
+    assert.notEqual(activeManager, first);
+    assert.equal(hook.api.isRecording, true);
+    await React.act(async () => hook.api.toggleListening());
+    assert.equal(hook.api.isRecording, false);
+  });
+}
