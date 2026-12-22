@@ -1,34 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const Module = require("node:module");
+const { createDb } = require("../helpers/harness/db");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 const { UNDO_TTL_MS, initializeNoteUndo } = require("../../src/helpers/noteUndo");
 
 // Real SQLite and the real tool/registry, with only Electron/provider transport stubbed.
 test("safe assistant edits and atomic Undo", async (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ow-assistant-undo-"));
-  const originalLoad = Module._load;
-  let database;
-  try {
-    Module._load = function (request, parent, isMain) {
-      if (request === "electron")
-        return {
-          app: { getPath: () => directory, getAppPath: () => process.cwd(), isReady: () => false },
-        };
-      return originalLoad.call(this, request, parent, isMain);
-    };
-    const DatabaseManager = require("../../src/helpers/database.js");
-    database = new DatabaseManager();
-  } finally {
-    Module._load = originalLoad;
-  }
-  t.after(() => {
-    database.db.close();
-    fs.rmSync(directory, { recursive: true, force: true });
-  });
+  const database = createDb(t);
+  if (!database) return;
   installBrowserGlobals(t, {
     window: {
       electronAPI: {
@@ -170,8 +149,9 @@ test("safe assistant edits and atomic Undo", async (t) => {
       assert.deepEqual(result.data.updatedFields, [field]);
       const key = field === "summary" ? "enhanced_content" : field;
       assert.equal(database.getNote(note.id)[key] ?? "", "");
+      const filename = database.db.name;
       database.db.close();
-      database.db = new (require("better-sqlite3"))(path.join(directory, "transcriptions.db"));
+      database.db = new (require("better-sqlite3"))(filename);
       assert.equal(database.getNote(note.id)[key] ?? "", "");
       assert.equal(database.undoNoteUpdate(tokenFor(note.id)).success, true);
       const restored = database.getNote(note.id);
