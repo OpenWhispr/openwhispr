@@ -1,6 +1,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { redactUserPaths } = require("./windowsSandboxStartup");
 const { app } = require("electron");
 
 // A startup that fails leaves no trace at the default log level: debugLogger
@@ -25,7 +26,17 @@ function writeStartupFailureLog(message, meta) {
   try {
     const logPath = getStartupFailureLogPath();
     if (!logPath) return null;
-    const details = meta === undefined ? "" : ` ${JSON.stringify(meta)}`;
+    const paths = {
+      LOCALAPPDATA: process.env.LOCALAPPDATA,
+      APPDATA: process.env.APPDATA,
+      USERPROFILE: process.env.USERPROFILE,
+      HOME: app.getPath("home"),
+      USERDATA: app.getPath("userData"),
+    };
+    const details =
+      meta === undefined
+        ? ""
+        : ` ${JSON.stringify(meta, (_, value) => redactUserPaths(value, paths))}`;
     const line = `[${new Date().toISOString()}] [${app.getVersion()}] [${process.platform} ${os.release()}] ${message}${details}\n`;
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
     let size = 0;

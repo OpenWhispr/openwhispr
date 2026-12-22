@@ -87,3 +87,12 @@ test("a log that can't be written returns null and never throws", () => {
   circular.self = circular;
   assert.doesNotThrow(() => writeStartupFailureLog("Startup failed", circular));
 });
+
+test("the shareable log masks redirected user data even inside nested metadata", () => {
+  load().writeStartupFailureLog("Startup failed", {
+    exits: [{ name: path.join(userDataDir, "child") }],
+  });
+  const [line] = logLines();
+  assert.ok(line.includes("%USERDATA%"));
+  assert.ok(!line.includes(path.basename(userDataDir)));
+});

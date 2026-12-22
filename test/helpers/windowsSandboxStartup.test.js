@@ -142,19 +142,37 @@ test("a failed first load on Windows is a sandbox failure, with or without exits
     sandbox.classifyStartupFailure({ platform: "win32", error: loadError(), exits: [GPU_CRASH] }),
     { exits: [GPU_CRASH] }
   );
-  // Another load error counts only when a process died along the way.
-  assert.equal(
-    sandbox.classifyStartupFailure({ platform: "win32", error: loadError(-6), exits: [] }),
-    null
-  );
-  assert.deepEqual(
-    sandbox.classifyStartupFailure({
-      platform: "win32",
-      error: loadError(-6),
-      exits: [GPU_CRASH],
-    }),
-    { exits: [GPU_CRASH] }
-  );
+  for (const errno of [-3, -6]) {
+    assert.equal(
+      sandbox.classifyStartupFailure({
+        platform: "win32",
+        error: loadError(errno),
+        exits: [GPU_CRASH],
+      }),
+      null
+    );
+  }
+});
+
+test("only a GPU or renderer breakpoint offers permission repair", () => {
+  const options = { t, error: loadError(), canRepair: true };
+  for (const exits of [
+    [],
+    [{ ...GPU_CRASH, type: "Utility" }],
+    [{ ...RENDERER_CRASH, reason: "oom" }],
+    [{ ...GPU_CRASH, exitCode: 1 }],
+  ]) {
+    const dialog = sandbox.buildSandboxFailureDialog({ ...options, exits });
+    assert.deepEqual(dialog.actions, ["help", "quit"]);
+    assert.equal(dialog.options.message, "startup.error.title");
+    assert.doesNotMatch(dialog.options.detail, /cause|repairHint|reinstallHint/);
+  }
+  for (const exit of [GPU_CRASH, { ...RENDERER_CRASH, exitCode: 0x80000003 }]) {
+    assert.equal(
+      sandbox.buildSandboxFailureDialog({ ...options, exits: [exit] }).actions[0],
+      "repair"
+    );
+  }
 });
 
 test("other failures keep the generic startup error", () => {
@@ -277,14 +295,18 @@ test("the dialog explains the failure, lists the processes and offers the repair
 test("without the repair, the dialog says what else helps", () => {
   const base = { t, error: loadError(), exits: [], logPath: null, env: ENV };
 
-  const unrepairable = sandbox.buildSandboxFailureDialog({ ...base, canRepair: false });
+  const unrepairable = sandbox.buildSandboxFailureDialog({
+    ...base,
+    exits: [GPU_CRASH],
+    canRepair: false,
+  });
   assert.deepEqual(unrepairable.actions, ["help", "quit"]);
   assert.equal(unrepairable.options.cancelId, 1);
   assert.match(
     unrepairable.options.detail,
     /startup\.sandboxError\.cause startup\.sandboxError\.reinstallHint/
   );
-  assert.match(unrepairable.options.detail, /startup\.sandboxError\.noProcesses/);
+  assert.match(unrepairable.options.detail, /startup\.sandboxError\.processes/);
   assert.doesNotMatch(unrepairable.options.detail, /logPath/);
 
   // Program Files already grants the permission, so neither the folder nor a
@@ -690,3 +712,61 @@ if ($inherited.Count -lt 1) { exit 2 }
     );
   }
 );
+
+test("redaction covers encoded profile names and Unix home directories", () => {
+  assert.equal(
+    sandbox.redactUserPaths("file:///C:/Users/Ada%23Smith/AppData/Local/app", {
+      USERPROFILE: String.raw`C:\Users\Ada#Smith`,
+    }),
+    "file:///%USERPROFILE%/AppData/Local/app"
+  );
+  for (const HOME of ["/Users/ada", "/home/ada"]) {
+    assert.equal(
+      sandbox.redactUserPaths(`HTML file not found: ${HOME}/app`, { HOME }),
+      "HTML file not found: %HOME%/app"
+    );
+  }
+});
+
+test("a repair resumes the first validated launch action once, never an OAuth callback", () => {
+  const vm = require("node:vm");
+  const source = fs.readFileSync(path.join(ROOT, "main.js"), "utf8");
+  const context = vm.createContext({
+    URL,
+    OAUTH_PROTOCOL: "openwhispr",
+    require: require("node:module").createRequire(path.join(ROOT, "main.js")),
+  });
+  for (const name of [
+    "canResumeStartupLink",
+    "isNoteDeepLink",
+    "isInvitationDeepLink",
+    "parseNoteCloudId",
+  ]) {
+    const start = source.indexOf(`function ${name}(`);
+    vm.runInContext(source.slice(start, source.indexOf("\n}\n", start) + 2), context);
+  }
+  const resume = (...links) =>
+    sandbox.relaunchArgsAfterRepair({
+      argv: ["app.exe", ...links],
+      protocol: "openwhispr",
+      canResumeLink: context.canResumeStartupLink,
+    });
+  const id = "12345678-1234-1234-1234-123456789abc";
+  const note = `openwhispr://notes/${id}`;
+  for (const link of [
+    note,
+    "openwhispr://invitations/token",
+    "openwhispr://upgrade-success",
+    `openwhispr://enterprise-audio-test?workspaceId=${id}&provider=azure`,
+  ]) {
+    assert.deepEqual(resume(link, note), [link, SANDBOX_REPAIRED_FLAG]);
+  }
+  for (const link of [
+    "openwhispr://auth/callback?next=upgrade-success",
+    "openwhispr://notes/bad",
+    "openwhispr://invitations/",
+    "openwhispr://unknown",
+  ]) {
+    assert.deepEqual(resume(link, note), [SANDBOX_REPAIRED_FLAG]);
+  }
+});

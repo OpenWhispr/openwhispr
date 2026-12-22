@@ -2674,6 +2674,32 @@ async function startApp() {
   }
 }
 
+// Only resume known navigation actions. Authentication callbacks must never
+// be replayed by a relaunch, even when their query contains a navigation URL.
+function canResumeStartupLink(value) {
+  if (value.length > 4096 || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  if (url.protocol !== `${OAUTH_PROTOCOL}:` || url.username || url.password || url.port || url.hash)
+    return false;
+  if (url.hostname === "enterprise-audio-test") {
+    return Boolean(
+      require("./src/helpers/enterpriseAudioDeepLink").parseEnterpriseAudioDeepLink(
+        value,
+        OAUTH_PROTOCOL
+      )
+    );
+  }
+  if (url.hostname === "affiliate") {
+    const links = require("./src/helpers/affiliateLinks");
+    const config = links.configuration();
+    return Boolean(config && links.parseArrival(value, OAUTH_PROTOCOL, config.domain));
+  }
+  if (url.search) return false;
+  if (isNoteDeepLink(value)) return Boolean(parseNoteCloudId(value));
+  if (isInvitationDeepLink(value)) return /^\/[^/]+$/.test(url.pathname);
+  return url.hostname === "upgrade-success" && ["", "/"].includes(url.pathname);
+}
+
 // How long a failed first load waits for the renderer's exit, which Electron
 // reports after loadFile() has already rejected.
 const SANDBOX_EXIT_WAIT_MS = 500;
@@ -2773,6 +2799,7 @@ async function reportStartupFailure(error, { isShuttingDown = () => false } = {}
         args: windowsSandboxStartup.relaunchArgsAfterRepair({
           argv: process.argv,
           protocol: OAUTH_PROTOCOL,
+          canResumeLink: canResumeStartupLink,
         }),
       });
       app.exit(0);

@@ -96,16 +96,22 @@ function describeProcessExit(exit = {}) {
   };
 }
 
-// A failed first load of the main window on Windows reads as a sandbox failure
-// when Electron reports ERR_FAILED (it does when loading stops before the page
-// ever committed) or when a child process died along the way. Exits are only
-// evidence: when the renderer never started, none may be reported.
+// ERR_FAILED alone is enough to show diagnostics, not to change permissions.
 function classifyStartupFailure({ platform, error, exits = [] }) {
-  if (platform !== "win32") return null;
-  if (!error || error.startupStage !== MAIN_WINDOW_LOAD_STAGE) return null;
-  if (!Number.isInteger(error.errno)) return null;
-  if (error.errno !== ERR_FAILED && exits.length === 0) return null;
+  if (platform !== "win32" || error?.startupStage !== MAIN_WINDOW_LOAD_STAGE) return null;
+  if (error.errno !== ERR_FAILED) return null;
   return { exits };
+}
+
+// Match the breakpoint crash reported in #2555. A utility exit or an
+// out-of-memory renderer is not evidence of a missing install-folder grant.
+function hasPermissionCrash(exits) {
+  return exits.some(
+    ({ type, reason, exitCode }) =>
+      (type === "GPU" || type === "Renderer") &&
+      reason === "crashed" &&
+      toUnsignedExitCode(exitCode) === 0x80000003
+  );
 }
 
 // Smart App Control or an App Control policy, not the folder's ACL.
@@ -132,7 +138,7 @@ function escapeRegExp(text) {
 // People screenshot startup errors into public issues, and these folders are
 // usually named after their owner. Longest first, so %LOCALAPPDATA% wins over
 // %USERPROFILE%.
-const USER_PATH_VARIABLES = ["LOCALAPPDATA", "APPDATA", "USERPROFILE"];
+const USER_PATH_VARIABLES = ["USERDATA", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME"];
 
 function redactUserPaths(text, env = process.env) {
   if (typeof text !== "string" || !text) return text;
@@ -143,7 +149,8 @@ function redactUserPaths(text, env = process.env) {
     const slashed = root.replace(/\\/g, "/");
     // A load error can carry Chromium's file URL, which percent-encodes a
     // space or a non-ASCII letter in the user's name.
-    for (const variant of new Set([root, slashed, encodeURI(slashed)])) {
+    const encoded = encodeURI(slashed).replaceAll("#", "%23").replaceAll("?", "%3F");
+    for (const variant of new Set([root, slashed, encoded])) {
       result = result.replace(
         new RegExp(`${escapeRegExp(variant)}(?=[\\\\/'"\\s]|$)`, "gi"),
         `%${name}%`
@@ -264,8 +271,11 @@ function describeRepairFailure(t, failure) {
 
 // The relaunch after a repair carries a flag so that, if the folder wasn't the
 // cause, the next failure says so instead of offering the same repair again.
-function relaunchArgsAfterRepair({ argv, protocol }) {
+function relaunchArgsAfterRepair({ argv, protocol, canResumeLink }) {
   const { args } = getRelaunchOptions({ argv, protocol });
+  // The initial window failed before startApp could dispatch its first URL.
+  const link = argv.slice(1).find((arg) => arg.startsWith(`${protocol}://`));
+  if (link && canResumeLink?.(link)) args.push(link);
   return [...args, SANDBOX_REPAIRED_FLAG];
 }
 
@@ -310,23 +320,19 @@ function buildSandboxFailureDialog({
   programFiles,
   env = process.env,
 }) {
-  const explanation = codeIntegrity
-    ? [
-        afterRepair ? t("startup.sandboxError.afterRepair.detail") : null,
-        t("startup.sandboxError.codeIntegrityHint"),
-      ].filter(Boolean)
-    : afterRepair
-      ? [t("startup.sandboxError.afterRepair.detail")]
-      : programFiles
-        ? // Program Files already grants the SID, so neither the folder nor a
-          // reinstall is the fix.
-          [t("startup.sandboxError.programFilesHint")]
-        : [
-            t("startup.sandboxError.cause"),
-            canRepair
-              ? t("startup.sandboxError.repairHint")
-              : t("startup.sandboxError.reinstallHint"),
-          ];
+  const permissionCrash = hasPermissionCrash(exits);
+  const explanation = [];
+  if (afterRepair) explanation.push(t("startup.sandboxError.afterRepair.detail"));
+  if (codeIntegrity) {
+    explanation.push(t("startup.sandboxError.codeIntegrityHint"));
+  } else if (!afterRepair && programFiles) {
+    explanation.push(t("startup.sandboxError.programFilesHint"));
+  } else if (!afterRepair && permissionCrash) {
+    explanation.push(
+      t("startup.sandboxError.cause"),
+      canRepair ? t("startup.sandboxError.repairHint") : t("startup.sandboxError.reinstallHint")
+    );
+  }
   const processLines = exits.length
     ? [
         t("startup.sandboxError.processes"),
@@ -346,12 +352,14 @@ function buildSandboxFailureDialog({
   ]
     .filter(Boolean)
     .join("\n\n");
-  const actions = [canRepair ? "repair" : null, "help", "quit"].filter(Boolean);
+  const actions = [canRepair && permissionCrash ? "repair" : null, "help", "quit"].filter(Boolean);
   return dialogOptions({
     t,
     message: afterRepair
       ? t("startup.sandboxError.afterRepair.message")
-      : t("startup.sandboxError.message"),
+      : permissionCrash || codeIntegrity
+        ? t("startup.sandboxError.message")
+        : t("startup.error.title"),
     detail,
     actions,
   });
