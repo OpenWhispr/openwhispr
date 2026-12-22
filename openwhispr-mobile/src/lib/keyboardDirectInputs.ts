@@ -107,6 +107,13 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     cleanupAgentName: isIos
       ? getDictationAgentName(config ?? { defaultMode: activeMode })
       : undefined,
+    hasCustomStyleRules:
+      isIos &&
+      Boolean(
+        config?.keyboardStyleRules?.some(
+          (rule) => rule.enabled && rule.style.mode === 'custom' && rule.style.instruction.trim(),
+        ),
+      ),
     supportsAppleCleanup: isIos && AppGroupStorage.supportsKeyboardAppleCleanup,
     appleIntelligenceEnabled: isIos && isAppleLocalIntelligenceEnabled(config),
     // The app reads no workspace policy before it uploads a keyboard dictation; the server

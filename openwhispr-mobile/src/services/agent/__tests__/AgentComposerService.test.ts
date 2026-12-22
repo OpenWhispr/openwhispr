@@ -593,6 +593,33 @@ describe('handleAgentAction regenerate', () => {
     expect(session?.lastActivityAtMs).toBeGreaterThanOrEqual(before);
   });
 
+  it('preserves customStyle and explicit auto language across regenerate', async () => {
+    const sessionId = 'session-regen-custom';
+    const job = makeComposeJob({
+      sessionId,
+      jobId: `${Date.now()}-custom`,
+      customStyle: 'Keep it under two sentences',
+      language: null,
+    });
+    mockStreamAgentText.mockResolvedValueOnce('First short draft.');
+    mockReadKeyboardAgentJob.mockReturnValueOnce(job);
+    await generateForJob(job, 'reply to alex', makeConfig().config);
+
+    jest.clearAllMocks();
+    mockLoadAgentSessions.mockReturnValue(null);
+    mockStreamAgentText.mockResolvedValueOnce('Second short draft.');
+
+    const action = makeAction({
+      sessionId,
+      requestId: makeRequestId(Date.now() + 20, 'regen-custom'),
+    });
+    await handleAgentAction(action, makeConfig().config);
+
+    const regenPrompt = mockStreamAgentText.mock.calls[0][0].systemPrompt ?? '';
+    expect(regenPrompt).toContain('Keep it under two sentences');
+    expect(regenPrompt).not.toContain('in en');
+  });
+
   it('caps versions at 5: a 6th regenerate drops the oldest, activeIndex tracks newest', async () => {
     const sessionId = 'session-cap';
     await seedSession(sessionId, 'v1');

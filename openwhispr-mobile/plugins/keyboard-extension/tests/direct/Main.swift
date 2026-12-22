@@ -21,6 +21,7 @@ enum DirectDictationTests {
     testSnippets()
     testSnippetVariables()
     testRequests()
+    testStyleRules()
     testStore()
     testStateMachine()
     testRoute()

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
 import { Animated, Pressable, ScrollView, View } from 'react-native';
-import { useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
@@ -14,7 +14,8 @@ import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
 import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
 import { isMovedToSharedList } from '@/lib/sharedDictionaryHints';
 import { useConfigStore } from '@/store/useConfigStore';
-import { DEFAULT_KEYBOARD_TONE, toneLabel } from '@/lib/keyboardTone';
+import { activeStyleLabel } from '@/lib/keyboardStyleRules';
+import { reconcileKeyboardToneFromAppGroup } from '@/lib/keyboardToneSync';
 import { safeHaptics } from '@/lib/utils';
 import { useCardSurfaceStyle } from '@/components/ui/cardShadow';
 import { usePressScale } from '@/hooks/useMotion';
@@ -73,6 +74,7 @@ function StyleCard({
           <Text className="text-[18px] font-semibold text-label">{title}</Text>
           {detail ? (
             <Text
+              numberOfLines={1}
               className={`text-[14px] font-medium ${accent ? 'text-accent-text' : 'text-brand-text'}`}
             >
               {detail}
@@ -105,7 +107,7 @@ export default function MyStyleScreen() {
   const snippetCount = useSnippetsStore((s) => s.entries.length);
   const snippetsLoaded = useSnippetsStore((s) => s.isLoaded);
   const loadSnippets = useSnippetsStore((s) => s.load);
-  const tone = useConfigStore((s) => s.config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE);
+  const styleLabel = useConfigStore((s) => activeStyleLabel(s.config));
 
   useEffect(() => {
     if (!dictionaryLoaded) loadDictionary();
@@ -113,6 +115,14 @@ export default function MyStyleScreen() {
   useEffect(() => {
     if (!snippetsLoaded) loadSnippets();
   }, [snippetsLoaded, loadSnippets]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (hasOpenWhisprKeyboard()) {
+        reconcileKeyboardToneFromAppGroup().catch(() => {});
+      }
+    }, []),
+  );
 
   return (
     <View className="flex-1 bg-systemBackground">
@@ -155,7 +165,7 @@ export default function MyStyleScreen() {
               <StyleCard
                 testID="my-style-style"
                 title="Style"
-                detail={toneLabel(tone)}
+                detail={styleLabel}
                 description="Choose how you sound"
                 art={<StyleArt />}
                 href="/(tabs)/(dictionary)/style"

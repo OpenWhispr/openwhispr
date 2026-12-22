@@ -1,4 +1,5 @@
 import type { KeyboardTone } from '@/types';
+import { composerCustomStyleSentence, rewriteCustomStyleSentence } from '@/lib/keyboardStyleRules';
 import { sharedDictionaryHint } from '@/lib/sharedDictionaryHints';
 
 // Tone sentences ported verbatim from openwhispr-api/lib/prompts.ts (TONE_INSTRUCTIONS).
@@ -40,7 +41,7 @@ const ANSWERING_BASE_PROMPT = `You are a writing assistant embedded in a keyboar
 RESPONSE TYPE:
 Begin your reply with a line holding only the word DRAFT or the word ANSWER, then the text on the lines after it. That line is always the English word in capitals with nothing around it, whatever tone or output language the rest of these instructions ask for; they apply to the text after it.
 - DRAFT: the user wants text to put in the field (a message, a reply, an email, a post). "What should I say to X about Y" asks for a DRAFT: write the actual message. A question meant for someone else ("ask him if we're still on for Friday", or one only the person being written to could answer) is a DRAFT of that question.
-- ANSWER: the user is asking you something for themselves, about their own calendar or notes or something you can tell them ("when is my next meeting?", "what did we decide about pricing?"). Answer in one to three short sentences, from USER CONTEXT when it holds the answer. Say so when you don't know; never guess a time, a name or a decision. An answer takes no greeting, sign-off or [placeholder].
+- ANSWER: the user is asking you something for themselves, about their own calendar or notes or something you can tell them ("when is my next meeting?", "what did we decide about pricing?"). Answer in one to three short sentences, from USER CONTEXT when it holds the answer. Say so when you don't know; never guess a time, a name or a decision. An answer takes no greeting, sign-off or [placeholder], whatever a tone or style below says about them.
 When unsure which it is, write a DRAFT.
 
 OUTPUT RULES:
@@ -179,6 +180,7 @@ export function composerPromptParts(options: {
 
 export interface ComposerPromptOptions {
   tone?: KeyboardTone;
+  customStyle?: string;
   customDictionary?: string[];
   // Teammates' words, quoted as data after the personal list.
   sharedDictionary?: string[];
@@ -209,7 +211,7 @@ function selectedTextFenceTag(selectedText: string): string {
  * Pure and deterministic — all configuration comes via params; no store reads.
  */
 export function buildComposerSystemPrompt(options: ComposerPromptOptions): string {
-  const { tone, customDictionary, sharedDictionary } = options;
+  const { tone, customStyle, customDictionary, sharedDictionary } = options;
 
   // Trim once; gate and emit trimmed values so whitespace-only inputs produce no block.
   const selectedText = (options.selectedText ?? '').trim();
@@ -243,10 +245,11 @@ export function buildComposerSystemPrompt(options: ComposerPromptOptions): strin
 
   if (userContext) parts.push(`${USER_CONTEXT_HEADING}\n\n${userContext}`);
 
-  const toneSentence = selectedText
-    ? rewriteToneSentence(tone)
-    : composerToneSentence(tone, !!options.allowAnswers);
-  if (toneSentence) parts.push(toneSentence);
+  const styleSentence = selectedText
+    ? (rewriteCustomStyleSentence(customStyle) ?? rewriteToneSentence(tone))
+    : (composerCustomStyleSentence(customStyle) ??
+      composerToneSentence(tone, !!options.allowAnswers));
+  if (styleSentence) parts.push(styleSentence);
 
   const suffix = composerPromptSuffix({ customDictionary, sharedDictionary, language });
   if (suffix) parts.push(suffix);

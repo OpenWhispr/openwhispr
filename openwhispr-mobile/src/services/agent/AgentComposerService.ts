@@ -24,7 +24,7 @@ import {
 } from './composerContext';
 import type { AuthUser } from '@/lib/authClient';
 import type { KeyboardAgentJob } from '@/lib/keyboardAgentSync';
-import type { TextInferenceSnapshot } from '@/types';
+import type { KeyboardTone, TextInferenceSnapshot } from '@/types';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -66,6 +66,10 @@ export interface AgentSession {
   inferenceRoute?: InferenceSelection;
   sessionId: string;
   selectedText?: string;
+  tone?: KeyboardTone;
+  customStyle?: string;
+  /** Explicit style-rule language override: null = auto-detect, undefined = global config. */
+  language?: string | null;
   messages: AgentMessage[];
   versions: string[];
   /** What each version is, in step with `versions`. Sessions saved before answers have none. */
@@ -146,6 +150,9 @@ function toPersisted(session: AgentSession): PersistedAgentSession {
     sessionId: session.sessionId,
     inferenceRoute: session.inferenceRoute,
     ...(session.selectedText !== undefined && { selectedText: session.selectedText }),
+    ...(session.tone !== undefined && { tone: session.tone }),
+    ...(session.customStyle !== undefined && { customStyle: session.customStyle }),
+    ...(session.language !== undefined && { language: session.language }),
     messages: session.messages,
     versions: session.versions,
     ...(session.dispositions && { dispositions: session.dispositions }),
@@ -213,13 +220,21 @@ function getSession(sessionId: string): AgentSession | null {
 function createSession(
   sessionId: string,
   inferenceRoute: InferenceSelection,
-  selectedText?: string,
+  options: {
+    selectedText?: string;
+    tone?: KeyboardTone;
+    customStyle?: string;
+    language?: string | null;
+  } = {},
 ): AgentSession {
-  const trimmedSelected = selectedText?.trim();
+  const trimmedSelected = options.selectedText?.trim();
   const session: AgentSession = {
     sessionId,
     inferenceRoute: { ...inferenceRoute },
     ...(trimmedSelected ? { selectedText: trimmedSelected } : {}),
+    ...(options.tone !== undefined ? { tone: options.tone } : {}),
+    ...(options.customStyle !== undefined ? { customStyle: options.customStyle } : {}),
+    ...(options.language !== undefined ? { language: options.language } : {}),
     messages: [],
     versions: [],
     lastActivityAtMs: Date.now(),
@@ -453,7 +468,17 @@ export async function generateForJob(
   config: AgentJobConfig,
 ): Promise<void> {
   const { setKeyboardStatus, agentRoute, user } = config;
-  const { jobId, sessionId, kind, tone, selectedText, contextBefore, contextAfter } = job;
+  const {
+    jobId,
+    sessionId,
+    kind,
+    tone,
+    customStyle,
+    language: jobLanguage,
+    selectedText,
+    contextBefore,
+    contextAfter,
+  } = job;
 
   let session: AgentSession;
   if (kind === 'compose') {
@@ -463,7 +488,12 @@ export async function generateForJob(
     }
     // compose always gets a fresh session (idempotent: overwrite any stale one).
     sessions.get(sessionId)?.inFlightController?.abort();
-    session = createSession(sessionId, agentRoute, selectedText);
+    session = createSession(sessionId, agentRoute, {
+      selectedText,
+      tone,
+      customStyle,
+      language: jobLanguage,
+    });
     // Onboarding's anonymous try is scripted around a draft to insert, so it gets no answers.
     session.answers = !session.selectedText && !user?.isAnonymous;
   } else {
@@ -473,6 +503,9 @@ export async function generateForJob(
       return;
     }
     session = existing;
+    session.tone = tone;
+    session.customStyle = customStyle;
+    session.language = jobLanguage;
   }
 
   const userMessage: AgentMessage =
@@ -495,13 +528,15 @@ export async function generateForJob(
 
   // The job's selection as the prompt reads it: only whitespace is no selection.
   const rewrittenText = (selectedText ?? session.selectedText)?.trim();
+  const effectiveLanguage = jobLanguage === null ? undefined : (jobLanguage ?? resolveLanguage());
   const systemPrompt = buildComposerSystemPrompt({
     tone,
+    customStyle,
     ...resolveDictionary(),
     contextBefore,
     contextAfter,
     selectedText: rewrittenText,
-    language: resolveLanguage(),
+    language: effectiveLanguage,
     userContext,
     allowAnswers: session.answers,
   });
@@ -559,11 +594,14 @@ export async function handleAgentAction(
 
   setKeyboardStatus('agent_generating', undefined);
 
+  const regenLanguage =
+    session.language === null ? undefined : (session.language ?? resolveLanguage());
   const systemPrompt = buildComposerSystemPrompt({
-    tone: undefined,
+    tone: session.customStyle ? undefined : session.tone,
+    customStyle: session.customStyle,
     ...resolveDictionary(),
     selectedText: session.selectedText,
-    language: resolveLanguage(),
+    language: regenLanguage,
     userContext: currentUserContext(session, user),
     allowAnswers: session.answers,
   });

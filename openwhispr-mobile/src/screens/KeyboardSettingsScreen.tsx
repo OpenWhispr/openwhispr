@@ -9,7 +9,8 @@ import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
-import { toneLabel, DEFAULT_KEYBOARD_TONE } from '@/lib/keyboardTone';
+import { activeStyleLabel } from '@/lib/keyboardStyleRules';
+import { reconcileKeyboardToneFromAppGroup } from '@/lib/keyboardToneSync';
 import { translationLabel } from '@/lib/keyboardTranslation';
 import {
   keyboardCanTranslate,
@@ -120,12 +121,13 @@ function explainDirectDictation(supportsPauseAudio: boolean): void {
 
 export default function KeyboardSettingsScreen() {
   const config = useConfigStore((state) => state.config);
-  const keyboardTone = config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
+  const styleSubtitle = activeStyleLabel(config);
   const translationTarget = config?.keyboardTranslationTarget ?? null;
-  // The keyboard can change the language while OpenWhispr stays in front (dictating into the app
-  // itself), which no foreground event reports, so take its choice whenever this screen shows.
+  // The keyboard can change the style or language while OpenWhispr stays in front (dictating into
+  // the app itself), which no foreground event reports, so take its choice whenever this screen shows.
   useFocusEffect(
     useCallback(() => {
+      reconcileKeyboardToneFromAppGroup().catch(() => {});
       reconcileKeyboardTranslationFromAppGroup().catch(() => {});
       reconcileKeyboardTypingFromAppGroup().catch(() => {});
     }, []),
@@ -238,8 +240,8 @@ export default function KeyboardSettingsScreen() {
           iconStyle="line"
           icon="keyboard"
           mdIcon="Keyboard"
-          title="Keyboard Tone"
-          subtitle={toneLabel(keyboardTone)}
+          title="Tone & Style"
+          subtitle={styleSubtitle}
           onPress={() => router.push('/(account)/keyboard-tone')}
         />
         {keyboardCanTranslate() ? (

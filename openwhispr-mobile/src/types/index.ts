@@ -4,6 +4,9 @@ import type {
   InferenceRoute,
   MobileInferenceScope,
 } from '@/lib/mobileProviders';
+import type { KeyboardStyleRule } from '@/lib/keyboardStyleRules';
+
+export type { KeyboardStyleRule } from '@/lib/keyboardStyleRules';
 
 export type ProcessingMode = 'cloud' | 'private' | 'providers';
 export type TranscriptionProvider = 'local' | 'cloud' | 'byok';
@@ -51,6 +54,10 @@ export interface UserConfig {
   hardwareKeyboardNudgeDismissedAt?: string;
   wrapped2026BannerDismissedAt?: string;
   keyboardTone?: KeyboardTone;
+  // User-created keyboard style rules (custom instructions, preset tones, raw mode, overrides).
+  keyboardStyleRules?: KeyboardStyleRule[];
+  // Active custom rule id when one is selected instead of a built-in keyboardTone; null/unset = tone.
+  activeKeyboardStyleRuleId?: string | null;
   // Language code the keyboard translates dictation into; null or unset is Off.
   keyboardTranslationTarget?: string | null;
   // Records and transcribes in the keyboard, without opening the app. Unset is on; read it
@@ -122,6 +129,8 @@ export interface Transcript extends CleanupInferenceSnapshot {
   errorMessage?: string;
   requestContext?: 'keyboard' | 'recording' | 'file';
   keyboardTone?: KeyboardTone;
+  // Frozen custom style rule for a keyboard dictation, preserved for History retry.
+  keyboardStyleRule?: KeyboardStyleRule;
   // The language the text was translated into; unset when it wasn't.
   translatedTo?: string;
   // On a failed keyboard row, the target the dictation was recorded with, so a retry from History
@@ -159,6 +168,10 @@ export interface ReasoningRequest {
   // tone; the API appends a matching instruction in cleanup mode unless a
   // custom prompt is set.
   tone?: KeyboardTone;
+  // Custom style instruction from an active keyboard style rule; overrides global customPrompt.
+  customStyle?: string;
+  // True when tone/style comes from an explicit keyboard style rule (wins over global customPrompt).
+  fromStyleRule?: boolean;
   // User's custom cleanup prompt, sent as a TEMPLATE: the API substitutes
   // {{agentName}} and still appends language and dictionary, but no tone.
   // Ignored when systemPrompt is set.
@@ -242,7 +255,13 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   inferenceRoute?: Extract<InferenceRoute, { mode: 'providers' }>;
   audioUri: string;
   provider: TranscriptionProvider;
+  /** True for takes that must never leave this iPhone (e.g. keyboard Local Mode retries). */
+  localOnly?: boolean;
   language?: string;
+  /** Explicit rule language override for local engine routing (null = explicit auto). */
+  languageOverride?: string | null;
+  /** Regional language code for fused cloud cleanup (null = explicit auto). */
+  cleanupLanguage?: string | null;
   fileName?: string;
   mimeType?: string;
   jobId?: string;
@@ -252,6 +271,8 @@ export interface TranscriptionRequest extends CleanupInferenceSnapshot {
   // Per-job snapshot of the keyboard tone taken at record-start. Threaded to
   // cleanup; never re-read live. Only set for keyboard dictation.
   keyboardTone?: KeyboardTone;
+  // Per-job snapshot of the active keyboard custom style rule taken at record-start.
+  keyboardStyleRule?: KeyboardStyleRule;
   // Per-job snapshot of the keyboard translation target taken at record-start; absent is Off.
   // Only set for keyboard dictation.
   translationTarget?: string;
