@@ -1,10 +1,9 @@
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
-import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
+import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
-import { BRAND } from '@/config/colors';
 import { setAppsFlyerTrackingAuthorizationStatus } from '@/lib/appsflyer';
 import { Sentry } from '@/lib/sentry';
 import {
@@ -16,21 +15,10 @@ import { describeOnboardingError } from '@/lib/onboardingErrors';
 
 type ScreenState = 'checking' | 'ready';
 
-interface Benefit {
-  icon: string;
-  mdIcon: LucideIconName;
-  text: string;
-}
-
-const BENEFITS: Benefit[] = [
-  { icon: 'chart.bar.fill', mdIcon: 'ChartNoAxesColumn', text: 'Measure which ads work' },
-  { icon: 'scope', mdIcon: 'Target', text: 'Make better marketing decisions' },
-];
-
 export function TrackingPermissionStep({
   onComplete,
 }: { onComplete?: () => Promise<void> } = {}): ReactElement {
-  const { goNext: advanceStep } = useOnboardingStep('tracking-permission');
+  const { goNext: advanceStep, progress } = useOnboardingStep('tracking-permission');
   const goNext = onComplete ?? advanceStep;
   const markRequestAttempted = useOnboardingStore(
     (state) => state.markTrackingAuthorizationRequestAttempted,
@@ -116,6 +104,7 @@ export function TrackingPermissionStep({
   if (advanceError) {
     return (
       <OnboardingShell
+        progress={onComplete ? undefined : progress}
         title="Your privacy choice is saved"
         subtitle={advanceError}
         ctaLabel="Retry"
@@ -126,59 +115,52 @@ export function TrackingPermissionStep({
     );
   }
 
+  // Avoid flashing a spinner/disabled button while the instant authorization check resolves.
   if (screenState === 'checking') {
-    return (
-      <OnboardingShell
-        title="Checking privacy settings…"
-        ctaLabel="Checking…"
-        ctaDisabled
-        onCta={() => undefined}
-      >
-        <View className="flex-1 items-center justify-center">
-          <ActivityIndicator color={BRAND} />
-        </View>
-      </OnboardingShell>
-    );
+    return <View className="flex-1 bg-systemBackground" />;
   }
 
   return (
     <OnboardingShell
-      title="Help OpenWhispr grow"
-      titleAccent="grow"
-      subtitle="Allowing tracking helps us see which ads lead to installs and subscriptions, so we can invest more in improving OpenWhispr."
+      progress={onComplete ? undefined : progress}
+      title="Help us know what brought you here."
+      titleAccent="brought you here"
+      subtitle="Allowing install attribution helps us credit the creators and channels that introduced you to OpenWhispr."
       ctaLabel="Continue"
       ctaLoading={requesting}
       onCta={handleContinue}
     >
       <ScrollView
         className="flex-1"
-        contentContainerClassName="flex-grow justify-center pb-4"
+        contentContainerClassName="flex-grow justify-center gap-4 pb-4"
         showsVerticalScrollIndicator={false}
       >
-        <View className="gap-4 rounded-2xl border border-separator bg-secondarySystemGroupedBackground p-4">
-          {BENEFITS.map((benefit) => (
-            <View key={benefit.text} className="flex-row items-center gap-3">
-              <View className="h-8 w-8 items-center justify-center rounded-xl bg-systemBackground">
-                <SystemIcon name={benefit.icon} mdName={benefit.mdIcon} size={17} color="brand" />
-              </View>
-              <Text className="flex-1 text-[15px] font-medium leading-[20px] text-label">
-                {benefit.text}
-              </Text>
-            </View>
-          ))}
-        </View>
-
-        <View className="mt-4 flex-row gap-3 rounded-2xl border border-separator bg-secondarySystemGroupedBackground p-4">
-          <View className="h-8 w-8 items-center justify-center rounded-xl bg-systemBackground">
-            <SystemIcon name="lock.fill" mdName="Lock" size={17} color="brand" />
+        <View className="flex-row gap-3 rounded-2xl border border-separator bg-secondarySystemGroupedBackground p-4">
+          <View className="h-9 w-9 items-center justify-center rounded-xl bg-systemGreen/15">
+            <SystemIcon name="lock.fill" mdName="Lock" size={17} color="systemGreen" />
           </View>
           <View className="flex-1">
             <Text className="text-[15px] font-semibold leading-[20px] text-label">
-              Your content stays private
+              Your voice &amp; notes are never tracked
             </Text>
             <Text className="mt-1 text-[14px] leading-[19px] text-secondaryLabel">
               Your recordings, transcriptions, notes, and dictation are never used or shared for
-              advertising. Your choice won’t affect your access.
+              advertising or profiling. Your choice won’t affect your access.
+            </Text>
+          </View>
+        </View>
+
+        <View className="flex-row gap-3 rounded-2xl border border-separator bg-secondarySystemGroupedBackground p-4">
+          <View className="h-9 w-9 items-center justify-center rounded-xl bg-primary/10">
+            <SystemIcon name="chart.bar.fill" mdName="ChartNoAxesColumn" size={17} color="brand" />
+          </View>
+          <View className="flex-1">
+            <Text className="text-[15px] font-semibold leading-[20px] text-label">
+              Credit creators &amp; improve OpenWhispr
+            </Text>
+            <Text className="mt-1 text-[14px] leading-[19px] text-secondaryLabel">
+              Helps us understand which creator links and campaigns bring people to OpenWhispr so we
+              can invest more in the product.
             </Text>
           </View>
         </View>

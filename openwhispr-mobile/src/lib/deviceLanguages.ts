@@ -1,6 +1,6 @@
 import { NativeModules, Platform } from 'react-native';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
-// Snapshot copy of the desktop language registry — see the note in LanguageStep.tsx.
+// Snapshot copy of the desktop language registry (used by LanguagesSheet).
 import registry from '@/config/languageRegistry.json';
 
 interface RegistryEntry {
@@ -55,7 +55,7 @@ export function detectPreferredLanguages(): string[] {
     // fall through
   }
 
-  if (codes.size === 0) codes.add('en');
+  if (codes.size === 0) codes.add('en-US');
   return Array.from(codes);
 }
 
