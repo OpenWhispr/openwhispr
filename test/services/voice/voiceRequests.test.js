@@ -28,6 +28,8 @@ test("a direct definition joins separated letters without treating an article as
     ["What does A P I stand for?", "What does API stand for?"],
     ["What does A I stand for?", "What does AI stand for?"],
     ["What does Alpha Papa India stand for?", "What does API stand for?"],
+    ["What does Tangolima Sierra stand for?", "What does TLS stand for?"],
+    ["What does Alpha Pappa India stand for?", "What does API stand for?"],
     ["What does Sierra Hotel Echo stand for?", "What does SHE stand for?"],
     ["What does Y O U mean?", "What does YOU mean?"],
     ["What does t d mean?", "What does TD mean?"],
@@ -82,6 +84,7 @@ test("use only the user's explicit spelling in a verified clarification turn", a
     ["I meant, a. p. i.", "API"],
     ["HTTP", "HTTP"],
     ["I mean Romeo, Alpha, Golf.", "RAG"],
+    ["I mean Romeo Alphagolf.", "RAG"],
     ["Papa India", "PI"],
     ["X-ray Mike Lima", "XML"],
     ["A as in apple, P as in Paul, and I as in ice", "API"],
@@ -103,6 +106,7 @@ test("use only the user's explicit spelling in a verified clarification turn", a
     "It's a book.",
     "R A G in AI.",
     "Hotel in India.",
+    "Tangolimer Sierra.",
   ]) {
     assert.equal(
       standaloneVoiceDefinition(text, [request, { content: reply }, { content: text }], [], true),
@@ -140,7 +144,15 @@ test("inconsistent retries cannot turn a clipped spelling into a product or a gu
   };
   assert.match(ask("What does a PI stand for in one sentence?").reply, /spell it/);
   assert.match(ask("PI").reply, /two letters/);
-  for (const retry of ["PI", "RA", "R8.", "Also Papa India.", "A as in apple, P as in bob."]) {
+  for (const retry of [
+    "PI",
+    "RA",
+    "R8.",
+    "Also Papa India.",
+    "I'm in Alpha Pappa India.",
+    "I mean Romeo Alpha Gall.",
+    "A as in apple, P as in bob.",
+  ]) {
     assert.match(ask(retry).reply, /one word per letter/);
   }
   assert.deepEqual(ask("I mean Alpha Papa India."), {

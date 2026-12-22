@@ -3,11 +3,10 @@ const DIRECT_REQUEST = /^(?:(?:can|could|would) you )?(?:please,? )?/i;
 const SPELLING_REQUEST =
   "Could you spell it or tell me the topic? You can use words like Alpha Bravo Charlie.";
 const TWO_LETTERS = "I heard only two letters. Could you repeat them or spell with words?";
-const UNCLEAR_SPELLING =
-  "I'm still unsure. Could you say one word per letter, like Alpha Bravo Charlie?";
+const UNCLEAR_SPELLING = "I'm still unsure. Could you say one word per letter, like A as in apple?";
 const SPELLING_PROMPTS = new Set([SPELLING_REQUEST, TWO_LETTERS, UNCLEAR_SPELLING]);
 const PHONETIC_WORDS = new Set(
-  "alpha alfa bravo charlie delta echo foxtrot golf hotel india juliet juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey whisky xray yankee zulu".split(
+  "alpha alfa bravo charlie delta echo foxtrot golf hotel india juliet juliett kilo lima mike november oscar papa pappa quebec romeo sierra tango uniform victor whiskey whisky xray yankee zulu".split(
     " "
   )
 );
@@ -27,6 +26,17 @@ function definitionRequest(text: string): string {
     .replace(/[.?!]+$/, "");
 }
 
+// A recognizer may remove a pause between code words, e.g. "Tangolima".
+// Split only if both complete words are present.
+function splitCodeWord(word: string): string[] {
+  for (const first of PHONETIC_WORDS) {
+    if (!word.startsWith(first)) continue;
+    const second = word.slice(first.length);
+    if (PHONETIC_WORDS.has(second)) return [first, second];
+  }
+  return [word];
+}
+
 function readSpelling(request: string) {
   const text = request.replace(/^(?:i mean|i meant|it is|it['’]s|spelled),? /i, "");
   if (/^(?:[a-z][. -]?\d|\d[. -]?[a-z])$/i.test(text)) return { reply: UNCLEAR_SPELLING };
@@ -44,7 +54,8 @@ function readSpelling(request: string) {
   const words = text
     .toLowerCase()
     .replace(/\bx[ -]ray\b/g, "xray")
-    .split(/[., -]+/);
+    .split(/[., -]+/)
+    .flatMap(splitCodeWord);
   if (words.length < 2 || words.length > 8) return;
   const known = words.filter((word) => PHONETIC_WORDS.has(word)).length;
   if (known === words.length)
@@ -55,7 +66,10 @@ function readSpelling(request: string) {
         .toUpperCase(),
       phonetic: true,
     };
-  if (known >= 2 && known === words.length - 1 && !/\b(?:in|of|for|on|at|about)\b/i.test(text))
+  if (
+    (known >= 3 && known >= words.length - 2) ||
+    (known === 2 && words.length === 3 && !/\b(?:in|of|for|on|at|about)\b/i.test(text))
+  )
     return { reply: UNCLEAR_SPELLING };
 }
 
