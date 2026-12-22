@@ -4,41 +4,67 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
-const { createRequire } = require("node:module");
 
-const script = require.resolve("../../scripts/download-meeting-aec-helper");
-const requireFromScript = createRequire(script);
+const source = fs.readFileSync(
+  require.resolve("../../scripts/download-meeting-aec-helper"),
+  "utf8"
+);
+const binary = "meeting-aec-helper-win32-x64.exe";
+const archive = "meeting-aec-helper-win32-x64.zip";
 
-for (const target of ["darwin-arm64", "darwin-x64", "linux-x64", "win32-x64"]) {
-  test(`meeting AEC installs and reuses the ${target} helper`, async (t) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "meeting-aec-"));
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const [targetPlatform, targetArch] = target.split("-");
-    const name = `meeting-aec-helper-${target}`;
-    const windows = targetPlatform === "win32";
-    const binary = name + (windows ? ".exe" : "");
-    const archive = name + (windows ? ".zip" : ".tar.gz");
-    let lookups = 0;
-    const utils = {
-      ...requireFromScript("./lib/download-utils"),
-      parseArgs: () => ({ targetPlatform, targetArch, platformArch: target, shouldCleanup: true }),
-      fetchLatestRelease: async () => {
-        lookups++;
-        return { assets: [{ name: archive, url: "fixture" }] };
-      },
-      downloadFile: async (url, file) => fs.writeFileSync(file, url),
-      extractArchive: async (file, dir) => fs.copyFileSync(file, path.join(dir, binary)),
-    };
-    const run = () =>
-      vm.runInNewContext(fs.readFileSync(script, "utf8"), {
-        __dirname: path.join(root, "scripts"),
-        process: { env: {} },
-        console: { log() {}, error: (...args) => assert.fail(args.join(" ")), warn: assert.fail },
-        require: (key) => (key === "./lib/download-utils" ? utils : requireFromScript(key)),
-      });
-    await run();
-    assert.equal(fs.readFileSync(path.join(root, "resources", "bin", binary), "utf8"), "fixture");
-    await run();
-    assert.equal(lookups, 1);
+async function runDownloader(t, cached, isAll = false) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "meeting-aec-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bin = path.join(root, "resources", "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  for (const name of cached) fs.writeFileSync(path.join(bin, name), "cached");
+
+  const log = t.mock.fn();
+  const fetchLatestRelease = t.mock.fn(async () => ({ assets: [{ name: archive, url: archive }] }));
+  const downloadFile = t.mock.fn(async (url, dest) => fs.writeFileSync(dest, url));
+  await vm.runInNewContext(source, {
+    __dirname: path.join(root, "scripts"),
+    process: { env: {} },
+    console: {
+      log,
+      error: (...args) => assert.fail(args.join(" ")),
+      warn: (message) => assert.fail(message),
+    },
+    require(name) {
+      if (name !== "./lib/download-utils") return require(name);
+      return {
+        parseArgs: () => ({
+          targetPlatform: isAll ? "linux" : "win32",
+          targetArch: "x64",
+          isAll,
+        }),
+        fetchLatestRelease,
+        downloadFile,
+        extractArchive: (file, dir) => fs.copyFileSync(file, path.join(dir, binary)),
+        setExecutable() {},
+      };
+    },
   });
+  return { bin, log, fetchLatestRelease, downloadFile };
 }
+
+test("a cached meeting AEC executable skips release lookup and logs its filename", async (t) => {
+  const { log, fetchLatestRelease } = await runDownloader(t, [binary]);
+  assert.equal(fetchLatestRelease.mock.callCount(), 0);
+  assert.equal(log.mock.calls[0].arguments[0], `[meeting-aec-helper] ${binary} already exists`);
+});
+
+test("an empty meeting AEC cache triggers a download", async (t) => {
+  const { bin } = await runDownloader(t, []);
+  assert.equal(fs.readFileSync(path.join(bin, binary), "utf8"), archive);
+});
+
+test("--all downloads only the missing meeting AEC helper", async (t) => {
+  const cached = ["darwin-arm64", "darwin-x64", "linux-x64"].map(
+    (id) => `meeting-aec-helper-${id}`
+  );
+  const { bin, downloadFile } = await runDownloader(t, cached, true);
+  assert.equal(downloadFile.mock.callCount(), 1);
+  assert.equal(fs.readFileSync(path.join(bin, binary), "utf8"), archive);
+  for (const name of cached) assert.equal(fs.readFileSync(path.join(bin, name), "utf8"), "cached");
+});
