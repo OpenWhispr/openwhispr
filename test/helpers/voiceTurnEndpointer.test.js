@@ -139,30 +139,37 @@ test("the sentence wait is bounded and drops on reset", () => {
   assert.equal(endpointer.advance(ms(2760))[0].reason, "smart-turn");
 });
 
-test("spelling over playback keeps the letters after a pause without delaying a short stop", () => {
-  const endpointer = createTurnEndpointer({ smartTurn: true });
-  const interrupt = (start, length) => {
-    endpointer.onSpeechStart();
-    return endpointer.onSegment({
-      ...segment(start, length),
-      nowSample: ms(start + length + 200),
-      quick: true,
-    })[0];
-  };
+for (const quick of [false, true]) {
+  test(`a spelling stays intact across short pauses ${quick ? "during" : "after"} playback`, () => {
+    const endpointer = createTurnEndpointer({ smartTurn: true });
+    const word = (start, length) => {
+      endpointer.onSpeechStart();
+      return endpointer.onSegment({
+        ...segment(start, length),
+        nowSample: ms(start + length + 200),
+        quick,
+      })[0];
+    };
 
-  // “I mean Romeo, Alpha, Golf” while a reply is held.
-  const first = interrupt(0, 1470);
-  const predict = (action, now) =>
-    endpointer.onPrediction({ requestId: action.requestId, probability: 0.99, nowSample: ms(now) });
-  assert.equal(predict(first, 1738).length, 0);
-  assert.deepEqual(endpointer.advance(ms(1930), true), []);
-  assert.equal(predict(interrupt(1840, 420), 2520).length, 0);
-  assert.equal(predict(interrupt(2630, 520), 3420).length, 0);
-  const [commit] = endpointer.advance(ms(3600));
-  assert.equal(commit.turnStartSample, 0);
-  assert.equal(commit.samples.length, ms(2410));
-  assert.equal(interrupt(4000, 1000).reason, "silence");
-});
+    // “I mean Romeo, Alpha, Golf” with pauses between the code words.
+    const first = word(0, 1470);
+    const predict = (action, now) =>
+      endpointer.onPrediction({
+        requestId: action.requestId,
+        probability: 0.99,
+        nowSample: ms(now),
+      });
+    assert.equal(predict(first, 1738).length, 0);
+    assert.deepEqual(endpointer.advance(ms(1930), true), []);
+    assert.equal(predict(word(1840, 420), 2520).length, 0);
+    assert.equal(predict(word(2630, 520), 3420).length, 0);
+    const [commit] = endpointer.advance(ms(3600));
+    assert.equal(commit.turnStartSample, 0);
+    assert.equal(commit.samples.length, ms(2410));
+    if (quick) assert.equal(word(4000, 1000).reason, "silence");
+    else assert.equal(predict(word(4000, 600), 4870)[0].reason, "smart-turn");
+  });
+}
 
 test("the classifier window for a later pause starts at the first segment of the turn", () => {
   const endpointer = createTurnEndpointer({ smartTurn: true });

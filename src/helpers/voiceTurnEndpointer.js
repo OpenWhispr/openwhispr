@@ -82,6 +82,11 @@ function createTurnEndpointer({
 
     // `quick`: a reply waits on this turn, which is likely a backchannel or a stop word.
     onSegment({ samples, startSample, nowSample, quick = false }) {
+      // In a spelling, each short word can be followed by another ("Romeo, Alpha, Golf").
+      const followingWord =
+        segments.length > 0 &&
+        samples.length <= quickTurnSamples &&
+        startSample - lastSpeechEndSample < toSamples(SENTENCE_PAUSE_MS);
       segments.push({ samples, startSample });
       speaking = false;
       lastSpeechEndSample = startSample + samples.length;
@@ -90,8 +95,7 @@ function createTurnEndpointer({
       }
       if (speechLength(segments) >= maxTurnSamples) return commit("max-turn", nowSample);
       const clauseMs = segments.length === 1 ? OPENING_CLAUSE_MS : SENTENCE_MS;
-      // Beyond the quick stop window a correction can pause after each letter.
-      allowContinuation = quick || samples.length >= toSamples(clauseMs);
+      allowContinuation = quick || followingWord || samples.length >= toSamples(clauseMs);
       awaitingContinuation = false;
       awaitingRequestId = nextRequestId++;
       const turnStart = Math.max(0, segments[0].startSample - preRollSamples);
