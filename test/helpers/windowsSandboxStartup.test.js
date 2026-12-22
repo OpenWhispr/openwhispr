@@ -730,7 +730,7 @@ test("redaction covers encoded profile names and Unix home directories", () => {
 
 test("a repair resumes the first validated launch action once, never an OAuth callback", () => {
   const vm = require("node:vm");
-  const source = fs.readFileSync(path.join(ROOT, "main.js"), "utf8");
+  const source = require("./harness/sourceText.js").readSource("main.js");
   const context = vm.createContext({
     URL,
     OAUTH_PROTOCOL: "openwhispr",

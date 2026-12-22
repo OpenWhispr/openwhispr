@@ -210,7 +210,7 @@ test("ParakeetServerManager routes to CoreML on arm64 when bundle exists and fal
 
 test(
   "ParakeetCoreMlServer spawns, transcribes, reports status, and stops cleanly with PID file cleanup",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "spawns a script stand-in for a macOS binary" },
   async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-lifecycle-"));
     const fakeBin = path.join(tmpDir, "fake-parakeet-coreml");
@@ -406,7 +406,7 @@ test("ParakeetCoreMlServer transcribe disables connection pooling and suppresses
 
 test(
   "ParakeetCoreMlServer fails fast on foreign listener and rotates past takenPort on retry",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "spawns a script stand-in for a macOS binary" },
   async (t) => {
     const { server, fakeModelDir } = makeFakeCoreMlServer(t);
     server._checkHealth = async () => true;
@@ -427,7 +427,7 @@ test(
 
 test(
   "ParakeetCoreMlServer trusts health immediately when port owner lookup is unavailable",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "spawns a script stand-in for a macOS binary" },
   async (t) => {
     const { server, fakeModelDir } = makeFakeCoreMlServer(t);
     server._checkHealth = async () => true;
@@ -445,7 +445,7 @@ test(
 
 test(
   "ParakeetCoreMlServer caps consecutive unknown port-owner checks and recovers on transient unknown",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "spawns a script stand-in for a macOS binary" },
   async (t) => {
     // 1) Transient unknown followed by child succeeds
     {
