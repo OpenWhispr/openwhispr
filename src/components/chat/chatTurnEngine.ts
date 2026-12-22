@@ -130,6 +130,7 @@ import {
 } from "../../services/voice/voiceArithmetic";
 import {
   isNoteLookup,
+  isSnippetReadback,
   isVoiceNoteQuestion,
   standaloneVoiceDefinition,
   toolFreeVoiceReply,
@@ -1396,11 +1397,14 @@ export function createChatTurnEngine(
         directVoiceRequest && isCloudAgent && registry?.get("search_notes")
           ? directVoiceNoteQuery(userText)
           : undefined;
+      const snippetReadback =
+        hostedConversation && isSnippetReadback(userText) && registry?.get("get_snippet");
       const initialTitleReadId =
         hostedConversation && priorNoteId !== undefined && isDirectTitleEdit(userText)
           ? priorNoteId
           : undefined;
       const skipAutomaticRag =
+        Boolean(snippetReadback) ||
         Boolean(initialNoteQuery) ||
         (voiceTitleLookup && Boolean(registry?.get("search_notes"))) ||
         priorNoteId !== undefined ||
@@ -1458,9 +1462,11 @@ export function createChatTurnEngine(
           : !isCloudAgent && (isLocalProvider || isLanAgent || isCustomAgent)
             ? "text"
             : "parts";
-      const offeredTools = initialNoteQuery
-        ? registry?.getAll().filter(isDirectNoteTool)
-        : registry?.getAll();
+      const offeredTools = snippetReadback
+        ? [snippetReadback]
+        : initialNoteQuery
+          ? registry?.getAll().filter(isDirectNoteTool)
+          : registry?.getAll();
       speech?.onToolsOffered?.(
         offeredTools?.filter((tool) => !tool.connectionRequired).map((tool) => tool.name) ?? []
       );

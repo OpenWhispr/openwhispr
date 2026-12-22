@@ -1160,6 +1160,43 @@ test("a direct spoken lookup can refine once without opening a card or acting on
   assert.deepEqual(calls, ["search_notes", "search_notes"]);
 });
 
+test("a spoken snippet readback permits one refinement and cannot turn into a note search", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const calls = [];
+  const output = collect(
+    reasoningService.processTextStreamingCloud(
+      [{ role: "user", content: "Read back my standup snippet." }],
+      {
+        systemPrompt: "Answer.",
+        voice: true,
+        tools: [{ name: "get_snippet", description: "Read", parameters: {} }],
+        executeToolCall: async (name) => {
+          calls.push(name);
+          return { data: "No matching snippet", displayText: "Missing", isError: true };
+        },
+      }
+    )
+  );
+  for (const trigger of ["stand up", "standup"]) {
+    await settle();
+    bridge.step(
+      ["search_notes", "get_snippet"].map((name) => ({
+        type: "tool_call",
+        id: name + trigger,
+        name,
+        arguments: JSON.stringify({ trigger }),
+      }))
+    );
+  }
+  await settle();
+  const offered = bridge.startCalls.at(-1)[2].tools;
+  bridge.step([{ type: "content", text: "I couldn't find that snippet." }]);
+  assert.equal((await output).at(-1).finishReason, "stop");
+  assert.equal(offered, undefined);
+  assert.deepEqual(calls, ["get_snippet", "get_snippet"]);
+});
+
 test("stalled voice lookups stop offering search and list but keep read and edit tools", async (t) => {
   const bridge = cloudBridge();
   const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });

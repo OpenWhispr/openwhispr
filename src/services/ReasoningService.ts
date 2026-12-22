@@ -1879,6 +1879,11 @@ class ReasoningService extends BaseReasoningService {
         config.executeToolCall &&
         config.tools?.some((tool) => tool.name === name);
       const directQuery = canRead("search_notes") ? config.initialNoteQuery : undefined;
+      const lookupTools = directQuery
+        ? config.tools?.filter(isDirectNoteTool)
+        : canRead("get_snippet") && config.tools?.length === 1
+          ? config.tools
+          : undefined;
       const titleId = canRead("get_note") ? config.initialTitleReadId : undefined;
       const currentPrompt = () =>
         directQuery
@@ -1901,9 +1906,9 @@ class ReasoningService extends BaseReasoningService {
 
         // A simple find request needs at most one refinement or a closer read.
         // A question card would leave a hands-free caller waiting in silence.
-        const tools = directQuery
+        const tools = lookupTools
           ? step < 2
-            ? config.tools?.filter(isDirectNoteTool)
+            ? lookupTools
             : undefined
           : lookups?.closed
             ? config.tools?.filter((tool) => !isNoteLookupTool(tool.name))
@@ -1946,7 +1951,7 @@ class ReasoningService extends BaseReasoningService {
                   arguments: ev.arguments as string,
                 };
                 if (
-                  directQuery
+                  lookupTools
                     ? !tools?.some((tool) => tool.name === call.name)
                     : lookups?.closed && isNoteLookupTool(call.name)
                 ) {

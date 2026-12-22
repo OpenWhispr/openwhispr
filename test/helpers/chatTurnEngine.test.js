@@ -1358,8 +1358,10 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
   const queries = [];
   let response = "Answer";
   let titleReplyMode;
+  let tools;
   t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
     queries.push(config.initialNoteQuery);
+    tools = config.tools?.map((tool) => tool.name);
     titleReplyMode = config.titleReplyMode;
     yield { type: "content", text: response };
     yield { type: "done", finishReason: "stop" };
@@ -1417,6 +1419,17 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
     assert.equal(await send(text), undefined);
   }
   assert.deepEqual(retrievals, []);
+  useSettingsStore.setState({ snippets: [{ trigger: "standup", replacement: "Hello team" }] });
+  for (const text of ["Read back my standup snippet.", "Red back my stand up snippet."]) {
+    await send(text);
+    assert.deepEqual(tools, ["get_snippet"]);
+  }
+  assert.deepEqual(retrievals, []);
+  await send("Read back my standup snippet and find my notes.");
+  assert.ok(tools.includes("search_notes"));
+  assert.ok(tools.includes("get_snippet"));
+  await send("Read back my standup snippet.", {});
+  assert.ok(tools.includes("search_notes"));
   for (const text of [
     "Find my notes about that.",
     "Search my notes about budgets under Finance.",

@@ -209,6 +209,16 @@ export function voiceNoteSubject(text: string): string | undefined {
     return name;
 }
 
+export function isSnippetReadback(text: string): boolean {
+  const request = text.trim().replace(DIRECT_REQUEST, "");
+  // "Read back" is sometimes transcribed as "red back".
+  const trigger =
+    /^(?:read|red) back (?:to me )?my ((?:[\p{L}\p{N}’'-]+ ){1,6})snippet[.!?]?$/iu.exec(
+      request
+    )?.[1];
+  return !!trigger && !/\b(?:and|then|or|from|to|with)\b/i.test(trigger);
+}
+
 export function isVoiceNoteQuestion(text: string): boolean {
   const request = text
     .trim()
