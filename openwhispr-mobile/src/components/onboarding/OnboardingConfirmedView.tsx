@@ -1,9 +1,9 @@
-import { useEffect, useRef, type ReactElement } from 'react';
-import { Animated, Easing, View } from 'react-native';
+import { useEffect, useMemo, useRef, type ReactElement } from 'react';
+import { Animated, Easing, StyleSheet, View } from 'react-native';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
 import { BRAND } from '@/config/colors';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useReducedMotionFlag } from '@/hooks/useMotion';
 
 const CONFETTI_PARTICLES = [
   { dx: -92, dy: -66, rotate: '-35deg', color: '#34C759', w: 9, h: 5 },
@@ -33,12 +33,16 @@ export function OnboardingConfirmedView({
   title,
   subtitle,
 }: OnboardingConfirmedViewProps): ReactElement {
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useReducedMotionFlag();
   const checkScale = useRef(new Animated.Value(reducedMotion ? 1 : 0.4)).current;
   const burst = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
 
   useEffect(() => {
-    if (reducedMotion) return;
+    if (reducedMotion) {
+      checkScale.setValue(1);
+      burst.setValue(1);
+      return;
+    }
     const animation = Animated.parallel([
       Animated.spring(checkScale, {
         toValue: 1,
@@ -57,54 +61,59 @@ export function OnboardingConfirmedView({
     return () => animation.stop();
   }, [burst, checkScale, reducedMotion]);
 
+  const particleStyles = useMemo(
+    () =>
+      CONFETTI_PARTICLES.map((p) => [
+        styles.particle,
+        {
+          width: p.w,
+          height: p.h,
+          backgroundColor: p.color,
+          opacity: burst.interpolate({
+            inputRange: [0, 0.15, 0.75, 1],
+            outputRange: [0, 1, 0.9, 0],
+          }),
+          transform: [
+            {
+              translateX: burst.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0, p.dx],
+              }),
+            },
+            {
+              translateY: burst.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0, p.dy],
+              }),
+            },
+            { rotate: p.rotate },
+            {
+              scale: burst.interpolate({
+                inputRange: [0, 0.3, 1],
+                outputRange: [0.4, 1.15, 0.7],
+              }),
+            },
+          ],
+        },
+      ]),
+    [burst],
+  );
+
+  const checkAnimatedStyle = useMemo(() => ({ transform: [{ scale: checkScale }] }), [checkScale]);
+
   return (
     <View
       accessibilityLiveRegion="polite"
       className="min-h-[200px] w-full flex-1 items-center justify-center"
     >
       {!reducedMotion
-        ? CONFETTI_PARTICLES.map((p, idx) => (
-            <Animated.View
-              key={idx}
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                width: p.w,
-                height: p.h,
-                borderRadius: 2,
-                backgroundColor: p.color,
-                opacity: burst.interpolate({
-                  inputRange: [0, 0.15, 0.75, 1],
-                  outputRange: [0, 1, 0.9, 0],
-                }),
-                transform: [
-                  {
-                    translateX: burst.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0, p.dx],
-                    }),
-                  },
-                  {
-                    translateY: burst.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0, p.dy],
-                    }),
-                  },
-                  { rotate: p.rotate },
-                  {
-                    scale: burst.interpolate({
-                      inputRange: [0, 0.3, 1],
-                      outputRange: [0.4, 1.15, 0.7],
-                    }),
-                  },
-                ],
-              }}
-            />
+        ? particleStyles.map((style, idx) => (
+            <Animated.View key={idx} pointerEvents="none" style={style} />
           ))
         : null}
 
       <Animated.View
-        style={{ transform: [{ scale: checkScale }] }}
+        style={checkAnimatedStyle}
         className="h-16 w-16 items-center justify-center rounded-full bg-systemGreen"
       >
         <SystemIcon name="checkmark" mdName="Check" size={32} color="white" />
@@ -116,3 +125,10 @@ export function OnboardingConfirmedView({
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  particle: {
+    position: 'absolute',
+    borderRadius: 2,
+  },
+});

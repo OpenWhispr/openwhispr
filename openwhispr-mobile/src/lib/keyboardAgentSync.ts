@@ -98,15 +98,16 @@ function writeAgentMirrorKeys(): void {
   const config = useConfigStore.getState().config;
   const mode = useProcessingModeStore.getState().activeMode;
 
-  const enabled = isDictationAgentEnabled(config ?? { defaultMode: 'cloud' });
+  const effectiveConfig = config ?? { defaultMode: 'cloud' as const };
+  const enabled = isDictationAgentEnabled(effectiveConfig);
   const user = authStore().getState().user;
   const access =
     onboardingAgentTryActive && user?.isAnonymous && mode === 'cloud'
       ? 'account'
       : cloudAccessFor(user);
   // The keyboard dims the wand where it can't run, in any mode.
-  const applicable = voiceAssistantCanRun(config, mode, access);
-  const name = getDictationAgentName(config ?? { defaultMode: 'cloud' });
+  const applicable = voiceAssistantCanRun(effectiveConfig, mode, access);
+  const name = getDictationAgentName(effectiveConfig);
   const shareContext = config?.dictationAgentShareContext ?? false;
 
   AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_AGENT_ENABLED, enabled ? '1' : '0');

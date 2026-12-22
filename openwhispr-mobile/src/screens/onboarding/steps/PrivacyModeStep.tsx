@@ -4,12 +4,13 @@ import { Text } from '@/components/ui/Text';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { OpenWhisprMark } from '@/components/ui/OpenWhisprMark';
-import { BRAND } from '@/config/colors';
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { isLocalCleanupModelKey } from '@/lib/localCleanupCatalog';
 import { canRunLocalReasoning, getLocalReasoningReadiness } from '@/lib/localReasoning';
 import { chooseOnboardingMode } from '@/lib/onboardingMode';
 import { useConfigStore } from '@/store/useConfigStore';
-import { useModelDownloadStore } from '@/store/useModelDownloadStore';
+import { useModelDownloadStore, type DownloadableModelKey } from '@/store/useModelDownloadStore';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
 import type { InferenceMode, LocalReasoningReadiness } from '@/types';
 
@@ -38,8 +39,10 @@ function privateCleanupLine(
 
 export function PrivacyModeStep(): ReactElement {
   const { goBack, progress } = useOnboardingStep('privacy-mode');
+  const { palette } = useThemePalette();
   const selectedMode = useOnboardingStore((state) => state.selectedMode);
   const cancelActiveDownloads = useModelDownloadStore((state) => state.cancelActiveDownloads);
+  const resetDownload = useModelDownloadStore((state) => state.reset);
   const savedCleanup = useConfigStore((state) => state.config?.inference?.cleanup?.mode);
 
   // Revisiting the step keeps the earlier Local choice; otherwise Cloud is the default.
@@ -66,9 +69,17 @@ export function PrivacyModeStep(): ReactElement {
     }
     const choseLocalEarlier = selectedMode === 'private';
     await chooseOnboardingMode('cloud', 'privacy-mode');
-    // Back from the download step leaves its model transferring; Cloud has no use for it. Without
-    // an earlier Local choice, a running download was started from Settings and isn't ours to stop.
-    if (choseLocalEarlier) await cancelActiveDownloads();
+    // Back from the download step leaves its model transferring (or errored); Cloud has no use for
+    // it. Without an earlier Local choice, a download was started from Settings and isn't ours.
+    if (choseLocalEarlier) {
+      await cancelActiveDownloads();
+      const downloads = useModelDownloadStore.getState().downloads;
+      for (const [key, entry] of Object.entries(downloads)) {
+        if (!isLocalCleanupModelKey(key as DownloadableModelKey) && entry.status === 'error') {
+          resetDownload(key as DownloadableModelKey);
+        }
+      }
+    }
   };
 
   return (
@@ -88,7 +99,7 @@ export function PrivacyModeStep(): ReactElement {
         <ModeCard
           title="OpenWhispr Cloud"
           badge="Recommended"
-          icon={<OpenWhisprMark size={20} color={BRAND} />}
+          icon={<OpenWhisprMark size={20} color={palette.brandSolid} />}
           selected={choice === 'cloud'}
           onSelect={() => setChoice('cloud')}
         >

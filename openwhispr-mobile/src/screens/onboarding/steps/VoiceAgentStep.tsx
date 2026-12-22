@@ -16,11 +16,13 @@ import Animated, {
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { useReducedMotionFlag } from '@/hooks/useMotion';
 import { useOnboardingPracticeMode } from '@/hooks/useOnboardingPracticeMode';
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
-import { BRAND, iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { BRAND } from '@/config/colors';
 import { AppFont } from '@/lib/fonts';
-import { isDictationAgentEnabled } from '@/lib/dictationAgent';
+import { cloudAccessFor, voiceAssistantCanRun } from '@/lib/aiWorkflows';
 import {
   enableOnboardingAgentTry,
   hideKeyboardAgentHints,
@@ -31,7 +33,11 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
 import { hasRealAccountHistory } from '@/sync/syncIdentity';
-import { addKeyboardStatusChangedListener } from '../../../../modules/app-group-storage/src';
+import {
+  APP_GROUP_KEYS,
+  AppGroupStorage,
+  addKeyboardStatusChangedListener,
+} from '../../../../modules/app-group-storage/src';
 import { DEFAULT_FOLLOW_UP, draftPlaceholders, fillInInstruction } from './voiceAgentFollowUp';
 
 type Phase = 'start' | 'asking' | 'first-draft' | 'refined' | 'done';
@@ -74,6 +80,8 @@ const FINAL_ERROR_NOTES: Record<string, string> = {
 
 export function VoiceAgentStep(): ReactElement {
   const { goNext, goBack, progress } = useOnboardingStep('voice-agent');
+  const { palette } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
   const keyboardSkipped = useOnboardingStore((state) => state.keyboardSkipped);
   const { localSelected } = useOnboardingPracticeMode(!keyboardSkipped);
   const user = useAuthStore((state) => state.user);
@@ -91,6 +99,7 @@ export function VoiceAgentStep(): ReactElement {
   }, [ensureSession, keyboardSkipped, localSelected, sessionPossible, user]);
 
   const input = useRef<TextInputInstance>(null);
+  const retryFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draftsReady = useRef(0);
   const lastDraftAt = useRef<string | undefined>(undefined);
   // Once a draft is inserted the step is finished, so a later agent error (another regenerate, a
@@ -101,7 +110,9 @@ export function VoiceAgentStep(): ReactElement {
   const [placeholders, setPlaceholders] = useState<string[]>([]);
   const [agentError, setAgentError] = useState<string | null>(null);
 
-  const agentEnabled = isDictationAgentEnabled(config ?? { defaultMode: 'cloud' });
+  const effectiveConfig = config ?? { defaultMode: 'cloud' as const };
+  const agentAccess = user?.isAnonymous ? 'account' : cloudAccessFor(user);
+  const agentEnabled = voiceAssistantCanRun(effectiveConfig, 'cloud', agentAccess);
   // A failed refinement leaves the earlier draft on the keyboard's card, so the field stays up for
   // inserting it.
   const hasDraft = phase === 'first-draft' || phase === 'refined';
@@ -129,13 +140,24 @@ export function VoiceAgentStep(): ReactElement {
     };
   }, [liveAvailable]);
 
+  useEffect(() => {
+    return () => {
+      if (retryFocusTimerRef.current) clearTimeout(retryFocusTimerRef.current);
+    };
+  }, []);
+
   // Eyes are on the keyboard during the try, so each new instruction pulses the card and taps the
   // phone to draw them back up. A new draft can change it without changing the phase.
   useEffect(() => {
     if (phase === 'start') return;
-    pulse.value = withSequence(withTiming(1, { duration: 160 }), withTiming(0, { duration: 700 }));
+    if (!reducedMotion) {
+      pulse.value = withSequence(
+        withTiming(1, { duration: 160 }),
+        withTiming(0, { duration: 700 }),
+      );
+    }
     safeHaptics(phase === 'done' ? 'success' : 'light');
-  }, [phase, draftText, pulse]);
+  }, [phase, draftText, pulse, reducedMotion]);
 
   useEffect(() => {
     const subscription = addKeyboardStatusChangedListener((event) => {
@@ -162,13 +184,23 @@ export function VoiceAgentStep(): ReactElement {
   }, []);
 
   const retry = (): void => {
+    const alreadyLive = liveAvailable;
     draftsReady.current = 0;
     lastDraftAt.current = undefined;
     inserted.current = false;
+    // Clear any lingering review card on the keyboard so a fresh wand turn starts cleanly.
+    AppGroupStorage?.removeItem?.(APP_GROUP_KEYS.KEYBOARD_AGENT_RESULT);
+    AppGroupStorage?.setKeyboardStatus?.('idle', null);
     setAgentError(null);
     setPhase('start');
     setValue('');
-    setTimeout(() => input.current?.focus(), 60);
+    if (alreadyLive) {
+      if (retryFocusTimerRef.current) clearTimeout(retryFocusTimerRef.current);
+      retryFocusTimerRef.current = setTimeout(() => {
+        retryFocusTimerRef.current = null;
+        input.current?.focus();
+      }, 60);
+    }
   };
 
   const errorNote = agentError
@@ -277,8 +309,8 @@ export function VoiceAgentStep(): ReactElement {
                 }}
                 multiline
                 placeholder="Your draft appears here"
-                placeholderTextColor={iosColor('tertiaryLabel')}
-                style={[styles.messageInput, { color: iosColor('label') }]}
+                placeholderTextColor={palette.textTertiary}
+                style={[styles.messageInput, { color: palette.textPrimary }]}
                 textAlignVertical="top"
                 autoCorrect={false}
               />

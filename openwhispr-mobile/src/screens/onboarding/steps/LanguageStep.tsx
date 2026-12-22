@@ -3,8 +3,8 @@ import { FlatList, Pressable, TextInput, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { iosColor } from '@/config/colors';
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { detectPreferredLanguages } from '@/lib/deviceLanguages';
 import { AppFont } from '@/lib/fonts';
 import { saveOnboardingConfig } from '@/lib/onboardingMode';
@@ -15,6 +15,7 @@ import registry from '@/config/languageRegistry.json';
 interface RegistryEntry {
   code: string;
   label: string;
+  flag?: string;
   whisper?: boolean;
 }
 
@@ -25,81 +26,10 @@ export interface SupportedLanguage {
   flag: string;
 }
 
-const LANGUAGE_TO_COUNTRY: Record<string, string> = {
-  af: 'ZA',
-  ar: 'SA',
-  hy: 'AM',
-  az: 'AZ',
-  eu: 'ES',
-  be: 'BY',
-  bs: 'BA',
-  bg: 'BG',
-  ca: 'ES',
-  hr: 'HR',
-  cs: 'CZ',
-  da: 'DK',
-  nl: 'NL',
-  en: 'US',
-  et: 'EE',
-  fi: 'FI',
-  fr: 'FR',
-  gl: 'ES',
-  de: 'DE',
-  el: 'GR',
-  he: 'IL',
-  hi: 'IN',
-  hu: 'HU',
-  is: 'IS',
-  id: 'ID',
-  it: 'IT',
-  ja: 'JP',
-  kn: 'IN',
-  kk: 'KZ',
-  ko: 'KR',
-  lv: 'LV',
-  lt: 'LT',
-  mk: 'MK',
-  ms: 'MY',
-  mr: 'IN',
-  mi: 'NZ',
-  ne: 'NP',
-  no: 'NO',
-  fa: 'IR',
-  pl: 'PL',
-  pt: 'PT',
-  ro: 'RO',
-  ru: 'RU',
-  sr: 'RS',
-  sk: 'SK',
-  sl: 'SI',
-  es: 'ES',
-  sw: 'KE',
-  sv: 'SE',
-  tl: 'PH',
-  ta: 'IN',
-  th: 'TH',
-  tr: 'TR',
-  uk: 'UA',
-  ur: 'PK',
-  vi: 'VN',
-  cy: 'GB',
-  zh: 'CN',
+// Preferred regional default when normalizing bare base codes (e.g. legacy `'en'` → `'en-US'`).
+const DEFAULT_REGIONAL_CODE: Record<string, string> = {
+  en: 'en-US',
 };
-
-function countryToFlag(country: string): string {
-  return country
-    .toUpperCase()
-    .replace(/./g, (c) => String.fromCodePoint(0x1f1e6 + c.charCodeAt(0) - 65));
-}
-
-function flagFor(code: string): string {
-  if (code.includes('-')) {
-    const region = code.split('-')[1];
-    if (region && region.length === 2) return countryToFlag(region);
-  }
-  const country = LANGUAGE_TO_COUNTRY[code.toLowerCase()];
-  return country ? countryToFlag(country) : '🌐';
-}
 
 function resolveNativeName(code: string, fallback: string): string {
   try {
@@ -117,7 +47,7 @@ export const WHISPER_LANGUAGES: SupportedLanguage[] = (registry.languages as Reg
     code: entry.code,
     label: entry.label,
     native: resolveNativeName(entry.code, entry.label),
-    flag: flagFor(entry.code),
+    flag: entry.flag || '🌐',
   }))
   .sort((a, b) => a.label.localeCompare(b.label));
 
@@ -127,11 +57,8 @@ function resolveSupportedCode(code: string): string | null {
   if (LANGUAGE_BY_CODE.has(code)) return code;
   const base = code.split('-')[0].toLowerCase();
   if (LANGUAGE_BY_CODE.has(base)) return base;
-  const defaultCountry = LANGUAGE_TO_COUNTRY[base];
-  if (defaultCountry) {
-    const regional = `${base}-${defaultCountry}`;
-    if (LANGUAGE_BY_CODE.has(regional)) return regional;
-  }
+  const regional = DEFAULT_REGIONAL_CODE[base];
+  if (regional && LANGUAGE_BY_CODE.has(regional)) return regional;
   const prefix = `${base}-`;
   return (
     WHISPER_LANGUAGES.find((entry) => entry.code.toLowerCase().startsWith(prefix))?.code ?? null
@@ -157,6 +84,7 @@ export function normalizeLanguageCodes(codes: string[]): string[] {
 
 export function LanguageStep(): ReactElement {
   const { goNext, goBack, progress } = useOnboardingStep('language');
+  const { palette } = useThemePalette();
   const savedLanguages = useConfigStore((s) => s.config?.languages);
   const detectedCodes = useMemo(detectPreferredLanguages, []);
 
@@ -224,7 +152,7 @@ export function LanguageStep(): ReactElement {
             value={query}
             onChangeText={setQuery}
             placeholder={`Search ${WHISPER_LANGUAGES.length} languages`}
-            placeholderTextColor={iosColor('tertiaryLabel')}
+            placeholderTextColor={palette.textTertiary}
             autoCorrect={false}
             autoCapitalize="none"
             className="flex-1 text-[15px] text-label"
@@ -278,7 +206,8 @@ export function LanguageStep(): ReactElement {
                     numberOfLines={1}
                   >
                     {item.label}
-                    {item.native !== item.label ? (
+                    {item.native.toLowerCase() !==
+                    item.label.replace(/\s*\(.*\)$/, '').toLowerCase() ? (
                       <Text className="text-secondaryLabel"> ({item.native})</Text>
                     ) : null}
                   </Text>

@@ -4,9 +4,14 @@ import { View, ActivityIndicator, Pressable } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { isLocalCleanupModelKey } from '@/lib/localCleanupCatalog';
 import { chooseOnboardingMode } from '@/lib/onboardingMode';
-import { useModelDownloadStore, type LocalModelKey } from '@/store/useModelDownloadStore';
+import {
+  useModelDownloadStore,
+  type DownloadableModelKey,
+  type LocalModelKey,
+} from '@/store/useModelDownloadStore';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import { getLocalModelCatalog, type LocalModelCatalogEntry } from '@/lib/localModelCatalog';
@@ -18,11 +23,13 @@ function formatModelSize(bytes: number): string {
 }
 
 export function PrivateDownloadStep() {
-  const { goNext, goBack, progress: stepProgress } = useOnboardingStep('private-download');
+  const { goBack, progress: stepProgress } = useOnboardingStep('private-download');
+  const { palette } = useThemePalette();
   const downloads = useModelDownloadStore((s) => s.downloads);
   const startDownload = useModelDownloadStore((s) => s.startDownload);
   const cancelDownload = useModelDownloadStore((s) => s.cancelDownload);
   const cancelActiveDownloads = useModelDownloadStore((s) => s.cancelActiveDownloads);
+  const resetDownload = useModelDownloadStore((s) => s.reset);
 
   const available = LocalTranscriptionService.isAvailable();
   const languages = useMemo(() => getPreferredTranscriptionLanguages(), []);
@@ -74,11 +81,29 @@ export function PrivateDownloadStep() {
     if (!available || !modelKey || startedRef.current) return;
     startedRef.current = true;
     const needsDownload = !recommended?.downloaded && status === 'idle';
-    // Going back to change languages can leave the previous recommendation transferring.
+    // Going back to change languages can leave the previous recommendation transferring or errored.
+    const liveDownloads = useModelDownloadStore.getState().downloads;
+    for (const [key, entry] of Object.entries(liveDownloads)) {
+      if (
+        key !== modelKey &&
+        !isLocalCleanupModelKey(key as DownloadableModelKey) &&
+        entry.status === 'error'
+      ) {
+        resetDownload(key as DownloadableModelKey);
+      }
+    }
     cancelActiveDownloads(modelKey).then(() => {
       if (needsDownload && mountedRef.current) startDownload(modelKey);
     });
-  }, [available, modelKey, recommended?.downloaded, status, startDownload, cancelActiveDownloads]);
+  }, [
+    available,
+    modelKey,
+    recommended?.downloaded,
+    status,
+    startDownload,
+    cancelActiveDownloads,
+    resetDownload,
+  ]);
 
   const switchToCloud = useCallback(async (): Promise<void> => {
     await chooseOnboardingMode('cloud', 'private-download');
@@ -92,8 +117,13 @@ export function PrivateDownloadStep() {
     await switchToCloud();
     // Read fresh store status after awaiting Cloud setup so a newly started download is
     // cancelled and an already completed one is preserved.
-    const liveStatus = modelKey ? useModelDownloadStore.getState().downloads[modelKey]?.status : null;
-    if (modelKey && (liveStatus === 'downloading' || liveStatus === 'preparing' || liveStatus === 'error')) {
+    const liveStatus = modelKey
+      ? useModelDownloadStore.getState().downloads[modelKey]?.status
+      : null;
+    if (
+      modelKey &&
+      (liveStatus === 'downloading' || liveStatus === 'preparing' || liveStatus === 'error')
+    ) {
       await cancelDownload(modelKey);
     }
   }, [cancelDownload, modelKey, switchToCloud]);
@@ -155,7 +185,7 @@ export function PrivateDownloadStep() {
       }
       ctaLabel={done ? 'Continue with Local Mode' : 'Continue while downloading'}
       ctaDisabled={!canContinue}
-      onCta={() => (done ? chooseOnboardingMode('private', 'private-download') : goNext())}
+      onCta={() => chooseOnboardingMode('private', 'private-download')}
       secondaryCtaLabel={done ? 'Use Cloud instead' : 'Switch back to Cloud'}
       onSecondaryCta={switchToCloudStop}
     >
@@ -191,24 +221,30 @@ export function PrivateDownloadStep() {
             accessibilityRole="progressbar"
             accessibilityLabel="Model download progress"
             accessibilityValue={{ min: 0, max: 100, now: percent }}
-            className="mt-4 h-2 overflow-hidden rounded-full bg-quaternarySystemFill"
+            className="mt-4 h-2 overflow-hidden rounded-full bg-surface-tertiary"
           >
             <View
-              className={`h-full rounded-full ${done ? 'bg-systemGreen' : 'bg-primary'}`}
+              className={`h-full rounded-full ${
+                done ? 'bg-systemGreen' : status === 'error' ? 'bg-systemRed' : 'bg-primary'
+              }`}
               style={{ width: `${done || preparing ? 100 : Math.max(percent, 6)}%` }}
             />
           </View>
           <View className="mt-2.5 flex-row items-center justify-between">
             {preparing ? (
               <View className="flex-row items-center gap-1.5">
-                <ActivityIndicator size="small" color={iosColor('secondaryLabel')} />
+                <ActivityIndicator size="small" color={palette.textSecondary} />
                 <Text className="text-[12px] text-secondaryLabel">
                   Preparing model for your device… (one time)
                 </Text>
               </View>
             ) : (
               <Text className="text-[12px] text-secondaryLabel">
-                {done ? 'Downloaded · stored on device' : 'Downloading in background…'}
+                {done
+                  ? 'Downloaded · stored on device'
+                  : status === 'error'
+                    ? 'Download paused'
+                    : 'Downloading in background…'}
               </Text>
             )}
           </View>

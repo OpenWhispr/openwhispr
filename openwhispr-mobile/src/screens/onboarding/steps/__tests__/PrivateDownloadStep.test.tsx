@@ -141,7 +141,7 @@ it('lets the user continue immediately while downloading without blocking setup'
 
   fireEvent.press(screen.getByText('Continue while downloading'));
 
-  await waitFor(() => expect(mockGoNext).toHaveBeenCalledWith('private-download'));
+  await waitFor(() => expect(mockChooseMode).toHaveBeenCalledWith('private', 'private-download'));
   expect(mockCancelDownload).not.toHaveBeenCalled();
 });
 
@@ -156,6 +156,8 @@ it('reclaims a partial download when switching back to Cloud', async () => {
   setDownload('openwhispr-ribbon-1', { status: 'error', progress: 0.4, error: 'Network lost' });
   render(<PrivateDownloadStep />);
   await screen.findByText('OpenWhispr Ribbon 1');
+  expect(screen.getByText('Download paused')).toBeTruthy();
+  expect(screen.queryByText('Downloading in background…')).toBeNull();
 
   fireEvent.press(screen.getByText('Switch back to Cloud'));
 

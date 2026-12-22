@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { safeHaptics } from '@/lib/utils';
 import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage/src';
 
@@ -30,6 +30,8 @@ export function useKeyboardHeartbeat(
   confirmDelayMs: number = KEYBOARD_HEARTBEAT_CONFIRM_MS,
 ): boolean {
   const [detected, setDetected] = useState(false);
+  const onConfirmedRef = useRef(onConfirmed);
+  onConfirmedRef.current = onConfirmed;
 
   useEffect(() => {
     const baseline = readHeartbeat();
@@ -40,14 +42,14 @@ export function useKeyboardHeartbeat(
       clearInterval(poll);
       safeHaptics('success');
       setDetected(true);
-      confirmTimer = setTimeout(onConfirmed, confirmDelayMs);
+      confirmTimer = setTimeout(() => onConfirmedRef.current(), confirmDelayMs);
     }, POLL_INTERVAL_MS);
 
     return () => {
       clearInterval(poll);
       if (confirmTimer) clearTimeout(confirmTimer);
     };
-  }, [confirmDelayMs, onConfirmed]);
+  }, [confirmDelayMs]);
 
   return detected;
 }

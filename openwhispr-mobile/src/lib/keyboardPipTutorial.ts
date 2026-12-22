@@ -44,6 +44,7 @@ export async function startKeyboardPipTutorial(
       }),
     ]);
     if (outcome === 'started') return true;
+    if (outcome === 'js_timeout') stopKeyboardPipTutorial();
     reportFailedStart(outcome);
     return false;
   } finally {

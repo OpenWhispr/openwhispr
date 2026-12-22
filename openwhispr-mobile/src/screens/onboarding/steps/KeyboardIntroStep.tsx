@@ -2,7 +2,6 @@ import { useOnboardingStep } from '@/hooks/useOnboardingStep';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   AppState,
   Linking,
   ScrollView,
@@ -14,8 +13,8 @@ import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { FullAccessReasons } from '@/components/onboarding/FullAccessReasons';
 import { InstructionOverlay } from '@/components/onboarding/InstructionOverlay';
 import { Text } from '@/components/ui/Text';
-import { iosColor } from '@/config/colors';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useReducedMotionFlag } from '@/hooks/useMotion';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
 import { isKeyboardInstalled } from '@/lib/keyboardInstallation';
 import { startKeyboardPipTutorial, stopKeyboardPipTutorial } from '@/lib/keyboardPipTutorial';
@@ -24,6 +23,7 @@ import { safeHaptics } from '@/lib/utils';
 
 const ARRIVAL_CONFIRM_DELAY_MS = 500;
 const CONFIRM_ADVANCE_MS = 850;
+const REDUCED_MOTION_CONFIRM_MS = 250;
 
 const STEPS = [
   'Tap Keyboards',
@@ -33,13 +33,17 @@ const STEPS = [
 
 export function KeyboardIntroStep() {
   const { goNext, goBack, progress } = useOnboardingStep('keyboard-intro');
-  const reducedMotion = useReducedMotion();
+  const { palette } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
   const setKeyboardInstalled = useOnboardingStore((s) => s.setKeyboardInstalled);
   const skipKeyboardSetup = useOnboardingStore((s) => s.skipKeyboardSetup);
   const [installedOnArrival] = useState(() => isKeyboardInstalled());
   const [checkingSettings, setCheckingSettings] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [hasReturned, setHasReturned] = useState(false);
+  const [advanceError, setAdvanceError] = useState<string | null>(null);
   const [settingsLaunchPending, setSettingsLaunchPending] = useState(false);
   const leftAppRef = useRef(false);
   const openedSettingsRef = useRef(false);
@@ -47,10 +51,19 @@ export function KeyboardIntroStep() {
   const confirmingRef = useRef(false);
   const advancingRef = useRef(false);
   const mountedRef = useRef(true);
+  const pollHandleRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const delayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const stopPolling = useCallback(() => {
+    if (pollHandleRef.current) {
+      clearInterval(pollHandleRef.current);
+      pollHandleRef.current = null;
+    }
+  }, []);
+
   const clearTimers = useCallback(() => {
+    stopPolling();
     if (delayTimerRef.current) {
       clearTimeout(delayTimerRef.current);
       delayTimerRef.current = null;
@@ -59,9 +72,10 @@ export function KeyboardIntroStep() {
       clearTimeout(advanceTimerRef.current);
       advanceTimerRef.current = null;
     }
-  }, []);
+  }, [stopPolling]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       clearTimers();
@@ -76,6 +90,7 @@ export function KeyboardIntroStep() {
     if (advancingRef.current) return;
     clearTimers();
     advancingRef.current = true;
+    setAdvanceError(null);
     try {
       stopPipTutorial();
       await setKeyboardInstalled(true);
@@ -86,15 +101,14 @@ export function KeyboardIntroStep() {
       if (mountedRef.current) {
         setConfirmed(false);
         setCheckingSettings(false);
-        setHasReturned(true);
+        setAdvanceError(describeOnboardingError(error, 'Could not save progress.'));
       }
-      Alert.alert('Could not continue', describeOnboardingError(error, 'Try again.'));
     }
   }, [clearTimers, goNext, setKeyboardInstalled, stopPipTutorial]);
 
   const confirmAndAdvance = useCallback(
     (delayMs: number) => {
-      if (confirmingRef.current || advancingRef.current) return;
+      if (confirmingRef.current || advancingRef.current || !mountedRef.current) return;
       confirmingRef.current = true;
       stopPipTutorial();
 
@@ -102,6 +116,7 @@ export function KeyboardIntroStep() {
         if (!mountedRef.current) return;
         setCheckingSettings(false);
         setHasReturned(false);
+        setAdvanceError(null);
         setConfirmed(true);
         safeHaptics('success');
         advanceTimerRef.current = setTimeout(
@@ -109,11 +124,11 @@ export function KeyboardIntroStep() {
             advanceTimerRef.current = null;
             void advance();
           },
-          reducedMotion ? 250 : CONFIRM_ADVANCE_MS,
+          reducedMotionRef.current ? REDUCED_MOTION_CONFIRM_MS : CONFIRM_ADVANCE_MS,
         );
       };
 
-      if (delayMs > 0 && !reducedMotion) {
+      if (delayMs > 0 && !reducedMotionRef.current) {
         delayTimerRef.current = setTimeout(() => {
           delayTimerRef.current = null;
           triggerConfirm();
@@ -122,7 +137,7 @@ export function KeyboardIntroStep() {
         triggerConfirm();
       }
     },
-    [advance, reducedMotion, stopPipTutorial],
+    [advance, stopPipTutorial],
   );
 
   // If the keyboard is already enabled on arrival, pause briefly so the step
@@ -134,14 +149,6 @@ export function KeyboardIntroStep() {
   }, [confirmAndAdvance, installedOnArrival]);
 
   useEffect(() => {
-    let pollHandle: ReturnType<typeof setInterval> | null = null;
-    const stopPolling = () => {
-      if (pollHandle) {
-        clearInterval(pollHandle);
-        pollHandle = null;
-      }
-    };
-
     const subscription = AppState.addEventListener('change', (next: AppStateStatus) => {
       if (next === 'background' || next === 'inactive') {
         leftAppRef.current = true;
@@ -167,13 +174,15 @@ export function KeyboardIntroStep() {
           attempts += 1;
           if (attempts >= maxAttempts) {
             stopPolling();
-            setCheckingSettings(false);
-            if (openedSettingsRef.current) setHasReturned(true);
+            if (mountedRef.current) {
+              setCheckingSettings(false);
+              if (openedSettingsRef.current) setHasReturned(true);
+            }
           }
           return false;
         };
         if (!tryDetect()) {
-          pollHandle = setInterval(tryDetect, 200);
+          pollHandleRef.current = setInterval(tryDetect, 200);
         }
       }
     });
@@ -182,7 +191,7 @@ export function KeyboardIntroStep() {
       stopPolling();
       stopPipTutorial();
     };
-  }, [confirmAndAdvance, stopPipTutorial]);
+  }, [confirmAndAdvance, stopPipTutorial, stopPolling]);
 
   const openSettings = useCallback(async () => {
     if (settingsLaunchInFlightRef.current) return;
@@ -193,18 +202,42 @@ export function KeyboardIntroStep() {
 
     try {
       await startKeyboardPipTutorial();
+      if (!mountedRef.current) return;
       await Linking.openSettings();
     } finally {
-      setSettingsLaunchPending(false);
+      if (mountedRef.current) setSettingsLaunchPending(false);
       settingsLaunchInFlightRef.current = false;
     }
   }, []);
 
+  const handleBack = useCallback(async () => {
+    clearTimers();
+    confirmingRef.current = false;
+    stopPipTutorial();
+    await goBack();
+  }, [clearTimers, goBack, stopPipTutorial]);
+
   const handleSkip = useCallback(async () => {
     clearTimers();
+    confirmingRef.current = false;
     stopPipTutorial();
     await skipKeyboardSetup('keyboard-intro');
   }, [clearTimers, skipKeyboardSetup, stopPipTutorial]);
+
+  if (advanceError) {
+    return (
+      <OnboardingShell
+        progress={progress}
+        onBack={handleBack}
+        title="Keyboard is ready"
+        subtitle={advanceError}
+        ctaLabel="Retry"
+        onCta={advance}
+      >
+        <View className="flex-1" />
+      </OnboardingShell>
+    );
+  }
 
   const content = confirmed
     ? {
@@ -235,7 +268,7 @@ export function KeyboardIntroStep() {
     <OnboardingShell
       {...content}
       progress={progress}
-      onBack={goBack}
+      onBack={confirmed ? undefined : handleBack}
       onSkip={confirmed ? undefined : handleSkip}
       skipLabel="Set up later"
       ctaDisabled={
@@ -255,7 +288,7 @@ export function KeyboardIntroStep() {
               accessibilityLiveRegion="polite"
               className="flex-row items-center gap-2 self-center rounded-full border border-separator bg-secondarySystemGroupedBackground px-3.5 py-1.5"
             >
-              <ActivityIndicator size="small" color={iosColor('secondaryLabel')} />
+              <ActivityIndicator size="small" color={palette.textSecondary} />
               <Text className="text-[13px] font-medium text-secondaryLabel">Checking…</Text>
             </View>
           ) : null}

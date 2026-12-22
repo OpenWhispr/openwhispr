@@ -52,7 +52,9 @@ function findMainGroupKey(xcodeProject, projectName) {
     if (key.endsWith('_comment')) continue;
     const group = groups[key];
     if (!group || typeof group !== 'object') continue;
-    if (group.name === projectName || group.path === projectName) {
+    const name = (group.name ?? '').replace(/"/g, '');
+    const groupPath = (group.path ?? '').replace(/"/g, '');
+    if (name === projectName || groupPath === projectName) {
       return key;
     }
   }
@@ -122,13 +124,15 @@ function addBundleToXcodeProject(xcodeProject, projectName) {
   file.uuid = xcodeProject.generateUuid();
   file.fileRef = xcodeProject.generateUuid();
 
-  // The xcode lib leaks undefined fields as literal "undefined" strings in
-  // the serialized pbxproj. Strip them so Xcode sees a clean entry.
-  delete file.explicitFileType;
-  delete file.fileEncoding;
-
   // 1. PBXFileReference — the actual file on disk
   xcodeProject.addToPbxFileReferenceSection(file);
+  // The xcode lib unconditionally sets fileEncoding/explicitFileType on the inserted
+  // section object, serializing missing values as literal "undefined" strings in pbxproj.
+  const fileRefEntry = xcodeProject.pbxFileReferenceSection()?.[file.fileRef];
+  if (fileRefEntry) {
+    delete fileRefEntry.explicitFileType;
+    delete fileRefEntry.fileEncoding;
+  }
 
   // 2. Attach to the app's main group so it shows in the project navigator
   const mainGroup = xcodeProject.getPBXGroupByKey(groupKey);

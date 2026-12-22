@@ -6,7 +6,6 @@ import {
   Pressable,
   ScrollView,
   TextInput,
-  useColorScheme,
   View,
   type TextInputInstance,
 } from 'react-native';
@@ -17,7 +16,7 @@ import { GoogleMark } from '@/components/ui/GoogleMark';
 import { MicrosoftMark } from '@/components/ui/MicrosoftMark';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
-import { BRAND, iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 import { checkUserExists } from '@/lib/authClient';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
@@ -34,7 +33,7 @@ const PRIVACY_URL = 'https://openwhispr.com/privacy';
 // mean a *real* account — otherwise the step would end the moment it mounted.
 export function CreateAccountStep(): ReactElement {
   const { goNext, goBack, progress } = useOnboardingStep('create-account');
-  const isDark = useColorScheme() === 'dark';
+  const { isDark, palette } = useThemePalette();
   const selectedMode = useOnboardingStore((s) => s.selectedMode);
   const user = useAuthStore((s) => s.user);
   const isGuest = useAuthStore((s) => s.isGuest);
@@ -105,16 +104,18 @@ export function CreateAccountStep(): ReactElement {
     if (shouldAutoAdvance) void continueOnce();
   }, [continueOnce, shouldAutoAdvance]);
 
-  // Keep an anonymous session alive across the skip; when no session exists, guest mode lets
-  // the user through cleanly (or advances if already a guest).
+  // Keep an anonymous session alive across the skip; when no session exists, enter guest mode
+  // and advance (Cloud mode doesn't auto-advance on isGuest, so continueOnce handles both modes).
   const handleSkip = useCallback(async () => {
+    if (isLoading || isCheckingEmail) return;
     safeHaptics('light');
     if (user || isGuest) {
       await continueOnce();
       return;
     }
     await continueAsGuest();
-  }, [continueAsGuest, continueOnce, isGuest, user]);
+    await continueOnce();
+  }, [continueAsGuest, continueOnce, isCheckingEmail, isGuest, isLoading, user]);
 
   const handleEmailContinue = useCallback(async () => {
     const trimmed = email.trim();
@@ -238,15 +239,15 @@ export function CreateAccountStep(): ReactElement {
             {isAppleAvailable ? (
               <Pressable
                 onPress={() => {
-                  if (isLoading) return;
+                  if (isLoading || isCheckingEmail) return;
                   safeHaptics('light');
                   void signInWithApple();
                 }}
-                disabled={isLoading}
+                disabled={isLoading || isCheckingEmail}
                 accessibilityRole="button"
                 accessibilityLabel="Continue with Apple"
                 className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full bg-label active:opacity-80"
-                style={isLoading ? { opacity: 0.5 } : undefined}
+                style={isLoading || isCheckingEmail ? { opacity: 0.5 } : undefined}
               >
                 {loadingProvider === 'apple' ? (
                   <ActivityIndicator size="small" color={appleFg} />
@@ -263,18 +264,18 @@ export function CreateAccountStep(): ReactElement {
 
             <Pressable
               onPress={() => {
-                if (isLoading) return;
+                if (isLoading || isCheckingEmail) return;
                 safeHaptics('light');
                 void signInWithGoogle();
               }}
-              disabled={isLoading}
+              disabled={isLoading || isCheckingEmail}
               accessibilityRole="button"
               accessibilityLabel="Continue with Google"
               className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full border border-separator bg-secondarySystemGroupedBackground active:opacity-80"
-              style={isLoading ? { opacity: 0.5 } : undefined}
+              style={isLoading || isCheckingEmail ? { opacity: 0.5 } : undefined}
             >
               {loadingProvider === 'google' ? (
-                <ActivityIndicator size="small" color={iosColor('label')} />
+                <ActivityIndicator size="small" color={palette.textPrimary} />
               ) : (
                 <>
                   <GoogleMark size={18} />
@@ -285,18 +286,18 @@ export function CreateAccountStep(): ReactElement {
 
             <Pressable
               onPress={() => {
-                if (isLoading) return;
+                if (isLoading || isCheckingEmail) return;
                 safeHaptics('light');
                 void signInWithMicrosoft();
               }}
-              disabled={isLoading}
+              disabled={isLoading || isCheckingEmail}
               accessibilityRole="button"
               accessibilityLabel="Continue with Microsoft"
               className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full border border-separator bg-secondarySystemGroupedBackground active:opacity-80"
-              style={isLoading ? { opacity: 0.5 } : undefined}
+              style={isLoading || isCheckingEmail ? { opacity: 0.5 } : undefined}
             >
               {loadingProvider === 'microsoft' ? (
-                <ActivityIndicator size="small" color={iosColor('label')} />
+                <ActivityIndicator size="small" color={palette.textPrimary} />
               ) : (
                 <>
                   <MicrosoftMark size={18} />
@@ -324,7 +325,7 @@ export function CreateAccountStep(): ReactElement {
                   if (authError) clearError();
                 }}
                 placeholder="Email address"
-                placeholderTextColor={iosColor('tertiaryLabel')}
+                placeholderTextColor={palette.textTertiary}
                 keyboardType="email-address"
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -337,14 +338,16 @@ export function CreateAccountStep(): ReactElement {
               />
               <Pressable
                 onPress={() => void handleEmailContinue()}
-                disabled={!email.trim() || isCheckingEmail}
+                disabled={!email.trim() || isCheckingEmail || isLoading}
                 accessibilityRole="button"
                 accessibilityLabel="Continue with email"
                 className="h-12 items-center justify-center rounded-xl bg-primary/10 px-4 active:opacity-75"
-                style={!email.trim() || isCheckingEmail ? { opacity: 0.45 } : undefined}
+                style={
+                  !email.trim() || isCheckingEmail || isLoading ? { opacity: 0.45 } : undefined
+                }
               >
                 {isCheckingEmail ? (
-                  <ActivityIndicator size="small" color={BRAND} />
+                  <ActivityIndicator size="small" color={palette.brandSolid} />
                 ) : (
                   <Text className="text-[15px] font-semibold text-primary">Next</Text>
                 )}
@@ -359,7 +362,7 @@ export function CreateAccountStep(): ReactElement {
                 value={name}
                 onChangeText={setName}
                 placeholder="Full name (optional)"
-                placeholderTextColor={iosColor('tertiaryLabel')}
+                placeholderTextColor={palette.textTertiary}
                 autoCapitalize="words"
                 autoCorrect={false}
                 autoComplete="name"
@@ -378,7 +381,7 @@ export function CreateAccountStep(): ReactElement {
                 if (authError) clearError();
               }}
               placeholder={emailMode === 'signup' ? 'Create password (8+ chars)' : 'Password'}
-              placeholderTextColor={iosColor('tertiaryLabel')}
+              placeholderTextColor={palette.textTertiary}
               secureTextEntry
               autoCapitalize="none"
               autoCorrect={false}

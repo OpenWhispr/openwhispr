@@ -280,12 +280,14 @@ public class AppGroupStorageModule: Module {
     // bundle identifier (e.g. com.gizmolabs.openwhispr.keyboard or .preview.keyboard),
     // avoiding false positives from other multilingual ("mul") keyboards such as
     // Wispr Flow, Raycast, Function, or another OpenWhispr build on the same device.
-    Function("isKeyboardExtensionEnabled") { () -> Bool in
+    // Returns nil when AppleKeyboards is unavailable so JS can fall back to activeInputModes.
+    Function("isKeyboardExtensionEnabled") { () -> Bool? in
       CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
       let keyboardBundleId = "\(self.appBundleId).keyboard"
-      guard let keyboards = UserDefaults.standard.object(forKey: "AppleKeyboards") as? [String] else {
-        return false
+      guard let rawKeyboards = UserDefaults.standard.array(forKey: "AppleKeyboards") else {
+        return nil
       }
+      let keyboards = rawKeyboards.compactMap { $0 as? String }
       return keyboards.contains(keyboardBundleId)
     }
 

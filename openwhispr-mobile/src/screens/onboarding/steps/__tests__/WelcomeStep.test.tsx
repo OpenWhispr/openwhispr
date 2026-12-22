@@ -65,24 +65,24 @@ it('moves on when Get Started is tapped', async () => {
   await waitFor(() => expect(mockGoNext).toHaveBeenCalledTimes(1));
 });
 
-  it('lets returning users sign in and enters the device-setup fast track', async () => {
-    const screen = render(<WelcomeStep />);
-    fireEvent.press(screen.getByText('Already have an account? Sign in'));
-    expect(await screen.findByText('Auth Modal')).toBeTruthy();
+it('lets returning users sign in and enters the device-setup fast track', async () => {
+  const screen = render(<WelcomeStep />);
+  fireEvent.press(screen.getByText('Already have an account? Sign in'));
+  expect(await screen.findByText('Auth Modal')).toBeTruthy();
 
-    mockUser = { id: 'real-user', isAnonymous: false };
-    screen.rerender(<WelcomeStep />);
+  mockUser = { id: 'real-user', isAnonymous: false };
+  screen.rerender(<WelcomeStep />);
 
-    await waitFor(() => expect(mockFastTrack).toHaveBeenCalledTimes(1));
-  });
+  await waitFor(() => expect(mockFastTrack).toHaveBeenCalledTimes(1));
+});
 
-  it('hides the Sign in button when a real account is already signed in', () => {
-    mockUser = { id: 'real-user', isAnonymous: false };
-    const screen = render(<WelcomeStep />);
-    expect(screen.queryByText('Already have an account? Sign in')).toBeNull();
-  });
+it('hides the Sign in button when a real account is already signed in', () => {
+  mockUser = { id: 'real-user', isAnonymous: false };
+  const screen = render(<WelcomeStep />);
+  expect(screen.queryByText('Already have an account? Sign in')).toBeNull();
+});
 
-  it('keeps the set-up video within its share of short windows', () => {
-    expect(welcomeVideoMaxWidth(852)).toBeGreaterThan(320);
-    expect(welcomeVideoMaxWidth(669)).toBe(260);
-  });
+it('keeps the set-up video within its share of short windows', () => {
+  expect(welcomeVideoMaxWidth(852)).toBeGreaterThan(320);
+  expect(welcomeVideoMaxWidth(669)).toBe(260);
+});

@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
-import { useColorScheme, View } from 'react-native';
+import { View } from 'react-native';
 import { Text } from '@/components/ui/Text';
+import { useReducedMotionFlag } from '@/hooks/useMotion';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import Animated, {
   Easing,
   interpolateColor,
@@ -21,15 +23,21 @@ const LOOP_DURATION = 4800;
 const TOGGLE_DURATION = 360;
 
 export function AnimatedKeyboardPreview() {
-  const isDark = useColorScheme() === 'dark';
+  const { isDark } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
   const trackOff = isDark ? TRACK_OFF_DARK : TRACK_OFF_LIGHT;
-  const keyboardOn = useSharedValue(0);
-  const fullAccessOn = useSharedValue(0);
+  const keyboardOn = useSharedValue(reducedMotion ? 1 : 0);
+  const fullAccessOn = useSharedValue(reducedMotion ? 1 : 0);
 
   useEffect(() => {
+    if (reducedMotion) {
+      keyboardOn.value = 1;
+      fullAccessOn.value = 1;
+      return;
+    }
     keyboardOn.value = toggleLoop(800);
     fullAccessOn.value = toggleLoop(1800);
-  }, [keyboardOn, fullAccessOn]);
+  }, [keyboardOn, fullAccessOn, reducedMotion]);
 
   return (
     <View className="w-full overflow-hidden rounded-xl border border-separator bg-secondarySystemGroupedBackground">

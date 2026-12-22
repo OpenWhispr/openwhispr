@@ -119,10 +119,12 @@ describe('CreateAccountStep', () => {
     expect(mockContinueAsGuest).not.toHaveBeenCalled();
   });
 
-  it('falls back to continueAsGuest when skipping with no session', async () => {
+  it('falls back to continueAsGuest and advances on first tap when skipping with no session in Cloud mode', async () => {
+    mockSelectedMode = 'cloud';
     const { getByText } = await renderStep();
     fireEvent.press(getByText('Skip'));
     await waitFor(() => expect(mockContinueAsGuest).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockGoNext).toHaveBeenCalledTimes(1));
   });
 
   it('validates email, walks through signup, and clears name on Back', async () => {

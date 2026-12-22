@@ -17,7 +17,7 @@ interface AppGroupStorageModule {
   analyzeSpeechActivity(fileUri: string): Promise<SpeechActivityAnalysis>;
   convertRecordingToWav(fileUri: string): Promise<RecordingConversionResult>;
   getActiveInputModes(): string[];
-  isKeyboardExtensionEnabled?(): boolean;
+  isKeyboardExtensionEnabled?(): boolean | null;
   returnToPreviousApp(): Promise<unknown>;
   openHostApp(): Promise<unknown>;
   startNativeRecording(): boolean;
@@ -182,7 +182,7 @@ export const AppGroupStorage = {
   isKeyboardExtensionEnabled(): boolean | null {
     if (!NativeModule || typeof NativeModule.isKeyboardExtensionEnabled !== 'function') return null;
     try {
-      return NativeModule.isKeyboardExtensionEnabled();
+      return NativeModule.isKeyboardExtensionEnabled() ?? null;
     } catch {
       return null;
     }

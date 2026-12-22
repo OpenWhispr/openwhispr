@@ -14,7 +14,7 @@ import { AnimatedKeyboardPreview } from '@/components/onboarding/AnimatedKeyboar
 import { OpenWhisprMark } from '@/components/ui/OpenWhisprMark';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
-import { BRAND_GRADIENT } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import AuthScreen from '@/screens/AuthScreen';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
@@ -25,7 +25,6 @@ const WELCOME_VIDEO_START_DELAY_MS = 500;
 // Keeps the brand header, video, trust points, and Sign-in CTA comfortably above the fold
 // on shorter viewports like iPhone SE and the iPhone Duo inner screen.
 const WELCOME_VIDEO_MAX_HEIGHT_SHARE = 0.34;
-const BRAND_BLUE = BRAND_GRADIENT[1];
 
 /** The widest the welcome video may be so its height stays within its share of the window. */
 export function welcomeVideoMaxWidth(windowHeight: number): number {
@@ -74,7 +73,9 @@ function getExpoVideoModule(): ExpoVideoModule | null {
 
 export function WelcomeStep() {
   const { goNext } = useOnboardingStep('welcome');
+  const { palette } = useThemePalette();
   const startReturningUserFastTrack = useOnboardingStore((s) => s.startReturningUserFastTrack);
+  const replaying = useOnboardingStore((s) => s.replaying);
   const user = useAuthStore((s) => s.user);
   const clearAuthError = useAuthStore((s) => s.clearError);
   const alreadySignedIn = Boolean(user && !user.isAnonymous);
@@ -102,10 +103,13 @@ export function WelcomeStep() {
   const titleNode = (
     <View>
       <View className="mb-3 flex-row items-center gap-2">
-        <OpenWhisprMark size={26} color={BRAND_BLUE} />
+        <OpenWhisprMark size={26} color={palette.brandSolid} />
         <Text className="text-[17px] font-bold tracking-tight text-label">OpenWhispr</Text>
       </View>
-      <Text accessibilityRole="header" className="text-[30px] font-medium leading-[36px] text-label">
+      <Text
+        accessibilityRole="header"
+        className="text-[30px] font-medium leading-[36px] text-label"
+      >
         <Text className="text-primary">Security-first</Text> speech to text
       </Text>
     </View>
@@ -118,7 +122,7 @@ export function WelcomeStep() {
         titleNode={titleNode}
         subtitle="Dictate 3× faster in any app, capture meeting notes, and chat with your ideas."
         ctaLabel="Get Started"
-        onCta={goNext}
+        onCta={alreadySignedIn && !replaying ? startReturningUserFastTrack : goNext}
         secondaryCtaLabel={alreadySignedIn ? undefined : 'Already have an account? Sign in'}
         onSecondaryCta={alreadySignedIn ? undefined : () => setSignInVisible(true)}
       >

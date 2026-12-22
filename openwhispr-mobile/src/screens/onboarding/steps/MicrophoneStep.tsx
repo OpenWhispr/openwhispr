@@ -5,7 +5,7 @@ import { OnboardingConfirmedView } from '@/components/onboarding/OnboardingConfi
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useReducedMotionFlag } from '@/hooks/useMotion';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
 import { getExpoAudioModule } from '@/utils/expoAudio';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
@@ -18,13 +18,17 @@ type RecordingPermissionStatus = { granted: boolean; canAskAgain: boolean };
 
 const ARRIVAL_CONFIRM_DELAY_MS = 500;
 const CONFIRM_ADVANCE_MS = 850;
+const REDUCED_MOTION_CONFIRM_MS = 250;
 
 export function MicrophoneStep() {
   const { goNext, goBack, progress } = useOnboardingStep('microphone');
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useReducedMotionFlag();
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
   const setPermissionGranted = useOnboardingStore((s) => s.setPermissionGranted);
   const [state, setState] = useState<PermissionState>('checking');
   const [requesting, setRequesting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [advanceError, setAdvanceError] = useState<string | null>(null);
   const requestingRef = useRef(false);
@@ -46,6 +50,7 @@ export function MicrophoneStep() {
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       clearTimers();
@@ -70,6 +75,7 @@ export function MicrophoneStep() {
       advancedRef.current = false;
       confirmingRef.current = false;
       if (mountedRef.current) {
+        setConfirming(false);
         setConfirmed(false);
         setAdvanceError(describeOnboardingError(error, 'Could not save progress.'));
       }
@@ -78,8 +84,9 @@ export function MicrophoneStep() {
 
   const confirmAndAdvance = useCallback(
     (delayMs: number) => {
-      if (confirmingRef.current || advancedRef.current) return;
+      if (confirmingRef.current || advancedRef.current || !mountedRef.current) return;
       confirmingRef.current = true;
+      setConfirming(true);
 
       const triggerConfirm = () => {
         if (!mountedRef.current) return;
@@ -90,11 +97,11 @@ export function MicrophoneStep() {
             advanceTimerRef.current = null;
             void advance();
           },
-          reducedMotion ? 250 : CONFIRM_ADVANCE_MS,
+          reducedMotionRef.current ? REDUCED_MOTION_CONFIRM_MS : CONFIRM_ADVANCE_MS,
         );
       };
 
-      if (delayMs > 0 && !reducedMotion) {
+      if (delayMs > 0 && !reducedMotionRef.current) {
         delayTimerRef.current = setTimeout(() => {
           delayTimerRef.current = null;
           triggerConfirm();
@@ -103,11 +110,12 @@ export function MicrophoneStep() {
         triggerConfirm();
       }
     },
-    [advance, reducedMotion],
+    [advance],
   );
 
   const applyStatus = useCallback(
     (status: RecordingPermissionStatus, isInitialMount: boolean) => {
+      if (!mountedRef.current) return;
       if (status.granted) {
         setState('undetermined');
         confirmAndAdvance(isInitialMount ? ARRIVAL_CONFIRM_DELAY_MS : 0);
@@ -127,7 +135,9 @@ export function MicrophoneStep() {
     }
     audio.AudioModule.getRecordingPermissionsAsync()
       .then((status) => applyStatus(status, true))
-      .catch(() => setState('undetermined'));
+      .catch(() => {
+        if (mountedRef.current) setState('undetermined');
+      });
   }, [applyStatus]);
 
   // Re-check whenever the app returns to the foreground so a grant made in
@@ -145,6 +155,12 @@ export function MicrophoneStep() {
     return () => subscription.remove();
   }, [applyStatus]);
 
+  const handleBack = useCallback(async () => {
+    clearTimers();
+    confirmingRef.current = false;
+    await goBack();
+  }, [clearTimers, goBack]);
+
   const handleAllow = useCallback(async () => {
     const audio = getExpoAudioModule();
     if (!audio) {
@@ -156,6 +172,7 @@ export function MicrophoneStep() {
     requestingRef.current = true;
     try {
       const result = await audio.AudioModule.requestRecordingPermissionsAsync();
+      if (!mountedRef.current) return;
 
       if (result.granted) {
         confirmAndAdvance(0);
@@ -163,8 +180,10 @@ export function MicrophoneStep() {
       }
 
       await setPermissionGranted('microphone', false);
+      if (!mountedRef.current) return;
 
       if (!result.canAskAgain) {
+        setState('denied');
         Alert.alert(
           'Microphone access blocked',
           'Open Settings to grant OpenWhispr access. You can continue setup for now.',
@@ -205,7 +224,7 @@ export function MicrophoneStep() {
     return (
       <OnboardingShell
         progress={progress}
-        onBack={goBack}
+        onBack={handleBack}
         title="Microphone is ready"
         subtitle={advanceError}
         ctaLabel="Retry"
@@ -225,7 +244,7 @@ export function MicrophoneStep() {
     return (
       <OnboardingShell
         progress={progress}
-        onBack={goBack}
+        onBack={handleBack}
         title="Microphone is blocked"
         titleAccent="blocked"
         subtitle="Open Settings to grant OpenWhispr access to your microphone."
@@ -247,7 +266,7 @@ export function MicrophoneStep() {
     return (
       <OnboardingShell
         progress={progress}
-        onBack={goBack}
+        onBack={handleBack}
         title="Microphone unavailable"
         subtitle="Audio recording isn't available in this build. You can continue setup."
         ctaLabel="Continue"
@@ -261,12 +280,12 @@ export function MicrophoneStep() {
   return (
     <OnboardingShell
       progress={progress}
-      onBack={goBack}
+      onBack={confirmed ? undefined : handleBack}
       title="Allow microphone access"
       titleAccent="microphone"
       subtitle="Needed so OpenWhispr can convert your speech into text in any app and record meeting notes."
       ctaLabel={confirmed ? undefined : 'Continue'}
-      ctaDisabled={confirmed}
+      ctaDisabled={confirming || confirmed}
       ctaLoading={requesting && !confirmed}
       onCta={confirmed ? undefined : handleAllow}
     >

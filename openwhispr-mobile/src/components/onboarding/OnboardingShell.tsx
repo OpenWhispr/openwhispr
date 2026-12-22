@@ -12,8 +12,8 @@ import { Text } from '@/components/ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { iosColor } from '@/config/colors';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useReducedMotionFlag } from '@/hooks/useMotion';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
 import { readableColumn } from '@/components/ui/readableColumn';
 
@@ -73,7 +73,8 @@ export function OnboardingShell({
   footerNote,
   children,
 }: OnboardingShellProps): ReactElement {
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useReducedMotionFlag();
+  const { palette } = useThemePalette();
   const inFlight = useRef(false);
   const failedAction = useRef<OnboardingAction | null>(null);
   const [busyAction, setBusyAction] = useState<OnboardingAction | null>(null);
@@ -101,12 +102,14 @@ export function OnboardingShell({
       progressAnim.setValue(progressRatio);
       return;
     }
-    Animated.timing(progressAnim, {
+    const animation = Animated.timing(progressAnim, {
       toValue: progressRatio,
       duration: 300,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
-    }).start();
+    });
+    animation.start();
+    return () => animation.stop();
   }, [progressAnim, progressRatio, reducedMotion]);
 
   // Subtle entrance glide on step content while keeping the top header anchored.
@@ -242,7 +245,7 @@ export function OnboardingShell({
                 ) : (
                   <View
                     className="h-full rounded-full bg-primary"
-                    style={{ width: `${progressPercent}%` }}
+                    style={{ width: `${Math.round(initialRatio * 100)}%` }}
                   />
                 )}
               </View>
@@ -251,6 +254,7 @@ export function OnboardingShell({
           {onHelp ? (
             <Pressable
               onPress={onHelp}
+              disabled={busy}
               hitSlop={12}
               accessibilityRole="button"
               accessibilityLabel="Help"
@@ -338,7 +342,7 @@ export function OnboardingShell({
                   className="mt-3 flex-row items-center justify-center gap-2 rounded-full border border-separator bg-secondarySystemGroupedBackground py-4 active:opacity-80"
                 >
                   {busyAction === 'secondary' ? (
-                    <ActivityIndicator size="small" color={iosColor('label')} />
+                    <ActivityIndicator size="small" color={palette.textPrimary} />
                   ) : null}
                   <Text className="text-[16px] font-semibold text-label">{secondaryCtaLabel}</Text>
                 </Pressable>
@@ -351,7 +355,7 @@ export function OnboardingShell({
                   accessibilityState={{ busy: busyAction === 'secondary', disabled: busy }}
                 >
                   {busyAction === 'secondary' ? (
-                    <ActivityIndicator size="small" color={iosColor('secondaryLabel')} />
+                    <ActivityIndicator size="small" color={palette.textSecondary} />
                   ) : null}
                   <Text className="text-[15px] font-medium text-secondaryLabel">
                     {secondaryCtaLabel}

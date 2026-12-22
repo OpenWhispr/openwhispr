@@ -15,12 +15,11 @@ import {
 import { Text } from '@/components/ui/Text';
 import { OnboardingConfirmedView } from '@/components/onboarding/OnboardingConfirmedView';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
-import { KeyboardDetectedToast } from '@/components/onboarding/KeyboardDetectedToast';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { useKeyboardHeartbeat } from '@/hooks/useKeyboardHeartbeat';
+import { useReducedMotionFlag } from '@/hooks/useMotion';
 import { useOnboardingPracticeMode } from '@/hooks/useOnboardingPracticeMode';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 import { OnboardingError, describeOnboardingError } from '@/lib/onboardingErrors';
 import { safeHaptics } from '@/lib/utils';
@@ -32,6 +31,7 @@ import { addKeyboardStatusChangedListener } from '../../../../modules/app-group-
 import { KeyboardSwitchHelpSheet } from './KeyboardSwitchHelpSheet';
 
 const SWITCH_CONFIRM_MS = 850;
+const REDUCED_MOTION_CONFIRM_MS = 250;
 
 const SAMPLE_EMAIL =
   'Hey Tim, excited to chat. Are you free next Friday at 3pm… actually, 4pm? Thanks!';
@@ -48,15 +48,14 @@ export function KeyboardSwitchStep(): ReactElement {
   const returningUser = useOnboardingStore((s) => s.returningUser);
   const skipKeyboardSetup = useOnboardingStore((s) => s.skipKeyboardSetup);
   const [phase, setPhase] = useState<StepPhase>('switch');
+  const handleConfirmed = useCallback(() => setPhase('dictate'), []);
+  const handleSkipKeyboard = useCallback(
+    () => skipKeyboardSetup('keyboard-switch'),
+    [skipKeyboardSetup],
+  );
 
   if (phase === 'dictate') {
-    return (
-      <InPlaceDictationView
-        progress={progress}
-        onBack={() => setPhase('switch')}
-        onContinue={goNext}
-      />
-    );
+    return <InPlaceDictationView progress={progress} onBack={goBack} onContinue={goNext} />;
   }
 
   return (
@@ -64,9 +63,9 @@ export function KeyboardSwitchStep(): ReactElement {
       progress={progress}
       returningUser={returningUser}
       onBack={goBack}
-      onConfirmed={() => setPhase('dictate')}
+      onConfirmed={handleConfirmed}
       onReturningComplete={goNext}
-      onSkip={() => skipKeyboardSetup('keyboard-switch')}
+      onSkip={handleSkipKeyboard}
     />
   );
 }
@@ -90,6 +89,7 @@ function SwitchPhaseView({
   onReturningComplete: () => Promise<void>;
   onSkip: () => Promise<void>;
 }): ReactElement {
+  const reducedMotion = useReducedMotionFlag();
   const [advanceError, setAdvanceError] = useState<string | null>(null);
   const [helpVisible, setHelpVisible] = useState(false);
   const switchInputRef = useRef<TextInputInstance>(null);
@@ -99,6 +99,7 @@ function SwitchPhaseView({
     if (returningUser) {
       setAdvanceError(null);
       onReturningComplete().catch((error: unknown) => {
+        Keyboard.dismiss();
         setAdvanceError(describeOnboardingError(error, 'Could not save progress.'));
       });
       return;
@@ -106,7 +107,10 @@ function SwitchPhaseView({
     onConfirmed();
   }, [onConfirmed, onReturningComplete, returningUser]);
 
-  const detected = useKeyboardHeartbeat(handleSwitchConfirmed, SWITCH_CONFIRM_MS);
+  const detected = useKeyboardHeartbeat(
+    handleSwitchConfirmed,
+    reducedMotion ? REDUCED_MOTION_CONFIRM_MS : SWITCH_CONFIRM_MS,
+  );
 
   useEffect(() => {
     const focusTimer = setTimeout(() => switchInputRef.current?.focus(), 120);
@@ -130,6 +134,15 @@ function SwitchPhaseView({
     }
   }, [onSkip]);
 
+  const handleHelpSkip = useCallback(async (): Promise<void> => {
+    try {
+      await handleSkip();
+    } catch (error) {
+      Keyboard.dismiss();
+      setAdvanceError(describeOnboardingError(error, 'Could not save progress.'));
+    }
+  }, [handleSkip]);
+
   const handlePrimaryCta = useCallback(async (): Promise<void> => {
     setAdvanceError(null);
     if (returningUser) {
@@ -143,14 +156,14 @@ function SwitchPhaseView({
     <>
       <OnboardingShell
         progress={progress}
-        onBack={onBack}
-        onHelp={openHelp}
-        onSkip={handleSkip}
+        onBack={detected && !advanceError ? undefined : onBack}
+        onHelp={detected ? undefined : openHelp}
+        onSkip={detected ? undefined : handleSkip}
         title="Switch to OpenWhispr."
         titleAccent="OpenWhispr"
         subtitle="Two quick steps on the keyboard below."
-        ctaLabel={advanceError ? 'Retry' : 'I switched'}
-        onCta={handlePrimaryCta}
+        ctaLabel={detected && !advanceError ? undefined : advanceError ? 'Retry' : 'I switched'}
+        onCta={detected && !advanceError ? undefined : handlePrimaryCta}
       >
         {advanceError ? (
           <Text accessibilityRole="alert" className="text-systemRed">
@@ -185,9 +198,8 @@ function SwitchPhaseView({
         onDismissed={() => {
           if (!skippingRef.current) switchInputRef.current?.focus();
         }}
-        onSkip={handleSkip}
+        onSkip={handleHelpSkip}
       />
-      {detected ? <KeyboardDetectedToast message="OpenWhispr keyboard is active" /> : null}
     </>
   );
 }
@@ -198,10 +210,11 @@ function InPlaceDictationView({
   onContinue,
 }: {
   progress: ReturnType<typeof useOnboardingStep>['progress'];
-  onBack: () => void;
+  onBack: () => Promise<void>;
   onContinue: () => Promise<void>;
 }): ReactElement {
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useReducedMotionFlag();
+  const { palette } = useThemePalette();
   const { localSelected } = useOnboardingPracticeMode();
   const user = useAuthStore((state) => state.user);
   const isGuest = useAuthStore((state) => state.isGuest);
@@ -284,6 +297,7 @@ function InPlaceDictationView({
       throw new OnboardingError('Still no connection. Check it and try again, or skip for now.');
     }
     celebratedRef.current = false;
+    dismissOnInsert.current = false;
     setError(null);
     setStatus('idle');
     setValue('');
@@ -321,6 +335,8 @@ function InPlaceDictationView({
           ? retry
           : () => {
               celebratedRef.current = false;
+              dismissOnInsert.current = false;
+              setStatus('idle');
               setValue('');
               setError(null);
               input.current?.focus();
@@ -393,8 +409,8 @@ function InPlaceDictationView({
                   autoFocus
                   multiline
                   placeholder="Your words appear here…"
-                  placeholderTextColor={iosColor('tertiaryLabel')}
-                  style={[styles.emailInput, { color: iosColor('label') }]}
+                  placeholderTextColor={palette.textTertiary}
+                  style={[styles.emailInput, { color: palette.textPrimary }]}
                   textAlignVertical="top"
                   autoCorrect={false}
                   scrollEnabled
@@ -466,11 +482,14 @@ function AppIcon({
  * avoiding a fake miniature keyboard that users try to tap directly.
  */
 function KeyboardSwitchGuide(): ReactElement {
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useReducedMotionFlag();
   const arrowY = useRef(new RNAnimated.Value(0)).current;
 
   useEffect(() => {
-    if (reducedMotion) return;
+    if (reducedMotion) {
+      arrowY.setValue(0);
+      return;
+    }
     const loop = RNAnimated.loop(
       RNAnimated.sequence([
         RNAnimated.timing(arrowY, {
@@ -526,7 +545,7 @@ function KeyboardSwitchGuide(): ReactElement {
       <View className="flex-row items-center gap-2.5 pl-2">
         <RNAnimated.View
           style={{ transform: [{ translateY: arrowY }] }}
-          className="h-9 w-9 items-center justify-center rounded-full bg-primary/12"
+          className="h-9 w-9 items-center justify-center rounded-full bg-primary/15"
         >
           <SystemIcon name="arrow.down" mdName="ArrowDown" size={18} color="brand" />
         </RNAnimated.View>

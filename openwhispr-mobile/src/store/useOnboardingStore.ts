@@ -118,7 +118,7 @@ interface OnboardingStore {
   selectedMode: ProcessingMode | null;
   paywallHandled: boolean;
   tutorialCompleted: boolean;
-  // Set by Reset onboarding: steps that skip themselves when setup is already done show instead.
+  // Set by Replay onboarding: recorded in telemetry so replay completions are distinguished.
   replaying: boolean;
   // Returning users who sign in on Welcome fast-track through per-device permissions only.
   returningUser: boolean;
@@ -168,11 +168,10 @@ function isTerminalStep(state: OnboardingStore): boolean {
 }
 
 /**
- * Steps that auto-advance on mount when already satisfied (outside of replay) would boomerang
- * the user right back forward if goBack landed on them. Skip over them cleanly.
+ * Steps that auto-advance on mount when already satisfied would boomerang the user right back
+ * forward if goBack landed on them. Skip over them cleanly (including during replay).
  */
 function shouldSkipOnBack(step: OnboardingStepId, state: OnboardingStore): boolean {
-  if (state.replaying) return false;
   if (step === 'microphone' && state.permissionsGranted.microphone) return true;
   if (step === 'keyboard-intro' && state.keyboardInstalled) return true;
   return false;
@@ -245,25 +244,20 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
               ? 'private'
               : (useConfigStore.getState().config?.defaultMode ?? 'cloud');
         }
-        // v1/v2 ran paywall before create-account and never wrote paywallHandled.
+        // v1/v2 ran paywall after graduation and never wrote paywallHandled.
         if (version < 3 && (rawStep === 'create-account' || rawStep === 'tracking-permission')) {
           paywallHandled = true;
           tutorialCompleted = true;
         }
         // v1/v2/v3 installs mid-paywall still owe create-account & ATT before paywall in v4.
         if (rawStep === 'paywall') {
+          if (version < 3) tutorialCompleted = true;
           step = 'create-account';
         }
         // v3 graduation was the final step after create-account & ATT; resume at ATT (which
         // auto-finishes if already attempted) rather than re-asking signup.
         if (version === 3 && rawStep === 'graduation') {
           tutorialCompleted = true;
-          step = 'tracking-permission';
-        }
-        if (selectedMode === 'private' && step === 'paywall') {
-          step = 'tracking-permission';
-        }
-        if (paywallHandled && step === 'paywall') {
           step = 'tracking-permission';
         }
       }
@@ -289,9 +283,10 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
     goNext: async (from) => {
       const state = get();
       if (state.currentStep !== from || state.transitioning || state.finished) return;
+      const effectiveKeyboardSkipped = from === 'keyboard-intro' ? false : state.keyboardSkipped;
       const route = getOnboardingRoute(state.selectedMode, {
         returningUser: state.returningUser,
-        keyboardSkipped: state.keyboardSkipped,
+        keyboardSkipped: effectiveKeyboardSkipped,
         paywallHandled: state.paywallHandled,
       });
       const currentIndex = route.indexOf(from);
@@ -307,13 +302,18 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
           (state.returningUser && !next));
 
       if (!next) {
-        await get().finish();
-        if (completesTutorial) {
-          set({ tutorialCompleted: true });
-          logTutorialCompletion({
-            keyboardInstalled: state.keyboardInstalled,
-            microphonePermissionGranted: state.permissionsGranted.microphone,
-          });
+        set({ transitioning: true });
+        try {
+          await get().finish();
+          if (completesTutorial && !get().tutorialCompleted) {
+            set({ tutorialCompleted: true });
+            logTutorialCompletion({
+              keyboardInstalled: get().keyboardInstalled,
+              microphonePermissionGranted: get().permissionsGranted.microphone,
+            });
+          }
+        } finally {
+          set({ transitioning: false });
         }
         return;
       }
@@ -336,6 +336,15 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
     goBack: async (from) => {
       const state = get();
       if (state.currentStep !== from || state.transitioning || state.finished) return;
+      // Returning from voice-agent after skipping keyboard-switch should bring the user back to
+      // keyboard-switch (when the keyboard is already installed) instead of collapsing to welcome.
+      if (from === 'voice-agent' && state.keyboardSkipped && state.keyboardInstalled) {
+        await transition(from, {
+          currentStep: 'keyboard-switch',
+          keyboardSkipped: false,
+        });
+        return;
+      }
       const route = getOnboardingRoute(state.selectedMode, {
         returningUser: state.returningUser,
         keyboardSkipped: state.keyboardSkipped,
@@ -349,7 +358,7 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
       const previous = route[index];
       await transition(from, {
         currentStep: previous,
-        ...(previous === 'welcome' ? { returningUser: false } : {}),
+        ...(previous === 'welcome' ? { returningUser: false, keyboardSkipped: false } : {}),
         ...(previous === 'keyboard-intro' ? { keyboardSkipped: false } : {}),
       });
     },
@@ -378,14 +387,19 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
       if (state.returningUser) {
         // Persist completion before mutating in-memory flags so a SecureStore failure leaves
         // the current step intact and retryable.
-        await get().finish();
-        set({ keyboardSkipped: true });
-        if (!state.tutorialCompleted) {
-          set({ tutorialCompleted: true });
-          logTutorialCompletion({
-            keyboardInstalled: state.keyboardInstalled,
-            microphonePermissionGranted: state.permissionsGranted.microphone,
-          });
+        set({ transitioning: true });
+        try {
+          await get().finish();
+          set({ keyboardSkipped: true });
+          if (!get().tutorialCompleted) {
+            set({ tutorialCompleted: true });
+            logTutorialCompletion({
+              keyboardInstalled: get().keyboardInstalled,
+              microphonePermissionGranted: get().permissionsGranted.microphone,
+            });
+          }
+        } finally {
+          set({ transitioning: false });
         }
         return;
       }

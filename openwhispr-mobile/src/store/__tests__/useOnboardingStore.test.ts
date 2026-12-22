@@ -343,3 +343,49 @@ it('does not corrupt returning-user state or log tutorial when finish fails on s
   });
   expect(logTutorialCompletion).not.toHaveBeenCalled();
 });
+
+it('skips already-satisfied mic and keyboard-intro steps on Back during replay to prevent boomerang loops', async () => {
+  useOnboardingStore.setState({
+    hydrated: true,
+    finished: false,
+    replaying: true,
+    currentStep: 'keyboard-switch',
+    keyboardInstalled: true,
+    permissionsGranted: { microphone: true, notifications: false },
+  });
+
+  await useOnboardingStore.getState().goBack('keyboard-switch');
+  expect(useOnboardingStore.getState().currentStep).toBe('welcome');
+});
+
+it('returns to keyboard-switch with keyboardSkipped cleared when going Back from voice-agent after skipping switch', async () => {
+  useOnboardingStore.setState({
+    hydrated: true,
+    finished: false,
+    currentStep: 'voice-agent',
+    keyboardInstalled: true,
+    keyboardSkipped: true,
+    permissionsGranted: { microphone: true, notifications: false },
+  });
+
+  await useOnboardingStore.getState().goBack('voice-agent');
+  expect(useOnboardingStore.getState()).toMatchObject({
+    currentStep: 'keyboard-switch',
+    keyboardSkipped: false,
+  });
+});
+
+it('advances from keyboard-intro to keyboard-switch even if keyboardSkipped was previously set', async () => {
+  useOnboardingStore.setState({
+    hydrated: true,
+    finished: false,
+    currentStep: 'keyboard-intro',
+    keyboardSkipped: true,
+  });
+
+  await useOnboardingStore.getState().goNext('keyboard-intro');
+  expect(useOnboardingStore.getState()).toMatchObject({
+    currentStep: 'keyboard-switch',
+    keyboardSkipped: false,
+  });
+});
