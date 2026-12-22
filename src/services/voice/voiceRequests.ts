@@ -216,7 +216,7 @@ export function isSnippetReadback(text: string): boolean {
     /^(?:read|red) back (?:to me )?my ((?:[\p{L}\p{N}’'-]+ ){1,6})snippet[.!?]?$/iu.exec(
       request
     )?.[1];
-  return !!trigger && !/\b(?:and|then|or|from|to|with)\b/i.test(trigger);
+  return !!trigger && !/\b(?:and|then|or|from|to|with|notes?|transcripts?)\b/i.test(trigger);
 }
 
 export function isVoiceNoteQuestion(text: string): boolean {

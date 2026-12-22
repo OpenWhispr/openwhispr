@@ -1425,9 +1425,15 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
     assert.deepEqual(tools, ["get_snippet"]);
   }
   assert.deepEqual(retrievals, []);
-  await send("Read back my standup snippet and find my notes.");
-  assert.ok(tools.includes("search_notes"));
-  assert.ok(tools.includes("get_snippet"));
+  for (const text of [
+    "Read back my standup snippet and find my notes.",
+    "Read back my notes on the welcome snippet.",
+    "Read back my note titled Snippet.",
+  ]) {
+    await send(text);
+    assert.ok(tools.includes("search_notes"), text);
+    assert.ok(tools.includes("get_snippet"), text);
+  }
   await send("Read back my standup snippet.", {});
   assert.ok(tools.includes("search_notes"));
   for (const text of [
