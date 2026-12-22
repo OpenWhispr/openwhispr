@@ -1,6 +1,11 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { AppState } from 'react-native';
 import { requiresRealAccount } from '@/lib/accountAccess';
+import {
+  KEYBOARD_BYOK_GUEST,
+  KEYBOARD_OPENAI_CREDENTIAL,
+  KEYBOARD_OPENAI_ENDPOINT,
+} from '@/lib/keyboardDirectOpenAI';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
 import {
   findActiveStyleRule,
@@ -66,6 +71,9 @@ interface DirectDictationRecord {
    * from before Local existed.
    */
   engine?: string;
+  openAIModel?: string | null;
+  openAICleanupModel?: string | null;
+  openAIAppleCleanup?: boolean | null;
   /** The keyboard's target when the dictation started. */
   translationTarget?: string | null;
   /** Set only when `text` is the translation. */
@@ -131,7 +139,7 @@ function parseRecord(json: string | null): DirectDictationRecord | null {
 // failed row is marked localOnly: Retry then stays On-Device whatever mode is on. Only "cloud" (or
 // no engine, from before Local existed) is Cloud: an engine this build doesn't know stays local.
 function isLocalTake(record: DirectDictationRecord): boolean {
-  return record.engine != null && record.engine !== 'cloud';
+  return record.engine != null && record.engine !== 'cloud' && record.engine !== 'openai';
 }
 
 // The spoken instruction of a voice assistant request the keyboard ran itself
@@ -203,6 +211,9 @@ export async function drainKeyboardDirectOutbox(
     if (!record || name !== `${record.jobId}.json`) continue;
 
     if (record.userId !== userId) {
+      // BYOK guests have no real account. Never delete or import another account's records
+      // merely because the app was opened signed out.
+      if (userId === KEYBOARD_BYOK_GUEST || record.userId === KEYBOARD_BYOK_GUEST) continue;
       await removeJob(record.jobId);
       result.dropped += 1;
       continue;
@@ -224,7 +235,40 @@ export async function drainKeyboardDirectOutbox(
       continue;
     }
 
-    const provider: TranscriptionProvider = isLocalTake(record) ? 'local' : 'cloud';
+    if (userId === KEYBOARD_BYOK_GUEST && record.engine !== 'openai') continue;
+    const provider: TranscriptionProvider =
+      record.engine === 'openai' ? 'byok' : isLocalTake(record) ? 'local' : 'cloud';
+    // Freeze the original provider/model for Retry. Only references, no key, in History.
+    const providerRoute = (modelId: string, scope: 'dictation' | 'cleanup') => ({
+      mode: 'providers' as const,
+      scope,
+      providerId: 'openai',
+      modelId,
+      endpoint: KEYBOARD_OPENAI_ENDPOINT,
+      credentialRef: KEYBOARD_OPENAI_CREDENTIAL,
+    });
+    const byokRoutes =
+      provider === 'byok'
+        ? {
+            ...(typeof record.openAIModel === 'string' && record.openAIModel.trim()
+              ? { inferenceRoute: providerRoute(record.openAIModel, 'dictation') }
+              : {}),
+            ...(typeof record.openAICleanupModel === 'string' && record.openAICleanupModel.trim()
+              ? { cleanupRoute: providerRoute(record.openAICleanupModel, 'cleanup') }
+              : record.openAIAppleCleanup
+                ? {
+                    cleanupRoute: {
+                      mode: 'local' as const,
+                      scope: 'cleanup' as const,
+                      modelId: 'apple-fm',
+                    },
+                  }
+                : {
+                    cleanupUnavailable:
+                      'The original cleanup route is unavailable. Your raw transcript is saved.',
+                  }),
+          }
+        : {};
     if (record.status === 'completed' && record.text) {
       const occurredAt = record.completedAtMs ?? record.startedAtMs;
       const spokenDurationMs = normalizeSpokenDurationMs(record.durationMs);
@@ -235,6 +279,7 @@ export async function drainKeyboardDirectOutbox(
           text: record.text,
           originalText: record.originalText ?? record.text,
           provider,
+          ...byokRoutes,
           ...(provider === 'local' ? { localOnly: true } : {}),
           requestContext: 'keyboard',
           keyboardTone: (record.tone ?? 'default') as KeyboardTone,
@@ -288,6 +333,7 @@ export async function drainKeyboardDirectOutbox(
           ? { spokenDurationMs: failedSpokenDurationMs }
           : {}),
         provider,
+        ...byokRoutes,
         ...(provider === 'local' ? { localOnly: true } : {}),
         requestContext: 'keyboard',
         keyboardTone:
@@ -354,7 +400,7 @@ function defaultOutboxDeps(): OutboxDeps {
     now: () => Date.now(),
     userId: () => {
       const { user } = useAuthStore.getState();
-      return requiresRealAccount(user) ? null : (user?.id ?? null);
+      return requiresRealAccount(user) ? KEYBOARD_BYOK_GUEST : (user?.id ?? null);
     },
     hasTranscript: async (jobId) => {
       const store = useTranscriptStore.getState();
@@ -440,7 +486,7 @@ export function startKeyboardDirectOutbox(): () => void {
   const onAuth = (): void => {
     const { user, isInitialized } = useAuthStore.getState();
     if (!isInitialized) return;
-    const userId = requiresRealAccount(user) ? null : (user?.id ?? null);
+    const userId = requiresRealAccount(user) ? KEYBOARD_BYOK_GUEST : (user?.id ?? null);
     if (userId === lastUserId) return;
     lastUserId = userId;
     generation += 1;

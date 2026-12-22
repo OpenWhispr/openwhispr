@@ -24,6 +24,9 @@ struct DirectDictationRecord: Codable, Equatable {
   /// "parakeet-110m").
   /// Records written before Local existed have none and are Cloud takes.
   var engine: String?
+  var openAIModel: String? = nil
+  var openAICleanupModel: String? = nil
+  var openAIAppleCleanup: Bool? = nil
   /// The keyboard's target when the dictation started, so a resumed take translates into it.
   /// Only a Cloud take has one.
   var translationTarget: String?
@@ -35,6 +38,7 @@ struct DirectDictationRecord: Codable, Equatable {
   var translationFailed: Bool?
 
   static let cloudEngine = "cloud"
+  static let openAIEngine = "openai"
   /// The spoken instruction of a voice assistant request. Never resumed as a dictation and never
   /// a History row: the keyboard removes it when the request ends, and the app's outbox drops
   /// one a killed keyboard left behind.
@@ -76,14 +80,17 @@ final class DirectDictationStore {
   func begin(
     jobId: String, userId: String, documentID: UUID, tone: String, engine: String,
     translationTarget: String?, translationLabel: String?, styleRuleId: String? = nil,
-    styleRule: DirectStyleRule? = nil
+    styleRule: DirectStyleRule? = nil, openAIModel: String? = nil, openAICleanupModel: String? = nil,
+    openAIAppleCleanup: Bool? = nil
   ) throws {
     try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
     try write(DirectDictationRecord(
       jobId: jobId, status: .pending, userId: userId, documentID: documentID, startedAtMs: now(), completedAtMs: nil,
       durationMs: 0, tone: tone, styleRuleId: styleRuleId ?? styleRule?.id, styleRule: styleRule,
       text: nil, originalText: nil, cleanupApplied: nil,
-      engine: engine, translationTarget: translationTarget, translationLabel: translationLabel,
+      engine: engine, openAIModel: openAIModel, openAICleanupModel: openAICleanupModel,
+      openAIAppleCleanup: openAIAppleCleanup,
+      translationTarget: translationTarget, translationLabel: translationLabel,
       translatedTo: nil, translationFailed: nil
     ))
   }

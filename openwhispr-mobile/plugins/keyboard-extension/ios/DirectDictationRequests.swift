@@ -18,6 +18,8 @@ struct DirectRequestContext: Equatable {
   var isAssistantInstruction = false
   /// Active custom style rule captured at take start, if any.
   var styleRule: DirectStyleRule? = nil
+  /// BYOK bearer, separate from the OpenWhispr session cookie. Never persisted.
+  var providerKey: String? = nil
 
   var effectiveLanguage: String? {
     if let styleRule {
@@ -43,6 +45,7 @@ struct DirectRequestContext: Equatable {
 /// A request was asked for with a snapshot that has no server: a Local take.
 enum DirectRequestError: Error, Equatable {
   case notCloud
+  case missingProviderCredential
 }
 
 enum TranscribeOutcome: Equatable {
@@ -82,6 +85,12 @@ enum DirectDictationRequests {
   /// Ordered multipart text fields, as the spec's "The request" lists them.
   static func transcribeFields(_ context: DirectRequestContext) -> [(name: String, value: String)] {
     let config = context.config
+    if case let .openAI(model, _, _) = config.engine {
+      var fields = [("model", model)]
+      if let language = context.effectiveLanguage, language != "auto" { fields.append(("language", language)) }
+      if !config.dictionary.prompt.isEmpty { fields.append(("prompt", config.dictionary.prompt)) }
+      return fields
+    }
     var fields: [(name: String, value: String)] = [
       ("clientType", "mobile"),
       ("requestContext", "keyboard"),
@@ -123,7 +132,12 @@ enum DirectDictationRequests {
     _ context: DirectRequestContext, audioURL: URL, bodyURL: URL, boundary: String
   ) throws -> URLRequest {
     // Before the body is written: nothing of a Local take is ever prepared for sending.
-    let base = try cloudBaseURL(context)
+    let requestBase: URLRequest
+    if context.config.isOpenAI {
+      requestBase = try openAIRequest(context, path: "audio/transcriptions", timeout: transcribeTimeout)
+    } else {
+      requestBase = baseRequest(context, base: try cloudBaseURL(context), path: "api/transcribe", timeout: transcribeTimeout)
+    }
     let audio = try FileHandle(forReadingFrom: audioURL)
     defer { try? audio.close() }
     FileManager.default.createFile(atPath: bodyURL.path, contents: nil)
@@ -145,13 +159,35 @@ enum DirectDictationRequests {
     try body.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
 
     // The server's parser takes everything after `boundary=`, so it goes last and unquoted.
-    var request = baseRequest(context, base: base, path: "api/transcribe", timeout: transcribeTimeout)
+    var request = requestBase
     request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
     return request
   }
 
   /// The cleanup pass the app runs when the fused request comes back without one.
   static func makeReasonRequest(_ context: DirectRequestContext, rawText: String) throws -> URLRequest {
+    if case let .openAI(_, cleanupModel, prompts) = context.config.engine {
+      let promptKey: String
+      if let rule = context.styleRule {
+        promptKey = rule.mode == "preset" ? "preset:\(rule.tone ?? "default")" : "default"
+      } else {
+        promptKey = context.tone
+      }
+      guard let model = cleanupModel,
+        let prompt = prompts[promptKey] ?? prompts["default"]
+      else { throw DirectRequestError.notCloud }
+      var request = try openAIRequest(context, path: "chat/completions", timeout: reasonTimeout)
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      let payload: [String: Any] = [
+        "model": model,
+        "messages": [
+          ["role": "system", "content": prompt],
+          ["role": "user", "content": "<transcript>\n\(rawText)\n</transcript>\n\nOutput only the cleaned transcript."],
+        ],
+      ]
+      request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+      return request
+    }
     let base = try cloudBaseURL(context)
     let config = context.config
     var payload: [String: Any] = [
@@ -235,10 +271,16 @@ enum DirectDictationRequests {
   }
 
   /// The cleaned text from a 200 `/api/reason` answer, else nil.
-  static func parseReason(status: Int, body: Data) -> String? {
+  static func parseReason(status: Int, body: Data, isOpenAI: Bool = false) -> String? {
     guard (200..<300).contains(status),
       let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
     else { return nil }
+    if isOpenAI {
+      guard let choices = object["choices"] as? [[String: Any]],
+        let message = choices.first?["message"] as? [String: Any]
+      else { return nil }
+      return firstText(message, ["content"])
+    }
     return firstText(object, ["text"])
   }
 
@@ -263,6 +305,16 @@ enum DirectDictationRequests {
   static func cloudBaseURL(_ context: DirectRequestContext) throws -> URL {
     guard case let .cloud(apiBaseURL) = context.config.engine else { throw DirectRequestError.notCloud }
     return apiBaseURL
+  }
+
+  private static func openAIRequest(_ context: DirectRequestContext, path: String, timeout: TimeInterval) throws -> URLRequest {
+    guard let key = context.providerKey, !key.isEmpty else { throw DirectRequestError.missingProviderCredential }
+    // The primary provider is intentionally pinned. No app cookie, no OpenWhispr header.
+    var request = URLRequest(url: URL(string: "https://api.openai.com/v1/\(path)")!, timeoutInterval: timeout)
+    request.httpMethod = "POST"
+    request.httpShouldHandleCookies = false
+    request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+    return request
   }
 
   static func baseRequest(_ context: DirectRequestContext, base: URL, path: String, timeout: TimeInterval) -> URLRequest {

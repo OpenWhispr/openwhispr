@@ -10,6 +10,7 @@ struct DirectDictationConfig: Equatable {
   /// URL to send anything to.
   enum Engine: Equatable {
     case cloud(apiBaseURL: URL)
+    case openAI(model: String, cleanupModel: String?, cleanupPrompts: [String: String])
     case local(model: DirectLocalModel, languageHint: String?)
   }
 
@@ -82,6 +83,12 @@ struct DirectDictationConfig: Equatable {
   /// The user chose to dictate here while other audio plays: the take pauses it, and the
   /// keyboard asks iOS to resume it afterwards. False keeps the handoff, which mixes with it.
   var pausesOtherAudio = false
+
+  var isOpenAI: Bool { if case .openAI = engine { return true }; return false }
+  var openAIHasCleanup: Bool {
+    if case let .openAI(_, model, _) = engine { return model != nil }
+    return false
+  }
 
   /// nil unless the JSON parses, `version == 2`, `enabled == true` and `userId` is non-empty.
   /// A Cloud snapshot also needs `apiBaseUrl` to be https (or http on localhost / 127.0.0.1);
@@ -156,6 +163,12 @@ struct DirectDictationConfig: Equatable {
     case "cloud":
       guard let base = raw.apiBaseUrl.flatMap(URL.init(string:)), isTrustedHost(base) else { return nil }
       return .cloud(apiBaseURL: base)
+    case "openai":
+      guard let spec = raw.openAI, let model = nonEmpty(spec.model) else { return nil }
+      let cleanupModel = nonEmpty(spec.cleanupModel)
+      let prompts = spec.cleanupPrompts ?? [:]
+      guard cleanupModel == nil || nonEmpty(prompts["default"]) != nil else { return nil }
+      return .openAI(model: model, cleanupModel: cleanupModel, cleanupPrompts: prompts)
     case "local":
       guard let model = raw.local?.model.flatMap(DirectLocalModel.init(rawValue:)) else { return nil }
       return .local(model: model, languageHint: nonEmpty(raw.local?.languageHint))
@@ -230,6 +243,12 @@ struct DirectDictationConfig: Equatable {
     let version: Int?
     let enabled: Bool?
     let engine: String?
+    struct RawOpenAI: Decodable {
+      let model: String?
+      let cleanupModel: String?
+      let cleanupPrompts: [String: String]?
+    }
+    let openAI: RawOpenAI?
     let local: RawLocal?
     let userId: String?
     let apiBaseUrl: String?

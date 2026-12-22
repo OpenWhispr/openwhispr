@@ -86,6 +86,7 @@ struct DirectDependencies {
   var readAssistantContextJSON: () -> String? = { nil }
   /// The shared session's cookie, only when it belongs to this account.
   var readCookie: (_ userId: String) -> String?
+  var readOpenAIKey: (_ userId: String) -> String? = { _ in nil }
   var readTone: () -> String
   /// Active custom style rule captured at take start, if any.
   var readStyleRule: () -> DirectStyleRule? = { nil }
@@ -180,6 +181,7 @@ final class DirectDictation {
 
   private enum EligibleEngine {
     case cloud(cookie: String)
+    case openAI(key: String)
     case local(model: DirectLocalModel, languageHint: String?)
   }
 
@@ -428,6 +430,12 @@ final class DirectDictation {
         styleRule: styleRule
       ))
       recordEngine = DirectDictationRecord.cloudEngine
+    case let .openAI(key):
+      engine = .cloud(DirectRequestContext(
+        config: config, jobId: jobId, tone: tone, cookie: "",
+        translationTarget: nil, translationLabel: nil, styleRule: styleRule, providerKey: key
+      ))
+      recordEngine = DirectDictationRecord.openAIEngine
     case let .local(model, languageHint):
       let effectiveHint =
         styleRule.map { $0.resolvedSttLanguage(fallback: languageHint) } ?? languageHint
@@ -452,10 +460,21 @@ final class DirectDictation {
     do {
       // The record first, so audio on disk always has an owner, and says which engine it is
       // for, so a Local take left behind is never resumed as an upload.
+      let openAIModel: String?
+      let openAICleanupModel: String?
+      if case let .openAI(model, cleanupModel, _) = config.engine {
+        openAIModel = model
+        openAICleanupModel = cleanupModel
+      } else {
+        openAIModel = nil
+        openAICleanupModel = nil
+      }
       try deps.store.begin(
         jobId: jobId, userId: config.userId, documentID: documentID, tone: tone, engine: recordEngine,
         translationTarget: translation?.code, translationLabel: translation?.label,
-        styleRuleId: styleRule?.id, styleRule: styleRule
+        styleRuleId: styleRule?.id, styleRule: styleRule,
+        openAIModel: openAIModel, openAICleanupModel: openAICleanupModel,
+        openAIAppleCleanup: config.isOpenAI ? (config.appleCleanup != nil) : nil
       )
       let writer = try PcmFileWriter(url: deps.store.pcmURL(jobId: jobId))
       // Clear any waiting dictation before installing `job`, so a re-entrant `onHeldChange`
@@ -1048,6 +1067,12 @@ final class DirectDictation {
 
     current.writer = nil
     guard shouldUpload else {
+      if current.config.isOpenAI {
+        abandon(current)
+        job = nil
+        state = .idle
+        return
+      }
       suspendedTake = SuspendedTake(
         place: Place(
           userId: current.config.userId, documentID: current.documentID, contextBefore: current.contextBefore,
@@ -1214,7 +1239,7 @@ final class DirectDictation {
       // back without cleanup gets one cleanup pass.
       if current.styleRule?.mode == "raw" {
         translateThenFinish(text: text, original: original ?? text, cleanupApplied: false, token: token)
-      } else if current.config.cleanup.enabled && applied != true {
+      } else if (current.config.cleanup.enabled || current.config.openAIHasCleanup) && applied != true {
         cleanUp(raw: text, original: original ?? text, token: token)
       } else if let appleCleanup = current.config.appleCleanup, applied != true {
         cleanUpWithAppleIntelligence(
@@ -1231,7 +1256,7 @@ final class DirectDictation {
       }
       state = .failed(.noSpeech)
     case .unauthorized:
-      failJob(.signInAgain, turnOff: true)
+      failJob(current.config.isOpenAI ? .setUpInApp : .signInAgain, turnOff: true)
     case .policyBlocked:
       failJob(.setUpInApp, turnOff: true)
     case .limitReached:
@@ -1311,7 +1336,8 @@ final class DirectDictation {
     inFlight = deps.transport.send(request) { [weak self] status, body in
       guard let self, self.job?.token == token else { return }
       self.inFlight = nil
-      let cleaned = DirectDictationRequests.parseReason(status: status, body: body)
+      guard self.validateInstruction(context) else { return }
+      let cleaned = DirectDictationRequests.parseReason(status: status, body: body, isOpenAI: context.config.isOpenAI)
       self.translateThenFinish(text: cleaned ?? raw, original: original, cleanupApplied: cleaned != nil, token: token)
     }
   }
@@ -1357,6 +1383,7 @@ final class DirectDictation {
     text: String, original: String, cleanupApplied: Bool?, translatedTo: String?, translationFailed: Bool
   ) {
     guard let current = job else { return }
+    if case let .cloud(context) = current.engine, !validateInstruction(context) { return }
     try? deps.store.complete(
       jobId: current.jobId, text: text, originalText: original, cleanupApplied: cleanupApplied,
       translatedTo: translatedTo, translationFailed: translationFailed, durationMs: current.durationMs
@@ -1387,7 +1414,7 @@ final class DirectDictation {
     abandon(current)
     job = nil
     if case let .cloud(context) = current.engine {
-      if turnOff { pathRefusal = routeBlock(config: context.config, cookie: context.cookie, failure: failure) }
+      if turnOff { pathRefusal = routeBlock(config: context.config, cookie: context.providerKey ?? context.cookie, failure: failure) }
       if current.assistant != nil { rememberHiddenAssistantFailure(failure, context: context) }
     }
     state = .failed(failure)
@@ -1475,6 +1502,14 @@ final class DirectDictation {
 
   /// The app can revoke the route or replace the shared credential between any two callbacks.
   private func validateInstruction(_ context: DirectRequestContext) -> Bool {
+    if context.config.isOpenAI {
+      // The key or selected model may be revoked/changed mid-take. Never send or insert
+      // against stale settings; cancel the revoked take instead.
+      guard DirectDictationConfig.decode(deps.readConfigJSON()) == context.config,
+        let key = context.providerKey, deps.readOpenAIKey(context.config.userId) == key
+      else { cancel(); return false }
+      return true
+    }
     guard context.isAssistantInstruction else { return true }
     guard isCurrent(AssistantOwner(context.config, context.cookie)) else {
       assistantSession = nil
@@ -1795,6 +1830,10 @@ final class DirectDictation {
       releaseUnneededLocalModel()
       guard let cookie = deps.readCookie(config.userId), !cookie.isEmpty else { return nil }
       return (config, .cloud(cookie: cookie))
+    case .openAI:
+      releaseUnneededLocalModel()
+      guard let key = deps.readOpenAIKey(config.userId), !key.isEmpty else { return nil }
+      return (config, .openAI(key: key))
     case let .local(model, languageHint):
       guard let transcriber = deps.localTranscriber else { return nil }
       if transcriber.readyModel != model {
@@ -1829,6 +1868,10 @@ final class DirectDictation {
     case .cloud:
       guard let cookie = deps.readCookie(config.userId), !cookie.isEmpty else { return nil }
       return config.userId
+    case .openAI:
+      // BYOK takes are never automatically resumed against changed provider settings.
+      guard !sending, let key = deps.readOpenAIKey(config.userId), !key.isEmpty else { return nil }
+      return config.userId
     case .local:
       // Sending is an upload, which a Local snapshot never makes.
       return sending ? nil : config.userId
@@ -1852,6 +1895,9 @@ final class DirectDictation {
     let styleRule = deps.readStyleRule()
     let isLocal: Bool
     if case .local = eligible { isLocal = true } else { isLocal = false }
+    // A configured custom style/language override is currently still app-routed, as is translation.
+    if config.openAIHasCleanup,
+      styleRule?.mode == "custom" || styleRule?.normalizedLanguageOverride != nil { return nil }
     let effectiveSourceLanguage =
       styleRule.map { $0.resolvedCleanupLanguage(fallback: config.language) } ?? config.language
     // Local Parakeet/Ribbon models only cover specific languages; hand off to the app when a
@@ -1916,7 +1962,10 @@ final class DirectDictation {
       return false
     }
     guard let credential = block.credential else { return true }
-    guard let cookie = deps.readCookie(block.userId) else { return false }
+    let config = DirectDictationConfig.decode(json)
+    guard let cookie = config?.isOpenAI == true
+      ? deps.readOpenAIKey(block.userId) : deps.readCookie(block.userId)
+    else { return false }
     return Self.credentialDigest(cookie) == credential
   }
 

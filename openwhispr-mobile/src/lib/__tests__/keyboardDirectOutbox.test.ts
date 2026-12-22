@@ -106,6 +106,40 @@ function harness(
   return { disk, added, failed, events, deps };
 }
 
+it('imports a guest OpenAI take without touching another account and pins the retry route', async () => {
+  const owner = 'device:keyboard-openai';
+  const h = harness(
+    {
+      'job-1.json': JSON.stringify(
+        record({
+          userId: owner,
+          engine: 'openai',
+          openAIModel: 'gpt-4o-transcribe',
+          openAICleanupModel: 'gpt-5-mini',
+          status: 'failed',
+        }),
+      ),
+      'job-1.m4a': 'fake audio',
+      'job-2.json': JSON.stringify(record({ jobId: 'job-2', userId: 'u2' })),
+    },
+    { userId: owner },
+  );
+  expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({ completed: 0, failed: 1, dropped: 0 });
+  expect(h.failed[0]).toMatchObject({
+    provider: 'byok',
+    inferenceRoute: {
+      mode: 'providers',
+      scope: 'dictation',
+      providerId: 'openai',
+      modelId: 'gpt-4o-transcribe',
+      endpoint: 'https://api.openai.com/v1',
+      credentialRef: 'provider.openai',
+    },
+    cleanupRoute: { modelId: 'gpt-5-mini', scope: 'cleanup' },
+  });
+  expect(h.disk['job-2.json']).toBeDefined();
+});
+
 it('drains the new account after a switch interrupts an in-flight pass', async () => {
   let finishListing!: (names: string[]) => void;
   mockList

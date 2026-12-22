@@ -19,6 +19,12 @@ extension DirectDictationTests {
      "snippets":[{"trigger":"my email","replacement":"a@b.co"}]}
     """
 
+  static let openAIConfig = """
+    {"version":2,"enabled":true,"engine":"openai","userId":"u1",
+     "apiBaseUrl":"https://untrusted.example",
+     "openAI":{"model":"gpt-4o-transcribe","cleanupModel":"gpt-5-mini","cleanupPrompts":{"default":"Clean."}},
+     "language":"de","cleanup":{"enabled":false},"dictionary":{"prompt":"Gizmo"}}
+    """
   static let translatedConfig = validConfig.replacingOccurrences(
     of: #","futureField":1"#,
     with: #","translation":{"enabled":true,"prompt":"Translate the text into {{targetLanguage}}."},"futureField":1"#
@@ -77,6 +83,9 @@ extension DirectDictationTests {
     )
     expect(DirectDictationConfig.decode(emptyApple)?.appleCleanup, nil, "appleCleanup with empty instructions decodes as nil")
 
+    expect(DirectDictationConfig.decode(openAIConfig)?.isOpenAI, true, "BYOK engine")
+    expect(DirectDictationConfig.decode(openAIConfig)?.openAIHasCleanup, true, "BYOK cleanup")
+    expect(DirectDictationConfig.decode(openAIConfig.replacingOccurrences(of: "gpt-4o-transcribe", with: "")), nil, "BYOK model required")
     testDecodesLocalConfig()
     testLocalNeedsNoApiBase()
     testRejectsVersion1()

@@ -209,6 +209,18 @@ public class AppGroupStorageModule: Module {
       self.writeKeyboardSessionCredential(cookie)
     }
 
+    Function("setKeyboardOpenAICredential") { (credential: String?) -> Bool in
+      guard let defaults = UserDefaults(suiteName: self.appGroupId) else { return false }
+      defaults.removeObject(forKey: "keyboard_openai_credential_ready")
+      defaults.synchronize()
+      let ok = self.writeKeyboardSessionCredential(credential, service: "com.openwhispr.keyboard-openai", account: "api-key")
+      if ok, let credential, !credential.isEmpty {
+        defaults.set(true, forKey: "keyboard_openai_credential_ready")
+        defaults.synchronize()
+      }
+      return ok
+    }
+
     // Where the keyboard leaves the dictations it handled itself (direct-dictations/).
     Function("getAppGroupContainerPath") { () -> String? in
       FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId)?.path
@@ -2884,11 +2896,14 @@ extension AppGroupStorageModule {
   /// One Keychain item in the App Group's access group, so the keyboard can read the session
   /// without a new entitlement and the app's other items stay out of its reach. A nil or empty
   /// cookie deletes it.
-  func writeKeyboardSessionCredential(_ cookie: String?) -> Bool {
+  func writeKeyboardSessionCredential(
+    _ cookie: String?, service: String = AppGroupStorageModule.keyboardSessionService,
+    account: String = AppGroupStorageModule.keyboardSessionAccount
+  ) -> Bool {
     let item: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: Self.keyboardSessionService,
-      kSecAttrAccount as String: Self.keyboardSessionAccount,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
       kSecAttrAccessGroup as String: appGroupId,
     ]
     guard let cookie, !cookie.isEmpty else {

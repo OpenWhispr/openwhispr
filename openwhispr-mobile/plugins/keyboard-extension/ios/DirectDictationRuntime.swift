@@ -181,6 +181,7 @@ final class DirectDictationRuntime {
       readConfigJSON: { defaults?.string(forKey: "keyboard_direct_config") },
       readAssistantContextJSON: { defaults?.string(forKey: "keyboard_assistant_context") },
       readCookie: { userId in KeyboardCredentialStore.readCookie(accessGroup: appGroupId, userId: userId) },
+      readOpenAIKey: { userId in KeyboardCredentialStore.readOpenAIKey(accessGroup: appGroupId, userId: userId) },
       readTone: { defaults?.string(forKey: "keyboard_dictation_tone") ?? "default" },
       readStyleRule: { directDictationStyleRule() },
       readTranslation: { directDictationTranslation() },
@@ -405,6 +406,17 @@ extension DirectDictationRuntime: DirectDictationControlling {
 
 /// No cookie store or cache, so the only credential sent is the explicit Cookie header, and
 /// completions come back on the main thread, where `DirectDictation` lives.
+private final class DirectRedirectPolicy: NSObject, URLSessionTaskDelegate {
+  // A BYOK bearer must never be replayed to another endpoint after a redirect.
+  func urlSession(_ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    completionHandler(task.originalRequest?.value(forHTTPHeaderField: "Authorization") != nil ? nil : request)
+  }
+
+}
+
 private final class URLSessionTransport: DirectTransport {
   private let session: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral
@@ -412,7 +424,7 @@ private final class URLSessionTransport: DirectTransport {
     configuration.httpShouldSetCookies = false
     configuration.urlCache = nil
     configuration.waitsForConnectivity = false
-    return URLSession(configuration: configuration)
+    return URLSession(configuration: configuration, delegate: DirectRedirectPolicy(), delegateQueue: nil)
   }()
 
   func upload(_ request: URLRequest, fromFile: URL, completion: @escaping (Int, Data) -> Void) -> DirectCancellable {

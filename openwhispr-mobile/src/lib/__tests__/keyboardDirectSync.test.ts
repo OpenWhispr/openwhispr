@@ -57,6 +57,61 @@ function inputs(overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectIn
 }
 
 describe('buildKeyboardDirectConfig', () => {
+  const openAIRoute = {
+    provider: 'byok' as const,
+    cleanupMode: 'providers' as const,
+    cleanupUnavailable: false,
+    openAI: { model: 'gpt-4o-transcribe', cleanupModel: 'gpt-5-mini' },
+  };
+
+  it('allows OpenAI BYOK without an OpenWhispr account or plan, without Cloud routes', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        route: openAIRoute,
+        supportsDirectOpenAI: true,
+        userId: null,
+        hasSessionCookie: false,
+        overWordLimit: true,
+        translationApplies: true,
+        assistant: {
+          onCloud: true,
+          dictionary: { personal: [], shared: [] },
+          language: null,
+          usesCalendar: false,
+        },
+      }),
+    );
+    expect(config).toMatchObject({
+      enabled: true,
+      engine: 'openai',
+      userId: 'device:keyboard-openai',
+      openAI: { model: 'gpt-4o-transcribe', cleanupModel: 'gpt-5-mini' },
+      translation: { enabled: false },
+      assistant: null,
+      cleanup: { enabled: false },
+    });
+    expect(config.openAI?.cleanupPrompts.default).toContain('Kubernetes');
+    expect(JSON.stringify(config)).not.toContain('apiKey');
+  });
+
+  it('keeps handoff on old native builds or non-OpenAI cleanup selections', () => {
+    expect(buildKeyboardDirectConfig(inputs({ route: openAIRoute })).enabled).toBe(false);
+    const unsupported = { ...openAIRoute, openAI: { ...openAIRoute.openAI, cleanupModel: null } };
+    expect(
+      buildKeyboardDirectConfig(inputs({ route: unsupported, supportsDirectOpenAI: true })).enabled,
+    ).toBe(false);
+    expect(
+      buildKeyboardDirectConfig(
+        inputs({ route: unsupported, supportsDirectOpenAI: true, cleanupEnabled: false }),
+      ).openAI?.cleanupModel,
+    ).toBeNull();
+    expect(
+      buildKeyboardDirectConfig(
+        inputs({ route: openAIRoute, supportsDirectOpenAI: true, settingEnabled: false }),
+      ).enabled,
+    ).toBe(false);
+  });
+
   it('carries the pause-audio choice only while the path is on', () => {
     expect(buildKeyboardDirectConfig(inputs({ pauseOtherAudio: true })).pauseOtherAudio).toBe(true);
     expect(

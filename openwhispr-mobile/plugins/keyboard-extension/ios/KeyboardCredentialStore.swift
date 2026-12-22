@@ -25,7 +25,18 @@ enum KeyboardCredentialStore {
     return cookie
   }
 
-  static func read(accessGroup: String) -> String? {
+  static func readOpenAIKey(accessGroup: String, userId: String) -> String? {
+    guard UserDefaults(suiteName: accessGroup)?.bool(forKey: "keyboard_openai_credential_ready") == true,
+      let raw = read(accessGroup: accessGroup, service: "com.openwhispr.keyboard-openai", account: "api-key"),
+      let data = raw.data(using: .utf8),
+      let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+      object["userId"] as? String == userId,
+      let key = object["apiKey"] as? String, !key.isEmpty
+    else { return nil }
+    return key
+  }
+
+  static func read(accessGroup: String, service: String = KeyboardCredentialStore.service, account: String = KeyboardCredentialStore.account) -> String? {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,

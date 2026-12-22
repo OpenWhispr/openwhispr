@@ -20,8 +20,17 @@ import {
 import { isToneApplicable } from '@/lib/keyboardTone';
 import { isTranslationApplicable } from '@/lib/keyboardTranslation';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
-import { cloudDictationPrompt } from '@/lib/transcriptionPromptCap';
+import {
+  cloudDictationPrompt,
+  dictionaryPromptLimit,
+  dictionaryPromptLength,
+  formatDictionaryPrompt,
+  sharedDictionaryPromptChars,
+  MAX_SHARED_KEYTERMS,
+} from '@/lib/transcriptionPromptCap';
+import { KEYBOARD_OPENAI_ENDPOINT } from '@/lib/keyboardDirectOpenAI';
 import type { KeyboardDirectInputs } from '@/lib/keyboardDirectSync';
+import { keyboardOpenAIRoute } from '@/lib/keyboardDirectOpenAI';
 import { dictationAgentUsesNotes } from '@/services/agent/composerContext';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
@@ -43,6 +52,7 @@ export function dictationRoute(): KeyboardDirectInputs['route'] {
       provider: job.provider,
       cleanupMode: job.cleanupRoute?.mode ?? null,
       cleanupUnavailable: Boolean(job.cleanupUnavailable),
+      ...(keyboardOpenAIRoute(job) ? { openAI: keyboardOpenAIRoute(job)! } : {}),
     };
   } catch {
     // A Bring Your Own Key route that isn't set up: not something the keyboard can send.
@@ -92,6 +102,15 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const llm = buildLlmDictionary(INCLUDE_SNIPPET_TRIGGERS);
   const language = getPreferredTranscriptionLanguage() ?? null;
   const route = dictationRoute();
+  const tiers = buildDictationHintTiers(INCLUDE_SNIPPET_TRIGGERS);
+  const promptRoute = route?.openAI
+    ? {
+        providerId: 'openai',
+        endpoint: KEYBOARD_OPENAI_ENDPOINT,
+        modelId: route.openAI.model,
+      }
+    : null;
+  const promptLimit = promptRoute ? dictionaryPromptLimit(promptRoute) : 0;
   const guest = requiresRealAccount(user);
   const customCleanupPromptText = getActiveCustomCleanupPrompt();
   const preferredLanguage = config?.preferredLanguage;
@@ -119,6 +138,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
         ),
       ),
     supportsAppleCleanup: isIos && AppGroupStorage.supportsKeyboardAppleCleanup,
+    supportsDirectOpenAI: isIos && AppGroupStorage.supportsKeyboardDirectOpenAI,
     appleIntelligenceEnabled: isIos && isAppleLocalIntelligenceEnabled(config),
     // The app reads no workspace policy before it uploads a keyboard dictation; the server
     // refuses with 403, which turns the keyboard's path off until this snapshot changes.
@@ -131,7 +151,13 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     dictionary: {
       personal: llm.personal,
       shared: llm.shared,
-      prompt: cloudDictationPrompt(buildDictationHintTiers(INCLUDE_SNIPPET_TRIGGERS)),
+      prompt: promptRoute
+        ? formatDictionaryPrompt(tiers, promptLimit, {
+            sharedChars: sharedDictionaryPromptChars(promptLimit),
+            sharedWords: MAX_SHARED_KEYTERMS,
+            measure: dictionaryPromptLength(promptRoute),
+          })
+        : cloudDictationPrompt(tiers),
     },
     snippets: snippetState.isLoaded
       ? snippetState.entries.map(({ trigger, replacement }) => ({ trigger, replacement }))

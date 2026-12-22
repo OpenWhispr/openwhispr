@@ -22,6 +22,12 @@ function keyboardCredential({ user, sessionCookie }: AuthSnapshot): string | nul
  * tries again after a failed write.
  */
 export function startKeyboardCredentialSync(): () => void {
+  // Lazy import keeps old native builds on the original provider path.
+  const stopOpenAI = AppGroupStorage.supportsKeyboardDirectOpenAI
+    ? (
+        require('@/lib/keyboardOpenAICredentialSync') as typeof import('@/lib/keyboardOpenAICredentialSync')
+      ).startKeyboardOpenAICredentialSync()
+    : () => {};
   let written: string | null | undefined;
   const sync = (): void => {
     const enabled = keyboardDirectDictationEnabled(useConfigStore.getState().config);
@@ -35,5 +41,6 @@ export function startKeyboardCredentialSync(): () => void {
   return () => {
     stopAuth();
     stopConfig();
+    stopOpenAI();
   };
 }
