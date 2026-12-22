@@ -40,10 +40,15 @@ const MAX_SEGMENT_SECONDS = 15;
 // Cohere Transcribe accepts clips up to ~35s; longer segments mean fewer
 // mid-word cuts at chunk boundaries.
 const COHERE_MAX_SEGMENT_SECONDS = 30;
+// FluidAudio's CoreML managers natively decode long audio via overlapping 15s
+// windows; the 5-minute cap stays well inside the sidecar's 128 MB body limit
+// while preserving upload progress and mid-file cancellation on long meetings.
+const COREML_MAX_SEGMENT_SECONDS = 300;
 // Cache-aware streaming models take arbitrarily long audio in one stream; the
 // bound only caps memory when transcribing very long files.
 const ONLINE_MAX_SEGMENT_SECONDS = 600;
-const SILENCE_RMS_THRESHOLD = 0.001;
+const SILENCE_RMS_THRESHOLD = 0.0001;
+const EMPTY_DECODE_RETRY_RMS_THRESHOLD = 0.001;
 // Dictionary edits arrive in bursts (imports, auto-learn), and each reload
 // costs a model load, so a running server waits for them to settle.
 const HOTWORDS_REFRESH_DELAY_MS = 2000;
@@ -333,9 +338,11 @@ class ParakeetServerManager {
       const maxSegmentSeconds =
         runtime === "online"
           ? ONLINE_MAX_SEGMENT_SECONDS
-          : isCohereModelType(getModelType(modelName))
-            ? COHERE_MAX_SEGMENT_SECONDS
-            : MAX_SEGMENT_SECONDS;
+          : useCoreMl
+            ? COREML_MAX_SEGMENT_SECONDS
+            : isCohereModelType(getModelType(modelName))
+              ? COHERE_MAX_SEGMENT_SECONDS
+              : MAX_SEGMENT_SECONDS;
       const segments = splitAtPauses(samples, { sampleRate: SAMPLE_RATE, maxSegmentSeconds });
       const transcribeOpts =
         useCoreMl || useCohereOnnx
@@ -353,7 +360,9 @@ class ParakeetServerManager {
 
       if (segments.length === 1) {
         const result = await activeServer.transcribe(samples, SAMPLE_RATE, transcribeOpts);
-        if (result.text?.trim()) return attachSentenceTimings(result);
+        if (result.text?.trim() || rms < EMPTY_DECODE_RETRY_RMS_THRESHOLD) {
+          return attachSentenceTimings(result);
+        }
         throwIfAborted();
         // The RMS gate above already established audible audio, so an empty
         // decode here loses the whole dictation — retry once before giving up.
@@ -382,7 +391,7 @@ class ParakeetServerManager {
       const decodeSegment = async (segment, segmentIndex) => {
         throwIfAborted();
         const first = await activeServer.transcribe(segment, SAMPLE_RATE, transcribeOpts);
-        if (first.text || computeFloat32RMS(segment) < SILENCE_RMS_THRESHOLD) {
+        if (first.text || computeFloat32RMS(segment) < EMPTY_DECODE_RETRY_RMS_THRESHOLD) {
           onProgress?.({ chunksCompleted: ++completedSegments, chunksTotal: segments.length });
           return first;
         }
