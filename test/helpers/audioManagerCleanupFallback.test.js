@@ -151,7 +151,7 @@ test("a truncated cleanup inside the translation chain still reports the failure
         export const appendScreenContextSuffix = (prompt) => prompt;
         export const wrapCleanupTranscript = (text) => text;
         export const getCleanupSystemPrompt = () => "cleanup prompt";
-        export const hasSavedCustomCleanupPrompt = () => false;
+        export const hasEffectiveCustomCleanupPrompt = () => false;
       `,
     },
   });

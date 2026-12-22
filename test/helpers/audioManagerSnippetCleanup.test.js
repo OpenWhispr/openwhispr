@@ -23,6 +23,8 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
 
   const snippets = [
     { trigger: "my sig", replacement: "Best,\nChad" },
+    { trigger: "my email", replacement: "a@home.com" },
+    { trigger: "my work email", replacement: "a@work.com" },
     { trigger: "Review this PR", replacement: "Critically review this PR." },
     { trigger: "OpenWhispr review", replacement: "Run OpenWhispr review." },
   ];
@@ -92,16 +94,24 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
     assert.ok(!localCalls[0].systemPrompt.includes("my sig"));
 
     // 3. Embedded spoken trigger is passed on-demand as a spelling hint (never unspoken triggers),
-    //    and if cleanup still rewrites it, fallback keeps the raw transcript.
-    nextReply = "Please add my signature before sending.";
-    const dropped = await manager.processTranscription(
-      "um please add my sig before sending",
+    //    and normal self-corrections / stutters that drop an earlier trigger are kept.
+    nextReply = "Send it to my work email.";
+    const selfCorrected = await manager.processTranscription(
+      "send it to my email uh i mean my work email",
       "local-parakeet"
     );
-    assert.equal(dropped, "um please add my sig before sending");
+    assert.equal(selfCorrected, "Send it to my work email.");
     assert.equal(localCalls.length, 2);
-    assert.ok(localCalls[1].systemPrompt.includes("my sig"));
+    assert.ok(localCalls[1].systemPrompt.includes("my email"));
+    assert.ok(localCalls[1].systemPrompt.includes("my work email"));
     assert.ok(!localCalls[1].systemPrompt.includes("Review this PR"));
+
+    nextReply = "Add my sig at the end.";
+    const destuttered = await manager.processTranscription(
+      "add my sig my sig at the end",
+      "local-parakeet"
+    );
+    assert.equal(destuttered, "Add my sig at the end.");
 
     // 4. Embedded trigger preserved by cleanup keeps the cleaned text.
     nextReply = "Please add my sig before sending.";
@@ -119,7 +129,7 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
     );
     assert.equal(repaired, "Please run OpenWhispr review.");
 
-    // 6. Hallucinated ungrounded trigger falls back to raw transcript.
+    // 6. Hallucinated ungrounded trigger falls back to raw transcript AND surfaces a visible toast.
     nextReply = "It says you can search Review this PR or type in a URL.";
     const hallucinated = await manager.processTranscription(
       "it says you can search open or installed websites or type in a URL",
@@ -129,15 +139,34 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
       hallucinated,
       "it says you can search open or installed websites or type in a URL"
     );
+    assert.equal(
+      manager._takePendingResultExtras().cleanupFailure?.messageKey,
+      "hooks.audioRecording.errorDescriptions.cleanupUnexpectedSnippet"
+    );
 
-    // 7. Custom cleanup prompt output is NOT silently discarded when it rewrites a trigger.
+    // 7. Custom cleanup prompt and per-app customStyle rules skip the snippet guard.
     useSettingsStore.setState({ customPrompts: { cleanup: "Summarize in 3 words." } });
-    nextReply = "Add signature now.";
+    nextReply = "Review this PR now.";
     const customRewritten = await manager.processTranscription(
       "um please add my sig before sending",
       "local-parakeet"
     );
-    assert.equal(customRewritten, "Add signature now.");
+    assert.equal(customRewritten, "Review this PR now.");
+
+    useSettingsStore.setState({ customPrompts: { cleanup: "" } });
+    const spanishManager = createManager({
+      consumeToneStyle: async () => ({
+        appCategory: "other",
+        customStyle: "Rewrite in Spanish.",
+        fromAppRule: true,
+      }),
+    });
+    nextReply = "Revisa este PR ahora.";
+    const spanishRewritten = await spanishManager.processTranscription(
+      "please add my sig before sending",
+      "local-parakeet"
+    );
+    assert.equal(spanishRewritten, "Revisa este PR ahora.");
   });
 
   await t.test(
@@ -179,7 +208,7 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
       assert.equal(toneCalls, 0);
 
       // Leaked dictionary run is rejected, keeps raw transcript, and sets localized cleanupFailure.
-      rawTranscript = "it says you can search open or installed websites or type in a URL";
+      rawTranscript = "it says you can search open or type in a URL";
       cloudReply = "It says you can search OpenWhispr, Parakeet, or type in a URL.";
       const leaked = await manager.processWithOpenWhisprCloud(new Blob(["audio"]));
       assert.equal(leaked.text, rawTranscript);
@@ -189,11 +218,15 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
         "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak"
       );
 
-      // Hallucinated ungrounded snippet trigger falls back to raw transcript.
+      // Hallucinated ungrounded snippet trigger falls back to raw transcript AND surfaces toast.
       cloudReply = "It says you can search Review this PR or type in a URL.";
       const hallucinated = await manager.processWithOpenWhisprCloud(new Blob(["audio"]));
       assert.equal(hallucinated.text, rawTranscript);
       assert.equal(cloudCalls, 2);
+      assert.equal(
+        manager._takePendingResultExtras().cleanupFailure?.messageKey,
+        "hooks.audioRecording.errorDescriptions.cleanupUnexpectedSnippet"
+      );
     }
   );
 
@@ -212,7 +245,7 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
         sharedDictionaryHints: { space: [], workspace: [] },
       });
 
-      const raw = "it says you can search open or installed websites or type in a URL";
+      const raw = "it says you can search open or type in a URL";
       let completedResult = null;
       let cloudReasonCalls = 0;
       window.electronAPI.cloudReason = async () => {
@@ -270,7 +303,7 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
   );
 
   await t.test(
-    "runTranslationChain guards retained cleanup when shouldTranslate is false",
+    "runTranslationChain guards cleanup both when retained and before translation runs",
     async () => {
       useSettingsStore.setState({
         isSignedIn: true,
@@ -293,7 +326,7 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
 
       const manager = createManager();
       const raw = "it says you can search open or installed websites or type in a URL";
-      const result = await manager.runTranslationChain({
+      const retainedResult = await manager.runTranslationChain({
         text: raw,
         settings: useSettingsStore.getState(),
         agentName: "OpenWhispr",
@@ -305,7 +338,40 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
         },
         cleanup: { mode: "cloudReason" },
       });
-      assert.equal(result.text, raw);
+      assert.equal(retainedResult.text, raw);
+      assert.equal(
+        manager._takePendingResultExtras().cleanupFailure?.messageKey,
+        "hooks.audioRecording.errorDescriptions.cleanupUnexpectedSnippet"
+      );
+
+      // When translation DOES run, an ungrounded trigger invented during cleanup is rejected
+      // before translation sees it, so translation receives the raw transcript.
+      useSettingsStore.setState({ translationTargetLanguage: "es" });
+      const translatedInputs = [];
+      const translateManager = createManager({
+        processWithReasoningModel: async (input) => {
+          translatedInputs.push(input);
+          return "Dice que puedes buscar sitios web.";
+        },
+      });
+      const translatedResult = await translateManager.runTranslationChain({
+        text: raw,
+        settings: useSettingsStore.getState(),
+        agentName: "OpenWhispr",
+        route: {
+          cleanupReachable: true,
+          cleanupConfig: { language: "en" },
+          model: "translate-model",
+          config: { systemPrompt: "Translate" },
+        },
+        cleanup: { mode: "cloudReason" },
+      });
+      assert.deepEqual(translatedInputs, [raw]);
+      assert.equal(translatedResult.text, "Dice que puedes buscar sitios web.");
+      assert.equal(
+        translateManager._takePendingResultExtras().cleanupFailure?.messageKey,
+        "hooks.audioRecording.errorDescriptions.cleanupUnexpectedSnippet"
+      );
     }
   );
 

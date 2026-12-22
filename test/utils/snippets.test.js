@@ -7,7 +7,7 @@ const {
   standaloneSnippetTrigger,
   matchedSnippetTriggers,
   hasPlausibleLexicalMatch,
-  preservesOrGroundsSnippetExpansions,
+  hasOnlyGroundedSnippetExpansions,
   getCleanupValidationDictionaryLists,
   getDictionaryHintWords,
   getDictionaryHintTiers,
@@ -629,6 +629,8 @@ test("hasPlausibleLexicalMatch distinguishes STT spelling repairs from unrelated
   assert.equal(hasPlausibleLexicalMatch("we use c++ here", "C++"), true);
   assert.equal(hasPlausibleLexicalMatch("we write c plus plus and c sharp", "C++"), true);
   assert.equal(hasPlausibleLexicalMatch("we write c plus plus and c sharp", "C#"), true);
+  assert.equal(hasPlausibleLexicalMatch("a sharp knife", "C#"), false);
+  assert.equal(hasPlausibleLexicalMatch("a plus plus b", "C++"), false);
   assert.equal(hasPlausibleLexicalMatch("send to email@alice.com", "@alice"), false);
   assert.equal(
     hasPlausibleLexicalMatch("visit https://x.com/code-quality", "/code-quality"),
@@ -636,10 +638,11 @@ test("hasPlausibleLexicalMatch distinguishes STT spelling repairs from unrelated
   );
   assert.equal(hasPlausibleLexicalMatch("STRAẞE", "Straße"), true);
 
-  // Non-Latin scripts keep dakuten/handakuten and Hangul syllable boundaries intact.
+  // Non-Latin scripts keep dakuten/handakuten, Hangul syllables, and Indic vowel signs intact.
   assert.equal(hasPlausibleLexicalMatch("ははが来ました", "ぱぱ"), false);
   assert.equal(hasPlausibleLexicalMatch("한국에 갔어요", "하"), false);
   assert.equal(hasPlausibleLexicalMatch("한국", "한군"), false);
+  assert.equal(hasPlausibleLexicalMatch("कमल खिल रहा है", "कमाल"), false);
 });
 
 test("matchedSnippetTriggers returns distinct matched triggers in order", () => {
@@ -654,18 +657,20 @@ test("matchedSnippetTriggers returns distinct matched triggers in order", () => 
   );
 });
 
-test("preservesOrGroundsSnippetExpansions protects spoken triggers and blocks hallucinated ones", () => {
+test("hasOnlyGroundedSnippetExpansions allows dropped false starts/stutters and blocks hallucinated triggers", () => {
   const snippets = [
     { trigger: "Review this PR", replacement: "Using subagents critically review this PR." },
     { trigger: "Post a PR approval message", replacement: "Post an approval message." },
     { trigger: "OpenWhispr review", replacement: "Run OpenWhispr review." },
     { trigger: "my sig", replacement: "Best, Chad" },
+    { trigger: "my email", replacement: "a@home.com" },
+    { trigger: "my work email", replacement: "a@work.com" },
     { trigger: "İmza", replacement: "Best regards,\nUmut" },
   ];
 
   // Unrelated text with no triggers passes.
   assert.equal(
-    preservesOrGroundsSnippetExpansions(
+    hasOnlyGroundedSnippetExpansions(
       "search open or installed websites",
       "Search open or installed websites.",
       snippets
@@ -675,7 +680,7 @@ test("preservesOrGroundsSnippetExpansions protects spoken triggers and blocks ha
 
   // Spoken trigger preserved passes.
   assert.equal(
-    preservesOrGroundsSnippetExpansions(
+    hasOnlyGroundedSnippetExpansions(
       "um please add my sig before sending",
       "Please add my sig before sending.",
       snippets
@@ -683,35 +688,41 @@ test("preservesOrGroundsSnippetExpansions protects spoken triggers and blocks ha
     true
   );
 
-  // Spoken trigger dropped or rewritten fails.
+  // Self-corrections and stutters that drop an earlier spoken trigger pass.
   assert.equal(
-    preservesOrGroundsSnippetExpansions(
+    hasOnlyGroundedSnippetExpansions(
+      "send it to my email uh i mean my work email",
+      "Send it to my work email.",
+      snippets
+    ),
+    true
+  );
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "add my sig my sig at the end",
+      "Add my sig at the end.",
+      snippets
+    ),
+    true
+  );
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
       "um please add my sig before sending",
       "Please add my signature before sending.",
       snippets
     ),
-    false
-  );
-
-  // Spoken triggers reordered fails.
-  assert.equal(
-    preservesOrGroundsSnippetExpansions(
-      "add my sig then review this pr",
-      "Add Review this PR then my sig.",
-      snippets
-    ),
-    false
+    true
   );
 
   // Duplicated trigger invented from a single spoken trigger fails.
   assert.equal(
-    preservesOrGroundsSnippetExpansions("add my sig", "Add my sig and my sig.", snippets),
+    hasOnlyGroundedSnippetExpansions("add my sig", "Add my sig and my sig.", snippets),
     false
   );
 
   // Grounded STT spelling repair is allowed so the snippet still expands.
   assert.equal(
-    preservesOrGroundsSnippetExpansions(
+    hasOnlyGroundedSnippetExpansions(
       "please run open whisper review",
       "Please run OpenWhispr review.",
       snippets
@@ -721,7 +732,7 @@ test("preservesOrGroundsSnippetExpansions protects spoken triggers and blocks ha
 
   // One misheard phrase cannot ground repeated hallucinated copies.
   assert.equal(
-    preservesOrGroundsSnippetExpansions(
+    hasOnlyGroundedSnippetExpansions(
       "please run open whisper review",
       "Please run OpenWhispr review. OpenWhispr review.",
       snippets
@@ -731,7 +742,7 @@ test("preservesOrGroundsSnippetExpansions protects spoken triggers and blocks ha
 
   // Words on opposite sides of a masked trigger cannot glue together to ground a hallucination.
   assert.equal(
-    preservesOrGroundsSnippetExpansions(
+    hasOnlyGroundedSnippetExpansions(
       "please open my sig whisper",
       "Please open my sig OpenWhispr.",
       [
@@ -744,7 +755,7 @@ test("preservesOrGroundsSnippetExpansions protects spoken triggers and blocks ha
 
   // Overlapping shorter + longer trigger allows legitimate STT repair to upgrade.
   assert.equal(
-    preservesOrGroundsSnippetExpansions(
+    hasOnlyGroundedSnippetExpansions(
       "please run open whisper review",
       "Please run OpenWhispr review.",
       [
@@ -757,7 +768,7 @@ test("preservesOrGroundsSnippetExpansions protects spoken triggers and blocks ha
 
   // Hallucinated triggers from unrelated speech fail.
   assert.equal(
-    preservesOrGroundsSnippetExpansions(
+    hasOnlyGroundedSnippetExpansions(
       "it says you can search open or installed websites or type in a URL",
       "It says you can search OpenWhispr, Review this PR, Post a PR approval message, or type in a URL.",
       snippets
@@ -767,20 +778,20 @@ test("preservesOrGroundsSnippetExpansions protects spoken triggers and blocks ha
 
   // Unrelated longer Turkish word cannot ground shorter trigger.
   assert.equal(
-    preservesOrGroundsSnippetExpansions("um so imzalar are ready", "Imza is ready.", snippets),
+    hasOnlyGroundedSnippetExpansions("um so imzalar are ready", "Imza is ready.", snippets),
     false
   );
 
   // CJK/Hangul: single occurrence cannot ground duplicated copies, while out-of-order
   // distinct spoken terms both ground cleanly.
   assert.equal(
-    preservesOrGroundsSnippetExpansions("東京で会いましょう", "東京、東京 で会いましょう", [
+    hasOnlyGroundedSnippetExpansions("東京で会いましょう", "東京、東京 で会いましょう", [
       { trigger: "東京", replacement: "TOKYO_EXP" },
     ]),
     false
   );
   assert.equal(
-    preservesOrGroundsSnippetExpansions("서울에서 부산으로 갑니다", "부산, 서울 갑니다", [
+    hasOnlyGroundedSnippetExpansions("서울에서 부산으로 갑니다", "부산, 서울 갑니다", [
       { trigger: "서울", replacement: "S" },
       { trigger: "부산", replacement: "B" },
     ]),
@@ -790,14 +801,14 @@ test("preservesOrGroundsSnippetExpansions protects spoken triggers and blocks ha
   // Trigger upgrade must be strictly longer (no same-word-count swaps) and consume
   // surrounding words so they cannot ground an extra hallucinated trigger.
   assert.equal(
-    preservesOrGroundsSnippetExpansions("papa", "papá", [
+    hasOnlyGroundedSnippetExpansions("papa", "papá", [
       { trigger: "papa", replacement: "POTATO" },
       { trigger: "papá", replacement: "DAD" },
     ]),
     false
   );
   assert.equal(
-    preservesOrGroundsSnippetExpansions(
+    hasOnlyGroundedSnippetExpansions(
       "please do open whisper review today",
       "Please do OpenWhispr review and OpenWhispr today",
       [
@@ -809,7 +820,7 @@ test("preservesOrGroundsSnippetExpansions protects spoken triggers and blocks ha
     false
   );
   assert.equal(
-    preservesOrGroundsSnippetExpansions(
+    hasOnlyGroundedSnippetExpansions(
       "review open whisper then sign off",
       "review OpenWhispr then OpenWhispr then sign off",
       [

@@ -1288,6 +1288,7 @@
         "cleanupTruncated": "O modelo de IA ficou sem espaço antes de terminar a limpeza do seu ditado.",
         "cleanupDuplicated": "A limpeza por IA repetiu a transcrição. O texto original foi mantido.",
         "cleanupDictionaryLeak": "A limpeza por IA inseriu termos não relacionados do dicionário. O texto original foi mantido.",
+        "cleanupUnexpectedSnippet": "A limpeza por IA inseriu um gatilho de snippet não falado. O texto original foi mantido.",
         "cleanupEmptyReply": "O modelo de IA devolveu uma resposta vazia em vez do ditado limpo.",
         "micPermissionDenied": "Conceda permissão de microfone nas configurações do sistema e tente novamente.",
         "micNotFound": "Nenhum microfone foi detectado. Conecte um microfone e tente novamente.",

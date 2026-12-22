@@ -8,7 +8,8 @@ import {
 
 const cleanupLabel =
   /^(?:Cleaned transcript:|\*\*Cleaned transcript:\*\*|\*\*Cleaned transcript\*\*:)$/i;
-const LIST_SEPARATOR_GAP = /^[\s*"'“”‘’`[\]()]*[,、，،;][\s*"'“”‘’`[\]()]*$/u;
+const LIST_SEPARATOR_GAP =
+  /^(?:[\s*"'“”‘’`[\]()]*[,、，،;][\s*"'“”‘’`[\]()]*|[\t ]*\r?\n[\s*\-•"'“”‘’`[\]()]*(?:\d+[.)]\s*)?)$/u;
 const DEFAULT_INTERNAL_TOKEN_GAP = /^[\s\-/'’]*$/u;
 const LEADING_TOKEN_SIGIL = /^[@/#$]$/;
 const TRAILING_TOKEN_SIGILS = /^[+#]+/;
@@ -78,12 +79,143 @@ function normalizeInternalGap(gap: string): string {
   return gap.replace(/\s+/gu, " ").trim();
 }
 
+// Checks whether the anchor-aligned output slice containing a dictionary run
+// actually added words/content compared to the replaced spoken span in rawText.
+// Legitimate 1-for-1 phonetic or verbalized repairs of adjacent dictionary terms
+// ("ana beyorn cheedy" -> "Anna, Björn, Chidi", "q three, q four" -> "Q3, Q4",
+// "node dot js, next dot js" -> "Node.js, Next.js") do not grow the span, while
+// prompt-copy leaks inject net-new words/characters.
+function hasGrowthAroundRun(
+  rawTokens: readonly IndexedToken[],
+  outTokens: readonly IndexedToken[],
+  runStart: number,
+  runEnd: number
+): boolean {
+  const findNearestBigram = (
+    tokA: string,
+    tokB: string,
+    minIdx: number,
+    maxIdx: number,
+    targetIdx: number
+  ): number => {
+    let best = -1;
+    let bestDist = Infinity;
+    const limit = Math.min(maxIdx, rawTokens.length - 2);
+    for (let i = Math.max(0, minIdx); i <= limit; i++) {
+      if (rawTokens[i].token === tokA && rawTokens[i + 1].token === tokB) {
+        const dist = Math.abs(i - targetIdx);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = i;
+        }
+      }
+    }
+    return best;
+  };
+
+  const findNearestToken = (
+    tok: string,
+    minIdx: number,
+    maxIdx: number,
+    targetIdx: number
+  ): number => {
+    let best = -1;
+    let bestDist = Infinity;
+    const limit = Math.min(maxIdx, rawTokens.length - 1);
+    for (let i = Math.max(0, minIdx); i <= limit; i++) {
+      if (rawTokens[i].token === tok) {
+        const dist = Math.abs(i - targetIdx);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = i;
+        }
+      }
+    }
+    return best;
+  };
+
+  // Locate nearest left anchor in rawTokens before runStart.
+  let outSpanStart = 0;
+  let rawSpanStart = 0;
+  if (runStart > 0 && rawTokens.length > 0) {
+    const leftLimit = Math.max(0, runStart - 12);
+    for (let l = runStart - 1; l >= leftLimit; l--) {
+      if (l > 0) {
+        const bi = findNearestBigram(
+          outTokens[l - 1].token,
+          outTokens[l].token,
+          0,
+          rawTokens.length - 2,
+          l - 1
+        );
+        if (bi !== -1) {
+          outSpanStart = l + 1;
+          rawSpanStart = bi + 2;
+          break;
+        }
+      }
+      const single = findNearestToken(outTokens[l].token, 0, rawTokens.length - 1, l);
+      if (single !== -1) {
+        outSpanStart = l + 1;
+        rawSpanStart = single + 1;
+        break;
+      }
+    }
+  }
+
+  // Locate nearest right anchor in rawTokens at or after rawSpanStart.
+  let outSpanEnd = outTokens.length;
+  let rawSpanEnd = rawTokens.length;
+  if (runEnd < outTokens.length && rawSpanStart < rawTokens.length) {
+    const rightLimit = Math.min(outTokens.length - 1, runEnd + 11);
+    const expectedRawEnd = rawSpanStart + (runEnd - outSpanStart);
+    for (let r = runEnd; r <= rightLimit; r++) {
+      if (r + 1 < outTokens.length) {
+        const bi = findNearestBigram(
+          outTokens[r].token,
+          outTokens[r + 1].token,
+          rawSpanStart,
+          rawTokens.length - 2,
+          expectedRawEnd
+        );
+        if (bi !== -1) {
+          outSpanEnd = r;
+          rawSpanEnd = bi;
+          break;
+        }
+      }
+      const single = findNearestToken(
+        outTokens[r].token,
+        rawSpanStart,
+        rawTokens.length - 1,
+        expectedRawEnd
+      );
+      if (single !== -1) {
+        outSpanEnd = r;
+        rawSpanEnd = single;
+        break;
+      }
+    }
+  }
+
+  const outCount = Math.max(0, outSpanEnd - outSpanStart);
+  const rawCount = Math.max(0, rawSpanEnd - rawSpanStart);
+  let outChars = 0;
+  for (let i = outSpanStart; i < outSpanEnd; i++) outChars += outTokens[i].token.length;
+  let rawChars = 0;
+  for (let i = rawSpanStart; i < rawSpanEnd; i++) rawChars += rawTokens[i].token.length;
+
+  return (
+    outCount >= rawCount + 2 ||
+    (outCount > rawCount && (outChars >= rawChars + 6 || outChars >= Math.ceil(rawChars * 2))) ||
+    (outChars >= rawChars + 12 && outChars >= Math.ceil(rawChars * 1.5))
+  );
+}
+
 // Rejects prompt-copy hallucinations where the cleanup model copies a
-// consecutive list-separated run of >=2 dictionary entries in prompt order
-// and at least 2 copied entries have no plausible match in the raw transcript.
-// Requiring >=2 ungrounded entries prevents false positives when a user
-// legitimately lists consecutive dictionary terms and cleanup repairs one
-// phonetic/acronym STT error (e.g. "gcb, aws, azure" -> "GCP, AWS, Azure").
+// consecutive list-separated run of >=2 dictionary entries in prompt order,
+// at least 2 copied entries have no plausible match in the raw transcript, and
+// the aligned span actually grew beyond the spoken words it replaced.
 function containsUngroundedDictionaryRun(
   rawText: string,
   output: string,
@@ -94,6 +226,7 @@ function containsUngroundedDictionaryRun(
   if (outTokens.length < 2) return false;
 
   let rawMatcher: LexicalMatcher | null = null;
+  let rawTokensCache: IndexedToken[] | null = null;
   const groundedCache = new Map<string, boolean>();
   const isGrounded = (entry: string): boolean => {
     const cached = groundedCache.get(entry);
@@ -136,12 +269,20 @@ function containsUngroundedDictionaryRun(
     }
     if (entries.length < 2) continue;
 
-    const byFirstToken = new Map<string, number[]>();
+    // Index entries by their exact normalized token sequence (capped at 12
+    // tokens) so lookup at each output position is bounded O(maxKeyLen) even
+    // for pathological dictionaries sharing common prefixes.
+    const MAX_INDEX_KEY_TOKENS = 12;
+    const entriesByKey = new Map<string, number[]>();
+    let maxKeyLen = 1;
     for (let i = 0; i < entries.length - 1; i++) {
-      const first = entries[i].tokens[0];
-      const bucket = byFirstToken.get(first);
+      const toks = entries[i].tokens;
+      const keyLen = Math.min(toks.length, MAX_INDEX_KEY_TOKENS);
+      if (keyLen > maxKeyLen) maxKeyLen = keyLen;
+      const key = keyLen === 1 ? toks[0] : toks.slice(0, keyLen).join("\0");
+      const bucket = entriesByKey.get(key);
       if (bucket) bucket.push(i);
-      else byFirstToken.set(first, [i]);
+      else entriesByKey.set(key, [i]);
     }
 
     const matchesAt = (
@@ -167,38 +308,50 @@ function containsUngroundedDictionaryRun(
 
     const visitedStart = new Set<string>();
     for (let pos = 0; pos < outTokens.length; pos++) {
-      const candidates = byFirstToken.get(outTokens[pos].token);
-      if (!candidates) continue;
-      for (const startEntry of candidates) {
-        const key = `${pos}:${startEntry}`;
-        if (visitedStart.has(key)) continue;
-        if (!matchesAt(pos, entries[startEntry])) continue;
+      const limit = Math.min(maxKeyLen, outTokens.length - pos);
+      let lookupKey = "";
+      for (let len = 1; len <= limit; len++) {
+        lookupKey =
+          len === 1 ? outTokens[pos].token : `${lookupKey}\0${outTokens[pos + len - 1].token}`;
+        const candidates = entriesByKey.get(lookupKey);
+        if (!candidates) continue;
+        for (const startEntry of candidates) {
+          const key = `${pos}:${startEntry}`;
+          if (visitedStart.has(key)) continue;
+          if (!matchesAt(pos, entries[startEntry])) continue;
 
-        let cursor = pos + entries[startEntry].tokens.length;
-        let endEntry = startEntry;
-        const matchedPositions: Array<[number, number]> = [[pos, startEntry]];
-        while (endEntry + 1 < entries.length) {
-          const next = entries[endEntry + 1];
-          if (cursor >= outTokens.length) break;
-          let gap = output.slice(outTokens[cursor - 1].end, outTokens[cursor].start);
-          const trailingPunct = entries[endEntry].trailingPunct;
-          if (trailingPunct && gap.startsWith(trailingPunct)) {
-            gap = gap.slice(trailingPunct.length);
+          let cursor = pos + entries[startEntry].tokens.length;
+          let endEntry = startEntry;
+          const matchedPositions: Array<[number, number]> = [[pos, startEntry]];
+          while (endEntry + 1 < entries.length) {
+            const next = entries[endEntry + 1];
+            if (cursor >= outTokens.length) break;
+            let gap = output.slice(outTokens[cursor - 1].end, outTokens[cursor].start);
+            const trailingPunct = entries[endEntry].trailingPunct;
+            if (trailingPunct && gap.startsWith(trailingPunct)) {
+              gap = gap.slice(trailingPunct.length);
+            }
+            if (!LIST_SEPARATOR_GAP.test(gap)) break;
+            if (!matchesAt(cursor, next)) break;
+            matchedPositions.push([cursor, endEntry + 1]);
+            cursor += next.tokens.length;
+            endEntry++;
           }
-          if (!LIST_SEPARATOR_GAP.test(gap)) break;
-          if (!matchesAt(cursor, next)) break;
-          matchedPositions.push([cursor, endEntry + 1]);
-          cursor += next.tokens.length;
-          endEntry++;
-        }
 
-        if (endEntry > startEntry) {
-          for (const [mPos, mEntry] of matchedPositions) visitedStart.add(`${mPos}:${mEntry}`);
-          let ungroundedCount = 0;
-          for (let e = startEntry; e <= endEntry; e++) {
-            if (!isGrounded(entries[e].raw)) {
-              ungroundedCount++;
-              if (ungroundedCount >= 2) return true;
+          if (endEntry > startEntry) {
+            for (const [mPos, mEntry] of matchedPositions) visitedStart.add(`${mPos}:${mEntry}`);
+            let ungroundedCount = 0;
+            for (let e = startEntry; e <= endEntry; e++) {
+              if (!isGrounded(entries[e].raw)) {
+                ungroundedCount++;
+                if (ungroundedCount >= 2) break;
+              }
+            }
+            if (ungroundedCount >= 2) {
+              rawTokensCache ??= indexedTokens(rawText);
+              if (hasGrowthAroundRun(rawTokensCache, outTokens, pos, cursor)) {
+                return true;
+              }
             }
           }
         }

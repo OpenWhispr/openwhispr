@@ -187,8 +187,8 @@ test("cleanup rejects mid-sentence dictionary prompt-copy leaks", async () => {
   assert.throws(
     () =>
       assertValidCleanupOutput(
-        raw,
-        "But we need to think about this because it doesn't make sense that the app is selected, but it says you can search OpenWhispr, Parakeet, or type in a URL.",
+        "It says you can search open or type in a URL.",
+        "It says you can search OpenWhispr, Parakeet, or type in a URL.",
         { dictionaryLists: [["OpenWhispr", "Parakeet", "Electron"]] }
       ),
     {
@@ -197,33 +197,58 @@ test("cleanup rejects mid-sentence dictionary prompt-copy leaks", async () => {
     }
   );
 
-  // Shared team dictionary JSON-formatted leak and curly-quoted / semicolon / CJK / symbol-suffixed leaks.
-  for (const [leakedOutput, list] of [
-    ['We should deploy this to ["GCP","SOTA","SOC2"] soon.', ["GCP", "SOTA", "SOC2", "Orukeet"]],
-    ["We should check “OpenWhispr”, “Parakeet” soon.", ["OpenWhispr", "Parakeet"]],
-    ["We should check OpenWhispr; Parakeet soon.", ["OpenWhispr", "Parakeet"]],
-    ["We should check C++, C# soon.", ["C++", "C#"]],
-    ["We should check C++, Rust soon.", ["C++", "Rust"]],
-    ["We should check @alice, @bob soon.", ["@alice", "@bob"]],
-    ["We should check #general, #random soon.", ["#general", "#random"]],
-    ["We should check /review, /ship soon.", ["/review", "/ship"]],
-    ["We should check $NVDA, $AAPL soon.", ["$NVDA", "$AAPL"]],
-    ["We should check Dr. Smith, Mr. Jones soon.", ["Dr. Smith", "Mr. Jones"]],
-    ["We should check AT&T, R&D soon.", ["AT&T", "R&D"]],
-    ["We should check U.S.A., U.K. soon.", ["U.S.A.", "U.K."]],
-    ["We should check foo–bar, baz–qux soon.", ["foo–bar", "baz–qux"]],
-    ["We should check **Kubernetes**, **PostgreSQL** soon.", ["Kubernetes", "PostgreSQL"]],
-    ["我们应该检查超微、英伟达显卡。", ["超微", "英伟达"]],
+  // Shared team dictionary JSON-formatted leak, curly-quoted, semicolon, newline/bullet, CJK, and symbol leaks.
+  for (const [leakedRaw, leakedOutput, list] of [
+    [
+      "we should deploy this soon",
+      'We should deploy this to ["GCP","SOTA","SOC2"] soon.',
+      ["GCP", "SOTA", "SOC2", "Orukeet"],
+    ],
+    [
+      "we should check it soon",
+      "We should check “OpenWhispr”, “Parakeet” soon.",
+      ["OpenWhispr", "Parakeet"],
+    ],
+    [
+      "we should check it soon",
+      "We should check OpenWhispr; Parakeet soon.",
+      ["OpenWhispr", "Parakeet"],
+    ],
+    [
+      "we should check it soon",
+      "We should check\nOpenWhispr\nParakeet\nElectron\nsoon.",
+      ["OpenWhispr", "Parakeet", "Electron"],
+    ],
+    [
+      "we should check it soon",
+      "We should check\n- OpenWhispr\n- Parakeet\n- Electron\nsoon.",
+      ["OpenWhispr", "Parakeet", "Electron"],
+    ],
+    ["we should check it soon", "We should check C++, C#, Rust soon.", ["C++", "C#", "Rust"]],
+    ["we should check it soon", "We should check @alice, @bob soon.", ["@alice", "@bob"]],
+    ["we should check it soon", "We should check #general, #random soon.", ["#general", "#random"]],
+    ["we should check it soon", "We should check /review, /ship soon.", ["/review", "/ship"]],
+    ["we should check it soon", "We should check $NVDA, $AAPL soon.", ["$NVDA", "$AAPL"]],
+    [
+      "we should check it soon",
+      "We should check Dr. Smith, Mr. Jones soon.",
+      ["Dr. Smith", "Mr. Jones"],
+    ],
+    ["we should check it soon", "We should check AT&T, R&D soon.", ["AT&T", "R&D"]],
+    ["we should check it soon", "We should check U.S.A., U.K. soon.", ["U.S.A.", "U.K."]],
+    ["we should check it soon", "We should check foo–bar, baz–qux soon.", ["foo–bar", "baz–qux"]],
+    [
+      "we should check it soon",
+      "We should check **Kubernetes**, **PostgreSQL** soon.",
+      ["Kubernetes", "PostgreSQL"],
+    ],
+    ["我们应该检查一下。", "我们应该检查超微、英伟达、特斯拉显卡。", ["超微", "英伟达", "特斯拉"]],
   ]) {
     assert.throws(
       () =>
-        assertValidCleanupOutput(
-          "we should deploy this to our cloud environment soon",
-          leakedOutput,
-          {
-            dictionaryLists: [list],
-          }
-        ),
+        assertValidCleanupOutput(leakedRaw, leakedOutput, {
+          dictionaryLists: [list],
+        }),
       {
         code: "CLEANUP_OUTPUT_INVALID",
         messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
@@ -251,6 +276,22 @@ test("cleanup allows legitimate consecutive dictionary terms, phonetic repairs, 
       "open whisper is fast and parakeet runs locally",
       "OpenWhispr is fast. Parakeet runs locally.",
       ["OpenWhispr", "Parakeet"],
+    ],
+    // Multiple adjacent 1-for-1 phonetic / verbalized dictionary repairs must NEVER be rejected.
+    [
+      "please invite ana beyorn cheedy and dimitry to the meeting",
+      "Please invite Anna, Björn, Chidi, and Dmitri to the meeting.",
+      ["Anna", "Björn", "Chidi", "Dmitri"],
+    ],
+    [
+      "we should compare q three, q four results",
+      "We should compare Q3, Q4 results.",
+      ["Q3", "Q4"],
+    ],
+    [
+      "we use node dot js, next dot js in production",
+      "We use Node.js, Next.js in production.",
+      ["Node.js", "Next.js"],
     ],
     // Single phonetic/acronym/CJK-homophone STT repair inside a consecutive dictionary list.
     [
@@ -284,7 +325,7 @@ test("cleanup allows legitimate consecutive dictionary terms, phonetic repairs, 
     );
   }
 
-  // Performance regression guard: 2,000-word dictation with 200 consecutive grounded terms must stay fast.
+  // Performance regression guards: long grounded lists AND pathological shared-prefix dictionaries.
   const dict200 = Array.from({ length: 200 }, (_, i) => `CustomTerm${String(i).padStart(3, "0")}`);
   const filler = Array.from({ length: 1800 }, (_, i) => `word${i}`).join(" ");
   const longRaw = `${filler} ${dict200.join(", ")}`;
@@ -294,4 +335,17 @@ test("cleanup allows legitimate consecutive dictionary terms, phonetic repairs, 
     assertValidCleanupOutput(longRaw, longOutput, { dictionaryLists: [dict200] })
   );
   assert.ok(performance.now() - startMs < 500, "validation must stay linear on long inputs");
+
+  const pathologicalDict = Array.from({ length: 5000 }, (_, i) => `a b ${i}`);
+  const repeatedPrefix = Array.from({ length: 500 }, (_, i) => `a b item${i}`).join(" ");
+  const pathStartMs = performance.now();
+  assert.doesNotThrow(() =>
+    assertValidCleanupOutput(repeatedPrefix, repeatedPrefix, {
+      dictionaryLists: [pathologicalDict],
+    })
+  );
+  assert.ok(
+    performance.now() - pathStartMs < 500,
+    "validation must stay fast on pathological shared-prefix dictionaries"
+  );
 });

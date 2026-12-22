@@ -559,7 +559,7 @@ test("cleanup validates completed provider output using the request's prompt set
       snippets: [{ trigger: "Review this PR", replacement: "Critically review this PR." }],
       sharedDictionaryHints: { space: ["GCP", "SOTA", "SOC2"], workspace: [] },
     });
-    const raw = "it says you can search open or installed websites or type in a URL";
+    const raw = "it says you can search open or type in a URL";
     const leakedPersonal =
       "It says you can search OpenWhispr, Parakeet, Electron, or type in a URL.";
     const leakedShared = "It says you can search GCP, SOTA, SOC2, or type in a URL.";
@@ -579,23 +579,18 @@ test("cleanup validates completed provider output using the request's prompt set
         messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
       }
     );
-    // Per-app customStyle still layers onto built-in cleanup, so dictionary-leak validation stays active.
-    await assert.rejects(
-      service.processText(raw, "openwhispr-text-edit-2b-v1-q4_k_m", null, {
+    // Per-app customStyle keeps custom-output semantics (exempt from standard cleanup validation).
+    assert.equal(
+      await service.processText(raw, "openwhispr-text-edit-2b-v1-q4_k_m", null, {
         provider: "local",
         inferenceScope: "dictationCleanup",
         toneStyle: {
-          enabled: true,
-          tone: "direct",
-          structure: "sentences",
-          customStyle: "Keep it crisp.",
+          appCategory: "other",
+          customStyle: "Rewrite in Spanish.",
           fromAppRule: true,
         },
       }),
-      {
-        code: "CLEANUP_OUTPUT_INVALID",
-        messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
-      }
+      leakedPersonal
     );
     await assert.rejects(
       service.processText(raw, "", null, {

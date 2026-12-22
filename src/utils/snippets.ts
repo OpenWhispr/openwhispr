@@ -346,7 +346,7 @@ export function expandSnippets(
 
 export const SHARED_WORD_SEGMENTER = new Intl.Segmenter("und", { granularity: "word" });
 const CJK_OR_HANGUL_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
-const LATIN_WITH_MARKS_RE = /[\p{Script=Latin}\p{M}]+/gu;
+const LATIN_WITH_MARKS_RE = /\p{Script=Latin}\p{M}*/gu;
 const COMBINING_MARKS_RE = /\p{M}+/gu;
 const LEADING_SIGIL_RE = /^([@/#$])/;
 const TRAILING_SIGIL_RE = /([+#]+)$/;
@@ -486,7 +486,11 @@ export function createLexicalMatcher(sourceText: string): LexicalMatcher {
     for (let i = start; i < end; i++) compactConsumed[i] = 1;
   };
 
-  const findAndOptionallyConsume = (targetPhrase: string, markConsumed: boolean): boolean => {
+  const findAndOptionallyConsume = (
+    targetPhrase: string,
+    markConsumed: boolean,
+    allowFuzzyMatch = true
+  ): boolean => {
     const trimmed = targetPhrase.trim();
     if (!trimmed || !foldedSource) return false;
 
@@ -523,7 +527,7 @@ export function createLexicalMatcher(sourceText: string): LexicalMatcher {
       }
       const spokenForm = spokenSigilExpansion(trimmed);
       if (spokenForm) {
-        return findAndOptionallyConsume(spokenForm, markConsumed);
+        return findAndOptionallyConsume(spokenForm, markConsumed, false);
       }
       return false;
     }
@@ -555,6 +559,7 @@ export function createLexicalMatcher(sourceText: string): LexicalMatcher {
     );
     const fuzzyMinWindow = Math.max(1, targetWords.length - 1);
     const allowFuzzy =
+      allowFuzzyMatch &&
       !CJK_OR_HANGUL_RE.test(targetJoined) &&
       targetJoined.length >= 5 &&
       targetJoined.length <= MAX_FUZZY_TARGET_CHARS;
@@ -682,13 +687,14 @@ function findStrictWholeWordSubsequence(
 }
 
 /**
- * Like `preservesSnippetExpansions`, but allows cleanup to repair a misheard
- * trigger (e.g. "open whisper review" -> "OpenWhispr review") when the raw
- * transcript contains a plausible lexical near-match outside already-matched
- * triggers. Spoken triggers may never be dropped or reordered, and each
- * newly-introduced trigger must consume its own unmasked spoken span.
+ * Ensures cleanup never injects an unspoken snippet trigger while allowing
+ * normal dictation edits that drop false starts or stutters (e.g. "my email uh
+ * i mean my work email" -> "my work email", "my sig my sig" -> "my sig") or
+ * repair a misheard trigger (e.g. "open whisper review" -> "OpenWhispr review").
+ * Each newly-introduced trigger must consume its own unmasked spoken span
+ * outside already-matched triggers.
  */
-export function preservesOrGroundsSnippetExpansions(
+export function hasOnlyGroundedSnippetExpansions(
   spoken: string,
   rewritten: string,
   snippets?: Snippet[] | null
@@ -698,86 +704,102 @@ export function preservesOrGroundsSnippetExpansions(
 
   const original = collectSnippetMatches(spoken, matcher);
   const candidate = collectSnippetMatches(rewritten, matcher);
-  if (original.items.length === 0 && candidate.items.length === 0) return true;
+  if (candidate.items.length === 0) return true;
 
-  let originalIndex = 0;
-  const consumedOriginalIndexes = new Set<number>();
+  const usedOriginal = new Uint8Array(original.items.length);
+  const matchedCandidate = new Uint8Array(candidate.items.length);
   const upgradedExtraWords: Array<{
     originalIdx: number;
     leftExtra: string;
     rightExtra: string;
   }> = [];
-  const newlyIntroduced: string[] = [];
 
-  for (const item of candidate.items) {
-    if (
-      originalIndex < original.items.length &&
-      item.replacement === original.items[originalIndex].replacement
-    ) {
-      consumedOriginalIndexes.add(originalIndex);
-      originalIndex++;
-      continue;
-    }
-
-    // Allow a shorter matched trigger (e.g. "review") to upgrade to a strictly
-    // longer overlapping trigger (e.g. "OpenWhispr review") when the surrounding
-    // spoken context lexically grounds the full longer trigger.
-    const upgradeSubseq =
-      originalIndex < original.items.length
-        ? findStrictWholeWordSubsequence(item.match, original.items[originalIndex].match)
-        : null;
-    if (upgradeSubseq) {
-      const leftBound = originalIndex > 0 ? original.items[originalIndex - 1].end : 0;
-      const rightBound =
-        originalIndex + 1 < original.items.length
-          ? original.items[originalIndex + 1].start
-          : original.normalized.length;
-      const windowText = original.normalized.slice(leftBound, rightBound);
-      if (hasPlausibleLexicalMatch(windowText, item.match)) {
-        const leftExtra = upgradeSubseq.hWords.slice(0, upgradeSubseq.start).join(" ");
-        const rightExtra = upgradeSubseq.hWords
-          .slice(upgradeSubseq.start + upgradeSubseq.length)
-          .join(" ");
-        if (leftExtra || rightExtra) {
-          upgradedExtraWords.push({ originalIdx: originalIndex, leftExtra, rightExtra });
-        }
-        consumedOriginalIndexes.add(originalIndex);
-        originalIndex++;
-        continue;
+  // Pass 1: match candidate triggers against spoken triggers with the same
+  // replacement (preferring in-order matches so skipped false starts don't
+  // block later triggers, falling back to any unused occurrence).
+  let nextOriginalIdx = 0;
+  for (let c = 0; c < candidate.items.length; c++) {
+    const rep = candidate.items[c].replacement;
+    let foundIdx = -1;
+    for (let o = nextOriginalIdx; o < original.items.length; o++) {
+      if (!usedOriginal[o] && original.items[o].replacement === rep) {
+        foundIdx = o;
+        break;
       }
     }
-
-    newlyIntroduced.push(item.match);
+    if (foundIdx === -1) {
+      for (let o = 0; o < nextOriginalIdx; o++) {
+        if (!usedOriginal[o] && original.items[o].replacement === rep) {
+          foundIdx = o;
+          break;
+        }
+      }
+    }
+    if (foundIdx !== -1) {
+      usedOriginal[foundIdx] = 1;
+      matchedCandidate[c] = 1;
+      if (foundIdx >= nextOriginalIdx) nextOriginalIdx = foundIdx + 1;
+    }
   }
 
-  if (originalIndex < original.items.length) return false;
+  // Pass 2: allow an unused shorter spoken trigger (e.g. "review") to upgrade
+  // to a strictly longer overlapping trigger (e.g. "OpenWhispr review") when
+  // its surrounding spoken window lexically grounds the full longer trigger.
+  const newlyIntroduced: string[] = [];
+  for (let c = 0; c < candidate.items.length; c++) {
+    if (matchedCandidate[c]) continue;
+    const item = candidate.items[c];
+    let upgraded = false;
+    for (let o = 0; o < original.items.length; o++) {
+      if (usedOriginal[o]) continue;
+      const upgradeSubseq = findStrictWholeWordSubsequence(item.match, original.items[o].match);
+      if (!upgradeSubseq) continue;
+      const leftBound = o > 0 ? original.items[o - 1].end : 0;
+      const rightBound =
+        o + 1 < original.items.length ? original.items[o + 1].start : original.normalized.length;
+      const windowText = original.normalized.slice(leftBound, rightBound);
+      if (!hasPlausibleLexicalMatch(windowText, item.match)) continue;
+      const leftExtra = upgradeSubseq.hWords.slice(0, upgradeSubseq.start).join(" ");
+      const rightExtra = upgradeSubseq.hWords
+        .slice(upgradeSubseq.start + upgradeSubseq.length)
+        .join(" ");
+      if (leftExtra || rightExtra) {
+        upgradedExtraWords.push({ originalIdx: o, leftExtra, rightExtra });
+      }
+      usedOriginal[o] = 1;
+      matchedCandidate[c] = 1;
+      upgraded = true;
+      break;
+    }
+    if (!upgraded) newlyIntroduced.push(item.match);
+  }
+
   if (newlyIntroduced.length === 0) return true;
 
-  // Split `spoken` into isolated segments around consumed triggers so words on
-  // opposite sides of a removed trigger cannot concatenate, and consume each
-  // matched span so one misheard phrase cannot ground multiple copies.
+  // Mask out all original trigger spans so words on opposite sides cannot
+  // concatenate and a spoken trigger cannot ground a different replacement
+  // (e.g. "papa" -> "papá") or duplicate copy.
   const segmentMatchers: LexicalMatcher[] = [];
   const leftSegByOriginalIdx = new Map<number, LexicalMatcher>();
   const rightSegByOriginalIdx = new Map<number, LexicalMatcher>();
   let cursor = 0;
-  let prevConsumedIdx: number | null = null;
   for (let i = 0; i < original.items.length; i++) {
-    if (!consumedOriginalIndexes.has(i)) continue;
     const seg = original.normalized.slice(cursor, original.items[i].start);
     if (seg.trim()) {
       const segMatcher = createLexicalMatcher(seg);
       segmentMatchers.push(segMatcher);
       leftSegByOriginalIdx.set(i, segMatcher);
-      if (prevConsumedIdx !== null) rightSegByOriginalIdx.set(prevConsumedIdx, segMatcher);
+      if (i > 0) rightSegByOriginalIdx.set(i - 1, segMatcher);
     }
     cursor = original.items[i].end;
-    prevConsumedIdx = i;
   }
   const tail = original.normalized.slice(cursor);
   if (tail.trim()) {
     const tailMatcher = createLexicalMatcher(tail);
     segmentMatchers.push(tailMatcher);
-    if (prevConsumedIdx !== null) rightSegByOriginalIdx.set(prevConsumedIdx, tailMatcher);
+    if (original.items.length > 0) {
+      rightSegByOriginalIdx.set(original.items.length - 1, tailMatcher);
+    }
   }
 
   for (const { originalIdx, leftExtra, rightExtra } of upgradedExtraWords) {

@@ -1324,6 +1324,7 @@
         "cleanupTruncated": "Dem KI-Modell ging der Platz aus, bevor es dein Diktat fertig bereinigt hatte.",
         "cleanupDuplicated": "Die KI-Bereinigung hat das Transkript wiederholt. Der Originaltext wurde beibehalten.",
         "cleanupDictionaryLeak": "Die KI-Bereinigung hat unpassende Wörterbucheinträge eingefügt. Der Originaltext wurde beibehalten.",
+        "cleanupUnexpectedSnippet": "Die KI-Bereinigung hat einen nicht gesprochenen Snippet-Auslöser eingefügt. Der Originaltext wurde beibehalten.",
         "cleanupEmptyReply": "Das KI-Modell lieferte eine leere Antwort statt des bereinigten Diktats.",
         "micPermissionDenied": "Bitte erlauben Sie den Mikrofonzugriff in Ihren Systemeinstellungen und versuchen Sie es erneut.",
         "micNotFound": "Es wurde kein Mikrofon erkannt. Bitte schließen Sie ein Mikrofon an und versuchen Sie es erneut.",

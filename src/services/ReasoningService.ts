@@ -20,7 +20,6 @@ import {
   CLAIM_CHECK_NOTE,
   STEP_LIMIT_NOTE,
   hasEffectiveCustomCleanupPrompt,
-  hasSavedCustomCleanupPrompt,
   wrapCleanupTranscript,
 } from "../config/prompts";
 import { stripLeadingThinking, stripThinkingTags } from "../helpers/stripThinking.js";
@@ -643,7 +642,7 @@ class ReasoningService extends BaseReasoningService {
       config.inferenceScope === "dictationCleanup" &&
       !config.systemPrompt &&
       !config.requiresAgent &&
-      !hasSavedCustomCleanupPrompt(config, settings.customPrompts.cleanup);
+      !hasEffectiveCustomCleanupPrompt(config, settings.customPrompts.cleanup);
     const isImplicitCleanup =
       config.provider === undefined && config.baseUrl === undefined && config.lanUrl === undefined;
     const implicitProvider =

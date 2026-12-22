@@ -178,7 +178,7 @@ import { resolveDictationTranslationInference } from "./dictationTranslationInfe
 import {
   resolvePrompt,
   appendScreenContextSuffix,
-  hasSavedCustomCleanupPrompt,
+  hasEffectiveCustomCleanupPrompt,
 } from "../config/prompts";
 import {
   appRuleSttLanguages,
@@ -228,7 +228,8 @@ import {
   getDictionaryHintTiers,
   getEffectiveDictionaryWords,
   matchedSnippetTriggers,
-  preservesOrGroundsSnippetExpansions,
+  hasOnlyGroundedSnippetExpansions,
+  preservesSnippetExpansions,
   standaloneSnippetTrigger,
   getPersonalDictionaryWords,
   getKeytermDictionaryWords,
@@ -4079,7 +4080,6 @@ class AudioManager {
     const markScriptHandled = () => {
       scriptHandled = true;
     };
-    let cleanupUsedCustomPrompt = false;
     const runCleanup = async (currentText) => {
       if (cleanup.mode === "cloudReason") {
         const context = this.getEffectiveCleanupLanguageContext(
@@ -4092,7 +4092,7 @@ class AudioManager {
           settings.uiLanguage || "en",
           context
         );
-        cleanupUsedCustomPrompt = usesSavedPrompt;
+        const skipCustomCleanupGuards = usesSavedPrompt || Boolean(toneStyle?.customStyle?.trim());
         const cloudDictionary = buildCloudCleanupDictionary(settings, currentText);
         const reasonResult = await withSessionRefresh(async () => {
           throwIfRecordingCancelled(wasCancelled);
@@ -4114,33 +4114,37 @@ class AudioManager {
           }
           return res;
         });
-        if (!usesSavedPrompt && hasTextContent(reasonResult.text)) {
+        if (!reasonResult.success || !hasTextContent(reasonResult.text)) return null;
+        if (!usesSavedPrompt) {
           assertValidCleanupOutput(currentText, reasonResult.text, {
             dictionaryLists: cloudDictionaryValidationLists(
               cloudDictionary,
-              Boolean(context.cleanupScript)
+              skipCustomCleanupGuards || Boolean(context.cleanupScript)
             ),
           });
         }
-        if (context.cleanupScript && reasonResult.cleanupApplied === true) markScriptHandled();
-        return reasonResult.success && reasonResult.text ? reasonResult.text : null;
+        const finalized = this.finalizeCleanedTranscript(currentText, reasonResult.text, settings, {
+          skipSnippetGuard: skipCustomCleanupGuards,
+        });
+        if (
+          context.cleanupScript &&
+          reasonResult.cleanupApplied === true &&
+          finalized === reasonResult.text
+        ) {
+          markScriptHandled();
+        }
+        return finalized;
       }
       const cleanupModel = cleanup.model;
       if (cleanupModel) {
-        const matchedTriggers = matchedSnippetTriggers(currentText, settings?.snippets);
-        const modelConfig = {
-          ...route.cleanupConfig,
-          toneStyle,
-          ...(matchedTriggers.length > 0 ? { extraDictionaryWords: matchedTriggers } : {}),
-        };
-        cleanupUsedCustomPrompt = hasSavedCustomCleanupPrompt(
-          modelConfig,
-          settings.customPrompts?.cleanup
+        return this._runModelCleanup(
+          currentText,
+          cleanupModel,
+          agentName,
+          { ...route.cleanupConfig, toneStyle },
+          settings,
+          { wasCancelled, onScriptHandled: markScriptHandled }
         );
-        return this.processWithReasoningModel(currentText, cleanupModel, agentName, modelConfig, {
-          wasCancelled,
-          onScriptHandled: markScriptHandled,
-        });
       }
       return null;
     };
@@ -4188,16 +4192,6 @@ class AudioManager {
       });
       throwIfRecordingCancelled(wasCancelled);
       this.translationApplied = chainResult.translated;
-      if (chainResult.cleanupRetained && !chainResult.translated) {
-        const finalized = this.finalizeCleanedTranscript(text, chainResult.text, settings, {
-          skipSnippetGuard: cleanupUsedCustomPrompt,
-        });
-        return {
-          ...chainResult,
-          text: finalized,
-          scriptHandled: scriptHandled && finalized === chainResult.text,
-        };
-      }
       return { ...chainResult, scriptHandled: scriptHandled && chainResult.cleanupRetained };
     } catch (translateError) {
       throwIfRecordingCancelled(wasCancelled);
@@ -4263,15 +4257,56 @@ class AudioManager {
     if (!hasTextContent(cleanedText)) return rawText;
     if (
       !skipSnippetGuard &&
-      !preservesOrGroundsSnippetExpansions(rawText, cleanedText, settings?.snippets)
+      !hasOnlyGroundedSnippetExpansions(rawText, cleanedText, settings?.snippets)
     ) {
       logger.logReasoning("CLEANUP_SNIPPET_FALLBACK", {
         rawLength: rawText.length,
         cleanedLength: cleanedText.length,
       });
+      this.pendingCleanupFailure = {
+        message: "AI cleanup inserted an unspoken snippet trigger. Your original text was kept.",
+        messageKey: "hooks.audioRecording.errorDescriptions.cleanupUnexpectedSnippet",
+      };
       return rawText;
     }
     return cleanedText;
+  }
+
+  async _runModelCleanup(
+    rawText,
+    model,
+    agentName,
+    baseConfig,
+    settings,
+    { wasCancelled, onScriptHandled } = {}
+  ) {
+    let cleanupScriptHandled = false;
+    const matchedTriggers = matchedSnippetTriggers(rawText, settings?.snippets);
+    const cleanupModelConfig = {
+      ...baseConfig,
+      ...(matchedTriggers.length > 0 ? { extraDictionaryWords: matchedTriggers } : {}),
+    };
+    const reasoned = await this.processWithReasoningModel(
+      rawText,
+      model,
+      agentName,
+      cleanupModelConfig,
+      {
+        wasCancelled,
+        onScriptHandled: () => {
+          cleanupScriptHandled = true;
+        },
+      }
+    );
+    const skipSnippetGuard = hasEffectiveCustomCleanupPrompt(
+      cleanupModelConfig,
+      settings?.customPrompts?.cleanup
+    );
+    const finalized = this.finalizeCleanedTranscript(rawText, reasoned, settings, {
+      skipSnippetGuard,
+    });
+    if (cleanupScriptHandled && finalized === reasoned) onScriptHandled?.();
+    return finalized;
   }
 
   async processTranscription(text, source, wasCancelled = neverCancelled, options = {}) {
@@ -4387,9 +4422,7 @@ class AudioManager {
         this.pendingCleanupFailure = cleanupFailureFromError(error);
         return normalizedText;
       }
-      if (
-        !preservesOrGroundsSnippetExpansions(normalizedText, providerCleanedText, settings.snippets)
-      ) {
+      if (!preservesSnippetExpansions(normalizedText, providerCleanedText, settings.snippets)) {
         return normalizedText;
       }
       logger.logReasoning("PROVIDER_CLEANUP_USED", { source });
@@ -4551,7 +4584,7 @@ class AudioManager {
         });
 
         if (route.kind === "cleanup") {
-          const skipSnippetGuard = hasSavedCustomCleanupPrompt(
+          const skipSnippetGuard = hasEffectiveCustomCleanupPrompt(
             reasoningConfig,
             settings.customPrompts?.cleanup
           );
@@ -4938,11 +4971,13 @@ class AudioManager {
 
           // Cloud cleanup can return success with empty text; keep the raw transcription instead of wiping it.
           if (reasonResult.success && hasTextContent(reasonResult.text)) {
+            const skipCustomCleanupGuards =
+              usesSavedPrompt || Boolean(toneStyle?.customStyle?.trim());
             if (!usesSavedPrompt) {
               assertValidCleanupOutput(processedText, reasonResult.text, {
                 dictionaryLists: cloudDictionaryValidationLists(
                   cloudDictionary,
-                  Boolean(context.cleanupScript)
+                  skipCustomCleanupGuards || Boolean(context.cleanupScript)
                 ),
               });
             }
@@ -4950,7 +4985,7 @@ class AudioManager {
               processedText,
               reasonResult.text,
               effectiveSettings,
-              { skipSnippetGuard: usesSavedPrompt }
+              { skipSnippetGuard: skipCustomCleanupGuards }
             );
             scriptHandled =
               !!context.cleanupScript &&
@@ -4961,40 +4996,19 @@ class AudioManager {
         } else if (route.kind === "cleanup") {
           const effectiveModel = getEffectiveCleanupModel();
           if (effectiveModel) {
-            let cleanupScriptHandled = false;
-            const matchedTriggers = matchedSnippetTriggers(
-              processedText,
-              effectiveSettings.snippets
-            );
-            const cleanupModelConfig = {
-              ...route.config,
-              toneStyle,
-              ...(matchedTriggers.length > 0 ? { extraDictionaryWords: matchedTriggers } : {}),
-            };
-            const reasoned = await this.processWithReasoningModel(
+            processedText = await this._runModelCleanup(
               processedText,
               effectiveModel,
               agentName,
-              cleanupModelConfig,
+              { ...route.config, toneStyle },
+              effectiveSettings,
               {
                 wasCancelled,
                 onScriptHandled: () => {
-                  cleanupScriptHandled = true;
+                  scriptHandled = true;
                 },
               }
             );
-            const skipSnippetGuard = hasSavedCustomCleanupPrompt(
-              cleanupModelConfig,
-              effectiveSettings.customPrompts?.cleanup
-            );
-            const finalized = this.finalizeCleanedTranscript(
-              processedText,
-              reasoned,
-              effectiveSettings,
-              { skipSnippetGuard }
-            );
-            scriptHandled = cleanupScriptHandled && finalized === reasoned;
-            processedText = finalized;
           }
         } else if (route.kind === "translation") {
           const chainResult = await this.runTranslationChain({
@@ -8254,7 +8268,9 @@ class AudioManager {
               { messageKey: "app.toasts.cleanupFailed.title" }
             );
           }
-          const spokenTriggersInFinal = usesSavedPrompt
+          const skipCustomCleanupGuards =
+            usesSavedPrompt || Boolean(toneStyle?.customStyle?.trim());
+          const spokenTriggersInFinal = skipCustomCleanupGuards
             ? []
             : matchedSnippetTriggers(finalText, effectiveStSettings.snippets);
           combinedCleanup =
@@ -8268,7 +8284,7 @@ class AudioManager {
             hasTextContent(pipelineFinal.cleanupText) &&
             (usesSavedPrompt || isPlausibleCombinedCleanup(finalText, pipelineFinal.cleanupText)) &&
             (spokenTriggersInFinal.length === 0 ||
-              preservesOrGroundsSnippetExpansions(
+              preservesSnippetExpansions(
                 finalText,
                 pipelineFinal.cleanupText,
                 effectiveStSettings.snippets
@@ -8314,7 +8330,7 @@ class AudioManager {
               assertValidCleanupOutput(finalText, reasonResult.text, {
                 dictionaryLists: cloudDictionaryValidationLists(
                   cloudDictionary,
-                  Boolean(context.cleanupScript)
+                  skipCustomCleanupGuards || Boolean(context.cleanupScript)
                 ),
               });
             }
@@ -8322,7 +8338,7 @@ class AudioManager {
               finalText,
               reasonResult.text,
               effectiveStSettings,
-              { skipSnippetGuard: usesSavedPrompt }
+              { skipSnippetGuard: skipCustomCleanupGuards }
             );
             scriptHandled =
               !!context.cleanupScript &&
@@ -8342,37 +8358,19 @@ class AudioManager {
         } else if (route.kind === "cleanup") {
           const effectiveModel = getEffectiveCleanupModel();
           if (effectiveModel) {
-            let cleanupScriptHandled = false;
-            const matchedTriggers = matchedSnippetTriggers(finalText, effectiveStSettings.snippets);
-            const cleanupModelConfig = {
-              ...route.config,
-              toneStyle,
-              ...(matchedTriggers.length > 0 ? { extraDictionaryWords: matchedTriggers } : {}),
-            };
-            const reasoned = await this.processWithReasoningModel(
+            finalText = await this._runModelCleanup(
               finalText,
               effectiveModel,
               agentName,
-              cleanupModelConfig,
+              { ...route.config, toneStyle },
+              effectiveStSettings,
               {
                 wasCancelled,
                 onScriptHandled: () => {
-                  cleanupScriptHandled = true;
+                  scriptHandled = true;
                 },
               }
             );
-            const skipSnippetGuard = hasSavedCustomCleanupPrompt(
-              cleanupModelConfig,
-              effectiveStSettings.customPrompts?.cleanup
-            );
-            const finalized = this.finalizeCleanedTranscript(
-              finalText,
-              reasoned,
-              effectiveStSettings,
-              { skipSnippetGuard }
-            );
-            scriptHandled = cleanupScriptHandled && finalized === reasoned;
-            finalText = finalized;
             logger.info(
               "Streaming BYOK reasoning complete",
               { reasoningDurationMs: Math.round(performance.now() - reasoningStart) },
