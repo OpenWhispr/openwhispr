@@ -108,7 +108,7 @@ export const RETIRED_DEFAULT_PROMPT_HASHES: ReadonlySet<string> = new Set([
 // the registry test compares these against the shipped defaults so a prompt
 // change cannot land without updating the retired set.
 export const CURRENT_DEFAULT_PROMPT_HASHES: Partial<Record<PromptKind, string>> = {
-  cleanup: '92f766630df33c464cc786f687585488ad4570f2e79eeaef86b24f68a9cf751f',
+  cleanup: 'd11806c0a0ad17af8a9d87700b803af5225421983dc327c6f7d153aa86e22e60',
   translate: '2acf77e82671cfb27f56210461369cca96da52d68597dd825bb5f3cf7fd4cd47',
 };
 

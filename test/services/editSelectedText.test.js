@@ -320,7 +320,7 @@ for (const mode of ["providers", "local", "openwhispr"]) {
     assert.match(prompt, /all lowercase/);
     assert.match(
       prompt,
-      /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/
+      /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
     );
     assert.match(prompt, /code and commands.*never restyled/);
     assert.match(prompt, /Use British spelling/);
@@ -338,9 +338,8 @@ test("selectionEditToneSentence preserves form of address unless asked for prese
   assert.match(custom, /follow this style: Always address as formal Sie\./);
   assert.match(
     custom,
-    /Keep any existing grammatical form of address and politeness register unchanged unless this style or the instruction asks to change them\./
+    /unless the instruction or this style asks for another; a style that asks for one overrides any instruction to keep it\./
   );
-  assert.doesNotMatch(custom, /never switch between informal and formal/);
 
   const whitespaceFallback = selectionEditToneSentence({
     appCategory: "email",
@@ -350,6 +349,6 @@ test("selectionEditToneSentence preserves form of address unless asked for prese
   assert.match(whitespaceFallback, /write it in the user's email style: formal and polished\./);
   assert.match(
     whitespaceFallback,
-    /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/
+    /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
   );
 });

@@ -15,14 +15,14 @@ export const TONE_INSTRUCTIONS: Partial<Record<KeyboardTone, string>> = {
     'Apply this tone: upbeat and enthusiastic. Use standard capitalization and warm, energetic wording, and end positive or friendly sentences with an exclamation mark, without overdoing it. Use commas or periods, never semicolons or em dashes, and no emoji. Restyle only; do not add or remove information.',
 };
 
-// Preset tones polish style and punctuation, never grammatical form of address
-// (T-V / honorific register such as German du/Sie, French tu/vous, Spanish tú/usted).
+// Mirrors desktop `src/config/prompts/toneStyle.ts`. A tone may set politeness, but
+// never swaps which "you" the user chose.
 const KEEP_ADDRESS_UNLESS_ASKED =
-  'Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them (for example, never switch between informal and formal "you" forms such as du/Sie, tu/vous, or tú/usted on your own).';
+  'Keep each "you" form already in the text (such as du/Sie, tu/vous or tú/usted) as it is unless asked to change it.';
 
 // The server's TONE_PRIORITY_INSTRUCTION, which cleanup appends after the tone.
 export const TONE_PRIORITY_INSTRUCTION =
-  "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or form of address and politeness register (never switch du/Sie, tu/vous, tú/usted). Every other cleanup rule still applies.";
+  'This tone overrides any instruction to keep the speaker\'s tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or which "you" is used (keep each du/Sie, tu/vous, tú/usted as spoken). Every other cleanup rule still applies.';
 
 const BASE_PROMPT = `You are a text composition assistant embedded in a keyboard. The user's message is always an INSTRUCTION describing what to write — never text to transcribe and never a question for you to answer.
 

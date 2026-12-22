@@ -265,9 +265,9 @@ test("Tone & Style lists the user's style for each kind of writing, after the si
   );
   assert.match(
     prompt,
-    /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/
+    /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
   );
-  assert.match(prompt, /A tone or form of address the user asks for always wins\./);
+  assert.match(prompt, /A tone the user asks for always wins\./);
   assert.match(prompt, /code and commands, with their strings and comments, are never restyled/);
   assert.ok(prompt.indexOf("sign it with their name") < prompt.indexOf("WRITING STYLE"));
 
@@ -276,9 +276,9 @@ test("Tone & Style lists the user's style for each kind of writing, after the si
   assert.match(destinationBlock, /typed at the user's cursor in an email app/);
   assert.match(
     destinationBlock,
-    /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/
+    /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
   );
-  assert.match(destinationBlock, /A tone or form of address the user asks for always wins\./);
+  assert.match(destinationBlock, /A tone the user asks for always wins\./);
 });
 
 test("without Tone & Style the prompt has no writing style", async () => {

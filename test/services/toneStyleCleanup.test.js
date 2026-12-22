@@ -32,7 +32,7 @@ test("the cleanup prompt ends with the app's medium, the tone and its priority",
   assert.match(suffix, /overrides any instruction to keep the speaker's tone, voice, style/);
   assert.match(
     suffix,
-    /It never changes meaning, intent, or form of address and politeness register \(never switch du\/Sie, tu\/vous, tú\/usted\)\./
+    /It never changes meaning, intent, or which "you" is used \(keep each du\/Sie, tu\/vous, tú\/usted as spoken\)\./
   );
 
   const other = prompts.getCleanupSystemPrompt(null, [], "en", "en", {
@@ -71,7 +71,7 @@ const SERVER_TONE_SENTENCES = {
 };
 
 const SERVER_TONE_PRIORITY =
-  "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or form of address and politeness register (never switch du/Sie, tu/vous, tú/usted). Every other cleanup rule still applies.";
+  'This tone overrides any instruction to keep the speaker\'s tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or which "you" is used (keep each du/Sie, tu/vous, tú/usted as spoken). Every other cleanup rule still applies.';
 
 test("local cleanup sends the server's exact tone sentences and preserves grammatical form of address", async (t) => {
   const { prompts } = await loadModules(t);
@@ -95,22 +95,34 @@ test("local cleanup sends the server's exact tone sentences and preserves gramma
 test("default cleanup prompts preserve grammatical form of address across all 12 locales", async (t) => {
   const { prompts } = await loadModules(t);
   const expectedByLocale = {
-    ar: /صيغة المخاطب/,
-    de: /Formalitaet, Anredeform \(du\/Sie — wechsle niemals zwischen du und Sie\)/,
-    en: /grammatical form of address and politeness register.*du\/Sie, tu\/vous, tú\/usted/,
-    es: /forma de tratamiento \(nunca cambies entre tu, vos y usted\)/,
-    fr: /tutoiement ou vouvoiement \(ne passe jamais de tu a vous ou inversement\)/,
-    it: /forma di cortesia \(non passare mai dal tu al Lei o viceversa\)/,
-    ja: /常体と敬体／です・ます調を勝手に切り替えない/,
-    pt: /forma de tratamento \(nunca troque entre tu, voce e o senhor\/a senhora\)/,
-    ru: /форму обращения \(никогда не переключайся между «ты» и «Вы»\)/,
-    uk: /форму звертання \(ніколи не перемикайтеся між «ти» і «Ви»\)/,
-    "zh-CN": /称谓方式（不要擅自切换“你”和“您”）/,
-    "zh-TW": /稱謂方式（不要擅自切換「你」和「您」）/,
+    ar: /صيغة مخاطبته للآخرين كما نطقها/,
+    de: /Anredeform \(du, ihr oder Sie, jeweils wie gesprochen\)/,
+    en: /"you" forms \(such as du\/Sie, tu\/vous, tú\/usted\)/,
+    es: /forma de tratamiento \(tu, vos o usted, tal como se dijo\)/,
+    fr: /tutoiement ou vouvoiement \(tu ou vous, tel que prononce\)/,
+    it: /modo di rivolgersi all interlocutore \(tu, voi o Lei, come pronunciato\)/,
+    ja: /丁寧さのレベル（常体と敬体を勝手に切り替えない）/,
+    pt: /forma de tratamento \(tu, voce ou o senhor\/a senhora, conforme falado\)/,
+    ru: /форму обращения \(«ты» или «вы», как произнесено\)/,
+    uk: /форму звертання \(«ти» чи «ви», як вимовлено\)/,
+    "zh-CN": /称呼方式（“你”和“您”按原话保留）/,
+    "zh-TW": /稱呼方式（「你」和「您」依原話保留）/,
   };
   for (const [locale, pattern] of Object.entries(expectedByLocale)) {
     assert.match(prompts.getCleanupSystemPrompt(null, [], locale, locale), pattern, locale);
   }
+});
+
+// Japanese politeness lives in verb endings, so formal and casual differ by it: the tone
+// has to override the prompt's rule against switching between plain and polite style.
+test("a tone may set politeness and only guards which you is used", async (t) => {
+  const { prompts } = await loadModules(t);
+  const base = prompts.getCleanupSystemPrompt(null, [], "ja", "ja");
+  const suffix = prompts
+    .getCleanupSystemPrompt(null, [], "ja", "ja", { appCategory: "personal", tone: "formal" })
+    .slice(base.length);
+  assert.match(suffix, /overrides any instruction to keep the speaker's tone.*formality/);
+  assert.doesNotMatch(suffix, /politeness|register/);
 });
 
 test("custom style rules preserve form of address by default but allow explicit overrides", async (t) => {
@@ -129,12 +141,13 @@ test("custom style rules preserve form of address by default but allow explicit 
       /Apply this style: Always address the recipient using formal Sie\./,
       locale
     );
+    assert.match(suffix, /wording, formality or form of address,/, locale);
     assert.match(
       suffix,
-      /keeps the grammatical form of address and politeness register unchanged unless this style asks to change them\./,
+      /keeps each "you" form \(such as du\/Sie\) as spoken unless this style asks for another\./,
       locale
     );
-    assert.doesNotMatch(suffix, /It never changes meaning, intent, or form of address/, locale);
+    assert.doesNotMatch(suffix, /or which "you" is used/, locale);
   }
 
   const cloudDe = prompts.resolveCloudCleanupTonePayload(
@@ -148,12 +161,12 @@ test("custom style rules preserve form of address by default but allow explicit 
   );
   assert.equal(cloudDe.usesSavedPrompt, false);
   assert.deepEqual(cloudDe.toneFields, {});
-  assert.match(cloudDe.customPrompt, /Formalitaet, Anredeform \(du\/Sie/);
+  assert.match(cloudDe.customPrompt, /Anredeform \(du, ihr oder Sie/);
   assert.match(
     cloudDe.customPrompt,
-    /keeps the grammatical form of address and politeness register unchanged unless this style asks to change them\./
+    /keeps each "you" form \(such as du\/Sie\) as spoken unless this style asks for another\./
   );
-  assert.doesNotMatch(cloudDe.customPrompt, /It never changes meaning, intent, or form of address/);
+  assert.doesNotMatch(cloudDe.customPrompt, /or which "you" is used/);
 });
 
 test("Cloud cleanup sends the tone and category only for a toned dictation", async (t) => {

@@ -153,19 +153,18 @@ test("a transform that follows Tone & Style takes the app's tone, or its rule's 
   assert.match(defaultPrompt, /the user's email style: upbeat/);
   assert.match(
     defaultPrompt,
-    /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/
+    /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
   );
   assert.match(presetPrompt, /the user's email style: very casual/);
   assert.match(
     presetPrompt,
-    /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/
+    /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
   );
   assert.match(customPrompt, /in this style: Talk like a pirate\./);
   assert.match(
     customPrompt,
-    /Keep any existing grammatical form of address and politeness register unchanged unless this style or the instruction asks to change them\./
+    /unless the instruction or this style asks for another; a style that asks for one overrides any instruction to keep it\./
   );
-  assert.doesNotMatch(customPrompt, /never switch between informal and formal/);
   assert.doesNotMatch(await promptFor("raw"), /Write the result in/);
   assert.doesNotMatch(await promptFor("custom", "prompt-engineer"), /Write the result in/);
 

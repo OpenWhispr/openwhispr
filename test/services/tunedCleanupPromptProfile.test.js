@@ -170,7 +170,7 @@ test("tuned cleanup models get the one-line instruction, the app's suffix lines 
       assert.match(call.config.systemPrompt, /Apply this style: Always address as formal Sie\./);
       assert.match(
         call.config.systemPrompt,
-        /keeps the grammatical form of address and politeness register unchanged unless this style asks to change them\./
+        /keeps each "you" form \(such as du\/Sie\) as spoken unless this style asks for another\./
       );
     }
   );

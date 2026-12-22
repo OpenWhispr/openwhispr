@@ -3,6 +3,8 @@ jest.mock('@/lib/dictationHints', () => ({
   buildDictationHints: jest.fn((_includeSnippetTriggers: boolean): string[] => []),
 }));
 
+import { KEEP_CUSTOM_STYLE_ADDRESS } from '@/lib/keyboardStyleRules';
+
 import {
   buildComposerSystemPrompt,
   composerPromptParts,
@@ -213,7 +215,7 @@ describe('tone block', () => {
     expect(afterTone).toMatch(/voice and style only/i);
     expect(afterTone).toMatch(/greetings.*sign-offs|sign-offs.*greetings/i);
     expect(afterTone).toMatch(
-      /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/,
+      /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./,
     );
   });
 
@@ -224,7 +226,7 @@ describe('tone block', () => {
     });
     expect(rewrite).toContain(EXPECTED_TONE_SENTENCES.formal);
     expect(rewrite).toMatch(
-      /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/,
+      /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./,
     );
 
     const answering = buildComposerSystemPrompt({
@@ -233,18 +235,18 @@ describe('tone block', () => {
     });
     expect(answering).toContain(EXPECTED_TONE_SENTENCES.formal);
     expect(answering).toMatch(
-      /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/,
+      /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./,
     );
   });
 
-  it('includes the form-of-address guard in composerPromptParts for all 4 preset tones and omits it for customStyle', () => {
+  it('includes the form-of-address guard in composerPromptParts for all 4 preset tones, and lets customStyle override it', () => {
     const parts = composerPromptParts({});
     for (const tone of ['formal', 'casual', 'very_casual', 'excited']) {
       expect(parts.tones[tone]).toMatch(
-        /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/,
+        /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./,
       );
       expect(parts.rewriteTones[tone]).toMatch(
-        /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/,
+        /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./,
       );
     }
     expect(parts.tones.default).toBeUndefined();
@@ -257,7 +259,7 @@ describe('tone block', () => {
     expect(customCompose).toContain(
       'Apply this style: Always address the recipient with formal Sie.',
     );
-    expect(customCompose).not.toMatch(/never switch between informal and formal/);
+    expect(customCompose).toContain(KEEP_CUSTOM_STYLE_ADDRESS);
 
     const customRewrite = buildComposerSystemPrompt({
       tone: 'formal',
@@ -267,7 +269,7 @@ describe('tone block', () => {
     expect(customRewrite).toContain(
       'Apply this style: Always address the recipient with formal Sie.',
     );
-    expect(customRewrite).not.toMatch(/never switch between informal and formal/);
+    expect(customRewrite).toContain(KEEP_CUSTOM_STYLE_ADDRESS);
   });
 });
 

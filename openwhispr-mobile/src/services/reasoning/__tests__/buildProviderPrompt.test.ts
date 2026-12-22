@@ -46,7 +46,7 @@ it('builds cleanup prompts locally with language, dictionary, tone and agent-nam
     "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation;",
   );
   expect(prompt.systemPrompt).toContain(
-    'It never changes meaning, intent, or form of address and politeness register (never switch du/Sie, tu/vous, tú/usted).',
+    'It never changes meaning, intent, or which "you" is used (keep each du/Sie, tu/vous, tú/usted as spoken).',
   );
   expect(prompt.text).toBe(
     '<transcript>\num hello\n</transcript>\n\nOutput only the cleaned transcript.',
@@ -55,7 +55,7 @@ it('builds cleanup prompts locally with language, dictionary, tone and agent-nam
 
 it('preserves grammatical form of address in untoned cleanup and lets customStyle override preset tone', () => {
   const untoned = buildProviderPrompt({ text: 'Kannst du mir helfen?', language: 'de' });
-  expect(untoned.systemPrompt).toContain('grammatical form of address and politeness register');
+  expect(untoned.systemPrompt).toContain('"you" forms');
   expect(untoned.systemPrompt).toContain('du/Sie, tu/vous, tú/usted');
 
   const custom = buildProviderPrompt({
@@ -66,7 +66,7 @@ it('preserves grammatical form of address in untoned cleanup and lets customStyl
   });
   expect(custom.systemPrompt).toContain('Apply this style: Always address using formal Sie.');
   expect(custom.systemPrompt).toContain(
-    'keeps the grammatical form of address and politeness register unchanged unless this style asks to change them.',
+    'keeps each "you" form (such as du/Sie) as spoken unless this style asks for another.',
   );
   expect(custom.systemPrompt).not.toContain('Apply this tone: formal and polished.');
 });
