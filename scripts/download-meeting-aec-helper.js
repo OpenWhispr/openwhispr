@@ -99,9 +99,9 @@ async function main() {
     return;
   }
 
-  if (!args.isForce && selected.every((t) => fs.existsSync(path.join(BIN_DIR, t.binary)))) {
+  if (!args.isForce && selected.every((t) => fs.existsSync(path.join(BIN_DIR, binaryName(t))))) {
     for (const target of selected) {
-      console.log(`[meeting-aec-helper] ${target.binary} already exists`);
+      console.log(`[meeting-aec-helper] ${binaryName(target)} already exists`);
     }
     if (args.shouldCleanup && !args.isAll) {
       cleanupFiles(BIN_DIR, "meeting-aec-helper-", `meeting-aec-helper-${args.platformArch}`);
