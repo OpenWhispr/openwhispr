@@ -989,6 +989,7 @@ export default function TranscriptionModelPicker({
   const loadLocalModels = useCallback(() => {
     const owner = selectionOwnerRef.current;
     const request = ++localModelsRequestRef.current;
+    hasLoadedRef.current = true;
     const isCurrent = () =>
       owner !== null &&
       owner === selectionOwnerRef.current &&
@@ -997,11 +998,15 @@ export default function TranscriptionModelPicker({
       if (!isCurrent()) return;
       try {
         const result = await window.electronAPI?.listWhisperModels();
-        if (isCurrent() && result?.success && Array.isArray(result.models)) {
+        if (!isCurrent()) return;
+        if (result?.success && Array.isArray(result.models)) {
           setLocalModels(result.models);
           validateAndSelectModel(result.models);
+        } else {
+          hasLoadedRef.current = false;
         }
       } catch (error) {
+        if (isCurrent()) hasLoadedRef.current = false;
         logger.error("Failed to load models", { error }, "models");
       }
     };
@@ -1014,6 +1019,7 @@ export default function TranscriptionModelPicker({
   const loadParakeetModels = useCallback(() => {
     const owner = selectionOwnerRef.current;
     const request = ++parakeetModelsRequestRef.current;
+    hasLoadedParakeetRef.current = true;
     const isCurrent = () =>
       owner !== null &&
       owner === selectionOwnerRef.current &&
@@ -1022,11 +1028,15 @@ export default function TranscriptionModelPicker({
       if (!isCurrent()) return;
       try {
         const result = await window.electronAPI?.listParakeetModels();
-        if (isCurrent() && result?.success && Array.isArray(result.models)) {
+        if (!isCurrent()) return;
+        if (result?.success && Array.isArray(result.models)) {
           setParakeetModels(result.models);
           validateAndSelectModel(result.models, true);
+        } else {
+          hasLoadedParakeetRef.current = false;
         }
       } catch (error) {
+        if (isCurrent()) hasLoadedParakeetRef.current = false;
         logger.error("Failed to load Parakeet models", { error }, "models");
       }
     };
