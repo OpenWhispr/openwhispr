@@ -407,10 +407,34 @@ async function replayTools(vite, stepImages) {
   let page = 0;
   register("get_note", () => ({ id: 7, transcript_only: true, transcript: `Passage ${++page}.` }));
   register("view_screen", () => {
-    stepImages.push({ image: `SCREEN${stepImages.length}`, mediaType: "image/jpeg" });
+    stepImages.push({
+      image: Buffer.from(`SCREEN${stepImages.length}`).toString("base64"),
+      mediaType: "image/jpeg",
+    });
     return { status: "granted" };
   });
   return registry.toAISDKFormat();
+}
+
+// A stable prefix alone would also pass if a tool's evidence never arrived.
+function assertStepEvidence(messages, completedCalls) {
+  const evidence = [];
+  for (const part of messages.flatMap((message) => message.content)) {
+    if (part.type === "image" || part.type === "file") {
+      assert.equal(part.type === "image" ? part.source.media_type : part.mediaType, "image/jpeg");
+      const data = part.type === "image" ? part.source.data : part.data;
+      evidence.push(Buffer.from(data, "base64").toString());
+    } else if (part.type === "tool_result" || part.type === "tool-result") {
+      const result = part.type === "tool_result" ? JSON.parse(part.content) : part.output.value;
+      if (result.transcript) evidence.push(result.transcript);
+    }
+  }
+  let page = 0;
+  let screen = 0;
+  assert.deepEqual(
+    evidence,
+    completedCalls.map((call) => (call === "get_note" ? `Passage ${++page}.` : `SCREEN${screen++}`))
+  );
 }
 
 // Like the API, signs each step's thinking over everything sent before it, and
@@ -450,6 +474,7 @@ for (const [name, calls] of Object.entries(REPLAY_TURNS)) {
     t.after(() => (globalThis.fetch = original));
     globalThis.fetch = async (_url, init) => {
       const { messages, model } = JSON.parse(init.body);
+      assertStepEvidence(messages, calls.slice(0, replayed.length));
       replayed.push(
         signer.assertUnchanged(messages, (part) => part.type === "thinking" && part.signature)
       );
@@ -514,6 +539,7 @@ for (const [name, calls] of Object.entries(REPLAY_TURNS)) {
   test(`Bedrock gets its thinking back over unchanged history after ${name}`, async (t) => {
     const signer = thinkingSigner();
     const prompts = await runBedrockTurn(t, "us.anthropic.claude-fable-5-2", calls, signer);
+    prompts.forEach((prompt, step) => assertStepEvidence(prompt, calls.slice(0, step)));
     const replayed = prompts.map((prompt) =>
       signer.assertUnchanged(
         prompt,
