@@ -164,9 +164,9 @@ function emitFrame(bytes: number[], levels: Record<string, unknown> = {}): void 
 }
 
 /** The network listener the running reconnect registered. */
-function emitNetworkState(state: { isConnected?: boolean }): void {
+function emitNetworkState(state: Partial<Network.NetworkState>): void {
   const calls = (Network.addNetworkStateListener as jest.Mock).mock.calls;
-  (calls[calls.length - 1]?.[0] as ((event: { isConnected?: boolean }) => void) | undefined)?.(
+  (calls[calls.length - 1]?.[0] as ((event: Partial<Network.NetworkState>) => void) | undefined)?.(
     state,
   );
 }
@@ -2304,6 +2304,17 @@ describe('startRealtimeMeetingWs — reconnect backoff', () => {
     expect(lastLeg()).toBe(leg1);
   });
 
+  it('keeps waiting when the listener reports a connection with no internet', async () => {
+    const leg1 = await offlineInBackoff();
+    const samples = (Network.getNetworkStateAsync as jest.Mock).mock.calls.length;
+
+    emitNetworkState({ isConnected: true, isInternetReachable: false });
+    await flushMicro();
+
+    expect((Network.getNetworkStateAsync as jest.Mock).mock.calls.length).toBe(samples);
+    expect(lastLeg()).toBe(leg1);
+  });
+
   it('listens to the network only while a reconnect runs', async () => {
     const { leg1 } = await boot();
     expect(Network.addNetworkStateListener).not.toHaveBeenCalled();
@@ -2453,6 +2464,33 @@ describe('startRealtimeMeetingWs — a token request that never answers', () => 
 
     await expect(outcome).resolves.toBe('Realtime token request timed out');
     expect(LivePCMStreaming.start).not.toHaveBeenCalled();
+  });
+
+  it('starts on OpenAI when the Gemini token request never answers', async () => {
+    const apiWithGet = api as unknown as { get?: jest.Mock; post: jest.Mock };
+    apiWithGet.get = jest.fn().mockResolvedValue({ providers: [{ id: 'gemini', default: true }] });
+    apiWithGet.post.mockImplementation((path: string) =>
+      path === '/api/gemini-live-token'
+        ? neverAnswers()
+        : Promise.resolve({ clientSecret: 'ek_fallback' }),
+    );
+
+    try {
+      const startPromise = startRealtimeMeetingWs({}, {}, { wsFactory });
+      await jest.advanceTimersByTimeAsync(TOKEN_TIMEOUT_MS);
+      await flushMicro();
+
+      const leg1 = lastLeg();
+      expect(leg1.protocols).toEqual(['realtime', 'openai-insecure-api-key.ek_fallback']);
+      leg1.open();
+      const session = await startPromise;
+      const stopping = session.stop();
+      await flushMicro();
+      leg1.emit(commitEmpty);
+      await stopping;
+    } finally {
+      delete apiWithGet.get;
+    }
   });
 
   it('leaves no timer behind once the token arrives', async () => {

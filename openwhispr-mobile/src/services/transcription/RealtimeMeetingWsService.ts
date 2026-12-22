@@ -375,8 +375,9 @@ export async function startRealtimeMeetingWs(
       : {}),
   });
 
-  // Runs a token request under one deadline, however many calls it makes. The deadline ends the
-  // wait itself, so it holds even for a request that ignores its abort signal.
+  // Runs one token request under a deadline. Each request gets its own, so a stalled Gemini
+  // mint still leaves the OpenAI one its turn. The deadline ends the wait itself, so it holds
+  // even for a request that ignores its abort signal.
   const withCredentialsTimeout = async <T>(
     request: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> => {
@@ -397,12 +398,10 @@ export async function startRealtimeMeetingWs(
     }
   };
 
-  const fetchOpenAiCredentials = async (signal: AbortSignal): Promise<LegCredentials> => {
+  const fetchOpenAiCredentials = async (): Promise<LegCredentials> => {
     try {
-      const { clientSecret } = await api.post<TokenResponse>(
-        '/api/openai-realtime-token',
-        tokenBody(),
-        { signal },
+      const { clientSecret } = await withCredentialsTimeout((signal) =>
+        api.post<TokenResponse>('/api/openai-realtime-token', tokenBody(), { signal }),
       );
       return { transport: 'openai', clientSecret };
     } catch (error) {
@@ -422,17 +421,14 @@ export async function startRealtimeMeetingWs(
   const createStoppedError = (): Error & { status: number } =>
     Object.assign(new Error('session stopped'), { status: 499 });
 
-  const fetchLegCredentials = (): Promise<LegCredentials> =>
-    withCredentialsTimeout(fetchLegCredentialsWithin);
-
-  const fetchLegCredentialsWithin = async (signal: AbortSignal): Promise<LegCredentials> => {
+  const fetchLegCredentials = async (): Promise<LegCredentials> => {
     if (terminated) throw createStoppedError();
     if (!geminiFallbackActive && (opts.provider === 'gemini' || typeof api.get === 'function')) {
       if (!resolvedConfig) {
         try {
-          const cfg = await api.get<NoteRecordingConfigResponse>('/api/note-recording-config', {
-            signal,
-          });
+          const cfg = await withCredentialsTimeout((signal) =>
+            api.get<NoteRecordingConfigResponse>('/api/note-recording-config', { signal }),
+          );
           if (terminated) throw createStoppedError();
           const providers = Array.isArray(cfg?.providers) ? cfg.providers : [];
           const preferred = providers[0];
@@ -452,7 +448,6 @@ export async function startRealtimeMeetingWs(
           }
         } catch (error) {
           if (terminated) throw createStoppedError();
-          if (signal.aborted) throw error;
           if (isPermanentGeminiUnavailableError(error)) {
             resolvedConfig = { useGemini: false };
             geminiFallbackActive = true;
@@ -465,17 +460,20 @@ export async function startRealtimeMeetingWs(
       if (terminated) throw createStoppedError();
       if (resolvedConfig?.useGemini && !geminiFallbackActive) {
         try {
-          const geminiToken = await api.post<GeminiTokenResponse>(
-            '/api/gemini-live-token',
-            {
-              purpose: 'meeting',
-              gatewayVersion: 1,
-              streams: 1,
-              meetingSessionId,
-              model: resolvedConfig.model || GEMINI_DEFAULT_MODEL,
-              ...(opts.language && opts.language !== 'auto' ? { language: opts.language } : {}),
-            },
-            { signal },
+          const geminiModel = resolvedConfig.model || GEMINI_DEFAULT_MODEL;
+          const geminiToken = await withCredentialsTimeout((signal) =>
+            api.post<GeminiTokenResponse>(
+              '/api/gemini-live-token',
+              {
+                purpose: 'meeting',
+                gatewayVersion: 1,
+                streams: 1,
+                meetingSessionId,
+                model: geminiModel,
+                ...(opts.language && opts.language !== 'auto' ? { language: opts.language } : {}),
+              },
+              { signal },
+            ),
           );
           if (terminated) throw createStoppedError();
           const gatewayUrl = geminiToken?.gatewayUrl ?? geminiToken?.websocketUrl;
@@ -497,7 +495,6 @@ export async function startRealtimeMeetingWs(
           geminiFallbackActive = true;
         } catch (error) {
           if (terminated) throw createStoppedError();
-          if (signal.aborted) throw error;
           if (shouldPropagateGeminiTokenError(error)) {
             throw transcriptionPolicyErrorFromApiError(error) ?? error;
           }
@@ -508,7 +505,7 @@ export async function startRealtimeMeetingWs(
       }
     }
     if (terminated) throw createStoppedError();
-    return fetchOpenAiCredentials(signal);
+    return fetchOpenAiCredentials();
   };
 
   // The leg whose message the reducer is handling, so a completed turn credits that leg.
