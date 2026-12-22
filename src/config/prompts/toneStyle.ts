@@ -162,6 +162,17 @@ export function selectionEditToneSentence(
   return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_CODE}`;
 }
 
+// For in-place transforms that opt into Tone & Style (such as Polish): applies
+// unconditionally and takes priority over default capitalization/punctuation rules.
+export function transformToneSentence(toneStyle: DictationToneStyle | null): string {
+  if (toneStyle?.customStyle?.trim()) {
+    return `Write the result in this style: ${asSentence(toneStyle.customStyle)} This style takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_CODE}`;
+  }
+  if (!toneStyle?.tone) return "";
+  const kind = WRITING_KINDS[toneStyle.appCategory];
+  return `Write the result in the user's ${kind.style} style: ${TONE_RULES[toneStyle.tone]} This tone takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_CODE}`;
+}
+
 interface CleanupLanguage {
   language?: string;
   cleanupEnglishVariant?: EnglishVariantTarget;

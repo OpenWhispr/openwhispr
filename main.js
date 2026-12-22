@@ -6,6 +6,7 @@ require("./src/helpers/authSessionUrl").captureShellEnv(process.env);
 // late — the flag has to come from a relaunch.
 const { shouldForceXWayland, xwaylandLaunchFlags } = require("./src/helpers/xwayland");
 const { createHotkeyRepeatGate } = require("./src/helpers/hotkeyRepeatGate");
+const { parseTransformSlot, toTransformSlot } = require("./src/helpers/transformSlots");
 const { shouldDisableGpuCompositing } = require("./src/helpers/linuxGpuCompositing");
 const {
   parseLinuxControlArgv,
@@ -336,6 +337,13 @@ const TextEditMonitor = require("./src/helpers/textEditMonitor");
 const SelectionManager = require("./src/helpers/selectionManager");
 const { PermissionGuideManager } = require("./src/helpers/permissionGuideManager");
 const { AgentWindowManager } = require("./src/helpers/agentWindowManager");
+const { AnnotateWindowManager } = require("./src/helpers/annotateWindowManager");
+const { sweepStaleAnnotationTempFiles } = require("./src/helpers/annotateDelivery");
+const screenContextCapture = require("./src/helpers/screenContextCapture");
+const {
+  isScreenContextBlocked: isOrgScreenContextBlocked,
+  isAgentBlocked: isOrgAgentBlocked,
+} = require("./src/helpers/workspacePolicyManager");
 const WhisperCudaManager = require("./src/helpers/whisperCudaManager");
 const WhisperVulkanManager = require("./src/helpers/whisperVulkanManager");
 const {
@@ -375,6 +383,32 @@ const { ensureYdotool } = require("./src/helpers/ensureYdotool");
 const sidecarRegistry = require("./src/helpers/sidecarRegistry");
 const { reapStaleSidecars } = require("./src/helpers/sidecarReaper");
 const { resolvePrewarmModel } = require("./src/helpers/localServerPolicy");
+const startupFailureLog = require("./src/helpers/startupFailureLog");
+const windowsSandboxStartup = require("./src/helpers/windowsSandboxStartup");
+
+// Windows can stop Chromium's sandboxed processes before the first window
+// commits, and their exits are then the only clue to why startup failed
+// (#2555). The first ones can come before app ready, so they're recorded from
+// here until the app is up.
+const startupExitRecorder =
+  process.platform === "win32"
+    ? windowsSandboxStartup.createProcessExitRecorder({
+        onRecord: (exit) =>
+          startupFailureLog.writeStartupFailureLog(
+            "Process gone during startup",
+            windowsSandboxStartup.describeProcessExit(exit)
+          ),
+      })
+    : null;
+if (startupExitRecorder) {
+  app.on("child-process-gone", (_event, details) => startupExitRecorder.record(details));
+  app.on("render-process-gone", (_event, _contents, details) =>
+    startupExitRecorder.record({ ...details, type: "Renderer" })
+  );
+}
+// Set once startup has failed, so a second launch doesn't open windows behind
+// the failure dialog.
+let startupFailed = false;
 
 // Manager instances - initialized after app.whenReady()
 let debugLogger = null;
@@ -782,6 +816,22 @@ function initializeCoreManagers() {
   windowManager.linuxKeyManager = linuxKeyManager;
   windowManager.permissionGuide = new PermissionGuideManager(windowManager);
   windowManager.agentWindow = new AgentWindowManager(windowManager);
+  windowManager.annotateWindow = new AnnotateWindowManager(windowManager, {
+    clipboardManager,
+    databaseManager,
+    isScreenContextBlocked: () => {
+      const held = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+      if (!held) return true;
+      return (
+        held.status === "error" || held.status === "loading" || isOrgScreenContextBlocked(held)
+      );
+    },
+    isAgentBlocked: () => {
+      const held = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+      if (!held) return true;
+      return held.status === "error" || held.status === "loading" || isOrgAgentBlocked(held);
+    },
+  });
   if (process.platform === "linux") {
     windowManager.hotkeyManager.nativeListenerProbe = (hotkey) =>
       linuxKeyManager.checkAvailability(hotkey);
@@ -794,6 +844,10 @@ function initializeCoreManagers() {
     });
     linuxDbus.setDefaultSlotCallback("voiceAgent", () => windowManager.sendToggleVoiceAgent());
     linuxDbus.setDefaultSlotCallback("translation", () => windowManager.sendToggleTranslation());
+    linuxDbus.setDefaultSlotCallback("annotate", () => windowManager.sendToggleAnnotate());
+    linuxDbus.setDefaultTransformCallback((transformId) => {
+      void windowManager.sendRunTransform(transformId);
+    });
     linuxDbus.setDefaultSlotCallback("meeting", () => {
       void windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
     });
@@ -846,6 +900,8 @@ function registerSidecars() {
   sidecarRegistry.register("llama", () => modelManager.stopServer());
   const onnxWorkerClient = require("./src/helpers/onnxWorkerClient");
   sidecarRegistry.register("onnx", () => onnxWorkerClient.stop());
+  const voiceWorkerClient = require("./src/helpers/voiceWorkerClient");
+  sidecarRegistry.register("voice", () => voiceWorkerClient.stop());
 }
 
 // Phase 2: Non-critical setup after windows are visible
@@ -1787,6 +1843,26 @@ async function startApp() {
     ipcHandlers.dictationSpeechPrewarm.setAgentVoiceState(state);
   };
 
+  // Register transform callback factory before renderer windows mount so
+  // initializeSettings() never races startup hotkey restoration.
+  const transformCallbacks = new Map();
+  const getTransformHotkeyCallback = (transformId) => {
+    if (transformCallbacks.has(transformId)) {
+      return transformCallbacks.get(transformId);
+    }
+    const isTransformPress = createHotkeyRepeatGate();
+    const callback = () => {
+      if (!isTransformPress()) return;
+      void windowManager.sendRunTransform(transformId);
+    };
+    transformCallbacks.set(transformId, callback);
+    return callback;
+  };
+  windowManager._getTransformHotkeyCallback = getTransformHotkeyCallback;
+  windowManager._deleteTransformHotkeyCallback = (transformId) => {
+    transformCallbacks.delete(transformId);
+  };
+
   // Create windows FIRST so the user sees UI as soon as possible.
   // A login launch goes to the tray whatever the preference says: the user asked
   // the OS to start us, not to put a window in front of them at every login.
@@ -1794,7 +1870,7 @@ async function startApp() {
   const startMinimized = environmentManager.getStartMinimized() || launchedHidden;
   if (debugLogger) debugLogger.info("Start minimized", { enabled: startMinimized, launchedHidden });
   windowManager.startedMinimized = startMinimized;
-  await windowManager.createMainWindow();
+  await windowManager.createMainWindow({ reportInitialLoadFailure: false });
   await checkStartupHold();
   if (!startMinimized) {
     await windowManager.createControlPanelWindow();
@@ -1878,6 +1954,105 @@ async function startApp() {
     }
     hotkeyManager.notifyRestoreFailures(savedTranslationKey, result);
   }
+
+  // Set up annotate hotkey (circle screen + dictate -> coding agent)
+  const isAnnotatePress = createHotkeyRepeatGate();
+  const annotateHotkeyCallback = () => {
+    if (!isAnnotatePress()) return;
+    windowManager.sendToggleAnnotate();
+  };
+  windowManager._annotateHotkeyCallback = annotateHotkeyCallback;
+  setImmediate(() => {
+    sweepStaleAnnotationTempFiles();
+    try {
+      const { sweepOrphanCaptureFiles } = require("./src/helpers/captureStorage");
+      sweepOrphanCaptureFiles(databaseManager?.getAllCaptureFilePaths?.() || []);
+    } catch {}
+  });
+
+  const restoreAnnotateHotkey = async () => {
+    const heldStartupPolicy = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+    const annotateBlockedAtStartup =
+      !heldStartupPolicy ||
+      heldStartupPolicy.status === "loading" ||
+      heldStartupPolicy.status === "error" ||
+      isOrgScreenContextBlocked(heldStartupPolicy);
+    const savedAnnotateKey = environmentManager.getAnnotateKey?.() || "";
+    if (
+      !savedAnnotateKey ||
+      annotateBlockedAtStartup ||
+      !screenContextCapture.getAccessResult().supported ||
+      hotkeyManager.getSlotHotkeys("annotate").length > 0
+    ) {
+      return;
+    }
+    const result = await hotkeyManager.registerSlot(
+      "annotate",
+      savedAnnotateKey,
+      annotateHotkeyCallback
+    );
+    const postPolicy = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+    if (
+      result.success &&
+      (!postPolicy ||
+        postPolicy.status === "loading" ||
+        postPolicy.status === "error" ||
+        isOrgScreenContextBlocked(postPolicy))
+    ) {
+      await hotkeyManager.unregisterSlot("annotate");
+      windowManager.setAnnotateContentProtection?.(false);
+      return;
+    }
+    if (!result.success) {
+      debugLogger.warn("Failed to restore annotate hotkey", { hotkey: savedAnnotateKey }, "hotkey");
+    } else {
+      windowManager.setAnnotateContentProtection?.(true);
+      windowManager.annotateWindow.prewarm();
+    }
+    hotkeyManager.notifyRestoreFailures(savedAnnotateKey, result);
+  };
+  await (hotkeyManager.runExclusive
+    ? hotkeyManager.runExclusive(restoreAnnotateHotkey)
+    : restoreAnnotateHotkey());
+
+  // Dynamic transform hotkeys (built-in Polish, Prompt Engineer, and custom transforms)
+  const defaultTransformLabel = (transformId) => {
+    if (transformId === "polish") {
+      return i18nMain.t("transforms.presets.polish.name", { defaultValue: "Polish" });
+    }
+    if (transformId === "prompt-engineer") {
+      return i18nMain.t("transforms.presets.promptEngineer.name", {
+        defaultValue: "Prompt Engineer",
+      });
+    }
+    return undefined;
+  };
+  const restoreTransformHotkeys = async () => {
+    const savedTransformHotkeys = environmentManager.getTransformHotkeys?.() || {};
+    for (const [transformId, savedKey] of Object.entries(savedTransformHotkeys)) {
+      if (!savedKey) continue;
+      const slotName = toTransformSlot(transformId);
+      const label = defaultTransformLabel(transformId);
+      if (hotkeyManager.slotHasHotkey(slotName, savedKey)) continue;
+      const result = await hotkeyManager.registerSlot(
+        slotName,
+        savedKey,
+        getTransformHotkeyCallback(transformId),
+        label ? { label } : undefined
+      );
+      if (!result.success) {
+        debugLogger.warn(
+          "Failed to restore transform hotkey",
+          { transformId, hotkey: savedKey },
+          "hotkey"
+        );
+      }
+      hotkeyManager.notifyRestoreFailures(savedKey, result);
+    }
+  };
+  await (hotkeyManager.runExclusive
+    ? hotkeyManager.runExclusive(restoreTransformHotkeys)
+    : restoreTransformHotkeys());
 
   // Set up meeting mode hotkey
   const isMeetingPress = createHotkeyRepeatGate();
@@ -2057,8 +2232,11 @@ async function startApp() {
       // Handle dictation if Globe/Fn is one of the dictation hotkeys
       const dictationUsesGlobe = hotkeyManager.getSlotHotkeys("dictation").some(isGlobeLikeHotkey);
       if (dictationUsesGlobe) {
-        if (mainWindowLive && windowManager.isDictationProcessing()) {
-          debugLogger?.debug("[Globe] Ignored — dictation processing");
+        if (
+          mainWindowLive &&
+          (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput())
+        ) {
+          debugLogger?.debug("[Globe] Ignored — dictation processing or aux overlay active");
         } else if (mainWindowLive) {
           const activationMode = windowManager.getActivationMode();
           if (activationMode === "push") {
@@ -2096,13 +2274,33 @@ async function startApp() {
       const translationUsesGlobe = hotkeyManager
         .getSlotHotkeys("translation")
         .some(isGlobeLikeHotkey);
+      const annotateUsesGlobe = hotkeyManager.getSlotHotkeys("annotate").some(isGlobeLikeHotkey);
+      let transformUsesGlobe = false;
+      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+        if (hotkeyManager.getSlotHotkeys(slotName).some(isGlobeLikeHotkey)) {
+          const transformId = parseTransformSlot(slotName);
+          if (transformId) {
+            transformUsesGlobe = true;
+            void windowManager.sendRunTransform(transformId);
+          }
+        }
+      }
       if (voiceAgentUsesGlobe) {
         windowManager.sendToggleVoiceAgent();
       }
       if (translationUsesGlobe) {
         windowManager.sendToggleTranslation();
       }
-      if (!voiceAgentUsesGlobe && !translationUsesGlobe && !dictationUsesGlobe) {
+      if (annotateUsesGlobe) {
+        windowManager.sendToggleAnnotate();
+      }
+      if (
+        !voiceAgentUsesGlobe &&
+        !translationUsesGlobe &&
+        !annotateUsesGlobe &&
+        !transformUsesGlobe &&
+        !dictationUsesGlobe
+      ) {
         debugLogger?.debug("[Globe] Ignored — hotkey is not GLOBE", { currentHotkey });
       }
     });
@@ -2184,10 +2382,21 @@ async function startApp() {
       if (hotkeyManager.slotHasHotkey("translation", modifier)) {
         windowManager.sendToggleTranslation();
       }
+      if (hotkeyManager.slotHasHotkey("annotate", modifier)) {
+        windowManager.sendToggleAnnotate();
+      }
+      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+        if (hotkeyManager.slotHasHotkey(slotName, modifier)) {
+          const transformId = parseTransformSlot(slotName);
+          if (transformId) void windowManager.sendRunTransform(transformId);
+        }
+      }
 
       if (!hotkeyManager.slotHasHotkey("dictation", modifier)) return;
       if (!isLiveWindow(windowManager.mainWindow)) return;
-      if (windowManager.isDictationProcessing()) return;
+      if (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput()) {
+        return;
+      }
 
       const activationMode = windowManager.getActivationMode();
       if (activationMode === "push") {
@@ -2250,10 +2459,13 @@ async function startApp() {
       }
     });
 
-    const MAC_NATIVE_HOTKEY_SLOTS = ["dictation", "voiceAgent", "translation"];
+    const MAC_NATIVE_HOTKEY_SLOTS = ["dictation", "voiceAgent", "translation", "annotate"];
     const syncMacNativeHotkeyConfiguration = () => {
       globeKeyManager.setConfiguration(
-        hotkeyManager.getMacNativeListenerConfig(MAC_NATIVE_HOTKEY_SLOTS)
+        hotkeyManager.getMacNativeListenerConfig([
+          ...MAC_NATIVE_HOTKEY_SLOTS,
+          ...(hotkeyManager.getTransformSlotNames?.() || []),
+        ])
       );
     };
 
@@ -2274,10 +2486,21 @@ async function startApp() {
       if (hotkeyManager.slotHasHotkey("translation", button)) {
         windowManager.sendToggleTranslation();
       }
+      if (hotkeyManager.slotHasHotkey("annotate", button)) {
+        windowManager.sendToggleAnnotate();
+      }
+      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+        if (hotkeyManager.slotHasHotkey(slotName, button)) {
+          const transformId = parseTransformSlot(slotName);
+          if (transformId) void windowManager.sendRunTransform(transformId);
+        }
+      }
 
       if (!hotkeyManager.slotHasHotkey("dictation", button)) return;
       if (!isLiveWindow(windowManager.mainWindow)) return;
-      if (windowManager.isDictationProcessing()) return;
+      if (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput()) {
+        return;
+      }
 
       const activationMode = windowManager.getActivationMode();
 
@@ -2427,8 +2650,18 @@ async function startApp() {
         windowManager.sendToggleTranslation();
       } else if (hotkeyManager.slotHasHotkey("meeting", key)) {
         windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
+      } else if (hotkeyManager.slotHasHotkey("annotate", key)) {
+        windowManager.sendToggleAnnotate();
       } else if (hotkeyManager.slotHasHotkey("cancel", key)) {
         hotkeyManager.slots.get("cancel")?.callback?.(key);
+      } else {
+        for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+          if (hotkeyManager.slotHasHotkey(slotName, key)) {
+            const transformId = parseTransformSlot(slotName);
+            if (transformId) void windowManager.sendRunTransform(transformId);
+            break;
+          }
+        }
       }
     };
 
@@ -2547,6 +2780,144 @@ async function startApp() {
   }
 }
 
+// Only resume known navigation actions. Authentication callbacks must never
+// be replayed by a relaunch, even when their query contains a navigation URL.
+function canResumeStartupLink(value) {
+  if (value.length > 4096 || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  if (url.protocol !== `${OAUTH_PROTOCOL}:` || url.username || url.password || url.port || url.hash)
+    return false;
+  if (url.hostname === "enterprise-audio-test") {
+    return Boolean(
+      require("./src/helpers/enterpriseAudioDeepLink").parseEnterpriseAudioDeepLink(
+        value,
+        OAUTH_PROTOCOL
+      )
+    );
+  }
+  if (url.hostname === "affiliate") {
+    const links = require("./src/helpers/affiliateLinks");
+    const config = links.configuration();
+    return Boolean(config && links.parseArrival(value, OAUTH_PROTOCOL, config.domain));
+  }
+  if (url.search) return false;
+  if (isNoteDeepLink(value)) return Boolean(parseNoteCloudId(value));
+  if (isInvitationDeepLink(value)) return /^\/[^/]+$/.test(url.pathname);
+  return url.hostname === "upgrade-success" && ["", "/"].includes(url.pathname);
+}
+
+// How long a failed first load waits for the renderer's exit, which Electron
+// reports after loadFile() has already rejected.
+const SANDBOX_EXIT_WAIT_MS = 500;
+
+function showGenericStartupError(error) {
+  try {
+    dialog.showErrorBox(
+      i18nMain.t("startup.error.title"),
+      i18nMain.t("startup.error.message", { error: error?.message || String(error) })
+    );
+  } finally {
+    app.exit(1);
+  }
+}
+
+// Every failed launch ends here. On Windows, a main window that never loaded
+// because the sandbox stopped its processes (#2555) gets a dialog that says so
+// and can repair the install folder's permissions; anything else keeps the
+// generic error. Whatever goes wrong in here still ends in that error and an exit.
+async function reportStartupFailure(error, { isShuttingDown = () => false } = {}) {
+  startupFailed = true;
+  console.error("Failed to start app:", error);
+  // A quit already under way (an update install) owns the exit. isShuttingDown
+  // also sees a quit that began before the window manager existed.
+  const quitting = () => isShuttingDown() || Boolean(windowManager?.isQuitting);
+  try {
+    if (
+      startupExitRecorder &&
+      error?.startupStage === windowsSandboxStartup.MAIN_WINDOW_LOAD_STAGE
+    ) {
+      await startupExitRecorder.waitForRenderer(SANDBOX_EXIT_WAIT_MS);
+    }
+    const exits = startupExitRecorder?.list() ?? [];
+    startupExitRecorder?.close();
+    const sandboxFailure = windowsSandboxStartup.classifyStartupFailure({
+      platform: process.platform,
+      error,
+      exits,
+    });
+    const failure = {
+      error: windowsSandboxStartup.redactUserPaths(String(error?.message || error)),
+      errno: error?.errno,
+      stage: error?.startupStage,
+      sandboxFailure: Boolean(sandboxFailure),
+      exits: exits.map((exit) => windowsSandboxStartup.describeProcessExit(exit)),
+    };
+    const logPath = startupFailureLog.writeStartupFailureLog("Startup failed", failure);
+    debugLogger?.error("Startup failed", failure);
+
+    if (quitting()) return;
+    if (!sandboxFailure) {
+      showGenericStartupError(error);
+      return;
+    }
+
+    const installDir = path.dirname(process.execPath);
+    const afterRepair = process.argv.includes(windowsSandboxStartup.SANDBOX_REPAIRED_FLAG);
+    const codeIntegrity = windowsSandboxStartup.hasCodeIntegrityExit(sandboxFailure.exits);
+    const programFiles = windowsSandboxStartup.isUnderProgramFiles(installDir);
+    const canRepair = app.isPackaged && !afterRepair && !codeIntegrity && !programFiles;
+    const { clipboard } = require("electron");
+    const { execFileSync } = require("child_process");
+    const { openExternalUrl } = require("./src/helpers/externalUrlOpener");
+    const outcome = windowsSandboxStartup.runSandboxFailureFlow({
+      t: (key, options) => i18nMain.t(key, options),
+      error,
+      exits: sandboxFailure.exits,
+      logPath,
+      canRepair,
+      afterRepair,
+      codeIntegrity,
+      programFiles,
+      installDir,
+      // Synchronous, so nothing on the main thread can act on a child's crash
+      // and end the app while the dialog is open.
+      showMessageBoxSync: (options) => dialog.showMessageBoxSync(options),
+      openHelp: () => openExternalUrl(windowsSandboxStartup.SANDBOX_HELP_URL),
+      writeClipboard: (text) => clipboard.writeText(text),
+      repair: () =>
+        windowsSandboxStartup.repairInstallFolderPermissions({
+          installDir,
+          execFileSyncImpl: execFileSync,
+        }),
+      onRepairResult: (result) =>
+        startupFailureLog.writeStartupFailureLog(
+          result.ok
+            ? "Repaired install folder permissions"
+            : "Could not repair install folder permissions",
+          {
+            installDir: windowsSandboxStartup.redactUserPaths(installDir),
+            ...(result.ok ? {} : { reason: result.reason }),
+          }
+        ),
+    });
+    if (outcome === "relaunch") {
+      app.relaunch({
+        args: windowsSandboxStartup.relaunchArgsAfterRepair({
+          argv: process.argv,
+          protocol: OAUTH_PROTOCOL,
+          canResumeLink: canResumeStartupLink,
+        }),
+      });
+      app.exit(0);
+      return;
+    }
+    app.exit(1);
+  } catch (handlerError) {
+    console.error("Startup failure handler failed:", handlerError);
+    if (!quitting()) showGenericStartupError(error);
+  }
+}
+
 ipcMain.on("mac-accessibility-features-ready", (_event, expectedAccountScope) => {
   if (process.platform !== "darwin") return;
   if (expectedAccountScope) {
@@ -2575,7 +2946,7 @@ ipcMain.on("limit-reached", (_event, data) => {
 if (gotSingleInstanceLock) {
   app.on("second-instance", async (_event, commandLine) => {
     await app.whenReady();
-    if (!windowManager) {
+    if (!windowManager || startupFailed) {
       return;
     }
 
@@ -2648,15 +3019,10 @@ if (gotSingleInstanceLock) {
         });
       }
 
-      startApp().catch((error) => {
-        console.error("Failed to start app:", error);
-        if (isShuttingDown) return;
-        dialog.showErrorBox(
-          i18nMain.t("startup.error.title"),
-          i18nMain.t("startup.error.message", { error: error.message })
-        );
-        app.exit(1);
-      });
+      startApp().then(
+        () => startupExitRecorder?.close(),
+        (error) => reportStartupFailure(error, { isShuttingDown: () => isShuttingDown })
+      );
     });
 
   app.on("window-all-closed", () => {

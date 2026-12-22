@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const {
   HIDDEN_LAUNCH_FLAG,
+  SANDBOX_REPAIRED_FLAG,
   getLoginItemArgs,
   getLoginItemOptions,
   resolveAutoStartState,
@@ -288,6 +289,18 @@ test("a relaunch drops the deep link that cold-started the app", () => {
       protocol: "openwhispr",
     }),
     { args: ["--proxy-server=http://proxy:8080"] }
+  );
+});
+
+// The flag only marks the one launch after a sandbox permission repair (#2555);
+// a later relaunch (Reset app data) must offer that repair again.
+test("a relaunch drops the sandbox repair flag", () => {
+  assert.deepEqual(
+    getRelaunchOptions({
+      argv: ["OpenWhispr.exe", SANDBOX_REPAIRED_FLAG, "--log-level=debug"],
+      protocol: "openwhispr",
+    }),
+    { args: ["--log-level=debug"] }
   );
 });
 

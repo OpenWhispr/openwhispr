@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "語言",
-      "sectionDescription": "分別設定介面語言和轉錄語言",
       "uiLabel": "介面語言",
       "uiDescription": "選擇 OpenWhispr 介面使用的語言",
       "transcriptionLabel": "轉錄語言",
-      "transcriptionDescription": "選擇你說話的語言，以提高轉錄準確度",
+      "transcriptionDescription": "選擇您在聽寫與筆記錄音時使用的語言，或自動偵測",
       "englishVariantLabel": "英語拼寫（語音輸入）",
       "englishVariantDescription": "偵測到英語時，對語音輸入的轉錄結果使用英式英語或美式英語拼寫。",
       "englishVariantAsTranscribed": "保持轉錄原樣",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "偵測到中文時，將語音輸入的轉錄結果轉換為簡體或繁體。口語聽起來一樣；Whisper 只會輸出一種字形。",
       "chineseScriptAsTranscribed": "保持轉錄原樣",
       "chineseScriptSimplified": "簡體",
-      "chineseScriptTraditional": "繁體"
+      "chineseScriptTraditional": "繁體",
+      "regionalTitle": "區域拼寫與字體（聽寫）",
+      "regionalDefault": "預設（依轉錄結果）"
     },
     "noteFiles": {
       "title": "將筆記儲存為檔案",
@@ -65,6 +65,138 @@
         "description": "麥克風在音訊介面上插入的輸入孔。如果筆記錄音聽不到接在第二個輸入孔的麥克風，請選擇輸入 2。",
         "input1": "輸入 1",
         "input2": "輸入 2"
+      }
+    },
+    "competitorImport": {
+      "title": "從其他應用程式匯入",
+      "description": "切換至 OpenWhispr 時，輕鬆遷移您的詞典、快捷片段、規則、聽寫紀錄或筆記。",
+      "detectedHeading": "在此電腦上偵測到",
+      "detectedBadge": "已偵測",
+      "quickImport": "從 {{source}} 匯入",
+      "autoImport": "快速匯入",
+      "chooseFile": "選擇檔案",
+      "chooseFolder": "選擇資料夾",
+      "chooseFileOrFolder": "選擇檔案或資料夾",
+      "tabs": {
+        "dictation": "聽寫與快捷鍵",
+        "notes": "筆記與會議"
+      },
+      "entities": {
+        "dictionary": "詞典詞彙",
+        "snippets": "快捷片段",
+        "transcriptions": "聽寫紀錄",
+        "notes": "筆記與會議",
+        "appRules": "應用程式規則",
+        "customTransforms": "自訂轉換"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "自動偵測 flow.sqlite，或選擇匯出的詞典 (.csv) 或片段 (.json)。"
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "自動偵測 Superwhisper 資料夾（詞彙、取代項目、模式與紀錄）。"
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "自動偵測 VoiceInk 本機資料庫，或選擇匯出的 JSON/CSV 檔案。"
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "已安裝 aqua CLI 時自動匯入，或選擇匯出的詞典／取代檔案 (.json 或 .csv)。"
+        },
+        "macos-text-replacements": {
+          "name": "macOS 文字取代",
+          "howTo": "直接讀取系統鍵盤文字取代，或匯入拖出的 .plist 檔案。"
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "匯入全域尋找與取代 (.json) 或匯出的逐字稿 (.json、.srt、.vtt、.md)。"
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "匯入匯出的自訂詞彙與片語清單 (.txt 或 .xml)。"
+        },
+        "gboard": {
+          "name": "Gboard 個人字典",
+          "howTo": "匯入從 Gboard 設定匯出的 PersonalDictionary.zip 或 dictionary.txt。"
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "在 Notion 中前往：設定 → 匯出 → Markdown & CSV（包含子頁面），再選擇 .zip 或資料夾。"
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "按一下「快速匯入」直接從 Apple 備忘錄讀取，或選擇匯出的 .md / .html 檔案。"
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "在 Granola 中前往：設定 → 個人檔案 → 產生 CSV，再選擇一或多個 .csv 檔案。"
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "從 Fireflies 下載 .json、.md、.docx、.csv 或 .srt 格式的會議紀錄（或 .zip 壓縮檔）。"
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "從 Otter 匯出含講者與時間戳記的 .txt、.docx 或 .srt 逐字稿（或 .zip 壓縮檔）。"
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "透過 Google Takeout 匯出 Google Keep，再選擇 .zip 或解壓縮後的 Keep 資料夾。"
+        },
+        "google-docs": {
+          "name": "Google 文件與 Meet",
+          "howTo": "將 Google 文件或 Gemini 會議筆記下載為 .md 或 .docx（或 Google Takeout Drive .zip）。"
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Markdown 資料夾",
+          "howTo": "匯入 Obsidian 儲存庫、Markdown 匯出資料夾或任何包含 .md 檔案的資料夾。"
+        },
+        "generic": {
+          "name": "CSV、JSON 或 YAML（其他應用程式）",
+          "howTo": "支援 Willow Voice、Raycast Snippets、Espanso YAML、TextExpander 與 Fathom。"
+        }
+      },
+      "preview": {
+        "title": "從 {{source}} 匯入",
+        "description": "選擇要從 {{fileName}} 匯入的項目。",
+        "nothingNew": "此匯出中的所有項目皆已存在於 OpenWhispr。",
+        "selectAtLeastOne": "請至少選擇一個匯入類別。",
+        "newCount": "新增 {{count}} 項",
+        "duplicates": "已存在 {{count}} 項",
+        "overLimit": "超過上限 {{count}} 項",
+        "confirm": "匯入 {{count}} 項",
+        "importing": "匯入中…",
+        "allOverLimit": "所有新項目皆已超出目前的儲存上限。",
+        "warnings_other": "已調整或略過 {{count}} 筆格式警告。",
+        "warnings_one": "已調整或略過 {{count}} 筆格式警告。"
+      },
+      "done": {
+        "title": "匯入完成",
+        "summary": "已匯入：{{items}}。",
+        "nothingAdded": "未新增任何項目。"
+      },
+      "summary": {
+        "dictionary": "詞典：{{count}}",
+        "snippets": "片段：{{count}}",
+        "notes": "筆記：{{count}}",
+        "transcriptions": "聽寫：{{count}}",
+        "appRules": "規則：{{count}}",
+        "customTransforms": "轉換：{{count}}"
+      },
+      "error": {
+        "title": "匯入失敗",
+        "EMPTY_FILE": "找不到可匯入的項目。",
+        "FILE_TOO_LARGE": "所選檔案或壓縮檔過大。",
+        "TOO_MANY_FILES": "所選資料夾或壓縮檔包含過多檔案。",
+        "UNRECOGNIZED_FORMAT": "無法辨識所選應用程式的檔案格式。",
+        "NO_DATA_ROWS": "檔案僅有標題列，沒有資料列。",
+        "ACCOUNT_CHANGED": "使用中的帳號已變更，請重新預覽。",
+        "generic": "無法讀取匯入資料。請檢查權限後再試一次。",
+        "ACCESS_DENIED": "OpenWhispr 沒有自動讀取此應用程式的權限。請在系統設定中授權，或手動選擇匯出的檔案。",
+        "LOCAL_HISTORY_DISABLED": "此匯出檔僅包含聽寫紀錄，而「隱私與資料」中目前已停用本機紀錄。"
       }
     }
   },
@@ -118,6 +250,42 @@
       "title": "OpenWhispr 啟動錯誤",
       "message": "應用程式啟動失敗：\n\n{{error}}\n\n請回報此問題。"
     },
+    "sandboxError": {
+      "title": "OpenWhispr 無法啟動",
+      "message": "Windows 終止了 OpenWhispr 的沙箱處理程序，因此無法開啟其視窗。",
+      "cause": "這通常表示 OpenWhispr 資料夾缺少 Windows 沙箱應用程式所需的權限。",
+      "repairHint": "修復會為該資料夾新增此權限並重新啟動 OpenWhispr。",
+      "reinstallHint": "重新安裝 OpenWhispr 會新增此權限。",
+      "programFilesHint": "OpenWhispr 安裝在 Program Files 中，該資料夾已具備 Windows 沙箱應用程式所需的權限，因此這些處理程序是因其他原因被終止的。說明頁面介紹了需要檢查哪些項目，以及如何回報此問題。",
+      "codeIntegrityHint": "智慧型應用程式控制或 App Control 原則封鎖了 OpenWhispr 的部分元件。",
+      "processes": "已停止的處理程序：",
+      "processLine": "{{process}}：{{reason}}，結束代碼 {{exitCode}}",
+      "noProcesses": "沒有處理程序回報停止原因。",
+      "error": "錯誤：{{error}}",
+      "logPath": "詳細資訊已儲存至 {{path}}",
+      "afterRepair": {
+        "message": "修復權限後，OpenWhispr 仍無法啟動。",
+        "detail": "已新增資料夾權限，但 Windows 仍終止了 OpenWhispr 的沙箱處理程序。說明頁面介紹了還需檢查哪些項目，以及如何回報此問題。"
+      },
+      "repairFailed": {
+        "message": "OpenWhispr 無法修復資料夾權限。",
+        "detail": "請在命令提示字元中執行此命令（若 OpenWhispr 為所有使用者安裝，請以系統管理員身分執行），然後重新啟動 OpenWhispr：",
+        "reinstall": "重新安裝 OpenWhispr 也會新增此權限。",
+        "reason": "原因：{{reason}}",
+        "reasons": {
+          "timedOut": "icacls 未能及時完成。",
+          "couldNotRun": "icacls 無法執行（{{code}}）。",
+          "accessDenied": "Windows 拒絕存取該資料夾。",
+          "exitCode": "icacls 已停止，結束代碼 {{exitCode}}。"
+        }
+      },
+      "buttons": {
+        "repair": "修復權限並重新啟動",
+        "help": "取得說明",
+        "copyCommand": "複製命令",
+        "quit": "結束"
+      }
+    },
     "globeHotkey": {
       "title": "Globe 快捷鍵無法使用",
       "message": "OpenWhispr 無法啟用 Globe 鍵快捷鍵。",
@@ -144,13 +312,13 @@
       "keyNotInKeymap": "GNOME 無法在目前的鍵盤配置下使用 \"{{hotkey}}\"。請選擇其他按鍵。",
       "keyReservedByGnome": "GNOME 已將 \"{{hotkey}}\" 用於自身的快捷鍵。請選擇其他按鍵。",
       "rightModifierNeedsListener": "\"{{hotkey}}\" 無法在此桌面上使用，其快捷鍵需要包含一個一般按鍵。請加入一個按鍵，例如 Control+Alt+Space。",
-      "holdNeedsReleaseKey": "按住說話需要 macOS 能偵測到放開的按鍵：Globe、右側 Option 之類的右側按鍵，或帶修飾鍵的快速鍵。點按可用於任何按鍵。",
+      "holdNeedsReleaseKey": "按住說話需要 macOS 能偵測到放開的按鍵：Globe、右側 Option 之類的右側按鍵，或帶修飾鍵的快捷鍵。點按可用於任何按鍵。",
       "holdNeedsRegularKey": "要使用按住模式，請在快捷鍵中加入一個一般按鍵，例如 Control+Alt+Space。桌面環境無法偵測僅按住修飾鍵的操作。",
       "holdNeedsGnomePortal": "要使用按住模式，GNOME 需要全域快捷鍵入口（GNOME 48 及更新版本內建）。點按不需要它。",
       "holdKeyNotRecognized": "要使用按住模式，請選擇其他快捷鍵：OpenWhispr 的按鍵監聽程式無法辨識「{{hotkey}}」中的某個按鍵。點按可以使用此快捷鍵。",
       "registrationFailed": "無法註冊「{{hotkey}}」。可能已被其他應用程式使用。",
       "windowsKeyListenerMissing": "「{{hotkey}}」需要 Windows 按鍵監聽程式，但此安裝中缺少該元件。請選擇包含一般按鍵的快捷鍵。",
-      "updateFailedCheckFormat": "無法將快速鍵更新為「{{hotkey}}」。請檢查格式是否有效。",
+      "updateFailedCheckFormat": "無法將快捷鍵更新為「{{hotkey}}」。請檢查格式是否有效。",
       "trySuggestions": "試試看：{{suggestions}}",
       "slotConflict": "此快捷鍵已用於{{slot}}。",
       "cosmicConfigReadOnly": "OpenWhispr 無法將快捷鍵儲存至 COSMIC 設定檔。請確認 ~/.config/cosmic 具有寫入權限。",
@@ -264,7 +432,8 @@
     "deviceLocalOnly": "此裝置僅使用本機處理。雲端功能無法使用，先前登入過的帳戶亦然。",
     "deviceSignInRequired": "你的組織要求在此裝置上登入。",
     "devicePolicyInvalid": "無法讀取裝置原則，或原則無效。請聯絡管理員。原則修正前，無法使用 OpenWhispr。",
-    "deviceWorkspaceUnavailable": "此裝置要求本機處理，但已儲存帳戶的工作區原則無法使用。請登出以不使用該帳戶繼續，或聯絡管理員。"
+    "deviceWorkspaceUnavailable": "此裝置要求本機處理，但已儲存帳戶的工作區原則無法使用。請登出以不使用該帳戶繼續，或聯絡管理員。",
+    "beta": "測試版"
   },
   "onboarding": {
     "rehaul": {
@@ -285,9 +454,9 @@
         "description": "選擇所有適用的語言。這有助於 OpenWhispr 更準確地辨識語言切換。"
       },
       "dictationHotkey": {
-        "title": "選擇你的聽寫快速鍵",
+        "title": "選擇你的聽寫快捷鍵",
         "titleLineOne": "選擇你的",
-        "titleLineTwo": "聽寫快速鍵",
+        "titleLineTwo": "聽寫快捷鍵",
         "description": "想用說話取代打字時按下它。在任何 App 中都能用。",
         "activation": "點按還是按住？"
       },
@@ -318,8 +487,8 @@
       },
       "hotkey": {
         "capture": "請按下你想使用的按鍵",
-        "chooseAnother": "選擇其他快速鍵",
-        "inUse": "此快速鍵已被使用。請選擇其他快速鍵。",
+        "chooseAnother": "選擇其他快捷鍵",
+        "inUse": "此快捷鍵已被使用。請選擇其他快捷鍵。",
         "holding": "繼續按住，或按下另一個鍵"
       },
       "dictationDemo": {
@@ -328,8 +497,8 @@
         "titleLineTwo": "第一次語音輸入",
         "description": "按 {{hotkey}} 開始說話，OpenWhispr 會把你的語音轉成文字。",
         "founder": "你好，我是創辦人 Gabe。感謝你試用 OpenWhispr！",
-        "prompt": "點一下下面的輸入框，按下快速鍵，然後告訴我：你希望 OpenWhispr 為你做些什麼？",
-        "placeholder": "點一下這裡，然後按下快速鍵。OpenWhispr 可以在任何文字框中輸入。"
+        "prompt": "點一下下面的輸入框，按下快捷鍵，然後告訴我：你希望 OpenWhispr 為你做些什麼？",
+        "placeholder": "點一下這裡，然後按下快捷鍵。OpenWhispr 可以在任何文字框中輸入。"
       },
       "assistantDemo": {
         "title": "認識 OpenWhispr Assistant",
@@ -1109,7 +1278,7 @@
       "smart": "智慧整理",
       "smartDescription": "直接去除語氣詞、修正口誤並整理格式，無需額外的文字整理。可能會改寫或省略部分原話。",
       "cleanupTitle": "標準聽寫整理",
-      "cleanupDescription": "已由 Gemini Smart 處理。僅在啟用自訂提示詞或語氣與風格時使用單獨的整理模型。"
+      "cleanupDescription": "已由 Gemini Smart 處理。僅在使用自訂提示詞、語氣與風格或改寫時使用單獨的整理模型。"
     }
   },
   "hooks": {
@@ -1191,6 +1360,8 @@
         "providerKeyMissing": "尚未為您的轉錄服務商設定 API 金鑰。請在「設定 → 語音轉文字」中新增。",
         "cleanupTruncated": "AI 模型的輸出長度達到上限，未能完成聽寫清理。",
         "cleanupDuplicated": "AI 清理重複了轉錄內容。已保留原始文字。",
+        "cleanupDictionaryLeak": "AI 清理插入了無關的詞典詞條。已保留原始文字。",
+        "cleanupUnexpectedSnippet": "AI 清理插入了未說出的片段觸發詞。已保留原始文字。",
         "cleanupEmptyReply": "AI 模型傳回空白回應，沒有產生清理後的文字。",
         "micPermissionDenied": "請在系統設定中授予麥克風權限，然後再試一次。",
         "micNotFound": "未偵測到麥克風。請連接麥克風後再試一次。",
@@ -1231,6 +1402,7 @@
         "wlCopyFailed": "OpenWhispr 已產生編輯，但 wl-copy 無法為 Wayland 應用程式複製它，因此未套用。"
       },
       "pastePermission": {
+        "appControlCopied": "按下 {{shortcut}} 貼上已拷貝的文字。如需自動貼上，請在「System & App Protection Override」中授權 OpenWhispr。",
         "title": "允許自動貼上",
         "description": "請在系統設定 → 隱私權與安全性 → 輔助使用中啟用 OpenWhispr。",
         "settingsFailed": "無法開啟設定。請開啟系統設定 → 隱私權與安全性 → 輔助使用，並啟用 OpenWhispr。",
@@ -1627,7 +1799,7 @@
     "remove": "移除快捷鍵",
     "addAnother": "新增其他快捷鍵",
     "duplicate": "已新增",
-    "singleModifierNeedsRightSide": "{{key}} 單獨無法作為快速鍵。請按 {{alternative}}，或再加一個按鍵。"
+    "singleModifierNeedsRightSide": "{{key}} 單獨無法作為快捷鍵。請按 {{alternative}}，或再加一個按鍵。"
   },
   "languageSelector": {
     "noLanguagesFound": "找不到語言",
@@ -1658,7 +1830,8 @@
         "60": "1 分鐘",
         "900": "15 分鐘"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} 未連線"
   },
   "pasteToolsInfo": {
     "checking": "正在檢查系統功能...",
@@ -1786,7 +1959,7 @@
         "description": "工作區 API 金鑰"
       },
       "general": {
-        "description": "外觀、音效與啟動",
+        "description": "外觀、聽寫、音訊與通知",
         "label": "偏好設定"
       },
       "hotkeys": {
@@ -1988,11 +2161,11 @@
         "standard": "標準聽寫整理",
         "included": "已包含在聽寫模型中，無需另外設定整理模型。",
         "advanced": "進階整理",
-        "summary": "為自訂提示詞和語氣與風格儲存的服務供應商",
-        "advancedHelp": "AssemblyAI 負責標準聽寫整理。請選擇 OpenWhispr 在套用自訂提示詞或語氣與風格時使用的服務供應商。",
+        "summary": "為自訂提示詞、語氣與風格以及改寫儲存的服務供應商",
+        "advancedHelp": "AssemblyAI 負責標準聽寫整理。請選擇 OpenWhispr 在套用自訂提示詞、語氣與風格或改寫時使用的服務供應商。",
         "saved": "已儲存",
         "modelNeeded": "需要本機整理模型",
-        "modelHelp": "請選擇並下載本機整理模型，以套用所選語氣或自訂提示詞。標準整理由 AssemblyAI 提供。"
+        "modelHelp": "請選擇並下載本機整理模型，以套用所選語氣、自訂提示詞或改寫。標準整理由 AssemblyAI 提供。"
       },
       "enableTextCleanup": "啟用文字整理",
       "enableTextCleanupDescription": "AI 移除語助詞，修正文法和標點",
@@ -2109,19 +2282,15 @@
       "appearance": {
         "auto": "自動",
         "dark": "深色",
-        "description": "控制 OpenWhispr 的外觀",
         "light": "淺色",
         "theme": "主題",
-        "themeDescription": "選擇淺色、深色或跟隨系統",
-        "title": "外觀"
+        "themeDescription": "選擇淺色、深色或跟隨系統"
       },
       "floatingIcon": {
-        "autoHide": "閒置時自動隱藏",
-        "autoHideDescription": "在開始語音輸入前保持圖示隱藏",
-        "description": "控制語音輸入圖示在畫面上的顯示時機",
-        "title": "浮動圖示",
-        "startPosition": "起始位置",
-        "startPositionDescription": "語音錄製面板在螢幕上的顯示位置",
+        "autoHide": "自動隱藏聽寫面板",
+        "autoHideDescription": "在開始聽寫前保持聽寫面板隱藏",
+        "startPosition": "聽寫面板位置",
+        "startPositionDescription": "聽寫面板在螢幕上的顯示位置",
         "bottomRight": "右下角",
         "center": "底部置中",
         "bottomLeft": "左下角"
@@ -2157,33 +2326,26 @@
         "title": "語音助理快捷鍵",
         "description": "說出請求，助理會在自己的視窗中回答，並使用你的筆記、行事曆和網頁工具。事先選取的文字會作為上下文一併送出。"
       },
-      "microphone": {
-        "description": "選擇用於語音輸入的輸入裝置",
-        "title": "麥克風"
-      },
       "soundEffects": {
         "dictationSounds": "語音輸入音效",
         "dictationSoundsDescription": "錄音開始和結束時播放提示音",
         "pauseMedia": "暫停媒體",
-        "pauseMediaDescription": "開始聽寫時自動暫停音樂",
-        "title": "音效"
+        "pauseMediaDescription": "開始聽寫時自動暫停音樂"
       },
       "notifications": {
         "title": "通知",
         "description": "設定 OpenWhispr 可以顯示哪些通知",
-        "disableAll": "停用所有通知",
-        "disableAllDescription": "靜音除錯誤訊息外的所有內容",
         "meetingDetection": "會議偵測",
         "meetingDetectionDescription": "偵測到會議時通知您以便開始錄音",
         "ignoredApps": "已忽略的應用程式",
-        "ignoredAppsDescription": "這些應用程式使用麥克風時，會議偵測不會提示",
         "stopIgnoringApp": "取消忽略",
         "calendarReminders": "行事曆提醒",
-        "calendarRemindersDescription": "預定會議即將開始時通知您"
+        "calendarRemindersDescription": "預定會議即將開始時通知您",
+        "allowAll": "允許通知",
+        "allowAllDescription": "顯示會議偵測與行事曆提醒的桌面通知",
+        "allowAllMutedDescription": "除嚴重錯誤外，所有通知均已靜音"
       },
       "clipboard": {
-        "title": "剪貼簿",
-        "autoPaste": "自動貼上",
         "autoPasteDescription": "聽寫結束後自動將轉錄文字貼上到目前使用中的應用程式",
         "keepInClipboard": "將轉錄內容保留在剪貼簿",
         "keepInClipboardDescription": "將語音輸入的文字保留在剪貼簿中，以便在需要時手動貼上"
@@ -2191,8 +2353,6 @@
       "startup": {
         "launchAtLogin": "登入時啟動",
         "launchAtLoginDescription": "登入時在背景啟動 OpenWhispr",
-        "title": "啟動",
-        "description": "控制 OpenWhispr 啟動時的行為",
         "startMinimized": "啟動時最小化",
         "startMinimizedDescription": "啟動時不顯示控制面板視窗",
         "needsApproval": {
@@ -2343,10 +2503,84 @@
       "translationHotkey": {
         "title": "翻譯快捷鍵",
         "description": "用任何語言聽寫——貼上的文字會自動翻譯"
+      },
+      "transformHotkeys": {
+        "title": "改寫快捷鍵",
+        "description": "為改寫指派的作用中快捷鍵。",
+        "manage": "在改寫中管理"
+      },
+      "app": {
+        "title": "外觀與啟動",
+        "description": "主題、介面語言與 OpenWhispr 的啟動行為"
+      },
+      "dictation": {
+        "title": "聽寫",
+        "description": "口說語言、文字輸出方式與聽寫面板",
+        "afterDictation": "聽寫完成後",
+        "modePaste": "貼上至游標處",
+        "modeCopy": "複製到剪貼簿",
+        "modeHistory": "僅儲存至歷史記錄",
+        "afterDictationCopyDescription": "將轉錄文字複製到剪貼簿以便手動貼上",
+        "afterDictationHistoryDescription": "僅儲存到聽寫歷史記錄，不貼上也不變更剪貼簿",
+        "fixInPermissions": "前往權限修正",
+        "openPermissions": "開啟權限",
+        "openDictionary": "開啟詞典",
+        "autoLearnRequiresPaste": "僅在「聽寫完成後」設為「貼上至游標處」時生效。",
+        "pasteNeedsAccessibility": "自動貼上需要輔助使用權限。",
+        "pasteNeedsWtype": "在此 Wayland 桌面上自動貼上需要安裝 wtype。",
+        "pasteNeedsWlCopy": "在此 Wayland 桌面上自動貼上需要安裝 wl-clipboard (wl-copy)。",
+        "pasteNeedsWayland": "在 Wayland 上自動貼上需要額外設定。",
+        "pasteNeedsNixOs": "在 NixOS 上自動貼上需要設定 ydotool 與 /dev/uinput。",
+        "pasteNeedsX11": "在 Linux 上自動貼上需要安裝 xdotool。",
+        "historyDisabledWarning": "資料保留已關閉，因此聽寫內容不會儲存到歷史記錄。",
+        "historyLockedByOrg": "您的組織已關閉本機聽寫歷史記錄，因此聽寫內容不會被儲存。",
+        "openPrivacyData": "開啟隱私與資料"
+      },
+      "audio": {
+        "title": "音訊",
+        "description": "麥克風輸入、聽寫提示音與媒體播放控制"
+      },
+      "annotateHotkey": {
+        "title": "螢幕標註快捷鍵",
+        "description": "邊說邊圈出螢幕上的任何內容，並將帶標註的擷取畫面直接傳送給你的 AI 代理",
+        "enableLabel": "啟用螢幕標註",
+        "enableDescription": "透過快捷鍵凍結螢幕，邊聽寫邊圈出介面元素，並直接傳送到 Claude、ChatGPT、Gemini、Antigravity、Cursor 或 Grok",
+        "policyBlocked": "螢幕標註已由您的組織原則停用。",
+        "permissionTitle": "需要螢幕錄製權限",
+        "permissionDescription": "請在系統設定中授予螢幕錄製權限，讓 OpenWhispr 能擷取你要標註的螢幕。",
+        "permissionRelaunch": "權限已授予——請重新啟動 OpenWhispr，讓 macOS 套用螢幕錄製權限。",
+        "permissionButton": "授予權限",
+        "advancedOptions": "進階選項",
+        "defaultTargetLabel": "預設 AI 代理：",
+        "targetLastUsed": "上次使用的代理",
+        "targetPrevious": "上一個 App",
+        "targetClipboard": "僅複製",
+        "cropModeLabel": "匯出範圍：",
+        "cropModeFull": "整個螢幕",
+        "cropModeRegion": "圍繞標註區域裁切",
+        "autoSubmitLabel": "貼上後自動傳送",
+        "autoSubmitDescription": "將擷取畫面與轉寫文字貼到代理後自動按下 Enter",
+        "newChatLabel": "開啟新對話",
+        "newChatDescription": "在支援的應用程式（Claude Desktop、ChatGPT Desktop）中貼上前自動開啟新對話",
+        "saveCapturesLabel": "為 AI 代理儲存擷取畫面",
+        "saveCapturesDescription": "在本機保留完整解析度的標註擷取畫面與原始擷取畫面，讓代理可透過 OpenWhispr CLI 橋接檢視與放大",
+        "retentionLabel": "保留已儲存的擷取畫面：",
+        "retention7Days": "7 天",
+        "retention30Days": "30 天",
+        "retention90Days": "90 天",
+        "retentionManual": "直到刪除",
+        "savedCount": "本機已儲存 {{count}} 張",
+        "deleteAllCaptures": "刪除所有擷取畫面",
+        "deleteAllConfirmTitle": "刪除所有已儲存的擷取畫面？",
+        "deleteAllConfirmDescription": "所有已儲存的擷取畫面都會從此裝置移除，且無法復原。",
+        "deleteAllFailed": "無法刪除已儲存的擷取畫面"
       }
     },
     "permissions": {
       "accessibilityDescription": "轉錄後自動貼上文字所需的權限",
+      "appControlTitle": "自動貼上",
+      "appControlHint": "請先按一下「{{grantAccess}}」。在「隱私權與安全性」→「System & App Protection Override」中按一下 +，再從「Recently Requested」選取 OpenWhispr。若可選擇，請僅允許取用所需的 App。啟用自動貼上後，即使未授予此權限，也可以用 ⌘V 貼上。",
+      "appControlReview": "請在「隱私權與安全性」→「System & App Protection Override」中確認 OpenWhispr 有權控制要貼上文字的 App。",
       "accessibilityTitle": "輔助使用",
       "description": "測試和管理 OpenWhispr 正常運作所需的系統權限",
       "microphoneDescription": "錄製您的聲音用於聽寫和轉錄",
@@ -2406,7 +2640,8 @@
       "clearHistoryAudio": "清除音訊",
       "clearAllAudioConfirm": "刪除所有已儲存的音訊檔案？此操作無法復原。",
       "saveDiscarded": "儲存已捨棄的聽寫",
-      "saveDiscardedDescription": "當你以 Escape 取消聽寫時，將其音訊保留在歷史記錄中以便復原。需要開啟資料與音訊保留。"
+      "saveDiscardedDescription": "當你以 Escape 取消聽寫時，將其音訊保留在歷史記錄中以便復原。需要開啟資料與音訊保留。",
+      "audioRetentionDuration": "音訊保留期間"
     },
     "prompts": {
       "description": "檢視、自訂和測試用於文字整理和指令偵測的統一系統提示詞",
@@ -3780,8 +4015,10 @@
         "openai_gpt_4_1_mini": "較小的 GPT-4.1 模型",
         "anthropic_claude_fable_5_1": "Mythos 等級旗艦模型，1M 上下文",
         "anthropic_claude_fable_5": "上一代 Mythos 級旗艦模型",
-        "anthropic_claude_opus_5_5": "最新 Opus 模型，適合複雜推理，1M 上下文",
-        "anthropic_claude_sonnet_5_5": "最新 Sonnet：快速強大，適合日常工作，1M 上下文",
+        "anthropic_claude_opus_5_6": "最新 Opus 模型，適合複雜推理，1M 上下文",
+        "anthropic_claude_opus_5_5": "Opus 模型，適合複雜推理，1M 上下文",
+        "anthropic_claude_sonnet_5_6": "最新 Sonnet：快速強大，適合日常工作，1M 上下文",
+        "anthropic_claude_sonnet_5_5": "快速強大，適合日常工作，1M 上下文",
         "anthropic_claude_haiku_5_5": "速度最快、成本最低的 Claude 模型，1M 上下文",
         "anthropic_claude_sonnet_5": "快速且強大的助理模型，成本更低",
         "anthropic_claude_sonnet_4_6": "均衡表現",
@@ -3824,7 +4061,8 @@
         "tinfoil_kimi_k3": "私密的 Moonshot 旗艦模型，原生推理與視覺能力，256K 上下文",
         "tinfoil_kimi_k3_1_pro": "適用於長週期程式設計與代理工作的私密 Moonshot 旗艦，1M 上下文",
         "tinfoil_deepseek_v4_1_flash": "私密的快速 DeepSeek 模型，可選推理，1M 上下文",
-        "openai_gpt_6_2_astra": "OpenAI 最強大的程式設計、電腦操作與研究模型，1M 上下文",
+        "openai_gpt_6_3_astra": "最新 Astra 模型，適合複雜程式設計、視覺設計與研究，1M 上下文",
+        "openai_gpt_6_2_astra": "Astra 模型，適合程式設計、電腦操作與研究，1M 上下文",
         "openai_gpt_6_2_sol": "以更低成本提供接近 Astra 的對話與代理能力，1M 上下文",
         "openai_gpt_6_1_terra": "兼顧能力、速度與成本的 GPT-6.1 模型，1M 上下文",
         "anthropic_claude_fable_5_2": "Anthropic 最強模型，Mythos 等級，1M 上下文",
@@ -4898,8 +5136,6 @@
     "editWord": "編輯 {{word}}",
     "wordsReady_one": "{{count}} 個詞語就緒",
     "noMatches": "無相符項目 — 按 Enter 新增「{{word}}」",
-    "tabDictionary": "字典",
-    "tabSnippets": "片段",
     "snippets": {
       "title": "片段",
       "edit": "編輯 {{trigger}}",
@@ -4972,7 +5208,8 @@
       "expandEditor": "展開編輯器",
       "collapseEditor": "收合編輯器",
       "writeTab": "編輯",
-      "previewTab": "預覽"
+      "previewTab": "預覽",
+      "importMenu": "匯入"
     },
     "emptyTitle": "將詞語加入字典",
     "emptyDescription": "新增希望{{agentName}}始終辨識正確的詞：名字、工具、縮寫。",
@@ -5149,7 +5386,8 @@
         "delete_other": "已為所有人刪除 {{applied}}/{{total}} 個詞語，{{count}} 個未刪除。"
       },
       "hiddenWord": "已對你隱藏「{{word}}」",
-      "stillIn": "「{{word}}」仍在 {{list}} 中"
+      "stillIn": "「{{word}}」仍在 {{list}} 中",
+      "alreadyIncludedAgent": "語音助理已內建此詞"
     }
   },
   "insights": {
@@ -5293,7 +5531,6 @@
     "home": "首頁",
     "notes": "筆記",
     "upload": "上傳",
-    "dictionary": "字典",
     "referral": "獲得一個月免費",
     "settings": "設定",
     "getHelp": "說明",
@@ -5318,7 +5555,11 @@
     "accountMenu": "帳戶：{{name}}",
     "chat": "聊天",
     "collapse": "收合側邊欄",
-    "expand": "展開側邊欄"
+    "expand": "展開側邊欄",
+    "dictionary": "字典",
+    "snippets": "片段",
+    "toneStyle": "語氣與風格",
+    "transforms": "改寫"
   },
   "chat": {
     "answering": "正在回答…",
@@ -5438,6 +5679,10 @@
         "description": "提問,看看其他人是怎麼使用 OpenWhispr 的。",
         "action": "加入 Discord"
       }
+    },
+    "exploreGuide": {
+      "title": "探索 OpenWhispr",
+      "description": "重新開啟入門指南，看看還有哪些功能尚未試過。"
     }
   },
   "postMigration": {
@@ -5545,7 +5790,7 @@
       "title": "螢幕內容",
       "description": "在語音助理指令中附上目前螢幕的截圖。",
       "enable": "分享螢幕內容",
-      "enableDescription": "語音助理開始錄音時，擷取游標所在的顯示器。絕不儲存，也不寫入記錄。",
+      "enableDescription": "語音助理開始錄音時，或助理需要查看螢幕時，擷取游標所在的顯示器。絕不儲存，也不寫入記錄。",
       "unsupported": "Linux Wayland 不支援螢幕擷取。",
       "visionModel": "獨立的視覺模型",
       "visionModelDescription": "將附有截圖的指令改由另一個支援影像的模型處理。",
@@ -5646,6 +5891,8 @@
       "request_accessStatus": "正在請求存取...",
       "look_at_screenName": "查看螢幕",
       "look_at_screenStatus": "正在查看你的螢幕...",
+      "look_at_screenSuccess": "已讀取螢幕。",
+      "look_at_screenFailed": "無法讀取螢幕。",
       "request_api_keyName": "API 金鑰",
       "request_api_keyStatus": "正在請求 API 金鑰...",
       "open_settingsName": "設定",
@@ -5688,7 +5935,8 @@
       "delete_skillName": "刪除技能",
       "delete_skillStatus": "正在刪除技能…",
       "manageFolderName": "管理資料夾",
-      "manageFolderStatus": "正在更新資料夾"
+      "manageFolderStatus": "正在更新資料夾",
+      "send_capture_to_appStatus": "正在傳送到應用程式…"
     },
     "turn": {
       "reasoning": "推理過程",
@@ -5855,7 +6103,8 @@
       "close": "關閉",
       "regenerate": "重新產生",
       "readAloud": "朗讀",
-      "stopReading": "停止朗讀"
+      "stopReading": "停止朗讀",
+      "selectScreenRegion": "選取螢幕區域"
     },
     "notices": {
       "nothingHeard": "沒有聽清楚",
@@ -5863,7 +6112,9 @@
       "micUnavailable": "無法開啟麥克風",
       "regenerateFailed": "無法重新產生回答",
       "dictationActive": "聽寫正在使用麥克風",
-      "answerAgain": "請重新回答這個問題"
+      "answerAgain": "請重新回答這個問題",
+      "screenRecordingRequired": "請允許螢幕錄製權限以選取螢幕區域",
+      "screenRecordingRelaunch": "請重新啟動 OpenWhispr 以啟用螢幕區域選取"
     },
     "composer": {
       "placeholder": "說出或輸入你的問題…",
@@ -5903,7 +6154,92 @@
       "steps_one": "{{count}} 個步驟",
       "steps_other": "{{count}} 個步驟"
     },
-    "waitingForAnswer": "等待回答"
+    "waitingForAnswer": "等待回答",
+    "call": {
+      "status": {
+        "starting": "正在啟動語音…",
+        "listening": "正在聆聽",
+        "working": "處理中",
+        "speaking": "正在說話",
+        "micOff": "麥克風已關閉",
+        "waiting": "等待操作",
+        "sendingEmail": "正在傳送郵件",
+        "sendingMessage": "正在傳送訊息",
+        "stopped": "已停止"
+      },
+      "actions": {
+        "start": "開始 Voice Agent",
+        "settings": "設定",
+        "micOff": "關閉麥克風",
+        "micOn": "開啟麥克風",
+        "end": "結束通話",
+        "stopReply": "停止說話",
+        "backToText": "返回輸入",
+        "showCard": "顯示待處理內容"
+      },
+      "settings": {
+        "title": "設定",
+        "close": "關閉設定",
+        "voice": "聲音",
+        "speed": "語速",
+        "language": "語言",
+        "voices": {
+          "helios": "Helios",
+          "aurora": "Aurora"
+        },
+        "male": "男聲",
+        "female": "女聲",
+        "slower": "更慢",
+        "faster": "更快",
+        "speedValue": "{{value}}x",
+        "autoDetect": "自動偵測",
+        "searchLanguages": "搜尋語言",
+        "noLanguages": "找不到語言",
+        "languageUnavailable": "這台電腦上沒有能辨識{{language}}的語音模型",
+        "needsSpeechModel": "需要語音模型",
+        "voiceLicense": "語音使用 Supertonic 3，遵循 OpenRAIL-M 授權條款。",
+        "viewLicense": "檢視授權條款"
+      },
+      "setup": {
+        "download": "下載",
+        "openSettings": "開啟設定",
+        "changeLanguage": "變更語言",
+        "retry": "重試",
+        "cancel": "取消",
+        "downloading": "正在下載… {{percent}}%",
+        "downloadFailed": "無法下載語音模型。請檢查網路連線後再試一次。",
+        "reasons": {
+          "voice-models-missing": "語音通話需要在這台電腦上下載 {{size}} MB 的語音模型。",
+          "speech-model-missing": "語音通話需要本機語音模型才能聽到你說話。請在設定中下載一個。",
+          "language-model-missing": "這台電腦上沒有能辨識通話語言（{{language}}）的語音模型。請在設定中下載，或選擇其他語言。",
+          "auto-model-missing": "自動偵測需要能自行辨識語言的語音模型，而這台電腦上的模型做不到。請選擇一種語言，或在設定中下載模型。",
+          "language-unsupported": "此語言尚不支援通話。",
+          "brain-not-downloaded": "語音助理的模型尚未下載。",
+          "brain-sign-in-required": "請登入以使用 OpenWhispr Cloud 接聽通話，或選擇其他模型。",
+          "brain-key-missing": "請為語音助理的模型新增 API 金鑰。",
+          "meeting-recording": "正在錄製會議。會議結束後即可開始通話。",
+          "mic-busy": "聽寫正在使用麥克風。",
+          "mic-denied": "OpenWhispr 無法使用麥克風。請在設定中允許。",
+          "start-failed": "無法開始通話。"
+        }
+      },
+      "notices": {
+        "endedForMeeting": "因會議已結束",
+        "workerStopped": "語音已停止運作",
+        "endedIdle": "因無人說話已結束",
+        "micLost": "麥克風已斷線"
+      }
+    },
+    "backToLatest": "回到最新",
+    "attachedScreen": {
+      "region": "螢幕區域",
+      "fullScreen": "全螢幕",
+      "cleanCrop": "純淨裁切",
+      "annotated": "已標註",
+      "preview": "預覽已附加截圖",
+      "edit": "重新選取螢幕區域",
+      "remove": "移除已附加截圖"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "您的組織已關閉 API 和 MCP 的存取權限。",
@@ -5934,6 +6270,8 @@
       "addAnother": "新增其他日曆",
       "primaryOnly": "僅同步主要日曆",
       "primaryOnlyDescription": "忽略他人分享給你的日曆事件。",
+      "reconnect": "重新連接",
+      "needsReconnect": "需要重新連接 Microsoft 日曆。",
       "disconnect": "中斷連接",
       "disconnectConfirm": "中斷 {{email}} 的連接？",
       "disconnectDescription": "將不再從此日曆記錄會議筆記。",
@@ -6211,7 +6549,13 @@
         "subjectTooLong": "主旨不能超過 {{max}} 個字元。",
         "bodyTooLong": "郵件內文過長，無法透過 Gmail 傳送。請縮短後再傳送。",
         "unknown": "無法確認是否已傳送，請檢查「寄件備份」資料夾。",
-        "fromLabel": "寄件者"
+        "fromLabel": "寄件者",
+        "title": "郵件",
+        "copyAll": "全部複製",
+        "copyRecipients": "複製收件者",
+        "copyCc": "複製副本",
+        "copySubject": "複製主旨",
+        "copyBody": "複製內文"
       },
       "github": {
         "notes": {
@@ -6261,9 +6605,13 @@
       },
       "sentEarlier": "你之前已在此對話中嘗試過。再次傳送前，請先確認是否已完成。",
       "slack": {
+        "workspaceLabel": "工作區",
         "channelLabel": "頻道",
         "asLabel": "身分",
         "destination": "{{workspace}} · {{destination}}",
+        "findChannel": "尋找頻道",
+        "noChannels": "找不到頻道",
+        "channelsUnavailable": "無法載入你的頻道。",
         "notes": {
           "replyInThread": "在 {{started, datetime(dateStyle: medium; timeStyle: short)}} 開始的討論串中回覆"
         },
@@ -7000,7 +7348,7 @@
     "systemAudioRequired": "需要系統音訊權限來錄製其他參與者的音訊。",
     "openSettings": "打開系統設定",
     "connectCalendar": "連接您的日曆",
-    "connectCalendarDescription": "無需離開 OpenWhispr 即可查看並加入您的會議。",
+    "connectCalendarDescription": "直接從首頁加入會議，並依與會者姓名自動標註發言者。",
     "finishInBrowser": "請在瀏覽器中完成連結…"
   },
   "notesView": {
@@ -7998,5 +8346,334 @@
       "yourNeighbor": "你鄰居",
       "anotherGhost": "幽靈"
     }
+  },
+  "transforms": {
+    "title": "改寫",
+    "description": "在任何應用程式中選取文字並按下快捷鍵，即可就地使用 AI 改寫。",
+    "configureModel": "選擇模型",
+    "usesToneStyle": "套用語氣與風格",
+    "shortcutLabel": "快捷鍵",
+    "newTransform": "新增改寫",
+    "newTransformDescription": "建立可重複使用的自訂改寫提示詞並指派快捷鍵。",
+    "editAction": "編輯 {{name}}",
+    "deleteAction": "刪除 {{name}}",
+    "limitReached": "已達到 {{max}} 個改寫的上限。刪除一個後才能新增。",
+    "waylandBindDescription": "在此 Wayland 桌面上，OpenWhispr 僅在 XWayland 視窗聚焦時才能偵測快捷鍵。若要在任何應用程式中執行改寫，請在合成器設定中綁定其指令。編輯改寫時即可看到該指令。",
+    "modelFootnote": "使用你的聽寫清理模型執行，即使關閉自動聽寫清理也可使用。",
+    "openModelSettings": "模型設定",
+    "cleanupOffModelNotice": "自動聽寫清理已關閉，但你的改寫快捷鍵仍會使用此模型。",
+    "cleanupOnlyModelsNotice": "僅用於聽寫清理的模型（例如 OpenWhispr Text Edit）無法執行改寫。",
+    "editor": {
+      "createTitle": "新增改寫",
+      "editTitle": "編輯改寫",
+      "description": "描述此改寫應如何修改你選取的文字。",
+      "nameLabel": "名稱",
+      "namePlaceholder": "例如：重點摘要",
+      "instructionsLabel": "指令",
+      "instructionsPlaceholder": "將選取的文字改寫為簡潔的條列重點，並在最後列出明確的待辦事項。",
+      "respectToneStyle": "套用語氣與風格",
+      "respectToneStyleDescription": "依據目前所在的應用程式套用你的語氣與風格設定。",
+      "templatesLabel": "從範本開始"
+    },
+    "deleteDialog": {
+      "title": "刪除「{{name}}」？",
+      "description": "將刪除此改寫及其快捷鍵。"
+    },
+    "toasts": {
+      "created": "已建立改寫「{{name}}」",
+      "updated": "已更新改寫「{{name}}」",
+      "deleted": "已刪除改寫「{{name}}」"
+    },
+    "errors": {
+      "didntRunTitle": "無法執行{{name}}",
+      "selectTextFirst": "請先選取文字，然後再次按下快捷鍵。",
+      "selectionTooLarge": "選取的文字過長（上限 {{max}} 個字元）。",
+      "targetChanged": "在套用改寫前，焦點或選取範圍已變更。",
+      "accessibilityUnavailable": "請授予輔助使用權限，讓 OpenWhispr 可以讀取並取代選取文字。",
+      "modifiersHeld": "請先放開按住的快捷鍵再執行改寫。",
+      "captureFailed": "無法從此應用程式讀取選取的文字。",
+      "noModel": "請在設定中選擇聽寫清理模型以執行改寫。",
+      "cleanupOnlyModel": "你的聽寫清理模型只能用於清理聽寫內容。請選擇其他模型來執行改寫。",
+      "modelNotDownloaded": "你的聽寫清理模型尚未下載。請在設定中下載該模型，或選擇其他模型來執行改寫。",
+      "workspaceChanged": "在完成之前，你的帳戶或工作區已切換。",
+      "failedTitle": "{{name}} 失敗",
+      "failedGeneric": "改寫未能完成，請再試一次。",
+      "replaceFailedTitle": "無法取代選取文字",
+      "heldKeys": "請放開按鍵並點擊「重試」以貼上改寫結果。",
+      "copiedToClipboard": "改寫後的文字已複製到剪貼簿。",
+      "replaceFailed": "無法貼上覆蓋選取範圍。你可以在下方檢視並複製改寫結果。",
+      "removeShortcutTitle": "無法移除快捷鍵",
+      "removeShortcutFailed": "移除快捷鍵失敗，請再試一次。",
+      "deleteFailed": "由於無法移除其快捷鍵，無法刪除此改寫，請再試一次。"
+    },
+    "presets": {
+      "polish": {
+        "name": "潤飾",
+        "description": "在保留原意的同時精簡表達、修正文法與標點，並移除贅詞。"
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "將零散想法或簡短需求改寫為清晰、結構化的 AI 助理提示詞。"
+      },
+      "concise": {
+        "name": "精簡內容",
+        "description": "在不遺失原意的前提下將文字精簡為重點。"
+      },
+      "fixGrammar": {
+        "name": "修正文法",
+        "description": "僅修正拼字、文法與標點錯誤，保留原有的措辭與語氣。"
+      }
+    },
+    "empty": {
+      "title": "尚無改寫",
+      "description": "建立你自己的改寫提示詞，或從下方範本開始。"
+    },
+    "addShortcut": "新增快捷鍵"
+  },
+  "finishSetup": {
+    "title": "探索 OpenWhispr",
+    "progressCount": "{{done}} / {{total}}",
+    "skip": "略過此步驟",
+    "dismissGuide": "隱藏指南",
+    "allCompleteTitle": "全部探索完成！",
+    "allCompleteBody": "本指南中的所有功能皆已完成，你可以隨時從側邊欄隱藏「探索 OpenWhispr」。",
+    "allCompleteAction": "完成並隱藏",
+    "steps": {
+      "calendar": {
+        "navLabel": "會議與自動標註講者",
+        "title": "檢視會議並自動標註講者姓名",
+        "description": "連結行事曆即可從首頁加入通話，並在筆記中自動標出誰說了什麼。",
+        "connectedNotice": "行事曆已連結——首頁已啟用即將到來的會議與自動發言者標註。"
+      },
+      "toneStyle": {
+        "navLabel": "在任何場合都自然表達",
+        "title": "無論在哪裡書寫都自然合宜",
+        "description": "聊天保持輕鬆、郵件自動更正式，也能為特定應用程式和網站建立專屬規則。",
+        "exampleAppRule": "特定應用程式與網站",
+        "exampleAppRuleBadge": "自訂",
+        "action": "開啟語氣與風格",
+        "tableWhere": "使用情境",
+        "tableStyle": "風格",
+        "exampleEmailSample": "「Sarah 您好，我將晚到五分鐘，稍後見。」",
+        "exampleAppRuleSample": "為單一應用程式或網站自訂指令、語言或僅複製。",
+        "examplePersonalSample": "「我晚 5 分鐘到喔，馬上來」",
+        "exampleWorkSample": "「我會晚 5 分鐘到，馬上就來！」"
+      },
+      "dictionary": {
+        "navLabel": "記住人名與術語",
+        "title": "教它記住人名和專業術語",
+        "description": "加入人名、縮寫與專業術語，讓 OpenWhispr 每次都依你的寫法準確輸出。",
+        "exampleBefore": "Open Whisper",
+        "cleanupTip": "提示：開啟聽寫清理後，字典效果最佳。",
+        "cleanupTipAction": "設定清理",
+        "action": "開啟字典"
+      },
+      "snippets": {
+        "navLabel": "告別重複輸入",
+        "title": "不必再一再重複同樣的話",
+        "description": "說出簡短詞語，OpenWhispr 就會貼上完整內容——連結、簽名檔或常用的範本。",
+        "exampleTriggerLabel": "當你說出",
+        "exampleOutput": "貼上你的專屬推薦連結（還能獲得一個月免費）",
+        "exampleOutputSignoff": "祝好，[你的名字]",
+        "action": "開啟片段"
+      },
+      "translation": {
+        "navLabel": "邊說邊翻譯",
+        "title": "邊說邊翻譯",
+        "description": "用一種語言說，直接貼出另一種語言。選好目標語言並設定快捷鍵，需要時隨時使用。",
+        "targetLabel": "目標語言",
+        "targetDescription": "使用翻譯快捷鍵時貼上的語言。",
+        "enableAction": "啟用翻譯",
+        "savedAction": "已啟用翻譯",
+        "moreOptions": "所有翻譯設定",
+        "enabledToast": "已啟用即時聽寫翻譯",
+        "shortcutHint": "請在上方設定翻譯快捷鍵以完成此步驟。"
+      },
+      "transforms": {
+        "navLabel": "一鍵修改選取文字",
+        "title": "一個快捷鍵修好任何文字",
+        "description": "在任何應用程式中選取文字並按下快捷鍵，就能潤飾精簡或執行你的自訂指令。",
+        "action": "開啟改寫"
+      },
+      "screenContext": {
+        "navLabel": "詢問螢幕上的內容",
+        "title": "直接詢問螢幕上顯示的內容",
+        "description": "呼叫內建助理時讓它看見目前畫面，不必複製貼上就能直接提問或回覆。OpenWhispr 只會在你觸發助理時擷取一次畫面，絕不會將圖片存入磁碟或歷史紀錄。",
+        "action": "啟用螢幕內容",
+        "enabledLabel": "已啟用螢幕內容",
+        "enabledToast": "已為語音助理啟用螢幕內容",
+        "disableAction": "關閉",
+        "disabledToast": "已關閉螢幕內容感知",
+        "annotateTitle": "在螢幕上圈選並傳送",
+        "annotateDescription": "按下快捷鍵，邊說邊圈出螢幕內容，直接傳給你的 AI 工具。",
+        "annotateShortcutLabel": "螢幕標註快捷鍵",
+        "annotateMoreOptions": "所有標註設定"
+      },
+      "skills": {
+        "navLabel": "教助理固定流程",
+        "title": "教助理處理可重複的任務",
+        "description": "儲存逐步指令讓內建助理隨時套用——例如每次都以相同格式撰寫會議追蹤或整理結論。",
+        "action": "開啟代理技能"
+      }
+    },
+    "prereq": {
+      "neededSrLabel": "需要設定",
+      "cleanupOffTitle": "聽寫清理未開啟",
+      "cleanupOffBody": "開啟聽寫清理後，語氣與風格及應用程式規則才能生效。",
+      "turnOnCleanup": "開啟聽寫清理",
+      "cleanupEnabledToast": "已開啟聽寫清理",
+      "agentOffTitle": "語音助理未開啟",
+      "agentOffBody": "開啟語音助理以使用代理技能與螢幕內容。",
+      "turnOnAgent": "開啟語音助理",
+      "agentEnabledToast": "已開啟語音助理",
+      "managedErrorTitle": "組織 AI 路由無法使用",
+      "managedErrorBody": "無法載入組織管理的 AI 模型。請檢查語言模型設定或聯絡管理員。",
+      "needsVisionTitle": "需要支援視覺的模型",
+      "needsVisionBody": "螢幕內容需要能辨識圖片的模型。請切換至 OpenWhispr Cloud，或在語言模型設定中設定支援視覺的供應商。",
+      "needsVisionBodyNoCloud": "螢幕內容需要支援視覺的供應商，請在語言模型設定中進行設定。",
+      "missingCleanupModelTitle": "下載清理模型",
+      "missingCleanupModelBody": "請為這台電腦下載建議的本機清理模型，或切換至 OpenWhispr Cloud。",
+      "missingAssistantModelTitle": "下載助理模型",
+      "missingAssistantModelBody": "這項功能需要通用語言模型。請為這台電腦下載建議的本機模型，或切換至 OpenWhispr Cloud。",
+      "cleanupOnlyTitle": "需要通用語言模型",
+      "cleanupOnlyBody": "你目前的本機模型僅能處理聽寫清理。請下載建議的通用模型，或切換至 OpenWhispr Cloud。",
+      "activateDownloaded": "使用 {{model}}",
+      "downloadRecommended": "下載 {{model}} ({{size}})",
+      "downloadingModel": "正在下載 {{model}}…",
+      "useCloud": "使用 OpenWhispr Cloud",
+      "openModelSettings": "開啟語言模型設定",
+      "modelReadyToast": "模型已就緒並啟用",
+      "switchedToCloudToast": "AI 處理已切換至 OpenWhispr Cloud",
+      "machineTooSmallTitle": "此電腦無法執行該本機模型",
+      "machineTooSmallBody": "{{model}} 所需記憶體超過此電腦可用容量。請改用 OpenWhispr Cloud 或連接 API 金鑰。",
+      "machineTooSmallBodyNoCloud": "{{model}} 所需記憶體超過此電腦可用容量。請在語言模型設定中選擇其他模型。",
+      "machineTooSlowTitle": "此本機模型在這台電腦上執行過慢",
+      "machineTooSlowBody": "{{model}} 對這台電腦負載過高，無法流暢執行。請改用 OpenWhispr Cloud 或連接 API 金鑰。",
+      "machineTooSlowBodyNoCloud": "{{model}} 對這台電腦負載過高，無法流暢執行。請在語言模型設定中選擇其他模型。",
+      "signInTitle": "登入以使用 OpenWhispr Cloud",
+      "signInBody": "你的 AI 設定為 OpenWhispr Cloud。請先登入，或選擇本機模型或 API 模型。",
+      "signInAction": "開啟個人資料設定",
+      "configureModelTitle": "設定 AI 模型",
+      "configureModelBody": "請在語言模型設定中選擇雲端、API 金鑰或本機模型以使用此功能。",
+      "cleanupOnlyBodyNoCloud": "你目前的本機模型僅能處理聽寫清理。請為這台電腦下載建議的通用模型。",
+      "missingCleanupModelBodyNoCloud": "請為這台電腦下載建議的本機清理模型。",
+      "missingAssistantModelBodyNoCloud": "這項功能需要通用語言模型。請為這台電腦下載建議的本機模型。"
+    },
+    "coach": {
+      "nextStep": "下一步",
+      "allDone": "全部完成",
+      "toneStyle": {
+        "prompt": "在上方開啟語氣與風格，或新增一條應用程式/網站規則。",
+        "done": "語氣與風格已儲存，隨時可在此調整。"
+      },
+      "dictionary": {
+        "prompt": "試著在上方輸入你的名字或公司名稱，然後點擊新增。",
+        "done": "詞彙已新增！隨時可在字典中管理。",
+        "promptWithName": "試著在上方輸入你的名字（「{{name}}」），然後點擊新增。"
+      },
+      "snippets": {
+        "prompt": "點擊上方「建立片段」，再選擇預設範本或自行撰寫。",
+        "done": "片段已儲存！隨時可在此管理語音片段。"
+      },
+      "transforms": {
+        "prompt": "點選上方任一改寫的「新增快捷鍵」，錄製快捷鍵後儲存。",
+        "done": "快捷鍵已儲存！隨時可在此管理改寫。",
+        "promptWayland": "在上方建立自訂改寫，再於你的合成器中綁定對應指令。"
+      },
+      "skills": {
+        "prompt": "在上方加入一個推薦技能，搭配語音助理使用。",
+        "done": "技能已安裝！快在語音助理或聊天中試用看看。"
+      },
+      "hideTip": "隱藏提示"
+    },
+    "undo": "復原",
+    "dismissedToastTitle": "已隱藏指南",
+    "dismissedToastDescription": "你隨時可以在「說明」中重新開啟「探索 OpenWhispr」。",
+    "status": {
+      "done": "已完成",
+      "skipped": "已略過"
+    }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "邊說邊標出想展示的內容 · Enter 傳送 · Esc 取消",
+      "notePlaceholder": "新增隨擷取畫面傳送的補充備註…",
+      "muteMic": "將麥克風靜音 (M)",
+      "unmuteMic": "開啟麥克風 (M)",
+      "muted": "已靜音",
+      "cropRegion": "圍繞標註區域裁切 (C)",
+      "cropFull": "含標註的整個螢幕 (C)",
+      "toggleNote": "新增文字備註",
+      "undo": "復原 ({{shortcut}})",
+      "clear": "清除標註",
+      "sending": "正在傳送…",
+      "sendTo": "傳送到 {{target}}",
+      "send": "傳送",
+      "lastUsedFor": "上次用於 {{context}}：{{target}}",
+      "streamingUnsupported": "僅支援串流的服務供應商無法使用語音輸入——請改為輸入備註",
+      "cropShort": "裁切",
+      "fullShort": "全螢幕",
+      "newChatToggle": "貼上前開啟新對話 (N)",
+      "newChatShort": "新對話",
+      "cancel": "取消 (Esc)",
+      "tools": {
+        "circle": "圈選 (D)",
+        "box": "方框 (R)",
+        "arrow": "箭頭 (A)"
+      },
+      "moreTargets": "更多",
+      "attachHint": "拖曳選取區域 · 按 Enter 附加 · 按 Esc 取消",
+      "attach": "附加",
+      "attaching": "正在附加…",
+      "attachFullScreen": "附加全螢幕",
+      "annotateToggle": "標註",
+      "fullScreenAction": "全螢幕",
+      "cropRegionAction": "裁切區域",
+      "assistantListening": "正在聆聽…"
+    },
+    "targets": {
+      "previousApp": "上一個 App",
+      "previousShort": "上一個",
+      "previousSublabel": "上一個 App",
+      "previousTerminalSublabel": "上一個 · 終端機",
+      "terminalSublabel": "終端機 · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "網頁 · {{app}}",
+      "desktopIde": "桌面 IDE",
+      "desktopApp": "桌面 App",
+      "openUrl": "開啟 {{url}}",
+      "notRunning": "未執行 · 複製圖片",
+      "copyOnly": "僅複製",
+      "copyShort": "複製",
+      "copySublabel": "儲存 PNG 並複製到剪貼簿",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "終端機",
+      "fallbackBrowser": "瀏覽器",
+      "assistant": "OpenWhispr 助理",
+      "assistantShort": "助理",
+      "assistantSublabel": "內建語音助理"
+    },
+    "errors": {
+      "unsupportedPlatform": "螢幕標註尚不支援 Wayland",
+      "sendFailed": "無法傳送擷取畫面，請再試一次。"
+    },
+    "notifications": {
+      "copiedTitle": "截圖已複製",
+      "copiedBody": "按 {{pasteKey}} 貼上帶標註的截圖。",
+      "copiedSavedBody": "按 {{pasteKey}} 貼上截圖（已儲存至 {{fileName}}）。",
+      "openedTitle": "已開啟 {{target}}",
+      "openedBody": "帶標註的截圖已複製。按 {{pasteKey}} 貼上。",
+      "copiedForTitle": "已為 {{target}} 複製",
+      "pasteUnavailableBody": "無法自動貼上。請按 {{pasteKey}} 手動貼上。",
+      "pasteNotReadBody": "請點擊 {{target}} 中的聊天輸入框，然後按 {{pasteKey}}。",
+      "pasteFailedBody": "自動貼上失敗。請按 {{pasteKey}} 貼上截圖。",
+      "activationFailedBody": "無法切換至 {{target}}。請按 {{pasteKey}} 在該處貼上截圖。",
+      "textCopiedTitle": "訊息已複製",
+      "textCopiedBody": "在任意應用程式中按 {{pasteKey}} 即可貼上訊息。",
+      "textOpenedBody": "訊息已複製到剪貼簿。在 {{target}} 中按 {{pasteKey}} 即可貼上。",
+      "textActivationFailedBody": "無法將 {{target}} 置於最前。請在其中按 {{pasteKey}} 貼上訊息。",
+      "textPasteFailedBody": "訊息已在剪貼簿中。按 {{pasteKey}} 即可貼上。"
+    },
+    "assistantDefaultPrompt": "請查看這張截圖。"
   }
 }

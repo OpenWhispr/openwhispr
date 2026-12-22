@@ -1,6 +1,7 @@
 import React from "react";
 
 interface ToggleProps {
+  id?: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
@@ -9,6 +10,7 @@ interface ToggleProps {
 }
 
 export const Toggle = ({
+  id,
   checked,
   onChange,
   disabled = false,
@@ -24,7 +26,7 @@ export const Toggle = ({
       : "bg-text-secondary/30 hover:bg-text-secondary/40";
   };
 
-  const trackSize = size === "sm" ? "h-4.5 w-8 shrink-0" : "h-6 w-11";
+  const trackSize = size === "sm" ? "h-4.5 w-8 shrink-0" : "h-6 w-11 shrink-0";
   const thumbSize =
     size === "sm"
       ? `h-3.5 w-3.5 ${checked ? "translate-x-4 rtl:-translate-x-4" : "translate-x-0.5 rtl:-translate-x-0.5"}`
@@ -32,6 +34,7 @@ export const Toggle = ({
 
   return (
     <button
+      id={id}
       type="button"
       role="switch"
       aria-checked={checked}

@@ -3,14 +3,9 @@ import { Pressable, StyleSheet, TextInput, View, type TextInputInstance } from '
 import { Text } from '@/components/ui/Text';
 import { FormSheet } from '@/components/ui/FormSheet';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
-
-const LABEL_COLOR = iosColor('label');
-const PLACEHOLDER_COLOR = iosColor('tertiaryLabel');
-// Subtle brand wash for context-phrase chips (multi-word entries).
-const CONTEXT_TINT = 'rgba(0,122,255,0.12)';
 
 type Props = {
   visible: boolean;
@@ -19,6 +14,7 @@ type Props = {
 };
 
 export function AddWordsSheet({ visible, onClose, onSubmit }: Props) {
+  const { palette } = useThemePalette();
   const [input, setInput] = useState('');
   const inputRef = useRef<TextInputInstance>(null);
 
@@ -80,12 +76,12 @@ export function AddWordsSheet({ visible, onClose, onSubmit }: Props) {
           value={input}
           onChangeText={setInput}
           placeholder="Add words, names, or terms…"
-          placeholderTextColor={PLACEHOLDER_COLOR}
+          placeholderTextColor={palette.textTertiary}
           returnKeyType="done"
           onSubmitEditing={handleSubmit}
           autoCorrect={false}
           autoCapitalize="none"
-          style={styles.input}
+          style={[styles.input, { color: palette.textPrimary }]}
         />
       </View>
 
@@ -101,7 +97,7 @@ export function AddWordsSheet({ visible, onClose, onSubmit }: Props) {
                 accessibilityLabel={`Remove ${segment.value}`}
                 style={({ pressed }) => ({
                   borderCurve: 'continuous',
-                  backgroundColor: isContext ? CONTEXT_TINT : undefined,
+                  backgroundColor: isContext ? palette.brandSurface : undefined,
                   opacity: pressed ? 0.6 : 1,
                 })}
                 className={`h-8 flex-row items-center gap-1.5 rounded-[10px] pl-3 pr-2 ${
@@ -142,7 +138,6 @@ export function AddWordsSheet({ visible, onClose, onSubmit }: Props) {
 
 const styles = StyleSheet.create({
   input: {
-    color: LABEL_COLOR,
     fontFamily: AppFont.regular,
     fontSize: 15,
     fontWeight: '400',

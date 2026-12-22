@@ -1,14 +1,22 @@
 import React from 'react';
-import { View, ViewProps } from 'react-native';
+import { View, ViewProps, type TextProps } from 'react-native';
+import { Text } from '@/components/ui/Text';
 import { cn } from '../../lib/utils';
 
 export interface CardProps extends ViewProps {
   children: React.ReactNode;
 }
 
-export function Card({ className, children, ...props }: CardProps) {
+export function Card({ className, children, style, ...props }: CardProps) {
   return (
-    <View className={cn('rounded-lg bg-card p-4 shadow-sm', className)} {...props}>
+    <View
+      className={cn(
+        'rounded-[16px] border border-border-default bg-surface-primary p-4',
+        className,
+      )}
+      style={[{ borderCurve: 'continuous' }, style]}
+      {...props}
+    >
       {children}
     </View>
   );
@@ -22,19 +30,27 @@ export function CardHeader({ className, children, ...props }: CardProps) {
   );
 }
 
-export function CardTitle({ className, children, ...props }: CardProps) {
+export function CardTitle({ className, children, ...props }: TextProps & { className?: string }) {
   return (
-    <View className={cn('text-xl font-semibold leading-none tracking-tight', className)} {...props}>
+    <Text
+      accessibilityRole="header"
+      className={cn('text-xl font-semibold leading-none tracking-tight text-label', className)}
+      {...props}
+    >
       {children}
-    </View>
+    </Text>
   );
 }
 
-export function CardDescription({ className, children, ...props }: CardProps) {
+export function CardDescription({
+  className,
+  children,
+  ...props
+}: TextProps & { className?: string }) {
   return (
-    <View className={cn('text-sm text-muted-foreground', className)} {...props}>
+    <Text className={cn('text-sm text-secondaryLabel', className)} {...props}>
       {children}
-    </View>
+    </Text>
   );
 }
 

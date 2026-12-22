@@ -1,13 +1,7 @@
 import { useMemo } from 'react';
-import {
-  View,
-  PlatformColor,
-  ScrollView,
-  StyleSheet,
-  type StyleProp,
-  type TextStyle,
-} from 'react-native';
+import { View, ScrollView, StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 import { Text } from '@/components/ui/Text';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { parseMarkdownBlocks, type MarkdownBlock } from './markdownBlocks';
 import { NOTES_GROUP_RADIUS } from './tokens';
 
@@ -15,10 +9,6 @@ interface MarkdownRendererProps {
   content: string;
   selectable?: boolean;
 }
-
-const labelColor = PlatformColor('label') as unknown as string;
-const secondaryColor = PlatformColor('secondaryLabel') as unknown as string;
-const tertiaryBg = PlatformColor('tertiarySystemBackground') as unknown as string;
 
 type InlineSegment = { text: string; bold?: boolean; italic?: boolean; code?: boolean };
 
@@ -67,10 +57,11 @@ function InlineText({
   selectable?: boolean;
   style?: StyleProp<TextStyle>;
 }) {
+  const { palette } = useThemePalette();
   return (
     <Text
       selectable={selectable}
-      style={[{ fontSize: 16, lineHeight: 24, color: labelColor }, style]}
+      style={[{ fontSize: 16, lineHeight: 24, color: palette.textPrimary }, style]}
     >
       {segments.map((seg, i) => {
         if (seg.code) {
@@ -80,8 +71,8 @@ function InlineText({
               style={{
                 fontFamily: 'Menlo',
                 fontSize: 14,
-                backgroundColor: tertiaryBg,
-                color: labelColor,
+                backgroundColor: palette.surfaceTertiary,
+                color: palette.textPrimary,
               }}
             >
               {' '}
@@ -168,6 +159,7 @@ function MarkdownTable({ table, selectable }: { table: TableBlock; selectable: b
 }
 
 export function MarkdownRenderer({ content, selectable = false }: MarkdownRendererProps) {
+  const { palette } = useThemePalette();
   const elements = useMemo(() => parseMarkdownBlocks(content), [content]);
 
   return (
@@ -201,7 +193,7 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
               style={{
                 fontSize: 22,
                 fontWeight: '700',
-                color: labelColor,
+                color: palette.textPrimary,
                 marginTop: 8,
                 marginBottom: 4,
               }}
@@ -220,7 +212,7 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
               style={{
                 fontSize: 18,
                 fontWeight: '600',
-                color: labelColor,
+                color: palette.textPrimary,
                 marginTop: 6,
                 marginBottom: 3,
               }}
@@ -239,7 +231,7 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
               style={{
                 fontSize: 16,
                 fontWeight: '600',
-                color: labelColor,
+                color: palette.textPrimary,
                 marginTop: 4,
                 marginBottom: 2,
               }}
@@ -252,7 +244,7 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
         if (el.type === 'bullet') {
           return (
             <View key={i} style={{ flexDirection: 'row', paddingLeft: 8, gap: 6 }}>
-              <Text style={{ fontSize: 16, color: secondaryColor, lineHeight: 24 }}>
+              <Text style={{ fontSize: 16, color: palette.textSecondary, lineHeight: 24 }}>
                 {'\u2022'}
               </Text>
               <View style={{ flex: 1 }}>
@@ -268,7 +260,7 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
               <Text
                 style={{
                   fontSize: 16,
-                  color: secondaryColor,
+                  color: palette.textSecondary,
                   lineHeight: 24,
                   minWidth: 18,
                   textAlign: 'right',

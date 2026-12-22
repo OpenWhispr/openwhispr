@@ -1,5 +1,11 @@
 import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
+
+jest.mock('expo-router/react-navigation', () => ({
+  useNavigation: () => ({ dispatch: jest.fn() }),
+  usePreventRemove: jest.fn(),
+}));
+
 import NoteEditorScreen from '@/screens/NoteEditorScreen';
 import * as Clipboard from 'expo-clipboard';
 import { exportNote } from '@/lib/noteExport';

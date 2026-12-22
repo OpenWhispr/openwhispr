@@ -29,6 +29,12 @@ import type {
 import type { CalendarAccount, MicrosoftCalendarAccount } from "../types/calendar";
 import { normalizeEmailDraftTarget, type EmailDraftTargetSetting } from "../utils/emailDraftTarget";
 import {
+  normalizeVoiceCallLanguage,
+  normalizeVoiceCallSpeed,
+  normalizeVoiceCallVoice,
+} from "../utils/voiceCallSettings";
+import type { VoiceCallLanguage, VoiceCallVoice } from "../services/voice/types";
+import {
   normalizeAppRules,
   normalizeToneStyles,
   type AppDictationRule,
@@ -119,6 +125,15 @@ import {
   type Snippet,
 } from "../utils/snippets";
 import {
+  createCustomTransformId,
+  createDefaultTransforms,
+  getTransformDisplayName,
+  MAX_CUSTOM_TRANSFORMS,
+  normalizeCustomTransforms,
+  normalizeTransformHotkeys,
+} from "../helpers/transforms";
+import { runsOnlyDictationCleanup } from "../config/cleanupPromptProfiles";
+import {
   EMPTY_SHARED_HINTS,
   isTermLikeSharedWord,
   type ScopedSharedHintWords,
@@ -133,6 +148,10 @@ import {
 import type { EnterpriseSetupMode } from "../types/enterpriseIdentity";
 import { bindInferenceRouteSetupMode, getManagedScopeResolution } from "./enterpriseIdentityStore";
 import { syncAfterLocalWrite } from "../services/syncAfterLocalWrite";
+import {
+  parseAnnotateTargetByContext,
+  recordContextTarget,
+} from "../components/annotate/annotateContextMemory";
 
 let _ReasoningService: typeof import("../services/ReasoningService").default | null = null;
 
@@ -344,6 +363,14 @@ function snapMicWarmHold(value: number): number {
   return (MIC_WARM_HOLD_CHOICES as readonly number[]).includes(value) ? value : 0;
 }
 
+// Retention periods offered for saved annotation captures (0 keeps them until
+// deleted); a stored value outside them reads as 30 days.
+const ANNOTATE_RETENTION_CHOICES: readonly number[] = [7, 30, 90, 0];
+
+function snapAnnotateRetention(value: number): number {
+  return ANNOTATE_RETENTION_CHOICES.includes(value) ? value : 30;
+}
+
 /** The microphone input Note Recording streams: 0 is Input 1, 1 is Input 2. */
 export type MeetingMicChannel = 0 | 1;
 
@@ -551,6 +578,14 @@ function parseIgnoredApps(stored: string | null): MeetingDetectionApp[] {
 
 type MicrophoneSelectionMode = "system" | "built-in" | "specific";
 
+export interface CustomTransform {
+  id: string;
+  name: string;
+  instructions: string;
+  respectToneStyle?: boolean;
+  presetId?: string;
+}
+
 // `message` is main's translated reason, when it gave one.
 export type HotkeyRegistrationResult = { success: boolean; message?: string };
 
@@ -611,6 +646,10 @@ const BOOLEAN_SETTINGS = new Set([
   "keepLocalModelLoaded",
   "unloadTranscriptionModelWhenIdle",
   "voiceAgentScreenContext",
+  "annotateEnabled",
+  "annotateAutoSubmit",
+  "annotateNewChat",
+  "annotateSaveCaptures",
   "useDictationAgentVisionModel",
   "useDictationTranslation",
   "translationDisableThinking",
@@ -663,6 +702,7 @@ const NUMERIC_SETTINGS = new Set([
   "meetingMicChannel",
   "audioRetentionDays",
   "transcriptRetentionDays",
+  "annotateCaptureRetentionDays",
   "whisperVadThreshold",
   "whisperVadMinSpeechDurationMs",
   "whisperVadMinSilenceDurationMs",
@@ -1425,6 +1465,22 @@ export interface SettingsState
   // Voice-agent screen context: opt-in screenshot capture, plus an optional
   // dedicated model used only when a screenshot is attached.
   voiceAgentScreenContext: boolean;
+  // Voice calls: the voice and rate replies are spoken with, and the language a
+  // call hears and answers in (separate from dictation's language).
+  voiceCallVoice: VoiceCallVoice;
+  voiceCallSpeed: number;
+  voiceCallLanguage: VoiceCallLanguage;
+  // Screen annotation overlay: circle UI while dictating and send to coding agents.
+  annotateEnabled: boolean;
+  annotateKey: string;
+  annotateDefaultTarget: string;
+  annotateLastTargetId: string;
+  annotateAutoSubmit: boolean;
+  annotateNewChat: boolean;
+  annotateCropMode: "full" | "region";
+  annotateSaveCaptures: boolean;
+  annotateCaptureRetentionDays: number;
+  annotateTargetByContext: Record<string, string>;
   emailDraftTarget: EmailDraftTargetSetting;
   defaultSummaryTemplateId: string;
   toneStyleEnabled: boolean;
@@ -1461,6 +1517,9 @@ export interface SettingsState
   setDictationAgentCustomApiKey: (key: string) => void;
 
   setVoiceAgentScreenContext: (value: boolean) => void;
+  setVoiceCallVoice: (value: VoiceCallVoice) => void;
+  setVoiceCallSpeed: (value: number) => void;
+  setVoiceCallLanguage: (value: VoiceCallLanguage) => void;
   setToneStyleEnabled: (value: boolean) => void;
   setToneStyles: (styles: ToneStyles) => void;
   setAppDictationRules: (rules: AppDictationRule[]) => void;
@@ -1654,6 +1713,29 @@ export interface SettingsState
   setVoiceAgentKey: (key: string) => Promise<HotkeyRegistrationResult>;
   translationKey: string;
   setTranslationKey: (key: string) => Promise<HotkeyRegistrationResult>;
+  setAnnotateEnabled: (enabled: boolean) => void;
+  setAnnotateKey: (key: string) => Promise<HotkeyRegistrationResult>;
+  setAnnotateDefaultTarget: (target: string) => void;
+  setAnnotateLastTargetId: (targetId: string) => void;
+  setAnnotateAutoSubmit: (enabled: boolean) => void;
+  setAnnotateNewChat: (enabled: boolean) => void;
+  setAnnotateCropMode: (mode: "full" | "region") => void;
+  setAnnotateSaveCaptures: (enabled: boolean) => void;
+  setAnnotateCaptureRetentionDays: (days: number) => void;
+  rememberAnnotateTargetForContext: (contextKey: string, targetId: string) => void;
+  customTransforms: CustomTransform[];
+  transformHotkeys: Record<string, string>;
+  setCustomTransforms: (transforms: CustomTransform[]) => void;
+  addCustomTransform: (
+    transform: Omit<CustomTransform, "id"> & { id?: string }
+  ) => CustomTransform | null;
+  updateCustomTransform: (id: string, patch: Partial<Omit<CustomTransform, "id">>) => void;
+  deleteCustomTransform: (id: string) => Promise<HotkeyRegistrationResult>;
+  setTransformHotkey: (
+    transformId: string,
+    hotkey: string,
+    label?: string
+  ) => Promise<HotkeyRegistrationResult>;
   setMeetingHotkeyLayoutMode: (mode: "side-panel" | "full-width") => void;
   setOnboardingUseCases: (useCases: string[]) => void;
   setOnboardingUseCaseNote: (note: string) => void;
@@ -1797,7 +1879,7 @@ function createNumberSetter(key: string) {
 // being persisted. Rolls back to the previous key if registration fails.
 // Resolves to false on failure so optimistic UIs (HotkeyListInput) can revert.
 function createRegisteredHotkeySetter(
-  key: "voiceAgentKey" | "translationKey",
+  key: "voiceAgentKey" | "translationKey" | "annotateKey",
   label: string,
   getRegisterFn: () => ((hotkey: string) => Promise<HotkeyRegistrationResult>) | undefined,
   fallbackSave?: (hotkey: string) => void
@@ -2127,6 +2209,24 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   meetingKey: readString("meetingKey", ""),
   voiceAgentKey: readString("voiceAgentKey", ""),
   translationKey: readString("translationKey", ""),
+  annotateKey: readString("annotateKey", ""),
+  customTransforms: (() => {
+    if (!isBrowser) return createDefaultTransforms();
+    try {
+      const raw = localStorage.getItem("customTransforms");
+      if (raw === null) return createDefaultTransforms();
+      return normalizeCustomTransforms(JSON.parse(raw));
+    } catch {
+      return createDefaultTransforms();
+    }
+  })(),
+  transformHotkeys: (() => {
+    try {
+      return normalizeTransformHotkeys(JSON.parse(readString("transformHotkeys", "{}")));
+    } catch {
+      return {};
+    }
+  })(),
   onboardingUseCases: readStringArray("onboardingUseCases", []),
   onboardingUseCaseNote: readString("onboardingUseCaseNote", ""),
   spokenLanguages: readStringArray("spokenLanguages", []),
@@ -2466,6 +2566,21 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   dictationAgentCustomApiKey: readString("dictationAgentCustomApiKey", ""),
 
   voiceAgentScreenContext: readBoolean("voiceAgentScreenContext", false),
+  voiceCallVoice: normalizeVoiceCallVoice(readString("voiceCallVoice", "")),
+  voiceCallSpeed: normalizeVoiceCallSpeed(readString("voiceCallSpeed", "1")),
+  voiceCallLanguage: normalizeVoiceCallLanguage(readString("voiceCallLanguage", "auto")),
+  annotateEnabled: readBoolean("annotateEnabled", false),
+  annotateDefaultTarget: readString("annotateDefaultTarget", "lastUsed"),
+  annotateLastTargetId: readString("annotateLastTargetId", ""),
+  annotateAutoSubmit: readBoolean("annotateAutoSubmit", false),
+  annotateNewChat: readBoolean("annotateNewChat", false),
+  annotateCropMode: readString("annotateCropMode", "full") === "region" ? "region" : "full",
+  annotateSaveCaptures: readBoolean("annotateSaveCaptures", false),
+  annotateCaptureRetentionDays: (() => {
+    const raw = readString("annotateCaptureRetentionDays", "30").trim();
+    return snapAnnotateRetention(raw === "" ? 30 : Number(raw));
+  })(),
+  annotateTargetByContext: parseAnnotateTargetByContext(readString("annotateTargetByContext", "")),
   emailDraftTarget: normalizeEmailDraftTarget(readString("emailDraftTarget", "auto")),
   defaultSummaryTemplateId: readString("defaultSummaryTemplateId", GENERATE_NOTES_KEY),
   toneStyleEnabled: readBoolean("toneStyleEnabled", false),
@@ -2514,6 +2629,39 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   ),
 
   setVoiceAgentScreenContext: createBooleanSetter("voiceAgentScreenContext"),
+  setVoiceCallVoice: createStringSetter("voiceCallVoice"),
+  setVoiceCallSpeed: (value: number) => {
+    const speed = normalizeVoiceCallSpeed(value);
+    if (isBrowser) localStorage.setItem("voiceCallSpeed", String(speed));
+    useSettingsStore.setState({ voiceCallSpeed: speed });
+  },
+  setVoiceCallLanguage: createStringSetter("voiceCallLanguage"),
+  setAnnotateEnabled: createBooleanSetter("annotateEnabled"),
+  setAnnotateDefaultTarget: createStringSetter("annotateDefaultTarget"),
+  setAnnotateLastTargetId: createStringSetter("annotateLastTargetId"),
+  setAnnotateAutoSubmit: createBooleanSetter("annotateAutoSubmit"),
+  setAnnotateNewChat: createBooleanSetter("annotateNewChat"),
+  setAnnotateCropMode: (mode: "full" | "region") => {
+    const normalized = mode === "region" ? "region" : "full";
+    if (isBrowser) localStorage.setItem("annotateCropMode", normalized);
+    set({ annotateCropMode: normalized });
+  },
+  setAnnotateSaveCaptures: createBooleanSetter("annotateSaveCaptures"),
+  setAnnotateCaptureRetentionDays: (days: number) => {
+    const safe = snapAnnotateRetention(days);
+    if (isBrowser) localStorage.setItem("annotateCaptureRetentionDays", String(safe));
+    set({ annotateCaptureRetentionDays: safe });
+  },
+  rememberAnnotateTargetForContext: (contextKey: string, targetId: string) => {
+    if (!contextKey || !targetId) return;
+    const next = recordContextTarget(
+      useSettingsStore.getState().annotateTargetByContext,
+      contextKey,
+      targetId
+    );
+    if (isBrowser) localStorage.setItem("annotateTargetByContext", JSON.stringify(next));
+    set({ annotateTargetByContext: next });
+  },
   setEmailDraftTarget: createStringSetter("emailDraftTarget"),
   setDefaultSummaryTemplateId: createStringSetter("defaultSummaryTemplateId"),
   setToneStyleEnabled: createBooleanSetter("toneStyleEnabled"),
@@ -2899,6 +3047,88 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     "translation hotkey",
     () => window.electronAPI?.updateTranslationHotkey
   ),
+  setAnnotateKey: createRegisteredHotkeySetter(
+    "annotateKey",
+    "annotate hotkey",
+    () => window.electronAPI?.updateAnnotateHotkey
+  ),
+  setCustomTransforms: (transforms: CustomTransform[]) => {
+    const normalized = normalizeCustomTransforms(transforms);
+    if (isBrowser) localStorage.setItem("customTransforms", JSON.stringify(normalized));
+    set({ customTransforms: normalized });
+  },
+  addCustomTransform: (transform) => {
+    if (get().customTransforms.length >= MAX_CUSTOM_TRANSFORMS) return null;
+    const id = transform.id?.trim() || createCustomTransformId();
+    const candidate: CustomTransform = {
+      id,
+      name: transform.name.trim(),
+      instructions: transform.instructions.trim(),
+      respectToneStyle: transform.respectToneStyle === true,
+      ...(transform.presetId ? { presetId: transform.presetId } : {}),
+    };
+    get().setCustomTransforms([...get().customTransforms, candidate]);
+    return get().customTransforms.find((item) => item.id === id) ?? null;
+  },
+  updateCustomTransform: (id, patch) => {
+    const transforms = get().customTransforms;
+    const previous = transforms.find((item) => item.id === id);
+    get().setCustomTransforms(
+      transforms.map((item) => (item.id === id ? { ...item, ...patch } : item))
+    );
+    const updated = get().customTransforms.find((item) => item.id === id);
+    const boundHotkey = get().transformHotkeys[id];
+    if (boundHotkey && updated && previous && updated.name !== previous.name) {
+      void window.electronAPI?.updateTransformHotkey?.(id, boundHotkey, updated.name, {
+        labelOnly: true,
+      });
+    }
+  },
+  deleteCustomTransform: async (id) => {
+    const existingHotkey = get().transformHotkeys[id];
+    if (existingHotkey) {
+      const unregistered = await get().setTransformHotkey(id, "");
+      if (!unregistered.success) {
+        return unregistered;
+      }
+    }
+    get().setCustomTransforms(get().customTransforms.filter((item) => item.id !== id));
+    return { success: true };
+  },
+  setTransformHotkey: async (
+    transformId: string,
+    hotkey: string,
+    label?: string
+  ): Promise<HotkeyRegistrationResult> => {
+    const trimmed = hotkey.trim();
+    if (!isBrowser || !window.electronAPI?.updateTransformHotkey) {
+      const next = { ...get().transformHotkeys };
+      if (trimmed) next[transformId] = trimmed;
+      else delete next[transformId];
+      if (isBrowser) localStorage.setItem("transformHotkeys", JSON.stringify(next));
+      set({ transformHotkeys: next });
+      return { success: true };
+    }
+    try {
+      const result = await window.electronAPI.updateTransformHotkey(transformId, trimmed, label);
+      if (result?.success) {
+        const next = { ...get().transformHotkeys };
+        if (trimmed) next[transformId] = trimmed;
+        else delete next[transformId];
+        localStorage.setItem("transformHotkeys", JSON.stringify(next));
+        set({ transformHotkeys: next });
+        return { success: true };
+      }
+      return { success: false, message: result?.message };
+    } catch (error) {
+      logger.warn(
+        "Failed to register transform hotkey",
+        { transformId, error: (error as Error).message },
+        "settings"
+      );
+      return { success: false, message: (error as Error).message };
+    }
+  },
 
   setMeetingHotkeyLayoutMode: (mode: "side-panel" | "full-width") => {
     if (isBrowser) localStorage.setItem("meetingHotkeyLayoutMode", mode);
@@ -3009,7 +3239,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setMcalAccounts: (accounts: MicrosoftCalendarAccount[]) => {
     useSettingsStore.setState({
       mcalAccounts: accounts,
-      mcalConnected: accounts.length > 0,
+      mcalConnected: accounts.some((account) => !account.needsReconnect),
     });
   },
   setNotificationsEnabled: createNotificationPreferenceSetter("notificationsEnabled"),
@@ -3686,10 +3916,13 @@ export function selectLocalServerPrefs(
   const noteFormatting = selectResolvedLLMConfig(state, "noteFormatting");
   const chat = selectResolvedLLMConfig(state, "chatIntelligence");
   const translation = selectResolvedLLMConfig(state, "dictationTranslation");
+  const canRunTransforms = !runsOnlyDictationCleanup(cleanup.model);
   return {
     useCleanupModel: state.useCleanupModel,
     cleanupMode: cleanup.mode,
     cleanupModel: cleanup.model,
+    usesTransforms: Object.keys(state.transformHotkeys ?? {}).length > 0 && canRunTransforms,
+    hasEligibleTransforms: (state.customTransforms?.length ?? 0) > 0 && canRunTransforms,
     useDictationAgent: state.useDictationAgent,
     dictationAgentMode: dictationAgent.mode,
     dictationAgentModel: dictationAgent.model,
@@ -3824,7 +4057,11 @@ export function selectPolicyEffectiveSettings(
   const writable = effective as unknown as Record<string, unknown>;
   const blockedLocalScopes: PolicyBlockedLocalScope[] = [];
 
-  if (!isScreenContextAllowed(policyState)) writable.voiceAgentScreenContext = false;
+  if (!isScreenContextAllowed(policyState)) {
+    writable.voiceAgentScreenContext = false;
+    writable.annotateEnabled = false;
+    writable.annotateSaveCaptures = false;
+  }
 
   for (const keys of TRANSCRIPTION_CONTEXT_KEYS) {
     const rawSelection = getTranscriptionSelection(state, keys.context);
@@ -4581,6 +4818,170 @@ export async function initializeSettings(): Promise<void> {
     },
     { once: true }
   );
+
+  // Sync remaining Zustand preferences when another window writes to localStorage.
+  // Register before any startup await so edits made in another window during
+  // hydration (such as creating or binding a transform) are never missed.
+  window.addEventListener("storage", (event) => {
+    // Another window switched or cleared the workspace: the persisted hints
+    // belong to the old one now. A removed hints key (another window's quota
+    // fallback) empties them too, before removals are skipped below.
+    if (
+      event.storageArea === localStorage &&
+      (event.key === ACTIVE_WORKSPACE_STORAGE_KEY ||
+        (event.key === SHARED_HINTS_KEY && event.newValue === null))
+    ) {
+      useSettingsStore.setState({ sharedDictionaryHints: readPersistedSharedHints() });
+      return;
+    }
+    if (
+      event.storageArea === localStorage &&
+      event.key === "customTransforms" &&
+      event.newValue === null
+    ) {
+      useSettingsStore.setState({ customTransforms: createDefaultTransforms() });
+      return;
+    }
+    if (
+      event.storageArea === localStorage &&
+      event.key === "transformHotkeys" &&
+      event.newValue === null
+    ) {
+      useSettingsStore.setState({ transformHotkeys: {} });
+      return;
+    }
+    if (
+      event.storageArea === localStorage &&
+      event.newValue === null &&
+      (event.key === "annotateTargetByContext" || event.key === "annotateLastTargetId")
+    ) {
+      useSettingsStore.setState(
+        event.key === "annotateTargetByContext"
+          ? { annotateTargetByContext: {} }
+          : { annotateLastTargetId: "" }
+      );
+      return;
+    }
+    if (
+      event.storageArea === localStorage &&
+      event.key === "appDictationRules" &&
+      event.newValue === null
+    ) {
+      useSettingsStore.setState({ appDictationRules: [] });
+      return;
+    }
+    if (
+      !event.key ||
+      event.key === "agentName" ||
+      event.storageArea !== localStorage ||
+      event.newValue === null
+    )
+      return;
+
+    const { key, newValue } = event;
+    if (key === "gcalAccounts" || key === "mcalAccounts" || key === "uiLanguage") return;
+
+    if (key.startsWith("customPrompt.")) {
+      const kind = key.slice("customPrompt.".length) as PromptKind;
+      if (!PROMPT_KIND_LIST.includes(kind)) return;
+      useSettingsStore.setState((s) => ({
+        customPrompts: { ...s.customPrompts, [kind]: newValue },
+      }));
+      return;
+    }
+
+    if (key === "customTransforms") {
+      try {
+        useSettingsStore.setState({
+          customTransforms: normalizeCustomTransforms(JSON.parse(newValue)),
+        });
+      } catch {
+        // Ignore corrupt cross-window payload rather than wiping transforms.
+      }
+      return;
+    }
+
+    if (key === "transformHotkeys") {
+      try {
+        useSettingsStore.setState({
+          transformHotkeys: normalizeTransformHotkeys(JSON.parse(newValue)),
+        });
+      } catch {
+        useSettingsStore.setState({ transformHotkeys: {} });
+      }
+      return;
+    }
+
+    const latest = useSettingsStore.getState();
+    if (
+      !(key in latest) ||
+      typeof (latest as unknown as Record<string, unknown>)[key] === "function"
+    )
+      return;
+
+    let value: unknown;
+    if (BOOLEAN_SETTINGS.has(key)) {
+      value = newValue === "true";
+    } else if (key === "meetingDetectionIgnoredApps") {
+      value = parseIgnoredApps(newValue);
+    } else if (key === "annotateTargetByContext") {
+      value = parseAnnotateTargetByContext(newValue);
+    } else if (key === "annotateCropMode") {
+      value = newValue === "region" ? "region" : "full";
+    } else if (ARRAY_SETTINGS.has(key)) {
+      try {
+        const parsed = JSON.parse(newValue);
+        value = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        value = [];
+      }
+    } else if (key === SHARED_HINTS_KEY) {
+      value = parseSharedHints(newValue, localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY));
+    } else if (NUMERIC_SETTINGS.has(key)) {
+      const trimmed = typeof newValue === "string" ? newValue.trim() : "";
+      const parsed = trimmed === "" ? Number.NaN : Number(trimmed);
+      if (Number.isNaN(parsed)) {
+        value =
+          key === "audioRetentionDays" || key === "annotateCaptureRetentionDays"
+            ? 30
+            : (latest as unknown as Record<string, unknown>)[key];
+      } else if (key === "audioRetentionDays") {
+        value = Math.round(parsed);
+      } else if (key === "annotateCaptureRetentionDays") {
+        value = snapAnnotateRetention(parsed);
+      } else if (key === "micWarmHoldSeconds") {
+        // Same whitelist as the setter — a hand-edited localStorage value
+        // synced from another window must not exceed the offered durations.
+        value = snapMicWarmHold(parsed);
+      } else if (key === "meetingMicChannel") {
+        value = snapMeetingMicChannel(parsed);
+      } else {
+        value = parsed;
+      }
+    } else if (key === "sarvamMode" || key === "meetingSarvamMode" || key === "uploadSarvamMode") {
+      value = resolveSarvamMode(newValue);
+    } else if (key === "geminiTranscriptionMode") {
+      value = resolveGeminiTranscriptionMode(newValue);
+    } else if (key === "emailDraftTarget") {
+      value = normalizeEmailDraftTarget(newValue);
+    } else if (key === "voiceCallVoice") {
+      value = normalizeVoiceCallVoice(newValue);
+    } else if (key === "voiceCallSpeed") {
+      value = normalizeVoiceCallSpeed(newValue);
+    } else if (key === "voiceCallLanguage") {
+      value = normalizeVoiceCallLanguage(newValue);
+    } else if (key === "toneStyles") {
+      value = normalizeToneStyles(newValue);
+    } else if (key === "appDictationRules") {
+      value = normalizeAppRules(newValue);
+    } else if (key === "englishVariantPreference") {
+      value = normalizeEnglishVariantPreference(newValue);
+    } else {
+      value = newValue;
+    }
+
+    useSettingsStore.setState({ [key]: value });
+  });
   const hydrationVersions = { ...secretWriteVersions };
   const ownsLocalSecret = (key: string) => secretWriteVersions[key] === hydrationVersions[key];
   const ownsSecret = (key: string) => ownsLocalSecret(key) && secretVersions[key] === undefined;
@@ -4854,6 +5255,78 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
+    // Sync annotate hotkey from main process
+    try {
+      const envKey = await window.electronAPI.getAnnotateKey?.();
+      if (envKey) {
+        if (envKey !== state.annotateKey) createStringSetter("annotateKey")(envKey);
+        // Main registers the hotkey from the saved key alone, so a saved key
+        // means the feature is on.
+        if (!state.annotateEnabled) createBooleanSetter("annotateEnabled")(true);
+      } else if (typeof envKey === "string" && state.annotateKey) {
+        createStringSetter("annotateKey")("");
+      }
+    } catch (err) {
+      logger.warn(
+        "Failed to sync annotate hotkey on startup",
+        { error: (err as Error).message },
+        "settings"
+      );
+    }
+
+    // Sync transform hotkeys from main process and prune any orphaned custom transform bindings
+    try {
+      const envTransformHotkeys = await window.electronAPI.getTransformHotkeys?.();
+      if (envTransformHotkeys && typeof envTransformHotkeys === "object") {
+        // Re-read persisted transforms directly so another window's newly created
+        // transform is never mistaken for an orphan and pruned from main.
+        const persistedRaw = isBrowser ? localStorage.getItem("customTransforms") : null;
+        let latestTransforms = useSettingsStore.getState().customTransforms;
+        if (persistedRaw !== null) {
+          try {
+            latestTransforms = normalizeCustomTransforms(JSON.parse(persistedRaw));
+          } catch {
+            // Keep current in-memory transforms on corrupt payload.
+          }
+        }
+        const i18nMod = await import("../i18n").catch(() => null);
+        const translate = i18nMod?.default?.t?.bind(i18nMod.default);
+        const currentState = useSettingsStore.getState();
+        const normalized = normalizeTransformHotkeys(envTransformHotkeys) as Record<string, string>;
+        const kept: Record<string, string> = {};
+        for (const [id, key] of Object.entries(normalized)) {
+          const item = latestTransforms.find((entry) => entry.id === id);
+          if (item) {
+            kept[id] = key;
+            // Main restores the key without its name, which conflict messages use; an
+            // unchanged built-in is the one name main has itself.
+            if (item.presetId !== id) {
+              const displayName = translate
+                ? getTransformDisplayName(id, latestTransforms, translate)
+                : item.name;
+              void window.electronAPI.updateTransformHotkey?.(id, key, displayName, {
+                labelOnly: true,
+              });
+            }
+          } else {
+            void window.electronAPI.updateTransformHotkey?.(id, "");
+          }
+        }
+        const currentJson = JSON.stringify(currentState.transformHotkeys);
+        const nextJson = JSON.stringify(kept);
+        if (nextJson !== currentJson) {
+          if (isBrowser) localStorage.setItem("transformHotkeys", nextJson);
+          useSettingsStore.setState({ transformHotkeys: kept });
+        }
+      }
+    } catch (err) {
+      logger.warn(
+        "Failed to sync transform hotkeys on startup",
+        { error: (err as Error).message },
+        "settings"
+      );
+    }
+
     const migratedLang = isBrowser ? localStorage.getItem("preferredLanguage") : null;
     if (migratedLang && migratedLang !== state.preferredLanguage) {
       useSettingsStore.setState({ preferredLanguage: migratedLang });
@@ -5035,101 +5508,6 @@ export async function initializeSettings(): Promise<void> {
     }
   }
 
-  // Agent-name storage/removal and native notifications have one app-lifetime subscriber.
-  // Sync remaining Zustand preferences when another window writes to localStorage.
-  window.addEventListener("storage", (event) => {
-    // Another window switched or cleared the workspace: the persisted hints
-    // belong to the old one now. A removed hints key (another window's quota
-    // fallback) empties them too, before removals are skipped below.
-    if (
-      event.storageArea === localStorage &&
-      (event.key === ACTIVE_WORKSPACE_STORAGE_KEY ||
-        (event.key === SHARED_HINTS_KEY && event.newValue === null))
-    ) {
-      useSettingsStore.setState({ sharedDictionaryHints: readPersistedSharedHints() });
-      return;
-    }
-    if (
-      event.storageArea === localStorage &&
-      event.key === "appDictationRules" &&
-      event.newValue === null
-    ) {
-      useSettingsStore.setState({ appDictationRules: [] });
-      return;
-    }
-    if (
-      !event.key ||
-      event.key === "agentName" ||
-      event.storageArea !== localStorage ||
-      event.newValue === null
-    )
-      return;
-
-    const { key, newValue } = event;
-    if (key === "gcalAccounts" || key === "mcalAccounts" || key === "uiLanguage") return;
-
-    if (key.startsWith("customPrompt.")) {
-      const kind = key.slice("customPrompt.".length) as PromptKind;
-      if (!PROMPT_KIND_LIST.includes(kind)) return;
-      useSettingsStore.setState((s) => ({
-        customPrompts: { ...s.customPrompts, [kind]: newValue },
-      }));
-      return;
-    }
-
-    const state = useSettingsStore.getState();
-    if (!(key in state) || typeof (state as unknown as Record<string, unknown>)[key] === "function")
-      return;
-
-    let value: unknown;
-    if (BOOLEAN_SETTINGS.has(key)) {
-      value = newValue === "true";
-    } else if (key === "meetingDetectionIgnoredApps") {
-      value = parseIgnoredApps(newValue);
-    } else if (ARRAY_SETTINGS.has(key)) {
-      try {
-        const parsed = JSON.parse(newValue);
-        value = Array.isArray(parsed) ? parsed : [];
-      } catch {
-        value = [];
-      }
-    } else if (key === SHARED_HINTS_KEY) {
-      value = parseSharedHints(newValue, localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY));
-    } else if (NUMERIC_SETTINGS.has(key)) {
-      const parsed = Number(newValue);
-      if (Number.isNaN(parsed)) {
-        value =
-          key === "audioRetentionDays" ? 30 : (state as unknown as Record<string, unknown>)[key];
-      } else if (key === "audioRetentionDays") {
-        value = Math.round(parsed);
-      } else if (key === "micWarmHoldSeconds") {
-        // Same whitelist as the setter — a hand-edited localStorage value
-        // synced from another window must not exceed the offered durations.
-        value = snapMicWarmHold(parsed);
-      } else if (key === "meetingMicChannel") {
-        value = snapMeetingMicChannel(parsed);
-      } else {
-        value = parsed;
-      }
-    } else if (key === "sarvamMode" || key === "meetingSarvamMode" || key === "uploadSarvamMode") {
-      value = resolveSarvamMode(newValue);
-    } else if (key === "geminiTranscriptionMode") {
-      value = resolveGeminiTranscriptionMode(newValue);
-    } else if (key === "emailDraftTarget") {
-      value = normalizeEmailDraftTarget(newValue);
-    } else if (key === "toneStyles") {
-      value = normalizeToneStyles(newValue);
-    } else if (key === "appDictationRules") {
-      value = normalizeAppRules(newValue);
-    } else if (key === "englishVariantPreference") {
-      value = normalizeEnglishVariantPreference(newValue);
-    } else {
-      value = newValue;
-    }
-
-    useSettingsStore.setState({ [key]: value });
-  });
-
   void window.electronAPI
     ?.getDatabaseAccountScope?.()
     .then((scope) => {
@@ -5144,6 +5522,12 @@ export async function initializeSettings(): Promise<void> {
       );
     });
   window.electronAPI?.onDatabaseAccountScopeChanged?.((scope) => {
+    // Which agent a site or app last went to is the previous account's.
+    if (listsAccountId !== undefined && scope.accountId !== listsAccountId) {
+      localStorage.removeItem("annotateTargetByContext");
+      localStorage.removeItem("annotateLastTargetId");
+      useSettingsStore.setState({ annotateTargetByContext: {}, annotateLastTargetId: "" });
+    }
     listsAccountId = scope.accountId;
     noteListsVisibleAccount(scope.visibleAccountId);
   });

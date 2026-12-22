@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { isMicPermissionError, showMicPermissionAlert } from '@/lib/permissions';
 import { type Href, useLocalSearchParams, useRouter } from 'expo-router';
+import { usePreventRemove } from 'expo-router/react-navigation';
 import { useLiveMeetingNoteId, useMeetingOpen } from '@/components/notes/liveMeetingNote';
 import { isMeetingBarShown, meetingBarStackOffset } from '@/components/notes/meetingBarLayout';
 import { isCaptureLeaseHeld } from '@/lib/captureLease';
@@ -80,6 +81,8 @@ import { AppFont } from '@/lib/fonts';
 import { makeContentHash, safeHaptics } from '@/lib/utils';
 import { isManagedMeetingAudioUri } from '@/lib/transcriptAudio';
 import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import {
   cloudModeRequiresAccount,
   handleAccountRequiredError,
@@ -121,7 +124,13 @@ import { MeetingNoteHeader } from '@/components/notes/MeetingNoteHeader';
 import { RecordMeetingCapsule } from '@/components/notes/RecordMeetingCapsule';
 import { RecordingCapsule } from '@/components/ui/RecordingCapsule';
 import { useElapsedSeconds } from '@/hooks/useElapsedSeconds';
-import { spokenDuration } from '@/lib/notes/meetingCapture';
+import { useMeetingRecorderHealth } from '@/hooks/useMeetingRecorderHealth';
+import {
+  PARTIAL_DICTATION_TITLE,
+  captureCoverage,
+  partialDictationMessage,
+  spokenDuration,
+} from '@/lib/notes/meetingCapture';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import type { Note } from '@/data/types';
@@ -139,6 +148,8 @@ import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 
 const NOTE_EDITOR_BOTTOM_PADDING = 180;
 const NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING = 8;
+const NOTE_EDITOR_KEYBOARD_RECORDING_BOTTOM_PADDING = 148;
+const LONG_NOTE_DICTATION_NUDGE_SECONDS = 3 * 60;
 
 export const isAudioTranscriptNote = (note: Note | null | undefined): boolean =>
   note?.diarizationEnabled === 1 || note?.noteType === 'meeting' || note?.noteType === 'upload';
@@ -150,9 +161,9 @@ function OpenMeetingButton({ onPress }: { onPress: () => void }): React.JSX.Elem
       accessibilityRole="button"
       onPress={onPress}
       hitSlop={8}
-      className="rounded-full bg-link/10 px-3 py-1.5"
+      className="rounded-full border border-brand-border bg-brand-surface px-3 py-1.5"
     >
-      <Text className="text-[13px] font-medium text-link">Open meeting</Text>
+      <Text className="text-[13px] font-medium text-brand-text">Open meeting</Text>
     </Pressable>
   );
 }
@@ -202,6 +213,7 @@ export default function NoteEditorScreen({
     onMeetingScreen: false,
   });
 
+  const { palette } = useThemePalette();
   const { notes, updateNote, deleteNote, getNoteById } = useNotesStore();
   const transcriptRevision = useNotesStore((s) => s.transcriptRevision);
   const getNoteSegments = useNotesStore((s) => s.getNoteSegments);
@@ -866,8 +878,12 @@ export default function NoteEditorScreen({
     onError: handleEnhanceError,
   });
 
+  const pendingPartialCheckRef = useRef<{ capturedMs: number; elapsedMs: number } | null>(null);
+
   const handleDictationComplete = useCallback(
     (text: string) => {
+      const partialCheck = pendingPartialCheckRef.current;
+      pendingPartialCheckRef.current = null;
       if (usesSegmentTranscriptRef.current) return;
       const current = contentRef.current;
       const { start, end } = selectionRef.current;
@@ -887,11 +903,18 @@ export default function NoteEditorScreen({
       if (useProcessingModeStore.getState().activeMode === 'cloud') {
         useUsageStore.getState().load(true);
       }
+      if (partialCheck) {
+        const coverage = captureCoverage(partialCheck.capturedMs, partialCheck.elapsedMs);
+        if (coverage.isPartial) {
+          Alert.alert(PARTIAL_DICTATION_TITLE, partialDictationMessage(coverage));
+        }
+      }
     },
     [debouncedSave],
   );
 
   const handleDictationError = useCallback((error: Error) => {
+    pendingPartialCheckRef.current = null;
     if (isMicPermissionError(error)) {
       // Only redirect to Settings when iOS couldn't show its own prompt —
       // see the matching comment in HomeScreen's onError.
@@ -903,17 +926,90 @@ export default function NoteEditorScreen({
     Alert.alert('Dictation failed', error.message);
   }, []);
 
-  const { isRecording, isProcessing, currentText, startRecording, stopRecording } =
-    useAudioRecording({
-      onComplete: handleDictationComplete,
-      onError: handleDictationError,
-      // A declined cloud retry keeps the recording, which the failed history row holds for a retry.
-      onLocalModelMissing: (retryWithCloud) => promptLocalModelFallback(retryWithCloud),
-      onUsageLimitReached: handleUsageLimitReached,
-      recordsDictation: true,
-    });
+  const allowsNoteBackgroundRecording = Platform.OS === 'ios';
+  const {
+    isRecording,
+    isProcessing,
+    currentText,
+    startRecording,
+    stopRecording,
+    cancelRecording,
+    canResumeRecording,
+    audioRecorder,
+  } = useAudioRecording({
+    allowsBackgroundRecording: allowsNoteBackgroundRecording,
+    captureLeaseOwner: 'in-app-dictation',
+    onComplete: handleDictationComplete,
+    onError: handleDictationError,
+    // A declined cloud retry keeps the recording, which the failed history row holds for a retry.
+    onLocalModelMissing: (retryWithCloud) => promptLocalModelFallback(retryWithCloud),
+    onUsageLimitReached: handleUsageLimitReached,
+    recordsDictation: true,
+  });
 
-  const dictationSeconds = useElapsedSeconds(isRecording);
+  // Never auto-resume MediaRecorder in the background on Android without a foreground service.
+  const canResumeNoteRecording = useCallback(
+    () => allowsNoteBackgroundRecording && (canResumeRecording?.() ?? false),
+    [allowsNoteBackgroundRecording, canResumeRecording],
+  );
+  const hasHealthRecorder = audioRecorder != null;
+  const dictationHealth = useMeetingRecorderHealth(
+    audioRecorder ?? null,
+    isRecording,
+    canResumeNoteRecording,
+  );
+  const fallbackDictationSeconds = useElapsedSeconds(isRecording && !hasHealthRecorder);
+  const dictationCapturing = hasHealthRecorder ? dictationHealth.capturing : isRecording;
+  const dictationSeconds = hasHealthRecorder
+    ? Math.floor(dictationHealth.capturedMs / 1000)
+    : fallbackDictationSeconds;
+  const dictationStartedAtRef = useRef<number | null>(null);
+  const dictationCapturedMsRef = useRef(0);
+  dictationCapturedMsRef.current = dictationHealth.capturedMs;
+  const stoppingDictationRef = useRef(false);
+  const [longDictationNudgeDismissed, setLongDictationNudgeDismissed] = useState(false);
+
+  useEffect(() => {
+    if (isRecording) {
+      dictationStartedAtRef.current = Date.now();
+      pendingPartialCheckRef.current = null;
+      setLongDictationNudgeDismissed(false);
+    } else {
+      dictationStartedAtRef.current = null;
+    }
+  }, [isRecording]);
+
+  const prevDictationCapturingRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!isRecording) {
+      prevDictationCapturingRef.current = null;
+      return;
+    }
+    if (
+      prevDictationCapturingRef.current !== null &&
+      prevDictationCapturingRef.current !== dictationCapturing
+    ) {
+      AccessibilityInfo.announceForAccessibility(
+        dictationCapturing ? 'Dictation resumed' : 'Dictation paused',
+      );
+    }
+    prevDictationCapturingRef.current = dictationCapturing;
+  }, [isRecording, dictationCapturing]);
+
+  usePreventRemove(isRecording, ({ repeat }) => {
+    confirmDestructive(
+      'Discard recording?',
+      'Leaving now will stop and discard your active dictation recording.',
+      () => {
+        Promise.resolve(cancelRecording?.())
+          .catch(() => undefined)
+          .finally(() => {
+            repeat();
+          });
+      },
+      { destructiveLabel: 'Discard' },
+    );
+  });
   // The dictation button goes away when a take starts and the stop goes away when it is being
   // transcribed, so VoiceOver is moved to the stop and told what happens next.
   const dictationStopRef = useRef<React.ComponentRef<typeof Pressable>>(null);
@@ -942,7 +1038,22 @@ export default function NoteEditorScreen({
     }
     safeHaptics('medium');
     if (isRecording) {
-      await stopRecording();
+      if (stoppingDictationRef.current) return;
+      stoppingDictationRef.current = true;
+      // Measure elapsed time at Stop — never after stopRecording(), which awaits upload/cleanup.
+      const startedAt = dictationStartedAtRef.current;
+      const elapsedMs = startedAt !== null ? Date.now() - startedAt : null;
+      const capturedMs = dictationCapturedMsRef.current;
+      pendingPartialCheckRef.current =
+        hasHealthRecorder && elapsedMs !== null ? { capturedMs, elapsedMs } : null;
+      try {
+        await stopRecording();
+      } catch {
+        pendingPartialCheckRef.current = null;
+        // Hook's onError → handleDictationError already surfaced this to the user.
+      } finally {
+        stoppingDictationRef.current = false;
+      }
       return;
     }
     if (cloudModeRequiresAccount(activeMode, user)) {
@@ -965,7 +1076,15 @@ export default function NoteEditorScreen({
     } catch {
       // Hook's onError → handleDictationError already surfaced this to the user.
     }
-  }, [activeMode, isRecording, registerSuperwallGate, startRecording, stopRecording, user]);
+  }, [
+    activeMode,
+    hasHealthRecorder,
+    isRecording,
+    registerSuperwallGate,
+    startRecording,
+    stopRecording,
+    user,
+  ]);
 
   const handleExport = useCallback(
     (format: 'md' | 'txt'): void => {
@@ -1493,7 +1612,9 @@ export default function NoteEditorScreen({
             onCopyGeneratedNote={note?.enhancedContent ? handleCopyGeneratedNote : undefined}
             onViewTranscript={usesSegmentTranscript ? handleViewTranscript : undefined}
             onShare={() => setShareVisible(true)}
-            onDelete={liveMeetingNoteId === noteId ? undefined : handleDelete}
+            onDelete={
+              liveMeetingNoteId === noteId || isRecording || isProcessing ? undefined : handleDelete
+            }
           />
         }
       />
@@ -1513,7 +1634,9 @@ export default function NoteEditorScreen({
               paddingTop: 16,
               paddingBottom:
                 keyboardHeight > 0
-                  ? NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING
+                  ? isRecording || isProcessing
+                    ? NOTE_EDITOR_KEYBOARD_RECORDING_BOTTOM_PADDING
+                    : NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING
                   : showAskPill
                     ? askPillBottom + ASK_PILL_HEIGHT + ASK_PILL_GAP * 2
                     : NOTE_EDITOR_BOTTOM_PADDING,
@@ -1524,7 +1647,7 @@ export default function NoteEditorScreen({
             value={title}
             onChangeText={handleTitleChange}
             placeholder="Title"
-            placeholderTextColor="rgba(0,0,0,0.2)"
+            placeholderTextColor={palette.textTertiary}
             multiline
             className="mb-3 text-3xl font-bold leading-9 text-label"
             style={{ fontFamily: AppFont.bold }}
@@ -1572,50 +1695,30 @@ export default function NoteEditorScreen({
           ) : null}
 
           {bodyTabs.length > 1 ? (
-            <View
-              className="mb-4 flex-row bg-tertiarySystemFill p-0.5"
-              style={{ borderRadius: 12, borderCurve: 'continuous' }}
-            >
-              {bodyTabs.map((tab) => {
-                const active = bodyView === tab;
-                return (
-                  <Pressable
-                    key={tab}
-                    testID={`note-tab-${tab}`}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                    onPress={() => {
-                      safeHaptics('selection');
-                      setViewMode(tab);
-                    }}
-                    className={
-                      'flex-1 flex-row items-center justify-center gap-1 py-1.5 ' +
-                      (active ? 'bg-brand' : 'bg-transparent')
-                    }
-                    style={{ borderRadius: 10, borderCurve: 'continuous' }}
-                  >
-                    <Text
-                      className={
-                        'text-[13px] font-medium ' + (active ? 'text-white' : 'text-secondaryLabel')
-                      }
-                    >
-                      {getNoteBodyTabLabel(tab, bodyTabInput)}
-                    </Text>
-                    {tab === 'enhanced' && isStale ? (
-                      <View
-                        testID="enhanced-stale-indicator"
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: '#FF9500' }}
-                      />
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </View>
+            <SegmentedControl
+              size="sm"
+              itemAccessibilityRole="tab"
+              className="mb-4"
+              value={bodyView}
+              onChange={(tab) => {
+                safeHaptics('selection');
+                setViewMode(tab);
+              }}
+              options={bodyTabs.map((tab) => ({
+                value: tab,
+                label: getNoteBodyTabLabel(tab, bodyTabInput),
+                testID: `note-tab-${tab}`,
+                liveDot: tab === 'enhanced' && isStale,
+                dotColor: 'amber',
+                dotTestID: tab === 'enhanced' ? 'enhanced-stale-indicator' : undefined,
+              }))}
+            />
           ) : null}
 
           {isRecording && currentText ? (
-            <Text className="mb-2 text-[15px] italic text-link/60">{currentText}</Text>
+            <Text className="mb-2 text-[15px] italic text-brand-text opacity-70">
+              {currentText}
+            </Text>
           ) : null}
 
           <View className="relative">
@@ -1654,7 +1757,7 @@ export default function NoteEditorScreen({
                         ? 'Add your own notes…'
                         : 'Type or dictate…'
                   }
-                  placeholderTextColor="rgba(0,0,0,0.2)"
+                  placeholderTextColor={palette.textTertiary}
                   multiline
                   // The recording screen still writes these notes until the recording stops.
                   editable={!isEnhancing && transcriptStatus !== 'recording'}
@@ -1693,8 +1796,9 @@ export default function NoteEditorScreen({
                   <Pressable
                     onPress={handleRetryTranscript}
                     disabled={isRetryingTranscript}
-                    className="mt-4 h-11 flex-row items-center justify-center rounded-full bg-brand px-5 active:opacity-85 disabled:opacity-50"
+                    className="relative mt-4 h-11 flex-row items-center justify-center overflow-hidden rounded-full bg-brand px-5 active:opacity-85 disabled:opacity-50"
                   >
+                    <GradientGlassSurface />
                     {isRetryingTranscript ? (
                       <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
@@ -1770,13 +1874,39 @@ export default function NoteEditorScreen({
             alignItems: 'center',
           }}
         >
+          {isRecording &&
+          !longDictationNudgeDismissed &&
+          dictationSeconds >= LONG_NOTE_DICTATION_NUDGE_SECONDS ? (
+            <View
+              testID="long-dictation-meeting-nudge"
+              className="mb-2 mx-4 flex-row items-center gap-2 rounded-2xl border border-separator bg-secondarySystemGroupedBackground px-3.5 py-2 shadow-sm"
+              style={{ borderCurve: 'continuous', maxWidth: 360 }}
+            >
+              <Text className="flex-1 text-[12px] leading-4 text-secondaryLabel">
+                Recording a long session? Use Record Meeting for live transcript and recovery.
+              </Text>
+              <Pressable
+                onPress={() => setLongDictationNudgeDismissed(true)}
+                hitSlop={10}
+                className="p-2"
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss tip"
+              >
+                <SystemIcon name="xmark" mdName="X" size={12} color="tertiaryLabel" />
+              </Pressable>
+            </View>
+          ) : null}
           {isRecording ? (
             <RecordingCapsule
               testID="dictation-capsule"
-              label="RECORDING"
-              recordingAudio
+              label={dictationCapturing ? 'RECORDING' : 'NOT RECORDING'}
+              recordingAudio={dictationCapturing}
               seconds={dictationSeconds}
-              accessibilityLabel={`Dictating, ${spokenDuration(dictationSeconds)}`}
+              accessibilityLabel={
+                dictationCapturing
+                  ? `Dictating, ${spokenDuration(dictationSeconds)}`
+                  : `Dictation paused, ${spokenDuration(dictationSeconds)}`
+              }
               onStop={() => {
                 handleDictate().catch(() => undefined);
               }}

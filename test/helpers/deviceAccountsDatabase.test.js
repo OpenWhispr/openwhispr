@@ -266,6 +266,9 @@ test("deleting the other account's data makes the device the first account's alo
 });
 
 test("the accounts a database already holds rows for are recorded when it opens", (t) => {
+  // After hooks run in registration order. Close the latest handle before createDb removes its directory.
+  let reopened;
+  t.after(() => reopened?.db.close());
   const db = createDb(t);
   if (!db) return;
   seedAccountA(db);
@@ -278,8 +281,7 @@ test("the accounts a database already holds rows for are recorded when it opens"
   db.db.exec("DROP TABLE device_accounts");
   db.db.close();
 
-  const reopened = new DatabaseManager();
-  t.after(() => reopened.db.close());
+  reopened = new DatabaseManager();
   const recorded = () =>
     reopened.db
       .prepare("SELECT account_id FROM device_accounts ORDER BY account_id")
@@ -291,9 +293,8 @@ test("the accounts a database already holds rows for are recorded when it opens"
   reopened.db.prepare("DELETE FROM transcriptions WHERE account_id = ?").run(B);
   reopened.db.exec("DELETE FROM device_accounts");
   reopened.db.close();
-  const sole = new DatabaseManager();
-  t.after(() => sole.db.close());
-  assert.deepEqual(view(sole), accountsOwnedView, "one account's rows: its own stay in view");
+  reopened = new DatabaseManager();
+  assert.deepEqual(view(reopened), accountsOwnedView, "one account's rows: its own stay in view");
 });
 
 test("a single delete of an unattributed row is the deleter's to push", (t) => {

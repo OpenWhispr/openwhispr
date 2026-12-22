@@ -19,9 +19,9 @@ const USER_DATA_ENTRIES = [
   ...sqliteFiles("transcriptions-dev.db"),
   ...sqliteFiles("meta-activation.db"),
   "audio",
+  "captures",
   "notes",
   "logs",
-  "voice-harness",
   ".env",
   ".env.tmp",
   "secure-keys",
@@ -47,6 +47,7 @@ const USER_DATA_ENTRIES = [
   "skills",
   "skill-versions",
   "sidecar-pids",
+  "voice-harness",
   ".bundle-migrated",
   ".bundle-migrated-dismissed",
   ".gpu-pack-migration-notice",
@@ -73,9 +74,9 @@ const MODEL_CACHE_ROOT_ENTRIES = [
   "whisper-models",
   "parakeet-models",
   "diarization-models",
-  "voice-models",
   "models",
   "whisper-vad",
+  "voice-models",
 ];
 const MODEL_CACHE_ENTRIES = [...MODEL_CACHE_ROOT_ENTRIES, "embedding-models"];
 const TEMP_PREFIXES = [

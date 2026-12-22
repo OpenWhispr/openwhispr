@@ -29,8 +29,10 @@ export function SectionHeader({
   }));
 
   const Content = (
-    <View className="flex-row items-center justify-between px-4 pb-1.5 pt-7">
-      <Text className="text-[13px] uppercase tracking-wider text-secondaryLabel">{label}</Text>
+    <View className="flex-row items-center justify-between px-2 pb-1.5 pt-6">
+      <Text className="text-[11px] font-semibold uppercase tracking-wider text-secondaryLabel">
+        {label}
+      </Text>
       {collapsible && (
         <Animated.View style={chevronStyle}>
           <SystemIcon name="chevron.down" mdName="ChevronDown" size={12} color="secondaryLabel" />

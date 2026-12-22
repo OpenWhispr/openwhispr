@@ -16,17 +16,17 @@ type ConflictBannerProps = {
 export function ConflictBanner({ canUseServerCopy, onKeepMine, onUseServer }: ConflictBannerProps) {
   return (
     <View
-      className="mb-4 gap-3 rounded-xl border border-separator bg-secondarySystemGroupedBackground p-4"
+      className="mb-4 gap-3 rounded-[16px] border border-border-default bg-surface-primary p-4"
       style={{ borderCurve: 'continuous' }}
       testID="conflict-banner"
     >
       <View className="flex-row items-start gap-3">
-        <View className="h-9 w-9 items-center justify-center rounded-lg bg-systemOrange/10">
+        <View className="h-9 w-9 items-center justify-center rounded-[10px] border border-amber-border bg-amber-surface">
           <SystemIcon
             name="exclamationmark.triangle.fill"
             mdName="TriangleAlert"
-            size={20}
-            color="systemOrange"
+            size={18}
+            color="amberSolid"
           />
         </View>
         <View className="min-w-0 flex-1 gap-1">
@@ -36,13 +36,13 @@ export function ConflictBanner({ canUseServerCopy, onKeepMine, onUseServer }: Co
           </Text>
         </View>
       </View>
-      <View className="flex-row gap-3">
+      <View className="flex-row gap-2.5">
         <Pressable
           onPress={onKeepMine}
           accessibilityRole="button"
           accessibilityLabel="Keep mine"
           testID="conflict-banner-keep-mine"
-          className="h-9 items-center justify-center rounded-lg bg-brand px-4"
+          className="h-9 items-center justify-center rounded-full bg-brand px-4"
           style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1, borderCurve: 'continuous' })}
         >
           <Text className="text-[14px] font-semibold text-white">Keep mine</Text>
@@ -53,7 +53,7 @@ export function ConflictBanner({ canUseServerCopy, onKeepMine, onUseServer }: Co
             accessibilityRole="button"
             accessibilityLabel="Use server copy"
             testID="conflict-banner-use-server"
-            className="h-9 items-center justify-center rounded-lg bg-tertiarySystemFill px-4"
+            className="h-9 items-center justify-center rounded-full border border-border-default bg-surface-secondary px-4"
             style={({ pressed }) => ({ opacity: pressed ? 0.75 : 1, borderCurve: 'continuous' })}
           >
             <Text className="text-[14px] font-medium text-label">Use server copy</Text>

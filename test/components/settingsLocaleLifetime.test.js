@@ -64,7 +64,7 @@ test("changing language translates SettingsModal and Speech labels while keeping
         export const Wrench = () => null; export const Keyboard = () => null;
         export const CreditCard = () => null; export const Shield = () => null;
         export const ShieldCheck = () => null; export const Users = () => null;
-        export const SquareSparkle = () => null; export const Settings = () => null;
+        export const Palette = () => null; export const Settings = () => null;
         export const Key = () => null; export const Office = () => null;
         export const HelpCircle = () => null;
       `,

@@ -18,6 +18,9 @@ import { pullDictionary } from './pullDictionary';
 import { pushDictionary } from './pushDictionary';
 import { pullSnippets } from './pullSnippets';
 import { pushSnippets } from './pushSnippets';
+import { pullTranscriptions } from './pullTranscriptions';
+import { pushTranscriptions } from './pushTranscriptions';
+import { clearPendingTranscriptionDeletes } from './transcriptionDeleteQueue';
 import { syncSpaces, type SyncSpacesResult } from './syncSpaces';
 import { pullSharedDictionary } from './pullSharedDictionary';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
@@ -26,8 +29,9 @@ import {
   useSharedDictionaryStore,
 } from '@/store/useSharedDictionaryStore';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
+import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { runInitialBackfillIfNeeded } from './initialBackfill';
-import { resetAllPullCursors } from './pullCursors';
+import { resetAllPullCursors, TRANSCRIPTIONS_CURSOR_KEY } from './pullCursors';
 import {
   clearAnonymousLink,
   getLastSyncedUserId,
@@ -73,6 +77,17 @@ export function subscribeSyncCompletion(listener: (hasQueuedRun: boolean) => voi
 // runs before push, so a missing endpoint trips here before push can mistake the
 // 404 for a terminal per-row rejection. Mirrors fusedCleanupEndpointUnavailable.
 let snippetsEndpointUnavailable = false;
+let transcriptionsEndpointUnavailable = false;
+// Tracks an in-flight transcript wipe/re-adoption triggered by reconcileSyncIdentity
+// so runSyncNow waits for it before pushing or pulling transcriptions.
+let pendingTranscriptReconcile: Promise<void> = Promise.resolve();
+
+function queueTranscriptReconcile(op: () => Promise<void>): void {
+  const next = pendingTranscriptReconcile.then(op, op).catch((err) => {
+    Sentry.captureException(err, { tags: { sync: 'transcriptions.reconcile' } });
+  });
+  pendingTranscriptReconcile = next;
+}
 
 function isEndpointUnavailable(error: unknown): boolean {
   return (
@@ -218,6 +233,7 @@ function reconcileSyncIdentity(auth: ReturnType<typeof useAuthStore.getState>): 
       useDictionaryStore.getState().reset();
       useSnippetsStore.getState().reset();
       useSharedDictionaryStore.getState().reset();
+      queueTranscriptReconcile(() => useTranscriptStore.getState().resetForAccountSwitch());
     } else if (lastUserId) {
       // The rows stay, but the server migrated billing only: every remote id
       // and pull cursor on this device still belongs to the anonymous user.
@@ -231,6 +247,8 @@ function reconcileSyncIdentity(auth: ReturnType<typeof useAuthStore.getState>): 
       recordAccountLink(lastUserId, userId);
       notesRepository.dropRemoteIdsForAccountLink();
       clearPrivateNoteDeletionQueue();
+      clearPendingTranscriptionDeletes();
+      queueTranscriptReconcile(() => useTranscriptStore.getState().dropCloudIdsForAccountLink());
       resetAllPullCursors();
       resetSubscriptionCache();
     }
@@ -488,6 +506,47 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
         }
       }
 
+      // Dictation history sync is isolated from notes/dictionary/snippets and runs
+      // push before pull (matching desktop) so pending deletes and creates land
+      // before delta/snapshot pulls.
+      await pendingTranscriptReconcile;
+      checkpoint();
+      if (!transcriptionsEndpointUnavailable) {
+        const transcriptionsPassStopped = async (step: () => Promise<void>): Promise<boolean> => {
+          try {
+            await step();
+            checkpoint();
+            return false;
+          } catch (err) {
+            if (err instanceof SyncCancelledError) throw err;
+            if (isPolicyCloudBackupBlockedError(err)) {
+              stopSyncForPolicyBlock();
+              return true;
+            }
+            if (isEndpointUnavailable(err)) {
+              transcriptionsEndpointUnavailable = true;
+              Sentry.addBreadcrumb({
+                category: 'sync',
+                message:
+                  'transcriptions endpoint unavailable; skipping transcription sync this session',
+                level: 'info',
+              });
+              return false;
+            }
+            Sentry.captureException(err, { tags: { sync: 'transcriptions' } });
+            return false;
+          }
+        };
+        checkpoint(true);
+        if (await transcriptionsPassStopped(() => pushTranscriptions(checkpoint))) return;
+        if (
+          !transcriptionsEndpointUnavailable &&
+          (await transcriptionsPassStopped(() => pullTranscriptions(checkpoint)))
+        ) {
+          return;
+        }
+      }
+
       // Sync mutated SQLite directly; tell the React-facing stores to reload so
       // the UI reflects the new folders/notes/spaces/dictionary/snippets.
       useNotesStore.getState().loadFolders();
@@ -645,10 +704,23 @@ export function initSyncTriggers(): void {
         useSharedDictionaryStore.getState().reset();
         // After a real account signs out, whoever signs in next is a new
         // account, not a link, so the next id change has to be free to wipe.
+        // Also wipe synced local transcripts so the previous user's cloud
+        // history never leaks into a guest session.
         // An anonymous session signing out keeps the link armed: the rows
         // still belong to whoever holds the device, and their eventual
         // signup must claim them rather than wipe them.
-        if (!prevState.user?.isAnonymous) clearAnonymousLink();
+        if (!prevState.user?.isAnonymous) {
+          clearAnonymousLink();
+          try {
+            // Local transcripts are wiped on sign-out, so reset the delta cursor;
+            // otherwise the same user signing back in would only delta-pull from
+            // the old cursor and miss all pre-sign-out cloud history.
+            notesRepository.clearSyncState(TRANSCRIPTIONS_CURSOR_KEY);
+          } catch (err) {
+            Sentry.captureException(err, { tags: { sync: 'clearTranscriptionsCursorOnSignOut' } });
+          }
+          queueTranscriptReconcile(() => useTranscriptStore.getState().resetForAccountSwitch());
+        }
       }
     }
     lastUserId = nowUserId;

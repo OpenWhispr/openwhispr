@@ -46,7 +46,10 @@ export const openwhisprProvider: InferenceProvider = {
     const result = await withSessionRefresh(async () => {
       const res = await window.electronAPI?.cloudReason?.(text, {
         agentName,
-        ...toCloudDictionaryFields(ctx.getCustomDictionary(), getSettings()),
+        ...toCloudDictionaryFields(
+          ctx.getCustomDictionary(config.extraDictionaryWords),
+          getSettings()
+        ),
         customPrompt: cloudTonePayload.customPrompt,
         systemPrompt: config.systemPrompt,
         requestPurpose: config.requiresAgent ? "agent" : undefined,
@@ -63,11 +66,18 @@ export const openwhisprProvider: InferenceProvider = {
       });
 
       if (!res?.success) {
-        const err: Error & { code?: string; status?: number } = new Error(
-          res?.error || "OpenWhispr cloud reasoning failed"
-        );
+        const err: Error & {
+          code?: string;
+          status?: number;
+          messageKey?: string;
+          messageParams?: Record<string, string | number>;
+        } = new Error(res?.error || "OpenWhispr cloud reasoning failed");
         err.code = res?.code;
         if (typeof res?.status === "number") err.status = res.status;
+        if (typeof res?.messageKey === "string") err.messageKey = res.messageKey;
+        if (res?.messageParams && typeof res.messageParams === "object") {
+          err.messageParams = res.messageParams;
+        }
         throw err;
       }
 

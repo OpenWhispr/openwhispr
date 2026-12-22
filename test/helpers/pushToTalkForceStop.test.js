@@ -72,6 +72,7 @@ function makeManager() {
   const hotkeyEvents = [];
   manager.hotkeyManager = {
     isInListeningMode: () => false,
+    getSlotHotkeys: () => [],
     logHotkeyEvent: (...args) => hotkeyEvents.push(args),
   };
   // Before mainWindow is attached, so its own teardown sends stay out of `sent`.
@@ -326,6 +327,45 @@ for (const platform of ["win32", "linux"]) {
     });
   }
 }
+
+// KDE drops a transform's slot and adds it back on every registration.
+test(
+  "leaving capture on KDE binds each transform's shortcut again once",
+  { timeout: 5000 },
+  async () => {
+    const { manager } = makeManager();
+    const setCapture = installCaptureHandler(manager, "linux");
+    const { hotkeyManager } = manager;
+    const bound = new Map();
+    const registrations = [];
+    hotkeyManager.useKDE = true;
+    hotkeyManager.kdeManager = {
+      registerKeybinding: async (hotkey, slotName) => {
+        registrations.push(slotName);
+        // A refused slot isn't added back, which ends an endless loop so the test can fail.
+        if (registrations.length > 20) return false;
+        bound.set(slotName, hotkey);
+        return true;
+      },
+      unregisterKeybinding: async (slotName) => {
+        bound.delete(slotName);
+      },
+    };
+    await hotkeyManager.registerSlot("transform:polish", "F7", () => {}, { label: "Polish" });
+    await hotkeyManager.registerSlot("transform:shorten", "F6", () => {}, { label: "Shorten" });
+
+    await setCapture(true);
+    registrations.length = 0;
+    await setCapture(false);
+
+    assert.deepEqual(
+      registrations.filter((slot) => slot.startsWith("transform:")),
+      ["transform:polish", "transform:shorten"]
+    );
+    assert.equal(bound.get("transform:polish"), "F7");
+    assert.equal(bound.get("transform:shorten"), "F6");
+  }
+);
 
 test("macOS capture does not invoke the Windows/Linux Hold reset", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

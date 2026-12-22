@@ -2,6 +2,12 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { AppState } from 'react-native';
 import { requiresRealAccount } from '@/lib/accountAccess';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
+import {
+  findActiveStyleRule,
+  normalizeStyleRule,
+  PRESET_STYLE_TONES,
+  type PresetStyleTone,
+} from '@/lib/keyboardStyleRules';
 import { translationFailureReason } from '@/lib/keyboardTranslation';
 import { countSpokenWords } from '@/lib/wordCount';
 import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
@@ -11,7 +17,7 @@ import {
   type AddTranscriptInput,
   type FailedTranscriptInput,
 } from '@/store/useTranscriptStore';
-import type { KeyboardTone, TranscriptionProvider } from '@/types';
+import type { KeyboardStyleRule, KeyboardTone, TranscriptionProvider } from '@/types';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
 
 /** The keyboard's folder in the App Group container (DirectDictationStore.folderName). */
@@ -41,10 +47,24 @@ interface DirectDictationRecord {
   completedAtMs?: number | null;
   durationMs?: number;
   tone?: string;
+  styleRuleId?: string | null;
+  /** Frozen DirectStyleRule snapshot captured by the keyboard when the take started. */
+  styleRule?: {
+    id: string;
+    mode: string;
+    tone?: string | null;
+    customStyle?: string | null;
+    language?: string | null;
+    translationTarget?: string | null;
+    translationLabel?: string | null;
+  } | null;
   text?: string | null;
   originalText?: string | null;
   cleanupApplied?: boolean | null;
-  /** "cloud", "openwhispr-ribbon-1", "parakeet-v2" or "parakeet-v3"; none on records from before Local existed. */
+  /**
+   * "cloud", "openwhispr-ribbon-1", "parakeet-v2", "parakeet-v3" or "parakeet-110m"; none on records
+   * from before Local existed.
+   */
   engine?: string;
   /** The keyboard's target when the dictation started. */
   translationTarget?: string | null;
@@ -79,6 +99,8 @@ export interface OutboxDeps {
   }) => void;
   /** Wraps a raw 16 kHz take in a WAV file beside it; false when it couldn't. */
   wrapPcmAsWav: (pcmName: string, wavName: string) => Promise<boolean>;
+  /** Looks up an enabled custom style rule by id for failed-take retry; optional in tests. */
+  resolveStyleRule?: (ruleId: string) => KeyboardStyleRule | null;
 }
 
 export interface OutboxResult {
@@ -116,6 +138,40 @@ function isLocalTake(record: DirectDictationRecord): boolean {
 // (DirectDictationRecord.assistantEngine). It is never a dictation: no History row, no retry.
 function isAssistantTake(record: DirectDictationRecord): boolean {
   return record.engine === 'assistant';
+}
+
+function styleRuleFromRecord(
+  record: DirectDictationRecord,
+  resolveById?: (ruleId: string) => KeyboardStyleRule | null,
+): KeyboardStyleRule | undefined {
+  if (record.styleRule) {
+    const raw = record.styleRule;
+    const style =
+      raw.mode === 'raw'
+        ? { mode: 'raw' as const }
+        : raw.mode === 'preset' &&
+            typeof raw.tone === 'string' &&
+            PRESET_STYLE_TONES.includes(raw.tone as PresetStyleTone)
+          ? { mode: 'preset' as const, tone: raw.tone as PresetStyleTone }
+          : raw.mode === 'custom' && typeof raw.customStyle === 'string'
+            ? { mode: 'custom' as const, instruction: raw.customStyle }
+            : { mode: 'default' as const };
+    const normalized = normalizeStyleRule({
+      id: raw.id,
+      name: raw.id,
+      enabled: true,
+      style,
+      overrides: {
+        language: raw.language ?? undefined,
+        translationTarget: raw.translationTarget ?? undefined,
+      },
+    });
+    if (normalized) return normalized;
+  }
+  if (record.styleRuleId && resolveById) {
+    return resolveById(record.styleRuleId) ?? undefined;
+  }
+  return undefined;
 }
 
 function durationSeconds(record: DirectDictationRecord): number | undefined {
@@ -179,6 +235,7 @@ export async function drainKeyboardDirectOutbox(
           text: record.text,
           originalText: record.originalText ?? record.text,
           provider,
+          ...(provider === 'local' ? { localOnly: true } : {}),
           requestContext: 'keyboard',
           keyboardTone: (record.tone ?? 'default') as KeyboardTone,
           translatedTo: record.translatedTo ?? undefined,
@@ -218,6 +275,7 @@ export async function drainKeyboardDirectOutbox(
     const failedSpokenDurationMs =
       normalizeSpokenDurationMs(record.durationMs) ??
       normalizeSpokenDurationMs(audio.duration ? audio.duration * 1000 : undefined);
+    const keyboardStyleRule = styleRuleFromRecord(record, deps.resolveStyleRule);
     await deps.addFailedTranscript(
       {
         id: record.jobId,
@@ -232,7 +290,11 @@ export async function drainKeyboardDirectOutbox(
         provider,
         ...(provider === 'local' ? { localOnly: true } : {}),
         requestContext: 'keyboard',
-        keyboardTone: (record.tone ?? 'default') as KeyboardTone,
+        keyboardTone:
+          record.styleRule || record.styleRuleId
+            ? 'default'
+            : ((record.tone ?? 'default') as KeyboardTone),
+        ...(keyboardStyleRule ? { keyboardStyleRule } : {}),
         // Nothing was translated yet: the target it was recorded with, so a retry translates it.
         // A Local take never has one (translating is a network request), so even a record that
         // claims a target retries on the device without it.
@@ -310,6 +372,11 @@ function defaultOutboxDeps(): OutboxDeps {
       return path
         ? AppGroupStorage.wrapPcmAsWav(`${path}/${pcmName}`, `${path}/${wavName}`)
         : false;
+    },
+    resolveStyleRule: (ruleId) => {
+      const { readConfiguredStyleRules } =
+        require('@/lib/keyboardToneSync') as typeof import('@/lib/keyboardToneSync');
+      return findActiveStyleRule(readConfiguredStyleRules(), ruleId);
     },
     recordCompleted: ({ captureId, words, occurredAt, provider }) =>
       recordDictationCompleted({

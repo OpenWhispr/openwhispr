@@ -40,7 +40,11 @@ jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: { getState: () => ({ activeMode: 'cloud' }) },
 }));
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: { getState: () => ({ user: null }) },
+  useAuthStore: Object.assign(
+    (selector: (state: { user: null; isGuest: boolean }) => unknown) =>
+      selector({ user: null, isGuest: false }),
+    { getState: () => ({ user: null, isGuest: false }) },
+  ),
 }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: { getState: () => ({ config: { autoGenerateNoteTitle: false } }) },

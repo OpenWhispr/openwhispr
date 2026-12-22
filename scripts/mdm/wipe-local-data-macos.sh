@@ -14,7 +14,7 @@ set -eo pipefail
 # Kept in sync with src/helpers/localDataWipe.js (verified by tests).
 kept_user_data=(audit meeting-audit-session.json meeting-audit-session.json.tmp local-data-wipe.json local-data-wipe.json.tmp globe-preference-state.json)
 model_user_data=(installed-models.json)
-model_cache=(whisper-models parakeet-models diarization-models voice-models models whisper-vad embedding-models)
+model_cache=(whisper-models parakeet-models diarization-models models whisper-vad voice-models embedding-models)
 temp_prefixes=(ow- openwhispr- whisper-input- whisper-output- parakeet- enterprise-buffer- enterprise-chunks- kwin-active-class-)
 data_folder="Library/Application Support/open-whispr"
 

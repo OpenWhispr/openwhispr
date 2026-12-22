@@ -52,8 +52,8 @@ test("microphone inventory is usable before native label hydration and preserves
     cachePrefix: "openwhispr-general-controls-",
     noExternal: ["react-i18next"],
     mockModules: {
-      "react-i18next": `const t = key => key; export const useTranslation = () => ({t});`,
-      "../icons": `export const RefreshCw = () => null; export const Mic = () => null;`,
+      "react-i18next": `const t = (key, opts) => (opts?.device ? key + ":" + opts.device : key); export const useTranslation = () => ({t});`,
+      "../icons": `export const RefreshCw = () => null;`,
       "/stores/settingsStore": `export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900];`,
     },
   });
@@ -96,7 +96,8 @@ test("microphone inventory is usable before native label hydration and preserves
   await React.act(async () => finishDefault({ name: "USB microphone" }));
   assert.equal(input().options.length, 3);
   assert.equal(input().value, "__system__");
-  assert.match(input().selectedOptions[0].textContent, /USB microphone/);
+  assert.equal(input().selectedOptions[0].textContent, "microphoneSettings.systemDefault");
+  assert.match(container.textContent, /microphoneSettings\.using:USB microphone/);
   assert.ok(dom.document.getElementById(input().getAttribute("aria-labelledby")));
   assert.deepEqual(
     [...warmHold().options].map((option) => option.value),
@@ -219,7 +220,8 @@ test("microphone inventory is usable before native label hydration and preserves
     writesBefore + 1,
     "only the latest reply may reconcile selection"
   );
-  assert.match(input().options[0].textContent, /Newest/);
+  await render({ microphoneSelectionMode: "system" });
+  assert.match(container.textContent, /microphoneSettings\.using:Newest/);
   let late;
   await React.act(async () => {
     late = deviceChanged();
@@ -269,7 +271,7 @@ test("MicrophoneSettings avoids duplicating (Built-in) on labels that already ca
         const t = (key) => (key === "microphoneSettings.builtIn" ? "(Built-in)" : key);
         export const useTranslation = () => ({ t });
       `,
-      "../icons": `export const RefreshCw = () => null; export const Mic = () => null;`,
+      "../icons": `export const RefreshCw = () => null;`,
       "/stores/settingsStore": `export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900];`,
     },
   });
@@ -416,7 +418,7 @@ test("MicrophoneSettings unlocks empty-ID devices via native permission, filters
     noExternal: ["react-i18next"],
     mockModules: {
       "react-i18next": `const t = (key) => key; export const useTranslation = () => ({ t });`,
-      "../icons": `export const RefreshCw = () => null; export const Mic = () => null;`,
+      "../icons": `export const RefreshCw = () => null;`,
       "/stores/settingsStore": `export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900];`,
     },
   });

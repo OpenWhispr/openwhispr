@@ -29,6 +29,7 @@ const C = PROVIDER_ERROR_CODES;
 const PROVIDER_SETTINGS_TARGETS = Object.freeze([
   "speechToText",
   "llms",
+  "dictationCleanup",
   "noteFormatting",
   "noteRecording",
 ]);

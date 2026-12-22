@@ -217,12 +217,15 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
 
       {/* A global custom cleanup prompt takes no category tone; explicit app rules still apply. */}
       {toneStyleEnabled && useCleanupModel && hasCustomCleanupPrompt && (
-        <InfoBox variant="warning" className="mb-6 p-3">
+        <InfoBox variant="warning" className="mb-6 flex items-center justify-between gap-4 p-3">
           <p className="text-[13px] text-primary">
             {appRules.length > 0
               ? t("toneStyle.settings.customPromptWithRules")
               : t("toneStyle.settings.customPrompt")}
           </p>
+          <Button variant="outline" size="sm" className="shrink-0" onClick={onOpenCleanupSettings}>
+            {t("settingsPage.llms.tabs.dictationCleanup")}
+          </Button>
         </InfoBox>
       )}
 

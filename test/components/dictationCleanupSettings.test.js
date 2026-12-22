@@ -165,6 +165,27 @@ test("a completed download or deletion updates the notice for the same selected 
   assert.equal(panel.state().cleanupModel, "model");
 });
 
+test("with cleanup off, the model shows only while a transform shortcut runs on it", async (t) => {
+  const panel = await mount(t, { props: { ...props, enabled: false } });
+  const text = (key) => panel.find((node) => node.props?.children === key)[0];
+  const cleanupOff = () => text("transforms.cleanupOffModelNotice");
+  const cleanupOnlyModels = () => text("transforms.cleanupOnlyModelsNotice");
+  await panel.setStore({ cleanupMode: "local" });
+  assert.equal(editor(panel), undefined);
+  assert.equal(cleanupOff(), undefined);
+
+  await panel.setStore({ transformHotkeys: { polish: "Control+Alt+P" } });
+  assert.ok(editor(panel));
+  assert.ok(cleanupOff());
+  assert.ok(cleanupOnlyModels(), "said before a model that can't run them is downloaded");
+
+  await panel.setProps({ enabled: true });
+  assert.equal(cleanupOff(), undefined);
+  assert.ok(cleanupOnlyModels());
+  await panel.setStore({ cleanupMode: "providers" });
+  assert.equal(cleanupOnlyModels(), undefined);
+});
+
 test("Gemini Smart collapses advanced cleanup, stays visible when cleanup is off, and respects policy", async (t) => {
   const geminiSettings = {
     transcriptionMode: "providers",
@@ -204,6 +225,25 @@ test("Gemini Smart collapses advanced cleanup, stays visible when cleanup is off
   });
   assert.equal(advanced(panel).props["aria-expanded"], true);
   assert.ok(missingNotice(panel));
+  // So does a transform shortcut, which Gemini Smart can't run.
+  await panel.setStore({ toneStyleEnabled: false });
+  assert.equal(missingNotice(panel), undefined);
+  await panel.setStore({ transformHotkeys: { polish: "Control+Alt+P" } });
+  assert.ok(missingNotice(panel));
+  await panel.setStore({ transformHotkeys: {} });
+
+  // A downloaded cleanup-only local model also expands Advanced cleanup when transforms are bound.
+  await panel.setStore({
+    ...geminiSettings,
+    cleanupMode: "local",
+    cleanupModel: "s1-mini-q4_k_m",
+    transformHotkeys: { polish: "Control+Alt+P" },
+  });
+  assert.equal(advanced(panel).props["aria-expanded"], true);
+  assert.ok(
+    panel.find((node) => node.props?.children === "transforms.errors.cleanupOnlyModel").length > 0
+  );
+  await panel.setStore({ transformHotkeys: {} });
 
   // Policy blocking Gemini LLM restores the ordinary editor and hides the Gemini Smart row.
   await panel.setStore({ ...geminiSettings, toneStyleEnabled: false });
