@@ -288,7 +288,7 @@ function logParamFallback(logEvent: string) {
 class ReasoningService extends BaseReasoningService {
   private static readonly MAX_TOOL_STEPS = 20;
   private activeStreamControllers = new Set<AbortController>();
-  private activeRequestControllers = new Set<AbortController>();
+  private activeRequestCancels = new Set<() => void>();
   private requestCancellationGeneration = 0;
 
   private readonly providerContext: ProviderContext;
@@ -513,7 +513,8 @@ class ReasoningService extends BaseReasoningService {
         throw httpError("Request cancelled", 499);
       }
       const controller = new AbortController();
-      this.activeRequestControllers.add(controller);
+      const cancel = () => controller.abort();
+      this.activeRequestCancels.add(cancel);
       const timeoutSeconds = getLlmRequestTimeoutSeconds({ scope: config.inferenceScope });
       const timeoutId = setTimeout(() => controller.abort(), timeoutSeconds * 1000);
       const unlinkCancel = abortOnCancel(config.requestId, controller);
@@ -590,7 +591,7 @@ class ReasoningService extends BaseReasoningService {
       } finally {
         clearTimeout(timeoutId);
         unlinkCancel();
-        this.activeRequestControllers.delete(controller);
+        this.activeRequestCancels.delete(cancel);
       }
     }, createApiRetryStrategy()).catch((error) => {
       // Classified only once it has left withRetry, so the deadline is still
@@ -742,7 +743,10 @@ class ReasoningService extends BaseReasoningService {
     const requestId = dispatchConfig.requestId ?? crypto.randomUUID();
     const release = requestSignal(requestId) ? () => {} : trackRequest(requestId);
     const assertStillAllowed = runningPolicyCheck(assertAllowed);
-    const unsubscribe = onPolicyRestriction(assertStillAllowed, () => cancelRequest(requestId));
+    // Keep cancellation live between IPC attempts, including sign-in retry delays.
+    const cancel = () => cancelRequest(requestId);
+    const unsubscribe = onPolicyRestriction(assertStillAllowed, cancel);
+    this.activeRequestCancels.add(cancel);
     try {
       let cleanupApplied = providerId !== "openwhispr";
       const result = await handler.call({
@@ -784,6 +788,7 @@ class ReasoningService extends BaseReasoningService {
       throw error;
     } finally {
       unsubscribe();
+      this.activeRequestCancels.delete(cancel);
       release();
     }
   }
@@ -1641,8 +1646,8 @@ class ReasoningService extends BaseReasoningService {
    */
   cancelAllRequests(): void {
     this.requestCancellationGeneration += 1;
-    for (const controller of this.activeRequestControllers) controller.abort();
-    this.activeRequestControllers.clear();
+    for (const cancel of this.activeRequestCancels) cancel();
+    this.activeRequestCancels.clear();
     if (typeof window !== "undefined") {
       window.electronAPI?.cancelCloudReason?.();
       window.electronAPI?.cancelEnterpriseReasoning?.();
