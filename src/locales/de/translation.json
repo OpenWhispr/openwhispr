@@ -6636,6 +6636,8 @@
       "addAnother": "Weiteren Kalender hinzufügen",
       "primaryOnly": "Nur Hauptkalender synchronisieren",
       "primaryOnlyDescription": "Termine aus mit dir geteilten Kalendern ignorieren.",
+      "reconnect": "Erneut verbinden",
+      "needsReconnect": "Microsoft Calendar muss erneut verbunden werden.",
       "disconnect": "Trennen",
       "disconnectConfirm": "{{email}} trennen?",
       "disconnectDescription": "Besprechungsnotizen werden von diesem Kalender nicht mehr aufgezeichnet.",

@@ -822,6 +822,8 @@
       "addAnother": "إضافة تقويم آخر",
       "primaryOnly": "مزامنة التقويم الأساسي فقط",
       "primaryOnlyDescription": "تجاهل الأحداث من التقاويم المشتركة معك.",
+      "reconnect": "إعادة الربط",
+      "needsReconnect": "يلزم إعادة ربط تقويم Microsoft.",
       "disconnect": "قطع الاتصال",
       "disconnectConfirm": "هل تريد قطع اتصال {{email}}؟",
       "disconnectDescription": "لن يتم تسجيل ملاحظات الاجتماع من هذا التقويم بعد الآن.",

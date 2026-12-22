@@ -5096,10 +5096,14 @@ declare global {
       onGcalEventsSynced?: (callback: (data: any) => void) => () => void;
 
       // Microsoft Calendar
-      mcalStartOAuth?: (requestId?: string) => Promise<{
+      mcalStartOAuth?: (
+        requestId?: string,
+        options?: { loginHint?: string }
+      ) => Promise<{
         success: boolean;
         email?: string;
         tenantId?: string | null;
+        needsReconnect?: boolean;
         error?: string;
       }>;
       mcalDisconnect?: (email?: string) => Promise<{ success: boolean; error?: string }>;
@@ -5110,7 +5114,9 @@ declare global {
         failed?: boolean;
       }>;
       mcalSetPrimaryOnly?: (value: boolean) => Promise<{ success: boolean; error?: string }>;
-      onMcalConnectionChanged?: (callback: (data: any) => void) => () => void;
+      onMcalConnectionChanged?: (
+        callback: (data: { accounts: MicrosoftCalendarAccount[] }) => void
+      ) => () => void;
       onMcalEventsSynced?: (callback: (data: any) => void) => () => void;
 
       // Apple Calendar (macOS EventKit)

@@ -7,6 +7,7 @@ export interface UseUpcomingEventsReturn {
   events: CalendarEvent[];
   isLoading: boolean;
   isConnected: boolean;
+  mcalNeedsReconnect: boolean;
 }
 
 const LOOKAHEAD_DAYS = 7;
@@ -24,6 +25,7 @@ export function useUpcomingEvents(): UseUpcomingEventsReturn {
   const mcalAccounts = useSettingsStore((s) => s.mcalAccounts);
   const appleCalendarConnected = useSettingsStore((s) => s.appleCalendarConnected);
   const isConnected = gcalAccounts.length > 0 || mcalAccounts.length > 0 || appleCalendarConnected;
+  const mcalNeedsReconnect = mcalAccounts.some((account) => account.needsReconnect);
 
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -79,5 +81,5 @@ export function useUpcomingEvents(): UseUpcomingEventsReturn {
     };
   }, [isConnected, fetchEvents]);
 
-  return { events, isLoading, isConnected };
+  return { events, isLoading, isConnected, mcalNeedsReconnect };
 }

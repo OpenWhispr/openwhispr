@@ -6906,6 +6906,8 @@
       "addAnother": "Додати ще один календар",
       "primaryOnly": "Синхронізувати лише основний календар",
       "primaryOnlyDescription": "Ігнорувати події з календарів, якими з вами поділилися.",
+      "reconnect": "Підключити повторно",
+      "needsReconnect": "Потрібно повторно підключити Microsoft Calendar.",
       "disconnect": "Відключити",
       "disconnectConfirm": "Відключити {{email}}?",
       "disconnectDescription": "Нотатки зустрічей із цього календаря більше не записуватимуться.",

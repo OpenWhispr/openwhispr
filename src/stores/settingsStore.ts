@@ -3239,7 +3239,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setMcalAccounts: (accounts: MicrosoftCalendarAccount[]) => {
     useSettingsStore.setState({
       mcalAccounts: accounts,
-      mcalConnected: accounts.length > 0,
+      mcalConnected: accounts.some((account) => !account.needsReconnect),
     });
   },
   setNotificationsEnabled: createNotificationPreferenceSetter("notificationsEnabled"),
