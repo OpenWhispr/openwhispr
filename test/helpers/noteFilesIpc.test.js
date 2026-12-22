@@ -5,6 +5,7 @@ const { createSessionOwners } = require("./harness/sessionOwners");
 const { withDevicePolicy } = require("./harness/devicePolicy");
 const { readSource } = require("./harness/sourceText");
 const test = require("node:test");
+const { disposeIpcServices } = require("./harness/ipcServices");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -251,6 +252,7 @@ test.before(() => {
 });
 
 test.after(() => {
+  disposeIpcServices(target);
   Module._load = originalLoad;
   fs.rmSync(userData, { recursive: true, force: true });
 });
@@ -364,6 +366,7 @@ const legacyNote = (id, title, folder, body) =>
 
 function dictationStartupSender() {
   // Each startup scenario represents a fresh app launch.
+  disposeIpcServices(target);
   registerHandlers();
   const sender = { mainFrame: {} };
   target.windowManager = { mainWindow: { webContents: sender, isDestroyed: () => false } };

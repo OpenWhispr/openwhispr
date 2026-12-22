@@ -1,5 +1,6 @@
 const { withDevicePolicy } = require("./harness/devicePolicy");
 const test = require("node:test");
+const { disposeIpcServices } = require("./harness/ipcServices");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -143,6 +144,7 @@ test.before(async () => {
 test.after(async () => {
   for (const client of server.clients) client.terminate();
   await new Promise((resolve) => server.close(resolve));
+  disposeIpcServices(target);
   Module._load = originalLoad;
   fs.rmSync(userDataDirectory, { recursive: true, force: true });
 });
