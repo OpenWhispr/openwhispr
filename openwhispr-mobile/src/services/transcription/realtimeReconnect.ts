@@ -268,20 +268,26 @@ export class LegCaptureTimeline {
     this.anchors.push({ legAudioMs, captureMs });
   }
 
-  get currentSegmentStartMs(): number {
-    return this.anchors[this.anchors.length - 1].captureMs;
-  }
-
   // At a cut the preceding interval ends before the gap and the next starts after it.
-  toCaptureMs(legAudioMs: number, boundary: 'start' | 'end' = 'start'): number {
-    let chosen = this.anchors[0];
-    for (let i = this.anchors.length - 1; i >= 0; i--) {
-      const cut = this.anchors[i].legAudioMs;
-      if (cut < legAudioMs || (cut === legAudioMs && boundary === 'start')) {
-        chosen = this.anchors[i];
-        break;
+  private anchorAt(legAudioMs: number, boundary: 'start' | 'end') {
+    for (let i = this.anchors.length - 1; i > 0; i--) {
+      const anchor = this.anchors[i];
+      if (
+        anchor.legAudioMs < legAudioMs ||
+        (anchor.legAudioMs === legAudioMs && boundary === 'start')
+      ) {
+        return anchor;
       }
     }
+    return this.anchors[0];
+  }
+
+  segmentStartMs(legEndMs: number): number {
+    return this.anchorAt(legEndMs, 'end').captureMs;
+  }
+
+  toCaptureMs(legAudioMs: number, boundary: 'start' | 'end' = 'start'): number {
+    const chosen = this.anchorAt(legAudioMs, boundary);
     return chosen.captureMs + (legAudioMs - chosen.legAudioMs);
   }
 }

@@ -563,6 +563,11 @@ export async function startRealtimeMeetingWs(
     meta.transcribedUpToMs = Math.max(meta.transcribedUpToMs, creditMs);
   };
 
+  // If the previous word ended before a gap, the next untimed turn can only start
+  // where sending resumed. Use the turn's end to locate its segment even for late replies.
+  const inferTurnStartMs = (meta: LegMeta, legEndMs: number): number =>
+    Math.max(meta.transcribedUpToMs, meta.timeline.segmentStartMs(legEndMs));
+
   // Our own commit's turn has no VAD end and usually no start, and a turn without timing can't
   // be matched to the diarizer's speakers, so one Stop mid-speech left a whole meeting
   // unlabelled. Its audio is known all the same: what the leg was sent after its earlier turns,
@@ -574,8 +579,7 @@ export async function startRealtimeMeetingWs(
     // A turn our commit cut short keeps the start VAD gave it.
     let startMs = utterance.startMs;
     if (startMs === null) {
-      // After a failed send, the next untimed turn starts where sending resumed.
-      startMs = Math.max(meta.transcribedUpToMs, meta.timeline.currentSegmentStartMs);
+      startMs = inferTurnStartMs(meta, pcmBytesToMs(meta.sentBytes, sampleRate));
       // A VAD turn committed before ours may still be transcribing; its audio came first.
       for (const item of reducer.pendingItemTimings(legItemPrefix(meta.legIndex))) {
         if (item.endMs !== null) startMs = Math.max(startMs, item.endMs);
@@ -1107,12 +1111,10 @@ export async function startRealtimeMeetingWs(
     const fallbackEndOffset = pcmBytesToMs(meta.sentBytes, sampleRate);
     const resolvedEndOffset =
       typeof endOffset === 'number' && Number.isFinite(endOffset) ? endOffset : fallbackEndOffset;
-    const resolvedStartOffset =
-      typeof startOffset === 'number' && Number.isFinite(startOffset)
-        ? Math.min(startOffset, resolvedEndOffset)
-        : Math.max(0, pcmBytesToMs(meta.committedThroughBytes, sampleRate));
-
-    const captureStartMs = Math.round(meta.timeline.toCaptureMs(resolvedStartOffset));
+    const captureStartMs =
+      startOffset === null
+        ? inferTurnStartMs(meta, resolvedEndOffset)
+        : Math.round(meta.timeline.toCaptureMs(Math.min(startOffset, resolvedEndOffset)));
     const captureEndMs = Math.max(
       captureStartMs,
       Math.round(meta.timeline.toCaptureMs(resolvedEndOffset, 'end')),

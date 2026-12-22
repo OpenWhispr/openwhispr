@@ -4366,6 +4366,40 @@ describe('reconnect replay and Stop at audio boundaries', () => {
     },
   );
 
+  it('keeps untimed Gemini text after the lost audio even when speech stopped before the cut', async () => {
+    const send = FakeWebSocket.prototype.send;
+    let frames = 0;
+    jest.spyOn(FakeWebSocket.prototype, 'send').mockImplementation(function (
+      this: FakeWebSocket,
+      data,
+    ) {
+      if (JSON.parse(data).realtimeInput?.audio && ++frames === 2) throw new Error('send failed');
+      send.call(this, data);
+    });
+    const { session, leg } = await replay('gemini', [
+      ...Array(9).fill(600),
+      0,
+      ...Array(10).fill(600),
+    ]);
+    emitFrame(new Array(48000).fill(7));
+    await jest.advanceTimersByTimeAsync(FLUSH_MS);
+    // Both replies omit the start. The first ends before the cut even though it arrives later.
+    const reply = (text: string, speechEndOffsetMs?: number) => {
+      const inputTranscription = { text, speechEndOffsetMs };
+      const serverContent = { inputTranscription, generationComplete: true };
+      leg.onmessage?.({ data: JSON.stringify({ serverContent }) });
+    };
+    reply('one', 900);
+    const stopped = session.stop();
+    reply('three');
+    await stopped;
+    expect(session.droppedWindows()).toEqual([{ startMs: 1000, endMs: 2000, replayTail: true }]);
+    expect(session.utterances()).toEqual([
+      expect.objectContaining({ text: 'one', startMs: 0, endMs: 900 }),
+      expect.objectContaining({ text: 'three', startMs: 2000, endMs: 3000 }),
+    ]);
+  });
+
   it('preserves Gemini speech in a reconnect that fits in one message', async () => {
     const { session, leg, final } = await replay('gemini', [250, 0, 0, 0, ...Array(6).fill(250)]);
     const stopped = session.stop();
