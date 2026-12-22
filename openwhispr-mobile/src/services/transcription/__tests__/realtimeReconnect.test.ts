@@ -107,6 +107,19 @@ describe('mergeAudioWindows', () => {
     ]);
   });
 
+  it('preserves a replay tail without filling a short gap of already sent audio', () => {
+    expect(
+      mergeAudioWindows([
+        { startMs: 0, endMs: 500 },
+        { startMs: 1000, endMs: 1500, replayTail: true },
+        { startMs: 1500, endMs: 2000 },
+      ]),
+    ).toEqual([
+      { startMs: 0, endMs: 500 },
+      { startMs: 1000, endMs: 2000, replayTail: true },
+    ]);
+  });
+
   it('returns nothing for nothing', () => {
     expect(mergeAudioWindows([])).toEqual([]);
   });
@@ -401,6 +414,18 @@ describe('splitPcm', () => {
     const frames = splitPcm(pcm, 200);
     expect(frames.map((frame) => frame.length)).toEqual([200, 200, 200, 200, 200, 1]);
     expect(Buffer.concat(frames).equals(pcm)).toBe(true);
+  });
+
+  it('preserves base64 encoding and PCM reads when Hermes returns plain Uint8Array views', () => {
+    const { Buffer: MobileBuffer } = jest.requireActual<typeof import('buffer')>('buffer/');
+    const pcm = MobileBuffer.from([255, 1, 2, 3, 4, 5, 6, 255]).slice(1, 7);
+    // Make this instance's subarray() behave as it does without Symbol.species on Hermes.
+    Object.defineProperty(pcm, 'constructor', { value: Uint8Array });
+
+    const frames = splitPcm(pcm, 4);
+    expect(frames.map((frame) => frame.toString('base64'))).toEqual(['AQIDBA==', 'BQY=']);
+    expect(frames.map((frame) => frame.readInt16LE(0))).toEqual([0x0201, 0x0605]);
+    for (const frame of frames) expect(frame.buffer).toBe(pcm.buffer);
   });
 
   it('holds one second of PCM16 mono in a frame', () => {

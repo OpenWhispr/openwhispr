@@ -66,7 +66,9 @@ export function splitPcm(pcm: Buffer, maxBytes: number): Buffer[] {
   if (pcm.length <= maxBytes) return [pcm];
   const frames: Buffer[] = [];
   for (let offset = 0; offset < pcm.length; offset += maxBytes) {
-    frames.push(pcm.subarray(offset, offset + maxBytes));
+    // Hermes returns a plain Uint8Array from subarray(), losing Buffer's PCM and base64 methods.
+    const length = Math.min(maxBytes, pcm.length - offset);
+    frames.push(Buffer.from(pcm.buffer, pcm.byteOffset + offset, length));
   }
   return frames;
 }
@@ -92,22 +94,27 @@ export function pcm16Samples(pcm: Buffer): Int16Array {
 export interface AudioWindow {
   startMs: number;
   endMs: number;
+  /** Known unsent replay audio. Recover it even if only a short final frame is missing. */
+  replayTail?: true;
 }
 
 // Windows this close are re-transcribed as one stretch; a sliver of audio that did reach
 // the socket between two drops is cheaper to transcribe twice than to cut around.
 const AUDIO_WINDOW_JOIN_MS = 1000;
 
-/** Sorted, merged; windows closer than 1 s are joined. */
+/** Join nearby gaps except across audio successfully sent during replay. */
 export function mergeAudioWindows(windows: AudioWindow[]): AudioWindow[] {
   const sorted = [...windows].sort((a, b) => a.startMs - b.startMs);
   const merged: AudioWindow[] = [];
   for (const window of sorted) {
     const last = merged[merged.length - 1];
-    if (last && window.startMs - last.endMs < AUDIO_WINDOW_JOIN_MS) {
+    // A gap before an unsent replay tail can contain a successfully transcribed frame.
+    const joinMs = window.replayTail || last?.replayTail ? 0 : AUDIO_WINDOW_JOIN_MS;
+    if (last && (window.startMs <= last.endMs || window.startMs - last.endMs < joinMs)) {
       last.endMs = Math.max(last.endMs, window.endMs);
+      if (window.replayTail) last.replayTail = true;
     } else {
-      merged.push({ startMs: window.startMs, endMs: window.endMs });
+      merged.push({ ...window });
     }
   }
   return merged;

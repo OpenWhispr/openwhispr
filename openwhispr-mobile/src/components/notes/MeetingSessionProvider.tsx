@@ -1000,14 +1000,12 @@ export function MeetingSessionProvider({
     },
   });
 
-  // Asked once audio is being captured, so it never lands on the microphone prompt.
-  useCapturePausedPermission(meetingActivityPhase === 'recording' && capturedSeconds > 0);
-
   // An ended cloud session never resumes, so it is never announced as paused.
-  useCapturePausedNotification(
-    meetingActivityPhase === 'recording' && !(path === 'cloud' && cloudMeeting.status === 'error'),
-    capturing,
-  );
+  const canResumeCapture =
+    meetingActivityPhase === 'recording' && !(path === 'cloud' && cloudMeeting.status === 'error');
+  // Wait for actual audio so the notification prompt never lands on the microphone prompt.
+  useCapturePausedPermission(canResumeCapture && capturedSeconds > 0);
+  useCapturePausedNotification(canResumeCapture, capturing);
 
   const value: MeetingSession = {
     phase,

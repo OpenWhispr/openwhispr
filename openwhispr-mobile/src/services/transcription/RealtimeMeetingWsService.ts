@@ -375,26 +375,30 @@ export async function startRealtimeMeetingWs(
       : {}),
   });
 
-  // Runs one token request under a deadline. Each request gets its own, so a stalled Gemini
-  // mint still leaves the OpenAI one its turn. The deadline ends the wait itself, so it holds
-  // even for a request that ignores its abort signal.
+  // Requests run one at a time. Stop and each request's own deadline end the wait even
+  // if the native fetch ignores its abort signal.
+  let cancelCredentials: ((error: Error) => void) | null = null;
   const withCredentialsTimeout = async <T>(
     request: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const timedOut = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        // No status, so a reconnect tries again. Rejected before the abort, whose own
-        // rejection of the request would otherwise be the error reported.
-        reject(new Error('Realtime token request timed out'));
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      const cancel = (error: Error): void => {
+        reject(error);
         controller.abort();
-      }, CREDENTIALS_TIMEOUT_MS);
+      };
+      cancelCredentials = cancel;
+      timer = setTimeout(
+        () => cancel(new Error('Realtime token request timed out')),
+        CREDENTIALS_TIMEOUT_MS,
+      );
     });
     try {
-      return await Promise.race([request(controller.signal), timedOut]);
+      return await Promise.race([request(controller.signal), cancelled]);
     } finally {
-      if (timer) clearTimeout(timer);
+      cancelCredentials = null;
+      if (timer !== null) clearTimeout(timer);
     }
   };
 
@@ -583,7 +587,7 @@ export async function startRealtimeMeetingWs(
   // Window ends round up, so a window never stops short of the audio it lost.
   const bytesToMsCeil = (bytes: number): number => Math.ceil(pcmBytesToMs(bytes, sampleRate));
   let capturedBytes = 0;
-  // Merged chunks a failed send threw away; the ring counts its own evictions.
+  // Bytes a failed send threw away; the ring counts its own evictions.
   let sendDroppedBytes = 0;
   // Capture-clock stretches lost outside the ring: failed sends, audio still buffered when the
   // session ended with no socket to take it, and audio a leg was sent but died before
@@ -664,14 +668,13 @@ export async function startRealtimeMeetingWs(
   };
 
   let currentWs: WebSocketLike | null = null;
-  // Leg mid-connect; tracked so a terminal stop closes it instead of leaking until timeout.
-  let connectingWs: WebSocketLike | null = null;
+  let cancelConnect: (() => void) | null = null;
   let flushTimer: ReturnType<typeof setInterval> | null = null;
   let rotationTimer: ReturnType<typeof setTimeout> | null = null;
-  let reconnectDelayTimer: ReturnType<typeof setTimeout> | null = null;
   // Ends the reconnect backoff's current wait; null while none is running.
   let wakeReconnectBackoff: (() => void) | null = null;
-  let rotateDelayTimer: ReturnType<typeof setTimeout> | null = null;
+  let networkWasOffline = false;
+  let networkSub: ReturnType<typeof Network.addNetworkStateListener> | null = null;
   // Legs in a row the server closed within SHORT_LEG_MS of opening.
   let consecutiveShortLegs = 0;
   let frameSub: { remove(): void } | null = null;
@@ -801,24 +804,23 @@ export async function startRealtimeMeetingWs(
       meta.preRollBytes = 0;
     }
 
-    const gatewaySpeech =
-      totalSamples > 0 &&
-      Math.sqrt(totalSumSquares / totalSamples) >= MEETING_MIC_SILENCE_RMS_THRESHOLD;
-
+    const splitReplay = payload.length > frameMaxBytes;
+    let remainingBytes = payload.length;
     try {
       if (meta) {
         meta.timeline.record(pcmBytesToMs(meta.sentBytes, sampleRate), payloadStartMs);
       }
       // A reconnect's replay can be the whole ring, far more than one message should carry.
       for (const frame of splitPcm(payload, frameMaxBytes)) {
+        let outgoing = frame;
         if (meta?.transport === 'gemini') {
-          const pcm16k = resamplePcm16To16k(frame, sampleRate, meta.resampleState);
-          if (pcm16k.length > 0) {
+          outgoing = resamplePcm16To16k(frame, sampleRate, meta.resampleState);
+          if (outgoing.length > 0) {
             ws.send(
               JSON.stringify({
                 realtimeInput: {
                   audio: {
-                    data: pcm16k.toString('base64'),
+                    data: outgoing.toString('base64'),
                     mimeType: `audio/pcm;rate=${GEMINI_SAMPLE_RATE}`,
                   },
                 },
@@ -830,19 +832,35 @@ export async function startRealtimeMeetingWs(
             JSON.stringify({ type: 'input_audio_buffer.append', audio: frame.toString('base64') }),
           );
         }
-        // Counted as each frame goes out, so the leg's audio clock and its speech marks match
-        // what the server was sent even when a later frame's send throws.
+        remainingBytes -= frame.length;
         if (meta) {
           meta.sentBytes += frame.length;
-          if (audible) meta.audibleThroughBytes = meta.sentBytes;
-          if (gatewaySpeech) meta.gatewaySpeechThroughBytes = meta.sentBytes;
+          meta.sentUpToMs = bytesToMsCeil(capturedBytes - remainingBytes);
+          // Only a split replay needs a new measurement. Stop must see the last audible
+          // message even when the rest of the replay was silent.
+          const levels = splitReplay ? computePcmStats(outgoing) : null;
+          if (levels?.audible ?? audible) meta.audibleThroughBytes = meta.sentBytes;
+          if (meta.transport === 'gemini') {
+            const rms =
+              levels?.rms ?? (totalSamples > 0 ? Math.sqrt(totalSumSquares / totalSamples) : 0);
+            if (rms >= MEETING_MIC_SILENCE_RMS_THRESHOLD) {
+              meta.gatewaySpeechThroughBytes = meta.sentBytes;
+            }
+          }
         }
       }
-      if (meta) meta.sentUpToMs = bytesToMsCeil(capturedBytes);
     } catch {
-      // Socket may have closed between the readyState check and send; drop the chunk.
-      sendDroppedBytes += merged.length;
-      addLostWindow({ startMs, endMs: bytesToMsCeil(capturedBytes) });
+      // A sent prefix may still be transcribed. Only the unsent suffix needs backfill.
+      const lostBytes = Math.min(remainingBytes, merged.length); // exclude silent pre-roll
+      sendDroppedBytes += lostBytes;
+      addLostWindow({
+        startMs: bytesToMs(capturedBytes - lostBytes),
+        endMs: bytesToMsCeil(capturedBytes),
+        ...(splitReplay ? { replayTail: true } : {}),
+      });
+      if (meta?.transport === 'gemini') {
+        meta.resampleState = { remainder: Buffer.alloc(0), prevSample: null };
+      }
     }
   };
 
@@ -1025,21 +1043,10 @@ export async function startRealtimeMeetingWs(
       clearTimeout(rotationTimer);
       rotationTimer = null;
     }
-    if (reconnectDelayTimer) {
-      clearTimeout(reconnectDelayTimer);
-      reconnectDelayTimer = null;
-    }
-    // A reconnect waiting out its backoff finds the session stopped now, not a delay later.
+    stopWatchingNetwork();
     wakeReconnectBackoff?.();
-    if (rotateDelayTimer) {
-      clearTimeout(rotateDelayTimer);
-      rotateDelayTimer = null;
-    }
-    // Close any in-flight connect so a stop doesn't leave it to time out (and re-enter retry).
-    if (connectingWs) {
-      closeWs(connectingWs);
-      connectingWs = null;
-    }
+    cancelCredentials?.(createStoppedError());
+    cancelConnect?.();
   };
 
   // Mic + timers only, never the socket — a reconnectable close must not stop capture.
@@ -1319,13 +1326,17 @@ export async function startRealtimeMeetingWs(
               `openai-insecure-api-key.${creds.clientSecret}`,
             ]);
       legMeta.set(ws, meta);
-      connectingWs = ws;
       let settled = false;
       let timer: ReturnType<typeof setTimeout>;
       const settle = (): void => {
         settled = true;
         clearTimeout(timer);
-        if (connectingWs === ws) connectingWs = null;
+        cancelConnect = null;
+      };
+      cancelConnect = () => {
+        settle();
+        closeWs(ws);
+        reject(createStoppedError());
       };
       timer = setTimeout(() => {
         if (settled) return;
@@ -1479,7 +1490,7 @@ export async function startRealtimeMeetingWs(
         if (isPermanentGeminiUnavailableError(error)) {
           geminiFallbackActive = true;
         }
-        const fallbackCreds = await withCredentialsTimeout(fetchOpenAiCredentials);
+        const fallbackCreds = await fetchOpenAiCredentials();
         if (terminated) throw createStoppedError();
         legIndex += 1;
         return connectLeg(fallbackCreds, createMeta('openai', legIndex));
@@ -1567,97 +1578,116 @@ export async function startRealtimeMeetingWs(
     notifyClose();
   };
 
-  // Replace a dead leg with a fresh one (capped backoff, no attempt limit), mic never stopping.
-  // `delayMs` holds the first attempt back (after short-lived legs); clearTimers cancels it.
-  const attemptReconnect = (delayMs = 0): void => {
-    if (terminated || reconnecting || rotating) return;
-    reconnecting = true;
-    callbacks.onReconnecting?.();
-    if (delayMs > 0) {
-      reconnectDelayTimer = setTimeout(() => {
-        reconnectDelayTimer = null;
-        if (terminated) {
-          reconnecting = false;
-          return;
+  const isOffline = (state: Network.NetworkState): boolean =>
+    state.isConnected === false || state.isInternetReachable === false;
+
+  // A path update can arrive while the same connection is still up. Only a return from
+  // offline can interrupt the backoff, so server errors still get throttled.
+  const watchNetworkReturn = (): void => {
+    try {
+      let sub: typeof networkSub;
+      sub = Network.addNetworkStateListener((state) => {
+        if (networkSub !== sub) return;
+        if (isOffline(state)) {
+          networkWasOffline = true;
+        } else if (networkWasOffline && state.isConnected && state.isInternetReachable) {
+          networkWasOffline = false;
+          wakeReconnectBackoff?.();
         }
-        runReconnect();
-      }, delayMs);
-      return;
+      });
+      networkSub = sub;
+    } catch {
+      // Native observation is optional. The timer still retries and polls connectivity.
     }
-    runReconnect();
+  };
+
+  const stopWatchingNetwork = (): void => {
+    const sub = networkSub;
+    networkSub = null;
+    try {
+      sub?.remove();
+    } catch {
+      // A stale listener is ignored even if native cleanup fails.
+    }
   };
 
   const waitForReconnectBackoff = (delayMs: number): Promise<void> =>
     new Promise((resolve) => {
-      let timer: ReturnType<typeof setTimeout> | null = null;
       const finish = (): void => {
-        if (timer) clearTimeout(timer);
-        if (wakeReconnectBackoff === finish) wakeReconnectBackoff = null;
+        clearTimeout(timer);
+        wakeReconnectBackoff = null;
         resolve();
       };
+      const timer = setTimeout(finish, jitteredDelayMs(delayMs));
       wakeReconnectBackoff = finish;
-      timer = setTimeout(finish, jitteredDelayMs(delayMs));
     });
 
   // `first` is the session's first connect (a recorded meeting starts capture before any
   // socket): it only becomes an outage, for the callbacks, once an attempt has failed.
-  const runReconnect = (first = false): void => {
+  const runReconnect = async (first = false, delayMs = 0): Promise<void> => {
+    if (terminated || reconnecting || rotating) return;
+    reconnecting = true;
     let announced = !first;
-    // The network coming back retries at once, where the backoff alone could sit out up to
-    // RECONNECT_MAX_DELAY_MS of a connection that already works.
-    const networkSub = Network.addNetworkStateListener((state) => {
-      if (state.isConnected !== false && state.isInternetReachable !== false) {
-        wakeReconnectBackoff?.();
-      }
-    });
-    withRetry(
-      async () => {
-        // Bail once stopped so a stop() mid-backoff can't keep opening sockets / fetching
-        // tokens; a 4xx-shaped status makes the strategy give up immediately.
-        if (terminated) throw createStoppedError();
-        const state = await Network.getNetworkStateAsync();
-        if (terminated) throw createStoppedError();
-        // Status-less error → retryable, so the loop waits for connectivity to return.
-        if (state.isConnected === false) throw new Error('offline');
-        const creds = await fetchLegCredentials();
-        if (terminated) throw createStoppedError();
-        return openLeg(creds);
-      },
-      {
-        maxRetries: RECONNECT_MAX_RETRIES,
-        initialDelay: RECONNECT_INITIAL_DELAY_MS,
-        maxDelay: RECONNECT_MAX_DELAY_MS,
-        shouldRetry: (error) => !terminated && shouldRetryReconnect(error),
-        wait: waitForReconnectBackoff,
-        onRetry: () => {
-          if (announced || terminated) return;
-          announced = true;
-          callbacks.onReconnecting?.();
+    try {
+      if (announced) callbacks.onReconnecting?.();
+      watchNetworkReturn();
+      if (delayMs > 0) await waitForReconnectBackoff(delayMs);
+      const ws = await withRetry(
+        async () => {
+          // Bail once stopped so a stop() mid-backoff can't keep opening sockets / fetching
+          // tokens; a 4xx-shaped status makes the strategy give up immediately.
+          if (terminated) throw createStoppedError();
+          const state = await Network.getNetworkStateAsync();
+          if (terminated) throw createStoppedError();
+          // Status-less error → retryable, so the loop waits for connectivity to return.
+          networkWasOffline = isOffline(state);
+          if (networkWasOffline) throw new Error('offline');
+          const creds = await fetchLegCredentials();
+          if (terminated) throw createStoppedError();
+          return openLeg(creds);
         },
-      },
-    )
-      .then((ws) => {
-        networkSub.remove();
-        reconnecting = false;
-        if (terminated) {
-          closeWs(ws); // resolved after stop() — abandon it
-          return;
-        }
-        swapCurrentLeg(ws);
-        markConnected();
-        if (announced) callbacks.onReconnected?.();
-      })
-      .catch((error) => {
-        networkSub.remove();
-        reconnecting = false;
-        if (terminated) return;
-        goTerminal(error, first && !announced); // 4xx token — utterances still preserved
-      });
+        {
+          maxRetries: RECONNECT_MAX_RETRIES,
+          initialDelay: RECONNECT_INITIAL_DELAY_MS,
+          maxDelay: RECONNECT_MAX_DELAY_MS,
+          shouldRetry: (error) => !terminated && shouldRetryReconnect(error),
+          wait: waitForReconnectBackoff,
+          onRetry: () => {
+            if (announced || terminated) return;
+            announced = true;
+            callbacks.onReconnecting?.();
+          },
+        },
+      );
+      stopWatchingNetwork();
+      reconnecting = false;
+      if (terminated) {
+        closeWs(ws); // resolved after stop() — abandon it
+        return;
+      }
+      swapCurrentLeg(ws);
+      markConnected();
+      if (announced) callbacks.onReconnected?.();
+    } catch (error) {
+      stopWatchingNetwork();
+      reconnecting = false;
+      if (terminated) return;
+      goTerminal(error, first && !announced); // 4xx token — utterances still preserved
+    }
   };
 
-  const rollLeg = async (): Promise<void> => {
+  const rollLeg = async (delayMs = 0): Promise<void> => {
     if (terminated || reconnecting || rotating) return;
     rotating = true;
+    if (delayMs > 0) {
+      watchNetworkReturn();
+      await waitForReconnectBackoff(delayMs);
+      stopWatchingNetwork();
+      if (terminated || networkWasOffline) {
+        rotating = false;
+        return runReconnect();
+      }
+    }
     try {
       const creds = await fetchLegCredentials();
       const newWs = await openLeg(creds);
@@ -1670,8 +1700,8 @@ export async function startRealtimeMeetingWs(
     } catch {
       rotating = false;
       if (terminated) return;
-      // The old leg is still live, so keep recording via a reconnect rather than dying.
-      attemptReconnect();
+      // Keep using the old leg, if still live, while a reconnect tries again.
+      return runReconnect();
     }
   };
 
@@ -1679,37 +1709,23 @@ export async function startRealtimeMeetingWs(
     if (ws !== currentWs || terminated || rotating || reconnecting) return;
     const sessionAgeMs = Date.now() - sessionStartedAt;
     const legAgeMs = Date.now() - legStartedAt;
-    let isConnected = true;
+    let offline = false;
     try {
-      const state = await Network.getNetworkStateAsync();
-      isConnected = state.isConnected !== false;
+      offline = isOffline(await Network.getNetworkStateAsync());
     } catch {
-      // Can't sample the network — assume connected; attemptReconnect re-gates.
+      // Can't sample the network — assume connected; runReconnect re-gates.
     }
     if (ws !== currentWs || terminated || rotating || reconnecting) return; // re-check post-await
+    networkWasOffline = offline;
     consecutiveShortLegs = legAgeMs < SHORT_LEG_MS ? consecutiveShortLegs + 1 : 0;
-    const decision = classifyClose(code, isConnected, sessionAgeMs);
+    const decision = classifyClose(code, !offline, sessionAgeMs);
+    const delayMs = shortLegBackoffMs(consecutiveShortLegs);
     if (decision === 'terminal') {
       goTerminal(new Error(`Realtime WebSocket closed (code ${code ?? 'unknown'})`));
-    } else if (decision === 'rotate') {
-      // Past the rotation age every close rotates, so a server that accepts and drops every
-      // leg would otherwise get an unthrottled token-mint loop for the rest of the meeting.
-      const delayMs = shortLegBackoffMs(consecutiveShortLegs);
-      if (delayMs === 0) {
-        void rollLeg();
-        return;
-      }
-      // The dead leg's scheduled rotation must not jump the wait; the swap re-arms it.
-      if (rotationTimer) {
-        clearTimeout(rotationTimer);
-        rotationTimer = null;
-      }
-      rotateDelayTimer = setTimeout(() => {
-        rotateDelayTimer = null;
-        void rollLeg();
-      }, delayMs);
+    } else if (decision === 'rotate' && !offline) {
+      return rollLeg(delayMs);
     } else {
-      attemptReconnect(shortLegBackoffMs(consecutiveShortLegs));
+      return runReconnect(false, delayMs);
     }
   };
 
@@ -1777,7 +1793,6 @@ export async function startRealtimeMeetingWs(
     // The session is returned at once so a Stop before any socket still finds it; whatever
     // was captured by then is a dropped window the recording covers.
     await startCapture();
-    reconnecting = true;
     runReconnect(true);
   } else {
     const firstCreds = await fetchLegCredentials();

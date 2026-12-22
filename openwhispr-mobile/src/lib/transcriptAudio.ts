@@ -110,6 +110,9 @@ export function isBackfillRetryDue(retry: BackfillRetry, nowMs: number): boolean
   return nowMs - retry.lastAttemptAt >= backfillRetryDelayMs(retry.attempts);
 }
 
+const backfillWindow = ({ startMs, endMs, replayTail }: AudioWindow): AudioWindow =>
+  replayTail === true ? { startMs, endMs, replayTail } : { startMs, endMs };
+
 const writePendingBackfill = async (
   noteId: number,
   windows: AudioWindow[],
@@ -121,7 +124,7 @@ const writePendingBackfill = async (
     uri,
     JSON.stringify({
       version: PENDING_BACKFILL_VERSION,
-      windows: windows.map(({ startMs, endMs }) => ({ startMs, endMs })),
+      windows: windows.map(backfillWindow),
       ...extra,
       ...(retry ? { attempts: retry.attempts, lastAttemptAt: retry.lastAttemptAt } : {}),
     }),
@@ -195,7 +198,7 @@ export async function readPendingBackfillState(
     if (parsed?.version !== PENDING_BACKFILL_VERSION || !Array.isArray(parsed.windows)) return null;
     if (!parsed.windows.every(isWindow)) return null;
     const state: PendingBackfillState = {
-      windows: parsed.windows.map(({ startMs, endMs }) => ({ startMs, endMs })),
+      windows: parsed.windows.map(backfillWindow),
       attempts: Math.floor(nonNegativeNumber(parsed.attempts)),
       lastAttemptAt: nonNegativeNumber(parsed.lastAttemptAt),
       ...(Array.isArray(parsed.unlabelled) && parsed.unlabelled.every(isWindow)

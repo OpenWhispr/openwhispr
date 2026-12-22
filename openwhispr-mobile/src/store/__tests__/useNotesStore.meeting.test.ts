@@ -820,6 +820,25 @@ describe('meeting post-pass', () => {
     expect(status).toBe('done');
   });
 
+  it('recovers a short unsent replay tail after going offline without repeating the live prefix', async () => {
+    const tail = { startMs: 1000, endMs: 2000, replayTail: true } as const;
+    mockNetworkState.mockResolvedValue({ isConnected: false });
+    await finalize({ utterances: [utterance('First part.', 25, 900)], droppedWindows: [tail] }, 2);
+    expect(sidecarWindows()).toEqual([tail]);
+    expect(filesOnDisk.has(RECORDING)).toBe(true);
+
+    mockNetworkState.mockResolvedValue({ isConnected: true });
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([
+      { ...segment('First part.'), startMs: 25, endMs: 900 },
+    ]);
+    mockCloudTranscribe.mockResolvedValue({ text: 'Last part.', provider: 'cloud' });
+    await useNotesStore.getState().resumeMeetingBackfill(7);
+    expect(mockExtractWavRange).toHaveBeenCalledWith(RECORDING, 1000, 2000);
+    expect(savedTexts(1)).toEqual(['First part.', 'Last part.']);
+    expect(filesOnDisk.has(RECORDING)).toBe(false);
+    expect(sidecarWindows()).toBeNull();
+  });
+
   it('keeps the live transcript when the backfill throws', async () => {
     jest
       .spyOn(meetingPostPass, 'backfillDroppedAudio')

@@ -1273,6 +1273,7 @@ describe('MeetingSessionProvider', () => {
       });
 
       expect(session.capturing).toBe(false);
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(false);
       expect(jest.mocked(useCapturePausedNotification)).toHaveBeenLastCalledWith(false, false);
     });
 

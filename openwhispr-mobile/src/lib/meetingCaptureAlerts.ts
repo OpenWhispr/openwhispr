@@ -82,38 +82,63 @@ export async function cancelCapturePausedNotification(id: string | null): Promis
   }
 }
 
-// The reason is on screen; a second meeting must not stack another over it.
-let notificationReasonOpen = false;
+// A native alert can outlive the meeting that presented it. Let the next meeting wait for it.
+let notificationReasonOpen: Promise<void> | null = null;
 
-/**
- * Asks for the notification permission "recording paused" needs, the first time it could be
- * asked: iOS only, and only while iOS has never shown its own prompt. The reason comes first, with
- * the one button that leads to that prompt, so iOS's record of the answer is what keeps this from
- * being asked twice.
- */
-export async function requestCapturePausedPermission(): Promise<void> {
+/** Explain the permission before asking iOS. A previous system decision is final. */
+export async function requestCapturePausedPermission(
+  isCurrent: () => boolean = () => true,
+): Promise<void> {
   if (Platform.OS !== 'ios') return;
   if (notificationReasonOpen || AppState.currentState !== 'active') return;
   if ((await getNotificationStatus()) !== 'undetermined') return;
-  if (notificationReasonOpen) return;
-  notificationReasonOpen = true;
-  Alert.alert(NOTIFICATION_REASON_TITLE, NOTIFICATION_REASON_MESSAGE, [
-    {
-      text: 'Continue',
-      onPress: () => {
-        notificationReasonOpen = false;
-        requestNotifications().catch(() => undefined);
+  if (notificationReasonOpen || !isCurrent() || AppState.currentState !== 'active') return;
+  notificationReasonOpen = new Promise<void>((resolve) => {
+    Alert.alert(NOTIFICATION_REASON_TITLE, NOTIFICATION_REASON_MESSAGE, [
+      {
+        text: 'Continue',
+        onPress: () => {
+          notificationReasonOpen = null;
+          resolve();
+          if (isCurrent() && AppState.currentState === 'active') {
+            requestNotifications().catch(() => undefined);
+          }
+        },
       },
-    },
-  ]);
+    ]);
+  }).catch(() => {
+    // A failed presentation must not block future meetings.
+    notificationReasonOpen = null;
+  });
 }
 
-/** Asks for notification permission once a meeting is `recording` (see above). */
+/** Wait for the foreground if the first captured second or the permission read finishes offscreen. */
 export function useCapturePausedPermission(recording: boolean): void {
   useEffect(() => {
-    if (!recording) return;
-    // A failed permission read asks nothing; the next meeting tries again.
-    requestCapturePausedPermission().catch(() => undefined);
+    if (!recording || Platform.OS !== 'ios') return;
+    let disposed = false;
+    let subscription: ReturnType<typeof AppState.addEventListener> | undefined;
+
+    const ask = async (): Promise<void> => {
+      if (notificationReasonOpen) await notificationReasonOpen;
+      if (disposed) return;
+      if (AppState.currentState === 'active') {
+        await requestCapturePausedPermission(() => !disposed).catch(() => undefined);
+      }
+      if (disposed || AppState.currentState === 'active') return;
+      subscription = AppState.addEventListener('change', (state) => {
+        if (state !== 'active' || !subscription) return;
+        subscription.remove();
+        subscription = undefined;
+        ask();
+      });
+    };
+
+    ask();
+    return () => {
+      disposed = true;
+      subscription?.remove();
+    };
   }, [recording]);
 }
 
