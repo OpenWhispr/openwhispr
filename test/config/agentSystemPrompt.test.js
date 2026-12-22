@@ -263,8 +263,22 @@ test("Tone & Style lists the user's style for each kind of writing, after the si
     prompt,
     /Names, acronyms and dictionary terms keep their exact spelling and capitalization\./
   );
+  assert.match(
+    prompt,
+    /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/
+  );
+  assert.match(prompt, /A tone or form of address the user asks for always wins\./);
   assert.match(prompt, /code and commands, with their strings and comments, are never restyled/);
   assert.ok(prompt.indexOf("sign it with their name") < prompt.indexOf("WRITING STYLE"));
+
+  const { buildWritingStyleBlock } = await import("../../src/config/prompts/toneStyle.ts");
+  const destinationBlock = buildWritingStyleBlock(TONES, "email");
+  assert.match(destinationBlock, /typed at the user's cursor in an email app/);
+  assert.match(
+    destinationBlock,
+    /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/
+  );
+  assert.match(destinationBlock, /A tone or form of address the user asks for always wins\./);
 });
 
 test("without Tone & Style the prompt has no writing style", async () => {

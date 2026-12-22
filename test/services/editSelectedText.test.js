@@ -318,8 +318,38 @@ for (const mode of ["providers", "local", "openwhispr"]) {
     });
     assert.match(prompt, /user's personal message style/);
     assert.match(prompt, /all lowercase/);
+    assert.match(
+      prompt,
+      /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/
+    );
     assert.match(prompt, /code and commands.*never restyled/);
     assert.match(prompt, /Use British spelling/);
     assert.match(prompt, /ZephyrWidget/);
   });
 }
+
+test("selectionEditToneSentence preserves form of address unless asked for preset tones and custom styles", async () => {
+  const { selectionEditToneSentence } = await import("../../src/config/prompts/toneStyle.ts");
+  const custom = selectionEditToneSentence({
+    appCategory: "email",
+    tone: "formal",
+    customStyle: "Always address as formal Sie",
+  });
+  assert.match(custom, /follow this style: Always address as formal Sie\./);
+  assert.match(
+    custom,
+    /Keep any existing grammatical form of address and politeness register unchanged unless this style or the instruction asks to change them\./
+  );
+  assert.doesNotMatch(custom, /never switch between informal and formal/);
+
+  const whitespaceFallback = selectionEditToneSentence({
+    appCategory: "email",
+    tone: "formal",
+    customStyle: "   ",
+  });
+  assert.match(whitespaceFallback, /write it in the user's email style: formal and polished\./);
+  assert.match(
+    whitespaceFallback,
+    /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/
+  );
+});

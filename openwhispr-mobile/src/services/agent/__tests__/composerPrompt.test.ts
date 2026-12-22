@@ -212,6 +212,62 @@ describe('tone block', () => {
     const afterTone = prompt.slice(toneIdx + EXPECTED_TONE_SENTENCES.casual.length);
     expect(afterTone).toMatch(/voice and style only/i);
     expect(afterTone).toMatch(/greetings.*sign-offs|sign-offs.*greetings/i);
+    expect(afterTone).toMatch(
+      /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/,
+    );
+  });
+
+  it('preserves grammatical form of address unless asked for preset tone rewrites and answering prompts', () => {
+    const rewrite = buildComposerSystemPrompt({
+      tone: 'formal',
+      selectedText: 'Kannst du mir das bitte schicken?',
+    });
+    expect(rewrite).toContain(EXPECTED_TONE_SENTENCES.formal);
+    expect(rewrite).toMatch(
+      /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/,
+    );
+
+    const answering = buildComposerSystemPrompt({
+      allowAnswers: true,
+      tone: 'formal',
+    });
+    expect(answering).toContain(EXPECTED_TONE_SENTENCES.formal);
+    expect(answering).toMatch(
+      /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/,
+    );
+  });
+
+  it('includes the form-of-address guard in composerPromptParts for all 4 preset tones and omits it for customStyle', () => {
+    const parts = composerPromptParts({});
+    for (const tone of ['formal', 'casual', 'very_casual', 'excited']) {
+      expect(parts.tones[tone]).toMatch(
+        /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/,
+      );
+      expect(parts.rewriteTones[tone]).toMatch(
+        /Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them.*du\/Sie/,
+      );
+    }
+    expect(parts.tones.default).toBeUndefined();
+    expect(parts.rewriteTones.default).toBeUndefined();
+
+    const customCompose = buildComposerSystemPrompt({
+      tone: 'formal',
+      customStyle: 'Always address the recipient with formal Sie.',
+    });
+    expect(customCompose).toContain(
+      'Apply this style: Always address the recipient with formal Sie.',
+    );
+    expect(customCompose).not.toMatch(/never switch between informal and formal/);
+
+    const customRewrite = buildComposerSystemPrompt({
+      tone: 'formal',
+      customStyle: 'Always address the recipient with formal Sie.',
+      selectedText: 'Kannst du mir das bitte schicken?',
+    });
+    expect(customRewrite).toContain(
+      'Apply this style: Always address the recipient with formal Sie.',
+    );
+    expect(customRewrite).not.toMatch(/never switch between informal and formal/);
   });
 });
 

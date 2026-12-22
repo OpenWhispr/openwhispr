@@ -207,6 +207,9 @@ describe('keyboardStyleRules', () => {
     const cleanup = appendCustomStyleToTemplate('BASE', 'Use short bullets');
     expect(cleanup).toContain('BASE\n\nApply this style: Use short bullets. Restyle only;');
     expect(cleanup).toContain('This style overrides any instruction');
+    expect(cleanup).toContain(
+      'keeps the grammatical form of address and politeness register unchanged unless this style asks to change them.',
+    );
 
     const alreadyPunctuated = appendCustomStyleToTemplate('BASE', 'Keep it brief!');
     expect(alreadyPunctuated).toContain('Apply this style: Keep it brief! Restyle only;');

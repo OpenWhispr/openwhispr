@@ -17,12 +17,16 @@ import {
 // A stored custom prompt equal to this text must resolve to "" so that the
 // server's future default updates still reach the install.
 const SHIPPED_CLEANUP_PROMPT_SHA256 =
-  '58ed65fbc679a7bac1483ef850c51ac7932a02d17fab9ca688f4d11f6aa9b7e6';
+  '92f766630df33c464cc786f687585488ad4570f2e79eeaef86b24f68a9cf751f';
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
 
 describe('prompt registry', () => {
   it('ships the same default cleanup prompt as desktop and the API, byte for byte', () => {
+    const desktopPrompts: { cleanupPrompt: string } = JSON.parse(
+      readFileSync(path.resolve(__dirname, '../../../../../src/locales/en/prompts.json'), 'utf8'),
+    );
+    expect(DEFAULT_CLEANUP_PROMPT).toBe(desktopPrompts.cleanupPrompt);
     expect(sha256(DEFAULT_CLEANUP_PROMPT)).toBe(SHIPPED_CLEANUP_PROMPT_SHA256);
   });
 

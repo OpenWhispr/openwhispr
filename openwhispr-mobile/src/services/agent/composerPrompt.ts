@@ -15,9 +15,14 @@ export const TONE_INSTRUCTIONS: Partial<Record<KeyboardTone, string>> = {
     'Apply this tone: upbeat and enthusiastic. Use standard capitalization and warm, energetic wording, and end positive or friendly sentences with an exclamation mark, without overdoing it. Use commas or periods, never semicolons or em dashes, and no emoji. Restyle only; do not add or remove information.',
 };
 
+// Preset tones polish style and punctuation, never grammatical form of address
+// (T-V / honorific register such as German du/Sie, French tu/vous, Spanish tú/usted).
+const KEEP_ADDRESS_UNLESS_ASKED =
+  'Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them (for example, never switch between informal and formal "you" forms such as du/Sie, tu/vous, or tú/usted on your own).';
+
 // The server's TONE_PRIORITY_INSTRUCTION, which cleanup appends after the tone.
 export const TONE_PRIORITY_INSTRUCTION =
-  "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies.";
+  'This tone overrides any instruction to keep the speaker\'s tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or the grammatical form of address or politeness register (for example, never switch between informal and formal "you" forms such as du/Sie, tu/vous, or tú/usted). Every other cleanup rule still applies.';
 
 const BASE_PROMPT = `You are a text composition assistant embedded in a keyboard. The user's message is always an INSTRUCTION describing what to write — never text to transcribe and never a question for you to answer.
 
@@ -114,15 +119,15 @@ function composerToneSentence(tone: KeyboardTone | undefined, answers: boolean):
   const toneInstruction = TONE_INSTRUCTIONS[tone];
   if (!toneInstruction) return null;
   return answers
-    ? `${toneInstruction} In this composition context, the tone governs voice and style only — in a DRAFT, structural additions required by the instructions above (greetings, sign-offs, placeholders) still apply; an ANSWER takes the tone's voice and nothing else.`
-    : `${toneInstruction} In this composition context, the tone governs voice and style only — structural additions required by the instructions above (greetings, sign-offs, placeholders) still apply.`;
+    ? `${toneInstruction} In this composition context, the tone governs voice and style only — in a DRAFT, structural additions required by the instructions above (greetings, sign-offs, placeholders) still apply; an ANSWER takes the tone's voice and nothing else. ${KEEP_ADDRESS_UNLESS_ASKED}`
+    : `${toneInstruction} In this composition context, the tone governs voice and style only — structural additions required by the instructions above (greetings, sign-offs, placeholders) still apply. ${KEEP_ADDRESS_UNLESS_ASKED}`;
 }
 
 function rewriteToneSentence(tone: KeyboardTone | undefined): string | null {
   if (!tone || tone === 'default') return null;
   const toneInstruction = TONE_INSTRUCTIONS[tone];
   if (!toneInstruction) return null;
-  return `${toneInstruction} Apply this tone to the full rewritten text without shortening or omitting any content.`;
+  return `${toneInstruction} Apply this tone to the full rewritten text without shortening or omitting any content. ${KEEP_ADDRESS_UNLESS_ASKED}`;
 }
 
 // What follows the tone: the dictionaries and the output language.

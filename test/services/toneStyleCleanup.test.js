@@ -30,6 +30,10 @@ test("the cleanup prompt ends with the app's medium, the tone and its priority",
   assert.match(suffix, /^\n\nThe text is an email\. /);
   assert.match(suffix, /Apply this tone: upbeat and enthusiastic\./);
   assert.match(suffix, /overrides any instruction to keep the speaker's tone, voice, style/);
+  assert.match(
+    suffix,
+    /It never changes meaning, intent, or the grammatical form of address or politeness register \(for example, never switch between informal and formal "you" forms such as du\/Sie, tu\/vous, or tú\/usted\)\./
+  );
 
   const other = prompts.getCleanupSystemPrompt(null, [], "en", "en", {
     appCategory: "other",
@@ -66,15 +70,97 @@ const SERVER_TONE_SENTENCES = {
     "Apply this tone: upbeat and enthusiastic. Use standard capitalization and warm, energetic wording, and end positive or friendly sentences with an exclamation mark, without overdoing it. Use commas or periods, never semicolons or em dashes, and no emoji. Restyle only; do not add or remove information.",
 };
 
-test("local cleanup sends the server's exact tone sentences", async (t) => {
+const SERVER_TONE_PRIORITY =
+  'This tone overrides any instruction to keep the speaker\'s tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or the grammatical form of address or politeness register (for example, never switch between informal and formal "you" forms such as du/Sie, tu/vous, or tú/usted). Every other cleanup rule still applies.';
+
+test("local cleanup sends the server's exact tone sentences and preserves grammatical form of address", async (t) => {
   const { prompts } = await loadModules(t);
-  for (const [tone, sentence] of Object.entries(SERVER_TONE_SENTENCES)) {
-    const prompt = prompts.getCleanupSystemPrompt(null, [], "en", "en", {
-      appCategory: "other",
-      tone,
-    });
-    assert.ok(prompt.includes(`\n\n${sentence} This tone overrides`), tone);
+  for (const locale of ["en", "de"]) {
+    const base = prompts.getCleanupSystemPrompt(null, [], locale, locale);
+    for (const [tone, sentence] of Object.entries(SERVER_TONE_SENTENCES)) {
+      const prompt = prompts.getCleanupSystemPrompt(null, [], locale, locale, {
+        appCategory: "other",
+        tone,
+      });
+      assert.ok(prompt.startsWith(base), `${locale}/${tone}`);
+      assert.equal(
+        prompt.slice(base.length),
+        `\n\n${sentence} ${SERVER_TONE_PRIORITY}`,
+        `${locale}/${tone}`
+      );
+    }
   }
+});
+
+test("default cleanup prompts preserve grammatical form of address across all 12 locales", async (t) => {
+  const { prompts } = await loadModules(t);
+  const expectedByLocale = {
+    ar: /صيغة المخاطب/,
+    de: /Formalitaet, Anredeform \(du\/Sie — wechsle niemals zwischen du und Sie\)/,
+    en: /grammatical form of address and politeness register.*du\/Sie, tu\/vous, tú\/usted/,
+    es: /forma de tratamiento \(nunca cambies entre tu, vos y usted\)/,
+    fr: /tutoiement ou vouvoiement \(ne passe jamais de tu a vous ou inversement\)/,
+    it: /forma di cortesia \(non passare mai dal tu al Lei o viceversa\)/,
+    ja: /常体と敬体／です・ます調を勝手に切り替えない/,
+    pt: /forma de tratamento \(nunca troque entre tu, voce e o senhor\/a senhora\)/,
+    ru: /форму обращения \(никогда не переключайся между «ты» и «Вы»\)/,
+    uk: /форму звертання \(ніколи не перемикайтеся між «ти» і «Ви»\)/,
+    "zh-CN": /称谓方式（不要擅自切换“你”和“您”）/,
+    "zh-TW": /稱謂方式（不要擅自切換「你」和「您」）/,
+  };
+  for (const [locale, pattern] of Object.entries(expectedByLocale)) {
+    assert.match(prompts.getCleanupSystemPrompt(null, [], locale, locale), pattern, locale);
+  }
+});
+
+test("custom style rules preserve form of address by default but allow explicit overrides", async (t) => {
+  const { prompts } = await loadModules(t);
+  for (const locale of ["en", "de"]) {
+    const base = prompts.getCleanupSystemPrompt(null, [], locale, locale);
+    const prompt = prompts.getCleanupSystemPrompt(null, [], locale, locale, {
+      appCategory: "email",
+      customStyle: "Always address the recipient using formal Sie.",
+      fromAppRule: true,
+    });
+    assert.ok(prompt.startsWith(base), locale);
+    const suffix = prompt.slice(base.length);
+    assert.match(
+      suffix,
+      /Apply this style: Always address the recipient using formal Sie\./,
+      locale
+    );
+    assert.match(
+      suffix,
+      /keeps the grammatical form of address and politeness register unchanged unless this style asks to change them\./,
+      locale
+    );
+    assert.doesNotMatch(
+      suffix,
+      /It never changes meaning, intent, or the grammatical form of address/,
+      locale
+    );
+  }
+
+  const cloudDe = prompts.resolveCloudCleanupTonePayload(
+    {
+      appCategory: "email",
+      customStyle: "Always address the recipient using formal Sie.",
+      fromAppRule: true,
+    },
+    undefined,
+    "de"
+  );
+  assert.equal(cloudDe.usesSavedPrompt, false);
+  assert.deepEqual(cloudDe.toneFields, {});
+  assert.match(cloudDe.customPrompt, /Formalitaet, Anredeform \(du\/Sie/);
+  assert.match(
+    cloudDe.customPrompt,
+    /keeps the grammatical form of address and politeness register unchanged unless this style asks to change them\./
+  );
+  assert.doesNotMatch(
+    cloudDe.customPrompt,
+    /It never changes meaning, intent, or the grammatical form of address/
+  );
 });
 
 test("Cloud cleanup sends the tone and category only for a toned dictation", async (t) => {

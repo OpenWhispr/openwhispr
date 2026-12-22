@@ -287,7 +287,7 @@ struct DirectStyleRule: Codable, Equatable {
 
   // Mirrors `src/lib/keyboardStyleRules.ts` and desktop `src/config/prompts/toneStyle.ts`.
   static let priorityInstruction =
-    "This style overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies."
+    "This style overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent, and keeps the grammatical form of address and politeness register unchanged unless this style asks to change them. Every other cleanup rule still applies."
 
   static func formatInstruction(_ instruction: String) -> String {
     let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)

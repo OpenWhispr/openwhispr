@@ -67,7 +67,7 @@ export const STYLE_RULE_EXAMPLES: readonly { label: string; instruction: string 
 
 // Mirrors desktop `src/config/prompts/toneStyle.ts` so custom styles produce the same cleanup output.
 export const CUSTOM_STYLE_PRIORITY_INSTRUCTION =
-  "This style overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies.";
+  "This style overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent, and keeps the grammatical form of address and politeness register unchanged unless this style asks to change them. Every other cleanup rule still applies.";
 
 function asSentence(instruction: string): string {
   const text = instruction.trim();

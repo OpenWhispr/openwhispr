@@ -44,11 +44,19 @@ const APP_CATEGORY_INSTRUCTIONS: Partial<Record<ToneAppCategory, string>> = {
     "The text is an email. Keep a dictated greeting, paragraphs and sign-off on their own lines, and never add a greeting or sign-off that was not dictated.",
 };
 
+// Preset tones polish style and punctuation, never grammatical form of address
+// (T-V / honorific register such as German du/Sie, French tu/vous, Spanish tú/usted).
+const KEEP_ADDRESS_UNLESS_ASKED =
+  'Keep any existing grammatical form of address and politeness register unchanged unless the instruction asks to change them (for example, never switch between informal and formal "you" forms such as du/Sie, tu/vous, or tú/usted on your own).';
+
+const KEEP_CUSTOM_STYLE_ADDRESS =
+  "Keep any existing grammatical form of address and politeness register unchanged unless this style or the instruction asks to change them.";
+
 const TONE_PRIORITY_INSTRUCTION =
-  "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies.";
+  'This tone overrides any instruction to keep the speaker\'s tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or the grammatical form of address or politeness register (for example, never switch between informal and formal "you" forms such as du/Sie, tu/vous, or tú/usted). Every other cleanup rule still applies.';
 
 const CUSTOM_STYLE_PRIORITY_INSTRUCTION =
-  "This style overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies.";
+  "This style overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent, and keeps the grammatical form of address and politeness register unchanged unless this style asks to change them. Every other cleanup rule still applies.";
 
 // Appended last, after the language and dictionary suffixes, as the server does.
 export function appendToneStyleSuffix(prompt: string, toneStyle?: DictationToneStyle | null) {
@@ -113,7 +121,7 @@ const KEEP_NAMES =
 const KEEP_CODE =
   "A tone applies to prose only: code and commands, with their strings and comments, are never restyled.";
 
-const WRITING_STYLE_RULES = `${KEEP_NAMES} ${KEEP_CODE} Never sign or add a name to a personal or work message. Never use em dashes in text written as the user's own words. A tone the user asks for always wins.`;
+const WRITING_STYLE_RULES = `${KEEP_NAMES} ${KEEP_ADDRESS_UNLESS_ASKED} ${KEEP_CODE} Never sign or add a name to a personal or work message. Never use em dashes in text written as the user's own words. A tone or form of address the user asks for always wins.`;
 
 function writingKindList(tones: ToneStyles): string[] {
   return TONE_APP_CATEGORIES.map(
@@ -156,21 +164,21 @@ export function selectionEditToneSentence(
 ): string {
   if (!toneStyle) return "";
   if (toneStyle.customStyle?.trim()) {
-    return `If the instruction asks you to rewrite, reword or draft the text and names no tone, follow this style: ${asSentence(toneStyle.customStyle)} ${KEEP_NAMES} ${KEEP_CODE}`;
+    return `If the instruction asks you to rewrite, reword or draft the text and names no tone, follow this style: ${asSentence(toneStyle.customStyle)} ${KEEP_NAMES} ${KEEP_CUSTOM_STYLE_ADDRESS} ${KEEP_CODE}`;
   }
   if (!toneStyle.tone) return "";
-  return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_CODE}`;
+  return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_ADDRESS_UNLESS_ASKED} ${KEEP_CODE}`;
 }
 
 // For in-place transforms that opt into Tone & Style (such as Polish): applies
 // unconditionally and takes priority over default capitalization/punctuation rules.
 export function transformToneSentence(toneStyle: DictationToneStyle | null): string {
   if (toneStyle?.customStyle?.trim()) {
-    return `Write the result in this style: ${asSentence(toneStyle.customStyle)} This style takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_CODE}`;
+    return `Write the result in this style: ${asSentence(toneStyle.customStyle)} This style takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_CUSTOM_STYLE_ADDRESS} ${KEEP_CODE}`;
   }
   if (!toneStyle?.tone) return "";
   const kind = WRITING_KINDS[toneStyle.appCategory];
-  return `Write the result in the user's ${kind.style} style: ${TONE_RULES[toneStyle.tone]} This tone takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_CODE}`;
+  return `Write the result in the user's ${kind.style} style: ${TONE_RULES[toneStyle.tone]} This tone takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_ADDRESS_UNLESS_ASKED} ${KEEP_CODE}`;
 }
 
 interface CleanupLanguage {

@@ -80,46 +80,70 @@ export const RETIRED_DEFAULT_PROMPT_HASHES = new Set([
   "88aa19874565e2c0621485640b71d45ab89f6f8237f178dd71d44c4b0c92941f",
   //  9888ch 1e3ed5d3 promptData.json UNIFIED_SYSTEM_PROMPT
   "c667ef52a6ae19354cd5f93f06dca6372df09e8a87ecd81179e65f45e7543081",
+  //  1036ch 73a1d1af zh-TW cleanupPrompt
+  "9b586c6141f09263fdf9d06973b9bb9579fc325b2b6f906a0a7804f9418824be",
+  //  1056ch 73a1d1af zh-CN cleanupPrompt
+  "c38d3f454a576f6d5c3a22294215283cfc04da7b370d7bdb7e1b123d6e89f055",
+  //  1434ch 73a1d1af ja cleanupPrompt
+  "fd8903a8ae80ab6baca57217b7505777378e4a2f7b15f31274deb4b52fcb0b8d",
+  //  1434ch 73a1d1af pt cleanupPrompt
+  "2de91bc76da3682dc819297616966d1e90ba511ca8fcb5232691710e712da619",
+  //  1538ch 73a1d1af it cleanupPrompt
+  "cdc5472ffa032e9cb508fa8e25acb7f64d29840e0a248e7d97d90f6f6b9fc6f0",
+  //  1608ch 73a1d1af de cleanupPrompt
+  "89452bfcce253803ae9fd9b0e9fc3f50afbf9c8d89706ad92dfc48d1e29ec4af",
+  //  1701ch 73a1d1af fr cleanupPrompt
+  "8e97d2a98decbba356733bfdd7fb4aff2ec157eab177ad4fd06003cecc32aa56",
+  //  1764ch 73a1d1af es cleanupPrompt
+  "3a977c7d5435d799873a1003d68924b08a51d720386fe8cc9ac16304607df56d",
+  //  2135ch 73a1d1af ar cleanupPrompt
+  "6f62d1802de5e49a38bb0a3dbb6bb18afd2b1cd6a9306519b05507014efcd41f",
+  //  2227ch 73a1d1af en cleanupPrompt
+  "58ed65fbc679a7bac1483ef850c51ac7932a02d17fab9ca688f4d11f6aa9b7e6",
+  //  2370ch 73a1d1af uk cleanupPrompt
+  "550525e79c12aaa9a847458fc2fcdec8c2f2b2f226b3a7649a8772806d473dbb",
+  //  3389ch 73a1d1af ru cleanupPrompt
+  "caa4cb470101df0f494a2e323548aabe4bcc28318938ade7487f7d1507f6eb8e",
 ]);
 
 // Hashes of the defaults currently shipped, keyed by locale/bundle key. Not
 // used by the sweep; the registry test compares these against the live locale
 // bundles so a prompt change cannot land without updating the retired set.
 export const CURRENT_DEFAULT_PROMPT_HASHES = {
-  "ar/cleanupPrompt": "6f62d1802de5e49a38bb0a3dbb6bb18afd2b1cd6a9306519b05507014efcd41f",
+  "ar/cleanupPrompt": "1936b1fd44dffc0e6597a81993e082fad63fad128e69c4fb49a2b21555456deb",
   "ar/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "ar/translatePrompt": "5df18921405bbff0ab33aa299ab4ed6fe2d7ffca8e5d9b2416865b7e412c6ee8",
-  "de/cleanupPrompt": "89452bfcce253803ae9fd9b0e9fc3f50afbf9c8d89706ad92dfc48d1e29ec4af",
+  "de/cleanupPrompt": "59aea7f13157673eecb87a264bc5a53896d10a716c20f81079539162f39f99d7",
   "de/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "de/translatePrompt": "818b9176518120cd7889726574b61026733ffb69768d3d00e417c28389e5875e",
-  "en/cleanupPrompt": "58ed65fbc679a7bac1483ef850c51ac7932a02d17fab9ca688f4d11f6aa9b7e6",
+  "en/cleanupPrompt": "92f766630df33c464cc786f687585488ad4570f2e79eeaef86b24f68a9cf751f",
   "en/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "en/translatePrompt": "2acf77e82671cfb27f56210461369cca96da52d68597dd825bb5f3cf7fd4cd47",
-  "es/cleanupPrompt": "3a977c7d5435d799873a1003d68924b08a51d720386fe8cc9ac16304607df56d",
+  "es/cleanupPrompt": "07dcd41103beca1ea36fe515c2e97f3a25f2ea1aa36f4fb6da4fa4055327c963",
   "es/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "es/translatePrompt": "ebbe5a397e989bb3c1068e2fd186f27aa12a29150ed4d335734a9b9ff3c8c025",
-  "fr/cleanupPrompt": "8e97d2a98decbba356733bfdd7fb4aff2ec157eab177ad4fd06003cecc32aa56",
+  "fr/cleanupPrompt": "7fc1d81f807ae94b400e5908ad65c5145d8ebaa894e19136078a0c67a5ac8483",
   "fr/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "fr/translatePrompt": "14d5e101c3258669c73fe4968ddbe749c65848b339a334392bcb43cd6acb772e",
-  "it/cleanupPrompt": "cdc5472ffa032e9cb508fa8e25acb7f64d29840e0a248e7d97d90f6f6b9fc6f0",
+  "it/cleanupPrompt": "5c23adbb0dbd619fc9507599bcbd975cc66246bf4ca8eeb38863ecd03ead6163",
   "it/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "it/translatePrompt": "6c44f9899ddbd9f0cb0b925f4763408548839d8e2aee404cf23e4a5f7d966e5c",
-  "ja/cleanupPrompt": "fd8903a8ae80ab6baca57217b7505777378e4a2f7b15f31274deb4b52fcb0b8d",
+  "ja/cleanupPrompt": "fe7cf6567da422516046a629915d48fbdd078a663a49d4111745be3f69eff722",
   "ja/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "ja/translatePrompt": "f8835cda69a81c7979a59c2770eb0377cc30979855fee1f84b0f876fd6d99e29",
-  "pt/cleanupPrompt": "2de91bc76da3682dc819297616966d1e90ba511ca8fcb5232691710e712da619",
+  "pt/cleanupPrompt": "33f0b2e0be6bbb5056458dc31b9e52b687aaa6c8100bddbf0825b43821eef365",
   "pt/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "pt/translatePrompt": "a108543fd389248279ac251b473697adae1cfe44adcaa9bd5a5cefd2e8a4df63",
-  "ru/cleanupPrompt": "caa4cb470101df0f494a2e323548aabe4bcc28318938ade7487f7d1507f6eb8e",
+  "ru/cleanupPrompt": "869b2f3f34e3eb13fc6699b44ed328c0c686aa84c15fabfeade8a30a2b514cf4",
   "ru/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "ru/translatePrompt": "d395352106e834778deca6f54e6285eddb28bc7739d242048988fa581e8f48be",
-  "uk/cleanupPrompt": "550525e79c12aaa9a847458fc2fcdec8c2f2b2f226b3a7649a8772806d473dbb",
+  "uk/cleanupPrompt": "ce5910f1f6e0d5e9aa264c29b4d25b300669b15ef2ecfa0bcd9e1356c89801b1",
   "uk/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "uk/translatePrompt": "06f580eccc982d09cd78e3126d932c85915f9ef9601f9de61e72c0685a2db6c2",
-  "zh-CN/cleanupPrompt": "c38d3f454a576f6d5c3a22294215283cfc04da7b370d7bdb7e1b123d6e89f055",
+  "zh-CN/cleanupPrompt": "152e3dbc3c7495589917445cff9bb9bb4cc6b72917c2194f14c46e845af86aa6",
   "zh-CN/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "zh-CN/translatePrompt": "f1b9e55ad9e3ccf3982e741e5d2d291c1db7c0054f5a3a8996bc3ee02581f61b",
-  "zh-TW/cleanupPrompt": "9b586c6141f09263fdf9d06973b9bb9579fc325b2b6f906a0a7804f9418824be",
+  "zh-TW/cleanupPrompt": "4a5bd255f2de71c5aa6c930af4f0fa5749a770da77a7840ca023b06fb580a7c3",
   "zh-TW/fullPrompt": "9312644f8de56d874e0de9e18d610a3ed6afd0ca1b31411f02d021e012fee601",
   "zh-TW/translatePrompt": "6b1c867216603f9741d13b8c564fcf6d484c817e69e2c7d6fe2de83118ed862e",
   chatAgent: "ca35b88c4f8a0e1fd0b2b6efea1b066c70b772e6a55033e0fca731b2e74fbf06",
