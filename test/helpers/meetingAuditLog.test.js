@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { needsSymlinks } = require("./harness/symlinks.js");
 const { createMeetingAuditLog } = require("../../src/helpers/meetingAuditLog");
 
 // #3029: a managed device keeps a local JSON Lines record of meeting recordings
@@ -512,7 +511,8 @@ test("a daily file planted as a symlink or hard link is refused, and its line go
   const target = path.join(userData, "shell-profile");
   fs.writeFileSync(target, "original\n");
   const daily = path.join(shared, "meeting-audit-jdoe-2026-11-11.jsonl");
-  const plants = needsSymlinks.skip ? [fs.linkSync] : [fs.symlinkSync, fs.linkSync];
+  // Windows has no O_NOFOLLOW, so there the folder's ACLs keep symlinks out.
+  const plants = process.platform === "win32" ? [fs.linkSync] : [fs.symlinkSync, fs.linkSync];
   for (const plant of plants) {
     fs.rmSync(daily, { force: true });
     plant(target, daily);

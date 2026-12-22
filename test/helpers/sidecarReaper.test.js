@@ -6,6 +6,7 @@ const os = require("os");
 const path = require("path");
 
 let userDataDir;
+const fakeSidecars = [];
 const electronPath = require.resolve("electron");
 require.cache[electronPath] = {
   exports: {
@@ -26,15 +27,18 @@ const GRACES = { sigtermGraceMs: 1000, sigkillGraceMs: 1000 };
 function createUserDataDir(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sidecar-reaper-"));
   const dir = userDataDir;
-  // Windows holds a killed process's executable for a moment.
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  // Windows can't remove an executable that is running, or for a moment after it is killed.
+  t.after(() => {
+    fakeSidecars.splice(0).forEach((child) => child.kill("SIGKILL"));
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
   return dir;
 }
 
 // The script filename must contain "qdrant" so processCommand() matches the
 // expected binary fragment for the qdrant sidecar. tasklist on Windows reports only
 // the image name, so there the fake runs from a copy of node carrying that name.
-function spawnFakeSidecar(t, { scriptName, ignoreSigterm }) {
+function spawnFakeSidecar({ scriptName, ignoreSigterm }) {
   const handler = ignoreSigterm ? 'process.on("SIGTERM", () => {});' : "";
   const scriptPath = path.join(userDataDir, scriptName);
   fs.writeFileSync(scriptPath, `${handler}console.log("ready");setInterval(() => {}, 1000);`);
@@ -44,13 +48,7 @@ function spawnFakeSidecar(t, { scriptName, ignoreSigterm }) {
     fs.copyFileSync(process.execPath, command);
   }
   const child = spawn(command, [scriptPath], { stdio: ["ignore", "pipe", "ignore"] });
-  t.after(() => {
-    try {
-      process.kill(child.pid, "SIGKILL");
-    } catch {
-      // Already dead.
-    }
-  });
+  fakeSidecars.push(child);
   return new Promise((resolve) => {
     child.stdout.once("data", () => resolve(child));
   });
@@ -75,7 +73,7 @@ async function waitUntilDead(pid, timeoutMs = 2000) {
 
 test("kills a responsive stale sidecar and clears its entry", async (t) => {
   createUserDataDir(t);
-  const child = await spawnFakeSidecar(t, { scriptName: "qdrant-fake.js", ignoreSigterm: false });
+  const child = await spawnFakeSidecar({ scriptName: "qdrant-fake.js", ignoreSigterm: false });
   sidecarPidFile.write("qdrant", child.pid);
 
   await reapStaleSidecars(GRACES);
@@ -87,7 +85,7 @@ test("kills a responsive stale sidecar and clears its entry", async (t) => {
 test("escalates to SIGKILL when a stale sidecar ignores SIGTERM", async (t) => {
   if (process.platform === "win32") return t.skip("Windows has no SIGTERM to ignore");
   createUserDataDir(t);
-  const child = await spawnFakeSidecar(t, { scriptName: "qdrant-stuck.js", ignoreSigterm: true });
+  const child = await spawnFakeSidecar({ scriptName: "qdrant-stuck.js", ignoreSigterm: true });
   sidecarPidFile.write("qdrant", child.pid);
 
   await reapStaleSidecars(GRACES);
@@ -98,7 +96,7 @@ test("escalates to SIGKILL when a stale sidecar ignores SIGTERM", async (t) => {
 
 test("does not kill a reused PID that is no longer the sidecar binary", async (t) => {
   createUserDataDir(t);
-  const child = await spawnFakeSidecar(t, { scriptName: "other-app.js", ignoreSigterm: false });
+  const child = await spawnFakeSidecar({ scriptName: "other-app.js", ignoreSigterm: false });
   sidecarPidFile.write("qdrant", child.pid);
 
   await reapStaleSidecars(GRACES);
@@ -111,7 +109,7 @@ test("does not kill a reused PID that is no longer the sidecar binary", async (t
 // process is gone before spawning a replacement.
 test("waitForExit distinguishes a live process from a dead one", async (t) => {
   createUserDataDir(t);
-  const child = await spawnFakeSidecar(t, { scriptName: "qdrant-wait.js", ignoreSigterm: false });
+  const child = await spawnFakeSidecar({ scriptName: "qdrant-wait.js", ignoreSigterm: false });
 
   assert.equal(await waitForExit(child.pid, 400), false);
 
@@ -121,7 +119,7 @@ test("waitForExit distinguishes a live process from a dead one", async (t) => {
 
 test("clears entries for processes that already exited", async (t) => {
   createUserDataDir(t);
-  const child = await spawnFakeSidecar(t, { scriptName: "qdrant-gone.js", ignoreSigterm: false });
+  const child = await spawnFakeSidecar({ scriptName: "qdrant-gone.js", ignoreSigterm: false });
   sidecarPidFile.write("qdrant", child.pid);
   process.kill(child.pid, "SIGKILL");
   assert.equal(await waitUntilDead(child.pid), true);
