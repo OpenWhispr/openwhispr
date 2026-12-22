@@ -196,7 +196,7 @@
     "@tiptap/suggestion": "3.31.3",
     "agent-base": "^7.1.4",
     "ai": "^6.0.116",
-    "better-auth": "1.7.14",
+    "better-auth": "1.7.31",
     "better-sqlite3": "12.11.1",
     "builder-util-runtime": "^9.7.0",
     "canvas-confetti": "^1.9.4",
