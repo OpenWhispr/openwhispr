@@ -144,6 +144,10 @@
     "xcode": {
       "uuid": "11.1.1"
     },
+    "simple-plist": {
+      "plist": "5.0.1"
+    },
+    "parse5": "8.1.1",
     "expo-router": {
       "@testing-library/react-native": "$@testing-library/react-native"
     }

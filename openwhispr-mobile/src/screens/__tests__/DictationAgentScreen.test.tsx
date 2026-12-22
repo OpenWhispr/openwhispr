@@ -19,12 +19,57 @@ jest.mock('@/store/useProcessingModeStore', () => ({
     selector({ activeMode: mockActiveMode }),
 }));
 
+let mockUser: { isAnonymous: boolean } | null = { isAnonymous: false };
+jest.mock('@/store/useAuthStore', () => ({
+  useAuthStore: (selector: (state: unknown) => unknown) => selector({ user: mockUser }),
+}));
+
 const NOTICE = /skips the voice assistant until you choose a provider for it in AI Models/;
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockActiveMode = 'providers';
   mockConfig = { defaultMode: 'providers' };
+  mockUser = { isAnonymous: false };
+});
+
+describe('Use My Notes and Calendar', () => {
+  const AGENT = { agent: { mode: 'openwhispr' } };
+  const useNotesSwitch = () => screen.UNSAFE_getAllByType(Switch)[2];
+
+  it('is on by default for a signed-in account', () => {
+    mockActiveMode = 'cloud';
+    mockConfig = { defaultMode: 'cloud', inference: AGENT };
+    render(<DictationAgentScreen />);
+
+    expect(useNotesSwitch().props.value).toBe(true);
+    expect(useNotesSwitch().props.disabled).toBe(false);
+    expect(screen.getByText(/Private notes are never sent/)).toBeTruthy();
+  });
+
+  it('shows off once switched off, and can be switched back', () => {
+    mockActiveMode = 'cloud';
+    mockConfig = { defaultMode: 'cloud', inference: AGENT, dictationAgentUseNotes: false };
+    render(<DictationAgentScreen />);
+
+    expect(useNotesSwitch().props.value).toBe(false);
+    expect(useNotesSwitch().props.disabled).toBe(false);
+  });
+
+  it.each([
+    ['in Local Mode', 'private', {}, { isAnonymous: false }, /Not available in Local Mode/],
+    ['signed out', 'cloud', {}, null, /Sign in to let your assistant/],
+    ['with Chat off', 'cloud', { noteChatEnabled: false }, { isAnonymous: false }, /Turn on Chat/],
+  ])('is off and says why %s', (_label, mode, config, user, reason) => {
+    mockActiveMode = mode;
+    mockConfig = { defaultMode: mode, inference: AGENT, ...config };
+    mockUser = user;
+    render(<DictationAgentScreen />);
+
+    expect(useNotesSwitch().props.value).toBe(false);
+    expect(useNotesSwitch().props.disabled).toBe(true);
+    expect(screen.getByText(reason)).toBeTruthy();
+  });
 });
 
 it('does not look enabled while Bring Your Own Key skips the voice assistant', () => {
@@ -48,7 +93,8 @@ it('keeps the voice assistant on in Local Mode', () => {
   mockActiveMode = 'private';
   mockConfig = { defaultMode: 'private', dictationAgentEnabled: true };
   render(<DictationAgentScreen />);
-  expect(screen.queryByText(/Local Mode/)).not.toBeOnTheScreen();
+  // Only the notes switch mentions Local Mode; nothing says the assistant itself is skipped.
+  expect(screen.queryByText(/skips the voice assistant/)).not.toBeOnTheScreen();
   const [enable] = screen.UNSAFE_getAllByType(Switch);
   expect(enable.props.value).toBe(true);
   expect(enable.props.disabled).toBe(false);

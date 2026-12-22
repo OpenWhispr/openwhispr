@@ -317,6 +317,30 @@ private extension KeyboardViewController {
     showAgentReviewCard(AgentResult(versions: ["Hi"], activeIndex: 0, sessionId: "s", jobId: "j", updatedAtMs: nil))
   }
   func touchTestRegenerate() { enterAgentRegenerating(minUpdatedAtMs: 0) }
+  /// The answer card: Copy as the main action with Insert beside the pager, per version, and
+  /// the capsule back after a note that was still up when the card was hidden.
+  func checkAnswerCard(_ checks: inout TouchChecks) {
+    showAgentReviewCard(AgentResult(
+      versions: ["At 2 PM.", "My next meeting is at 2."], activeIndex: 0, sessionId: "s", jobId: "j",
+      updatedAtMs: nil, dispositions: ["answer", "draft"]))
+    checks.check("answer card: main action copies, insert sits in the bottom bar",
+      agentReviewInsertButton.accessibilityLabel == "Copy" && !agentReviewAnswerInsertButton.isHidden)
+    selectAgentVersion(1)
+    checks.check("answer card: a draft version keeps insert as the main action",
+      agentReviewInsertButton.accessibilityLabel == "Insert" && agentReviewAnswerInsertButton.isHidden)
+    selectAgentVersion(0)
+    flashAgentReviewNote("Copied")
+    enterAgentRegenerating(minUpdatedAtMs: 0)
+    stopWaitingForAgentResult()
+    restoreAgentReviewCard()
+    checks.check("answer card: a note up when the card was hidden is gone when it returns",
+      agentReviewHeaderLabel.isHidden && !agentReviewFollowUpButton.isHidden
+        && agentReviewInsertButton.accessibilityLabel == "Copy")
+    showAgentReviewCard(AgentResult(versions: ["Hi"], activeIndex: 0, sessionId: "s", jobId: "j", updatedAtMs: nil))
+    checks.check("answer card: a later card without dispositions is a draft",
+      agentReviewInsertButton.accessibilityLabel == "Insert" && agentReviewAnswerInsertButton.isHidden)
+    hideAgentReviewCard()
+  }
   func checkRegenerateResume(_ checks: inout TouchChecks) {
     guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
       checks.check("regenerate: the App Group suite opens", false)
@@ -511,7 +535,10 @@ private extension KeyboardViewController {
   }
   func touchTestRefreshPill() { refreshRecordButton() }
   func touchTestSetHostIsOwnApp(_ value: Bool) { hostIsOwnApp = value }
-  var touchTestPillTitle: String? { recordButton.configuration?.title }
+  var touchTestPillTitle: String? {
+    recordButton.configuration?.title
+      ?? recordButton.configuration?.attributedTitle.map { String($0.characters) }
+  }
   var touchTestPillOpensApp: Bool { pillOpensApp }
   var touchTestPillActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchUpInside) ?? [] }
   var touchTestPillTouchDownActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchDown) ?? [] }
@@ -542,11 +569,31 @@ private extension KeyboardViewController {
   var touchTestFollowUpWakeLinkLive: Bool { agentReviewFollowUpWakeLink?.view.isUserInteractionEnabled == true }
   func touchTestTapInsertHeld() { handleInsertHeldTapped() }
   func touchTestTapProcessingCancel() { handleProcessingCancelTapped() }
+  var touchTestProcessingCancelButton: UIButton { processingCancelButton }
   var touchTestProcessingCancelShown: Bool { !processingCancelButton.isHidden }
+  var touchTestPillTitleLineBreakMode: NSLineBreakMode? { recordButton.configuration?.titleLineBreakMode }
+  func touchTestUpdateSuggestionBarVisibility() { updateSuggestionBarVisibility() }
+  var touchTestProcessingCancelFrame: CGRect {
+    topBar.layoutIfNeeded()
+    return processingCancelButton.convert(processingCancelButton.bounds, to: view)
+  }
+  var touchTestAgentFrame: CGRect {
+    topBar.layoutIfNeeded()
+    return agentButton.convert(agentButton.bounds, to: view)
+  }
+  var touchTestStripGuideFrame: CGRect {
+    topBar.layoutIfNeeded()
+    return topBar.convert(stripGuide.layoutFrame, to: view)
+  }
+  var touchTestExcludedRegion: CGRect? { keyboardRowsStack.excludedRegion }
   func touchTestTapConfirm() { handleStopRecordingTapped() }
   func touchTestTapCancel() { handleCancelRecordingTapped() }
   func touchTestDirectWillDisappear() { directKeyboardWillDisappear() }
-  func touchTestShowLongRunning() { showLongRunningRecordState(title: "Transcribing") }
+  func touchTestShowLongRunning(title: String = "Transcribing") { showLongRunningRecordState(title: title) }
+  func touchTestApplyPillTitle(_ title: String) {
+    applyRecordButtonStyle(title: title, image: CachedImages.brandLogoMark)
+  }
+  func touchTestRefreshAgentButton() { refreshAgentButton() }
   func touchTestShowAgentWriting() { showAgentWritingState() }
   func touchTestStartAgentInPlace() { startAgentRecordingInPlace() }
   static var touchTestDirectOwner: KeyboardViewController? {
@@ -560,7 +607,7 @@ private extension KeyboardViewController {
   /// What the Translate menu's Off and language actions run.
   func touchTestSelectTranslation(_ code: String?) {
     KeyboardHandoffProvider.shared.setTranslationTarget(code)
-    translationTargetDidChange()
+    optionsSelectionDidChange()
   }
   /// The opener the dictation Link hands over; nil before its view has appeared.
   func touchTestSetOpener(_ opener: OpenURLAction?) { openURLAction = opener }
@@ -995,11 +1042,23 @@ private enum KeyboardTouchTests {
     TestEnvironment.reset()
     defer { TestEnvironment.reset() }
 
+    let sharedDefaults = KeyboardHandoffProvider.shared.sharedDefaults()
+    let agentKey = "keyboard_agent_enabled"
+    let savedAgentEnabled = sharedDefaults?.object(forKey: agentKey)
+    defer {
+      if let savedAgentEnabled { sharedDefaults?.set(savedAgentEnabled, forKey: agentKey) }
+      else { sharedDefaults?.removeObject(forKey: agentKey) }
+    }
+    sharedDefaults?.set("1", forKey: agentKey)
+
     for (width, tablet) in [(CGFloat(852), false), (CGFloat(1024), true)] {
       TestEnvironment.tablet = tablet
       TestEnvironment.landscape = !tablet
       let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: width)
-      keyboard.touchTestAgentButton.isHidden = false
+      let optionsFace = keyboard.uiTestOptionsFrame
+      let agentFace = keyboard.touchTestAgentFrame
+      checks.check("\(width)pt: agent button sits to the trailing side of options",
+                   !keyboard.touchTestAgentButton.isHidden && agentFace.minX >= optionsFace.maxX + 7.5)
       for button in [keyboard.touchTestOptionsButton, keyboard.touchTestAgentButton] {
         let face = button.convert(button.bounds, to: keyboard.view)
         let point = CGPoint(x: face.midX, y: face.minY - 6)
@@ -1835,11 +1894,13 @@ private func checkOptionsButton(_ checks: inout TouchChecks) {
     button.menu?.children.count == 1 && button.menu?.children.first is UIDeferredMenuElement
   )
   let elements = keyboard.touchTestOptionsMenuElements()
+  let typingSubmenus = (elements.count > 2 ? (elements[2] as? UIMenu)?.children : nil) ?? []
   checks.check(
-    "options menu: Tone, Translate to, Keyboard Settings… (got \(elements.map(\.title)))",
-    elements.count == 3 && elements[0] is UIMenu
+    "options menu: Style, Translate to, Language & Keyboard Layout, Keyboard Settings… (got \(elements.map(\.title)))",
+    elements.count == 4 && elements[0] is UIMenu
       && (elements[1] as? UIMenu)?.title == "Translate to"
-      && (elements[2] as? UIAction)?.title == "Keyboard Settings…"
+      && typingSubmenus.map(\.title) == ["Language", "Keyboard Layout"]
+      && (elements[3] as? UIAction)?.title == "Keyboard Settings…"
   )
   func translateRows() -> [UIMenuElement] {
     let opened = keyboard.touchTestOptionsMenuElements()
@@ -2749,6 +2810,7 @@ private extension KeyboardViewController {
     checks.check("app review card: not clobbered by direct result",
       keyboard.isAgentReviewShown && !keyboard.isDirectReview && keyboard.agentReviewTextView.text == "Hi")
     keyboard.handleAgentReviewDismissTapped()
+    keyboard.checkAnswerCard(&checks)
 
     direct.assistantResult = result
     direct.onAssistantResult?(result)

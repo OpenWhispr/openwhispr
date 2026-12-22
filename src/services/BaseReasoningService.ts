@@ -2,7 +2,7 @@ import { getCleanupSystemPrompt } from "../config/prompts";
 import { getSettings } from "../stores/settingsStore";
 import { resolveCleanupLanguage, type ChineseScriptTarget } from "../utils/chineseScript";
 import type { EnglishVariantTarget } from "../utils/englishSpelling";
-import { getLlmDictionaryWords } from "../utils/snippets";
+import { dictionaryWordKey, getLlmDictionaryWords } from "../utils/snippets";
 import type { InferenceScope } from "../config/inferenceScopes";
 import type { DictationToneStyle } from "../config/toneStyle";
 import type { ScreenContextImage } from "../types/electron";
@@ -49,14 +49,25 @@ export interface ReasoningConfig {
    */
   requestId?: string;
   requiresAgent?: boolean;
+  /** Extra spelling hints for this request only (e.g. spoken snippet triggers already in rawText). */
+  extraDictionaryWords?: string[];
   inferenceScope?: InferenceScope;
 }
 
 export abstract class BaseReasoningService {
   protected isProcessing = false;
 
-  protected getCustomDictionary(): string[] {
-    return getLlmDictionaryWords(getSettings(), { includeTriggers: true });
+  protected getCustomDictionary(extraWords?: readonly string[]): string[] {
+    const words = getLlmDictionaryWords(getSettings(), { includeTriggers: false });
+    if (!extraWords?.length) return words;
+    const seen = new Set(words.map(dictionaryWordKey));
+    const additions = extraWords.filter((word) => {
+      const key = dictionaryWordKey(word);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return additions.length > 0 ? [...words, ...additions] : words;
   }
 
   // Auto must remain auto here: zh-CN/zh-TW instructions make cleanup write its
@@ -72,7 +83,7 @@ export abstract class BaseReasoningService {
   protected getSystemPrompt(agentName: string | null, config: ReasoningConfig): string {
     return getCleanupSystemPrompt(
       agentName,
-      this.getCustomDictionary(),
+      this.getCustomDictionary(config.extraDictionaryWords),
       config.language ?? this.getPreferredLanguage(),
       this.getUiLanguage(),
       config.toneStyle,

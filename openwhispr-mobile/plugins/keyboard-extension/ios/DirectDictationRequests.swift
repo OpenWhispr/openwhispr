@@ -16,6 +16,28 @@ struct DirectRequestContext: Equatable {
   /// The take is a spoken instruction for the voice assistant: transcribed as spoken, with no
   /// cleanup, since the assistant reads it and nothing of it is typed.
   var isAssistantInstruction = false
+  /// Active custom style rule captured at take start, if any.
+  var styleRule: DirectStyleRule? = nil
+
+  var effectiveLanguage: String? {
+    if let styleRule {
+      return styleRule.resolvedSttLanguage(fallback: config.language)
+    }
+    return config.language
+  }
+
+  var effectiveCleanupLanguage: String? {
+    if let styleRule {
+      return styleRule.resolvedCleanupLanguage(fallback: config.cleanup.language)
+    }
+    return config.cleanup.language
+  }
+
+  var skipsCleanup: Bool { styleRule?.mode == "raw" }
+
+  var effectiveCustomStyle: String? {
+    styleRule?.normalizedCustomStyle
+  }
 }
 
 /// A request was asked for with a snapshot that has no server: a Local take.
@@ -67,15 +89,21 @@ enum DirectDictationRequests {
       ("jobId", context.jobId),
       ("clientTranscriptionId", context.jobId),
     ]
-    if let language = config.language { fields.append(("language", language)) }
+    if let language = context.effectiveLanguage { fields.append(("language", language)) }
     if !config.dictionary.prompt.isEmpty { fields.append(("prompt", config.dictionary.prompt)) }
-    guard config.cleanup.enabled, !context.isAssistantInstruction else { return fields }
+    let usesCustomStyleReason =
+      config.cleanup.toneApplies
+      && context.effectiveCustomStyle != nil
+      && config.cleanup.customStyleTemplate != nil
+    guard config.cleanup.enabled, !context.isAssistantInstruction, !context.skipsCleanup,
+      !usesCustomStyleReason
+    else { return fields }
 
     fields.append(("cleanup", "full"))
     fields.append(("cleanupEnabled", "1"))
     fields.append(("cleanupTimeoutMs", cleanupTimeoutMs))
     // Pass spoken language only; omit cleanupLocale (UI locale) so the API uses the default English base prompt.
-    if let language = config.cleanup.language {
+    if let language = context.effectiveCleanupLanguage {
       fields.append(("cleanupLanguage", language))
     }
     if !config.dictionary.personal.isEmpty {
@@ -135,10 +163,16 @@ enum DirectDictationRequests {
     if !config.dictionary.personal.isEmpty { payload["customDictionary"] = config.dictionary.personal }
     if !config.dictionary.shared.isEmpty { payload["sharedDictionary"] = config.dictionary.shared }
     // Pass spoken language only; omit locale (UI locale) so the API uses the default English base prompt.
-    if let language = config.cleanup.language {
+    if let language = context.effectiveCleanupLanguage {
       payload["language"] = language
     }
-    if let tone = appliedTone(context) { payload["tone"] = tone }
+    if config.cleanup.toneApplies, let customStyle = context.effectiveCustomStyle,
+      let template = config.cleanup.customStyleTemplate, !template.isEmpty
+    {
+      payload["customPrompt"] = "\(template)\n\n\(DirectStyleRule.formatCleanupBlock(customStyle))"
+    } else if let tone = appliedTone(context) {
+      payload["tone"] = tone
+    }
 
     var request = baseRequest(context, base: base, path: "api/reason", timeout: reasonTimeout)
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -154,9 +188,10 @@ enum DirectDictationRequests {
   static func makeTranslateRequest(_ context: DirectRequestContext, text: String) throws -> URLRequest? {
     let base = try cloudBaseURL(context)
     let translation = context.config.translation
+    let sourceLanguage = context.effectiveCleanupLanguage ?? context.effectiveLanguage
     guard translation.enabled, !translation.prompt.isEmpty,
       let target = context.translationTarget, let label = context.translationLabel,
-      !isSameLanguage(context.config.language, target)
+      !isSameLanguage(sourceLanguage, target)
     else { return nil }
     let payload: [String: Any] = [
       "text": text,
@@ -244,7 +279,16 @@ enum DirectDictationRequests {
   }
 
   private static func appliedTone(_ context: DirectRequestContext) -> String? {
-    guard context.config.cleanup.toneApplies, !context.tone.isEmpty, context.tone != "default" else { return nil }
+    guard context.config.cleanup.toneApplies, !context.skipsCleanup, context.effectiveCustomStyle == nil else {
+      return nil
+    }
+    if let rule = context.styleRule {
+      guard rule.mode == "preset", let ruleTone = rule.tone, !ruleTone.isEmpty, ruleTone != "default" else {
+        return nil
+      }
+      return ruleTone
+    }
+    guard !context.tone.isEmpty, context.tone != "default" else { return nil }
     return context.tone
   }
 

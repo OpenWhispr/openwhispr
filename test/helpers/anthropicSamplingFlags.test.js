@@ -22,6 +22,7 @@ test("models from Opus 4.7 onward do not receive temperature", () => {
     "claude-fable-5",
     "claude-opus-5-6",
     "claude-opus-5-5",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
     "claude-sonnet-5",
