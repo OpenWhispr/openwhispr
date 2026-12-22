@@ -2,7 +2,6 @@ import { clearPendingBackfill, isManagedMeetingAudioUri } from '@/lib/transcript
 import {
   eq,
   ne,
-  like,
   and,
   or,
   asc,
@@ -16,7 +15,11 @@ import {
   type SQLWrapper,
 } from 'drizzle-orm';
 import * as FileSystem from 'expo-file-system/legacy';
-import { parseRemoteTranscript, serializeSegmentsForSync } from '@/lib/notes/remoteTranscript';
+import {
+  parseRemoteTranscript,
+  recordingStartMsOf,
+  serializeSegmentsForSync,
+} from '@/lib/notes/remoteTranscript';
 import { randomUUID } from '@/lib/uuid';
 import { isFolderAwaitingUpload } from '@/lib/notes/folderUpload';
 import { LATIN_WORD_TERM, NUMBER_TERM, WHOLE_WORD_TERM } from '@/lib/chat/chatTerms';
@@ -60,6 +63,7 @@ import type {
   ChatCandidateNotes,
   ChatCandidateOptions,
   ChatNoteWindow,
+  NoteSearchResult,
   Segment,
   NewSegment,
   Speaker,
@@ -71,6 +75,7 @@ import type {
 } from '../types';
 
 type NotesDb = typeof import('@/db').db;
+type NotesTx = Parameters<Parameters<NotesDb['transaction']>[0]>[0];
 type SpeakerProfileDbEmbedding = typeof speakerProfiles.$inferInsert.embedding;
 
 export const SPEAKER_PROFILE_OWNER_ALREADY_EXISTS_CODE =
@@ -144,6 +149,18 @@ const NOTE_PUSH_ACK_FIELDS: ReadonlyArray<keyof Note> = [
 ];
 
 const pushRejectedKey = (localId: number): string => `note.pushRejected.${localId}`;
+
+// A row that stops waiting on a failed push (accepted, or given up on) starts its next wait over.
+const NO_PUSH_RETRY = { pushAttempts: 0, pushRetryAt: null } as const;
+
+// A long meeting has thousands of segments; one statement per row made saving it slow.
+const SEGMENT_INSERT_BATCH = 200;
+
+function inBatches<T>(rows: T[], size: number): T[][] {
+  const batches: T[][] = [];
+  for (let i = 0; i < rows.length; i += size) batches.push(rows.slice(i, i + size));
+  return batches;
+}
 
 // What a word starts after: whitespace, punctuation, and the brackets, quotes (an elided "l’équipe"
 // too), slashes, dashes, tags and Markdown marks that open one. A LIKE per character skims the
@@ -225,6 +242,20 @@ const wholeTermPatterns = (term: string): string[] | null => {
 
 // Escape LIKE wildcards so a term such as "50%" matches literally.
 const escapeLike = (text: string): string => text.replace(/[\\%_]/g, '\\$&');
+
+// The transcript index (notes_fts) serves a LIKE only when it has no ESCAPE clause, so the clause is
+// kept for the rare query that holds a wildcard.
+const containsText = (column: SQLWrapper, text: string): SQL => {
+  const escaped = escapeLike(text);
+  return escaped === text
+    ? sql`${column} LIKE ${`%${text}%`}`
+    : sql`${column} LIKE ${`%${escaped}%`} ESCAPE '\\'`;
+};
+
+// How much of a transcript a search result carries: enough before the match for the excerpt to
+// start on a word, and enough after it to fill the row.
+const TRANSCRIPT_EXCERPT_LEAD = 40;
+const TRANSCRIPT_EXCERPT_LENGTH = 200;
 
 const likeAny = (column: SQLWrapper, patterns: string[]): SQL =>
   sql`(${sql.join(
@@ -656,7 +687,8 @@ export class LocalNotesRepository implements NotesRepository {
   updateNote(id: number, updates: NoteUpdate): void {
     this.database
       .update(notes)
-      .set({ ...updates, pendingSync: 1, updatedAt: sql`datetime('now')` })
+      // An edit is sent with the next sync, not held back by the wait an earlier failure set.
+      .set({ ...updates, pendingSync: 1, pushRetryAt: null, updatedAt: sql`datetime('now')` })
       .where(eq(notes.id, id))
       .run();
   }
@@ -675,7 +707,10 @@ export class LocalNotesRepository implements NotesRepository {
       // What the recording still owed the transcript goes with it.
       clearPendingBackfill(id).catch(() => {});
     }
-    this.database.delete(transcriptSegments).where(eq(transcriptSegments.noteId, id)).run();
+    this.database.transaction((tx) => {
+      tx.delete(transcriptSegments).where(eq(transcriptSegments.noteId, id)).run();
+      this.indexTranscript(tx, id);
+    });
     this.database.delete(speakers).where(eq(speakers.noteId, id)).run();
   }
 
@@ -737,14 +772,66 @@ export class LocalNotesRepository implements NotesRepository {
       .run();
   }
 
-  searchNotes(query: string, folderId?: number): Note[] {
-    const pattern = `%${query}%`;
-    const textMatch = or(like(notes.title, pattern), like(notes.content, pattern));
+  searchNotes(query: string, folderId?: number): NoteSearchResult[] {
+    const inTranscript = containsText(sql`transcript_text`, query);
+    const textMatch = or(
+      containsText(notes.title, query),
+      containsText(notes.content, query),
+      containsText(notes.enhancedContent, query),
+      sql`${notes.id} IN (SELECT rowid FROM notes_fts WHERE ${inTranscript})`,
+    );
     const notDeleted = isNull(notes.deletedAt);
     const condition = folderId
       ? and(textMatch, eq(notes.folderId, folderId), notDeleted)
       : and(textMatch, notDeleted);
-    return this.database.select().from(notes).where(condition).orderBy(desc(notes.updatedAt)).all();
+    // lower() and LIKE both fold ASCII case only, so instr finds what the LIKE matched.
+    const transcriptExcerpt = sql<string | null>`(
+      SELECT substr(
+        transcript_text,
+        max(instr(lower(transcript_text), lower(${query})) - ${TRANSCRIPT_EXCERPT_LEAD}, 1),
+        ${TRANSCRIPT_EXCERPT_LENGTH}
+      )
+      FROM notes_fts WHERE rowid = ${notes.id} AND ${inTranscript}
+    )`;
+    return this.database
+      .select({ note: notes, transcriptExcerpt })
+      .from(notes)
+      .where(condition)
+      .orderBy(desc(notes.updatedAt))
+      .all();
+  }
+
+  // notes_fts holds each note's transcript as one text, which a search reads instead of every
+  // segment row. It is rebuilt whole: FTS5 cannot change part of a row.
+  private indexTranscript(tx: NotesTx, noteId: number): void {
+    tx.run(sql`DELETE FROM notes_fts WHERE rowid = ${noteId}`);
+    tx.run(sql`
+      INSERT INTO notes_fts (rowid, transcript_text)
+      SELECT ${noteId}, group_concat(text, char(10) ORDER BY sort_order, start_ms)
+      FROM transcript_segments
+      WHERE note_id = ${noteId} AND deleted_at IS NULL
+      HAVING count(*) > 0
+    `);
+  }
+
+  indexTranscriptsForSearch(limit: number): number {
+    return this.database.transaction((tx) => {
+      const unindexed = tx
+        .selectDistinct({ noteId: transcriptSegments.noteId })
+        .from(transcriptSegments)
+        .innerJoin(notes, eq(notes.id, transcriptSegments.noteId))
+        .where(
+          and(
+            isNull(transcriptSegments.deletedAt),
+            isNull(notes.deletedAt),
+            sql`${transcriptSegments.noteId} NOT IN (SELECT rowid FROM notes_fts)`,
+          ),
+        )
+        .limit(limit)
+        .all();
+      for (const { noteId } of unindexed) this.indexTranscript(tx, noteId);
+      return unindexed.length;
+    });
   }
 
   getChatCandidateNotes(terms: string[], options: ChatCandidateOptions): ChatCandidateNotes {
@@ -1423,8 +1510,15 @@ export class LocalNotesRepository implements NotesRepository {
       .update(notes)
       .set(
         unchanged
-          ? { remoteId, pendingSync: 0, updatedAt: serverUpdatedAt, cloudUpdatedAt, ...createdAt }
-          : { remoteId, cloudUpdatedAt, ...createdAt },
+          ? {
+              remoteId,
+              pendingSync: 0,
+              updatedAt: serverUpdatedAt,
+              cloudUpdatedAt,
+              ...createdAt,
+              ...NO_PUSH_RETRY,
+            }
+          : { remoteId, cloudUpdatedAt, ...createdAt, ...NO_PUSH_RETRY },
       )
       .where(eq(notes.id, pushed.id))
       .run();
@@ -1440,8 +1534,27 @@ export class LocalNotesRepository implements NotesRepository {
         .values({ key: pushRejectedKey(localId), value: '1' })
         .onConflictDoUpdate({ target: syncState.key, set: { value: '1' } })
         .run();
-      tx.update(notes).set({ pendingSync: 0 }).where(eq(notes.id, localId)).run();
+      tx.update(notes)
+        .set({ pendingSync: 0, ...NO_PUSH_RETRY })
+        .where(eq(notes.id, localId))
+        .run();
     });
+  }
+
+  recordNotePushFailure(localId: number, retryAt: string): void {
+    this.database
+      .update(notes)
+      .set({ pushAttempts: sql`${notes.pushAttempts} + 1`, pushRetryAt: retryAt })
+      .where(eq(notes.id, localId))
+      .run();
+  }
+
+  clearNotePushRetryTimes(): void {
+    this.database
+      .update(notes)
+      .set({ pushRetryAt: null })
+      .where(isNotNull(notes.pushRetryAt))
+      .run();
   }
 
   dropNotePushAttempt(localId: number): void {
@@ -1456,7 +1569,7 @@ export class LocalNotesRepository implements NotesRepository {
         .onConflictDoUpdate({ target: syncState.key, set: { value: '1' } })
         .run();
       tx.update(notes)
-        .set({ pendingSync: 0, cloudUpdatedAt: null })
+        .set({ pendingSync: 0, cloudUpdatedAt: null, ...NO_PUSH_RETRY })
         .where(eq(notes.id, localId))
         .run();
     });
@@ -1653,6 +1766,7 @@ export class LocalNotesRepository implements NotesRepository {
         ownerUserId: null,
         updatedByUserId: null,
         pendingSync: 1,
+        ...NO_PUSH_RETRY,
       })
       .run();
     for (const table of [folders, transcriptSegments, speakers, dictionaryEntries, snippets]) {
@@ -1676,7 +1790,10 @@ export class LocalNotesRepository implements NotesRepository {
         clearPendingBackfill(row.id).catch(() => {});
       }
     }
-    this.database.delete(transcriptSegments).run();
+    this.database.transaction((tx) => {
+      tx.delete(transcriptSegments).run();
+      tx.run(sql`DELETE FROM notes_fts`);
+    });
     this.database.delete(speakers).run();
     this.database.delete(speakerProfiles).run();
     // Deleting notes/folders wholesale also drops every per-note conflict
@@ -1711,11 +1828,16 @@ export class LocalNotesRepository implements NotesRepository {
   replaceSegments(noteId: number, segments: NewSegment[]): void {
     this.database.transaction((tx) => {
       tx.delete(transcriptSegments).where(eq(transcriptSegments.noteId, noteId)).run();
-      segments.forEach((seg, index) => {
-        tx.insert(transcriptSegments)
-          .values({ ...seg, noteId, sortOrder: seg.sortOrder ?? index, pendingSync: 1 })
-          .run();
-      });
+      const rows = segments.map((seg, index) => ({
+        ...seg,
+        noteId,
+        sortOrder: seg.sortOrder ?? index,
+        pendingSync: 1,
+      }));
+      for (const batch of inBatches(rows, SEGMENT_INSERT_BATCH)) {
+        tx.insert(transcriptSegments).values(batch).run();
+      }
+      this.indexTranscript(tx, noteId);
     });
     this.markNoteTranscriptDirty(noteId);
   }
@@ -1726,11 +1848,19 @@ export class LocalNotesRepository implements NotesRepository {
   // replaceSegments does that.
   appendSegments(noteId: number, segments: NewSegment[]): void {
     this.database.transaction((tx) => {
-      segments.forEach((seg, index) => {
-        tx.insert(transcriptSegments)
-          .values({ ...seg, noteId, sortOrder: seg.sortOrder ?? index, pendingSync: 0 })
-          .run();
-      });
+      const rows = segments.map((seg, index) => ({
+        ...seg,
+        noteId,
+        sortOrder: seg.sortOrder ?? index,
+        pendingSync: 0,
+      }));
+      for (const batch of inBatches(rows, SEGMENT_INSERT_BATCH)) {
+        tx.insert(transcriptSegments).values(batch).run();
+      }
+      // Rebuilding the index on every live line would cost more the longer the meeting runs.
+      // Dropping the row marks the note unindexed: the replaceSegments that ends the meeting
+      // indexes it, or the launch backfill does after a kill.
+      tx.run(sql`DELETE FROM notes_fts WHERE rowid = ${noteId}`);
     });
   }
 
@@ -1786,11 +1916,16 @@ export class LocalNotesRepository implements NotesRepository {
             })
             .run();
         });
-        parsed.segments.forEach((segment, index) => {
-          tx.insert(transcriptSegments)
-            .values({ ...segment, noteId, sortOrder: segment.sortOrder ?? index, pendingSync: 0 })
-            .run();
-        });
+        const rows = parsed.segments.map((segment, index) => ({
+          ...segment,
+          noteId,
+          sortOrder: segment.sortOrder ?? index,
+          pendingSync: 0,
+        }));
+        for (const batch of inBatches(rows, SEGMENT_INSERT_BATCH)) {
+          tx.insert(transcriptSegments).values(batch).run();
+        }
+        this.indexTranscript(tx, noteId);
       }
       tx.update(notes).set({ transcript: raw }).where(eq(notes.id, noteId)).run();
     });
@@ -1829,10 +1964,12 @@ export class LocalNotesRepository implements NotesRepository {
     // transcript. IDs alone are insufficient (a speaker rename keeps its ID),
     // so only acknowledge the snapshot when the current wire representation is
     // still identical. Otherwise keep the parent queued for the next sync.
+    const note = this.getNoteById(noteId);
     const currentRaw = serializeSegmentsForSync(
       this.getSegments(noteId),
       this.getSpeakers(noteId),
-      this.getNoteById(noteId)?.transcript,
+      note?.transcript,
+      note ? recordingStartMsOf(note) : null,
     );
     if (currentRaw !== raw) {
       this.markNoteTranscriptDirty(noteId);

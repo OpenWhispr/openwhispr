@@ -4,6 +4,7 @@ import {
   groupSearchResults,
   highlightParts,
   searchExcerpt,
+  searchMatch,
 } from '../noteSearch';
 
 const note = (id: number, updatedAt: string, noteType = 'personal'): Note =>
@@ -55,4 +56,37 @@ it('marks every match whatever its case', () => {
     { text: 'roadmap', match: true },
   ]);
   expect(highlightParts('Nothing here', '')).toEqual([{ text: 'Nothing here', match: false }]);
+});
+
+describe('searchMatch', () => {
+  const meeting = (fields: Partial<Note>): Note =>
+    ({ id: 1, title: 'Sync', content: '', enhancedContent: null, ...fields }) as Note;
+  const transcript =
+    'to the offsite.\nThen Priya raised the Zanzibar contract and nobody objected.';
+
+  it('takes the excerpt from the note’s own text first, then its summary, then its transcript', () => {
+    const all = meeting({ content: 'Zanzibar notes', enhancedContent: 'Zanzibar summary' });
+    expect(searchMatch(all, transcript, 'zanzibar')).toEqual({
+      source: 'notes',
+      excerpt: 'Zanzibar notes',
+    });
+    expect(
+      searchMatch(meeting({ enhancedContent: 'Zanzibar summary' }), transcript, 'zanzibar'),
+    ).toEqual({ source: 'enhanced', excerpt: 'Zanzibar summary' });
+    const fromTranscript = searchMatch(
+      meeting({ content: 'Other things' }),
+      transcript,
+      'Zanzibar ',
+    );
+    expect(fromTranscript.source).toBe('transcript');
+    expect(fromTranscript.excerpt).toContain('Then Priya raised the Zanzibar contract');
+    expect(fromTranscript.excerpt).not.toContain('\n');
+  });
+
+  it('has no source for a match in the title alone, and shows the start of the note', () => {
+    expect(searchMatch(meeting({ content: 'Short body' }), null, 'sync')).toEqual({
+      source: null,
+      excerpt: 'Short body',
+    });
+  });
 });

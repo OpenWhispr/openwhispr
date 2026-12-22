@@ -285,6 +285,15 @@ export function MeetingSessionProvider({
     setNoteId(note.id);
     existingNoteRef.current = input.noteId != null;
     meetingStartedAtRef.current = Date.now();
+    // The transcript's offsets count from here; sync turns them into the times other devices
+    // show. Without it they count from the note's creation, so a failed write doesn't stop the start.
+    try {
+      notesRepository.updateNoteMeta(note.id, { recordingStartedAt: meetingStartedAtRef.current });
+    } catch (error) {
+      Sentry.captureException(error, {
+        tags: { feature: 'meeting-session', operation: 'stamp_recording_start' },
+      });
+    }
     expectedSpeakerCountRef.current = input.expectedSpeakerCount;
     accountFenceRef.current = captureMeetingAccount();
     generationRef.current += 1;
