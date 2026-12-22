@@ -103,6 +103,9 @@ interface ToolExecutionResult {
   isError?: boolean;
 }
 
+const NON_ANTHROPIC_BEDROCK_MODEL =
+  /^(?:(?:us|eu|apac|global)\.)?(?:amazon|cohere|deepseek|meta|mistral|openai|qwen)\./;
+
 const BYOK_STREAM_PROVIDERS = [
   "openai",
   "groq",
@@ -1365,10 +1368,11 @@ class ReasoningService extends BaseReasoningService {
             Object.entries(tools).map(([name, tool]) => [name, { ...tool, execute: undefined }])
           )
         : undefined;
-      // Claude signs its thinking over everything before it and answers 400 once any
-      // of that changes, so its turns keep every passage. At 500 characters each,
-      // even a turn's worth is small for these models.
-      const keepsHistory = provider === "anthropic" || provider === "bedrock";
+      // Signed thinking requires an unchanged prefix. Keep all passages when a
+      // Bedrock profile could route to Anthropic, including opaque profile IDs.
+      const keepTranscriptHistory =
+        provider === "anthropic" ||
+        (provider === "bedrock" && !NON_ANTHROPIC_BEDROCK_MODEL.test(model));
       const imagesShownAt: number[] = [];
       const run = (prompt: import("ai").ModelMessage[], maxSteps: number, answer: boolean) =>
         streamText({
@@ -1379,7 +1383,7 @@ class ReasoningService extends BaseReasoningService {
           stopWhen: stepCountIs(maxSteps),
           prepareStep: ({ messages }) => ({
             messages: withStepImages(
-              keepsHistory ? messages : compactTranscriptHistory(messages),
+              keepTranscriptHistory ? messages : compactTranscriptHistory(messages),
               config.stepImages,
               imagesShownAt
             ),
