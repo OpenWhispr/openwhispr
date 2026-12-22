@@ -82,6 +82,8 @@ struct DirectDependencies {
   var scheduler: DirectScheduler
   var store: DirectDictationStore
   var readConfigJSON: () -> String?
+  /// The user's calendar for the assistant's own requests; nil while the app withholds it.
+  var readAssistantContextJSON: () -> String? = { nil }
   /// The shared session's cookie, only when it belongs to this account.
   var readCookie: (_ userId: String) -> String?
   var readTone: () -> String
@@ -194,6 +196,9 @@ final class DirectDictation {
     let owner: AssistantOwner
     var selectedText: String? = nil
     var customStyle: String? = nil
+    /// The calendar block the session started with. Later versions are written from the same
+    /// one, for as long as the app still lets the assistant read the calendar.
+    var userContext: String? = nil
     var messages: [DirectAssistantMessage]
     var versions: [String]
     var lastActivityAtMs: Int64
@@ -1524,7 +1529,8 @@ final class DirectDictation {
     }
     if assistantNeedsSignIn { return .signInAgain }
     guard job == nil, generation == nil, let (config, cookie, assistant) = assistContext(forCapture: false) else { return .tryAgain }
-    guard let session = liveSession(sessionId, owner: AssistantOwner(config, cookie)) else { return .sessionExpired }
+    guard let session = withoutWithdrawnContext(liveSession(sessionId, owner: AssistantOwner(config, cookie)))
+    else { return .sessionExpired }
     pendingAssistantFailure = nil
     deps.capture.cancelPrewarm()
     let context = DirectRequestContext(
@@ -1536,7 +1542,7 @@ final class DirectDictation {
       session: session, userMessage: .user(DirectAssistantRequests.regenerateInstruction),
       systemPrompt: DirectAssistantRequests.systemPrompt(
         assistant, tone: nil, customStyle: session.customStyle,
-        field: DirectAssistantField(selectedText: session.selectedText)
+        field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext
       ),
       context: context
     )
@@ -1572,6 +1578,14 @@ final class DirectDictation {
     return session
   }
 
+  /// The session without its calendar block once the app has withdrawn the calendar, and for
+  /// good: forgotten at once, as the app does, so a request that fails doesn't bring it back.
+  private func withoutWithdrawnContext(_ session: AssistantSession?) -> AssistantSession? {
+    guard session?.userContext != nil, deps.readAssistantContextJSON() == nil else { return session }
+    assistantSession?.userContext = nil
+    return assistantSession
+  }
+
   /// The instruction was transcribed. Its audio and record go now: it is not a dictation, so it
   /// never reaches History, whatever the assistant answers.
   private func instructed(_ text: String, by current: Job) {
@@ -1598,7 +1612,7 @@ final class DirectDictation {
     let assistantCustomStyle = context.styleRule?.normalizedCustomStyle
     let owner = AssistantOwner(context.config, context.cookie)
     if let sessionId = take.followUpOf {
-      guard var session = liveSession(sessionId, owner: owner) else {
+      guard var session = withoutWithdrawnContext(liveSession(sessionId, owner: owner)) else {
         rememberHiddenAssistantFailure(.sessionExpired, context: context)
         state = .failed(.sessionExpired)
         return
@@ -1609,7 +1623,7 @@ final class DirectDictation {
         session: session, userMessage: .user(DirectAssistantRequests.followUpInstruction(instruction)),
         systemPrompt: DirectAssistantRequests.systemPrompt(
           assistant, tone: assistantTone, customStyle: assistantCustomStyle,
-          field: DirectAssistantField(selectedText: session.selectedText)
+          field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext
         ),
         context: context
       )
@@ -1618,13 +1632,18 @@ final class DirectDictation {
     let session = AssistantSession(
       sessionId: deps.makeJobId(), owner: owner, selectedText: take.field.selectedText,
       customStyle: assistantCustomStyle,
+      userContext: DirectAssistantRequests.userContext(
+        DirectAssistantContext.decode(deps.readAssistantContextJSON()), userId: context.config.userId,
+        instruction: instruction, field: take.field, nowMs: deps.store.now()
+      ),
       messages: [], versions: [],
       lastActivityAtMs: deps.store.now()
     )
     generate(
       session: session, userMessage: .user(instruction),
       systemPrompt: DirectAssistantRequests.systemPrompt(
-        assistant, tone: assistantTone, customStyle: assistantCustomStyle, field: take.field
+        assistant, tone: assistantTone, customStyle: assistantCustomStyle, field: take.field,
+        userContext: session.userContext
       ),
       context: context
     )

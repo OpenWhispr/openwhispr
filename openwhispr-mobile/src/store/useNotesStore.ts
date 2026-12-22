@@ -1169,7 +1169,9 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   setSearchQuery: (query) => {
     const { activeFolderId } = get();
     if (query.trim()) {
-      const notes = notesRepository.searchNotes(query, activeFolderId ?? undefined);
+      const notes = notesRepository
+        .searchNotes(query, activeFolderId ?? undefined)
+        .map((result) => result.note);
       set({ searchQuery: query, isSearching: true, notes });
     } else {
       set({ searchQuery: '', isSearching: false });

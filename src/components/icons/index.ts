@@ -32,6 +32,7 @@ export {
   Minimize,
   Office,
   Palette,
+  Phone,
   Quote,
   RubyText,
   SelectRegion,

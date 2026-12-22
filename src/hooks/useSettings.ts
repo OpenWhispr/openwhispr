@@ -282,7 +282,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       state.chineseScriptPreference,
       state.englishVariantPreference
     );
-    const dictionaryWords = getLlmDictionaryWords(state, { includeTriggers: true });
+    const dictionaryWords = getLlmDictionaryWords(state, { includeTriggers: false });
     const uiLanguage = state.uiLanguage || "en";
     const profile = getCleanupPromptProfile(localServerPrefs.cleanupModel, {
       inferenceScope: "dictationCleanup",

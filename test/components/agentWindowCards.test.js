@@ -53,7 +53,43 @@ const MOCKS = {
         newChat() { globalThis.__chat.newChats += 1; },
         fork: async () => null,
         regenerate() {},
+        settled: async () => {},
+        sendJoined: async (text, options) => {
+          globalThis.__chat.sentOptions.push(options);
+          globalThis.__chat.sent.push(text);
+          return true;
+        },
       };
+    }
+  `,
+  // A call that starts at once: the test speaks its turns through onUserTurn.
+  "/useVoiceCall": `
+    import { useSyncExternalStore } from "react";
+    const listeners = new Set();
+    let session = "off";
+    const set = (next) => { session = next; listeners.forEach((listener) => listener()); };
+    let failure = null;
+    globalThis.__call = { starts: 0 };
+    const call = {
+      readLevel: () => 0,
+      start: async () => {
+        globalThis.__call.starts += 1;
+        // failWith: the call can't start, and its setup card says why.
+        failure = globalThis.__call.failWith ?? null;
+        set(failure ? "off" : "active");
+        return !failure;
+      },
+      end: async () => set("off"),
+      stopReply() {}, stopSpeech() {}, announce() {}, setMicMuted() {}, setInputHeld() {},
+      clearFailure() { failure = null; },
+    };
+    export function useVoiceCall(options) {
+      globalThis.__call.options = options;
+      const current = useSyncExternalStore(
+        (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+        () => session
+      );
+      return { ...call, session: current, micMuted: false, speaking: false, failure, harnessAvailable: false };
     }
   `,
   "/useAgentVoice": `
@@ -1734,6 +1770,96 @@ test("Esc on an idle window starts a new chat; over a running reply it only stop
   assert.equal(globalThis.__chat.newChats, 1);
 });
 
+test("in a call, Esc stops a running turn the call isn't speaking (a Regenerate)", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await view.chat({ messages: [user, finished] });
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.chat({ busy: true, messages: [user, reply([], "Here is")] });
+
+  await React.act(async () =>
+    view.happyWindow.document.dispatchEvent(
+      new view.happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+    )
+  );
+  assert.equal(globalThis.__chat.cancels, 1);
+  assert.ok(view.button("End call"), "the call goes on");
+  await view.waitForLayout("modal");
+  assert.ok(!view.main.layouts.at(-1).call, "a call in the modal isn't resized as one");
+});
+
+test("in a call, Esc while a card sends stops only speech: the send's turn goes on", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await view.chat({ messages: [user, finished] });
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.chat({ busy: true, messages: [user, reply([slackCall], "Posting it.")] });
+  await view.askApproval("c5");
+  await sendCard(view, "c5");
+
+  await React.act(async () =>
+    view.happyWindow.document.dispatchEvent(
+      new view.happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+    )
+  );
+  assert.equal(globalThis.__chat.cancels, 0, "its outcome is still told");
+  assert.ok(view.button("End call"), "the call goes on");
+  await view.waitForLayout("modal");
+});
+
+test("in a call, Esc in a waiting card's field stops its turn, as the card has no Cancel", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await view.chat({ messages: [user, finished] });
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.chat({ busy: true, messages: [user, reply([slackCall], "Posting it.")] });
+  await view.askApproval("c5");
+
+  await React.act(async () =>
+    view.host
+      .querySelector("[data-approval-card] textarea")
+      .dispatchEvent(
+        new view.happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      )
+  );
+  assert.equal(globalThis.__chat.cancels, 1);
+  assert.ok(view.button("End call"), "the call goes on");
+});
+
+test("a call's transcript shrinks into its pill before the compact pill takes its place", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await view.chat({ messages: [user, finished] });
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.waitForLayout("modal");
+  const modal = () => view.host.querySelector(".agent-modal");
+  const headerMinimize = view.host.querySelector(
+    '.agent-modal header button[aria-label="Minimize"]'
+  );
+
+  await React.act(async () => headerMinimize.click());
+  assert.equal(modal()?.dataset.callPanel, "leaving", "the panel shrinks first");
+  assert.match(
+    modal().style.getPropertyValue("--call-pill-inset"),
+    /^-?[\d.]+px -?[\d.]+px -?[\d.]+px -?[\d.]+px$/,
+    "into the pill's box"
+  );
+  assert.equal(view.layout(), "modal", "while the window still holds it");
+  assert.equal(
+    view.host.querySelector(".agent-window-content").dataset.instant,
+    "true",
+    "and the pill will show again at once"
+  );
+
+  await view.wait(400);
+  assert.equal(modal(), null, "then the window goes back to the call's compact pill");
+  assert.ok(view.host.querySelector("[data-voice-pill]"));
+});
+
 test("Esc over selected text clears the selection and keeps the chat", async (t) => {
   const view = await mountWindow(t);
   await React.act(async () => view.main.handlers.open({ layout: "modal" }));
@@ -1995,6 +2121,367 @@ test("an answer the field refused stays in the window", async (t) => {
   assert.equal(streamedIn, "pill");
   assert.equal(modal(), true, "the modal opens to show it");
   assert.equal(globalThis.__chat.newChats, 0);
+});
+
+// A spoken turn of a call started from the typing layout.
+async function callTurn(view, text, turn = {}) {
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await React.act(async () => view.button("Start Voice Agent").click());
+  const ended = [];
+  await React.act(async () => globalThis.__call.options.onSpeechStart());
+  await React.act(async () =>
+    globalThis.__call.options.onUserTurn({
+      text,
+      speech: { onEnd: (outcome) => ended.push(outcome) },
+      replyLanguage: null,
+      dryRunWrites: false,
+      joinedRequest: null,
+      isCurrent: () => true,
+      heard: Promise.resolve(true),
+      ...turn,
+    })
+  );
+  return ended;
+}
+
+test("Call stays off while a turn waits on a card that a take may answer", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.chat({
+    busy: true,
+    messages: [
+      { id: "u1", role: "user", content: "Plan it", isStreaming: false },
+      reply([askUser]),
+    ],
+  });
+  await view.ask("c1", TEXT_QUESTION);
+  await view.settle();
+
+  assert.equal(view.button("Start Voice Agent").disabled, true, "the turn wasn't sent for speech");
+});
+
+test("a call's words for a question the card moved past ask the one on screen again", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.chat({
+    busy: true,
+    messages: [
+      { id: "u1", role: "user", content: "Plan it", isStreaming: false },
+      reply([askUser]),
+    ],
+  });
+  const questions = [
+    ...TEXT_QUESTION.questions,
+    { id: "owner", kind: "text", prompt: "Who owns it?" },
+  ];
+  await view.ask("c1", { kind: "questions", questions });
+  await view.settle();
+  const store = await view.vite.ssrLoadModule("/stores/agentInteractionStore.ts");
+  const [key] = Object.keys(store.useAgentInteractionStore.getState().entries);
+  const draft = () => store.useAgentInteractionStore.getState().entries[key].draft;
+  const { options } = globalThis.__call;
+
+  await React.act(async () => options.onSpeechStart());
+  // The user moves the card on while still speaking.
+  await React.act(async () => store.goToQuestion(key, 1));
+  let taken;
+  await React.act(async () => {
+    taken = options.answersCard("Friday");
+  });
+  await view.settle();
+  assert.equal(taken, true, "the words never become a request of their own");
+  assert.deepEqual(draft(), {}, "the next question doesn't take them");
+  assert.match(view.host.textContent, /Answer this question again/);
+
+  await React.act(async () => options.onSpeechStart());
+  await React.act(async () => options.answersCard("Sam"));
+  assert.deepEqual(draft(), { owner: "Sam" });
+});
+
+test("a call's answers spoken back to back answer a question stack in turn", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.chat({
+    busy: true,
+    messages: [
+      { id: "u1", role: "user", content: "Plan it", isStreaming: false },
+      reply([askUser]),
+    ],
+  });
+  const results = await view.ask("c1", {
+    kind: "questions",
+    questions: [...TEXT_QUESTION.questions, { id: "owner", kind: "text", prompt: "Who owns it?" }],
+  });
+  await view.settle();
+  const { options } = globalThis.__call;
+
+  // "Friday." [pause] "Sam.": the second began before the first was heard.
+  await React.act(async () => options.onSpeechStart());
+  await React.act(async () => options.onSpeechStart());
+  await React.act(async () => options.answersCard("Friday"));
+  await React.act(async () => options.answersCard("Sam"));
+  await view.settle();
+
+  assert.doesNotMatch(view.host.textContent, /Answer this question again/);
+  assert.deepEqual(results, [
+    { status: "answered", answers: { deadline: "Friday", owner: "Sam" } },
+  ]);
+});
+
+test("a call types an answer into the field the user is in as they speak, and stays in its pill", async (t) => {
+  const view = await mountWindow(t);
+  const probes = [];
+  const pastes = [];
+  let finishPaste;
+  let hides = 0;
+  Object.assign(view.happyWindow.electronAPI, {
+    captureSelectedText: async (options) => {
+      probes.push(options);
+      return { status: "editable", sessionId: "caret-1" };
+    },
+    pasteAtCapturedTarget: (...args) => {
+      pastes.push(args);
+      return new Promise((resolve) => {
+        finishPaste = () => resolve({ success: true });
+      });
+    },
+    cancelSelectionEdit: async () => {},
+    agentWindowHide: async () => {
+      hides += 1;
+      return true;
+    },
+  });
+  await callTurn(view, "Write a thank-you note to my team");
+  const options = globalThis.__chat.sentOptions[0];
+
+  assert.deepEqual(probes, [{ probeEditable: true, refreshTarget: true }]);
+  assert.equal(view.main.requestsStarted, 1, "its Slack posts go where it was spoken over");
+  assert.equal(options.plainTextResponse, true);
+  assert.ok(options.voice, "the reply is still spoken");
+  let completed = false;
+  await React.act(async () => {
+    void Promise.resolve(
+      options.onComplete({ assistantId: "a1", content: "**Thanks**, team!", onlyRead: true })
+    ).then(() => {
+      completed = true;
+    });
+  });
+  await view.settle();
+  assert.deepEqual(pastes, [["caret-1", "Thanks, team!"]]);
+  assert.ok(completed, "the turn ends, and its last sentence is spoken, while the answer is typed");
+  await React.act(async () => finishPaste());
+  await view.settle();
+  assert.equal(hides, 0, "the call goes on");
+  assert.ok(view.button("End call"), "in its pill");
+});
+
+test("a call turn spoken with no writable field in front is answered as before", async (t) => {
+  const view = await mountWindow(t);
+  const released = [];
+  Object.assign(view.happyWindow.electronAPI, {
+    captureSelectedText: async () => ({ status: "selected", sessionId: "selection-1", text: "Hi" }),
+    cancelSelectionEdit: async (sessionId) => released.push(sessionId),
+  });
+  await callTurn(view, "What's on my calendar?");
+  const options = globalThis.__chat.sentOptions[0];
+
+  assert.deepEqual(released, ["selection-1"], "a selection there is left alone");
+  assert.equal(options.plainTextResponse, undefined);
+  assert.equal(options.onComplete, undefined);
+});
+
+test("a call types its answer only once its reply is heard", async (t) => {
+  const view = await mountWindow(t);
+  const pastes = [];
+  Object.assign(view.happyWindow.electronAPI, {
+    captureSelectedText: async () => ({ status: "editable", sessionId: "caret-1" }),
+    pasteAtCapturedTarget: async (...args) => {
+      pastes.push(args);
+      return { success: true };
+    },
+    cancelSelectionEdit: async () => {},
+  });
+  let hear;
+  await callTurn(view, "Write a thank-you note", {
+    heard: new Promise((resolve) => {
+      hear = resolve;
+    }),
+  });
+  const { onComplete } = globalThis.__chat.sentOptions[0];
+  await React.act(async () =>
+    onComplete({ assistantId: "a1", content: "Thanks!", onlyRead: true })
+  );
+  await view.settle();
+  assert.deepEqual(pastes, [], "held for the user's speech, the request may yet go on");
+  await React.act(async () => hear(true));
+  await view.settle();
+  assert.deepEqual(pastes, [["caret-1", "Thanks!"]]);
+});
+
+test("a call whose synthesis produces no audio never pastes into the focused field", async (t) => {
+  const view = await mountWindow(t);
+  const pastes = [];
+  const cancelled = [];
+  Object.assign(view.happyWindow.electronAPI, {
+    captureSelectedText: async () => ({ status: "editable", sessionId: "caret-silent" }),
+    pasteAtCapturedTarget: async (...args) => {
+      pastes.push(args);
+      return { success: true };
+    },
+    cancelSelectionEdit: async (id) => {
+      cancelled.push(id);
+    },
+  });
+  let hear;
+  await callTurn(view, "Write a thank-you note", {
+    heard: new Promise((resolve) => {
+      hear = resolve;
+    }),
+  });
+  const { onComplete } = globalThis.__chat.sentOptions[0];
+  await React.act(async () =>
+    onComplete({ assistantId: "a1", content: "Thanks!", onlyRead: true })
+  );
+  await React.act(async () => hear(false));
+  await view.settle();
+  assert.deepEqual(pastes, []);
+  assert.ok(cancelled.includes("caret-silent"));
+});
+
+for (const [kind, joinedRequest] of [
+  ["a pause cut short", "Write a thank-you note to my team"],
+  ["talked over after a tool call", null],
+]) {
+  test(`a request ${kind} reads the field again when the turn before took the read`, async (t) => {
+    const view = await mountWindow(t);
+    const probes = [];
+    Object.assign(view.happyWindow.electronAPI, {
+      captureSelectedText: async (options) => {
+        probes.push(options);
+        return { status: "editable", sessionId: `caret-${probes.length}` };
+      },
+      cancelSelectionEdit: async () => {},
+    });
+    await callTurn(view, "Write a thank-you note");
+    await React.act(async () =>
+      globalThis.__call.options.onUserTurn({
+        text: "to my team",
+        speech: { onEnd() {} },
+        replyLanguage: null,
+        dryRunWrites: false,
+        joinedRequest,
+        isCurrent: () => true,
+        heard: Promise.resolve(true),
+      })
+    );
+    await view.settle();
+
+    assert.equal(probes.length, 2);
+    assert.equal(globalThis.__chat.sent[1], joinedRequest ?? "to my team");
+    assert.equal(globalThis.__chat.sentOptions[1].plainTextResponse, true);
+  });
+}
+
+test("a call started from the agent pill grows its pill out of that one, then settles", async (t) => {
+  const view = await mountWindow(t, { platform: "darwin" });
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await view.settle();
+  // happy-dom lays nothing out: the agent pill's width as a real window measures it.
+  const agentPill = view.button("Start Voice Agent").closest(".rounded-full.border");
+  agentPill.getBoundingClientRect = () => ({ width: 181, height: 40 });
+  await React.act(async () => view.button("Start Voice Agent").click());
+  const pill = () => view.host.querySelector("[data-voice-pill]");
+  assert.equal(pill().dataset.callEnter, "", "it grows out of the agent pill");
+  assert.equal(pill().style.getPropertyValue("--call-enter-from"), "181px");
+  assert.equal(
+    pill().style.getPropertyValue("--call-enter-drop"),
+    "12px",
+    "from its place, in the transcript's window"
+  );
+  assert.equal(
+    view.host.querySelector(".agent-window-content").dataset.instant,
+    "true",
+    "in place of the usual fade"
+  );
+  // Settings above the pill get a window of their own, with no room below the pill.
+  await React.act(async () => view.button("Settings").click());
+  assert.equal(pill().style.getPropertyValue("--call-enter-drop"), "0px", "so it grows in place");
+  await view.waitForLayout("standalone");
+  await view.settle();
+  assert.equal(pill().dataset.callEnter, undefined, "and is done once it has grown");
+});
+
+test("Call on a take still listening drops it and starts once the take lets go of the microphone", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await React.act(async () => globalThis.__voice.set("recording"));
+  await React.act(async () => view.button("Start Voice Agent").click());
+
+  assert.equal(globalThis.__voice.cancels, 1);
+  assert.equal(globalThis.__call.starts, 0, "the take still holds the microphone");
+  await React.act(async () => globalThis.__voice.set("idle"));
+  await view.settle();
+  assert.equal(globalThis.__call.starts, 1);
+  assert.ok(view.button("End call"));
+  assert.deepEqual(globalThis.__chat.sent, [], "what the take heard is never sent");
+
+  // The press no longer owns the window: Esc on a later take only drops it.
+  await React.act(async () => view.button("End call").click());
+  await React.act(async () => view.button("Speak").click());
+  await React.act(async () => globalThis.__voice.set("recording"));
+  await React.act(async () =>
+    view.happyWindow.document.dispatchEvent(
+      new view.happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+    )
+  );
+  await view.settle();
+  assert.equal(globalThis.__chat.newChats, 0, "the chat stays");
+});
+
+// A call whose setup card says why it couldn't start (its voice models are missing).
+async function callThatCouldNotStart(t) {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await view.settle();
+  globalThis.__call.failWith = { ready: false, reason: "voice-models-missing", missingBytes: 1e8 };
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  assert.match(view.host.textContent, /Download/);
+  globalThis.__voice.events.length = 0;
+  return view;
+}
+
+test("a hotkey press over a call that couldn't start starts a take", async (t) => {
+  const view = await callThatCouldNotStart(t);
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await view.settle();
+
+  assert.ok(globalThis.__voice.events.includes("start"));
+  assert.doesNotMatch(view.host.textContent, /Download/, "its setup card is gone");
+});
+
+test("a wake-word command over a call that couldn't start shows its reply", async (t) => {
+  const view = await callThatCouldNotStart(t);
+  await React.act(async () =>
+    view.main.handlers.command({
+      text: "What's the weather?",
+      selectedContext: null,
+      attachment: null,
+    })
+  );
+  await view.chat({
+    busy: false,
+    messages: [
+      { id: "u9", role: "user", content: "What's the weather?", isStreaming: false },
+      { id: "a9", role: "assistant", content: "Sunny and 20 degrees.", isStreaming: false },
+    ],
+  });
+  await view.settle();
+
+  assert.deepEqual(globalThis.__chat.sent, ["What's the weather?"]);
+  assert.ok(view.host.textContent.includes("Sunny and 20 degrees."));
 });
 
 test("an answer stopped on its way to the caret stays in the pill", async (t) => {
@@ -2575,4 +3062,256 @@ test("Esc while a take is transcribing drops the take and keeps the chat", async
   assert.equal(globalThis.__chat.newChats, 0, "the chat stays");
   assert.equal(globalThis.__chat.cancels, 0);
   assert.equal(hides, 0);
+});
+
+test("closing a failed setup card never lets a later language change silently start a call in a hidden window", async (t) => {
+  const view = await mountWindow(t);
+  const { useSettingsStore } = await view.vite.ssrLoadModule("/stores/settingsStore.ts");
+  globalThis.__call.failWith = { reason: "language-model-missing" };
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  assert.equal(globalThis.__call.starts, 1);
+
+  // Dismiss hides the window; changing voiceCallLanguage in Settings afterwards must not start a call.
+  await React.act(async () => view.main.handlers.dismiss());
+  await view.settle();
+  globalThis.__call.failWith = null;
+  await React.act(async () => useSettingsStore.setState({ voiceCallLanguage: "es" }));
+  await view.settle();
+  assert.equal(globalThis.__call.starts, 1);
+});
+
+test("a call refreshes the Slack target even when auto-paste is off, without requesting a selection read", async (t) => {
+  const view = await mountWindow(t);
+  const { useSettingsStore } = await view.vite.ssrLoadModule("/stores/settingsStore.ts");
+  await React.act(async () => useSettingsStore.setState({ autoPasteEnabled: false }));
+  const probes = [];
+  view.happyWindow.electronAPI.captureSelectedText = async (options) => {
+    probes.push(options);
+    return { status: "none" };
+  };
+  await callTurn(view, "Send that to Slack");
+  await view.settle();
+  assert.deepEqual(probes, [{ probeEditable: false, refreshTarget: true, readSelection: false }]);
+  assert.equal(globalThis.__chat.sentOptions[0].plainTextResponse, undefined);
+});
+
+test("a setup card download keeps progress across Minimize and cancels on Back to typing or Escape without leaving Stopped", async (t) => {
+  const view = await mountWindow(t);
+  let download = defer();
+  let cancelled = 0;
+  let onProgress = null;
+  view.happyWindow.electronAPI.voiceConversation = {
+    downloadModels: () => download.promise,
+    cancelModelDownload: async () => {
+      cancelled += 1;
+    },
+    onDownloadProgress: (listener) => {
+      onProgress = listener;
+      return () => {
+        onProgress = null;
+      };
+    },
+  };
+  globalThis.__call.failWith = { reason: "voice-models-missing", missingBytes: 100_000_000 };
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  await React.act(async () => view.button("Download").click());
+  await view.settle();
+  await React.act(async () =>
+    onProgress?.({ model: "supertonic-tts", downloadedBytes: 42_000_000, totalBytes: 100_000_000 })
+  );
+  assert.match(view.host.textContent, /42%/);
+
+  // Minimizing from modal to compact preserves the active download and its progress.
+  await React.act(async () => view.button("Minimize").click());
+  await view.wait(220);
+  await view.settle();
+  assert.match(view.host.textContent, /42%/);
+  assert.equal(cancelled, 0);
+
+  // Leaving via Back to typing cancels the in-flight download cleanly.
+  const backButton = [...view.host.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === "Back to typing"
+  );
+  await React.act(async () => backButton.click());
+  await view.settle();
+  assert.equal(cancelled, 1);
+
+  // Starting again in the modal and pressing Escape cancels the download and leaves the call cleanly.
+  download = defer();
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  await React.act(async () => view.button("Download").click());
+  await view.settle();
+  await React.act(async () =>
+    view.happyWindow.document.dispatchEvent(
+      new view.happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+    )
+  );
+  await view.settle();
+  assert.equal(cancelled, 2);
+  assert.doesNotMatch(view.host.textContent, /Back to typing/);
+  // Resolving the cancelled download later must not restart the call.
+  const startsAfterEscape = globalThis.__call.starts;
+  await React.act(async () => download.resolve({ ready: true }));
+  await view.settle();
+  assert.equal(globalThis.__call.starts, startsAfterEscape);
+});
+
+test("pre-card barge-in speech is not submitted as the answer to a newly-arrived question card", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+
+  // User starts speaking before any question card exists.
+  await React.act(async () => globalThis.__call.options.onSpeechStart());
+  // While STT transcribes, ask_user opens a question card.
+  const results = await view.ask("q-1", {
+    kind: "questions",
+    questions: [{ id: "q1", kind: "text", prompt: "Which project?" }],
+  });
+  await view.chat({
+    busy: true,
+    messages: [
+      user,
+      {
+        id: "a1",
+        role: "assistant",
+        content: "",
+        isStreaming: true,
+        toolCalls: [{ id: "q-1", name: "ask_user", status: "running" }],
+      },
+    ],
+  });
+  await view.settle();
+
+  let answered = true;
+  await React.act(async () => {
+    answered = globalThis.__call.options.answersCard("actually check my calendar instead");
+  });
+  assert.equal(answered, false, "pre-card barge-in does not answer the new question card");
+  assert.deepEqual(results, []);
+});
+
+test("VoiceCallSettings requests keyboard focus from a compact call and closes on outside click", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.hotkey({ external: false }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+
+  // Opening Settings from a compact voice call requests keyboard focus for Esc / LanguagePicker.
+  await React.act(async () => view.button("Settings").click());
+  await view.settle();
+  assert.equal(view.main.layouts.at(-1).focus, true);
+  assert.ok(view.host.querySelector('[role="dialog"]'));
+
+  // Clicking outside the settings dialog dismisses it.
+  await React.act(async () =>
+    view.happyWindow.document.body.dispatchEvent(
+      new view.happyWindow.PointerEvent("pointerdown", { bubbles: true })
+    )
+  );
+  await view.settle();
+  assert.equal(view.host.querySelector('[role="dialog"]'), null);
+});
+
+test("double-clicking Start Voice Agent from typing keeps typing as the return layout", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await view.settle();
+
+  const callButton = view.button("Start Voice Agent");
+  await React.act(async () => {
+    callButton.click();
+    callButton.click();
+  });
+  await view.settle();
+  assert.equal(globalThis.__call.starts, 1);
+
+  await React.act(async () => view.button("End call").click());
+  await view.settle();
+  assert.equal(view.layout(), "typing");
+});
+
+test("VoiceCallSetupCard surfaces disk-space download errors directly", async (t) => {
+  const view = await mountWindow(t);
+  let rejectDownload;
+  const failed = new Promise((_, reject) => {
+    rejectDownload = reject;
+  });
+  failed.catch(() => {});
+  view.happyWindow.electronAPI.voiceConversation = {
+    downloadModels: () => failed,
+    cancelModelDownload: async () => {},
+    onDownloadProgress: () => () => {},
+  };
+  globalThis.__call.failWith = { reason: "voice-models-missing", missingBytes: 100_000_000 };
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  await React.act(async () => view.button("Download").click());
+  await view.settle();
+
+  await React.act(async () => {
+    rejectDownload(
+      new Error(
+        "Error invoking remote method 'voice-conversation:download-models': Error: Not enough disk space. Need ~414MB, only 50MB available."
+      )
+    );
+  });
+  await view.settle();
+  assert.match(view.host.textContent, /Not enough disk space\. Need ~414MB, only 50MB available\./);
+  assert.doesNotMatch(view.host.textContent, /Error invoking remote method/);
+});
+
+test("minimizing a stopped call leaves the stopped call instead of stranding a dead compact pill", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  await React.act(async () => view.button("End call").click());
+  await view.settle();
+  assert.match(view.host.textContent, /Back to typing/);
+
+  await React.act(async () => view.button("Minimize").click());
+  await view.settle();
+  assert.doesNotMatch(view.host.textContent, /Back to typing/);
+  assert.equal(view.layout(), "typing");
+});
+
+test("pointerdown on VoicePill does not dismiss compact VoiceCallSettings before click lands", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "pill" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  await React.act(async () => view.button("Settings").click());
+  await view.settle();
+  assert.ok(view.host.querySelector('[role="dialog"]'), "settings dialog opens");
+
+  // Pressing down on End call on the pill must keep settings mounted until click runs.
+  const endButton = view.button("End call");
+  await React.act(async () => {
+    endButton.dispatchEvent(new view.happyWindow.PointerEvent("pointerdown", { bubbles: true }));
+  });
+  assert.ok(view.host.querySelector('[role="dialog"]'), "settings stay open through pointerdown");
+});
+
+test("a refused spoken turn in a call surfaces a notice instead of vanishing silently", async (t) => {
+  const view = await mountWindow(t);
+  globalThis.__chat.sendResult = false;
+  const ended = await callTurn(view, "Do something while another window owns the chat");
+  assert.deepEqual(ended, ["refused"]);
+  assert.match(view.host.textContent, /wasn't sent/i);
 });

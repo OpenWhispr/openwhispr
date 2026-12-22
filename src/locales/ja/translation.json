@@ -250,6 +250,42 @@
       "title": "OpenWhispr 起動エラー",
       "message": "アプリケーションの起動に失敗しました:\n\n{{error}}\n\nこの問題を報告してください。"
     },
+    "sandboxError": {
+      "title": "OpenWhispr を起動できません",
+      "message": "Windows が OpenWhispr のサンドボックス化されたプロセスを停止したため、ウィンドウを開けませんでした。",
+      "cause": "通常は、Windows のサンドボックス化されたアプリに必要な権限が OpenWhispr のフォルダーにないことが原因です。",
+      "repairHint": "修復すると、この権限をフォルダーに追加して OpenWhispr を再起動します。",
+      "reinstallHint": "OpenWhispr を再インストールすると、この権限が追加されます。",
+      "programFilesHint": "OpenWhispr がインストールされている Program Files には、Windows のサンドボックス化されたアプリに必要な権限がすでにあるため、プロセスは別の原因で停止しました。確認すべき点と報告方法については、ヘルプページをご覧ください。",
+      "codeIntegrityHint": "スマート アプリ コントロールまたは App Control ポリシーが OpenWhispr の一部をブロックしました。",
+      "processes": "停止したプロセス:",
+      "processLine": "{{process}}: {{reason}}、終了コード {{exitCode}}",
+      "noProcesses": "停止の理由を報告したプロセスはありません。",
+      "error": "エラー: {{error}}",
+      "logPath": "詳細は {{path}} に保存されました",
+      "afterRepair": {
+        "message": "権限を修復しても OpenWhispr を起動できません。",
+        "detail": "フォルダーの権限は追加されましたが、Windows は引き続き OpenWhispr のサンドボックス化されたプロセスを停止しています。ほかに確認すべき点と報告方法については、ヘルプページをご覧ください。"
+      },
+      "repairFailed": {
+        "message": "OpenWhispr はフォルダーの権限を修復できませんでした。",
+        "detail": "コマンド プロンプトで次のコマンドを実行してから、OpenWhispr を再度起動してください。OpenWhispr がすべてのユーザー向けにインストールされている場合は、管理者として実行してください:",
+        "reinstall": "OpenWhispr を再インストールしても、この権限が追加されます。",
+        "reason": "理由: {{reason}}",
+        "reasons": {
+          "timedOut": "icacls が時間内に完了しませんでした。",
+          "couldNotRun": "icacls を実行できませんでした（{{code}}）。",
+          "accessDenied": "Windows がフォルダーへのアクセスを拒否しました。",
+          "exitCode": "icacls が終了コード {{exitCode}} で停止しました。"
+        }
+      },
+      "buttons": {
+        "repair": "権限を修復して再起動",
+        "help": "ヘルプを見る",
+        "copyCommand": "コマンドをコピー",
+        "quit": "終了"
+      }
+    },
     "globeHotkey": {
       "title": "Globe ショートカットが使用できません",
       "message": "OpenWhispr は Globe キーのショートカットを有効にできませんでした。",
@@ -1329,6 +1365,8 @@
         "providerKeyMissing": "文字起こしプロバイダーのAPIキーが設定されていません。設定 → 音声認識 から追加してください。",
         "cleanupTruncated": "AI モデルの出力が上限に達し、ディクテーションのクリーンアップが完了しませんでした。",
         "cleanupDuplicated": "AI クリーンアップが文字起こしを繰り返しました。元のテキストを保持しました。",
+        "cleanupDictionaryLeak": "AI クリーンアップが無関係な辞書用語を挿入しました。元のテキストを保持しました。",
+        "cleanupUnexpectedSnippet": "AI クリーンアップが発話していないスニペットトリガーを挿入しました。元のテキストを保持しました。",
         "cleanupEmptyReply": "AI モデルが空の応答を返したため、クリーンアップされたテキストがありません。",
         "micPermissionDenied": "システム設定でマイクへのアクセスを許可してから、もう一度お試しください。",
         "micNotFound": "マイクが検出されませんでした。マイクを接続してから、もう一度お試しください。",
@@ -1369,6 +1407,7 @@
         "wlCopyFailed": "OpenWhispr は編集を生成しましたが、wl-copy が Wayland アプリ向けにコピーできなかったため、適用されませんでした。"
       },
       "pastePermission": {
+        "appControlCopied": "{{shortcut}} でコピーしたテキストを貼り付けます。自動貼り付けを使うには「System & App Protection Override」で OpenWhispr を許可してください。",
         "title": "自動貼り付けを許可",
         "description": "システム設定 → プライバシーとセキュリティ → アクセシビリティでOpenWhisprを有効にしてください。",
         "settingsFailed": "設定を開けませんでした。システム設定 → プライバシーとセキュリティ → アクセシビリティを開き、OpenWhisprを有効にしてください。",
@@ -2544,6 +2583,9 @@
     },
     "permissions": {
       "accessibilityDescription": "文字起こし後の自動貼り付けに必要",
+      "appControlTitle": "自動貼り付け",
+      "appControlHint": "まず「{{grantAccess}}」をクリックします。「プライバシーとセキュリティ」→「System & App Protection Override」で「＋」をクリックし、「Recently Requested」から OpenWhispr を選択します。選択できる場合は必要なアプリだけを許可してください。自動貼り付けがオンの場合、この許可がなくても ⌘V で貼り付けられます。",
+      "appControlReview": "「プライバシーとセキュリティ」→「System & App Protection Override」で、貼り付け先のアプリを OpenWhispr が操作できるか確認してください。",
       "accessibilityTitle": "アクセシビリティ",
       "description": "OpenWhispr の正常動作に必要なシステム権限をテスト・管理",
       "microphoneDescription": "ディクテーションと文字起こしのためにあなたの声を録音します",
@@ -3979,8 +4021,10 @@
         "openai_gpt_4_1_mini": "小型 GPT-4.1 モデル",
         "anthropic_claude_fable_5_1": "Mythos クラスのフラッグシップモデル（1M コンテキスト）",
         "anthropic_claude_fable_5": "前世代の Mythos クラスのフラッグシップ",
-        "anthropic_claude_opus_5_5": "複雑な推論向けの最新 Opus モデル、100 万トークンコンテキスト",
-        "anthropic_claude_sonnet_5_5": "最新の Sonnet：日常業務向けの高速かつ高性能なモデル、100 万トークンコンテキスト",
+        "anthropic_claude_opus_5_6": "複雑な推論向けの最新 Opus モデル、100 万トークンコンテキスト",
+        "anthropic_claude_opus_5_5": "複雑な推論向けの Opus モデル、100 万トークンコンテキスト",
+        "anthropic_claude_sonnet_5_6": "最新の Sonnet：日常業務向けの高速かつ高性能なモデル、100 万トークンコンテキスト",
+        "anthropic_claude_sonnet_5_5": "日常業務向けの高速かつ高性能なモデル、100 万トークンコンテキスト",
         "anthropic_claude_haiku_5_5": "最速かつ最も低コストな Claude モデル、100 万トークンコンテキスト",
         "anthropic_claude_sonnet_5": "低コストで高速かつ高性能なアシスタントモデル",
         "anthropic_claude_sonnet_4_6": "バランスの取れた性能",
@@ -4023,7 +4067,8 @@
         "tinfoil_kimi_k3": "ネイティブ推論と画像理解に対応したプライベートな Moonshot フラッグシップ、256K コンテキスト",
         "tinfoil_kimi_k3_1_pro": "長期コーディングとエージェント作業向けのプライベート Moonshot フラッグシップ（1M コンテキスト）",
         "tinfoil_deepseek_v4_1_flash": "推論を任意で使えるプライベートで高速な DeepSeek モデル、1M コンテキスト",
-        "openai_gpt_6_2_astra": "コーディング、PC操作、リサーチ向けの OpenAI 最高性能モデル（1M コンテキスト）",
+        "openai_gpt_6_3_astra": "複雑なコーディング、ビジュアルデザイン、リサーチ向けの最新 Astra モデル（1M コンテキスト）",
+        "openai_gpt_6_2_astra": "コーディング、PC操作、リサーチ向けの Astra モデル（1M コンテキスト）",
         "openai_gpt_6_2_sol": "低コストで Astra に迫るチャット・エージェント性能（1M コンテキスト）",
         "openai_gpt_6_1_terra": "性能・速度・コストのバランスに優れた GPT-6.1（1M コンテキスト）",
         "anthropic_claude_fable_5_2": "Anthropic 最高性能モデル、Mythos クラス（1M コンテキスト）",
@@ -5287,7 +5332,8 @@
         "delete_other": "{{total}} 個中 {{applied}} 個の単語を全員から削除しました。{{count}} 個は削除されませんでした。"
       },
       "hiddenWord": "「{{word}}」を自分だけ非表示にしました",
-      "stillIn": "「{{word}}」はまだ {{list}} にあります"
+      "stillIn": "「{{word}}」はまだ {{list}} にあります",
+      "alreadyIncludedAgent": "音声アシスタント用に組み込み済み"
     }
   },
   "referral": {
@@ -5651,6 +5697,10 @@
         "description": "質問したり、ほかの人の使い方を見たりできます。",
         "action": "Discord に参加"
       }
+    },
+    "exploreGuide": {
+      "title": "OpenWhispr を活用",
+      "description": "セットアップガイドをもう一度開いて、未体験の機能を確認します。"
     }
   },
   "postMigration": {
@@ -5758,7 +5808,7 @@
       "title": "画面コンテキスト",
       "description": "音声アシスタントのコマンドに、作業中の画面のスクリーンショットを添付します。",
       "enable": "画面コンテキストを共有",
-      "enableDescription": "音声アシスタントの録音開始時に、カーソルのあるディスプレイをキャプチャします。保存やログ記録は一切されません。",
+      "enableDescription": "音声アシスタントの録音開始時や、アシスタントが画面を確認する必要があるときに、カーソルのあるディスプレイをキャプチャします。保存やログ記録は一切されません。",
       "unsupported": "Linux Wayland では画面キャプチャを利用できません。",
       "visionModel": "専用のビジョンモデル",
       "visionModelDescription": "スクリーンショット付きのコマンドを、画像対応の別モデルに振り分けます。",
@@ -5859,6 +5909,8 @@
       "request_accessStatus": "アクセスを依頼しています...",
       "look_at_screenName": "画面を見る",
       "look_at_screenStatus": "画面を確認しています...",
+      "look_at_screenSuccess": "画面を読み取りました。",
+      "look_at_screenFailed": "画面を読み取れませんでした。",
       "request_api_keyName": "API キー",
       "request_api_keyStatus": "API キーを依頼しています...",
       "open_settingsName": "設定",
@@ -6121,6 +6173,82 @@
       "steps_other": "{{count}}ステップ"
     },
     "waitingForAnswer": "回答を待っています",
+    "call": {
+      "status": {
+        "starting": "音声を開始中…",
+        "listening": "聞き取り中",
+        "working": "処理中",
+        "speaking": "話しています",
+        "micOff": "マイクオフ",
+        "waiting": "操作を待っています",
+        "sendingEmail": "メールを送信中",
+        "sendingMessage": "メッセージを送信中",
+        "stopped": "停止"
+      },
+      "actions": {
+        "start": "Voice Agent を開始",
+        "settings": "設定",
+        "micOff": "マイクをオフ",
+        "micOn": "マイクをオン",
+        "end": "通話を終了",
+        "stopReply": "話すのをやめる",
+        "backToText": "入力に戻る",
+        "showCard": "待機中の内容を表示"
+      },
+      "settings": {
+        "title": "設定",
+        "close": "設定を閉じる",
+        "voice": "音声",
+        "speed": "速度",
+        "language": "言語",
+        "voices": {
+          "helios": "Helios",
+          "aurora": "Aurora"
+        },
+        "male": "男性",
+        "female": "女性",
+        "slower": "遅く",
+        "faster": "速く",
+        "speedValue": "{{value}}x",
+        "autoDetect": "自動検出",
+        "searchLanguages": "言語を検索",
+        "noLanguages": "言語が見つかりません",
+        "languageUnavailable": "このコンピューターの音声モデルは {{language}} を認識できません",
+        "needsSpeechModel": "音声モデルが必要です",
+        "voiceLicense": "音声には OpenRAIL-M ライセンスの Supertonic 3 を使用しています。",
+        "viewLicense": "ライセンスを表示"
+      },
+      "setup": {
+        "download": "ダウンロード",
+        "openSettings": "設定を開く",
+        "changeLanguage": "言語を変更",
+        "retry": "再試行",
+        "cancel": "キャンセル",
+        "downloading": "ダウンロード中… {{percent}}%",
+        "downloadFailed": "音声モデルをダウンロードできませんでした。接続を確認してもう一度お試しください。",
+        "reasons": {
+          "voice-models-missing": "音声通話には、このコンピューターに {{size}} MB の音声モデルが必要です。",
+          "speech-model-missing": "音声通話であなたの声を聞き取るには、ローカルの音声モデルが必要です。設定でダウンロードしてください。",
+          "language-model-missing": "このコンピューターの音声モデルは通話の言語（{{language}}）を認識できません。設定でダウンロードするか、別の言語を選んでください。",
+          "auto-model-missing": "自動検出には言語を自ら判別できる音声モデルが必要ですが、このコンピューターのモデルにはできません。言語を選ぶか、設定でダウンロードしてください。",
+          "language-unsupported": "この言語ではまだ通話を利用できません。",
+          "brain-not-downloaded": "音声アシスタントのモデルがまだダウンロードされていません。",
+          "brain-sign-in-required": "OpenWhispr Cloud で通話に応答するにはサインインするか、別のモデルを選んでください。",
+          "brain-key-missing": "音声アシスタントのモデルの API キーを追加してください。",
+          "meeting-recording": "会議を録音中です。録音が終わると通話を開始できます。",
+          "mic-busy": "音声入力がマイクを使用しています。",
+          "mic-denied": "OpenWhispr がマイクを使用できません。設定で許可してください。",
+          "start-failed": "通話を開始できませんでした。"
+        }
+      },
+      "notices": {
+        "endedForMeeting": "会議のため終了",
+        "workerStopped": "音声が停止しました",
+        "endedIdle": "無音のため終了",
+        "micLost": "マイクが切れました"
+      }
+    },
+    "backToLatest": "最新に戻る",
     "attachedScreen": {
       "region": "画面の領域",
       "fullScreen": "画面全体",
@@ -6160,6 +6288,8 @@
       "addAnother": "別のカレンダーを追加",
       "primaryOnly": "メインカレンダーのみ同期",
       "primaryOnlyDescription": "共有されたカレンダーの予定は無視します。",
+      "reconnect": "再接続",
+      "needsReconnect": "Microsoft カレンダーを再接続する必要があります。",
       "disconnect": "切断",
       "disconnectConfirm": "{{email}} を切断しますか？",
       "disconnectDescription": "このカレンダーからの会議メモは記録されなくなります。",
@@ -6437,7 +6567,13 @@
         "subjectTooLong": "件名は{{max}}文字以内にしてください。",
         "bodyTooLong": "メッセージが長すぎて Gmail で送信できません。短くしてから送信してください。",
         "unknown": "送信されたか確認できませんでした。送信済みフォルダを確認してください。",
-        "fromLabel": "差出人"
+        "fromLabel": "差出人",
+        "title": "メール",
+        "copyAll": "すべてコピー",
+        "copyRecipients": "宛先をコピー",
+        "copyCc": "Ccをコピー",
+        "copySubject": "件名をコピー",
+        "copyBody": "本文をコピー"
       },
       "github": {
         "notes": {
@@ -6487,9 +6623,13 @@
       },
       "sentEarlier": "このチャットで以前に試みています。再送信する前に、完了しているか確認してください。",
       "slack": {
+        "workspaceLabel": "ワークスペース",
         "channelLabel": "チャンネル",
         "asLabel": "送信者",
         "destination": "{{workspace}} · {{destination}}",
+        "findChannel": "チャンネルを検索",
+        "noChannels": "チャンネルが見つかりません",
+        "channelsUnavailable": "チャンネルを読み込めませんでした。",
         "notes": {
           "replyInThread": "{{started, datetime(dateStyle: medium; timeStyle: short)}}に始まったスレッドに返信"
         },
@@ -7226,7 +7366,7 @@
     "systemAudioRequired": "他の参加者の音声を録音するには、システムオーディオの権限が必要です。",
     "openSettings": "システム設定を開く",
     "connectCalendar": "カレンダーを接続",
-    "connectCalendarDescription": "OpenWhispr を離れずに会議を確認して参加できます。",
+    "connectCalendarDescription": "ホームから会議に参加し、参加者名で話者を自動ラベル付けします。",
     "finishInBrowser": "ブラウザで接続を完了してください…"
   },
   "notesView": {
@@ -8231,7 +8371,6 @@
     "configureModel": "モデルを選択",
     "usesToneStyle": "トーンとスタイルを使用",
     "shortcutLabel": "ショートカット",
-    "noShortcut": "ショートカットなし",
     "newTransform": "新しいリライト",
     "newTransformDescription": "再利用できる書き換えプロンプトを作成してショートカットを割り当てます。",
     "editAction": "{{name}} を編集",
@@ -8306,6 +8445,171 @@
     "empty": {
       "title": "リライトはまだありません",
       "description": "独自の書き換えプロンプトを作成するか、下のテンプレートから始めましょう。"
+    },
+    "addShortcut": "ショートカットを追加"
+  },
+  "finishSetup": {
+    "title": "OpenWhispr を活用",
+    "progressCount": "{{done}} / {{total}}",
+    "skip": "このステップをスキップ",
+    "dismissGuide": "ガイドを非表示",
+    "allCompleteTitle": "すべてチェック完了です",
+    "allCompleteBody": "このガイドのすべての機能を確認しました。サイドバーからいつでも非表示にできます。",
+    "allCompleteAction": "完了してサイドバーから隠す",
+    "steps": {
+      "calendar": {
+        "navLabel": "会議と話者名の自動表示",
+        "title": "会議を表示し、話者名を自動で付ける",
+        "description": "カレンダーを連携すると、ホームから会議に参加でき、メモに誰が何を話したか自動でラベル付けされます。",
+        "connectedNotice": "カレンダーを連携済みです。今後の予定と自動話者ラベル付けがホームで有効になっています。"
+      },
+      "toneStyle": {
+        "navLabel": "どこでも自然な文体で",
+        "title": "書く場所に合わせて自然な文体に",
+        "description": "チャットは気軽に、メールは丁寧に自動調整。特定のアプリやサイトごとに独自のルールも決められます。",
+        "exampleAppRule": "特定のアプリ・サイト",
+        "exampleAppRuleBadge": "カスタム",
+        "action": "トーンとスタイルを開く",
+        "tableWhere": "入力する場所",
+        "tableStyle": "スタイル",
+        "exampleEmailSample": "「サラ様、5分ほど遅れてしまいます。間もなく参ります。」",
+        "exampleAppRuleSample": "アプリやサイトごとに独自の指示・言語・コピーのみを設定。",
+        "examplePersonalSample": "「ごめん5分遅れる、すぐ行く！」",
+        "exampleWorkSample": "「5分ほど遅れます。すぐ向かいます！」"
+      },
+      "dictionary": {
+        "navLabel": "名前や専門用語を登録",
+        "title": "名前や専門用語を覚えさせる",
+        "description": "人名や略語、専門用語を登録しておくと、OpenWhispr が毎回あなたの希望どおりの表記で書き起こします。",
+        "exampleBefore": "Open Whisper",
+        "cleanupTip": "ヒント: 辞書はディクテーションのクリーンアップがオンのときに最も効果的です。",
+        "cleanupTipAction": "クリーンアップを設定",
+        "action": "辞書を開く"
+      },
+      "snippets": {
+        "navLabel": "同じ入力を繰り返さない",
+        "title": "同じ文章を何度も言わない",
+        "description": "短いひと言を話すだけで、リンクや署名、よく使う定型文をまるごと貼り付けられます。",
+        "exampleTriggerLabel": "こう話すと",
+        "exampleOutput": "紹介リンクを自動貼り付け（1か月無料を獲得）",
+        "exampleOutputSignoff": "よろしくお願いいたします。[お名前]",
+        "action": "スニペットを開く"
+      },
+      "translation": {
+        "navLabel": "話しながら翻訳",
+        "title": "話しながら翻訳する",
+        "description": "ある言語で話して別の言語で貼り付けます。翻訳先の言語を選び、必要なときに使うショートカットを設定しましょう。",
+        "targetLabel": "翻訳先の言語",
+        "targetDescription": "翻訳ショートカット使用時に貼り付ける言語。",
+        "enableAction": "翻訳を有効にする",
+        "savedAction": "翻訳は有効です",
+        "moreOptions": "すべての翻訳設定",
+        "enabledToast": "ライブ音声翻訳を有効にしました",
+        "shortcutHint": "このステップを完了するには、上で翻訳ショートカットを設定してください。"
+      },
+      "transforms": {
+        "navLabel": "ショートカットで文章修正",
+        "title": "1つのショートカットでどんな文章も整える",
+        "description": "どのアプリでもテキストを選んでキーを押すだけで、表現を整えたり、独自の指示で書き換えたりできます。",
+        "action": "リライトを開く"
+      },
+      "screenContext": {
+        "navLabel": "画面の内容について質問",
+        "title": "画面に映っていることをそのまま質問する",
+        "description": "内蔵アシスタントを呼び出したときだけ操作中の画面を見せられるため、コピー＆ペーストなしで質問や返信ができます。画面は呼び出し時にのみ取得され、ディスクや履歴には保存されません。",
+        "action": "画面コンテキストを有効にする",
+        "enabledLabel": "画面コンテキストは有効です",
+        "enabledToast": "音声アシスタントの画面コンテキストを有効にしました",
+        "disableAction": "オフにする",
+        "disabledToast": "画面コンテキストをオフにしました",
+        "annotateTitle": "画面に印を付けて送る",
+        "annotateDescription": "ショートカットを押し、話しながら画面の気になる部分を丸で囲んで、そのまま AI ツールに送れます。",
+        "annotateShortcutLabel": "画面キャプチャのショートカット",
+        "annotateMoreOptions": "キャプチャ設定をすべて見る"
+      },
+      "skills": {
+        "navLabel": "定番作業を覚えさせる",
+        "title": "アシスタントに定番の作業を覚えさせる",
+        "description": "会議のフォローアップ作成や決定事項の整理など、毎回同じ手順で頼める指示を内蔵アシスタントに保存できます。",
+        "action": "エージェントスキルを開く"
+      }
+    },
+    "prereq": {
+      "neededSrLabel": "設定が必要",
+      "cleanupOffTitle": "ディクテーションのクリーンアップがオフです",
+      "cleanupOffBody": "トーンとスタイルやアプリ別ルールを使うには、ディクテーションのクリーンアップをオンにしてください。",
+      "turnOnCleanup": "ディクテーションのクリーンアップをオンにする",
+      "cleanupEnabledToast": "ディクテーションのクリーンアップをオンにしました",
+      "agentOffTitle": "音声アシスタントがオフです",
+      "agentOffBody": "エージェントスキルと画面コンテキストを使うには、音声アシスタントをオンにしてください。",
+      "turnOnAgent": "音声アシスタントをオンにする",
+      "agentEnabledToast": "音声アシスタントをオンにしました",
+      "managedErrorTitle": "組織の AI ルートを利用できません",
+      "managedErrorBody": "組織で管理されている AI モデルを読み込めませんでした。言語モデル設定を確認するか管理者にお問い合わせください。",
+      "needsVisionTitle": "画像認識対応モデルが必要です",
+      "needsVisionBody": "画面コンテキストには画像を読み取れるモデルが必要です。OpenWhispr Cloud に切り替えるか、言語モデル設定で画像対応プロバイダーを設定してください。",
+      "needsVisionBodyNoCloud": "画面コンテキストには画像対応プロバイダーが必要です。言語モデル設定で構成してください。",
+      "missingCleanupModelTitle": "クリーンアップモデルをダウンロード",
+      "missingCleanupModelBody": "このコンピューター向けの推奨ローカル整形モデルをダウンロードするか、OpenWhispr Cloud に切り替えてください。",
+      "missingAssistantModelTitle": "アシスタントモデルをダウンロード",
+      "missingAssistantModelBody": "この機能には汎用言語モデルが必要です。このコンピューター向けの推奨ローカルモデルをダウンロードするか、OpenWhispr Cloud に切り替えてください。",
+      "cleanupOnlyTitle": "汎用言語モデルが必要です",
+      "cleanupOnlyBody": "現在のローカルモデルは音声入力の整形専用です。推奨の汎用モデルをダウンロードするか、OpenWhispr Cloud に切り替えてください。",
+      "activateDownloaded": "{{model}} を使用",
+      "downloadRecommended": "{{model}} をダウンロード ({{size}})",
+      "downloadingModel": "{{model}} をダウンロード中…",
+      "useCloud": "OpenWhispr Cloud を使用",
+      "openModelSettings": "言語モデル設定を開く",
+      "modelReadyToast": "モデルを有効にしました",
+      "switchedToCloudToast": "AI 処理を OpenWhispr Cloud に切り替えました",
+      "machineTooSmallTitle": "このコンピューターではローカルモデルを利用できません",
+      "machineTooSmallBody": "{{model}} にはこのコンピューターで利用可能なメモリ以上の容量が必要です。OpenWhispr Cloud または API キーをご利用ください。",
+      "machineTooSmallBodyNoCloud": "{{model}} には利用可能なメモリ以上の容量が必要です。言語モデル設定で別のモデルを選択してください。",
+      "machineTooSlowTitle": "このコンピューターではローカルモデルの動作が遅すぎます",
+      "machineTooSlowBody": "{{model}} はこのコンピューターでは快適に動作しません。OpenWhispr Cloud または API キーをご利用ください。",
+      "machineTooSlowBodyNoCloud": "{{model}} はこのコンピューターでは快適に動作しません。言語モデル設定で別のモデルを選択してください。",
+      "signInTitle": "OpenWhispr Cloud を利用するにはサインイン",
+      "signInBody": "AI 設定が OpenWhispr Cloud になっています。サインインするか、ローカルまたは API モデルを選択してください。",
+      "signInAction": "プロフィール設定を開く",
+      "configureModelTitle": "AI モデルを設定",
+      "configureModelBody": "この機能を使うには言語モデル設定で Cloud、API キー、またはローカルモデルを選択してください。",
+      "cleanupOnlyBodyNoCloud": "現在のローカルモデルは音声入力の整形専用です。このコンピューター向けの推奨汎用モデルをダウンロードしてください。",
+      "missingCleanupModelBodyNoCloud": "このコンピューター向けの推奨ローカル整形モデルをダウンロードしてください。",
+      "missingAssistantModelBodyNoCloud": "この機能には汎用言語モデルが必要です。このコンピューター向けの推奨ローカルモデルをダウンロードしてください。"
+    },
+    "coach": {
+      "nextStep": "次のステップ",
+      "allDone": "完了",
+      "toneStyle": {
+        "prompt": "上でトーンとスタイルをオンにするか、アプリ/サイト別ルールを追加してください。",
+        "done": "トーンとスタイルを保存しました。いつでもここで編集できます。"
+      },
+      "dictionary": {
+        "prompt": "上にお名前や会社名を入力して「追加」をクリックしてみてください。",
+        "done": "単語を追加しました。辞書でいつでも管理できます。",
+        "promptWithName": "上にお名前（「{{name}}」）を入力して「追加」をクリックしてみてください。"
+      },
+      "snippets": {
+        "prompt": "上の「新規スニペット」をクリックしてプリセットを選ぶか作成してください。",
+        "done": "スニペットを保存しました。ここでいつでも管理できます。"
+      },
+      "transforms": {
+        "prompt": "上のリライトで「ショートカットを追加」をクリックし、ショートカットを記録して保存してください。",
+        "done": "ショートカットを保存しました。リライトはいつでも編集できます。",
+        "promptWayland": "上でカスタムリライトを作成し、コンポジターでコマンドを割り当ててください。"
+      },
+      "skills": {
+        "prompt": "上のおすすめスキルを追加して音声アシスタントで使いましょう。",
+        "done": "スキルをインストールしました。音声アシスタントやチャットで試してください。"
+      },
+      "hideTip": "ヒントを隠す"
+    },
+    "undo": "元に戻す",
+    "dismissedToastTitle": "ガイドを非表示にしました",
+    "dismissedToastDescription": "「ヘルプ」からいつでも「OpenWhispr を活用」をもう一度開けます。",
+    "status": {
+      "done": "完了",
+      "skipped": "スキップ済み"
     }
   },
   "annotate": {

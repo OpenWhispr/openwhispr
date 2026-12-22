@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import {
   Keyboard,
-  PlatformColor,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -17,15 +16,28 @@ import Animated, {
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { useReducedMotionFlag } from '@/hooks/useMotion';
 import { useOnboardingPracticeMode } from '@/hooks/useOnboardingPracticeMode';
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { BRAND } from '@/config/colors';
 import { AppFont } from '@/lib/fonts';
-import { hideKeyboardAgentHints, readKeyboardAgentDraft } from '@/lib/keyboardAgentSync';
+import { cloudAccessFor, voiceAssistantCanRun } from '@/lib/aiWorkflows';
+import {
+  enableOnboardingAgentTry,
+  hideKeyboardAgentHints,
+  readKeyboardAgentDraft,
+} from '@/lib/keyboardAgentSync';
 import { safeHaptics } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useConfigStore } from '@/store/useConfigStore';
+import { useOnboardingStore } from '@/store/useOnboardingStore';
 import { hasRealAccountHistory } from '@/sync/syncIdentity';
-import { addKeyboardStatusChangedListener } from '../../../../modules/app-group-storage/src';
+import {
+  APP_GROUP_KEYS,
+  AppGroupStorage,
+  addKeyboardStatusChangedListener,
+} from '../../../../modules/app-group-storage/src';
 import { DEFAULT_FOLLOW_UP, draftPlaceholders, fillInInstruction } from './voiceAgentFollowUp';
 
 type Phase = 'start' | 'asking' | 'first-draft' | 'refined' | 'done';
@@ -43,7 +55,7 @@ const INSERT = 'Tap ✓ to insert it.';
 const INSTRUCTIONS: Record<Exclude<Phase, 'first-draft' | 'refined'>, ReactNode> = {
   start: (
     <>
-      Tap the <SystemIcon name="wand.and.stars" mdName="WandSparkles" size={17} color="label" />{' '}
+      Tap the <SystemIcon name="wand.and.stars" mdName="WandSparkles" size={17} color="brand" />{' '}
       button on your keyboard.
     </>
   ),
@@ -68,12 +80,26 @@ const FINAL_ERROR_NOTES: Record<string, string> = {
 
 export function VoiceAgentStep(): ReactElement {
   const { goNext, goBack, progress } = useOnboardingStep('voice-agent');
-  const { localSelected } = useOnboardingPracticeMode();
+  const { palette } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
+  const keyboardSkipped = useOnboardingStore((state) => state.keyboardSkipped);
+  const { localSelected } = useOnboardingPracticeMode(!keyboardSkipped);
   const user = useAuthStore((state) => state.user);
   const isGuest = useAuthStore((state) => state.isGuest);
+  const ensureSession = useAuthStore((state) => state.ensureAnonymousSession);
+  const config = useConfigStore((state) => state.config);
   // As on the dictation step: a guest, or a device with account history, never gets a session here.
   const [noHistory] = useState(() => !hasRealAccountHistory());
+  const sessionPossible = !isGuest && noHistory;
+
+  useEffect(() => {
+    if (!keyboardSkipped && !localSelected && !user && sessionPossible) {
+      void ensureSession();
+    }
+  }, [ensureSession, keyboardSkipped, localSelected, sessionPossible, user]);
+
   const input = useRef<TextInputInstance>(null);
+  const retryFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draftsReady = useRef(0);
   const lastDraftAt = useRef<string | undefined>(undefined);
   // Once a draft is inserted the step is finished, so a later agent error (another regenerate, a
@@ -83,32 +109,61 @@ export function VoiceAgentStep(): ReactElement {
   const [value, setValue] = useState('');
   const [placeholders, setPlaceholders] = useState<string[]>([]);
   const [agentError, setAgentError] = useState<string | null>(null);
+
+  const effectiveConfig = config ?? { defaultMode: 'cloud' as const };
+  const agentAccess = user?.isAnonymous ? 'account' : cloudAccessFor(user);
+  const agentEnabled = voiceAssistantCanRun(effectiveConfig, 'cloud', agentAccess);
   // A failed refinement leaves the earlier draft on the keyboard's card, so the field stays up for
   // inserting it.
   const hasDraft = phase === 'first-draft' || phase === 'refined';
-  const liveAvailable = !localSelected && !!user && (!agentError || hasDraft);
+  const liveAvailable =
+    !keyboardSkipped && !localSelected && !!user && agentEnabled && (!agentError || hasDraft);
   const errorIsFinal = !!agentError && agentError in FINAL_ERROR_NOTES;
+
   const pulse = useSharedValue(0);
   const pulseStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 + pulse.value * 0.04 }] }));
   const flashStyle = useAnimatedStyle(() => ({ opacity: pulse.value * 0.18 }));
 
   const draftText = hasDraft ? draftInstruction(phase === 'refined', placeholders) : null;
 
+  // Write App Group mirror keys before focusing so the keyboard extension sees wand=applicable
+  // and hides its own generic example hints while onboarding coaches each step.
+  useEffect(() => {
+    if (!liveAvailable) return;
+    const restoreAgent = enableOnboardingAgentTry();
+    const restoreHints = hideKeyboardAgentHints();
+    const focusTimer = setTimeout(() => input.current?.focus(), 80);
+    return () => {
+      clearTimeout(focusTimer);
+      restoreAgent();
+      restoreHints();
+    };
+  }, [liveAvailable]);
+
+  useEffect(() => {
+    return () => {
+      if (retryFocusTimerRef.current) clearTimeout(retryFocusTimerRef.current);
+    };
+  }, []);
+
   // Eyes are on the keyboard during the try, so each new instruction pulses the card and taps the
   // phone to draw them back up. A new draft can change it without changing the phase.
   useEffect(() => {
     if (phase === 'start') return;
-    pulse.value = withSequence(withTiming(1, { duration: 160 }), withTiming(0, { duration: 700 }));
+    if (!reducedMotion) {
+      pulse.value = withSequence(
+        withTiming(1, { duration: 160 }),
+        withTiming(0, { duration: 700 }),
+      );
+    }
     safeHaptics(phase === 'done' ? 'success' : 'light');
-  }, [phase, draftText, pulse]);
-
-  // The card says what to dictate, so the keyboard's own example instruction would contradict it.
-  useEffect(() => hideKeyboardAgentHints(), []);
+  }, [phase, draftText, pulse, reducedMotion]);
 
   useEffect(() => {
     const subscription = addKeyboardStatusChangedListener((event) => {
       if (event.status === 'recording') {
         setPhase((current) => (current === 'start' ? 'asking' : current));
+        setAgentError(null);
       } else if (event.status === 'agent_ready') {
         // The native module emits each status directly and again from its own Darwin notification;
         // both copies carry the same updatedAtMs.
@@ -129,11 +184,23 @@ export function VoiceAgentStep(): ReactElement {
   }, []);
 
   const retry = (): void => {
+    const alreadyLive = liveAvailable;
     draftsReady.current = 0;
+    lastDraftAt.current = undefined;
+    inserted.current = false;
+    // Clear any lingering review card on the keyboard so a fresh wand turn starts cleanly.
+    AppGroupStorage?.removeItem?.(APP_GROUP_KEYS.KEYBOARD_AGENT_RESULT);
+    AppGroupStorage?.setKeyboardStatus?.('idle', null);
     setAgentError(null);
     setPhase('start');
     setValue('');
-    input.current?.focus();
+    if (alreadyLive) {
+      if (retryFocusTimerRef.current) clearTimeout(retryFocusTimerRef.current);
+      retryFocusTimerRef.current = setTimeout(() => {
+        retryFocusTimerRef.current = null;
+        input.current?.focus();
+      }, 60);
+    }
   };
 
   const errorNote = agentError
@@ -142,28 +209,34 @@ export function VoiceAgentStep(): ReactElement {
         ? 'The change didn’t go through. You can still insert this draft.'
         : 'The voice assistant couldn’t finish. Try again or skip for now.'))
     : null;
-  const fallbackNote = localSelected
-    ? 'The voice assistant uses Cloud. Here’s an example instead.'
-    : !user
-      ? !isGuest && noHistory
-        ? 'The voice assistant needs a connection. Here’s an example instead.'
-        : 'The voice assistant needs an account. Here’s an example instead.'
-      : errorNote;
+
+  const fallbackNote = errorNote
+    ? errorNote
+    : keyboardSkipped
+      ? 'Set up the OpenWhispr keyboard anytime to use the voice assistant in any app.'
+      : !agentEnabled
+        ? 'Voice assistant is turned off in Settings. Here’s an example of how it works.'
+        : localSelected
+          ? 'The voice assistant uses Cloud. Here’s an example instead.'
+          : !isGuest && noHistory
+            ? 'The voice assistant needs a connection. Here’s an example instead.'
+            : 'The voice assistant needs an account. Here’s an example instead.';
 
   return (
     <OnboardingShell
-      title="Meet your voice assistant."
-      titleAccent="voice assistant"
-      subtitle="Say what you need, and it writes it for you in any app."
       progress={progress}
       onBack={goBack}
       onSkip={goNext}
+      title="Meet your voice assistant."
+      titleAccent="voice assistant"
+      subtitle="Say what you need, and it writes it for you in any app."
       ctaLabel="Continue"
       onCta={goNext}
       secondaryCtaLabel={agentError && !errorIsFinal ? 'Retry' : undefined}
-      onSecondaryCta={retry}
+      onSecondaryCta={agentError && !errorIsFinal ? retry : undefined}
     >
       <ScrollView
+        automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         contentContainerClassName="gap-4 pb-4"
@@ -182,7 +255,7 @@ export function VoiceAgentStep(): ReactElement {
                 name={phase === 'done' ? 'checkmark.circle.fill' : 'sparkles'}
                 mdName={phase === 'done' ? 'CheckCircle2' : 'Sparkles'}
                 size={20}
-                color="brand"
+                color={phase === 'done' ? 'systemGreen' : 'brand'}
               />
               <Text
                 accessibilityLiveRegion="polite"
@@ -208,9 +281,17 @@ export function VoiceAgentStep(): ReactElement {
               </Text>
             ) : null}
             <View className="rounded-2xl border border-separator bg-secondarySystemGroupedBackground px-4 pb-4 pt-3">
-              <Text className="mb-2 text-[11px] font-bold uppercase tracking-wider text-tertiaryLabel">
-                To: Landlord
-              </Text>
+              <View className="mb-2 flex-row items-center justify-between">
+                <Text className="text-[11px] font-bold uppercase tracking-wider text-tertiaryLabel">
+                  To: Landlord
+                </Text>
+                {phase === 'done' ? (
+                  <View className="flex-row items-center gap-1 rounded-full bg-systemGreen px-2.5 py-0.5">
+                    <SystemIcon name="checkmark" mdName="Check" size={11} color="white" />
+                    <Text className="text-[11px] font-semibold text-white">Inserted</Text>
+                  </View>
+                ) : null}
+              </View>
               <TextInput
                 ref={input}
                 accessibilityLabel="Your message"
@@ -226,11 +307,10 @@ export function VoiceAgentStep(): ReactElement {
                     Keyboard.dismiss();
                   }
                 }}
-                autoFocus
                 multiline
                 placeholder="Your draft appears here"
-                placeholderTextColor="#9CA3AF"
-                style={styles.messageInput}
+                placeholderTextColor={palette.textTertiary}
+                style={[styles.messageInput, { color: palette.textPrimary }]}
                 textAlignVertical="top"
                 autoCorrect={false}
               />
@@ -274,7 +354,6 @@ export function VoiceAgentStep(): ReactElement {
 const styles = StyleSheet.create({
   messageInput: {
     minHeight: 120,
-    color: PlatformColor('label') as unknown as string,
     fontFamily: AppFont.regular,
     fontSize: 16,
     fontWeight: '400',

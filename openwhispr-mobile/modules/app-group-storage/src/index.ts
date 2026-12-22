@@ -17,6 +17,7 @@ interface AppGroupStorageModule {
   analyzeSpeechActivity(fileUri: string): Promise<SpeechActivityAnalysis>;
   convertRecordingToWav(fileUri: string): Promise<RecordingConversionResult>;
   getActiveInputModes(): string[];
+  isKeyboardExtensionEnabled?(): boolean | null;
   returnToPreviousApp(): Promise<unknown>;
   openHostApp(): Promise<unknown>;
   startNativeRecording(): boolean;
@@ -170,6 +171,20 @@ export const AppGroupStorage = {
       return NativeModule.getActiveInputModes();
     } catch {
       return [];
+    }
+  },
+
+  /**
+   * Returns whether THIS app build's exact keyboard extension bundle ID is
+   * enabled in iOS Settings (via AppleKeyboards). Returns null on non-iOS
+   * platforms or older native builds without this function so JS can fall back.
+   */
+  isKeyboardExtensionEnabled(): boolean | null {
+    if (!NativeModule || typeof NativeModule.isKeyboardExtensionEnabled !== 'function') return null;
+    try {
+      return NativeModule.isKeyboardExtensionEnabled() ?? null;
+    } catch {
+      return null;
     }
   },
 
@@ -355,6 +370,8 @@ export const APP_GROUP_KEYS = {
   KEYBOARD_RECORDING_TRANSLATION_JOB_ID: 'keyboard_recording_translation_job_id',
   // The direct-dictation snapshot the keyboard reads (src/lib/keyboardDirectSync.ts).
   KEYBOARD_DIRECT_CONFIG: 'keyboard_direct_config',
+  // The user's calendar for the keyboard's own assistant requests; absent when it may not be read.
+  KEYBOARD_ASSISTANT_CONTEXT: 'keyboard_assistant_context',
   BACKGROUND_SESSION_READY: 'background_session_ready',
   // Hotkey dictation: "<pid>:<ms>", stamped by markHotkeyJsReady once
   // useKeyboardHandoff's recording listeners are subscribed; the hotkey's cold

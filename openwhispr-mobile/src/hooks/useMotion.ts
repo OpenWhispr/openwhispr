@@ -67,15 +67,13 @@ export function useReducedMotionFlag(): boolean {
 
   useEffect(() => {
     ensureReduceMotionSubscription();
-    if (reduceMotionValue !== reduced) {
-      setReduced(reduceMotionValue);
-    }
+    setReduced(reduceMotionValue);
     const listener = (next: boolean) => setReduced(next);
     reduceMotionListeners.add(listener);
     return () => {
       reduceMotionListeners.delete(listener);
     };
-  }, [reduced]);
+  }, []);
 
   return reduced;
 }

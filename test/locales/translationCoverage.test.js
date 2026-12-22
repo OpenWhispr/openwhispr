@@ -115,6 +115,7 @@ const ARABIC_NUMBER_NEUTRAL_TEMPLATES = {
   "insights.wpmCoverage": "استنادًا إلى نسبة {{count}}% من الكلمات المقاسة",
   "dictionary.promptLimitNotice":
     "عدد أحرف قاموسك: {{chars}}. لا تقرأ نماذج Groq وWhisper سوى بضع مئات من الأحرف الأخيرة منه، لذا تعمل القوائم الأقصر بشكل أفضل معها. أما النماذج الأخرى فتحصل على القائمة كاملة.",
+  "finishSetup.progressCount": "{{done}} من أصل {{total}}",
 };
 
 const languages = fs
@@ -378,7 +379,9 @@ test("Ukrainian counts resolve locally for every translated CLDR category", asyn
 
   const en = flatten(load("en", "translation"));
   const uk = flatten(load("uk", "translation"));
-  const bases = [...new Set([...en.keys()].filter((key) => PLURAL_SUFFIX.test(key)).map(stripPlural))];
+  const bases = [
+    ...new Set([...en.keys()].filter((key) => PLURAL_SUFFIX.test(key)).map(stripPlural)),
+  ];
   const rules = new Intl.PluralRules("uk");
   const categories = rules.resolvedOptions().pluralCategories;
   assert.ok(bases.length > 0);

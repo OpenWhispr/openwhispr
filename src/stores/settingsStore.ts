@@ -29,6 +29,12 @@ import type {
 import type { CalendarAccount, MicrosoftCalendarAccount } from "../types/calendar";
 import { normalizeEmailDraftTarget, type EmailDraftTargetSetting } from "../utils/emailDraftTarget";
 import {
+  normalizeVoiceCallLanguage,
+  normalizeVoiceCallSpeed,
+  normalizeVoiceCallVoice,
+} from "../utils/voiceCallSettings";
+import type { VoiceCallLanguage, VoiceCallVoice } from "../services/voice/types";
+import {
   normalizeAppRules,
   normalizeToneStyles,
   type AppDictationRule,
@@ -1459,6 +1465,11 @@ export interface SettingsState
   // Voice-agent screen context: opt-in screenshot capture, plus an optional
   // dedicated model used only when a screenshot is attached.
   voiceAgentScreenContext: boolean;
+  // Voice calls: the voice and rate replies are spoken with, and the language a
+  // call hears and answers in (separate from dictation's language).
+  voiceCallVoice: VoiceCallVoice;
+  voiceCallSpeed: number;
+  voiceCallLanguage: VoiceCallLanguage;
   // Screen annotation overlay: circle UI while dictating and send to coding agents.
   annotateEnabled: boolean;
   annotateKey: string;
@@ -1506,6 +1517,9 @@ export interface SettingsState
   setDictationAgentCustomApiKey: (key: string) => void;
 
   setVoiceAgentScreenContext: (value: boolean) => void;
+  setVoiceCallVoice: (value: VoiceCallVoice) => void;
+  setVoiceCallSpeed: (value: number) => void;
+  setVoiceCallLanguage: (value: VoiceCallLanguage) => void;
   setToneStyleEnabled: (value: boolean) => void;
   setToneStyles: (styles: ToneStyles) => void;
   setAppDictationRules: (rules: AppDictationRule[]) => void;
@@ -2561,6 +2575,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   dictationAgentCustomApiKey: readString("dictationAgentCustomApiKey", ""),
 
   voiceAgentScreenContext: readBoolean("voiceAgentScreenContext", false),
+  voiceCallVoice: normalizeVoiceCallVoice(readString("voiceCallVoice", "")),
+  voiceCallSpeed: normalizeVoiceCallSpeed(readString("voiceCallSpeed", "1")),
+  voiceCallLanguage: normalizeVoiceCallLanguage(readString("voiceCallLanguage", "auto")),
   annotateEnabled: readBoolean("annotateEnabled", false),
   annotateDefaultTarget: readString("annotateDefaultTarget", "lastUsed"),
   annotateLastTargetId: readString("annotateLastTargetId", ""),
@@ -2621,6 +2638,13 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   ),
 
   setVoiceAgentScreenContext: createBooleanSetter("voiceAgentScreenContext"),
+  setVoiceCallVoice: createStringSetter("voiceCallVoice"),
+  setVoiceCallSpeed: (value: number) => {
+    const speed = normalizeVoiceCallSpeed(value);
+    if (isBrowser) localStorage.setItem("voiceCallSpeed", String(speed));
+    useSettingsStore.setState({ voiceCallSpeed: speed });
+  },
+  setVoiceCallLanguage: createStringSetter("voiceCallLanguage"),
   setAnnotateEnabled: createBooleanSetter("annotateEnabled"),
   setAnnotateDefaultTarget: createStringSetter("annotateDefaultTarget"),
   setAnnotateLastTargetId: createStringSetter("annotateLastTargetId"),
@@ -3226,7 +3250,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setMcalAccounts: (accounts: MicrosoftCalendarAccount[]) => {
     useSettingsStore.setState({
       mcalAccounts: accounts,
-      mcalConnected: accounts.length > 0,
+      mcalConnected: accounts.some((account) => !account.needsReconnect),
     });
   },
   setNotificationsEnabled: createNotificationPreferenceSetter("notificationsEnabled"),
@@ -4952,6 +4976,12 @@ export async function initializeSettings(): Promise<void> {
       value = resolveGeminiTranscriptionMode(newValue);
     } else if (key === "emailDraftTarget") {
       value = normalizeEmailDraftTarget(newValue);
+    } else if (key === "voiceCallVoice") {
+      value = normalizeVoiceCallVoice(newValue);
+    } else if (key === "voiceCallSpeed") {
+      value = normalizeVoiceCallSpeed(newValue);
+    } else if (key === "voiceCallLanguage") {
+      value = normalizeVoiceCallLanguage(newValue);
     } else if (key === "toneStyles") {
       value = normalizeToneStyles(newValue);
     } else if (key === "appDictationRules") {

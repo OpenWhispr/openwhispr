@@ -17,6 +17,7 @@ import { cn } from "../lib/utils";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "../ui/BidiInterpolatedText";
 import { INLINE_FIELD } from "./interactions/cardStyles";
 import { HeaderRow } from "./interactions/HeaderRow";
+import { CopyFieldButton } from "./CopyFieldButton";
 
 interface EmailApprovalFieldsProps {
   fields: EmailFields;
@@ -24,8 +25,8 @@ interface EmailApprovalFieldsProps {
   editing: boolean;
   /** Cc shows when it has addresses (or had them when the card opened). */
   showCc: boolean;
-  /** The sending Gmail address, read only. */
-  accountLabel: string;
+  /** The sending Gmail address, read only; a call's card names none. */
+  accountLabel?: string;
   /** What blocks Send, and the id of the text that says why. */
   problems: EmailFieldProblems | null;
   problemsId: string;
@@ -64,7 +65,7 @@ function ResolvedAddresses({ addresses }: { addresses: string[] }): ReactElement
   if (addresses.length === 0) return null;
   return (
     <p
-      className="break-words ps-18 text-xs text-secondary agent:ps-16 agent:text-[13px]"
+      className="col-span-full break-words ps-18 text-xs text-secondary agent:ps-16 agent:text-[13px]"
       dir="auto"
     >
       <BidiInterpolatedText
@@ -164,11 +165,13 @@ function attachAddressInput(editor: HTMLTextAreaElement | null) {
 function RecipientEditor({
   addresses,
   label,
+  action,
   onChange,
   ...validity
 }: {
   addresses: string[];
   label: string;
+  action?: ReactNode;
   onChange: (addresses: string[]) => void;
   "aria-invalid"?: true;
   "aria-describedby"?: string;
@@ -180,7 +183,7 @@ function RecipientEditor({
   const sendable = addresses.filter(isValidEmailAddress);
   return (
     <>
-      <HeaderRow label={label}>
+      <HeaderRow label={label} action={action}>
         <textarea
           ref={attachAddressInput}
           aria-label={label}
@@ -228,6 +231,12 @@ function EmailFieldsEditor({
       <RecipientEditor
         label={t("connectors.approval.email.toLabel")}
         addresses={fields.to}
+        action={
+          <CopyFieldButton
+            text={fields.to.join(", ")}
+            label={t("connectors.approval.email.copyRecipients")}
+          />
+        }
         {...validity(invalid.to)}
         onChange={(to) => onChange({ to })}
       />
@@ -235,11 +244,25 @@ function EmailFieldsEditor({
         <RecipientEditor
           label={t("connectors.approval.email.ccLabel")}
           addresses={fields.cc}
+          action={
+            <CopyFieldButton
+              text={fields.cc.join(", ")}
+              label={t("connectors.approval.email.copyCc")}
+            />
+          }
           {...validity(invalid.cc)}
           onChange={(cc) => onChange({ cc })}
         />
       )}
-      <HeaderRow label={t("connectors.approval.email.subjectLabel")}>
+      <HeaderRow
+        label={t("connectors.approval.email.subjectLabel")}
+        action={
+          <CopyFieldButton
+            text={fields.subject}
+            label={t("connectors.approval.email.copySubject")}
+          />
+        }
+      >
         <input
           aria-label={t("connectors.approval.email.subjectLabel")}
           data-approval-field="subject"
@@ -267,22 +290,46 @@ function EmailFieldsView({ fields, showCc }: { fields: EmailFields; showCc: bool
   );
   return (
     <>
-      <HeaderRow label={t("connectors.approval.email.toLabel")}>
+      <HeaderRow
+        label={t("connectors.approval.email.toLabel")}
+        action={
+          <CopyFieldButton
+            text={fields.to.join(", ")}
+            label={t("connectors.approval.email.copyRecipients")}
+          />
+        }
+      >
         {value(<RecipientList addresses={fields.to} />)}
       </HeaderRow>
       {showCc && fields.cc.length > 0 && (
-        <HeaderRow label={t("connectors.approval.email.ccLabel")}>
+        <HeaderRow
+          label={t("connectors.approval.email.ccLabel")}
+          action={
+            <CopyFieldButton
+              text={fields.cc.join(", ")}
+              label={t("connectors.approval.email.copyCc")}
+            />
+          }
+        >
           {value(<RecipientList addresses={fields.cc} />)}
         </HeaderRow>
       )}
-      <HeaderRow label={t("connectors.approval.email.subjectLabel")}>
+      <HeaderRow
+        label={t("connectors.approval.email.subjectLabel")}
+        action={
+          <CopyFieldButton
+            text={fields.subject}
+            label={t("connectors.approval.email.copySubject")}
+          />
+        }
+      >
         {value(fields.subject, "whitespace-pre-wrap font-medium")}
       </HeaderRow>
     </>
   );
 }
 
-/** The email card's To, Cc and Subject, shown or edited inline, and who it is from. */
+/** The email card's To, Cc and Subject, shown or edited inline, and who it is from when given. */
 export function EmailApprovalFields({
   editing,
   accountLabel,
@@ -296,11 +343,13 @@ export function EmailApprovalFields({
       ) : (
         <EmailFieldsView fields={props.fields} showCc={props.showCc} />
       )}
-      <HeaderRow label={t("connectors.approval.email.fromLabel")}>
-        <span className="min-w-0 flex-1 truncate text-secondary" dir="auto">
-          {accountLabel}
-        </span>
-      </HeaderRow>
+      {accountLabel !== undefined && (
+        <HeaderRow label={t("connectors.approval.email.fromLabel")}>
+          <span className="min-w-0 flex-1 truncate text-secondary" dir="auto">
+            {accountLabel}
+          </span>
+        </HeaderRow>
+      )}
     </>
   );
 }

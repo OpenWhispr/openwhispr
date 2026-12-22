@@ -20,6 +20,7 @@ import type {
   ConflictedNote,
   ChatCandidateNotes,
   ChatCandidateOptions,
+  NoteSearchResult,
   Segment,
   NewSegment,
   Speaker,
@@ -66,8 +67,11 @@ export class SyncedNotesRepository implements NotesRepository {
   getNoteById(id: number): Note | null {
     return this.local.getNoteById(id);
   }
-  searchNotes(query: string, folderId?: number): Note[] {
+  searchNotes(query: string, folderId?: number): NoteSearchResult[] {
     return this.local.searchNotes(query, folderId);
+  }
+  indexTranscriptsForSearch(limit: number): number {
+    return this.local.indexTranscriptsForSearch(limit);
   }
   getChatCandidateNotes(terms: string[], options: ChatCandidateOptions): ChatCandidateNotes {
     return this.local.getChatCandidateNotes(terms, options);
@@ -236,6 +240,12 @@ export class SyncedNotesRepository implements NotesRepository {
   }
   markNoteTerminal(localId: number): void {
     this.local.markNoteTerminal(localId);
+  }
+  recordNotePushFailure(localId: number, retryAt: string): void {
+    this.local.recordNotePushFailure(localId, retryAt);
+  }
+  clearNotePushRetryTimes(): void {
+    this.local.clearNotePushRetryTimes();
   }
   dropNotePushAttempt(localId: number): void {
     this.local.dropNotePushAttempt(localId);

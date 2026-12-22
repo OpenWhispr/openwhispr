@@ -179,6 +179,7 @@ final class DirectDictationRuntime {
       scheduler: MainQueueScheduler(),
       store: store,
       readConfigJSON: { defaults?.string(forKey: "keyboard_direct_config") },
+      readAssistantContextJSON: { defaults?.string(forKey: "keyboard_assistant_context") },
       readCookie: { userId in KeyboardCredentialStore.readCookie(accessGroup: appGroupId, userId: userId) },
       readTone: { defaults?.string(forKey: "keyboard_dictation_tone") ?? "default" },
       readStyleRule: { directDictationStyleRule() },
