@@ -7929,6 +7929,7 @@
     "timeout": "{{provider}} ha impiegato troppo tempo a rispondere.",
     "unreachable": "Impossibile contattare {{provider}}. Controlla la tua connessione.",
     "noResponse": "Nessuna risposta da {{provider}}. Controlla la tua chiave API e la connessione.",
+    "proxyFailed": "Il proxy di sistema ha rifiutato la connessione. Controlla le impostazioni del proxy.",
     "unknown": "{{provider}} ha restituito un errore imprevisto.",
     "keyMissing": "Nessuna chiave API impostata per {{provider}}. Aggiungila in Impostazioni → Modello linguistico.",
     "credentialChanged": "La tua chiave API di {{provider}} è cambiata prima che la trascrizione finisse. Riprova per usare la nuova chiave.",

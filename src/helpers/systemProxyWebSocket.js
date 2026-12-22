@@ -1,13 +1,17 @@
 const net = require("node:net");
-const tls = require("node:tls");
+const { once } = require("node:events");
 const { Agent } = require("agent-base");
-const { HttpsProxyAgent } = require("https-proxy-agent");
-const { trustedRoots } = require("./enterpriseAudioTransport");
+const { connectThroughHttpProxy } = require("./httpProxyTunnel");
+const { runAbortableOperation } = require("./enterpriseProviderErrors");
 const debugLogger = require("./debugLogger");
 
-const PROXY_RESOLVE_TIMEOUT_MS = 5000;
-const CANDIDATE_DIAL_TIMEOUT_MS = 5000;
-const DEFAULT_SOCKS_PORT = 1080;
+const PROXY_LOOKUP_TIMEOUT_MS = 4000;
+const CANDIDATE_TIMEOUT_MS = 4000;
+const TIMEOUT_MEMORY_MS = 5 * 60 * 1000;
+
+const DIRECT = "direct:";
+// Chromium writes SOCKS4 as plain "SOCKS".
+const PROXY_PROTOCOLS = { PROXY: "http:", HTTPS: "https:", SOCKS: "socks4:", SOCKS5: "socks5:" };
 
 const SOCKS5_ERROR_CODES = {
   0x01: "ECONNRESET",
@@ -17,527 +21,221 @@ const SOCKS5_ERROR_CODES = {
   0x06: "ETIMEDOUT",
 };
 
-let defaultSecureContext;
-function getDefaultSecureContext() {
-  defaultSecureContext ??= tls.createSecureContext({ ca: trustedRoots() });
-  return defaultSecureContext;
-}
+const lastTimeouts = new Map();
+const timedOutRecently = (candidate) =>
+  Date.now() - (lastTimeouts.get(candidate) ?? -Infinity) < TIMEOUT_MEMORY_MS;
 
-function stripIpv6Brackets(host) {
-  return host.replace(/^\[|\]$/g, "");
-}
-
-function isLoopbackHost(hostname) {
-  const host = stripIpv6Brackets(String(hostname || "")).toLowerCase();
-  return (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host === "::1" ||
-    host === "127.0.0.1" ||
-    host.startsWith("127.")
-  );
-}
-
-/**
- * Parses an Electron/PAC resolveProxy string (e.g. "PROXY 127.0.0.1:3213; DIRECT"
- * or "SOCKS5 127.0.0.1:3214") into an ordered list of dial candidates.
- */
-function parseSystemProxyCandidates(pacResult) {
-  if (typeof pacResult !== "string" || !pacResult.trim()) {
-    return [{ type: "direct" }];
-  }
-  const candidates = [];
-  for (const raw of pacResult.split(";")) {
-    const entry = raw.trim();
-    if (!entry) continue;
-    if (entry.toUpperCase() === "DIRECT") {
-      candidates.push({ type: "direct" });
-      continue;
-    }
-    const match = /^(PROXY|HTTPS|SOCKS5|SOCKS)\s+([^\s/?#]+)$/i.exec(entry);
-    if (!match) continue;
-    const scheme = match[1].toUpperCase();
-    const hostPort = match[2];
-    if (scheme === "PROXY" || scheme === "HTTPS") {
-      const proto = scheme === "HTTPS" ? "https" : "http";
-      try {
-        const parsed = new URL(`${proto}://${hostPort}`);
-        if (
-          !parsed.hostname ||
-          parsed.username ||
-          parsed.password ||
-          parsed.pathname !== "/" ||
-          parsed.search ||
-          parsed.hash ||
-          parsed.port === "0"
-        ) {
-          continue;
-        }
-        candidates.push({ type: proto, url: parsed.href });
-      } catch {
-        continue;
-      }
-    } else if (scheme === "SOCKS" || scheme === "SOCKS5") {
-      try {
-        const parsed = new URL(`socks5://${hostPort}`);
-        if (
-          !parsed.hostname ||
-          parsed.username ||
-          parsed.password ||
-          parsed.pathname !== "" ||
-          parsed.search ||
-          parsed.hash ||
-          parsed.port === "0"
-        ) {
-          continue;
-        }
-        const port = parsed.port ? Number(parsed.port) : DEFAULT_SOCKS_PORT;
-        if (!Number.isInteger(port) || port <= 0 || port > 65535) continue;
-        candidates.push({
-          type: "socks5",
-          host: stripIpv6Brackets(parsed.hostname),
-          port,
-        });
-      } catch {
-        continue;
-      }
-    }
-  }
-  return candidates.length > 0 ? candidates : [{ type: "direct" }];
-}
-
-function encodeIpv6Bytes(ip) {
-  const halves = ip.split("::");
-  if (halves.length > 2) throw new Error(`Invalid IPv6 address: ${ip}`);
-  const expand = (part) => {
-    if (!part) return [];
-    const tokens = part.split(":");
-    const words = [];
-    for (const token of tokens) {
-      if (token.includes(".")) {
-        const octets = token.split(".").map(Number);
-        words.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
-      } else {
-        words.push(parseInt(token, 16));
-      }
-    }
-    return words;
-  };
-  const left = expand(halves[0]);
-  const right = halves.length === 2 ? expand(halves[1]) : [];
-  const zeros = halves.length === 2 ? 8 - (left.length + right.length) : 0;
-  if (zeros < 0 || left.length + zeros + right.length !== 8) {
-    throw new Error(`Invalid IPv6 address: ${ip}`);
-  }
-  const words = [...left, ...Array(zeros).fill(0), ...right];
-  const buf = Buffer.alloc(16);
-  for (let i = 0; i < 8; i++) buf.writeUInt16BE(words[i], i * 2);
-  return buf;
-}
-
-function buildSocks5ConnectPacket(targetHost, targetPort) {
-  let atyp;
-  let addrBuf;
-  if (net.isIPv4(targetHost)) {
-    atyp = 0x01;
-    addrBuf = Buffer.from(targetHost.split(".").map(Number));
-  } else if (net.isIPv6(targetHost)) {
-    atyp = 0x04;
-    addrBuf = encodeIpv6Bytes(targetHost);
-  } else {
-    const domain = Buffer.from(targetHost, "utf8");
-    if (domain.length > 255) throw new Error("SOCKS5 target hostname exceeds 255 bytes");
-    atyp = 0x03;
-    addrBuf = Buffer.concat([Buffer.from([domain.length]), domain]);
-  }
-  const portBuf = Buffer.alloc(2);
-  portBuf.writeUInt16BE(targetPort, 0);
-  return Buffer.concat([Buffer.from([0x05, 0x01, 0x00, atyp]), addrBuf, portBuf]);
-}
-
-function guardSocketHandoff(req, outSocket, resumeOnAttach) {
-  let earlyError = null;
-  const captureEarlyError = (err) => {
-    earlyError = err;
-  };
-  outSocket.once("error", captureEarlyError);
-  req?.once?.("socket", (attached) => {
-    outSocket.removeListener("error", captureEarlyError);
-    if (attached !== outSocket) return;
-    if (earlyError) {
-      outSocket.destroy(earlyError);
-    } else if (resumeOnAttach) {
-      outSocket.resume();
-    }
+/** Turns Electron's resolveProxy answer ("PROXY host:port; DIRECT") into URLs to dial in order. */
+function parseSystemProxyCandidates(proxyList) {
+  const candidates = proxyList.split(";").flatMap((entry) => {
+    const [scheme, address] = entry.trim().split(/\s+/);
+    if (scheme === "DIRECT") return [DIRECT];
+    const protocol = PROXY_PROTOCOLS[scheme];
+    return protocol && address ? [`${protocol}//${address}`] : [];
   });
+  // These sockets always went out directly before they followed the system proxy, so a
+  // proxy they can't use (one that wants a sign-in) must not cut off a network that allows it.
+  return candidates.includes(DIRECT) ? candidates : [...candidates, DIRECT];
 }
 
-function connectViaSocks5({
-  req,
-  proxyHost,
-  proxyPort,
-  targetHost,
-  targetPort,
-  secure,
-  tlsOptions,
-  signal,
-}) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason || new DOMException("Aborted", "AbortError"));
-      return;
-    }
-
-    const socket = net.connect({ host: proxyHost, port: proxyPort });
-    let stage = "greeting";
-    let buffer = Buffer.alloc(0);
-    let settled = false;
-
-    const cleanup = () => {
-      socket.removeListener("connect", onConnect);
-      socket.removeListener("data", onData);
-      socket.removeListener("error", onError);
-      socket.removeListener("close", onClose);
-      signal?.removeEventListener("abort", onAbort);
-    };
-
-    const fail = (error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      socket.destroy();
-      reject(error);
-    };
-
-    const succeed = (remainder) => {
-      if (settled) return;
-      settled = true;
-      // Pause before detaching onData so unshifted remainder bytes and early
-      // upstream packets stay buffered until http.ClientRequest attaches.
-      socket.pause();
-      cleanup();
-      if (remainder.length > 0) socket.unshift(remainder);
-      try {
-        const outSocket = secure ? tls.connect({ socket, ...tlsOptions }) : socket;
-        guardSocketHandoff(req, outSocket, !secure);
-        resolve(outSocket);
-      } catch (err) {
-        socket.destroy();
-        reject(err);
-      }
-    };
-
-    const onAbort = () => fail(signal.reason || new DOMException("Aborted", "AbortError"));
-    const onError = (error) => fail(error);
-    const onClose = () =>
-      fail(
-        Object.assign(new Error("SOCKS5 proxy closed connection during handshake"), {
-          code: "ECONNRESET",
-        })
-      );
-
-    const onConnect = () => {
-      socket.write(Buffer.from([0x05, 0x01, 0x00]));
-    };
-
-    const onData = (chunk) => {
-      buffer = buffer.length > 0 ? Buffer.concat([buffer, chunk]) : chunk;
-
-      if (stage === "greeting") {
-        if (buffer.length < 2) return;
-        const ver = buffer[0];
-        const method = buffer[1];
-        buffer = buffer.subarray(2);
-        if (ver !== 0x05) {
-          fail(new Error(`Unexpected SOCKS version: ${ver}`));
-          return;
-        }
-        if (method !== 0x00) {
-          fail(new Error(`SOCKS5 proxy requires unsupported authentication (method ${method})`));
-          return;
-        }
-        stage = "reply";
-        try {
-          socket.write(buildSocks5ConnectPacket(targetHost, targetPort));
-        } catch (err) {
-          fail(err);
-          return;
-        }
-      }
-
-      if (stage === "reply") {
-        if (buffer.length < 4) return;
-        const ver = buffer[0];
-        const rep = buffer[1];
-        const atyp = buffer[3];
-        if (ver !== 0x05) {
-          fail(new Error(`Unexpected SOCKS5 reply version: ${ver}`));
-          return;
-        }
-        if (rep !== 0x00) {
-          const code = SOCKS5_ERROR_CODES[rep];
-          fail(
-            Object.assign(new Error(`SOCKS5 proxy CONNECT failed (reply code ${rep})`), {
-              ...(code ? { code } : {}),
-            })
-          );
-          return;
-        }
-        let needed;
-        if (atyp === 0x01) {
-          needed = 4 + 4 + 2;
-        } else if (atyp === 0x04) {
-          needed = 4 + 16 + 2;
-        } else if (atyp === 0x03) {
-          if (buffer.length < 5) return;
-          needed = 4 + 1 + buffer[4] + 2;
-        } else {
-          fail(new Error(`Unsupported SOCKS5 reply address type: ${atyp}`));
-          return;
-        }
-        if (buffer.length < needed) return;
-        succeed(buffer.subarray(needed));
-      }
-    };
-
-    signal?.addEventListener("abort", onAbort, { once: true });
-    socket.on("connect", onConnect);
-    socket.on("data", onData);
-    socket.on("error", onError);
-    socket.on("close", onClose);
-  });
-}
-
-function defaultResolveProxy() {
+async function lookUpCandidates(resolveProxy, lookupUrl, signal, timeoutMs) {
   try {
-    const { session } = require("electron");
-    if (typeof session?.defaultSession?.resolveProxy === "function") {
-      return (url) => session.defaultSession.resolveProxy(url);
-    }
-  } catch {
-    // Non-Electron runtime (e.g. unit tests).
-  }
-  return null;
-}
-
-async function resolveProxyWithTimeout(resolveProxy, lookupUrl, timeoutMs, signal) {
-  let timer;
-  let onAbort;
-  try {
-    return await Promise.race([
-      Promise.resolve().then(() => resolveProxy(lookupUrl)),
-      new Promise((resolve) => {
-        timer = setTimeout(() => resolve("DIRECT"), timeoutMs);
-        timer.unref?.();
-      }),
-      ...(signal
-        ? [
-            new Promise((_resolve, reject) => {
-              if (signal.aborted) {
-                reject(signal.reason || new DOMException("Aborted", "AbortError"));
-                return;
-              }
-              onAbort = () => reject(signal.reason || new DOMException("Aborted", "AbortError"));
-              signal.addEventListener("abort", onAbort, { once: true });
-            }),
-          ]
-        : []),
-    ]);
+    const proxyList = await runAbortableOperation(
+      () => resolveProxy(lookupUrl),
+      AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    );
+    // A candidate that just timed out goes last, so a dead proxy costs its timeout once
+    // rather than on every connection.
+    return parseSystemProxyCandidates(proxyList).sort(
+      (a, b) => timedOutRecently(a) - timedOutRecently(b)
+    );
   } catch (error) {
-    if (signal?.aborted) throw error;
-    debugLogger.warn("WebSocket resolveProxy failed; falling back to DIRECT", {
-      error: error?.message || String(error),
-    });
-    return "DIRECT";
-  } finally {
-    clearTimeout(timer);
-    if (onAbort) signal?.removeEventListener("abort", onAbort);
+    signal.throwIfAborted();
+    debugLogger.warn("System proxy lookup failed; connecting directly", { error: error.message });
+    return [DIRECT];
   }
 }
 
-/**
- * Returns an Agent that routes a WebSocket connection through Electron's resolved
- * OS/VPN system proxy (HTTP/HTTPS CONNECT or SOCKS5), or undefined when running
- * outside Electron or targeting a loopback address.
- */
-function createSystemProxyAgent(targetUrl, deps = {}) {
-  let parsedUrl;
+const proxyRefusal = (message, code = "PROXY_FAILED") =>
+  Object.assign(new Error(message), { code });
+
+async function connectThroughSocks(proxyUrl, { host, port }, signal) {
+  const proxy = new URL(proxyUrl);
+  const socket = net.connect({
+    host: proxy.hostname.replace(/^\[|\]$/g, ""),
+    port: Number(proxy.port),
+  });
+  const closedEarly = () => proxyRefusal("SOCKS proxy closed the connection", "ECONNRESET");
+  const onEnd = () => socket.destroy(closedEarly());
+  // Not net.connect's own `signal`, which would still act on the socket once TLS wraps it.
+  const onAbort = () => socket.destroy(signal.reason);
+  if (signal.aborted) onAbort();
+  signal.addEventListener("abort", onAbort, { once: true });
+  // Errors are read from socket.errored; an unhandled one would end the main process.
+  const noop = () => {};
+  // The standing "readable" listener matters: the first one added while a partial reply is
+  // buffered fires at once, so waiting with once() alone would spin.
+  socket.on("end", onEnd).on("error", noop).on("readable", noop);
+
+  // Paused reads leave whatever follows the proxy's reply in the socket for its next owner.
+  const readBytes = async (size) => {
+    let bytes;
+    while ((bytes = socket.read(size)) === null) {
+      if (socket.errored) throw socket.errored;
+      await once(socket, "readable");
+    }
+    if (bytes.length < size) throw closedEarly();
+    return bytes;
+  };
+
   try {
-    parsedUrl = targetUrl instanceof URL ? new URL(targetUrl.href) : new URL(String(targetUrl));
-  } catch {
-    return undefined;
+    const name = Buffer.from(host);
+    const portBytes = Buffer.from([port >> 8, port & 0xff]);
+    if (proxy.protocol === "socks4:") {
+      // SOCKS4a: the invalid address 0.0.0.1 has the proxy resolve the name.
+      socket.write(Buffer.from([4, 1, ...portBytes, 0, 0, 0, 1, 0, ...name, 0]));
+      const [, status] = await readBytes(8);
+      if (status !== 0x5a) throw proxyRefusal(`SOCKS4 proxy refused the connection (${status})`);
+    } else {
+      socket.write(Buffer.from([5, 1, 0]));
+      const [, method] = await readBytes(2);
+      if (method !== 0) throw proxyRefusal("SOCKS5 proxy requires authentication");
+      socket.write(Buffer.from([5, 1, 0, 3, name.length, ...name, ...portBytes]));
+      const [, status, , addressType] = await readBytes(4);
+      if (status !== 0)
+        throw proxyRefusal(
+          `SOCKS5 proxy refused the connection (${status})`,
+          SOCKS5_ERROR_CODES[status]
+        );
+      const addressLength =
+        addressType === 3 ? (await readBytes(1))[0] : addressType === 4 ? 16 : 4;
+      await readBytes(addressLength + 2);
+    }
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
   }
+  socket.off("end", onEnd).off("readable", noop);
+  return socket;
+}
 
-  if (!["ws:", "wss:", "http:", "https:"].includes(parsedUrl.protocol)) {
-    return undefined;
+async function untilEvent(socket, event, signal) {
+  const destroy = () => socket.destroy(signal.reason);
+  if (signal.aborted) destroy();
+  signal.addEventListener("abort", destroy, { once: true });
+  try {
+    await once(socket, event);
+  } finally {
+    signal.removeEventListener("abort", destroy);
   }
+}
 
-  const resolveProxy = deps.resolveProxy || defaultResolveProxy();
-  if (!resolveProxy) return undefined;
-
-  if (!deps.resolveProxy && isLoopbackHost(parsedUrl.hostname)) {
-    return undefined;
+/** Resolves once connected (after TLS on wss:), so a later failure can't hide a working fallback. */
+async function dialCandidate(candidate, req, options, signal) {
+  const secure = options.secureEndpoint;
+  let socket;
+  if (candidate === DIRECT) {
+    // ws's own connector: the same connection it makes without an agent.
+    socket = options.createConnection(options);
+  } else if (candidate.startsWith("socks")) {
+    socket = await connectThroughSocks(candidate, options, signal);
+    if (secure) socket = options.createConnection({ ...options, socket });
+  } else {
+    socket = await connectThroughHttpProxy(req, candidate, { ...options, signal });
   }
+  if (secure) await untilEvent(socket, "secureConnect", signal);
+  else if (socket.connecting) await untilEvent(socket, "connect", signal);
+  return socket;
+}
 
-  const defaultSecure = parsedUrl.protocol === "wss:" || parsedUrl.protocol === "https:";
-  const defaultHost = stripIpv6Brackets(parsedUrl.hostname);
-  const defaultPort = Number(parsedUrl.port) || (defaultSecure ? 443 : 80);
-  const resolveTimeoutMs = deps.timeoutMs ?? PROXY_RESOLVE_TIMEOUT_MS;
-  const candidateTimeoutMs = deps.candidateTimeoutMs ?? CANDIDATE_DIAL_TIMEOUT_MS;
+function createSystemProxyAgent(
+  targetUrl,
+  {
+    resolveProxy,
+    lookupTimeoutMs = PROXY_LOOKUP_TIMEOUT_MS,
+    candidateTimeoutMs = CANDIDATE_TIMEOUT_MS,
+  }
+) {
+  // PAC scripts never see the keys and tokens some providers take in the query.
+  const lookupUrl = new URL(targetUrl);
+  lookupUrl.protocol = lookupUrl.protocol === "ws:" ? "http:" : "https:";
+  lookupUrl.search = "";
 
   const agent = new Agent();
-  agent.connect = async (req, options = {}) => {
-    if (req?.aborted || req?.destroyed) {
-      throw new DOMException("Aborted", "AbortError");
-    }
-
-    const dialController = new AbortController();
-    const onReqAbort = () => dialController.abort(new DOMException("Aborted", "AbortError"));
-    req?.once?.("abort", onReqAbort);
-    req?.once?.("close", onReqAbort);
-    req?.once?.("error", onReqAbort);
-
+  agent.connect = async (req, options) => {
+    const dial = new AbortController();
+    const abortDial = () => dial.abort(new DOMException("Aborted", "AbortError"));
+    if (req.destroyed) abortDial();
+    req.once("abort", abortDial).once("close", abortDial);
     try {
-      const secure = options.secureEndpoint ?? defaultSecure;
-      const targetHost = stripIpv6Brackets(String(options.host || defaultHost));
-      const targetPort = Number(options.port) || defaultPort;
-      // Strip query/hash before resolveProxy so URL-borne API keys or tokens
-      // never reach OS/corporate PAC scripts.
-      const hostForUrl = net.isIPv6(targetHost) ? `[${targetHost}]` : targetHost;
-      const defaultPortForScheme = secure ? 443 : 80;
-      const portSuffix = targetPort === defaultPortForScheme ? "" : `:${targetPort}`;
-      const proxyLookupUrl = `${secure ? "https" : "http"}://${hostForUrl}${portSuffix}${parsedUrl.pathname || "/"}`;
-
-      const pacResult = await resolveProxyWithTimeout(
+      const candidates = await lookUpCandidates(
         resolveProxy,
-        proxyLookupUrl,
-        resolveTimeoutMs,
-        dialController.signal
+        lookupUrl.href,
+        dial.signal,
+        lookupTimeoutMs
       );
-      dialController.signal.throwIfAborted();
-
-      const candidates = parseSystemProxyCandidates(pacResult);
-      const rejectUnauthorized = options.rejectUnauthorized !== false;
-      const useCachedContext = !options.ca && !options.secureContext;
-      const tlsTrust = useCachedContext
-        ? { secureContext: getDefaultSecureContext() }
-        : options.secureContext
-          ? { secureContext: options.secureContext }
-          : { ca: trustedRoots(options.ca) };
-      const targetIdentity = {
-        ...(net.isIP(targetHost) ? {} : { servername: targetHost }),
-        ...(rejectUnauthorized
-          ? { checkServerIdentity: (_host, cert) => tls.checkServerIdentity(targetHost, cert) }
-          : {}),
-      };
-
-      const hasProxyCandidate = candidates.some((c) => c.type !== "direct");
-      if (hasProxyCandidate) {
-        debugLogger.debug("WebSocket routing via system proxy", {
-          host: targetHost,
-          candidates: candidates.map((c) => c.type),
-        });
-      }
-
-      let lastError;
-      for (let i = 0; i < candidates.length; i++) {
-        dialController.signal.throwIfAborted();
-        const candidate = candidates[i];
-        const hasFallback = i + 1 < candidates.length;
+      let firstError;
+      for (const [index, candidate] of candidates.entries()) {
         const attempt = new AbortController();
-        const attemptSignals = [attempt.signal, dialController.signal];
-        if (hasFallback && candidate.type !== "direct" && candidateTimeoutMs > 0) {
-          attemptSignals.push(AbortSignal.timeout(candidateTimeoutMs));
-        }
-        const attemptSignal = AbortSignal.any(attemptSignals);
-
+        const hasFallback = index < candidates.length - 1;
+        // Cleared once connected: the signal lives as long as the socket.
+        const timer =
+          hasFallback &&
+          setTimeout(() => {
+            lastTimeouts.set(candidate, Date.now());
+            attempt.abort(Object.assign(new Error("Connection timed out"), { code: "ETIMEDOUT" }));
+          }, candidateTimeoutMs);
         try {
-          if (candidate.type === "direct") {
-            return secure
-              ? tls.connect({
-                  ...options,
-                  host: targetHost,
-                  port: targetPort,
-                  ...targetIdentity,
-                  ...tlsTrust,
-                  rejectUnauthorized,
-                })
-              : net.connect({ ...options, host: targetHost, port: targetPort });
-          }
-
-          if (candidate.type === "http" || candidate.type === "https") {
-            const proxyAgent = new HttpsProxyAgent(candidate.url, {
-              ...tlsTrust,
-              signal: attemptSignal,
-              rejectUnauthorized,
-            });
-            proxyAgent.once("proxyConnect", ({ statusCode }) => {
-              if (statusCode !== 200) {
-                throw Object.assign(new Error(`System proxy CONNECT failed (${statusCode})`), {
-                  code: "PROXY_FAILED",
-                  status: statusCode,
-                });
-              }
-            });
-            return await proxyAgent.connect(req, {
-              ...options,
-              host: targetHost,
-              port: targetPort,
-              secureEndpoint: secure,
-              ...(secure ? targetIdentity : {}),
-              ...tlsTrust,
-              signal: attemptSignal,
-              rejectUnauthorized,
-            });
-          }
-
-          if (candidate.type === "socks5") {
-            return await connectViaSocks5({
-              req,
-              proxyHost: candidate.host,
-              proxyPort: candidate.port,
-              targetHost,
-              targetPort,
-              secure,
-              tlsOptions: { ...targetIdentity, ...tlsTrust, rejectUnauthorized },
-              signal: attemptSignal,
-            });
-          }
-        } catch (error) {
-          attempt.abort(error);
-          if (dialController.signal.aborted) throw error;
-          lastError = error;
-          debugLogger.debug("System proxy WebSocket candidate failed", {
-            host: targetHost,
-            candidate: candidate.type,
-            error: error?.message || String(error),
+          const signal = AbortSignal.any([attempt.signal, dial.signal]);
+          const socket = await dialCandidate(candidate, req, options, signal);
+          lastTimeouts.delete(candidate);
+          debugLogger.debug("WebSocket connected", {
+            host: options.host,
+            via: candidate.split(":")[0],
           });
+          return socket;
+        } catch (error) {
+          dial.signal.throwIfAborted();
+          const cause = attempt.signal.aborted ? attempt.signal.reason : error;
+          attempt.abort(cause);
+          // Later candidates only stand in for the first, so its failure is the one to report.
+          firstError ??= cause;
+          debugLogger.debug("WebSocket connection attempt failed", {
+            host: options.host,
+            via: candidate.split(":")[0],
+            error: cause.message,
+          });
+        } finally {
+          clearTimeout(timer);
         }
       }
-      throw lastError || new Error("WebSocket system proxy connection failed");
+      if (firstError.code === "PROXY_FAILED")
+        Object.assign(firstError, { messageKey: "providerErrors.proxyFailed", messageParams: {} });
+      throw firstError;
     } finally {
-      req?.removeListener?.("abort", onReqAbort);
-      req?.removeListener?.("close", onReqAbort);
-      req?.removeListener?.("error", onReqAbort);
+      req.off("abort", abortDial).off("close", abortDial);
     }
   };
-
   return agent;
 }
 
-/**
- * Merges a system-proxy agent into WebSocket options unless an explicit agent
- * is already provided or no system proxy resolver is available.
- */
-function withSystemProxyAgent(targetUrl, options, deps) {
-  if (options?.agent) return options;
-  const agent = createSystemProxyAgent(targetUrl, deps);
-  if (!agent) return options;
-  return { ...(options || {}), agent };
+/** WebSocket options that follow the system proxy, as Electron's own network stack does. */
+function withSystemProxyAgent(targetUrl, options) {
+  let session;
+  try {
+    ({ session } = require("electron"));
+  } catch {
+    // Tests under plain Node may have no Electron binary.
+  }
+  if (!session) return options;
+  return {
+    ...options,
+    agent: createSystemProxyAgent(targetUrl, {
+      resolveProxy: (url) => session.defaultSession.resolveProxy(url),
+    }),
+  };
 }
 
-module.exports = {
-  createSystemProxyAgent,
-  parseSystemProxyCandidates,
-  withSystemProxyAgent,
-};
+module.exports = { createSystemProxyAgent, parseSystemProxyCandidates, withSystemProxyAgent };

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const https = require("node:https");
@@ -15,7 +15,11 @@ const {
   withSystemProxyAgent,
 } = require("../../src/helpers/systemProxyWebSocket");
 
-function createSelfSignedCert() {
+const needsOpenSsl = {
+  skip: spawnSync("openssl", ["version"], { stdio: "ignore" }).status !== 0,
+};
+
+function createSelfSignedCert(altName = "DNS:localhost,IP:127.0.0.1") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-proxy-tls-"));
   const keyPath = path.join(dir, "key.pem");
   const certPath = path.join(dir, "cert.pem");
@@ -36,7 +40,7 @@ function createSelfSignedCert() {
       "-subj",
       "/CN=localhost",
       "-addext",
-      "subjectAltName=DNS:localhost,IP:127.0.0.1",
+      `subjectAltName=${altName}`,
     ],
     { stdio: "ignore" }
   );
@@ -46,46 +50,23 @@ function createSelfSignedCert() {
   return { key, cert };
 }
 
-test("parseSystemProxyCandidates parses valid PAC entries and rejects malformed ones", () => {
-  assert.deepEqual(parseSystemProxyCandidates("DIRECT"), [{ type: "direct" }]);
-  assert.deepEqual(parseSystemProxyCandidates(""), [{ type: "direct" }]);
-  assert.deepEqual(parseSystemProxyCandidates(null), [{ type: "direct" }]);
-
-  assert.deepEqual(parseSystemProxyCandidates("PROXY 127.0.0.1:3213; DIRECT"), [
-    { type: "http", url: "http://127.0.0.1:3213/" },
-    { type: "direct" },
+test("parseSystemProxyCandidates keeps the order and ends with a direct connection", () => {
+  assert.deepEqual(parseSystemProxyCandidates("DIRECT"), ["direct:"]);
+  assert.deepEqual(parseSystemProxyCandidates(""), ["direct:"]);
+  assert.deepEqual(parseSystemProxyCandidates("DIRECT;PROXY 127.0.0.1:3213"), [
+    "direct:",
+    "http://127.0.0.1:3213",
   ]);
-
   assert.deepEqual(
-    parseSystemProxyCandidates("HTTPS proxy.corp.local:8443; SOCKS5 127.0.0.1:3214; DIRECT"),
-    [
-      { type: "https", url: "https://proxy.corp.local:8443/" },
-      { type: "socks5", host: "127.0.0.1", port: 3214 },
-      { type: "direct" },
-    ]
+    parseSystemProxyCandidates("HTTPS proxy.corp:8443; SOCKS5 [::1]:1080;SOCKS 10.0.0.1:1080"),
+    ["https://proxy.corp:8443", "socks5://[::1]:1080", "socks4://10.0.0.1:1080", "direct:"]
   );
-
-  assert.deepEqual(parseSystemProxyCandidates("SOCKS [::1]:1080; SOCKS5 127.0.0.1"), [
-    { type: "socks5", host: "::1", port: 1080 },
-    { type: "socks5", host: "127.0.0.1", port: 1080 },
-  ]);
-
-  // Embedded credentials, port 0, query/hash, or unknown schemes are ignored.
-  assert.deepEqual(
-    parseSystemProxyCandidates(
-      "PROXY user:pass@127.0.0.1:8080; PROXY 127.0.0.1:0; PROXY 127.0.0.1:8080?x=1; SOCKS5 127.0.0.1:1080#a; SOCKS4 1.2.3.4:1080"
-    ),
-    [{ type: "direct" }]
-  );
+  assert.deepEqual(parseSystemProxyCandidates("QUIC proxy.corp:443;PROXY"), ["direct:"]);
 });
 
-test("withSystemProxyAgent leaves options untouched when outside Electron or when an agent is already set", () => {
-  const existingAgent = new http.Agent();
-  const opts = { headers: { Authorization: "Bearer x" }, agent: existingAgent };
-  assert.equal(withSystemProxyAgent("wss://api.openai.com/v1/realtime", opts), opts);
-
-  const plainOpts = { headers: { Authorization: "Bearer x" } };
-  assert.equal(withSystemProxyAgent("wss://api.openai.com/v1/realtime", plainOpts), plainOpts);
+test("withSystemProxyAgent leaves options untouched outside Electron", () => {
+  const options = { headers: { Authorization: "Bearer x" } };
+  assert.equal(withSystemProxyAgent("wss://api.openai.com/v1/realtime", options), options);
   assert.equal(withSystemProxyAgent("wss://api.openai.com/v1/realtime"), undefined);
 });
 
@@ -179,7 +160,8 @@ function startSocks5Proxy({ fragmentReply = false, authMethod = 0x00, replyCode 
         const port = buf.readUInt16BE(portOffset);
         const rest = buf.subarray(portOffset + 2);
         socksRequests.push({ atyp, host, port });
-        client.removeListener("data", onData);
+        // Paused, or whatever arrives before the pipe is set up is dropped.
+        client.pause().removeListener("data", onData);
 
         if (replyCode !== 0x00) {
           client.write(Buffer.from([0x05, replyCode, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
@@ -220,6 +202,67 @@ function startSocks5Proxy({ fragmentReply = false, authMethod = 0x00, replyCode 
   return { server, socksRequests };
 }
 
+// Dead peers never answer, so the sockets they accepted are closed by hand.
+async function listen(t, server) {
+  const sockets = new Set();
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.on("close", () => sockets.delete(socket));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  return server.address().port;
+}
+
+async function echoServer(t, options) {
+  const server = await startEchoWsServer(options);
+  t.after(server.close);
+  return server.port;
+}
+
+async function httpProxy(t) {
+  const { server, connectTargets } = startHttpConnectProxy();
+  return { port: await listen(t, server), connectTargets };
+}
+
+function refusingHttpProxy(t, status) {
+  const server = http.createServer();
+  server.on("connect", (_req, socket) => socket.end(`HTTP/1.1 ${status} Refused\r\n\r\n`));
+  return listen(t, server);
+}
+
+function silentServer(t) {
+  let dials = 0;
+  const server = net.createServer((socket) => {
+    dials += 1;
+    socket.resume();
+  });
+  return listen(t, server).then((port) => ({ port, dials: () => dials }));
+}
+
+async function closedPort() {
+  const server = net.createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+const viaProxy = (url, proxyList, deps) => ({
+  agent: createSystemProxyAgent(url, { resolveProxy: async () => proxyList, ...deps }),
+});
+
+async function connectionError(url, options) {
+  const ws = new WebSocket(url, options);
+  const [error] = await once(ws, "error");
+  return error;
+}
+
 async function roundTripWs(wsUrl, options) {
   const ws = new WebSocket(wsUrl, options);
   try {
@@ -233,216 +276,322 @@ async function roundTripWs(wsUrl, options) {
   }
 }
 
-test("resolveProxy strips query-string secrets and routes ws:// + wss:// through HTTP CONNECT proxy", async (t) => {
-  const tlsCert = createSelfSignedCert();
-  const wssServer = await startEchoWsServer({ tlsCert });
-  t.after(() => wssServer.close());
-
-  const { server: proxyServer, connectTargets } = startHttpConnectProxy();
-  proxyServer.listen(0, "127.0.0.1");
-  await once(proxyServer, "listening");
-  t.after(() => new Promise((resolve) => proxyServer.close(resolve)));
-
-  const proxyPort = proxyServer.address().port;
-  const targetUrl = `wss://localhost:${wssServer.port}/v1/realtime?key=super-secret-key&token=tok`;
-  const lookupUrls = [];
-  const wsOptions = withSystemProxyAgent(
-    targetUrl,
-    { ca: tlsCert.cert },
-    {
-      resolveProxy: async (url) => {
-        lookupUrls.push(url);
-        return `PROXY 127.0.0.1:${proxyPort}`;
+test(
+  "wss:// goes through an HTTP CONNECT proxy, and the PAC lookup never sees the query",
+  needsOpenSsl,
+  async (t) => {
+    const tlsCert = createSelfSignedCert();
+    const port = await echoServer(t, { tlsCert });
+    const proxy = await httpProxy(t);
+    const url = `wss://localhost:${port}/v1/realtime?key=super-secret-key&token=tok`;
+    const lookups = [];
+    const agent = createSystemProxyAgent(url, {
+      resolveProxy: async (lookupUrl) => {
+        lookups.push(lookupUrl);
+        return `PROXY 127.0.0.1:${proxy.port}`;
       },
-    }
-  );
+    });
+    assert.equal(await roundTripWs(url, { ca: tlsCert.cert, agent }), "echo:ping");
+    assert.deepEqual(lookups, [`https://localhost:${port}/v1/realtime`]);
+    assert.deepEqual(proxy.connectTargets, [`localhost:${port}`]);
+  }
+);
 
-  const reply = await roundTripWs(targetUrl, wsOptions);
-  assert.equal(reply, "echo:ping");
-  assert.equal(lookupUrls[0], `https://localhost:${wssServer.port}/v1/realtime`);
-  assert.equal(lookupUrls[0].includes("super-secret-key"), false);
-  assert.deepEqual(connectTargets, [`localhost:${wssServer.port}`]);
+test("ws:// goes through an HTTP CONNECT proxy", async (t) => {
+  const port = await echoServer(t);
+  const proxy = await httpProxy(t);
+  const url = `ws://127.0.0.1:${port}/realtime`;
+  assert.equal(await roundTripWs(url, viaProxy(url, `PROXY 127.0.0.1:${proxy.port}`)), "echo:ping");
+  assert.deepEqual(proxy.connectTargets, [`127.0.0.1:${port}`]);
 });
 
-test("wss:// connects through SOCKS5 proxy using ATYP=0x03 domain name and handles fragmented replies", async (t) => {
+test("an HTTPS proxy is dialed over TLS", needsOpenSsl, async (t) => {
   const tlsCert = createSelfSignedCert();
-  const wssServer = await startEchoWsServer({ tlsCert });
-  t.after(() => wssServer.close());
-
-  const { server: socksServer, socksRequests } = startSocks5Proxy({ fragmentReply: true });
-  socksServer.listen(0, "127.0.0.1");
-  await once(socksServer, "listening");
-  t.after(() => new Promise((resolve) => socksServer.close(resolve)));
-
-  const socksPort = socksServer.address().port;
-  const targetUrl = `wss://localhost:${wssServer.port}/realtime`;
-  const wsOptions = withSystemProxyAgent(
-    targetUrl,
-    { ca: tlsCert.cert },
-    {
-      resolveProxy: async () => `SOCKS5 127.0.0.1:${socksPort}`,
-    }
-  );
-
-  const reply = await roundTripWs(targetUrl, wsOptions);
-  assert.equal(reply, "echo:ping");
-  assert.deepEqual(socksRequests, [{ atyp: 0x03, host: "localhost", port: wssServer.port }]);
+  const port = await echoServer(t, { tlsCert });
+  const { server: plain, connectTargets } = startHttpConnectProxy();
+  const server = https.createServer(tlsCert);
+  server.on("connect", plain.listeners("connect")[0]);
+  const proxyPort = await listen(t, server);
+  const url = `wss://localhost:${port}/realtime`;
+  const options = { ca: tlsCert.cert, ...viaProxy(url, `HTTPS localhost:${proxyPort}`) };
+  assert.equal(await roundTripWs(url, options), "echo:ping");
+  assert.deepEqual(connectTargets, [`localhost:${port}`]);
 });
 
-test("SOCKS5 preserves coalesced remainder bytes arriving in the same TCP segment as the CONNECT reply", async (t) => {
+test("wss:// connects directly when the system has no proxy", needsOpenSsl, async (t) => {
+  const tlsCert = createSelfSignedCert();
+  const port = await echoServer(t, { tlsCert });
+  for (const host of ["localhost", "127.0.0.1"]) {
+    const url = `wss://${host}:${port}/realtime?key=k`;
+    const options = { ca: tlsCert.cert, ...viaProxy(url, "DIRECT") };
+    assert.equal(await roundTripWs(url, options), "echo:ping");
+  }
+});
+
+test("a certificate for another host is refused on every route", needsOpenSsl, async (t) => {
+  const tlsCert = createSelfSignedCert("DNS:other.example");
+  const port = await echoServer(t, { tlsCert });
+  const proxy = await httpProxy(t);
+  const { server: socks } = startSocks5Proxy();
+  const socksPort = await listen(t, socks);
+  for (const route of [
+    "DIRECT",
+    `PROXY 127.0.0.1:${proxy.port}`,
+    `SOCKS5 127.0.0.1:${socksPort}`,
+  ]) {
+    for (const host of ["localhost", "127.0.0.1"]) {
+      const url = `wss://${host}:${port}/realtime`;
+      const error = await connectionError(url, { ca: tlsCert.cert, ...viaProxy(url, route) });
+      assert.equal(error.code, "ERR_TLS_CERT_ALTNAME_INVALID", `${route} ${host}`);
+    }
+  }
+});
+
+test("an untrusted certificate is refused through a proxy", needsOpenSsl, async (t) => {
+  const port = await echoServer(t, { tlsCert: createSelfSignedCert() });
+  const proxy = await httpProxy(t);
+  const url = `wss://localhost:${port}/realtime`;
+  const error = await connectionError(url, viaProxy(url, `PROXY 127.0.0.1:${proxy.port}`));
+  assert.equal(error.code, "DEPTH_ZERO_SELF_SIGNED_CERT");
+});
+
+test(
+  "wss:// goes through a SOCKS5 proxy by name, whatever way the reply is split",
+  needsOpenSsl,
+  async (t) => {
+    const tlsCert = createSelfSignedCert();
+    const port = await echoServer(t, { tlsCert });
+    for (const fragmentReply of [false, true]) {
+      const { server, socksRequests } = startSocks5Proxy({ fragmentReply });
+      const socksPort = await listen(t, server);
+      const url = `wss://localhost:${port}/realtime`;
+      const options = { ca: tlsCert.cert, ...viaProxy(url, `SOCKS5 127.0.0.1:${socksPort}`) };
+      assert.equal(await roundTripWs(url, options), "echo:ping");
+      assert.deepEqual(socksRequests, [{ atyp: 0x03, host: "localhost", port }]);
+    }
+  }
+);
+
+for (const scheme of ["SOCKS5", "PROXY"]) {
+  for (const ending of ["timeout", "terminate"]) {
+    test(`a ${ending} during TLS through a ${scheme} proxy ends only that connection`, async (t) => {
+      const uncaught = [];
+      const onUncaught = (error) => uncaught.push(error);
+      process.on("uncaughtException", onUncaught);
+      t.after(() => process.off("uncaughtException", onUncaught));
+
+      const tunnelled = Promise.withResolvers();
+      const proxyClosed = Promise.withResolvers();
+      const openTunnel = (client) => {
+        client.write(
+          scheme === "PROXY"
+            ? "HTTP/1.1 200 OK\r\n\r\n"
+            : Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+        );
+        // The start of TLS, which is never answered.
+        client.once("data", tunnelled.resolve);
+      };
+      const server = net.createServer((client) => {
+        client.on("error", () => {}).on("close", proxyClosed.resolve);
+        client.once("data", () => {
+          if (scheme === "PROXY") return openTunnel(client);
+          client.write(Buffer.from([5, 0]));
+          client.once("data", () => openTunnel(client));
+        });
+      });
+      const port = await listen(t, server);
+      const url = "wss://127.0.0.1:9/test";
+      const ws = new WebSocket(url, {
+        agent: createSystemProxyAgent(url, {
+          resolveProxy: async () => `${scheme} 127.0.0.1:${port}`,
+          candidateTimeoutMs: ending === "timeout" ? 300 : 10_000,
+        }),
+      });
+      ws.on("error", () => {});
+      const closed = new Promise((resolve) => ws.on("close", resolve));
+      await tunnelled.promise;
+      if (ending === "terminate") ws.terminate();
+      await Promise.all([closed, proxyClosed.promise]);
+      await new Promise(setImmediate);
+      assert.deepEqual(uncaught, []);
+    });
+  }
+}
+
+test("a plain SOCKS entry is spoken to as SOCKS4a", async (t) => {
+  const port = await echoServer(t);
+  const requests = [];
+  const server = net.createServer((client) => {
+    client.once("data", (request) => {
+      requests.push(request);
+      const upstream = net.connect(request.readUInt16BE(2), "127.0.0.1", () => {
+        client.write(Buffer.from([0, 0x5a, 0, 0, 0, 0, 0, 0]));
+        upstream.pipe(client).pipe(upstream);
+      });
+      upstream.on("error", () => client.destroy());
+    });
+  });
+  const socksPort = await listen(t, server);
+  const url = `ws://localhost:${port}/realtime`;
+  assert.equal(await roundTripWs(url, viaProxy(url, `SOCKS 127.0.0.1:${socksPort}`)), "echo:ping");
+  assert.deepEqual(
+    [...requests[0]],
+    [4, 1, port >> 8, port & 0xff, 0, 0, 0, 1, 0, ...Buffer.from("localhost"), 0]
+  );
+});
+
+test("bytes that arrive with the SOCKS5 reply reach the WebSocket", async (t) => {
   const server = net.createServer((client) => {
     client.once("data", () => {
       client.write(Buffer.from([0x05, 0x00]));
       client.once("data", () => {
-        // Coalesce the 10-byte SOCKS5 reply with an immediate HTTP 426 response in one write.
         const reply = Buffer.from([0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0]);
-        const httpResp = Buffer.from(
-          "HTTP/1.1 426 Upgrade Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        );
-        client.write(Buffer.concat([reply, httpResp]));
+        const response = "HTTP/1.1 426 Upgrade Required\r\nContent-Length: 0\r\n\r\n";
+        client.write(Buffer.concat([reply, Buffer.from(response)]));
       });
     });
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-
-  const targetUrl = "ws://127.0.0.1:9/test";
-  const ws = new WebSocket(
-    targetUrl,
-    withSystemProxyAgent(targetUrl, undefined, {
-      resolveProxy: async () => `SOCKS5 127.0.0.1:${server.address().port}`,
-    })
-  );
-
-  const [statusCode] = await new Promise((resolve, reject) => {
-    ws.once("unexpected-response", (_req, res) => resolve([res.statusCode]));
-    ws.once("error", reject);
-  });
-  ws.terminate();
-  assert.equal(statusCode, 426);
-});
-
-test("SOCKS5 maps RFC 1928 reply errors and auth rejections cleanly", async (t) => {
-  const { server: refusedServer } = startSocks5Proxy({ replyCode: 0x05 });
-  refusedServer.listen(0, "127.0.0.1");
-  await once(refusedServer, "listening");
-  t.after(() => new Promise((resolve) => refusedServer.close(resolve)));
-
-  const ws1 = new WebSocket("ws://127.0.0.1:9/test", {
-    agent: createSystemProxyAgent("ws://127.0.0.1:9/test", {
-      resolveProxy: async () => `SOCKS5 127.0.0.1:${refusedServer.address().port}`,
-    }),
-  });
-  const [err1] = await once(ws1, "error");
-  assert.equal(err1.code, "ECONNREFUSED");
-
-  const { server: authServer } = startSocks5Proxy({ authMethod: 0x02 });
-  authServer.listen(0, "127.0.0.1");
-  await once(authServer, "listening");
-  t.after(() => new Promise((resolve) => authServer.close(resolve)));
-
-  const ws2 = new WebSocket("ws://127.0.0.1:9/test", {
-    agent: createSystemProxyAgent("ws://127.0.0.1:9/test", {
-      resolveProxy: async () => `SOCKS5 127.0.0.1:${authServer.address().port}`,
-    }),
-  });
-  const [err2] = await once(ws2, "error");
-  assert.match(err2.message, /authentication/i);
-});
-
-test("WebSocket falls back to DIRECT when first proxy stalls (per-candidate timeout) or resolveProxy fails", async (t) => {
-  const wsServer = await startEchoWsServer();
-  t.after(() => wsServer.close());
-
-  // Accept TCP and intentionally never reply to simulate a blackholed VPN proxy.
-  const hangingSockets = [];
-  const stalledProxy = net.createServer((socket) => {
-    hangingSockets.push(socket);
-  });
-  stalledProxy.listen(0, "127.0.0.1");
-  await once(stalledProxy, "listening");
-  t.after(async () => {
-    for (const s of hangingSockets) s.destroy();
-    await new Promise((resolve) => stalledProxy.close(resolve));
-  });
-
-  const targetUrl = `ws://127.0.0.1:${wsServer.port}/realtime`;
-  const reply1 = await roundTripWs(targetUrl, {
-    agent: createSystemProxyAgent(targetUrl, {
-      resolveProxy: async () => `PROXY 127.0.0.1:${stalledProxy.address().port}; DIRECT`,
-      candidateTimeoutMs: 60,
-    }),
-  });
-  assert.equal(reply1, "echo:ping");
-
-  // resolveProxy throwing also falls back cleanly to DIRECT.
-  const reply2 = await roundTripWs(targetUrl, {
-    agent: createSystemProxyAgent(targetUrl, {
-      resolveProxy: async () => {
-        throw new Error("PAC error");
-      },
-    }),
-  });
-  assert.equal(reply2, "echo:ping");
-});
-
-test("ws.terminate() mid-dial aborts a stalled proxy socket immediately", async (t) => {
-  let proxySocketClosed;
-  const closedPromise = new Promise((resolve) => {
-    proxySocketClosed = resolve;
-  });
-  const serverSockets = [];
-  const proxyServer = net.createServer((socket) => {
-    serverSockets.push(socket);
-    // Drain incoming client bytes so the server socket observes FIN/close cleanly.
-    socket.resume();
-    socket.on("close", () => proxySocketClosed(true));
-  });
-  proxyServer.listen(0, "127.0.0.1");
-  await once(proxyServer, "listening");
-  t.after(async () => {
-    for (const s of serverSockets) s.destroy();
-    await new Promise((resolve) => proxyServer.close(resolve));
-  });
-
-  const targetUrl = "ws://127.0.0.1:9/realtime";
-  const ws = new WebSocket(targetUrl, {
-    agent: createSystemProxyAgent(targetUrl, {
-      resolveProxy: async () => `SOCKS5 127.0.0.1:${proxyServer.address().port}`,
-    }),
-  });
+  const url = "ws://127.0.0.1:9/test";
+  const ws = new WebSocket(url, viaProxy(url, `SOCKS5 127.0.0.1:${await listen(t, server)}`));
   ws.on("error", () => {});
-
-  // Give the TCP connection to the stalled SOCKS5 proxy a moment to establish, then terminate.
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  const [, response] = await once(ws, "unexpected-response");
   ws.terminate();
-
-  const closed = await Promise.race([
-    closedPromise,
-    new Promise((resolve) => setTimeout(() => resolve(false), 1000)),
-  ]);
-  assert.equal(closed, true);
+  assert.equal(response.statusCode, 426);
 });
 
-test("HTTP CONNECT non-200 preserves status code on PROXY_FAILED error", async (t) => {
-  for (const status of [407, 502]) {
-    const proxyServer = http.createServer();
-    proxyServer.on("connect", (_req, clientSocket) => {
-      clientSocket.write(`HTTP/1.1 ${status} Proxy Error\r\n\r\n`);
-      clientSocket.end();
-    });
-    proxyServer.listen(0, "127.0.0.1");
-    await once(proxyServer, "listening");
-    t.after(() => new Promise((resolve) => proxyServer.close(resolve)));
+test("SOCKS refusals, sign-in demands and early closes are reported", async (t) => {
+  const url = `ws://127.0.0.1:${await closedPort()}/test`;
+  const failWith = async (scheme, server) =>
+    connectionError(url, viaProxy(url, `${scheme} 127.0.0.1:${await listen(t, server)}`));
 
-    const ws = new WebSocket("ws://127.0.0.1:1/realtime", {
-      agent: createSystemProxyAgent("ws://127.0.0.1:1/realtime", {
-        resolveProxy: async () => `PROXY 127.0.0.1:${proxyServer.address().port}`,
-      }),
+  const unreachable = await failWith("SOCKS5", startSocks5Proxy({ replyCode: 0x04 }).server);
+  assert.equal(unreachable.code, "EHOSTUNREACH");
+
+  const auth = await failWith("SOCKS5", startSocks5Proxy({ authMethod: 0x02 }).server);
+  assert.match(auth.message, /authentication/);
+  assert.equal(auth.code, "PROXY_FAILED");
+  assert.equal(auth.messageKey, "providerErrors.proxyFailed");
+
+  const socks4 = await failWith(
+    "SOCKS",
+    net.createServer((c) => c.once("data", () => c.write(Buffer.from([0, 0x5b, 0, 0, 0, 0, 0, 0]))))
+  );
+  assert.equal(socks4.code, "PROXY_FAILED");
+
+  for (const reply of [[], [0x05]]) {
+    const early = await failWith(
+      "SOCKS5",
+      net.createServer((c) => c.once("data", () => c.end(Buffer.from(reply))))
+    );
+    assert.equal(early.code, "ECONNRESET");
+    assert.match(early.message, /SOCKS proxy closed/);
+  }
+});
+
+test("a proxied socket outlives the time allowed for connecting", async (t) => {
+  const port = await echoServer(t);
+  const proxy = await httpProxy(t);
+  const { server: socks } = startSocks5Proxy();
+  const socksPort = await listen(t, socks);
+  const url = `ws://127.0.0.1:${port}/realtime`;
+  for (const route of [`PROXY 127.0.0.1:${proxy.port}`, `SOCKS5 127.0.0.1:${socksPort}`]) {
+    const ws = new WebSocket(url, viaProxy(url, `${route};DIRECT`, { candidateTimeoutMs: 100 }));
+    await once(ws, "open");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(ws.readyState, WebSocket.OPEN, route);
+    ws.send("ping");
+    const [message] = await once(ws, "message");
+    assert.equal(message.toString(), "echo:ping");
+    ws.terminate();
+  }
+  assert.equal(proxy.connectTargets.length, 1);
+});
+
+test("a proxy that wants a sign-in is bypassed even when the system lists no direct route", async (t) => {
+  const port = await echoServer(t);
+  const proxyPort = await refusingHttpProxy(t, 407);
+  const url = `ws://127.0.0.1:${port}/realtime`;
+  assert.equal(await roundTripWs(url, viaProxy(url, `PROXY 127.0.0.1:${proxyPort}`)), "echo:ping");
+});
+
+test("when nothing connects, the proxy's refusal is reported rather than the direct failure", async (t) => {
+  const url = `ws://127.0.0.1:${await closedPort()}/realtime`;
+  for (const status of [407, 502]) {
+    const proxyPort = await refusingHttpProxy(t, status);
+    const error = await connectionError(url, viaProxy(url, `PROXY 127.0.0.1:${proxyPort}`));
+    assert.equal(error.code, "PROXY_FAILED");
+    assert.equal(error.status, status);
+    assert.equal(error.messageKey, "providerErrors.proxyFailed");
+  }
+});
+
+test("a silent proxy is given up once, then tried last", async (t) => {
+  const port = await echoServer(t);
+  const proxy = await silentServer(t);
+  const url = `ws://127.0.0.1:${port}/realtime`;
+  const options = () =>
+    viaProxy(url, `PROXY 127.0.0.1:${proxy.port};DIRECT`, { candidateTimeoutMs: 60 });
+  assert.equal(await roundTripWs(url, options()), "echo:ping");
+  assert.equal(await roundTripWs(url, options()), "echo:ping");
+  assert.equal(proxy.dials(), 1);
+});
+
+test("a route that dies during TLS falls through to the next one", needsOpenSsl, async (t) => {
+  const tlsCert = createSelfSignedCert();
+  const port = await echoServer(t, { tlsCert });
+  const working = await httpProxy(t);
+  const broken = http.createServer();
+  broken.on("connect", (_req, socket) => {
+    socket.write("HTTP/1.1 200 OK\r\n\r\n");
+    socket.once("data", () => socket.destroy());
+  });
+  const brokenPort = await listen(t, broken);
+  const url = `wss://localhost:${port}/realtime`;
+  const proxyList = `PROXY 127.0.0.1:${brokenPort};PROXY 127.0.0.1:${working.port}`;
+  const options = { ca: tlsCert.cert, ...viaProxy(url, proxyList) };
+  assert.equal(await roundTripWs(url, options), "echo:ping");
+  assert.equal(working.connectTargets.length, 1);
+});
+
+test("a direct route listed first falls through to the proxy", async (t) => {
+  const port = await echoServer(t);
+  const upstream = http.createServer();
+  upstream.on("connect", (_req, client) => {
+    const socket = net.connect(port, "127.0.0.1", () => {
+      client.write("HTTP/1.1 200 OK\r\n\r\n");
+      socket.pipe(client).pipe(socket);
     });
-    const [err] = await once(ws, "error");
-    assert.equal(err.code, "PROXY_FAILED");
-    assert.equal(err.status, status);
+    socket.on("error", () => client.destroy());
+  });
+  const proxyPort = await listen(t, upstream);
+  const url = `ws://127.0.0.1:${await closedPort()}/realtime`;
+  const options = viaProxy(url, `DIRECT;PROXY 127.0.0.1:${proxyPort}`);
+  assert.equal(await roundTripWs(url, options), "echo:ping");
+});
+
+test("a proxy lookup that fails or hangs connects directly", async (t) => {
+  const url = `ws://127.0.0.1:${await echoServer(t)}/realtime`;
+  for (const resolveProxy of [
+    async () => {
+      throw new Error("PAC error");
+    },
+    () => new Promise(() => {}),
+  ]) {
+    const options = viaProxy(url, "", { resolveProxy, lookupTimeoutMs: 60 });
+    assert.equal(await roundTripWs(url, options), "echo:ping");
+  }
+});
+
+test("ws.terminate() closes the socket to a silent proxy", async (t) => {
+  for (const scheme of ["PROXY", "SOCKS5", "SOCKS"]) {
+    const server = net.createServer((socket) => socket.resume());
+    const port = await listen(t, server);
+    const url = "ws://127.0.0.1:9/realtime";
+    const ws = new WebSocket(url, viaProxy(url, `${scheme} 127.0.0.1:${port}`));
+    ws.on("error", () => {});
+    const [proxySocket] = await once(server, "connection");
+    const closed = once(proxySocket, "close", { signal: AbortSignal.timeout(2000) });
+    ws.terminate();
+    await closed;
   }
 });

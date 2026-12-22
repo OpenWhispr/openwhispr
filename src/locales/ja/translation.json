@@ -7905,6 +7905,7 @@
     "timeout": "{{provider}} からの応答に時間がかかりすぎました。",
     "unreachable": "{{provider}} に接続できませんでした。接続を確認してください。",
     "noResponse": "{{provider}} から応答がありませんでした。APIキーと接続を確認してください。",
+    "proxyFailed": "システムのプロキシが接続を拒否しました。プロキシの設定を確認してください。",
     "unknown": "{{provider}} から予期しないエラーが返されました。",
     "keyMissing": "{{provider}} のAPIキーが設定されていません。設定 → 言語モデル から追加してください。",
     "credentialChanged": "文字起こしが完了する前に {{provider}} の API キーが変更されました。新しいキーで再試行してください。",

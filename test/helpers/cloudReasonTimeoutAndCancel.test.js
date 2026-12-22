@@ -131,92 +131,122 @@ test.after(() => {
   fs.rmSync(userDataDirectory, { recursive: true, force: true });
 });
 
-test("cloud-reason enforces scope deadlines (600s noteFormatting, 30s default) and surfaces PROVIDER_TIMEOUT", async (t) => {
-  const recordedTimeouts = [];
-  const timeoutControllers = [];
+// Runs `call` with every AbortSignal.timeout recorded and under the test's control.
+function mockTimeouts(t) {
+  const timeouts = [];
   t.mock.method(AbortSignal, "timeout", (ms) => {
-    recordedTimeouts.push(ms);
     const controller = new AbortController();
-    timeoutControllers.push(controller);
+    timeouts.push({ ms, expire: () => controller.abort(new DOMException("", "TimeoutError")) });
     return controller.signal;
   });
+  return timeouts;
+}
 
-  // 1. noteFormatting scope via inferenceScope -> 600s, times out cleanly
-  let sentBody = null;
-  fetchImpl = (_url, init) => {
-    sentBody = JSON.parse(init.body);
-    return new Promise((_resolve, reject) => {
-      init.signal.addEventListener(
-        "abort",
-        () => reject(init.signal.reason || new DOMException("Timed out", "TimeoutError")),
-        { once: true }
-      );
-      queueMicrotask(() =>
-        timeoutControllers.at(-1).abort(new DOMException("Timed out", "TimeoutError"))
-      );
-    });
+// Electron's net.fetch names every abort during the body AbortError, a timeout included.
+const stalledBody = (init) => ({
+  ok: true,
+  status: 200,
+  headers: new Headers(),
+  json: () => rejectOnAbort(init),
+});
+const rejectOnAbort = (init) =>
+  new Promise((_resolve, reject) => {
+    const fail = () => reject(new DOMException("The operation was aborted", "AbortError"));
+    if (init.signal.aborted) fail();
+    else init.signal.addEventListener("abort", fail, { once: true });
+  });
+
+test("each purpose waits as long as its Cloud model chain needs", async (t) => {
+  const timeouts = mockTimeouts(t);
+  let sent;
+  fetchImpl = async (_url, init) => {
+    sent = init;
+    return Response.json({ text: "ok", model: "m", provider: "p" });
   };
-
-  const noteRes = await handlers.get("cloud-reason")(makeEvent(1), "Long meeting transcript", {
-    purpose: "noteFormatting",
-    inferenceScope: "noteFormatting",
-    requestId: "req-timeout",
-  });
-  assert.equal(recordedTimeouts.at(-1), 600_000);
-  assert.equal(noteRes.success, false);
-  assert.equal(noteRes.code, "PROVIDER_TIMEOUT");
-  assert.equal(noteRes.surface, "llm");
-  assert.equal(noteRes.messageKey, "providerErrors.timeout");
-  // Internal IPC fields must not leak onto the /api/reason JSON body.
-  assert.equal(Object.prototype.hasOwnProperty.call(sentBody, "requestId"), false);
-  assert.equal(Object.prototype.hasOwnProperty.call(sentBody, "inferenceScope"), false);
-
-  // 2. purpose === "noteFormatting" without inferenceScope also gets 600s
-  fetchImpl = async () => Response.json({ text: "summary", model: "m", provider: "p" });
-  const purposeRes = await handlers.get("cloud-reason")(makeEvent(1), "transcript", {
-    purpose: "noteFormatting",
-  });
-  assert.equal(purposeRes.success, true);
-  assert.equal(recordedTimeouts.at(-1), 600_000);
-
-  // 3. interactive cleanup scope gets 30s
-  const cleanupRes = await handlers.get("cloud-reason")(makeEvent(1), "hello", {
-    purpose: "cleanup",
-    inferenceScope: "dictationCleanup",
-  });
-  assert.equal(cleanupRes.success, true);
-  assert.equal(recordedTimeouts.at(-1), 30_000);
+  for (const [opts, seconds, header] of [
+    [{ purpose: "cleanup" }, 30, "30000"],
+    [{ purpose: "cleanup", timeoutSeconds: 100 }, 100, "100000"],
+    [{ purpose: "assistant" }, 100, "100000"],
+    [{ purpose: "translation" }, 100, "100000"],
+    [{ purpose: "noteFormatting" }, 250, undefined],
+    [{ purpose: "noteFormatting", timeoutSeconds: 30 }, 30, "30000"],
+  ]) {
+    const result = await handlers.get("cloud-reason")(makeEvent(1), "hello", {
+      ...opts,
+      requestId: "r",
+    });
+    assert.equal(result.success, true);
+    assert.equal(timeouts.at(-1).ms, seconds * 1000, JSON.stringify(opts));
+    assert.equal(sent.headers["X-OpenWhispr-Client-Timeout-Ms"], header);
+    const body = JSON.parse(sent.body);
+    assert.equal("requestId" in body || "timeoutSeconds" in body, false);
+  }
 });
 
-test("cloud-reason classifies 503/504/524 and raw network failures with localized IPC error fields", async () => {
-  for (const [status, expectedCode] of [
+test("a Cloud request that runs out of time reports a timeout, before or during the reply", async (t) => {
+  const timeouts = mockTimeouts(t);
+  for (const reply of [rejectOnAbort, async (init) => stalledBody(init)]) {
+    fetchImpl = (_url, init) => {
+      setImmediate(() => timeouts.at(-1).expire());
+      return reply(init);
+    };
+    const result = await handlers.get("cloud-reason")(makeEvent(1), "transcript", {
+      purpose: "noteFormatting",
+    });
+    assert.equal(result.success, false);
+    assert.equal(result.code, "PROVIDER_TIMEOUT");
+    assert.equal(result.surface, "llm");
+    assert.equal(result.messageKey, "providerErrors.timeout");
+  }
+});
+
+test("gateway and network failures are worded for the user", async () => {
+  const reason = () =>
+    handlers.get("cloud-reason")(makeEvent(1), "transcript", { purpose: "noteFormatting" });
+  for (const [status, code] of [
+    [502, "PROVIDER_UNAVAILABLE"],
     [503, "PROVIDER_UNAVAILABLE"],
     [504, "PROVIDER_TIMEOUT"],
+    [522, "PROVIDER_UNAVAILABLE"],
     [524, "PROVIDER_TIMEOUT"],
   ]) {
     fetchImpl = async () =>
-      new Response("Gateway error", { status, headers: { "cf-ray": `ray-${status}` } });
-    const res = await handlers.get("cloud-reason")(makeEvent(1), "transcript", {
-      purpose: "noteFormatting",
+      new Response("<html>Bad gateway</html>", { status, headers: { "cf-ray": `ray-${status}` } });
+    const result = await reason();
+    assert.equal(result.success, false);
+    assert.equal(result.code, code);
+    assert.equal(result.status, status);
+    assert.equal(result.surface, "llm");
+    assert.match(result.messageKey, /^providerErrors\./);
+    assert.deepEqual(result.technicalDetails, {
+      provider: "OpenWhispr",
+      status,
+      requestId: `ray-${status}`,
     });
-    assert.equal(res.success, false);
-    assert.equal(res.code, expectedCode);
-    assert.equal(res.status, status);
-    assert.equal(res.surface, "llm");
-    assert.equal(typeof res.messageKey, "string");
-    assert.equal(res.technicalDetails?.requestId, `ray-${status}`);
   }
 
   fetchImpl = async () => {
     throw new Error("net::ERR_CONNECTION_RESET");
   };
-  const netRes = await handlers.get("cloud-reason")(makeEvent(1), "transcript", {
-    purpose: "noteFormatting",
-  });
-  assert.equal(netRes.success, false);
-  assert.equal(netRes.code, "PROVIDER_UNREACHABLE");
-  assert.equal(netRes.surface, "llm");
-  assert.equal(typeof netRes.messageKey, "string");
+  const network = await reason();
+  assert.equal(network.code, "PROVIDER_UNREACHABLE");
+  assert.equal(network.messageKey, "providerErrors.unreachable");
+});
+
+test("the server's own refusals keep their words", async () => {
+  for (const [status, body, expected] of [
+    [500, { error: "Model output was cut off" }, { error: "Model output was cut off" }],
+    [
+      429,
+      { error: "Slow down", code: "RATE_LIMITED" },
+      { error: "Slow down", code: "RATE_LIMITED" },
+    ],
+    [400, {}, { error: "API error: 400" }],
+  ]) {
+    fetchImpl = async () => Response.json(body, { status });
+    const result = await handlers.get("cloud-reason")(makeEvent(1), "text", { purpose: "cleanup" });
+    assert.deepEqual(result, { success: false, ...expected, status });
+  }
 });
 
 test("cloud-reason-cancel cancels during policy loading before /api/reason is dispatched", async (t) => {
@@ -328,29 +358,89 @@ test("cloud-reason-cancel without a requestId cancels all in-flight requests for
   assert.equal(r2.code, "REASON_CANCELLED");
 });
 
-test("createCloudApiRequestHandler surfaces mid-body TimeoutError as failure instead of { success: true, data: null }", async () => {
-  const handleRequest = createCloudApiRequestHandler({
-    getApiUrl: () => "https://api.openwhispr.test",
-    getAppVersion: () => "1.12.7",
-    getWorkspaceId: () => "ws-1",
-    tokenStore: { getState: () => ({ token: "tok", generation: 1 }) },
-    proxyFetch: async () => ({
-      ok: true,
-      status: 200,
-      headers: new Headers(),
-      json: async () => {
-        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
-      },
-    }),
-  });
-
-  const res = await handleRequest({ path: "/api/notes/list", expectedAuthGeneration: 1 });
-  assert.equal(res.success, false);
-  assert.equal(res.code, "SERVER_ERROR");
-  assert.equal(res.error, "Request timed out");
+test("a reused request id cancels the request it replaces", async () => {
+  const replies = [];
+  fetchImpl = (_url, init) =>
+    new Promise((resolve, reject) => {
+      replies.push(resolve);
+      init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    });
+  const event = makeEvent(101);
+  const start = () => handlers.get("cloud-reason")(event, "text", { requestId: "same" });
+  const first = start();
+  while (replies.length < 1) await new Promise(setImmediate);
+  const second = start();
+  assert.equal((await first).code, "REASON_CANCELLED");
+  while (replies.length < 2) await new Promise(setImmediate);
+  replies[1](Response.json({ text: "second" }));
+  assert.equal((await second).text, "second");
 });
 
-test("openwhisprProvider forwards requestId/inferenceScope, propagates timeout fields, and aborts on cancelRequest", async (t) => {
+test("a request from a window that is already gone is never sent", async () => {
+  let sent = false;
+  fetchImpl = async () => {
+    sent = true;
+    return Response.json({ text: "unused" });
+  };
+  const event = makeEvent(102);
+  event.sender.isDestroyed = () => true;
+  const result = await handlers.get("cloud-reason")(event, "text", { requestId: "gone" });
+  assert.equal(result.code, "REASON_CANCELLED");
+  assert.equal(sent, false);
+});
+
+test("cloud-api-request waits longer for a larger upload", async (t) => {
+  const timeouts = mockTimeouts(t);
+  fetchImpl = async () => Response.json({ data: [] });
+  const request = (opts) =>
+    handlers.get("cloud-api-request")(makeEvent(1), { expectedAuthGeneration: 1, ...opts });
+
+  assert.equal((await request({ path: "/api/notes/list" })).success, true);
+  assert.equal(timeouts.at(-1).ms, 60_000);
+
+  const body = { notes: "x".repeat(3_200_000) };
+  await request({ path: "/api/notes/batch-create", method: "POST", body });
+  assert.ok(timeouts.at(-1).ms >= 160_000 && timeouts.at(-1).ms < 161_000);
+});
+
+test("a cloud API reply cut short is a failure, never an empty success", async (t) => {
+  const timeouts = mockTimeouts(t);
+  const request = (proxyFetch, options) =>
+    createCloudApiRequestHandler({
+      getApiUrl: () => "https://api.openwhispr.test",
+      getAppVersion: () => "1.12.7",
+      tokenStore: { getState: () => ({ token: "tok", generation: 1 }) },
+      proxyFetch,
+    })({ path: "/api/notes/list", expectedAuthGeneration: 1 }, options);
+
+  const timedOut = await request(async (_url, init) => {
+    setImmediate(() => timeouts.at(-1).expire());
+    return stalledBody(init);
+  });
+  assert.deepEqual(timedOut, {
+    success: false,
+    error: "Request timed out",
+    code: "SERVER_ERROR",
+    messageKey: "providerErrors.timeout",
+    messageParams: { provider: "OpenWhispr" },
+  });
+
+  const cutShort = async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers(),
+    json: async () => {
+      throw new Error("net::ERR_INCOMPLETE_CHUNKED_ENCODING");
+    },
+  });
+  assert.equal((await request(cutShort)).success, false);
+  assert.deepEqual(await request(cutShort, { statusOnly: true }), { success: true, data: null });
+
+  const empty = await request(async () => new Response(""));
+  assert.deepEqual(empty, { success: true, data: null });
+});
+
+test("openwhisprProvider forwards requestId/timeoutSeconds, propagates timeout fields, and aborts on cancelRequest", async (t) => {
   const originalWindow = globalThis.window;
   const cancelledIds = [];
   const sentOptions = [];
@@ -467,6 +557,7 @@ test("openwhisprProvider forwards requestId/inferenceScope, propagates timeout f
       config: {
         systemPrompt: "Summarize",
         inferenceScope: "noteFormatting",
+        timeoutSeconds: 30,
         requestId: "summary-run-1",
       },
       ctx: {
@@ -478,7 +569,8 @@ test("openwhisprProvider forwards requestId/inferenceScope, propagates timeout f
 
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(sentOptions.at(-1).requestId, "summary-run-1");
-    assert.equal(sentOptions.at(-1).inferenceScope, "noteFormatting");
+    assert.equal(sentOptions.at(-1).purpose, "noteFormatting");
+    assert.equal(sentOptions.at(-1).timeoutSeconds, 30);
 
     cancelRequest("summary-run-1");
     await assert.rejects(callPromise, (err) => err.status === 499);

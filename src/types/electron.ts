@@ -1,5 +1,4 @@
 import type { SarvamMode } from "../utils/sarvam.js";
-import type { InferenceScope } from "../config/inferenceScopes";
 import type { GeminiTranscriptionMode } from "../utils/gemini.js";
 import type { ModelDefinition } from "../models/ModelRegistry";
 import type { ReasoningConfig } from "../services/BaseReasoningService";
@@ -4021,7 +4020,7 @@ declare global {
         text: string,
         opts: {
           requestId?: string;
-          inferenceScope?: InferenceScope;
+          timeoutSeconds?: number;
           model?: string;
           agentName?: string;
           customDictionary?: string[];

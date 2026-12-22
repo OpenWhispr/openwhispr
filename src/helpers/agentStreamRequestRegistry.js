@@ -28,8 +28,7 @@ class AgentStreamRequestRegistry {
     const controller = senderRequests?.get(requestId);
     if (!controller) return false;
 
-    if (reason !== undefined) controller.abort(reason);
-    else controller.abort();
+    controller.abort(reason);
     senderRequests.delete(requestId);
     if (senderRequests.size === 0) this.requestsBySender.delete(senderId);
     return true;
@@ -47,10 +46,7 @@ class AgentStreamRequestRegistry {
     const senderRequests = this.requestsBySender.get(senderId);
     if (!senderRequests) return 0;
 
-    for (const controller of senderRequests.values()) {
-      if (reason !== undefined) controller.abort(reason);
-      else controller.abort();
-    }
+    for (const controller of senderRequests.values()) controller.abort(reason);
     const cancelledCount = senderRequests.size;
     this.requestsBySender.delete(senderId);
     return cancelledCount;

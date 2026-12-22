@@ -1060,7 +1060,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   cloudTranscribe: (audioBuffer, opts) => ipcRenderer.invoke("cloud-transcribe", audioBuffer, opts),
   cancelCloudTranscription: () => ipcRenderer.send("cloud-transcribe-cancel"),
   cloudReason: (text, opts) => ipcRenderer.invoke("cloud-reason", text, opts),
-  cancelCloudReason: (...args) => ipcRenderer.send("cloud-reason-cancel", ...args),
+  cancelCloudReason: (requestId) => ipcRenderer.send("cloud-reason-cancel", requestId),
   cloudStreamingUsage: (text, audioDurationSeconds, opts) =>
     ipcRenderer.invoke("cloud-streaming-usage", text, audioDurationSeconds, opts),
   cloudUsage: () => ipcRenderer.invoke("cloud-usage"),

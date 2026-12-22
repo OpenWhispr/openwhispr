@@ -295,7 +295,10 @@ test("cloud reasoning cancellation is forwarded to the main process", () => {
   api.cancelCloudReason();
   api.cancelCloudReason("note-a");
 
-  assert.deepEqual(sends, [["cloud-reason-cancel"], ["cloud-reason-cancel", "note-a"]]);
+  assert.deepEqual(sends, [
+    ["cloud-reason-cancel", undefined],
+    ["cloud-reason-cancel", "note-a"],
+  ]);
 });
 
 test("enterprise reasoning cancellation is forwarded to the main process", () => {

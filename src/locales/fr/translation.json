@@ -7935,6 +7935,7 @@
     "timeout": "{{provider}} a pris trop de temps à répondre.",
     "unreachable": "Impossible de contacter {{provider}}. Vérifiez votre connexion.",
     "noResponse": "Aucune réponse de {{provider}}. Vérifiez votre clé API et votre connexion.",
+    "proxyFailed": "Le proxy de votre système a refusé la connexion. Vérifiez vos paramètres de proxy.",
     "unknown": "{{provider}} a renvoyé une erreur inattendue.",
     "keyMissing": "Aucune clé API n’est définie pour {{provider}}. Ajoutez-la dans Réglages → Modèle de langage.",
     "credentialChanged": "Votre clé API {{provider}} a changé avant la fin de la transcription. Réessayez pour utiliser la nouvelle clé.",

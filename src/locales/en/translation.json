@@ -7905,6 +7905,7 @@
     "timeout": "{{provider}} took too long to respond.",
     "unreachable": "Couldn't reach {{provider}}. Check your connection.",
     "noResponse": "Couldn't get a response from {{provider}}. Check your API key and connection.",
+    "proxyFailed": "Your system proxy refused the connection. Check your proxy settings.",
     "unknown": "{{provider}} returned an unexpected error.",
     "keyMissing": "No API key is set for {{provider}}. Add it in Settings → Language Model.",
     "credentialChanged": "Your {{provider}} API key changed before transcription finished. Try again to use the new key.",

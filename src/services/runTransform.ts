@@ -11,6 +11,7 @@ import {
   refreshEnterpriseIdentityForUse,
 } from "../stores/enterpriseIdentityStore";
 import { resolveModeProvider } from "../helpers/dictationRouting";
+import { CLOUD_REASON_TASK_TIMEOUT_SECONDS } from "../helpers/llmRequestTimeout.js";
 import { createSelectionCompletionMarker } from "../helpers/selectionEditing";
 import { stripLeadingThinking } from "../helpers/stripThinking";
 import {
@@ -139,6 +140,8 @@ export async function runTransformOnText({
     maxTokens: 8192,
     contextSize: 16384,
     busyWaitMs: MODEL_BUSY_WAIT_MS,
+    // Runs as cleanup, but a long selection takes longer and has no raw text to fall back on.
+    timeoutSeconds: CLOUD_REASON_TASK_TIMEOUT_SECONDS,
     temperature: 0.2,
     requireCompleteOutput: true,
     keepQuotedThinking: true,
@@ -157,7 +160,6 @@ export async function runTransformOnText({
   const cancel = (): void => {
     cancelRequest(requestId);
     if (local) void window.electronAPI?.cancelLocalReasoning?.(requestId);
-    if (provider === "openwhispr") void window.electronAPI?.cancelCloudReason?.(requestId);
     if (provider === "anthropic") window.electronAPI?.cancelAnthropicReasoning?.(requestId);
   };
 

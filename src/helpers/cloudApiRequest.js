@@ -1,5 +1,9 @@
 const { withPolicyRequestHeaders } = require("./policyRequestHeaders");
 
+const REQUEST_TIMEOUT_MS = 60_000;
+// The slowest upload still worth waiting for (32 KB/s); a sync batch can be megabytes.
+const MIN_UPLOAD_BYTES_PER_MS = 32;
+
 class AuthContextError extends Error {
   constructor(message, code = "AUTH_CONTEXT_CHANGED") {
     super(message);
@@ -71,9 +75,9 @@ async function readOptionalJson(response) {
   try {
     return await response.json();
   } catch (error) {
-    // Only swallow non-JSON/empty bodies; aborts and timeouts must surface as failures.
-    if (error?.name === "TimeoutError" || error?.name === "AbortError") throw error;
-    return null;
+    // An empty or non-JSON body is a SyntaxError; anything else is a reply cut short.
+    if (error instanceof SyntaxError) return null;
+    throw error;
   }
 }
 
@@ -84,9 +88,12 @@ function createCloudApiRequestHandler({
   proxyFetch,
   tokenStore,
   logger,
+  timeoutMs: baseTimeoutMs = REQUEST_TIMEOUT_MS,
 }) {
-  return async function handleCloudApiRequest(opts) {
+  // `statusOnly`: a success status is the whole answer, so its body is not awaited.
+  return async function handleCloudApiRequest(opts, { timeoutMs, statusOnly = false } = {}) {
     let requestSent = false;
+    let timeoutSignal;
     try {
       const apiUrl = getApiUrl();
       if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
@@ -129,6 +136,12 @@ function createCloudApiRequestHandler({
         fetchOptions.body = JSON.stringify(opts.body);
       }
 
+      timeoutSignal = AbortSignal.timeout(
+        timeoutMs ??
+          baseTimeoutMs +
+            Math.ceil(Buffer.byteLength(fetchOptions.body ?? "") / MIN_UPLOAD_BYTES_PER_MS)
+      );
+      fetchOptions.signal = timeoutSignal;
       requestSent = true;
       const response =
         fence && !isConversationCreate
@@ -144,6 +157,11 @@ function createCloudApiRequestHandler({
         // sign-in changes: an unlinked chat would be created again elsewhere.
         if (response.ok) return { success: true, data: await readOptionalJson(response) };
         fence?.assertCurrent();
+      }
+
+      if (statusOnly && response.ok) {
+        fence?.assertCurrent();
+        return { success: true, data: null };
       }
 
       if (response.status === 401) {
@@ -193,14 +211,20 @@ function createCloudApiRequestHandler({
       return { success: true, data, ...dated };
     } catch (error) {
       if (error instanceof AuthContextError) return authFailure(error, requestSent);
-      const isTimeout = error?.name === "TimeoutError";
       const codeStr = typeof error?.code === "string" ? error.code : "";
       logger?.error?.(
         `Cloud API request error (${opts?.path}): ${error?.message || error} ${codeStr}`.trim(),
         error?.stack
       );
-      if (isTimeout) {
-        return { success: false, error: "Request timed out", code: "SERVER_ERROR" };
+      // Electron names a timeout during the body AbortError, so ask the signal.
+      if (timeoutSignal?.aborted) {
+        return {
+          success: false,
+          error: "Request timed out",
+          code: "SERVER_ERROR",
+          messageKey: "providerErrors.timeout",
+          messageParams: { provider: "OpenWhispr" },
+        };
       }
       return { success: false, error: error?.message || String(error) };
     }

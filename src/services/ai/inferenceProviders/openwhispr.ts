@@ -58,7 +58,7 @@ export const openwhisprProvider: InferenceProvider = {
         if (signal?.aborted) throw requestCancelledError();
         const res = await window.electronAPI?.cloudReason?.(text, {
           requestId: config.requestId,
-          inferenceScope: config.inferenceScope,
+          timeoutSeconds: config.timeoutSeconds,
           agentName,
           ...toCloudDictionaryFields(
             ctx.getCustomDictionary(config.extraDictionaryWords),
