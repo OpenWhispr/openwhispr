@@ -1,0 +1,321 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const React = require("react");
+const { createRendererServer, installHappyDom } = require("../lib/rendererTestHarness");
+
+test("DesktopGuideOverlay renders rings/boxes/arrows/callouts, syncs dark theme, and hit-tests DOM-measured Clear & Dismiss buttons", async (t) => {
+  let root = null;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+  });
+  const happyWindow = await installHappyDom(t);
+  const { act } = React;
+  const { createRoot } = require("react-dom/client");
+
+  let settingCallback = null;
+  let interactiveChanges = [];
+  let dismissedIds = [];
+  let clearCalls = 0;
+
+  const initialSnapshot = {
+    displayId: 1,
+    width: 1440,
+    height: 900,
+    mode: "guide",
+    annotations: [
+      {
+        kind: "ring",
+        id: "ring-1",
+        x: 320,
+        y: 220,
+        radius: 36,
+        label: "Export PDF",
+        color: "#2563eb",
+      },
+      {
+        kind: "box",
+        id: "box-1",
+        rect: { x: 520, y: 180, width: 160, height: 48 },
+        label: "Filter",
+        color: "#2563eb",
+      },
+      {
+        kind: "callout",
+        id: "callout-1",
+        anchor: { x: 800, y: 300 },
+        cardRect: { x: 818, y: 268, width: 248, height: 64 },
+        closeRect: { x: 1032, y: 280, width: 22, height: 22 },
+        text: "Click Export PDF to save your report.",
+        color: "#2563eb",
+      },
+    ],
+    pointer: {
+      visible: true,
+      x: 420,
+      y: 350,
+      mode: "preview",
+      label: "Click Export",
+      pulsing: true,
+    },
+  };
+
+  happyWindow.localStorage.setItem("theme", "light");
+  happyWindow.electronAPI = {
+    onSettingUpdated: (cb) => {
+      settingCallback = cb;
+      return () => {};
+    },
+    desktopAgent: {
+      getGuideState: async () => initialSnapshot,
+      onGuideOverlayState: () => () => {},
+      setGuideInteractive: async (interactive) => {
+        interactiveChanges.push(interactive);
+        return { ok: true, interactive };
+      },
+      dismissGuideAnnotation: async (id) => {
+        dismissedIds.push(id);
+        return { ok: true, activeCount: 2 };
+      },
+      clearGuide: async () => {
+        clearCalls += 1;
+        return { ok: true };
+      },
+    },
+  };
+
+  const vite = await createRendererServer(t);
+  await vite.ssrLoadModule("/i18n.ts");
+  const overlayMod = await vite.ssrLoadModule("/components/agent/DesktopGuideOverlay.tsx");
+
+  const host = happyWindow.document.createElement("div");
+  happyWindow.document.body.appendChild(host);
+  root = createRoot(host);
+
+  await act(async () => {
+    root.render(React.createElement(overlayMod.DesktopGuideOverlay));
+  });
+  await act(async () => {});
+
+  assert.equal(happyWindow.document.documentElement.dataset.guideOverlayWindow, "true");
+  assert.equal(happyWindow.document.documentElement.classList.contains("dark"), false);
+
+  // Dynamic theme update switches .dark class without touching SettingsProvider
+  happyWindow.localStorage.setItem("theme", "dark");
+  await act(async () => {
+    settingCallback?.({ key: "theme", value: "dark" });
+  });
+  assert.equal(happyWindow.document.documentElement.classList.contains("dark"), true);
+
+  assert.ok(host.querySelector('[data-guide-annotation="ring-1"]'));
+  assert.ok(host.querySelector('[data-guide-annotation="box-1"]'));
+  assert.ok(host.querySelector('[data-guide-callout="callout-1"]'));
+  assert.ok(host.querySelector('[data-openwhispr-pointer="preview"]'));
+
+  const clearBtn = host.querySelector("[data-guide-clear]");
+  assert.ok(clearBtn, "renders Clear Guide chip");
+  clearBtn.getBoundingClientRect = () => ({
+    left: 1240,
+    top: 16,
+    right: 1424,
+    bottom: 48,
+    width: 184,
+    height: 32,
+  });
+
+  // Interior of ring stays click-through
+  await act(async () => {
+    happyWindow.dispatchEvent(
+      new happyWindow.MouseEvent("mousemove", { clientX: 320, clientY: 220 })
+    );
+  });
+  assert.deepEqual(interactiveChanges, []);
+
+  // Moving over DOM-measured Clear Guide chip flips interactive=true, and moving away flips interactive=false
+  await act(async () => {
+    happyWindow.dispatchEvent(
+      new happyWindow.MouseEvent("mousemove", { clientX: 1260, clientY: 28 })
+    );
+  });
+  assert.deepEqual(interactiveChanges, [true]);
+
+  await act(async () => {
+    happyWindow.dispatchEvent(
+      new happyWindow.MouseEvent("mousemove", { clientX: 550, clientY: 200 })
+    );
+  });
+  assert.deepEqual(interactiveChanges, [true, false]);
+
+  // Dismiss and Clear actions invoke bridge handlers
+  const dismissBtn = host.querySelector('[data-guide-dismiss="callout-1"]');
+  await act(async () => {
+    dismissBtn.click();
+  });
+  assert.deepEqual(dismissedIds, ["callout-1"]);
+
+  await act(async () => {
+    clearBtn.click();
+  });
+  assert.equal(clearCalls, 1);
+});
+
+test("DesktopModeSelector switches modes, shows macOS permission buttons, locks Background scopedApp, and reports Assist modeOff capability", async (t) => {
+  let root = null;
+  let modeStoreMod = null;
+  const origCustomEvent = globalThis.CustomEvent;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+    await new Promise((r) => setTimeout(r, 15));
+    modeStoreMod?.useDesktopModeStore.setState({
+      mode: "control",
+      scopedApp: null,
+      hydrated: false,
+    });
+    globalThis.CustomEvent = origCustomEvent;
+    delete globalThis.getComputedStyle;
+    delete globalThis.MutationObserver;
+    delete globalThis.PointerEvent;
+    delete globalThis.MouseEvent;
+  });
+  const happyWindow = await installHappyDom(t);
+  globalThis.CustomEvent = happyWindow.CustomEvent;
+  globalThis.getComputedStyle = happyWindow.getComputedStyle.bind(happyWindow);
+  globalThis.MutationObserver = happyWindow.MutationObserver;
+  globalThis.PointerEvent = happyWindow.PointerEvent;
+  globalThis.MouseEvent = happyWindow.MouseEvent;
+  const { act } = React;
+  const { createRoot } = require("react-dom/client");
+
+  let setModeCalls = [];
+  let openAxCalls = 0;
+  let openScreenCalls = 0;
+
+  happyWindow.electronAPI = {
+    getPlatform: () => "darwin",
+    checkAccessibilityTrusted: async () => false,
+    checkScreenRecordingAccess: async () => ({
+      granted: false,
+      status: "denied",
+      supported: true,
+    }),
+    openAccessibilitySettings: async () => {
+      openAxCalls += 1;
+      return { success: true };
+    },
+    openScreenRecordingSettings: async () => {
+      openScreenCalls += 1;
+      return { success: true };
+    },
+    desktopAgent: {
+      getMode: async () => ({ mode: "guide", scopedApp: null }),
+      setMode: async (req) => {
+        setModeCalls.push(req);
+        return { ok: true, mode: req.mode, scopedApp: req.scopedApp ?? null };
+      },
+      listRunningApps: async () => ({
+        ok: true,
+        apps: [
+          { name: "Notes", bundleId: "com.apple.Notes" },
+          { name: "Safari", bundleId: "com.apple.Safari" },
+        ],
+      }),
+    },
+  };
+
+  const vite = await createRendererServer(t);
+  await vite.ssrLoadModule("/i18n.ts");
+  const platformMod = await vite.ssrLoadModule("/utils/platform.ts");
+  platformMod.resetPlatformCache?.();
+  modeStoreMod = await vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  const selectorMod = await vite.ssrLoadModule("/components/agent/DesktopModeSelector.tsx");
+  const capMod = await vite.ssrLoadModule("/config/agentCapabilities.ts");
+
+  const unavailable = capMod.resolveUnavailableCapabilities({
+    supportsTools: true,
+    isSignedIn: true,
+    webSearch: { allowed: true, blockedByOrg: false },
+    calendarConnected: true,
+    locations: {
+      account: "Settings -> Account",
+      plans: "Settings -> Plans",
+      calendars: "Integrations -> Calendars",
+      connectors: "Integrations -> Connectors",
+      models: "Settings -> Models",
+    },
+    desktopControl: {
+      allowed: true,
+      blockedByOrg: false,
+      modeOff: true,
+      where: "Desktop control mode",
+    },
+  });
+  const described = capMod.describeUnavailable(unavailable);
+  assert.match(described, /off while in Assist mode/);
+  assert.match(described, /Guide/);
+
+  const host = happyWindow.document.createElement("div");
+  happyWindow.document.body.appendChild(host);
+  root = createRoot(host);
+
+  await act(async () => {
+    root.render(React.createElement(selectorMod.DesktopModeSelector));
+  });
+  await act(async () => {});
+
+  const trigger = host.querySelector("[data-desktop-mode-trigger]");
+  assert.ok(trigger, "renders mode trigger chip");
+  assert.equal(trigger.getAttribute("data-desktop-mode-trigger"), "guide");
+  assert.ok(
+    host.querySelector('[data-desktop-mode-permission-indicator="true"]'),
+    "shows subtle permission warning icon on macOS when permissions are missing"
+  );
+
+  // Open Radix DropdownMenu via pointerdown + click
+  await act(async () => {
+    trigger.dispatchEvent(
+      new happyWindow.PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })
+    );
+    trigger.dispatchEvent(
+      new happyWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+    );
+  });
+  await act(async () => {});
+
+  const grantAxBtn = happyWindow.document.body.querySelector('[data-grant-accessibility="true"]');
+  const grantScreenBtn = happyWindow.document.body.querySelector(
+    '[data-grant-screen-recording="true"]'
+  );
+  assert.ok(grantAxBtn, "shows inline Enable Accessibility action");
+  assert.ok(grantScreenBtn, "shows inline Enable Screen Recording action");
+
+  await act(async () => {
+    grantAxBtn.click();
+    grantScreenBtn.click();
+  });
+  assert.equal(openAxCalls, 1);
+  assert.equal(openScreenCalls, 1);
+
+  // Switch to Background mode (keeps menu open so user can pick a Target App)
+  const bgOption = happyWindow.document.body.querySelector(
+    '[data-desktop-mode-option="background"]'
+  );
+  assert.ok(bgOption);
+  await act(async () => {
+    bgOption.click();
+  });
+  await act(async () => {});
+
+  assert.equal(modeStoreMod.useDesktopModeStore.getState().mode, "background");
+  const notesScopeOption = happyWindow.document.body.querySelector(
+    '[data-desktop-scope-option="Notes"]'
+  );
+  assert.ok(notesScopeOption, "lists running apps under Target app (Background)");
+
+  await act(async () => {
+    notesScopeOption.click();
+  });
+  await act(async () => {});
+
+  assert.equal(modeStoreMod.useDesktopModeStore.getState().scopedApp, "Notes");
+  assert.match(trigger.textContent, /Background · Notes/);
+  assert.deepEqual(setModeCalls.at(-1), { mode: "background", scopedApp: "Notes" });
+});

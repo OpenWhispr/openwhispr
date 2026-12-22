@@ -6267,7 +6267,9 @@
       "manageFolderStatus": "Ordner werden aktualisiert",
       "send_capture_to_appStatus": "Wird an App gesendet…",
       "open_desktop_targetName": "App oder Link öffnen",
-      "open_desktop_targetStatus": "Wird auf deinem Computer geöffnet..."
+      "open_desktop_targetStatus": "Wird auf deinem Computer geöffnet...",
+      "desktop_actionName": "Desktop-Aktion",
+      "desktop_actionStatus": "Interagiere mit deinem Desktop..."
     },
     "turn": {
       "reasoning": "Gedankengang",
@@ -6594,6 +6596,41 @@
         "manualInput": "Pausiert, da eine manuelle Eingabe erkannt wurde.",
         "emergencyStopped": "Durch Not-Stopp beendet."
       }
+    },
+    "desktopModes": {
+      "menuTitle": "Desktop-Steuerungsmodus",
+      "ariaLabel": "Desktop-Modus: {{mode}}",
+      "assist": {
+        "label": "Assistent",
+        "description": "Fragen beantworten und angeforderte Apps oder Links öffnen"
+      },
+      "guide": {
+        "label": "Anleitung",
+        "description": "Elemente visuell auf dem Bildschirm markieren ohne Klicks"
+      },
+      "preview": {
+        "label": "Vorschau",
+        "description": "Zielposition anzeigen, ohne Eingaben auszuführen"
+      },
+      "background": {
+        "label": "Hintergrund",
+        "description": "In Apps handeln, ohne Mauszeiger oder Fokus zu übernehmen"
+      },
+      "control": {
+        "label": "Steuerung",
+        "description": "Maus und Tastatur steuern; Mausbewegung oder Esc ×2 übernimmt sofort"
+      },
+      "targetAppSection": "Ziel-App (Hintergrund)",
+      "allApps": "Aktive App (nicht fixiert)",
+      "scopedTo": "Fixiert auf {{app}}",
+      "clearScope": "Ziel-App aufheben",
+      "permissionsRequired": "Berechtigungen für Modus {{mode}} erforderlich:",
+      "grantAccessibility": "Bedienungshilfen aktivieren",
+      "grantScreenRecording": "Bildschirmaufnahme aktivieren"
+    },
+    "desktopGuide": {
+      "clearAll": "Anleitung löschen",
+      "dismissAnnotation": "Anleitungsschritt schließen"
     }
   },
   "integrations": {

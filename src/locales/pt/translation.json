@@ -5927,7 +5927,9 @@
       "manageFolderStatus": "Atualizando pastas",
       "send_capture_to_appStatus": "Enviando para o aplicativo…",
       "open_desktop_targetName": "Abrir aplicativo ou link",
-      "open_desktop_targetStatus": "Abrindo no seu computador..."
+      "open_desktop_targetStatus": "Abrindo no seu computador...",
+      "desktop_actionName": "Ação na área de trabalho",
+      "desktop_actionStatus": "Interagindo com sua área de trabalho..."
     },
     "turn": {
       "reasoning": "Raciocínio",
@@ -6254,6 +6256,41 @@
         "manualInput": "Pausado porque foi detectada entrada manual.",
         "emergencyStopped": "Interrompido pela parada de emergência."
       }
+    },
+    "desktopModes": {
+      "menuTitle": "Modo de controle da área de trabalho",
+      "ariaLabel": "Modo da área de trabalho: {{mode}}",
+      "assist": {
+        "label": "Assistir",
+        "description": "Responder perguntas e abrir aplicativos ou links solicitados"
+      },
+      "guide": {
+        "label": "Guia",
+        "description": "Destacar controles visualmente na tela sem clicar"
+      },
+      "preview": {
+        "label": "Prévia",
+        "description": "Mostrar onde o OpenWhispr agiria sem enviar entradas"
+      },
+      "background": {
+        "label": "Segundo plano",
+        "description": "Agir em aplicativos sem mover seu cursor ou foco"
+      },
+      "control": {
+        "label": "Controle",
+        "description": "Controlar cursor e teclado; mova o mouse ou Esc ×2 para assumir"
+      },
+      "targetAppSection": "Aplicativo de destino (Segundo plano)",
+      "allApps": "Aplicativo ativo (sem bloqueio)",
+      "scopedTo": "Fixado em {{app}}",
+      "clearScope": "Limpar aplicativo de destino",
+      "permissionsRequired": "Permissões necessárias para o modo {{mode}}:",
+      "grantAccessibility": "Ativar Acessibilidade",
+      "grantScreenRecording": "Ativar Gravação de Tela"
+    },
+    "desktopGuide": {
+      "clearAll": "Limpar guia",
+      "dismissAnnotation": "Fechar etapa do guia"
     }
   },
   "integrations": {

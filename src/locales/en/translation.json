@@ -6267,7 +6267,9 @@
       "manageFolderStatus": "Updating folders",
       "send_capture_to_appStatus": "Sending to app…",
       "open_desktop_targetName": "Open app or link",
-      "open_desktop_targetStatus": "Opening on your computer..."
+      "open_desktop_targetStatus": "Opening on your computer...",
+      "desktop_actionName": "Desktop action",
+      "desktop_actionStatus": "Interacting with your desktop..."
     },
     "turn": {
       "reasoning": "Reasoning",
@@ -6594,6 +6596,41 @@
         "manualInput": "Paused because manual input was detected.",
         "emergencyStopped": "Stopped by emergency stop."
       }
+    },
+    "desktopModes": {
+      "menuTitle": "Desktop control mode",
+      "ariaLabel": "Desktop mode: {{mode}}",
+      "assist": {
+        "label": "Assist",
+        "description": "Answer questions and open requested apps or links"
+      },
+      "guide": {
+        "label": "Guide",
+        "description": "Highlight controls visually on screen without clicking"
+      },
+      "preview": {
+        "label": "Preview",
+        "description": "Show where OpenWhispr would act without sending input"
+      },
+      "background": {
+        "label": "Background",
+        "description": "Act inside apps without moving your cursor or focus"
+      },
+      "control": {
+        "label": "Control",
+        "description": "Drive cursor and keyboard; move mouse or Esc ×2 to take over"
+      },
+      "targetAppSection": "Target app (Background)",
+      "allApps": "Active app (unscoped)",
+      "scopedTo": "Locked to {{app}}",
+      "clearScope": "Clear target app",
+      "permissionsRequired": "Permissions needed for {{mode}} mode:",
+      "grantAccessibility": "Enable Accessibility",
+      "grantScreenRecording": "Enable Screen Recording"
+    },
+    "desktopGuide": {
+      "clearAll": "Clear guide",
+      "dismissAnnotation": "Dismiss guide step"
     }
   },
   "integrations": {

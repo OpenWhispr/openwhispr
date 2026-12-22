@@ -5921,7 +5921,9 @@
       "manageFolderStatus": "Aggiornamento cartelle",
       "send_capture_to_appStatus": "Invio all’app…",
       "open_desktop_targetName": "Apri app o link",
-      "open_desktop_targetStatus": "Apertura sul computer..."
+      "open_desktop_targetStatus": "Apertura sul computer...",
+      "desktop_actionName": "Azione sul desktop",
+      "desktop_actionStatus": "Interazione con il desktop..."
     },
     "turn": {
       "reasoning": "Ragionamento",
@@ -6248,6 +6250,41 @@
         "manualInput": "In pausa perché è stato rilevato un input manuale.",
         "emergencyStopped": "Interrotto dall’arresto di emergenza."
       }
+    },
+    "desktopModes": {
+      "menuTitle": "Modalità controllo desktop",
+      "ariaLabel": "Modalità desktop: {{mode}}",
+      "assist": {
+        "label": "Assistenza",
+        "description": "Rispondi alle domande e apri le app o i link richiesti"
+      },
+      "guide": {
+        "label": "Guida",
+        "description": "Evidenzia i controlli sullo schermo senza fare clic"
+      },
+      "preview": {
+        "label": "Anteprima",
+        "description": "Mostra dove OpenWhispr agirebbe senza inviare input"
+      },
+      "background": {
+        "label": "In background",
+        "description": "Agisci nelle app senza spostare il cursore o il focus"
+      },
+      "control": {
+        "label": "Controllo",
+        "description": "Guida cursore e tastiera; muovi il mouse o Esc ×2 per riprendere"
+      },
+      "targetAppSection": "App di destinazione (In background)",
+      "allApps": "App attiva (non bloccata)",
+      "scopedTo": "Bloccato su {{app}}",
+      "clearScope": "Rimuovi app di destinazione",
+      "permissionsRequired": "Autorizzazioni richieste per la modalità {{mode}}:",
+      "grantAccessibility": "Attiva Accessibilità",
+      "grantScreenRecording": "Attiva Registrazione schermo"
+    },
+    "desktopGuide": {
+      "clearAll": "Cancella guida",
+      "dismissAnnotation": "Chiudi passaggio guida"
     }
   },
   "integrations": {

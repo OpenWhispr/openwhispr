@@ -5897,7 +5897,9 @@
       "manageFolderStatus": "フォルダを更新中",
       "send_capture_to_appStatus": "アプリに送信中…",
       "open_desktop_targetName": "アプリまたはリンクを開く",
-      "open_desktop_targetStatus": "コンピュータで開いています..."
+      "open_desktop_targetStatus": "コンピュータで開いています...",
+      "desktop_actionName": "デスクトップ操作",
+      "desktop_actionStatus": "デスクトップを操作しています..."
     },
     "turn": {
       "reasoning": "推論",
@@ -6224,6 +6226,41 @@
         "manualInput": "手動入力が検出されたため一時停止しました。",
         "emergencyStopped": "緊急停止により中断されました。"
       }
+    },
+    "desktopModes": {
+      "menuTitle": "デスクトップ操作モード",
+      "ariaLabel": "デスクトップモード: {{mode}}",
+      "assist": {
+        "label": "アシスト",
+        "description": "質問への回答と指定されたアプリやリンクの起動"
+      },
+      "guide": {
+        "label": "ガイド",
+        "description": "クリックせずに画面上の操作対象を視覚的に強調表示"
+      },
+      "preview": {
+        "label": "プレビュー",
+        "description": "入力を送らずに操作予定の位置を表示"
+      },
+      "background": {
+        "label": "バックグラウンド",
+        "description": "カーソルやフォーカスを奪わずにアプリ内を操作"
+      },
+      "control": {
+        "label": "コントロール",
+        "description": "マウスとキーボードを操作（マウス移動または Esc ×2 で即座に中断）"
+      },
+      "targetAppSection": "対象アプリ（バックグラウンド）",
+      "allApps": "アクティブなアプリ（固定なし）",
+      "scopedTo": "{{app}} に固定中",
+      "clearScope": "対象アプリの固定を解除",
+      "permissionsRequired": "{{mode}} モードに必要な権限:",
+      "grantAccessibility": "アクセシビリティを許可",
+      "grantScreenRecording": "画面収録を許可"
+    },
+    "desktopGuide": {
+      "clearAll": "ガイドを消去",
+      "dismissAnnotation": "ガイド項目を閉じる"
     }
   },
   "integrations": {

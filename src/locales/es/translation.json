@@ -5973,7 +5973,9 @@
       "manageFolderStatus": "Actualizando carpetas",
       "send_capture_to_appStatus": "Enviando a la aplicación…",
       "open_desktop_targetName": "Abrir aplicación o enlace",
-      "open_desktop_targetStatus": "Abriendo en tu equipo..."
+      "open_desktop_targetStatus": "Abriendo en tu equipo...",
+      "desktop_actionName": "Acción de escritorio",
+      "desktop_actionStatus": "Interactuando con tu escritorio..."
     },
     "turn": {
       "reasoning": "Razonamiento",
@@ -6300,6 +6302,41 @@
         "manualInput": "Pausado porque se detectó entrada manual.",
         "emergencyStopped": "Detenido por parada de emergencia."
       }
+    },
+    "desktopModes": {
+      "menuTitle": "Modo de control de escritorio",
+      "ariaLabel": "Modo de escritorio: {{mode}}",
+      "assist": {
+        "label": "Asistir",
+        "description": "Responder preguntas y abrir aplicaciones o enlaces solicitados"
+      },
+      "guide": {
+        "label": "Guía",
+        "description": "Resaltar controles en pantalla sin hacer clic"
+      },
+      "preview": {
+        "label": "Vista previa",
+        "description": "Mostrar dónde actuaría OpenWhispr sin enviar pulsaciones"
+      },
+      "background": {
+        "label": "Segundo plano",
+        "description": "Actuar en aplicaciones sin mover el cursor ni cambiar el foco"
+      },
+      "control": {
+        "label": "Control",
+        "description": "Controlar cursor y teclado; mueve el ratón o Esc ×2 para retomar"
+      },
+      "targetAppSection": "Aplicación de destino (Segundo plano)",
+      "allApps": "Aplicación activa (sin fijar)",
+      "scopedTo": "Fijado a {{app}}",
+      "clearScope": "Quitar aplicación fijada",
+      "permissionsRequired": "Permisos necesarios para el modo {{mode}}:",
+      "grantAccessibility": "Activar Accesibilidad",
+      "grantScreenRecording": "Activar Grabación de pantalla"
+    },
+    "desktopGuide": {
+      "clearAll": "Borrar guía",
+      "dismissAnnotation": "Cerrar paso de guía"
     }
   },
   "integrations": {

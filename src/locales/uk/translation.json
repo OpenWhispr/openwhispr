@@ -6511,7 +6511,9 @@
       "look_at_screenSuccess": "Екран переглянуто.",
       "look_at_screenFailed": "Не вдалося переглянути екран.",
       "open_desktop_targetName": "Відкрити застосунок або посилання",
-      "open_desktop_targetStatus": "Відкриття на вашому комп’ютері..."
+      "open_desktop_targetStatus": "Відкриття на вашому комп’ютері...",
+      "desktop_actionName": "Дія на комп’ютері",
+      "desktop_actionStatus": "Взаємодія з вашим комп’ютером..."
     },
     "turn": {
       "reasoning": "Міркування",
@@ -6864,6 +6866,41 @@
         "manualInput": "Призупинено через виявлення ручного введення.",
         "emergencyStopped": "Зупинено аварійною зупинкою."
       }
+    },
+    "desktopModes": {
+      "menuTitle": "Режим керування комп’ютером",
+      "ariaLabel": "Режим комп’ютера: {{mode}}",
+      "assist": {
+        "label": "Допомога",
+        "description": "Відповідати на запитання та відкривати потрібні застосунки або посилання"
+      },
+      "guide": {
+        "label": "Підказка",
+        "description": "Візуально підсвічувати елементи на екрані без натискань"
+      },
+      "preview": {
+        "label": "Попередній перегляд",
+        "description": "Показувати, де діятиме OpenWhispr, без надсилання введення"
+      },
+      "background": {
+        "label": "Фоновий",
+        "description": "Діяти в застосунках без переміщення курсора чи зміни фокуса"
+      },
+      "control": {
+        "label": "Керування",
+        "description": "Керувати курсором і клавіатурою; рух миші або Esc ×2 передає керування вам"
+      },
+      "targetAppSection": "Цільовий застосунок (Фоновий)",
+      "allApps": "Активний застосунок (без обмеження)",
+      "scopedTo": "Закріплено за {{app}}",
+      "clearScope": "Скинути цільовий застосунок",
+      "permissionsRequired": "Дозволи, потрібні для режиму «{{mode}}»:",
+      "grantAccessibility": "Увімкнути Доступність",
+      "grantScreenRecording": "Увімкнути запис екрана"
+    },
+    "desktopGuide": {
+      "clearAll": "Очистити підказку",
+      "dismissAnnotation": "Сховати крок підказки"
     }
   },
   "integrations": {

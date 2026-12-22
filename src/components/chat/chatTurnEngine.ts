@@ -34,6 +34,7 @@ import {
   isConnectorsAllowed,
   isConnectorsBlockedByOrg,
   isDesktopControlAllowed,
+  isDesktopControlBlockedByOrg,
   isHostedProcessingAllowed,
   isLlmSelectionAllowed,
   isScreenContextAllowed,
@@ -98,7 +99,9 @@ import {
   LOOK_AT_SCREEN_PROMPT,
   LOOK_AT_SCREEN_TOOL,
 } from "../../services/tools/lookAtScreenTool";
+import { createDesktopActionTool } from "../../services/tools/desktopActionTool";
 import { createOpenDesktopTargetTool } from "../../services/tools/openDesktopTargetTool";
+import { useDesktopModeStore } from "../../stores/desktopModeStore";
 import { adaptToolsForVoice } from "../../services/voice/voiceToolPolicy";
 import type { SpokenLanguage } from "../../services/voice/types";
 import type { SharedDictionaryWord } from "../../services/tools/dictionaryTool";
@@ -182,6 +185,11 @@ function estimateModelSizeB(modelId: string): number {
 }
 
 const CONNECTOR_CONNECTION_TARGETS = ["gmail", "slack", "linear", "github", "salesforce"] as const;
+const CONNECT_INTENT_RE = /(?:connect|reconnect|integrat|oauth|conect|connexion|verbind|कनेक्ट)/iu;
+const DESKTOP_VOICE_ACTION_RE =
+  /\b(?:open|launch|start|switch|focus|click|tap|press|type|scroll|drag|select|search|find|close|minimize|maximize|window|tab|button|menu|field|screen|app|calculator|textedit|settings|finder|explorer|browser|chrome|safari)\b/iu;
+const NOTE_OR_MEETING_VOICE_RE =
+  /(?:\b(?:notes?|meetings?|transcripts?|standups?|discussed|decided|action items?|summary|summarize)\b|नोट|मीटिंग|notas?|reuni[oó]n|réunion|notizen|besprechung)/iu;
 
 // What the user can connect from the chat: connectors this build can connect
 // that aren't ready, and a calendar while none is connected.
@@ -961,6 +969,13 @@ export function createChatTurnEngine(
               inferenceScope,
             }
           : undefined;
+        const hasDesktopActionBridge = Boolean(window.electronAPI?.desktopAgent?.executeStep);
+        const desktopControlActive =
+          inferenceScope === "dictationAgent" &&
+          isDesktopControlAllowed(policy) &&
+          useDesktopModeStore.getState().mode !== "assist" &&
+          hasDesktopActionBridge;
+        const offerConnectableStubs = !desktopControlActive || CONNECT_INTENT_RE.test(userText);
         const connectors = connectorsAvailable
           ? {
               emailDraftTarget: currentEmailDraftTarget(),
@@ -968,8 +983,10 @@ export function createChatTurnEngine(
               ...(interactions
                 ? {
                     asksUser: true,
-                    connectableConnectorIds: interactions.connectionTargets,
-                    ...(interactions.connectionTargets.includes("gmail")
+                    connectableConnectorIds: offerConnectableStubs
+                      ? interactions.connectionTargets
+                      : [],
+                    ...(offerConnectableStubs && interactions.connectionTargets.includes("gmail")
                       ? { currentEmailDraftTarget }
                       : {}),
                   }
@@ -1089,6 +1106,17 @@ export function createChatTurnEngine(
               isAllowed: () => isDesktopControlAllowed(usePolicyStore.getState()),
             })
           );
+          if (
+            useDesktopModeStore.getState().mode !== "assist" &&
+            window.electronAPI?.desktopAgent?.executeStep
+          ) {
+            registry.register(
+              createDesktopActionTool({
+                isAllowed: () => isDesktopControlAllowed(usePolicyStore.getState()),
+                userPrompt: userText,
+              })
+            );
+          }
         }
         if (options?.voice) {
           adaptToolsForVoice(registry, {
@@ -1100,19 +1128,28 @@ export function createChatTurnEngine(
 
       // Named in the prompt so the model says how to turn a capability on
       // instead of claiming it can't; built for this send.
+      const hasDesktopActionBridge = Boolean(window.electronAPI?.desktopAgent?.executeStep);
+      const desktopModeActiveForUnavailable =
+        inferenceScope === "dictationAgent" &&
+        isDesktopControlAllowed(policy) &&
+        useDesktopModeStore.getState().mode !== "assist" &&
+        hasDesktopActionBridge;
+      const showConnectableUnavailable =
+        !desktopModeActiveForUnavailable || CONNECT_INTENT_RE.test(userText);
       const unavailable = resolveUnavailableCapabilities({
         supportsTools,
         isSignedIn: settings.isSignedIn,
         webSearch: { allowed: webSearchEnabled, blockedByOrg: isWebSearchBlockedByOrg(policy) },
         calendarConnected,
-        connectors: allowConnectors
-          ? {
-              hasPlan: connectorPlan,
-              allowed: isConnectorsAllowed(policy),
-              blockedByOrg: isConnectorsBlockedByOrg(policy),
-              statuses: useConnectorStatusStore.getState().statuses,
-            }
-          : undefined,
+        connectors:
+          allowConnectors && showConnectableUnavailable
+            ? {
+                hasPlan: connectorPlan,
+                allowed: isConnectorsAllowed(policy),
+                blockedByOrg: isConnectorsBlockedByOrg(policy),
+                statuses: useConnectorStatusStore.getState().statuses,
+              }
+            : undefined,
         locations: {
           account: `${t("sidebar.settings")} → ${t("settingsModal.sections.account.label")}`,
           plans: `${t("sidebar.settings")} → ${t("settingsModal.sections.plansBilling.label")}`,
@@ -1120,7 +1157,17 @@ export function createChatTurnEngine(
           connectors: `${t("sidebar.integrations")} → ${t("integrations.nav.sections.connectors")}`,
           models: `${t("sidebar.settings")} → ${t("settingsModal.sections.llms.label")}`,
         },
-        connectionTargets: interactions?.connectionTargets,
+        connectionTargets: showConnectableUnavailable ? interactions?.connectionTargets : undefined,
+        ...(inferenceScope === "dictationAgent" && hasDesktopActionBridge
+          ? {
+              desktopControl: {
+                allowed: isDesktopControlAllowed(policy),
+                blockedByOrg: isDesktopControlBlockedByOrg(policy),
+                modeOff: useDesktopModeStore.getState().mode === "assist",
+                where: t("agentWindow.desktopModes.menuTitle"),
+              },
+            }
+          : {}),
       });
 
       // The text of the skills this conversation uses (the attached one, and those loaded
@@ -1215,8 +1262,14 @@ export function createChatTurnEngine(
       // A note's chat is about its note, and a screenshot-grounded voice-assistant
       // command already has search_notes callable on demand without blocking on
       // local embedding + Qdrant before the stream starts.
+      const isDesktopVoiceCommand =
+        desktopModeActiveForUnavailable &&
+        Boolean(options?.voice) &&
+        DESKTOP_VOICE_ACTION_RE.test(userText) &&
+        !NOTE_OR_MEETING_VOICE_RE.test(userText);
       const skipAutomaticRag =
         Boolean(groundingNote) ||
+        isDesktopVoiceCommand ||
         (inferenceScope === "dictationAgent" &&
           Boolean(requestedAttachment) &&
           Boolean(registry?.get("search_notes")));

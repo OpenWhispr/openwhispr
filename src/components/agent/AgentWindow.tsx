@@ -10,7 +10,11 @@ import {
   isInferenceRouteCurrent,
   subscribeInferenceRouteChange,
 } from "../../stores/enterpriseIdentityStore";
-import { isAgentAllowed, isScreenContextAllowed } from "../../stores/policyRules";
+import {
+  isAgentAllowed,
+  isDesktopControlAllowed,
+  isScreenContextAllowed,
+} from "../../stores/policyRules";
 import {
   getSettings,
   isCloudDictationAgentMode,
@@ -54,6 +58,13 @@ import {
   useDesktopApprovalStore,
 } from "../../stores/desktopApprovalStore";
 import { DesktopApprovalCard } from "../chat/DesktopApprovalCard";
+import {
+  applyRemoteDesktopModeChange,
+  hydrateDesktopMode,
+  setDesktopControlMode,
+  useDesktopModeStore,
+} from "../../stores/desktopModeStore";
+import { DesktopModeSelector } from "./DesktopModeSelector";
 import { INTERACTION_TOOL_NAMES } from "../../services/tools/interactionTools";
 import { captureScreenNow } from "../../services/tools/lookAtScreenTool";
 import type { ChatImageAttachment, Message } from "../chat/types";
@@ -83,8 +94,14 @@ import { useAgentVoice, type AgentVoiceIntent } from "./useAgentVoice";
 import { useAgentChat } from "./useAgentChat";
 import { useVoiceCall, type VoiceCallEndReason, type VoiceCallTurn } from "./useVoiceCall";
 import {
+  DANGLING_CLAUSE_HOLD_MS,
+  FILLER_GRACE_MS,
+  STILL_WORKING_FILLER_MS,
+  completedInstantActionLine,
   detectSpokenLanguage,
+  isDanglingSpokenClause,
   isSpokenLanguage,
+  onScreenLine,
   openedTargetLine,
   type SpokenLanguage,
 } from "../../services/voice/voiceLines";
@@ -282,6 +299,7 @@ export default function AgentWindow() {
   }, []);
   const agentAllowed = usePolicyStore(isAgentAllowed);
   const screenContextAllowed = usePolicyStore(isScreenContextAllowed);
+  const desktopControlAllowed = usePolicyStore(isDesktopControlAllowed);
   const policyStatus = usePolicyStore((policy) => policy.status);
   const policyResolved =
     policyStatus === "idle" || policyStatus === "managed" || policyStatus === "unmanaged";
@@ -349,6 +367,16 @@ export default function AgentWindow() {
         : Boolean(stateRef.current.attachment?.captureId),
     []
   );
+
+  // Revoking desktop control policy mid-session immediately resets mode, approvals, and overlays.
+  useEffect(() => {
+    if (!policyResolved || desktopControlAllowed) return;
+    clearDesktopApprovals();
+    void window.electronAPI?.desktopAgent?.clearGuide?.().catch(() => {});
+    if (useDesktopModeStore.getState().mode !== "assist") {
+      void setDesktopControlMode("assist", null);
+    }
+  }, [desktopControlAllowed, policyResolved]);
 
   // The sandboxed window can't resolve a session; policy follows main's account.
   useEffect(() => mirrorActiveAccountScope(), []);
@@ -764,28 +792,79 @@ export default function AgentWindow() {
           !extras?.continues &&
           window.electronAPI?.desktopAgent?.evaluateInstant
         ) {
+          const modeState = useDesktopModeStore.getState();
           const instant = await window.electronAPI.desktopAgent
-            .evaluateInstant({ text, mode: "assist" })
+            .evaluateInstant({
+              text,
+              mode: typed ? "assist" : modeState.mode,
+              scopedApp: modeState.scopedApp,
+            })
             .catch(() => null);
-          if (instant?.matched && instant.action.kind === "open" && instant.executed) {
-            const targetLabel = instant.resolvedTarget?.displayName || instant.action.target;
-            const replyText = t("agentWindow.openedTarget", { target: targetLabel });
-            dispatch({
-              type: "submitted",
-              typed,
-              draft: current.draft,
-              selectedContext: current.selectedContext,
-              attachment: current.attachment,
-            });
-            const saved = await recordInstantTurnRef.current(text, replyText, {
-              onAssistantId: (assistantId) => {
+          if (instant?.isStop) {
+            void window.electronAPI.desktopAgent
+              .abortExecution?.({ reason: "voice_stop" })
+              .catch(() => {});
+            clearDesktopApprovals();
+            if (chatBusyRef.current) cancelTurn();
+            cancelCaretDelivery();
+            busyRef.current = chatBusyRef.current;
+            return true;
+          }
+          if (instant?.matched) {
+            const suppressCompactExpand = {
+              onAssistantId: (assistantId: string) => {
                 if (stateRef.current.layout !== "modal") {
                   expandedRepliesRef.current.add(assistantId);
                 }
               },
-            });
-            busyRef.current = chatBusyRef.current;
-            return saved;
+            };
+            if (instant.pendingApproval) {
+              upsertDesktopApproval(instant.pendingApproval);
+              dispatch({
+                type: "submitted",
+                typed,
+                draft: current.draft,
+                selectedContext: current.selectedContext,
+                attachment: current.attachment,
+              });
+              const saved = await recordInstantTurnRef.current(
+                text,
+                instant.pendingApproval.summary,
+                suppressCompactExpand
+              );
+              busyRef.current = chatBusyRef.current;
+              return saved;
+            }
+            const handledInstant =
+              instant.executed ||
+              (instant.executionReason === "preview" &&
+                (instant.action.kind !== "open" || Boolean(instant.resolvedTarget)));
+            if (handledInstant) {
+              const replyText =
+                instant.action.kind === "open"
+                  ? t("agentWindow.openedTarget", {
+                      target: instant.resolvedTarget?.displayName || instant.action.target,
+                    })
+                  : t("agentWindow.completedInstantAction");
+              dispatch({
+                type: "submitted",
+                typed,
+                draft: current.draft,
+                selectedContext: current.selectedContext,
+                attachment: current.attachment,
+              });
+              const saved = await recordInstantTurnRef.current(
+                text,
+                replyText,
+                suppressCompactExpand
+              );
+              busyRef.current = chatBusyRef.current;
+              return saved;
+            }
+            if (instant.blockedReason) {
+              busyRef.current = chatBusyRef.current;
+              return true;
+            }
           }
         }
         dispatch({
@@ -807,7 +886,7 @@ export default function AgentWindow() {
         if (!sent) restoreUnsent();
       }, restoreUnsent);
     },
-    [cancelCaretDelivery, deliverToCaret, dispatch, refuseIfRestricted, stopReading, t]
+    [cancelCaretDelivery, cancelTurn, deliverToCaret, dispatch, refuseIfRestricted, stopReading, t]
   );
 
   const handleTranscript = useCallback(
@@ -1005,6 +1084,8 @@ export default function AgentWindow() {
   // The question card a call's words were spoken to, read when the speech began.
   // "none" means speech began before any question card was shown; null means no speech-start seen.
   const callQuestionRef = useRef<{ key: string; step: number | undefined } | "none" | null>(null);
+  // Latest spoken turn ID that actually passed the dangling-clause hold and dispatched.
+  const dispatchedCallTurnIdRef = useRef<string | null>(null);
   const releaseCallCaret = useCallback(() => {
     void callCaretRef.current?.sessionId.then(releaseCapture);
     callCaretRef.current = null;
@@ -1024,6 +1105,9 @@ export default function AgentWindow() {
   // over, or left from typing) stops first: one stream runs per window.
   const sendSpokenTurn = useCallback(
     async ({
+      id,
+      replacesTurnId,
+      isDangling,
       text,
       speech,
       replyLanguage,
@@ -1031,6 +1115,7 @@ export default function AgentWindow() {
       joinedRequest,
       isCurrent,
       heard,
+      waitForSpeechIdle,
     }: VoiceCallTurn) => {
       if (refuseIfRestricted()) {
         speech.onEnd("refused");
@@ -1045,31 +1130,65 @@ export default function AgentWindow() {
         callCaretRef.current?.sessionId ?? (dryRunWrites ? null : captureCallCaret());
       callCaretRef.current = null;
       const [caretSessionId] = await Promise.all([caretRead, chatSettled()]);
-      const current = stateRef.current;
+      let current = stateRef.current;
       // Dropped while the old turn stopped (a stop word, another request, New chat): never sent.
       if (!isCurrent() || !current.call || current.call.stopped) {
         releaseCapture(caretSessionId);
         speech.onEnd("stopped");
         return;
       }
+      const effectiveRequest = joinedRequest ?? text;
+      const uiBaseForHint = i18n.language.split("-")[0];
+      const shouldHoldDangling =
+        !dryRunWrites &&
+        (isDangling ??
+          isDanglingSpokenClause(
+            effectiveRequest,
+            replyLanguage
+              ? { language: replyLanguage, fixedLanguage: true }
+              : {
+                  language: isSpokenLanguage(uiBaseForHint)
+                    ? (uiBaseForHint as SpokenLanguage)
+                    : null,
+                }
+          ));
+      if (shouldHoldDangling) {
+        await new Promise<void>((resolve) => setTimeout(resolve, DANGLING_CLAUSE_HOLD_MS));
+        await waitForSpeechIdle?.();
+        current = stateRef.current;
+        if (!isCurrent() || !current.call || current.call.stopped) {
+          releaseCapture(caretSessionId);
+          speech.onEnd("stopped");
+          return;
+        }
+      }
+      // When the prior half exited during the 280 ms hold above without dispatching,
+      // this continuation is the turn's first dispatch (not an in-place rewrite of an older message).
+      const replacesDispatchedTurn = Boolean(
+        joinedRequest && (!replacesTurnId || dispatchedCallTurnIdRef.current === replacesTurnId)
+      );
+      if (id) dispatchedCallTurnIdRef.current = id;
+      const activeJoinedRequest = replacesDispatchedTurn ? joinedRequest : null;
+      const turnText = replacesDispatchedTurn ? text : effectiveRequest;
       caretDeliveryRef.current = caretSessionId;
       const press = pressRef.current;
       // Main points this request's Slack posts at the window it was spoken over.
       window.electronAPI?.agentWindowRequestStarted?.();
-      if (!joinedRequest) {
+      if (!activeJoinedRequest) {
         void window.electronAPI?.desktopAgent?.resetKillswitch?.().catch(() => {});
       }
 
       if (
         !current.selectedContext &&
-        !current.attachment &&
-        !joinedRequest &&
+        !activeJoinedRequest &&
         window.electronAPI?.desktopAgent?.evaluateInstant
       ) {
+        const modeState = useDesktopModeStore.getState();
         const instant = await window.electronAPI.desktopAgent
           .evaluateInstant({
-            text,
-            mode: dryRunWrites ? "preview" : "assist",
+            text: turnText,
+            mode: dryRunWrites ? "preview" : modeState.mode,
+            scopedApp: modeState.scopedApp,
           })
           .catch(() => null);
         const latest = stateRef.current;
@@ -1079,39 +1198,88 @@ export default function AgentWindow() {
           speech.onEnd("stopped");
           return;
         }
-        const instantOpened =
-          instant?.matched &&
-          instant.action.kind === "open" &&
-          (instant.executed ||
-            (dryRunWrites &&
-              instant.executionReason === "preview" &&
-              Boolean(instant.resolvedTarget)));
-        if (instantOpened) {
+        if (instant?.isStop) {
+          void window.electronAPI.desktopAgent
+            .abortExecution?.({ reason: "voice_stop" })
+            .catch(() => {});
+          clearDesktopApprovals();
+          if (chatBusyRef.current) cancelTurn();
           releaseCapture(caretSessionId);
           caretDeliveryRef.current = null;
-          const targetLabel = instant.resolvedTarget?.displayName || instant.action.target;
+          speech.onEnd("stopped");
+          return;
+        }
+        if (instant?.matched) {
           const uiBase = i18n.language.split("-")[0];
           const spokenLang: SpokenLanguage =
             replyLanguage ??
-            detectSpokenLanguage(text) ??
+            detectSpokenLanguage(turnText) ??
             (isSpokenLanguage(uiBase) ? uiBase : "en");
-          const spokenReply = openedTargetLine(targetLabel, spokenLang);
-          dispatch({
-            type: "submitted",
-            typed: false,
-            draft: current.draft,
-            selectedContext: current.selectedContext,
-            attachment: current.attachment,
-          });
-          const saved = await recordInstantTurnRef.current(text, spokenReply);
-          if (!saved) {
-            speech.onEnd(isCurrent() ? "refused" : "stopped");
+
+          if (instant.pendingApproval) {
+            announcedCardRef.current = `desktop:${instant.pendingApproval.approvalId}`;
+            upsertDesktopApproval(instant.pendingApproval);
+            releaseCapture(caretSessionId);
+            caretDeliveryRef.current = null;
+            const spokenReply = onScreenLine(spokenLang, { awaitsApprove: true });
+            dispatch({
+              type: "submitted",
+              typed: false,
+              draft: current.draft,
+              selectedContext: current.selectedContext,
+              attachment: current.attachment,
+            });
+            const saved = await recordInstantTurnRef.current(turnText, spokenReply);
+            if (!saved) {
+              speech.onEnd(isCurrent() ? "refused" : "stopped");
+              return;
+            }
+            speech.onText(spokenReply);
+            speech.onEnd("complete");
             return;
           }
-          speech.onWriteRun?.("open_desktop_target", true);
-          speech.onText(spokenReply);
-          speech.onEnd("complete");
-          return;
+
+          const handledInstant =
+            instant.executed ||
+            (instant.executionReason === "preview" &&
+              (instant.action.kind !== "open" || Boolean(instant.resolvedTarget)));
+          if (handledInstant) {
+            releaseCapture(caretSessionId);
+            caretDeliveryRef.current = null;
+            const spokenReply =
+              instant.action.kind === "open"
+                ? openedTargetLine(
+                    instant.resolvedTarget?.displayName || instant.action.target,
+                    spokenLang
+                  )
+                : completedInstantActionLine(spokenLang);
+            dispatch({
+              type: "submitted",
+              typed: false,
+              draft: current.draft,
+              selectedContext: current.selectedContext,
+              attachment: current.attachment,
+            });
+            const saved = await recordInstantTurnRef.current(turnText, spokenReply);
+            if (!saved) {
+              speech.onEnd(isCurrent() ? "refused" : "stopped");
+              return;
+            }
+            speech.onWriteRun?.(
+              instant.action.kind === "open" ? "open_desktop_target" : "desktop_action",
+              true
+            );
+            speech.onText(spokenReply);
+            speech.onEnd("complete");
+            return;
+          }
+
+          if (instant.blockedReason) {
+            releaseCapture(caretSessionId);
+            caretDeliveryRef.current = null;
+            speech.onEnd("refused");
+            return;
+          }
         }
       }
       dispatch({
@@ -1141,14 +1309,14 @@ export default function AgentWindow() {
             replyLanguage,
             speech,
             dryRunWrites,
-            interrupts: interrupts && !joinedRequest,
+            interrupts: interrupts && !activeJoinedRequest,
             isCurrent,
           },
         };
         // A request a pause cut short is answered whole, in place of its first half.
-        const sent = await (joinedRequest
-          ? sendJoinedRef.current(joinedRequest, options)
-          : sendRef.current(text, options));
+        const sent = await (activeJoinedRequest
+          ? sendJoinedRef.current(activeJoinedRequest, options)
+          : sendRef.current(turnText, options));
         // Never sent: the engine never heard of it, so it never ends it.
         if (!sent) {
           const stillCurrent = isCurrent();
@@ -1225,6 +1393,9 @@ export default function AgentWindow() {
       pendingCardRef.current !== null ||
       activeDesktopApprovalRef.current?.state === "pending" ||
       activeDesktopApprovalRef.current?.state === "confirming",
+    fillerGraceMs: FILLER_GRACE_MS,
+    stillWorkingMs: STILL_WORKING_FILLER_MS,
+    isSilentTool: (name) => INTERACTION_TOOL_NAMES.has(name),
   });
   const voiceCallRef = useRef(voiceCall);
   voiceCallRef.current = voiceCall;
@@ -1238,6 +1409,11 @@ export default function AgentWindow() {
   useEffect(() => {
     if (!callActive) releaseCallCaret();
   }, [callActive, releaseCallCaret]);
+
+  const desktopWindowActive = state.visible || busy || callActive;
+  useEffect(() => {
+    void window.electronAPI?.desktopAgent?.setWindowActive?.(desktopWindowActive).catch(() => {});
+  }, [desktopWindowActive]);
 
   // A card asking for a key: nothing said meanwhile is transcribed.
   useEffect(() => {
@@ -1359,6 +1535,9 @@ export default function AgentWindow() {
     if (listening) {
       pressRef.current += 1;
       cancelCaretDelivery();
+      if (!stateRef.current.selectedContext) {
+        dispatch({ type: "setAttachment", attachment: null });
+      }
       cancelTake();
       setCallAfterTake(true);
       return;
@@ -1802,6 +1981,7 @@ export default function AgentWindow() {
   // meanwhile goes to the new chat, though the window still ends hidden.
   const close = useCallback(async () => {
     clearDesktopApprovals();
+    void window.electronAPI?.desktopAgent?.clearGuide?.().catch(() => {});
     void window.electronAPI?.desktopAgent
       ?.abortExecution?.({ reason: "window_closed" })
       .catch(() => {});
@@ -1932,7 +2112,11 @@ export default function AgentWindow() {
   ]);
 
   const handleEmergencyStop = useCallback(() => {
+    const desktopEngaged =
+      useDesktopModeStore.getState().mode !== "assist" || activeDesktopApprovalRef.current !== null;
     clearDesktopApprovals();
+    void window.electronAPI?.desktopAgent?.clearGuide?.().catch(() => {});
+    if (!desktopEngaged) return;
     stopCallReply();
     if (chatBusyRef.current) cancelTurn();
     if (selectionEditRef.current || listening || transcribing) dropTake();
@@ -1998,6 +2182,7 @@ export default function AgentWindow() {
     },
     dismiss: () => {
       clearDesktopApprovals();
+      void window.electronAPI?.desktopAgent?.clearGuide?.().catch(() => {});
       void window.electronAPI?.desktopAgent
         ?.abortExecution?.({ reason: "window_dismissed" })
         .catch(() => {});
@@ -2034,7 +2219,9 @@ export default function AgentWindow() {
       api?.desktopAgent?.onApprovalResolved?.((ev) =>
         settleDesktopApproval(ev.approvalId, ev.status, ev.reason)
       ),
+      api?.desktopAgent?.onModeChanged?.((next) => applyRemoteDesktopModeChange(next)),
     ];
+    void hydrateDesktopMode();
     // Registered first, so nothing main sends once it hears this is missed.
     api?.agentWindowReady?.();
     return () => disposers.forEach((dispose) => dispose?.());
@@ -2575,6 +2762,7 @@ export default function AgentWindow() {
             onNewChat={newChat}
             onSelectChat={switchChat}
             onCollapse={minimizeCall}
+            headerExtra={desktopControlAllowed ? <DesktopModeSelector /> : undefined}
             callPanel={callPanel}
             footer={
               state.call ? (

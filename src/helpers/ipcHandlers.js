@@ -2735,6 +2735,7 @@ class IPCHandlers {
         isFromWindow(event, this.windowManager?.controlPanelWindow) ||
         isFromWindow(event, this.windowManager?.mainWindow),
       getPolicySnapshot: () => this.effectivePolicyManager?.getCurrent?.(),
+      canStreamScreen: () => !isScreenContextBlocked(this.effectivePolicyManager?.getCurrent?.()),
       windowsKeyManager: this.windowsKeyManager,
     });
 

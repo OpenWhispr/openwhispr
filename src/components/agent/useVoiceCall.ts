@@ -9,13 +9,19 @@ import { playCallEndCue, playCallStartCue } from "../../utils/dictationCues";
 import { createPcmPlayer, type PcmPlayer } from "../../services/voice/pcmPlayer";
 import { startMicStream, type MicStream } from "../../services/voice/micStream";
 import {
+  DANGLING_CLAUSE_HOLD_MS,
+  FILLER_GRACE_MS,
+  STILL_WORKING_FILLER_MS,
   detectSpokenLanguage,
   interruptionKind,
+  isDanglingSpokenClause,
   isSpokenLanguage,
+  isVocalBackchannel,
   moreInChatLine,
   onScreenLine,
   preparedLines,
   questionLine,
+  stillWorkingLine,
   toolFiller,
   type SpokenLanguage,
 } from "../../services/voice/voiceLines";
@@ -28,6 +34,8 @@ import type {
   VoiceTurnEndpoint,
 } from "../../services/voice/types";
 import type { TurnSpeechObserver } from "../chat/chatTurnEngine";
+
+export { DANGLING_CLAUSE_HOLD_MS, FILLER_GRACE_MS, STILL_WORKING_FILLER_MS };
 
 /** off → starting → active, and back to off when the call ends or fails to start. */
 type VoiceCallSession = "off" | "starting" | "active";
@@ -42,6 +50,12 @@ export type VoiceCallEndReason = "meeting" | "worker" | "idle" | "mic-lost";
 
 /** A spoken turn: its text, and the observer that speaks its reply. */
 export interface VoiceCallTurn {
+  /** Unique identifier of this spoken turn. */
+  id?: string;
+  /** Prior turn identifier when `joinedRequest` continues an interrupted request. */
+  replacesTurnId?: string | null;
+  /** True when the turn's effective transcript ends mid-clause and may continue after a breath. */
+  isDangling?: boolean;
   /** What the user said: the message the chat shows. */
   text: string;
   speech: TurnSpeechObserver;
@@ -58,6 +72,8 @@ export interface VoiceCallTurn {
    * finished or was dropped without ever playing audio (e.g. TTS failed or barge-in).
    */
   heard: Promise<boolean>;
+  /** Resolves immediately when no user speech is currently active, or once the hold clears. */
+  waitForSpeechIdle?: () => Promise<void>;
 }
 
 interface UseVoiceCallOptions {
@@ -78,6 +94,12 @@ interface UseVoiceCallOptions {
   onTranscriptionFailed: () => void;
   /** Something besides speech keeps the call from idling out (a reply running, a card waiting). */
   isBusy: () => boolean;
+  /** Post-tool-call grace window (ms) before speaking a waiting filler; 0 speaks immediately. */
+  fillerGraceMs?: number;
+  /** Delay (ms) after the initial filler before speaking a one-time progress line on long tools. */
+  stillWorkingMs?: number;
+  /** Tools that immediately prompt via UI/announce and should not play a tool-wait filler. */
+  isSilentTool?: (toolName: string) => boolean;
 }
 
 interface TurnMetrics {
@@ -153,6 +175,9 @@ export function useVoiceCall({
   onEnded,
   onTranscriptionFailed,
   isBusy,
+  fillerGraceMs = 0,
+  stillWorkingMs = 0,
+  isSilentTool,
 }: UseVoiceCallOptions) {
   const [session, setSession] = useState<VoiceCallSession>("off");
   const [micMuted, setMicMutedState] = useState(false);
@@ -183,6 +208,15 @@ export function useVoiceCall({
   const profileRef = useRef<VoiceSpeechProfile | null>(null);
   const responseDoneRef = useRef(false);
   const chunkIndexRef = useRef(0);
+  const firstFillerAtRef = useRef(0);
+  const spokeProgressRef = useRef(false);
+  const pendingFillerRef = useRef<{
+    utteranceId: string;
+    toolNames: string[];
+    timer: ReturnType<typeof setTimeout> | null;
+  } | null>(null);
+  const stillWorkingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechIdleResolversRef = useRef<Array<() => void>>([]);
   // The reply's own sentences spoken, which MAX_SPOKEN_CHUNKS caps (not fillers or a card's question).
   const replyChunksRef = useRef(0);
   // The reply ran past what a reply may say aloud.
@@ -214,6 +248,9 @@ export function useVoiceCall({
     onEnded,
     onTranscriptionFailed,
     isBusy,
+    fillerGraceMs,
+    stillWorkingMs,
+    isSilentTool,
   };
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
@@ -226,6 +263,23 @@ export function useVoiceCall({
       .then((value) => setHarnessAvailable(Boolean(value)))
       .catch(() => {});
   }, [api]);
+
+  const notifySpeechIdle = useCallback(() => {
+    const resolvers = speechIdleResolversRef.current;
+    if (resolvers.length === 0) return;
+    speechIdleResolversRef.current = [];
+    for (const resolve of resolvers) resolve();
+  }, []);
+
+  const waitForSpeechIdle = useCallback(
+    () =>
+      heldForSpeechRef.current
+        ? new Promise<void>((resolve) => {
+            speechIdleResolversRef.current.push(resolve);
+          })
+        : Promise.resolve(),
+    []
+  );
 
   // The language this call speaks: its setting, or for Auto the one the reply is
   // written in, then the one last heard, then the UI's.
@@ -304,13 +358,14 @@ export function useVoiceCall({
     (held: boolean) => {
       if (heldForSpeechRef.current === held) return;
       heldForSpeechRef.current = held;
+      if (!held) notifySpeechIdle();
       const sessionId = sessionIdRef.current;
       const audible =
         !askingRef.current &&
         (Boolean(playerRef.current?.isPlaying()) || pendingSpeaksRef.current > 0);
       if (sessionId !== null && (!held || audible)) api?.holdReply(sessionId, held);
     },
-    [api]
+    [api, notifySpeechIdle]
   );
 
   // A turn ends only when the answer is complete, every chunk is synthesized and
@@ -334,6 +389,18 @@ export function useVoiceCall({
     setSpeaking(false);
     logTurn(turnRef.current?.failure ?? (chunkIndexRef.current === 0 ? "empty" : "spoke"));
   }, [holdForSpeech, logTurn]);
+
+  const clearTurnTimers = useCallback(() => {
+    const pending = pendingFillerRef.current;
+    if (pending) {
+      if (pending.timer) clearTimeout(pending.timer);
+      pendingFillerRef.current = null;
+    }
+    if (stillWorkingTimerRef.current) {
+      clearTimeout(stillWorkingTimerRef.current);
+      stillWorkingTimerRef.current = null;
+    }
+  }, []);
 
   const speakChunk = useCallback(
     (text: string, { lockProfile = true }: { lockProfile?: boolean } = {}) => {
@@ -396,6 +463,7 @@ export function useVoiceCall({
         return;
       }
       if (replyChunksRef.current < MAX_SPOKEN_CHUNKS) {
+        clearTurnTimers();
         // A line that introduces a list ("Here are four tips:") doesn't count: its items do.
         if (!chunk.endsWith(":")) replyChunksRef.current += 1;
         speakChunk(chunk);
@@ -403,12 +471,13 @@ export function useVoiceCall({
         cutShortRef.current = true;
       }
     },
-    [speakChunk]
+    [clearTurnTimers, speakChunk]
   );
 
   /** Drops the answer in progress: the user interrupted it, stopped it, or ended the call. */
   const dropAnswer = useCallback(
     (outcome: "barge-in" | "stopped") => {
+      clearTurnTimers();
       const utteranceId = utteranceRef.current;
       const speechId = speechIdRef.current ?? utteranceId;
       utteranceRef.current = null;
@@ -427,7 +496,93 @@ export function useVoiceCall({
       if (!responseDoneRef.current) callbacksRef.current.onReplyDropped();
       logTurn(outcome);
     },
-    [api, chunker, holdForSpeech, logTurn]
+    [api, chunker, clearTurnTimers, holdForSpeech, logTurn]
+  );
+
+  const scheduleOrSpeakFiller = useCallback(
+    (utteranceId: string, rawToolNames: readonly string[]) => {
+      const silentCheck = callbacksRef.current.isSilentTool;
+      const toolNames = silentCheck
+        ? rawToolNames.filter((name) => !silentCheck(name))
+        : [...rawToolNames];
+      if (toolNames.length === 0) return;
+      if (
+        !activeRef.current ||
+        utteranceRef.current !== utteranceId ||
+        responseDoneRef.current ||
+        chunkIndexRef.current > 0 ||
+        heldChunksRef.current
+      ) {
+        return;
+      }
+      const existing =
+        pendingFillerRef.current?.utteranceId === utteranceId ? pendingFillerRef.current : null;
+      if (existing?.timer) clearTimeout(existing.timer);
+      const mergedTools = existing ? [...existing.toolNames, ...toolNames] : toolNames;
+
+      const armStillWorkingTimer = () => {
+        const progressDelay = callbacksRef.current.stillWorkingMs;
+        if (harnessRef.current || progressDelay <= 0 || spokeProgressRef.current) return;
+        if (stillWorkingTimerRef.current) clearTimeout(stillWorkingTimerRef.current);
+        stillWorkingTimerRef.current = setTimeout(() => {
+          stillWorkingTimerRef.current = null;
+          if (
+            !activeRef.current ||
+            utteranceRef.current !== utteranceId ||
+            responseDoneRef.current ||
+            spokeProgressRef.current ||
+            replyChunksRef.current > 0 ||
+            answerRef.current.trim().length > 0 ||
+            heldChunksRef.current ||
+            heldForSpeechRef.current ||
+            askingRef.current
+          ) {
+            return;
+          }
+          spokeProgressRef.current = true;
+          speakChunk(stillWorkingLine(spokenLanguageFor(answerRef.current)), {
+            lockProfile: getSettings().voiceCallLanguage !== "auto",
+          });
+        }, progressDelay);
+      };
+
+      const flush = () => {
+        if (pendingFillerRef.current?.utteranceId === utteranceId) {
+          pendingFillerRef.current = null;
+        }
+        if (
+          !activeRef.current ||
+          utteranceRef.current !== utteranceId ||
+          responseDoneRef.current ||
+          chunkIndexRef.current > 0 ||
+          heldChunksRef.current ||
+          heldForSpeechRef.current
+        ) {
+          return;
+        }
+        firstFillerAtRef.current = Date.now();
+        speakChunk(toolFiller(mergedTools, spokenLanguageFor(answerRef.current)), {
+          lockProfile: getSettings().voiceCallLanguage !== "auto",
+        });
+        armStillWorkingTimer();
+      };
+
+      const graceMs = harnessRef.current ? 0 : Math.max(0, callbacksRef.current.fillerGraceMs);
+      if (heldForSpeechRef.current && graceMs > 0) {
+        pendingFillerRef.current = { utteranceId, toolNames: mergedTools, timer: null };
+        return;
+      }
+      if (graceMs === 0) {
+        flush();
+        return;
+      }
+      pendingFillerRef.current = {
+        utteranceId,
+        toolNames: mergedTools,
+        timer: setTimeout(flush, graceMs),
+      };
+    },
+    [speakChunk, spokenLanguageFor]
   );
 
   const createTurnSpeech = useCallback(
@@ -436,6 +591,7 @@ export function useVoiceCall({
       return {
         onText: (delta, isUnbacked) => {
           if (!current()) return;
+          if (delta.trim().length > 0) clearTurnTimers();
           // The reply goes on, so a card's question it waited on was answered.
           askingRef.current = false;
           claimCheckRef.current = isUnbacked;
@@ -473,14 +629,31 @@ export function useVoiceCall({
           // it said nothing yet, cover the wait with a short line.
           const pending = chunker.flush();
           for (const chunk of pending) offerChunk(chunk);
-          if (pending.length === 0 && chunkIndexRef.current === 0 && !heldChunksRef.current) {
-            speakChunk(toolFiller(toolNames, spokenLanguageFor(answerRef.current)), {
-              lockProfile: getSettings().voiceCallLanguage !== "auto",
-            });
+          if (pending.length === 0 && !heldChunksRef.current) {
+            if (chunkIndexRef.current === 0) {
+              scheduleOrSpeakFiller(utteranceId, toolNames);
+            } else if (
+              !spokeProgressRef.current &&
+              replyChunksRef.current === 0 &&
+              answerRef.current.trim().length === 0 &&
+              firstFillerAtRef.current > 0 &&
+              Date.now() - firstFillerAtRef.current >= STILL_WORKING_FILLER_MS &&
+              !heldForSpeechRef.current
+            ) {
+              if (stillWorkingTimerRef.current) {
+                clearTimeout(stillWorkingTimerRef.current);
+                stillWorkingTimerRef.current = null;
+              }
+              spokeProgressRef.current = true;
+              speakChunk(stillWorkingLine(spokenLanguageFor(answerRef.current)), {
+                lockProfile: getSettings().voiceCallLanguage !== "auto",
+              });
+            }
           }
         },
         onEnd: (outcome) => {
           if (!current() || responseDoneRef.current) return;
+          clearTurnTimers();
           for (const chunk of chunker.flush()) offerChunk(chunk);
           const held = heldChunksRef.current;
           heldChunksRef.current = null;
@@ -504,7 +677,16 @@ export function useVoiceCall({
         },
       };
     },
-    [chunker, finishUtteranceIfDrained, logTurn, offerChunk, speakChunk, spokenLanguageFor]
+    [
+      chunker,
+      clearTurnTimers,
+      finishUtteranceIfDrained,
+      logTurn,
+      offerChunk,
+      scheduleOrSpeakFiller,
+      speakChunk,
+      spokenLanguageFor,
+    ]
   );
 
   // A cough or a sound the VAD mistook for speech transcribes to nothing, so talking
@@ -518,9 +700,18 @@ export function useVoiceCall({
       const resolveHeard = resolveHeardRef.current;
       resolveHeardRef.current = () => {};
       resolveHeard(true);
+    } else if (
+      pendingFillerRef.current &&
+      utteranceRef.current === pendingFillerRef.current.utteranceId &&
+      !responseDoneRef.current &&
+      chunkIndexRef.current === 0
+    ) {
+      const { utteranceId, toolNames } = pendingFillerRef.current;
+      pendingFillerRef.current = null;
+      scheduleOrSpeakFiller(utteranceId, toolNames);
     }
     finishUtteranceIfDrained();
-  }, [finishUtteranceIfDrained, holdForSpeech]);
+  }, [finishUtteranceIfDrained, holdForSpeech, scheduleOrSpeakFiller]);
 
   const releaseMic = useCallback(async () => {
     const mic = micRef.current;
@@ -548,6 +739,8 @@ export function useVoiceCall({
       void playCallEndCue();
     }
     dropAnswer("stopped");
+    notifySpeechIdle();
+    lastSpeechStartAtRef.current = 0;
     if (sessionTimerRef.current) clearInterval(sessionTimerRef.current);
     sessionTimerRef.current = null;
     const player = playerRef.current;
@@ -570,7 +763,7 @@ export function useVoiceCall({
       api?.stop(endedSessionId).catch(() => {}),
     ]);
     logger.info("Voice call ended", {}, "voice-call");
-  }, [api, dropAnswer, releaseMic, releaseVoiceState]);
+  }, [api, dropAnswer, notifySpeechIdle, releaseMic, releaseVoiceState]);
   const endRef = useRef(end);
   endRef.current = end;
 
@@ -683,6 +876,7 @@ export function useVoiceCall({
 
   /** Stops only what is being said; the turn goes on, and what it says next is spoken. */
   const stopSpeech = useCallback(() => {
+    clearTurnTimers();
     const previous = speechIdRef.current;
     if (utteranceRef.current) speechIdRef.current = crypto.randomUUID();
     pendingSpeaksRef.current = 0;
@@ -690,7 +884,7 @@ export function useVoiceCall({
     playerRef.current?.flush();
     setSpeaking(false);
     if (previous) void api?.cancelSpeech(previous).catch(() => {});
-  }, [api, holdForSpeech]);
+  }, [api, clearTurnTimers, holdForSpeech]);
 
   /** Stops an ongoing question read-out if the user answered or dismissed the card directly. */
   const stopQuestionSpeech = useCallback(() => {
@@ -715,6 +909,7 @@ export function useVoiceCall({
       awaitsApprove?: boolean;
     }) => {
       if (!utteranceRef.current) return;
+      clearTurnTimers();
       askingRef.current = Boolean(question);
       const language = spokenLanguageFor(answerRef.current);
       if (!question) {
@@ -726,7 +921,7 @@ export function useVoiceCall({
         speakChunk(chunk);
       }
     },
-    [speakChunk, spokenLanguageFor]
+    [clearTurnTimers, speakChunk, spokenLanguageFor]
   );
 
   const handleEvent = useCallback(
@@ -737,6 +932,10 @@ export function useVoiceCall({
       if (event.type !== "error") lastActivityRef.current = Date.now();
       if (event.type === "speech-start") {
         lastSpeechStartAtRef.current = event.at;
+        if (pendingFillerRef.current?.timer) {
+          clearTimeout(pendingFillerRef.current.timer);
+          pendingFillerRef.current.timer = null;
+        }
         if (!harnessRef.current) callbacksRef.current.onSpeechStart();
         if (utteranceRef.current && !heldForSpeechRef.current) {
           // Held, the reply still reads as speaking: Stop and Esc stop it meanwhile.
@@ -756,24 +955,53 @@ export function useVoiceCall({
           stopSpeech();
           return;
         }
+        const { voiceCallLanguage, uiLanguage } = getSettings();
+        const getDanglingLangOption = () =>
+          voiceCallLanguage !== "auto"
+            ? { language: voiceCallLanguage as SpokenLanguage, fixedLanguage: true }
+            : { language: heardLanguageRef.current ?? uiSpokenLanguage(uiLanguage) };
         let joinedRequest: string | null = null;
+        let replacesTurnId: string | null = null;
         if (utteranceRef.current) {
+          const priorUtteranceId = utteranceRef.current;
           // Over a reply, one word is a backchannel ("okay", "please"), a noise
-          // or a stop; only more than that is a new request. Before any of the
-          // reply was heard, and before its turn called a tool, the words go on
-          // with the request they follow (a pause cut it); a turn that may have
-          // acted is never asked again.
-          const kind = interruptionKind(event.text);
-          if (kind === "stop") {
-            dropAnswer("stopped");
-            return;
+          // or a stop; only more than that is a new request. However, when the
+          // prior turn ended mid-clause with nothing spoken or acted yet, a
+          // content word or button name ("Sound.", "Cancel.", "No.") completes it.
+          const canCompleteDangling =
+            !replyHeardRef.current &&
+            chunkIndexRef.current === 0 &&
+            turnRef.current !== null &&
+            turnRef.current.calledTools.length === 0 &&
+            turnRef.current.ranWrites.length === 0 &&
+            isDanglingSpokenClause(turnRef.current.transcript, getDanglingLangOption());
+          if (canCompleteDangling) {
+            if (isVocalBackchannel(event.text)) {
+              releaseHold();
+              return;
+            }
+          } else {
+            const kind = interruptionKind(event.text);
+            if (kind === "stop") {
+              dropAnswer("stopped");
+              return;
+            }
+            if (kind === "ignore") {
+              releaseHold();
+              return;
+            }
           }
-          if (kind === "ignore") {
-            releaseHold();
-            return;
-          }
-          if (!replyHeardRef.current && turnRef.current?.calledTools.length === 0) {
-            joinedRequest = `${turnRef.current.transcript} ${event.text}`;
+          if (
+            !replyHeardRef.current &&
+            turnRef.current?.calledTools.length === 0 &&
+            turnRef.current?.ranWrites.length === 0
+          ) {
+            const rawPrior = turnRef.current.transcript;
+            const cleanPrior = canCompleteDangling
+              ? rawPrior.replace(/[.。]+$/u, "").trim() || rawPrior
+              : rawPrior;
+            joinedRequest = `${cleanPrior} ${event.text}`;
+            replacesTurnId = priorUtteranceId;
           }
           dropAnswer("barge-in");
         }
@@ -794,6 +1022,9 @@ export function useVoiceCall({
         profileRef.current = null;
         responseDoneRef.current = false;
         chunkIndexRef.current = 0;
+        firstFillerAtRef.current = 0;
+        spokeProgressRef.current = false;
+        clearTurnTimers();
         replyChunksRef.current = 0;
         cutShortRef.current = false;
         answerRef.current = "";
@@ -816,8 +1047,12 @@ export function useVoiceCall({
           transcript: text,
           answer: "",
         };
-        const { voiceCallLanguage } = getSettings();
+        const isDangling =
+          !harnessRef.current && isDanglingSpokenClause(text, getDanglingLangOption());
         callbacksRef.current.onUserTurn({
+          id: utteranceId,
+          replacesTurnId,
+          isDangling,
           text: event.text,
           speech: createTurnSpeech(utteranceId),
           replyLanguage: voiceCallLanguage === "auto" ? null : voiceCallLanguage,
@@ -825,6 +1060,7 @@ export function useVoiceCall({
           joinedRequest,
           isCurrent: () => utteranceRef.current === utteranceId,
           heard,
+          waitForSpeechIdle,
         });
       } else if (event.type === "tts-audio") {
         if (event.utteranceId !== speechIdRef.current) return;
@@ -862,12 +1098,14 @@ export function useVoiceCall({
     [
       api,
       chunker,
+      clearTurnTimers,
       createTurnSpeech,
       dropAnswer,
       endOnItsOwn,
       holdForSpeech,
       releaseHold,
       stopSpeech,
+      waitForSpeechIdle,
     ]
   );
   const handleEventRef = useRef(handleEvent);
@@ -883,6 +1121,7 @@ export function useVoiceCall({
     async ({ harness = false }: { harness?: boolean } = {}): Promise<boolean> => {
       if (activeRef.current || !api) return false;
       activeRef.current = true;
+      lastSpeechStartAtRef.current = 0;
       // end() can land during any await below; it has already reset state, so a
       // stale start only undoes what it opened itself.
       const generation = ++startGenerationRef.current;
@@ -940,6 +1179,7 @@ export function useVoiceCall({
           releaseVoiceState();
           return refuse(readiness);
         }
+
         const info = await api.start({
           language,
           ...recognizer,

@@ -6297,7 +6297,9 @@
       "manageFolderStatus": "Mise à jour des dossiers",
       "send_capture_to_appStatus": "Envoi vers l’application…",
       "open_desktop_targetName": "Ouvrir une application ou un lien",
-      "open_desktop_targetStatus": "Ouverture sur votre ordinateur..."
+      "open_desktop_targetStatus": "Ouverture sur votre ordinateur...",
+      "desktop_actionName": "Action sur le bureau",
+      "desktop_actionStatus": "Interaction avec votre bureau..."
     },
     "turn": {
       "reasoning": "Raisonnement",
@@ -6624,6 +6626,41 @@
         "manualInput": "Mis en pause suite à une action manuelle.",
         "emergencyStopped": "Interrompu par l’arrêt d’urgence."
       }
+    },
+    "desktopModes": {
+      "menuTitle": "Mode de contrôle du bureau",
+      "ariaLabel": "Mode bureau : {{mode}}",
+      "assist": {
+        "label": "Assistance",
+        "description": "Répondre aux questions et ouvrir les applications ou liens demandés"
+      },
+      "guide": {
+        "label": "Guide",
+        "description": "Mettre en évidence les commandes à l’écran sans cliquer"
+      },
+      "preview": {
+        "label": "Aperçu",
+        "description": "Montrer où OpenWhispr agirait sans envoyer de saisie"
+      },
+      "background": {
+        "label": "Arrière-plan",
+        "description": "Agir dans les applications sans déplacer le curseur ni le focus"
+      },
+      "control": {
+        "label": "Contrôle",
+        "description": "Piloter curseur et clavier ; bougez la souris ou Échap ×2 pour reprendre"
+      },
+      "targetAppSection": "Application cible (Arrière-plan)",
+      "allApps": "Application active (non verrouillée)",
+      "scopedTo": "Verrouillé sur {{app}}",
+      "clearScope": "Effacer l’application cible",
+      "permissionsRequired": "Autorisations requises pour le mode {{mode}} :",
+      "grantAccessibility": "Activer Accessibilité",
+      "grantScreenRecording": "Activer Enregistrement de l’écran"
+    },
+    "desktopGuide": {
+      "clearAll": "Effacer le guide",
+      "dismissAnnotation": "Fermer l’étape du guide"
     }
   },
   "integrations": {

@@ -147,15 +147,21 @@ test("registerDesktopAgentIpc evaluates instant commands into JSON steps, enforc
   assert.equal(blockedByOrg.matched, true);
   assert.equal(blockedByOrg.executed, false);
   assert.equal(blockedByOrg.blockedReason, "policy_blocked");
+  assert.ok(
+    broadcasts.some(
+      ([channel, payload]) => channel === "desktop-agent:mode-changed" && payload?.mode === "assist"
+    )
+  );
 
   policySnapshot = { success: true, status: "unmanaged", managed: false, policy: null };
+  const stopBroadcasts = () =>
+    broadcasts.filter(([channel]) => channel === "desktop-agent:emergency-stop");
 
   // 5. macOS native double-Escape via globeKeyManager broadcasts emergency stop & blocks until reset
   globeStub.emit("escape-down");
   clock += 250;
   globeStub.emit("escape-down");
-  assert.equal(broadcasts.length, 1);
-  assert.equal(broadcasts[0][0], "desktop-agent:emergency-stop");
+  assert.equal(stopBroadcasts().length, 1);
 
   const whileStopped = await evaluate(trustedEvent, { text: "zoom in", mode: "background" });
   assert.equal(whileStopped.blockedReason, "killswitch_active");
@@ -170,10 +176,10 @@ test("registerDesktopAgentIpc evaluates instant commands into JSON steps, enforc
   winKeyStub.emit("escape-down", "F8");
   clock += 5;
   winKeyStub.emit("escape-down", "RightAlt");
-  assert.equal(broadcasts.length, 1);
+  assert.equal(stopBroadcasts().length, 1);
   clock += 300;
   winKeyStub.emit("escape-down", "F8");
-  assert.equal(broadcasts.length, 2);
+  assert.equal(stopBroadcasts().length, 2);
 
   controller.dispose();
 });

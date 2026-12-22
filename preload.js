@@ -66,8 +66,35 @@ const registerListener = (channel, handlerFactory) => {
   };
 };
 
-contextBridge.exposeInMainWorld("electronAPI", {
-  initialModelRegistrySnapshot: ipcRenderer.sendSync?.("model-registry-initial"),
+const isGuideOverlayContext = /(?:^\?|&)guide-overlay=true(?:&|$)/.test(
+  String(globalThis.location?.search || "")
+);
+
+const guideOverlayElectronApi = {
+  getUiLanguage: () => ipcRenderer.invoke("get-ui-language"),
+  onSettingUpdated: registerListener("setting-updated", (callback) => (_event, data) => {
+    if (data?.key === "uiLanguage" || data?.key === "theme") {
+      callback(data);
+    }
+  }),
+  desktopAgent: {
+    getGuideState: () => ipcRenderer.invoke("desktop-agent:get-guide-state"),
+    setGuideInteractive: (interactive) =>
+      ipcRenderer.invoke("desktop-agent:set-guide-interactive", { interactive }),
+    dismissGuideAnnotation: (id) =>
+      ipcRenderer.invoke("desktop-agent:dismiss-guide-annotation", { id }),
+    clearGuide: () => ipcRenderer.invoke("desktop-agent:clear-guide"),
+    onGuideOverlayState: registerListener(
+      "desktop-agent:guide-overlay-state",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+  },
+};
+
+const fullElectronApi = {
+  initialModelRegistrySnapshot: isGuideOverlayContext
+    ? null
+    : ipcRenderer.sendSync?.("model-registry-initial"),
   getModelRegistry: () => ipcRenderer.invoke("get-model-registry"),
   onModelRegistryUpdated: registerListener(
     "model-registry-updated",
@@ -672,6 +699,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
     cancelApproval: (request) => ipcRenderer.invoke("desktop-agent:cancel-approval", request),
     waitForApproval: (request) => ipcRenderer.invoke("desktop-agent:wait-for-approval", request),
     abortExecution: (request) => ipcRenderer.invoke("desktop-agent:abort-execution", request),
+    getMode: () => ipcRenderer.invoke("desktop-agent:get-mode"),
+    setMode: (request) => ipcRenderer.invoke("desktop-agent:set-mode", request),
+    listRunningApps: () => ipcRenderer.invoke("desktop-agent:list-running-apps"),
+    setWindowActive: (active) => ipcRenderer.invoke("desktop-agent:set-window-active", { active }),
+    getGuideState: () => ipcRenderer.invoke("desktop-agent:get-guide-state"),
+    setGuideInteractive: (interactive) =>
+      ipcRenderer.invoke("desktop-agent:set-guide-interactive", { interactive }),
+    dismissGuideAnnotation: (id) =>
+      ipcRenderer.invoke("desktop-agent:dismiss-guide-annotation", { id }),
+    clearGuide: () => ipcRenderer.invoke("desktop-agent:clear-guide"),
     startObserver: (options) => ipcRenderer.invoke("desktop-agent:start-observer", options),
     stopObserver: () => ipcRenderer.invoke("desktop-agent:stop-observer"),
     getObservation: (options) => ipcRenderer.invoke("desktop-agent:get-observation", options),
@@ -692,6 +729,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ),
     onApprovalResolved: registerListener(
       "desktop-agent:approval-resolved",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onModeChanged: registerListener(
+      "desktop-agent:mode-changed",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onGuideOverlayState: registerListener(
+      "desktop-agent:guide-overlay-state",
       (callback) => (_event, payload) => callback(payload)
     ),
   },
@@ -1989,4 +2034,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "note-navigation-pending",
     (callback) => () => callback()
   ),
-});
+};
+
+contextBridge.exposeInMainWorld(
+  "electronAPI",
+  isGuideOverlayContext ? guideOverlayElectronApi : fullElectronApi
+);

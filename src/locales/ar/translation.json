@@ -3127,7 +3127,9 @@
       "manageFolderStatus": "جارٍ تحديث المجلدات",
       "send_capture_to_appStatus": "جارٍ الإرسال إلى التطبيق…",
       "open_desktop_targetName": "فتح تطبيق أو رابط",
-      "open_desktop_targetStatus": "جارٍ الفتح على جهازك..."
+      "open_desktop_targetStatus": "جارٍ الفتح على جهازك...",
+      "desktop_actionName": "إجراء على سطح المكتب",
+      "desktop_actionStatus": "جارٍ التفاعل مع سطح المكتب..."
     },
     "turn": {
       "reasoning": "الاستدلال",
@@ -3506,6 +3508,41 @@
         "manualInput": "تم الإيقاف المؤقت لاكتشاف إدخال يدوي.",
         "emergencyStopped": "تم الإيقاف بواسطة الإيقاف الطارئ."
       }
+    },
+    "desktopModes": {
+      "menuTitle": "وضع التحكم بسطح المكتب",
+      "ariaLabel": "وضع سطح المكتب: {{mode}}",
+      "assist": {
+        "label": "مساعدة",
+        "description": "الإجابة عن الأسئلة وفتح التطبيقات أو الروابط المطلوبة"
+      },
+      "guide": {
+        "label": "إرشاد",
+        "description": "تمييز العناصر بصرياً على الشاشة دون النقر"
+      },
+      "preview": {
+        "label": "معاينة",
+        "description": "إظهار موضع التنفيذ دون إرسال نقرات أو مفاتيح"
+      },
+      "background": {
+        "label": "خلفية",
+        "description": "التنفيذ داخل التطبيقات دون تحريك المؤشر أو سرقة التركيز"
+      },
+      "control": {
+        "label": "تحكم",
+        "description": "قيادة المؤشر ولوحة المفاتيح مع إيقاف فوري عند تدخلك"
+      },
+      "targetAppSection": "التطبيق المستهدف (الخلفية)",
+      "allApps": "التطبيق النشط (غير مقيد)",
+      "scopedTo": "مقيد على {{app}}",
+      "clearScope": "إلغاء تحديد التطبيق",
+      "permissionsRequired": "الأذونات المطلوبة لوضع {{mode}}:",
+      "grantAccessibility": "تفعيل تسهيلات الاستخدام",
+      "grantScreenRecording": "تفعيل تسجيل الشاشة"
+    },
+    "desktopGuide": {
+      "clearAll": "مسح الإرشاد",
+      "dismissAnnotation": "إغلاق خطوة الإرشاد"
     }
   },
   "noteEditor": {

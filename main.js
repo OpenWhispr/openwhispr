@@ -2906,9 +2906,11 @@ if (gotSingleInstanceLock) {
         windowManager.createControlPanelWindow();
       }
 
-      // Ensure dictation panel maintains its always-on-top status
+      // Ensure dictation panel exists and maintains its always-on-top status
       if (windowManager && isLiveWindow(windowManager.mainWindow)) {
         windowManager.enforceMainWindowOnTop();
+      } else if (windowManager) {
+        windowManager.createMainWindow();
       }
     }
   });

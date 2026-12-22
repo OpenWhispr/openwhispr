@@ -16,7 +16,8 @@ export type UnavailableReason =
   | "planRequired"
   | "notConnected"
   | "needsReconnect"
-  | "modelTooSmall";
+  | "modelTooSmall"
+  | "modeOff";
 
 export interface UnavailableCapability {
   name: string;
@@ -60,6 +61,13 @@ export interface UnavailableCapabilityInput {
   locations: CapabilityLocations;
   /** What request_connection can connect in this conversation (none without interactions). */
   connectionTargets?: readonly ConnectionTarget[];
+  /** Desktop UI control and visual Guide annotations in the floating agent window. */
+  desktopControl?: {
+    allowed: boolean;
+    blockedByOrg: boolean;
+    modeOff: boolean;
+    where?: string;
+  };
 }
 
 /** Connector names by connectorId, as the prompt names them. */
@@ -136,6 +144,21 @@ export function resolveUnavailableCapabilities(
     });
   }
 
+  if (input.desktopControl) {
+    if (!input.desktopControl.allowed) {
+      unavailable.push({
+        name: "Desktop UI control and Guide annotations",
+        reason: input.desktopControl.blockedByOrg ? "policyOff" : "policyLoading",
+      });
+    } else if (input.desktopControl.modeOff) {
+      unavailable.push({
+        name: "Desktop UI control and visual Guide annotations",
+        reason: "modeOff",
+        ...(input.desktopControl.where ? { where: input.desktopControl.where } : {}),
+      });
+    }
+  }
+
   const connectors = input.connectors;
   if (!connectors) return unavailable;
 
@@ -203,6 +226,8 @@ function describeOne({ name, reason, where }: UnavailableCapability): string {
       return `${name}: the connection has expired; the user can reconnect it${at}.`;
     case "modelTooSmall":
       return `${name}: the selected model runs without tools (small or unrecognized local models do); the user can choose a larger model or a cloud provider${at}. For OpenWhispr product questions, the user can open ${DOCS_ORIGIN} or inspect their current settings in Settings. You can still use anything already in this prompt, such as note text, and write any text the user asks for.`;
+    case "modeOff":
+      return `${name}: off while in Assist mode; the user can switch from Assist to Guide (visual on-screen highlights), Preview, Background, or Control${at}.`;
   }
 }
 

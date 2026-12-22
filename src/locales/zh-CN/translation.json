@@ -5897,7 +5897,9 @@
       "manageFolderStatus": "正在更新文件夹",
       "send_capture_to_appStatus": "正在发送到应用…",
       "open_desktop_targetName": "打开应用或链接",
-      "open_desktop_targetStatus": "正在电脑上打开..."
+      "open_desktop_targetStatus": "正在电脑上打开...",
+      "desktop_actionName": "桌面操作",
+      "desktop_actionStatus": "正在与桌面交互..."
     },
     "turn": {
       "reasoning": "推理过程",
@@ -6224,6 +6226,41 @@
         "manualInput": "检测到手动输入，已暂停。",
         "emergencyStopped": "已通过紧急停止中断。"
       }
+    },
+    "desktopModes": {
+      "menuTitle": "桌面控制模式",
+      "ariaLabel": "桌面模式：{{mode}}",
+      "assist": {
+        "label": "助手",
+        "description": "回答问题并打开请求的应用或链接"
+      },
+      "guide": {
+        "label": "引导",
+        "description": "在屏幕上高亮标记控件但不执行点击"
+      },
+      "preview": {
+        "label": "预览",
+        "description": "仅指示将要操作的位置而不发送输入"
+      },
+      "background": {
+        "label": "后台",
+        "description": "在应用后台执行操作，不抢占光标或窗口焦点"
+      },
+      "control": {
+        "label": "接管控制",
+        "description": "驱动光标与键盘；移动鼠标或连按两次 Esc 即可立即接管"
+      },
+      "targetAppSection": "目标应用（后台模式）",
+      "allApps": "当前活动应用（未锁定）",
+      "scopedTo": "已锁定至 {{app}}",
+      "clearScope": "清除目标应用",
+      "permissionsRequired": "{{mode}} 模式需要以下权限：",
+      "grantAccessibility": "开启辅助功能",
+      "grantScreenRecording": "开启屏幕录制"
+    },
+    "desktopGuide": {
+      "clearAll": "清除引导",
+      "dismissAnnotation": "关闭引导提示"
     }
   },
   "integrations": {

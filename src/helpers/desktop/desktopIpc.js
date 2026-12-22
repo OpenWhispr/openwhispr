@@ -1,10 +1,16 @@
+const { execFile } = require("child_process");
 const { BrowserWindow, ipcMain: electronIpcMain, screen: electronScreen } = require("electron");
-const { parseDesktopStep, resolveStepElement } = require("./actionSchema");
+const { isAnnotationStep, parseDesktopStep, resolveStepElement } = require("./actionSchema");
 const { DesktopAppLauncher } = require("./appLauncher");
-const { DesktopApprovalLedger, DesktopExecutor } = require("./desktopExecutor");
+const {
+  DesktopApprovalLedger,
+  DesktopExecutor,
+  summarizeDesktopStep,
+} = require("./desktopExecutor");
 const { DesktopObserver } = require("./desktopObserver");
 const { desktopPolicyRefusal } = require("./desktopPolicy");
 const { DesktopSafetyGate, RollingInputBuffer } = require("./desktopSafetyGate");
+const { GuideOverlayManager, VALID_MODES } = require("./guideOverlayManager");
 const {
   InstantActionError,
   ScrollRepeatState,
@@ -18,6 +24,137 @@ const { KillswitchMonitor } = require("./killswitchMonitor");
 
 const DEFAULT_VIEWPORT_WIDTH = 1280;
 const DEFAULT_VIEWPORT_HEIGHT = 800;
+const IGNORED_RUNNING_APP_NAMES = new Set([
+  "openwhispr",
+  "open-whispr",
+  "electron",
+  "loginwindow",
+  "dock",
+  "windowserver",
+  "systemuiserver",
+  "controlcenter",
+  "notificationcenter",
+]);
+
+function execFileText(file, args, options = {}) {
+  return new Promise((resolve) => {
+    execFile(
+      file,
+      args,
+      { timeout: 2500, maxBuffer: 1024 * 1024, windowsHide: true, ...options },
+      (err, stdout) => {
+        resolve(err || typeof stdout !== "string" ? "" : stdout);
+      }
+    );
+  });
+}
+
+function isIgnoredRunningApp(name, bundleId = null) {
+  const folded = String(name || "")
+    .trim()
+    .toLowerCase();
+  if (!folded || IGNORED_RUNNING_APP_NAMES.has(folded)) return true;
+  if (bundleId) {
+    const lowerBundle = String(bundleId).toLowerCase();
+    if (
+      lowerBundle.includes("openwhispr") ||
+      lowerBundle.startsWith("com.github.electron") ||
+      lowerBundle === "com.apple.loginwindow"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseCsvLine(line) {
+  const cols = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "," && !inQuotes) {
+      cols.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  cols.push(cur);
+  return cols;
+}
+
+async function listRunningUserApps({
+  platform = process.platform,
+  observedFrontmostApp = null,
+} = {}) {
+  const byKey = new Map();
+  const addCandidate = (rawName, rawBundleId = null) => {
+    const name = String(rawName || "").trim();
+    const bundleId = rawBundleId ? String(rawBundleId).trim() : null;
+    if (isIgnoredRunningApp(name, bundleId)) return;
+    const key = name.toLowerCase();
+    if (!byKey.has(key)) {
+      byKey.set(key, { name, ...(bundleId ? { bundleId } : {}) });
+    }
+  };
+
+  if (platform === "darwin") {
+    const out = await execFileText("/usr/bin/lsappinfo", ["list"]);
+    const blocks = out.split(/\n(?=\s*\d+\)\s+")/);
+    for (const block of blocks) {
+      if (!block.includes('type="Foreground"')) continue;
+      const nameMatch = block.match(/^\s*\d+\)\s+"([^"]+)"/);
+      if (!nameMatch) continue;
+      const bundleMatch = block.match(/bundleID="([^"]+)"/);
+      addCandidate(nameMatch[1], bundleMatch ? bundleMatch[1] : null);
+    }
+  } else if (platform === "win32") {
+    const out = await execFileText("tasklist.exe", ["/V", "/FO", "CSV", "/NH"]);
+    for (const rawLine of out.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const cols = parseCsvLine(line);
+      const imageName = (cols[0] || "").replace(/\.exe$/i, "").trim();
+      const windowTitle = (cols[8] || "").trim();
+      if (
+        !imageName ||
+        !windowTitle ||
+        windowTitle === "N/A" ||
+        windowTitle === "OleMainThreadWndName" ||
+        windowTitle === "Default IME" ||
+        windowTitle === "MSCTFIME UI"
+      ) {
+        continue;
+      }
+      addCandidate(imageName);
+    }
+  } else {
+    const out = await execFileText("wmctrl", ["-lx"]);
+    for (const rawLine of out.split(/\r?\n/)) {
+      const parts = rawLine.trim().split(/\s+/);
+      if (parts.length < 4) continue;
+      const wmClass = parts[2] || "";
+      const className = wmClass.includes(".") ? wmClass.split(".").pop() : wmClass;
+      addCandidate(className);
+    }
+  }
+
+  if (observedFrontmostApp) {
+    addCandidate(observedFrontmostApp);
+  }
+
+  return Array.from(byKey.values())
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, 25);
+}
 
 function isLiveExecutionMode(mode) {
   return mode === "assist" || mode === "background" || mode === "control";
@@ -65,13 +202,17 @@ function registerDesktopAgentIpc({
   screenApi = electronScreen,
   isAllowedSender = () => true,
   getPolicySnapshot = () => ({ success: true, status: "unmanaged", managed: false, policy: null }),
+  canStreamScreen = () => true,
+  listApps = listRunningUserApps,
   globeKeyManager = null,
   windowsKeyManager = null,
   appLauncher = null,
   observer = null,
   executor = null,
   approvalLedger = null,
+  guideOverlayManager = null,
   warmCatalogOnStart = Boolean(process.versions.electron),
+  autoStartObserver = warmCatalogOnStart,
   executeStep = null,
   now = () => Date.now(),
 } = {}) {
@@ -110,12 +251,35 @@ function registerDesktopAgentIpc({
       onExpired: (payload) => broadcastToWindows("desktop-agent:approval-resolved", payload),
       now,
     });
+  const guideOverlay =
+    guideOverlayManager ||
+    new GuideOverlayManager({
+      BrowserWindowClass,
+      observer: desktopObserver,
+      killswitch,
+    });
+  if (desktopPolicyRefusal(getPolicySnapshot()) === "policy_blocked") {
+    guideOverlay.setMode("assist", { scopedApp: null });
+  }
   const activeGates = new Set();
+  let windowActive = true;
+
+  const desiredObserverFps = () => (canStreamScreen() ? 2 : 0);
 
   if (warmCatalogOnStart) {
     launcher.warmUp().catch(() => {});
   }
 
+  const enforceActivePolicyOrReset = () => {
+    const refusal = desktopPolicyRefusal(getPolicySnapshot());
+    if (refusal && guideOverlay.mode !== "assist") {
+      const resetState = guideOverlay.setMode("assist", { scopedApp: null });
+      approvals.clearAll("policy_revoked");
+      desktopObserver.stop().catch(() => {});
+      broadcastToWindows("desktop-agent:mode-changed", resetState);
+    }
+    return refusal;
+  };
   const broadcastEmergencyStop = (payload) => {
     inputBuffer.reset();
     heldModifiers.clear();
@@ -226,6 +390,145 @@ function registerDesktopAgentIpc({
     return { stopped: false };
   });
 
+  registerChannel("desktop-agent:get-mode", async (event) => {
+    if (!isAllowedSender(event) && !guideOverlay.isOverlaySender(event)) {
+      return { mode: "assist", scopedApp: null };
+    }
+    return guideOverlay.getModeState();
+  });
+
+  registerChannel("desktop-agent:set-mode", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    if (request?.mode !== undefined && !VALID_MODES.has(request.mode)) {
+      return { ok: false, reason: "invalid_mode" };
+    }
+    const targetMode = request?.mode ?? guideOverlay.mode;
+    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    if (policyRefusal && targetMode !== "assist") {
+      return { ok: false, reason: policyRefusal };
+    }
+    const nextState = guideOverlay.setMode(request?.mode, {
+      scopedApp: request?.scopedApp,
+    });
+    if (nextState.mode === "assist") {
+      approvals.clearAll("mode_assist");
+      if (desktopObserver.client.isRunning) {
+        await desktopObserver.stop().catch(() => {});
+      }
+    } else if (windowActive && autoStartObserver && desktopObserver.client.isAvailable()) {
+      if (!desktopObserver.client.isRunning) {
+        void desktopObserver
+          .start({
+            fps: desiredObserverFps(),
+            maxEdge: 1280,
+            scopedApp: nextState.scopedApp,
+            takeoverArmed: false,
+          })
+          .catch(() => {});
+      } else {
+        void desktopObserver
+          .configure({
+            fps: desiredObserverFps(),
+            scopedApp: nextState.scopedApp,
+            takeoverArmed: false,
+          })
+          .catch(() => {});
+      }
+    } else if (desktopObserver.client.isRunning) {
+      await desktopObserver
+        .configure({
+          fps: desiredObserverFps(),
+          scopedApp: nextState.scopedApp,
+          takeoverArmed: false,
+        })
+        .catch(() => {});
+    }
+    broadcastToWindows("desktop-agent:mode-changed", nextState);
+    return { ok: true, ...nextState };
+  });
+
+  registerChannel("desktop-agent:list-running-apps", async (event) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, apps: [], reason: "unauthorized" };
+    }
+    const apps = await listApps({
+      observedFrontmostApp: desktopObserver.elements.latest()?.frontmostApp || null,
+    });
+    return { ok: true, apps };
+  });
+
+  registerChannel("desktop-agent:set-window-active", async (event, request = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    windowActive = Boolean(request?.active);
+    if (!windowActive) {
+      guideOverlay.hidePointer();
+      if (desktopObserver.client.isRunning && guideOverlay.budget.size === 0) {
+        await desktopObserver.stop().catch(() => {});
+      }
+      return { ok: true, active: false, streaming: desktopObserver.client.isRunning };
+    }
+
+    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    if (
+      !policyRefusal &&
+      guideOverlay.mode !== "assist" &&
+      autoStartObserver &&
+      desktopObserver.client.isAvailable()
+    ) {
+      if (!desktopObserver.client.isRunning) {
+        void desktopObserver
+          .start({
+            fps: desiredObserverFps(),
+            maxEdge: 1280,
+            scopedApp: guideOverlay.scopedApp,
+            takeoverArmed: false,
+          })
+          .catch(() => {});
+      } else {
+        void desktopObserver
+          .configure({
+            fps: desiredObserverFps(),
+            scopedApp: guideOverlay.scopedApp,
+            takeoverArmed: false,
+          })
+          .catch(() => {});
+      }
+    }
+    return { ok: true, active: true, streaming: desktopObserver.client.isRunning };
+  });
+
+  registerChannel("desktop-agent:get-guide-state", async (event) => {
+    if (!isAllowedSender(event) && !guideOverlay.isOverlaySender(event)) {
+      return null;
+    }
+    return guideOverlay.buildSnapshot();
+  });
+
+  registerChannel("desktop-agent:set-guide-interactive", async (event, request = {}) => {
+    if (!guideOverlay.isOverlaySender(event) && !isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    return guideOverlay.setInteractive(Boolean(request?.interactive));
+  });
+
+  registerChannel("desktop-agent:dismiss-guide-annotation", async (event, request = {}) => {
+    if (!guideOverlay.isOverlaySender(event) && !isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    return guideOverlay.dismissAnnotation(request?.id);
+  });
+
+  registerChannel("desktop-agent:clear-guide", async (event) => {
+    if (!guideOverlay.isOverlaySender(event) && !isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    return guideOverlay.clearAll();
+  });
+
   registerChannel("desktop-agent:start-observer", async (event, options = {}) => {
     if (!isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
@@ -268,7 +571,7 @@ function registerDesktopAgentIpc({
     if (!isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
     }
-    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    const policyRefusal = enforceActivePolicyOrReset();
     if (policyRefusal) {
       return { ok: false, reason: policyRefusal };
     }
@@ -277,7 +580,7 @@ function registerDesktopAgentIpc({
     }
 
     const platform = resolveDesktopPlatform(request?.platform);
-    const mode = request?.mode || "control";
+    const mode = request?.mode || guideOverlay.mode || "control";
     const live = isLiveExecutionMode(mode);
     const latestElements = desktopObserver.elements.latest();
     const elementMap = latestElements?.byId || null;
@@ -348,14 +651,34 @@ function registerDesktopAgentIpc({
         };
       }
 
+      if (isAnnotationStep(step)) {
+        const guideRes = await guideOverlay.applyAnnotation(step);
+        return { ...guideRes, verdict };
+      }
+
       if (!live) {
         const previewRes = await desktopExecutor.executeStep(step, {
           mode,
           platform,
-          scopedApp: request?.scopedApp || null,
+          scopedApp: request?.scopedApp || guideOverlay.scopedApp || null,
           holdGeneration: request?.holdGeneration ?? null,
           viewport: request?.viewport || null,
         });
+        if (mode === "preview" && previewRes.ok) {
+          const anchorElId = step.elementId ?? step.from?.elementId;
+          const anchorX = step.x ?? step.from?.x;
+          const anchorY = step.y ?? step.from?.y;
+          if (anchorElId !== undefined || (anchorX !== undefined && anchorY !== undefined)) {
+            await guideOverlay.showPointer({
+              elementId: anchorElId,
+              x: anchorX,
+              y: anchorY,
+              label: summarizeDesktopStep(step, targetElement),
+              mode: "preview",
+              viewport: request?.viewport || null,
+            });
+          }
+        }
         return { ...previewRes, verdict };
       }
 
@@ -427,7 +750,7 @@ function registerDesktopAgentIpc({
       return { ok: false, reason: "unauthorized" };
     }
 
-    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    const policyRefusal = enforceActivePolicyOrReset();
     if (policyRefusal) {
       return { ok: false, reason: policyRefusal };
     }
@@ -442,7 +765,7 @@ function registerDesktopAgentIpc({
     }
 
     const platform = resolveDesktopPlatform(request?.platform);
-    const mode = request?.mode || "assist";
+    const mode = request?.mode || guideOverlay.mode || "control";
     const live = isLiveExecutionMode(mode);
 
     const parsed = parseDesktopStep({ type: "open", target: targetText }, { platform });
@@ -487,8 +810,50 @@ function registerDesktopAgentIpc({
         scopedApp: request?.scopedApp || null,
       });
 
+      let observation;
+      const observerReady =
+        Boolean(desktopObserver.client?.isRunning) ||
+        (Boolean(desktopObserver.client?.isAvailable?.()) && platform === resolveDesktopPlatform());
+      if (
+        openRes?.ok &&
+        live &&
+        mode !== "assist" &&
+        mode !== "background" &&
+        (openRes.target?.kind === "app" || openRes.target?.kind === "folder") &&
+        observerReady
+      ) {
+        const scopedApp = request?.scopedApp || null;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        let obs = await desktopObserver
+          .getObservation({
+            forceFresh: true,
+            scopedApp,
+          })
+          .catch(() => null);
+        if (obs?.ok && (obs.elements?.length ?? 0) === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 450));
+          obs =
+            (await desktopObserver
+              .getObservation({
+                forceFresh: true,
+                scopedApp,
+              })
+              .catch(() => null)) || obs;
+        }
+        if (obs?.ok) {
+          observation = {
+            activeApp: obs.frontmostApp || null,
+            windowTitle: obs.windowTitle || null,
+            focusedElementId: obs.focusedElementId ?? null,
+            elementCount: obs.elements?.length ?? 0,
+            elementSummary: obs.elementSummary || "",
+          };
+        }
+      }
+
       return {
         ...openRes,
+        ...(observation ? { observation } : {}),
         verdict,
       };
     } finally {
@@ -521,12 +886,12 @@ function registerDesktopAgentIpc({
       activeApp,
     });
 
-    // In default Assist mode, only `open` instant commands run; OS input shortcuts require an explicit desktop mode.
-    if (!action || (mode === "assist" && action.kind !== "open")) {
+    // In Assist or Guide mode, only `open` instant commands run directly; Guide routes UI actions to visual annotations.
+    if (!action || ((mode === "assist" || mode === "guide") && action.kind !== "open")) {
       return { matched: false, isStop: false };
     }
 
-    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    const policyRefusal = enforceActivePolicyOrReset();
     if (policyRefusal) {
       return {
         matched: true,
@@ -691,6 +1056,15 @@ function registerDesktopAgentIpc({
               break;
             }
             resolvedTarget = previewRes.target || null;
+          } else if (mode === "preview" && (step.x !== undefined || step.elementId !== undefined)) {
+            await guideOverlay.showPointer({
+              elementId: step.elementId,
+              x: step.x,
+              y: step.y,
+              label: summarizeDesktopStep(step),
+              mode: "preview",
+              viewport,
+            });
           }
           executionReason = "preview";
           if (step.type === "scroll") {
@@ -747,6 +1121,11 @@ function registerDesktopAgentIpc({
     heldModifiers.clear();
     scrollRepeat.clear();
     approvals.clearAll("session_reset");
+    const defaultMode =
+      desktopPolicyRefusal(getPolicySnapshot()) === "policy_blocked" ? "assist" : "control";
+    const resetState = guideOverlay.setMode(defaultMode, { scopedApp: null });
+    guideOverlay.destroy();
+    broadcastToWindows("desktop-agent:mode-changed", resetState);
     killswitch.reset();
     desktopExecutor.clearHumanTakeover();
     desktopExecutor.abortActiveExecution("session_reset").catch(() => {});
@@ -760,6 +1139,7 @@ function registerDesktopAgentIpc({
     killswitch.removeAllListeners();
     approvals.clearAll("disposed");
     desktopExecutor.destroy?.();
+    guideOverlay.dispose();
     desktopExecutor.removeAllListeners();
     desktopObserver.stop().catch(() => {});
     desktopObserver.destroy?.();
@@ -779,6 +1159,7 @@ function registerDesktopAgentIpc({
     observer: desktopObserver,
     executor: desktopExecutor,
     approvals,
+    guideOverlay,
     attachGlobeKeyManager,
     attachWindowsKeyManager,
     resetSession,
@@ -786,4 +1167,4 @@ function registerDesktopAgentIpc({
   };
 }
 
-module.exports = { registerDesktopAgentIpc, isLiveExecutionMode };
+module.exports = { registerDesktopAgentIpc, isLiveExecutionMode, listRunningUserApps };

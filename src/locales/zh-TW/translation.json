@@ -5897,7 +5897,9 @@
       "manageFolderStatus": "正在更新資料夾",
       "send_capture_to_appStatus": "正在傳送到應用程式…",
       "open_desktop_targetName": "開啟應用程式或連結",
-      "open_desktop_targetStatus": "正在電腦上開啟..."
+      "open_desktop_targetStatus": "正在電腦上開啟...",
+      "desktop_actionName": "桌面操作",
+      "desktop_actionStatus": "正在與桌面互動..."
     },
     "turn": {
       "reasoning": "推理過程",
@@ -6224,6 +6226,41 @@
         "manualInput": "偵測到手動輸入，已暫停。",
         "emergencyStopped": "已透過緊急停止中斷。"
       }
+    },
+    "desktopModes": {
+      "menuTitle": "桌面控制模式",
+      "ariaLabel": "桌面模式：{{mode}}",
+      "assist": {
+        "label": "助理",
+        "description": "回答問題並開啟指定應用程式或連結"
+      },
+      "guide": {
+        "label": "引導",
+        "description": "在畫面上醒目標示控制項而不執行點擊"
+      },
+      "preview": {
+        "label": "預覽",
+        "description": "僅顯示預計操作的位置而不傳送輸入"
+      },
+      "background": {
+        "label": "背景",
+        "description": "在應用程式背景執行操作，不搶佔游標或視窗焦點"
+      },
+      "control": {
+        "label": "接管控制",
+        "description": "控制游標與鍵盤；移動滑鼠或連按兩次 Esc 即可立即接管"
+      },
+      "targetAppSection": "目標應用程式（背景模式）",
+      "allApps": "目前作用中應用程式（未鎖定）",
+      "scopedTo": "已鎖定至 {{app}}",
+      "clearScope": "清除目標應用程式",
+      "permissionsRequired": "{{mode}} 模式需要以下權限：",
+      "grantAccessibility": "開啟輔助使用",
+      "grantScreenRecording": "開啟螢幕錄製"
+    },
+    "desktopGuide": {
+      "clearAll": "清除引導",
+      "dismissAnnotation": "關閉引導提示"
     }
   },
   "integrations": {

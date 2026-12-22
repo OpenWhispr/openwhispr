@@ -1,4 +1,5 @@
 import i18n from "../../i18n";
+import { useDesktopModeStore } from "../../stores/desktopModeStore";
 import type { ToolDefinition, ToolResult } from "./ToolRegistry";
 
 export const OPEN_DESKTOP_TARGET_TOOL = "open_desktop_target";
@@ -31,8 +32,8 @@ export function createOpenDesktopTargetTool({
     },
     readOnly: false,
     promptInstruction:
-      "Use open_desktop_target when the user asks to open or launch an installed desktop app, system utility (such as Calculator, Settings, File Explorer, Finder, Terminal), common user folder (Downloads, Documents, Desktop), or website URL. Do not use it to open an OpenWhispr note—use search_notes and get_note for notes.",
-    async execute(args): Promise<ToolResult> {
+      "Use open_desktop_target when the user asks to open, launch, or go to an installed desktop app (e.g. App Store, Slack, Safari, Chrome, Spotify, Finder, Settings), common user folder (Downloads, Documents, Desktop), or website URL. When desktop_action is also available and the user asked to search, click, navigate, or type inside that app, inspect the returned 'observation' first: if it already lists numeric #id controls for that app, pass those integer elementIds directly to desktop_action (action='act'); otherwise call desktop_action (action='observe') or press Cmd+N / Ctrl+N to open a new document window first. Never ask the user to connect an OAuth integration for on-screen desktop tasks. Do not use it to open an OpenWhispr note—use search_notes and get_note for notes.",
+    async execute(args, context): Promise<ToolResult> {
       if (!isAllowed()) {
         return {
           success: false,
@@ -59,17 +60,69 @@ export function createOpenDesktopTargetTool({
         };
       }
 
-      const mode = args?.background === true ? "background" : "assist";
+      const modeState = useDesktopModeStore.getState();
+      const mode =
+        args?.background === true && modeState.mode !== "preview" && modeState.mode !== "guide"
+          ? "background"
+          : modeState.mode;
       await api.resetKillswitch?.().catch(() => null);
-      const response = await api.openTarget({ target: rawTarget, mode });
+      const response = await api.openTarget({
+        target: rawTarget,
+        mode,
+        scopedApp: modeState.scopedApp,
+      });
       if (!response?.ok) {
         const reason = response?.reason || "launch_failed";
+        if (reason === "confirmation_required") {
+          context?.onApprovalRequested?.();
+          const approvalId = response?.pendingApproval?.approvalId;
+          if (approvalId && api.waitForApproval) {
+            const onAbort = () => {
+              void api.cancelApproval?.({ approvalId }).catch(() => {});
+            };
+            context?.signal.addEventListener("abort", onAbort, { once: true });
+            try {
+              const resolved = await api.waitForApproval({ approvalId });
+              if (resolved?.status === "approved" && resolved.ok) {
+                return {
+                  success: true,
+                  data: { opened: rawTarget, approved: true },
+                  displayText: i18n.t("agentWindow.openedTarget", {
+                    target: rawTarget,
+                    defaultValue: `Opened ${rawTarget}.`,
+                  }),
+                };
+              }
+              if (resolved?.status === "cancelled") {
+                return {
+                  success: false,
+                  data: { cancelled: true, reason: "user_cancelled" },
+                  displayText: `Cancelled opening "${rawTarget}".`,
+                };
+              }
+              return {
+                success: false,
+                data: { reason: resolved?.reason || "approval_failed" },
+                displayText: `Could not open "${rawTarget}" (${resolved?.reason || "approval_failed"}).`,
+              };
+            } finally {
+              context?.signal.removeEventListener("abort", onAbort);
+            }
+          }
+          return {
+            success: true,
+            data: { pendingConfirmation: true, target: rawTarget },
+            displayText: `Waiting for user confirmation to open "${rawTarget}".`,
+          };
+        }
         const detail =
           reason === "target_not_found"
             ? `Could not find an installed application or folder matching "${rawTarget}".`
             : reason === "ambiguous_target" && response?.candidates?.length
               ? `Multiple applications matched "${rawTarget}": ${response.candidates.join(", ")}.`
-              : `Could not open "${rawTarget}" (${reason}).`;
+              : reason === "launch_failed"
+                ? `The OS failed to launch "${rawTarget}" (launch_failed). Do not retry opening it in a loop or call ask_user to retry—tell the user briefly.`
+                : `Could not open "${rawTarget}" (${reason}).`;
         return {
           success: false,
           data: {
@@ -81,11 +134,23 @@ export function createOpenDesktopTargetTool({
       }
 
       const displayName = response.target?.displayName || rawTarget;
+      if (response.preview) {
+        return {
+          success: true,
+          data: {
+            preview: true,
+            target: displayName,
+            kind: response.target?.kind || "app",
+          },
+          displayText: `Previewed opening ${displayName} (Preview mode — not launched).`,
+        };
+      }
       return {
         success: true,
         data: {
           opened: displayName,
           kind: response.target?.kind || "app",
+          ...(response.observation ? { observation: response.observation } : {}),
         },
         displayText: i18n.t("agentWindow.openedTarget", {
           target: displayName,

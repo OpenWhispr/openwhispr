@@ -9,6 +9,7 @@ const GUARDED_WRITES = new Set([
   "update_note",
   "update_dictionary",
   "open_desktop_target",
+  "desktop_action",
 ]);
 // A failed write changed nothing, so one retry can't duplicate anything; a
 // second failure ends it so a failing tool can't loop.

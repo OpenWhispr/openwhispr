@@ -6079,7 +6079,9 @@
       "manageFolderStatus": "Обновление папок",
       "send_capture_to_appStatus": "Отправка в приложение…",
       "open_desktop_targetName": "Открыть приложение или ссылку",
-      "open_desktop_targetStatus": "Открываю на компьютере..."
+      "open_desktop_targetStatus": "Открываю на компьютере...",
+      "desktop_actionName": "Действие на рабочем столе",
+      "desktop_actionStatus": "Взаимодействие с рабочим столом..."
     },
     "turn": {
       "reasoning": "Рассуждение",
@@ -6432,6 +6434,41 @@
         "manualInput": "Приостановлено из‑за ручного ввода.",
         "emergencyStopped": "Остановлено экстренной остановкой."
       }
+    },
+    "desktopModes": {
+      "menuTitle": "Режим управления компьютером",
+      "ariaLabel": "Режим компьютера: {{mode}}",
+      "assist": {
+        "label": "Ассистент",
+        "description": "Отвечает на вопросы и открывает запрошенные приложения и ссылки"
+      },
+      "guide": {
+        "label": "Подсказки",
+        "description": "Подсвечивает элементы на экране без нажатий"
+      },
+      "preview": {
+        "label": "Предпросмотр",
+        "description": "Показывает место действия без отправки ввода"
+      },
+      "background": {
+        "label": "Фоновый",
+        "description": "Действует в приложениях без перехвата курсора и фокуса"
+      },
+      "control": {
+        "label": "Управление",
+        "description": "Управляет курсором и клавиатурой; движение мыши или Esc ×2 передаёт управление вам"
+      },
+      "targetAppSection": "Целевое приложение (Фон)",
+      "allApps": "Активное приложение (без привязки)",
+      "scopedTo": "Привязано к {{app}}",
+      "clearScope": "Сбросить привязку",
+      "permissionsRequired": "Для режима «{{mode}}» требуются разрешения:",
+      "grantAccessibility": "Включить Универсальный доступ",
+      "grantScreenRecording": "Включить Запись экрана"
+    },
+    "desktopGuide": {
+      "clearAll": "Очистить подсказки",
+      "dismissAnnotation": "Скрыть шаг подсказки"
     }
   },
   "integrations": {

@@ -23,7 +23,12 @@ import { signOut } from "./lib/auth";
 import { Button } from "./components/ui/button";
 import { resolveSettledControlPanelWindowMode } from "./utils/controlPanelWindowMode.ts";
 import { resolveMacAccessibilityReadiness } from "./utils/macAccessibilityReadiness.ts";
-import { isAgentWindow, isAnnotateWindow, isControlPanelWindow } from "./utils/windowContext.ts";
+import {
+  isAgentWindow,
+  isAnnotateWindow,
+  isControlPanelWindow,
+  isGuideOverlayWindow,
+} from "./utils/windowContext.ts";
 
 // Either marker means the flow is mid-way: the legacy step key is kept for
 // back-compat, the v2 session is what the rebuilt flow actually persists.
@@ -35,8 +40,28 @@ const ControlPanel = React.lazy(() => import("./components/ControlPanel.tsx"));
 const OnboardingFlow = React.lazy(() => import("./components/OnboardingFlow.tsx"));
 const AgentWindow = React.lazy(() => import("./components/agent/AgentWindow.tsx"));
 const AnnotateOverlay = React.lazy(() => import("./components/annotate/AnnotateOverlay.tsx"));
+const DesktopGuideOverlay = React.lazy(() =>
+  import("./components/agent/DesktopGuideOverlay.tsx").then((m) => ({
+    default: m.DesktopGuideOverlay,
+  }))
+);
 
 export default function AppRouter() {
+  if (isGuideOverlayWindow()) {
+    if (typeof document !== "undefined") {
+      document.documentElement.style.background = "transparent";
+      document.body.style.background = "transparent";
+    }
+    return (
+      <Suspense fallback={null}>
+        <DesktopGuideOverlay />
+      </Suspense>
+    );
+  }
+  return <AppRouterShell />;
+}
+
+function AppRouterShell() {
   useTheme();
   const { t } = useTranslation();
   const deviceReady = usePolicyStore((state) => state.deviceReady);

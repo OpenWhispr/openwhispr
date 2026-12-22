@@ -229,6 +229,13 @@ export interface OpenDesktopTargetRequest {
   platform?: DesktopPlatform;
 }
 
+export interface OpenDesktopTargetObservation {
+  activeApp: string | null;
+  windowTitle: string | null;
+  focusedElementId: number | null;
+  elementSummary: string;
+}
+
 export interface OpenDesktopTargetResult {
   ok: boolean;
   preview?: boolean;
@@ -237,7 +244,9 @@ export interface OpenDesktopTargetResult {
   message?: string;
   candidates?: string[];
   target?: ResolvedOpenTarget;
+  observation?: OpenDesktopTargetObservation;
   verdict?: StepSafetyVerdict;
+  pendingApproval?: DesktopPendingApproval;
 }
 
 export interface DesktopPendingApproval {
@@ -267,6 +276,9 @@ export interface DesktopExecuteStepResult {
   ok: boolean;
   preview?: boolean;
   held?: boolean;
+  id?: string | null;
+  activeCount?: number;
+  cleared?: boolean;
   reason?: string;
   error?: string;
   mechanism?: string;
@@ -352,6 +364,7 @@ export interface DesktopObservationResult {
   held?: boolean;
   holdReason?: string | null;
   holdGeneration?: number;
+  screenRecordingRequired?: boolean;
   frame?: DesktopObservedFrame | null;
   elements?: DesktopUiElement[];
   elementSummary?: string;
@@ -374,6 +387,16 @@ export interface KillswitchTriggerEvent {
   source: "double-escape" | "manual" | "native";
 }
 
+export interface DesktopModeState {
+  mode: DesktopControlMode;
+  scopedApp: string | null;
+}
+
+export interface DesktopSetModeRequest {
+  mode?: DesktopControlMode;
+  scopedApp?: string | null;
+}
+
 export interface DesktopAgentBridge {
   evaluateInstant: (request: InstantEvaluateRequest) => Promise<InstantEvaluateResult>;
   openTarget: (request: OpenDesktopTargetRequest) => Promise<OpenDesktopTargetResult>;
@@ -391,6 +414,32 @@ export interface DesktopAgentBridge {
     reason?: string | null;
   }>;
   abortExecution: (request?: { reason?: string }) => Promise<{ ok: boolean; reason?: string }>;
+  getMode: () => Promise<DesktopModeState>;
+  setMode: (request: DesktopSetModeRequest) => Promise<{
+    ok: boolean;
+    mode?: DesktopControlMode;
+    scopedApp?: string | null;
+    reason?: string;
+  }>;
+  listRunningApps?: () => Promise<{
+    ok: boolean;
+    apps: Array<{ name: string; bundleId?: string | null }>;
+    reason?: string;
+  }>;
+  setWindowActive?: (active: boolean) => Promise<{
+    ok: boolean;
+    active?: boolean;
+    streaming?: boolean;
+    reason?: string;
+  }>;
+  getGuideState: () => Promise<import("../utils/guideHitTest").GuideOverlaySnapshot | null>;
+  setGuideInteractive: (
+    interactive: boolean
+  ) => Promise<{ ok: boolean; interactive?: boolean; reason?: string }>;
+  dismissGuideAnnotation: (
+    id: string
+  ) => Promise<{ ok: boolean; activeCount?: number; reason?: string }>;
+  clearGuide: () => Promise<{ ok: boolean; reason?: string }>;
   startObserver: (
     options?: DesktopObserverStartOptions
   ) => Promise<{ ok: boolean; reason?: string }>;
@@ -403,4 +452,8 @@ export interface DesktopAgentBridge {
   onHumanTakeover: (callback: (event: DesktopHumanTakeoverEvent) => void) => () => void;
   onApprovalRequested: (callback: (approval: DesktopPendingApproval) => void) => () => void;
   onApprovalResolved: (callback: (event: DesktopApprovalResolvedEvent) => void) => () => void;
+  onModeChanged: (callback: (state: DesktopModeState) => void) => () => void;
+  onGuideOverlayState: (
+    callback: (snapshot: import("../utils/guideHitTest").GuideOverlaySnapshot) => void
+  ) => () => void;
 }
