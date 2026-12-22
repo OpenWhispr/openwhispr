@@ -309,7 +309,10 @@ export default function SidebarModal<T extends string>({
               </div>
 
               {/* Main Content */}
-              <div ref={contentScrollRef} className="flex-1 overflow-y-auto bg-surface-primary">
+              <div
+                ref={contentScrollRef}
+                className="settings-content-scroll flex-1 overflow-y-auto bg-surface-primary"
+              >
                 <SettingsLayoutProvider value={layoutValue}>
                   {/* The close button (and compact notice badge) float over this column's top corner
                       (top-4, 26px tall); pt-[22px] centres a text-xs heading (line-height 1.15) on that row. */}

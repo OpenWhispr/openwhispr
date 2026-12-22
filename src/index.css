@@ -1485,6 +1485,15 @@ a:hover {
   background: var(--color-border-hover);
 }
 
+/* Keep the Settings scroll affordance visible even before the user hovers it. */
+.settings-content-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-text-tertiary);
+}
+
+.settings-content-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-secondary);
+}
+
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
