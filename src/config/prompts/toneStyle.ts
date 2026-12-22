@@ -53,7 +53,7 @@ const KEEP_CUSTOM_STYLE_ADDRESS =
   "Keep any existing grammatical form of address and politeness register unchanged unless this style or the instruction asks to change them.";
 
 const TONE_PRIORITY_INSTRUCTION =
-  'This tone overrides any instruction to keep the speaker\'s tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or the grammatical form of address or politeness register (for example, never switch between informal and formal "you" forms such as du/Sie, tu/vous, or tú/usted). Every other cleanup rule still applies.';
+  "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or form of address and politeness register (never switch du/Sie, tu/vous, tú/usted). Every other cleanup rule still applies.";
 
 const CUSTOM_STYLE_PRIORITY_INSTRUCTION =
   "This style overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent, and keeps the grammatical form of address and politeness register unchanged unless this style asks to change them. Every other cleanup rule still applies.";

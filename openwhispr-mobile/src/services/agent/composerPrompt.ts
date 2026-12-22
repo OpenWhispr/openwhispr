@@ -22,7 +22,7 @@ const KEEP_ADDRESS_UNLESS_ASKED =
 
 // The server's TONE_PRIORITY_INSTRUCTION, which cleanup appends after the tone.
 export const TONE_PRIORITY_INSTRUCTION =
-  'This tone overrides any instruction to keep the speaker\'s tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or the grammatical form of address or politeness register (for example, never switch between informal and formal "you" forms such as du/Sie, tu/vous, or tú/usted). Every other cleanup rule still applies.';
+  "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or form of address and politeness register (never switch du/Sie, tu/vous, tú/usted). Every other cleanup rule still applies.";
 
 const BASE_PROMPT = `You are a text composition assistant embedded in a keyboard. The user's message is always an INSTRUCTION describing what to write — never text to transcribe and never a question for you to answer.
 

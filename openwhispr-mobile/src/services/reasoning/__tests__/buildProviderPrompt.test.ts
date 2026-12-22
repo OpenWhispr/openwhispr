@@ -46,7 +46,7 @@ it('builds cleanup prompts locally with language, dictionary, tone and agent-nam
     "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation;",
   );
   expect(prompt.systemPrompt).toContain(
-    'It never changes meaning, intent, or the grammatical form of address or politeness register (for example, never switch between informal and formal "you" forms such as du/Sie, tu/vous, or tú/usted).',
+    'It never changes meaning, intent, or form of address and politeness register (never switch du/Sie, tu/vous, tú/usted).',
   );
   expect(prompt.text).toBe(
     '<transcript>\num hello\n</transcript>\n\nOutput only the cleaned transcript.',

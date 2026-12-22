@@ -32,7 +32,7 @@ test("the cleanup prompt ends with the app's medium, the tone and its priority",
   assert.match(suffix, /overrides any instruction to keep the speaker's tone, voice, style/);
   assert.match(
     suffix,
-    /It never changes meaning, intent, or the grammatical form of address or politeness register \(for example, never switch between informal and formal "you" forms such as du\/Sie, tu\/vous, or tú\/usted\)\./
+    /It never changes meaning, intent, or form of address and politeness register \(never switch du\/Sie, tu\/vous, tú\/usted\)\./
   );
 
   const other = prompts.getCleanupSystemPrompt(null, [], "en", "en", {
@@ -71,7 +71,7 @@ const SERVER_TONE_SENTENCES = {
 };
 
 const SERVER_TONE_PRIORITY =
-  'This tone overrides any instruction to keep the speaker\'s tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or the grammatical form of address or politeness register (for example, never switch between informal and formal "you" forms such as du/Sie, tu/vous, or tú/usted). Every other cleanup rule still applies.';
+  "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or form of address and politeness register (never switch du/Sie, tu/vous, tú/usted). Every other cleanup rule still applies.";
 
 test("local cleanup sends the server's exact tone sentences and preserves grammatical form of address", async (t) => {
   const { prompts } = await loadModules(t);
@@ -134,11 +134,7 @@ test("custom style rules preserve form of address by default but allow explicit 
       /keeps the grammatical form of address and politeness register unchanged unless this style asks to change them\./,
       locale
     );
-    assert.doesNotMatch(
-      suffix,
-      /It never changes meaning, intent, or the grammatical form of address/,
-      locale
-    );
+    assert.doesNotMatch(suffix, /It never changes meaning, intent, or form of address/, locale);
   }
 
   const cloudDe = prompts.resolveCloudCleanupTonePayload(
@@ -157,10 +153,7 @@ test("custom style rules preserve form of address by default but allow explicit 
     cloudDe.customPrompt,
     /keeps the grammatical form of address and politeness register unchanged unless this style asks to change them\./
   );
-  assert.doesNotMatch(
-    cloudDe.customPrompt,
-    /It never changes meaning, intent, or the grammatical form of address/
-  );
+  assert.doesNotMatch(cloudDe.customPrompt, /It never changes meaning, intent, or form of address/);
 });
 
 test("Cloud cleanup sends the tone and category only for a toned dictation", async (t) => {
